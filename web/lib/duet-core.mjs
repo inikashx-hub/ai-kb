@@ -1759,8 +1759,9 @@ export function doesApprovalRequireInput(pendingAction = null, approval = null) 
   const act = pendingAction && typeof pendingAction === 'object' ? pendingAction : {};
   const appr = approval && typeof approval === 'object' ? approval : {};
   const kind = String(act.kind || '').toLowerCase();
-  if (kind === 'browser_takeover' || kind === 'sandbox_browser_exec') return true;
-  if (String(act.category || '').toLowerCase() === 'sandbox' || act.isClientSandbox === true) return true;
+  const cat = String(act.category || '').toLowerCase();
+  if (kind === 'browser_takeover' || kind === 'sandbox_browser_exec' || kind === 'credential_injection' || cat === 'credential_injection') return true;
+  if (cat === 'sandbox' || act.isClientSandbox === true) return true;
   if (act.dlpWarning || act.hardBlocked || act.requiresInput === true || appr.requiresInput === true) return true;
   const reqFields = Array.isArray(act.inputSchema?.required) ? act.inputSchema.required : [];
   if (reqFields.length > 0) {

@@ -5,6 +5,7 @@ import {
   getCuratedProviderEnvStatus,
 } from './web/lib/mcp-directory-core.mjs';
 import { verifyCookieRequestOrigin } from './web/lib/duet-core.mjs';
+import { WORKSPACE_OAUTH_SCOPES } from './web/lib/workspace-core.mjs';
 
 export const OAUTH_STATE_COOKIE_NAME = 'oauth_state_nonce';
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -62,10 +63,7 @@ export function isAllowedOAuthMutationOrigin(req, env = process.env) {
   return verifyCookieRequestOrigin(req.headers || {}, allowed);
 }
 
-export function createProviderOAuthState(providerId = '', nowMs = Date.now()) {
-  const spec = getCuratedDirectorySpec(providerId);
-  if (!spec) throw new Error(`Unknown OAuth provider "${providerId}".`);
-
+export function createOAuthStateEntry(meta = {}, nowMs = Date.now()) {
   for (const [key, entry] of pendingOAuthStates.entries()) {
     if (!entry || entry.expiresAt <= nowMs) {
       pendingOAuthStates.delete(key);
@@ -80,14 +78,21 @@ export function createProviderOAuthState(providerId = '', nowMs = Date.now()) {
   const state = crypto.randomBytes(32).toString('hex');
   const nonce = crypto.randomBytes(32).toString('hex');
   pendingOAuthStates.set(state, {
-    providerId: spec.providerId,
+    ...meta,
     nonceHash: sha256Hex(nonce),
     expiresAt: nowMs + OAUTH_STATE_TTL_MS,
   });
+  return { state, nonce };
+}
+
+export function createProviderOAuthState(providerId = '', nowMs = Date.now()) {
+  const spec = getCuratedDirectorySpec(providerId);
+  if (!spec) throw new Error(`Unknown OAuth provider "${providerId}".`);
+  const { state, nonce } = createOAuthStateEntry({ kind: 'curated_mcp', providerId: spec.providerId }, nowMs);
   return { state, nonce, providerId: spec.providerId };
 }
 
-export function consumeProviderOAuthState(incomingState = '', cookieNonce = '', nowMs = Date.now()) {
+export function consumeOAuthState(incomingState = '', cookieNonce = '', nowMs = Date.now()) {
   const cleanState = String(incomingState || '').trim();
   const cleanNonce = String(cookieNonce || '').trim();
   if (!cleanState || !cleanNonce) return null;
@@ -101,7 +106,148 @@ export function consumeProviderOAuthState(incomingState = '', cookieNonce = '', 
   const actualBuf = Buffer.from(sha256Hex(cleanNonce), 'utf8');
   if (expectedBuf.length !== actualBuf.length) return null;
   if (!crypto.timingSafeEqual(expectedBuf, actualBuf)) return null;
+  return { ...entry };
+}
+
+export function consumeProviderOAuthState(incomingState = '', cookieNonce = '', nowMs = Date.now()) {
+  const entry = consumeOAuthState(incomingState, cookieNonce, nowMs);
+  if (!entry || entry.kind === 'workspace_google') return null;
   return { providerId: entry.providerId };
+}
+
+export function getGoogleWorkspaceOAuthStatus(env = process.env) {
+  const clientId = String(env?.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = String(env?.GOOGLE_CLIENT_SECRET || '').trim();
+  const configured = Boolean(clientId && clientSecret);
+  const redirectUri = getOAuthRedirectUri(env, '/auth/callback');
+  return {
+    configured,
+    googleOfflineConfigured: configured,
+    mode: configured ? 'google_offline' : 'firebase_popup',
+    callbackUrl: redirectUri,
+    redirectUri,
+    appUrl: getOAuthAppUrl(env),
+  };
+}
+
+export function buildGoogleWorkspaceOAuthStart({
+  slot = '',
+  packId = '',
+  loginHint = '',
+  env = process.env,
+  nowMs = Date.now(),
+} = {}) {
+  const cleanSlot = String(slot || '').trim().toLowerCase();
+  if (!cleanSlot) throw new Error('Workspace slot ID is required.');
+  const clientId = String(env?.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = String(env?.GOOGLE_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) {
+    throw new Error('Google offline OAuth is not configured (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET missing).');
+  }
+
+  const { state, nonce } = createOAuthStateEntry(
+    {
+      kind: 'workspace_google',
+      slot: cleanSlot,
+      packId: String(packId || '').trim(),
+    },
+    nowMs
+  );
+  const redirectUri = getOAuthRedirectUri(env, '/auth/callback');
+  const scopes = ['openid', 'email', 'profile', ...WORKSPACE_OAUTH_SCOPES];
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    access_type: 'offline',
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+    scope: scopes.join(' '),
+    state,
+  });
+  const hint = String(loginHint || '').trim();
+  if (hint) params.set('login_hint', hint);
+
+  return {
+    slot: cleanSlot,
+    packId: String(packId || '').trim(),
+    url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+    state,
+    nonce,
+    redirectUri,
+  };
+}
+
+export async function exchangeGoogleWorkspaceOAuthCode({
+  code = '',
+  redirectUri = '',
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  nowMs = Date.now(),
+} = {}) {
+  const clientId = String(env?.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = String(env?.GOOGLE_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) {
+    throw new Error('Google OAuth client credentials are not configured.');
+  }
+  const cleanCode = String(code || '').trim();
+  if (!cleanCode) throw new Error('Missing Google OAuth authorization code.');
+
+  const resp = await fetchImpl('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      client_id: clientId,
+      client_secret: clientSecret,
+      code: cleanCode,
+      redirect_uri: redirectUri,
+    }).toString(),
+  });
+
+  const rawText = await resp.text().catch(() => '');
+  let data = {};
+  try {
+    data = JSON.parse(rawText || '{}');
+  } catch {
+    throw new Error(`Google token endpoint returned invalid JSON (HTTP ${resp.status}).`);
+  }
+  if (!resp.ok || data.error) {
+    throw new Error(String(data.error_description || data.error || `Google OAuth exchange failed (HTTP ${resp.status})`));
+  }
+  const accessToken = String(data.access_token || '').trim();
+  if (!accessToken) {
+    throw new Error('Google OAuth did not return an access_token.');
+  }
+  const expiresInSec = Math.max(120, Number(data.expires_in || 3500) || 3500);
+  const expiresAtMs = Math.trunc(nowMs + expiresInSec * 1000);
+  const refreshToken = String(data.refresh_token || '').trim();
+
+  let email = '';
+  let displayName = '';
+  try {
+    const uResp = await fetchImpl('https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+    });
+    if (uResp.ok) {
+      const uJson = await uResp.json().catch(() => null);
+      if (uJson?.email) email = String(uJson.email).trim();
+      if (uJson?.name) displayName = String(uJson.name).trim();
+    }
+  } catch {}
+
+  return {
+    accessToken,
+    refreshToken,
+    expiresAtMs,
+    expiresInSec,
+    scope: String(data.scope || '').trim(),
+    email,
+    displayName: displayName || email,
+  };
 }
 
 export function buildProviderOAuthStart(providerId = '', { env = process.env, nowMs = Date.now() } = {}) {
@@ -127,13 +273,32 @@ export function buildProviderOAuthStart(providerId = '', { env = process.env, no
   };
 }
 
-export function renderOAuthCallbackHtml(success, { providerId = '', providerName = '', error = '' } = {}) {
-  const payload = success
-    ? { type: 'OAUTH_AUTH_SUCCESS', providerId, providerName }
-    : { type: 'OAUTH_AUTH_ERROR', providerId, error: String(error || 'Authentication failed') };
+export function renderOAuthCallbackHtml(
+  success,
+  {
+    kind = 'curated_mcp',
+    providerId = '',
+    providerName = '',
+    slot = '',
+    packId = '',
+    email = '',
+    hasRefreshToken = false,
+    error = '',
+  } = {}
+) {
+  const isWs = kind === 'workspace_google';
+  const payload = isWs
+    ? (success
+        ? { type: 'WORKSPACE_OAUTH_SUCCESS', slot, packId, email, hasRefreshToken: Boolean(hasRefreshToken) }
+        : { type: 'WORKSPACE_OAUTH_ERROR', slot, packId, error: String(error || 'Authentication failed') })
+    : (success
+        ? { type: 'OAUTH_AUTH_SUCCESS', providerId, providerName }
+        : { type: 'OAUTH_AUTH_ERROR', providerId, error: String(error || 'Authentication failed') });
   const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
   const titleText = success
-    ? `${providerName || 'Connector'} connected. This window will close automatically.`
+    ? isWs
+      ? `Google Workspace (${slot}${email ? ` · ${email}` : ''}) connected. This window will close automatically.`
+      : `${providerName || 'Connector'} connected. This window will close automatically.`
     : `Authentication failed: ${String(error || 'Please close this window and try again.')}`;
   const safeStatus = titleText
     .replace(/&/g, '&amp;')

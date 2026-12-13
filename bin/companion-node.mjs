@@ -52,6 +52,9 @@ export function createCompanionDaemonRpcHandler({
       if (op === 'state') return bsr.getSessionPublicState(params.sessionId);
       if (op === 'close') return bsr.closeSession(params.sessionId);
     }
+    if (method === 'browser_credential_inject') {
+      return bsr.injectCredentialsIntoSession(params.sessionId || '', params);
+    }
     throw new Error(`Unsupported companion RPC method: ${method}`);
   };
 }

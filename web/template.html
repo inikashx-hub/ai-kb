@@ -1478,9 +1478,67 @@
           </div>
           <button type="button" class="batch-btn" id="wsSyncBriefModalBtn">Sync Brief</button>
         </div>
-        <div class="meta" id="wsAccountsDescLine" style="margin:4px 0 8px;">Link separate Google accounts per domain slot. Access tokens sync to your encrypted Cloud Vault so tools &amp; autonomous routines work across reloads and tabs.</div>
+        <div class="meta" id="wsAccountsDescLine" style="margin:4px 0 8px;">Link separate Google accounts per domain slot. Uses persistent Offline OAuth auto-refresh when configured (or Firebase popup fallback) inside your encrypted Cloud Vault.</div>
         <div id="wsAccountsList" class="ws-accounts-list"></div>
         <div class="meta hidden" id="wsAccountsNotice" role="status" aria-live="polite" style="margin-top:6px;"></div>
+      </div>
+
+      <div class="auth-subpanel hidden" id="authCredentialVaultPanel">
+        <div class="tutor-panel-head">
+          <div>
+            <strong>Zero-Exposure Credential Vault</strong>
+            <div class="meta tabular" id="credVaultSummaryLine">0 entries · Passkey-gated CDP injection</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="credVaultToggleFormBtn">+ Add Credential</button>
+            <button type="button" class="batch-btn" id="credVaultRefreshBtn">Refresh</button>
+          </div>
+        </div>
+        <div class="meta" style="margin:4px 0 8px;">Secrets stay in your server encrypted vault or 1Password and are never exposed to the LLM context or chat logs.</div>
+
+        <div class="cred-op-block" id="credOpBridgeBlock">
+          <div class="cred-op-head">
+            <div class="meta" id="credOpStatusLine">1Password bridge: checking...</div>
+            <button type="button" class="batch-btn hidden" id="credOpBrowseBtn">Browse 1Password Items</button>
+          </div>
+          <div class="cred-vault-picker hidden" id="credOpPickerRow">
+            <select id="credOpItemSelect" aria-label="Select 1Password Login item"></select>
+            <input type="text" id="credOpOriginsInput" maxlength="240" placeholder="Allowed origin(s), e.g. https://app.example.com" aria-label="1Password allowed origins" />
+            <button type="button" class="good-btn" id="credOpBindBtn">Bind Selected</button>
+          </div>
+        </div>
+
+        <div id="credVaultList" class="cred-vault-list"></div>
+
+        <form id="credVaultAddForm" class="cred-vault-form hidden" autocomplete="off">
+          <div class="cred-form-grid">
+            <label class="cred-field">
+              <span>Label *</span>
+              <input type="text" id="credLabelInput" maxlength="80" placeholder="e.g. University Portal" required />
+            </label>
+            <label class="cred-field">
+              <span>Allowed Origin(s) *</span>
+              <input type="text" id="credOriginsInput" maxlength="320" placeholder="https://portal.edu, https://sso.portal.edu" required />
+            </label>
+            <label class="cred-field">
+              <span>Username / Email *</span>
+              <input type="text" id="credUserInput" maxlength="160" placeholder="student@university.edu" autocomplete="off" required />
+            </label>
+            <label class="cred-field">
+              <span>Password *</span>
+              <input type="password" id="credPassInput" maxlength="256" placeholder="Stored AES-256-GCM encrypted" autocomplete="new-password" required />
+            </label>
+            <label class="cred-field cred-field-wide">
+              <span>TOTP Seed (Base32 optional)</span>
+              <input type="password" id="credTotpInput" maxlength="160" placeholder="Optional Base32 2FA secret (e.g. JBSWY3DPEHPK3PXP)" autocomplete="off" />
+            </label>
+          </div>
+          <div class="btns" style="margin-top:8px;">
+            <button type="submit" class="good-btn" id="credSaveBtn">Encrypt &amp; Save</button>
+            <button type="button" class="batch-btn" id="credCancelBtn">Cancel</button>
+          </div>
+        </form>
+        <div class="meta hidden" id="credVaultNotice" role="status" aria-live="polite" style="margin-top:6px;"></div>
       </div>
 
       <div class="auth-subpanel" id="authContainerRuntimePanel">

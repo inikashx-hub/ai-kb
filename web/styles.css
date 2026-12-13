@@ -7300,5 +7300,153 @@ input:checked + .slider:before {
   }
 }
 
+/* Zero-Exposure Credential Vault & Passkey Gate UI */
+.cred-op-block {
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.cred-op-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cred-vault-picker {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.2fr) minmax(180px, 1.4fr) auto;
+  gap: 8px;
+  margin-top: 8px;
+  align-items: center;
+}
+
+.cred-vault-picker select,
+.cred-vault-picker input {
+  margin-bottom: 0;
+  min-height: 36px;
+}
+
+.cred-vault-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cred-vault-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.cred-vault-info {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cred-vault-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.86rem;
+}
+
+.cred-vault-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 2px;
+  font-size: 0.76rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.cred-vault-meta-sep::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--muted);
+}
+
+.cred-vault-form {
+  margin-top: 10px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.cred-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cred-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.cred-field input {
+  margin-bottom: 0;
+  min-height: 36px;
+}
+
+.cred-field-wide {
+  grid-column: 1 / -1;
+}
+
+.cred-approval-panel {
+  margin: 8px 0;
+  padding: 10px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.cred-approval-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.cred-approval-row label {
+  font-size: 0.76rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.cred-approval-row select {
+  margin-bottom: 0;
+  min-height: 36px;
+}
+
+@media (max-width: 600px) {
+  .cred-vault-picker,
+  .cred-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cred-vault-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+
 
 

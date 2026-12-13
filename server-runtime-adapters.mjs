@@ -406,5 +406,6 @@ export function createCompanionNodeManager({
     runBrowserExtract: params => invokeRpc('browser_extract', params),
     runBrowserStep: params => invokeRpc('browser_step', params),
     runBrowserTakeoverAction: params => invokeRpc('browser_takeover', params),
+    runCredentialInjection: params => invokeRpc('browser_credential_inject', params),
   };
 }

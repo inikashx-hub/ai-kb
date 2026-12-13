@@ -5,8 +5,9 @@
 
 import { mergeToolSources } from './project-core.mjs';
 
-export const WEB_INTERACTIVE_TOOLS = new Set(['web_interactive_step']);
-export const WEB_RUNNER_TOOL_NAMES = new Set(['web_browse_extract', 'web_interactive_step']);
+export const WEB_INTERACTIVE_TOOLS = new Set(['web_interactive_step', 'browser_request_credential_fill']);
+export const WEB_CREDENTIAL_TOOLS = new Set(['browser_request_credential_fill']);
+export const WEB_RUNNER_TOOL_NAMES = new Set(['web_browse_extract', 'web_interactive_step', 'browser_request_credential_fill']);
 export const TRACE_STEP_KINDS = new Set(['kb', 'workspace', 'browser', 'mcp', 'sandbox']);
 
 export function isWebRunnerTool(name = '') {
@@ -15,6 +16,10 @@ export function isWebRunnerTool(name = '') {
 
 export function isWebInteractiveTool(name = '') {
   return WEB_INTERACTIVE_TOOLS.has(String(name || '').trim());
+}
+
+export function isWebCredentialTool(name = '') {
+  return WEB_CREDENTIAL_TOOLS.has(String(name || '').trim());
 }
 
 // ---------------------------------------------------------------------------
@@ -403,6 +408,29 @@ const WEB_RUNNER_TOOL_DEFS = [
       required: ['url', 'action'],
     },
   },
+  {
+    name: 'browser_request_credential_fill',
+    accessLevel: 'write',
+    description: '[ZERO-EXPOSURE CREDENTIAL GATE — always requires user Passkey or Push approval] Request the server Credential Vault / 1Password bridge to fill login fields or OTP directly into the isolated browser session WITHOUT ever exposing secrets to the model.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        url: { type: 'STRING', description: 'Exact login page URL (https://...) matching an entry allowedOrigin.' },
+        sessionId: { type: 'STRING', description: 'Optional persistent BrowserSessionRuntime session ID.' },
+        entryId: { type: 'STRING', description: 'Optional Credential Vault entry ID to preselect.' },
+        fieldTypes: {
+          type: 'ARRAY',
+          items: { type: 'STRING', enum: ['username', 'password', 'totp'] },
+          description: 'Fields to fill directly inside CDP (username, password, totp).',
+        },
+        usernameSelector: { type: 'STRING', description: 'Optional CSS selector for username/email input.' },
+        passwordSelector: { type: 'STRING', description: 'Optional CSS selector for password input.' },
+        totpSelector: { type: 'STRING', description: 'Optional CSS selector for 2FA/OTP input.' },
+        submitAfterFill: { type: 'BOOLEAN', description: 'Whether to submit the form after credential injection.' },
+      },
+      required: ['url'],
+    },
+  },
 ];
 
 export function getWebRunnerToolDeclarations({ includeInteractive = true } = {}) {
@@ -420,6 +448,7 @@ export function getWebRunnerToolSchema(toolName = '') {
       type: String(v.type || 'STRING').toLowerCase(),
       ...(v.description ? { description: v.description } : {}),
       ...(Array.isArray(v.enum) ? { enum: v.enum } : {}),
+      ...(v.items ? { items: { type: String(v.items.type || 'STRING').toLowerCase(), ...(Array.isArray(v.items.enum) ? { enum: v.items.enum } : {}) } } : {}),
     };
   }
   return {
@@ -467,6 +496,65 @@ export function buildWebInteractiveApprovalRequest({
       args: args && typeof args === 'object' && !Array.isArray(args) ? { ...args } : {},
       inputSchema: getWebRunnerToolSchema('web_interactive_step'),
       summary: `Browser → ${detail}`.slice(0, 320),
+      ...(cleanPreview ? { previewImage: cleanPreview } : {}),
+      jobId: String(jobId || '').slice(0, 64),
+      runtime: String(runtime || 'express').slice(0, 24),
+    },
+  };
+}
+
+export function buildWebCredentialApprovalRequest({
+  approvalId = '',
+  callId = '',
+  args = {},
+  modelNodeId = '',
+  jobId = '',
+  runtime = 'express',
+  previewImage = '',
+  candidateEntries = [],
+  passkeyRequired = false,
+} = {}) {
+  const url = String(args?.url || '').slice(0, 300);
+  let targetOrigin = url;
+  try {
+    targetOrigin = new URL(url).origin;
+  } catch {}
+  const fields = Array.isArray(args?.fieldTypes) && args.fieldTypes.length
+    ? args.fieldTypes.join(', ')
+    : 'username, password';
+  const cleanPreview =
+    typeof previewImage === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]{16,420000}$/.test(previewImage.trim())
+      ? previewImage.trim()
+      : '';
+
+  return {
+    kind: 'mcp_write_approval',
+    approvalCategory: 'credential_injection',
+    requiresInput: true,
+    question: `Authorize zero-exposure credential fill on ${targetOrigin || 'page'}?`,
+    detail: `Inject ${fields} directly inside isolated Chromium (never revealed to AI).`,
+    options: ['Authorize & Inject', 'Deny'],
+    modelNodeId: String(modelNodeId || ''),
+    resolvedAnswer: '',
+    pendingToolAction: {
+      approvalId: String(approvalId || `appr-cred-${Date.now().toString(36)}`).slice(0, 80),
+      callId: String(callId || `tc-cred-${Date.now().toString(36)}`).slice(0, 80),
+      kind: 'credential_injection',
+      category: 'credential_injection',
+      requiresInput: true,
+      hardBlocked: true,
+      promotionEligible: false,
+      passkeyRequired: Boolean(passkeyRequired),
+      url,
+      targetOrigin,
+      candidateEntries: Array.isArray(candidateEntries) ? candidateEntries : [],
+      serverId: 'credential-vault-bridge',
+      serverName: 'Zero-Exposure Credential Vault',
+      toolName: 'browser_request_credential_fill',
+      rawToolName: 'browser_request_credential_fill',
+      args: args && typeof args === 'object' && !Array.isArray(args) ? { ...args } : {},
+      inputSchema: getWebRunnerToolSchema('browser_request_credential_fill'),
+      summary: `Credential Fill → ${fields} on ${targetOrigin || url}`.slice(0, 320),
       ...(cleanPreview ? { previewImage: cleanPreview } : {}),
       jobId: String(jobId || '').slice(0, 64),
       runtime: String(runtime || 'express').slice(0, 24),

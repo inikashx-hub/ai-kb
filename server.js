@@ -73,10 +73,13 @@ import {
 } from './web/lib/mcp-directory-core.mjs';
 import {
   OAUTH_STATE_COOKIE_NAME,
+  buildGoogleWorkspaceOAuthStart,
   buildOAuthStateCookieOptions,
   buildProviderOAuthStart,
-  consumeProviderOAuthState,
+  consumeOAuthState,
+  exchangeGoogleWorkspaceOAuthCode,
   exchangeProviderOAuthCode,
+  getGoogleWorkspaceOAuthStatus,
   getOAuthAppUrl,
   getOAuthRedirectUri,
   isAllowedOAuthMutationOrigin,
@@ -108,13 +111,22 @@ import {
   mergeWorkspaceTokenMaps,
 } from './web/lib/workspace-vault-core.mjs';
 import {
+  buildWebCredentialApprovalRequest,
   buildWebInteractiveApprovalRequest,
   detectLoginOr2faWall,
   formatWebCitationSource,
   getWebRunnerToolDeclarations,
+  isWebCredentialTool,
   isWebInteractiveTool,
   isWebRunnerTool,
 } from './web/lib/web-runner-core.mjs';
+import {
+  buildCredentialFillToolResult,
+  generateTotpCode,
+} from './web/lib/credential-vault-core.mjs';
+import {
+  resolveOnePasswordCredential,
+} from './server-onepassword.mjs';
 import {
   buildSandboxClientToolRequest,
   getSandboxLanguageForTool,
@@ -899,6 +911,43 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
         callId,
         fc,
         category: 'workspace',
+        serverId: pa.serverId,
+        serverName: pa.serverName,
+        rawToolName: fc.name,
+      },
+    };
+  }
+  if (isWebCredentialTool(fc?.name)) {
+    const standing = evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
+      meta: { rawToolName: fc.name },
+    });
+    const targetUrl = String(fc?.args?.url || '').trim();
+    const candidateEntries = localEdge?.listCredentialEntriesSync?.({ targetUrl }) || [];
+    const passkeyRequired = (localEdge?.getPasskeyCount?.() || 0) > 0;
+    const rawApproval = buildWebCredentialApprovalRequest({
+      callId,
+      args: fc.args || {},
+      runtime: 'express',
+      passkeyRequired,
+      candidateEntries,
+    });
+    const approval = attachStandingRuleMetaToApproval(
+      attachDlpConsentToApproval(rawApproval, dlp),
+      standing,
+      dlp,
+      safeMcp
+    );
+    const pa = approval.pendingToolAction;
+    return {
+      requiresApproval: true,
+      callId,
+      approval,
+      eventSummary: `Awaiting Passkey credential authorization (${targetUrl || 'login portal'})`.slice(0, 120),
+      layerLabel: 'Credential Vault · Passkey HITL',
+      pendingCallMeta: {
+        callId,
+        fc,
+        category: 'credential_injection',
         serverId: pa.serverId,
         serverName: pa.serverName,
         rawToolName: fc.name,
@@ -2026,7 +2075,8 @@ async function runExpressSingleToolCall({
   const callId = fc.id || makeThreadUid('tc');
   const mcpEntry = mcpLookup.get(fc.name);
   const isWsWrite = isWorkspaceWriteTool(fc.name);
-  const isWebWrite = isWebInteractiveTool(fc.name);
+  const isWebCredential = isWebCredentialTool(fc.name);
+  const isWebWrite = !isWebCredential && isWebInteractiveTool(fc.name);
   const isSandbox = isSandboxTool(fc.name);
   const layerHint = mcpEntry
     ? `MCP · ${mcpEntry.connector.name}`
@@ -2151,14 +2201,16 @@ async function runExpressSingleToolCall({
     };
   }
 
-  if (forceMcpDecision && (mcpEntry || isWsWrite || isWebWrite)) {
+  if (forceMcpDecision && (mcpEntry || isWsWrite || isWebWrite || isWebCredential)) {
     const labelName = mcpEntry ? `${mcpEntry.connector.name} · ${mcpEntry.tool.name}` : fc.name;
     const ruleBadge = forceMcpDecision.standingRule ? `Standing Rule · Auto-Approved` : '';
     const writeLayer = ruleBadge || (mcpEntry
       ? `MCP Write · ${mcpEntry.connector.name}`
       : isWsWrite
         ? 'Workspace Write'
-        : 'Browser Action');
+        : isWebCredential
+          ? 'Credential Vault'
+          : 'Browser Action');
 
     if (!forceMcpDecision.approved) {
       const deniedRes = { denied: true, reason: 'Denied by student in approval gate' };
@@ -2279,6 +2331,104 @@ async function runExpressSingleToolCall({
           }).catch(() => {});
         }
         toolCtx.citedSources = exec.allSources || toolCtx.citedSources;
+      } else if (isWebCredential) {
+        if (!forceMcpDecision.credentialAuthorized) {
+          exec = {
+            toolResult: buildCredentialFillToolResult({
+              ok: false,
+              origin: finalArgs.url || '',
+              error: 'Credential injection denied: missing Passkey or Push authorization.',
+            }),
+            addedSources: [],
+            summary: 'Credential injection blocked (unverified authorization)',
+            layerLabel: 'Credential Vault · Blocked',
+            durationMs: Date.now() - t0,
+          };
+        } else {
+          const entryLookup = await localEdge?.getCredentialEntryForServerAsync?.({
+            entryId: String(forceMcpDecision.entryId || finalArgs.entryId || ''),
+            targetUrl: String(finalArgs.url || ''),
+          });
+          if (!entryLookup?.ok || !entryLookup.entry) {
+            exec = {
+              toolResult: buildCredentialFillToolResult({
+                ok: false,
+                origin: finalArgs.url || '',
+                error: entryLookup?.error || 'No matching credential found in vault.',
+              }),
+              addedSources: [],
+              summary: 'Credential lookup failed or origin rejected',
+              layerLabel: 'Credential Vault',
+              durationMs: Date.now() - t0,
+            };
+          } else {
+            const credEntry = entryLookup.entry;
+            let secretUser = '';
+            let secretPass = '';
+            let secretTotp = '';
+            try {
+              if (credEntry.provider === 'onepassword') {
+                const opRes = await resolveOnePasswordCredential({ entry: credEntry, env: process.env });
+                if (!opRes?.ok) {
+                  throw new Error(opRes?.error || '1Password credential resolution failed.');
+                }
+                secretUser = String(opRes.username || '');
+                secretPass = String(opRes.password || '');
+                secretTotp = String(opRes.totp || '');
+              } else {
+                secretUser = String(credEntry.username || '');
+                secretPass = String(credEntry.password || '');
+                const wantTotp = Array.isArray(finalArgs.fieldTypes) && finalArgs.fieldTypes.some(f => String(f).toLowerCase() === 'totp');
+                if (credEntry.totpSecret && (wantTotp || !secretPass)) {
+                  const totpGen = await generateTotpCode(credEntry.totpSecret);
+                  secretTotp = String(totpGen?.code || '');
+                }
+              }
+              const injRes = await browserSessionRuntime.injectCredentialsIntoSession(
+                String(finalArgs.sessionId || ''),
+                {
+                  url: String(finalArgs.url || ''),
+                  allowedOrigins: credEntry.allowedOrigins,
+                  entry: credEntry,
+                  username: secretUser,
+                  password: secretPass,
+                  totp: secretTotp,
+                  fieldTypes: Array.isArray(finalArgs.fieldTypes) && finalArgs.fieldTypes.length
+                    ? finalArgs.fieldTypes
+                    : ['username', 'password'],
+                  selectors: finalArgs,
+                  submitAfterFill: Boolean(finalArgs.submitAfterFill),
+                }
+              );
+              exec = {
+                toolResult: injRes,
+                addedSources: [],
+                summary: injRes?.ok
+                  ? `Injected [${(injRes.fieldsInjected || []).join(', ')}] via ${credEntry.provider === 'onepassword' ? '1Password' : 'Vault'}`
+                  : (injRes?.error || 'Credential injection failed').slice(0, 100),
+                layerLabel: 'Credential Vault · Zero-Exposure',
+                durationMs: Date.now() - t0,
+              };
+            } catch (credErr) {
+              exec = {
+                toolResult: buildCredentialFillToolResult({
+                  ok: false,
+                  entry: credEntry,
+                  origin: finalArgs.url || '',
+                  error: String(credErr?.message || 'Credential injection failed'),
+                }),
+                addedSources: [],
+                summary: String(credErr?.message || 'Credential error').slice(0, 100),
+                layerLabel: 'Credential Vault · Error',
+                durationMs: Date.now() - t0,
+              };
+            } finally {
+              secretUser = '';
+              secretPass = '';
+              secretTotp = '';
+            }
+          }
+        }
       } else {
         const { decision, adapter } = resolveExpressRuntimeAdapter(toolCtx);
         const stepRes = decision.adapter === 'companion_node'
@@ -2818,6 +2968,8 @@ async function resumeServerChatAfterApproval({
       forceMcpDecision: {
         approved: Boolean(decision.approved),
         allowHttpFallback: Boolean(decision.approved && pendingCall?.category === 'browser_http_fallback'),
+        credentialAuthorized: Boolean(decision.credentialAuthorized),
+        entryId: String(decision.entryId || ''),
         args: decision.args,
         sandboxResult: decision.sandboxResult,
       },
@@ -4224,6 +4376,27 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
     return res.status(404).json({ error: 'Pending tool approval session expired or was already resolved.' });
   }
 
+  const isCredentialPause = Boolean(
+    pausedState?.pendingCall?.category === 'credential_injection' ||
+    pausedState?.pendingCall?.fc?.name === 'browser_request_credential_fill'
+  );
+  if (isCredentialPause) {
+    if (req.headers.origin || req.headers.referer) {
+      const originCheck = verifyExpressSameOrigin(req);
+      if (!originCheck?.ok) {
+        mcpRegistry.savePendingApproval(approvalId, pausedState);
+        return res.status(403).json({ error: 'Cross-site credential authorization rejected.' });
+      }
+    }
+    if (body.approved && (localEdge?.getPasskeyCount?.() || 0) > 0) {
+      const pkVer = await localEdge.verifyCredentialApprovalPasskey(req, body.passkeyAssertion);
+      if (!pkVer?.ok) {
+        mcpRegistry.savePendingApproval(approvalId, pausedState);
+        return res.status(401).json({ error: pkVer?.error || 'Passkey verification required for credential injection.', passkeyRequired: true });
+      }
+    }
+  }
+
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -4252,7 +4425,13 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
     result = await resumeServerChatAfterApproval({
       keys,
       pausedState,
-      decision: { approved: Boolean(body.approved), args: body.args, sandboxResult: body.sandboxResult },
+      decision: {
+        approved: Boolean(body.approved),
+        credentialAuthorized: Boolean(isCredentialPause && body.approved),
+        entryId: String(body.entryId || body.args?.entryId || pausedState?.pendingCall?.fc?.args?.entryId || ''),
+        args: body.args,
+        sandboxResult: body.sandboxResult,
+      },
       workspaceTokens,
       isAborted: () => aborted,
       registerController: ctrl => { activeAttemptController = ctrl; },
@@ -5167,6 +5346,18 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
   if (!authVal.ok) {
     return res.status(authVal.status).json(authVal.body);
   }
+  const isCredentialPause = Boolean(
+    pendingAct.kind === 'credential_injection' ||
+    pendingAct.category === 'credential_injection' ||
+    pendingAct.toolName === 'browser_request_credential_fill' ||
+    pendingAct.rawToolName === 'browser_request_credential_fill'
+  );
+  if (isCredentialPause && body.approved && !authVal.verifiedByPushToken && (localEdge?.getPasskeyCount?.() || 0) > 0) {
+    const pkVer = await localEdge.verifyCredentialApprovalPasskey(req, body.passkeyAssertion);
+    if (!pkVer?.ok) {
+      return res.status(401).json({ error: pkVer?.error || 'Passkey verification required for credential injection.', passkeyRequired: true });
+    }
+  }
   const ctrl = new AbortController();
   const resumed = serverJobStore.resumeJobFromPause(jobId, ctrl);
   if (!resumed || !resumed.pausedLoopState) {
@@ -5209,7 +5400,13 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
       const result = await resumeServerChatAfterApproval({
         keys,
         pausedState: resumed.pausedLoopState,
-        decision: { approved: Boolean(body.approved), args: body.args, sandboxResult: body.sandboxResult },
+        decision: {
+          approved: Boolean(body.approved),
+          credentialAuthorized: Boolean(isCredentialPause && body.approved),
+          entryId: String(body.entryId || body.args?.entryId || pendingAct.args?.entryId || ''),
+          args: body.args,
+          sandboxResult: body.sandboxResult,
+        },
         workspaceTokens: mergedWorkspaceTokens,
         isAborted: () => jobSignal.aborted,
         registerController: c => { activeAttemptController = c; },
@@ -5424,6 +5621,52 @@ app.get('/api/mcp/oauth/:providerId/url', (req, res) => {
   }
 });
 
+app.get('/api/workspace/oauth/status', (_req, res) => {
+  const oauthStatus = getGoogleWorkspaceOAuthStatus(process.env);
+  return res.json({
+    ok: true,
+    runtime: 'express',
+    ...oauthStatus,
+    callbackUrl: oauthStatus.redirectUri || getOAuthRedirectUri(process.env, '/auth/callback'),
+    firebaseFallbackAvailable: true,
+  });
+});
+
+app.get('/api/workspace/oauth/url', (req, res) => {
+  try {
+    const slot = String(req.query?.slot || 'personal').trim().toLowerCase();
+    const packId = String(req.query?.packId || req.query?.domainPackId || '').trim();
+    const loginHint = String(req.query?.loginHint || '').trim();
+    const activePack = resolveActiveDomainPack(packId);
+    const validSlots = (activePack?.workspaceSlots || WORKSPACE_SLOTS).map(s => s.id);
+    if (!validSlots.includes(slot)) {
+      return res.status(400).json({ error: `Unknown Google Workspace slot "${slot}".` });
+    }
+    const started = buildGoogleWorkspaceOAuthStart({
+      slot,
+      packId: activePack?.id || packId || DEFAULT_DOMAIN_PACK_ID,
+      loginHint,
+      scopes: WORKSPACE_OAUTH_SCOPES,
+      env: process.env,
+    });
+    res.cookie(OAUTH_STATE_COOKIE_NAME, started.nonce, buildOAuthStateCookieOptions());
+    return res.json({
+      ok: true,
+      slot: started.slot,
+      packId: started.packId,
+      url: started.url,
+      redirectUri: started.redirectUri,
+    });
+  } catch (err) {
+    const msg = String(err?.message || 'Google Workspace OAuth URL generation failed');
+    const status = /not configured/i.test(msg) ? 503 : 400;
+    return res.status(status).json({
+      error: msg,
+      code: /not configured/i.test(msg) ? 'OAUTH_NOT_CONFIGURED' : 'OAUTH_START_ERROR',
+    });
+  }
+});
+
 app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
   const error = typeof req.query?.error === 'string' ? req.query.error : '';
   const code = typeof req.query?.code === 'string' ? req.query.code : '';
@@ -5433,12 +5676,60 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
 
   res.clearCookie(OAUTH_STATE_COOKIE_NAME, buildOAuthStateCookieOptions());
 
-  const consumed = !error && code ? consumeProviderOAuthState(state, stateNonce) : null;
+  const consumed = !error && code ? consumeOAuthState(state, stateNonce) : null;
   if (error || !code || !consumed) {
     return res
       .status(400)
       .type('html')
       .send(renderOAuthCallbackHtml(false, { error: error || 'Invalid or expired OAuth state' }));
+  }
+
+  if (consumed.kind === 'workspace_google') {
+    try {
+      const redirectUri = getOAuthRedirectUri(process.env, '/auth/callback');
+      const tokenRes = await exchangeGoogleWorkspaceOAuthCode({
+        code,
+        redirectUri,
+        env: process.env,
+      });
+      await localEdge.upsertWorkspaceVaultTokensAsync(
+        [
+          {
+            slot: consumed.slot,
+            packId: consumed.packId,
+            accessToken: tokenRes.accessToken,
+            refreshToken: tokenRes.refreshToken,
+            expiresAtMs: tokenRes.expiresAtMs,
+            lastRefreshedAtMs: Date.now(),
+            scopes: tokenRes.scopes,
+            email: tokenRes.email,
+            displayName: tokenRes.displayName,
+            source: 'google_oauth_offline',
+            authMode: 'google_offline',
+          },
+        ],
+        { packId: consumed.packId }
+      );
+      void localEdge.refreshScheduleDigestFromVaultAsync({ force: true, packId: consumed.packId }).catch(() => {});
+      return res.status(200).type('html').send(
+        renderOAuthCallbackHtml(true, {
+          kind: 'workspace_google',
+          slot: consumed.slot,
+          packId: consumed.packId,
+          email: tokenRes.email,
+          hasRefreshToken: Boolean(tokenRes.refreshToken),
+        })
+      );
+    } catch (err) {
+      return res.status(500).type('html').send(
+        renderOAuthCallbackHtml(false, {
+          kind: 'workspace_google',
+          slot: consumed.slot,
+          packId: consumed.packId,
+          error: String(err?.message || 'Google Workspace OAuth exchange failed'),
+        })
+      );
+    }
   }
 
   const spec = getCuratedDirectorySpec(consumed.providerId);

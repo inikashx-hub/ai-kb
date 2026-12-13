@@ -14,6 +14,7 @@ import { WORKSPACE_OAUTH_SCOPES, normalizeWorkspaceSlotId, resolveWorkspaceSlots
 
 export const WORKSPACE_TOKEN_DEFAULT_TTL_SEC = 3500;
 export const WORKSPACE_TOKEN_REFRESH_SKEW_MS = 60_000;
+export const WORKSPACE_TOKEN_AUTO_REFRESH_WINDOW_MS = 5 * 60_000;
 export const WORKSPACE_TOKEN_EXPIRING_SOON_MS = 10 * 60_000;
 export const WORKSPACE_EXPIRED_NOTIFY_COOLDOWN_MS = 30 * 60_000;
 export const WORKSPACE_EXPIRING_NOTIFY_COOLDOWN_MS = 20 * 60_000;
@@ -28,6 +29,13 @@ export function sanitizeVaultPackId(rawPackId = '') {
 }
 
 export function sanitizeAccessToken(rawToken = '') {
+  if (typeof rawToken !== 'string') return '';
+  const clean = rawToken.replace(/[\r\n\x00-\x1f]/g, '').trim();
+  if (clean.length < 16 || clean.length > 4096) return '';
+  return clean;
+}
+
+export function sanitizeRefreshToken(rawToken = '') {
   if (typeof rawToken !== 'string') return '';
   const clean = rawToken.replace(/[\r\n\x00-\x1f]/g, '').trim();
   if (clean.length < 16 || clean.length > 4096) return '';
@@ -64,15 +72,16 @@ export function normalizeWorkspaceTokenEntry(
 
   const cleanPackId = sanitizeVaultPackId(input.packId || packId);
   const token = sanitizeAccessToken(input.accessToken || '');
+  const refreshToken = sanitizeRefreshToken(input.refreshToken || '');
   const statusHint = String(input.status || '').trim().toLowerCase();
-  const isMarkedExpired = statusHint === 'expired' || Boolean(input.expiredAtMs);
+  const isMarkedExpired = statusHint === 'expired' || statusHint === 'revoked' || Boolean(input.expiredAtMs);
 
-  if (!token && !(allowMissingTokenIfExpired && isMarkedExpired)) {
+  if (!token && !refreshToken && !(allowMissingTokenIfExpired && isMarkedExpired)) {
     return null;
   }
 
   let expiresAtMs = Number(input.expiresAtMs || input.expiresAt || 0);
-  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= 0) {
+  if (token && (!Number.isFinite(expiresAtMs) || expiresAtMs <= 0)) {
     const ttlSec = Math.max(120, Math.min(86_400, Number(input.expiresInSec || WORKSPACE_TOKEN_DEFAULT_TTL_SEC) || WORKSPACE_TOKEN_DEFAULT_TTL_SEC));
     expiresAtMs = nowMs + ttlSec * 1000;
   }
@@ -82,23 +91,31 @@ export function normalizeWorkspaceTokenEntry(
   const updatedAt = String(input.updatedAt || nowIso).slice(0, 48);
   const email = String(input.email || '').replace(/[\r\n\x00-\x1f]/g, '').trim().slice(0, 160);
   const displayName = String(input.displayName || email || '').replace(/[\r\n\x00-\x1f]/g, '').trim().slice(0, 120);
+  const source = String(input.source || (refreshToken ? 'google_oauth_offline' : 'firebase_popup')).slice(0, 32);
+  const authMode = refreshToken || source === 'google_oauth_offline' || input.authMode === 'google_offline'
+    ? 'google_offline'
+    : 'firebase_popup';
 
   return {
     packId: cleanPackId,
     slot,
     accessToken: isMarkedExpired && !token ? '' : token,
-    expiresAtMs: Math.trunc(expiresAtMs),
+    refreshToken,
+    authMode,
+    expiresAtMs: token ? Math.trunc(expiresAtMs) : 0,
+    lastRefreshedAtMs: Number(input.lastRefreshedAtMs || 0) || 0,
+    refreshError: String(input.refreshError || '').slice(0, 200),
     email,
     displayName,
     scopes: sanitizeScopes(input.scopes),
     connectedAt,
     updatedAt,
-    status: isMarkedExpired && !token ? 'expired' : 'connected',
+    status: statusHint === 'revoked' ? 'revoked' : (isMarkedExpired && !token ? 'expired' : 'connected'),
     expiredAtMs: Number(input.expiredAtMs || 0) || 0,
     expiredReason: String(input.expiredReason || '').slice(0, 200),
     lastExpiredNotifiedMs: Number(input.lastExpiredNotifiedMs || 0) || 0,
     lastExpiringNotifiedMs: Number(input.lastExpiringNotifiedMs || 0) || 0,
-    source: String(input.source || 'firebase_popup').slice(0, 32),
+    source,
   };
 }
 
@@ -122,25 +139,34 @@ export function normalizeWorkspaceVaultStore(rawVault = null, { nowMs = Date.now
       const cleanSlotKey = String(rawSlotKey || '').trim().toLowerCase().slice(0, 32);
       if (!cleanSlotKey || !rawRec || typeof rawRec !== 'object') continue;
       const token = sanitizeAccessToken(rawRec.accessToken || '');
+      const refreshToken = sanitizeRefreshToken(rawRec.refreshToken || '');
       const status = String(rawRec.status || '').trim().toLowerCase();
       const email = String(rawRec.email || '').trim().slice(0, 160);
-      if (!token && status !== 'expired' && !email) continue;
+      if (!token && !refreshToken && status !== 'expired' && status !== 'revoked' && !email) continue;
+      const source = String(rawRec.source || (refreshToken ? 'google_oauth_offline' : 'firebase_popup')).slice(0, 32);
+      const authMode = refreshToken || rawRec.authMode === 'google_offline' || source === 'google_oauth_offline'
+        ? 'google_offline'
+        : 'firebase_popup';
       normalizedPack[cleanSlotKey] = {
         packId: cleanPackId,
         slot: cleanSlotKey,
         accessToken: token,
+        refreshToken,
+        authMode,
         expiresAtMs: Number(rawRec.expiresAtMs || 0) || 0,
+        lastRefreshedAtMs: Number(rawRec.lastRefreshedAtMs || 0) || 0,
+        refreshError: String(rawRec.refreshError || '').slice(0, 200),
         email,
         displayName: String(rawRec.displayName || email || '').slice(0, 120),
         scopes: sanitizeScopes(rawRec.scopes),
         connectedAt: String(rawRec.connectedAt || '').slice(0, 48),
         updatedAt: String(rawRec.updatedAt || '').slice(0, 48),
-        status: token ? 'connected' : 'expired',
+        status: status === 'revoked' ? 'revoked' : (token ? 'connected' : 'expired'),
         expiredAtMs: Number(rawRec.expiredAtMs || 0) || 0,
         expiredReason: String(rawRec.expiredReason || '').slice(0, 200),
         lastExpiredNotifiedMs: Number(rawRec.lastExpiredNotifiedMs || 0) || 0,
         lastExpiringNotifiedMs: Number(rawRec.lastExpiringNotifiedMs || 0) || 0,
-        source: String(rawRec.source || 'firebase_popup').slice(0, 32),
+        source,
       };
     }
     if (Object.keys(normalizedPack).length > 0) {
@@ -170,8 +196,15 @@ export function upsertVaultSlotRecords(
     if (!norm) continue;
     if (!vault.packs[norm.packId]) vault.packs[norm.packId] = {};
     const prev = vault.packs[norm.packId][norm.slot];
+    const clearRefresh = item?.clearRefreshToken === true;
+    const effectiveRefreshToken = norm.refreshToken || (clearRefresh ? '' : String(prev?.refreshToken || ''));
+    const effectiveAuthMode = effectiveRefreshToken ? 'google_offline' : norm.authMode;
     vault.packs[norm.packId][norm.slot] = {
       ...norm,
+      refreshToken: effectiveRefreshToken,
+      authMode: effectiveAuthMode,
+      lastRefreshedAtMs: norm.lastRefreshedAtMs || Number(prev?.lastRefreshedAtMs || 0) || 0,
+      refreshError: '',
       email: norm.email || prev?.email || '',
       displayName: norm.displayName || prev?.displayName || norm.email || '',
       connectedAt: norm.connectedAt || prev?.connectedAt || new Date(nowMs).toISOString(),
@@ -195,6 +228,7 @@ export function markVaultSlotExpired(
     packId = DEFAULT_DOMAIN_PACK_ID,
     slot = '',
     reason = 'OAuth access token expired',
+    revoked = false,
     nowMs = Date.now(),
     cooldownMs = WORKSPACE_EXPIRED_NOTIFY_COOLDOWN_MS,
   } = {}
@@ -209,19 +243,21 @@ export function markVaultSlotExpired(
   const prev = vault.packs[cleanPackId][cleanSlot];
   const lastNotified = Number(prev.lastExpiredNotifiedMs || 0);
   const shouldNotify = nowMs - lastNotified >= cooldownMs;
-  const hadLiveToken = Boolean(prev.accessToken) || prev.status !== 'expired';
+  const hadLiveToken = Boolean(prev.accessToken) || (prev.status !== 'expired' && prev.status !== 'revoked');
 
   vault.packs[cleanPackId][cleanSlot] = {
     ...prev,
     accessToken: '',
-    status: 'expired',
+    refreshToken: revoked ? '' : prev.refreshToken,
+    status: revoked ? 'revoked' : 'expired',
     expiredAtMs: prev.expiredAtMs || nowMs,
     expiredReason: String(reason || 'OAuth access token expired').slice(0, 200),
+    refreshError: revoked ? String(reason || 'Refresh token revoked').slice(0, 200) : prev.refreshError,
     updatedAt: new Date(nowMs).toISOString(),
     lastExpiredNotifiedMs: shouldNotify ? nowMs : lastNotified,
   };
   vault.updatedAt = new Date(nowMs).toISOString();
-  return { vault, changed: hadLiveToken || shouldNotify, shouldNotify, record: vault.packs[cleanPackId][cleanSlot] };
+  return { vault, changed: hadLiveToken || shouldNotify || revoked, shouldNotify, record: vault.packs[cleanPackId][cleanSlot] };
 }
 
 export function markVaultSlotExpiringNotified(
@@ -268,6 +304,91 @@ export function removeVaultSlotRecord(
   return { vault, removed: true };
 }
 
+export function needsVaultTokenRefresh(
+  rec = null,
+  { nowMs = Date.now(), refreshWindowMs = WORKSPACE_TOKEN_AUTO_REFRESH_WINDOW_MS } = {}
+) {
+  if (!rec || typeof rec !== 'object') return false;
+  if (!sanitizeRefreshToken(rec.refreshToken || '')) return false;
+  if (rec.status === 'revoked') return false;
+  const hasToken = Boolean(sanitizeAccessToken(rec.accessToken || ''));
+  if (!hasToken || rec.status === 'expired') return true;
+  const expiresAtMs = Number(rec.expiresAtMs || 0);
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= 0) return true;
+  return expiresAtMs - nowMs <= refreshWindowMs;
+}
+
+export async function refreshGoogleOAuthAccessToken({
+  refreshToken = '',
+  clientId = '',
+  clientSecret = '',
+  fetchImpl = globalThis.fetch,
+  nowMs = Date.now(),
+} = {}) {
+  const cleanRefresh = sanitizeRefreshToken(refreshToken);
+  const cleanId = String(clientId || '').trim();
+  const cleanSecret = String(clientSecret || '').trim();
+  if (!cleanRefresh) {
+    return { ok: false, revoked: false, error: 'Missing Google refresh token.' };
+  }
+  if (!cleanId || !cleanSecret) {
+    return { ok: false, revoked: false, error: 'Google OAuth client credentials are not configured on the server.' };
+  }
+  if (typeof fetchImpl !== 'function') {
+    return { ok: false, revoked: false, error: 'Fetch client unavailable for Google token refresh.' };
+  }
+
+  let resp;
+  try {
+    resp = await fetchImpl('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: cleanId,
+        client_secret: cleanSecret,
+        refresh_token: cleanRefresh,
+      }).toString(),
+    });
+  } catch (err) {
+    return { ok: false, revoked: false, error: String(err?.message || 'Network error refreshing Google OAuth token.') };
+  }
+
+  const rawText = await resp.text().catch(() => '');
+  let data = {};
+  try {
+    data = JSON.parse(rawText || '{}');
+  } catch {
+    return { ok: false, revoked: false, error: `Google token endpoint returned invalid JSON (HTTP ${resp.status}).` };
+  }
+
+  const errCode = String(data?.error || '').trim().toLowerCase();
+  if (!resp.ok || errCode) {
+    const revoked = errCode === 'invalid_grant' || resp.status === 400 || resp.status === 401;
+    const msg = String(data?.error_description || data?.error || `Google token refresh failed (HTTP ${resp.status})`).slice(0, 200);
+    return { ok: false, revoked, error: msg };
+  }
+
+  const accessToken = sanitizeAccessToken(data?.access_token || '');
+  if (!accessToken) {
+    return { ok: false, revoked: false, error: 'Google refresh response omitted access_token.' };
+  }
+  const expiresInSec = Math.max(120, Math.min(86_400, Number(data?.expires_in || WORKSPACE_TOKEN_DEFAULT_TTL_SEC) || WORKSPACE_TOKEN_DEFAULT_TTL_SEC));
+  const rotatedRefresh = sanitizeRefreshToken(data?.refresh_token || '');
+  return {
+    ok: true,
+    revoked: false,
+    accessToken,
+    refreshToken: rotatedRefresh || cleanRefresh,
+    expiresAtMs: Math.trunc(nowMs + expiresInSec * 1000),
+    lastRefreshedAtMs: nowMs,
+    scope: String(data?.scope || '').trim(),
+  };
+}
+
 export function evaluateVaultSlotLifecycle(
   rec = null,
   {
@@ -281,27 +402,35 @@ export function evaluateVaultSlotLifecycle(
       active: false,
       expiringSoon: false,
       needsReconnect: false,
+      canAutoRefresh: false,
       status: 'disconnected',
       expiresAtMs: 0,
       ttlRemainingMs: 0,
     };
   }
   const hasToken = Boolean(sanitizeAccessToken(rec.accessToken || ''));
+  const hasRefresh = Boolean(sanitizeRefreshToken(rec.refreshToken || ''));
   const expiresAtMs = Number(rec.expiresAtMs || 0);
   const ttlRemainingMs = expiresAtMs > 0 ? Math.max(0, expiresAtMs - nowMs) : 0;
-  const active = Boolean(hasToken && expiresAtMs > nowMs + skewMs && rec.status !== 'expired');
-  const expiringSoon = Boolean(active && ttlRemainingMs <= expiringSoonMs);
-  const needsReconnect = Boolean(!active && (rec.email || rec.status === 'expired' || expiresAtMs > 0));
+  const active = Boolean(hasToken && expiresAtMs > nowMs + skewMs && rec.status !== 'expired' && rec.status !== 'revoked');
+  const canAutoRefresh = Boolean(hasRefresh && rec.status !== 'revoked');
+  const expiringSoon = Boolean(active && !canAutoRefresh && ttlRemainingMs <= expiringSoonMs);
+  const needsReconnect = Boolean(!active && !canAutoRefresh && (rec.email || rec.status === 'expired' || rec.status === 'revoked' || expiresAtMs > 0));
   const status = active
     ? (expiringSoon ? 'expiring_soon' : 'connected')
-    : needsReconnect
-      ? 'expired'
-      : 'disconnected';
+    : canAutoRefresh
+      ? 'connected'
+      : rec.status === 'revoked'
+        ? 'revoked'
+        : needsReconnect
+          ? 'expired'
+          : 'disconnected';
 
   return {
     active,
     expiringSoon,
     needsReconnect,
+    canAutoRefresh,
     status,
     expiresAtMs: active ? expiresAtMs : 0,
     ttlRemainingMs: active ? ttlRemainingMs : 0,
@@ -324,22 +453,31 @@ export function resolveActiveVaultTokensForPack(
   const tokens = {};
   const expiredSlots = [];
   const expiringSoonSlots = [];
+  const refreshCandidates = [];
 
   for (const def of slots) {
     const rec = packMap[def.id];
     if (!rec) continue;
     const life = evaluateVaultSlotLifecycle(rec, { nowMs, skewMs });
+    if (needsVaultTokenRefresh(rec, { nowMs })) {
+      refreshCandidates.push({
+        slot: def.id,
+        label: def.label,
+        email: rec.email,
+        refreshToken: rec.refreshToken,
+      });
+    }
     if (life.active) {
       tokens[def.id] = rec.accessToken;
       if (life.expiringSoon) {
         expiringSoonSlots.push({ slot: def.id, label: def.label, ttlRemainingMs: life.ttlRemainingMs, email: rec.email });
       }
-    } else if (rec.accessToken || rec.status === 'connected') {
+    } else if (!life.canAutoRefresh && (rec.accessToken || rec.status === 'connected')) {
       expiredSlots.push({ slot: def.id, label: def.label, email: rec.email });
     }
   }
 
-  return { tokens, expiredSlots, expiringSoonSlots };
+  return { tokens, expiredSlots, expiringSoonSlots, refreshCandidates };
 }
 
 export function mergeWorkspaceTokenMaps(transientTokens = {}, vaultedTokens = {}, slotDefs = null) {
@@ -359,7 +497,7 @@ export function mergeWorkspaceTokenMaps(transientTokens = {}, vaultedTokens = {}
 
 /**
  * Produces strictly non-secret per-slot metadata safe for GET responses, WebSockets, and client UI.
- * Never includes `accessToken`.
+ * Never includes `accessToken` or `refreshToken`.
  */
 export function summarizeVaultSlotStatuses(
   rawVault = null,
@@ -378,6 +516,8 @@ export function summarizeVaultSlotStatuses(
   return slots.map(def => {
     const rec = packMap[def.id] || null;
     const life = evaluateVaultSlotLifecycle(rec, { nowMs, skewMs });
+    const hasRefreshToken = Boolean(sanitizeRefreshToken(rec?.refreshToken || ''));
+    const authMode = rec?.authMode === 'google_offline' || hasRefreshToken ? 'google_offline' : (rec ? 'firebase_popup' : '');
     return {
       slot: def.id,
       packId: cleanPackId,
@@ -394,6 +534,11 @@ export function summarizeVaultSlotStatuses(
       expiringSoon: life.expiringSoon,
       needsReconnect: life.needsReconnect,
       status: life.status,
+      authMode,
+      hasRefreshToken,
+      autoRefreshEligible: life.canAutoRefresh,
+      lastRefreshedAtMs: Number(rec?.lastRefreshedAtMs || 0) || 0,
+      refreshError: String(rec?.refreshError || ''),
       expiredReason: life.active ? '' : (rec?.expiredReason || ''),
       expiresAtMs: life.expiresAtMs,
       ttlRemainingMs: life.ttlRemainingMs,

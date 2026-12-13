@@ -79,6 +79,9 @@ export function getPackStandingRulePresets(pack = null) {
 const EXPLICIT_EXTERNAL_SEND_TOOLS = new Set([
   'ws_gmail_send_draft',
 ]);
+const EXPLICIT_CREDENTIAL_TOOLS = new Set([
+  'browser_request_credential_fill',
+]);
 
 const FINANCIAL_TOOL_RE = /(?:^|[_.:-])(pay|payment|payout|transfer|wire|upi|bank|billing|invoice|charge|refund|checkout|purchase|order|wallet|card|razorpay|stripe)(?:$|[_.:-])/i;
 const FINANCIAL_TEXT_RE = /\b(?:payment|pay\s+now|checkout|place\s+order|confirm\s+order|bank\s+transfer|wire\s+transfer|upi|neft|rtgs|imps|iban|ifsc|razorpay|stripe|credit\s+card|debit\s+card|wallet\s+debit|billing|invoice\s+pay)\b/i;
@@ -188,7 +191,7 @@ export function classifyHardBlockedAction(toolName = '', args = {}, meta = {}) {
   }
 
   // 3. Credentials & Auth
-  if (CREDENTIAL_TOOL_RE.test(combinedName)) {
+  if (EXPLICIT_CREDENTIAL_TOOLS.has(cleanTool) || CREDENTIAL_TOOL_RE.test(combinedName)) {
     return {
       hardBlocked: true,
       category: 'credential',

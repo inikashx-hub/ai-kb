@@ -32,7 +32,7 @@ import {
   verifySignedSessionToken,
   createSignedSessionToken,
 } from './web/lib/duet-core.mjs';
-import { makeThreadUid } from './web/lib/project-core.mjs';
+import { makeThreadUid, normalizeMemoryEntries } from './web/lib/project-core.mjs';
 import {
   DEFAULT_PROACTIVITY_CALIBRATION,
   DEFAULT_PROSPECTIVE_INTENTIONS,
@@ -87,6 +87,11 @@ import {
   createEdgeStateCore,
   wrapNodeSqlite,
 } from './web/lib/edge-storage-core.mjs';
+import {
+  getOnePasswordStatus,
+  listOnePasswordItems,
+} from './server-onepassword.mjs';
+import { normalizeStandingRuleAuditLog } from './web/lib/standing-rules-core.mjs';
 
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
 
@@ -460,6 +465,12 @@ export function createLocalEdgeRouter({
     markVaultedSlotExpiredAsync,
     deleteVaultedSlotTokenAsync,
     resolveVaultedTokensAsync,
+    loadCredentialVaultAsync,
+    listCredentialEntriesSync,
+    listCredentialEntriesAsync,
+    upsertCredentialEntryAsync,
+    deleteCredentialEntryAsync,
+    getCredentialEntryForServerAsync,
     saveScheduleDigestPayload,
     refreshScheduleDigestFromVaultAsync,
     listOutboxItems,
@@ -484,6 +495,7 @@ export function createLocalEdgeRouter({
   } = edgeCore;
 
   void loadWorkspaceVaultAsync().catch(() => {});
+  void loadCredentialVaultAsync().catch(() => {});
 
   const getProactiveCalibration = () => {
     try {
@@ -2344,6 +2356,119 @@ export function createLocalEdgeRouter({
     }
   });
 
+  router.get('/credentials', requireAuth, async (req, res) => {
+    const targetUrl = String(req.query.url || '').trim();
+    const entries = await listCredentialEntriesAsync({ targetUrl });
+    return res.json({
+      ok: true,
+      entries,
+      onepassword: getOnePasswordStatus(process.env),
+    });
+  });
+
+  router.post('/credentials', requireAuth, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const out = await upsertCredentialEntryAsync(body);
+    if (!out.ok) {
+      return res.status(400).json({ error: out.error });
+    }
+    return res.status(body.id ? 200 : 201).json({
+      ok: true,
+      entry: out.entry,
+      entries: out.entries,
+    });
+  });
+
+  router.delete('/credentials/:id', requireAuth, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const out = await deleteCredentialEntryAsync(id);
+    return res.json({
+      ok: true,
+      removed: out.removed,
+      entries: out.entries,
+    });
+  });
+
+  router.get('/credentials/onepassword/status', requireAuth, (_req, res) => {
+    return res.json({ ok: true, ...getOnePasswordStatus(process.env) });
+  });
+
+  router.get('/credentials/onepassword/items', requireAuth, async (req, res) => {
+    try {
+      const vaultId = String(req.query.vaultId || '').trim();
+      const out = await listOnePasswordItems({ env: process.env, vaultId, fetchImpl });
+      return res.status(out.configured ? 200 : 503).json({ ok: out.configured, ...out });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: String(err?.message || 'Failed to query 1Password items.') });
+    }
+  });
+
+  router.post('/credentials/approval-challenge', requireAuth, (req, res) => {
+    const challenge = randomTokenBase64Url(32);
+    const nowMs = Date.now();
+    db.prepare('DELETE FROM auth_challenges WHERE expires_at_ms < ?').run(nowMs);
+    db.prepare("INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'credential_inject', ?, '{}')").run(
+      challenge,
+      nowMs + 180_000
+    );
+    const { hostname } = getRequestOriginInfo(req);
+    const creds = db.prepare('SELECT credential_id, transports_json FROM passkeys').all();
+    return res.json({
+      ok: true,
+      passkeyRequired: creds.length > 0,
+      challenge,
+      rpId: hostname,
+      allowCredentials: creds.map(c => {
+        let transports = [];
+        try { transports = JSON.parse(c.transports_json || '[]'); } catch {}
+        return { id: c.credential_id, type: 'public-key', transports };
+      }),
+    });
+  });
+
+  const getPasskeyCount = () => {
+    const row = db.prepare('SELECT COUNT(*) AS cnt FROM passkeys').get();
+    return Number(row?.cnt || 0);
+  };
+
+  const verifyCredentialApprovalPasskey = async (req, assertion = null) => {
+    const body = assertion && typeof assertion === 'object' ? assertion : {};
+    const credentialId = String(body.id || body.rawId || '').trim();
+    const challenge = String(body.challenge || '').trim();
+    if (!credentialId || !challenge) {
+      return { ok: false, error: 'Passkey assertion and challenge are required to inject credentials.' };
+    }
+    const chRow = db
+      .prepare("SELECT challenge FROM auth_challenges WHERE challenge = ? AND kind = 'credential_inject' AND expires_at_ms >= ?")
+      .get(challenge, Date.now());
+    if (!chRow) {
+      return { ok: false, error: 'Expired or invalid credential authorization challenge.' };
+    }
+    db.prepare('DELETE FROM auth_challenges WHERE challenge = ?').run(challenge);
+    const pk = db.prepare('SELECT * FROM passkeys WHERE credential_id = ?').get(credentialId);
+    if (!pk) {
+      return { ok: false, error: 'Registered passkey credential not found.' };
+    }
+    const resp = body.response || {};
+    const { hostname } = getRequestOriginInfo(req);
+    const ver = await verifyPasskeyAssertionResponse({
+      clientDataJSONB64U: resp.clientDataJSON,
+      authenticatorDataB64U: resp.authenticatorData,
+      signatureB64U: resp.signature,
+      expectedChallenge: challenge,
+      expectedOrigins: getAllowedOriginsForReq(req),
+      expectedRpIds: [hostname, 'localhost', '127.0.0.1'],
+      publicKeySpki: pk.public_key_spki,
+      algorithm: Number(pk.algorithm || -7),
+      previousSignCount: Number(pk.sign_count || 0),
+    });
+    if (!ver.ok) {
+      return { ok: false, error: ver.error || 'Passkey verification failed.' };
+    }
+    db.prepare('UPDATE passkeys SET sign_count = ? WHERE credential_id = ?').run(ver.signCount, credentialId);
+    return { ok: true, credentialId };
+  };
+
   router.get('/jobs', requireAuth, (_req, res) => {
     const jobs = serverJobStore ? serverJobStore.listJobs([]) : [];
     res.json({ ok: true, jobs });
@@ -2991,6 +3116,14 @@ export function createLocalEdgeRouter({
     upsertWorkspaceVaultTokensAsync,
     markVaultedSlotExpiredAsync,
     deleteVaultedSlotTokenAsync,
+    loadCredentialVaultAsync,
+    listCredentialEntriesSync,
+    listCredentialEntriesAsync,
+    upsertCredentialEntryAsync,
+    deleteCredentialEntryAsync,
+    getCredentialEntryForServerAsync,
+    getPasskeyCount,
+    verifyCredentialApprovalPasskey,
     refreshScheduleDigestFromVaultAsync,
     ingestCanonicalEventAsync,
     runEventIngestionPassAsync,

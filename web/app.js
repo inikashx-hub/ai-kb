@@ -6049,6 +6049,11 @@ let edgeRoutines = [];
 let edgeOutboxItems = [];
 let edgeFollowups = [];
 let edgeLocalNodeState = { node: null, lease: null };
+let edgeCredentialEntries = [];
+let edgeOnePasswordStatus = { available: false, sdkConfigured: false, connectConfigured: false, mode: "none" };
+let edgeOnePasswordItems = [];
+let edgeWorkspaceOauthStatus = { googleOfflineConfigured: false, mode: "firebase_popup", redirectUri: "" };
+let credVaultFormOpen = false;
 let tasksFollowupFormOpen = false;
 let edgeQuotaSummary = null;
 let edgePushSubscribed = false;
@@ -6237,6 +6242,13 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     workspaceTokensUrl: `${base}/workspace/tokens`,
     workspaceTokenDeleteUrl: slot => `${base}/workspace/tokens/${encodeURIComponent(slot)}`,
     workspaceSyncDigestUrl: `${base}/workspace/sync-digest`,
+    workspaceOauthStatusUrl: isLocalExpress ? resolveSiteUrl("api/workspace/oauth/status") : `${base}/workspace/oauth/status`,
+    workspaceOauthUrl: isLocalExpress ? resolveSiteUrl("api/workspace/oauth/url") : "",
+    credentialsUrl: `${base}/credentials`,
+    credentialDeleteUrl: id => `${base}/credentials/${encodeURIComponent(id)}`,
+    onePasswordStatusUrl: `${base}/credentials/onepassword/status`,
+    onePasswordItemsUrl: `${base}/credentials/onepassword/items`,
+    credentialApprovalChallengeUrl: `${base}/credentials/approval-challenge`,
     edgeJobsListUrl: isLocalExpress ? `${base}/jobs` : jobsUrl,
     jobsUrl,
     runsUrl: isLocalExpress ? resolveSiteUrl("api/runs") : `${base}/runs`,
@@ -7513,6 +7525,11 @@ function handleEdgeWsMessage(raw) {
     return;
   }
 
+  if (msg.type === "credential_vault_updated") {
+    void refreshCredentialVaultPanel({ quiet: true });
+    return;
+  }
+
   if (msg.type === "schedule_digest_updated") {
     if (hasAnyWorkspaceConnection({ pack: getActiveDomainPack() })) {
       void refreshWorkspaceMorningBrief({ syncDigest: false });
@@ -7754,6 +7771,7 @@ function openAuthWorkspaceModal() {
   if (modal) modal.classList.remove("hidden");
   if (btn) btn.setAttribute("aria-expanded", "true");
   setAuthModalNotice("");
+  void refreshWorkspaceOauthStatus().then(() => renderWorkspaceAccountsPanel());
   renderWorkspaceAccountsPanel();
   void refreshEdgeAuthStatus({ hydrateIfAuthenticated: false }).then(() => {
     renderAuthWorkspaceModal();
@@ -7761,6 +7779,7 @@ function openAuthWorkspaceModal() {
       void loadEdgePasskeys();
       void refreshPushSubscriptionState();
       void refreshCompanionNodeStatus();
+      void refreshCredentialVaultPanel({ quiet: true });
     }
   });
   renderAuthWorkspaceModal();
@@ -7885,6 +7904,7 @@ function renderAuthWorkspaceModal() {
     void checkServerProjectHealth().then(() => renderContainerRuntimeStatus());
   }
   renderCompanionNodePanel();
+  renderCredentialVaultPanel();
 }
 
 async function hydrateAuthenticatedWorkspace(endpoints) {
@@ -7921,6 +7941,10 @@ async function hydrateAuthenticatedWorkspace(endpoints) {
   await loadEdgePasskeys();
   await refreshPushSubscriptionState();
   await refreshCompanionNodeStatus();
+  await Promise.all([
+    refreshWorkspaceOauthStatus(),
+    refreshCredentialVaultPanel({ quiet: true }),
+  ]);
   updateTopbarAuthBadge();
   renderWorkspaceAccountsPanel();
   renderTutorRoutingPopover();
@@ -8297,6 +8321,10 @@ async function lockEdgeWorkspace() {
   };
   edgeWebhookCreatedBanner = null;
   edgeLocalNodeState = { node: null, lease: null };
+  edgeCredentialEntries = [];
+  edgeOnePasswordItems = [];
+  credVaultFormOpen = false;
+  clearCredentialFormInputs();
   edgeUseExpressRelay = false;
   edgeWsStatus = "locked";
   closeEdgeWebSocket();
@@ -13372,7 +13400,10 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
   const runtimeLabel = pending.runtime === "worker" ? "Cloudflare Worker" : pending.runtime === "browser" ? "Browser Mode" : "Express Server";
   const isSandboxApproval = pending.category === "sandbox" || Boolean(pending.isClientSandbox) || clar.approvalCategory === "sandbox" || clar.kind === "client_tool_request";
   const isHttpFallbackApproval = pending.category === "browser_http_fallback" || clar.approvalCategory === "browser_http_fallback";
-  const badgeText = isHttpFallbackApproval
+  const isCredentialApproval = pending.category === "credential_injection" || clar.approvalCategory === "credential_injection" || pending.rawToolName === "browser_request_credential_fill";
+  const badgeText = isCredentialApproval
+    ? "PASSKEY CREDENTIAL GATE"
+    : isHttpFallbackApproval
     ? "BROWSER HTTP FALLBACK GATE"
     : pending.category === "workspace"
     ? "GOOGLE WORKSPACE APPROVAL"
@@ -13398,6 +13429,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
   const hardBlockText = pending.hardBlockReason || initialRuleDraft.reason || "This action belongs to a non-overridable locked category.";
   const hasTaintPause = Boolean(pending.taintSuspendedRule || pending.taintSuspendedReason);
   const canPromoteRule = Boolean(
+    !isCredentialApproval &&
     !isHttpFallbackApproval &&
     !pending.dlpWarning &&
     !isHardBlockedRule &&
@@ -13405,7 +13437,10 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
     pending.promotionEligible !== false &&
     initialRuleDraft.eligible
   );
-  const ttlSelectId = `promoteTtlSel_${String(pending.approvalId || "cur").replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const safeApprovalDomId = String(pending.approvalId || "cur").replace(/[^a-zA-Z0-9_-]/g, "");
+  const ttlSelectId = `promoteTtlSel_${safeApprovalDomId}`;
+  const credSelectId = `credApprovalSel_${safeApprovalDomId}`;
+  const initialCandidates = Array.isArray(pending.candidateEntries) ? pending.candidateEntries : [];
 
   containerEl.innerHTML = `
     <div class="tutor-mcp-approval-box" data-testid="mcp-approval-banner">
@@ -13425,6 +13460,15 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
       ${pending.dlpWarning ? `<div class="tutor-dlp-warning-box" role="alert"><span class="meta-tag warn">DLP REVIEW</span> <span>${escapeHtml(pending.dlpWarning)}</span></div>` : ""}
       ${isHardBlockedRule ? `<div class="standing-rule-hardblock-box" role="note"><strong>Locked Category (${escapeHtml(hardBlockCategoryTitle)})</strong> · ${escapeHtml(hardBlockText)}</div>` : ""}
       ${!isHardBlockedRule && hasTaintPause ? `<div class="standing-rule-taint-box" role="note"><strong>Standing Rule Paused (Tainted Turn)</strong> · ${escapeHtml(pending.taintSuspendedReason || "Untrusted external content ingested earlier in this turn requires manual approval.")}</div>` : ""}
+      ${isCredentialApproval ? `
+        <div class="cred-approval-panel" data-role="cred-approval-panel">
+          <div class="meta">Zero-exposure injection: secrets are verified against the active tab origin on the server and typed via CDP without entering LLM context.</div>
+          <div class="cred-approval-row">
+            <label for="${credSelectId}">Vault Credential</label>
+            <select id="${credSelectId}" data-role="cred-entry-select"></select>
+          </div>
+        </div>
+      ` : ""}
       ${showBrowserControls ? `
         <div class="duet-browser-preview-wrap ${safePreviewImg ? "" : "hidden"}" data-role="browser-preview-wrap">
           ${safePreviewImg ? `<img class="duet-browser-preview-img" src="${safePreviewImg}" alt="Cloud Browser viewport preview" />` : `<img class="duet-browser-preview-img hidden" alt="Cloud Browser viewport preview" />`}
@@ -13436,7 +13480,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
       <div class="meta err-txt hidden" data-role="error" role="status"></div>
       <div class="meta hidden" data-role="browser-preview-status" role="status"></div>
       <div class="tutor-mcp-approval-actions">
-        <button type="button" class="good-btn" data-role="approve">${isHttpFallbackApproval ? "Proceed with HTTP Fetch" : "Approve &amp; Run"}</button>
+        <button type="button" class="good-btn" data-role="approve">${isCredentialApproval ? "Authorize with Passkey &amp; Inject" : isHttpFallbackApproval ? "Proceed with HTTP Fetch" : "Approve &amp; Run"}</button>
         ${canPromoteRule ? `<button type="button" class="batch-btn" data-role="promote-toggle" aria-expanded="false">Always Allow Matching...</button>` : ""}
         ${showBrowserControls ? `<button type="button" class="batch-btn" data-role="browser-preview">Preview Viewport</button><button type="button" class="batch-btn" data-role="browser-reextract" title="${escapeHtml(reextractTitle)}">${reextractLabel}</button>` : ""}
         <button type="button" class="rec-btn" data-role="deny">Deny</button>
@@ -13477,6 +13521,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
   const promoteTtlSel = containerEl.querySelector('[data-role="promote-ttl"]');
   const promoteSaveRunBtn = containerEl.querySelector('[data-role="promote-save-run"]');
   const promoteErrEl = containerEl.querySelector('[data-role="promote-error"]');
+  const credSelectEl = containerEl.querySelector('[data-role="cred-entry-select"]');
 
   let rawMode = fields.length === 0;
   if (rawTa) rawTa.value = argsFormatted;
@@ -13702,8 +13747,53 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
     reextractBtn.onclick = () => void runReextractFetch(false);
   }
 
+  const populateCredentialSelect = (items = []) => {
+    if (!credSelectEl) return;
+    const prev = String(credSelectEl.value || pending.args?.entryId || "").trim();
+    credSelectEl.innerHTML = "";
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) {
+      const emptyOpt = document.createElement("option");
+      emptyOpt.value = "";
+      emptyOpt.textContent = "No matching vault credential — add one in Sign In -> Credential Vault";
+      credSelectEl.appendChild(emptyOpt);
+      return;
+    }
+    list.forEach(item => {
+      const opt = document.createElement("option");
+      opt.value = item.id || "";
+      const srcTag = item.provider === "onepassword" ? "1Password" : "Encrypted Vault";
+      const totpTag = item.hasTotp ? " + TOTP" : "";
+      opt.textContent = `${item.label || item.id} (${item.usernameHint || "saved"} · ${srcTag}${totpTag})`;
+      credSelectEl.appendChild(opt);
+    });
+    if (prev && list.some(it => it.id === prev)) {
+      credSelectEl.value = prev;
+    }
+  };
+
+  if (isCredentialApproval && credSelectEl) {
+    populateCredentialSelect(initialCandidates);
+    credSelectEl.onchange = () => {
+      const entryCtrl = fieldInputs.get("entryId")?.ctrl;
+      if (entryCtrl && credSelectEl.value) {
+        entryCtrl.value = credSelectEl.value;
+      }
+    };
+    const endpoints = getUnifiedEdgeEndpoints();
+    if (isEdgeAuthActive() && endpoints?.credentialsUrl) {
+      const targetUrl = String(pending.args?.url || "").trim();
+      const q = targetUrl ? `${endpoints.credentialsUrl}?url=${encodeURIComponent(targetUrl)}` : endpoints.credentialsUrl;
+      void edgeFetchJson(q).then(r => {
+        if (!credSelectEl.isConnected) return;
+        const serverList = Array.isArray(r.data?.entries) ? r.data.entries : [];
+        if (serverList.length) populateCredentialSelect(serverList);
+      }).catch(() => {});
+    }
+  }
+
   if (approveBtn) {
-    approveBtn.onclick = () => {
+    approveBtn.onclick = async () => {
       const res = rawMode
         ? validateEditedToolArgs(schema, rawTa?.value || "{}")
         : collectFormArgs();
@@ -13715,7 +13805,33 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
         return;
       }
       if (errEl) errEl.classList.add("hidden");
-      onApprove?.(res.args);
+      if (!isCredentialApproval) {
+        onApprove?.(res.args);
+        return;
+      }
+      const chosenEntryId = String(credSelectEl?.value || res.args?.entryId || "").trim();
+      if (!chosenEntryId) {
+        if (errEl) {
+          errEl.textContent = "Select or add a matching credential in Sign In -> Credential Vault before approving.";
+          errEl.classList.remove("hidden");
+        }
+        return;
+      }
+      const nextArgs = { ...(res.args || {}), entryId: chosenEntryId };
+      approveBtn.disabled = true;
+      const origLabel = approveBtn.textContent;
+      approveBtn.textContent = "Verifying Passkey...";
+      try {
+        const authRes = await promptCredentialApprovalPasskey();
+        onApprove?.(nextArgs, { entryId: chosenEntryId, passkeyAssertion: authRes.passkeyAssertion });
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err?.message || "Passkey verification cancelled.";
+          errEl.classList.remove("hidden");
+        }
+        approveBtn.disabled = false;
+        approveBtn.textContent = origLabel;
+      }
     };
   }
 
@@ -13852,7 +13968,7 @@ function renderTutorWaitSteerBanner(thread) {
     if ((clar.kind === "mcp_write_approval" || clar.kind === "client_tool_request") && clar.pendingToolAction) {
       const pending = clar.pendingToolAction;
       mountMcpApprovalEditor(banner, pending, clar, {
-        onApprove: args => void resolveMcpToolApproval(thread.id, { approved: true, args }),
+        onApprove: (args, extra = {}) => void resolveMcpToolApproval(thread.id, { approved: true, args, ...extra }),
         onDeny: () => void resolveMcpToolApproval(thread.id, { approved: false }),
       });
       return;
@@ -16047,7 +16163,7 @@ async function consumeProjectChatSseStream(resp, {
   return { pausedToolApproval };
 }
 
-async function resolveMcpToolApproval(threadId, { approved = false, args = undefined } = {}) {
+async function resolveMcpToolApproval(threadId, { approved = false, args = undefined, entryId = "", passkeyAssertion = null } = {}) {
   const threads = loadProjectThreads();
   const thread = threads.find(t => t.id === threadId);
   if (!thread || getRunningThreadIdSet(threads).has(thread.id)) return;
@@ -16316,11 +16432,18 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
           approvalId: pending.approvalId || "",
           approved: Boolean(approved),
           args,
+          ...(entryId ? { entryId } : {}),
+          ...(passkeyAssertion ? { passkeyAssertion } : {}),
           ...(clientSandboxResult ? { sandboxResult: clientSandboxResult } : {}),
         }),
       });
       const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data.error || `Failed to resolve tool (${resp.status})`);
+      if (!resp.ok) {
+        if (resp.status === 401 || data.passkeyRequired) {
+          thread.clarification = clar;
+        }
+        throw new Error(data.error || `Failed to resolve tool (${resp.status})`);
+      }
       await pollBackgroundJob(thread.id, targetNode.id, jobId, pollBase);
     } catch (err) {
       targetNode.isStreaming = false;
@@ -16359,11 +16482,16 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
         approvalId: pending.approvalId,
         approved: Boolean(approved),
         args,
+        ...(entryId ? { entryId } : {}),
+        ...(passkeyAssertion ? { passkeyAssertion } : {}),
         ...(clientSandboxResult ? { sandboxResult: clientSandboxResult } : {}),
       }),
     });
     if (!resp.ok) {
       const errJson = await resp.json().catch(() => ({}));
+      if (resp.status === 401 || errJson.passkeyRequired) {
+        thread.clarification = clar;
+      }
       throw new Error(errJson.error || `Server returned HTTP ${resp.status}`);
     }
     const { pausedToolApproval } = await consumeProjectChatSseStream(resp, {
@@ -19847,7 +19975,7 @@ function renderWaitingThreadsList(rootEl, { threads = null, emptyHtml = "" } = {
       body.appendChild(resBtn);
     } else if ((clar.kind === "mcp_write_approval" || clar.kind === "client_tool_request") && clar.pendingToolAction) {
       mountMcpApprovalEditor(body, clar.pendingToolAction, clar, {
-        onApprove: args => void resolveMcpToolApproval(th.id, { approved: true, args }),
+        onApprove: (args, extra = {}) => void resolveMcpToolApproval(th.id, { approved: true, args, ...extra }),
         onDeny: () => void resolveMcpToolApproval(th.id, { approved: false }),
       });
     } else {
@@ -22667,6 +22795,18 @@ function initAuthWorkspaceModalListeners() {
   bindClick("nodeRenewBtn", () => void renewCompanionNode());
   bindClick("nodeRevokeBtn", () => void revokeCompanionNode());
   bindClick("nodeCmdValidateBtn", () => void validateCompanionNodeCmd());
+  bindClick("credVaultRefreshBtn", () => void refreshCredentialVaultPanel({ quiet: false }));
+  bindClick("credVaultToggleFormBtn", () => toggleCredentialVaultForm());
+  bindClick("credCancelBtn", () => toggleCredentialVaultForm(false));
+  bindClick("credOpBrowseBtn", () => void browseOnePasswordItems());
+  bindClick("credOpBindBtn", () => void bindOnePasswordEntry());
+  const credFormEl = document.getElementById("credVaultAddForm");
+  if (credFormEl) {
+    credFormEl.addEventListener("submit", ev => {
+      ev.preventDefault();
+      void saveLocalVaultCredential();
+    });
+  }
 
   const bindEnter = (id, fn) => {
     const el = document.getElementById(id);
@@ -23709,6 +23849,392 @@ function setWsAccountsNotice(msg = "", kind = "info") {
   el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
 }
 
+function setCredVaultNotice(msg = "", kind = "info") {
+  const el = document.getElementById("credVaultNotice");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+function clearCredentialFormInputs() {
+  ["credLabelInput", "credOriginsInput", "credUserInput", "credPassInput", "credTotpInput"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
+}
+
+function toggleCredentialVaultForm(forceState = null) {
+  credVaultFormOpen = typeof forceState === "boolean" ? forceState : !credVaultFormOpen;
+  if (!credVaultFormOpen) clearCredentialFormInputs();
+  renderCredentialVaultPanel();
+  if (credVaultFormOpen) {
+    document.getElementById("credLabelInput")?.focus();
+  }
+}
+
+async function refreshWorkspaceOauthStatus() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.workspaceOauthStatusUrl) return edgeWorkspaceOauthStatus;
+  try {
+    const resp = await edgeRelayAwareFetch(endpoints.workspaceOauthStatusUrl, {
+      method: "GET",
+      headers: edgeAuthHeaders(),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data) {
+      edgeWorkspaceOauthStatus = {
+        googleOfflineConfigured: Boolean(data.googleOfflineConfigured ?? data.configured),
+        mode: String(data.mode || "firebase_popup"),
+        redirectUri: String(data.redirectUri || data.callbackUrl || ""),
+      };
+    }
+  } catch {}
+  return edgeWorkspaceOauthStatus;
+}
+
+async function refreshCredentialVaultPanel({ quiet = true } = {}) {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.credentialsUrl) {
+    edgeCredentialEntries = [];
+    renderCredentialVaultPanel();
+    return;
+  }
+  try {
+    const res = await edgeFetchJson(endpoints.credentialsUrl);
+    if (res.ok && res.data?.ok) {
+      edgeCredentialEntries = Array.isArray(res.data.entries) ? res.data.entries : [];
+      if (res.data.onepassword) edgeOnePasswordStatus = res.data.onepassword;
+      if (!quiet) setCredVaultNotice(`Loaded ${edgeCredentialEntries.length} vaulted credential(s).`, "info");
+    } else if (!quiet) {
+      setCredVaultNotice(res.data?.error || "Failed to load Credential Vault.", "err");
+    }
+  } catch (err) {
+    if (!quiet) setCredVaultNotice(err?.message || "Failed to load Credential Vault.", "err");
+  }
+  renderCredentialVaultPanel();
+}
+
+function renderCredentialVaultPanel() {
+  const panel = document.getElementById("authCredentialVaultPanel");
+  const summaryEl = document.getElementById("credVaultSummaryLine");
+  const opStatusEl = document.getElementById("credOpStatusLine");
+  const opBrowseBtn = document.getElementById("credOpBrowseBtn");
+  const listEl = document.getElementById("credVaultList");
+  const formEl = document.getElementById("credVaultAddForm");
+  const toggleBtn = document.getElementById("credVaultToggleFormBtn");
+  if (!panel) return;
+  const signedIn = isEdgeAuthActive();
+  panel.classList.toggle("hidden", !signedIn);
+  if (!signedIn) return;
+
+  if (summaryEl) {
+    const count = edgeCredentialEntries.length;
+    const pkCount = Number(edgeAuthState.passkeyCount || edgePasskeys.length || 0);
+    const gateLabel = pkCount > 0 ? "Passkey-gated CDP injection" : "Add a Passkey above for hardware biometric gating";
+    summaryEl.textContent = `${count} entr${count === 1 ? "y" : "ies"} · ${gateLabel}`;
+  }
+  if (opStatusEl && opBrowseBtn) {
+    const op = edgeOnePasswordStatus || {};
+    const opActive = Boolean(op.configured || op.available || op.serviceAccountConfigured || op.connectConfigured);
+    if (opActive) {
+      const modeDesc = op.serviceAccountConfigured && op.connectConfigured
+        ? "SDK + Connect Server active"
+        : op.serviceAccountConfigured || op.mode === "sdk"
+          ? "1Password Service Account SDK active"
+          : "1Password Connect Server active";
+      opStatusEl.textContent = `1Password: ${modeDesc}`;
+      opBrowseBtn.classList.remove("hidden");
+    } else {
+      opStatusEl.textContent = "1Password bridge: unconfigured (optional OP_SERVICE_ACCOUNT_TOKEN or OP_CONNECT_HOST/OP_CONNECT_TOKEN) · Built-in encrypted vault ready";
+      opBrowseBtn.classList.add("hidden");
+      document.getElementById("credOpPickerRow")?.classList.add("hidden");
+    }
+  }
+  if (formEl) formEl.classList.toggle("hidden", !credVaultFormOpen);
+  if (toggleBtn) toggleBtn.textContent = credVaultFormOpen ? "Close Form" : "+ Add Credential";
+  if (!listEl) return;
+  listEl.innerHTML = "";
+  if (!edgeCredentialEntries.length) {
+    listEl.innerHTML = `<div class="meta">No saved login credentials yet. Add an entry above or bind a 1Password item.</div>`;
+    return;
+  }
+  edgeCredentialEntries.forEach(entry => {
+    const row = document.createElement("div");
+    row.className = "cred-vault-row";
+    row.dataset.credId = entry.id;
+    const originsArr = Array.isArray(entry.allowedOrigins) ? entry.allowedOrigins : (Array.isArray(entry.origins) ? entry.origins : []);
+    const originsText = originsArr.length ? originsArr.join(", ") : "no origins";
+    const srcText = entry.provider === "onepassword" ? "1Password" : "AES-256-GCM";
+    const totpPart = entry.hasTotp ? `<span class="cred-vault-meta-sep">TOTP ready</span>` : "";
+    const info = document.createElement("div");
+    info.className = "cred-vault-info";
+    info.innerHTML = `
+      <div class="cred-vault-title">
+        <strong>${escapeHtml(entry.label || "Saved Credential")}</strong>
+        <span class="meta-tag ${entry.provider === "onepassword" ? "accent" : "hit"}">${escapeHtml(srcText)}</span>
+      </div>
+      <div class="cred-vault-meta">
+        <span>${escapeHtml(entry.usernameHint || "masked user")}</span>
+        <span class="cred-vault-meta-sep">${escapeHtml(originsText)}</span>
+        ${totpPart}
+      </div>`;
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "rec-btn";
+    delBtn.textContent = "Remove";
+    delBtn.setAttribute("aria-label", `Remove ${entry.label || "credential"}`);
+    delBtn.onclick = () => void deleteVaultCredential(entry.id, entry.label);
+    row.appendChild(info);
+    row.appendChild(delBtn);
+    listEl.appendChild(row);
+  });
+}
+
+async function saveLocalVaultCredential() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.credentialsUrl) {
+    return setCredVaultNotice("Sign in first to save credentials.", "err");
+  }
+  const label = document.getElementById("credLabelInput")?.value.trim() || "";
+  const originsRaw = document.getElementById("credOriginsInput")?.value.trim() || "";
+  const username = document.getElementById("credUserInput")?.value.trim() || "";
+  const password = document.getElementById("credPassInput")?.value || "";
+  const totpSecret = document.getElementById("credTotpInput")?.value.trim() || "";
+  const allowedOrigins = originsRaw.split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
+  if (!label || !allowedOrigins.length || !username || !password) {
+    return setCredVaultNotice("Label, allowed origin, username, and password are required.", "err");
+  }
+  const saveBtn = document.getElementById("credSaveBtn");
+  if (saveBtn) saveBtn.disabled = true;
+  setCredVaultNotice("Encrypting and saving credential...", "info");
+  try {
+    const res = await edgeFetchJson(endpoints.credentialsUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: "builtin",
+        label,
+        allowedOrigins,
+        username,
+        password,
+        ...(totpSecret ? { totpSecret } : {}),
+      }),
+    });
+    if (!res.ok || !res.data?.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    clearCredentialFormInputs();
+    credVaultFormOpen = false;
+    edgeCredentialEntries = Array.isArray(res.data.entries) ? res.data.entries : edgeCredentialEntries;
+    setCredVaultNotice(`Saved "${label}" to encrypted Credential Vault (plaintext never retained in browser).`, "ok");
+    renderCredentialVaultPanel();
+  } catch (err) {
+    setCredVaultNotice(err?.message || "Failed to save credential.", "err");
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
+  }
+}
+
+async function deleteVaultCredential(id, label = "") {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.credentialDeleteUrl) return;
+  try {
+    const res = await edgeFetchJson(endpoints.credentialDeleteUrl(id), { method: "DELETE" });
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    edgeCredentialEntries = Array.isArray(res.data?.entries) ? res.data.entries : edgeCredentialEntries.filter(e => e.id !== id);
+    setCredVaultNotice(`Removed "${label || id}".`, "info");
+    renderCredentialVaultPanel();
+  } catch (err) {
+    setCredVaultNotice(err?.message || "Failed to remove credential.", "err");
+  }
+}
+
+async function browseOnePasswordItems() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.onePasswordItemsUrl) return;
+  const pickerRow = document.getElementById("credOpPickerRow");
+  const selectEl = document.getElementById("credOpItemSelect");
+  setCredVaultNotice("Fetching 1Password items...", "info");
+  try {
+    const res = await edgeFetchJson(endpoints.onePasswordItemsUrl);
+    if (!res.ok || !res.data?.ok) throw new Error(res.data?.error || "1Password bridge unavailable.");
+    edgeOnePasswordItems = Array.isArray(res.data.items) ? res.data.items : [];
+    if (!edgeOnePasswordItems.length) {
+      setCredVaultNotice("No Login items found in connected 1Password vault.", "info");
+      if (pickerRow) pickerRow.classList.add("hidden");
+      return;
+    }
+    if (selectEl) {
+      selectEl.innerHTML = "";
+      edgeOnePasswordItems.forEach((item, idx) => {
+        const opt = document.createElement("option");
+        opt.value = String(idx);
+        const vaultSuffix = item.vaultName ? ` · ${item.vaultName}` : "";
+        opt.textContent = `${item.title || item.id || item.itemId}${vaultSuffix}`;
+        selectEl.appendChild(opt);
+      });
+    }
+    if (pickerRow) pickerRow.classList.remove("hidden");
+    const first = edgeOnePasswordItems[0];
+    const origInp = document.getElementById("credOpOriginsInput");
+    const getOriginsArr = it => (Array.isArray(it?.allowedOrigins) ? it.allowedOrigins : (Array.isArray(it?.origins) ? it.origins : []));
+    if (origInp) {
+      origInp.value = getOriginsArr(first).join(", ");
+    }
+    if (selectEl && origInp) {
+      selectEl.onchange = () => {
+        const chosen = edgeOnePasswordItems[Number(selectEl.value)];
+        origInp.value = getOriginsArr(chosen).join(", ");
+      };
+    }
+    setCredVaultNotice(`Loaded ${edgeOnePasswordItems.length} 1Password item(s).`, "ok");
+  } catch (err) {
+    setCredVaultNotice(err?.message || "Failed to list 1Password items.", "err");
+  }
+}
+
+async function bindOnePasswordEntry() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  const selectEl = document.getElementById("credOpItemSelect");
+  const origInp = document.getElementById("credOpOriginsInput");
+  if (!isEdgeAuthActive() || !endpoints?.credentialsUrl || !selectEl) return;
+  const chosen = edgeOnePasswordItems[Number(selectEl.value)];
+  if (!chosen) return setCredVaultNotice("Select a 1Password item first.", "err");
+  const allowedOrigins = String(origInp?.value || "").split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
+  if (!allowedOrigins.length) {
+    return setCredVaultNotice("Specify at least one allowed https:// origin for this 1Password item.", "err");
+  }
+  const bindBtn = document.getElementById("credOpBindBtn");
+  if (bindBtn) bindBtn.disabled = true;
+  try {
+    const res = await edgeFetchJson(endpoints.credentialsUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: "onepassword",
+        label: chosen.title || chosen.id || chosen.itemId,
+        allowedOrigins,
+        opTitle: chosen.title || chosen.vaultName || "1Password Item",
+        opVaultId: chosen.vaultId,
+        opItemId: chosen.id || chosen.itemId,
+      }),
+    });
+    if (!res.ok || !res.data?.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    edgeCredentialEntries = Array.isArray(res.data.entries) ? res.data.entries : edgeCredentialEntries;
+    document.getElementById("credOpPickerRow")?.classList.add("hidden");
+    setCredVaultNotice(`Bound 1Password item "${chosen.title}" with strict origin allowlist.`, "ok");
+    renderCredentialVaultPanel();
+  } catch (err) {
+    setCredVaultNotice(err?.message || "Failed to bind 1Password item.", "err");
+  } finally {
+    if (bindBtn) bindBtn.disabled = false;
+  }
+}
+
+async function promptCredentialApprovalPasskey() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.credentialApprovalChallengeUrl) {
+    throw new Error("Sign in to authorize credential injection.");
+  }
+  const res = await edgeFetchJson(endpoints.credentialApprovalChallengeUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!res.ok || !res.data?.ok) {
+    throw new Error(res.data?.error || `Unable to obtain approval challenge (${res.status}).`);
+  }
+  if (!res.data.passkeyRequired) {
+    return { passkeyRequired: false, passkeyAssertion: null };
+  }
+  if (typeof window.PublicKeyCredential === "undefined") {
+    throw new Error("WebAuthn Passkeys are not supported in this browser; cannot verify hardware assertion.");
+  }
+  const allowCredentials = (res.data.allowCredentials || []).map(c => ({
+    id: base64UrlToBytes(c.id),
+    type: "public-key",
+    ...(Array.isArray(c.transports) && c.transports.length ? { transports: c.transports } : {}),
+  }));
+  const assertion = await navigator.credentials.get({
+    publicKey: {
+      challenge: base64UrlToBytes(res.data.challenge),
+      rpId: res.data.rpId || window.location.hostname,
+      allowCredentials,
+      userVerification: "preferred",
+      timeout: 60_000,
+    },
+  });
+  if (!assertion) throw new Error("Passkey verification was cancelled.");
+  return {
+    passkeyRequired: true,
+    passkeyAssertion: {
+      challenge: res.data.challenge,
+      id: bytesToBase64Url(new Uint8Array(assertion.rawId)),
+      rawId: bytesToBase64Url(new Uint8Array(assertion.rawId)),
+      response: {
+        clientDataJSON: bytesToBase64Url(new Uint8Array(assertion.response.clientDataJSON)),
+        authenticatorData: bytesToBase64Url(new Uint8Array(assertion.response.authenticatorData)),
+        signature: bytesToBase64Url(new Uint8Array(assertion.response.signature)),
+      },
+    },
+  };
+}
+
+function connectGoogleOfflinePopup(st, { pack } = {}) {
+  return new Promise((resolve, reject) => {
+    const endpoints = getUnifiedEdgeEndpoints();
+    if (!endpoints?.workspaceOauthUrl) {
+      return reject(Object.assign(new Error("GOOGLE_OAUTH_OFFLINE_UNAVAILABLE"), { code: "OAUTH_NOT_CONFIGURED" }));
+    }
+    const qs = new URLSearchParams({
+      slot: st.slot,
+      packId: pack?.id || DEFAULT_DOMAIN_PACK_ID,
+      ...(st.email ? { loginHint: st.email } : {}),
+    });
+    void edgeFetchJson(`${endpoints.workspaceOauthUrl}?${qs.toString()}`).then(res => {
+      if (!res.ok || !res.data?.url) {
+        const err = new Error(res.data?.error || "Unable to start Google Offline OAuth.");
+        err.code = res.data?.code || "OAUTH_START_FAILED";
+        return reject(err);
+      }
+      const popup = window.open(res.data.url, "aikb_google_oauth", "width=520,height=660");
+      if (!popup) {
+        return reject(new Error("Popup blocked by browser. Allow popups for Google sign-in."));
+      }
+      let settled = false;
+      const cleanup = () => {
+        window.removeEventListener("message", onMessage);
+        if (closePoll) clearInterval(closePoll);
+      };
+      const onMessage = ev => {
+        if (ev.origin !== window.location.origin) return;
+        const msg = ev.data;
+        if (!msg || typeof msg !== "object") return;
+        if (msg.type === "WORKSPACE_OAUTH_SUCCESS" && (!msg.slot || msg.slot === st.slot)) {
+          settled = true;
+          cleanup();
+          resolve(msg);
+        } else if (msg.type === "WORKSPACE_OAUTH_ERROR" && (!msg.slot || msg.slot === st.slot)) {
+          settled = true;
+          cleanup();
+          reject(new Error(msg.error || "Google offline authorization failed."));
+        }
+      };
+      window.addEventListener("message", onMessage);
+      const closePoll = window.setInterval(() => {
+        if (!popup.closed) return;
+        cleanup();
+        if (!settled) {
+          resolve({ closedWithoutMessage: true, slot: st.slot });
+        }
+      }, 450);
+    }).catch(reject);
+  });
+}
+
 function renderWorkspaceAccountsPanel() {
   const listEl = document.getElementById("wsAccountsList");
   const summaryEl = document.getElementById("wsAccountsSummaryLine");
@@ -23719,15 +24245,20 @@ function renderWorkspaceAccountsPanel() {
   const activeCount = statuses.filter(s => s.connected).length;
   const reconnectCount = statuses.filter(s => s.needsReconnect).length;
   const signedIn = isEdgeAuthActive();
+  const offlineReady = Boolean(edgeWorkspaceOauthStatus.googleOfflineConfigured && getUnifiedEdgeEndpoints()?.workspaceOauthUrl);
   if (headingEl) {
     headingEl.textContent = `Google Workspace Accounts (${statuses.length} Slot${statuses.length === 1 ? "" : "s"})`;
   }
   if (descEl) {
     const slotList = statuses.map(s => s.shortLabel || s.label).join(", ");
-    descEl.textContent = `Link Google accounts across ${pack.shortLabel || pack.name} slots (${slotList}) for Calendar, Gmail, Drive & Tasks. Syncs via AES-256-GCM Encrypted Cloud Vault when signed in.`;
+    descEl.textContent = offlineReady
+      ? `Link Google accounts across ${pack.shortLabel || pack.name} slots (${slotList}) with persistent Offline OAuth auto-refresh inside your encrypted Cloud Vault.`
+      : `Link Google accounts across ${pack.shortLabel || pack.name} slots (${slotList}) for Calendar, Gmail, Drive & Tasks. Syncs via AES-256-GCM Encrypted Cloud Vault when signed in.`;
   }
   if (summaryEl) {
-    const vaultModeLabel = signedIn ? "Encrypted Cloud Vault active" : "Sign in above to sync across devices";
+    const vaultModeLabel = signedIn
+      ? (offlineReady ? "Encrypted Vault · Offline Auto-Refresh ready" : "Encrypted Cloud Vault active")
+      : "Sign in above to sync across devices";
     const reconnectSuffix = reconnectCount > 0 ? ` · ${reconnectCount} need reconnect` : "";
     summaryEl.textContent = `${activeCount} / ${statuses.length} connected · ${vaultModeLabel}${reconnectSuffix}`;
   }
@@ -23743,15 +24274,18 @@ function renderWorkspaceAccountsPanel() {
       : st.needsReconnect
         ? "Reconnect"
         : "Not Linked";
-    const syncTag = st.connected
-      ? (st.vaultBacked
-          ? `<span class="meta-tag accent">Vault Synced</span>`
-          : `<span class="meta-tag">Local Tab</span>`)
-      : "";
     const ttlStr = st.connected && st.ttlRemainingMs > 0 ? formatWorkspaceTtlShort(st.ttlRemainingMs) : "";
-    const ttlTag = ttlStr ? `<span class="meta-tag tabular">${escapeHtml(ttlStr)}</span>` : "";
-    const reasonHtml = !st.connected && st.needsReconnect && st.expiredReason
-      ? `<div class="meta err-txt" style="margin-top:2px;">${escapeHtml(st.expiredReason)}</div>`
+    const persistenceText = st.connected
+      ? (st.authMode === "google_offline" && st.hasRefreshToken ? "Persistent · Auto-Refresh" : "1h Session")
+      : "";
+    const metaSub = [
+      st.email || st.description || "No Google account linked yet",
+      persistenceText,
+      st.connected ? (st.vaultBacked ? "Vault Synced" : "Local Tab") : "",
+      ttlStr,
+    ].filter(Boolean).join(" · ");
+    const reasonHtml = !st.connected && st.needsReconnect && (st.refreshError || st.expiredReason)
+      ? `<div class="meta err-txt" style="margin-top:2px;">${escapeHtml(st.refreshError || st.expiredReason)}</div>`
       : "";
     const info = document.createElement("div");
     info.className = "ws-account-info";
@@ -23759,10 +24293,8 @@ function renderWorkspaceAccountsPanel() {
       <div class="ws-account-title">
         <strong>${escapeHtml(st.label)}</strong>
         <span class="meta-tag ${tagCls}">${escapeHtml(tagText)}</span>
-        ${syncTag}
-        ${ttlTag}
       </div>
-      <div class="ws-account-email">${escapeHtml(st.email || st.description || "No Google account linked yet")}</div>
+      <div class="ws-account-email">${escapeHtml(metaSub)}</div>
       ${reasonHtml}`;
     const btns = document.createElement("div");
     btns.className = "btns";
@@ -23775,24 +24307,43 @@ function renderWorkspaceAccountsPanel() {
       connBtn.disabled = true;
       setWsAccountsNotice(`Opening Google sign-in for ${st.label}...`, "info");
       try {
-        const res = await connectWorkspaceSlot(st.slot, { loginHint: st.email || "", pack: getActiveDomainPack() });
-        let vaultMsg = "";
-        if (isEdgeAuthActive() && res?.accessToken) {
-          const synced = await syncWorkspaceTokensToEdgeVault(
-            [{
-              slot: st.slot,
-              accessToken: res.accessToken,
-              expiresAtMs: res.expiresAtMs,
-              email: res.email,
-              displayName: res.displayName,
-              packId: res.packId,
-            }],
-            { packId: res.packId, triggerDigestRefresh: true }
-          );
-          vaultMsg = synced?.ok ? " · Encrypted Cloud Vault synced" : " · Local memory only (vault sync pending)";
+        const activePack = getActiveDomainPack();
+        const endpoints = getUnifiedEdgeEndpoints();
+        let usedOffline = false;
+        if (isEdgeAuthActive() && edgeWorkspaceOauthStatus.googleOfflineConfigured && endpoints?.workspaceOauthUrl) {
+          try {
+            const oauthRes = await connectGoogleOfflinePopup(st, { pack: activePack });
+            usedOffline = true;
+            await refreshWorkspaceVaultStatuses({ packId: activePack.id });
+            const persistentNote = oauthRes?.hasRefreshToken
+              ? " · Persistent auto-refresh enabled"
+              : " · Encrypted Cloud Vault synced";
+            setWsAccountsNotice(`Linked ${st.label}${oauthRes?.email ? ` (${oauthRes.email})` : ""}${persistentNote}.`, "ok");
+            await refreshWorkspaceMorningBrief({ syncDigest: true });
+          } catch (oauthErr) {
+            if (oauthErr?.code !== "OAUTH_NOT_CONFIGURED") throw oauthErr;
+          }
         }
-        setWsAccountsNotice(`Linked ${st.label} (${res?.email || "Google account"})${vaultMsg}.`, "ok");
-        await refreshWorkspaceMorningBrief({ syncDigest: true });
+        if (!usedOffline) {
+          const res = await connectWorkspaceSlot(st.slot, { loginHint: st.email || "", pack: activePack });
+          let vaultMsg = "";
+          if (isEdgeAuthActive() && res?.accessToken) {
+            const synced = await syncWorkspaceTokensToEdgeVault(
+              [{
+                slot: st.slot,
+                accessToken: res.accessToken,
+                expiresAtMs: res.expiresAtMs,
+                email: res.email,
+                displayName: res.displayName,
+                packId: res.packId,
+              }],
+              { packId: res.packId, triggerDigestRefresh: true }
+            );
+            vaultMsg = synced?.ok ? " · Encrypted Cloud Vault synced (1h session)" : " · Local memory only (vault sync pending)";
+          }
+          setWsAccountsNotice(`Linked ${st.label} (${res?.email || "Google account"})${vaultMsg}.`, "ok");
+          await refreshWorkspaceMorningBrief({ syncDigest: true });
+        }
       } catch (err) {
         setWsAccountsNotice(err?.message || `Could not connect ${st.label}.`, "err");
       } finally {

@@ -141,6 +141,11 @@ export function setServerWorkspaceVaultStatuses(packIdOrOpts = '', statuses = []
       expiresAtMs: Number(s.expiresAtMs || 0) || 0,
       ttlRemainingMs: Number(s.ttlRemainingMs || 0) || 0,
       expiredReason: String(s.expiredReason || '').slice(0, 200),
+      authMode: s.authMode === 'google_offline' ? 'google_offline' : 'firebase_popup',
+      hasRefreshToken: Boolean(s.hasRefreshToken),
+      autoRefreshEligible: Boolean(s.autoRefreshEligible ?? s.hasRefreshToken),
+      lastRefreshedAtMs: Number(s.lastRefreshedAtMs || 0) || 0,
+      refreshError: String(s.refreshError || '').slice(0, 200),
     }));
   serverVaultByPack.set(ctx.packId, sanitized);
 
@@ -341,6 +346,11 @@ export function disconnectWorkspaceSlot(slotId, { clearSavedEmail = false, packI
               expiresAtMs: 0,
               ttlRemainingMs: 0,
               expiredReason: '',
+              authMode: 'firebase_popup',
+              hasRefreshToken: false,
+              autoRefreshEligible: false,
+              lastRefreshedAtMs: 0,
+              refreshError: '',
             }
           : entry
       )
@@ -428,6 +438,11 @@ export function getWorkspaceSlotStatuses(nowMsOrOpts = Date.now(), maybeOpts = {
       expiresAt,
       expiresAtMs: expiresAt,
       ttlRemainingMs,
+      authMode: srv?.authMode === 'google_offline' ? 'google_offline' : 'firebase_popup',
+      hasRefreshToken: Boolean(srv?.hasRefreshToken),
+      autoRefreshEligible: Boolean(srv?.autoRefreshEligible ?? srv?.hasRefreshToken),
+      lastRefreshedAtMs: Number(srv?.lastRefreshedAtMs || 0) || 0,
+      refreshError: String(srv?.refreshError || ''),
       source: localActive && srvValid ? 'memory+vault' : localActive ? 'memory' : srvValid ? 'vault' : email ? 'saved_profile' : 'none',
     };
   });

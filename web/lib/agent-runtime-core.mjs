@@ -321,6 +321,7 @@ export async function validateAndAuthorizeToolApprovalCore({
     ok: true,
     approvalId: cleanExpectedId || incomingApprovalId,
     approved: Boolean(body?.approved),
+    verifiedByPushToken: Boolean(cleanToken),
   };
 }
 

@@ -86,11 +86,13 @@ import {
 } from "../../web/lib/workspace-core.mjs";
 import {
   appendTraceStep,
+  buildWebCredentialApprovalRequest,
   buildWebInteractiveApprovalRequest,
   detectLoginOr2faWall,
   extractReadableHtmlDocument,
   formatWebCitationSource,
   getWebRunnerToolDeclarations,
+  isWebCredentialTool,
   isWebInteractiveTool,
   validatePublicWebUrl,
 } from "../../web/lib/web-runner-core.mjs";
@@ -176,6 +178,7 @@ import {
   markVaultSlotExpiringNotified,
   mergeWorkspaceTokenMaps,
   normalizeWorkspaceVaultStore,
+  refreshGoogleOAuthAccessToken,
   removeVaultSlotRecord,
   resolveActiveVaultTokensForPack,
   sanitizeAccessToken,
@@ -183,6 +186,20 @@ import {
   summarizeVaultSlotStatuses,
   upsertVaultSlotRecords,
 } from "../../web/lib/workspace-vault-core.mjs";
+import {
+  CREDENTIAL_VAULT_META_KEY,
+  buildCredentialFillToolResult,
+  createEmptyCredentialVault,
+  deleteCredentialEntryFromVault,
+  generateTotpCode,
+  isOriginAllowedForCredential,
+  listConnectItems,
+  listRedactedCredentialEntries,
+  normalizeCredentialVaultStore,
+  parseOnePasswordConnectConfig,
+  resolveConnectItemCredentials,
+  upsertCredentialEntryInVault,
+} from "../../web/lib/credential-vault-core.mjs";
 
 const DEFAULT_PRIMARY_TEXT_MODEL = "gemini-4-hydrogen";
 const DEFAULT_FALLBACK_TEXT_MODELS = [
@@ -1045,6 +1062,10 @@ export class WorkspaceDO {
     this.cachedWorkspaceVault = createEmptyWorkspaceVault();
     this.workspaceVaultLoaded = false;
     this.workspaceVaultLoadPromise = null;
+    this.inflightTokenRefreshes = new Map();
+    this.cachedCredentialVault = createEmptyCredentialVault();
+    this.credentialVaultLoaded = false;
+    this.credentialVaultLoadPromise = null;
     this.autoDigestRefreshPromise = null;
     this.lastAutoDigestAttemptMs = 0;
     this.schemaReady = false;
@@ -1052,6 +1073,7 @@ export class WorkspaceDO {
       this.ctx.blockConcurrencyWhile(async () => {
         this.ensureSchema();
         await this.loadWorkspaceVaultAsync().catch(() => {});
+        await this.loadCredentialVaultAsync().catch(() => {});
       });
     } else {
       this.ensureSchema();
@@ -1549,7 +1571,81 @@ export class WorkspaceDO {
       nowMs,
     });
     let vaultDirty = false;
+    const tokensOut = { ...resolved.tokens };
+    const refreshedSlotIds = new Set();
+
+    const googleClientId = String(this.env?.GOOGLE_CLIENT_ID || "").trim();
+    const googleClientSecret = String(this.env?.GOOGLE_CLIENT_SECRET || "").trim();
+    if (googleClientId && googleClientSecret && Array.isArray(resolved.refreshCandidates) && resolved.refreshCandidates.length > 0) {
+      for (const cand of resolved.refreshCandidates) {
+        const flightKey = `${pack.id}:${cand.slot}`;
+        let reqPromise = this.inflightTokenRefreshes.get(flightKey);
+        if (!reqPromise) {
+          reqPromise = refreshGoogleOAuthAccessToken({
+            refreshToken: cand.refreshToken,
+            clientId: googleClientId,
+            clientSecret: googleClientSecret,
+            nowMs,
+          }).finally(() => {
+            this.inflightTokenRefreshes.delete(flightKey);
+          });
+          this.inflightTokenRefreshes.set(flightKey, reqPromise);
+        }
+        const refRes = await reqPromise.catch((err) => ({ ok: false, revoked: false, error: String(err?.message || "Refresh failed") }));
+        if (refRes?.ok && refRes.accessToken) {
+          const up = upsertVaultSlotRecords(
+            vault,
+            [
+              {
+                packId: pack.id,
+                slot: cand.slot,
+                accessToken: refRes.accessToken,
+                refreshToken: refRes.refreshToken || cand.refreshToken,
+                expiresAtMs: refRes.expiresAtMs,
+                lastRefreshedAtMs: refRes.lastRefreshedAtMs || nowMs,
+                source: "google_oauth_offline",
+                authMode: "google_offline",
+              },
+            ],
+            { packId: pack.id, slotDefs: slotDefs || pack.workspaceSlots, nowMs }
+          );
+          if (up.updatedSlots.length > 0) {
+            vault = up.vault;
+            vaultDirty = true;
+            tokensOut[cand.slot] = refRes.accessToken;
+            refreshedSlotIds.add(cand.slot);
+          }
+        } else if (refRes?.revoked) {
+          const m = markVaultSlotExpired(vault, {
+            packId: pack.id,
+            slot: cand.slot,
+            reason: refRes.error || "Google refresh token was revoked (invalid_grant)",
+            revoked: true,
+            nowMs,
+          });
+          if (m.changed) {
+            vault = m.vault;
+            vaultDirty = true;
+          }
+          delete tokensOut[cand.slot];
+          if (m.shouldNotify) {
+            const acctHint = cand.email ? ` (${cand.email})` : "";
+            this.addNotification({
+              kind: "workspace_auth_expired",
+              title: `Reconnect Google Workspace · ${cand.label || cand.slot}`,
+              body: `${cand.label || cand.slot}${acctHint} offline refresh grant was revoked or expired. Reconnect in Google Workspace Accounts.`,
+              url: "/?mode=tutor&openWorkspaceAuth=1",
+            });
+          }
+        } else if (refRes?.error && vault.packs[pack.id]?.[cand.slot]) {
+          vault.packs[pack.id][cand.slot].refreshError = String(refRes.error).slice(0, 200);
+          vaultDirty = true;
+        }
+      }
+    }
+
     for (const exp of resolved.expiredSlots) {
+      if (refreshedSlotIds.has(exp.slot)) continue;
       const m = markVaultSlotExpired(vault, {
         packId: pack.id,
         slot: exp.slot,
@@ -1571,6 +1667,7 @@ export class WorkspaceDO {
       }
     }
     for (const soon of resolved.expiringSoonSlots) {
+      if (refreshedSlotIds.has(soon.slot)) continue;
       const sRes = markVaultSlotExpiringNotified(vault, {
         packId: pack.id,
         slot: soon.slot,
@@ -1594,7 +1691,135 @@ export class WorkspaceDO {
       await this.saveWorkspaceVaultAsync(vault, new Date(nowMs).toISOString());
       this.emitWorkspaceVaultBroadcast(pack.id);
     }
-    return resolved.tokens;
+    return tokensOut;
+  }
+
+  async loadCredentialVaultAsync(force = false) {
+    if (this.credentialVaultLoaded && !force) return this.cachedCredentialVault;
+    if (this.credentialVaultLoadPromise && !force) return this.credentialVaultLoadPromise;
+    this.credentialVaultLoadPromise = (async () => {
+      const sealed = this.getMeta(CREDENTIAL_VAULT_META_KEY, "");
+      if (sealed && isEncryptedSecretEnvelope(sealed)) {
+        try {
+          const sealKey = await this.getOrCreateMcpSealKey();
+          const dec = await decryptSecretPayloadAsync(sealed, sealKey);
+          this.cachedCredentialVault = normalizeCredentialVaultStore(dec);
+        } catch {
+          this.cachedCredentialVault = createEmptyCredentialVault();
+        }
+      } else {
+        this.cachedCredentialVault = createEmptyCredentialVault();
+      }
+      this.credentialVaultLoaded = true;
+      return this.cachedCredentialVault;
+    })().finally(() => {
+      this.credentialVaultLoadPromise = null;
+    });
+    return this.credentialVaultLoadPromise;
+  }
+
+  async saveCredentialVaultAsync(nextVault, nowIso = new Date().toISOString()) {
+    const normalized = normalizeCredentialVaultStore(nextVault);
+    this.cachedCredentialVault = normalized;
+    this.credentialVaultLoaded = true;
+    const sealKey = await this.getOrCreateMcpSealKey();
+    const sealed = await encryptSecretPayloadAsync(normalized, sealKey);
+    this.setMeta(CREDENTIAL_VAULT_META_KEY, sealed, nowIso);
+    this.bumpRevision(nowIso);
+    return normalized;
+  }
+
+  listCredentialEntriesSync({ targetUrl = "" } = {}) {
+    return listRedactedCredentialEntries(this.cachedCredentialVault, { targetUrl });
+  }
+
+  async listCredentialEntriesAsync({ targetUrl = "" } = {}) {
+    const vault = await this.loadCredentialVaultAsync();
+    return listRedactedCredentialEntries(vault, { targetUrl });
+  }
+
+  async upsertCredentialEntryAsync(input = {}, { nowMs = Date.now() } = {}) {
+    const vault = await this.loadCredentialVaultAsync();
+    const res = upsertCredentialEntryInVault(vault, input, { nowMs });
+    if (!res.ok) return { ok: false, error: res.error };
+    await this.saveCredentialVaultAsync(res.vault, new Date(nowMs).toISOString());
+    const entries = listRedactedCredentialEntries(res.vault);
+    this.broadcast({ type: "credential_vault_updated", entries });
+    return { ok: true, entry: res.redacted, entries };
+  }
+
+  async deleteCredentialEntryAsync(entryId = "", { nowMs = Date.now() } = {}) {
+    const vault = await this.loadCredentialVaultAsync();
+    const res = deleteCredentialEntryFromVault(vault, entryId, { nowMs });
+    if (res.removed) {
+      await this.saveCredentialVaultAsync(res.vault, new Date(nowMs).toISOString());
+    }
+    const entries = listRedactedCredentialEntries(res.vault);
+    if (res.removed) {
+      this.broadcast({ type: "credential_vault_updated", entries });
+    }
+    return { ok: true, removed: res.removed, entries };
+  }
+
+  async getCredentialEntryForServerAsync({ entryId = "", targetUrl = "" } = {}) {
+    const vault = await this.loadCredentialVaultAsync();
+    const cleanId = String(entryId || "").trim();
+    const candidates = cleanId
+      ? vault.entries.filter((e) => e.id === cleanId)
+      : vault.entries.filter((e) => !targetUrl || isOriginAllowedForCredential(targetUrl, e.allowedOrigins));
+    const entry = candidates[0] || null;
+    if (!entry) {
+      return { ok: false, error: cleanId ? "Credential entry not found." : "No credential entry matches the target origin." };
+    }
+    if (targetUrl && !isOriginAllowedForCredential(targetUrl, entry.allowedOrigins)) {
+      return { ok: false, error: `Origin mismatch: "${targetUrl}" is not inside credential "${entry.label}" allowedOrigins.` };
+    }
+    return { ok: true, entry };
+  }
+
+  getPasskeyCount() {
+    const rows = this.sql.exec("SELECT COUNT(*) AS cnt FROM passkeys").toArray();
+    return Number(rows[0]?.cnt || 0);
+  }
+
+  async verifyCredentialApprovalPasskey(url, allowedOriginsList, assertion = null) {
+    const body = assertion && typeof assertion === "object" ? assertion : {};
+    const credentialId = String(body.id || body.rawId || "").trim();
+    const challenge = String(body.challenge || "").trim();
+    if (!credentialId || !challenge) {
+      return { ok: false, error: "Passkey assertion and challenge are required to inject credentials." };
+    }
+    const chRows = this.sql.exec(
+      "SELECT challenge FROM auth_challenges WHERE challenge = ? AND kind = 'credential_inject' AND expires_at_ms >= ?",
+      challenge,
+      Date.now()
+    ).toArray();
+    if (!chRows.length) {
+      return { ok: false, error: "Expired or invalid credential authorization challenge." };
+    }
+    this.sql.exec("DELETE FROM auth_challenges WHERE challenge = ?", challenge);
+    const pkRows = this.sql.exec("SELECT * FROM passkeys WHERE credential_id = ?", credentialId).toArray();
+    if (!pkRows.length) {
+      return { ok: false, error: "Registered passkey credential not found." };
+    }
+    const pk = pkRows[0];
+    const resp = body.response || {};
+    const ver = await verifyPasskeyAssertionResponse({
+      clientDataJSONB64U: resp.clientDataJSON,
+      authenticatorDataB64U: resp.authenticatorData,
+      signatureB64U: resp.signature,
+      expectedChallenge: challenge,
+      expectedOrigins: allowedOriginsList,
+      expectedRpIds: [url.hostname, "localhost", "127.0.0.1"],
+      publicKeySpki: pk.public_key_spki,
+      algorithm: Number(pk.algorithm || -7),
+      previousSignCount: Number(pk.sign_count || 0),
+    });
+    if (!ver.ok) {
+      return { ok: false, error: ver.error || "Passkey verification failed." };
+    }
+    this.sql.exec("UPDATE passkeys SET sign_count = ? WHERE credential_id = ?", ver.signCount, credentialId);
+    return { ok: true, credentialId };
   }
 
   async resolveMergedWorkspaceTokens(request = null, activePack = null, seedTokens = {}) {
@@ -5659,6 +5884,163 @@ export class WorkspaceDO {
         }
       }
 
+      if (isWebCredentialTool(fc.name)) {
+        if (!decisionOverride?.approved || !decisionOverride?.credentialAuthorized) {
+          const errOut = buildCredentialFillToolResult({
+            ok: false,
+            origin: finalArgs.url || "",
+            error: "Credential injection denied: missing Passkey or Push authorization.",
+          });
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: finalArgs,
+            status: "error",
+            summary: "Credential injection blocked (unverified authorization)",
+            layerLabel: "Credential Vault · Blocked",
+            durationMs: Date.now() - t0,
+            addedCiteKeys: [],
+          });
+          return {
+            functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: errOut } },
+          };
+        }
+        const entryLookup = await this.getCredentialEntryForServerAsync({
+          entryId: String(decisionOverride.entryId || finalArgs.entryId || ""),
+          targetUrl: String(finalArgs.url || ""),
+        });
+        if (!entryLookup?.ok || !entryLookup.entry) {
+          const errOut = buildCredentialFillToolResult({
+            ok: false,
+            origin: finalArgs.url || "",
+            error: entryLookup?.error || "No matching credential found in vault.",
+          });
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: finalArgs,
+            status: "error",
+            summary: "Credential lookup failed or origin rejected",
+            layerLabel: "Credential Vault",
+            durationMs: Date.now() - t0,
+            addedCiteKeys: [],
+          });
+          return {
+            functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: errOut } },
+          };
+        }
+        const credEntry = entryLookup.entry;
+        let secretUser = "";
+        let secretPass = "";
+        let secretTotp = "";
+        try {
+          if (credEntry.provider === "onepassword") {
+            const connectCfg = parseOnePasswordConnectConfig(this.env || {});
+            if (!connectCfg.connectConfigured) {
+              throw new Error("1Password Connect is not configured on Worker (set OP_CONNECT_HOST & OP_CONNECT_TOKEN, or run on local Express with OP_SERVICE_ACCOUNT_TOKEN).");
+            }
+            const opRes = await resolveConnectItemCredentials({
+              host: connectCfg.connectHost,
+              token: connectCfg.connectToken,
+              vaultId: credEntry.opVaultId,
+              itemId: credEntry.opItemId,
+              reference: credEntry.opReference,
+            });
+            secretUser = String(opRes.username || "");
+            secretPass = String(opRes.password || "");
+            secretTotp = String(opRes.totpCode || "");
+          } else {
+            secretUser = String(credEntry.username || "");
+            secretPass = String(credEntry.password || "");
+            const wantTotp = Array.isArray(finalArgs.fieldTypes) && finalArgs.fieldTypes.some((f) => String(f).toLowerCase() === "totp");
+            if (credEntry.totpSecret && (wantTotp || !secretPass)) {
+              const totpGen = await generateTotpCode(credEntry.totpSecret);
+              secretTotp = String(totpGen?.code || "");
+            }
+          }
+          if (canUseCompanionBrowser && typeof this.companionManager.runCredentialInjection === "function") {
+            const injRes = await this.companionManager.runCredentialInjection({
+              sessionId: String(finalArgs.sessionId || ""),
+              url: String(finalArgs.url || ""),
+              allowedOrigins: credEntry.allowedOrigins,
+              entry: {
+                id: credEntry.id,
+                label: credEntry.label,
+                provider: credEntry.provider,
+                usernameHint: credEntry.usernameHint,
+                allowedOrigins: credEntry.allowedOrigins,
+              },
+              username: secretUser,
+              password: secretPass,
+              totp: secretTotp,
+              fieldTypes: Array.isArray(finalArgs.fieldTypes) && finalArgs.fieldTypes.length
+                ? finalArgs.fieldTypes
+                : ["username", "password"],
+              selectors: finalArgs,
+              submitAfterFill: Boolean(finalArgs.submitAfterFill),
+            });
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: finalArgs,
+              status: injRes?.ok ? "done" : "error",
+              summary: injRes?.ok
+                ? `Injected [${(injRes.fieldsInjected || []).join(", ")}] via Companion`
+                : String(injRes?.error || "Credential injection failed").slice(0, 100),
+              layerLabel: "Companion · Credential Vault",
+              durationMs: Date.now() - t0,
+              addedCiteKeys: [],
+            });
+            return {
+              functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: injRes } },
+            };
+          }
+          const noBrowserOut = buildCredentialFillToolResult({
+            ok: false,
+            entry: credEntry,
+            origin: finalArgs.url || "",
+            error: "Passkey verified and credential resolved on server, but live CDP form injection requires local Express Chromium or a paired Companion Node.",
+          });
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: finalArgs,
+            status: "error",
+            summary: "Requires Companion Node or local Chromium",
+            layerLabel: "Credential Vault · No CDP",
+            durationMs: Date.now() - t0,
+            addedCiteKeys: [],
+          });
+          return {
+            functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: noBrowserOut } },
+          };
+        } catch (credErr) {
+          const errOut = buildCredentialFillToolResult({
+            ok: false,
+            entry: credEntry,
+            origin: finalArgs.url || "",
+            error: String(credErr?.message || "Credential injection failed"),
+          });
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: finalArgs,
+            status: "error",
+            summary: String(credErr?.message || "Credential error").slice(0, 100),
+            layerLabel: "Credential Vault · Error",
+            durationMs: Date.now() - t0,
+            addedCiteKeys: [],
+          });
+          return {
+            functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: errOut } },
+          };
+        } finally {
+          secretUser = "";
+          secretPass = "";
+          secretTotp = "";
+        }
+      }
+
       if (canUseCompanionBrowser) {
         try {
           const stepRes = await this.companionManager.runBrowserStep({
@@ -5820,7 +6202,8 @@ export class WorkspaceDO {
         const isFirstResumed = i === 0 && Boolean(firstDecision);
         const isMcpWrite = Boolean(entry && entry.accessLevel === "write");
         const isWsWrite = isWorkspaceWriteTool(fc.name);
-        const isWebWrite = isWebInteractiveTool(fc.name);
+        const isWebCredential = isWebCredentialTool(fc.name);
+        const isWebWrite = !isWebCredential && isWebInteractiveTool(fc.name);
         const isVm = isVmWorkspaceTool(fc.name);
         const isSandbox = isSandboxTool(fc.name);
         const escalation = isSandbox
@@ -5837,7 +6220,7 @@ export class WorkspaceDO {
         const sandboxRequiresBrowserHitl = sandboxTier0Eligible && !canInlineClientSandbox;
 
         let autoApproveDecision = null;
-        if (!isFirstResumed && !isVm && (isMcpWrite || isWsWrite || isWebWrite || sandboxRequiresBrowserHitl)) {
+        if (!isFirstResumed && !isVm && (isMcpWrite || isWsWrite || isWebWrite || isWebCredential || sandboxRequiresBrowserHitl)) {
           const callId = fc.id || makeUid("tc");
           const preDlp = inspectOutboundPayloadDlp(fc.name, fc.args || {});
           if (preDlp.blocked) {
@@ -5901,6 +6284,21 @@ export class WorkspaceDO {
             wsSlotForRule = pendingAction.slot || "";
             waitLayer = `Workspace Write · ${pendingAction.slotLabel}`;
             waitSummary = `Awaiting Workspace approval: ${pendingAction.slotLabel} · ${fc.name}`;
+          } else if (isWebCredential) {
+            const targetUrl = String(fc.args?.url || "").trim();
+            const candidateEntries = this.listCredentialEntriesSync({ targetUrl });
+            const reqObj = buildWebCredentialApprovalRequest({
+              approvalId,
+              callId,
+              args: fc.args || {},
+              jobId,
+              runtime: "worker",
+              passkeyRequired: this.getPasskeyCount() > 0,
+              candidateEntries,
+            });
+            pendingAction = reqObj.pendingToolAction;
+            waitLayer = "Credential Vault · Passkey HITL";
+            waitSummary = `Awaiting Passkey credential authorization (${targetUrl || "login portal"})`;
           } else if (isWebWrite) {
             const reqObj = buildWebInteractiveApprovalRequest({
               approvalId,
@@ -5946,7 +6344,7 @@ export class WorkspaceDO {
               runtime: "worker",
             });
           }
-          if (standing.decision === "auto_approve" && !preDlp.requiresConsent) {
+          if (!isWebCredential && standing.decision === "auto_approve" && !preDlp.requiresConsent) {
             this.recordStandingRuleDecision({
               decision: "auto_approved",
               ruleId: standing.matchedRule.id,
@@ -6888,6 +7286,7 @@ export class WorkspaceDO {
   async fetch(request) {
     this.ensureSchema();
     await this.loadWorkspaceVaultAsync().catch(() => {});
+    await this.loadCredentialVaultAsync().catch(() => {});
     const url = new URL(request.url);
     const pathname = url.pathname;
     if ((url.protocol === "https:" || url.protocol === "http:") && url.hostname !== "workspace.internal") {
@@ -7673,6 +8072,17 @@ export class WorkspaceDO {
           return jsonRes({ error: "Invalid, expired, or already-used push action token", reason: ver.reason }, 401);
         }
       }
+      const isCredentialPause = Boolean(
+        pendingToolObj?.kind === "credential_injection" ||
+        pendingToolObj?.category === "credential_injection" ||
+        pausedState.pendingCall?.name === "browser_request_credential_fill"
+      );
+      if (isCredentialPause && body.approved && !pushToken && this.getPasskeyCount() > 0) {
+        const pkVer = await this.verifyCredentialApprovalPasskey(url, allowedOriginsList, body.passkeyAssertion);
+        if (!pkVer?.ok) {
+          return jsonRes({ error: pkVer?.error || "Passkey verification required for credential injection.", passkeyRequired: true }, 401);
+        }
+      }
       if (body.approved) {
         const editedArgs = body.args && typeof body.args === "object" && !Array.isArray(body.args)
           ? body.args
@@ -7748,7 +8158,13 @@ export class WorkspaceDO {
         remainingCalls: pausedState.remainingCalls || [],
         pendingCall: pausedState.pendingCall,
         completedResponseParts: pausedState.completedResponseParts || [],
-        forceDecision: { approved: Boolean(body.approved), args: body.args, sandboxResult: body.sandboxResult },
+        forceDecision: {
+          approved: Boolean(body.approved),
+          credentialAuthorized: Boolean(isCredentialPause && body.approved),
+          entryId: String(body.entryId || body.args?.entryId || pausedState.pendingCall?.args?.entryId || ""),
+          args: body.args,
+          sandboxResult: body.sandboxResult,
+        },
         topicScope: pausedState.topicScope || "",
         filterEnabled: pausedState.filterEnabled !== false,
         enableTools: pausedState.enableTools !== false,
@@ -8446,10 +8862,14 @@ export class WorkspaceDO {
         entries.push({
           slot: body.slot,
           accessToken: body.accessToken || body.token || headerTokens[String(body.slot).trim().toLowerCase()] || "",
+          refreshToken: body.refreshToken || "",
           expiresAtMs: body.expiresAtMs,
           expiresInSec: body.expiresInSec,
+          scopes: body.scopes,
           email: body.email,
           displayName: body.displayName,
+          source: body.source || "",
+          authMode: body.authMode || "",
         });
       }
       for (const [hdrSlot, hdrTok] of Object.entries(headerTokens)) {
@@ -8474,6 +8894,16 @@ export class WorkspaceDO {
       return jsonRes({ ok: true, runtime: "worker", ...out });
     }
 
+    if (pathname === "/api/edge/workspace/oauth/status" && request.method === "GET") {
+      const hasOfflineCreds = Boolean(String(this.env?.GOOGLE_CLIENT_ID || "").trim() && String(this.env?.GOOGLE_CLIENT_SECRET || "").trim());
+      return jsonRes({
+        ok: true,
+        runtime: "worker",
+        googleOfflineConfigured: hasOfflineCreds,
+        firebaseFallbackAvailable: true,
+      });
+    }
+
     const wsTokDelMatch = pathname.match(/^\/api\/edge\/workspace\/tokens\/([a-zA-Z0-9_-]{1,24})$/);
     if (wsTokDelMatch && request.method === "DELETE") {
       const slot = decodeURIComponent(wsTokDelMatch[1]);
@@ -8491,6 +8921,96 @@ export class WorkspaceDO {
         packId: reqPackId,
       });
       return jsonRes({ ok: true, runtime: "worker", ...out });
+    }
+
+    if (pathname === "/api/edge/credentials" && request.method === "GET") {
+      const targetUrl = String(url.searchParams.get("url") || "").trim();
+      const entries = await this.listCredentialEntriesAsync({ targetUrl });
+      const connectCfg = parseOnePasswordConnectConfig(this.env || {});
+      return jsonRes({
+        ok: true,
+        runtime: "worker",
+        entries,
+        onepassword: {
+          configured: connectCfg.connectConfigured,
+          mode: connectCfg.connectConfigured ? "connect" : "unconfigured",
+          serviceAccountConfigured: false,
+          connectConfigured: connectCfg.connectConfigured,
+          connectHost: connectCfg.connectHost || "",
+        },
+      });
+    }
+
+    if (pathname === "/api/edge/credentials" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const out = await this.upsertCredentialEntryAsync(body);
+      if (!out.ok) return jsonRes({ error: out.error }, 400);
+      return jsonRes({ ok: true, entry: out.entry, entries: out.entries }, body.id ? 200 : 201);
+    }
+
+    const credDelMatch = pathname.match(/^\/api\/edge\/credentials\/([a-zA-Z0-9_-]{4,64})$/);
+    if (credDelMatch && request.method === "DELETE") {
+      const out = await this.deleteCredentialEntryAsync(decodeURIComponent(credDelMatch[1]));
+      return jsonRes({ ok: true, removed: out.removed, entries: out.entries });
+    }
+
+    if (pathname === "/api/edge/credentials/onepassword/status" && request.method === "GET") {
+      const connectCfg = parseOnePasswordConnectConfig(this.env || {});
+      return jsonRes({
+        ok: true,
+        runtime: "worker",
+        configured: connectCfg.connectConfigured,
+        mode: connectCfg.connectConfigured ? "connect" : "unconfigured",
+        serviceAccountConfigured: false,
+        connectConfigured: connectCfg.connectConfigured,
+        connectHost: connectCfg.connectHost || "",
+      });
+    }
+
+    if (pathname === "/api/edge/credentials/onepassword/items" && request.method === "GET") {
+      const connectCfg = parseOnePasswordConnectConfig(this.env || {});
+      if (!connectCfg.connectConfigured) {
+        return jsonRes({
+          ok: false,
+          configured: false,
+          items: [],
+          error: "1Password Connect not configured on Worker (set OP_CONNECT_HOST & OP_CONNECT_TOKEN).",
+        }, 503);
+      }
+      try {
+        const vaultId = String(url.searchParams.get("vaultId") || "").trim();
+        const items = await listConnectItems({
+          host: connectCfg.connectHost,
+          token: connectCfg.connectToken,
+          vaultId,
+        });
+        return jsonRes({ ok: true, configured: true, mode: "connect", items });
+      } catch (err) {
+        return jsonRes({ ok: false, error: String(err?.message || "1Password Connect lookup failed.") }, 502);
+      }
+    }
+
+    if (pathname === "/api/edge/credentials/approval-challenge" && request.method === "POST") {
+      const challenge = randomTokenBase64Url(32);
+      const nowMs = Date.now();
+      this.sql.exec("DELETE FROM auth_challenges WHERE expires_at_ms < ?", nowMs);
+      this.sql.exec(
+        "INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'credential_inject', ?, '{}')",
+        challenge,
+        nowMs + 180_000
+      );
+      const creds = this.sql.exec("SELECT credential_id, transports_json FROM passkeys").toArray();
+      return jsonRes({
+        ok: true,
+        passkeyRequired: creds.length > 0,
+        challenge,
+        rpId: url.hostname,
+        allowCredentials: creds.map((c) => {
+          let transports = [];
+          try { transports = JSON.parse(c.transports_json || "[]"); } catch {}
+          return { id: c.credential_id, type: "public-key", transports };
+        }),
+      });
     }
 
     if (pathname === "/api/edge/workspace/proxy" && request.method === "POST") {

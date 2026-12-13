@@ -21,6 +21,10 @@ import {
   validatePublicWebUrl,
 } from './web/lib/web-runner-core.mjs';
 import {
+  buildCredentialFillToolResult,
+  isOriginAllowedForCredential,
+} from './web/lib/credential-vault-core.mjs';
+import {
   createOutboundEgressProxy,
   resolveAndValidatePublicHost,
 } from './server-egress-proxy.mjs';
@@ -1810,6 +1814,177 @@ export function createBrowserSessionRuntime({
     return { ok: true, sessionId: cleanId };
   };
 
+  const injectCredentialsIntoSession = async (
+    sessionId = '',
+    {
+      url = '',
+      allowedOrigins = [],
+      entry = null,
+      username = '',
+      password = '',
+      totp = '',
+      fieldTypes = ['username', 'password'],
+      selectors = {},
+      submitAfterFill = false,
+      cdpOverride = null,
+    } = {}
+  ) => {
+    const cleanOrigins = Array.isArray(allowedOrigins) && allowedOrigins.length
+      ? allowedOrigins
+      : (Array.isArray(entry?.allowedOrigins) ? entry.allowedOrigins : []);
+    if (url && !isOriginAllowedForCredential(url, cleanOrigins)) {
+      return buildCredentialFillToolResult({
+        ok: false,
+        entry,
+        origin: url,
+        error: `Origin guard blocked credential injection: "${url}" is outside allowedOrigins.`,
+      });
+    }
+
+    let cdp = cdpOverride?.cdp || null;
+    let cdpSessionId = cdpOverride?.cdpSessionId || '';
+    let s = null;
+
+    if (!cdp) {
+      let targetSessionId = String(sessionId || '').trim();
+      s = targetSessionId ? getOrHydrateSession(targetSessionId) : null;
+      if (!s) {
+        const parked = await openOrParkSession({
+          sessionId: targetSessionId,
+          url,
+          controller: 'agent',
+          reason: 'credential_injection',
+        });
+        targetSessionId = parked.sessionId;
+        s = sessions.get(targetSessionId) || getOrHydrateSession(targetSessionId);
+      }
+      if (!s) {
+        return buildCredentialFillToolResult({
+          ok: false,
+          entry,
+          origin: url,
+          error: 'Could not initialize isolated Chromium session for credential injection.',
+        });
+      }
+      if (!s.cdp || !s.cdpSessionId) {
+        await ensureLiveCdpSession(s);
+      }
+      if (!s.cdp || !s.cdpSessionId) {
+        return buildCredentialFillToolResult({
+          ok: false,
+          entry,
+          origin: url,
+          error: 'Headless Chromium is unavailable on this runtime for live CDP credential injection.',
+        });
+      }
+      if (url && (!s.url || !isOriginAllowedForCredential(s.url, cleanOrigins))) {
+        await navigatePageWithEgressGuard(s.cdp, s.cdpSessionId, url, { allowLoopbackForTest });
+      }
+      s.privacyMode = true;
+      cdp = s.cdp;
+      cdpSessionId = s.cdpSessionId;
+    }
+
+    const liveHref = await evaluateInSession(cdp, cdpSessionId, 'location.href').catch(() => url || s?.url || '');
+    if (!isOriginAllowedForCredential(liveHref || url, cleanOrigins)) {
+      return buildCredentialFillToolResult({
+        ok: false,
+        entry,
+        origin: liveHref || url,
+        error: `Live page origin "${liveHref || url}" failed allowedOrigins verification.`,
+      });
+    }
+
+    await redactPasswordInputsInDom(cdp, cdpSessionId).catch(() => {});
+
+    const focusDomField = async (kind, customSel = '') => {
+      const defaults = {
+        username: 'input[autocomplete="username"], input[type="email"], input[name*="user" i], input[name*="email" i], input[id*="user" i], input[id*="email" i], input[type="text"]',
+        password: 'input[type="password"], input[autocomplete="current-password"], input[name*="pass" i]',
+        totp: 'input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="totp" i], input[id*="otp" i], input[id*="2fa" i]',
+      };
+      const expr = `(() => {
+        const custom = ${JSON.stringify(String(customSel || '').trim())};
+        const fallback = ${JSON.stringify(defaults[kind] || 'input')};
+        const list = [];
+        if (custom) {
+          try { const m = document.querySelector(custom); if (m) list.push(m); } catch {}
+        }
+        if (!list.length) {
+          try {
+            const cands = Array.from(document.querySelectorAll(fallback));
+            for (const c of cands) {
+              const r = c.getBoundingClientRect();
+              if (!c.disabled && !c.readOnly && (r.width > 0 || r.height > 0 || c.offsetParent !== null)) {
+                list.push(c);
+                break;
+              }
+            }
+          } catch {}
+        }
+        const el = list[0];
+        if (!el) return false;
+        el.focus();
+        if (typeof el.select === 'function') { try { el.select(); } catch {} }
+        el.value = '';
+        return true;
+      })()`;
+      return Boolean(await evaluateInSession(cdp, cdpSessionId, expr).catch(() => false));
+    };
+
+    const requestedTypes = new Set(
+      Array.isArray(fieldTypes) && fieldTypes.length ? fieldTypes.map(f => String(f).toLowerCase()) : ['username', 'password']
+    );
+    const fieldsInjected = [];
+
+    if (requestedTypes.has('username') && username) {
+      if (await focusDomField('username', selectors?.usernameSelector)) {
+        await cdp.send('Input.insertText', { text: String(username) }, cdpSessionId);
+        await evaluateInSession(cdp, cdpSessionId, 'document.activeElement && document.activeElement.dispatchEvent(new Event("input",{bubbles:true}))').catch(() => {});
+        fieldsInjected.push('username');
+      }
+    }
+    if (requestedTypes.has('password') && password) {
+      if (await focusDomField('password', selectors?.passwordSelector)) {
+        await redactPasswordInputsInDom(cdp, cdpSessionId).catch(() => {});
+        await cdp.send('Input.insertText', { text: String(password) }, cdpSessionId);
+        await evaluateInSession(cdp, cdpSessionId, 'document.activeElement && document.activeElement.dispatchEvent(new Event("input",{bubbles:true}))').catch(() => {});
+        fieldsInjected.push('password');
+      }
+    }
+    if (requestedTypes.has('totp') && totp) {
+      if (await focusDomField('totp', selectors?.totpSelector)) {
+        await cdp.send('Input.insertText', { text: String(totp) }, cdpSessionId);
+        await evaluateInSession(cdp, cdpSessionId, 'document.activeElement && document.activeElement.dispatchEvent(new Event("input",{bubbles:true}))').catch(() => {});
+        fieldsInjected.push('totp');
+      }
+    }
+
+    if (submitAfterFill && fieldsInjected.length > 0) {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, cdpSessionId).catch(() => {});
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, cdpSessionId).catch(() => {});
+      await new Promise(r => setTimeout(r, 400));
+    }
+
+    if (s) {
+      s.lastActivityAt = Date.now();
+      s.updatedAt = new Date().toISOString();
+      await redactPasswordInputsInDom(cdp, cdpSessionId).catch(() => {});
+      s.screenshotDataUrl = await captureCdpViewportPreview(cdp, cdpSessionId, { redactPasswords: true }).catch(() => s.screenshotDataUrl);
+      s.interactiveElements = await collectAxElementsAndAnnotateSom(cdp, cdpSessionId, { includeSomOverlays: false }).catch(() => s.interactiveElements);
+      persistSessionRecord(s);
+    }
+
+    return buildCredentialFillToolResult({
+      ok: fieldsInjected.length > 0,
+      entry,
+      origin: liveHref || url,
+      fieldsInjected,
+      totpGenerated: fieldsInjected.includes('totp'),
+      error: fieldsInjected.length > 0 ? '' : 'No matching input fields found on page for credential injection.',
+    });
+  };
+
   const reapIdleProcesses = async (nowMs = Date.now()) => {
     let closedCount = 0;
     for (const s of sessions.values()) {
@@ -1850,6 +2025,7 @@ export function createBrowserSessionRuntime({
     attachStreamSubscriber,
     detachStreamSubscriber,
     dispatchLiveInput,
+    injectCredentialsIntoSession,
     reapIdleProcesses,
     dispose,
   };
