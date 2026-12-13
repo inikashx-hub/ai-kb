@@ -51,6 +51,11 @@ export const DEFAULT_PROSPECTIVE_INTENTIONS = [
   },
 ];
 
+export function getPackProspectiveIntentions(pack = null) {
+  const list = pack?.workflows?.prospectiveIntentions;
+  return Array.isArray(list) && list.length ? list : DEFAULT_PROSPECTIVE_INTENTIONS;
+}
+
 const VALID_POSTURES = new Set(["conservative", "balanced", "proactive"]);
 const VALID_TRIGGERS = new Set(["error_recurrence", "mock_dip", "due_flashcards", "topic_neglect", "exam_countdown"]);
 
@@ -85,9 +90,9 @@ export function normalizeProactivityCalibration(raw = {}) {
   };
 }
 
-export function normalizeProspectiveIntention(raw = {}) {
+export function normalizeProspectiveIntention(raw = {}, opts = {}) {
   const src = raw && typeof raw === "object" ? raw : {};
-  const title = String(src.title || "Prospective Study Cue").trim().slice(0, 120);
+  const title = String(src.title || "Prospective Focus Cue").trim().slice(0, 120);
   const cleanId =
     String(src.id || "")
       .trim()
@@ -99,11 +104,12 @@ export function normalizeProspectiveIntention(raw = {}) {
   const triggerType = VALID_TRIGGERS.has(rawTrig) ? rawTrig : "error_recurrence";
   const thresholdRaw = Number(src.threshold);
   const cooldownRaw = Number(src.cooldownHours);
+  const defaultSubject = String(opts?.defaultSubject || "General").trim().slice(0, 48) || "General";
   return {
     id: cleanId,
     title,
     triggerType,
-    subject: String(src.subject || "SBI PO").trim().slice(0, 48),
+    subject: String(src.subject || defaultSubject).trim().slice(0, 48),
     topicPattern: String(src.topicPattern || src.subject || "").trim().slice(0, 160),
     threshold: Number.isFinite(thresholdRaw) ? Math.max(1, Math.min(100, Math.round(thresholdRaw))) : 2,
     cooldownHours: Number.isFinite(cooldownRaw) ? Math.max(1, Math.min(168, Math.round(cooldownRaw))) : 12,

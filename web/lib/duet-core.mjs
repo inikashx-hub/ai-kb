@@ -786,6 +786,11 @@ export const ROUTINE_TEMPLATES = [
   },
 ];
 
+export function getPackRoutineTemplates(pack = null) {
+  const templates = pack?.workflows?.routineTemplates;
+  return Array.isArray(templates) && templates.length ? templates : ROUTINE_TEMPLATES;
+}
+
 export function computeNextRoutineRunMs(routine, nowMs = Date.now()) {
   if (!routine || routine.enabled === false || routine.enabled === 0) return 0;
   const kind = String(routine.scheduleKind || routine.schedule_kind || 'daily').toLowerCase();
@@ -820,7 +825,7 @@ export function computeNextRoutineRunMs(routine, nowMs = Date.now()) {
   return targetUtcMs;
 }
 
-export function normalizeRoutineRecord(input, nowMs = Date.now()) {
+export function normalizeRoutineRecord(input, nowMs = Date.now(), opts = {}) {
   const id = String(input?.id || `rtn_${randomTokenBase64Url(6)}`)
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 48);
@@ -852,6 +857,7 @@ export function normalizeRoutineRecord(input, nowMs = Date.now()) {
     ? String(input.notifyMode).toLowerCase()
     : 'always';
   const allowedConnectors = normalizeAllowedConnectors(input?.allowedConnectors);
+  const defaultScope = String(opts?.defaultTopicScope || 'SBI PO 2027').trim().slice(0, 120) || 'SBI PO 2027';
 
   const normalized = {
     id: id || `rtn_${Date.now().toString(36)}`,
@@ -861,7 +867,7 @@ export function normalizeRoutineRecord(input, nowMs = Date.now()) {
     scheduleValue,
     timezoneOffsetMin,
     goalPrompt: String(input?.goalPrompt || '').trim().slice(0, 4000),
-    topicScope: String(input?.topicScope || 'SBI PO 2027').trim().slice(0, 120),
+    topicScope: String(input?.topicScope || defaultScope).trim().slice(0, 120),
     targetRole,
     allowedConnectors,
     notifyMode,

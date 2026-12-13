@@ -1,6 +1,6 @@
 /**
  * Browser-only client-side Firebase Google Workspace multi-account manager
- * for 5 SBI PO 2027 subject slots: reasoning, maths, english, ga, misc.
+ * supporting dynamic 1–5 Domain Pack workspace slots.
  *
  * Security invariant:
  * - OAuth access tokens stay strictly in an in-memory Map for the active tab.
@@ -8,9 +8,15 @@
  * - Only non-secret profile metadata (email, displayName, connectedAt) is persisted.
  */
 
-import { WORKSPACE_OAUTH_SCOPES, WORKSPACE_SLOTS, normalizeWorkspaceSlotId } from './workspace-core.mjs';
+import {
+  WORKSPACE_OAUTH_SCOPES,
+  normalizeWorkspaceSlotId,
+  resolveWorkspaceSlots,
+} from './workspace-core.mjs';
+import { DEFAULT_DOMAIN_PACK_ID } from './domain-packs-core.mjs';
 
-const META_STORAGE_KEY = 'ai_kb_ws_slots_v1';
+const LEGACY_META_STORAGE_KEY = 'ai_kb_ws_slots_v1';
+const META_STORAGE_KEY = 'ai_kb_ws_slots_v2';
 const TOKEN_REFRESH_SKEW_MS = 60_000;
 const FIREBASE_SDK_VERSION = '11.6.0';
 
@@ -20,10 +26,21 @@ let firebaseModulesPromise = null;
 let firebaseAppInstance = null;
 const changeListeners = new Set();
 
-function notifyListeners() {
+function resolvePackContext(opts = {}) {
+  const pack = opts?.pack && typeof opts.pack === 'object' ? opts.pack : null;
+  const packId = String(opts?.packId || pack?.id || DEFAULT_DOMAIN_PACK_ID).trim() || DEFAULT_DOMAIN_PACK_ID;
+  const slots = resolveWorkspaceSlots(opts?.slotDefs || opts?.slots || pack);
+  return { packId, slotDefs: slots, slots };
+}
+
+function tokenMapKey(packId, slotId) {
+  return `${packId}:${slotId}`;
+}
+
+function notifyListeners(opts = {}) {
   for (const fn of changeListeners) {
     try {
-      fn(getWorkspaceSlotStatuses());
+      fn(getWorkspaceSlotStatuses(opts));
     } catch {}
   }
 }
@@ -34,35 +51,55 @@ export function subscribeWorkspaceAuthChanges(listener) {
   return () => changeListeners.delete(listener);
 }
 
-function readSlotMetadataMap() {
+function readAllPackMetadataMap() {
   if (typeof localStorage === 'undefined') return {};
   try {
-    const raw = localStorage.getItem(META_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return {};
-    const out = {};
-    for (const def of WORKSPACE_SLOTS) {
-      const entry = parsed[def.id];
-      if (!entry || typeof entry !== 'object') continue;
-      // Strict non-secret allowlist — never read/write accessToken
-      out[def.id] = {
-        email: String(entry.email || '').slice(0, 160),
-        displayName: String(entry.displayName || '').slice(0, 120),
-        connectedAt: String(entry.connectedAt || '').slice(0, 48),
-      };
+    const rawV2 = localStorage.getItem(META_STORAGE_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed;
+      }
     }
-    return out;
+    const rawV1 = localStorage.getItem(LEGACY_META_STORAGE_KEY);
+    if (rawV1) {
+      const parsedV1 = JSON.parse(rawV1);
+      if (parsedV1 && typeof parsedV1 === 'object' && !Array.isArray(parsedV1)) {
+        return { [DEFAULT_DOMAIN_PACK_ID]: parsedV1 };
+      }
+    }
+    return {};
   } catch {
     return {};
   }
 }
 
-function writeSlotMetadataMap(mapObj) {
+function readSlotMetadataMap(opts = {}) {
+  const { packId, slots } = resolvePackContext(opts);
+  const allPacks = readAllPackMetadataMap();
+  const parsed = allPacks?.[packId];
+  if (!parsed || typeof parsed !== 'object') return {};
+  const out = {};
+  for (const def of slots) {
+    const entry = parsed[def.id];
+    if (!entry || typeof entry !== 'object') continue;
+    // Strict non-secret allowlist — never read/write accessToken
+    out[def.id] = {
+      email: String(entry.email || '').slice(0, 160),
+      displayName: String(entry.displayName || '').slice(0, 120),
+      connectedAt: String(entry.connectedAt || '').slice(0, 48),
+    };
+  }
+  return out;
+}
+
+function writeSlotMetadataMap(mapObj, opts = {}) {
   if (typeof localStorage === 'undefined') return;
+  const { packId, slots } = resolvePackContext(opts);
   try {
+    const allPacks = readAllPackMetadataMap();
     const safe = {};
-    for (const def of WORKSPACE_SLOTS) {
+    for (const def of slots) {
       const entry = mapObj?.[def.id];
       if (!entry?.email) continue;
       safe[def.id] = {
@@ -71,7 +108,8 @@ function writeSlotMetadataMap(mapObj) {
         connectedAt: String(entry.connectedAt || '').slice(0, 48),
       };
     }
-    localStorage.setItem(META_STORAGE_KEY, JSON.stringify(safe));
+    allPacks[packId] = safe;
+    localStorage.setItem(META_STORAGE_KEY, JSON.stringify(allPacks));
   } catch {}
 }
 
@@ -106,15 +144,16 @@ async function ensureFirebaseAuthSdk() {
   return firebaseAppInstance;
 }
 
-export function setInMemorySlotToken(slotId, { accessToken, expiresInSec = 3500, email = '', displayName = '' } = {}) {
-  const slot = normalizeWorkspaceSlotId(slotId);
+export function setInMemorySlotToken(slotId, { accessToken, expiresInSec = 3500, email = '', displayName = '', packId = '', slotDefs = null, pack = null } = {}) {
+  const ctx = resolvePackContext({ packId, slotDefs, pack });
+  const slot = normalizeWorkspaceSlotId(slotId, ctx.slots);
   if (!slot) throw new Error(`Unknown Google Workspace slot: ${slotId}`);
   const token = String(accessToken || '').trim();
   if (!token) throw new Error('Access token cannot be empty.');
   const now = Date.now();
   const expiresAt = now + Math.max(120_000, Number(expiresInSec || 3500) * 1000);
 
-  activeTokens.set(slot, {
+  activeTokens.set(tokenMapKey(ctx.packId, slot), {
     accessToken: token,
     expiresAt,
     email: String(email || '').slice(0, 160),
@@ -124,23 +163,24 @@ export function setInMemorySlotToken(slotId, { accessToken, expiresInSec = 3500,
   });
 
   if (email) {
-    const meta = readSlotMetadataMap();
+    const meta = readSlotMetadataMap(ctx);
     meta[slot] = {
       email: String(email).slice(0, 160),
       displayName: String(displayName || email).slice(0, 120),
       connectedAt: new Date(now).toISOString(),
     };
-    writeSlotMetadataMap(meta);
+    writeSlotMetadataMap(meta, ctx);
   }
-  notifyListeners();
+  notifyListeners(ctx);
 }
 
-export async function connectWorkspaceSlot(slotId, { loginHint = '' } = {}) {
-  const slot = normalizeWorkspaceSlotId(slotId);
+export async function connectWorkspaceSlot(slotId, { loginHint = '', packId = '', slotDefs = null, pack = null } = {}) {
+  const ctx = resolvePackContext({ packId, slotDefs, pack });
+  const slot = normalizeWorkspaceSlotId(slotId, ctx.slots);
   if (!slot) throw new Error(`Unknown Google Workspace slot: ${slotId}`);
 
   const { auth, authMod } = await ensureFirebaseAuthSdk();
-  const meta = readSlotMetadataMap();
+  const meta = readSlotMetadataMap(ctx);
   const hint = String(loginHint || meta?.[slot]?.email || '').trim();
 
   const provider = new authMod.GoogleAuthProvider();
@@ -166,29 +206,36 @@ export async function connectWorkspaceSlot(slotId, { loginHint = '' } = {}) {
     expiresInSec: 3500,
     email,
     displayName,
+    packId: ctx.packId,
+    slotDefs: ctx.slots,
   });
-  return getWorkspaceSlotStatuses().find(s => s.slot === slot);
+  return getWorkspaceSlotStatuses(ctx).find(s => s.slot === slot);
 }
 
-export function disconnectWorkspaceSlot(slotId, { clearSavedEmail = false } = {}) {
-  const slot = normalizeWorkspaceSlotId(slotId);
+export function disconnectWorkspaceSlot(slotId, { clearSavedEmail = false, packId = '', slotDefs = null, pack = null } = {}) {
+  const ctx = resolvePackContext({ packId, slotDefs, pack });
+  const slot = normalizeWorkspaceSlotId(slotId, ctx.slots);
   if (!slot) return;
-  activeTokens.delete(slot);
+  activeTokens.delete(tokenMapKey(ctx.packId, slot));
   if (clearSavedEmail) {
-    const meta = readSlotMetadataMap();
+    const meta = readSlotMetadataMap(ctx);
     delete meta[slot];
-    writeSlotMetadataMap(meta);
+    writeSlotMetadataMap(meta, ctx);
   }
-  notifyListeners();
+  notifyListeners(ctx);
 }
 
-export function getActiveWorkspaceTokens(nowMs = Date.now()) {
+export function getActiveWorkspaceTokens(nowMsOrOpts = Date.now(), maybeOpts = {}) {
+  const nowMs = typeof nowMsOrOpts === 'number' ? nowMsOrOpts : Date.now();
+  const opts = typeof nowMsOrOpts === 'object' && nowMsOrOpts !== null ? nowMsOrOpts : maybeOpts;
+  const ctx = resolvePackContext(opts);
   const out = {};
-  for (const def of WORKSPACE_SLOTS) {
-    const rec = activeTokens.get(def.id);
+  for (const def of ctx.slots) {
+    const key = tokenMapKey(ctx.packId, def.id);
+    const rec = activeTokens.get(key);
     if (!rec?.accessToken) continue;
     if (rec.expiresAt <= nowMs + TOKEN_REFRESH_SKEW_MS) {
-      activeTokens.delete(def.id);
+      activeTokens.delete(key);
       continue;
     }
     out[def.id] = rec.accessToken;
@@ -196,18 +243,27 @@ export function getActiveWorkspaceTokens(nowMs = Date.now()) {
   return out;
 }
 
-export function buildWorkspaceTokenHeader(nowMs = Date.now()) {
-  const tokens = getActiveWorkspaceTokens(nowMs);
-  if (Object.keys(tokens).length === 0) return {};
-  return {
-    'X-Google-Workspace-Tokens': JSON.stringify(tokens),
+export function buildWorkspaceTokenHeader(nowMsOrOpts = Date.now(), maybeOpts = {}) {
+  const nowMs = typeof nowMsOrOpts === 'number' ? nowMsOrOpts : Date.now();
+  const opts = typeof nowMsOrOpts === 'object' && nowMsOrOpts !== null ? nowMsOrOpts : maybeOpts;
+  const ctx = resolvePackContext(opts);
+  const tokens = getActiveWorkspaceTokens(nowMs, ctx);
+  const headers = {
+    'X-Domain-Pack-Id': ctx.packId,
   };
+  if (Object.keys(tokens).length > 0) {
+    headers['X-Google-Workspace-Tokens'] = JSON.stringify(tokens);
+  }
+  return headers;
 }
 
-export function getWorkspaceSlotStatuses(nowMs = Date.now()) {
-  const meta = readSlotMetadataMap();
-  return WORKSPACE_SLOTS.map(def => {
-    const rec = activeTokens.get(def.id);
+export function getWorkspaceSlotStatuses(nowMsOrOpts = Date.now(), maybeOpts = {}) {
+  const nowMs = typeof nowMsOrOpts === 'number' ? nowMsOrOpts : Date.now();
+  const opts = typeof nowMsOrOpts === 'object' && nowMsOrOpts !== null ? nowMsOrOpts : maybeOpts;
+  const ctx = resolvePackContext(opts);
+  const meta = readSlotMetadataMap(ctx);
+  return ctx.slots.map(def => {
+    const rec = activeTokens.get(tokenMapKey(ctx.packId, def.id));
     const saved = meta[def.id] || null;
     const isActive = Boolean(rec?.accessToken && rec.expiresAt > nowMs + TOKEN_REFRESH_SKEW_MS);
     return {
@@ -226,9 +282,9 @@ export function getWorkspaceSlotStatuses(nowMs = Date.now()) {
   });
 }
 
-export function getConnectedSlotProfileMap() {
+export function getConnectedSlotProfileMap(opts = {}) {
   const out = {};
-  for (const st of getWorkspaceSlotStatuses()) {
+  for (const st of getWorkspaceSlotStatuses(opts)) {
     out[st.slot] = {
       email: st.email,
       displayName: st.displayName,

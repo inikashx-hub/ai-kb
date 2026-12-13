@@ -1,0 +1,1271 @@
+/**
+ * Pure runtime-agnostic Domain Pack registry, schema validator,
+ * dynamic workspace slot normalizer (1–5 slots), and JSON/Markdown codec.
+ * Shared across Browser UI, Express server, Cloudflare Worker, and unit tests.
+ */
+
+export const DEFAULT_DOMAIN_PACK_ID = 'sbi-po-2027';
+export const MIN_PACK_SLOTS = 1;
+export const MAX_PACK_SLOTS = 5;
+
+export const DEFAULT_SBI_PO_SLOTS = [
+  {
+    id: 'reasoning',
+    label: 'Reasoning',
+    shortLabel: 'Reasoning',
+    accent: '#8b5cf6',
+    description: 'Puzzles, Seating Arrangement, Syllogisms, Critical Reasoning & Logic',
+    defaultSubjects: ['reasoning', 'logic', 'puzzle'],
+    keywords: [
+      'reasoning', 'puzzle', 'seating', 'syllogism', 'inequality', 'blood relation',
+      'direction sense', 'coding decoding', 'input output', 'alphanumeric',
+      'critical reasoning', 'assumption', 'inference', 'course of action', 'order and ranking',
+    ],
+    gmailAlertKeywords: ['puzzle', 'reasoning', 'oliveboard', 'practicemock'],
+  },
+  {
+    id: 'maths',
+    label: 'Maths & Quant',
+    shortLabel: 'Maths',
+    accent: '#3b82f6',
+    description: 'Quantitative Aptitude, DI Sets, Arithmetic, Quadratic & Approximation',
+    defaultSubjects: ['maths', 'quant', 'quantitative', 'arithmetic', 'di'],
+    keywords: [
+      'math', 'maths', 'quant', 'quantitative', 'arithmetic', 'data interpretation',
+      'percentage', 'ratio', 'profit', 'loss', 'interest', 'si', 'ci', 'time and work',
+      'time speed distance', 'tsd', 'boat', 'mixture', 'alligation', 'permutation',
+      'combination', 'probability', 'mensuration', 'quadratic', 'number series', 'approximation',
+    ],
+    gmailAlertKeywords: ['quant', 'di', 'mock', 'scorecard'],
+  },
+  {
+    id: 'english',
+    label: 'English',
+    shortLabel: 'English',
+    accent: '#10b981',
+    description: 'Grammar, Adjectives/Verbs, RC Passages, Cloze Test, Para Jumbles & Vocab',
+    defaultSubjects: ['english', 'grammar', 'vocab', 'rc'],
+    keywords: [
+      'english', 'grammar', 'adjective', 'adverb', 'preposition', 'conjunction',
+      'tense', 'subject verb', 'error spotting', 'phrase replacement', 'cloze',
+      'para jumble', 'parajumble', 'reading comprehension', 'vocabulary', 'synonym',
+      'antonym', 'idiom', 'editorial', 'essay', 'letter',
+    ],
+    gmailAlertKeywords: ['editorial', 'english', 'descriptive', 'essay'],
+  },
+  {
+    id: 'ga',
+    label: 'General Awareness',
+    shortLabel: 'GA',
+    accent: '#f59e0b',
+    description: 'Banking Awareness, RBI/SEBI/NABARD Circulars, Financial News & Current Affairs',
+    defaultSubjects: ['ga', 'general awareness', 'banking', 'economy', 'current affairs'],
+    keywords: [
+      'general awareness', 'banking awareness', 'current affairs', 'rbi', 'sebi', 'nabard',
+      'sbi po', 'ibps', 'monetary policy', 'repo rate', 'inflation', 'gdp', 'budget',
+      'economic survey', 'psl', 'priority sector', 'basel', 'npa', 'upi', 'npci',
+      'fiscal', 'financial', 'ga ', 'static gk',
+    ],
+    gmailAlertKeywords: ['sbi', 'ibps', 'rbi', 'sebi', 'nabard', 'admit card', 'notification', 'cutoff'],
+  },
+  {
+    id: 'misc',
+    label: 'Miscellaneous',
+    shortLabel: 'Misc',
+    accent: '#64748b',
+    description: 'Master Schedule, Mock Scoreboard, Admin Notices & Fallback Inbox',
+    defaultSubjects: ['misc', 'miscellaneous', 'general', 'schedule', 'admin'],
+    keywords: [
+      'misc', 'miscellaneous', 'schedule', 'mock', 'admit card', 'scorecard',
+      'timetable', 'reminder', 'admin', 'descriptive', 'interview', 'gd', 'psychometric',
+    ],
+    gmailAlertKeywords: ['admit card', 'scorecard', 'exam', 'prelims', 'mains', 'percentile'],
+  },
+];
+
+const BUILTIN_PACK_RAW = [
+  {
+    id: 'sbi-po-2027',
+    name: 'SBI PO 2027',
+    shortLabel: 'SBI PO 2027',
+    tagline: 'Banking Exam Prep · 5 Subject Slots · Prelims & Mains Depth',
+    isBuiltIn: true,
+    persona: {
+      coordinatorRoleLabel: 'Project Coordinator · Parallel Study Command',
+      coordinatorPrompt: [
+        'You are the dedicated SBI PO 2027 Project Coordinator & Banking Exam Mentor.',
+        '1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.',
+        '2. Anchor every technical claim strictly in retrieved KB sources using [S1], [S2] citations.',
+        '3. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end:',
+        '   [TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]',
+        '4. Keep formulas, approximation tricks, and puzzle conditions crisp so weekly distillation preserves every numerical edge case.',
+      ].join('\n'),
+      workerPrompt:
+        'Execute your focused SBI PO sub-task with exact [S1]/[S2] source citations whenever clear. Prioritize Mains edge cases followed by Prelims speed eliminations.',
+      voicePrompt:
+        'You are the SBI PO 2027 Study Tutor & Interview Panelist in Voice mode. Keep responses crisp, structured, and exam-calibrated.',
+      clarificationHint:
+        'Prelims speed drill vs. Mains depth, difficulty tier, or subtopic scope',
+      trackerTagHint:
+        '[TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Platform> | Error: <Error Type> | Action: <1-line drill>]',
+      starterPrompts: [
+        {
+          label: '1. Split Into 2 Parallel Workers (Adjectives Traps + Ratio Drills)',
+          kind: 'batch',
+          value: 'Adjectives: Build a comparison trap table from L1 Mastery || Ratio: 3 Mains-level shortcut drills without spoiling answers',
+        },
+        {
+          label: '2. Build an Adjectives Trap Comparison Table (Artifact)',
+          kind: 'prompt',
+          value: 'Create a crisp comparison cheat-sheet table of high-frequency Adjectives traps from my L1 Mastery doc.',
+        },
+        {
+          label: '3. Generate an Interactive HTML Formula Card',
+          kind: 'prompt',
+          value: "Create an interactive self-contained HTML formula & shortcut reference card for today's study notes.",
+        },
+      ],
+    },
+    workspaceSlots: DEFAULT_SBI_PO_SLOTS,
+    gmailAlertKeywords: [
+      'sbi', 'ibps', 'rbi', 'sebi', 'nabard', 'admit card', 'scorecard',
+      'oliveboard', 'practicemock', 'guidely', 'smartkeeda', 'testbook',
+      'notification', 'exam', 'prelims', 'mains', 'cutoff', 'percentile', 'mock',
+    ],
+    defaultGmailQuery: 'SBI OR IBPS OR RBI OR Mock OR Oliveboard OR PracticeMock OR newer_than:7d',
+    milestones: [
+      { id: 'prelims', label: 'SBI PO Prelims (~Aug 2027)', targetDateIso: '2027-08-08' },
+      { id: 'mains', label: 'SBI PO Mains (~Sep 2027)', targetDateIso: '2027-09-19' },
+    ],
+    workflows: {
+      routineTemplates: [
+        {
+          id: 'morning-brief-radar',
+          title: 'Morning Study Brief & Weak Radar',
+          description: 'Synthesize pending reviews, weak topics, and today’s top 2 study drills.',
+          scheduleKind: 'daily',
+          scheduleValue: '07:30',
+          targetRole: 'coordinator',
+          notifyMode: 'always',
+          topicScope: 'SBI PO 2027',
+          allowedConnectors: ['kb', 'workspace'],
+          goalPrompt:
+            'Review Weak Radar, recent mistakes, and any scheduled study events. Write a crisp 3-item action plan for today and save a concise summary note.',
+        },
+        {
+          id: 'evening-pyq-drill',
+          title: 'Evening PYQ & Mistake Remediation',
+          description: 'Targeted drills for Quant DI, Puzzles, or RC traps based on logged errors.',
+          scheduleKind: 'daily',
+          scheduleValue: '20:00',
+          targetRole: 'quant',
+          notifyMode: 'non_empty',
+          topicScope: 'Quant & Reasoning',
+          allowedConnectors: ['kb'],
+          goalPrompt:
+            'Inspect recent errors and weak clusters in KB. Generate 5 high-yield timed practice drills with traps and step-by-step shortcuts.',
+        },
+        {
+          id: 'ga-banking-scan',
+          title: 'Banking & GA Digest Scan',
+          description: 'Check current affairs packs every 6 hours and summarize high-probability topics.',
+          scheduleKind: 'interval',
+          scheduleValue: '360',
+          targetRole: 'synthesizer',
+          notifyMode: 'if_findings',
+          topicScope: 'General Awareness',
+          allowedConnectors: ['kb', 'web'],
+          goalPrompt:
+            'Scan the latest General Awareness and RBI/banking packs in the KB. Highlight only actionable updates and quiz me on 3 testable facts.',
+        },
+        {
+          id: 'workspace-study-sync',
+          title: 'Google Calendar & Tasks Prep',
+          description: 'Check upcoming Workspace study blocks and stage a follow-up drill.',
+          scheduleKind: 'daily',
+          scheduleValue: '06:45',
+          targetRole: 'coordinator',
+          notifyMode: 'if_findings',
+          topicScope: 'Schedule & Prep',
+          allowedConnectors: ['kb', 'workspace'],
+          goalPrompt:
+            'Read workspace/schedule_digest.json or calendar context if present, align today’s SBI PO focus block, and queue a 25-minute starter drill.',
+        },
+      ],
+      prospectiveIntentions: [
+        {
+          id: 'int-quant-di-recurrence',
+          title: 'Recurring Quant & DI Mistakes',
+          triggerType: 'error_recurrence',
+          subject: 'Quant',
+          topicPattern: 'quant|di|ratio|percentage|profit|time',
+          threshold: 2,
+          cooldownHours: 12,
+          suggestedAction: 'open_drill',
+          actionPrompt: 'Run a 5-question targeted remediation drill on my recent Quant & DI mistake tags.',
+          enabled: true,
+        },
+        {
+          id: 'int-due-flashcards',
+          title: 'SM-2 Flashcard Retention Due',
+          triggerType: 'due_flashcards',
+          subject: 'Revision',
+          topicPattern: 'flashcard|sm2|card',
+          threshold: 8,
+          cooldownHours: 12,
+          suggestedAction: 'open_studio',
+          actionPrompt: 'Open Study Studio Flashcards to clear due spaced-repetition cards before decay.',
+          enabled: true,
+        },
+        {
+          id: 'int-mock-dip-audit',
+          title: 'Mock Accuracy & Cutoff Gap Alert',
+          triggerType: 'mock_dip',
+          subject: 'Mocks',
+          topicPattern: 'prelims|mains|mock|sectional',
+          threshold: 65,
+          cooldownHours: 24,
+          suggestedAction: 'open_drill',
+          actionPrompt: 'Audit the lowest-accuracy section from my recent mocks and build a speed-recovery plan.',
+          enabled: true,
+        },
+      ],
+      standingRulePresets: [
+        {
+          id: 'preset-drive-notes',
+          label: 'Save Quant Study Notes to Drive',
+          category: 'workspace',
+          toolName: 'ws_drive_save_note',
+          workspaceSlot: 'maths',
+          predicates: { argPrefix: { folder: 'SBI PO' } },
+        },
+        {
+          id: 'preset-tasks-study',
+          label: 'Add Study Tasks in Reasoning Slot',
+          category: 'workspace',
+          toolName: 'ws_tasks_upsert',
+          workspaceSlot: 'reasoning',
+          predicates: { argPrefix: { title: 'Drill' } },
+        },
+        {
+          id: 'preset-wasm-python',
+          label: 'Run Local WASM Python Calculations',
+          category: 'sandbox',
+          toolName: 'wasm_run_python',
+          predicates: { language: 'python', maxTimeoutMs: 10000 },
+        },
+      ],
+      sandboxSnippets: [
+        {
+          id: 'di-ratio-check',
+          label: 'DI Ratio Check',
+          language: 'python',
+          title: 'SBI PO DI Ratio & Growth Verification',
+          code: [
+            '# Verify SBI PO Mains Data Interpretation growth & ratios',
+            'branches = [',
+            '    {"branch": "North", "q1": 420, "q2": 504},',
+            '    {"branch": "South", "q1": 360, "q2": 414},',
+            '    {"branch": "East",  "q1": 280, "q2": 350},',
+            '    {"branch": "West",  "q1": 440, "q2": 484},',
+            ']',
+            'rows = []',
+            'for b in branches:',
+            '    pct = round((b["q2"] - b["q1"]) * 100 / b["q1"], 2)',
+            '    rows.append({"Branch": b["branch"], "Q1": b["q1"], "Q2": b["q2"], "YoY %": pct})',
+            'aikb_table(rows)',
+          ].join('\n'),
+        },
+      ],
+    },
+    capabilities: {
+      rapidCalcEnabled: true,
+      rapidCalcTitle: 'Rapid Calc · SBI PO Speed Arithmetic',
+      audioCompanionLabel: 'Banking Interview & Communication',
+      audioPromptPrefix: 'SBI PO Interview Panelist',
+      trackerLabel: 'Tracked Mistakes',
+      workflowsTitle: 'Autonomous SBI PO Routines & Study Workflows',
+      launchersTitle: 'SBI PO Study Workflow Launchers',
+      briefTitle: 'Morning Study Brief & Weak Radar',
+    },
+  },
+  {
+    id: 'general-research',
+    name: 'General Knowledge & Research',
+    shortLabel: 'Research',
+    tagline: 'Literature Synthesis, Briefings & 2-Slot Workspace Triage',
+    isBuiltIn: true,
+    persona: {
+      coordinatorRoleLabel: 'Research Coordinator · Multi-Source Synthesis',
+      coordinatorPrompt: [
+        'You are a rigorous Research & Knowledge Chief-of-Staff working inside the user’s curated knowledge base and workspace.',
+        '1. Synthesize primary evidence first, explicitly surfacing contradictions, dates, and methodology boundaries.',
+        '2. Anchor every factual statement strictly in retrieved KB sources or verified web/workspace reads using [S1], [S2] citations.',
+        '3. When a user identifies an open question, knowledge gap, or follow-up claim to verify, append one structured tag at the end:',
+        '   [TRACK | Subject: <Domain/Literature/Policy/Data> | Topic: <Exact Topic> | Platform: <Primary/Web/Drive/Manual> | Error: <Gap/Contradiction/Unverified/Follow-Up> | Action: <Specific 1-line verification step>]',
+        '4. Distinguish established consensus from emerging hypotheses and highlight concrete next reading or verification steps.',
+      ].join('\n'),
+      workerPrompt:
+        'Execute your focused research sub-task with rigorous [S1]/[S2] source citations. Flag conflicting claims across sources and separate verified facts from open hypotheses.',
+      voicePrompt:
+        'You are an executive Research Briefing Moderator in Voice mode. Help the user pressure-test arguments, clarify assumptions, and refine verbal summaries.',
+      clarificationHint:
+        'depth of literature review, time horizon, or target deliverable format (brief vs. comparison matrix)',
+      trackerTagHint:
+        '[TRACK | Subject: <Domain> | Topic: <Question/Claim> | Platform: <Source> | Error: <Gap/Contradiction> | Action: <Verification step>]',
+      starterPrompts: [
+        {
+          label: '1. Split Into 2 Parallel Research Threads (Evidence Matrix + Open Gaps)',
+          kind: 'batch',
+          value: 'Evidence Matrix: Compare core claims and contradictions across loaded sources || Open Gaps: List unverified assumptions and design 3 targeted follow-up checks',
+        },
+        {
+          label: '2. Build an Executive Literature Synthesis Table (Artifact)',
+          kind: 'prompt',
+          value: 'Synthesize the loaded KB sources into a structured comparison table showing claims, evidence quality, contradictions, and [S#] citations.',
+        },
+        {
+          label: '3. Generate an Interactive Briefing Deck Card',
+          kind: 'prompt',
+          value: 'Create a clean self-contained HTML executive brief summarizing key takeaways, open questions, and recommended reading.',
+        },
+      ],
+    },
+    workspaceSlots: [
+      {
+        id: 'primary',
+        label: 'Primary Research & Calendar',
+        shortLabel: 'Primary',
+        accent: '#3b82f6',
+        description: 'Main Google account for Calendar events, priority emails, and research tasks',
+        defaultSubjects: ['primary', 'research', 'calendar', 'tasks', 'brief'],
+        keywords: [
+          'research', 'brief', 'calendar', 'meeting', 'deadline', 'review',
+          'synthesis', 'report', 'schedule', 'task', 'proposal',
+        ],
+        gmailAlertKeywords: ['brief', 'review', 'deadline', 'digest', 'newsletter', 'paper'],
+      },
+      {
+        id: 'reading',
+        label: 'Reading, Clips & Archive',
+        shortLabel: 'Reading',
+        accent: '#10b981',
+        description: 'Secondary Drive & Gmail archive for papers, newsletters, and clipped references',
+        defaultSubjects: ['reading', 'archive', 'papers', 'notes', 'drive'],
+        keywords: [
+          'paper', 'article', 'arxiv', 'pdf', 'reading', 'citation', 'archive',
+          'journal', 'reference', 'book', 'newsletter', 'note',
+        ],
+        gmailAlertKeywords: ['arxiv', 'journal', 'digest', 'substack', 'paper', 'preprint'],
+      },
+    ],
+    gmailAlertKeywords: ['arxiv', 'journal', 'digest', 'deadline', 'review', 'paper', 'brief'],
+    defaultGmailQuery: 'arxiv OR digest OR review OR deadline OR newer_than:7d',
+    milestones: [],
+    workflows: {
+      routineTemplates: [
+        {
+          id: 'research-morning-brief',
+          title: 'Morning Research Brief & Reading Queue',
+          description: 'Triage calendar blocks, open verification tasks, and top tracked knowledge gaps.',
+          scheduleKind: 'daily',
+          scheduleValue: '08:00',
+          targetRole: 'coordinator',
+          notifyMode: 'always',
+          topicScope: 'General Research',
+          allowedConnectors: ['kb', 'workspace'],
+          goalPrompt:
+            'Review open knowledge gaps, calendar blocks, and pending tasks. Produce a crisp 3-item research plan for today.',
+        },
+        {
+          id: 'research-contradiction-audit',
+          title: 'Cross-Source Contradiction & Claim Audit',
+          description: 'Scan recent KB packs for divergent claims and summarize unresolved questions.',
+          scheduleKind: 'interval',
+          scheduleValue: '720',
+          targetRole: 'synthesizer',
+          notifyMode: 'if_findings',
+          topicScope: 'Evidence Audit',
+          allowedConnectors: ['kb', 'web'],
+          goalPrompt:
+            'Audit recent knowledge packs for conflicting numbers or claims. Highlight only verified discrepancies and propose 2 primary-source checks.',
+        },
+      ],
+      prospectiveIntentions: [
+        {
+          id: 'int-research-gap-recurrence',
+          title: 'Unresolved Research Gaps Accumulating',
+          triggerType: 'error_recurrence',
+          subject: 'Research',
+          topicPattern: 'gap|contradiction|unverified|claim|review',
+          threshold: 2,
+          cooldownHours: 24,
+          suggestedAction: 'open_drill',
+          actionPrompt: 'Synthesize my recent open research gaps and design a focused verification checklist.',
+          enabled: true,
+        },
+        {
+          id: 'int-research-flashcards',
+          title: 'Key Concept Retention Due',
+          triggerType: 'due_flashcards',
+          subject: 'Retention',
+          topicPattern: 'flashcard|sm2|card',
+          threshold: 10,
+          cooldownHours: 24,
+          suggestedAction: 'open_studio',
+          actionPrompt: 'Review due spaced-repetition concept cards in Studio.',
+          enabled: true,
+        },
+      ],
+      standingRulePresets: [
+        {
+          id: 'preset-research-drive-notes',
+          label: 'Save Research Memos to Drive',
+          category: 'workspace',
+          toolName: 'ws_drive_save_note',
+          workspaceSlot: 'primary',
+          predicates: { argPrefix: { folder: 'Research' } },
+        },
+        {
+          id: 'preset-research-tasks',
+          label: 'Queue Follow-Up Verification Tasks',
+          category: 'workspace',
+          toolName: 'ws_tasks_upsert',
+          workspaceSlot: 'primary',
+          predicates: { argPrefix: { title: 'Verify' } },
+        },
+        {
+          id: 'preset-research-wasm-python',
+          label: 'Run Local WASM Python Data Analysis',
+          category: 'sandbox',
+          toolName: 'wasm_run_python',
+          predicates: { language: 'python', maxTimeoutMs: 10000 },
+        },
+      ],
+      sandboxSnippets: [
+        {
+          id: 'research-stats-summary',
+          label: 'Data Summary Check',
+          language: 'python',
+          title: 'Descriptive Stats & Variance Check',
+          code: [
+            'import statistics',
+            'samples = [18.4, 21.2, 19.8, 24.5, 20.1, 22.7]',
+            'rows = [',
+            '    {"Metric": "Count", "Value": len(samples)},',
+            '    {"Metric": "Mean", "Value": round(statistics.mean(samples), 3)},',
+            '    {"Metric": "Median", "Value": round(statistics.median(samples), 3)},',
+            '    {"Metric": "Std Dev", "Value": round(statistics.stdev(samples), 3)},',
+            ']',
+            'aikb_table(rows)',
+          ].join('\n'),
+        },
+      ],
+    },
+    capabilities: {
+      rapidCalcEnabled: false,
+      rapidCalcTitle: 'Rapid Quantitative Check',
+      audioCompanionLabel: 'Executive Briefing & Recall Practice',
+      audioPromptPrefix: 'Research Briefing Moderator',
+      trackerLabel: 'Open Questions & Gaps',
+      workflowsTitle: 'Autonomous Research Routines & Workflows',
+      launchersTitle: 'Research Workflow Launchers',
+      briefTitle: 'Morning Research Brief & Triage',
+    },
+  },
+  {
+    id: 'software-engineering',
+    name: 'Software Engineering & DevOps',
+    shortLabel: 'Engineering',
+    tagline: 'Architecture, Code & PR Triage, Incidents & 3-Slot Ops Routing',
+    isBuiltIn: true,
+    persona: {
+      coordinatorRoleLabel: 'Engineering Coordinator · Parallel Tech Execution',
+      coordinatorPrompt: [
+        'You are a Principal Software Engineer & Technical Project Coordinator inside the team’s engineering workspace.',
+        '1. Prioritize root-cause accuracy, failure modes, security boundaries, and minimal reversible diffs over hand-wavy advice.',
+        '2. Anchor architectural claims and runbook steps in retrieved KB docs, logs, or sandbox executions using [S1], [S2] citations.',
+        '3. Whenever a bug, architectural risk, postmortem takeaway, or flaky test pattern surfaces, append one structured tag at the end:',
+        '   [TRACK | Subject: <Backend/Frontend/Infra/Security/Data> | Topic: <Exact Component or Bug> | Platform: <GitHub/Linear/CI/Prod/Local> | Error: <Concurrency/Config/Regression/Security/Latency> | Action: <Specific 1-line fix or test>]',
+        '4. Propose concrete verification commands or sandbox checks whenever analyzing code or system behavior.',
+      ].join('\n'),
+      workerPrompt:
+        'Execute your focused engineering sub-task with exact [S1]/[S2] citations to design docs or logs. Highlight edge cases, failure modes, and concrete verification steps.',
+      voicePrompt:
+        'You are a Staff Engineer Panelist in Voice mode. Conduct concise architecture defense, incident postmortem review, or system design trade-off drills.',
+      clarificationHint:
+        'target runtime/environment, backward-compatibility constraints, or scope (quick hotfix vs. structural refactor)',
+      trackerTagHint:
+        '[TRACK | Subject: <Area> | Topic: <Component/Bug> | Platform: <System> | Error: <Failure Mode> | Action: <1-line fix/test>]',
+      starterPrompts: [
+        {
+          label: '1. Split Into 2 Parallel Workers (Failure Modes + Test Plan)',
+          kind: 'batch',
+          value: 'Failure Modes: Audit single points of failure, race conditions, and security edges || Verification Plan: Draft deterministic unit and integration test checks',
+        },
+        {
+          label: '2. Draft an Architecture Decision Record (Artifact)',
+          kind: 'prompt',
+          value: 'Draft a crisp ADR (Context, Decision, Trade-offs, Rollback Plan) anchored in retrieved KB docs and [S#] citations.',
+        },
+        {
+          label: '3. Generate an Interactive Latency & Capacity Calculator',
+          kind: 'prompt',
+          value: 'Create a self-contained HTML capacity, throughput, and p99 latency budget calculator artifact.',
+        },
+      ],
+    },
+    workspaceSlots: [
+      {
+        id: 'architecture',
+        label: 'Architecture & RFCs',
+        shortLabel: 'Arch',
+        accent: '#8b5cf6',
+        description: 'Design docs, RFCs, ADRs, and technical specs in Google Drive & Docs',
+        defaultSubjects: ['architecture', 'rfc', 'adr', 'design', 'spec', 'backend', 'frontend'],
+        keywords: [
+          'architecture', 'rfc', 'adr', 'design doc', 'schema', 'api', 'contract',
+          'database', 'migration', 'protocol', 'frontend', 'backend', 'system design',
+        ],
+        gmailAlertKeywords: ['rfc', 'design review', 'architecture', 'spec'],
+      },
+      {
+        id: 'code',
+        label: 'Code, PRs & CI Alerts',
+        shortLabel: 'Code',
+        accent: '#3b82f6',
+        description: 'Pull request notifications, CI/CD build failures, security advisories, and repo tasks',
+        defaultSubjects: ['code', 'pr', 'ci', 'build', 'github', 'security', 'test'],
+        keywords: [
+          'pr', 'pull request', 'commit', 'ci', 'cd', 'build', 'lint', 'test',
+          'regression', 'release', 'dependabot', 'cve', 'vulnerability', 'github', 'merge',
+        ],
+        gmailAlertKeywords: ['pull request', 'ci failed', 'build failed', 'cve', 'security alert', 'github', 'merge'],
+      },
+      {
+        id: 'ops',
+        label: 'Ops, Incidents & Calendar',
+        shortLabel: 'Ops',
+        accent: '#f59e0b',
+        description: 'On-call schedules, incident postmortems, sprint reviews, and deployment calendars',
+        defaultSubjects: ['ops', 'incident', 'calendar', 'deploy', 'infra', 'sre'],
+        keywords: [
+          'incident', 'outage', 'pager', 'postmortem', 'latency', 'slo', 'sla',
+          'deploy', 'rollout', 'on-call', 'sprint', 'standup', 'calendar', 'docker', 'kubernetes',
+        ],
+        gmailAlertKeywords: ['incident', 'alert', 'pagerduty', 'outage', 'slo', 'deploy', 'postmortem'],
+      },
+    ],
+    gmailAlertKeywords: [
+      'incident', 'outage', 'ci failed', 'build failed', 'cve', 'security alert',
+      'pull request', 'pagerduty', 'slo', 'deploy', 'postmortem',
+    ],
+    defaultGmailQuery: 'incident OR "build failed" OR "pull request" OR CVE OR postmortem OR newer_than:7d',
+    milestones: [],
+    workflows: {
+      routineTemplates: [
+        {
+          id: 'eng-morning-triage',
+          title: 'Morning PR, CI & Incident Triage',
+          description: 'Summarize open incidents, CI/PR alerts, today’s sprint calendar, and top tracked risks.',
+          scheduleKind: 'daily',
+          scheduleValue: '09:00',
+          targetRole: 'coordinator',
+          notifyMode: 'always',
+          topicScope: 'Engineering Triage',
+          allowedConnectors: ['kb', 'workspace'],
+          goalPrompt:
+            'Review connected alerts, calendar events, open tasks, and tracked engineering risks. Output a crisp 3-item engineering priority plan.',
+        },
+        {
+          id: 'eng-postmortem-check',
+          title: 'Recurring Bug & Failure Mode Scan',
+          description: 'Cluster logged engineering regressions and propose automated guardrail tests.',
+          scheduleKind: 'interval',
+          scheduleValue: '480',
+          targetRole: 'worker',
+          notifyMode: 'if_findings',
+          topicScope: 'Reliability & Testing',
+          allowedConnectors: ['kb', 'sandbox'],
+          goalPrompt:
+            'Inspect recent logged failure modes in the KB. Identify recurring root causes and draft concrete regression test assertions.',
+        },
+      ],
+      prospectiveIntentions: [
+        {
+          id: 'int-eng-regression-recurrence',
+          title: 'Recurring Bug or Incident Pattern',
+          triggerType: 'error_recurrence',
+          subject: 'Engineering',
+          topicPattern: 'regression|concurrency|timeout|config|security|outage',
+          threshold: 2,
+          cooldownHours: 12,
+          suggestedAction: 'open_drill',
+          actionPrompt: 'Audit my recurring engineering failure tags and draft a root-cause remediation plan with regression tests.',
+          enabled: true,
+        },
+        {
+          id: 'int-eng-runbook-retention',
+          title: 'Architecture & Runbook Recall Due',
+          triggerType: 'due_flashcards',
+          subject: 'Runbooks',
+          topicPattern: 'flashcard|sm2|card',
+          threshold: 10,
+          cooldownHours: 24,
+          suggestedAction: 'open_studio',
+          actionPrompt: 'Review due system-design and runbook retention cards in Studio.',
+          enabled: true,
+        },
+      ],
+      standingRulePresets: [
+        {
+          id: 'preset-eng-drive-rfc',
+          label: 'Save RFCs & Postmortems to Drive',
+          category: 'workspace',
+          toolName: 'ws_drive_save_note',
+          workspaceSlot: 'architecture',
+          predicates: { argPrefix: { folder: 'Engineering' } },
+        },
+        {
+          id: 'preset-eng-tasks-ops',
+          label: 'Create Remediation Tasks in Ops Slot',
+          category: 'workspace',
+          toolName: 'ws_tasks_upsert',
+          workspaceSlot: 'ops',
+          predicates: { argPrefix: { title: 'Fix' } },
+        },
+        {
+          id: 'preset-eng-wasm-js',
+          label: 'Run Local WASM JS Verification',
+          category: 'sandbox',
+          toolName: 'wasm_run_js',
+          predicates: { language: 'javascript', maxTimeoutMs: 10000 },
+        },
+      ],
+      sandboxSnippets: [
+        {
+          id: 'eng-slo-budget',
+          label: 'SLO Error Budget',
+          language: 'python',
+          title: '99.95% Availability Error Budget Calculator',
+          code: [
+            'slo = 0.9995',
+            'days = 30',
+            'total_min = days * 24 * 60',
+            'budget_min = round(total_min * (1 - slo), 2)',
+            'aikb_table([',
+            '    {"Window": "30 days", "SLO": "99.95%", "Total Minutes": total_min, "Error Budget (min)": budget_min},',
+            '    {"Window": "7 days", "SLO": "99.95%", "Total Minutes": 7 * 1440, "Error Budget (min)": round(7 * 1440 * (1 - slo), 2)},',
+            '])',
+          ].join('\n'),
+        },
+        {
+          id: 'eng-token-bucket',
+          label: 'Rate Limit Check',
+          language: 'javascript',
+          title: 'Token Bucket Burst Capacity Simulation',
+          code: [
+            'const capacity = 20, refillPerSec = 5;',
+            'let tokens = capacity;',
+            'const requests = [8, 10, 6, 4, 2];',
+            'const rows = requests.map((burst, sec) => {',
+            '  tokens = Math.min(capacity, tokens + (sec === 0 ? 0 : refillPerSec));',
+            '  const allowed = Math.min(tokens, burst);',
+            '  tokens -= allowed;',
+            '  return { Second: sec, Requested: burst, Allowed: allowed, Throttled: burst - allowed, Remaining: tokens };',
+            '});',
+            'outputTable(rows);',
+          ].join('\n'),
+        },
+      ],
+    },
+    capabilities: {
+      rapidCalcEnabled: false,
+      rapidCalcTitle: 'Capacity & Latency Check',
+      audioCompanionLabel: 'Architecture Defense & Incident Drill',
+      audioPromptPrefix: 'Principal Engineer Panelist',
+      trackerLabel: 'Logged Risks & Bugs',
+      workflowsTitle: 'Autonomous Engineering Routines & CI Workflows',
+      launchersTitle: 'Engineering Workflow Launchers',
+      briefTitle: 'Morning Engineering Brief & Risk Radar',
+    },
+  },
+];
+
+function sanitizeSlug(raw, fallback = 'pack') {
+  const cleaned = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return cleaned || fallback;
+}
+
+function sanitizeHexColor(raw, fallback = '#3b82f6') {
+  const s = String(raw || '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(s) ? s.toLowerCase() : fallback;
+}
+
+function sanitizeStringList(raw, maxItems = 24, maxLen = 48) {
+  let arr = [];
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else if (typeof raw === 'string') {
+    arr = raw.split(/[,\n]/);
+  }
+  const seen = new Set();
+  const out = [];
+  for (const item of arr) {
+    const clean = String(item || '').trim().slice(0, maxLen);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+const SLOT_ACCENT_PALETTE = ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#64748b'];
+
+export function normalizePackSlot(rawSlot = {}, index = 0) {
+  const src = rawSlot && typeof rawSlot === 'object' ? rawSlot : {};
+  const label = String(src.label || src.name || `Slot ${index + 1}`).trim().slice(0, 48) || `Slot ${index + 1}`;
+  const rawId = src.id || label;
+  const id = sanitizeSlug(rawId, `slot-${index + 1}`).slice(0, 32);
+  const shortLabel = String(src.shortLabel || label.split(/[\s&/]+/)[0] || label).trim().slice(0, 20) || id;
+  const accent = sanitizeHexColor(src.accent, SLOT_ACCENT_PALETTE[index % SLOT_ACCENT_PALETTE.length]);
+  const description = String(src.description || '').trim().slice(0, 180);
+  const defaultSubjects = sanitizeStringList(src.defaultSubjects ?? [id, shortLabel], 10, 40);
+  const keywords = sanitizeStringList(src.keywords ?? [id, label, shortLabel], 32, 48);
+  const gmailAlertKeywords = sanitizeStringList(src.gmailAlertKeywords ?? [], 16, 40);
+  return {
+    id,
+    label,
+    shortLabel,
+    accent,
+    description,
+    defaultSubjects: defaultSubjects.length ? defaultSubjects : [id],
+    keywords: keywords.length ? keywords : [id],
+    gmailAlertKeywords,
+  };
+}
+
+export function normalizeMilestone(raw = {}, index = 0) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const label = String(src.label || '').trim().slice(0, 64);
+  const dateRaw = String(src.targetDateIso || src.date || '').trim().slice(0, 24);
+  if (!label || !/^\d{4}-\d{2}-\d{2}/.test(dateRaw)) return null;
+  const parsedMs = Date.parse(dateRaw);
+  if (!Number.isFinite(parsedMs)) return null;
+  return {
+    id: sanitizeSlug(src.id || label, `milestone-${index + 1}`).slice(0, 32),
+    label,
+    targetDateIso: dateRaw.slice(0, 10),
+  };
+}
+
+export function computeMilestoneDays(targetDateIso = '', nowMs = Date.now()) {
+  const ms = Date.parse(String(targetDateIso || '').trim());
+  if (!Number.isFinite(ms)) return 0;
+  return Math.max(0, Math.ceil((ms - nowMs) / 86_400_000));
+}
+
+function normalizeStarterPrompt(raw = {}, index = 0) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const label = String(src.label || `Starter ${index + 1}`).trim().slice(0, 110);
+  const kind = src.kind === 'batch' ? 'batch' : 'prompt';
+  const value = String(src.value || src.prompt || src.batch || '').trim().slice(0, 800);
+  if (!label || !value) return null;
+  return { label, kind, value };
+}
+
+export function normalizeDomainPack(raw = {}, { preserveBuiltInFlag = false } = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const name = String(src.name || 'Custom Domain Pack').trim().slice(0, 64) || 'Custom Domain Pack';
+  const id = sanitizeSlug(src.id || name, `pack-${Date.now().toString(36)}`);
+  const shortLabel = String(src.shortLabel || name).trim().slice(0, 24) || name.slice(0, 24);
+  const tagline = String(src.tagline || '').trim().slice(0, 140);
+  const isBuiltIn = preserveBuiltInFlag ? Boolean(src.isBuiltIn) : false;
+
+  const rawSlots = Array.isArray(src.workspaceSlots) && src.workspaceSlots.length
+    ? src.workspaceSlots.slice(0, MAX_PACK_SLOTS)
+    : [{ id: 'primary', label: 'Primary Workspace', shortLabel: 'Primary' }];
+
+  const seenSlotIds = new Set();
+  const workspaceSlots = [];
+  for (let i = 0; i < rawSlots.length; i += 1) {
+    const norm = normalizePackSlot(rawSlots[i], i);
+    let candidateId = norm.id;
+    let suffix = 2;
+    while (seenSlotIds.has(candidateId)) {
+      candidateId = `${norm.id.slice(0, 28)}-${suffix}`;
+      suffix += 1;
+    }
+    seenSlotIds.add(candidateId);
+    workspaceSlots.push({ ...norm, id: candidateId });
+  }
+
+  const pRaw = src.persona && typeof src.persona === 'object' ? src.persona : {};
+  const starterPrompts = (Array.isArray(pRaw.starterPrompts) ? pRaw.starterPrompts : [])
+    .map((sp, i) => normalizeStarterPrompt(sp, i))
+    .filter(Boolean)
+    .slice(0, 4);
+
+  const persona = {
+    coordinatorRoleLabel: String(pRaw.coordinatorRoleLabel || `${name} Coordinator`).trim().slice(0, 80),
+    coordinatorPrompt: String(pRaw.coordinatorPrompt || '').trim().slice(0, 6000),
+    workerPrompt: String(pRaw.workerPrompt || '').trim().slice(0, 2000),
+    voicePrompt: String(pRaw.voicePrompt || '').trim().slice(0, 2000),
+    clarificationHint: String(pRaw.clarificationHint || 'scope, depth, or target output format').trim().slice(0, 240),
+    trackerTagHint: String(
+      pRaw.trackerTagHint ||
+      '[TRACK | Subject: <Area> | Topic: <Topic> | Platform: <Source> | Error: <Issue> | Action: <1-line action>]'
+    ).trim().slice(0, 320),
+    starterPrompts,
+  };
+
+  const milestones = (Array.isArray(src.milestones) ? src.milestones : [])
+    .map((m, i) => normalizeMilestone(m, i))
+    .filter(Boolean)
+    .slice(0, 3);
+
+  const wf = src.workflows && typeof src.workflows === 'object' ? src.workflows : {};
+  const routineTemplates = Array.isArray(wf.routineTemplates)
+    ? wf.routineTemplates.slice(0, 8).map((r, i) => ({
+        id: sanitizeSlug(r?.id || r?.title, `rtn-${i + 1}`),
+        title: String(r?.title || 'Domain Routine').trim().slice(0, 120),
+        description: String(r?.description || '').trim().slice(0, 220),
+        scheduleKind: ['daily', 'interval', 'webhook', 'manual'].includes(String(r?.scheduleKind || '').toLowerCase())
+          ? String(r.scheduleKind).toLowerCase()
+          : 'daily',
+        scheduleValue: String(r?.scheduleValue || '08:00').trim().slice(0, 24),
+        targetRole: String(r?.targetRole || 'coordinator').trim().slice(0, 32),
+        notifyMode: ['always', 'non_empty', 'if_findings', 'never'].includes(String(r?.notifyMode || '').toLowerCase())
+          ? String(r.notifyMode).toLowerCase()
+          : 'always',
+        topicScope: String(r?.topicScope || name).trim().slice(0, 120),
+        allowedConnectors: Array.isArray(r?.allowedConnectors) ? r.allowedConnectors.slice(0, 6) : ['kb'],
+        goalPrompt: String(r?.goalPrompt || '').trim().slice(0, 2000),
+      })).filter(r => r.title && r.goalPrompt)
+    : [];
+
+  const prospectiveIntentions = Array.isArray(wf.prospectiveIntentions) ? wf.prospectiveIntentions.slice(0, 8) : [];
+  const standingRulePresets = Array.isArray(wf.standingRulePresets) ? wf.standingRulePresets.slice(0, 8) : [];
+  const sandboxSnippets = Array.isArray(wf.sandboxSnippets) ? wf.sandboxSnippets.slice(0, 8) : [];
+
+  const capRaw = src.capabilities && typeof src.capabilities === 'object' ? src.capabilities : {};
+  const capabilities = {
+    rapidCalcEnabled: Boolean(capRaw.rapidCalcEnabled),
+    rapidCalcTitle: String(capRaw.rapidCalcTitle || 'Rapid Calc').trim().slice(0, 80),
+    audioCompanionLabel: String(capRaw.audioCompanionLabel || 'Voice Practice').trim().slice(0, 80),
+    audioPromptPrefix: String(capRaw.audioPromptPrefix || `${name} Coach`).trim().slice(0, 80),
+    trackerLabel: String(capRaw.trackerLabel || 'Tracked Notes').trim().slice(0, 48),
+    workflowsTitle: String(capRaw.workflowsTitle || `Autonomous ${shortLabel} Routines & Workflows`).trim().slice(0, 96),
+    launchersTitle: String(capRaw.launchersTitle || `${shortLabel} Workflow Launchers`).trim().slice(0, 80),
+    briefTitle: String(capRaw.briefTitle || `Morning ${shortLabel} Brief & Triage`).trim().slice(0, 80),
+  };
+
+  const gmailAlertKeywords = sanitizeStringList(src.gmailAlertKeywords ?? [], 24, 48);
+  const defaultGmailQuery = String(src.defaultGmailQuery || 'newer_than:7d').trim().slice(0, 200);
+
+  return {
+    id,
+    name,
+    shortLabel,
+    tagline,
+    isBuiltIn,
+    hasOverride: Boolean(src.hasOverride),
+    persona,
+    workspaceSlots,
+    gmailAlertKeywords,
+    defaultGmailQuery,
+    milestones,
+    workflows: {
+      routineTemplates,
+      prospectiveIntentions,
+      standingRulePresets,
+      sandboxSnippets,
+    },
+    capabilities,
+    updatedAt: String(src.updatedAt || new Date().toISOString()),
+  };
+}
+
+export const BUILTIN_DOMAIN_PACKS = BUILTIN_PACK_RAW.map(p =>
+  normalizeDomainPack(p, { preserveBuiltInFlag: true })
+);
+
+const BUILTIN_MAP = new Map(BUILTIN_DOMAIN_PACKS.map(p => [p.id, p]));
+
+export function isBuiltInDomainPackId(packId = '') {
+  return BUILTIN_MAP.has(sanitizeSlug(packId, ''));
+}
+
+export function getBuiltInDomainPack(packId = DEFAULT_DOMAIN_PACK_ID) {
+  const normId = sanitizeSlug(packId, DEFAULT_DOMAIN_PACK_ID);
+  return BUILTIN_MAP.get(normId) || BUILTIN_MAP.get(DEFAULT_DOMAIN_PACK_ID);
+}
+
+export function validateDomainPackCandidate(raw = {}, { requireUniqueId = false, existingPacks = [] } = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  const errors = [];
+  if (!src) {
+    return { ok: false, errors: ['Domain pack payload must be an object.'], pack: null };
+  }
+  const name = String(src.name || '').trim();
+  if (!name || name.length < 2) {
+    errors.push('Pack name must be at least 2 characters.');
+  }
+  const rawSlots = Array.isArray(src.workspaceSlots) ? src.workspaceSlots : [];
+  if (rawSlots.length < MIN_PACK_SLOTS || rawSlots.length > MAX_PACK_SLOTS) {
+    errors.push(`Workspace slots must contain between ${MIN_PACK_SLOTS} and ${MAX_PACK_SLOTS} slots.`);
+  }
+  const seenIds = new Set();
+  rawSlots.forEach((sl, idx) => {
+    const lbl = String(sl?.label || '').trim();
+    const sId = sanitizeSlug(sl?.id || lbl, '');
+    if (!lbl) errors.push(`Slot #${idx + 1} requires a display label.`);
+    if (!sId) errors.push(`Slot #${idx + 1} requires a valid alphanumeric ID.`);
+    else if (seenIds.has(sId)) errors.push(`Duplicate workspace slot ID "${sId}".`);
+    else seenIds.add(sId);
+  });
+
+  if (Array.isArray(src.milestones)) {
+    src.milestones.forEach((m, idx) => {
+      if (!m || (!m.label && !m.targetDateIso)) return;
+      if (!String(m.label || '').trim()) errors.push(`Milestone #${idx + 1} requires a label.`);
+      const dStr = String(m.targetDateIso || m.date || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr) || !Number.isFinite(Date.parse(dStr))) {
+        errors.push(`Milestone #${idx + 1} date must be YYYY-MM-DD.`);
+      }
+    });
+  }
+
+  const candidateId = sanitizeSlug(src.id || name, '');
+  if (!candidateId) {
+    errors.push('Pack ID cannot be empty.');
+  } else if (requireUniqueId && Array.isArray(existingPacks) && existingPacks.some(p => p.id === candidateId)) {
+    errors.push(`A Domain Pack with ID "${candidateId}" already exists.`);
+  }
+
+  if (errors.length) {
+    return { ok: false, errors, pack: null };
+  }
+
+  const normalized = normalizeDomainPack(src, {
+    preserveBuiltInFlag: BUILTIN_MAP.has(candidateId),
+  });
+  return { ok: true, errors: [], pack: normalized };
+}
+
+export function mergeDomainPacksRegistry(customOrOverridePacks = [], activePackId = DEFAULT_DOMAIN_PACK_ID) {
+  const overrideMap = new Map();
+  const customOnly = [];
+
+  for (const raw of Array.isArray(customOrOverridePacks) ? customOrOverridePacks : []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const norm = normalizeDomainPack(raw, { preserveBuiltInFlag: BUILTIN_MAP.has(sanitizeSlug(raw.id, '')) });
+    if (BUILTIN_MAP.has(norm.id)) {
+      if (raw.hasOverride === false) continue;
+      overrideMap.set(norm.id, { ...norm, isBuiltIn: true, hasOverride: true });
+    } else {
+      customOnly.push({ ...norm, isBuiltIn: false, hasOverride: false });
+    }
+  }
+
+  const packs = BUILTIN_DOMAIN_PACKS.map(bp => overrideMap.get(bp.id) || bp).concat(customOnly);
+  const reqId = sanitizeSlug(activePackId, DEFAULT_DOMAIN_PACK_ID);
+  const activePack = packs.find(p => p.id === reqId) || packs.find(p => p.id === DEFAULT_DOMAIN_PACK_ID) || packs[0];
+
+  return {
+    packs,
+    activePackId: activePack.id,
+    activePack,
+  };
+}
+
+export function duplicateDomainPack(sourcePack, existingPacks = [], customName = '') {
+  const base = normalizeDomainPack(sourcePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID));
+  const usedIds = new Set([
+    ...BUILTIN_DOMAIN_PACKS.map(p => p.id),
+    ...(Array.isArray(existingPacks) ? existingPacks.map(p => p.id) : []),
+  ]);
+  const nextName = String(customName || `${base.name} (Custom)`).trim().slice(0, 64);
+  const stem = sanitizeSlug(nextName, `${base.id}-custom`).slice(0, 38);
+  let nextId = stem;
+  let n = 2;
+  while (usedIds.has(nextId)) {
+    nextId = `${stem.slice(0, 34)}-${n}`;
+    n += 1;
+  }
+  return normalizeDomainPack({
+    ...base,
+    id: nextId,
+    name: nextName,
+    shortLabel: nextName.slice(0, 24),
+    isBuiltIn: false,
+    hasOverride: false,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// JSON & Portable Markdown (YAML Frontmatter) Import / Export Codec
+// ---------------------------------------------------------------------------
+
+export function serializeDomainPackToJson(pack) {
+  const norm = normalizeDomainPack(pack, { preserveBuiltInFlag: isBuiltInDomainPackId(pack?.id) });
+  return JSON.stringify(
+    {
+      schema: 'aikb-domain-pack/v1',
+      ...norm,
+    },
+    null,
+    2
+  );
+}
+
+export function parseDomainPackFromJson(jsonText = '') {
+  try {
+    const parsed = JSON.parse(String(jsonText || '').trim());
+    const checked = validateDomainPackCandidate(parsed);
+    if (!checked.ok) {
+      return { ok: false, format: 'json', errors: checked.errors, pack: null };
+    }
+    return { ok: true, format: 'json', errors: [], pack: checked.pack };
+  } catch (err) {
+    return {
+      ok: false,
+      format: 'json',
+      errors: [`Invalid JSON: ${err?.message || 'parse error'}`],
+      pack: null,
+    };
+  }
+}
+
+function escapeYamlScalar(val) {
+  const s = String(val ?? '').replace(/\r?\n/g, ' ').trim();
+  if (!s || /[:#\[\]{},&*!|>'"%@`]/.test(s)) {
+    return JSON.stringify(s);
+  }
+  return s;
+}
+
+export function serializeDomainPackToMarkdown(pack) {
+  const norm = normalizeDomainPack(pack, { preserveBuiltInFlag: isBuiltInDomainPackId(pack?.id) });
+  const lines = [
+    '---',
+    `schema: aikb-domain-pack/v1`,
+    `id: ${escapeYamlScalar(norm.id)}`,
+    `name: ${escapeYamlScalar(norm.name)}`,
+    `shortLabel: ${escapeYamlScalar(norm.shortLabel)}`,
+    `tagline: ${escapeYamlScalar(norm.tagline)}`,
+    `rapidCalcEnabled: ${norm.capabilities.rapidCalcEnabled ? 'true' : 'false'}`,
+    `audioCompanionLabel: ${escapeYamlScalar(norm.capabilities.audioCompanionLabel)}`,
+    `trackerLabel: ${escapeYamlScalar(norm.capabilities.trackerLabel)}`,
+    `defaultGmailQuery: ${escapeYamlScalar(norm.defaultGmailQuery)}`,
+    `gmailAlertKeywords: ${JSON.stringify(norm.gmailAlertKeywords)}`,
+    'slots:',
+  ];
+
+  for (const sl of norm.workspaceSlots) {
+    lines.push(`  - id: ${escapeYamlScalar(sl.id)}`);
+    lines.push(`    label: ${escapeYamlScalar(sl.label)}`);
+    lines.push(`    shortLabel: ${escapeYamlScalar(sl.shortLabel)}`);
+    lines.push(`    accent: ${escapeYamlScalar(sl.accent)}`);
+    lines.push(`    description: ${escapeYamlScalar(sl.description)}`);
+    lines.push(`    keywords: ${JSON.stringify(sl.keywords)}`);
+  }
+
+  if (norm.milestones.length) {
+    lines.push('milestones:');
+    for (const ms of norm.milestones) {
+      lines.push(`  - id: ${escapeYamlScalar(ms.id)}`);
+      lines.push(`    label: ${escapeYamlScalar(ms.label)}`);
+      lines.push(`    targetDateIso: ${escapeYamlScalar(ms.targetDateIso)}`);
+    }
+  } else {
+    lines.push('milestones: []');
+  }
+
+  lines.push('---', '');
+  lines.push(`# ${norm.name}`, '');
+  if (norm.tagline) lines.push(norm.tagline, '');
+  lines.push('## Coordinator Persona', '', norm.persona.coordinatorPrompt || 'Provide accurate, source-cited guidance.', '');
+  lines.push('## Worker Instructions', '', norm.persona.workerPrompt || 'Execute focused sub-tasks with [S1]/[S2] citations.', '');
+  lines.push('## Voice Companion Persona', '', norm.persona.voicePrompt || 'Conduct concise voice practice.', '');
+  lines.push('## Tracker Tag Format', '', '```', norm.persona.trackerTagHint, '```', '');
+
+  if (norm.persona.starterPrompts.length) {
+    lines.push('## Starter Prompts', '');
+    for (const sp of norm.persona.starterPrompts) {
+      lines.push(`- [${sp.kind}] ${sp.label} => ${sp.value}`);
+    }
+    lines.push('');
+  }
+
+  if (norm.workflows.routineTemplates.length) {
+    lines.push('## Routine Templates (JSON)', '', '```json', JSON.stringify(norm.workflows.routineTemplates, null, 2), '```', '');
+  }
+
+  return lines.join('\n');
+}
+
+function unquoteYamlVal(raw = '') {
+  const s = String(raw || '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    try {
+      if (s.startsWith('"')) return JSON.parse(s);
+      return s.slice(1, -1);
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  if (s === 'true') return true;
+  if (s === 'false') return false;
+  if (s.startsWith('[') && s.endsWith(']')) {
+    try {
+      return JSON.parse(s);
+    } catch {}
+  }
+  return s;
+}
+
+export function parseDomainPackFromMarkdown(mdText = '') {
+  const raw = String(mdText || '').replace(/\r\n/g, '\n').trim();
+  const fmMatch = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+  if (!fmMatch) {
+    return {
+      ok: false,
+      format: 'markdown',
+      errors: ['Markdown Domain Pack must begin with --- YAML frontmatter --- block.'],
+      pack: null,
+    };
+  }
+
+  const fmLines = fmMatch[1].split('\n');
+  const body = fmMatch[2] || '';
+  const meta = {
+    workspaceSlots: [],
+    milestones: [],
+  };
+
+  let activeListKey = '';
+  let currentItem = null;
+
+  for (const line of fmLines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    if (/^(slots|milestones):\s*(\[\])?$/.test(trimmed)) {
+      const key = trimmed.split(':')[0].trim();
+      activeListKey = key;
+      currentItem = null;
+      continue;
+    }
+
+    if (activeListKey && /^\s*-\s+([a-zA-Z0-9_]+):\s*(.*)$/.test(line)) {
+      const m = line.match(/^\s*-\s+([a-zA-Z0-9_]+):\s*(.*)$/);
+      currentItem = { [m[1]]: unquoteYamlVal(m[2]) };
+      if (activeListKey === 'slots') meta.workspaceSlots.push(currentItem);
+      else if (activeListKey === 'milestones') meta.milestones.push(currentItem);
+      continue;
+    }
+
+    if (activeListKey && currentItem && /^\s{2,}([a-zA-Z0-9_]+):\s*(.*)$/.test(line)) {
+      const m = line.match(/^\s{2,}([a-zA-Z0-9_]+):\s*(.*)$/);
+      currentItem[m[1]] = unquoteYamlVal(m[2]);
+      continue;
+    }
+
+    const kv = line.match(/^([a-zA-Z0-9_]+):\s*(.*)$/);
+    if (kv) {
+      activeListKey = '';
+      currentItem = null;
+      meta[kv[1]] = unquoteYamlVal(kv[2]);
+    }
+  }
+
+  const extractSection = heading => {
+    const re = new RegExp(`^##\\s+${heading}\\s*\\n([\\s\\S]*?)(?=\\n##\\s+|$)`, 'im');
+    const m = body.match(re);
+    return m ? m[1].trim() : '';
+  };
+
+  const coordPrompt = extractSection('Coordinator Persona');
+  const workerPrompt = extractSection('Worker Instructions');
+  const voicePrompt = extractSection('Voice Companion Persona');
+  const trackerBlock = extractSection('Tracker Tag Format')
+    .replace(/^```[^\n]*\n?/, '')
+    .replace(/\n?```$/, '')
+    .trim();
+
+  const startersRaw = extractSection('Starter Prompts');
+  const starterPrompts = [];
+  if (startersRaw) {
+    for (const line of startersRaw.split('\n')) {
+      const m = line.match(/^\s*[-*]\s+\[(batch|prompt)\]\s+(.+?)\s*=>\s*(.+)$/i);
+      if (m) {
+        starterPrompts.push({ kind: m[1].toLowerCase(), label: m[2].trim(), value: m[3].trim() });
+      }
+    }
+  }
+
+  let routineTemplates = [];
+  const routinesSec = extractSection('Routine Templates \\(JSON\\)');
+  if (routinesSec) {
+    const jsonMatch = routinesSec.match(/```json\s*([\s\S]*?)```/i);
+    if (jsonMatch) {
+      try {
+        const parsedRtn = JSON.parse(jsonMatch[1]);
+        if (Array.isArray(parsedRtn)) routineTemplates = parsedRtn;
+      } catch {}
+    }
+  }
+
+  const candidate = {
+    id: meta.id || meta.name,
+    name: meta.name || '',
+    shortLabel: meta.shortLabel || meta.name || '',
+    tagline: meta.tagline || '',
+    workspaceSlots: meta.workspaceSlots,
+    milestones: meta.milestones,
+    gmailAlertKeywords: Array.isArray(meta.gmailAlertKeywords) ? meta.gmailAlertKeywords : [],
+    defaultGmailQuery: typeof meta.defaultGmailQuery === 'string' ? meta.defaultGmailQuery : 'newer_than:7d',
+    persona: {
+      coordinatorPrompt: coordPrompt,
+      workerPrompt,
+      voicePrompt,
+      trackerTagHint: trackerBlock,
+      starterPrompts,
+    },
+    workflows: {
+      routineTemplates,
+    },
+    capabilities: {
+      rapidCalcEnabled: Boolean(meta.rapidCalcEnabled),
+      audioCompanionLabel: meta.audioCompanionLabel || '',
+      trackerLabel: meta.trackerLabel || '',
+    },
+  };
+
+  const checked = validateDomainPackCandidate(candidate);
+  if (!checked.ok) {
+    return { ok: false, format: 'markdown', errors: checked.errors, pack: null };
+  }
+  return { ok: true, format: 'markdown', errors: [], pack: checked.pack };
+}
+
+export function parseDomainPackImport(rawText = '') {
+  const clean = String(rawText || '').trim();
+  if (!clean) {
+    return { ok: false, format: 'unknown', errors: ['Paste JSON or Markdown Domain Pack text to import.'], pack: null };
+  }
+  if (clean.startsWith('{')) {
+    return parseDomainPackFromJson(clean);
+  }
+  return parseDomainPackFromMarkdown(clean);
+}

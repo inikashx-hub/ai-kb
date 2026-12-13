@@ -158,6 +158,14 @@ import {
   summarizeStandingRulesMetrics,
   validateStandingRuleCandidate,
 } from "../../web/lib/standing-rules-core.mjs";
+import {
+  DEFAULT_DOMAIN_PACK_ID,
+  getBuiltInDomainPack,
+  isBuiltInDomainPackId,
+  mergeDomainPacksRegistry,
+  parseDomainPackImport,
+  validateDomainPackCandidate,
+} from "../../web/lib/domain-packs-core.mjs";
 
 const DEFAULT_PRIMARY_TEXT_MODEL = "gemini-4-hydrogen";
 const DEFAULT_FALLBACK_TEXT_MODELS = [
@@ -598,7 +606,7 @@ function buildCorsHeaders(request, env) {
   const allowed = new Set([url.origin, ...DEFAULT_ALLOWED_ORIGINS, ...extra]);
   const headers = {
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, X-Workspace-Token, X-Google-Workspace-Tokens, Content-Type, X-Webhook-Secret, X-Requested-With",
+    "Access-Control-Allow-Headers": "Authorization, X-Workspace-Token, X-Google-Workspace-Tokens, X-Domain-Pack-Id, Content-Type, X-Webhook-Secret, X-Requested-With",
     "Vary": "Origin",
   };
   if (origin && (allowed.has(origin) || /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(origin))) {
@@ -718,23 +726,35 @@ async function callB2Vault(env, keyPath, { method = "GET", body = null, contentT
   });
 }
 
-function buildTutorSystemInstruction({ instructions, projectMemory, sources, conflicts = [], threadRole, preferArtifact, toolsEnabled = false }) {
+function buildTutorSystemInstruction({ instructions, projectMemory, sources, conflicts = [], threadRole, preferArtifact, toolsEnabled = false, activePack = null }) {
+  const pack = activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
+  const packName = pack.name || "SBI PO 2027";
+  const trackerTagHint = pack.persona?.trackerTagHint || "[TRACK | Subject: ... | Topic: ... | Platform: Tutor | Error: ... | Action: ...]";
+  const clarificationHint = pack.persona?.clarificationHint || "scope, depth, or target deliverable format";
+  const customCoordPersona = String(pack.persona?.coordinatorPrompt || "").trim();
+  const customWorkerPersona = String(pack.persona?.workerPrompt || "").trim();
+
   const parts = [
-    "You are the dedicated SBI PO 2027 Project Tutor working inside the student's synced study workspace.",
+    `You are the dedicated ${packName} Project Tutor & Knowledge Mentor working inside the user's synced workspace.`,
     "Ground factual claims in the loaded Knowledge Sources using inline citations like [S1], [S2].",
-    "Whenever you diagnose a conceptual gap, append [TRACK | Subject: ... | Topic: ... | Platform: Tutor | Error: ... | Action: ...] at the end.",
+    `Whenever you diagnose a conceptual gap or issue, append ${trackerTagHint} at the end.`,
     "If you uncover a reusable cross-thread rule or blind spot, optionally emit <kb-memory>- Concise takeaway</kb-memory>.",
   ];
+  if (customCoordPersona && threadRole !== "worker") {
+    parts.push(`\n### Domain Pack Persona (${packName})\n` + customCoordPersona);
+  } else if (customWorkerPersona && threadRole === "worker") {
+    parts.push(`\n### Domain Pack Worker Directive (${packName})\n` + customWorkerPersona);
+  }
   if (toolsEnabled && threadRole !== "side") {
-    parts.push("\n" + buildToolInstructionsSection(threadRole));
+    parts.push("\n" + buildToolInstructionsSection(threadRole, { activePack: pack }));
   }
   if (threadRole === "side") {
     parts.push("Side-Thread (/btw) Mode: answer crisply in 3-6 lines.");
   } else if (threadRole === "coordinator") {
-    parts.push("Project Coordinator Mode: synthesize cross-thread insights and guide priorities.");
+    parts.push(`${pack.persona?.coordinatorRoleLabel || "Project Coordinator Mode"}: synthesize cross-thread insights and guide priorities.`);
   } else if (threadRole === "worker") {
     parts.push(
-      'Worker Clarification Protocol: only if a critical ambiguity blocks delivery, pause with <kb-wait question="..." options="A|B|C" detail="..."></kb-wait>.'
+      `Worker Clarification Protocol: only if a critical ambiguity blocks delivery (e.g., ${clarificationHint}), pause with <kb-wait question="..." options="A|B|C" detail="..."></kb-wait>.`
     );
   }
   if (preferArtifact) {
@@ -1219,6 +1239,12 @@ export class WorkspaceDO {
         screenshot_data_url TEXT NOT NULL DEFAULT '',
         interactive_elements_json TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS domain_packs (
+        id TEXT PRIMARY KEY,
+        is_builtin_override INTEGER NOT NULL DEFAULT 0,
+        data_json TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_worker_agent_run_steps ON agent_run_steps(run_id, seq);
@@ -2010,6 +2036,7 @@ export class WorkspaceDO {
       projectMemory: this.getMeta("projectMemory", ""),
       memoryEntries: this.getMemoryEntries(),
       standingRules: this.getStandingRulesSnapshot(),
+      domainPacks: this.getDomainPacksState(),
       pinnedIds: Array.isArray(pinnedIds) ? pinnedIds : [],
       roleRouting,
       btwEphemeral: this.getMeta("btwEphemeral", "0") === "1",
@@ -2025,6 +2052,99 @@ export class WorkspaceDO {
       quota: this.getQuotaSummary(),
       vaultConnected: Boolean(this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT),
     };
+  }
+
+  getDomainPacksState() {
+    const rows = this.sql.exec("SELECT id, is_builtin_override, data_json, updated_at FROM domain_packs ORDER BY updated_at ASC").toArray();
+    const stored = [];
+    for (const r of rows) {
+      try {
+        const parsed = JSON.parse(r.data_json);
+        if (parsed && typeof parsed === "object") {
+          stored.push({ ...parsed, id: r.id, updatedAt: r.updated_at });
+        }
+      } catch {}
+    }
+    const activePackId = this.getMeta("activeDomainPackId", DEFAULT_DOMAIN_PACK_ID) || DEFAULT_DOMAIN_PACK_ID;
+    return mergeDomainPacksRegistry(stored, activePackId);
+  }
+
+  getActiveDomainPack(requestedId = "") {
+    const state = this.getDomainPacksState();
+    const target = String(requestedId || "").trim().toLowerCase();
+    if (target) {
+      return state.packs.find((p) => p.id === target) || state.activePack;
+    }
+    return state.activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
+  }
+
+  setActiveDomainPackId(packId = "") {
+    const state = this.getDomainPacksState();
+    const target = String(packId || "").trim().toLowerCase();
+    const found = state.packs.find((p) => p.id === target);
+    if (!found) {
+      return { ok: false, status: 404, error: `Domain Pack "${packId}" not found.` };
+    }
+    const nowIso = new Date().toISOString();
+    this.setMeta("activeDomainPackId", found.id, nowIso);
+    this.bumpRevision(nowIso);
+    const nextState = this.getDomainPacksState();
+    this.broadcast({ type: "domain_packs_updated", activePackId: nextState.activePackId });
+    return { ok: true, ...nextState };
+  }
+
+  upsertDomainPack(rawPack = {}, targetId = "") {
+    const src = rawPack && typeof rawPack === "object" ? { ...rawPack } : {};
+    if (targetId && !src.id) src.id = targetId;
+    const checked = validateDomainPackCandidate(src);
+    if (!checked.ok) {
+      return { ok: false, status: 400, errors: checked.errors, error: checked.errors.join(" ") };
+    }
+    const pack = checked.pack;
+    const nowIso = new Date().toISOString();
+    const isBuiltIn = isBuiltInDomainPackId(pack.id);
+    const toStore = { ...pack, isBuiltIn, hasOverride: isBuiltIn, updatedAt: nowIso };
+    this.sql.exec(
+      "INSERT INTO domain_packs (id, is_builtin_override, data_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET is_builtin_override=excluded.is_builtin_override, data_json=excluded.data_json, updated_at=excluded.updated_at",
+      pack.id,
+      isBuiltIn ? 1 : 0,
+      JSON.stringify(toStore),
+      nowIso
+    );
+    if (src.activate === true) {
+      this.setMeta("activeDomainPackId", pack.id, nowIso);
+    }
+    this.bumpRevision(nowIso);
+    const nextState = this.getDomainPacksState();
+    this.broadcast({ type: "domain_packs_updated", activePackId: nextState.activePackId });
+    return { ok: true, pack: nextState.packs.find((p) => p.id === pack.id) || toStore, ...nextState };
+  }
+
+  deleteOrResetDomainPack(packId = "") {
+    const cleanId = String(packId || "").trim().toLowerCase();
+    if (!cleanId) return { ok: false, status: 400, error: "Pack ID is required." };
+    const isBuiltIn = isBuiltInDomainPackId(cleanId);
+    const existing = this.sql.exec("SELECT id FROM domain_packs WHERE id = ?", cleanId).toArray();
+    this.sql.exec("DELETE FROM domain_packs WHERE id = ?", cleanId);
+    if (!isBuiltIn && existing.length === 0) {
+      return { ok: false, status: 404, error: `Domain Pack "${cleanId}" not found.` };
+    }
+    const nowIso = new Date().toISOString();
+    if (!isBuiltIn && this.getMeta("activeDomainPackId", DEFAULT_DOMAIN_PACK_ID) === cleanId) {
+      this.setMeta("activeDomainPackId", DEFAULT_DOMAIN_PACK_ID, nowIso);
+    }
+    this.bumpRevision(nowIso);
+    const nextState = this.getDomainPacksState();
+    this.broadcast({ type: "domain_packs_updated", activePackId: nextState.activePackId });
+    return { ok: true, action: isBuiltIn ? "reset_builtin" : "deleted_custom", ...nextState };
+  }
+
+  importDomainPack(rawText = "", { activate = false } = {}) {
+    const parsed = parseDomainPackImport(rawText);
+    if (!parsed.ok) {
+      return { ok: false, status: 400, errors: parsed.errors, error: parsed.errors.join(" ") };
+    }
+    return this.upsertDomainPack({ ...parsed.pack, activate });
   }
 
   listOutboxItems({ status = "active", limit = DEFAULT_OUTBOX_LIMIT } = {}) {
@@ -4587,6 +4707,7 @@ export class WorkspaceDO {
       taintedReasons: state.taintedReasons || [],
       citedSources: state.citedSources || null,
       recentCallSignatures: Array.isArray(state.recentCallSignatures) ? state.recentCallSignatures : [],
+      domainPackId: state.domainPackId || "",
       workspaceTokens,
     }).catch((err) => {
       const errIso = new Date().toISOString();
@@ -4604,7 +4725,8 @@ export class WorkspaceDO {
     return { ok: true, job: this.getJob(jobId) };
   }
 
-  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], citedSources = null, recentCallSignatures = [], workspaceTokens = {} }) {
+  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
+    const activePack = this.getActiveDomainPack(domainPackId || "");
     const activeRunId = runId || this.ensureDurableRunForJob({ jobId, threadId, kind, sandboxMode, primaryModel, maxSteps: maxRounds });
     const effectiveSliceRounds = clampSliceRounds(sliceRounds);
     const normalizedSandboxMode = isAutonomous ? "cloud_vm" : normalizeSandboxMode(sandboxMode);
@@ -4616,7 +4738,7 @@ export class WorkspaceDO {
     });
     const rawMcpBundle = this.buildWorkerMcpToolBundle(threadRole);
     const kbDeclarations = enableTools !== false && threadRole !== "side" ? getKbToolDeclarations() : [];
-    const wsDeclarations = enableTools !== false && threadRole !== "side" ? getWorkspaceToolDeclarations() : [];
+    const wsDeclarations = enableTools !== false && threadRole !== "side" ? getWorkspaceToolDeclarations({ slotDefs: activePack.workspaceSlots }) : [];
     const webDeclarations = enableTools !== false && threadRole !== "side" ? getWebRunnerToolDeclarations() : [];
     const sandboxDeclarations = enableTools !== false && threadRole !== "side" ? getSandboxToolDeclarations() : [];
     const scopedTools = filterToolDeclarationsByScope({
@@ -4636,6 +4758,7 @@ export class WorkspaceDO {
     const sources = Array.isArray(addedSources) ? [...addedSources] : [];
     const turnTaintedReasons = Array.isArray(taintedReasons) ? [...taintedReasons] : [];
     const toolCtx = {
+      activePack,
       topicScope: String(topicScope || ""),
       defaultIntent: threadRole === "coordinator" || kind === "synthesize" ? "synth_verify" : "tutor",
       filterEnabled: filterEnabled !== false,
@@ -4904,6 +5027,8 @@ export class WorkspaceDO {
           tokensMap: toolCtx.workspaceTokens || {},
           topicScope: toolCtx.topicScope || "",
           citedSources: toolCtx.citedSources,
+          slotDefs: toolCtx.activePack?.workspaceSlots || null,
+          pack: toolCtx.activePack || null,
           confirmed: Boolean(decisionOverride?.approved && isWorkspaceWriteTool(fc.name)),
           signal,
           getWeakRadar: async () => {
@@ -5317,6 +5442,7 @@ export class WorkspaceDO {
               toolName: fc.name,
               args: fc.args || {},
               topicScope: toolCtx.topicScope || "",
+              slotDefs: toolCtx.activePack?.workspaceSlots || null,
               jobId,
               runtime: "worker",
             });
@@ -5430,6 +5556,7 @@ export class WorkspaceDO {
                 systemInstruction,
                 threadRole,
                 topicScope: toolCtx.topicScope,
+                domainPackId: toolCtx.activePack?.id || DEFAULT_DOMAIN_PACK_ID,
                 filterEnabled: toolCtx.filterEnabled,
                 enableTools: enableTools !== false,
                 allowedConnectors: scopedTools.scope,
@@ -5899,15 +6026,16 @@ export class WorkspaceDO {
       });
     } catch {}
 
+    const activePack = this.getActiveDomainPack(body.domainPackId || "");
     let contents;
     let systemInstruction = "";
     if (kind === "synthesize") {
       const promptText = String(body.promptText || "").trim().slice(0, 40000);
       contents = [{ role: "user", parts: [{ text: promptText }] }];
       systemInstruction = [
-        "You are the Chief-of-Staff Project Coordinator for an SBI PO 2027 study workspace.",
-        "Synthesize worker outputs into one structured study brief with prioritized next drills.",
-        enableTools ? `\n${buildToolInstructionsSection("coordinator")}` : "",
+        `You are the ${activePack.persona?.coordinatorRoleLabel || "Chief-of-Staff Project Coordinator"} for a ${activePack.name || "curated knowledge"} workspace.`,
+        "Synthesize worker outputs into one structured executive brief with prioritized next actions.",
+        enableTools ? `\n${buildToolInstructionsSection("coordinator", { activePack })}` : "",
         body.instructions ? `\n### Project Instructions\n${String(body.instructions).slice(0, 8000)}` : "",
         body.projectMemory ? `\n### Shared Project Memory\n${String(body.projectMemory).slice(0, 6000)}` : "",
       ].filter(Boolean).join("\n");
@@ -5937,6 +6065,7 @@ export class WorkspaceDO {
         threadRole,
         preferArtifact: Boolean(body.preferArtifact),
         toolsEnabled: enableTools,
+        activePack,
       });
     }
 
@@ -5946,7 +6075,7 @@ export class WorkspaceDO {
     const scopedInit = filterToolDeclarationsByScope({
       allowedConnectors,
       kbDeclarations: enableTools ? getKbToolDeclarations() : [],
-      workspaceDeclarations: enableTools ? getWorkspaceToolDeclarations() : [],
+      workspaceDeclarations: enableTools ? getWorkspaceToolDeclarations({ slotDefs: activePack.workspaceSlots }) : [],
       webDeclarations: enableTools ? getWebRunnerToolDeclarations() : [],
       sandboxDeclarations: enableTools ? getSandboxToolDeclarations() : [],
       mcpBundle: rawMcpBundle,
@@ -5998,6 +6127,7 @@ export class WorkspaceDO {
           taintedReasons: [],
           citedSources: initialSources.map((s) => ({ ...s })),
           recentCallSignatures: [],
+          domainPackId: activePack.id,
           workspaceTokens,
         });
       } catch (err) {
@@ -6650,6 +6780,13 @@ export class WorkspaceDO {
       if (Array.isArray(body.standingRules)) this.saveStandingRules(body.standingRules, nowIso);
       if (Array.isArray(body.standingRuleAudit)) {
         this.setMeta("standingRuleAuditJson", JSON.stringify(normalizeStandingRuleAuditLog(body.standingRuleAudit)), nowIso);
+      }
+      if (typeof body.activeDomainPackId === "string" && body.activeDomainPackId.trim()) {
+        const packsNow = this.getDomainPacksState().packs;
+        const cleanId = body.activeDomainPackId.trim().toLowerCase();
+        if (packsNow.some((p) => p.id === cleanId)) {
+          this.setMeta("activeDomainPackId", cleanId, nowIso);
+        }
       }
       if (Array.isArray(body.pinnedIds)) this.setMeta("pinnedIds", JSON.stringify(body.pinnedIds.slice(0, 40)), nowIso);
       if (body.roleRouting && typeof body.roleRouting === "object") this.setMeta("roleRouting", JSON.stringify(body.roleRouting), nowIso);
@@ -7744,9 +7881,45 @@ export class WorkspaceDO {
       return jsonRes({ ok: true, updatedAt: nowIso });
     }
 
+    if (pathname === "/api/edge/domain-packs" && request.method === "GET") {
+      return jsonRes({ ok: true, ...this.getDomainPacksState() });
+    }
+
+    if (pathname === "/api/edge/domain-packs/active" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const out = this.setActiveDomainPackId(String(body.packId || body.id || ""));
+      return jsonRes(out, out.ok ? 200 : (out.status || 400));
+    }
+
+    if (pathname === "/api/edge/domain-packs/import" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const rawText = typeof body.rawText === "string"
+        ? body.rawText
+        : (typeof body.text === "string"
+          ? body.text
+          : (typeof body.content === "string" ? body.content : JSON.stringify(body.pack || body)));
+      const out = this.importDomainPack(rawText, { activate: body.activate === true });
+      return jsonRes(out, out.ok ? 200 : (out.status || 400));
+    }
+
+    if (pathname.startsWith("/api/edge/domain-packs/") && request.method === "PUT") {
+      const targetId = decodeURIComponent(pathname.slice("/api/edge/domain-packs/".length)).trim();
+      const body = await request.json().catch(() => ({}));
+      const out = this.upsertDomainPack(body, targetId);
+      return jsonRes(out, out.ok ? 200 : (out.status || 400));
+    }
+
+    if (pathname.startsWith("/api/edge/domain-packs/") && request.method === "DELETE") {
+      const targetId = decodeURIComponent(pathname.slice("/api/edge/domain-packs/".length)).trim();
+      const out = this.deleteOrResetDomainPack(targetId);
+      return jsonRes(out, out.ok ? 200 : (out.status || 404));
+    }
+
     if (pathname === "/api/edge/workspace/proxy" && request.method === "POST") {
       const body = await request.json().catch(() => ({}));
       const tokensMap = extractTransientWorkspaceTokens(request);
+      const reqPackId = request.headers.get("x-domain-pack-id") || body.domainPackId || "";
+      const activePack = this.getActiveDomainPack(reqPackId);
       try {
         const out = await executeWorkspaceProxyAction({
           action: body.action || "",
@@ -7755,6 +7928,8 @@ export class WorkspaceDO {
           topicScope: body.topicScope || "",
           args: body.args && typeof body.args === "object" ? body.args : body,
           tokensMap,
+          slotDefs: activePack?.workspaceSlots || null,
+          pack: activePack || null,
           confirmed: body.confirmed === true,
         });
         return jsonRes(out);
@@ -7766,6 +7941,8 @@ export class WorkspaceDO {
     if (pathname === "/api/edge/workspace/morning-brief" && (request.method === "GET" || request.method === "POST")) {
       const tokensMap = extractTransientWorkspaceTokens(request);
       const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
+      const reqPackId = request.headers.get("x-domain-pack-id") || body?.domainPackId || url.searchParams.get("domainPackId") || "";
+      const activePack = this.getActiveDomainPack(reqPackId);
       let weakTopics = [];
       let recentMistakes = [];
       try {
@@ -7779,6 +7956,8 @@ export class WorkspaceDO {
         weakTopics,
         recentMistakes,
         connectedSlotProfiles: body?.connectedSlotProfiles || {},
+        slotDefs: activePack?.workspaceSlots || null,
+        pack: activePack || null,
       });
       return jsonRes({ ok: true, runtime: "worker", brief });
     }

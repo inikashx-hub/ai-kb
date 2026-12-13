@@ -131,6 +131,12 @@ export const SANDBOX_STARTER_SNIPPETS = [
   },
 ];
 
+export function getPackSandboxSnippets(pack = null) {
+  const custom = pack?.workflows?.sandboxSnippets;
+  if (Array.isArray(custom) && custom.length) return custom;
+  return SANDBOX_STARTER_SNIPPETS;
+}
+
 export function isSandboxTool(name = '') {
   return SANDBOX_TOOL_NAMES.has(String(name || '').trim());
 }

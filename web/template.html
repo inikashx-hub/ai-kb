@@ -19,7 +19,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <span class="brand-mark">AI KB · SBI PO 2027</span>
+        <span class="brand-mark" id="brandMarkTitle">AI KB · SBI PO 2027</span>
         <span class="brand-sub" id="subInfo"></span>
       </div>
 
@@ -52,6 +52,21 @@
 
   <main class="wrap">
     <div class="workspace-bar">
+      <div class="domain-pack-bar" id="domainPackSwitcherWrap">
+        <div class="domain-pack-switcher-shell">
+          <span class="domain-pack-kicker">Domain Pack</span>
+          <button type="button" class="domain-pack-switcher-btn" id="domainPackSwitcherBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="domainPackPopover">
+            <span id="domainPackActiveLabel">SBI PO 2027</span>
+            <span class="domain-pack-slot-meta tabular" id="domainPackSlotCountMeta">5 slots</span>
+            <span class="domain-pack-caret" aria-hidden="true">&#9662;</span>
+          </button>
+          <div class="domain-pack-popover hidden" id="domainPackPopover" role="menu" aria-label="Switch active Domain Pack"></div>
+        </div>
+        <div class="domain-pack-bar-actions">
+          <span class="meta domain-pack-tagline" id="domainPackActiveTagline">Banking Exam Prep · 5 Subject Slots · Prelims &amp; Mains Depth</span>
+          <button type="button" class="batch-btn" id="openDomainPackBuilderBtn">Manage Packs</button>
+        </div>
+      </div>
       <div class="quick" id="quickBar"></div>
       <div class="tabs hidden" id="examTabs" style="margin-bottom:0;"></div>
     </div>
@@ -1132,7 +1147,7 @@
     <section id="view-make" class="hidden">
       <div class="duet-view-toolbar">
         <div>
-          <div class="title">Autonomous SBI PO Routines &amp; Study Workflows</div>
+          <div class="title" id="makeWorkflowsTitle">Autonomous SBI PO Routines &amp; Study Workflows</div>
           <div class="meta">Launch structured Coordinator dispatches or schedule recurring background routines on Express / Edge.</div>
         </div>
         <div class="btns">
@@ -1216,7 +1231,7 @@
       <div class="section-title">Scheduled Study Routines</div>
       <div id="makeRoutinesList"></div>
 
-      <div class="section-title">SBI PO Study Workflow Launchers</div>
+      <div class="section-title" id="makeLaunchersTitle">SBI PO Study Workflow Launchers</div>
       <div class="make-templates-grid" id="makeTemplatesGrid"></div>
     </section>
 
@@ -1283,7 +1298,7 @@
       <div id="studioCalcPane" class="hidden">
         <div class="calc-header-strip">
           <div>
-            <div class="title">Rapid Calc · SBI PO Speed Arithmetic</div>
+            <div class="title" id="calcHeaderTitle">Rapid Calc · SBI PO Speed Arithmetic</div>
             <div class="meta">Chains are worked out left to right, one step at a time — no BODMAS. Pick a drill, then tune it below.</div>
           </div>
           <div class="calc-presets" id="calcPresetBar" role="group" aria-label="SBI PO calculation presets"></div>
@@ -1590,12 +1605,12 @@
       <div class="auth-subpanel" id="authWorkspaceAccountsPanel">
         <div class="tutor-panel-head">
           <div>
-            <strong>Google Workspace Accounts (5 Subjects)</strong>
+            <strong id="wsAccountsHeading">Google Workspace Accounts (5 Subjects)</strong>
             <div class="meta tabular" id="wsAccountsSummaryLine">0 / 5 connected · Tokens stay strictly in memory</div>
           </div>
           <button type="button" class="batch-btn" id="wsSyncBriefModalBtn">Sync Brief</button>
         </div>
-        <div class="meta" style="margin:4px 0 8px;">Link separate Google accounts per SBI PO subject for Calendar, Gmail, Drive &amp; Tasks routing.</div>
+        <div class="meta" id="wsAccountsDescLine" style="margin:4px 0 8px;">Link separate Google accounts per domain slot for Calendar, Gmail, Drive &amp; Tasks routing.</div>
         <div id="wsAccountsList" class="ws-accounts-list"></div>
         <div class="meta hidden" id="wsAccountsNotice" role="status" aria-live="polite" style="margin-top:6px;"></div>
       </div>
@@ -1712,6 +1727,144 @@
       <div class="btns" style="margin-top:12px;justify-content:space-between;">
         <button type="button" class="rec-btn" id="takeoverTerminateBtn">Close Session</button>
         <button type="button" class="good-btn" id="takeoverHandbackBtn">Hand Back &amp; Resume Agent</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="auth-modal-backdrop hidden" id="domainPackModal" role="dialog" aria-modal="true" aria-labelledby="domainPackModalTitle">
+    <div class="auth-modal-card domain-pack-modal-card">
+      <div class="tutor-panel-head domain-pack-modal-head">
+        <div>
+          <span class="meta-tag accent" id="dpBuilderBadge">PLUGGABLE DOMAIN PACKS</span>
+          <strong id="domainPackModalTitle" style="display:block;margin-top:4px;">Domain Pack Studio &amp; Account Schema</strong>
+          <div class="meta" id="domainPackModalSub">Configure personas, 1–5 Google Workspace slots, milestones, and portable JSON / Markdown packs.</div>
+        </div>
+        <button type="button" class="batch-btn" id="domainPackCloseBtn">Done</button>
+      </div>
+
+      <div class="domain-pack-split">
+        <aside class="domain-pack-list-col" aria-label="Domain Pack registry">
+          <div class="domain-pack-list-actions">
+            <button type="button" class="primary-btn" id="dpNewPackBtn">+ New Pack</button>
+            <button type="button" class="batch-btn" id="dpToggleImportBtn" aria-expanded="false">Import JSON / MD</button>
+          </div>
+          <div id="dpRegistryList" class="domain-pack-registry-list"></div>
+        </aside>
+
+        <div class="domain-pack-editor-col">
+          <div class="auth-subpanel hidden" id="dpImportDrawer">
+            <div class="tutor-panel-head" style="margin-bottom:6px;">
+              <strong>Import Domain Pack (JSON or Markdown Frontmatter)</strong>
+              <button type="button" class="batch-btn" id="dpImportCloseBtn">Close</button>
+            </div>
+            <div class="meta" style="margin-bottom:6px;">Paste an exported <code class="inline-code">.json</code> or <code class="inline-code">.md</code> Domain Pack below, or upload a file.</div>
+            <textarea id="dpImportTextarea" rows="5" placeholder="Paste JSON or YAML-frontmatter Markdown Domain Pack..." aria-label="Domain Pack import text"></textarea>
+            <div class="meta err-txt hidden" id="dpImportError" role="status" aria-live="polite" style="margin:6px 0;"></div>
+            <div class="btns" style="justify-content:space-between;margin-top:8px;">
+              <div>
+                <input type="file" id="dpImportFileInput" accept=".json,.md,.markdown,.txt" class="hidden" />
+                <button type="button" class="batch-btn" id="dpImportFileBtn">Choose File...</button>
+              </div>
+              <button type="button" class="good-btn" id="dpImportSubmitBtn">Import &amp; Activate</button>
+            </div>
+          </div>
+
+          <div class="domain-pack-error-box hidden" id="dpBuilderErrorBox" role="alert"></div>
+
+          <div class="auth-subpanel">
+            <div class="tutor-panel-head" style="margin-bottom:8px;">
+              <strong id="dpEditorHeading">Edit Domain Pack</strong>
+              <span class="meta-tag" id="dpEditorKindTag">BUILT-IN</span>
+            </div>
+            <div class="domain-pack-form-grid">
+              <div>
+                <label class="meta" for="dpFieldName"><strong>Pack Name *</strong></label>
+                <input type="text" id="dpFieldName" maxlength="64" placeholder="e.g. Software Engineering &amp; DevOps" />
+              </div>
+              <div>
+                <label class="meta" for="dpFieldShortLabel"><strong>Topbar Short Label</strong></label>
+                <input type="text" id="dpFieldShortLabel" maxlength="24" placeholder="e.g. Eng &amp; DevOps" />
+              </div>
+              <div style="grid-column:1/-1;">
+                <label class="meta" for="dpFieldTagline"><strong>Tagline</strong></label>
+                <input type="text" id="dpFieldTagline" maxlength="160" placeholder="Short summary of focus areas and slot schema" />
+              </div>
+            </div>
+          </div>
+
+          <div class="auth-subpanel">
+            <div class="tutor-panel-head" style="margin-bottom:8px;">
+              <div>
+                <strong>Google Workspace Slots (1–5) *</strong>
+                <div class="meta">Each slot maps to an independent Google account for Calendar, Gmail, Drive &amp; Tasks routing.</div>
+              </div>
+              <button type="button" class="batch-btn" id="dpAddSlotBtn">+ Add Slot</button>
+            </div>
+            <div id="dpSlotsEditorList" class="domain-pack-slots-list"></div>
+          </div>
+
+          <div class="auth-subpanel">
+            <div class="tutor-panel-head" style="margin-bottom:8px;">
+              <div>
+                <strong>Milestones &amp; Countdowns (0–3)</strong>
+                <div class="meta">Shown in Topbar countdown &amp; Journey stats (leave empty for evergreen workflows).</div>
+              </div>
+              <button type="button" class="batch-btn" id="dpAddMilestoneBtn">+ Add Milestone</button>
+            </div>
+            <div id="dpMilestonesEditorList" class="domain-pack-milestones-list"></div>
+          </div>
+
+          <div class="auth-subpanel">
+            <div class="tutor-panel-head" style="margin-bottom:8px;">
+              <strong>AI Persona, Prompts &amp; Capabilities</strong>
+            </div>
+            <div class="domain-pack-form-grid">
+              <div>
+                <label class="meta" for="dpFieldCoordRole"><strong>Coordinator Role Heading</strong></label>
+                <input type="text" id="dpFieldCoordRole" maxlength="80" placeholder="Project Coordinator · Parallel Command" />
+              </div>
+              <div>
+                <label class="meta" for="dpFieldTrackerLabel"><strong>Journey Tracker Label</strong></label>
+                <input type="text" id="dpFieldTrackerLabel" maxlength="48" placeholder="Tracked Mistakes / Action Items" />
+              </div>
+              <div>
+                <label class="meta" for="dpFieldAudioLabel"><strong>Audio Companion Label</strong></label>
+                <input type="text" id="dpFieldAudioLabel" maxlength="48" placeholder="Voice Practice" />
+              </div>
+              <div>
+                <label class="meta" for="dpFieldGmailQuery"><strong>Default Gmail Triage Query</strong></label>
+                <input type="text" id="dpFieldGmailQuery" maxlength="200" placeholder="newer_than:7d" />
+              </div>
+            </div>
+            <label class="meta" for="dpFieldCoordPrompt"><strong>Coordinator System Prompt</strong></label>
+            <textarea id="dpFieldCoordPrompt" rows="3" placeholder="Coordinator persona instructions..."></textarea>
+            <label class="meta" for="dpFieldWorkerPrompt"><strong>Worker Agent Instructions</strong></label>
+            <textarea id="dpFieldWorkerPrompt" rows="2" placeholder="Parallel worker instructions..."></textarea>
+            <label class="meta" for="dpFieldVoicePrompt"><strong>Voice Companion Prompt</strong></label>
+            <textarea id="dpFieldVoicePrompt" rows="2" placeholder="Live audio / voice tutor prompt..."></textarea>
+            <label class="meta" for="dpFieldTrackerHint"><strong>Tracker Tag Hint ([TRACK | ...])</strong></label>
+            <input type="text" id="dpFieldTrackerHint" maxlength="260" placeholder="[TRACK | Subject: ... | Topic: ... | Error: ... | Action: ...]" />
+            <label class="duet-scope-option" style="margin-top:4px;">
+              <input type="checkbox" id="dpFieldRapidCalcEnabled" />
+              <span>Enable Rapid Calc Speed Arithmetic tab in Studio</span>
+            </label>
+          </div>
+
+          <div class="meta hidden" id="dpBuilderStatus" role="status" aria-live="polite"></div>
+
+          <div class="domain-pack-footer-bar">
+            <div class="btns">
+              <button type="button" class="batch-btn" id="dpDuplicateBtn">Duplicate</button>
+              <button type="button" class="batch-btn" id="dpExportJsonBtn">Export JSON</button>
+              <button type="button" class="batch-btn" id="dpExportMdBtn">Export MD</button>
+              <button type="button" class="rec-btn hidden" id="dpResetOrDeleteBtn">Reset to Default</button>
+            </div>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="dpActivateBtn">Set Active</button>
+              <button type="button" class="good-btn" id="dpSavePackBtn">Save Pack</button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

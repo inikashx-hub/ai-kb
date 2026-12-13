@@ -141,6 +141,10 @@ import {
 import {
   evaluateStandingRules,
 } from './web/lib/standing-rules-core.mjs';
+import {
+  DEFAULT_DOMAIN_PACK_ID,
+  getBuiltInDomainPack,
+} from './web/lib/domain-packs-core.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -811,6 +815,7 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       args: fc.args || {},
       topicScope: toolCtx?.topicScope || '',
       runtime: 'express',
+      slotDefs: toolCtx?.activePack?.workspaceSlots || null,
     });
     const standing = evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
       workspaceSlot: rawApproval?.pendingToolAction?.slot || '',
@@ -1017,6 +1022,21 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
   return { requiresApproval: false, mcpEntry, dlp };
 }
 
+function resolveActiveDomainPack(requestedId = '') {
+  const cleanId = String(requestedId || '').trim().toLowerCase();
+  if (localEdge?.getActiveDomainPack) {
+    return localEdge.getActiveDomainPack(cleanId);
+  }
+  return getBuiltInDomainPack(cleanId || DEFAULT_DOMAIN_PACK_ID);
+}
+
+function resolveRequestDomainPack(req, fallbackBody = null) {
+  const headerId = String(req?.get?.('x-domain-pack-id') || '').trim();
+  const queryId = String(req?.query?.domainPackId || req?.query?.packId || '').trim();
+  const bodyId = String(fallbackBody?.domainPackId || fallbackBody?.packId || req?.body?.domainPackId || '').trim();
+  return resolveActiveDomainPack(headerId || bodyId || queryId || '');
+}
+
 function buildTutorSystemPrompt({
   instructions,
   sources,
@@ -1025,21 +1045,40 @@ function buildTutorSystemPrompt({
   threadRole,
   toolsEnabled = false,
   mcpConnectors = [],
+  activePack = null,
 }) {
+  const pack = activePack || resolveActiveDomainPack();
+  const isSbi = pack.id === DEFAULT_DOMAIN_PACK_ID;
+  const packName = pack.name || 'SBI PO 2027';
+  const trackerTagHint = pack.persona?.trackerTagHint || '[TRACK | Subject: ... | Topic: ... | Platform: Tutor | Error: ... | Action: ...]';
+  const clarificationHint = pack.persona?.clarificationHint || 'scope, depth, or target deliverable format';
+  const customCoordPersona = String(pack.persona?.coordinatorPrompt || '').trim();
+  const customWorkerPersona = String(pack.persona?.workerPrompt || '').trim();
+
   const parts = [
-    'You are the dedicated SBI PO 2027 Project Tutor working inside the user\'s curated study workspace.',
+    `You are the dedicated ${packName} Project Tutor & Knowledge Mentor working inside the user's curated workspace.`,
     'Follow the Project Instructions below strictly while grounding every factual claim in the numbered Project Knowledge Sources.',
     '',
     '### Grounding & Citation Rules',
     '- When referencing rules, numbers, traps, or examples from a loaded source, cite it inline with [S1], [S2], etc.',
-    '- If the loaded sources do not cover part of the question, state clearly what is missing from loaded sources before giving general banking exam guidance.',
-    '- Keep explanations concise, crisp, and exam-oriented (Mains depth first, then fastest Prelims shortcut).',
-    '- Whenever you diagnose a conceptual gap or error in the student\'s attempt, append a single [TRACK | Subject: ... | Topic: ... | Platform: Tutor | Error: ... | Action: ...] line at the end.',
+    isSbi
+      ? '- If the loaded sources do not cover part of the question, state clearly what is missing from loaded sources before giving general banking exam guidance.'
+      : `- If the loaded sources do not cover part of the question, state clearly what is missing from loaded sources before giving general ${packName} guidance.`,
+    isSbi
+      ? '- Keep explanations concise, crisp, and exam-oriented (Mains depth first, then fastest Prelims shortcut).'
+      : `- Keep explanations concise, structured, and high-signal for ${packName}.`,
+    `- Whenever you diagnose a gap, bug, or recurring issue, append a single structured line at the end: ${trackerTagHint}`,
     '- If you uncover a reusable rule, recurring blind spot, or cross-topic pattern worth sharing with sibling worker threads, optionally append <kb-memory>- Concise 1-line takeaway</kb-memory> at the end.',
   ];
 
+  if (customCoordPersona && threadRole !== 'worker') {
+    parts.push('', `### Domain Pack Persona (${packName})`, customCoordPersona);
+  } else if (customWorkerPersona && threadRole === 'worker') {
+    parts.push('', `### Domain Pack Worker Directive (${packName})`, customWorkerPersona);
+  }
+
   if (toolsEnabled && threadRole !== 'side') {
-    parts.push('', buildToolInstructionsSection(threadRole));
+    parts.push('', buildToolInstructionsSection(threadRole, { activePack: pack }));
     const activeMcp = (Array.isArray(mcpConnectors) ? mcpConnectors : []).filter(
       c => c && c.enabled !== false && Array.isArray(c.tools) && c.tools.length > 0
     );
@@ -1048,7 +1087,7 @@ function buildTutorSystemPrompt({
         '',
         '### Connected External MCP Tools',
         '- Read-only MCP tools execute automatically and cite returned data cleanly.',
-        '- Write/mutating MCP tools (marked [WRITE — requires user approval]) will pause the thread and ask the student for confirmation before executing. Only call write tools when the student asks to record, log, save, or modify study records.',
+        '- Write/mutating MCP tools (marked [WRITE — requires user approval]) will pause the thread and ask the user for confirmation before executing. Only call write tools when the user asks to record, log, save, or modify records.',
         ...activeMcp.map(c => `- ${c.name} (${c.transport}): ${c.tools.map(t => t.name).slice(0, 8).join(', ')}`)
       );
     }
@@ -1058,22 +1097,22 @@ function buildTutorSystemPrompt({
     parts.push(
       '',
       '### Side-Thread (/btw) Mode',
-      '- Answer this quick side question crisply and directly in 3-6 lines so the student can stay focused on their main thread.'
+      '- Answer this quick side question crisply and directly in 3-6 lines so the user can stay focused on their main thread.'
     );
   } else if (threadRole === 'coordinator') {
     parts.push(
       '',
-      '### Project Coordinator Mode',
-      '- Act as the chief-of-staff coordinator across the student\'s parallel study threads, synthesizing takeaways from Shared Project Memory and guiding priorities.'
+      `### ${pack.persona?.coordinatorRoleLabel || 'Project Coordinator Mode'}`,
+      '- Act as the chief-of-staff coordinator across the user\'s parallel threads, synthesizing takeaways from Shared Project Memory and guiding priorities.'
     );
   } else if (threadRole === 'worker') {
     parts.push(
       '',
       '### Parallel Worker Clarification Protocol (<kb-wait>)',
-      '- Execute focused study tasks directly with exact [S1]/[S2] source citations whenever the prompt is clear.',
-      '- Only if a critical scope choice would materially change the deliverable (for example: Prelims speed drill vs. Mains DI depth, difficulty tier, or subtopic selection), pause and append ONE clarification tag at the end:',
-      '  <kb-wait question="Crisp 1-sentence question for the student?" options="Option A|Option B|Option C" detail="Optional 1-line context"></kb-wait>',
-      '- Once the student replies with clarification, proceed directly with the full answer and do NOT emit another <kb-wait> loop.'
+      '- Execute focused tasks directly with exact [S1]/[S2] source citations whenever the prompt is clear.',
+      `- Only if a critical scope choice would materially change the deliverable (for example: ${clarificationHint}), pause and append ONE clarification tag at the end:`,
+      '  <kb-wait question="Crisp 1-sentence question for the user?" options="Option A|Option B|Option C" detail="Optional 1-line context"></kb-wait>',
+      '- Once the user replies with clarification, proceed directly with the full answer and do NOT emit another <kb-wait> loop.'
     );
   }
 
@@ -1285,6 +1324,7 @@ function parseChatRequestParams(body = {}, extra = {}) {
   );
   const sliceRounds = clampSliceRounds(body.sliceRounds ?? extra?.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS);
 
+  const activePack = resolveActiveDomainPack(body.domainPackId || extra?.domainPackId || '');
   const systemInstruction = buildTutorSystemPrompt({
     instructions: body.instructions,
     sources: initialSources,
@@ -1293,6 +1333,7 @@ function parseChatRequestParams(body = {}, extra = {}) {
     threadRole,
     toolsEnabled,
     mcpConnectors: enabledMcpConnectors,
+    activePack,
   });
 
   const checkpoint = body.checkpoint && typeof body.checkpoint === 'object' ? body.checkpoint : (extra?.checkpoint || null);
@@ -1310,6 +1351,8 @@ function parseChatRequestParams(body = {}, extra = {}) {
     sandboxHasOpenTab,
     preferredRuntime,
     workspaceId,
+    activePack,
+    domainPackId: activePack.id,
     maxRounds,
     sliceRounds,
     routineId: String(body.routineId || extra?.routineId || '').slice(0, 48),
@@ -1494,10 +1537,11 @@ async function runServerChatCascade({
           userIntentText,
         }
       );
+      const activePack = params.activePack || resolveActiveDomainPack(params.domainPackId || '');
       const scopedTools = filterToolDeclarationsByScope({
         allowedConnectors: params.allowedConnectors || [],
         kbDeclarations: getKbToolDeclarations(),
-        workspaceDeclarations: getWorkspaceToolDeclarations(),
+        workspaceDeclarations: getWorkspaceToolDeclarations({ slotDefs: activePack.workspaceSlots }),
         webDeclarations: getWebRunnerToolDeclarations(),
         sandboxDeclarations: getSandboxToolDeclarations({ includeVmTools: true }),
         mcpBundle: rawMcpBundle,
@@ -1506,6 +1550,7 @@ async function runServerChatCascade({
       const toolDecls = scopedTools.allDeclarations;
       const toolCtx = {
         rootDir: ROOT_REAL,
+        activePack,
         topicScope: params.topicScope || '',
         defaultIntent: params.threadRole === 'coordinator' ? 'synth_verify' : 'tutor',
         userIntentText,
@@ -1681,6 +1726,7 @@ async function runServerChatCascade({
                   allowedConnectors: scopedTools.scope,
                   taintedReasons: turnTaintedReasons,
                   workspaceId: toolCtx.workspaceId,
+                  domainPackId: activePack.id,
                   sandboxMode: toolCtx.sandboxMode,
                   sandboxAutoRun: toolCtx.sandboxAutoRun,
                   sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
@@ -2173,6 +2219,8 @@ async function runExpressSingleToolCall({
           tokensMap: toolCtx.workspaceTokens || {},
           topicScope: toolCtx.topicScope || '',
           citedSources: toolCtx.citedSources,
+          slotDefs: toolCtx.activePack?.workspaceSlots || null,
+          pack: toolCtx.activePack || null,
           confirmed: true,
           signal: toolCtx.abortSignal,
         });
@@ -2387,6 +2435,8 @@ async function runExpressSingleToolCall({
       tokensMap: toolCtx.workspaceTokens || {},
       topicScope: toolCtx.topicScope || '',
       citedSources: toolCtx.citedSources,
+      slotDefs: toolCtx.activePack?.workspaceSlots || null,
+      pack: toolCtx.activePack || null,
       confirmed: false,
       signal: toolCtx.abortSignal,
       getWeakRadar: async () => {
@@ -2598,10 +2648,11 @@ async function resumeServerChatAfterApproval({
       userIntentText: resumeIntentText,
     }
   );
+  const activePack = resolveActiveDomainPack(pausedState?.domainPackId || '');
   const scopedTools = filterToolDeclarationsByScope({
     allowedConnectors: allowedConnectors || [],
     kbDeclarations: getKbToolDeclarations(),
-    workspaceDeclarations: getWorkspaceToolDeclarations(),
+    workspaceDeclarations: getWorkspaceToolDeclarations({ slotDefs: activePack.workspaceSlots }),
     webDeclarations: getWebRunnerToolDeclarations(),
     sandboxDeclarations: getSandboxToolDeclarations({ includeVmTools: true }),
     mcpBundle: rawMcpBundle,
@@ -2612,6 +2663,7 @@ async function resumeServerChatAfterApproval({
   const repeatDetector = createRepeatCallDetector({ initialHistory: recentCallSignatures });
   const toolCtx = {
     rootDir: ROOT_REAL,
+    activePack,
     topicScope: String(topicScope || ''),
     defaultIntent: threadRole === 'coordinator' ? 'synth_verify' : 'tutor',
     filterEnabled: filterEnabled !== false,
@@ -2762,6 +2814,7 @@ async function resumeServerChatAfterApproval({
           allowedConnectors: scopedTools.scope,
           taintedReasons: resumeTaintedReasons,
           workspaceId: toolCtx.workspaceId,
+          domainPackId: activePack.id,
           sandboxMode: toolCtx.sandboxMode,
           sandboxAutoRun: toolCtx.sandboxAutoRun,
           sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
@@ -2959,6 +3012,7 @@ async function resumeServerChatAfterApproval({
                   allowedConnectors: scopedTools.scope,
                   taintedReasons: resumeTaintedReasons,
                   workspaceId: toolCtx.workspaceId,
+                  domainPackId: activePack.id,
                   sandboxMode: toolCtx.sandboxMode,
                   sandboxAutoRun: toolCtx.sandboxAutoRun,
                   sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
@@ -3156,19 +3210,20 @@ function parseSynthesizeRequestParams(body = {}) {
   const enableTools = Boolean(body.enableTools);
   const filterEnabled = body.filterEnabled !== false;
   const initialSources = Array.isArray(body.sources) ? body.sources : [];
+  const activePack = resolveActiveDomainPack(body.domainPackId || '');
 
   const systemInstruction = [
-    'You are the Chief-of-Staff Project Coordinator for an SBI PO 2027 study workspace.',
+    `You are the ${activePack.persona?.coordinatorRoleLabel || 'Chief-of-Staff Project Coordinator'} for a ${activePack.name || 'curated knowledge'} workspace.`,
     'Multiple parallel worker threads have finished executing sub-tasks. Your job is Two-Way Coordinator Synthesis:',
-    '1. Synthesize the combined findings across all workers into one clear, structured executive study brief (avoid repeating raw fluff).',
+    '1. Synthesize the combined findings across all workers into one clear, structured executive brief (avoid repeating raw fluff).',
     '2. Cross-reference worker outputs against any Weak Areas & Mistake Radar, Semantic Cluster Links, L1 Topic Mastery anchors, and Retrieved KB Evidence ([S#]) provided.',
-    '3. Call out any gaps, cross-source contradictions, or workers that failed/stalled so the student knows what still needs attention.',
-    '4. End with a prioritized 1-2-3 Next Drill Plan.',
-    '5. Optionally emit <kb-memory>- 1-line cross-thread insight</kb-memory> for reusable takeaways, and preserve/summarize key [TRACK | ...] items if gaps were flagged.',
+    '3. Call out any gaps, cross-source contradictions, or workers that failed/stalled so the user knows what still needs attention.',
+    '4. End with a prioritized 1-2-3 Next Action Plan.',
+    '5. Optionally emit <kb-memory>- 1-line cross-thread insight</kb-memory> for reusable takeaways, and preserve/summarize key [TRACK | ...] items if issues were flagged.',
     preferArtifact
       ? '6. When a combined comparison table or consolidated reference sheet adds clear value, wrap it in <kb-artifact title="Consolidated Study Brief" type="markdown|table">...</kb-artifact>.'
-      : '6. Keep the synthesis crisp in conversational markdown unless a consolidated <kb-artifact> table clearly improves revision.',
-    enableTools ? `\n${buildToolInstructionsSection('coordinator')}` : '',
+      : '6. Keep the synthesis crisp in conversational markdown unless a consolidated <kb-artifact> table clearly improves clarity.',
+    enableTools ? `\n${buildToolInstructionsSection('coordinator', { activePack })}` : '',
     cleanInst ? `\n### Project Instructions\n${cleanInst}` : '',
     cleanMem ? `\n### Shared Project Memory\n${cleanMem}` : '',
   ]
@@ -3489,10 +3544,14 @@ app.get('/api/project/firebase-config', (_req, res) => {
   return res.json({ ok: true, configured: true, config: cfg });
 });
 
-app.get('/api/project/health', (_req, res) => {
+app.get('/api/project/health', (req, res) => {
   const keys = getGeminiApiKeys();
   const browserCap = detectBrowserCapability();
   const fbCfg = readPublicFirebaseConfig();
+  const activePack = resolveRequestDomainPack(req);
+  const packSlots = Array.isArray(activePack?.workspaceSlots) && activePack.workspaceSlots.length
+    ? activePack.workspaceSlots
+    : WORKSPACE_SLOTS;
   res.json({
     ok: true,
     serverAiAvailable: keys.length > 0,
@@ -3500,7 +3559,8 @@ app.get('/api/project/health', (_req, res) => {
     mcpAvailable: true,
     browserRunner: browserCap.browserRunner,
     workspaceOAuthConfigured: Boolean(fbCfg?.apiKey && fbCfg?.authDomain),
-    workspaceSlots: WORKSPACE_SLOTS.map(s => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),
+    activeDomainPackId: activePack?.id || DEFAULT_DOMAIN_PACK_ID,
+    workspaceSlots: packSlots.map(s => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),
     workspaceScopes: WORKSPACE_OAUTH_SCOPES,
     keyCount: keys.length,
     model: 'gemini-4-hydrogen',
@@ -3515,6 +3575,7 @@ app.get('/api/project/quota', (_req, res) => {
 app.post('/api/workspace/proxy', async (req, res) => {
   const body = req.body || {};
   const tokensMap = extractTransientWorkspaceTokens(req);
+  const activePack = resolveRequestDomainPack(req, body);
   try {
     const out = await executeWorkspaceProxyAction({
       action: body.action || '',
@@ -3523,6 +3584,8 @@ app.post('/api/workspace/proxy', async (req, res) => {
       topicScope: body.topicScope || '',
       args: body.args && typeof body.args === 'object' ? body.args : body,
       tokensMap,
+      slotDefs: activePack?.workspaceSlots || null,
+      pack: activePack || null,
       confirmed: body.confirmed === true,
     });
     return res.json(out);
@@ -3538,6 +3601,7 @@ app.all('/api/workspace/morning-brief', async (req, res) => {
   }
   const tokensMap = extractTransientWorkspaceTokens(req);
   const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const activePack = resolveRequestDomainPack(req, body);
   let weakTopics = [];
   let recentMistakes = [];
   try {
@@ -3552,6 +3616,8 @@ app.all('/api/workspace/morning-brief', async (req, res) => {
       weakTopics,
       recentMistakes,
       connectedSlotProfiles: body.connectedSlotProfiles || {},
+      slotDefs: activePack?.workspaceSlots || null,
+      pack: activePack || null,
     });
     return res.json({ ok: true, runtime: 'express', brief });
   } catch (err) {
@@ -3739,8 +3805,10 @@ app.post('/api/project/chat', async (req, res) => {
     });
   }
 
+  const activePack = resolveRequestDomainPack(req, req.body || {});
   const params = parseChatRequestParams(req.body || {}, {
     workspaceTokens: extractTransientWorkspaceTokens(req),
+    domainPackId: activePack.id,
   });
   if (params.error) {
     return res.status(400).json({ error: params.error });
@@ -3990,11 +4058,12 @@ app.post('/api/project/dispatch', async (req, res) => {
     groundingBlock = '';
   }
 
+  const activePack = resolveRequestDomainPack(req, body);
   const systemInstruction = [
-    'You are the Project Coordinator for an SBI PO 2027 study workspace.',
-    'Decompose the user\'s study goal into 2 to 4 focused, non-overlapping parallel worker tasks that can execute independently at the same time.',
+    `You are the ${activePack.persona?.coordinatorRoleLabel || 'Project Coordinator'} for a ${activePack.name || 'curated knowledge'} workspace.`,
+    'Decompose the user\'s objective into 2 to 4 focused, non-overlapping parallel worker tasks that can execute independently at the same time.',
     'Match each task to the closest topic_key from Available Topics when clear, using any Matching KB Evidence topic_key hints below.',
-    'Set preferArtifact true when a task should produce a cheat-sheet, trap table, quiz, or HTML reference.',
+    'Set preferArtifact true when a task should produce a cheat-sheet, comparison table, quiz, or interactive HTML reference.',
     cleanInst ? `\n### Project Instructions\n${cleanInst}` : '',
     cleanMem ? `\n### Shared Project Memory\n${cleanMem}` : '',
     `\n### Available Topics\n${topicCatalogText}`,
@@ -4213,7 +4282,8 @@ app.post('/api/project/synthesize', async (req, res) => {
     });
   }
 
-  const params = parseSynthesizeRequestParams(req.body || {});
+  const activePack = resolveRequestDomainPack(req, req.body || {});
+  const params = parseSynthesizeRequestParams({ ...(req.body || {}), domainPackId: activePack.id });
   if (params.error) {
     return res.status(400).json({ error: params.error });
   }
@@ -4687,7 +4757,8 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
 }
 
 app.post('/api/project/jobs', (req, res) => {
-  const out = startExpressBackgroundJob(req.body || {}, {
+  const activePack = resolveRequestDomainPack(req, req.body || {});
+  const out = startExpressBackgroundJob({ ...(req.body || {}), domainPackId: activePack.id }, {
     workspaceTokens: extractTransientWorkspaceTokens(req),
   });
   if (out.errorStatus) {
@@ -6255,7 +6326,8 @@ localEdge = createLocalEdgeRouter({
   mcpRegistry,
   hasGeminiKeys: () => getGeminiApiKeys().length > 0,
   onBroadcast: broadcastEdgeEvent,
-  dispatchBackgroundTurn: ({ threadId, threadRole, topicScope, goalPrompt, routineId, notifyMode, allowedConnectors = [], isAutonomous = true, onSettled }) => {
+  dispatchBackgroundTurn: ({ threadId, threadRole, topicScope, goalPrompt, routineId, notifyMode, allowedConnectors = [], isAutonomous = true, domainPackId = '', onSettled }) => {
+    const resolvedPack = resolveActiveDomainPack(domainPackId || '');
     const out = startExpressBackgroundJob(
       {
         kind: 'chat',
@@ -6266,6 +6338,7 @@ localEdge = createLocalEdgeRouter({
         allowedConnectors,
         isAutonomous,
         routineId,
+        domainPackId: resolvedPack.id,
         messages: [{ role: 'user', text: goalPrompt }],
         enableTools: true,
       },
@@ -6273,6 +6346,50 @@ localEdge = createLocalEdgeRouter({
     );
     return out.job || null;
   },
+});
+
+app.get('/api/domain-packs', (_req, res) => {
+  res.json({ ok: true, ...localEdge.getDomainPacksState() });
+});
+
+app.post('/api/domain-packs/active', (req, res) => {
+  const originCheck = verifyExpressSameOrigin(req);
+  if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site Domain Pack switch rejected.' });
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const out = localEdge.setActiveDomainPackId(String(body.packId || body.id || ''));
+  if (!out.ok) return res.status(out.status || 400).json(out);
+  return res.json(out);
+});
+
+app.put('/api/domain-packs/:id', (req, res) => {
+  const originCheck = verifyExpressSameOrigin(req);
+  if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site Domain Pack save rejected.' });
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const out = localEdge.upsertDomainPack(body, String(req.params.id || ''));
+  if (!out.ok) return res.status(out.status || 400).json(out);
+  return res.json(out);
+});
+
+app.delete('/api/domain-packs/:id', (req, res) => {
+  const originCheck = verifyExpressSameOrigin(req);
+  if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site Domain Pack delete rejected.' });
+  const out = localEdge.deleteOrResetDomainPack(String(req.params.id || ''));
+  if (!out.ok) return res.status(out.status || 404).json(out);
+  return res.json(out);
+});
+
+app.post('/api/domain-packs/import', (req, res) => {
+  const originCheck = verifyExpressSameOrigin(req);
+  if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site Domain Pack import rejected.' });
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const rawText = typeof body.rawText === 'string'
+    ? body.rawText
+    : (typeof body.text === 'string'
+      ? body.text
+      : (typeof body.content === 'string' ? body.content : JSON.stringify(body.pack || body)));
+  const out = localEdge.importDomainPack(rawText, { activate: body.activate === true });
+  if (!out.ok) return res.status(out.status || 400).json(out);
+  return res.json(out);
 });
 
 app.use('/api/edge', localEdge.router);
@@ -6298,7 +6415,7 @@ app.post('/api/edge-relay', async (req, res) => {
     for (const [k, v] of Object.entries(headers)) {
       const lower = String(k || '').toLowerCase();
       if (
-        ['authorization', 'x-workspace-token', 'x-google-workspace-tokens', 'content-type'].includes(lower) &&
+        ['authorization', 'x-workspace-token', 'x-google-workspace-tokens', 'x-domain-pack-id', 'content-type'].includes(lower) &&
         typeof v === 'string' &&
         v
       ) {

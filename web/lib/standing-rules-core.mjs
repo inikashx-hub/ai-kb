@@ -71,6 +71,11 @@ export const STANDING_RULE_PRESETS = [
   },
 ];
 
+export function getPackStandingRulePresets(pack = null) {
+  const presets = pack?.workflows?.standingRulePresets;
+  return Array.isArray(presets) && presets.length ? presets : STANDING_RULE_PRESETS;
+}
+
 const EXPLICIT_EXTERNAL_SEND_TOOLS = new Set([
   'ws_gmail_send_draft',
 ]);

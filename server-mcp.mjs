@@ -112,18 +112,18 @@ const BUILTIN_STUDY_CONNECTOR_ID = "study-actions";
 const BUILTIN_TOOLS = [
   {
     name: "list_study_backlog",
-    description: "List SBI PO tracker files, mistake log counts, and mock study summaries from local tracker storage.",
+    description: "List domain tracker files, logged issue/mistake counts, and scorecard summaries from local tracker storage.",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
       properties: {
-        subject: { type: "string", description: "Optional subject filter (Quant, Reasoning, English, GA)" },
+        subject: { type: "string", description: "Optional subject or slot filter" },
       },
     },
   },
   {
     name: "read_study_log",
-    description: "Read recorded mistakes and verified mock score entries from local tracker notes and MCP study log.",
+    description: "Read recorded mistakes/issues and verified score or metric entries from local tracker notes and MCP log.",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
@@ -135,15 +135,15 @@ const BUILTIN_TOOLS = [
   },
   {
     name: "log_mock_scorecard",
-    description: "Record a verified SBI PO mock score or sectional score breakdown to tracker/mcp-study-log.json.",
+    description: "Record a verified evaluation, benchmark, or mock score breakdown to tracker/mcp-study-log.json.",
     annotations: { readOnlyHint: false, destructiveHint: false },
     inputSchema: {
       type: "object",
       properties: {
-        title: { type: "string", description: "Mock test or sectional quiz title" },
-        section: { type: "string", description: "Exam section (Prelims, Mains, Quant, Reasoning, English, GA)" },
-        score: { type: "number", description: "Obtained marks" },
-        maxScore: { type: "number", description: "Maximum possible marks" },
+        title: { type: "string", description: "Evaluation, benchmark, or mock title" },
+        section: { type: "string", description: "Section or category label" },
+        score: { type: "number", description: "Obtained score" },
+        maxScore: { type: "number", description: "Maximum possible score" },
         accuracyPct: { type: "number", description: "Accuracy percentage (0-100)" },
         note: { type: "string", description: "Optional takeaway or weak area focus" },
       },
@@ -152,14 +152,14 @@ const BUILTIN_TOOLS = [
   },
   {
     name: "log_study_action",
-    description: "Schedule or log a focused revision action item into tracker/mcp-study-log.json.",
+    description: "Schedule or log a focused follow-up action item into tracker/mcp-study-log.json.",
     annotations: { readOnlyHint: false, destructiveHint: false },
     inputSchema: {
       type: "object",
       properties: {
-        subject: { type: "string", description: "Subject (Quant, Reasoning, English, GA, Interview)" },
+        subject: { type: "string", description: "Subject or domain category" },
         topic: { type: "string", description: "Target topic" },
-        action: { type: "string", description: "Concrete drill or revision task" },
+        action: { type: "string", description: "Concrete drill, fix, or verification task" },
         targetDate: { type: "string", description: "Optional YYYY-MM-DD target date" },
       },
       required: ["subject", "topic", "action"],
@@ -167,7 +167,7 @@ const BUILTIN_TOOLS = [
   },
   {
     name: "schedule_duet_checkin",
-    description: "Schedule a proactive Duet study reminder check-in notification (after delayMinutes or at fireAtIso).",
+    description: "Schedule a proactive Duet reminder check-in notification (after delayMinutes or at fireAtIso).",
     annotations: { readOnlyHint: false, destructiveHint: false },
     inputSchema: {
       type: "object",
@@ -181,7 +181,7 @@ const BUILTIN_TOOLS = [
   },
   {
     name: "upsert_study_routine",
-    description: "Create or update a recurring autonomous SBI PO study routine (daily HH:MM or interval minutes).",
+    description: "Create or update a recurring autonomous domain routine (daily HH:MM or interval minutes).",
     annotations: { readOnlyHint: false, destructiveHint: false },
     inputSchema: {
       type: "object",
@@ -203,7 +203,7 @@ const BUILTIN_TOOLS = [
       type: "object",
       properties: {
         prompt: { type: "string", description: "Agent prompt or instruction to execute during the follow-up" },
-        reason: { type: "string", description: "Reason for follow-up (e.g., 'Review Quant Sectional errors', 'Post-drill mock review')" },
+        reason: { type: "string", description: "Reason for follow-up (e.g., 'Review recent gaps', 'Post-check follow-up')" },
         delayMinutes: { type: "integer", description: "Minutes from now to trigger follow-up run (default 60, max 10080)" },
         threadId: { type: "string", description: "Optional thread ID to run in (default 'thread-coordinator')" },
         targetRole: { type: "string", description: "Agent role ('coordinator' or 'worker', default 'coordinator')" },
@@ -217,13 +217,13 @@ const BUILTIN_RESOURCES = [
   {
     uri: "study://weak-radar",
     name: "Weak Areas & Tracker Notes",
-    description: "Aggregated mistakes, weak topics, and revision actions recorded in tracker/.",
+    description: "Aggregated tracked items, gaps, and follow-up actions recorded in tracker/.",
     mimeType: "text/markdown",
   },
   {
     uri: "study://mock-scores",
-    name: "Mock Scorecards & Actions Log",
-    description: "Verified SBI PO mock scores and scheduled drills from tracker/mcp-study-log.json.",
+    name: "Scorecards & Actions Log",
+    description: "Verified evaluation scores and scheduled actions from tracker/mcp-study-log.json.",
     mimeType: "text/markdown",
   },
 ];

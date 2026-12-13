@@ -2575,17 +2575,25 @@ export function extractGeminiFunctionCalls(candidateOrResponse) {
   };
 }
 
-export function buildToolInstructionsSection(role = "worker") {
+export function buildToolInstructionsSection(role = "worker", opts = {}) {
+  const activePack = opts?.activePack || null;
+  const slots = Array.isArray(activePack?.workspaceSlots) && activePack.workspaceSlots.length
+    ? activePack.workspaceSlots
+    : null;
+  const slotListTxt = slots ? slots.map(s => `\`${s.id}\``).join(", ") : "`reasoning`, `maths`, `english`, `ga`, `misc`";
+  const slotCountLabel = slots ? `${slots.length}-slot` : "5-slot";
+  const clarificationHint = String(activePack?.persona?.clarificationHint || "scope, depth, or target output format").trim();
+
   const lines = [
     "### 5-Layer Knowledge Base, Persistent Cloud VM, Workspace & Web Tools",
-    "- You have live read/search tools over the student's 5-layer KB (`search_kb_hybrid`, `read_topic_mastery`, `read_pack_section`, `get_weak_radar_and_clusters`).",
+    "- You have live read/search tools over the workspace 5-layer KB (`search_kb_hybrid`, `read_topic_mastery`, `read_pack_section`, `get_weak_radar_and_clusters`).",
     "- Whenever pre-loaded [S#] sources are incomplete, too brief, or you need exact rules/examples from another pack or L1 Topic Mastery, call the relevant KB tool BEFORE answering instead of guessing.",
-    "- For multi-step Quantitative Aptitude, DI ratios, probability, compound interest, or data analysis, call `wasm_run_python` or `wasm_run_js` (executes automatically inside the Cloud VM workspace or Tier-0 browser sandbox) instead of mental arithmetic.",
-    "- You have persistent Cloud Workspace `/workspace` tools (`vm_list_files`, `vm_read_file`, `vm_write_file`, `vm_edit_file`, `vm_exec`) that save scripts, study notes, datasets, and reports across turns and autonomous routines even when tabs are closed.",
-    "- When you have 5-slot Google Workspace tools (`ws_*` for Calendar, Gmail, Drive, Tasks across `reasoning`, `maths`, `english`, `ga`, `misc`) or live web tools (`web_browse_extract`, `web_interactive_step`), read operations run automatically; external write actions (`ws_calendar_create_event`, `ws_gmail_create_draft`, `ws_gmail_send_draft`, `ws_drive_save_note`, `ws_tasks_upsert`, `web_interactive_step`) pause for explicit user approval first.",
+    "- For multi-step quantitative math, statistics, ratios, probability, or data analysis, call `wasm_run_python` or `wasm_run_js` (executes automatically inside the Cloud VM workspace or Tier-0 browser sandbox) instead of mental arithmetic.",
+    "- You have persistent Cloud Workspace `/workspace` tools (`vm_list_files`, `vm_read_file`, `vm_write_file`, `vm_edit_file`, `vm_exec`) that save scripts, notes, datasets, and reports across turns and autonomous routines even when tabs are closed.",
+    `- When you have ${slotCountLabel} Google Workspace tools (\`ws_*\` for Calendar, Gmail, Drive, Tasks across ${slotListTxt}) or live web tools (\`web_browse_extract\`, \`web_interactive_step\`), read operations run automatically; external write actions (\`ws_calendar_create_event\`, \`ws_gmail_create_draft\`, \`ws_gmail_send_draft\`, \`ws_drive_save_note\`, \`ws_tasks_upsert\`, \`web_interactive_step\`) pause for explicit user approval first.`,
     "- When a KB tool returns `[S#]`, Workspace returns a source, or `web_browse_extract` returns `[W#]`, cite that exact `[S#]` / `[W#]` marker inline in your answer.",
-    "- Proactive Timing & Strategic Inaction: In background routines or check-ins, if there are no new weak topics, no overdue revisions, and no fresh actionable updates beyond what was already handled, start your reply with `ABSTAIN:` followed by a 1-line reason so the student is not interrupted unnecessarily.",
-    "- Learn-to-Ask Uncertainty Calibration: Only emit `<kb-wait ...>` when ambiguity materially changes a high-cost deliverable or requires private student preference (e.g., exam target vs. speed drill). For reversible lookups or minor defaults, state your assumption briefly and proceed cleanly.",
+    "- Proactive Timing & Strategic Inaction: In background routines or check-ins, if there are no new tracked issues, no overdue reviews, and no fresh actionable updates beyond what was already handled, start your reply with `ABSTAIN:` followed by a 1-line reason so the user is not interrupted unnecessarily.",
+    `- Learn-to-Ask Uncertainty Calibration: Only emit \`<kb-wait ...>\` when ambiguity materially changes a high-cost deliverable or requires private user preference (for example: ${clarificationHint}). For reversible lookups or minor defaults, state your assumption briefly and proceed cleanly.`,
     "- Keep tool reasoning direct and concise during time-sensitive checks so answers arrive while context is fresh.",
   ];
   if (role === "coordinator") {
@@ -4517,6 +4525,7 @@ export function buildStudyRemediationPrompt(input = {}) {
     const hint = String(input?.hint || "").trim().slice(0, 200);
     const typeLabel = String(input?.typeLabel || "").trim();
     const provenance = String(input?.provenance || "").trim();
+    const packLabel = String(input?.packName || input?.activePack?.name || "domain").trim();
 
     return [
       `Help me master this active recall flashcard trap in ${subject ? `${subject} — ` : ""}${title}:`,
@@ -4524,7 +4533,7 @@ export function buildStudyRemediationPrompt(input = {}) {
       back ? `\nOptimal Trigger / Rule:\n${back}` : "",
       hint ? `\nRecall Cue: ${hint}` : "",
       typeLabel || provenance ? `\nCard Type: ${[typeLabel, provenance].filter(Boolean).join(" · ")}` : "",
-      "\nPull supporting patterns and exam exceptions from matching KB sources with [S#] citations, explain why this trap occurs in SBI PO questions, and provide two targeted verification checks.",
+      `\nPull supporting patterns and exceptions from matching KB sources with [S#] citations, explain why this trap occurs in ${packLabel} workflows, and provide two targeted verification checks.`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -4741,7 +4750,7 @@ export function resolveSideMessageSources(sideMsg = null, fallbackSources = []) 
   return Array.isArray(fallbackSources) ? fallbackSources : [];
 }
 
-export function buildWeakRadarDispatchGoal(topTopics = [], mistakes = [], maxTopics = 3) {
+export function buildWeakRadarDispatchGoal(topTopics = [], mistakes = [], maxTopics = 3, activePack = null) {
   const cap = Math.max(1, Math.min(5, Number(maxTopics) || 3));
   const topicLines = [];
   const seen = new Set();
@@ -4776,13 +4785,17 @@ export function buildWeakRadarDispatchGoal(topTopics = [], mistakes = [], maxTop
   }
 
   if (!topicLines.length) {
-    return "Audit my weakest Quant, Reasoning, English, and Banking GA areas, diagnose recurring speed traps, and produce targeted 5-second remediation drills.";
+    const slotLabels = Array.isArray(activePack?.workspaceSlots) && activePack.workspaceSlots.length
+      ? activePack.workspaceSlots.map(s => s.label || s.shortLabel || s.id).join(", ")
+      : "Quant, Reasoning, English, and Banking GA";
+    const packTitle = activePack?.name ? `${activePack.name} (${slotLabels})` : slotLabels;
+    return `Audit my weakest ${packTitle} areas, diagnose recurring failure traps, and produce targeted verification checks.`;
   }
 
   return [
     `Remediate my top Weak Radar areas in parallel:`,
     ...topicLines.map((ln, idx) => `${idx + 1}. ${ln}`),
-    `For each area, extract exact KB boundary traps, 5-second triggers, and 3 targeted verification checks with [S#] citations.`,
+    `For each area, extract exact KB boundary traps, fast recognition triggers, and 3 targeted verification checks with [S#] citations.`,
   ].join("\n");
 }
 

@@ -6,6 +6,11 @@
 
 import { bytesToBase64Url, utf8ToBytes } from './duet-core.mjs';
 import { mergeToolSources } from './project-core.mjs';
+import {
+  DEFAULT_SBI_PO_SLOTS,
+  MAX_PACK_SLOTS,
+  normalizePackSlot,
+} from './domain-packs-core.mjs';
 
 export const WORKSPACE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
@@ -16,77 +21,29 @@ export const WORKSPACE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/tasks',
 ];
 
-export const WORKSPACE_SLOTS = [
-  {
-    id: 'reasoning',
-    label: 'Reasoning',
-    shortLabel: 'Reasoning',
-    accent: '#8b5cf6',
-    description: 'Puzzles, Seating Arrangement, Syllogisms, Critical Reasoning & Logic',
-    defaultSubjects: ['reasoning', 'logic', 'puzzle'],
-    keywords: [
-      'reasoning', 'puzzle', 'seating', 'syllogism', 'inequality', 'blood relation',
-      'direction sense', 'coding decoding', 'input output', 'alphanumeric',
-      'critical reasoning', 'assumption', 'inference', 'course of action', 'order and ranking',
-    ],
-  },
-  {
-    id: 'maths',
-    label: 'Maths & Quant',
-    shortLabel: 'Maths',
-    accent: '#3b82f6',
-    description: 'Quantitative Aptitude, DI Sets, Arithmetic, Quadratic & Approximation',
-    defaultSubjects: ['maths', 'quant', 'quantitative', 'arithmetic', 'di'],
-    keywords: [
-      'math', 'maths', 'quant', 'quantitative', 'arithmetic', 'data interpretation',
-      'percentage', 'ratio', 'profit', 'loss', 'interest', 'si', 'ci', 'time and work',
-      'time speed distance', 'tsd', 'boat', 'mixture', 'alligation', 'permutation',
-      'combination', 'probability', 'mensuration', 'quadratic', 'number series', 'approximation',
-    ],
-  },
-  {
-    id: 'english',
-    label: 'English',
-    shortLabel: 'English',
-    accent: '#10b981',
-    description: 'Grammar, Adjectives/Verbs, RC Passages, Cloze Test, Para Jumbles & Vocab',
-    defaultSubjects: ['english', 'grammar', 'vocab', 'rc'],
-    keywords: [
-      'english', 'grammar', 'adjective', 'adverb', 'preposition', 'conjunction',
-      'tense', 'subject verb', 'error spotting', 'phrase replacement', 'cloze',
-      'para jumble', 'parajumble', 'reading comprehension', 'vocabulary', 'synonym',
-      'antonym', 'idiom', 'editorial', 'essay', 'letter',
-    ],
-  },
-  {
-    id: 'ga',
-    label: 'General Awareness',
-    shortLabel: 'GA',
-    accent: '#f59e0b',
-    description: 'Banking Awareness, RBI/SEBI/NABARD Circulars, Financial News & Current Affairs',
-    defaultSubjects: ['ga', 'general awareness', 'banking', 'economy', 'current affairs'],
-    keywords: [
-      'general awareness', 'banking awareness', 'current affairs', 'rbi', 'sebi', 'nabard',
-      'sbi po', 'ibps', 'monetary policy', 'repo rate', 'inflation', 'gdp', 'budget',
-      'economic survey', 'psl', 'priority sector', 'basel', 'npa', 'upi', 'npci',
-      'fiscal', 'financial', 'ga ', 'static gk',
-    ],
-  },
-  {
-    id: 'misc',
-    label: 'Miscellaneous',
-    shortLabel: 'Misc',
-    accent: '#64748b',
-    description: 'Master Schedule, Mock Scoreboard, Admin Notices & Fallback Inbox',
-    defaultSubjects: ['misc', 'miscellaneous', 'general', 'schedule', 'admin'],
-    keywords: [
-      'misc', 'miscellaneous', 'schedule', 'mock', 'admit card', 'scorecard',
-      'timetable', 'reminder', 'admin', 'descriptive', 'interview', 'gd', 'psychometric',
-    ],
-  },
-];
+export const WORKSPACE_SLOTS = DEFAULT_SBI_PO_SLOTS;
 
-const SLOT_MAP = new Map(WORKSPACE_SLOTS.map(s => [s.id, s]));
+const DEFAULT_SLOT_MAP = new Map(WORKSPACE_SLOTS.map(s => [s.id, s]));
+
+export function resolveWorkspaceSlots(slotDefsOrPack = null) {
+  if (!slotDefsOrPack) return WORKSPACE_SLOTS;
+  const rawList = Array.isArray(slotDefsOrPack)
+    ? slotDefsOrPack
+    : Array.isArray(slotDefsOrPack?.workspaceSlots)
+      ? slotDefsOrPack.workspaceSlots
+      : null;
+  if (!rawList || !rawList.length) return WORKSPACE_SLOTS;
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < Math.min(MAX_PACK_SLOTS, rawList.length); i += 1) {
+    const norm = normalizePackSlot(rawList[i], i);
+    if (!seen.has(norm.id)) {
+      seen.add(norm.id);
+      out.push(norm);
+    }
+  }
+  return out.length ? out : WORKSPACE_SLOTS;
+}
 
 export const WORKSPACE_READ_TOOLS = new Set([
   'ws_calendar_list_events',
@@ -118,28 +75,50 @@ export function isWorkspaceWriteTool(name = '') {
   return WORKSPACE_WRITE_TOOLS.has(String(name || '').trim());
 }
 
-export function normalizeWorkspaceSlotId(rawSlot = '') {
+export function normalizeWorkspaceSlotId(rawSlot = '', slotDefsOrPack = null) {
   const s = String(rawSlot || '').trim().toLowerCase();
   if (!s || s === 'auto') return '';
-  if (s === 'reasoning' || s === 'reason' || s === 'lr') return 'reasoning';
-  if (s === 'maths' || s === 'math' || s === 'quant' || s === 'qa' || s === 'di') return 'maths';
-  if (s === 'english' || s === 'eng' || s === 'verbal' || s === 'rc') return 'english';
-  if (s === 'ga' || s === 'general_awareness' || s === 'general-awareness' || s === 'banking' || s === 'awareness') return 'ga';
-  if (s === 'misc' || s === 'miscellaneous' || s === 'other' || s === 'default') return 'misc';
-  return SLOT_MAP.has(s) ? s : '';
+  const slots = resolveWorkspaceSlots(slotDefsOrPack);
+  const slotMap = slots === WORKSPACE_SLOTS ? DEFAULT_SLOT_MAP : new Map(slots.map(def => [def.id, def]));
+
+  if (slotMap.has(s)) return s;
+  if (s === 'reasoning' || s === 'reason' || s === 'lr') return slotMap.has('reasoning') ? 'reasoning' : '';
+  if (s === 'maths' || s === 'math' || s === 'quant' || s === 'qa' || s === 'di') return slotMap.has('maths') ? 'maths' : '';
+  if (s === 'english' || s === 'eng' || s === 'verbal' || s === 'rc') return slotMap.has('english') ? 'english' : '';
+  if (s === 'ga' || s === 'general_awareness' || s === 'general-awareness' || s === 'banking' || s === 'awareness') {
+    return slotMap.has('ga') ? 'ga' : '';
+  }
+  if (s === 'misc' || s === 'miscellaneous' || s === 'other' || s === 'default') return slotMap.has('misc') ? 'misc' : '';
+
+  for (const def of slots) {
+    if (String(def.shortLabel || '').trim().toLowerCase() === s) return def.id;
+    if (String(def.label || '').trim().toLowerCase() === s) return def.id;
+    if (Array.isArray(def.defaultSubjects) && def.defaultSubjects.some(ds => String(ds).trim().toLowerCase() === s)) {
+      return def.id;
+    }
+  }
+  return '';
 }
 
-export function getSlotConfig(slotId = 'misc') {
-  const norm = normalizeWorkspaceSlotId(slotId) || 'misc';
-  return SLOT_MAP.get(norm) || SLOT_MAP.get('misc');
+export function getDefaultFallbackSlot(slotDefsOrPack = null) {
+  const slots = resolveWorkspaceSlots(slotDefsOrPack);
+  return slots.find(s => s.id === 'misc') || slots[slots.length - 1] || WORKSPACE_SLOTS[WORKSPACE_SLOTS.length - 1];
+}
+
+export function getSlotConfig(slotId = '', slotDefsOrPack = null) {
+  const slots = resolveWorkspaceSlots(slotDefsOrPack);
+  const slotMap = slots === WORKSPACE_SLOTS ? DEFAULT_SLOT_MAP : new Map(slots.map(def => [def.id, def]));
+  const norm = normalizeWorkspaceSlotId(slotId, slots);
+  if (norm && slotMap.has(norm)) return slotMap.get(norm);
+  return getDefaultFallbackSlot(slots);
 }
 
 /**
- * Deterministic 5-slot router:
+ * Deterministic N-slot router (1..5 slots defined by active Domain Pack):
  *   1) explicit `slot`
  *   2) explicit `subject` or `topicScope`
- *   3) keyword match on `query` (ordered Reasoning -> Maths -> English -> GA -> Misc)
- *   4) default `'misc'`
+ *   3) keyword match on `query` in pack slot order
+ *   4) pack fallback slot (`misc` or last/primary slot)
  */
 export function routeWorkspaceSlot({
   slot = '',
@@ -147,13 +126,16 @@ export function routeWorkspaceSlot({
   topicScope = '',
   query = '',
   connectedSlots = null,
+  slotDefs = null,
 } = {}) {
+  const slots = resolveWorkspaceSlots(slotDefs);
+  const fallbackDef = getDefaultFallbackSlot(slots);
   const connectedSet = connectedSlots
-    ? new Set((Array.isArray(connectedSlots) ? connectedSlots : Object.keys(connectedSlots)).map(normalizeWorkspaceSlotId).filter(Boolean))
+    ? new Set((Array.isArray(connectedSlots) ? connectedSlots : Object.keys(connectedSlots)).map(k => normalizeWorkspaceSlotId(k, slots)).filter(Boolean))
     : null;
 
   const finalize = (slotId, reason) => {
-    const cfg = getSlotConfig(slotId);
+    const cfg = getSlotConfig(slotId, slots);
     const isConnected = connectedSet ? connectedSet.has(cfg.id) : false;
     return {
       slot: cfg.id,
@@ -163,10 +145,10 @@ export function routeWorkspaceSlot({
     };
   };
 
-  const explicit = normalizeWorkspaceSlotId(slot);
+  const explicit = normalizeWorkspaceSlotId(slot, slots);
   if (explicit) return finalize(explicit, 'explicit_slot');
 
-  const subjNorm = normalizeWorkspaceSlotId(subject);
+  const subjNorm = normalizeWorkspaceSlotId(subject, slots);
   if (subjNorm) return finalize(subjNorm, 'subject');
 
   function matchesSlotKeyword(hay, rawKw) {
@@ -181,9 +163,12 @@ export function routeWorkspaceSlot({
 
   const subjHay = `${subject || ''} ${topicScope || ''}`.toLowerCase();
   if (subjHay.trim()) {
-    for (const def of WORKSPACE_SLOTS) {
-      if (def.id === 'misc') continue;
-      if (def.defaultSubjects.some(ds => matchesSlotKeyword(subjHay, ds)) || def.keywords.some(kw => matchesSlotKeyword(subjHay, kw))) {
+    for (const def of slots) {
+      if (slots.length > 1 && def.id === fallbackDef.id && def.id === 'misc') continue;
+      if (
+        (Array.isArray(def.defaultSubjects) && def.defaultSubjects.some(ds => matchesSlotKeyword(subjHay, ds))) ||
+        (Array.isArray(def.keywords) && def.keywords.some(kw => matchesSlotKeyword(subjHay, kw)))
+      ) {
         return finalize(def.id, 'topic_scope');
       }
     }
@@ -191,15 +176,15 @@ export function routeWorkspaceSlot({
 
   const queryHay = String(query || '').toLowerCase();
   if (queryHay.trim()) {
-    for (const def of WORKSPACE_SLOTS) {
-      if (def.id === 'misc') continue;
-      if (def.keywords.some(kw => matchesSlotKeyword(queryHay, kw))) {
+    for (const def of slots) {
+      if (slots.length > 1 && def.id === fallbackDef.id && def.id === 'misc') continue;
+      if (Array.isArray(def.keywords) && def.keywords.some(kw => matchesSlotKeyword(queryHay, kw))) {
         return finalize(def.id, 'query_keyword');
       }
     }
   }
 
-  return finalize('misc', 'default_misc');
+  return finalize(fallbackDef.id, fallbackDef.id === 'misc' ? 'default_misc' : 'default_fallback');
 }
 
 // ---------------------------------------------------------------------------
@@ -229,12 +214,12 @@ export function buildCalendarListRequest({
   };
 }
 
-export function normalizeCalendarEventItem(item = {}, slot = 'misc') {
+export function normalizeCalendarEventItem(item = {}, slot = 'misc', slotDefs = null) {
   const startRaw = item?.start?.dateTime || item?.start?.date || '';
   const endRaw = item?.end?.dateTime || item?.end?.date || '';
   return {
     id: String(item?.id || ''),
-    slot: normalizeWorkspaceSlotId(slot) || 'misc',
+    slot: getSlotConfig(slot, slotDefs).id,
     summary: String(item?.summary || '(Untitled event)').slice(0, 240),
     description: String(item?.description || '').slice(0, 800),
     location: String(item?.location || '').slice(0, 160),
@@ -246,11 +231,11 @@ export function normalizeCalendarEventItem(item = {}, slot = 'misc') {
   };
 }
 
-export function normalizeCalendarListResponse(json = {}, slot = 'misc') {
+export function normalizeCalendarListResponse(json = {}, slot = 'misc', slotDefs = null) {
   const items = Array.isArray(json?.items) ? json.items : [];
   return items
     .filter(it => it && it.status !== 'cancelled')
-    .map(it => normalizeCalendarEventItem(it, slot));
+    .map(it => normalizeCalendarEventItem(it, slot, slotDefs));
 }
 
 export function buildCalendarCreateRequest({
@@ -307,8 +292,18 @@ export function buildGmailMessageRequest(messageId = '') {
 
 const EXAM_ALERT_RE = /\b(sbi|ibps|rbi|sebi|nabard|admit card|scorecard|oliveboard|practicemock|guidely|smartkeeda|testbook|notification|exam|prelims|mains|cutoff|percentile|mock)\b/i;
 
-export function classifyExamGmailMessage(msg = {}) {
+export function classifyExamGmailMessage(msg = {}, alertKeywords = null) {
   const hay = `${msg.subject || ''} ${msg.from || ''} ${msg.snippet || ''}`;
+  const kwList = Array.isArray(alertKeywords) ? alertKeywords.map(k => String(k || '').trim()).filter(Boolean) : [];
+  if (kwList.length) {
+    const escaped = kwList.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const customRe = new RegExp(`\\b(${escaped.join('|')})\\b`, 'i');
+    const match = hay.match(customRe);
+    return {
+      isExamAlert: Boolean(match),
+      matchedKeyword: match ? match[1].toLowerCase() : '',
+    };
+  }
   const match = hay.match(EXAM_ALERT_RE);
   return {
     isExamAlert: Boolean(match),
@@ -316,7 +311,7 @@ export function classifyExamGmailMessage(msg = {}) {
   };
 }
 
-export function normalizeGmailMessageSummary(rawMsg = {}, slot = 'misc') {
+export function normalizeGmailMessageSummary(rawMsg = {}, slot = 'misc', { slotDefs = null, alertKeywords = null } = {}) {
   const headers = Array.isArray(rawMsg?.payload?.headers) ? rawMsg.payload.headers : [];
   const getHeader = name => {
     const h = headers.find(x => String(x?.name || '').toLowerCase() === name.toLowerCase());
@@ -330,7 +325,7 @@ export function normalizeGmailMessageSummary(rawMsg = {}, slot = 'misc') {
   const base = {
     id: String(rawMsg?.id || ''),
     threadId: String(rawMsg?.threadId || ''),
-    slot: normalizeWorkspaceSlotId(slot) || 'misc',
+    slot: getSlotConfig(slot, slotDefs).id,
     subject: subject.slice(0, 220),
     from: from.slice(0, 160),
     date: date.slice(0, 80),
@@ -339,7 +334,7 @@ export function normalizeGmailMessageSummary(rawMsg = {}, slot = 'misc') {
   };
   return {
     ...base,
-    ...classifyExamGmailMessage(base),
+    ...classifyExamGmailMessage(base, alertKeywords),
   };
 }
 
@@ -445,10 +440,10 @@ export function buildDriveCreateNoteRequest({
   };
 }
 
-export function normalizeDriveFileItem(file = {}, slot = 'misc') {
+export function normalizeDriveFileItem(file = {}, slot = 'misc', slotDefs = null) {
   return {
     id: String(file?.id || ''),
-    slot: normalizeWorkspaceSlotId(slot) || 'misc',
+    slot: getSlotConfig(slot, slotDefs).id,
     name: String(file?.name || 'Untitled File').slice(0, 200),
     mimeType: String(file?.mimeType || ''),
     modifiedTime: String(file?.modifiedTime || ''),
@@ -507,10 +502,10 @@ export function buildTasksUpsertRequest({
   };
 }
 
-export function normalizeTaskItem(item = {}, slot = 'misc') {
+export function normalizeTaskItem(item = {}, slot = 'misc', slotDefs = null) {
   return {
     id: String(item?.id || ''),
-    slot: normalizeWorkspaceSlotId(slot) || 'misc',
+    slot: getSlotConfig(slot, slotDefs).id,
     title: String(item?.title || '(Untitled Task)').slice(0, 220),
     notes: String(item?.notes || '').slice(0, 500),
     due: String(item?.due || ''),
@@ -528,15 +523,20 @@ export function buildMorningBriefPayload({
   weakTopics = [],
   recentMistakes = [],
   connectedSlotProfiles = {},
+  slotDefs = null,
+  pack = null,
   nowIso = new Date().toISOString(),
 } = {}) {
+  const slots = resolveWorkspaceSlots(slotDefs || pack);
+  const packShort = String(pack?.shortLabel || pack?.name || 'SBI PO').trim() || 'SBI PO';
+  const defaultAlertSlot = slots.find(s => s.id === 'ga')?.id || slots[0]?.id || 'misc';
   const calendarEvents = [];
   const gmailMessages = [];
   const alerts = [];
   const tasksDue = [];
   const slotSummaries = {};
 
-  for (const def of WORKSPACE_SLOTS) {
+  for (const def of slots) {
     const res = slotResults?.[def.id] || {};
     const profile = connectedSlotProfiles?.[def.id] || {};
     const evs = Array.isArray(res.events) ? res.events : [];
@@ -584,7 +584,7 @@ export function buildMorningBriefPayload({
   const recommendedActions = [];
   if (normalizedWeak.length > 0) {
     const topWeak = normalizedWeak[0];
-    const routed = routeWorkspaceSlot({ query: topWeak.topic || '' });
+    const routed = routeWorkspaceSlot({ query: topWeak.topic || '', slotDefs: slots });
     recommendedActions.push({
       id: 'act-weak-drill',
       kind: 'start_worker',
@@ -597,8 +597,8 @@ export function buildMorningBriefPayload({
     recommendedActions.push({
       id: 'act-alert-task',
       kind: 'add_task',
-      label: `Task from Alert: ${String(alerts[0].subject || 'Exam Update').slice(0, 36)}`,
-      slot: alerts[0].slot || 'ga',
+      label: `Task from Alert: ${String(alerts[0].subject || 'Alert Update').slice(0, 36)}`,
+      slot: alerts[0].slot || defaultAlertSlot,
       title: `Review: ${String(alerts[0].subject || '').slice(0, 100)}`,
     });
   }
@@ -606,14 +606,15 @@ export function buildMorningBriefPayload({
     recommendedActions.push({
       id: 'act-schedule-block',
       kind: 'schedule_block',
-      label: `Schedule 45m ${normalizedWeak[0].topic || 'SBI PO'} Block`,
-      slot: routeWorkspaceSlot({ query: normalizedWeak[0].topic || '' }).slot,
-      summary: `SBI PO Drill: ${String(normalizedWeak[0].topic || 'Revision').slice(0, 60)}`,
+      label: `Schedule 45m ${normalizedWeak[0].topic || packShort} Block`,
+      slot: routeWorkspaceSlot({ query: normalizedWeak[0].topic || '', slotDefs: slots }).slot,
+      summary: `${packShort} Focus: ${String(normalizedWeak[0].topic || 'Review').slice(0, 60)}`,
     });
   }
 
   return {
     generatedAt: nowIso,
+    packId: pack?.id || '',
     slotSummaries,
     calendarEvents: calendarEvents.slice(0, 12),
     alerts: alerts.slice(0, 10),
@@ -632,10 +633,13 @@ export function buildMorningBriefPayload({
 export function buildScheduleDigest({
   slotStates = {},
   morningBrief = null,
+  slotDefs = null,
+  pack = null,
   nowIso = new Date().toISOString(),
 } = {}) {
+  const slotsDef = resolveWorkspaceSlots(slotDefs || pack);
   const slots = {};
-  for (const def of WORKSPACE_SLOTS) {
+  for (const def of slotsDef) {
     const st = slotStates?.[def.id] || {};
     slots[def.id] = {
       label: def.label,
@@ -645,6 +649,7 @@ export function buildScheduleDigest({
   }
   return {
     version: 1,
+    packId: pack?.id || morningBrief?.packId || '',
     updatedAt: nowIso,
     slots,
     upcomingEvents: (morningBrief?.calendarEvents || []).slice(0, 8).map(ev => ({
@@ -672,178 +677,185 @@ export function buildScheduleDigest({
 // Gemini Function Declarations & HITL Approval Schema Definitions
 // ---------------------------------------------------------------------------
 
-const WORKSPACE_TOOL_DEFS = [
-  {
-    name: 'ws_calendar_list_events',
-    accessLevel: 'read',
-    description: 'Read upcoming Google Calendar study events for a subject account slot (reasoning, maths, english, ga, misc). Auto-routes by subject/query when slot is omitted.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        slot: { type: 'STRING', enum: ['auto', 'reasoning', 'maths', 'english', 'ga', 'misc'], description: 'Target Google account slot or "auto".' },
-        subject: { type: 'STRING', description: 'Optional subject hint for slot routing.' },
-        timeMin: { type: 'STRING', description: 'Optional ISO-8601 start bound.' },
-        timeMax: { type: 'STRING', description: 'Optional ISO-8601 end bound.' },
-        q: { type: 'STRING', description: 'Optional search filter.' },
-        maxResults: { type: 'INTEGER', description: 'Max events (1-30).' },
-      },
-    },
-  },
-  {
-    name: 'ws_calendar_create_event',
-    accessLevel: 'write',
-    description: '[WRITE — requires user approval] Schedule a study block on Google Calendar for the routed subject slot.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        slot: { type: 'STRING', enum: ['auto', 'reasoning', 'maths', 'english', 'ga', 'misc'], description: 'Target Google account slot.' },
-        summary: { type: 'STRING', description: 'Calendar event title.' },
-        startIso: { type: 'STRING', description: 'Start time in ISO-8601 format.' },
-        endIso: { type: 'STRING', description: 'End time in ISO-8601 format (defaults to +45m).' },
-        description: { type: 'STRING', description: 'Study drill notes or topic focus.' },
-        location: { type: 'STRING', description: 'Optional location or platform.' },
-      },
-      required: ['summary', 'startIso'],
-    },
-  },
-  {
-    name: 'ws_gmail_search_messages',
-    accessLevel: 'read',
-    description: 'Search Gmail messages across a subject Google Workspace slot (e.g., exam circulars, mock alerts, study emails).',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        slot: { type: 'STRING', enum: ['auto', 'reasoning', 'maths', 'english', 'ga', 'misc'], description: 'Target Google account slot.' },
-        q: { type: 'STRING', description: 'Gmail search query (e.g., "SBI PO OR Oliveboard").' },
-        unreadOnly: { type: 'BOOLEAN', description: 'Filter unread emails only.' },
-        maxResults: { type: 'INTEGER', description: 'Max messages to return (1-20).' },
-      },
-    },
-  },
-  {
-    name: 'ws_gmail_create_draft',
-    accessLevel: 'write',
-    description: '[WRITE — requires user approval] Create a Gmail draft in the routed Google Workspace slot.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        slot: { type: 'STRING', enum: ['auto', 'reasoning', 'maths', 'english', 'ga', 'misc'], description: 'Target Google account slot.' },
-        to: { type: 'STRING', description: 'Recipient email address.' },
-        subject: { type: 'STRING', description: 'Email subject line.' },
-        body: { type: 'STRING', description: 'Plain-text email body.' },
-      },
-      required: ['to', 'subject', 'body'],
-    },
-  },
-  {
-    name: 'ws_gmail_send_draft',
-    accessLevel: 'write',
-    description: '[WRITE — requires user approval] Send an email via Gmail from the routed Google Workspace slot.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        slot: { type: 'STRING', enum: ['auto', 'reasoning', 'maths', 'english', 'ga', 'misc'], description: 'Target Google account slot.' },
-        to: { type: 'STRING', description: 'Recipient email address.' },
-        subject: { type: 'STRING', description: 'Email subject line.' },
-        body: { type: 'STRING', description: 'Plain-text email body.' },
-      },
-      required: ['to', 'subject', 'body'],
-    },
-  },
-  {
-    name: 'ws_drive_search_files',
-    accessLevel: 'read',
-    description: 'Search files/notes in Google Drive for the routed subject slot.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        slot: { type: 'STRING', enum: ['auto', 'reasoning', 'maths', 'english', 'ga', 'misc'], description: 'Target Google account slot.' },
-        q: { type: 'STRING', description: 'Filename or keyword query.' },
-        pageSize: { type: 'INTEGER', description: 'Max files (1-25).' },
-      },
-    },
-  },
-  {
-    name: 'ws_drive_read_file',
-    accessLevel: 'read',
-    description: 'Read text/markdown/CSV contents from a Google Drive file ID in the routed subject slot.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        slot: { type: 'STRING', enum: ['auto', 'reasoning', 'maths', 'english', 'ga', 'misc'], description: 'Target Google account slot.' },
-        fileId: { type: 'STRING', description: 'Google Drive file ID.' },
-        mimeType: { type: 'STRING', description: 'Optional MIME type hint.' },
-      },
-      required: ['fileId'],
-    },
-  },
-  {
-    name: 'ws_drive_save_note',
-    accessLevel: 'write',
-    description: '[WRITE — requires user approval] Save a revision sheet or study note to Google Drive in the routed slot.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        slot: { type: 'STRING', enum: ['auto', 'reasoning', 'maths', 'english', 'ga', 'misc'], description: 'Target Google account slot.' },
-        name: { type: 'STRING', description: 'Filename (e.g., SBI-PO-Puzzles-Mistake-Note.md).' },
-        content: { type: 'STRING', description: 'Markdown or text note content.' },
-      },
-      required: ['name', 'content'],
-    },
-  },
-  {
-    name: 'ws_tasks_list',
-    accessLevel: 'read',
-    description: 'List pending Google Tasks in the routed subject slot.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        slot: { type: 'STRING', enum: ['auto', 'reasoning', 'maths', 'english', 'ga', 'misc'], description: 'Target Google account slot.' },
-        showCompleted: { type: 'BOOLEAN', description: 'Include completed tasks.' },
-        maxResults: { type: 'INTEGER', description: 'Max tasks (1-30).' },
-      },
-    },
-  },
-  {
-    name: 'ws_tasks_upsert',
-    accessLevel: 'write',
-    description: '[WRITE — requires user approval] Create or update a study task in Google Tasks for the routed slot.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        slot: { type: 'STRING', enum: ['auto', 'reasoning', 'maths', 'english', 'ga', 'misc'], description: 'Target Google account slot.' },
-        taskId: { type: 'STRING', description: 'Optional existing task ID to update.' },
-        title: { type: 'STRING', description: 'Task title.' },
-        notes: { type: 'STRING', description: 'Optional drill details.' },
-        dueIso: { type: 'STRING', description: 'Optional due date ISO-8601.' },
-        status: { type: 'STRING', enum: ['needsAction', 'completed'], description: 'Task status.' },
-      },
-      required: ['title'],
-    },
-  },
-  {
-    name: 'ws_morning_brief_sync',
-    accessLevel: 'read',
-    description: 'Aggregate today’s Calendar events, exam/banking Gmail alerts, and due Google Tasks across all connected Workspace slots alongside Weak Radar.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        focusSlot: { type: 'STRING', enum: ['all', 'reasoning', 'maths', 'english', 'ga', 'misc'], description: 'Optional slot filter or "all".' },
-      },
-    },
-  },
-];
+function buildWorkspaceToolDefs(slotDefsOrPack = null) {
+  const slots = resolveWorkspaceSlots(slotDefsOrPack);
+  const slotIds = slots.map(s => s.id);
+  const slotListTxt = slotIds.join(', ');
+  const slotEnum = ['auto', ...slotIds];
+  const focusEnum = ['all', ...slotIds];
 
-const WORKSPACE_TOOL_DEF_MAP = new Map(WORKSPACE_TOOL_DEFS.map(d => [d.name, d]));
+  return [
+    {
+      name: 'ws_calendar_list_events',
+      accessLevel: 'read',
+      description: `Read upcoming Google Calendar events for a Workspace slot (${slotListTxt}). Auto-routes by topic/query when slot is omitted.`,
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          slot: { type: 'STRING', enum: slotEnum, description: 'Target Google account slot or "auto".' },
+          subject: { type: 'STRING', description: 'Optional domain topic hint for slot routing.' },
+          timeMin: { type: 'STRING', description: 'Optional ISO-8601 start bound.' },
+          timeMax: { type: 'STRING', description: 'Optional ISO-8601 end bound.' },
+          q: { type: 'STRING', description: 'Optional search filter.' },
+          maxResults: { type: 'INTEGER', description: 'Max events (1-30).' },
+        },
+      },
+    },
+    {
+      name: 'ws_calendar_create_event',
+      accessLevel: 'write',
+      description: '[WRITE — requires user approval] Schedule a focus block on Google Calendar for the routed Workspace slot.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          slot: { type: 'STRING', enum: slotEnum, description: 'Target Google account slot.' },
+          summary: { type: 'STRING', description: 'Calendar event title.' },
+          startIso: { type: 'STRING', description: 'Start time in ISO-8601 format.' },
+          endIso: { type: 'STRING', description: 'End time in ISO-8601 format (defaults to +45m).' },
+          description: { type: 'STRING', description: 'Session notes or topic focus.' },
+          location: { type: 'STRING', description: 'Optional location or platform.' },
+        },
+        required: ['summary', 'startIso'],
+      },
+    },
+    {
+      name: 'ws_gmail_search_messages',
+      accessLevel: 'read',
+      description: `Search Gmail messages across a Workspace slot (${slotListTxt}).`,
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          slot: { type: 'STRING', enum: slotEnum, description: 'Target Google account slot.' },
+          q: { type: 'STRING', description: 'Gmail search query.' },
+          unreadOnly: { type: 'BOOLEAN', description: 'Filter unread emails only.' },
+          maxResults: { type: 'INTEGER', description: 'Max messages to return (1-20).' },
+        },
+      },
+    },
+    {
+      name: 'ws_gmail_create_draft',
+      accessLevel: 'write',
+      description: '[WRITE — requires user approval] Create a Gmail draft in the routed Google Workspace slot.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          slot: { type: 'STRING', enum: slotEnum, description: 'Target Google account slot.' },
+          to: { type: 'STRING', description: 'Recipient email address.' },
+          subject: { type: 'STRING', description: 'Email subject line.' },
+          body: { type: 'STRING', description: 'Plain-text email body.' },
+        },
+        required: ['to', 'subject', 'body'],
+      },
+    },
+    {
+      name: 'ws_gmail_send_draft',
+      accessLevel: 'write',
+      description: '[WRITE — requires user approval] Send an email via Gmail from the routed Google Workspace slot.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          slot: { type: 'STRING', enum: slotEnum, description: 'Target Google account slot.' },
+          to: { type: 'STRING', description: 'Recipient email address.' },
+          subject: { type: 'STRING', description: 'Email subject line.' },
+          body: { type: 'STRING', description: 'Plain-text email body.' },
+        },
+        required: ['to', 'subject', 'body'],
+      },
+    },
+    {
+      name: 'ws_drive_search_files',
+      accessLevel: 'read',
+      description: 'Search files/notes in Google Drive for the routed Workspace slot.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          slot: { type: 'STRING', enum: slotEnum, description: 'Target Google account slot.' },
+          q: { type: 'STRING', description: 'Filename or keyword query.' },
+          pageSize: { type: 'INTEGER', description: 'Max files (1-25).' },
+        },
+      },
+    },
+    {
+      name: 'ws_drive_read_file',
+      accessLevel: 'read',
+      description: 'Read text/markdown/CSV contents from a Google Drive file ID in the routed Workspace slot.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          slot: { type: 'STRING', enum: slotEnum, description: 'Target Google account slot.' },
+          fileId: { type: 'STRING', description: 'Google Drive file ID.' },
+          mimeType: { type: 'STRING', description: 'Optional MIME type hint.' },
+        },
+        required: ['fileId'],
+      },
+    },
+    {
+      name: 'ws_drive_save_note',
+      accessLevel: 'write',
+      description: '[WRITE — requires user approval] Save a note, brief, or document to Google Drive in the routed slot.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          slot: { type: 'STRING', enum: slotEnum, description: 'Target Google account slot.' },
+          name: { type: 'STRING', description: 'Filename (e.g., Architecture-ADR-01.md).' },
+          content: { type: 'STRING', description: 'Markdown or text note content.' },
+        },
+        required: ['name', 'content'],
+      },
+    },
+    {
+      name: 'ws_tasks_list',
+      accessLevel: 'read',
+      description: 'List pending Google Tasks in the routed Workspace slot.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          slot: { type: 'STRING', enum: slotEnum, description: 'Target Google account slot.' },
+          showCompleted: { type: 'BOOLEAN', description: 'Include completed tasks.' },
+          maxResults: { type: 'INTEGER', description: 'Max tasks (1-30).' },
+        },
+      },
+    },
+    {
+      name: 'ws_tasks_upsert',
+      accessLevel: 'write',
+      description: '[WRITE — requires user approval] Create or update a task in Google Tasks for the routed slot.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          slot: { type: 'STRING', enum: slotEnum, description: 'Target Google account slot.' },
+          taskId: { type: 'STRING', description: 'Optional existing task ID to update.' },
+          title: { type: 'STRING', description: 'Task title.' },
+          notes: { type: 'STRING', description: 'Optional task details.' },
+          dueIso: { type: 'STRING', description: 'Optional due date ISO-8601.' },
+          status: { type: 'STRING', enum: ['needsAction', 'completed'], description: 'Task status.' },
+        },
+        required: ['title'],
+      },
+    },
+    {
+      name: 'ws_morning_brief_sync',
+      accessLevel: 'read',
+      description: 'Aggregate today’s Calendar events, Gmail alerts, and due Google Tasks across all connected Workspace slots alongside tracked Weak Radar.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          focusSlot: { type: 'STRING', enum: focusEnum, description: 'Optional slot filter or "all".' },
+        },
+      },
+    },
+  ];
+}
 
-export function getWorkspaceToolDeclarations({ includeWrites = true } = {}) {
-  return WORKSPACE_TOOL_DEFS
+export function getWorkspaceToolDeclarations({ includeWrites = true, slotDefs = null } = {}) {
+  return buildWorkspaceToolDefs(slotDefs)
     .filter(d => includeWrites || d.accessLevel !== 'write')
     .map(({ name, description, parameters }) => ({ name, description, parameters }));
 }
 
-export function getWorkspaceToolSchema(toolName = '') {
-  const def = WORKSPACE_TOOL_DEF_MAP.get(String(toolName || '').trim());
+export function getWorkspaceToolSchema(toolName = '', { slotDefs = null } = {}) {
+  const defs = buildWorkspaceToolDefs(slotDefs);
+  const def = defs.find(d => d.name === String(toolName || '').trim());
   if (!def) return { type: 'object', properties: {} };
   const props = {};
   for (const [k, v] of Object.entries(def.parameters?.properties || {})) {
@@ -871,19 +883,21 @@ export function buildWorkspaceWriteApprovalRequest({
   modelNodeId = '',
   jobId = '',
   runtime = 'express',
+  slotDefs = null,
 } = {}) {
   const routed = routeWorkspaceSlot({
     slot: args?.slot || slot,
     subject,
     topicScope,
     query: JSON.stringify(args || {}),
+    slotDefs,
   });
-  const schema = getWorkspaceToolSchema(toolName);
+  const schema = getWorkspaceToolSchema(toolName, { slotDefs });
   const cleanArgs = {
     ...(args && typeof args === 'object' && !Array.isArray(args) ? args : {}),
     slot: routed.slot,
   };
-  let summaryParts = [];
+  const summaryParts = [];
   for (const [k, v] of Object.entries(cleanArgs).slice(0, 5)) {
     if (v === undefined || v === '') continue;
     summaryParts.push(`${k}: ${String(v).slice(0, 64)}`);
@@ -924,8 +938,9 @@ export function formatWorkspaceToolResultAsCitation({
   textSummary = '',
   url = '',
   existingSources = [],
+  slotDefs = null,
 } = {}) {
-  const cfg = getSlotConfig(slot);
+  const cfg = getSlotConfig(slot, slotDefs);
   const cleanText = String(textSummary || '').trim().slice(0, 12000);
   if (!cleanText) {
     return {
@@ -958,7 +973,7 @@ export function formatWorkspaceToolResultAsCitation({
 // Runtime-Agnostic Transient Workspace Token Parser & REST Proxy Executor
 // ---------------------------------------------------------------------------
 
-export function extractTransientWorkspaceTokens(rawHeaderOrReq) {
+export function extractTransientWorkspaceTokens(rawHeaderOrReq, slotDefs = null) {
   let rawHeader = '';
   if (typeof rawHeaderOrReq === 'string') {
     rawHeader = rawHeaderOrReq;
@@ -978,10 +993,11 @@ export function extractTransientWorkspaceTokens(rawHeaderOrReq) {
   const out = {};
   const trimmed = String(rawHeader || '').trim();
   if (!trimmed) return out;
+  const slots = resolveWorkspaceSlots(slotDefs);
   try {
     const parsed = JSON.parse(trimmed);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
-    for (const def of WORKSPACE_SLOTS) {
+    for (const def of slots) {
       const tok = parsed[def.id];
       if (typeof tok === 'string') {
         const clean = tok.replace(/[\r\n\x00-\x1f]/g, '').trim();
@@ -1047,9 +1063,12 @@ export async function executeWorkspaceProxyAction({
   args = {},
   tokensMap = {},
   confirmed = false,
+  slotDefs = null,
+  alertKeywords = null,
   fetchFn = globalThis.fetch,
   signal = null,
 } = {}) {
+  const slots = resolveWorkspaceSlots(slotDefs);
   const normalizedAction = String(action || '').trim();
   const writeMap = {
     calendar_create_event: 'ws_calendar_create_event',
@@ -1076,6 +1095,7 @@ export async function executeWorkspaceProxyAction({
     topicScope,
     query: args?.q || args?.summary || args?.title || args?.subject || args?.name || '',
     connectedSlots: Object.keys(tokensMap || {}),
+    slotDefs: slots,
   });
   const token = tokensMap?.[routed.slot] || '';
   if (!token) {
@@ -1090,7 +1110,7 @@ export async function executeWorkspaceProxyAction({
   if (normalizedAction === 'calendar_list_events' || normalizedAction === 'ws_calendar_list_events') {
     const reqDef = buildCalendarListRequest(args);
     const json = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
-    const events = normalizeCalendarListResponse(json, routed.slot);
+    const events = normalizeCalendarListResponse(json, routed.slot, slots);
     return { ok: true, slot: routed.slot, slotLabel: routed.label, events };
   }
 
@@ -1101,7 +1121,7 @@ export async function executeWorkspaceProxyAction({
       ok: true,
       slot: routed.slot,
       slotLabel: routed.label,
-      event: normalizeCalendarEventItem(json, routed.slot),
+      event: normalizeCalendarEventItem(json, routed.slot, slots),
     };
   }
 
@@ -1109,12 +1129,20 @@ export async function executeWorkspaceProxyAction({
     const listReq = buildGmailSearchRequest(args);
     const listJson = await googleFetchJsonOrText({ ...listReq, token, fetchFn, signal });
     const refs = Array.isArray(listJson?.messages) ? listJson.messages.slice(0, Number(args?.maxResults) || 8) : [];
+    const slotDef = getSlotConfig(routed.slot, slots);
+    const mergedAlertKws = [
+      ...(Array.isArray(alertKeywords) ? alertKeywords : []),
+      ...(Array.isArray(slotDef?.gmailAlertKeywords) ? slotDef.gmailAlertKeywords : []),
+    ];
     const details = await Promise.all(
       refs.map(async m => {
         try {
           const msgReq = buildGmailMessageRequest(m.id);
           const rawMsg = await googleFetchJsonOrText({ ...msgReq, token, fetchFn, signal });
-          return normalizeGmailMessageSummary(rawMsg, routed.slot);
+          return normalizeGmailMessageSummary(rawMsg, routed.slot, {
+            slotDefs: slots,
+            alertKeywords: mergedAlertKws.length ? mergedAlertKws : null,
+          });
         } catch {
           return null;
         }
@@ -1143,7 +1171,7 @@ export async function executeWorkspaceProxyAction({
   if (normalizedAction === 'drive_search_files' || normalizedAction === 'ws_drive_search_files') {
     const reqDef = buildDriveListRequest(args);
     const json = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
-    const files = (Array.isArray(json?.files) ? json.files : []).map(f => normalizeDriveFileItem(f, routed.slot));
+    const files = (Array.isArray(json?.files) ? json.files : []).map(f => normalizeDriveFileItem(f, routed.slot, slots));
     return { ok: true, slot: routed.slot, slotLabel: routed.label, files };
   }
 
@@ -1157,20 +1185,20 @@ export async function executeWorkspaceProxyAction({
   if (normalizedAction === 'drive_save_note' || normalizedAction === 'ws_drive_save_note') {
     const reqDef = buildDriveCreateNoteRequest(args);
     const json = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
-    return { ok: true, slot: routed.slot, slotLabel: routed.label, file: normalizeDriveFileItem(json, routed.slot) };
+    return { ok: true, slot: routed.slot, slotLabel: routed.label, file: normalizeDriveFileItem(json, routed.slot, slots) };
   }
 
   if (normalizedAction === 'tasks_list' || normalizedAction === 'ws_tasks_list') {
     const reqDef = buildTasksListRequest(args);
     const json = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
-    const tasks = (Array.isArray(json?.items) ? json.items : []).map(t => normalizeTaskItem(t, routed.slot));
+    const tasks = (Array.isArray(json?.items) ? json.items : []).map(t => normalizeTaskItem(t, routed.slot, slots));
     return { ok: true, slot: routed.slot, slotLabel: routed.label, tasks };
   }
 
   if (normalizedAction === 'tasks_upsert' || normalizedAction === 'ws_tasks_upsert') {
     const reqDef = buildTasksUpsertRequest(args);
     const json = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
-    return { ok: true, slot: routed.slot, slotLabel: routed.label, task: normalizeTaskItem(json, routed.slot) };
+    return { ok: true, slot: routed.slot, slotLabel: routed.label, task: normalizeTaskItem(json, routed.slot, slots) };
   }
 
   const err = new Error(`Unsupported Workspace action: ${normalizedAction}`);
@@ -1184,17 +1212,28 @@ export async function executeMorningBriefSync({
   weakTopics = [],
   recentMistakes = [],
   connectedSlotProfiles = {},
+  slotDefs = null,
+  pack = null,
   fetchFn = globalThis.fetch,
   signal = null,
 } = {}) {
+  const slots = resolveWorkspaceSlots(slotDefs || pack);
   const slotResults = {};
-  const targetSlots = focusSlot && focusSlot !== 'all'
-    ? WORKSPACE_SLOTS.filter(s => s.id === normalizeWorkspaceSlotId(focusSlot))
-    : WORKSPACE_SLOTS;
+  const normFocus = focusSlot && focusSlot !== 'all' ? normalizeWorkspaceSlotId(focusSlot, slots) : '';
+  const targetSlots = normFocus
+    ? slots.filter(s => s.id === normFocus)
+    : slots;
 
   const now = new Date();
   const timeMin = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0)).toISOString();
   const timeMax = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
+  const defaultGmailQuery = String(
+    pack?.defaultGmailQuery ||
+    'SBI OR IBPS OR RBI OR Mock OR Oliveboard OR PracticeMock OR newer_than:7d'
+  );
+  const packAlertKeywords = Array.isArray(pack?.gmailAlertKeywords) && pack.gmailAlertKeywords.length
+    ? pack.gmailAlertKeywords
+    : null;
 
   await Promise.all(
     targetSlots.map(async def => {
@@ -1210,6 +1249,7 @@ export async function executeMorningBriefSync({
           slot: def.id,
           args: { timeMin, timeMax, maxResults: 8 },
           tokensMap,
+          slotDefs: slots,
           fetchFn,
           signal,
         })
@@ -1218,8 +1258,10 @@ export async function executeMorningBriefSync({
         executeWorkspaceProxyAction({
           action: 'gmail_search_messages',
           slot: def.id,
-          args: { q: 'SBI OR IBPS OR RBI OR Mock OR Oliveboard OR PracticeMock OR newer_than:7d', maxResults: 6 },
+          args: { q: defaultGmailQuery, maxResults: 6 },
           tokensMap,
+          slotDefs: slots,
+          alertKeywords: packAlertKeywords,
           fetchFn,
           signal,
         })
@@ -1230,6 +1272,7 @@ export async function executeMorningBriefSync({
           slot: def.id,
           args: { showCompleted: false, maxResults: 10 },
           tokensMap,
+          slotDefs: slots,
           fetchFn,
           signal,
         })
@@ -1245,6 +1288,8 @@ export async function executeMorningBriefSync({
     weakTopics,
     recentMistakes,
     connectedSlotProfiles,
+    slotDefs: slots,
+    pack,
   });
 }
 
@@ -1256,11 +1301,15 @@ export async function executeWorkspaceTool({
   citedSources = [],
   confirmed = false,
   getWeakRadar = null,
+  slotDefs = null,
+  pack = null,
   fetchFn = globalThis.fetch,
   signal = null,
 } = {}) {
   const t0 = Date.now();
   const name = String(toolName || '').trim();
+  const slots = resolveWorkspaceSlots(slotDefs || pack);
+  const fallbackSlot = getDefaultFallbackSlot(slots);
 
   if (name === 'ws_morning_brief_sync') {
     const radar = typeof getWeakRadar === 'function' ? await getWeakRadar() : { topTopics: [], mistakes: [] };
@@ -1269,22 +1318,25 @@ export async function executeWorkspaceTool({
       focusSlot: args?.focusSlot || 'all',
       weakTopics: radar?.topTopics || [],
       recentMistakes: radar?.mistakes || [],
+      slotDefs: slots,
+      pack,
       fetchFn,
       signal,
     });
     const textSummary = [
       `Morning Brief (${brief.generatedAt})`,
       `Calendar Events: ${brief.calendarEvents.map(e => `[${e.slotLabel}] ${e.summary} (${e.start})`).join('; ') || 'None'}`,
-      `Exam/Gmail Alerts: ${brief.alerts.map(a => `[${a.slotLabel}] ${a.subject}`).join('; ') || 'None'}`,
+      `Gmail Alerts: ${brief.alerts.map(a => `[${a.slotLabel}] ${a.subject}`).join('; ') || 'None'}`,
       `Due Tasks: ${brief.tasksDue.map(t => `[${t.slotLabel}] ${t.title}`).join('; ') || 'None'}`,
       `Weak Radar: ${brief.weakTopics.map(w => `${w.topic} (${w.count})`).join(', ') || 'None'}`,
     ].join('\n');
     const cited = formatWorkspaceToolResultAsCitation({
-      slot: 'misc',
+      slot: fallbackSlot.id,
       toolName: name,
-      title: 'Morning Workspace Brief & Weak Radar',
+      title: pack?.capabilities?.briefTitle || 'Morning Workspace Brief & Weak Radar',
       textSummary,
       existingSources: citedSources,
+      slotDefs: slots,
     });
     return {
       toolResult: { ok: true, citeKey: cited.citeKey, brief },
@@ -1304,6 +1356,8 @@ export async function executeWorkspaceTool({
       args,
       tokensMap,
       confirmed,
+      slotDefs: slots,
+      alertKeywords: Array.isArray(pack?.gmailAlertKeywords) ? pack.gmailAlertKeywords : null,
       fetchFn,
       signal,
     });
@@ -1314,6 +1368,7 @@ export async function executeWorkspaceTool({
       title: `${res.slotLabel} · ${name.replace(/^ws_/, '')}`,
       textSummary,
       existingSources: citedSources,
+      slotDefs: slots,
     });
     return {
       toolResult: { ...res, citeKey: cited.citeKey },

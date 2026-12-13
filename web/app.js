@@ -196,6 +196,7 @@ import {
 } from "./lib/mcp-routing-core.mjs";
 import {
   ROUTINE_TEMPLATES,
+  getPackRoutineTemplates,
   normalizeRoutineRecord,
   normalizeAllowedConnectors,
   validateEditedToolArgs,
@@ -209,6 +210,7 @@ import {
 import {
   DEFAULT_PROACTIVITY_CALIBRATION,
   DEFAULT_PROSPECTIVE_INTENTIONS,
+  getPackProspectiveIntentions,
   createDecisionHash,
   evaluateProspectiveIntentions,
   normalizeAuditDecisionEntry,
@@ -259,6 +261,7 @@ import {
 } from "./lib/web-runner-core.mjs";
 import {
   SANDBOX_STARTER_SNIPPETS,
+  getPackSandboxSnippets,
   buildSavedSandboxArtifact,
   buildSandboxClientToolRequest,
   getSandboxLanguageForTool,
@@ -303,6 +306,7 @@ import {
   HARD_BLOCK_CATEGORIES,
   STANDING_RULE_TTL_OPTIONS,
   STANDING_RULE_PRESETS,
+  getPackStandingRulePresets,
   appendStandingRuleAuditEntry,
   buildRuleDraftFromPendingAction,
   evaluateStandingRules,
@@ -312,9 +316,73 @@ import {
   summarizeStandingRulesMetrics,
   validateStandingRuleCandidate,
 } from "./lib/standing-rules-core.mjs";
+import {
+  BUILTIN_DOMAIN_PACKS,
+  DEFAULT_DOMAIN_PACK_ID,
+  MIN_PACK_SLOTS,
+  MAX_PACK_SLOTS,
+  computeMilestoneDays,
+  duplicateDomainPack,
+  getBuiltInDomainPack,
+  isBuiltInDomainPackId,
+  mergeDomainPacksRegistry,
+  normalizeDomainPack,
+  normalizePackSlot,
+  parseDomainPackImport,
+  serializeDomainPackToJson,
+  serializeDomainPackToMarkdown,
+  validateDomainPackCandidate,
+} from "./lib/domain-packs-core.mjs";
 const DATA = JSON.parse(document.getElementById("kb-data").textContent);
 const SITE_ROOT = document.documentElement.dataset.root || "./";
 const MAX_URLS = DATA.max_urls || 20;
+
+const DOMAIN_PACKS_STORAGE_KEY = "ai_kb_domain_packs_v1";
+const ACTIVE_DOMAIN_PACK_STORAGE_KEY = "ai_kb_active_domain_pack_v1";
+let domainPacksList = BUILTIN_DOMAIN_PACKS.slice();
+let activeDomainPackId = DEFAULT_DOMAIN_PACK_ID;
+let domainPackPopoverOpen = false;
+let domainPackModalOpen = false;
+let dpSelectedPackId = DEFAULT_DOMAIN_PACK_ID;
+let dpDraftPack = null;
+let dpImportOpen = false;
+
+function initLocalDomainPacksRegistry() {
+  try {
+    const savedCustomRaw = localStorage.getItem(DOMAIN_PACKS_STORAGE_KEY);
+    const savedActiveRaw = localStorage.getItem(ACTIVE_DOMAIN_PACK_STORAGE_KEY);
+    const savedList = savedCustomRaw ? JSON.parse(savedCustomRaw) : [];
+    const merged = mergeDomainPacksRegistry(
+      Array.isArray(savedList) ? savedList : [],
+      savedActiveRaw || DEFAULT_DOMAIN_PACK_ID
+    );
+    domainPacksList = merged.packs;
+    activeDomainPackId = merged.activePackId;
+  } catch {
+    const merged = mergeDomainPacksRegistry([], DEFAULT_DOMAIN_PACK_ID);
+    domainPacksList = merged.packs;
+    activeDomainPackId = merged.activePackId;
+  }
+}
+
+function saveLocalDomainPacksRegistry() {
+  try {
+    const overridesAndCustom = domainPacksList.filter(p => !p.isBuiltIn || p.hasOverride);
+    localStorage.setItem(DOMAIN_PACKS_STORAGE_KEY, JSON.stringify(overridesAndCustom));
+    localStorage.setItem(ACTIVE_DOMAIN_PACK_STORAGE_KEY, activeDomainPackId);
+  } catch {}
+}
+
+function getActiveDomainPack() {
+  return (
+    domainPacksList.find(p => p.id === activeDomainPackId) ||
+    domainPacksList.find(p => p.id === DEFAULT_DOMAIN_PACK_ID) ||
+    domainPacksList[0] ||
+    getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID)
+  );
+}
+
+initLocalDomainPacksRegistry();
 
 const PROMPT_LINE = AI_STUDIO_ANSWER_PROMPT;
 const RESUME_LINE = "Read every URL above via URL context. They contain my Mentor Profile, cognitive Topic Mastery state (L1), and final solved turns from my previous session. Skip CRUSHED basics, watch for my BOTTLENECK / SPEED_DRILL blind spots, and get ready for my next question + thought process.";
@@ -739,7 +807,8 @@ async function checkServerProjectHealth(force = false) {
     return serverProjectHealth;
   }
   try {
-    const resp = await fetch(resolveSiteUrl("api/project/health"), { cache: "no-store" });
+    const healthUrl = `${resolveSiteUrl("api/project/health")}?domainPackId=${encodeURIComponent(getActiveDomainPack().id)}`;
+    const resp = await fetch(healthUrl, { cache: "no-store" });
     if (resp.ok) {
       const j = await resp.json();
       serverProjectHealth = {
@@ -1340,9 +1409,17 @@ function saveQuizState() {
   safeSet(QUIZ_STORE_KEY, JSON.stringify(quizState));
 }
 
-// Header info
-document.getElementById("subInfo").textContent =
-  `${(DATA.topics || []).length} topics · ${DATA.packs.length} packs · ${flashcardDeck.length} recall cards · Prelims ${DATA.journey.prelims_days}d`;
+function renderSubInfo() {
+  const el = document.getElementById("subInfo");
+  if (!el) return;
+  const pack = getActiveDomainPack();
+  const ms = Array.isArray(pack.milestones) && pack.milestones.length ? pack.milestones[0] : null;
+  const msPart = ms
+    ? `${ms.shortLabel || ms.label.replace(/\s*\([^)]*\)/g, "").slice(0, 18)} ${computeMilestoneDays(ms.targetDateIso)}d`
+    : `${(pack.workspaceSlots || []).length} workspace slot${(pack.workspaceSlots || []).length === 1 ? "" : "s"}`;
+  el.textContent = `${(DATA.topics || []).length} topics · ${DATA.packs.length} packs · ${flashcardDeck.length} recall cards · ${msPart}`;
+}
+renderSubInfo();
 
 const quickStudioBtn = document.getElementById("quickStudioBtn");
 if (quickStudioBtn && parsedBrief.items.length) {
@@ -1706,12 +1783,16 @@ function switchMode(mode, opts = {}) {
   if (wrapEl) {
     wrapEl.classList.toggle("tutor-wide", mode === "tutor");
   }
+  const showQuick = mode === "packs" || mode === "search" || mode === "semantic";
   const wsBar = document.querySelector(".workspace-bar");
+  const quickBarEl = document.getElementById("quickBar");
+  const examTabsEl = document.getElementById("examTabs");
+  if (quickBarEl) quickBarEl.classList.toggle("hidden", !showQuick);
+  if (examTabsEl) {
+    examTabsEl.classList.toggle("hidden", !showQuick || (DATA.exams || []).length <= 1);
+  }
   if (wsBar) {
-    wsBar.classList.toggle(
-      "hidden",
-      mode === "tutor" || mode === "tasks" || mode === "make" || mode === "studio" || mode === "journey" || mode === "audio" || mode === "keys"
-    );
+    wsBar.classList.toggle("ws-bar-compact", !showQuick);
   }
   syncContextBackButtons();
   if (mode !== "studio") stopStudioTimers();
@@ -3779,6 +3860,10 @@ function initAndRenderStudio() {
     rebuildFlashcardQueue(false);
   }
 
+  const activePack = getActiveDomainPack();
+  if (!activePack?.capabilities?.rapidCalcEnabled && studioSubMode === "calc") {
+    studioSubMode = "flashcards";
+  }
   renderStudioStats();
   switchStudioSubMode(studioSubMode);
 }
@@ -5372,6 +5457,7 @@ function saveTrackEntryToLocal(tagStr) {
 
 function renderJourney() {
   const j = DATA.journey;
+  const pack = getActiveDomainPack();
   const localTracks = loadSavedTrackEntries();
   const allMistakes = [...localTracks, ...(j.mistakes || [])];
   const topicCounts = {};
@@ -5382,11 +5468,20 @@ function renderJourney() {
   });
   const mergedTopTopics = Object.entries(topicCounts).sort((a, b) => b[1] - a[1]).slice(0, 14);
 
+  const milestones = Array.isArray(pack.milestones) ? pack.milestones : [];
+  const milestoneCardsHtml = milestones.length
+    ? milestones
+        .slice(0, 3)
+        .map(m => `<div class="stat-card"><div class="stat-label">${escapeHtml(m.label)}</div><div class="stat-num">${computeMilestoneDays(m.targetDateIso)}d</div></div>`)
+        .join("")
+    : `<div class="stat-card"><div class="stat-label">Active Domain Pack</div><div class="stat-num" style="font-size:1.1rem;">${escapeHtml(pack.shortLabel || pack.name)}</div></div>
+       <div class="stat-card"><div class="stat-label">Workspace Slots</div><div class="stat-num">${(pack.workspaceSlots || []).length}</div></div>`;
+
+  const trackerLabel = pack.capabilities?.trackerLabel || "Tracked Mistakes";
   document.getElementById("journeyStats").innerHTML = `
-    <div class="stat-card"><div class="stat-label">SBI PO Prelims (~Aug 2027)</div><div class="stat-num">${j.prelims_days}d</div></div>
-    <div class="stat-card"><div class="stat-label">SBI PO Mains (~Sep 2027)</div><div class="stat-num">${j.mains_days}d</div></div>
+    ${milestoneCardsHtml}
     <div class="stat-card"><div class="stat-label">Distilled Chats</div><div class="stat-num">${j.total_distilled}</div></div>
-    <div class="stat-card"><div class="stat-label">Tracked Mistakes</div><div class="stat-num">${allMistakes.length}</div></div>`;
+    <div class="stat-card"><div class="stat-label">${escapeHtml(trackerLabel)}</div><div class="stat-num">${allMistakes.length}</div></div>`;
 
   const wt = document.getElementById("weakTopicsBox");
   wt.innerHTML = mergedTopTopics.length
@@ -5426,7 +5521,7 @@ function renderJourney() {
   const dispatchWeakBtn = document.getElementById("journeyDispatchWeakBtn");
   if (dispatchWeakBtn) {
     dispatchWeakBtn.onclick = () => {
-      const goal = buildWeakRadarDispatchGoal(mergedTopTopics, allMistakes, 3);
+      const goal = buildWeakRadarDispatchGoal(mergedTopTopics, allMistakes, 3, getActiveDomainPack());
       void openProjectTutorWithSeed({
         batchGoal: goal,
         searchIntent: "studio_remediate",
@@ -5577,11 +5672,12 @@ function saveSandboxMode(mode) {
   return clean;
 }
 
+const initialPackSnippets = getPackSandboxSnippets(getActiveDomainPack());
 const sandboxRunnerDraft = {
   artifactId: "",
-  title: SANDBOX_STARTER_SNIPPETS[0].title,
-  language: "python",
-  code: SANDBOX_STARTER_SNIPPETS[0].code,
+  title: initialPackSnippets[0]?.title || SANDBOX_STARTER_SNIPPETS[0].title,
+  language: initialPackSnippets[0]?.language || "python",
+  code: initialPackSnippets[0]?.code || SANDBOX_STARTER_SNIPPETS[0].code,
   result: null,
   status: "idle", // "idle" | "loading" | "running" | "ready" | "error"
   statusText: "Idle · Cloud VM / Browser WASM",
@@ -5744,18 +5840,21 @@ let workspaceMorningBriefState = { loading: false, error: "", payload: null };
 function updateTopbarAuthBadge() {
   const btn = document.getElementById("topbarAuthBtn");
   if (!btn) return;
-  const activeWsCount = Object.keys(getActiveWorkspaceTokens()).length;
+  const pack = getActiveDomainPack();
+  const statuses = getWorkspaceSlotStatuses({ pack });
+  const activeWsCount = statuses.filter(s => s.connected).length;
+  const totalSlots = statuses.length;
   const wsSuffix = activeWsCount > 0 ? ` · ${activeWsCount} WS` : "";
   if (edgeWorkspaceUnlocked) {
     btn.textContent = `Synced${wsSuffix}`;
     btn.classList.add("good-btn");
     btn.classList.remove("batch-btn");
-    btn.title = `Workspace signed in (${edgeAuthState.method || "session"}) · ${activeWsCount}/5 Google accounts connected`;
+    btn.title = `Workspace signed in (${edgeAuthState.method || "session"}) · ${activeWsCount}/${totalSlots} Google accounts connected (${pack.shortLabel || pack.name})`;
   } else {
     btn.textContent = activeWsCount > 0 ? `Sign In (${activeWsCount} WS)` : "Sign In";
     btn.classList.add("batch-btn");
     btn.classList.remove("good-btn");
-    btn.title = "Sign in or connect your 5 Google Workspace study accounts (Calendar, Gmail, Drive, Tasks)";
+    btn.title = `Sign in or connect your ${totalSlots} ${pack.shortLabel || pack.name} Google Workspace account${totalSlots === 1 ? "" : "s"}`;
   }
 }
 
@@ -5867,6 +5966,10 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     standingRulesUrl: `${base}/standing-rules`,
     standingRuleItemUrl: id => `${base}/standing-rules/${encodeURIComponent(id)}`,
     standingRulesEvaluateUrl: `${base}/standing-rules/evaluate`,
+    domainPacksUrl: `${base}/domain-packs`,
+    domainPackActiveUrl: `${base}/domain-packs/active`,
+    domainPackItemUrl: id => `${base}/domain-packs/${encodeURIComponent(id)}`,
+    domainPackImportUrl: `${base}/domain-packs/import`,
     nodeStatusUrl: `${base}/node/status`,
     nodePairUrl: `${base}/node/pair`,
     nodeRenewUrl: `${base}/node/renew-lease`,
@@ -5921,7 +6024,7 @@ function edgeAuthHeaders(extra = {}) {
 
 function withWorkspaceHeaders(extra = {}) {
   const headers = { ...extra };
-  Object.assign(headers, buildWorkspaceTokenHeader());
+  Object.assign(headers, buildWorkspaceTokenHeader({ pack: getActiveDomainPack() }));
   return headers;
 }
 
@@ -6324,8 +6427,22 @@ function renderTutorRoutingPopover() {
   renderQbatControlsUI();
 }
 
+function getDefaultInstructionsForPack(pack = getActiveDomainPack()) {
+  if (!pack || pack.id === DEFAULT_DOMAIN_PACK_ID) {
+    return DEFAULT_PROJECT_INST || pack?.persona?.coordinatorPrompt || "";
+  }
+  return pack.persona?.coordinatorPrompt || DEFAULT_PROJECT_INST || "";
+}
+
 function loadProjectInstructions() {
-  return safeGet(PROJECT_INST_KEY, DEFAULT_PROJECT_INST) || DEFAULT_PROJECT_INST;
+  const pack = getActiveDomainPack();
+  const perPackKey = `${PROJECT_INST_KEY}::${pack.id}`;
+  const perPack = safeGet(perPackKey, "");
+  if (perPack) return perPack;
+  if (pack.id === DEFAULT_DOMAIN_PACK_ID) {
+    return safeGet(PROJECT_INST_KEY, getDefaultInstructionsForPack(pack)) || getDefaultInstructionsForPack(pack);
+  }
+  return getDefaultInstructionsForPack(pack);
 }
 
 function loadProjectMemory() {
@@ -6592,9 +6709,13 @@ function applyMergedCloudPayloadToLocal(cloud = {}) {
         saveLocalStandingRuleAudit(cloud.standingRules.auditLog);
       }
     }
+    if (cloud.domainPacks && typeof cloud.domainPacks === "object") {
+      applyDomainPackRegistryResponse(cloud.domainPacks, { persistLocal: true, renderUi: false });
+    }
   } finally {
     suppressEdgeSync = false;
   }
+  applyActiveDomainPackToUi({ skipSwitchChecks: true });
 }
 
 async function syncNotesToEdgeVault(notes) {
@@ -11486,20 +11607,22 @@ function openTraceCallInRunner(callId, msg = null) {
   const tc = (Array.isArray(msg?.toolCalls) ? msg.toolCalls : []).find(t => t && (t.id === callId || t.name === callId));
   const lang = getSandboxLanguageForTool(tc?.name) || "python";
   const code = typeof tc?.args?.code === "string" ? tc.args.code : "";
+  const snippets = getPackSandboxSnippets(getActiveDomainPack());
   openSandboxRunnerWith({
     language: lang,
-    code: code || SANDBOX_STARTER_SNIPPETS.find(s => s.language === lang)?.code || "",
+    code: code || snippets.find(s => s.language === lang)?.code || "",
     title: `${lang === "python" ? "Python" : "JS"} Tool Trace`,
   });
 }
 
 function renderSandboxOutputHtml(result) {
   if (!result) {
+    const snippets = getPackSandboxSnippets(getActiveDomainPack());
     return `
       <div class="sandbox-runner-empty">
         <div class="meta"><strong>Run Python or JavaScript locally in your browser.</strong> No server execution, no DOM/localStorage access, and isolated per-thread scratch files.</div>
         <div class="sandbox-runner-starters">
-          ${SANDBOX_STARTER_SNIPPETS.map(
+          ${snippets.map(
             s => `<button type="button" class="batch-btn" data-sbx-starter="${escapeHtml(s.id)}">${escapeHtml(s.label)} (${s.language === "python" ? "Python" : "JS"})</button>`
           ).join("")}
         </div>
@@ -11640,7 +11763,7 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
         </select>
         <select id="sbxStarterSelect" aria-label="Load starter calculation snippet">
           <option value="">Starter Snippets...</option>
-          ${SANDBOX_STARTER_SNIPPETS.map(
+          ${getPackSandboxSnippets(getActiveDomainPack()).map(
             s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)} (${s.language === "python" ? "Python" : "JS"})</option>`
           ).join("")}
         </select>
@@ -11688,7 +11811,8 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
   }
 
   const applyStarter = starterId => {
-    const found = SANDBOX_STARTER_SNIPPETS.find(s => s.id === starterId);
+    const snippets = getPackSandboxSnippets(getActiveDomainPack());
+    const found = snippets.find(s => s.id === starterId) || SANDBOX_STARTER_SNIPPETS.find(s => s.id === starterId);
     if (!found) return;
     sandboxRunnerDraft.artifactId = "";
     sandboxRunnerDraft.language = found.language;
@@ -12748,11 +12872,19 @@ function renderTutorWaitSteerBanner(thread) {
   }
 
   // Steer settled worker mode
-  const steerPresets = [
-    "Focus strictly on SBI PO Mains depth & exam traps",
-    "Condense into Prelims 30-second speed shortcuts",
-    "Add 3 exam-grade practice questions without answers",
-  ];
+  const activePack = getActiveDomainPack();
+  const domainTag = activePack.shortLabel || activePack.name || "Domain";
+  const steerPresets = activePack.id === DEFAULT_DOMAIN_PACK_ID
+    ? [
+        "Focus strictly on SBI PO Mains depth & exam traps",
+        "Condense into Prelims 30-second speed shortcuts",
+        "Add 3 exam-grade practice questions without answers",
+      ]
+    : [
+        `Focus deeply on ${domainTag} edge cases & concrete evidence`,
+        "Condense into a crisp action checklist with verification steps",
+        "Add a structured 3-column comparison table and cite [S1]",
+      ];
   banner.innerHTML = `
     <div class="tutor-panel-head">
       <div class="tutor-side-head-left">
@@ -12977,19 +13109,34 @@ function renderTutorConversation() {
   const activeNodes = thread ? getActiveThreadNodes(thread) : [];
   if (!thread || !activeNodes.length) {
     const isCoord = !thread || thread.role === "coordinator";
+    const pack = getActiveDomainPack();
+    const roleHeading = pack.persona?.coordinatorRoleLabel || "Project Coordinator · Parallel Command";
+    const starters = Array.isArray(pack.persona?.starterPrompts) && pack.persona.starterPrompts.length
+      ? pack.persona.starterPrompts
+      : [
+          {
+            label: `Explore ${pack.name} with parallel research threads`,
+            kind: "batch",
+            value: `${pack.shortLabel}: Key findings & mental models || ${pack.shortLabel}: Concrete action plan & edge cases`,
+          },
+        ];
+    const starterButtonsHtml = starters
+      .map(sp => {
+        if (sp.kind === "batch") {
+          return `<button type="button" class="tutor-starter-btn" data-batch="${escapeHtml(sp.value)}">${escapeHtml(sp.label)}</button>`;
+        }
+        return `<button type="button" class="tutor-starter-btn" data-prompt="${escapeHtml(sp.value)}">${escapeHtml(sp.label)}</button>`;
+      })
+      .join("");
     box.innerHTML = `
       <div class="tutor-empty">
-        <div class="title">${isCoord ? "Project Coordinator · Parallel Study Command" : "Worker Thread Ready"}</div>
+        <div class="title">${isCoord ? escapeHtml(roleHeading) : "Worker Thread Ready"}</div>
         <div class="meta">
           ${isCoord
-            ? "Give the Coordinator a multi-subject goal to split into concurrent worker threads sharing Project Instructions, KB sources, and Shared Project Memory — or click a quick parallel study launch below."
+            ? `Give the ${escapeHtml(pack.shortLabel || pack.name)} Coordinator a multi-faceted goal to split into concurrent worker threads sharing Project Instructions, KB sources, and Shared Project Memory — or click a quick starter below.`
             : "This isolated worker thread inherits your Project Instructions, Shared Project Memory, and Knowledge Sources."}
         </div>
-        <div class="tutor-starter-grid">
-          <button type="button" class="tutor-starter-btn" data-batch="Adjectives: Build a comparison trap table from L1 Mastery || Ratio: 3 Mains-level shortcut drills without spoiling answers">1. Split Into 2 Parallel Workers (Adjectives Traps + Ratio Drills)</button>
-          <button type="button" class="tutor-starter-btn" data-prompt="Create a crisp comparison cheat-sheet table of high-frequency Adjectives traps from my L1 Mastery doc.">2. Build an Adjectives Trap Comparison Table (Artifact)</button>
-          <button type="button" class="tutor-starter-btn" data-prompt="Create an interactive self-contained HTML formula &amp; shortcut reference card for today's study notes.">3. Generate an Interactive HTML Formula Card</button>
-        </div>
+        <div class="tutor-starter-grid">${starterButtonsHtml}</div>
       </div>`;
     box.querySelectorAll(".tutor-starter-btn").forEach(btn => {
       btn.onclick = () => {
@@ -13491,25 +13638,29 @@ function serializeSourceForPayload(s = {}) {
   };
 }
 
-function buildBrowserTutorSystemPrompt({ instructions = "", projectMemory = "", threadRole = "coordinator", sources = [], conflicts = [], preferArtifact = false, toolsEnabled = false } = {}) {
+function buildBrowserTutorSystemPrompt({ instructions = "", projectMemory = "", threadRole = "coordinator", sources = [], conflicts = [], preferArtifact = false, toolsEnabled = false, activePack = getActiveDomainPack() } = {}) {
   const parts = [];
+  const pack = activePack || getActiveDomainPack();
   if (instructions.trim()) parts.push(`## Project Instructions\n${instructions.trim()}`);
   if (projectMemory.trim()) parts.push(`## Shared Project Memory\n${projectMemory.trim()}`);
   if (toolsEnabled && threadRole !== "side") {
-    parts.push(buildToolInstructionsSection(threadRole));
+    parts.push(buildToolInstructionsSection(threadRole, { activePack: pack }));
   }
   if (threadRole === "side") {
     parts.push("## Mode: /btw Side Question\nAnswer concisely in 2–5 crisp bullets without rewriting main workspace artifacts.");
   } else if (threadRole === "worker") {
+    const workerGuide = pack.persona?.workerPrompt || "Execute your focused sub-task with exact [S1]/[S2] source citations whenever clear.";
+    const clarHint = pack.persona?.clarificationHint || "scope, depth, or target output format";
     parts.push([
-      "## Mode: Parallel Study Worker",
-      "Execute your focused sub-task with exact [S1]/[S2] source citations whenever clear.",
-      "Only if a critical scope choice materially changes the output (for example: Prelims speed drill vs. Mains depth, difficulty tier, or subtopic scope), pause and append ONE clarification tag at the end:",
-      '<kb-wait question="Crisp 1-sentence question for the student?" options="Option A|Option B|Option C" detail="Optional 1-line context"></kb-wait>',
-      "Once the student replies with clarification, proceed directly with the full deliverable and do NOT emit another <kb-wait> loop.",
+      `## Mode: Parallel Worker (${pack.name})`,
+      workerGuide,
+      `Only if a critical scope choice materially changes the output (for example: ${clarHint}), pause and append ONE clarification tag at the end:`,
+      '<kb-wait question="Crisp 1-sentence question for the user?" options="Option A|Option B|Option C" detail="Optional 1-line context"></kb-wait>',
+      "Once the user replies with clarification, proceed directly with the full deliverable and do NOT emit another <kb-wait> loop.",
     ].join("\n"));
   } else {
-    parts.push("## Mode: Project Coordinator\nProvide concise SBI PO coaching anchored strictly in retrieved sources with [S1]/[S2] citations.");
+    const coordGuide = pack.persona?.coordinatorPrompt || `Provide concise ${pack.name} coaching anchored strictly in retrieved sources with [S1]/[S2] citations.`;
+    parts.push(`## Mode: Project Coordinator (${pack.name})\n${coordGuide}`);
   }
   if (preferArtifact) {
     parts.push('Wrap self-contained deliverables in <kb-artifact title="Title" type="markdown|table|html|quiz|python|javascript">...</kb-artifact>.');
@@ -14140,7 +14291,10 @@ async function runBrowserGeminiToolLoop({
     routingConfig: mcpRoutingConfig,
     userIntentText: browserIntentText,
   });
-  const wsDecls = Object.keys(getActiveWorkspaceTokens()).length > 0 ? getWorkspaceToolDeclarations({ includeWrites: true }) : [];
+  const activePack = getActiveDomainPack();
+  const wsDecls = Object.keys(getActiveWorkspaceTokens({ pack: activePack })).length > 0
+    ? getWorkspaceToolDeclarations({ includeWrites: true, slotDefs: activePack.workspaceSlots })
+    : [];
   const webDecls = getWebRunnerToolDeclarations({ includeInteractive: true });
   const sandboxDecls = getSandboxToolDeclarations();
   const toolDecls = [...getKbToolDeclarations(), ...wsDecls, ...webDecls, ...sandboxDecls, ...mcpPack.declarations];
@@ -15350,6 +15504,7 @@ async function executeThreadTurn(threadId, opts = {}) {
         body: JSON.stringify({
           kind: "chat",
           threadId: thread.id,
+          domainPackId: getActiveDomainPack().id,
           clientJobId: makeThreadUid("job"),
           messages: historyMessages,
           instructions,
@@ -15540,6 +15695,7 @@ async function executeThreadTurn(threadId, opts = {}) {
         headers: withWorkspaceHeaders({ "Content-Type": "application/json" }),
         signal: ctrl.signal,
         body: JSON.stringify({
+          domainPackId: getActiveDomainPack().id,
           messages: historyMessages,
           instructions,
           projectMemory,
@@ -15693,6 +15849,7 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
   const workers = threads.filter(t => t.role !== "coordinator");
   if (!workers.length) return;
 
+  const activePack = getActiveDomainPack();
   const instructions = loadProjectInstructions();
   const projectMemory = loadProjectMemory();
   let synth = buildSynthesisContext({
@@ -15706,6 +15863,7 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
     masteryDocs: DATA.mastery_docs || [],
     projectMemory,
     instructions,
+    activePack,
   });
   if (!synth.workerCount) return;
 
@@ -15798,6 +15956,7 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
           retrievalQuery: synthQuery,
           projectMemory,
           instructions,
+          activePack,
         });
       }
     }
@@ -15842,6 +16001,7 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
           kind: "synthesize",
           threadId: coord.id,
           threadRole: "coordinator",
+          domainPackId: activePack.id,
           clientJobId: makeThreadUid("job"),
           promptText: synth.promptText,
           instructions,
@@ -15933,17 +16093,17 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
     const browserKeys = loadBrowserKeyPool();
     if (browserKeys.length > 0) {
       const systemInstruction = [
-        "You are the Chief-of-Staff Project Coordinator for an SBI PO 2027 study workspace.",
+        `You are the Chief-of-Staff Project Coordinator for the ${activePack.name} workspace.`,
         "Multiple parallel worker threads have finished executing sub-tasks. Your job is Two-Way Coordinator Synthesis:",
-        "1. Synthesize the combined findings across all workers into one clear, structured executive study brief (avoid repeating raw fluff), citing verified evidence with [S1]/[S2].",
-        "2. Cross-reference worker outputs against any Weak Areas & Mistake Radar, Semantic Cluster Links, L1 Topic Mastery anchors, and Retrieved KB Evidence provided.",
-        "3. Explicitly resolve any Cross-Source Conflicts or call out gaps/stalled workers so the student knows what still needs attention.",
-        "4. End with a prioritized 1-2-3 Next Drill Plan.",
+        "1. Synthesize the combined findings across all workers into one clear, structured executive brief (avoid repeating raw fluff), citing verified evidence with [S1]/[S2].",
+        "2. Cross-reference worker outputs against any Weak Areas / Priority Radar, Semantic Cluster Links, L1 Topic Mastery anchors, and Retrieved KB Evidence provided.",
+        "3. Explicitly resolve any Cross-Source Conflicts or call out gaps/stalled workers so the user knows what still needs attention.",
+        "4. End with a prioritized 1-2-3 Next Action Plan.",
         "5. Optionally emit <kb-memory>- 1-line cross-thread insight</kb-memory> for reusable takeaways, and preserve/summarize key [TRACK | ...] items if gaps were flagged.",
         preferArtifact
-          ? '6. When a combined comparison table or consolidated reference sheet adds clear value, wrap it in <kb-artifact title="Consolidated Study Brief" type="markdown|table">...</kb-artifact>.'
+          ? '6. When a combined comparison table or consolidated reference sheet adds clear value, wrap it in <kb-artifact title="Consolidated Workspace Brief" type="markdown|table">...</kb-artifact>.'
           : "6. Keep the synthesis crisp in conversational markdown unless a consolidated <kb-artifact> table clearly improves revision.",
-        useCoordTools ? `\n${buildToolInstructionsSection("coordinator")}` : "",
+        useCoordTools ? `\n${buildToolInstructionsSection("coordinator", { activePack })}` : "",
         instructions.trim() ? `\n### Project Instructions\n${instructions.trim()}` : "",
         projectMemory.trim() ? `\n### Shared Project Memory\n${projectMemory.trim()}` : "",
       ].filter(Boolean).join("\n");
@@ -15990,6 +16150,7 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
         headers: { "Content-Type": "application/json" },
         signal: ctrl.signal,
         body: JSON.stringify({
+          domainPackId: activePack.id,
           promptText: synth.promptText,
           instructions,
           projectMemory,
@@ -16158,6 +16319,7 @@ async function runCoordinatorAiDispatch(goalText) {
   renderTutorSidebar();
   renderTutorConversation();
 
+  const activePack = getActiveDomainPack();
   try {
     const coordRoute = resolveRoleExecutionRoute(loadRoleRouting(), "coordinator");
     const browserKeys = loadBrowserKeyPool();
@@ -16198,14 +16360,14 @@ async function runCoordinatorAiDispatch(goalText) {
         primaryModel: coordRoute.primaryModel,
         fallbackModels: coordRoute.fallbackModels,
         systemInstruction: [
-          "You are an SBI PO Study Project Coordinator. Split the user's goal into 2–4 independent parallel worker threads.",
+          `You are a ${activePack.name} Project Coordinator. Split the user's goal into 2–4 independent parallel worker threads.`,
           "Match each task's topicScope to the closest topic_key when clear using Matching KB Evidence hints below.",
           `\nAvailable Topics:\n${topicsList || "None"}`,
           groundingBlock,
         ]
           .filter(Boolean)
           .join("\n"),
-        contents: [{ role: "user", parts: [{ text: `Decompose this study objective into parallel worker threads:\n\n${goal}` }] }],
+        contents: [{ role: "user", parts: [{ text: `Decompose this objective into parallel worker threads:\n\n${goal}` }] }],
         responseMimeType: "application/json",
         responseSchema: {
           type: "OBJECT",
@@ -16231,11 +16393,11 @@ async function runCoordinatorAiDispatch(goalText) {
       const parsed = JSON.parse(gen.text);
       const validKeys = new Set((DATA.topics || []).map(t => t.topic_key));
       data = {
-        coordinatorNote: parsed.coordinatorNote || "Split goal into parallel study workers.",
+        coordinatorNote: parsed.coordinatorNote || "Split goal into parallel workers.",
         modelUsed: gen.model,
         thinkingLevel: gen.thinkingLevel,
         tasks: (Array.isArray(parsed.tasks) ? parsed.tasks : []).slice(0, 4).map((t, i) => ({
-          title: String(t?.title || `Study Worker ${i + 1}`).trim().slice(0, 60),
+          title: String(t?.title || `Worker ${i + 1}`).trim().slice(0, 60),
           prompt: String(t?.prompt || "").trim().slice(0, 1500),
           topicScope: validKeys.has(String(t?.topicScope || "")) ? String(t.topicScope) : "",
           preferArtifact: Boolean(t?.preferArtifact),
@@ -16247,6 +16409,7 @@ async function runCoordinatorAiDispatch(goalText) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           goal,
+          domainPackId: activePack.id,
           instructions: loadProjectInstructions(),
           projectMemory: loadProjectMemory(),
           primaryModel: coordRoute.primaryModel,
@@ -16809,14 +16972,15 @@ function initAndRenderTutor() {
         const probeInput = document.getElementById("tutorMcpRouteProbeInput");
         const probeRoleSel = document.getElementById("tutorMcpRouteProbeRoleSelect");
         if (!probeInput) return;
+        const activePack = getActiveDomainPack();
         if (preset === "routine") {
-          probeInput.value = "Schedule daily autonomous SBI PO study routine";
+          probeInput.value = `Schedule daily autonomous ${activePack.shortLabel || activePack.name} routine`;
           if (probeRoleSel) probeRoleSel.value = "coordinator";
         } else if (preset === "radar") {
-          probeInput.value = "Inspect weak radar backlog and recorded mistakes";
+          probeInput.value = "Inspect tracked backlog and recorded findings";
           if (probeRoleSel) probeRoleSel.value = "worker";
         } else {
-          probeInput.value = "Review Quant mock scorecards and log marks";
+          probeInput.value = `Review ${activePack.shortLabel || activePack.name} performance log and summarize priorities`;
           if (probeRoleSel) probeRoleSel.value = "worker";
         }
         void handleSimulateMcpRouting();
@@ -17385,25 +17549,32 @@ function initAndRenderTutor() {
     };
 
     document.getElementById("tutorSaveInstBtn").onclick = () => {
-      const val = document.getElementById("tutorInstTextarea").value.trim() || DEFAULT_PROJECT_INST;
-      safeSet(PROJECT_INST_KEY, val);
+      const pack = getActiveDomainPack();
+      const defInst = getDefaultInstructionsForPack(pack);
+      const val = document.getElementById("tutorInstTextarea").value.trim() || defInst;
+      safeSet(`${PROJECT_INST_KEY}::${pack.id}`, val);
+      if (pack.id === DEFAULT_DOMAIN_PACK_ID) safeSet(PROJECT_INST_KEY, val);
       scheduleEdgeWorkspaceSync();
       flashBtn(document.getElementById("tutorSaveInstBtn"), "Saved ✓");
       renderTutorSidebar();
     };
 
     document.getElementById("tutorResetInstBtn").onclick = () => {
-      const prevInst = safeGet(PROJECT_INST_KEY, "");
-      safeDel(PROJECT_INST_KEY);
-      document.getElementById("tutorInstTextarea").value = DEFAULT_PROJECT_INST;
+      const pack = getActiveDomainPack();
+      const defInst = getDefaultInstructionsForPack(pack);
+      const prevInst = safeGet(`${PROJECT_INST_KEY}::${pack.id}`, "") || (pack.id === DEFAULT_DOMAIN_PACK_ID ? safeGet(PROJECT_INST_KEY, "") : "");
+      safeDel(`${PROJECT_INST_KEY}::${pack.id}`);
+      if (pack.id === DEFAULT_DOMAIN_PACK_ID) safeDel(PROJECT_INST_KEY);
+      document.getElementById("tutorInstTextarea").value = defInst;
       scheduleEdgeWorkspaceSync();
       flashBtn(document.getElementById("tutorResetInstBtn"), "Reset ✓");
       renderTutorSidebar();
-      if (prevInst && prevInst.trim() !== DEFAULT_PROJECT_INST.trim()) {
+      if (prevInst && prevInst.trim() !== defInst.trim()) {
         showTutorUndoBanner({
-          label: "Reset Project Instructions to default",
+          label: `Reset ${pack.shortLabel || pack.name} Instructions to default`,
           onUndo: () => {
-            safeSet(PROJECT_INST_KEY, prevInst);
+            safeSet(`${PROJECT_INST_KEY}::${pack.id}`, prevInst);
+            if (pack.id === DEFAULT_DOMAIN_PACK_ID) safeSet(PROJECT_INST_KEY, prevInst);
             const ta = document.getElementById("tutorInstTextarea");
             if (ta) ta.value = prevInst;
             scheduleEdgeWorkspaceSync();
@@ -17616,7 +17787,10 @@ function initAndRenderTutor() {
           return;
         }
         const d = parsed.data;
-        safeSet(PROJECT_INST_KEY, d.instructions || DEFAULT_PROJECT_INST);
+        const activePack = getActiveDomainPack();
+        const resolvedInst = d.instructions || getDefaultInstructionsForPack(activePack);
+        safeSet(`${PROJECT_INST_KEY}::${activePack.id}`, resolvedInst);
+        if (activePack.id === DEFAULT_DOMAIN_PACK_ID) safeSet(PROJECT_INST_KEY, resolvedInst);
         saveProjectMemory(d.projectMemory || "");
         if (Array.isArray(d.memoryEntries)) {
           saveProjectMemoryEntries(d.memoryEntries);
@@ -17990,12 +18164,13 @@ async function startTutorVoiceSession() {
   tutorVoiceInBuf = "";
   tutorVoiceOutBuf = "";
 
+  const activePack = getActiveDomainPack();
   const recentNodes = getActiveThreadNodes(thread).slice(-4);
   const historySummary = recentNodes
-    .map(n => `${n.role === "user" ? "Student" : "Tutor"}: ${String(n.text || "").slice(0, 320)}`)
+    .map(n => `${n.role === "user" ? "User" : "Coordinator"}: ${String(n.text || "").slice(0, 320)}`)
     .join("\n");
   const threadContext = {
-    title: thread.title || "SBI PO Study Thread",
+    title: thread.title || `${activePack.shortLabel || activePack.name} Thread`,
     topicScope: thread.topicScope || "",
     memory: loadProjectMemory(),
     historySummary,
@@ -18030,10 +18205,10 @@ async function startTutorVoiceSession() {
           systemInstruction: {
             parts: [{
               text: [
-                "You are the SBI PO 2027 Study Tutor in Voice-in-Chat mode.",
+                activePack.persona?.voicePrompt || `You are the ${activePack.name} Coordinator in Voice-in-Chat mode.`,
                 `Thread: ${threadContext.title}.`,
                 threadContext.topicScope ? `Topic Scope: ${threadContext.topicScope}.` : "",
-                threadContext.memory ? `Shared Study Memory:\n${threadContext.memory.slice(0, 1200)}` : "",
+                threadContext.memory ? `Shared Workspace Memory:\n${threadContext.memory.slice(0, 1200)}` : "",
                 threadContext.historySummary ? `Recent Conversation:\n${threadContext.historySummary}` : "",
               ].filter(Boolean).join("\n"),
             }],
@@ -18050,7 +18225,7 @@ async function startTutorVoiceSession() {
           await initTutorVoiceMic(16000);
           renderTutorVoiceUiState({
             stateText: "Listening — speak naturally...",
-            transcriptText: "Voice connected (Browser Gemini Live). Ask any SBI PO doubt aloud.",
+            transcriptText: `Voice connected (Browser Gemini Live · ${activePack.shortLabel || activePack.name}). Ask your question aloud.`,
           });
         } catch (err) {
           renderTutorVoiceUiState({
@@ -19354,7 +19529,7 @@ function renderStandingRulesSection() {
   const presetsEl = document.getElementById("tasksStandingPresets");
   if (presetsEl) {
     presetsEl.innerHTML = "";
-    STANDING_RULE_PRESETS.forEach(preset => {
+    getPackStandingRulePresets(getActiveDomainPack()).forEach(preset => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "batch-btn standing-preset-btn";
@@ -19572,21 +19747,31 @@ function saveLocalProactiveCalibration(cal) {
   return norm;
 }
 
+function getProactiveIntentionsStorageKey(pack = getActiveDomainPack()) {
+  if (!pack || pack.id === DEFAULT_DOMAIN_PACK_ID) return PROACTIVE_INTS_KEY;
+  return `${PROACTIVE_INTS_KEY}::${pack.id}`;
+}
+
 function loadLocalProspectiveIntentions() {
+  const pack = getActiveDomainPack();
+  const key = getProactiveIntentionsStorageKey(pack);
+  const defaults = getPackProspectiveIntentions(pack);
   try {
-    const raw = JSON.parse(safeGet(PROACTIVE_INTS_KEY, "null"));
+    const raw = JSON.parse(safeGet(key, "null"));
     if (!Array.isArray(raw)) {
-      return DEFAULT_PROSPECTIVE_INTENTIONS.map(x => normalizeProspectiveIntention(x));
+      return defaults.map(x => normalizeProspectiveIntention(x));
     }
     return raw.map(x => normalizeProspectiveIntention(x)).slice(0, 30);
   } catch {
-    return DEFAULT_PROSPECTIVE_INTENTIONS.map(x => normalizeProspectiveIntention(x));
+    return defaults.map(x => normalizeProspectiveIntention(x));
   }
 }
 
 function saveLocalProspectiveIntentions(list) {
+  const pack = getActiveDomainPack();
+  const key = getProactiveIntentionsStorageKey(pack);
   const clean = (Array.isArray(list) ? list : []).map(x => normalizeProspectiveIntention(x)).slice(0, 30);
-  safeSet(PROACTIVE_INTS_KEY, JSON.stringify(clean));
+  safeSet(key, JSON.stringify(clean));
   return clean;
 }
 
@@ -19853,8 +20038,9 @@ function setTasksProactiveFormNotice(msg = "", kind = "info") {
 
 async function submitProactiveIntentionForm() {
   const title = document.getElementById("tasksIntentionTitleInput")?.value.trim() || "";
+  const activePack = getActiveDomainPack();
   const triggerType = document.getElementById("tasksIntentionTriggerSelect")?.value || "error_recurrence";
-  const subject = document.getElementById("tasksIntentionSubjectInput")?.value.trim() || "SBI PO";
+  const subject = document.getElementById("tasksIntentionSubjectInput")?.value.trim() || activePack.shortLabel || activePack.name;
   const topicPattern = document.getElementById("tasksIntentionPatternInput")?.value.trim() || subject;
   const threshold = Number.parseInt(document.getElementById("tasksIntentionThresholdInput")?.value || "2", 10) || 2;
   const cooldownHours = Number.parseInt(document.getElementById("tasksIntentionCooldownInput")?.value || "12", 10) || 12;
@@ -20142,10 +20328,11 @@ function initProactivePolicyBindings() {
   const replayDraftBtn = document.getElementById("tasksIntentionReplayDraftBtn");
   if (replayDraftBtn) {
     replayDraftBtn.onclick = () => {
+      const activePack = getActiveDomainPack();
       const draft = {
         title: document.getElementById("tasksIntentionTitleInput")?.value.trim() || "Draft Cue",
         triggerType: document.getElementById("tasksIntentionTriggerSelect")?.value || "error_recurrence",
-        subject: document.getElementById("tasksIntentionSubjectInput")?.value.trim() || "SBI PO",
+        subject: document.getElementById("tasksIntentionSubjectInput")?.value.trim() || activePack.shortLabel || activePack.name,
         topicPattern: document.getElementById("tasksIntentionPatternInput")?.value.trim() || "",
         threshold: Number.parseInt(document.getElementById("tasksIntentionThresholdInput")?.value || "2", 10) || 2,
       };
@@ -20565,7 +20752,7 @@ function renderMakeView() {
 
   if (tplEl) {
     tplEl.innerHTML = "";
-    ROUTINE_TEMPLATES.forEach(tpl => {
+    getPackRoutineTemplates(getActiveDomainPack()).forEach(tpl => {
       const card = document.createElement("div");
       card.className = "make-template-card";
       const tplScope = Array.isArray(tpl.allowedConnectors) && tpl.allowedConnectors.length
@@ -21285,8 +21472,18 @@ function setWsAccountsNotice(msg = "", kind = "info") {
 function renderWorkspaceAccountsPanel() {
   const listEl = document.getElementById("wsAccountsList");
   const summaryEl = document.getElementById("wsAccountsSummaryLine");
-  const statuses = getWorkspaceSlotStatuses();
+  const headingEl = document.getElementById("wsAccountsHeading");
+  const descEl = document.getElementById("wsAccountsDescLine");
+  const pack = getActiveDomainPack();
+  const statuses = getWorkspaceSlotStatuses({ pack });
   const activeCount = statuses.filter(s => s.connected).length;
+  if (headingEl) {
+    headingEl.textContent = `Google Workspace Accounts (${statuses.length} Slot${statuses.length === 1 ? "" : "s"})`;
+  }
+  if (descEl) {
+    const slotList = statuses.map(s => s.shortLabel || s.label).join(", ");
+    descEl.textContent = `Link separate Google accounts across ${pack.shortLabel || pack.name} slots (${slotList}) for Calendar, Gmail, Drive & Tasks routing.`;
+  }
   if (summaryEl) {
     summaryEl.textContent = `${activeCount} / ${statuses.length} connected · Tokens stay strictly in memory`;
   }
@@ -21305,7 +21502,7 @@ function renderWorkspaceAccountsPanel() {
         <strong>${escapeHtml(st.label)}</strong>
         <span class="meta-tag ${tagCls}">${escapeHtml(tagText)}</span>
       </div>
-      <div class="ws-account-email">${escapeHtml(st.email || "No Google account linked yet")}</div>`;
+      <div class="ws-account-email">${escapeHtml(st.email || st.description || "No Google account linked yet")}</div>`;
     const btns = document.createElement("div");
     btns.className = "btns";
 
@@ -21317,7 +21514,7 @@ function renderWorkspaceAccountsPanel() {
       connBtn.disabled = true;
       setWsAccountsNotice(`Opening Google sign-in for ${st.label}...`, "info");
       try {
-        const res = await connectWorkspaceSlot(st.slot, { loginHint: st.email || "" });
+        const res = await connectWorkspaceSlot(st.slot, { loginHint: st.email || "", pack: getActiveDomainPack() });
         setWsAccountsNotice(`Linked ${st.label} (${res?.email || "Google account"}).`, "ok");
         await refreshWorkspaceMorningBrief({ syncDigest: true });
       } catch (err) {
@@ -21336,7 +21533,7 @@ function renderWorkspaceAccountsPanel() {
       discBtn.className = "rec-btn";
       discBtn.textContent = "Disconnect";
       discBtn.onclick = () => {
-        disconnectWorkspaceSlot(st.slot, { clearSavedEmail: true });
+        disconnectWorkspaceSlot(st.slot, { clearSavedEmail: true, pack: getActiveDomainPack() });
         setWsAccountsNotice(`Disconnected ${st.label}.`, "info");
         renderWorkspaceAccountsPanel();
         updateTopbarAuthBadge();
@@ -21361,9 +21558,11 @@ function collectWeakTopicsForBrief() {
 async function syncWorkspaceScheduleDigest(briefPayload) {
   if (!isEdgeAuthActive()) return;
   try {
+    const pack = getActiveDomainPack();
     const digest = buildScheduleDigest({
-      slotStates: briefPayload?.slotSummaries || getConnectedSlotProfileMap(),
+      slotStates: briefPayload?.slotSummaries || getConnectedSlotProfileMap({ pack }),
       morningBrief: briefPayload,
+      slotDefs: pack.workspaceSlots,
     });
     const remote = getEdgeEndpoints();
     if (remote && !remote.isLocalExpress && edgeWorkspaceUnlocked && remote.origin) {
@@ -21389,9 +21588,10 @@ async function refreshWorkspaceMorningBrief({ syncDigest = true } = {}) {
   renderMorningBriefCard("tutor");
   renderMorningBriefCard("tasks");
 
+  const pack = getActiveDomainPack();
   const weakTopics = collectWeakTopicsForBrief();
-  const connectedProfiles = getConnectedSlotProfileMap();
-  const activeTokens = getActiveWorkspaceTokens();
+  const connectedProfiles = getConnectedSlotProfileMap({ pack });
+  const activeTokens = getActiveWorkspaceTokens({ pack });
   let payload = null;
   let errText = "";
 
@@ -21402,6 +21602,7 @@ async function refreshWorkspaceMorningBrief({ syncDigest = true } = {}) {
         method: "POST",
         headers: edgeWorkspaceHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
+          domainPackId: pack.id,
           weakTopics,
           connectedSlotProfiles: connectedProfiles,
         }),
@@ -21421,6 +21622,8 @@ async function refreshWorkspaceMorningBrief({ syncDigest = true } = {}) {
     payload = buildMorningBriefPayload({
       weakTopics,
       connectedSlotProfiles: connectedProfiles,
+      slotDefs: pack.workspaceSlots,
+      pack,
     });
   }
 
@@ -21450,19 +21653,25 @@ function renderMorningBriefCard(prefix) {
   const subEl = document.getElementById(`${prefix}BriefSubtitle`);
   if (!bodyEl) return;
 
-  const statuses = getWorkspaceSlotStatuses();
+  const pack = getActiveDomainPack();
+  const statuses = getWorkspaceSlotStatuses({ pack });
   const connectedList = statuses.filter(s => s.connected);
   const activeCount = connectedList.length;
+  const totalSlots = statuses.length;
+  const fallbackSlot = statuses[0]?.slot || "primary";
+  const packShort = pack.shortLabel || pack.name || "Domain";
   const brief = workspaceMorningBriefState.payload || buildMorningBriefPayload({
     weakTopics: collectWeakTopicsForBrief(),
-    connectedSlotProfiles: getConnectedSlotProfileMap(),
+    connectedSlotProfiles: getConnectedSlotProfileMap({ pack }),
+    slotDefs: pack.workspaceSlots,
+    pack,
   });
 
   if (subEl) {
     const slotNames = connectedList.map(s => s.label).join(", ");
     const baseLine = activeCount > 0
-      ? `${activeCount}/5 Workspace accounts live (${slotNames})`
-      : "0/5 Google Workspace accounts connected — showing local SBI PO Weak Radar & Routines";
+      ? `${activeCount}/${totalSlots} Workspace accounts live (${slotNames})`
+      : `0/${totalSlots} Google Workspace accounts connected — showing local ${packShort} Radar & Routines`;
     subEl.textContent = workspaceMorningBriefState.loading ? "Refreshing Workspace Morning Brief..." : baseLine;
   }
 
@@ -21482,49 +21691,50 @@ function renderMorningBriefCard(prefix) {
 
   const calEvents = brief.calendarEvents || brief.events || [];
   const eventsHtml = renderSection(
-    "Upcoming Study Calendar",
+    "Upcoming Schedule Calendar",
     calEvents,
-    ev => `<li class="triage-item"><strong>${escapeHtml(ev.summary || "Study Block")}</strong><div class="triage-item-meta">${escapeHtml(ev.slot || "misc")} · ${escapeHtml(String(ev.start || "").slice(0, 16).replace("T", " "))}</div></li>`,
+    ev => `<li class="triage-item"><strong>${escapeHtml(ev.summary || "Focused Block")}</strong><div class="triage-item-meta">${escapeHtml(ev.slot || fallbackSlot)} · ${escapeHtml(String(ev.start || "").slice(0, 16).replace("T", " "))}</div></li>`,
     activeCount ? "No events scheduled in the next 48h." : "Link accounts to load Google Calendar blocks."
   );
 
   const mailAlerts = (Array.isArray(brief.alerts) && brief.alerts.length > 0)
     ? brief.alerts
     : (brief.gmailMessages || brief.emails || []);
+  const gmailQueryHint = pack.capabilities?.gmailDefaultQuery || "newer_than:7d";
   const emailsHtml = renderSection(
-    "Exam & Banking Gmail Alerts",
+    `${packShort} Gmail Alerts`,
     mailAlerts,
-    em => `<li class="triage-item"><strong>${escapeHtml(em.subject || "(No subject)")}</strong><div class="triage-item-meta">${escapeHtml(em.slot || "ga")}${em.from ? ` · ${escapeHtml(em.from)}` : ""}</div></li>`,
-    activeCount ? "No matching banking/exam emails found." : "Link accounts to scan SBI PO / RBI alerts."
+    em => `<li class="triage-item"><strong>${escapeHtml(em.subject || "(No subject)")}</strong><div class="triage-item-meta">${escapeHtml(em.slot || fallbackSlot)}${em.from ? ` · ${escapeHtml(em.from)}` : ""}</div></li>`,
+    activeCount ? `No matching emails found (${gmailQueryHint}).` : `Link accounts to scan ${packShort} Gmail alerts.`
   );
 
   const dueTasks = brief.tasksDue || brief.tasks || [];
   const tasksHtml = renderSection(
     "Pending Google Tasks",
     dueTasks,
-    tk => `<li class="triage-item"><strong>${escapeHtml(tk.title || "Task")}</strong><div class="triage-item-meta">${escapeHtml(tk.slot || "misc")}${tk.due ? ` · Due ${escapeHtml(String(tk.due).slice(0, 10))}` : ""}</div></li>`,
+    tk => `<li class="triage-item"><strong>${escapeHtml(tk.title || "Task")}</strong><div class="triage-item-meta">${escapeHtml(tk.slot || fallbackSlot)}${tk.due ? ` · Due ${escapeHtml(String(tk.due).slice(0, 10))}` : ""}</div></li>`,
     activeCount ? "All Google Tasks clear." : "Link accounts to triage Google Tasks."
   );
 
   const radarItems = [
     ...(Array.isArray(brief.weakTopics)
       ? brief.weakTopics.map(w => ({
-          title: typeof w === "string" ? w : (w?.topic || w?.title || "Weak Topic"),
-          meta: typeof w === "object" && w?.count ? `Weak Radar · ${w.count}x` : "Weak Radar",
+          title: typeof w === "string" ? w : (w?.topic || w?.title || "Focus Item"),
+          meta: typeof w === "object" && w?.count ? `${pack.capabilities?.trackerLabel || "Radar"} · ${w.count}x` : (pack.capabilities?.trackerLabel || "Priority Radar"),
         }))
       : []),
     ...(Array.isArray(edgeRoutines)
       ? edgeRoutines.map(r => ({
-          title: r.title || "Study Routine",
+          title: r.title || "Scheduled Routine",
           meta: `Routine · ${r.scheduleValue || r.scheduleKind}`,
         }))
       : []),
   ];
   const radarHtml = renderSection(
-    "Weak Radar & Active Routines",
+    `${pack.capabilities?.trackerLabel || "Priority Radar"} & Active Routines`,
     radarItems,
     it => `<li class="triage-item"><strong>${escapeHtml(it.title)}</strong><div class="triage-item-meta">${escapeHtml(it.meta)}</div></li>`,
-    "No weak areas logged yet."
+    "No tracked items logged yet."
   );
 
   const errBanner = workspaceMorningBriefState.error
@@ -21535,9 +21745,10 @@ function renderMorningBriefCard(prefix) {
 }
 
 function startPracticeFromMorningBrief() {
+  const pack = getActiveDomainPack();
   const weak = collectWeakTopicsForBrief();
-  const topFocus = weak[0] || "SBI PO Quant & English";
-  const goalPrompt = `Morning Brief Priority Practice (${topFocus}): Generate 3 exam-calibrated drill questions with traps and step-by-step shortcuts, then log my focus notes.`;
+  const topFocus = weak[0] || `${pack.name} Priority Focus`;
+  const goalPrompt = `Morning Brief Priority Action (${topFocus}): Generate a sharp, evidence-backed deep dive with 3 concrete action checks or practice problems, then log key takeaways.`;
   switchMode("tutor");
   const { threads } = getTutorThreadsState();
   const coord = threads.find(t => t.role === "coordinator") || threads[0];
@@ -21549,7 +21760,7 @@ function startPracticeFromMorningBrief() {
   }
 }
 
-function openWorkspaceConfirmModal({ kind = "task", defaultSlot = "maths", defaultTitle = "", defaultNotes = "" } = {}) {
+function openWorkspaceConfirmModal({ kind = "task", defaultSlot = "", defaultTitle = "", defaultNotes = "" } = {}) {
   const modal = document.getElementById("wsConfirmModal");
   const fieldsEl = document.getElementById("wsConfirmFields");
   const errEl = document.getElementById("wsConfirmErr");
@@ -21557,12 +21768,17 @@ function openWorkspaceConfirmModal({ kind = "task", defaultSlot = "maths", defau
   const subEl = document.getElementById("wsConfirmSubtitle");
   if (!modal || !fieldsEl) return;
 
+  const pack = getActiveDomainPack();
+  const packShort = pack.shortLabel || pack.name || "Domain";
+  const slotDefs = Array.isArray(pack.workspaceSlots) && pack.workspaceSlots.length ? pack.workspaceSlots : WORKSPACE_SLOTS;
+  const resolvedDefaultSlot = slotDefs.some(s => s.id === defaultSlot) ? defaultSlot : (slotDefs[0]?.id || "misc");
+
   wsConfirmPendingAction = kind === "calendar" ? "ws_calendar_create_event" : "ws_tasks_upsert";
   if (titleEl) {
-    titleEl.textContent = kind === "calendar" ? "Schedule Google Calendar Study Block" : "Add Study Item to Google Tasks";
+    titleEl.textContent = kind === "calendar" ? "Schedule Google Calendar Block" : "Add Item to Google Tasks";
   }
   if (subEl) {
-    subEl.textContent = "Review the subject account and details below before writing to your Google Workspace account.";
+    subEl.textContent = "Review the workspace slot account and details below before writing to your Google Workspace account.";
   }
   if (errEl) {
     errEl.textContent = "";
@@ -21572,17 +21788,17 @@ function openWorkspaceConfirmModal({ kind = "task", defaultSlot = "maths", defau
   const now = new Date();
   const startDt = new Date(now.getTime() + 60 * 60_000);
   const endDt = new Date(startDt.getTime() + 45 * 60_000);
-  const slotOptions = WORKSPACE_SLOTS.map(s => `<option value="${escapeHtml(s.id)}"${s.id === defaultSlot ? " selected" : ""}>${escapeHtml(s.label)}</option>`).join("");
+  const slotOptions = slotDefs.map(s => `<option value="${escapeHtml(s.id)}"${s.id === resolvedDefaultSlot ? " selected" : ""}>${escapeHtml(s.label)}</option>`).join("");
 
   if (kind === "calendar") {
     fieldsEl.innerHTML = `
       <div class="duet-hitl-field">
-        <label for="wsConfSlotSel">Subject Account *</label>
+        <label for="wsConfSlotSel">Workspace Slot *</label>
         <select id="wsConfSlotSel">${slotOptions}</select>
       </div>
       <div class="duet-hitl-field">
-        <label for="wsConfTitleInp">Study Block Title *</label>
-        <input id="wsConfTitleInp" type="text" value="${escapeHtml(defaultTitle || "SBI PO Focused Practice Block")}" />
+        <label for="wsConfTitleInp">Calendar Block Title *</label>
+        <input id="wsConfTitleInp" type="text" value="${escapeHtml(defaultTitle || `${packShort} Focused Block`)}" />
       </div>
       <div class="duet-hitl-field">
         <label for="wsConfStartInp">Start ISO *</label>
@@ -21595,16 +21811,16 @@ function openWorkspaceConfirmModal({ kind = "task", defaultSlot = "maths", defau
   } else {
     fieldsEl.innerHTML = `
       <div class="duet-hitl-field">
-        <label for="wsConfSlotSel">Subject Account *</label>
+        <label for="wsConfSlotSel">Workspace Slot *</label>
         <select id="wsConfSlotSel">${slotOptions}</select>
       </div>
       <div class="duet-hitl-field">
         <label for="wsConfTitleInp">Task Title *</label>
-        <input id="wsConfTitleInp" type="text" value="${escapeHtml(defaultTitle || "Drill today's SBI PO weak area")}" />
+        <input id="wsConfTitleInp" type="text" value="${escapeHtml(defaultTitle || `${packShort} priority follow-up`)}" />
       </div>
       <div class="duet-hitl-field" style="grid-column:1/-1;">
         <label for="wsConfNotesInp">Notes</label>
-        <input id="wsConfNotesInp" type="text" value="${escapeHtml(defaultNotes || "Added from AI KB Morning Brief")}" />
+        <input id="wsConfNotesInp" type="text" value="${escapeHtml(defaultNotes || `Added from ${packShort} Morning Brief`)}" />
       </div>`;
   }
 
@@ -21632,7 +21848,8 @@ function initWorkspaceConfirmModal() {
   if (submitBtn) {
     submitBtn.onclick = async () => {
       const errEl = document.getElementById("wsConfirmErr");
-      const slot = document.getElementById("wsConfSlotSel")?.value || "misc";
+      const pack = getActiveDomainPack();
+      const slot = document.getElementById("wsConfSlotSel")?.value || pack.workspaceSlots?.[0]?.id || "misc";
       const title = document.getElementById("wsConfTitleInp")?.value.trim() || "";
       if (!title) {
         if (errEl) {
@@ -21647,7 +21864,7 @@ function initWorkspaceConfirmModal() {
             summary: title,
             startIso: document.getElementById("wsConfStartInp")?.value.trim() || "",
             endIso: document.getElementById("wsConfEndInp")?.value.trim() || "",
-            description: "Scheduled via AI KB Study Triage",
+            description: `Scheduled via AI KB (${pack.shortLabel || pack.name})`,
           }
         : {
             slot,
@@ -21693,19 +21910,23 @@ function bindMorningBriefPanelEvents(prefix) {
   bind(`${prefix}BriefRefreshBtn`, () => void refreshWorkspaceMorningBrief({ syncDigest: true }));
   bind(`${prefix}BriefPracticeBtn`, () => startPracticeFromMorningBrief());
   bind(`${prefix}BriefAddTaskBtn`, () => {
+    const pack = getActiveDomainPack();
+    const slots = pack.workspaceSlots || [];
     const weak = collectWeakTopicsForBrief();
     openWorkspaceConfirmModal({
       kind: "task",
-      defaultSlot: "maths",
-      defaultTitle: weak[0] ? `Practice: ${weak[0]}` : "SBI PO Daily Weak Radar Drill",
+      defaultSlot: slots.find(s => s.id === "maths")?.id || slots[0]?.id || "misc",
+      defaultTitle: weak[0] ? `Practice: ${weak[0]}` : `${pack.shortLabel || pack.name} Priority Drill`,
     });
   });
   bind(`${prefix}BriefScheduleBtn`, () => {
+    const pack = getActiveDomainPack();
+    const slots = pack.workspaceSlots || [];
     const weak = collectWeakTopicsForBrief();
     openWorkspaceConfirmModal({
       kind: "calendar",
-      defaultSlot: "reasoning",
-      defaultTitle: weak[0] ? `SBI PO Study Block — ${weak[0]}` : "SBI PO Focused Study Block",
+      defaultSlot: slots.find(s => s.id === "reasoning")?.id || slots[1]?.id || slots[0]?.id || "misc",
+      defaultTitle: weak[0] ? `${pack.shortLabel || pack.name} Block — ${weak[0]}` : `${pack.shortLabel || pack.name} Focused Block`,
     });
   });
 }
@@ -22178,7 +22399,8 @@ async function analyzeSingleClip() {
     const browserKeys = loadBrowserKeyPool();
     let data;
     if (browserKeys.length > 0) {
-      const evalPrompt = `Evaluate this SBI PO candidate's spoken answer for: "${sc.prompt}". Measured start delay: ${lastStartDelaySec ?? "unknown"}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
+      const pack = getActiveDomainPack();
+      const evalPrompt = `Evaluate this ${pack.name} candidate's spoken answer for: "${sc.prompt}". Measured start delay: ${lastStartDelaySec ?? "unknown"}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure, (3) One sharper 2-sentence model opener.`;
       const gen = await callBrowserGeminiGenerate({
         keys: browserKeys,
         requestedLevel: "HIGH",
@@ -22219,7 +22441,8 @@ async function auditBlitzSession() {
   if (!blitzNotes.length) return;
   const box = document.getElementById("aiFeedbackBox");
   box.classList.remove("hidden", "rubric-mode");
-  box.textContent = `Auditing ${blitzNotes.length} compressed clips (~${Math.round(blitzNotes.reduce((a, b) => a + b.blob.size, 0) / 1024)} KB) for SBI PO Panel Audit...`;
+  const pack = getActiveDomainPack();
+  box.textContent = `Auditing ${blitzNotes.length} compressed clips (~${Math.round(blitzNotes.reduce((a, b) => a + b.blob.size, 0) / 1024)} KB) for ${pack.shortLabel || pack.name} Panel Audit...`;
 
   try {
     const clips = [];
@@ -22239,7 +22462,7 @@ async function auditBlitzSession() {
       const parts = [
         {
           text:
-            "You are an SBI PO Interview Panelist auditing a Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Banking/Logical sharpness, and give 1 sharper 2-sentence model reply:\n" +
+            `You are a ${pack.name} Panelist auditing a Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Domain clarity, and give 1 sharper 2-sentence model reply:\n` +
             clips.map((n, i) => `Q${i + 1}: ${n.prompt} (Onset: ${n.onsetDelaySec ?? "-"}s, Dur: ${n.durationSec ?? "-"}s)`).join("\n"),
         },
         ...clips.map(c => ({ inlineData: { mimeType: c.mimeType, data: c.audioB64 } })),
@@ -22560,7 +22783,8 @@ async function sendLite4gToGemini(userText, audioObj) {
 
     const browserKeys = loadBrowserKeyPool();
     if (browserKeys.length > 0) {
-      const systemInstruction = `You are a sharp SBI PO Rapid-Fire Interviewer. Active topic: ${sc.prompt}. Give 1 brief reaction on clarity/logic + immediately ask 1 crisp rapid-fire follow-up question (MAX 40 words total, plain conversational text).`;
+      const pack = getActiveDomainPack();
+      const systemInstruction = `You are a sharp ${pack.name} Rapid-Fire Interviewer. Active topic: ${sc.prompt}. Give 1 brief reaction on clarity/logic + immediately ask 1 crisp rapid-fire follow-up question (MAX 40 words total, plain conversational text).`;
       await streamBrowserGeminiChat({
         keys: browserKeys,
         contents: lite4gHistory,
@@ -22720,7 +22944,7 @@ async function startNeuralLiveSession() {
             input_format: "pcm_8000",
             output_format: "pcm_8000",
             push_to_talk: true,
-            system_prompt: `You are an SBI PO Interview panelist & coach. Open briefly with this prompt and evaluate clarity, hesitation, and structure in 1-2 crisp sentences: ${sc.prompt}`,
+            system_prompt: `You are a ${getActiveDomainPack().name} panelist & coach. Open briefly with this prompt and evaluate clarity, hesitation, and structure in 1-2 crisp sentences: ${sc.prompt}`,
           }));
           await initMicStreamer(8000);
           box.textContent = "Phonic 1.1 connected. Tap Push-to-Talk to speak.";
@@ -22785,7 +23009,7 @@ async function startNeuralLiveSession() {
               contextWindowCompression: { slidingWindow: {} },
               systemInstruction: {
                 parts: [{
-                  text: `You are an SBI PO Rapid-Fire Interviewer & coach. Prompt: ${sc.prompt}. Wait for the candidate to speak first, then give sharp 1-2 sentence feedback + rapid follow-up.`,
+                  text: `You are a ${getActiveDomainPack().name} Rapid-Fire Interviewer & coach. Prompt: ${sc.prompt}. Wait for the speaker first, then give sharp 1-2 sentence feedback + rapid follow-up.`,
                 }],
               },
             },
@@ -22985,6 +23209,914 @@ function closeLiveSession() {
 }
 
 // =========================================================================
+// Pluggable Domain Packs Switcher & Builder Studio
+// =========================================================================
+function setDpBuilderStatus(msg = "", kind = "info") {
+  const el = document.getElementById("dpBuilderStatus");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+function showDpBuilderErrors(errors = []) {
+  const box = document.getElementById("dpBuilderErrorBox");
+  if (!box) return;
+  const list = (Array.isArray(errors) ? errors : [errors]).map(e => String(e || "").trim()).filter(Boolean);
+  if (!list.length) {
+    box.innerHTML = "";
+    box.classList.add("hidden");
+    return;
+  }
+  box.innerHTML = `<strong>Fix the following before saving:</strong><ul>${list.map(e => `<li>${escapeHtml(e)}</li>`).join("")}</ul>`;
+  box.classList.remove("hidden");
+  box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+function getDomainPackApiEndpoint(kind, id = "") {
+  const remote = getEdgeEndpoints();
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (isEdgeAuthActive() && remote && !remote.isLocalExpress && endpoints?.domainPacksUrl) {
+    if (kind === "list") return endpoints.domainPacksUrl;
+    if (kind === "active") return endpoints.domainPackActiveUrl;
+    if (kind === "item" && endpoints.domainPackItemUrl) return endpoints.domainPackItemUrl(id);
+    if (kind === "import") return endpoints.domainPackImportUrl;
+  }
+  if (typeof window !== "undefined" && window.location?.protocol !== "file:") {
+    if (kind === "list") return resolveSiteUrl("api/domain-packs");
+    if (kind === "active") return resolveSiteUrl("api/domain-packs/active");
+    if (kind === "item") return resolveSiteUrl(`api/domain-packs/${encodeURIComponent(id)}`);
+    if (kind === "import") return resolveSiteUrl("api/domain-packs/import");
+  }
+  return "";
+}
+
+async function fetchDomainPackApi(kind, { method = "GET", id = "", body = null } = {}) {
+  const url = getDomainPackApiEndpoint(kind, id);
+  if (!url) return null;
+  const useEdgeHeaders = Boolean(isEdgeAuthActive() && url.includes("/api/edge/"));
+  const headers = useEdgeHeaders
+    ? edgeAuthHeaders({ "Content-Type": "application/json" })
+    : { "Content-Type": "application/json" };
+  const opts = { method, headers };
+  if (body !== null && method !== "GET") {
+    opts.body = JSON.stringify(body);
+  }
+  const resp = await fetch(url, opts);
+  const data = await resp.json().catch(() => ({}));
+  return { ok: resp.ok, status: resp.status, data };
+}
+
+function applyDomainPackRegistryResponse(data, { persistLocal = true, renderUi = true } = {}) {
+  if (!data || typeof data !== "object") return;
+  const incomingPacks = Array.isArray(data.packs) ? data.packs : [];
+  const nextActiveId = String(data.activePackId || activeDomainPackId || DEFAULT_DOMAIN_PACK_ID);
+  const merged = mergeDomainPacksRegistry(incomingPacks, nextActiveId);
+  domainPacksList = merged.packs;
+  activeDomainPackId = merged.activePackId;
+  if (persistLocal) saveLocalDomainPacksRegistry();
+  if (renderUi) applyActiveDomainPackToUi();
+}
+
+async function hydrateDomainPacksFromServer() {
+  try {
+    const res = await fetchDomainPackApi("list", { method: "GET" });
+    if (res?.ok && Array.isArray(res.data?.packs)) {
+      applyDomainPackRegistryResponse(res.data, { persistLocal: true, renderUi: true });
+      if (domainPackModalOpen) renderDomainPackRegistryList();
+    }
+  } catch {}
+}
+
+function renderDomainPackPopover() {
+  const pop = document.getElementById("domainPackPopover");
+  const btn = document.getElementById("domainPackSwitcherBtn");
+  const labelEl = document.getElementById("domainPackActiveLabel");
+  const countEl = document.getElementById("domainPackSlotCountMeta");
+  const tagEl = document.getElementById("domainPackActiveTagline");
+  const pack = getActiveDomainPack();
+  const slotCount = (pack.workspaceSlots || []).length;
+
+  if (labelEl) labelEl.textContent = pack.name;
+  if (countEl) countEl.textContent = `${slotCount} slot${slotCount === 1 ? "" : "s"}`;
+  if (tagEl) tagEl.textContent = pack.tagline || `${slotCount} Workspace account slot${slotCount === 1 ? "" : "s"}`;
+  if (btn) btn.setAttribute("aria-expanded", domainPackPopoverOpen ? "true" : "false");
+  if (!pop) return;
+
+  pop.classList.toggle("hidden", !domainPackPopoverOpen);
+  if (!domainPackPopoverOpen) return;
+
+  pop.innerHTML = "";
+  domainPacksList.forEach(p => {
+    const isAct = p.id === activeDomainPackId;
+    const slotsN = (p.workspaceSlots || []).length;
+    const opt = document.createElement("button");
+    opt.type = "button";
+    opt.className = `domain-pack-option${isAct ? " active" : ""}`;
+    opt.setAttribute("role", "menuitemradio");
+    opt.setAttribute("aria-checked", isAct ? "true" : "false");
+    opt.dataset.packId = p.id;
+    opt.innerHTML = `
+      <div class="domain-pack-option-top">
+        <strong>${escapeHtml(p.name)}</strong>
+        <span class="meta-tag ${isAct ? "hit" : ""}">${isAct ? "ACTIVE" : `${slotsN} slot${slotsN === 1 ? "" : "s"}`}</span>
+      </div>
+      <div class="meta">${escapeHtml(p.tagline || `${slotsN} Workspace slot${slotsN === 1 ? "" : "s"}`)}</div>`;
+    opt.onclick = () => {
+      domainPackPopoverOpen = false;
+      void switchActiveDomainPack(p.id);
+    };
+    pop.appendChild(opt);
+  });
+}
+
+function applyActiveDomainPackToUi({ skipSwitchChecks = false } = {}) {
+  const pack = getActiveDomainPack();
+  const slots = Array.isArray(pack.workspaceSlots) ? pack.workspaceSlots : [];
+  const shortTitle = pack.shortLabel || pack.name || "Domain";
+
+  const brandEl = document.getElementById("brandMarkTitle");
+  if (brandEl) brandEl.textContent = `AI KB · ${shortTitle}`;
+  renderSubInfo();
+  renderDomainPackPopover();
+
+  const makeWfEl = document.getElementById("makeWorkflowsTitle");
+  if (makeWfEl) makeWfEl.textContent = `Autonomous ${shortTitle} Routines & Workflows`;
+  const makeLaunchEl = document.getElementById("makeLaunchersTitle");
+  if (makeLaunchEl) makeLaunchEl.textContent = `${shortTitle} Workflow Launchers`;
+
+  const calcTabBtn = document.getElementById("tabCalcBtn");
+  const calcEnabled = Boolean(pack.capabilities?.rapidCalcEnabled);
+  if (calcTabBtn) calcTabBtn.classList.toggle("hidden", !calcEnabled);
+  const calcHeader = document.getElementById("calcHeaderTitle");
+  if (calcHeader) calcHeader.textContent = `Rapid Calc · ${shortTitle} Speed Arithmetic`;
+  if (!skipSwitchChecks && !calcEnabled && studioSubMode === "calc") {
+    if (activeMode === "studio") switchStudioSubMode("flashcards");
+    else studioSubMode = "flashcards";
+  }
+
+  const packSnips = getPackSandboxSnippets(pack);
+  const allKnownSnippets = new Set([
+    ...SANDBOX_STARTER_SNIPPETS.map(s => s.code),
+    ...domainPacksList.flatMap(p => getPackSandboxSnippets(p).map(s => s.code)),
+  ]);
+  if (!String(sandboxRunnerDraft || "").trim() || allKnownSnippets.has(sandboxRunnerDraft)) {
+    sandboxRunnerDraft = packSnips[0]?.code || sandboxRunnerDraft;
+  }
+
+  workspaceMorningBriefState = { loading: false, error: "", payload: null };
+
+  updateTopbarAuthBadge();
+  renderWorkspaceAccountsPanel();
+  renderMorningBriefCard("tutor");
+  renderMorningBriefCard("tasks");
+  renderJourney();
+  renderMakeView();
+  renderStandingRulesSection();
+  renderProactivePolicySection();
+
+  const instTa = document.getElementById("tutorInstTextarea");
+  if (instTa) instTa.value = loadProjectInstructions();
+
+  if (tutorInited) {
+    renderTutorSidebar();
+    renderTutorConversation();
+    renderArtifactWorkspace();
+  }
+}
+
+async function switchActiveDomainPack(packId) {
+  const target = domainPacksList.find(p => p.id === packId);
+  if (!target) return;
+  activeDomainPackId = target.id;
+  saveLocalDomainPacksRegistry();
+  applyActiveDomainPackToUi();
+  if (domainPackModalOpen) renderDomainPackRegistryList();
+
+  try {
+    const res = await fetchDomainPackApi("active", {
+      method: "POST",
+      body: { packId: target.id },
+    });
+    if (res?.ok && Array.isArray(res.data?.packs)) {
+      applyDomainPackRegistryResponse(res.data, { persistLocal: true, renderUi: true });
+      if (domainPackModalOpen) renderDomainPackRegistryList();
+    }
+  } catch {}
+}
+
+function createBlankCustomPackDraft() {
+  return {
+    id: "",
+    name: "",
+    shortLabel: "",
+    tagline: "",
+    isBuiltIn: false,
+    hasOverride: false,
+    defaultGmailQuery: "newer_than:7d",
+    workspaceSlots: [
+      normalizePackSlot(
+        {
+          id: "primary",
+          label: "Primary Workspace",
+          shortLabel: "Primary",
+          accent: "#2563eb",
+          description: "Main Google Workspace account for Calendar, Gmail, Drive & Tasks.",
+          keywords: ["primary", "general"],
+        },
+        0
+      ),
+    ],
+    milestones: [],
+    persona: {
+      coordinatorRoleLabel: "Project Coordinator · Parallel Command",
+      coordinatorPrompt: "You are a deeply grounded AI Project Coordinator. Cite retrieved KB evidence accurately and organize concise, verifiable plans.",
+      workerPrompt: "Focus sharply on one bounded sub-task and return verified sources and clear takeaways.",
+      voicePrompt: "Speak concisely and directly grounded in the workspace sources.",
+      trackerTagHint: "[TRACK | Subject: Domain | Topic: Topic | Platform: Practice | Error: Root cause | Action: Next step]",
+      starterPrompts: [],
+    },
+    capabilities: {
+      trackerLabel: "Tracked Items",
+      audioCompanionLabel: "Voice Companion",
+      rapidCalcEnabled: false,
+    },
+  };
+}
+
+function collectBuilderFormToDraft() {
+  const base = dpDraftPack ? JSON.parse(JSON.stringify(dpDraftPack)) : createBlankCustomPackDraft();
+  const nameVal = document.getElementById("dpFieldName")?.value || "";
+  const shortVal = document.getElementById("dpFieldShortLabel")?.value || "";
+  const taglineVal = document.getElementById("dpFieldTagline")?.value || "";
+
+  const slotCards = Array.from(document.querySelectorAll("#dpSlotsEditorList .dp-slot-card"));
+  const workspaceSlots = slotCards.map(card => {
+    const rawKeywords = String(card.querySelector('[data-slot-field="keywords"]')?.value || "")
+      .split(",")
+      .map(s => s.trim())
+      .filter(Boolean);
+    return {
+      id: String(card.querySelector('[data-slot-field="id"]')?.value || "").trim(),
+      label: String(card.querySelector('[data-slot-field="label"]')?.value || "").trim(),
+      shortLabel: String(card.querySelector('[data-slot-field="shortLabel"]')?.value || "").trim(),
+      accent: String(card.querySelector('[data-slot-field="accent"]')?.value || "#2563eb").trim(),
+      description: String(card.querySelector('[data-slot-field="description"]')?.value || "").trim(),
+      keywords: rawKeywords,
+    };
+  });
+
+  const milestoneRows = Array.from(document.querySelectorAll("#dpMilestonesEditorList .dp-milestone-card"));
+  const milestones = milestoneRows.map(row => ({
+    label: String(row.querySelector('[data-ms-field="label"]')?.value || "").trim(),
+    targetDateIso: String(row.querySelector('[data-ms-field="targetDateIso"]')?.value || "").trim(),
+  }));
+
+  base.name = nameVal.trim();
+  base.shortLabel = shortVal.trim();
+  base.tagline = taglineVal.trim();
+  base.defaultGmailQuery = String(document.getElementById("dpFieldGmailQuery")?.value || "").trim() || "newer_than:7d";
+  base.workspaceSlots = workspaceSlots;
+  base.milestones = milestones;
+  base.persona = {
+    ...(base.persona || {}),
+    coordinatorRoleLabel: String(document.getElementById("dpFieldCoordRole")?.value || "").trim(),
+    coordinatorPrompt: String(document.getElementById("dpFieldCoordPrompt")?.value || "").trim(),
+    workerPrompt: String(document.getElementById("dpFieldWorkerPrompt")?.value || "").trim(),
+    voicePrompt: String(document.getElementById("dpFieldVoicePrompt")?.value || "").trim(),
+    trackerTagHint: String(document.getElementById("dpFieldTrackerHint")?.value || "").trim(),
+  };
+  base.capabilities = {
+    ...(base.capabilities || {}),
+    trackerLabel: String(document.getElementById("dpFieldTrackerLabel")?.value || "").trim(),
+    audioCompanionLabel: String(document.getElementById("dpFieldAudioLabel")?.value || "").trim(),
+    rapidCalcEnabled: Boolean(document.getElementById("dpFieldRapidCalcEnabled")?.checked),
+  };
+  return base;
+}
+
+function renderDomainPackSlotsEditor() {
+  const root = document.getElementById("dpSlotsEditorList");
+  const addBtn = document.getElementById("dpAddSlotBtn");
+  if (!root || !dpDraftPack) return;
+  const slots = Array.isArray(dpDraftPack.workspaceSlots) ? dpDraftPack.workspaceSlots : [];
+  if (addBtn) {
+    addBtn.disabled = slots.length >= MAX_PACK_SLOTS;
+    addBtn.title = slots.length >= MAX_PACK_SLOTS ? `Maximum ${MAX_PACK_SLOTS} Google Workspace slots per pack` : "Add Workspace slot";
+  }
+
+  root.innerHTML = "";
+  slots.forEach((slot, idx) => {
+    const card = document.createElement("div");
+    card.className = "domain-pack-slot-card dp-slot-card";
+    card.innerHTML = `
+      <div class="domain-pack-slot-head">
+        <strong>Slot #${idx + 1}</strong>
+        <button type="button" class="rec-btn dp-remove-slot-btn"${slots.length <= MIN_PACK_SLOTS ? " disabled" : ""}>Remove</button>
+      </div>
+      <div class="domain-pack-slot-grid">
+        <div>
+          <label class="meta">Slot ID *</label>
+          <input type="text" class="dp-slot-id-input" data-slot-field="id" maxlength="24" value="${escapeHtml(slot.id || "")}" placeholder="e.g. architecture" />
+        </div>
+        <div>
+          <label class="meta">Display Label *</label>
+          <input type="text" class="dp-slot-label-input" data-slot-field="label" maxlength="40" value="${escapeHtml(slot.label || "")}" placeholder="e.g. Architecture & Docs" />
+        </div>
+        <div>
+          <label class="meta">Short Label</label>
+          <input type="text" class="dp-slot-short-input" data-slot-field="shortLabel" maxlength="16" value="${escapeHtml(slot.shortLabel || "")}" placeholder="e.g. Arch" />
+        </div>
+      </div>
+      <div class="domain-pack-slot-grid-2">
+        <div>
+          <label class="meta">Routing Keywords (comma-separated)</label>
+          <input type="text" data-slot-field="keywords" maxlength="160" value="${escapeHtml((Array.isArray(slot.keywords) ? slot.keywords : []).join(", "))}" placeholder="rfc, design, spec" />
+        </div>
+        <div>
+          <label class="meta">Accent Color</label>
+          <input type="color" data-slot-field="accent" value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(slot.accent || "") ? slot.accent : "#2563eb")}" />
+        </div>
+      </div>
+      <div>
+        <label class="meta">Description</label>
+        <input type="text" data-slot-field="description" maxlength="160" value="${escapeHtml(slot.description || "")}" placeholder="What Workspace Calendar / Gmail / Drive traffic routes here" />
+      </div>`;
+    const rmBtn = card.querySelector(".dp-remove-slot-btn");
+    if (rmBtn) {
+      rmBtn.onclick = () => {
+        const draft = collectBuilderFormToDraft();
+        if (draft.workspaceSlots.length <= MIN_PACK_SLOTS) return;
+        draft.workspaceSlots.splice(idx, 1);
+        dpDraftPack = draft;
+        renderDomainPackSlotsEditor();
+      };
+    }
+    root.appendChild(card);
+  });
+}
+
+function renderDomainPackMilestonesEditor() {
+  const root = document.getElementById("dpMilestonesEditorList");
+  const addBtn = document.getElementById("dpAddMilestoneBtn");
+  if (!root || !dpDraftPack) return;
+  const milestones = Array.isArray(dpDraftPack.milestones) ? dpDraftPack.milestones : [];
+  if (addBtn) {
+    addBtn.disabled = milestones.length >= 3;
+  }
+
+  root.innerHTML = "";
+  if (!milestones.length) {
+    root.innerHTML = `<div class="meta">No countdown milestones — Topbar &amp; Journey show evergreen pack status.</div>`;
+    return;
+  }
+  milestones.forEach((ms, idx) => {
+    const card = document.createElement("div");
+    card.className = "domain-pack-milestone-row dp-milestone-card";
+    card.innerHTML = `
+      <div>
+        <label class="meta">Milestone Label *</label>
+        <input type="text" class="dp-ms-label-input" data-ms-field="label" maxlength="48" value="${escapeHtml(ms.label || "")}" placeholder="e.g. Launch Deadline" />
+      </div>
+      <div>
+        <label class="meta">Target Date (YYYY-MM-DD) *</label>
+        <input type="date" class="dp-ms-date-input" data-ms-field="targetDateIso" value="${escapeHtml(ms.targetDateIso || "")}" />
+      </div>
+      <div class="dp-milestone-actions">
+        <button type="button" class="rec-btn dp-remove-ms-btn">Remove</button>
+      </div>`;
+    const rmBtn = card.querySelector(".dp-remove-ms-btn");
+    if (rmBtn) {
+      rmBtn.onclick = () => {
+        const draft = collectBuilderFormToDraft();
+        draft.milestones.splice(idx, 1);
+        dpDraftPack = draft;
+        renderDomainPackMilestonesEditor();
+      };
+    }
+    root.appendChild(card);
+  });
+}
+
+function renderDomainPackEditor() {
+  if (!dpDraftPack) {
+    dpDraftPack = JSON.parse(JSON.stringify(getActiveDomainPack()));
+    dpSelectedPackId = dpDraftPack.id;
+  }
+  const p = dpDraftPack;
+  const isNew = !dpSelectedPackId;
+  const isBuiltIn = Boolean(p.isBuiltIn && isBuiltInDomainPackId(p.id));
+  const headingEl = document.getElementById("dpEditorHeading");
+  const kindEl = document.getElementById("dpEditorKindTag");
+  const resetOrDelBtn = document.getElementById("dpResetOrDeleteBtn");
+  const activateBtn = document.getElementById("dpActivateBtn");
+
+  if (headingEl) {
+    headingEl.textContent = isNew ? "New Custom Domain Pack" : `Editing: ${p.name || p.id}`;
+  }
+  if (kindEl) {
+    kindEl.textContent = isNew ? "NEW CUSTOM" : isBuiltIn ? (p.hasOverride ? "BUILT-IN (EDITED)" : "BUILT-IN") : "CUSTOM";
+    kindEl.className = `meta-tag ${isNew ? "accent" : isBuiltIn ? "" : "hit"}`;
+  }
+  if (resetOrDelBtn) {
+    const showResetOrDel = !isNew && (!isBuiltIn || Boolean(p.hasOverride));
+    resetOrDelBtn.classList.toggle("hidden", !showResetOrDel);
+    resetOrDelBtn.textContent = isBuiltIn ? "Reset to Default" : "Delete Pack";
+  }
+  if (activateBtn) {
+    const isAct = !isNew && p.id === activeDomainPackId;
+    activateBtn.disabled = isNew || isAct;
+    activateBtn.textContent = isAct ? "Active Now" : "Set Active";
+  }
+
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = String(val ?? "");
+  };
+  setVal("dpFieldName", p.name || "");
+  setVal("dpFieldShortLabel", p.shortLabel || "");
+  setVal("dpFieldTagline", p.tagline || "");
+  setVal("dpFieldCoordRole", p.persona?.coordinatorRoleLabel || "");
+  setVal("dpFieldTrackerLabel", p.capabilities?.trackerLabel || "");
+  setVal("dpFieldAudioLabel", p.capabilities?.audioCompanionLabel || p.capabilities?.audioLabel || "");
+  setVal("dpFieldGmailQuery", p.defaultGmailQuery || p.capabilities?.gmailDefaultQuery || "");
+  setVal("dpFieldCoordPrompt", p.persona?.coordinatorPrompt || "");
+  setVal("dpFieldWorkerPrompt", p.persona?.workerPrompt || "");
+  setVal("dpFieldVoicePrompt", p.persona?.voicePrompt || "");
+  setVal("dpFieldTrackerHint", p.persona?.trackerTagHint || p.persona?.trackerHint || "");
+  const calcChk = document.getElementById("dpFieldRapidCalcEnabled");
+  if (calcChk) calcChk.checked = Boolean(p.capabilities?.rapidCalcEnabled);
+
+  renderDomainPackSlotsEditor();
+  renderDomainPackMilestonesEditor();
+}
+
+function renderDomainPackRegistryList() {
+  const root = document.getElementById("dpRegistryList");
+  if (!root) return;
+  root.innerHTML = "";
+  domainPacksList.forEach(p => {
+    const isSelected = dpSelectedPackId === p.id;
+    const isActive = activeDomainPackId === p.id;
+    const slotsCount = (p.workspaceSlots || []).length;
+    const badgeLabel = p.isBuiltIn ? (p.hasOverride ? "EDITED" : "BUILT-IN") : "CUSTOM";
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = `domain-pack-reg-btn${isSelected ? " selected" : ""}`;
+    item.dataset.packId = p.id;
+    item.innerHTML = `
+      <div class="domain-pack-reg-title">
+        <strong>${escapeHtml(p.name)}</strong>
+        ${isActive ? `<span class="meta-tag hit">ACTIVE</span>` : `<span class="meta-tag">${escapeHtml(badgeLabel)}</span>`}
+      </div>
+      <div class="domain-pack-reg-meta tabular">${slotsCount} slot${slotsCount === 1 ? "" : "s"} · ${escapeHtml(p.shortLabel || p.id)}</div>`;
+    item.onclick = () => {
+      dpSelectedPackId = p.id;
+      dpDraftPack = JSON.parse(JSON.stringify(p));
+      showDpBuilderErrors([]);
+      setDpBuilderStatus("");
+      renderDomainPackRegistryList();
+      renderDomainPackEditor();
+    };
+    root.appendChild(item);
+  });
+}
+
+function openDomainPackModal(targetPackId = activeDomainPackId) {
+  const modal = document.getElementById("domainPackModal");
+  if (!modal) return;
+  domainPackPopoverOpen = false;
+  renderDomainPackPopover();
+  domainPackModalOpen = true;
+  const chosen = domainPacksList.find(p => p.id === targetPackId) || getActiveDomainPack();
+  dpSelectedPackId = chosen.id;
+  dpDraftPack = JSON.parse(JSON.stringify(chosen));
+  dpImportOpen = false;
+  document.getElementById("dpImportDrawer")?.classList.add("hidden");
+  const impBtn = document.getElementById("dpToggleImportBtn");
+  if (impBtn) impBtn.setAttribute("aria-expanded", "false");
+  showDpBuilderErrors([]);
+  setDpBuilderStatus("");
+  renderDomainPackRegistryList();
+  renderDomainPackEditor();
+  modal.classList.remove("hidden");
+}
+
+function closeDomainPackModal() {
+  const modal = document.getElementById("domainPackModal");
+  if (modal) modal.classList.add("hidden");
+  domainPackModalOpen = false;
+}
+
+async function saveDomainPackFromBuilder() {
+  showDpBuilderErrors([]);
+  setDpBuilderStatus("");
+  const draft = collectBuilderFormToDraft();
+  if (!dpSelectedPackId && !draft.id && draft.name) {
+    draft.id = draft.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48);
+  }
+  const check = validateDomainPackCandidate(draft, {
+    existingPacks: domainPacksList,
+    requireUniqueId: !dpSelectedPackId,
+  });
+  if (!check.ok) {
+    showDpBuilderErrors(check.errors);
+    return;
+  }
+
+  const normalized = normalizeDomainPack(draft, {
+    preserveBuiltInFlag: Boolean(dpSelectedPackId && isBuiltInDomainPackId(dpSelectedPackId)),
+  });
+  if (isBuiltInDomainPackId(normalized.id)) {
+    normalized.isBuiltIn = true;
+    normalized.hasOverride = true;
+  }
+
+  try {
+    const res = await fetchDomainPackApi("item", {
+      method: "PUT",
+      id: normalized.id,
+      body: normalized,
+    });
+    if (res && !res.ok) {
+      showDpBuilderErrors(res.data?.errors || [res.data?.error || `Save failed (HTTP ${res.status})`]);
+      return;
+    }
+    if (res?.ok && Array.isArray(res.data?.packs)) {
+      applyDomainPackRegistryResponse(res.data, { persistLocal: true, renderUi: true });
+    } else {
+      const nextCustom = domainPacksList
+        .filter(p => (!p.isBuiltIn || p.hasOverride) && p.id !== normalized.id)
+        .concat(normalized);
+      const merged = mergeDomainPacksRegistry(nextCustom, activeDomainPackId);
+      domainPacksList = merged.packs;
+      activeDomainPackId = merged.activePackId;
+      saveLocalDomainPacksRegistry();
+      applyActiveDomainPackToUi();
+    }
+  } catch {
+    const nextCustom = domainPacksList
+      .filter(p => (!p.isBuiltIn || p.hasOverride) && p.id !== normalized.id)
+      .concat(normalized);
+    const merged = mergeDomainPacksRegistry(nextCustom, activeDomainPackId);
+    domainPacksList = merged.packs;
+    activeDomainPackId = merged.activePackId;
+    saveLocalDomainPacksRegistry();
+    applyActiveDomainPackToUi();
+  }
+
+  const saved = domainPacksList.find(p => p.id === normalized.id) || normalized;
+  dpSelectedPackId = saved.id;
+  dpDraftPack = JSON.parse(JSON.stringify(saved));
+  renderDomainPackRegistryList();
+  renderDomainPackEditor();
+  setDpBuilderStatus(`Saved "${saved.name}" (${saved.workspaceSlots.length} slot${saved.workspaceSlots.length === 1 ? "" : "s"}).`, "ok");
+}
+
+function downloadDomainPackFile(filename, mime, content) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function deleteOrResetDomainPackFromBuilder() {
+  if (!dpSelectedPackId) return;
+  const targetId = dpSelectedPackId;
+  const wasBuiltIn = isBuiltInDomainPackId(targetId);
+
+  try {
+    const res = await fetchDomainPackApi("item", {
+      method: "DELETE",
+      id: targetId,
+    });
+    if (res?.ok && Array.isArray(res.data?.packs)) {
+      applyDomainPackRegistryResponse(res.data, { persistLocal: true, renderUi: true });
+    } else {
+      const remaining = domainPacksList.filter(p => (!p.isBuiltIn || p.hasOverride) && p.id !== targetId);
+      const nextActive = activeDomainPackId === targetId && !wasBuiltIn ? DEFAULT_DOMAIN_PACK_ID : activeDomainPackId;
+      const merged = mergeDomainPacksRegistry(remaining, nextActive);
+      domainPacksList = merged.packs;
+      activeDomainPackId = merged.activePackId;
+      saveLocalDomainPacksRegistry();
+      applyActiveDomainPackToUi();
+    }
+  } catch {
+    const remaining = domainPacksList.filter(p => (!p.isBuiltIn || p.hasOverride) && p.id !== targetId);
+    const nextActive = activeDomainPackId === targetId && !wasBuiltIn ? DEFAULT_DOMAIN_PACK_ID : activeDomainPackId;
+    const merged = mergeDomainPacksRegistry(remaining, nextActive);
+    domainPacksList = merged.packs;
+    activeDomainPackId = merged.activePackId;
+    saveLocalDomainPacksRegistry();
+    applyActiveDomainPackToUi();
+  }
+
+  const fallback = domainPacksList.find(p => p.id === targetId) || getActiveDomainPack();
+  dpSelectedPackId = fallback.id;
+  dpDraftPack = JSON.parse(JSON.stringify(fallback));
+  showDpBuilderErrors([]);
+  renderDomainPackRegistryList();
+  renderDomainPackEditor();
+  setDpBuilderStatus(wasBuiltIn ? `Restored "${fallback.name}" to built-in defaults.` : "Deleted custom Domain Pack.", "info");
+}
+
+function initDomainPackUi() {
+  const swBtn = document.getElementById("domainPackSwitcherBtn");
+  const swWrap = document.getElementById("domainPackSwitcherWrap");
+  const openBtn = document.getElementById("openDomainPackBuilderBtn");
+  const closeBtn = document.getElementById("domainPackCloseBtn");
+  const backdrop = document.getElementById("domainPackModal");
+
+  if (swBtn) {
+    swBtn.onclick = ev => {
+      ev.stopPropagation();
+      domainPackPopoverOpen = !domainPackPopoverOpen;
+      renderDomainPackPopover();
+    };
+  }
+  document.addEventListener("click", ev => {
+    if (domainPackPopoverOpen && swWrap && !swWrap.contains(ev.target)) {
+      domainPackPopoverOpen = false;
+      renderDomainPackPopover();
+    }
+  });
+  document.addEventListener("keydown", ev => {
+    if (ev.key === "Escape") {
+      if (domainPackPopoverOpen) {
+        domainPackPopoverOpen = false;
+        renderDomainPackPopover();
+      }
+      if (domainPackModalOpen) {
+        closeDomainPackModal();
+      }
+    }
+  });
+
+  if (openBtn) openBtn.onclick = () => openDomainPackModal(activeDomainPackId);
+  if (closeBtn) closeBtn.onclick = () => closeDomainPackModal();
+  if (backdrop) {
+    backdrop.addEventListener("click", ev => {
+      if (ev.target === backdrop) closeDomainPackModal();
+    });
+  }
+
+  const newPackBtn = document.getElementById("dpNewPackBtn");
+  if (newPackBtn) {
+    newPackBtn.onclick = () => {
+      dpSelectedPackId = "";
+      dpDraftPack = createBlankCustomPackDraft();
+      showDpBuilderErrors([]);
+      setDpBuilderStatus("");
+      renderDomainPackRegistryList();
+      renderDomainPackEditor();
+      document.getElementById("dpFieldName")?.focus();
+    };
+  }
+
+  const addSlotBtn = document.getElementById("dpAddSlotBtn");
+  if (addSlotBtn) {
+    addSlotBtn.onclick = () => {
+      const draft = collectBuilderFormToDraft();
+      if (draft.workspaceSlots.length >= MAX_PACK_SLOTS) return;
+      const existingIds = new Set(draft.workspaceSlots.map(s => s.id));
+      let n = draft.workspaceSlots.length + 1;
+      let nextId = `slot_${n}`;
+      while (existingIds.has(nextId)) {
+        n += 1;
+        nextId = `slot_${n}`;
+      }
+      draft.workspaceSlots.push(
+        normalizePackSlot(
+          {
+            id: nextId,
+            label: `Workspace Slot ${n}`,
+            shortLabel: `Slot ${n}`,
+            accent: "#2563eb",
+            description: "Additional Google Workspace account slot.",
+            keywords: [nextId],
+          },
+          draft.workspaceSlots.length
+        )
+      );
+      dpDraftPack = draft;
+      renderDomainPackSlotsEditor();
+    };
+  }
+
+  const addMsBtn = document.getElementById("dpAddMilestoneBtn");
+  if (addMsBtn) {
+    addMsBtn.onclick = () => {
+      const draft = collectBuilderFormToDraft();
+      if (draft.milestones.length >= 3) return;
+      const future = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
+      draft.milestones.push({ label: `Milestone ${draft.milestones.length + 1}`, targetDateIso: future });
+      dpDraftPack = draft;
+      renderDomainPackMilestonesEditor();
+    };
+  }
+
+  const dupBtn = document.getElementById("dpDuplicateBtn");
+  if (dupBtn) {
+    dupBtn.onclick = async () => {
+      const draft = collectBuilderFormToDraft();
+      const baseForDup = normalizeDomainPack(draft);
+      const clone = duplicateDomainPack(baseForDup, domainPacksList);
+      try {
+        const res = await fetchDomainPackApi("item", {
+          method: "PUT",
+          id: clone.id,
+          body: clone,
+        });
+        if (res?.ok && Array.isArray(res.data?.packs)) {
+          applyDomainPackRegistryResponse(res.data, { persistLocal: true, renderUi: true });
+        } else {
+          const nextCustom = domainPacksList.filter(p => !p.isBuiltIn || p.hasOverride).concat(clone);
+          const merged = mergeDomainPacksRegistry(nextCustom, activeDomainPackId);
+          domainPacksList = merged.packs;
+          saveLocalDomainPacksRegistry();
+        }
+      } catch {
+        const nextCustom = domainPacksList.filter(p => !p.isBuiltIn || p.hasOverride).concat(clone);
+        const merged = mergeDomainPacksRegistry(nextCustom, activeDomainPackId);
+        domainPacksList = merged.packs;
+        saveLocalDomainPacksRegistry();
+      }
+      const savedClone = domainPacksList.find(p => p.id === clone.id) || clone;
+      dpSelectedPackId = savedClone.id;
+      dpDraftPack = JSON.parse(JSON.stringify(savedClone));
+      showDpBuilderErrors([]);
+      renderDomainPackRegistryList();
+      renderDomainPackEditor();
+      setDpBuilderStatus(`Duplicated into "${savedClone.name}".`, "ok");
+    };
+  }
+
+  const expJsonBtn = document.getElementById("dpExportJsonBtn");
+  if (expJsonBtn) {
+    expJsonBtn.onclick = () => {
+      const norm = normalizeDomainPack(collectBuilderFormToDraft());
+      downloadDomainPackFile(
+        `${norm.id || "domain-pack"}.domain-pack.json`,
+        "application/json;charset=utf-8",
+        serializeDomainPackToJson(norm)
+      );
+      setDpBuilderStatus(`Exported ${norm.id}.domain-pack.json.`, "ok");
+    };
+  }
+
+  const expMdBtn = document.getElementById("dpExportMdBtn");
+  if (expMdBtn) {
+    expMdBtn.onclick = () => {
+      const norm = normalizeDomainPack(collectBuilderFormToDraft());
+      downloadDomainPackFile(
+        `${norm.id || "domain-pack"}.domain-pack.md`,
+        "text/markdown;charset=utf-8",
+        serializeDomainPackToMarkdown(norm)
+      );
+      setDpBuilderStatus(`Exported ${norm.id}.domain-pack.md.`, "ok");
+    };
+  }
+
+  const toggleImpBtn = document.getElementById("dpToggleImportBtn");
+  const impDrawer = document.getElementById("dpImportDrawer");
+  const impCloseBtn = document.getElementById("dpImportCloseBtn");
+  const impErr = document.getElementById("dpImportError");
+  const impTa = document.getElementById("dpImportTextarea");
+  const impFileBtn = document.getElementById("dpImportFileBtn");
+  const impFileInput = document.getElementById("dpImportFileInput");
+  const impSubmitBtn = document.getElementById("dpImportSubmitBtn");
+
+  const setImportErr = (msg = "") => {
+    if (!impErr) return;
+    impErr.textContent = msg;
+    impErr.classList.toggle("hidden", !msg);
+  };
+
+  if (toggleImpBtn && impDrawer) {
+    toggleImpBtn.onclick = () => {
+      dpImportOpen = !dpImportOpen;
+      impDrawer.classList.toggle("hidden", !dpImportOpen);
+      toggleImpBtn.setAttribute("aria-expanded", dpImportOpen ? "true" : "false");
+      setImportErr("");
+      if (dpImportOpen) impTa?.focus();
+    };
+  }
+  if (impCloseBtn && impDrawer) {
+    impCloseBtn.onclick = () => {
+      dpImportOpen = false;
+      impDrawer.classList.add("hidden");
+      if (toggleImpBtn) toggleImpBtn.setAttribute("aria-expanded", "false");
+      setImportErr("");
+    };
+  }
+  if (impFileBtn && impFileInput) {
+    impFileBtn.onclick = () => impFileInput.click();
+    impFileInput.onchange = async ev => {
+      const f = ev.target?.files?.[0];
+      if (!f) return;
+      try {
+        if (impTa) impTa.value = await f.text();
+        setImportErr("");
+      } catch {
+        setImportErr("Unable to read selected file.");
+      } finally {
+        ev.target.value = "";
+      }
+    };
+  }
+  if (impSubmitBtn) {
+    impSubmitBtn.onclick = async () => {
+      const rawText = impTa?.value || "";
+      const parsed = parseDomainPackImport(rawText);
+      if (!parsed.ok) {
+        setImportErr((parsed.errors || [parsed.error || "Invalid Domain Pack format."]).join(" "));
+        return;
+      }
+      const imported = normalizeDomainPack(parsed.pack);
+      if (isBuiltInDomainPackId(imported.id)) {
+        imported.isBuiltIn = true;
+        imported.hasOverride = true;
+      }
+      try {
+        const res = await fetchDomainPackApi("import", {
+          method: "POST",
+          body: { text: rawText, activate: true },
+        });
+        if (res && !res.ok) {
+          setImportErr((res.data?.errors || [res.data?.error || `Import failed (HTTP ${res.status})`]).join(" "));
+          return;
+        }
+        if (res?.ok && Array.isArray(res.data?.packs)) {
+          applyDomainPackRegistryResponse(res.data, { persistLocal: true, renderUi: true });
+        } else {
+          const nextCustom = domainPacksList
+            .filter(p => (!p.isBuiltIn || p.hasOverride) && p.id !== imported.id)
+            .concat(imported);
+          const merged = mergeDomainPacksRegistry(nextCustom, imported.id);
+          domainPacksList = merged.packs;
+          activeDomainPackId = merged.activePackId;
+          saveLocalDomainPacksRegistry();
+          applyActiveDomainPackToUi();
+        }
+      } catch {
+        const nextCustom = domainPacksList
+          .filter(p => (!p.isBuiltIn || p.hasOverride) && p.id !== imported.id)
+          .concat(imported);
+        const merged = mergeDomainPacksRegistry(nextCustom, imported.id);
+        domainPacksList = merged.packs;
+        activeDomainPackId = merged.activePackId;
+        saveLocalDomainPacksRegistry();
+        applyActiveDomainPackToUi();
+      }
+      dpSelectedPackId = imported.id;
+      const savedPack = domainPacksList.find(p => p.id === imported.id) || imported;
+      dpDraftPack = JSON.parse(JSON.stringify(savedPack));
+      dpImportOpen = false;
+      impDrawer?.classList.add("hidden");
+      if (impTa) impTa.value = "";
+      setImportErr("");
+      showDpBuilderErrors([]);
+      renderDomainPackRegistryList();
+      renderDomainPackEditor();
+      setDpBuilderStatus(`Imported & activated "${savedPack.name}".`, "ok");
+    };
+  }
+
+  const saveBtn = document.getElementById("dpSavePackBtn");
+  if (saveBtn) saveBtn.onclick = () => void saveDomainPackFromBuilder();
+
+  const activateBtn = document.getElementById("dpActivateBtn");
+  if (activateBtn) {
+    activateBtn.onclick = async () => {
+      if (!dpSelectedPackId) {
+        showDpBuilderErrors(["Save this custom Domain Pack before setting it active."]);
+        return;
+      }
+      await switchActiveDomainPack(dpSelectedPackId);
+      renderDomainPackRegistryList();
+      renderDomainPackEditor();
+      setDpBuilderStatus(`Activated "${getActiveDomainPack().name}".`, "ok");
+    };
+  }
+
+  const resetOrDelBtn = document.getElementById("dpResetOrDeleteBtn");
+  if (resetOrDelBtn) {
+    resetOrDelBtn.onclick = () => void deleteOrResetDomainPackFromBuilder();
+  }
+}
+
+// =========================================================================
 // Sticky Mix Bar & Listeners
 // =========================================================================
 function getSelectedUrls() {
@@ -23060,12 +24192,13 @@ document.getElementById("photoSearchInput").onchange = async ev => {
   ev.target.value = "";
 };
 
+initDomainPackUi();
 renderQuick();
 renderExamTabs();
 renderTabs();
 renderList();
 renderSemantic();
-renderJourney();
+applyActiveDomainPackToUi({ skipSwitchChecks: true });
 refreshStudioNavBadge();
 syncKeysNavBadge();
 initAuthWorkspaceModalListeners();
@@ -23074,6 +24207,7 @@ initPwaLifecycle();
 updateTopbarAuthBadge();
 initProactivePolicyBindings();
 renderQbatControlsUI();
+void hydrateDomainPacksFromServer();
 
 try {
   const urlParams = new URLSearchParams(window.location.search || "");

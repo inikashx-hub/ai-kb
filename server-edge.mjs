@@ -69,6 +69,14 @@ import {
 
 import { isValidAgentRunId } from './server-runs.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
+import {
+  DEFAULT_DOMAIN_PACK_ID,
+  getBuiltInDomainPack,
+  isBuiltInDomainPackId,
+  mergeDomainPacksRegistry,
+  parseDomainPackImport,
+  validateDomainPackCandidate,
+} from './web/lib/domain-packs-core.mjs';
 
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
 
@@ -231,6 +239,12 @@ export function createLocalEdgeRouter({
       ticket TEXT PRIMARY KEY,
       expires_at_ms INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS domain_packs (
+      id TEXT PRIMARY KEY,
+      is_builtin_override INTEGER NOT NULL DEFAULT 0,
+      data_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   const getMeta = (key, fallback = '') => {
@@ -353,6 +367,143 @@ export function createLocalEdgeRouter({
     } catch {
       return [];
     }
+  };
+
+  let cachedMentorProfile = null;
+  const readDiskMentorProfile = () => {
+    if (cachedMentorProfile !== null) return cachedMentorProfile;
+    try {
+      const p = path.resolve(realRoot, 'mentor-profile.md');
+      cachedMentorProfile = fs.existsSync(p) ? fs.readFileSync(p, 'utf8').trim() : '';
+    } catch {
+      cachedMentorProfile = '';
+    }
+    return cachedMentorProfile;
+  };
+
+  const getDomainPacksState = () => {
+    const rows = db.prepare('SELECT id, is_builtin_override, data_json, updated_at FROM domain_packs ORDER BY updated_at ASC').all();
+    const stored = [];
+    let sbiOverridden = false;
+    for (const r of rows) {
+      try {
+        const parsed = JSON.parse(r.data_json);
+        if (parsed && typeof parsed === 'object') {
+          if (r.id === DEFAULT_DOMAIN_PACK_ID) sbiOverridden = true;
+          stored.push({ ...parsed, id: r.id, updatedAt: r.updated_at });
+        }
+      } catch {}
+    }
+    const activePackId = getMeta('activeDomainPackId', DEFAULT_DOMAIN_PACK_ID) || DEFAULT_DOMAIN_PACK_ID;
+    const merged = mergeDomainPacksRegistry(stored, activePackId);
+    if (!sbiOverridden) {
+      const diskMentor = readDiskMentorProfile();
+      if (diskMentor) {
+        merged.packs = merged.packs.map(p =>
+          p.id === DEFAULT_DOMAIN_PACK_ID
+            ? {
+                ...p,
+                persona: {
+                  ...p.persona,
+                  coordinatorPrompt: diskMentor,
+                },
+              }
+            : p
+        );
+        if (merged.activePack.id === DEFAULT_DOMAIN_PACK_ID) {
+          merged.activePack = merged.packs.find(p => p.id === DEFAULT_DOMAIN_PACK_ID) || merged.activePack;
+        }
+      }
+    }
+    return merged;
+  };
+
+  const getActiveDomainPack = (requestedId = '') => {
+    const state = getDomainPacksState();
+    const target = String(requestedId || '').trim().toLowerCase();
+    if (target) {
+      return state.packs.find(p => p.id === target) || state.activePack;
+    }
+    return state.activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
+  };
+
+  const setActiveDomainPackId = (packId = '') => {
+    const state = getDomainPacksState();
+    const target = String(packId || '').trim().toLowerCase();
+    const found = state.packs.find(p => p.id === target);
+    if (!found) {
+      return { ok: false, status: 404, error: `Domain Pack "${packId}" not found.` };
+    }
+    const nowIso = new Date().toISOString();
+    setMeta('activeDomainPackId', found.id, nowIso);
+    bumpRevision(nowIso);
+    const nextState = getDomainPacksState();
+    emitBroadcast({ type: 'domain_packs_updated', activePackId: nextState.activePackId });
+    return { ok: true, ...nextState };
+  };
+
+  const upsertDomainPack = (rawPack = {}, targetId = '') => {
+    const src = rawPack && typeof rawPack === 'object' ? { ...rawPack } : {};
+    if (targetId && !src.id) src.id = targetId;
+    const checked = validateDomainPackCandidate(src);
+    if (!checked.ok) {
+      return { ok: false, status: 400, errors: checked.errors, error: checked.errors.join(' ') };
+    }
+    const pack = checked.pack;
+    const nowIso = new Date().toISOString();
+    const isBuiltIn = isBuiltInDomainPackId(pack.id);
+    const toStore = {
+      ...pack,
+      isBuiltIn,
+      hasOverride: isBuiltIn,
+      updatedAt: nowIso,
+    };
+    db.prepare(
+      'INSERT INTO domain_packs (id, is_builtin_override, data_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET is_builtin_override=excluded.is_builtin_override, data_json=excluded.data_json, updated_at=excluded.updated_at'
+    ).run(pack.id, isBuiltIn ? 1 : 0, JSON.stringify(toStore), nowIso);
+    if (src.activate === true) {
+      setMeta('activeDomainPackId', pack.id, nowIso);
+    }
+    bumpRevision(nowIso);
+    const nextState = getDomainPacksState();
+    emitBroadcast({ type: 'domain_packs_updated', activePackId: nextState.activePackId });
+    return {
+      ok: true,
+      pack: nextState.packs.find(p => p.id === pack.id) || toStore,
+      ...nextState,
+    };
+  };
+
+  const deleteOrResetDomainPack = (packId = '') => {
+    const cleanId = String(packId || '').trim().toLowerCase();
+    if (!cleanId) {
+      return { ok: false, status: 400, error: 'Pack ID is required.' };
+    }
+    const isBuiltIn = isBuiltInDomainPackId(cleanId);
+    const info = db.prepare('DELETE FROM domain_packs WHERE id = ?').run(cleanId);
+    if (!isBuiltIn && info.changes === 0) {
+      return { ok: false, status: 404, error: `Domain Pack "${cleanId}" not found.` };
+    }
+    const nowIso = new Date().toISOString();
+    if (!isBuiltIn && getMeta('activeDomainPackId', DEFAULT_DOMAIN_PACK_ID) === cleanId) {
+      setMeta('activeDomainPackId', DEFAULT_DOMAIN_PACK_ID, nowIso);
+    }
+    bumpRevision(nowIso);
+    const nextState = getDomainPacksState();
+    emitBroadcast({ type: 'domain_packs_updated', activePackId: nextState.activePackId });
+    return {
+      ok: true,
+      action: isBuiltIn ? 'reset_builtin' : 'deleted_custom',
+      ...nextState,
+    };
+  };
+
+  const importDomainPack = (rawText = '', { activate = false } = {}) => {
+    const parsed = parseDomainPackImport(rawText);
+    if (!parsed.ok) {
+      return { ok: false, status: 400, errors: parsed.errors, error: parsed.errors.join(' ') };
+    }
+    return upsertDomainPack({ ...parsed.pack, activate });
   };
 
   const getStandingRulesSnapshot = (nowMs = Date.now()) => {
@@ -890,11 +1041,13 @@ export function createLocalEdgeRouter({
     if (typeof dispatchBackgroundTurn === 'function' && hasGeminiKeys()) {
       const threadId = fu.thread_id || 'thread-coordinator';
       const role = fu.target_role === 'coordinator' ? 'coordinator' : 'worker';
+      const activePack = getActiveDomainPack();
       dispatchBackgroundTurn({
         threadId,
         threadRole: role,
-        topicScope: 'SBI PO 2027 Proactive Follow-Up',
+        topicScope: `${activePack.name || 'Workspace'} Proactive Follow-Up`,
         goalPrompt: `[Scheduled Follow-Up: ${fu.reason || 'Proactive check-in'}]\n\n${fu.prompt}`,
+        domainPackId: activePack.id,
         isAutonomous: true,
         onSettled: ({ fullText = '', error = '' }) => {
           const settledStatus = error ? 'failed' : 'completed';
@@ -1086,6 +1239,7 @@ export function createLocalEdgeRouter({
     } catch {}
 
     if (typeof dispatchBackgroundTurn === 'function' && hasGeminiKeys()) {
+      const activePack = getActiveDomainPack();
       const dispatched = dispatchBackgroundTurn({
         threadId,
         threadRole: role,
@@ -1094,6 +1248,7 @@ export function createLocalEdgeRouter({
         routineId: r.id,
         notifyMode: r.notify_mode || 'always',
         allowedConnectors,
+        domainPackId: activePack.id,
         isAutonomous: true,
         onSettled: ({ fullText, toolCalls = [], error = '' }) => {
           const settledAt = new Date().toISOString();
@@ -1296,6 +1451,7 @@ export function createLocalEdgeRouter({
         auditLog: getProactiveAuditLog(),
       },
       standingRules: getStandingRulesSnapshot(),
+      domainPacks: getDomainPacksState(),
       vaultConnected: false,
     };
   };
@@ -1659,6 +1815,13 @@ export function createLocalEdgeRouter({
     if (Array.isArray(body.standingRules)) saveStandingRules(body.standingRules, nowIso);
     if (Array.isArray(body.standingRuleAudit)) {
       setMeta('standingRuleAuditJson', JSON.stringify(normalizeStandingRuleAuditLog(body.standingRuleAudit)), nowIso);
+    }
+    if (typeof body.activeDomainPackId === 'string' && body.activeDomainPackId.trim()) {
+      const packsNow = getDomainPacksState().packs;
+      const cleanId = body.activeDomainPackId.trim().toLowerCase();
+      if (packsNow.some(p => p.id === cleanId)) {
+        setMeta('activeDomainPackId', cleanId, nowIso);
+      }
     }
 
     if (Array.isArray(body.threads)) {
@@ -2229,6 +2392,42 @@ export function createLocalEdgeRouter({
     res.json({ ok: true, evaluation });
   });
 
+  router.get('/domain-packs', requireAuth, (_req, res) => {
+    res.json({ ok: true, ...getDomainPacksState() });
+  });
+
+  router.post('/domain-packs/active', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const out = setActiveDomainPackId(String(body.packId || body.id || ''));
+    if (!out.ok) return res.status(out.status || 400).json(out);
+    return res.json(out);
+  });
+
+  router.put('/domain-packs/:id', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const out = upsertDomainPack(body, String(req.params.id || ''));
+    if (!out.ok) return res.status(out.status || 400).json(out);
+    return res.json(out);
+  });
+
+  router.delete('/domain-packs/:id', requireAuth, (req, res) => {
+    const out = deleteOrResetDomainPack(String(req.params.id || ''));
+    if (!out.ok) return res.status(out.status || 404).json(out);
+    return res.json(out);
+  });
+
+  router.post('/domain-packs/import', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const rawText = typeof body.rawText === 'string'
+      ? body.rawText
+      : (typeof body.text === 'string'
+        ? body.text
+        : (typeof body.content === 'string' ? body.content : JSON.stringify(body.pack || body)));
+    const out = importDomainPack(rawText, { activate: body.activate === true });
+    if (!out.ok) return res.status(out.status || 400).json(out);
+    return res.json(out);
+  });
+
   let schedulerTimer = null;
   if (startScheduler) {
     schedulerTimer = setInterval(() => {
@@ -2304,6 +2503,12 @@ export function createLocalEdgeRouter({
     deleteStandingRule,
     recordStandingRuleDecision,
     evaluateStandingRuleForTool,
+    getDomainPacksState,
+    getActiveDomainPack,
+    setActiveDomainPackId,
+    upsertDomainPack,
+    deleteOrResetDomainPack,
+    importDomainPack,
     getScheduleDigest: () => {
       const row = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
       try { return row ? JSON.parse(row.content) : null; } catch { return null; }
