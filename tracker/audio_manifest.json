@@ -1,6 +1,40 @@
 {
-  "last_generated_date": "2026-12-12",
+  "last_generated_date": "2026-12-14",
   "tracks": [
+    {
+      "id": "daily-briefing-2026-12-14",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Baseline Diagnostic and Trap Drill Strategy",
+      "date": "2026-12-14",
+      "topics": [
+        "Phase 1 Foundation",
+        "Mixture and Alligation",
+        "Data Sufficiency",
+        "Syllogism Traps",
+        "English Comparative Grammar"
+      ],
+      "script_model": "gemini-3.5-flash-lite:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-14.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-14.mp3",
+      "transcript": [
+        "Host: Welcome back to your daily SBI PO 2027 prep sprint. We are two hundred forty four days away from prelims, and today is an exciting baseline diagnostic session to kick off our foundation phase.",
+        "Mentor: Exactly. A fresh slate means zero logged mistakes yet, but we treat today with utmost seriousness. We are locking in our baseline across quant, reasoning, and semantic English rules.",
+        "Host: Let us break down the drills on the table. We have a tricky mixture problem with variable base fractions, a data sufficiency puzzle, and some advanced syllogisms featuring only a few clauses.",
+        "Mentor: For the mixture problem, your five second trigger must be tracking the exact ratio after each extraction and replacement cycle. Never let variable changes confuse your base volume calculations.",
+        "Host: That makes total sense. And what about our recent semantic insights from English grammar, especially around comparisons and adjectives?",
+        "Mentor: Spot on. Always compare like with like, and remember that exclusive comparatives require words like other or else to maintain absolute grammatical precision and avoid silly exam traps.",
+        "Host: That is a massive score saver. When tackling data sufficiency or the complex mains blood relation case eliminations, how should candidates approach their scratchpads today?",
+        "Mentor: Write down your exact thought process and chosen trigger before scrolling down to solutions. If you skip writing your logic, you will keep falling for hidden cognitive traps under pressure.",
+        "Host: Since there are no interval drills due today, every ounce of our focus goes into mastering these targeted trap drills and locking in our core concepts.",
+        "Mentor: Dive straight into the diagnostic right now. Log every misstep, build your optimal triggers, and let us dominate SBI PO twenty twenty seven."
+      ],
+      "size_kb": 598.0,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-14.mp3"
+    },
     {
       "id": "interview-drill-2026-12-12",
       "kind": "interview",
@@ -201,5 +235,5 @@
       "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-10.mp3"
     }
   ],
-  "updated_at": "2026-12-12T05:06:03Z"
+  "updated_at": "2026-12-14T10:38:47Z"
 }

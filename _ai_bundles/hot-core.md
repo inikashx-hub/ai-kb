@@ -28,7 +28,7 @@
 
 # Weak Areas & Mistake Radar
 
-> Auto-generated on `2026-12-12` | Tracked Mistakes: **0**
+> Auto-generated on `2026-12-14` | Tracked Mistakes: **0**
 
 ## 🔥 Due Today for Spaced Revision
 - No interval drills due today; focus on top recurring weak topics below.
@@ -47,7 +47,7 @@
 
 # Mock Scoreboard (SBI PO)
 
-> Updated `2026-12-12` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
+> Updated `2026-12-14` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
 
 | Date | Platform | Exam | Score | Percentile | Weakest Area |
 |---|---|---|---|---|---|
@@ -67,10 +67,10 @@
 
 # SBI PO Preparation Timeline
 
-- **Current Date (Asia/Kolkata):** 2026-12-12
+- **Current Date (Asia/Kolkata):** 2026-12-14
 - **Active Exams:** sbi-po
-- **Days to Prelims (2027-08-15):** **246 days**
-- **Days to Mains (2027-09-20):** **282 days**
+- **Days to Prelims (2027-08-15):** **244 days**
+- **Days to Mains (2027-09-20):** **280 days**
 - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI
 - **Total Study Distilled Chats:** 1
 
@@ -82,185 +82,169 @@
 ---
 ## FILE: `core/Daily Practice Brief.md`
 
-# Daily Think-First Practice Brief (2026-12-12)
+# Daily Think-First Practice Brief (2026-12-14)
 
-> **Phase 1 Calibration (246 Days to Prelims | 282 Days to Mains):** Since no mocks or mistake logs are recorded yet, today's brief acts as your **baseline cognitive trap detector** across Quant, Reasoning, English, and Banking Awareness.
-> **Rule:** Attempt Sections 1 and 2 on paper first. Write down *why* you chose or eliminated an option before scrolling to Section 3.
+**Phase 1 Calibration (244 Days to Prelims | 280 Days to Mains):** Your Mistake Radar and Mock Scoreboard are currently fresh slates. Treat today's drills as your baseline diagnostic—**write down your exact thought process and chosen trigger before scrolling to Section 3**, then log any traps you fell for.
 
 ---
 
 ## 1. 5 Targeted Trap Drills (Attempt & write your thought process first)
 
-### Drill 1 — Quant (Profit, Loss & Markup Calibration)
-A trader marks an article $x\%$ above its cost price and sells it after offering two successive discounts of $10\%$ and $20\%$, thereby earning an overall profit of $8\%$. What would his profit percentage be if he instead offered a single discount of $\frac{x}{2}\%$ on the marked price?
-- (A) $10\%$
-- (B) $12.5\%$
-- (C) $15\%$
-- (D) $25\%$
-- (E) None of these
+### Drill 1 — Quant (Arithmetic: Mixture & Variable Base)
+A vessel contains a mixture of milk and water in the ratio $5:3$. Exactly $24$ liters of the mixture is drawn out and replaced with $24$ liters of water. Subsequently, $20\%$ of the *resulting* mixture is drawn out and replaced with pure milk, making the final ratio of milk to water $11:9$. Find the initial quantity of water in the vessel.
+- (A) $24\text{ L}$
+- (B) $30\text{ L}$
+- (C) $36\text{ L}$
+- (D) $45\text{ L}$
+- (E) $50\text{ L}$
 
-*Write your thought process first:* What is the trap when converting successive discounts to a markup percentage?
+### Drill 2 — Quant (Data Sufficiency: Algebraic Domain & Sign)
+Is $a^2 + b^2 > 2ab$?
+- **Statement I:** $a = 2b - 3$, where $b$ is a real number.
+- **Statement II:** $a$ and $b$ are non-zero real numbers such that $a \times b < 0$.
 
----
+Choose the correct option:
+- (A) Statement I alone is sufficient, while Statement II alone is not.
+- (B) Statement II alone is sufficient, while Statement I alone is not.
+- (C) Either Statement I alone or Statement II alone is sufficient.
+- (D) Both Statements I and II together are necessary.
+- (E) Neither Statement I nor Statement II is sufficient.
 
-### Drill 2 — Quant (Data Sufficiency — Real Number Domain)
-Is $x > y$, given that $x$ and $y$ are real numbers?
-- **Statement I:** $x^2 - y^2 > 0$
-- **Statement II:** $x^3 - y^3 > 0$
-
-Choose:
-- (A) Statement I alone is sufficient
-- (B) Statement II alone is sufficient
-- (C) Both statements together are sufficient
-- (D) Either Statement I alone or Statement II alone is sufficient
-- (E) Neither Statement I nor Statement II is sufficient
-
-*Write your thought process first:* Did you test negative numbers, fractions, and mixed signs for both statements?
-
----
-
-### Drill 3 — Reasoning (Syllogism — "Only a Few" + Possibility)
+### Drill 3 — Reasoning (Syllogism: "Only a few" & "Can never be")
 **Statements:**
-- Only a few Bonds are Shares.
-- All Shares are Debentures.
-- No Debenture is an Equity.
+- Only a few Ledgers are Audits.
+- No Audit is a Balance.
+- All Balances are Credits.
 
 **Conclusions:**
-- **I.** All Bonds can be Debentures.
-- **II.** Some Shares are not Equities is a possibility.
+- I. All Ledgers being Credits is a possibility.
+- II. Some Audits can never be Credits.
+- III. All Audits being Ledgers is a possibility.
 
-Choose:
-- (A) Only Conclusion I follows
-- (B) Only Conclusion II follows
-- (C) Either I or II follows
-- (D) Neither I nor II follows
-- (E) Both I and II follow
+Choose the correct option:
+- (A) Only I follows
+- (B) Only I and III follow
+- (C) Only II and III follow
+- (D) Only I and II follow
+- (E) All I, II, and III follow
 
-*Write your thought process first:* Check whether "Only a few" restricts the superset (`Debentures`), and check whether Conclusion II is a possibility or a certainty.
-
----
-
-### Drill 4 — Reasoning (Blood Relations — Gender & Sibling Assumptions)
-In a family of 6 members ($A, B, C, D, E, F$) spanning 3 generations, there are exactly two married couples.
-- $A$ is the father of $C$, who is unmarried.
-- $E$ is the grandmother of $D$.
-- $C$ is the only son of $A$.
-- $F$ is the brother-in-law of $C$.
-- $B$ is the mother of $D$.
-
-How is $C$ related to $D$?
-- (A) Paternal Uncle
-- (B) Maternal Uncle
+### Drill 4 — Reasoning (Mains Blood Relation: Case Elimination)
+In a family of $7$ members ($A, B, C, D, E, F, G$) spanning three generations, there are exactly two married couples, and every mentioned sibling belongs to these $7$ members. $C$ is the only daughter of $A$. $A$ has only two children, one of whom is $B$. $E$ is the sister-in-law of $C$. $F$ is the nephew of $B$, who is unmarried. $D$ is the father-in-law of $G$. How is $G$ related to $F$?
+- (A) Mother
+- (B) Uncle
 - (C) Father
 - (D) Grandfather
 - (E) Cannot be determined
 
-*Write your thought process first:* Does "only son" mean "only child"? How does $C$ being unmarried lock in the second couple?
+### Drill 5 — English (RC Inference & Distortion Trap)
+*Read the excerpt carefully:*
+> Over the past decade, mid-sized regional banks have aggressively digitized customer onboarding to match fintech competitors. While branch footfall for routine transactions dropped by $40\%$, overall operating expenses barely budged because legacy core-banking maintenance and cybersecurity compliance costs surged proportionally.
 
----
-
-### Drill 5 — English (Grammar & Structure — Dual-Trap Error Spotting)
-Identify the segment containing a grammatical error, or choose `(E) No error`.
-
-*(A) Neither the geopolitical disruptions in supply chains / (B) nor the persistent rise in food prices / (C) have deterred the central bank from / (D) maintaining its accommodative stance. / (E) No error*
-
-*Write your thought process first:* Identify the true subject governing the verb in `(C)` before reading the noun immediately preceding it.
+Which of the following can be **validly inferred** from the passage?
+- (A) Digitizing customer onboarding failed to reduce the transaction volume at physical branches.
+- (B) Regional banks would have lowered operating expenses if they had avoided fintech competition.
+- (C) Savings from reduced branch traffic were largely neutralized by rising technology and compliance overheads.
+- (D) Legacy core-banking systems are fundamentally incompatible with modern cybersecurity standards.
+- (E) Customer acquisition rates at regional banks remained stagnant despite aggressive digitization.
 
 ---
 
 ## 2. 3 PYQ-Pattern GA / Banking Questions
 
-### GA-1 — Priority Sector Lending (PSL) Norms
-Under the Reserve Bank of India's Priority Sector Lending (PSL) Master Directions, what is the overall PSL target (as a percentage of Adjusted Net Bank Credit or Credit Equivalent of Off-Balance Sheet Exposure, whichever is higher) mandated for **Small Finance Banks (SFBs)** and **Regional Rural Banks (RRBs)**?
-- (A) $40\%$
-- (B) $50\%$
-- (C) $60\%$
-- (D) $75\%$
-- (E) $32\%$
+### Q1. RBI Monetary Policy & Liquidity Tools
+Consider the following statements regarding the **Standing Deposit Facility (SDF)** introduced by the Reserve Bank of India:
+- I. SDF enables the RBI to absorb excess liquidity from eligible institutions without offering government securities as collateral.
+- II. The SDF rate serves as the floor of the Liquidity Adjustment Facility (LAF) corridor, replacing the fixed reverse repo rate in that role.
+- III. Balances held by banks with the RBI under SDF are eligible for inclusion in their **Cash Reserve Ratio (CRR)** maintenance.
 
----
+Which of the above statements is/are **correct**?
+- (A) Only I
+- (B) Only I and II
+- (C) Only II and III
+- (D) Only I and III
+- (E) All I, II, and III
 
-### GA-2 — Monetary Policy Operations (Standing Deposit Facility)
-Which of the following statements accurately distinguishes the **Standing Deposit Facility (SDF)** from the **Fixed Rate Reverse Repo (FRRR)** in the RBI's Liquidity Adjustment Facility (LAF) framework?
-- (A) SDF is used to inject liquidity into the banking system, whereas Reverse Repo absorbs liquidity.
-- (B) SDF allows the RBI to absorb excess liquidity **without** providing government securities as collateral to banks.
-- (C) SDF rate is always kept higher than the Repo rate to penalize excess borrowing.
-- (D) Only Regional Rural Banks and Co-operative Banks are eligible to participate in SDF.
-- (E) SDF requires a minimum lock-in period of 14 days.
+### Q2. Priority Sector Lending (PSL) Norms
+Which of the following statements regarding **Priority Sector Lending (PSL)** guidelines in India is/are **incorrect**?
+- I. Domestic scheduled commercial banks must allocate at least $40\%$ of their Adjusted Net Bank Credit (ANBC) or Credit Equivalent Amount of Off-Balance Sheet Exposure (CEOBE), whichever is higher, to the priority sector.
+- II. Small Finance Banks (SFBs) are mandated to meet an overall PSL target of $75\%$ of their ANBC.
+- III. Regional Rural Banks (RRBs) have an overall PSL target of $40\%$ of their ANBC, identical to foreign banks with $20$ or more branches.
 
----
+Choose the correct option:
+- (A) Only I
+- (B) Only II
+- (C) Only III
+- (D) Only I and III
+- (E) Only II and III
 
-### GA-3 — Deposit Insurance (DICGC Coverage Rules)
-With reference to the **Deposit Insurance and Credit Guarantee Corporation (DICGC)**, consider the following statements:
-1. Each depositor in a bank is insured up to a maximum of ₹5 lakh for both principal and interest combined, held in the same right and same capacity.
-2. Deposits of Foreign Governments, Central/State Governments, and inter-bank deposits are **not** covered by DICGC insurance.
-3. DICGC is a wholly-owned subsidiary of the Ministry of Finance, Government of India.
-
-Which of the statements given above is/are **correct**?
-- (A) 1 only
-- (B) 1 and 2 only
-- (C) 2 and 3 only
-- (D) 1 and 3 only
-- (E) 1, 2, and 3
+### Q3. Deposit Insurance Framework (DICGC)
+Under the Deposit Insurance and Credit Guarantee Corporation (DICGC) Act, which of the following deposits is **NOT** covered by the ₹5 lakh deposit insurance protection?
+- (A) Savings and Fixed Deposits held by individuals in Regional Rural Banks (RRBs)
+- (B) Deposits held by Non-Resident Indians (NRIs) in NRE/NRO accounts with scheduled commercial banks in India
+- (C) Deposits held by a State Government or the Central Government with an insured commercial bank
+- (D) Deposits held by individuals in RBI-regulated Urban Co-operative Banks (UCBs)
+- (E) Recurring deposits held jointly by two individuals in a Small Finance Bank
 
 ---
 
 ## 3. Verification & Optimal 5-Second Triggers
 
-### Verification — Section 1 (Trap Drills)
+### Trap Drills — Answers & Triggers
 
-1. **Drill 1 Answer: (B) $12.5\%$**
-   - **Step-by-Step:** Let $\text{CP} = 100$. Profit $= 8\% \implies \text{SP} = 108$.
-     Successive discounts of $10\%$ and $20\%$ give a net multiplier of $0.9 \times 0.8 = 0.72$ (not $0.70$!).
-     So $\text{MP} \times 0.72 = 108 \implies \text{MP} = \frac{108}{0.72} = 150$. Thus, markup $x = 50\%$.
-     New discount $= \frac{x}{2}\% = 25\%$ on $\text{MP}$: $\text{New SP} = 150 \times 0.75 = 112.5 \implies \text{Profit} = \mathbf{12.5\%}$.
-   - **Trap Avoided:** Adding discounts ($10+20=30\%$) or subtracting $25\%$ directly from $50\%$ markup ($50-25=25\%$).
-   - **5-Second Trigger:** *Discounts act on MP, markup acts on CP—never add/subtract them directly; convert discounts to a multiplier ($0.9 \times 0.8 = 0.72$) first.*
+1. **Drill 1 — Answer: (B) $30\text{ L}$**
+   - **The Trap:** Applying the $20\%$ removal to the *initial* milk/water quantities, or forgetting that replacing $20\%$ of the mixture with pure milk adds $20\%$ of the *constant total volume* ($8k$) back to milk.
+   - **5-Second Trigger:** Notice total volume stays $8k$ throughout! After Step 2 removes $20\%$, water is simply $0.8 \times (\text{Water after Step 1})$.
+   - **Verification:** Let initial total $= 8k$ (Milk $= 5k$, Water $= 3k$).
+     - After Step 1 ($-24\text{ L}$ mix, $+24\text{ L}$ water): $\text{Milk} = 5k - 15$, $\text{Water} = 3k + 15$.
+     - After Step 2 ($-20\%$ mix, $+1.6k$ milk): $\text{Milk} = 0.8(5k - 15) + 1.6k = 5.6k - 12$; $\text{Water} = 0.8(3k + 15) = 2.4k + 12$.
+     - $\frac{5.6k - 12}{2.4k + 12} = \frac{11}{9} \implies 50.4k - 108 = 26.4k + 132 \implies 24k = 240 \implies k = 10$.
+     - Initial water $= 3k = 30\text{ L}$.
 
-2. **Drill 2 Answer: (B) Statement II alone is sufficient**
-   - **Step-by-Step:**
-     - **Statement I:** $x^2 > y^2 \iff |x| > |y|$. Counterexample: $x = -5, y = 2 \implies x^2 > y^2$ ($25 > 4$), yet $x < y$. Not sufficient.
-     - **Statement II:** The function $f(t) = t^3$ is strictly increasing across all real numbers ($\mathbb{R}$). Therefore, $x^3 > y^3 \iff x > y$ holds universally for positives, negatives, zero, and fractions. Sufficient!
-   - **Trap Avoided:** Treating odd powers like even powers due to sign fear.
-   - **5-Second Trigger:** *Even powers kill sign ($|x| > |y| \implies$ insufficient); odd powers preserve sign ($x^3 > y^3 \iff x > y$ always).*
+2. **Drill 2 — Answer: (B) Statement II alone is sufficient**
+   - **The Trap:** Plugging arbitrary numbers into Statement I ($b = 0, 1, 2$) and concluding $a^2 + b^2 > 2ab$ is always true, missing the boundary case $a = b$.
+   - **5-Second Trigger:** Rewrite the target inequality immediately: $a^2 + b^2 - 2ab > 0 \iff (a - b)^2 > 0 \iff \text{Is } a \neq b\text{?}$
+   - **Verification:**
+     - **Statement I:** $a = 2b - 3$. If $b = 3$, then $a = 3 \implies a = b$ (Answer: No). If $b = 0$, $a = -3 \implies a \neq b$ (Answer: Yes). **Insufficient.**
+     - **Statement II:** $a \times b < 0 \implies a$ and $b$ have opposite signs $\implies a$ can *never* equal $b$. Thus $(a - b)^2 > 0$ is always Yes. **Sufficient.**
 
-3. **Drill 3 Answer: (A) Only Conclusion I follows**
-   - **Step-by-Step:**
-     - **Conclusion I:** "Only a few Bonds are Shares" means *Some Bonds are Shares* AND *Some Bonds are not Shares*. Since "All Shares are Debentures", the Bonds that are *not* Shares can still sit inside the larger circle of Debentures. Hence, *All Bonds can be Debentures* is **True**.
-     - **Conclusion II:** Since *All Shares are Debentures* and *No Debenture is an Equity*, it is **definitely true** that *No Share is an Equity*, which guarantees *Some Shares are not Equities*. In banking syllogisms, **a definite truth + "is a possibility" = False**.
-   - **Trap Avoided:** Assuming "Some A are not B" blocks "All A can be C" when $B \subset C$; and marking a definite truth as a valid possibility.
-   - **5-Second Trigger:** *Definite truth + "possibility" = False. "Only a few A are B" never stops A from sitting inside B's superset.*
+3. **Drill 3 — Answer: (B) Only I and III follow**
+   - **The Trap:** Misreading *"Only a few Ledgers are Audits"* as symmetric (thinking *All Audits cannot be Ledgers*), and misreading *"can never be"* as a possibility instead of a **definite** negative check.
+   - **5-Second Trigger:** `"Only a few X are Y"` restricts $X \not\subseteq Y$, **not** $Y \subseteq X$. `"Can never be"` $= \text{Definite "Some are not"}$.
+   - **Verification:**
+     - **I (True):** No negative link exists between $L$ and $C$; all $L$ (including the $L \cap A$ overlap) can sit inside $C \setminus B$.
+     - **II (False):** Audits cannot touch $B$, but $B \subseteq C$ leaves space inside $C \setminus B$. All Audits *can* be Credits, so "can never be" fails.
+     - **III (True):** Since "Only a few $L$ are $A$" only stops all $L$ from entering $A$, all $A$ can sit completely inside $L$.
 
-4. **Drill 4 Answer: (B) Maternal Uncle**
-   - **Step-by-Step:**
-     - Couple 1: $A(+)$ and $E(-)$ (grandparents of $D$).
-     - Since $C(+)$ is the *only son* of $A$ and is *unmarried*, $C$ cannot be $D$'s father or $B$'s husband.
-     - Thus $A$ and $E$ must have a daughter, $B(-)$, who is the mother of $D$ and wife of $F(+)$ (Couple 2). $F$ is $C$'s sister's husband (brother-in-law).
-     - Therefore, $C$ is $D$'s mother's brother $\implies$ **Maternal Uncle**.
-   - **Trap Avoided:** Misreading *"only son"* as *"only child"*.
-   - **5-Second Trigger:** *"Only son" leaves room for daughters; check marital status before pairing couples.*
+4. **Drill 4 — Answer: (C) Father**
+   - **The Trap:** Assuming $G$ could be either mother or father, or failing to test who the second married couple can be.
+   - **5-Second Trigger:** Count couples ($2$) and lock unmarried $B$ first: $A$'s two children are $C\text{ (F)}$ and $B\text{ (unmarried)}$.
+   - **Verification:**
+     - Since $B$ is unmarried and there are only $2$ couples, the second couple must be $C$ and someone, with Couple 1 being $A$ and $D$ (since $D$ is father-in-law of $G$, making $G$ the spouse of $D$'s child $C$).
+     - Thus $D\text{ (M)} = A\text{ (F)}$; children are $B\text{ (M, unmarried)}$ and $C\text{ (F)} = G\text{ (M)}$.
+     - $E$ is $G$'s sister (sister-in-law of $C$), and $F$ is the son of $C$ and $G$ (nephew of $B$). Total $= 7$ members. Hence $G$ is **Father** of $F$.
 
-5. **Drill 5 Answer: (C) `have deterred` $\rightarrow$ `has deterred`**
-   - **Step-by-Step:** In a `Neither ... nor` construction, the verb agrees with the **nearer subject**. The nearer subject is *"the persistent **rise** in food prices"*. Because `in food prices` is a prepositional modifier, the core noun is **rise** (singular), requiring **has deterred**.
-   - **Trap Avoided:** Being misled by the plural noun *prices* sitting directly before *have*.
-   - **5-Second Trigger:** *With `Neither...nor`, isolate the nearer subject and strip away `of/in` prepositional phrases before matching the verb.*
-
----
-
-### Verification — Section 2 (GA / Banking)
-
-1. **GA-1 Answer: (D) $75\%$**
-   - **Explanation:** Domestic commercial banks (and foreign banks with $\ge 20$ branches) have a $40\%$ PSL target. However, **RRBs** and **Small Finance Banks (SFBs)** have an enhanced PSL target of **$75\%$** of ANBC/CEOBE to deepen credit penetration in underserved segments.
-   - **5-Second Trigger:** *Commercial Banks = $40\%$; SFBs & RRBs = $75\%$ (financial inclusion mandate).*
-
-2. **GA-2 Answer: (B)**
-   - **Explanation:** Introduced in April 2022, the **SDF** acts as the **floor** of the LAF corridor (below the Repo rate, while MSF is the ceiling). Its defining advantage is that the RBI can absorb surplus overnight liquidity **without offering any collateral** (G-secs) to banks.
-   - **5-Second Trigger:** *SDF = Floor of LAF + **Zero-Collateral** liquidity absorption.*
-
-3. **GA-3 Answer: (B) 1 and 2 only**
-   - **Explanation:** Statements 1 and 2 are accurate per DICGC rules (coverage cap raised to ₹5 lakh in 2020; government and inter-bank deposits are excluded). Statement 3 is false because **DICGC is a wholly-owned subsidiary of the RBI**, not the Ministry of Finance.
-   - **5-Second Trigger:** *DICGC = ₹5 lakh (P+I), RBI subsidiary (not MoF), excludes govt & inter-bank deposits.*
+5. **Drill 5 — Answer: (C)**
+   - **The Trap:** Choosing (D) by extrapolating *"surged maintenance and compliance costs"* into *"incompatible"*, or (B) via an unsupported counterfactual.
+   - **5-Second Trigger:** Match the exact causal anchor: `expenses barely budged` $+$ `because ... surged proportionally` $=$ **offsetting savings**.
+   - **Verification:** A $40\%$ footfall drop implies branch-level routine savings (refuting A), yet total operating expenses stayed flat solely because tech/compliance costs rose proportionally—directly supporting (C).
 
 ---
 
-> Generated on `2026-12-12` via `gemini-4-hydrogen:high`
+### GA / Banking — Answers & Triggers
+
+1. **Q1 — Answer: (B) Only I and II**
+   - **5-Second Trigger:** `SDF = Collateral-free floor of LAF; counts for SLR, NOT CRR.`
+   - **Verification:** Introduced in April 2022 under Section 17 of the RBI Act, SDF absorbs liquidity without collateral (I is true) and replaced the fixed reverse repo rate as the LAF floor (II is true). Crucially, SDF balances are eligible for **SLR** maintenance under Section 24 of the BR Act, 1949, **not** CRR (III is false).
+
+2. **Q2 — Answer: (C) Only III**
+   - **5-Second Trigger:** Spot the question polarity first (**INCORRECT**), then check the rural/inclusion bank bracket: `SFBs & RRBs = 75%`.
+   - **Verification:** Domestic SCBs and foreign banks ($\ge 20$ branches) have a $40\%$ PSL target (I is true). Both SFBs (II is true) and **RRBs** have a **$75\%$** PSL target of ANBC, not $40\%$ (III is false).
+
+3. **Q3 — Answer: (C)**
+   - **5-Second Trigger:** DICGC protects *public/individual* depositors, **never** Governments or inter-bank deposits.
+   - **Verification:** DICGC covers all commercial banks (including RRBs, SFBs, Payment Banks, local area banks), eligible cooperative banks, and NRI deposits (NRE/NRO). Deposits of Central/State Governments, foreign governments, and inter-bank deposits are explicitly excluded.
+
+---
+*Phase 1 Logging Prompt:* Note which of the 5 drills tripped your first instinct and share your thought process in our next session to seed your **Mistake Radar**.
+
+> Generated on `2026-12-14` via `gemini-4-hydrogen:high`

@@ -1,54 +1,54 @@
 {
-  "date": "2026-12-12",
+  "date": "2026-12-14",
   "model": "gemini-4-hydrogen:high",
   "items": [
     {
-      "id": "sbi-int-01",
-      "category": "Motivation & Career Fit",
-      "title": "Why SBI PO Over Other Careers or Private Banks?",
-      "framework": "Scale-Stability-Service Triangle (30-second pitch: Institutional Reach + Structured Growth + Grassroots Impact)",
-      "prompt": "You are starting a long preparation journey for SBI PO 2027. Why choose a Public Sector Bank like SBI—with frequent rural transfers and high operational pressure—over a fast-track private bank role or SSC/regulatory exams?",
-      "sample_opener": "Sir/Ma'am, SBI offers a rare combination of sovereign-backed scale and meritocratic career progression that very few institutions match. While private banks offer speed, SBI lets a young Probationary Officer manage real credit underwriting and financial inclusion at the grassroots within the first few years, building leadership under pressure."
+      "id": "int-01",
+      "category": "Personal & Motivation",
+      "title": "Why SBI PO & Your 8-Month Runway",
+      "framework": "PEEL (Point -> Evidence -> Execution -> Long-term alignment)",
+      "prompt": "You are starting your preparation roughly eight months ahead of the 2027 cycle. Why SBI PO specifically over other public sector banks or corporate roles, and how do you plan to sustain consistency without burning out?",
+      "sample_opener": "Sir/Ma'am, SBI's scale—handling nearly a fifth of India's banking business—offers unmatched early-career exposure across retail, credit, and rural banking that no corporate desk matches. To avoid burnout over an eight-month runway, I've structured my prep into phases: building conceptual depth in DI and puzzles first before shifting to high-frequency mock diagnostics."
     },
     {
-      "id": "sbi-int-02",
-      "category": "Banking & Monetary Policy",
-      "title": "Inflation vs. Growth Dilemma in RBI Policy",
-      "framework": "Dual-Mandate Balance (Headline CPI vs. Core Inflation -> Repo Transmission -> Credit Demand Impact)",
-      "prompt": "If food inflation remains volatile while industrial credit demand starts slowing down, how should the RBI balance rate cuts versus holding the Repo rate, and how does that affect an SBI branch's loan book?",
-      "sample_opener": "Sir/Ma'am, under its flexible inflation-targeting mandate, the RBI cannot ignore persistent food inflation because it risks unanchoring household inflation expectations. At the branch level, holding the Repo rate keeps external benchmark-linked lending rates firm, which protects net interest margins but requires us to focus on working-capital efficiency for MSME borrowers."
+      "id": "int-02",
+      "category": "Banking Awareness",
+      "title": "Profitability vs. Financial Inclusion Mandate",
+      "framework": "Dual-Lens Balance (Commercial Viability + Social Mandate -> Tech Lever)",
+      "prompt": "As the largest public sector bank, SBI must deliver shareholder returns while also driving low-ticket financial inclusion like Jan Dhan accounts. Aren't these two goals contradictory?",
+      "sample_opener": "They appear conflicting only in a brick-and-mortar cost model, Sir/Ma'am. Through digital channels like YONO and Business Correspondents, SBI lowers the marginal cost of servicing small accounts while converting inclusion into a sticky, low-cost CASA base that directly funds profitable credit growth."
     },
     {
-      "id": "sbi-int-03",
-      "category": "Situational & Ethical Judgment",
-      "title": "KYC Compliance vs. Urgent Customer Distress",
-      "framework": "Policy Integrity + Empathetic De-escalation (Acknowledge Emotion -> Cite Non-Negotiable Regulatory Guardrail -> Offer Legitimate Workaround)",
-      "prompt": "Imagine you are an Assistant Manager at a semi-urban SBI branch. A long-standing elderly pensioner wants an urgent high-value account modification without valid biometric/KYC documents and asks you to 'adjust just for today.' How do you handle this?",
-      "sample_opener": "Sir/Ma'am, my first step would be to seat the gentleman comfortably and acknowledge his urgency so he feels heard rather than dismissed. While I cannot bypass RBI KYC norms under any circumstance—because compliance protects both the customer from fraud and the bank from regulatory risk—I would immediately check alternative officially valid documents or arrange doorstep banking support if eligible."
+      "id": "int-03",
+      "category": "Situational Judgment",
+      "title": "Cross-Selling Pressure vs. Customer Suitability",
+      "framework": "CARE (Comply with rules -> Assess customer need -> Recommend transparently -> Escalate/Document)",
+      "prompt": "Suppose you are posted as a PO at a semi-urban branch and face quarterly targets for third-party insurance products. A senior citizen walks in to renew a fixed deposit for monthly income, and a colleague suggests pitching a high-commission ULIP instead. What do you do?",
+      "sample_opener": "I would never mis-sell a market-linked product to a retiree seeking capital safety and fixed income. I would renew her FD as requested, fulfill my targets ethically by pitching wealth or protection plans only to salaried customers with matching risk appetite, and flag any mis-selling pressure transparently."
     },
     {
-      "id": "sbi-ge-04",
-      "category": "Group Exercise (GE) Prioritization",
-      "title": "Digital Banking Units vs. Brick-and-Mortar Branches",
-      "framework": "Cost-Access-Trust Matrix (Segment by Customer Literacy, Transaction Complexity, and Unit Economics)",
-      "prompt": "In your Group Exercise, SBI has a fixed expansion budget for an aspirational district. Should the bank prioritize 10 Digital Banking Units (DBUs) and BC points, or 2 full-fledged physical branches? State your opening stance.",
-      "sample_opener": "Thank you, friends. Rather than viewing digital and physical channels as competing choices, I propose a hub-and-spoke allocation: one full-fledged branch as the credit-underwriting and trust hub, paired with five to six low-cost Business Correspondent and DBU touchpoints to capture high-frequency deposits and payments."
+      "id": "int-04",
+      "category": "Group Exercise (GE)",
+      "title": "Branch Turnaround Budget Prioritization",
+      "framework": "Impact-Urgency Matrix (1. Risk/Compliance -> 2. Revenue/Recovery -> 3. Experience -> 4. Long-term Tech)",
+      "prompt": "In a Group Exercise, your team manages a struggling semi-urban branch and must rank 5 initiatives: (1) Aggressive NPA recovery drive, (2) CASA mobilization campaign, (3) Migrating walk-in customers to digital kiosks, (4) Hiring temporary staff for queue reduction, (5) Staff compliance training. How do you pitch your priority order?",
+      "sample_opener": "Let's evaluate these five options against two clear criteria: immediate balance-sheet protection and sustainable branch efficiency. On that basis, I propose prioritizing NPA recovery and staff compliance first to stop capital leakage, followed by CASA mobilization to boost low-cost funds, and digital migration to permanently solve queue congestion."
     },
     {
-      "id": "sbi-int-05",
-      "category": "Self-Awareness & Resilience",
-      "title": "Managing a 246-Day Foundation Marathon",
-      "framework": "Process-over-Outcome Loop (Baseline Audit -> Mistake Tagging -> Spaced Revision)",
-      "prompt": "Most aspirants burn out or lose direction when starting preparation eight months before Prelims. How do you plan to stay objective and measure genuine improvement before mock scores stabilize?",
-      "sample_opener": "Sir/Ma'am, early preparation often fails when students chase mock volume without fixing underlying reasoning or calculation habits. I treat the first phase as concept calibration—logging why an error happened, whether it was a reading trap or a conceptual gap, and revisiting those specific weaknesses on a scheduled cycle so progress stays measurable."
+      "id": "int-05",
+      "category": "Conversation Initiation",
+      "title": "Opening a GD on AI vs. Human Touch in Banking",
+      "framework": "HOOK -> THESIS -> DIMENSION SPLIT (Frame the debate in 25 seconds)",
+      "prompt": "The panel opens a Group Discussion on: 'Rapid AI adoption in Indian banking is eroding customer trust rather than enhancing service.' Initiate the discussion cleanly.",
+      "sample_opener": "Good morning, everyone. While AI has undeniably cut loan turnaround times from days to minutes, trust in banking still hinges on accountability when something goes wrong. Today, let's examine this through two lenses: where automation genuinely elevates routine efficiency, and where human judgment remains irreplaceable—such as credit appraisal and grievance redressal."
     },
     {
-      "id": "sbi-conv-06",
-      "category": "Conversation Initiation & Communication",
-      "title": "Pitching Digital Safety to a First-Time Rural Customer",
-      "framework": "Relatable Analogy + 1 Actionable Habit (Keep jargon zero; connect to physical cash safety)",
-      "prompt": "Initiate a friendly 45-second conversation with a small vegetable vendor who is hesitant to use YONO/UPI because he fears losing money to phone fraud.",
-      "sample_opener": "Namaste Kaka, I completely understand why you prefer keeping cash in your pocket where you can count it. Think of UPI like a locked cash box where only your 4-digit key can open it—as long as you never share your PIN or click unknown links, nobody can take a single rupee, and every sale goes straight into your bank account earning interest."
+      "id": "int-06",
+      "category": "Regulatory & Editorial Synthesis",
+      "title": "Connecting RBI's Liquidity Stance to Branch Operations",
+      "framework": "Macro Signal -> Transmission Channel -> Ground Impact",
+      "prompt": "You read daily business editorials alongside your Mains prep. How does a shift in the RBI's liquidity tools—like using SDF to absorb surplus cash—actually affect the day-to-day lending and deposit strategy of an SBI branch?",
+      "sample_opener": "When the RBI absorbs excess liquidity through tools like SDF, interbank money-market rates stay anchored near the policy corridor, preventing idle cash from chasing risky credit. At the branch level, this directly sharpens our focus on mobilizing sticky retail CASA deposits rather than relying on costly bulk funds, while pricing MCLR and EBLR loans with disciplined credit underwriting."
     }
   ]
 }
