@@ -142,6 +142,13 @@ import {
   planWorkerSliceExecution,
 } from "../../web/lib/agent-loop-core.mjs";
 import {
+  buildApprovalNotificationPayload,
+  buildApprovalResolvedEvent,
+  buildWorkerWaitClarification,
+  sanitizeCheckpointTokens,
+  validateAndAuthorizeToolApprovalCore,
+} from "../../web/lib/agent-runtime-core.mjs";
+import {
   DEFAULT_FALLBACK_TEXT_MODELS,
   DEFAULT_PRIMARY_TEXT_MODEL,
   buildTextModelAttemptSequence,
@@ -166,12 +173,23 @@ import {
   buildInboundInjectionAuditPayload,
   decryptSecretPayloadAsync,
   encryptSecretPayloadAsync,
+  evaluateSafeMcpLookahead,
   inspectOutboundPayloadDlp,
+  inspectToolArgumentSecurity,
   isEncryptedSecretEnvelope,
   parseInboundInjectionAuditResult,
   scanAndSanitizeInboundContent,
+  scrubSecretsFromText,
   shouldRunOutOfBandAudit,
 } from "../../web/lib/security-core.mjs";
+import {
+  classifyToolCapabilities,
+  computeArgDigestSha256Async,
+  evaluateStructuralApprovalPolicy,
+  evaluateWorkspaceScriptAndExecGate,
+  markWorkspaceFileTainted,
+  normalizeWorkspaceTaintMap,
+} from "../../web/lib/structural-policy-core.mjs";
 import {
   MCP_DISCOVER_TOOL_NAME,
   auditMcpConnectorSecurity,
@@ -1123,6 +1141,8 @@ export class WorkspaceDO {
     this.mcpHttpSessions = new Map();
     this.mcpHttpSessionTtlMs = Math.max(5_000, Number(env?.MCP_HTTP_SESSION_TTL_MS) || 30 * 60_000);
     this.mcpQueryVectorLru = new Map();
+    this.capabilityEnclaveTokens = new Map();
+    this.cachedWorkspaceTaint = null;
     this.companionManager = createCompanionNodeManager({
       defaultRpcTimeoutMs: 25_000,
       getLocalNodeStatus: () => this.getLocalNodeStatus(),
@@ -1531,6 +1551,11 @@ export class WorkspaceDO {
         last_event_at_ms INTEGER NOT NULL DEFAULT 0,
         last_error TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'idle',
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS workspace_taint (
+        workspace_id TEXT PRIMARY KEY,
+        state_json TEXT NOT NULL DEFAULT '{}',
         updated_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_worker_agent_run_steps ON agent_run_steps(run_id, seq);
@@ -2082,25 +2107,225 @@ export class WorkspaceDO {
     return Number(rows[0]?.cnt || 0);
   }
 
-  async verifyCredentialApprovalPasskey(url, allowedOriginsList, assertion = null) {
+  getWorkspaceTaintStatusSync(workspaceId = "default") {
+    const cleanWs = String(workspaceId || "default").trim() || "default";
+    const rows = this.sql.exec("SELECT state_json FROM workspace_taint WHERE workspace_id = ?", cleanWs).toArray();
+    let parsed = null;
+    if (rows.length && rows[0].state_json) {
+      try { parsed = JSON.parse(rows[0].state_json); } catch {}
+    }
+    const norm = normalizeWorkspaceTaintMap(parsed);
+    return {
+      ok: true,
+      workspaceId: cleanWs,
+      ...norm,
+    };
+  }
+
+  markWorkspaceTaintedSync(workspaceId = "default", { path = "", source = "external", reason = "" } = {}) {
+    const cleanWs = String(workspaceId || "default").trim() || "default";
+    const current = this.getWorkspaceTaintStatusSync(cleanWs);
+    const next = markWorkspaceFileTainted(current, path, { source, reason });
+    const nowIso = new Date().toISOString();
+    this.sql.exec(
+      `INSERT INTO workspace_taint (workspace_id, state_json, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(workspace_id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at`,
+      cleanWs,
+      JSON.stringify(next),
+      nowIso
+    );
+    this.cachedWorkspaceTaint = next;
+    return { ok: true, workspaceId: cleanWs, ...next };
+  }
+
+  clearWorkspaceTaintSync(workspaceId = "default", targetPath = "") {
+    const cleanWs = String(workspaceId || "default").trim() || "default";
+    const cleanPath = String(targetPath || "").trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    let next;
+    if (cleanPath) {
+      const cur = normalizeWorkspaceTaintMap(this.getWorkspaceTaintStatusSync(cleanWs));
+      if (cur.files && cur.files[cleanPath]) delete cur.files[cleanPath];
+      next = normalizeWorkspaceTaintMap(cur);
+    } else {
+      next = normalizeWorkspaceTaintMap({ workspaceTainted: false, files: {}, taintReasons: [], updatedAt: new Date().toISOString() });
+    }
+    const nowIso = new Date().toISOString();
+    this.sql.exec(
+      `INSERT INTO workspace_taint (workspace_id, state_json, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(workspace_id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at`,
+      cleanWs,
+      JSON.stringify(next),
+      nowIso
+    );
+    this.cachedWorkspaceTaint = next;
+    return { ok: true, workspaceId: cleanWs, ...next };
+  }
+
+  collectKnownWorkerSecrets(extraSecrets = []) {
+    const set = new Set(collectGeminiKeys(this.env));
+    for (const s of Array.isArray(extraSecrets) ? extraSecrets : []) {
+      const str = String(s || "").trim();
+      if (str.length >= 8) set.add(str);
+    }
+    for (const rec of this.capabilityEnclaveTokens.values()) {
+      if (rec?.token && rec.token.length >= 8) set.add(rec.token);
+    }
+    if (this.cachedWorkspaceVault?.slots) {
+      for (const sRec of Object.values(this.cachedWorkspaceVault.slots)) {
+        if (sRec?.accessToken && sRec.accessToken.length >= 8) set.add(sRec.accessToken);
+        if (sRec?.refreshToken && sRec.refreshToken.length >= 8) set.add(sRec.refreshToken);
+      }
+    }
+    return Array.from(set);
+  }
+
+  sealWorkspaceTokenHandles(rawTokens = {}) {
+    if (!rawTokens || typeof rawTokens !== "object") return {};
+    const out = {};
+    for (const [slot, val] of Object.entries(rawTokens)) {
+      const s = String(val || "").trim();
+      if (!s) continue;
+      if (s.startsWith("cap_ws_") && this.capabilityEnclaveTokens.has(s)) {
+        out[slot] = s;
+        continue;
+      }
+      const handle = `cap_ws_${randomTokenBase64Url(12)}`;
+      this.capabilityEnclaveTokens.set(handle, {
+        slot,
+        token: s,
+        createdAtMs: Date.now(),
+      });
+      if (this.capabilityEnclaveTokens.size > 128) {
+        const oldestKey = this.capabilityEnclaveTokens.keys().next().value;
+        if (oldestKey) this.capabilityEnclaveTokens.delete(oldestKey);
+      }
+      out[slot] = handle;
+    }
+    return out;
+  }
+
+  resolveEnclaveWorkspaceTokens(tokensOrHandles = {}) {
+    if (!tokensOrHandles || typeof tokensOrHandles !== "object") return {};
+    const out = {};
+    for (const [slot, val] of Object.entries(tokensOrHandles)) {
+      const s = String(val || "").trim();
+      if (!s) continue;
+      if (s.startsWith("cap_ws_")) {
+        const resolved = this.capabilityEnclaveTokens.get(s);
+        if (resolved?.token) out[slot] = resolved.token;
+      } else {
+        out[slot] = s;
+      }
+    }
+    return out;
+  }
+
+  async enrichWorkerApprovalWithStructuralPolicy(approval, toolName, args = {}, meta = {}, toolCtx = {}) {
+    if (!approval) return approval;
+    const pa = approval.pendingToolAction || {};
+    const workspaceTaint = this.getWorkspaceTaintStatusSync("default");
+    const mergedMeta = {
+      ...meta,
+      tainted: Boolean(
+        meta?.tainted ||
+        (Array.isArray(toolCtx?.taintedReasons) && toolCtx.taintedReasons.length > 0) ||
+        workspaceTaint?.workspaceTainted
+      ),
+      taintedReasons: toolCtx?.taintedReasons || [],
+      dlpWarning: Boolean(pa.dlpWarning || meta?.dlpWarning),
+    };
+    const pol = await evaluateStructuralApprovalPolicy({
+      toolName,
+      args: args && typeof args === "object" ? args : {},
+      meta: mergedMeta,
+      workspaceTaint,
+    });
+    const requiresInput = Boolean(
+      approval.requiresInput ||
+      pa.requiresInput ||
+      pol.hardBlocked ||
+      pol.tainted ||
+      pol.requiresPasskey ||
+      pa.dlpWarning ||
+      pa.kind === "credential_injection"
+    );
+    let detail = approval.detail || "";
+    if (pol.tainted && !/tainted/i.test(detail)) {
+      detail = `[Tainted Context · Offline Sandbox & Passkey Required] · ${detail}`.slice(0, 360);
+    }
+    return {
+      ...approval,
+      detail,
+      requiresInput,
+      pendingToolAction: {
+        ...pa,
+        effectClasses: pol.effectClasses,
+        capabilityScope: pol.capabilityScope,
+        primaryRisk: pol.primaryRisk,
+        promotionEligible: Boolean(pa.promotionEligible !== false && !pol.hardBlocked && !pol.tainted && !pol.requiresPasskey),
+        hardBlocked: Boolean(pa.hardBlocked || pol.hardBlocked),
+        hardBlockCategory: pa.hardBlockCategory || pol.hardBlockCategory || "",
+        hardBlockCategoryLabel: pa.hardBlockCategoryLabel || pol.hardBlockCategoryLabel || "",
+        hardBlockReason: pa.hardBlockReason || pol.hardBlockReason || "",
+        tainted: Boolean(pol.tainted),
+        requiresPasskey: Boolean(pol.requiresPasskey),
+        networkPolicy: pol.networkPolicy,
+        argDigestSha256: pol.argDigestSha256,
+        workspaceTaintDigest: pol.workspaceTaintDigest,
+        requiresInput,
+      },
+    };
+  }
+
+  async verifyActionApprovalPasskey(url, allowedOriginsList, assertion = null, expectedMeta = {}) {
     const body = assertion && typeof assertion === "object" ? assertion : {};
     const credentialId = String(body.id || body.rawId || "").trim();
     const challenge = String(body.challenge || "").trim();
     if (!credentialId || !challenge) {
-      return { ok: false, error: "Passkey assertion and challenge are required to inject credentials." };
+      return { ok: false, status: 401, code: "passkey_required", error: "Passkey assertion and challenge are required." };
     }
     const chRows = this.sql.exec(
-      "SELECT challenge FROM auth_challenges WHERE challenge = ? AND kind = 'credential_inject' AND expires_at_ms >= ?",
+      "SELECT challenge, kind, meta_json FROM auth_challenges WHERE challenge = ? AND kind IN ('credential_inject', 'approval_action') AND expires_at_ms >= ?",
       challenge,
       Date.now()
     ).toArray();
     if (!chRows.length) {
-      return { ok: false, error: "Expired or invalid credential authorization challenge." };
+      return { ok: false, status: 401, code: "challenge_invalid", error: "Expired or invalid authorization challenge." };
+    }
+    let chMeta = {};
+    try { chMeta = JSON.parse(String(chRows[0].meta_json || "{}")); } catch {}
+    const expectedDigest = String(expectedMeta?.expectedArgDigestSha256 || "").trim();
+    const challengeDigest = String(chMeta?.argDigestSha256 || "").trim();
+    if (expectedDigest && challengeDigest && expectedDigest !== challengeDigest) {
+      return {
+        ok: false,
+        status: 409,
+        code: "arg_digest_mismatch",
+        error: "Passkey challenge argument digest does not match submitted action arguments.",
+      };
+    }
+    const expectedAppId = String(expectedMeta?.expectedApprovalId || "").trim();
+    if (expectedAppId && chMeta?.approvalId && chMeta.approvalId !== expectedAppId) {
+      return {
+        ok: false,
+        status: 409,
+        code: "approval_id_mismatch",
+        error: "Passkey challenge approval ID mismatch.",
+      };
+    }
+    const expectedJobId = String(expectedMeta?.expectedJobId || "").trim();
+    if (expectedJobId && chMeta?.jobId && chMeta.jobId !== expectedJobId) {
+      return {
+        ok: false,
+        status: 409,
+        code: "job_id_mismatch",
+        error: "Passkey challenge job ID mismatch.",
+      };
     }
     this.sql.exec("DELETE FROM auth_challenges WHERE challenge = ?", challenge);
     const pkRows = this.sql.exec("SELECT * FROM passkeys WHERE credential_id = ?", credentialId).toArray();
     if (!pkRows.length) {
-      return { ok: false, error: "Registered passkey credential not found." };
+      return { ok: false, status: 401, code: "passkey_not_found", error: "Registered passkey credential not found." };
     }
     const pk = pkRows[0];
     const resp = body.response || {};
@@ -2116,10 +2341,14 @@ export class WorkspaceDO {
       previousSignCount: Number(pk.sign_count || 0),
     });
     if (!ver.ok) {
-      return { ok: false, error: ver.error || "Passkey verification failed." };
+      return { ok: false, status: 401, code: "passkey_invalid", error: ver.error || "Passkey verification failed." };
     }
     this.sql.exec("UPDATE passkeys SET sign_count = ? WHERE credential_id = ?", ver.signCount, credentialId);
-    return { ok: true, credentialId };
+    return { ok: true, credentialId, argDigestSha256: challengeDigest || expectedDigest };
+  }
+
+  async verifyCredentialApprovalPasskey(url, allowedOriginsList, assertion = null, expectedMeta = {}) {
+    return this.verifyActionApprovalPasskey(url, allowedOriginsList, assertion, expectedMeta);
   }
 
   async resolveMergedWorkspaceTokens(request = null, activePack = null, seedTokens = {}) {
@@ -2129,7 +2358,8 @@ export class WorkspaceDO {
       slotDefs: pack.workspaceSlots,
     });
     const transient = request ? extractTransientWorkspaceTokens(request) : {};
-    return mergeWorkspaceTokenMaps(vaultTokens, seedTokens, transient);
+    const rawTokens = mergeWorkspaceTokenMaps(vaultTokens, this.resolveEnclaveWorkspaceTokens(seedTokens), transient);
+    return this.sealWorkspaceTokenHandles(rawTokens);
   }
 
   async saveScheduleDigestPayload(raw = {}, nowIso = new Date().toISOString()) {
@@ -4612,10 +4842,11 @@ export class WorkspaceDO {
 
   checkpointWorkerJob(jobId, checkpoint) {
     if (!checkpoint) return;
+    const safeCp = sanitizeCheckpointTokens(checkpoint);
     const now = Date.now();
     this.sql.exec(
       "UPDATE jobs SET checkpoint_json = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
-      JSON.stringify(checkpoint),
+      JSON.stringify(safeCp),
       new Date(now).toISOString(),
       now,
       jobId
@@ -5731,7 +5962,7 @@ export class WorkspaceDO {
     const normStatus = ["queued", "running", "paused_resumable"].includes(status) ? status : "running";
     const resolvedQueueSeq = queueSeq || (this.queueSeqCounter += 1);
     const hb = normStatus === "running" ? nowMs : 0;
-    const qpJson = queuedPayload ? JSON.stringify(queuedPayload) : "";
+    const qpJson = queuedPayload ? JSON.stringify(sanitizeCheckpointTokens(queuedPayload)) : "";
     if (!existing.length) {
       this.sql.exec(
         `INSERT INTO agent_runs (
@@ -5826,8 +6057,10 @@ export class WorkspaceDO {
     if (isTerminalRunState(cur.status) && status !== cur.status) return this.serializeDurableRunRow(cur);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    const nextPausedSlice = pausedSlice !== undefined ? (pausedSlice ? JSON.stringify(pausedSlice) : "") : cur.paused_slice_json;
+    const nextPausedSlice = pausedSlice !== undefined ? (pausedSlice ? JSON.stringify(sanitizeCheckpointTokens(pausedSlice)) : "") : cur.paused_slice_json;
     const nextHeartbeat = status === "running" ? nowMs : 0;
+    const safeCheckpointStr = checkpoint !== undefined ? (checkpoint ? JSON.stringify(sanitizeCheckpointTokens(checkpoint)) : "") : (cur.checkpoint_json || "");
+    const safePendingStr = pendingToolAction !== undefined ? (pendingToolAction ? JSON.stringify(sanitizeCheckpointTokens(pendingToolAction)) : "") : (cur.pending_tool_json || "");
     this.sql.exec(
       `UPDATE agent_runs SET
         status = ?, model_used = ?, fallback_from = ?, effective_thinking_level = ?,
@@ -5844,9 +6077,9 @@ export class WorkspaceDO {
       partialText !== undefined ? String(partialText || "").slice(0, MAX_JOB_TEXT_CHARS) : (cur.partial_text || ""),
       toolCalls !== undefined ? JSON.stringify(toolCalls || []) : (cur.tool_calls_json || "[]"),
       addedSources !== undefined ? JSON.stringify(addedSources || []) : (cur.added_sources_json || "[]"),
-      pendingToolAction !== undefined ? (pendingToolAction ? JSON.stringify(pendingToolAction) : "") : (cur.pending_tool_json || ""),
+      safePendingStr,
       compactionSummary !== undefined ? String(compactionSummary || "").slice(0, 8000) : (cur.compaction_summary || ""),
-      checkpoint !== undefined ? (checkpoint ? JSON.stringify(checkpoint) : "") : (cur.checkpoint_json || ""),
+      safeCheckpointStr,
       taintedReasons !== undefined ? JSON.stringify(taintedReasons || []) : (cur.tainted_reasons_json || "[]"),
       nextHeartbeat,
       error !== undefined ? String(error || "").slice(0, 1200) : cur.error,
@@ -8156,6 +8389,9 @@ export class WorkspaceDO {
   async pauseWorkerJobForApproval({ jobId, threadId, targetNodeId, meta, toolCalls, addedSources, pendingAction, pausedState }) {
     const now = Date.now();
     const nowIso = new Date(now).toISOString();
+    const safePausedState = sanitizeCheckpointTokens(pausedState);
+    const safePendingAction = sanitizeCheckpointTokens(pendingAction);
+    const serializedPausedState = JSON.stringify(safePausedState);
     this.sql.exec(
       `UPDATE jobs SET status = 'waiting_approval', model_used = ?, fallback_from = ?, effective_thinking_level = ?,
        tool_calls_json = ?, added_sources_json = ?, pending_tool_json = ?, paused_state_json = ?, checkpoint_json = ?, updated_at = ?, updated_at_ms = ?
@@ -8165,9 +8401,9 @@ export class WorkspaceDO {
       meta.thinkingLevel || "",
       JSON.stringify(toolCalls || []),
       JSON.stringify(addedSources || []),
-      JSON.stringify(pendingAction),
-      JSON.stringify(pausedState),
-      JSON.stringify(pausedState),
+      JSON.stringify(safePendingAction),
+      serializedPausedState,
+      serializedPausedState,
       nowIso,
       now,
       jobId
@@ -8177,9 +8413,9 @@ export class WorkspaceDO {
       this.appendDurableRunStep(pausedRunId, {
         round: Number(pausedState?.round || 0),
         kind: "approval",
-        toolName: pendingAction.rawToolName || pendingAction.toolName || "approval",
+        toolName: safePendingAction.rawToolName || safePendingAction.toolName || "approval",
         status: "paused_approval",
-        summary: pendingAction.summary || "Waiting for human approval",
+        summary: safePendingAction.summary || "Waiting for human approval",
       });
       this.updateDurableRun(pausedRunId, "paused_approval", {
         modelUsed: meta.model || "",
@@ -8187,22 +8423,31 @@ export class WorkspaceDO {
         effectiveThinkingLevel: meta.thinkingLevel || "HIGH",
         partialText: pausedState?.partialText || "",
         compactionSummary: pausedState?.compactionSummary || "",
-        checkpoint: pausedState,
+        checkpoint: safePausedState,
         toolCalls,
         addedSources,
-        pendingToolAction: pendingAction,
+        pendingToolAction: safePendingAction,
         pausedSlice: "",
       });
     }
 
+    const clarRequiresInput = Boolean(
+      safePendingAction?.requiresInput ||
+      safePendingAction?.hardBlocked ||
+      safePendingAction?.tainted ||
+      safePendingAction?.requiresPasskey ||
+      safePendingAction?.dlpWarning ||
+      safePendingAction?.kind === "credential_injection"
+    );
     const clarification = {
-      kind: "mcp_write_approval",
-      question: `Approve external write action "${pendingAction.rawToolName}" on ${pendingAction.serverName}?`,
-      detail: pendingAction.summary || "Review arguments before running this external write tool.",
+      kind: safePendingAction?.kind === "credential_injection" ? "credential_injection" : "mcp_write_approval",
+      question: `Approve external action "${safePendingAction.rawToolName}" on ${safePendingAction.serverName}?`,
+      detail: safePendingAction.summary || "Review arguments before running this action.",
       options: ["Approve & Run", "Deny"],
+      requiresInput: clarRequiresInput,
       modelNodeId: targetNodeId || "",
       resolvedAnswer: "",
-      pendingToolAction: pendingAction,
+      pendingToolAction: safePendingAction,
     };
 
     if (threadId) {
@@ -8232,7 +8477,7 @@ export class WorkspaceDO {
       threadId,
       status: "waiting_approval",
       revision,
-      pendingToolAction: pendingAction,
+      pendingToolAction: safePendingAction,
       clarification,
     });
     const originPrefix = String(this.lastPublicOrigin || this.getMeta("lastPublicOrigin", "") || "").replace(/\/+$/, "");
@@ -8240,15 +8485,16 @@ export class WorkspaceDO {
     this.addNotification({
       kind: "worker_waiting",
       threadId,
-      title: `Approval Required: ${pendingAction.rawToolName}`,
-      body: pendingAction.summary || "External write tool waiting for confirmation.",
+      title: `Approval Required: ${safePendingAction.rawToolName}`,
+      body: safePendingAction.summary || "Action waiting for confirmation.",
       extraPush: {
         jobId,
-        approvalId: pendingAction.approvalId || "",
+        approvalId: safePendingAction.approvalId || "",
         runId: pausedRunId,
-        toolName: pendingAction.rawToolName || pendingAction.toolName || "",
-        summary: pendingAction.summary || "",
-        pendingToolAction: pendingAction,
+        toolName: safePendingAction.rawToolName || safePendingAction.toolName || "",
+        summary: safePendingAction.summary || "",
+        requiresInput: clarRequiresInput,
+        pendingToolAction: safePendingAction,
         approval: clarification,
         resolveUrl: originPrefix ? `${originPrefix}${resolvePath}` : resolvePath,
       },
@@ -8665,7 +8911,11 @@ export class WorkspaceDO {
         const textBlocks = (Array.isArray(rawRes?.content) ? rawRes.content : [])
           .filter((b) => b?.type === "text" && b.text)
           .map((b) => String(b.text));
-        const rawTextSummary = textBlocks.join("\n\n").slice(0, 10000) || JSON.stringify(rawRes ?? {});
+        const knownSecrets = this.collectKnownWorkerSecrets();
+        const rawTextSummary = scrubSecretsFromText(
+          textBlocks.join("\n\n").slice(0, 10000) || JSON.stringify(rawRes ?? {}),
+          knownSecrets
+        );
         const inboundScan = connectorRow.transport === "builtin"
           ? { wrappedText: rawTextSummary, text: rawTextSummary, flagged: false, blockedByAudit: false, reasons: [] }
           : await this.sanitizeWorkerInboundText(rawTextSummary, {
@@ -8675,7 +8925,9 @@ export class WorkspaceDO {
               signal,
             });
         if (inboundScan.flagged || inboundScan.blockedByAudit) {
-          turnTaintedReasons.push(`MCP (${connectorRow.name}): ${inboundScan.reasons?.join(", ") || "sanitized"}`);
+          const tReason = `MCP (${connectorRow.name}): ${inboundScan.reasons?.join(", ") || "sanitized"}`;
+          turnTaintedReasons.push(tReason);
+          this.markWorkspaceTaintedSync("default", { source: `mcp:${connectorRow.name}`, reason: tReason });
         }
         const textSummary = inboundScan.wrappedText || rawTextSummary;
         const nextIdx = sources.length + 1;
@@ -8777,10 +9029,11 @@ export class WorkspaceDO {
       });
 
       if (isWorkspaceTool(fc.name)) {
+        const enclaveTokens = this.resolveEnclaveWorkspaceTokens(toolCtx.workspaceTokens || {});
         const exec = await executeWorkspaceTool({
           toolName: fc.name,
           args: finalArgs,
-          tokensMap: toolCtx.workspaceTokens || {},
+          tokensMap: enclaveTokens,
           topicScope: toolCtx.topicScope || "",
           citedSources: toolCtx.citedSources,
           slotDefs: toolCtx.activePack?.workspaceSlots || null,
@@ -8802,15 +9055,19 @@ export class WorkspaceDO {
             reason: exec.toolResult.error || "Google Workspace access token expired (401)",
           }).catch(() => {});
         }
+        const knownSecrets = this.collectKnownWorkerSecrets(Object.values(enclaveTokens || {}));
         if (!exec?.toolResult?.error) {
-          const scan = await this.sanitizeWorkerInboundText(JSON.stringify(exec.toolResult || {}), {
+          const scrubbedJson = scrubSecretsFromText(JSON.stringify(exec.toolResult || {}), knownSecrets);
+          const scan = await this.sanitizeWorkerInboundText(scrubbedJson, {
             sourceKind: "workspace",
             sourceName: fc.name,
             maxChars: 12000,
             signal,
           });
           if (scan.flagged || scan.blockedByAudit) {
-            turnTaintedReasons.push(`Workspace (${fc.name}): ${scan.reasons?.join(", ") || "sanitized"}`);
+            const tReason = `Workspace (${fc.name}): ${scan.reasons?.join(", ") || "sanitized"}`;
+            turnTaintedReasons.push(tReason);
+            this.markWorkspaceTaintedSync("default", { source: `workspace:${fc.name}`, reason: tReason });
             exec.toolResult = {
               ok: true,
               citeKey: exec.toolResult?.citeKey || "",
@@ -8895,7 +9152,9 @@ export class WorkspaceDO {
             signal,
           });
           if (scan.flagged || scan.blockedByAudit) {
-            turnTaintedReasons.push(`Web (${webRes.url}): ${scan.reasons?.join(", ") || "sanitized"}`);
+            const tReason = `Web (${webRes.url}): ${scan.reasons?.join(", ") || "sanitized"}`;
+            turnTaintedReasons.push(tReason);
+            this.markWorkspaceTaintedSync("default", { source: webRes.url || "web", reason: tReason });
           }
           const defaultRunner = browserTransport === "companion"
             ? "companion"
@@ -9222,7 +9481,9 @@ export class WorkspaceDO {
             signal,
           });
           if (scan.flagged || scan.blockedByAudit) {
-            turnTaintedReasons.push(`Web (${stepRes.url || finalArgs?.url}): ${scan.reasons?.join(", ") || "sanitized"}`);
+            const tReason = `Web (${stepRes.url || finalArgs?.url}): ${scan.reasons?.join(", ") || "sanitized"}`;
+            turnTaintedReasons.push(tReason);
+            this.markWorkspaceTaintedSync("default", { source: stepRes.url || finalArgs?.url || "web", reason: tReason });
           }
           const cited = formatWebCitationSource({
             url: stepRes.url || finalArgs?.url,
@@ -9394,7 +9655,59 @@ export class WorkspaceDO {
         const sandboxRequiresBrowserHitl = sandboxTier0Eligible && !canInlineClientSandbox;
 
         let autoApproveDecision = null;
-        if (!isFirstResumed && !isVm && (isMcpWrite || isWsWrite || isWebWrite || isWebCredential || sandboxRequiresBrowserHitl)) {
+        const workspaceTaint = this.getWorkspaceTaintStatusSync("default");
+        const effectiveTurnTainted = Boolean(turnTaintedReasons.length > 0 || workspaceTaint?.workspaceTainted);
+        let vmTargetFileContent = "";
+        if (isVm && fc.name === "vm_exec" && Array.isArray(fc.args?.args)) {
+          const chunks = [];
+          for (const a of fc.args.args.slice(0, 3)) {
+            const argStr = String(a || "").trim();
+            if (!argStr || argStr.startsWith("-")) continue;
+            try {
+              const rd = await this.readWorkspaceFile(argStr, 12000);
+              if (rd?.ok && rd.content) chunks.push(String(rd.content));
+            } catch {}
+          }
+          vmTargetFileContent = chunks.join("\n");
+        }
+        const vmOrSandboxGate = (isVm || isSandbox)
+          ? evaluateWorkspaceScriptAndExecGate({
+              toolName: fc.name,
+              args: fc.args || {},
+              workspaceTaint,
+              turnTainted: turnTaintedReasons.length > 0,
+              turnTaintReasons: turnTaintedReasons,
+              targetFileContent: vmTargetFileContent,
+            })
+          : null;
+        if (!isFirstResumed && vmOrSandboxGate?.decision === "block") {
+          const callId = fc.id || makeUid("tc");
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: fc.args,
+            status: "error",
+            summary: vmOrSandboxGate.reason.slice(0, 120),
+            layerLabel: "Structural Gate · Script/Exec Block",
+            durationMs: 0,
+            addedCiteKeys: [],
+          });
+          responseParts.push({
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: vmOrSandboxGate.reason, blockedByDlp: true, policy: vmOrSandboxGate.policy } },
+            },
+          });
+          continue;
+        }
+        const requiresVmGateHitl = Boolean(
+          isVm && (vmOrSandboxGate?.requireHitl || (vmOrSandboxGate?.tainted && fc.name === "vm_exec"))
+        );
+        const requiresSandboxGateHitl = Boolean(
+          isSandbox && (vmOrSandboxGate?.requireHitl || sandboxRequiresBrowserHitl)
+        );
+        if (!isFirstResumed && (isMcpWrite || isWsWrite || isWebWrite || isWebCredential || requiresVmGateHitl || requiresSandboxGateHitl)) {
           const callId = fc.id || makeUid("tc");
           const preDlp = inspectOutboundPayloadDlp(fc.name, fc.args || {});
           if (preDlp.blocked) {
@@ -9413,6 +9726,39 @@ export class WorkspaceDO {
                 ...(fc.id ? { id: fc.id } : {}),
                 name: fc.name,
                 response: { result: { error: preDlp.blockReason, blockedByDlp: true, dlpTier: preDlp.tier } },
+              },
+            });
+            continue;
+          }
+          const safeMcp = evaluateSafeMcpLookahead({
+            toolName: fc.name,
+            args: fc.args || {},
+            isAutonomous,
+            taintedReasons: turnTaintedReasons,
+            accessLevel: (isMcpWrite || isWsWrite || isWebWrite || isWebCredential || isVm) ? "write" : "read",
+            userIntentText: workerIntentText,
+            connector: entry?.connectorRow ? {
+              id: entry.connectorRow.id,
+              name: entry.connectorRow.name,
+              driftDetected: Boolean(entry.connectorRow.drift_detected),
+            } : null,
+          });
+          if (safeMcp.decision === "block") {
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: "error",
+              summary: safeMcp.reason.slice(0, 120),
+              layerLabel: "Safety Guard · Blocked",
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: { error: safeMcp.reason, blockedBySecurity: true, policy: safeMcp.policy } },
               },
             });
             continue;
@@ -9484,6 +9830,25 @@ export class WorkspaceDO {
             pendingAction = reqObj.pendingToolAction;
             waitLayer = "Browser Action · HITL";
             waitSummary = `Awaiting Browser approval: ${fc.args?.action || "step"}`;
+          } else if (isVm) {
+            const reasonText = vmOrSandboxGate?.reason || `Passkey approval required: executing "${fc.name}" in a tainted workspace.`;
+            pendingAction = {
+              approvalId,
+              callId,
+              kind: "vm_workspace_approval",
+              category: "vm_workspace",
+              serverId: "cloud-vm-workspace",
+              serverName: "Cloud VM Workspace",
+              toolName: fc.name,
+              rawToolName: fc.name,
+              args: fc.args || {},
+              summary: reasonText.slice(0, 220),
+              requiresInput: true,
+              jobId,
+              runtime: "worker",
+            };
+            waitLayer = vmOrSandboxGate?.tainted ? "Cloud VM · Tainted Execution Passkey" : "Cloud VM · Script Gate HITL";
+            waitSummary = reasonText.slice(0, 120);
           } else {
             const lang = getSandboxLanguageForTool(fc.name) || "python";
             const reqObj = buildSandboxClientToolRequest({
@@ -9495,18 +9860,21 @@ export class WorkspaceDO {
               runtime: "worker",
             });
             pendingAction = reqObj.pendingToolAction;
-            waitLayer = lang === "python" ? "WASM · Python" : "Worker · JavaScript";
-            waitSummary = `Running ${lang === "python" ? "Python (WASM)" : "JS (Worker)"} in browser sandbox...`;
+            if (vmOrSandboxGate?.reason) pendingAction.summary = vmOrSandboxGate.reason.slice(0, 220);
+            waitLayer = vmOrSandboxGate?.tainted ? "Cloud VM · Tainted Code Gate" : (lang === "python" ? "WASM · Python" : "Worker · JavaScript");
+            waitSummary = vmOrSandboxGate?.reason ? vmOrSandboxGate.reason.slice(0, 120) : `Running ${lang === "python" ? "Python (WASM)" : "JS (Worker)"} in browser sandbox...`;
           }
 
-          const standing = this.evaluateStandingRuleForTool({
-            toolName: fc.name,
-            args: fc.args || {},
-            connectorId: connectorIdForRule,
-            workspaceSlot: wsSlotForRule,
-            taintedReasons: turnTaintedReasons,
-            meta: ruleMeta,
-          });
+          const standing = !isVm
+            ? this.evaluateStandingRuleForTool({
+                toolName: fc.name,
+                args: fc.args || {},
+                connectorId: connectorIdForRule,
+                workspaceSlot: wsSlotForRule,
+                taintedReasons: turnTaintedReasons,
+                meta: ruleMeta,
+              })
+            : { decision: "ask", hardBlocked: false, promotionEligible: false };
           if (standing.taintedSuspended && standing.suspendedRule) {
             this.recordStandingRuleDecision({
               decision: "suspended_taint",
@@ -9518,7 +9886,24 @@ export class WorkspaceDO {
               runtime: "worker",
             });
           }
-          if (!isWebCredential && standing.decision === "auto_approve" && !preDlp.requiresConsent) {
+          const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
+            accessLevel: (isMcpWrite || isWsWrite || isWebWrite || isWebCredential) ? "write" : "read",
+            tainted: effectiveTurnTainted,
+            taintedReasons: turnTaintedReasons,
+            workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+            dlpWarning: Boolean(preDlp.requiresConsent),
+            taintedFileExecution: Boolean(vmOrSandboxGate?.taintedFileExecution),
+          });
+          if (
+            !isWebCredential &&
+            !isVm &&
+            standing.decision === "auto_approve" &&
+            !preDlp.requiresConsent &&
+            !safeMcp.requireHitl &&
+            !vmOrSandboxGate?.requireHitl &&
+            !capCheck.requiresStrictReview &&
+            !capCheck.requiresPasskey
+          ) {
             this.recordStandingRuleDecision({
               decision: "auto_approved",
               ruleId: standing.matchedRule.id,
@@ -9538,17 +9923,30 @@ export class WorkspaceDO {
                 dlpFindings: preDlp.findings,
               };
             }
-            const canPromote = Boolean(standing?.promotionEligible !== false) && !standing?.hardBlocked && !preDlp.requiresConsent;
+            const canPromote = Boolean(standing?.promotionEligible !== false) && !standing?.hardBlocked && !preDlp.requiresConsent && !capCheck.requiresStrictReview;
             pendingAction = {
               ...pendingAction,
               promotionEligible: canPromote,
-              hardBlocked: Boolean(standing?.hardBlocked),
-              hardBlockCategory: standing?.hardBlockCategory || "",
-              hardBlockCategoryLabel: standing?.hardBlockCategoryLabel || "",
-              hardBlockReason: standing?.hardBlocked ? standing.reason : "",
+              hardBlocked: Boolean(standing?.hardBlocked || capCheck.hardBlocked),
+              hardBlockCategory: standing?.hardBlockCategory || capCheck.hardBlockCategory || "",
+              hardBlockCategoryLabel: standing?.hardBlockCategoryLabel || capCheck.hardBlockCategoryLabel || "",
+              hardBlockReason: standing?.hardBlocked ? standing.reason : (capCheck.hardBlockReason || ""),
               taintSuspendedRule: standing?.taintedSuspended ? standing.suspendedRule : null,
               taintSuspendedReason: standing?.taintedSuspended ? standing.reason : "",
             };
+            const enrichedApproval = await this.enrichWorkerApprovalWithStructuralPolicy(
+              { detail: pendingAction.summary || "", pendingToolAction: pendingAction },
+              fc.name,
+              fc.args || {},
+              {
+                accessLevel: isMcpWrite ? "write" : "write",
+                rawToolName: ruleMeta.rawToolName,
+                description: ruleMeta.description || "",
+                taintedFileExecution: Boolean(vmOrSandboxGate?.taintedFileExecution),
+              },
+              toolCtx
+            );
+            pendingAction = enrichedApproval.pendingToolAction;
 
             upsertToolRecord({
               id: callId,
@@ -9611,7 +10009,7 @@ export class WorkspaceDO {
         }
 
         let inlineClientDecision = isFirstResumed ? firstDecision : null;
-        if (canInlineClientSandbox) {
+        if (canInlineClientSandbox && !vmOrSandboxGate?.requireHitl && !effectiveTurnTainted) {
           const callId = fc.id || makeUid("tc");
           const lang = getSandboxLanguageForTool(fc.name) || "python";
           const reqObj = buildSandboxClientToolRequest({
@@ -9645,42 +10043,81 @@ export class WorkspaceDO {
         let takeoverPaused = null;
         if (isVm) {
           const callId = fc.id || makeUid("tc");
-          upsertToolRecord({
-            id: callId,
-            name: fc.name,
-            args: fc.args,
-            status: "running",
-            layerLabel: "Cloud VM",
-            durationMs: 0,
-            addedCiteKeys: [],
-          });
-          const vmExec = await this.executeWorkerVmTool(fc.name, fc.args || {}, { isAutonomous, preferredRuntime });
-          const vmStatus = vmExec.toolResult?.ok === false ? "error" : "done";
-          upsertToolRecord({
-            id: callId,
-            name: fc.name,
-            args: fc.args,
-            status: vmStatus,
-            summary: vmExec.summary,
-            layerLabel: vmExec.layerLabel,
-            durationMs: vmExec.durationMs,
-            addedCiteKeys: [],
-          });
-          this.appendDurableRunStep(activeRunId, {
-            round: curRound,
-            kind: "vm",
-            toolName: fc.name,
-            status: vmStatus,
-            summary: vmExec.summary,
-            durationMs: vmExec.durationMs,
-          });
-          outPart = {
-            functionResponse: {
-              ...(fc.id ? { id: fc.id } : {}),
+          if (isFirstResumed && firstDecision && !firstDecision.approved) {
+            upsertToolRecord({
+              id: callId,
               name: fc.name,
-              response: { result: vmExec.toolResult },
-            },
-          };
+              args: fc.args,
+              status: "denied",
+              summary: `Denied: ${fc.name}`,
+              layerLabel: "Cloud VM · Denied",
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            outPart = {
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: { ok: false, denied: true, reason: "Denied by user during tainted execution approval." } },
+              },
+            };
+          } else {
+            const finalVmArgs = (isFirstResumed && firstDecision?.args && typeof firstDecision.args === "object")
+              ? firstDecision.args
+              : (fc.args || {});
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: finalVmArgs,
+              status: "running",
+              layerLabel: "Cloud VM",
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            const vmExec = await this.executeWorkerVmTool(fc.name, finalVmArgs, { isAutonomous, preferredRuntime });
+            const vmStatus = vmExec.toolResult?.ok === false ? "error" : "done";
+            if ((fc.name === "vm_write_file" || fc.name === "vm_edit_file") && vmStatus === "done" && (effectiveTurnTainted || vmOrSandboxGate?.tainted)) {
+              const targetRel = String(finalVmArgs?.path || "").trim();
+              if (targetRel) {
+                this.markWorkspaceTaintedSync("default", {
+                  path: targetRel,
+                  source: "tainted_turn",
+                  reason: turnTaintedReasons[0] || "Written during a tainted turn",
+                });
+              }
+            }
+            const knownSecrets = this.collectKnownWorkerSecrets();
+            if (vmExec.toolResult && typeof vmExec.toolResult === "object") {
+              if (typeof vmExec.toolResult.stdout === "string") vmExec.toolResult.stdout = scrubSecretsFromText(vmExec.toolResult.stdout, knownSecrets);
+              if (typeof vmExec.toolResult.stderr === "string") vmExec.toolResult.stderr = scrubSecretsFromText(vmExec.toolResult.stderr, knownSecrets);
+              if (typeof vmExec.toolResult.content === "string") vmExec.toolResult.content = scrubSecretsFromText(vmExec.toolResult.content, knownSecrets);
+            }
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: finalVmArgs,
+              status: vmStatus,
+              summary: vmExec.summary,
+              layerLabel: vmExec.layerLabel,
+              durationMs: vmExec.durationMs,
+              addedCiteKeys: [],
+            });
+            this.appendDurableRunStep(activeRunId, {
+              round: curRound,
+              kind: "vm",
+              toolName: fc.name,
+              status: vmStatus,
+              summary: vmExec.summary,
+              durationMs: vmExec.durationMs,
+            });
+            outPart = {
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: vmExec.toolResult },
+              },
+            };
+          }
         } else if (isSandbox) {
           const callId = fc.id || makeUid("tc");
           const lang = getSandboxLanguageForTool(fc.name) || "python";
@@ -9704,17 +10141,28 @@ export class WorkspaceDO {
               },
             };
           } else {
+            const finalSandboxArgs = (inlineClientDecision?.args && typeof inlineClientDecision.args === "object")
+              ? { ...fc.args, ...inlineClientDecision.args }
+              : (fc.args || {});
             const sanitized = (inlineClientDecision && inlineClientDecision.sandboxResult)
               ? sanitizeSandboxResult(inlineClientDecision.sandboxResult || {}, {
                   toolName: fc.name,
                   language: lang,
                 })
-              : (await this.executeWorkerSandboxTool(fc.name, fc.args || {}, { isAutonomous, preferredRuntime })).sanitized;
-            if (sanitized.flagged) turnTaintedReasons.push(`Sandbox (${lang}): sanitized output`);
+              : (await this.executeWorkerSandboxTool(fc.name, finalSandboxArgs, { isAutonomous, preferredRuntime })).sanitized;
+            const knownSecrets = this.collectKnownWorkerSecrets();
+            if (typeof sanitized.sanitizedStdout === "string") sanitized.sanitizedStdout = scrubSecretsFromText(sanitized.sanitizedStdout, knownSecrets);
+            if (typeof sanitized.stdout === "string") sanitized.stdout = scrubSecretsFromText(sanitized.stdout, knownSecrets);
+            if (typeof sanitized.stderr === "string") sanitized.stderr = scrubSecretsFromText(sanitized.stderr, knownSecrets);
+            if (sanitized.flagged) {
+              const tReason = `Sandbox (${lang}): sanitized output`;
+              turnTaintedReasons.push(tReason);
+              this.markWorkspaceTaintedSync("default", { source: `sandbox:${lang}`, reason: tReason });
+            }
             upsertToolRecord({
               id: callId,
               name: fc.name,
-              args: fc.args,
+              args: finalSandboxArgs,
               status: sanitized.ok ? "done" : "error",
               summary: sanitized.ok
                 ? `${lang === "python" ? "Python" : "JS"} ran in ${sanitized.durationMs}ms`
@@ -11628,41 +12076,40 @@ export class WorkspaceDO {
 
       const body = await request.json().catch(() => ({}));
       const expectedApprovalId = String(pendingToolObj?.approvalId || "").trim();
-      if (body.approvalId && expectedApprovalId && String(body.approvalId).trim() !== expectedApprovalId) {
-        return jsonRes({ error: "Approval ID mismatch or stale notification" }, 409);
-      }
       const pushToken = String(request.headers.get("X-Push-Action-Token") || body.actionToken || "").trim();
-      if (request.headers.get("X-Internal-Auth-Mode") === "push_action" && !pushToken) {
-        return jsonRes({ error: "Push action token required" }, 401);
-      }
-      if (pushToken) {
-        const ver = await this.verifyAndConsumePushActionToken(pushToken, {
-          expectedJobId: jobId,
-          expectedApprovalId: expectedApprovalId || String(body.approvalId || "").trim(),
-        });
-        if (!ver.ok) {
-          return jsonRes({ error: "Invalid, expired, or already-used push action token", reason: ver.reason }, 401);
-        }
-      }
+      const pushAuthMode = String(request.headers.get("X-Internal-Auth-Mode") || "").trim();
       const isCredentialPause = Boolean(
         pendingToolObj?.kind === "credential_injection" ||
         pendingToolObj?.category === "credential_injection" ||
         pausedState.pendingCall?.name === "browser_request_credential_fill"
       );
-      if (isCredentialPause && body.approved && !pushToken && this.getPasskeyCount() > 0) {
-        const pkVer = await this.verifyCredentialApprovalPasskey(url, allowedOriginsList, body.passkeyAssertion);
-        if (!pkVer?.ok) {
-          return jsonRes({ error: pkVer?.error || "Passkey verification required for credential injection.", passkeyRequired: true }, 401);
-        }
-      }
-      if (body.approved) {
-        const editedArgs = body.args && typeof body.args === "object" && !Array.isArray(body.args)
-          ? body.args
-          : (pausedState.pendingCall?.args || {});
-        const resumeDlp = inspectOutboundPayloadDlp(pausedState.pendingCall?.name || "", editedArgs);
-        if (resumeDlp.blocked) {
-          return jsonRes({ error: resumeDlp.blockReason, blockedByDlp: true, dlpTier: resumeDlp.tier }, 400);
-        }
+      const workspaceTaintNow = this.getWorkspaceTaintStatusSync("default");
+      const requiresPasskey = Boolean(
+        pendingToolObj?.requiresPasskey ||
+        pendingToolObj?.hardBlocked ||
+        pendingToolObj?.tainted ||
+        isCredentialPause ||
+        workspaceTaintNow?.workspaceTainted
+      );
+      const authGate = await validateAndAuthorizeToolApprovalCore({
+        jobId,
+        expectedApprovalId,
+        body,
+        pendingArgs: pausedState.pendingCall?.args || pendingToolObj?.args || {},
+        pendingToolName: pausedState.pendingCall?.name || pendingToolObj?.toolName || "",
+        pendingArgDigestSha256: String(pendingToolObj?.argDigestSha256 || ""),
+        requiresPasskey,
+        passkeyCount: this.getPasskeyCount(),
+        verifyPasskey: (assertion, expectedMeta) =>
+          this.verifyActionApprovalPasskey(url, allowedOriginsList, assertion, expectedMeta),
+        pushToken,
+        pushAuthMode,
+        verifyAndConsumePushActionToken: (tok, opts) => this.verifyAndConsumePushActionToken(tok, opts),
+        verifySameOrigin: () => verifyCookieRequestOrigin(request.headers, allowedOriginsList),
+        hasOriginOrReferer: Boolean(request.headers.get("origin") || request.headers.get("referer")),
+      });
+      if (!authGate.ok) {
+        return jsonRes(authGate.body, authGate.status);
       }
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
@@ -13048,14 +13495,27 @@ export class WorkspaceDO {
       }
     }
 
-    if (pathname === "/api/edge/credentials/approval-challenge" && request.method === "POST") {
+    if ((pathname === "/api/edge/credentials/approval-challenge" || pathname === "/api/edge/approvals/challenge") && request.method === "POST") {
       const challenge = randomTokenBase64Url(32);
       const nowMs = Date.now();
+      const chBody = await request.json().catch(() => ({}));
+      const kind = pathname.endsWith("/approvals/challenge") ? "approval_action" : "credential_inject";
+      const meta = {
+        kind,
+        jobId: String(chBody?.jobId || "").trim().slice(0, 64),
+        approvalId: String(chBody?.approvalId || "").trim().slice(0, 80),
+        toolName: String(chBody?.toolName || "").trim().slice(0, 120),
+        argDigestSha256: String(chBody?.argDigestSha256 || "").trim().slice(0, 128),
+        hardBlockCategory: String(chBody?.hardBlockCategory || "").trim().slice(0, 48),
+        tainted: Boolean(chBody?.tainted),
+      };
       this.sql.exec("DELETE FROM auth_challenges WHERE expires_at_ms < ?", nowMs);
       this.sql.exec(
-        "INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'credential_inject', ?, '{}')",
+        "INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, ?, ?, ?)",
         challenge,
-        nowMs + 180_000
+        kind,
+        nowMs + 180_000,
+        JSON.stringify(meta)
       );
       const creds = this.sql.exec("SELECT credential_id, transports_json FROM passkeys").toArray();
       return jsonRes({
@@ -13063,6 +13523,7 @@ export class WorkspaceDO {
         passkeyRequired: creds.length > 0,
         challenge,
         rpId: url.hostname,
+        argDigestSha256: meta.argDigestSha256,
         allowCredentials: creds.map((c) => {
           let transports = [];
           try { transports = JSON.parse(c.transports_json || "[]"); } catch {}
@@ -13075,7 +13536,8 @@ export class WorkspaceDO {
       const body = await request.json().catch(() => ({}));
       const reqPackId = request.headers.get("x-domain-pack-id") || body.domainPackId || "";
       const activePack = this.getActiveDomainPack(reqPackId);
-      const tokensMap = await this.resolveMergedWorkspaceTokens(request, activePack);
+      const tokenHandles = await this.resolveMergedWorkspaceTokens(request, activePack);
+      const tokensMap = this.resolveEnclaveWorkspaceTokens(tokenHandles);
       try {
         const out = await executeWorkspaceProxyAction({
           action: body.action || "",
@@ -13105,7 +13567,8 @@ export class WorkspaceDO {
       const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
       const reqPackId = request.headers.get("x-domain-pack-id") || body?.domainPackId || url.searchParams.get("domainPackId") || "";
       const activePack = this.getActiveDomainPack(reqPackId);
-      const tokensMap = await this.resolveMergedWorkspaceTokens(request, activePack);
+      const tokenHandles = await this.resolveMergedWorkspaceTokens(request, activePack);
+      const tokensMap = this.resolveEnclaveWorkspaceTokens(tokenHandles);
       let weakTopics = [];
       let recentMistakes = [];
       try {
@@ -13462,6 +13925,18 @@ export class WorkspaceDO {
     if (pathname === "/api/edge/workspace/snapshot" && request.method === "POST") {
       const out = await this.snapshotWorkspaceToVault();
       return jsonRes(out, 200);
+    }
+
+    if (pathname === "/api/edge/workspace/taint" && request.method === "GET") {
+      const wsId = String(url.searchParams.get("workspaceId") || "default").trim() || "default";
+      return jsonRes(this.getWorkspaceTaintStatusSync(wsId));
+    }
+
+    if (pathname === "/api/edge/workspace/taint/clear" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const wsId = String(body?.workspaceId || "default").trim() || "default";
+      const targetPath = String(body?.path || "").trim();
+      return jsonRes(this.clearWorkspaceTaintSync(wsId, targetPath));
     }
 
     if (pathname === "/api/edge/workspace/run" && request.method === "POST") {

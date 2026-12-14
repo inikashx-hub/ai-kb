@@ -3065,6 +3065,97 @@ input:checked + .slider:before {
   color: var(--muted);
 }
 
+.action-card-capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.action-cap-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-inset);
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.action-cap-chip.risk-critical {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.1);
+  color: #fca5a5;
+}
+
+.action-cap-chip.risk-high {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fde68a;
+}
+
+.action-cap-chip.risk-medium {
+  border-color: rgba(56, 189, 248, 0.38);
+  background: rgba(56, 189, 248, 0.08);
+  color: #bae6fd;
+}
+
+.action-digest-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-inset);
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.action-digest-label {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.action-digest-badge {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.73rem;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.action-digest-edited {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #fde68a;
+}
+
+.action-passkey-note {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #bae6fd;
+}
+
+.action-taint-banner {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
 .tutor-dlp-warning-box {
   display: flex;
   align-items: flex-start;

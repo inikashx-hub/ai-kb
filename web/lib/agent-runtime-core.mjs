@@ -15,6 +15,7 @@ import {
 } from "./project-core.mjs";
 import { DEFAULT_DOMAIN_PACK_ID, getBuiltInDomainPack } from "./domain-packs-core.mjs";
 import { inspectOutboundPayloadDlp } from "./security-core.mjs";
+import { computeArgDigestSha256Async } from "./structural-policy-core.mjs";
 import { extractTransientWorkspaceTokens } from "./workspace-core.mjs";
 import { mergeWorkspaceTokenMaps } from "./workspace-vault-core.mjs";
 
@@ -259,9 +260,47 @@ export function buildTutorSystemPromptCore({
   return parts.join("\n");
 }
 
+const SENSITIVE_FIELD_NAME_RE = /^(?:access_?token|refresh_?token|auth_?token|api_?key|secret|password|passwd|private_?key|authorization|x-api-key|totpSecret|workspaceTokens|authHeaders)$/i;
+
+/**
+ * Strip raw tokens, API keys, and headers from checkpoint / serialized toolCtx objects,
+ * replacing them with opaque enclave handle markers when present.
+ */
+export function sanitizeCheckpointTokens(value, depth = 0) {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    return value.map(v => sanitizeCheckpointTokens(v, depth + 1));
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (SENSITIVE_FIELD_NAME_RE.test(k)) {
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        const redacted = {};
+        for (const [slotKey, slotVal] of Object.entries(v)) {
+          if (typeof slotVal === "string" && slotVal.startsWith("cap_")) {
+            redacted[slotKey] = slotVal;
+          } else if (slotVal) {
+            redacted[slotKey] = "[ENCLAVE_HANDLE_REQUIRED]";
+          }
+        }
+        out[k] = redacted;
+      } else if (typeof v === "string" && v.startsWith("cap_")) {
+        out[k] = v;
+      } else {
+        out[k] = "[REDACTED]";
+      }
+      continue;
+    }
+    out[k] = sanitizeCheckpointTokens(v, depth + 1);
+  }
+  return out;
+}
+
 /**
  * Shared verification gate for POST /jobs/:jobId/resolve-tool across Express & Worker.
- * Checks approvalId match, single-use X-Push-Action-Token or origin, and Tier 1 DLP before resuming.
+ * Checks approvalId match, single-use X-Push-Action-Token or origin, canonical argDigestSha256 binding,
+ * Passkey verification for hard-blocked/tainted actions, and Tier 1 DLP before resuming.
  */
 export async function validateAndAuthorizeToolApprovalCore({
   jobId = "",
@@ -269,6 +308,10 @@ export async function validateAndAuthorizeToolApprovalCore({
   body = {},
   pendingArgs = {},
   pendingToolName = "",
+  pendingArgDigestSha256 = "",
+  requiresPasskey = false,
+  passkeyCount = 0,
+  verifyPasskey = null,
   pushToken = "",
   pushAuthMode = "",
   verifyAndConsumePushActionToken = null,
@@ -324,11 +367,46 @@ export async function validateAndAuthorizeToolApprovalCore({
     }
   }
 
+  let submittedArgDigestSha256 = "";
   if (body?.approved) {
     const editedArgs =
       body.args && typeof body.args === "object" && !Array.isArray(body.args)
         ? body.args
         : (pendingArgs || {});
+
+    if (pendingToolName) {
+      submittedArgDigestSha256 = await computeArgDigestSha256Async(pendingToolName, editedArgs);
+      const lockedDigest =
+        String(pendingArgDigestSha256 || "").trim() ||
+        (await computeArgDigestSha256Async(pendingToolName, pendingArgs || {}));
+      const claimedDigest = String(body?.argDigestSha256 || "").trim();
+
+      if (claimedDigest && claimedDigest !== submittedArgDigestSha256) {
+        return {
+          ok: false,
+          status: 409,
+          body: {
+            error: "Argument integrity check failed: submitted arguments do not match claimed SHA-256 digest.",
+            code: "arg_digest_mismatch",
+            expectedArgDigestSha256: submittedArgDigestSha256,
+          },
+        };
+      }
+
+      if (lockedDigest && submittedArgDigestSha256 !== lockedDigest && !claimedDigest && body?.confirmEditedArgs !== true) {
+        return {
+          ok: false,
+          status: 409,
+          body: {
+            error: "Argument tamper detected: modified arguments must be reviewed and re-hashed before approval.",
+            code: "arg_tamper_detected",
+            lockedArgDigestSha256: lockedDigest,
+            submittedArgDigestSha256,
+          },
+        };
+      }
+    }
+
     const resumeDlp = inspectOutboundPayloadDlp(pendingToolName, editedArgs);
     if (resumeDlp.blocked) {
       return {
@@ -337,6 +415,33 @@ export async function validateAndAuthorizeToolApprovalCore({
         body: { error: resumeDlp.blockReason, blockedByDlp: true, dlpTier: resumeDlp.tier },
       };
     }
+
+    if (requiresPasskey && Number(passkeyCount || 0) > 0) {
+      if (typeof verifyPasskey !== "function") {
+        return {
+          ok: false,
+          status: 401,
+          body: { error: "Passkey verification required for high-risk or tainted action.", requiresPasskey: true },
+        };
+      }
+      const pk = await verifyPasskey(body?.passkeyAssertion, {
+        expectedJobId: jobId,
+        expectedApprovalId: cleanExpectedId || incomingApprovalId,
+        expectedArgDigestSha256: submittedArgDigestSha256 || String(pendingArgDigestSha256 || "").trim(),
+      });
+      if (!pk?.ok) {
+        return {
+          ok: false,
+          status: pk?.status || 401,
+          body: {
+            error: pk?.error || "Valid Passkey biometric signature bound to these arguments is required.",
+            requiresPasskey: true,
+            code: pk?.code || "passkey_required",
+            argDigestSha256: submittedArgDigestSha256,
+          },
+        };
+      }
+    }
   }
 
   return {
@@ -344,6 +449,7 @@ export async function validateAndAuthorizeToolApprovalCore({
     approvalId: cleanExpectedId || incomingApprovalId,
     approved: Boolean(body?.approved),
     verifiedByPushToken: Boolean(cleanToken),
+    submittedArgDigestSha256,
   };
 }
 

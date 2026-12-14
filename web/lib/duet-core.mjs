@@ -2230,7 +2230,7 @@ export function doesApprovalRequireInput(pendingAction = null, approval = null) 
   const cat = String(act.category || '').toLowerCase();
   if (kind === 'browser_takeover' || kind === 'sandbox_browser_exec' || kind === 'credential_injection' || cat === 'credential_injection') return true;
   if (cat === 'sandbox' || act.isClientSandbox === true) return true;
-  if (act.dlpWarning || act.hardBlocked || act.requiresInput === true || appr.requiresInput === true) return true;
+  if (act.dlpWarning || act.hardBlocked || act.tainted === true || act.requiresPasskey === true || act.requiresInput === true || appr.requiresInput === true) return true;
   const reqFields = Array.isArray(act.inputSchema?.required) ? act.inputSchema.required : [];
   if (reqFields.length > 0) {
     const args = act.args && typeof act.args === 'object' ? act.args : {};

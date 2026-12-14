@@ -32,6 +32,12 @@ import {
   isLikelyUtf8TextBytes,
   parseUstarTar,
 } from './web/lib/sandbox-archive-core.mjs';
+import {
+  evaluateWorkspaceScriptAndExecGate,
+  getWorkspaceTaintDigest,
+  markWorkspaceFileTainted,
+  normalizeWorkspaceTaintMap,
+} from './web/lib/structural-policy-core.mjs';
 
 const TABLE_SENTINEL = '__AIKB_TABLE_JSON__:';
 const DEFAULT_WORKSPACE_ID = 'default';
@@ -487,16 +493,84 @@ export function createExpressSandboxRuntime({
     return entry;
   };
 
-  const setWorkspaceNetworkPolicy = (workspaceId = DEFAULT_WORKSPACE_ID, policy = 'offline') => {
+  const taintStates = new Map();
+
+  const readWorkspaceTaintFile = (id, rootReal) => {
+    const taintFile = path.join(rootReal, '.aikb-taint.json');
+    if (fs.existsSync(taintFile)) {
+      try {
+        const parsed = normalizeWorkspaceTaintMap(JSON.parse(fs.readFileSync(taintFile, 'utf8')));
+        taintStates.set(id, parsed);
+        return parsed;
+      } catch {}
+    }
+    const existing = taintStates.get(id);
+    if (existing) return existing;
+    const clean = normalizeWorkspaceTaintMap();
+    taintStates.set(id, clean);
+    return clean;
+  };
+
+  const writeWorkspaceTaintFile = (id, rootReal, nextState) => {
+    const norm = normalizeWorkspaceTaintMap(nextState);
+    taintStates.set(id, norm);
+    try {
+      fs.writeFileSync(path.join(rootReal, '.aikb-taint.json'), JSON.stringify(norm, null, 2), 'utf8');
+    } catch {}
+    if (norm.workspaceTainted) {
+      networkPolicies.set(id, 'offline');
+    }
+    return norm;
+  };
+
+  const getWorkspaceTaintStatus = (workspaceId = DEFAULT_WORKSPACE_ID) => {
+    const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
+    const state = readWorkspaceTaintFile(id, rootReal);
+    return {
+      workspaceId: id,
+      ...state,
+      taintDigest: getWorkspaceTaintDigest(state),
+    };
+  };
+
+  const markWorkspaceTainted = (workspaceId = DEFAULT_WORKSPACE_ID, { path: filePath = '', source = 'external', reason = '', contentDigest = '' } = {}) => {
+    const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
+    const current = readWorkspaceTaintFile(id, rootReal);
+    const updated = markWorkspaceFileTainted(current, filePath, { source, reason, contentDigest });
+    return writeWorkspaceTaintFile(id, rootReal, updated);
+  };
+
+  const clearWorkspaceTaint = (workspaceId = DEFAULT_WORKSPACE_ID) => {
+    const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
+    const clean = normalizeWorkspaceTaintMap();
+    taintStates.set(id, clean);
+    try {
+      const p = path.join(rootReal, '.aikb-taint.json');
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    } catch {}
+    return clean;
+  };
+
+  const setWorkspaceNetworkPolicy = (workspaceId = DEFAULT_WORKSPACE_ID, policy = 'offline', { allowTaintedOverride = false } = {}) => {
     const id = normalizeWorkspaceId(workspaceId);
-    const norm = normalizeNetworkPolicy(policy);
+    let norm = normalizeNetworkPolicy(policy);
+    const { rootReal } = resolveWorkspaceRoot(id);
+    const taintState = readWorkspaceTaintFile(id, rootReal);
+    if (taintState.workspaceTainted && norm === 'egress_proxy' && !allowTaintedOverride) {
+      norm = 'offline';
+    }
     networkPolicies.set(id, norm);
     touchLease(id, leases.get(id)?.status || 'warm');
-    return { ok: true, workspaceId: id, networkPolicy: norm };
+    return { ok: true, workspaceId: id, networkPolicy: norm, forcedOfflineByTaint: Boolean(taintState.workspaceTainted && norm === 'offline') };
   };
 
   const getWorkspaceNetworkPolicy = (workspaceId = DEFAULT_WORKSPACE_ID) => {
     const id = normalizeWorkspaceId(workspaceId);
+    const { rootReal } = resolveWorkspaceRoot(id);
+    const taintState = readWorkspaceTaintFile(id, rootReal);
+    if (taintState.workspaceTainted && networkPolicies.get(id) !== 'egress_proxy') {
+      return 'offline';
+    }
     return networkPolicies.get(id) || 'offline';
   };
 
@@ -522,6 +596,7 @@ export function createExpressSandboxRuntime({
     if (existingFiles.length === 0) {
       await hydrate(id).catch(() => {});
     }
+    readWorkspaceTaintFile(id, rootReal);
     const lease = touchLease(id, 'warm');
     return { workspaceId: id, rootDir: rootReal, lease };
   };
@@ -584,7 +659,7 @@ export function createExpressSandboxRuntime({
     };
   };
 
-  const writeFile = async (workspaceId = DEFAULT_WORKSPACE_ID, relPath, content = '') => {
+  const writeFile = async (workspaceId = DEFAULT_WORKSPACE_ID, relPath, content = '', opts = {}) => {
     const { workspaceId: id, rootDir: rootReal } = await ensureWorkspace(workspaceId);
     let safeTarget;
     try {
@@ -608,24 +683,34 @@ export function createExpressSandboxRuntime({
     }
     fs.writeFileSync(absPath, dataBuf);
     const st = fs.statSync(absPath);
+    if (opts?.tainted) {
+      const contentDigest = crypto.createHash('sha256').update(dataBuf).digest('hex').slice(0, 16);
+      markWorkspaceTainted(id, {
+        path: norm,
+        source: opts.taintSource || 'external',
+        reason: opts.taintReason || 'Written during tainted execution context',
+        contentDigest,
+      });
+    }
     touchLease(id, 'warm');
     return {
       ok: true,
       workspaceId: id,
       path: norm,
       bytes: st.size,
+      tainted: Boolean(opts?.tainted),
       updatedAt: new Date(st.mtimeMs).toISOString(),
     };
   };
 
-  const editFile = async (workspaceId = DEFAULT_WORKSPACE_ID, relPath, oldText, newText) => {
+  const editFile = async (workspaceId = DEFAULT_WORKSPACE_ID, relPath, oldText, newText, opts = {}) => {
     const existing = await readFile(workspaceId, relPath, 400_000);
     if (!existing.ok) return existing;
     if (!existing.content.includes(oldText)) {
       return { ok: false, error: `Could not find target text in ${existing.path}.` };
     }
     const updated = existing.content.replace(oldText, newText);
-    return writeFile(workspaceId, existing.path, updated);
+    return writeFile(workspaceId, existing.path, updated, opts);
   };
 
   const buildCommandExecutionSpec = async ({
@@ -714,6 +799,44 @@ export function createExpressSandboxRuntime({
       }
     }
 
+    const taintState = readWorkspaceTaintFile(id, rootReal);
+    let targetFileContent = '';
+    for (const arg of checked.args) {
+      if (!arg || arg.startsWith('-')) continue;
+      try {
+        const { absPath } = resolveSafeTarget(rootReal, arg.replace(/^\.\//, ''));
+        if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
+          targetFileContent += '\n' + fs.readFileSync(absPath, 'utf8').slice(0, 65_536);
+        }
+      } catch {}
+    }
+
+    const scriptGate = evaluateWorkspaceScriptAndExecGate({
+      toolName: 'vm_exec',
+      args: checked,
+      workspaceTaint: taintState,
+      turnTainted: Boolean(normalizedOpts.turnTainted),
+      turnTaintReasons: normalizedOpts.turnTaintReasons || [],
+      targetFileContent,
+    });
+    if (scriptGate.decision === 'block') {
+      return { ok: false, workspaceId: id, blocked: true, policy: scriptGate.policy, error: scriptGate.reason };
+    }
+    if (scriptGate.decision === 'require_hitl' && !normalizedOpts.confirmed) {
+      return {
+        ok: false,
+        workspaceId: id,
+        requiresApproval: true,
+        requiresPasskey: Boolean(scriptGate.requiresPasskey),
+        policy: scriptGate.policy,
+        error: scriptGate.reason,
+      };
+    }
+
+    const allowNetEffective =
+      Boolean(normalizedOpts.allowNetwork) &&
+      (!taintState.workspaceTainted || Boolean(normalizedOpts.taintOverrideApproved));
+
     const commandBin = checked.command === 'python3'
       ? pythonBin
       : checked.command === 'node'
@@ -728,7 +851,7 @@ export function createExpressSandboxRuntime({
         command: commandBin,
         args: checked.args,
         cwdRel: checked.cwd || '',
-        allowNetwork: Boolean(normalizedOpts.allowNetwork),
+        allowNetwork: allowNetEffective,
       });
     } catch (err) {
       return { ok: false, workspaceId: id, error: String(err?.message || 'Sandbox isolation unavailable') };
@@ -780,12 +903,33 @@ export function createExpressSandboxRuntime({
       listFilesRecursive(rootReal).map(f => [f.path, f.mtimeMs])
     );
 
+    const taintState = readWorkspaceTaintFile(id, rootReal);
+    const codeGate = evaluateWorkspaceScriptAndExecGate({
+      toolName,
+      args: checked,
+      workspaceTaint: taintState,
+      turnTainted: Boolean(rawArgs?.turnTainted),
+      turnTaintReasons: rawArgs?.turnTaintedReasons || rawArgs?.turnTaintReasons || [],
+    });
+    if (codeGate.decision === 'block') {
+      return sanitizeSandboxResult({ ok: false, error: codeGate.reason, durationMs: 0 }, { toolName, language: normalizedLang });
+    }
+    if (codeGate.decision === 'require_hitl' && !rawArgs?.confirmed) {
+      return {
+        ...sanitizeSandboxResult({ ok: false, error: codeGate.reason, durationMs: 0 }, { toolName, language: normalizedLang }),
+        requiresApproval: true,
+        requiresPasskey: Boolean(codeGate.requiresPasskey),
+        policy: codeGate.policy,
+      };
+    }
+
     const runnerFilename = `_aikb-sbx-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${normalizedLang === 'python' ? 'py' : 'cjs'}`;
     const hostRunnerPath = path.join(rootReal, '.tmp', runnerFilename);
     const sandboxRunnerPath = bwrapCheck.available ? `/workspace/.tmp/${runnerFilename}` : hostRunnerPath;
     const allowFsRoot = bwrapCheck.available ? '/workspace' : rootReal;
 
-    const useEgress = Boolean(rawArgs?.allowNetwork || getWorkspaceNetworkPolicy(id) === 'egress_proxy');
+    const taintBlocksNet = Boolean(taintState.workspaceTainted && !rawArgs?.taintOverrideApproved);
+    const useEgress = !taintBlocksNet && Boolean(rawArgs?.allowNetwork || getWorkspaceNetworkPolicy(id) === 'egress_proxy');
     const scriptText = buildRunnerScriptContent(normalizedLang, checked.code, {
       useUdsEgressRelay: bwrapCheck.available && useEgress,
     });
@@ -922,6 +1066,7 @@ export function createExpressSandboxRuntime({
     const snapshotAt = new Date().toISOString();
 
     fs.writeFileSync(snapTarPath, built.gzBytes);
+    const currentTaint = readWorkspaceTaintFile(id, resolveWorkspaceRoot(id).rootReal);
     const meta = {
       version: 2,
       format: 'tar.gz',
@@ -932,6 +1077,7 @@ export function createExpressSandboxRuntime({
       totalBytes: built.totalBytes,
       compressedBytes: built.compressedBytes,
       sha256: built.sha256,
+      taintState: currentTaint,
     };
     fs.writeFileSync(snapMetaPath, JSON.stringify(meta, null, 2), 'utf8');
 
@@ -1007,7 +1153,17 @@ export function createExpressSandboxRuntime({
     const snapTarPath = path.join(snapshotsDir, `${safeId}.tar.gz`);
     if (fs.existsSync(snapTarPath)) {
       const gzBytes = fs.readFileSync(snapTarPath);
-      return restoreFromArchiveBuffer(id, gzBytes);
+      const restored = await restoreFromArchiveBuffer(id, gzBytes);
+      const snapMetaPath = path.join(snapshotsDir, `${safeId}.meta.json`);
+      if (fs.existsSync(snapMetaPath)) {
+        try {
+          const snapMeta = JSON.parse(fs.readFileSync(snapMetaPath, 'utf8'));
+          if (snapMeta?.taintState?.workspaceTainted) {
+            writeWorkspaceTaintFile(id, rootReal, snapMeta.taintState);
+          }
+        } catch {}
+      }
+      return restored;
     }
 
     // Legacy JSON fallback for backward compatibility with older snapshots
@@ -1079,15 +1235,32 @@ export function createExpressSandboxRuntime({
     return hibernated;
   };
 
-  const executeVmTool = async (toolName, args = {}, { workspaceId = DEFAULT_WORKSPACE_ID } = {}) => {
+  const executeVmTool = async (toolName, args = {}, { workspaceId = DEFAULT_WORKSPACE_ID, confirmed = false, turnTainted = false, turnTaintReasons = [] } = {}) => {
     const name = String(toolName || '').trim();
     const checked = validateVmToolArgs(name, args);
     if (!checked.ok) return { ok: false, error: checked.error };
     if (name === 'vm_list_files') return listFiles(workspaceId, checked.dirPath);
     if (name === 'vm_read_file') return readFile(workspaceId, checked.path, checked.maxChars);
-    if (name === 'vm_write_file') return writeFile(workspaceId, checked.path, checked.content);
-    if (name === 'vm_edit_file') return editFile(workspaceId, checked.path, checked.oldText, checked.newText);
-    if (name === 'vm_exec') return exec(workspaceId, checked);
+    if (name === 'vm_write_file') {
+      return writeFile(workspaceId, checked.path, checked.content, {
+        tainted: Boolean(turnTainted),
+        taintReason: Array.isArray(turnTaintReasons) && turnTaintReasons[0] ? turnTaintReasons[0] : '',
+      });
+    }
+    if (name === 'vm_edit_file') {
+      return editFile(workspaceId, checked.path, checked.oldText, checked.newText, {
+        tainted: Boolean(turnTainted),
+        taintReason: Array.isArray(turnTaintReasons) && turnTaintReasons[0] ? turnTaintReasons[0] : '',
+      });
+    }
+    if (name === 'vm_exec') {
+      return exec(workspaceId, {
+        ...checked,
+        confirmed,
+        turnTainted,
+        turnTaintReasons,
+      });
+    }
     return { ok: false, error: `Unsupported VM tool: ${name}` };
   };
 
@@ -1119,6 +1292,9 @@ export function createExpressSandboxRuntime({
     restoreFromArchiveBuffer,
     setWorkspaceNetworkPolicy,
     getWorkspaceNetworkPolicy,
+    getWorkspaceTaintStatus,
+    markWorkspaceTainted,
+    clearWorkspaceTaint,
     ensureWorkspaceUnixEgressBridge,
     closeWorkspaceUnixEgressBridge,
     getIsolationCapabilities,

@@ -3073,13 +3073,25 @@ export function createLocalEdgeRouter({
     }
   });
 
-  router.post('/credentials/approval-challenge', requireAuth, (req, res) => {
+  const issuePasskeyApprovalChallenge = (req, res, kind = 'credential_inject') => {
     const challenge = randomTokenBase64Url(32);
     const nowMs = Date.now();
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const meta = {
+      kind: kind === 'approval_action' ? 'approval_action' : 'credential_inject',
+      jobId: String(body.jobId || '').trim().slice(0, 64),
+      approvalId: String(body.approvalId || '').trim().slice(0, 80),
+      toolName: String(body.toolName || '').trim().slice(0, 120),
+      argDigestSha256: String(body.argDigestSha256 || '').trim().slice(0, 128),
+      hardBlockCategory: String(body.hardBlockCategory || '').trim().slice(0, 48),
+      tainted: Boolean(body.tainted),
+    };
     db.prepare('DELETE FROM auth_challenges WHERE expires_at_ms < ?').run(nowMs);
-    db.prepare("INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'credential_inject', ?, '{}')").run(
+    db.prepare('INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, ?, ?, ?)').run(
       challenge,
-      nowMs + 180_000
+      meta.kind,
+      nowMs + 180_000,
+      JSON.stringify(meta)
     );
     const { hostname } = getRequestOriginInfo(req);
     const creds = db.prepare('SELECT credential_id, transports_json FROM passkeys').all();
@@ -3088,12 +3100,21 @@ export function createLocalEdgeRouter({
       passkeyRequired: creds.length > 0,
       challenge,
       rpId: hostname,
+      argDigestSha256: meta.argDigestSha256,
       allowCredentials: creds.map(c => {
         let transports = [];
         try { transports = JSON.parse(c.transports_json || '[]'); } catch {}
         return { id: c.credential_id, type: 'public-key', transports };
       }),
     });
+  };
+
+  router.post('/credentials/approval-challenge', requireAuth, (req, res) => {
+    return issuePasskeyApprovalChallenge(req, res, 'credential_inject');
+  });
+
+  router.post('/approvals/challenge', requireAuth, (req, res) => {
+    return issuePasskeyApprovalChallenge(req, res, 'approval_action');
   });
 
   const getPasskeyCount = () => {
@@ -3101,23 +3122,55 @@ export function createLocalEdgeRouter({
     return Number(row?.cnt || 0);
   };
 
-  const verifyCredentialApprovalPasskey = async (req, assertion = null) => {
+  const verifyActionApprovalPasskey = async (req, assertion = null, expectedMeta = {}) => {
     const body = assertion && typeof assertion === 'object' ? assertion : {};
     const credentialId = String(body.id || body.rawId || '').trim();
     const challenge = String(body.challenge || '').trim();
     if (!credentialId || !challenge) {
-      return { ok: false, error: 'Passkey assertion and challenge are required to inject credentials.' };
+      return { ok: false, status: 401, code: 'passkey_required', error: 'Passkey assertion and challenge are required.' };
     }
     const chRow = db
-      .prepare("SELECT challenge FROM auth_challenges WHERE challenge = ? AND kind = 'credential_inject' AND expires_at_ms >= ?")
+      .prepare("SELECT challenge, kind, meta_json FROM auth_challenges WHERE challenge = ? AND kind IN ('credential_inject', 'approval_action') AND expires_at_ms >= ?")
       .get(challenge, Date.now());
     if (!chRow) {
-      return { ok: false, error: 'Expired or invalid credential authorization challenge.' };
+      return { ok: false, status: 401, code: 'challenge_invalid', error: 'Expired or invalid authorization challenge.' };
     }
+    let chMeta = {};
+    try { chMeta = JSON.parse(String(chRow.meta_json || '{}')); } catch {}
+
+    const expectedDigest = String(expectedMeta?.expectedArgDigestSha256 || '').trim();
+    const challengeDigest = String(chMeta?.argDigestSha256 || '').trim();
+    if (expectedDigest && challengeDigest && expectedDigest !== challengeDigest) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'arg_digest_mismatch',
+        error: 'Passkey challenge argument digest does not match submitted action arguments.',
+      };
+    }
+    const expectedAppId = String(expectedMeta?.expectedApprovalId || '').trim();
+    if (expectedAppId && chMeta?.approvalId && chMeta.approvalId !== expectedAppId) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'approval_id_mismatch',
+        error: 'Passkey challenge approval ID mismatch.',
+      };
+    }
+    const expectedJobId = String(expectedMeta?.expectedJobId || '').trim();
+    if (expectedJobId && chMeta?.jobId && chMeta.jobId !== expectedJobId) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'job_id_mismatch',
+        error: 'Passkey challenge job ID mismatch.',
+      };
+    }
+
     db.prepare('DELETE FROM auth_challenges WHERE challenge = ?').run(challenge);
     const pk = db.prepare('SELECT * FROM passkeys WHERE credential_id = ?').get(credentialId);
     if (!pk) {
-      return { ok: false, error: 'Registered passkey credential not found.' };
+      return { ok: false, status: 401, code: 'passkey_not_found', error: 'Registered passkey credential not found.' };
     }
     const resp = body.response || {};
     const { hostname } = getRequestOriginInfo(req);
@@ -3133,11 +3186,14 @@ export function createLocalEdgeRouter({
       previousSignCount: Number(pk.sign_count || 0),
     });
     if (!ver.ok) {
-      return { ok: false, error: ver.error || 'Passkey verification failed.' };
+      return { ok: false, status: 401, code: 'passkey_invalid', error: ver.error || 'Passkey verification failed.' };
     }
     db.prepare('UPDATE passkeys SET sign_count = ? WHERE credential_id = ?').run(ver.signCount, credentialId);
-    return { ok: true, credentialId };
+    return { ok: true, credentialId, argDigestSha256: challengeDigest || expectedDigest };
   };
+
+  const verifyCredentialApprovalPasskey = (req, assertion = null, expectedMeta = {}) =>
+    verifyActionApprovalPasskey(req, assertion, expectedMeta);
 
   router.get('/jobs', requireAuth, (_req, res) => {
     const jobs = serverJobStore ? serverJobStore.listJobs([]) : [];
@@ -3312,6 +3368,19 @@ export function createLocalEdgeRouter({
       ? dockerSandboxAdapter.setWorkspaceNetworkPolicy(workspaceId, req.body?.networkPolicy || 'offline')
       : serverSandbox.setWorkspaceNetworkPolicy?.(workspaceId, req.body?.networkPolicy || 'offline') || { ok: false };
     return res.json(out);
+  });
+
+  router.get('/workspace/taint', requireAuth, (req, res) => {
+    if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
+    const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+    return res.json(serverSandbox.getWorkspaceTaintStatus?.(workspaceId) || { ok: true, workspaceId, workspaceTainted: false, fileCount: 0, files: {} });
+  });
+
+  router.post('/workspace/taint/clear', requireAuth, (req, res) => {
+    if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
+    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const targetPath = String(req.body?.path || '').trim();
+    return res.json(serverSandbox.clearWorkspaceTaint?.(workspaceId, targetPath) || { ok: false });
   });
 
   // -------------------------------------------------------------------------
@@ -3934,6 +4003,7 @@ export function createLocalEdgeRouter({
     getCredentialEntryForServerAsync,
     getPasskeyCount,
     verifyCredentialApprovalPasskey,
+    verifyActionApprovalPasskey,
     refreshScheduleDigestFromVaultAsync,
     ingestCanonicalEventAsync,
     runEventIngestionPassAsync,

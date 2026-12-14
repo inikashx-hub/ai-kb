@@ -1,4 +1,4 @@
-const CACHE_VERSION = "ai-kb-duet-v10";
+const CACHE_VERSION = "ai-kb-duet-v11";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -25,6 +25,7 @@ const PRECACHE_URLS = [
   "/web/lib/edge-storage-core.mjs",
   "/web/lib/agent-runtime-core.mjs",
   "/web/lib/security-core.mjs",
+  "/web/lib/structural-policy-core.mjs",
   "/web/lib/firebase-workspace-auth.mjs",
   "/web/icons/icon-192.png",
   "/web/icons/icon-512.png",
@@ -156,11 +157,19 @@ self.addEventListener("push", event => {
         .slice(0, 2)
         .map(a => ({ action: String(a.action), title: String(a.title) }))
     : [];
+  const mustRequireInput = Boolean(
+    payload.requiresInput ||
+    payload.hardBlocked ||
+    payload.tainted ||
+    payload.requiresPasskey ||
+    payload.dlpWarning
+  );
   const notifOptions = {
     body: payload.body || "Open workspace to review.",
     icon: "/web/icons/icon-192.png",
     badge: "/web/icons/icon-192.png",
-    requireInteraction: payload.kind === "worker_waiting" || payload.kind === "browser_takeover",
+    requireInteraction:
+      mustRequireInput || payload.kind === "worker_waiting" || payload.kind === "browser_takeover",
     tag: payload.sessionId
       ? `aikb-takeover-${payload.sessionId}`
       : payload.approvalId
@@ -176,7 +185,12 @@ self.addEventListener("push", event => {
       jobId: payload.jobId || "",
       approvalId: payload.approvalId || "",
       toolName: payload.toolName || "",
-      requiresInput: Boolean(payload.requiresInput),
+      requiresInput: mustRequireInput,
+      hardBlocked: Boolean(payload.hardBlocked),
+      tainted: Boolean(payload.tainted),
+      requiresPasskey: Boolean(payload.requiresPasskey),
+      dlpWarning: String(payload.dlpWarning || ""),
+      argDigestSha256: String(payload.argDigestSha256 || ""),
       resolveUrl: payload.resolveUrl || "",
       actionToken: payload.actionToken || "",
       kind: payload.kind || "info",
@@ -200,7 +214,14 @@ self.addEventListener("notificationclick", event => {
 
   if (action === "approve" || action === "deny") {
     const approved = action === "approve";
-    if ((approved && data.requiresInput) || (!data.jobId && !data.resolveUrl)) {
+    const blockOneTap = Boolean(
+      data.requiresInput ||
+      data.hardBlocked ||
+      data.tainted ||
+      data.requiresPasskey ||
+      data.dlpWarning
+    );
+    if ((approved && blockOneTap) || (!data.jobId && !data.resolveUrl)) {
       event.waitUntil(
         focusOrOpenWindowClient(targetUrl, {
           mode: "home",

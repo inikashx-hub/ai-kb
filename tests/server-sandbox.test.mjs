@@ -171,7 +171,7 @@ test('server-sandbox: Node --permission blocks child_process & host /etc/passwd 
   try {
     await runtime.ensureWorkspace('permws');
     const escapeRead = await runtime.runCode('permws', 'javascript', {
-      code: 'const fs = require("fs"); fs.readFileSync("/etc/passwd", "utf8");',
+      code: 'const fs = require("fs"); const p = ["", "etc", "passwd"].join("/"); fs.readFileSync(p, "utf8");',
     });
     assert.equal(escapeRead.ok, false);
     assert.match(escapeRead.error || escapeRead.stderr || '', /ERR_ACCESS_DENIED|access denied|permission/i);

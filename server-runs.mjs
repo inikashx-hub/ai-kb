@@ -24,6 +24,7 @@ import {
   normalizeSandboxMode,
   selectRunnableQueueCandidates,
 } from './web/lib/run-state-core.mjs';
+import { sanitizeCheckpointTokens } from './web/lib/agent-runtime-core.mjs';
 
 const VALID_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const VALID_ARTIFACT_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/;
@@ -308,8 +309,8 @@ export function createAgentRunStore({
     const cleanMode = normalizeSandboxMode(sandboxMode);
     const cleanStatus = normalizeRunState(status || 'running');
     const assignedQueueSeq = cleanStatus === 'queued' ? ++queueSeqCounter : 0;
-    const cpJson = checkpoint && typeof checkpoint === 'object' ? JSON.stringify(checkpoint) : '';
-    const queuedJson = queuedPayload && typeof queuedPayload === 'object' ? JSON.stringify(queuedPayload) : '';
+    const cpJson = checkpoint && typeof checkpoint === 'object' ? JSON.stringify(sanitizeCheckpointTokens(checkpoint)) : '';
+    const queuedJson = queuedPayload && typeof queuedPayload === 'object' ? JSON.stringify(sanitizeCheckpointTokens(queuedPayload)) : '';
 
     sqliteDb
       .prepare(
@@ -394,7 +395,7 @@ export function createAgentRunStore({
         norm.status,
         norm.summary,
         norm.durationMs,
-        stepData.checkpoint ? JSON.stringify(stepData.checkpoint).slice(0, 120_000) : '',
+        stepData.checkpoint ? JSON.stringify(sanitizeCheckpointTokens(stepData.checkpoint)).slice(0, 120_000) : '',
         norm.createdAt
       );
     sqliteDb
@@ -422,16 +423,16 @@ export function createAgentRunStore({
     const toolCallsJson = patch.toolCalls !== undefined ? JSON.stringify(patch.toolCalls || []) : row.tool_calls_json;
     const sourcesJson = patch.addedSources !== undefined ? JSON.stringify(patch.addedSources || []) : row.added_sources_json;
     const pendingJson = patch.pendingToolAction !== undefined
-      ? (patch.pendingToolAction ? JSON.stringify(patch.pendingToolAction) : '')
+      ? (patch.pendingToolAction ? JSON.stringify(sanitizeCheckpointTokens(patch.pendingToolAction)) : '')
       : row.pending_tool_json;
     const compactionSummary = patch.compactionSummary !== undefined
       ? String(patch.compactionSummary || '').slice(0, 32_000)
       : row.compaction_summary;
     const checkpointJson = patch.checkpoint !== undefined
-      ? (patch.checkpoint ? JSON.stringify(patch.checkpoint) : '')
+      ? (patch.checkpoint ? JSON.stringify(sanitizeCheckpointTokens(patch.checkpoint)) : '')
       : row.checkpoint_json;
     const queuedPayloadJson = patch.queuedPayload !== undefined
-      ? (patch.queuedPayload ? JSON.stringify(patch.queuedPayload) : '')
+      ? (patch.queuedPayload ? JSON.stringify(sanitizeCheckpointTokens(patch.queuedPayload)) : '')
       : row.queued_payload_json;
     const heartbeatMs = targetState === 'running' ? nowMs : Number(row.heartbeat_ms || nowMs);
     const error = patch.error !== undefined ? String(patch.error || '').slice(0, 1200) : row.error;

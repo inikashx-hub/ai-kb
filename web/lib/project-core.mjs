@@ -1397,6 +1397,19 @@ export function ensureThreadSchema(rawThread, opts = {}) {
       ...(pta.hardBlockCategory ? { hardBlockCategory: String(pta.hardBlockCategory).slice(0, 40) } : {}),
       ...(pta.hardBlockCategoryLabel ? { hardBlockCategoryLabel: String(pta.hardBlockCategoryLabel).slice(0, 80) } : {}),
       ...(pta.hardBlockReason ? { hardBlockReason: String(pta.hardBlockReason).slice(0, 320) } : {}),
+      ...(pta.argDigestSha256 ? { argDigestSha256: String(pta.argDigestSha256).replace(/[^a-f0-9]/gi, "").toLowerCase().slice(0, 64) } : {}),
+      ...(Array.isArray(pta.effectClasses)
+        ? { effectClasses: pta.effectClasses.map(x => String(x || "").trim().slice(0, 48)).filter(Boolean).slice(0, 12) }
+        : {}),
+      ...(pta.capabilityScope && typeof pta.capabilityScope === "object" && !Array.isArray(pta.capabilityScope)
+        ? { capabilityScope: pta.capabilityScope }
+        : {}),
+      ...(pta.networkPolicy ? { networkPolicy: String(pta.networkPolicy).slice(0, 32) } : {}),
+      ...(pta.tainted ? { tainted: true } : {}),
+      ...(Array.isArray(pta.taintReasons)
+        ? { taintReasons: pta.taintReasons.map(x => String(x || "").trim().slice(0, 140)).filter(Boolean).slice(0, 8) }
+        : {}),
+      ...(pta.requiresPasskey ? { requiresPasskey: true } : {}),
       ...(pta.taintSuspendedRule && typeof pta.taintSuspendedRule === "object"
         ? {
             taintSuspendedRule: {

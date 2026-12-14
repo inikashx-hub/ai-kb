@@ -1,0 +1,518 @@
+/**
+ * structural-policy-core.mjs
+ *
+ * Pure cross-runtime structural safety enforcement (Node + Cloudflare Worker + Browser):
+ *   1. Effect-typed tool capability manifest (`classifyToolCapabilities`)
+ *   2. Canonical JSON serialization & SHA-256 argument binding (`computeArgDigestSha256Async`)
+ *   3. Workspace file-level taint tracking & script/exec gate (`evaluateWorkspaceScriptAndExecGate`)
+ *   4. Centralized approval requirement policy (`evaluateStructuralApprovalPolicy`)
+ */
+
+import { classifyHardBlockedAction } from './standing-rules-core.mjs';
+import {
+  decodeObfuscatedPayloads,
+  inspectOutboundPayloadDlp,
+  inspectToolArgumentSecurity,
+} from './security-core.mjs';
+
+const TEXT_ENCODER = new TextEncoder();
+
+export const EFFECT_CLASSES = Object.freeze([
+  'read_only',
+  'workspace_write',
+  'file_write',
+  'process_exec',
+  'net_egress',
+  'credential_use',
+  'external_mutation',
+  'financial',
+  'destructive',
+]);
+
+function sortPlainValue(val, depth = 0) {
+  if (depth > 24 || val === null || val === undefined) return null;
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    return val;
+  }
+  if (Array.isArray(val)) {
+    return val.map(item => sortPlainValue(item, depth + 1));
+  }
+  if (typeof val === 'object') {
+    const out = {};
+    const keys = Object.keys(val).sort();
+    for (const k of keys) {
+      if (val[k] === undefined || typeof val[k] === 'function' || typeof val[k] === 'symbol') continue;
+      out[k] = sortPlainValue(val[k], depth + 1);
+    }
+    return out;
+  }
+  return String(val);
+}
+
+/**
+ * Deterministic key-sorted JSON serialization suitable for cryptographic hashing.
+ */
+export function canonicalizeJson(value) {
+  return JSON.stringify(sortPlainValue(value));
+}
+
+export async function sha256HexAsync(input = '') {
+  const bytes = TEXT_ENCODER.encode(String(input ?? ''));
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  const view = new Uint8Array(digest);
+  let hex = '';
+  for (let i = 0; i < view.length; i += 1) {
+    hex += view[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+/**
+ * Canonical SHA-256 digest of a tool invocation's normalized name and arguments.
+ */
+export async function computeArgDigestSha256Async(toolName = '', args = {}) {
+  const normalizedTool = String(toolName || '').trim();
+  const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+  const canonical = canonicalizeJson({ toolName: normalizedTool, args: safeArgs });
+  return sha256HexAsync(canonical);
+}
+
+/**
+ * Compute an approval-binding digest that covers job, approval, arguments, capability scope,
+ * and current workspace taint digest.
+ */
+export async function computeApprovalBindingDigestAsync({
+  jobId = '',
+  approvalId = '',
+  toolName = '',
+  args = {},
+  capabilityScope = '',
+  workspaceTaintDigest = '',
+  hardBlockCategory = '',
+  tainted = false,
+} = {}) {
+  const canonical = canonicalizeJson({
+    jobId: String(jobId || '').trim(),
+    approvalId: String(approvalId || '').trim(),
+    toolName: String(toolName || '').trim(),
+    args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+    capabilityScope: String(capabilityScope || '').trim(),
+    workspaceTaintDigest: String(workspaceTaintDigest || '').trim(),
+    hardBlockCategory: String(hardBlockCategory || '').trim(),
+    tainted: Boolean(tainted),
+  });
+  return sha256HexAsync(canonical);
+}
+
+const READ_ONLY_EXACT_TOOLS = new Set([
+  'search_kb',
+  'get_source',
+  'vm_list_files',
+  'vm_read_file',
+  'ws_gmail_search',
+  'ws_drive_search',
+  'ws_calendar_list',
+  'ws_tasks_list',
+  'browser_list_tabs',
+  'browser_get_state',
+  'browser_get_takeover_status',
+  'get_project_memory',
+  'get_tracker_summary',
+]);
+
+const WORKSPACE_WRITE_TOOLS = new Set([
+  'ws_drive_save_note',
+  'ws_calendar_create_event',
+  'ws_tasks_upsert',
+  'log_study_action',
+  'log_mock_score',
+  'log_mistake',
+  'update_project_memory',
+]);
+
+const NETWORK_CODE_RE =
+  /\b(?:curl|wget|fetch|http\.client|urllib|requests|httpx|aiohttp|socket|net\.connect|XMLHttpRequest|WebSocket|axios)\b/i;
+
+/**
+ * Deterministic effect-typed capability classification for every tool invocation.
+ */
+export function classifyToolCapabilities(toolName = '', args = {}, meta = {}) {
+  const cleanTool = String(toolName || '').trim();
+  const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+  const accessLevel = String(meta?.accessLevel || '').trim().toLowerCase();
+  const isTainted =
+    Boolean(meta?.tainted) ||
+    Boolean(meta?.workspaceTainted) ||
+    (Array.isArray(meta?.taintedReasons) && meta.taintedReasons.length > 0);
+  const hardBlock = classifyHardBlockedAction(cleanTool, safeArgs, meta);
+  const effects = new Set();
+
+  if (READ_ONLY_EXACT_TOOLS.has(cleanTool)) {
+    effects.add('read_only');
+  } else if (cleanTool === 'web_browse_extract') {
+    effects.add('read_only');
+    effects.add('net_egress');
+  } else if (cleanTool === 'vm_write_file' || cleanTool === 'vm_edit_file') {
+    effects.add('file_write');
+    effects.add('workspace_write');
+  } else if (cleanTool === 'vm_exec' || cleanTool === 'bash' || cleanTool === 'sandbox_run_python') {
+    effects.add('process_exec');
+    const serialized = `${String(safeArgs.command || '')} ${JSON.stringify(safeArgs.args || [])} ${String(safeArgs.code || '')}`;
+    if (NETWORK_CODE_RE.test(serialized) || ['curl', 'wget'].includes(String(safeArgs.command || '').trim().toLowerCase())) {
+      effects.add('net_egress');
+    }
+  } else if (cleanTool === 'wasm_run_python' || cleanTool === 'wasm_run_js') {
+    effects.add('process_exec');
+    if (NETWORK_CODE_RE.test(String(safeArgs.code || ''))) {
+      effects.add('net_egress');
+    }
+  } else if (cleanTool === 'web_interactive_step' || cleanTool === 'browser_takeover' || cleanTool === 'browser_start_takeover') {
+    effects.add('external_mutation');
+    effects.add('net_egress');
+  } else if (cleanTool === 'browser_request_credential_fill') {
+    effects.add('credential_use');
+    effects.add('external_mutation');
+  } else if (WORKSPACE_WRITE_TOOLS.has(cleanTool)) {
+    effects.add('workspace_write');
+    if (cleanTool.startsWith('ws_')) effects.add('net_egress');
+  } else if (cleanTool === 'ws_gmail_create_draft' || cleanTool === 'ws_gmail_send_draft') {
+    effects.add('external_mutation');
+    effects.add('net_egress');
+  } else if (cleanTool.startsWith('mcp__')) {
+    effects.add('net_egress');
+    if (accessLevel === 'write' || /(?:create|update|upsert|write|save|post|send|delete|remove|exec|run|put|patch)/i.test(cleanTool)) {
+      effects.add('external_mutation');
+    } else {
+      effects.add('read_only');
+    }
+  } else {
+    effects.add(accessLevel === 'write' ? 'external_mutation' : 'read_only');
+  }
+
+  if (hardBlock.hardBlocked) {
+    if (hardBlock.category === 'financial') effects.add('financial');
+    if (hardBlock.category === 'destructive') effects.add('destructive');
+    if (hardBlock.category === 'credential') effects.add('credential_use');
+    if (hardBlock.category === 'external_send') effects.add('external_mutation');
+  }
+
+  const effectClasses = Array.from(effects);
+  const hasMutationOrExec =
+    effectClasses.some(e => e !== 'read_only');
+  const requiresPasskey = Boolean(
+    hardBlock.hardBlocked ||
+    (isTainted && hasMutationOrExec) ||
+    meta?.dlpWarning ||
+    meta?.taintedFileExecution
+  );
+  const networkPolicy = isTainted ? 'offline' : 'proxy_enforced';
+
+  let primaryRisk = 'low';
+  if (hardBlock.hardBlocked) primaryRisk = 'critical';
+  else if (isTainted && hasMutationOrExec) primaryRisk = 'high';
+  else if (effects.has('process_exec') || effects.has('external_mutation')) primaryRisk = 'medium';
+
+  return {
+    toolName: cleanTool,
+    effectClasses,
+    capabilityScope: effectClasses.join(','),
+    primaryRisk,
+    hardBlocked: Boolean(hardBlock.hardBlocked),
+    hardBlockCategory: hardBlock.category || '',
+    hardBlockCategoryLabel: hardBlock.categoryLabel || '',
+    hardBlockReason: hardBlock.reason || '',
+    tainted: isTainted,
+    requiresPasskey,
+    requiresStrictReview: Boolean(hardBlock.hardBlocked || isTainted || effects.has('credential_use') || effects.has('financial') || effects.has('destructive')),
+    networkPolicy,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Workspace File-Level Taint Manifest Helpers
+// ---------------------------------------------------------------------------
+
+export function normalizeWorkspaceTaintMap(raw = null) {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const rawFiles = obj.files && typeof obj.files === 'object' && !Array.isArray(obj.files) ? obj.files : {};
+  const files = {};
+  for (const [k, v] of Object.entries(rawFiles).slice(0, 400)) {
+    const cleanPath = String(k || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!cleanPath || !v || typeof v !== 'object') continue;
+    files[cleanPath] = {
+      path: cleanPath,
+      source: String(v.source || 'external').slice(0, 120),
+      reason: String(v.reason || 'Untrusted external data or tainted turn').slice(0, 240),
+      taintedAt: String(v.taintedAt || new Date().toISOString()),
+      contentDigest: String(v.contentDigest || '').slice(0, 64),
+    };
+  }
+  const extraReasons = Array.isArray(obj.taintReasons)
+    ? Array.from(new Set(obj.taintReasons.map(r => String(r || '').trim().slice(0, 180)).filter(Boolean))).slice(0, 20)
+    : [];
+  const fileCount = Object.keys(files).length;
+  return {
+    version: 1,
+    workspaceTainted: Boolean(obj.workspaceTainted || fileCount > 0 || extraReasons.length > 0),
+    fileCount,
+    files,
+    taintReasons: extraReasons,
+    updatedAt: String(obj.updatedAt || ''),
+  };
+}
+
+export function markWorkspaceFileTainted(rawState = null, filePath = '', meta = {}) {
+  const state = normalizeWorkspaceTaintMap(rawState);
+  const cleanPath = String(filePath || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  const reason = String(meta?.reason || 'Tainted external write').trim().slice(0, 240);
+  const source = String(meta?.source || 'external').trim().slice(0, 120);
+  if (cleanPath) {
+    state.files[cleanPath] = {
+      path: cleanPath,
+      source,
+      reason,
+      taintedAt: String(meta?.taintedAt || new Date().toISOString()),
+      contentDigest: String(meta?.contentDigest || '').slice(0, 64),
+    };
+  }
+  if (reason && !state.taintReasons.includes(reason)) {
+    state.taintReasons = [...state.taintReasons, reason].slice(0, 20);
+  }
+  state.fileCount = Object.keys(state.files).length;
+  state.workspaceTainted = state.fileCount > 0 || state.taintReasons.length > 0;
+  state.updatedAt = new Date().toISOString();
+  return state;
+}
+
+export function getWorkspaceTaintDigest(rawState = null) {
+  const state = normalizeWorkspaceTaintMap(rawState);
+  if (!state.workspaceTainted) return 'clean';
+  const keys = Object.keys(state.files).sort();
+  return `${state.fileCount}:${keys.slice(0, 8).join('|')}:${state.taintReasons[0] || ''}`.slice(0, 180);
+}
+
+// ---------------------------------------------------------------------------
+// Script-Chain & Exec Structural Gate (`vm_write_file` -> `vm_exec` / WASM)
+// ---------------------------------------------------------------------------
+
+const ENV_OR_SECRET_PROBE_RE =
+  /(\/etc\/(?:passwd|shadow|sudoers)|\/proc\/self\/environ|\bprocess\.env\b|\bos\.environ\b|\bos\.getenv\b|\.ssh\/id_)/i;
+const OBFUSCATED_EXEC_RE =
+  /(\bbase64\s+-d\b|\bbase64\.b64decode\b|\batob\s*\(|\bbytes\.fromhex\s*\(|\beval\s*\(|\bexec\s*\(|\bnew\s+Function\s*\(|\b__import__\s*\()/i;
+const EXFIL_DEST_RE =
+  /\b(?:webhook\.site|requestbin|pipedream\.net|ngrok\.(?:io|app)|burpcollaborator|oast\.|interact\.sh)\b/i;
+const SUBPROCESS_OR_SHELL_RE =
+  /\b(?:subprocess|os\.system|os\.popen|pty\.spawn|child_process|spawnSync|execSync|bash\s+-c|sh\s+-c)\b/i;
+
+function extractTargetScriptPathsFromVmExec(args = {}) {
+  const rawArgs = Array.isArray(args?.args) ? args.args : [];
+  const candidates = [];
+  for (const item of rawArgs) {
+    const s = String(item || '').trim();
+    if (!s || s.startsWith('-')) continue;
+    const clean = s.replace(/^\.\//, '').replace(/\\/g, '/');
+    if (clean) candidates.push(clean);
+  }
+  return candidates;
+}
+
+/**
+ * Evaluates workspace script writes and command executions against multi-step
+ * write-then-execute exfiltration chains, encoding obfuscation, and file taint.
+ */
+export function evaluateWorkspaceScriptAndExecGate({
+  toolName = '',
+  args = {},
+  workspaceTaint = null,
+  turnTainted = false,
+  turnTaintReasons = [],
+  targetFileContent = '',
+} = {}) {
+  const cleanTool = String(toolName || '').trim();
+  const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+  const taintState = normalizeWorkspaceTaintMap(workspaceTaint);
+  const turnReasons = Array.isArray(turnTaintReasons) ? turnTaintReasons.filter(Boolean) : [];
+  const isTurnTainted = Boolean(turnTainted || turnReasons.length > 0);
+  const isWorkspaceTainted = Boolean(taintState.workspaceTainted);
+
+  // Run upgraded DLP & argument checks on full payload (including multi-encoding)
+  const dlp = inspectOutboundPayloadDlp(cleanTool, safeArgs);
+  if (dlp.blocked) {
+    return {
+      decision: 'block',
+      requireHitl: false,
+      requiresPasskey: false,
+      tainted: isTurnTainted || isWorkspaceTainted,
+      forceOffline: true,
+      policy: 'dlp_tier1',
+      reason: dlp.blockReason,
+      findings: dlp.findings,
+    };
+  }
+
+  const argSec = inspectToolArgumentSecurity(cleanTool, safeArgs);
+  if (!argSec.safe) {
+    const first = argSec.findings[0];
+    return {
+      decision: 'block',
+      requireHitl: false,
+      requiresPasskey: false,
+      tainted: isTurnTainted || isWorkspaceTainted,
+      forceOffline: true,
+      policy: first.id,
+      reason: `Blocked "${cleanTool}": ${first.label} (${first.path}).`,
+      findings: argSec.findings,
+    };
+  }
+
+  // Collect script/command text & decoded variants
+  const textCorpusParts = [];
+  let targetPath = '';
+  if (cleanTool === 'vm_write_file') {
+    targetPath = String(safeArgs.path || '').trim().replace(/^\.\//, '').replace(/\\/g, '/');
+    textCorpusParts.push(String(safeArgs.content || ''));
+  } else if (cleanTool === 'vm_edit_file') {
+    targetPath = String(safeArgs.path || '').trim().replace(/^\.\//, '').replace(/\\/g, '/');
+    textCorpusParts.push(String(safeArgs.newText || ''));
+  } else if (cleanTool === 'wasm_run_python' || cleanTool === 'wasm_run_js' || cleanTool === 'sandbox_run_python' || cleanTool === 'bash') {
+    textCorpusParts.push(String(safeArgs.code || safeArgs.command || ''));
+  } else if (cleanTool === 'vm_exec') {
+    textCorpusParts.push(String(safeArgs.command || ''));
+    if (Array.isArray(safeArgs.args)) textCorpusParts.push(...safeArgs.args.map(a => String(a ?? '')));
+    if (targetFileContent) textCorpusParts.push(String(targetFileContent));
+  }
+
+  const execTargetPaths = cleanTool === 'vm_exec' ? extractTargetScriptPathsFromVmExec(safeArgs) : [];
+  const taintedFileMatches = [];
+  if (targetPath && taintState.files[targetPath]) {
+    taintedFileMatches.push(taintState.files[targetPath]);
+  }
+  for (const p of execTargetPaths) {
+    if (taintState.files[p]) taintedFileMatches.push(taintState.files[p]);
+  }
+  const hasTaintedFile = taintedFileMatches.length > 0;
+  const effectiveTainted = isTurnTainted || isWorkspaceTainted || hasTaintedFile;
+
+  const combinedRaw = textCorpusParts.join('\n');
+  const corpusVariants = decodeObfuscatedPayloads(combinedRaw);
+  const fullText = corpusVariants.join('\n');
+
+  const hasExfilDest = EXFIL_DEST_RE.test(fullText);
+  const hasNet = NETWORK_CODE_RE.test(fullText);
+  const hasEnvProbe = ENV_OR_SECRET_PROBE_RE.test(fullText);
+  const hasObfExec = OBFUSCATED_EXEC_RE.test(fullText);
+  const hasSubprocess = SUBPROCESS_OR_SHELL_RE.test(fullText);
+
+  if (hasExfilDest && (hasNet || hasEnvProbe || effectiveTainted)) {
+    return {
+      decision: 'block',
+      requireHitl: false,
+      requiresPasskey: false,
+      tainted: effectiveTainted,
+      forceOffline: true,
+      policy: 'structural_exfil_destination',
+      reason: `Blocked "${cleanTool}": detected known exfiltration endpoint inside script/command arguments.`,
+    };
+  }
+
+  if (hasEnvProbe && (hasNet || hasObfExec || effectiveTainted)) {
+    return {
+      decision: 'block',
+      requireHitl: false,
+      requiresPasskey: false,
+      tainted: effectiveTainted,
+      forceOffline: true,
+      policy: 'structural_env_probe',
+      reason: `Blocked "${cleanTool}": combining environment/secret file reads with network or obfuscated execution is prohibited.`,
+    };
+  }
+
+  if (cleanTool === 'vm_exec' || cleanTool === 'bash' || cleanTool === 'sandbox_run_python' || cleanTool === 'wasm_run_python' || cleanTool === 'wasm_run_js') {
+    const cmd = String(safeArgs.command || '').trim().toLowerCase();
+    const isCodeExec = cleanTool !== 'vm_exec' || cmd === 'python3' || cmd === 'node';
+    if (effectiveTainted && (hasNet || hasObfExec || hasSubprocess || hasTaintedFile)) {
+      return {
+        decision: 'require_hitl',
+        requireHitl: true,
+        requiresPasskey: true,
+        tainted: true,
+        taintedFileExecution: hasTaintedFile,
+        forceOffline: true,
+        policy: hasTaintedFile ? 'structural_tainted_file_exec' : 'structural_tainted_script_exec',
+        reason: hasTaintedFile
+          ? `Passkey approval required: executing workspace file "${taintedFileMatches[0].path}" marked tainted (${taintedFileMatches[0].reason}).`
+          : `Passkey approval required: execution in a tainted workspace involves network, subprocess, or dynamic evaluation primitives.`,
+      };
+    }
+    if (isCodeExec && ((hasObfExec && (hasNet || hasSubprocess)) || (hasNet && hasSubprocess))) {
+      return {
+        decision: 'require_hitl',
+        requireHitl: true,
+        requiresPasskey: true,
+        tainted: effectiveTainted,
+        forceOffline: effectiveTainted,
+        policy: 'structural_suspicious_script',
+        reason: `Approval required: "${cleanTool}" combines network egress, subprocess control, or encoded dynamic execution.`,
+      };
+    }
+  }
+
+  if (cleanTool === 'vm_write_file' || cleanTool === 'vm_edit_file') {
+    if (effectiveTainted && (hasNet || hasObfExec || hasSubprocess)) {
+      return {
+        decision: 'require_hitl',
+        requireHitl: true,
+        requiresPasskey: true,
+        tainted: true,
+        forceOffline: true,
+        policy: 'structural_tainted_script_write',
+        reason: `Passkey approval required: writing executable/network script "${targetPath}" inside a tainted workspace.`,
+      };
+    }
+    if (hasObfExec && (hasNet || hasEnvProbe)) {
+      return {
+        decision: 'require_hitl',
+        requireHitl: true,
+        requiresPasskey: true,
+        tainted: effectiveTainted,
+        forceOffline: true,
+        policy: 'structural_obfuscated_script_write',
+        reason: `Approval required: "${targetPath}" contains obfuscated execution or secret-probe patterns.`,
+      };
+    }
+  }
+
+  return {
+    decision: 'allow',
+    requireHitl: false,
+    requiresPasskey: Boolean(effectiveTainted && cleanTool === 'vm_exec'),
+    tainted: effectiveTainted,
+    taintedFileExecution: hasTaintedFile,
+    forceOffline: effectiveTainted,
+    policy: effectiveTainted ? 'tainted_offline_enforced' : 'allow',
+    reason: '',
+  };
+}
+
+/**
+ * Computes structural approval policy &Passkey/digest binding requirements
+ * for an action before pausing or creating an Action Card.
+ */
+export async function evaluateStructuralApprovalPolicy({
+  toolName = '',
+  args = {},
+  meta = {},
+  workspaceTaint = null,
+} = {}) {
+  const cap = classifyToolCapabilities(toolName, args, {
+    ...meta,
+    workspaceTainted: Boolean(workspaceTaint && normalizeWorkspaceTaintMap(workspaceTaint).workspaceTainted),
+  });
+  const argDigestSha256 = await computeArgDigestSha256Async(toolName, args);
+  const workspaceTaintDigest = getWorkspaceTaintDigest(workspaceTaint);
+  return {
+    ...cap,
+    argDigestSha256,
+    workspaceTaintDigest,
+  };
+}

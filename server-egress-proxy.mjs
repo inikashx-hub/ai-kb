@@ -10,6 +10,7 @@ import net from 'node:net';
 import path from 'node:path';
 import dns from 'node:dns/promises';
 import { validatePublicWebUrl } from './web/lib/web-runner-core.mjs';
+import { inspectStreamingPayloadDlp } from './web/lib/security-core.mjs';
 
 export function isPrivateOrBlockedIpAddress(rawIp = '', { allowLoopbackForTest = false } = {}) {
   const ip = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -112,10 +113,50 @@ export async function resolveAndValidatePublicHost(
   return { ok: true, error: '', addresses: verifiedIps };
 }
 
+function isDomainAllowed(hostname = '', allowlist = []) {
+  if (!Array.isArray(allowlist) || allowlist.length === 0) return true;
+  const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return allowlist.some(rawDom => {
+    const dom = String(rawDom || '').trim().toLowerCase();
+    return dom && (host === dom || host.endsWith(`.${dom}`));
+  });
+}
+
+function readBoundedRequestBody(req, maxBytes = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    req.on('data', chunk => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        settled = true;
+        reject(Object.assign(new Error(`Proxy payload exceeds ${maxBytes} byte inspection limit.`), { tooLarge: true }));
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+    req.on('error', err => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+  });
+}
+
 function buildSsrfProxyHttpServer({
   allowLoopbackForTest = false,
   lookupFn = dns.lookup,
   connectTimeoutMs = 12_000,
+  maxBodyInspectBytes = 2 * 1024 * 1024,
+  getAllowedDomains = () => [],
   stats,
   recordBlock,
 }) {
@@ -130,6 +171,16 @@ function buildSsrfProxyHttpServer({
     }
 
     const parsed = new URL(check.url);
+    const allowedDomains = getAllowedDomains();
+    if (!isDomainAllowed(parsed.hostname, allowedDomains)) {
+      stats.domainBlockedRequests += 1;
+      const reason = `Domain "${parsed.hostname}" is not in allowed egress domains.`;
+      recordBlock(reason);
+      res.writeHead(403, { 'Content-Type': 'text/plain', 'X-Egress-Blocked': 'domain-allowlist' });
+      res.end(`Egress blocked: ${reason}`);
+      return;
+    }
+
     const dnsCheck = await resolveAndValidatePublicHost(parsed.hostname, {
       allowLoopbackForTest,
       lookupFn,
@@ -141,12 +192,45 @@ function buildSsrfProxyHttpServer({
       return;
     }
 
+    let bodyBuf = Buffer.alloc(0);
+    try {
+      bodyBuf = await readBoundedRequestBody(req, maxBodyInspectBytes);
+    } catch (bodyErr) {
+      const code = bodyErr?.tooLarge ? 413 : 400;
+      recordBlock(bodyErr?.message || 'Invalid request body');
+      res.writeHead(code, { 'Content-Type': 'text/plain', 'X-Egress-Blocked': bodyErr?.tooLarge ? 'dlp-size-limit' : 'bad-request' });
+      res.end(`Egress blocked: ${String(bodyErr?.message || 'Body read failed')}`);
+      return;
+    }
+
+    const dlpCheck = inspectStreamingPayloadDlp({
+      method: req.method || 'GET',
+      url: check.url,
+      headers: req.headers,
+      bodyText: bodyBuf.length > 0 ? bodyBuf.toString('utf8') : '',
+      allowedDomains,
+    });
+    if (dlpCheck.blocked) {
+      if (dlpCheck.reasonCode === 'domain_allowlist') stats.domainBlockedRequests += 1;
+      else stats.dlpBlockedRequests += 1;
+      recordBlock(dlpCheck.blockReason);
+      res.writeHead(403, {
+        'Content-Type': 'text/plain',
+        'X-Egress-Blocked': dlpCheck.reasonCode === 'domain_allowlist' ? 'domain-allowlist' : 'dlp',
+      });
+      res.end(`Egress blocked: ${dlpCheck.blockReason}`);
+      return;
+    }
+
     stats.allowedRequests += 1;
     const targetPort = Number(parsed.port || 80);
     const targetIp = dnsCheck.addresses[0];
     const headers = { ...req.headers };
     delete headers['proxy-connection'];
     headers.host = parsed.host;
+    if (bodyBuf.length > 0) {
+      headers['content-length'] = String(bodyBuf.length);
+    }
 
     const upstreamReq = http.request(
       {
@@ -169,7 +253,10 @@ function buildSsrfProxyHttpServer({
       }
       res.end(`Upstream error: ${String(err?.message || 'Bad Gateway')}`);
     });
-    req.pipe(upstreamReq);
+    if (bodyBuf.length > 0) {
+      upstreamReq.write(bodyBuf);
+    }
+    upstreamReq.end();
   });
 
   server.on('connect', async (req, clientSocket, head) => {
@@ -182,6 +269,18 @@ function buildSsrfProxyHttpServer({
     if (!cleanHost || !Number.isInteger(rawPort) || rawPort <= 0 || rawPort > 65535) {
       recordBlock(`Invalid CONNECT target: ${authority}`);
       clientSocket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      clientSocket.destroy();
+      return;
+    }
+
+    const allowedDomains = getAllowedDomains();
+    if (!isDomainAllowed(cleanHost, allowedDomains)) {
+      stats.domainBlockedRequests += 1;
+      const reason = `CONNECT domain "${cleanHost}" is not in allowed egress domains.`;
+      recordBlock(reason);
+      clientSocket.write(
+        `HTTP/1.1 403 Forbidden\r\nX-Egress-Blocked: domain-allowlist\r\nConnection: close\r\n\r\n${reason}`
+      );
       clientSocket.destroy();
       return;
     }
@@ -229,10 +328,18 @@ export async function createOutboundEgressProxy({
   allowLoopbackForTest = false,
   lookupFn = dns.lookup,
   connectTimeoutMs = 12_000,
+  allowedDomains = [],
+  maxBodyInspectBytes = 2 * 1024 * 1024,
 } = {}) {
+  let domainAllowlist = Array.isArray(allowedDomains)
+    ? allowedDomains.map(d => String(d || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+
   const stats = {
     allowedRequests: 0,
     blockedRequests: 0,
+    dlpBlockedRequests: 0,
+    domainBlockedRequests: 0,
     lastBlockedReason: '',
   };
 
@@ -245,6 +352,8 @@ export async function createOutboundEgressProxy({
     allowLoopbackForTest,
     lookupFn,
     connectTimeoutMs,
+    maxBodyInspectBytes,
+    getAllowedDomains: () => domainAllowlist,
     stats,
     recordBlock,
   });
@@ -278,6 +387,8 @@ export async function createOutboundEgressProxy({
       allowLoopbackForTest,
       lookupFn,
       connectTimeoutMs,
+      maxBodyInspectBytes,
+      getAllowedDomains: () => domainAllowlist,
       stats,
       recordBlock,
     });
@@ -316,6 +427,12 @@ export async function createOutboundEgressProxy({
   return {
     port,
     proxyUrl,
+    setAllowedDomains(domains = []) {
+      domainAllowlist = Array.isArray(domains)
+        ? domains.map(d => String(d || '').trim().toLowerCase()).filter(Boolean)
+        : [];
+      return [...domainAllowlist];
+    },
     getProxyEnv() {
       return {
         HTTP_PROXY: proxyUrl,

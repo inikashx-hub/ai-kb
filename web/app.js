@@ -350,6 +350,10 @@ import {
   isSafePreviewImageDataUrl,
 } from "./lib/security-core.mjs";
 import {
+  classifyToolCapabilities,
+  computeArgDigestSha256Async,
+} from "./lib/structural-policy-core.mjs";
+import {
   clearServerWorkspaceVaultStatuses,
   connectWorkspaceSlot,
   disconnectWorkspaceSlot,
@@ -6372,6 +6376,7 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     onePasswordStatusUrl: `${base}/credentials/onepassword/status`,
     onePasswordItemsUrl: `${base}/credentials/onepassword/items`,
     credentialApprovalChallengeUrl: `${base}/credentials/approval-challenge`,
+    approvalsChallengeUrl: `${base}/approvals/challenge`,
     edgeJobsListUrl: isLocalExpress ? `${base}/jobs` : jobsUrl,
     jobsUrl,
     runsUrl: isLocalExpress ? resolveSiteUrl("api/runs") : `${base}/runs`,
@@ -14559,15 +14564,63 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
     : "Re-fetch public URL in an isolated stateless browser (sign-in cookies are not persisted yet)";
 
   const initialRuleDraft = buildRuleDraftFromPendingAction(pending, { ttlMode: "permanent" });
-  const isHardBlockedRule = Boolean(pending.hardBlocked || initialRuleDraft.hardBlocked);
-  const hardBlockCategoryTitle = pending.hardBlockCategoryLabel || initialRuleDraft.categoryLabel || "Protected Category";
-  const hardBlockText = pending.hardBlockReason || initialRuleDraft.reason || "This action belongs to a non-overridable locked category.";
+  const targetToolName = String(pending.toolName || pending.rawToolName || "").trim();
+  const capManifest = classifyToolCapabilities(targetToolName, pending.args || {}, {
+    accessLevel: pending.accessLevel || (pending.category === "mcp" ? "write" : ""),
+    tainted: Boolean(pending.tainted || pending.taintSuspendedRule || pending.taintSuspendedReason),
+    dlpWarning: pending.dlpWarning || "",
+  });
+  const effectClasses = Array.isArray(pending.effectClasses) && pending.effectClasses.length
+    ? pending.effectClasses
+    : capManifest.effectClasses;
+  const isHardBlockedRule = Boolean(pending.hardBlocked || capManifest.hardBlocked || initialRuleDraft.hardBlocked);
+  const hardBlockCategoryTitle =
+    pending.hardBlockCategoryLabel || capManifest.hardBlockCategoryLabel || initialRuleDraft.categoryLabel || "Protected Category";
+  const hardBlockText =
+    pending.hardBlockReason || capManifest.hardBlockReason || initialRuleDraft.reason || "This action belongs to a non-overridable locked category.";
   const hasTaintPause = Boolean(pending.taintSuspendedRule || pending.taintSuspendedReason);
+  const isTaintedAction = Boolean(pending.tainted || capManifest.tainted || hasTaintPause);
+  const requiresPasskeyApproval = Boolean(
+    isCredentialApproval ||
+    isHardBlockedRule ||
+    isTaintedAction ||
+    pending.requiresPasskey ||
+    capManifest.requiresPasskey ||
+    pending.dlpWarning
+  );
+  const networkPolicy = String(pending.networkPolicy || capManifest.networkPolicy || (isTaintedAction ? "offline" : "proxy_enforced"));
+  const EFFECT_LABELS = {
+    read_only: "Read Only",
+    workspace_write: "Workspace Write",
+    file_write: "File Write",
+    process_exec: "Process Exec",
+    net_egress: "Network Egress",
+    network_egress: "Network Egress",
+    credential_use: "Credential Use",
+    external_mutation: "External Mutation",
+    financial: "Financial",
+    destructive: "Destructive",
+  };
+  const EFFECT_RISK = {
+    financial: "critical",
+    destructive: "critical",
+    credential_use: "high",
+    external_mutation: "medium",
+    process_exec: "medium",
+    net_egress: "medium",
+    network_egress: "medium",
+    file_write: "medium",
+    workspace_write: "medium",
+    read_only: "low",
+  };
+  const initialDigest = String(pending.argDigestSha256 || "").trim();
+  const shortDigestLabel = d => (d && d.length > 20 ? `${d.slice(0, 12)}…${d.slice(-6)}` : d || "Computing…");
   const canPromoteRule = Boolean(
     !isCredentialApproval &&
     !isHttpFallbackApproval &&
     !pending.dlpWarning &&
     !isHardBlockedRule &&
+    !isTaintedAction &&
     !hasTaintPause &&
     pending.promotionEligible !== false &&
     initialRuleDraft.eligible
@@ -14576,6 +14629,13 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
   const ttlSelectId = `promoteTtlSel_${safeApprovalDomId}`;
   const credSelectId = `credApprovalSel_${safeApprovalDomId}`;
   const initialCandidates = Array.isArray(pending.candidateEntries) ? pending.candidateEntries : [];
+  const approveCtaLabel = isCredentialApproval
+    ? "Authorize with Passkey & Inject"
+    : isHttpFallbackApproval
+      ? "Proceed with HTTP Fetch"
+      : requiresPasskeyApproval
+        ? "Verify Passkey & Approve"
+        : "Approve & Run";
 
   containerEl.innerHTML = `
     <div class="tutor-mcp-approval-box" data-testid="mcp-approval-banner">
@@ -14592,9 +14652,23 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
         <span>Tool: <code>${escapeHtml(pending.rawToolName || pending.toolName || "")}</code></span>
         ${pending.summary ? `<span>· ${escapeHtml(pending.summary)}</span>` : ""}
       </div>
+      <div class="action-card-capabilities" data-role="capability-strip" aria-label="Declared action capabilities">
+        ${effectClasses.map(eff => {
+          const effKey = String(eff || "").trim();
+          const riskCls = EFFECT_RISK[effKey] ? `risk-${EFFECT_RISK[effKey]}` : "risk-low";
+          const effLabel = EFFECT_LABELS[effKey] || effKey.replace(/_/g, " ");
+          return `<span class="action-cap-chip ${riskCls}" data-effect="${escapeHtml(effKey)}">${escapeHtml(effLabel)}</span>`;
+        }).join("")}
+      </div>
+      <div class="action-digest-row">
+        <span class="action-digest-label">Argument Digest</span>
+        <code class="action-digest-badge tabular" data-role="arg-digest-badge" data-arg-digest="${escapeHtml(initialDigest)}" title="${escapeHtml(initialDigest || "Computing SHA-256 argument digest")}">SHA-256 · ${escapeHtml(shortDigestLabel(initialDigest))}</code>
+        <span class="action-digest-edited hidden" data-role="arg-digest-edited">Edited · Re-hashed</span>
+        ${requiresPasskeyApproval ? `<span class="action-passkey-note">Passkey Signature Required</span>` : ""}
+      </div>
       ${pending.dlpWarning ? `<div class="tutor-dlp-warning-box" role="alert"><span class="meta-tag warn">DLP REVIEW</span> <span>${escapeHtml(pending.dlpWarning)}</span></div>` : ""}
       ${isHardBlockedRule ? `<div class="standing-rule-hardblock-box" role="note"><strong>Locked Category (${escapeHtml(hardBlockCategoryTitle)})</strong> · ${escapeHtml(hardBlockText)}</div>` : ""}
-      ${!isHardBlockedRule && hasTaintPause ? `<div class="standing-rule-taint-box" role="note"><strong>Standing Rule Paused (Tainted Turn)</strong> · ${escapeHtml(pending.taintSuspendedReason || "Untrusted external content ingested earlier in this turn requires manual approval.")}</div>` : ""}
+      ${isTaintedAction ? `<div class="action-taint-banner" role="note"><strong>Tainted Provenance · Offline Sandbox Enforced</strong> · ${escapeHtml(pending.taintSuspendedReason || (networkPolicy === "offline" ? "Untrusted external input detected. Network egress is blocked and Passkey verification is required." : "Untrusted external input requires explicit review and Passkey verification."))}</div>` : ""}
       ${isCredentialApproval ? `
         <div class="cred-approval-panel" data-role="cred-approval-panel">
           <div class="meta">Zero-exposure injection: secrets are verified against the active tab origin on the server and typed via CDP without entering LLM context.</div>
@@ -14615,7 +14689,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
       <div class="meta err-txt hidden" data-role="error" role="status"></div>
       <div class="meta hidden" data-role="browser-preview-status" role="status"></div>
       <div class="tutor-mcp-approval-actions">
-        <button type="button" class="good-btn" data-role="approve">${isCredentialApproval ? "Authorize with Passkey &amp; Inject" : isHttpFallbackApproval ? "Proceed with HTTP Fetch" : "Approve &amp; Run"}</button>
+        <button type="button" class="good-btn" data-role="approve">${approveCtaLabel}</button>
         ${canPromoteRule ? `<button type="button" class="batch-btn" data-role="promote-toggle" aria-expanded="false">Always Allow Matching...</button>` : ""}
         ${showBrowserControls ? `<button type="button" class="batch-btn" data-role="browser-preview">Preview Viewport</button><button type="button" class="batch-btn" data-role="browser-reextract" title="${escapeHtml(reextractTitle)}">${reextractLabel}</button>` : ""}
         <button type="button" class="rec-btn" data-role="deny">Deny</button>
@@ -14657,11 +14731,62 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
   const promoteSaveRunBtn = containerEl.querySelector('[data-role="promote-save-run"]');
   const promoteErrEl = containerEl.querySelector('[data-role="promote-error"]');
   const credSelectEl = containerEl.querySelector('[data-role="cred-entry-select"]');
+  const digestBadgeEl = containerEl.querySelector('[data-role="arg-digest-badge"]');
+  const digestEditedEl = containerEl.querySelector('[data-role="arg-digest-edited"]');
 
   let rawMode = fields.length === 0;
   if (rawTa) rawTa.value = argsFormatted;
 
   const fieldInputs = new Map();
+  const collectFormArgs = () => {
+    const out = { ...(pending.args && typeof pending.args === "object" ? pending.args : {}) };
+    for (const [name, { ctrl, field }] of fieldInputs.entries()) {
+      const rawVal = ctrl.value;
+      if (field.type === "json" || field.type === "object" || field.type === "array") {
+        try {
+          out[name] = rawVal.trim() ? JSON.parse(rawVal) : (field.type === "array" ? [] : {});
+        } catch {
+          return { ok: false, error: `Field "${name}" must be valid JSON.` };
+        }
+      } else if (rawVal === "" && !field.required) {
+        delete out[name];
+      } else {
+        out[name] = rawVal;
+      }
+    }
+    return validateEditedToolArgs(schema, out);
+  };
+
+  let lockedDigest = initialDigest;
+  let digestSeq = 0;
+  const refreshDigestPreview = async () => {
+    const seq = ++digestSeq;
+    const cur = rawMode
+      ? validateEditedToolArgs(schema, rawTa?.value || "{}")
+      : collectFormArgs();
+    if (!cur.ok) {
+      if (digestBadgeEl && seq === digestSeq) {
+        digestBadgeEl.textContent = "SHA-256 · Pending valid JSON";
+        digestBadgeEl.removeAttribute("data-arg-digest");
+      }
+      if (digestEditedEl && seq === digestSeq) {
+        digestEditedEl.classList.add("hidden");
+      }
+      return;
+    }
+    const nextDigest = await computeArgDigestSha256Async(targetToolName, cur.args || {});
+    if (seq !== digestSeq) return;
+    if (!lockedDigest) lockedDigest = nextDigest;
+    if (digestBadgeEl) {
+      digestBadgeEl.dataset.argDigest = nextDigest;
+      digestBadgeEl.title = nextDigest;
+      digestBadgeEl.textContent = `SHA-256 · ${shortDigestLabel(nextDigest)}`;
+    }
+    if (digestEditedEl) {
+      digestEditedEl.classList.toggle("hidden", !lockedDigest || nextDigest === lockedDigest);
+    }
+  };
+
   if (fieldsEl && fields.length) {
     fields.forEach(f => {
       const wrap = document.createElement("div");
@@ -14702,30 +14827,18 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
       }
       ctrl.dataset.fieldName = f.name;
       ctrl.dataset.fieldType = f.type;
+      ctrl.addEventListener("input", () => void refreshDigestPreview());
+      ctrl.addEventListener("change", () => void refreshDigestPreview());
       wrap.appendChild(ctrl);
       fieldsEl.appendChild(wrap);
       fieldInputs.set(f.name, { ctrl, field: f });
     });
   }
 
-  const collectFormArgs = () => {
-    const out = { ...(pending.args && typeof pending.args === "object" ? pending.args : {}) };
-    for (const [name, { ctrl, field }] of fieldInputs.entries()) {
-      const rawVal = ctrl.value;
-      if (field.type === "json" || field.type === "object" || field.type === "array") {
-        try {
-          out[name] = rawVal.trim() ? JSON.parse(rawVal) : (field.type === "array" ? [] : {});
-        } catch {
-          return { ok: false, error: `Field "${name}" must be valid JSON.` };
-        }
-      } else if (rawVal === "" && !field.required) {
-        delete out[name];
-      } else {
-        out[name] = rawVal;
-      }
-    }
-    return validateEditedToolArgs(schema, out);
-  };
+  if (rawTa) {
+    rawTa.addEventListener("input", () => void refreshDigestPreview());
+  }
+  void refreshDigestPreview();
 
   if (toggleBtn && fields.length && fieldsEl && rawTa) {
     toggleBtn.onclick = () => {
@@ -14747,6 +14860,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
       toggleBtn.textContent = rawMode ? "Form Mode" : "Raw JSON";
       toggleBtn.setAttribute("aria-expanded", rawMode ? "true" : "false");
       if (errEl) errEl.classList.add("hidden");
+      void refreshDigestPreview();
     };
   }
 
@@ -14940,25 +15054,51 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
         return;
       }
       if (errEl) errEl.classList.add("hidden");
-      if (!isCredentialApproval) {
-        onApprove?.(res.args);
-        return;
-      }
-      const chosenEntryId = String(credSelectEl?.value || res.args?.entryId || "").trim();
-      if (!chosenEntryId) {
-        if (errEl) {
-          errEl.textContent = "Select or add a matching credential in Sign In -> Credential Vault before approving.";
-          errEl.classList.remove("hidden");
+
+      let finalArgs = res.args || {};
+      let chosenEntryId = "";
+      if (isCredentialApproval) {
+        chosenEntryId = String(credSelectEl?.value || finalArgs?.entryId || "").trim();
+        if (!chosenEntryId) {
+          if (errEl) {
+            errEl.textContent = "Select or add a matching credential in Sign In -> Credential Vault before approving.";
+            errEl.classList.remove("hidden");
+          }
+          return;
         }
+        finalArgs = { ...finalArgs, entryId: chosenEntryId };
+      }
+
+      const finalDigest = await computeArgDigestSha256Async(targetToolName, finalArgs);
+      const confirmEditedArgs = Boolean(lockedDigest && finalDigest !== lockedDigest);
+      const extraPayload = {
+        argDigestSha256: finalDigest,
+        ...(confirmEditedArgs ? { confirmEditedArgs: true } : {}),
+        ...(chosenEntryId ? { entryId: chosenEntryId } : {}),
+      };
+
+      if (!requiresPasskeyApproval) {
+        onApprove?.(finalArgs, extraPayload);
         return;
       }
-      const nextArgs = { ...(res.args || {}), entryId: chosenEntryId };
+
       approveBtn.disabled = true;
       const origLabel = approveBtn.textContent;
       approveBtn.textContent = "Verifying Passkey...";
       try {
-        const authRes = await promptCredentialApprovalPasskey();
-        onApprove?.(nextArgs, { entryId: chosenEntryId, passkeyAssertion: authRes.passkeyAssertion });
+        const authRes = await promptActionApprovalPasskey({
+          kind: isCredentialApproval ? "credential_inject" : "approval_action",
+          jobId: String(pending.jobId || clar.jobId || ""),
+          approvalId: String(pending.approvalId || ""),
+          toolName: targetToolName,
+          argDigestSha256: finalDigest,
+          hardBlockCategory: String(pending.hardBlockCategory || capManifest.hardBlockCategory || ""),
+          tainted: isTaintedAction,
+        });
+        onApprove?.(finalArgs, {
+          ...extraPayload,
+          ...(authRes?.passkeyAssertion ? { passkeyAssertion: authRes.passkeyAssertion } : {}),
+        });
       } catch (err) {
         if (errEl) {
           errEl.textContent = err?.message || "Passkey verification cancelled.";
@@ -15029,7 +15169,12 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
           promoteSaveRunBtn.disabled = false;
           return;
         }
-        onApprove?.(res.args);
+        const promoteDigest = await computeArgDigestSha256Async(targetToolName, res.args || {});
+        const confirmEditedArgs = Boolean(lockedDigest && promoteDigest !== lockedDigest);
+        onApprove?.(res.args, {
+          argDigestSha256: promoteDigest,
+          ...(confirmEditedArgs ? { confirmEditedArgs: true } : {}),
+        });
       } catch (err) {
         if (promoteErrEl) {
           promoteErrEl.textContent = err?.message || "Failed to save Standing Rule.";
@@ -16717,8 +16862,13 @@ async function runBrowserGeminiToolLoop({
             const isWebStep = isWebInteractiveTool(fc.name);
             const isMcpWrite = Boolean(mcpEntry && mcpEntry.accessLevel === "write");
             const isSandbox = isSandboxTool(fc.name);
-            const requireSandboxConfirm = isSandbox && !loadSandboxAutoRun();
             const dlp = inspectOutboundPayloadDlp(fc.name, fc.args || {});
+            const cap = classifyToolCapabilities(fc.name, fc.args || {}, {
+              accessLevel: mcpEntry?.accessLevel || ((isWsWrite || isWebStep || isMcpWrite) ? "write" : "read"),
+              taintedReasons: toolCtx.taintedReasons || [],
+              dlpWarning: dlp.requiresConsent ? dlp.warningSummary : "",
+            });
+            const requireSandboxConfirm = isSandbox && (!loadSandboxAutoRun() || cap.requiresPasskey || cap.hardBlocked || cap.tainted);
 
             if (dlp.blocked) {
               emittedAnyEvent = true;
@@ -16751,7 +16901,7 @@ async function runBrowserGeminiToolLoop({
               continue;
             }
 
-            const needsHitlCheck = isWsWrite || isWebStep || isMcpWrite || requireSandboxConfirm;
+            const needsHitlCheck = isWsWrite || isWebStep || isMcpWrite || requireSandboxConfirm || cap.requiresPasskey || cap.hardBlocked;
             const safeMcpPre = needsHitlCheck
               ? evaluateSafeMcpLookahead({
                   toolName: fc.name,
@@ -16793,6 +16943,9 @@ async function runBrowserGeminiToolLoop({
               needsHitlCheck &&
               standingEval?.decision === "auto_approve" &&
               !dlp.requiresConsent &&
+              !cap.hardBlocked &&
+              !cap.tainted &&
+              !cap.requiresPasskey &&
               safeMcpPre.decision !== "block" &&
               !safeMcpPre.requireHitl
             );
@@ -16817,7 +16970,7 @@ async function runBrowserGeminiToolLoop({
                 ? "Browser Action"
                 : isSandbox
                 ? (getSandboxLanguageForTool(fc.name) === "javascript" ? "Worker · JavaScript" : "WASM · Python")
-                : `MCP · ${mcpEntry.connector?.name || "Connector"}`;
+                : `MCP · ${mcpEntry?.connector?.name || "Connector"}`;
               onToolEvent?.({
                 id: callId,
                 name: fc.name,
@@ -16855,7 +17008,8 @@ async function runBrowserGeminiToolLoop({
                     args: fc.args || {},
                     runtime: "browser",
                   })
-                : buildMcpWriteApprovalRequest({
+                : mcpEntry
+                ? buildMcpWriteApprovalRequest({
                     callId,
                     serverId: mcpEntry.connector.id,
                     serverName: mcpEntry.connector.name,
@@ -16864,10 +17018,29 @@ async function runBrowserGeminiToolLoop({
                     args: fc.args || {},
                     inputSchema: mcpEntry.tool.inputSchema || { type: "object", properties: {} },
                     runtime: "browser",
-                  });
+                  })
+                : {
+                    kind: "mcp_write_approval",
+                    question: `Approve protected action "${fc.name}"?`,
+                    pendingToolAction: {
+                      approvalId: callId,
+                      callId,
+                      toolName: fc.name,
+                      rawToolName: fc.name,
+                      args: fc.args || {},
+                      category: kindTag,
+                    },
+                  };
+              const argDigestSha256 = await computeArgDigestSha256Async(fc.name, fc.args || {});
               const enrichedPending = {
                 ...baseApprovalReq.pendingToolAction,
                 mode: "browser",
+                argDigestSha256,
+                effectClasses: cap.effectClasses,
+                capabilityScope: cap.capabilityScope,
+                networkPolicy: cap.networkPolicy,
+                tainted: cap.tainted,
+                requiresPasskey: cap.requiresPasskey,
                 ...(dlp.requiresConsent
                   ? {
                       riskLevel: dlp.riskLevel || "high",
@@ -16875,11 +17048,16 @@ async function runBrowserGeminiToolLoop({
                       dlpFindings: dlp.findings,
                     }
                   : {}),
-                promotionEligible: Boolean(standingEval?.promotionEligible !== false) && !standingEval?.hardBlocked && !dlp.requiresConsent,
-                hardBlocked: Boolean(standingEval?.hardBlocked),
-                hardBlockCategory: standingEval?.hardBlockCategory || "",
-                hardBlockCategoryLabel: standingEval?.hardBlockCategoryLabel || "",
-                hardBlockReason: standingEval?.hardBlocked ? standingEval.reason : "",
+                promotionEligible:
+                  Boolean(standingEval?.promotionEligible !== false) &&
+                  !standingEval?.hardBlocked &&
+                  !cap.hardBlocked &&
+                  !cap.tainted &&
+                  !dlp.requiresConsent,
+                hardBlocked: Boolean(standingEval?.hardBlocked || cap.hardBlocked),
+                hardBlockCategory: standingEval?.hardBlockCategory || cap.hardBlockCategory || "",
+                hardBlockCategoryLabel: standingEval?.hardBlockCategoryLabel || cap.hardBlockCategoryLabel || "",
+                hardBlockReason: standingEval?.hardBlocked ? standingEval.reason : cap.hardBlockReason || "",
                 taintSuspendedRule: standingEval?.taintedSuspended ? standingEval.suspendedRule : null,
                 taintSuspendedReason: standingEval?.taintedSuspended ? standingEval.reason : "",
               };
@@ -17190,13 +17368,21 @@ function pollBackgroundJob(threadId, targetNodeId, jobId, endpointBase = "") {
           } else if (
             String(snap.status || "").toLowerCase() === "waiting_approval" &&
             applied.thread?.clarification?.pendingToolAction?.category === "sandbox" &&
+            !applied.thread.clarification.pendingToolAction.requiresPasskey &&
+            !applied.thread.clarification.pendingToolAction.hardBlocked &&
+            !applied.thread.clarification.pendingToolAction.tainted &&
+            !applied.thread.clarification.pendingToolAction.dlpWarning &&
             loadSandboxAutoRun()
           ) {
             const pAction = applied.thread.clarification.pendingToolAction;
             const apprId = pAction.approvalId || `bg-${cleanJobId}-${pAction.callId || ""}`;
             if (!sandboxAutoResolvingApprovalIds.has(apprId)) {
               sandboxAutoResolvingApprovalIds.add(apprId);
-              void resolveMcpToolApproval(threadId, { approved: true, args: pAction.args }).finally(() => {
+              void resolveMcpToolApproval(threadId, {
+                approved: true,
+                args: pAction.args,
+                argDigestSha256: pAction.argDigestSha256 || "",
+              }).finally(() => {
                 sandboxAutoResolvingApprovalIds.delete(apprId);
               });
             }
@@ -17342,7 +17528,10 @@ async function consumeProjectChatSseStream(resp, {
   return { pausedToolApproval };
 }
 
-async function resolveMcpToolApproval(threadId, { approved = false, args = undefined, entryId = "", passkeyAssertion = null } = {}) {
+async function resolveMcpToolApproval(
+  threadId,
+  { approved = false, args = undefined, entryId = "", passkeyAssertion = null, argDigestSha256 = "", confirmEditedArgs = false } = {}
+) {
   const threads = loadProjectThreads();
   const thread = threads.find(t => t.id === threadId);
   if (!thread || getRunningThreadIdSet(threads).has(thread.id)) return;
@@ -17612,6 +17801,8 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
           approvalId: pending.approvalId || "",
           approved: Boolean(approved),
           args,
+          ...(argDigestSha256 ? { argDigestSha256 } : {}),
+          ...(confirmEditedArgs ? { confirmEditedArgs: true } : {}),
           ...(entryId ? { entryId } : {}),
           ...(passkeyAssertion ? { passkeyAssertion } : {}),
           ...(clientSandboxResult ? { sandboxResult: clientSandboxResult } : {}),
@@ -17662,6 +17853,8 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
         approvalId: pending.approvalId,
         approved: Boolean(approved),
         args,
+        ...(argDigestSha256 ? { argDigestSha256 } : {}),
+        ...(confirmEditedArgs ? { confirmEditedArgs: true } : {}),
         ...(entryId ? { entryId } : {}),
         ...(passkeyAssertion ? { passkeyAssertion } : {}),
         ...(clientSandboxResult ? { sandboxResult: clientSandboxResult } : {}),
@@ -17710,10 +17903,21 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
         modelNodeId: targetNode.id,
         pendingToolAction: { ...pausedToolApproval.pendingToolAction, mode: "sse" },
       };
-      if (pausedToolApproval.pendingToolAction.category === "sandbox" && loadSandboxAutoRun()) {
+      if (
+        pausedToolApproval.pendingToolAction.category === "sandbox" &&
+        !pausedToolApproval.pendingToolAction.requiresPasskey &&
+        !pausedToolApproval.pendingToolAction.hardBlocked &&
+        !pausedToolApproval.pendingToolAction.tainted &&
+        !pausedToolApproval.pendingToolAction.dlpWarning &&
+        loadSandboxAutoRun()
+      ) {
         tutorThreadAbortMap.delete(thread.id);
         replaceThreadInCache(thread);
-        void resolveMcpToolApproval(thread.id, { approved: true, args: pausedToolApproval.pendingToolAction.args });
+        void resolveMcpToolApproval(thread.id, {
+          approved: true,
+          args: pausedToolApproval.pendingToolAction.args,
+          argDigestSha256: pausedToolApproval.pendingToolAction.argDigestSha256 || "",
+        });
         return;
       }
     } else {
@@ -18115,8 +18319,19 @@ async function executeThreadTurn(threadId, opts = {}) {
         tutorThreadAbortMap.delete(thread.id);
         thread.updatedAt = todayIso();
         replaceThreadInCache(thread);
-        if (pausedToolApproval.pendingToolAction.category === "sandbox" && loadSandboxAutoRun()) {
-          void resolveMcpToolApproval(thread.id, { approved: true, args: pausedToolApproval.pendingToolAction.args });
+        if (
+          pausedToolApproval.pendingToolAction.category === "sandbox" &&
+          !pausedToolApproval.pendingToolAction.requiresPasskey &&
+          !pausedToolApproval.pendingToolAction.hardBlocked &&
+          !pausedToolApproval.pendingToolAction.tainted &&
+          !pausedToolApproval.pendingToolAction.dlpWarning &&
+          loadSandboxAutoRun()
+        ) {
+          void resolveMcpToolApproval(thread.id, {
+            approved: true,
+            args: pausedToolApproval.pendingToolAction.args,
+            argDigestSha256: pausedToolApproval.pendingToolAction.argDigestSha256 || "",
+          });
           return;
         }
         renderTutorSidebar();
@@ -29210,15 +29425,42 @@ async function bindOnePasswordEntry() {
   }
 }
 
-async function promptCredentialApprovalPasskey() {
+async function promptActionApprovalPasskey({
+  kind = "approval_action",
+  jobId = "",
+  approvalId = "",
+  toolName = "",
+  argDigestSha256 = "",
+  hardBlockCategory = "",
+  tainted = false,
+} = {}) {
   const endpoints = getUnifiedEdgeEndpoints();
-  if (!isEdgeAuthActive() || !endpoints?.credentialApprovalChallengeUrl) {
+  const isCredKind = kind === "credential_inject";
+  const challengeUrl = isCredKind
+    ? endpoints?.credentialApprovalChallengeUrl
+    : (endpoints?.approvalsChallengeUrl || endpoints?.credentialApprovalChallengeUrl);
+
+  if (isCredKind && (!isEdgeAuthActive() || !challengeUrl)) {
     throw new Error("Sign in to authorize credential injection.");
   }
-  const res = await edgeFetchJson(endpoints.credentialApprovalChallengeUrl, {
+  if (!challengeUrl) {
+    return { passkeyRequired: false, passkeyAssertion: null };
+  }
+  if (!isEdgeAuthActive() && !isCredKind) {
+    return { passkeyRequired: false, passkeyAssertion: null };
+  }
+
+  const res = await edgeFetchJson(challengeUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({}),
+    body: JSON.stringify({
+      jobId: String(jobId || "").trim(),
+      approvalId: String(approvalId || "").trim(),
+      toolName: String(toolName || "").trim(),
+      argDigestSha256: String(argDigestSha256 || "").trim(),
+      hardBlockCategory: String(hardBlockCategory || "").trim(),
+      tainted: Boolean(tainted),
+    }),
   });
   if (!res.ok || !res.data?.ok) {
     throw new Error(res.data?.error || `Unable to obtain approval challenge (${res.status}).`);
@@ -29257,6 +29499,10 @@ async function promptCredentialApprovalPasskey() {
       },
     },
   };
+}
+
+async function promptCredentialApprovalPasskey(opts = {}) {
+  return promptActionApprovalPasskey({ ...(opts || {}), kind: "credential_inject" });
 }
 
 function connectGoogleOfflinePopup(st, { pack } = {}) {

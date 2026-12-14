@@ -18,7 +18,7 @@ import {
   validateMcpEndpointUrl,
   validateStdioCommand,
 } from "./web/lib/mcp-core.mjs";
-import { evaluateSafeMcpLookahead } from "./web/lib/security-core.mjs";
+import { evaluateSafeMcpLookahead, scrubSecretsFromText } from "./web/lib/security-core.mjs";
 import {
   evaluateInjectedMcpFault,
   normalizeFaultInjectionConfig,
@@ -576,11 +576,49 @@ function computeStdioConfigFingerprint(command = "", args = [], envVars = {}) {
 async function callStreamableHttpRpc(
   connector,
   payload,
-  { sessionId = "", protocolVersion = MCP_PROTOCOL_LEGACY, timeoutMs = 12_000, allowLocalhost = true, signal = null } = {}
+  {
+    sessionId = "",
+    protocolVersion = MCP_PROTOCOL_LEGACY,
+    timeoutMs = 12_000,
+    allowLocalhost = true,
+    signal = null,
+    credentialBroker = null,
+  } = {}
 ) {
   const urlCheck = validateMcpEndpointUrl(connector.endpoint, { allowLocalhost });
   if (!urlCheck.ok) {
     throw new Error(urlCheck.error);
+  }
+  if (connector?.authHandle && credentialBroker?.isReady?.()) {
+    if (signal?.aborted) {
+      throw new Error("MCP request aborted.");
+    }
+    const rpcPromise = credentialBroker.mcpHttpRpc({
+      handle: connector.authHandle,
+      endpoint: urlCheck.url,
+      protocolVersion,
+      sessionId,
+      payload,
+      timeoutMs,
+      allowLocalhost,
+    });
+    if (!signal) {
+      return await rpcPromise;
+    }
+    return await new Promise((resolve, reject) => {
+      const onAbort = () => reject(new Error("MCP request aborted."));
+      signal.addEventListener("abort", onAbort, { once: true });
+      rpcPromise.then(
+        val => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(val);
+        },
+        err => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        }
+      );
+    });
   }
   const headers = buildMcpRequestHeaders({
     protocolVersion,
@@ -631,6 +669,7 @@ export function createMcpRegistry({
   duetHooks = null,
   encryptionSecret = "",
   approvalDbPath = "",
+  credentialBroker = null,
 } = {}) {
   const realRoot = fs.realpathSync(rootDir);
   const persistFile = path.resolve(realRoot, persistRelPath);
@@ -655,6 +694,7 @@ export function createMcpRegistry({
   let activeEmbedTextsFn = typeof embedTextsFn === "function" ? embedTextsFn : null;
   let routingConfig = normalizeEcosystemRoutingConfig();
   let activeDuetHooks = duetHooks;
+  let activeCredentialBroker = credentialBroker || null;
 
   let approvalDb = null;
   if (approvalDbPath) {
@@ -767,20 +807,81 @@ export function createMcpRegistry({
     resources: BUILTIN_RESOURCES,
   });
 
-  const stripSecretsForStorage = conn => {
-    const secrets = {
-      authToken: String(conn.authToken || ""),
-      refreshToken: String(conn.refreshToken || ""),
-      headers: conn.headers && typeof conn.headers === "object" ? conn.headers : {},
-      envVars: conn.envVars && typeof conn.envVars === "object" ? conn.envVars : {},
+  const extractConnectorSecrets = conn => {
+    if (!conn || typeof conn !== "object") {
+      return { authToken: "", refreshToken: "", headers: {}, envVars: {} };
+    }
+    const sealed = conn.sealedSecrets ? unsealSecretObjectSync(conn.sealedSecrets, sealKeyBytes) : null;
+    return {
+      authToken: String(conn.authToken || sealed?.authToken || ""),
+      refreshToken: String(conn.refreshToken || sealed?.refreshToken || ""),
+      headers:
+        conn.headers && typeof conn.headers === "object" && Object.keys(conn.headers).length > 0
+          ? conn.headers
+          : (sealed?.headers && typeof sealed.headers === "object" ? sealed.headers : {}),
+      envVars:
+        conn.envVars && typeof conn.envVars === "object" && Object.keys(conn.envVars).length > 0
+          ? conn.envVars
+          : (sealed?.envVars && typeof sealed.envVars === "object" ? sealed.envVars : {}),
     };
+  };
+
+  const collectSecretStrings = conn => {
+    const sec = extractConnectorSecrets(conn);
+    const out = [];
+    if (sec.authToken) out.push(sec.authToken);
+    if (sec.refreshToken) out.push(sec.refreshToken);
+    for (const v of Object.values(sec.headers || {})) {
+      if (typeof v === "string" && v.trim()) out.push(v);
+    }
+    return out;
+  };
+
+  const syncConnectorToBroker = async conn => {
+    if (!conn || conn.builtIn || !activeCredentialBroker?.isReady?.()) return conn;
+    const sec = extractConnectorSecrets(conn);
+    const hasHttpSecrets = Boolean(sec.authToken || sec.refreshToken || Object.keys(sec.headers || {}).length > 0);
+    if (!hasHttpSecrets) return conn;
+    if (conn.transport !== "streamable_http" && conn.transport !== "curated_hybrid") {
+      return conn;
+    }
+    try {
+      const res = await activeCredentialBroker.syncMcpConnector({
+        serverId: conn.id,
+        endpoint: conn.endpoint || "",
+        authToken: sec.authToken,
+        headers: sec.headers,
+      });
+      if (res?.handle) {
+        conn.authHandle = res.handle;
+        conn.hasAuth = true;
+        conn.sealedSecrets = sealSecretObjectSync(sec, sealKeyBytes);
+        delete conn.authToken;
+        delete conn.refreshToken;
+        delete conn.headers;
+      }
+    } catch {}
+    return conn;
+  };
+
+  const stripSecretsForStorage = conn => {
+    const secrets = extractConnectorSecrets(conn);
     const hasSecrets = Boolean(
       secrets.authToken ||
         secrets.refreshToken ||
         Object.keys(secrets.headers).length > 0 ||
         Object.keys(secrets.envVars).length > 0
     );
-    const { authToken: _at, refreshToken: _rt, headers: _hdr, envVars: _env, encryptedSecrets: _es, ...rest } = conn;
+    const {
+      authToken: _at,
+      refreshToken: _rt,
+      headers: _hdr,
+      envVars: _env,
+      encryptedSecrets: _es,
+      sealedSecrets: _ss,
+      authHandle: _ah,
+      ...rest
+    } = conn;
     return {
       ...rest,
       hasAuth: Boolean(hasSecrets),
@@ -1257,7 +1358,7 @@ export function createMcpRegistry({
             includeExtensions: requestedVersion === MCP_PROTOCOL_LATEST,
           }),
         },
-        { protocolVersion: requestedVersion, timeoutMs, allowLocalhost, signal }
+        { protocolVersion: requestedVersion, timeoutMs, allowLocalhost, signal, credentialBroker: activeCredentialBroker }
       );
     } catch (err) {
       const canFallback =
@@ -1278,7 +1379,7 @@ export function createMcpRegistry({
             includeExtensions: false,
           }),
         },
-        { protocolVersion: MCP_PROTOCOL_LEGACY, timeoutMs, allowLocalhost, signal }
+        { protocolVersion: MCP_PROTOCOL_LEGACY, timeoutMs, allowLocalhost, signal, credentialBroker: activeCredentialBroker }
       );
     }
 
@@ -1298,7 +1399,7 @@ export function createMcpRegistry({
         await callStreamableHttpRpc(
           conn,
           { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
-          { sessionId, protocolVersion: activeVersion, timeoutMs, allowLocalhost, signal }
+          { sessionId, protocolVersion: activeVersion, timeoutMs, allowLocalhost, signal, credentialBroker: activeCredentialBroker }
         );
       } catch {}
     }
@@ -1340,7 +1441,7 @@ export function createMcpRegistry({
           const toolsResp = await callStreamableHttpRpc(
             remoteConn,
             { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-            { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, timeoutMs: 7000, allowLocalhost }
+            { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, timeoutMs: 7000, allowLocalhost, credentialBroker: activeCredentialBroker }
           );
           const remoteTools = Array.isArray(toolsResp.result?.tools) ? toolsResp.result.tools : [];
           if (remoteTools.length > 0) {
@@ -1349,7 +1450,7 @@ export function createMcpRegistry({
               const resResp = await callStreamableHttpRpc(
                 remoteConn,
                 { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} },
-                { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, timeoutMs: 5000, allowLocalhost }
+                { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, timeoutMs: 5000, allowLocalhost, credentialBroker: activeCredentialBroker }
               );
               if (Array.isArray(resResp.result?.resources)) remoteResources = resResp.result.resources;
             } catch {}
@@ -1408,14 +1509,14 @@ export function createMcpRegistry({
     const toolsResp = await callStreamableHttpRpc(
       conn,
       { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-      { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, allowLocalhost }
+      { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, allowLocalhost, credentialBroker: activeCredentialBroker }
     );
     let resources = [];
     try {
       const resResp = await callStreamableHttpRpc(
         conn,
         { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} },
-        { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, allowLocalhost }
+        { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, allowLocalhost, credentialBroker: activeCredentialBroker }
       );
       if (Array.isArray(resResp.result?.resources)) resources = resResp.result.resources;
     } catch {}
@@ -1479,6 +1580,7 @@ export function createMcpRegistry({
     }
 
     const existing = connectors.get(id);
+    const existingSecrets = extractConnectorSecrets(existing);
     const conn = {
       id,
       name,
@@ -1486,10 +1588,11 @@ export function createMcpRegistry({
       endpoint,
       command,
       args,
-      envVars: raw.envVars && typeof raw.envVars === "object" ? raw.envVars : {},
-      authToken: String(raw.authToken || existing?.authToken || "").trim().slice(0, 2048),
+      envVars: raw.envVars && typeof raw.envVars === "object" ? raw.envVars : existingSecrets.envVars,
+      authToken: String(raw.authToken || existingSecrets.authToken || "").trim().slice(0, 2048),
+      refreshToken: String(existingSecrets.refreshToken || "").trim().slice(0, 2048),
       authHeaderName: String(raw.authHeaderName || existing?.authHeaderName || (raw.authToken ? "Authorization" : "")).slice(0, 48),
-      headers: raw.headers && typeof raw.headers === "object" ? raw.headers : (existing?.headers || {}),
+      headers: raw.headers && typeof raw.headers === "object" ? raw.headers : existingSecrets.headers,
       enabled: raw.enabled !== false,
       builtIn: false,
       enabledRoles: Array.isArray(raw.enabledRoles)
@@ -1507,12 +1610,14 @@ export function createMcpRegistry({
       tools: Array.isArray(existing?.tools) ? existing.tools : [],
       resources: Array.isArray(existing?.resources) ? existing.resources : [],
     };
+    const secretVals = collectSecretStrings(conn);
+    await syncConnectorToBroker(conn);
 
     try {
       await discoverConnector(conn);
     } catch (err) {
       conn.status = "error";
-      conn.lastError = String(err?.message || "MCP handshake failed").slice(0, 240);
+      conn.lastError = scrubSecretsFromText(String(err?.message || "MCP handshake failed"), secretVals).slice(0, 240);
       connectors.set(id, conn);
       persistToDisk();
       const all = Array.from(connectors.values());
@@ -1565,6 +1670,7 @@ export function createMcpRegistry({
     }
 
     const existing = connectors.get(spec.connectorId);
+    const existingSecrets = extractConnectorSecrets(existing);
     const cleanRoles = Array.isArray(enabledRoles)
       ? enabledRoles.filter(r => r === "coordinator" || r === "worker")
       : ["coordinator", "worker"];
@@ -1579,7 +1685,7 @@ export function createMcpRegistry({
       activeBackend: resolvedMode === "builtin_api" ? "builtin_api" : "",
       authMethod: authMethod === "token" ? "token" : "oauth",
       authToken: cleanToken,
-      refreshToken: String(refreshToken || existing?.refreshToken || "").trim().slice(0, 2048),
+      refreshToken: String(refreshToken || existingSecrets.refreshToken || "").trim().slice(0, 2048),
       tokenType: String(tokenType || "Bearer").slice(0, 32),
       expiresAtMs: Number(expiresAtMs) > 0 ? Math.trunc(Number(expiresAtMs)) : 0,
       authHeaderName: "Authorization",
@@ -1601,12 +1707,14 @@ export function createMcpRegistry({
       tools: [],
       resources: [],
     };
+    const secretVals = collectSecretStrings(conn);
+    await syncConnectorToBroker(conn);
 
     try {
       await discoverConnector(conn);
     } catch (err) {
       conn.status = "error";
-      conn.lastError = String(err?.message || `${spec.name} discovery failed`).slice(0, 240);
+      conn.lastError = scrubSecretsFromText(String(err?.message || `${spec.name} discovery failed`), secretVals).slice(0, 240);
       connectors.set(spec.connectorId, conn);
       persistToDisk();
       const all = Array.from(connectors.values());
@@ -1626,6 +1734,8 @@ export function createMcpRegistry({
   const refreshConnector = async id => {
     const conn = connectors.get(sanitizeMcpServerId(id));
     if (!conn) throw new Error("Connector not found.");
+    const secretVals = collectSecretStrings(conn);
+    await syncConnectorToBroker(conn);
     try {
       await discoverConnector(conn);
       const all = Array.from(connectors.values());
@@ -1645,7 +1755,7 @@ export function createMcpRegistry({
       return attachTelemetry(conn, all);
     } catch (err) {
       conn.status = "error";
-      conn.lastError = String(err?.message || "Refresh failed").slice(0, 240);
+      conn.lastError = scrubSecretsFromText(String(err?.message || "Refresh failed"), secretVals).slice(0, 240);
       persistToDisk();
       throw err;
     }
@@ -1806,7 +1916,7 @@ export function createMcpRegistry({
           method: rpcMethod,
           params: rpcParams,
         },
-        { sessionId: sid, protocolVersion: ver, allowLocalhost, signal }
+        { sessionId: sid, protocolVersion: ver, allowLocalhost, signal, credentialBroker: activeCredentialBroker }
       );
     };
 
@@ -1846,7 +1956,8 @@ export function createMcpRegistry({
           }
         }
       }
-      return executeCuratedProviderApiTool(spec.providerId, rawToolName, args, conn.authToken);
+      const curatedToken = extractConnectorSecrets(conn).authToken;
+      return executeCuratedProviderApiTool(spec.providerId, rawToolName, args, curatedToken);
     }
 
     if (conn.transport === "stdio") {
@@ -2034,7 +2145,8 @@ export function createMcpRegistry({
     if (conn.transport === "curated_hybrid") {
       const spec = getCuratedDirectorySpec(conn.providerId || conn.id);
       if (!spec) return { contents: [] };
-      return readCuratedProviderResource(spec.providerId, cleanUri, conn.authToken);
+      const curatedToken = extractConnectorSecrets(conn).authToken;
+      return readCuratedProviderResource(spec.providerId, cleanUri, curatedToken);
     }
 
     if (conn.transport === "stdio") {
@@ -2605,6 +2717,14 @@ export function createMcpRegistry({
     savePendingApproval,
     consumePendingApproval,
     setDuetHooks: hooks => { activeDuetHooks = hooks || null; },
+    setCredentialBroker: async broker => {
+      activeCredentialBroker = broker || null;
+      if (activeCredentialBroker?.isReady?.()) {
+        for (const conn of connectors.values()) {
+          await syncConnectorToBroker(conn).catch(() => {});
+        }
+      }
+    },
     close: () => {
       for (const sid of Array.from(stdioPool.keys())) {
         closeStdioEntry(sid, "registry closed");

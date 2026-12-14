@@ -103,18 +103,18 @@ function makeRuleId(prefix = 'sr') {
 }
 
 function collectArgEntries(val, prefix = '', out = [], depth = 0) {
-  if (depth > 5 || out.length > 80) return out;
+  if (depth > 10 || out.length >= 240) return out;
   if (val === null || val === undefined) return out;
   if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
     out.push({ key: prefix.split('.').pop() || prefix || 'value', path: prefix || 'value', text: String(val) });
     return out;
   }
   if (Array.isArray(val)) {
-    val.slice(0, 20).forEach((item, idx) => collectArgEntries(item, `${prefix}[${idx}]`, out, depth + 1));
+    val.slice(0, 60).forEach((item, idx) => collectArgEntries(item, `${prefix}[${idx}]`, out, depth + 1));
     return out;
   }
   if (typeof val === 'object') {
-    for (const [k, v] of Object.entries(val).slice(0, 32)) {
+    for (const [k, v] of Object.entries(val).slice(0, 80)) {
       collectArgEntries(v, prefix ? `${prefix}.${k}` : k, out, depth + 1);
     }
   }

@@ -788,6 +788,7 @@ test("Worker 1 DO: MCP connector management (built-in, Streamable HTTP discovery
       headers: authHdr,
       body: JSON.stringify({
         approved: true,
+        confirmEditedArgs: true,
         args: { title: "Ratio Note Edited", subject: "Quant", content: "Scale common terms first." },
       }),
     }),

@@ -3,6 +3,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { makeThreadUid, normalizeToolCallRecord } from "./web/lib/project-core.mjs";
 import { appendTraceStep } from "./web/lib/web-runner-core.mjs";
+import { sanitizeCheckpointTokens } from "./web/lib/agent-runtime-core.mjs";
 
 const VALID_JOB_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const MAX_JOB_TEXT_CHARS = 240_000;
@@ -142,6 +143,9 @@ export function createBackgroundJobStore({
   const persistJob = job => {
     if (!stmtUpsert || !job) return;
     try {
+      const safePending = job.pendingToolAction ? sanitizeCheckpointTokens(job.pendingToolAction) : null;
+      const safePaused = job.pausedLoopState ? sanitizeCheckpointTokens(job.pausedLoopState) : null;
+      const safeCp = job.checkpoint ? sanitizeCheckpointTokens(job.checkpoint) : null;
       stmtUpsert.run(
         job.jobId,
         job.kind,
@@ -154,9 +158,9 @@ export function createBackgroundJobStore({
         JSON.stringify(job.toolCalls || []),
         JSON.stringify(job.traceSteps || []),
         JSON.stringify(job.addedSources || []),
-        job.pendingToolAction ? JSON.stringify(job.pendingToolAction) : "",
-        job.pausedLoopState ? JSON.stringify(job.pausedLoopState) : "",
-        job.checkpoint ? JSON.stringify(job.checkpoint) : "",
+        safePending ? JSON.stringify(safePending) : "",
+        safePaused ? JSON.stringify(safePaused) : "",
+        safeCp ? JSON.stringify(safeCp) : "",
         job.error || "",
         job.createdAt,
         job.updatedAt,

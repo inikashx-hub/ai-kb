@@ -163,10 +163,12 @@ import { runManagedToolLoop } from './web/lib/managed-agent-harness.mjs';
 import {
   buildTutorSystemPromptCore,
   resolveMergedWorkspaceTokensCore,
+  sanitizeCheckpointTokens,
   validateAndAuthorizeToolApprovalCore,
 } from './web/lib/agent-runtime-core.mjs';
 import { createExpressSandboxRuntime, normalizeWorkspaceId } from './server-sandbox.mjs';
 import { createOutboundEgressProxy } from './server-egress-proxy.mjs';
+import { startCredentialBroker } from './server-credential-broker.mjs';
 import { createAgentRunStore, isValidAgentRunId, isValidRunArtifactId } from './server-runs.mjs';
 import {
   ChromiumUnavailableError,
@@ -196,8 +198,14 @@ import {
   inspectOutboundPayloadDlp,
   parseInboundInjectionAuditResult,
   scanAndSanitizeInboundContent,
+  scrubSecretsFromText,
   shouldRunOutOfBandAudit,
 } from './web/lib/security-core.mjs';
+import {
+  classifyToolCapabilities,
+  evaluateStructuralApprovalPolicy,
+  evaluateWorkspaceScriptAndExecGate,
+} from './web/lib/structural-policy-core.mjs';
 import {
   evaluateStandingRules,
 } from './web/lib/standing-rules-core.mjs';
@@ -324,6 +332,86 @@ function createAiClient(apiKey, apiVersion, { useVertex = false } = {}) {
   return new GoogleGenAI(opts);
 }
 
+let serverCredentialBroker = null;
+let serverCredentialBrokerInitPromise = null;
+let lastBrokerKeySig = '';
+
+function ensureCredentialBrokerStarted() {
+  if (serverCredentialBroker?.isReady?.()) return Promise.resolve(serverCredentialBroker);
+  if (serverCredentialBrokerInitPromise) return serverCredentialBrokerInitPromise;
+  const runtimeDir = path.join(DEPLOY_PATHS.dataDir || ROOT_REAL, 'credential-broker');
+  serverCredentialBrokerInitPromise = startCredentialBroker({
+    runtimeDir,
+    env: process.env,
+  })
+    .then(async broker => {
+      serverCredentialBroker = broker;
+      const keys = getGeminiApiKeys();
+      lastBrokerKeySig = keys.join('|');
+      await broker.syncGeminiKeys(keys).catch(() => {});
+      await mcpRegistry.setCredentialBroker(broker).catch(() => {});
+      return broker;
+    })
+    .catch(err => {
+      serverCredentialBrokerInitPromise = null;
+      console.warn(`[credential-broker] startup skipped: ${err?.message || err}`);
+      return null;
+    });
+  return serverCredentialBrokerInitPromise;
+}
+
+async function getServerAiClient({ slotIndex = 0, apiKey = '', apiVersion = '', useVertex = false } = {}) {
+  const broker = await ensureCredentialBrokerStarted();
+  if (broker?.isReady?.()) {
+    const keys = getGeminiApiKeys();
+    const sig = keys.join('|');
+    if (sig !== lastBrokerKeySig) {
+      lastBrokerKeySig = sig;
+      await broker.syncGeminiKeys(keys).catch(() => {});
+    }
+    return broker.createAiClient(slotIndex, apiVersion, { useVertex });
+  }
+  return createAiClient(apiKey, apiVersion, { useVertex });
+}
+
+function raceWithAbort(promise, signal, timeoutMsg = 'Operation aborted or timed out') {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(Object.assign(new Error(timeoutMsg), { name: 'AbortError', status: 504 }));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(Object.assign(new Error(timeoutMsg), { name: 'AbortError', status: 504 }));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve(promise).then(
+      val => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      err => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function* iterateStreamWithAbort(stream, signal) {
+  const iter = stream?.[Symbol.asyncIterator]?.();
+  if (!iter) return;
+  try {
+    while (true) {
+      if (signal?.aborted) break;
+      const step = await raceWithAbort(iter.next(), signal, 'Gemini stream aborted');
+      if (step?.done) break;
+      yield step.value;
+    }
+  } finally {
+    try { await iter.return?.(); } catch {}
+  }
+}
+
 async function embedClausesServer(clauses) {
   const cleanClauses = (Array.isArray(clauses) ? clauses : [])
     .map(c => String(c || '').trim().slice(0, 600))
@@ -335,7 +423,7 @@ async function embedClausesServer(clauses) {
   const orderedKeys = getOrderedKeyEntries(keys);
   for (let pos = 0; pos < orderedKeys.length; pos++) {
     const { idx, apiKey } = orderedKeys[pos];
-    const ai = createAiClient(apiKey);
+    const ai = await getServerAiClient({ slotIndex: idx, apiKey });
     if (!ai) continue;
     const runEmbed = async client => {
       const resp = await client.models.embedContent({
@@ -354,7 +442,7 @@ async function embedClausesServer(clauses) {
         const canFallbackVertex =
           isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
         if (!canFallbackVertex) throw primaryErr;
-        const vertexAi = createAiClient(apiKey, undefined, { useVertex: true });
+        const vertexAi = await getServerAiClient({ slotIndex: idx, apiKey, useVertex: true });
         if (!vertexAi) throw primaryErr;
         vectors = await runEmbed(vertexAi);
       }
@@ -439,7 +527,7 @@ async function filterCandidatesServer({
   for (let pos = 0; pos < orderedKeys.length; pos++) {
     if (isAborted && isAborted()) return null;
     const { idx, apiKey } = orderedKeys[pos];
-    const ai = createAiClient(apiKey);
+    const ai = await getServerAiClient({ slotIndex: idx, apiKey });
     if (!ai) continue;
 
     const attemptCtrl = new AbortController();
@@ -516,25 +604,15 @@ async function filterCandidatesServer({
     try {
       let result;
       try {
-        result = await Promise.race([
-          runFilter(ai),
-          new Promise((_, rej) => {
-            attemptCtrl.signal.addEventListener('abort', () => rej(new Error('Filter attempt aborted or timed out')), { once: true });
-          }),
-        ]);
+        result = await raceWithAbort(runFilter(ai), attemptCtrl.signal, 'Filter attempt aborted or timed out');
       } catch (primaryErr) {
         if (isAborted && isAborted()) return null;
         const { code: primaryCode } = unwrapGeminiError(primaryErr);
         const canFallbackVertex = isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
         if (!canFallbackVertex) throw primaryErr;
-        const vertexAi = createAiClient(apiKey, undefined, { useVertex: true });
+        const vertexAi = await getServerAiClient({ slotIndex: idx, apiKey, useVertex: true });
         if (!vertexAi) throw primaryErr;
-        result = await Promise.race([
-          runFilter(vertexAi),
-          new Promise((_, rej) => {
-            attemptCtrl.signal.addEventListener('abort', () => rej(new Error('Filter attempt aborted or timed out')), { once: true });
-          }),
-        ]);
+        result = await raceWithAbort(runFilter(vertexAi), attemptCtrl.signal, 'Filter attempt aborted or timed out');
       }
       clearTimeout(timer);
       serverCooldownTracker.markSuccess(idx);
@@ -659,7 +737,7 @@ async function sanitizeExpressInboundToolText({
       for (let pos = 0; pos < orderedKeys.length; pos++) {
         if (signal?.aborted) break;
         const { idx, apiKey } = orderedKeys[pos];
-        const ai = createAiClient(apiKey);
+        const ai = await getServerAiClient({ slotIndex: idx, apiKey });
         if (!ai) continue;
 
         const ctrl = new AbortController();
@@ -671,16 +749,20 @@ async function sanitizeExpressInboundToolText({
         }
 
         const invokeAudit = client =>
-          client.models.generateContent({
-            model: 'gemini-3.5-flash-lite',
-            contents: [{ role: 'user', parts: [{ text: auditReq.prompt }] }],
-            config: {
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              responseMimeType: 'application/json',
-              responseSchema: auditReq.responseSchema,
-              abortSignal: ctrl.signal,
-            },
-          });
+          raceWithAbort(
+            client.models.generateContent({
+              model: 'gemini-3.5-flash-lite',
+              contents: [{ role: 'user', parts: [{ text: auditReq.prompt }] }],
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                responseMimeType: 'application/json',
+                responseSchema: auditReq.responseSchema,
+                abortSignal: ctrl.signal,
+              },
+            }),
+            ctrl.signal,
+            'OOB audit aborted or timed out'
+          );
 
         try {
           let resp;
@@ -691,7 +773,7 @@ async function sanitizeExpressInboundToolText({
             const { code: primaryCode } = unwrapGeminiError(primaryErr);
             const canFallbackVertex = isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
             if (!canFallbackVertex) throw primaryErr;
-            const vertexAi = createAiClient(apiKey, undefined, { useVertex: true });
+            const vertexAi = await getServerAiClient({ slotIndex: idx, apiKey, useVertex: true });
             if (!vertexAi) throw primaryErr;
             resp = await invokeAudit(vertexAi);
           }
@@ -734,12 +816,34 @@ async function sanitizeExpressInboundToolText({
   };
 }
 
+function attachDlpConsentToApproval(approval, dlp) {
+  if (!approval || !dlp?.requiresConsent) return approval;
+  const pa = approval.pendingToolAction || {};
+  const msg = String(dlp.consentReason || 'Sensitive data pattern detected in tool arguments.').slice(0, 180);
+  const detail = `[DLP Warning: ${msg}] · ${approval.detail || ''}`.slice(0, 360);
+  return {
+    ...approval,
+    detail,
+    requiresInput: true,
+    pendingToolAction: {
+      ...pa,
+      requiresInput: true,
+      dlpWarning: msg,
+      dlpTier: dlp.tier || 2,
+      dlpFindings: Array.isArray(dlp.findings) ? dlp.findings : [],
+    },
+  };
+}
+
 function attachStandingRuleMetaToApproval(approval, standing, dlp, safeMcp) {
   if (!approval) return approval;
   const pa = approval.pendingToolAction || {};
   const canPromote =
     Boolean(standing?.promotionEligible !== false) &&
     !standing?.hardBlocked &&
+    !pa.hardBlocked &&
+    !pa.tainted &&
+    !pa.requiresPasskey &&
     !dlp?.requiresConsent &&
     !safeMcp?.requireHitl;
   let detail = approval.detail || '';
@@ -754,12 +858,71 @@ function attachStandingRuleMetaToApproval(approval, standing, dlp, safeMcp) {
     pendingToolAction: {
       ...pa,
       promotionEligible: canPromote,
-      hardBlocked: Boolean(standing?.hardBlocked),
-      hardBlockCategory: standing?.hardBlockCategory || '',
-      hardBlockCategoryLabel: standing?.hardBlockCategoryLabel || '',
-      hardBlockReason: standing?.hardBlocked ? standing.reason : '',
+      hardBlocked: Boolean(standing?.hardBlocked || pa.hardBlocked),
+      hardBlockCategory: standing?.hardBlockCategory || pa.hardBlockCategory || '',
+      hardBlockCategoryLabel: standing?.hardBlockCategoryLabel || pa.hardBlockCategoryLabel || '',
+      hardBlockReason: standing?.hardBlocked ? standing.reason : (pa.hardBlockReason || ''),
       taintSuspendedRule: standing?.taintedSuspended ? standing.suspendedRule : null,
       taintSuspendedReason: standing?.taintedSuspended ? standing.reason : '',
+    },
+  };
+}
+
+async function enrichApprovalWithStructuralPolicy(approval, toolName, args = {}, meta = {}, toolCtx = {}) {
+  if (!approval) return approval;
+  const pa = approval.pendingToolAction || {};
+  const wsId = normalizeWorkspaceId(toolCtx?.workspaceId || 'default');
+  const workspaceTaint = serverSandbox?.getWorkspaceTaintStatus?.(wsId) || null;
+  const mergedMeta = {
+    ...meta,
+    tainted: Boolean(
+      meta?.tainted ||
+      (Array.isArray(toolCtx?.taintedReasons) && toolCtx.taintedReasons.length > 0) ||
+      workspaceTaint?.workspaceTainted
+    ),
+    taintedReasons: toolCtx?.taintedReasons || [],
+    dlpWarning: Boolean(pa.dlpWarning || meta?.dlpWarning),
+  };
+  const pol = await evaluateStructuralApprovalPolicy({
+    toolName,
+    args: args && typeof args === 'object' ? args : {},
+    meta: mergedMeta,
+    workspaceTaint,
+  });
+  const requiresInput = Boolean(
+    approval.requiresInput ||
+    pa.requiresInput ||
+    pol.hardBlocked ||
+    pol.tainted ||
+    pol.requiresPasskey ||
+    pa.dlpWarning ||
+    pa.kind === 'credential_injection'
+  );
+  let detail = approval.detail || '';
+  if (pol.tainted && !/tainted/i.test(detail)) {
+    detail = `[Tainted Context · Offline Sandbox & Passkey Required] · ${detail}`.slice(0, 360);
+  }
+  return {
+    ...approval,
+    detail,
+    requiresInput,
+    pendingToolAction: {
+      ...pa,
+      effectClasses: pol.effectClasses,
+      capabilityScope: pol.capabilityScope,
+      primaryRisk: pol.primaryRisk,
+      promotionEligible: Boolean(pa.promotionEligible !== false && !pol.hardBlocked && !pol.tainted && !pol.requiresPasskey),
+      hardBlocked: Boolean(pa.hardBlocked || pol.hardBlocked),
+      hardBlockCategory: pa.hardBlockCategory || pol.hardBlockCategory || '',
+      hardBlockCategoryLabel: pa.hardBlockCategoryLabel || pol.hardBlockCategoryLabel || '',
+      hardBlockReason: pa.hardBlockReason || pol.hardBlockReason || '',
+      tainted: Boolean(pol.tainted),
+      requiresPasskey: Boolean(pol.requiresPasskey),
+      requiresStrictReview: Boolean(pol.requiresStrictReview),
+      networkPolicy: pol.networkPolicy,
+      argDigestSha256: pol.argDigestSha256,
+      workspaceTaintDigest: pol.workspaceTaintDigest,
+      requiresInput,
     },
   };
 }
@@ -789,7 +952,7 @@ function evaluateToolStandingRule(toolName, args, toolCtx, { connectorId = '', w
   return standing;
 }
 
-function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
+async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
   const callId = fc?.id || makeThreadUid('tc');
   const dlp = inspectOutboundPayloadDlp(fc?.name || '', fc?.args || {});
   if (dlp.blocked) {
@@ -802,6 +965,13 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       layerLabel: 'DLP Guard · Tier 1 Block',
     };
   }
+
+  const wsId = normalizeWorkspaceId(toolCtx?.workspaceId || 'default');
+  const workspaceTaint = serverSandbox?.getWorkspaceTaintStatus?.(wsId) || null;
+  const effectiveTurnTainted = Boolean(
+    (Array.isArray(toolCtx?.taintedReasons) && toolCtx.taintedReasons.length > 0) ||
+    workspaceTaint?.workspaceTainted
+  );
 
   const mcpEntry = mcpBundle?.toolLookup?.get(fc?.name);
   const safeMcp = evaluateSafeMcpLookahead({
@@ -823,7 +993,14 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       layerLabel: safeMcp.policy === 'attest_mcp_drift' ? 'AttestMCP · Drift Block' : 'ShieldMCP Look-Ahead · Block',
     };
   }
-  if (safeMcp.requireHitl && !mcpEntry && !isWorkspaceWriteTool(fc?.name) && !isWebInteractiveTool(fc?.name)) {
+  if (
+    safeMcp.requireHitl &&
+    !mcpEntry &&
+    !isWorkspaceWriteTool(fc?.name) &&
+    !isWebInteractiveTool(fc?.name) &&
+    !isVmWorkspaceTool(fc?.name) &&
+    !isSandboxTool(fc?.name)
+  ) {
     const label = safeMcp.policy === 'semfw_intent_bound' ? 'SEMFW · Intent-Bound Block' : 'SafeMCP Look-Ahead · HITL';
     return {
       requiresApproval: false,
@@ -839,7 +1016,15 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       connectorId: mcpEntry.connector.id,
       meta: { rawToolName: mcpEntry.tool.name, description: mcpEntry.tool.description || '' },
     });
-    if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl) {
+    const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
+      accessLevel: 'write',
+      rawToolName: mcpEntry.tool.name,
+      description: mcpEntry.tool.description || '',
+      tainted: effectiveTurnTainted,
+      taintedReasons: toolCtx?.taintedReasons || [],
+      workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+    });
+    if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey) {
       localEdge?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
@@ -859,23 +1044,29 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
         layerLabel: 'Standing Rule · Auto-Approved',
       };
     }
-    const approval = attachStandingRuleMetaToApproval(
-      attachDlpConsentToApproval(
-        buildMcpWriteApprovalRequest({
-          callId,
-          serverId: mcpEntry.connector.id,
-          serverName: mcpEntry.connector.name,
-          toolName: fc.name,
-          rawToolName: mcpEntry.tool.name,
-          args: fc.args,
-          inputSchema: mcpEntry.tool.inputSchema || null,
-          runtime: 'express',
-        }),
-        dlp
+    const approval = await enrichApprovalWithStructuralPolicy(
+      attachStandingRuleMetaToApproval(
+        attachDlpConsentToApproval(
+          buildMcpWriteApprovalRequest({
+            callId,
+            serverId: mcpEntry.connector.id,
+            serverName: mcpEntry.connector.name,
+            toolName: fc.name,
+            rawToolName: mcpEntry.tool.name,
+            args: fc.args,
+            inputSchema: mcpEntry.tool.inputSchema || null,
+            runtime: 'express',
+          }),
+          dlp
+        ),
+        standing,
+        dlp,
+        safeMcp
       ),
-      standing,
-      dlp,
-      safeMcp
+      fc.name,
+      fc.args || {},
+      { accessLevel: 'write', rawToolName: mcpEntry.tool.name, description: mcpEntry.tool.description || '' },
+      toolCtx
     );
     return {
       requiresApproval: true,
@@ -906,7 +1097,13 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       workspaceSlot: rawApproval?.pendingToolAction?.slot || '',
       meta: { rawToolName: fc.name },
     });
-    if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl) {
+    const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
+      accessLevel: 'write',
+      tainted: effectiveTurnTainted,
+      taintedReasons: toolCtx?.taintedReasons || [],
+      workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+    });
+    if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey) {
       localEdge?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
@@ -926,11 +1123,17 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
         layerLabel: 'Standing Rule · Auto-Approved',
       };
     }
-    const approval = attachStandingRuleMetaToApproval(
-      attachDlpConsentToApproval(rawApproval, dlp),
-      standing,
-      dlp,
-      safeMcp
+    const approval = await enrichApprovalWithStructuralPolicy(
+      attachStandingRuleMetaToApproval(
+        attachDlpConsentToApproval(rawApproval, dlp),
+        standing,
+        dlp,
+        safeMcp
+      ),
+      fc.name,
+      fc.args || {},
+      { accessLevel: 'write' },
+      toolCtx
     );
     const pa = approval.pendingToolAction;
     return {
@@ -963,11 +1166,17 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       passkeyRequired,
       candidateEntries,
     });
-    const approval = attachStandingRuleMetaToApproval(
-      attachDlpConsentToApproval(rawApproval, dlp),
-      standing,
-      dlp,
-      safeMcp
+    const approval = await enrichApprovalWithStructuralPolicy(
+      attachStandingRuleMetaToApproval(
+        attachDlpConsentToApproval(rawApproval, dlp),
+        standing,
+        dlp,
+        safeMcp
+      ),
+      fc.name,
+      fc.args || {},
+      { accessLevel: 'write' },
+      toolCtx
     );
     const pa = approval.pendingToolAction;
     return {
@@ -990,7 +1199,13 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
     const standing = evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
       meta: { rawToolName: fc.name },
     });
-    if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl) {
+    const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
+      accessLevel: 'write',
+      tainted: effectiveTurnTainted,
+      taintedReasons: toolCtx?.taintedReasons || [],
+      workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+    });
+    if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey) {
       localEdge?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
@@ -1018,11 +1233,17 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       runtime: 'express',
       previewImage: cachedPreview,
     });
-    const approval = attachStandingRuleMetaToApproval(
-      attachDlpConsentToApproval(rawApproval, dlp),
-      standing,
-      dlp,
-      safeMcp
+    const approval = await enrichApprovalWithStructuralPolicy(
+      attachStandingRuleMetaToApproval(
+        attachDlpConsentToApproval(rawApproval, dlp),
+        standing,
+        dlp,
+        safeMcp
+      ),
+      fc.name,
+      fc.args || {},
+      { accessLevel: 'write' },
+      toolCtx
     );
     const pa = approval.pendingToolAction;
     return {
@@ -1048,14 +1269,20 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
   ) {
     const cap = detectBrowserCapability();
     if (cap.browserRunner !== 'playwright' || !cap.executablePath) {
-      const approval = buildHttpFallbackApprovalRequest({
-        callId,
-        args: fc.args || {},
-        reason: cap.reason,
-        errorDetail: `Headless Chromium is unavailable (${cap.reason}). Approve HTTP fallback to fetch static HTML instead.`,
-        jobId: toolCtx?.jobId || '',
-        runtime: 'express',
-      });
+      const approval = await enrichApprovalWithStructuralPolicy(
+        buildHttpFallbackApprovalRequest({
+          callId,
+          args: fc.args || {},
+          reason: cap.reason,
+          errorDetail: `Headless Chromium is unavailable (${cap.reason}). Approve HTTP fallback to fetch static HTML instead.`,
+          jobId: toolCtx?.jobId || '',
+          runtime: 'express',
+        }),
+        fc.name,
+        fc.args || {},
+        { accessLevel: 'read' },
+        toolCtx
+      );
       return {
         requiresApproval: true,
         callId,
@@ -1074,14 +1301,86 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
     }
   }
   if (isVmWorkspaceTool(fc?.name)) {
-    if (safeMcp.requireHitl) {
+    let targetFileContent = '';
+    if (fc.name === 'vm_exec' && Array.isArray(fc.args?.args) && serverSandbox) {
+      const chunks = [];
+      for (const a of fc.args.args.slice(0, 3)) {
+        const argStr = String(a || '').trim();
+        if (!argStr || argStr.startsWith('-')) continue;
+        try {
+          const readOut = await serverSandbox.executeVmTool(
+            'vm_read_file',
+            { path: argStr, maxBytes: 12000 },
+            { workspaceId: wsId }
+          );
+          if (readOut?.ok && readOut.content) chunks.push(String(readOut.content));
+        } catch {}
+      }
+      targetFileContent = chunks.join('\n');
+    }
+    const gate = evaluateWorkspaceScriptAndExecGate({
+      toolName: fc.name,
+      args: fc.args || {},
+      workspaceTaint,
+      turnTainted: Boolean(toolCtx?.taintedReasons?.length),
+      turnTaintReasons: toolCtx?.taintedReasons || [],
+      targetFileContent,
+    });
+    if (gate.forceOffline) {
+      dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
+    }
+    if (gate.decision === 'block') {
       return {
         requiresApproval: false,
         blockedByDlp: true,
-        dlp: { ...dlp, blocked: true, blockReason: safeMcp.reason },
+        dlp: { ...dlp, blocked: true, blockReason: gate.reason },
         callId,
-        eventSummary: safeMcp.reason.slice(0, 120),
-        layerLabel: 'SafeMCP Look-Ahead · Tainted Shell Block',
+        eventSummary: gate.reason.slice(0, 120),
+        layerLabel: 'Structural Gate · Script/Exec Block',
+      };
+    }
+    const requiresTaintedExecHitl = Boolean(gate.requireHitl || safeMcp.requireHitl || (gate.tainted && fc.name === 'vm_exec'));
+    if (requiresTaintedExecHitl) {
+      const reasonText = gate.reason || safeMcp.reason || `Passkey approval required: executing "${fc.name}" in a tainted workspace.`;
+      const rawApproval = buildMcpWriteApprovalRequest({
+        callId,
+        serverId: 'cloud-vm-workspace',
+        serverName: 'Cloud VM Workspace',
+        toolName: fc.name,
+        rawToolName: fc.name,
+        args: fc.args || {},
+        runtime: 'express',
+      });
+      rawApproval.question = `Approve Cloud VM action "${fc.name}"?`;
+      rawApproval.detail = reasonText.slice(0, 360);
+      rawApproval.requiresInput = true;
+      rawApproval.pendingToolAction = {
+        ...rawApproval.pendingToolAction,
+        kind: 'vm_workspace_approval',
+        summary: reasonText.slice(0, 220),
+        requiresInput: true,
+      };
+      const approval = await enrichApprovalWithStructuralPolicy(
+        attachDlpConsentToApproval(rawApproval, dlp),
+        fc.name,
+        fc.args || {},
+        { taintedFileExecution: Boolean(gate.taintedFileExecution) },
+        toolCtx
+      );
+      return {
+        requiresApproval: true,
+        callId,
+        approval,
+        eventSummary: reasonText.slice(0, 120),
+        layerLabel: gate.tainted ? 'Cloud VM · Tainted Execution Passkey' : 'Cloud VM · Script Gate HITL',
+        pendingCallMeta: {
+          callId,
+          fc,
+          category: 'vm_workspace',
+          serverId: 'cloud-vm-workspace',
+          serverName: 'Cloud VM Workspace',
+          rawToolName: fc.name,
+        },
       };
     }
     return { requiresApproval: false, mcpEntry, dlp };
@@ -1097,7 +1396,27 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       autoRun: Boolean(toolCtx?.sandboxAutoRun),
       hasOpenTab: Boolean(toolCtx?.sandboxHasOpenTab),
     });
-    if (escalation.escalate) {
+    const gate = evaluateWorkspaceScriptAndExecGate({
+      toolName: fc.name,
+      args: fc.args || {},
+      workspaceTaint,
+      turnTainted: Boolean(toolCtx?.taintedReasons?.length),
+      turnTaintReasons: toolCtx?.taintedReasons || [],
+    });
+    if (gate.forceOffline) {
+      dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
+    }
+    if (gate.decision === 'block') {
+      return {
+        requiresApproval: false,
+        blockedByDlp: true,
+        dlp: { ...dlp, blocked: true, blockReason: gate.reason },
+        callId,
+        eventSummary: gate.reason.slice(0, 120),
+        layerLabel: 'Structural Gate · Sandbox Block',
+      };
+    }
+    if (escalation.escalate && !gate.requireHitl && !gate.tainted && !safeMcp.requireHitl) {
       return { requiresApproval: false, escalateReason: escalation.reason, mcpEntry, dlp };
     }
     const lang = getSandboxLanguageForTool(fc.name) || 'python';
@@ -1107,10 +1426,26 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       args: fc.args || {},
       runtime: 'express',
     });
-    const standing = !toolCtx?.sandboxAutoRun
+    if (gate.reason) {
+      rawApproval.detail = gate.reason.slice(0, 360);
+    }
+    const standing = !toolCtx?.sandboxAutoRun && !escalation.escalate
       ? evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, { meta: { rawToolName: fc.name } })
       : null;
-    const standingAuto = Boolean(standing && standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl);
+    const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
+      tainted: effectiveTurnTainted,
+      taintedReasons: toolCtx?.taintedReasons || [],
+      workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+    });
+    const standingAuto = Boolean(
+      standing &&
+      standing.decision === 'auto_approve' &&
+      !dlp.requiresConsent &&
+      !safeMcp.requireHitl &&
+      !gate.requireHitl &&
+      !capCheck.requiresStrictReview &&
+      !capCheck.requiresPasskey
+    );
     if (standingAuto) {
       localEdge?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
@@ -1122,14 +1457,20 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
         runtime: 'express',
       });
     }
-    const approval = attachStandingRuleMetaToApproval(
-      attachDlpConsentToApproval(rawApproval, dlp),
-      standing,
-      dlp,
-      safeMcp
+    const approval = await enrichApprovalWithStructuralPolicy(
+      attachStandingRuleMetaToApproval(
+        attachDlpConsentToApproval(rawApproval, dlp),
+        standing,
+        dlp,
+        safeMcp
+      ),
+      fc.name,
+      fc.args || {},
+      {},
+      toolCtx
     );
     const pa = approval.pendingToolAction;
-    if ((toolCtx?.sandboxAutoRun || standingAuto) && typeof toolCtx?.dispatchClientTool === 'function') {
+    if (!gate.requireHitl && !capCheck.tainted && (toolCtx?.sandboxAutoRun || standingAuto) && typeof toolCtx?.dispatchClientTool === 'function') {
       return {
         requiresApproval: false,
         inlineClientDispatch: true,
@@ -1161,12 +1502,12 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       requiresApproval: true,
       callId,
       approval,
-      eventSummary: `Running ${lang === 'python' ? 'Python (WASM)' : 'JS (Worker)'} in browser sandbox...`,
-      layerLabel: lang === 'python' ? 'WASM · Python' : 'Worker · JavaScript',
+      eventSummary: gate.reason ? gate.reason.slice(0, 120) : `Running ${lang === 'python' ? 'Python (WASM)' : 'JS (Worker)'} in sandbox...`,
+      layerLabel: escalation.escalate ? 'Cloud VM · Tainted Code Gate' : (lang === 'python' ? 'WASM · Python' : 'Worker · JavaScript'),
       pendingCallMeta: {
         callId,
         fc,
-        category: 'sandbox',
+        category: escalation.escalate ? 'sandbox_server' : 'sandbox',
         serverId: pa.serverId,
         serverName: pa.serverName,
         rawToolName: fc.name,
@@ -1194,7 +1535,7 @@ function resolveRequestDomainPack(req, fallbackBody = null) {
 async function resolveMergedWorkspaceTokens(req = null, activePack = null, seedTokens = null) {
   const pack = activePack || resolveActiveDomainPack();
   const allowVault = !req || verifyExpressSameOrigin(req).ok;
-  return resolveMergedWorkspaceTokensCore({
+  const rawTokens = await resolveMergedWorkspaceTokensCore({
     request: req,
     activePack: pack,
     seedTokens,
@@ -1204,6 +1545,18 @@ async function resolveMergedWorkspaceTokens(req = null, activePack = null, seedT
     allowVault,
     preferTransient: true,
   });
+  const hasAny = rawTokens && Object.values(rawTokens).some(v => Boolean(String(v || '').trim()));
+  if (!hasAny) return rawTokens || {};
+  const broker = await ensureCredentialBrokerStarted();
+  if (broker?.isReady?.()) {
+    try {
+      const synced = await broker.syncWorkspaceTokens(pack?.id || 'default', rawTokens);
+      if (synced?.ok && synced.handles) {
+        return synced.handles;
+      }
+    } catch {}
+  }
+  return rawTokens;
 }
 
 function buildTutorSystemPrompt({
@@ -1270,6 +1623,7 @@ let serverEgressProxy = null;
 void createOutboundEgressProxy()
   .then(p => { serverEgressProxy = p; })
   .catch(() => {});
+void ensureCredentialBrokerStarted();
 
 let dockerSandboxAdapter = null;
 const serverSandbox = createExpressSandboxRuntime({
@@ -1495,21 +1849,25 @@ async function summarizeExpressLoopHistory({
   const ordered = getOrderedKeyEntries(keys);
   if (!ordered.length || !prompt) return null;
   for (const modelName of models) {
-    for (const { apiKey } of ordered) {
+    for (const { idx, apiKey } of ordered) {
       if (isAborted()) return null;
-      const ai = createAiClient(apiKey);
+      const ai = await getServerAiClient({ slotIndex: idx, apiKey });
       if (!ai) continue;
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(new Error('Compaction timeout')), 15000);
       try {
-        const resp = await ai.models.generateContent({
-          model: modelName,
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            abortSignal: ctrl.signal,
-          },
-        });
+        const resp = await raceWithAbort(
+          ai.models.generateContent({
+            model: modelName,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              abortSignal: ctrl.signal,
+            },
+          }),
+          ctrl.signal,
+          'Compaction timeout'
+        );
         clearTimeout(t);
         const txt = String(resp?.text || '').trim();
         if (txt) return { summary: txt, model: modelName };
@@ -1686,14 +2044,18 @@ async function runExpressManagedLoop({
         ctrl.abort(new Error(`Gemini stream stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
       }, idleChunkTimeoutMs);
     };
-    const primaryAi = createAiClient(step.apiKey);
+    const primaryAi = await getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey });
     if (!primaryAi) {
       clearTimeout(attemptTimer);
       throw new Error('Failed to construct Gemini client');
     }
     try {
       try {
-        return await fn(primaryAi, effectiveThinkingLevel, ctrl.signal, bumpTimer);
+        return await raceWithAbort(
+          fn(primaryAi, effectiveThinkingLevel, ctrl.signal, bumpTimer),
+          ctrl.signal,
+          `Gemini (${step.model}) aborted or timed out`
+        );
       } catch (primaryErr) {
         const { code: primaryCode } = unwrapGeminiError(primaryErr);
         const canFallbackVertex =
@@ -1702,10 +2064,14 @@ async function runExpressManagedLoop({
           isVertexExpressKey(step.apiKey) &&
           [400, 401, 403, 404].includes(primaryCode);
         if (!canFallbackVertex) throw primaryErr;
-        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        const vertexAi = await getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey, useVertex: true });
         if (!vertexAi) throw primaryErr;
         try {
-          return await fn(vertexAi, effectiveThinkingLevel, ctrl.signal, bumpTimer);
+          return await raceWithAbort(
+            fn(vertexAi, effectiveThinkingLevel, ctrl.signal, bumpTimer),
+            ctrl.signal,
+            `Gemini (${step.model}) Vertex aborted or timed out`
+          );
         } catch (vertexErr) {
           throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
         }
@@ -1760,7 +2126,7 @@ async function runExpressManagedLoop({
               },
             });
             let full = '';
-            for await (const chunk of stream) {
+            for await (const chunk of iterateStreamWithAbort(stream, sig)) {
               if (isAborted()) break;
               bumpTimer();
               const text = chunk?.text;
@@ -1880,7 +2246,7 @@ async function runExpressManagedLoop({
             },
           });
           let full = '';
-          for await (const chunk of finalStream) {
+          for await (const chunk of iterateStreamWithAbort(finalStream, sig)) {
             if (isAborted()) break;
             bumpTimer();
             const text = chunk?.text;
@@ -2105,7 +2471,7 @@ async function runExpressManagedLoop({
             continue;
           }
 
-          const approvalGate = checkToolRequiresApproval(fc, mcpBundle, toolCtx);
+          const approvalGate = await checkToolRequiresApproval(fc, mcpBundle, toolCtx);
           const callId = approvalGate.callId || fc.id || makeThreadUid('tc');
 
           if (approvalGate.blockedByDlp) {
@@ -2196,6 +2562,8 @@ async function runExpressManagedLoop({
                 systemInstruction,
                 loopContents: batchContents,
                 compactionSummary: latestCompactionSummary,
+                workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
+                pendingToolAction: approvalGate.approval?.pendingToolAction || null,
                 pendingCall: approvalGate.pendingCallMeta,
                 remainingCalls: remaining,
                 completedResponseParts: responseParts,
@@ -2257,6 +2625,8 @@ async function runExpressManagedLoop({
                 systemInstruction,
                 loopContents: batchContents,
                 compactionSummary: latestCompactionSummary,
+                workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
+                pendingToolAction: fbApproval?.pendingToolAction || null,
                 pendingCall: execOut.pendingCallMeta,
                 remainingCalls: remaining,
                 completedResponseParts: responseParts,
@@ -2472,20 +2842,87 @@ async function runExpressSingleToolCall({
     : getKbToolLayerHint(fc.name);
   const t0 = Date.now();
 
+  const wsId = normalizeWorkspaceId(toolCtx.workspaceId || 'default');
   if (isVmWorkspaceTool(fc.name)) {
+    if (forceMcpDecision && !forceMcpDecision.approved) {
+      const deniedRes = { denied: true, reason: 'Denied by user in Cloud VM approval gate' };
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: 'error',
+        summary: `Denied: ${fc.name}`,
+        layerLabel: 'Cloud VM · Denied',
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: deniedRes },
+          },
+        },
+      };
+    }
+    const vmArgs =
+      forceMcpDecision?.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)
+        ? forceMcpDecision.args
+        : (fc.args || {});
+    const vmGate = evaluateWorkspaceScriptAndExecGate({
+      toolName: fc.name,
+      args: vmArgs,
+      workspaceTaint: serverSandbox?.getWorkspaceTaintStatus?.(wsId) || null,
+      turnTainted: Boolean(toolCtx?.taintedReasons?.length),
+      turnTaintReasons: toolCtx?.taintedReasons || [],
+    });
+    if (vmGate.decision === 'block') {
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: vmArgs,
+        status: 'error',
+        summary: vmGate.reason.slice(0, 120),
+        layerLabel: 'Structural Gate · Block',
+        durationMs: Date.now() - t0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: { error: vmGate.reason, dlpBlocked: true } },
+          },
+        },
+      };
+    }
+    if (vmGate.forceOffline) {
+      dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
+    }
+    if ((fc.name === 'vm_write_file' || fc.name === 'vm_edit_file') && Array.isArray(toolCtx.taintedReasons) && toolCtx.taintedReasons.length > 0 && vmArgs.path) {
+      serverSandbox?.markWorkspaceTainted?.(wsId, {
+        path: vmArgs.path,
+        source: 'tainted_turn',
+        reason: toolCtx.taintedReasons[0],
+      });
+      dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
+    }
     const { decision, adapter } = resolveExpressRuntimeAdapter(toolCtx);
-    const vmRes = await adapter.executeVmTool(fc.name, fc.args || {}, {
-      workspaceId: toolCtx.workspaceId || 'default',
+    const vmRes = await adapter.executeVmTool(fc.name, vmArgs, {
+      workspaceId: wsId,
+      taintedReasons: toolCtx.taintedReasons || [],
     });
     const runtimeBadge = decision.adapter === 'companion_node' ? 'Companion Node' : 'Cloud VM';
     const vmLayer = `${runtimeBadge} · ${fc.name.replace(/^vm_/, '')}`;
     const summaryText = vmRes.ok
-      ? `${fc.name} (${fc.args?.path || fc.args?.command || fc.args?.dirPath || 'workspace'})`
+      ? `${fc.name} (${vmArgs?.path || vmArgs?.command || vmArgs?.dirPath || 'workspace'})`
       : (vmRes.error || 'Workspace VM error').slice(0, 120);
     callbacks.onToolEvent?.({
       id: callId,
       name: fc.name,
-      args: fc.args,
+      args: vmArgs,
       status: vmRes.ok ? 'done' : 'error',
       summary: summaryText,
       layerLabel: vmLayer,
@@ -2508,7 +2945,7 @@ async function runExpressSingleToolCall({
     let sanitized;
     let execLayerLabel = layerHint;
     let usedAdapter = 'browser_tier0';
-    if (forceMcpDecision) {
+    if (forceMcpDecision && forceMcpDecision.sandboxResult) {
       if (!forceMcpDecision.approved) {
         const deniedRes = { denied: true, reason: 'Denied by student in browser sandbox.' };
         callbacks.onToolEvent?.({
@@ -2535,7 +2972,32 @@ async function runExpressSingleToolCall({
         toolName: fc.name,
         language: lang,
       });
+    } else if (forceMcpDecision && !forceMcpDecision.approved) {
+      const deniedRes = { denied: true, reason: 'Denied by user in sandbox approval gate.' };
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: 'error',
+        summary: `Denied: Sandbox (${lang})`,
+        layerLabel: layerHint,
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: deniedRes },
+          },
+        },
+      };
     } else {
+      const sandboxArgs =
+        forceMcpDecision?.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)
+          ? forceMcpDecision.args
+          : (fc.args || {});
       const { decision, adapter } = resolveExpressRuntimeAdapter(toolCtx);
       usedAdapter = decision.adapter;
       const runtimeBadge = usedAdapter === 'companion_node' ? 'Companion Node' : 'Cloud VM';
@@ -2543,22 +3005,27 @@ async function runExpressSingleToolCall({
       callbacks.onToolEvent?.({
         id: callId,
         name: fc.name,
-        args: fc.args,
+        args: sandboxArgs,
         status: 'running',
         summary: `Running ${lang === 'python' ? 'Python 3' : 'Node.js'} via ${runtimeBadge}...`,
         layerLabel: execLayerLabel,
         durationMs: 0,
         addedCiteKeys: [],
       });
-      sanitized = await adapter.runCode(toolCtx.workspaceId || 'default', lang, fc.args || {});
+      sanitized = await adapter.runCode(wsId, lang, sandboxArgs, {
+        taintedReasons: toolCtx.taintedReasons || [],
+      });
     }
     if (sanitized.flagged) {
-      toolCtx.taintedReasons?.push(`Sandbox (${lang}): sanitized output`);
+      const reason = `Sandbox (${lang}): sanitized output`;
+      toolCtx.taintedReasons?.push(reason);
+      serverSandbox?.markWorkspaceTainted?.(wsId, { source: 'sandbox', reason });
+      dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
     }
     const toolResult = {
       ok: sanitized.ok,
       language: sanitized.language,
-      runtime: sanitized.runtime || (forceMcpDecision ? 'browser_tier0' : usedAdapter),
+      runtime: sanitized.runtime || (forceMcpDecision?.sandboxResult ? 'browser_tier0' : usedAdapter),
       stdout: sanitized.sanitizedStdout || sanitized.stdout,
       stderr: sanitized.stderr,
       returnValue: sanitized.returnValue,
@@ -2689,7 +3156,10 @@ async function runExpressSingleToolCall({
             signal: toolCtx.abortSignal,
           });
           if (scan.flagged || scan.blockedByAudit) {
-            toolCtx.taintedReasons?.push(`MCP (${mcpEntry.connector.name}): ${scan.reasons?.join(', ') || 'sanitized'}`);
+            const taintReason = `MCP (${mcpEntry.connector.name}): ${scan.reasons?.join(', ') || 'sanitized'}`;
+            toolCtx.taintedReasons?.push(taintReason);
+            serverSandbox?.markWorkspaceTainted?.(wsId, { source: `mcp:${mcpEntry.connector.id}`, reason: taintReason });
+            dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
           }
           outContent = scan.wrappedText || outContent;
         }
@@ -2701,17 +3171,35 @@ async function runExpressSingleToolCall({
           durationMs: Date.now() - t0,
         };
       } else if (isWsWrite) {
-        exec = await executeWorkspaceTool({
-          toolName: fc.name,
-          args: finalArgs,
-          tokensMap: toolCtx.workspaceTokens || {},
-          topicScope: toolCtx.topicScope || '',
-          citedSources: toolCtx.citedSources,
-          slotDefs: toolCtx.activePack?.workspaceSlots || null,
-          pack: toolCtx.activePack || null,
-          confirmed: true,
-          signal: toolCtx.abortSignal,
-        });
+        const wsToks = toolCtx.workspaceTokens || {};
+        const usesBrokerHandles = Object.values(wsToks).some(v => typeof v === 'string' && v.startsWith('cap_ws_'));
+        exec = usesBrokerHandles && serverCredentialBroker?.isReady?.()
+          ? await raceWithAbort(
+              serverCredentialBroker.executeWorkspaceTool({
+                packId: toolCtx.activePack?.id || '',
+                toolName: fc.name,
+                args: finalArgs,
+                tokenHandles: wsToks,
+                topicScope: toolCtx.topicScope || '',
+                citedSources: toolCtx.citedSources,
+                slotDefs: toolCtx.activePack?.workspaceSlots || null,
+                pack: toolCtx.activePack || null,
+                confirmed: true,
+              }),
+              toolCtx.abortSignal,
+              'Brokered workspace tool execution aborted'
+            )
+          : await executeWorkspaceTool({
+              toolName: fc.name,
+              args: finalArgs,
+              tokensMap: wsToks,
+              topicScope: toolCtx.topicScope || '',
+              citedSources: toolCtx.citedSources,
+              slotDefs: toolCtx.activePack?.workspaceSlots || null,
+              pack: toolCtx.activePack || null,
+              confirmed: true,
+              signal: toolCtx.abortSignal,
+            });
         if (exec?.toolResult?.authExpired && exec?.toolResult?.slot && localEdge?.markVaultedSlotExpiredAsync) {
           void localEdge.markVaultedSlotExpiredAsync({
             packId: toolCtx.activePack?.id,
@@ -2755,8 +3243,24 @@ async function runExpressSingleToolCall({
             let secretUser = '';
             let secretPass = '';
             let secretTotp = '';
+            const requestedFields = Array.isArray(finalArgs.fieldTypes) && finalArgs.fieldTypes.length
+              ? finalArgs.fieldTypes
+              : ['username', 'password'];
             try {
-              if (credEntry.provider === 'onepassword') {
+              const broker = await ensureCredentialBrokerStarted();
+              if (broker?.isReady?.()) {
+                const brokerCred = await broker.resolveVaultCredential({
+                  entry: credEntry,
+                  targetUrl: String(finalArgs.url || ''),
+                  fieldTypes: requestedFields,
+                });
+                if (!brokerCred?.ok) {
+                  throw new Error(brokerCred?.error || 'Broker credential resolution failed.');
+                }
+                secretUser = String(brokerCred.username || '');
+                secretPass = String(brokerCred.password || '');
+                secretTotp = String(brokerCred.totp || '');
+              } else if (credEntry.provider === 'onepassword') {
                 const opRes = await resolveOnePasswordCredential({ entry: credEntry, env: process.env });
                 if (!opRes?.ok) {
                   throw new Error(opRes?.error || '1Password credential resolution failed.');
@@ -2767,7 +3271,7 @@ async function runExpressSingleToolCall({
               } else {
                 secretUser = String(credEntry.username || '');
                 secretPass = String(credEntry.password || '');
-                const wantTotp = Array.isArray(finalArgs.fieldTypes) && finalArgs.fieldTypes.some(f => String(f).toLowerCase() === 'totp');
+                const wantTotp = requestedFields.some(f => String(f).toLowerCase() === 'totp');
                 if (credEntry.totpSecret && (wantTotp || !secretPass)) {
                   const totpGen = await generateTotpCode(credEntry.totpSecret);
                   secretTotp = String(totpGen?.code || '');
@@ -2782,9 +3286,7 @@ async function runExpressSingleToolCall({
                   username: secretUser,
                   password: secretPass,
                   totp: secretTotp,
-                  fieldTypes: Array.isArray(finalArgs.fieldTypes) && finalArgs.fieldTypes.length
-                    ? finalArgs.fieldTypes
-                    : ['username', 'password'],
+                  fieldTypes: requestedFields,
                   selectors: finalArgs,
                   submitAfterFill: Boolean(finalArgs.submitAfterFill),
                 }
@@ -2850,7 +3352,10 @@ async function runExpressSingleToolCall({
             signal: toolCtx.abortSignal,
           });
           if (scan.flagged || scan.blockedByAudit) {
-            toolCtx.taintedReasons?.push(`Web (${stepRes.url}): ${scan.reasons?.join(', ') || 'sanitized'}`);
+            const taintReason = `Web (${stepRes.url}): ${scan.reasons?.join(', ') || 'sanitized'}`;
+            toolCtx.taintedReasons?.push(taintReason);
+            serverSandbox?.markWorkspaceTainted?.(wsId, { source: `web:${stepRes.url}`, reason: taintReason });
+            dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
           }
           const cited = formatWebCitationSource({
             url: stepRes.url,
@@ -3016,7 +3521,10 @@ async function runExpressSingleToolCall({
           signal: toolCtx.abortSignal,
         });
         if (scan.flagged || scan.blockedByAudit) {
-          toolCtx.taintedReasons?.push(`MCP (${mcpEntry.connector.name}): ${scan.reasons?.join(', ') || 'sanitized'}`);
+          const taintReason = `MCP (${mcpEntry.connector.name}): ${scan.reasons?.join(', ') || 'sanitized'}`;
+          toolCtx.taintedReasons?.push(taintReason);
+          serverSandbox?.markWorkspaceTainted?.(wsId, { source: `mcp:${mcpEntry.connector.id}`, reason: taintReason });
+          dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
         }
         outContent = scan.wrappedText || outContent;
       }
@@ -3037,24 +3545,42 @@ async function runExpressSingleToolCall({
       };
     }
   } else if (isWorkspaceTool(fc.name)) {
-    exec = await executeWorkspaceTool({
-      toolName: fc.name,
-      args: fc.args || {},
-      tokensMap: toolCtx.workspaceTokens || {},
-      topicScope: toolCtx.topicScope || '',
-      citedSources: toolCtx.citedSources,
-      slotDefs: toolCtx.activePack?.workspaceSlots || null,
-      pack: toolCtx.activePack || null,
-      confirmed: false,
-      signal: toolCtx.abortSignal,
-      getWeakRadar: async () => {
-        const rOut = await executeServerKbTool('get_weak_radar_and_clusters', {}, toolCtx);
-        return {
-          topTopics: rOut?.toolResult?.recurringWeakTopics || [],
-          mistakes: rOut?.toolResult?.recentMistakes || [],
-        };
-      },
-    });
+    const wsToks = toolCtx.workspaceTokens || {};
+    const usesBrokerHandles = Object.values(wsToks).some(v => typeof v === 'string' && v.startsWith('cap_ws_'));
+    exec = usesBrokerHandles && serverCredentialBroker?.isReady?.()
+      ? await raceWithAbort(
+          serverCredentialBroker.executeWorkspaceTool({
+            packId: toolCtx.activePack?.id || '',
+            toolName: fc.name,
+            args: fc.args || {},
+            tokenHandles: wsToks,
+            topicScope: toolCtx.topicScope || '',
+            citedSources: toolCtx.citedSources,
+            slotDefs: toolCtx.activePack?.workspaceSlots || null,
+            pack: toolCtx.activePack || null,
+            confirmed: false,
+          }),
+          toolCtx.abortSignal,
+          'Brokered workspace tool execution aborted'
+        )
+      : await executeWorkspaceTool({
+          toolName: fc.name,
+          args: fc.args || {},
+          tokensMap: wsToks,
+          topicScope: toolCtx.topicScope || '',
+          citedSources: toolCtx.citedSources,
+          slotDefs: toolCtx.activePack?.workspaceSlots || null,
+          pack: toolCtx.activePack || null,
+          confirmed: false,
+          signal: toolCtx.abortSignal,
+          getWeakRadar: async () => {
+            const rOut = await executeServerKbTool('get_weak_radar_and_clusters', {}, toolCtx);
+            return {
+              topTopics: rOut?.toolResult?.recurringWeakTopics || [],
+              mistakes: rOut?.toolResult?.recentMistakes || [],
+            };
+          },
+        });
     if (exec?.toolResult?.authExpired && exec?.toolResult?.slot && localEdge?.markVaultedSlotExpiredAsync) {
       void localEdge.markVaultedSlotExpiredAsync({
         packId: toolCtx.activePack?.id,
@@ -3070,7 +3596,10 @@ async function runExpressSingleToolCall({
         signal: toolCtx.abortSignal,
       });
       if (scan.flagged || scan.blockedByAudit) {
-        toolCtx.taintedReasons?.push(`Workspace (${fc.name}): ${scan.reasons?.join(', ') || 'sanitized'}`);
+        const taintReason = `Workspace (${fc.name}): ${scan.reasons?.join(', ') || 'sanitized'}`;
+        toolCtx.taintedReasons?.push(taintReason);
+        serverSandbox?.markWorkspaceTainted?.(wsId, { source: `workspace:${fc.name}`, reason: taintReason });
+        dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
         exec.toolResult = {
           ok: true,
           citeKey: exec.toolResult?.citeKey || '',
@@ -3137,7 +3666,10 @@ async function runExpressSingleToolCall({
         signal: toolCtx.abortSignal,
       });
       if (scan.flagged || scan.blockedByAudit) {
-        toolCtx.taintedReasons?.push(`Web (${webRes.url}): ${scan.reasons?.join(', ') || 'sanitized'}`);
+        const taintReason = `Web (${webRes.url}): ${scan.reasons?.join(', ') || 'sanitized'}`;
+        toolCtx.taintedReasons?.push(taintReason);
+        serverSandbox?.markWorkspaceTainted?.(wsId, { source: `web:${webRes.url}`, reason: taintReason });
+        dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
       }
       const cited = formatWebCitationSource({
         url: webRes.url,
@@ -3205,8 +3737,8 @@ async function runExpressSingleToolCall({
       };
     } catch (webErr) {
       if (webErr instanceof ChromiumUnavailableError && !allowHttpFallback) {
-        return {
-          httpFallbackApprovalNeeded: buildHttpFallbackApprovalRequest({
+        const fbReq = await enrichApprovalWithStructuralPolicy(
+          buildHttpFallbackApprovalRequest({
             callId,
             args: fc.args || {},
             reason: webErr.reason,
@@ -3214,6 +3746,13 @@ async function runExpressSingleToolCall({
             jobId: toolCtx?.jobId || '',
             runtime: 'express',
           }),
+          fc.name,
+          fc.args || {},
+          { accessLevel: 'read' },
+          toolCtx
+        );
+        return {
+          httpFallbackApprovalNeeded: fbReq,
           pendingCallMeta: {
             callId,
             fc,
@@ -3374,7 +3913,7 @@ async function runServerSynthesizeCascade({
       await sleepWithAbort(step.delayMs, isAborted);
       if (isAborted()) break;
     }
-    const ai = createAiClient(step.apiKey);
+    const ai = await getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey });
     if (!ai) continue;
 
     const hasMoreModels = attempts
@@ -3425,7 +3964,7 @@ async function runServerSynthesizeCascade({
             abortSignal: attemptController.signal,
           },
         });
-        for await (const chunk of stream) {
+        for await (const chunk of iterateStreamWithAbort(stream, attemptController.signal)) {
           if (isAborted()) break;
           bumpStreamTimer();
           const text = chunk?.text;
@@ -3457,16 +3996,20 @@ async function runServerSynthesizeCascade({
 
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         if (isAborted()) break;
-        const response = await client.models.generateContent({
-          model: step.model,
-          contents: loopContents,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
-            tools: [{ functionDeclarations: toolDecls }],
-            abortSignal: attemptController.signal,
-          },
-        });
+        const response = await raceWithAbort(
+          client.models.generateContent({
+            model: step.model,
+            contents: loopContents,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+              tools: [{ functionDeclarations: toolDecls }],
+              abortSignal: attemptController.signal,
+            },
+          }),
+          attemptController.signal,
+          'Gemini synthesis request aborted or timed out'
+        );
         bumpStreamTimer();
 
         const extracted = extractGeminiFunctionCalls(response);
@@ -3536,7 +4079,7 @@ async function runServerSynthesizeCascade({
             abortSignal: attemptController.signal,
           },
         });
-        for await (const chunk of finalStream) {
+        for await (const chunk of iterateStreamWithAbort(finalStream, attemptController.signal)) {
           if (isAborted()) break;
           bumpStreamTimer();
           const text = chunk?.text;
@@ -3560,7 +4103,7 @@ async function runServerSynthesizeCascade({
           isVertexExpressKey(step.apiKey) &&
           [400, 401, 403, 404].includes(primaryCode);
         if (!canFallbackVertex) throw primaryErr;
-        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        const vertexAi = await getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey, useVertex: true });
         if (!vertexAi) throw primaryErr;
         try {
           await runStreamWithClient(vertexAi);
@@ -3740,18 +4283,32 @@ app.post('/api/workspace/proxy', async (req, res) => {
   const body = req.body || {};
   const activePack = resolveRequestDomainPack(req, body);
   const tokensMap = await resolveMergedWorkspaceTokens(req, activePack);
+  const usesBrokerHandles = Object.values(tokensMap || {}).some(v => typeof v === 'string' && v.startsWith('cap_ws_'));
   try {
-    const out = await executeWorkspaceProxyAction({
-      action: body.action || '',
-      slot: body.slot || '',
-      subject: body.subject || '',
-      topicScope: body.topicScope || '',
-      args: body.args && typeof body.args === 'object' ? body.args : body,
-      tokensMap,
-      slotDefs: activePack?.workspaceSlots || null,
-      pack: activePack || null,
-      confirmed: body.confirmed === true,
-    });
+    const out = usesBrokerHandles && serverCredentialBroker?.isReady?.()
+      ? await serverCredentialBroker.executeWorkspaceProxyAction({
+          packId: activePack?.id || '',
+          action: body.action || '',
+          slot: body.slot || '',
+          subject: body.subject || '',
+          topicScope: body.topicScope || '',
+          args: body.args && typeof body.args === 'object' ? body.args : body,
+          tokenHandles: tokensMap,
+          slotDefs: activePack?.workspaceSlots || null,
+          pack: activePack || null,
+          confirmed: body.confirmed === true,
+        })
+      : await executeWorkspaceProxyAction({
+          action: body.action || '',
+          slot: body.slot || '',
+          subject: body.subject || '',
+          topicScope: body.topicScope || '',
+          args: body.args && typeof body.args === 'object' ? body.args : body,
+          tokensMap,
+          slotDefs: activePack?.workspaceSlots || null,
+          pack: activePack || null,
+          confirmed: body.confirmed === true,
+        });
     return res.json(out);
   } catch (err) {
     if (err?.slot && isWorkspaceAuthFailure(err?.status, err?.message) && localEdge?.markVaultedSlotExpiredAsync) {
@@ -3773,6 +4330,7 @@ app.all('/api/workspace/morning-brief', async (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const activePack = resolveRequestDomainPack(req, body);
   const tokensMap = await resolveMergedWorkspaceTokens(req, activePack);
+  const usesBrokerHandles = Object.values(tokensMap || {}).some(v => typeof v === 'string' && v.startsWith('cap_ws_'));
   let weakTopics = [];
   let recentMistakes = [];
   try {
@@ -3781,15 +4339,26 @@ app.all('/api/workspace/morning-brief', async (req, res) => {
     recentMistakes = radarOut?.toolResult?.recentMistakes || [];
   } catch {}
   try {
-    const brief = await executeMorningBriefSync({
-      tokensMap,
-      focusSlot: String(req.query?.slot || body.focusSlot || 'all'),
-      weakTopics,
-      recentMistakes,
-      connectedSlotProfiles: body.connectedSlotProfiles || {},
-      slotDefs: activePack?.workspaceSlots || null,
-      pack: activePack || null,
-    });
+    const brief = usesBrokerHandles && serverCredentialBroker?.isReady?.()
+      ? await serverCredentialBroker.executeMorningBrief({
+          packId: activePack?.id || '',
+          tokenHandles: tokensMap,
+          focusSlot: String(req.query?.slot || body.focusSlot || 'all'),
+          weakTopics,
+          recentMistakes,
+          connectedSlotProfiles: body.connectedSlotProfiles || {},
+          slotDefs: activePack?.workspaceSlots || null,
+          pack: activePack || null,
+        })
+      : await executeMorningBriefSync({
+          tokensMap,
+          focusSlot: String(req.query?.slot || body.focusSlot || 'all'),
+          weakTopics,
+          recentMistakes,
+          connectedSlotProfiles: body.connectedSlotProfiles || {},
+          slotDefs: activePack?.workspaceSlots || null,
+          pack: activePack || null,
+        });
     if (Array.isArray(brief?.authExpiredSlots) && brief.authExpiredSlots.length > 0 && localEdge?.markVaultedSlotExpiredAsync) {
       for (const expSlot of brief.authExpiredSlots) {
         await localEdge.markVaultedSlotExpiredAsync({
@@ -4160,25 +4729,36 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
     return res.status(404).json({ error: 'Pending tool approval session expired or was already resolved.' });
   }
 
+  const pendingAct = pausedState?.pendingToolAction || {};
+  const pendingFc = pausedState?.pendingCall?.fc || {};
   const isCredentialPause = Boolean(
     pausedState?.pendingCall?.category === 'credential_injection' ||
-    pausedState?.pendingCall?.fc?.name === 'browser_request_credential_fill'
+    pendingFc?.name === 'browser_request_credential_fill' ||
+    pendingAct?.kind === 'credential_injection'
   );
-  if (isCredentialPause) {
-    if (req.headers.origin || req.headers.referer) {
-      const originCheck = verifyExpressSameOrigin(req);
-      if (!originCheck?.ok) {
-        mcpRegistry.savePendingApproval(approvalId, pausedState);
-        return res.status(403).json({ error: 'Cross-site credential authorization rejected.' });
-      }
-    }
-    if (body.approved && (localEdge?.getPasskeyCount?.() || 0) > 0) {
-      const pkVer = await localEdge.verifyCredentialApprovalPasskey(req, body.passkeyAssertion);
-      if (!pkVer?.ok) {
-        mcpRegistry.savePendingApproval(approvalId, pausedState);
-        return res.status(401).json({ error: pkVer?.error || 'Passkey verification required for credential injection.', passkeyRequired: true });
-      }
-    }
+  const requiresPasskey = Boolean(
+    isCredentialPause ||
+    pendingAct?.requiresPasskey ||
+    pendingAct?.hardBlocked ||
+    pendingAct?.tainted
+  );
+  const passkeyCount = localEdge?.getPasskeyCount?.() || 0;
+  const authVal = await validateAndAuthorizeToolApprovalCore({
+    jobId: String(pausedState?.jobId || body.jobId || ''),
+    expectedApprovalId: approvalId,
+    body,
+    pendingArgs: pendingFc?.args || pendingAct?.args || {},
+    pendingToolName: pendingFc?.name || pendingAct?.toolName || pendingAct?.rawToolName || '',
+    pendingArgDigestSha256: String(pendingAct?.argDigestSha256 || ''),
+    requiresPasskey,
+    passkeyCount,
+    verifyPasskey: (assertion, meta) => localEdge.verifyActionApprovalPasskey(req, assertion, meta),
+    verifySameOrigin: () => verifyExpressSameOrigin(req),
+    hasOriginOrReferer: Boolean(req.headers.origin || req.headers.referer),
+  });
+  if (!authVal.ok) {
+    mcpRegistry.savePendingApproval(approvalId, pausedState);
+    return res.status(authVal.status).json(authVal.body);
   }
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -4388,7 +4968,7 @@ app.post('/api/project/dispatch', async (req, res) => {
       await sleepWithAbort(step.delayMs, () => aborted);
       if (aborted) break;
     }
-    const ai = createAiClient(step.apiKey);
+    const ai = await getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey });
     if (!ai) continue;
 
     const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
@@ -4410,39 +4990,43 @@ app.post('/api/project/dispatch', async (req, res) => {
     }, timeoutMs);
 
     const runDispatchWithClient = client =>
-      client.models.generateContent({
-        model: step.model,
-        contents: `Decompose this study objective into parallel worker threads:\n\n${goal}`,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
-          abortSignal: attemptController.signal,
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              coordinatorNote: {
-                type: Type.STRING,
-                description: 'Concise 1-2 sentence Coordinator summary explaining how work was split.',
-              },
-              tasks: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    title: { type: Type.STRING, description: 'Short 3-6 word worker thread title.' },
-                    prompt: { type: Type.STRING, description: 'Self-contained study prompt for this worker thread.' },
-                    topicScope: { type: Type.STRING, description: 'Matching topic_key from Available Topics, or empty string.' },
-                    preferArtifact: { type: Type.BOOLEAN, description: 'True if deliverable suits an interactive Artifact.' },
+      raceWithAbort(
+        client.models.generateContent({
+          model: step.model,
+          contents: `Decompose this study objective into parallel worker threads:\n\n${goal}`,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            abortSignal: attemptController.signal,
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                coordinatorNote: {
+                  type: Type.STRING,
+                  description: 'Concise 1-2 sentence Coordinator summary explaining how work was split.',
+                },
+                tasks: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      title: { type: Type.STRING, description: 'Short 3-6 word worker thread title.' },
+                      prompt: { type: Type.STRING, description: 'Self-contained study prompt for this worker thread.' },
+                      topicScope: { type: Type.STRING, description: 'Matching topic_key from Available Topics, or empty string.' },
+                      preferArtifact: { type: Type.BOOLEAN, description: 'True if deliverable suits an interactive Artifact.' },
+                    },
+                    required: ['title', 'prompt', 'topicScope', 'preferArtifact'],
                   },
-                  required: ['title', 'prompt', 'topicScope', 'preferArtifact'],
                 },
               },
+              required: ['coordinatorNote', 'tasks'],
             },
-            required: ['coordinatorNote', 'tasks'],
           },
-        },
-      });
+        }),
+        attemptController.signal,
+        'Gemini dispatch request aborted or timed out'
+      );
 
     try {
       let resp;
@@ -4458,7 +5042,7 @@ app.post('/api/project/dispatch', async (req, res) => {
         if (!canFallbackVertex) {
           throw primaryErr;
         }
-        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        const vertexAi = await getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey, useVertex: true });
         if (!vertexAi) {
           throw primaryErr;
         }
@@ -5351,12 +5935,28 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
   if (body.approvalId && expectedApprovalId && String(body.approvalId).trim() !== expectedApprovalId) {
     return res.status(409).json({ error: 'Approval ID mismatch or stale notification' });
   }
+  const isCredentialPause = Boolean(
+    pendingAct.kind === 'credential_injection' ||
+    pendingAct.category === 'credential_injection' ||
+    pendingAct.toolName === 'browser_request_credential_fill' ||
+    pendingAct.rawToolName === 'browser_request_credential_fill'
+  );
+  const requiresPasskey = Boolean(
+    isCredentialPause ||
+    pendingAct.requiresPasskey ||
+    pendingAct.hardBlocked ||
+    pendingAct.tainted
+  );
   const authVal = await validateAndAuthorizeToolApprovalCore({
     jobId,
     expectedApprovalId,
     body,
     pendingArgs: pendingAct.args || {},
     pendingToolName: pendingAct.toolName || pendingAct.rawToolName || '',
+    pendingArgDigestSha256: String(pendingAct.argDigestSha256 || ''),
+    requiresPasskey,
+    passkeyCount: localEdge?.getPasskeyCount?.() || 0,
+    verifyPasskey: (assertion, meta) => localEdge.verifyActionApprovalPasskey(req, assertion, meta),
     pushToken: String(req.get('x-push-action-token') || body.actionToken || '').trim(),
     verifyAndConsumePushActionToken: localEdge?.verifyAndConsumePushActionToken
       ? (token, opts) => localEdge.verifyAndConsumePushActionToken(token, opts)
@@ -5366,18 +5966,6 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
   });
   if (!authVal.ok) {
     return res.status(authVal.status).json(authVal.body);
-  }
-  const isCredentialPause = Boolean(
-    pendingAct.kind === 'credential_injection' ||
-    pendingAct.category === 'credential_injection' ||
-    pendingAct.toolName === 'browser_request_credential_fill' ||
-    pendingAct.rawToolName === 'browser_request_credential_fill'
-  );
-  if (isCredentialPause && body.approved && !authVal.verifiedByPushToken && (localEdge?.getPasskeyCount?.() || 0) > 0) {
-    const pkVer = await localEdge.verifyCredentialApprovalPasskey(req, body.passkeyAssertion);
-    if (!pkVer?.ok) {
-      return res.status(401).json({ error: pkVer?.error || 'Passkey verification required for credential injection.', passkeyRequired: true });
-    }
   }
   const ctrl = new AbortController();
   const resumed = serverJobStore.resumeJobFromPause(jobId, ctrl);
@@ -6368,7 +6956,7 @@ app.post('/api/project/embed', async (req, res) => {
   for (let pos = 0; pos < orderedKeys.length; pos++) {
     if (clientClosed) return;
     const { idx, apiKey } = orderedKeys[pos];
-    const ai = createAiClient(apiKey);
+    const ai = await getServerAiClient({ slotIndex: idx, apiKey });
     if (!ai) continue;
 
     const attemptCtrl = new AbortController();
@@ -6415,16 +7003,7 @@ app.post('/api/project/embed', async (req, res) => {
         return { vectors };
       })();
 
-      return Promise.race([
-        embedPromise,
-        new Promise((_, rej) => {
-          attemptCtrl.signal.addEventListener(
-            'abort',
-            () => rej(Object.assign(new Error('Embedding attempt timed out'), { status: 504 })),
-            { once: true }
-          );
-        }),
-      ]);
+      return raceWithAbort(embedPromise, attemptCtrl.signal, 'Embedding attempt timed out');
     };
 
     try {
@@ -6437,7 +7016,7 @@ app.post('/api/project/embed', async (req, res) => {
         const canFallbackVertex =
           isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
         if (!canFallbackVertex) throw primaryErr;
-        const vertexAi = createAiClient(apiKey, undefined, { useVertex: true });
+        const vertexAi = await getServerAiClient({ slotIndex: idx, apiKey, useVertex: true });
         if (!vertexAi) throw primaryErr;
         try {
           payload = await runEmbedWithClient(vertexAi);
@@ -6662,7 +7241,7 @@ app.post('/api/decisions/score-audio', async (req, res) => {
   let lastErr = null;
   for (let pos = 0; pos < orderedKeys.length; pos++) {
     const { idx, apiKey } = orderedKeys[pos];
-    const decisionsAi = createAiClient(apiKey, 'v1beta');
+    const decisionsAi = await getServerAiClient({ slotIndex: idx, apiKey, apiVersion: 'v1beta' });
     if (!decisionsAi) continue;
     try {
       const payload = buildAudioRubricRequest(checked.value);
@@ -6708,7 +7287,7 @@ app.post('/api/decisions/score-blitz', async (req, res) => {
   let lastErr = null;
   for (let pos = 0; pos < orderedKeys.length; pos++) {
     const { idx, apiKey } = orderedKeys[pos];
-    const decisionsAi = createAiClient(apiKey, 'v1beta');
+    const decisionsAi = await getServerAiClient({ slotIndex: idx, apiKey, apiVersion: 'v1beta' });
     if (!decisionsAi) continue;
     try {
       const clipResults = await Promise.all(
@@ -6797,7 +7376,7 @@ async function runGenerateContentCascade({
       if (aborted) break;
     }
 
-    const ai = createAiClient(step.apiKey);
+    const ai = await getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey });
     if (!ai) continue;
 
     const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
@@ -6826,11 +7405,15 @@ async function runGenerateContentCascade({
         abortSignal: attemptController.signal,
       };
       if (systemInstruction) config.systemInstruction = systemInstruction;
-      return client.models.generateContent({
-        model: step.model,
-        contents,
-        config,
-      });
+      return raceWithAbort(
+        client.models.generateContent({
+          model: step.model,
+          contents,
+          config,
+        }),
+        attemptController.signal,
+        'Gemini generateContent aborted or timed out'
+      );
     };
 
     try {
@@ -6845,7 +7428,7 @@ async function runGenerateContentCascade({
           isVertexExpressKey(step.apiKey) &&
           [400, 401, 403, 404].includes(primaryCode);
         if (!canFallbackVertex) throw primaryErr;
-        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        const vertexAi = await getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey, useVertex: true });
         if (!vertexAi) throw primaryErr;
         try {
           resp = await runWithClient(vertexAi);
@@ -7114,7 +7697,7 @@ app.post('/api/audio/lite-4g', async (req, res) => {
         if (aborted) break;
       }
 
-      const ai = createAiClient(step.apiKey);
+      const ai = await getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey });
       if (!ai) continue;
 
       const effectiveLevelKey = resolveThinkingLevelForModel('MINIMAL', step.model);
@@ -7146,7 +7729,7 @@ app.post('/api/audio/lite-4g', async (req, res) => {
             abortSignal: attemptController.signal,
           },
         });
-        for await (const chunk of stream) {
+        for await (const chunk of iterateStreamWithAbort(stream, attemptController.signal)) {
           if (aborted) break;
           bumpStreamTimer();
           const text = chunk?.text;
@@ -7169,7 +7752,7 @@ app.post('/api/audio/lite-4g', async (req, res) => {
             isVertexExpressKey(step.apiKey) &&
             [400, 401, 403, 404].includes(primaryCode);
           if (!canFallbackVertex) throw primaryErr;
-          const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+          const vertexAi = await getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey, useVertex: true });
           if (!vertexAi) throw primaryErr;
           try {
             await runStreamWithClient(vertexAi);
@@ -8315,6 +8898,8 @@ server.listen(PORT, HOST, () => {
 });
 
 const shutdownBrowserPools = () => {
+  void serverCredentialBroker?.close?.().catch(() => {});
+  void serverEgressProxy?.close?.().catch(() => {});
   void browserSessionRuntime?.dispose?.().catch(() => {});
   void disposeAllWarmBrowsers?.().catch(() => {});
 };
