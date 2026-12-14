@@ -1,14 +1,17 @@
 /**
  * Server-side Persistent Cloud Workspace SandboxRuntime (Express backend).
- * Implements isolated subprocess execution (Python 3 & Node.js + allowlisted CLI utils),
- * strict workspace confinement (path + symlink guards), stripped subprocess env,
- * warm-lease tracking, and portable JSON snapshots for hibernation & R2/Vault sync.
+ * Features:
+ * - OS-level isolation via Linux bubblewrap (`bwrap`) when available (with Docker orchestration in server-runtime-adapters.mjs)
+ * - Fail-closed strict mode option (`AIKB_STRICT_SANDBOX=1`) or explicit dev fallback with Node `--permission` (no unsafe `node:vm`)
+ * - Offline-by-default networking with opt-in Unix-domain-socket SSRF egress proxy bridge
+ * - Binary-safe `tar.gz` workspace snapshots & hibernation (with AES-256-GCM Vault archive helpers)
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import zlib from 'node:zlib';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   VM_EXEC_ALLOWED_COMMANDS,
   clampSandboxTimeout,
@@ -20,26 +23,157 @@ import {
   validateSandboxArgs,
   validateVmToolArgs,
 } from './web/lib/sandbox-core.mjs';
+import {
+  MAX_TAR_ARCHIVE_FILES,
+  MAX_TAR_COMPRESSED_BYTES,
+  MAX_TAR_SINGLE_FILE_BYTES,
+  MAX_TAR_TOTAL_UNCOMPRESSED_BYTES,
+  buildUstarTar,
+  isLikelyUtf8TextBytes,
+  parseUstarTar,
+} from './web/lib/sandbox-archive-core.mjs';
 
 const TABLE_SENTINEL = '__AIKB_TABLE_JSON__:';
 const DEFAULT_WORKSPACE_ID = 'default';
-const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
-const MAX_FILE_READ_BYTES = 400_000;
 const DEFAULT_IDLE_TTL_MS = 10 * 60 * 1000;
+const ENCRYPTED_ARCHIVE_MAGIC = Buffer.from('AIKBSBX1', 'ascii');
 
 export function normalizeWorkspaceId(raw = '') {
   const clean = String(raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
   return clean || DEFAULT_WORKSPACE_ID;
 }
 
-function buildSanitizedEnv(wsRootReal, proxyEnv = null) {
-  const tmpDir = path.join(wsRootReal, '.tmp');
+export function normalizeNetworkPolicy(raw = '') {
+  const clean = String(raw || '').trim().toLowerCase();
+  return clean === 'egress_proxy' || clean === 'proxy' || clean === 'online' ? 'egress_proxy' : 'offline';
+}
+
+/**
+ * Encrypt/decrypt a `.tar.gz` archive buffer using AES-256-GCM for B2/R2 Vault storage.
+ */
+export function encryptWorkspaceArchiveBuffer(tarGzBytes, secret = '') {
+  const cleanSecret = String(secret || '').trim();
+  if (!cleanSecret) throw new Error('Encryption secret is required for .tar.gz.enc archive.');
+  const key = crypto.createHash('sha256').update(cleanSecret, 'utf8').digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const payload = Buffer.isBuffer(tarGzBytes) ? tarGzBytes : Buffer.from(tarGzBytes);
+  const encrypted = Buffer.concat([cipher.update(payload), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([ENCRYPTED_ARCHIVE_MAGIC, iv, tag, encrypted]);
+}
+
+export function decryptWorkspaceArchiveBuffer(encBytes, secret = '') {
+  const buf = Buffer.isBuffer(encBytes) ? encBytes : Buffer.from(encBytes);
+  if (buf.length < ENCRYPTED_ARCHIVE_MAGIC.length + 28) {
+    throw new Error('Encrypted archive payload is too short.');
+  }
+  if (!buf.subarray(0, ENCRYPTED_ARCHIVE_MAGIC.length).equals(ENCRYPTED_ARCHIVE_MAGIC)) {
+    throw new Error('Invalid encrypted archive magic header.');
+  }
+  const cleanSecret = String(secret || '').trim();
+  if (!cleanSecret) throw new Error('Decryption secret is required for .tar.gz.enc archive.');
+  const key = crypto.createHash('sha256').update(cleanSecret, 'utf8').digest();
+  const ivStart = ENCRYPTED_ARCHIVE_MAGIC.length;
+  const iv = buf.subarray(ivStart, ivStart + 12);
+  const tag = buf.subarray(ivStart + 12, ivStart + 28);
+  const ciphertext = buf.subarray(ivStart + 28);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+function detectNodePermissionFlag(nodeBin = process.execPath || 'node') {
   try {
-    if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
+    const res = spawnSync(nodeBin, ['--permission', '--allow-fs-read=.', '-e', 'process.exit(0)'], {
+      stdio: 'ignore',
+      timeout: 3000,
+    });
+    if (res.status === 0) return '--permission';
   } catch {}
+  try {
+    const res = spawnSync(nodeBin, ['--experimental-permission', '--allow-fs-read=.', '-e', 'process.exit(0)'], {
+      stdio: 'ignore',
+      timeout: 3000,
+    });
+    if (res.status === 0) return '--experimental-permission';
+  } catch {}
+  return '';
+}
+
+export function probeBwrapAvailability({ bwrapBin = process.env.AIKB_BWRAP_BIN || 'bwrap', spawnSyncImpl = spawnSync } = {}) {
+  try {
+    const whichRes = spawnSyncImpl(bwrapBin, ['--version'], { stdio: 'pipe', timeout: 3000, encoding: 'utf8' });
+    if (whichRes.error || whichRes.status !== 0) {
+      return { available: false, reason: String(whichRes.error?.message || whichRes.stderr || 'bwrap not found').trim() };
+    }
+    const args = buildBwrapMountArgs({
+      workspaceHostDir: process.cwd(),
+      allowNetwork: false,
+      command: 'true',
+      commandArgs: [],
+    });
+    const testRes = spawnSyncImpl(bwrapBin, args, { stdio: 'pipe', timeout: 4000, encoding: 'utf8' });
+    if (testRes.status === 0) {
+      return { available: true, version: String(whichRes.stdout || '').trim(), reason: '' };
+    }
+    return {
+      available: false,
+      reason: String(testRes.stderr || `bwrap probe exited ${testRes.status}`).trim().slice(0, 200),
+    };
+  } catch (err) {
+    return { available: false, reason: String(err?.message || 'bwrap probe failed') };
+  }
+}
+
+const BWRAP_RO_SYSTEM_DIRS = ['/usr', '/bin', '/lib', '/lib64', '/sbin', '/etc/ssl', '/etc/alternatives'];
+
+export function buildBwrapMountArgs({
+  workspaceHostDir,
+  netHostDir = '',
+  allowNetwork = false,
+  cwdInWorkspace = '/workspace',
+  command,
+  commandArgs = [],
+  existingPathsCheck = fs.existsSync,
+} = {}) {
+  const args = [
+    '--unshare-user',
+    '--unshare-pid',
+    '--unshare-ipc',
+    '--unshare-uts',
+    '--unshare-cgroup',
+    '--unshare-net',
+    '--die-with-parent',
+    '--new-session',
+    '--proc', '/proc',
+    '--dev', '/dev',
+    '--tmpfs', '/tmp',
+  ];
+
+  for (const sysDir of BWRAP_RO_SYSTEM_DIRS) {
+    if (existingPathsCheck(sysDir)) {
+      args.push('--ro-bind', sysDir, sysDir);
+    }
+  }
+  if (existingPathsCheck('/etc/ld.so.cache')) {
+    args.push('--ro-bind', '/etc/ld.so.cache', '/etc/ld.so.cache');
+  }
+
+  args.push('--bind', workspaceHostDir, '/workspace');
+  if (allowNetwork && netHostDir) {
+    args.push('--bind', netHostDir, '/run/aikb-net');
+  }
+
+  args.push('--chdir', cwdInWorkspace || '/workspace');
+  args.push('--', command, ...(Array.isArray(commandArgs) ? commandArgs : []));
+  return args;
+}
+
+function buildSanitizedEnv({ homeDir = '/workspace', tmpDir = '/tmp', proxyEnv = null } = {}) {
   return {
-    PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
-    HOME: wsRootReal,
+    PATH: '/usr/local/bin:/usr/bin:/bin',
+    HOME: homeDir,
     TMPDIR: tmpDir,
     LANG: 'C.UTF-8',
     LC_ALL: 'C.UTF-8',
@@ -65,7 +199,7 @@ export function isRestrictedBrowserProfileArg(rawArg = '') {
   return RESTRICTED_BROWSER_PROFILE_PATTERNS.some(re => re.test(str));
 }
 
-function listFilesRecursive(baseReal, currentDir = baseReal, relPrefix = '', out = [], limit = 200) {
+function listFilesRecursive(baseReal, currentDir = baseReal, relPrefix = '', out = [], limit = 2000) {
   if (out.length >= limit) return out;
   let entries = [];
   try {
@@ -88,6 +222,7 @@ function listFilesRecursive(baseReal, currentDir = baseReal, relPrefix = '', out
         out.push({
           path: rel,
           bytes: st.size,
+          mode: st.mode & 0o777,
           updatedAt: new Date(st.mtimeMs).toISOString(),
           mtimeMs: Math.round(st.mtimeMs),
         });
@@ -97,7 +232,7 @@ function listFilesRecursive(baseReal, currentDir = baseReal, relPrefix = '', out
   return out;
 }
 
-function runSubprocess({ command, args, cwd, env, timeoutMs }) {
+function runSubprocess({ command, args, cwd, env, timeoutMs, spawnImpl = spawn }) {
   return new Promise(resolve => {
     const t0 = Date.now();
     let stdout = '';
@@ -105,7 +240,7 @@ function runSubprocess({ command, args, cwd, env, timeoutMs }) {
     let timedOut = false;
     let settled = false;
 
-    const child = spawn(command, args, {
+    const child = spawnImpl(command, args, {
       cwd,
       env,
       shell: false,
@@ -177,18 +312,99 @@ function extractTableMarkers(rawStdout = '') {
   return { cleanStdout: kept.join('\n').trimEnd(), tableData };
 }
 
+/**
+ * Build isolated Python or Node.js wrapper script placed inside `<workspaceRoot>/.tmp/`.
+ * Never uses `node:vm` with host `require`/`process`/`Buffer`; instead relies on
+ * container/namespace isolation + Node `--permission` FS scoping.
+ */
+export function buildRunnerScriptContent(language, code, { useUdsEgressRelay = false } = {}) {
+  if (language === 'python') {
+    const relayLines = useUdsEgressRelay
+      ? [
+          'import os as _aikb_os, socket as _aikb_sock, threading as _aikb_thr',
+          'def _aikb_start_uds_proxy():',
+          '    sock_path = "/run/aikb-net/proxy.sock"',
+          '    if not _aikb_os.path.exists(sock_path): return',
+          '    srv = _aikb_sock.socket(_aikb_sock.AF_INET, _aikb_sock.SOCK_STREAM)',
+          '    srv.bind(("127.0.0.1", 0))',
+          '    srv.listen(32)',
+          '    port = srv.getsockname()[1]',
+          '    proxy_url = f"http://127.0.0.1:{port}"',
+          '    for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):',
+          '        _aikb_os.environ[k] = proxy_url',
+          '    def _pipe(a, b):',
+          '        try:',
+          '            while True:',
+          '                d = a.recv(16384)',
+          '                if not d: break',
+          '                b.sendall(d)',
+          '        except Exception: pass',
+          '        finally:',
+          '            try: a.close()',
+          '            except Exception: pass',
+          '            try: b.close()',
+          '            except Exception: pass',
+          '    def _serve():',
+          '        while True:',
+          '            try:',
+          '                cli, _ = srv.accept()',
+          '                up = _aikb_sock.socket(_aikb_sock.AF_UNIX, _aikb_sock.SOCK_STREAM)',
+          '                up.connect(sock_path)',
+          '                _aikb_thr.Thread(target=_pipe, args=(cli, up), daemon=True).start()',
+          '                _aikb_thr.Thread(target=_pipe, args=(up, cli), daemon=True).start()',
+          '            except Exception: break',
+          '    _aikb_thr.Thread(target=_serve, daemon=True).start()',
+          '_aikb_start_uds_proxy()',
+        ]
+      : [];
+    return [
+      'import json, sys',
+      ...relayLines,
+      'def aikb_table(rows):',
+      `    print("${TABLE_SENTINEL}" + json.dumps(rows, default=str))`,
+      'def outputTable(rows):',
+      '    aikb_table(rows)',
+      code,
+    ].join('\n');
+  }
+
+  return [
+    `globalThis.require = require;`,
+    `globalThis.outputTable = function(rows) { process.stdout.write(${JSON.stringify(TABLE_SENTINEL)} + JSON.stringify(rows) + "\\n"); };`,
+    `globalThis.aikb_table = globalThis.outputTable;`,
+    `const _ret = (0, eval)(${JSON.stringify(code)});`,
+    `if (_ret !== undefined && _ret !== null && typeof _ret !== 'function') {`,
+    `  try { process.stdout.write("\\n__AIKB_RET__:" + (typeof _ret === 'object' ? JSON.stringify(_ret) : String(_ret))); } catch {}`,
+    `}`,
+  ].join('\n');
+}
+
 export function createExpressSandboxRuntime({
   baseDir = path.join(process.cwd(), '.data', 'workspaces'),
   snapshotsDir = path.join(process.cwd(), '.data', 'workspace-snapshots'),
   idleTtlMs = DEFAULT_IDLE_TTL_MS,
   pythonBin = process.env.AIKB_PYTHON_BIN || 'python3',
   nodeBin = process.execPath || 'node',
+  bwrapBin = process.env.AIKB_BWRAP_BIN || 'bwrap',
   getProxyEnv = null,
+  egressProxy = null,
+  requireIsolation = String(process.env.AIKB_STRICT_SANDBOX || '') === '1',
+  enableBwrap = String(process.env.AIKB_ENABLE_BWRAP || '1') !== '0',
+  bwrapProbe = null,
+  spawnImpl = spawn,
+  onBeforeHibernate = null,
 } = {}) {
   const leases = new Map();
+  const networkPolicies = new Map();
+  const unixBridges = new Map();
 
   fs.mkdirSync(baseDir, { recursive: true });
   fs.mkdirSync(snapshotsDir, { recursive: true });
+
+  const bwrapCheck = enableBwrap
+    ? (bwrapProbe || probeBwrapAvailability({ bwrapBin }))
+    : { available: false, reason: 'disabled' };
+  const nodePermFlag = detectNodePermissionFlag(nodeBin);
 
   const resolveWorkspaceRoot = workspaceId => {
     const id = normalizeWorkspaceId(workspaceId);
@@ -204,7 +420,7 @@ export function createExpressSandboxRuntime({
     if (!targetReal.startsWith(baseReal + path.sep)) {
       throw new Error('Workspace realpath escapes base directory.');
     }
-    for (const sub of ['artifacts', path.join('handoff', 'downloads'), path.join('handoff', 'uploads')]) {
+    for (const sub of ['.tmp', '.aikb-net', 'artifacts', path.join('handoff', 'downloads'), path.join('handoff', 'uploads')]) {
       const subDir = path.join(targetReal, sub);
       if (!fs.existsSync(subDir)) {
         fs.mkdirSync(subDir, { recursive: true });
@@ -259,13 +475,45 @@ export function createExpressSandboxRuntime({
     const entry = {
       workspaceId: id,
       status: state,
+      networkPolicy: networkPolicies.get(id) || 'offline',
+      isolationTier: bwrapCheck.available ? 'linux_bwrap' : 'unisolated_dev',
       createdAt: prev.createdAt || new Date(now).toISOString(),
       lastActivityAt: new Date(now).toISOString(),
       lastActivityMs: now,
       lastSnapshotAt: prev.lastSnapshotAt || '',
+      lastSnapshotFormat: prev.lastSnapshotFormat || '',
     };
     leases.set(id, entry);
     return entry;
+  };
+
+  const setWorkspaceNetworkPolicy = (workspaceId = DEFAULT_WORKSPACE_ID, policy = 'offline') => {
+    const id = normalizeWorkspaceId(workspaceId);
+    const norm = normalizeNetworkPolicy(policy);
+    networkPolicies.set(id, norm);
+    touchLease(id, leases.get(id)?.status || 'warm');
+    return { ok: true, workspaceId: id, networkPolicy: norm };
+  };
+
+  const getWorkspaceNetworkPolicy = (workspaceId = DEFAULT_WORKSPACE_ID) => {
+    const id = normalizeWorkspaceId(workspaceId);
+    return networkPolicies.get(id) || 'offline';
+  };
+
+  const ensureWorkspaceUnixEgressBridge = async (id, rootReal) => {
+    if (!egressProxy || typeof egressProxy.createUnixBridge !== 'function') return null;
+    const sockPath = path.join(rootReal, '.aikb-net', 'proxy.sock');
+    const bridge = await egressProxy.createUnixBridge(sockPath);
+    unixBridges.set(id, bridge);
+    return bridge;
+  };
+
+  const closeWorkspaceUnixEgressBridge = async id => {
+    const bridge = unixBridges.get(id);
+    if (bridge) {
+      unixBridges.delete(id);
+      await bridge.close().catch(() => {});
+    }
   };
 
   const ensureWorkspace = async (workspaceId = DEFAULT_WORKSPACE_ID) => {
@@ -289,7 +537,7 @@ export function createExpressSandboxRuntime({
     if (!st.isDirectory()) {
       return { ok: false, error: 'Target path is not a directory.' };
     }
-    const files = listFilesRecursive(rootReal, absPath, relPath, [], 200);
+    const files = listFilesRecursive(rootReal, absPath, relPath, [], 2000);
     return { ok: true, workspaceId: id, dirPath: relPath, files };
   };
 
@@ -310,10 +558,19 @@ export function createExpressSandboxRuntime({
     if (!st.isFile()) {
       return { ok: false, error: `Path is not a file: ${norm}` };
     }
-    if (st.size > MAX_FILE_READ_BYTES) {
-      return { ok: false, error: `File exceeds ${MAX_FILE_READ_BYTES} bytes read limit.` };
+    if (st.size > 400_000) {
+      return { ok: false, error: `File exceeds 400000 bytes read limit.` };
     }
-    const raw = fs.readFileSync(absPath, 'utf8');
+    const rawBuf = fs.readFileSync(absPath);
+    if (!isLikelyUtf8TextBytes(rawBuf)) {
+      return {
+        ok: false,
+        binary: true,
+        bytes: st.size,
+        error: `File "${norm}" is binary (${st.size} bytes). Use Python or workspace tools to inspect binary artifacts.`,
+      };
+    }
+    const raw = rawBuf.toString('utf8');
     const cap = Math.max(256, Math.min(80_000, Number(maxChars) || 16_000));
     const truncated = raw.length > cap;
     return {
@@ -336,17 +593,20 @@ export function createExpressSandboxRuntime({
       return { ok: false, error: String(err?.message || 'Invalid workspace file path') };
     }
     const { relPath: norm, absPath } = safeTarget;
-    const dataStr = typeof content === 'string' ? content : String(content ?? '');
-    if (Buffer.byteLength(dataStr, 'utf8') > 512_000) {
-      return { ok: false, error: 'File write exceeds 512KB workspace file limit.' };
+    const dataBuf = Buffer.isBuffer(content)
+      ? content
+      : content instanceof Uint8Array
+        ? Buffer.from(content)
+        : Buffer.from(typeof content === 'string' ? content : String(content ?? ''), 'utf8');
+    if (dataBuf.byteLength > 2 * 1024 * 1024) {
+      return { ok: false, error: 'File write exceeds 2MB workspace file limit.' };
     }
     fs.mkdirSync(path.dirname(absPath), { recursive: true });
-    // Verify created parent doesn't traverse outside
     const parentReal = fs.realpathSync(path.dirname(absPath));
     if (parentReal !== rootReal && !parentReal.startsWith(rootReal + path.sep)) {
       return { ok: false, error: 'Target parent escapes workspace root.' };
     }
-    fs.writeFileSync(absPath, dataStr, 'utf8');
+    fs.writeFileSync(absPath, dataBuf);
     const st = fs.statSync(absPath);
     touchLease(id, 'warm');
     return {
@@ -359,13 +619,70 @@ export function createExpressSandboxRuntime({
   };
 
   const editFile = async (workspaceId = DEFAULT_WORKSPACE_ID, relPath, oldText, newText) => {
-    const existing = await readFile(workspaceId, relPath, MAX_FILE_READ_BYTES);
+    const existing = await readFile(workspaceId, relPath, 400_000);
     if (!existing.ok) return existing;
     if (!existing.content.includes(oldText)) {
       return { ok: false, error: `Could not find target text in ${existing.path}.` };
     }
     const updated = existing.content.replace(oldText, newText);
     return writeFile(workspaceId, existing.path, updated);
+  };
+
+  const buildCommandExecutionSpec = async ({
+    id,
+    rootReal,
+    command,
+    args,
+    cwdRel = '',
+    allowNetwork = false,
+  }) => {
+    const useEgress = Boolean(allowNetwork || getWorkspaceNetworkPolicy(id) === 'egress_proxy');
+    if (bwrapCheck.available) {
+      if (useEgress) {
+        await ensureWorkspaceUnixEgressBridge(id, rootReal);
+      }
+      const inSandboxCwd = cwdRel ? `/workspace/${cwdRel}` : '/workspace';
+      const bwrapArgs = buildBwrapMountArgs({
+        workspaceHostDir: rootReal,
+        netHostDir: useEgress ? path.join(rootReal, '.aikb-net') : '',
+        allowNetwork: useEgress,
+        cwdInWorkspace: inSandboxCwd,
+        command,
+        commandArgs: args,
+      });
+      return {
+        isolationTier: 'linux_bwrap',
+        networkPolicy: useEgress ? 'egress_proxy' : 'offline',
+        spawnCommand: bwrapBin,
+        spawnArgs: bwrapArgs,
+        cwd: rootReal,
+        env: buildSanitizedEnv({ homeDir: '/workspace', tmpDir: '/tmp', proxyEnv: null }),
+        useUdsEgressRelay: useEgress,
+      };
+    }
+
+    if (requireIsolation) {
+      throw new Error('OS sandbox isolation unavailable: neither Docker nor bubblewrap (bwrap) is functional on this host.');
+    }
+
+    const cwdInfo = resolveSafeTarget(rootReal, cwdRel, { allowEmpty: true });
+    const cmdCwd = fs.existsSync(cwdInfo.absPath) && fs.statSync(cwdInfo.absPath).isDirectory()
+      ? cwdInfo.absPath
+      : rootReal;
+    const proxyEnv = useEgress && typeof getProxyEnv === 'function' ? getProxyEnv() : null;
+    return {
+      isolationTier: 'unisolated_dev',
+      networkPolicy: useEgress ? 'egress_proxy' : 'offline',
+      spawnCommand: command,
+      spawnArgs: args,
+      cwd: cmdCwd,
+      env: buildSanitizedEnv({
+        homeDir: rootReal,
+        tmpDir: path.join(rootReal, '.tmp'),
+        proxyEnv,
+      }),
+      useUdsEgressRelay: false,
+    };
   };
 
   const exec = async (workspaceId = DEFAULT_WORKSPACE_ID, cmdOrOpts = {}, maybeArgs = undefined, maybeOpts = undefined) => {
@@ -383,12 +700,7 @@ export function createExpressSandboxRuntime({
     const checked = validateVmToolArgs('vm_exec', normalizedOpts);
     if (!checked.ok) return { ok: false, error: checked.error };
     const { workspaceId: id, rootDir: rootReal } = await ensureWorkspace(workspaceId);
-    const cwdInfo = resolveSafeTarget(rootReal, checked.cwd || '', { allowEmpty: true });
-    const cmdCwd = fs.existsSync(cwdInfo.absPath) && fs.statSync(cwdInfo.absPath).isDirectory()
-      ? cwdInfo.absPath
-      : rootReal;
 
-    // Validate path-like args stay strictly within workspace & isolated from browser profiles
     for (const arg of checked.args) {
       if (isRestrictedBrowserProfileArg(arg)) {
         return { ok: false, error: `Browser profile path access blocked: "${arg.slice(0, 60)}"` };
@@ -408,19 +720,34 @@ export function createExpressSandboxRuntime({
         ? nodeBin
         : checked.command;
 
-    const proxyEnv = typeof getProxyEnv === 'function' ? getProxyEnv() : null;
-    const env = buildSanitizedEnv(rootReal, proxyEnv);
+    let execSpec;
+    try {
+      execSpec = await buildCommandExecutionSpec({
+        id,
+        rootReal,
+        command: commandBin,
+        args: checked.args,
+        cwdRel: checked.cwd || '',
+        allowNetwork: Boolean(normalizedOpts.allowNetwork),
+      });
+    } catch (err) {
+      return { ok: false, workspaceId: id, error: String(err?.message || 'Sandbox isolation unavailable') };
+    }
+
     touchLease(id, 'warm');
     const out = await runSubprocess({
-      command: commandBin,
-      args: checked.args,
-      cwd: cmdCwd,
-      env,
+      command: execSpec.spawnCommand,
+      args: execSpec.spawnArgs,
+      cwd: execSpec.cwd,
+      env: execSpec.env,
       timeoutMs: checked.timeoutMs,
+      spawnImpl,
     });
     return {
       ok: out.ok,
       workspaceId: id,
+      isolationTier: execSpec.isolationTier,
+      networkPolicy: execSpec.networkPolicy,
       command: checked.command,
       args: checked.args,
       exitCode: out.exitCode,
@@ -443,7 +770,6 @@ export function createExpressSandboxRuntime({
     const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
     await ensureWorkspace(id);
 
-    // Mount inputFiles safely inside workspace root
     for (const [fname, content] of Object.entries(checked.inputFiles || {})) {
       const safeName = sanitizeScratchFilename(fname);
       if (!safeName) continue;
@@ -454,52 +780,46 @@ export function createExpressSandboxRuntime({
       listFilesRecursive(rootReal).map(f => [f.path, f.mtimeMs])
     );
 
-    const tmpRunnerPath = path.join(
-      os.tmpdir(),
-      `aikb-sbx-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${normalizedLang === 'python' ? 'py' : 'cjs'}`
-    );
+    const runnerFilename = `_aikb-sbx-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${normalizedLang === 'python' ? 'py' : 'cjs'}`;
+    const hostRunnerPath = path.join(rootReal, '.tmp', runnerFilename);
+    const sandboxRunnerPath = bwrapCheck.available ? `/workspace/.tmp/${runnerFilename}` : hostRunnerPath;
+    const allowFsRoot = bwrapCheck.available ? '/workspace' : rootReal;
+
+    const useEgress = Boolean(rawArgs?.allowNetwork || getWorkspaceNetworkPolicy(id) === 'egress_proxy');
+    const scriptText = buildRunnerScriptContent(normalizedLang, checked.code, {
+      useUdsEgressRelay: bwrapCheck.available && useEgress,
+    });
+    fs.writeFileSync(hostRunnerPath, scriptText, 'utf8');
 
     try {
-      if (normalizedLang === 'python') {
-        const pyWrapper = [
-          'import json, sys',
-          `def aikb_table(rows):`,
-          `    print("${TABLE_SENTINEL}" + json.dumps(rows, default=str))`,
-          `def outputTable(rows):`,
-          `    aikb_table(rows)`,
-          checked.code,
-        ].join('\n');
-        fs.writeFileSync(tmpRunnerPath, pyWrapper, 'utf8');
-      } else {
-        const jsWrapper = [
-          `const _vm = require('node:vm');`,
-          `function outputTable(rows) { process.stdout.write(${JSON.stringify(TABLE_SENTINEL)} + JSON.stringify(rows) + "\\n"); }`,
-          `function aikb_table(rows) { outputTable(rows); }`,
-          `const _ctx = _vm.createContext({`,
-          `  require, module, exports, console, process, Buffer,`,
-          `  URL, URLSearchParams, TextEncoder, TextDecoder,`,
-          `  setTimeout, clearTimeout, setInterval, clearInterval,`,
-          `  outputTable, aikb_table,`,
-          `});`,
-          `const _userCode = ${JSON.stringify(checked.code)};`,
-          `const _ret = _vm.runInNewContext(_userCode, _ctx);`,
-          `if (_ret !== undefined && _ret !== null && typeof _ret !== 'function') {`,
-          `  try { process.stdout.write("\\n__AIKB_RET__:" + (typeof _ret === 'object' ? JSON.stringify(_ret) : String(_ret))); } catch {}`,
-          `}`,
-        ].join('\n');
-        fs.writeFileSync(tmpRunnerPath, jsWrapper, 'utf8');
+      const bin = normalizedLang === 'python' ? pythonBin : nodeBin;
+      const innerArgs = normalizedLang === 'python'
+        ? ['-I', sandboxRunnerPath]
+        : [
+            ...(nodePermFlag ? [nodePermFlag, `--allow-fs-read=${allowFsRoot}`, `--allow-fs-write=${allowFsRoot}`] : []),
+            sandboxRunnerPath,
+          ];
+
+      let execSpec;
+      try {
+        execSpec = await buildCommandExecutionSpec({
+          id,
+          rootReal,
+          command: bin,
+          args: innerArgs,
+          allowNetwork: useEgress,
+        });
+      } catch (err) {
+        return sanitizeSandboxResult({ ok: false, error: String(err?.message || 'Sandbox isolation unavailable'), durationMs: 0 }, { toolName, language: normalizedLang });
       }
 
-      const proxyEnv = typeof getProxyEnv === 'function' ? getProxyEnv() : null;
-      const env = buildSanitizedEnv(rootReal, proxyEnv);
-      const args = normalizedLang === 'python' ? ['-I', tmpRunnerPath] : [tmpRunnerPath];
-      const bin = normalizedLang === 'python' ? pythonBin : nodeBin;
       const runOut = await runSubprocess({
-        command: bin,
-        args,
-        cwd: rootReal,
-        env,
+        command: execSpec.spawnCommand,
+        args: execSpec.spawnArgs,
+        cwd: execSpec.cwd,
+        env: execSpec.env,
         timeoutMs: checked.timeoutMs,
+        spawnImpl,
       });
 
       let rawStdout = runOut.stdout || '';
@@ -538,59 +858,162 @@ export function createExpressSandboxRuntime({
         ...sanitized,
         filesCreated: workspaceFilesCreated,
         runtime: 'cloud_vm',
+        isolationTier: execSpec.isolationTier,
+        networkPolicy: execSpec.networkPolicy,
         workspaceId: id,
       };
     } finally {
       try {
-        if (fs.existsSync(tmpRunnerPath)) fs.unlinkSync(tmpRunnerPath);
+        if (fs.existsSync(hostRunnerPath)) fs.unlinkSync(hostRunnerPath);
       } catch {}
     }
   };
 
-  const snapshot = async (workspaceId = DEFAULT_WORKSPACE_ID) => {
+  const buildWorkspaceArchiveBuffer = (workspaceId = DEFAULT_WORKSPACE_ID) => {
     const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
-    const files = listFilesRecursive(rootReal);
+    const files = listFilesRecursive(rootReal, rootReal, '', [], MAX_TAR_ARCHIVE_FILES);
     const entries = [];
     let totalBytes = 0;
+    let binaryFileCount = 0;
+
     for (const f of files) {
-      if (totalBytes >= MAX_SNAPSHOT_BYTES) break;
+      if (totalBytes >= MAX_TAR_TOTAL_UNCOMPRESSED_BYTES) break;
       const abs = path.join(rootReal, f.path);
       try {
-        const st = fs.statSync(abs);
-        if (st.size > 250_000) continue;
-        const content = fs.readFileSync(abs, 'utf8');
-        totalBytes += Buffer.byteLength(content, 'utf8');
-        entries.push({ path: f.path, bytes: st.size, updatedAt: f.updatedAt, content });
+        const lstat = fs.lstatSync(abs);
+        if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
+        if (lstat.size > MAX_TAR_SINGLE_FILE_BYTES) continue;
+        const data = fs.readFileSync(abs);
+        if (totalBytes + data.byteLength > MAX_TAR_TOTAL_UNCOMPRESSED_BYTES) break;
+        totalBytes += data.byteLength;
+        if (!isLikelyUtf8TextBytes(data)) binaryFileCount += 1;
+        entries.push({
+          path: f.path,
+          data,
+          mode: lstat.mode & 0o777,
+          mtimeMs: lstat.mtimeMs,
+        });
       } catch {}
     }
-    const snap = {
-      version: 1,
-      workspaceId: id,
-      snapshotAt: new Date().toISOString(),
-      fileCount: entries.length,
-      totalBytes,
-      files: entries,
-    };
-    const snapPath = path.join(snapshotsDir, `${sanitizeScratchThreadId(id)}.json`);
-    fs.writeFileSync(snapPath, JSON.stringify(snap, null, 2), 'utf8');
-    const prev = leases.get(id) || touchLease(id, 'warm');
-    prev.lastSnapshotAt = snap.snapshotAt;
-    leases.set(id, prev);
+
+    const tarBytes = buildUstarTar(entries);
+    const gzBytes = zlib.gzipSync(Buffer.from(tarBytes), { level: 6 });
+    if (gzBytes.byteLength > MAX_TAR_COMPRESSED_BYTES) {
+      throw new Error(`Compressed workspace snapshot exceeds ${MAX_TAR_COMPRESSED_BYTES} bytes limit.`);
+    }
+    const sha256 = crypto.createHash('sha256').update(gzBytes).digest('hex');
     return {
-      ok: true,
       workspaceId: id,
-      snapshotPath: snapPath,
-      snapshotAt: snap.snapshotAt,
+      gzBytes,
       fileCount: entries.length,
+      binaryFileCount,
       totalBytes,
+      compressedBytes: gzBytes.byteLength,
+      sha256,
     };
   };
 
-  const hydrate = async (workspaceId = DEFAULT_WORKSPACE_ID) => {
+  const snapshot = async (workspaceId = DEFAULT_WORKSPACE_ID, { encryptSecret = '' } = {}) => {
+    const built = buildWorkspaceArchiveBuffer(workspaceId);
+    const id = built.workspaceId;
+    const safeId = sanitizeScratchThreadId(id);
+    const snapTarPath = path.join(snapshotsDir, `${safeId}.tar.gz`);
+    const snapMetaPath = path.join(snapshotsDir, `${safeId}.meta.json`);
+    const snapshotAt = new Date().toISOString();
+
+    fs.writeFileSync(snapTarPath, built.gzBytes);
+    const meta = {
+      version: 2,
+      format: 'tar.gz',
+      workspaceId: id,
+      snapshotAt,
+      fileCount: built.fileCount,
+      binaryFileCount: built.binaryFileCount,
+      totalBytes: built.totalBytes,
+      compressedBytes: built.compressedBytes,
+      sha256: built.sha256,
+    };
+    fs.writeFileSync(snapMetaPath, JSON.stringify(meta, null, 2), 'utf8');
+
+    if (encryptSecret) {
+      const encPath = path.join(snapshotsDir, `${safeId}.tar.gz.enc`);
+      fs.writeFileSync(encPath, encryptWorkspaceArchiveBuffer(built.gzBytes, encryptSecret));
+    }
+
+    const prev = leases.get(id) || touchLease(id, 'warm');
+    prev.lastSnapshotAt = snapshotAt;
+    prev.lastSnapshotFormat = 'tar.gz';
+    leases.set(id, prev);
+
+    return {
+      ok: true,
+      format: 'tar.gz',
+      workspaceId: id,
+      snapshotPath: snapTarPath,
+      snapshotAt,
+      fileCount: built.fileCount,
+      binaryFileCount: built.binaryFileCount,
+      totalBytes: built.totalBytes,
+      compressedBytes: built.compressedBytes,
+      sha256: built.sha256,
+    };
+  };
+
+  const restoreFromArchiveBuffer = async (workspaceId = DEFAULT_WORKSPACE_ID, gzBytes, { decryptSecret = '' } = {}) => {
     const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
-    const snapPath = path.join(snapshotsDir, `${sanitizeScratchThreadId(id)}.json`);
-    if (!fs.existsSync(snapPath)) return { ok: true, hydrated: false, workspaceId: id, fileCount: 0 };
-    const snap = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
+    let raw = Buffer.isBuffer(gzBytes) ? gzBytes : Buffer.from(gzBytes);
+    if (raw.subarray(0, ENCRYPTED_ARCHIVE_MAGIC.length).equals(ENCRYPTED_ARCHIVE_MAGIC)) {
+      raw = decryptWorkspaceArchiveBuffer(raw, decryptSecret);
+    }
+    const tarBuf = zlib.gunzipSync(raw, { maxOutputLength: MAX_TAR_TOTAL_UNCOMPRESSED_BYTES });
+    const entries = parseUstarTar(tarBuf);
+    let restored = 0;
+    let binaryFileCount = 0;
+
+    for (const entry of entries) {
+      const { absPath } = resolveSafeTarget(rootReal, entry.path, { mustExistParent: true });
+      fs.mkdirSync(path.dirname(absPath), { recursive: true });
+      const parentReal = fs.realpathSync(path.dirname(absPath));
+      if (parentReal !== rootReal && !parentReal.startsWith(rootReal + path.sep)) {
+        continue;
+      }
+      fs.writeFileSync(absPath, entry.data);
+      if (entry.mode && (entry.mode & 0o111)) {
+        try { fs.chmodSync(absPath, entry.mode); } catch {}
+      }
+      if (!isLikelyUtf8TextBytes(entry.data)) binaryFileCount += 1;
+      restored += 1;
+    }
+
+    touchLease(id, 'warm');
+    return { ok: true, hydrated: true, format: 'tar.gz', workspaceId: id, fileCount: restored, binaryFileCount };
+  };
+
+  const getSnapshotArchiveBytes = (workspaceId = DEFAULT_WORKSPACE_ID, { encryptSecret = '' } = {}) => {
+    const id = normalizeWorkspaceId(workspaceId);
+    const safeId = sanitizeScratchThreadId(id);
+    const snapTarPath = path.join(snapshotsDir, `${safeId}.tar.gz`);
+    if (!fs.existsSync(snapTarPath)) return null;
+    const raw = fs.readFileSync(snapTarPath);
+    return encryptSecret ? encryptWorkspaceArchiveBuffer(raw, encryptSecret) : raw;
+  };
+
+  const hydrate = async (workspaceId = DEFAULT_WORKSPACE_ID, { archiveBytes = null, decryptSecret = '' } = {}) => {
+    const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
+    if (archiveBytes) {
+      return restoreFromArchiveBuffer(id, archiveBytes, { decryptSecret });
+    }
+    const safeId = sanitizeScratchThreadId(id);
+    const snapTarPath = path.join(snapshotsDir, `${safeId}.tar.gz`);
+    if (fs.existsSync(snapTarPath)) {
+      const gzBytes = fs.readFileSync(snapTarPath);
+      return restoreFromArchiveBuffer(id, gzBytes);
+    }
+
+    // Legacy JSON fallback for backward compatibility with older snapshots
+    const legacySnapPath = path.join(snapshotsDir, `${safeId}.json`);
+    if (!fs.existsSync(legacySnapPath)) return { ok: true, hydrated: false, workspaceId: id, fileCount: 0 };
+    const snap = JSON.parse(fs.readFileSync(legacySnapPath, 'utf8'));
     let restored = 0;
     for (const f of Array.isArray(snap?.files) ? snap.files : []) {
       const clean = normalizeWorkspaceRelPath(f?.path || '');
@@ -601,12 +1024,16 @@ export function createExpressSandboxRuntime({
       restored += 1;
     }
     touchLease(id, 'warm');
-    return { ok: true, hydrated: true, workspaceId: id, fileCount: restored };
+    return { ok: true, hydrated: true, format: 'json_legacy', workspaceId: id, fileCount: restored };
   };
 
-  const hibernate = async (workspaceId = DEFAULT_WORKSPACE_ID) => {
-    const snapRes = await snapshot(workspaceId);
-    const id = snapRes.workspaceId;
+  const hibernate = async (workspaceId = DEFAULT_WORKSPACE_ID, opts = {}) => {
+    const id = normalizeWorkspaceId(workspaceId);
+    if (typeof onBeforeHibernate === 'function') {
+      await onBeforeHibernate(id).catch(() => {});
+    }
+    await closeWorkspaceUnixEgressBridge(id);
+    const snapRes = await snapshot(id, opts);
     const { rootReal } = resolveWorkspaceRoot(id);
     try {
       fs.rmSync(rootReal, { recursive: true, force: true });
@@ -614,6 +1041,7 @@ export function createExpressSandboxRuntime({
     const prev = leases.get(id) || touchLease(id, 'hibernated');
     prev.status = 'hibernated';
     prev.lastSnapshotAt = snapRes.snapshotAt;
+    prev.lastSnapshotFormat = 'tar.gz';
     leases.set(id, prev);
     return { ok: true, status: 'hibernated', ...snapRes };
   };
@@ -623,10 +1051,21 @@ export function createExpressSandboxRuntime({
     return leases.get(id) || {
       workspaceId: id,
       status: 'cold',
+      networkPolicy: getWorkspaceNetworkPolicy(id),
+      isolationTier: bwrapCheck.available ? 'linux_bwrap' : 'unisolated_dev',
       lastActivityAt: '',
       lastSnapshotAt: '',
     };
   };
+
+  const getIsolationCapabilities = () => ({
+    bwrapAvailable: Boolean(bwrapCheck.available),
+    bwrapReason: bwrapCheck.reason || '',
+    nodePermissionFlag: nodePermFlag,
+    requireIsolation: Boolean(requireIsolation),
+    defaultNetworkPolicy: 'offline',
+    snapshotFormat: 'tar.gz',
+  });
 
   const reapIdleWorkspaces = async () => {
     const now = Date.now();
@@ -659,6 +1098,9 @@ export function createExpressSandboxRuntime({
 
   const dispose = () => {
     clearInterval(reaperTimer);
+    for (const id of Array.from(unixBridges.keys())) {
+      void closeWorkspaceUnixEgressBridge(id);
+    }
   };
 
   return {
@@ -673,6 +1115,13 @@ export function createExpressSandboxRuntime({
     snapshot,
     hydrate,
     hibernate,
+    getSnapshotArchiveBytes,
+    restoreFromArchiveBuffer,
+    setWorkspaceNetworkPolicy,
+    getWorkspaceNetworkPolicy,
+    ensureWorkspaceUnixEgressBridge,
+    closeWorkspaceUnixEgressBridge,
+    getIsolationCapabilities,
     getLeaseStatus,
     reapIdleWorkspaces,
     executeVmTool,

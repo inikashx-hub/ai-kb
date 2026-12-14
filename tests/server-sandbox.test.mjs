@@ -99,3 +99,180 @@ test('server-sandbox: workspace lifecycle, file ops, symlink/traversal guards, a
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('server-sandbox: preserves large binary artifacts via tar.gz hibernation and AES-256-GCM Vault archive helpers', async () => {
+  const crypto = await import('node:crypto');
+  const {
+    encryptWorkspaceArchiveBuffer,
+    decryptWorkspaceArchiveBuffer,
+  } = await import('../server-sandbox.mjs');
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-sandbox-bin-'));
+  const runtime = createExpressSandboxRuntime({
+    baseDir: path.join(tmpRoot, 'workspaces'),
+    snapshotsDir: path.join(tmpRoot, 'snapshots'),
+  });
+
+  try {
+    const ws = await runtime.ensureWorkspace('binws');
+    const pngAndNulls = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]),
+      crypto.randomBytes(360 * 1024), // >350KB binary payload (previously dropped/corrupted by UTF-8 250KB JSON snap)
+    ]);
+    const expectedHash = crypto.createHash('sha256').update(pngAndNulls).digest('hex');
+
+    const wr = await runtime.writeFile('binws', 'charts/huge.png', pngAndNulls);
+    assert.equal(wr.ok, true);
+    assert.equal(wr.bytes, pngAndNulls.byteLength);
+
+    // Text readFile refuses binary corruption
+    const rdTxt = await runtime.readFile('binws', 'charts/huge.png');
+    assert.equal(rdTxt.ok, false);
+    assert.equal(rdTxt.binary, true);
+
+    const snap = await runtime.snapshot('binws');
+    assert.equal(snap.ok, true);
+    assert.equal(snap.format, 'tar.gz');
+    assert.equal(snap.fileCount, 1);
+
+    const archiveBuf = runtime.getSnapshotArchiveBytes('binws');
+    assert.ok(Buffer.isBuffer(archiveBuf) && archiveBuf.byteLength > 1000);
+
+    // Encrypt & decrypt .tar.gz.enc helper check
+    const encBuf = encryptWorkspaceArchiveBuffer(archiveBuf, 'vault-passphrase-123');
+    assert.throws(() => decryptWorkspaceArchiveBuffer(encBuf, 'wrong-key'));
+    const decBuf = decryptWorkspaceArchiveBuffer(encBuf, 'vault-passphrase-123');
+    assert.equal(decBuf.equals(archiveBuf), true);
+
+    // Hibernate deletes workspace, hydrate restores bit-exact binary bytes
+    const hib = await runtime.hibernate('binws');
+    assert.equal(hib.ok, true);
+    assert.equal(fs.existsSync(path.join(ws.rootDir, 'charts', 'huge.png')), false);
+
+    const hyd = await runtime.hydrate('binws');
+    assert.equal(hyd.ok, true);
+    assert.equal(hyd.format, 'tar.gz');
+    const restoredBuf = fs.readFileSync(path.join(ws.rootDir, 'charts', 'huge.png'));
+    const actualHash = crypto.createHash('sha256').update(restoredBuf).digest('hex');
+    assert.equal(actualHash, expectedHash);
+  } finally {
+    runtime.dispose();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('server-sandbox: Node --permission blocks child_process & host /etc/passwd reads without node:vm', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-sandbox-perm-'));
+  const runtime = createExpressSandboxRuntime({
+    baseDir: path.join(tmpRoot, 'workspaces'),
+    snapshotsDir: path.join(tmpRoot, 'snapshots'),
+  });
+
+  try {
+    await runtime.ensureWorkspace('permws');
+    const escapeRead = await runtime.runCode('permws', 'javascript', {
+      code: 'const fs = require("fs"); fs.readFileSync("/etc/passwd", "utf8");',
+    });
+    assert.equal(escapeRead.ok, false);
+    assert.match(escapeRead.error || escapeRead.stderr || '', /ERR_ACCESS_DENIED|access denied|permission/i);
+
+    const spawnBlocked = await runtime.runCode('permws', 'javascript', {
+      code: 'const cp = require("child_process"); cp.execSync("whoami");',
+    });
+    assert.equal(spawnBlocked.ok, false);
+    assert.match(spawnBlocked.error || spawnBlocked.stderr || '', /ERR_ACCESS_DENIED|access denied|permission/i);
+  } finally {
+    runtime.dispose();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('server-sandbox: linux_bwrap executes runCode & vm_exec with --unshare-net by default, mounts UDS egress on opt-in, and strict mode fails closed', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { buildBwrapMountArgs } = await import('../server-sandbox.mjs');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-sandbox-bwrap-'));
+
+  const offlineArgs = buildBwrapMountArgs({
+    workspaceHostDir: '/tmp/ws1',
+    allowNetwork: false,
+    command: 'ls',
+    commandArgs: ['-la'],
+  });
+  assert.ok(offlineArgs.includes('--unshare-net'));
+  assert.ok(offlineArgs.includes('--die-with-parent'));
+  assert.ok(offlineArgs.includes('--bind'));
+  assert.ok(offlineArgs.includes('/tmp/ws1'));
+  assert.ok(offlineArgs.includes('/workspace'));
+
+  const onlineArgs = buildBwrapMountArgs({
+    workspaceHostDir: '/tmp/ws1',
+    netHostDir: '/tmp/ws1/.aikb-net',
+    allowNetwork: true,
+    command: 'python3',
+    commandArgs: ['-I', '/workspace/app.py'],
+  });
+  assert.ok(onlineArgs.includes('--unshare-net')); // still unshared network namespace, routed through mounted UDS!
+  assert.ok(onlineArgs.includes('/run/aikb-net'));
+
+  // Mock bwrap spawn + bridge lifecycle
+  const spawned = [];
+  const runtime = createExpressSandboxRuntime({
+    baseDir: path.join(tmpRoot, 'workspaces'),
+    snapshotsDir: path.join(tmpRoot, 'snapshots'),
+    bwrapProbe: { available: true, version: 'bubblewrap 0.9.0', reason: '' },
+    bwrapBin: 'bwrap',
+    createUnixBridge: async sockPath => {
+      fs.mkdirSync(path.dirname(sockPath), { recursive: true });
+      fs.writeFileSync(sockPath, '');
+      return { socketPath: sockPath, async close() {} };
+    },
+    spawnImpl: (bin, args) => {
+      spawned.push({ bin, args });
+      const ev = new EventEmitter();
+      ev.stdout = new EventEmitter();
+      ev.stderr = new EventEmitter();
+      ev.kill = () => {};
+      queueMicrotask(() => {
+        ev.stdout.emit('data', Buffer.from('bwrap-isolated-ok\n'));
+        ev.emit('close', 0);
+      });
+      return ev;
+    },
+  });
+
+  // Fail-closed strict runtime when bwrap is unavailable
+  const strictRuntime = createExpressSandboxRuntime({
+    baseDir: path.join(tmpRoot, 'strict-ws'),
+    snapshotsDir: path.join(tmpRoot, 'strict-snaps'),
+    bwrapProbe: { available: false, reason: 'userns disabled' },
+    requireIsolation: true,
+  });
+
+  try {
+    assert.equal(runtime.getIsolationCapabilities().bwrapAvailable, true);
+    const execRes = await runtime.exec('bw1', { command: 'ls', args: ['.'] });
+    assert.equal(execRes.ok, true);
+    assert.equal(execRes.isolationTier, 'linux_bwrap');
+    assert.equal(execRes.networkPolicy, 'offline');
+    assert.equal(spawned[0].bin, 'bwrap');
+    assert.ok(spawned[0].args.includes('--unshare-net'));
+
+    runtime.setWorkspaceNetworkPolicy('bw1', 'egress_proxy');
+    const netRun = await runtime.runCode('bw1', 'python', { code: 'print(123)' });
+    assert.equal(netRun.ok, true);
+    assert.equal(netRun.networkPolicy, 'egress_proxy');
+    assert.ok(spawned[1].args.includes('/run/aikb-net'));
+
+    const strictRun = await strictRuntime.runCode('s1', 'python', { code: 'print(1)' });
+    assert.equal(strictRun.ok, false);
+    assert.match(strictRun.error, /isolation unavailable/i);
+    const strictExec = await strictRuntime.exec('s1', { command: 'ls', args: [] });
+    assert.equal(strictExec.ok, false);
+    assert.match(strictExec.error, /isolation unavailable/i);
+  } finally {
+    runtime.dispose();
+    strictRuntime.dispose();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+

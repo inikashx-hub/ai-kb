@@ -2282,3 +2282,309 @@ test("Worker 1 DO: encrypted Workspace token vault, autonomous alarm/routine hyd
   const delJson = await delRes.json();
   assert.equal(delJson.removed, true);
 });
+
+test("Worker 1 DO: routes vm_exec(python3)/runCode to SANDBOX_URL with Bearer auth, syncs binary tar.gz.enc to B2 Vault, and reports honest health", async () => {
+  const { buildUstarTar } = await import("../web/lib/sandbox-archive-core.mjs");
+  const zlib = await import("node:zlib");
+  const { env, b2Bucket, doInstance } = createTestHarness();
+
+  // 1. Without SANDBOX / SANDBOX_URL, health reports worker_sqlite_only and python vm_exec fails clearly
+  const hNoRunner = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/health"), env)
+  ).json();
+  assert.equal(hNoRunner.remoteSandboxConfigured, false);
+  assert.equal(hNoRunner.sandboxReady, false);
+  assert.equal(hNoRunner.sandboxMode, "worker_sqlite_only");
+  assert.equal(hNoRunner.snapshotFormat, "tar.gz");
+
+  const noRunnerPy = await doInstance.executeWorkerVmTool("vm_exec", { command: "python3", args: ["-c", "print(1)"] });
+  assert.equal(noRunnerPy.toolResult.ok, false);
+  assert.match(noRunnerPy.toolResult.error, /SANDBOX_URL|Companion Node/i);
+
+  // 2. With SANDBOX_URL + SANDBOX_SECRET configured, routes both wasm_run_python & vm_exec(python3) with Bearer token and tar.gz binary sync
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0x02, 0xff]);
+  const returnArchive = zlib.gzipSync(
+    Buffer.from(buildUstarTar([
+      { path: "notes/out.txt", data: new TextEncoder().encode("remote-ok") },
+      { path: "artifacts/chart.png", data: pngBytes },
+    ]))
+  ).toString("base64");
+
+  const runnerCalls = [];
+  env.SANDBOX_URL = "https://sandbox-runner.internal";
+  env.SANDBOX_SECRET = "runner-token-xyz";
+  env.__FETCH_SANDBOX = async (url, init) => {
+    const body = JSON.parse(init.body);
+    runnerCalls.push({ url: String(url), auth: init.headers.Authorization, body });
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        stdout: "runner-exec-ok\n",
+        stderr: "",
+        exitCode: 0,
+        durationMs: 18,
+        archiveB64: returnArchive,
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  const hWithRunner = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/health"), env)
+  ).json();
+  assert.equal(hWithRunner.remoteSandboxConfigured, true);
+  assert.equal(hWithRunner.sandboxReady, true);
+  assert.equal(hWithRunner.sandboxMode, "remote_sandbox_runner");
+
+  const pyVmRes = await doInstance.executeWorkerVmTool("vm_exec", { command: "python3", args: ["-V"] });
+  assert.equal(pyVmRes.toolResult.ok, true);
+  assert.equal(pyVmRes.toolResult.stdout, "runner-exec-ok\n");
+  assert.equal(runnerCalls[0].url, "https://sandbox-runner.internal/vm-tool");
+  assert.equal(runnerCalls[0].auth, "Bearer runner-token-xyz");
+
+  const runCodeRes = await doInstance.executeWorkerSandboxTool("wasm_run_python", { code: "print('hi')" });
+  assert.equal(runCodeRes.sanitized.ok, true);
+  assert.equal(runnerCalls[1].url, "https://sandbox-runner.internal/run");
+  assert.ok(typeof runnerCalls[1].body.workspaceSnapshotB64 === "string" && runnerCalls[1].body.workspaceSnapshotB64.length > 0);
+
+  // Snapshot stores .tar.gz binary bundle in B2_VAULT; clearing workspace tables & rehydrating restores exact PNG binary bytes!
+  const snap = await doInstance.snapshotWorkspaceToVault();
+  assert.equal(snap.ok, true);
+  assert.equal(snap.format, "tar.gz");
+  assert.equal(snap.binaryFileCount, 1);
+  assert.equal(b2Bucket.has("https://s3.us-west-004.backblazeb2.com/ai-kb-vault-test/workspace/vm-snapshots/default.tar.gz.enc"), true);
+
+  doInstance.sql.exec("DELETE FROM workspace_files");
+  doInstance.sql.exec("DELETE FROM workspace_blobs");
+  await doInstance.hydrateWorkspaceFromVault({ force: true });
+
+  const blobRows = doInstance.sql.exec("SELECT path, data_b64, bytes FROM workspace_blobs WHERE path = ?", "artifacts/chart.png").toArray();
+  assert.equal(blobRows.length, 1);
+  assert.equal(blobRows[0].bytes, pngBytes.byteLength);
+  assert.deepEqual(new Uint8Array(Buffer.from(blobRows[0].data_b64, "base64")), pngBytes);
+
+  const listRes = await doInstance.listWorkspaceFiles(".");
+  const binEntry = listRes.files.find((f) => f.path === "artifacts/chart.png");
+  assert.ok(binEntry && binEntry.binary === true);
+});
+
+test("Worker 1 DO: delegates browser extract, interactive step (value/submitConfirm/sessionId), and preview to SANDBOX_URL with Bearer auth", async () => {
+  let geminiRound = 0;
+  const { env, flush } = createTestHarness({
+    geminiHandler: async () => {
+      geminiRound += 1;
+      if (geminiRound === 1) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      functionCall: {
+                        id: "fc-brow-1",
+                        name: "web_browse_extract",
+                        args: { url: "https://example.org/portal", keepSession: true },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (geminiRound === 2) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      functionCall: {
+                        id: "fc-brow-2",
+                        name: "web_interactive_step",
+                        args: {
+                          url: "https://example.org/portal",
+                          sessionId: "sess-remote-9",
+                          action: "fill",
+                          selector: "#queryInput",
+                          value: "SBI PO 2027",
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [{ text: "Filled query field via Remote Chromium [W2]." }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    },
+  });
+
+  const remoteCalls = [];
+  env.SANDBOX_URL = "https://browser-runner.internal";
+  env.SANDBOX_SECRET = "browser-secret-55";
+  env.__FETCH_SANDBOX = async (url, init) => {
+    const body = JSON.parse(init.body);
+    remoteCalls.push({ url: String(url), auth: init.headers.Authorization, body });
+    if (String(url).endsWith("/api/browser/run")) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          runner: "playwright",
+          sessionId: "sess-remote-9",
+          url: body.url,
+          title: "Example Portal",
+          textMarkdown: "Portal ready",
+          interactiveElements: [{ somId: 1, tag: "input", selector: "#queryInput" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (String(url).endsWith("/api/browser/step")) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          runner: "playwright",
+          action: body.action,
+          inputDispatch: "native_cdp",
+          reusedLivePage: true,
+          sessionId: body.sessionId || "sess-remote-9",
+          url: body.url,
+          title: "Example Portal Updated",
+          textMarkdown: `Query set to ${body.value}`,
+          interactiveElements: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(JSON.stringify({ ok: false }), { status: 404 });
+  };
+
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  // Health reports remote-chromium when SANDBOX_URL is configured
+  const health = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/health"), env)
+  ).json();
+  assert.equal(health.browserRunner, "remote-chromium");
+  assert.equal(health.chromiumReady, true);
+
+  // Direct HTTP /api/browser/step forwards value, submitConfirm, and sessionId
+  const directStep = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/browser/step", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        url: "https://example.org/portal",
+        sessionId: "sess-remote-9",
+        action: "submit",
+        selector: "#searchForm",
+        value: "direct-val",
+        approved: true,
+        submitConfirm: true,
+      }),
+    }),
+    env
+  );
+  assert.equal(directStep.status, 200);
+  const directJson = await directStep.json();
+  assert.equal(directJson.inputDispatch, "native_cdp");
+  assert.equal(remoteCalls[0].url, "https://browser-runner.internal/api/browser/step");
+  assert.equal(remoteCalls[0].auth, "Bearer browser-secret-55");
+  assert.equal(remoteCalls[0].body.value, "direct-val");
+  assert.equal(remoteCalls[0].body.submitConfirm, true);
+  assert.equal(remoteCalls[0].body.sessionId, "sess-remote-9");
+
+  // Agent job: web_browse_extract (keepSession) -> pauses on web_interactive_step -> approve -> delegates value & sessionId
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        threads: [
+          {
+            id: "w-brow-edge",
+            title: "Remote Browser Agent",
+            role: "worker",
+            status: "running",
+            nodes: [
+              { id: "u1", role: "user", text: "Open portal and fill query" },
+              { id: "m1", role: "model", parentId: "u1", text: "Working...", isStreaming: true },
+            ],
+          },
+        ],
+      }),
+    }),
+    env
+  );
+
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        clientJobId: "job-brow-remote-1",
+        threadId: "w-brow-edge",
+        targetNodeId: "m1",
+        kind: "chat",
+        primaryModel: "gemini-4-hydrogen",
+        messages: [{ role: "user", text: "Open portal and fill query" }],
+      }),
+    }),
+    env
+  );
+  await flush();
+
+  const pausedJob = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-brow-remote-1", { headers: authHdr }), env)
+  ).json();
+  assert.equal(pausedJob.status, "waiting_approval");
+  assert.equal(pausedJob.pendingToolAction.rawToolName, "web_interactive_step");
+
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-brow-remote-1/resolve-tool", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ approved: true }),
+    }),
+    env
+  );
+  await flush();
+
+  const doneJob = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-brow-remote-1", { headers: authHdr }), env)
+  ).json();
+  assert.equal(doneJob.status, "done");
+  assert.match(doneJob.text, /Filled query field via Remote Chromium/);
+
+  const agentStepCall = remoteCalls.find(c => c.url.endsWith("/api/browser/step") && c.body.action === "fill");
+  assert.ok(agentStepCall);
+  assert.equal(agentStepCall.body.value, "SBI PO 2027");
+  assert.equal(agentStepCall.body.sessionId, "sess-remote-9");
+});
+
+

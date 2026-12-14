@@ -314,6 +314,76 @@ export function extractAxTreeInteractiveElements(axNodes = [], { maxElements = 4
 }
 
 /**
+ * Compute the geometric center point (rounded CSS pixels) from a 8-element CDP quad array
+ * `[x1, y1, x2, y2, x3, y3, x4, y4]` returned by `DOM.getContentQuads`.
+ */
+export function computeQuadCenterPoint(quad = []) {
+  if (!Array.isArray(quad) || quad.length < 8) return null;
+  const xs = [Number(quad[0]), Number(quad[2]), Number(quad[4]), Number(quad[6])];
+  const ys = [Number(quad[1]), Number(quad[3]), Number(quad[5]), Number(quad[7])];
+  if (xs.some(n => !Number.isFinite(n)) || ys.some(n => !Number.isFinite(n))) return null;
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const width = Math.max(0, maxX - minX);
+  const height = Math.max(0, maxY - minY);
+  if (width <= 0 || height <= 0) return null;
+  return {
+    x: Math.round((minX + maxX) / 2),
+    y: Math.round((minY + maxY) / 2),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
+}
+
+const CDP_KEY_DESCRIPTORS = {
+  enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
+  return: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
+  tab: { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 },
+  escape: { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 },
+  esc: { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 },
+  backspace: { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 },
+  delete: { key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 },
+  space: { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' },
+  ' ': { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' },
+  arrowup: { key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 },
+  arrowdown: { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 },
+  arrowleft: { key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 },
+  arrowright: { key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 },
+  home: { key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 },
+  end: { key: 'End', code: 'End', windowsVirtualKeyCode: 35 },
+  pageup: { key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 },
+  pagedown: { key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34 },
+};
+
+/**
+ * Normalize a key name into CDP `Input.dispatchKeyEvent` metadata.
+ */
+export function resolveKeyDescriptor(rawKey = '') {
+  const trimmed = String(rawKey || '').trim();
+  if (!trimmed && rawKey !== ' ') return null;
+  const lower = trimmed.toLowerCase();
+  if (CDP_KEY_DESCRIPTORS[lower]) {
+    return { ...CDP_KEY_DESCRIPTORS[lower] };
+  }
+  if (trimmed.length === 1) {
+    const code = trimmed.toUpperCase().charCodeAt(0);
+    return {
+      key: trimmed,
+      code: /^[a-z]$/i.test(trimmed) ? `Key${trimmed.toUpperCase()}` : (/^\d$/.test(trimmed) ? `Digit${trimmed}` : ''),
+      windowsVirtualKeyCode: code,
+      text: trimmed,
+    };
+  }
+  return {
+    key: trimmed.slice(0, 32),
+    code: trimmed.slice(0, 32),
+    windowsVirtualKeyCode: 0,
+  };
+}
+
+/**
  * Resolve `somId`, `#somId`, `som:N`, `backendNodeId`, or CSS `selector` for `web_interactive_step`.
  */
 export function resolveInteractiveTargetSpec(args = {}, elements = []) {
@@ -378,13 +448,15 @@ const WEB_RUNNER_TOOL_DEFS = [
   {
     name: 'web_browse_extract',
     accessLevel: 'read',
-    description: 'Read-only navigation and text extraction from a public https/http website (notices, exam notifications, RBI circulars, blogs without an API/MCP). Returns [W#] source + interactive element selectors.',
+    description: 'Read-only navigation and text extraction from a public https/http website using the warm headless Chromium runner. Pass keepSession:true to keep the live page open and receive a sessionId for multi-step interaction.',
     parameters: {
       type: 'OBJECT',
       properties: {
         url: { type: 'STRING', description: 'Public https:// or http:// URL to open and extract.' },
         selector: { type: 'STRING', description: 'Optional CSS selector to scope extraction.' },
         maxChars: { type: 'INTEGER', description: 'Maximum extracted characters (800-12000).' },
+        sessionId: { type: 'STRING', description: 'Optional persistent BrowserSessionRuntime session ID to reuse.' },
+        keepSession: { type: 'BOOLEAN', description: 'Keep the rendered browser tab warm and return its sessionId for subsequent steps.' },
       },
       required: ['url'],
     },
@@ -392,17 +464,26 @@ const WEB_RUNNER_TOOL_DEFS = [
   {
     name: 'web_interactive_step',
     accessLevel: 'write',
-    description: '[HITL GATED — requires user approval] Perform a single interactive browser step (click, fill, select, submit) on a public web page using a Set-of-Mark somId (#id), CDP backendNodeId, or CSS selector.',
+    description: '[HITL GATED — requires user approval] Perform an interactive browser step via native CDP input dispatch (click, dblclick, hover, fill, type, press, select, scroll, submit) on a public web page or active sessionId.',
     parameters: {
       type: 'OBJECT',
       properties: {
         url: { type: 'STRING', description: 'Public URL of the web page.' },
-        action: { type: 'STRING', enum: ['click', 'fill', 'select', 'submit'], description: 'Browser interaction type.' },
+        action: {
+          type: 'STRING',
+          enum: ['click', 'dblclick', 'hover', 'fill', 'type', 'press', 'select', 'scroll', 'submit'],
+          description: 'Native browser interaction type.',
+        },
         selector: { type: 'STRING', description: 'Target CSS selector or "som:<id>" from web_browse_extract.' },
         somId: { type: 'INTEGER', description: 'Set-of-Mark numbered target ID (e.g. 1, 2) from AXTree overlay.' },
         backendNodeId: { type: 'INTEGER', description: 'Stable CDP backendDOMNodeId across Shadow DOM and iframes.' },
-        sessionId: { type: 'STRING', description: 'Optional persistent BrowserSessionRuntime session ID.' },
-        value: { type: 'STRING', description: 'Input or option value (for fill/select).' },
+        x: { type: 'INTEGER', description: 'Optional explicit viewport X coordinate for pointer/scroll actions.' },
+        y: { type: 'INTEGER', description: 'Optional explicit viewport Y coordinate for pointer/scroll actions.' },
+        key: { type: 'STRING', description: 'Key name for press actions (e.g. Enter, Tab, Escape, ArrowDown).' },
+        deltaX: { type: 'INTEGER', description: 'Horizontal scroll delta in pixels for scroll action.' },
+        deltaY: { type: 'INTEGER', description: 'Vertical scroll delta in pixels for scroll action (e.g. 500).' },
+        sessionId: { type: 'STRING', description: 'Persistent BrowserSessionRuntime session ID to preserve live DOM/cookies.' },
+        value: { type: 'STRING', description: 'Input or option value (for fill/type/select).' },
         submitConfirm: { type: 'BOOLEAN', description: 'Must be true when submitting a form.' },
       },
       required: ['url', 'action'],
@@ -470,7 +551,18 @@ export function buildWebInteractiveApprovalRequest({
   const url = String(args?.url || '').slice(0, 300);
   const action = String(args?.action || 'click');
   const selector = String(args?.selector || '').slice(0, 140);
-  const detail = `${action.toUpperCase()} "${selector}" on ${url || 'page'}`;
+  const targetDesc = selector
+    ? `"${selector}"`
+    : args?.somId
+      ? `som:#${args.somId}`
+      : args?.backendNodeId
+        ? `node:${args.backendNodeId}`
+        : Number.isFinite(Number(args?.x)) && Number.isFinite(Number(args?.y))
+          ? `(${Math.round(Number(args.x))}, ${Math.round(Number(args.y))})`
+          : args?.key
+            ? `key:${String(args.key).slice(0, 32)}`
+            : action;
+  const detail = `${action.toUpperCase()} ${targetDesc} on ${url || 'page'}`;
   const cleanPreview =
     typeof previewImage === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]{16,420000}$/.test(previewImage.trim())
       ? previewImage.trim()

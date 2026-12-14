@@ -1,0 +1,293 @@
+/**
+ * Pure POSIX ustar tar packer/unpacker with strict tar-slip, symlink, and zip-bomb guards.
+ * Zero Node-only dependencies: shared by Express (`server-sandbox.mjs`) and Cloudflare Worker
+ * (`workers/worker-workspace/worker.mjs`) for binary-safe workspace snapshots.
+ */
+
+export const MAX_TAR_ARCHIVE_FILES = 2000;
+export const MAX_TAR_SINGLE_FILE_BYTES = 16 * 1024 * 1024;
+export const MAX_TAR_TOTAL_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
+export const MAX_TAR_COMPRESSED_BYTES = 32 * 1024 * 1024;
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder('utf-8', { fatal: false });
+
+/**
+ * Validate and normalize a tar member relative path.
+ * Rejects absolute paths, traversal (`..`), backslashes, NUL/control chars,
+ * and hidden dot-segments (like `.env` or `.aikb-net`).
+ */
+export function normalizeArchiveEntryPath(rawPath = '') {
+  const raw = String(rawPath ?? '').replace(/\\/g, '/').trim();
+  if (!raw || raw.length > 240 || /[\x00-\x1f\x7f]/.test(raw)) return '';
+  if (raw.startsWith('/')) return '';
+  const cleaned = raw.replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!cleaned) return '';
+  const parts = cleaned.split('/').filter(Boolean);
+  if (!parts.length) return '';
+  for (const part of parts) {
+    if (part === '.' || part === '..' || part.startsWith('.')) return '';
+    if (part.length > 100) return '';
+  }
+  return parts.join('/');
+}
+
+function writeOctalField(buf, offset, length, value) {
+  const num = Math.max(0, Math.floor(Number(value) || 0));
+  const oct = num.toString(8).padStart(length - 1, '0').slice(-(length - 1));
+  for (let i = 0; i < oct.length; i++) {
+    buf[offset + i] = oct.charCodeAt(i);
+  }
+  buf[offset + length - 1] = 0;
+}
+
+function writeAsciiField(buf, offset, length, str) {
+  const bytes = textEncoder.encode(String(str || ''));
+  const n = Math.min(bytes.length, length);
+  buf.set(bytes.subarray(0, n), offset);
+}
+
+function splitTarPath(relPath) {
+  const pathBytes = textEncoder.encode(relPath);
+  if (pathBytes.length <= 100) {
+    return { name: relPath, prefix: '' };
+  }
+  const idx = relPath.lastIndexOf('/');
+  if (idx > 0) {
+    const prefix = relPath.slice(0, idx);
+    const name = relPath.slice(idx + 1);
+    if (textEncoder.encode(prefix).length <= 155 && textEncoder.encode(name).length <= 100) {
+      return { name, prefix };
+    }
+  }
+  throw new Error(`Archive path too long for ustar header: ${relPath}`);
+}
+
+/**
+ * Pack an array of `{ path, data: Uint8Array, mode?: number, mtimeMs?: number }`
+ * into a POSIX ustar tar `Uint8Array` (preserving arbitrary binary payloads).
+ */
+export function buildUstarTar(entries = [], {
+  maxFiles = MAX_TAR_ARCHIVE_FILES,
+  maxSingleFileBytes = MAX_TAR_SINGLE_FILE_BYTES,
+  maxTotalBytes = MAX_TAR_TOTAL_UNCOMPRESSED_BYTES,
+} = {}) {
+  const list = [];
+  let totalBytes = 0;
+
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (list.length >= maxFiles) break;
+    const relPath = normalizeArchiveEntryPath(entry?.path || '');
+    if (!relPath) continue;
+
+    let bytes;
+    if (entry?.data instanceof Uint8Array) {
+      bytes = entry.data;
+    } else if (typeof entry?.data === 'string') {
+      bytes = textEncoder.encode(entry.data);
+    } else {
+      continue;
+    }
+
+    if (bytes.byteLength > maxSingleFileBytes) continue;
+    if (totalBytes + bytes.byteLength > maxTotalBytes) break;
+
+    totalBytes += bytes.byteLength;
+    list.push({
+      relPath,
+      bytes,
+      mode: Number.isFinite(Number(entry?.mode)) ? (Number(entry.mode) & 0o777) : 0o644,
+      mtimeSec: Math.floor((Number(entry?.mtimeMs) || Date.now()) / 1000),
+    });
+  }
+
+  list.sort((a, b) => a.relPath.localeCompare(b.relPath));
+
+  const chunks = [];
+  let outputLen = 0;
+
+  for (const item of list) {
+    const { name, prefix } = splitTarPath(item.relPath);
+    const header = new Uint8Array(512);
+    writeAsciiField(header, 0, 100, name);
+    writeOctalField(header, 100, 8, item.mode);
+    writeOctalField(header, 108, 8, 10001);
+    writeOctalField(header, 116, 8, 10001);
+    writeOctalField(header, 124, 12, item.bytes.byteLength);
+    writeOctalField(header, 136, 12, item.mtimeSec);
+    // Checksum field (8 spaces during calculation)
+    for (let i = 148; i < 156; i++) header[i] = 0x20;
+    header[156] = 0x30; // '0' regular file
+    writeAsciiField(header, 257, 6, 'ustar\0');
+    writeAsciiField(header, 263, 2, '00');
+    writeAsciiField(header, 265, 32, 'sandbox');
+    writeAsciiField(header, 297, 32, 'sandbox');
+    if (prefix) writeAsciiField(header, 345, 155, prefix);
+
+    let csum = 0;
+    for (let i = 0; i < 512; i++) csum += header[i];
+    const csumOct = csum.toString(8).padStart(6, '0');
+    for (let i = 0; i < 6; i++) header[148 + i] = csumOct.charCodeAt(i);
+    header[154] = 0;
+    header[155] = 0x20;
+
+    chunks.push(header);
+    outputLen += 512;
+
+    if (item.bytes.byteLength > 0) {
+      chunks.push(item.bytes);
+      outputLen += item.bytes.byteLength;
+      const rem = item.bytes.byteLength % 512;
+      if (rem !== 0) {
+        const pad = new Uint8Array(512 - rem);
+        chunks.push(pad);
+        outputLen += pad.byteLength;
+      }
+    }
+  }
+
+  // Two 512-byte zero blocks terminate a tar archive
+  const trailer = new Uint8Array(1024);
+  chunks.push(trailer);
+  outputLen += 1024;
+
+  const out = new Uint8Array(outputLen);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.byteLength;
+  }
+  return out;
+}
+
+function readAsciiField(buf, offset, length) {
+  let end = offset;
+  const max = offset + length;
+  while (end < max && buf[end] !== 0) end++;
+  return textDecoder.decode(buf.subarray(offset, end)).trim();
+}
+
+function readOctalField(buf, offset, length) {
+  const raw = readAsciiField(buf, offset, length).replace(/\0/g, '').trim();
+  if (!raw) return 0;
+  const parsed = parseInt(raw, 8);
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+function isZeroBlock(buf, offset) {
+  for (let i = 0; i < 512; i++) {
+    if (buf[offset + i] !== 0) return false;
+  }
+  return true;
+}
+
+/**
+ * Parse and validate a ustar tar buffer.
+ * Rejects tar-slip (`..`, leading `/`), symlinks, hardlinks, devices, FIFOs,
+ * checksum mismatches, and size/file-count overflows.
+ */
+export function parseUstarTar(tarBytes, {
+  maxFiles = MAX_TAR_ARCHIVE_FILES,
+  maxSingleFileBytes = MAX_TAR_SINGLE_FILE_BYTES,
+  maxTotalBytes = MAX_TAR_TOTAL_UNCOMPRESSED_BYTES,
+} = {}) {
+  const buf = tarBytes instanceof Uint8Array ? tarBytes : new Uint8Array(tarBytes || 0);
+  if (buf.byteLength % 512 !== 0) {
+    throw new Error('Invalid tar archive alignment.');
+  }
+
+  const entries = [];
+  let totalBytes = 0;
+  let offset = 0;
+
+  while (offset + 512 <= buf.byteLength) {
+    if (isZeroBlock(buf, offset)) {
+      offset += 512;
+      continue;
+    }
+
+    const header = buf.subarray(offset, offset + 512);
+    const storedCsum = readOctalField(header, 148, 8);
+    if (!Number.isFinite(storedCsum)) {
+      throw new Error('Corrupt tar header checksum.');
+    }
+    let calcCsum = 0;
+    for (let i = 0; i < 512; i++) {
+      calcCsum += i >= 148 && i < 156 ? 0x20 : header[i];
+    }
+    if (calcCsum !== storedCsum) {
+      throw new Error('Tar header checksum verification failed.');
+    }
+
+    const typeCode = header[156];
+    const typeChar = typeCode === 0 ? '0' : String.fromCharCode(typeCode);
+    const name = readAsciiField(header, 0, 100);
+    const prefix = readAsciiField(header, 345, 155);
+    const rawPath = prefix ? `${prefix}/${name}` : name;
+    const size = readOctalField(header, 124, 12);
+    const mode = readOctalField(header, 100, 8);
+    const mtimeSec = readOctalField(header, 136, 12);
+
+    if (!Number.isFinite(size) || size < 0 || size > maxSingleFileBytes) {
+      throw new Error(`Tar entry size out of bounds (${size}).`);
+    }
+
+    offset += 512;
+    const paddedSize = Math.ceil(size / 512) * 512;
+    if (offset + paddedSize > buf.byteLength) {
+      throw new Error('Truncated tar entry payload.');
+    }
+
+    // Explicitly block symlinks ('2'), hardlinks ('1'), char/block devs ('3','4'), FIFOs ('6'), pax ('x','g')
+    if (typeChar === '2' || typeChar === '1' || typeChar === '3' || typeChar === '4' || typeChar === '6') {
+      throw new Error(`Unsafe tar entry type "${typeChar}" rejected (${rawPath}).`);
+    }
+
+    if (typeChar === '0') {
+      if (entries.length >= maxFiles) {
+        throw new Error(`Archive exceeds maximum file count (${maxFiles}).`);
+      }
+      const relPath = normalizeArchiveEntryPath(rawPath);
+      if (!relPath) {
+        throw new Error(`Unsafe tar entry path rejected: "${rawPath}"`);
+      }
+      totalBytes += size;
+      if (totalBytes > maxTotalBytes) {
+        throw new Error(`Archive exceeds maximum uncompressed size (${maxTotalBytes} bytes).`);
+      }
+      const data = buf.slice(offset, offset + size);
+      entries.push({
+        path: relPath,
+        data,
+        bytes: size,
+        mode: Number.isFinite(mode) ? (mode & 0o777) : 0o644,
+        mtimeMs: Number.isFinite(mtimeSec) && mtimeSec > 0 ? mtimeSec * 1000 : Date.now(),
+      });
+    } else if (typeChar !== '5') {
+      // Ignore directory entries ('5'); reject unknown non-directory types
+      throw new Error(`Unsupported tar entry type "${typeChar}" rejected.`);
+    }
+
+    offset += paddedSize;
+  }
+
+  return entries;
+}
+
+/**
+ * Heuristic check for UTF-8 text vs binary content so Worker SQLite text cache
+ * can store UTF-8 files while preserving binary blobs untouched in tar.gz snapshots.
+ */
+export function isLikelyUtf8TextBytes(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+  const sampleLen = Math.min(u8.byteLength, 8192);
+  for (let i = 0; i < sampleLen; i++) {
+    if (u8[i] === 0) return false;
+  }
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(u8);
+    return true;
+  } catch {
+    return false;
+  }
+}

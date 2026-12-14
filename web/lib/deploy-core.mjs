@@ -100,8 +100,10 @@ export function resolveSchedulerConfig(env = {}) {
 
 export function buildRuntimeReadinessSummary({
   browserCap = {},
+  browserPool = null,
   sandboxReady = true,
   dockerImage = '',
+  sandboxIsolation = null,
   schedulerEnabled = true,
   schedulerPollMs = 20000,
   dataDir = '.data',
@@ -110,7 +112,15 @@ export function buildRuntimeReadinessSummary({
 } = {}) {
   const sourceEnv = env && typeof env === 'object' ? env : {};
   const browserRunner = String(browserCap?.browserRunner || 'http-fallback');
-  const chromiumReady = browserRunner === 'playwright';
+  const chromiumReady = browserRunner === 'playwright' || browserRunner === 'remote-chromium';
+  const normalizedPool = browserPool && typeof browserPool === 'object'
+    ? {
+        warmCount: Number(browserPool.warmCount || 0),
+        totalReuses: Number(browserPool.totalReuses || 0),
+        totalLaunches: Number(browserPool.totalLaunches || 0),
+        idleTtlMs: Number(browserPool.idleTtlMs || 0),
+      }
+    : null;
   const hasGemini = Boolean(
     String(sourceEnv.GEMINI_API_KEY || '').trim() ||
     String(sourceEnv.GEMINI_API_KEYS || '').trim() ||
@@ -127,15 +137,33 @@ export function buildRuntimeReadinessSummary({
     };
   });
 
+  const isoTier = String(
+    sandboxIsolation?.isolationTier ||
+    (dockerImage ? 'docker_persistent' : 'unisolated_dev')
+  );
+  const sandboxMode = dockerImage
+    ? 'docker_sibling'
+    : isoTier === 'linux_bwrap'
+      ? 'bwrap_namespace'
+      : 'unisolated_dev';
+
   return {
     ok: Boolean(sandboxReady && dataDirWritable),
     chromiumReady,
+    browserWarm: Boolean(normalizedPool && normalizedPool.warmCount > 0),
+    browserPool: normalizedPool,
     browserRunner,
     chromePath: String(browserCap?.executablePath || ''),
     profilesPersistent: Boolean(String(sourceEnv.AIKB_BROWSER_PROFILES_DIR || sourceEnv.AIKB_DATA_DIR || '').trim() || chromiumReady),
     companionOptional: true,
     sandboxReady: Boolean(sandboxReady),
-    sandboxMode: dockerImage ? 'docker_sibling' : 'container_isolated',
+    sandboxMode,
+    isolationTier: isoTier,
+    dockerAvailable: Boolean(sandboxIsolation?.dockerAvailable),
+    bwrapAvailable: Boolean(sandboxIsolation?.bwrapAvailable),
+    requireIsolation: Boolean(sandboxIsolation?.requireIsolation),
+    defaultNetworkPolicy: String(sandboxIsolation?.defaultNetworkPolicy || 'offline'),
+    snapshotFormat: String(sandboxIsolation?.snapshotFormat || 'tar.gz'),
     dockerImage: String(dockerImage || ''),
     workerSchedulerActive: Boolean(schedulerEnabled),
     schedulerPollMs: Number(schedulerPollMs) || 20000,

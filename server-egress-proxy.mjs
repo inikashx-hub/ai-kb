@@ -4,8 +4,10 @@
  * eliminating per-subresource CDP `Fetch.enable('*')` pause latency while protecting all egress.
  */
 
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import path from 'node:path';
 import dns from 'node:dns/promises';
 import { validatePublicWebUrl } from './web/lib/web-runner-core.mjs';
 
@@ -110,22 +112,13 @@ export async function resolveAndValidatePublicHost(
   return { ok: true, error: '', addresses: verifiedIps };
 }
 
-export async function createOutboundEgressProxy({
+function buildSsrfProxyHttpServer({
   allowLoopbackForTest = false,
   lookupFn = dns.lookup,
   connectTimeoutMs = 12_000,
-} = {}) {
-  const stats = {
-    allowedRequests: 0,
-    blockedRequests: 0,
-    lastBlockedReason: '',
-  };
-
-  const recordBlock = reason => {
-    stats.blockedRequests += 1;
-    stats.lastBlockedReason = String(reason || '').slice(0, 240);
-  };
-
+  stats,
+  recordBlock,
+}) {
   const server = http.createServer(async (req, res) => {
     const rawTarget = String(req.url || '');
     const check = validatePublicWebUrl(rawTarget, { allowLoopbackForTest });
@@ -229,6 +222,33 @@ export async function createOutboundEgressProxy({
     clientSocket.on('error', abortSockets);
   });
 
+  return server;
+}
+
+export async function createOutboundEgressProxy({
+  allowLoopbackForTest = false,
+  lookupFn = dns.lookup,
+  connectTimeoutMs = 12_000,
+} = {}) {
+  const stats = {
+    allowedRequests: 0,
+    blockedRequests: 0,
+    lastBlockedReason: '',
+  };
+
+  const recordBlock = reason => {
+    stats.blockedRequests += 1;
+    stats.lastBlockedReason = String(reason || '').slice(0, 240);
+  };
+
+  const server = buildSsrfProxyHttpServer({
+    allowLoopbackForTest,
+    lookupFn,
+    connectTimeoutMs,
+    stats,
+    recordBlock,
+  });
+
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
@@ -241,6 +261,57 @@ export async function createOutboundEgressProxy({
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 0;
   const proxyUrl = `http://127.0.0.1:${port}`;
+  const unixBridges = new Map();
+
+  const createUnixBridge = async socketPath => {
+    const absSock = path.resolve(String(socketPath || ''));
+    if (!absSock) throw new Error('Unix socket path is required');
+    const existing = unixBridges.get(absSock);
+    if (existing) return existing;
+
+    fs.mkdirSync(path.dirname(absSock), { recursive: true });
+    try {
+      if (fs.existsSync(absSock)) fs.unlinkSync(absSock);
+    } catch {}
+
+    const bridgeServer = buildSsrfProxyHttpServer({
+      allowLoopbackForTest,
+      lookupFn,
+      connectTimeoutMs,
+      stats,
+      recordBlock,
+    });
+
+    await new Promise((resolve, reject) => {
+      bridgeServer.once('error', reject);
+      bridgeServer.listen(absSock, () => {
+        bridgeServer.removeListener('error', reject);
+        bridgeServer.unref?.();
+        try { fs.chmodSync(absSock, 0o666); } catch {}
+        resolve();
+      });
+    });
+
+    const handle = {
+      socketPath: absSock,
+      close: () =>
+        new Promise(resolve => {
+          unixBridges.delete(absSock);
+          try {
+            bridgeServer.close(() => {
+              try {
+                if (fs.existsSync(absSock)) fs.unlinkSync(absSock);
+              } catch {}
+              resolve();
+            });
+          } catch {
+            resolve();
+          }
+        }),
+    };
+    unixBridges.set(absSock, handle);
+    return handle;
+  };
 
   return {
     port,
@@ -255,14 +326,19 @@ export async function createOutboundEgressProxy({
         no_proxy: '',
       };
     },
+    createUnixBridge,
     getStats: () => ({ ...stats }),
-    close: () =>
-      new Promise(resolve => {
+    close: async () => {
+      for (const b of Array.from(unixBridges.values())) {
+        await b.close();
+      }
+      await new Promise(resolve => {
         try {
           server.close(() => resolve());
         } catch {
           resolve();
         }
-      }),
+      });
+    },
   };
 }

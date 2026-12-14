@@ -82,6 +82,43 @@ test('Egress proxy blocks private IPs, metadata endpoints, and DNS-rebinding loo
     });
     assert.equal(okBody.status, 200);
     assert.equal(okBody.body, 'public-loopback-ok');
+
+    // 3. Unix Domain Socket bridge enforces identical SSRF blocking & forwarding for --network=none sandboxes
+    const udsTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-uds-proxy-'));
+    const sockPath = path.join(udsTmp, 'proxy.sock');
+    const udsBridge = await testProxy.createUnixBridge(sockPath);
+    const udsBlockedBridge = await proxy.createUnixBridge(path.join(udsTmp, 'proxy-strict.sock'));
+    try {
+      const udsSsrf = await new Promise((resolve, reject) => {
+        const req = http.request(
+          { socketPath: udsBlockedBridge.socketPath, method: 'GET', path: 'http://169.254.169.254/latest/meta-data/' },
+          res => resolve(res)
+        );
+        req.on('error', reject);
+        req.end();
+      });
+      assert.equal(udsSsrf.statusCode, 403);
+      assert.equal(udsSsrf.headers['x-egress-blocked'], 'ssrf');
+
+      const udsOk = await new Promise((resolve, reject) => {
+        const req = http.request(
+          { socketPath: udsBridge.socketPath, method: 'GET', path: `http://127.0.0.1:${targetPort}/ok` },
+          res => {
+            let buf = '';
+            res.on('data', d => { buf += d; });
+            res.on('end', () => resolve({ status: res.statusCode, body: buf }));
+          }
+        );
+        req.on('error', reject);
+        req.end();
+      });
+      assert.equal(udsOk.status, 200);
+      assert.equal(udsOk.body, 'public-loopback-ok');
+    } finally {
+      await udsBridge.close();
+      await udsBlockedBridge.close();
+      fs.rmSync(udsTmp, { recursive: true, force: true });
+    }
   } finally {
     await proxy.close();
     await testProxy.close();

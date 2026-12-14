@@ -39,10 +39,10 @@ export function createCompanionDaemonRpcHandler({
       return sbx.executeVmTool(params.toolName, params.args || {}, { workspaceId: params.workspaceId || 'default' });
     }
     if (method === 'browser_extract') {
-      return runWebBrowseExtract(params, { allowLoopbackForTest });
+      return runWebBrowseExtract(params, { allowLoopbackForTest, sessionRuntime: bsr });
     }
     if (method === 'browser_step') {
-      return runWebInteractiveStep({ ...params, approved: true }, { allowLoopbackForTest });
+      return runWebInteractiveStep({ ...params, approved: true }, { allowLoopbackForTest, sessionRuntime: bsr });
     }
     if (method === 'browser_takeover') {
       const op = String(params.op || 'open');

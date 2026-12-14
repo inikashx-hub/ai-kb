@@ -97,12 +97,52 @@ test('createDockerSandboxAdapter executes via Docker CLI when image is configure
     });
 
     const out = await dockerAdapter.runCode('study1', 'python', { code: 'print("ok")' });
-    sbx.dispose();
     assert.equal(out.ok, true);
     assert.equal(out.runtime, 'docker_sandbox');
+    assert.equal(out.isolationTier, 'docker_persistent');
+    assert.equal(out.networkPolicy, 'offline');
     assert.match(out.stdout, /docker-py-ok/);
+    // First spawn starts persistent offline container, second spawn executes inside it
     assert.equal(spawnedCalls[0].bin, 'docker');
+    assert.equal(spawnedCalls[0].args[0], 'run');
     assert.ok(spawnedCalls[0].args.includes('--network=none'));
+    assert.ok(spawnedCalls[0].args.includes('--cap-drop=ALL'));
+    assert.ok(spawnedCalls[0].args.includes('--read-only'));
+    assert.equal(spawnedCalls[1].args[0], 'exec');
+    assert.ok(spawnedCalls[1].args.includes('aikb-sbx-study1'));
+
+    // Second runCode & vm_exec MUST reuse the persistent container via docker exec (NOT host fallback!)
+    const out2 = await dockerAdapter.runCode('study1', 'python', { code: 'print("ok2")' });
+    assert.equal(out2.ok, true);
+    assert.equal(spawnedCalls[2].args[0], 'exec');
+
+    const vmExecRes = await dockerAdapter.executeVmTool('vm_exec', { command: 'ls', args: ['.'] }, { workspaceId: 'study1' });
+    assert.equal(vmExecRes.ok, true);
+    assert.equal(vmExecRes.isolationTier, 'docker_persistent');
+    assert.equal(spawnedCalls[3].args[0], 'exec');
+    assert.ok(spawnedCalls[3].args.includes('aikb-sbx-study1'));
+
+    // Switching networkPolicy to egress_proxy tears down old container and mounts /run/aikb-net on next run
+    dockerAdapter.setWorkspaceNetworkPolicy('study1', 'egress_proxy');
+    await Promise.resolve();
+    const outNet = await dockerAdapter.runCode('study1', 'python', { code: 'print("net")' });
+    assert.equal(outNet.ok, true);
+    assert.equal(outNet.networkPolicy, 'egress_proxy');
+    assert.ok(spawnedCalls.some(c => c.args[0] === 'rm' && c.args.includes('aikb-sbx-study1')));
+    const netRunCall = spawnedCalls.filter(c => c.args[0] === 'run').at(-1);
+    assert.ok(netRunCall.args.some(a => String(a).includes('/run/aikb-net')));
+
+    // Isolation telemetry reports docker_persistent + tar.gz snapshot format
+    const status = dockerAdapter.getIsolationStatus();
+    assert.equal(status.isolationTier, 'docker_persistent');
+    assert.equal(status.dockerAvailable, true);
+    assert.equal(status.defaultNetworkPolicy, 'offline');
+    assert.equal(status.snapshotFormat, 'tar.gz');
+
+    // Hibernation removes persistent container and builds tar.gz snapshot
+    const hib = await dockerAdapter.hibernate('study1');
+    assert.equal(hib.ok, true);
+    sbx.dispose();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

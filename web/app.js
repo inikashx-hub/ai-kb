@@ -870,8 +870,14 @@ let serverProjectHealth = {
   serverAiAvailable: false,
   backgroundJobsAvailable: false,
   chromiumReady: false,
+  browserPool: null,
   sandboxReady: false,
-  sandboxMode: "container_isolated",
+  sandboxMode: "unisolated_dev",
+  isolationTier: "unisolated_dev",
+  dockerAvailable: false,
+  bwrapAvailable: false,
+  defaultNetworkPolicy: "offline",
+  snapshotFormat: "tar.gz",
   profilesPersistent: false,
   companionOptional: true,
   model: "gemini-4-hydrogen",
@@ -884,8 +890,14 @@ async function checkServerProjectHealth(force = false) {
       serverAiAvailable: false,
       backgroundJobsAvailable: false,
       chromiumReady: false,
+      browserPool: null,
       sandboxReady: false,
       sandboxMode: "browser_only",
+      isolationTier: "browser_only",
+      dockerAvailable: false,
+      bwrapAvailable: false,
+      defaultNetworkPolicy: "offline",
+      snapshotFormat: "tar.gz",
       profilesPersistent: false,
       companionOptional: true,
       model: "gemini-4-hydrogen",
@@ -904,8 +916,14 @@ async function checkServerProjectHealth(force = false) {
         mcpAvailable: Boolean(j.mcpAvailable ?? true),
         browserRunner: j.browserRunner || null,
         chromiumReady: Boolean(j.chromiumReady),
+        browserPool: j.browserPool && typeof j.browserPool === "object" ? j.browserPool : null,
         sandboxReady: Boolean(j.sandboxReady),
-        sandboxMode: j.sandboxMode || "container_isolated",
+        sandboxMode: j.sandboxMode || "unisolated_dev",
+        isolationTier: j.isolationTier || (j.sandboxMode === "docker_sibling" ? "docker_persistent" : j.sandboxMode === "bwrap_namespace" ? "linux_bwrap" : "unisolated_dev"),
+        dockerAvailable: Boolean(j.dockerAvailable),
+        bwrapAvailable: Boolean(j.bwrapAvailable),
+        defaultNetworkPolicy: j.defaultNetworkPolicy || "offline",
+        snapshotFormat: j.snapshotFormat || "tar.gz",
         profilesPersistent: Boolean(j.profilesPersistent),
         companionOptional: j.companionOptional !== false,
         workspaceOAuthConfigured: Boolean(j.workspaceOAuthConfigured),
@@ -922,8 +940,14 @@ async function checkServerProjectHealth(force = false) {
     mcpAvailable: false,
     browserRunner: null,
     chromiumReady: false,
+    browserPool: null,
     sandboxReady: false,
     sandboxMode: "unknown",
+    isolationTier: "unknown",
+    dockerAvailable: false,
+    bwrapAvailable: false,
+    defaultNetworkPolicy: "offline",
+    snapshotFormat: "tar.gz",
     profilesPersistent: false,
     companionOptional: true,
     workspaceOAuthConfigured: false,
@@ -6953,30 +6977,52 @@ function renderDeploySection() {
 
   const r = deployReadiness || buildRuntimeReadinessSummary({
     browserCap: { browserRunner: serverProjectHealth.browserRunner || "http-fallback" },
+    browserPool: serverProjectHealth.browserPool || null,
     sandboxReady: Boolean(serverProjectHealth.sandboxReady ?? true),
+    sandboxIsolation: {
+      isolationTier: serverProjectHealth.isolationTier || "unisolated_dev",
+      dockerAvailable: Boolean(serverProjectHealth.dockerAvailable),
+      bwrapAvailable: Boolean(serverProjectHealth.bwrapAvailable),
+      defaultNetworkPolicy: serverProjectHealth.defaultNetworkPolicy || "offline",
+      snapshotFormat: serverProjectHealth.snapshotFormat || "tar.gz",
+    },
     schedulerEnabled: serverProjectHealth.workerSchedulerActive ?? true,
   });
 
   if (summaryEl) {
-    const browserTxt = r.chromiumReady ? "Chromium Ready" : "HTTP Fallback";
-    const sandboxTxt = r.sandboxMode === "docker_sibling" ? "Docker Sandbox" : "Subprocess Sandbox";
+    const warmCount = Number(r.browserPool?.warmCount || 0);
+    const browserTxt = r.chromiumReady
+      ? (warmCount > 0 ? `Chromium Warm (${warmCount})` : "Chromium Ready")
+      : "HTTP Fallback";
+    const sandboxTxt = r.sandboxMode === "docker_sibling"
+      ? "Docker Sandbox"
+      : r.sandboxMode === "bwrap_namespace"
+        ? "bwrap Namespace"
+        : "Subprocess (Dev)";
     const schedTxt = r.workerSchedulerActive ? "Scheduler Active" : "Scheduler Off";
     summaryEl.textContent = `${browserTxt} · ${sandboxTxt} · ${schedTxt}`;
   }
 
   if (gridEl) {
+    const warmCount = Number(r.browserPool?.warmCount || 0);
     const cards = [
       {
         label: "Browser Engine",
-        value: r.chromiumReady ? "Chromium Ready" : "Fallback Mode",
+        value: r.chromiumReady ? (warmCount > 0 ? `Warm (${warmCount})` : "Chromium Ready") : "Fallback Mode",
         tone: r.chromiumReady ? "ok" : "warn",
         sub: r.chromePath ? r.chromePath.split("/").slice(-1)[0] : r.browserRunner,
       },
       {
         label: "Code Sandbox",
-        value: r.sandboxReady ? (r.sandboxMode === "docker_sibling" ? "Docker Image" : "Subprocess") : "Unavailable",
-        tone: r.sandboxReady ? "ok" : "warn",
-        sub: r.dockerImage || "Node + Python 3",
+        value: !r.sandboxReady
+          ? "Unavailable"
+          : r.sandboxMode === "docker_sibling"
+            ? "Docker Container"
+            : r.sandboxMode === "bwrap_namespace"
+              ? "bwrap Namespace"
+              : "Dev Subprocess",
+        tone: r.sandboxReady && (r.sandboxMode === "docker_sibling" || r.sandboxMode === "bwrap_namespace") ? "ok" : "warn",
+        sub: `${r.dockerImage || "Node + Python 3"} · ${r.defaultNetworkPolicy || "offline"} · ${r.snapshotFormat || "tar.gz"}`,
       },
       {
         label: "Worker Scheduler",
@@ -13598,10 +13644,16 @@ function renderSandboxArtifactRunner(viewer, artifact = null, runnerOpts = {}) {
       : "Empty (/aikb-scratch/" + activeThreadId.slice(0, 18) + ")";
   const confirmChecked = !loadSandboxAutoRun();
 
+  const tierTag = serverProjectHealth.isolationTier === "docker_persistent"
+    ? "Docker"
+    : serverProjectHealth.isolationTier === "linux_bwrap"
+      ? "bwrap"
+      : "Dev";
+  const netTag = serverProjectHealth.defaultNetworkPolicy === "egress_proxy" ? "SSRF Proxy" : "Offline";
   const runtimeBadge = isCloudVm
     ? (sandboxRunnerDraft.language === "python"
-        ? "Cloud VM · Persistent Python 3 · /workspace"
-        : "Cloud VM · Persistent Node.js · /workspace")
+        ? `Cloud VM (${tierTag}) · Python 3 · ${netTag} · tar.gz`
+        : `Cloud VM (${tierTag}) · Node --permission · ${netTag} · tar.gz`)
     : (sandboxRunnerDraft.language === "python"
         ? "Browser Tier-0 · Python 3 WASM · No Net"
         : "Browser Tier-0 · JS ES2022 Worker · No DOM/Net");
@@ -28004,16 +28056,31 @@ function renderContainerRuntimeStatus() {
   }
   const chromOk = Boolean(serverProjectHealth.chromiumReady);
   const sbxOk = Boolean(serverProjectHealth.sandboxReady);
+  const tier = serverProjectHealth.isolationTier || serverProjectHealth.sandboxMode;
+  const isoOk = tier === "docker_persistent" || tier === "linux_bwrap" || serverProjectHealth.sandboxMode === "docker_sibling" || serverProjectHealth.sandboxMode === "bwrap_namespace";
   if (badgeEl) {
-    badgeEl.textContent = chromOk && sbxOk ? "READY" : sbxOk ? "NO CHROMIUM" : "DEGRADED";
-    badgeEl.className = chromOk && sbxOk ? "meta-tag ok" : "meta-tag warn";
+    badgeEl.textContent = !sbxOk
+      ? "DEGRADED"
+      : !isoOk
+        ? "DEV FALLBACK"
+        : chromOk
+          ? "READY"
+          : "NO CHROMIUM";
+    badgeEl.className = chromOk && sbxOk && isoOk ? "meta-tag ok" : "meta-tag warn";
   }
   if (lineEl) {
-    const modeLabel = serverProjectHealth.sandboxMode === "docker_sibling" ? "Docker Sandbox" : "Container Isolated";
+    const modeLabel = tier === "docker_persistent" || serverProjectHealth.sandboxMode === "docker_sibling"
+      ? "Docker Persistent"
+      : tier === "linux_bwrap" || serverProjectHealth.sandboxMode === "bwrap_namespace"
+        ? "bwrap Namespace"
+        : "Dev Subprocess (Unisolated)";
+    const netLabel = serverProjectHealth.defaultNetworkPolicy === "egress_proxy" ? "SSRF Proxy" : "Offline";
     const profLabel = serverProjectHealth.profilesPersistent ? "Persistent Browser Profiles" : "Ephemeral Browser Profiles";
+    const warmCount = Number(serverProjectHealth.browserPool?.warmCount || 0);
+    const chromLabel = warmCount > 0 ? `Chromium Warm (${warmCount})` : "Chromium Ready";
     lineEl.textContent = chromOk
-      ? `${modeLabel} · Persistent Chromium Ready · ${profLabel}`
-      : `${modeLabel} · Chromium missing (explicit HTTP fallback consent required)`;
+      ? `${modeLabel} (${netLabel} · ${serverProjectHealth.snapshotFormat || "tar.gz"}) · ${chromLabel} · ${profLabel}`
+      : `${modeLabel} (${netLabel} · ${serverProjectHealth.snapshotFormat || "tar.gz"}) · Chromium missing (HTTP fallback consent required)`;
   }
 }
 

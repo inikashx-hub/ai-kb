@@ -14,6 +14,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     AIKB_SCHEDULER_INTERVAL_MS=20000
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
+      bubblewrap \
       ca-certificates \
       chromium \
       curl \

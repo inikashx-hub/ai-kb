@@ -108,6 +108,11 @@ import {
   validateVmToolArgs,
 } from "../../web/lib/sandbox-core.mjs";
 import {
+  buildUstarTar,
+  isLikelyUtf8TextBytes,
+  parseUstarTar,
+} from "../../web/lib/sandbox-archive-core.mjs";
+import {
   DEFAULT_MAX_CONCURRENT_RUNS,
   DEFAULT_MAX_RUN_STEPS,
   DEFAULT_RUN_SLICE_ROUNDS,
@@ -230,7 +235,9 @@ import {
 const VALID_JOB_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const VALID_RUN_ID_RE = /^[a-zA-Z0-9_-]{6,80}$/;
 const WORKSPACE_SNAPSHOT_VAULT_KEY = "workspace/vm-snapshots/default.json";
+const WORKSPACE_ARCHIVE_VAULT_KEY = "workspace/vm-snapshots/default.tar.gz.enc";
 const MAX_WORKER_VM_FILE_BYTES = 256 * 1024;
+const MAX_WORKER_VM_BINARY_BYTES = 4 * 1024 * 1024;
 const VALID_SHARE_TOKEN_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 const DEFAULT_PAGES_ORIGIN = "https://inikashx-hub.github.io/ai-kb";
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -1257,6 +1264,12 @@ export class WorkspaceDO {
       CREATE TABLE IF NOT EXISTS workspace_files (
         path TEXT PRIMARY KEY,
         content TEXT NOT NULL DEFAULT '',
+        bytes INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS workspace_blobs (
+        path TEXT PRIMARY KEY,
+        data_b64 TEXT NOT NULL DEFAULT '',
         bytes INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL
       );
@@ -3581,13 +3594,129 @@ export class WorkspaceDO {
     return { ok: true, relPath: norm };
   }
 
+  async gzipBytes(u8) {
+    if (typeof CompressionStream === "function") {
+      const cs = new CompressionStream("gzip");
+      const writer = cs.writable.getWriter();
+      await writer.write(u8);
+      await writer.close();
+      return new Uint8Array(await new Response(cs.readable).arrayBuffer());
+    }
+    const { gzipSync } = await import("node:zlib");
+    return new Uint8Array(gzipSync(u8));
+  }
+
+  async gunzipBytes(gzU8) {
+    if (typeof DecompressionStream === "function") {
+      const ds = new DecompressionStream("gzip");
+      const writer = ds.writable.getWriter();
+      await writer.write(gzU8);
+      await writer.close();
+      return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+    }
+    const { gunzipSync } = await import("node:zlib");
+    return new Uint8Array(gunzipSync(gzU8));
+  }
+
+  bytesToBase64(u8) {
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < u8.length; i += chunk) {
+      bin += String.fromCharCode(...u8.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  base64ToBytes(b64) {
+    const bin = atob(String(b64 || "").trim());
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async packWorkspaceTarGz() {
+    const textRows = this.sql.exec("SELECT path, content, updated_at FROM workspace_files ORDER BY path ASC").toArray();
+    const blobRows = this.sql.exec("SELECT path, data_b64, updated_at FROM workspace_blobs ORDER BY path ASC").toArray();
+    const entries = [];
+    for (const r of textRows) {
+      entries.push({
+        path: r.path,
+        data: enc.encode(String(r.content || "")),
+        mtimeMs: Date.parse(r.updated_at || "") || Date.now(),
+      });
+    }
+    for (const b of blobRows) {
+      try {
+        entries.push({
+          path: b.path,
+          data: this.base64ToBytes(b.data_b64),
+          mtimeMs: Date.parse(b.updated_at || "") || Date.now(),
+        });
+      } catch {}
+    }
+    const tar = buildUstarTar(entries);
+    return this.gzipBytes(tar);
+  }
+
+  async restoreWorkspaceFromTarGz(gzBytes) {
+    const tar = await this.gunzipBytes(gzBytes instanceof Uint8Array ? gzBytes : new Uint8Array(gzBytes));
+    const entries = parseUstarTar(tar);
+    let restored = 0;
+    let binaryCount = 0;
+    for (const e of entries) {
+      const check = this.resolveSafeWorkerPath(e.path);
+      if (!check.ok || !check.relPath) continue;
+      const updatedAt = new Date(e.mtimeMs || Date.now()).toISOString();
+      if (isLikelyUtf8TextBytes(e.data) && e.bytes <= MAX_WORKER_VM_FILE_BYTES) {
+        const text = new TextDecoder().decode(e.data);
+        this.sql.exec(
+          "INSERT INTO workspace_files (path, content, bytes, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET content=excluded.content, bytes=excluded.bytes, updated_at=excluded.updated_at",
+          check.relPath,
+          text,
+          e.bytes,
+          updatedAt
+        );
+        this.sql.exec("DELETE FROM workspace_blobs WHERE path = ?", check.relPath);
+      } else if (e.bytes <= MAX_WORKER_VM_BINARY_BYTES) {
+        this.sql.exec(
+          "INSERT INTO workspace_blobs (path, data_b64, bytes, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET data_b64=excluded.data_b64, bytes=excluded.bytes, updated_at=excluded.updated_at",
+          check.relPath,
+          this.bytesToBase64(e.data),
+          e.bytes,
+          updatedAt
+        );
+        this.sql.exec("DELETE FROM workspace_files WHERE path = ?", check.relPath);
+        binaryCount += 1;
+      }
+      restored += 1;
+    }
+    return { restoredCount: restored, binaryCount };
+  }
+
   async hydrateWorkspaceFromVault({ force = false } = {}) {
     if (!force) {
-      const cntRows = this.sql.exec("SELECT COUNT(*) AS cnt FROM workspace_files").toArray();
-      if (Number(cntRows?.[0]?.cnt || 0) > 0) {
+      const cntText = this.sql.exec("SELECT COUNT(*) AS cnt FROM workspace_files").toArray();
+      const cntBlob = this.sql.exec("SELECT COUNT(*) AS cnt FROM workspace_blobs").toArray();
+      if (Number(cntText?.[0]?.cnt || 0) + Number(cntBlob?.[0]?.cnt || 0) > 0) {
         return { ok: true, restoredCount: 0, alreadyPopulated: true };
       }
     }
+
+    // Prefer binary-safe tar.gz archive in B2/R2 Vault
+    const tarResp = await callB2Vault(this.env, WORKSPACE_ARCHIVE_VAULT_KEY, { method: "GET" }).catch(() => null);
+    if (tarResp && tarResp.ok) {
+      try {
+        const rawBytes = new Uint8Array(await tarResp.arrayBuffer());
+        if (rawBytes.byteLength > 0) {
+          const out = await this.restoreWorkspaceFromTarGz(rawBytes);
+          if (out.restoredCount > 0) {
+            this.setMeta("vmLastHydratedAt", new Date().toISOString(), new Date().toISOString());
+            return { ok: true, format: "tar.gz", ...out };
+          }
+        }
+      } catch {}
+    }
+
     const resp = await callB2Vault(this.env, WORKSPACE_SNAPSHOT_VAULT_KEY, { method: "GET" }).catch(() => null);
     if (!resp || resp.status === 404 || !resp.ok) {
       return { ok: true, restoredCount: 0 };
@@ -3613,30 +3742,61 @@ export class WorkspaceDO {
       restoredCount += 1;
     }
     if (restoredCount > 0) this.setMeta("vmLastHydratedAt", nowIso, nowIso);
-    return { ok: true, restoredCount };
+    return { ok: true, format: "json_legacy", restoredCount };
   }
 
   async snapshotWorkspaceToVault() {
     const rows = this.sql.exec("SELECT path, content, bytes, updated_at FROM workspace_files ORDER BY path ASC").toArray();
+    const blobRows = this.sql.exec("SELECT path, bytes, updated_at FROM workspace_blobs ORDER BY path ASC").toArray();
+    const snapshotAt = new Date().toISOString();
+
+    let gzBytes = null;
+    try {
+      gzBytes = await this.packWorkspaceTarGz();
+    } catch {}
+
+    let tarResp = null;
+    if (gzBytes) {
+      tarResp = await callB2Vault(this.env, WORKSPACE_ARCHIVE_VAULT_KEY, {
+        method: "PUT",
+        body: gzBytes,
+        contentType: "application/gzip",
+      }).catch(() => null);
+    }
+
     const files = {};
     for (const r of rows) {
       files[r.path] = { content: String(r.content || ""), bytes: Number(r.bytes || 0), updatedAt: r.updated_at };
     }
-    const snapshotAt = new Date().toISOString();
-    const payload = { version: 1, workspaceId: "default", snapshotAt, files };
+    const payload = {
+      version: 2,
+      format: gzBytes ? "tar.gz" : "json",
+      workspaceId: "default",
+      snapshotAt,
+      binaryCount: blobRows.length,
+      files,
+    };
     const resp = await callB2Vault(this.env, WORKSPACE_SNAPSHOT_VAULT_KEY, {
       method: "PUT",
       body: JSON.stringify(payload),
       contentType: "application/json; charset=utf-8",
     }).catch(() => null);
-    if (resp && resp.ok) {
+    if ((tarResp && tarResp.ok) || (resp && resp.ok)) {
       this.setMeta("vmLastSnapshotAt", snapshotAt, snapshotAt);
-      return { ok: true, workspaceId: "default", fileCount: rows.length, vaultKey: WORKSPACE_SNAPSHOT_VAULT_KEY, snapshotAt };
+      return {
+        ok: true,
+        format: tarResp?.ok ? "tar.gz" : "json",
+        workspaceId: "default",
+        fileCount: rows.length + blobRows.length,
+        binaryFileCount: blobRows.length,
+        vaultKey: tarResp?.ok ? WORKSPACE_ARCHIVE_VAULT_KEY : WORKSPACE_SNAPSHOT_VAULT_KEY,
+        snapshotAt,
+      };
     }
     return {
       ok: false,
       workspaceId: "default",
-      fileCount: rows.length,
+      fileCount: rows.length + blobRows.length,
       error: "B2 Vault unavailable for VM snapshot (files remain saved in Durable Object SQLite).",
     };
   }
@@ -3646,13 +3806,20 @@ export class WorkspaceDO {
     const check = this.resolveSafeWorkerPath(dirPath || ".", { allowRoot: true });
     if (!check.ok) return { ok: false, error: check.error };
     const prefix = check.relPath ? `${check.relPath}/` : "";
-    const rows = this.sql.exec("SELECT path, bytes, updated_at FROM workspace_files ORDER BY path ASC LIMIT 200").toArray();
+    const rows = this.sql.exec("SELECT path, bytes, updated_at FROM workspace_files ORDER BY path ASC LIMIT 500").toArray();
+    const blobRows = this.sql.exec("SELECT path, bytes, updated_at FROM workspace_blobs ORDER BY path ASC LIMIT 500").toArray();
     const files = [];
     for (const r of rows) {
       if (!prefix || r.path === check.relPath || r.path.startsWith(prefix)) {
-        files.push({ path: r.path, sizeBytes: Number(r.bytes || 0), updatedAt: r.updated_at });
+        files.push({ path: r.path, sizeBytes: Number(r.bytes || 0), binary: false, updatedAt: r.updated_at });
       }
     }
+    for (const b of blobRows) {
+      if (!prefix || b.path === check.relPath || b.path.startsWith(prefix)) {
+        files.push({ path: b.path, sizeBytes: Number(b.bytes || 0), binary: true, updatedAt: b.updated_at });
+      }
+    }
+    files.sort((a, b) => a.path.localeCompare(b.path));
     return {
       ok: true,
       workspaceId: "default",
@@ -3717,26 +3884,83 @@ export class WorkspaceDO {
     return this.writeWorkspaceFile(check.relPath, updated);
   }
 
-  async delegateToRemoteWorkerSandbox(payload) {
+  hasRemoteSandboxBinding() {
+    return Boolean(
+      (this.env.SANDBOX && typeof this.env.SANDBOX.fetch === "function") ||
+      String(this.env.SANDBOX_URL || "").trim()
+    );
+  }
+
+  async delegateToRemoteWorkerSandbox(payload, endpointPath = "/run") {
+    const cleanEndpoint = endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`;
+    const secret = String(this.env.SANDBOX_SECRET || this.env.WORKSPACE_AUTH_SECRET || "").trim();
+    const headers = {
+      "Content-Type": "application/json",
+      ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
+    };
     if (this.env.SANDBOX && typeof this.env.SANDBOX.fetch === "function") {
-      const resp = await this.env.SANDBOX.fetch("https://sandbox.internal/run", {
+      const resp = await this.env.SANDBOX.fetch(`https://sandbox.internal${cleanEndpoint}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(payload),
       });
       if (!resp.ok) throw new Error(`Remote Sandbox returned HTTP ${resp.status}`);
       return await resp.json();
     }
-    const urlStr = String(this.env.SANDBOX_URL || "").trim();
+    const urlStr = String(this.env.SANDBOX_URL || "").trim().replace(/\/+$/, "");
     if (urlStr) {
       const fetcher = typeof this.env.__FETCH_SANDBOX === "function" ? this.env.__FETCH_SANDBOX : fetch;
-      const resp = await fetcher(urlStr, {
+      const targetUrl = /\/(?:run|vm-tool)$/i.test(urlStr) ? urlStr : `${urlStr}${cleanEndpoint}`;
+      const resp = await fetcher(targetUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(payload),
       });
       if (!resp.ok) throw new Error(`Remote SANDBOX_URL returned HTTP ${resp.status}`);
       return await resp.json();
+    }
+    return null;
+  }
+
+  async delegateToRemoteBrowserRunner(endpointPath, payload) {
+    const cleanEndpoint = endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`;
+    const secret = String(this.env.SANDBOX_SECRET || this.env.WORKSPACE_AUTH_SECRET || "").trim();
+    const headers = {
+      "Content-Type": "application/json",
+      ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
+    };
+    if (this.env.SANDBOX && typeof this.env.SANDBOX.fetch === "function") {
+      const resp = await this.env.SANDBOX.fetch(`https://sandbox.internal${cleanEndpoint}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok) {
+        if (resp.status === 422 && data && data.ok === false) return data;
+        const err = new Error(data?.error || `Remote Sandbox browser returned HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
+      }
+      return data;
+    }
+    const rawUrl = String(this.env.SANDBOX_URL || "").trim().replace(/\/+$/, "");
+    if (rawUrl) {
+      const baseUrl = rawUrl.replace(/\/(?:run|vm-tool)$/i, "");
+      const fetcher = typeof this.env.__FETCH_SANDBOX === "function" ? this.env.__FETCH_SANDBOX : fetch;
+      const resp = await fetcher(`${baseUrl}${cleanEndpoint}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok) {
+        if (resp.status === 422 && data && data.ok === false) return data;
+        const err = new Error(data?.error || `Remote SANDBOX_URL browser returned HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
+      }
+      return data;
     }
     return null;
   }
@@ -3814,16 +4038,43 @@ export class WorkspaceDO {
     if (cmd === "mkdir") {
       return { ok: true, cmd, exitCode: 0, stdout: "", stderr: "" };
     }
-    const remote = await this.delegateToRemoteWorkerSandbox({ type: "exec", cmd, args: subArgs }).catch((e) => ({
-      ok: false,
-      error: String(e?.message || "Remote container exec failed"),
-    }));
-    if (remote) return remote;
+    const hasRemote = Boolean(
+      (this.env.SANDBOX && typeof this.env.SANDBOX.fetch === "function") ||
+      String(this.env.SANDBOX_URL || "").trim()
+    );
+    if (hasRemote) {
+      await this.hydrateWorkspaceFromVault();
+      let workspaceSnapshotB64 = "";
+      try {
+        workspaceSnapshotB64 = this.bytesToBase64(await this.packWorkspaceTarGz());
+      } catch {}
+      const remote = await this.delegateToRemoteWorkerSandbox(
+        {
+          type: "exec",
+          workspaceId: "default",
+          toolName: "vm_exec",
+          args: { command: cmd, args: subArgs, cwd: v.cwd || "", timeoutMs: v.timeoutMs },
+          cmd,
+          workspaceSnapshotB64,
+          includeArchiveB64: true,
+        },
+        "/vm-tool"
+      ).catch((e) => ({
+        ok: false,
+        error: String(e?.message || "Remote container exec failed"),
+      }));
+      if (remote) {
+        if (typeof remote.archiveB64 === "string" && remote.archiveB64.trim()) {
+          await this.restoreWorkspaceFromTarGz(this.base64ToBytes(remote.archiveB64)).catch(() => {});
+        }
+        return remote;
+      }
+    }
     return {
       ok: false,
       cmd,
       exitCode: 1,
-      error: `Command "${cmd}" requires a connected container binding (SANDBOX / SANDBOX_URL) on Cloudflare Worker or local Express Cloud VM.`,
+      error: `Command "${cmd}" requires a connected Sandbox Runner (SANDBOX / SANDBOX_URL) or paired Companion Node on Cloudflare Worker.`,
     };
   }
 
@@ -3919,29 +4170,45 @@ export class WorkspaceDO {
 
   async executeRemoteWorkerSandboxDirect(lang, args = {}) {
     const t0 = Date.now();
-    const remote = await this.delegateToRemoteWorkerSandbox({
-      type: "code",
-      language: lang,
-      code: String(args?.code || ""),
-      inputJson: args?.inputJson ? String(args.inputJson) : "",
-    }).catch((err) => ({ ok: false, error: String(err?.message || "Remote sandbox execution failed") }));
+    await this.hydrateWorkspaceFromVault();
+    let workspaceSnapshotB64 = "";
+    try {
+      workspaceSnapshotB64 = this.bytesToBase64(await this.packWorkspaceTarGz());
+    } catch {}
+    const remote = await this.delegateToRemoteWorkerSandbox(
+      {
+        type: "code",
+        workspaceId: "default",
+        language: lang,
+        code: String(args?.code || ""),
+        inputFiles: args?.inputFiles && typeof args.inputFiles === "object" ? args.inputFiles : undefined,
+        inputJson: args?.inputJson ? String(args.inputJson) : "",
+        allowNetwork: Boolean(args?.allowNetwork),
+        timeoutMs: args?.timeoutMs,
+        workspaceSnapshotB64,
+        includeArchiveB64: true,
+      },
+      "/run"
+    ).catch((err) => ({ ok: false, error: String(err?.message || "Remote sandbox execution failed") }));
     if (remote) {
       const sanitized = sanitizeSandboxResult(remote, {
         toolName: lang === "javascript" ? "wasm_run_js" : "wasm_run_python",
         language: lang,
       });
-      if (Array.isArray(remote.createdFilesContent)) {
+      if (typeof remote.archiveB64 === "string" && remote.archiveB64.trim()) {
+        await this.restoreWorkspaceFromTarGz(this.base64ToBytes(remote.archiveB64)).catch(() => {});
+      } else if (Array.isArray(remote.createdFilesContent)) {
         for (const f of remote.createdFilesContent) {
           if (f?.path) await this.writeWorkspaceFile(f.path, String(f.content ?? "")).catch(() => {});
         }
       }
-      return { ...sanitized, runtime: "cloudflare_container" };
+      return { ...sanitized, runtime: remote.runtime || "cloudflare_container" };
     }
     return sanitizeSandboxResult(
       {
         ok: false,
         language: lang,
-        error: `Cloudflare Worker isolate cannot spawn ${lang} without a Companion Node tunnel or SANDBOX container binding; use vm_write_file/vm_read_file or connect a Companion Node.`,
+        error: `Cloudflare Worker isolate cannot spawn ${lang} without a Remote Sandbox Runner (SANDBOX_URL / SANDBOX) or paired Companion Node tunnel.`,
         durationMs: Date.now() - t0,
       },
       { toolName: lang === "javascript" ? "wasm_run_js" : "wasm_run_python", language: lang }
@@ -6606,13 +6873,30 @@ export class WorkspaceDO {
       if (fc.name === "web_browse_extract") {
         try {
           let webRes = null;
+          let browserTransport = "edge";
+          const extractPayload = {
+            url: finalArgs?.url,
+            selector: finalArgs?.selector,
+            sessionId: finalArgs?.sessionId || "",
+            keepSession: Boolean(finalArgs?.keepSession),
+            workspaceId: "default",
+            maxChars: Number(finalArgs?.maxChars) || 12000,
+          };
           if (canUseCompanionBrowser) {
             try {
-              webRes = await this.companionManager.runBrowserExtract({
-                url: finalArgs?.url,
-                selector: finalArgs?.selector,
-                maxChars: Number(finalArgs?.maxChars) || 12000,
+              webRes = await this.companionManager.runBrowserExtract(extractPayload);
+              if (webRes?.ok) browserTransport = "companion";
+            } catch {
+              webRes = null;
+            }
+          }
+          if ((!webRes || !webRes.ok) && this.hasRemoteSandboxBinding()) {
+            try {
+              webRes = await this.delegateToRemoteBrowserRunner("/api/browser/run", {
+                ...extractPayload,
+                allowHttpFallback: Boolean(finalArgs?.allowHttpFallback),
               });
+              if (webRes?.ok) browserTransport = "remote";
             } catch {
               webRes = null;
             }
@@ -6623,6 +6907,7 @@ export class WorkspaceDO {
               signal,
               allowLoopbackForTest: this.env.ALLOW_LOCAL_MCP_TEST === "1",
             });
+            browserTransport = "edge";
           }
           const scan = await this.sanitizeWorkerInboundText(webRes.textMarkdown, {
             sourceKind: "web",
@@ -6633,11 +6918,16 @@ export class WorkspaceDO {
           if (scan.flagged || scan.blockedByAudit) {
             turnTaintedReasons.push(`Web (${webRes.url}): ${scan.reasons?.join(", ") || "sanitized"}`);
           }
+          const defaultRunner = browserTransport === "companion"
+            ? "companion"
+            : browserTransport === "remote"
+              ? "playwright"
+              : "http-fallback";
           const cited = formatWebCitationSource({
             url: webRes.url,
             title: webRes.title,
             text: scan.text || webRes.textMarkdown,
-            runner: webRes.runner || (canUseCompanionBrowser ? "companion" : "http-fallback"),
+            runner: webRes.runner || defaultRunner,
             existingSources: toolCtx.citedSources,
           });
           toolCtx.citedSources = cited.allSources;
@@ -6654,6 +6944,7 @@ export class WorkspaceDO {
           let takeoverPaused = null;
           if (isAutonomous && loginWall?.detected) {
             const parked = this.openOrParkTakeoverSession({
+              sessionId: webRes.sessionId || finalArgs?.sessionId || "",
               runId: activeRunId,
               jobId,
               threadId,
@@ -6671,6 +6962,7 @@ export class WorkspaceDO {
               title: webRes.title,
             };
           }
+          const resolvedSessionId = takeoverPaused?.session?.sessionId || webRes.sessionId || finalArgs?.sessionId || "";
           upsertToolRecord({
             id: callId,
             name: fc.name,
@@ -6678,8 +6970,12 @@ export class WorkspaceDO {
             status: takeoverPaused ? "paused_takeover" : "done",
             summary: takeoverPaused
               ? `Paused at login/2FA wall (${webRes.url})`
-              : `Web (${canUseCompanionBrowser ? "companion" : "edge"}): ${String(webRes.title || webRes.url).slice(0, 36)}${cited.citeKey ? ` [${cited.citeKey}]` : ""}${scan.flagged ? " (sanitized)" : ""}`,
-            layerLabel: canUseCompanionBrowser ? "Companion · Browser" : "Web · Edge Fetch",
+              : `Web (${browserTransport}): ${String(webRes.title || webRes.url).slice(0, 36)}${cited.citeKey ? ` [${cited.citeKey}]` : ""}${scan.flagged ? " (sanitized)" : ""}`,
+            layerLabel: browserTransport === "companion"
+              ? "Companion · Browser"
+              : browserTransport === "remote"
+                ? "Remote · Chromium"
+                : "Web · Edge Fetch",
             durationMs: Date.now() - t0,
             addedCiteKeys: cited.addedSources.map((s) => s.citeKey).filter(Boolean),
           });
@@ -6695,11 +6991,13 @@ export class WorkspaceDO {
                     citeKey: cited.citeKey,
                     url: webRes.url,
                     title: webRes.title,
-                    runner: webRes.runner || (canUseCompanionBrowser ? "companion" : "http-fallback"),
+                    runner: webRes.runner || defaultRunner,
+                    ...(webRes.reusedLivePage ? { reusedLivePage: true } : {}),
+                    ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
                     content: scan.wrappedText || webRes.textMarkdown,
                     ...(scan.flagged ? { securityNotice: scan.auditReason || scan.reasons.join("; ") } : {}),
                     interactiveElements: webRes.interactiveElements?.slice(0, 12) || [],
-                    ...(takeoverPaused ? { takeoverRequired: true, sessionId: takeoverPaused.session?.sessionId } : {}),
+                    ...(takeoverPaused ? { takeoverRequired: true } : {}),
                   },
                 },
               },
@@ -6882,19 +7180,62 @@ export class WorkspaceDO {
         }
       }
 
-      if (canUseCompanionBrowser) {
+      const canUseRemoteBrowser = !canUseCompanionBrowser && this.hasRemoteSandboxBinding();
+      if (canUseCompanionBrowser || canUseRemoteBrowser) {
+        const transportLabel = canUseCompanionBrowser ? "Companion · Browser" : "Remote · Chromium";
+        const defaultRunner = canUseCompanionBrowser ? "companion" : "playwright";
         try {
-          const stepRes = await this.companionManager.runBrowserStep({
+          const stepPayload = {
             url: finalArgs?.url,
             action: finalArgs?.action,
             selector: finalArgs?.selector,
             somId: Number(finalArgs?.somId || 0),
             backendNodeId: Number(finalArgs?.backendNodeId || 0),
-            text: finalArgs?.text,
-            key: finalArgs?.key,
-            maxChars: finalArgs?.maxChars,
+            x: finalArgs?.x ?? null,
+            y: finalArgs?.y ?? null,
+            key: finalArgs?.key ?? "",
+            deltaX: Number(finalArgs?.deltaX || 0),
+            deltaY: Number(finalArgs?.deltaY || 0),
+            sessionId: finalArgs?.sessionId || "",
+            workspaceId: "default",
+            navigate: finalArgs?.navigate,
+            value: finalArgs?.value ?? finalArgs?.text ?? "",
             approved: Boolean(decisionOverride?.approved),
-          });
+            submitConfirm: Boolean(finalArgs?.submitConfirm),
+            maxChars: Number(finalArgs?.maxChars) || 10000,
+          };
+          const stepRes = canUseCompanionBrowser
+            ? await this.companionManager.runBrowserStep(stepPayload)
+            : await this.delegateToRemoteBrowserRunner("/api/browser/step", stepPayload);
+          if (!stepRes?.ok) {
+            const errMsg = String(stepRes?.error || "Interactive browser step failed");
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: finalArgs,
+              status: "error",
+              summary: errMsg.slice(0, 72),
+              layerLabel: transportLabel,
+              durationMs: Date.now() - t0,
+              addedCiteKeys: [],
+            });
+            return {
+              responsePart: {
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: {
+                    result: {
+                      ok: false,
+                      runner: stepRes?.runner || defaultRunner,
+                      ...(stepRes?.sessionId || finalArgs?.sessionId ? { sessionId: stepRes?.sessionId || finalArgs?.sessionId } : {}),
+                      error: errMsg,
+                    },
+                  },
+                },
+              },
+            };
+          }
           const scan = await this.sanitizeWorkerInboundText(stepRes.textMarkdown || "", {
             sourceKind: "web",
             sourceName: stepRes.url || finalArgs?.url,
@@ -6908,7 +7249,7 @@ export class WorkspaceDO {
             url: stepRes.url || finalArgs?.url,
             title: stepRes.title || "",
             text: scan.text || stepRes.textMarkdown || "",
-            runner: stepRes.runner || "companion",
+            runner: stepRes.runner || defaultRunner,
             existingSources: toolCtx.citedSources,
           });
           toolCtx.citedSources = cited.allSources;
@@ -6925,6 +7266,7 @@ export class WorkspaceDO {
           let takeoverPaused = null;
           if (isAutonomous && loginWall?.detected) {
             const parked = this.openOrParkTakeoverSession({
+              sessionId: stepRes.sessionId || finalArgs?.sessionId || "",
               runId: activeRunId,
               jobId,
               threadId,
@@ -6942,6 +7284,7 @@ export class WorkspaceDO {
               title: stepRes.title,
             };
           }
+          const resolvedSessionId = takeoverPaused?.session?.sessionId || stepRes.sessionId || finalArgs?.sessionId || "";
           upsertToolRecord({
             id: callId,
             name: fc.name,
@@ -6950,7 +7293,7 @@ export class WorkspaceDO {
             summary: decisionOverride?.standingRule
               ? `Auto-approved (${decisionOverride.standingRule.label}): Browser ${stepRes.action || "step"}`
               : `Browser ${stepRes.action || "step"}: ${String(stepRes.title || stepRes.url || "").slice(0, 32)}`,
-            layerLabel: decisionOverride?.standingRule ? "Standing Rule · Auto-Approved" : "Companion · Browser",
+            layerLabel: decisionOverride?.standingRule ? "Standing Rule · Auto-Approved" : transportLabel,
             durationMs: Date.now() - t0,
             addedCiteKeys: cited.addedSources.map((s) => s.citeKey).filter(Boolean),
           });
@@ -6966,43 +7309,46 @@ export class WorkspaceDO {
                     citeKey: cited.citeKey,
                     url: stepRes.url,
                     title: stepRes.title,
-                    runner: stepRes.runner || "companion",
+                    runner: stepRes.runner || defaultRunner,
+                    ...(stepRes.inputDispatch ? { inputDispatch: stepRes.inputDispatch } : {}),
+                    ...(stepRes.reusedLivePage ? { reusedLivePage: true } : {}),
+                    ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
                     content: scan.wrappedText || stepRes.textMarkdown || "",
                     interactiveElements: stepRes.interactiveElements || [],
-                    ...(takeoverPaused ? { takeoverRequired: true, sessionId: takeoverPaused.session?.sessionId } : {}),
+                    ...(takeoverPaused ? { takeoverRequired: true } : {}),
                   },
                 },
               },
             },
           };
         } catch (compErr) {
-          const msg = String(compErr?.message || "Companion browser step failed");
+          const msg = String(compErr?.message || "Browser interactive step failed");
           upsertToolRecord({
             id: callId,
             name: fc.name,
             args: finalArgs,
             status: "error",
             summary: msg.slice(0, 72),
-            layerLabel: "Companion · Browser",
+            layerLabel: transportLabel,
             durationMs: Date.now() - t0,
             addedCiteKeys: [],
           });
           return {
             responsePart: {
-              functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { ok: false, runner: "companion", error: msg } } },
+              functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { ok: false, runner: defaultRunner, error: msg } } },
             },
           };
         }
       }
 
-      // Interactive browser steps cannot click/type in pure Worker edge mode without a Companion Node
-      const msg = "Live interactive browser clicks/fills require a connected Companion Node or local Express Chromium runner.";
+      // Interactive browser steps cannot click/type in pure Worker edge mode without a Remote Sandbox Runner or Companion Node
+      const msg = "Live interactive browser clicks/fills require a connected Remote Sandbox Runner (SANDBOX / SANDBOX_URL) or paired Companion Node.";
       upsertToolRecord({
         id: callId,
         name: fc.name,
         args: finalArgs,
         status: "error",
-        summary: "Requires Companion Node or local Chromium",
+        summary: "Requires Sandbox Runner or Companion",
         layerLabel: "Browser · Fallback",
         durationMs: Date.now() - t0,
         addedCiteKeys: [],
@@ -10208,13 +10554,21 @@ export class WorkspaceDO {
       const body = await request.json().catch(() => ({}));
       try {
         const { decision } = this.selectWorkerSandboxRuntime({ isAutonomous: Boolean(body?.isAutonomous) });
+        const extractPayload = {
+          url: String(body?.url || ""),
+          selector: String(body?.selector || ""),
+          sessionId: String(body?.sessionId || ""),
+          keepSession: Boolean(body?.keepSession),
+          navigate: body?.navigate,
+          maxChars: Number(body?.maxChars) || 12000,
+          allowHttpFallback: Boolean(body?.allowHttpFallback),
+        };
         let out = null;
         if (decision.adapter === "companion_node" && this.companionManager.isAvailable()) {
-          out = await this.companionManager.runBrowserExtract({
-            url: String(body?.url || ""),
-            selector: String(body?.selector || ""),
-            maxChars: Number(body?.maxChars) || 12000,
-          }).catch(() => null);
+          out = await this.companionManager.runBrowserExtract(extractPayload).catch(() => null);
+        }
+        if ((!out || !out.ok) && this.hasRemoteSandboxBinding()) {
+          out = await this.delegateToRemoteBrowserRunner("/api/browser/run", extractPayload).catch(() => null);
         }
         if (!out || !out.ok) {
           out = await fetchWorkerPublicHtml(String(body?.url || ""), {
@@ -10239,16 +10593,79 @@ export class WorkspaceDO {
       }
     }
 
+    if ((pathname === "/api/edge/web/step" || pathname === "/api/browser/step") && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      try {
+        const { decision } = this.selectWorkerSandboxRuntime({ isAutonomous: Boolean(body?.isAutonomous) });
+        const stepPayload = {
+          url: String(body?.url || ""),
+          action: String(body?.action || "click"),
+          selector: String(body?.selector || ""),
+          somId: Number(body?.somId || 0),
+          backendNodeId: Number(body?.backendNodeId || 0),
+          x: body?.x ?? null,
+          y: body?.y ?? null,
+          key: String(body?.key || ""),
+          deltaX: Number(body?.deltaX || 0),
+          deltaY: Number(body?.deltaY || 0),
+          sessionId: String(body?.sessionId || ""),
+          navigate: body?.navigate,
+          value: body?.value ?? body?.text ?? "",
+          approved: body?.approved === true,
+          submitConfirm: body?.submitConfirm === true,
+          maxChars: Number(body?.maxChars) || 10000,
+        };
+        let out = null;
+        if (decision.adapter === "companion_node" && this.companionManager.isAvailable()) {
+          out = await this.companionManager.runBrowserStep(stepPayload);
+        } else if (this.hasRemoteSandboxBinding()) {
+          out = await this.delegateToRemoteBrowserRunner("/api/browser/step", stepPayload);
+        } else {
+          return jsonRes(
+            {
+              ok: false,
+              runner: "http-fallback",
+              error: "Interactive browser steps require a connected Remote Sandbox Runner (SANDBOX / SANDBOX_URL) or Companion Node.",
+            },
+            422
+          );
+        }
+        if (!out || !out.ok) {
+          return jsonRes(out || { ok: false, error: "Interactive browser step failed" }, 422);
+        }
+        const scan = await this.sanitizeWorkerInboundText(out.textMarkdown || "", {
+          sourceKind: "web",
+          sourceName: out.url || stepPayload.url,
+          maxChars: Number(body?.maxChars) || 10000,
+        });
+        return jsonRes({
+          ...out,
+          textMarkdown: scan.wrappedText || out.textMarkdown,
+          sanitizedText: scan.text || out.textMarkdown,
+          securityFlagged: scan.flagged,
+          ...(scan.flagged ? { securityNotice: scan.auditReason || scan.reasons.join("; ") } : {}),
+        });
+      } catch (err) {
+        return jsonRes({ error: String(err?.message || "Edge interactive step failed") }, err?.status || 500);
+      }
+    }
+
     if ((pathname === "/api/edge/web/preview" || pathname === "/api/browser/preview") && request.method === "POST") {
       const body = await request.json().catch(() => ({}));
       try {
         const { decision } = this.selectWorkerSandboxRuntime({ isAutonomous: Boolean(body?.isAutonomous) });
+        const previewPayload = {
+          url: String(body?.url || ""),
+          selector: String(body?.selector || ""),
+          sessionId: String(body?.sessionId || ""),
+          maxChars: Number(body?.maxChars) || 4000,
+        };
         let out = null;
         if (decision.adapter === "companion_node" && this.companionManager.isAvailable()) {
-          out = await this.companionManager.runBrowserExtract({
-            url: String(body?.url || ""),
-            maxChars: Number(body?.maxChars) || 4000,
-          }).catch(() => null);
+          out = await this.companionManager.runBrowserExtract(previewPayload).catch(() => null);
+        }
+        if ((!out || !out.ok) && this.hasRemoteSandboxBinding()) {
+          out = await this.delegateToRemoteBrowserRunner("/api/browser/preview", previewPayload).catch(() => null);
         }
         if (!out || !out.ok) {
           out = await fetchWorkerPublicHtml(String(body?.url || ""), {
@@ -10261,9 +10678,10 @@ export class WorkspaceDO {
           runner: out?.runner || "http-fallback",
           url: out?.url || String(body?.url || ""),
           title: out?.title || "",
+          ...(out?.sessionId ? { sessionId: out.sessionId } : {}),
           screenshotDataUrl: out?.screenshotDataUrl || "",
           interactiveElements: Array.isArray(out?.interactiveElements) ? out.interactiveElements : [],
-          ...(out?.screenshotDataUrl ? {} : { previewUnavailableReason: "Live visual rendering requires Companion Node or headless Chromium; extracted interactive DOM targets instead." }),
+          ...(out?.screenshotDataUrl ? {} : { previewUnavailableReason: "Live visual rendering requires Remote Chromium Runner, Companion Node, or Express Chromium; extracted interactive DOM targets instead." }),
         });
       } catch (err) {
         return jsonRes({ error: String(err?.message || "Edge web preview failed") }, err?.status || 500);
@@ -10482,12 +10900,21 @@ export default {
 
     // Health endpoint (non-sensitive)
     if ((pathname === "/api/edge/health" || pathname === "/api/project/health") && request.method === "GET") {
+      const hasRemoteSandbox = Boolean(
+        (env.SANDBOX && typeof env.SANDBOX.fetch === "function") ||
+        String(env.SANDBOX_URL || "").trim()
+      );
       return jsonRes(
         {
           ok: true,
           worker: "ai-kb-workspace",
           authRequired: true,
-          browserRunner: "http-fallback",
+          browserRunner: hasRemoteSandbox ? "remote-chromium" : "http-fallback",
+          chromiumReady: hasRemoteSandbox,
+          sandboxReady: hasRemoteSandbox,
+          remoteSandboxConfigured: hasRemoteSandbox,
+          sandboxMode: hasRemoteSandbox ? "remote_sandbox_runner" : "worker_sqlite_only",
+          snapshotFormat: "tar.gz",
           workspaceOAuthConfigured: true,
           workspaceVaultSupported: true,
           workspaceSlots: WORKSPACE_SLOTS.map((s) => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),

@@ -8,7 +8,9 @@ import {
   ChromiumUnavailableError,
   createBrowserSessionRuntime,
   detectBrowserCapability,
+  disposeAllWarmBrowsers,
   fetchPublicHtmlWithRedirectGuard,
+  getBrowserPoolStatus,
   pruneStaleBrowserProfiles,
   runWebBrowseExtract,
   runWebInteractiveStep,
@@ -209,3 +211,162 @@ test("server-browser P1: isSafePreviewImageDataUrl rejects SVG/scripts/oversized
   assert.equal(isSafePreviewImageDataUrl("https://evil.example/a.png"), false);
   assert.equal(isSafePreviewImageDataUrl("data:image/jpeg;base64," + "A".repeat(500000)), false);
 });
+
+test("server-browser Section 3: warm Chromium pool reuses browser contexts, preserves multi-step sessionId DOM/cookies, and dispatches native CDP inputs", async t => {
+  const cap = detectBrowserCapability();
+  if (cap.browserRunner !== "playwright" || !cap.executablePath) {
+    t.skip("Headless Chromium binary unavailable in test environment");
+    return;
+  }
+
+  t.after(async () => {
+    await disposeAllWarmBrowsers();
+  });
+
+  const tmpProfiles = fs.mkdtempSync(path.join(os.tmpdir(), "aikb-warm-sess-"));
+  const rt = createBrowserSessionRuntime({
+    profilesRoot: tmpProfiles,
+    allowLoopbackForTest: true,
+    idleTtlMs: 60_000,
+  });
+  t.after(async () => {
+    await rt.dispose();
+    fs.rmSync(tmpProfiles, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+
+  const srv = http.createServer((req, res) => {
+    if (req.url === "/spa") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html>
+        <html>
+          <head><title>Native CDP SPA</title></head>
+          <body style="min-height: 2200px; padding: 24px;">
+            <h1>SPA Step Test</h1>
+            <input id="nameInput" type="text" placeholder="Candidate Name" style="width:220px;height:32px;" />
+            <button id="applyBtn" type="button" style="width:120px;height:36px;">Apply</button>
+            <div id="eventLog">idle</div>
+            <div id="keyLog">nokey</div>
+            <div id="scrollPos">0</div>
+            <script>
+              document.cookie = "session_step=seed";
+              let count = 0;
+              const btn = document.getElementById("applyBtn");
+              const inp = document.getElementById("nameInput");
+              const log = document.getElementById("eventLog");
+              const klog = document.getElementById("keyLog");
+              let sawPointer = false;
+              let sawMouse = false;
+              btn.addEventListener("pointerdown", () => { sawPointer = true; });
+              btn.addEventListener("mousedown", () => { sawMouse = true; });
+              btn.addEventListener("click", () => {
+                count += 1;
+                log.textContent = "clicked:" + count + ":ptr=" + sawPointer + ":mouse=" + sawMouse + ":val=" + inp.value + ":ck=" + document.cookie;
+              });
+              btn.addEventListener("dblclick", () => {
+                log.textContent += ":dbl";
+              });
+              inp.addEventListener("keydown", e => {
+                if (e.key === "Enter") klog.textContent = "enter-pressed:" + inp.value;
+              });
+              window.addEventListener("scroll", () => {
+                document.getElementById("scrollPos").textContent = String(Math.round(window.scrollY));
+              });
+            </script>
+          </body>
+        </html>`);
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<html><head><title>Warm Pool Page</title></head><body><p>Hello Warm Chromium</p></body></html>");
+  });
+  await new Promise(resolve => srv.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => srv.close(resolve)));
+  const port = srv.address().port;
+
+  // 1. Warm pool reuses browser across separate stateless browse calls via Target.createBrowserContext
+  await disposeAllWarmBrowsers();
+  const extract1 = await runWebBrowseExtract(
+    { url: `http://127.0.0.1:${port}/warm`, includeScreenshot: false },
+    { allowLoopbackForTest: true }
+  );
+  assert.equal(extract1.ok, true);
+  assert.equal(extract1.runner, "playwright");
+
+  const extract2 = await runWebBrowseExtract(
+    { url: `http://127.0.0.1:${port}/warm`, includeScreenshot: false },
+    { allowLoopbackForTest: true }
+  );
+  assert.equal(extract2.ok, true);
+  assert.equal(extract2.reusedBrowser, true);
+  const poolStats = getBrowserPoolStatus();
+  assert.ok(poolStats.warmCount >= 1);
+  assert.ok(poolStats.totalReuses >= 1);
+
+  // 2. Multi-step sessionId continuity + Native CDP fill/click/dblclick/press/scroll
+  const sessStart = await runWebBrowseExtract(
+    { url: `http://127.0.0.1:${port}/spa`, keepSession: true },
+    { allowLoopbackForTest: true, sessionRuntime: rt }
+  );
+  assert.equal(sessStart.ok, true);
+  assert.ok(sessStart.sessionId);
+  assert.ok(sessStart.interactiveElements.some(el => el.bounds && el.bounds.width > 0));
+
+  const fillRes = await runWebInteractiveStep(
+    {
+      url: `http://127.0.0.1:${port}/spa`,
+      sessionId: sessStart.sessionId,
+      action: "fill",
+      selector: "#nameInput",
+      value: "Aarav",
+      approved: true,
+    },
+    { allowLoopbackForTest: true, sessionRuntime: rt }
+  );
+  assert.equal(fillRes.ok, true);
+  assert.equal(fillRes.inputDispatch, "native_cdp");
+  assert.equal(fillRes.reusedLivePage, true);
+  assert.equal(fillRes.sessionId, sessStart.sessionId);
+
+  const pressRes = await runWebInteractiveStep(
+    {
+      url: `http://127.0.0.1:${port}/spa`,
+      sessionId: sessStart.sessionId,
+      action: "press",
+      selector: "#nameInput",
+      key: "Enter",
+      approved: true,
+    },
+    { allowLoopbackForTest: true, sessionRuntime: rt }
+  );
+  assert.equal(pressRes.ok, true);
+  assert.match(pressRes.textMarkdown, /enter-pressed:Aarav/);
+
+  const clickRes = await runWebInteractiveStep(
+    {
+      url: `http://127.0.0.1:${port}/spa`,
+      sessionId: sessStart.sessionId,
+      action: "click",
+      selector: "#applyBtn",
+      approved: true,
+    },
+    { allowLoopbackForTest: true, sessionRuntime: rt }
+  );
+  assert.equal(clickRes.ok, true);
+  assert.equal(clickRes.inputDispatch, "native_cdp");
+  assert.match(clickRes.textMarkdown, /clicked:1:ptr=true:mouse=true:val=Aarav:ck=session_step=seed/);
+
+  const scrollRes = await runWebInteractiveStep(
+    {
+      url: `http://127.0.0.1:${port}/spa`,
+      sessionId: sessStart.sessionId,
+      action: "scroll",
+      deltaY: 420,
+      approved: true,
+    },
+    { allowLoopbackForTest: true, sessionRuntime: rt }
+  );
+  assert.equal(scrollRes.ok, true);
+  assert.equal(scrollRes.inputDispatch, "native_cdp");
+  assert.doesNotMatch(scrollRes.textMarkdown, /^0$/m);
+});
+

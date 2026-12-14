@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  getWebRunnerToolDeclarations,
   validatePublicWebUrl,
   extractReadableHtmlDocument,
   buildWebInteractiveApprovalRequest,
+  computeQuadCenterPoint,
+  resolveKeyDescriptor,
   nextWebCiteKey,
   formatWebCitationSource,
   classifyToolTraceKind,
@@ -84,6 +87,13 @@ test("web-runner-core: formats [W#] citations, approval payloads, and execution 
   assert.equal(appr.kind, "mcp_write_approval");
   assert.equal(appr.pendingToolAction.category, "browser");
 
+  const coordAppr = buildWebInteractiveApprovalRequest({
+    callId: "c-web-2",
+    args: { url: "https://example.com", action: "press", key: "Enter", x: 120, y: 88 },
+    runtime: "express",
+  });
+  assert.match(coordAppr.pendingToolAction.summary, /\(120, 88\)|key:Enter/);
+
   assert.equal(classifyToolTraceKind("ws_gmail_search"), "workspace");
   assert.equal(classifyToolTraceKind("web_browse_extract"), "browser");
   assert.equal(classifyToolTraceKind("mcp__study__log"), "mcp");
@@ -96,3 +106,34 @@ test("web-runner-core: formats [W#] citations, approval payloads, and execution 
   assert.equal(trace[0].status, "done");
   assert.equal(trace[0].durationMs, 240);
 });
+
+test("web-runner-core: computeQuadCenterPoint, resolveKeyDescriptor, and expanded session/native schema", () => {
+  assert.deepEqual(
+    computeQuadCenterPoint([100, 40, 200, 40, 200, 80, 100, 80]),
+    { x: 150, y: 60, width: 100, height: 40 }
+  );
+  assert.equal(computeQuadCenterPoint([]), null);
+
+  assert.deepEqual(resolveKeyDescriptor("Enter"), {
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    text: "\r",
+  });
+  assert.equal(resolveKeyDescriptor("ArrowDown").windowsVirtualKeyCode, 40);
+  assert.equal(resolveKeyDescriptor("a").text, "a");
+
+  const decls = getWebRunnerToolDeclarations();
+  const extractTool = decls.find(t => t.name === "web_browse_extract");
+  assert.ok(extractTool?.parameters?.properties?.sessionId);
+  assert.ok(extractTool?.parameters?.properties?.keepSession);
+
+  const stepTool = decls.find(t => t.name === "web_interactive_step");
+  for (const act of ["click", "dblclick", "hover", "fill", "type", "press", "select", "scroll", "submit"]) {
+    assert.ok(stepTool.parameters.properties.action.enum.includes(act), `Missing action ${act}`);
+  }
+  assert.ok(stepTool.parameters.properties.x);
+  assert.ok(stepTool.parameters.properties.y);
+  assert.ok(stepTool.parameters.properties.key);
+});
+

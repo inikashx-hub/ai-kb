@@ -14,10 +14,12 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import WebSocket from 'ws';
 import {
+  computeQuadCenterPoint,
   detectLoginOr2faWall,
   extractAxTreeInteractiveElements,
   extractReadableHtmlDocument,
   resolveInteractiveTargetSpec,
+  resolveKeyDescriptor,
   validatePublicWebUrl,
 } from './web/lib/web-runner-core.mjs';
 import {
@@ -89,6 +91,16 @@ const DEFAULT_CHROME_CANDIDATES = [
 ].filter(Boolean);
 
 const SHARED_PROXY_BY_MODE = new Map();
+const WARM_POOL_IDLE_TTL_MS = Math.max(30_000, Number(process.env.AIKB_BROWSER_WARM_IDLE_MS || 0) || 10 * 60 * 1000);
+let defaultBrowserSessionRuntime = null;
+
+export function setDefaultBrowserSessionRuntime(runtime) {
+  defaultBrowserSessionRuntime = runtime || null;
+}
+
+export function getDefaultBrowserSessionRuntime() {
+  return defaultBrowserSessionRuntime;
+}
 
 export function resolveChromeExecutablePath() {
   for (const candidate of DEFAULT_CHROME_CANDIDATES) {
@@ -237,7 +249,7 @@ export async function fetchPublicHtmlWithRedirectGuard(
 }
 
 // ---------------------------------------------------------------------------
-// Direct CDP Browser Launcher with Isolated Profile + Outbound Egress Proxy
+// Direct CDP Browser Launcher & Warm Shared BrowserContext Pool
 // ---------------------------------------------------------------------------
 
 async function openCdpBrowser(
@@ -267,8 +279,15 @@ async function openCdpBrowser(
     '--disable-dev-shm-usage',
     '--disable-extensions',
     '--disable-background-networking',
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+    '--no-first-run',
+    '--no-default-browser-check',
     '--remote-debugging-port=0',
     `--proxy-server=${proxy.proxyUrl}`,
+    '--proxy-bypass-list=<-loopback>',
     `--user-data-dir=${userDataDir}`,
     'about:blank',
   ];
@@ -336,6 +355,17 @@ async function openCdpBrowser(
   const pending = new Map();
   const eventListeners = new Set();
 
+  const rejectAllPending = errMsg => {
+    for (const p of pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error(errMsg));
+    }
+    pending.clear();
+  };
+
+  ws.on('close', () => rejectAllPending('CDP WebSocket closed'));
+  proc.once('exit', code => rejectAllPending(`Headless Chromium exited (${code ?? 'signal'})`));
+
   ws.on('message', raw => {
     let msg;
     try {
@@ -360,6 +390,10 @@ async function openCdpBrowser(
 
   const send = (method, params = {}, sessionId = undefined) =>
     new Promise((resolve, reject) => {
+      if (ws.readyState !== WebSocket.OPEN || proc.exitCode !== null) {
+        reject(new Error(`CDP connection is not open for ${method}`));
+        return;
+      }
       seq += 1;
       const id = seq;
       const timer = setTimeout(() => {
@@ -369,7 +403,13 @@ async function openCdpBrowser(
       pending.set(id, { resolve, reject, timer });
       const payload = { id, method, params };
       if (sessionId) payload.sessionId = sessionId;
-      ws.send(JSON.stringify(payload));
+      try {
+        ws.send(JSON.stringify(payload));
+      } catch (err) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(err);
+      }
     });
 
   if (downloadsDir) {
@@ -383,9 +423,10 @@ async function openCdpBrowser(
     } catch {}
   }
 
+  const isAlive = () => proc.exitCode === null && ws.readyState === WebSocket.OPEN;
+
   const close = async () => {
-    for (const p of pending.values()) clearTimeout(p.timer);
-    pending.clear();
+    rejectAllPending('CDP browser closed');
     try {
       ws.close();
     } catch {}
@@ -418,7 +459,280 @@ async function openCdpBrowser(
     }
   };
 
-  return { send, eventListeners, close, userDataDir, proxyUrl: proxy.proxyUrl };
+  return { send, eventListeners, close, isAlive, userDataDir, proxyUrl: proxy.proxyUrl };
+}
+
+/**
+ * Shared Warm Headless Chromium Pool:
+ * Keeps headless Chromium warm across browser tool calls and isolates each ephemeral
+ * browse/step inside a fresh CDP BrowserContext (`Target.createBrowserContext`).
+ */
+export function createWarmBrowserPool({ idleTtlMs = WARM_POOL_IDLE_TTL_MS } = {}) {
+  const entries = new Map(); // modeKey -> { cdp, executablePath, launchingPromise, activeContexts, lastUsedAt }
+  const stats = {
+    totalSpawns: 0,
+    totalReuses: 0,
+    totalDisposes: 0,
+  };
+  const resolvedIdleMs = Math.max(15_000, Number(idleTtlMs) || WARM_POOL_IDLE_TTL_MS);
+
+  const ensureDaemon = async (executablePath, timeoutMs = 12000, { allowLoopbackForTest = false } = {}) => {
+    const modeKey = allowLoopbackForTest ? 'test-loopback' : 'strict-public';
+    let entry = entries.get(modeKey);
+    if (entry?.cdp && entry.executablePath === executablePath && entry.cdp.isAlive?.()) {
+      entry.lastUsedAt = Date.now();
+      stats.totalReuses += 1;
+      return { entry, reusedBrowser: true };
+    }
+    if (entry?.launchingPromise) {
+      await entry.launchingPromise;
+      entry = entries.get(modeKey);
+      if (entry?.cdp && entry.cdp.isAlive?.()) {
+        entry.lastUsedAt = Date.now();
+        stats.totalReuses += 1;
+        return { entry, reusedBrowser: true };
+      }
+    }
+    if (entry?.cdp) {
+      await entry.cdp.close().catch(() => {});
+      entries.delete(modeKey);
+    }
+
+    const holder = {
+      cdp: null,
+      executablePath,
+      launchingPromise: null,
+      activeContexts: 0,
+      lastUsedAt: Date.now(),
+    };
+    holder.launchingPromise = (async () => {
+      const cdp = await openCdpBrowser(executablePath, timeoutMs, {
+        persistent: false,
+        allowLoopbackForTest,
+      });
+      stats.totalSpawns += 1;
+      holder.cdp = cdp;
+      holder.lastUsedAt = Date.now();
+      return cdp;
+    })();
+    entries.set(modeKey, holder);
+
+    try {
+      await holder.launchingPromise;
+    } catch (err) {
+      entries.delete(modeKey);
+      throw err;
+    } finally {
+      holder.launchingPromise = null;
+    }
+    return { entry: holder, reusedBrowser: false };
+  };
+
+  const acquireContext = async (
+    executablePath,
+    timeoutMs = 12000,
+    { allowLoopbackForTest = false, downloadsDir = '' } = {}
+  ) => {
+    const { entry, reusedBrowser } = await ensureDaemon(executablePath, timeoutMs, { allowLoopbackForTest });
+    const cdp = entry.cdp;
+    entry.activeContexts += 1;
+    entry.lastUsedAt = Date.now();
+
+    let browserContextId = '';
+    let targetId = '';
+    let sessionId = '';
+    try {
+      const ctxRes = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true });
+      browserContextId = String(ctxRes?.browserContextId || '');
+      if (downloadsDir) {
+        try {
+          fs.mkdirSync(downloadsDir, { recursive: true });
+          await cdp.send('Browser.setDownloadBehavior', {
+            behavior: 'allow',
+            downloadPath: downloadsDir,
+            browserContextId: browserContextId || undefined,
+            eventsEnabled: true,
+          });
+        } catch {}
+      }
+      const created = await cdp.send('Target.createTarget', {
+        url: 'about:blank',
+        ...(browserContextId ? { browserContextId } : {}),
+      });
+      targetId = created.targetId;
+      const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+      sessionId = attached.sessionId;
+      await cdp.send(
+        'Emulation.setDeviceMetricsOverride',
+        { width: TAKEOVER_VIEWPORT_WIDTH, height: TAKEOVER_VIEWPORT_HEIGHT, deviceScaleFactor: 1, mobile: false },
+        sessionId
+      ).catch(() => {});
+    } catch (err) {
+      entry.activeContexts = Math.max(0, entry.activeContexts - 1);
+      if (targetId) await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+      if (browserContextId) await cdp.send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
+      throw err;
+    }
+
+    let released = false;
+    const release = async () => {
+      if (released) return;
+      released = true;
+      entry.activeContexts = Math.max(0, entry.activeContexts - 1);
+      entry.lastUsedAt = Date.now();
+      if (cdp.isAlive?.()) {
+        if (targetId) await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+        if (browserContextId) await cdp.send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
+      }
+    };
+
+    return {
+      cdp,
+      sessionId,
+      targetId,
+      browserContextId,
+      reusedBrowser,
+      release,
+    };
+  };
+
+  const reapIdle = async (nowMs = Date.now()) => {
+    let reaped = 0;
+    for (const [modeKey, entry] of Array.from(entries.entries())) {
+      if (entry.activeContexts === 0 && entry.cdp && nowMs - (entry.lastUsedAt || nowMs) >= resolvedIdleMs) {
+        entries.delete(modeKey);
+        await entry.cdp.close().catch(() => {});
+        stats.totalDisposes += 1;
+        reaped += 1;
+      }
+    }
+    return reaped;
+  };
+
+  const timer = setInterval(() => {
+    void reapIdle().catch(() => {});
+  }, 60_000);
+  timer.unref?.();
+
+  const disposeAll = async () => {
+    for (const [modeKey, entry] of Array.from(entries.entries())) {
+      entries.delete(modeKey);
+      if (entry?.cdp) {
+        await entry.cdp.close().catch(() => {});
+        stats.totalDisposes += 1;
+      }
+    }
+  };
+
+  const getStatus = () => {
+    let warmCount = 0;
+    let activeContexts = 0;
+    for (const [modeKey, entry] of Array.from(entries.entries())) {
+      if (entry.cdp?.isAlive?.()) {
+        warmCount += 1;
+        activeContexts += Number(entry.activeContexts || 0);
+      } else {
+        entries.delete(modeKey);
+      }
+    }
+    return {
+      warmCount,
+      activeContexts,
+      totalSpawns: stats.totalSpawns,
+      totalReuses: stats.totalReuses,
+      totalDisposes: stats.totalDisposes,
+    };
+  };
+
+  return {
+    ensureDaemon,
+    acquireContext,
+    reapIdle,
+    disposeAll,
+    getStatus,
+  };
+}
+
+const sharedWarmBrowserPool = createWarmBrowserPool();
+
+export function getBrowserPoolStatus() {
+  return sharedWarmBrowserPool.getStatus();
+}
+
+export async function warmUpBrowserPool({ allowLoopbackForTest = false } = {}) {
+  const cap = detectBrowserCapability();
+  if (cap.browserRunner !== 'playwright' || !cap.executablePath) {
+    return { ok: false, warm: false, reason: cap.reason };
+  }
+  await sharedWarmBrowserPool.ensureDaemon(cap.executablePath, 12000, { allowLoopbackForTest });
+  return { ok: true, warm: true, ...sharedWarmBrowserPool.getStatus() };
+}
+
+export async function disposeAllWarmBrowsers() {
+  await sharedWarmBrowserPool.disposeAll();
+}
+
+/**
+ * Wait intelligently for in-flight network requests to settle + a paint frame,
+ * replacing naive fixed sleeps.
+ */
+async function waitForPageSettled(
+  cdp,
+  sessionId,
+  { minSettleMs = 60, idleWindowMs = 150, maxWaitMs = 1200 } = {}
+) {
+  const startedAt = Date.now();
+  let inflight = 0;
+  let lastNetworkActivityAt = startedAt;
+  const activeReqIds = new Set();
+
+  try {
+    await cdp.send('Network.enable', {}, sessionId);
+  } catch {}
+
+  const onEvent = msg => {
+    if (msg.sessionId !== sessionId) return;
+    if (msg.method === 'Network.requestWillBeSent') {
+      const reqId = msg.params?.requestId;
+      if (reqId && !activeReqIds.has(reqId)) {
+        activeReqIds.add(reqId);
+        inflight = activeReqIds.size;
+      }
+      lastNetworkActivityAt = Date.now();
+    } else if (msg.method === 'Network.loadingFinished' || msg.method === 'Network.loadingFailed') {
+      const reqId = msg.params?.requestId;
+      if (reqId) activeReqIds.delete(reqId);
+      inflight = activeReqIds.size;
+      lastNetworkActivityAt = Date.now();
+    }
+  };
+  cdp.eventListeners.add(onEvent);
+
+  try {
+    await new Promise(resolve => {
+      const poll = () => {
+        const now = Date.now();
+        const elapsed = now - startedAt;
+        if (elapsed >= maxWaitMs) {
+          resolve();
+          return;
+        }
+        if (elapsed >= minSettleMs && inflight === 0 && now - lastNetworkActivityAt >= idleWindowMs) {
+          resolve();
+          return;
+        }
+        setTimeout(poll, 45);
+      };
+      setTimeout(poll, Math.min(minSettleMs, 60));
+    });
+    await evaluateInSession(
+      cdp,
+      sessionId,
+      'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))'
+    ).catch(() => {});
+  } finally {
+    cdp.eventListeners.delete(onEvent);
+  }
 }
 
 /**
@@ -447,6 +761,7 @@ async function navigatePageWithEgressGuard(
 
   await cdp.send('Page.enable', {}, sessionId);
   await cdp.send('Runtime.enable', {}, sessionId);
+  await cdp.send('Network.enable', {}, sessionId).catch(() => {});
   try {
     await cdp.send('DOM.enable', {}, sessionId);
     await cdp.send('Accessibility.enable', {}, sessionId);
@@ -481,7 +796,7 @@ async function navigatePageWithEgressGuard(
       loadPromise,
       new Promise(r => setTimeout(r, Math.max(2500, Number(timeoutMs) || 15000))),
     ]);
-    await new Promise(r => setTimeout(r, 350));
+    await waitForPageSettled(cdp, sessionId, { minSettleMs: 60, idleWindowMs: 120, maxWaitMs: 700 });
     if (redirectSsrfError) {
       const err = new Error(redirectSsrfError);
       err.status = 400;
@@ -562,54 +877,65 @@ async function collectAxElementsAndAnnotateSom(cdp, sessionId, { includeSomOverl
     return axElements;
   }
 
-  for (const item of axElements.slice(0, 32)) {
-    try {
-      const resolved = await cdp.send('DOM.resolveNode', { backendNodeId: item.backendNodeId }, sessionId);
-      const objectId = resolved?.object?.objectId;
-      if (!objectId) continue;
-      const meta = await cdp.send(
-        'Runtime.callFunctionOn',
-        {
-          objectId,
-          arguments: [{ value: item.somId }, { value: Boolean(includeSomOverlays) }],
-          returnByValue: true,
-          functionDeclaration: `function(somId, paint) {
-            try {
-              const id = this.id ? ('#' + this.id) : '';
-              const tag = (this.tagName || '').toLowerCase();
-              if (paint) {
-                const rect = this.getBoundingClientRect ? this.getBoundingClientRect() : null;
-                if (rect && rect.width > 0 && rect.height > 0) {
-                  let root = document.getElementById('__aikb_som_overlay_root__');
-                  if (!root) {
-                    root = document.createElement('div');
-                    root.id = '__aikb_som_overlay_root__';
-                    root.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
-                    document.documentElement.appendChild(root);
+  const targetSlice = axElements.slice(0, 32);
+  const chunkSize = 8;
+  for (let i = 0; i < targetSlice.length; i += chunkSize) {
+    const batch = targetSlice.slice(i, i + chunkSize);
+    await Promise.all(
+      batch.map(async item => {
+        try {
+          const resolved = await cdp.send('DOM.resolveNode', { backendNodeId: item.backendNodeId }, sessionId);
+          const objectId = resolved?.object?.objectId;
+          if (!objectId) return;
+          const meta = await cdp.send(
+            'Runtime.callFunctionOn',
+            {
+              objectId,
+              arguments: [{ value: item.somId }, { value: Boolean(includeSomOverlays) }],
+              returnByValue: true,
+              functionDeclaration: `function(somId, paint) {
+                try {
+                  const id = this.id ? ('#' + this.id) : '';
+                  const tag = (this.tagName || '').toLowerCase();
+                  const rect = this.getBoundingClientRect ? this.getBoundingClientRect() : null;
+                  const bounds = rect && rect.width > 0 && rect.height > 0
+                    ? {
+                        x: Math.round(rect.left + rect.width / 2),
+                        y: Math.round(rect.top + rect.height / 2),
+                        width: Math.round(rect.width),
+                        height: Math.round(rect.height),
+                      }
+                    : null;
+                  if (paint && bounds && rect.bottom >= 0 && rect.right >= 0 && rect.top <= window.innerHeight && rect.left <= window.innerWidth) {
+                    let root = document.getElementById('__aikb_som_overlay_root__');
+                    if (!root) {
+                      root = document.createElement('div');
+                      root.id = '__aikb_som_overlay_root__';
+                      root.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
+                      document.documentElement.appendChild(root);
+                    }
+                    const badge = document.createElement('div');
+                    badge.textContent = '#' + somId;
+                    badge.style.cssText =
+                      'position:fixed;left:' + Math.max(2, Math.round(rect.left)) + 'px;' +
+                      'top:' + Math.max(2, Math.round(rect.top)) + 'px;' +
+                      'background:#f59e0b;color:#111827;font:700 11px/1.2 monospace;' +
+                      'padding:1px 4px;border-radius:3px;border:1px solid #111827;';
+                    root.appendChild(badge);
                   }
-                  const badge = document.createElement('div');
-                  badge.textContent = '#' + somId;
-                  badge.style.cssText =
-                    'position:fixed;left:' + Math.max(2, Math.round(rect.left)) + 'px;' +
-                    'top:' + Math.max(2, Math.round(rect.top)) + 'px;' +
-                    'background:#f59e0b;color:#111827;font:700 11px/1.2 monospace;' +
-                    'padding:1px 4px;border-radius:3px;border:1px solid #111827;';
-                  root.appendChild(badge);
-                }
-              }
-              return { idSelector: id, tag };
-            } catch { return null; }
-          }`,
-        },
-        sessionId
-      );
-      if (meta?.result?.value?.idSelector) {
-        item.selector = meta.result.value.idSelector;
-      }
-      if (meta?.result?.value?.tag) {
-        item.tag = meta.result.value.tag;
-      }
-    } catch {}
+                  return { idSelector: id, tag, bounds };
+                } catch { return null; }
+              }`,
+            },
+            sessionId
+          );
+          const v = meta?.result?.value;
+          if (v?.idSelector) item.selector = v.idSelector;
+          if (v?.tag) item.tag = v.tag;
+          if (v?.bounds) item.bounds = v.bounds;
+        } catch {}
+      })
+    );
   }
   return axElements;
 }
@@ -628,7 +954,7 @@ function mergeAxAndHtmlInteractiveElements(axElements = [], htmlElements = []) {
     if (!h) continue;
     if (h.selector && !seenSelectors.has(h.selector)) {
       const matchedAx = h.label ? axByLabel.get(String(h.label).toLowerCase()) : null;
-      merged.push(matchedAx ? { ...h, somId: matchedAx.somId, backendNodeId: matchedAx.backendNodeId } : h);
+      merged.push(matchedAx ? { ...h, somId: matchedAx.somId, backendNodeId: matchedAx.backendNodeId, bounds: matchedAx.bounds } : h);
       seenSelectors.add(h.selector);
     }
   }
@@ -649,7 +975,7 @@ async function captureCdpViewportPreview(cdp, sessionId, { redactPasswords = tru
   try {
     await cdp.send(
       'Emulation.setDeviceMetricsOverride',
-      { width: 1280, height: 760, deviceScaleFactor: 1, mobile: false },
+      { width: TAKEOVER_VIEWPORT_WIDTH, height: TAKEOVER_VIEWPORT_HEIGHT, deviceScaleFactor: 1, mobile: false },
       sessionId
     );
   } catch {}
@@ -676,109 +1002,405 @@ async function captureCdpViewportPreview(cdp, sessionId, { redactPasswords = tru
   return '';
 }
 
-async function performInteractiveDomAction(
+async function resolveNativeTargetGeometry(
   cdp,
   sessionId,
-  { action, selector = '', backendNodeId = 0, value = '' } = {}
+  { selector = '', backendNodeId = 0, x = null, y = null } = {}
 ) {
-  if (backendNodeId > 0) {
-    try {
-      const resolved = await cdp.send('DOM.resolveNode', { backendNodeId }, sessionId);
-      const objectId = resolved?.object?.objectId;
-      if (objectId) {
-        const res = await cdp.send(
-          'Runtime.callFunctionOn',
-          {
-            objectId,
-            arguments: [{ value: action }, { value: String(value ?? '') }],
-            returnByValue: true,
-            functionDeclaration: `function(action, value) {
-              const el = this;
-              if (!el) return { found: false };
-              if (typeof el.scrollIntoView === 'function') {
-                el.scrollIntoView({ block: 'center', inline: 'center' });
-              }
-              if (action === 'click') {
-                el.click();
-              } else if (action === 'fill') {
-                el.focus();
-                el.value = value;
-                el.dispatchEvent(new Event('input', { bubbles: true }));
-                el.dispatchEvent(new Event('change', { bubbles: true }));
-              } else if (action === 'select') {
-                el.value = value;
-                el.dispatchEvent(new Event('change', { bubbles: true }));
-              } else if (action === 'submit') {
-                const form = el.tagName === 'FORM' ? el : (el.closest ? el.closest('form') : null);
-                if (form && typeof form.requestSubmit === 'function') form.requestSubmit(el.tagName === 'BUTTON' ? el : undefined);
-                else if (form) form.submit();
-                else el.click();
-              }
-              return { found: true, tagName: el.tagName || '', action, targetedBy: 'backendNodeId' };
-            }`,
-          },
-          sessionId
-        );
-        if (res?.result?.value?.found) {
-          return res.result.value;
-        }
-      }
-    } catch {}
+  if (Number.isFinite(Number(x)) && Number.isFinite(Number(y)) && x !== null && y !== null) {
+    return {
+      found: true,
+      x: Math.max(0, Math.min(TAKEOVER_VIEWPORT_WIDTH - 1, Math.round(Number(x)))),
+      y: Math.max(0, Math.min(TAKEOVER_VIEWPORT_HEIGHT - 1, Math.round(Number(y)))),
+      width: 1,
+      height: 1,
+      tagName: 'POINT',
+      targetedBy: 'coordinates',
+    };
   }
 
-  return evaluateInSession(
-    cdp,
-    sessionId,
-    `(() => {
-      const selector = ${JSON.stringify(selector)};
-      const action = ${JSON.stringify(action)};
-      const value = ${JSON.stringify(String(value ?? ''))};
-      const el = selector ? document.querySelector(selector) : null;
-      if (!el) return { found: false, error: 'Target element not found: ' + (selector || 'backendNodeId') };
-      el.scrollIntoView({ block: 'center', inline: 'center' });
-      if (action === 'click') {
-        el.click();
-      } else if (action === 'fill') {
-        el.focus();
-        el.value = value;
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      } else if (action === 'select') {
-        el.value = value;
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      } else if (action === 'submit') {
-        const form = el.tagName === 'FORM' ? el : el.closest('form');
-        if (form && typeof form.requestSubmit === 'function') form.requestSubmit(el.tagName === 'BUTTON' ? el : undefined);
-        else if (form) form.submit();
-        else el.click();
+  let objectId = '';
+  let resolvedBackendId = Number(backendNodeId) || 0;
+  let targetedBy = resolvedBackendId > 0 ? 'backendNodeId' : 'selector';
+
+  if (resolvedBackendId > 0) {
+    await cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId: resolvedBackendId }, sessionId).catch(() => {});
+    const resolved = await cdp.send('DOM.resolveNode', { backendNodeId: resolvedBackendId }, sessionId).catch(() => null);
+    objectId = resolved?.object?.objectId || '';
+  }
+
+  if (!objectId && selector) {
+    const doc = await cdp.send('DOM.getDocument', { depth: 1 }, sessionId).catch(() => null);
+    const rootNodeId = doc?.root?.nodeId;
+    if (rootNodeId) {
+      const q = await cdp.send('DOM.querySelector', { nodeId: rootNodeId, selector }, sessionId).catch(() => null);
+      if (q?.nodeId) {
+        const desc = await cdp.send('DOM.describeNode', { nodeId: q.nodeId }, sessionId).catch(() => null);
+        resolvedBackendId = Number(desc?.node?.backendNodeId || 0);
+        await cdp.send('DOM.scrollIntoViewIfNeeded', { nodeId: q.nodeId }, sessionId).catch(() => {});
+        const resolved = await cdp.send('DOM.resolveNode', { nodeId: q.nodeId }, sessionId).catch(() => null);
+        objectId = resolved?.object?.objectId || '';
       }
-      return { found: true, tagName: el.tagName, action, targetedBy: 'selector' };
-    })()`
+    }
+  }
+
+  if (!objectId && selector) {
+    const fallbackMeta = await evaluateInSession(
+      cdp,
+      sessionId,
+      `(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) return { found: false };
+        if (typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ block: 'center', inline: 'center' });
+        }
+        const rect = el.getBoundingClientRect();
+        const cx = Math.round(rect.left + rect.width / 2);
+        const cy = Math.round(rect.top + rect.height / 2);
+        const topEl = (rect.width > 0 && rect.height > 0) ? document.elementFromPoint(cx, cy) : null;
+        const obscured = Boolean(topEl && topEl !== el && !el.contains(topEl) && !topEl.contains(el));
+        return {
+          found: true,
+          x: cx,
+          y: cy,
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+          tagName: el.tagName || '',
+          type: el.type || '',
+          disabled: Boolean(el.disabled),
+          isContentEditable: Boolean(el.isContentEditable),
+          obscured,
+        };
+      })()`
+    ).catch(() => null);
+    if (!fallbackMeta?.found) {
+      return { found: false, error: `Target element not found: ${selector || backendNodeId}` };
+    }
+    return { ...fallbackMeta, targetedBy, backendNodeId: resolvedBackendId };
+  }
+
+  if (!objectId) {
+    return { found: false, error: `Target element not found: ${selector || backendNodeId || 'none'}` };
+  }
+
+  let quadPoint = null;
+  if (resolvedBackendId > 0) {
+    const quads = await cdp.send('DOM.getContentQuads', { backendNodeId: resolvedBackendId }, sessionId).catch(() => null);
+    if (Array.isArray(quads?.quads) && quads.quads.length > 0) {
+      quadPoint = computeQuadCenterPoint(quads.quads[0]);
+    }
+  }
+
+  const domMetaRes = await cdp.send(
+    'Runtime.callFunctionOn',
+    {
+      objectId,
+      arguments: [{ value: quadPoint?.x ?? null }, { value: quadPoint?.y ?? null }],
+      returnByValue: true,
+      functionDeclaration: `function(qx, qy) {
+        const el = this;
+        if (!el) return { found: false };
+        if (typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ block: 'center', inline: 'center' });
+        }
+        const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+        const cx = Number.isFinite(qx) ? qx : Math.round(rect.left + rect.width / 2);
+        const cy = Number.isFinite(qy) ? qy : Math.round(rect.top + rect.height / 2);
+        const topEl = (rect.width > 0 && rect.height > 0) ? document.elementFromPoint(cx, cy) : null;
+        const obscured = Boolean(topEl && topEl !== el && !el.contains(topEl) && !topEl.contains(el));
+        return {
+          found: true,
+          x: cx,
+          y: cy,
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+          tagName: el.tagName || '',
+          type: el.type || '',
+          disabled: Boolean(el.disabled),
+          isContentEditable: Boolean(el.isContentEditable),
+          obscured,
+        };
+      }`,
+    },
+    sessionId
+  ).catch(() => null);
+
+  const meta = domMetaRes?.result?.value;
+  if (!meta?.found) {
+    return { found: false, error: `Target element detached: ${selector || backendNodeId}` };
+  }
+  return { ...meta, objectId, targetedBy, backendNodeId: resolvedBackendId };
+}
+
+async function dispatchNativeClickAt(cdp, sessionId, x, y, { clickCount = 1 } = {}) {
+  const cx = Math.max(0, Math.round(Number(x) || 0));
+  const cy = Math.max(0, Math.round(Number(y) || 0));
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cx, y: cy, button: 'none' }, sessionId);
+  for (let i = 1; i <= clickCount; i += 1) {
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cx, y: cy, button: 'left', clickCount: i }, sessionId);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cx, y: cy, button: 'left', clickCount: i }, sessionId);
+  }
+}
+
+async function dispatchNativeKey(cdp, sessionId, rawKey) {
+  const desc = resolveKeyDescriptor(rawKey);
+  if (!desc) return false;
+  await cdp.send(
+    'Input.dispatchKeyEvent',
+    {
+      type: 'keyDown',
+      key: desc.key,
+      ...(desc.code ? { code: desc.code } : {}),
+      ...(desc.text ? { text: desc.text, unmodifiedText: desc.text } : {}),
+      ...(desc.windowsVirtualKeyCode
+        ? { windowsVirtualKeyCode: desc.windowsVirtualKeyCode, nativeVirtualKeyCode: desc.windowsVirtualKeyCode }
+        : {}),
+    },
+    sessionId
   );
+  await cdp.send(
+    'Input.dispatchKeyEvent',
+    {
+      type: 'keyUp',
+      key: desc.key,
+      ...(desc.code ? { code: desc.code } : {}),
+      ...(desc.windowsVirtualKeyCode
+        ? { windowsVirtualKeyCode: desc.windowsVirtualKeyCode, nativeVirtualKeyCode: desc.windowsVirtualKeyCode }
+        : {}),
+    },
+    sessionId
+  );
+  return true;
+}
+
+export async function performInteractiveDomAction(
+  cdp,
+  sessionId,
+  { action, selector = '', backendNodeId = 0, value = '', key = '', x = null, y = null, deltaX = 0, deltaY = 0 } = {}
+) {
+  const cleanAction = String(action || 'click').trim().toLowerCase();
+
+  if (cleanAction === 'scroll') {
+    const sx = Number.isFinite(Number(x)) && x !== null ? Math.round(Number(x)) : Math.round(TAKEOVER_VIEWPORT_WIDTH / 2);
+    const sy = Number.isFinite(Number(y)) && y !== null ? Math.round(Number(y)) : Math.round(TAKEOVER_VIEWPORT_HEIGHT / 2);
+    const dx = Math.max(-4000, Math.min(4000, Math.round(Number(deltaX) || 0)));
+    const dy = Math.max(-4000, Math.min(4000, Math.round(Number(deltaY) || (dx === 0 ? 480 : 0))));
+    await cdp.send(
+      'Input.dispatchMouseEvent',
+      { type: 'mouseWheel', x: sx, y: sy, deltaX: dx, deltaY: dy },
+      sessionId
+    );
+    return { found: true, tagName: 'DOCUMENT', action: 'scroll', x: sx, y: sy, deltaX: dx, deltaY: dy, inputDispatch: 'native_cdp', targetedBy: 'cdp_wheel' };
+  }
+
+  if (cleanAction === 'press' && !selector && !backendNodeId && (x === null || y === null)) {
+    const pressed = await dispatchNativeKey(cdp, sessionId, key || value || 'Enter');
+    if (!pressed) return { found: false, error: 'Missing key name for press action.' };
+    return { found: true, tagName: 'DOCUMENT', action: 'press', key: String(key || value || 'Enter'), inputDispatch: 'native_cdp', targetedBy: 'cdp_keyboard' };
+  }
+
+  const target = await resolveNativeTargetGeometry(cdp, sessionId, { selector, backendNodeId, x, y });
+  if (!target.found) {
+    return target;
+  }
+
+  const hasBox = Number(target.width) > 0 && Number(target.height) > 0;
+
+  if (cleanAction === 'hover') {
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: target.x, y: target.y, button: 'none' }, sessionId);
+    return { found: true, tagName: target.tagName, action: 'hover', x: target.x, y: target.y, inputDispatch: 'native_cdp', targetedBy: target.targetedBy };
+  }
+
+  if (cleanAction === 'click' || cleanAction === 'dblclick') {
+    if (hasBox) {
+      await dispatchNativeClickAt(cdp, sessionId, target.x, target.y, { clickCount: cleanAction === 'dblclick' ? 2 : 1 });
+      return { found: true, tagName: target.tagName, action: cleanAction, x: target.x, y: target.y, obscured: Boolean(target.obscured), inputDispatch: 'native_cdp', targetedBy: target.targetedBy };
+    }
+    if (target.objectId) {
+      await cdp.send('Runtime.callFunctionOn', { objectId: target.objectId, functionDeclaration: 'function(){ this.click(); }' }, sessionId);
+      return { found: true, tagName: target.tagName, action: cleanAction, inputDispatch: 'dom_fallback', targetedBy: target.targetedBy };
+    }
+  }
+
+  if (cleanAction === 'fill' || cleanAction === 'type') {
+    const strVal = String(value ?? '');
+    if (hasBox) {
+      await dispatchNativeClickAt(cdp, sessionId, target.x, target.y, { clickCount: 1 });
+    }
+    if (target.objectId) {
+      await cdp.send(
+        'Runtime.callFunctionOn',
+        {
+          objectId: target.objectId,
+          arguments: [{ value: cleanAction === 'fill' }],
+          functionDeclaration: `function(selectExisting) {
+            if (typeof this.focus === 'function') this.focus();
+            if (selectExisting) {
+              if (typeof this.select === 'function') { try { this.select(); } catch {} }
+              else if (this.isContentEditable) {
+                try { document.execCommand('selectAll', false); } catch {}
+              }
+            }
+          }`,
+        },
+        sessionId
+      ).catch(() => {});
+    } else if (selector) {
+      await evaluateInSession(
+        cdp,
+        sessionId,
+        `(() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (el) {
+            el.focus();
+            if (${cleanAction === 'fill'} && typeof el.select === 'function') el.select();
+          }
+        })()`
+      ).catch(() => {});
+    }
+
+    if (cleanAction === 'fill') {
+      await dispatchNativeKey(cdp, sessionId, 'Backspace').catch(() => {});
+    }
+    if (strVal) {
+      await cdp.send('Input.insertText', { text: strVal }, sessionId);
+    }
+    return {
+      found: true,
+      tagName: target.tagName,
+      action: cleanAction,
+      x: target.x,
+      y: target.y,
+      inputDispatch: 'native_cdp',
+      targetedBy: target.targetedBy,
+    };
+  }
+
+  if (cleanAction === 'press') {
+    if (hasBox) {
+      await dispatchNativeClickAt(cdp, sessionId, target.x, target.y, { clickCount: 1 });
+    }
+    await dispatchNativeKey(cdp, sessionId, key || value || 'Enter');
+    return {
+      found: true,
+      tagName: target.tagName,
+      action: 'press',
+      key: String(key || value || 'Enter'),
+      x: target.x,
+      y: target.y,
+      inputDispatch: 'native_cdp',
+      targetedBy: target.targetedBy,
+    };
+  }
+
+  if (cleanAction === 'select') {
+    if (hasBox) {
+      await dispatchNativeClickAt(cdp, sessionId, target.x, target.y, { clickCount: 1 });
+    }
+    if (target.objectId) {
+      await cdp.send(
+        'Runtime.callFunctionOn',
+        {
+          objectId: target.objectId,
+          arguments: [{ value: String(value ?? '') }],
+          functionDeclaration: `function(val) {
+            if (this.options) {
+              const idx = Array.from(this.options).findIndex(o => o.value === val || o.text === val);
+              if (idx >= 0) this.selectedIndex = idx;
+              else this.value = val;
+            } else {
+              this.value = val;
+            }
+            this.dispatchEvent(new Event('input', { bubbles: true }));
+            this.dispatchEvent(new Event('change', { bubbles: true }));
+          }`,
+        },
+        sessionId
+      );
+    } else if (selector) {
+      await evaluateInSession(
+        cdp,
+        sessionId,
+        `(() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (!el) return;
+          el.value = ${JSON.stringify(String(value ?? ''))};
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`
+      );
+    }
+    return { found: true, tagName: target.tagName, action: 'select', x: target.x, y: target.y, inputDispatch: 'native_cdp', targetedBy: target.targetedBy };
+  }
+
+  if (cleanAction === 'submit') {
+    const isSubmitControl = ['BUTTON', 'INPUT'].includes(String(target.tagName || '').toUpperCase()) &&
+      (target.tagName === 'BUTTON' || String(target.type || '').toLowerCase() === 'submit');
+    if (isSubmitControl && hasBox) {
+      await dispatchNativeClickAt(cdp, sessionId, target.x, target.y, { clickCount: 1 });
+      return { found: true, tagName: target.tagName, action: 'submit', x: target.x, y: target.y, inputDispatch: 'native_cdp', targetedBy: target.targetedBy };
+    }
+    if (target.objectId) {
+      const subRes = await cdp.send(
+        'Runtime.callFunctionOn',
+        {
+          objectId: target.objectId,
+          returnByValue: true,
+          functionDeclaration: `function() {
+            const form = this.tagName === 'FORM' ? this : (this.closest ? this.closest('form') : null);
+            if (form && typeof form.requestSubmit === 'function') { form.requestSubmit(); return 'requestSubmit'; }
+            if (form) { form.submit(); return 'submit'; }
+            return 'key';
+          }`,
+        },
+        sessionId
+      ).catch(() => null);
+      if (subRes?.result?.value === 'key') {
+        if (hasBox) await dispatchNativeClickAt(cdp, sessionId, target.x, target.y, { clickCount: 1 });
+        await dispatchNativeKey(cdp, sessionId, 'Enter');
+      }
+      return { found: true, tagName: target.tagName, action: 'submit', x: target.x, y: target.y, inputDispatch: 'native_cdp', targetedBy: target.targetedBy };
+    }
+  }
+
+  return { found: false, error: `Unsupported interactive action: ${cleanAction}` };
+}
+
+function normalizeComparableUrl(rawUrl = '') {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    u.hash = '';
+    return u.toString();
+  } catch {
+    return String(rawUrl || '').trim();
+  }
 }
 
 export async function runWebVisualPreview(
-  { url = '', selector = '', maxChars = 4000, timeoutMs = 15000, signal = null, allowHttpFallback = false } = {},
-  { allowLoopbackForTest = false, allowHttpFallback: optAllowHttpFallback = false } = {}
+  { url = '', selector = '', sessionId = '', maxChars = 4000, timeoutMs = 15000, signal = null, allowHttpFallback = false } = {},
+  { allowLoopbackForTest = false, allowHttpFallback: optAllowHttpFallback = false, sessionRuntime = getDefaultBrowserSessionRuntime() } = {}
 ) {
   try {
     const out = await runWebBrowseExtract(
       {
         url,
         selector,
+        sessionId,
         maxChars,
         timeoutMs,
         signal,
         includeScreenshot: true,
         allowHttpFallback: Boolean(allowHttpFallback || optAllowHttpFallback),
       },
-      { allowLoopbackForTest }
+      { allowLoopbackForTest, sessionRuntime }
     );
     return {
       ok: Boolean(out?.ok),
       runner: out?.runner || 'http-fallback',
       url: out?.url || url,
       title: out?.title || '',
+      ...(out?.sessionId ? { sessionId: out.sessionId } : {}),
+      reusedBrowser: Boolean(out?.reusedBrowser),
       screenshotDataUrl: out?.screenshotDataUrl || '',
       interactiveElements: Array.isArray(out?.interactiveElements) ? out.interactiveElements : [],
       loginWall: out?.loginWall || { detected: false, reason: '' },
@@ -810,13 +1432,17 @@ export async function runWebBrowseExtract(
   {
     url = '',
     selector = '',
+    sessionId: reqSessionId = '',
+    keepSession = false,
+    workspaceId = 'default',
+    navigate = undefined,
     maxChars = 12000,
     timeoutMs = 15000,
     signal = null,
     includeScreenshot = true,
     allowHttpFallback = false,
   } = {},
-  { allowLoopbackForTest = false, allowHttpFallback: optAllowHttpFallback = false } = {}
+  { allowLoopbackForTest = false, allowHttpFallback: optAllowHttpFallback = false, sessionRuntime = getDefaultBrowserSessionRuntime() } = {}
 ) {
   const urlCheck = validatePublicWebUrl(url, { allowLoopbackForTest });
   if (!urlCheck.ok) {
@@ -835,17 +1461,49 @@ export async function runWebBrowseExtract(
       );
     }
   } else {
-    let cdp = null;
+    let ctxLease = null;
+    let liveSessionRecord = null;
+    let activeSessionId = String(reqSessionId || '').trim();
+    const effectiveRuntime = sessionRuntime || getDefaultBrowserSessionRuntime();
+
     try {
-      cdp = await openCdpBrowser(cap.executablePath, Math.min(timeoutMs, 12000), { allowLoopbackForTest });
-      const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
-      const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-      await navigatePageWithEgressGuard(cdp, sessionId, urlCheck.url, { timeoutMs, allowLoopbackForTest });
+      let cdp = null;
+      let targetSessionId = '';
+      let reusedBrowser = false;
+      let reusedLivePage = false;
+
+      if ((activeSessionId || keepSession) && effectiveRuntime?.acquireAgentCdpSession) {
+        const acquired = await effectiveRuntime.acquireAgentCdpSession({
+          sessionId: activeSessionId,
+          workspaceId,
+          url: urlCheck.url,
+          allowLoopbackForTest,
+        });
+        liveSessionRecord = acquired.session;
+        activeSessionId = acquired.session.sessionId;
+        cdp = acquired.cdp;
+        targetSessionId = acquired.cdpSessionId;
+        reusedBrowser = Boolean(acquired.reusedCdp);
+
+        const currentHref = await evaluateInSession(cdp, targetSessionId, 'location.href').catch(() => acquired.session.url || '');
+        const samePage = Boolean(currentHref && currentHref !== 'about:blank' && normalizeComparableUrl(currentHref) === normalizeComparableUrl(urlCheck.url));
+        if (samePage && navigate !== true) {
+          reusedLivePage = true;
+        } else if (navigate !== false) {
+          await navigatePageWithEgressGuard(cdp, targetSessionId, urlCheck.url, { timeoutMs, allowLoopbackForTest });
+        }
+      } else {
+        ctxLease = await sharedWarmBrowserPool.acquireContext(cap.executablePath, Math.min(timeoutMs, 12000), { allowLoopbackForTest });
+        cdp = ctxLease.cdp;
+        targetSessionId = ctxLease.sessionId;
+        reusedBrowser = ctxLease.reusedBrowser;
+        await navigatePageWithEgressGuard(cdp, targetSessionId, urlCheck.url, { timeoutMs, allowLoopbackForTest });
+      }
 
       const selJson = JSON.stringify(String(selector || '').trim());
       const snapshot = await evaluateInSession(
         cdp,
-        sessionId,
+        targetSessionId,
         `(() => {
           const sel = ${selJson};
           const root = sel ? document.querySelector(sel) : null;
@@ -864,11 +1522,11 @@ export async function runWebBrowseExtract(
         throw err;
       }
 
-      const axElements = await collectAxElementsAndAnnotateSom(cdp, sessionId, { includeSomOverlays: includeScreenshot });
+      const axElements = await collectAxElementsAndAnnotateSom(cdp, targetSessionId, { includeSomOverlays: includeScreenshot });
       const screenshotDataUrl = includeScreenshot
-        ? await captureCdpViewportPreview(cdp, sessionId, { redactPasswords: true })
+        ? await captureCdpViewportPreview(cdp, targetSessionId, { redactPasswords: true })
         : '';
-      if (includeScreenshot) await clearSomOverlays(cdp, sessionId);
+      if (includeScreenshot) await clearSomOverlays(cdp, targetSessionId);
 
       const extracted = extractReadableHtmlDocument(snapshot?.html || '', finalCheck.url, maxChars);
       const interactiveElements = mergeAxAndHtmlInteractiveElements(axElements, extracted.interactiveElements);
@@ -878,6 +1536,16 @@ export async function runWebBrowseExtract(
         textMarkdown: extracted.textMarkdown,
         interactiveElements,
       });
+
+      if (liveSessionRecord && effectiveRuntime?.updateAgentSessionMetadata) {
+        effectiveRuntime.updateAgentSessionMetadata(liveSessionRecord.sessionId, {
+          url: finalCheck.url,
+          title: snapshot?.title || extracted.title || finalCheck.hostname,
+          screenshotDataUrl,
+          interactiveElements,
+        });
+      }
+
       return {
         ok: true,
         runner: 'playwright',
@@ -888,10 +1556,13 @@ export async function runWebBrowseExtract(
         links: extracted.links,
         interactiveElements,
         loginWall,
+        reusedBrowser,
+        reusedLivePage,
+        ...(activeSessionId ? { sessionId: activeSessionId } : {}),
         ...(screenshotDataUrl ? { screenshotDataUrl } : {}),
       };
     } catch (cdpErr) {
-      if (cdpErr?.status === 400) throw cdpErr;
+      if (cdpErr?.status === 400 || cdpErr?.status === 409) throw cdpErr;
       if (!httpFallbackApproved) {
         throw new ChromiumUnavailableError(
           `Chromium failed to render ${urlCheck.url} (${String(cdpErr?.message || 'launch error').slice(0, 120)}). Approve HTTP fallback to fetch static HTML instead.`,
@@ -899,7 +1570,7 @@ export async function runWebBrowseExtract(
         );
       }
     } finally {
-      if (cdp) await cdp.close();
+      if (ctxLease) await ctxLease.release().catch(() => {});
     }
   }
 
@@ -946,13 +1617,21 @@ export async function runWebInteractiveStep(
     selector = '',
     somId = 0,
     backendNodeId = 0,
+    x = null,
+    y = null,
+    key = '',
+    deltaX = 0,
+    deltaY = 0,
+    sessionId: reqSessionId = '',
+    workspaceId = 'default',
+    navigate = undefined,
     value = '',
     approved = false,
     submitConfirm = false,
     maxChars = 10000,
     timeoutMs = 15000,
   } = {},
-  { allowLoopbackForTest = false } = {}
+  { allowLoopbackForTest = false, sessionRuntime = getDefaultBrowserSessionRuntime() } = {}
 ) {
   if (approved !== true) {
     const err = new Error('Explicit user approval (approved: true) is required before running browser interactions.');
@@ -960,16 +1639,18 @@ export async function runWebInteractiveStep(
     throw err;
   }
   const cleanAction = String(action || '').trim().toLowerCase();
-  if (!['click', 'fill', 'select', 'submit'].includes(cleanAction)) {
-    const err = new Error(`Unsupported browser action "${cleanAction}". Use click, fill, select, or submit.`);
+  if (!['click', 'dblclick', 'hover', 'fill', 'type', 'press', 'select', 'scroll', 'submit'].includes(cleanAction)) {
+    const err = new Error(`Unsupported browser action "${cleanAction}". Use click, dblclick, hover, fill, type, press, select, scroll, or submit.`);
     err.status = 400;
     throw err;
   }
   const cleanSelector = String(selector || '').trim();
   const cleanSomId = Number(somId) || 0;
   const cleanBackendNodeId = Number(backendNodeId) || 0;
-  if (!cleanSelector && !cleanSomId && !cleanBackendNodeId) {
-    const err = new Error('Target CSS selector, somId, or backendNodeId is required.');
+  const hasCoordinates = x !== null && y !== null && Number.isFinite(Number(x)) && Number.isFinite(Number(y));
+  const needsTarget = !['scroll', 'press'].includes(cleanAction);
+  if (needsTarget && !cleanSelector && !cleanSomId && !cleanBackendNodeId && !hasCoordinates) {
+    const err = new Error('Target CSS selector, somId, backendNodeId, or (x, y) coordinates are required.');
     err.status = 400;
     throw err;
   }
@@ -996,23 +1677,68 @@ export async function runWebInteractiveStep(
     };
   }
 
-  let cdp = null;
-  try {
-    cdp = await openCdpBrowser(cap.executablePath, Math.min(timeoutMs, 12000), { allowLoopbackForTest });
-    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
-    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-    await navigatePageWithEgressGuard(cdp, sessionId, urlCheck.url, { timeoutMs, allowLoopbackForTest });
+  let ctxLease = null;
+  let liveSessionRecord = null;
+  const activeSessionId = String(reqSessionId || '').trim();
+  const effectiveRuntime = sessionRuntime || getDefaultBrowserSessionRuntime();
 
-    const preAxElements = await collectAxElementsAndAnnotateSom(cdp, sessionId, { includeSomOverlays: false });
+  try {
+    let cdp = null;
+    let cdpSessionId = '';
+    let reusedBrowser = false;
+    let reusedLivePage = false;
+
+    if (activeSessionId && effectiveRuntime?.acquireAgentCdpSession) {
+      const acquired = await effectiveRuntime.acquireAgentCdpSession({
+        sessionId: activeSessionId,
+        workspaceId,
+        url: urlCheck.url,
+        allowLoopbackForTest,
+      });
+      liveSessionRecord = acquired.session;
+      cdp = acquired.cdp;
+      cdpSessionId = acquired.cdpSessionId;
+      reusedBrowser = Boolean(acquired.reusedCdp);
+
+      const currentHref = await evaluateInSession(cdp, cdpSessionId, 'location.href').catch(() => acquired.session.url || '');
+      const hasLiveDom = Boolean(currentHref && currentHref !== 'about:blank');
+      const sameOrigin = (() => {
+        try { return new URL(currentHref).origin === new URL(urlCheck.url).origin; } catch { return false; }
+      })();
+      if (hasLiveDom && (navigate === false || normalizeComparableUrl(currentHref) === normalizeComparableUrl(urlCheck.url) || (sameOrigin && navigate !== true))) {
+        reusedLivePage = true;
+        const liveChk = validatePublicWebUrl(currentHref, { allowLoopbackForTest });
+        if (!liveChk.ok) {
+          const err = new Error(liveChk.error);
+          err.status = 400;
+          throw err;
+        }
+      } else {
+        await navigatePageWithEgressGuard(cdp, cdpSessionId, urlCheck.url, { timeoutMs, allowLoopbackForTest });
+      }
+    } else {
+      ctxLease = await sharedWarmBrowserPool.acquireContext(cap.executablePath, Math.min(timeoutMs, 12000), { allowLoopbackForTest });
+      cdp = ctxLease.cdp;
+      cdpSessionId = ctxLease.sessionId;
+      reusedBrowser = ctxLease.reusedBrowser;
+      await navigatePageWithEgressGuard(cdp, cdpSessionId, urlCheck.url, { timeoutMs, allowLoopbackForTest });
+    }
+
+    const preAxElements = await collectAxElementsAndAnnotateSom(cdp, cdpSessionId, { includeSomOverlays: false });
     const targetSpec = resolveInteractiveTargetSpec(
       { selector: cleanSelector, somId: cleanSomId, backendNodeId: cleanBackendNodeId },
       preAxElements
     );
 
-    const stepResult = await performInteractiveDomAction(cdp, sessionId, {
+    const stepResult = await performInteractiveDomAction(cdp, cdpSessionId, {
       action: cleanAction,
       selector: targetSpec.selector,
       backendNodeId: targetSpec.backendNodeId,
+      x,
+      y,
+      key,
+      deltaX,
+      deltaY,
       value,
     });
 
@@ -1021,14 +1747,15 @@ export async function runWebInteractiveStep(
         ok: false,
         runner: 'playwright',
         url: urlCheck.url,
+        ...(activeSessionId ? { sessionId: activeSessionId } : {}),
         error: stepResult?.error || 'Target element not found on page.',
       };
     }
 
-    await new Promise(r => setTimeout(r, 900));
+    await waitForPageSettled(cdp, cdpSessionId, { minSettleMs: 70, idleWindowMs: 140, maxWaitMs: 900 });
     const snapshot = await evaluateInSession(
       cdp,
-      sessionId,
+      cdpSessionId,
       `(() => ({
         finalUrl: location.href,
         title: document.title || '',
@@ -1042,16 +1769,32 @@ export async function runWebInteractiveStep(
       throw err;
     }
 
-    const postAxElements = await collectAxElementsAndAnnotateSom(cdp, sessionId, { includeSomOverlays: true });
-    const screenshotDataUrl = await captureCdpViewportPreview(cdp, sessionId, { redactPasswords: true });
-    await clearSomOverlays(cdp, sessionId);
+    const postAxElements = await collectAxElementsAndAnnotateSom(cdp, cdpSessionId, { includeSomOverlays: true });
+    const screenshotDataUrl = await captureCdpViewportPreview(cdp, cdpSessionId, { redactPasswords: true });
+    await clearSomOverlays(cdp, cdpSessionId);
     const extracted = extractReadableHtmlDocument(snapshot?.html || '', finalCheck.url, maxChars);
     const interactiveElements = mergeAxAndHtmlInteractiveElements(postAxElements, extracted.interactiveElements);
+
+    if (liveSessionRecord && effectiveRuntime?.updateAgentSessionMetadata) {
+      effectiveRuntime.updateAgentSessionMetadata(liveSessionRecord.sessionId, {
+        url: finalCheck.url,
+        title: snapshot?.title || extracted.title || finalCheck.hostname,
+        screenshotDataUrl,
+        interactiveElements,
+      });
+    }
+
     return {
       ok: true,
       runner: 'playwright',
       action: cleanAction,
-      selector: targetSpec.selector || `som:${targetSpec.somId || targetSpec.backendNodeId}`,
+      inputDispatch: stepResult.inputDispatch || 'native_cdp',
+      targetedBy: stepResult.targetedBy || '',
+      ...(Number.isFinite(stepResult.x) ? { x: stepResult.x, y: stepResult.y } : {}),
+      reusedBrowser,
+      reusedLivePage,
+      ...(activeSessionId ? { sessionId: activeSessionId } : {}),
+      selector: targetSpec.selector || (hasCoordinates ? `point(${x},${y})` : `som:${targetSpec.somId || targetSpec.backendNodeId}`),
       url: finalCheck.url,
       title: snapshot?.title || extracted.title || finalCheck.hostname,
       textMarkdown: extracted.textMarkdown,
@@ -1059,7 +1802,7 @@ export async function runWebInteractiveStep(
       ...(screenshotDataUrl ? { screenshotDataUrl } : {}),
     };
   } finally {
-    if (cdp) await cdp.close();
+    if (ctxLease) await ctxLease.release().catch(() => {});
   }
 }
 
@@ -1268,20 +2011,28 @@ export function createBrowserSessionRuntime({
     }
   };
 
-  const ensureLiveCdpSession = async s => {
+  const isCdpAlive = cdp => Boolean(cdp && (typeof cdp.isAlive !== 'function' || cdp.isAlive()));
+
+  const ensureLiveCdpSession = async (s, { allowLoopbackOverride = false } = {}) => {
     if (!s) return false;
-    if (s.cdp && s.cdpSessionId) return true;
+    if (s.cdp && s.cdpSessionId && isCdpAlive(s.cdp)) return true;
+    if (s.cdp && !isCdpAlive(s.cdp)) {
+      await s.cdp.close().catch(() => {});
+      s.cdp = null;
+      s.cdpSessionId = '';
+    }
     const cap = detectBrowserCapability();
     if (cap.browserRunner !== 'playwright' || !cap.executablePath) {
       return false;
     }
+    const effectiveLoopback = Boolean(allowLoopbackForTest || allowLoopbackOverride);
     let cdp = null;
     try {
       cdp = await openCdpBrowser(cap.executablePath, 12000, {
         profileId: s.sessionId,
         profilesRoot: effectiveProfilesRoot,
         persistent: true,
-        allowLoopbackForTest,
+        allowLoopbackForTest: effectiveLoopback,
         downloadsDir: s.handoffDownloadsDir || resolveDownloadsDir(s.workspaceId),
       });
       const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
@@ -1295,10 +2046,11 @@ export function createBrowserSessionRuntime({
 
       const targetUrl = String(s.url || '').trim();
       if (targetUrl && targetUrl !== 'about:blank') {
-        await navigatePageWithEgressGuard(cdp, cdpSessionId, targetUrl, { allowLoopbackForTest });
+        await navigatePageWithEgressGuard(cdp, cdpSessionId, targetUrl, { allowLoopbackForTest: effectiveLoopback });
       } else {
         await cdp.send('Page.enable', {}, cdpSessionId);
         await cdp.send('Runtime.enable', {}, cdpSessionId);
+        await cdp.send('Network.enable', {}, cdpSessionId).catch(() => {});
         await cdp.send('DOM.enable', {}, cdpSessionId).catch(() => {});
         await cdp.send('Accessibility.enable', {}, cdpSessionId).catch(() => {});
       }
@@ -1574,7 +2326,7 @@ export function createBrowserSessionRuntime({
         await s.cdp.send('Page.reload', { ignoreCache: false }, s.cdpSessionId).catch(() => {});
       }
       if (parsed.action !== 'refresh_frame') {
-        await new Promise(r => setTimeout(r, 320));
+        await waitForPageSettled(s.cdp, s.cdpSessionId, { minSettleMs: 60, idleWindowMs: 120, maxWaitMs: 650 });
       }
       if (s.privacyMode) await redactPasswordInputsInDom(s.cdp, s.cdpSessionId);
       const shot = await captureCdpViewportPreview(s.cdp, s.cdpSessionId, { redactPasswords: Boolean(s.privacyMode) });
@@ -1634,8 +2386,8 @@ export function createBrowserSessionRuntime({
     const nowIso = new Date().toISOString();
     const existing = sessions.get(cleanId);
 
-    let cdp = existing?.cdp || null;
-    let cdpSessionId = existing?.cdpSessionId || '';
+    let cdp = existing?.cdp && isCdpAlive(existing.cdp) ? existing.cdp : null;
+    let cdpSessionId = cdp ? (existing?.cdpSessionId || '') : '';
     let runner = existing?.runner || 'http-fallback';
     let finalScreenshot = screenshotDataUrl || existing?.screenshotDataUrl || '';
     let finalElements = Array.isArray(interactiveElements) && interactiveElements.length
@@ -1759,7 +2511,7 @@ export function createBrowserSessionRuntime({
           value: String(text || ''),
         }).catch(() => {});
       }
-      await new Promise(r => setTimeout(r, 350));
+      await waitForPageSettled(s.cdp, s.cdpSessionId, { minSettleMs: 60, idleWindowMs: 120, maxWaitMs: 650 });
       s.interactiveElements = await collectAxElementsAndAnnotateSom(s.cdp, s.cdpSessionId, { includeSomOverlays: false });
       s.screenshotDataUrl = await captureCdpViewportPreview(s.cdp, s.cdpSessionId, { redactPasswords: true });
       const meta = await evaluateInSession(
@@ -2005,10 +2757,65 @@ export function createBrowserSessionRuntime({
     });
   };
 
+  const acquireAgentCdpSession = async ({
+    sessionId = '',
+    workspaceId = 'default',
+    allowLoopbackForTest: allowLoopbackOverride = false,
+  } = {}) => {
+    const cleanRequestedId = String(sessionId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+    let s = cleanRequestedId ? getOrHydrateSession(cleanRequestedId) : null;
+    if (s && s.controller === 'human') {
+      const err = new Error(`Browser session "${cleanRequestedId}" is under human Take Control. Hand control back to agent before automating it.`);
+      err.status = 409;
+      throw err;
+    }
+    if (!s) {
+      const parked = await openOrParkSession({
+        sessionId: cleanRequestedId,
+        workspaceId,
+        url: '',
+        controller: 'agent',
+        reason: 'agent_multi_step',
+      });
+      s = sessions.get(parked.sessionId) || getOrHydrateSession(parked.sessionId);
+    }
+    const hadLiveCdp = Boolean(s?.cdp && s?.cdpSessionId && isCdpAlive(s.cdp));
+    const ready = await ensureLiveCdpSession(s, { allowLoopbackOverride });
+    if (!ready || !s?.cdp || !s?.cdpSessionId) {
+      throw new ChromiumUnavailableError('Headless Chromium is unavailable to attach agent browser session.', {
+        reason: detectBrowserCapability().reason || 'chromium_unavailable',
+        canHttpFallback: true,
+      });
+    }
+    s.lastActivityAt = Date.now();
+    return {
+      session: s,
+      cdp: s.cdp,
+      cdpSessionId: s.cdpSessionId,
+      reusedCdp: hadLiveCdp,
+    };
+  };
+
+  const updateAgentSessionMetadata = (sessionId, { url = '', title = '', screenshotDataUrl = '', interactiveElements = null } = {}) => {
+    const s = getOrHydrateSession(sessionId);
+    if (!s) return null;
+    if (url) s.url = String(url);
+    if (title) s.title = String(title);
+    if (screenshotDataUrl) s.screenshotDataUrl = String(screenshotDataUrl);
+    if (Array.isArray(interactiveElements)) s.interactiveElements = interactiveElements;
+    s.runner = 'playwright';
+    s.lastActivityAt = Date.now();
+    s.updatedAt = new Date().toISOString();
+    persistSessionRecord(s);
+    return getSessionPublicState(s.sessionId);
+  };
+
   const reapIdleProcesses = async (nowMs = Date.now()) => {
     let closedCount = 0;
     for (const s of sessions.values()) {
-      if (s.cdp && (!s.subscribers || s.subscribers.size === 0) && nowMs - (s.lastActivityAt || nowMs) > resolvedIdleTtlMs) {
+      if (!s.cdp) continue;
+      if (s.subscribers && s.subscribers.size > 0 && isCdpAlive(s.cdp)) continue;
+      if (!isCdpAlive(s.cdp) || nowMs - (s.lastActivityAt || nowMs) > resolvedIdleTtlMs) {
         await stopSessionScreencast(s).catch(() => {});
         await s.cdp.close().catch(() => {});
         s.cdp = null;
@@ -2037,6 +2844,8 @@ export function createBrowserSessionRuntime({
     attachSessionStore,
     hydrateFromStore,
     openOrParkSession,
+    acquireAgentCdpSession,
+    updateAgentSessionMetadata,
     getSessionPublicState,
     listSessions,
     performHumanAction,

@@ -116,6 +116,7 @@ export function createLocalEdgeRouter({
   serverJobStore = null,
   serverRunStore = null,
   serverSandbox = null,
+  dockerSandboxAdapter = null,
   mcpRegistry = null,
   dispatchBackgroundTurn = null,
   getWeakRadar = null,
@@ -2961,7 +2962,12 @@ export function createLocalEdgeRouter({
       await serverSandbox.ensureWorkspace(workspaceId);
       const out = await serverSandbox.listFiles(workspaceId, dirPath);
       if (!out.ok) return res.status(400).json({ error: out.error || 'Failed to list files' });
-      return res.json({ ...out, lease: serverSandbox.getLeaseStatus(workspaceId) });
+      return res.json({
+        ...out,
+        lease: serverSandbox.getLeaseStatus(workspaceId),
+        networkPolicy: serverSandbox.getWorkspaceNetworkPolicy?.(workspaceId) || 'offline',
+        isolation: dockerSandboxAdapter?.getIsolationStatus?.() || serverSandbox.getIsolationCapabilities?.() || null,
+      });
     } catch (err) {
       return res.status(500).json({ error: String(err?.message || 'Workspace list failed') });
     }
@@ -2998,10 +3004,47 @@ export function createLocalEdgeRouter({
     const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
     try {
       const out = await serverSandbox.snapshot(workspaceId);
+      if (req.body?.includeArchiveB64) {
+        const bytes = serverSandbox.getSnapshotArchiveBytes?.(workspaceId);
+        if (bytes) out.archiveB64 = bytes.toString('base64');
+      }
       return res.json(out);
     } catch (err) {
       return res.status(500).json({ error: String(err?.message || 'Workspace snapshot failed') });
     }
+  });
+
+  router.post('/workspace/hibernate', requireAuth, async (req, res) => {
+    if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
+    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    try {
+      const out = dockerSandboxAdapter?.hibernate
+        ? await dockerSandboxAdapter.hibernate(workspaceId)
+        : await serverSandbox.hibernate(workspaceId);
+      return res.json(out);
+    } catch (err) {
+      return res.status(500).json({ error: String(err?.message || 'Workspace hibernate failed') });
+    }
+  });
+
+  router.get('/workspace/network-policy', requireAuth, (req, res) => {
+    if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
+    const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+    return res.json({
+      ok: true,
+      workspaceId,
+      networkPolicy: serverSandbox.getWorkspaceNetworkPolicy?.(workspaceId) || 'offline',
+      isolation: dockerSandboxAdapter?.getIsolationStatus?.() || serverSandbox.getIsolationCapabilities?.() || null,
+    });
+  });
+
+  router.post('/workspace/network-policy', requireAuth, (req, res) => {
+    if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
+    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const out = dockerSandboxAdapter?.setWorkspaceNetworkPolicy
+      ? dockerSandboxAdapter.setWorkspaceNetworkPolicy(workspaceId, req.body?.networkPolicy || 'offline')
+      : serverSandbox.setWorkspaceNetworkPolicy?.(workspaceId, req.body?.networkPolicy || 'offline') || { ok: false };
+    return res.json(out);
   });
 
   // -------------------------------------------------------------------------
