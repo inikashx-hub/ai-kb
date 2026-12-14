@@ -1459,6 +1459,16 @@ test("Phase 9: buildSandboxedArtifactSrcdoc & validateArtifactBridgeMessage enfo
     "nonce_abc_123"
   );
   assert.equal(oversize.ok, false);
+
+  // runtime_error validates and sanitizes message + line number
+  const errOk = validateArtifactBridgeMessage(
+    { __aikbBridge: true, nonce: "nonce_abc_123", action: "runtime_error", payload: { message: "ReferenceError: x is not defined\n", line: 42 } },
+    "nonce_abc_123"
+  );
+  assert.equal(errOk.ok, true);
+  assert.equal(errOk.payload.message, "ReferenceError: x is not defined");
+  assert.equal(errOk.payload.line, 42);
+  assert.match(htmlDoc, /addEventListener\("error"/);
 });
 
 test("Phase 9: applyBackgroundJobToThread handles waiting_approval & Library catalog includes MCP resources", () => {

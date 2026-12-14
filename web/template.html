@@ -28,6 +28,7 @@
         <button type="button" class="mode-btn" data-mode="packs">Packs</button>
         <button type="button" class="mode-btn" data-mode="studio" id="navStudioBtn">Studio</button>
         <button type="button" class="mode-btn" data-mode="make" id="navMakeBtn">Make</button>
+        <button type="button" class="mode-btn" data-mode="tasks" id="navTasksBtn">Tasks</button>
         <div class="nav-more-wrap" id="navMoreWrap">
           <button type="button" class="mode-btn" id="navMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="navMoreMenu">More &#9662;</button>
         </div>
@@ -813,6 +814,7 @@
           <button type="button" class="seg-btn" data-tasks-filter="waiting_approval" role="tab" aria-selected="false">Needs Approval</button>
           <button type="button" class="seg-btn" data-tasks-filter="running" role="tab" aria-selected="false">Running</button>
           <button type="button" class="seg-btn" data-tasks-filter="scheduled" role="tab" aria-selected="false">Scheduled</button>
+          <button type="button" class="seg-btn" data-tasks-filter="routines" role="tab" aria-selected="false">Routines</button>
           <button type="button" class="seg-btn" data-tasks-filter="done" role="tab" aria-selected="false">Completed</button>
           <button type="button" class="seg-btn" data-tasks-filter="standing_rules" role="tab" aria-selected="false">Standing Rules</button>
         </div>
@@ -877,6 +879,91 @@
       <div id="tasksScheduledBlock">
         <div class="section-title">Scheduled Reminders &amp; Next Routine Runs</div>
         <div id="tasksScheduledList"></div>
+      </div>
+
+      <div id="tasksRoutinesBlock">
+        <div class="duet-section-head">
+          <div>
+            <div class="section-title">Scheduled Study Routines</div>
+            <div class="meta">Automate recurring Coordinator or Worker runs on daily schedules, intervals, or external webhooks.</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="primary-btn" id="makeNewRoutineBtn" aria-expanded="false">+ New Routine</button>
+          </div>
+        </div>
+
+        <div class="card hidden" id="makeRoutineEditor">
+          <div class="tutor-panel-head" style="margin-bottom:10px;">
+            <strong id="makeEditorHeading">Schedule Study Routine</strong>
+            <button type="button" class="batch-btn" id="makeRoutineCancelBtn">Cancel</button>
+          </div>
+          <div class="make-form-grid">
+            <div>
+              <label class="meta" for="makeRoutineTitleInput"><strong>Routine Title</strong></label>
+              <input type="text" id="makeRoutineTitleInput" maxlength="96" placeholder="e.g. Morning Quant &amp; CA Brief" />
+            </div>
+            <div>
+              <label class="meta" for="makeRoutineKindSelect"><strong>Trigger Schedule</strong></label>
+              <select id="makeRoutineKindSelect">
+                <option value="daily">Daily (IST HH:MM)</option>
+                <option value="interval">Interval (Every N Minutes)</option>
+                <option value="webhook">External Webhook Trigger</option>
+              </select>
+            </div>
+            <div>
+              <label class="meta" for="makeRoutineValueInput"><strong>Time (HH:MM) or Minutes</strong></label>
+              <input type="text" id="makeRoutineValueInput" value="07:30" placeholder="07:30 or 120" />
+            </div>
+            <div>
+              <label class="meta" for="makeRoutineRoleSelect"><strong>Execution Role</strong></label>
+              <select id="makeRoutineRoleSelect">
+                <option value="coordinator">Coordinator (Synthesize + KB)</option>
+                <option value="worker">Focused Worker</option>
+                <option value="quant">Quant Specialist Worker</option>
+                <option value="synthesizer">GA / Briefing Synthesizer</option>
+              </select>
+            </div>
+            <div>
+              <label class="meta" for="makeRoutineNotifySelect"><strong>Notification Policy</strong></label>
+              <select id="makeRoutineNotifySelect">
+                <option value="always">Always Notify</option>
+                <option value="if_findings">Notify Only When Findings Exist</option>
+                <option value="non_empty">Notify When Output Is Non-Empty</option>
+                <option value="never">Silent (Store in Thread Only)</option>
+              </select>
+            </div>
+            <div>
+              <label class="meta" for="makeRoutineScopeSelect"><strong>Topic Scope (Optional)</strong></label>
+              <select id="makeRoutineScopeSelect">
+                <option value="">Auto-Retrieve All Topics</option>
+              </select>
+            </div>
+          </div>
+          <div class="duet-scope-group" id="makeRoutineScopeConnectors">
+            <div class="duet-scope-head">
+              <strong>Connector Scope (Least-Privilege)</strong>
+              <span class="meta">Leave all unchecked for full tool access, or check allowed connectors.</span>
+            </div>
+            <div class="duet-scope-options">
+              <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="kb" /> Local Study KB</label>
+              <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="workspace" /> Google Workspace</label>
+              <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="web" /> Web Browser</label>
+              <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="sandbox" /> Cloud VM &amp; WASM Sandbox</label>
+              <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="mcp" /> MCP Connectors</label>
+            </div>
+          </div>
+          <label class="meta" for="makeRoutinePromptInput"><strong>Autonomous Goal Prompt</strong></label>
+          <textarea id="makeRoutinePromptInput" rows="3" placeholder="Instruction executed each time this routine triggers..."></textarea>
+          <div class="duet-form-foot">
+            <span class="meta hidden" id="makeRoutineNotice" role="status" aria-live="polite"></span>
+            <div class="btns">
+              <button type="button" class="good-btn" id="makeRoutineSaveBtn">Save Routine</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="meta hidden" id="tasksRoutineNotice" role="status" aria-live="polite" style="margin-bottom:8px;"></div>
+        <div id="makeRoutinesList"></div>
       </div>
 
       <div id="tasksFollowupsBlock">
@@ -1023,92 +1110,151 @@
     <section id="view-make" class="hidden">
       <div class="duet-view-toolbar">
         <div>
-          <div class="title" id="makeWorkflowsTitle">Autonomous SBI PO Routines &amp; Study Workflows</div>
-          <div class="meta">Launch structured Coordinator dispatches or schedule recurring background routines on Express / Edge.</div>
+          <div class="title" id="makeWorkflowsTitle">SBI PO Deliverables &amp; Creation Studio</div>
+          <div class="meta">Create briefs, matrices, interactive HTML visualizers, quizzes, and code tools inline — and inspect every finished deliverable in one place.</div>
         </div>
         <div class="btns">
-          <button type="button" class="primary-btn" id="makeNewRoutineBtn" aria-expanded="false">+ New Routine</button>
+          <button type="button" class="primary-btn" id="makeToggleComposerBtn" aria-expanded="true" aria-controls="makeCreateCard">+ New Deliverable</button>
+          <button type="button" class="batch-btn" id="makeGoTasksRoutinesBtn">Scheduled Routines</button>
           <button type="button" class="batch-btn" id="makeRefreshBtn">Refresh</button>
         </div>
       </div>
 
-      <div class="card hidden" id="makeRoutineEditor">
-        <div class="tutor-panel-head" style="margin-bottom:10px;">
-          <strong id="makeEditorHeading">Schedule Study Routine</strong>
-          <button type="button" class="batch-btn" id="makeRoutineCancelBtn">Cancel</button>
+      <div class="card make-composer-card" id="makeCreateCard">
+        <div class="make-composer-head">
+          <div>
+            <strong>Create Something</strong>
+            <span class="meta">Choose a starter format or describe a deliverable to stream live into the canvas below.</span>
+          </div>
+          <div class="make-starter-chips" id="makeFormatStarters" role="group" aria-label="Deliverable format starters"></div>
         </div>
-        <div class="make-form-grid">
-          <div>
-            <label class="meta" for="makeRoutineTitleInput"><strong>Routine Title</strong></label>
-            <input type="text" id="makeRoutineTitleInput" maxlength="96" placeholder="e.g. Morning Quant &amp; CA Brief" />
-          </div>
-          <div>
-            <label class="meta" for="makeRoutineKindSelect"><strong>Trigger Schedule</strong></label>
-            <select id="makeRoutineKindSelect">
-              <option value="daily">Daily (IST HH:MM)</option>
-              <option value="interval">Interval (Every N Minutes)</option>
-              <option value="webhook">External Webhook Trigger</option>
-            </select>
-          </div>
-          <div>
-            <label class="meta" for="makeRoutineValueInput"><strong>Time (HH:MM) or Minutes</strong></label>
-            <input type="text" id="makeRoutineValueInput" value="07:30" placeholder="07:30 or 120" />
-          </div>
-          <div>
-            <label class="meta" for="makeRoutineRoleSelect"><strong>Execution Role</strong></label>
-            <select id="makeRoutineRoleSelect">
-              <option value="coordinator">Coordinator (Synthesize + KB)</option>
-              <option value="worker">Focused Worker</option>
-              <option value="quant">Quant Specialist Worker</option>
-              <option value="synthesizer">GA / Briefing Synthesizer</option>
-            </select>
-          </div>
-          <div>
-            <label class="meta" for="makeRoutineNotifySelect"><strong>Notification Policy</strong></label>
-            <select id="makeRoutineNotifySelect">
-              <option value="always">Always Notify</option>
-              <option value="if_findings">Notify Only When Findings Exist</option>
-              <option value="non_empty">Notify When Output Is Non-Empty</option>
-              <option value="never">Silent (Store in Thread Only)</option>
-            </select>
-          </div>
-          <div>
-            <label class="meta" for="makeRoutineScopeSelect"><strong>Topic Scope (Optional)</strong></label>
-            <select id="makeRoutineScopeSelect">
-              <option value="">Auto-Retrieve All Topics</option>
-            </select>
-          </div>
+        <div class="make-composer-controls">
+          <input type="text" id="makeCreateTitleInput" maxlength="96" placeholder="Deliverable title (optional)" aria-label="Deliverable title" />
+          <select id="makeCreateFormatSelect" aria-label="Deliverable output format">
+            <option value="auto">Auto Format</option>
+            <option value="markdown">Structured Brief (Markdown)</option>
+            <option value="table">Comparison Matrix (Table)</option>
+            <option value="html">Interactive HTML App</option>
+            <option value="quiz">Timed Practice Quiz</option>
+            <option value="python">Python Script (WASM)</option>
+            <option value="javascript">JavaScript Tool</option>
+          </select>
+          <select id="makeCreateScopeSelect" aria-label="Topic retrieval scope">
+            <option value="">Auto-Retrieve All Topics</option>
+          </select>
+          <label class="checkbox-label make-bg-toggle" title="Allow Make workers to search KB and connected tools">
+            <input type="checkbox" id="makeCreateToolsCheck" checked />
+            <span>Tool Search</span>
+          </label>
+          <label class="checkbox-label make-bg-toggle" title="Run on background server job when available">
+            <input type="checkbox" id="makeCreateBgCheck" />
+            <span>Background</span>
+          </label>
         </div>
-        <div class="duet-scope-group" id="makeRoutineScopeConnectors">
-          <div class="duet-scope-head">
-            <strong>Connector Scope (Least-Privilege)</strong>
-            <span class="meta">Leave all unchecked for full tool access, or check allowed connectors.</span>
-          </div>
-          <div class="duet-scope-options">
-            <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="kb" /> Local Study KB</label>
-            <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="workspace" /> Google Workspace</label>
-            <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="web" /> Web Browser</label>
-            <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="sandbox" /> Cloud VM &amp; WASM Sandbox</label>
-            <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="mcp" /> MCP Connectors</label>
-          </div>
+        <textarea id="makeCreatePromptInput" rows="2" placeholder="Describe what to create — e.g. 'Build an interactive compound interest &amp; instalment visualizer' or 'Compare RBI monetary policy tools in a clean Mains matrix'..." aria-label="Deliverable creation prompt"></textarea>
+        <div class="make-attachments-bar">
+          <button type="button" class="batch-btn" id="makeAttachBtn">+ Attach File</button>
+          <input type="file" id="makeAttachInput" class="hidden" accept=".txt,.md,.csv,.json,.html,.py,.js,.ts" multiple />
+          <div class="make-attachments-list" id="makeAttachmentsRow" aria-live="polite"></div>
         </div>
-        <label class="meta" for="makeRoutinePromptInput"><strong>Autonomous Goal Prompt</strong></label>
-        <textarea id="makeRoutinePromptInput" rows="3" placeholder="Instruction executed each time this routine triggers..."></textarea>
         <div class="duet-form-foot">
-          <span class="meta hidden" id="makeRoutineNotice" role="status" aria-live="polite"></span>
+          <div class="make-composer-meta-wrap">
+            <span class="meta tabular" id="makeContextSummary"></span>
+            <span class="meta hidden" id="makeGlobalNotice" role="status" aria-live="polite"></span>
+          </div>
           <div class="btns">
-            <button type="button" class="good-btn" id="makeRoutineSaveBtn">Save Routine</button>
+            <button type="button" class="rec-btn hidden" id="makeCreateStopBtn">Stop</button>
+            <button type="button" class="primary-btn" id="makeCreateSubmitBtn">Create Deliverable</button>
           </div>
         </div>
       </div>
 
-      <div class="meta hidden" id="makeGlobalNotice" role="status" aria-live="polite" style="margin-bottom:10px;"></div>
+      <div class="card make-run-banner hidden" id="makeRunStatusBar" role="status" aria-live="polite"></div>
+      <div class="tutor-undo-banner hidden" id="makeUndoBanner" role="status" aria-live="polite"></div>
 
-      <div class="section-title">Scheduled Study Routines</div>
-      <div id="makeRoutinesList"></div>
+      <details class="make-launchers-details" id="makeLaunchersDetails">
+        <summary class="make-launchers-summary">
+          <span class="section-title" id="makeLaunchersTitle" style="margin:0;">SBI PO Creation Launchers</span>
+          <span class="meta">Expand workflows to run once inline or promote to a scheduled routine in Tasks ▾</span>
+        </summary>
+        <div class="make-templates-grid" id="makeTemplatesGrid"></div>
+      </details>
 
-      <div class="section-title" id="makeLaunchersTitle">SBI PO Study Workflow Launchers</div>
-      <div class="make-templates-grid" id="makeTemplatesGrid"></div>
+      <div class="make-catalog-toolbar" id="makeCatalogToolbar">
+        <div class="segmented" id="makeFilterTabs" role="tablist" aria-label="Filter deliverables by type">
+          <button type="button" class="seg-btn active" data-make-filter="all" role="tab" aria-selected="true">All</button>
+          <button type="button" class="seg-btn" data-make-filter="html" role="tab" aria-selected="false">HTML &amp; Visuals</button>
+          <button type="button" class="seg-btn" data-make-filter="docs" role="tab" aria-selected="false">Docs &amp; Tables</button>
+          <button type="button" class="seg-btn" data-make-filter="quiz" role="tab" aria-selected="false">Quizzes</button>
+          <button type="button" class="seg-btn" data-make-filter="code" role="tab" aria-selected="false">Code &amp; Tools</button>
+          <button type="button" class="seg-btn" data-make-filter="routine" role="tab" aria-selected="false">Routine Outputs</button>
+        </div>
+        <input type="search" id="makeSearchInput" class="make-search-input" placeholder="Search deliverables, templates, or routine outputs..." aria-label="Search deliverables" />
+      </div>
+
+      <div class="make-studio-grid" id="makeStudioGrid">
+        <aside class="make-catalog-pane" aria-label="Deliverables catalog">
+          <div class="make-catalog-head">
+            <strong>Deliverables Library</strong>
+            <span class="meta tabular" id="makeCatalogCountLabel">0 items</span>
+          </div>
+          <div class="make-deliverables-list" id="makeDeliverablesList"></div>
+        </aside>
+
+        <section class="make-canvas-pane" id="makePreviewPane" aria-label="Live deliverable canvas">
+          <div class="tutor-panel-head make-canvas-head">
+            <div style="min-width:0;flex:1;">
+              <div class="section-title" style="margin:0;">Live Deliverable Canvas</div>
+              <div class="title make-canvas-title" id="makeViewerTitle">Select or create a deliverable</div>
+              <div class="meta tabular make-canvas-meta" id="makeViewerMeta"></div>
+            </div>
+            <div class="segmented make-mode-tabs" role="tablist" aria-label="Deliverable canvas mode">
+              <button type="button" class="seg-btn active" id="makeModePreviewBtn" role="tab" aria-selected="true">Preview</button>
+              <button type="button" class="seg-btn" id="makeModeSourceBtn" role="tab" aria-selected="false">Source</button>
+              <button type="button" class="seg-btn" id="makeModeDiffBtn" role="tab" aria-selected="false">Diff</button>
+              <button type="button" class="seg-btn" id="makeModeRunnerBtn" role="tab" aria-selected="false">Runner</button>
+            </div>
+          </div>
+
+          <div class="make-canvas-actions">
+            <div class="make-version-controls">
+              <select id="makeViewerVersionSelect" class="hidden" aria-label="Select deliverable version"></select>
+              <span class="make-diff-compare hidden" id="makeViewerCompareWrap">
+                <span class="meta">vs</span>
+                <select id="makeViewerCompareSelect" aria-label="Compare against version"></select>
+                <span class="meta tabular" id="makeDiffSummaryLabel"></span>
+              </span>
+            </div>
+            <div class="btns" style="margin-left:auto;">
+              <button type="button" class="batch-btn hidden" id="makeViewerOpenThreadBtn">Open Thread</button>
+              <button type="button" class="batch-btn hidden" id="makeViewerCsvBtn">Export CSV</button>
+              <button type="button" class="batch-btn" id="makeViewerPrintBtn">Print / PDF</button>
+              <button type="button" class="batch-btn" id="makeViewerCopyBtn">Copy</button>
+              <button type="button" class="batch-btn" id="makeViewerShareBtn">Share</button>
+              <button type="button" class="batch-btn" id="makeViewerDownloadBtn">Download</button>
+              <button type="button" class="rec-btn hidden" id="makeViewerRemoveBtn">Remove</button>
+            </div>
+          </div>
+
+          <div class="make-canvas-error-bar hidden" id="makeCanvasErrorBar" role="alert">
+            <span class="make-canvas-error-text" id="makeCanvasErrorText"></span>
+            <div class="btns">
+              <button type="button" class="primary-btn" id="makeFixRuntimeErrorBtn">Fix in Make</button>
+              <button type="button" class="batch-btn" id="makeDismissRuntimeErrorBtn">Dismiss</button>
+            </div>
+          </div>
+
+          <div class="artifact-viewer make-viewer-body" id="makeViewerBody"></div>
+
+          <div class="make-refine-bar hidden" id="makeRefineBar" aria-label="Iterate on deliverable">
+            <div class="make-refine-presets" id="makeRefinePresets" role="group" aria-label="Quick refinement presets"></div>
+            <div class="make-refine-row">
+              <input type="text" id="makeRefineInput" maxlength="400" placeholder="Iterate on this deliverable — e.g. 'Add 2 trickier Mains examples' or 'Shorten to a 1-page cheat sheet'..." aria-label="Deliverable refinement instruction" />
+              <button type="button" class="primary-btn" id="makeRefineSubmitBtn">Iterate</button>
+            </div>
+          </div>
+        </section>
+      </div>
     </section>
 
     <section id="view-studio" class="hidden">
@@ -2185,8 +2331,8 @@
   </nav>
 
   <div class="nav-more-menu hidden" id="navMoreMenu" role="menu" aria-label="Additional study tools">
-    <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="make" role="menuitem">Make</button>
-    <button type="button" class="nav-more-item" data-mode="tasks" id="navTasksBtn" role="menuitem">Tasks</button>
+    <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="make" id="mobileNavMakeBtn" role="menuitem">Make</button>
+    <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="tasks" id="mobileNavTasksBtn" role="menuitem">Tasks</button>
     <button type="button" class="nav-more-item" data-mode="search" role="menuitem">Search</button>
     <button type="button" class="nav-more-item" data-mode="semantic" role="menuitem">Clusters</button>
     <button type="button" class="nav-more-item" data-mode="journey" role="menuitem">Journey</button>

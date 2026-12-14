@@ -179,6 +179,24 @@ import {
   getCuratedDirectorySpec,
 } from "./lib/mcp-directory-core.mjs";
 import {
+  MAKE_DELIVERABLE_CATEGORIES,
+  MAKE_FORMAT_STARTERS,
+  MAKE_REFINE_PRESETS,
+  normalizeDeliverableType,
+  classifyDeliverableCategory,
+  buildMakeDeliverablesCatalog,
+  summarizeMakeDeliverableCounts,
+  filterMakeDeliverables,
+  normalizeMakeAttachment,
+  buildMakeCreationPrompt,
+  buildMakeRefinementPrompt,
+  prepareNextDeliverableVersion,
+  computeDeliverableLineDiff,
+  extractMarkdownTableToCsv,
+  buildPrintableDeliverableHtml,
+  extractStreamingDeliverablePreview,
+} from "./lib/make-studio-core.mjs";
+import {
   normalizeMcpProtocolProfile,
   normalizeMcpTaskRecord,
 } from "./lib/mcp-protocol-core.mjs";
@@ -1493,6 +1511,7 @@ if (!DATA.daily_brief_md && (!parsedBrief.items || !parsedBrief.items.length)) {
         QUIZ_STORE_KEY = `ai_kb_quiz_v1::${parsedBrief.date || "latest"}`;
         quizState = loadQuizState();
         if (quickStudioBtn) quickStudioBtn.textContent = `Daily Brief (${parsedBrief.items.length})`;
+        if (typeof refreshSeedArtifactsFromData === "function") refreshSeedArtifactsFromData();
         if (typeof renderStudioStats === "function") renderStudioStats();
         if (activeMode === "studio" && studioSubMode === "quiz" && typeof renderQuizPane === "function") {
           renderQuizPane();
@@ -1532,6 +1551,7 @@ if (!DATA.mastery_docs || !DATA.mastery_docs.length) {
       }
       refreshStudioNavBadge();
       renderStudioStats();
+      if (typeof refreshSeedArtifactsFromData === "function") refreshSeedArtifactsFromData();
       if (activeMode === "studio" && studioSubMode === "flashcards") {
         rebuildFlashcardQueue(true);
         renderFlashcardsPane();
@@ -1705,7 +1725,7 @@ function getModeDisplayName(mode) {
   return names[norm] || "Workspace";
 }
 
-const SECONDARY_NAV_MODES = new Set(["tasks", "search", "semantic", "journey", "audio", "keys"]);
+const SECONDARY_NAV_MODES = new Set(["search", "semantic", "journey", "audio", "keys"]);
 let navMoreOpen = false;
 let navMoreAnchorEl = null;
 let deferredPwaPrompt = null;
@@ -1722,7 +1742,7 @@ function renderTopbarMoreMenu() {
   }
   if (mobileBtn) {
     mobileBtn.setAttribute("aria-expanded", navMoreOpen ? "true" : "false");
-    mobileBtn.classList.toggle("active", activeMode === "make" || SECONDARY_NAV_MODES.has(activeMode) || advancedInspectorOpen);
+    mobileBtn.classList.toggle("active", activeMode === "make" || activeMode === "tasks" || SECONDARY_NAV_MODES.has(activeMode) || advancedInspectorOpen);
   }
   menu.querySelectorAll(".nav-more-item[data-mode]").forEach(item => {
     item.classList.toggle("active", item.dataset.mode === activeMode);
@@ -1973,7 +1993,7 @@ function switchMode(mode, opts = {}) {
   });
   const wrapEl = document.querySelector("main.wrap");
   if (wrapEl) {
-    wrapEl.classList.toggle("tutor-wide", normalized === "home");
+    wrapEl.classList.toggle("tutor-wide", normalized === "home" || normalized === "make");
   }
   const showQuick = normalized === "packs" || normalized === "search" || normalized === "semantic";
   const wsBar = document.querySelector(".workspace-bar");
@@ -5866,10 +5886,23 @@ function renderJourney() {
 // Claude-Style Project Tutor, Instructions, Context & Artifacts Workspace
 // =========================================================================
 const DEFAULT_PROJECT_INST = cleanMentorProfileInstructions(DATA.mentor_profile_md || "");
-const SEED_ARTIFACTS = buildSeedArtifacts({
+let SEED_ARTIFACTS = buildSeedArtifacts({
   masteryDocs: DATA.mastery_docs || [],
   dailyBriefMd: DATA.daily_brief_md || "",
 });
+
+function refreshSeedArtifactsFromData() {
+  SEED_ARTIFACTS = buildSeedArtifacts({
+    masteryDocs: DATA.mastery_docs || [],
+    dailyBriefMd: DATA.daily_brief_md || "",
+  });
+  if (typeof renderArtifactWorkspace === "function" && activeMode === "home") {
+    renderArtifactWorkspace();
+  }
+  if (typeof renderMakeCatalogAndCanvas === "function" && activeMode === "make") {
+    renderMakeCatalogAndCanvas();
+  }
+}
 
 let tutorInited = false;
 let tutorThreadsCache = null;
@@ -7951,7 +7984,7 @@ async function hydrateAuthenticatedWorkspace(endpoints) {
   refreshTutorStatusSummary();
   if (activeMode === "home") await renderTutorAll();
   if (activeMode === "tasks") await refreshTasksData();
-  if (activeMode === "make") await refreshMakeRoutines();
+  if (activeMode === "make") await refreshMakeCatalogData();
   if (hasAnyWorkspaceConnection({ pack: getActiveDomainPack() })) {
     void refreshWorkspaceMorningBrief({ syncDigest: false });
   }
@@ -8348,7 +8381,7 @@ async function lockEdgeWorkspace() {
   refreshTutorStatusSummary();
   renderTutorAlertsUi();
   if (activeMode === "tasks") renderTasksView();
-  if (activeMode === "make") renderMakeView();
+  if (activeMode === "make") renderMakeView({ forceCanvas: true });
   renderAuthWorkspaceModal();
 }
 
@@ -12576,7 +12609,7 @@ function renderArtifactQuizRunner(viewer, artifact, quiz) {
         return;
       }
       state.remainingSec = Math.max(0, state.remainingSec - 1);
-      const timerEl = document.getElementById("aqTimerDisplay");
+      const timerEl = viewer.querySelector("#aqTimerDisplay");
       if (timerEl) {
         timerEl.textContent = formatSecMmSs(state.remainingSec);
         timerEl.classList.toggle("warn", state.remainingSec <= 30);
@@ -12707,7 +12740,7 @@ function renderSandboxOutputHtml(result) {
   return `<div class="sandbox-runner-output">${parts.join("")}</div>`;
 }
 
-function renderSandboxArtifactRunner(viewer, artifact = null) {
+function renderSandboxArtifactRunner(viewer, artifact = null, runnerOpts = {}) {
   if (!viewer) return;
   const activeThreadId = getTutorThreadsState().activeId || "default-scratch";
   const activeThread = loadProjectThreads().find(t => t.id === activeThreadId) || null;
@@ -12762,11 +12795,11 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
         ? "Browser Tier-0 · Python 3 WASM · No Net"
         : "Browser Tier-0 · JS ES2022 Worker · No DOM/Net");
 
-  const titleEl = document.getElementById("artifactTitleDisplay");
+  const titleEl = runnerOpts.titleEl || document.getElementById("artifactTitleDisplay");
   if (titleEl && (!artifact || (artifact.type !== "python" && artifact.type !== "javascript"))) {
     titleEl.textContent = sandboxRunnerDraft.title || (isCloudVm ? "Cloud Workspace Sandbox Runner" : "Browser WASM Sandbox Runner");
   }
-  const metaDisplay = document.getElementById("artifactMetaDisplay");
+  const metaDisplay = runnerOpts.metaEl || document.getElementById("artifactMetaDisplay");
   if (metaDisplay) {
     metaDisplay.textContent = metaLine;
   }
@@ -12823,7 +12856,7 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
     modeSel.onchange = () => {
       saveSandboxMode(modeSel.value);
       sandboxRunnerDraft.statusText = modeSel.value === "cloud_vm" ? "Cloud VM · Persistent /workspace" : "Browser WASM · Tier-0";
-      renderSandboxArtifactRunner(viewer, artifact);
+      renderSandboxArtifactRunner(viewer, artifact, runnerOpts);
     };
   }
 
@@ -12832,7 +12865,7 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
     langSel.onchange = () => {
       sandboxRunnerDraft.language = langSel.value === "javascript" ? "javascript" : "python";
       sandboxRunnerDraft.result = null;
-      renderSandboxArtifactRunner(viewer, artifact);
+      renderSandboxArtifactRunner(viewer, artifact, runnerOpts);
     };
   }
 
@@ -12847,7 +12880,7 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
     sandboxRunnerDraft.result = null;
     sandboxRunnerDraft.status = "idle";
     sandboxRunnerDraft.statusText = `Loaded "${found.label}"`;
-    renderSandboxArtifactRunner(viewer, null);
+    renderSandboxArtifactRunner(viewer, null, runnerOpts);
   };
 
   const starterSel = viewer.querySelector("#sbxStarterSelect");
@@ -12877,7 +12910,7 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
       sandboxRunnerDraft.statusText = curMode === "cloud_vm"
         ? `Running ${sandboxRunnerDraft.language} in Cloud VM...`
         : (sandboxRunnerDraft.language === "python" ? "Loading / Running Python..." : "Running JavaScript...");
-      renderSandboxArtifactRunner(viewer, artifact);
+      renderSandboxArtifactRunner(viewer, artifact, runnerOpts);
 
       let res;
       if (curMode === "cloud_vm" && window.location.protocol !== "file:") {
@@ -12917,8 +12950,11 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
       const latestClient = getSandboxClientState();
       sandboxRunnerDraft.scratchFiles = latestClient.scratchFiles || [];
       sandboxRunnerDraft.storageMode = latestClient.storageMode || "opfs";
-      if (tutorArtifactMode === "runner" || (artifact && (artifact.type === "python" || artifact.type === "javascript"))) {
-        renderSandboxArtifactRunner(viewer, artifact);
+      const shouldRerender = typeof runnerOpts.onShouldRerender === "function"
+        ? runnerOpts.onShouldRerender()
+        : (tutorArtifactMode === "runner" || (artifact && (artifact.type === "python" || artifact.type === "javascript")));
+      if (shouldRerender) {
+        renderSandboxArtifactRunner(viewer, artifact, runnerOpts);
       }
     };
   }
@@ -12929,7 +12965,7 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
       stopSandboxExecution();
       sandboxRunnerDraft.status = "error";
       sandboxRunnerDraft.statusText = "Stopped by user";
-      renderSandboxArtifactRunner(viewer, artifact);
+      renderSandboxArtifactRunner(viewer, artifact, runnerOpts);
     };
   }
 
@@ -12940,7 +12976,7 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
       sandboxRunnerDraft.scratchFiles = updated.files || [];
       sandboxRunnerDraft.storageMode = updated.storageMode || "opfs";
       sandboxRunnerDraft.statusText = "Scratch cleared";
-      renderSandboxArtifactRunner(viewer, artifact);
+      renderSandboxArtifactRunner(viewer, artifact, runnerOpts);
       showArtifactBridgeToast("Thread OPFS scratchpad reset ✓");
     };
   }
@@ -12962,6 +12998,10 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
         createdAt: todayIso(),
       });
       saveCustomArtifacts(nextCustom);
+      if (typeof runnerOpts.onSaveArtifact === "function") {
+        runnerOpts.onSaveArtifact(savedEntry, prevSnapshot);
+        return;
+      }
       tutorArtifactMode = "preview";
       renderArtifactWorkspace(savedEntry.id);
       if (tutorLibraryOpen) renderTutorLibraryHub();
@@ -12979,10 +13019,15 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
   const fixBtn = viewer.querySelector("#sbxAskTutorFixBtn");
   if (fixBtn) {
     fixBtn.onclick = () => {
+      const errMsg = curRes?.stderr || curRes?.error || "Unknown error";
+      const fixPrompt = `Please fix this ${sandboxRunnerDraft.language} script error:\n\n\`\`\`${sandboxRunnerDraft.language}\n${sandboxRunnerDraft.code}\n\`\`\`\n\nError:\n\`\`\`text\n${errMsg.slice(0, 1200)}\n\`\`\``;
+      if (typeof runnerOpts.onAskFix === "function") {
+        runnerOpts.onAskFix(fixPrompt, sandboxRunnerDraft.language);
+        return;
+      }
       const inp = document.getElementById("tutorInputBox");
       if (!inp) return;
-      const errMsg = curRes?.stderr || curRes?.error || "Unknown error";
-      inp.value = `Please fix this ${sandboxRunnerDraft.language} script error:\n\n\`\`\`${sandboxRunnerDraft.language}\n${sandboxRunnerDraft.code}\n\`\`\`\n\nError:\n\`\`\`text\n${errMsg.slice(0, 1200)}\n\`\`\``;
+      inp.value = fixPrompt;
       scheduleTutorDynamicUpdate({ immediate: true });
       inp.focus();
       if (window.innerWidth <= 1080) setTutorMobilePane("chat");
@@ -14721,14 +14766,36 @@ function ingestModelOutputs(thread, modelNode, { finalizeStatus = false } = {}) 
   const waitParsed = parseWaitRequestFromResponse(memParsed.cleanText);
   const parsed = parseArtifactsFromResponse(waitParsed.cleanText, `art-${modelNode.id}`);
   if (parsed.artifacts.length) {
+    if (makeRunState.threadId === thread.id && makeRunState.lineage) {
+      const lin = makeRunState.lineage;
+      const targetArt = parsed.artifacts[parsed.artifacts.length - 1];
+      if (targetArt) {
+        if (lin.title && (!targetArt.title || /^Study Artifact/i.test(targetArt.title))) {
+          targetArt.title = lin.title;
+        }
+        if (lin.artifactKey) targetArt.artifactKey = lin.artifactKey;
+        if (lin.parentGroupId) targetArt.parentGroupId = lin.parentGroupId;
+        if (Number(lin.version) > 1 && (!targetArt.version || Number(targetArt.version) < Number(lin.version))) {
+          targetArt.version = Number(lin.version);
+        }
+      }
+    }
     const nextCustom = mergeVersionedArtifacts(loadCustomArtifacts(), parsed.artifacts, {
       sourceLabel: thread.title,
       createdAt: todayIso(),
     });
     saveCustomArtifacts(nextCustom);
+    const latestArt = parsed.artifacts[parsed.artifacts.length - 1];
     const { activeId } = getTutorThreadsState();
     if (thread.id === activeId) {
-      renderArtifactWorkspace(parsed.artifacts[parsed.artifacts.length - 1].id);
+      renderArtifactWorkspace(latestArt.id);
+    }
+    if (makeRunState.threadId === thread.id) {
+      makeSelectedArtifactId = latestArt.id;
+      makeArtifactMode = latestArt.type === "python" || latestArt.type === "javascript" ? "runner" : "preview";
+    }
+    if (activeMode === "make") {
+      renderMakeCatalogAndCanvas();
     }
   }
   if (finalizeStatus && thread.role === "worker" && !modelNode.isError) {
@@ -15999,6 +16066,11 @@ function pollBackgroundJob(threadId, targetNodeId, jobId, endpointBase = "") {
         if (isActive) renderTutorConversation();
         else renderTutorBatchProgressBar();
         if (activeMode === "home") renderHomePriorityDeck();
+        syncMakeRunStateFromThread(applied.thread, applied.modelNode, {
+          settled: Boolean(applied.settled),
+          completedCleanly: Boolean(applied.completedCleanly),
+          jobSnap: snap,
+        });
 
         if (applied.settled) {
           tutorBgPollMap.delete(threadId);
@@ -16366,6 +16438,7 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
       else renderTutorBatchProgressBar();
       if (activeMode === "home") renderHomePriorityDeck();
       if (activeMode === "tasks") void refreshTasksData();
+      syncMakeRunStateFromThread(thread, targetNode, { settled: true, completedCleanly });
     }
     if (completedCleanly) {
       await maybeTriggerDeferredBatchSynthesis(thread);
@@ -16558,6 +16631,7 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
     renderTutorSidebar();
     if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
     else renderTutorBatchProgressBar();
+    syncMakeRunStateFromThread(thread, targetNode, { settled: true, completedCleanly });
   }
   if (completedCleanly) {
     await maybeTriggerDeferredBatchSynthesis(thread);
@@ -16580,7 +16654,9 @@ async function executeThreadTurn(threadId, opts = {}) {
     ? Boolean(opts.preferArtifactOverride)
     : Boolean(document.getElementById("tutorArtifactModeCheck")?.checked);
   const enableToolsCheckbox = document.getElementById("tutorToolsCheck");
-  const enableTools = enableToolsCheckbox ? Boolean(enableToolsCheckbox.checked) : true;
+  const enableTools = opts.enableToolsOverride !== undefined
+    ? Boolean(opts.enableToolsOverride)
+    : (enableToolsCheckbox ? Boolean(enableToolsCheckbox.checked) : true);
   const wantBackground = opts.backgroundOverride !== undefined
     ? Boolean(opts.backgroundOverride)
     : Boolean(tutorBgMode);
@@ -16726,6 +16802,7 @@ async function executeThreadTurn(threadId, opts = {}) {
       renderTutorSidebar();
       if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
       else renderTutorBatchProgressBar();
+      syncMakeRunStateFromThread(thread, modelNode, { settled: false, jobSnap: jobData });
 
       await pollBackgroundJob(thread.id, modelNode.id, jobData.jobId, bgBase);
       return;
@@ -16751,6 +16828,7 @@ async function executeThreadTurn(threadId, opts = {}) {
       renderTutorSidebar();
       if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
       else renderTutorBatchProgressBar();
+      syncMakeRunStateFromThread(thread, modelNode, { settled: true, completedCleanly: false });
       return;
     }
   }
@@ -16765,6 +16843,7 @@ async function executeThreadTurn(threadId, opts = {}) {
       if (getTutorThreadsState().activeId === thread.id) {
         renderTutorConversation();
       }
+      syncMakeRunStateFromThread(thread, modelNode, { settled: false });
     };
 
     const applyToolEvent = evt => {
@@ -16773,6 +16852,7 @@ async function executeThreadTurn(threadId, opts = {}) {
       if (getTutorThreadsState().activeId === thread.id) {
         renderTutorConversation();
       }
+      syncMakeRunStateFromThread(thread, modelNode, { settled: false });
     };
 
     const applyTraceStep = tr => {
@@ -16781,6 +16861,7 @@ async function executeThreadTurn(threadId, opts = {}) {
       if (getTutorThreadsState().activeId === thread.id) {
         renderTutorConversation();
       }
+      syncMakeRunStateFromThread(thread, modelNode, { settled: false });
     };
 
     const applySourcesAppend = extraSources => {
@@ -16855,6 +16936,7 @@ async function executeThreadTurn(threadId, opts = {}) {
           else renderTutorBatchProgressBar();
           if (activeMode === "home") renderHomePriorityDeck();
           if (activeMode === "tasks") void refreshTasksData();
+          syncMakeRunStateFromThread(thread, modelNode, { settled: true });
           return;
         }
       } else {
@@ -16934,6 +17016,8 @@ async function executeThreadTurn(threadId, opts = {}) {
         if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
         else renderTutorBatchProgressBar();
         if (activeMode === "home") renderHomePriorityDeck();
+        if (activeMode === "tasks") void refreshTasksData();
+        syncMakeRunStateFromThread(thread, modelNode, { settled: true });
         return;
       }
     }
@@ -16971,6 +17055,7 @@ async function executeThreadTurn(threadId, opts = {}) {
       renderTutorBatchProgressBar();
     }
     if (activeMode === "home") renderHomePriorityDeck();
+    syncMakeRunStateFromThread(thread, modelNode, { settled: true, completedCleanly });
   }
   if (completedCleanly) {
     await maybeTriggerDeferredBatchSynthesis(thread);
@@ -20071,12 +20156,13 @@ function renderTasksView() {
   setTxt("tasksCountScheduled", counts.scheduled);
   setTxt("tasksCountCompleted", counts.completed);
 
+  const tasksNavLabel = counts.needsApproval > 0
+    ? `Tasks (${counts.needsApproval})`
+    : (counts.running > 0 ? `Tasks (${counts.running})` : "Tasks");
   const navTasksBtn = document.getElementById("navTasksBtn");
-  if (navTasksBtn) {
-    navTasksBtn.textContent = counts.needsApproval > 0
-      ? `Tasks (${counts.needsApproval})`
-      : (counts.running > 0 ? `Tasks (${counts.running})` : "Tasks");
-  }
+  if (navTasksBtn) navTasksBtn.textContent = tasksNavLabel;
+  const mobileNavTasksBtn = document.getElementById("mobileNavTasksBtn");
+  if (mobileNavTasksBtn) mobileNavTasksBtn.textContent = tasksNavLabel;
 
   const quotaBanner = document.getElementById("tasksQuotaBanner");
   if (quotaBanner) {
@@ -20135,6 +20221,11 @@ function renderTasksView() {
     }
   }
 
+  const showQuota = Boolean(edgeQuotaSummary && typeof edgeQuotaSummary === "object" && (tasksFilterMode === "all" || tasksFilterMode === "running" || tasksFilterMode === "scheduled"));
+  if (quotaBanner && !showQuota) {
+    quotaBanner.classList.add("hidden");
+  }
+
   document.querySelectorAll("#tasksFilterTabs [data-tasks-filter]").forEach(b => {
     const active = b.dataset.tasksFilter === tasksFilterMode;
     b.classList.toggle("active", active);
@@ -20145,11 +20236,13 @@ function renderTasksView() {
     const el = document.getElementById(id);
     if (el) el.classList.toggle("hidden", !visible);
   };
+  showBlock("tasksMorningBriefBlock", tasksFilterMode === "all");
   showBlock("tasksApprovalBlock", tasksFilterMode === "all" || tasksFilterMode === "waiting_approval");
   showBlock("tasksOutboxBlock", tasksFilterMode === "all" || tasksFilterMode === "done");
   showBlock("tasksJobsBlock", tasksFilterMode === "all" || tasksFilterMode === "running" || tasksFilterMode === "done");
   showBlock("tasksWorkspaceBlock", tasksFilterMode === "all");
   showBlock("tasksScheduledBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
+  showBlock("tasksRoutinesBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled" || tasksFilterMode === "routines");
   showBlock("tasksFollowupsBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
   showBlock("tasksStandingRulesBlock", tasksFilterMode === "all" || tasksFilterMode === "standing_rules");
   showBlock("tasksAlertsBlock", tasksFilterMode === "all");
@@ -20362,7 +20455,7 @@ function renderTasksView() {
     schedRoot.innerHTML = "";
     const activeRoutines = edgeRoutines.filter(r => r && r.enabled && Number(r.nextRunMs || 0) > 0);
     if (!edgeReminders.length && !activeRoutines.length) {
-      schedRoot.innerHTML = `<div class="card meta">No scheduled reminders or routines active. Create one in Project (Remind) or Make.</div>`;
+      schedRoot.innerHTML = `<div class="card meta">No scheduled reminders or routines active. Create one with <strong>+ New Routine</strong> below or in Project (Remind).</div>`;
     } else {
       activeRoutines.forEach(r => {
         const nextStr = new Date(Number(r.nextRunMs)).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -20375,10 +20468,15 @@ function renderTasksView() {
               <div class="duet-card-meta-line tabular">Routine · ${escapeHtml(r.scheduleKind)} (${escapeHtml(r.scheduleValue || "webhook")}) · Next ${escapeHtml(nextStr)}</div>
             </div>
             <div class="btns">
-              <button type="button" class="batch-btn" data-role="manage">Manage in Make</button>
+              <button type="button" class="batch-btn" data-role="manage">Edit Routine</button>
             </div>
           </div>`;
-        row.querySelector('[data-role="manage"]').onclick = () => switchMode("make");
+        row.querySelector('[data-role="manage"]').onclick = () => {
+          tasksFilterMode = "routines";
+          renderTasksView();
+          openMakeRoutineEditor(r, { isEdit: true });
+          document.getElementById("makeRoutineEditor")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        };
         schedRoot.appendChild(row);
       });
       edgeReminders.forEach(rem => {
@@ -20405,6 +20503,7 @@ function renderTasksView() {
       });
     }
   }
+  renderTasksRoutinesList();
 
   // 4. Alerts Inbox
   const alertsRoot = document.getElementById("tasksAlertsList");
@@ -20508,6 +20607,12 @@ function renderTasksView() {
           takeBtn.onclick = () => void openBrowserTakeoverModal(item.sessionId || "", item.runId || "");
           actions.appendChild(takeBtn);
         }
+        const openMakeBtn = document.createElement("button");
+        openMakeBtn.type = "button";
+        openMakeBtn.className = "primary-btn";
+        openMakeBtn.textContent = "Open in Make";
+        openMakeBtn.onclick = () => openMakeDeliverableFromOutbox(item);
+        actions.appendChild(openMakeBtn);
         if (item.threadId) {
           const openBtn = document.createElement("button");
           openBtn.type = "button";
@@ -22306,6 +22411,7 @@ function initAndRenderTasks() {
     bindMorningBriefPanelEvents("tasks");
     initProactivePolicyBindings();
     initStandingRulesBindings();
+    initRoutineControls();
     document.querySelectorAll("#tasksFilterTabs [data-tasks-filter]").forEach(btn => {
       btn.onclick = () => {
         tasksFilterMode = btn.dataset.tasksFilter || "all";
@@ -22329,6 +22435,7 @@ function initAndRenderTasks() {
         if (res.ok) {
           edgeOutboxItems = [];
           renderTasksView();
+          if (activeMode === "make") renderMakeCatalogAndCanvas();
         }
       };
     }
@@ -22369,11 +22476,98 @@ function initAndRenderTasks() {
 }
 
 // =========================================================================
-// Duet Make Tab (Autonomous Routines & Study Workflow Launchers)
+// Scheduled Routines (inside Tasks) & Make Deliverables Studio
 // =========================================================================
 let makeInited = false;
+let makeRoutinesInited = false;
 let makeEditingId = "";
 let makeEditorOpen = false;
+let makeComposerOpen = true;
+let makeFilterCategory = "all";
+let makeSearchQuery = "";
+let makeSelectedArtifactId = "";
+let makeArtifactMode = "preview"; // "preview" | "source" | "diff" | "runner"
+let makeActiveStarterId = "";
+let makeActiveRefinePresetId = "";
+let makeActiveIframe = null;
+let makeActiveBridgeNonce = "";
+let makeLastRenderedCanvasKey = "";
+let makeSourceDraft = { artifactId: "", text: "" };
+let makeDiffBaseId = "";
+let makeUndoTimer = null;
+let makeUndoEntry = null;
+let makeAttachments = [];
+let makeStreamPinnedToCanvas = false;
+let makeCanvasRuntimeError = null;
+let makeStreamRenderTimer = null;
+
+let makeRunState = {
+  status: "idle",
+  threadId: "",
+  title: "",
+  format: "auto",
+  jobId: "",
+  streamText: "",
+  traceSteps: [],
+  toolCalls: [],
+  error: "",
+  lineage: null,
+  lastPromptPayload: null,
+};
+
+function clearMakeUndoBanner() {
+  if (makeUndoTimer) {
+    clearTimeout(makeUndoTimer);
+    makeUndoTimer = null;
+  }
+  makeUndoEntry = null;
+  const banner = document.getElementById("makeUndoBanner");
+  if (banner) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+  }
+}
+
+function showMakeUndoBanner({ label, onUndo, durationMs = 18000 } = {}) {
+  const banner = document.getElementById("makeUndoBanner");
+  if (!banner || !label || typeof onUndo !== "function") return;
+  if (makeUndoTimer) {
+    clearTimeout(makeUndoTimer);
+    makeUndoTimer = null;
+  }
+  makeUndoEntry = { label, onUndo };
+  banner.classList.remove("hidden");
+  banner.innerHTML = "";
+
+  const textEl = document.createElement("span");
+  textEl.textContent = label;
+  const btns = document.createElement("div");
+  btns.className = "btns";
+
+  const undoBtn = document.createElement("button");
+  undoBtn.type = "button";
+  undoBtn.className = "primary-btn";
+  undoBtn.id = "makeUndoActionBtn";
+  undoBtn.textContent = "Undo";
+  undoBtn.onclick = () => {
+    const fn = makeUndoEntry?.onUndo;
+    clearMakeUndoBanner();
+    if (typeof fn === "function") fn();
+  };
+
+  const dismissBtn = document.createElement("button");
+  dismissBtn.type = "button";
+  dismissBtn.className = "batch-btn";
+  dismissBtn.id = "makeUndoDismissBtn";
+  dismissBtn.textContent = "Dismiss";
+  dismissBtn.onclick = () => clearMakeUndoBanner();
+
+  btns.appendChild(undoBtn);
+  btns.appendChild(dismissBtn);
+  banner.appendChild(textEl);
+  banner.appendChild(btns);
+  makeUndoTimer = setTimeout(() => clearMakeUndoBanner(), durationMs);
+}
 
 function setMakeNotice(elId, msg = "", kind = "info") {
   const el = document.getElementById(elId);
@@ -22452,6 +22646,31 @@ function closeMakeRoutineEditor() {
   setMakeNotice("makeRoutineNotice", "");
 }
 
+function initRoutineControls() {
+  if (makeRoutinesInited) return;
+  makeRoutinesInited = true;
+  const scopeSel = document.getElementById("makeRoutineScopeSelect");
+  if (scopeSel && scopeSel.options.length <= 1) {
+    (DATA.topics || []).forEach(t => {
+      const opt = document.createElement("option");
+      opt.value = t.topic_key;
+      opt.textContent = `${t.subject}: ${t.title}`;
+      scopeSel.appendChild(opt);
+    });
+  }
+  const newBtn = document.getElementById("makeNewRoutineBtn");
+  if (newBtn) {
+    newBtn.onclick = () => {
+      if (makeEditorOpen) closeMakeRoutineEditor();
+      else openMakeRoutineEditor();
+    };
+  }
+  const cancelBtn = document.getElementById("makeRoutineCancelBtn");
+  if (cancelBtn) cancelBtn.onclick = () => closeMakeRoutineEditor();
+  const saveBtn = document.getElementById("makeRoutineSaveBtn");
+  if (saveBtn) saveBtn.onclick = () => void saveMakeRoutineFromForm();
+}
+
 async function refreshMakeRoutines() {
   const endpoints = getUnifiedEdgeEndpoints();
   if (isEdgeAuthActive() && endpoints?.routinesUrl) {
@@ -22460,11 +22679,12 @@ async function refreshMakeRoutines() {
       if (res.ok && Array.isArray(res.data?.routines)) {
         edgeRoutines = res.data.routines.map(r => normalizeRoutineRecord(r));
       } else if (res.status === 401) {
-        setMakeNotice("makeGlobalNotice", "Session expired — sign in to sync routines.", "err");
+        setMakeNotice("tasksRoutineNotice", "Session expired — sign in to sync routines.", "err");
       }
     } catch {}
   }
-  renderMakeView();
+  renderTasksRoutinesList();
+  if (activeMode === "make") renderMakeView();
 }
 
 async function saveMakeRoutineFromForm() {
@@ -22517,223 +22737,1577 @@ async function saveMakeRoutineFromForm() {
     const saved = normalizeRoutineRecord(res.data.routine);
     edgeRoutines = [saved, ...edgeRoutines.filter(r => r.id !== saved.id)];
     closeMakeRoutineEditor();
-    setMakeNotice("makeGlobalNotice", `Saved routine "${saved.title}".`, "ok");
-    renderMakeView();
+    setMakeNotice("tasksRoutineNotice", `Saved routine "${saved.title}".`, "ok");
+    renderTasksView();
   } catch (err) {
     setMakeNotice("makeRoutineNotice", err?.message || "Failed to save routine.", "err");
   }
 }
 
-async function runWorkflowTemplateOnce(tpl) {
+function renderTasksRoutinesList() {
+  const listEl = document.getElementById("makeRoutinesList");
+  if (!listEl) return;
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive()) {
+    listEl.innerHTML = `<div class="card meta">Sign in via top-right <strong>Sign In</strong> to create, schedule, toggle, or webhook-trigger recurring routines. You can still inspect deliverables and run one-off creations inside <strong>Make</strong>.</div>`;
+    return;
+  }
+  if (!edgeRoutines.length) {
+    listEl.innerHTML = `<div class="card meta">No scheduled routines yet. Click <strong>+ New Routine</strong> above or promote a Creation Launcher in <strong>Make</strong>.</div>`;
+    return;
+  }
+  listEl.innerHTML = "";
+  edgeRoutines.forEach(r => {
+    const card = document.createElement("div");
+    card.className = "card";
+    const nextStr = r.enabled && r.nextRunMs
+      ? `Next ${new Date(Number(r.nextRunMs)).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
+      : (r.enabled ? "Webhook / Manual trigger" : "Paused");
+    const scopeTxt = Array.isArray(r.allowedConnectors) && r.allowedConnectors.length
+      ? `Scope: ${r.allowedConnectors.join(", ")}`
+      : "Scope: all tools";
+    card.innerHTML = `
+      <div class="row" style="align-items:flex-start;">
+        <div style="flex:1;min-width:220px;">
+          <strong>${escapeHtml(r.title)}</strong>
+          <div class="duet-card-meta-line tabular">
+            <span class="duet-status-text ${r.enabled ? "ok" : ""}">${r.enabled ? "ENABLED" : "PAUSED"}</span>
+            · ${escapeHtml(r.scheduleKind)}${r.scheduleValue ? ` (${escapeHtml(r.scheduleValue)})` : ""}
+            · Role: ${escapeHtml(r.targetRole)}
+            · ${escapeHtml(scopeTxt)}
+            · Notify: ${escapeHtml(r.notifyMode)}
+            · ${escapeHtml(nextStr)}
+            ${r.lastStatus ? ` · Last: ${escapeHtml(r.lastStatus)}` : ""}
+          </div>
+          <div class="meta" style="margin-top:6px;">${escapeHtml(r.goalPrompt)}</div>
+        </div>
+        <div class="btns" data-role="actions"></div>
+      </div>`;
+    const actions = card.querySelector('[data-role="actions"]');
+
+    const runBtn = document.createElement("button");
+    runBtn.type = "button";
+    runBtn.className = "good-btn";
+    runBtn.textContent = "Run Now";
+    const triggerRoutine = async (overrideQuota = false) => {
+      if (!endpoints?.routineRunUrl) return;
+      setMakeNotice("tasksRoutineNotice", `Running "${r.title}"...`, "info");
+      const res = await edgeFetchJson(endpoints.routineRunUrl(r.id), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(overrideQuota ? { overrideQuota: true } : {}),
+      });
+      if (!res.ok) {
+        if (res.status === 429 && res.data?.quotaExceeded && !overrideQuota) {
+          const gNotice = document.getElementById("tasksRoutineNotice");
+          if (gNotice) {
+            gNotice.className = "meta err-txt";
+            gNotice.textContent = `${res.data?.error || "Autonomous quota exhausted."} `;
+            const forceBtn = document.createElement("button");
+            forceBtn.type = "button";
+            forceBtn.className = "batch-btn";
+            forceBtn.textContent = "Force Run Once";
+            forceBtn.onclick = () => void triggerRoutine(true);
+            gNotice.appendChild(forceBtn);
+          }
+          return;
+        }
+        setMakeNotice("tasksRoutineNotice", res.data?.error || `Run failed (${res.status})`, "err");
+        return;
+      }
+      setMakeNotice("tasksRoutineNotice", `Started routine job ${res.data?.jobId || ""}.`, "ok");
+      await refreshTasksData();
+      if (res.data?.threadId && res.data?.jobId) {
+        const threads = loadProjectThreads();
+        const existing = threads.find(t => t.id === res.data.threadId);
+        if (existing) {
+          existing.bgJobId = res.data.jobId;
+          existing.bgJobStatus = "running";
+          replaceThreadInCache(existing);
+        }
+      }
+    };
+    runBtn.onclick = () => void triggerRoutine(false);
+    actions.appendChild(runBtn);
+
+    const togBtn = document.createElement("button");
+    togBtn.type = "button";
+    togBtn.className = "batch-btn";
+    togBtn.textContent = r.enabled ? "Pause" : "Enable";
+    togBtn.onclick = async () => {
+      if (!endpoints?.routineItemUrl) return;
+      const res = await edgeFetchJson(endpoints.routineItemUrl(r.id), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !r.enabled }),
+      });
+      if (res.ok && res.data?.routine) {
+        edgeRoutines = edgeRoutines.map(x => (x.id === r.id ? normalizeRoutineRecord(res.data.routine) : x));
+        renderTasksView();
+      } else {
+        setMakeNotice("tasksRoutineNotice", res.data?.error || "Failed to update routine.", "err");
+      }
+    };
+    actions.appendChild(togBtn);
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "batch-btn";
+    editBtn.textContent = "Edit";
+    editBtn.onclick = () => openMakeRoutineEditor(r, { isEdit: true });
+    actions.appendChild(editBtn);
+
+    if (r.scheduleKind === "webhook" && endpoints?.webhookUrl) {
+      const copyWhBtn = document.createElement("button");
+      copyWhBtn.type = "button";
+      copyWhBtn.className = "batch-btn";
+      copyWhBtn.textContent = "Copy Webhook";
+      copyWhBtn.onclick = () => copyText(endpoints.webhookUrl(r.id), copyWhBtn);
+      actions.appendChild(copyWhBtn);
+    }
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "rec-btn";
+    delBtn.textContent = "Delete";
+    delBtn.onclick = async () => {
+      if (!endpoints?.routineItemUrl) return;
+      const res = await edgeFetchJson(endpoints.routineItemUrl(r.id), { method: "DELETE" });
+      if (res.ok) {
+        edgeRoutines = edgeRoutines.filter(x => x.id !== r.id);
+        renderTasksView();
+        setMakeNotice("tasksRoutineNotice", `Deleted routine "${r.title}".`, "info");
+      }
+    };
+    actions.appendChild(delBtn);
+
+    listEl.appendChild(card);
+  });
+}
+
+function scheduleWorkflowInTasks(tpl) {
+  tasksFilterMode = "routines";
+  switchMode("tasks");
+  openMakeRoutineEditor(tpl, { isEdit: false });
+  document.getElementById("makeRoutineEditor")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function openMakeDeliverableFromOutbox(item) {
+  if (!item) {
+    switchMode("make");
+    return;
+  }
+  const obArtifacts = Array.isArray(item.artifacts) ? item.artifacts : [];
+  let targetId = "";
+  if (obArtifacts.length) {
+    const first = obArtifacts[0];
+    if (first) targetId = String(first.id || `${item.id}-art-1`);
+  }
+  if (!targetId && item.id) {
+    targetId = `outbox_${item.id}`;
+  }
+  makeFilterCategory = "all";
+  makeSearchQuery = "";
+  const searchInp = document.getElementById("makeSearchInput");
+  if (searchInp) searchInp.value = "";
+  if (targetId) makeSelectedArtifactId = targetId;
+  makeArtifactMode = "preview";
+  switchMode("make");
+}
+
+function scheduleMakeStreamCanvasRender() {
+  if (activeMode !== "make" || !makeStreamPinnedToCanvas || makeRunState.status !== "running") return;
+  if (makeStreamRenderTimer) return;
+  makeStreamRenderTimer = setTimeout(() => {
+    makeStreamRenderTimer = null;
+    if (activeMode === "make" && makeStreamPinnedToCanvas && makeRunState.status === "running") {
+      renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+    }
+  }, 100);
+}
+
+function renderMakeContextSummary() {
+  const el = document.getElementById("makeContextSummary");
+  if (!el) return;
+  const pinnedCount = typeof loadPinnedSourceIds === "function" ? loadPinnedSourceIds().size : 0;
+  const memCount = Array.isArray(loadProjectMemory()) ? loadProjectMemory().length : 0;
+  const attCount = makeAttachments.length;
+  const parts = [];
+  parts.push(pinnedCount > 0 ? `Grounded on ${pinnedCount} pinned KB doc${pinnedCount === 1 ? "" : "s"}` : "Auto-grounded across KB");
+  parts.push(`${memCount} memory note${memCount === 1 ? "" : "s"}`);
+  if (attCount > 0) parts.push(`${attCount} attached file${attCount === 1 ? "" : "s"}`);
+  el.textContent = parts.join(" · ");
+}
+
+function renderMakeAttachments() {
+  const row = document.getElementById("makeAttachmentsRow");
+  if (!row) return;
+  row.innerHTML = "";
+  makeAttachments.forEach((att, idx) => {
+    const chip = document.createElement("span");
+    chip.className = "make-attach-chip";
+    chip.title = att.truncated ? `${att.name} (truncated to ${att.text.length.toLocaleString()} chars)` : att.name;
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "make-attach-name";
+    nameEl.textContent = att.name;
+
+    const metaEl = document.createElement("span");
+    metaEl.className = "make-attach-meta tabular";
+    const kb = Math.max(0.1, Math.round((att.sizeChars / 1024) * 10) / 10);
+    metaEl.textContent = att.truncated ? `${kb} KB (trimmed)` : `${kb} KB`;
+
+    const rmBtn = document.createElement("button");
+    rmBtn.type = "button";
+    rmBtn.className = "make-attach-remove";
+    rmBtn.setAttribute("aria-label", `Remove ${att.name}`);
+    rmBtn.textContent = "×";
+    rmBtn.onclick = () => {
+      makeAttachments = makeAttachments.filter((_, i) => i !== idx);
+      renderMakeAttachments();
+      renderMakeContextSummary();
+    };
+
+    chip.appendChild(nameEl);
+    chip.appendChild(metaEl);
+    chip.appendChild(rmBtn);
+    row.appendChild(chip);
+  });
+}
+
+async function handleMakeAttachmentFiles(fileList) {
+  const files = Array.from(fileList || []).filter(f => f && typeof f.text === "function");
+  if (!files.length) return;
+  let added = 0;
+  for (const file of files) {
+    if (makeAttachments.length >= 4 && !makeAttachments.some(a => a.name === file.name)) {
+      setMakeNotice("makeGlobalNotice", "Up to 4 reference files can be attached per deliverable.", "err");
+      break;
+    }
+    try {
+      const rawText = await file.text();
+      const norm = normalizeMakeAttachment(file.name, rawText);
+      if (!norm.text) continue;
+      const existingIdx = makeAttachments.findIndex(a => a.name === norm.name);
+      if (existingIdx >= 0) {
+        makeAttachments[existingIdx] = norm;
+      } else {
+        makeAttachments.push(norm);
+      }
+      added += 1;
+    } catch {}
+  }
+  renderMakeAttachments();
+  renderMakeContextSummary();
+  if (added > 0) {
+    setMakeNotice("makeGlobalNotice", `Attached ${added} reference file${added === 1 ? "" : "s"}.`, "ok");
+    document.getElementById("makeCreatePromptInput")?.focus();
+  }
+}
+
+function syncMakeRunStateFromThread(thread, modelNode = null, { settled = false, completedCleanly = false, jobSnap = null } = {}) {
+  if (!thread || !makeRunState.threadId || thread.id !== makeRunState.threadId) return;
+
+  if (jobSnap?.jobId) makeRunState.jobId = jobSnap.jobId;
+  else if (thread.bgJobId) makeRunState.jobId = thread.bgJobId;
+
+  if (modelNode) {
+    makeRunState.streamText = String(modelNode.text || "");
+    if (Array.isArray(modelNode.traceSteps)) makeRunState.traceSteps = modelNode.traceSteps;
+    if (Array.isArray(modelNode.toolCalls)) makeRunState.toolCalls = modelNode.toolCalls;
+  }
+
+  if (!settled) {
+    makeRunState.status = thread.status === "waiting" ? "waiting" : "running";
+    makeRunState.error = "";
+    if (activeMode === "make") {
+      renderMakeRunStatusBar();
+      scheduleMakeStreamCanvasRender();
+    }
+    return;
+  }
+
+  if (makeStreamRenderTimer) {
+    clearTimeout(makeStreamRenderTimer);
+    makeStreamRenderTimer = null;
+  }
+
+  if (thread.status === "waiting" && thread.clarification) {
+    makeRunState.status = "waiting";
+    makeRunState.error = "";
+    makeStreamPinnedToCanvas = false;
+  } else if (modelNode?.isError) {
+    makeRunState.status = "error";
+    makeRunState.error = String(modelNode.text || "Creation run encountered an error.");
+    makeStreamPinnedToCanvas = false;
+  } else if (!completedCleanly && String(modelNode?.text || "").includes("cancelled")) {
+    makeRunState.status = "stopped";
+    makeRunState.error = "";
+    makeStreamPinnedToCanvas = false;
+  } else if (completedCleanly && modelNode) {
+    const waitParsed = parseWaitRequestFromResponse(parseMemoryNotesFromResponse(modelNode.text || "").cleanText);
+    const parsed = parseArtifactsFromResponse(waitParsed.cleanText, `art-${modelNode.id}`);
+    if (!parsed.artifacts.length && String(waitParsed.cleanText || "").trim() && !/^(No response text received|Generation stopped)/i.test(waitParsed.cleanText.trim())) {
+      const lin = makeRunState.lineage;
+      const wrappedType = lin?.type || (makeRunState.format && makeRunState.format !== "auto"
+        ? normalizeDeliverableType(makeRunState.format)
+        : "markdown");
+      const wrappedArtifact = {
+        id: `art-${modelNode.id}-wrapped`,
+        title: lin?.title || makeRunState.title || thread.title || "Make Deliverable",
+        type: wrappedType,
+        content: waitParsed.cleanText.trim(),
+        threadId: thread.id,
+        ...(lin?.artifactKey ? { artifactKey: lin.artifactKey } : {}),
+        ...(lin?.parentGroupId ? { parentGroupId: lin.parentGroupId } : {}),
+        ...(Number(lin?.version) > 1 ? { version: Number(lin.version) } : {}),
+      };
+      const nextCustom = mergeVersionedArtifacts(loadCustomArtifacts(), [wrappedArtifact], {
+        sourceLabel: thread.title || "Make Studio",
+        createdAt: todayIso(),
+      });
+      saveCustomArtifacts(nextCustom);
+      makeSelectedArtifactId = wrappedArtifact.id;
+      makeArtifactMode = wrappedType === "python" || wrappedType === "javascript" ? "runner" : "preview";
+    } else if (parsed.artifacts.length) {
+      const last = parsed.artifacts[parsed.artifacts.length - 1];
+      makeSelectedArtifactId = last.id;
+      makeArtifactMode = last.type === "python" || last.type === "javascript" ? "runner" : "preview";
+    }
+    makeSourceDraft = { artifactId: "", text: "" };
+    makeCanvasRuntimeError = null;
+    makeStreamPinnedToCanvas = false;
+    makeRunState.status = "done";
+    makeRunState.error = "";
+    makeLastRenderedCanvasKey = "";
+  } else {
+    makeRunState.status = "stopped";
+    makeStreamPinnedToCanvas = false;
+  }
+
+  if (activeMode === "make") {
+    renderMakeRunStatusBar();
+    renderMakeCatalogAndCanvas({ forceCanvas: true });
+    renderMakeComposerControls();
+  }
+}
+
+async function runInlineMakeWorkflow({
+  title = "",
+  userText = "",
+  format = "auto",
+  topicScope = "",
+  targetRole = "worker",
+  useBackground = false,
+  enableTools = true,
+  lineage = null,
+  retryPayload = null,
+} = {}) {
+  const cleanPrompt = String(userText || "").trim();
+  if (!cleanPrompt) return;
+
   const threads = loadProjectThreads();
   const coord = threads.find(t => t.role === "coordinator") || threads[0];
-  let targetThread = coord;
-  if (tpl.targetRole && tpl.targetRole !== "coordinator") {
+  const makeThreadTitle = String(title || "Make Deliverable").slice(0, 48);
+  let targetThread = null;
+  if (targetRole === "coordinator" && coord && !coord.bgJobId && coord.status !== "running") {
+    targetThread = coord;
+  } else {
     targetThread = ensureThreadSchema({
       id: makeThreadUid("w"),
-      title: tpl.title.slice(0, 44),
+      title: makeThreadTitle,
       role: "worker",
-      status: "idle",
+      status: "running",
       parentId: coord?.id || "",
-      topicScope: tpl.topicScope || "",
+      topicScope: topicScope || "",
       updatedAt: todayIso(),
       nodes: [],
     });
     threads.unshift(targetThread);
-    saveProjectThreads(threads, targetThread.id);
-  } else if (coord) {
-    saveProjectThreads(threads, coord.id);
+    saveProjectThreads(threads, getTutorThreadsState().activeId || coord?.id || targetThread.id);
   }
-  switchMode("tutor");
-  const canBg = Boolean(serverProjectHealth.backgroundJobsAvailable || isEdgeAuthActive());
+
+  makeStreamPinnedToCanvas = true;
+  makeCanvasRuntimeError = null;
+  makeLastRenderedCanvasKey = "";
+  makeRunState = {
+    status: "running",
+    threadId: targetThread.id,
+    title: makeThreadTitle,
+    format: format || "auto",
+    jobId: "",
+    streamText: "",
+    traceSteps: [],
+    toolCalls: [],
+    error: "",
+    lineage: lineage || null,
+    lastPromptPayload: retryPayload || { title, userText: cleanPrompt, format, topicScope, targetRole, useBackground, enableTools, lineage },
+  };
+  setMakeNotice("makeGlobalNotice", "");
+  renderMakeComposerControls();
+  renderMakeRunStatusBar();
+  renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+
+  const canBg = Boolean(useBackground && (serverProjectHealth.backgroundJobsAvailable || isEdgeAuthActive()));
   await executeThreadTurn(targetThread.id, {
-    userText: tpl.goalPrompt,
-    topicScopeOverride: tpl.topicScope || "",
-    titleOverride: tpl.title,
+    userText: cleanPrompt,
+    topicScopeOverride: topicScope || "",
+    titleOverride: makeThreadTitle,
+    preferArtifactOverride: true,
+    enableToolsOverride: Boolean(enableTools),
     backgroundOverride: canBg,
   });
 }
 
-function renderMakeView() {
-  const listEl = document.getElementById("makeRoutinesList");
-  const tplEl = document.getElementById("makeTemplatesGrid");
-  const endpoints = getUnifiedEdgeEndpoints();
+async function runWorkflowTemplateOnce(tpl) {
+  if (!tpl) return;
+  const toolsEl = document.getElementById("makeCreateToolsCheck");
+  await runInlineMakeWorkflow({
+    title: tpl.title,
+    userText: `${tpl.goalPrompt}\n\nReturn the primary deliverable wrapped inside a <kb-artifact title="${tpl.title}" type="markdown|table|html|quiz|python">...</kb-artifact> block so it opens cleanly in the Make Deliverables canvas.`,
+    format: "auto",
+    topicScope: tpl.topicScope || "",
+    targetRole: tpl.targetRole || "worker",
+    enableTools: Boolean(toolsEl ? toolsEl.checked : true),
+    useBackground: Boolean(serverProjectHealth.backgroundJobsAvailable || isEdgeAuthActive()),
+  });
+}
 
-  if (listEl) {
-    if (!isEdgeAuthActive()) {
-      listEl.innerHTML = `<div class="card meta">Sign in via top-right <strong>Sign In</strong> to create, schedule, toggle, or webhook-trigger recurring routines. You can run any workflow launcher below once right now.</div>`;
-    } else if (!edgeRoutines.length) {
-      listEl.innerHTML = `<div class="card meta">No scheduled routines yet. Click <strong>+ New Routine</strong> or choose a workflow template below to schedule one.</div>`;
-    } else {
-      listEl.innerHTML = "";
-      edgeRoutines.forEach(r => {
-        const card = document.createElement("div");
-        card.className = "card";
-        const nextStr = r.enabled && r.nextRunMs
-          ? `Next ${new Date(Number(r.nextRunMs)).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
-          : (r.enabled ? "Webhook / Manual trigger" : "Paused");
-        const scopeTxt = Array.isArray(r.allowedConnectors) && r.allowedConnectors.length
-          ? `Scope: ${r.allowedConnectors.join(", ")}`
-          : "Scope: all tools";
-        card.innerHTML = `
-          <div class="row" style="align-items:flex-start;">
-            <div style="flex:1;min-width:220px;">
-              <strong>${escapeHtml(r.title)}</strong>
-              <div class="duet-card-meta-line tabular">
-                <span class="duet-status-text ${r.enabled ? "ok" : ""}">${r.enabled ? "ENABLED" : "PAUSED"}</span>
-                · ${escapeHtml(r.scheduleKind)}${r.scheduleValue ? ` (${escapeHtml(r.scheduleValue)})` : ""}
-                · Role: ${escapeHtml(r.targetRole)}
-                · ${escapeHtml(scopeTxt)}
-                · Notify: ${escapeHtml(r.notifyMode)}
-                · ${escapeHtml(nextStr)}
-                ${r.lastStatus ? ` · Last: ${escapeHtml(r.lastStatus)}` : ""}
-              </div>
-              <div class="meta" style="margin-top:6px;">${escapeHtml(r.goalPrompt)}</div>
-            </div>
-            <div class="btns" data-role="actions"></div>
-          </div>`;
-        const actions = card.querySelector('[data-role="actions"]');
+async function submitMakeCreation() {
+  const promptEl = document.getElementById("makeCreatePromptInput");
+  const titleEl = document.getElementById("makeCreateTitleInput");
+  const formatEl = document.getElementById("makeCreateFormatSelect");
+  const scopeEl = document.getElementById("makeCreateScopeSelect");
+  const toolsEl = document.getElementById("makeCreateToolsCheck");
+  const bgEl = document.getElementById("makeCreateBgCheck");
 
-        const runBtn = document.createElement("button");
-        runBtn.type = "button";
-        runBtn.className = "good-btn";
-        runBtn.textContent = "Run Now";
-        const triggerRoutine = async (overrideQuota = false) => {
-          if (!endpoints?.routineRunUrl) return;
-          setMakeNotice("makeGlobalNotice", `Running "${r.title}"...`, "info");
-          const res = await edgeFetchJson(endpoints.routineRunUrl(r.id), {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(overrideQuota ? { overrideQuota: true } : {}),
-          });
-          if (!res.ok) {
-            if (res.status === 429 && res.data?.quotaExceeded && !overrideQuota) {
-              const gNotice = document.getElementById("makeGlobalNotice");
-              if (gNotice) {
-                gNotice.className = "meta err-txt";
-                gNotice.textContent = `${res.data?.error || "Autonomous quota exhausted."} `;
-                const forceBtn = document.createElement("button");
-                forceBtn.type = "button";
-                forceBtn.className = "batch-btn";
-                forceBtn.textContent = "Force Run Once";
-                forceBtn.onclick = () => void triggerRoutine(true);
-                gNotice.appendChild(forceBtn);
-              }
-              return;
-            }
-            setMakeNotice("makeGlobalNotice", res.data?.error || `Run failed (${res.status})`, "err");
-            return;
-          }
-          setMakeNotice("makeGlobalNotice", `Started routine job ${res.data?.jobId || ""}.`, "ok");
-          await refreshMakeRoutines();
-          if (res.data?.threadId && res.data?.jobId) {
-            const threads = loadProjectThreads();
-            const existing = threads.find(t => t.id === res.data.threadId);
-            if (existing) {
-              existing.bgJobId = res.data.jobId;
-              existing.bgJobStatus = "running";
-              replaceThreadInCache(existing);
-            }
-          }
-        };
-        runBtn.onclick = () => void triggerRoutine(false);
-        actions.appendChild(runBtn);
+  const built = buildMakeCreationPrompt({
+    prompt: promptEl?.value || "",
+    format: formatEl?.value || "auto",
+    title: titleEl?.value || "",
+    topicScope: scopeEl?.value || "",
+    attachments: makeAttachments,
+  });
+  if (!built.ok) {
+    setMakeNotice("makeGlobalNotice", built.error || "Describe the deliverable you want to create first.", "err");
+    promptEl?.focus();
+    return;
+  }
 
-        const togBtn = document.createElement("button");
-        togBtn.type = "button";
-        togBtn.className = "batch-btn";
-        togBtn.textContent = r.enabled ? "Pause" : "Enable";
-        togBtn.onclick = async () => {
-          if (!endpoints?.routineItemUrl) return;
-          const res = await edgeFetchJson(endpoints.routineItemUrl(r.id), {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ enabled: !r.enabled }),
-          });
-          if (res.ok && res.data?.routine) {
-            edgeRoutines = edgeRoutines.map(x => (x.id === r.id ? normalizeRoutineRecord(res.data.routine) : x));
-            renderMakeView();
-          } else {
-            setMakeNotice("makeGlobalNotice", res.data?.error || "Failed to update routine.", "err");
-          }
-        };
-        actions.appendChild(togBtn);
+  makeAttachments = [];
+  renderMakeAttachments();
+  renderMakeContextSummary();
 
-        const editBtn = document.createElement("button");
-        editBtn.type = "button";
-        editBtn.className = "batch-btn";
-        editBtn.textContent = "Edit";
-        editBtn.onclick = () => openMakeRoutineEditor(r, { isEdit: true });
-        actions.appendChild(editBtn);
+  await runInlineMakeWorkflow({
+    title: built.title,
+    userText: built.userText,
+    format: built.format,
+    topicScope: scopeEl?.value || "",
+    targetRole: "worker",
+    enableTools: Boolean(toolsEl ? toolsEl.checked : true),
+    useBackground: Boolean(bgEl?.checked),
+  });
+}
 
-        if (r.scheduleKind === "webhook" && endpoints?.webhookUrl) {
-          const copyWhBtn = document.createElement("button");
-          copyWhBtn.type = "button";
-          copyWhBtn.className = "batch-btn";
-          copyWhBtn.textContent = "Copy Webhook";
-          copyWhBtn.onclick = () => copyText(endpoints.webhookUrl(r.id), copyWhBtn);
-          actions.appendChild(copyWhBtn);
+async function stopInlineMakeRun() {
+  const tid = makeRunState.threadId;
+  if (!tid) return;
+  const ctrl = tutorThreadAbortMap.get(tid);
+  if (ctrl) ctrl.abort();
+  const threads = loadProjectThreads();
+  const th = threads.find(t => t.id === tid);
+  if (th && (tutorBgPollMap.has(tid) || isThreadBackgroundActive(th))) {
+    await cancelBackgroundJob(tid);
+  }
+  makeRunState.status = "stopped";
+  renderMakeComposerControls();
+  renderMakeRunStatusBar();
+}
+
+function renderMakeComposerControls() {
+  const isRunning = makeRunState.status === "running";
+  const submitBtn = document.getElementById("makeCreateSubmitBtn");
+  const stopBtn = document.getElementById("makeCreateStopBtn");
+  if (submitBtn) {
+    submitBtn.disabled = isRunning;
+    submitBtn.textContent = isRunning ? "Creating..." : "Create Deliverable";
+  }
+  if (stopBtn) stopBtn.classList.toggle("hidden", !isRunning);
+
+  const card = document.getElementById("makeCreateCard");
+  const toggleBtn = document.getElementById("makeToggleComposerBtn");
+  if (card) card.classList.toggle("hidden", !makeComposerOpen);
+  if (toggleBtn) {
+    toggleBtn.setAttribute("aria-expanded", makeComposerOpen ? "true" : "false");
+    toggleBtn.textContent = makeComposerOpen ? "Hide Composer" : "+ New Deliverable";
+  }
+}
+
+function renderMakeFormatStarters() {
+  const root = document.getElementById("makeFormatStarters");
+  if (!root) return;
+  root.innerHTML = "";
+  MAKE_FORMAT_STARTERS.forEach(starter => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `make-starter-chip${makeActiveStarterId === starter.id ? " active" : ""}`;
+    btn.dataset.makeStarter = starter.id;
+    btn.title = starter.hint;
+    btn.textContent = starter.label;
+    btn.onclick = () => {
+      makeActiveStarterId = starter.id;
+      if (!makeComposerOpen) {
+        makeComposerOpen = true;
+        renderMakeComposerControls();
+      }
+      const fmtSel = document.getElementById("makeCreateFormatSelect");
+      const titleInp = document.getElementById("makeCreateTitleInput");
+      const promptInp = document.getElementById("makeCreatePromptInput");
+      if (fmtSel) fmtSel.value = starter.format;
+      if (titleInp && (!titleInp.value.trim() || MAKE_FORMAT_STARTERS.some(s => s.defaultTitle === titleInp.value.trim()))) {
+        titleInp.value = starter.defaultTitle;
+      }
+      if (promptInp && (!promptInp.value.trim() || MAKE_FORMAT_STARTERS.some(s => s.promptTemplate === promptInp.value.trim()))) {
+        promptInp.value = starter.promptTemplate;
+      }
+      renderMakeFormatStarters();
+      promptInp?.focus();
+    };
+    root.appendChild(btn);
+  });
+}
+
+async function submitMakeWaitReply(threadId, rawAnswer) {
+  const cleanAnswer = String(rawAnswer || "").trim();
+  if (!cleanAnswer || !threadId) return;
+  const threads = loadProjectThreads();
+  const thread = threads.find(t => t.id === threadId);
+  if (!thread || getRunningThreadIdSet(threads).has(thread.id)) return;
+
+  const promptText = buildWorkerSteerDirective({
+    workerThread: thread,
+    directiveText: cleanAnswer,
+  });
+  if (thread.clarification) {
+    thread.clarification = {
+      ...thread.clarification,
+      resolvedAnswer: cleanAnswer,
+    };
+  }
+  saveProjectThreads(threads);
+
+  makeStreamPinnedToCanvas = true;
+  makeCanvasRuntimeError = null;
+  makeLastRenderedCanvasKey = "";
+  makeRunState.status = "running";
+  makeRunState.error = "";
+  renderMakeComposerControls();
+  renderMakeRunStatusBar();
+  renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+
+  const toolsEl = document.getElementById("makeCreateToolsCheck");
+  await executeThreadTurn(thread.id, {
+    userText: promptText,
+    mode: "append",
+    titleOverride: thread.title,
+    preferArtifactOverride: true,
+    enableToolsOverride: Boolean(toolsEl ? toolsEl.checked : true),
+  });
+}
+
+function renderMakeRunStatusBar() {
+  const bar = document.getElementById("makeRunStatusBar");
+  if (!bar) return;
+  if (!makeRunState.status || makeRunState.status === "idle") {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+
+  bar.classList.remove("hidden");
+  const stepCount = Array.isArray(makeRunState.traceSteps) ? makeRunState.traceSteps.length : 0;
+  const lastStep = stepCount ? makeRunState.traceSteps[stepCount - 1] : null;
+  const lastStepText = lastStep ? `${lastStep.toolName || lastStep.name || lastStep.kind || "step"} (${lastStep.status || "running"})` : "";
+  const excerptRaw = String(makeRunState.streamText || "").replace(/<kb-artifact[^>]*>[\s\S]*/gi, "").trim();
+  const excerpt = excerptRaw.slice(-220);
+
+  const activeThread = makeRunState.threadId
+    ? loadProjectThreads().find(t => t.id === makeRunState.threadId) || null
+    : null;
+  const clar = activeThread?.clarification || null;
+  const isInlineClarification = makeRunState.status === "waiting" && clar && !clar.pendingToolAction && clar.kind !== "browser_takeover" && clar.kind !== "paused_resumable";
+
+  let tone = "";
+  let badge = "RUNNING";
+  let msg = lastStepText || "Generating deliverable inline...";
+  if (makeRunState.status === "done") {
+    tone = "ok";
+    badge = "CREATED";
+    msg = "Deliverable ready in Live Canvas below.";
+  } else if (makeRunState.status === "waiting") {
+    tone = "warn";
+    badge = isInlineClarification ? "WAITING FOR INPUT" : "APPROVAL NEEDED";
+    msg = isInlineClarification
+      ? (clar.detail || "Answer the clarification question below to continue building in Make.")
+      : "Paused waiting for tool or connector approval.";
+  } else if (makeRunState.status === "error") {
+    tone = "err";
+    badge = "ERROR";
+    msg = makeRunState.error || "Deliverable run failed.";
+  } else if (makeRunState.status === "stopped") {
+    tone = "";
+    badge = "STOPPED";
+    msg = "Creation run stopped.";
+  }
+
+  bar.innerHTML = `
+    <div class="make-run-banner-row">
+      <div class="make-run-banner-info">
+        <div class="make-run-banner-head">
+          <strong>${escapeHtml(makeRunState.title || "Make Creation")}</strong>
+          <span class="duet-status-text ${tone} tabular">${badge}</span>
+          ${stepCount ? `<span class="meta tabular">· ${stepCount} step${stepCount === 1 ? "" : "s"}</span>` : ""}
+          ${makeRunState.jobId ? `<span class="meta tabular">· Job ${escapeHtml(makeRunState.jobId)}</span>` : ""}
+        </div>
+        <div class="meta">${escapeHtml(msg)}</div>
+        ${makeRunState.status === "running" && excerpt && !makeStreamPinnedToCanvas ? `<div class="make-run-excerpt">${escapeHtml(excerpt)}</div>` : ""}
+      </div>
+      <div class="btns" data-role="actions"></div>
+    </div>
+    ${isInlineClarification ? `
+      <div class="make-wait-box" id="makeWaitBox">
+        <div class="make-wait-question">${escapeHtml(clar.question || "Clarify scope or format to continue:")}</div>
+        <div class="make-wait-options" id="makeWaitOptions"></div>
+        <div class="make-wait-row">
+          <input type="text" id="makeWaitInput" placeholder="Reply inline to resume this deliverable..." aria-label="Clarification reply" />
+          <button type="button" class="good-btn" id="makeWaitReplyBtn">Reply &amp; Continue</button>
+        </div>
+      </div>` : ""}`;
+
+  if (isInlineClarification && activeThread) {
+    const optsRoot = bar.querySelector("#makeWaitOptions");
+    const options = Array.isArray(clar.options) ? clar.options : [];
+    if (optsRoot) {
+      if (!options.length) optsRoot.classList.add("hidden");
+      options.forEach(optText => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "batch-btn";
+        btn.textContent = optText;
+        btn.onclick = () => void submitMakeWaitReply(activeThread.id, optText);
+        optsRoot.appendChild(btn);
+      });
+    }
+    const waitInp = bar.querySelector("#makeWaitInput");
+    const replyBtn = bar.querySelector("#makeWaitReplyBtn");
+    const sendWait = () => {
+      const val = waitInp?.value.trim() || "";
+      if (!val) {
+        waitInp?.focus();
+        return;
+      }
+      void submitMakeWaitReply(activeThread.id, val);
+    };
+    if (replyBtn) replyBtn.onclick = sendWait;
+    if (waitInp) {
+      waitInp.addEventListener("keydown", ev => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          sendWait();
         }
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "rec-btn";
-        delBtn.textContent = "Delete";
-        delBtn.onclick = async () => {
-          if (!endpoints?.routineItemUrl) return;
-          const res = await edgeFetchJson(endpoints.routineItemUrl(r.id), { method: "DELETE" });
-          if (res.ok) {
-            edgeRoutines = edgeRoutines.filter(x => x.id !== r.id);
-            renderMakeView();
-            setMakeNotice("makeGlobalNotice", `Deleted routine "${r.title}".`, "info");
-          }
-        };
-        actions.appendChild(delBtn);
-
-        listEl.appendChild(card);
       });
     }
   }
 
-  if (tplEl) {
-    tplEl.innerHTML = "";
-    getPackRoutineTemplates(getActiveDomainPack()).forEach(tpl => {
-      const card = document.createElement("div");
-      card.className = "make-template-card";
-      const tplScope = Array.isArray(tpl.allowedConnectors) && tpl.allowedConnectors.length
-        ? tpl.allowedConnectors.join(", ")
-        : "all tools";
-      card.innerHTML = `
-        <div>
-          <strong>${escapeHtml(tpl.title)}</strong>
-          <div class="duet-card-meta-line tabular">${escapeHtml(tpl.scheduleKind)} · ${escapeHtml(tpl.scheduleValue)} · ${escapeHtml(tpl.targetRole)} · Scope: ${escapeHtml(tplScope)} · ${escapeHtml(tpl.notifyMode)}</div>
-          <div class="meta" style="margin-top:6px;">${escapeHtml(tpl.description)}</div>
-        </div>
-        <div class="btns" data-role="actions"></div>`;
-      const actions = card.querySelector('[data-role="actions"]');
-      const runOnceBtn = document.createElement("button");
-      runOnceBtn.type = "button";
-      runOnceBtn.className = "primary-btn";
-      runOnceBtn.textContent = "Run Once";
-      runOnceBtn.onclick = () => void runWorkflowTemplateOnce(tpl);
-      actions.appendChild(runOnceBtn);
+  const actions = bar.querySelector('[data-role="actions"]');
+  if (makeRunState.status === "running") {
+    const stopBtn = document.createElement("button");
+    stopBtn.type = "button";
+    stopBtn.className = "rec-btn";
+    stopBtn.textContent = "Stop";
+    stopBtn.onclick = () => void stopInlineMakeRun();
+    actions.appendChild(stopBtn);
+  }
+  if (makeRunState.status === "waiting" && !isInlineClarification) {
+    const tasksBtn = document.createElement("button");
+    tasksBtn.type = "button";
+    tasksBtn.className = "good-btn";
+    tasksBtn.textContent = "Review in Tasks";
+    tasksBtn.onclick = () => {
+      tasksFilterMode = "waiting_approval";
+      switchMode("tasks");
+    };
+    actions.appendChild(tasksBtn);
+  }
+  if (makeRunState.status === "error" && makeRunState.lastPromptPayload) {
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "primary-btn";
+    retryBtn.textContent = "Retry";
+    retryBtn.onclick = () => void runInlineMakeWorkflow(makeRunState.lastPromptPayload);
+    actions.appendChild(retryBtn);
+  }
+  if (makeRunState.threadId) {
+    const threadBtn = document.createElement("button");
+    threadBtn.type = "button";
+    threadBtn.className = "batch-btn";
+    threadBtn.textContent = "Inspect Thread";
+    threadBtn.onclick = () => openThreadInProjectMode(makeRunState.threadId);
+    actions.appendChild(threadBtn);
+  }
+  if (makeRunState.status !== "running") {
+    const dismissBtn = document.createElement("button");
+    dismissBtn.type = "button";
+    dismissBtn.className = "batch-btn";
+    dismissBtn.textContent = "Dismiss";
+    dismissBtn.onclick = () => {
+      makeRunState.status = "idle";
+      renderMakeRunStatusBar();
+    };
+    actions.appendChild(dismissBtn);
+  }
+}
 
-      const schedBtn = document.createElement("button");
-      schedBtn.type = "button";
-      schedBtn.className = "batch-btn";
-      schedBtn.textContent = "Schedule Routine";
-      schedBtn.onclick = () => openMakeRoutineEditor(tpl, { isEdit: false });
-      actions.appendChild(schedBtn);
+function renderMakeWorkflowLaunchers() {
+  const tplEl = document.getElementById("makeTemplatesGrid");
+  if (!tplEl) return;
+  tplEl.innerHTML = "";
+  getPackRoutineTemplates(getActiveDomainPack()).forEach(tpl => {
+    const card = document.createElement("div");
+    card.className = "make-template-card";
+    const tplScope = Array.isArray(tpl.allowedConnectors) && tpl.allowedConnectors.length
+      ? tpl.allowedConnectors.join(", ")
+      : "all tools";
+    card.innerHTML = `
+      <div>
+        <strong>${escapeHtml(tpl.title)}</strong>
+        <div class="duet-card-meta-line tabular">${escapeHtml(tpl.scheduleKind)} · ${escapeHtml(tpl.scheduleValue)} · ${escapeHtml(tpl.targetRole)} · Scope: ${escapeHtml(tplScope)}</div>
+        <div class="meta" style="margin-top:6px;">${escapeHtml(tpl.description)}</div>
+      </div>
+      <div class="btns" data-role="actions"></div>`;
+    const actions = card.querySelector('[data-role="actions"]');
+    const runOnceBtn = document.createElement("button");
+    runOnceBtn.type = "button";
+    runOnceBtn.className = "primary-btn";
+    runOnceBtn.textContent = "Run Inline";
+    runOnceBtn.onclick = () => void runWorkflowTemplateOnce(tpl);
+    actions.appendChild(runOnceBtn);
 
-      tplEl.appendChild(card);
+    const schedBtn = document.createElement("button");
+    schedBtn.type = "button";
+    schedBtn.className = "batch-btn";
+    schedBtn.textContent = "Schedule in Tasks";
+    schedBtn.onclick = () => scheduleWorkflowInTasks(tpl);
+    actions.appendChild(schedBtn);
+
+    tplEl.appendChild(card);
+  });
+}
+
+function getCurrentMakeCatalog() {
+  return buildMakeDeliverablesCatalog({
+    customArtifacts: loadCustomArtifacts(),
+    seedArtifacts: SEED_ARTIFACTS,
+    outboxItems: edgeOutboxItems,
+  });
+}
+
+function getMakeSourceDraftText(cur) {
+  if (!cur) return "";
+  return makeSourceDraft.artifactId === cur.id ? makeSourceDraft.text : cur.content;
+}
+
+function isMakeSourceDirty(cur) {
+  if (!cur) return false;
+  return makeSourceDraft.artifactId === cur.id && makeSourceDraft.text !== cur.content;
+}
+
+function renderMakeRefineControls(cur = null) {
+  const bar = document.getElementById("makeRefineBar");
+  const presetsRoot = document.getElementById("makeRefinePresets");
+  const inputEl = document.getElementById("makeRefineInput");
+  const submitBtn = document.getElementById("makeRefineSubmitBtn");
+  if (!bar) return;
+
+  if (!cur) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  const isRunning = makeRunState.status === "running";
+  if (submitBtn) {
+    submitBtn.disabled = isRunning;
+    submitBtn.textContent = isRunning ? "Iterating..." : "Iterate";
+  }
+  if (presetsRoot) {
+    presetsRoot.innerHTML = "";
+    MAKE_REFINE_PRESETS.forEach(preset => {
+      if (preset.targetFormat && normalizeDeliverableType(preset.targetFormat) === normalizeDeliverableType(cur.type)) {
+        return;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `make-refine-chip${makeActiveRefinePresetId === preset.id ? " active" : ""}`;
+      btn.dataset.makeRefinePreset = preset.id;
+      btn.disabled = isRunning;
+      btn.textContent = preset.label;
+      btn.onclick = () => {
+        makeActiveRefinePresetId = preset.id;
+        if (inputEl) {
+          inputEl.value = preset.instruction;
+          inputEl.focus();
+        }
+        renderMakeRefineControls(cur);
+      };
+      presetsRoot.appendChild(btn);
     });
   }
+}
+
+async function submitMakeRefinement() {
+  const catalog = getCurrentMakeCatalog();
+  const cur = (makeSelectedArtifactId && catalog.byId.get(makeSelectedArtifactId))
+    || catalog.groups[0]?.latest
+    || null;
+  if (!cur) {
+    setMakeNotice("makeGlobalNotice", "Select a deliverable first.", "err");
+    return;
+  }
+  const curGroup = catalog.groups.find(g => g.versions.some(v => v.id === cur.id)) || { versions: [cur], latest: cur };
+  const inputEl = document.getElementById("makeRefineInput");
+  const instruction = String(inputEl?.value || "").trim();
+  const activePreset = MAKE_REFINE_PRESETS.find(p => p.id === makeActiveRefinePresetId && p.instruction.trim() === instruction);
+  const built = buildMakeRefinementPrompt({
+    deliverable: cur,
+    instruction,
+    targetFormat: activePreset?.targetFormat || "",
+    currentGroup: curGroup,
+  });
+  if (!built.ok) {
+    setMakeNotice("makeGlobalNotice", built.error || "Enter a refinement instruction first.", "err");
+    inputEl?.focus();
+    return;
+  }
+  if (inputEl) inputEl.value = "";
+  makeActiveRefinePresetId = "";
+  await runInlineMakeWorkflow({
+    title: built.title,
+    userText: built.userText,
+    format: built.format,
+    targetRole: "worker",
+    lineage: built.lineage,
+  });
+}
+
+function saveMakeEditedSource(cur, curGroup) {
+  if (!cur) return;
+  const nextText = getMakeSourceDraftText(cur);
+  const res = prepareNextDeliverableVersion({
+    currentItem: cur,
+    currentGroup: curGroup,
+    nextContent: nextText,
+    sourceLabel: "Edited in Make",
+    createdAt: todayIso(),
+    newId: makeThreadUid("make-edit"),
+  });
+  if (!res.ok) {
+    setMakeNotice("makeGlobalNotice", res.error || "Content cannot be empty.", "err");
+    return;
+  }
+  const prevSnapshot = [...loadCustomArtifacts()];
+  const prevSelectedId = cur.id;
+  const nextCustom = mergeVersionedArtifacts(prevSnapshot, [res.entry], {
+    sourceLabel: "Edited in Make",
+    createdAt: todayIso(),
+  });
+  saveCustomArtifacts(nextCustom);
+  makeSourceDraft = { artifactId: "", text: "" };
+  makeDiffBaseId = cur.id;
+  makeSelectedArtifactId = res.entry.id;
+  makeArtifactMode = cur.type === "python" || cur.type === "javascript" ? "runner" : "preview";
+  makeLastRenderedCanvasKey = "";
+  renderMakeCatalogAndCanvas({ forceCanvas: true });
+  renderArtifactWorkspace();
+  setMakeNotice("makeGlobalNotice", `Saved "${res.entry.title}" as v${res.entry.version}.`, "ok");
+  showMakeUndoBanner({
+    label: `Saved "${res.entry.title}" v${res.entry.version}`,
+    onUndo: () => {
+      saveCustomArtifacts(prevSnapshot);
+      makeSelectedArtifactId = prevSelectedId;
+      makeLastRenderedCanvasKey = "";
+      renderMakeCatalogAndCanvas({ forceCanvas: true });
+      renderArtifactWorkspace();
+    },
+  });
+}
+
+function printMakeDeliverable(cur) {
+  if (!cur) return;
+  let printHtml = "";
+  if (cur.type === "html") {
+    const raw = String(cur.content || "").trim();
+    if (/<html[\s>]/i.test(raw)) {
+      printHtml = raw;
+    } else {
+      printHtml = buildPrintableDeliverableHtml(cur, raw);
+    }
+  } else if (cur.type === "svg") {
+    printHtml = buildPrintableDeliverableHtml(
+      cur,
+      `<div style="display:flex;justify-content:center;padding:12px 0;">${cur.content}</div>`
+    );
+  } else if (cur.type === "python" || cur.type === "javascript") {
+    printHtml = buildPrintableDeliverableHtml(cur, `<pre><code>${escapeHtml(cur.content)}</code></pre>`);
+  } else if (cur.type === "quiz") {
+    const quiz = cur.quizData || normalizeArtifactQuizData(cur.content, cur.title).quiz;
+    if (quiz && Array.isArray(quiz.questions) && quiz.questions.length) {
+      const qHtml = quiz.questions
+        .map((q, idx) => {
+          const opts = Array.isArray(q.options)
+            ? q.options.map((o, oi) => `<li>${escapeHtml(String.fromCharCode(65 + oi))}. ${escapeHtml(o)}</li>`).join("")
+            : "";
+          return `<section style="margin-bottom:14px;"><strong>Q${idx + 1}. ${escapeHtml(q.question || "")}</strong>${opts ? `<ul>${opts}</ul>` : ""}${q.explanation ? `<p><em>Answer / Note:</em> ${escapeHtml(q.explanation)}</p>` : ""}</section>`;
+        })
+        .join("");
+      printHtml = buildPrintableDeliverableHtml(cur, qHtml);
+    } else {
+      printHtml = buildPrintableDeliverableHtml(cur, `<pre>${escapeHtml(cur.content)}</pre>`);
+    }
+  } else {
+    const renderedMd = renderMarkdownSafe(cur.content, tutorActiveSources, getAllWorkspaceArtifacts());
+    printHtml = buildPrintableDeliverableHtml(cur, renderedMd);
+  }
+
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("aria-hidden", "true");
+  iframe.tabIndex = -1;
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  iframe.style.opacity = "0";
+  iframe.style.pointerEvents = "none";
+
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    setTimeout(() => {
+      try { iframe.remove(); } catch {}
+    }, 300);
+  };
+
+  iframe.onload = () => {
+    try {
+      const win = iframe.contentWindow;
+      if (!win) {
+        cleanup();
+        return;
+      }
+      win.onafterprint = cleanup;
+      win.focus();
+      win.print();
+    } catch {}
+    setTimeout(cleanup, 15000);
+  };
+
+  iframe.srcdoc = printHtml;
+  document.body.appendChild(iframe);
+}
+
+function renderMakeCanvasErrorBar(cur = null) {
+  const bar = document.getElementById("makeCanvasErrorBar");
+  const txtEl = document.getElementById("makeCanvasErrorText");
+  const fixBtn = document.getElementById("makeFixRuntimeErrorBtn");
+  const dismissBtn = document.getElementById("makeDismissRuntimeErrorBtn");
+  if (!bar || !txtEl) return;
+
+  if (!makeCanvasRuntimeError || !cur || makeCanvasRuntimeError.artifactId !== cur.id) {
+    bar.classList.add("hidden");
+    txtEl.textContent = "";
+    return;
+  }
+
+  const linePrefix = makeCanvasRuntimeError.line > 0 ? `Line ${makeCanvasRuntimeError.line}: ` : "";
+  txtEl.textContent = `Preview runtime error — ${linePrefix}${makeCanvasRuntimeError.message}`;
+  bar.classList.remove("hidden");
+
+  if (fixBtn) {
+    fixBtn.disabled = makeRunState.status === "running";
+    fixBtn.onclick = () => {
+      const inp = document.getElementById("makeRefineInput");
+      const errDetail = `${linePrefix}${makeCanvasRuntimeError.message}`;
+      if (inp) {
+        inp.value = `Fix this runtime JavaScript error in the interactive preview (${errDetail}) and ensure all controls work cleanly without console errors.`;
+      }
+      makeCanvasRuntimeError = null;
+      renderMakeCanvasErrorBar(cur);
+      void submitMakeRefinement();
+    };
+  }
+  if (dismissBtn) {
+    dismissBtn.onclick = () => {
+      makeCanvasRuntimeError = null;
+      renderMakeCanvasErrorBar(cur);
+    };
+  }
+}
+
+async function shareMakeDeliverable(cur) {
+  if (!cur) return;
+  const endpoints = getEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.sharesUrl) {
+    setMakeNotice(
+      "makeGlobalNotice",
+      "Sign in with a Cloudflare Worker URL in Settings to create a public /s/ share link — or use Copy / Download / Print.",
+      "info"
+    );
+    return;
+  }
+
+  const shareBtn = document.getElementById("makeViewerShareBtn");
+  if (shareBtn) {
+    shareBtn.disabled = true;
+    shareBtn.textContent = "Sharing...";
+  }
+  try {
+    const threads = loadProjectThreads();
+    const matchedThread = cur.threadId ? threads.find(t => t.id === cur.threadId) : null;
+    const shareThread = matchedThread || {
+      id: cur.threadId || `make-${cur.id}`,
+      title: cur.title || "Make Deliverable",
+      role: "worker",
+    };
+    const nodes = matchedThread ? getActiveThreadNodes(matchedThread) : [];
+    const res = await edgeFetchJson(endpoints.sharesUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        threadId: shareThread.id,
+        thread: shareThread,
+        nodes,
+        artifacts: [cur],
+      }),
+    });
+    if (!res.ok || !res.data?.token) {
+      throw new Error(res.data?.error || `HTTP ${res.status}`);
+    }
+    const shareUrl = res.data.shareUrl || `${endpoints.origin}${res.data.sharePath || `/s/${res.data.token}`}`;
+    edgeLastShare = {
+      token: res.data.token,
+      url: shareUrl,
+      threadId: shareThread.id,
+      threadTitle: cur.title || shareThread.title,
+    };
+    try {
+      await navigator.clipboard?.writeText(shareUrl);
+    } catch {}
+    setMakeNotice("makeGlobalNotice", `Share link copied: ${shareUrl}`, "ok");
+  } catch (err) {
+    setMakeNotice("makeGlobalNotice", err?.message || "Failed to create share link.", "err");
+  } finally {
+    if (shareBtn) {
+      shareBtn.disabled = false;
+      shareBtn.textContent = "Share";
+    }
+  }
+}
+
+function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
+  const titleEl = document.getElementById("makeViewerTitle");
+  const metaEl = document.getElementById("makeViewerMeta");
+  const verSel = document.getElementById("makeViewerVersionSelect");
+  const cmpWrap = document.getElementById("makeViewerCompareWrap");
+  const cmpSel = document.getElementById("makeViewerCompareSelect");
+  const diffSummaryEl = document.getElementById("makeDiffSummaryLabel");
+  const openThreadBtn = document.getElementById("makeViewerOpenThreadBtn");
+  const csvBtn = document.getElementById("makeViewerCsvBtn");
+  const printBtn = document.getElementById("makeViewerPrintBtn");
+  const copyBtn = document.getElementById("makeViewerCopyBtn");
+  const shareBtn = document.getElementById("makeViewerShareBtn");
+  const dlBtn = document.getElementById("makeViewerDownloadBtn");
+  const removeBtn = document.getElementById("makeViewerRemoveBtn");
+  const viewer = document.getElementById("makeViewerBody");
+  const previewBtn = document.getElementById("makeModePreviewBtn");
+  const sourceBtn = document.getElementById("makeModeSourceBtn");
+  const diffBtn = document.getElementById("makeModeDiffBtn");
+  const runnerBtn = document.getElementById("makeModeRunnerBtn");
+
+  const setTabState = (btn, active) => {
+    if (!btn) return;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  };
+  setTabState(previewBtn, makeArtifactMode === "preview");
+  setTabState(sourceBtn, makeArtifactMode === "source");
+  setTabState(diffBtn, makeArtifactMode === "diff");
+  setTabState(runnerBtn, makeArtifactMode === "runner");
+
+  if (makeRunState.status === "running" && makeStreamPinnedToCanvas && viewer) {
+    const stream = extractStreamingDeliverablePreview(makeRunState.streamText, makeRunState.title, makeRunState.format);
+    const streamKey = `stream::${makeRunState.threadId}::${makeArtifactMode}::${stream.type}::${stream.charCount}::${(makeRunState.traceSteps || []).length}::${(makeRunState.toolCalls || []).length}`;
+    makeActiveIframe = null;
+    makeActiveBridgeNonce = "";
+    stopArtifactQuizTimer();
+    renderMakeCanvasErrorBar(null);
+    if (verSel) verSel.classList.add("hidden");
+    if (cmpWrap) cmpWrap.classList.add("hidden");
+    if (openThreadBtn) openThreadBtn.classList.add("hidden");
+    if (csvBtn) csvBtn.classList.add("hidden");
+    if (removeBtn) removeBtn.classList.add("hidden");
+    if (printBtn) printBtn.disabled = true;
+    if (shareBtn) shareBtn.disabled = true;
+    if (dlBtn) dlBtn.disabled = true;
+    if (diffBtn) diffBtn.disabled = true;
+    if (copyBtn) copyBtn.disabled = !stream.content;
+    renderMakeRefineControls(null);
+
+    if (titleEl) titleEl.textContent = stream.title || makeRunState.title || "Streaming Deliverable";
+    if (metaEl) {
+      metaEl.textContent = [
+        String(stream.type || "markdown").toUpperCase(),
+        "STREAMING",
+        `${stream.lineCount} lines`,
+        `${stream.charCount.toLocaleString()} chars`,
+      ].join(" · ");
+    }
+
+    if (forceCanvas || streamKey !== makeLastRenderedCanvasKey) {
+      makeLastRenderedCanvasKey = streamKey;
+      const traceList = Array.isArray(makeRunState.traceSteps) && makeRunState.traceSteps.length
+        ? makeRunState.traceSteps
+        : (Array.isArray(makeRunState.toolCalls) ? makeRunState.toolCalls : []);
+      const stepsHtml = traceList.length
+        ? `<div class="make-stream-steps">${traceList.slice(-6).map(s => {
+            const name = s.toolName || s.name || s.kind || "step";
+            const st = String(s.status || "running").toLowerCase();
+            return `<span class="make-stream-step ${st === "done" || st === "ok" ? "ok" : ""}">${escapeHtml(name)} · ${escapeHtml(st)}</span>`;
+          }).join("")}</div>`
+        : "";
+
+      let bodyHtml = "";
+      if (stream.content) {
+        const canRenderMd = (stream.type === "markdown" || stream.type === "table") && !stream.isArtifactOpen
+          ? true
+          : (stream.type === "markdown" || stream.type === "table") && makeArtifactMode !== "source";
+        bodyHtml = canRenderMd
+          ? renderMarkdownSafe(stream.content, tutorActiveSources, getAllWorkspaceArtifacts())
+          : `<pre class="make-stream-pre"><code>${escapeHtml(stream.content)}</code></pre>`;
+      } else if (stream.preambleText) {
+        bodyHtml = `<div class="meta">${escapeHtml(stream.preambleText)}</div>`;
+      } else {
+        bodyHtml = `<div class="meta">Gathering grounded KB sources and streaming draft live...</div>`;
+      }
+      viewer.innerHTML = `<div class="make-stream-canvas">${stepsHtml}${bodyHtml}</div>`;
+    }
+    return;
+  }
+
+  const cur = (makeSelectedArtifactId && catalog.byId.get(makeSelectedArtifactId))
+    || catalog.groups[0]?.latest
+    || null;
+
+  if (!cur) {
+    makeActiveIframe = null;
+    makeActiveBridgeNonce = "";
+    makeLastRenderedCanvasKey = "";
+    stopArtifactQuizTimer();
+    renderMakeCanvasErrorBar(null);
+    if (verSel) verSel.classList.add("hidden");
+    if (cmpWrap) cmpWrap.classList.add("hidden");
+    if (openThreadBtn) openThreadBtn.classList.add("hidden");
+    if (csvBtn) csvBtn.classList.add("hidden");
+    if (removeBtn) removeBtn.classList.add("hidden");
+    if (printBtn) printBtn.disabled = true;
+    if (copyBtn) copyBtn.disabled = true;
+    if (shareBtn) shareBtn.disabled = true;
+    if (dlBtn) dlBtn.disabled = true;
+    if (diffBtn) diffBtn.disabled = true;
+    renderMakeRefineControls(null);
+    if (makeArtifactMode === "runner" && viewer) {
+      renderSandboxArtifactRunner(viewer, null, {
+        titleEl,
+        metaEl,
+        onShouldRerender: () => activeMode === "make" && makeArtifactMode === "runner",
+        onSaveArtifact: savedEntry => {
+          makeSelectedArtifactId = savedEntry.id;
+          makeArtifactMode = "preview";
+          renderMakeCatalogAndCanvas({ forceCanvas: true });
+        },
+      });
+      return;
+    }
+    if (titleEl) titleEl.textContent = "No deliverable selected";
+    if (metaEl) metaEl.textContent = "";
+    if (viewer) {
+      viewer.innerHTML = `<div class="meta">Create a brief, comparison table, interactive HTML app, timed quiz, or Python tool above — or pick a starter from the Deliverables Library.</div>`;
+    }
+    return;
+  }
+
+  makeSelectedArtifactId = cur.id;
+  if (printBtn) printBtn.disabled = false;
+  if (copyBtn) copyBtn.disabled = false;
+  if (shareBtn) shareBtn.disabled = false;
+  if (dlBtn) dlBtn.disabled = false;
+  renderMakeCanvasErrorBar(cur);
+
+  const curGroup = catalog.groups.find(g => g.versions.some(v => v.id === cur.id)) || { versions: [cur], latest: cur };
+  const dirtySource = isMakeSourceDirty(cur);
+  const canDiff = curGroup.versions.length > 1 || dirtySource;
+  if (diffBtn) {
+    diffBtn.disabled = !canDiff;
+    diffBtn.title = canDiff
+      ? "Inspect line-by-line version diff"
+      : "Available once a deliverable has multiple versions or unsaved source edits";
+  }
+  if (makeArtifactMode === "diff" && !canDiff) {
+    makeArtifactMode = "preview";
+    setTabState(previewBtn, true);
+    setTabState(diffBtn, false);
+  }
+
+  if (verSel) {
+    if (curGroup.versions.length > 1) {
+      verSel.classList.remove("hidden");
+      verSel.innerHTML = "";
+      curGroup.versions.forEach((v, idx) => {
+        const opt = document.createElement("option");
+        opt.value = v.id;
+        opt.textContent = `v${v.version || idx + 1}`;
+        opt.selected = v.id === cur.id;
+        verSel.appendChild(opt);
+      });
+    } else {
+      verSel.classList.add("hidden");
+      verSel.innerHTML = "";
+    }
+  }
+
+  if (csvBtn) {
+    const hasCsv = Boolean(extractMarkdownTableToCsv(cur.content));
+    csvBtn.classList.toggle("hidden", !hasCsv);
+  }
+
+  if (openThreadBtn) {
+    openThreadBtn.classList.toggle("hidden", !cur.threadId);
+    openThreadBtn.onclick = cur.threadId ? () => openThreadInProjectMode(cur.threadId) : null;
+  }
+  if (removeBtn) {
+    const canRemove = Boolean(cur.isCustom && loadCustomArtifacts().some(a => a && a.id === cur.id));
+    removeBtn.classList.toggle("hidden", !canRemove);
+  }
+
+  if (titleEl && !(makeArtifactMode === "runner" && cur.type !== "python" && cur.type !== "javascript")) {
+    titleEl.textContent = cur.title;
+  }
+  if (metaEl) {
+    metaEl.textContent = [
+      String(cur.type || "markdown").toUpperCase(),
+      `v${cur.version || 1}`,
+      cur.sourceLabel || "Workspace",
+      cur.createdAt || "",
+    ].filter(Boolean).join(" · ");
+  }
+
+  renderMakeRefineControls(cur);
+
+  // Resolve diff base selection & update compare toolbar when in diff mode
+  let diffBaseVersion = null;
+  if (makeArtifactMode === "diff" && canDiff) {
+    const otherVersions = curGroup.versions.filter(v => v.id !== cur.id);
+    if (dirtySource) {
+      diffBaseVersion = cur;
+    } else if (otherVersions.length) {
+      diffBaseVersion = otherVersions.find(v => v.id === makeDiffBaseId) || null;
+      if (!diffBaseVersion) {
+        const curIdx = curGroup.versions.findIndex(v => v.id === cur.id);
+        diffBaseVersion = curIdx > 0 ? curGroup.versions[curIdx - 1] : otherVersions[otherVersions.length - 1];
+      }
+      makeDiffBaseId = diffBaseVersion.id;
+    }
+
+    if (cmpWrap) cmpWrap.classList.remove("hidden");
+    if (cmpSel) {
+      cmpSel.innerHTML = "";
+      if (dirtySource) {
+        const opt = document.createElement("option");
+        opt.value = cur.id;
+        opt.textContent = `Saved v${cur.version || 1} → Draft`;
+        opt.selected = true;
+        cmpSel.appendChild(opt);
+      } else {
+        otherVersions.forEach(v => {
+          const opt = document.createElement("option");
+          opt.value = v.id;
+          opt.textContent = `v${v.version || 1}`;
+          opt.selected = diffBaseVersion && v.id === diffBaseVersion.id;
+          cmpSel.appendChild(opt);
+        });
+      }
+    }
+  } else if (cmpWrap) {
+    cmpWrap.classList.add("hidden");
+    if (diffSummaryEl) diffSummaryEl.textContent = "";
+  }
+
+  if (!viewer) return;
+
+  const draftSig = dirtySource ? `::draft:${makeSourceDraft.text.length}` : "";
+  const canvasKey = `${cur.id}::${cur.version || 1}::${makeArtifactMode}::${cur.content.length}::${diffBaseVersion?.id || ""}${draftSig}`;
+  if (!forceCanvas && canvasKey === makeLastRenderedCanvasKey) return;
+  makeLastRenderedCanvasKey = canvasKey;
+
+  stopArtifactQuizTimer();
+  makeActiveIframe = null;
+  makeActiveBridgeNonce = "";
+
+  const makeRunnerOpts = {
+    titleEl,
+    metaEl,
+    onShouldRerender: () => activeMode === "make" && (makeArtifactMode === "runner" || cur.type === "python" || cur.type === "javascript"),
+    onSaveArtifact: savedEntry => {
+      makeSelectedArtifactId = savedEntry.id;
+      makeArtifactMode = "preview";
+      renderMakeCatalogAndCanvas({ forceCanvas: true });
+    },
+    onAskFix: (fixPrompt, lang) => {
+      makeComposerOpen = true;
+      const titleInp = document.getElementById("makeCreateTitleInput");
+      const fmtSel = document.getElementById("makeCreateFormatSelect");
+      const promptInp = document.getElementById("makeCreatePromptInput");
+      if (titleInp) titleInp.value = `${cur.title} (Fix)`;
+      if (fmtSel) fmtSel.value = lang === "javascript" ? "javascript" : "python";
+      if (promptInp) promptInp.value = fixPrompt;
+      renderMakeComposerControls();
+      promptInp?.focus();
+    },
+  };
+
+  if (makeArtifactMode === "runner") {
+    renderSandboxArtifactRunner(viewer, cur, makeRunnerOpts);
+    return;
+  }
+
+  if (makeArtifactMode === "diff" && canDiff && diffBaseVersion) {
+    const targetText = dirtySource ? getMakeSourceDraftText(cur) : cur.content;
+    const diff = computeDeliverableLineDiff(diffBaseVersion.content, targetText);
+    const baseLabel = `v${diffBaseVersion.version || 1}`;
+    const targetLabel = dirtySource ? `Unsaved draft` : `v${cur.version || 1}`;
+    if (diffSummaryEl) {
+      diffSummaryEl.innerHTML = `<span class="make-diff-summary-text tabular"><span class="diff-stat-add">+${diff.addedCount}</span> / <span class="diff-stat-del">-${diff.removedCount}</span> lines</span>`;
+    }
+    const rowsHtml = diff.lines
+      .map(line => {
+        const sig = line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ";
+        const oLn = line.oldLine != null ? String(line.oldLine) : "";
+        const nLn = line.newLine != null ? String(line.newLine) : "";
+        return `<div class="make-diff-line ${line.kind}"><span class="make-diff-ln tabular">${oLn}</span><span class="make-diff-ln tabular">${nLn}</span><span class="make-diff-sig">${sig}</span><span class="make-diff-txt">${escapeHtml(line.text || " ")}</span></div>`;
+      })
+      .join("");
+    viewer.innerHTML = `
+      <div class="make-diff-wrap">
+        <div class="make-diff-head">
+          <span>Comparing <strong>${escapeHtml(baseLabel)}</strong> → <strong>${escapeHtml(targetLabel)}</strong></span>
+          <span class="make-diff-summary-text tabular"><span class="diff-stat-add">+${diff.addedCount}</span> · <span class="diff-stat-del">-${diff.removedCount}</span> · ${diff.unchangedCount} unchanged${diff.isTruncatedFallback ? " · large edit summary" : ""}</span>
+        </div>
+        <div class="make-diff-scroll" role="region" aria-label="Line-by-line version diff">${rowsHtml}</div>
+      </div>`;
+    return;
+  }
+
+  if (makeArtifactMode === "source") {
+    if (makeSourceDraft.artifactId !== cur.id) {
+      makeSourceDraft = { artifactId: cur.id, text: cur.content };
+    }
+    const draftVal = getMakeSourceDraftText(cur);
+    const isDirty = draftVal !== cur.content;
+    const nextVer = curGroup.versions.reduce((acc, v) => Math.max(acc, Number(v?.version || 1) || 1), 1) + 1;
+    viewer.innerHTML = `
+      <div class="make-source-wrap">
+        <div class="make-source-toolbar">
+          <span class="meta tabular" id="makeSourceStatusLabel">${isDirty ? `Unsaved edits · ready to save as v${nextVer}` : `Viewing v${cur.version || 1} source (${draftVal.split("\n").length} lines)`}</span>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="makeSourceRevertBtn"${isDirty ? "" : " disabled"}>Revert</button>
+            <button type="button" class="primary-btn" id="makeSourceSaveBtn"${isDirty && draftVal.trim() ? "" : " disabled"}>Save as v${nextVer}</button>
+          </div>
+        </div>
+        <textarea class="make-source-editor" id="makeSourceEditor" spellcheck="false" aria-label="Deliverable source editor"></textarea>
+      </div>`;
+    const editorEl = viewer.querySelector("#makeSourceEditor");
+    const statusLbl = viewer.querySelector("#makeSourceStatusLabel");
+    const revertBtn = viewer.querySelector("#makeSourceRevertBtn");
+    const saveBtn = viewer.querySelector("#makeSourceSaveBtn");
+    if (editorEl) {
+      editorEl.value = draftVal;
+      editorEl.addEventListener("input", () => {
+        makeSourceDraft = { artifactId: cur.id, text: editorEl.value };
+        const nowDirty = editorEl.value !== cur.content;
+        const canSaveNow = nowDirty && Boolean(editorEl.value.trim());
+        if (revertBtn) revertBtn.disabled = !nowDirty;
+        if (saveBtn) saveBtn.disabled = !canSaveNow;
+        if (diffBtn) diffBtn.disabled = !(curGroup.versions.length > 1 || nowDirty);
+        if (statusLbl) {
+          statusLbl.textContent = nowDirty
+            ? `Unsaved edits · ready to save as v${nextVer}`
+            : `Viewing v${cur.version || 1} source (${editorEl.value.split("\n").length} lines)`;
+        }
+      });
+    }
+    if (revertBtn) {
+      revertBtn.onclick = () => {
+        makeSourceDraft = { artifactId: cur.id, text: cur.content };
+        makeLastRenderedCanvasKey = "";
+        renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+      };
+    }
+    if (saveBtn) {
+      saveBtn.onclick = () => saveMakeEditedSource(cur, curGroup);
+    }
+    return;
+  }
+
+  if (cur.type === "python" || cur.type === "javascript") {
+    renderSandboxArtifactRunner(viewer, cur, makeRunnerOpts);
+    return;
+  }
+  if (cur.type === "html" || cur.type === "svg") {
+    const nonce = makeThreadUid("make");
+    makeActiveBridgeNonce = nonce;
+    const savedState = getArtifactState(cur.id);
+    const wrappedHtml = cur.type === "svg" && !/<html[\s>]/i.test(cur.content)
+      ? `<div style="display:flex;justify-content:center;align-items:center;min-height:220px;">${cur.content}</div>`
+      : cur.content;
+    const iframe = document.createElement("iframe");
+    iframe.className = "artifact-iframe";
+    iframe.setAttribute("sandbox", "allow-scripts");
+    iframe.setAttribute("referrerpolicy", "no-referrer");
+    iframe.title = cur.title || "Interactive Deliverable Preview";
+    iframe.srcdoc = buildSandboxedArtifactSrcdoc(wrappedHtml, {
+      title: cur.title || "Interactive Deliverable",
+      bridgeNonce: nonce,
+      initialState: savedState?.sandboxState || null,
+    });
+    viewer.innerHTML = "";
+    viewer.appendChild(iframe);
+    makeActiveIframe = iframe;
+    return;
+  }
+  if (cur.type === "quiz") {
+    const quiz = cur.quizData || normalizeArtifactQuizData(cur.content, cur.title).quiz;
+    if (quiz) {
+      renderArtifactQuizRunner(viewer, cur, quiz);
+    } else {
+      viewer.innerHTML = renderMarkdownSafe(cur.content, tutorActiveSources, getAllWorkspaceArtifacts());
+    }
+    return;
+  }
+  viewer.innerHTML = renderMarkdownSafe(cur.content, tutorActiveSources, getAllWorkspaceArtifacts());
+}
+
+function renderMakeCatalogAndCanvas({ forceCanvas = false } = {}) {
+  const catalog = getCurrentMakeCatalog();
+  const counts = summarizeMakeDeliverableCounts(catalog.groups);
+
+  document.querySelectorAll("#makeFilterTabs [data-make-filter]").forEach(btn => {
+    const cat = btn.dataset.makeFilter || "all";
+    const meta = MAKE_DELIVERABLE_CATEGORIES.find(c => c.id === cat);
+    const baseLabel = meta ? meta.label : cat;
+    const n = counts[cat] || 0;
+    btn.textContent = cat === "all" || n > 0 ? `${baseLabel} (${n})` : baseLabel;
+    const isActive = makeFilterCategory === cat;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-selected", isActive ? "true" : "false");
+  });
+
+  const filtered = filterMakeDeliverables(catalog.groups, {
+    category: makeFilterCategory,
+    query: makeSearchQuery,
+  });
+
+  if (!makeSelectedArtifactId || !catalog.byId.has(makeSelectedArtifactId)) {
+    makeSelectedArtifactId = filtered[0]?.latest?.id || catalog.groups[0]?.latest?.id || "";
+  }
+
+  const countLbl = document.getElementById("makeCatalogCountLabel");
+  if (countLbl) {
+    countLbl.textContent = `${filtered.length} deliverable${filtered.length === 1 ? "" : "s"}`;
+  }
+
+  const listEl = document.getElementById("makeDeliverablesList");
+  if (listEl) {
+    listEl.innerHTML = "";
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="card meta">No deliverables match "${escapeHtml(makeSearchQuery || makeFilterCategory)}". Try clearing filters or create a new deliverable above.</div>`;
+    } else {
+      filtered.forEach(grp => {
+        const item = grp.versions.find(v => v.id === makeSelectedArtifactId) || grp.latest;
+        const isSel = item.id === makeSelectedArtifactId;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `make-deliverable-row${isSel ? " active" : ""}`;
+        btn.dataset.deliverableId = item.id;
+        const metaParts = [
+          String(item.type || "markdown").toUpperCase(),
+          grp.versions.length > 1 ? `${grp.versions.length}v` : `v${item.version || 1}`,
+          item.sourceLabel || "Workspace",
+          item.createdAt || "",
+        ].filter(Boolean);
+        const rawPreview = String(item.summary || item.content || "")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 110);
+        btn.innerHTML = `
+          <div class="make-deliverable-title">${escapeHtml(item.title)}</div>
+          <div class="duet-card-meta-line tabular">${escapeHtml(metaParts.join(" · "))}</div>
+          ${rawPreview ? `<div class="make-deliverable-snippet">${escapeHtml(rawPreview)}</div>` : ""}`;
+        btn.onclick = () => {
+          makeStreamPinnedToCanvas = false;
+          makeCanvasRuntimeError = null;
+          makeSelectedArtifactId = item.id;
+          makeSourceDraft = { artifactId: "", text: "" };
+          makeDiffBaseId = "";
+          makeArtifactMode = item.type === "python" || item.type === "javascript" ? "runner" : "preview";
+          renderMakeCatalogAndCanvas({ forceCanvas: true });
+        };
+        listEl.appendChild(btn);
+      });
+    }
+  }
+
+  renderMakeCanvas(catalog, { forceCanvas });
+}
+
+async function refreshMakeCatalogData() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (isEdgeAuthActive() && endpoints?.outboxUrl) {
+    try {
+      const ob = await edgeFetchJson(`${endpoints.outboxUrl}?status=active`);
+      if (ob.ok && Array.isArray(ob.data?.items)) {
+        edgeOutboxItems = ob.data.items.map(item => normalizeOutboxItem(item));
+      }
+    } catch {}
+  }
+  renderMakeView({ forceCanvas: true });
+}
+
+function renderMakeView({ forceCanvas = false } = {}) {
+  renderMakeComposerControls();
+  renderMakeFormatStarters();
+  renderMakeAttachments();
+  renderMakeContextSummary();
+  renderMakeRunStatusBar();
+  renderMakeWorkflowLaunchers();
+  renderMakeCatalogAndCanvas({ forceCanvas });
 }
 
 function initAndRenderMake() {
   if (!makeInited) {
     makeInited = true;
-    const scopeSel = document.getElementById("makeRoutineScopeSelect");
+    const scopeSel = document.getElementById("makeCreateScopeSelect");
     if (scopeSel && scopeSel.options.length <= 1) {
       (DATA.topics || []).forEach(t => {
         const opt = document.createElement("option");
@@ -22742,22 +24316,277 @@ function initAndRenderMake() {
         scopeSel.appendChild(opt);
       });
     }
-    const newBtn = document.getElementById("makeNewRoutineBtn");
-    if (newBtn) {
-      newBtn.onclick = () => {
-        if (makeEditorOpen) closeMakeRoutineEditor();
-        else openMakeRoutineEditor();
+    const attachBtn = document.getElementById("makeAttachBtn");
+    const attachInput = document.getElementById("makeAttachInput");
+    if (attachBtn && attachInput) {
+      attachBtn.onclick = () => attachInput.click();
+      attachInput.onchange = () => {
+        const files = attachInput.files;
+        if (files && files.length) void handleMakeAttachmentFiles(files);
+        attachInput.value = "";
       };
     }
-    const cancelBtn = document.getElementById("makeRoutineCancelBtn");
-    if (cancelBtn) cancelBtn.onclick = () => closeMakeRoutineEditor();
-    const saveBtn = document.getElementById("makeRoutineSaveBtn");
-    if (saveBtn) saveBtn.onclick = () => void saveMakeRoutineFromForm();
+    const createCard = document.getElementById("makeCreateCard");
+    if (createCard) {
+      createCard.addEventListener("dragover", ev => {
+        if (ev.dataTransfer?.types?.includes("Files")) {
+          ev.preventDefault();
+          createCard.classList.add("drag-over");
+        }
+      });
+      createCard.addEventListener("dragleave", ev => {
+        if (!createCard.contains(ev.relatedTarget)) {
+          createCard.classList.remove("drag-over");
+        }
+      });
+      createCard.addEventListener("drop", ev => {
+        createCard.classList.remove("drag-over");
+        const files = ev.dataTransfer?.files;
+        if (files && files.length) {
+          ev.preventDefault();
+          void handleMakeAttachmentFiles(files);
+        }
+      });
+    }
+    const toggleBtn = document.getElementById("makeToggleComposerBtn");
+    if (toggleBtn) {
+      toggleBtn.onclick = () => {
+        makeComposerOpen = !makeComposerOpen;
+        renderMakeComposerControls();
+        if (makeComposerOpen) document.getElementById("makeCreatePromptInput")?.focus();
+      };
+    }
+    const goTasksBtn = document.getElementById("makeGoTasksRoutinesBtn");
+    if (goTasksBtn) {
+      goTasksBtn.onclick = () => {
+        tasksFilterMode = "routines";
+        switchMode("tasks");
+      };
+    }
     const refreshBtn = document.getElementById("makeRefreshBtn");
-    if (refreshBtn) refreshBtn.onclick = () => void refreshMakeRoutines();
+    if (refreshBtn) refreshBtn.onclick = () => void refreshMakeCatalogData();
+
+    const submitBtn = document.getElementById("makeCreateSubmitBtn");
+    if (submitBtn) submitBtn.onclick = () => void submitMakeCreation();
+
+    const stopBtn = document.getElementById("makeCreateStopBtn");
+    if (stopBtn) stopBtn.onclick = () => void stopInlineMakeRun();
+
+    const promptInp = document.getElementById("makeCreatePromptInput");
+    if (promptInp) {
+      promptInp.addEventListener("keydown", ev => {
+        if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") {
+          ev.preventDefault();
+          void submitMakeCreation();
+        }
+      });
+    }
+
+    document.querySelectorAll("#makeFilterTabs [data-make-filter]").forEach(btn => {
+      btn.onclick = () => {
+        makeFilterCategory = btn.dataset.makeFilter || "all";
+        renderMakeCatalogAndCanvas({ forceCanvas: true });
+      };
+    });
+
+    const searchInp = document.getElementById("makeSearchInput");
+    if (searchInp) {
+      searchInp.addEventListener("input", () => {
+        makeSearchQuery = searchInp.value || "";
+        renderMakeCatalogAndCanvas();
+      });
+    }
+
+    const verSel = document.getElementById("makeViewerVersionSelect");
+    if (verSel) {
+      verSel.onchange = ev => {
+        makeSelectedArtifactId = ev.target.value || "";
+        makeSourceDraft = { artifactId: "", text: "" };
+        renderMakeCatalogAndCanvas({ forceCanvas: true });
+      };
+    }
+    const cmpSel = document.getElementById("makeViewerCompareSelect");
+    if (cmpSel) {
+      cmpSel.onchange = ev => {
+        makeDiffBaseId = ev.target.value || "";
+        renderMakeCatalogAndCanvas({ forceCanvas: true });
+      };
+    }
+
+    const previewBtn = document.getElementById("makeModePreviewBtn");
+    if (previewBtn) {
+      previewBtn.onclick = () => {
+        makeArtifactMode = "preview";
+        renderMakeCatalogAndCanvas({ forceCanvas: true });
+      };
+    }
+    const sourceBtn = document.getElementById("makeModeSourceBtn");
+    if (sourceBtn) {
+      sourceBtn.onclick = () => {
+        makeArtifactMode = "source";
+        renderMakeCatalogAndCanvas({ forceCanvas: true });
+      };
+    }
+    const diffBtn = document.getElementById("makeModeDiffBtn");
+    if (diffBtn) {
+      diffBtn.onclick = () => {
+        makeArtifactMode = "diff";
+        renderMakeCatalogAndCanvas({ forceCanvas: true });
+      };
+    }
+    const runnerBtn = document.getElementById("makeModeRunnerBtn");
+    if (runnerBtn) {
+      runnerBtn.onclick = () => {
+        makeArtifactMode = "runner";
+        renderMakeCatalogAndCanvas({ forceCanvas: true });
+      };
+    }
+
+    const refineSubmitBtn = document.getElementById("makeRefineSubmitBtn");
+    if (refineSubmitBtn) refineSubmitBtn.onclick = () => void submitMakeRefinement();
+    const refineInp = document.getElementById("makeRefineInput");
+    if (refineInp) {
+      refineInp.addEventListener("keydown", ev => {
+        if (ev.key === "Enter" && !ev.shiftKey) {
+          ev.preventDefault();
+          void submitMakeRefinement();
+        }
+      });
+    }
+
+    const csvBtn = document.getElementById("makeViewerCsvBtn");
+    if (csvBtn) {
+      csvBtn.onclick = () => {
+        const cur = getCurrentMakeCatalog().byId.get(makeSelectedArtifactId);
+        if (!cur) return;
+        const csvText = extractMarkdownTableToCsv(cur.content);
+        if (!csvText) return;
+        const base = getArtifactDownloadInfo(cur).filename.replace(/\.[^.]+$/, "");
+        const blob = new Blob([csvText], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${base}.csv`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+    }
+
+    const printBtn = document.getElementById("makeViewerPrintBtn");
+    if (printBtn) {
+      printBtn.onclick = () => {
+        const cur = getCurrentMakeCatalog().byId.get(makeSelectedArtifactId);
+        if (cur) printMakeDeliverable(cur);
+      };
+    }
+
+    const copyBtn = document.getElementById("makeViewerCopyBtn");
+    if (copyBtn) {
+      copyBtn.onclick = () => {
+        if (makeRunState.status === "running" && makeStreamPinnedToCanvas) {
+          const stream = extractStreamingDeliverablePreview(makeRunState.streamText, makeRunState.title, makeRunState.format);
+          if (stream.content) copyText(stream.content, copyBtn);
+          return;
+        }
+        const cur = getCurrentMakeCatalog().byId.get(makeSelectedArtifactId);
+        if (cur) copyText(cur.content, copyBtn);
+      };
+    }
+    const shareBtn = document.getElementById("makeViewerShareBtn");
+    if (shareBtn) {
+      shareBtn.onclick = () => {
+        const cur = getCurrentMakeCatalog().byId.get(makeSelectedArtifactId);
+        if (cur) void shareMakeDeliverable(cur);
+      };
+    }
+    const dlBtn = document.getElementById("makeViewerDownloadBtn");
+    if (dlBtn) {
+      dlBtn.onclick = () => {
+        const cur = getCurrentMakeCatalog().byId.get(makeSelectedArtifactId);
+        if (!cur) return;
+        const dl = getArtifactDownloadInfo(cur);
+        const blob = new Blob([dl.content], { type: dl.mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = dl.filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+    }
+    const removeBtn = document.getElementById("makeViewerRemoveBtn");
+    if (removeBtn) {
+      removeBtn.onclick = () => {
+        const customList = loadCustomArtifacts();
+        const prevSnapshot = [...customList];
+        const { nextArtifacts, removedArtifact } = removeCustomArtifactById(customList, makeSelectedArtifactId);
+        if (!removedArtifact) return;
+        saveCustomArtifacts(nextArtifacts);
+        makeSelectedArtifactId = "";
+        makeSourceDraft = { artifactId: "", text: "" };
+        renderMakeCatalogAndCanvas({ forceCanvas: true });
+        renderArtifactWorkspace();
+        setMakeNotice("makeGlobalNotice", `Removed "${removedArtifact.title || "Deliverable"}".`, "info");
+        showMakeUndoBanner({
+          label: `Removed deliverable "${removedArtifact.title || "Untitled"}"`,
+          onUndo: () => {
+            saveCustomArtifacts(prevSnapshot);
+            makeSelectedArtifactId = removedArtifact.id;
+            renderMakeCatalogAndCanvas({ forceCanvas: true });
+            renderArtifactWorkspace(removedArtifact.id);
+          },
+        });
+      };
+    }
+
+    window.addEventListener("message", ev => {
+      if (!makeActiveIframe || ev.source !== makeActiveIframe.contentWindow) return;
+      const parsed = validateArtifactBridgeMessage(ev.data, makeActiveBridgeNonce);
+      if (!parsed.ok) return;
+      const curId = makeSelectedArtifactId;
+      if (parsed.action === "resize") {
+        makeActiveIframe.style.height = `${parsed.payload.height}px`;
+        return;
+      }
+      if (parsed.action === "emit_track") {
+        saveTrackEntryToLocal(parsed.payload.tag);
+        if (activeMode === "journey") renderJourney();
+        setMakeNotice("makeGlobalNotice", "Saved interactive insight to Journey.", "ok");
+        return;
+      }
+      if (parsed.action === "emit_memory") {
+        saveProjectMemory(mergeProjectMemory(loadProjectMemory(), [parsed.payload.note]));
+        renderTutorSidebar();
+        setMakeNotice("makeGlobalNotice", "Saved insight to Shared Project Memory.", "ok");
+        return;
+      }
+      if (parsed.action === "ask_tutor") {
+        makeComposerOpen = true;
+        renderMakeComposerControls();
+        const inp = document.getElementById("makeCreatePromptInput");
+        if (inp) {
+          inp.value = parsed.payload.question;
+          inp.focus();
+        }
+        return;
+      }
+      if (parsed.action === "save_state" && curId) {
+        setArtifactState(curId, { sandboxState: parsed.payload.state });
+        return;
+      }
+      if (parsed.action === "runtime_error" && curId) {
+        makeCanvasRuntimeError = {
+          artifactId: curId,
+          message: parsed.payload.message,
+          line: parsed.payload.line || 0,
+        };
+        const curItem = getCurrentMakeCatalog().byId.get(curId) || null;
+        renderMakeCanvasErrorBar(curItem);
+      }
+    });
   }
-  renderMakeView();
-  void refreshMakeRoutines();
+  renderMakeView({ forceCanvas: true });
+  void refreshMakeCatalogData();
 }
 
 // =========================================================================
@@ -26200,9 +28029,9 @@ function applyActiveDomainPackToUi({ skipSwitchChecks = false } = {}) {
   renderDomainPackPopover();
 
   const makeWfEl = document.getElementById("makeWorkflowsTitle");
-  if (makeWfEl) makeWfEl.textContent = `Autonomous ${shortTitle} Routines & Workflows`;
+  if (makeWfEl) makeWfEl.textContent = `${shortTitle} Deliverables & Creation Studio`;
   const makeLaunchEl = document.getElementById("makeLaunchersTitle");
-  if (makeLaunchEl) makeLaunchEl.textContent = `${shortTitle} Workflow Launchers`;
+  if (makeLaunchEl) makeLaunchEl.textContent = `${shortTitle} Creation Launchers`;
 
   const calcTabBtn = document.getElementById("tabCalcBtn");
   const calcEnabled = Boolean(pack.capabilities?.rapidCalcEnabled);

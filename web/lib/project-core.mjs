@@ -4305,6 +4305,16 @@ export function buildSandboxedArtifactSrcdoc(rawHtml, {
       if (h > 0) send("resize", { height: h });
     }
   };
+  window.addEventListener("error", function(ev) {
+    var msg = (ev && ev.message) ? String(ev.message) : "Script error";
+    var ln = (ev && ev.lineno) ? Number(ev.lineno) : 0;
+    send("runtime_error", { message: msg, line: ln });
+  });
+  window.addEventListener("unhandledrejection", function(ev) {
+    var r = ev && ev.reason;
+    var msg = r && r.message ? String(r.message) : String(r || "Unhandled promise rejection");
+    send("runtime_error", { message: msg, line: 0 });
+  });
   window.addEventListener("load", function() {
     window.__AIKB_BRIDGE__.reportHeight();
     if (typeof ResizeObserver === "function" && document.body) {
@@ -4374,6 +4384,12 @@ export function validateArtifactBridgeMessage(data, expectedNonce = "") {
       return { ok: false, error: "Artifact state exceeds 24 KB limit" };
     }
     return { ok: true, action, payload: { state: JSON.parse(serialized) } };
+  }
+  if (action === "runtime_error") {
+    const message = String(p.message || "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 400);
+    if (!message) return { ok: false, error: "Empty runtime error" };
+    const line = Number.isFinite(Number(p.line)) && Number(p.line) > 0 ? Math.trunc(Number(p.line)) : 0;
+    return { ok: true, action, payload: { message, line } };
   }
   return { ok: false, error: "Unsupported bridge action" };
 }
