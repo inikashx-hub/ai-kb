@@ -90,18 +90,6 @@ sha = p.stdout.strip() if p.returncode == 0 else None
 
 
 ---
-## FILE: `distilled/README.md`
-
-# Knowledge Base (Distilled)
-
-> **Source:** `chats/README.md` | **Engine:** `none`
-
----
-
-# Knowledge Base
-
-
----
 ## FILE: `distilled/Optimizing Two-Step LLM Routing.md`
 
 # Optimizing Two-Step LLM Routing (Distilled)
@@ -191,3 +179,15 @@ const CONFIG = {
 * **Action Loops & Repo Bloat:** Enable *Read and write permissions* in Repo Settings → Actions; keep `paths:` + `[skip ci]`, batch commits (4h), and never commit `.pdf` files.
 * **Index & JSON Limits:** If `llms.txt` nears `~30–35 KB`, drop `Preview:` lines or use a 2-level index; `packs.json` disallows comments and trailing commas.
 * **GAS & Drive Quirks:** Drive treats `/` in a folder name literally (`.split('/')` required). `formatTurnsMd_` drops `image_b64`/`image_drive` items; PDFs/Google Docs inside `[KB]` folders do not sync. Never use `Deploy → New deployment` (breaks `GAS_WEBHOOK_URL`)—always edit the existing deployment.
+
+
+---
+## FILE: `distilled/README.md`
+
+# Knowledge Base (Distilled)
+
+> **Source:** `chats/README.md` | **Engine:** `none`
+
+---
+
+# Knowledge Base
