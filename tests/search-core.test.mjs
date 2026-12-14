@@ -2132,4 +2132,305 @@ print(json.dumps({"shard": {"vecs": vec_recs, "p2v": p2v, "pca_tree": tree}, "q0
   assert.ok(pHybrid.candidates.length > 0 && pHybrid.candidates.every(c => c.chamfer >= 0.35));
 });
 
+test("expandStage1GraphHops ranks by DA-RAG corroborated seed support & k-truss triangles over raw single-hub edge", async () => {
+  const allTopics = [
+    { topic_key: "sbi-po/ga/seed-a", exam: "sbi-po", subject: "general-awareness", title: "Monetary Policy", idx_path: "idx/seed-a.json" },
+    { topic_key: "sbi-po/ga/seed-b", exam: "sbi-po", subject: "general-awareness", title: "Inflation & Liquidity", idx_path: "idx/seed-b.json" },
+    { topic_key: "sbi-po/ga/corroborated", exam: "sbi-po", subject: "general-awareness", title: "Repo & SDF Mechanics", idx_path: "idx/corr.json" },
+    { topic_key: "sbi-po/ga/weak-hub-pull", exam: "sbi-po", subject: "general-awareness", title: "Unrelated Hub Spoke", idx_path: "idx/weak.json" },
+  ];
+  const generalShards = [
+    { shard_id: "compendiums", shard_key: "__general__::compendiums", title: "Compendiums", subjects: ["general-awareness"] },
+  ];
+
+  // weak-hub-pull has higher single pairwise score (0.83) from seed-a (or compendiums hub),
+  // whereas corroborated has moderate scores (0.64, 0.62) from BOTH seed-a & seed-b + triangle (seed-a <-> seed-b).
+  const topicGraph = {
+    "sbi-po/ga/seed-a": [
+      { topic_key: "sbi-po/ga/seed-b", score: 0.79, truss: 3, triangles: 1 },
+      { topic_key: "sbi-po/ga/weak-hub-pull", score: 0.83, truss: 2, triangles: 0 },
+      { topic_key: "sbi-po/ga/corroborated", score: 0.64, truss: 3, triangles: 1 },
+    ],
+    "sbi-po/ga/seed-b": [
+      { topic_key: "sbi-po/ga/seed-a", score: 0.79, truss: 3, triangles: 1 },
+      { topic_key: "sbi-po/ga/corroborated", score: 0.62, truss: 3, triangles: 1 },
+    ],
+  };
+
+  // Same seed-a also links via loadedShards.related; must deduplicate seedId (supportCount === 2, NOT 3)
+  const loadedShards = [
+    {
+      items: [
+        {
+          topic_key: "sbi-po/ga/seed-a",
+          title: "Seed A Item",
+          related: [
+            { topic_key: "sbi-po/ga/corroborated", score: 0.63 },
+          ],
+        },
+      ],
+    },
+  ];
+
+  const expanded = expandStage1GraphHops({
+    targetTopics: [allTopics[0], allTopics[1]],
+    targetGeneral: [generalShards[0]],
+    allTopics,
+    generalShards,
+    topicGraph,
+    loadedShards,
+    activeExam: "sbi-po",
+    activeSearchSubj: "all-study",
+    maxHopTopics: 1,
+    maxHopGeneral: 0,
+  });
+
+  assert.deepEqual(expanded.graphExpandedTopicKeys, ["sbi-po/ga/corroborated"]);
+  const meta = expanded.graphCorroborationByKey["sbi-po/ga/corroborated"];
+  assert.ok(meta, "Expected corroboration metadata on expanded topic");
+  assert.equal(meta.supportCount, 2);
+  assert.equal(meta.topicSupportCount, 2);
+  assert.equal(meta.seedPairTriangles, 1);
+  assert.ok(meta.sharedTriangles >= 1);
+  assert.ok(meta.truss >= 3);
+  assert.match(expanded.graphEdgeReasons["sbi-po/ga/corroborated"], /truss/i);
+
+  // Full pipeline integration check
+  const shardItems = {
+    "idx/seed-a.json": [{ doc_id: "d1", url: "u1", title: "Monetary Policy", subject: "general-awareness", topic_key: "sbi-po/ga/seed-a" }],
+    "idx/seed-b.json": [{ doc_id: "d2", url: "u2", title: "Inflation & Liquidity", subject: "general-awareness", topic_key: "sbi-po/ga/seed-b" }],
+    "idx/corr.json": [{ doc_id: "d3", url: "u3", title: "Repo & SDF Mechanics", subject: "general-awareness", topic_key: "sbi-po/ga/corroborated", summary: "corridor_target_hit" }],
+    "idx/weak.json": [{ doc_id: "d4", url: "u4", title: "Unrelated Hub Spoke", subject: "general-awareness", topic_key: "sbi-po/ga/weak-hub-pull" }],
+  };
+  const pipe = await runHybridSearchPipeline(
+    {
+      query: "Monetary Policy Inflation corridor_target_hit",
+      qbatEnabled: false,
+      activeExam: "sbi-po",
+      activeSearchSubj: "all-study",
+      minTopics: 2,
+      maxTopics: 2,
+      maxHopTopics: 1,
+      maxHopGeneral: 0,
+      queryVecs: null,
+      filterEnabled: false,
+      computeCdus: false,
+      computeConflicts: false,
+    },
+    {
+      loadBootstrap: async () => ({
+        catalog: { topics: allTopics, general_shards: [], topic_graph: topicGraph },
+        fdeRouter: { entries: [] },
+        fdeTables: null,
+        sessions: [],
+      }),
+      loadShards: async () => {},
+      getShard: p => (shardItems[p] ? { items: shardItems[p] } : null),
+      getVecShard: () => null,
+    }
+  );
+  assert.ok(pipe.graphTopicSet.has("sbi-po/ga/corroborated"));
+  assert.ok(!pipe.graphTopicSet.has("sbi-po/ga/weak-hub-pull"));
+  assert.equal(pipe.candidates[0].it.doc_id, "d3");
+});
+
+test("scoreChamferMultiVec exposes clauseSims and runHybridSearchPipeline executes Q-RAG residual clause hop with 1-hop graph fusion", async () => {
+  const vecClause0 = makeUnitVec({ 0: 1 });
+  const vecClause1 = makeUnitVec({ 1: 1 });
+  const docVec0 = { f: "concept", b1: packBinarySignWords(vecClause0), d: vecClause0 };
+  const docVec1 = { f: "concept", b1: packBinarySignWords(vecClause1), d: vecClause1 };
+
+  // Direct clauseSims check
+  const chamferRes = scoreChamferMultiVec([vecClause0, vecClause1], [docVec0]);
+  assert.equal(Array.isArray(chamferRes.clauseSims), true);
+  assert.equal(chamferRes.clauseSims.length, 2);
+  assert.ok(chamferRes.clauseSims[0] > 0.9);
+  assert.ok(chamferRes.clauseSims[1] < 0.1);
+
+  const fdeTables = buildMuveraProjectionTables();
+  const encodeFdeInt8 = (unitVec) => {
+    const fq = buildQueryMuveraFDE([unitVec], fdeTables);
+    let maxAbs = 0;
+    for (let i = 0; i < fq.length; i++) maxAbs = Math.max(maxAbs, Math.abs(fq[i]));
+    const scale = maxAbs > 0 ? maxAbs / 127 : 1 / 127;
+    let bin = "";
+    for (let i = 0; i < fq.length; i++) {
+      const q = Math.max(-127, Math.min(127, Math.round(fq[i] / scale)));
+      bin += String.fromCharCode(q < 0 ? q + 256 : q);
+    }
+    return { b: btoa(bin), s: scale };
+  };
+  const fde0 = encodeFdeInt8(vecClause0);
+  const fde1 = encodeFdeInt8(vecClause1);
+
+  const allTopics = [
+    { topic_key: "sbi-po/quant/si-ci", exam: "sbi-po", subject: "quant", title: "Compound Interest", keywords: ["compound", "interest"], idx_path: "idx/ci.json", vecs_path: "vecs/ci.json" },
+    { topic_key: "sbi-po/ga/rbi-act", exam: "sbi-po", subject: "general-awareness", title: "Nomination Law", keywords: ["nomination"], idx_path: "idx/rbi.json", vecs_path: "vecs/rbi.json" },
+    { topic_key: "sbi-po/ga/deposit-rules", exam: "sbi-po", subject: "general-awareness", title: "Deposit Insurance", keywords: ["deposit"], idx_path: "idx/dep.json", vecs_path: "vecs/dep.json" },
+  ];
+  const topicGraph = {
+    "sbi-po/ga/rbi-act": [
+      { topic_key: "sbi-po/ga/deposit-rules", score: 0.82, truss: 3, triangles: 1 },
+    ],
+  };
+
+  const shards = {
+    "idx/ci.json": {
+      items: [
+        {
+          doc_id: "doc-ci",
+          url: "https://x.test/ci-p1.md",
+          topic_key: "sbi-po/quant/si-ci",
+          subject: "quant",
+          title: "Compound Interest Slab [Part 1/1]",
+          body_vocab: "compound interest slab method",
+          vecs_idx: 0,
+        },
+      ],
+    },
+    "idx/rbi.json": {
+      items: [
+        {
+          doc_id: "doc-rbi",
+          url: "https://x.test/rbi-p1.md",
+          topic_key: "sbi-po/ga/rbi-act",
+          subject: "general-awareness",
+          title: "Section 45ZA Nomination [Part 1/1]",
+          body_vocab: "section 45za bank nomination",
+          vecs_idx: 0,
+        },
+      ],
+    },
+    "idx/dep.json": {
+      items: [
+        {
+          doc_id: "doc-dep",
+          url: "https://x.test/dep-p1.md",
+          topic_key: "sbi-po/ga/deposit-rules",
+          subject: "general-awareness",
+          title: "Deposit Claim Hierarchy [Part 1/1]",
+          body_vocab: "deposit nominee settlement",
+          vecs_idx: 0,
+        },
+      ],
+    },
+  };
+
+  const makeVecShard = (uVec) => ({
+    vecs: [{ f: "concept", b1: encodeBinarySignB64(packBinarySignWords(uVec)), _d: uVec }],
+    p2v: { 0: [0] },
+  });
+  const vecShards = {
+    "vecs/ci.json": makeVecShard(vecClause0),
+    "vecs/rbi.json": makeVecShard(vecClause1),
+    "vecs/dep.json": makeVecShard(vecClause1),
+  };
+  // Custom loader wraps raw _d properly via prepareShardDocVecs-compatible format
+  const encodeInt8VecShard = (uVec) => {
+    const maxAbs = Math.max(...Array.from(uVec).map(Math.abs), 1e-6);
+    const scale = maxAbs / 127;
+    let bin = "";
+    for (let i = 0; i < uVec.length; i++) {
+      const q = Math.max(-127, Math.min(127, Math.round(uVec[i] / scale)));
+      bin += String.fromCharCode(q < 0 ? q + 256 : q);
+    }
+    return {
+      vecs: [{ f: "concept", b: btoa(bin), b1: encodeBinarySignB64(packBinarySignWords(uVec)), s: scale }],
+      p2v: { 0: [0] },
+    };
+  };
+  vecShards["vecs/ci.json"] = encodeInt8VecShard(vecClause0);
+  vecShards["vecs/rbi.json"] = encodeInt8VecShard(vecClause1);
+  vecShards["vecs/dep.json"] = encodeInt8VecShard(vecClause1);
+
+  const loadedSet = new Set();
+  const adapters = {
+    loadBootstrap: async () => ({
+      catalog: { topics: allTopics, general_shards: [], topic_graph: topicGraph },
+      fdeRouter: {
+        entries: [
+          { id: "sbi-po/quant/si-ci", topic_key: "sbi-po/quant/si-ci", subject: "quant", kind: "topic", b: fde0.b, s: fde0.s },
+          { id: "sbi-po/ga/rbi-act", topic_key: "sbi-po/ga/rbi-act", subject: "general-awareness", kind: "topic", b: fde1.b, s: fde1.s },
+        ],
+      },
+      fdeTables,
+      sessions: [],
+    }),
+    loadShards: async (descs) => {
+      for (const d of descs) loadedSet.add(d.idx_path);
+    },
+    getShard: p => (loadedSet.has(p) ? shards[p] : null),
+    getVecShard: p => vecShards[p] || null,
+  };
+
+  // Pass 1 constrained to minTopics=1 maxTopics=1 maxHopTopics=0 picks only ci.json -> Clause 1 sim < 0.32!
+  // Residual hop MUST trigger, target vecClause1, load rbi.json + 1-hop dep.json, and fuse into coherentUnits.
+  const out = await runHybridSearchPipeline(
+    {
+      query: "compound interest and section 45za",
+      minTopics: 1,
+      maxTopics: 1,
+      maxHopTopics: 0,
+      maxHopGeneral: 0,
+      cduTopN: 4,
+      maxCdus: 4,
+      queryVecs: [vecClause0, vecClause1],
+      filterEnabled: false,
+      computeCdus: true,
+      computeConflicts: false,
+    },
+    adapters
+  );
+
+  assert.equal(out.residualHop.triggered, true);
+  assert.equal(out.residualHop.missingClauseIdx, 1);
+  assert.equal(out.residualHop.missingClauseText, "section 45za");
+  assert.ok(out.residualHop.beforeMinClauseSim < 0.32);
+  assert.ok(out.residualHop.afterMinClauseSim >= 0.32);
+  assert.ok(out.residualHop.extraShardsLoaded >= 2);
+  assert.ok(out.residualHop.viaGraphTopics.includes("sbi-po/ga/deposit-rules"));
+  assert.ok(out.coherentUnits.some(u => u.viaResidualHop && u.it.doc_id === "doc-rbi"));
+  assert.ok(out.candidates.some(c => c.it.doc_id === "doc-dep" && c.viaResidualHop));
+
+  // When disabled, residualHop does not run
+  loadedSet.clear();
+  const disabledOut = await runHybridSearchPipeline(
+    {
+      query: "compound interest and section 45za",
+      minTopics: 1,
+      maxTopics: 1,
+      maxHopTopics: 0,
+      maxHopGeneral: 0,
+      queryVecs: [vecClause0, vecClause1],
+      enableResidualHop: false,
+      filterEnabled: false,
+      computeCdus: false,
+    },
+    adapters
+  );
+  assert.equal(disabledOut.residualHop.triggered, false);
+  assert.equal(disabledOut.residualHop.reason, "disabled");
+  assert.equal(disabledOut.candidates.some(c => c.it.doc_id === "doc-rbi"), false);
+
+  // When both clauses are already covered >= 0.32 in Pass 1, residual hop does NOT trigger
+  loadedSet.clear();
+  const bothOut = await runHybridSearchPipeline(
+    {
+      query: "compound interest and section 45za",
+      minTopics: 2,
+      maxTopics: 2,
+      maxHopTopics: 0,
+      maxHopGeneral: 0,
+      queryVecs: [vecClause0, vecClause1],
+      filterEnabled: false,
+      computeCdus: false,
+    },
+    adapters
+  );
+  assert.equal(bothOut.residualHop.triggered, false);
+  assert.equal(bothOut.residualHop.reason, "all_clauses_covered");
+});
+
+
+
 

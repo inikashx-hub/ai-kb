@@ -217,7 +217,7 @@ export function createBackgroundJobStore({
           }
         }
 
-        const isActive = status === "waiting_approval" || status === "paused_resumable" || status === "paused_browser_takeover";
+        const isActive = status === "queued" || status === "waiting_approval" || status === "paused_resumable" || status === "paused_browser_takeover";
         if (!isActive && now - updatedAtMs > ttl) {
           deleteJobFromDb(jobId);
           continue;
@@ -257,7 +257,7 @@ export function createBackgroundJobStore({
   hydrateFromDb();
 
   const isActiveStatus = status =>
-    status === "running" || status === "waiting_approval" || status === "paused_resumable" || status === "paused_browser_takeover";
+    status === "running" || status === "queued" || status === "waiting_approval" || status === "paused_resumable" || status === "paused_browser_takeover";
 
   const pruneExpired = () => {
     const now = nowFn();
@@ -273,7 +273,7 @@ export function createBackgroundJobStore({
   const evictIfAtCapacity = () => {
     pruneExpired();
     if (jobs.size < cap) return;
-    // Prefer evicting oldest settled job first, otherwise oldest job
+    // Only evict oldest settled job; never evict or abort running/queued/paused jobs.
     let candidateKey = "";
     let candidateTs = Infinity;
     for (const [id, job] of jobs.entries()) {
@@ -282,21 +282,7 @@ export function createBackgroundJobStore({
         candidateKey = id;
       }
     }
-    if (!candidateKey) {
-      for (const [id, job] of jobs.entries()) {
-        if (job.updatedAtMs < candidateTs) {
-          candidateTs = job.updatedAtMs;
-          candidateKey = id;
-        }
-      }
-    }
     if (candidateKey) {
-      const victim = jobs.get(candidateKey);
-      if (victim?.status === "running") {
-        try {
-          victim.abortController?.abort(new Error("Evicted by capacity limit"));
-        } catch {}
-      }
       jobs.delete(candidateKey);
       lastChunkPersistAt.delete(candidateKey);
       deleteJobFromDb(candidateKey);
@@ -308,6 +294,7 @@ export function createBackgroundJobStore({
     kind = "chat",
     requestedThinkingLevel = "HIGH",
     primaryModel = "",
+    status = "running",
     abortController = null,
   } = {}) => {
     evictIfAtCapacity();
@@ -317,10 +304,11 @@ export function createBackgroundJobStore({
     }
     const nowMs = nowFn();
     const iso = new Date(nowMs).toISOString();
+    const initialStatus = status === "queued" ? "queued" : "running";
     const job = {
       jobId: finalId,
       kind: kind === "synthesize" ? "synthesize" : "chat",
-      status: "running",
+      status: initialStatus,
       text: "",
       modelUsed: String(primaryModel || "").slice(0, 80),
       effectiveThinkingLevel: String(requestedThinkingLevel || "HIGH").slice(0, 24),
@@ -534,7 +522,7 @@ export function createBackgroundJobStore({
   const resumeJobFromPause = (jobId, abortController = null) => {
     const id = normalizeBackgroundJobId(jobId);
     const job = id ? jobs.get(id) : null;
-    if (!job || (job.status !== "waiting_approval" && job.status !== "paused_resumable" && job.status !== "paused_browser_takeover")) return null;
+    if (!job || (job.status !== "queued" && job.status !== "waiting_approval" && job.status !== "paused_resumable" && job.status !== "paused_browser_takeover")) return null;
     const pausedLoopState = job.pausedLoopState || job.checkpoint;
     job.status = "running";
     job.pendingToolAction = null;

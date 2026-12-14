@@ -733,7 +733,20 @@ export function createMcpRegistry({
           state_json TEXT NOT NULL,
           created_at_ms INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS mcp_telemetry (
+          server_id TEXT PRIMARY KEY,
+          entries_json TEXT NOT NULL,
+          updated_at_ms INTEGER NOT NULL
+        );
       `);
+      try {
+        const telRows = approvalDb.prepare("SELECT server_id, entries_json FROM mcp_telemetry").all();
+        for (const r of telRows) {
+          const id = sanitizeMcpServerId(r.server_id);
+          const arr = JSON.parse(String(r.entries_json || "[]"));
+          if (id && Array.isArray(arr)) telemetryByConnector.set(id, arr.slice(-200));
+        }
+      } catch {}
     } catch {
       approvalDb = null;
     }
@@ -838,6 +851,19 @@ export function createMcpRegistry({
     arr.push(entry);
     if (arr.length > 200) arr.splice(0, arr.length - 200);
     telemetryByConnector.set(id, arr);
+    if (approvalDb) {
+      try {
+        approvalDb
+          .prepare(
+            `INSERT INTO mcp_telemetry (server_id, entries_json, updated_at_ms)
+             VALUES (?, ?, ?)
+             ON CONFLICT(server_id) DO UPDATE SET
+               entries_json = excluded.entries_json,
+               updated_at_ms = excluded.updated_at_ms`
+          )
+          .run(id, JSON.stringify(arr), Date.now());
+      } catch {}
+    }
   };
 
   const getTelemetry = serverId => {

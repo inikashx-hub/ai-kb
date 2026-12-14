@@ -15916,6 +15916,7 @@ async function executeBrowserKbTool(name, args = {}, toolCtx = {}) {
   const adapters = {
     b2BaseUrl,
     activeExam,
+    qbatConfig: toolCtx?.qbatConfig ?? loadQbatConfig(),
     ensureReady: () => ensureSearchBootstrap(),
     extractRelPath: u => extractRepoRelPath(u, b2BaseUrl),
     pipelineAdapters: {
@@ -15982,7 +15983,11 @@ async function executeBrowserKbTool(name, args = {}, toolCtx = {}) {
     },
   };
 
-  return executeKbToolCore(name, args, toolCtx, adapters);
+  const out = await executeKbToolCore(name, args, toolCtx, adapters);
+  if (out?.toolResult?.qbat) {
+    recordQbatTelemetrySnapshot(out.toolResult.qbat);
+  }
+  return out;
 }
 
 const browserApprovalStateMap = new Map();
@@ -16385,6 +16390,8 @@ async function runBrowserGeminiToolLoop({
         threadId: String(threadId || getTutorThreadsState().activeId || ""),
         topicScope: String(topicScope || ""),
         defaultIntent: String(defaultIntent || "tutor"),
+        qbatConfig: loadQbatConfig(),
+        qbatRole: defaultIntent === "side" ? "side" : "coordinator",
         filterEnabled: resolveRoleExecutionRoute(loadRoleRouting(), "filter").enabled,
         taintedReasons: [],
         signal: signal || null,

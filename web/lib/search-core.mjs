@@ -831,6 +831,9 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
       rawChamfer: 0,
       cappedChamfer: 0,
       peakSim: 0,
+      minClauseSim: 0,
+      clauseRisk: 0,
+      clauseSims: [],
       bestFacet: "",
       vecReason: "",
       spikeFlagged: false,
@@ -983,6 +986,7 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
     peakSim,
     minClauseSim: cappedMin,
     clauseRisk: downsideDev,
+    clauseSims: Array.from(qClauseScores),
     bestFacet,
     vecReason: facetToVecReason(bestFacet),
     spikeFlagged,
@@ -1292,6 +1296,7 @@ export function siftMaxScoreBatch(entries = [], {
         chamfer: 0,
         minClauseSim: 0,
         clauseRisk: 0,
+        clauseSims: [],
         bestFacet: "",
         vecReason: "",
         binEst: 0,
@@ -1470,6 +1475,7 @@ export function siftMaxScoreBatch(entries = [], {
       chamfer: 0,
       minClauseSim: 0,
       clauseRisk: 0,
+      clauseSims: [],
       bestFacet: "",
       vecReason: "",
       binEst: cand.binEst,
@@ -1487,6 +1493,7 @@ export function siftMaxScoreBatch(entries = [], {
       chamfer: 0,
       minClauseSim: 0,
       clauseRisk: 0,
+      clauseSims: [],
       bestFacet: "",
       vecReason: "",
       binEst: 0,
@@ -1683,8 +1690,9 @@ export function buildQueryMuveraFDE(queryVecs256, mt) {
 
 /**
  * 1-Hop Semantic Graph Expansion over Stage-1 selected topics & general shards.
- * Follows validated topicGraph edges (precomputed from semantic_graph.json & pattern/compendium links)
- * and optional loaded item `related` links to recover cross-topic bridges without flooding noisy hubs.
+ * Follows alpha-pruned topicGraph edges (precomputed from semantic_graph.json with k-truss cohesiveness)
+ * and optional loaded item `related` links. Ranks candidates by DA-RAG corroborated support
+ * (distinct Stage-1 seed topics + shared triangle count + k-truss) rather than raw single-edge weight.
  */
 export function expandStage1GraphHops({
   targetTopics = [],
@@ -1708,6 +1716,7 @@ export function expandStage1GraphHops({
       graphExpandedTopicKeys: [],
       graphExpandedGeneralIds: [],
       graphEdgeReasons: {},
+      graphCorroborationByKey: {},
     };
   }
 
@@ -1724,54 +1733,127 @@ export function expandStage1GraphHops({
     if (s?.shard_id) generalById.set(s.shard_id, s);
   }
 
+  // Symmetric adjacency over topicGraph for query-time triangle corroboration between Stage-1 seeds
+  const graphAdj = new Map();
+  const addAdj = (a, b) => {
+    if (!a || !b || a === b) return;
+    if (!graphAdj.has(a)) graphAdj.set(a, new Set());
+    if (!graphAdj.has(b)) graphAdj.set(b, new Set());
+    graphAdj.get(a).add(b);
+    graphAdj.get(b).add(a);
+  };
+  for (const [srcNode, edgeList] of Object.entries(topicGraph || {})) {
+    const bareSrc = srcNode.startsWith("__general__::") ? srcNode.slice("__general__::".length) : srcNode;
+    if (!Array.isArray(edgeList)) continue;
+    for (const edge of edgeList) {
+      const sc = Number(edge?.score || 0);
+      if (sc < minEdgeScore) continue;
+      const bareTgt = edge?.topic_key || edge?.shard_id || "";
+      if (bareTgt) addAdj(bareSrc, bareTgt);
+    }
+  }
+
   const seenTopics = new Set(targetTopics.map(t => t?.topic_key).filter(Boolean));
   const seenGeneral = new Set(targetGeneral.map(s => s?.shard_id).filter(Boolean));
   const scoredNeighborTopics = new Map();
   const scoredNeighborGeneral = new Map();
   const graphEdgeReasons = {};
+  const graphCorroborationByKey = {};
 
-  const addTopicHop = (tkey, score, viaLabel) => {
-    if (!tkey || seenTopics.has(tkey) || !topicByKey.has(tkey) || score < minEdgeScore) return;
-    const prev = scoredNeighborTopics.get(tkey);
-    if (!prev || score > prev.score) {
-      scoredNeighborTopics.set(tkey, { topic: topicByKey.get(tkey), score, via: viaLabel });
+  const recordCandidateEdge = (targetMap, targetObj, targetId, score, viaLabel, meta = {}) => {
+    if (!targetObj || !targetId || score < minEdgeScore) return;
+    const seedId = String(meta.seedId || `via:${viaLabel || "seed"}`);
+    const bareNode = String(meta.bareNode || "");
+    const isTopicSeed = Boolean(meta.isTopicSeed);
+    const edgeTruss = Math.max(2, Number(meta.truss || 2) || 2);
+    const edgeTriangles = Math.max(0, Number(meta.triangles || 0) || 0);
+
+    let rec = targetMap.get(targetId);
+    if (!rec) {
+      rec = {
+        targetObj,
+        targetId,
+        seedEdges: new Map(),
+        maxScore: 0,
+        maxTruss: 2,
+        maxGraphTriangles: 0,
+        bestVia: viaLabel || targetId,
+      };
+      targetMap.set(targetId, rec);
     }
+
+    const prevSeed = rec.seedEdges.get(seedId);
+    if (!prevSeed || score > prevSeed.score || (score === prevSeed.score && edgeTruss > prevSeed.truss)) {
+      rec.seedEdges.set(seedId, {
+        score,
+        truss: edgeTruss,
+        triangles: edgeTriangles,
+        via: viaLabel || targetId,
+        bareNode,
+        isTopicSeed,
+      });
+    }
+    if (score > rec.maxScore) {
+      rec.maxScore = score;
+      rec.bestVia = viaLabel || targetId;
+    }
+    if (edgeTruss > rec.maxTruss) rec.maxTruss = edgeTruss;
+    if (edgeTriangles > rec.maxGraphTriangles) rec.maxGraphTriangles = edgeTriangles;
   };
-  const addGeneralHop = (sid, score, viaLabel) => {
-    if (!sid || seenGeneral.has(sid) || !generalById.has(sid) || score < minEdgeScore) return;
-    const prev = scoredNeighborGeneral.get(sid);
-    if (!prev || score > prev.score) {
-      scoredNeighborGeneral.set(sid, { shard: generalById.get(sid), score, via: viaLabel });
-    }
+
+  const addTopicHop = (tkey, score, viaLabel, meta = {}) => {
+    if (!tkey || seenTopics.has(tkey) || !topicByKey.has(tkey)) return;
+    recordCandidateEdge(scoredNeighborTopics, topicByKey.get(tkey), tkey, score, viaLabel, meta);
+  };
+  const addGeneralHop = (sid, score, viaLabel, meta = {}) => {
+    if (!sid || seenGeneral.has(sid) || !generalById.has(sid)) return;
+    recordCandidateEdge(scoredNeighborGeneral, generalById.get(sid), sid, score, viaLabel, meta);
   };
 
   // Edge source 1: Catalog topicGraph / generalGraph
   for (const t of targetTopics) {
-    const edges = topicGraph?.[t?.topic_key] || [];
+    const tKey = t?.topic_key;
+    const edges = topicGraph?.[tKey] || [];
+    const viaLabel = `${t.title || tKey}`;
     for (const edge of edges) {
       const sc = Number(edge?.score || 0);
+      const meta = {
+        seedId: `t:${tKey}`,
+        bareNode: tKey,
+        isTopicSeed: true,
+        truss: edge?.truss,
+        triangles: edge?.triangles,
+      };
       if (edge?.topic_key) {
-        addTopicHop(edge.topic_key, sc, `${t.title || t.topic_key}`);
+        addTopicHop(edge.topic_key, sc, viaLabel, meta);
       } else if (edge?.shard_id) {
-        addGeneralHop(edge.shard_id, sc, `${t.title || t.topic_key}`);
+        addGeneralHop(edge.shard_id, sc, viaLabel, meta);
       }
     }
   }
   for (const sh of targetGeneral) {
+    const shId = sh?.shard_id || sh?.shard_key || "";
     const edges = topicGraph?.[sh?.shard_key] || topicGraph?.[sh?.shard_id] || [];
+    const viaLabel = `${sh.title || shId}`;
     for (const edge of edges) {
       const sc = Number(edge?.score || 0);
+      const meta = {
+        seedId: `g:${shId}`,
+        bareNode: shId,
+        isTopicSeed: false,
+        truss: edge?.truss,
+        triangles: edge?.triangles,
+      };
       if (edge?.topic_key) {
-        addTopicHop(edge.topic_key, sc, `${sh.title || sh.shard_id}`);
+        addTopicHop(edge.topic_key, sc, viaLabel, meta);
       } else if (edge?.shard_id) {
-        addGeneralHop(edge.shard_id, sc, `${sh.title || sh.shard_id}`);
+        addGeneralHop(edge.shard_id, sc, viaLabel, meta);
       }
     }
   }
 
   // Edge source 2: Cross-links inside already loaded shard items (`related`)
   const urlToTopicKey = new Map();
-  const urlToGeneralId = new Map();
   for (const [k, t] of topicByKey.entries()) {
     if (t.l1_url) urlToTopicKey.set(t.l1_url, k);
     for (const u of t.l2_urls || []) urlToTopicKey.set(u, k);
@@ -1781,47 +1863,148 @@ export function expandStage1GraphHops({
       const srcTopic = String(it.topic_key || "");
       const srcSubj = String(it.subject || "");
       const isPattern = Boolean(it.is_kb_pattern);
+      const isCompendium = Boolean(it.is_compendium);
+      const srcSeedId = srcTopic && topicByKey.has(srcTopic)
+        ? `t:${srcTopic}`
+        : isPattern
+          ? "g:patterns"
+          : isCompendium
+            ? "g:compendiums"
+            : `item:${it.doc_id || it.url || srcSubj || "seed"}`;
+      const srcBareNode = srcTopic && topicByKey.has(srcTopic)
+        ? srcTopic
+        : isPattern
+          ? "patterns"
+          : isCompendium
+            ? "compendiums"
+            : "";
+      const srcIsTopic = srcSeedId.startsWith("t:");
+
       for (const rel of it.related || []) {
         const relTitle = String(rel?.title || "");
         const relUrl = String(rel?.url || "");
         const relSc = Number(rel?.score || 0.72);
+        const relMeta = {
+          seedId: srcSeedId,
+          bareNode: srcBareNode,
+          isTopicSeed: srcIsTopic,
+          truss: rel?.truss,
+          triangles: rel?.triangles,
+        };
         if (relTitle.includes("Examiner Pattern") || relUrl.includes("distilled-kb-patterns")) {
-          addGeneralHop("patterns", Math.max(relSc, 0.76), it.title || srcTopic || "Pattern link");
+          addGeneralHop("patterns", Math.max(relSc, 0.76), it.title || srcTopic || "Pattern link", relMeta);
         }
         if (relTitle.includes("Compendium Chapter") || relUrl.includes("document-bf3f-ch")) {
-          addGeneralHop("compendiums", Math.max(relSc, 0.76), it.title || "Compendium link");
+          addGeneralHop("compendiums", Math.max(relSc, 0.76), it.title || "Compendium link", relMeta);
         }
         const linkedTopic = urlToTopicKey.get(relUrl) || (rel?.topic_key && topicByKey.has(rel.topic_key) ? rel.topic_key : "");
         if (linkedTopic && linkedTopic !== srcTopic) {
-          addTopicHop(linkedTopic, relSc, it.title || srcSubj || "1-hop link");
+          addTopicHop(linkedTopic, relSc, it.title || srcSubj || "1-hop link", relMeta);
         }
         if (isPattern && relUrl.includes("distilled")) {
-          addGeneralHop("distilled", Math.max(relSc, 0.72), it.title || "Pattern digest");
+          addGeneralHop("distilled", Math.max(relSc, 0.72), it.title || "Pattern digest", relMeta);
         }
       }
     }
   }
 
+  const finalizeHopCandidate = rec => {
+    const seedEntries = Array.from(rec.seedEdges.values());
+    const totalSeedCount = seedEntries.length;
+    const topicSeedCount = seedEntries.filter(e => e.isTopicSeed).length;
+
+    const bareNodes = Array.from(new Set(seedEntries.map(e => e.bareNode).filter(Boolean)));
+    let seedPairTriangles = 0;
+    for (let i = 0; i < bareNodes.length; i++) {
+      const nbsI = graphAdj.get(bareNodes[i]);
+      if (!nbsI) continue;
+      for (let j = i + 1; j < bareNodes.length; j++) {
+        if (nbsI.has(bareNodes[j])) seedPairTriangles++;
+      }
+    }
+
+    const sumScore = seedEntries.reduce((acc, e) => acc + e.score, 0);
+    const meanScore = sumScore / Math.max(1, totalSeedCount);
+    const extraTopicSeeds = Math.max(0, topicSeedCount - 1);
+    const extraGenSeeds = Math.max(0, (totalSeedCount - topicSeedCount) - (topicSeedCount === 0 ? 1 : 0));
+    const corrBonus = 0.22 * Math.min(3, extraTopicSeeds) + 0.10 * Math.min(2, extraGenSeeds);
+
+    const effTruss = Math.max(2, rec.maxTruss, seedPairTriangles > 0 ? 3 : 2);
+    const effTriangles =
+      Math.max(rec.maxGraphTriangles, seedPairTriangles) +
+      (seedPairTriangles > 0 && rec.maxGraphTriangles > 0 ? Math.min(seedPairTriangles, 2) : 0);
+    const trussBonus =
+      0.08 * Math.min(4, effTriangles) +
+      0.05 * Math.max(0, Math.min(4, effTruss - 2));
+
+    const corroboratedScore =
+      rec.maxScore +
+      corrBonus +
+      trussBonus +
+      0.05 * Math.max(0, totalSeedCount - 1) * meanScore;
+
+    const orderedVias = seedEntries
+      .slice()
+      .sort((a, b) => b.score - a.score)
+      .map(e => e.via)
+      .filter(Boolean);
+
+    return {
+      targetObj: rec.targetObj,
+      targetId: rec.targetId,
+      maxScore: rec.maxScore,
+      corroboratedScore: Number(corroboratedScore.toFixed(4)),
+      supportCount: totalSeedCount,
+      topicSupportCount: topicSeedCount,
+      sharedTriangles: effTriangles,
+      seedPairTriangles,
+      truss: effTruss,
+      via: rec.bestVia,
+      vias: Array.from(new Set(orderedVias)),
+    };
+  };
+
+  const sortHop = (a, b) =>
+    b.corroboratedScore - a.corroboratedScore ||
+    b.topicSupportCount - a.topicSupportCount ||
+    b.sharedTriangles - a.sharedTriangles ||
+    b.truss - a.truss ||
+    b.maxScore - a.maxScore;
+
   const hopTopics = [...scoredNeighborTopics.values()]
-    .sort((a, b) => b.score - a.score)
+    .map(finalizeHopCandidate)
+    .sort(sortHop)
     .slice(0, maxHopTopics);
   const hopGeneral = [...scoredNeighborGeneral.values()]
-    .sort((a, b) => b.score - a.score)
+    .map(finalizeHopCandidate)
+    .sort(sortHop)
     .slice(0, maxHopGeneral);
 
-  hopTopics.forEach(h => {
-    graphEdgeReasons[h.topic.topic_key] = `1-hop graph via ${h.via}`;
-  });
-  hopGeneral.forEach(h => {
-    graphEdgeReasons[h.shard.shard_id] = `1-hop graph via ${h.via}`;
-  });
+  for (const h of [...hopTopics, ...hopGeneral]) {
+    if (h.supportCount > 1 || h.sharedTriangles > 0 || h.truss >= 3) {
+      const viaJoined = h.vias.slice(0, 2).join(" + ") || h.via;
+      graphEdgeReasons[h.targetId] = `1-hop ${h.truss}-truss (${h.supportCount} seeds, ${h.sharedTriangles} tri) via ${viaJoined}`;
+    } else {
+      graphEdgeReasons[h.targetId] = `1-hop graph via ${h.via}`;
+    }
+    graphCorroborationByKey[h.targetId] = {
+      supportCount: h.supportCount,
+      topicSupportCount: h.topicSupportCount,
+      sharedTriangles: h.sharedTriangles,
+      seedPairTriangles: h.seedPairTriangles,
+      truss: h.truss,
+      maxScore: h.maxScore,
+      corroboratedScore: h.corroboratedScore,
+    };
+  }
 
   return {
-    targetTopics: [...targetTopics, ...hopTopics.map(h => h.topic)],
-    targetGeneral: [...targetGeneral, ...hopGeneral.map(h => h.shard)],
-    graphExpandedTopicKeys: hopTopics.map(h => h.topic.topic_key),
-    graphExpandedGeneralIds: hopGeneral.map(h => h.shard.shard_id),
+    targetTopics: [...targetTopics, ...hopTopics.map(h => h.targetObj)],
+    targetGeneral: [...targetGeneral, ...hopGeneral.map(h => h.targetObj)],
+    graphExpandedTopicKeys: hopTopics.map(h => h.targetId),
+    graphExpandedGeneralIds: hopGeneral.map(h => h.targetId),
     graphEdgeReasons,
+    graphCorroborationByKey,
   };
 }
 
@@ -2935,6 +3118,7 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
 
     const graphGroupMember = group.find(g => g?.viaGraph || g?.graphReason);
     const bridgeGroupMember = group.find(g => g?.viaBridge || g?.bridgeReason);
+    const residualGroupMember = group.find(g => g?.viaResidualHop);
     const outcome = String(
       pit.outcome || group.find(g => g?.it?.outcome)?.it?.outcome || ""
     ).toUpperCase();
@@ -2959,6 +3143,9 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
       graphReason: graphGroupMember?.graphReason || "",
       viaBridge: Boolean(bridgeGroupMember),
       bridgeReason: bridgeGroupMember?.bridgeReason || "",
+      viaResidualHop: Boolean(residualGroupMember),
+      residualClauseIdx: residualGroupMember?.residualClauseIdx ?? null,
+      residualClauseSim: residualGroupMember?.residualClauseSim ?? 0,
       outcome,
       hooks: Array.from(hookSet).slice(0, 6),
       archetypes: Array.from(archSet).slice(0, 6),
@@ -4074,6 +4261,7 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       chamfer: e.chamfer,
       minClauseSim: e.minClauseSim || 0,
       clauseRisk: e.clauseRisk || 0,
+      clauseSims: Array.isArray(e.clauseSims) ? e.clauseSims : [],
       hits: e.hits || [],
       matchedQs: e.matchedQs || [],
       bestFacet: e.bestFacet || "",
@@ -4091,6 +4279,494 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     }));
 
   let candidates = rrfFuseCandidates(rawCandidates, hasVecs, { intent });
+
+  // Q-RAG In-Pipeline Residual Clause Hop (Wu et al.):
+  // When a multi-clause query leaves one decomposed clause below `residualClauseFloor` across topK results,
+  // run a fast second Stage-1/Stage-2 pass targeting only that missing clause vector + 1-hop neighbors and fuse
+  // before filter/CDU stitching so the LLM receives complete dual-clause evidence in a single round-trip.
+  const enableResidualHop = params.enableResidualHop !== false;
+  const residualClauseFloor = Number.isFinite(Number(params.residualClauseFloor))
+    ? Number(params.residualClauseFloor)
+    : 0.32;
+  const residualCheckK = Math.max(
+    1,
+    Number(params.residualTopK ?? Math.min(8, Math.max(3, cduTopN)))
+  );
+  const residualHop = {
+    triggered: false,
+    reason: !enableResidualHop
+      ? "disabled"
+      : !hasVecs || queryVecs.length < 2
+        ? "insufficient_clauses"
+        : activeSearchTopicKey
+          ? "topic_locked"
+          : "not_evaluated",
+    missingClauseIdx: -1,
+    missingClauseText: "",
+    floor: residualClauseFloor,
+    beforeMinClauseSim: 0,
+    afterMinClauseSim: 0,
+    beforeClauseCoverage: [],
+    afterClauseCoverage: [],
+    extraShardsLoaded: 0,
+    addedCandidates: 0,
+    viaGraphTopics: [],
+  };
+
+  if (enableResidualHop && hasVecs && queryVecs.length >= 2 && !activeSearchTopicKey) {
+    const computeClauseCoverage = list => {
+      const cov = new Array(queryVecs.length).fill(0);
+      for (const c of list) {
+        const cs = Array.isArray(c?.clauseSims) ? c.clauseSims : [];
+        for (let qi = 0; qi < queryVecs.length; qi++) {
+          const val = Number(cs[qi] || 0);
+          if (val > cov[qi]) cov[qi] = val;
+        }
+      }
+      return cov.map(v => Number(v.toFixed(4)));
+    };
+
+    const topCheck = candidates.slice(0, Math.min(candidates.length, residualCheckK));
+    const beforeCoverage = computeClauseCoverage(topCheck);
+    let worstQi = 0;
+    let worstSim = beforeCoverage[0] ?? 0;
+    for (let qi = 1; qi < beforeCoverage.length; qi++) {
+      if (beforeCoverage[qi] < worstSim) {
+        worstSim = beforeCoverage[qi];
+        worstQi = qi;
+      }
+    }
+    residualHop.beforeClauseCoverage = beforeCoverage;
+    residualHop.beforeMinClauseSim = worstSim;
+    residualHop.afterClauseCoverage = [...beforeCoverage];
+    residualHop.afterMinClauseSim = worstSim;
+
+    if (worstSim >= residualClauseFloor) {
+      residualHop.reason = "all_clauses_covered";
+    } else {
+      // Resolve sub-clause text corresponding to the worst-covered clause vector
+      const sourceQueryStr = String(qAnchor || query || "").trim();
+      const rawClauses = decomposeQueryClauses(sourceQueryStr);
+      const splitParts = sourceQueryStr
+        .split(/[,;+]|(?:\s+(?:where|and|vs|with|but)\s+)/i)
+        .map(s => s.trim())
+        .filter(s => s.length >= 4);
+
+      const pickLowestCoveredSplitPart = () => {
+        if (!splitParts.length) return sourceQueryStr;
+        let bestPart = splitParts[splitParts.length - 1];
+        let lowestCov = Infinity;
+        for (const p of splitParts) {
+          const pToks = tokenizeQuery(p).origTokens;
+          if (!pToks.length) continue;
+          let bestRatio = 0;
+          for (const c of topCheck) {
+            const bmPrep = prepItemBm25(c.it);
+            let matched = 0;
+            for (const t of pToks) {
+              if (bmPrep.titleWords.has(t) || bmPrep.qWords.has(t) || bmPrep.metaWords.has(t) || bmPrep.bodyWords.has(t)) {
+                matched++;
+              }
+            }
+            const r = matched / pToks.length;
+            if (r > bestRatio) bestRatio = r;
+          }
+          if (bestRatio < lowestCov) {
+            lowestCov = bestRatio;
+            bestPart = p;
+          }
+        }
+        return bestPart;
+      };
+
+      let missingClauseText = sourceQueryStr;
+      if (rawClauses.length === queryVecs.length) {
+        missingClauseText = worstQi === 0 && splitParts.length >= 2
+          ? pickLowestCoveredSplitPart()
+          : (rawClauses[worstQi] || sourceQueryStr);
+      } else if (splitParts.length === queryVecs.length) {
+        missingClauseText = splitParts[worstQi] || sourceQueryStr;
+      } else if (splitParts.length >= 2) {
+        missingClauseText = pickLowestCoveredSplitPart();
+      } else if (rawClauses[worstQi]) {
+        missingClauseText = rawClauses[worstQi];
+      }
+
+      const missingClauseVec = queryVecs[worstQi];
+      const missingClauseSign = qSignWords[worstQi];
+      const resQTokObj = tokenizeQuery(missingClauseText.toLowerCase());
+      const resQLow = normalizeCommaNumsJs(missingClauseText.toLowerCase());
+      const resSessLex = computeSessionLexicalScores(sessions, resQTokObj);
+
+      residualHop.triggered = true;
+      residualHop.missingClauseIdx = worstQi;
+      residualHop.missingClauseText = missingClauseText;
+
+      const resStage1 = selectStage1Shards({
+        allTopics,
+        generalShards: allGenShards,
+        fdeEntries: fdeRouter?.entries || [],
+        fdeFacetIndexes: params.fdeFacetIndexes ?? fdeRouter?.facet_indexes ?? null,
+        fdeTables,
+        queryVecs: [missingClauseVec],
+        qTokObj: resQTokObj,
+        rawQ: resQLow,
+        sessLexByTopic: resSessLex,
+        topicGraph: catalog?.topic_graph || {},
+        entityBridge: catalog?.entity_bridge || null,
+        intent,
+        facetWeights: params.facetWeights || null,
+        activeExam,
+        activeSearchSubj,
+        activeSearchTopicKey: "",
+        minTopics: Math.min(3, minTopics),
+        maxTopics: Math.min(6, Math.max(3, maxTopics)),
+        includeMisc,
+        expandGraph: false,
+        maxBridgeTopics: 2,
+        maxBridgeGeneral: 1,
+        qbatConfig: null,
+      });
+
+      const resDescriptors = [];
+      const seenResPaths = new Set();
+      for (const t of resStage1.targetTopics || []) {
+        if (t?.idx_path && !seenResPaths.has(t.idx_path)) {
+          seenResPaths.add(t.idx_path);
+          resDescriptors.push({ idx_path: t.idx_path, vecs_path: t.vecs_path || null });
+        }
+      }
+      for (const s of resStage1.targetGeneral || []) {
+        if (s?.idx_path && !seenResPaths.has(s.idx_path)) {
+          seenResPaths.add(s.idx_path);
+          resDescriptors.push({ idx_path: s.idx_path, vecs_path: s.vecs_path || null });
+        }
+      }
+
+      const toLoadInitialRes = resDescriptors.filter(d => !seenStage1Paths.has(d.idx_path));
+      for (const d of toLoadInitialRes) seenStage1Paths.add(d.idx_path);
+      if (toLoadInitialRes.length && typeof adapters.loadShards === "function") {
+        await adapters.loadShards(toLoadInitialRes, { loadVecs: true, signal });
+        checkAborted();
+      }
+
+      const resLoadedShards = resDescriptors.map(d => getShard(d.idx_path)).filter(Boolean);
+      const resHopTopics = Math.max(1, effMaxHopTopics || 2);
+      const resHopGeneral = Math.max(1, effMaxHopGeneral || 1);
+      const resExpanded = expandStage1GraphHops({
+        targetTopics: resStage1.targetTopics || [],
+        targetGeneral: resStage1.targetGeneral || [],
+        allTopics,
+        generalShards: allGenShards,
+        topicGraph: catalog?.topic_graph || {},
+        loadedShards: resLoadedShards,
+        activeExam,
+        activeSearchSubj,
+        activeSearchTopicKey: "",
+        includeMisc,
+        maxHopTopics: resHopTopics,
+        maxHopGeneral: resHopGeneral,
+      });
+
+      const resExtraDescriptors = [];
+      for (const t of resExpanded.targetTopics || []) {
+        if (t?.idx_path && !seenStage1Paths.has(t.idx_path)) {
+          seenStage1Paths.add(t.idx_path);
+          resExtraDescriptors.push({ idx_path: t.idx_path, vecs_path: t.vecs_path || null });
+        }
+      }
+      for (const s of resExpanded.targetGeneral || []) {
+        if (s?.idx_path && !seenStage1Paths.has(s.idx_path)) {
+          seenStage1Paths.add(s.idx_path);
+          resExtraDescriptors.push({ idx_path: s.idx_path, vecs_path: s.vecs_path || null });
+        }
+      }
+      if (resExtraDescriptors.length && typeof adapters.loadShards === "function") {
+        await adapters.loadShards(resExtraDescriptors, { loadVecs: true, signal });
+        checkAborted();
+      }
+
+      residualHop.extraShardsLoaded = toLoadInitialRes.length + resExtraDescriptors.length;
+      residualHop.viaGraphTopics = [...(resExpanded.graphExpandedTopicKeys || [])];
+
+      const resGraphTopicSet = new Set(resExpanded.graphExpandedTopicKeys || []);
+      const resGraphGenSet = new Set(resExpanded.graphExpandedGeneralIds || []);
+      const resBridgeTopicSet = new Set(resStage1.bridgeExpandedTopicKeys || []);
+      const resBridgeGenSet = new Set(resStage1.bridgeExpandedGeneralIds || []);
+      const resGraphReasons = resExpanded.graphEdgeReasons || {};
+      const resBridgeReasons = resStage1.bridgeReasons || {};
+
+      const existingPoolPaths = new Set(activePools.map(p => p.idxPath));
+      const newResPools = [];
+      const resLoadedPoolPaths = new Set();
+      for (const t of resExpanded.targetTopics || []) {
+        if (!t?.idx_path) continue;
+        resLoadedPoolPaths.add(t.idx_path);
+        if (!existingPoolPaths.has(t.idx_path)) {
+          newResPools.push({
+            idxPath: t.idx_path,
+            vecsPath: t.vecs_path || null,
+            viaGraph: resGraphTopicSet.has(t.topic_key),
+            graphReason: resGraphReasons[t.topic_key] || "",
+            viaBridge: resBridgeTopicSet.has(t.topic_key),
+            bridgeReason: resBridgeReasons[t.topic_key] || "",
+          });
+        }
+      }
+      for (const s of resExpanded.targetGeneral || []) {
+        if (!s?.idx_path) continue;
+        resLoadedPoolPaths.add(s.idx_path);
+        if (!existingPoolPaths.has(s.idx_path)) {
+          newResPools.push({
+            idxPath: s.idx_path,
+            vecsPath: s.vecs_path || null,
+            viaGraph: resGraphGenSet.has(s.shard_id),
+            graphReason: resGraphReasons[s.shard_id] || "",
+            viaBridge: resBridgeGenSet.has(s.shard_id),
+            bridgeReason: resBridgeReasons[s.shard_id] || "",
+          });
+        }
+      }
+
+      const resTokens = resQTokObj.allTokens || [];
+      const resIdfMap = {};
+      const resNewRawItems = [];
+      const seenNewResPaths = new Set();
+      for (const pool of newResPools) {
+        if (!pool.idxPath || seenNewResPaths.has(pool.idxPath)) continue;
+        seenNewResPaths.add(pool.idxPath);
+        const idxData = getShard(pool.idxPath);
+        if (!idxData?.items) continue;
+        const vecData = pool.vecsPath ? getVecShard(pool.vecsPath) : null;
+        const decodedVecs = vecData ? prepareShardDocVecs(vecData) : null;
+        idxData.items.forEach((it, idx) => {
+          if (activeSearchSubj === "all-study" && (it.subject === "miscellaneous" || (it.subject === "distilled" && it.source_subject === "miscellaneous"))) return;
+          if (!includeMisc && it.subject === "miscellaneous") return;
+          if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && it.subject !== activeSearchSubj && it.source_subject !== activeSearchSubj) return;
+          const vecSlot = (it.vecs_idx !== undefined && it.vecs_idx !== null) ? it.vecs_idx : idx;
+          resNewRawItems.push({
+            it,
+            vecSlot,
+            vecData,
+            decodedVecs,
+            viaGraph: pool.viaGraph,
+            graphReason: pool.graphReason,
+            viaBridge: pool.viaBridge,
+            bridgeReason: pool.bridgeReason,
+          });
+        });
+      }
+
+      totalScanned += resNewRawItems.length;
+
+      // Also include Pass-1 batchEntries that are NOT already in `topCheck` (or belong to Pass-2 selected shards)
+      // so docs previously suppressed by multi-clause downside penalty can be rescued for the missing clause.
+      const topCheckKeySet = new Set(topCheck.map(c => `${c.it?.url}::${c.it?.doc_id}`));
+      const allResItemsForIdf = [
+        ...resNewRawItems.map(r => r.it),
+        ...batchEntries.map(e => e.it),
+      ];
+      let resAvgDocLen = 280;
+      if (allResItemsForIdf.length && resTokens.length) {
+        let sumLen = 0;
+        const df = {};
+        const nItems = Math.max(catalog?.total_units || 0, totalScanned, allResItemsForIdf.length);
+        const globalDf = catalog?.global_df || {};
+        for (const it of allResItemsForIdf) {
+          const bmPrep = prepItemBm25(it);
+          sumLen += bmPrep.docLen;
+          for (const t of resTokens) {
+            if (bmPrep.titleWords.has(t) || bmPrep.qWords.has(t) || bmPrep.metaWords.has(t) || bmPrep.bodyWords.has(t)) {
+              df[t] = (df[t] || 0) + 1;
+            }
+          }
+        }
+        resAvgDocLen = sumLen / allResItemsForIdf.length;
+        for (const t of resTokens) {
+          const effDf = Math.max(globalDf[t] || 0, df[t] || 0);
+          resIdfMap[t] = Math.log((nItems + 1) / (effDf + 0.5)) + 0.5;
+        }
+      }
+
+      const resBatchEntries = [];
+      const seenResItemKeys = new Set();
+
+      for (const r of resNewRawItems) {
+        const ik = `${r.it?.url}::${r.it?.doc_id}`;
+        if (seenResItemKeys.has(ik)) continue;
+        seenResItemKeys.add(ik);
+        const bm = bm25fScore(r.it, resQTokObj, resQLow, resIdfMap, resAvgDocLen);
+        const rawSlotVecs = (r.vecData?.p2v?.[r.vecSlot] && r.decodedVecs) ? r.vecData.p2v[r.vecSlot] : [];
+        const docVecs = [];
+        const vecIndices = [];
+        for (const vi of rawSlotVecs) {
+          const dv = r.decodedVecs?.[vi];
+          if (dv) {
+            docVecs.push(dv);
+            vecIndices.push(vi);
+          }
+        }
+        resBatchEntries.push({
+          it: r.it,
+          bm: bm.score,
+          resBm: bm.score,
+          lexClauseRisk: bm.lexClauseRisk || 0,
+          hits: bm.hits || [],
+          matchedQs: bm.matchedQs || [],
+          docVecs,
+          vecData: r.vecData || null,
+          vecIndices,
+          viaGraph: Boolean(r.viaGraph),
+          graphReason: r.graphReason || "",
+          viaBridge: Boolean(r.viaBridge),
+          bridgeReason: r.bridgeReason || "",
+          forceExact: bm.score > 0,
+        });
+      }
+
+      for (const e of batchEntries) {
+        const ik = `${e.it?.url}::${e.it?.doc_id}`;
+        if (topCheckKeySet.has(ik) || seenResItemKeys.has(ik)) continue;
+        seenResItemKeys.add(ik);
+        const bm = resTokens.length
+          ? bm25fScore(e.it, resQTokObj, resQLow, resIdfMap, resAvgDocLen)
+          : { score: 0, hits: [], matchedQs: [] };
+        resBatchEntries.push({
+          ...e,
+          resBm: bm.score,
+          resHits: bm.hits || [],
+          resMatchedQs: bm.matchedQs || [],
+          forceExact: bm.score > 0,
+        });
+      }
+
+      const resPruneFloor = Math.min(effBasePruneFloor, Math.max(0.18, residualClauseFloor - 0.04));
+      const resBatch = siftMaxScoreBatch(resBatchEntries, {
+        queryVecs: [missingClauseVec],
+        qSignWords: [missingClauseSign],
+        dim: 256,
+        boundMargin: 0.24,
+        conformalCurve,
+        basePruneFloor: resPruneFloor,
+        usePcaTree: params.usePcaTree ?? true,
+        pcaThreshold: Math.min(params.pcaThreshold ?? effBasePruneFloor, resPruneFloor),
+        topKCutoff: Math.max(8, Math.min(effTopKCutoff, 16)),
+        maxRefinements: Math.min(120, effMaxRefinements),
+        tailReserveRatio: params.tailReserveRatio ?? 0.12,
+        tailTemp: params.tailTemp ?? 4.0,
+        tailSeed: params.tailSeed,
+        isForceExact: entry => entry.resBm > 0,
+      });
+
+      const resRawHits = resBatch.scored
+        .filter(e => {
+          const passesVec = Number(e.chamfer || 0) >= residualClauseFloor;
+          const passesLex = Number(e.resBm || 0) > 0 && (!e.docVecs?.length || Number(e.chamfer || 0) >= Math.min(0.22, residualClauseFloor * 0.65));
+          if (!passesVec && !passesLex) return false;
+          if (outcomeSet) {
+            const oc = String(e.it?.outcome || "").trim().toUpperCase();
+            if (!oc || !outcomeSet.has(oc)) return false;
+          }
+          return true;
+        })
+        .sort((a, b) =>
+          (Number(b.chamfer || 0) - Number(a.chamfer || 0)) ||
+          (Number(b.resBm || 0) - Number(a.resBm || 0))
+        );
+
+      if (resRawHits.length > 0) {
+        const candMap = new Map(candidates.map(c => [`${c.it?.url}::${c.it?.doc_id}`, c]));
+        const top1Rrf = Number(candidates[0]?.rrf || 0.12);
+        const topResSlotLimit = Math.max(1, Math.min(2, Math.floor(residualCheckK / 2)));
+        let newlyAdded = 0;
+
+        for (let rIdx = 0; rIdx < resRawHits.length; rIdx++) {
+          const rh = resRawHits[rIdx];
+          const rk = `${rh.it?.url}::${rh.it?.doc_id}`;
+          const resSim = Number(rh.chamfer || 0);
+          const existing = candMap.get(rk);
+
+          if (existing) {
+            const prevCs = Array.isArray(existing.clauseSims) && existing.clauseSims.length === queryVecs.length
+              ? [...existing.clauseSims]
+              : new Array(queryVecs.length).fill(0);
+            prevCs[worstQi] = Math.max(prevCs[worstQi] || 0, resSim);
+            existing.clauseSims = prevCs;
+            existing.minClauseSim = Math.min(...prevCs);
+            existing.viaResidualHop = true;
+            existing.residualClauseIdx = worstQi;
+            existing.residualClauseSim = Number(resSim.toFixed(4));
+            if (resSim >= residualClauseFloor) {
+              // Elevate corroborated Pass-1 tail hit so it surfaces inside topK / coherentUnits
+              const targetBand = top1Rrf * Math.max(0.76, 0.94 - rIdx * 0.05);
+              existing.rrf = Math.max(existing.rrf, targetBand);
+            }
+            if (!existing.hits.includes("Residual Clause Hop")) {
+              existing.hits = [...existing.hits, "Residual Clause Hop"];
+            }
+            continue;
+          }
+
+          // Compute exact multi-clause scores on winning residual docs when docVecs exist
+          const multiExact = rh.docVecs?.length
+            ? scoreChamferMultiVec(queryVecs, rh.docVecs)
+            : null;
+          const fullClauseSims = multiExact?.clauseSims?.length === queryVecs.length
+            ? multiExact.clauseSims.map((v, qi) => (qi === worstQi ? Math.max(v, resSim) : v))
+            : queryVecs.map((_, qi) => (qi === worstQi ? resSim : 0));
+
+          const mergedHits = Array.from(new Set([...(rh.hits || []), ...(rh.resHits || []), "Residual Clause Hop"]));
+          const mergedMatchedQs = (rh.matchedQs?.length ? rh.matchedQs : rh.resMatchedQs) || [];
+          const resRankBoost = rIdx < topResSlotLimit
+            ? top1Rrf * Math.max(0.82, 0.96 - rIdx * 0.05)
+            : top1Rrf * Math.max(0.45, 0.72 - rIdx * 0.04);
+
+          const fusedItem = {
+            it: rh.it,
+            bm: Math.max(Number(rh.bm || 0), Number(rh.resBm || 0)),
+            lexClauseRisk: rh.lexClauseRisk || 0,
+            chamfer: Math.max(Number(multiExact?.chamfer || 0), resSim * 0.85),
+            minClauseSim: Math.min(...fullClauseSims),
+            clauseRisk: Number(multiExact?.clauseRisk || 0),
+            clauseSims: fullClauseSims,
+            hits: mergedHits,
+            matchedQs: mergedMatchedQs,
+            bestFacet: rh.bestFacet || multiExact?.bestFacet || "",
+            vecReason: rh.vecReason || multiExact?.vecReason || "",
+            spikeFlagged: Boolean(multiExact?.spikeFlagged),
+            binEst: rh.binEst || 0,
+            binUpper: rh.binUpper || 0,
+            tailSampled: Boolean(rh.tailSampled),
+            inclusionProb: rh.inclusionProb ?? null,
+            htWeight: rh.htWeight ?? null,
+            viaGraph: Boolean(rh.viaGraph),
+            graphReason: rh.graphReason || "",
+            viaBridge: Boolean(rh.viaBridge),
+            bridgeReason: rh.bridgeReason || "",
+            viaResidualHop: true,
+            residualClauseIdx: worstQi,
+            residualClauseSim: Number(resSim.toFixed(4)),
+            rrf: Number(resRankBoost.toFixed(6)),
+            riskScore: 0,
+          };
+          candidates.push(fusedItem);
+          candMap.set(rk, fusedItem);
+          newlyAdded++;
+        }
+
+        candidates.sort((a, b) => b.rrf - a.rrf || b.bm - a.bm || (b.it?.date || "").localeCompare(a.it?.date || ""));
+        const afterCoverage = computeClauseCoverage(candidates.slice(0, Math.min(candidates.length, residualCheckK)));
+        residualHop.afterClauseCoverage = afterCoverage;
+        residualHop.afterMinClauseSim = Math.min(...afterCoverage);
+        residualHop.addedCandidates = newlyAdded;
+        residualHop.reason = newlyAdded > 0 || residualHop.afterMinClauseSim >= residualClauseFloor
+          ? "missing_clause_rescued"
+          : "existing_candidates_updated";
+      } else {
+        residualHop.reason = "no_residual_hits";
+      }
+    }
+  }
   let filterInfo = {
     used: false,
     reason: filterEnabled ? (hasVecs ? "not_requested" : "offline_bm25f") : "disabled_by_routing",
@@ -4255,6 +4931,7 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     filterInfo,
     coherentUnits,
     conflicts,
+    residualHop,
     retrievalLabel,
     reusableState,
     qbat: finalQbatInfo ? {

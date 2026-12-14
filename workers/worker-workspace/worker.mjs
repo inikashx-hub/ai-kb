@@ -108,19 +108,40 @@ import {
   validateVmToolArgs,
 } from "../../web/lib/sandbox-core.mjs";
 import {
+  DEFAULT_MAX_CONCURRENT_RUNS,
   DEFAULT_MAX_RUN_STEPS,
   DEFAULT_RUN_SLICE_ROUNDS,
+  DEFAULT_STALE_HEARTBEAT_MS,
   DEFAULT_WORKER_ALARM_DELAY_MS,
+  RUN_EVENT_TYPES,
   clampMaxRunSteps,
   clampSliceRounds,
+  isRunStaleHeartbeat,
   isTerminalRunState,
   normalizeSandboxMode,
+  selectRunnableQueueCandidates,
 } from "../../web/lib/run-state-core.mjs";
 import {
+  DEFAULT_COMPACTION_MODEL,
+  COMPACTION_FALLBACK_MODEL,
+  READ_RUN_ARTIFACT_DECLARATION,
   buildLoopCheckpoint,
   createRepeatCallDetector,
   planWorkerSliceExecution,
 } from "../../web/lib/agent-loop-core.mjs";
+import {
+  DEFAULT_FALLBACK_TEXT_MODELS,
+  DEFAULT_PRIMARY_TEXT_MODEL,
+  buildTextModelAttemptSequence,
+  collectGeminiApiKeys,
+  createCooldownTracker,
+  findNextCascadeIndex,
+  formatGeminiError,
+  isKeyAuthOrDisabledError,
+  isVertexExpressKey,
+  resolveThinkingLevelForModel,
+} from "../../web/lib/gemini-cascade-core.mjs";
+import { runManagedToolLoop } from "../../web/lib/managed-agent-harness.mjs";
 import {
   createCloudflareContainerAdapter,
   createCompanionNodeManager,
@@ -206,14 +227,6 @@ import {
   searchStudyChatsHybrid,
 } from "../../web/lib/study-chats-core.mjs";
 
-const DEFAULT_PRIMARY_TEXT_MODEL = "gemini-4-hydrogen";
-const DEFAULT_FALLBACK_TEXT_MODELS = [
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
-  "gemini-3.5-flash-lite",
-  "gemini-3.1-flash-lite",
-];
-const XHIGH_CAPABLE_MODELS = new Set(["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]);
 const VALID_JOB_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const VALID_RUN_ID_RE = /^[a-zA-Z0-9_-]{6,80}$/;
 const WORKSPACE_SNAPSHOT_VAULT_KEY = "workspace/vm-snapshots/default.json";
@@ -497,59 +510,22 @@ function splitKeyValues(raw) {
 }
 
 export function collectGeminiKeys(env = {}) {
-  const ordered = [];
-  for (const base of ["GEMINI_API_KEY", "GEMINI_API_KEYS"]) {
-    if (env[base]) ordered.push(...splitKeyValues(env[base]));
-  }
-  const numbered = [];
-  for (const [k, v] of Object.entries(env)) {
-    const m = /^GEMINI_API_KEY_(\d+)$/.exec(k);
-    if (m && v) numbered.push([Number(m[1]), v]);
-  }
-  numbered.sort((a, b) => a[0] - b[0]);
-  for (const [, v] of numbered) ordered.push(...splitKeyValues(v));
+  return collectGeminiApiKeys(env);
+}
 
-  const seen = new Set();
-  return ordered.filter((k) => {
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
+export { resolveThinkingLevelForModel };
+
+function buildModelAttemptList(keys, primaryModel, fallbackModels, workerOffset = 0, cooldownTracker = null) {
+  return buildTextModelAttemptSequence({
+    keys,
+    workerOffset,
+    preferredKeyIndex: cooldownTracker ? cooldownTracker.getPreferredKeyIndex() : 0,
+    primaryModel: primaryModel || DEFAULT_PRIMARY_TEXT_MODEL,
+    fallbackModels: Array.isArray(fallbackModels) && fallbackModels.length ? fallbackModels : DEFAULT_FALLBACK_TEXT_MODELS,
+    skippedModels: cooldownTracker ? cooldownTracker.getSkippedModels() : undefined,
+    cooldownPairs: cooldownTracker ? cooldownTracker.getCooldownPairs() : undefined,
+    disabledKeys: cooldownTracker ? cooldownTracker.getDisabledKeySet(keys) : undefined,
   });
-}
-
-function isVertexExpressKey(apiKey) {
-  return String(apiKey || "").trim().startsWith("AQ.");
-}
-
-export function resolveThinkingLevelForModel(requestedLevel, model) {
-  const upper = String(requestedLevel || "HIGH").trim().toUpperCase();
-  const norm = ["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"].includes(upper) ? upper : "HIGH";
-  const m = String(model || "").trim();
-  if (norm === "XHIGH" && !XHIGH_CAPABLE_MODELS.has(m)) return "HIGH";
-  if (norm === "MINIMAL" && XHIGH_CAPABLE_MODELS.has(m)) return "LOW";
-  return norm;
-}
-
-function buildModelAttemptList(keys, primaryModel, fallbackModels, workerOffset = 0) {
-  if (!keys.length) return [];
-  const start = ((Number(workerOffset) || 0) % keys.length + keys.length) % keys.length;
-  const orderedKeys = [];
-  for (let i = 0; i < keys.length; i++) {
-    orderedKeys.push(keys[(start + i) % keys.length]);
-  }
-  const primary = String(primaryModel || DEFAULT_PRIMARY_TEXT_MODEL).trim() || DEFAULT_PRIMARY_TEXT_MODEL;
-  const fallbacks = Array.isArray(fallbackModels) && fallbackModels.length
-    ? fallbackModels.map((m) => String(m || "").trim()).filter(Boolean)
-    : DEFAULT_FALLBACK_TEXT_MODELS;
-
-  const models = [primary, ...fallbacks.filter((m) => m !== primary)];
-  const attempts = [];
-  for (const model of models) {
-    for (const apiKey of orderedKeys) {
-      attempts.push({ model, apiKey, isFallback: model !== primary });
-    }
-  }
-  return attempts;
 }
 
 function buildGeminiUrl(model, action, apiKey, { useVertex = false, altSse = false } = {}) {
@@ -842,6 +818,7 @@ async function streamGeminiJob({
   fallbackModels,
   requestedThinkingLevel,
   workerOffset = 0,
+  cooldownTracker = null,
   signal,
   onMeta,
   onChunk,
@@ -850,12 +827,25 @@ async function streamGeminiJob({
   if (!keys.length) {
     throw new Error("No GEMINI_API_KEY configured on Worker 1");
   }
-  const attempts = buildModelAttemptList(keys, primaryModel, fallbackModels, workerOffset);
+  const tracker = cooldownTracker || createCooldownTracker();
+  tracker.syncKeys(keys);
+  const attempts = buildModelAttemptList(keys, primaryModel, fallbackModels, workerOffset, tracker);
   const fetcher = typeof env.__FETCH_GEMINI === "function" ? env.__FETCH_GEMINI : fetch;
+  const requestDisabledKeys = new Set();
   let lastErr = null;
+  let pos = 0;
 
-  for (const step of attempts) {
+  while (pos >= 0 && pos < attempts.length) {
+    const step = attempts[pos];
     if (signal?.aborted) throw new Error("Cancelled by user");
+    if (requestDisabledKeys.has(step.idx)) {
+      pos += 1;
+      continue;
+    }
+    if (step.delayMs > 0) {
+      await new Promise((r) => setTimeout(r, step.delayMs));
+      if (signal?.aborted) throw new Error("Cancelled by user");
+    }
     const effectiveLevel = resolveThinkingLevelForModel(requestedThinkingLevel, step.model);
     const bodyObj = {
       contents,
@@ -878,6 +868,7 @@ async function streamGeminiJob({
       });
     };
 
+    let emittedText = false;
     try {
       let resp = await invokeStream(false);
       if (!resp.ok && isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(resp.status)) {
@@ -900,7 +891,6 @@ async function streamGeminiJob({
       const reader = resp.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
-      let emittedText = false;
 
       while (true) {
         if (signal?.aborted) break;
@@ -932,6 +922,7 @@ async function streamGeminiJob({
 
       if (signal?.aborted) throw new Error("Cancelled by user");
       if (!emittedText) throw new Error("Gemini returned an empty stream");
+      tracker.markSuccess(step.idx);
       return {
         model: step.model,
         fallbackFrom: step.isFallback ? primaryModel : "",
@@ -939,7 +930,11 @@ async function streamGeminiJob({
       };
     } catch (err) {
       lastErr = err;
-      if (signal?.aborted) throw err;
+      if (signal?.aborted || emittedText) throw err;
+      tracker.recordFailure(step, err, attempts.slice(pos + 1), requestDisabledKeys);
+      const nextPos = findNextCascadeIndex(attempts, pos, err, requestDisabledKeys);
+      if (nextPos === -1) break;
+      pos = nextPos;
     }
   }
   throw lastErr || new Error("All Gemini cascade attempts failed");
@@ -1078,6 +1073,14 @@ export class WorkspaceDO {
     this.credentialVaultLoadPromise = null;
     this.autoDigestRefreshPromise = null;
     this.lastAutoDigestAttemptMs = 0;
+    this.maxConcurrentRuns = Math.max(1, Math.min(16, Number(env?.MAX_CONCURRENT_RUNS) || DEFAULT_MAX_CONCURRENT_RUNS));
+    this.staleHeartbeatMs = Math.max(5_000, Number(env?.STALE_RUN_HEARTBEAT_MS) || DEFAULT_STALE_HEARTBEAT_MS);
+    this.bootReapDone = false;
+    this.runEventListeners = new Map();
+    this.queueSeqCounter = 0;
+    this.cooldownTracker = createCooldownTracker({
+      persistFn: (state) => this.setRuntimeKv("gemini_cooldowns", state),
+    });
     this.studyChats = createStudyChatSqlStore({ sql: wrapDoSqlite(this.sql), supportsFts5: true });
     this.schemaReady = false;
     if (typeof this.ctx.blockConcurrencyWhile === "function") {
@@ -1310,46 +1313,97 @@ export class WorkspaceDO {
         data_json TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS agent_run_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS run_artifacts (
+        artifact_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        tool_name TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL,
+        bytes INTEGER NOT NULL DEFAULT 0,
+        summary_preview TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS runtime_kv_state (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS idx_worker_agent_run_steps ON agent_run_steps(run_id, seq);
+      CREATE INDEX IF NOT EXISTS idx_worker_agent_run_events ON agent_run_events(run_id, seq);
+      CREATE INDEX IF NOT EXISTS idx_worker_run_artifacts ON run_artifacts(run_id, created_at);
     `);
-    const jobCols = this.sql.exec("PRAGMA table_info(jobs)").toArray().map((c) => c.name);
-    if (!jobCols.includes("pending_tool_json")) {
-      this.sql.exec("ALTER TABLE jobs ADD COLUMN pending_tool_json TEXT NOT NULL DEFAULT ''");
+    const safeAddColumn = (table, colsSet, colName, colDef) => {
+      if (colsSet.has(colName)) return;
+      try {
+        this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${colName} ${colDef}`);
+      } catch (err) {
+        if (!/duplicate column/i.test(String(err?.message || ''))) throw err;
+      }
+    };
+
+    const jobCols = new Set(this.sql.exec("PRAGMA table_info(jobs)").toArray().map((c) => c.name));
+    for (const [colName, colDef] of [
+      ["pending_tool_json", "TEXT NOT NULL DEFAULT ''"],
+      ["paused_state_json", "TEXT NOT NULL DEFAULT ''"],
+      ["checkpoint_json", "TEXT NOT NULL DEFAULT ''"],
+      ["routine_id", "TEXT NOT NULL DEFAULT ''"],
+      ["trigger_source", "TEXT NOT NULL DEFAULT 'manual'"],
+      ["final_args_json", "TEXT NOT NULL DEFAULT ''"],
+      ["trace_steps_json", "TEXT NOT NULL DEFAULT '[]'"],
+      ["memory_tainted", "INTEGER NOT NULL DEFAULT 0"],
+      ["taint_reason", "TEXT NOT NULL DEFAULT ''"],
+    ]) {
+      safeAddColumn("jobs", jobCols, colName, colDef);
     }
-    if (!jobCols.includes("paused_state_json")) {
-      this.sql.exec("ALTER TABLE jobs ADD COLUMN paused_state_json TEXT NOT NULL DEFAULT ''");
+
+    const mcpCols = new Set(this.sql.exec("PRAGMA table_info(mcp_connectors)").toArray().map((c) => c.name));
+    for (const [colName, colDef] of [
+      ["protocol_profile_json", "TEXT NOT NULL DEFAULT '{}'"],
+      ["attested_digest", "TEXT NOT NULL DEFAULT ''"],
+      ["drift_detected", "INTEGER NOT NULL DEFAULT 0"],
+    ]) {
+      safeAddColumn("mcp_connectors", mcpCols, colName, colDef);
     }
-    if (!jobCols.includes("checkpoint_json")) {
-      this.sql.exec("ALTER TABLE jobs ADD COLUMN checkpoint_json TEXT NOT NULL DEFAULT ''");
+
+    const runCols = new Set(this.sql.exec("PRAGMA table_info(agent_runs)").toArray().map((c) => c.name));
+    for (const [colName, colDef] of [
+      ["queue_seq", "INTEGER NOT NULL DEFAULT 0"],
+      ["heartbeat_ms", "INTEGER NOT NULL DEFAULT 0"],
+      ["partial_text", "TEXT NOT NULL DEFAULT ''"],
+      ["fallback_from", "TEXT NOT NULL DEFAULT ''"],
+      ["requested_thinking_level", "TEXT NOT NULL DEFAULT 'HIGH'"],
+      ["effective_thinking_level", "TEXT NOT NULL DEFAULT 'HIGH'"],
+      ["tool_calls_json", "TEXT NOT NULL DEFAULT '[]'"],
+      ["added_sources_json", "TEXT NOT NULL DEFAULT '[]'"],
+      ["pending_tool_json", "TEXT NOT NULL DEFAULT ''"],
+      ["compaction_summary", "TEXT NOT NULL DEFAULT ''"],
+      ["checkpoint_json", "TEXT NOT NULL DEFAULT ''"],
+      ["queued_payload_json", "TEXT NOT NULL DEFAULT ''"],
+      ["tainted_reasons_json", "TEXT NOT NULL DEFAULT '[]'"],
+    ]) {
+      safeAddColumn("agent_runs", runCols, colName, colDef);
     }
-    if (!jobCols.includes("routine_id")) {
-      this.sql.exec("ALTER TABLE jobs ADD COLUMN routine_id TEXT NOT NULL DEFAULT ''");
-    }
-    if (!jobCols.includes("trigger_source")) {
-      this.sql.exec("ALTER TABLE jobs ADD COLUMN trigger_source TEXT NOT NULL DEFAULT 'manual'");
-    }
-    const mcpCols = this.sql.exec("PRAGMA table_info(mcp_connectors)").toArray().map((c) => c.name);
-    if (!mcpCols.includes("protocol_profile_json")) {
-      this.sql.exec("ALTER TABLE mcp_connectors ADD COLUMN protocol_profile_json TEXT NOT NULL DEFAULT '{}'");
-    }
-    if (!mcpCols.includes("attested_digest")) {
-      this.sql.exec("ALTER TABLE mcp_connectors ADD COLUMN attested_digest TEXT NOT NULL DEFAULT ''");
-    }
-    if (!mcpCols.includes("drift_detected")) {
-      this.sql.exec("ALTER TABLE mcp_connectors ADD COLUMN drift_detected INTEGER NOT NULL DEFAULT 0");
-    }
-    if (!jobCols.includes("final_args_json")) {
-      this.sql.exec("ALTER TABLE jobs ADD COLUMN final_args_json TEXT NOT NULL DEFAULT ''");
-    }
-    if (!jobCols.includes("trace_steps_json")) {
-      this.sql.exec("ALTER TABLE jobs ADD COLUMN trace_steps_json TEXT NOT NULL DEFAULT '[]'");
-    }
-    if (!jobCols.includes("memory_tainted")) {
-      this.sql.exec("ALTER TABLE jobs ADD COLUMN memory_tainted INTEGER NOT NULL DEFAULT 0");
-    }
-    if (!jobCols.includes("taint_reason")) {
-      this.sql.exec("ALTER TABLE jobs ADD COLUMN taint_reason TEXT NOT NULL DEFAULT ''");
-    }
+
+    try {
+      const qRow = this.sql.exec("SELECT COALESCE(MAX(queue_seq), 0) AS max_q FROM agent_runs").toArray();
+      this.queueSeqCounter = Number(qRow?.[0]?.max_q || 0);
+    } catch {}
+
+    try {
+      const savedCooldowns = this.getRuntimeKv("gemini_cooldowns", null);
+      if (savedCooldowns) {
+        this.cooldownTracker.loadState(savedCooldowns);
+      }
+    } catch {}
+
     // Seed or refresh built-in Edge Workspace Vault MCP tools
     const builtinRows = this.sql.exec("SELECT id FROM mcp_connectors WHERE id = ?", EDGE_BUILTIN_MCP_ID).toArray();
     const nowIso = new Date().toISOString();
@@ -2555,27 +2609,6 @@ export class WorkspaceDO {
     const jobId = makeUid("job");
     const threadId = `routine-${r.id}`;
 
-    this.sql.exec(
-      `INSERT INTO jobs (job_id, thread_id, kind, status, text, model_used, effective_thinking_level, fallback_from, requested_thinking_level, tool_calls_json, added_sources_json, error, routine_id, trigger_source, created_at, updated_at, updated_at_ms)
-       VALUES (?, ?, 'chat', 'running', '', ?, 'HIGH', '', 'HIGH', '[]', '[]', '', ?, ?, ?, ?, ?)`,
-      jobId,
-      threadId,
-      DEFAULT_PRIMARY_TEXT_MODEL,
-      r.id,
-      triggerSource,
-      nowIso,
-      nowIso,
-      nowMs
-    );
-    this.sql.exec(
-      "UPDATE routines SET last_run_at = ?, next_run_ms = ?, last_job_id = ?, last_status = 'running', updated_at = ? WHERE id = ?",
-      nowIso,
-      nextRunMs,
-      jobId,
-      nowIso,
-      r.id
-    );
-
     const threadObj = {
       id: threadId,
       title: `Routine · ${r.title}`,
@@ -2623,11 +2656,15 @@ export class WorkspaceDO {
       }
     } catch {}
 
-    const ctrl = new AbortController();
-    this.activeJobControllers.set(jobId, ctrl);
-    const runPromise = this.runBackgroundGeminiJob(
+    const enqueued = await this.enqueueOrStartWorkerJob({
       jobId,
-      {
+      threadId,
+      kind: "chat",
+      routineId: r.id,
+      triggerSource,
+      domainPackId: activePack.id,
+      workspaceTokens,
+      body: {
         kind: "chat",
         threadId,
         threadRole: threadObj.role,
@@ -2642,13 +2679,17 @@ export class WorkspaceDO {
         domainPackId: activePack.id,
         messages: [{ role: "user", text: enrichedPrompt }],
       },
-      ctrl.signal,
-      workspaceTokens
+    });
+    this.sql.exec(
+      "UPDATE routines SET last_run_at = ?, next_run_ms = ?, last_job_id = ?, last_status = ?, updated_at = ? WHERE id = ?",
+      nowIso,
+      nextRunMs,
+      enqueued.jobId,
+      enqueued.queued ? "queued" : "running",
+      nowIso,
+      r.id
     );
-    if (typeof this.ctx.waitUntil === "function") {
-      this.ctx.waitUntil(runPromise);
-    }
-    return { jobId, threadId, routineId: r.id, nextRunMs, allowedConnectors };
+    return { jobId: enqueued.jobId, runId: enqueued.runId, queued: Boolean(enqueued.queued), threadId, routineId: r.id, nextRunMs, allowedConnectors };
   }
 
   getFullState() {
@@ -3096,33 +3137,26 @@ export class WorkspaceDO {
     const rows = this.sql.exec("SELECT * FROM followups WHERE id = ?", followupId).toArray();
     if (!rows.length) return null;
     const fu = rows[0];
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
     this.sql.exec("UPDATE followups SET status = 'running' WHERE id = ?", fu.id);
 
     const threadId = fu.thread_id || "thread-coordinator";
     const role = fu.target_role === "coordinator" ? "coordinator" : "worker";
     const jobId = makeUid("job");
-
-    this.sql.exec(
-      `INSERT INTO jobs (job_id, thread_id, kind, status, text, model_used, effective_thinking_level, fallback_from, requested_thinking_level, tool_calls_json, added_sources_json, error, trigger_source, created_at, updated_at, updated_at_ms)
-       VALUES (?, ?, 'chat', 'running', '', ?, 'HIGH', '', 'HIGH', '[]', '[]', '', 'followup', ?, ?, ?)`,
-      jobId,
-      threadId,
-      DEFAULT_PRIMARY_TEXT_MODEL,
-      nowIso,
-      nowIso,
-      nowMs
-    );
-
     const promptText = `[Scheduled Proactive Follow-Up: ${fu.reason || "Check-In"}]\n\n${fu.prompt}`;
     const activePack = this.getActiveDomainPack("");
     const workspaceTokens = await this.resolveMergedWorkspaceTokens(null, activePack);
-    const ctrl = new AbortController();
-    this.activeJobControllers.set(jobId, ctrl);
-    const runPromise = this.runBackgroundGeminiJob(
+    const enqueued = await this.enqueueOrStartWorkerJob({
       jobId,
-      {
+      threadId,
+      kind: "chat",
+      triggerSource: "followup",
+      domainPackId: activePack.id,
+      workspaceTokens,
+      onSettled: () => {
+        const j = this.getJob(jobId);
+        this.sql.exec("UPDATE followups SET status = ? WHERE id = ?", j?.status === "error" ? "failed" : "completed", fu.id);
+      },
+      body: {
         kind: "chat",
         threadId,
         threadRole: role,
@@ -3135,18 +3169,8 @@ export class WorkspaceDO {
         domainPackId: activePack.id,
         messages: [{ role: "user", text: promptText }],
       },
-      ctrl.signal,
-      workspaceTokens
-    ).then(() => {
-      this.sql.exec("UPDATE followups SET status = 'completed' WHERE id = ?", fu.id);
-    }).catch(() => {
-      this.sql.exec("UPDATE followups SET status = 'failed' WHERE id = ?", fu.id);
     });
-
-    if (typeof this.ctx.waitUntil === "function") {
-      this.ctx.waitUntil(runPromise);
-    }
-    return { ok: true, followupId: fu.id, status: "running", jobId };
+    return { ok: true, followupId: fu.id, status: enqueued.queued ? "queued" : "running", jobId: enqueued.jobId, runId: enqueued.runId };
   }
 
   getLocalNodeStatus(nowMs = Date.now()) {
@@ -3451,7 +3475,7 @@ export class WorkspaceDO {
   async scheduleNextAlarm() {
     if (typeof this.ctx.storage?.setAlarm !== "function") return;
     const sliceRows = this.sql
-      .exec("SELECT COUNT(*) AS cnt FROM agent_runs WHERE status = 'running' AND paused_slice_json != ''")
+      .exec("SELECT COUNT(*) AS cnt FROM agent_runs WHERE (status = 'running' AND paused_slice_json != '') OR status IN ('queued', 'paused_resumable')")
       .toArray();
     if (Number(sliceRows?.[0]?.cnt || 0) > 0) {
       await this.ctx.storage.setAlarm(Date.now() + DEFAULT_WORKER_ALARM_DELAY_MS);
@@ -3475,12 +3499,16 @@ export class WorkspaceDO {
 
   async alarm() {
     this.ensureSchema();
+    const onBoot = !this.bootReapDone;
+    this.bootReapDone = true;
+    await this.reapOrphanedRunsAndDrainQueue({ onBoot, launchDrained: true }).catch(() => {});
+
     const now = Date.now();
     const dueSlices = this.sql
       .exec("SELECT run_id, job_id, paused_slice_json FROM agent_runs WHERE status = 'running' AND paused_slice_json != '' ORDER BY updated_at_ms ASC LIMIT 4")
       .toArray();
     for (const sRow of dueSlices) {
-      this.sql.exec("UPDATE agent_runs SET paused_slice_json = '' WHERE run_id = ?", sRow.run_id);
+      this.sql.exec("UPDATE agent_runs SET paused_slice_json = '', heartbeat_ms = ? WHERE run_id = ?", Date.now(), sRow.run_id);
       let slice = null;
       try { slice = JSON.parse(sRow.paused_slice_json || "null"); } catch {}
       if (!slice || !slice.jobId) continue;
@@ -3496,12 +3524,14 @@ export class WorkspaceDO {
       }).catch((err) => {
         const msg = String(err?.message || "Durable slice resume failed").slice(0, 1200);
         this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, new Date().toISOString(), Date.now(), slice.jobId);
-        this.updateDurableRun(sRow.run_id, "failed", { error: msg });
+        this.updateDurableRun(sRow.run_id, "failed", { error: msg, pausedSlice: "" });
         this.broadcast({ type: "job_error", jobId: slice.jobId, threadId: slice.threadId || "", error: msg });
       }).finally(() => {
         this.activeJobControllers.delete(slice.jobId);
       });
     }
+    await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
+
     const due = this.sql
       .exec("SELECT id, thread_id, message FROM reminders WHERE status = 'pending' AND fire_at_ms <= ?", now)
       .toArray();
@@ -3934,32 +3964,229 @@ export class WorkspaceDO {
     };
   }
 
-  ensureDurableRunForJob({ jobId, threadId = "", kind = "chat", sandboxMode = "cloud_vm", primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, maxSteps = DEFAULT_MAX_RUN_STEPS, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS }) {
+  getRuntimeKv(key, fallback = null) {
+    try {
+      const rows = this.sql.exec("SELECT value_json FROM runtime_kv_state WHERE key = ?", String(key || "")).toArray();
+      if (!rows.length || !rows[0].value_json) return fallback;
+      return JSON.parse(rows[0].value_json);
+    } catch {
+      return fallback;
+    }
+  }
+
+  setRuntimeKv(key, value) {
+    try {
+      const k = String(key || "").trim();
+      if (!k) return;
+      this.sql.exec(
+        `INSERT INTO runtime_kv_state (key, value_json, updated_at_ms) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms`,
+        k,
+        JSON.stringify(value ?? null),
+        Date.now()
+      );
+    } catch {}
+  }
+
+  async saveRunArtifact(art = {}) {
+    if (!art || !art.artifactId || !art.runId) return null;
+    const nowIso = new Date().toISOString();
+    const content = String(art.content || "");
+    const bytes = Number(art.bytes || content.length);
+    const summaryPreview = String(art.summaryPreview || content.slice(0, 280).replace(/\s+/g, " "));
+    this.sql.exec(
+      `INSERT INTO run_artifacts (artifact_id, run_id, tool_name, content, bytes, summary_preview, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(artifact_id) DO UPDATE SET content = excluded.content, bytes = excluded.bytes, summary_preview = excluded.summary_preview`,
+      String(art.artifactId),
+      String(art.runId),
+      String(art.toolName || "").slice(0, 80),
+      content,
+      bytes,
+      summaryPreview.slice(0, 320),
+      nowIso
+    );
+    if (bytes > 65536 && (this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT)) {
+      void callB2Vault(this.env, `runs/artifacts/${art.runId}/${art.artifactId}.txt`, {
+        method: "PUT",
+        body: content,
+        contentType: "text/plain; charset=utf-8",
+      }).catch(() => {});
+    }
+    return {
+      artifactId: String(art.artifactId),
+      runId: String(art.runId),
+      toolName: String(art.toolName || ""),
+      bytes,
+      summaryPreview,
+      createdAt: nowIso,
+    };
+  }
+
+  getRunArtifact(artifactId, { runId = "", offsetChars = 0, maxChars = 8000 } = {}) {
+    const cleanId = String(artifactId || "").trim();
+    if (!cleanId) return { ok: false, error: "artifactId is required" };
+    const rows = runId
+      ? this.sql.exec("SELECT * FROM run_artifacts WHERE artifact_id = ? AND run_id = ?", cleanId, String(runId)).toArray()
+      : this.sql.exec("SELECT * FROM run_artifacts WHERE artifact_id = ?", cleanId).toArray();
+    if (!rows.length) {
+      return { ok: false, error: `Artifact "${cleanId}" not found` };
+    }
+    const r = rows[0];
+    const full = String(r.content || "");
+    const offset = Math.max(0, Math.round(Number(offsetChars) || 0));
+    const cap = Math.max(500, Math.min(20_000, Math.round(Number(maxChars) || 8000)));
+    const slice = full.slice(offset, offset + cap);
+    return {
+      ok: true,
+      artifactId: r.artifact_id,
+      runId: r.run_id,
+      toolName: r.tool_name,
+      totalBytes: Number(r.bytes || full.length),
+      offsetChars: offset,
+      returnedChars: slice.length,
+      hasMore: offset + slice.length < full.length,
+      nextOffsetChars: offset + slice.length,
+      content: slice,
+    };
+  }
+
+  listRunArtifacts(runId) {
+    return this.sql
+      .exec("SELECT artifact_id, run_id, tool_name, bytes, summary_preview, created_at FROM run_artifacts WHERE run_id = ? ORDER BY created_at ASC", String(runId || ""))
+      .toArray()
+      .map((r) => ({
+        artifactId: r.artifact_id,
+        runId: r.run_id,
+        toolName: r.tool_name,
+        bytes: Number(r.bytes || 0),
+        summaryPreview: r.summary_preview || "",
+        createdAt: r.created_at,
+      }));
+  }
+
+  appendDurableRunEvent(runId, eventType, payload = {}) {
+    if (!runId) return null;
+    const seqRow = this.sql.exec("SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM agent_run_events WHERE run_id = ?", runId).toArray();
+    const seq = Number(seqRow?.[0]?.next_seq || 1);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const fullPayload = { ...payload, type: eventType, seq, runId, createdAt: nowIso };
+    this.sql.exec(
+      "INSERT INTO agent_run_events (run_id, seq, event_type, payload_json, created_at, created_at_ms) VALUES (?, ?, ?, ?, ?, ?)",
+      runId,
+      seq,
+      String(eventType || "run_step").slice(0, 48),
+      JSON.stringify(fullPayload),
+      nowIso,
+      nowMs
+    );
+    const listeners = this.runEventListeners.get(runId);
+    if (listeners && listeners.size > 0) {
+      for (const cb of listeners) {
+        try { cb(fullPayload); } catch {}
+      }
+    }
+    return fullPayload;
+  }
+
+  listDurableRunEvents(runId, { afterSeq = 0, limit = 100 } = {}) {
+    const minSeq = Math.max(0, Number(afterSeq) || 0);
+    const cap = Math.max(1, Math.min(500, Number(limit) || 100));
+    const rows = this.sql
+      .exec("SELECT seq, event_type, payload_json, created_at FROM agent_run_events WHERE run_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?", runId, minSeq, cap)
+      .toArray();
+    return rows.map((r) => {
+      try {
+        const p = JSON.parse(r.payload_json || "{}");
+        return { ...p, seq: Number(r.seq), type: r.event_type, createdAt: r.created_at };
+      } catch {
+        return { type: r.event_type, seq: Number(r.seq), runId, createdAt: r.created_at };
+      }
+    });
+  }
+
+  subscribeDurableRunEvents(runId, cb) {
+    if (!this.runEventListeners.has(runId)) {
+      this.runEventListeners.set(runId, new Set());
+    }
+    this.runEventListeners.get(runId).add(cb);
+    return () => {
+      const set = this.runEventListeners.get(runId);
+      if (!set) return;
+      set.delete(cb);
+      if (set.size === 0) this.runEventListeners.delete(runId);
+    };
+  }
+
+  touchRunHeartbeat(runId) {
+    if (!runId) return;
+    const now = Date.now();
+    this.sql.exec("UPDATE agent_runs SET heartbeat_ms = ?, updated_at_ms = ? WHERE run_id = ? AND status = 'running'", now, now, runId);
+  }
+
+  ensureDurableRunForJob({
+    jobId,
+    threadId = "",
+    kind = "chat",
+    sandboxMode = "cloud_vm",
+    primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
+    requestedLevel = "HIGH",
+    maxSteps = DEFAULT_MAX_RUN_STEPS,
+    sliceRounds = DEFAULT_RUN_SLICE_ROUNDS,
+    status = "running",
+    queueSeq = 0,
+    queuedPayload = null,
+  }) {
     const runId = `run-${jobId}`;
     const existing = this.sql.exec("SELECT run_id FROM agent_runs WHERE run_id = ?", runId).toArray();
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
+    const normStatus = ["queued", "running", "paused_resumable"].includes(status) ? status : "running";
+    const resolvedQueueSeq = queueSeq || (this.queueSeqCounter += 1);
+    const hb = normStatus === "running" ? nowMs : 0;
+    const qpJson = queuedPayload ? JSON.stringify(queuedPayload) : "";
     if (!existing.length) {
       this.sql.exec(
-        `INSERT INTO agent_runs (run_id, job_id, thread_id, workspace_id, kind, status, sandbox_mode, model_used, current_step, max_steps, slice_rounds, current_round, paused_slice_json, error, created_at, updated_at, updated_at_ms)
-         VALUES (?, ?, ?, 'default', ?, 'running', ?, ?, 0, ?, ?, 0, '', '', ?, ?, ?)`,
+        `INSERT INTO agent_runs (
+          run_id, job_id, thread_id, workspace_id, kind, status, sandbox_mode, model_used,
+          current_step, max_steps, slice_rounds, current_round, paused_slice_json, error,
+          queue_seq, heartbeat_ms, partial_text, fallback_from, requested_thinking_level,
+          effective_thinking_level, tool_calls_json, added_sources_json, pending_tool_json,
+          compaction_summary, checkpoint_json, queued_payload_json, tainted_reasons_json,
+          created_at, updated_at, updated_at_ms
+        ) VALUES (?, ?, ?, 'default', ?, ?, ?, ?, 0, ?, ?, 0, '', '', ?, ?, '', '', ?, ?, '[]', '[]', '', '', '', ?, '[]', ?, ?, ?)`,
         runId,
         jobId,
         String(threadId || ""),
         kind === "synthesize" ? "synthesize" : "chat",
+        normStatus,
         normalizeSandboxMode(sandboxMode),
         String(primaryModel || ""),
         clampMaxRunSteps(maxSteps),
         clampSliceRounds(sliceRounds),
+        resolvedQueueSeq,
+        hb,
+        String(requestedLevel || "HIGH"),
+        String(requestedLevel || "HIGH"),
+        qpJson,
         nowIso,
         nowIso,
         nowMs
       );
+      this.appendDurableRunEvent(runId, normStatus === "queued" ? RUN_EVENT_TYPES.QUEUED : RUN_EVENT_TYPES.CREATED, {
+        status: normStatus,
+        queueSeq: resolvedQueueSeq,
+        jobId,
+        threadId,
+      });
+    } else if (qpJson) {
+      this.sql.exec("UPDATE agent_runs SET queued_payload_json = ? WHERE run_id = ?", qpJson, runId);
     }
     return runId;
   }
 
-  appendDurableRunStep(runId, { round = 0, kind = "tool", toolName = "", status = "done", summary = "", durationMs = 0 } = {}) {
+  appendDurableRunStep(runId, { round = 0, kind = "tool", toolName = "", status = "done", summary = "", durationMs = 0, eventType = "" } = {}) {
     if (!runId) return null;
     const seqRow = this.sql.exec("SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM agent_run_steps WHERE run_id = ?", runId).toArray();
     const seq = Number(seqRow?.[0]?.next_seq || 1);
@@ -3977,13 +4204,35 @@ export class WorkspaceDO {
       Math.max(0, Math.round(Number(durationMs) || 0)),
       nowIso
     );
-    this.sql.exec("UPDATE agent_runs SET current_step = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?", seq, nowIso, nowMs, runId);
+    this.sql.exec(
+      "UPDATE agent_runs SET current_step = ?, heartbeat_ms = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?",
+      seq,
+      nowMs,
+      nowIso,
+      nowMs,
+      runId
+    );
     const step = { runId, seq, round: Number(round || 0), kind, toolName, status, summary, durationMs: Math.max(0, Math.round(Number(durationMs) || 0)), createdAt: nowIso };
     this.broadcast({ type: "run_step", runId, step });
+    this.appendDurableRunEvent(runId, eventType || RUN_EVENT_TYPES.STEP, { step });
     return step;
   }
 
-  updateDurableRun(runId, status, { modelUsed = undefined, currentRound = undefined, pausedSlice = undefined, error = undefined } = {}) {
+  updateDurableRun(runId, status, {
+    modelUsed = undefined,
+    fallbackFrom = undefined,
+    effectiveThinkingLevel = undefined,
+    currentRound = undefined,
+    pausedSlice = undefined,
+    partialText = undefined,
+    toolCalls = undefined,
+    addedSources = undefined,
+    pendingToolAction = undefined,
+    compactionSummary = undefined,
+    checkpoint = undefined,
+    taintedReasons = undefined,
+    error = undefined,
+  } = {}) {
     if (!runId) return null;
     const rows = this.sql.exec("SELECT * FROM agent_runs WHERE run_id = ?", runId).toArray();
     if (!rows.length) return null;
@@ -3992,12 +4241,28 @@ export class WorkspaceDO {
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const nextPausedSlice = pausedSlice !== undefined ? (pausedSlice ? JSON.stringify(pausedSlice) : "") : cur.paused_slice_json;
+    const nextHeartbeat = status === "running" ? nowMs : 0;
     this.sql.exec(
-      "UPDATE agent_runs SET status = ?, model_used = ?, current_round = ?, paused_slice_json = ?, error = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?",
+      `UPDATE agent_runs SET
+        status = ?, model_used = ?, fallback_from = ?, effective_thinking_level = ?,
+        current_round = ?, paused_slice_json = ?, partial_text = ?, tool_calls_json = ?,
+        added_sources_json = ?, pending_tool_json = ?, compaction_summary = ?, checkpoint_json = ?,
+        tainted_reasons_json = ?, heartbeat_ms = ?, error = ?, updated_at = ?, updated_at_ms = ?
+       WHERE run_id = ?`,
       status,
       modelUsed !== undefined ? String(modelUsed || "") : cur.model_used,
+      fallbackFrom !== undefined ? String(fallbackFrom || "") : (cur.fallback_from || ""),
+      effectiveThinkingLevel !== undefined ? String(effectiveThinkingLevel || "HIGH") : (cur.effective_thinking_level || "HIGH"),
       currentRound !== undefined ? Number(currentRound || 0) : cur.current_round,
       nextPausedSlice,
+      partialText !== undefined ? String(partialText || "").slice(0, MAX_JOB_TEXT_CHARS) : (cur.partial_text || ""),
+      toolCalls !== undefined ? JSON.stringify(toolCalls || []) : (cur.tool_calls_json || "[]"),
+      addedSources !== undefined ? JSON.stringify(addedSources || []) : (cur.added_sources_json || "[]"),
+      pendingToolAction !== undefined ? (pendingToolAction ? JSON.stringify(pendingToolAction) : "") : (cur.pending_tool_json || ""),
+      compactionSummary !== undefined ? String(compactionSummary || "").slice(0, 8000) : (cur.compaction_summary || ""),
+      checkpoint !== undefined ? (checkpoint ? JSON.stringify(checkpoint) : "") : (cur.checkpoint_json || ""),
+      taintedReasons !== undefined ? JSON.stringify(taintedReasons || []) : (cur.tainted_reasons_json || "[]"),
+      nextHeartbeat,
       error !== undefined ? String(error || "").slice(0, 1200) : cur.error,
       nowIso,
       nowMs,
@@ -4005,10 +4270,23 @@ export class WorkspaceDO {
     );
     const updated = this.getDurableRun(runId, { includeSteps: false });
     this.broadcast({ type: "run_state", runId, status, run: updated });
+    if (isTerminalRunState(status)) {
+      this.appendDurableRunEvent(runId, RUN_EVENT_TYPES.SETTLED, { status, run: updated });
+    } else if (status === "paused_approval" || status === "paused_browser_takeover" || status === "paused_resumable" || status === "paused_takeover") {
+      this.appendDurableRunEvent(runId, RUN_EVENT_TYPES.PAUSED, { status, run: updated });
+    } else if (cur.status !== status) {
+      this.appendDurableRunEvent(runId, status === "running" && cur.status !== "running" ? RUN_EVENT_TYPES.RESUMED : RUN_EVENT_TYPES.STATE, { status, run: updated });
+    }
     return updated;
   }
 
-  serializeDurableRunRow(r, { includeSteps = false, afterSeq = 0 } = {}) {
+  serializeDurableRunRow(r, { includeSteps = false, afterSeq = 0, limit = 500 } = {}) {
+    let toolCalls = [];
+    let addedSources = [];
+    let pendingToolAction = null;
+    try { toolCalls = JSON.parse(r.tool_calls_json || "[]"); } catch {}
+    try { addedSources = JSON.parse(r.added_sources_json || "[]"); } catch {}
+    try { pendingToolAction = r.pending_tool_json ? JSON.parse(r.pending_tool_json) : null; } catch {}
     const out = {
       runId: r.run_id,
       jobId: r.job_id || "",
@@ -4016,19 +4294,31 @@ export class WorkspaceDO {
       workspaceId: r.workspace_id || "default",
       kind: r.kind || "chat",
       status: r.status || "running",
+      queueSeq: Number(r.queue_seq || 0),
+      heartbeatMs: Number(r.heartbeat_ms || 0),
       sandboxMode: r.sandbox_mode || "cloud_vm",
       modelUsed: r.model_used || "",
+      fallbackFrom: r.fallback_from || "",
+      effectiveThinkingLevel: r.effective_thinking_level || "HIGH",
       currentStep: Number(r.current_step || 0),
       maxSteps: Number(r.max_steps || DEFAULT_MAX_RUN_STEPS),
       sliceRounds: Number(r.slice_rounds || DEFAULT_RUN_SLICE_ROUNDS),
       currentRound: Number(r.current_round || 0),
+      text: r.partial_text || "",
+      compactionSummary: r.compaction_summary || "",
+      hasCheckpoint: Boolean(r.checkpoint_json || r.paused_slice_json),
+      toolCalls,
+      addedSources,
+      pendingToolAction,
       error: r.error || "",
       createdAt: r.created_at,
       updatedAt: r.updated_at,
+      updatedAtMs: Number(r.updated_at_ms || 0),
     };
     if (includeSteps) {
+      const cap = Math.max(1, Math.min(500, Number(limit) || 500));
       const steps = this.sql
-        .exec("SELECT seq, round, kind, tool_name, status, summary, duration_ms, created_at FROM agent_run_steps WHERE run_id = ? AND seq > ? ORDER BY seq ASC LIMIT 200", r.run_id, Math.max(0, Number(afterSeq) || 0))
+        .exec("SELECT seq, round, kind, tool_name, status, summary, duration_ms, created_at FROM agent_run_steps WHERE run_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?", r.run_id, Math.max(0, Number(afterSeq) || 0), cap)
         .toArray();
       out.steps = steps.map((s) => ({
         seq: Number(s.seq),
@@ -4052,9 +4342,9 @@ export class WorkspaceDO {
     return rows.map((r) => this.serializeDurableRunRow(r, { includeSteps: true }));
   }
 
-  getDurableRun(runId, { includeSteps = true, afterSeq = 0 } = {}) {
+  getDurableRun(runId, { includeSteps = true, afterSeq = 0, limit = 500 } = {}) {
     const rows = this.sql.exec("SELECT * FROM agent_runs WHERE run_id = ?", runId).toArray();
-    return rows.length ? this.serializeDurableRunRow(rows[0], { includeSteps, afterSeq }) : null;
+    return rows.length ? this.serializeDurableRunRow(rows[0], { includeSteps, afterSeq, limit }) : null;
   }
 
   cancelDurableRun(runId) {
@@ -4062,9 +4352,248 @@ export class WorkspaceDO {
     if (!row) return null;
     if (!isTerminalRunState(row.status)) {
       this.appendDurableRunStep(runId, { round: row.currentRound, kind: "cancel", toolName: "user", status: "cancelled", summary: "Run cancelled by user" });
-      return this.updateDurableRun(runId, "cancelled", { pausedSlice: "" });
+      return this.updateDurableRun(runId, "cancelled", { pausedSlice: "", pendingToolAction: null });
     }
     return row;
+  }
+
+  countActiveRunningRuns() {
+    const rows = this.sql.exec("SELECT COUNT(*) AS cnt FROM agent_runs WHERE status = 'running'").toArray();
+    return Number(rows?.[0]?.cnt || 0);
+  }
+
+  async reapOrphanedRunsAndDrainQueue({ onBoot = false, launchDrained = true } = {}) {
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    // Step 1: Detect orphaned `running` runs (isolate crash / stale heartbeat without active controller)
+    const runningRows = this.sql
+      .exec("SELECT * FROM agent_runs WHERE status = 'running' ORDER BY updated_at_ms ASC")
+      .toArray();
+    for (const r of runningRows) {
+      const hasCtrl = this.activeJobControllers.has(r.job_id);
+      const hasSlice = Boolean(String(r.paused_slice_json || "").trim());
+      const stale = isRunStaleHeartbeat(
+        {
+          status: r.status,
+          heartbeatMs: Number(r.heartbeat_ms || r.updated_at_ms || 0),
+          updatedAtMs: Number(r.updated_at_ms || 0),
+        },
+        {
+          nowMs: now,
+          staleAfterMs: onBoot ? 0 : this.staleHeartbeatMs,
+          hasActiveController: hasCtrl,
+          hasScheduledSlice: hasSlice,
+        }
+      );
+      if (!stale) continue;
+      const jobRows = r.job_id ? this.sql.exec("SELECT checkpoint_json, paused_state_json FROM jobs WHERE job_id = ?", r.job_id).toArray() : [];
+      const rawCp = String(r.checkpoint_json || jobRows[0]?.checkpoint_json || jobRows[0]?.paused_state_json || "").trim();
+      const rawQueuedPayload = String(r.queued_payload_json || "").trim();
+      if (rawCp || rawQueuedPayload) {
+        if (r.job_id) {
+          this.sql.exec(
+            "UPDATE jobs SET status = 'paused_resumable', checkpoint_json = CASE WHEN ? != '' THEN ? ELSE checkpoint_json END, error = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+            rawCp,
+            rawCp,
+            nowIso,
+            now,
+            r.job_id
+          );
+        }
+        this.appendDurableRunStep(r.run_id, {
+          round: Number(r.current_round || 0),
+          kind: "recovery",
+          toolName: "crash_reaper",
+          status: "paused_resumable",
+          summary: rawCp
+            ? `Recovered orphaned run at checkpoint round ${Number(r.current_round || 0)}`
+            : "Recovered orphaned run before first checkpoint",
+        });
+        this.updateDurableRun(r.run_id, "paused_resumable", { pausedSlice: "" });
+      } else {
+        if (r.job_id) {
+          this.sql.exec(
+            "UPDATE jobs SET status = 'error', error = 'Interrupted before checkpoint.', updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+            nowIso,
+            now,
+            r.job_id
+          );
+        }
+        this.appendDurableRunStep(r.run_id, {
+          round: Number(r.current_round || 0),
+          kind: "error",
+          toolName: "crash_reaper",
+          status: "failed",
+          summary: "Orphaned run interrupted before first checkpoint",
+        });
+        this.updateDurableRun(r.run_id, "failed", { error: "Interrupted before checkpoint.", pausedSlice: "" });
+      }
+    }
+
+    // Step 2: Drain FIFO queue (paused_resumable first, then queued) up to maxConcurrentRuns
+    const allWaitingOrRunning = this.sql
+      .exec("SELECT * FROM agent_runs WHERE status IN ('running', 'paused_resumable', 'queued') ORDER BY queue_seq ASC, created_at ASC")
+      .toArray();
+    const decision = selectRunnableQueueCandidates(allWaitingOrRunning, { maxConcurrent: this.maxConcurrentRuns });
+    const promoted = [];
+
+    for (const candidate of decision.selected) {
+      const candJobId = candidate.job_id;
+      const candRunId = candidate.run_id;
+      const jobRows = candJobId ? this.sql.exec("SELECT * FROM jobs WHERE job_id = ?", candJobId).toArray() : [];
+      const rawCp = String(candidate.checkpoint_json || jobRows[0]?.checkpoint_json || jobRows[0]?.paused_state_json || "").trim();
+      let payload = null;
+      try { payload = candidate.queued_payload_json ? JSON.parse(candidate.queued_payload_json) : null; } catch {}
+
+      if (rawCp) {
+        if (!launchDrained) continue;
+        await this.resumeWorkerJobById(candJobId, {
+          workspaceTokens: payload?.workspaceTokens || {},
+        }).catch(() => {});
+        promoted.push(candRunId);
+      } else if (payload && payload.body) {
+        this.sql.exec(
+          "UPDATE agent_runs SET status = 'running', heartbeat_ms = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?",
+          Date.now(),
+          nowIso,
+          now,
+          candRunId
+        );
+        if (candJobId) {
+          this.sql.exec(
+            "UPDATE jobs SET status = 'running', updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+            nowIso,
+            now,
+            candJobId
+          );
+        }
+        this.appendDurableRunStep(candRunId, {
+          round: 0,
+          kind: "queue",
+          toolName: "admission",
+          status: "running",
+          summary: "Promoted from FIFO queue into active execution slot",
+          eventType: RUN_EVENT_TYPES.RESUMED,
+        });
+        promoted.push(candRunId);
+        if (launchDrained) {
+          const ctrl = new AbortController();
+          this.activeJobControllers.set(candJobId, ctrl);
+          const pack = this.getActiveDomainPack(payload.domainPackId || payload.body?.domainPackId || "");
+          const wsTokens = await this.resolveMergedWorkspaceTokens(null, pack, payload.workspaceTokens || {});
+          const runPromise = this.runBackgroundGeminiJob(candJobId, payload.body, ctrl.signal, wsTokens);
+          if (typeof this.ctx.waitUntil === "function") {
+            this.ctx.waitUntil(runPromise);
+          }
+        }
+      }
+    }
+    return promoted;
+  }
+
+  async enqueueOrStartWorkerJob({
+    jobId = "",
+    body = {},
+    threadId = "",
+    kind = "chat",
+    routineId = "",
+    triggerSource = "manual",
+    domainPackId = "",
+    workspaceTokens = {},
+    request = null,
+    onSettled = null,
+  } = {}) {
+    const cleanJobId = VALID_JOB_ID_RE.test(String(jobId || "").trim()) && !this.getJob(jobId)
+      ? String(jobId).trim()
+      : makeUid("job");
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const primaryModel = String(body.primaryModel || body.model || DEFAULT_PRIMARY_TEXT_MODEL).slice(0, 80);
+    const reqLevel = String(body.thinkingLevel || "HIGH").slice(0, 24);
+    const cleanThreadId = String(threadId || body.threadId || "").slice(0, 80);
+    const maxRounds = clampMaxRunSteps(body.maxRounds ?? (body.isAutonomous || routineId ? 16 : 12));
+    const sliceRounds = clampSliceRounds(body.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS);
+    const sandboxMode = body.isAutonomous || routineId ? "cloud_vm" : normalizeSandboxMode(body.sandboxMode);
+
+    const activeCount = this.countActiveRunningRuns();
+    const shouldQueue = activeCount >= this.maxConcurrentRuns;
+    const initialStatus = shouldQueue ? "queued" : "running";
+    const qSeq = (this.queueSeqCounter += 1);
+
+    this.sql.exec(
+      `INSERT INTO jobs (job_id, thread_id, kind, status, text, model_used, effective_thinking_level, fallback_from, requested_thinking_level, tool_calls_json, added_sources_json, error, routine_id, trigger_source, created_at, updated_at, updated_at_ms)
+       VALUES (?, ?, ?, ?, '', ?, ?, '', ?, '[]', '[]', '', ?, ?, ?, ?, ?)`,
+      cleanJobId,
+      cleanThreadId,
+      kind,
+      initialStatus,
+      primaryModel,
+      reqLevel,
+      reqLevel,
+      String(routineId || ""),
+      String(triggerSource || "manual"),
+      nowIso,
+      nowIso,
+      nowMs
+    );
+
+    // Prune only old settled jobs, never active/queued/paused ones
+    this.sql.exec(
+      "DELETE FROM jobs WHERE status NOT IN ('running','queued','waiting_approval','paused_resumable','paused_browser_takeover') AND job_id NOT IN (SELECT job_id FROM jobs ORDER BY updated_at_ms DESC LIMIT 48)"
+    );
+
+    const resolvedPackId = domainPackId || body.domainPackId || "";
+    const runId = this.ensureDurableRunForJob({
+      jobId: cleanJobId,
+      threadId: cleanThreadId,
+      kind,
+      sandboxMode,
+      primaryModel,
+      requestedLevel: reqLevel,
+      maxSteps: maxRounds,
+      sliceRounds,
+      status: initialStatus,
+      queueSeq: qSeq,
+      queuedPayload: {
+        body,
+        domainPackId: resolvedPackId,
+        routineId,
+        triggerSource,
+      },
+    });
+
+    if (shouldQueue) {
+      this.broadcast({ type: "job_queued", jobId: cleanJobId, runId, threadId: cleanThreadId, queueSeq: qSeq, status: "queued" });
+      await this.scheduleNextAlarm().catch(() => {});
+      return {
+        jobId: cleanJobId,
+        runId,
+        queued: true,
+        job: this.getJob(cleanJobId),
+        runPromise: null,
+      };
+    }
+
+    const ctrl = new AbortController();
+    this.activeJobControllers.set(cleanJobId, ctrl);
+    const jobPack = this.getActiveDomainPack(resolvedPackId);
+    const resolvedTokens = Object.keys(workspaceTokens || {}).length
+      ? workspaceTokens
+      : await this.resolveMergedWorkspaceTokens(request, jobPack);
+    const runPromise = this.runBackgroundGeminiJob(cleanJobId, body, ctrl.signal, resolvedTokens)
+      .then((out) => {
+        if (typeof onSettled === "function") return onSettled(out);
+      });
+    if (typeof this.ctx.waitUntil === "function") {
+      this.ctx.waitUntil(runPromise);
+    }
+    return {
+      jobId: cleanJobId,
+      runId,
+      queued: false,
+      job: this.getJob(cleanJobId),
+      runPromise,
+    };
   }
 
   hasOpenBrowserClient() {
@@ -5056,77 +5585,51 @@ export class WorkspaceDO {
     return executeKbToolCore(name, args, toolCtx, adapters);
   }
 
-  async callGeminiGenerateWithTools({ env, model, fallbackModels, requestedLevel, contents, systemInstruction, toolDeclarations, signal }) {
-    const keys = collectGeminiKeys(env);
-    if (!keys.length) throw new Error("No GEMINI_API_KEY configured on Worker 1");
-    const attempts = buildModelAttemptList(keys, model, fallbackModels, 0);
-    const fetcher = typeof env.__FETCH_GEMINI === "function" ? env.__FETCH_GEMINI : fetch;
-    let lastErr = null;
-    for (const step of attempts) {
-      if (signal?.aborted) throw new Error("Cancelled by user");
-      const effectiveLevel = resolveThinkingLevelForModel(requestedLevel, step.model);
-      const bodyObj = {
-        contents,
-        generationConfig: { thinkingConfig: { thinkingLevel: effectiveLevel } },
-      };
-      if (systemInstruction) bodyObj.systemInstruction = { parts: [{ text: systemInstruction }] };
-      if (Array.isArray(toolDeclarations) && toolDeclarations.length) {
-        bodyObj.tools = [{ functionDeclarations: toolDeclarations }];
-      }
-      const invoke = (useVertex) =>
-        fetcher(buildGeminiUrl(step.model, "generateContent", step.apiKey, { useVertex }), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal,
-          body: JSON.stringify(bodyObj),
-        });
-      try {
-        let resp = await invoke(false);
-        if (!resp.ok && isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(resp.status)) {
-          resp = await invoke(true);
-        }
-        if (!resp.ok) {
-          const t = await resp.text().catch(() => "");
-          const err = new Error(t.slice(0, 300) || `Gemini HTTP ${resp.status}`);
-          err.status = resp.status;
-          throw err;
-        }
-        const ct = (resp.headers.get("content-type") || "").toLowerCase();
-        const rawBody = await resp.text();
-        let candidateContent = null;
-        const functionCalls = [];
-        const texts = [];
-        if (ct.includes("text/event-stream") || rawBody.trim().startsWith("data:")) {
-          const allParts = [];
-          for (const line of rawBody.split(/\r?\n/)) {
-            const clean = line.trim();
-            if (!clean.startsWith("data:")) continue;
-            const payload = clean.slice(5).trim();
-            if (!payload || payload === "[DONE]") continue;
-            try {
-              const obj = JSON.parse(payload);
-              const c = obj?.candidates?.[0]?.content;
-              const pList = Array.isArray(c?.parts) ? c.parts : [];
-              for (const p of pList) {
-                allParts.push(p);
-                if (p?.functionCall?.name) {
-                  functionCalls.push({
-                    id: p.functionCall.id || makeUid("tc"),
-                    name: String(p.functionCall.name),
-                    args: p.functionCall.args && typeof p.functionCall.args === "object" ? p.functionCall.args : {},
-                  });
-                } else if (!p?.thought && typeof p?.text === "string" && p.text) {
-                  texts.push(p.text);
-                }
-              }
-            } catch {}
-          }
-          candidateContent = allParts.length ? { role: "model", parts: allParts } : null;
-        } else {
-          const data = JSON.parse(rawBody);
-          candidateContent = data?.candidates?.[0]?.content || null;
-          const parts = Array.isArray(candidateContent?.parts) ? candidateContent.parts : [];
-          for (const p of parts) {
+  async executeWorkerGeminiModelStep({ env, step, effectiveLevel, contents, systemInstruction, toolDeclarations, primaryModel, signal }) {
+    const fetcher = typeof env?.__FETCH_GEMINI === "function" ? env.__FETCH_GEMINI : fetch;
+    const bodyObj = {
+      contents,
+      generationConfig: { thinkingConfig: { thinkingLevel: effectiveLevel } },
+    };
+    if (systemInstruction) bodyObj.systemInstruction = { parts: [{ text: systemInstruction }] };
+    if (Array.isArray(toolDeclarations) && toolDeclarations.length) {
+      bodyObj.tools = [{ functionDeclarations: toolDeclarations }];
+    }
+    const invoke = (useVertex) =>
+      fetcher(buildGeminiUrl(step.model, "generateContent", step.apiKey, { useVertex }), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify(bodyObj),
+      });
+    let resp = await invoke(false);
+    if (!resp.ok && isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(resp.status)) {
+      resp = await invoke(true);
+    }
+    if (!resp.ok) {
+      const t = await resp.text().catch(() => "");
+      const err = new Error(t.slice(0, 300) || `Gemini HTTP ${resp.status}`);
+      err.status = resp.status;
+      throw err;
+    }
+    const ct = (resp.headers.get("content-type") || "").toLowerCase();
+    const rawBody = await resp.text();
+    let candidateContent = null;
+    const functionCalls = [];
+    const texts = [];
+    if (ct.includes("text/event-stream") || rawBody.trim().startsWith("data:")) {
+      const allParts = [];
+      for (const line of rawBody.split(/\r?\n/)) {
+        const clean = line.trim();
+        if (!clean.startsWith("data:")) continue;
+        const payload = clean.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try {
+          const obj = JSON.parse(payload);
+          const c = obj?.candidates?.[0]?.content;
+          const pList = Array.isArray(c?.parts) ? c.parts : [];
+          for (const p of pList) {
+            allParts.push(p);
             if (p?.functionCall?.name) {
               functionCalls.push({
                 id: p.functionCall.id || makeUid("tc"),
@@ -5137,18 +5640,117 @@ export class WorkspaceDO {
               texts.push(p.text);
             }
           }
+        } catch {}
+      }
+      candidateContent = allParts.length ? { role: "model", parts: allParts } : null;
+    } else {
+      const data = JSON.parse(rawBody);
+      candidateContent = data?.candidates?.[0]?.content || null;
+      const parts = Array.isArray(candidateContent?.parts) ? candidateContent.parts : [];
+      for (const p of parts) {
+        if (p?.functionCall?.name) {
+          functionCalls.push({
+            id: p.functionCall.id || makeUid("tc"),
+            name: String(p.functionCall.name),
+            args: p.functionCall.args && typeof p.functionCall.args === "object" ? p.functionCall.args : {},
+          });
+        } else if (!p?.thought && typeof p?.text === "string" && p.text) {
+          texts.push(p.text);
         }
-        return {
-          model: step.model,
-          fallbackFrom: step.isFallback ? model : "",
-          thinkingLevel: effectiveLevel,
-          content: candidateContent,
-          functionCalls,
-          text: texts.join(""),
-        };
+      }
+    }
+    return {
+      model: step.model,
+      fallbackFrom: step.isFallback ? primaryModel : "",
+      thinkingLevel: effectiveLevel,
+      content: candidateContent,
+      functionCalls,
+      text: texts.join(""),
+    };
+  }
+
+  async summarizeWorkerLoopHistory({ prompt, models = [DEFAULT_COMPACTION_MODEL, COMPACTION_FALLBACK_MODEL], signal = null } = {}) {
+    const keys = collectGeminiKeys(this.env);
+    if (!keys.length || !prompt) return null;
+    const primary = models[0] || DEFAULT_COMPACTION_MODEL;
+    const fallbacks = models.slice(1);
+    const attempts = buildModelAttemptList(keys, primary, fallbacks, 0, this.cooldownTracker);
+    const requestDisabledKeys = new Set();
+    let pos = 0;
+    while (pos >= 0 && pos < attempts.length) {
+      if (signal?.aborted) break;
+      const step = attempts[pos];
+      if (requestDisabledKeys.has(step.idx)) {
+        pos += 1;
+        continue;
+      }
+      try {
+        const res = await this.executeWorkerGeminiModelStep({
+          env: this.env,
+          step,
+          effectiveLevel: resolveThinkingLevelForModel("LOW", step.model),
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          systemInstruction: "",
+          toolDeclarations: [],
+          primaryModel: primary,
+          signal,
+        });
+        if (res?.text) {
+          this.cooldownTracker.markSuccess(step.idx);
+          return { text: res.text, model: res.model };
+        }
+        break;
+      } catch (err) {
+        if (signal?.aborted) break;
+        this.cooldownTracker.recordFailure(step, err, attempts.slice(pos + 1), requestDisabledKeys);
+        const nextPos = findNextCascadeIndex(attempts, pos, err, requestDisabledKeys);
+        if (nextPos === -1) break;
+        pos = nextPos;
+      }
+    }
+    return null;
+  }
+
+  async callGeminiGenerateWithTools({ env, model, fallbackModels, requestedLevel, workerOffset = 0, contents, systemInstruction, toolDeclarations, signal }) {
+    const keys = collectGeminiKeys(env);
+    if (!keys.length) throw new Error("No GEMINI_API_KEY configured on Worker 1");
+    this.cooldownTracker.syncKeys(keys);
+    const attempts = buildModelAttemptList(keys, model, fallbackModels, workerOffset, this.cooldownTracker);
+    const requestDisabledKeys = new Set();
+    let lastErr = null;
+    let pos = 0;
+    while (pos >= 0 && pos < attempts.length) {
+      const step = attempts[pos];
+      if (signal?.aborted) throw new Error("Cancelled by user");
+      if (requestDisabledKeys.has(step.idx)) {
+        pos += 1;
+        continue;
+      }
+      if (step.delayMs > 0) {
+        await new Promise((r) => setTimeout(r, step.delayMs));
+        if (signal?.aborted) throw new Error("Cancelled by user");
+      }
+      const effectiveLevel = resolveThinkingLevelForModel(requestedLevel, step.model);
+      try {
+        const out = await this.executeWorkerGeminiModelStep({
+          env,
+          step,
+          effectiveLevel,
+          contents,
+          systemInstruction,
+          toolDeclarations,
+          primaryModel: model,
+          signal,
+        });
+        this.cooldownTracker.markSuccess(step.idx);
+        return out;
       } catch (err) {
         lastErr = err;
         if (signal?.aborted) throw err;
+        this.cooldownTracker.recordFailure(step, err, attempts.slice(pos + 1), requestDisabledKeys);
+        const nextPos = findNextCascadeIndex(attempts, pos, err, requestDisabledKeys);
+        if (nextPos === -1) break;
+        pos = nextPos;
       }
     }
     throw lastErr || new Error("Gemini generateContent failed");
@@ -5179,7 +5781,15 @@ export class WorkspaceDO {
     const settledRunId = `run-${jobId}`;
     if (this.getDurableRun(settledRunId, { includeSteps: false })) {
       this.appendDurableRunStep(settledRunId, { kind: "final", toolName: "synthesize", status: "completed", summary: "Completed worker run" });
-      this.updateDurableRun(settledRunId, "completed", { modelUsed: meta.model, pausedSlice: "" });
+      this.updateDurableRun(settledRunId, "completed", {
+        modelUsed: meta.model,
+        fallbackFrom: meta.fallbackFrom || "",
+        effectiveThinkingLevel: meta.thinkingLevel || "HIGH",
+        partialText: fullText,
+        addedSources,
+        pausedSlice: "",
+        pendingToolAction: null,
+      });
     }
 
     let threadMetaTitle = threadId || "Background Worker";
@@ -5304,6 +5914,7 @@ export class WorkspaceDO {
         body: waitReq ? waitReq.question : (fullText.slice(0, 120).replace(/\s+/g, " ") || "Output ready for review."),
       });
     }
+    await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
   }
 
   async pauseWorkerJobForApproval({ jobId, threadId, targetNodeId, meta, toolCalls, addedSources, pendingAction, pausedState }) {
@@ -5311,7 +5922,7 @@ export class WorkspaceDO {
     const nowIso = new Date(now).toISOString();
     this.sql.exec(
       `UPDATE jobs SET status = 'waiting_approval', model_used = ?, fallback_from = ?, effective_thinking_level = ?,
-       tool_calls_json = ?, added_sources_json = ?, pending_tool_json = ?, paused_state_json = ?, updated_at = ?, updated_at_ms = ?
+       tool_calls_json = ?, added_sources_json = ?, pending_tool_json = ?, paused_state_json = ?, checkpoint_json = ?, updated_at = ?, updated_at_ms = ?
        WHERE job_id = ?`,
       meta.model || "",
       meta.fallbackFrom || "",
@@ -5320,11 +5931,12 @@ export class WorkspaceDO {
       JSON.stringify(addedSources || []),
       JSON.stringify(pendingAction),
       JSON.stringify(pausedState),
+      JSON.stringify(pausedState),
       nowIso,
       now,
       jobId
     );
-    const pausedRunId = `run-${jobId}`;
+    const pausedRunId = pausedState?.runId || `run-${jobId}`;
     if (this.getDurableRun(pausedRunId, { includeSteps: false })) {
       this.appendDurableRunStep(pausedRunId, {
         round: Number(pausedState?.round || 0),
@@ -5333,7 +5945,18 @@ export class WorkspaceDO {
         status: "paused_approval",
         summary: pendingAction.summary || "Waiting for human approval",
       });
-      this.updateDurableRun(pausedRunId, "paused_approval", { modelUsed: meta.model || "", pausedSlice: "" });
+      this.updateDurableRun(pausedRunId, "paused_approval", {
+        modelUsed: meta.model || "",
+        fallbackFrom: meta.fallbackFrom || "",
+        effectiveThinkingLevel: meta.thinkingLevel || "HIGH",
+        partialText: pausedState?.partialText || "",
+        compactionSummary: pausedState?.compactionSummary || "",
+        checkpoint: pausedState,
+        toolCalls,
+        addedSources,
+        pendingToolAction: pendingAction,
+        pausedSlice: "",
+      });
     }
 
     const clarification = {
@@ -5394,6 +6017,7 @@ export class WorkspaceDO {
         resolveUrl: originPrefix ? `${originPrefix}${resolvePath}` : resolvePath,
       },
     });
+    await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
   }
 
   async pauseWorkerJobForBrowserTakeover({ jobId, threadId = "", meta = {}, toolCalls = [], addedSources = [], pausedState = {}, takeover = {} }) {
@@ -5423,7 +6047,17 @@ export class WorkspaceDO {
         status: "paused_takeover",
         summary: `Paused at login/2FA wall (${takeover?.url || takeover?.session?.url || "browser"})`,
       });
-      this.updateDurableRun(pausedRunId, "paused_takeover", { modelUsed: meta.model || "", pausedSlice: "" });
+      this.updateDurableRun(pausedRunId, "paused_browser_takeover", {
+        modelUsed: meta.model || "",
+        fallbackFrom: meta.fallbackFrom || "",
+        effectiveThinkingLevel: meta.thinkingLevel || "HIGH",
+        partialText: pausedState?.partialText || "",
+        compactionSummary: pausedState?.compactionSummary || "",
+        checkpoint: pausedState,
+        toolCalls,
+        addedSources,
+        pausedSlice: "",
+      });
     }
     if (threadId) {
       const tRows = this.sql.exec("SELECT data_json FROM threads WHERE id = ?", threadId).toArray();
@@ -5463,16 +6097,36 @@ export class WorkspaceDO {
         url: takeover?.url || takeover?.session?.url || "",
       });
     }
+    await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
   }
 
   async resumeWorkerJobById(jobId, { overrides = {}, workspaceTokens = {} } = {}) {
     const rows = this.sql.exec("SELECT * FROM jobs WHERE job_id = ?", String(jobId || "")).toArray();
     if (!rows.length) return { ok: false, status: 404, error: "Background job not found" };
     const r = rows[0];
+    const resumeRunIdPre = `run-${jobId}`;
+    const existingRun = this.getDurableRun(resumeRunIdPre, { includeSteps: false });
     let state = null;
     try {
-      const raw = r.checkpoint_json || r.paused_state_json || "";
+      const runCpRows = this.sql.exec("SELECT checkpoint_json, queued_payload_json FROM agent_runs WHERE run_id = ?", resumeRunIdPre).toArray();
+      const raw = r.checkpoint_json || r.paused_state_json || runCpRows[0]?.checkpoint_json || "";
       state = raw ? JSON.parse(raw) : null;
+      if (!state && runCpRows[0]?.queued_payload_json) {
+        const qp = JSON.parse(runCpRows[0].queued_payload_json);
+        if (qp?.body) {
+          const ctrl = new AbortController();
+          this.activeJobControllers.set(jobId, ctrl);
+          const nowMs = Date.now();
+          const nowIso = new Date(nowMs).toISOString();
+          this.sql.exec("UPDATE jobs SET status = 'running', error = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ?", nowIso, nowMs, jobId);
+          this.updateDurableRun(resumeRunIdPre, "running", { pausedSlice: "", error: "" });
+          const pack = this.getActiveDomainPack(qp.domainPackId || qp.body?.domainPackId || "");
+          const mergedWs = await this.resolveMergedWorkspaceTokens(null, pack, { ...(qp.workspaceTokens || {}), ...workspaceTokens });
+          const p = this.runBackgroundGeminiJob(jobId, qp.body, ctrl.signal, mergedWs);
+          if (typeof this.ctx.waitUntil === "function") this.ctx.waitUntil(p);
+          return { ok: true, job: this.getJob(jobId) };
+        }
+      }
     } catch {
       state = null;
     }
@@ -5501,8 +6155,8 @@ export class WorkspaceDO {
         } catch {}
       }
     }
-    const resumeRunId = state.runId || `run-${jobId}`;
-    if (this.getDurableRun(resumeRunId, { includeSteps: false })) {
+    const resumeRunId = state.runId || resumeRunIdPre;
+    if (existingRun) {
       this.appendDurableRunStep(resumeRunId, {
         round: Number(state.round || 0),
         kind: "resume",
@@ -5530,12 +6184,14 @@ export class WorkspaceDO {
       kind: state.kind || r.kind || "chat",
       threadId,
       targetNodeId: state.targetNodeId || "",
-      primaryModel: state.model || state.primaryModel || DEFAULT_PRIMARY_TEXT_MODEL,
+      primaryModel: state.requestedPrimaryModel || state.primaryModel || state.model || DEFAULT_PRIMARY_TEXT_MODEL,
       fallbackModels: state.fallbackModels || DEFAULT_FALLBACK_TEXT_MODELS,
       requestedLevel: state.requestedLevel || state.thinkingLevel || "HIGH",
       workerOffset: state.workerOffset || 0,
       systemInstruction: state.systemInstruction || "",
       loopContents: { messages: loopMessages, threadRole: state.threadRole || "worker" },
+      compactionSummary: state.compactionSummary || existingRun?.compactionSummary || "",
+      partialText: state.partialText || r.text || existingRun?.text || "",
       toolCalls: state.toolCalls || JSON.parse(r.tool_calls_json || "[]"),
       traceSteps: state.traceSteps || JSON.parse(r.trace_steps_json || "[]"),
       addedSources: state.addedSources || JSON.parse(r.added_sources_json || "[]"),
@@ -5563,8 +6219,9 @@ export class WorkspaceDO {
       this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, errIso, Date.now(), jobId);
       this.updateDurableRun(resumeRunId, "failed", { error: msg, pausedSlice: "" });
       this.broadcast({ type: "job_error", jobId, threadId, error: msg });
-    }).finally(() => {
+    }).finally(async () => {
       this.activeJobControllers.delete(jobId);
+      await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
     });
     if (typeof this.ctx.waitUntil === "function") {
       this.ctx.waitUntil(resumePromise);
@@ -5573,15 +6230,15 @@ export class WorkspaceDO {
     return { ok: true, job: this.getJob(jobId) };
   }
 
-  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
+  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
     const activePack = this.getActiveDomainPack(domainPackId || "");
     const activeRunId = runId || this.ensureDurableRunForJob({ jobId, threadId, kind, sandboxMode, primaryModel, maxSteps: maxRounds });
     const effectiveSliceRounds = clampSliceRounds(sliceRounds);
     const normalizedSandboxMode = isAutonomous ? "cloud_vm" : normalizeSandboxMode(sandboxMode);
     const threadRole = loopContents?.threadRole || "worker";
     const repeatDetector = createRepeatCallDetector({
-      windowSize: 3,
-      maxRepeats: 3,
+      windowRounds: 3,
+      threshold: 3,
       initialHistory: Array.isArray(recentCallSignatures) ? recentCallSignatures : [],
     });
     const rawMcpBundle = this.buildWorkerMcpToolBundle(threadRole);
@@ -5599,16 +6256,21 @@ export class WorkspaceDO {
     });
     const mcpBundle = scopedTools.mcpBundle;
     const kbToolSet = new Set(KB_TOOL_NAMES);
-    const allToolDeclarations = scopedTools.allDeclarations;
-    const activeContents = Array.isArray(loopContents.messages) ? [...loopContents.messages] : [...(loopContents || [])];
+    const allToolDeclarations = enableTools !== false && threadRole !== "side"
+      ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION]
+      : [...scopedTools.allDeclarations];
+    const initialMessages = Array.isArray(loopContents.messages) ? [...loopContents.messages] : [...(loopContents || [])];
     const records = Array.isArray(toolCalls) ? [...toolCalls] : [];
     let traces = Array.isArray(traceSteps) ? [...traceSteps] : [];
     const sources = Array.isArray(addedSources) ? [...addedSources] : [];
     const turnTaintedReasons = Array.isArray(taintedReasons) ? [...taintedReasons] : [];
+    let latestCompactionSummary = String(compactionSummary || "");
+    let gatheredText = String(partialText || "");
     const toolCtx = {
       activePack,
       topicScope: String(topicScope || ""),
       defaultIntent: threadRole === "coordinator" || kind === "synthesize" ? "synth_verify" : "tutor",
+      qbatRole: threadRole === "coordinator" || kind === "synthesize" ? "coordinator" : "tutor",
       filterEnabled: filterEnabled !== false,
       allowedConnectors: scopedTools.scope,
       taintedReasons: turnTaintedReasons,
@@ -6352,11 +7014,19 @@ export class WorkspaceDO {
       };
     };
 
-    const handleCallsBatch = async (callsList, curRound, initialParts = [], firstDecision = null) => {
+    const handleCallsBatch = async (
+      callsList,
+      curRound,
+      initialParts = [],
+      firstDecision = null,
+      batchContents = initialMessages,
+      batchCompactionSummary = latestCompactionSummary,
+      batchRepeatDetector = repeatDetector
+    ) => {
       const responseParts = [...initialParts];
       for (let i = 0; i < callsList.length; i++) {
         const fc = callsList[i];
-        if (!isToolAllowedByConnectors(fc.name, scopedTools.scope, mcpBundle)) {
+        if (fc.name !== "read_run_artifact" && !isToolAllowedByConnectors(fc.name, scopedTools.scope, mcpBundle)) {
           const callId = fc.id || makeUid("tc");
           upsertToolRecord({
             id: callId,
@@ -6590,8 +7260,10 @@ export class WorkspaceDO {
                 allowedConnectors: scopedTools.scope,
                 taintedReasons: turnTaintedReasons,
                 citedSources: toolCtx.citedSources,
-                recentCallSignatures: repeatDetector.getHistory(),
-                loopContents: activeContents,
+                recentCallSignatures: (batchRepeatDetector || repeatDetector).getHistory(),
+                loopContents: batchContents,
+                compactionSummary: batchCompactionSummary || latestCompactionSummary,
+                partialText: gatheredText,
                 pendingCall: fc,
                 remainingCalls: callsList.slice(i + 1),
                 completedResponseParts: responseParts,
@@ -6757,6 +7429,39 @@ export class WorkspaceDO {
               },
             };
           }
+        } else if (fc.name === "read_run_artifact") {
+          const callId = fc.id || makeUid("tc");
+          const artRes = this.getRunArtifact(fc.args?.artifactId, {
+            runId: activeRunId,
+            offsetChars: fc.args?.offsetChars,
+            maxChars: fc.args?.maxChars,
+          });
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: fc.args || {},
+            status: artRes.ok ? "done" : "error",
+            summary: artRes.ok
+              ? `Read artifact ${artRes.artifactId} (${artRes.returnedChars}/${artRes.totalBytes} chars)`
+              : String(artRes.error || "Artifact not found"),
+            layerLabel: "Context · Run Artifact",
+            durationMs: 1,
+            addedCiteKeys: [],
+          });
+          this.appendDurableRunStep(activeRunId, {
+            round: curRound,
+            kind: "artifact",
+            toolName: fc.name,
+            status: artRes.ok ? "done" : "error",
+            summary: artRes.ok ? `Read ${artRes.artifactId}` : "Artifact missing",
+          });
+          outPart = {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: artRes },
+            },
+          };
         } else if (kbToolSet.has(fc.name)) {
           outPart = await runSingleKbCall(fc);
           this.appendDurableRunStep(activeRunId, { round: curRound, kind: "kb", toolName: fc.name, status: "done", summary: fc.name });
@@ -6777,6 +7482,7 @@ export class WorkspaceDO {
         }
         responseParts.push(outPart);
         if (takeoverPaused) {
+          const pausedLoopContents = [...batchContents, { role: "user", parts: responseParts }];
           const cp = buildLoopCheckpoint({
             jobId,
             runId: activeRunId,
@@ -6792,10 +7498,12 @@ export class WorkspaceDO {
             filterEnabled: toolCtx.filterEnabled,
             allowedConnectors: scopedTools.scope,
             systemInstruction,
-            loopContents: [...activeContents, { role: "user", parts: responseParts }],
+            loopContents: pausedLoopContents,
+            compactionSummary: batchCompactionSummary || latestCompactionSummary,
+            partialText: gatheredText,
             citedSources: toolCtx.citedSources,
             taintedReasons: turnTaintedReasons,
-            recentCallSignatures: repeatDetector.getHistory(),
+            recentCallSignatures: (batchRepeatDetector || repeatDetector).getHistory(),
             sandboxMode: normalizedSandboxMode,
             sandboxAutoRun: Boolean(sandboxAutoRun),
             sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
@@ -6815,7 +7523,7 @@ export class WorkspaceDO {
               ...cp,
               targetNodeId,
               fallbackModels,
-              loopContents: { messages: [...activeContents, { role: "user", parts: responseParts }], threadRole },
+              loopContents: { messages: pausedLoopContents, threadRole },
               toolCalls: records,
               traceSteps: traces,
               addedSources: sources,
@@ -6823,202 +7531,370 @@ export class WorkspaceDO {
             },
             takeover: takeoverPaused,
           });
-          return { paused: true, takeoverPaused: true };
+          return { paused: true, pausedForTakeover: true, takeoverPaused: true };
         }
       }
-      activeContents.push({ role: "user", parts: responseParts });
-      return { paused: false };
+      return { paused: false, responseParts };
     };
 
-    if (pendingCall) {
-      const batchRes = await handleCallsBatch([pendingCall, ...remainingCalls], round, completedResponseParts, forceDecision);
-      if (batchRes.paused) return { paused: true };
-      round += 1;
-      const resumedCp = buildLoopCheckpoint({
-        jobId,
-        runId: activeRunId,
-        kind,
-        threadId,
-        model: lastMeta.model,
-        requestedPrimaryModel: primaryModel,
-        thinkingLevel: lastMeta.thinkingLevel,
-        requestedLevel,
-        workerOffset,
-        threadRole,
-        topicScope: toolCtx.topicScope,
-        filterEnabled: toolCtx.filterEnabled,
-        allowedConnectors: scopedTools.scope,
-        systemInstruction,
-        loopContents: activeContents,
-        citedSources: toolCtx.citedSources,
-        taintedReasons: turnTaintedReasons,
-        recentCallSignatures: repeatDetector.getHistory(),
-        sandboxMode: normalizedSandboxMode,
-        sandboxAutoRun: Boolean(sandboxAutoRun),
-        sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
-        preferredRuntime,
-        isAutonomous,
-        round,
-        maxRounds,
-        sliceRounds: effectiveSliceRounds,
-      });
-      this.checkpointWorkerJob(jobId, resumedCp);
-      this.updateDurableRun(activeRunId, "running", { currentRound: round, modelUsed: lastMeta.model });
-    }
-
-    let roundsInSlice = 0;
-    for (let r = round; r < maxRounds; r++) {
-      if (signal?.aborted) throw new Error("Cancelled by user");
-      const gen = await this.callGeminiGenerateWithTools({
-        env: this.env,
-        model: primaryModel,
-        fallbackModels,
-        requestedLevel,
-        contents: activeContents,
-        systemInstruction,
-        toolDeclarations: allToolDeclarations,
-        signal,
-      });
-      lastMeta = { model: gen.model, fallbackFrom: gen.fallbackFrom, thinkingLevel: gen.thinkingLevel };
-      this.broadcast({ type: "job_meta", jobId, threadId, meta: lastMeta });
-
-      if (gen.functionCalls.length > 0 && r < maxRounds - 1) {
-        const repeatVerdict = repeatDetector.checkAndRecord(gen.functionCalls);
-        if (repeatVerdict.repeated) {
-          const loopMsg = `\n\n> **Loop Guard:** ${repeatVerdict.promptMessage}`;
-          upsertToolRecord({
-            id: makeUid("loop"),
-            name: repeatVerdict.toolName,
-            args: {},
-            status: "error",
-            summary: repeatVerdict.promptMessage.slice(0, 140),
-            layerLabel: "Loop Guard",
-            durationMs: 0,
-            addedCiteKeys: [],
-          });
-          this.appendDurableRunStep(activeRunId, {
-            round: r,
-            kind: "loop_guard",
-            toolName: repeatVerdict.toolName,
-            status: "stopped",
-            summary: repeatVerdict.promptMessage.slice(0, 200),
-          });
-          const outText = `${gen.text || ""}${loopMsg}`.trim();
-          this.broadcast({ type: "job_chunk", jobId, threadId, chunk: loopMsg });
-          await this.settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText: outText, meta: lastMeta, addedSources: sources, taintedReasons: turnTaintedReasons });
-          return { paused: false, loopStopped: true };
+    const fetcher = typeof this.env.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
+    const loopRes = await runManagedToolLoop({
+      keys: collectGeminiKeys(this.env),
+      primaryModel,
+      fallbackModels,
+      requestedLevel,
+      workerOffset,
+      cooldownTracker: this.cooldownTracker,
+      contents: initialMessages,
+      systemInstruction,
+      compactionSummary: latestCompactionSummary,
+      toolDeclarations: allToolDeclarations,
+      round,
+      maxRounds,
+      sliceRounds: effectiveSliceRounds,
+      alarmDelayMs: DEFAULT_WORKER_ALARM_DELAY_MS,
+      recentCallSignatures,
+      runId: activeRunId,
+      pendingCall,
+      remainingCalls,
+      completedResponseParts,
+      forceDecision,
+      saveArtifact: async (art) => this.saveRunArtifact({ ...art, runId: activeRunId }),
+      summarizeHistory: async ({ prompt, models }) => this.summarizeWorkerLoopHistory({ prompt, models, signal }),
+      isAborted: () => Boolean(signal?.aborted),
+      generateRound: async ({ step, effectiveLevel, contents, systemInstruction: sysInst, toolDeclarations }) =>
+        this.executeWorkerGeminiModelStep({
+          env: this.env,
+          step,
+          effectiveLevel,
+          contents,
+          systemInstruction: sysInst,
+          toolDeclarations,
+          primaryModel,
+          signal,
+        }),
+      streamFinalAnswer: async ({ step, effectiveLevel, contents, systemInstruction: sysInst, onChunk }) => {
+        const bodyObj = {
+          contents,
+          generationConfig: { thinkingConfig: { thinkingLevel: effectiveLevel } },
+        };
+        if (sysInst) {
+          bodyObj.systemInstruction = { parts: [{ text: sysInst }] };
         }
-        if (gen.content) activeContents.push(gen.content);
-        const batchRes = await handleCallsBatch(gen.functionCalls, r, [], null);
-        if (batchRes.paused) return { paused: true };
-        roundsInSlice += 1;
-
+        const invokeStream = async (useVertex) =>
+          fetcher(buildGeminiUrl(step.model, "streamGenerateContent", step.apiKey, { useVertex, altSse: true }), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal,
+            body: JSON.stringify(bodyObj),
+          });
+        let resp = await invokeStream(false);
+        if (!resp.ok && isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(resp.status)) {
+          resp = await invokeStream(true);
+        }
+        if (!resp.ok || !resp.body) {
+          const errBody = await resp.text().catch(() => "");
+          const err = new Error(errBody.slice(0, 300) || `Gemini HTTP ${resp.status}`);
+          err.status = resp.status;
+          throw err;
+        }
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        let streamedText = "";
+        while (true) {
+          if (signal?.aborted) break;
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop() || "";
+          for (const rawLine of lines) {
+            const ln = rawLine.replace(/\r$/, "");
+            if (!ln.startsWith("data:")) continue;
+            const payload = ln.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+            let obj;
+            try {
+              obj = JSON.parse(payload);
+            } catch {
+              continue;
+            }
+            const parts = obj?.candidates?.[0]?.content?.parts || [];
+            for (const p of parts) {
+              if (!p?.thought && typeof p?.text === "string" && p.text) {
+                streamedText += p.text;
+                onChunk?.(p.text);
+              }
+            }
+          }
+        }
+        if (signal?.aborted) throw new Error("Cancelled by user");
+        if (!streamedText) throw new Error("Gemini returned an empty stream");
+        return streamedText;
+      },
+      executeCallBatch: async ({ calls, round: curRound, isFirstResumed, completedResponseParts: compParts, forceDecision: batchDecision, activeContents: batchContents, compactionSummary: batchSummary, modelMeta, repeatDetector: batchRepeat }) => {
+        if (modelMeta) lastMeta = modelMeta;
+        if (typeof batchSummary === "string") latestCompactionSummary = batchSummary;
+        const batchOut = await handleCallsBatch(
+          calls,
+          curRound,
+          compParts || [],
+          isFirstResumed ? batchDecision : null,
+          batchContents,
+          latestCompactionSummary,
+          batchRepeat
+        );
+        if (batchOut.paused) {
+          return {
+            paused: true,
+            pausedForApproval: !batchOut.pausedForTakeover,
+            pausedForTakeover: Boolean(batchOut.pausedForTakeover),
+          };
+        }
+        return { paused: false, responseParts: batchOut.responseParts || [] };
+      },
+      onMeta: (m) => {
+        lastMeta = m;
+        const now = Date.now();
+        this.sql.exec(
+          "UPDATE jobs SET model_used = ?, fallback_from = ?, effective_thinking_level = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+          String(m.model || ""),
+          String(m.fallbackFrom || ""),
+          String(m.thinkingLevel || "HIGH"),
+          new Date(now).toISOString(),
+          now,
+          jobId
+        );
+        this.touchRunHeartbeat(activeRunId);
+        this.broadcast({ type: "job_meta", jobId, threadId, meta: m });
+      },
+      onChunk: (chunk) => {
+        if (!chunk) return;
+        if (gatheredText.length < MAX_JOB_TEXT_CHARS) {
+          gatheredText += String(chunk).slice(0, MAX_JOB_TEXT_CHARS - gatheredText.length);
+        }
+        this.broadcast({ type: "job_chunk", jobId, threadId, chunk });
+      },
+      onModelFallback: (info) => {
+        this.appendDurableRunStep(activeRunId, {
+          round: Number(info.round || 0),
+          kind: "model_fallback",
+          toolName: String(info.toModel || ""),
+          status: "done",
+          summary: `Fallback ${info.fromModel} -> ${info.toModel}: ${info.reason || "transient error"}`,
+          eventType: RUN_EVENT_TYPES.MODEL_FALLBACK,
+        });
+        this.updateDurableRun(activeRunId, "running", {
+          modelUsed: info.toModel,
+          fallbackFrom: info.fromModel,
+        });
+        this.broadcast({ type: "run_model_fallback", jobId, runId: activeRunId, threadId, ...info });
+      },
+      onContextCompacted: (info) => {
+        latestCompactionSummary = String(info.compactionSummary || "");
+        const summaryMsg = info.compacted
+          ? `Compacted ${info.foldedTurnCount} turns (${info.compactorModel || "fallback"})`
+          : `Offloaded ${info.offloadedCount} large tool outputs (${info.savedBytes}B saved)`;
+        this.appendDurableRunStep(activeRunId, {
+          round: Number(info.round || 0),
+          kind: "compaction",
+          toolName: info.compacted ? (info.compactorModel || "compactor") : "offload",
+          status: "done",
+          summary: summaryMsg,
+          eventType: RUN_EVENT_TYPES.CONTEXT_COMPACTED,
+        });
+        this.updateDurableRun(activeRunId, "running", { compactionSummary: latestCompactionSummary });
+        this.broadcast({ type: "run_context_compacted", jobId, runId: activeRunId, threadId, ...info });
+      },
+      onRoundCheckpoint: async (info) => {
+        const meta = info.meta || lastMeta;
+        latestCompactionSummary = String(info.compactionSummary || latestCompactionSummary);
         const cp = buildLoopCheckpoint({
           jobId,
           runId: activeRunId,
           kind,
           threadId,
-          model: lastMeta.model,
+          targetNodeId,
+          model: meta.model,
           requestedPrimaryModel: primaryModel,
-          thinkingLevel: lastMeta.thinkingLevel,
+          thinkingLevel: meta.thinkingLevel,
           requestedLevel,
           workerOffset,
           threadRole,
           topicScope: toolCtx.topicScope,
           filterEnabled: toolCtx.filterEnabled,
+          enableTools: enableTools !== false,
           allowedConnectors: scopedTools.scope,
           systemInstruction,
-          loopContents: activeContents,
+          loopContents: info.activeContents,
+          compactionSummary: latestCompactionSummary,
+          partialText: gatheredText,
           citedSources: toolCtx.citedSources,
           taintedReasons: turnTaintedReasons,
-          recentCallSignatures: repeatDetector.getHistory(),
+          toolCalls: records,
+          traceSteps: traces,
+          addedSources: sources,
+          recentCallSignatures: info.recentCallSignatures,
+          sandboxMode: normalizedSandboxMode,
+          isAutonomous,
+          round: info.round,
+          maxRounds,
+          sliceRounds: effectiveSliceRounds,
+          fallbackModels,
+        });
+        this.checkpointWorkerJob(jobId, cp);
+        this.updateDurableRun(activeRunId, "running", {
+          currentRound: info.round,
+          modelUsed: meta.model,
+          fallbackFrom: meta.fallbackFrom || "",
+          effectiveThinkingLevel: meta.thinkingLevel || "HIGH",
+          partialText: gatheredText,
+          compactionSummary: latestCompactionSummary,
+          checkpoint: cp,
+          toolCalls: records,
+          addedSources: sources,
+          taintedReasons: turnTaintedReasons,
+        });
+      },
+      onSlicePause: async (info) => {
+        if (typeof this.ctx.storage?.setAlarm !== "function") return false;
+        const meta = info.meta || lastMeta;
+        latestCompactionSummary = String(info.compactionSummary || latestCompactionSummary);
+        const cp = buildLoopCheckpoint({
+          jobId,
+          runId: activeRunId,
+          kind,
+          threadId,
+          targetNodeId,
+          model: meta.model,
+          requestedPrimaryModel: primaryModel,
+          thinkingLevel: meta.thinkingLevel,
+          requestedLevel,
+          workerOffset,
+          threadRole,
+          topicScope: toolCtx.topicScope,
+          filterEnabled: toolCtx.filterEnabled,
+          enableTools: enableTools !== false,
+          allowedConnectors: scopedTools.scope,
+          systemInstruction,
+          loopContents: info.activeContents,
+          compactionSummary: latestCompactionSummary,
+          partialText: gatheredText,
+          citedSources: toolCtx.citedSources,
+          taintedReasons: turnTaintedReasons,
+          toolCalls: records,
+          traceSteps: traces,
+          addedSources: sources,
+          recentCallSignatures: info.recentCallSignatures,
+          sandboxMode: normalizedSandboxMode,
+          isAutonomous,
+          round: info.round,
+          maxRounds,
+          sliceRounds: effectiveSliceRounds,
+          fallbackModels,
+        });
+        const nextSliceState = {
+          ...cp,
+          jobId,
+          kind,
+          threadId,
+          targetNodeId,
+          primaryModel,
+          fallbackModels,
+          requestedLevel,
+          workerOffset,
+          systemInstruction,
+          loopContents: { messages: info.activeContents, threadRole },
+          compactionSummary: latestCompactionSummary,
+          partialText: gatheredText,
+          toolCalls: records,
+          traceSteps: traces,
+          addedSources: sources,
+          round: info.round,
+          maxRounds,
+          sliceRounds: effectiveSliceRounds,
           sandboxMode: normalizedSandboxMode,
           sandboxAutoRun: Boolean(sandboxAutoRun),
           sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
           preferredRuntime,
           isAutonomous,
-          round: r + 1,
-          maxRounds,
-          sliceRounds: effectiveSliceRounds,
+          topicScope: toolCtx.topicScope,
+          filterEnabled: toolCtx.filterEnabled,
+          enableTools: enableTools !== false,
+          allowedConnectors: scopedTools.scope,
+          taintedReasons: turnTaintedReasons,
+          citedSources: toolCtx.citedSources,
+          recentCallSignatures: info.recentCallSignatures,
+        };
+        this.updateDurableRun(activeRunId, "running", {
+          currentRound: info.round,
+          modelUsed: meta.model,
+          fallbackFrom: meta.fallbackFrom || "",
+          compactionSummary: latestCompactionSummary,
+          checkpoint: cp,
+          pausedSlice: nextSliceState,
         });
-        this.checkpointWorkerJob(jobId, cp);
-        this.updateDurableRun(activeRunId, "running", { currentRound: r + 1, modelUsed: lastMeta.model });
-
-        const slicePlan = planWorkerSliceExecution({
-          round: r + 1,
-          maxRounds,
-          roundsExecutedInSlice: roundsInSlice,
-          sliceRounds: effectiveSliceRounds,
-          alarmDelayMs: DEFAULT_WORKER_ALARM_DELAY_MS,
+        await this.ctx.storage.setAlarm(info.slicePlan.nextAlarmAtMs);
+        return true;
+      },
+      onLoopGuardStop: async ({ verdict, round: loopRound, loopMsg }) => {
+        upsertToolRecord({
+          id: makeUid("loop"),
+          name: verdict.toolName,
+          args: {},
+          status: "error",
+          summary: verdict.promptMessage.slice(0, 140),
+          layerLabel: "Loop Guard",
+          durationMs: 0,
+          addedCiteKeys: [],
         });
-        if (slicePlan.pauseForSlice && typeof this.ctx.storage?.setAlarm === "function") {
-          const nextSliceState = {
-            ...cp,
-            jobId,
-            kind,
-            threadId,
-            targetNodeId,
-            primaryModel,
-            fallbackModels,
-            requestedLevel,
-            workerOffset,
-            systemInstruction,
-            loopContents: { messages: activeContents, threadRole },
-            toolCalls: records,
-            traceSteps: traces,
-            addedSources: sources,
-            round: r + 1,
-            maxRounds,
-            sliceRounds: effectiveSliceRounds,
-            sandboxMode: normalizedSandboxMode,
-            sandboxAutoRun: Boolean(sandboxAutoRun),
-            sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
-            preferredRuntime,
-            isAutonomous,
-            topicScope: toolCtx.topicScope,
-            filterEnabled: toolCtx.filterEnabled,
-            enableTools: enableTools !== false,
-            allowedConnectors: scopedTools.scope,
-            taintedReasons: turnTaintedReasons,
-            citedSources: toolCtx.citedSources,
-            recentCallSignatures: repeatDetector.getHistory(),
-          };
-          this.updateDurableRun(activeRunId, "running", {
-            currentRound: r + 1,
-            modelUsed: lastMeta.model,
-            pausedSlice: nextSliceState,
-          });
-          await this.ctx.storage.setAlarm(slicePlan.nextAlarmAtMs);
-          return { paused: false, sliced: true };
-        }
-        continue;
-      }
-
-      if (gen.text) {
-        this.broadcast({ type: "job_chunk", jobId, threadId, chunk: gen.text });
-        await this.settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText: gen.text, meta: lastMeta, addedSources: sources, taintedReasons: turnTaintedReasons });
-        return { paused: false };
-      }
-      break;
-    }
-
-    let fullText = "";
-    const streamMeta = await streamGeminiJob({
-      env: this.env,
-      contents: activeContents,
-      systemInstruction,
-      primaryModel,
-      fallbackModels,
-      requestedThinkingLevel: requestedLevel,
-      workerOffset,
-      signal,
-      onMeta: (m) => this.broadcast({ type: "job_meta", jobId, threadId, meta: m }),
-      onChunk: (chunk) => {
-        if (fullText.length < MAX_JOB_TEXT_CHARS) fullText += chunk.slice(0, MAX_JOB_TEXT_CHARS - fullText.length);
-        this.broadcast({ type: "job_chunk", jobId, threadId, chunk });
+        this.appendDurableRunStep(activeRunId, {
+          round: loopRound,
+          kind: "loop_guard",
+          toolName: verdict.toolName,
+          status: "stopped",
+          summary: verdict.promptMessage.slice(0, 200),
+        });
+        this.broadcast({ type: "job_chunk", jobId, threadId, chunk: loopMsg });
       },
     });
-    await this.settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText, meta: streamMeta, addedSources: sources, taintedReasons: turnTaintedReasons });
+
+    if (loopRes.pausedForApproval || loopRes.pausedForTakeover) {
+      return { paused: true, pausedForTakeover: Boolean(loopRes.pausedForTakeover) };
+    }
+    if (loopRes.sliced) {
+      return { paused: false, sliced: true };
+    }
+    if (loopRes.loopStopped) {
+      const outText = gatheredText || loopRes.text || "";
+      await this.settleCompletedWorkerJob({
+        jobId,
+        kind,
+        threadId,
+        targetNodeId,
+        fullText: outText,
+        meta: loopRes.meta || lastMeta,
+        addedSources: sources,
+        taintedReasons: turnTaintedReasons,
+      });
+      return { paused: false, loopStopped: true };
+    }
+    if (!loopRes.completed) {
+      throw loopRes.lastErr || new Error("All Gemini cascade attempts failed");
+    }
+
+    const finalText = gatheredText || loopRes.text || "";
+    await this.settleCompletedWorkerJob({
+      jobId,
+      kind,
+      threadId,
+      targetNodeId,
+      fullText: finalText,
+      meta: loopRes.meta || lastMeta,
+      addedSources: sources,
+      taintedReasons: turnTaintedReasons,
+    });
     return { paused: false };
   }
 
@@ -7118,6 +7994,7 @@ export class WorkspaceDO {
       kind,
       sandboxMode,
       primaryModel,
+      requestedLevel,
       maxSteps: maxRounds,
       sliceRounds,
     });
@@ -7174,6 +8051,7 @@ export class WorkspaceDO {
         }
       } finally {
         this.activeJobControllers.delete(jobId);
+        await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
       }
       return;
     }
@@ -7191,6 +8069,7 @@ export class WorkspaceDO {
         now,
         jobId
       );
+      this.touchRunHeartbeat(runId);
     };
 
     try {
@@ -7202,6 +8081,7 @@ export class WorkspaceDO {
         fallbackModels,
         requestedThinkingLevel: requestedLevel,
         workerOffset: Number(body.workerIndex || 0),
+        cooldownTracker: this.cooldownTracker,
         signal,
         onMeta: (m) => {
           const now = Date.now();
@@ -7214,6 +8094,11 @@ export class WorkspaceDO {
             now,
             jobId
           );
+          this.updateDurableRun(runId, "running", {
+            modelUsed: m.model,
+            fallbackFrom: m.fallbackFrom || "",
+            effectiveThinkingLevel: m.thinkingLevel || "HIGH",
+          });
           this.broadcast({ type: "job_meta", jobId, threadId, meta: m });
         },
         onChunk: (chunk) => {
@@ -7240,6 +8125,8 @@ export class WorkspaceDO {
           now,
           jobId
         );
+        this.appendDurableRunStep(runId, { kind: "error", toolName: "run", status: "failed", summary: msg.slice(0, 200) });
+        this.updateDurableRun(runId, "failed", { error: msg, pausedSlice: "" });
         this.broadcast({ type: "job_error", jobId, threadId, error: msg });
         this.addNotification({
           kind: "worker_error",
@@ -7247,9 +8134,12 @@ export class WorkspaceDO {
           title: "Background Job Failed",
           body: msg.slice(0, 160),
         });
+      } else {
+        this.cancelDurableRun(runId);
       }
     } finally {
       this.activeJobControllers.delete(jobId);
+      await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
     }
   }
 
@@ -7469,6 +8359,12 @@ export class WorkspaceDO {
     await this.loadCredentialVaultAsync().catch(() => {});
     const url = new URL(request.url);
     const pathname = url.pathname;
+    if (!this.bootReapDone) {
+      this.bootReapDone = true;
+      await this.reapOrphanedRunsAndDrainQueue({ onBoot: true, launchDrained: true }).catch(() => {});
+    } else if (pathname.startsWith("/api/edge/runs") || pathname.startsWith("/api/edge/jobs") || pathname.startsWith("/api/project/jobs")) {
+      await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
+    }
     if ((url.protocol === "https:" || url.protocol === "http:") && url.hostname !== "workspace.internal") {
       this.lastPublicOrigin = url.origin;
       if (this.getMeta("lastPublicOrigin", "") !== url.origin) {
@@ -8189,46 +9085,19 @@ export class WorkspaceDO {
         return jsonRes({ error: "promptText is required" }, 400);
       }
 
-      let jobId = String(body.clientJobId || "").trim();
-      if (!VALID_JOB_ID_RE.test(jobId) || this.getJob(jobId)) {
-        jobId = makeUid("job");
-      }
-      const nowMs = Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-      const primaryModel = String(body.primaryModel || body.model || DEFAULT_PRIMARY_TEXT_MODEL).slice(0, 80);
-      const reqLevel = String(body.thinkingLevel || "HIGH").slice(0, 24);
-      const threadId = String(body.threadId || "").slice(0, 80);
-
-      this.sql.exec(
-        `INSERT INTO jobs (job_id, thread_id, kind, status, text, model_used, effective_thinking_level, fallback_from, requested_thinking_level, tool_calls_json, added_sources_json, error, created_at, updated_at, updated_at_ms)
-         VALUES (?, ?, ?, 'running', '', ?, ?, '', ?, '[]', '[]', '', ?, ?, ?)`,
-        jobId,
-        threadId,
-        kind,
-        primaryModel,
-        reqLevel,
-        reqLevel,
-        nowIso,
-        nowIso,
-        nowMs
-      );
-
-      // Keep job table bounded
-      this.sql.exec(
-        "DELETE FROM jobs WHERE status != 'running' AND job_id NOT IN (SELECT job_id FROM jobs ORDER BY updated_at_ms DESC LIMIT 48)"
-      );
-
-      const ctrl = new AbortController();
-      this.activeJobControllers.set(jobId, ctrl);
       const jobPack = this.getActiveDomainPack(request.headers.get("x-domain-pack-id") || body.domainPackId || "");
       const workspaceTokens = await this.resolveMergedWorkspaceTokens(request, jobPack);
-      const runPromise = this.runBackgroundGeminiJob(jobId, body, ctrl.signal, workspaceTokens);
-      if (typeof this.ctx.waitUntil === "function") {
-        this.ctx.waitUntil(runPromise);
-      }
-
-      const job = this.getJob(jobId);
-      return jsonRes({ ok: true, ...job }, 202);
+      const enqueued = await this.enqueueOrStartWorkerJob({
+        jobId: String(body.clientJobId || "").trim(),
+        body,
+        threadId: String(body.threadId || "").slice(0, 80),
+        kind,
+        triggerSource: "manual",
+        domainPackId: jobPack.id,
+        workspaceTokens,
+        request,
+      });
+      return jsonRes({ ok: true, queued: Boolean(enqueued.queued), runId: enqueued.runId, ...enqueued.job }, 202);
     }
 
     if ((pathname === "/api/project/jobs" || pathname === "/api/edge/jobs") && request.method === "GET") {
@@ -8257,7 +9126,7 @@ export class WorkspaceDO {
       const jobId = jobCancelMatch[1];
       const job = this.getJob(jobId);
       if (!job) return jsonRes({ error: "Background job not found" }, 404);
-      if (job.status === "running" || job.status === "waiting_approval" || job.status === "paused_resumable" || job.status === "paused_browser_takeover") {
+      if (job.status === "queued" || job.status === "running" || job.status === "waiting_approval" || job.status === "paused_resumable" || job.status === "paused_browser_takeover") {
         const nowMs = Date.now();
         this.sql.exec(
           "UPDATE jobs SET status = 'cancelled', pending_tool_json = '', paused_state_json = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
@@ -8271,6 +9140,8 @@ export class WorkspaceDO {
         }
         this.cancelDurableRun(`run-${jobId}`);
         this.broadcast({ type: "job_cancelled", jobId, threadId: job.threadId });
+        await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
+        await this.scheduleNextAlarm().catch(() => {});
       }
       return jsonRes({ ok: true, ...this.getJob(jobId) });
     }
@@ -8389,12 +9260,14 @@ export class WorkspaceDO {
         kind: pausedState.kind || "chat",
         threadId: pausedState.threadId || "",
         targetNodeId: pausedState.targetNodeId || "",
-        primaryModel: pausedState.primaryModel || DEFAULT_PRIMARY_TEXT_MODEL,
+        primaryModel: pausedState.requestedPrimaryModel || pausedState.primaryModel || pausedState.model || DEFAULT_PRIMARY_TEXT_MODEL,
         fallbackModels: pausedState.fallbackModels || DEFAULT_FALLBACK_TEXT_MODELS,
         requestedLevel: pausedState.requestedLevel || "HIGH",
         workerOffset: pausedState.workerOffset || 0,
         systemInstruction: pausedState.systemInstruction || "",
         loopContents: { messages: pausedState.loopContents || [], threadRole: pausedState.threadRole || "worker" },
+        compactionSummary: pausedState.compactionSummary || "",
+        partialText: pausedState.partialText || r.text || "",
         toolCalls: pausedState.toolCalls || [],
         traceSteps: pausedState.traceSteps || [],
         addedSources: pausedState.addedSources || [],
@@ -8420,6 +9293,7 @@ export class WorkspaceDO {
         allowedConnectors: pausedState.allowedConnectors || [],
         taintedReasons: pausedState.taintedReasons || [],
         citedSources: pausedState.citedSources || null,
+        recentCallSignatures: Array.isArray(pausedState.recentCallSignatures) ? pausedState.recentCallSignatures : [],
         domainPackId: pausedState.domainPackId || "",
         workspaceTokens: await this.resolveMergedWorkspaceTokens(
           request,
@@ -8431,8 +9305,9 @@ export class WorkspaceDO {
         this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, errIso, Date.now(), jobId);
         this.updateDurableRun(resumeRunId, "failed", { error: msg, pausedSlice: "" });
         this.broadcast({ type: "job_error", jobId, threadId: pausedState.threadId || "", error: msg });
-      }).finally(() => {
+      }).finally(async () => {
         this.activeJobControllers.delete(jobId);
+        await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
       });
 
       if (typeof this.ctx.waitUntil === "function") {
@@ -9457,16 +10332,55 @@ export class WorkspaceDO {
     if (runEventsMatch && request.method === "GET") {
       const runId = runEventsMatch[1];
       if (!VALID_RUN_ID_RE.test(runId)) return jsonRes({ error: "Invalid runId" }, 400);
-      const afterSeq = Math.max(0, Number(url.searchParams.get("afterSeq")) || 0);
-      const run = this.getDurableRun(runId, { includeSteps: true, afterSeq });
+      const afterSeq = Math.max(0, Number(url.searchParams.get("afterSeq") || request.headers.get("Last-Event-ID")) || 0);
+      const limit = Math.max(1, Math.min(500, Number(url.searchParams.get("limit")) || 200));
+      const run = this.getDurableRun(runId, { includeSteps: true, afterSeq, limit });
       if (!run) return jsonRes({ error: "Run not found" }, 404);
       const steps = Array.isArray(run.steps) ? run.steps : [];
+      const events = this.listDurableRunEvents(runId, { afterSeq, limit });
       if (url.searchParams.get("format") === "json") {
-        return jsonRes({ ok: true, run, steps });
+        return jsonRes({ ok: true, run, steps, events });
+      }
+      const formatEventSse = (ev) => `id: ${ev.seq || 0}\nevent: ${ev.type || RUN_EVENT_TYPES.STEP}\ndata: ${JSON.stringify(ev)}\n\n`;
+      if (url.searchParams.get("stream") === "1" && !isTerminalRunState(run.status)) {
+        const { readable, writable } = new TransformStream();
+        const writer = writable.getWriter();
+        let closed = false;
+        const writeFrame = (text) => {
+          if (closed) return;
+          void writer.write(enc.encode(text)).catch(() => { closed = true; });
+        };
+        writeFrame(`event: run\ndata: ${JSON.stringify({ run })}\n\n`);
+        for (const ev of events) writeFrame(formatEventSse(ev));
+        const unsub = this.subscribeDurableRunEvents(runId, (ev) => {
+          writeFrame(formatEventSse(ev));
+          if (ev?.type === RUN_EVENT_TYPES.SETTLED || isTerminalRunState(ev?.status)) {
+            writeFrame(`event: done\ndata: ${JSON.stringify({ status: ev?.status || run.status, run: ev?.run || run })}\n\n`);
+            unsub();
+            if (!closed) {
+              closed = true;
+              void writer.close().catch(() => {});
+            }
+          }
+        });
+        request.signal?.addEventListener?.("abort", () => {
+          unsub();
+          if (!closed) {
+            closed = true;
+            void writer.close().catch(() => {});
+          }
+        }, { once: true });
+        return new Response(readable, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+          },
+        });
       }
       const chunks = [
         `event: run\ndata: ${JSON.stringify({ run })}\n\n`,
-        ...steps.map((step) => `event: step\ndata: ${JSON.stringify({ step })}\n\n`),
+        ...(events.length > 0 ? events.map(formatEventSse) : steps.map((step) => `id: ${step.seq}\nevent: step\ndata: ${JSON.stringify({ step })}\n\n`)),
         `event: done\ndata: ${JSON.stringify({ status: run.status, run })}\n\n`,
       ];
       return new Response(chunks.join(""), {
@@ -9476,6 +10390,23 @@ export class WorkspaceDO {
           "Cache-Control": "no-cache, no-transform",
         },
       });
+    }
+
+    const runArtifactGetMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})\/artifacts\/([a-zA-Z0-9._-]{4,80})$/);
+    if (runArtifactGetMatch && request.method === "GET") {
+      const [, runId, artifactId] = runArtifactGetMatch;
+      const art = this.getRunArtifact(artifactId, {
+        runId,
+        offsetChars: Number(url.searchParams.get("offsetChars")) || 0,
+        maxChars: Number(url.searchParams.get("maxChars")) || 8000,
+      });
+      return jsonRes(art, art.ok ? 200 : 404);
+    }
+
+    const runArtifactsListMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})\/artifacts$/);
+    if (runArtifactsListMatch && request.method === "GET") {
+      const runId = runArtifactsListMatch[1];
+      return jsonRes({ ok: true, runId, artifacts: this.listRunArtifacts(runId) });
     }
 
     const runCancelMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})\/cancel$/);
@@ -9491,6 +10422,8 @@ export class WorkspaceDO {
         this.sql.exec("UPDATE jobs SET status = 'cancelled', pending_tool_json = '', paused_state_json = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ?", new Date().toISOString(), Date.now(), run.jobId);
       }
       const cancelled = this.cancelDurableRun(runId);
+      await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
+      await this.scheduleNextAlarm().catch(() => {});
       return jsonRes({ ok: true, run: cancelled });
     }
 

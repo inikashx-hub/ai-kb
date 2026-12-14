@@ -4184,9 +4184,33 @@ def main() -> None:
             scored.append((raw_sim + cross_bonus, raw_sim, j, d2, shared, pair_dense))
 
         scored.sort(key=lambda x: x[0], reverse=True)
+        # DiskANN alpha-reachability pruning (RP-Tuning): prune redundant transitive shortcuts
+        # before capping at 5 neighbors so hubs don't crowd out diverse multi-hop bridges.
+        eff_alpha = 1.15
+        kept_scored = []
+        for cand in scored:
+            _sort_sc, raw_sim, j, d2, shared, used_dense = cand
+            if len(kept_scored) < 1:
+                kept_scored.append(cand)
+                continue
+            d_uv = max(1e-6, 1.0 - float(raw_sim))
+            occluded = False
+            for _ks, _kraw, w_idx, w_doc, _ksh, _kud in kept_scored:
+                if w_doc.get("doc_type") == "core" and d2.get("doc_type") != "core":
+                    continue
+                s_wv = float(neighbor_mat[w_idx][j])
+                if s_wv <= 0.0:
+                    continue
+                d_wv = max(1e-6, 1.0 - s_wv)
+                if eff_alpha * d_wv <= d_uv:
+                    occluded = True
+                    break
+            if not occluded:
+                kept_scored.append(cand)
+
         top_links = []
         same_stem_kept = 0
-        for _, raw_sim, j, d2, shared, used_dense in scored:
+        for _, raw_sim, j, d2, shared, used_dense in kept_scored:
             is_same_stem = bool(
                 d1["stem_norm"] and d1["stem_norm"] == d2["stem_norm"] and d1["subject"] == d2["subject"]
             )

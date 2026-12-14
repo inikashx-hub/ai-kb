@@ -9,6 +9,7 @@ export const AGENT_RUN_STATES = [
   'running',
   'paused_approval',
   'paused_browser_takeover',
+  'paused_resumable',
   'completed',
   'failed',
   'cancelled',
@@ -22,18 +23,33 @@ export const TERMINAL_RUN_STATES = new Set([
   'budget_exceeded',
 ]);
 
+export const RUN_EVENT_TYPES = {
+  CREATED: 'run_created',
+  QUEUED: 'run_queued',
+  STEP: 'run_step',
+  MODEL_FALLBACK: 'model_fallback',
+  CONTEXT_COMPACTED: 'context_compacted',
+  PAUSED: 'run_paused',
+  RESUMED: 'run_resumed',
+  STATE: 'run_state',
+  SETTLED: 'run_settled',
+};
+
 export const SANDBOX_MODES = new Set(['cloud_vm', 'browser_tier0']);
 export const DEFAULT_SANDBOX_MODE = 'cloud_vm';
 export const DEFAULT_MAX_RUN_STEPS = 16;
 export const MAX_ALLOWED_RUN_STEPS = 24;
 export const DEFAULT_RUN_SLICE_ROUNDS = 2;
 export const DEFAULT_WORKER_ALARM_DELAY_MS = 50;
+export const DEFAULT_MAX_CONCURRENT_RUNS = 4;
+export const DEFAULT_STALE_HEARTBEAT_MS = 90_000;
 
 const ALLOWED_TRANSITIONS = new Map([
-  ['queued', new Set(['running', 'cancelled', 'failed'])],
-  ['running', new Set(['running', 'paused_approval', 'paused_browser_takeover', 'completed', 'failed', 'cancelled', 'budget_exceeded'])],
-  ['paused_approval', new Set(['running', 'cancelled', 'failed'])],
-  ['paused_browser_takeover', new Set(['running', 'cancelled', 'failed'])],
+  ['queued', new Set(['running', 'paused_resumable', 'cancelled', 'failed'])],
+  ['running', new Set(['running', 'paused_approval', 'paused_browser_takeover', 'paused_resumable', 'completed', 'failed', 'cancelled', 'budget_exceeded'])],
+  ['paused_approval', new Set(['running', 'queued', 'paused_resumable', 'cancelled', 'failed'])],
+  ['paused_browser_takeover', new Set(['running', 'queued', 'paused_resumable', 'cancelled', 'failed'])],
+  ['paused_resumable', new Set(['running', 'queued', 'cancelled', 'failed'])],
   ['completed', new Set([])],
   ['failed', new Set([])],
   ['cancelled', new Set([])],
@@ -57,6 +73,11 @@ export function isTerminalRunState(state = '') {
   return TERMINAL_RUN_STATES.has(normalizeRunState(state));
 }
 
+export function isPausedRunState(state = '') {
+  const norm = normalizeRunState(state);
+  return norm === 'paused_approval' || norm === 'paused_browser_takeover' || norm === 'paused_resumable';
+}
+
 export function canTransitionRunState(fromState = 'queued', toState = 'running') {
   const from = normalizeRunState(fromState);
   const to = normalizeRunState(toState);
@@ -75,6 +96,72 @@ export function clampSliceRounds(raw, fallback = DEFAULT_RUN_SLICE_ROUNDS) {
   const num = Number(raw);
   if (!Number.isFinite(num)) return fallback;
   return Math.max(1, Math.min(8, Math.round(num)));
+}
+
+/**
+ * Determine whether a run marked `running` should be considered orphaned
+ * after an isolate eviction, crash, or stale heartbeat.
+ */
+export function isRunStaleHeartbeat(run = {}, {
+  nowMs = Date.now(),
+  staleAfterMs = DEFAULT_STALE_HEARTBEAT_MS,
+  hasActiveController = false,
+  hasScheduledSlice = false,
+} = {}) {
+  if (normalizeRunState(run?.status) !== 'running') return false;
+  if (hasActiveController) return false;
+  if (hasScheduledSlice) return false;
+  const lastBeat = Number(run?.heartbeatMs || run?.heartbeat_ms || run?.updatedAtMs || run?.updated_at_ms || 0);
+  if (!lastBeat) return true;
+  return nowMs - lastBeat >= Math.max(1000, Number(staleAfterMs) || DEFAULT_STALE_HEARTBEAT_MS);
+}
+
+/**
+ * Select waiting runs to admit into active execution slots in FIFO order,
+ * prioritizing crash-recovered `paused_resumable` runs ahead of fresh `queued` runs.
+ */
+export function selectRunnableQueueCandidates(runs = [], {
+  maxConcurrent = DEFAULT_MAX_CONCURRENT_RUNS,
+} = {}) {
+  const cap = Math.max(1, Math.min(16, Math.round(Number(maxConcurrent) || DEFAULT_MAX_CONCURRENT_RUNS)));
+  const list = Array.isArray(runs) ? runs : [];
+  let activeCount = 0;
+  const resumable = [];
+  const queued = [];
+
+  for (const r of list) {
+    const st = normalizeRunState(r?.status);
+    if (st === 'running') {
+      activeCount += 1;
+    } else if (st === 'paused_resumable') {
+      resumable.push(r);
+    } else if (st === 'queued') {
+      queued.push(r);
+    }
+  }
+
+  const availableSlots = Math.max(0, cap - activeCount);
+  if (availableSlots <= 0) {
+    return { activeCount, availableSlots: 0, selected: [] };
+  }
+
+  const byOrderAsc = (a, b) => {
+    const seqA = Number(a?.queueSeq ?? a?.queue_seq ?? 0);
+    const seqB = Number(b?.queueSeq ?? b?.queue_seq ?? 0);
+    if (seqA && seqB && seqA !== seqB) return seqA - seqB;
+    const tsA = Number(a?.updatedAtMs ?? a?.updated_at_ms ?? Date.parse(a?.createdAt || a?.created_at || 0)) || 0;
+    const tsB = Number(b?.updatedAtMs ?? b?.updated_at_ms ?? Date.parse(b?.createdAt || b?.created_at || 0)) || 0;
+    return tsA - tsB;
+  };
+
+  resumable.sort(byOrderAsc);
+  queued.sort(byOrderAsc);
+  const selected = [...resumable, ...queued].slice(0, availableSlots);
+  return {
+    activeCount,
+    availableSlots,
+    selected,
+  };
 }
 
 /**
@@ -137,6 +224,7 @@ export function formatRunStatusBadge(state = 'queued') {
   const norm = normalizeRunState(state);
   if (norm === 'running') return { label: 'RUNNING', tone: 'ok' };
   if (norm === 'queued') return { label: 'QUEUED', tone: 'warn' };
+  if (norm === 'paused_resumable') return { label: 'RESUMABLE', tone: 'warn' };
   if (norm === 'paused_approval' || norm === 'paused_browser_takeover') {
     return { label: norm === 'paused_browser_takeover' ? 'BROWSER CONTROL' : 'APPROVAL PAUSED', tone: 'warn' };
   }

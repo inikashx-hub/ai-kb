@@ -429,4 +429,186 @@ test('Phase 1: search_kb_hybrid & read_pack_section forward intent/subject/outco
   assert.equal(bridgeRes.toolResult.coherentUnits[0].viaBridge, true);
 });
 
+test('QBAT contextBudget dynamically scales topK, read_pack_section maxChars, and read_topic_mastery caps (qbat_lean vs qbat_expanded)', async () => {
+  const { buildMuveraProjectionTables, buildQueryMuveraFDE, packBinarySignWords, encodeBinarySignB64 } = await import(
+    '../web/lib/search-core.mjs'
+  );
+
+  const fdeTables = buildMuveraProjectionTables();
+  const makeUnit = (dim) => {
+    const v = new Float32Array(256);
+    v[dim % 256] = 1;
+    return v;
+  };
+  const qVec = makeUnit(0);
+  const fq = buildQueryMuveraFDE([qVec], fdeTables);
+  const scaleFq = (sim) => {
+    let maxAbs = 0;
+    for (let i = 0; i < fq.length; i++) maxAbs = Math.max(maxAbs, Math.abs(fq[i] * sim));
+    const s = Math.max(1e-6, maxAbs) / 127;
+    let bin = '';
+    for (let i = 0; i < fq.length; i++) {
+      const q = Math.max(-127, Math.min(127, Math.round((fq[i] * sim) / s)));
+      bin += String.fromCharCode(q < 0 ? q + 256 : q);
+    }
+    return { b: btoa(bin), s };
+  };
+
+  const topics = Array.from({ length: 8 }, (_, i) => ({
+    topic_key: `sbi-po/quant/t-${i}`,
+    topic_slug: `t-${i}`,
+    title: i === 0 ? 'Algebra Formulas' : `Topic ${i}`,
+    subject: 'quant',
+    keywords: i === 0 ? ['algebra', 'formulas'] : ['general'],
+    idx_path: `idx/t-${i}.json`,
+    l1_url: `https://cdn.example/_ai_bundles/topics/t-${i}.md`,
+    l1_rel_path: `_ai_bundles/topics/t-${i}.md`,
+  }));
+
+  const makeShardItems = (i) =>
+    Array.from({ length: 2 }, (_, j) => ({
+      doc_id: `doc-${i}-${j}`,
+      url: `https://cdn.example/_ai_bundles/packs/t-${i}-p${j + 1}.md`,
+      topic_key: `sbi-po/quant/t-${i}`,
+      subject: 'quant',
+      kind: 'subtopic',
+      title: `Pack ${i}-${j} [Part 1/1]`,
+      part_idx: 1,
+      total_parts: 1,
+      body_vocab: `algebra shared token ${i} ${j}`,
+    }));
+
+  const longPackText = Array.from({ length: 120 }, (_, i) =>
+    `### Q${i + 1}: Algebra Trap & Rule\nRemember algebra formula ${i + 1} with binomial identity and denominator check.\n`
+  ).join('\n');
+  const longMasteryText = Array.from({ length: 140 }, (_, i) =>
+    `## Concept ${i + 1}\nDetailed algebra mastery breakdown section ${i + 1} covering recurring errors and speed checks.\n`
+  ).join('\n');
+
+  const easyFde = topics.map((t, i) => ({
+    topic_key: t.topic_key,
+    subject: 'quant',
+    kind: 'topic_cluster',
+    ...scaleFq(i === 0 ? 0.94 : 0.12 + i * 0.04),
+  }));
+  const hardFde = topics.map((t, i) => ({
+    topic_key: t.topic_key,
+    subject: 'quant',
+    kind: 'topic_cluster',
+    ...scaleFq(0.50 + i * 0.003),
+  }));
+
+  const makeAdapters = (fdeList) => ({
+    getTopics: async () => topics,
+    loadMasteryMarkdown: async () => longMasteryText,
+    loadPackText: async () => longPackText,
+    getLoadedShards: () => topics.map((t, i) => ({ items: makeShardItems(i) })),
+    pipelineAdapters: {
+      isAborted: () => false,
+      loadBootstrap: async () => ({
+        catalog: { topics, general_shards: [], topic_graph: {} },
+        fdeRouter: { entries: fdeList },
+        fdeTables,
+        sessions: [],
+      }),
+      loadShards: async () => {},
+      getShard: (p) => {
+        const m = String(p || '').match(/t-(\d+)\.json/);
+        return m ? { items: makeShardItems(Number(m[1])) } : null;
+      },
+      getVecShard: () => null,
+      embedQuery: async () => [qVec],
+      filterCandidates: async () => null,
+    },
+  });
+
+  // 1. Easy single-cluster query -> qbat_lean (smaller topK, smaller maxChars in read_pack_section & read_topic_mastery)
+  const leanCtx = { citedSources: [], filterEnabled: false, qbatConfig: { enabled: true, mode: 'consistency' } };
+  const leanSearch = await executeKbToolCore(
+    'search_kb_hybrid',
+    { query: 'algebra shared token' },
+    leanCtx,
+    makeAdapters(easyFde)
+  );
+  assert.equal(leanSearch.toolResult.qbat?.active, true);
+  assert.equal(leanSearch.toolResult.qbat?.tierLabel, 'qbat_lean');
+  assert.ok(leanSearch.toolResult.effectiveTopK <= 3);
+  assert.ok(leanSearch.toolResult.results.length <= leanSearch.toolResult.effectiveTopK);
+  assert.equal(leanCtx.qbatInfo?.tierLabel, 'qbat_lean');
+
+  const leanPack = await executeKbToolCore(
+    'read_pack_section',
+    { urlOrDocId: 'https://cdn.example/_ai_bundles/packs/t-0-p1.md', query: 'algebra formula' },
+    leanCtx,
+    makeAdapters(easyFde)
+  );
+  assert.equal(leanPack.toolResult.qbatTier, 'qbat_lean');
+  assert.equal(leanPack.toolResult.maxCharsBudget, leanSearch.toolResult.qbat.contextBudget.perDocChars);
+  assert.ok(leanPack.toolResult.chars <= leanPack.toolResult.maxCharsBudget);
+  assert.ok(leanPack.toolResult.maxCharsBudget < 3500);
+
+  const leanMastery = await executeKbToolCore(
+    'read_topic_mastery',
+    { topicKey: 'sbi-po/quant/t-0', query: 'algebra mastery' },
+    leanCtx,
+    makeAdapters(easyFde)
+  );
+  assert.equal(leanMastery.toolResult.qbatTier, 'qbat_lean');
+  assert.equal(leanMastery.toolResult.maxCharsBudget, leanSearch.toolResult.qbat.contextBudget.perTopicRollupChars);
+  assert.ok(leanMastery.toolResult.chars <= leanMastery.toolResult.maxCharsBudget);
+
+  // 2. Hard equidistant boundary query -> qbat_expanded (larger topK & larger perDocChars/perTopicRollupChars)
+  const expandedCtx = { citedSources: [], filterEnabled: false, qbatConfig: { enabled: true, mode: 'consistency' } };
+  const expandedSearch = await executeKbToolCore(
+    'search_kb_hybrid',
+    { query: 'algebra shared token' },
+    expandedCtx,
+    makeAdapters(hardFde)
+  );
+  assert.equal(expandedSearch.toolResult.qbat?.active, true);
+  assert.equal(expandedSearch.toolResult.qbat?.tierLabel, 'qbat_expanded');
+  assert.ok(expandedSearch.toolResult.effectiveTopK > leanSearch.toolResult.effectiveTopK);
+  assert.ok(expandedSearch.toolResult.results.length > leanSearch.toolResult.results.length);
+
+  const expandedPack = await executeKbToolCore(
+    'read_pack_section',
+    { urlOrDocId: 'https://cdn.example/_ai_bundles/packs/t-0-p1.md', query: 'algebra formula' },
+    expandedCtx,
+    makeAdapters(hardFde)
+  );
+  assert.equal(expandedPack.toolResult.qbatTier, 'qbat_expanded');
+  assert.ok(expandedPack.toolResult.maxCharsBudget > leanPack.toolResult.maxCharsBudget);
+  assert.ok(expandedPack.toolResult.chars > leanPack.toolResult.chars);
+
+  const expandedMastery = await executeKbToolCore(
+    'read_topic_mastery',
+    { topicKey: 'sbi-po/quant/t-0', query: 'algebra mastery' },
+    expandedCtx,
+    makeAdapters(hardFde)
+  );
+  assert.equal(expandedMastery.toolResult.qbatTier, 'qbat_expanded');
+  assert.ok(expandedMastery.toolResult.maxCharsBudget > leanMastery.toolResult.maxCharsBudget);
+  assert.ok(expandedMastery.toolResult.chars > leanMastery.toolResult.chars);
+
+  // 3. Explicit args.maxChars override and non-QBAT fallback remain intact
+  const overridePack = await executeKbToolCore(
+    'read_pack_section',
+    { urlOrDocId: 'https://cdn.example/_ai_bundles/packs/t-0-p1.md', query: 'algebra formula', maxChars: 1400 },
+    leanCtx,
+    makeAdapters(easyFde)
+  );
+  assert.equal(overridePack.toolResult.maxCharsBudget, 1400);
+  assert.ok(overridePack.toolResult.chars <= 1400);
+
+  const noQbatPack = await executeKbToolCore(
+    'read_pack_section',
+    { urlOrDocId: 'https://cdn.example/_ai_bundles/packs/t-0-p1.md', query: 'algebra formula' },
+    { citedSources: [], qbatEnabled: false },
+    makeAdapters(easyFde)
+  );
+  assert.equal(noQbatPack.toolResult.maxCharsBudget, 4800);
+  assert.equal(noQbatPack.toolResult.qbatTier, '');
+});
+
+
 

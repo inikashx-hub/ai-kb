@@ -3,10 +3,20 @@
 
 export const MCP_PROTOCOL_LATEST = "2026-07-28";
 export const MCP_PROTOCOL_LEGACY = "2025-03-26";
+export const MCP_EXT_ASYNC_TASKS = "io.modelcontextprotocol/tasks";
+export const MCP_EXT_UI_APPS = "io.modelcontextprotocol/ui";
 
 const VALID_TASK_ID_RE = /^[a-zA-Z0-9._:-]{3,96}$/;
 const TERMINAL_TASK_STATUSES = new Set(["completed", "failed", "cancelled"]);
 const VALID_TASK_STATUSES = new Set(["working", "input_required", "completed", "failed", "cancelled"]);
+
+
+export function normalizeMcpProtocolVersion(rawVer, fallback = MCP_PROTOCOL_LATEST) {
+  const clean = String(rawVer || "").trim();
+  if (clean === MCP_PROTOCOL_LATEST) return MCP_PROTOCOL_LATEST;
+  if (clean === MCP_PROTOCOL_LEGACY) return MCP_PROTOCOL_LEGACY;
+  return fallback;
+}
 
 export function enforceAttestedExtensionPolicy(profile = {}, { attested = false, driftDetected = false } = {}) {
   const base = profile && typeof profile === "object" ? profile : {};
@@ -89,7 +99,8 @@ export function parseInitializeProtocolProfile(
   const supportsStateless =
     cleanTransport === "streamable_http" &&
     protocolVersion === MCP_PROTOCOL_LATEST &&
-    Boolean(caps.stateless);
+    caps.stateless !== false &&
+    !Boolean(caps.sessions || caps.stateful);
 
   const asyncTasks =
     protocolVersion === MCP_PROTOCOL_LATEST &&
@@ -181,6 +192,7 @@ export function isProtocolVersionMismatchError(errOrMsg) {
 
 export function shouldSkipInitializePerCall(conn = {}) {
   const transport = String(conn?.transport || "").trim().toLowerCase();
+  if (transport === "builtin") return true;
   const prof = conn?.protocolProfile && typeof conn.protocolProfile === "object" ? conn.protocolProfile : {};
   return Boolean(
     transport === "streamable_http" &&
@@ -191,6 +203,20 @@ export function shouldSkipInitializePerCall(conn = {}) {
 
 export function isValidMcpTaskId(taskId = "") {
   return VALID_TASK_ID_RE.test(String(taskId || "").trim());
+}
+
+export function extractMcpTaskHandle(payload = {}) {
+  const t = payload?.task && typeof payload.task === "object" ? payload.task : payload;
+  const taskId = String(t?.taskId || t?.id || "").trim();
+  const rawStatus = String(t?.status || "working").trim().toLowerCase();
+  const status = VALID_TASK_STATUSES.has(rawStatus) ? rawStatus : "working";
+  const pollIntervalMs = Math.max(25, Math.min(30_000, Number(t?.pollIntervalMs ?? t?.pollInterval) || 150));
+  return {
+    taskId,
+    status,
+    pollIntervalMs,
+    statusMessage: String(t?.statusMessage || t?.message || "").slice(0, 240),
+  };
 }
 
 export function normalizeMcpTaskRecord(raw = {}) {
@@ -347,9 +373,11 @@ export async function executeWithAsyncTaskPolling({
 
     if (TERMINAL_TASK_STATUSES.has(record.status)) {
       if (record.status === "completed") {
+        const taskRecord = { ...record, pollCount: poll };
         return {
           result: nextRaw.result || polled?.result || { content: [{ type: "text", text: "Async task completed." }] },
-          task: record,
+          task: taskRecord,
+          taskRecord,
         };
       }
       if (record.status === "cancelled") {
@@ -365,9 +393,9 @@ export async function executeWithAsyncTaskPolling({
   record = normalizeMcpTaskRecord({
     ...record,
     status: "failed",
-    statusMessage: "Async MCP task exceeded max poll attempts.",
+    statusMessage: `Async MCP task "${record.taskId}" timed out after ${maxAttempts} polls.`,
     updatedAt: new Date().toISOString(),
   });
   onTaskUpdate?.(record);
-  throw new Error(`Async MCP task "${record.taskId}" exceeded maximum polls.`);
+  throw new Error(`Async MCP task "${record.taskId}" timed out after ${maxAttempts} polls.`);
 }

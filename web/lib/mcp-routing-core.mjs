@@ -212,6 +212,7 @@ export function analyzeMcpEcosystem({
               right: `${list[j].name || list[j].id}:${tb.name}`,
               exactCollision: true,
               similarityPct: 100,
+              crossServer: true,
             });
             continue;
           }
@@ -226,12 +227,15 @@ export function analyzeMcpEcosystem({
               right: `${list[j].name || list[j].id}:${tb.name}`,
               exactCollision: false,
               similarityPct: simPct,
+              crossServer: true,
             });
           }
         }
       }
     }
   }
+
+  const crossServerCollisionCount = crossServerOverlaps.filter(o => o.exactCollision).length;
 
   return {
     topology: {
@@ -240,6 +244,18 @@ export function analyzeMcpEcosystem({
       totalTools,
       totalResources,
       overlapPairsCount: crossServerOverlaps.length,
+      crossServerCollisionCount,
+    },
+    delegation: {
+      sideThreadExternalTools: 0,
+      coordinatorTools: list.reduce(
+        (acc, c) => acc + ((c.enabledRoles || ["coordinator"]).includes("coordinator") ? (c.tools || []).length : 0),
+        0
+      ),
+      workerTools: list.reduce(
+        (acc, c) => acc + ((c.enabledRoles || ["worker"]).includes("worker") ? (c.tools || []).length : 0),
+        0
+      ),
     },
     crossServerOverlaps,
     routingPreview: retrieveMcpToolsForIntent({

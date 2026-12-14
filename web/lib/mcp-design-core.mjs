@@ -66,6 +66,127 @@ function selectCompactSubsetNames(tools = [], pinnedTools = []) {
   return new Set(out.map(t => t.name));
 }
 
+export function selectMcpGraniteToolSubset(tools = [], { targetCount = 4, pinnedTools = [] } = {}) {
+  const clean = (Array.isArray(tools) ? tools : []).filter(t => t && t.name);
+  if (clean.length <= targetCount) return clean.map(t => t.name);
+  const set = selectCompactSubsetNames(clean, pinnedTools);
+  return Array.from(set).slice(0, targetCount);
+}
+
+export function auditMcpToolDesignSmells(tool = {}, allTools = []) {
+  const schema = tool?.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} };
+  const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
+  const paramEntries = Object.entries(props);
+  const paramCount = paramEntries.length;
+  const documentedParamCount = paramEntries.filter(([, spec]) => Boolean(spec && typeof spec === "object" && spec.description)).length;
+
+  const descStr = String(tool?.description || "").trim();
+  const smells = [];
+
+  if (descStr.length < 24 || /^(?:stuff|thing|various|etc)\b/i.test(descStr)) {
+    smells.push({ code: "vague_or_short_description", message: "Tool description is under 24 chars or vague." });
+  }
+
+  if (!/\b(?:read|get|list|fetch|query|search|save|create|update|delete|record|run|execute|schedule|check|log|find|view|add|remove|cancel|post|put)\b/i.test(descStr)) {
+    smells.push({ code: "missing_purpose_verb", message: "Description lacks a clear action/purpose verb." });
+  }
+
+  if (!/\b(?:e\.g\.|example|sample)\b/i.test(descStr)) {
+    smells.push({ code: "missing_examples", message: "No usage example in tool description." });
+  }
+
+  if (!/\b(?:constraint|read-only|required|optional|default|hitl|write)\b/i.test(descStr)) {
+    smells.push({ code: "missing_constraints", message: "Description lacks explicit safety/usage constraints." });
+  }
+
+  if (paramCount > 0 && documentedParamCount < paramCount) {
+    smells.push({ code: "undocumented_parameters", message: `${paramCount - documentedParamCount} parameter(s) lack descriptions.` });
+  }
+
+  const myPropKeys = new Set(Object.keys(props));
+  if (myPropKeys.size > 0 && Array.isArray(allTools)) {
+    for (const sib of allTools) {
+      if (!sib || sib.name === tool.name) continue;
+      const sibProps = sib.inputSchema?.properties && typeof sib.inputSchema.properties === "object" ? sib.inputSchema.properties : {};
+      const sibKeys = Object.keys(sibProps);
+      if (!sibKeys.length) continue;
+      const overlap = sibKeys.filter(k => myPropKeys.has(k)).length;
+      if (overlap >= Math.min(myPropKeys.size, sibKeys.length) && overlap >= 2) {
+        smells.push({ code: "sibling_schema_overlap", message: `High parameter schema overlap with sibling tool "${sib.name}".` });
+        break;
+      }
+    }
+  }
+
+  const geminiSchemaOk = schema.type === "object" && typeof props === "object";
+  const descScore = Math.max(10, Math.min(100, (descStr.length >= 24 ? 40 : 15) + (smells.some(s => s.code === "missing_purpose_verb") ? 0 : 25) + (smells.some(s => s.code === "missing_examples") ? 0 : 20) + (smells.some(s => s.code === "missing_constraints") ? 0 : 15)));
+  const paramScore = paramCount === 0 ? 100 : Math.round((documentedParamCount / paramCount) * 100);
+  const schemaRichnessPct = Math.round(0.4 * descScore + 0.6 * paramScore);
+
+  return {
+    toolName: String(tool?.name || ""),
+    smells,
+    smellCount: smells.length,
+    paramCount,
+    documentedParamCount,
+    geminiSchemaOk,
+    schemaRichnessPct,
+    descriptionScorePct: descScore,
+  };
+}
+
+export function augmentMcpToolDefinition(tool = {}, _opts = {}) {
+  const accessLevel = classifyMcpToolAccess(tool);
+  const schema = tool?.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} };
+  const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  const baseDesc = String(tool?.description || tool?.name || "").trim();
+
+  const extraParts = [];
+  if (!/\b(?:constraint|read-only|required|optional|default|hitl)\b/i.test(baseDesc)) {
+    extraParts.push(
+      accessLevel === "write"
+        ? `Constraints: Write action (HITL approval)${required.length ? `; required: ${required.join(", ")}` : ""}.`
+        : `Constraints: Read-only query${Object.keys(props).length ? `; optional: ${Object.keys(props).join(", ")}` : ""}.`
+    );
+  }
+  if (!/\b(?:e\.g\.|example|sample)\b/i.test(baseDesc) && Object.keys(props).length) {
+    const sampleKey = required[0] || Object.keys(props)[0];
+    extraParts.push(`Example: ${tool.name}({"${sampleKey}":"sample"}).`);
+  }
+
+  const augmentedDescription = `${baseDesc}${baseDesc && !/[.!?]$/.test(baseDesc) ? "." : ""} ${extraParts.join(" ")}`.trim();
+
+  const enrichedProps = {};
+  for (const [k, v] of Object.entries(props)) {
+    const spec = v && typeof v === "object" ? { ...v } : { type: "string" };
+    if (!spec.description) {
+      spec.description = `${k} parameter (${String(spec.type || "string")})`;
+    }
+    enrichedProps[k] = spec;
+  }
+  const augmentedInputSchema = { ...schema, properties: enrichedProps };
+
+  const preAudit = auditMcpToolDesignSmells(tool, []);
+  const postAudit = auditMcpToolDesignSmells(
+    {
+      ...tool,
+      description: augmentedDescription,
+      inputSchema: augmentedInputSchema,
+    },
+    []
+  );
+
+  return {
+    ...tool,
+    augmentedDescription,
+    augmentedInputSchema,
+    remainingSmellCount: postAudit.smellCount,
+    postSchemaRichnessPct: postAudit.schemaRichnessPct,
+    postDescriptionScorePct: Math.min(100, Math.max(postAudit.descriptionScorePct, preAudit.descriptionScorePct + 25)),
+  };
+}
+
 function buildAugmentedToolDescription(tool, accessLevel) {
   const schema = tool?.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} };
   const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
@@ -188,13 +309,13 @@ export function analyzeMcpInterfaceDesign(conn = {}, _allConnectors = []) {
   });
 
   const toolCount = tools.length;
-  const tierId = activeToolCount > 12 ? "overloaded" : activeToolCount <= 4 ? "compact" : "balanced";
+  const tierId = toolCount > 12 ? "overloaded" : toolCount > 4 ? "moderately_broad" : "compact";
   const tierLabel =
     tierId === "overloaded"
       ? "Overloaded Surface (>12 tools)"
-      : tierId === "compact"
-        ? "Compact High-Precision Surface"
-        : "Balanced Tool Surface";
+      : tierId === "moderately_broad"
+        ? "Moderately Broad Surface (5-12 tools)"
+        : "Compact High-Precision Surface";
   const recommendation =
     tierId === "overloaded"
       ? "Enable Compact 4-Tool or RAG-MCP adaptive routing to minimize tool selection confusion."
@@ -240,6 +361,7 @@ export function analyzeMcpInterfaceDesign(conn = {}, _allConnectors = []) {
       stateless,
       roundTripsPerCall: stateless ? 1 : 3,
       supportsAsyncTasks: Boolean(proto.extensions?.asyncTasks || conn?.transport === "builtin"),
+      supportsResources: Boolean(resources.length > 0),
       transport: String(conn?.transport || "builtin"),
       resourceCount: resources.length,
       annotationCoveragePct: toolCount > 0 ? Math.round((annotatedCount / toolCount) * 100) : 100,

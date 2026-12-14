@@ -1604,6 +1604,242 @@ def is_meaningful_neighbor(nb: dict, is_chapter_exact: bool = False) -> bool:
     return sc >= 0.65 or (sc >= 0.60 and len(shared) >= 1)
 
 
+def alpha_prune_doc_neighbors(
+    neighbors: dict[str, list[dict]],
+    alpha: float = 1.15,
+    min_keep: int = 1,
+) -> dict[str, list[dict]]:
+    """
+    DiskANN / Vamana alpha-reachability pruning (RP-Tuning) on doc-level neighbors.
+    Removes redundant transitive shortcuts u -> v when an already-kept closer neighbor
+    w satisfies alpha * (1 - sim(w, v)) <= (1 - sim(u, v)), preserving 2-hop reachability
+    and angular diversity without hub bloat.
+    """
+    if not isinstance(neighbors, dict) or not neighbors:
+        return {}
+    eff_alpha = max(1.0, float(alpha or 1.15))
+    pair_sim: dict[tuple[str, str], float] = {}
+    for src_id, nb_list in neighbors.items():
+        if not isinstance(nb_list, list):
+            continue
+        for nb in nb_list:
+            if not isinstance(nb, dict):
+                continue
+            tgt_id = str(nb.get("doc_id") or "")
+            sc = float(nb.get("score", 0.0) or 0.0)
+            if not tgt_id or tgt_id == src_id or sc <= 0.0:
+                continue
+            if sc > pair_sim.get((src_id, tgt_id), 0.0):
+                pair_sim[(src_id, tgt_id)] = sc
+            if sc > pair_sim.get((tgt_id, src_id), 0.0):
+                pair_sim[(tgt_id, src_id)] = sc
+
+    pruned: dict[str, list[dict]] = {}
+    for src_id, nb_list in neighbors.items():
+        if not isinstance(nb_list, list) or len(nb_list) <= min_keep:
+            pruned[src_id] = list(nb_list) if isinstance(nb_list, list) else []
+            continue
+        ordered = sorted(
+            [nb for nb in nb_list if isinstance(nb, dict) and nb.get("doc_id")],
+            key=lambda x: float(x.get("score", 0.0) or 0.0),
+            reverse=True,
+        )
+        kept: list[dict] = []
+        for nb in ordered:
+            v_id = str(nb.get("doc_id") or "")
+            s_uv = float(nb.get("score", 0.0) or 0.0)
+            if len(kept) < min_keep:
+                kept.append(nb)
+                continue
+            d_uv = max(1e-6, 1.0 - s_uv)
+            v_is_core = v_id.startswith("core/") and not v_id.startswith("core/topic-mastery/")
+            occluded = False
+            for w_nb in kept:
+                w_id = str(w_nb.get("doc_id") or "")
+                w_is_core = w_id.startswith("core/") and not w_id.startswith("core/topic-mastery/")
+                if w_is_core and not v_is_core:
+                    continue
+                s_wv = pair_sim.get((w_id, v_id), 0.0)
+                if s_wv <= 0.0:
+                    continue
+                d_wv = max(1e-6, 1.0 - s_wv)
+                if eff_alpha * d_wv <= d_uv:
+                    occluded = True
+                    break
+            if not occluded:
+                kept.append(nb)
+        pruned[src_id] = kept
+    return pruned
+
+
+def compute_k_truss_graph(
+    undirected_adj: dict[str, dict[str, float]],
+) -> tuple[dict[tuple[str, str], int], dict[tuple[str, str], int]]:
+    """
+    Exact k-truss decomposition on an undirected graph.
+    Returns (truss_k_by_edge, triangle_support_by_edge) keyed by sorted (u, v) tuples.
+    k = 2 denotes a non-triangle edge; k >= 3 means every edge in that k-truss
+    participates in at least (k - 2) triangles within the subgraph.
+    """
+    from collections import deque
+
+    cur_nbrs: dict[str, set[str]] = defaultdict(set)
+    edges: set[tuple[str, str]] = set()
+    for u, nbr_map in (undirected_adj or {}).items():
+        for v, w in (nbr_map or {}).items():
+            if not u or not v or u == v or float(w or 0.0) <= 0.0:
+                continue
+            e = (u, v) if u < v else (v, u)
+            edges.add(e)
+            cur_nbrs[u].add(v)
+            cur_nbrs[v].add(u)
+
+    if not edges:
+        return {}, {}
+
+    tri_count: dict[tuple[str, str], int] = {}
+    for u, v in edges:
+        tri_count[(u, v)] = len(cur_nbrs[u] & cur_nbrs[v])
+
+    cur_sup = dict(tri_count)
+    truss_k: dict[tuple[str, str], int] = {e: 2 for e in edges}
+    active: set[tuple[str, str]] = set(edges)
+    k = 3
+
+    while active:
+        need = k - 2
+        q = deque(e for e in active if cur_sup[e] < need)
+        in_q = set(q)
+        while q:
+            e = q.popleft()
+            if e not in active:
+                continue
+            active.remove(e)
+            truss_k[e] = k - 1
+            u, v = e
+            cur_nbrs[u].discard(v)
+            cur_nbrs[v].discard(u)
+            common = cur_nbrs[u] & cur_nbrs[v]
+            for w in common:
+                e_uw = (u, w) if u < w else (w, u)
+                e_vw = (v, w) if v < w else (w, v)
+                for adj_e in (e_uw, e_vw):
+                    if adj_e in active:
+                        cur_sup[adj_e] -= 1
+                        if cur_sup[adj_e] < need and adj_e not in in_q:
+                            q.append(adj_e)
+                            in_q.add(adj_e)
+        if not active:
+            break
+        for e in active:
+            truss_k[e] = k
+        k += 1
+
+    return truss_k, tri_count
+
+
+def build_truss_alpha_pruned_topic_graph(
+    topic_edge_best: dict[str, dict[tuple[str, str], float]],
+    topic_key_set: set[str],
+    alpha: float = 1.15,
+    max_degree: int = 8,
+) -> tuple[dict[str, list[dict]], dict]:
+    """
+    Upgrade topic_graph with:
+    1) Pre-pruned k-truss cohesiveness (truss_k & triangle support per edge).
+    2) DiskANN alpha-reachability pruning (RP-Tuning) to eliminate redundant transitive
+       shortcuts and hub sprawl while protecting direct topic-to-topic edges from
+       synthetic shard hubs (patterns/compendiums).
+    """
+    eff_alpha = max(1.0, float(alpha or 1.15))
+    undirected_adj: dict[str, dict[str, float]] = defaultdict(dict)
+    raw_edge_count = 0
+
+    for src_k, edges_map in (topic_edge_best or {}).items():
+        for (_tgt_kind, tgt_val), sc in (edges_map or {}).items():
+            if not src_k or not tgt_val or src_k == tgt_val:
+                continue
+            score = float(sc or 0.0)
+            if score <= 0.0:
+                continue
+            raw_edge_count += 1
+            if score > undirected_adj[src_k].get(tgt_val, 0.0):
+                undirected_adj[src_k][tgt_val] = score
+            if score > undirected_adj[tgt_val].get(src_k, 0.0):
+                undirected_adj[tgt_val][src_k] = score
+
+    truss_k, tri_count = compute_k_truss_graph(undirected_adj)
+
+    topic_graph: dict[str, list[dict]] = {}
+    pruned_edge_count = 0
+    kept_edge_count = 0
+    max_truss = 2
+
+    for src_k, edges_map in sorted((topic_edge_best or {}).items()):
+        cands: list[tuple[str, str, float, int, int]] = []
+        for (tgt_kind, tgt_val), sc in (edges_map or {}).items():
+            e_key = (src_k, tgt_val) if src_k < tgt_val else (tgt_val, src_k)
+            tk = int(truss_k.get(e_key, 2))
+            tri = int(tri_count.get(e_key, 0))
+            cands.append((tgt_kind, tgt_val, float(sc), tk, tri))
+
+        # Process closest/strongest candidates first for DiskANN alpha-RNG pruning
+        cands.sort(key=lambda x: (x[2], x[3], x[4]), reverse=True)
+        kept: list[tuple[str, str, float, int, int]] = []
+
+        for tgt_kind, tgt_val, s_uv, tk, tri in cands:
+            if not kept:
+                kept.append((tgt_kind, tgt_val, s_uv, tk, tri))
+                continue
+            d_uv = max(1e-6, 1.0 - s_uv)
+            occluded = False
+            for w_kind, w_val, _s_uw, _wtk, _wtri in kept:
+                # Never allow synthetic general-shard hubs to alpha-prune direct topic-to-topic edges
+                if src_k in topic_key_set and tgt_kind == "topic_key" and w_kind != "topic_key":
+                    continue
+                s_wv = undirected_adj.get(w_val, {}).get(tgt_val, 0.0)
+                if s_wv <= 0.0:
+                    continue
+                d_wv = max(1e-6, 1.0 - s_wv)
+                if eff_alpha * d_wv <= d_uv:
+                    occluded = True
+                    break
+            if occluded:
+                pruned_edge_count += 1
+            else:
+                kept.append((tgt_kind, tgt_val, s_uv, tk, tri))
+
+        # Rank surviving edges by cohesiveness-aware score (k-truss + cosine)
+        kept.sort(
+            key=lambda x: (x[2] + 0.03 * max(0, x[3] - 2) + 0.015 * min(4, x[4]), x[2]),
+            reverse=True,
+        )
+        final_kept = kept[:max_degree]
+        kept_edge_count += len(final_kept)
+        for _tk, _tv, _sc, tk, _tri in final_kept:
+            if tk > max_truss:
+                max_truss = tk
+
+        topic_graph[src_k] = [
+            {
+                tgt_kind: tgt_val,
+                "score": round(float(sc), 3),
+                "truss": int(tk),
+                "triangles": int(tri),
+            }
+            for tgt_kind, tgt_val, sc, tk, tri in final_kept
+        ]
+
+    stats = {
+        "alpha": round(eff_alpha, 3),
+        "raw_edges": raw_edge_count,
+        "pruned_edges": pruned_edge_count,
+        "kept_edges": kept_edge_count,
+        "max_truss": max_truss,
+    }
+    return topic_graph, stats
+
+
 def aggregate_inter_urls(
     doc_ids: list[str],
     exclude_pack_url: str,
@@ -3492,7 +3728,8 @@ def build_sharded_search_and_muvera_vectors(
     """
     IDX_DIR.mkdir(parents=True, exist_ok=True)
     VECS_DIR.mkdir(parents=True, exist_ok=True)
-    neighbors = graph.get("neighbors", {})
+    raw_neighbors_map = graph.get("neighbors", {})
+    neighbors = alpha_prune_doc_neighbors(raw_neighbors_map, alpha=1.15, min_keep=1)
     chapter_neighbors = graph.get("chapter_neighbors", {})
     proj_tables = build_muvera_projections()
 
@@ -4054,10 +4291,11 @@ def build_sharded_search_and_muvera_vectors(
         if score > prev:
             topic_edge_best[src_key][k] = round(float(score), 3)
 
+    raw_neighbors = graph.get("neighbors", {})
     for u in index_units:
         src_tk = u["topic_key"] if (u["topic_key"] in topic_key_set and not u.get("is_compendium") and not u.get("is_kb_pattern")) else _general_shard_id(u)
         src_did = u.get("source_chat_rel") or u["doc_id"]
-        for nb in (neighbors.get(src_did) or [])[:6]:
+        for nb in (raw_neighbors.get(src_did) or [])[:8]:
             if not is_meaningful_neighbor(nb, is_chapter_exact=False):
                 continue
             nb_did = nb.get("doc_id", "")
@@ -4074,13 +4312,12 @@ def build_sharded_search_and_muvera_vectors(
             _rec_graph_edge(u["topic_key"], "shard_id", "patterns", 0.84)
             _rec_graph_edge("patterns", "topic_key", u["topic_key"], 0.84)
 
-    topic_graph: dict[str, list[dict]] = {}
-    for src_k, edges_map in sorted(topic_edge_best.items()):
-        sorted_edges = sorted(edges_map.items(), key=lambda x: x[1], reverse=True)[:8]
-        topic_graph[src_k] = [
-            {tgt_kind: tgt_val, "score": sc}
-            for (tgt_kind, tgt_val), sc in sorted_edges
-        ]
+    topic_graph, topic_graph_stats = build_truss_alpha_pruned_topic_graph(
+        topic_edge_best,
+        topic_key_set=topic_key_set,
+        alpha=1.15,
+        max_degree=8,
+    )
 
     entity_bridge = build_entity_bridge_index(index_units, topic_key_set)
 
@@ -4092,6 +4329,7 @@ def build_sharded_search_and_muvera_vectors(
         "total_units": len(index_units),
         "global_df": compact_global_df,
         "topic_graph": topic_graph,
+        "topic_graph_stats": topic_graph_stats,
         "entity_bridge": entity_bridge,
         "topics": topic_catalog_entries,
         "sessions": session_catalog_entries,

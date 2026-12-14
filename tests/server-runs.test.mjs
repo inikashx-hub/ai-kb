@@ -105,7 +105,95 @@ test('server-runs: persists >4 multi-step checkpoints, SSE replay afterSeq, paus
     const cancelled = store.cancelRun(run2.runId);
     assert.equal(cancelled.status, 'cancelled');
     assert.equal(store.listRuns({ limit: 10 }).length, 2);
+
+    // Unbounded agent_run_events pagination (>120 events)
+    const runLong = store.createRun({ runId: 'run-long-events', jobId: 'job-long-events' });
+    for (let i = 1; i <= 135; i++) {
+      store.appendStep(runLong.runId, { round: Math.floor(i / 4), kind: 'tool', toolName: 'search_kb_hybrid', summary: `Step ${i}` });
+    }
+    const page1 = store.getRunEvents(runLong.runId, { afterSeq: 0, limit: 60 });
+    assert.equal(page1.events.length, 60);
+    assert.equal(page1.hasMore, true);
+    assert.equal(page1.nextAfterSeq, page1.events[59].seq);
+    const page2 = store.getRunEvents(runLong.runId, { afterSeq: page1.nextAfterSeq, limit: 100 });
+    assert.equal(page2.events.length, 76); // 1 run_created + 135 steps = 136 total events
+    assert.equal(page2.hasMore, false);
+
+    // Run artifacts >8KB storage & paged slice retrieval
+    const bigBody = 'START-' + 'X'.repeat(14_000) + '-END';
+    const savedArt = store.saveArtifact({ artifactId: 'art-test-1', runId: runLong.runId, toolName: 'web_extract', round: 2, content: bigBody });
+    assert.equal(savedArt.ok, true);
+    assert.equal(savedArt.byteLength, bigBody.length);
+    const artPage1 = store.getArtifact('art-test-1', { runId: runLong.runId, offsetChars: 0, maxChars: 8000 });
+    assert.equal(artPage1.ok, true);
+    assert.equal(artPage1.hasMore, true);
+    assert.equal(artPage1.nextOffsetChars, 8000);
+    const artPage2 = store.getArtifact('art-test-1', { runId: runLong.runId, offsetChars: artPage1.nextOffsetChars, maxChars: 8000 });
+    assert.equal(artPage2.hasMore, false);
+    assert.equal(artPage1.content + artPage2.content, bigBody);
+    assert.equal(store.listArtifacts(runLong.runId).length, 1);
+
+    // runtime_kv_state persistence
+    store.setRuntimeKv('gemini_cooldowns', { preferredKeyIndex: 2, pairCooldowns: { 'gemini-4-hydrogen:0': Date.now() + 60_000 } });
+    assert.equal(store.getRuntimeKv('gemini_cooldowns')?.preferredKeyIndex, 2);
   } finally {
     store.close();
   }
 });
+
+test('server-runs: crash reaper recovers checkpointed running runs as paused_resumable, selects FIFO queue, and protects active runs during pruning', () => {
+  let fakeNow = 1_700_000_000_000;
+  const store = createAgentRunStore({
+    dbPath: ':memory:',
+    maxRuns: 8,
+    nowFn: () => fakeNow,
+  });
+  try {
+    const crashedWithCp = store.createRun({
+      runId: 'run-crashed-cp',
+      jobId: 'job-crashed-cp',
+      status: 'running',
+      checkpoint: { version: 2, round: 3, loopContents: [{ role: 'user', parts: [{ text: 'hi' }] }] },
+    });
+    assert.equal(crashedWithCp.status, 'running');
+
+    const crashedNoCp = store.createRun({
+      runId: 'run-crashed-nocp',
+      jobId: 'job-crashed-nocp',
+      status: 'running',
+    });
+
+    const queuedFirst = store.createRun({ runId: 'run-q-1', jobId: 'job-q-1', status: 'queued' });
+    fakeNow += 10;
+    const queuedSecond = store.createRun({ runId: 'run-q-2', jobId: 'job-q-2', status: 'queued' });
+
+    // Create 12 completed runs to force pruneOldRuns(>8)
+    for (let i = 0; i < 12; i++) {
+      fakeNow += 10;
+      const doneRun = store.createRun({ runId: `run-done-${i}`, jobId: `job-done-${i}`, status: 'running' });
+      store.updateRunState(doneRun.runId, 'completed', { text: 'done' });
+    }
+    // Active / queued runs must NEVER be evicted by pruneOldRuns
+    assert.equal(store.getRun(crashedWithCp.runId)?.status, 'running');
+    assert.equal(store.getRun(queuedFirst.runId)?.status, 'queued');
+    assert.equal(store.getRun(queuedSecond.runId)?.status, 'queued');
+
+    // Advance past stale threshold and reap
+    fakeNow += 120_000;
+    const reapRes = store.reapStaleRuns({ staleMs: 60_000 });
+    assert.equal(store.getRun(crashedWithCp.runId)?.status, 'paused_resumable');
+    assert.equal(store.getRun(crashedNoCp.runId)?.status, 'failed');
+    assert.equal(reapRes.resumableRuns.length, 1);
+    assert.equal(reapRes.resumableRuns[0].runId, 'run-crashed-cp');
+
+    // FIFO runnable selection prioritizes paused_resumable ahead of queued
+    const next = store.selectNextRunnable({ maxConcurrent: 2 });
+    assert.deepEqual(
+      next.selected.map(r => r.runId),
+      ['run-crashed-cp', 'run-q-1']
+    );
+  } finally {
+    store.close();
+  }
+});
+

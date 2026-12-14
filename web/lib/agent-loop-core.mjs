@@ -187,6 +187,416 @@ export function compactLoopContents(loopContents = [], maxTurns = 36) {
   return [];
 }
 
+export const DEFAULT_OFFLOAD_THRESHOLD_BYTES = 8192;
+export const DEFAULT_COMPACTION_TURN_THRESHOLD = 28;
+export const DEFAULT_COMPACTION_BYTE_THRESHOLD = 96_000;
+export const DEFAULT_COMPACTION_RECENT_TURNS = 10;
+export const DEFAULT_COMPACTION_MODEL = 'gemini-3.5-flash-lite';
+export const COMPACTION_FALLBACK_MODEL = 'gemini-4-hydrogen';
+
+export const READ_RUN_ARTIFACT_DECLARATION = {
+  name: 'read_run_artifact',
+  description:
+    'Read an offloaded large tool output stored as a run artifact (`[[OFFLOAD:artifactId ...]]`) when you need verbatim details beyond the inline digest.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      artifactId: { type: 'STRING', description: 'The artifactId shown inside [[OFFLOAD:artifactId ...]]' },
+      offsetChars: { type: 'INTEGER', description: 'Character offset to start reading from (default 0)' },
+      maxChars: { type: 'INTEGER', description: 'Maximum characters to return per page (default 8000, max 20000)' },
+    },
+    required: ['artifactId'],
+  },
+};
+
+function unwrapMessagesContainer(loopContents = []) {
+  if (Array.isArray(loopContents)) {
+    return {
+      isWrapped: false,
+      container: null,
+      messages: loopContents,
+    };
+  }
+  if (loopContents && typeof loopContents === 'object' && Array.isArray(loopContents.messages)) {
+    return {
+      isWrapped: true,
+      container: loopContents,
+      messages: loopContents.messages,
+    };
+  }
+  return {
+    isWrapped: false,
+    container: null,
+    messages: [],
+  };
+}
+
+function wrapMessagesContainer(messages, { isWrapped, container }) {
+  return isWrapped ? { ...container, messages } : messages;
+}
+
+export function estimateLoopContentsBytes(loopContents = []) {
+  const { messages } = unwrapMessagesContainer(loopContents);
+  let total = 0;
+  for (const turn of messages) {
+    if (!turn || typeof turn !== 'object') continue;
+    try {
+      total += JSON.stringify(turn).length;
+    } catch {
+      total += 512;
+    }
+  }
+  return total;
+}
+
+function makeOffloadMarker(artifactId, bytes) {
+  return `[[OFFLOAD:${artifactId} | ${bytes} bytes | call read_run_artifact("${artifactId}") to inspect full output]]`;
+}
+
+function defaultArtifactIdGen(prefix = 'art') {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}-${Date.now().toString(36)}-${rand}`;
+}
+
+/**
+ * Offload tool outputs / large turn parts exceeding `thresholdBytes` into externalizable
+ * artifact records and replace inline payloads with head+tail digests + `[[OFFLOAD:...]]`.
+ */
+export function offloadLargeToolOutputs(
+  loopContents = [],
+  {
+    thresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES,
+    runId = '',
+    nextIdFn = defaultArtifactIdGen,
+  } = {}
+) {
+  const capBytes = Math.max(1024, Number(thresholdBytes) || DEFAULT_OFFLOAD_THRESHOLD_BYTES);
+  const { isWrapped, container, messages } = unwrapMessagesContainer(loopContents);
+  const artifacts = [];
+  let savedBytes = 0;
+
+  const updatedMessages = messages.map((turn, turnIdx) => {
+    if (!turn || typeof turn !== 'object') return turn;
+    const parts = Array.isArray(turn.parts) ? turn.parts : [];
+    let turnMutated = false;
+    const nextParts = parts.map((part, partIdx) => {
+      if (!part || typeof part !== 'object') return part;
+
+      if (part.functionResponse && typeof part.functionResponse === 'object') {
+        const resp = part.functionResponse.response;
+        let serialized = '';
+        try {
+          serialized = typeof resp === 'string' ? resp : JSON.stringify(resp ?? {});
+        } catch {
+          serialized = String(resp || '');
+        }
+        if (serialized.includes('[[OFFLOAD:')) return part;
+        if (serialized.length <= capBytes) return part;
+
+        const artifactId = nextIdFn('art', turnIdx, partIdx);
+        const toolName = String(part.functionResponse.name || 'tool');
+        const head = serialized.slice(0, 800);
+        const tail = serialized.slice(-400);
+        const marker = makeOffloadMarker(artifactId, serialized.length);
+        const preview = `${head}\n... ${marker} ...\n${tail}`;
+        const existingResult = resp && typeof resp === 'object' && resp.result && typeof resp.result === 'object' ? resp.result : null;
+        const compactMeta = {};
+        if (existingResult) {
+          for (const k of ['ok', 'error', 'url', 'title', 'language', 'durationMs', 'path', 'runtime', 'denied']) {
+            if (existingResult[k] !== undefined) compactMeta[k] = existingResult[k];
+          }
+        }
+        artifacts.push({
+          artifactId,
+          runId: String(runId || ''),
+          toolName,
+          content: serialized,
+          bytes: serialized.length,
+          summaryPreview: serialized.slice(0, 280).replace(/\s+/g, ' '),
+        });
+        savedBytes += Math.max(0, serialized.length - preview.length);
+        turnMutated = true;
+        return {
+          ...part,
+          functionResponse: {
+            ...part.functionResponse,
+            response: {
+              result: {
+                ...compactMeta,
+                offloaded: true,
+                artifactId,
+                bytes: serialized.length,
+                preview,
+              },
+            },
+          },
+        };
+      }
+
+      if (typeof part.text === 'string' && !part.text.includes('[[OFFLOAD:') && part.text.length > capBytes * 2) {
+        const artifactId = nextIdFn('art', turnIdx, partIdx);
+        const serialized = part.text;
+        const marker = makeOffloadMarker(artifactId, serialized.length);
+        const stub = `${serialized.slice(0, 1200)}\n... ${marker} ...\n${serialized.slice(-400)}`;
+        artifacts.push({
+          artifactId,
+          runId: String(runId || ''),
+          toolName: String(turn.role || 'message'),
+          content: serialized,
+          bytes: serialized.length,
+          summaryPreview: serialized.slice(0, 280).replace(/\s+/g, ' '),
+        });
+        savedBytes += Math.max(0, serialized.length - stub.length);
+        turnMutated = true;
+        return { ...part, text: stub };
+      }
+
+      return part;
+    });
+    return turnMutated ? { ...turn, parts: nextParts } : turn;
+  });
+
+  return {
+    contents: wrapMessagesContainer(updatedMessages, { isWrapped, container }),
+    artifacts,
+    offloadedCount: artifacts.length,
+    savedBytes,
+  };
+}
+
+export function shouldCompactLoopHistory(
+  loopContents = [],
+  {
+    turnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD,
+    byteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD,
+  } = {}
+) {
+  const { messages } = unwrapMessagesContainer(loopContents);
+  const turnCount = messages.length;
+  const totalBytes = estimateLoopContentsBytes(messages);
+  const maxTurns = Math.max(8, Number(turnThreshold) || DEFAULT_COMPACTION_TURN_THRESHOLD);
+  const maxBytes = Math.max(12_000, Number(byteThreshold) || DEFAULT_COMPACTION_BYTE_THRESHOLD);
+  if (turnCount > maxTurns) {
+    return { shouldCompact: true, turnCount, totalBytes, reason: 'turn_threshold' };
+  }
+  if (totalBytes > maxBytes && turnCount > 6) {
+    return { shouldCompact: true, turnCount, totalBytes, reason: 'byte_threshold' };
+  }
+  return { shouldCompact: false, turnCount, totalBytes, reason: 'within_budget' };
+}
+
+function summarizeTurnPartsPlain(turn = {}) {
+  const role = String(turn?.role || 'user');
+  const parts = Array.isArray(turn?.parts) ? turn.parts : [];
+  const snippets = [];
+  for (const p of parts) {
+    if (!p || typeof p !== 'object') continue;
+    if (typeof p.text === 'string' && p.text.trim()) {
+      snippets.push(p.text.replace(/\s+/g, ' ').trim().slice(0, 500));
+    } else if (p.functionCall?.name) {
+      snippets.push(`call:${p.functionCall.name}(${stableJsonArgs(p.functionCall.args || {}, { maxStringLen: 160 })})`);
+    } else if (p.functionResponse?.name) {
+      let body = '';
+      try {
+        body = JSON.stringify(p.functionResponse.response ?? {});
+      } catch {
+        body = String(p.functionResponse.response || '');
+      }
+      snippets.push(`result:${p.functionResponse.name}=>${body.replace(/\s+/g, ' ').slice(0, 360)}`);
+    }
+  }
+  return `[${role}] ${snippets.join(' | ').slice(0, 900)}`;
+}
+
+export function buildRollingSummaryPrompt({ previousSummary = '', middleTurns = [] } = {}) {
+  const lines = (Array.isArray(middleTurns) ? middleTurns : []).map(summarizeTurnPartsPlain).filter(Boolean);
+  return [
+    'Update the compact rolling <session-summary> for an ongoing multi-step AI agent run.',
+    'Preserve ONLY factual state needed to continue without losing progress:',
+    '- Primary user goal and active constraints',
+    '- Completed tool actions, verified facts, file paths, artifact IDs (`[[OFFLOAD:...]]`), URLs, and citation keys `[S#]`',
+    '- Unresolved errors, blockers, or pending sub-tasks',
+    'Be concise (max 350 words). Output ONLY plain text inside a single `<session-summary>...</session-summary>` block.',
+    previousSummary ? `\nPrevious Summary:\n${String(previousSummary).trim().slice(0, 4000)}` : '',
+    `\nNew Turns To Fold In (${lines.length}):\n${lines.join('\n').slice(0, 18000)}`,
+  ].filter(Boolean).join('\n');
+}
+
+export function buildDeterministicFallbackSummary({ previousSummary = '', middleTurns = [] } = {}) {
+  const prevClean = String(previousSummary || '')
+    .replace(/^<session-summary>\s*/i, '')
+    .replace(/\s*<\/session-summary>$/i, '')
+    .trim();
+  const lines = (Array.isArray(middleTurns) ? middleTurns : [])
+    .slice(-14)
+    .map(summarizeTurnPartsPlain)
+    .filter(Boolean);
+  const merged = [
+    prevClean ? `Prior context:\n${prevClean.slice(0, 1800)}` : '',
+    lines.length ? `Earlier steps (${middleTurns.length} turns):\n- ${lines.join('\n- ')}` : '',
+  ].filter(Boolean).join('\n\n');
+  return `<session-summary>\n${merged.slice(0, 3600)}\n</session-summary>`;
+}
+
+/**
+ * Replace middle turns with a single rolling `<session-summary>` anchor while keeping the
+ * opening user prompt and the most recent `keepRecentTurns` turns verbatim (never splitting
+ * a functionCall turn from its matching functionResponse turn).
+ */
+export function applyRollingCompaction({
+  contents = [],
+  previousSummary = '',
+  summaryText = '',
+  keepRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS,
+} = {}) {
+  const { isWrapped, container, messages } = unwrapMessagesContainer(contents);
+  const recentCap = Math.max(4, Math.min(24, Number(keepRecentTurns) || DEFAULT_COMPACTION_RECENT_TURNS));
+  if (messages.length <= recentCap + 2) {
+    return {
+      contents: wrapMessagesContainer(messages, { isWrapped, container }),
+      compacted: false,
+      compactionSummary: previousSummary || '',
+      foldedTurnCount: 0,
+    };
+  }
+
+  let cutIdx = Math.max(1, messages.length - recentCap);
+  // Do not start the kept tail with a tool-response user turn whose model functionCall was cut off
+  while (cutIdx > 1) {
+    const firstKept = messages[cutIdx];
+    const hasFnResp = Array.isArray(firstKept?.parts) && firstKept.parts.some(p => Boolean(p?.functionResponse));
+    if (hasFnResp) {
+      cutIdx -= 1;
+    } else {
+      break;
+    }
+  }
+  if (cutIdx <= 1) {
+    return {
+      contents: wrapMessagesContainer(messages, { isWrapped, container }),
+      compacted: false,
+      compactionSummary: previousSummary || '',
+      foldedTurnCount: 0,
+    };
+  }
+
+  const headTurns = messages
+    .slice(0, cutIdx)
+    .filter(t => !(Array.isArray(t?.parts) && typeof t.parts[0]?.text === 'string' && (t.parts[0].text.startsWith('<session-summary>') || t.parts[0].text === 'Continuing task from compacted session state.')));
+  const firstGoalTurn = headTurns[0] && headTurns[0].role === 'user' ? headTurns[0] : null;
+  const middleTurns = firstGoalTurn ? headTurns.slice(1) : headTurns;
+  const cleanSummary = String(summaryText || '').trim();
+  const normalizedSummary = cleanSummary
+    ? (cleanSummary.includes('<session-summary>') ? cleanSummary : `<session-summary>\n${cleanSummary}\n</session-summary>`)
+    : buildDeterministicFallbackSummary({ previousSummary, middleTurns });
+
+  const tailTurns = messages.slice(cutIdx);
+  const nextMessages = [];
+  if (firstGoalTurn) nextMessages.push(firstGoalTurn);
+  if (tailTurns[0]?.role === 'model') {
+    if (firstGoalTurn) {
+      nextMessages.push({
+        role: 'model',
+        parts: [{ text: 'Continuing task from compacted session state.' }],
+      });
+    }
+    nextMessages.push({
+      role: 'user',
+      parts: [{ text: `${normalizedSummary}` }],
+    });
+  } else {
+    nextMessages.push({
+      role: 'model',
+      parts: [{ text: `${normalizedSummary}` }],
+    });
+  }
+  for (const t of tailTurns) {
+    nextMessages.push(t);
+  }
+
+  return {
+    contents: wrapMessagesContainer(nextMessages, { isWrapped, container }),
+    compacted: true,
+    compactionSummary: normalizedSummary,
+    foldedTurnCount: middleTurns.length,
+  };
+}
+
+/**
+ * Full two-stage pre-round / pre-checkpoint compactor:
+ * Stage 1: Offload >8KB tool outputs into artifacts (`[[OFFLOAD:...]]`).
+ * Stage 2: If turn count or bytes exceed threshold, fold middle history via LLM rolling summary.
+ */
+export async function prepareCompactedLoopContext({
+  contents = [],
+  compactionSummary = '',
+  runId = '',
+  thresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES,
+  turnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD,
+  byteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD,
+  keepRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS,
+  nextIdFn = defaultArtifactIdGen,
+  saveArtifactFn = null,
+  summarizeFn = null,
+} = {}) {
+  const offloadRes = offloadLargeToolOutputs(contents, { thresholdBytes, runId, nextIdFn });
+  if (offloadRes.artifacts.length > 0 && typeof saveArtifactFn === 'function') {
+    for (const art of offloadRes.artifacts) {
+      await saveArtifactFn(art);
+    }
+  }
+
+  let activeContents = offloadRes.contents;
+  let activeSummary = String(compactionSummary || '');
+  let compacted = false;
+  let compactorModel = '';
+  let foldedTurnCount = 0;
+
+  const check = shouldCompactLoopHistory(activeContents, { turnThreshold, byteThreshold });
+  if (check.shouldCompact) {
+    const { messages } = unwrapMessagesContainer(activeContents);
+    const keepCount = Math.max(4, Math.min(24, Number(keepRecentTurns) || DEFAULT_COMPACTION_RECENT_TURNS));
+    const middleTurns = messages.slice(1, Math.max(1, messages.length - keepCount));
+    let summaryText = '';
+    if (typeof summarizeFn === 'function' && middleTurns.length > 0) {
+      const prompt = buildRollingSummaryPrompt({ previousSummary: activeSummary, middleTurns });
+      try {
+        const res = await summarizeFn({
+          prompt,
+          models: [DEFAULT_COMPACTION_MODEL, COMPACTION_FALLBACK_MODEL],
+        });
+        if (typeof res === 'string') {
+          summaryText = res.trim();
+        } else if (res && (typeof res.text === 'string' || typeof res.summary === 'string')) {
+          summaryText = String(res.text ?? res.summary ?? '').trim();
+          compactorModel = String(res.model || DEFAULT_COMPACTION_MODEL);
+        }
+      } catch {}
+    }
+    const rolled = applyRollingCompaction({
+      contents: activeContents,
+      previousSummary: activeSummary,
+      summaryText,
+      keepRecentTurns: keepCount,
+    });
+    activeContents = rolled.contents;
+    activeSummary = rolled.compactionSummary;
+    compacted = rolled.compacted;
+    foldedTurnCount = rolled.foldedTurnCount;
+  }
+
+  return {
+    contents: activeContents,
+    compactionSummary: activeSummary,
+    offloadedArtifacts: offloadRes.artifacts,
+    offloadedCount: offloadRes.offloadedCount,
+    savedBytes: offloadRes.savedBytes,
+    compacted,
+    foldedTurnCount,
+    compactorModel,
+  };
+}
+
 /**
  * Build a portable per-round checkpoint object stored on `jobs` & `agent_runs`
  * after EVERY tool round (so Express restarts and Worker alarms resume from the
@@ -210,6 +620,7 @@ export function buildLoopCheckpoint({
   allowedConnectors = [],
   systemInstruction = '',
   loopContents = [],
+  compactionSummary = '',
   citedSources = [],
   taintedReasons = [],
   toolCalls = [],
@@ -246,6 +657,7 @@ export function buildLoopCheckpoint({
     allowedConnectors: Array.isArray(allowedConnectors) ? [...allowedConnectors] : [],
     systemInstruction: String(systemInstruction || '').slice(0, 60_000),
     loopContents: compactLoopContents(loopContents),
+    compactionSummary: String(compactionSummary || '').slice(0, 8000),
     citedSources: Array.isArray(citedSources) ? citedSources.slice(0, 32).map(s => ({ ...s })) : [],
     taintedReasons: Array.isArray(taintedReasons) ? Array.from(new Set(taintedReasons)).slice(0, 24) : [],
     toolCalls: Array.isArray(toolCalls) ? toolCalls.slice(0, 48).map(t => ({ ...t })) : [],

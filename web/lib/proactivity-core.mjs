@@ -109,6 +109,7 @@ export function normalizeProactivityCalibration(raw = {}) {
     acceptedCount: Math.max(0, Number.parseInt(String(src.acceptedCount ?? 0), 10) || 0),
     deferredCount: Math.max(0, Number.parseInt(String(src.deferredCount ?? 0), 10) || 0),
     dismissedCount: Math.max(0, Number.parseInt(String(src.dismissedCount ?? 0), 10) || 0),
+    consecutiveDismissals: Math.max(0, Number.parseInt(String(src.consecutiveDismissals ?? 0), 10) || 0),
     lastFeedbackAtMs: Math.max(0, Number(src.lastFeedbackAtMs) || 0),
   };
 }
@@ -179,7 +180,11 @@ export function resolveCurrentFocusState({
   if (dndEnabled) return "dnd";
   if (voiceActive) return "active_voice";
   if (quizActive || (activeMode === "studio" && studioSubMode === "quiz")) return "active_quiz";
-  if (activeMode === "calc" && calcPhase && !["idle", "setup", "results", "summary"].includes(String(calcPhase))) {
+  if (
+    (activeMode === "calc" || (activeMode === "studio" && studioSubMode === "calc")) &&
+    calcPhase &&
+    !["idle", "setup", "results", "summary"].includes(String(calcPhase))
+  ) {
     return "active_calc";
   }
   return "idle";
@@ -190,15 +195,17 @@ export function recordInterventionFeedback(cal = {}, outcome = "", nowMs = Date.
   const act = String(outcome || "").trim().toLowerCase();
   if (act === "accepted") {
     next.acceptedCount += 1;
+    next.consecutiveDismissals = 0;
     next.trustScore = Number(Math.min(1.0, next.trustScore + 0.04).toFixed(3));
     next.interruptionSensitivity = Number(Math.max(0.5, next.interruptionSensitivity - 0.06).toFixed(3));
   } else if (act === "deferred") {
     next.deferredCount += 1;
-    next.interruptionSensitivity = Number(Math.min(2.2, next.interruptionSensitivity + 0.03).toFixed(3));
+    next.interruptionSensitivity = Number(Math.min(2.5, next.interruptionSensitivity + 0.03).toFixed(3));
   } else if (act === "dismissed") {
     next.dismissedCount += 1;
+    next.consecutiveDismissals += 1;
     next.trustScore = Number(Math.max(0.15, next.trustScore - 0.06).toFixed(3));
-    next.interruptionSensitivity = Number(Math.min(2.4, next.interruptionSensitivity + 0.12).toFixed(3));
+    next.interruptionSensitivity = Number(Math.min(2.5, next.interruptionSensitivity + 0.18).toFixed(3));
   }
   next.lastFeedbackAtMs = Number(nowMs) || Date.now();
   return next;
@@ -209,6 +216,7 @@ export function evaluateProactiveIntervention({
   focusState = "idle",
   calibration = {},
   recentDecisions = [],
+  historySignals = {},
   nowMs = Date.now(),
 } = {}) {
   const cal = normalizeProactivityCalibration(calibration);
@@ -216,6 +224,21 @@ export function evaluateProactiveIntervention({
   const cand = candidate && typeof candidate === "object" ? candidate : {};
   const cooldownMs = Math.max(1, Number(cand.cooldownHours) || 12) * 3_600_000;
   const audit = Array.isArray(recentDecisions) ? recentDecisions : [];
+
+  const topicKey = String(cand.topicKey || "").trim().toLowerCase();
+  const recentPracticedTopics = historySignals?.recentPracticedTopics || {};
+  const lastPracticedMs = Number(recentPracticedTopics[topicKey] || 0);
+  if (lastPracticedMs > 0 && (nowMs - lastPracticedMs) < 6 * 3_600_000) {
+    return {
+      decision: "ABSTAIN",
+      netValue: Number((-0.1).toFixed(3)),
+      expectedUtility: Number((cand.expectedUtility ?? 0.72).toFixed(3)),
+      interruptionCost: 0.18,
+      optionValueOfWaiting: 0.05,
+      staleReason: "already_practiced",
+      rationale: `Abstained: "${cand.topicKey}" was practiced recently (${Math.round((nowMs - lastPracticedMs) / 3_600_000)}h ago).`,
+    };
+  }
 
   const duplicateHit = audit.find(d => {
     if (!d) return false;
@@ -244,7 +267,7 @@ export function evaluateProactiveIntervention({
   const postureMult = cal.posture === "conservative" ? 1.35 : cal.posture === "proactive" ? 0.72 : 1.0;
   const interruptionCost = Number((focusBaseCost * cal.interruptionSensitivity * postureMult).toFixed(3));
   const optionValueOfWaiting = Number(
-    (["dnd", "active_voice", "active_quiz", "active_calc"].includes(cleanFocus) ? 0.22 : 0.05).toFixed(3)
+    (["dnd", "active_voice", "active_quiz", "active_calc"].includes(cleanFocus) ? 0.38 : 0.05).toFixed(3)
   );
   const netValue = Number((expectedUtility - interruptionCost - optionValueOfWaiting).toFixed(3));
 
@@ -255,20 +278,20 @@ export function evaluateProactiveIntervention({
       expectedUtility,
       interruptionCost,
       optionValueOfWaiting,
-      staleReason: "cooldown_or_duplicate",
+      staleReason: "cooldown_active",
       rationale: `Abstained: "${cand.title || cand.id}" triggered within ${cand.cooldownHours || 12}h cooldown window.`,
     };
   }
 
   if (cleanFocus === "dnd" || cal.dndEnabled) {
-    const canQueue = cand.deliverableToOutbox !== false && expectedUtility >= 0.45;
+    const canQueue = Boolean(cand.deliverableToOutbox) && expectedUtility >= 0.7;
     return {
       decision: canQueue ? "QUEUE_OUTBOX_SILENT" : "ABSTAIN",
       netValue,
       expectedUtility,
       interruptionCost,
       optionValueOfWaiting,
-      staleReason: canQueue ? "dnd_silent_outbox" : "dnd_low_utility",
+      staleReason: canQueue ? "dnd_silent_outbox" : "dnd_suppressed",
       rationale: canQueue
         ? "Deep Focus / DND active: silently queued into Outbox without interrupting."
         : "Deep Focus / DND active: abstained due to high interruption cost.",
@@ -276,9 +299,9 @@ export function evaluateProactiveIntervention({
   }
 
   if (["active_quiz", "active_calc", "active_voice"].includes(cleanFocus)) {
-    const canQueue = cand.deliverableToOutbox !== false && expectedUtility >= 0.5;
+    const canQueue = cand.deliverableToOutbox === true && expectedUtility >= 0.5;
     return {
-      decision: canQueue ? "QUEUE_OUTBOX_SILENT" : "ABSTAIN",
+      decision: canQueue ? "QUEUE_OUTBOX_SILENT" : "DEFER_WAIT",
       netValue,
       expectedUtility,
       interruptionCost,
@@ -286,7 +309,7 @@ export function evaluateProactiveIntervention({
       staleReason: canQueue ? `deferred_from_${cleanFocus}` : `suppressed_in_${cleanFocus}`,
       rationale: canQueue
         ? `User in ${cleanFocus}: deferred silently to Outbox rather than breaking flow.`
-        : `User in ${cleanFocus}: abstained to preserve cognitive flow.`,
+        : `User in ${cleanFocus}: deferred waiting for task completion.`,
     };
   }
 
@@ -357,7 +380,7 @@ function evaluateCueMatch(intention, studyState = {}, nowMs = Date.now()) {
   if (intention.triggerType === "mock_dip") {
     const dips = mocks.filter(m => {
       const pct = Number(m?.accuracyPct ?? m?.accuracy ?? m?.scorePct ?? m?.score ?? 100);
-      const label = `${m?.title || ""} ${m?.section || ""} ${m?.subject || ""}`;
+      const label = `${m?.title || m?.exam || ""} ${m?.section || ""} ${m?.subject || ""} ${m?.weakest_area || ""}`;
       return Number.isFinite(pct) && pct < intention.threshold && (!re || re.test(label) || /mock|prelims|mains/i.test(label));
     });
     const matched = dips.length > 0;
@@ -450,8 +473,8 @@ export function normalizeStudyTelemetrySnapshot(raw = {}, nowMs = Date.now()) {
           ? {
               subject: String(m.subject || "").slice(0, 60),
               topic: String(m.topic || "").slice(0, 80),
-              tag: String(m.tag || "").slice(0, 80),
-              note: String(m.note || "").slice(0, 180),
+              tag: String(m.tag || m.error || "").slice(0, 80),
+              note: String(m.note || m.action || "").slice(0, 180),
               title: String(m.title || "").slice(0, 120),
             }
           : null
@@ -463,9 +486,10 @@ export function normalizeStudyTelemetrySnapshot(raw = {}, nowMs = Date.now()) {
     .map(m =>
       m && typeof m === "object"
         ? {
-            title: String(m.title || "Mock").slice(0, 120),
+            title: String(m.title || m.exam || m.name || "Mock").slice(0, 120),
             section: String(m.section || "").slice(0, 60),
             subject: String(m.subject || "").slice(0, 60),
+            weakest_area: String(m.weakest_area || "").slice(0, 80),
             accuracyPct: Number(m.accuracyPct ?? m.accuracy ?? m.scorePct ?? m.score ?? 100),
           }
         : null
@@ -477,13 +501,19 @@ export function normalizeStudyTelemetrySnapshot(raw = {}, nowMs = Date.now()) {
     .map(t =>
       typeof t === "string"
         ? t.slice(0, 80)
-        : t && typeof t === "object"
+        : Array.isArray(t)
           ? {
-              topic: String(t.topic || "").slice(0, 80),
-              subject: String(t.subject || "").slice(0, 60),
-              count: Number(t.count || 0),
+              topic: String(t[0] || "").slice(0, 80),
+              subject: String(t[0] || "").split("->")[0]?.trim() || "",
+              count: Number(t[1] || 0),
             }
-          : null
+          : t && typeof t === "object"
+            ? {
+                topic: String(t.topic || "").slice(0, 80),
+                subject: String(t.subject || "").slice(0, 60),
+                count: Number(t.count || 0),
+              }
+            : null
     )
     .filter(Boolean);
 
@@ -691,12 +721,12 @@ export function runHistoricalReplayCheck(intention = {}, studyState = {}) {
   const events = [
     ...mistakes.map(m => ({
       kind: "mistake",
-      label: typeof m === "string" ? m : `${m?.subject || ""} ${m?.topic || m?.tag || m?.note || ""}`.trim(),
+      label: typeof m === "string" ? m : `${m?.subject || ""} ${m?.topic || m?.tag || m?.error || ""}`.trim(),
       score: 0,
     })),
     ...mocks.map(m => ({
       kind: "mock",
-      label: `${m?.title || "Mock"} ${m?.section || ""}`.trim(),
+      label: `${m?.title || m?.exam || "Mock"} ${m?.section || ""}`.trim(),
       score: Number(m?.accuracyPct ?? m?.accuracy ?? m?.scorePct ?? m?.score ?? 100),
     })),
     ...calcHistory.map(c => ({
@@ -735,5 +765,26 @@ export function runHistoricalReplayCheck(intention = {}, studyState = {}) {
     wouldAbstainCount,
     estimatedPrecisionPct,
     sampleMatches: matched.slice(0, 3).map(m => m.label.slice(0, 64)),
+  };
+}
+
+export function evaluateClarificationNeed({
+  ambiguityScore = 0,
+  reversibility = "reversible",
+  infoAsymmetry = 0,
+} = {}) {
+  const amb = Number(ambiguityScore) || 0;
+  const isCostly = reversibility === "costly" || reversibility === "irreversible";
+  if (amb > 0.5 && isCostly) {
+    return {
+      action: "ask_kb_wait",
+      reason: "high_ambiguity_costly_action",
+      score: amb,
+    };
+  }
+  return {
+    action: "act_autonomously",
+    reason: "reversible_or_low_ambiguity",
+    score: amb,
   };
 }

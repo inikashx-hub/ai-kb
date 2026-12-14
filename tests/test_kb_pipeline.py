@@ -1059,6 +1059,77 @@ class TestSemanticHybridUpgrade(unittest.TestCase):
             self.assertEqual(pt.get("vec_count"), len(sh["vecs"]))
             self.assertTrue(8 <= pt.get("leaf_count", 0) <= 16)
 
+    def test_topic_graph_k_truss_and_alpha_pruning(self):
+        # 1) Exact k-truss decomposition: 4-clique (k=4) + dangling bridge (k=2)
+        adj = {
+            "A": {"B": 0.85, "C": 0.84, "D": 0.83},
+            "B": {"A": 0.85, "C": 0.86, "D": 0.82},
+            "C": {"A": 0.84, "B": 0.86, "D": 0.81, "E": 0.72},
+            "D": {"A": 0.83, "B": 0.82, "C": 0.81},
+            "E": {"C": 0.72},
+        }
+        truss_k, tri_cnt = build_kb.compute_k_truss_graph(adj)
+        self.assertEqual(truss_k[("A", "B")], 4)
+        self.assertEqual(tri_cnt[("A", "B")], 2)
+        self.assertEqual(truss_k[("C", "E")], 2)
+        self.assertEqual(tri_cnt[("C", "E")], 0)
+
+        # 2) DiskANN alpha-pruning on doc-level neighbors removes transitive shortcut
+        doc_nbs = {
+            "chats/a.md": [
+                {"doc_id": "chats/b.md", "score": 0.88, "shared_concepts": ["rbi"]},
+                {"doc_id": "chats/c.md", "score": 0.62, "shared_concepts": ["rbi"]},
+            ],
+            "chats/b.md": [
+                {"doc_id": "chats/a.md", "score": 0.88, "shared_concepts": ["rbi"]},
+                {"doc_id": "chats/c.md", "score": 0.86, "shared_concepts": ["rbi"]},
+            ],
+            "chats/c.md": [
+                {"doc_id": "chats/b.md", "score": 0.86, "shared_concepts": ["rbi"]},
+                {"doc_id": "chats/a.md", "score": 0.62, "shared_concepts": ["rbi"]},
+            ],
+        }
+        pruned_docs = build_kb.alpha_prune_doc_neighbors(doc_nbs, alpha=1.15, min_keep=1)
+        self.assertEqual([n["doc_id"] for n in pruned_docs["chats/a.md"]], ["chats/b.md"])
+        self.assertEqual([n["doc_id"] for n in pruned_docs["chats/c.md"]], ["chats/b.md"])
+
+        # 3) build_truss_alpha_pruned_topic_graph:
+        #    - prunes transitive shortcut t1 -> t3 (0.62) via t1 -> t2 (0.88) -> t3 (0.86)
+        #    - prunes hub compendiums -> t3 (0.62) via compendiums -> t1 (0.88) -> t3? (No, via t2 if t1->t2->t3)
+        #    - prevents synthetic shard hub `patterns` from alpha-pruning direct topic_key -> topic_key edges
+        tset = {"t1", "t2", "t3", "t4"}
+        raw_edges = {
+            "t1": {("topic_key", "t2"): 0.88, ("topic_key", "t3"): 0.62, ("shard_id", "patterns"): 0.84},
+            "t2": {("topic_key", "t1"): 0.88, ("topic_key", "t3"): 0.86, ("shard_id", "patterns"): 0.84},
+            "t3": {("topic_key", "t2"): 0.86, ("topic_key", "t1"): 0.62, ("topic_key", "t4"): 0.70},
+            "t4": {("topic_key", "t3"): 0.70, ("shard_id", "patterns"): 0.84},
+            "compendiums": {("topic_key", "t2"): 0.89, ("topic_key", "t3"): 0.62},
+            "patterns": {("topic_key", "t1"): 0.84, ("topic_key", "t2"): 0.84, ("topic_key", "t4"): 0.84},
+        }
+        tg, stats = build_kb.build_truss_alpha_pruned_topic_graph(raw_edges, tset, alpha=1.15, max_degree=8)
+        t1_targets = [e.get("topic_key") or e.get("shard_id") for e in tg["t1"]]
+        self.assertIn("t2", t1_targets)
+        self.assertNotIn("t3", t1_targets, "Redundant transitive shortcut t1->t3 should be alpha-pruned")
+        comp_targets = [e.get("topic_key") or e.get("shard_id") for e in tg["compendiums"]]
+        self.assertEqual(comp_targets, ["t2"], "Hub compendiums->t3 shortcut via t2 should be pruned")
+        # t3 -> t4 (0.70) must NOT be pruned by patterns hub even though t3 connects to t2
+        t3_targets = [e.get("topic_key") or e.get("shard_id") for e in tg["t3"]]
+        self.assertIn("t4", t3_targets)
+        # Pre-pruned k-truss metadata preserved on surviving t1->t2 edge (triangle t1-t2-t3 + patterns)
+        t1_t2_edge = next(e for e in tg["t1"] if e.get("topic_key") == "t2")
+        self.assertGreaterEqual(t1_t2_edge["truss"], 3)
+        self.assertGreaterEqual(t1_t2_edge["triangles"], 1)
+        self.assertGreater(stats["pruned_edges"], 0)
+
+        # 4) Live catalog.json exposes truss/triangles and topic_graph_stats
+        cat = json.loads(Path("_ai_bundles/idx/catalog.json").read_text(encoding="utf-8"))
+        self.assertIn("topic_graph_stats", cat)
+        self.assertGreaterEqual(cat["topic_graph_stats"].get("alpha", 0), 1.0)
+        for _src, elist in cat["topic_graph"].items():
+            for edge in elist:
+                self.assertIn("truss", edge)
+                self.assertIn("triangles", edge)
+
 
 if __name__ == "__main__":
     unittest.main()

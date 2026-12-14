@@ -27,6 +27,7 @@ import {
   formatGeminiError,
   buildTextModelAttemptSequence,
   findNextCascadeIndex,
+  createCooldownTracker,
 } from './server-keys.mjs';
 import {
   buildAudioRubricRequest,
@@ -138,17 +139,21 @@ import {
   shouldEscalateSandboxTool,
 } from './web/lib/sandbox-core.mjs';
 import {
+  DEFAULT_MAX_CONCURRENT_RUNS,
   DEFAULT_MAX_RUN_STEPS,
   DEFAULT_RUN_SLICE_ROUNDS,
+  RUN_EVENT_TYPES,
   clampMaxRunSteps,
   clampSliceRounds,
   isTerminalRunState,
   normalizeSandboxMode,
 } from './web/lib/run-state-core.mjs';
 import {
+  READ_RUN_ARTIFACT_DECLARATION,
   buildLoopCheckpoint,
   createRepeatCallDetector,
 } from './web/lib/agent-loop-core.mjs';
+import { runManagedToolLoop } from './web/lib/managed-agent-harness.mjs';
 import {
   buildTutorSystemPromptCore,
   resolveMergedWorkspaceTokensCore,
@@ -156,7 +161,7 @@ import {
 } from './web/lib/agent-runtime-core.mjs';
 import { createExpressSandboxRuntime, normalizeWorkspaceId } from './server-sandbox.mjs';
 import { createOutboundEgressProxy } from './server-egress-proxy.mjs';
-import { createAgentRunStore, isValidAgentRunId } from './server-runs.mjs';
+import { createAgentRunStore, isValidAgentRunId, isValidRunArtifactId } from './server-runs.mjs';
 import {
   ChromiumUnavailableError,
   createBrowserSessionRuntime,
@@ -210,98 +215,43 @@ const ALLOWED_KB_DIRS = ['_ai_bundles', 'core', 'distilled'].map(d =>
 );
 const MENTOR_PROFILE_PATH = path.resolve(ROOT_REAL, 'mentor-profile.md');
 
-let preferredKeyIndex = 0;
-const unavailableModels = new Map();
-const overloadedFallbackModels = new Map();
-const pairCooldowns = new Map();
-const disabledKeyCooldowns = new Map();
-let disabledKeyPoolSignature = '';
-const UNAVAILABLE_MODEL_TTL_MS = 10 * 60 * 1000;
-const OVERLOAD_COOLDOWN_TTL_MS = 90 * 1000;
-const KEY_QUOTA_COOLDOWN_TTL_MS = 2 * 60 * 1000;
-const DISABLED_KEY_COOLDOWN_TTL_MS = 60 * 60 * 1000;
+let persistServerCooldowns = null;
+const serverCooldownTracker = createCooldownTracker({
+  persistFn: state => {
+    if (typeof persistServerCooldowns === 'function') persistServerCooldowns(state);
+  },
+});
 
 function getSkippedModels() {
-  const now = Date.now();
-  const skipped = new Set();
-  for (const [model, expiresAt] of unavailableModels.entries()) {
-    if (expiresAt > now) {
-      skipped.add(model);
-    } else {
-      unavailableModels.delete(model);
-    }
-  }
-  for (const [model, expiresAt] of overloadedFallbackModels.entries()) {
-    if (expiresAt > now) {
-      skipped.add(model);
-    } else {
-      overloadedFallbackModels.delete(model);
-    }
-  }
-  return skipped;
+  return serverCooldownTracker.getSkippedModels();
 }
 
 function getCooldownPairs() {
-  const now = Date.now();
-  const cooling = new Set();
-  for (const [pairKey, expiresAt] of pairCooldowns.entries()) {
-    if (expiresAt > now) {
-      cooling.add(pairKey);
-    } else {
-      pairCooldowns.delete(pairKey);
-    }
-  }
-  return cooling;
-}
-
-function syncDisabledKeyPool(keys) {
-  const sig = Array.isArray(keys) ? keys.join('\n') : '';
-  if (sig !== disabledKeyPoolSignature) {
-    disabledKeyCooldowns.clear();
-    pairCooldowns.clear();
-    overloadedFallbackModels.clear();
-    unavailableModels.clear();
-    disabledKeyPoolSignature = sig;
-  }
+  return serverCooldownTracker.getCooldownPairs();
 }
 
 function getDisabledKeySet(keys) {
-  syncDisabledKeyPool(keys);
-  const now = Date.now();
-  const disabled = new Set();
-  for (const [idx, expiresAt] of disabledKeyCooldowns.entries()) {
-    if (expiresAt > now) {
-      disabled.add(idx);
-    } else {
-      disabledKeyCooldowns.delete(idx);
-    }
-  }
-  return disabled;
+  return serverCooldownTracker.getDisabledKeySet(keys);
 }
 
 function markKeyDisabled(idx) {
-  if (!Number.isInteger(idx)) return;
-  disabledKeyCooldowns.set(idx, Date.now() + DISABLED_KEY_COOLDOWN_TTL_MS);
+  serverCooldownTracker.markKeyDisabled(idx);
 }
 
 function clearKeyDisabled(idx) {
-  if (!Number.isInteger(idx)) return;
-  disabledKeyCooldowns.delete(idx);
+  serverCooldownTracker.clearKeyDisabled(idx);
 }
 
 function markPairCooldown(model, idx) {
-  if (!model || !Number.isInteger(idx)) return;
-  pairCooldowns.set(`${model}:${idx}`, Date.now() + KEY_QUOTA_COOLDOWN_TTL_MS);
+  serverCooldownTracker.markPairCooldown(model, idx);
 }
 
 function markModelUnavailable(model) {
-  if (!model || model === DEFAULT_PRIMARY_TEXT_MODEL || model === 'gemini-3.1-flash-lite') return;
-  unavailableModels.set(model, Date.now() + UNAVAILABLE_MODEL_TTL_MS);
+  serverCooldownTracker.markModelUnavailable(model);
 }
 
 function markFallbackOverloaded(model) {
-  if (!model || model === DEFAULT_PRIMARY_TEXT_MODEL || model === 'gemini-3.1-flash-lite') return;
-  overloadedFallbackModels.set(model, Date.now() + OVERLOAD_COOLDOWN_TTL_MS);
+  serverCooldownTracker.markFallbackOverloaded(model);
 }
 
 const THINKING_LEVEL_MAP = {
@@ -333,7 +283,7 @@ function getOrderedKeyEntries(keys, offset = 0) {
   if (!n) return [];
   const disabledSet = getDisabledKeySet(keys);
   const step = Number.isInteger(offset) && offset > 0 ? offset : 0;
-  const start = (((preferredKeyIndex + step) % n) + n) % n;
+  const start = (((serverCooldownTracker.getPreferredKeyIndex() + step) % n) + n) % n;
   const healthy = [];
   const disabled = [];
   for (let i = 0; i < n; i++) {
@@ -398,8 +348,7 @@ async function embedClausesServer(clauses) {
         if (!vertexAi) throw primaryErr;
         vectors = await runEmbed(vertexAi);
       }
-      clearKeyDisabled(idx);
-      preferredKeyIndex = idx;
+      serverCooldownTracker.markSuccess(idx);
       return vectors;
     } catch (err) {
       if (isKeyAuthOrDisabledError(err)) markKeyDisabled(idx);
@@ -407,7 +356,7 @@ async function embedClausesServer(clauses) {
         pos + 1 < orderedKeys.length &&
         (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
       ) {
-        preferredKeyIndex = orderedKeys[pos + 1].idx;
+        serverCooldownTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
         continue;
       }
       return [];
@@ -538,8 +487,7 @@ async function filterCandidatesServer({ query, intent = 'tutor', candidates = []
         ]);
       }
       clearTimeout(timer);
-      clearKeyDisabled(idx);
-      preferredKeyIndex = idx;
+      serverCooldownTracker.markSuccess(idx);
       return result;
     } catch (err) {
       clearTimeout(timer);
@@ -549,7 +497,7 @@ async function filterCandidatesServer({ query, intent = 'tutor', candidates = []
         pos + 1 < orderedKeys.length &&
         (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
       ) {
-        preferredKeyIndex = orderedKeys[pos + 1].idx;
+        serverCooldownTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
         continue;
       }
       return null;
@@ -1223,6 +1171,14 @@ const serverJobStore = createBackgroundJobStore({
 const serverRunStore = createAgentRunStore({
   dbPath: LOCAL_DATA_DB_PATH,
 });
+const MAX_CONCURRENT_RUNS = Math.max(
+  1,
+  Math.min(16, Number(process.env.MAX_CONCURRENT_RUNS || DEFAULT_MAX_CONCURRENT_RUNS) || DEFAULT_MAX_CONCURRENT_RUNS)
+);
+const activeExpressJobControllers = new Map();
+const savedExpressCooldowns = serverRunStore.getRuntimeKv('gemini_cooldowns');
+if (savedExpressCooldowns) serverCooldownTracker.loadState(savedExpressCooldowns);
+persistServerCooldowns = state => serverRunStore.setRuntimeKv('gemini_cooldowns', state);
 let localEdge = null;
 let serverEgressProxy = null;
 void createOutboundEgressProxy()
@@ -1425,6 +1381,844 @@ function parseChatRequestParams(body = {}, extra = {}) {
   };
 }
 
+async function summarizeExpressLoopHistory({
+  prompt,
+  models = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+  keys = [],
+  isAborted = () => false,
+} = {}) {
+  const ordered = getOrderedKeyEntries(keys);
+  if (!ordered.length || !prompt) return null;
+  for (const modelName of models) {
+    for (const { apiKey } of ordered) {
+      if (isAborted()) return null;
+      const ai = createAiClient(apiKey);
+      if (!ai) continue;
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(new Error('Compaction timeout')), 15000);
+      try {
+        const resp = await ai.models.generateContent({
+          model: modelName,
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            abortSignal: ctrl.signal,
+          },
+        });
+        clearTimeout(t);
+        const txt = String(resp?.text || '').trim();
+        if (txt) return { summary: txt, model: modelName };
+      } catch {
+        clearTimeout(t);
+      }
+    }
+  }
+  return null;
+}
+
+async function runExpressManagedLoop({
+  keys,
+  params = null,
+  pausedState = null,
+  decision = null,
+  workspaceTokens = {},
+  callbacks = {},
+  isAborted = () => false,
+  registerController = () => {},
+}) {
+  const isResume = Boolean(pausedState);
+  const src = pausedState || params || {};
+  const requestedPrimaryModel = src.requestedPrimaryModel || src.model || DEFAULT_PRIMARY_TEXT_MODEL;
+  const primaryModel = isResume ? (src.model || requestedPrimaryModel) : requestedPrimaryModel;
+  const requestedLevel = src.requestedLevel || src.thinkingLevel || 'HIGH';
+  const threadRole = src.threadRole || 'worker';
+  const roleFallbackModels = Array.isArray(src.roleFallbackModels) && src.roleFallbackModels.length
+    ? src.roleFallbackModels
+    : Array.isArray(src.fallbackModels) && src.fallbackModels.length
+    ? src.fallbackModels
+    : buildRoleFallbackModels(primaryModel, threadRole);
+  const initialContents = Array.isArray(src.loopContents)
+    ? src.loopContents
+    : Array.isArray(src.contents)
+    ? src.contents
+    : [];
+  const systemInstruction = src.systemInstruction || '';
+  const initialCompactionSummary = String(src.compactionSummary || '');
+  const workerOffset = Number.isInteger(src.workerOffset) ? src.workerOffset : 0;
+  const maxRounds = clampMaxRunSteps(src.maxRounds ?? 12);
+  const startRound = Number(src.startRound ?? src.round ?? 0);
+  const initialSources = Array.isArray(src.citedSources)
+    ? src.citedSources
+    : Array.isArray(src.initialSources)
+    ? src.initialSources
+    : [];
+  const turnTaintedReasons = Array.isArray(src.taintedReasons)
+    ? [...src.taintedReasons]
+    : Array.isArray(src.initialTaintedReasons)
+    ? [...src.initialTaintedReasons]
+    : [];
+
+  try {
+    localEdge?.recordQuotaUsage?.({
+      kind: src.isAutonomous ? 'autonomous' : 'interactive',
+      model: requestedPrimaryModel,
+      routineId: src.routineId || '',
+      role: threadRole,
+    });
+  } catch {}
+
+  const lastUserMsg = Array.isArray(initialContents)
+    ? [...initialContents].reverse().find(c => c?.role === 'user')
+    : null;
+  const userIntentText = Array.isArray(lastUserMsg?.parts)
+    ? lastUserMsg.parts.map(p => (typeof p?.text === 'string' ? p.text : '')).join(' ').slice(0, 1000)
+    : '';
+  const rawMcpBundle = buildMcpGeminiToolDeclarations(
+    src.enabledMcpConnectors || mcpRegistry.listEnabledForRole(threadRole),
+    threadRole,
+    undefined,
+    {
+      routingConfig: mcpRegistry.getRoutingConfig(),
+      userIntentText,
+    }
+  );
+  const activePack = src.activePack || resolveActiveDomainPack(src.domainPackId || '');
+  const scopedTools = filterToolDeclarationsByScope({
+    allowedConnectors: src.allowedConnectors || [],
+    kbDeclarations: getKbToolDeclarations(),
+    workspaceDeclarations: getWorkspaceToolDeclarations({ slotDefs: activePack.workspaceSlots }),
+    webDeclarations: getWebRunnerToolDeclarations(),
+    sandboxDeclarations: getSandboxToolDeclarations({ includeVmTools: true }),
+    mcpBundle: rawMcpBundle,
+  });
+  const mcpBundle = scopedTools.mcpBundle;
+  const toolsEnabled = src.toolsEnabled !== false;
+  const toolDecls = toolsEnabled
+    ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION]
+    : [];
+
+  let activeAbortCtrl = null;
+  const toolCtx = {
+    rootDir: ROOT_REAL,
+    activePack,
+    topicScope: String(src.topicScope || ''),
+    defaultIntent: threadRole === 'coordinator' ? 'synth_verify' : 'tutor',
+    userIntentText,
+    filterEnabled: src.filterEnabled !== false,
+    workspaceTokens: Object.keys(workspaceTokens || {}).length ? workspaceTokens : (src.workspaceTokens || {}),
+    workspaceId: src.workspaceId || 'default',
+    sandboxMode: src.sandboxMode || 'cloud_vm',
+    sandboxAutoRun: Boolean(src.sandboxAutoRun),
+    sandboxHasOpenTab: Boolean(src.sandboxHasOpenTab),
+    preferredRuntime: src.preferredRuntime || '',
+    isAutonomous: Boolean(src.isAutonomous),
+    isBackground: Boolean(src.isBackground),
+    jobId: String(src.jobId || ''),
+    runId: String(src.runId || ''),
+    threadId: String(src.threadId || ''),
+    dispatchClientTool: connectedBrowserClientWs.size > 0 ? dispatchBrowserClientToolOverWs : null,
+    allowedConnectors: scopedTools.scope,
+    taintedReasons: turnTaintedReasons,
+    get abortSignal() {
+      return activeAbortCtrl?.signal;
+    },
+    citedSources: initialSources.map(s => ({ ...s })),
+    embedClauses: clauses => embedClausesServer(clauses),
+    filterCandidates: payload =>
+      filterCandidatesServer({
+        ...payload,
+        isAborted: () => Boolean(isAborted() || activeAbortCtrl?.signal?.aborted),
+      }),
+  };
+
+  let lastMeta = {
+    model: primaryModel,
+    fallbackFrom: primaryModel !== requestedPrimaryModel ? requestedPrimaryModel : '',
+    thinkingLevel: resolveThinkingLevelForModel(requestedLevel, primaryModel),
+    requestedThinkingLevel: requestedLevel,
+  };
+  let latestCompactionSummary = initialCompactionSummary;
+  let pausedResult = null;
+
+  const invokeWithClientFallback = async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, fn }) => {
+    const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevel] || ThinkingLevel.HIGH;
+    let firstChunkTimeoutMs;
+    if (!hasMoreModels) {
+      firstChunkTimeoutMs = effectiveLevel === 'XHIGH' ? 70000 : effectiveLevel === 'HIGH' ? 55000 : 38000;
+    } else if (!step.isFallbackModel) {
+      const basePrimaryMs = effectiveLevel === 'XHIGH' ? 70000 : effectiveLevel === 'HIGH' ? 55000 : effectiveLevel === 'LOW' ? 24000 : 35000;
+      firstChunkTimeoutMs = primaryTimeoutCount > 0 ? Math.min(basePrimaryMs, 20000) : basePrimaryMs;
+    } else {
+      firstChunkTimeoutMs = effectiveLevel === 'HIGH' ? 35000 : effectiveLevel === 'LOW' ? 18000 : 25000;
+    }
+    const idleChunkTimeoutMs = 20000;
+    const ctrl = new AbortController();
+    activeAbortCtrl = ctrl;
+    registerController(ctrl);
+    let timedOut = false;
+    let attemptTimer = setTimeout(() => {
+      timedOut = true;
+      ctrl.abort(new Error(`Gemini request timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`));
+    }, firstChunkTimeoutMs);
+    const bumpTimer = () => {
+      clearTimeout(attemptTimer);
+      attemptTimer = setTimeout(() => {
+        timedOut = true;
+        ctrl.abort(new Error(`Gemini stream stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
+      }, idleChunkTimeoutMs);
+    };
+    const primaryAi = createAiClient(step.apiKey);
+    if (!primaryAi) {
+      clearTimeout(attemptTimer);
+      throw new Error('Failed to construct Gemini client');
+    }
+    try {
+      try {
+        return await fn(primaryAi, effectiveThinkingLevel, ctrl.signal, bumpTimer);
+      } catch (primaryErr) {
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          !isAborted() &&
+          !timedOut &&
+          isVertexExpressKey(step.apiKey) &&
+          [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) throw primaryErr;
+        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        if (!vertexAi) throw primaryErr;
+        try {
+          return await fn(vertexAi, effectiveThinkingLevel, ctrl.signal, bumpTimer);
+        } catch (vertexErr) {
+          throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+        }
+      }
+    } catch (err) {
+      if (timedOut) {
+        throw Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 });
+      }
+      throw err;
+    } finally {
+      clearTimeout(attemptTimer);
+      activeAbortCtrl = null;
+      registerController(null);
+    }
+  };
+
+  // Fast direct streaming path when tools are disabled and not resuming an approval batch
+  if (!toolsEnabled && !src.pendingCall) {
+    const loopRes = await runManagedToolLoop({
+      keys,
+      primaryModel,
+      fallbackModels: roleFallbackModels,
+      requestedLevel,
+      workerOffset,
+      cooldownTracker: serverCooldownTracker,
+      contents: initialContents,
+      systemInstruction,
+      compactionSummary: initialCompactionSummary,
+      toolDeclarations: [],
+      round: startRound,
+      maxRounds: 1,
+      runId: toolCtx.runId,
+      saveArtifact: toolCtx.runId ? art => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
+      summarizeHistory: ({ prompt, models }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+      isAborted,
+      sleepFn: sleepWithAbort,
+      generateRound: async () => ({ functionCalls: [], text: '' }),
+      streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, onChunk }) =>
+        invokeWithClientFallback({
+          step,
+          hasMoreModels,
+          primaryTimeoutCount,
+          effectiveLevel,
+          fn: async (client, thinkingLevelEnum, sig, bumpTimer) => {
+            const stream = await client.models.generateContentStream({
+              model: step.model,
+              contents: activeContents,
+              config: {
+                systemInstruction: sysInst,
+                thinkingConfig: { thinkingLevel: thinkingLevelEnum },
+                abortSignal: sig,
+              },
+            });
+            let full = '';
+            for await (const chunk of stream) {
+              if (isAborted()) break;
+              bumpTimer();
+              const text = chunk?.text;
+              if (text) {
+                full += text;
+                onChunk?.(text);
+              }
+            }
+            return full;
+          },
+        }),
+      executeCallBatch: async () => ({ paused: false, responseParts: [] }),
+      onMeta: m => {
+        lastMeta = m;
+        callbacks.onMeta?.(m);
+      },
+      onChunk: callbacks.onChunk,
+      onModelFallback: info => {
+        callbacks.onModelFallback?.(info);
+        if (isValidAgentRunId(toolCtx.runId)) {
+          serverRunStore.appendStep(toolCtx.runId, {
+            round: Number(info.round || 0),
+            kind: 'model_fallback',
+            toolName: String(info.toModel || ''),
+            status: 'done',
+            summary: `Fallback ${info.fromModel} -> ${info.toModel}: ${info.reason || 'transient error'}`,
+            eventType: RUN_EVENT_TYPES.MODEL_FALLBACK,
+          });
+        }
+      },
+      onContextCompacted: info => {
+        latestCompactionSummary = String(info.compactionSummary || '');
+        callbacks.onContextCompacted?.(info);
+      },
+    });
+    return {
+      completed: loopRes.completed,
+      pausedForApproval: false,
+      pausedForTakeover: false,
+      approval: null,
+      lastErr: loopRes.lastErr,
+      compactionSummary: latestCompactionSummary,
+      meta: {
+        ...(loopRes.meta || lastMeta),
+        ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
+        memoryTainted: turnTaintedReasons.length > 0,
+        taintReason: Array.from(new Set(turnTaintedReasons)).join('; ').slice(0, 180),
+      },
+    };
+  }
+
+  const loopRes = await runManagedToolLoop({
+    keys,
+    primaryModel,
+    fallbackModels: roleFallbackModels,
+    requestedLevel,
+    workerOffset,
+    cooldownTracker: serverCooldownTracker,
+    contents: initialContents,
+    systemInstruction,
+    compactionSummary: initialCompactionSummary,
+    toolDeclarations: toolDecls,
+    round: startRound,
+    maxRounds,
+    recentCallSignatures: src.recentCallSignatures || [],
+    runId: toolCtx.runId,
+    pendingCall: src.pendingCall || null,
+    remainingCalls: src.remainingCalls || [],
+    completedResponseParts: src.completedResponseParts || [],
+    forceDecision: isResume ? decision : null,
+    saveArtifact: toolCtx.runId ? art => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
+    summarizeHistory: ({ prompt, models }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+    isAborted,
+    sleepFn: sleepWithAbort,
+    generateRound: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, toolDeclarations: decls }) =>
+      invokeWithClientFallback({
+        step,
+        hasMoreModels,
+        primaryTimeoutCount,
+        effectiveLevel,
+        fn: async (client, thinkingLevelEnum, sig, bumpTimer) => {
+          const response = await client.models.generateContent({
+            model: step.model,
+            contents: activeContents,
+            config: {
+              systemInstruction: sysInst,
+              thinkingConfig: { thinkingLevel: thinkingLevelEnum },
+              ...(decls.length ? { tools: [{ functionDeclarations: decls }] } : {}),
+              abortSignal: sig,
+            },
+          });
+          bumpTimer();
+          const extracted = extractGeminiFunctionCalls(response);
+          const text = extracted.text || (!extracted.functionCalls.length && typeof response?.text === 'string' ? response.text : '');
+          return {
+            functionCalls: extracted.functionCalls,
+            text,
+            content: extracted.content,
+          };
+        },
+      }),
+    streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, onChunk }) =>
+      invokeWithClientFallback({
+        step,
+        hasMoreModels,
+        primaryTimeoutCount,
+        effectiveLevel,
+        fn: async (client, thinkingLevelEnum, sig, bumpTimer) => {
+          const finalStream = await client.models.generateContentStream({
+            model: step.model,
+            contents: activeContents,
+            config: {
+              systemInstruction: sysInst,
+              thinkingConfig: { thinkingLevel: thinkingLevelEnum },
+              abortSignal: sig,
+            },
+          });
+          let full = '';
+          for await (const chunk of finalStream) {
+            if (isAborted()) break;
+            bumpTimer();
+            const text = chunk?.text;
+            if (text) {
+              full += text;
+              onChunk?.(text);
+            }
+          }
+          return full;
+        },
+      }),
+    executeCallBatch: async ({ calls, round: curRound, isFirstResumed, completedResponseParts: compParts, forceDecision: batchDecision, activeContents: batchContents, compactionSummary: batchSummary, modelMeta, repeatDetector }) => {
+      if (modelMeta) lastMeta = modelMeta;
+      if (typeof batchSummary === 'string') latestCompactionSummary = batchSummary;
+      const responseParts = Array.isArray(compParts) ? [...compParts] : [];
+      const pauseCtrl = new AbortController();
+      activeAbortCtrl = pauseCtrl;
+      registerController(pauseCtrl);
+
+      try {
+        for (let callIdx = 0; callIdx < calls.length; callIdx++) {
+          if (isAborted()) {
+            return { paused: false, responseParts };
+          }
+          const rawEntry = calls[callIdx];
+          const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
+          const isFirstResumedCall = Boolean(isFirstResumed && callIdx === 0 && batchDecision);
+
+          if (fc.name !== 'read_run_artifact' && !isToolAllowedByConnectors(fc.name, toolCtx.allowedConnectors, mcpBundle)) {
+            const cid = fc.id || makeThreadUid('tc');
+            callbacks.onToolEvent?.({
+              id: cid,
+              name: fc.name,
+              args: fc.args,
+              status: 'error',
+              summary: `Blocked by routine connector scope (${toolCtx.allowedConnectors.join(', ')})`,
+              layerLabel: 'Scope Guard',
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: { error: `Tool "${fc.name}" is outside this routine's allowedConnectors scope.` } },
+              },
+            });
+            continue;
+          }
+
+          if (fc.name === 'read_run_artifact') {
+            const cid = fc.id || makeThreadUid('tc');
+            const artRes = serverRunStore.getArtifact(fc.args?.artifactId, {
+              runId: toolCtx.runId,
+              offsetChars: fc.args?.offsetChars,
+              maxChars: fc.args?.maxChars,
+            });
+            callbacks.onToolEvent?.({
+              id: cid,
+              name: fc.name,
+              args: fc.args || {},
+              status: artRes.ok ? 'done' : 'error',
+              summary: artRes.ok
+                ? `Read artifact ${artRes.artifactId} (${artRes.returnedChars}/${artRes.totalBytes} chars)`
+                : String(artRes.error || 'Artifact not found'),
+              layerLabel: 'Context · Run Artifact',
+              durationMs: 1,
+              addedCiteKeys: [],
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: artRes },
+              },
+            });
+            continue;
+          }
+
+          if (isFirstResumedCall) {
+            const pendingCategory = rawEntry?.category || '';
+            const firstOut = await runExpressSingleToolCall({
+              fc,
+              mcpLookup: mcpBundle.toolLookup,
+              toolCtx,
+              callbacks,
+              forceMcpDecision: {
+                approved: Boolean(batchDecision.approved),
+                allowHttpFallback: Boolean(batchDecision.approved && pendingCategory === 'browser_http_fallback'),
+                credentialAuthorized: Boolean(batchDecision.credentialAuthorized),
+                entryId: String(batchDecision.entryId || ''),
+                args: batchDecision.args,
+                sandboxResult: batchDecision.sandboxResult,
+              },
+            });
+            if (firstOut?.responsePart) responseParts.push(firstOut.responsePart);
+            if (firstOut?.takeoverPaused) {
+              const takeoverCp = buildLoopCheckpoint({
+                jobId: toolCtx.jobId,
+                runId: toolCtx.runId,
+                kind: 'chat',
+                threadId: toolCtx.threadId,
+                model: lastMeta.model,
+                requestedPrimaryModel,
+                thinkingLevel: lastMeta.thinkingLevel,
+                requestedLevel,
+                workerOffset,
+                threadRole,
+                topicScope: src.topicScope || '',
+                filterEnabled: src.filterEnabled !== false,
+                allowedConnectors: scopedTools.scope,
+                systemInstruction,
+                loopContents: [...batchContents, { role: 'user', parts: responseParts }],
+                compactionSummary: latestCompactionSummary,
+                citedSources: toolCtx.citedSources,
+                taintedReasons: turnTaintedReasons,
+                recentCallSignatures: repeatDetector.getHistory(),
+                workspaceId: toolCtx.workspaceId,
+                domainPackId: activePack.id,
+                sandboxMode: toolCtx.sandboxMode,
+                isAutonomous: toolCtx.isAutonomous,
+                isBackground: toolCtx.isBackground,
+                round: curRound + 1,
+                maxRounds,
+                sliceRounds: src.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
+                fallbackModels: roleFallbackModels,
+              });
+              callbacks.onBrowserTakeoverPaused?.({
+                ...firstOut.takeoverPaused,
+                checkpoint: takeoverCp,
+                model: lastMeta.model,
+                thinkingLevel: lastMeta.thinkingLevel,
+                round: curRound + 1,
+              });
+              pausedResult = { paused: true, pausedForTakeover: true };
+              return pausedResult;
+            }
+            continue;
+          }
+
+          const approvalGate = checkToolRequiresApproval(fc, mcpBundle, toolCtx);
+          const callId = approvalGate.callId || fc.id || makeThreadUid('tc');
+
+          if (approvalGate.blockedByDlp) {
+            callbacks.onToolEvent?.({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: 'error',
+              summary: approvalGate.eventSummary,
+              layerLabel: approvalGate.layerLabel,
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: { error: approvalGate.dlp.blockReason, dlpBlocked: true } },
+              },
+            });
+            continue;
+          }
+
+          if (approvalGate.inlineClientDispatch && typeof toolCtx.dispatchClientTool === 'function') {
+            callbacks.onToolEvent?.({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: 'running',
+              summary: approvalGate.eventSummary,
+              layerLabel: approvalGate.layerLabel,
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            const wsRes = await toolCtx.dispatchClientTool(approvalGate.approval);
+            if (wsRes && (wsRes.sandboxResult || wsRes.approved !== undefined)) {
+              const execOut = await runExpressSingleToolCall({
+                fc,
+                mcpLookup: mcpBundle.toolLookup,
+                toolCtx,
+                callbacks,
+                forceMcpDecision: {
+                  approved: wsRes.approved !== false,
+                  sandboxResult: wsRes.sandboxResult || { ok: false, error: wsRes.error || 'WASM error' },
+                },
+              });
+              if (execOut?.responsePart) responseParts.push(execOut.responsePart);
+              continue;
+            }
+          }
+
+          const remaining = calls.slice(callIdx + 1).map(c => (c?.fc ? c.fc : c));
+          if (approvalGate.requiresApproval) {
+            callbacks.onToolEvent?.({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: 'waiting_approval',
+              summary: approvalGate.eventSummary,
+              layerLabel: approvalGate.layerLabel,
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            callbacks.onToolApproval?.({
+              approval: approvalGate.approval,
+              loopState: {
+                model: lastMeta.model,
+                thinkingLevel: lastMeta.thinkingLevel,
+                requestedLevel,
+                requestedPrimaryModel,
+                fallbackModels: roleFallbackModels,
+                threadRole,
+                topicScope: src.topicScope || '',
+                filterEnabled: src.filterEnabled !== false,
+                allowedConnectors: scopedTools.scope,
+                taintedReasons: turnTaintedReasons,
+                workspaceId: toolCtx.workspaceId,
+                domainPackId: activePack.id,
+                sandboxMode: toolCtx.sandboxMode,
+                sandboxAutoRun: toolCtx.sandboxAutoRun,
+                sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
+                preferredRuntime: toolCtx.preferredRuntime,
+                isAutonomous: toolCtx.isAutonomous,
+                isBackground: toolCtx.isBackground,
+                jobId: toolCtx.jobId,
+                runId: toolCtx.runId,
+                threadId: toolCtx.threadId,
+                systemInstruction,
+                loopContents: batchContents,
+                compactionSummary: latestCompactionSummary,
+                pendingCall: approvalGate.pendingCallMeta,
+                remainingCalls: remaining,
+                completedResponseParts: responseParts,
+                citedSources: toolCtx.citedSources,
+                recentCallSignatures: repeatDetector.getHistory(),
+                round: curRound,
+                maxRounds,
+              },
+            });
+            pausedResult = { paused: true, pausedForApproval: true, approval: approvalGate.approval };
+            return pausedResult;
+          }
+
+          const execOut = await runExpressSingleToolCall({
+            fc,
+            mcpLookup: mcpBundle.toolLookup,
+            toolCtx,
+            callbacks,
+            forceMcpDecision: approvalGate.autoApprovedByRule
+              ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
+              : null,
+          });
+          if (execOut?.httpFallbackApprovalNeeded) {
+            const fbApproval = execOut.httpFallbackApprovalNeeded;
+            callbacks.onToolEvent?.({
+              id: fbApproval.pendingToolAction?.callId || callId,
+              name: fc.name,
+              args: fc.args,
+              status: 'waiting_approval',
+              summary: `Chromium unavailable · Approve HTTP fallback for ${String(fc.args?.url || '').slice(0, 64)}`,
+              layerLabel: 'Browser Guard · HTTP Fallback Gate',
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            callbacks.onToolApproval?.({
+              approval: fbApproval,
+              loopState: {
+                model: lastMeta.model,
+                thinkingLevel: lastMeta.thinkingLevel,
+                requestedLevel,
+                requestedPrimaryModel,
+                fallbackModels: roleFallbackModels,
+                threadRole,
+                topicScope: src.topicScope || '',
+                filterEnabled: src.filterEnabled !== false,
+                allowedConnectors: scopedTools.scope,
+                taintedReasons: turnTaintedReasons,
+                workspaceId: toolCtx.workspaceId,
+                domainPackId: activePack.id,
+                sandboxMode: toolCtx.sandboxMode,
+                sandboxAutoRun: toolCtx.sandboxAutoRun,
+                sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
+                preferredRuntime: toolCtx.preferredRuntime,
+                isAutonomous: toolCtx.isAutonomous,
+                isBackground: toolCtx.isBackground,
+                jobId: toolCtx.jobId,
+                runId: toolCtx.runId,
+                threadId: toolCtx.threadId,
+                systemInstruction,
+                loopContents: batchContents,
+                compactionSummary: latestCompactionSummary,
+                pendingCall: execOut.pendingCallMeta,
+                remainingCalls: remaining,
+                completedResponseParts: responseParts,
+                citedSources: toolCtx.citedSources,
+                recentCallSignatures: repeatDetector.getHistory(),
+                round: curRound,
+                maxRounds,
+              },
+            });
+            pausedResult = { paused: true, pausedForApproval: true, approval: fbApproval };
+            return pausedResult;
+          }
+          if (execOut?.responsePart) responseParts.push(execOut.responsePart);
+          if (execOut?.takeoverPaused) {
+            const takeoverCp = buildLoopCheckpoint({
+              jobId: toolCtx.jobId,
+              runId: toolCtx.runId,
+              kind: 'chat',
+              threadId: toolCtx.threadId,
+              model: lastMeta.model,
+              requestedPrimaryModel,
+              thinkingLevel: lastMeta.thinkingLevel,
+              requestedLevel,
+              workerOffset,
+              threadRole,
+              topicScope: src.topicScope || '',
+              filterEnabled: src.filterEnabled !== false,
+              allowedConnectors: scopedTools.scope,
+              systemInstruction,
+              loopContents: [...batchContents, { role: 'user', parts: responseParts }],
+              compactionSummary: latestCompactionSummary,
+              citedSources: toolCtx.citedSources,
+              taintedReasons: turnTaintedReasons,
+              recentCallSignatures: repeatDetector.getHistory(),
+              workspaceId: toolCtx.workspaceId,
+              domainPackId: activePack.id,
+              sandboxMode: toolCtx.sandboxMode,
+              isAutonomous: toolCtx.isAutonomous,
+              isBackground: toolCtx.isBackground,
+              round: curRound + 1,
+              maxRounds,
+              sliceRounds: src.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
+              fallbackModels: roleFallbackModels,
+            });
+            callbacks.onBrowserTakeoverPaused?.({
+              ...execOut.takeoverPaused,
+              checkpoint: takeoverCp,
+              model: lastMeta.model,
+              thinkingLevel: lastMeta.thinkingLevel,
+              round: curRound + 1,
+            });
+            pausedResult = { paused: true, pausedForTakeover: true };
+            return pausedResult;
+          }
+        }
+        return { paused: false, responseParts };
+      } finally {
+        activeAbortCtrl = null;
+        registerController(null);
+      }
+    },
+    onMeta: m => {
+      lastMeta = m;
+      callbacks.onMeta?.(m);
+    },
+    onChunk: callbacks.onChunk,
+    onModelFallback: info => {
+      callbacks.onModelFallback?.(info);
+      if (isValidAgentRunId(toolCtx.runId)) {
+        serverRunStore.appendStep(toolCtx.runId, {
+          round: Number(info.round || 0),
+          kind: 'model_fallback',
+          toolName: String(info.toModel || ''),
+          status: 'done',
+          summary: `Fallback ${info.fromModel} -> ${info.toModel}: ${info.reason || 'transient error'}`,
+          eventType: RUN_EVENT_TYPES.MODEL_FALLBACK,
+        });
+      }
+    },
+    onContextCompacted: info => {
+      latestCompactionSummary = String(info.compactionSummary || '');
+      callbacks.onContextCompacted?.(info);
+      if (isValidAgentRunId(toolCtx.runId)) {
+        const msg = info.compacted
+          ? `Compacted ${info.foldedTurnCount} turns (${info.compactorModel || 'fallback'})`
+          : `Offloaded ${info.offloadedCount} large tool outputs (${info.savedBytes}B saved)`;
+        serverRunStore.appendStep(toolCtx.runId, {
+          round: Number(info.round || 0),
+          kind: 'compaction',
+          toolName: info.compacted ? (info.compactorModel || 'compactor') : 'offload',
+          status: 'done',
+          summary: msg,
+          eventType: RUN_EVENT_TYPES.CONTEXT_COMPACTED,
+        });
+      }
+    },
+    onRoundCheckpoint: info => {
+      const meta = info.meta || lastMeta;
+      latestCompactionSummary = String(info.compactionSummary || latestCompactionSummary);
+      const cp = buildLoopCheckpoint({
+        jobId: toolCtx.jobId,
+        runId: toolCtx.runId,
+        kind: 'chat',
+        threadId: toolCtx.threadId,
+        model: meta.model,
+        requestedPrimaryModel,
+        thinkingLevel: meta.thinkingLevel,
+        requestedLevel,
+        workerOffset,
+        threadRole,
+        topicScope: src.topicScope || '',
+        filterEnabled: src.filterEnabled !== false,
+        allowedConnectors: scopedTools.scope,
+        systemInstruction,
+        loopContents: info.activeContents,
+        compactionSummary: latestCompactionSummary,
+        citedSources: toolCtx.citedSources,
+        taintedReasons: turnTaintedReasons,
+        recentCallSignatures: info.recentCallSignatures,
+        workspaceId: toolCtx.workspaceId,
+        domainPackId: activePack.id,
+        sandboxMode: toolCtx.sandboxMode,
+        isAutonomous: toolCtx.isAutonomous,
+        isBackground: toolCtx.isBackground,
+        round: info.round,
+        maxRounds,
+        sliceRounds: src.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
+        fallbackModels: roleFallbackModels,
+      });
+      callbacks.onRoundCheckpoint?.({
+        ...cp,
+        toolCount: Number(info.toolCount || 0),
+      });
+    },
+    onLoopGuardStop: ({ verdict, loopMsg }) => {
+      callbacks.onToolEvent?.({
+        id: makeThreadUid('loop'),
+        name: verdict.toolName,
+        args: {},
+        status: 'error',
+        summary: verdict.promptMessage.slice(0, 140),
+        layerLabel: 'Loop Guard',
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+      callbacks.onChunk?.(loopMsg);
+    },
+  });
+
+  const resolvedMeta = loopRes.meta || lastMeta;
+  return {
+    completed: loopRes.completed,
+    pausedForApproval: Boolean(loopRes.pausedForApproval || pausedResult?.pausedForApproval),
+    pausedForTakeover: Boolean(loopRes.pausedForTakeover || pausedResult?.pausedForTakeover),
+    approval: loopRes.approval || pausedResult?.approval || null,
+    lastErr: loopRes.lastErr,
+    compactionSummary: latestCompactionSummary,
+    meta: {
+      ...resolvedMeta,
+      ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
+      memoryTainted: turnTaintedReasons.length > 0,
+      taintReason: Array.from(new Set(turnTaintedReasons)).join('; ').slice(0, 180),
+    },
+  };
+}
+
 async function runServerChatCascade({
   keys,
   params,
@@ -1432,638 +2226,13 @@ async function runServerChatCascade({
   isAborted = () => false,
   registerController = () => {},
 }) {
-  const {
-    contents,
-    requestedPrimaryModel,
-    requestedLevel,
-    roleFallbackModels,
-    toolsEnabled,
-    workerOffset,
-    initialSources,
-    systemInstruction,
-  } = params;
-
-  const attempts = buildTextModelAttemptSequence({
+  return runExpressManagedLoop({
     keys,
-    workerOffset,
-    preferredKeyIndex,
-    primaryModel: requestedPrimaryModel,
-    fallbackModels: roleFallbackModels,
-    skippedModels: getSkippedModels(),
-    cooldownPairs: getCooldownPairs(),
-    disabledKeys: getDisabledKeySet(keys),
+    params,
+    callbacks,
+    isAborted,
+    registerController,
   });
-  const requestDisabledKeys = new Set();
-  let primaryTimeoutCount = 0;
-  let lastErr = null;
-  let completed = false;
-  let usedModel = requestedPrimaryModel;
-  let usedThinkingLevel = resolveThinkingLevelForModel(requestedLevel, requestedPrimaryModel);
-  const turnTaintedReasons = Array.isArray(params.initialTaintedReasons) ? [...params.initialTaintedReasons] : [];
-  let pausedForTakeover = false;
-
-  try {
-    localEdge?.recordQuotaUsage?.({
-      kind: params.isAutonomous ? 'autonomous' : 'interactive',
-      model: requestedPrimaryModel,
-      routineId: params.routineId || '',
-      role: params.threadRole || 'worker',
-    });
-  } catch {}
-
-  for (let pos = 0; pos < attempts.length; pos++) {
-    if (isAborted()) break;
-    const step = attempts[pos];
-    if (requestDisabledKeys.has(step.idx)) {
-      continue;
-    }
-    if (step.delayMs > 0) {
-      await sleepWithAbort(step.delayMs, isAborted);
-      if (isAborted()) break;
-    }
-
-    const ai = createAiClient(step.apiKey);
-    if (!ai) continue;
-
-    const hasMoreModels = attempts
-      .slice(pos + 1)
-      .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
-    const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
-    const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
-    let firstChunkTimeoutMs;
-    if (!hasMoreModels) {
-      firstChunkTimeoutMs =
-        effectiveLevelKey === 'XHIGH'
-          ? 70000
-          : effectiveLevelKey === 'HIGH'
-          ? 55000
-          : 38000;
-    } else if (!step.isFallbackModel) {
-      const basePrimaryMs =
-        effectiveLevelKey === 'XHIGH'
-          ? 70000
-          : effectiveLevelKey === 'HIGH'
-          ? 55000
-          : effectiveLevelKey === 'LOW'
-          ? 24000
-          : 35000;
-      firstChunkTimeoutMs =
-        primaryTimeoutCount > 0 ? Math.min(basePrimaryMs, 20000) : basePrimaryMs;
-    } else {
-      firstChunkTimeoutMs =
-        effectiveLevelKey === 'HIGH' ? 35000 : effectiveLevelKey === 'LOW' ? 18000 : 25000;
-    }
-    const idleChunkTimeoutMs = 20000;
-
-    const attemptController = new AbortController();
-    registerController(attemptController);
-    let timedOut = false;
-    let attemptTimer = setTimeout(() => {
-      timedOut = true;
-      attemptController.abort(
-        new Error(`Gemini request timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`)
-      );
-    }, firstChunkTimeoutMs);
-
-    const bumpStreamTimer = () => {
-      clearTimeout(attemptTimer);
-      attemptTimer = setTimeout(() => {
-        timedOut = true;
-        attemptController.abort(new Error(`Gemini stream stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
-      }, idleChunkTimeoutMs);
-    };
-
-    let sentAnyChunk = false;
-    let pausedForApproval = false;
-    let pausedApprovalObj = null;
-    const runStreamWithClient = async client => {
-      callbacks.onMeta?.({
-        model: step.model,
-        fallbackFrom: step.model !== requestedPrimaryModel ? requestedPrimaryModel : '',
-        thinkingLevel: effectiveLevelKey,
-        requestedThinkingLevel: requestedLevel,
-      });
-
-      if (!toolsEnabled) {
-        const stream = await client.models.generateContentStream({
-          model: step.model,
-          contents,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
-            abortSignal: attemptController.signal,
-          },
-        });
-
-        for await (const chunk of stream) {
-          if (isAborted()) break;
-          bumpStreamTimer();
-          const text = chunk?.text;
-          if (text) {
-            sentAnyChunk = true;
-            callbacks.onChunk?.(text);
-          }
-        }
-        return;
-      }
-
-      const MAX_TOOL_ROUNDS = clampMaxRunSteps(params.maxRounds ?? 12);
-      const initialRound = Math.max(0, Math.min(MAX_TOOL_ROUNDS - 1, Number(params.startRound || 0)));
-      const repeatDetector = createRepeatCallDetector({
-        initialHistory: params.recentCallSignatures || [],
-      });
-      const lastUserMsg = Array.isArray(contents)
-        ? [...contents].reverse().find(c => c?.role === 'user')
-        : null;
-      const userIntentText = Array.isArray(lastUserMsg?.parts)
-        ? lastUserMsg.parts.map(p => (typeof p?.text === 'string' ? p.text : '')).join(' ').slice(0, 1000)
-        : '';
-      const rawMcpBundle = buildMcpGeminiToolDeclarations(
-        params.enabledMcpConnectors || mcpRegistry.listEnabledForRole(params.threadRole),
-        params.threadRole,
-        undefined,
-        {
-          routingConfig: mcpRegistry.getRoutingConfig(),
-          userIntentText,
-        }
-      );
-      const activePack = params.activePack || resolveActiveDomainPack(params.domainPackId || '');
-      const scopedTools = filterToolDeclarationsByScope({
-        allowedConnectors: params.allowedConnectors || [],
-        kbDeclarations: getKbToolDeclarations(),
-        workspaceDeclarations: getWorkspaceToolDeclarations({ slotDefs: activePack.workspaceSlots }),
-        webDeclarations: getWebRunnerToolDeclarations(),
-        sandboxDeclarations: getSandboxToolDeclarations({ includeVmTools: true }),
-        mcpBundle: rawMcpBundle,
-      });
-      const mcpBundle = scopedTools.mcpBundle;
-      const toolDecls = scopedTools.allDeclarations;
-      const toolCtx = {
-        rootDir: ROOT_REAL,
-        activePack,
-        topicScope: params.topicScope || '',
-        defaultIntent: params.threadRole === 'coordinator' ? 'synth_verify' : 'tutor',
-        userIntentText,
-        filterEnabled: params.filterEnabled !== false,
-        workspaceTokens: params.workspaceTokens || {},
-        workspaceId: params.workspaceId || 'default',
-        sandboxMode: params.sandboxMode || 'cloud_vm',
-        sandboxAutoRun: Boolean(params.sandboxAutoRun),
-        sandboxHasOpenTab: Boolean(params.sandboxHasOpenTab),
-        preferredRuntime: params.preferredRuntime || '',
-        isAutonomous: Boolean(params.isAutonomous),
-        isBackground: Boolean(params.isBackground),
-        jobId: params.jobId || '',
-        runId: params.runId || '',
-        threadId: params.threadId || '',
-        dispatchClientTool: connectedBrowserClientWs.size > 0 ? dispatchBrowserClientToolOverWs : null,
-        allowedConnectors: scopedTools.scope,
-        taintedReasons: turnTaintedReasons,
-        abortSignal: attemptController.signal,
-        citedSources: initialSources.map(s => ({ ...s })),
-        embedClauses: clauses => embedClausesServer(clauses),
-        filterCandidates: payload =>
-          filterCandidatesServer({
-            ...payload,
-            isAborted: () => Boolean(isAborted() || attemptController.signal.aborted),
-          }),
-      };
-      const loopContents = contents.map(c => ({
-        role: c.role,
-        parts: Array.isArray(c.parts) ? c.parts.map(p => ({ ...p })) : [],
-      }));
-
-      for (let round = initialRound; round < MAX_TOOL_ROUNDS; round++) {
-        if (isAborted()) break;
-        const response = await client.models.generateContent({
-          model: step.model,
-          contents: loopContents,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
-            ...(toolDecls.length ? { tools: [{ functionDeclarations: toolDecls }] } : {}),
-            abortSignal: attemptController.signal,
-          },
-        });
-        bumpStreamTimer();
-
-        const extracted = extractGeminiFunctionCalls(response);
-        const calls = extracted.functionCalls;
-        const answerText = extracted.text || (!calls.length && typeof response?.text === 'string' ? response.text : '');
-
-        if (calls.length > 0 && round < MAX_TOOL_ROUNDS - 1) {
-          const repeatVerdict = repeatDetector.checkAndRecord(calls);
-          if (repeatVerdict.repeated) {
-            const loopMsg = `\n\n> **Loop Guard:** ${repeatVerdict.promptMessage}`;
-            callbacks.onToolEvent?.({
-              id: makeThreadUid('loop'),
-              name: repeatVerdict.toolName,
-              args: {},
-              status: 'error',
-              summary: repeatVerdict.promptMessage.slice(0, 140),
-              layerLabel: 'Loop Guard',
-              durationMs: 0,
-              addedCiteKeys: [],
-            });
-            sentAnyChunk = true;
-            callbacks.onChunk?.(loopMsg);
-            return;
-          }
-
-          if (extracted.content) {
-            loopContents.push(extracted.content);
-          }
-          const responseParts = [];
-          for (let callIdx = 0; callIdx < calls.length; callIdx++) {
-            const fc = calls[callIdx];
-            if (isAborted()) break;
-            if (!isToolAllowedByConnectors(fc.name, toolCtx.allowedConnectors, mcpBundle)) {
-              const cid = fc.id || makeThreadUid('tc');
-              callbacks.onToolEvent?.({
-                id: cid,
-                name: fc.name,
-                args: fc.args,
-                status: 'error',
-                summary: `Blocked by routine connector scope (${toolCtx.allowedConnectors.join(', ')})`,
-                layerLabel: 'Scope Guard',
-                durationMs: 0,
-                addedCiteKeys: [],
-              });
-              responseParts.push({
-                functionResponse: {
-                  ...(fc.id ? { id: fc.id } : {}),
-                  name: fc.name,
-                  response: { result: { error: `Tool "${fc.name}" is outside this routine's allowedConnectors scope.` } },
-                },
-              });
-              continue;
-            }
-            const approvalGate = checkToolRequiresApproval(fc, mcpBundle, toolCtx);
-            const callId = approvalGate.callId || fc.id || makeThreadUid('tc');
-            sentAnyChunk = true;
-
-            if (approvalGate.blockedByDlp) {
-              callbacks.onToolEvent?.({
-                id: callId,
-                name: fc.name,
-                args: fc.args,
-                status: 'error',
-                summary: approvalGate.eventSummary,
-                layerLabel: approvalGate.layerLabel,
-                durationMs: 0,
-                addedCiteKeys: [],
-              });
-              responseParts.push({
-                functionResponse: {
-                  ...(fc.id ? { id: fc.id } : {}),
-                  name: fc.name,
-                  response: { result: { error: approvalGate.dlp.blockReason, dlpBlocked: true } },
-                },
-              });
-              continue;
-            }
-
-            if (approvalGate.inlineClientDispatch && typeof toolCtx.dispatchClientTool === 'function') {
-              callbacks.onToolEvent?.({
-                id: callId,
-                name: fc.name,
-                args: fc.args,
-                status: 'running',
-                summary: approvalGate.eventSummary,
-                layerLabel: approvalGate.layerLabel,
-                durationMs: 0,
-                addedCiteKeys: [],
-              });
-              const wsRes = await toolCtx.dispatchClientTool(approvalGate.approval);
-              bumpStreamTimer();
-              if (wsRes && (wsRes.sandboxResult || wsRes.approved !== undefined)) {
-                const execOut = await runExpressSingleToolCall({
-                  fc,
-                  mcpLookup: mcpBundle.toolLookup,
-                  toolCtx,
-                  callbacks,
-                  forceMcpDecision: {
-                    approved: wsRes.approved !== false,
-                    sandboxResult: wsRes.sandboxResult || { ok: false, error: wsRes.error || 'WASM error' },
-                  },
-                });
-                if (execOut?.responsePart) responseParts.push(execOut.responsePart);
-                continue;
-              }
-            }
-
-            if (approvalGate.requiresApproval) {
-              callbacks.onToolEvent?.({
-                id: callId,
-                name: fc.name,
-                args: fc.args,
-                status: 'waiting_approval',
-                summary: approvalGate.eventSummary,
-                layerLabel: approvalGate.layerLabel,
-                durationMs: 0,
-                addedCiteKeys: [],
-              });
-              callbacks.onToolApproval?.({
-                approval: approvalGate.approval,
-                loopState: {
-                  model: step.model,
-                  thinkingLevel: effectiveLevelKey,
-                  requestedLevel,
-                  requestedPrimaryModel,
-                  threadRole: params.threadRole,
-                  topicScope: params.topicScope || '',
-                  filterEnabled: params.filterEnabled !== false,
-                  allowedConnectors: scopedTools.scope,
-                  taintedReasons: turnTaintedReasons,
-                  workspaceId: toolCtx.workspaceId,
-                  domainPackId: activePack.id,
-                  sandboxMode: toolCtx.sandboxMode,
-                  sandboxAutoRun: toolCtx.sandboxAutoRun,
-                  sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
-                  preferredRuntime: toolCtx.preferredRuntime,
-                  isAutonomous: toolCtx.isAutonomous,
-                  isBackground: toolCtx.isBackground,
-                  systemInstruction,
-                  loopContents,
-                  pendingCall: approvalGate.pendingCallMeta,
-                  remainingCalls: calls.slice(callIdx + 1),
-                  completedResponseParts: responseParts,
-                  citedSources: toolCtx.citedSources,
-                  recentCallSignatures: repeatDetector.getHistory(),
-                  round,
-                  maxRounds: MAX_TOOL_ROUNDS,
-                },
-              });
-              pausedForApproval = true;
-              pausedApprovalObj = approvalGate.approval;
-              return;
-            }
-
-            const execOut = await runExpressSingleToolCall({
-              fc,
-              mcpLookup: mcpBundle.toolLookup,
-              toolCtx,
-              callbacks,
-              forceMcpDecision: approvalGate.autoApprovedByRule
-                ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
-                : null,
-            });
-            bumpStreamTimer();
-            if (execOut?.responsePart) {
-              responseParts.push(execOut.responsePart);
-            }
-            if (execOut?.httpFallbackApprovalNeeded) {
-              const fbApproval = execOut.httpFallbackApprovalNeeded;
-              callbacks.onToolEvent?.({
-                id: fbApproval.pendingToolAction?.callId || callId,
-                name: fc.name,
-                args: fc.args,
-                status: 'waiting_approval',
-                summary: `Chromium unavailable · Approve HTTP fallback for ${String(fc.args?.url || '').slice(0, 64)}`,
-                layerLabel: 'Browser Guard · HTTP Fallback Gate',
-                durationMs: 0,
-                addedCiteKeys: [],
-              });
-              callbacks.onToolApproval?.({
-                approval: fbApproval,
-                loopState: {
-                  model: step.model,
-                  thinkingLevel: effectiveLevelKey,
-                  requestedLevel,
-                  requestedPrimaryModel,
-                  threadRole: params.threadRole,
-                  topicScope: params.topicScope || '',
-                  filterEnabled: params.filterEnabled !== false,
-                  allowedConnectors: scopedTools.scope,
-                  taintedReasons: turnTaintedReasons,
-                  workspaceId: toolCtx.workspaceId,
-                  domainPackId: activePack.id,
-                  sandboxMode: toolCtx.sandboxMode,
-                  sandboxAutoRun: toolCtx.sandboxAutoRun,
-                  sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
-                  preferredRuntime: toolCtx.preferredRuntime,
-                  isAutonomous: toolCtx.isAutonomous,
-                  isBackground: toolCtx.isBackground,
-                  systemInstruction,
-                  loopContents,
-                  pendingCall: execOut.pendingCallMeta,
-                  remainingCalls: calls.slice(callIdx + 1),
-                  completedResponseParts: responseParts,
-                  citedSources: toolCtx.citedSources,
-                  recentCallSignatures: repeatDetector.getHistory(),
-                  round,
-                  maxRounds: MAX_TOOL_ROUNDS,
-                },
-              });
-              pausedForApproval = true;
-              pausedApprovalObj = fbApproval;
-              return;
-            }
-            if (execOut?.takeoverPaused) {
-              pausedForTakeover = true;
-              const takeoverCp = buildLoopCheckpoint({
-                jobId: toolCtx.jobId,
-                runId: toolCtx.runId,
-                kind: 'chat',
-                threadId: toolCtx.threadId,
-                model: step.model,
-                requestedPrimaryModel,
-                thinkingLevel: effectiveLevelKey,
-                requestedLevel,
-                workerOffset,
-                threadRole: params.threadRole,
-                topicScope: params.topicScope || '',
-                filterEnabled: params.filterEnabled !== false,
-                allowedConnectors: scopedTools.scope,
-                systemInstruction,
-                loopContents: [...loopContents, { role: 'user', parts: responseParts }],
-                citedSources: toolCtx.citedSources,
-                taintedReasons: turnTaintedReasons,
-                recentCallSignatures: repeatDetector.getHistory(),
-                workspaceId: toolCtx.workspaceId,
-                sandboxMode: toolCtx.sandboxMode,
-                isAutonomous: toolCtx.isAutonomous,
-                isBackground: toolCtx.isBackground,
-                round: round + 1,
-                maxRounds: MAX_TOOL_ROUNDS,
-                sliceRounds: params.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
-              });
-              callbacks.onBrowserTakeoverPaused?.({
-                ...execOut.takeoverPaused,
-                checkpoint: takeoverCp,
-                model: step.model,
-                thinkingLevel: effectiveLevelKey,
-                round: round + 1,
-              });
-              return;
-            }
-          }
-          loopContents.push({ role: 'user', parts: responseParts });
-          const cp = buildLoopCheckpoint({
-            jobId: toolCtx.jobId,
-            runId: toolCtx.runId,
-            kind: 'chat',
-            threadId: toolCtx.threadId,
-            model: step.model,
-            requestedPrimaryModel,
-            thinkingLevel: effectiveLevelKey,
-            requestedLevel,
-            workerOffset,
-            threadRole: params.threadRole,
-            topicScope: params.topicScope || '',
-            filterEnabled: params.filterEnabled !== false,
-            allowedConnectors: scopedTools.scope,
-            systemInstruction,
-            loopContents,
-            citedSources: toolCtx.citedSources,
-            taintedReasons: turnTaintedReasons,
-            recentCallSignatures: repeatDetector.getHistory(),
-            workspaceId: toolCtx.workspaceId,
-            sandboxMode: toolCtx.sandboxMode,
-            isAutonomous: toolCtx.isAutonomous,
-            isBackground: toolCtx.isBackground,
-            round: round + 1,
-            maxRounds: MAX_TOOL_ROUNDS,
-            sliceRounds: params.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
-          });
-          callbacks.onRoundCheckpoint?.({
-            ...cp,
-            toolCount: calls.length,
-          });
-          continue;
-        }
-
-        if (answerText) {
-          sentAnyChunk = true;
-          callbacks.onChunk?.(answerText);
-          return;
-        }
-        break;
-      }
-
-      if (!isAborted()) {
-        const finalStream = await client.models.generateContentStream({
-          model: step.model,
-          contents: loopContents,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
-            abortSignal: attemptController.signal,
-          },
-        });
-        for await (const chunk of finalStream) {
-          if (isAborted()) break;
-          bumpStreamTimer();
-          const text = chunk?.text;
-          if (text) {
-            sentAnyChunk = true;
-            callbacks.onChunk?.(text);
-          }
-        }
-      }
-    };
-
-    try {
-      try {
-        await runStreamWithClient(ai);
-      } catch (primaryErr) {
-        const { code: primaryCode } = unwrapGeminiError(primaryErr);
-        const canFallbackVertex =
-          !isAborted() &&
-          !sentAnyChunk &&
-          !timedOut &&
-          isVertexExpressKey(step.apiKey) &&
-          [400, 401, 403, 404].includes(primaryCode);
-        if (!canFallbackVertex) {
-          throw primaryErr;
-        }
-        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
-        if (!vertexAi) {
-          throw primaryErr;
-        }
-        try {
-          await runStreamWithClient(vertexAi);
-        } catch (vertexErr) {
-          throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
-        }
-      }
-      clearTimeout(attemptTimer);
-
-      clearKeyDisabled(step.idx);
-      preferredKeyIndex = step.idx;
-      usedModel = step.model;
-      usedThinkingLevel = effectiveLevelKey;
-      completed = true;
-      break;
-    } catch (err) {
-      clearTimeout(attemptTimer);
-      const finalErr = timedOut
-        ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
-        : err;
-      lastErr = finalErr;
-      if (isAborted() || sentAnyChunk) break;
-
-      if (!step.isFallbackModel && timedOut) {
-        primaryTimeoutCount += 1;
-      }
-
-      if (isModelUnavailableError(finalErr)) {
-        const hasNonVertexSameModel = attempts
-          .slice(pos + 1)
-          .some(
-            a =>
-              a.model === step.model &&
-              !isVertexExpressKey(a.apiKey) &&
-              !requestDisabledKeys.has(a.idx)
-          );
-        if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
-          markModelUnavailable(step.model);
-        }
-      } else if (isKeyAuthOrDisabledError(finalErr)) {
-        markKeyDisabled(step.idx);
-        requestDisabledKeys.add(step.idx);
-      } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
-        markFallbackOverloaded(step.model);
-      } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
-        markPairCooldown(step.model, step.idx);
-      }
-
-      let nextPos = -1;
-      if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
-        nextPos = attempts.findIndex(
-          (a, idx) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
-        );
-      }
-      if (nextPos === -1) {
-        nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
-      }
-      if (nextPos === -1) break;
-
-      preferredKeyIndex = attempts[nextPos].idx;
-      pos = nextPos - 1;
-      continue;
-    } finally {
-      clearTimeout(attemptTimer);
-      registerController(null);
-    }
-  }
-
-  return {
-    completed,
-    pausedForApproval,
-    pausedForTakeover,
-    approval: pausedApprovalObj,
-    lastErr,
-    meta: {
-      model: usedModel,
-      fallbackFrom: usedModel !== requestedPrimaryModel ? requestedPrimaryModel : '',
-      thinkingLevel: usedThinkingLevel,
-      requestedThinkingLevel: requestedLevel,
-      ...(params.quotaThrottledReason ? { quotaThrottledReason: params.quotaThrottledReason } : {}),
-      memoryTainted: turnTaintedReasons.length > 0,
-      taintReason: Array.from(new Set(turnTaintedReasons)).join('; ').slice(0, 180),
-    },
-  };
 }
 
 async function runExpressSingleToolCall({
@@ -2859,714 +3028,15 @@ async function resumeServerChatAfterApproval({
   isAborted = () => false,
   registerController = () => {},
 }) {
-  const {
-    model,
-    thinkingLevel = 'HIGH',
-    requestedLevel = 'HIGH',
-    requestedPrimaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
-    threadRole = 'worker',
-    topicScope = '',
-    filterEnabled = true,
-    allowedConnectors = [],
-    taintedReasons = [],
-    workspaceId = 'default',
-    sandboxMode = 'cloud_vm',
-    sandboxAutoRun = false,
-    sandboxHasOpenTab = true,
-    preferredRuntime = '',
-    isAutonomous = false,
-    isBackground = false,
-    jobId = '',
-    runId = '',
-    threadId = '',
-    systemInstruction = '',
-    loopContents = [],
-    pendingCall,
-    remainingCalls = [],
-    completedResponseParts = [],
-    citedSources = [],
-    recentCallSignatures = [],
-    round = 0,
-    maxRounds = 12,
-    sliceRounds = DEFAULT_RUN_SLICE_ROUNDS,
-  } = pausedState || {};
-
-  const resumeToolController = new AbortController();
-  registerController(resumeToolController);
-
-  const lastResumeUserMsg = Array.isArray(loopContents)
-    ? [...loopContents].reverse().find(c => c?.role === 'user')
-    : null;
-  const resumeIntentText = Array.isArray(lastResumeUserMsg?.parts)
-    ? lastResumeUserMsg.parts.map(p => (typeof p?.text === 'string' ? p.text : '')).join(' ').slice(0, 1000)
-    : '';
-  const rawMcpBundle = buildMcpGeminiToolDeclarations(
-    mcpRegistry.listEnabledForRole(threadRole),
-    threadRole,
-    undefined,
-    {
-      routingConfig: mcpRegistry.getRoutingConfig(),
-      userIntentText: resumeIntentText,
-    }
-  );
-  const activePack = resolveActiveDomainPack(pausedState?.domainPackId || '');
-  const scopedTools = filterToolDeclarationsByScope({
-    allowedConnectors: allowedConnectors || [],
-    kbDeclarations: getKbToolDeclarations(),
-    workspaceDeclarations: getWorkspaceToolDeclarations({ slotDefs: activePack.workspaceSlots }),
-    webDeclarations: getWebRunnerToolDeclarations(),
-    sandboxDeclarations: getSandboxToolDeclarations({ includeVmTools: true }),
-    mcpBundle: rawMcpBundle,
+  return runExpressManagedLoop({
+    keys,
+    pausedState,
+    decision,
+    workspaceTokens,
+    callbacks,
+    isAborted,
+    registerController,
   });
-  const mcpBundle = scopedTools.mcpBundle;
-  const toolDecls = scopedTools.allDeclarations;
-  const resumeTaintedReasons = Array.isArray(taintedReasons) ? [...taintedReasons] : [];
-  const repeatDetector = createRepeatCallDetector({ initialHistory: recentCallSignatures });
-  const toolCtx = {
-    rootDir: ROOT_REAL,
-    activePack,
-    topicScope: String(topicScope || ''),
-    defaultIntent: threadRole === 'coordinator' ? 'synth_verify' : 'tutor',
-    filterEnabled: filterEnabled !== false,
-    allowedConnectors: scopedTools.scope,
-    taintedReasons: resumeTaintedReasons,
-    workspaceId: workspaceId || 'default',
-    sandboxMode: sandboxMode || 'cloud_vm',
-    sandboxAutoRun: Boolean(sandboxAutoRun),
-    sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
-    preferredRuntime: preferredRuntime || '',
-    isAutonomous: Boolean(isAutonomous),
-    isBackground: Boolean(isBackground),
-    jobId: String(jobId || ''),
-    runId: String(runId || ''),
-    threadId: String(threadId || ''),
-    dispatchClientTool: connectedBrowserClientWs.size > 0 ? dispatchBrowserClientToolOverWs : null,
-    workspaceTokens: workspaceTokens && typeof workspaceTokens === 'object' ? workspaceTokens : {},
-    abortSignal: resumeToolController.signal,
-    citedSources: Array.isArray(citedSources) ? citedSources.map(s => ({ ...s })) : [],
-    embedClauses: clauses => embedClausesServer(clauses),
-    filterCandidates: payload =>
-      filterCandidatesServer({
-        ...payload,
-        isAborted: () => Boolean(isAborted() || resumeToolController.signal.aborted),
-      }),
-  };
-
-  callbacks.onMeta?.({
-    model: model || requestedPrimaryModel,
-    fallbackFrom: model && model !== requestedPrimaryModel ? requestedPrimaryModel : '',
-    thinkingLevel,
-    requestedThinkingLevel: requestedLevel,
-  });
-
-  const responseParts = Array.isArray(completedResponseParts) ? [...completedResponseParts] : [];
-  if (pendingCall?.fc) {
-    const firstOut = await runExpressSingleToolCall({
-      fc: pendingCall.fc,
-      mcpLookup: mcpBundle.toolLookup,
-      toolCtx,
-      callbacks,
-      forceMcpDecision: {
-        approved: Boolean(decision.approved),
-        allowHttpFallback: Boolean(decision.approved && pendingCall?.category === 'browser_http_fallback'),
-        credentialAuthorized: Boolean(decision.credentialAuthorized),
-        entryId: String(decision.entryId || ''),
-        args: decision.args,
-        sandboxResult: decision.sandboxResult,
-      },
-    });
-    if (firstOut?.responsePart) {
-      responseParts.push(firstOut.responsePart);
-    }
-  }
-
-  for (let i = 0; i < remainingCalls.length; i++) {
-    if (isAborted()) {
-      return { completed: false, pausedForApproval: false, lastErr: new Error('Aborted'), meta: { model, thinkingLevel, requestedThinkingLevel: requestedLevel } };
-    }
-    const fc = remainingCalls[i];
-    if (!isToolAllowedByConnectors(fc.name, toolCtx.allowedConnectors, mcpBundle)) {
-      const cid = fc.id || makeThreadUid('tc');
-      callbacks.onToolEvent?.({
-        id: cid,
-        name: fc.name,
-        args: fc.args,
-        status: 'error',
-        summary: `Blocked by routine connector scope (${toolCtx.allowedConnectors.join(', ')})`,
-        layerLabel: 'Scope Guard',
-        durationMs: 0,
-        addedCiteKeys: [],
-      });
-      responseParts.push({
-        functionResponse: {
-          ...(fc.id ? { id: fc.id } : {}),
-          name: fc.name,
-          response: { result: { error: `Tool "${fc.name}" is outside this routine's allowedConnectors scope.` } },
-        },
-      });
-      continue;
-    }
-    const approvalGate = checkToolRequiresApproval(fc, mcpBundle, toolCtx);
-    if (approvalGate.blockedByDlp) {
-      callbacks.onToolEvent?.({
-        id: approvalGate.callId,
-        name: fc.name,
-        args: fc.args,
-        status: 'error',
-        summary: approvalGate.eventSummary,
-        layerLabel: approvalGate.layerLabel,
-        durationMs: 0,
-        addedCiteKeys: [],
-      });
-      responseParts.push({
-        functionResponse: {
-          ...(fc.id ? { id: fc.id } : {}),
-          name: fc.name,
-          response: { result: { error: approvalGate.dlp.blockReason, dlpBlocked: true } },
-        },
-      });
-      continue;
-    }
-    if (approvalGate.inlineClientDispatch && typeof toolCtx.dispatchClientTool === 'function') {
-      callbacks.onToolEvent?.({
-        id: approvalGate.callId,
-        name: fc.name,
-        args: fc.args,
-        status: 'running',
-        summary: approvalGate.eventSummary,
-        layerLabel: approvalGate.layerLabel,
-        durationMs: 0,
-        addedCiteKeys: [],
-      });
-      const wsRes = await toolCtx.dispatchClientTool(approvalGate.approval);
-      if (wsRes && (wsRes.sandboxResult || wsRes.approved !== undefined)) {
-        const out = await runExpressSingleToolCall({
-          fc,
-          mcpLookup: mcpBundle.toolLookup,
-          toolCtx,
-          callbacks,
-          forceMcpDecision: {
-            approved: wsRes.approved !== false,
-            sandboxResult: wsRes.sandboxResult || { ok: false, error: wsRes.error || 'WASM error' },
-          },
-        });
-        if (out?.responsePart) responseParts.push(out.responsePart);
-        continue;
-      }
-    }
-    if (approvalGate.requiresApproval) {
-      callbacks.onToolEvent?.({
-        id: approvalGate.callId,
-        name: fc.name,
-        args: fc.args,
-        status: 'waiting_approval',
-        summary: approvalGate.eventSummary,
-        layerLabel: approvalGate.layerLabel,
-        durationMs: 0,
-        addedCiteKeys: [],
-      });
-      callbacks.onToolApproval?.({
-        approval: approvalGate.approval,
-        loopState: {
-          model,
-          thinkingLevel,
-          requestedLevel,
-          requestedPrimaryModel,
-          threadRole,
-          topicScope: String(topicScope || ''),
-          filterEnabled: filterEnabled !== false,
-          allowedConnectors: scopedTools.scope,
-          taintedReasons: resumeTaintedReasons,
-          workspaceId: toolCtx.workspaceId,
-          domainPackId: activePack.id,
-          sandboxMode: toolCtx.sandboxMode,
-          sandboxAutoRun: toolCtx.sandboxAutoRun,
-          sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
-          preferredRuntime: toolCtx.preferredRuntime,
-          isAutonomous: toolCtx.isAutonomous,
-          isBackground: toolCtx.isBackground,
-          systemInstruction,
-          loopContents,
-          pendingCall: approvalGate.pendingCallMeta,
-          remainingCalls: remainingCalls.slice(i + 1),
-          completedResponseParts: responseParts,
-          citedSources: toolCtx.citedSources,
-          recentCallSignatures: repeatDetector.getHistory(),
-          round,
-          maxRounds,
-        },
-      });
-      return {
-        completed: true,
-        pausedForApproval: true,
-        approval: approvalGate.approval,
-        meta: {
-          model,
-          thinkingLevel,
-          requestedThinkingLevel: requestedLevel,
-          memoryTainted: resumeTaintedReasons.length > 0,
-          taintReason: Array.from(new Set(resumeTaintedReasons)).join('; ').slice(0, 180),
-        },
-      };
-    }
-    const out = await runExpressSingleToolCall({
-      fc,
-      mcpLookup: mcpBundle.toolLookup,
-      toolCtx,
-      callbacks,
-      forceMcpDecision: approvalGate.autoApprovedByRule
-        ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
-        : null,
-    });
-    if (out?.httpFallbackApprovalNeeded) {
-      const fbApproval = out.httpFallbackApprovalNeeded;
-      callbacks.onToolEvent?.({
-        id: fbApproval.pendingToolAction?.callId || fc.id || makeThreadUid('tc'),
-        name: fc.name,
-        args: fc.args,
-        status: 'waiting_approval',
-        summary: `Chromium unavailable · Approve HTTP fallback for ${String(fc.args?.url || '').slice(0, 64)}`,
-        layerLabel: 'Browser Guard · HTTP Fallback Gate',
-        durationMs: 0,
-        addedCiteKeys: [],
-      });
-      callbacks.onToolApproval?.({
-        approval: fbApproval,
-        loopState: {
-          model,
-          thinkingLevel,
-          requestedLevel,
-          requestedPrimaryModel,
-          threadRole,
-          topicScope: String(topicScope || ''),
-          filterEnabled: filterEnabled !== false,
-          allowedConnectors: scopedTools.scope,
-          taintedReasons: resumeTaintedReasons,
-          workspaceId: toolCtx.workspaceId,
-          domainPackId: activePack.id,
-          sandboxMode: toolCtx.sandboxMode,
-          sandboxAutoRun: toolCtx.sandboxAutoRun,
-          sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
-          preferredRuntime: toolCtx.preferredRuntime,
-          isAutonomous: toolCtx.isAutonomous,
-          isBackground: toolCtx.isBackground,
-          systemInstruction,
-          loopContents,
-          pendingCall: out.pendingCallMeta,
-          remainingCalls: remainingCalls.slice(i + 1),
-          completedResponseParts: responseParts,
-          citedSources: toolCtx.citedSources,
-          recentCallSignatures: repeatDetector.getHistory(),
-          round,
-          maxRounds,
-        },
-      });
-      return {
-        completed: true,
-        pausedForApproval: true,
-        approval: fbApproval,
-        meta: {
-          model,
-          thinkingLevel,
-          requestedThinkingLevel: requestedLevel,
-          memoryTainted: resumeTaintedReasons.length > 0,
-          taintReason: Array.from(new Set(resumeTaintedReasons)).join('; ').slice(0, 180),
-        },
-      };
-    }
-    if (out?.responsePart) responseParts.push(out.responsePart);
-  }
-
-  const nextContents = responseParts.length
-    ? [...loopContents, { role: 'user', parts: responseParts }]
-    : [...loopContents];
-  const orderedKeys = getOrderedKeyEntries(keys);
-  let lastErr = null;
-
-  for (const { apiKey } of orderedKeys) {
-    if (isAborted()) break;
-    const client = createAiClient(apiKey);
-    if (!client) continue;
-    const ctrl = new AbortController();
-    registerController(ctrl);
-    const effectiveThinkingLevel = THINKING_LEVEL_MAP[thinkingLevel] || ThinkingLevel.HIGH;
-    try {
-      const startRound = pendingCall?.fc || remainingCalls.length ? round + 1 : round;
-      for (let r = startRound; r < maxRounds; r++) {
-        if (isAborted()) break;
-        const response = await client.models.generateContent({
-          model: model || requestedPrimaryModel,
-          contents: nextContents,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
-            tools: [{ functionDeclarations: toolDecls }],
-            abortSignal: ctrl.signal,
-          },
-        });
-        const extracted = extractGeminiFunctionCalls(response);
-        const calls = extracted.functionCalls;
-        const answerText = extracted.text || (!calls.length && typeof response?.text === 'string' ? response.text : '');
-        if (calls.length > 0 && r < maxRounds - 1) {
-          const repeatVerdict = repeatDetector.checkAndRecord(calls);
-          if (repeatVerdict.repeated) {
-            const loopMsg = `\n\n> **Loop Guard:** ${repeatVerdict.promptMessage}`;
-            callbacks.onToolEvent?.({
-              id: makeThreadUid('loop'),
-              name: repeatVerdict.toolName,
-              args: {},
-              status: 'error',
-              summary: repeatVerdict.promptMessage.slice(0, 140),
-              layerLabel: 'Loop Guard',
-              durationMs: 0,
-              addedCiteKeys: [],
-            });
-            callbacks.onChunk?.(loopMsg);
-            return {
-              completed: true,
-              pausedForApproval: false,
-              meta: {
-                model: model || requestedPrimaryModel,
-                thinkingLevel,
-                requestedThinkingLevel: requestedLevel,
-                memoryTainted: resumeTaintedReasons.length > 0,
-                taintReason: Array.from(new Set(resumeTaintedReasons)).join('; ').slice(0, 180),
-              },
-            };
-          }
-
-          if (extracted.content) nextContents.push(extracted.content);
-          const roundParts = [];
-          for (let ci = 0; ci < calls.length; ci++) {
-            const fc = calls[ci];
-            if (!isToolAllowedByConnectors(fc.name, toolCtx.allowedConnectors, mcpBundle)) {
-              const cid = fc.id || makeThreadUid('tc');
-              callbacks.onToolEvent?.({
-                id: cid,
-                name: fc.name,
-                args: fc.args,
-                status: 'error',
-                summary: `Blocked by routine connector scope (${toolCtx.allowedConnectors.join(', ')})`,
-                layerLabel: 'Scope Guard',
-                durationMs: 0,
-                addedCiteKeys: [],
-              });
-              roundParts.push({
-                functionResponse: {
-                  ...(fc.id ? { id: fc.id } : {}),
-                  name: fc.name,
-                  response: { result: { error: `Tool "${fc.name}" is outside this routine's allowedConnectors scope.` } },
-                },
-              });
-              continue;
-            }
-            const approvalGate = checkToolRequiresApproval(fc, mcpBundle, toolCtx);
-            if (approvalGate.blockedByDlp) {
-              callbacks.onToolEvent?.({
-                id: approvalGate.callId,
-                name: fc.name,
-                args: fc.args,
-                status: 'error',
-                summary: approvalGate.eventSummary,
-                layerLabel: approvalGate.layerLabel,
-                durationMs: 0,
-                addedCiteKeys: [],
-              });
-              roundParts.push({
-                functionResponse: {
-                  ...(fc.id ? { id: fc.id } : {}),
-                  name: fc.name,
-                  response: { result: { error: approvalGate.dlp.blockReason, dlpBlocked: true } },
-                },
-              });
-              continue;
-            }
-            if (approvalGate.inlineClientDispatch && typeof toolCtx.dispatchClientTool === 'function') {
-              callbacks.onToolEvent?.({
-                id: approvalGate.callId,
-                name: fc.name,
-                args: fc.args,
-                status: 'running',
-                summary: approvalGate.eventSummary,
-                layerLabel: approvalGate.layerLabel,
-                durationMs: 0,
-                addedCiteKeys: [],
-              });
-              const wsRes = await toolCtx.dispatchClientTool(approvalGate.approval);
-              if (wsRes && (wsRes.sandboxResult || wsRes.approved !== undefined)) {
-                const out = await runExpressSingleToolCall({
-                  fc,
-                  mcpLookup: mcpBundle.toolLookup,
-                  toolCtx,
-                  callbacks,
-                  forceMcpDecision: {
-                    approved: wsRes.approved !== false,
-                    sandboxResult: wsRes.sandboxResult || { ok: false, error: wsRes.error || 'WASM error' },
-                  },
-                });
-                if (out?.responsePart) roundParts.push(out.responsePart);
-                continue;
-              }
-            }
-            if (approvalGate.requiresApproval) {
-              callbacks.onToolEvent?.({
-                id: approvalGate.callId,
-                name: fc.name,
-                args: fc.args,
-                status: 'waiting_approval',
-                summary: approvalGate.eventSummary,
-                layerLabel: approvalGate.layerLabel,
-                durationMs: 0,
-                addedCiteKeys: [],
-              });
-              callbacks.onToolApproval?.({
-                approval: approvalGate.approval,
-                loopState: {
-                  model: model || requestedPrimaryModel,
-                  thinkingLevel,
-                  requestedLevel,
-                  requestedPrimaryModel,
-                  threadRole,
-                  topicScope: String(topicScope || ''),
-                  filterEnabled: filterEnabled !== false,
-                  allowedConnectors: scopedTools.scope,
-                  taintedReasons: resumeTaintedReasons,
-                  workspaceId: toolCtx.workspaceId,
-                  domainPackId: activePack.id,
-                  sandboxMode: toolCtx.sandboxMode,
-                  sandboxAutoRun: toolCtx.sandboxAutoRun,
-                  sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
-                  preferredRuntime: toolCtx.preferredRuntime,
-                  isAutonomous: toolCtx.isAutonomous,
-                  isBackground: toolCtx.isBackground,
-                  systemInstruction,
-                  loopContents: nextContents,
-                  pendingCall: approvalGate.pendingCallMeta,
-                  remainingCalls: calls.slice(ci + 1),
-                  completedResponseParts: roundParts,
-                  citedSources: toolCtx.citedSources,
-                  recentCallSignatures: repeatDetector.getHistory(),
-                  round: r,
-                  maxRounds,
-                },
-              });
-              return {
-                completed: true,
-                pausedForApproval: true,
-                approval: approvalGate.approval,
-                meta: {
-                  model: model || requestedPrimaryModel,
-                  thinkingLevel,
-                  requestedThinkingLevel: requestedLevel,
-                  memoryTainted: resumeTaintedReasons.length > 0,
-                  taintReason: Array.from(new Set(resumeTaintedReasons)).join('; ').slice(0, 180),
-                },
-              };
-            }
-            const out = await runExpressSingleToolCall({
-              fc,
-              mcpLookup: mcpBundle.toolLookup,
-              toolCtx,
-              callbacks,
-              forceMcpDecision: approvalGate.autoApprovedByRule
-                ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
-                : null,
-            });
-            if (out?.httpFallbackApprovalNeeded) {
-              const fbApproval = out.httpFallbackApprovalNeeded;
-              callbacks.onToolEvent?.({
-                id: fbApproval.pendingToolAction?.callId || fc.id || makeThreadUid('tc'),
-                name: fc.name,
-                args: fc.args,
-                status: 'waiting_approval',
-                summary: `Chromium unavailable · Approve HTTP fallback for ${String(fc.args?.url || '').slice(0, 64)}`,
-                layerLabel: 'Browser Guard · HTTP Fallback Gate',
-                durationMs: 0,
-                addedCiteKeys: [],
-              });
-              callbacks.onToolApproval?.({
-                approval: fbApproval,
-                loopState: {
-                  model: model || requestedPrimaryModel,
-                  thinkingLevel,
-                  requestedLevel,
-                  requestedPrimaryModel,
-                  threadRole,
-                  topicScope: String(topicScope || ''),
-                  filterEnabled: filterEnabled !== false,
-                  allowedConnectors: scopedTools.scope,
-                  taintedReasons: resumeTaintedReasons,
-                  workspaceId: toolCtx.workspaceId,
-                  domainPackId: activePack.id,
-                  sandboxMode: toolCtx.sandboxMode,
-                  sandboxAutoRun: toolCtx.sandboxAutoRun,
-                  sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
-                  preferredRuntime: toolCtx.preferredRuntime,
-                  isAutonomous: toolCtx.isAutonomous,
-                  isBackground: toolCtx.isBackground,
-                  systemInstruction,
-                  loopContents: nextContents,
-                  pendingCall: out.pendingCallMeta,
-                  remainingCalls: calls.slice(ci + 1),
-                  completedResponseParts: roundParts,
-                  citedSources: toolCtx.citedSources,
-                  recentCallSignatures: repeatDetector.getHistory(),
-                  round: r,
-                  maxRounds,
-                },
-              });
-              return {
-                completed: true,
-                pausedForApproval: true,
-                approval: fbApproval,
-                meta: {
-                  model: model || requestedPrimaryModel,
-                  thinkingLevel,
-                  requestedThinkingLevel: requestedLevel,
-                  memoryTainted: resumeTaintedReasons.length > 0,
-                  taintReason: Array.from(new Set(resumeTaintedReasons)).join('; ').slice(0, 180),
-                },
-              };
-            }
-            if (out?.responsePart) roundParts.push(out.responsePart);
-            if (out?.takeoverPaused) {
-              const takeoverCp = buildLoopCheckpoint({
-                jobId: toolCtx.jobId,
-                runId: toolCtx.runId,
-                kind: 'chat',
-                threadId: toolCtx.threadId,
-                model: model || requestedPrimaryModel,
-                requestedPrimaryModel,
-                thinkingLevel,
-                requestedLevel,
-                threadRole,
-                topicScope: String(topicScope || ''),
-                filterEnabled: filterEnabled !== false,
-                allowedConnectors: scopedTools.scope,
-                systemInstruction,
-                loopContents: [...nextContents, { role: 'user', parts: roundParts }],
-                citedSources: toolCtx.citedSources,
-                taintedReasons: resumeTaintedReasons,
-                recentCallSignatures: repeatDetector.getHistory(),
-                workspaceId: toolCtx.workspaceId,
-                sandboxMode: toolCtx.sandboxMode,
-                isAutonomous: toolCtx.isAutonomous,
-                isBackground: toolCtx.isBackground,
-                round: r + 1,
-                maxRounds,
-                sliceRounds,
-              });
-              callbacks.onBrowserTakeoverPaused?.({
-                ...out.takeoverPaused,
-                checkpoint: takeoverCp,
-                model: model || requestedPrimaryModel,
-                thinkingLevel,
-                round: r + 1,
-              });
-              return {
-                completed: true,
-                pausedForApproval: false,
-                pausedForTakeover: true,
-                meta: {
-                  model: model || requestedPrimaryModel,
-                  thinkingLevel,
-                  requestedThinkingLevel: requestedLevel,
-                  memoryTainted: resumeTaintedReasons.length > 0,
-                  taintReason: Array.from(new Set(resumeTaintedReasons)).join('; ').slice(0, 180),
-                },
-              };
-            }
-          }
-          nextContents.push({ role: 'user', parts: roundParts });
-          const cp = buildLoopCheckpoint({
-            jobId: toolCtx.jobId,
-            runId: toolCtx.runId,
-            kind: 'chat',
-            threadId: toolCtx.threadId,
-            model: model || requestedPrimaryModel,
-            requestedPrimaryModel,
-            thinkingLevel,
-            requestedLevel,
-            threadRole,
-            topicScope: String(topicScope || ''),
-            filterEnabled: filterEnabled !== false,
-            allowedConnectors: scopedTools.scope,
-            systemInstruction,
-            loopContents: nextContents,
-            citedSources: toolCtx.citedSources,
-            taintedReasons: resumeTaintedReasons,
-            recentCallSignatures: repeatDetector.getHistory(),
-            workspaceId: toolCtx.workspaceId,
-            sandboxMode: toolCtx.sandboxMode,
-            isAutonomous: toolCtx.isAutonomous,
-            isBackground: toolCtx.isBackground,
-            round: r + 1,
-            maxRounds,
-            sliceRounds,
-          });
-          callbacks.onRoundCheckpoint?.({ ...cp, toolCount: calls.length });
-          continue;
-        }
-        if (answerText) {
-          callbacks.onChunk?.(answerText);
-          return {
-            completed: true,
-            pausedForApproval: false,
-            meta: {
-              model: model || requestedPrimaryModel,
-              thinkingLevel,
-              requestedThinkingLevel: requestedLevel,
-              memoryTainted: resumeTaintedReasons.length > 0,
-              taintReason: Array.from(new Set(resumeTaintedReasons)).join('; ').slice(0, 180),
-            },
-          };
-        }
-        break;
-      }
-
-      const finalStream = await client.models.generateContentStream({
-        model: model || requestedPrimaryModel,
-        contents: nextContents,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
-          abortSignal: ctrl.signal,
-        },
-      });
-      for await (const chunk of finalStream) {
-        if (isAborted()) break;
-        const text = chunk?.text;
-        if (text) callbacks.onChunk?.(text);
-      }
-      return {
-        completed: true,
-        pausedForApproval: false,
-        meta: {
-          model: model || requestedPrimaryModel,
-          thinkingLevel,
-          requestedThinkingLevel: requestedLevel,
-          memoryTainted: resumeTaintedReasons.length > 0,
-          taintReason: Array.from(new Set(resumeTaintedReasons)).join('; ').slice(0, 180),
-        },
-      };
-    } catch (err) {
-      lastErr = err;
-    } finally {
-      registerController(null);
-    }
-  }
-  return {
-    completed: false,
-    pausedForApproval: false,
-    lastErr,
-    meta: {
-      model: model || requestedPrimaryModel,
-      thinkingLevel,
-      requestedThinkingLevel: requestedLevel,
-      memoryTainted: resumeTaintedReasons.length > 0,
-      taintReason: Array.from(new Set(resumeTaintedReasons)).join('; ').slice(0, 180),
-    },
-  };
 }
 
 function parseSynthesizeRequestParams(body = {}) {
@@ -3639,7 +3109,7 @@ async function runServerSynthesizeCascade({
   const attempts = buildTextModelAttemptSequence({
     keys,
     workerOffset: 0,
-    preferredKeyIndex,
+    preferredKeyIndex: serverCooldownTracker.getPreferredKeyIndex(),
     primaryModel: requestedPrimaryModel,
     fallbackModels: roleFallbackModels,
     skippedModels: getSkippedModels(),
@@ -3769,7 +3239,6 @@ async function runServerSynthesizeCascade({
             if (isAborted()) break;
             const callId = fc.id || makeThreadUid('tc');
             const layerHint = getKbToolLayerHint(fc.name);
-            sentAnyChunk = true;
             callbacks.onToolEvent?.({
               id: callId,
               name: fc.name,
@@ -3858,7 +3327,7 @@ async function runServerSynthesizeCascade({
       }
       clearTimeout(attemptTimer);
       clearKeyDisabled(step.idx);
-      preferredKeyIndex = step.idx;
+      serverCooldownTracker.setPreferredKeyIndex(step.idx);
       usedModel = step.model;
       usedThinkingLevel = effectiveLevelKey;
       completed = true;
@@ -3892,7 +3361,7 @@ async function runServerSynthesizeCascade({
       }
       if (nextPos === -1) nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
       if (nextPos === -1) break;
-      preferredKeyIndex = attempts[nextPos].idx;
+      serverCooldownTracker.setPreferredKeyIndex(attempts[nextPos].idx);
       pos = nextPos - 1;
     } finally {
       clearTimeout(attemptTimer);
@@ -4576,7 +4045,7 @@ app.post('/api/project/dispatch', async (req, res) => {
   const attempts = buildTextModelAttemptSequence({
     keys,
     workerOffset: 0,
-    preferredKeyIndex,
+    preferredKeyIndex: serverCooldownTracker.getPreferredKeyIndex(),
     primaryModel: requestedPrimaryModel,
     fallbackModels: roleFallbackModels,
     skippedModels: getSkippedModels(),
@@ -4686,8 +4155,7 @@ app.post('/api/project/dispatch', async (req, res) => {
         }
       }
       clearTimeout(attemptTimer);
-      clearKeyDisabled(step.idx);
-      preferredKeyIndex = step.idx;
+      serverCooldownTracker.markSuccess(step.idx);
       const parsed = JSON.parse((resp.text || '{}').trim());
       const rawTasks = Array.isArray(parsed.tasks) ? parsed.tasks : [];
       const tasks = rawTasks
@@ -4750,7 +4218,7 @@ app.post('/api/project/dispatch', async (req, res) => {
       }
       if (nextPos === -1) break;
 
-      preferredKeyIndex = attempts[nextPos].idx;
+      serverCooldownTracker.setPreferredKeyIndex(attempts[nextPos].idx);
       pos = nextPos - 1;
     } finally {
       clearTimeout(attemptTimer);
@@ -4855,54 +4323,28 @@ app.post('/api/project/synthesize', async (req, res) => {
   }
 });
 
-function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = false, onSettled = null, workspaceTokens = {} } = {}) {
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return {
-      errorStatus: 503,
-      error: 'Server GEMINI_API_KEY is not configured for background jobs. Configure an Edge Job Relay URL or turn off Background mode.',
-      code: 'MISSING_API_KEY',
-    };
-  }
-
-  const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
-  const params = kind === 'synthesize'
-    ? parseSynthesizeRequestParams(body)
-    : parseChatRequestParams(body, { workspaceTokens, routineId, isAutonomous, isBackground: true });
-
-  if (params.error) {
-    return { errorStatus: 400, error: params.error };
-  }
-
-  const jobController = new AbortController();
-  const job = serverJobStore.createJob({
-    jobId: body.clientJobId,
-    kind,
-    requestedThinkingLevel: params.requestedLevel,
-    primaryModel: params.requestedPrimaryModel,
-    abortController: jobController,
-  });
-
-  const jobSignal = serverJobStore.getAbortSignal(job.jobId);
+function executeExpressBackgroundJob({
+  job,
+  durableRun,
+  body = {},
+  params,
+  keys,
+  routineId = '',
+  onSettled = null,
+  workspaceTokens = {},
+  jobController = null,
+} = {}) {
+  const ctrl = jobController || new AbortController();
+  const jobSignal = serverJobStore.getAbortSignal(job.jobId) || ctrl.signal;
+  activeExpressJobControllers.set(job.jobId, ctrl);
   let activeAttemptController = null;
   jobSignal?.addEventListener('abort', () => {
     activeAttemptController?.abort(new Error('Background job cancelled'));
   }, { once: true });
 
-  const threadIdForNotif = String(body.threadId || (routineId ? `routine-${routineId}` : '')).slice(0, 80);
+  const threadIdForNotif = String(body.threadId || durableRun.threadId || (routineId ? `routine-${routineId}` : '')).slice(0, 80);
   const titleForNotif = String(body.threadTitle || 'Background Worker').slice(0, 80);
-
-  const durableRun = serverRunStore.createRun({
-    runId: isValidAgentRunId(body.runId) ? body.runId : `run-${job.jobId}`,
-    jobId: job.jobId,
-    threadId: threadIdForNotif,
-    workspaceId: params.workspaceId || 'default',
-    kind,
-    sandboxMode: params.sandboxMode || 'cloud_vm',
-    modelUsed: params.requestedPrimaryModel,
-    maxSteps: params.maxRounds || DEFAULT_MAX_RUN_STEPS,
-    sliceRounds: params.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
-  });
+  const kind = job.kind === 'synthesize' ? 'synthesize' : 'chat';
   job.runId = durableRun.runId;
   params.jobId = job.jobId;
   params.runId = durableRun.runId;
@@ -4914,6 +4356,7 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
     let gatheredText = '';
     const gatheredTools = [];
     let currentRound = 0;
+    let latestCompactionSummary = '';
     try {
       const bgPack = resolveActiveDomainPack(body.domainPackId || params.domainPackId || '');
       params.workspaceTokens = await resolveMergedWorkspaceTokens(null, bgPack, params.workspaceTokens || workspaceTokens);
@@ -4922,19 +4365,24 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
         keys,
         params,
         isAborted: () => Boolean(jobSignal?.aborted),
-        registerController: ctrl => {
-          activeAttemptController = ctrl;
+        registerController: c => {
+          activeAttemptController = c;
         },
         callbacks: {
           onMeta: meta => {
             serverJobStore.setMeta(job.jobId, meta);
+            serverRunStore.touchHeartbeat(durableRun.runId);
             if (meta?.model) {
-              serverRunStore.updateRunState(durableRun.runId, 'running', { modelUsed: meta.model });
+              serverRunStore.updateRunState(durableRun.runId, 'running', {
+                modelUsed: meta.model,
+                fallbackFrom: meta.fallbackFrom || '',
+              });
             }
           },
           onChunk: chunk => {
             gatheredText += String(chunk || '');
             serverJobStore.appendChunk(job.jobId, chunk);
+            serverRunStore.touchHeartbeat(durableRun.runId);
           },
           onToolEvent: evt => {
             if (evt) gatheredTools.push(evt);
@@ -4950,13 +4398,20 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
               });
             }
           },
+          onContextCompacted: info => {
+            latestCompactionSummary = String(info?.compactionSummary || '');
+          },
           onRoundCheckpoint: cp => {
             currentRound = Number(cp?.round || currentRound + 1);
-            serverJobStore.checkpointJob(job.jobId, { ...cp, partialText: gatheredText, toolCalls: gatheredTools });
+            if (typeof cp?.compactionSummary === 'string') latestCompactionSummary = cp.compactionSummary;
+            const enrichedCp = { ...cp, partialText: gatheredText, toolCalls: gatheredTools, compactionSummary: latestCompactionSummary };
+            serverJobStore.checkpointJob(job.jobId, enrichedCp);
             serverRunStore.updateRunState(durableRun.runId, 'running', {
               currentRound,
               text: gatheredText,
               toolCalls: gatheredTools,
+              compactionSummary: latestCompactionSummary,
+              checkpoint: enrichedCp,
             });
           },
           onSourcesAppend: sources => serverJobStore.appendSources(job.jobId, sources),
@@ -4974,9 +4429,10 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
               summary: `Paused at login/2FA wall (${takeover?.url || 'portal'}). Take Control to authenticate.`,
               runtime: 'express',
             };
+            const pausedCp = takeover?.checkpoint ? { ...takeover.checkpoint, partialText: gatheredText, toolCalls: gatheredTools } : null;
             serverJobStore.pauseJobForBrowserTakeover(job.jobId, {
               pendingToolAction: pendingAction,
-              checkpoint: takeover?.checkpoint || null,
+              checkpoint: pausedCp,
               meta: { model: takeover?.model, thinkingLevel: takeover?.thinkingLevel },
             });
             serverRunStore.appendStep(durableRun.runId, {
@@ -4990,6 +4446,8 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
               pendingToolAction: pendingAction,
               text: gatheredText,
               toolCalls: gatheredTools,
+              compactionSummary: latestCompactionSummary,
+              checkpoint: pausedCp,
             });
             localEdge?.triggerBrowserTakeoverAlert?.({
               sessionId: sessId,
@@ -5005,9 +4463,15 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
           onToolApproval: ({ approval, loopState }) => {
             pausedByApproval = true;
             const pendingAction = { ...approval.pendingToolAction, jobId: job.jobId, runId: durableRun.runId, runtime: 'express' };
+            const enrichedLoopState = {
+              ...(loopState || {}),
+              partialText: gatheredText,
+              toolCalls: gatheredTools,
+              compactionSummary: loopState?.compactionSummary || latestCompactionSummary,
+            };
             serverJobStore.pauseJobForApproval(job.jobId, {
               pendingToolAction: pendingAction,
-              pausedLoopState: loopState,
+              pausedLoopState: enrichedLoopState,
             });
             serverRunStore.appendStep(durableRun.runId, {
               round: loopState?.round || currentRound,
@@ -5020,6 +4484,8 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
               pendingToolAction: pendingAction,
               text: gatheredText,
               toolCalls: gatheredTools,
+              compactionSummary: enrichedLoopState.compactionSummary || '',
+              checkpoint: enrichedLoopState,
             });
             localEdge?.addNotification({
               kind: 'worker_waiting',
@@ -5057,13 +4523,15 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
         });
         serverRunStore.updateRunState(durableRun.runId, 'completed', {
           modelUsed: result.meta?.model || params.requestedPrimaryModel,
+          fallbackFrom: result.meta?.fallbackFrom || '',
           text: gatheredText,
           toolCalls: gatheredTools,
           pendingToolAction: null,
+          compactionSummary: result.compactionSummary || latestCompactionSummary,
         });
         if (gatheredText && gatheredText.trim()) {
           localEdge?.addOutboxItem({
-            kind: routineId ? 'routine' : body.kind === 'synthesize' ? 'synthesize' : 'study',
+            kind: routineId ? 'routine' : kind === 'synthesize' ? 'synthesize' : 'study',
             title: titleForNotif ? `${titleForNotif} Deliverable` : 'Study Deliverable',
             summary: gatheredText.slice(0, 240).replace(/\s+/g, ' ') || 'Background study task finished.',
             threadId: threadIdForNotif,
@@ -5116,10 +4584,162 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
           onSettled({ fullText: gatheredText, toolCalls: gatheredTools, error: errMsg });
         }
       }
+    } finally {
+      activeExpressJobControllers.delete(job.jobId);
+      setTimeout(() => { drainExpressRunQueue(); }, 0).unref?.();
     }
   })();
+}
 
-  return { ok: true, job };
+function launchQueuedExpressBackgroundJob(queuedRun) {
+  const keys = getGeminiApiKeys();
+  if (!keys.length || !queuedRun) return null;
+  const payload = queuedRun.queuedPayload || {};
+  const body = payload.body || {};
+  const opts = payload.opts || {};
+  const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
+  const params = kind === 'synthesize'
+    ? parseSynthesizeRequestParams(body)
+    : parseChatRequestParams(body, {
+        workspaceTokens: opts.workspaceTokens || {},
+        routineId: opts.routineId || '',
+        isAutonomous: Boolean(opts.isAutonomous),
+        isBackground: true,
+      });
+  if (params.error) {
+    serverRunStore.updateRunState(queuedRun.runId, 'failed', { error: params.error, queuedPayload: null });
+    if (queuedRun.jobId) serverJobStore.failJob(queuedRun.jobId, params.error);
+    return null;
+  }
+
+  const ctrl = new AbortController();
+  let job = null;
+  if (queuedRun.jobId && serverJobStore.getJob(queuedRun.jobId)) {
+    const activated = serverJobStore.resumeJobFromPause(queuedRun.jobId, ctrl);
+    job = activated?.job || serverJobStore.getJob(queuedRun.jobId);
+  } else {
+    job = serverJobStore.createJob({
+      jobId: queuedRun.jobId || undefined,
+      kind,
+      requestedThinkingLevel: params.requestedLevel,
+      primaryModel: params.requestedPrimaryModel,
+      abortController: ctrl,
+    });
+  }
+  const updatedRun = serverRunStore.updateRunState(queuedRun.runId, 'running', {
+    queuedPayload: null,
+  });
+  executeExpressBackgroundJob({
+    job,
+    durableRun: updatedRun,
+    body,
+    params,
+    keys,
+    routineId: opts.routineId || '',
+    workspaceTokens: opts.workspaceTokens || {},
+    jobController: ctrl,
+  });
+  return job;
+}
+
+function drainExpressRunQueue() {
+  try {
+    const keys = getGeminiApiKeys();
+    if (!keys.length) return;
+    const candidates = serverRunStore.selectNextRunnable({ maxConcurrent: MAX_CONCURRENT_RUNS });
+    for (const run of candidates) {
+      if (run.status === 'paused_resumable' && run.jobId) {
+        if (serverJobStore.getJob(run.jobId)) {
+          launchResumedExpressBackgroundJob(run.jobId, {});
+        } else if (run.checkpoint) {
+          // Ensure job exists in serverJobStore when hydrating purely from agent_runs
+          const created = serverJobStore.createJob({
+            jobId: run.jobId,
+            kind: run.kind,
+            requestedThinkingLevel: run.checkpoint?.requestedLevel || 'HIGH',
+            primaryModel: run.modelUsed || run.checkpoint?.model || DEFAULT_PRIMARY_TEXT_MODEL,
+            status: 'queued',
+          });
+          serverJobStore.checkpointJob(created.jobId, run.checkpoint);
+          launchResumedExpressBackgroundJob(created.jobId, {});
+        }
+      } else if (run.status === 'queued') {
+        launchQueuedExpressBackgroundJob(run);
+      }
+    }
+  } catch {}
+}
+
+function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = false, onSettled = null, workspaceTokens = {} } = {}) {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return {
+      errorStatus: 503,
+      error: 'Server GEMINI_API_KEY is not configured for background jobs. Configure an Edge Job Relay URL or turn off Background mode.',
+      code: 'MISSING_API_KEY',
+    };
+  }
+
+  const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
+  const params = kind === 'synthesize'
+    ? parseSynthesizeRequestParams(body)
+    : parseChatRequestParams(body, { workspaceTokens, routineId, isAutonomous, isBackground: true });
+
+  if (params.error) {
+    return { errorStatus: 400, error: params.error };
+  }
+
+  serverRunStore.reapStaleRuns({
+    isInMemoryActiveFn: row => activeExpressJobControllers.has(row.job_id),
+  });
+  const activeCount = serverRunStore.countActiveRunningRuns();
+  const shouldQueue = activeCount >= MAX_CONCURRENT_RUNS && !onSettled;
+
+  const jobController = new AbortController();
+  const job = serverJobStore.createJob({
+    jobId: body.clientJobId,
+    kind,
+    requestedThinkingLevel: params.requestedLevel,
+    primaryModel: params.requestedPrimaryModel,
+    status: shouldQueue ? 'queued' : 'running',
+    abortController: jobController,
+  });
+
+  const threadIdForNotif = String(body.threadId || (routineId ? `routine-${routineId}` : '')).slice(0, 80);
+  const durableRun = serverRunStore.createRun({
+    runId: isValidAgentRunId(body.runId) ? body.runId : `run-${job.jobId}`,
+    jobId: job.jobId,
+    threadId: threadIdForNotif,
+    workspaceId: params.workspaceId || 'default',
+    kind,
+    sandboxMode: params.sandboxMode || 'cloud_vm',
+    modelUsed: params.requestedPrimaryModel,
+    status: shouldQueue ? 'queued' : 'running',
+    maxSteps: params.maxRounds || DEFAULT_MAX_RUN_STEPS,
+    sliceRounds: params.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
+    queuedPayload: shouldQueue
+      ? { body, opts: { routineId, isAutonomous, workspaceTokens } }
+      : null,
+  });
+  job.runId = durableRun.runId;
+
+  if (shouldQueue) {
+    return { ok: true, queued: true, job };
+  }
+
+  executeExpressBackgroundJob({
+    job,
+    durableRun,
+    body,
+    params,
+    keys,
+    routineId,
+    onSettled,
+    workspaceTokens,
+    jobController,
+  });
+
+  return { ok: true, queued: false, job };
 }
 
 function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', workspaceTokens = {} } = {}) {
@@ -5140,6 +4760,7 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
     pendingCall: null,
     remainingCalls: [],
     completedResponseParts: [],
+    compactionSummary: String(cp.compactionSummary || ''),
     loopContents: Array.isArray(cp.loopContents) ? [...cp.loopContents] : [],
   };
   if (appendUserPrompt) {
@@ -5156,6 +4777,7 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
     serverRunStore.updateRunState(runId, 'running', { pendingToolAction: null });
   }
 
+  activeExpressJobControllers.set(jobId, ctrl);
   let activeAttemptController = null;
   ctrl.signal.addEventListener('abort', () => {
     activeAttemptController?.abort(new Error('Background job cancelled'));
@@ -5164,9 +4786,10 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
   void (async () => {
     let pausedAgain = false;
     let pausedTakeoverAgain = false;
-    let gatheredText = String(cp.partialText || '');
+    let gatheredText = String(cp.partialText || resumed.job?.text || '');
     const gatheredTools = Array.isArray(cp.toolCalls) ? [...cp.toolCalls] : [];
     let currentRound = Number(cp.round || 0);
+    let latestCompactionSummary = String(cp.compactionSummary || '');
     try {
       const cpPack = resolveActiveDomainPack(cp?.domainPackId || '');
       const mergedWorkspaceTokens = await resolveMergedWorkspaceTokens(null, cpPack, workspaceTokens);
@@ -5178,23 +4801,42 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
         isAborted: () => ctrl.signal.aborted,
         registerController: c => { activeAttemptController = c; },
         callbacks: {
-          onMeta: meta => serverJobStore.setMeta(jobId, meta),
+          onMeta: meta => {
+            serverJobStore.setMeta(jobId, meta);
+            if (hasDurableRun) {
+              serverRunStore.touchHeartbeat(runId);
+              if (meta?.model) {
+                serverRunStore.updateRunState(runId, 'running', {
+                  modelUsed: meta.model,
+                  fallbackFrom: meta.fallbackFrom || '',
+                });
+              }
+            }
+          },
           onChunk: chunk => {
             gatheredText += String(chunk || '');
             serverJobStore.appendChunk(jobId, chunk);
+            if (hasDurableRun) serverRunStore.touchHeartbeat(runId);
           },
           onToolEvent: evt => {
             if (evt) gatheredTools.push(evt);
             serverJobStore.upsertToolEvent(jobId, evt);
           },
+          onContextCompacted: info => {
+            latestCompactionSummary = String(info?.compactionSummary || '');
+          },
           onRoundCheckpoint: nextCp => {
             currentRound = Number(nextCp?.round || currentRound + 1);
-            serverJobStore.checkpointJob(jobId, { ...nextCp, partialText: gatheredText, toolCalls: gatheredTools });
+            if (typeof nextCp?.compactionSummary === 'string') latestCompactionSummary = nextCp.compactionSummary;
+            const enrichedCp = { ...nextCp, partialText: gatheredText, toolCalls: gatheredTools, compactionSummary: latestCompactionSummary };
+            serverJobStore.checkpointJob(jobId, enrichedCp);
             if (hasDurableRun) {
               serverRunStore.updateRunState(runId, 'running', {
                 currentRound,
                 text: gatheredText,
                 toolCalls: gatheredTools,
+                compactionSummary: latestCompactionSummary,
+                checkpoint: enrichedCp,
               });
             }
           },
@@ -5213,7 +4855,24 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
               summary: `Paused at login/2FA wall (${takeover?.url || 'portal'}).`,
               runtime: 'express',
             };
-            serverJobStore.pauseJobForBrowserTakeover(jobId, { pendingToolAction: pendingAction, checkpoint: takeover?.checkpoint || null });
+            const pausedCp = takeover?.checkpoint ? { ...takeover.checkpoint, partialText: gatheredText, toolCalls: gatheredTools } : null;
+            serverJobStore.pauseJobForBrowserTakeover(jobId, { pendingToolAction: pendingAction, checkpoint: pausedCp });
+            if (hasDurableRun) {
+              serverRunStore.appendStep(runId, {
+                round: Number(takeover?.round || currentRound),
+                kind: 'browser_takeover',
+                toolName: 'takeover',
+                status: 'paused_browser_takeover',
+                summary: pendingAction.summary,
+              });
+              serverRunStore.updateRunState(runId, 'paused_browser_takeover', {
+                pendingToolAction: pendingAction,
+                text: gatheredText,
+                toolCalls: gatheredTools,
+                compactionSummary: latestCompactionSummary,
+                checkpoint: pausedCp,
+              });
+            }
             localEdge?.triggerBrowserTakeoverAlert?.({
               sessionId: sessId,
               runId,
@@ -5228,7 +4887,29 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
           onToolApproval: ({ approval, loopState }) => {
             pausedAgain = true;
             const pendingAction = { ...approval.pendingToolAction, jobId, runId, runtime: 'express' };
-            serverJobStore.pauseJobForApproval(jobId, { pendingToolAction: pendingAction, pausedLoopState: loopState });
+            const enrichedLoopState = {
+              ...(loopState || {}),
+              partialText: gatheredText,
+              toolCalls: gatheredTools,
+              compactionSummary: loopState?.compactionSummary || latestCompactionSummary,
+            };
+            serverJobStore.pauseJobForApproval(jobId, { pendingToolAction: pendingAction, pausedLoopState: enrichedLoopState });
+            if (hasDurableRun) {
+              serverRunStore.appendStep(runId, {
+                round: loopState?.round || currentRound,
+                kind: 'approval',
+                toolName: pendingAction.rawToolName || pendingAction.toolName || 'approval',
+                status: 'paused_approval',
+                summary: pendingAction.summary || approval?.question || 'Paused for human approval',
+              });
+              serverRunStore.updateRunState(runId, 'paused_approval', {
+                pendingToolAction: pendingAction,
+                text: gatheredText,
+                toolCalls: gatheredTools,
+                compactionSummary: enrichedLoopState.compactionSummary || '',
+                checkpoint: enrichedLoopState,
+              });
+            }
             localEdge?.addNotification({
               kind: 'worker_waiting',
               threadId: cp.threadId || '',
@@ -5248,16 +4929,21 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
           },
         },
       });
-      if (ctrl.signal.aborted) return;
+      if (ctrl.signal.aborted) {
+        if (hasDurableRun) serverRunStore.cancelRun(runId);
+        return;
+      }
       if (pausedAgain || pausedTakeoverAgain || result.pausedForApproval || result.pausedForTakeover) return;
       if (result.completed) {
         serverJobStore.finishJob(jobId, result.meta);
         if (hasDurableRun) {
           serverRunStore.updateRunState(runId, 'completed', {
             modelUsed: result.meta?.model,
+            fallbackFrom: result.meta?.fallbackFrom || '',
             text: gatheredText,
             toolCalls: gatheredTools,
             pendingToolAction: null,
+            compactionSummary: result.compactionSummary || latestCompactionSummary,
           });
         }
         localEdge?.addNotification({
@@ -5277,6 +4963,9 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
         serverJobStore.failJob(jobId, errMsg);
         if (hasDurableRun) serverRunStore.updateRunState(runId, 'failed', { error: errMsg, text: gatheredText });
       }
+    } finally {
+      activeExpressJobControllers.delete(jobId);
+      setTimeout(() => { drainExpressRunQueue(); }, 0).unref?.();
     }
   })();
 
@@ -5293,6 +4982,7 @@ app.post('/api/project/jobs', (req, res) => {
   }
   return res.status(202).json({
     ok: true,
+    queued: Boolean(out.queued),
     ...out.job,
   });
 });
@@ -5364,7 +5054,7 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
   if (!resumed || !resumed.pausedLoopState) {
     return res.status(404).json({ error: 'Background job not waiting for tool approval' });
   }
-  const runId = `run-${jobId}`;
+  const runId = resumed.pausedLoopState?.runId || `run-${jobId}`;
   const hasDurableRun = Boolean(serverRunStore.getRun(runId));
   localEdge?.emitBroadcast?.({
     type: 'approval_resolved',
@@ -5384,6 +5074,7 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
     });
     serverRunStore.updateRunState(runId, 'running', { pendingToolAction: null });
   }
+  activeExpressJobControllers.set(jobId, ctrl);
   const jobSignal = ctrl.signal;
   let activeAttemptController = null;
   jobSignal.addEventListener('abort', () => {
@@ -5392,9 +5083,10 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
 
   void (async () => {
     let pausedAgain = false;
-    let gatheredText = '';
-    const gatheredTools = [];
+    let gatheredText = String(resumed.pausedLoopState?.partialText || resumed.job?.text || '');
+    const gatheredTools = Array.isArray(resumed.job?.toolCalls) ? [...resumed.job.toolCalls] : [];
     let currentRound = Number(resumed.pausedLoopState?.round || 0);
+    let latestCompactionSummary = String(resumed.pausedLoopState?.compactionSummary || '');
     try {
       const pausedPack = resolveActiveDomainPack(resumed.pausedLoopState?.domainPackId || '');
       const mergedWorkspaceTokens = await resolveMergedWorkspaceTokens(req, pausedPack);
@@ -5414,13 +5106,20 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
         callbacks: {
           onMeta: meta => {
             serverJobStore.setMeta(jobId, meta);
-            if (hasDurableRun && meta?.model) {
-              serverRunStore.updateRunState(runId, 'running', { modelUsed: meta.model });
+            if (hasDurableRun) {
+              serverRunStore.touchHeartbeat(runId);
+              if (meta?.model) {
+                serverRunStore.updateRunState(runId, 'running', {
+                  modelUsed: meta.model,
+                  fallbackFrom: meta.fallbackFrom || '',
+                });
+              }
             }
           },
           onChunk: chunk => {
             gatheredText += String(chunk || '');
             serverJobStore.appendChunk(jobId, chunk);
+            if (hasDurableRun) serverRunStore.touchHeartbeat(runId);
           },
           onToolEvent: evt => {
             if (evt) gatheredTools.push(evt);
@@ -5436,14 +5135,21 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
               });
             }
           },
+          onContextCompacted: info => {
+            latestCompactionSummary = String(info?.compactionSummary || '');
+          },
           onRoundCheckpoint: cp => {
             currentRound = Number(cp?.round || currentRound + 1);
-            serverJobStore.checkpointJob(jobId, { ...cp, partialText: gatheredText, toolCalls: gatheredTools });
+            if (typeof cp?.compactionSummary === 'string') latestCompactionSummary = cp.compactionSummary;
+            const enrichedCp = { ...cp, partialText: gatheredText, toolCalls: gatheredTools, compactionSummary: latestCompactionSummary };
+            serverJobStore.checkpointJob(jobId, enrichedCp);
             if (hasDurableRun) {
               serverRunStore.updateRunState(runId, 'running', {
                 currentRound,
                 text: gatheredText,
                 toolCalls: gatheredTools,
+                compactionSummary: latestCompactionSummary,
+                checkpoint: enrichedCp,
               });
             }
           },
@@ -5462,12 +5168,15 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
               summary: `Paused at login/2FA wall (${takeover?.url || 'portal'}).`,
               runtime: 'express',
             };
-            serverJobStore.pauseJobForBrowserTakeover(jobId, { pendingToolAction: pendingAction, checkpoint: takeover?.checkpoint || null });
+            const pausedCp = takeover?.checkpoint ? { ...takeover.checkpoint, partialText: gatheredText, toolCalls: gatheredTools } : null;
+            serverJobStore.pauseJobForBrowserTakeover(jobId, { pendingToolAction: pendingAction, checkpoint: pausedCp });
             if (hasDurableRun) {
               serverRunStore.updateRunState(runId, 'paused_browser_takeover', {
                 pendingToolAction: pendingAction,
                 text: gatheredText,
                 toolCalls: gatheredTools,
+                compactionSummary: latestCompactionSummary,
+                checkpoint: pausedCp,
               });
             }
             localEdge?.triggerBrowserTakeoverAlert?.({
@@ -5484,7 +5193,13 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
           onToolApproval: ({ approval, loopState }) => {
             pausedAgain = true;
             const pendingAction = { ...approval.pendingToolAction, jobId, runId, runtime: 'express' };
-            serverJobStore.pauseJobForApproval(jobId, { pendingToolAction: pendingAction, pausedLoopState: loopState });
+            const enrichedLoopState = {
+              ...(loopState || {}),
+              partialText: gatheredText,
+              toolCalls: gatheredTools,
+              compactionSummary: loopState?.compactionSummary || latestCompactionSummary,
+            };
+            serverJobStore.pauseJobForApproval(jobId, { pendingToolAction: pendingAction, pausedLoopState: enrichedLoopState });
             if (hasDurableRun) {
               serverRunStore.appendStep(runId, {
                 round: loopState?.round || currentRound,
@@ -5497,6 +5212,8 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
                 pendingToolAction: pendingAction,
                 text: gatheredText,
                 toolCalls: gatheredTools,
+                compactionSummary: enrichedLoopState.compactionSummary || '',
+                checkpoint: enrichedLoopState,
               });
             }
             localEdge?.addNotification({
@@ -5522,7 +5239,7 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
         if (hasDurableRun) serverRunStore.cancelRun(runId);
         return;
       }
-      if (pausedAgain || result.pausedForApproval) return;
+      if (pausedAgain || result.pausedForApproval || result.pausedForTakeover) return;
       if (result.completed) {
         serverJobStore.finishJob(jobId, result.meta);
         if (hasDurableRun) {
@@ -5535,9 +5252,11 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
           });
           serverRunStore.updateRunState(runId, 'completed', {
             modelUsed: result.meta?.model,
+            fallbackFrom: result.meta?.fallbackFrom || '',
             text: gatheredText,
             toolCalls: gatheredTools,
             pendingToolAction: null,
+            compactionSummary: result.compactionSummary || latestCompactionSummary,
           });
         }
         if (gatheredText && gatheredText.trim()) {
@@ -5580,6 +5299,9 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
           serverRunStore.updateRunState(runId, 'failed', { error: errMsg, text: gatheredText });
         }
       }
+    } finally {
+      activeExpressJobControllers.delete(jobId);
+      setTimeout(() => { drainExpressRunQueue(); }, 0).unref?.();
     }
   })();
 
@@ -6235,6 +5957,7 @@ app.post('/api/project/jobs/:jobId/cancel', (req, res) => {
     return res.status(404).json({ error: 'Background job not found or expired' });
   }
   serverRunStore.cancelRun(`run-${jobId}`);
+  setTimeout(() => { drainExpressRunQueue(); }, 0).unref?.();
   return res.json({
     ok: true,
     ...job,
@@ -6364,8 +6087,7 @@ app.post('/api/project/embed', async (req, res) => {
         }
       }
       if (clientClosed || res.writableEnded) return;
-      clearKeyDisabled(idx);
-      preferredKeyIndex = idx;
+      serverCooldownTracker.markSuccess(idx);
       return res.json(payload);
     } catch (err) {
       if (clientClosed || res.writableEnded) return;
@@ -6378,7 +6100,7 @@ app.post('/api/project/embed', async (req, res) => {
         Number(err?.status) !== 504 &&
         (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
       ) {
-        preferredKeyIndex = orderedKeys[pos + 1].idx;
+        serverCooldownTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
         continue;
       }
       break;
@@ -6589,7 +6311,7 @@ app.post('/api/decisions/score-audio', async (req, res) => {
       const parsed = parseAudioRubricAnswers(result, {
         initiationFocus: checked.value.initiationFocus,
       });
-      preferredKeyIndex = idx;
+      serverCooldownTracker.setPreferredKeyIndex(idx);
       return res.json({
         ...parsed,
         title: checked.value.title,
@@ -6599,7 +6321,7 @@ app.post('/api/decisions/score-audio', async (req, res) => {
     } catch (err) {
       lastErr = err;
       if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
-        preferredKeyIndex = orderedKeys[pos + 1].idx;
+        serverCooldownTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
         continue;
       }
       break;
@@ -6648,7 +6370,7 @@ app.post('/api/decisions/score-blitz', async (req, res) => {
         })
       );
 
-      preferredKeyIndex = idx;
+      serverCooldownTracker.setPreferredKeyIndex(idx);
       const avgScore5 = Number(
         (
           clipResults.reduce((sum, item) => sum + item.overallScore5, 0) /
@@ -6666,7 +6388,7 @@ app.post('/api/decisions/score-blitz', async (req, res) => {
     } catch (err) {
       lastErr = err;
       if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
-        preferredKeyIndex = orderedKeys[pos + 1].idx;
+        serverCooldownTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
         continue;
       }
       break;
@@ -6688,7 +6410,7 @@ async function runGenerateContentCascade({
   const attempts = buildTextModelAttemptSequence({
     keys,
     workerOffset: 0,
-    preferredKeyIndex,
+    preferredKeyIndex: serverCooldownTracker.getPreferredKeyIndex(),
     primaryModel,
     fallbackModels,
     skippedModels: getSkippedModels(),
@@ -6773,8 +6495,7 @@ async function runGenerateContentCascade({
         }
       }
       clearTimeout(attemptTimer);
-      clearKeyDisabled(step.idx);
-      preferredKeyIndex = step.idx;
+      serverCooldownTracker.markSuccess(step.idx);
       const text = String(resp?.text || '').trim();
       if (!text) {
         throw new Error('Gemini returned an empty response.');
@@ -6828,7 +6549,7 @@ async function runGenerateContentCascade({
         nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
       }
       if (nextPos === -1) break;
-      preferredKeyIndex = attempts[nextPos].idx;
+      serverCooldownTracker.setPreferredKeyIndex(attempts[nextPos].idx);
       pos = nextPos - 1;
     } finally {
       clearTimeout(attemptTimer);
@@ -7011,7 +6732,7 @@ app.post('/api/audio/lite-4g', async (req, res) => {
   const attempts = buildTextModelAttemptSequence({
     keys,
     workerOffset: 0,
-    preferredKeyIndex,
+    preferredKeyIndex: serverCooldownTracker.getPreferredKeyIndex(),
     primaryModel,
     fallbackModels,
     skippedModels: getSkippedModels(),
@@ -7101,8 +6822,7 @@ app.post('/api/audio/lite-4g', async (req, res) => {
         if (!sentAnyChunk) {
           throw new Error('Empty 4G Lite stream response.');
         }
-        clearKeyDisabled(step.idx);
-        preferredKeyIndex = step.idx;
+        serverCooldownTracker.markSuccess(step.idx);
         usedModel = step.model;
         usedThinkingLevel = effectiveLevelKey;
         completed = true;
@@ -7128,7 +6848,7 @@ app.post('/api/audio/lite-4g', async (req, res) => {
 
         const nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
         if (nextPos === -1) break;
-        preferredKeyIndex = attempts[nextPos].idx;
+        serverCooldownTracker.setPreferredKeyIndex(attempts[nextPos].idx);
         pos = nextPos - 1;
       } finally {
         clearTimeout(attemptTimer);
@@ -7423,6 +7143,28 @@ app.get('/api/runs/:runId', (req, res) => {
   return res.json({ ok: true, run });
 });
 
+app.get('/api/runs/:runId/artifacts', (req, res) => {
+  const runId = String(req.params.runId || '').trim();
+  if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
+  const run = serverRunStore.getRun(runId);
+  if (!run) return res.status(404).json({ error: 'Durable run not found' });
+  const artifacts = serverRunStore.listArtifacts(runId);
+  return res.json({ ok: true, runId, artifacts });
+});
+
+app.get('/api/runs/:runId/artifacts/:artifactId', (req, res) => {
+  const runId = String(req.params.runId || '').trim();
+  const artifactId = String(req.params.artifactId || '').trim();
+  if (!isValidAgentRunId(runId) || !isValidRunArtifactId(artifactId)) {
+    return res.status(400).json({ error: 'Invalid runId or artifactId format' });
+  }
+  const offsetChars = Math.max(0, Number.parseInt(String(req.query.offsetChars || 0), 10) || 0);
+  const maxChars = Math.max(256, Math.min(32000, Number.parseInt(String(req.query.maxChars || 12000), 10) || 12000));
+  const out = serverRunStore.getArtifact(artifactId, { runId, offsetChars, maxChars });
+  if (!out.ok) return res.status(404).json({ ok: false, error: out.error });
+  return res.json(out);
+});
+
 app.get('/api/runs/:runId/events', (req, res) => {
   const runId = String(req.params.runId || '').trim();
   if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
@@ -7431,6 +7173,19 @@ app.get('/api/runs/:runId/events', (req, res) => {
 
   const afterSeqRaw = req.query.afterSeq ?? req.get('last-event-id') ?? 0;
   const afterSeq = Math.max(0, Number.parseInt(String(afterSeqRaw), 10) || 0);
+  const limit = Math.max(1, Math.min(1000, Number.parseInt(String(req.query.limit || 200), 10) || 200));
+  const page = serverRunStore.getRunEvents(runId, { afterSeq, limit });
+
+  if (req.query.format === 'json') {
+    return res.json({
+      ok: true,
+      run,
+      steps: run.steps || [],
+      events: page.events,
+      nextAfterSeq: page.nextAfterSeq,
+      hasMore: page.hasMore,
+    });
+  }
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -7438,8 +7193,7 @@ app.get('/api/runs/:runId/events', (req, res) => {
   res.flushHeaders?.();
 
   res.write(`event: run_state\ndata: ${JSON.stringify({ type: 'run_state', seq: run.currentStep, run })}\n\n`);
-  const replay = serverRunStore.getEventsAfter(runId, afterSeq);
-  for (const evt of replay) {
+  for (const evt of page.events) {
     res.write(`id: ${evt.seq}\nevent: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
   }
 
@@ -7453,7 +7207,8 @@ app.get('/api/runs/:runId/events', (req, res) => {
   const unsub = serverRunStore.subscribe(runId, evt => {
     if (closed || res.writableEnded) return;
     try {
-      res.write(`id: ${evt.seq || 0}\nevent: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
+      const evtId = Number(evt.eventSeq || evt.seq || 0);
+      res.write(`id: ${evtId}\nevent: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
       if (evt.type === 'run_settled') {
         closed = true;
         clearInterval(keepalive);
@@ -7483,6 +7238,7 @@ app.post('/api/runs/:runId/cancel', (req, res) => {
   if (!run) return res.status(404).json({ error: 'Durable run not found' });
   if (run.jobId) serverJobStore.cancelJob(run.jobId);
   const cancelled = serverRunStore.cancelRun(runId);
+  setTimeout(() => { drainExpressRunQueue(); }, 0).unref?.();
   return res.json({ ok: true, run: cancelled });
 });
 
@@ -8020,8 +7776,7 @@ liveWss.on('connection', clientWs => {
             try { liveSession.close(); } catch {}
             return;
           }
-          clearKeyDisabled(idx);
-          preferredKeyIndex = idx;
+          serverCooldownTracker.markSuccess(idx);
           session = liveSession;
           connecting = false;
           sendWsJson(clientWs, {
@@ -8090,10 +7845,25 @@ server.listen(PORT, HOST, () => {
     try {
       const keys = getGeminiApiKeys();
       if (!keys.length) return;
+      serverRunStore.reapStaleRuns({ forceOrphaned: true });
       const resumable = serverJobStore.getResumableJobs?.() || [];
-      for (const item of resumable.slice(0, 4)) {
-        launchResumedExpressBackgroundJob(item.jobId, {});
+      let launched = 0;
+      for (const item of resumable) {
+        if (launched >= MAX_CONCURRENT_RUNS) break;
+        const res = launchResumedExpressBackgroundJob(item.jobId, {});
+        if (res?.ok) launched += 1;
       }
+      drainExpressRunQueue();
     } catch {}
   }, 1500).unref?.();
+  setInterval(() => {
+    try {
+      const reapRes = serverRunStore.reapStaleRuns({
+        isInMemoryActiveFn: row => activeExpressJobControllers.has(row.job_id),
+      });
+      if (reapRes?.resumableRuns?.length) {
+        drainExpressRunQueue();
+      }
+    } catch {}
+  }, 30_000).unref?.();
 });

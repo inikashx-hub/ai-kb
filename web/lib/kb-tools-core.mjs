@@ -8,7 +8,30 @@ import {
   runHybridSearchPipeline,
   sliceAnchorBlock,
 } from "./search-core.mjs";
+import { DEFAULT_QBAT_CONFIG, normalizeQbatConfig } from "./qbat-core.mjs";
 import { mergeToolSources } from "./project-core.mjs";
+
+function resolveToolQbatConfig(args = {}, ctx = {}, adapters = {}) {
+  if (
+    args?.qbatEnabled === false ||
+    ctx?.qbatEnabled === false ||
+    args?.qbatConfig === false ||
+    ctx?.qbatConfig === false ||
+    adapters?.qbatConfig === false
+  ) {
+    return null;
+  }
+  const raw = args?.qbatConfig ?? ctx?.qbatConfig ?? adapters?.qbatConfig ?? DEFAULT_QBAT_CONFIG;
+  const norm = normalizeQbatConfig(raw);
+  return norm.enabled ? norm : null;
+}
+
+function resolveToolQbatInfo(args = {}, ctx = {}, adapters = {}) {
+  const candidate = args?.qbatInfo || args?.qbat || ctx?.qbatInfo || ctx?.qbat || adapters?.qbatInfo || null;
+  if (!candidate || typeof candidate !== "object") return null;
+  if (candidate.active === false) return null;
+  return candidate.contextBudget ? candidate : null;
+}
 
 export function extractRelPathFromUrl(rawUrl = "", b2BaseUrl = "") {
   const s = String(rawUrl || "").trim();
@@ -183,7 +206,12 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
     const intent = String(args?.intent || ctx?.defaultIntent || "tutor").trim() || "tutor";
     const subject = String(args?.subject || "all-study").trim() || "all-study";
     const outcomeFilter = String(args?.outcomeFilter || "").trim();
-    const topK = Math.max(1, Math.min(8, Number(args?.topK) || 5));
+    const hasExplicitTopK = Number.isFinite(Number(args?.topK)) && Number(args.topK) > 0;
+    const requestedTopK = hasExplicitTopK ? Math.max(1, Math.min(8, Number(args.topK))) : 5;
+    const qbatConfig = resolveToolQbatConfig(args, ctx, adapters);
+    const qbatRole = String(args?.qbatRole || ctx?.qbatRole || (intent === "side" ? "side" : intent) || "tutor")
+      .trim()
+      .toLowerCase();
 
     const out = await runHybridSearchPipeline(
       {
@@ -198,21 +226,59 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         maxTopics: 12,
         maxHopTopics: 3,
         maxHopGeneral: 2,
-        topKCutoff: Math.max(16, topK * 3),
+        topKCutoff: Math.max(16, requestedTopK * 3),
         maxRefinements: 220,
-        cduTopN: topK,
-        maxCdus: topK,
+        cduTopN: hasExplicitTopK ? requestedTopK : 6,
+        maxCdus: hasExplicitTopK ? requestedTopK : 6,
         maxGroupParts: 3,
         maxConflicts: 4,
         keepEmptyTokenCandidates: true,
         filterEnabled: ctx?.filterEnabled !== false && Boolean(query),
+        enableResidualHop: args?.enableResidualHop !== false,
+        residualTopK: hasExplicitTopK ? requestedTopK : undefined,
+        qbatConfig,
+        qbatRole,
         signal,
       },
       adapters.pipelineAdapters
     );
 
-    const topFused = out.candidates.slice(0, topK);
-    const coherentUnits = out.coherentUnits.map((u) => ({
+    if (ctx && typeof ctx === "object" && out.qbat) {
+      ctx.qbatInfo = out.qbat;
+      ctx.qbat = out.qbat;
+      if (typeof ctx.qbatUsedChars !== "number") ctx.qbatUsedChars = 0;
+    }
+
+    const qbatBudget = out.qbat?.active ? out.qbat?.contextBudget : null;
+    let effectiveTopK = requestedTopK;
+    if (qbatBudget?.maxRetrievedPacks) {
+      const budgetPacks = Math.max(1, Math.min(8, Number(qbatBudget.maxRetrievedPacks) || 5));
+      if (!hasExplicitTopK) {
+        effectiveTopK = budgetPacks;
+      } else if (out.qbat?.tierLabel === "qbat_lean" || out.qbat?.tierLabel === "side_compact") {
+        effectiveTopK = Math.min(requestedTopK, budgetPacks);
+      }
+    }
+
+    let pooledTop = out.candidates;
+    if (qbatBudget && !hasExplicitTopK && pooledTop.length > 1) {
+      const minRel = Math.max(0, Math.min(0.6, Number(qbatBudget.minRelativeScore || 0)));
+      const getSc = c => Number(c?.rrf || c?.score || c?.bm || c?.chamfer || 0);
+      const topSc = getSc(pooledTop[0]);
+      if (minRel > 0 && topSc > 0) {
+        const filtered = [];
+        for (let i = 0; i < pooledTop.length && filtered.length < effectiveTopK; i++) {
+          const c = pooledTop[i];
+          if (i === 0 || c?.llmVerified || c?.viaResidualHop || c?.viaBridge || getSc(c) >= topSc * minRel) {
+            filtered.push(c);
+          }
+        }
+        pooledTop = filtered;
+      }
+    }
+
+    const topFused = pooledTop.slice(0, effectiveTopK);
+    const coherentUnits = out.coherentUnits.slice(0, effectiveTopK).map((u) => ({
       cduId: u.cduId,
       title: u.title,
       isCoherentUnit: u.isCoherentUnit,
@@ -226,6 +292,9 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       graphReason: u.graphReason || "",
       viaBridge: Boolean(u.viaBridge),
       bridgeReason: u.bridgeReason || "",
+      viaResidualHop: Boolean(u.viaResidualHop),
+      residualClauseIdx: u.residualClauseIdx ?? null,
+      residualClauseSim: u.residualClauseSim ?? 0,
       matchedQuestions: (u.matchedQs || []).slice(0, 4).map((m) => m.q),
     }));
     const results = topFused.map((c, idx) => ({
@@ -250,6 +319,9 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       graphReason: c.graphReason || "",
       viaBridge: Boolean(c.viaBridge),
       bridgeReason: c.bridgeReason || "",
+      viaResidualHop: Boolean(c.viaResidualHop),
+      residualClauseIdx: c.residualClauseIdx ?? null,
+      residualClauseSim: c.residualClauseSim ?? 0,
       llmVerified: Boolean(c.llmVerified),
       retrievalLayer: out.retrievalLabel,
       hits: (c.hits || []).slice(0, 6),
@@ -266,11 +338,14 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         intent: out.intent || intent,
         subject,
         outcomeFilter,
+        effectiveTopK,
         totalScanned: out.totalScanned,
         graphExpandedShards: out.graphTopicSet.size + out.graphGenSet.size,
         graphEdgeReasons: out.graphEdgeReasons || {},
         bridgeExpandedShards: (out.bridgeTopicSet?.size || 0) + (out.bridgeGenSet?.size || 0),
         bridgeReasons: out.bridgeReasons || {},
+        residualHop: out.residualHop || null,
+        qbat: out.qbat || null,
         siftMaxStats: out.siftMaxStats,
         finalFilter: {
           used: Boolean(out.filterInfo.used),
@@ -337,11 +412,20 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       };
     }
 
+    const qbatInfo = resolveToolQbatInfo(args, ctx, adapters);
+    const hasExplicitMasteryCap = Number.isFinite(Number(args?.maxChars)) && Number(args.maxChars) > 0;
+    const qbatRollupCap = Number(qbatInfo?.contextBudget?.perTopicRollupChars || 0);
+    const masteryMaxChars = hasExplicitMasteryCap
+      ? Math.max(1000, Math.min(12000, Number(args.maxChars)))
+      : qbatRollupCap > 0
+        ? Math.max(2000, Math.min(8500, Math.round(qbatRollupCap)))
+        : 8500;
+
     const masteryQuery = String(args?.query || "").trim();
     const excerpt =
-      masteryQuery && md.length > 8500
-        ? sliceAnchorBlock(md, masteryQuery, 8500)
-        : md.slice(0, 8500);
+      masteryQuery && md.length > masteryMaxChars
+        ? sliceAnchorBlock(md, masteryQuery, masteryMaxChars)
+        : md.slice(0, masteryMaxChars);
 
     const merged = mergeToolSources(existingSources, [
       {
@@ -364,6 +448,9 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         citeKey: assigned?.citeKey || "",
         topicKey: matched.topic_key,
         title: matched.title,
+        chars: excerpt.length,
+        maxCharsBudget: masteryMaxChars,
+        qbatTier: qbatInfo?.tierLabel || "",
         content: excerpt,
       },
       addedSources: merged.addedSources,
@@ -376,7 +463,22 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
   if (name === "read_pack_section") {
     const urlOrDocId = String(args?.urlOrDocId || "").trim();
     const query = String(args?.query || "").trim();
-    const maxChars = Math.max(800, Math.min(9000, Number(args?.maxChars) || 4800));
+    const qbatInfo = resolveToolQbatInfo(args, ctx, adapters);
+    const hasExplicitMaxChars = Number.isFinite(Number(args?.maxChars)) && Number(args.maxChars) > 0;
+    const qbatDocCap = Number(qbatInfo?.contextBudget?.perDocChars || 0);
+    const qbatTurnMaxChars = Number(qbatInfo?.contextBudget?.maxChars || 0);
+    const qbatUsedChars = Number(ctx?.qbatUsedChars || 0);
+    let resolvedMaxChars = 4800;
+    if (hasExplicitMaxChars) {
+      resolvedMaxChars = Number(args.maxChars);
+    } else if (qbatDocCap > 0) {
+      resolvedMaxChars = qbatDocCap;
+      if (qbatTurnMaxChars > 0 && qbatUsedChars > 0) {
+        const remaining = Math.max(1200, qbatTurnMaxChars - qbatUsedChars);
+        resolvedMaxChars = Math.min(resolvedMaxChars, remaining);
+      }
+    }
+    const maxChars = Math.max(800, Math.min(9000, Math.round(resolvedMaxChars)));
 
     if (!urlOrDocId) {
       return {
@@ -527,6 +629,9 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       },
     ]);
     ctx.citedSources = merged.allSources;
+    if (ctx && typeof ctx === "object") {
+      ctx.qbatUsedChars = (Number(ctx.qbatUsedChars) || 0) + excerpt.length;
+    }
     const assigned =
       merged.addedSources[0] ||
       merged.allSources.find(
@@ -552,6 +657,8 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         partCount,
         cduId,
         chars: excerpt.length,
+        maxCharsBudget: maxChars,
+        qbatTier: qbatInfo?.tierLabel || "",
         excerpt,
       },
       addedSources: merged.addedSources,

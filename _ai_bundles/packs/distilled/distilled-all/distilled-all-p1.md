@@ -1,281 +1,253 @@
-# Subject Pack: distilled-all (Part 1/15 · Oldest-First)
+# Subject Pack: distilled-all (Part 1/12 · Oldest-First)
 
 
 ---
-## FILE: `distilled/Fixing GitHub Actions Workflow Errors.md`
-<!-- Q-MAP: Q1: `.github/workflows/build-pdfs.yml | Q2: `render.py` (Tokenization, Merge, >1 MB Delete &… | Q3: `Code.gs` & Deploy Order -->
+## FILE: `distilled/kb/document-bf3fcd-patterns-master.md`
 
-# Fixing GitHub Actions Workflow Errors (Distilled)
+# Examiner Pattern Index: document (18/18 Chapters Ready)
 
-> **Source:** `chats/Fixing GitHub Actions Workflow Errors.md` | **Updated:** 2026-11-28 | **Engine:** `gemini-4-hydrogen`
-
----
-
-## TL;DR
-Fixes a GitHub Actions + Google Apps Script (GAS) AI Studio PDF pipeline—resolving Ubuntu 26.04 WeasyPrint deprecations, PEP 668 errors, GAS lock starvation, and MathJax v3 SVG rendering—and upgrades it to incremental turn-only rendering (`Option A`). By hashing turn prefixes and merging deltas via `pypdf`, follow-up renders cut GitHub Actions minutes by **75%–90%+** and Git history bloat by **~98%**.
-
----
-
-## Key Concepts, Rules & Formulas
-
-* **Platform Quotas & Limits:**
-  * **GitHub Actions (Free, Private):** **2,000 min/month**, **500 MB** artifacts, **20** concurrent jobs, **4 vCPUs / 16 GB RAM / 14 GB SSD**, **1,000 req/hr** (`GITHUB_TOKEN`). `GET /contents/{path}` fails (`403 too_large`) **> 1 MB** (`PUT` allows 100 MB).
-  * **GAS (Consumer):** **6 min/exec** (220s time guard), **90 min/day** triggers, **20,000 URL Fetch/day**, **50 MB** `UrlFetchApp`/`DriveApp` cap (~**20–35 MB** practical `doPost` JSON/base64 V8 ceiling).
-* **Ubuntu 26.04 & PEP 668:** `libgdk-pixbuf2.0-0` is removed. Install `libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola` + `fc-cache -f`, and pass `--break-system-packages` to `pip` in CI.
-* **GAS Auth & Lock Optimization:** Deploy as **Execute as: Me**, **Who has access: Anyone** via `/exec` (never `/dev`). Use `CacheService` (300s TTL) for scan exclusivity; restrict `LockService` (`waitLock(10000)`) to atomic `PropertiesService` writes.
-* **LaTeX & MathJax v3:** Pin `mathjax-full@3` with `SVG({ fontCache: 'none' })`. Keep `height: auto` off inline math SVGs to preserve `ex` alignment. Stash code blocks and math (`$$...$$`, `\(...\)`, `$...$`) into `\uE000M{i}\uE001` tokens *before* text regexes or CommonMark parsing.
-* **Incremental Turn Hashing (`Option A`):** GAS stores `tc` (turn count) and `th` (SHA-256 of `turns[0..tc-1]`):
-  * `prefixHash === th` & `fullTc === tc` → rename/timestamp update only (**0 GH min**).
-  * `prefixHash === th` & `fullTc > tc` & PDF **< 15 MB** → `mode: 'append'` (renders `turns.slice(tc)`, fetches old PDF, merges with `pypdf`; **~0.7 min** vs. 2.5–9+ min).
-  * Existing PDF **>= 15 MB** → `mode: 'new_part'` (keeps `Part 1`, writes `Part 2.pdf`).
-  * `prefixHash !== th` or missing PDF → `mode: 'full'`.
-
----
-
-## Final Working Code / Config / Decisions ONLY
-
-### 1. `.github/workflows/build-pdfs.yml`
-```yaml
-name: Build AI Studio PDFs
-on:
-  workflow_dispatch:
-permissions:
-  contents: write
-concurrency:
-  group: ai-studio-pdf-renderer
-  cancel-in-progress: false
-jobs:
-  render:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola
-          fc-cache -f
-      - run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests pypdf
-      - run: npm install --no-save --prefix /tmp/mj mathjax-full@3
-      - env:
-          GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }}
-          GAS_SECRET: ${{ secrets.GAS_SECRET }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPO: ${{ github.repository }}
-        run: python3 render.py
-```
-
-### 2. `render.py` (Tokenization, Merge, >1 MB Delete & Retry)
-* **MathJax Node bridge:** `TeX({ packages: AllPackages })` + `SVG({ fontCache: 'none' })`; log `proc.returncode`/`proc.stderr` on failure (`timeout=120`).
-* **Tokenize safely:** Stash fenced/inline code first, then `$$...$$`, `\( ... \)`, and `$...$` (`(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)`), then restore code before Markdown parsing.
-* **Incremental merge & >1 MB deletion:** Fetch `existingPdfId` via `doPost` (`action: 'get_pdf'`), stitch with `PdfWriter().append(old)` + `append(delta)`, and use `"Cont. · Page " counter(page) " of " counter(pages)` footers. Resolve large job SHAs locally before `DELETE`:
-```python
-p = subprocess.run(['git', 'rev-parse', f'HEAD:{rel_path}'], text=True, capture_output=True, timeout=10)
-sha = p.stdout.strip() if p.returncode == 0 else None
-```
-* **Webhook retries (`timeout=180`):** Retry up to 4× with `attempt * 15`s backoff on `lock timeout` / `timed out`; wrap `resp.json()` in `try/except`.
-
-### 3. `Code.gs` & Deploy Order
-* **`cleanTextArtifacts_`:** Stash code/math tokens, apply `text.replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')`, then restore.
-* **`doPost` guards:** Verify `expectedTc === prev.tc` on `append` to reject stale deltas; skip trashing `prev.p` when `payload.mode === 'new_part'`.
-* **Deploy order:** Commit workflow + `render.py` → update `Code.gs` → **Deploy → Manage deployments → Edit → New version** → run `requeueAllPastChats()` once.
-
----
-
-## Gotchas & Pitfalls
-* **Path & YAML Casing:** Path must be exact lowercase `.github/workflows/build-pdfs.yml` with `workflow_dispatch:` indented 2 spaces; `.github/build-pdfs.yml` or `.GitHub/` causes `422` trigger errors.
-* **Workflow Re-runs (`↻`):** Re-running an old run executes its original commit SHA; trigger a **new** `workflow_dispatch` after committing fixes.
-* **Unpinned `mathjax-full`:** Installing v4 breaks `/js/` requires (moved to `cjs/`/`mjs/`), silently producing gray `.math-fallback` boxes.
-* **Regex & Currency:** Using `\s+\*` instead of `[ \t]+\*` collapses newlines (`:\n* item` → `:* item`). Omitting `(?!\d)` or space lookarounds breaks `$50`–`$100` currency text.
-* **>1 MB Jobs & Part 1 Deletion:** Without `git rev-parse`, >1 MB `jobs/*.json` fail deletion and re-render forever. Unconditionally trashing `prev.p` in `doPost` deletes `Part 1` on `new_part` rollover.
+- **1. RBI & Monetary Policy 224 Qs:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-224-qs-pattern.md
+- **2. Banking & Financial Awareness:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch02-banking-financial-awareness-pattern.md
+- **3. Indian Economy & Union Budget:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch03-indian-economy-union-budget-pattern.md
+- **4. Government Schemes & Initiatives:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch04-government-schemes-in-2cc6f0-pattern.md
+- **5. Appointments & Resignations:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch05-appointments-resignations-pattern.md
+- **6. Awards & Honours:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch06-awards-honours-pattern.md
+- **7. Summits, Conferences & Events:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch07-summits-conferences-events-pattern.md
+- **8. Reports, Indices & Rankings:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch08-reports-indices-rankings-pattern.md
+- **9. MoUs, Partnerships & Acquisitions:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch09-mous-partnerships-acq-a13df2-pattern.md
+- **10. Science, Technology & Defence:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch10-science-technology-defence-pattern.md
+- **11. Sports & Championships:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch11-sports-championships-pattern.md
+- **12. Books, Authors & Obituaries:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch12-books-authors-obituaries-pattern.md
+- **13. Important Days & Themes:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch13-important-days-themes-pattern.md
+- **14. International Organisations & HQ:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch14-international-organis-154fd8-pattern.md
+- **15. Indian Polity & Constitution:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch15-indian-polity-constitution-pattern.md
+- **16. Geography, National Parks & Ramsar:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch16-geography-national-pa-e9cc71-pattern.md
+- **17. Art, Culture & Heritage:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch17-art-culture-heritage-pattern.md
+- **18. Countries, Capitals & General Static GK:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch18-countries-capitals-ge-30ab33-pattern.md
 
 
 ---
-## FILE: `distilled/Optimizing Two-Step LLM Routing.md`
+## FILE: `distilled/kb/document-bf3fcd-ch15-indian-polity-constitution-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q1: Election-Year Spikes: Volumes surge during or… | Q2: Death of Constituency Questions: In 2019, 4… | Q3: Rise of Ministry & Statutory Precision (2021–2023)… | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Electoral System, EVMs, Constituencies & Election… | Q2: Constitutional Appointments, Oaths & Executive… | Q3: Ministries, Statutory/Regulatory Bodies &… | Q4: Constitutional Articles, Schedules, Amendments &… | Q5: Acts, Bills, Sections & RTI Provisions — 9 Qs (12.0%) | Q6: Parliament, State Legislatures, UTs & Seats/Sessions… | Q7: Committees, Commissions & Judicial Verdicts — 6 Qs… | Q8: Statement-Based & Political Milestones — 3 Qs (4.0%) | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Solicitor General vs. Attorney General"… | Q2: Lok Sabha Speaker vs. Secretary-General Trap (Q61): | Q3: Article 19 Scope Trap (Q67): | Q4: Ministry Jurisdiction Confusion (Q34, Q48, Q50, Q51… | Q5: Constituent Assembly Attribution Trap (Q12 vs. Q13): | Q5: High-Yield Revision Checklist -->
 
-# Optimizing Two-Step LLM Routing (Distilled)
+# Pattern Analysis: 15. Indian Polity & Constitution (document)
 
-> **Source:** `chats/Optimizing Two-Step LLM Routing.md` | **Updated:** 2026-11-27 | **Engine:** `gemini-4-hydrogen`
+## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
+Across 2019–2026, **Indian Polity & Constitution** accounts for **75 questions** across Banking, Insurance, and Regulatory exams. Rather than testing deep UPSC-style constitutional philosophy, banking examiners treat Polity as a **Static GK + Current Governance hybrid**, heavily anchored in recent legislative/electoral triggers.
 
----
+| Year | Total Qs | Share | Static GK / Covered in AC | Current Affairs / Current Static | Dominant Thematic Shift |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **2026** | 4 | 5.3% | 4 (100%) | 0 (0%) | Pure static revival: UTs, Schedules, Presidential oaths/appointments (Q1–Q4). |
+| **2025** | 9 | 12.0% | 5 (55.6%) | 4 (44.4%) | Electoral cycles, e-EPIC, Cabinet portfolios, Constitution origins (Q5–Q13). |
+| **2024** | 5 | 6.7% | 4 (80.0%) | 1 (20.0%) | General Election year: EVMs, PVTG voting, Consolidated Fund, AGI (Q14–Q18). |
+| **2023** | 17 | 22.7% | 10 (58.8%) | 7 (41.2%) | Peak volume: Bills/Commissions, exact Act Sections, Ministry oversight (Q19–Q35). |
+| **2022** | 10 | 13.3% | 8 (80.0%) | 2 (20.0%) | Schedules, Regulatory bodies (CCI), DPSP, Statement-based Qs (Q36–Q45). |
+| **2021** | 8 | 10.7% | 4 (50.0%) | 4 (50.0%) | Ministry jurisdiction (OTT, NPC, Transgender Council), Labour Codes, RTI (Q46–Q53). |
+| **2020** | 1 | 1.3% | 1 (100%) | 0 (0%) | Pandemic-truncated cycle: Single appointment question (Q54). |
+| **2019** | 21 | 28.0% | 17 (81.0%) | 4 (19.0%) | Post-2019 Lok Sabha Election wave: MP constituencies, Election history, Lokpal (Q55–Q75). |
 
-## TL;DR
-Build a $0, unlimited-file RAG pipeline in Google AI Studio Playground by pairing a public GitHub repo (`inikashx-hub/ai-kb`) with **URL Context** in a **Tiered Hybrid** architecture (1-turn static Subject Packs or 2-turn `llms.txt` → content-hashed Cold bundles `<=35 KB`). Automate ingestion from Google Drive via a 3-phase Google Apps Script (GAS) pipeline that converts chats to Markdown, batches private GitHub Actions PDF builds, and debounces `[kb]`/`[core]` syncs every 4 hours.
-
----
-
-## Key Concepts, Rules & Formulas
-
-* **AI Studio URL Context Ceilings:**
-  * **20 URLs max/request**; **34 MB/URL** hard cap, but Playground truncates files above **~35–45 KB**. Never auto-crawls URLs found inside another URL in the same turn.
-  * GitHub Raw CDN caches `/main/` URLs for **~5 minutes**; content-hashing Cold files (`cold-<group>.<8-char-md5>.md`) forces fresh fetches once `llms.txt` updates.
-* **Bundle & Indexing Thresholds (`build-kb.py`):**
-  * `MAX_COLD_BYTES = 35_000` (split target `MAX_PART_BYTES - 1500`), `MAX_RECENT_FILE_BYTES = 25_000`, `MAX_RECENT_TOTAL_BYTES = 40_000`, `RECENT_DAYS = 14`. Allowed: `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, `.py`, `.ts`, `.js`.
-  * **1-Turn Packs (`packs-list.txt`):** Hash-free `_ai_bundles/packs/<name>-p<idx>.md` (`<250 KB`, `~3–7` URLs, always `<20`). **2-Turn Routing:** Turn 1 pins `hot-core.md`, `hot-recent.md`, `llms.txt` → model outputs **1–8** Cold URLs in one fenced `text` block → paste in Turn 2.
-  * **Chapter-Aware Splitting:** Extracts `(num, title)` TOC from first `25,000` chars; `match_known_chapter()` updates active chapter only after `answer:` appears and only when `len(hits) == 1` (excluding `answer:`, `?`, ` exam `), carrying `## [Chapter Context: <title>]` onto continuation chunks.
-* **Scaling, Quotas & GAS 3-Phase Debouncing:**
-  * **Quotas:** Public `ai-kb` Actions = unlimited; private `AI-Studio-pdf-worker` = **2,000 min/mo** (jobs round up to full minutes; batching + `actions/cache` cuts 50 chats/day from `3,000` to `~180–360 min/mo`). GAS = **90 min/day**, **6 min/run**, **20,000 UrlFetch/day**, **500 KB** `ScriptProperties` (~230 B/chat ≈ 2,000 chats).
-  * **Phase 1 (MD, 120s guard):** Incremental scan (`modifiedDate > sinceIso` with **5-min overlap**); parses `chunkedPrompt.chunks` or `contents`, merges consecutive same-role/type items, wraps thoughts in `<details>`, formats timestamps `YYYY-MM-DD HH:MM UTC`.
-  * **Phase 2 (PDF, 190s guard):** **25 min** idle debounce, **4h** batch dispatch (max 6 runs/day), `MAX_SINGLE_PDF_BYTES = 15 MB`.
-  * **Phase 3 (KB Sync, 240s guard):** **15 min** idle debounce, **4h** batch commit (`KB_MAX_BATCH_FILES = 25`). `[kb]` → `chats/<path>/<name>.md`, `[core]` → `core/<name>.md`; any `KB`/`[KB]` folder syncs all nested items.
+**Key Macro Shifts:**
+1. **Election-Year Spikes:** Volumes surge during or immediately after General Election cycles—**2019 (21 Qs)** and **2023–2024 (22 Qs combined)**—with examiners pivoting from *MP constituencies* in 2019 (Q69–Q71, Q74) to *voting mechanics and electoral reforms* in 2023–2025 (Q7, Q8, Q16–Q18, Q20, Q28).
+2. **Death of Constituency Questions:** In 2019, 4 questions asked for specific MP constituencies (Q69, Q70, Q71, Q74). From **2020 to 2026**, **zero** individual MP constituency questions appeared.
+3. **Rise of Ministry & Statutory Precision (2021–2023):** Examiners shifted toward administrative mapping—which ministry controls OTT (Q48), FCRA (Q34), NPC (Q51), or Transgender Council (Q50)—and exact statutory sections (Q29, Q30).
 
 ---
 
-## Final Working Code / Config / Decisions ONLY
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
 
-**Playground & Turn-1 Pin:** Set **URL context = ON**, **Grounding with Google Search = OFF**. Paste in User Turn 1:
-```text
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms.txt
-```
+All 75 questions fall into **8 distinct archetypes**:
 
-**Custom Packs (`packs.json`, strict JSON `fnmatch` wildcards) + Workflow (`.github/workflows/build-kb.yml`):**
-```json
-{
-  "economy-and-schemes": ["ch01-*", "ch03-*", "ch04-*"],
-  "math-and-core": ["core", "study-chats"]
-}
-```
-```yaml
-on:
-  push:
-    branches: ["main"]
-    paths: ["chats/**", "core/**", "build-kb.py", "packs.json"]
-  workflow_dispatch:
-permissions: { contents: write }
-jobs:
-  build-bundles:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - run: python3 build-kb.py
-      - run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add _ai_bundles/
-          git diff --staged --quiet || (git commit -m "chore: rebuild AI knowledge bundles [skip ci]" && git push)
-```
-
-**PDF Worker Cache (`.github/workflows/build-pdfs.yml`):** Cache `/tmp/apt-cache`, `~/.cache/pip`, and `/tmp/mj/node_modules` (`mathjax-full@3`) via `actions/cache@v4`, installing WeasyPrint/Pango/Emoji fonts with `apt-get -o Dir::Cache::Archives=/tmp/apt-cache`.
-
-**GAS Config, Secrets & Entrypoints:** Store `GITHUB_TOKEN`, `AI_KB_TOKEN` (`Contents: Read & write` on `ai-kb`), and `CALLBACK_SECRET` in `ScriptProperties`. Manual triggers: `flushPendingPdfsNow()`, `flushKbSyncNow()`, `requeueAllPastChats()`.
-```javascript
-const CONFIG = {
-  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
-  MD_FOLDER_NAME: 'AI Studio Markdown', PDF_FOLDER_NAME: 'AI Studio PDF',
-  GITHUB_OWNER: 'inikashx-hub', GITHUB_REPO: 'AI-Studio-pdf-worker', GITHUB_BRANCH: 'main',
-  KB_GITHUB_OWNER: 'inikashx-hub', KB_GITHUB_REPO: 'ai-kb', KB_GITHUB_BRANCH: 'main',
-  KB_FOLDER_NAME: 'KB', KB_TAG_REGEX: /\[kb\]/i, KB_CORE_TAG_REGEX: /\[core\]/i,
-  KB_IDLE_MINUTES: 15, KB_BATCH_HOURS: 4, KB_MAX_BATCH_FILES: 25,
-  PDF_IDLE_MINUTES: 25, PDF_BATCH_HOURS: 4, MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024
-};
-```
+1. **Electoral System, EVMs, Constituencies & Election Facts — 14 Qs (18.7%)**
+   * *Constituencies & Election Outcomes:* Q57 (INC 2019 seats), Q69 & Q74 (Arjun Munda—Khunti), Q70 (Mahendra Nath Pandey—Chandauli), Q71 (Piyush Goyal—RS Maharashtra), Q75 (youngest MP Chandrani Murmu).
+   * *Voting Tech & Reforms:* Q7 (2026 assembly elections), Q8 (e-EPIC 10 digits), Q16 (1st all-EVM Lok Sabha), Q17 (Shompen PVTG voting), Q18 (EVM 2,000-vote limit), Q59 (Paravoor 1982 EVM test), Q63 (Electoral Bonds Sec 29A), Q65 (Vellore cash-for-votes cancellation).
+2. **Constitutional Appointments, Oaths & Executive Powers — 13 Qs (17.3%)**
+   * *Presidential Appointments & Oaths:* Q2 (President's oath by CJI), Q3 (President's appointees), Q10 (EC appointment), Q31 (NOT appointed by President—Solicitor General), Q36 (HC Judges), Q54 (Solicitor General).
+   * *Post Holders & Roles:* Q21 (PM as Cabinet Head), Q24 & Q58 (RS Chairman), Q46 (NDMA Chair—PM), Q55 (Telangana Governor), Q56 (1st Lokpal), Q64 (1st Deputy PM).
+3. **Ministries, Statutory/Regulatory Bodies & Jurisdiction — 13 Qs (17.3%)**
+   * *Ministry Mapping:* Q5 (Nirmala Sitharaman—Corporate Affairs), Q33 (Ministry of Cooperation), Q34 (FCRA under MHA), Q48 (OTT under I&B), Q50 (Transgender Council under Social Justice), Q51 (NPC under Commerce), Q62 (PSEs under Heavy Industries), Q68 (DPIIT under Commerce).
+   * *Bodies & Funds:* Q14 (Consolidated Fund revenue sources), Q27 (CAG), Q38 (CAPF—CRPF), Q41 (CCI 6 members), Q60 (Lokayukta—State level).
+4. **Constitutional Articles, Schedules, Amendments & Origins — 10 Qs (13.3%)**
+   * *Schedules:* Q4 (4th Schedule—RS seats), Q37 (10th Schedule—Anti-defection), Q45 (7th Schedule—Union/State lists).
+   * *Articles:* Q35 (Art 112—Annual Financial Statement), Q43 (Art 45—age 14), Q67 (Art 19 freedoms), Q72 (Art 22—arrest/detention rights).
+   * *Constituent Assembly Origins:* Q12 (English calligrapher Prem Behari Narain Raizada), Q13 (Drafting Committee—Alladi Krishnaswami Ayyar), Q32 (National Flag adoption—22 July 1947).
+5. **Acts, Bills, Sections & RTI Provisions — 9 Qs (12.0%)**
+   * *RTI Specifics:* Q11 (No fee for BPL), Q30 (CIC under Section 12(3)), Q53 (30-day response limit).
+   * *Legislation & Sections:* Q19 (Cinematograph Amendment Bill), Q22 (Post Office Amendment Bill), Q29 (Companies Act Sec 8 = Sec 25 of 1956 Act), Q40 (TN online gambling ban), Q49 (29 Labour Laws merged into 4), Q52 (Model Tenancy Act).
+6. **Parliament, State Legislatures, UTs & Seats/Sessions — 7 Qs (9.3%)**
+   * Q1 (3 UTs with Assembly), Q9 (47 ST seats in LS), Q23 (UT Governor/LG), Q42 (3 LS sessions), Q47 (WB Assembly strength 295), Q61 (LS Speakers vs Snehlata Srivastava), Q66 (1/3rd RS members retire every 2 years).
+7. **Committees, Commissions & Judicial Verdicts — 6 Qs (8.0%)**
+   * Q20 (One Nation One Election—Ram Nath Kovind), Q25 (SC Judge identification), Q26 (22nd Law Commission extension), Q28 (SC verdict on CEC panel), Q39 (OBC sub-categorisation commission—Rohini), Q73 (Ayodhya mediation committee—3 members).
+8. **Statement-Based & Political Milestones — 3 Qs (4.0%)**
+   * Q6 (2nd longest-serving PM—Narendra Modi), Q15 (Attorney General statements), Q44 (President/SC/RS statement-based Q).
 
 ---
 
-## Gotchas & Pitfalls
-* **URL Context Constraints:** URLs placed only in System Instructions are never fetched—always include them in a **User** message. Use `raw.githubusercontent.com` (never `/blob/`), and never push private data to public `ai-kb`.
-* **Action Loops & Repo Bloat:** Enable *Read and write permissions* in Repo Settings → Actions; keep `paths:` + `[skip ci]`, batch commits (4h), and never commit `.pdf` files.
-* **Index & JSON Limits:** If `llms.txt` nears `~30–35 KB`, drop `Preview:` lines or use a 2-level index; `packs.json` disallows comments and trailing commas.
-* **GAS & Drive Quirks:** Drive treats `/` in a folder name literally (`.split('/')` required). `formatTurnsMd_` drops `image_b64`/`image_drive` items; PDFs/Google Docs inside `[KB]` folders do not sync. Never use `Deploy → New deployment` (breaks `GAS_WEBHOOK_URL`)—always edit the existing deployment.
+## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-
----
-## FILE: `distilled/README.md`
-
-# Knowledge Base (Distilled)
-
-> **Source:** `chats/README.md` | **Engine:** `none`
+| Exam Tier | Question Style & Depth | Exact Evidence (Q#s) |
+| :--- | :--- | :--- |
+| **SBI PO Mains** | **100% Static Constitutional Core.** Zero fluff or ministry trivia; tests exact Schedules and Articles. | Q4 (4th Schedule), Q35 (Art 112—AFS), Q45 (7th Schedule). |
+| **IBPS PO Mains** | **Governance & Policy-Linked Polity.** Connects current affairs to legal/regulatory specs (digits, member counts, sections). | Q8 (e-EPIC 10 digits), Q20 (Kovind panel), Q40 (TN ban), Q41 (CCI 6 members), Q42 (3 LS sessions), Q48 (OTT ministry), Q63 (Electoral Bonds Sec 29A). |
+| **IBPS Clerk Mains** | **Balanced Static + Political Current Affairs.** Mixes Cabinet/election news with standard polity lists. | Q5–Q7 (Cabinet, 2nd longest PM, 2026 polls), Q14 (Consolidated Fund), Q37–Q39 (10th Sched, CAPF, OBC panel), Q46–Q47 (NDMA, WB seats), Q62 (PSEs). |
+| **SBI Clerk Mains** | **Historical Polity + Nodal Ministries.** Focuses on Constituent Assembly dates/members and MHA/Cooperation oversight. | Q13 (Drafting Committee), Q32 (Flag adoption), Q33 (Min of Cooperation), Q34 (FCRA under MHA), Q74 (Arjun Munda). |
+| **RRB PO / Scale 1 Mains** | **Direct Static Polity & Electoral Rules.** High reliance on RTI, reserved seats, RS mechanics, and Fundamental Rights. | Q9 (47 ST seats), Q10 (EC appointment), Q11 (RTI BPL fee), Q12 (Raizada), Q24–Q25 (RS Chair, SC Judge), Q52–Q53 (Tenancy Act, RTI 30 days), Q64–Q67 (1st Dy PM, Vellore, 1/3rd RS, Art 19). |
+| **RRB Clerk / OA Mains** | **Fact-Heavy Static + Statement Traps.** Tests basic constitutional facts, EVM specs, ministry mapping, and multi-statement elimination. | Q1–Q3 (3 UTs, Oath, Appointments), Q15–Q18 (AGI statements, EVMs, Shompen, 2,000 votes), Q21–Q23 (PM, Post Office Bill, UT), Q43–Q44 (Art 45, Statement Q), Q49–Q51 (Labour laws, Transgender Council, NPC). |
+| **RBI Assistant / Grade B** | **Statutory Section Precision.** Uniquely tests exact Act/Article section numbers alongside appointments. | Q29 (Companies Act Sec 8/25), Q30 (RTI Sec 12(3)), Q31 & Q54 (Solicitor General), Q71–Q72 (Piyush Goyal, Art 22). |
 
 ---
 
-# Knowledge Base
+## 4. Recurring Examiner Traps & Elimination Rules
+
+1. **The "Solicitor General vs. Attorney General" Appointment Trap (Q3, Q15, Q31, Q54):**
+   * *Trap:* Aspirants assume the Solicitor General of India (SGI) is a constitutional post appointed by the President like the Attorney General (AGI).
+   * *Rule:* The **President appoints the AGI** (Art 76), CJI, SC/HC Judges, and Election Commissioners (Q3, Q10, Q36). The **SGI is a statutory/executive post** appointed by the Appointments Committee of the Cabinet—correctly marked as *NOT* appointed by the President in Q31 (RBI Assistant 2023), despite an older 2020 key error in Q54.
+2. **Lok Sabha Speaker vs. Secretary-General Trap (Q61):**
+   * *Trap:* Putting a prominent woman parliamentary official alongside former/current Speakers.
+   * *Rule:* In Q61 (FCI Mains 2019), **Snehlata Srivastava** was the first woman *Secretary-General* of the Lok Sabha, whereas Om Birla, Meira Kumar, and Sumitra Mahajan were *Speakers*. Always verify whether the officeholder was Presiding Officer or Secretary-General.
+3. **Article 19 Scope Trap (Q67):**
+   * *Trap:* Extending "freedom of movement" under Article 19(1)(d) globally.
+   * *Rule:* Article 19(1)(d) guarantees movement **throughout the territory of India** only. "Moving freely all over the world" falls under **Article 21** (Right to Travel Abroad—*Maneka Gandhi case*), making it the odd one out in Q67.
+4. **Ministry Jurisdiction Confusion (Q34, Q48, Q50, Q51, Q68):**
+   * *Trap:* Guessing ministries by surface keywords (e.g., assuming FCRA "Foreign Contribution" is under Finance or External Affairs, or OTT "streaming" is under Electronics & IT).
+   * *Rule:* **FCRA** = Home Affairs (Q34); **OTT platforms** = Information & Broadcasting (Q48); **National Productivity Council & DPIIT** = Commerce & Industry (Q51, Q68); **Transgender Council** = Social Justice & Empowerment (Q50).
+5. **Constituent Assembly Attribution Trap (Q12 vs. Q13):**
+   * *Trap:* Confusing B.R. Ambedkar (Chairman, Drafting Committee) or B.N. Rau (Constitutional Advisor) with the English calligrapher/writer.
+   * *Rule:* **Prem Behari Narain Raizada** hand-wrote/calligraphed the original English Constitution (Q12); **Alladi Krishnaswami Ayyar** was a key Drafting Committee member (Q13).
+
+---
+
+## 5. High-Yield Revision Checklist
+
+* **Constitutional Schedules (High PO Priority):** Memorize all 12 Schedules—especially **4th** (RS seat allocation, Q4), **7th** (Union/State/Concurrent Lists, Q45), and **10th** (Anti-Defection, Q37).
+* **Core Articles:** Focus on **Art 19** (6 freedoms, Q67), **Art 22** (arrest/detention safeguards, Q72), **Art 45** (early childhood care/pre-education, Q43), **Art 76** (AGI, Q15), and **Art 112** (Annual Financial Statement, Q35).
+* **Presidential Appointments & Oaths:** Know who is appointed by the President (CJI, SC/HC Judges, AGI, CAG, CEC/ECs—Q3, Q10, Q36) vs. who is *not* (Solicitor General—Q31), and who administers the President's oath (CJI—Q2).
+* **Parliamentary & UT Numbers:**
+  * UTs with Legislative Assemblies: **3** (Delhi, Puducherry, J&K—Q1).
+  * Lok Sabha ST reserved seats: **47** (Q9); SC seats: 84.
+  * Rajya Sabha retirement cycle: **1/3rd every 2 years** (Q66); Lok Sabha sessions: **3/year** (Q42).
+* **Electoral & RTI Static Specs:**
+  * EVM capacity: **2,000 votes** (Q18); 1st test: **Paravoor, Kerala (1982)** (Q59); e-EPIC digits: **10** (Q8).
+  * RTI Act: **30-day** response limit (Q53), **No fee** for BPL (Q11), CIC appointment under **Section 12(3)** (Q30).
+* **Nodal Ministries of Key Acts/Bodies:** FCRA (MHA), OTT (I&B), DPIIT & NPC (Commerce), Transgender Council (Social Justice), NDMA Chair (PM), Consolidated Fund of India sources (Q14).
+* **Current-Polity Triggers (2025–2026):** Track upcoming State Assembly election schedules (Q7), recently passed Amendment Bills (Q19, Q22), active Commissions/Law Commission extensions (Q20, Q26), and Union Cabinet additional portfolios (Q5).
+
+---
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
 
 
 ---
-## FILE: `distilled/document.md`
-<!-- Q-MAP: #1: Monetary Policy & Liquidity Norms | #2: Capital Requirements & Net Owned Funds (NOF) | #3: PSL Targets & Financial Ceilings | #4: Flagship Pension & Inclusion Schemes | #5: RBI Digital Infrastructure & Subsidiaries | #6: Consolidated Entities & Joint Ventures | #7: Corporate, Tax & International HQ Quick-Map -->
+## FILE: `distilled/kb/document-bf3fcd-ch07-summits-conferences-events-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: International Summit Venues & Future Hosts — 46 Qs… | Q2: National/Domestic Events, Conferences & Indian Host… | Q3: Personalities, Chief Guests, Chairs & Attendees — 7… | Q4: Diplomatic Visits, Presidency & Bilateral Dialogues… | Q5: Conceptual, Format-Based & Global Initiatives — 6 Qs… | Q6: Summit & Event Themes — 3 Qs (3.4%) | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The Sub-Summit vs. Main Summit Trap: | Q2: The City-Over-Country Precision Trap: | Q3: The Forward-Looking / Rotating Host Trap: | Q4: The "Inaugural / First-Ever" Magnet: | Q5: Geographic Clustering & Elimination: | Q5: High-Yield Revision Checklist -->
 
-# Banking & Insurance General Awareness Compendium (Distilled)
+# Pattern Analysis: 7. Summits, Conferences & Events (document)
 
-> **Source:** `chats/document.md` | **Engine:** `gemini-3.6-flash`
+## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
+
+Across 2019–2026, this chapter accounts for **88 questions**, making it a staple of General Awareness sections across Banking, Insurance, and Regulatory Body Mains exams.
+
+| Year | Q# Range | Question Count | Share of Chapter | Dominant Focus |
+| :--- | :--- | :---: | :---: | :--- |
+| **2026** | Q1–Q2 | 2 | 2.3% | Niche inaugural summits (Space) & BRICS city+theme |
+| **2025** | Q3–Q8 | 6 | 6.8% | WEF theme, G20, IEC, AIBD leadership, Green/Maritime events |
+| **2024** | Q9–Q14 | 6 | 6.8% | 1st Nuclear Summit, ICC, Raisina Dialogue, G20 Sherpa, WEF static |
+| **2023** | Q15–Q22 | 8 | 9.1% | COP28/COP29, BRICS Chair, 2+2 Dialogues, Biofuels Alliance, WCOA |
+| **2022** | Q23–Q27 | 5 | 5.7% | G7, ASEM, SCO Cultural Capital, World Spice Congress, River Comm. |
+| **2021** | Q28–Q30 | 3 | 3.4% | G20 future host/theme, IFFI Jury Head |
+| **2020** | Q31–Q34 | 4 | 4.5% | Indian Science Congress, Book Fair theme, 2+2 format, Inauguration |
+| **2019** | Q35–Q88 | 54 | 61.4% | Heavy volume of G20, BRICS, SCO, UN Climate, Republic Day, Trade Fairs |
+
+**Key Longitudinal Shifts (2019 vs. 2022–2026):**
+* **From Broad Volume to Surgical Depth:** In 2019, exams asked repetitive, direct venue questions for the same flagship events (e.g., G20 Osaka/Riyadh appeared in Q47, Q48, Q49, Q53, Q60, Q72; BRICS Brazil in Q54, Q62, Q66, Q85). From 2022 onward, repetition dropped sharply, and examiners shifted to single, high-specificity questions.
+* **Rise of Sectoral & First-Edition Summits:** Recent papers target specialized summits over generic ones—e.g., *Inaugural International Space Summit 2026* (Q1), *1st Nuclear Energy Summit 2024* (Q10), *89th IEC General Meeting* (Q8), and *21st World Congress of Accountants* (Q22).
+* **Shift from "Which Country?" to "Which City / Theme / Role?":** While 2019–2020 frequently accepted country-level answers (Q53, Q54, Q63, Q64), 2022–2026 PO and Clerk Mains increasingly embed the country or theme in the stem and demand the exact city (Q2, Q23, Q27) or institutional role (Q7, Q13, Q15).
+
+---
+
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
+
+Every question in the 88-question dataset maps cleanly to one of six examiner archetypes:
+
+1. **International Summit Venues & Future Hosts — 46 Qs (52.3%)**
+   * *Cite:* Q1, Q2, Q3, Q6, Q8, Q9, Q10, Q12, Q17, Q18, Q20, Q23, Q27, Q29, Q35, Q36, Q38, Q39, Q41, Q42, Q44, Q45, Q46, Q47, Q48, Q49, Q53, Q54, Q55, Q57, Q58, Q60, Q62, Q63, Q64, Q66, Q67, Q68, Q70, Q71, Q72, Q77, Q78, Q82, Q85, Q87.
+   * *Pattern:* Over half the chapter tests "Where was/will X be held?" Dominated by **G20** (10 Qs), **BRICS** (8 Qs), **UN/COP Climate Summits** (6 Qs), **SCO** (3 Qs), **WEF** (2 Qs), and **G7** (2 Qs).
+
+2. **National/Domestic Events, Conferences & Indian Host Cities — 20 Qs (22.7%)**
+   * *Cite:* Q4, Q24, Q25, Q31, Q34, Q37, Q40, Q43, Q50, Q52, Q56, Q61, Q74, Q75, Q76, Q79, Q80, Q81, Q83, Q88.
+   * *Pattern:* Tests Indian host cities/states for national congresses, trade fairs, festivals, and global events hosted in India (e.g., *Maritime Week* in Mumbai Q4, *14th World Spice Congress* in Navi Mumbai Q25, *SCO Cultural Capital* Varanasi Q24, *10th National Science Film Festival* in Tripura Q88).
+   * *(Note: Combined Venue/Host questions across Archetypes 1 & 2 = **66 Qs / 75.0%**.)*
+
+3. **Personalities, Chief Guests, Chairs & Attendees — 7 Qs (8.0%)**
+   * *Cite:* Q13, Q21, Q22, Q28, Q51, Q69, Q84.
+   * *Pattern:* Tests summit chairs (Xi Jinping at 14th BRICS Q21), Chief Guests (Om Birla at WCOA Q22; Cyril Ramaphosa at Republic Day Q51, Q69), jury heads (Pablo Cesar at 51st IFFI Q28), Union Minister representation (Piyush Goyal at G20 Trade Ministerial Q84), and negative Sherpa identification (Q13).
+
+4. **Diplomatic Visits, Presidency & Bilateral Dialogues — 6 Qs (6.8%)**
+   * *Cite:* Q7, Q19, Q59, Q65, Q73, Q86.
+   * *Pattern:* Tracks India's leadership elections (AIBD Executive Board Chair Q7; UNCCD Presidency Q73), 2+2 Dialogue partners (US & Australia Q19), and high-level bilateral visits (Q59, Q65, Q86).
+
+5. **Conceptual, Format-Based & Global Initiatives — 6 Qs (6.8%)**
+   * *Cite:* Q11, Q14, Q15, Q16, Q26, Q33.
+   * *Pattern:* Tests *what* a forum does (Raisina Dialogue Q11), India-led alliances (Global Biofuels Alliance after ISA & CDRI Q15), static equivalence (Davos = WEF Q14), ministerial composition (MEA + Defence in 2+2 Q33), and bilateral commissions/COP26 (Q16, Q26).
+
+6. **Summit & Event Themes — 3 Qs (3.4%)**
+   * *Cite:* Q5, Q30, Q32.
+   * *Pattern:* Direct theme recall for flagship annual events: *55th WEF 2025* (Q5), *15th G20 2020* (Q30), and *Delhi Book Fair 2020* (Q32).
 
 ---
 
-## TL;DR
-A consolidated quantitative and regulatory reference sheet distilling monetary policy ratios, Priority Sector Lending (PSL) targets, capital thresholds, digital transaction ceilings, taxation rules, and key institutional frameworks for banking and insurance exams.
+## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-## Key Concepts, Rules & Formulas
-
-### Monetary Policy & Liquidity Norms
-* **Statutory Liquidity Ratio (SLR):** Maintained daily; ceiling 40% (baseline 18%).
-* **Inflation Target:** CPI inflation target is 4% (tolerance band: 2% to 6%).
-* **Lending & Money Market:** External benchmark lending rates must reset at least once every **3 months**. Cheque validity is **3 months**. Certificate of Deposit (CD) min **₹1 lakh** (min maturity 7 days); Commercial Paper (CP) min **₹5 lakh** (max maturity 270 days).
-
-### Capital Requirements & Net Owned Funds (NOF)
-* **Small Finance Banks (SFBs):** Min ₹200 crore paid-up capital (on-tap); ₹100 crore for UCB-to-SFB voluntary conversion.
-* **NBFCs & ARCs:** NBFC min NOF **₹10 crore** (by March 2027); Asset Reconstruction Companies (ARCs) min NOF **₹1,000 crore** for IBC Resolution Applicants. Infrastructure Finance Companies (IFCs) min NOF **₹300 crore** ($\ge75\%$ in infra loans).
-* **Payment Entities:** Non-bank BBPOU min net worth **₹25 crore**; New Umbrella Entity (NUE) paid-up capital **₹500 crore** (net worth ₹300 crore).
-
-### PSL Targets & Financial Ceilings
-* **PSL Targets:** SFBs: **75%** of ANBC; Urban Co-operative Banks (UCBs): **60%**. Collateral-free agri loans ceiling: **₹1.6 lakh**. PSL Education limits: **₹10 lakh** (India), **₹20 lakh** (abroad). Crop loan subvention up to **₹3 lakh** at 7%.
-* **Transaction Ceilings:** LRS limit: **USD 2,50,000/FY**. Indo-Nepal Remittance: **₹50,000/txn**. Bulk Term Deposit: **₹3 crore+** (SCBs), **₹1 crore+** (LABs).
-* **UPI & Digital Rules:** Tax/IPO/Retail Direct: **₹5 lakh/txn**; UPI Lite: **₹500/txn** (max wallet ₹5,000); UPI123Pay & ATM Cash: **₹10,000/txn**. Zero MDR on RuPay Credit Card UPI $\le ₹2,000$. IMPS limit: **₹5 lakh**. DRT & SARFAESI recovery min threshold: **₹20 lakh**. CRILC reporting mandate: aggregate exposure $\ge \mathbf{₹5\text{ crore}}$.
-
-### Flagship Pension & Inclusion Schemes
-* **PMJJBY & PMSBY:** PMJJBY (18–50 yrs, **₹436/year**, ₹2L cover); PMSBY (18–70 yrs, **₹20/year**).
-* **PMLVMDY:** Retail traders (turnover $\le \mathbf{₹1.5\text{ crore}}$) get ₹3,000/month pension post age 60.
-* **PMJDY & SCSS:** Overdraft up to **₹10,000** (SHG women ₹5,000). Senior Citizens Savings Scheme (SCSS) tenure 5 yrs, cap **₹30 lakh**.
-
-## Final Working Code / Config / Decisions ONLY
-
-### RBI Digital Infrastructure & Subsidiaries
-* **UDGAM:** Centralized portal for unclaimed deposits (accounts inoperative $\ge 10$ years).
-* **e-Kuber:** RBI core banking platform executing transfers to the DEAF fund.
-* **PRAVAAH:** Web portal for online RBI regulatory approvals and authorizations.
-* **NDS-OM & ULI:** Owned and operated directly by RBI (ULI = Unified Lending Interface). ReBIT is RBI's dedicated IT/cybersecurity subsidiary.
-
-### Consolidated Entities & Joint Ventures
-* **12 Public Sector Banks:** PNB (absorbed OBC + United); Bank of Baroda (absorbed Dena + Vijaya); Union Bank (absorbed Andhra + Corporation); Indian Bank (absorbed Allahabad).
-* **Joint Ventures & Stakes:** RXIL (SIDBI + NSE); KABIL (NALCO + HCL + MECL). RRB Equity Split: **50% Central : 15% State : 35% Sponsor Bank**. LIC holds 51% in IDBI Bank.
-
-### Corporate, Tax & International HQ Quick-Map
-* **Taxation & FDI:** 2% TDS on cash withdrawals $>₹1\text{ crore/year}$. Corporate FDI limits: Defence **74%**, Digital Media **26%** (Singapore is top FDI source).
-* **International HQs:** **Geneva** (WTO, ILO, WIPO, ITU); **Paris** (FATF, OECD, UNESCO); **Lausanne** (IOC); **Basel** (BIS); **Songdo** (Green Climate Fund).
-
-## Gotchas & Pitfalls
-
-* **Legacy vs. Revised Statutory Limits:** Always apply current thresholds: SFB on-tap capital is **₹200 crore** (formerly ₹100 crore); PMJJBY premium is **₹436/yr** (formerly ₹330); SCSS deposit cap is **₹30 lakh** (formerly ₹15 lakh); Payments Bank max deposit cap is **₹2 lakh**.
-* **Ombudsman Coverage:** The RBI Integrated Ombudsman Scheme applies to SCBs, SFBs, PBs, UCBs, and systemically important NBFCs, but **strictly excludes Local Area Banks (LABs)**.
-* **Property Document Timelines:** Banks/NBFCs must release original property documents within **30 days** of full loan settlement; failure attracts per-day penalty compensation.
-* **ATM Down-Time Penalty:** Banks face a penalty of **₹10,000 per ATM** if an ATM remains out-of-cash for $>10$ hours in a month.
-* **Miscellaneous Exclusions:** Mathematics is **NOT** a Nobel Prize category (uses Fields Medal/Abel Prize). Electric Vehicles (EVs) require **Green** number plates across all vehicle types. BRICS includes 10 full members (**Indonesia** joined as the 10th member).
-
+| Exam Tier | Representative Q#s | Difficulty & Question-Setting Signature |
+| :--- | :--- | :--- |
+| **PO Mains & Regulatory** *(IBPS PO, SBI PO, RBI Gr. B, LIC AAO, NIACL AO)* | Q1, Q2, Q15, Q22, Q24, Q25, Q27, Q28, Q57, Q69–Q79, Q87 | **Deep, Non-Obvious & Multi-Layered:** Avoids plain "G20 country" questions. Tests India-led initiatives (Biofuels Alliance Q15), niche summits (Space Summit Q1, ASEM Q27, WSC Q25, WHEF Q75), specific designations (SCO Cultural Capital Q24), Jury Heads (Q28), Chief Guests (Q22), and sub-summits (BRICS Culture Ministers Q77, SCO CHG Q71, G20 FinMin Q87). |
+| **Clerk Mains & Assistant** *(SBI Clerk, IBPS Clerk, LIC HFL/ADO, EPFO, ESIC, RBI Asst.)* | Q5–Q8, Q13–Q14, Q19–Q21, Q23, Q31–Q34, Q36–Q56, Q65–Q68, Q82–Q86 | **Flagship-Heavy, Theme & Static-Linked:** Focuses on high-visibility summits (G20, BRICS, WEF, G7, SCO), exact themes (Q5, Q32), static/format links (Davos=WEF Q14, 2+2 ministries Q33), and institutional appointments (AIBD Chair Q7). SBI Clerk Mains also uses negative elimination (*"does not head G20 Sherpa"* Q13). |
+| **RRB Mains** *(RRB PO / Scale 1 & RRB Clerk)* | Q3–Q4, Q9–Q12, Q16, Q26, Q29–Q30, Q58–Q61 | **Crisp One-Liner Venues & Regional/Climate Focus:** Prefers direct city/country recall for major and emerging summits (Dubai Q3, Mumbai Q4, Colombo Q9, Brussels Q10, Riyadh Q60), flagship geopolitical/climate forums (Raisina Dialogue Q11, COP26 Q16, G20 Q12/Q29/Q30), and India's neighborhood/regional meetings (Joint Rivers Commission Q26, Mekong-Ganga Q59). |
 
 ---
-## FILE: `distilled/english/Adjectives.md`
-<!-- Q-MAP: #1: Problems Solved -->
 
-# Adjectives (Distilled)
+## 4. Recurring Examiner Traps & Elimination Rules
 
-- **Exam/Subj/Topic:** `sbi-po` / `english` / `Adjectives`
-- **Updated:** 2026-12-09 | **Engine:** `gemini-4-hydrogen:medium` | **Segments:** 1
-- **Source:** `chats/english/Adjectives.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/english/Adjectives.md))
-- **Concepts:** degrees of comparison & illogical comparisons, latinate comparatives & absolute adjectives, adjective vs. adverb (copular verbs & -ly adjectives), quantifiers & determiners (few/little, fewer/less, each/every), osascomp order & syntactic placement, compound & nominalized adjectives, participial adjectives (-ing vs. -ed), confused adjective pairs (elder/older, farther/further, later/latter)
+1. **The Sub-Summit vs. Main Summit Trap:**
+   * *Evidence:* BRICS 2019 was held in Brasília, Brazil (Q66), **but** the *BRICS Informal Summit 2019* was in Osaka, Japan (Q58, on the sidelines of G20), and the *BRICS Culture Ministers' Meeting* was in Curitiba, Brazil (Q77). Similarly, *19th SCO 2019* was in Bishkek (Q82), whereas *SCO Heads of Government* met in Tashkent (Q71).
+   * *Rule:* Always verify whether the stem asks for the **Leaders' Summit**, **Informal Summit**, or **Ministerial/CHG Meeting**.
 
-## Summary
-Comprehensive grammar reference covering six major categories of adjective errors for competitive exams: degrees of comparison, adjective vs. adverb confusion, determiners/quantifiers, syntactic positioning, participial adjectives (-ing vs. -ed), and commonly confused pairs. Key exam traps include illogical comparisons, Latinate -ior adjectives taking 'to', countability rules (few/little, fewer/less), OSASCOMP ordering, and hyphenated singular compound adjectives.
+2. **The City-Over-Country Precision Trap:**
+   * *Evidence:* Recent PO and Clerk Mains embed the theme or host context and ask for the **city**—e.g., *Rio de Janeiro* (Q2), *Bavarian Alps* (Q23), *Phnom Penh* (Q27), *Vladivostok* (Q42), *Curitiba* (Q77).
+   * *Rule:* Never stop at memorizing the host country for G7, G20, BRICS, SCO, or ASEM; memorize the exact city/region.
 
-## Key Takeaways & Formulas
-- Double comparatives/superlatives (more taller, most smartest) are invalid; use 'the + comparative' for exactly two entities (the taller of the two).
-- Exclusive comparisons require 'other' or 'else' (more precious than any other metal); superlatives take 'all' without 'other'.
-- Latinate -ior adjectives (senior, junior, superior, inferior, prior, anterior, posterior) and 'preferable' take 'to' instead of 'than' and never take more/most.
-- Non-gradable absolute adjectives (unique, perfect, complete, dead, universal) and 'comparatively/relatively + positive degree' cannot take comparative/superlative forms.
-- Linking/sensation verbs (look, feel, smell, taste, sound, seem) take predicate adjectives (smells delicious, feel bad), not adverbs; -ly adjectives (friendly, cowardly) require 'in a ... manner' to modify verbs.
-- Countability: few/fewer/many for plural countables vs. little/less/much for uncountables; 'less' is used with plural nouns denoting lump-sum time, money, distance, or weight.
-- Many a + singular noun + singular verb; a great many + plural noun + plural verb; neither/either for two vs. none/any for three or more.
-- Cumulative adjectives follow OSASCOMP (Opinion-Size-Age-Shape-Color-Origin-Material-Purpose) without commas; predicative-only (asleep, afraid, alone) cannot precede nouns.
+3. **The Forward-Looking / Rotating Host Trap:**
+   * *Evidence:* Examiners routinely ask for hosts **1 to 3 years in the future**: 2019 exams asked about 2020 G20 (Q49, Q60, Q72), 2020 G7 (Q78), and 2022 G20 (Q63); 2021 asked 2023 G20 (Q29); 2023 asked COP29 (Q20); 2024 asked 2025 G20 (Q12).
+   * *Rule:* For rotating summits (G20, BRICS, COP, G7, SCO), always prepare the **Previous + Current + Next** host trio.
 
-## Problems Solved
-- Climate of A better than B | Compare like with like ('that of B' / B's) | More precious than any metal | Exclusive comparative needs 'other' or 'else' | Senior / preferable than me | Latinate -ior and preferable take 'to', no more/most | Soup smells deliciously / smiled friendly | Sensation verbs take adjectives; -ly adjectives need 'in a ... way' | Less students / less than ten dollars | Fewer for countables; less for uncountables and lump-sum time/money | Many a soldiers were / neither of four | Many a + singular verb; none/any for >2 items | Five-years-old boy / a so good teacher | Hyphenated compound adj stays singular; so + adj + a/an + noun | Boring in lecture / elder than me | -ed for experiencer vs -ing for cause; elder for family without 'than'
+4. **The "Inaugural / First-Ever" Magnet:**
+   * *Evidence:* First editions have an unusually high strike rate: *Inaugural International Space Summit 2026* (Q1), *1st Nuclear Energy Summit 2024* (Q10), and *1st India International Cooperatives Trade Fair* (Q50, Q79).
+   * *Rule:* Flag any summit carrying the tag "1st", "Inaugural", or "First-ever" as Tier-1 exam material.
+
+5. **Geographic Clustering & Elimination:**
+   * **New Delhi** is the default hub for Indian trade fairs, cooperative conventions, and international technical bodies hosted by India (Q8, Q26, Q45, Q50, Q56, Q61, Q76, Q79, Q81, Q83).
+   * **New York** is the recurring venue for UN Climate Summits and PM side-events at UNHQ (Q36, Q41, Q44, Q46).
+   * **Odd-One-Out / Ministry Format:** In 2+2 Dialogue questions (Q33), eliminate Finance/Home—only **External Affairs + Defence** participate. In Sherpa/Appointment questions (Q13), separate constitutional/audit heads (e.g., CAG Girish Chandra Murmu) from diplomatic/administrative Sherpas.
+
+---
+
+## 5. High-Yield Revision Checklist
+
+Prioritize your revision in this exact order to cover >90% of testable patterns:
+
+- [ ] **1. Rotating Multilateral Trios (Past, Current & Next Host + City):**
+  - **G20:** Host country, exact city, theme (Q30), and Sherpa/Ministerial venues (Q12, Q13, Q35, Q87).
+  - **BRICS:** Host city, theme (Q2), Chair (Q21), and any Informal/Ministerial side-meetings (Q58, Q77).
+  - **UNFCCC COP:** COP28 (UAE Q17), COP29 (Azerbaijan Q20), and upcoming COP hosts.
+  - **G7, SCO & WEF:** Exact host city/region (Q23, Q70, Q82) + WEF Annual Meeting theme (Q5) + SCO Cultural Capital (Q24).
+- [ ] **2. "First-Ever / Inaugural" Global & National Summits:**
+  - Any 1st-edition summit in the last 12 months (patterned after Q1, Q10, Q50/Q79).
+- [ ] **3. India's Global Leadership, Elections & Alliances:**
+  - India-led initiatives (following ISA, CDRI, Global Biofuels Alliance Q15).
+  - India's election as Chair/President of international bodies (following AIBD Q7, UNCCD Q73).
+  - 2+2 Ministerial Dialogue partners (Q19) & bilateral commissions (Q26).
+- [ ] **4. Domestic Conferences, Festivals & Indian Host Cities (Non-Delhi):**
+  - Pay special attention to non-Delhi venues (Mumbai/Navi Mumbai Q4/Q25, Varanasi Q24/Q52, Bengaluru Q31, Kolkata Q37, Shillong Q43, Pune Q74, Goa Q80, Tripura Q88).
+- [ ] **5. PO-Mains Differentiators (People & Niche Events):**
+  - Chief Guests of Republic Day / major congresses (Q22, Q51, Q69), Film Festival Jury Heads (Q28), and niche professional/geopolitical forums (Raisina Dialogue Q11, IEC Q8, ICC Q9, ASEM Q27).
+
+---
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`

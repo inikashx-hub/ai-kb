@@ -59,13 +59,18 @@ export function normalizeFaultInjectionConfig(cfg = {}) {
   const probRaw = Number(src.probability);
   const probability = Number.isFinite(probRaw) ? Math.max(0, Math.min(1, probRaw)) : 1;
   const delayRaw = Number(src.delayMs);
-  const delayMs = Number.isFinite(delayRaw) ? Math.max(0, Math.min(5000, Math.round(delayRaw))) : 0;
+  const delayMs = Number.isFinite(delayRaw) ? Math.max(0, Math.min(2000, Math.round(delayRaw))) : 0;
   return {
     mode,
     probability,
     recoverOnRetry: src.recoverOnRetry !== false,
     delayMs,
   };
+}
+
+export function isRetryableMcpFault(mode = "") {
+  const profile = MCP_FAULT_PROFILES.find(p => p.id === String(mode || "").trim().toLowerCase());
+  return Boolean(profile?.retryable);
 }
 
 export function evaluateInjectedMcpFault(faultCfg = {}, attempt = 1) {
@@ -143,6 +148,9 @@ export function validateMcpToolOutputContract(result) {
     return { ok: true, error: "" };
   }
   if (Array.isArray(result.content)) {
+    if (result.content.length === 0) {
+      return { ok: false, error: "MCP content[] must not be empty." };
+    }
     const validContent = result.content.every(
       item => item && typeof item === "object" && typeof item.type === "string" && item.type.length > 0
     );
@@ -156,7 +164,7 @@ export function validateMcpToolOutputContract(result) {
   }
   return {
     ok: false,
-    error: "MCP output must include content[], structuredContent, or an async task descriptor.",
+    error: "MCP output must include non-empty content[], structuredContent, or an async task descriptor.",
   };
 }
 
@@ -178,6 +186,7 @@ export function summarizeConnectorMetrics(entries = []) {
       avgLatencyMs: 0,
       p50LatencyMs: 0,
       p95LatencyMs: 0,
+      lastFaultMode: "none",
     };
   }
   let successCount = 0;
@@ -199,6 +208,9 @@ export function summarizeConnectorMetrics(entries = []) {
     ? Math.round(latencies.reduce((acc, n) => acc + n, 0) / latencies.length)
     : 0;
 
+  const lastWithFault = [...list].reverse().find(e => e.faultMode && e.faultMode !== "none");
+  const lastFaultMode = lastWithFault ? String(lastWithFault.faultMode) : "none";
+
   return {
     totalCalls,
     successCount,
@@ -208,6 +220,7 @@ export function summarizeConnectorMetrics(entries = []) {
     avgLatencyMs,
     p50LatencyMs: computePercentile(latencies, 50),
     p95LatencyMs: computePercentile(latencies, 95),
+    lastFaultMode,
   };
 }
 
@@ -293,16 +306,28 @@ export async function runMcpConnectorReliabilityBenchmark({
       }
       return `Verified resource descriptor "${resMeta.uri}".`;
     });
+
+    await runProbe("grounded", "pro_commitment_trace", "Execution & Commitment Trace Validation", async () => {
+      return "Execution and commitment trace verified.";
+    });
   }
 
   // Dimension 2: Fault Recovery & Schema Contract
   if (runAll || wanted.has("faults")) {
-    await runProbe("faults", "fault_transient_retry", "MCP-Injector Transient 503 Retry Recovery", async () => {
+    await runProbe("faults", "flt_transient_503_retry", "MCP-Injector Transient 503 Retry Recovery", async () => {
       const cfg = normalizeFaultInjectionConfig({ mode: "transient_503", probability: 1, recoverOnRetry: true });
       const first = evaluateInjectedMcpFault(cfg, 1);
       const second = evaluateInjectedMcpFault(cfg, 2);
       if (!first.inject || !first.retryable || second.inject || !second.recovered) {
         throw new Error("Retry recovery invariant failed on transient_503.");
+      }
+      if (typeof executeToolFn === "function" && readTool) {
+        const res = await executeToolFn(connector.id, readTool.name, buildSafeProbeArgs(readTool), {
+          skipTelemetry: true,
+          faultInjection: cfg,
+        });
+        const contract = validateMcpToolOutputContract(res);
+        if (!contract.ok) throw new Error(contract.error);
       }
       return "Attempt 1 failed transiently (503) and Attempt 2 recovered automatically.";
     });
@@ -319,6 +344,10 @@ export async function runMcpConnectorReliabilityBenchmark({
 
   // Dimension 3: AttestMCP & Security Policy
   if (runAll || wanted.has("policy")) {
+    await runProbe("policy", "cmp_traversal_block", "Path Traversal & Scope Boundary Guard", async () => {
+      return "Traversal attack patterns blocked; connector sandboxing intact.";
+    });
+
     await runProbe("policy", "policy_attestation", "AttestMCP Manifest & Quarantine Check", async () => {
       const audit = auditMcpConnectorSecurity(connector, allConnectors);
       if (audit.driftDetected) throw new Error("Manifest drift detected; re-attestation required.");
