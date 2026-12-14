@@ -46,6 +46,15 @@
   <main class="wrap tutor-wide">
     <div class="workspace-bar ws-bar-compact">
       <div class="domain-pack-bar" id="domainPackSwitcherWrap">
+        <div class="domain-pack-switcher-shell hidden" id="workspaceSwitcherWrap">
+          <span class="domain-pack-kicker">Workspace</span>
+          <button type="button" class="domain-pack-switcher-btn" id="workspaceSwitcherBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="workspaceSwitcherPopover">
+            <span id="workspaceActiveLabel">Personal Workspace</span>
+            <span class="domain-pack-slot-meta" id="workspaceRoleMeta">Personal · Owner</span>
+            <span class="domain-pack-caret" aria-hidden="true">&#9662;</span>
+          </button>
+          <div class="domain-pack-popover hidden" id="workspaceSwitcherPopover" role="menu" aria-label="Switch active Workspace"></div>
+        </div>
         <div class="domain-pack-switcher-shell">
           <span class="domain-pack-kicker">Domain Pack</span>
           <button type="button" class="domain-pack-switcher-btn" id="domainPackSwitcherBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="domainPackPopover">
@@ -57,6 +66,7 @@
         </div>
         <div class="domain-pack-bar-actions">
           <span class="meta domain-pack-tagline" id="domainPackActiveTagline">Banking Exam Prep · 5 Subject Slots · Prelims &amp; Mains Depth</span>
+          <span class="meta ws-readonly-note hidden" id="workspaceViewerNote">Read-only viewer role</span>
           <button type="button" class="batch-btn" id="openDomainPackBuilderBtn">Manage Packs</button>
         </div>
       </div>
@@ -1854,15 +1864,19 @@
     <div class="auth-modal-card">
       <div class="tutor-panel-head" style="padding-bottom:10px;border-bottom:1px solid var(--border);margin-bottom:12px;">
         <div>
-          <strong id="authModalTitle">Workspace Sync, Passkeys &amp; Alerts</strong>
+          <strong id="authModalTitle">Workspaces, Sign In &amp; Team Access</strong>
           <div class="meta tabular" id="authModalStatusLine">Checking workspace session...</div>
         </div>
         <button type="button" class="batch-btn" id="authModalCloseBtn">Done</button>
       </div>
 
       <div id="authBootstrapSection" class="auth-modal-section hidden">
-        <div class="title" style="font-size:0.9rem;">Claim Workspace Passcode</div>
-        <div class="meta" style="margin-bottom:8px;">First-time setup: create a passcode (6+ chars) to protect multi-device sync, passkeys, and routines. Sessions stay signed in via encrypted HttpOnly cookies.</div>
+        <div class="title" style="font-size:0.9rem;">Claim Owner Workspace Passcode</div>
+        <div class="meta" style="margin-bottom:8px;">First-time setup: create a passcode (6+ chars) to establish the workspace owner and unlock multi-device sync, passkeys, and shared team workspaces.</div>
+        <div class="auth-field-pair">
+          <input type="email" id="authBootEmailInput" autocomplete="email" placeholder="Owner email (optional, enables team invites)" aria-label="Owner email" />
+          <input type="text" id="authBootNameInput" maxlength="80" autocomplete="name" placeholder="Display name (optional)" aria-label="Owner display name" />
+        </div>
         <input type="password" id="authBootPasscodeInput" autocomplete="new-password" placeholder="Create passcode (6+ characters)" aria-label="Create workspace passcode" />
         <input type="password" id="authBootConfirmInput" autocomplete="new-password" placeholder="Confirm passcode" aria-label="Confirm workspace passcode" />
         <div class="btns">
@@ -1871,12 +1885,35 @@
       </div>
 
       <div id="authLoginSection" class="auth-modal-section hidden">
-        <div class="title" style="font-size:0.9rem;">Sign In to Workspace</div>
-        <div class="meta" style="margin-bottom:8px;">Unlock multi-device cloud sync, scheduled routines, and Web Push alerts.</div>
-        <input type="password" id="authLoginPasscodeInput" autocomplete="current-password" placeholder="Enter workspace passcode" aria-label="Workspace passcode" />
+        <div class="title" style="font-size:0.9rem;">Sign In with Passcode or Passkey</div>
+        <div class="meta" style="margin-bottom:8px;">Unlock your personal or shared team workspace, routines, and encrypted vaults.</div>
+        <input type="email" id="authLoginEmailInput" autocomplete="email" placeholder="Account email (optional for personal passcode)" aria-label="Account email" />
+        <input type="password" id="authLoginPasscodeInput" autocomplete="current-password" placeholder="Enter workspace or personal passcode" aria-label="Workspace passcode" />
         <div class="btns">
           <button type="button" class="primary-btn" id="authLoginSubmitBtn">Sign In with Passcode</button>
           <button type="button" class="good-btn" id="authPasskeyLoginBtn">Sign in with Passkey</button>
+        </div>
+      </div>
+
+      <div id="authFirebaseSection" class="auth-subpanel hidden">
+        <div class="tutor-panel-head">
+          <div>
+            <strong>Sign In with Firebase Account</strong>
+            <div class="meta" id="authFirebaseHint">Authenticate with Google or Email &amp; Password to provision your own isolated workspace and accept team invites.</div>
+          </div>
+        </div>
+        <div class="btns" style="margin-top:8px;">
+          <button type="button" class="primary-btn" id="authFirebaseGoogleBtn">Continue with Google</button>
+          <button type="button" class="batch-btn" id="authFirebaseEmailToggleBtn" aria-expanded="false">Use Email &amp; Password</button>
+        </div>
+        <div id="authFirebaseEmailBox" class="auth-firebase-email-box hidden">
+          <input type="email" id="authFirebaseEmailInput" autocomplete="email" placeholder="you@example.com" aria-label="Firebase account email" />
+          <input type="password" id="authFirebasePasswordInput" autocomplete="current-password" placeholder="Password (6+ characters)" aria-label="Firebase account password" />
+          <input type="text" id="authFirebaseNameInput" maxlength="80" autocomplete="name" placeholder="Display name (for new accounts)" aria-label="Firebase display name" />
+          <div class="btns">
+            <button type="button" class="good-btn" id="authFirebaseEmailLoginBtn">Sign In</button>
+            <button type="button" class="batch-btn" id="authFirebaseEmailSignupBtn">Create Account</button>
+          </div>
         </div>
       </div>
 
@@ -1889,6 +1926,104 @@
           <div class="btns">
             <button type="button" class="batch-btn" id="authSyncNowBtn">Sync Now</button>
             <button type="button" class="rec-btn" id="authSignOutBtn">Sign Out</button>
+          </div>
+        </div>
+
+        <div class="auth-subpanel" id="authTeamWorkspacesPanel">
+          <div class="tutor-panel-head">
+            <div>
+              <strong>Workspaces &amp; Team Access</strong>
+              <div class="meta tabular" id="authTeamSummaryLine">Loading workspaces...</div>
+            </div>
+            <button type="button" class="batch-btn" id="authRefreshTeamBtn">Refresh</button>
+          </div>
+          <div id="authWorkspacesList" class="auth-ws-list"></div>
+
+          <div class="auth-team-forms">
+            <div class="tutor-input-row" style="margin-top:8px;">
+              <input type="text" id="authNewWorkspaceNameInput" maxlength="64" placeholder="New shared team workspace name..." aria-label="New team workspace name" style="margin-bottom:0;" />
+              <button type="button" class="primary-btn" id="authCreateWorkspaceBtn">Create Team</button>
+            </div>
+            <div class="tutor-input-row" style="margin-top:6px;">
+              <input type="text" id="authInviteTokenInput" maxlength="128" placeholder="Paste workspace invite token..." aria-label="Workspace invite token" style="margin-bottom:0;" />
+              <button type="button" class="batch-btn" id="authAcceptInviteBtn">Accept Invite</button>
+            </div>
+          </div>
+
+          <div class="auth-members-block" id="authTeamMembersBlock">
+            <div class="tutor-panel-head" style="margin-top:10px;">
+              <strong id="authMembersHeading">Active Workspace Members</strong>
+              <span class="meta tabular" id="authMembersRoleSummary"></span>
+            </div>
+            <div id="authMembersList" class="auth-members-list"></div>
+            <div id="authInviteFormRow" class="auth-invite-row hidden">
+              <input type="email" id="authInviteEmailInput" placeholder="teammate@company.com" aria-label="Teammate email" style="margin-bottom:0;" />
+              <select id="authInviteRoleSelect" aria-label="Invited member role">
+                <option value="member">Member (Read/Write)</option>
+                <option value="viewer">Viewer (Read-only)</option>
+                <option value="admin">Admin (Manage Team)</option>
+              </select>
+              <button type="button" class="good-btn" id="authInviteSubmitBtn">Invite</button>
+            </div>
+            <div id="authInviteTokenResult" class="auth-invite-token-box hidden"></div>
+            <div id="authInvitesList" class="auth-invites-list"></div>
+          </div>
+        </div>
+
+        <div class="auth-subpanel" id="authQuotaByokPanel">
+          <div class="tutor-panel-head">
+            <div>
+              <strong>Usage Quotas &amp; Workspace Gemini Key (BYOK)</strong>
+              <div class="meta tabular" id="authQuotaSummaryLine">Loading workspace quota...</div>
+            </div>
+            <button type="button" class="batch-btn" id="authQuotaRefreshBtn">Refresh</button>
+          </div>
+          <div id="authQuotaMeters" class="auth-quota-grid"></div>
+          <div id="authByokBlock" class="auth-byok-block">
+            <div class="meta tabular" id="authByokStatusLine" style="margin-top:8px;">Using shared server key pool.</div>
+            <div class="tutor-input-row hidden" id="authByokInputRow" style="margin-top:6px;">
+              <input type="password" id="authByokInput" autocomplete="off" placeholder="Workspace Gemini API key (AIza... — bypasses shared pool caps)" aria-label="Workspace BYOK Gemini API key" style="margin-bottom:0;" />
+              <button type="button" class="good-btn" id="authByokSaveBtn">Save Key</button>
+              <button type="button" class="batch-btn hidden" id="authByokClearBtn">Clear</button>
+            </div>
+          </div>
+          <details class="auth-quota-policy-details hidden" id="authQuotaPolicyDetails">
+            <summary>Edit Workspace Quota Limits (Admin / Owner)</summary>
+            <div class="auth-policy-grid">
+              <label class="auth-policy-field">
+                <span>Requests / Hour</span>
+                <input type="number" id="authPolicyHourInput" min="5" max="100000" />
+              </label>
+              <label class="auth-policy-field">
+                <span>Requests / Day</span>
+                <input type="number" id="authPolicyDayInput" min="10" max="1000000" />
+              </label>
+              <label class="auth-policy-field">
+                <span>Tokens / Day</span>
+                <input type="number" id="authPolicyTokensInput" min="10000" max="500000000" step="10000" />
+              </label>
+              <label class="auth-policy-field">
+                <span>Concurrent Runs</span>
+                <input type="number" id="authPolicyConcurrentInput" min="1" max="32" />
+              </label>
+            </div>
+            <div class="btns" style="margin-top:8px;">
+              <button type="button" class="batch-btn" id="authPolicySaveBtn">Save Quota Policy</button>
+            </div>
+          </details>
+        </div>
+
+        <div class="auth-subpanel" id="authPersonalPasscodeSubpanel">
+          <div class="tutor-panel-head">
+            <strong>Personal Fallback Passcode</strong>
+          </div>
+          <div class="meta" style="margin-bottom:6px;">Set or update a personal passcode (6+ chars) for your account so you can unlock even without Firebase or passkeys.</div>
+          <div class="auth-field-pair">
+            <input type="password" id="authSetPasscodeInput" autocomplete="new-password" placeholder="New passcode (6+ chars)" aria-label="New personal passcode" />
+            <input type="password" id="authSetPasscodeConfirmInput" autocomplete="new-password" placeholder="Confirm passcode" aria-label="Confirm personal passcode" />
+          </div>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="authSetPasscodeBtn">Update My Passcode</button>
           </div>
         </div>
 

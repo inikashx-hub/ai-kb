@@ -98,7 +98,23 @@ export function normalizeAndValidateKey(pathname) {
     /^workspace\/(notes|tracks|state-backup|schedule_digest)\.json$/i.test(key);
 
   if (isPrivateWorkspace) {
-    return { status: "ok", scope: "private_workspace", writable: true, key, segs: decodedSegs };
+    return { status: "ok", scope: "private_workspace", workspaceId: "default", writable: true, key, segs: decodedSegs };
+  }
+
+  const tenantMatch = key.match(/^tenants\/([a-zA-Z0-9_-]{1,48})\/(.+)$/);
+  if (tenantMatch) {
+    const [, workspaceId, subKey] = tenantMatch;
+    const isTenantPrivate =
+      /^artifacts\/[a-zA-Z0-9._-]+\.(html|md|txt|json)$/i.test(subKey) ||
+      /^snapshots\/[a-zA-Z0-9._-]+\.json$/i.test(subKey) ||
+      /^briefs\/[a-zA-Z0-9._-]+\.json$/i.test(subKey) ||
+      /^audio-notes\/[a-zA-Z0-9._-]+\.(mp3|webm|wav|json)$/i.test(subKey) ||
+      /^vm-snapshots\/[a-zA-Z0-9._-]+\.(tar\.gz\.enc|tar\.zst\.enc|json)$/i.test(subKey) ||
+      /^browser-profiles\/[a-zA-Z0-9._-]+\.(tar\.gz\.enc|tar\.zst\.enc|json)$/i.test(subKey) ||
+      /^(notes|tracks|state-backup|schedule_digest)\.json$/i.test(subKey);
+    if (isTenantPrivate) {
+      return { status: "ok", scope: "private_workspace", workspaceId, writable: true, key, segs: decodedSegs };
+    }
   }
 
   return { status: "forbidden" };
@@ -120,7 +136,13 @@ function inferContentType(key, b2Type) {
 
 function cacheControlFor(key, scope) {
   const low = key.toLowerCase();
-  if (low.endsWith(".mp3") || scope === "share" || low.startsWith("workspace/artifacts/") || low.startsWith("workspace/snapshots/")) {
+  if (
+    low.endsWith(".mp3") ||
+    scope === "share" ||
+    low.startsWith("workspace/artifacts/") ||
+    low.startsWith("workspace/snapshots/") ||
+    /^tenants\/[^/]+\/(artifacts|snapshots)\//.test(low)
+  ) {
     return scope === "private_workspace"
       ? "private, max-age=3600"
       : "public, max-age=604800, immutable";
@@ -135,7 +157,8 @@ function kvTtlFor(key, scope) {
     scope === "share" ||
     low.startsWith("workspace/artifacts/") ||
     low.startsWith("workspace/snapshots/") ||
-    low.startsWith("workspace/briefs/")
+    low.startsWith("workspace/briefs/") ||
+    /^tenants\/[^/]+\/(artifacts|snapshots|briefs)\//.test(low)
   ) {
     return 604800; // 7 days
   }

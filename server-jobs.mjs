@@ -25,6 +25,8 @@ function serializePublicJob(job) {
   if (!job) return null;
   return {
     jobId: job.jobId,
+    workspaceId: job.workspaceId || "default",
+    actorUserId: job.actorUserId || "",
     kind: job.kind,
     status: job.status,
     text: job.text,
@@ -104,7 +106,9 @@ export function createBackgroundJobStore({
         error TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
-        updated_at_ms INTEGER NOT NULL
+        updated_at_ms INTEGER NOT NULL,
+        workspace_id TEXT NOT NULL DEFAULT 'default',
+        actor_user_id TEXT NOT NULL DEFAULT ''
       );
     `);
 
@@ -112,13 +116,20 @@ export function createBackgroundJobStore({
     if (!cols.some(c => c.name === "checkpoint_json")) {
       sqliteDb.exec("ALTER TABLE background_jobs ADD COLUMN checkpoint_json TEXT NOT NULL DEFAULT ''");
     }
+    if (!cols.some(c => c.name === "workspace_id")) {
+      sqliteDb.exec("ALTER TABLE background_jobs ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'default'");
+    }
+    if (!cols.some(c => c.name === "actor_user_id")) {
+      sqliteDb.exec("ALTER TABLE background_jobs ADD COLUMN actor_user_id TEXT NOT NULL DEFAULT ''");
+    }
 
     stmtUpsert = sqliteDb.prepare(`
       INSERT INTO background_jobs (
         job_id, kind, status, text, model_used, effective_thinking_level, fallback_from,
         requested_thinking_level, tool_calls_json, trace_steps_json, added_sources_json,
-        pending_tool_json, paused_state_json, checkpoint_json, error, created_at, updated_at, updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        pending_tool_json, paused_state_json, checkpoint_json, error, created_at, updated_at, updated_at_ms,
+        workspace_id, actor_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(job_id) DO UPDATE SET
         kind = excluded.kind,
         status = excluded.status,
@@ -135,7 +146,9 @@ export function createBackgroundJobStore({
         checkpoint_json = excluded.checkpoint_json,
         error = excluded.error,
         updated_at = excluded.updated_at,
-        updated_at_ms = excluded.updated_at_ms
+        updated_at_ms = excluded.updated_at_ms,
+        workspace_id = excluded.workspace_id,
+        actor_user_id = excluded.actor_user_id
     `);
     stmtDelete = sqliteDb.prepare("DELETE FROM background_jobs WHERE job_id = ?");
   }
@@ -164,7 +177,9 @@ export function createBackgroundJobStore({
         job.error || "",
         job.createdAt,
         job.updatedAt,
-        Number(job.updatedAtMs) || nowFn()
+        Number(job.updatedAtMs) || nowFn(),
+        String(job.workspaceId || "default").slice(0, 48),
+        String(job.actorUserId || "").slice(0, 80)
       );
     } catch {}
   };
@@ -229,6 +244,8 @@ export function createBackgroundJobStore({
 
         const hydrated = {
           jobId,
+          workspaceId: String(r.workspace_id || "default"),
+          actorUserId: String(r.actor_user_id || ""),
           kind: r.kind === "synthesize" ? "synthesize" : "chat",
           status,
           text: String(r.text || ""),
@@ -295,6 +312,8 @@ export function createBackgroundJobStore({
 
   const createJob = ({
     jobId = "",
+    workspaceId = "default",
+    actorUserId = "",
     kind = "chat",
     requestedThinkingLevel = "HIGH",
     primaryModel = "",
@@ -311,6 +330,8 @@ export function createBackgroundJobStore({
     const initialStatus = status === "queued" ? "queued" : "running";
     const job = {
       jobId: finalId,
+      workspaceId: String(workspaceId || "default").slice(0, 48),
+      actorUserId: String(actorUserId || "").slice(0, 80),
       kind: kind === "synthesize" ? "synthesize" : "chat",
       status: initialStatus,
       text: "",
@@ -351,16 +372,20 @@ export function createBackgroundJobStore({
     return serializePublicJob(job);
   };
 
-  const listJobs = (ids = []) => {
+  const listJobs = (ids = [], { workspaceId = "" } = {}) => {
     pruneExpired();
     const idFilter = Array.isArray(ids) && ids.length
       ? new Set(ids.map(normalizeBackgroundJobId).filter(Boolean))
       : null;
+    const cleanWs = String(workspaceId || "").trim();
     const out = [];
     for (const job of jobs.values()) {
       if (idFilter && !idFilter.has(job.jobId)) continue;
+      if (cleanWs && String(job.workspaceId || "default") !== cleanWs) continue;
       out.push({
         jobId: job.jobId,
+        workspaceId: job.workspaceId || "default",
+        actorUserId: job.actorUserId || "",
         kind: job.kind,
         status: job.status,
         modelUsed: job.modelUsed,

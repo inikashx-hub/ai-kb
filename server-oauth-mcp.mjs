@@ -85,10 +85,13 @@ export function createOAuthStateEntry(meta = {}, nowMs = Date.now()) {
   return { state, nonce };
 }
 
-export function createProviderOAuthState(providerId = '', nowMs = Date.now()) {
+export function createProviderOAuthState(providerId = '', nowMs = Date.now(), { workspaceId = 'default' } = {}) {
   const spec = getCuratedDirectorySpec(providerId);
   if (!spec) throw new Error(`Unknown OAuth provider "${providerId}".`);
-  const { state, nonce } = createOAuthStateEntry({ kind: 'curated_mcp', providerId: spec.providerId }, nowMs);
+  const { state, nonce } = createOAuthStateEntry(
+    { kind: 'curated_mcp', providerId: spec.providerId, workspaceId: String(workspaceId || 'default').trim() || 'default' },
+    nowMs
+  );
   return { state, nonce, providerId: spec.providerId };
 }
 
@@ -134,6 +137,7 @@ export function buildGoogleWorkspaceOAuthStart({
   slot = '',
   packId = '',
   loginHint = '',
+  workspaceId = 'default',
   env = process.env,
   nowMs = Date.now(),
 } = {}) {
@@ -150,6 +154,7 @@ export function buildGoogleWorkspaceOAuthStart({
       kind: 'workspace_google',
       slot: cleanSlot,
       packId: String(packId || '').trim(),
+      workspaceId: String(workspaceId || 'default').trim() || 'default',
     },
     nowMs
   );
@@ -250,7 +255,7 @@ export async function exchangeGoogleWorkspaceOAuthCode({
   };
 }
 
-export function buildProviderOAuthStart(providerId = '', { env = process.env, nowMs = Date.now() } = {}) {
+export function buildProviderOAuthStart(providerId = '', { workspaceId = 'default', env = process.env, nowMs = Date.now() } = {}) {
   const spec = getCuratedDirectorySpec(providerId);
   if (!spec) {
     throw new Error(`Unknown curated OAuth provider "${providerId}".`);
@@ -260,7 +265,7 @@ export function buildProviderOAuthStart(providerId = '', { env = process.env, no
     throw new Error(`${spec.name} OAuth is not configured (${spec.clientIdEnv} / ${spec.clientSecretEnv} missing). Use Token mode or add them in Settings > Secrets.`);
   }
   const clientId = String(env[spec.clientIdEnv] || '').trim();
-  const { state, nonce } = createProviderOAuthState(spec.providerId, nowMs);
+  const { state, nonce } = createProviderOAuthState(spec.providerId, nowMs, { workspaceId });
   const redirectUri = getOAuthRedirectUri(env, '/auth/callback');
   const url = buildProviderAuthorizeUrl(spec, { clientId, redirectUri, state });
   return {

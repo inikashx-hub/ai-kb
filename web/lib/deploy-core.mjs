@@ -147,6 +147,15 @@ export function buildRuntimeReadinessSummary({
       ? 'bwrap_namespace'
       : 'unisolated_dev';
 
+  const hasPostgres = Boolean(String(sourceEnv.DATABASE_URL || sourceEnv.POSTGRES_URL || '').trim());
+  const hasRedis = Boolean(String(sourceEnv.REDIS_URL || '').trim());
+  const hasObjectStorage = Boolean(
+    String(sourceEnv.S3_BUCKET || sourceEnv.B2_BUCKET || sourceEnv.KB_B2_BASE_URL || '').trim()
+  );
+  const hasFirebaseAuth = Boolean(
+    String(sourceEnv.FIREBASE_PROJECT_ID || sourceEnv.FIREBASE_API_KEY || '').trim()
+  );
+
   return {
     ok: Boolean(sandboxReady && dataDirWritable),
     chromiumReady,
@@ -169,6 +178,13 @@ export function buildRuntimeReadinessSummary({
     schedulerPollMs: Number(schedulerPollMs) || 20000,
     dataDir: String(dataDir || '.data'),
     dataDirWritable: Boolean(dataDirWritable),
+    distributedTopology: {
+      postgresConfigured: hasPostgres,
+      redisConfigured: hasRedis,
+      objectStorageConfigured: hasObjectStorage,
+      firebaseAuthConfigured: hasFirebaseAuth,
+      multiTenantEnabled: true,
+    },
     secretsChecklist,
     configuredSecretsCount: secretsChecklist.filter(s => s.configured).length,
     totalSecretsCount: secretsChecklist.length,
@@ -206,6 +222,9 @@ export function buildDeploymentTemplates({
     '      WORKSPACE_AUTH_SECRET: ${WORKSPACE_AUTH_SECRET:-}',
     '      MCP_ENCRYPTION_SECRET: ${MCP_ENCRYPTION_SECRET:-}',
     '      SESSION_SIGNING_SECRET: ${SESSION_SIGNING_SECRET:-}',
+    '      DATABASE_URL: ${DATABASE_URL:-}',
+    '      REDIS_URL: ${REDIS_URL:-}',
+    '      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}',
     '    volumes:',
     `      - aikb_data:${cleanDataDir}`,
     '    healthcheck:',

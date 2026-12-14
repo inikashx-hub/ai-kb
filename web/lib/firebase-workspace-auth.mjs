@@ -466,3 +466,64 @@ export function getConnectedSlotProfileMap(opts = {}) {
   }
   return out;
 }
+
+export async function signInFirebaseAppGoogle() {
+  const { auth, authMod } = await ensureFirebaseAuthSdk();
+  const provider = new authMod.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const result = await authMod.signInWithPopup(auth, provider);
+  const user = result?.user;
+  if (!user) throw new Error('Firebase Google sign-in did not return a user.');
+  const idToken = await user.getIdToken(true);
+  return {
+    idToken,
+    uid: String(user.uid || ''),
+    email: String(user.email || '').trim().toLowerCase(),
+    displayName: String(user.displayName || user.email || '').trim(),
+  };
+}
+
+export async function signInFirebaseAppEmail(email, password) {
+  const cleanEmail = String(email || '').trim();
+  const cleanPass = String(password || '');
+  if (!cleanEmail || !cleanPass) {
+    throw new Error('Email and password are required.');
+  }
+  const { auth, authMod } = await ensureFirebaseAuthSdk();
+  const result = await authMod.signInWithEmailAndPassword(auth, cleanEmail, cleanPass);
+  const user = result?.user;
+  if (!user) throw new Error('Firebase email sign-in did not return a user.');
+  const idToken = await user.getIdToken(true);
+  return {
+    idToken,
+    uid: String(user.uid || ''),
+    email: String(user.email || cleanEmail).trim().toLowerCase(),
+    displayName: String(user.displayName || cleanEmail.split('@')[0] || '').trim(),
+  };
+}
+
+export async function signUpFirebaseAppEmail(email, password, displayName = '') {
+  const cleanEmail = String(email || '').trim();
+  const cleanPass = String(password || '');
+  const cleanName = String(displayName || '').trim();
+  if (!cleanEmail || cleanPass.length < 6) {
+    throw new Error('Valid email and password (6+ characters) are required.');
+  }
+  const { auth, authMod } = await ensureFirebaseAuthSdk();
+  const result = await authMod.createUserWithEmailAndPassword(auth, cleanEmail, cleanPass);
+  const user = result?.user;
+  if (!user) throw new Error('Firebase account creation did not return a user.');
+  if (cleanName && typeof authMod.updateProfile === 'function') {
+    try {
+      await authMod.updateProfile(user, { displayName: cleanName });
+    } catch {}
+  }
+  const idToken = await user.getIdToken(true);
+  return {
+    idToken,
+    uid: String(user.uid || ''),
+    email: String(user.email || cleanEmail).trim().toLowerCase(),
+    displayName: String(cleanName || user.displayName || cleanEmail.split('@')[0] || '').trim(),
+  };
+}
+

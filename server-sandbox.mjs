@@ -399,6 +399,8 @@ export function createExpressSandboxRuntime({
   bwrapProbe = null,
   spawnImpl = spawn,
   onBeforeHibernate = null,
+  objectStore = null,
+  sealSecret = '',
 } = {}) {
   const leases = new Map();
   const networkPolicies = new Map();
@@ -1081,9 +1083,24 @@ export function createExpressSandboxRuntime({
     };
     fs.writeFileSync(snapMetaPath, JSON.stringify(meta, null, 2), 'utf8');
 
-    if (encryptSecret) {
+    const effEncryptSecret = String(encryptSecret || sealSecret || '').trim();
+    if (effEncryptSecret) {
       const encPath = path.join(snapshotsDir, `${safeId}.tar.gz.enc`);
-      fs.writeFileSync(encPath, encryptWorkspaceArchiveBuffer(built.gzBytes, encryptSecret));
+      const encBytes = encryptWorkspaceArchiveBuffer(built.gzBytes, effEncryptSecret);
+      fs.writeFileSync(encPath, encBytes);
+      if (objectStore && typeof objectStore.putObject === 'function') {
+        await objectStore
+          .putObject(id, 'vm-snapshots', `${safeId}.tar.gz.enc`, encBytes, {
+            contentType: 'application/octet-stream',
+          })
+          .catch(() => {});
+      }
+    } else if (objectStore && typeof objectStore.putObject === 'function') {
+      await objectStore
+        .putObject(id, 'vm-snapshots', `${safeId}.tar.gz`, built.gzBytes, {
+          contentType: 'application/gzip',
+        })
+        .catch(() => {});
     }
 
     const prev = leases.get(id) || touchLease(id, 'warm');
@@ -1164,6 +1181,20 @@ export function createExpressSandboxRuntime({
         } catch {}
       }
       return restored;
+    }
+
+    if (objectStore && typeof objectStore.getObject === 'function') {
+      const effDecryptSecret = String(decryptSecret || sealSecret || '').trim();
+      const remoteEnc = effDecryptSecret
+        ? await objectStore.getObject(id, 'vm-snapshots', `${safeId}.tar.gz.enc`).catch(() => null)
+        : null;
+      if (remoteEnc?.bytes) {
+        return restoreFromArchiveBuffer(id, remoteEnc.bytes, { decryptSecret: effDecryptSecret });
+      }
+      const remoteGz = await objectStore.getObject(id, 'vm-snapshots', `${safeId}.tar.gz`).catch(() => null);
+      if (remoteGz?.bytes) {
+        return restoreFromArchiveBuffer(id, remoteGz.bytes);
+      }
     }
 
     // Legacy JSON fallback for backward compatibility with older snapshots

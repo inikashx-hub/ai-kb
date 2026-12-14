@@ -315,6 +315,11 @@ import {
   extractGraphUpdatesFromTrackerState,
   extractGraphUpdatesFromWorkspaceDoc,
 } from "../../web/lib/knowledge-graph-core.mjs";
+import {
+  deriveWorkspaceSealKeyHex,
+  resolveCloudflareWorkspaceId,
+  sanitizeTenantId,
+} from "../../web/lib/tenancy-core.mjs";
 
 const VALID_JOB_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const VALID_RUN_ID_RE = /^[a-zA-Z0-9_-]{6,80}$/;
@@ -720,7 +725,7 @@ function buildCorsHeaders(request, env) {
   const allowed = new Set([url.origin, ...DEFAULT_ALLOWED_ORIGINS, ...extra]);
   const headers = {
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, X-Workspace-Token, X-Google-Workspace-Tokens, X-Domain-Pack-Id, X-Push-Action-Token, Content-Type, X-Webhook-Secret, X-Requested-With",
+    "Access-Control-Allow-Headers": "Authorization, X-Workspace-Token, X-Workspace-Id, X-Google-Workspace-Tokens, X-Domain-Pack-Id, X-Push-Action-Token, Content-Type, X-Webhook-Secret, X-Requested-With",
     "Vary": "Origin",
   };
   if (origin && (allowed.has(origin) || /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(origin))) {
@@ -1133,6 +1138,7 @@ export class WorkspaceDO {
     this.ctx = ctx;
     this.env = env;
     this.sql = ctx.storage.sql;
+    this.workspaceId = sanitizeTenantId(this.env?.WORKSPACE_ID || "default-workspace", "default-workspace");
     this.activeJobControllers = new Map();
     this.browserClientSockets = new Set();
     this.pendingClientRpcs = new Map();
@@ -1689,6 +1695,19 @@ export class WorkspaceDO {
     this.schemaReady = true;
   }
 
+  getTenantB2Key(relKey = "") {
+    const cleanRel = String(relKey || "").replace(/^\/+/, "");
+    if (!cleanRel) return cleanRel;
+    if (cleanRel.startsWith("tenants/") || cleanRel.startsWith("shares/") || cleanRel.startsWith("_ai_bundles/")) {
+      return cleanRel;
+    }
+    const wsId = sanitizeTenantId(this.workspaceId || this.env?.WORKSPACE_ID || "default-workspace", "default-workspace");
+    if (wsId === "default-workspace" || wsId === "default") {
+      return cleanRel;
+    }
+    return `tenants/${wsId}/${cleanRel}`;
+  }
+
   async getOrCreateMcpSealKey() {
     const configured = String(
       this.env.MCP_ENCRYPTION_SECRET ||
@@ -1696,7 +1715,13 @@ export class WorkspaceDO {
       this.env.SESSION_SIGNING_SECRET ||
       ""
     ).trim();
-    if (configured) return configured;
+    if (configured) {
+      const wsId = sanitizeTenantId(this.workspaceId || "default-workspace", "default-workspace");
+      if (wsId !== "default-workspace" && wsId !== "default") {
+        return deriveWorkspaceSealKeyHex(configured, wsId);
+      }
+      return configured;
+    }
     let stored = this.getMeta("mcpSealKey", "");
     if (!stored) {
       stored = randomTokenBase64Url(32);
@@ -1740,7 +1765,7 @@ export class WorkspaceDO {
     this.workspaceVaultLoadPromise = (async () => {
       let raw = this.getMeta(WORKSPACE_TOKEN_VAULT_META_KEY, "");
       if (!raw) {
-        const b2Resp = await callB2Vault(this.env, WORKSPACE_TOKEN_VAULT_B2_KEY, { method: "GET" }).catch(() => null);
+        const b2Resp = await callB2Vault(this.env, this.getTenantB2Key(WORKSPACE_TOKEN_VAULT_B2_KEY), { method: "GET" }).catch(() => null);
         if (b2Resp?.ok) {
           const b2Json = await b2Resp.json().catch(() => null);
           if (typeof b2Json?.enc === "string" && isEncryptedSecretEnvelope(b2Json.enc)) {
@@ -1776,7 +1801,7 @@ export class WorkspaceDO {
     const sealKey = await this.getOrCreateMcpSealKey();
     const sealed = await encryptSecretPayloadAsync(normalized, sealKey);
     this.setMeta(WORKSPACE_TOKEN_VAULT_META_KEY, sealed, nowIso);
-    const b2Put = callB2Vault(this.env, WORKSPACE_TOKEN_VAULT_B2_KEY, {
+    const b2Put = callB2Vault(this.env, this.getTenantB2Key(WORKSPACE_TOKEN_VAULT_B2_KEY), {
       method: "PUT",
       body: JSON.stringify({ updatedAt: nowIso, enc: sealed }),
       contentType: "application/json; charset=utf-8",
@@ -2405,7 +2430,7 @@ export class WorkspaceDO {
       }
     } catch {}
     this.broadcast({ type: "schedule_digest_updated", updatedAt: nowIso });
-    await callB2Vault(this.env, "workspace/schedule_digest.json", {
+    await callB2Vault(this.env, this.getTenantB2Key("workspace/schedule_digest.json"), {
       method: "PUT",
       body: serialized,
       contentType: "application/json; charset=utf-8",
@@ -4223,6 +4248,7 @@ export class WorkspaceDO {
 
     return {
       ok: true,
+      workspaceId: this.workspaceId || "default-workspace",
       revision: this.getRevision(),
       updatedAt: this.getMeta("updatedAt", ""),
       instructions: this.getMeta("instructions", ""),
@@ -5253,7 +5279,7 @@ export class WorkspaceDO {
     }
 
     // Prefer binary-safe tar.gz archive in B2/R2 Vault
-    const tarResp = await callB2Vault(this.env, WORKSPACE_ARCHIVE_VAULT_KEY, { method: "GET" }).catch(() => null);
+    const tarResp = await callB2Vault(this.env, this.getTenantB2Key(WORKSPACE_ARCHIVE_VAULT_KEY), { method: "GET" }).catch(() => null);
     if (tarResp && tarResp.ok) {
       try {
         const rawBytes = new Uint8Array(await tarResp.arrayBuffer());
@@ -5267,7 +5293,7 @@ export class WorkspaceDO {
       } catch {}
     }
 
-    const resp = await callB2Vault(this.env, WORKSPACE_SNAPSHOT_VAULT_KEY, { method: "GET" }).catch(() => null);
+    const resp = await callB2Vault(this.env, this.getTenantB2Key(WORKSPACE_SNAPSHOT_VAULT_KEY), { method: "GET" }).catch(() => null);
     if (!resp || resp.status === 404 || !resp.ok) {
       return { ok: true, restoredCount: 0 };
     }
@@ -5305,9 +5331,12 @@ export class WorkspaceDO {
       gzBytes = await this.packWorkspaceTarGz();
     } catch {}
 
+    const archiveKey = this.getTenantB2Key(WORKSPACE_ARCHIVE_VAULT_KEY);
+    const snapshotKey = this.getTenantB2Key(WORKSPACE_SNAPSHOT_VAULT_KEY);
+    const wsIdLabel = this.workspaceId && this.workspaceId !== "default-workspace" ? this.workspaceId : "default";
     let tarResp = null;
     if (gzBytes) {
-      tarResp = await callB2Vault(this.env, WORKSPACE_ARCHIVE_VAULT_KEY, {
+      tarResp = await callB2Vault(this.env, archiveKey, {
         method: "PUT",
         body: gzBytes,
         contentType: "application/gzip",
@@ -5321,12 +5350,12 @@ export class WorkspaceDO {
     const payload = {
       version: 2,
       format: gzBytes ? "tar.gz" : "json",
-      workspaceId: "default",
+      workspaceId: wsIdLabel,
       snapshotAt,
       binaryCount: blobRows.length,
       files,
     };
-    const resp = await callB2Vault(this.env, WORKSPACE_SNAPSHOT_VAULT_KEY, {
+    const resp = await callB2Vault(this.env, snapshotKey, {
       method: "PUT",
       body: JSON.stringify(payload),
       contentType: "application/json; charset=utf-8",
@@ -5336,10 +5365,10 @@ export class WorkspaceDO {
       return {
         ok: true,
         format: tarResp?.ok ? "tar.gz" : "json",
-        workspaceId: "default",
+        workspaceId: wsIdLabel,
         fileCount: rows.length + blobRows.length,
         binaryFileCount: blobRows.length,
-        vaultKey: tarResp?.ok ? WORKSPACE_ARCHIVE_VAULT_KEY : WORKSPACE_SNAPSHOT_VAULT_KEY,
+        vaultKey: tarResp?.ok ? archiveKey : snapshotKey,
         snapshotAt,
       };
     }
@@ -5824,7 +5853,7 @@ export class WorkspaceDO {
       nowIso
     );
     if (bytes > 65536 && (this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT)) {
-      void callB2Vault(this.env, `runs/artifacts/${art.runId}/${art.artifactId}.txt`, {
+      void callB2Vault(this.env, this.getTenantB2Key(`runs/artifacts/${art.runId}/${art.artifactId}.txt`), {
         method: "PUT",
         body: content,
         contentType: "text/plain; charset=utf-8",
@@ -7358,7 +7387,7 @@ export class WorkspaceDO {
       }
       if (rawToolName === "read_vault_tracks") {
         const limit = Math.max(1, Math.min(25, Number(args?.limit) || 12));
-        const resp = await callB2Vault(this.env, "workspace/tracks.json", { method: "GET" });
+        const resp = await callB2Vault(this.env, this.getTenantB2Key("workspace/tracks.json"), { method: "GET" });
         let tracks = [];
         if (resp?.ok) {
           const parsed = await resp.json().catch(() => null);
@@ -7378,7 +7407,7 @@ export class WorkspaceDO {
         notes.unshift(note);
         notes = notes.slice(0, 40);
         this.setMeta("customNotes", JSON.stringify(notes), nowIso);
-        await callB2Vault(this.env, "workspace/notes.json", {
+        await callB2Vault(this.env, this.getTenantB2Key("workspace/notes.json"), {
           method: "PUT",
           body: JSON.stringify({ updatedAt: nowIso, notes }),
           contentType: "application/json; charset=utf-8",
@@ -7897,7 +7926,7 @@ export class WorkspaceDO {
       getRadarData: async ({ subjectFilter, signal } = {}) => {
         const [hotCoreMd, tracksResp, coreShard] = await Promise.all([
           this.fetchWorkerKbText("_ai_bundles/hot-core.md", signal).catch(() => ""),
-          callB2Vault(this.env, "workspace/tracks.json", { method: "GET" })
+          callB2Vault(this.env, this.getTenantB2Key("workspace/tracks.json"), { method: "GET" })
             .then((r) => (r?.ok ? r.json().catch(() => null) : null))
             .catch(() => null),
           loadShard("_ai_bundles/idx/general/core.json", signal).catch(() => null),
@@ -11043,7 +11072,8 @@ export class WorkspaceDO {
   async appendTracksToVault(newTags, nowIso) {
     if (!newTags?.length) return;
     try {
-      const curResp = await callB2Vault(this.env, "workspace/tracks.json", { method: "GET" });
+      const tracksKey = this.getTenantB2Key("workspace/tracks.json");
+      const curResp = await callB2Vault(this.env, tracksKey, { method: "GET" });
       let existing = [];
       if (curResp && curResp.ok) {
         const parsed = await curResp.json().catch(() => null);
@@ -11057,7 +11087,7 @@ export class WorkspaceDO {
         }
       }
       const payload = JSON.stringify({ updatedAt: nowIso, tracks: existing.slice(0, 500) });
-      await callB2Vault(this.env, "workspace/tracks.json", {
+      await callB2Vault(this.env, tracksKey, {
         method: "PUT",
         body: payload,
         contentType: "application/json; charset=utf-8",
@@ -11074,7 +11104,7 @@ export class WorkspaceDO {
     let hotCoreExcerpt = "";
 
     try {
-      const trResp = await callB2Vault(this.env, "workspace/tracks.json", { method: "GET" });
+      const trResp = await callB2Vault(this.env, this.getTenantB2Key("workspace/tracks.json"), { method: "GET" });
       if (trResp?.ok) {
         const data = await trResp.json().catch(() => null);
         if (Array.isArray(data?.tracks) && data.tracks.length) {
@@ -11084,7 +11114,7 @@ export class WorkspaceDO {
     } catch {}
 
     try {
-      const ntResp = await callB2Vault(this.env, "workspace/notes.json", { method: "GET" });
+      const ntResp = await callB2Vault(this.env, this.getTenantB2Key("workspace/notes.json"), { method: "GET" });
       if (ntResp?.ok) {
         const data = await ntResp.json().catch(() => null);
         if (Array.isArray(data?.notes) && data.notes.length) {
@@ -11099,7 +11129,7 @@ export class WorkspaceDO {
     await this.refreshScheduleDigestFromVaultAsync().catch(() => null);
     let scheduleDigestSummary = "";
     try {
-      const sdResp = await callB2Vault(this.env, "workspace/schedule_digest.json", { method: "GET" });
+      const sdResp = await callB2Vault(this.env, this.getTenantB2Key("workspace/schedule_digest.json"), { method: "GET" });
       if (sdResp?.ok) {
         const sd = await sdResp.json().catch(() => null);
         if (sd && typeof sd === "object") {
@@ -11228,7 +11258,7 @@ export class WorkspaceDO {
 
     const revision = this.bumpRevision(nowIso);
     const briefDoc = JSON.stringify({ date: today, generatedAt: nowIso, model: meta.model, briefText });
-    await callB2Vault(this.env, `workspace/briefs/${today}.json`, {
+    await callB2Vault(this.env, this.getTenantB2Key(`workspace/briefs/${today}.json`), {
       method: "PUT",
       body: briefDoc,
       contentType: "application/json; charset=utf-8",
@@ -11236,7 +11266,7 @@ export class WorkspaceDO {
 
     // Also store a daily workspace snapshot in B2
     const snapshotJson = JSON.stringify(this.getFullState());
-    await callB2Vault(this.env, `workspace/snapshots/${today}.json`, {
+    await callB2Vault(this.env, this.getTenantB2Key(`workspace/snapshots/${today}.json`), {
       method: "PUT",
       body: snapshotJson,
       contentType: "application/json; charset=utf-8",
@@ -11254,7 +11284,22 @@ export class WorkspaceDO {
   }
 
   async fetch(request) {
+    const internalWsId = request.headers.get("X-Internal-Workspace-Id");
     this.ensureSchema();
+    if (internalWsId) {
+      const cleanWs = sanitizeTenantId(internalWsId, "default-workspace");
+      if (cleanWs !== this.workspaceId) {
+        this.workspaceId = cleanWs;
+        this.workspaceVaultLoaded = false;
+        this.credentialVaultLoaded = false;
+      }
+      if (this.getMeta("workspaceId", "") !== cleanWs) {
+        this.setMeta("workspaceId", cleanWs);
+      }
+    } else {
+      const persistedWs = this.getMeta("workspaceId", "");
+      if (persistedWs) this.workspaceId = sanitizeTenantId(persistedWs, "default-workspace");
+    }
     await this.loadWorkspaceVaultAsync().catch(() => {});
     await this.loadCredentialVaultAsync().catch(() => {});
     const url = new URL(request.url);
@@ -11286,7 +11331,7 @@ export class WorkspaceDO {
       );
       this.sql.exec("DELETE FROM sessions WHERE expires_at_ms < ?", nowMs);
       const token = await createSignedSessionToken(
-        { sid, sub: "workspace-owner", method, label },
+        { sid, sub: "workspace-owner", wid: this.workspaceId || "default-workspace", method, label },
         this.getCookieSigningSecret(),
         DEFAULT_SESSION_TTL_MS,
         nowMs
@@ -11323,6 +11368,7 @@ export class WorkspaceDO {
       }
       return jsonRes({
         ok: true,
+        workspaceId: this.workspaceId || "default-workspace",
         authenticated,
         method,
         expiresAtMs,
@@ -11637,7 +11683,7 @@ export class WorkspaceDO {
       if (Array.isArray(body.customNotes)) {
         const cleanNotes = body.customNotes.slice(0, 40);
         this.setMeta("customNotes", JSON.stringify(cleanNotes), nowIso);
-        const notesPut = callB2Vault(this.env, "workspace/notes.json", {
+        const notesPut = callB2Vault(this.env, this.getTenantB2Key("workspace/notes.json"), {
           method: "PUT",
           body: JSON.stringify({ updatedAt: nowIso, notes: cleanNotes }),
           contentType: "application/json; charset=utf-8",
@@ -11695,7 +11741,7 @@ export class WorkspaceDO {
             const ext = art.type === "html" ? "html" : "md";
             const ct = ext === "html" ? "text/html; charset=utf-8" : "text/markdown; charset=utf-8";
             this.ctx.waitUntil?.(
-              callB2Vault(this.env, `workspace/artifacts/${safeId}.${ext}`, {
+              callB2Vault(this.env, this.getTenantB2Key(`workspace/artifacts/${safeId}.${ext}`), {
                 method: "PUT",
                 body: art.content,
                 contentType: ct,
@@ -11919,7 +11965,7 @@ export class WorkspaceDO {
 
     if (pathname === "/api/edge/vault/snapshot" && request.method === "POST") {
       const snap = this.getFullState();
-      const key = `workspace/snapshots/${new Date().toISOString().slice(0, 10)}.json`;
+      const key = this.getTenantB2Key(`workspace/snapshots/${new Date().toISOString().slice(0, 10)}.json`);
       const vaultResp = await callB2Vault(this.env, key, {
         method: "PUT",
         body: JSON.stringify(snap),
@@ -11932,8 +11978,9 @@ export class WorkspaceDO {
     }
 
     if (pathname === "/api/edge/vault/notes" && (request.method === "GET" || request.method === "POST")) {
+      const notesKey = this.getTenantB2Key("workspace/notes.json");
       if (request.method === "GET") {
-        const resp = await callB2Vault(this.env, "workspace/notes.json", { method: "GET" });
+        const resp = await callB2Vault(this.env, notesKey, { method: "GET" });
         if (!resp || resp.status === 404) return jsonRes({ ok: true, notes: [] });
         if (!resp.ok) return jsonRes({ error: "Failed to read notes from Vault" }, 502);
         const data = await resp.json().catch(() => ({ notes: [] }));
@@ -11943,7 +11990,7 @@ export class WorkspaceDO {
       const notes = Array.isArray(body.notes) ? body.notes.slice(0, 60) : [];
       const nowIso = new Date().toISOString();
       this.setMeta("customNotes", JSON.stringify(notes), nowIso);
-      const resp = await callB2Vault(this.env, "workspace/notes.json", {
+      const resp = await callB2Vault(this.env, notesKey, {
         method: "PUT",
         body: JSON.stringify({ updatedAt: nowIso, notes }),
         contentType: "application/json; charset=utf-8",
@@ -11953,8 +12000,9 @@ export class WorkspaceDO {
     }
 
     if (pathname === "/api/edge/vault/tracks" && (request.method === "GET" || request.method === "POST")) {
+      const tracksKey = this.getTenantB2Key("workspace/tracks.json");
       if (request.method === "GET") {
-        const resp = await callB2Vault(this.env, "workspace/tracks.json", { method: "GET" });
+        const resp = await callB2Vault(this.env, tracksKey, { method: "GET" });
         if (!resp || resp.status === 404) return jsonRes({ ok: true, tracks: [] });
         if (!resp.ok) return jsonRes({ error: "Failed to read tracks from Vault" }, 502);
         const data = await resp.json().catch(() => ({ tracks: [] }));
@@ -13289,7 +13337,7 @@ export class WorkspaceDO {
             return jsonRes({ ok: true, digest: parsed, updatedAt: parsed?.updatedAt || "" });
           } catch {}
         }
-        const vaultResp = await callB2Vault(this.env, "workspace/schedule_digest.json", { method: "GET" }).catch(() => null);
+        const vaultResp = await callB2Vault(this.env, this.getTenantB2Key("workspace/schedule_digest.json"), { method: "GET" }).catch(() => null);
         if (vaultResp?.ok) {
           const parsed = await vaultResp.json().catch(() => null);
           return jsonRes({ ok: true, digest: parsed, updatedAt: parsed?.updatedAt || "" });
@@ -14054,38 +14102,38 @@ export default {
         /^\/api\/(?:project|edge)\/jobs\/([a-zA-Z0-9_-]{4,64})\/resolve-tool$/.test(pathname) &&
         Boolean(request.headers.get("X-Push-Action-Token"));
 
-      let fwdRequest = request;
+      let fwdHeaders = new Headers(request.headers);
+      fwdHeaders.delete("X-Internal-Auth-Mode");
+      fwdHeaders.delete("X-Internal-Workspace-Id");
       if (!publicAuthEndpoints.has(pathname) && !isPublicWebhook) {
         const auth = await verifyWorkspaceAuth(request, env);
-        const h = new Headers(request.headers);
-        h.delete("X-Internal-Auth-Mode");
         if (!auth.ok) {
           if (isPushResolveRoute) {
-            h.set("X-Internal-Auth-Mode", "push_action");
-            fwdRequest = new Request(request, { headers: h });
+            fwdHeaders.set("X-Internal-Auth-Mode", "push_action");
           } else {
             if (auth.reason === "missing_secret") {
               return jsonRes({ error: "WORKSPACE_AUTH_SECRET is not configured on Worker 1" }, 503, corsHeaders);
             }
             return jsonRes({ error: "Unauthorized workspace access" }, 401, corsHeaders);
           }
-        } else {
-          if (auth.mode === "cookie") {
-            h.set("X-Internal-Auth-Mode", "cookie");
-          }
-          fwdRequest = new Request(request, { headers: h });
+        } else if (auth.mode === "cookie") {
+          fwdHeaders.set("X-Internal-Auth-Mode", "cookie");
         }
-      } else {
-        const h = new Headers(request.headers);
-        h.delete("X-Internal-Auth-Mode");
-        fwdRequest = new Request(request, { headers: h });
       }
 
       if (!env.WORKSPACE_DO) {
         return jsonRes({ error: "WORKSPACE_DO binding is not configured" }, 500, corsHeaders);
       }
 
-      const id = env.WORKSPACE_DO.idFromName(String(env.WORKSPACE_ID || "default-workspace"));
+      const targetWorkspaceId = resolveCloudflareWorkspaceId({
+        headerWorkspaceId: request.headers.get("X-Workspace-Id"),
+        queryWorkspaceId: url.searchParams.get("workspaceId"),
+        envWorkspaceId: env.WORKSPACE_ID,
+      });
+      fwdHeaders.set("X-Internal-Workspace-Id", targetWorkspaceId);
+      const fwdRequest = new Request(request, { headers: fwdHeaders });
+
+      const id = env.WORKSPACE_DO.idFromName(targetWorkspaceId);
       const stub = env.WORKSPACE_DO.get(id);
       const doResp = await stub.fetch(fwdRequest);
 
@@ -14117,15 +14165,29 @@ export default {
 
   async scheduled(_controller, env, ctx) {
     if (!env.WORKSPACE_DO) return;
-    const id = env.WORKSPACE_DO.idFromName(String(env.WORKSPACE_ID || "default-workspace"));
-    const stub = env.WORKSPACE_DO.get(id);
-    const run = stub.fetch(
-      new Request("https://workspace.internal/internal/cron-brief", { method: "POST" })
-    );
+    const rawIds = String(env.WORKSPACE_IDS || "")
+      .split(/[\s,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const tenantIds = rawIds.length
+      ? Array.from(new Set(rawIds.map((id) => sanitizeTenantId(id, "default-workspace"))))
+      : [resolveCloudflareWorkspaceId({ envWorkspaceId: env.WORKSPACE_ID })];
+
+    const runs = tenantIds.map((wsId) => {
+      const id = env.WORKSPACE_DO.idFromName(wsId);
+      const stub = env.WORKSPACE_DO.get(id);
+      return stub.fetch(
+        new Request("https://workspace.internal/internal/cron-brief", {
+          method: "POST",
+          headers: { "X-Internal-Workspace-Id": wsId },
+        })
+      );
+    });
+    const combined = Promise.allSettled(runs);
     if (ctx && typeof ctx.waitUntil === "function") {
-      ctx.waitUntil(run);
+      ctx.waitUntil(combined);
     } else {
-      await run;
+      await combined;
     }
   },
 };

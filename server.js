@@ -220,6 +220,16 @@ import {
   resolveDeployDataPaths,
   resolveSchedulerConfig,
 } from './web/lib/deploy-core.mjs';
+import { createDistributedCoordinator } from './server-redis.mjs';
+import { createPostgresPool } from './server-postgres.mjs';
+import { createTenantObjectStore } from './server-object-store.mjs';
+import {
+  DEFAULT_OWNER_USER_ID,
+  DEFAULT_PERSONAL_WORKSPACE_ID,
+  evaluateTenantQuota,
+  hasMinimumRole,
+  sanitizeTenantId,
+} from './web/lib/tenancy-core.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -296,12 +306,13 @@ function getGeminiApiKeys() {
   return collectGeminiApiKeys(process.env);
 }
 
-function getOrderedKeyEntries(keys, offset = 0) {
+function getOrderedKeyEntries(keys, offset = 0, cooldownTracker = serverCooldownTracker) {
   const n = keys.length;
   if (!n) return [];
-  const disabledSet = getDisabledKeySet(keys);
+  const tracker = cooldownTracker || serverCooldownTracker;
+  const disabledSet = tracker.getDisabledKeySet(keys);
   const step = Number.isInteger(offset) && offset > 0 ? offset : 0;
-  const start = (((serverCooldownTracker.getPreferredKeyIndex() + step) % n) + n) % n;
+  const start = (((tracker.getPreferredKeyIndex() + step) % n) + n) % n;
   const healthy = [];
   const disabled = [];
   for (let i = 0; i < n; i++) {
@@ -412,15 +423,16 @@ async function* iterateStreamWithAbort(stream, signal) {
   }
 }
 
-async function embedClausesServer(clauses) {
+async function embedClausesServer(clauses, { keys: providedKeys = null, workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID } = {}) {
   const cleanClauses = (Array.isArray(clauses) ? clauses : [])
     .map(c => String(c || '').trim().slice(0, 600))
     .filter(Boolean)
     .slice(0, 6);
   if (!cleanClauses.length) return [];
-  const keys = getGeminiApiKeys();
+  const keys = Array.isArray(providedKeys) && providedKeys.length ? providedKeys : getGeminiApiKeys();
   if (!keys.length) return [];
-  const orderedKeys = getOrderedKeyEntries(keys);
+  const tracker = getCooldownTrackerForWorkspace(workspaceId);
+  const orderedKeys = getOrderedKeyEntries(keys, 0, tracker);
   for (let pos = 0; pos < orderedKeys.length; pos++) {
     const { idx, apiKey } = orderedKeys[pos];
     const ai = await getServerAiClient({ slotIndex: idx, apiKey });
@@ -446,15 +458,15 @@ async function embedClausesServer(clauses) {
         if (!vertexAi) throw primaryErr;
         vectors = await runEmbed(vertexAi);
       }
-      serverCooldownTracker.markSuccess(idx);
+      tracker.markSuccess(idx);
       return vectors;
     } catch (err) {
-      if (isKeyAuthOrDisabledError(err)) markKeyDisabled(idx);
+      if (isKeyAuthOrDisabledError(err)) tracker.markKeyDisabled(idx);
       if (
         pos + 1 < orderedKeys.length &&
         (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
       ) {
-        serverCooldownTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
+        tracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
         continue;
       }
       return [];
@@ -470,6 +482,8 @@ async function filterCandidatesServer({
   forceDualOrder = false,
   isAborted = null,
   timeoutMs = 5500,
+  keys: providedKeys = null,
+  workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
 } = {}) {
   const cleanQuery = String(query || '').trim().slice(0, 600);
   const cleanCandidates = (Array.isArray(candidates) ? candidates : [])
@@ -506,7 +520,7 @@ async function filterCandidatesServer({
     };
   }
 
-  const keys = getGeminiApiKeys();
+  const keys = Array.isArray(providedKeys) && providedKeys.length ? providedKeys : getGeminiApiKeys();
   if (!keys.length) {
     return null;
   }
@@ -523,7 +537,8 @@ async function filterCandidatesServer({
   };
 
   const boundedMs = Math.max(1500, Math.min(12000, Number(timeoutMs) || 5500));
-  const orderedKeys = getOrderedKeyEntries(keys);
+  const filterTracker = getCooldownTrackerForWorkspace(workspaceId);
+  const orderedKeys = getOrderedKeyEntries(keys, 0, filterTracker);
   for (let pos = 0; pos < orderedKeys.length; pos++) {
     if (isAborted && isAborted()) return null;
     const { idx, apiKey } = orderedKeys[pos];
@@ -615,17 +630,17 @@ async function filterCandidatesServer({
         result = await raceWithAbort(runFilter(vertexAi), attemptCtrl.signal, 'Filter attempt aborted or timed out');
       }
       clearTimeout(timer);
-      serverCooldownTracker.markSuccess(idx);
+      filterTracker.markSuccess(idx);
       return result;
     } catch (err) {
       clearTimeout(timer);
       if (isAborted && isAborted()) return null;
-      if (isKeyAuthOrDisabledError(err)) markKeyDisabled(idx);
+      if (isKeyAuthOrDisabledError(err)) filterTracker.markKeyDisabled(idx);
       if (
         pos + 1 < orderedKeys.length &&
         (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
       ) {
-        serverCooldownTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
+        filterTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
         continue;
       }
       return null;
@@ -928,7 +943,8 @@ async function enrichApprovalWithStructuralPolicy(approval, toolName, args = {},
 }
 
 function evaluateToolStandingRule(toolName, args, toolCtx, { connectorId = '', workspaceSlot = '', meta = {} } = {}) {
-  const rules = localEdge?.listStandingRules?.() || [];
+  const wsCtx = localEdge?.getWorkspaceContext?.(toolCtx?.workspaceId || 'default') || localEdge;
+  const rules = wsCtx?.listStandingRules?.() || [];
   const standing = evaluateStandingRules({
     toolName,
     args,
@@ -939,7 +955,7 @@ function evaluateToolStandingRule(toolName, args, toolCtx, { connectorId = '', w
     meta,
   });
   if (standing.taintedSuspended && standing.suspendedRule) {
-    localEdge?.recordStandingRuleDecision?.({
+    wsCtx?.recordStandingRuleDecision?.({
       decision: 'suspended_taint',
       ruleId: standing.suspendedRule.id,
       ruleLabel: standing.suspendedRule.label,
@@ -1011,6 +1027,8 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       layerLabel: label,
     };
   }
+  const wsCtx = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
+  const wsMcp = mcpEntry ? mcpEntry.connector : null;
   if (mcpEntry && mcpEntry.accessLevel === 'write') {
     const standing = evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
       connectorId: mcpEntry.connector.id,
@@ -1025,7 +1043,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
     });
     if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey) {
-      localEdge?.recordStandingRuleDecision?.({
+      wsCtx?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
         ruleLabel: standing.matchedRule.label,
@@ -1104,7 +1122,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
     });
     if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey) {
-      localEdge?.recordStandingRuleDecision?.({
+      wsCtx?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
         ruleLabel: standing.matchedRule.label,
@@ -1157,8 +1175,8 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       meta: { rawToolName: fc.name },
     });
     const targetUrl = String(fc?.args?.url || '').trim();
-    const candidateEntries = localEdge?.listCredentialEntriesSync?.({ targetUrl }) || [];
-    const passkeyRequired = (localEdge?.getPasskeyCount?.() || 0) > 0;
+    const candidateEntries = wsCtx?.listCredentialEntriesSync?.({ targetUrl }) || localEdge?.listCredentialEntriesSync?.({ targetUrl }) || [];
+    const passkeyRequired = (localEdge?.getPasskeyCount?.(toolCtx?.actorUserId || '') || 0) > 0;
     const rawApproval = buildWebCredentialApprovalRequest({
       callId,
       args: fc.args || {},
@@ -1206,7 +1224,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
     });
     if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey) {
-      localEdge?.recordStandingRuleDecision?.({
+      wsCtx?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
         ruleLabel: standing.matchedRule.label,
@@ -1447,7 +1465,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       !capCheck.requiresPasskey
     );
     if (standingAuto) {
-      localEdge?.recordStandingRuleDecision?.({
+      wsCtx?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
         ruleLabel: standing.matchedRule.label,
@@ -1517,30 +1535,41 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
   return { requiresApproval: false, mcpEntry, dlp };
 }
 
-function resolveActiveDomainPack(requestedId = '') {
+function resolveActiveDomainPack(requestedId = '', workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
   const cleanId = String(requestedId || '').trim().toLowerCase();
+  const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+  const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs);
+  if (wsCtx?.getActiveDomainPack) {
+    return wsCtx.getActiveDomainPack(cleanId);
+  }
   if (localEdge?.getActiveDomainPack) {
     return localEdge.getActiveDomainPack(cleanId);
   }
   return getBuiltInDomainPack(cleanId || DEFAULT_DOMAIN_PACK_ID);
 }
 
-function resolveRequestDomainPack(req, fallbackBody = null) {
+function resolveRequestDomainPack(req, fallbackBody = null, workspaceId = '') {
   const headerId = String(req?.get?.('x-domain-pack-id') || '').trim();
   const queryId = String(req?.query?.domainPackId || req?.query?.packId || '').trim();
   const bodyId = String(fallbackBody?.domainPackId || fallbackBody?.packId || req?.body?.domainPackId || '').trim();
-  return resolveActiveDomainPack(headerId || bodyId || queryId || '');
+  const wsId = workspaceId || req?.get?.('x-workspace-id') || req?.query?.workspaceId || fallbackBody?.workspaceId || req?.body?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID;
+  return resolveActiveDomainPack(headerId || bodyId || queryId || '', wsId);
 }
 
-async function resolveMergedWorkspaceTokens(req = null, activePack = null, seedTokens = null) {
-  const pack = activePack || resolveActiveDomainPack();
+async function resolveMergedWorkspaceTokens(req = null, activePack = null, seedTokens = null, workspaceId = '') {
+  const cleanWs = sanitizeTenantId(
+    workspaceId || req?.get?.('x-workspace-id') || req?.query?.workspaceId || req?.body?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
+    DEFAULT_PERSONAL_WORKSPACE_ID
+  );
+  const pack = activePack || resolveActiveDomainPack('', cleanWs);
+  const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs) || localEdge;
   const allowVault = !req || verifyExpressSameOrigin(req).ok;
   const rawTokens = await resolveMergedWorkspaceTokensCore({
     request: req,
     activePack: pack,
     seedTokens,
-    resolveVaultedTokensAsync: localEdge?.resolveVaultedTokensAsync
-      ? opts => localEdge.resolveVaultedTokensAsync(opts)
+    resolveVaultedTokensAsync: wsCtx?.resolveVaultedTokensAsync
+      ? opts => wsCtx.resolveVaultedTokensAsync(opts)
       : null,
     allowVault,
     preferTransient: true,
@@ -1550,7 +1579,7 @@ async function resolveMergedWorkspaceTokens(req = null, activePack = null, seedT
   const broker = await ensureCredentialBrokerStarted();
   if (broker?.isReady?.()) {
     try {
-      const synced = await broker.syncWorkspaceTokens(pack?.id || 'default', rawTokens);
+      const synced = await broker.syncWorkspaceTokens(`${cleanWs}:${pack?.id || 'default'}`, rawTokens);
       if (synced?.ok && synced.handles) {
         return synced.handles;
       }
@@ -1594,6 +1623,18 @@ const HOST = '0.0.0.0';
 
 app.use(express.json({ limit: '28mb' }));
 
+const coordinator = createDistributedCoordinator({
+  redisUrl: process.env.REDIS_URL || '',
+});
+const tenantObjectStore = createTenantObjectStore({
+  env: process.env,
+  dataDir: DEPLOY_PATHS.dataDir || path.join(ROOT_REAL, '.data'),
+});
+let pgPool = null;
+void createPostgresPool(process.env)
+  .then(pool => { pgPool = pool; })
+  .catch(() => {});
+
 const mcpRegistry = createMcpRegistry({
   rootDir: ROOT_REAL,
   persistRelPath: DEPLOY_PATHS.mcpJsonPath,
@@ -1609,6 +1650,7 @@ const serverJobStore = createBackgroundJobStore({
 });
 const serverRunStore = createAgentRunStore({
   dbPath: LOCAL_DATA_DB_PATH,
+  coordinator,
 });
 const MAX_CONCURRENT_RUNS = Math.max(
   1,
@@ -1617,7 +1659,179 @@ const MAX_CONCURRENT_RUNS = Math.max(
 const activeExpressJobControllers = new Map();
 const savedExpressCooldowns = serverRunStore.getRuntimeKv('gemini_cooldowns');
 if (savedExpressCooldowns) serverCooldownTracker.loadState(savedExpressCooldowns);
-persistServerCooldowns = state => serverRunStore.setRuntimeKv('gemini_cooldowns', state);
+persistServerCooldowns = state => {
+  serverRunStore.setRuntimeKv('gemini_cooldowns', state);
+  void coordinator.setEx?.('gemini_cooldowns:default', JSON.stringify(state), 3600).catch(() => {});
+  void coordinator.publish?.('gemini_cooldowns:update', { workspaceId: DEFAULT_PERSONAL_WORKSPACE_ID, state }).catch(() => {});
+};
+
+const workspaceCooldownTrackers = new Map([[DEFAULT_PERSONAL_WORKSPACE_ID, serverCooldownTracker]]);
+function getCooldownTrackerForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+  const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+  if (workspaceCooldownTrackers.has(cleanWs)) return workspaceCooldownTrackers.get(cleanWs);
+  const tracker = createCooldownTracker({
+    persistFn: state => {
+      serverRunStore.setRuntimeKv(`gemini_cooldowns:${cleanWs}`, state);
+      void coordinator.setEx?.(`gemini_cooldowns:${cleanWs}`, JSON.stringify(state), 3600).catch(() => {});
+      void coordinator.publish?.('gemini_cooldowns:update', { workspaceId: cleanWs, state }).catch(() => {});
+    },
+  });
+  const saved = serverRunStore.getRuntimeKv(`gemini_cooldowns:${cleanWs}`);
+  if (saved) tracker.loadState(saved);
+  workspaceCooldownTrackers.set(cleanWs, tracker);
+  return tracker;
+}
+
+void coordinator.subscribe?.('gemini_cooldowns:update', evt => {
+  if (!evt?.state || !evt?.workspaceId) return;
+  const tr = getCooldownTrackerForWorkspace(evt.workspaceId);
+  tr.loadState(evt.state);
+});
+
+const mcpRegistriesByWorkspace = new Map([[DEFAULT_PERSONAL_WORKSPACE_ID, mcpRegistry]]);
+function getMcpRegistryForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+  const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+  if (mcpRegistriesByWorkspace.has(cleanWs)) return mcpRegistriesByWorkspace.get(cleanWs);
+  const baseSecret = String(
+    process.env.MCP_ENCRYPTION_SECRET ||
+    process.env.WORKSPACE_AUTH_SECRET ||
+    process.env.SESSION_SIGNING_SECRET ||
+    'aikb-mcp-default-secret'
+  ).trim();
+  const wsDir = path.join(DEPLOY_PATHS.dataDir || path.join(ROOT_REAL, '.data'), 'tenants', cleanWs);
+  const wsDbPath = path.join(DEPLOY_PATHS.dataDir || path.join(ROOT_REAL, '.data'), 'tenants', `${cleanWs}.sqlite`);
+  const relJson = path.relative(ROOT_REAL, path.join(wsDir, 'mcp-connectors.json'));
+  const reg = createMcpRegistry({
+    rootDir: ROOT_REAL,
+    persistRelPath: relJson,
+    encryptionSecret: `${baseSecret}:mcp:${cleanWs}`,
+    allowLocalhost: true,
+    approvalDbPath: wsDbPath,
+    embedTextsFn: texts => embedClausesServer(texts),
+  });
+  mcpRegistriesByWorkspace.set(cleanWs, reg);
+  return reg;
+}
+
+async function resolveEffectiveGeminiKeysForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+  const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+  const poolKeys = getGeminiApiKeys();
+  let byokKey = '';
+  try {
+    byokKey = String((await localEdge?.authService?.getWorkspaceByokKey?.(cleanWs)) || '').trim();
+  } catch {}
+  if (!byokKey) {
+    return { keys: poolKeys, hasByok: false, byokKey: '' };
+  }
+  return {
+    keys: [byokKey, ...poolKeys.filter(k => k !== byokKey)],
+    hasByok: true,
+    byokKey,
+  };
+}
+
+async function enforceTenantQuotaForRequest(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID, { isAutonomous = false } = {}) {
+  const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+  const { keys, hasByok } = await resolveEffectiveGeminiKeysForWorkspace(cleanWs);
+  if (!keys.length) {
+    return {
+      allowed: false,
+      status: 503,
+      code: 'MISSING_API_KEY',
+      message: 'Server GEMINI_API_KEY is not configured and workspace has no BYOK key.',
+      keys: [],
+      hasByok: false,
+    };
+  }
+  const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs) || null;
+  const usageSummary = wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || {};
+  let wsRecord = null;
+  try {
+    wsRecord = await localEdge?.authService?.getWorkspaceRecord?.(cleanWs);
+  } catch {}
+  const activeRunsCount = serverRunStore.countActiveRunningRuns({ workspaceId: cleanWs });
+  const verdict = evaluateTenantQuota({
+    usageSummary,
+    quotaPolicy: wsRecord?.quotaPolicy || {},
+    hasByok,
+    activeRunsCount,
+  });
+  if (!verdict.allowed) {
+    return {
+      allowed: false,
+      status: verdict.reason === 'concurrent_runs_limit' ? 429 : 429,
+      code: verdict.reason === 'concurrent_runs_limit' ? 'CONCURRENCY_LIMIT' : 'TENANT_QUOTA_EXCEEDED',
+      message: verdict.message || 'Workspace quota limit reached.',
+      verdict,
+      keys,
+      hasByok,
+    };
+  }
+  return {
+    allowed: true,
+    verdict,
+    keys,
+    hasByok,
+  };
+}
+
+async function resolveExpressTenantAuth(req, { minRole = 'viewer', requireAuthenticatedIfLocked = true } = {}) {
+  if (!localEdge?.authenticateSessionOrBearer) {
+    const fallbackWs = sanitizeTenantId(req?.get?.('x-workspace-id') || req?.query?.workspaceId || req?.body?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+    return {
+      ok: true,
+      mode: 'fallback',
+      userId: DEFAULT_OWNER_USER_ID,
+      workspaceId: fallbackWs,
+      role: 'owner',
+    };
+  }
+  const cookies = parseCookieHeader(req?.headers?.cookie || '');
+  const hasExplicitCred = Boolean(
+    req?.get?.('authorization') ||
+    req?.get?.('x-workspace-token') ||
+    cookies.aikb_edge_session
+  );
+  const explicitWs = sanitizeTenantId(
+    req?.get?.('x-workspace-id') || req?.query?.workspaceId || req?.body?.workspaceId || '',
+    ''
+  );
+  const auth = await localEdge.authenticateSessionOrBearer(req);
+  if (auth?.ok) {
+    if (!hasMinimumRole(auth.role || '', minRole)) {
+      return {
+        ok: false,
+        status: 403,
+        error: `Requires "${minRole}" workspace role or higher (current: "${auth.role || 'none'}").`,
+      };
+    }
+    return auth;
+  }
+  if (hasExplicitCred) {
+    return { ok: false, status: auth?.status || 401, error: auth?.error || 'Unauthorized' };
+  }
+  if (explicitWs && explicitWs !== DEFAULT_PERSONAL_WORKSPACE_ID) {
+    return { ok: false, status: 401, error: 'Authentication required to access another workspace.' };
+  }
+  const needsBootstrap = await localEdge.authService?.needsInitialBootstrap?.();
+  if (requireAuthenticatedIfLocked && needsBootstrap === false) {
+    return { ok: false, status: auth?.status || 401, error: auth?.error || 'Authentication required.' };
+  }
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(String(req?.method || 'GET').toUpperCase())) {
+    const originCheck = verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return { ok: false, status: 403, error: 'Cross-site request rejected.' };
+    }
+  }
+  return {
+    ok: true,
+    mode: 'unbootstrapped_default',
+    userId: DEFAULT_OWNER_USER_ID,
+    workspaceId: DEFAULT_PERSONAL_WORKSPACE_ID,
+    role: 'owner',
+  };
+}
+
 let localEdge = null;
 let serverEgressProxy = null;
 void createOutboundEgressProxy()
@@ -1629,6 +1843,8 @@ let dockerSandboxAdapter = null;
 const serverSandbox = createExpressSandboxRuntime({
   baseDir: DEPLOY_PATHS.workspacesDir,
   snapshotsDir: DEPLOY_PATHS.snapshotsDir,
+  objectStore: tenantObjectStore,
+  sealSecret: String(process.env.WORKSPACE_AUTH_SECRET || process.env.AIKB_SANDBOX_SECRET || process.env.MCP_ENCRYPTION_SECRET || '').trim(),
   getProxyEnv: () => serverEgressProxy?.getProxyEnv?.() || null,
   egressProxy: {
     createUnixBridge: sock => serverEgressProxy?.createUnixBridge?.(sock),
@@ -1667,10 +1883,11 @@ function resolveExpressRuntimeAdapter(toolCtx = {}) {
 const connectedBrowserClientWs = new Set();
 const pendingBrowserClientRpcs = new Map();
 
-async function dispatchBrowserClientToolOverWs(approval, timeoutMs = 25000) {
+async function dispatchBrowserClientToolOverWs(approval, timeoutMs = 25000, workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+  const targetWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
   let activeWs = null;
   for (const ws of connectedBrowserClientWs) {
-    if (ws.readyState === WebSocket.OPEN) {
+    if (ws.readyState === WebSocket.OPEN && sanitizeTenantId(ws.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) === targetWs) {
       activeWs = ws;
       break;
     }
@@ -1736,13 +1953,16 @@ function parseChatRequestParams(body = {}, extra = {}) {
     return { error: 'At least one non-empty user message is required' };
   }
 
+  const workspaceId = sanitizeTenantId(body.workspaceId || extra?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+  const wsCtx = localEdge?.getWorkspaceContext?.(workspaceId) || null;
+  const wsMcpRegistry = getMcpRegistryForWorkspace(workspaceId);
   const threadRole = resolveRoutineTargetRole(body.threadRole, { defaultRole: 'worker', allowSide: true });
   const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
   const rawRequestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
   const isAutonomous = Boolean(body.isAutonomous || extra?.isAutonomous || extra?.routineId);
   const adaptive = resolveQuotaAdaptiveThinking(
     rawRequestedLevel,
-    localEdge?.getQuotaSummary?.() || null,
+    wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
     { isAutonomous }
   );
   const requestedLevel = adaptive.effectiveRequestedLevel;
@@ -1750,7 +1970,7 @@ function parseChatRequestParams(body = {}, extra = {}) {
     ? body.fallbackModels.map(m => normalizeRoutableModelId(m, '')).filter(Boolean)
     : buildRoleFallbackModels(requestedPrimaryModel, threadRole);
   const allowedConnectors = normalizeAllowedConnectors(body.allowedConnectors ?? extra?.allowedConnectors);
-  const rawEnabledMcp = threadRole !== 'side' ? mcpRegistry.listEnabledForRole(threadRole) : [];
+  const rawEnabledMcp = threadRole !== 'side' ? wsMcpRegistry.listEnabledForRole(threadRole) : [];
   const enabledMcpConnectors = !allowedConnectors.length || allowedConnectors.includes('*') || allowedConnectors.includes('mcp') || allowedConnectors.includes('mcp:*')
     ? rawEnabledMcp
     : rawEnabledMcp.filter(c => {
@@ -1770,18 +1990,17 @@ function parseChatRequestParams(body = {}, extra = {}) {
   const sandboxAutoRun = Boolean(body.sandboxAutoRun ?? extra?.sandboxAutoRun ?? false);
   const sandboxHasOpenTab = body.sandboxHasOpenTab !== false;
   const preferredRuntime = String(body.preferredRuntime || extra?.preferredRuntime || '').trim().slice(0, 32);
-  const workspaceId = normalizeWorkspaceId(body.workspaceId || extra?.workspaceId || 'default');
   const maxRounds = clampMaxRunSteps(
     body.maxRounds ?? extra?.maxRounds ?? (isAutonomous || isBackground ? DEFAULT_MAX_RUN_STEPS : 12)
   );
   const sliceRounds = clampSliceRounds(body.sliceRounds ?? extra?.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS);
 
-  const activePack = resolveActiveDomainPack(body.domainPackId || extra?.domainPackId || '');
+  const activePack = wsCtx?.getActiveDomainPack?.(body.domainPackId || extra?.domainPackId || '') || resolveActiveDomainPack(body.domainPackId || extra?.domainPackId || '');
   const latestUserText = [...contents].reverse().find(m => m.role === 'user')?.parts?.[0]?.text || '';
   let knowledgeGraphContext = '';
   try {
     knowledgeGraphContext =
-      localEdge?.kgStore?.queryRelevantGraphContext?.({
+      (wsCtx?.kgStore || localEdge?.kgStore)?.queryRelevantGraphContext?.({
         query: latestUserText,
         topicScope,
         limitEntities: 8,
@@ -1816,6 +2035,7 @@ function parseChatRequestParams(body = {}, extra = {}) {
     sandboxHasOpenTab,
     preferredRuntime,
     workspaceId,
+    actorUserId: String(body.actorUserId || extra?.actorUserId || '').slice(0, 80),
     activePack,
     domainPackId: activePack.id,
     maxRounds,
@@ -1921,8 +2141,13 @@ async function runExpressManagedLoop({
     ? [...src.initialTaintedReasons]
     : [];
 
+  const wsId = sanitizeTenantId(src.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+  const wsCtx = localEdge?.getWorkspaceContext?.(wsId) || null;
+  const wsMcpRegistry = getMcpRegistryForWorkspace(wsId);
+  const wsCooldownTracker = getCooldownTrackerForWorkspace(wsId);
+
   try {
-    localEdge?.recordQuotaUsage?.({
+    (wsCtx?.recordQuotaUsage || localEdge?.recordQuotaUsage)?.({
       kind: src.isAutonomous ? 'autonomous' : 'interactive',
       model: requestedPrimaryModel,
       routineId: src.routineId || '',
@@ -1936,16 +2161,16 @@ async function runExpressManagedLoop({
   const userIntentText = Array.isArray(lastUserMsg?.parts)
     ? lastUserMsg.parts.map(p => (typeof p?.text === 'string' ? p.text : '')).join(' ').slice(0, 1000)
     : '';
-  const routingCfg = mcpRegistry.getRoutingConfig();
+  const routingCfg = wsMcpRegistry.getRoutingConfig();
   const routingCtx = threadRole === 'side'
     ? { queryVector: null, toolVectors: null, transitionEdges: [] }
-    : await mcpRegistry.getRoutingContextAsync({ query: userIntentText, role: threadRole }).catch(() => ({
+    : await wsMcpRegistry.getRoutingContextAsync({ query: userIntentText, role: threadRole }).catch(() => ({
         queryVector: null,
         toolVectors: null,
         transitionEdges: [],
       }));
   const rawMcpBundle = buildMcpGeminiToolDeclarations(
-    src.enabledMcpConnectors || mcpRegistry.listEnabledForRole(threadRole),
+    src.enabledMcpConnectors || wsMcpRegistry.listEnabledForRole(threadRole),
     threadRole,
     undefined,
     {
@@ -1957,7 +2182,7 @@ async function runExpressManagedLoop({
       includeDiscoveryMetaTool: routingCfg.discoverMetaTool !== false,
     }
   );
-  const activePack = src.activePack || resolveActiveDomainPack(src.domainPackId || '');
+  const activePack = src.activePack || wsCtx?.getActiveDomainPack?.(src.domainPackId || '') || resolveActiveDomainPack(src.domainPackId || '');
   const scopedTools = filterToolDeclarationsByScope({
     allowedConnectors: src.allowedConnectors || [],
     kbDeclarations: getKbToolDeclarations(),
@@ -1983,7 +2208,8 @@ async function runExpressManagedLoop({
     userIntentText,
     filterEnabled: src.filterEnabled !== false,
     workspaceTokens: Object.keys(workspaceTokens || {}).length ? workspaceTokens : (src.workspaceTokens || {}),
-    workspaceId: src.workspaceId || 'default',
+    workspaceId: wsId,
+    actorUserId: String(src.actorUserId || ''),
     sandboxMode: src.sandboxMode || 'cloud_vm',
     sandboxAutoRun: Boolean(src.sandboxAutoRun),
     sandboxHasOpenTab: Boolean(src.sandboxHasOpenTab),
@@ -1993,7 +2219,9 @@ async function runExpressManagedLoop({
     jobId: String(src.jobId || ''),
     runId: String(src.runId || ''),
     threadId: String(src.threadId || ''),
-    dispatchClientTool: connectedBrowserClientWs.size > 0 ? dispatchBrowserClientToolOverWs : null,
+    dispatchClientTool: connectedBrowserClientWs.size > 0
+      ? (approval, timeoutMs) => dispatchBrowserClientToolOverWs(approval, timeoutMs, wsId)
+      : null,
     allowedConnectors: scopedTools.scope,
     taintedReasons: turnTaintedReasons,
     get abortSignal() {
@@ -2096,7 +2324,7 @@ async function runExpressManagedLoop({
       fallbackModels: roleFallbackModels,
       requestedLevel,
       workerOffset,
-      cooldownTracker: serverCooldownTracker,
+      cooldownTracker: wsCooldownTracker,
       contents: initialContents,
       systemInstruction,
       compactionSummary: initialCompactionSummary,
@@ -2184,7 +2412,7 @@ async function runExpressManagedLoop({
     fallbackModels: roleFallbackModels,
     requestedLevel,
     workerOffset,
-    cooldownTracker: serverCooldownTracker,
+    cooldownTracker: wsCooldownTracker,
     contents: initialContents,
     systemInstruction,
     compactionSummary: initialCompactionSummary,
@@ -2350,7 +2578,7 @@ async function runExpressManagedLoop({
               continue;
             }
             const excludeTools = Array.from(mcpBundle.toolLookup.keys());
-            const disc = await mcpRegistry.discoverToolsForRun({
+            const disc = await wsMcpRegistry.discoverToolsForRun({
               query: String(fc.args?.query || userIntentText),
               connectorId: String(fc.args?.connectorId || ''),
               role: threadRole,
@@ -2645,7 +2873,7 @@ async function runExpressManagedLoop({
               const callOk = !execOut.responsePart?.functionResponse?.response?.result?.error;
               usedMcpTools.push(fc.name);
               if (lastUsedMcpTool && lastUsedMcpTool !== fc.name) {
-                mcpRegistry.recordToolTransition({
+                wsMcpRegistry.recordToolTransition({
                   role: threadRole,
                   prevTool: lastUsedMcpTool,
                   nextTool: fc.name,
@@ -3137,7 +3365,8 @@ async function runExpressSingleToolCall({
     try {
       let exec;
       if (mcpEntry) {
-        const rawRes = await mcpRegistry.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, finalArgs, {
+        const wsMcp = getMcpRegistryForWorkspace(wsId);
+        const rawRes = await wsMcp.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, finalArgs, {
           signal: toolCtx.abortSignal,
         });
         const cited = formatMcpToolResultAsCitation(
@@ -3200,8 +3429,9 @@ async function runExpressSingleToolCall({
               confirmed: true,
               signal: toolCtx.abortSignal,
             });
-        if (exec?.toolResult?.authExpired && exec?.toolResult?.slot && localEdge?.markVaultedSlotExpiredAsync) {
-          void localEdge.markVaultedSlotExpiredAsync({
+        if (exec?.toolResult?.authExpired && exec?.toolResult?.slot) {
+          const wsVaultTarget = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
+          void wsVaultTarget?.markVaultedSlotExpiredAsync?.({
             packId: toolCtx.activePack?.id,
             slot: exec.toolResult.slot,
             reason: exec.toolResult.error || 'Google Workspace access token expired (401)',
@@ -3222,7 +3452,8 @@ async function runExpressSingleToolCall({
             durationMs: Date.now() - t0,
           };
         } else {
-          const entryLookup = await localEdge?.getCredentialEntryForServerAsync?.({
+          const wsVaultTarget = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
+          const entryLookup = await wsVaultTarget?.getCredentialEntryForServerAsync?.({
             entryId: String(forceMcpDecision.entryId || finalArgs.entryId || ''),
             targetUrl: String(finalArgs.url || ''),
           });
@@ -3502,7 +3733,8 @@ async function runExpressSingleToolCall({
   let exec;
   if (mcpEntry) {
     try {
-      const rawRes = await mcpRegistry.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, fc.args, {
+      const wsMcp = getMcpRegistryForWorkspace(wsId);
+      const rawRes = await wsMcp.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, fc.args, {
         signal: toolCtx.abortSignal,
       });
       const cited = formatMcpToolResultAsCitation(
@@ -3581,8 +3813,9 @@ async function runExpressSingleToolCall({
             };
           },
         });
-    if (exec?.toolResult?.authExpired && exec?.toolResult?.slot && localEdge?.markVaultedSlotExpiredAsync) {
-      void localEdge.markVaultedSlotExpiredAsync({
+    if (exec?.toolResult?.authExpired && exec?.toolResult?.slot) {
+      const wsVaultTarget = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
+      void wsVaultTarget?.markVaultedSlotExpiredAsync?.({
         packId: toolCtx.activePack?.id,
         slot: exec.toolResult.slot,
         reason: exec.toolResult.error || 'Google Workspace access token expired (401)',
@@ -3821,12 +4054,13 @@ async function resumeServerChatAfterApproval({
   });
 }
 
-function parseSynthesizeRequestParams(body = {}) {
+function parseSynthesizeRequestParams(body = {}, extra = {}) {
   const promptText = String(body.promptText || '').trim().slice(0, 40000);
   if (!promptText) {
     return { error: 'promptText is required' };
   }
 
+  const workspaceId = sanitizeTenantId(body.workspaceId || extra?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
   const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
   const requestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
   const roleFallbackModels = Array.isArray(body.fallbackModels)
@@ -3838,7 +4072,7 @@ function parseSynthesizeRequestParams(body = {}) {
   const enableTools = Boolean(body.enableTools);
   const filterEnabled = body.filterEnabled !== false;
   const initialSources = Array.isArray(body.sources) ? body.sources : [];
-  const activePack = resolveActiveDomainPack(body.domainPackId || '');
+  const activePack = resolveActiveDomainPack(body.domainPackId || extra?.domainPackId || '', workspaceId);
 
   const systemInstruction = [
     `You are the ${activePack.persona?.coordinatorRoleLabel || 'Chief-of-Staff Project Coordinator'} for a ${activePack.name || 'curated knowledge'} workspace.`,
@@ -3859,6 +4093,7 @@ function parseSynthesizeRequestParams(body = {}) {
     .join('\n');
 
   return {
+    workspaceId,
     promptText,
     requestedPrimaryModel,
     requestedLevel,
@@ -3878,6 +4113,7 @@ async function runServerSynthesizeCascade({
   registerController = () => {},
 }) {
   const {
+    workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
     promptText,
     requestedPrimaryModel,
     requestedLevel,
@@ -3888,15 +4124,26 @@ async function runServerSynthesizeCascade({
     systemInstruction,
   } = params;
 
+  const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+  const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs) || null;
+  const wsCooldownTracker = getCooldownTrackerForWorkspace(cleanWs);
+  try {
+    (wsCtx?.recordQuotaUsage || localEdge?.recordQuotaUsage)?.({
+      kind: 'interactive',
+      model: requestedPrimaryModel,
+      role: 'coordinator',
+    });
+  } catch {}
+
   const attempts = buildTextModelAttemptSequence({
     keys,
     workerOffset: 0,
-    preferredKeyIndex: serverCooldownTracker.getPreferredKeyIndex(),
+    preferredKeyIndex: wsCooldownTracker.getPreferredKeyIndex(),
     primaryModel: requestedPrimaryModel,
     fallbackModels: roleFallbackModels,
-    skippedModels: getSkippedModels(),
-    cooldownPairs: getCooldownPairs(),
-    disabledKeys: getDisabledKeySet(keys),
+    skippedModels: wsCooldownTracker.getSkippedModels(),
+    cooldownPairs: wsCooldownTracker.getCooldownPairs(),
+    disabledKeys: wsCooldownTracker.getDisabledKeySet(keys),
   });
   const requestDisabledKeys = new Set();
   let primaryTimeoutCount = 0;
@@ -4112,8 +4359,8 @@ async function runServerSynthesizeCascade({
         }
       }
       clearTimeout(attemptTimer);
-      clearKeyDisabled(step.idx);
-      serverCooldownTracker.setPreferredKeyIndex(step.idx);
+      wsCooldownTracker.clearKeyDisabled(step.idx);
+      wsCooldownTracker.setPreferredKeyIndex(step.idx);
       usedModel = step.model;
       usedThinkingLevel = effectiveLevelKey;
       completed = true;
@@ -4131,14 +4378,14 @@ async function runServerSynthesizeCascade({
         const hasNonVertexSameModel = attempts
           .slice(pos + 1)
           .some(a => a.model === step.model && !isVertexExpressKey(a.apiKey) && !requestDisabledKeys.has(a.idx));
-        if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) markModelUnavailable(step.model);
+        if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) wsCooldownTracker.markModelUnavailable(step.model);
       } else if (isKeyAuthOrDisabledError(finalErr)) {
-        markKeyDisabled(step.idx);
+        wsCooldownTracker.markKeyDisabled(step.idx);
         requestDisabledKeys.add(step.idx);
       } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
-        markFallbackOverloaded(step.model);
+        wsCooldownTracker.markFallbackOverloaded(step.model);
       } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
-        markPairCooldown(step.model, step.idx);
+        wsCooldownTracker.markPairCooldown(step.model, step.idx);
       }
 
       let nextPos = -1;
@@ -4147,7 +4394,7 @@ async function runServerSynthesizeCascade({
       }
       if (nextPos === -1) nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
       if (nextPos === -1) break;
-      serverCooldownTracker.setPreferredKeyIndex(attempts[nextPos].idx);
+      wsCooldownTracker.setPreferredKeyIndex(attempts[nextPos].idx);
       pos = nextPos - 1;
     } finally {
       clearTimeout(attemptTimer);
@@ -4237,19 +4484,33 @@ app.get('/api/deploy/template', (_req, res) => {
   });
 });
 
-app.get('/api/project/health', (req, res) => {
-  const keys = getGeminiApiKeys();
+app.get('/api/project/health', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer', requireAuthenticatedIfLocked: false });
   const readiness = getServerRuntimeReadiness();
   const fbCfg = readPublicFirebaseConfig();
-  const activePack = resolveRequestDomainPack(req);
+  const wsId = tenant.ok ? tenant.workspaceId : DEFAULT_PERSONAL_WORKSPACE_ID;
+  const { keys, hasByok } = tenant.ok
+    ? await resolveEffectiveGeminiKeysForWorkspace(wsId)
+    : { keys: getGeminiApiKeys(), hasByok: false };
+  const wsCtx = tenant.ok ? (localEdge?.getWorkspaceContext?.(wsId) || localEdge) : null;
+  const activePack = tenant.ok
+    ? resolveRequestDomainPack(req, null, wsId)
+    : getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
   const packSlots = Array.isArray(activePack?.workspaceSlots) && activePack.workspaceSlots.length
     ? activePack.workspaceSlots
     : WORKSPACE_SLOTS;
+  const needsBootstrap = await localEdge?.authService?.needsInitialBootstrap?.();
   res.json({
     ok: true,
     serverAiAvailable: keys.length > 0,
     backgroundJobsAvailable: keys.length > 0,
     mcpAvailable: true,
+    hasByok,
+    workspaceId: wsId,
+    role: tenant.ok ? tenant.role : null,
+    userId: tenant.ok ? tenant.userId : null,
+    authenticated: tenant.ok && tenant.mode !== 'unbootstrapped_default',
+    needsBootstrap: Boolean(needsBootstrap),
     browserRunner: readiness.browserRunner,
     chromiumReady: readiness.chromiumReady,
     browserPool: readiness.browserPool,
@@ -4267,23 +4528,42 @@ app.get('/api/project/health', (req, res) => {
     workspaceOAuthConfigured: Boolean(fbCfg?.apiKey && fbCfg?.authDomain),
     activeDomainPackId: activePack?.id || DEFAULT_DOMAIN_PACK_ID,
     workspaceSlots: packSlots.map(s => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),
-    workspaceVaultConnectedCount: (localEdge?.getWorkspaceVaultStatusesSync?.({ packId: activePack?.id, slotDefs: packSlots }) || []).filter(s => s.connected).length,
+    workspaceVaultConnectedCount: tenant.ok
+      ? (wsCtx?.getWorkspaceVaultStatusesSync?.({ packId: activePack?.id, slotDefs: packSlots }) || []).filter(s => s.connected).length
+      : 0,
     workspaceScopes: WORKSPACE_OAUTH_SCOPES,
     keyCount: keys.length,
     model: 'gemini-4-hydrogen',
-    quota: localEdge?.getQuotaSummary?.() || null,
+    quota: wsCtx?.getQuotaSummary?.() || null,
+    activeConcurrentRuns: tenant.ok ? serverRunStore.countActiveRunningRuns({ workspaceId: wsId }) : 0,
   });
 });
 
-app.get('/api/project/quota', (_req, res) => {
-  res.json({ ok: true, quota: localEdge?.getQuotaSummary?.() || null });
+app.get('/api/project/quota', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+  const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
+  const { hasByok } = await resolveEffectiveGeminiKeysForWorkspace(tenant.workspaceId);
+  const wsRecord = await localEdge?.authService?.getWorkspaceRecord?.(tenant.workspaceId).catch(() => null);
+  res.json({
+    ok: true,
+    workspaceId: tenant.workspaceId,
+    role: tenant.role,
+    hasByok,
+    quotaPolicy: wsRecord?.quotaPolicy || {},
+    activeConcurrentRuns: serverRunStore.countActiveRunningRuns({ workspaceId: tenant.workspaceId }),
+    quota: wsCtx?.getQuotaSummary?.() || null,
+  });
 });
 
 app.post('/api/workspace/proxy', async (req, res) => {
   const body = req.body || {};
-  const activePack = resolveRequestDomainPack(req, body);
-  const tokensMap = await resolveMergedWorkspaceTokens(req, activePack);
+  const tenant = await resolveExpressTenantAuth(req, { minRole: body.confirmed ? 'member' : 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+  const activePack = resolveRequestDomainPack(req, body, tenant.workspaceId);
+  const tokensMap = await resolveMergedWorkspaceTokens(req, activePack, null, tenant.workspaceId);
   const usesBrokerHandles = Object.values(tokensMap || {}).some(v => typeof v === 'string' && v.startsWith('cap_ws_'));
+  const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
   try {
     const out = usesBrokerHandles && serverCredentialBroker?.isReady?.()
       ? await serverCredentialBroker.executeWorkspaceProxyAction({
@@ -4311,8 +4591,8 @@ app.post('/api/workspace/proxy', async (req, res) => {
         });
     return res.json(out);
   } catch (err) {
-    if (err?.slot && isWorkspaceAuthFailure(err?.status, err?.message) && localEdge?.markVaultedSlotExpiredAsync) {
-      void localEdge.markVaultedSlotExpiredAsync({
+    if (err?.slot && isWorkspaceAuthFailure(err?.status, err?.message) && wsCtx?.markVaultedSlotExpiredAsync) {
+      void wsCtx.markVaultedSlotExpiredAsync({
         packId: activePack?.id,
         slot: err.slot,
         reason: err.message,
@@ -4328,9 +4608,12 @@ app.all('/api/workspace/morning-brief', async (req, res) => {
     return res.status(405).json({ error: 'Use GET or POST' });
   }
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const activePack = resolveRequestDomainPack(req, body);
-  const tokensMap = await resolveMergedWorkspaceTokens(req, activePack);
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+  const activePack = resolveRequestDomainPack(req, body, tenant.workspaceId);
+  const tokensMap = await resolveMergedWorkspaceTokens(req, activePack, null, tenant.workspaceId);
   const usesBrokerHandles = Object.values(tokensMap || {}).some(v => typeof v === 'string' && v.startsWith('cap_ws_'));
+  const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
   let weakTopics = [];
   let recentMistakes = [];
   try {
@@ -4359,16 +4642,16 @@ app.all('/api/workspace/morning-brief', async (req, res) => {
           slotDefs: activePack?.workspaceSlots || null,
           pack: activePack || null,
         });
-    if (Array.isArray(brief?.authExpiredSlots) && brief.authExpiredSlots.length > 0 && localEdge?.markVaultedSlotExpiredAsync) {
+    if (Array.isArray(brief?.authExpiredSlots) && brief.authExpiredSlots.length > 0 && wsCtx?.markVaultedSlotExpiredAsync) {
       for (const expSlot of brief.authExpiredSlots) {
-        await localEdge.markVaultedSlotExpiredAsync({
+        await wsCtx.markVaultedSlotExpiredAsync({
           packId: activePack?.id,
           slot: expSlot,
           reason: brief?.slotSummaries?.[expSlot]?.error || 'Google Workspace access token expired (401)',
         }).catch(() => {});
       }
     }
-    return res.json({ ok: true, runtime: 'express', brief });
+    return res.json({ ok: true, runtime: 'express', workspaceId: tenant.workspaceId, brief });
   } catch (err) {
     return res.status(500).json({ error: String(err?.message || 'Morning brief failed') });
   }
@@ -4377,6 +4660,10 @@ app.all('/api/workspace/morning-brief', async (req, res) => {
 app.post('/api/browser/warm', async (req, res) => {
   const authCheck = authorizeExpressSandboxRequest(req);
   if (!authCheck.ok) return res.status(403).json({ error: authCheck.error });
+  const tenant = authCheck.mode === 'bearer'
+    ? { ok: true }
+    : await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   try {
     const warmed = await warmUpBrowserPool();
     return res.status(warmed.ok ? 200 : 503).json({
@@ -4389,7 +4676,12 @@ app.post('/api/browser/warm', async (req, res) => {
 });
 
 app.post('/api/browser/run', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   const body = req.body || {};
+  if (body.workspaceId && sanitizeTenantId(body.workspaceId) !== tenant.workspaceId) {
+    return res.status(403).json({ error: 'Workspace mismatch in browser request.' });
+  }
   const dlp = inspectOutboundPayloadDlp('web_browse_extract', body);
   if (dlp.blocked) {
     return res.status(403).json({ error: dlp.blockReason, dlpBlocked: true });
@@ -4401,7 +4693,7 @@ app.post('/api/browser/run', async (req, res) => {
         selector: String(body.selector || ''),
         sessionId: String(body.sessionId || ''),
         keepSession: Boolean(body.keepSession),
-        workspaceId: normalizeWorkspaceId(body.workspaceId || 'default'),
+        workspaceId: tenant.workspaceId,
         navigate: body.navigate,
         maxChars: Number(body.maxChars) || 12000,
         allowHttpFallback: Boolean(body.allowHttpFallback),
@@ -4434,7 +4726,12 @@ app.post('/api/browser/run', async (req, res) => {
 });
 
 app.post('/api/browser/step', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   const body = req.body || {};
+  if (body.workspaceId && sanitizeTenantId(body.workspaceId) !== tenant.workspaceId) {
+    return res.status(403).json({ error: 'Workspace mismatch in browser step.' });
+  }
   const dlp = inspectOutboundPayloadDlp('web_interactive_step', body);
   if (dlp.blocked) {
     return res.status(403).json({ error: dlp.blockReason, dlpBlocked: true });
@@ -4453,7 +4750,7 @@ app.post('/api/browser/step', async (req, res) => {
         deltaX: Number(body.deltaX || 0),
         deltaY: Number(body.deltaY || 0),
         sessionId: String(body.sessionId || ''),
-        workspaceId: normalizeWorkspaceId(body.workspaceId || 'default'),
+        workspaceId: tenant.workspaceId,
         navigate: body.navigate,
         value: body.value ?? body.text ?? '',
         approved: body.approved === true,
@@ -4482,6 +4779,8 @@ app.post('/api/browser/step', async (req, res) => {
 });
 
 app.post('/api/browser/preview', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   const body = req.body || {};
   const dlp = inspectOutboundPayloadDlp('web_browse_extract', body);
   if (dlp.blocked) {
@@ -4508,27 +4807,42 @@ app.post('/api/browser/preview', async (req, res) => {
   }
 });
 
-app.get('/api/browser/takeover', (_req, res) => {
-  res.json({ ok: true, runtime: 'express', sessions: browserSessionRuntime.listSessions() });
+app.get('/api/browser/takeover', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+  const sessions = browserSessionRuntime
+    .listSessions()
+    .filter(s => sanitizeTenantId(s.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) === tenant.workspaceId);
+  res.json({ ok: true, runtime: 'express', workspaceId: tenant.workspaceId, sessions });
 });
 
-app.get('/api/browser/takeover/:sessionId', (req, res) => {
+app.get('/api/browser/takeover/:sessionId', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   const session = browserSessionRuntime.getSessionPublicState(req.params.sessionId);
   if (!session) return res.status(404).json({ ok: false, error: 'Browser takeover session not found.' });
+  if (sanitizeTenantId(session.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    return res.status(403).json({ ok: false, error: 'Browser takeover session belongs to another workspace.' });
+  }
   return res.json({ ok: true, session });
 });
 
 app.post('/api/browser/takeover/open', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site browser takeover rejected.' });
   const body = req.body || {};
+  if (body.workspaceId && sanitizeTenantId(body.workspaceId) !== tenant.workspaceId) {
+    return res.status(403).json({ error: 'Workspace mismatch in browser takeover open.' });
+  }
   try {
     const session = await browserSessionRuntime.openOrParkSession({
       sessionId: body.sessionId || '',
       runId: body.runId || '',
       jobId: body.jobId || '',
       threadId: body.threadId || '',
-      workspaceId: normalizeWorkspaceId(body.workspaceId || 'default'),
+      workspaceId: tenant.workspaceId,
       url: String(body.url || ''),
       title: String(body.title || ''),
       controller: 'human',
@@ -4542,8 +4856,15 @@ app.post('/api/browser/takeover/open', async (req, res) => {
 
 // Privacy Mode action endpoint: strictly never logs or returns keystrokes or password values
 app.post('/api/browser/takeover/:sessionId/action', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site browser takeover action rejected.' });
+  const existing = browserSessionRuntime.getSessionPublicState(req.params.sessionId);
+  if (!existing) return res.status(404).json({ ok: false, error: 'Browser takeover session not found.' });
+  if (sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    return res.status(403).json({ ok: false, error: 'Browser takeover session belongs to another workspace.' });
+  }
   const body = req.body || {};
   try {
     const out = await browserSessionRuntime.performHumanAction(req.params.sessionId, {
@@ -4562,17 +4883,26 @@ app.post('/api/browser/takeover/:sessionId/action', async (req, res) => {
 });
 
 app.post('/api/browser/takeover/:sessionId/handback', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site browser handback rejected.' });
+  const existing = browserSessionRuntime.getSessionPublicState(req.params.sessionId);
+  if (!existing) return res.status(404).json({ ok: false, error: 'Browser takeover session not found.' });
+  if (sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    return res.status(403).json({ ok: false, error: 'Browser takeover session belongs to another workspace.' });
+  }
   try {
     const out = await browserSessionRuntime.handBackToAgent(req.params.sessionId);
     if (!out.ok) return res.status(404).json(out);
     const s = out.session;
     let resumedJob = null;
     if (s?.jobId && serverJobStore.getJob(s.jobId)?.status === 'paused_browser_takeover') {
+      const { keys: wsKeys } = await resolveEffectiveGeminiKeysForWorkspace(tenant.workspaceId);
       resumedJob = launchResumedExpressBackgroundJob(s.jobId, {
         appendUserPrompt: `Manual browser takeover complete at ${s.url || 'target portal'} (sessionId: ${s.sessionId}). Continue the task using the authenticated browser session.`,
         workspaceTokens: extractTransientWorkspaceTokens(req),
+        keys: wsKeys,
       });
     } else if (s?.runId && serverRunStore.getRun(s.runId)?.status === 'paused_browser_takeover') {
       serverRunStore.appendStep(s.runId, {
@@ -4591,27 +4921,44 @@ app.post('/api/browser/takeover/:sessionId/handback', async (req, res) => {
 });
 
 app.delete('/api/browser/takeover/:sessionId', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site browser close rejected.' });
+  const existing = browserSessionRuntime.getSessionPublicState(req.params.sessionId);
+  if (existing && sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    return res.status(403).json({ ok: false, error: 'Browser takeover session belongs to another workspace.' });
+  }
   const out = await browserSessionRuntime.closeSession(req.params.sessionId);
   return res.status(out.ok ? 200 : 404).json(out);
 });
 
 app.post('/api/project/chat', async (req, res) => {
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return res.status(503).json({
-      error: 'Server GEMINI_API_KEY is not configured. Configure GEMINI_API_KEY on the server or copy the grounded prompt to an external model.',
-      code: 'MISSING_API_KEY',
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+  const quotaCheck = await enforceTenantQuotaForRequest(tenant.workspaceId);
+  if (!quotaCheck.allowed) {
+    return res.status(quotaCheck.status).json({
+      error: quotaCheck.message,
+      code: quotaCheck.code,
     });
   }
+  const keys = quotaCheck.keys;
+  const wsId = tenant.workspaceId;
+  const wsCtx = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
+  const wsMcp = getMcpRegistryForWorkspace(wsId);
 
-  const activePack = resolveRequestDomainPack(req, req.body || {});
-  const workspaceTokens = await resolveMergedWorkspaceTokens(req, activePack);
-  const params = parseChatRequestParams(req.body || {}, {
-    workspaceTokens,
-    domainPackId: activePack.id,
-  });
+  const activePack = resolveRequestDomainPack(req, req.body || {}, wsId);
+  const workspaceTokens = await resolveMergedWorkspaceTokens(req, activePack, null, wsId);
+  const params = parseChatRequestParams(
+    { ...(req.body || {}), workspaceId: wsId, actorUserId: tenant.userId },
+    {
+      workspaceId: wsId,
+      actorUserId: tenant.userId,
+      workspaceTokens,
+      domainPackId: activePack.id,
+    }
+  );
   if (params.error) {
     return res.status(400).json({ error: params.error });
   }
@@ -4671,7 +5018,7 @@ app.post('/api/project/chat', async (req, res) => {
         },
         onToolApproval: ({ approval, loopState }) => {
           if (!aborted && !res.writableEnded && approval?.pendingToolAction?.approvalId) {
-            mcpRegistry.savePendingApproval(approval.pendingToolAction.approvalId, loopState);
+            wsMcp.savePendingApproval(approval.pendingToolAction.approvalId, { ...loopState, workspaceId: wsId, actorUserId: tenant.userId });
             const payload =
               approval.kind === 'client_tool_request'
                 ? { client_tool_request: approval, toolApproval: approval }
@@ -4687,7 +5034,7 @@ app.post('/api/project/chat', async (req, res) => {
 
   if (!aborted) {
     if (result.completed) {
-      if (gatheredText.trim() && localEdge?.kgStore) {
+      if (gatheredText.trim() && wsCtx?.kgStore) {
         try {
           const userMsg = [...(params.contents || [])].reverse().find(m => m.role === 'user')?.parts?.[0]?.text || '';
           const kgUp = extractGraphUpdatesFromChatTurn({
@@ -4700,7 +5047,7 @@ app.post('/api/project/chat', async (req, res) => {
             assistantText: gatheredText,
             nowMs: Date.now(),
           });
-          localEdge.kgStore.upsertGraphUpdates({ ...kgUp, nowMs: Date.now() });
+          wsCtx.kgStore.upsertGraphUpdates({ ...kgUp, nowMs: Date.now() });
         } catch {}
       }
       res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
@@ -4715,18 +5062,26 @@ app.post('/api/project/chat', async (req, res) => {
 });
 
 app.post('/api/project/chat/resume-tool', async (req, res) => {
-  const keys = getGeminiApiKeys();
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+  const wsId = tenant.workspaceId;
+  const { keys } = await resolveEffectiveGeminiKeysForWorkspace(wsId);
   if (!keys.length) {
     return res.status(503).json({
       error: 'Server GEMINI_API_KEY is not configured.',
       code: 'MISSING_API_KEY',
     });
   }
+  const wsMcp = getMcpRegistryForWorkspace(wsId);
   const body = req.body || {};
   const approvalId = String(body.approvalId || '').trim();
-  const pausedState = mcpRegistry.consumePendingApproval(approvalId);
+  const pausedState = wsMcp.consumePendingApproval(approvalId);
   if (!pausedState) {
     return res.status(404).json({ error: 'Pending tool approval session expired or was already resolved.' });
+  }
+  if (pausedState.workspaceId && sanitizeTenantId(pausedState.workspaceId, wsId) !== wsId) {
+    wsMcp.savePendingApproval(approvalId, pausedState);
+    return res.status(403).json({ error: 'Pending approval belongs to another workspace.' });
   }
 
   const pendingAct = pausedState?.pendingToolAction || {};
@@ -4742,7 +5097,7 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
     pendingAct?.hardBlocked ||
     pendingAct?.tainted
   );
-  const passkeyCount = localEdge?.getPasskeyCount?.() || 0;
+  const passkeyCount = localEdge?.getPasskeyCount?.(tenant.userId) || 0;
   const authVal = await validateAndAuthorizeToolApprovalCore({
     jobId: String(pausedState?.jobId || body.jobId || ''),
     expectedApprovalId: approvalId,
@@ -4757,7 +5112,7 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
     hasOriginOrReferer: Boolean(req.headers.origin || req.headers.referer),
   });
   if (!authVal.ok) {
-    mcpRegistry.savePendingApproval(approvalId, pausedState);
+    wsMcp.savePendingApproval(approvalId, pausedState);
     return res.status(authVal.status).json(authVal.body);
   }
 
@@ -4784,11 +5139,11 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
 
   let result = { completed: false, pausedForApproval: false, lastErr: null, meta: {} };
   try {
-    const resumePack = resolveActiveDomainPack(pausedState?.domainPackId || '');
-    const workspaceTokens = await resolveMergedWorkspaceTokens(req, resumePack);
+    const resumePack = resolveActiveDomainPack(pausedState?.domainPackId || '', wsId);
+    const workspaceTokens = await resolveMergedWorkspaceTokens(req, resumePack, null, wsId);
     result = await resumeServerChatAfterApproval({
       keys,
-      pausedState,
+      pausedState: { ...pausedState, workspaceId: wsId, actorUserId: tenant.userId },
       decision: {
         approved: Boolean(body.approved),
         credentialAuthorized: Boolean(isCredentialPause && body.approved),
@@ -4814,7 +5169,7 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
         },
         onToolApproval: ({ approval, loopState }) => {
           if (!aborted && !res.writableEnded && approval?.pendingToolAction?.approvalId) {
-            mcpRegistry.savePendingApproval(approval.pendingToolAction.approvalId, loopState);
+            wsMcp.savePendingApproval(approval.pendingToolAction.approvalId, { ...loopState, workspaceId: wsId, actorUserId: tenant.userId });
             const payload =
               approval.kind === 'client_tool_request'
                 ? { client_tool_request: approval, toolApproval: approval }
@@ -4840,13 +5195,25 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
 });
 
 app.post('/api/project/dispatch', async (req, res) => {
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return res.status(503).json({
-      error: 'Server GEMINI_API_KEY is not configured. Add GEMINI_API_KEY in Settings > Secrets, or use the manual Parallel Split launcher.',
-      code: 'MISSING_API_KEY',
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+  const quotaCheck = await enforceTenantQuotaForRequest(tenant.workspaceId);
+  if (!quotaCheck.allowed) {
+    return res.status(quotaCheck.status).json({
+      error: quotaCheck.message,
+      code: quotaCheck.code,
     });
   }
+  const keys = quotaCheck.keys;
+  const wsCooldownTracker = getCooldownTrackerForWorkspace(tenant.workspaceId);
+  const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
+  try {
+    wsCtx?.recordQuotaUsage?.({
+      kind: 'interactive',
+      model: normalizeRoutableModelId(req.body?.primaryModel || req.body?.model, DEFAULT_PRIMARY_TEXT_MODEL),
+      role: 'coordinator',
+    });
+  } catch {}
 
   const body = req.body || {};
   const goal = String(body.goal || '').trim().slice(0, 4000);
@@ -4918,7 +5285,7 @@ app.post('/api/project/dispatch', async (req, res) => {
     groundingBlock = '';
   }
 
-  const activePack = resolveRequestDomainPack(req, body);
+  const activePack = resolveRequestDomainPack(req, body, tenant.workspaceId);
   const systemInstruction = [
     `You are the ${activePack.persona?.coordinatorRoleLabel || 'Project Coordinator'} for a ${activePack.name || 'curated knowledge'} workspace.`,
     'Decompose the user\'s objective into 2 to 4 focused, non-overlapping parallel worker tasks that can execute independently at the same time.',
@@ -4939,12 +5306,12 @@ app.post('/api/project/dispatch', async (req, res) => {
   const attempts = buildTextModelAttemptSequence({
     keys,
     workerOffset: 0,
-    preferredKeyIndex: serverCooldownTracker.getPreferredKeyIndex(),
+    preferredKeyIndex: wsCooldownTracker.getPreferredKeyIndex(),
     primaryModel: requestedPrimaryModel,
     fallbackModels: roleFallbackModels,
-    skippedModels: getSkippedModels(),
-    cooldownPairs: getCooldownPairs(),
-    disabledKeys: getDisabledKeySet(keys),
+    skippedModels: wsCooldownTracker.getSkippedModels(),
+    cooldownPairs: wsCooldownTracker.getCooldownPairs(),
+    disabledKeys: wsCooldownTracker.getDisabledKeySet(keys),
   });
   const requestDisabledKeys = new Set();
   let primaryTimeoutCount = 0;
@@ -5053,7 +5420,7 @@ app.post('/api/project/dispatch', async (req, res) => {
         }
       }
       clearTimeout(attemptTimer);
-      serverCooldownTracker.markSuccess(step.idx);
+      wsCooldownTracker.markSuccess(step.idx);
       const parsed = JSON.parse((resp.text || '{}').trim());
       const rawTasks = Array.isArray(parsed.tasks) ? parsed.tasks : [];
       const tasks = rawTasks
@@ -5094,15 +5461,15 @@ app.post('/api/project/dispatch', async (req, res) => {
               !requestDisabledKeys.has(a.idx)
           );
         if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
-          markModelUnavailable(step.model);
+          wsCooldownTracker.markModelUnavailable(step.model);
         }
       } else if (isKeyAuthOrDisabledError(finalErr)) {
-        markKeyDisabled(step.idx);
+        wsCooldownTracker.markKeyDisabled(step.idx);
         requestDisabledKeys.add(step.idx);
       } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
-        markFallbackOverloaded(step.model);
+        wsCooldownTracker.markFallbackOverloaded(step.model);
       } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
-        markPairCooldown(step.model, step.idx);
+        wsCooldownTracker.markPairCooldown(step.model, step.idx);
       }
 
       let nextPos = -1;
@@ -5116,7 +5483,7 @@ app.post('/api/project/dispatch', async (req, res) => {
       }
       if (nextPos === -1) break;
 
-      serverCooldownTracker.setPreferredKeyIndex(attempts[nextPos].idx);
+      wsCooldownTracker.setPreferredKeyIndex(attempts[nextPos].idx);
       pos = nextPos - 1;
     } finally {
       clearTimeout(attemptTimer);
@@ -5137,16 +5504,22 @@ app.post('/api/project/dispatch', async (req, res) => {
 });
 
 app.post('/api/project/synthesize', async (req, res) => {
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return res.status(503).json({
-      error: 'Server GEMINI_API_KEY is not configured. Copy the grounded synthesis prompt or paste an external reply.',
-      code: 'MISSING_API_KEY',
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+  const quotaCheck = await enforceTenantQuotaForRequest(tenant.workspaceId);
+  if (!quotaCheck.allowed) {
+    return res.status(quotaCheck.status).json({
+      error: quotaCheck.message,
+      code: quotaCheck.code,
     });
   }
+  const keys = quotaCheck.keys;
 
-  const activePack = resolveRequestDomainPack(req, req.body || {});
-  const params = parseSynthesizeRequestParams({ ...(req.body || {}), domainPackId: activePack.id });
+  const activePack = resolveRequestDomainPack(req, req.body || {}, tenant.workspaceId);
+  const params = parseSynthesizeRequestParams(
+    { ...(req.body || {}), workspaceId: tenant.workspaceId, domainPackId: activePack.id },
+    { workspaceId: tenant.workspaceId, domainPackId: activePack.id }
+  );
   if (params.error) {
     return res.status(400).json({ error: params.error });
   }
@@ -5231,7 +5604,15 @@ function executeExpressBackgroundJob({
   onSettled = null,
   workspaceTokens = {},
   jobController = null,
+  workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
+  actorUserId = DEFAULT_OWNER_USER_ID,
 } = {}) {
+  const cleanWs = sanitizeTenantId(
+    workspaceId || params?.workspaceId || body?.workspaceId || durableRun?.workspaceId || job?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
+    DEFAULT_PERSONAL_WORKSPACE_ID
+  );
+  const cleanActor = String(actorUserId || params?.actorUserId || durableRun?.actorUserId || DEFAULT_OWNER_USER_ID);
+  const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs) || localEdge;
   const ctrl = jobController || new AbortController();
   const jobSignal = serverJobStore.getAbortSignal(job.jobId) || ctrl.signal;
   activeExpressJobControllers.set(job.jobId, ctrl);
@@ -5244,9 +5625,12 @@ function executeExpressBackgroundJob({
   const titleForNotif = String(body.threadTitle || 'Background Worker').slice(0, 80);
   const kind = job.kind === 'synthesize' ? 'synthesize' : 'chat';
   job.runId = durableRun.runId;
+  job.workspaceId = cleanWs;
   params.jobId = job.jobId;
   params.runId = durableRun.runId;
   params.threadId = threadIdForNotif;
+  params.workspaceId = cleanWs;
+  params.actorUserId = cleanActor;
 
   void (async () => {
     let pausedByApproval = false;
@@ -5256,11 +5640,21 @@ function executeExpressBackgroundJob({
     let currentRound = 0;
     let latestCompactionSummary = '';
     try {
-      const bgPack = resolveActiveDomainPack(body.domainPackId || params.domainPackId || '');
-      params.workspaceTokens = await resolveMergedWorkspaceTokens(null, bgPack, params.workspaceTokens || workspaceTokens);
+      const effectiveKeys = Array.isArray(keys) && keys.length
+        ? keys
+        : (await resolveEffectiveGeminiKeysForWorkspace(cleanWs)).keys;
+      if (!effectiveKeys.length) {
+        const missingMsg = 'Server GEMINI_API_KEY is not configured and workspace has no BYOK key.';
+        serverJobStore.failJob(job.jobId, missingMsg);
+        serverRunStore.updateRunState(durableRun.runId, 'failed', { error: missingMsg });
+        if (onSettled) onSettled({ fullText: '', toolCalls: [], error: missingMsg });
+        return;
+      }
+      const bgPack = resolveActiveDomainPack(body.domainPackId || params.domainPackId || '', cleanWs);
+      params.workspaceTokens = await resolveMergedWorkspaceTokens(null, bgPack, params.workspaceTokens || workspaceTokens, cleanWs);
       const runner = kind === 'synthesize' ? runServerSynthesizeCascade : runServerChatCascade;
       const result = await runner({
-        keys,
+        keys: effectiveKeys,
         params,
         isAborted: () => Boolean(jobSignal?.aborted),
         registerController: c => {
@@ -5302,7 +5696,7 @@ function executeExpressBackgroundJob({
           onRoundCheckpoint: cp => {
             currentRound = Number(cp?.round || currentRound + 1);
             if (typeof cp?.compactionSummary === 'string') latestCompactionSummary = cp.compactionSummary;
-            const enrichedCp = { ...cp, partialText: gatheredText, toolCalls: gatheredTools, compactionSummary: latestCompactionSummary };
+            const enrichedCp = { ...cp, partialText: gatheredText, toolCalls: gatheredTools, compactionSummary: latestCompactionSummary, workspaceId: cleanWs, actorUserId: cleanActor };
             serverJobStore.checkpointJob(job.jobId, enrichedCp);
             serverRunStore.updateRunState(durableRun.runId, 'running', {
               currentRound,
@@ -5321,13 +5715,14 @@ function executeExpressBackgroundJob({
               sessionId: sessId,
               runId: durableRun.runId,
               jobId: job.jobId,
+              workspaceId: cleanWs,
               url: takeover?.url || '',
               title: takeover?.title || '',
               reason: takeover?.loginWall?.reason || 'login_or_2fa_wall',
               summary: `Paused at login/2FA wall (${takeover?.url || 'portal'}). Take Control to authenticate.`,
               runtime: 'express',
             };
-            const pausedCp = takeover?.checkpoint ? { ...takeover.checkpoint, partialText: gatheredText, toolCalls: gatheredTools } : null;
+            const pausedCp = takeover?.checkpoint ? { ...takeover.checkpoint, partialText: gatheredText, toolCalls: gatheredTools, workspaceId: cleanWs, actorUserId: cleanActor } : null;
             serverJobStore.pauseJobForBrowserTakeover(job.jobId, {
               pendingToolAction: pendingAction,
               checkpoint: pausedCp,
@@ -5347,7 +5742,7 @@ function executeExpressBackgroundJob({
               compactionSummary: latestCompactionSummary,
               checkpoint: pausedCp,
             });
-            localEdge?.triggerBrowserTakeoverAlert?.({
+            wsCtx?.triggerBrowserTakeoverAlert?.({
               sessionId: sessId,
               runId: durableRun.runId,
               jobId: job.jobId,
@@ -5360,9 +5755,11 @@ function executeExpressBackgroundJob({
           },
           onToolApproval: ({ approval, loopState }) => {
             pausedByApproval = true;
-            const pendingAction = { ...approval.pendingToolAction, jobId: job.jobId, runId: durableRun.runId, runtime: 'express' };
+            const pendingAction = { ...approval.pendingToolAction, jobId: job.jobId, runId: durableRun.runId, workspaceId: cleanWs, runtime: 'express' };
             const enrichedLoopState = {
               ...(loopState || {}),
+              workspaceId: cleanWs,
+              actorUserId: cleanActor,
               partialText: gatheredText,
               toolCalls: gatheredTools,
               compactionSummary: loopState?.compactionSummary || latestCompactionSummary,
@@ -5385,7 +5782,7 @@ function executeExpressBackgroundJob({
               compactionSummary: enrichedLoopState.compactionSummary || '',
               checkpoint: enrichedLoopState,
             });
-            localEdge?.addNotification({
+            wsCtx?.addNotification?.({
               kind: 'worker_waiting',
               threadId: threadIdForNotif,
               title: `Approval Needed · ${titleForNotif}`,
@@ -5394,6 +5791,7 @@ function executeExpressBackgroundJob({
                 jobId: job.jobId,
                 approvalId: pendingAction.approvalId || '',
                 runId: durableRun.runId,
+                workspaceId: cleanWs,
                 toolName: pendingAction.rawToolName || pendingAction.toolName || '',
                 summary: pendingAction.summary || approval?.question || '',
                 pendingToolAction: pendingAction,
@@ -5427,8 +5825,15 @@ function executeExpressBackgroundJob({
           pendingToolAction: null,
           compactionSummary: result.compactionSummary || latestCompactionSummary,
         });
+        try {
+          wsCtx?.recordQuotaUsage?.({
+            kind: kind === 'synthesize' ? 'synthesize' : (routineId ? 'routine' : 'chat'),
+            model: result.meta?.model || params.requestedPrimaryModel,
+            tokensEst: Math.max(200, Math.round(gatheredText.length / 4)),
+          });
+        } catch {}
         if (gatheredText && gatheredText.trim()) {
-          localEdge?.addOutboxItem({
+          wsCtx?.addOutboxItem?.({
             kind: routineId ? 'routine' : kind === 'synthesize' ? 'synthesize' : 'study',
             title: titleForNotif ? `${titleForNotif} Deliverable` : 'Study Deliverable',
             summary: gatheredText.slice(0, 240).replace(/\s+/g, ' ') || 'Background study task finished.',
@@ -5440,7 +5845,7 @@ function executeExpressBackgroundJob({
             priority: 'normal',
           });
         }
-        if (!routineId && gatheredText && gatheredText.trim() && localEdge?.kgStore) {
+        if (!routineId && gatheredText && gatheredText.trim() && wsCtx?.kgStore) {
           try {
             const userMsg = [...(params?.contents || [])].reverse().find(m => m.role === 'user')?.parts?.[0]?.text || String(params?.promptText || '');
             const kgUp = extractGraphUpdatesFromChatTurn({
@@ -5453,13 +5858,13 @@ function executeExpressBackgroundJob({
               assistantText: gatheredText,
               nowMs: Date.now(),
             });
-            localEdge.kgStore.upsertGraphUpdates({ ...kgUp, nowMs: Date.now() });
+            wsCtx.kgStore.upsertGraphUpdates({ ...kgUp, nowMs: Date.now() });
           } catch {}
         }
         if (onSettled) {
           onSettled({ fullText: gatheredText, toolCalls: gatheredTools, meta: result.meta, error: '' });
         } else {
-          localEdge?.addNotification({
+          wsCtx?.addNotification?.({
             kind: 'worker_ready',
             threadId: threadIdForNotif,
             title: `Ready · ${titleForNotif}`,
@@ -5481,7 +5886,7 @@ function executeExpressBackgroundJob({
         if (onSettled) {
           onSettled({ fullText: gatheredText, toolCalls: gatheredTools, error: msg });
         } else {
-          localEdge?.addNotification({
+          wsCtx?.addNotification?.({
             kind: 'worker_error',
             threadId: threadIdForNotif,
             title: `Failed · ${titleForNotif}`,
@@ -5506,19 +5911,22 @@ function executeExpressBackgroundJob({
 }
 
 function launchQueuedExpressBackgroundJob(queuedRun) {
-  const keys = getGeminiApiKeys();
-  if (!keys.length || !queuedRun) return null;
+  if (!queuedRun) return null;
   const payload = queuedRun.queuedPayload || {};
   const body = payload.body || {};
   const opts = payload.opts || {};
+  const cleanWs = sanitizeTenantId(queuedRun.workspaceId || body.workspaceId || opts.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+  const actorUserId = String(opts.actorUserId || body.actorUserId || DEFAULT_OWNER_USER_ID);
   const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
   const params = kind === 'synthesize'
-    ? parseSynthesizeRequestParams(body)
-    : parseChatRequestParams(body, {
+    ? parseSynthesizeRequestParams({ ...body, workspaceId: cleanWs })
+    : parseChatRequestParams({ ...body, workspaceId: cleanWs }, {
         workspaceTokens: opts.workspaceTokens || {},
         routineId: opts.routineId || '',
         isAutonomous: Boolean(opts.isAutonomous),
         isBackground: true,
+        workspaceId: cleanWs,
+        actorUserId,
       });
   if (params.error) {
     serverRunStore.updateRunState(queuedRun.runId, 'failed', { error: params.error, queuedPayload: null });
@@ -5534,6 +5942,7 @@ function launchQueuedExpressBackgroundJob(queuedRun) {
   } else {
     job = serverJobStore.createJob({
       jobId: queuedRun.jobId || undefined,
+      workspaceId: cleanWs,
       kind,
       requestedThinkingLevel: params.requestedLevel,
       primaryModel: params.requestedPrimaryModel,
@@ -5548,34 +5957,35 @@ function launchQueuedExpressBackgroundJob(queuedRun) {
     durableRun: updatedRun,
     body,
     params,
-    keys,
+    keys: getGeminiApiKeys(),
     routineId: opts.routineId || '',
     workspaceTokens: opts.workspaceTokens || {},
     jobController: ctrl,
+    workspaceId: cleanWs,
+    actorUserId,
   });
   return job;
 }
 
 function drainExpressRunQueue() {
   try {
-    const keys = getGeminiApiKeys();
-    if (!keys.length) return;
     const candidates = serverRunStore.selectNextRunnable({ maxConcurrent: MAX_CONCURRENT_RUNS });
     for (const run of candidates) {
+      const cleanWs = sanitizeTenantId(run.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
       if (run.status === 'paused_resumable' && run.jobId) {
         if (serverJobStore.getJob(run.jobId)) {
-          launchResumedExpressBackgroundJob(run.jobId, {});
+          launchResumedExpressBackgroundJob(run.jobId, { workspaceId: cleanWs });
         } else if (run.checkpoint) {
-          // Ensure job exists in serverJobStore when hydrating purely from agent_runs
           const created = serverJobStore.createJob({
             jobId: run.jobId,
+            workspaceId: cleanWs,
             kind: run.kind,
             requestedThinkingLevel: run.checkpoint?.requestedLevel || 'HIGH',
             primaryModel: run.modelUsed || run.checkpoint?.model || DEFAULT_PRIMARY_TEXT_MODEL,
             status: 'queued',
           });
           serverJobStore.checkpointJob(created.jobId, run.checkpoint);
-          launchResumedExpressBackgroundJob(created.jobId, {});
+          launchResumedExpressBackgroundJob(created.jobId, { workspaceId: cleanWs });
         }
       } else if (run.status === 'queued') {
         launchQueuedExpressBackgroundJob(run);
@@ -5584,9 +5994,23 @@ function drainExpressRunQueue() {
   } catch {}
 }
 
-function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = false, onSettled = null, workspaceTokens = {} } = {}) {
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
+function startExpressBackgroundJob(
+  body = {},
+  {
+    routineId = '',
+    isAutonomous = false,
+    onSettled = null,
+    workspaceTokens = {},
+    workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
+    actorUserId = DEFAULT_OWNER_USER_ID,
+    keys: providedKeys = null,
+  } = {}
+) {
+  const cleanWs = sanitizeTenantId(workspaceId || body.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+  const cleanActor = String(actorUserId || body.actorUserId || DEFAULT_OWNER_USER_ID);
+  const keys = Array.isArray(providedKeys) && providedKeys.length ? providedKeys : getGeminiApiKeys();
+  const hasPotentialByok = Boolean(body.allowByokResolve || (cleanWs && localEdge?.authService));
+  if (!keys.length && !hasPotentialByok) {
     return {
       errorStatus: 503,
       error: 'Server GEMINI_API_KEY is not configured for background jobs. Configure an Edge Job Relay URL or turn off Background mode.',
@@ -5596,8 +6020,15 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
 
   const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
   const params = kind === 'synthesize'
-    ? parseSynthesizeRequestParams(body)
-    : parseChatRequestParams(body, { workspaceTokens, routineId, isAutonomous, isBackground: true });
+    ? parseSynthesizeRequestParams({ ...body, workspaceId: cleanWs })
+    : parseChatRequestParams({ ...body, workspaceId: cleanWs }, {
+        workspaceTokens,
+        routineId,
+        isAutonomous,
+        isBackground: true,
+        workspaceId: cleanWs,
+        actorUserId: cleanActor,
+      });
 
   if (params.error) {
     return { errorStatus: 400, error: params.error };
@@ -5612,6 +6043,7 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
   const jobController = new AbortController();
   const job = serverJobStore.createJob({
     jobId: body.clientJobId,
+    workspaceId: cleanWs,
     kind,
     requestedThinkingLevel: params.requestedLevel,
     primaryModel: params.requestedPrimaryModel,
@@ -5624,7 +6056,7 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
     runId: isValidAgentRunId(body.runId) ? body.runId : `run-${job.jobId}`,
     jobId: job.jobId,
     threadId: threadIdForNotif,
-    workspaceId: params.workspaceId || 'default',
+    workspaceId: cleanWs,
     kind,
     sandboxMode: params.sandboxMode || 'cloud_vm',
     modelUsed: params.requestedPrimaryModel,
@@ -5632,7 +6064,7 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
     maxSteps: params.maxRounds || DEFAULT_MAX_RUN_STEPS,
     sliceRounds: params.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
     queuedPayload: shouldQueue
-      ? { body, opts: { routineId, isAutonomous, workspaceTokens } }
+      ? { body, opts: { routineId, isAutonomous, workspaceTokens, workspaceId: cleanWs, actorUserId: cleanActor } }
       : null,
   });
   job.runId = durableRun.runId;
@@ -5651,26 +6083,38 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
     onSettled,
     workspaceTokens,
     jobController,
+    workspaceId: cleanWs,
+    actorUserId: cleanActor,
   });
 
   return { ok: true, queued: false, job };
 }
 
-function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', workspaceTokens = {} } = {}) {
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return { errorStatus: 503, error: 'Server GEMINI_API_KEY is not configured.' };
-  }
+function launchResumedExpressBackgroundJob(
+  jobId,
+  {
+    appendUserPrompt = '',
+    workspaceTokens = {},
+    workspaceId = '',
+    actorUserId = DEFAULT_OWNER_USER_ID,
+    keys: providedKeys = null,
+  } = {}
+) {
   const ctrl = new AbortController();
   const resumed = serverJobStore.resumeJobFromPause(jobId, ctrl);
   if (!resumed || !resumed.pausedLoopState) {
     return { errorStatus: 404, error: 'Background job is not paused in a resumable state.' };
   }
   const cp = resumed.pausedLoopState;
+  const cleanWs = sanitizeTenantId(workspaceId || cp.workspaceId || resumed.job?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+  const cleanActor = String(actorUserId || cp.actorUserId || DEFAULT_OWNER_USER_ID);
+  const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs) || localEdge;
   const runId = cp.runId || `run-${jobId}`;
   const hasDurableRun = Boolean(serverRunStore.getRun(runId));
   const resumedState = {
     ...cp,
+    workspaceId: cleanWs,
+    actorUserId: cleanActor,
     pendingCall: null,
     remainingCalls: [],
     completedResponseParts: [],
@@ -5705,10 +6149,19 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
     let currentRound = Number(cp.round || 0);
     let latestCompactionSummary = String(cp.compactionSummary || '');
     try {
-      const cpPack = resolveActiveDomainPack(cp?.domainPackId || '');
-      const mergedWorkspaceTokens = await resolveMergedWorkspaceTokens(null, cpPack, workspaceTokens);
+      const effectiveKeys = Array.isArray(providedKeys) && providedKeys.length
+        ? providedKeys
+        : (await resolveEffectiveGeminiKeysForWorkspace(cleanWs)).keys;
+      if (!effectiveKeys.length) {
+        const missingMsg = 'Server GEMINI_API_KEY is not configured and workspace has no BYOK key.';
+        serverJobStore.failJob(jobId, missingMsg);
+        if (hasDurableRun) serverRunStore.updateRunState(runId, 'failed', { error: missingMsg, text: gatheredText });
+        return;
+      }
+      const cpPack = resolveActiveDomainPack(cp?.domainPackId || '', cleanWs);
+      const mergedWorkspaceTokens = await resolveMergedWorkspaceTokens(null, cpPack, workspaceTokens, cleanWs);
       const result = await resumeServerChatAfterApproval({
-        keys,
+        keys: effectiveKeys,
         pausedState: resumedState,
         decision: { approved: true },
         workspaceTokens: mergedWorkspaceTokens,
@@ -5742,7 +6195,7 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
           onRoundCheckpoint: nextCp => {
             currentRound = Number(nextCp?.round || currentRound + 1);
             if (typeof nextCp?.compactionSummary === 'string') latestCompactionSummary = nextCp.compactionSummary;
-            const enrichedCp = { ...nextCp, partialText: gatheredText, toolCalls: gatheredTools, compactionSummary: latestCompactionSummary };
+            const enrichedCp = { ...nextCp, workspaceId: cleanWs, actorUserId: cleanActor, partialText: gatheredText, toolCalls: gatheredTools, compactionSummary: latestCompactionSummary };
             serverJobStore.checkpointJob(jobId, enrichedCp);
             if (hasDurableRun) {
               serverRunStore.updateRunState(runId, 'running', {
@@ -5763,13 +6216,14 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
               sessionId: sessId,
               runId,
               jobId,
+              workspaceId: cleanWs,
               url: takeover?.url || '',
               title: takeover?.title || '',
               reason: takeover?.loginWall?.reason || 'login_or_2fa_wall',
               summary: `Paused at login/2FA wall (${takeover?.url || 'portal'}).`,
               runtime: 'express',
             };
-            const pausedCp = takeover?.checkpoint ? { ...takeover.checkpoint, partialText: gatheredText, toolCalls: gatheredTools } : null;
+            const pausedCp = takeover?.checkpoint ? { ...takeover.checkpoint, workspaceId: cleanWs, actorUserId: cleanActor, partialText: gatheredText, toolCalls: gatheredTools } : null;
             serverJobStore.pauseJobForBrowserTakeover(jobId, { pendingToolAction: pendingAction, checkpoint: pausedCp });
             if (hasDurableRun) {
               serverRunStore.appendStep(runId, {
@@ -5787,7 +6241,7 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
                 checkpoint: pausedCp,
               });
             }
-            localEdge?.triggerBrowserTakeoverAlert?.({
+            wsCtx?.triggerBrowserTakeoverAlert?.({
               sessionId: sessId,
               runId,
               jobId,
@@ -5800,9 +6254,11 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
           },
           onToolApproval: ({ approval, loopState }) => {
             pausedAgain = true;
-            const pendingAction = { ...approval.pendingToolAction, jobId, runId, runtime: 'express' };
+            const pendingAction = { ...approval.pendingToolAction, jobId, runId, workspaceId: cleanWs, runtime: 'express' };
             const enrichedLoopState = {
               ...(loopState || {}),
+              workspaceId: cleanWs,
+              actorUserId: cleanActor,
               partialText: gatheredText,
               toolCalls: gatheredTools,
               compactionSummary: loopState?.compactionSummary || latestCompactionSummary,
@@ -5824,7 +6280,7 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
                 checkpoint: enrichedLoopState,
               });
             }
-            localEdge?.addNotification({
+            wsCtx?.addNotification?.({
               kind: 'worker_waiting',
               threadId: cp.threadId || '',
               title: 'Approval Needed',
@@ -5833,6 +6289,7 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
                 jobId,
                 approvalId: pendingAction.approvalId || '',
                 runId,
+                workspaceId: cleanWs,
                 toolName: pendingAction.rawToolName || pendingAction.toolName || '',
                 summary: pendingAction.summary || approval?.question || '',
                 pendingToolAction: pendingAction,
@@ -5860,7 +6317,14 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
             compactionSummary: result.compactionSummary || latestCompactionSummary,
           });
         }
-        localEdge?.addNotification({
+        try {
+          wsCtx?.recordQuotaUsage?.({
+            kind: 'chat',
+            model: result.meta?.model || cp.model || DEFAULT_PRIMARY_TEXT_MODEL,
+            tokensEst: Math.max(150, Math.round(gatheredText.length / 4)),
+          });
+        } catch {}
+        wsCtx?.addNotification?.({
           kind: 'worker_ready',
           threadId: cp.threadId || '',
           title: 'Resumed Run Completed',
@@ -5886,11 +6350,25 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
   return { ok: true, job: resumed.job };
 }
 
-app.post('/api/project/jobs', (req, res) => {
-  const activePack = resolveRequestDomainPack(req, req.body || {});
-  const out = startExpressBackgroundJob({ ...(req.body || {}), domainPackId: activePack.id }, {
-    workspaceTokens: extractTransientWorkspaceTokens(req),
+app.post('/api/project/jobs', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const quota = await enforceTenantQuotaForRequest(tenant.workspaceId, {
+    isAutonomous: Boolean(req.body?.isAutonomous),
   });
+  if (!quota.allowed) {
+    return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
+  }
+  const activePack = resolveRequestDomainPack(req, req.body || {}, tenant.workspaceId);
+  const out = startExpressBackgroundJob(
+    { ...(req.body || {}), domainPackId: activePack.id, workspaceId: tenant.workspaceId },
+    {
+      workspaceTokens: extractTransientWorkspaceTokens(req),
+      workspaceId: tenant.workspaceId,
+      actorUserId: tenant.userId,
+      keys: quota.keys,
+    }
+  );
   if (out.errorStatus) {
     return res.status(out.errorStatus).json({ error: out.error, ...(out.code ? { code: out.code } : {}) });
   }
@@ -5901,14 +6379,27 @@ app.post('/api/project/jobs', (req, res) => {
   });
 });
 
-app.post('/api/project/jobs/:jobId/resume', (req, res) => {
+app.post('/api/project/jobs/:jobId/resume', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const jobId = String(req.params.jobId || '').trim();
   if (!isValidBackgroundJobId(jobId)) {
     return res.status(400).json({ error: 'Invalid jobId format' });
   }
+  const existing = serverJobStore.getJob(jobId);
+  if (existing && sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    return res.status(403).json({ error: 'Background job belongs to another workspace.' });
+  }
+  const quota = await enforceTenantQuotaForRequest(tenant.workspaceId);
+  if (!quota.allowed) {
+    return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
+  }
   const out = launchResumedExpressBackgroundJob(jobId, {
     appendUserPrompt: String(req.body?.prompt || ''),
     workspaceTokens: extractTransientWorkspaceTokens(req),
+    workspaceId: tenant.workspaceId,
+    actorUserId: tenant.userId,
+    keys: quota.keys,
   });
   if (out.errorStatus) {
     return res.status(out.errorStatus).json({ error: out.error });
@@ -5917,19 +6408,30 @@ app.post('/api/project/jobs/:jobId/resume', (req, res) => {
 });
 
 app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return res.status(503).json({ error: 'Server GEMINI_API_KEY is not configured.', code: 'MISSING_API_KEY' });
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const pushToken = String(req.get('x-push-action-token') || body.actionToken || '').trim();
+  let tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok && !pushToken) {
+    return res.status(tenant.status || 401).json({ error: tenant.error });
   }
   const jobId = String(req.params.jobId || '').trim();
   if (!isValidBackgroundJobId(jobId)) {
     return res.status(400).json({ error: 'Invalid jobId format' });
   }
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
   const existingJob = serverJobStore.getJob(jobId);
   if (!existingJob || existingJob.status !== 'waiting_approval') {
     return res.status(404).json({ error: 'Background job not waiting for tool approval' });
   }
+  const jobWsId = sanitizeTenantId(existingJob.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+  if (tenant.ok && jobWsId !== tenant.workspaceId) {
+    return res.status(403).json({ error: 'Background job belongs to another workspace.' });
+  }
+  const effectiveKeys = (await resolveEffectiveGeminiKeysForWorkspace(jobWsId)).keys;
+  if (!effectiveKeys.length) {
+    return res.status(503).json({ error: 'Server GEMINI_API_KEY is not configured and workspace has no BYOK key.', code: 'MISSING_API_KEY' });
+  }
+  const wsCtx = localEdge?.getWorkspaceContext?.(jobWsId) || localEdge;
+  const actorUserId = tenant.ok ? tenant.userId : String(existingJob.pausedLoopState?.actorUserId || DEFAULT_OWNER_USER_ID);
   const pendingAct = existingJob.pendingToolAction || {};
   const expectedApprovalId = String(pendingAct.approvalId || '').trim();
   if (body.approvalId && expectedApprovalId && String(body.approvalId).trim() !== expectedApprovalId) {
@@ -5955,11 +6457,11 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
     pendingToolName: pendingAct.toolName || pendingAct.rawToolName || '',
     pendingArgDigestSha256: String(pendingAct.argDigestSha256 || ''),
     requiresPasskey,
-    passkeyCount: localEdge?.getPasskeyCount?.() || 0,
+    passkeyCount: localEdge?.getPasskeyCount?.(actorUserId) || 0,
     verifyPasskey: (assertion, meta) => localEdge.verifyActionApprovalPasskey(req, assertion, meta),
-    pushToken: String(req.get('x-push-action-token') || body.actionToken || '').trim(),
-    verifyAndConsumePushActionToken: localEdge?.verifyAndConsumePushActionToken
-      ? (token, opts) => localEdge.verifyAndConsumePushActionToken(token, opts)
+    pushToken,
+    verifyAndConsumePushActionToken: wsCtx?.verifyAndConsumePushActionToken
+      ? (token, opts) => wsCtx.verifyAndConsumePushActionToken(token, opts)
       : null,
     verifySameOrigin: () => verifyExpressSameOrigin(req),
     hasOriginOrReferer: Boolean(req.headers.origin || req.headers.referer),
@@ -5976,6 +6478,7 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
   const hasDurableRun = Boolean(serverRunStore.getRun(runId));
   localEdge?.emitBroadcast?.({
     type: 'approval_resolved',
+    workspaceId: jobWsId,
     jobId,
     approvalId: expectedApprovalId || String(body.approvalId || ''),
     threadId: resumed.pausedLoopState?.threadId || '',
@@ -6006,11 +6509,11 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
     let currentRound = Number(resumed.pausedLoopState?.round || 0);
     let latestCompactionSummary = String(resumed.pausedLoopState?.compactionSummary || '');
     try {
-      const pausedPack = resolveActiveDomainPack(resumed.pausedLoopState?.domainPackId || '');
-      const mergedWorkspaceTokens = await resolveMergedWorkspaceTokens(req, pausedPack);
+      const pausedPack = resolveActiveDomainPack(resumed.pausedLoopState?.domainPackId || '', jobWsId);
+      const mergedWorkspaceTokens = await resolveMergedWorkspaceTokens(req, pausedPack, {}, jobWsId);
       const result = await resumeServerChatAfterApproval({
-        keys,
-        pausedState: resumed.pausedLoopState,
+        keys: effectiveKeys,
+        pausedState: { ...resumed.pausedLoopState, workspaceId: jobWsId, actorUserId },
         decision: {
           approved: Boolean(body.approved),
           credentialAuthorized: Boolean(isCredentialPause && body.approved),
@@ -6059,7 +6562,7 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
           onRoundCheckpoint: cp => {
             currentRound = Number(cp?.round || currentRound + 1);
             if (typeof cp?.compactionSummary === 'string') latestCompactionSummary = cp.compactionSummary;
-            const enrichedCp = { ...cp, partialText: gatheredText, toolCalls: gatheredTools, compactionSummary: latestCompactionSummary };
+            const enrichedCp = { ...cp, workspaceId: jobWsId, actorUserId, partialText: gatheredText, toolCalls: gatheredTools, compactionSummary: latestCompactionSummary };
             serverJobStore.checkpointJob(jobId, enrichedCp);
             if (hasDurableRun) {
               serverRunStore.updateRunState(runId, 'running', {
@@ -6080,13 +6583,14 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
               sessionId: sessId,
               runId,
               jobId,
+              workspaceId: jobWsId,
               url: takeover?.url || '',
               title: takeover?.title || '',
               reason: takeover?.loginWall?.reason || 'login_or_2fa_wall',
               summary: `Paused at login/2FA wall (${takeover?.url || 'portal'}).`,
               runtime: 'express',
             };
-            const pausedCp = takeover?.checkpoint ? { ...takeover.checkpoint, partialText: gatheredText, toolCalls: gatheredTools } : null;
+            const pausedCp = takeover?.checkpoint ? { ...takeover.checkpoint, workspaceId: jobWsId, actorUserId, partialText: gatheredText, toolCalls: gatheredTools } : null;
             serverJobStore.pauseJobForBrowserTakeover(jobId, { pendingToolAction: pendingAction, checkpoint: pausedCp });
             if (hasDurableRun) {
               serverRunStore.updateRunState(runId, 'paused_browser_takeover', {
@@ -6097,7 +6601,7 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
                 checkpoint: pausedCp,
               });
             }
-            localEdge?.triggerBrowserTakeoverAlert?.({
+            wsCtx?.triggerBrowserTakeoverAlert?.({
               sessionId: sessId,
               runId,
               jobId,
@@ -6110,9 +6614,11 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
           },
           onToolApproval: ({ approval, loopState }) => {
             pausedAgain = true;
-            const pendingAction = { ...approval.pendingToolAction, jobId, runId, runtime: 'express' };
+            const pendingAction = { ...approval.pendingToolAction, jobId, runId, workspaceId: jobWsId, runtime: 'express' };
             const enrichedLoopState = {
               ...(loopState || {}),
+              workspaceId: jobWsId,
+              actorUserId,
               partialText: gatheredText,
               toolCalls: gatheredTools,
               compactionSummary: loopState?.compactionSummary || latestCompactionSummary,
@@ -6134,7 +6640,7 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
                 checkpoint: enrichedLoopState,
               });
             }
-            localEdge?.addNotification({
+            wsCtx?.addNotification?.({
               kind: 'worker_waiting',
               threadId: resumed.pausedLoopState?.threadId || '',
               title: 'Approval Needed',
@@ -6143,6 +6649,7 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
                 jobId,
                 approvalId: pendingAction.approvalId || '',
                 runId,
+                workspaceId: jobWsId,
                 toolName: pendingAction.rawToolName || pendingAction.toolName || '',
                 summary: pendingAction.summary || approval?.question || '',
                 pendingToolAction: pendingAction,
@@ -6177,8 +6684,15 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
             compactionSummary: result.compactionSummary || latestCompactionSummary,
           });
         }
+        try {
+          wsCtx?.recordQuotaUsage?.({
+            kind: 'chat',
+            model: result.meta?.model || DEFAULT_PRIMARY_TEXT_MODEL,
+            tokensEst: Math.max(150, Math.round(gatheredText.length / 4)),
+          });
+        } catch {}
         if (gatheredText && gatheredText.trim()) {
-          localEdge?.addOutboxItem({
+          wsCtx?.addOutboxItem?.({
             kind: 'approval',
             title: `${pendingActionLabel(resumed.job) || 'Approved Task'} Deliverable`,
             summary: gatheredText.slice(0, 240).replace(/\s+/g, ' ') || 'Background task finished after approval.',
@@ -6189,7 +6703,7 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
             priority: 'normal',
           });
         }
-        localEdge?.addNotification({
+        wsCtx?.addNotification?.({
           kind: 'worker_ready',
           threadId: '',
           title: 'Approved Action Completed',
@@ -6226,12 +6740,16 @@ app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
   return res.json({ ok: true, ...resumed.job });
 });
 
-app.get('/api/mcp/directory', (_req, res) => {
-  const connectors = mcpRegistry.listPublic();
+app.get('/api/mcp/directory', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
+  const connectors = wsMcp.listPublic();
   const appUrl = getOAuthAppUrl(process.env);
   return res.json({
     ok: true,
     runtime: 'express',
+    workspaceId: tenant.workspaceId,
     callbackUrl: getOAuthRedirectUri(process.env, '/auth/callback'),
     providers: buildCuratedDirectoryStatusList({
       connectors,
@@ -6241,12 +6759,18 @@ app.get('/api/mcp/directory', (_req, res) => {
   });
 });
 
-app.get('/api/mcp/oauth/:providerId/url', (req, res) => {
+app.get('/api/mcp/oauth/:providerId/url', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   try {
-    const started = buildProviderOAuthStart(req.params.providerId, { env: process.env });
+    const started = buildProviderOAuthStart(req.params.providerId, {
+      env: process.env,
+      workspaceId: tenant.workspaceId,
+    });
     res.cookie(OAUTH_STATE_COOKIE_NAME, started.nonce, buildOAuthStateCookieOptions());
     return res.json({
       ok: true,
+      workspaceId: tenant.workspaceId,
       providerId: started.providerId,
       providerName: started.providerName,
       url: started.url,
@@ -6262,23 +6786,28 @@ app.get('/api/mcp/oauth/:providerId/url', (req, res) => {
   }
 });
 
-app.get('/api/workspace/oauth/status', (_req, res) => {
+app.get('/api/workspace/oauth/status', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const oauthStatus = getGoogleWorkspaceOAuthStatus(process.env);
   return res.json({
     ok: true,
     runtime: 'express',
+    workspaceId: tenant.workspaceId,
     ...oauthStatus,
     callbackUrl: oauthStatus.redirectUri || getOAuthRedirectUri(process.env, '/auth/callback'),
     firebaseFallbackAvailable: true,
   });
 });
 
-app.get('/api/workspace/oauth/url', (req, res) => {
+app.get('/api/workspace/oauth/url', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   try {
     const slot = String(req.query?.slot || 'personal').trim().toLowerCase();
     const packId = String(req.query?.packId || req.query?.domainPackId || '').trim();
     const loginHint = String(req.query?.loginHint || '').trim();
-    const activePack = resolveActiveDomainPack(packId);
+    const activePack = resolveActiveDomainPack(packId, tenant.workspaceId);
     const validSlots = (activePack?.workspaceSlots || WORKSPACE_SLOTS).map(s => s.id);
     if (!validSlots.includes(slot)) {
       return res.status(400).json({ error: `Unknown Google Workspace slot "${slot}".` });
@@ -6289,10 +6818,12 @@ app.get('/api/workspace/oauth/url', (req, res) => {
       loginHint,
       scopes: WORKSPACE_OAUTH_SCOPES,
       env: process.env,
+      workspaceId: tenant.workspaceId,
     });
     res.cookie(OAUTH_STATE_COOKIE_NAME, started.nonce, buildOAuthStateCookieOptions());
     return res.json({
       ok: true,
+      workspaceId: tenant.workspaceId,
       slot: started.slot,
       packId: started.packId,
       url: started.url,
@@ -6325,6 +6856,10 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
       .send(renderOAuthCallbackHtml(false, { error: error || 'Invalid or expired OAuth state' }));
   }
 
+  const targetWs = sanitizeTenantId(consumed.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+  const wsCtx = localEdge?.getWorkspaceContext?.(targetWs) || localEdge;
+  const wsMcp = getMcpRegistryForWorkspace(targetWs);
+
   if (consumed.kind === 'workspace_google') {
     try {
       const redirectUri = getOAuthRedirectUri(process.env, '/auth/callback');
@@ -6333,7 +6868,7 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
         redirectUri,
         env: process.env,
       });
-      await localEdge.upsertWorkspaceVaultTokensAsync(
+      await wsCtx.upsertWorkspaceVaultTokensAsync(
         [
           {
             slot: consumed.slot,
@@ -6351,7 +6886,7 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
         ],
         { packId: consumed.packId }
       );
-      void localEdge.refreshScheduleDigestFromVaultAsync({ force: true, packId: consumed.packId }).catch(() => {});
+      void wsCtx.refreshScheduleDigestFromVaultAsync?.({ force: true, packId: consumed.packId }).catch(() => {});
       return res.status(200).type('html').send(
         renderOAuthCallbackHtml(true, {
           kind: 'workspace_google',
@@ -6387,7 +6922,7 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
       if (probed?.label) accountMeta = probed;
     } catch {}
 
-    await mcpRegistry.upsertCuratedConnector({
+    await wsMcp.upsertCuratedConnector({
       providerId: consumed.providerId,
       authToken: tokenRes.accessToken,
       refreshToken: tokenRes.refreshToken,
@@ -6419,6 +6954,9 @@ app.post('/api/mcp/oauth/:providerId/token', async (req, res) => {
   if (!originCheck.ok) {
     return res.status(403).json({ error: 'Cross-site curated connector update rejected.' });
   }
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   const parsed = normalizeCuratedTokenInput(req.params.providerId, req.body || {});
   if (!parsed.ok) {
     return res.status(400).json({ error: parsed.error });
@@ -6439,7 +6977,7 @@ app.post('/api/mcp/oauth/:providerId/token', async (req, res) => {
     }
   }
   try {
-    const out = await mcpRegistry.upsertCuratedConnector({
+    const out = await wsMcp.upsertCuratedConnector({
       providerId: parsed.providerId,
       authToken: parsed.token,
       authMethod: 'token',
@@ -6449,10 +6987,11 @@ app.post('/api/mcp/oauth/:providerId/token', async (req, res) => {
       writePolicy: parsed.writePolicy,
       enabledRoles: parsed.enabledRoles,
     });
-    const connectors = mcpRegistry.listPublic();
+    const connectors = wsMcp.listPublic();
     return res.status(201).json({
       ok: true,
       runtime: 'express',
+      workspaceId: tenant.workspaceId,
       ...out,
       connectors,
       providers: buildCuratedDirectoryStatusList({
@@ -6466,19 +7005,23 @@ app.post('/api/mcp/oauth/:providerId/token', async (req, res) => {
   }
 });
 
-app.post('/api/mcp/oauth/:providerId/disconnect', (req, res) => {
+app.post('/api/mcp/oauth/:providerId/disconnect', async (req, res) => {
   const originCheck = isAllowedOAuthMutationOrigin(req, process.env);
   if (!originCheck.ok) {
     return res.status(403).json({ error: 'Cross-site curated connector disconnect rejected.' });
   }
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   const connectorId = buildCuratedConnectorId(req.params.providerId);
   if (!connectorId) {
     return res.status(400).json({ error: `Unknown curated provider "${req.params.providerId}".` });
   }
-  const deleted = mcpRegistry.removeConnector(connectorId);
-  const connectors = mcpRegistry.listPublic();
+  const deleted = wsMcp.removeConnector(connectorId);
+  const connectors = wsMcp.listPublic();
   return res.json({
     ok: true,
+    workspaceId: tenant.workspaceId,
     disconnected: Boolean(deleted),
     connectors,
     providers: buildCuratedDirectoryStatusList({
@@ -6489,38 +7032,51 @@ app.post('/api/mcp/oauth/:providerId/disconnect', (req, res) => {
   });
 });
 
-app.get('/api/mcp/connectors', (_req, res) => {
+app.get('/api/mcp/connectors', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   res.json({
     ok: true,
     runtime: 'express',
-    connectors: mcpRegistry.listPublic(),
-    routingConfig: mcpRegistry.getRoutingConfig(),
-    pool: mcpRegistry.getPoolStatus(),
-    asyncTasks: mcpRegistry.listAsyncTasks(),
+    workspaceId: tenant.workspaceId,
+    connectors: wsMcp.listPublic(),
+    routingConfig: wsMcp.getRoutingConfig(),
+    pool: wsMcp.getPoolStatus(),
+    asyncTasks: wsMcp.listAsyncTasks(),
   });
 });
 
 app.post('/api/mcp/connectors', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
-    const out = await mcpRegistry.upsertConnector(req.body || {});
-    return res.status(201).json({ ok: true, runtime: 'express', ...out });
+    const out = await wsMcp.upsertConnector(req.body || {});
+    return res.status(201).json({ ok: true, runtime: 'express', workspaceId: tenant.workspaceId, ...out });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to add MCP connector') });
   }
 });
 
 app.post('/api/mcp/connectors/:id/refresh', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
-    const connector = await mcpRegistry.refreshConnector(req.params.id);
+    const connector = await wsMcp.refreshConnector(req.params.id);
     return res.json({ ok: true, runtime: 'express', connector });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to refresh MCP connector') });
   }
 });
 
-app.post('/api/mcp/connectors/:id/attest', (req, res) => {
+app.post('/api/mcp/connectors/:id/attest', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
-    const connector = mcpRegistry.attestConnector(req.params.id, {
+    const connector = wsMcp.attestConnector(req.params.id, {
       trustFlaggedTools: Boolean(req.body?.trustFlaggedTools),
     });
     return res.json({ ok: true, runtime: 'express', connector });
@@ -6529,9 +7085,12 @@ app.post('/api/mcp/connectors/:id/attest', (req, res) => {
   }
 });
 
-app.post('/api/mcp/connectors/:id/extension-policy', (req, res) => {
+app.post('/api/mcp/connectors/:id/extension-policy', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
-    const connector = mcpRegistry.setExtensionPolicy(req.params.id, {
+    const connector = wsMcp.setExtensionPolicy(req.params.id, {
       mcpAppsOptIn: Boolean(req.body?.mcpAppsOptIn),
     });
     return res.json({ ok: true, runtime: 'express', connector });
@@ -6540,25 +7099,35 @@ app.post('/api/mcp/connectors/:id/extension-policy', (req, res) => {
   }
 });
 
-app.get('/api/mcp/tasks', (req, res) => {
+app.get('/api/mcp/tasks', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   const serverId = typeof req.query.serverId === 'string' ? req.query.serverId : '';
   return res.json({
     ok: true,
     runtime: 'express',
-    tasks: mcpRegistry.listAsyncTasks(serverId),
+    tasks: wsMcp.listAsyncTasks(serverId),
   });
 });
 
 app.post('/api/mcp/tasks/:taskId/cancel', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
-    const task = await mcpRegistry.cancelAsyncTask(req.params.taskId);
+    const task = await wsMcp.cancelAsyncTask(req.params.taskId);
     return res.json({ ok: true, runtime: 'express', task });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to cancel async MCP task') });
   }
 });
 
-app.post('/api/mcp/security/evaluate', (req, res) => {
+app.post('/api/mcp/security/evaluate', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
+  const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
   const {
     serverId = '',
     toolName = '',
@@ -6570,11 +7139,11 @@ app.post('/api/mcp/security/evaluate', (req, res) => {
   if (!serverId || !toolName) {
     return res.status(400).json({ error: 'serverId and toolName are required.' });
   }
-  const conn = mcpRegistry.getConnector(serverId);
+  const conn = wsMcp.getConnector(serverId);
   if (!conn) {
     return res.status(404).json({ error: `MCP connector "${serverId}" not found.` });
   }
-  const all = mcpRegistry.listPublic();
+  const all = wsMcp.listPublic();
   const audit = auditMcpConnectorSecurity(conn, all);
   const toolMeta = (conn.tools || []).find(t => t.name === toolName) || { name: toolName };
   const toolReport = (audit.toolReports || []).find(r => r.toolName === toolName) ||
@@ -6635,7 +7204,7 @@ app.post('/api/mcp/security/evaluate', (req, res) => {
     finalPolicy = 'connector_read_only_policy';
     finalReason = `Blocked by connector read-only policy ("${toolName}" is a write tool).`;
   } else if (finalDecision === 'allow' && accessLevel === 'write') {
-    standingEvaluation = localEdge?.evaluateStandingRuleForTool?.({
+    standingEvaluation = wsCtx?.evaluateStandingRuleForTool?.({
       toolName: qualifiedName,
       args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
       connectorId: conn.id,
@@ -6675,24 +7244,30 @@ app.post('/api/mcp/security/evaluate', (req, res) => {
   });
 });
 
-app.get('/api/mcp/eval/metrics', (req, res) => {
+app.get('/api/mcp/eval/metrics', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   const serverId = String(req.query?.serverId || '').trim();
-  const connectors = mcpRegistry.listPublic();
+  const connectors = wsMcp.listPublic();
   const telemetry = serverId
-    ? { [serverId]: mcpRegistry.getTelemetry(serverId) }
-    : Object.fromEntries(connectors.map(c => [c.id, c.telemetry || mcpRegistry.getTelemetry(c.id)]));
+    ? { [serverId]: wsMcp.getTelemetry(serverId) }
+    : Object.fromEntries(connectors.map(c => [c.id, c.telemetry || wsMcp.getTelemetry(c.id)]));
   return res.json({
     ok: true,
     runtime: 'express',
     telemetry,
-    history: mcpRegistry.listEvalHistory(serverId),
+    history: wsMcp.listEvalHistory(serverId),
   });
 });
 
 app.post('/api/mcp/eval/run', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   const { serverId = 'study-actions', suites = ['all'] } = req.body || {};
   try {
-    const out = await mcpRegistry.runReliabilityBenchmark(serverId, {
+    const out = await wsMcp.runReliabilityBenchmark(serverId, {
       suites: Array.isArray(suites) ? suites : [String(suites || 'all')],
     });
     return res.json({ ok: true, runtime: 'express', ...out });
@@ -6701,28 +7276,37 @@ app.post('/api/mcp/eval/run', async (req, res) => {
   }
 });
 
-app.post('/api/mcp/connectors/:id/fault-mode', (req, res) => {
+app.post('/api/mcp/connectors/:id/fault-mode', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
-    const connector = mcpRegistry.setFaultInjection(req.params.id, req.body || {});
+    const connector = wsMcp.setFaultInjection(req.params.id, req.body || {});
     return res.json({ ok: true, runtime: 'express', connector });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to set MCP fault-injection profile') });
   }
 });
 
-app.get('/api/mcp/design/audit', (req, res) => {
+app.get('/api/mcp/design/audit', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
     const serverId = String(req.query?.serverId || '').trim();
-    const report = mcpRegistry.getDesignReport(serverId);
+    const report = wsMcp.getDesignReport(serverId);
     return res.json({ ok: true, runtime: 'express', report });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to compute MCP tool design audit') });
   }
 });
 
-app.post('/api/mcp/connectors/:id/interface-design', (req, res) => {
+app.post('/api/mcp/connectors/:id/interface-design', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
-    const connector = mcpRegistry.setInterfaceDesign(req.params.id, req.body || {});
+    const connector = wsMcp.setInterfaceDesign(req.params.id, req.body || {});
     return res.json({ ok: true, runtime: 'express', connector });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to set MCP interface design profile') });
@@ -6730,10 +7314,13 @@ app.post('/api/mcp/connectors/:id/interface-design', (req, res) => {
 });
 
 app.get('/api/mcp/ecosystem', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
     const query = String(req.query?.query || '').trim().slice(0, 400);
     const role = String(req.query?.role || 'worker').trim();
-    const report = await mcpRegistry.getEcosystemReportAsync({ query, role });
+    const report = await wsMcp.getEcosystemReportAsync({ query, role });
     return res.json({ ok: true, runtime: 'express', report });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to compute MCP ecosystem report') });
@@ -6741,9 +7328,12 @@ app.get('/api/mcp/ecosystem', async (req, res) => {
 });
 
 app.post('/api/mcp/routing-config', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
-    const routingConfig = mcpRegistry.setRoutingConfig(req.body || {});
-    const report = await mcpRegistry.getEcosystemReportAsync({});
+    const routingConfig = wsMcp.setRoutingConfig(req.body || {});
+    const report = await wsMcp.getEcosystemReportAsync({});
     return res.json({ ok: true, runtime: 'express', routingConfig, report });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to update MCP routing policy') });
@@ -6751,20 +7341,26 @@ app.post('/api/mcp/routing-config', async (req, res) => {
 });
 
 app.post('/api/mcp/routing/simulate', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
     const query = String(req.body?.query || '').trim().slice(0, 400);
     const role = String(req.body?.role || 'worker').trim();
-    const trace = await mcpRegistry.simulateRoutingAsync({ query, role });
+    const trace = await wsMcp.simulateRoutingAsync({ query, role });
     return res.json({ ok: true, runtime: 'express', trace });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to simulate MCP intent routing') });
   }
 });
 
-app.get('/api/mcp/pool', (req, res) => {
+app.get('/api/mcp/pool', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
     const serverId = String(req.query?.serverId || '').trim();
-    const pool = mcpRegistry.getPoolStatus(serverId);
+    const pool = wsMcp.getPoolStatus(serverId);
     return res.json({ ok: true, runtime: 'express', pool });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to inspect MCP connection pool') });
@@ -6772,35 +7368,47 @@ app.get('/api/mcp/pool', (req, res) => {
 });
 
 app.post('/api/mcp/connectors/:id/reconnect', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
-    const pool = await mcpRegistry.reconnectPool(req.params.id);
+    const pool = await wsMcp.reconnectPool(req.params.id);
     return res.json({ ok: true, runtime: 'express', pool });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to reconnect MCP connector') });
   }
 });
 
-app.post('/api/mcp/pool/reset', async (_req, res) => {
+app.post('/api/mcp/pool/reset', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
-    const pool = await mcpRegistry.reconnectPool('');
+    const pool = await wsMcp.reconnectPool('');
     return res.json({ ok: true, runtime: 'express', pool });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to reset MCP connection pool') });
   }
 });
 
-app.post('/api/mcp/connectors/:id/toggle', (req, res) => {
+app.post('/api/mcp/connectors/:id/toggle', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
-    const connector = mcpRegistry.toggleConnector(req.params.id, req.body || {});
+    const connector = wsMcp.toggleConnector(req.params.id, req.body || {});
     return res.json({ ok: true, runtime: 'express', connector });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to update MCP connector') });
   }
 });
 
-app.delete('/api/mcp/connectors/:id', (req, res) => {
+app.delete('/api/mcp/connectors/:id', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   try {
-    const deleted = mcpRegistry.removeConnector(req.params.id);
+    const deleted = wsMcp.removeConnector(req.params.id);
     if (!deleted) return res.status(404).json({ error: 'Connector not found' });
     return res.json({ ok: true, deleted: true });
   } catch (err) {
@@ -6809,9 +7417,12 @@ app.delete('/api/mcp/connectors/:id', (req, res) => {
 });
 
 app.post('/api/mcp/resources/read', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   const { serverId, uri } = req.body || {};
   try {
-    const data = await mcpRegistry.readResource(serverId, uri);
+    const data = await wsMcp.readResource(serverId, uri);
     return res.json({ ok: true, runtime: 'express', ...data });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to read MCP resource') });
@@ -6819,23 +7430,19 @@ app.post('/api/mcp/resources/read', async (req, res) => {
 });
 
 app.post('/api/mcp/tools/execute', async (req, res) => {
-  const host = String(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000');
-  const proto = req.secure || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http';
-  const allowed = [`${proto}://${host}`, 'http://localhost:3000', 'http://127.0.0.1:3000'];
-  const originHdr = String(req.get('origin') || '').trim();
-  if (/^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(originHdr)) {
-    allowed.push(originHdr);
-  }
-  const originCheck = verifyCookieRequestOrigin(req.headers, allowed);
+  const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) {
     return res.status(403).json({ error: 'Cross-site MCP execution rejected.' });
   }
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = getMcpRegistryForWorkspace(tenant.workspaceId);
   const { serverId, toolName, args = {} } = req.body || {};
   if (!serverId || !toolName) {
     return res.status(400).json({ error: 'serverId and toolName are required.' });
   }
   try {
-    const conn = mcpRegistry.getConnector(serverId);
+    const conn = wsMcp.getConnector(serverId);
     const toolMeta = conn?.tools?.find(t => t.name === toolName);
     let cleanArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
     if (toolMeta?.inputSchema) {
@@ -6849,7 +7456,7 @@ app.post('/api/mcp/tools/execute', async (req, res) => {
     if (dlp.blocked) {
       return res.status(403).json({ error: dlp.blockReason, dlpBlocked: true });
     }
-    const rawRes = await mcpRegistry.executeTool(serverId, toolName, cleanArgs);
+    const rawRes = await wsMcp.executeTool(serverId, toolName, cleanArgs);
     const cited = formatMcpToolResultAsCitation(conn?.name || serverId, toolName, rawRes, []);
     const scan = conn?.builtIn
       ? { wrappedText: cited.textSummary, flagged: false, risk: 'none', reasons: [] }
@@ -6871,15 +7478,20 @@ app.post('/api/mcp/tools/execute', async (req, res) => {
   }
 });
 
-app.get('/api/project/jobs', (req, res) => {
+app.get('/api/project/jobs', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const rawIds = typeof req.query.ids === 'string' ? req.query.ids.split(',').filter(Boolean).slice(0, 24) : [];
   return res.json({
     ok: true,
-    jobs: serverJobStore.listJobs(rawIds),
+    workspaceId: tenant.workspaceId,
+    jobs: serverJobStore.listJobs(rawIds, { workspaceId: tenant.workspaceId }),
   });
 });
 
-app.get('/api/project/jobs/:jobId', (req, res) => {
+app.get('/api/project/jobs/:jobId', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const jobId = String(req.params.jobId || '').trim();
   if (!isValidBackgroundJobId(jobId)) {
     return res.status(400).json({ error: 'Invalid jobId format' });
@@ -6888,16 +7500,28 @@ app.get('/api/project/jobs/:jobId', (req, res) => {
   if (!job) {
     return res.status(404).json({ error: 'Background job not found or expired' });
   }
+  if (sanitizeTenantId(job.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    return res.status(403).json({ error: 'Background job belongs to another workspace.' });
+  }
   return res.json({
     ok: true,
     ...job,
   });
 });
 
-app.post('/api/project/jobs/:jobId/cancel', (req, res) => {
+app.post('/api/project/jobs/:jobId/cancel', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const jobId = String(req.params.jobId || '').trim();
   if (!isValidBackgroundJobId(jobId)) {
     return res.status(400).json({ error: 'Invalid jobId format' });
+  }
+  const existing = serverJobStore.getJob(jobId);
+  if (!existing) {
+    return res.status(404).json({ error: 'Background job not found or expired' });
+  }
+  if (sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    return res.status(403).json({ error: 'Background job belongs to another workspace.' });
   }
   const job = serverJobStore.cancelJob(jobId);
   if (!job) {
@@ -6912,13 +7536,15 @@ app.post('/api/project/jobs/:jobId/cancel', (req, res) => {
 });
 
 app.post('/api/project/embed', async (req, res) => {
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return res.status(503).json({
-      error: 'Server GEMINI_API_KEY is not configured for Deep Search.',
-      code: 'MISSING_API_KEY',
-    });
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const quota = await enforceTenantQuotaForRequest(tenant.workspaceId);
+  if (!quota.allowed) {
+    return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
   }
+  const keys = quota.keys;
+  const tracker = getCooldownTrackerForWorkspace(tenant.workspaceId);
+  const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
 
   const { clauses, photo } = req.body || {};
   const isPhoto = Boolean(photo && typeof photo.b64 === 'string' && photo.b64.length > 0);
@@ -6949,7 +7575,7 @@ app.post('/api/project/embed', async (req, res) => {
     }
   });
 
-  const orderedKeys = getOrderedKeyEntries(keys);
+  const orderedKeys = getOrderedKeyEntries(keys, 0, tracker);
   let lastErr = null;
   const perAttemptTimeoutMs = 5000;
 
@@ -7025,20 +7651,23 @@ app.post('/api/project/embed', async (req, res) => {
         }
       }
       if (clientClosed || res.writableEnded) return;
-      serverCooldownTracker.markSuccess(idx);
+      tracker.markSuccess(idx);
+      try {
+        wsCtx?.recordQuotaUsage?.({ kind: 'embed', model: 'gemini-embedding-2', tokensEst: 80 });
+      } catch {}
       return res.json(payload);
     } catch (err) {
       if (clientClosed || res.writableEnded) return;
       lastErr = err;
       if (isKeyAuthOrDisabledError(err)) {
-        markKeyDisabled(idx);
+        tracker.markKeyDisabled(idx);
       }
       if (
         pos + 1 < orderedKeys.length &&
         Number(err?.status) !== 504 &&
         (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
       ) {
-        serverCooldownTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
+        tracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
         continue;
       }
       break;
@@ -7055,12 +7684,11 @@ app.post('/api/project/embed', async (req, res) => {
 });
 
 app.post('/api/project/filter', async (req, res) => {
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return res.status(503).json({
-      error: 'Server GEMINI_API_KEY is not configured for Flash-Lite borderline reranking.',
-      code: 'MISSING_API_KEY',
-    });
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const quota = await enforceTenantQuotaForRequest(tenant.workspaceId);
+  if (!quota.allowed) {
+    return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
   }
 
   const { query, intent, candidates } = req.body || {};
@@ -7079,6 +7707,8 @@ app.post('/api/project/filter', async (req, res) => {
     intent: String(intent || 'tutor'),
     candidates,
     isAborted: () => clientClosed,
+    keys: quota.keys,
+    workspaceId: tenant.workspaceId,
   });
   if (clientClosed || res.writableEnded) return;
   if (!result) {
@@ -7088,6 +7718,8 @@ app.post('/api/project/filter', async (req, res) => {
 });
 
 app.post('/api/project/search', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const body = req.body || {};
   const query = String(body.query || '').trim().slice(0, 800);
   const topicKey = String(body.topicKey || '').trim().slice(0, 120);
@@ -7103,6 +7735,11 @@ app.post('/api/project/search', async (req, res) => {
   const intent = String(body.intent || '').trim().slice(0, 40);
   const outcomeFilter = String(body.outcomeFilter || '').trim().slice(0, 40);
 
+  let effectiveSearchKeys = null;
+  if (useVectors || filterEnabled) {
+    effectiveSearchKeys = (await resolveEffectiveGeminiKeysForWorkspace(tenant.workspaceId)).keys;
+  }
+
   const ac = new AbortController();
   let clientClosed = false;
   res.on('close', () => {
@@ -7115,17 +7752,20 @@ app.post('/api/project/search', async (req, res) => {
   try {
     const toolCtx = {
       rootDir: __dirname,
+      workspaceId: tenant.workspaceId,
       topicScope: topicKey,
       ...(intent ? { defaultIntent: intent } : {}),
       filterEnabled,
       abortSignal: ac.signal,
       citedSources: [],
-      embedClauses: useVectors ? clauses => embedClausesServer(clauses) : null,
+      embedClauses: useVectors ? clauses => embedClausesServer(clauses, { keys: effectiveSearchKeys, workspaceId: tenant.workspaceId }) : null,
       filterCandidates:
         filterEnabled
           ? payload =>
               filterCandidatesServer({
                 ...payload,
+                keys: effectiveSearchKeys,
+                workspaceId: tenant.workspaceId,
                 isAborted: () => Boolean(clientClosed || ac.signal.aborted),
               })
           : null,
@@ -7168,6 +7808,8 @@ app.post('/api/project/search', async (req, res) => {
 });
 
 app.post('/api/project/pack', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const body = req.body || {};
   const mode = body.mode === 'mastery' ? 'mastery' : 'pack';
   const urlOrDocId = String(body.urlOrDocId || '').trim().slice(0, 600);
@@ -7224,20 +7866,22 @@ app.post('/api/project/pack', async (req, res) => {
 });
 
 app.post('/api/decisions/score-audio', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const checked = validateSingleAudioPayload(req.body);
   if (!checked.ok) {
     return res.status(checked.status).json({ error: checked.error });
   }
 
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return res.status(503).json({
-      error:
-        'GEMINI_API_KEY is not configured on the server. Set GEMINI_API_KEY in server environment secrets to score audio with Gemini Decision 1.',
-    });
+  const quota = await enforceTenantQuotaForRequest(tenant.workspaceId);
+  if (!quota.allowed) {
+    return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
   }
+  const keys = quota.keys;
+  const tracker = getCooldownTrackerForWorkspace(tenant.workspaceId);
+  const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
 
-  const orderedKeys = getOrderedKeyEntries(keys);
+  const orderedKeys = getOrderedKeyEntries(keys, 0, tracker);
   let lastErr = null;
   for (let pos = 0; pos < orderedKeys.length; pos++) {
     const { idx, apiKey } = orderedKeys[pos];
@@ -7249,7 +7893,8 @@ app.post('/api/decisions/score-audio', async (req, res) => {
       const parsed = parseAudioRubricAnswers(result, {
         initiationFocus: checked.value.initiationFocus,
       });
-      serverCooldownTracker.setPreferredKeyIndex(idx);
+      tracker.setPreferredKeyIndex(idx);
+      try { wsCtx?.recordQuotaUsage?.({ kind: 'decisions_audio', model: 'gemini-decision-1', tokensEst: 350 }); } catch {}
       return res.json({
         ...parsed,
         title: checked.value.title,
@@ -7259,7 +7904,7 @@ app.post('/api/decisions/score-audio', async (req, res) => {
     } catch (err) {
       lastErr = err;
       if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
-        serverCooldownTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
+        tracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
         continue;
       }
       break;
@@ -7270,20 +7915,22 @@ app.post('/api/decisions/score-audio', async (req, res) => {
 });
 
 app.post('/api/decisions/score-blitz', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const checked = validateBlitzPayload(req.body);
   if (!checked.ok) {
     return res.status(checked.status).json({ error: checked.error });
   }
 
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return res.status(503).json({
-      error:
-        'GEMINI_API_KEY is not configured on the server. Set GEMINI_API_KEY in server environment secrets to score blitz clips with Gemini Decision 1.',
-    });
+  const quota = await enforceTenantQuotaForRequest(tenant.workspaceId);
+  if (!quota.allowed) {
+    return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
   }
+  const keys = quota.keys;
+  const tracker = getCooldownTrackerForWorkspace(tenant.workspaceId);
+  const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
 
-  const orderedKeys = getOrderedKeyEntries(keys);
+  const orderedKeys = getOrderedKeyEntries(keys, 0, tracker);
   let lastErr = null;
   for (let pos = 0; pos < orderedKeys.length; pos++) {
     const { idx, apiKey } = orderedKeys[pos];
@@ -7308,7 +7955,8 @@ app.post('/api/decisions/score-blitz', async (req, res) => {
         })
       );
 
-      serverCooldownTracker.setPreferredKeyIndex(idx);
+      tracker.setPreferredKeyIndex(idx);
+      try { wsCtx?.recordQuotaUsage?.({ kind: 'decisions_blitz', model: 'gemini-decision-1', tokensEst: 350 * clipResults.length }); } catch {}
       const avgScore5 = Number(
         (
           clipResults.reduce((sum, item) => sum + item.overallScore5, 0) /
@@ -7326,7 +7974,7 @@ app.post('/api/decisions/score-blitz', async (req, res) => {
     } catch (err) {
       lastErr = err;
       if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
-        serverCooldownTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
+        tracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
         continue;
       }
       break;
@@ -7344,16 +7992,18 @@ async function runGenerateContentCascade({
   primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
   fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS,
   res,
+  workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
 }) {
+  const tracker = getCooldownTrackerForWorkspace(workspaceId);
   const attempts = buildTextModelAttemptSequence({
     keys,
     workerOffset: 0,
-    preferredKeyIndex: serverCooldownTracker.getPreferredKeyIndex(),
+    preferredKeyIndex: tracker.getPreferredKeyIndex(),
     primaryModel,
     fallbackModels,
-    skippedModels: getSkippedModels(),
-    cooldownPairs: getCooldownPairs(),
-    disabledKeys: getDisabledKeySet(keys),
+    skippedModels: tracker.getSkippedModels(),
+    cooldownPairs: tracker.getCooldownPairs(),
+    disabledKeys: tracker.getDisabledKeySet(keys),
   });
   const requestDisabledKeys = new Set();
   let primaryTimeoutCount = 0;
@@ -7437,7 +8087,7 @@ async function runGenerateContentCascade({
         }
       }
       clearTimeout(attemptTimer);
-      serverCooldownTracker.markSuccess(step.idx);
+      tracker.markSuccess(step.idx);
       const text = String(resp?.text || '').trim();
       if (!text) {
         throw new Error('Gemini returned an empty response.');
@@ -7470,15 +8120,15 @@ async function runGenerateContentCascade({
               !requestDisabledKeys.has(a.idx)
           );
         if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
-          markModelUnavailable(step.model);
+          tracker.markModelUnavailable(step.model);
         }
       } else if (isKeyAuthOrDisabledError(finalErr)) {
-        markKeyDisabled(step.idx);
+        tracker.markKeyDisabled(step.idx);
         requestDisabledKeys.add(step.idx);
       } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
-        markFallbackOverloaded(step.model);
+        tracker.markFallbackOverloaded(step.model);
       } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
-        markPairCooldown(step.model, step.idx);
+        tracker.markPairCooldown(step.model, step.idx);
       }
 
       let nextPos = -1;
@@ -7491,7 +8141,7 @@ async function runGenerateContentCascade({
         nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
       }
       if (nextPos === -1) break;
-      serverCooldownTracker.setPreferredKeyIndex(attempts[nextPos].idx);
+      tracker.setPreferredKeyIndex(attempts[nextPos].idx);
       pos = nextPos - 1;
     } finally {
       clearTimeout(attemptTimer);
@@ -7505,24 +8155,26 @@ async function runGenerateContentCascade({
 }
 
 app.post('/api/audio/audit', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const checked = validateSingleAudioPayload(req.body);
   if (!checked.ok) {
     return res.status(checked.status).json({ error: checked.error });
   }
 
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return res.status(503).json({
-      error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to audit spoken responses.',
-      code: 'MISSING_API_KEY',
-    });
+  const quota = await enforceTenantQuotaForRequest(tenant.workspaceId);
+  if (!quota.allowed) {
+    return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
   }
+  const keys = quota.keys;
+  const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
 
   const { prompt, audioB64, mimeType, onsetDelaySec } = checked.value;
   const evalPrompt = `Evaluate this SBI PO candidate's spoken answer for: "${prompt}". Measured start delay: ${onsetDelaySec ?? 'unknown'}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
 
   const outcome = await runGenerateContentCascade({
     keys,
+    workspaceId: tenant.workspaceId,
     contents: [
       {
         role: 'user',
@@ -7544,6 +8196,13 @@ app.post('/api/audio/audit', async (req, res) => {
     return res.status(status).json({ error: errMsg });
   }
 
+  try {
+    wsCtx?.recordQuotaUsage?.({
+      kind: 'audio_audit',
+      model: outcome.model,
+      tokensEst: Math.max(250, Math.round(String(outcome.text || '').length / 4)),
+    });
+  } catch {}
   return res.json({
     feedback: outcome.text,
     model: outcome.model,
@@ -7552,18 +8211,19 @@ app.post('/api/audio/audit', async (req, res) => {
 });
 
 app.post('/api/audio/blitz-audit', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const checked = validateBlitzPayload(req.body);
   if (!checked.ok) {
     return res.status(checked.status).json({ error: checked.error });
   }
 
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return res.status(503).json({
-      error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to audit blitz sessions.',
-      code: 'MISSING_API_KEY',
-    });
+  const quota = await enforceTenantQuotaForRequest(tenant.workspaceId);
+  if (!quota.allowed) {
+    return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
   }
+  const keys = quota.keys;
+  const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
 
   const parts = [
     {
@@ -7583,6 +8243,7 @@ app.post('/api/audio/blitz-audit', async (req, res) => {
 
   const outcome = await runGenerateContentCascade({
     keys,
+    workspaceId: tenant.workspaceId,
     contents: [{ role: 'user', parts }],
     requestedLevel: 'HIGH',
     res,
@@ -7596,6 +8257,13 @@ app.post('/api/audio/blitz-audit', async (req, res) => {
     return res.status(status).json({ error: errMsg });
   }
 
+  try {
+    wsCtx?.recordQuotaUsage?.({
+      kind: 'audio_blitz',
+      model: outcome.model,
+      tokensEst: Math.max(400, Math.round(String(outcome.text || '').length / 4)),
+    });
+  } catch {}
   return res.json({
     feedback: outcome.text,
     model: outcome.model,
@@ -7604,13 +8272,15 @@ app.post('/api/audio/blitz-audit', async (req, res) => {
 });
 
 app.post('/api/audio/lite-4g', async (req, res) => {
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return res.status(503).json({
-      error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to use 4G Panelist.',
-      code: 'MISSING_API_KEY',
-    });
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const quota = await enforceTenantQuotaForRequest(tenant.workspaceId);
+  if (!quota.allowed) {
+    return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
   }
+  const keys = quota.keys;
+  const tracker = getCooldownTrackerForWorkspace(tenant.workspaceId);
+  const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
 
   const body = req.body || {};
   const scenarioPrompt = String(body.scenarioPrompt || '').trim().slice(0, 1200);
@@ -7674,12 +8344,12 @@ app.post('/api/audio/lite-4g', async (req, res) => {
   const attempts = buildTextModelAttemptSequence({
     keys,
     workerOffset: 0,
-    preferredKeyIndex: serverCooldownTracker.getPreferredKeyIndex(),
+    preferredKeyIndex: tracker.getPreferredKeyIndex(),
     primaryModel,
     fallbackModels,
-    skippedModels: getSkippedModels(),
-    cooldownPairs: getCooldownPairs(),
-    disabledKeys: getDisabledKeySet(keys),
+    skippedModels: tracker.getSkippedModels(),
+    cooldownPairs: tracker.getCooldownPairs(),
+    disabledKeys: tracker.getDisabledKeySet(keys),
   });
   const requestDisabledKeys = new Set();
   let lastErr = null;
@@ -7764,7 +8434,7 @@ app.post('/api/audio/lite-4g', async (req, res) => {
         if (!sentAnyChunk) {
           throw new Error('Empty 4G Lite stream response.');
         }
-        serverCooldownTracker.markSuccess(step.idx);
+        tracker.markSuccess(step.idx);
         usedModel = step.model;
         usedThinkingLevel = effectiveLevelKey;
         completed = true;
@@ -7778,19 +8448,19 @@ app.post('/api/audio/lite-4g', async (req, res) => {
         if (aborted || sentAnyChunk) break;
 
         if (isModelUnavailableError(finalErr)) {
-          markModelUnavailable(step.model);
+          tracker.markModelUnavailable(step.model);
         } else if (isKeyAuthOrDisabledError(finalErr)) {
-          markKeyDisabled(step.idx);
+          tracker.markKeyDisabled(step.idx);
           requestDisabledKeys.add(step.idx);
         } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
-          markFallbackOverloaded(step.model);
+          tracker.markFallbackOverloaded(step.model);
         } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
-          markPairCooldown(step.model, step.idx);
+          tracker.markPairCooldown(step.model, step.idx);
         }
 
         const nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
         if (nextPos === -1) break;
-        serverCooldownTracker.setPreferredKeyIndex(attempts[nextPos].idx);
+        tracker.setPreferredKeyIndex(attempts[nextPos].idx);
         pos = nextPos - 1;
       } finally {
         clearTimeout(attemptTimer);
@@ -7805,6 +8475,7 @@ app.post('/api/audio/lite-4g', async (req, res) => {
 
   if (!aborted) {
     if (completed) {
+      try { wsCtx?.recordQuotaUsage?.({ kind: 'lite_4g', model: usedModel, tokensEst: 180 }); } catch {}
       res.write(`data: ${JSON.stringify({ meta: { model: usedModel, thinkingLevel: usedThinkingLevel } })}\n\n`);
       res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
     } else {
@@ -7816,17 +8487,32 @@ app.post('/api/audio/lite-4g', async (req, res) => {
 
 const edgeWsClients = new Set();
 
-function broadcastEdgeEvent(evt) {
+function deliverEdgeBroadcastLocally(evt) {
   if (!evt || typeof evt !== 'object' || !edgeWsClients.size) return;
+  const targetWs = sanitizeTenantId(evt.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
   const payload = JSON.stringify(evt);
   for (const client of edgeWsClients) {
     if (client.readyState === WebSocket.OPEN) {
+      const clientWs = sanitizeTenantId(client.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+      if (clientWs !== targetWs) continue;
       try {
         client.send(payload);
       } catch {}
     }
   }
 }
+
+function broadcastEdgeEvent(evt) {
+  if (!evt || typeof evt !== 'object') return;
+  deliverEdgeBroadcastLocally(evt);
+  if (coordinator?.isRemoteEnabled?.()) {
+    void coordinator.publish('edge:ws:broadcast', evt).catch(() => {});
+  }
+}
+
+void coordinator.subscribe?.('edge:ws:broadcast', evt => {
+  deliverEdgeBroadcastLocally(evt);
+});
 
 function pendingActionLabel(job) {
   const toolName = String(job?.pendingToolAction?.name || '').trim();
@@ -7841,7 +8527,11 @@ localEdge = createLocalEdgeRouter({
   serverSandbox,
   dockerSandboxAdapter,
   mcpRegistry,
+  getMcpRegistryForWorkspace,
+  coordinator,
+  pgPool,
   hasGeminiKeys: () => getGeminiApiKeys().length > 0,
+  getGeminiKeys: () => getGeminiApiKeys(),
   startScheduler: SCHEDULER_CONFIG.enabled,
   schedulerIntervalMs: SCHEDULER_CONFIG.pollIntervalMs,
   ingestPollIntervalMs: Number(process.env.AIKB_INGEST_POLL_INTERVAL_MS || 0) || undefined,
@@ -7853,11 +8543,13 @@ localEdge = createLocalEdgeRouter({
       mistakes: rOut?.toolResult?.recentMistakes || [],
     };
   },
-  dispatchBackgroundTurn: ({ threadId, threadRole, topicScope, goalPrompt, routineId, notifyMode, allowedConnectors = [], isAutonomous = true, domainPackId = '', workspaceTokens = {}, onSettled }) => {
-    const resolvedPack = resolveActiveDomainPack(domainPackId || '');
+  dispatchBackgroundTurn: ({ workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID, actorUserId = DEFAULT_OWNER_USER_ID, threadId, threadRole, topicScope, goalPrompt, routineId, notifyMode, allowedConnectors = [], isAutonomous = true, domainPackId = '', workspaceTokens = {}, onSettled }) => {
+    const cleanWs = sanitizeTenantId(workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+    const resolvedPack = resolveActiveDomainPack(domainPackId || '', cleanWs);
     const out = startExpressBackgroundJob(
       {
         kind: 'chat',
+        workspaceId: cleanWs,
         threadId,
         threadRole,
         topicScope,
@@ -7866,10 +8558,11 @@ localEdge = createLocalEdgeRouter({
         isAutonomous,
         routineId,
         domainPackId: resolvedPack.id,
+        allowByokResolve: true,
         messages: [{ role: 'user', text: goalPrompt }],
         enableTools: true,
       },
-      { routineId, isAutonomous, workspaceTokens, onSettled }
+      { routineId, isAutonomous, workspaceTokens, workspaceId: cleanWs, actorUserId, onSettled }
     );
     return out.job || null;
   },
@@ -7877,46 +8570,61 @@ localEdge = createLocalEdgeRouter({
 
 browserSessionRuntime.attachSessionStore(localEdge);
 
-app.get('/api/domain-packs', (_req, res) => {
-  res.json({ ok: true, ...localEdge.getDomainPacksState() });
+app.get('/api/domain-packs', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsCtx = localEdge.getWorkspaceContext(tenant.workspaceId);
+  res.json({ ok: true, workspaceId: tenant.workspaceId, ...wsCtx.getDomainPacksState() });
 });
 
-app.post('/api/domain-packs/active', (req, res) => {
+app.post('/api/domain-packs/active', async (req, res) => {
   const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site Domain Pack switch rejected.' });
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsCtx = localEdge.getWorkspaceContext(tenant.workspaceId);
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const out = localEdge.setActiveDomainPackId(String(body.packId || body.id || ''));
+  const out = wsCtx.setActiveDomainPackId(String(body.packId || body.id || ''));
   if (!out.ok) return res.status(out.status || 400).json(out);
   return res.json(out);
 });
 
-app.put('/api/domain-packs/:id', (req, res) => {
+app.put('/api/domain-packs/:id', async (req, res) => {
   const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site Domain Pack save rejected.' });
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsCtx = localEdge.getWorkspaceContext(tenant.workspaceId);
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const out = localEdge.upsertDomainPack(body, String(req.params.id || ''));
+  const out = wsCtx.upsertDomainPack(body, String(req.params.id || ''));
   if (!out.ok) return res.status(out.status || 400).json(out);
   return res.json(out);
 });
 
-app.delete('/api/domain-packs/:id', (req, res) => {
+app.delete('/api/domain-packs/:id', async (req, res) => {
   const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site Domain Pack delete rejected.' });
-  const out = localEdge.deleteOrResetDomainPack(String(req.params.id || ''));
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsCtx = localEdge.getWorkspaceContext(tenant.workspaceId);
+  const out = wsCtx.deleteOrResetDomainPack(String(req.params.id || ''));
   if (!out.ok) return res.status(out.status || 404).json(out);
   return res.json(out);
 });
 
-app.post('/api/domain-packs/import', (req, res) => {
+app.post('/api/domain-packs/import', async (req, res) => {
   const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site Domain Pack import rejected.' });
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsCtx = localEdge.getWorkspaceContext(tenant.workspaceId);
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const rawText = typeof body.rawText === 'string'
     ? body.rawText
     : (typeof body.text === 'string'
       ? body.text
       : (typeof body.content === 'string' ? body.content : JSON.stringify(body.pack || body)));
-  const out = localEdge.importDomainPack(rawText, { activate: body.activate === true });
+  const out = wsCtx.importDomainPack(rawText, { activate: body.activate === true });
   if (!out.ok) return res.status(out.status || 400).json(out);
   return res.json(out);
 });
@@ -8012,9 +8720,44 @@ function authorizeExpressSandboxRequest(req) {
   return { ok: false, error: 'Cross-site or unauthorized sandbox request rejected.' };
 }
 
+async function authorizeExpressSandboxTenantRequest(req, requestedWorkspaceId = '', minRole = 'member') {
+  const expected = String(process.env.AIKB_SANDBOX_SECRET || process.env.SANDBOX_SECRET || process.env.WORKSPACE_AUTH_SECRET || '').trim();
+  const authHdr = String(req.get?.('authorization') || req.headers?.authorization || '').trim();
+  const explicitWs = String(requestedWorkspaceId || '').trim();
+  if (expected && /^Bearer\s+(.+)$/i.test(authHdr)) {
+    const provided = authHdr.replace(/^Bearer\s+/i, '').trim();
+    const a = Buffer.from(provided, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return {
+        ok: true,
+        mode: 'service_bearer',
+        workspaceId: normalizeWorkspaceId(explicitWs || DEFAULT_PERSONAL_WORKSPACE_ID),
+        userId: DEFAULT_OWNER_USER_ID,
+        role: 'owner',
+      };
+    }
+  }
+  const tenant = await resolveExpressTenantAuth(req, { minRole });
+  if (!tenant.ok) return tenant;
+  if (explicitWs && normalizeWorkspaceId(explicitWs) !== tenant.workspaceId) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Requested sandbox workspaceId does not match authenticated workspace.',
+    };
+  }
+  return {
+    ...tenant,
+    workspaceId: normalizeWorkspaceId(tenant.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID),
+  };
+}
+
 app.get('/api/sandbox/files', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
   try {
-    const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+    const workspaceId = auth.workspaceId;
     const dirPath = String(req.query.dirPath || '');
     await serverSandbox.ensureWorkspace(workspaceId);
     const out = await serverSandbox.listFiles(workspaceId, dirPath);
@@ -8029,8 +8772,10 @@ app.get('/api/sandbox/files', async (req, res) => {
 });
 
 app.get('/api/sandbox/file', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
   try {
-    const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+    const workspaceId = auth.workspaceId;
     const filePath = String(req.query.path || '');
     const out = await serverSandbox.readFile(workspaceId, filePath, Number(req.query.maxChars) || 32_000);
     return res.status(out.ok ? 200 : 404).json(out);
@@ -8040,10 +8785,10 @@ app.get('/api/sandbox/file', async (req, res) => {
 });
 
 app.post('/api/sandbox/write', async (req, res) => {
-  const authCheck = authorizeExpressSandboxRequest(req);
-  if (!authCheck.ok) return res.status(403).json({ error: 'Cross-site sandbox write rejected.' });
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
   try {
-    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const workspaceId = auth.workspaceId;
     const out = await serverSandbox.writeFile(workspaceId, req.body?.path || '', req.body?.content ?? '');
     return res.status(out.ok ? 200 : 400).json(out);
   } catch (err) {
@@ -8052,10 +8797,10 @@ app.post('/api/sandbox/write', async (req, res) => {
 });
 
 app.post(['/api/sandbox/run', '/run'], async (req, res) => {
-  const authCheck = authorizeExpressSandboxRequest(req);
-  if (!authCheck.ok) return res.status(403).json({ error: 'Cross-site sandbox execution rejected.' });
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
   try {
-    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const workspaceId = auth.workspaceId;
     if (typeof req.body?.workspaceSnapshotB64 === 'string' && req.body.workspaceSnapshotB64.trim()) {
       const buf = Buffer.from(req.body.workspaceSnapshotB64.trim(), 'base64');
       await serverSandbox.restoreFromArchiveBuffer(workspaceId, buf);
@@ -8074,10 +8819,10 @@ app.post(['/api/sandbox/run', '/run'], async (req, res) => {
 });
 
 app.post(['/api/sandbox/vm-tool', '/vm-tool'], async (req, res) => {
-  const authCheck = authorizeExpressSandboxRequest(req);
-  if (!authCheck.ok) return res.status(403).json({ error: 'Cross-site sandbox VM tool rejected.' });
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
   try {
-    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const workspaceId = auth.workspaceId;
     if (typeof req.body?.workspaceSnapshotB64 === 'string' && req.body.workspaceSnapshotB64.trim()) {
       const buf = Buffer.from(req.body.workspaceSnapshotB64.trim(), 'base64');
       await serverSandbox.restoreFromArchiveBuffer(workspaceId, buf);
@@ -8096,8 +8841,10 @@ app.post(['/api/sandbox/vm-tool', '/vm-tool'], async (req, res) => {
   }
 });
 
-app.get('/api/sandbox/network-policy', (req, res) => {
-  const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+app.get('/api/sandbox/network-policy', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+  const workspaceId = auth.workspaceId;
   return res.json({
     ok: true,
     workspaceId,
@@ -8106,19 +8853,19 @@ app.get('/api/sandbox/network-policy', (req, res) => {
   });
 });
 
-app.post('/api/sandbox/network-policy', (req, res) => {
-  const authCheck = authorizeExpressSandboxRequest(req);
-  if (!authCheck.ok) return res.status(403).json({ error: 'Cross-site network policy update rejected.' });
-  const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+app.post('/api/sandbox/network-policy', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'admin');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+  const workspaceId = auth.workspaceId;
   const out = dockerSandboxAdapter.setWorkspaceNetworkPolicy(workspaceId, req.body?.networkPolicy || 'offline');
   return res.json(out);
 });
 
 app.post('/api/sandbox/snapshot', async (req, res) => {
-  const authCheck = authorizeExpressSandboxRequest(req);
-  if (!authCheck.ok) return res.status(403).json({ error: 'Cross-site snapshot rejected.' });
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
   try {
-    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const workspaceId = auth.workspaceId;
     const out = await serverSandbox.snapshot(workspaceId);
     if (req.body?.includeArchiveB64) {
       const bytes = serverSandbox.getSnapshotArchiveBytes(workspaceId);
@@ -8131,10 +8878,10 @@ app.post('/api/sandbox/snapshot', async (req, res) => {
 });
 
 app.post('/api/sandbox/hydrate', async (req, res) => {
-  const authCheck = authorizeExpressSandboxRequest(req);
-  if (!authCheck.ok) return res.status(403).json({ error: 'Cross-site hydrate rejected.' });
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
   try {
-    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const workspaceId = auth.workspaceId;
     const archiveBytes = typeof req.body?.archiveB64 === 'string' && req.body.archiveB64.trim()
       ? Buffer.from(req.body.archiveB64.trim(), 'base64')
       : null;
@@ -8146,10 +8893,10 @@ app.post('/api/sandbox/hydrate', async (req, res) => {
 });
 
 app.post('/api/sandbox/hibernate', async (req, res) => {
-  const authCheck = authorizeExpressSandboxRequest(req);
-  if (!authCheck.ok) return res.status(403).json({ error: 'Cross-site hibernate rejected.' });
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
   try {
-    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const workspaceId = auth.workspaceId;
     const out = await dockerSandboxAdapter.hibernate(workspaceId);
     return res.json(out);
   } catch (err) {
@@ -8157,35 +8904,54 @@ app.post('/api/sandbox/hibernate', async (req, res) => {
   }
 });
 
-app.get('/api/runs', (req, res) => {
+app.get('/api/runs', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 24));
   const status = String(req.query.status || '').trim();
-  const runs = serverRunStore.listRuns({ limit, status });
-  return res.json({ ok: true, runs });
+  const runs = serverRunStore.listRuns({ limit, status, workspaceId: tenant.workspaceId });
+  return res.json({ ok: true, workspaceId: tenant.workspaceId, runs });
 });
 
-app.get('/api/runs/:runId', (req, res) => {
+app.get('/api/runs/:runId', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const runId = String(req.params.runId || '').trim();
   if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
   const run = serverRunStore.getRun(runId);
   if (!run) return res.status(404).json({ error: 'Durable run not found' });
+  if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
+  }
   return res.json({ ok: true, run });
 });
 
-app.get('/api/runs/:runId/artifacts', (req, res) => {
+app.get('/api/runs/:runId/artifacts', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const runId = String(req.params.runId || '').trim();
   if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
   const run = serverRunStore.getRun(runId);
   if (!run) return res.status(404).json({ error: 'Durable run not found' });
+  if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
+  }
   const artifacts = serverRunStore.listArtifacts(runId);
   return res.json({ ok: true, runId, artifacts });
 });
 
-app.get('/api/runs/:runId/artifacts/:artifactId', (req, res) => {
+app.get('/api/runs/:runId/artifacts/:artifactId', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const runId = String(req.params.runId || '').trim();
   const artifactId = String(req.params.artifactId || '').trim();
   if (!isValidAgentRunId(runId) || !isValidRunArtifactId(artifactId)) {
     return res.status(400).json({ error: 'Invalid runId or artifactId format' });
+  }
+  const run = serverRunStore.getRun(runId);
+  if (!run) return res.status(404).json({ error: 'Durable run not found' });
+  if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
   }
   const offsetChars = Math.max(0, Number.parseInt(String(req.query.offsetChars || 0), 10) || 0);
   const maxChars = Math.max(256, Math.min(32000, Number.parseInt(String(req.query.maxChars || 12000), 10) || 12000));
@@ -8194,11 +8960,16 @@ app.get('/api/runs/:runId/artifacts/:artifactId', (req, res) => {
   return res.json(out);
 });
 
-app.get('/api/runs/:runId/events', (req, res) => {
+app.get('/api/runs/:runId/events', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const runId = String(req.params.runId || '').trim();
   if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
   const run = serverRunStore.getRun(runId);
   if (!run) return res.status(404).json({ error: 'Durable run not found' });
+  if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
+  }
 
   const afterSeqRaw = req.query.afterSeq ?? req.get('last-event-id') ?? 0;
   const afterSeq = Math.max(0, Number.parseInt(String(afterSeqRaw), 10) || 0);
@@ -8258,13 +9029,18 @@ app.get('/api/runs/:runId/events', (req, res) => {
   });
 });
 
-app.post('/api/runs/:runId/cancel', (req, res) => {
+app.post('/api/runs/:runId/cancel', async (req, res) => {
   const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site run cancel rejected.' });
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
   const runId = String(req.params.runId || '').trim();
   if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
   const run = serverRunStore.getRun(runId);
   if (!run) return res.status(404).json({ error: 'Durable run not found' });
+  if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
+  }
   if (run.jobId) serverJobStore.cancelJob(run.jobId);
   const cancelled = serverRunStore.cancelRun(runId);
   setTimeout(() => { drainExpressRunQueue(); }, 0).unref?.();
@@ -8422,6 +9198,14 @@ function sendWsJson(ws, payload) {
 }
 
 edgeWsWss.on('connection', (ws, request) => {
+  const wsAuth = request?.wsAuth || {
+    userId: DEFAULT_OWNER_USER_ID,
+    workspaceId: DEFAULT_PERSONAL_WORKSPACE_ID,
+    role: 'owner',
+  };
+  ws.workspaceId = sanitizeTenantId(wsAuth.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+  ws.userId = String(wsAuth.userId || DEFAULT_OWNER_USER_ID);
+  ws.role = String(wsAuth.role || 'owner');
   edgeWsClients.add(ws);
   const cleanup = () => {
     edgeWsClients.delete(ws);
@@ -8440,7 +9224,7 @@ edgeWsWss.on('connection', (ws, request) => {
       }
       if (msg.type === 'client_register') {
         connectedBrowserClientWs.add(ws);
-        sendWsJson(ws, { type: 'client_registered', ok: true, capabilities: Array.isArray(msg.capabilities) ? msg.capabilities : ['sandbox_wasm'] });
+        sendWsJson(ws, { type: 'client_registered', ok: true, workspaceId: ws.workspaceId, capabilities: Array.isArray(msg.capabilities) ? msg.capabilities : ['sandbox_wasm'] });
         return;
       }
       if (msg.type === 'client_tool_result' && msg.rpcId) {
@@ -8460,7 +9244,8 @@ edgeWsWss.on('connection', (ws, request) => {
           const authHdr = String(request?.headers?.authorization || '').trim();
           const expectedSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
           const hasBearer = Boolean(expectedSecret && authHdr.toLowerCase().startsWith('bearer ') && constantTimeEqual(authHdr.slice(7).trim(), expectedSecret));
-          const leaseStatus = localEdge?.getLocalNodeStatus?.() || null;
+          const wsCtx = localEdge?.getWorkspaceContext?.(ws.workspaceId) || localEdge;
+          const leaseStatus = wsCtx?.getLocalNodeStatus?.() || null;
           const matchesNode = Boolean(leaseStatus?.node?.nodeId && msg.nodeId && leaseStatus.node.nodeId === msg.nodeId);
           if (!hasBearer && !matchesNode && !request?.isTicketAuthenticated) {
             sendWsJson(ws, { type: 'node_error', error: 'Unauthorized companion node registration.' });
@@ -8508,34 +9293,66 @@ server.on('upgrade', async (request, socket, head) => {
     let pathname = '';
     let ticket = '';
     let nodeId = '';
+    let requestedWs = '';
     try {
       const u = new URL(request.url || '/', 'http://localhost');
       pathname = u.pathname;
       ticket = String(u.searchParams.get('ticket') || '').trim();
       nodeId = String(u.searchParams.get('nodeId') || '').trim();
+      requestedWs = String(u.searchParams.get('workspaceId') || '').trim();
     } catch {
       socket.destroy();
       return;
     }
+    const authHdr = String(request.headers?.authorization || '').trim();
+    const expectedSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
+    const bearerOk = Boolean(expectedSecret && authHdr.toLowerCase().startsWith('bearer ') && constantTimeEqual(authHdr.slice(7).trim(), expectedSecret));
+
     if (pathname === '/api/live') {
+      const ticketCtx = ticket ? localEdge?.consumeWsTicketWithContext?.(ticket) : null;
+      let cookieCtx = null;
+      if (!ticketCtx && !bearerOk) {
+        const originCheck = verifyExpressSameOrigin(request);
+        if (originCheck.ok) {
+          cookieCtx = await localEdge?.resolveUpgradeAuthContext?.(request).catch(() => null);
+        }
+      }
+      if (!ticketCtx && !bearerOk && !cookieCtx) {
+        const needsBootstrap = await localEdge?.authService?.needsInitialBootstrap?.().catch(() => false);
+        const originCheck = verifyExpressSameOrigin(request);
+        if (!needsBootstrap || !originCheck.ok) {
+          socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+      }
+      request.wsAuth = ticketCtx || cookieCtx || {
+        userId: DEFAULT_OWNER_USER_ID,
+        workspaceId: sanitizeTenantId(requestedWs || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID),
+        role: 'owner',
+      };
       liveWss.handleUpgrade(request, socket, head, ws => {
         liveWss.emit('connection', ws, request);
       });
       return;
     }
     if (pathname === '/api/edge/ws') {
-      const authHdr = String(request.headers?.authorization || '').trim();
-      const expectedSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
-      const bearerOk = Boolean(expectedSecret && authHdr.toLowerCase().startsWith('bearer ') && constantTimeEqual(authHdr.slice(7).trim(), expectedSecret));
-      const ticketOk = Boolean(ticket && localEdge?.consumeWsTicket?.(ticket));
-      const leaseStatus = localEdge?.getLocalNodeStatus?.() || null;
+      const ticketCtx = ticket ? localEdge?.consumeWsTicketWithContext?.(ticket) : null;
+      const targetWsForNode = sanitizeTenantId(requestedWs || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+      const wsCtx = localEdge?.getWorkspaceContext?.(targetWsForNode) || localEdge;
+      const leaseStatus = wsCtx?.getLocalNodeStatus?.() || null;
       const nodeLeaseOk = Boolean(nodeId && leaseStatus?.node?.nodeId === nodeId && !leaseStatus?.node?.revoked);
-      if (!ticketOk && !bearerOk && !nodeLeaseOk) {
+      if (!ticketCtx && !bearerOk && !nodeLeaseOk) {
         socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
       }
-      request.isTicketAuthenticated = ticketOk || bearerOk;
+      request.isTicketAuthenticated = Boolean(ticketCtx || bearerOk);
+      request.wsAuth = ticketCtx || {
+        userId: DEFAULT_OWNER_USER_ID,
+        workspaceId: targetWsForNode,
+        role: 'owner',
+      };
       edgeWsWss.handleUpgrade(request, socket, head, ws => {
         edgeWsWss.emit('connection', ws, request);
       });
@@ -8544,18 +9361,15 @@ server.on('upgrade', async (request, socket, head) => {
     const takeoverMatch = pathname.match(/^\/api\/browser\/takeover\/([A-Za-z0-9_-]{3,64})\/stream$/);
     if (takeoverMatch) {
       const sessionId = takeoverMatch[1];
-      const authHdr = String(request.headers?.authorization || '').trim();
-      const expectedSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
-      const bearerOk = Boolean(expectedSecret && authHdr.toLowerCase().startsWith('bearer ') && constantTimeEqual(authHdr.slice(7).trim(), expectedSecret));
-      const ticketOk = Boolean(ticket && localEdge?.consumeWsTicket?.(ticket));
-      let cookieOk = false;
-      if (!ticketOk && !bearerOk) {
+      const ticketCtx = ticket ? localEdge?.consumeWsTicketWithContext?.(ticket) : null;
+      let cookieCtx = null;
+      if (!ticketCtx && !bearerOk) {
         const originCheck = verifyExpressSameOrigin(request);
         if (originCheck.ok) {
-          cookieOk = Boolean(await localEdge?.verifyUpgradeSessionCookie?.(request).catch(() => false));
+          cookieCtx = await localEdge?.resolveUpgradeAuthContext?.(request).catch(() => null);
         }
       }
-      if (!ticketOk && !bearerOk && !cookieOk) {
+      if (!ticketCtx && !bearerOk && !cookieCtx) {
         socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
@@ -8566,7 +9380,14 @@ server.on('upgrade', async (request, socket, head) => {
         socket.destroy();
         return;
       }
+      const authCtx = ticketCtx || cookieCtx;
+      if (authCtx && sanitizeTenantId(existing.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID) !== sanitizeTenantId(authCtx.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       request.takeoverSessionId = sessionId;
+      request.wsAuth = authCtx || { userId: DEFAULT_OWNER_USER_ID, workspaceId: existing.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, role: 'owner' };
       takeoverWsWss.handleUpgrade(request, socket, head, ws => {
         takeoverWsWss.emit('connection', ws, request);
       });
@@ -8578,7 +9399,16 @@ server.on('upgrade', async (request, socket, head) => {
   }
 });
 
-liveWss.on('connection', clientWs => {
+liveWss.on('connection', (clientWs, request) => {
+  const wsAuth = request?.wsAuth || {
+    userId: DEFAULT_OWNER_USER_ID,
+    workspaceId: DEFAULT_PERSONAL_WORKSPACE_ID,
+    role: 'owner',
+  };
+  const wsId = sanitizeTenantId(wsAuth.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+  const wsMcp = getMcpRegistryForWorkspace(wsId);
+  const tracker = getCooldownTrackerForWorkspace(wsId);
+  const wsCtx = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
   let session = null;
   let closed = false;
   let connecting = false;
@@ -8609,17 +9439,23 @@ liveWss.on('connection', clientWs => {
 
     if (msg.type === 'setup') {
       if (session || connecting) return;
+      if (!hasMinimumRole(wsAuth.role || 'owner', 'member')) {
+        sendWsJson(clientWs, { type: 'error', error: 'Viewer role cannot start Gemini Live voice sessions.' });
+        clientWs.close();
+        return;
+      }
       connecting = true;
-      const keys = getGeminiApiKeys();
-      if (!keys.length) {
+      const quota = await enforceTenantQuotaForRequest(wsId);
+      if (!quota.allowed) {
         connecting = false;
         sendWsJson(clientWs, {
           type: 'error',
-          error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+          error: quota.message || 'Workspace quota reached or no Gemini API key configured.',
         });
         clientWs.close();
         return;
       }
+      const keys = quota.keys;
 
       const scenarioPrompt = String(msg.prompt || 'Introduce yourself briefly.').trim().slice(0, 1200);
       sampleRate = Number(msg.sampleRate) === 8000 ? 8000 : 16000;
@@ -8627,7 +9463,7 @@ liveWss.on('connection', clientWs => {
       const voiceMode = msg.mode === 'thread' ? 'thread' : 'drill';
       const ctx = msg.threadContext && typeof msg.threadContext === 'object' ? msg.threadContext : {};
       const thinkingLevel = voiceMode === 'thread' ? ThinkingLevel.HIGH : (initMode ? ThinkingLevel.MINIMAL : ThinkingLevel.HIGH);
-      const orderedKeys = getOrderedKeyEntries(keys);
+      const orderedKeys = getOrderedKeyEntries(keys, 0, tracker);
       let lastErr = null;
 
       const liveSystemInstruction = voiceMode === 'thread'
@@ -8708,12 +9544,13 @@ liveWss.on('connection', clientWs => {
                     let summary = fc.name;
                     try {
                       if (fc.name === 'list_study_backlog') {
-                        const raw = await mcpRegistry.executeTool('study-actions', 'list_study_backlog', fc.args || {});
+                        const raw = await wsMcp.executeTool('study-actions', 'list_study_backlog', fc.args || {});
                         resultObj = { content: raw?.content?.[0]?.text || JSON.stringify(raw) };
                         summary = 'Loaded study backlog';
                       } else {
                         const exec = await executeServerKbTool(fc.name, fc.args || {}, {
                           rootDir: ROOT_REAL,
+                          workspaceId: wsId,
                           topicScope: String(ctx.topicScope || ''),
                           defaultIntent: 'tutor',
                           filterEnabled: false,
@@ -8805,11 +9642,13 @@ liveWss.on('connection', clientWs => {
             try { liveSession.close(); } catch {}
             return;
           }
-          serverCooldownTracker.markSuccess(idx);
+          tracker.markSuccess(idx);
+          try { wsCtx?.recordQuotaUsage?.({ kind: 'live_voice', model: 'gemini-4-live', tokensEst: 300 }); } catch {}
           session = liveSession;
           connecting = false;
           sendWsJson(clientWs, {
             type: 'ready',
+            workspaceId: wsId,
             sampleRate,
             voiceMode,
             thinkingLevel: voiceMode === 'thread' ? 'HIGH' : (initMode ? 'MINIMAL' : 'HIGH'),
@@ -8818,7 +9657,7 @@ liveWss.on('connection', clientWs => {
         } catch (err) {
           lastErr = err;
           if (!sawOpenOrMsg && isKeyAuthOrDisabledError(err)) {
-            markKeyDisabled(idx);
+            tracker.markKeyDisabled(idx);
           }
           if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
             continue;
@@ -8872,14 +9711,13 @@ server.listen(PORT, HOST, () => {
   console.log(`AI KB server listening at http://${HOST}:${PORT}`);
   setTimeout(() => {
     try {
-      const keys = getGeminiApiKeys();
-      if (!keys.length) return;
       serverRunStore.reapStaleRuns({ forceOrphaned: true });
       const resumable = serverJobStore.getResumableJobs?.() || [];
       let launched = 0;
       for (const item of resumable) {
         if (launched >= MAX_CONCURRENT_RUNS) break;
-        const res = launchResumedExpressBackgroundJob(item.jobId, {});
+        const itemWs = sanitizeTenantId(item.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+        const res = launchResumedExpressBackgroundJob(item.jobId, { workspaceId: itemWs });
         if (res?.ok) launched += 1;
       }
       drainExpressRunQueue();
@@ -8902,6 +9740,8 @@ const shutdownBrowserPools = () => {
   void serverEgressProxy?.close?.().catch(() => {});
   void browserSessionRuntime?.dispose?.().catch(() => {});
   void disposeAllWarmBrowsers?.().catch(() => {});
+  void coordinator?.close?.().catch(() => {});
+  void pgPool?.end?.().catch(() => {});
 };
 process.once('SIGTERM', shutdownBrowserPools);
 process.once('SIGINT', shutdownBrowserPools);

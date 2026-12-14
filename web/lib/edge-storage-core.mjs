@@ -147,6 +147,7 @@ export function createEdgeStateCore({
   makeUid = makeThreadUid,
   getSigningSecret = () => "",
   getSealKey = null,
+  fallbackSealKeys = [],
   loadExtraVaultEncAsync = null,
   saveExtraVaultEncAsync = null,
   readScheduleDigestTimestampMs = null,
@@ -909,12 +910,20 @@ export function createEdgeStateCore({
         }
       }
       if (sealed && isEncryptedSecretEnvelope(sealed)) {
-        try {
-          const dec = await decryptSecretPayloadAsync(sealed, await resolveVaultSealKey());
-          cachedWorkspaceVault = normalizeWorkspaceVaultStore(dec);
-        } catch {
-          cachedWorkspaceVault = createEmptyWorkspaceVault();
+        const extraKeys = typeof fallbackSealKeys === "function"
+          ? await Promise.resolve(fallbackSealKeys())
+          : Array.isArray(fallbackSealKeys)
+            ? fallbackSealKeys
+            : [];
+        const candidates = [await resolveVaultSealKey(), ...extraKeys].filter(Boolean);
+        let decoded = null;
+        for (const k of candidates) {
+          try {
+            decoded = await decryptSecretPayloadAsync(sealed, k);
+            break;
+          } catch {}
         }
+        cachedWorkspaceVault = decoded ? normalizeWorkspaceVaultStore(decoded) : createEmptyWorkspaceVault();
       } else {
         cachedWorkspaceVault = createEmptyWorkspaceVault();
       }
@@ -1205,12 +1214,20 @@ export function createEdgeStateCore({
     credentialVaultLoadPromise = (async () => {
       const sealed = getMeta(CREDENTIAL_VAULT_META_KEY, "");
       if (sealed && isEncryptedSecretEnvelope(sealed)) {
-        try {
-          const dec = await decryptSecretPayloadAsync(sealed, await resolveVaultSealKey());
-          cachedCredentialVault = normalizeCredentialVaultStore(dec);
-        } catch {
-          cachedCredentialVault = createEmptyCredentialVault();
+        const extraKeys = typeof fallbackSealKeys === "function"
+          ? await Promise.resolve(fallbackSealKeys())
+          : Array.isArray(fallbackSealKeys)
+            ? fallbackSealKeys
+            : [];
+        const candidates = [await resolveVaultSealKey(), ...extraKeys].filter(Boolean);
+        let decoded = null;
+        for (const k of candidates) {
+          try {
+            decoded = await decryptSecretPayloadAsync(sealed, k);
+            break;
+          } catch {}
         }
+        cachedCredentialVault = decoded ? normalizeCredentialVaultStore(decoded) : createEmptyCredentialVault();
       } else {
         cachedCredentialVault = createEmptyCredentialVault();
       }

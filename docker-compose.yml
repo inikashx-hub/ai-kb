@@ -23,6 +23,20 @@ services:
       WORKSPACE_AUTH_SECRET: ${WORKSPACE_AUTH_SECRET:-}
       MCP_ENCRYPTION_SECRET: ${MCP_ENCRYPTION_SECRET:-}
       SESSION_SIGNING_SECRET: ${SESSION_SIGNING_SECRET:-}
+      DATABASE_URL: ${DATABASE_URL:-}
+      REDIS_URL: ${REDIS_URL:-}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+      FIREBASE_API_KEY: ${FIREBASE_API_KEY:-}
+      OBJECT_STORAGE_PROVIDER: ${OBJECT_STORAGE_PROVIDER:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      B2_ENDPOINT: ${B2_ENDPOINT:-}
+      B2_BUCKET: ${B2_BUCKET:-}
+      B2_KEY_ID: ${B2_KEY_ID:-}
+      B2_APP_KEY: ${B2_APP_KEY:-}
       SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:-}
       SLACK_CLIENT_SECRET: ${SLACK_CLIENT_SECRET:-}
       NOTION_CLIENT_ID: ${NOTION_CLIENT_ID:-}
@@ -40,6 +54,35 @@ services:
       retries: 3
       start_period: 15s
 
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["distributed"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aikb}
+      POSTGRES_USER: ${POSTGRES_USER:-aikb}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aikb_dev_password}
+    volumes:
+      - aikb_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aikb}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["distributed"]
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - aikb_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   sandbox-image:
     build:
       context: .
@@ -50,3 +93,5 @@ services:
 
 volumes:
   aikb_data:
+  aikb_postgres:
+  aikb_redis:

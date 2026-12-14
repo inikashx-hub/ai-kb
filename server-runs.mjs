@@ -51,6 +51,7 @@ export function createAgentRunStore({
   dbPath = '',
   maxRuns = 64,
   nowFn = () => Date.now(),
+  coordinator = null,
 } = {}) {
   let sqliteDb = db || null;
   if (!sqliteDb && dbPath) {
@@ -149,6 +150,7 @@ export function createAgentRunStore({
     ['queued_payload_json', "TEXT NOT NULL DEFAULT ''"],
     ['queue_seq', 'INTEGER NOT NULL DEFAULT 0'],
     ['heartbeat_ms', 'INTEGER NOT NULL DEFAULT 0'],
+    ['actor_user_id', "TEXT NOT NULL DEFAULT ''"],
   ];
   for (const [col, def] of alterCols) {
     if (!existingCols.has(col)) {
@@ -190,6 +192,7 @@ export function createAgentRunStore({
       jobId: row.job_id || '',
       threadId: row.thread_id || '',
       workspaceId: row.workspace_id || 'default',
+      actorUserId: row.actor_user_id || '',
       kind: row.kind || 'chat',
       status: normalizeRunState(row.status),
       sandboxMode: normalizeSandboxMode(row.sandbox_mode),
@@ -218,11 +221,15 @@ export function createAgentRunStore({
 
   const emitEvent = (runId, evt) => {
     const subs = listeners.get(runId);
-    if (!subs || !subs.size) return;
-    for (const cb of subs) {
-      try {
-        cb(evt);
-      } catch {}
+    if (subs && subs.size) {
+      for (const cb of subs) {
+        try {
+          cb(evt);
+        } catch {}
+      }
+    }
+    if (coordinator && typeof coordinator.publish === 'function') {
+      coordinator.publish(`run:${runId}:events`, evt).catch(() => {});
     }
   };
 
@@ -287,6 +294,7 @@ export function createAgentRunStore({
     jobId = '',
     threadId = '',
     workspaceId = 'default',
+    actorUserId = '',
     kind = 'chat',
     sandboxMode = 'cloud_vm',
     modelUsed = '',
@@ -315,12 +323,12 @@ export function createAgentRunStore({
     sqliteDb
       .prepare(
         `INSERT INTO agent_runs (
-          run_id, job_id, thread_id, workspace_id, kind, status, sandbox_mode,
+          run_id, job_id, thread_id, workspace_id, actor_user_id, kind, status, sandbox_mode,
           model_used, fallback_from, current_step, max_steps, slice_rounds, current_round,
           text, tool_calls_json, added_sources_json, pending_tool_json,
           compaction_summary, checkpoint_json, queued_payload_json, queue_seq, heartbeat_ms,
           error, created_at, updated_at, updated_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, '', ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, '', ?, ?, ?)
         ON CONFLICT(run_id) DO UPDATE SET
           status = excluded.status,
           heartbeat_ms = excluded.heartbeat_ms,
@@ -332,6 +340,7 @@ export function createAgentRunStore({
         String(jobId || '').slice(0, 64),
         String(threadId || '').slice(0, 80),
         String(workspaceId || 'default').slice(0, 48),
+        String(actorUserId || '').slice(0, 80),
         kind === 'synthesize' ? 'synthesize' : 'chat',
         cleanStatus,
         cleanMode,
@@ -361,12 +370,28 @@ export function createAgentRunStore({
     return serializeRunRow(row);
   };
 
-  const listRuns = ({ limit = 24, status = '' } = {}) => {
+  const listRuns = ({ limit = 24, status = '', workspaceId = '' } = {}) => {
     const cap = Math.max(1, Math.min(100, Number(limit) || 24));
     const cleanStatus = status ? normalizeRunState(status) : '';
-    const rows = cleanStatus
-      ? sqliteDb.prepare('SELECT * FROM agent_runs WHERE status = ? ORDER BY updated_at_ms DESC LIMIT ?').all(cleanStatus, cap)
-      : sqliteDb.prepare('SELECT * FROM agent_runs ORDER BY updated_at_ms DESC LIMIT ?').all(cap);
+    const cleanWs = String(workspaceId || '').trim();
+    let rows;
+    if (cleanWs && cleanStatus) {
+      rows = sqliteDb
+        .prepare('SELECT * FROM agent_runs WHERE workspace_id = ? AND status = ? ORDER BY updated_at_ms DESC LIMIT ?')
+        .all(cleanWs, cleanStatus, cap);
+    } else if (cleanWs) {
+      rows = sqliteDb
+        .prepare('SELECT * FROM agent_runs WHERE workspace_id = ? ORDER BY updated_at_ms DESC LIMIT ?')
+        .all(cleanWs, cap);
+    } else if (cleanStatus) {
+      rows = sqliteDb
+        .prepare('SELECT * FROM agent_runs WHERE status = ? ORDER BY updated_at_ms DESC LIMIT ?')
+        .all(cleanStatus, cap);
+    } else {
+      rows = sqliteDb
+        .prepare('SELECT * FROM agent_runs ORDER BY updated_at_ms DESC LIMIT ?')
+        .all(cap);
+    }
     return rows.map(serializeRunRow);
   };
 
@@ -487,9 +512,12 @@ export function createAgentRunStore({
     } catch {}
   };
 
-  const countActiveRunningRuns = () => {
+  const countActiveRunningRuns = ({ workspaceId = '' } = {}) => {
     try {
-      const row = sqliteDb.prepare("SELECT COUNT(*) AS cnt FROM agent_runs WHERE status = 'running'").get();
+      const cleanWs = String(workspaceId || '').trim();
+      const row = cleanWs
+        ? sqliteDb.prepare("SELECT COUNT(*) AS cnt FROM agent_runs WHERE workspace_id = ? AND status = 'running'").get(cleanWs)
+        : sqliteDb.prepare("SELECT COUNT(*) AS cnt FROM agent_runs WHERE status = 'running'").get();
       return Number(row?.cnt || 0);
     } catch {
       return 0;
@@ -753,11 +781,32 @@ export function createAgentRunStore({
     const id = String(runId || '').trim();
     if (!listeners.has(id)) listeners.set(id, new Set());
     listeners.get(id).add(listener);
+    let remoteUnsub = null;
+    let disposed = false;
+    if (coordinator && coordinator.isDistributed && typeof coordinator.subscribe === 'function') {
+      coordinator
+        .subscribe(`run:${id}:events`, evt => {
+          if (!disposed && evt && typeof evt === 'object') {
+            try { listener(evt); } catch {}
+          }
+        })
+        .then(fn => {
+          if (disposed) {
+            fn().catch(() => {});
+          } else {
+            remoteUnsub = fn;
+          }
+        })
+        .catch(() => {});
+    }
     return () => {
+      disposed = true;
       const set = listeners.get(id);
-      if (!set) return;
-      set.delete(listener);
-      if (set.size === 0) listeners.delete(id);
+      if (set) {
+        set.delete(listener);
+        if (set.size === 0) listeners.delete(id);
+      }
+      if (remoteUnsub) remoteUnsub().catch(() => {});
     };
   };
 

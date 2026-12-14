@@ -119,6 +119,15 @@ import {
   isVertexExpressKey,
   resolveThinkingLevelForModel,
 } from './server-keys.mjs';
+import { createTenantAuthService, loadDefaultFirebaseProjectId } from './server-auth.mjs';
+import { createTenantDatabase } from './server-postgres.mjs';
+import { createDistributedCoordinator } from './server-redis.mjs';
+import {
+  DEFAULT_OWNER_USER_ID,
+  DEFAULT_PERSONAL_WORKSPACE_ID,
+  hasMinimumRole,
+  sanitizeTenantId,
+} from './web/lib/tenancy-core.mjs';
 
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
 
@@ -130,6 +139,7 @@ export function createLocalEdgeRouter({
   serverSandbox = null,
   dockerSandboxAdapter = null,
   mcpRegistry = null,
+  getMcpRegistryForWorkspace = null,
   dispatchBackgroundTurn = null,
   getWeakRadar = null,
   hasGeminiKeys = () => false,
@@ -144,6 +154,9 @@ export function createLocalEdgeRouter({
   watchPublicBaseUrl = process.env.WORKSPACE_WATCH_BASE_URL || '',
   quotaPolicy = null,
   onBroadcast = null,
+  coordinator = null,
+  pgPool = null,
+  verifyFirebaseTokenFn = null,
 } = {}) {
   const emitBroadcast = evt => {
     if (typeof onBroadcast === 'function' && evt && typeof evt === 'object') {
@@ -152,6 +165,7 @@ export function createLocalEdgeRouter({
       } catch {}
     }
   };
+  const sha256Hex = value => crypto.createHash('sha256').update(String(value || '')).digest('hex');
   const realRoot = fs.realpathSync(rootDir);
   const resolvedDbPath = dbPath
     ? dbPath
@@ -395,6 +409,14 @@ export function createLocalEdgeRouter({
     try { db.exec(`ALTER TABLE ingested_events ADD COLUMN ${colDef}`); } catch {}
   }
 
+  for (const colDef of [
+    "user_id TEXT NOT NULL DEFAULT ''",
+    "workspace_id TEXT NOT NULL DEFAULT 'default'",
+    "role TEXT NOT NULL DEFAULT 'owner'",
+  ]) {
+    try { db.exec(`ALTER TABLE ws_tickets ADD COLUMN ${colDef}`); } catch {}
+  }
+
   let cachedMentorProfile = null;
   const readDiskMentorProfile = () => {
     if (cachedMentorProfile !== null) return cachedMentorProfile;
@@ -407,14 +429,24 @@ export function createLocalEdgeRouter({
     return cachedMentorProfile;
   };
 
+  const getMetaRaw = (key, fallback = '') => {
+    const row = db.prepare('SELECT value FROM workspace_meta WHERE key = ?').get(key);
+    return row ? String(row.value) : fallback;
+  };
+  const setMetaRaw = (key, value, nowIso = new Date().toISOString()) => {
+    db.prepare(
+      'INSERT INTO workspace_meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at'
+    ).run(key, String(value ?? ''), nowIso);
+  };
+
   const getSigningSecret = () => {
     const fromEnv = String(process.env.SESSION_SIGNING_SECRET || process.env.WORKSPACE_AUTH_SECRET || '').trim();
     if (fromEnv) return fromEnv;
     if (resolvedDbPath === ':memory:') return EPHEMERAL_SESSION_KEY;
-    let persisted = getMeta('sessionSigningSecret', '');
+    let persisted = getMetaRaw('sessionSigningSecret', '');
     if (!persisted) {
       persisted = randomTokenBase64Url(32);
-      setMeta('sessionSigningSecret', persisted);
+      setMetaRaw('sessionSigningSecret', persisted);
     }
     return persisted;
   };
@@ -431,68 +463,125 @@ export function createLocalEdgeRouter({
     return Buffer.isBuffer(raw) ? raw.toString('base64') : String(raw);
   };
 
-  const sqlAdapter = wrapNodeSqlite(db);
-  const studyChats = createStudyChatSqlStore({ sql: sqlAdapter, supportsFts5: true });
-  studyChats.ensureSchema();
-  try {
-    const scStats = studyChats.getStats();
-    if (scStats.totalChats === 0) {
-      const existingThreads = db.prepare('SELECT data_json FROM threads ORDER BY updated_at DESC').all();
-      const parsed = existingThreads.map(r => { try { return JSON.parse(r.data_json); } catch { return null; } }).filter(Boolean);
-      if (parsed.length) studyChats.upsertThreads(parsed);
-    }
-  } catch {}
-
-  const edgeCore = createEdgeStateCore({
-    sql: sqlAdapter,
-    getEnv: () => process.env,
-    fetchImpl,
-    quotaPolicy,
-    emitBroadcast,
-    makeUid: makeThreadUid,
+  const activeCoordinator = coordinator || createDistributedCoordinator({ redisUrl: '' });
+  const ownsCoordinator = !coordinator;
+  const tenantDb = createTenantDatabase({ sqliteDb: db, pgPool });
+  if (pgPool) {
+    void tenantDb.ensureSchema().catch(() => {});
+  }
+  const authService = createTenantAuthService({
+    sqliteDb: db,
+    tenantDb,
     getSigningSecret,
-    getSealKey: getWorkspaceVaultSealKey,
-    getWeakRadar,
-    hasGeminiKeys,
-    onDomainPacksMerged: (merged, { sbiOverridden }) => {
-      if (!sbiOverridden) {
-        const diskMentor = readDiskMentorProfile();
-        if (diskMentor) {
-          merged.packs = merged.packs.map(p =>
-            p.id === DEFAULT_DOMAIN_PACK_ID
-              ? {
-                  ...p,
-                  persona: {
-                    ...p.persona,
-                    coordinatorPrompt: diskMentor,
-                  },
-                }
-              : p
-          );
-          if (merged.activePack.id === DEFAULT_DOMAIN_PACK_ID) {
-            merged.activePack = merged.packs.find(p => p.id === DEFAULT_DOMAIN_PACK_ID) || merged.activePack;
+    getMasterSealKey: getWorkspaceVaultSealKey,
+    firebaseProjectId: loadDefaultFirebaseProjectId(realRoot),
+    fetchImpl,
+    verifyFirebaseTokenFn,
+  });
+
+  const initTenantSqliteTables = targetDb => {
+    targetDb.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS workspace_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, role TEXT NOT NULL, status TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, data_json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS reminders (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, message TEXT NOT NULL, fire_at_ms INTEGER NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, kind TEXT NOT NULL, thread_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS routines (id TEXT PRIMARY KEY, title TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, schedule_kind TEXT NOT NULL DEFAULT 'daily', schedule_value TEXT NOT NULL DEFAULT '08:00', timezone_offset_min INTEGER NOT NULL DEFAULT 330, goal_prompt TEXT NOT NULL, topic_scope TEXT NOT NULL DEFAULT '', target_role TEXT NOT NULL DEFAULT 'coordinator', allowed_connectors_json TEXT NOT NULL DEFAULT '[]', notify_mode TEXT NOT NULL DEFAULT 'always', event_source_json TEXT NOT NULL DEFAULT '{}', webhook_secret TEXT NOT NULL DEFAULT '', last_run_at TEXT NOT NULL DEFAULT '', next_run_ms INTEGER NOT NULL DEFAULT 0, last_job_id TEXT NOT NULL DEFAULT '', last_status TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS shares (token TEXT PRIMARY KEY, title TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'worker', data_json TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS workspace_docs (key_path TEXT PRIMARY KEY, content TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS outbox_items (id TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'study', title TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', thread_id TEXT NOT NULL DEFAULT '', job_id TEXT NOT NULL DEFAULT '', routine_id TEXT NOT NULL DEFAULT '', content_preview TEXT NOT NULL DEFAULT '', artifacts_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'unread', priority TEXT NOT NULL DEFAULT 'normal', created_at TEXT NOT NULL, read_at TEXT);
+      CREATE TABLE IF NOT EXISTS followups (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, target_role TEXT NOT NULL DEFAULT 'coordinator', due_at_ms INTEGER NOT NULL, prompt TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS local_nodes (node_id TEXT PRIMARY KEY, node_name TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'darwin', status TEXT NOT NULL DEFAULT 'active', capabilities_json TEXT NOT NULL DEFAULT '["fs_read","terminal_exec"]', lease_expires_at_ms INTEGER NOT NULL, paired_at TEXT NOT NULL, last_heartbeat_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS consumed_push_tokens (jti TEXT PRIMARY KEY, expires_at_ms INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS domain_packs (id TEXT PRIMARY KEY, is_builtin_override INTEGER NOT NULL DEFAULT 0, data_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS ingestion_cursors (source_key TEXT PRIMARY KEY, provider TEXT NOT NULL, slot_id TEXT NOT NULL DEFAULT '', cursor_value TEXT NOT NULL DEFAULT '', watch_channel_id TEXT NOT NULL DEFAULT '', watch_resource_id TEXT NOT NULL DEFAULT '', watch_token_hash TEXT NOT NULL DEFAULT '', watch_expires_at_ms INTEGER NOT NULL DEFAULT 0, last_polled_at_ms INTEGER NOT NULL DEFAULT 0, last_event_at_ms INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'idle', updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS webhook_sources (id TEXT PRIMARY KEY, label TEXT NOT NULL, subject TEXT NOT NULL DEFAULT 'General', topic_tags_json TEXT NOT NULL DEFAULT '[]', default_priority TEXT NOT NULL DEFAULT 'normal', target_routine_id TEXT NOT NULL DEFAULT '', auto_triage INTEGER NOT NULL DEFAULT 0, secret_hash TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, last_event_at_ms INTEGER NOT NULL DEFAULT 0, event_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS ingested_events (id TEXT PRIMARY KEY, dedup_hash TEXT NOT NULL UNIQUE, source_kind TEXT NOT NULL, source_id TEXT NOT NULL DEFAULT '', slot_id TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', urgency TEXT NOT NULL DEFAULT 'normal', expected_utility REAL NOT NULL DEFAULT 0.72, payload_json TEXT NOT NULL DEFAULT '{}', decision TEXT NOT NULL DEFAULT '', outbox_id TEXT NOT NULL DEFAULT '', routine_job_id TEXT NOT NULL DEFAULT '', triage_tier TEXT NOT NULL DEFAULT '', triage_model TEXT NOT NULL DEFAULT '', triage_verdict TEXT NOT NULL DEFAULT '', triage_reason TEXT NOT NULL DEFAULT '', target_role TEXT NOT NULL DEFAULT '', diff_status TEXT NOT NULL DEFAULT '', occurred_at TEXT NOT NULL, ingested_at_ms INTEGER NOT NULL, processed_at_ms INTEGER NOT NULL DEFAULT 0);
+    `);
+  };
+
+  const contextsByWorkspace = new Map();
+
+  const createWorkspaceContext = (workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) => {
+    const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+    let wsDb = db;
+    if (cleanWs !== DEFAULT_PERSONAL_WORKSPACE_ID) {
+      if (resolvedDbPath === ':memory:') {
+        wsDb = new DatabaseSync(':memory:');
+      } else {
+        const tenantSqlitePath = path.join(path.dirname(resolvedDbPath), 'tenants', `${cleanWs}.sqlite`);
+        const tDir = path.dirname(tenantSqlitePath);
+        if (!fs.existsSync(tDir)) fs.mkdirSync(tDir, { recursive: true });
+        wsDb = new DatabaseSync(tenantSqlitePath);
+      }
+      initTenantSqliteTables(wsDb);
+    }
+
+    const sqlAdapter = wrapNodeSqlite(wsDb);
+    const studyChats = createStudyChatSqlStore({ sql: sqlAdapter, supportsFts5: true });
+    studyChats.ensureSchema();
+    try {
+      const scStats = studyChats.getStats();
+      if (scStats.totalChats === 0) {
+        const existingThreads = wsDb.prepare('SELECT data_json FROM threads ORDER BY updated_at DESC').all();
+        const parsed = existingThreads.map(r => { try { return JSON.parse(r.data_json); } catch { return null; } }).filter(Boolean);
+        if (parsed.length) studyChats.upsertThreads(parsed);
+      }
+    } catch {}
+
+    const edgeCore = createEdgeStateCore({
+      sql: sqlAdapter,
+      getEnv: () => process.env,
+      fetchImpl,
+      quotaPolicy,
+      emitBroadcast: evt => emitBroadcast({ ...(evt || {}), workspaceId: cleanWs }),
+      makeUid: makeThreadUid,
+      getSigningSecret,
+      getSealKey: () => authService.resolveWorkspaceSealSecret(cleanWs),
+      fallbackSealKeys: cleanWs === DEFAULT_PERSONAL_WORKSPACE_ID ? [getWorkspaceVaultSealKey] : [],
+      getWeakRadar,
+      hasGeminiKeys,
+      onDomainPacksMerged: (merged, { sbiOverridden }) => {
+        if (!sbiOverridden) {
+          const diskMentor = readDiskMentorProfile();
+          if (diskMentor) {
+            merged.packs = merged.packs.map(p =>
+              p.id === DEFAULT_DOMAIN_PACK_ID
+                ? {
+                    ...p,
+                    persona: {
+                      ...p.persona,
+                      coordinatorPrompt: diskMentor,
+                    },
+                  }
+                : p
+            );
+            if (merged.activePack.id === DEFAULT_DOMAIN_PACK_ID) {
+              merged.activePack = merged.packs.find(p => p.id === DEFAULT_DOMAIN_PACK_ID) || merged.activePack;
+            }
           }
         }
-      }
-      return merged;
-    },
-    dispatchFollowupTurn: async ({ followup, threadId, role, activePack, workspaceTokens, onSettled }) => {
-      if (typeof dispatchBackgroundTurn !== 'function') return null;
-      dispatchBackgroundTurn({
-        threadId,
-        role,
-        threadRole: role,
-        topicScope: `${activePack.name || 'Workspace'} Proactive Follow-Up`,
-        prompt: `[Scheduled Follow-Up: ${followup.reason || 'Proactive check-in'}]\n\n${followup.prompt}`,
-        goalPrompt: `[Scheduled Follow-Up: ${followup.reason || 'Proactive check-in'}]\n\n${followup.prompt}`,
-        domainPackId: activePack.id,
-        workspaceTokens,
-        isAutonomous: true,
-        onSettled,
-      });
-      return {};
-    },
-  });
+        return merged;
+      },
+      dispatchFollowupTurn: async ({ followup, threadId, role, activePack, workspaceTokens, onSettled }) => {
+        if (typeof dispatchBackgroundTurn !== 'function') return null;
+        dispatchBackgroundTurn({
+          workspaceId: cleanWs,
+          threadId,
+          role,
+          threadRole: role,
+          topicScope: `${activePack.name || 'Workspace'} Proactive Follow-Up`,
+          prompt: `[Scheduled Follow-Up: ${followup.reason || 'Proactive check-in'}]\n\n${followup.prompt}`,
+          goalPrompt: `[Scheduled Follow-Up: ${followup.reason || 'Proactive check-in'}]\n\n${followup.prompt}`,
+          domainPackId: activePack.id,
+          workspaceTokens,
+          isAutonomous: true,
+          onSettled,
+        });
+        return {};
+      },
+    });
 
   const {
     getMeta,
@@ -639,8 +728,6 @@ export function createLocalEdgeRouter({
     return { entry: norm, auditLog: next };
   };
 
-  const sha256Hex = value => crypto.createHash('sha256').update(String(value || '')).digest('hex');
-
   const getStudyTelemetrySnapshot = () => {
     try {
       const raw = getMeta('studyTelemetryJson', '');
@@ -678,45 +765,45 @@ export function createLocalEdgeRouter({
     return norm;
   };
 
-  const listRecentIngestedEvents = ({ limit = 30, maxAgeMs = 48 * 3_600_000 } = {}) => {
-    const cutoffMs = Date.now() - Math.max(60_000, Number(maxAgeMs) || 48 * 3_600_000);
-    const rows = db
-      .prepare('SELECT * FROM ingested_events WHERE ingested_at_ms >= ? ORDER BY ingested_at_ms DESC LIMIT ?')
-      .all(cutoffMs, Math.max(1, Math.min(100, Number(limit) || 30)));
-    return rows.map(r => {
-      let payloadMeta = {};
-      try { payloadMeta = JSON.parse(r.payload_json || '{}'); } catch {}
-      return {
-        id: r.id,
-        dedupHash: r.dedup_hash,
-        sourceKind: r.source_kind,
-        sourceId: r.source_id,
-        slotId: r.slot_id,
-        subject: r.subject,
-        title: r.title,
-        summary: r.summary,
-        urgency: r.urgency,
-        expectedUtility: Number(r.expected_utility ?? 0.72),
-        payloadMeta,
-        decision: r.decision,
-        outboxId: r.outbox_id,
-        routineJobId: r.routine_job_id,
-        triageTier: r.triage_tier || '',
-        triageModel: r.triage_model || '',
-        triageVerdict: r.triage_verdict || '',
-        triageReason: r.triage_reason || '',
-        targetRole: r.target_role || '',
-        diffStatus: r.diff_status || '',
-        occurredAt: r.occurred_at,
-        ingestedAtMs: Number(r.ingested_at_ms) || 0,
-        processedAtMs: Number(r.processed_at_ms) || 0,
-      };
-    });
-  };
+    const listRecentIngestedEvents = ({ limit = 30, maxAgeMs = 48 * 3_600_000 } = {}) => {
+      const cutoffMs = Date.now() - Math.max(60_000, Number(maxAgeMs) || 48 * 3_600_000);
+      const rows = wsDb
+        .prepare('SELECT * FROM ingested_events WHERE ingested_at_ms >= ? ORDER BY ingested_at_ms DESC LIMIT ?')
+        .all(cutoffMs, Math.max(1, Math.min(100, Number(limit) || 30)));
+      return rows.map(r => {
+        let payloadMeta = {};
+        try { payloadMeta = JSON.parse(r.payload_json || '{}'); } catch {}
+        return {
+          id: r.id,
+          dedupHash: r.dedup_hash,
+          sourceKind: r.source_kind,
+          sourceId: r.source_id,
+          slotId: r.slot_id,
+          subject: r.subject,
+          title: r.title,
+          summary: r.summary,
+          urgency: r.urgency,
+          expectedUtility: Number(r.expected_utility ?? 0.72),
+          payloadMeta,
+          decision: r.decision,
+          outboxId: r.outbox_id,
+          routineJobId: r.routine_job_id,
+          triageTier: r.triage_tier || '',
+          triageModel: r.triage_model || '',
+          triageVerdict: r.triage_verdict || '',
+          triageReason: r.triage_reason || '',
+          targetRole: r.target_role || '',
+          diffStatus: r.diff_status || '',
+          occurredAt: r.occurred_at,
+          ingestedAtMs: Number(r.ingested_at_ms) || 0,
+          processedAtMs: Number(r.processed_at_ms) || 0,
+        };
+      });
+    };
 
-  const listWebhookSources = () =>
-    db
-      .prepare('SELECT id, label, subject, topic_tags_json, default_priority, target_routine_id, auto_triage, enabled, last_event_at_ms, event_count, created_at, updated_at FROM webhook_sources ORDER BY created_at DESC')
+    const listWebhookSources = () =>
+      wsDb
+        .prepare('SELECT id, label, subject, topic_tags_json, default_priority, target_routine_id, auto_triage, enabled, last_event_at_ms, event_count, created_at, updated_at FROM webhook_sources ORDER BY created_at DESC')
       .all()
       .map(r => {
         let topicTags = [];
@@ -739,7 +826,7 @@ export function createLocalEdgeRouter({
       });
 
   const listIngestionCursors = () =>
-    db
+    wsDb
       .prepare('SELECT source_key, provider, slot_id, cursor_value, watch_channel_id, watch_expires_at_ms, last_polled_at_ms, last_event_at_ms, last_error, status, updated_at FROM ingestion_cursors ORDER BY provider ASC, slot_id ASC')
       .all()
       .map(r => ({
@@ -766,7 +853,7 @@ export function createLocalEdgeRouter({
     }
     let scheduleDigest = null;
     try {
-      const dRow = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
+      const dRow = wsDb.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
       if (dRow?.content) scheduleDigest = JSON.parse(dRow.content);
     } catch {}
     const ingestedEvents = listRecentIngestedEvents({ limit: 40, maxAgeMs: 48 * 3_600_000 });
@@ -790,11 +877,12 @@ export function createLocalEdgeRouter({
     return baseState;
   };
 
-  // Standing rules, domain packs, push tokens, notifications, vault, outbox, followups,
-  // routines, reminders, and local node methods are provided by edgeCore above.
-
-  if (mcpRegistry && typeof mcpRegistry.setDuetHooks === 'function') {
-    mcpRegistry.setDuetHooks({
+  const resolvedMcpRegistry =
+    typeof getMcpRegistryForWorkspace === 'function'
+      ? getMcpRegistryForWorkspace(cleanWs)
+      : (cleanWs === DEFAULT_PERSONAL_WORKSPACE_ID ? mcpRegistry : null);
+  if (resolvedMcpRegistry && typeof resolvedMcpRegistry.setDuetHooks === 'function') {
+    resolvedMcpRegistry.setDuetHooks({
       createReminder,
       upsertRoutine: upsertRoutineRecord,
       scheduleFollowup: addFollowup,
@@ -803,14 +891,14 @@ export function createLocalEdgeRouter({
   }
 
   const triggerRoutineById = async (routineId, triggerSource = 'manual', { overrideQuota = false } = {}) => {
-    const r = db.prepare('SELECT * FROM routines WHERE id = ?').get(routineId);
+    const r = wsDb.prepare('SELECT * FROM routines WHERE id = ?').get(routineId);
     if (!r) return null;
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const nextRunMs = computeNextRoutineRunMs(r, nowMs);
     const quota = getQuotaSummary(nowMs);
     if (!overrideQuota && !quota.allowAutonomous) {
-      db.prepare('UPDATE routines SET last_status = ?, next_run_ms = ?, updated_at = ? WHERE id = ?').run(
+      wsDb.prepare('UPDATE routines SET last_status = ?, next_run_ms = ?, updated_at = ? WHERE id = ?').run(
         'quota_paused',
         nextRunMs,
         nowIso,
@@ -861,7 +949,11 @@ export function createLocalEdgeRouter({
 
     let enrichedGoalPrompt = String(r.goal_prompt || '') + buildRoutineScheduleEnrichment() + kgContextBlock;
 
-    if (typeof dispatchBackgroundTurn === 'function' && (hasGeminiKeys() || Number(getGeminiKeys()?.length || 0) > 0)) {
+    const wsByokKey = await authService.getWorkspaceByokKey(cleanWs).catch(() => '');
+    const poolKeys = Array.isArray(getGeminiKeys?.()) ? getGeminiKeys() : [];
+    const effectiveHasKeys = Boolean(wsByokKey || hasGeminiKeys() || poolKeys.length > 0);
+
+    if (typeof dispatchBackgroundTurn === 'function' && effectiveHasKeys) {
       createRoutineRunEntry({
         runId: routineRunId,
         routineId: r.id,
@@ -875,6 +967,7 @@ export function createLocalEdgeRouter({
 
       let settledSyncStatus = '';
       const dispatched = dispatchBackgroundTurn({
+        workspaceId: cleanWs,
         threadId,
         role,
         threadRole: role,
@@ -892,7 +985,7 @@ export function createLocalEdgeRouter({
           settledSyncStatus = error ? 'error' : 'done';
           const settledAt = new Date().toISOString();
           const settledMs = Date.now();
-          db.prepare('UPDATE routines SET last_status = ?, updated_at = ? WHERE id = ?').run(
+          wsDb.prepare('UPDATE routines SET last_status = ?, updated_at = ? WHERE id = ?').run(
             settledSyncStatus,
             settledAt,
             r.id
@@ -1025,7 +1118,7 @@ export function createLocalEdgeRouter({
       });
       const jobId = dispatched?.jobId || makeThreadUid('job');
       if (settledSyncStatus) {
-        db.prepare("UPDATE routine_runs SET job_id = ? WHERE run_id = ? AND job_id = ''").run(jobId, routineRunId);
+        wsDb.prepare("UPDATE routine_runs SET job_id = ? WHERE run_id = ? AND job_id = ''").run(jobId, routineRunId);
       } else {
         createRoutineRunEntry({
           runId: routineRunId,
@@ -1038,7 +1131,7 @@ export function createLocalEdgeRouter({
           startedAtMs: nowMs,
         }, nowMs);
       }
-      db.prepare(
+      wsDb.prepare(
         'UPDATE routines SET last_run_at = ?, next_run_ms = ?, last_job_id = ?, last_status = ?, updated_at = ? WHERE id = ?'
       ).run(nowIso, nextRunMs, jobId, settledSyncStatus || 'running', nowIso, r.id);
 
@@ -1067,7 +1160,7 @@ export function createLocalEdgeRouter({
         ],
         sideMessages: [],
       };
-      db.prepare(
+      wsDb.prepare(
         'INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, ?, 1, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET role=excluded.role, status=excluded.status, updated_at=excluded.updated_at, data_json=excluded.data_json'
       ).run(threadId, role, 'running', nowIso, JSON.stringify(threadObj));
       try { studyChats.upsertThreads([threadObj], { nowIso }); } catch {}
@@ -1141,7 +1234,7 @@ export function createLocalEdgeRouter({
     const nowIso = new Date(nowMs).toISOString();
     const norm = normalizeIngestedEvent(rawEvent, { nowMs });
 
-    const existing = db
+    const existing = wsDb
       .prepare('SELECT id, decision FROM ingested_events WHERE dedup_hash = ?')
       .get(norm.dedupHash);
     if (existing) {
@@ -1168,7 +1261,7 @@ export function createLocalEdgeRouter({
     });
     const diffStatus = sourceDiff.isNew ? 'new' : (sourceDiff.changed ? 'changed' : 'unchanged');
 
-    db.prepare(
+    wsDb.prepare(
       `INSERT INTO ingested_events (
         id, dedup_hash, source_kind, source_id, slot_id, subject, title, summary,
         urgency, expected_utility, payload_json, decision, outbox_id, routine_job_id,
@@ -1191,20 +1284,22 @@ export function createLocalEdgeRouter({
       norm.occurredAt,
       norm.ingestedAtMs
     );
-    db.prepare(
+    wsDb.prepare(
       'DELETE FROM ingested_events WHERE id NOT IN (SELECT id FROM ingested_events ORDER BY ingested_at_ms DESC LIMIT 1500)'
     ).run();
 
     let tier1Verdict = null;
     try {
       if (typeof runTier1Triage === 'function') {
-        tier1Verdict = await runTier1Triage({ event: norm, intentions, nowMs });
+        tier1Verdict = await runTier1Triage({ event: norm, intentions, nowMs, workspaceId: cleanWs });
       } else {
-        const keys = typeof getGeminiKeys === 'function' ? getGeminiKeys() : [];
+        const byokKey = await authService.getWorkspaceByokKey(cleanWs).catch(() => '');
+        const baseKeys = typeof getGeminiKeys === 'function' ? getGeminiKeys() : [];
+        const keys = [...(byokKey ? [byokKey] : []), ...(Array.isArray(baseKeys) ? baseKeys : [])];
         tier1Verdict = await runTier1TriageWithCascade({
           event: norm,
           intentions,
-          keys: Array.isArray(keys) ? keys : [],
+          keys,
           cooldownTracker: edgeTriageCooldownTracker,
           fetchImpl,
           nowMs,
@@ -1242,7 +1337,7 @@ export function createLocalEdgeRouter({
     // Also evaluate explicit event-driven Make/Tasks routines bound to Gmail, Calendar, or Webhook rules
     try {
       if (evalRes.posdp.decision !== 'ABSTAIN') {
-        const evRoutines = db.prepare("SELECT id, event_source_json FROM routines WHERE enabled = 1 AND schedule_kind = 'event'").all();
+        const evRoutines = wsDb.prepare("SELECT id, event_source_json FROM routines WHERE enabled = 1 AND schedule_kind = 'event'").all();
         const srcKind = String(norm.sourceKind || '').toLowerCase();
         for (const er of evRoutines) {
           if (resolvedRoutineId && er.id === resolvedRoutineId && shouldAutoTriage) continue;
@@ -1283,7 +1378,7 @@ export function createLocalEdgeRouter({
       }
     } catch {}
 
-    db.prepare(
+    wsDb.prepare(
       `UPDATE ingested_events SET
         decision = ?, outbox_id = ?, routine_job_id = ?,
         triage_tier = ?, triage_model = ?, triage_verdict = ?, triage_reason = ?, target_role = ?,
@@ -1424,9 +1519,9 @@ export function createLocalEdgeRouter({
     lastError = '',
     status = 'active',
   }) => {
-    const prev = db.prepare('SELECT * FROM ingestion_cursors WHERE source_key = ?').get(sourceKey);
+    const prev = wsDb.prepare('SELECT * FROM ingestion_cursors WHERE source_key = ?').get(sourceKey);
     const nowIso = new Date().toISOString();
-    db.prepare(
+    wsDb.prepare(
       `INSERT INTO ingestion_cursors (
         source_key, provider, slot_id, cursor_value, watch_channel_id, watch_resource_id,
         watch_token_hash, watch_expires_at_ms, last_polled_at_ms, last_event_at_ms,
@@ -1463,7 +1558,7 @@ export function createLocalEdgeRouter({
   const pollGmailSlotAsync = async (slotId, token, pack, { force = false } = {}) => {
     const nowMs = Date.now();
     const sourceKey = `gmail:${slotId}`;
-    const existing = db.prepare('SELECT * FROM ingestion_cursors WHERE source_key = ?').get(sourceKey);
+    const existing = wsDb.prepare('SELECT * FROM ingestion_cursors WHERE source_key = ?').get(sourceKey);
     const intervalMs = Math.max(5_000, Number(ingestPollIntervalMs) || DEFAULT_INGEST_POLL_INTERVAL_MS);
     if (!force && existing?.last_polled_at_ms && nowMs - Number(existing.last_polled_at_ms) < intervalMs) {
       return { ok: true, slotId, provider: 'gmail', skipped: 'throttle', ingestedCount: 0 };
@@ -1588,7 +1683,7 @@ export function createLocalEdgeRouter({
   const pollCalendarSlotAsync = async (slotId, token, pack, { force = false } = {}) => {
     const nowMs = Date.now();
     const sourceKey = `calendar:${slotId}`;
-    const existing = db.prepare('SELECT * FROM ingestion_cursors WHERE source_key = ?').get(sourceKey);
+    const existing = wsDb.prepare('SELECT * FROM ingestion_cursors WHERE source_key = ?').get(sourceKey);
     const intervalMs = Math.max(5_000, Number(ingestPollIntervalMs) || DEFAULT_INGEST_POLL_INTERVAL_MS);
     if (!force && existing?.last_polled_at_ms && nowMs - Number(existing.last_polled_at_ms) < intervalMs) {
       return { ok: true, slotId, provider: 'calendar', skipped: 'throttle', ingestedCount: 0 };
@@ -1759,7 +1854,7 @@ export function createLocalEdgeRouter({
   };
 
   const getFullState = () => {
-    const threadRows = db
+    const threadRows = wsDb
       .prepare('SELECT id, pinned, data_json FROM threads ORDER BY pinned DESC, sort_order ASC, updated_at DESC')
       .all();
     const threads = [];
@@ -1771,7 +1866,7 @@ export function createLocalEdgeRouter({
       } catch {}
     }
 
-    const notifications = db
+    const notifications = wsDb
       .prepare('SELECT id, kind, thread_id, title, body, created_at, read FROM notifications ORDER BY created_at DESC LIMIT 30')
       .all()
       .map(r => ({
@@ -1784,7 +1879,7 @@ export function createLocalEdgeRouter({
         read: Boolean(r.read),
       }));
 
-    const reminders = db
+    const reminders = wsDb
       .prepare("SELECT id, thread_id, message, fire_at_ms, status, created_at FROM reminders WHERE status = 'pending' ORDER BY fire_at_ms ASC LIMIT 30")
       .all()
       .map(r => ({
@@ -1806,6 +1901,7 @@ export function createLocalEdgeRouter({
 
     return {
       ok: true,
+      workspaceId: cleanWs,
       runtime: 'express',
       revision: getRevision(),
       updatedAt: getMeta('updatedAt', ''),
@@ -1854,8 +1950,14 @@ export function createLocalEdgeRouter({
     return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:${action}?key=${encodedKey}`;
   };
 
+  const getEffectiveWorkspaceGeminiKeys = async () => {
+    const byokKey = await authService.getWorkspaceByokKey(cleanWs).catch(() => '');
+    const pool = collectGeminiApiKeys(process.env);
+    return Array.from(new Set([...(byokKey ? [byokKey] : []), ...pool]));
+  };
+
   const invokeEdgeGeminiEmbed = async (text, { isQuery = false, title = 'none', signal = null } = {}) => {
-    const keys = collectGeminiApiKeys(process.env);
+    const keys = await getEffectiveWorkspaceGeminiKeys();
     const bodyText = String(text || '').trim();
     if (!keys.length || !bodyText) return null;
     const promptText = isQuery
@@ -1901,7 +2003,7 @@ export function createLocalEdgeRouter({
   };
 
   const callEdgeGeminiJson = async ({ prompt, responseSchema, model = FINAL_FILTER_MODEL, thinkingLevel = FINAL_FILTER_LEVEL, signal = null }) => {
-    const keys = collectGeminiApiKeys(process.env);
+    const keys = await getEffectiveWorkspaceGeminiKeys();
     if (!keys.length) return null;
     for (const apiKey of keys.slice(0, 3)) {
       const effLevel = resolveThinkingLevelForModel(thinkingLevel, model);
@@ -1943,7 +2045,7 @@ export function createLocalEdgeRouter({
   };
 
   const embedPendingStudyChatChunks = async ({ limit = 12, signal = null } = {}) => {
-    const keys = collectGeminiApiKeys(process.env);
+    const keys = await getEffectiveWorkspaceGeminiKeys();
     const statsBefore = studyChats.getStats();
     if (!keys.length) {
       return { ok: true, embedded: 0, remaining: Math.max(0, statsBefore.totalChunks - statsBefore.embeddedChunks), skipped: 'no_gemini_key', stats: statsBefore };
@@ -1986,14 +2088,15 @@ export function createLocalEdgeRouter({
       archivedFilter,
       pinnedOnly,
     });
+    const keys = await getEffectiveWorkspaceGeminiKeys();
     let queryVecs = null;
-    if (cleanQuery.length >= 3 && chunkVecsMap.size > 0 && collectGeminiApiKeys(process.env).length > 0) {
+    if (cleanQuery.length >= 3 && chunkVecsMap.size > 0 && keys.length > 0) {
       const clauses = decomposeQueryClauses(cleanQuery).slice(0, 6);
       const qRes = await Promise.all(clauses.map(c => invokeEdgeGeminiEmbed(c, { isQuery: true, signal }).catch(() => null)));
       const valid = qRes.filter(v => Array.isArray(v) && v.length === 256);
       if (valid.length) queryVecs = valid;
     }
-    const filterCandidates = rerank && collectGeminiApiKeys(process.env).length > 0
+    const filterCandidates = rerank && keys.length > 0
       ? async ({ dual, signal: sig }) => {
           const [fwdRes, revRes] = await Promise.allSettled([
             callEdgeGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, signal: sig }),
@@ -2032,6 +2135,68 @@ export function createLocalEdgeRouter({
     };
   };
 
+    return {
+      workspaceId: cleanWs,
+      wsDb,
+      edgeCore,
+      studyChats,
+      ...edgeCore,
+      getProactiveCalibration,
+      saveProactiveCalibration,
+      getProspectiveIntentions,
+      saveProspectiveIntentions,
+      getProactiveAuditLog,
+      appendProactiveAudit,
+      getStudyTelemetrySnapshot,
+      saveStudyTelemetrySnapshot,
+      listRecentIngestedEvents,
+      listWebhookSources,
+      listIngestionCursors,
+      buildServerStudyStateAsync,
+      triggerRoutineById,
+      ingestCanonicalEventAsync,
+      evaluateServerProactiveCuesAsync,
+      upsertIngestionCursor,
+      pollGmailSlotAsync,
+      pollCalendarSlotAsync,
+      runEventIngestionPassAsync,
+      getFullState,
+      embedPendingStudyChatChunks,
+      searchStudyChatsWithPipeline,
+      getScheduleDigest: () => {
+        const row = wsDb.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
+        try { return row ? JSON.parse(row.content) : null; } catch { return null; }
+      },
+    };
+  };
+
+  const getWorkspaceContext = (workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) => {
+    const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+    if (contextsByWorkspace.has(cleanWs)) return contextsByWorkspace.get(cleanWs);
+    const ctx = createWorkspaceContext(cleanWs);
+    contextsByWorkspace.set(cleanWs, ctx);
+    return ctx;
+  };
+
+  // Seed already-existing tenant SQLite files on boot if any
+  if (resolvedDbPath !== ':memory:') {
+    try {
+      const tenantDir = path.join(path.dirname(resolvedDbPath), 'tenants');
+      if (fs.existsSync(tenantDir)) {
+        for (const f of fs.readdirSync(tenantDir)) {
+          if (f.endsWith('.sqlite')) {
+            const wsId = sanitizeTenantId(f.slice(0, -7), '');
+            if (wsId && wsId !== DEFAULT_PERSONAL_WORKSPACE_ID) {
+              getWorkspaceContext(wsId);
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const defaultCtx = getWorkspaceContext(DEFAULT_PERSONAL_WORKSPACE_ID);
+
   const getAllowedOriginsForReq = req => {
     const host = String(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000');
     const proto = req.secure || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http';
@@ -2050,28 +2215,54 @@ export function createLocalEdgeRouter({
     return { rawHost, hostname, isSecure };
   };
 
+  const resolveExplicitRequestedWorkspace = req => {
+    const hdr = String(req.get('x-workspace-id') || '').trim();
+    if (hdr) return hdr;
+    const p = String(req.path || '');
+    if (p.startsWith('/workspaces/switch') || p === '/workspaces' || p.startsWith('/workspaces/invites/accept') || p.startsWith('/auth/')) {
+      return '';
+    }
+    const q = String(req.query?.workspaceId || '').trim();
+    if (q) return q;
+    const b = req.body && typeof req.body === 'object' ? String(req.body.workspaceId || '').trim() : '';
+    if (b) return b;
+    return '';
+  };
+
   const authenticateSessionOrBearer = async req => {
     const authHdr = req.get('authorization') || '';
     const bearer = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.replace(/^Bearer\s+/i, '').trim() : '';
     const xTok = req.get('x-workspace-token') || '';
     const provided = bearer || xTok;
     const envSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
+    const explicitWs = resolveExplicitRequestedWorkspace(req);
 
     if (provided) {
       if (!envSecret) return { ok: false, status: 503, error: 'WORKSPACE_AUTH_SECRET is not set on server.' };
       const match = await constantTimeEqual(provided, envSecret);
-      return match ? { ok: true, mode: 'bearer' } : { ok: false, status: 401, error: 'Invalid workspace token.' };
+      if (!match) return { ok: false, status: 401, error: 'Invalid workspace token.' };
+      const targetWs = sanitizeTenantId(explicitWs || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+      const user = await authService.getUserById(DEFAULT_OWNER_USER_ID);
+      const workspaces = await authService.listWorkspacesForUser(DEFAULT_OWNER_USER_ID);
+      const activeWorkspace = (await authService.getWorkspaceRecord(targetWs)) || workspaces[0] || null;
+      return {
+        ok: true,
+        mode: 'bearer',
+        sessionId: '',
+        method: 'bearer',
+        userId: DEFAULT_OWNER_USER_ID,
+        user,
+        workspaceId: targetWs,
+        role: 'owner',
+        activeWorkspace: activeWorkspace ? { ...activeWorkspace, role: 'owner' } : null,
+        workspaces,
+      };
     }
 
     const cookies = parseCookieHeader(req.headers.cookie || '');
     const tok = cookies[SESSION_COOKIE_NAME] || '';
-    if (!tok) return { ok: false, status: 401, error: 'Authentication required.' };
-    const ver = await verifySignedSessionToken(tok, getSigningSecret());
-    if (!ver.ok) return { ok: false, status: 401, error: 'Session expired or invalid.' };
-    const row = db
-      .prepare('SELECT id, method, expires_at_ms FROM sessions WHERE id = ? AND expires_at_ms >= ?')
-      .get(ver.payload.sid, Date.now());
-    if (!row) return { ok: false, status: 401, error: 'Session revoked or expired.' };
+    const sessionRes = await authService.resolveCookieSession(tok, explicitWs);
+    if (!sessionRes.ok) return sessionRes;
 
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase())) {
       const originCheck = verifyCookieRequestOrigin(req.headers, getAllowedOriginsForReq(req));
@@ -2079,30 +2270,23 @@ export function createLocalEdgeRouter({
         return { ok: false, status: 403, error: `Cross-site origin rejected (${originCheck.reason}).` };
       }
     }
-    return { ok: true, mode: 'cookie', sessionId: row.id, method: row.method };
+    return sessionRes;
   };
 
-  const issueCookieResponse = async (res, req, method, label = '', status = 200, extraJson = {}) => {
-    const nowMs = Date.now();
-    const sid = randomTokenBase64Url(16);
-    const expiresAtMs = nowMs + DEFAULT_SESSION_TTL_MS;
-    db.prepare(
-      'INSERT INTO sessions (id, method, label, expires_at_ms, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(sid, method, String(label || '').slice(0, 64), expiresAtMs, new Date(nowMs).toISOString());
-    db.prepare('DELETE FROM sessions WHERE expires_at_ms < ?').run(nowMs);
-    const token = await createSignedSessionToken(
-      { sid, sub: 'workspace-owner', method, label },
-      getSigningSecret(),
-      DEFAULT_SESSION_TTL_MS,
-      nowMs
-    );
+  const sendSessionCookieResponse = (res, req, session, status = 200, extraJson = {}) => {
     const { isSecure } = getRequestOriginInfo(req);
-    res.setHeader('Set-Cookie', formatSessionCookieHeader(token, { isSecure }));
+    res.setHeader('Set-Cookie', formatSessionCookieHeader(session.token, { isSecure }));
     return res.status(status).json({
       ok: true,
       authenticated: true,
-      method,
-      expiresAtMs,
+      method: session.method,
+      expiresAtMs: session.expiresAtMs,
+      user: session.user,
+      userId: session.user?.userId || '',
+      activeWorkspace: session.activeWorkspace,
+      workspaceId: session.activeWorkspace?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
+      role: session.activeWorkspace?.role || 'owner',
+      workspaces: session.workspaces || [],
       ...extraJson,
     });
   };
@@ -2115,87 +2299,98 @@ export function createLocalEdgeRouter({
       runtime: 'express',
       worker: 'ai-kb-local-edge',
       authRequired: true,
+      multiTenant: true,
+      postgresEnabled: Boolean(pgPool),
+      redisEnabled: Boolean(coordinator && activeCoordinator.mode !== 'memory'),
+      firebaseEnabled: Boolean(authService.firebaseProjectId),
       vaultConfigured: false,
       geminiConfigured: hasGeminiKeys(),
     });
   });
 
   router.get('/auth/status', async (req, res) => {
-    const hasEnvSecret = Boolean(String(process.env.WORKSPACE_AUTH_SECRET || '').trim());
-    const passcodeHash = getMeta('passcodeHash', '');
-    const passkeyCountRow = db.prepare('SELECT COUNT(*) AS cnt FROM passkeys').get();
     const cookies = parseCookieHeader(req.headers.cookie || '');
     const tok = cookies[SESSION_COOKIE_NAME] || '';
-    let authenticated = false;
-    let method = '';
-    let expiresAtMs = 0;
-    if (tok) {
-      const ver = await verifySignedSessionToken(tok, getSigningSecret());
-      if (ver.ok) {
-        const row = db
-          .prepare('SELECT id, method, expires_at_ms FROM sessions WHERE id = ? AND expires_at_ms >= ?')
-          .get(ver.payload.sid, Date.now());
-        if (row) {
-          authenticated = true;
-          method = row.method;
-          expiresAtMs = Number(row.expires_at_ms);
-        }
-      }
+    const requestedWs = String(req.get('x-workspace-id') || '').trim();
+    let sess = tok ? await authService.resolveCookieSession(tok, requestedWs) : { ok: false };
+    if (!sess.ok && tok && requestedWs) {
+      sess = await authService.resolveCookieSession(tok, '');
     }
+    const needsBootstrap = await authService.needsInitialBootstrap();
+    const passkeyCount = await authService.countAllPasskeys();
     res.json({
       ok: true,
       runtime: 'express',
-      authenticated,
-      method,
-      expiresAtMs,
-      needsBootstrap: !hasEnvSecret && !passcodeHash,
-      passkeyCount: Number(passkeyCountRow?.cnt || 0),
+      multiTenant: true,
+      authenticated: Boolean(sess.ok),
+      method: sess.ok ? sess.method : '',
+      expiresAtMs: sess.ok ? sess.expiresAtMs : 0,
+      needsBootstrap,
+      passkeyCount,
+      firebaseEnabled: Boolean(authService.firebaseProjectId),
+      firebaseProjectId: authService.firebaseProjectId || '',
+      user: sess.ok ? sess.user : null,
+      userId: sess.ok ? sess.userId : '',
+      workspaceId: sess.ok ? sess.workspaceId : '',
+      role: sess.ok ? sess.role : '',
+      activeWorkspace: sess.ok ? sess.activeWorkspace : null,
+      workspaces: sess.ok ? sess.workspaces : [],
     });
   });
 
   router.post('/auth/bootstrap', async (req, res) => {
     const originCheck = verifyCookieRequestOrigin(req.headers, getAllowedOriginsForReq(req));
     if (!originCheck.ok) return res.status(403).json({ error: 'Invalid request origin.' });
-    const hasEnvSecret = Boolean(String(process.env.WORKSPACE_AUTH_SECRET || '').trim());
-    if (hasEnvSecret || getMeta('passcodeHash', '')) {
-      return res.status(409).json({ error: 'Workspace passcode is already configured.' });
-    }
-    const passcode = String(req.body?.passcode || '');
-    if (passcode.length < 6) {
-      return res.status(400).json({ error: 'Passcode must be at least 6 characters.' });
-    }
-    const hash = await hashPasscode(passcode);
-    setMeta('passcodeHash', hash);
-    return issueCookieResponse(res, req, 'passcode', req.body?.label || 'Initial Browser', 201);
+    const out = await authService.bootstrapInitialOwner({
+      passcode: req.body?.passcode,
+      email: req.body?.email,
+      displayName: req.body?.displayName,
+      label: req.body?.label || 'Initial Browser',
+    });
+    if (!out.ok) return res.status(out.status || 400).json({ error: out.error });
+    return sendSessionCookieResponse(res, req, out.session, out.status || 201);
   });
 
   router.post('/auth/login', async (req, res) => {
     const originCheck = verifyCookieRequestOrigin(req.headers, getAllowedOriginsForReq(req));
     if (!originCheck.ok) return res.status(403).json({ error: 'Invalid request origin.' });
-    const passcode = String(req.body?.passcode || '');
-    const envSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
-    const storedHash = getMeta('passcodeHash', '');
-    if (!envSecret && !storedHash) {
-      return res.status(400).json({ error: 'Claim your initial workspace passcode first.', needsBootstrap: true });
+    const out = await authService.authenticateWithPasscode({
+      passcode: req.body?.passcode,
+      email: req.body?.email,
+      label: req.body?.label || 'Browser Session',
+    });
+    if (!out.ok) {
+      return res.status(out.status || 401).json({
+        error: out.error,
+        ...(out.needsBootstrap ? { needsBootstrap: true } : {}),
+      });
     }
-    const valid = envSecret ? await constantTimeEqual(passcode, envSecret) : await verifyPasscodeHash(passcode, storedHash);
-    if (!valid) return res.status(401).json({ error: 'Incorrect workspace passcode.' });
-    return issueCookieResponse(res, req, 'passcode', req.body?.label || 'Browser Session', 200);
+    return sendSessionCookieResponse(res, req, out.session, out.status || 200);
+  });
+
+  router.post('/auth/firebase', async (req, res) => {
+    const originCheck = verifyCookieRequestOrigin(req.headers, getAllowedOriginsForReq(req));
+    if (!originCheck.ok) return res.status(403).json({ error: 'Invalid request origin.' });
+    const out = await authService.authenticateWithFirebase({
+      idToken: req.body?.idToken || '',
+      displayName: req.body?.displayName || '',
+      label: req.body?.label || 'Firebase Auth',
+    });
+    if (!out.ok) return res.status(out.status || 401).json({ error: out.error });
+    getWorkspaceContext(out.session.activeWorkspace?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID);
+    return sendSessionCookieResponse(res, req, out.session, out.status || 200);
   });
 
   router.post('/auth/logout', async (req, res) => {
     const cookies = parseCookieHeader(req.headers.cookie || '');
     const tok = cookies[SESSION_COOKIE_NAME] || '';
-    if (tok) {
-      const ver = await verifySignedSessionToken(tok, getSigningSecret());
-      if (ver.ok) db.prepare('DELETE FROM sessions WHERE id = ?').run(ver.payload.sid);
-    }
+    if (tok) await authService.revokeSession(tok);
     const { isSecure } = getRequestOriginInfo(req);
     res.setHeader('Set-Cookie', formatSessionCookieHeader('', { clear: true, isSecure }));
     res.json({ ok: true, authenticated: false });
   });
 
-  router.post('/auth/passkey/login-options', (req, res) => {
+  router.post('/auth/passkey/login-options', async (req, res) => {
     const challenge = randomTokenBase64Url(32);
     const nowMs = Date.now();
     db.prepare('DELETE FROM auth_challenges WHERE expires_at_ms < ?').run(nowMs);
@@ -2204,16 +2399,12 @@ export function createLocalEdgeRouter({
       nowMs + 180_000
     );
     const { hostname } = getRequestOriginInfo(req);
-    const creds = db.prepare('SELECT credential_id, transports_json FROM passkeys').all();
+    const allowCredentials = await authService.getPasskeyLoginAllowList(req.body?.email || '');
     res.json({
       ok: true,
       challenge,
       rpId: hostname,
-      allowCredentials: creds.map(c => {
-        let transports = [];
-        try { transports = JSON.parse(c.transports_json || '[]'); } catch {}
-        return { id: c.credential_id, type: 'public-key', transports };
-      }),
+      allowCredentials,
     });
   });
 
@@ -2228,29 +2419,24 @@ export function createLocalEdgeRouter({
       .get(challenge, Date.now());
     if (!chRow) return res.status(400).json({ error: 'Expired or invalid passkey challenge.' });
     db.prepare('DELETE FROM auth_challenges WHERE challenge = ?').run(challenge);
-    const pk = db.prepare('SELECT * FROM passkeys WHERE credential_id = ?').get(credentialId);
-    if (!pk) return res.status(401).json({ error: 'Passkey credential not registered.' });
-    const resp = body.response || {};
     const { hostname } = getRequestOriginInfo(req);
-    const ver = await verifyPasskeyAssertionResponse({
-      clientDataJSONB64U: resp.clientDataJSON,
-      authenticatorDataB64U: resp.authenticatorData,
-      signatureB64U: resp.signature,
-      expectedChallenge: challenge,
+    const out = await authService.verifyAndLoginPasskey({
+      credentialId,
+      challenge,
+      response: body.response || {},
       expectedOrigins: getAllowedOriginsForReq(req),
       expectedRpIds: [hostname, 'localhost', '127.0.0.1'],
-      publicKeySpki: pk.public_key_spki,
-      algorithm: Number(pk.algorithm || -7),
-      previousSignCount: Number(pk.sign_count || 0),
     });
-    if (!ver.ok) return res.status(401).json({ error: ver.error || 'Passkey verification failed.' });
-    db.prepare('UPDATE passkeys SET sign_count = ? WHERE credential_id = ?').run(ver.signCount, credentialId);
-    return issueCookieResponse(res, req, 'passkey', pk.label || 'Passkey', 200);
+    if (!out.ok) return res.status(out.status || 401).json({ error: out.error });
+    getWorkspaceContext(out.session.activeWorkspace?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID);
+    return sendSessionCookieResponse(res, req, out.session, 200);
   });
 
   router.post('/webhooks/:routineId', async (req, res) => {
     const rtnId = String(req.params.routineId || '').trim();
-    const row = db.prepare('SELECT webhook_secret FROM routines WHERE id = ?').get(rtnId);
+    const wsId = sanitizeTenantId(req.query.workspaceId || req.get('x-workspace-id') || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+    const ctx = getWorkspaceContext(wsId);
+    const row = ctx.wsDb.prepare('SELECT webhook_secret FROM routines WHERE id = ?').get(rtnId);
     if (!row) return res.status(404).json({ error: 'Routine not found' });
     const authHdr = req.get('authorization') || '';
     const bearer = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.replace(/^Bearer\s+/i, '').trim() : '';
@@ -2258,7 +2444,7 @@ export function createLocalEdgeRouter({
     if (!row.webhook_secret || !(await constantTimeEqual(provided, row.webhook_secret))) {
       return res.status(401).json({ error: 'Invalid webhook secret' });
     }
-    const out = await triggerRoutineById(rtnId, 'webhook');
+    const out = await ctx.triggerRoutineById(rtnId, 'webhook');
     if (out?.missingKey) {
       return res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server.', code: 'MISSING_API_KEY' });
     }
@@ -2268,7 +2454,9 @@ export function createLocalEdgeRouter({
   // Public signed inbound webhook ingestion feeding proactivity-core.mjs
   router.post('/ingest/webhooks/:sourceId', async (req, res) => {
     const sourceId = String(req.params.sourceId || '').trim();
-    const row = db.prepare('SELECT * FROM webhook_sources WHERE id = ?').get(sourceId);
+    const wsId = sanitizeTenantId(req.query.workspaceId || req.get('x-workspace-id') || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+    const ctx = getWorkspaceContext(wsId);
+    const row = ctx.wsDb.prepare('SELECT * FROM webhook_sources WHERE id = ?').get(sourceId);
     if (!row) return res.status(404).json({ error: 'Webhook source not found' });
     if (!row.enabled) return res.status(409).json({ error: 'Webhook source is paused' });
 
@@ -2298,13 +2486,13 @@ export function createLocalEdgeRouter({
       body: req.body && typeof req.body === 'object' ? req.body : {},
       nowMs,
     });
-    const out = await ingestCanonicalEventAsync(event, {
+    const out = await ctx.ingestCanonicalEventAsync(event, {
       targetRoutineId: sourceObj.targetRoutineId,
       autoTriage: sourceObj.autoTriage,
     });
 
     if (!out.duplicate) {
-      db.prepare('UPDATE webhook_sources SET last_event_at_ms = ?, event_count = event_count + 1, updated_at = ? WHERE id = ?')
+      ctx.wsDb.prepare('UPDATE webhook_sources SET last_event_at_ms = ?, event_count = event_count + 1, updated_at = ? WHERE id = ?')
         .run(nowMs, new Date(nowMs).toISOString(), sourceObj.id);
     }
 
@@ -2334,13 +2522,15 @@ export function createLocalEdgeRouter({
     const decoded = decodePubSubPushMessage(req.body || {});
     if (!decoded.ok) return res.status(400).json({ error: decoded.error });
 
-    const pack = getActiveDomainPack();
-    const statuses = await getWorkspaceVaultStatusesAsync({ packId: pack.id, slotDefs: pack.workspaceSlots });
+    const wsId = sanitizeTenantId(req.query.workspaceId || req.get('x-workspace-id') || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+    const ctx = getWorkspaceContext(wsId);
+    const pack = ctx.getActiveDomainPack();
+    const statuses = await ctx.getWorkspaceVaultStatusesAsync({ packId: pack.id, slotDefs: pack.workspaceSlots });
     const matchedSlot = decoded.emailAddress
       ? statuses.find(s => s.connected && String(s.email || '').toLowerCase() === decoded.emailAddress)?.slot || ''
       : '';
 
-    const out = await runEventIngestionPassAsync({
+    const out = await ctx.runEventIngestionPassAsync({
       force: true,
       targetSlot: matchedSlot,
       providers: ['gmail'],
@@ -2357,7 +2547,9 @@ export function createLocalEdgeRouter({
     if (!channelId || !channelToken) {
       return res.status(401).json({ error: 'Missing Calendar watch channel headers.' });
     }
-    const row = db
+    const wsId = sanitizeTenantId(req.query.workspaceId || req.get('x-workspace-id') || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+    const ctx = getWorkspaceContext(wsId);
+    const row = ctx.wsDb
       .prepare("SELECT slot_id, watch_token_hash FROM ingestion_cursors WHERE provider = 'calendar' AND watch_channel_id = ?")
       .get(channelId);
     if (!row || !row.watch_token_hash || !(await constantTimeEqual(sha256Hex(channelToken), row.watch_token_hash))) {
@@ -2366,7 +2558,7 @@ export function createLocalEdgeRouter({
     if (resourceState === 'sync') {
       return res.status(200).json({ ok: true, ack: 'sync', slot: row.slot_id });
     }
-    const out = await runEventIngestionPassAsync({
+    const out = await ctx.runEventIngestionPassAsync({
       force: true,
       targetSlot: row.slot_id,
       providers: ['calendar'],
@@ -2380,18 +2572,37 @@ export function createLocalEdgeRouter({
     const auth = await authenticateSessionOrBearer(req);
     if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
     req.edgeAuth = auth;
+    req.wsCtx = getWorkspaceContext(auth.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID);
     next();
   };
 
-  router.get('/auth/passkeys', requireAuth, (_req, res) => {
-    const rows = db.prepare('SELECT credential_id, label, algorithm, created_at FROM passkeys ORDER BY created_at DESC').all();
-    res.json({
-      ok: true,
-      passkeys: rows.map(r => ({ id: r.credential_id, label: r.label, algorithm: Number(r.algorithm), createdAt: r.created_at })),
+  const requireRole = minRole => (req, res, next) => {
+    const role = req.edgeAuth?.role || '';
+    if (!hasMinimumRole(role, minRole)) {
+      return res.status(403).json({
+        error: `Requires "${minRole}" workspace role or higher (current: "${role || 'none'}").`,
+        requiredRole: minRole,
+        role,
+      });
+    }
+    next();
+  };
+
+  router.post('/auth/passcode', requireAuth, async (req, res) => {
+    const out = await authService.setUserPasscode({
+      userId: req.edgeAuth.userId,
+      passcode: req.body?.passcode || '',
     });
+    if (!out.ok) return res.status(out.status || 400).json({ error: out.error });
+    res.json({ ok: true });
   });
 
-  router.post('/auth/passkey/register-options', requireAuth, (req, res) => {
+  router.get('/auth/passkeys', requireAuth, async (req, res) => {
+    const passkeys = await authService.listPasskeysForUser(req.edgeAuth.userId);
+    res.json({ ok: true, passkeys });
+  });
+
+  router.post('/auth/passkey/register-options', requireAuth, async (req, res) => {
     const challenge = randomTokenBase64Url(32);
     const nowMs = Date.now();
     const userHandle = randomTokenBase64Url(16);
@@ -2399,20 +2610,25 @@ export function createLocalEdgeRouter({
     db.prepare("INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'register', ?, ?)").run(
       challenge,
       nowMs + 180_000,
-      JSON.stringify({ userHandle })
+      JSON.stringify({ userHandle, userId: req.edgeAuth.userId })
     );
     const { hostname } = getRequestOriginInfo(req);
-    const existing = db.prepare('SELECT credential_id FROM passkeys').all();
+    const existing = await authService.listPasskeysForUser(req.edgeAuth.userId);
+    const u = req.edgeAuth.user || {};
     res.json({
       ok: true,
       challenge,
-      rp: { id: hostname, name: 'AI KB — SBI PO 2027' },
-      user: { id: userHandle, name: 'owner@ai-kb', displayName: 'Study Owner' },
+      rp: { id: hostname, name: 'AI KB — Multi-Tenant Workspace' },
+      user: {
+        id: userHandle,
+        name: u.email || `${req.edgeAuth.userId}@ai-kb`,
+        displayName: u.displayName || 'Workspace Member',
+      },
       pubKeyCredParams: [
         { type: 'public-key', alg: -7 },
         { type: 'public-key', alg: -257 },
       ],
-      excludeCredentials: existing.map(c => ({ id: c.credential_id, type: 'public-key' })),
+      excludeCredentials: existing.map(c => ({ id: c.id, type: 'public-key' })),
     });
   });
 
@@ -2426,62 +2642,245 @@ export function createLocalEdgeRouter({
     db.prepare('DELETE FROM auth_challenges WHERE challenge = ?').run(challenge);
     let userHandle = 'owner';
     try { userHandle = JSON.parse(chRow.meta_json || '{}').userHandle || 'owner'; } catch {}
-    const resp = body.response || {};
     const { hostname } = getRequestOriginInfo(req);
-    const ver = await verifyPasskeyRegistrationResponse({
-      clientDataJSONB64U: resp.clientDataJSON,
-      attestationObjectB64U: resp.attestationObject,
-      expectedChallenge: challenge,
+    const out = await authService.registerPasskeyForUser({
+      userId: req.edgeAuth.userId,
+      userHandle,
+      label: body.label || 'Passkey Device',
+      challenge,
+      response: body.response || {},
       expectedOrigins: getAllowedOriginsForReq(req),
       expectedRpIds: [hostname, 'localhost', '127.0.0.1'],
     });
-    if (!ver.ok) return res.status(400).json({ error: ver.error || 'Passkey registration failed.' });
-    const label = String(body.label || 'Passkey Device').trim().slice(0, 64) || 'Passkey Device';
-    const nowIso = new Date().toISOString();
-    db.prepare(
-      'INSERT INTO passkeys (credential_id, user_handle, label, public_key_spki, algorithm, sign_count, transports_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(
-      ver.credentialId,
-      userHandle,
-      label,
-      ver.publicKeySpki,
-      ver.algorithm,
-      ver.signCount,
-      JSON.stringify(Array.isArray(resp.transports) ? resp.transports : []),
-      nowIso
-    );
-    res.status(201).json({ ok: true, passkey: { id: ver.credentialId, label, createdAt: nowIso } });
+    if (!out.ok) return res.status(out.status || 400).json({ error: out.error });
+    res.status(201).json({ ok: true, passkey: out.passkey });
   });
 
-  router.delete('/auth/passkeys/:id', requireAuth, (req, res) => {
-    db.prepare('DELETE FROM passkeys WHERE credential_id = ?').run(String(req.params.id || ''));
-    res.json({ ok: true, deleted: true });
+  router.delete('/auth/passkeys/:id', requireAuth, async (req, res) => {
+    const out = await authService.deletePasskeyForUser(req.edgeAuth.userId, String(req.params.id || ''));
+    res.json(out);
   });
 
-  const consumeWsTicket = ticket => {
+  // -------------------------------------------------------------------------
+  // Multi-Tenant Workspaces, Team Invites, RBAC, Quotas & Encrypted BYOK
+  // -------------------------------------------------------------------------
+  router.get('/workspaces', requireAuth, async (req, res) => {
+    const workspaces = await authService.listWorkspacesForUser(req.edgeAuth.userId);
+    res.json({
+      ok: true,
+      user: req.edgeAuth.user,
+      activeWorkspace: req.edgeAuth.activeWorkspace,
+      role: req.edgeAuth.role,
+      workspaces,
+    });
+  });
+
+  router.post('/workspaces', requireAuth, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const out = await authService.createWorkspace({
+      userId: req.edgeAuth.userId,
+      name: body.name || '',
+      kind: body.kind || 'team',
+      activeDomainPackId: body.activeDomainPackId || defaultCtx.getActiveDomainPack().id,
+    });
+    if (!out.ok) return res.status(out.status || 400).json({ error: out.error });
+    getWorkspaceContext(out.workspace.workspaceId);
+    const workspaces = await authService.listWorkspacesForUser(req.edgeAuth.userId);
+    res.status(201).json({ ok: true, workspace: out.workspace, workspaces });
+  });
+
+  const handleWorkspaceSwitch = async (req, res) => {
+    const targetWs = String(req.params.id || req.body?.workspaceId || '').trim();
+    const out = await authService.switchActiveWorkspace({
+      sessionId: req.edgeAuth.sessionId,
+      userId: req.edgeAuth.userId,
+      workspaceId: targetWs,
+    });
+    if (!out.ok) return res.status(out.status || 403).json({ error: out.error });
+    getWorkspaceContext(out.activeWorkspace.workspaceId);
+    const workspaces = await authService.listWorkspacesForUser(req.edgeAuth.userId);
+    res.json({ ok: true, activeWorkspace: out.activeWorkspace, role: out.role, workspaces });
+  };
+
+  router.post('/workspaces/switch', requireAuth, handleWorkspaceSwitch);
+  router.post('/workspaces/:id/switch', requireAuth, handleWorkspaceSwitch);
+
+  router.get('/workspaces/:id/members', requireAuth, async (req, res) => {
+    const wsId = sanitizeTenantId(req.params.id, '');
+    if (!wsId) return res.status(400).json({ error: 'Invalid workspaceId' });
+    const myRole = req.edgeAuth.mode === 'bearer'
+      ? 'owner'
+      : await authService.getMemberRole(wsId, req.edgeAuth.userId);
+    if (!myRole) return res.status(403).json({ error: 'Access denied to workspace.' });
+    const members = await authService.listMembers(wsId);
+    const invites = hasMinimumRole(myRole, 'admin') ? await authService.listInvites(wsId) : [];
+    res.json({ ok: true, workspaceId: wsId, myRole, members, invites });
+  });
+
+  router.post('/workspaces/:id/invites', requireAuth, async (req, res) => {
+    const wsId = sanitizeTenantId(req.params.id, '');
+    if (!wsId) return res.status(400).json({ error: 'Invalid workspaceId' });
+    const actorRole = req.edgeAuth.mode === 'bearer'
+      ? 'owner'
+      : await authService.getMemberRole(wsId, req.edgeAuth.userId);
+    if (!actorRole || !hasMinimumRole(actorRole, 'admin')) {
+      return res.status(403).json({ error: 'Admin or owner role required to invite members.' });
+    }
+    const out = await authService.createInvite({
+      workspaceId: wsId,
+      actorUserId: req.edgeAuth.userId,
+      actorRole,
+      email: req.body?.email || '',
+      role: req.body?.role || 'member',
+      ttlDays: req.body?.ttlDays || 7,
+    });
+    if (!out.ok) return res.status(out.status || 400).json({ error: out.error });
+    res.status(201).json(out);
+  });
+
+  router.delete('/workspaces/:id/invites/:inviteId', requireAuth, async (req, res) => {
+    const wsId = sanitizeTenantId(req.params.id, '');
+    const actorRole = req.edgeAuth.mode === 'bearer'
+      ? 'owner'
+      : await authService.getMemberRole(wsId, req.edgeAuth.userId);
+    if (!actorRole || !hasMinimumRole(actorRole, 'admin')) {
+      return res.status(403).json({ error: 'Admin or owner role required.' });
+    }
+    const out = await authService.revokeInvite({ workspaceId: wsId, inviteId: req.params.inviteId });
+    res.json(out);
+  });
+
+  router.post('/workspaces/invites/accept', requireAuth, async (req, res) => {
+    const out = await authService.acceptInvite({
+      userId: req.edgeAuth.userId,
+      userEmail: req.edgeAuth.user?.email || '',
+      token: req.body?.token || '',
+    });
+    if (!out.ok) return res.status(out.status || 400).json({ error: out.error });
+    getWorkspaceContext(out.workspace.workspaceId);
+    const workspaces = await authService.listWorkspacesForUser(req.edgeAuth.userId);
+    res.json({ ok: true, workspace: out.workspace, role: out.role, workspaces });
+  });
+
+  router.patch('/workspaces/:id/members/:userId', requireAuth, async (req, res) => {
+    const wsId = sanitizeTenantId(req.params.id, '');
+    const actorRole = req.edgeAuth.mode === 'bearer'
+      ? 'owner'
+      : await authService.getMemberRole(wsId, req.edgeAuth.userId);
+    if (!actorRole || !hasMinimumRole(actorRole, 'admin')) {
+      return res.status(403).json({ error: 'Admin or owner role required to change member roles.' });
+    }
+    const out = await authService.updateMemberRole({
+      workspaceId: wsId,
+      actorRole,
+      targetUserId: req.params.userId,
+      nextRole: req.body?.role || '',
+    });
+    if (!out.ok) return res.status(out.status || 400).json({ error: out.error });
+    res.json(out);
+  });
+
+  router.delete('/workspaces/:id/members/:userId', requireAuth, async (req, res) => {
+    const wsId = sanitizeTenantId(req.params.id, '');
+    const actorRole = req.edgeAuth.mode === 'bearer'
+      ? 'owner'
+      : await authService.getMemberRole(wsId, req.edgeAuth.userId);
+    if (!actorRole) return res.status(403).json({ error: 'Access denied.' });
+    const out = await authService.removeMember({
+      workspaceId: wsId,
+      actorUserId: req.edgeAuth.userId,
+      actorRole,
+      targetUserId: req.params.userId,
+    });
+    if (!out.ok) return res.status(out.status || 400).json({ error: out.error });
+    res.json(out);
+  });
+
+  router.get('/workspaces/:id/quota-byok', requireAuth, async (req, res) => {
+    const wsId = sanitizeTenantId(req.params.id, '');
+    const role = req.edgeAuth.mode === 'bearer'
+      ? 'owner'
+      : await authService.getMemberRole(wsId, req.edgeAuth.userId);
+    if (!role) return res.status(403).json({ error: 'Access denied.' });
+    const ws = await authService.getWorkspaceRecord(wsId);
+    if (!ws) return res.status(404).json({ error: 'Workspace not found.' });
+    const ctx = getWorkspaceContext(wsId);
+    const activeRunsCount = serverRunStore?.countActiveRunningRuns?.({ workspaceId: wsId }) || 0;
+    res.json({
+      ok: true,
+      workspaceId: wsId,
+      role,
+      hasByok: ws.hasByok,
+      quotaPolicy: ws.quotaPolicy,
+      quota: ctx.getQuotaSummary(),
+      activeRunsCount,
+    });
+  });
+
+  router.put('/workspaces/:id/byok', requireAuth, async (req, res) => {
+    const wsId = sanitizeTenantId(req.params.id, '');
+    const actorRole = req.edgeAuth.mode === 'bearer'
+      ? 'owner'
+      : await authService.getMemberRole(wsId, req.edgeAuth.userId);
+    if (!actorRole || !hasMinimumRole(actorRole, 'admin')) {
+      return res.status(403).json({ error: 'Admin or owner role required to configure BYOK keys.' });
+    }
+    const out = await authService.setWorkspaceByokKey({
+      workspaceId: wsId,
+      apiKey: req.body?.apiKey || '',
+    });
+    res.json(out);
+  });
+
+  router.put('/workspaces/:id/quota-policy', requireAuth, async (req, res) => {
+    const wsId = sanitizeTenantId(req.params.id, '');
+    const actorRole = req.edgeAuth.mode === 'bearer'
+      ? 'owner'
+      : await authService.getMemberRole(wsId, req.edgeAuth.userId);
+    if (!actorRole || !hasMinimumRole(actorRole, 'admin')) {
+      return res.status(403).json({ error: 'Admin or owner role required to update quota policy.' });
+    }
+    const out = await authService.updateWorkspaceQuotaPolicy({
+      workspaceId: wsId,
+      quotaPolicy: req.body?.quotaPolicy || req.body || {},
+    });
+    res.json(out);
+  });
+
+  const consumeWsTicketWithContext = ticket => {
     const clean = String(ticket || '').trim();
-    if (!clean) return false;
+    if (!clean) return null;
     const now = Date.now();
     db.prepare('DELETE FROM ws_tickets WHERE expires_at_ms < ?').run(now);
     const row = db
-      .prepare('SELECT ticket FROM ws_tickets WHERE ticket = ? AND expires_at_ms >= ?')
+      .prepare('SELECT ticket, user_id, workspace_id, role FROM ws_tickets WHERE ticket = ? AND expires_at_ms >= ?')
       .get(clean, now);
-    if (!row) return false;
+    if (!row) return null;
     db.prepare('DELETE FROM ws_tickets WHERE ticket = ?').run(clean);
-    return true;
+    return {
+      ok: true,
+      userId: sanitizeTenantId(row.user_id || DEFAULT_OWNER_USER_ID, DEFAULT_OWNER_USER_ID),
+      workspaceId: sanitizeTenantId(row.workspace_id || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID),
+      role: row.role || 'owner',
+    };
   };
 
-  const verifyUpgradeSessionCookie = async request => {
+  const consumeWsTicket = ticket => Boolean(consumeWsTicketWithContext(ticket));
+
+  const resolveUpgradeAuthContext = async request => {
     const cookies = parseCookieHeader(request?.headers?.cookie || '');
     const tok = cookies[SESSION_COOKIE_NAME] || '';
-    if (!tok) return false;
-    const ver = await verifySignedSessionToken(tok, getSigningSecret());
-    if (!ver.ok || !ver.payload?.sid) return false;
-    const row = db
-      .prepare('SELECT id FROM sessions WHERE id = ? AND expires_at_ms >= ?')
-      .get(ver.payload.sid, Date.now());
-    return Boolean(row);
+    if (!tok) return null;
+    let requestedWs = '';
+    try {
+      const u = new URL(request?.url || '/', 'http://localhost');
+      requestedWs = String(u.searchParams.get('workspaceId') || '').trim();
+    } catch {}
+    const res = await authService.resolveCookieSession(tok, requestedWs);
+    return res.ok ? res : null;
   };
+
+  const verifyUpgradeSessionCookie = async request => Boolean(await resolveUpgradeAuthContext(request));
 
   const upsertBrowserSession = record => {
     const norm = normalizePersistentBrowserSessionRecord(record);
@@ -2529,8 +2928,9 @@ export function createLocalEdgeRouter({
       norm.expiresAtMs
     );
     try {
+      const ctx = getWorkspaceContext(norm.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID);
       const sessMs = Date.now();
-      const diff = kgStore.computeAndRecordSourceDiff({
+      const diff = ctx.kgStore.computeAndRecordSourceDiff({
         sourceKind: 'browser_session',
         sourceKey: `browser:${norm.sessionId}`,
         stateObj: { url: norm.url, title: norm.title, controller: norm.controller, reason: norm.reason },
@@ -2538,16 +2938,18 @@ export function createLocalEdgeRouter({
       });
       if (diff.changed && norm.url) {
         const kgUp = extractGraphUpdatesFromBrowserSession({ session: norm, nowMs: sessMs });
-        kgStore.upsertGraphUpdates({ ...kgUp, nowMs: sessMs });
+        ctx.kgStore.upsertGraphUpdates({ ...kgUp, nowMs: sessMs });
       }
     } catch {}
     return norm;
   };
 
-  const getBrowserSession = sessionId => {
+  const getBrowserSession = (sessionId, workspaceId = '') => {
     const cleanId = String(sessionId || '').trim();
     if (!cleanId) return null;
-    const row = db.prepare('SELECT * FROM browser_sessions WHERE session_id = ?').get(cleanId);
+    const row = workspaceId
+      ? db.prepare('SELECT * FROM browser_sessions WHERE session_id = ? AND workspace_id = ?').get(cleanId, sanitizeTenantId(workspaceId))
+      : db.prepare('SELECT * FROM browser_sessions WHERE session_id = ?').get(cleanId);
     if (!row) return null;
     if (Number(row.expires_at_ms || 0) < Date.now()) {
       db.prepare('DELETE FROM browser_sessions WHERE session_id = ?').run(cleanId);
@@ -2556,17 +2958,21 @@ export function createLocalEdgeRouter({
     return normalizePersistentBrowserSessionRecord(row);
   };
 
-  const listBrowserSessions = () => {
+  const listBrowserSessions = (workspaceId = '') => {
     const now = Date.now();
     db.prepare('DELETE FROM browser_sessions WHERE expires_at_ms < ?').run(now);
-    const rows = db.prepare('SELECT * FROM browser_sessions ORDER BY updated_at DESC LIMIT 32').all();
+    const rows = workspaceId
+      ? db.prepare('SELECT * FROM browser_sessions WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 32').all(sanitizeTenantId(workspaceId))
+      : db.prepare('SELECT * FROM browser_sessions ORDER BY updated_at DESC LIMIT 32').all();
     return rows.map(r => normalizePersistentBrowserSessionRecord(r)).filter(Boolean);
   };
 
-  const deleteBrowserSession = sessionId => {
+  const deleteBrowserSession = (sessionId, workspaceId = '') => {
     const cleanId = String(sessionId || '').trim();
     if (!cleanId) return false;
-    const res = db.prepare('DELETE FROM browser_sessions WHERE session_id = ?').run(cleanId);
+    const res = workspaceId
+      ? db.prepare('DELETE FROM browser_sessions WHERE session_id = ? AND workspace_id = ?').run(cleanId, sanitizeTenantId(workspaceId))
+      : db.prepare('DELETE FROM browser_sessions WHERE session_id = ?').run(cleanId);
     return Number(res?.changes || 0) > 0;
   };
 
@@ -2584,43 +2990,57 @@ export function createLocalEdgeRouter({
     }));
   };
 
-  router.post('/ws-ticket', requireAuth, (_req, res) => {
+  router.post('/ws-ticket', requireAuth, requireRole('member'), (req, res) => {
     const ticket = makeThreadUid('wst');
     const expiresAtMs = Date.now() + 60_000;
-    db.prepare('INSERT INTO ws_tickets (ticket, expires_at_ms) VALUES (?, ?)').run(ticket, expiresAtMs);
-    res.json({ ok: true, ticket, expiresAtMs });
+    db.prepare('INSERT INTO ws_tickets (ticket, expires_at_ms, user_id, workspace_id, role) VALUES (?, ?, ?, ?, ?)').run(
+      ticket,
+      expiresAtMs,
+      req.edgeAuth.userId || DEFAULT_OWNER_USER_ID,
+      req.edgeAuth.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
+      req.edgeAuth.role || 'owner'
+    );
+    res.json({ ok: true, ticket, expiresAtMs, workspaceId: req.edgeAuth.workspaceId });
   });
 
-  router.get('/state', requireAuth, async (_req, res) => {
-    await loadWorkspaceVaultAsync();
-    res.json(getFullState());
+  router.get('/state', requireAuth, async (req, res) => {
+    const ctx = req.wsCtx;
+    await ctx.loadWorkspaceVaultAsync();
+    res.json({
+      ...ctx.getFullState(),
+      activeUser: req.edgeAuth.user || null,
+      role: req.edgeAuth.role || 'owner',
+      workspaces: req.edgeAuth.workspaces || [],
+      activeWorkspace: req.edgeAuth.activeWorkspace || null,
+    });
   });
 
-  router.post('/sync', requireAuth, (req, res) => {
+  router.post('/sync', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body;
     if (!body || typeof body !== 'object') return res.status(400).json({ error: 'Invalid JSON payload' });
-    const curRev = getRevision();
+    const curRev = ctx.getRevision();
     if (!body.force && body.baseRevision !== undefined && Number.isFinite(Number(body.baseRevision)) && Number(body.baseRevision) < curRev) {
-      return res.status(409).json({ error: 'Workspace has newer cloud state', serverRevision: curRev, state: getFullState() });
+      return res.status(409).json({ error: 'Workspace has newer cloud state', serverRevision: curRev, state: ctx.getFullState() });
     }
     const nowIso = new Date().toISOString();
-    if (typeof body.instructions === 'string') setMeta('instructions', body.instructions.slice(0, 8000), nowIso);
-    if (typeof body.projectMemory === 'string') setMeta('projectMemory', body.projectMemory.slice(0, 6000), nowIso);
-    if (Array.isArray(body.memoryEntries)) setMeta('memoryEntriesJson', JSON.stringify(normalizeMemoryEntries(body.memoryEntries, 80)), nowIso);
-    if (Array.isArray(body.pinnedIds)) setMeta('pinnedIds', JSON.stringify(body.pinnedIds.slice(0, 40)), nowIso);
-    if (body.roleRouting && typeof body.roleRouting === 'object') setMeta('roleRouting', JSON.stringify(body.roleRouting), nowIso);
-    if (typeof body.btwEphemeral === 'boolean') setMeta('btwEphemeral', body.btwEphemeral ? '1' : '0', nowIso);
-    if (typeof body.activeThreadId === 'string') setMeta('activeThreadId', body.activeThreadId.slice(0, 80), nowIso);
-    if (Array.isArray(body.customNotes)) setMeta('customNotes', JSON.stringify(body.customNotes.slice(0, 40)), nowIso);
-    if (Array.isArray(body.standingRules)) saveStandingRules(body.standingRules, nowIso);
+    if (typeof body.instructions === 'string') ctx.setMeta('instructions', body.instructions.slice(0, 8000), nowIso);
+    if (typeof body.projectMemory === 'string') ctx.setMeta('projectMemory', body.projectMemory.slice(0, 6000), nowIso);
+    if (Array.isArray(body.memoryEntries)) ctx.setMeta('memoryEntriesJson', JSON.stringify(normalizeMemoryEntries(body.memoryEntries, 80)), nowIso);
+    if (Array.isArray(body.pinnedIds)) ctx.setMeta('pinnedIds', JSON.stringify(body.pinnedIds.slice(0, 40)), nowIso);
+    if (body.roleRouting && typeof body.roleRouting === 'object') ctx.setMeta('roleRouting', JSON.stringify(body.roleRouting), nowIso);
+    if (typeof body.btwEphemeral === 'boolean') ctx.setMeta('btwEphemeral', body.btwEphemeral ? '1' : '0', nowIso);
+    if (typeof body.activeThreadId === 'string') ctx.setMeta('activeThreadId', body.activeThreadId.slice(0, 80), nowIso);
+    if (Array.isArray(body.customNotes)) ctx.setMeta('customNotes', JSON.stringify(body.customNotes.slice(0, 40)), nowIso);
+    if (Array.isArray(body.standingRules)) ctx.saveStandingRules(body.standingRules, nowIso);
     if (Array.isArray(body.standingRuleAudit)) {
-      setMeta('standingRuleAuditJson', JSON.stringify(normalizeStandingRuleAuditLog(body.standingRuleAudit)), nowIso);
+      ctx.setMeta('standingRuleAuditJson', JSON.stringify(normalizeStandingRuleAuditLog(body.standingRuleAudit)), nowIso);
     }
     if (typeof body.activeDomainPackId === 'string' && body.activeDomainPackId.trim()) {
-      const packsNow = getDomainPacksState().packs;
+      const packsNow = ctx.getDomainPacksState().packs;
       const cleanId = body.activeDomainPackId.trim().toLowerCase();
       if (packsNow.some(p => p.id === cleanId)) {
-        setMeta('activeDomainPackId', cleanId, nowIso);
+        ctx.setMeta('activeDomainPackId', cleanId, nowIso);
       }
     }
 
@@ -2636,53 +3056,56 @@ export function createLocalEdgeRouter({
         const status = String(th.status || 'idle').slice(0, 24);
         const pinned = th.pinned ? 1 : 0;
         const updatedAt = String(th.updatedAt || nowIso).slice(0, 40);
-        db.prepare(
+        ctx.wsDb.prepare(
           'INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET role=excluded.role, status=excluded.status, pinned=excluded.pinned, sort_order=excluded.sort_order, updated_at=excluded.updated_at, data_json=excluded.data_json'
         ).run(id, role, status, pinned, idx, updatedAt, JSON.stringify({ ...th, role }));
       }
       if (body.replaceThreads === true) {
         const keepSet = new Set(keepIds);
-        for (const r of db.prepare('SELECT id FROM threads').all()) {
-          if (!keepSet.has(r.id)) db.prepare('DELETE FROM threads WHERE id = ?').run(r.id);
+        for (const r of ctx.wsDb.prepare('SELECT id FROM threads').all()) {
+          if (!keepSet.has(r.id)) ctx.wsDb.prepare('DELETE FROM threads WHERE id = ?').run(r.id);
         }
       }
       const archiveList = Array.isArray(body.studyChats) ? body.studyChats : [];
-      try { studyChats.upsertThreads([...incoming, ...archiveList], { nowIso }); } catch {}
+      try { ctx.studyChats.upsertThreads([...incoming, ...archiveList], { nowIso }); } catch {}
     } else if (Array.isArray(body.studyChats) && body.studyChats.length) {
-      try { studyChats.upsertThreads(body.studyChats, { nowIso }); } catch {}
+      try { ctx.studyChats.upsertThreads(body.studyChats, { nowIso }); } catch {}
     }
-    const revision = bumpRevision(nowIso);
+    const revision = ctx.bumpRevision(nowIso);
     emitBroadcast({
       type: 'workspace_sync',
+      workspaceId: ctx.workspaceId,
       revision,
       updatedAt: nowIso,
       clientId: String(body.clientId || ''),
     });
-    res.json({ ok: true, revision, updatedAt: nowIso, studyChatStats: studyChats.getStats() });
+    res.json({ ok: true, workspaceId: ctx.workspaceId, revision, updatedAt: nowIso, studyChatStats: ctx.studyChats.getStats() });
   });
 
-  router.post('/threads/:threadId/pin', requireAuth, (req, res) => {
+  router.post('/threads/:threadId/pin', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const threadId = String(req.params.threadId || '');
-    const row = db.prepare('SELECT pinned, data_json FROM threads WHERE id = ?').get(threadId);
+    const row = ctx.wsDb.prepare('SELECT pinned, data_json FROM threads WHERE id = ?').get(threadId);
     if (!row) return res.status(404).json({ error: 'Thread not found' });
     const nextPinned = typeof req.body?.pinned === 'boolean' ? (req.body.pinned ? 1 : 0) : (row.pinned ? 0 : 1);
     const parsed = JSON.parse(row.data_json);
     parsed.pinned = Boolean(nextPinned);
     const nowIso = new Date().toISOString();
-    db.prepare('UPDATE threads SET pinned = ?, updated_at = ?, data_json = ? WHERE id = ?').run(
+    ctx.wsDb.prepare('UPDATE threads SET pinned = ?, updated_at = ?, data_json = ? WHERE id = ?').run(
       nextPinned,
       nowIso,
       JSON.stringify(parsed),
       threadId
     );
-    try { studyChats.organizeChat(threadId, { pinned: Boolean(nextPinned) }, { nowIso }); } catch {}
-    const revision = bumpRevision(nowIso);
-    emitBroadcast({ type: 'thread_pinned', threadId, pinned: Boolean(nextPinned), revision });
+    try { ctx.studyChats.organizeChat(threadId, { pinned: Boolean(nextPinned) }, { nowIso }); } catch {}
+    const revision = ctx.bumpRevision(nowIso);
+    emitBroadcast({ type: 'thread_pinned', workspaceId: ctx.workspaceId, threadId, pinned: Boolean(nextPinned), revision });
     res.json({ ok: true, threadId, pinned: Boolean(nextPinned), revision });
   });
 
   router.get('/chats', requireAuth, (req, res) => {
-    const listed = studyChats.listChats({
+    const ctx = req.wsCtx;
+    const listed = ctx.studyChats.listChats({
       subject: String(req.query.subject || ''),
       folder: String(req.query.folder || ''),
       archivedFilter: String(req.query.archived || 'all'),
@@ -2690,29 +3113,31 @@ export function createLocalEdgeRouter({
       limit: Number(req.query.limit) || 60,
       offset: Number(req.query.offset) || 0,
     });
-    res.json({ ok: true, ...listed, stats: studyChats.getStats() });
+    res.json({ ok: true, ...listed, stats: ctx.studyChats.getStats() });
   });
 
-  router.post('/chats/organize', requireAuth, (req, res) => {
+  router.post('/chats/organize', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const threadId = String(body.threadId || '').trim();
     if (!threadId) return res.status(400).json({ error: 'threadId is required' });
     const nowIso = new Date().toISOString();
     if (body.thread && typeof body.thread === 'object') {
-      try { studyChats.upsertThreads([body.thread], { nowIso }); } catch {}
+      try { ctx.studyChats.upsertThreads([body.thread], { nowIso }); } catch {}
     }
-    const updated = studyChats.organizeChat(threadId, body, { nowIso });
+    const updated = ctx.studyChats.organizeChat(threadId, body, { nowIso });
     if (!updated) return res.status(404).json({ error: 'Study chat not found' });
-    const revision = bumpRevision(nowIso);
-    emitBroadcast({ type: 'study_chat_organized', threadId: updated.threadId, org: updated.org, title: updated.title, revision });
-    res.json({ ok: true, ...updated, revision, stats: studyChats.getStats() });
+    const revision = ctx.bumpRevision(nowIso);
+    emitBroadcast({ type: 'study_chat_organized', workspaceId: ctx.workspaceId, threadId: updated.threadId, org: updated.org, title: updated.title, revision });
+    res.json({ ok: true, ...updated, revision, stats: ctx.studyChats.getStats() });
   });
 
   router.post('/chats/search', requireAuth, async (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const ac = new AbortController();
     req.on('close', () => { try { ac.abort(); } catch {} });
-    const out = await searchStudyChatsWithPipeline({
+    const out = await ctx.searchStudyChatsWithPipeline({
       query: body.query || '',
       subject: body.subject || '',
       folder: body.folder || '',
@@ -2725,85 +3150,91 @@ export function createLocalEdgeRouter({
     res.json({ ok: true, ...out });
   });
 
-  router.post('/chats/embed', requireAuth, async (req, res) => {
+  router.post('/chats/embed', requireAuth, requireRole('member'), async (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const limit = Math.max(1, Math.min(24, Number(body.limit) || 12));
     const ac = new AbortController();
     req.on('close', () => { try { ac.abort(); } catch {} });
-    const out = await embedPendingStudyChatChunks({ limit, signal: ac.signal });
+    const out = await ctx.embedPendingStudyChatChunks({ limit, signal: ac.signal });
     res.json(out);
   });
 
   router.get('/chats/:threadId', requireAuth, (req, res) => {
-    const chat = studyChats.getChatById(String(req.params.threadId || '').trim());
+    const chat = req.wsCtx.studyChats.getChatById(String(req.params.threadId || '').trim());
     if (!chat) return res.status(404).json({ error: 'Study chat not found' });
     res.json({ ok: true, chat });
   });
 
-  router.delete('/chats/:threadId', requireAuth, (req, res) => {
+  router.delete('/chats/:threadId', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const tid = String(req.params.threadId || '').trim();
-    const deleted = studyChats.deleteChat(tid);
-    db.prepare('DELETE FROM threads WHERE id = ?').run(tid);
-    const revision = bumpRevision();
-    emitBroadcast({ type: 'study_chat_deleted', threadId: tid, revision });
-    res.json({ ok: true, threadId: tid, deleted, revision, stats: studyChats.getStats() });
+    const deleted = ctx.studyChats.deleteChat(tid);
+    ctx.wsDb.prepare('DELETE FROM threads WHERE id = ?').run(tid);
+    const revision = ctx.bumpRevision();
+    emitBroadcast({ type: 'study_chat_deleted', workspaceId: ctx.workspaceId, threadId: tid, revision });
+    res.json({ ok: true, threadId: tid, deleted, revision, stats: ctx.studyChats.getStats() });
   });
 
-  router.post('/notifications/read', requireAuth, (req, res) => {
+  router.post('/notifications/read', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
     if (ids.length) {
-      const stmt = db.prepare('UPDATE notifications SET read = 1 WHERE id = ?');
+      const stmt = ctx.wsDb.prepare('UPDATE notifications SET read = 1 WHERE id = ?');
       for (const id of ids.slice(0, 50)) stmt.run(String(id));
     } else {
-      db.prepare('UPDATE notifications SET read = 1').run();
+      ctx.wsDb.prepare('UPDATE notifications SET read = 1').run();
     }
     res.json({ ok: true });
   });
 
-  router.get('/reminders', requireAuth, (_req, res) => {
-    res.json({ ok: true, reminders: listReminders() });
+  router.get('/reminders', requireAuth, (req, res) => {
+    res.json({ ok: true, reminders: req.wsCtx.listReminders() });
   });
 
-  router.post('/reminders', requireAuth, (req, res) => {
-    const reminder = createReminder(req.body || {});
-    emitBroadcast({ type: 'reminder_scheduled', reminder });
+  router.post('/reminders', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
+    const reminder = ctx.createReminder(req.body || {});
+    emitBroadcast({ type: 'reminder_scheduled', workspaceId: ctx.workspaceId, reminder });
     res.status(201).json({ ok: true, reminder });
   });
 
-  router.delete('/reminders/:id', requireAuth, (req, res) => {
+  router.delete('/reminders/:id', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const id = String(req.params.id || '');
-    db.prepare('DELETE FROM reminders WHERE id = ?').run(id);
-    emitBroadcast({ type: 'reminder_deleted', reminderId: id });
+    ctx.wsDb.prepare('DELETE FROM reminders WHERE id = ?').run(id);
+    emitBroadcast({ type: 'reminder_deleted', workspaceId: ctx.workspaceId, reminderId: id });
     res.json({ ok: true, deleted: true });
   });
 
-  router.get('/routines', requireAuth, (_req, res) => {
-    res.json({ ok: true, routines: listRoutines(), templates: ROUTINE_TEMPLATES });
+  router.get('/routines', requireAuth, (req, res) => {
+    res.json({ ok: true, routines: req.wsCtx.listRoutines(), templates: ROUTINE_TEMPLATES });
   });
 
-  router.post('/routines', requireAuth, (req, res) => {
+  router.post('/routines', requireAuth, requireRole('member'), (req, res) => {
     if (!req.body || typeof req.body !== 'object' || !String(req.body.goalPrompt || '').trim()) {
       return res.status(400).json({ error: 'goalPrompt is required' });
     }
-    const saved = upsertRoutineRecord(req.body);
+    const saved = req.wsCtx.upsertRoutineRecord(req.body);
     res.status(201).json({ ok: true, routine: saved });
   });
 
-  router.put('/routines/:id', requireAuth, (req, res) => {
+  router.put('/routines/:id', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const id = String(req.params.id || '').trim();
-    const existing = listRoutines().find(r => r.id === id);
+    const existing = ctx.listRoutines().find(r => r.id === id);
     if (!existing) return res.status(404).json({ error: 'Routine not found' });
-    const saved = upsertRoutineRecord({ ...existing, ...(req.body || {}), id });
+    const saved = ctx.upsertRoutineRecord({ ...existing, ...(req.body || {}), id });
     res.json({ ok: true, routine: saved });
   });
 
-  router.delete('/routines/:id', requireAuth, (req, res) => {
-    db.prepare('DELETE FROM routines WHERE id = ?').run(String(req.params.id || ''));
+  router.delete('/routines/:id', requireAuth, requireRole('member'), (req, res) => {
+    req.wsCtx.wsDb.prepare('DELETE FROM routines WHERE id = ?').run(String(req.params.id || ''));
     res.json({ ok: true, deleted: true });
   });
 
-  router.post('/routines/:id/run', requireAuth, async (req, res) => {
-    const out = await triggerRoutineById(String(req.params.id || ''), 'manual', {
+  router.post('/routines/:id/run', requireAuth, requireRole('member'), async (req, res) => {
+    const out = await req.wsCtx.triggerRoutineById(String(req.params.id || ''), 'manual', {
       overrideQuota: req.body?.overrideQuota === true,
     });
     if (!out) return res.status(404).json({ error: 'Routine not found' });
@@ -2824,39 +3255,41 @@ export function createLocalEdgeRouter({
   });
 
   router.get('/routines/:id/runs', requireAuth, (req, res) => {
+    const ctx = req.wsCtx;
     const id = String(req.params.id || '').trim();
     const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 40));
-    const routine = listRoutines().find(r => r.id === id);
+    const routine = ctx.listRoutines().find(r => r.id === id);
     if (!routine) return res.status(404).json({ error: 'Routine not found' });
-    return res.json({ ok: true, routineId: id, runs: listRoutineRuns(id, limit) });
+    return res.json({ ok: true, routineId: id, runs: ctx.listRoutineRuns(id, limit) });
   });
 
   router.get('/routines/:id/runs/:runId', requireAuth, (req, res) => {
     const id = String(req.params.id || '').trim();
     const runId = String(req.params.runId || '').trim();
-    const run = getRoutineRunEntry(id, runId);
+    const run = req.wsCtx.getRoutineRunEntry(id, runId);
     if (!run) return res.status(404).json({ error: 'Routine run not found' });
     return res.json({ ok: true, run });
   });
 
-  router.get('/routines/:id/webhook-secret', requireAuth, (req, res) => {
-    const out = revealRoutineWebhookSecret(String(req.params.id || '').trim());
+  router.get('/routines/:id/webhook-secret', requireAuth, requireRole('admin'), (req, res) => {
+    const out = req.wsCtx.revealRoutineWebhookSecret(String(req.params.id || '').trim());
     if (!out) return res.status(404).json({ error: 'Routine not found' });
     return res.json({ ok: true, routineId: out.id, webhookSecret: out.webhookSecret });
   });
 
-  router.post('/routines/:id/webhook-secret/rotate', requireAuth, (req, res) => {
-    const out = rotateRoutineWebhookSecret(String(req.params.id || '').trim());
+  router.post('/routines/:id/webhook-secret/rotate', requireAuth, requireRole('admin'), (req, res) => {
+    const out = req.wsCtx.rotateRoutineWebhookSecret(String(req.params.id || '').trim());
     if (!out) return res.status(404).json({ error: 'Routine not found' });
     return res.json({ ok: true, routineId: out.id, webhookSecret: out.webhookSecret, updatedAt: out.updatedAt });
   });
 
-  router.post('/shares', requireAuth, (req, res) => {
+  router.post('/shares', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const threadId = String(body.threadId || '').trim();
     let threadObj = body.thread && typeof body.thread === 'object' ? body.thread : null;
     if (!threadObj && threadId) {
-      const row = db.prepare('SELECT data_json FROM threads WHERE id = ?').get(threadId);
+      const row = ctx.wsDb.prepare('SELECT data_json FROM threads WHERE id = ?').get(threadId);
       if (row) {
         try { threadObj = JSON.parse(row.data_json); } catch {}
       }
@@ -2885,7 +3318,7 @@ export function createLocalEdgeRouter({
       return res.status(404).json({ error: 'Thread or deliverable not found to share' });
     }
     const shareTitle = String(body.title || threadObj?.title || rawArtifacts[0]?.title || 'Shared Deliverable').trim().slice(0, 140);
-    const snap = createShareRecord({
+    const snap = ctx.createShareRecord({
       title: shareTitle,
       role: body.role || threadObj?.role || 'worker',
       updatedAt: threadObj?.updatedAt || new Date().toISOString().slice(0, 10),
@@ -2903,22 +3336,23 @@ export function createLocalEdgeRouter({
     });
   });
 
-  router.delete('/shares/:token', requireAuth, (req, res) => {
+  router.delete('/shares/:token', requireAuth, requireRole('member'), (req, res) => {
     const token = String(req.params.token || '').trim();
-    const deleted = deleteShareRecord(token);
+    const deleted = req.wsCtx.deleteShareRecord(token);
     return res.json({ ok: true, token, deleted });
   });
 
-  router.get('/quota', requireAuth, (_req, res) => {
-    res.json({ ok: true, quota: getQuotaSummary() });
+  router.get('/quota', requireAuth, (req, res) => {
+    res.json({ ok: true, workspaceId: req.edgeAuth.workspaceId, quota: req.wsCtx.getQuotaSummary() });
   });
 
-  router.get('/push/vapid-public-key', requireAuth, async (_req, res) => {
-    const v = await getOrCreateVapidKeys();
+  router.get('/push/vapid-public-key', requireAuth, async (req, res) => {
+    const v = await req.wsCtx.getOrCreateVapidKeys();
     res.json({ ok: true, publicKey: v.publicKey });
   });
 
-  router.post('/push/subscribe', requireAuth, (req, res) => {
+  router.post('/push/subscribe', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const sub = req.body?.subscription || req.body || {};
     const endpoint = String(sub.endpoint || '').trim();
     const p256dh = String(sub.keys?.p256dh || '').trim();
@@ -2927,20 +3361,20 @@ export function createLocalEdgeRouter({
       return res.status(400).json({ error: 'Valid HTTPS Web Push subscription is required.' });
     }
     const nowIso = new Date().toISOString();
-    db.prepare(
+    ctx.wsDb.prepare(
       'INSERT INTO push_subscriptions (endpoint, p256dh, auth, label, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, label=excluded.label, updated_at=excluded.updated_at'
     ).run(endpoint, p256dh, auth, String(req.body?.label || 'Browser Device').slice(0, 64), nowIso, nowIso);
     res.json({ ok: true, subscribed: true });
   });
 
-  router.post('/push/unsubscribe', requireAuth, (req, res) => {
+  router.post('/push/unsubscribe', requireAuth, requireRole('member'), (req, res) => {
     const endpoint = String(req.body?.endpoint || '').trim();
-    if (endpoint) db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+    if (endpoint) req.wsCtx.wsDb.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
     res.json({ ok: true, subscribed: false });
   });
 
-  router.post('/push/test', requireAuth, async (_req, res) => {
-    const result = await dispatchWebPush({
+  router.post('/push/test', requireAuth, requireRole('member'), async (req, res) => {
+    const result = await req.wsCtx.dispatchWebPush({
       title: 'AI KB Duet Push Test',
       body: 'Background alerts & approval notifications are active on this device.',
       kind: 'test',
@@ -2949,14 +3383,14 @@ export function createLocalEdgeRouter({
     res.json({ ok: true, ...result });
   });
 
-  router.post('/workspace/schedule-digest', requireAuth, (req, res) => {
+  router.post('/workspace/schedule-digest', requireAuth, requireRole('admin'), (req, res) => {
     const raw = req.body && typeof req.body === 'object' ? req.body : {};
-    const saved = saveScheduleDigestPayload(raw, new Date().toISOString());
+    const saved = req.wsCtx.saveScheduleDigestPayload(raw, new Date().toISOString());
     res.json({ ok: true, updatedAt: saved.updatedAt });
   });
 
-  router.get('/workspace/schedule-digest', requireAuth, (_req, res) => {
-    const row = db.prepare('SELECT content, updated_at FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
+  router.get('/workspace/schedule-digest', requireAuth, (req, res) => {
+    const row = req.wsCtx.wsDb.prepare('SELECT content, updated_at FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
     if (!row) return res.json({ ok: true, digest: null });
     try {
       return res.json({ ok: true, digest: JSON.parse(row.content), updatedAt: row.updated_at });
@@ -2965,24 +3399,26 @@ export function createLocalEdgeRouter({
     }
   });
 
-  router.get('/workspace/tokens/status', requireAuth, async (req, res) => {
+  router.get('/workspace/tokens/status', requireAuth, requireRole('admin'), async (req, res) => {
+    const ctx = req.wsCtx;
     const reqPackId = String(req.get('x-domain-pack-id') || req.query.packId || req.query.domainPackId || '').trim();
-    const pack = getActiveDomainPack(reqPackId);
-    await resolveVaultedTokensAsync({ packId: pack.id, slotDefs: pack.workspaceSlots }).catch(() => ({}));
-    const slots = await getWorkspaceVaultStatusesAsync({ packId: pack.id, slotDefs: pack.workspaceSlots });
+    const pack = ctx.getActiveDomainPack(reqPackId);
+    await ctx.resolveVaultedTokensAsync({ packId: pack.id, slotDefs: pack.workspaceSlots }).catch(() => ({}));
+    const slots = await ctx.getWorkspaceVaultStatusesAsync({ packId: pack.id, slotDefs: pack.workspaceSlots });
     res.json({ ok: true, packId: pack.id, slots });
   });
 
-  router.post('/workspace/tokens', requireAuth, async (req, res) => {
+  router.post('/workspace/tokens', requireAuth, requireRole('admin'), async (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const reqPackId = sanitizeVaultPackId(req.get('x-domain-pack-id') || body.packId || body.domainPackId || getActiveDomainPack().id);
-    const pack = getActiveDomainPack(reqPackId);
+    const reqPackId = sanitizeVaultPackId(req.get('x-domain-pack-id') || body.packId || body.domainPackId || ctx.getActiveDomainPack().id);
+    const pack = ctx.getActiveDomainPack(reqPackId);
     const entries = Array.isArray(body.slots)
       ? body.slots
       : Array.isArray(body.entries)
         ? body.entries
         : [body];
-    const out = await upsertWorkspaceVaultTokensAsync(entries, {
+    const out = await ctx.upsertWorkspaceVaultTokensAsync(entries, {
       packId: pack.id,
       slotDefs: pack.workspaceSlots,
     });
@@ -2990,7 +3426,7 @@ export function createLocalEdgeRouter({
       return res.status(400).json({ error: 'Valid Workspace slot and OAuth accessToken are required.', packId: pack.id });
     }
     if (body.syncDigest !== false) {
-      void refreshScheduleDigestFromVaultAsync({ force: false, packId: pack.id }).catch(() => {});
+      void ctx.refreshScheduleDigestFromVaultAsync({ force: false, packId: pack.id }).catch(() => {});
     }
     return res.json({
       ok: true,
@@ -3000,10 +3436,10 @@ export function createLocalEdgeRouter({
     });
   });
 
-  router.delete('/workspace/tokens/:slot', requireAuth, async (req, res) => {
+  router.delete('/workspace/tokens/:slot', requireAuth, requireRole('admin'), async (req, res) => {
     const slot = String(req.params.slot || '').trim();
     const reqPackId = String(req.get('x-domain-pack-id') || req.query.packId || req.query.domainPackId || '').trim();
-    const out = await deleteVaultedSlotTokenAsync({ packId: reqPackId, slot });
+    const out = await req.wsCtx.deleteVaultedSlotTokenAsync({ packId: reqPackId, slot });
     res.json({
       ok: true,
       removed: out.removed,
@@ -3012,23 +3448,24 @@ export function createLocalEdgeRouter({
     });
   });
 
-  router.post('/workspace/sync-digest', requireAuth, async (req, res) => {
+  router.post('/workspace/sync-digest', requireAuth, requireRole('admin'), async (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const reqPackId = String(req.get('x-domain-pack-id') || body.packId || body.domainPackId || '').trim();
     try {
-      const out = await refreshScheduleDigestFromVaultAsync({ force: true, packId: reqPackId });
+      const out = await ctx.refreshScheduleDigestFromVaultAsync({ force: true, packId: reqPackId });
       return res.json({
         ...out,
-        slots: await getWorkspaceVaultStatusesAsync({ packId: reqPackId }),
+        slots: await ctx.getWorkspaceVaultStatusesAsync({ packId: reqPackId }),
       });
     } catch (err) {
       return res.status(500).json({ error: String(err?.message || 'Workspace digest sync failed') });
     }
   });
 
-  router.get('/credentials', requireAuth, async (req, res) => {
+  router.get('/credentials', requireAuth, requireRole('admin'), async (req, res) => {
     const targetUrl = String(req.query.url || '').trim();
-    const entries = await listCredentialEntriesAsync({ targetUrl });
+    const entries = await req.wsCtx.listCredentialEntriesAsync({ targetUrl });
     return res.json({
       ok: true,
       entries,
@@ -3036,9 +3473,9 @@ export function createLocalEdgeRouter({
     });
   });
 
-  router.post('/credentials', requireAuth, async (req, res) => {
+  router.post('/credentials', requireAuth, requireRole('admin'), async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const out = await upsertCredentialEntryAsync(body);
+    const out = await req.wsCtx.upsertCredentialEntryAsync(body);
     if (!out.ok) {
       return res.status(400).json({ error: out.error });
     }
@@ -3049,9 +3486,9 @@ export function createLocalEdgeRouter({
     });
   });
 
-  router.delete('/credentials/:id', requireAuth, async (req, res) => {
+  router.delete('/credentials/:id', requireAuth, requireRole('admin'), async (req, res) => {
     const id = String(req.params.id || '').trim();
-    const out = await deleteCredentialEntryAsync(id);
+    const out = await req.wsCtx.deleteCredentialEntryAsync(id);
     return res.json({
       ok: true,
       removed: out.removed,
@@ -3059,11 +3496,11 @@ export function createLocalEdgeRouter({
     });
   });
 
-  router.get('/credentials/onepassword/status', requireAuth, (_req, res) => {
+  router.get('/credentials/onepassword/status', requireAuth, requireRole('admin'), (_req, res) => {
     return res.json({ ok: true, ...getOnePasswordStatus(process.env) });
   });
 
-  router.get('/credentials/onepassword/items', requireAuth, async (req, res) => {
+  router.get('/credentials/onepassword/items', requireAuth, requireRole('admin'), async (req, res) => {
     try {
       const vaultId = String(req.query.vaultId || '').trim();
       const out = await listOnePasswordItems({ env: process.env, vaultId, fetchImpl });
@@ -3073,12 +3510,13 @@ export function createLocalEdgeRouter({
     }
   });
 
-  const issuePasskeyApprovalChallenge = (req, res, kind = 'credential_inject') => {
+  const issuePasskeyApprovalChallenge = async (req, res, kind = 'credential_inject') => {
     const challenge = randomTokenBase64Url(32);
     const nowMs = Date.now();
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const meta = {
       kind: kind === 'approval_action' ? 'approval_action' : 'credential_inject',
+      userId: req.edgeAuth?.userId || DEFAULT_OWNER_USER_ID,
       jobId: String(body.jobId || '').trim().slice(0, 64),
       approvalId: String(body.approvalId || '').trim().slice(0, 80),
       toolName: String(body.toolName || '').trim().slice(0, 120),
@@ -3094,18 +3532,26 @@ export function createLocalEdgeRouter({
       JSON.stringify(meta)
     );
     const { hostname } = getRequestOriginInfo(req);
-    const creds = db.prepare('SELECT credential_id, transports_json FROM passkeys').all();
+    const userPasskeys = req.edgeAuth?.userId
+      ? await authService.listPasskeysForUser(req.edgeAuth.userId)
+      : [];
+    const allowIds = userPasskeys.length
+      ? await authService.getPasskeyLoginAllowList(req.edgeAuth?.user?.email || '')
+      : [];
+    const legacyCreds = !allowIds.length && (!req.edgeAuth?.userId || req.edgeAuth?.userId === DEFAULT_OWNER_USER_ID)
+      ? db.prepare('SELECT credential_id, transports_json FROM passkeys').all().map(c => {
+          let transports = [];
+          try { transports = JSON.parse(c.transports_json || '[]'); } catch {}
+          return { id: c.credential_id, type: 'public-key', transports };
+        })
+      : allowIds;
     return res.json({
       ok: true,
-      passkeyRequired: creds.length > 0,
+      passkeyRequired: legacyCreds.length > 0,
       challenge,
       rpId: hostname,
       argDigestSha256: meta.argDigestSha256,
-      allowCredentials: creds.map(c => {
-        let transports = [];
-        try { transports = JSON.parse(c.transports_json || '[]'); } catch {}
-        return { id: c.credential_id, type: 'public-key', transports };
-      }),
+      allowCredentials: legacyCreds,
     });
   };
 
@@ -3113,13 +3559,20 @@ export function createLocalEdgeRouter({
     return issuePasskeyApprovalChallenge(req, res, 'credential_inject');
   });
 
-  router.post('/approvals/challenge', requireAuth, (req, res) => {
+  router.post('/approvals/challenge', requireAuth, requireRole('member'), (req, res) => {
     return issuePasskeyApprovalChallenge(req, res, 'approval_action');
   });
 
-  const getPasskeyCount = () => {
+  const getPasskeyCount = (userId = '') => {
+    if (userId) {
+      const row = db
+        .prepare("SELECT COUNT(*) AS cnt FROM user_identities WHERE user_id = ? AND provider = 'passkey'")
+        .get(userId);
+      if (Number(row?.cnt || 0) > 0) return Number(row.cnt);
+    }
     const row = db.prepare('SELECT COUNT(*) AS cnt FROM passkeys').get();
-    return Number(row?.cnt || 0);
+    const idRow = db.prepare("SELECT COUNT(*) AS cnt FROM user_identities WHERE provider = 'passkey'").get();
+    return Math.max(Number(row?.cnt || 0), Number(idRow?.cnt || 0));
   };
 
   const verifyActionApprovalPasskey = async (req, assertion = null, expectedMeta = {}) => {
@@ -3168,10 +3621,31 @@ export function createLocalEdgeRouter({
     }
 
     db.prepare('DELETE FROM auth_challenges WHERE challenge = ?').run(challenge);
-    const pk = db.prepare('SELECT * FROM passkeys WHERE credential_id = ?').get(credentialId);
-    if (!pk) {
-      return { ok: false, status: 401, code: 'passkey_not_found', error: 'Registered passkey credential not found.' };
+    let publicKeySpki = '';
+    let algorithm = -7;
+    let previousSignCount = 0;
+    let identId = '';
+
+    const identRow = db
+      .prepare("SELECT identity_id, user_id, credential_json FROM user_identities WHERE provider = 'passkey' AND subject = ?")
+      .get(credentialId);
+    if (identRow) {
+      let cred = {};
+      try { cred = JSON.parse(identRow.credential_json || '{}'); } catch {}
+      publicKeySpki = cred.publicKeySpki || '';
+      algorithm = Number(cred.algorithm || -7);
+      previousSignCount = Number(cred.signCount || 0);
+      identId = identRow.identity_id;
+    } else {
+      const pk = db.prepare('SELECT * FROM passkeys WHERE credential_id = ?').get(credentialId);
+      if (!pk) {
+        return { ok: false, status: 401, code: 'passkey_not_found', error: 'Registered passkey credential not found.' };
+      }
+      publicKeySpki = pk.public_key_spki;
+      algorithm = Number(pk.algorithm || -7);
+      previousSignCount = Number(pk.sign_count || 0);
     }
+
     const resp = body.response || {};
     const { hostname } = getRequestOriginInfo(req);
     const ver = await verifyPasskeyAssertionResponse({
@@ -3181,12 +3655,18 @@ export function createLocalEdgeRouter({
       expectedChallenge: challenge,
       expectedOrigins: getAllowedOriginsForReq(req),
       expectedRpIds: [hostname, 'localhost', '127.0.0.1'],
-      publicKeySpki: pk.public_key_spki,
-      algorithm: Number(pk.algorithm || -7),
-      previousSignCount: Number(pk.sign_count || 0),
+      publicKeySpki,
+      algorithm,
+      previousSignCount,
     });
     if (!ver.ok) {
       return { ok: false, status: 401, code: 'passkey_invalid', error: ver.error || 'Passkey verification failed.' };
+    }
+    if (identId && identRow) {
+      let cred = {};
+      try { cred = JSON.parse(identRow.credential_json || '{}'); } catch {}
+      cred.signCount = ver.signCount;
+      db.prepare('UPDATE user_identities SET credential_json = ? WHERE identity_id = ?').run(JSON.stringify(cred), identId);
     }
     db.prepare('UPDATE passkeys SET sign_count = ? WHERE credential_id = ?').run(ver.signCount, credentialId);
     return { ok: true, credentialId, argDigestSha256: challengeDigest || expectedDigest };
@@ -3195,19 +3675,26 @@ export function createLocalEdgeRouter({
   const verifyCredentialApprovalPasskey = (req, assertion = null, expectedMeta = {}) =>
     verifyActionApprovalPasskey(req, assertion, expectedMeta);
 
-  router.get('/jobs', requireAuth, (_req, res) => {
-    const jobs = serverJobStore ? serverJobStore.listJobs([]) : [];
-    res.json({ ok: true, jobs });
+  router.get('/jobs', requireAuth, (req, res) => {
+    const jobs = serverJobStore
+      ? serverJobStore.listJobs([], { workspaceId: req.edgeAuth.workspaceId })
+      : [];
+    res.json({ ok: true, workspaceId: req.edgeAuth.workspaceId, jobs });
   });
 
   // -------------------------------------------------------------------------
   // Durable Agent Runs & Persistent Cloud VM Workspace Routes (Edge Parity)
   // -------------------------------------------------------------------------
   router.get('/runs', requireAuth, (req, res) => {
-    if (!serverRunStore) return res.json({ ok: true, runs: [] });
+    if (!serverRunStore) return res.json({ ok: true, workspaceId: req.edgeAuth.workspaceId, runs: [] });
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 24));
     const status = String(req.query.status || '').trim();
-    res.json({ ok: true, runtime: 'express', runs: serverRunStore.listRuns({ limit, status }) });
+    res.json({
+      ok: true,
+      runtime: 'express',
+      workspaceId: req.edgeAuth.workspaceId,
+      runs: serverRunStore.listRuns({ limit, status, workspaceId: req.edgeAuth.workspaceId }),
+    });
   });
 
   router.get('/runs/:runId', requireAuth, (req, res) => {
@@ -3216,6 +3703,9 @@ export function createLocalEdgeRouter({
     if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
     const run = serverRunStore.getRun(runId);
     if (!run) return res.status(404).json({ error: 'Run not found' });
+    if (normalizeWorkspaceId(run.workspaceId || 'default') !== req.edgeAuth.workspaceId) {
+      return res.status(403).json({ error: 'Run belongs to another workspace.' });
+    }
     return res.json({ ok: true, ...run });
   });
 
@@ -3225,6 +3715,9 @@ export function createLocalEdgeRouter({
     if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
     const run = serverRunStore.getRun(runId);
     if (!run) return res.status(404).json({ error: 'Run not found' });
+    if (normalizeWorkspaceId(run.workspaceId || 'default') !== req.edgeAuth.workspaceId) {
+      return res.status(403).json({ error: 'Run belongs to another workspace.' });
+    }
     const afterSeq = Math.max(0, Number(req.query.afterSeq ?? req.get('last-event-id')) || 0);
     const events = serverRunStore.getEventsAfter(runId, afterSeq);
     if (String(req.query.format || '') === 'json') {
@@ -3266,20 +3759,23 @@ export function createLocalEdgeRouter({
     });
   });
 
-  router.post('/runs/:runId/cancel', requireAuth, (req, res) => {
+  router.post('/runs/:runId/cancel', requireAuth, requireRole('member'), (req, res) => {
     if (!serverRunStore) return res.status(404).json({ error: 'Run store unavailable' });
     const runId = String(req.params.runId || '').trim();
     if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
     const run = serverRunStore.getRun(runId);
     if (!run) return res.status(404).json({ error: 'Run not found' });
+    if (normalizeWorkspaceId(run.workspaceId || 'default') !== req.edgeAuth.workspaceId) {
+      return res.status(403).json({ error: 'Run belongs to another workspace.' });
+    }
     if (run.jobId && serverJobStore) serverJobStore.cancelJob(run.jobId);
     const cancelled = serverRunStore.cancelRun(runId);
     return res.json({ ok: true, run: cancelled });
   });
 
   router.get('/workspace/files', requireAuth, async (req, res) => {
-    if (!serverSandbox) return res.json({ ok: true, files: [], workspaceId: 'default' });
-    const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+    if (!serverSandbox) return res.json({ ok: true, files: [], workspaceId: req.edgeAuth.workspaceId });
+    const workspaceId = normalizeWorkspaceId(req.edgeAuth.workspaceId || 'default');
     const dirPath = String(req.query.path || '.');
     try {
       await serverSandbox.ensureWorkspace(workspaceId);
@@ -3298,7 +3794,7 @@ export function createLocalEdgeRouter({
 
   router.get('/workspace/file', requireAuth, async (req, res) => {
     if (!serverSandbox) return res.status(404).json({ error: 'Workspace unavailable' });
-    const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+    const workspaceId = normalizeWorkspaceId(req.edgeAuth.workspaceId || 'default');
     const filePath = String(req.query.path || '').trim();
     if (!filePath) return res.status(400).json({ error: 'path is required' });
     try {
@@ -3310,9 +3806,9 @@ export function createLocalEdgeRouter({
     }
   });
 
-  router.post('/workspace/write', requireAuth, async (req, res) => {
+  router.post('/workspace/write', requireAuth, requireRole('member'), async (req, res) => {
     if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
-    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const workspaceId = normalizeWorkspaceId(req.edgeAuth.workspaceId || 'default');
     try {
       const out = await serverSandbox.writeFile(workspaceId, req.body?.path || '', req.body?.content ?? '');
       if (!out.ok) return res.status(400).json({ error: out.error || 'Failed to write file' });
@@ -3322,9 +3818,9 @@ export function createLocalEdgeRouter({
     }
   });
 
-  router.post('/workspace/snapshot', requireAuth, async (req, res) => {
+  router.post('/workspace/snapshot', requireAuth, requireRole('member'), async (req, res) => {
     if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
-    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const workspaceId = normalizeWorkspaceId(req.edgeAuth.workspaceId || 'default');
     try {
       const out = await serverSandbox.snapshot(workspaceId);
       if (req.body?.includeArchiveB64) {
@@ -3337,9 +3833,9 @@ export function createLocalEdgeRouter({
     }
   });
 
-  router.post('/workspace/hibernate', requireAuth, async (req, res) => {
+  router.post('/workspace/hibernate', requireAuth, requireRole('member'), async (req, res) => {
     if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
-    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const workspaceId = normalizeWorkspaceId(req.edgeAuth.workspaceId || 'default');
     try {
       const out = dockerSandboxAdapter?.hibernate
         ? await dockerSandboxAdapter.hibernate(workspaceId)
@@ -3352,7 +3848,7 @@ export function createLocalEdgeRouter({
 
   router.get('/workspace/network-policy', requireAuth, (req, res) => {
     if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
-    const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+    const workspaceId = normalizeWorkspaceId(req.edgeAuth.workspaceId || 'default');
     return res.json({
       ok: true,
       workspaceId,
@@ -3361,9 +3857,9 @@ export function createLocalEdgeRouter({
     });
   });
 
-  router.post('/workspace/network-policy', requireAuth, (req, res) => {
+  router.post('/workspace/network-policy', requireAuth, requireRole('admin'), (req, res) => {
     if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
-    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const workspaceId = normalizeWorkspaceId(req.edgeAuth.workspaceId || 'default');
     const out = dockerSandboxAdapter?.setWorkspaceNetworkPolicy
       ? dockerSandboxAdapter.setWorkspaceNetworkPolicy(workspaceId, req.body?.networkPolicy || 'offline')
       : serverSandbox.setWorkspaceNetworkPolicy?.(workspaceId, req.body?.networkPolicy || 'offline') || { ok: false };
@@ -3372,13 +3868,13 @@ export function createLocalEdgeRouter({
 
   router.get('/workspace/taint', requireAuth, (req, res) => {
     if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
-    const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+    const workspaceId = normalizeWorkspaceId(req.edgeAuth.workspaceId || 'default');
     return res.json(serverSandbox.getWorkspaceTaintStatus?.(workspaceId) || { ok: true, workspaceId, workspaceTainted: false, fileCount: 0, files: {} });
   });
 
-  router.post('/workspace/taint/clear', requireAuth, (req, res) => {
+  router.post('/workspace/taint/clear', requireAuth, requireRole('admin'), (req, res) => {
     if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
-    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const workspaceId = normalizeWorkspaceId(req.edgeAuth.workspaceId || 'default');
     const targetPath = String(req.body?.path || '').trim();
     return res.json(serverSandbox.clearWorkspaceTaint?.(workspaceId, targetPath) || { ok: false });
   });
@@ -3389,31 +3885,31 @@ export function createLocalEdgeRouter({
   router.get('/outbox', requireAuth, (req, res) => {
     const status = String(req.query.status || 'active');
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || DEFAULT_OUTBOX_LIMIT));
-    const items = listOutboxItems({ status, limit });
+    const items = req.wsCtx.listOutboxItems({ status, limit });
     const summary = buildOutboxDigestSummary(items);
     res.json({ ok: true, items, summary });
   });
 
-  router.post('/outbox', requireAuth, (req, res) => {
+  router.post('/outbox', requireAuth, requireRole('member'), (req, res) => {
     if (!req.body || typeof req.body !== 'object' || !String(req.body.title || '').trim()) {
       return res.status(400).json({ error: 'title is required' });
     }
-    const item = addOutboxItem(req.body);
+    const item = req.wsCtx.addOutboxItem(req.body);
     res.status(201).json({ ok: true, item });
   });
 
-  router.post('/outbox/:id/read', requireAuth, (req, res) => {
-    const result = markOutboxItemRead(String(req.params.id || ''));
+  router.post('/outbox/:id/read', requireAuth, requireRole('member'), (req, res) => {
+    const result = req.wsCtx.markOutboxItemRead(String(req.params.id || ''));
     res.json(result);
   });
 
-  router.post('/outbox/:id/dismiss', requireAuth, (req, res) => {
-    const result = dismissOutboxItem(String(req.params.id || ''));
+  router.post('/outbox/:id/dismiss', requireAuth, requireRole('member'), (req, res) => {
+    const result = req.wsCtx.dismissOutboxItem(String(req.params.id || ''));
     res.json(result);
   });
 
-  router.post('/outbox/clear', requireAuth, (_req, res) => {
-    res.json(clearOutbox());
+  router.post('/outbox/clear', requireAuth, requireRole('member'), (req, res) => {
+    res.json(req.wsCtx.clearOutbox());
   });
 
   // -------------------------------------------------------------------------
@@ -3422,40 +3918,40 @@ export function createLocalEdgeRouter({
   router.get('/followups', requireAuth, (req, res) => {
     const status = String(req.query.status || 'pending');
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
-    res.json({ ok: true, followups: listFollowups({ status, limit }) });
+    res.json({ ok: true, followups: req.wsCtx.listFollowups({ status, limit }) });
   });
 
-  router.post('/followups', requireAuth, (req, res) => {
+  router.post('/followups', requireAuth, requireRole('member'), (req, res) => {
     if (!req.body || typeof req.body !== 'object' || !String(req.body.prompt || '').trim()) {
       return res.status(400).json({ error: 'prompt is required' });
     }
-    const item = addFollowup(req.body);
+    const item = req.wsCtx.addFollowup(req.body);
     res.status(201).json({ ok: true, followup: item });
   });
 
-  router.delete('/followups/:id', requireAuth, (req, res) => {
-    res.json(cancelFollowup(String(req.params.id || '')));
+  router.delete('/followups/:id', requireAuth, requireRole('member'), (req, res) => {
+    res.json(req.wsCtx.cancelFollowup(String(req.params.id || '')));
   });
 
   // -------------------------------------------------------------------------
   // P2: Local Companion Node Lease Routes
   // -------------------------------------------------------------------------
-  router.get('/node/status', requireAuth, (_req, res) => {
-    res.json({ ok: true, ...getLocalNodeStatus() });
+  router.get('/node/status', requireAuth, (req, res) => {
+    res.json({ ok: true, ...req.wsCtx.getLocalNodeStatus() });
   });
 
-  router.post('/node/pair', requireAuth, (req, res) => {
-    res.status(201).json(pairLocalNode(req.body || {}));
+  router.post('/node/pair', requireAuth, requireRole('admin'), (req, res) => {
+    res.status(201).json(req.wsCtx.pairLocalNode(req.body || {}));
   });
 
-  router.post('/node/renew-lease', requireAuth, (req, res) => {
+  router.post('/node/renew-lease', requireAuth, requireRole('admin'), (req, res) => {
     const { nodeId, leaseMs } = req.body || {};
-    res.json(renewLocalNodeLease(nodeId, leaseMs));
+    res.json(req.wsCtx.renewLocalNodeLease(nodeId, leaseMs));
   });
 
-  router.post('/node/revoke', requireAuth, (req, res) => {
+  router.post('/node/revoke', requireAuth, requireRole('admin'), (req, res) => {
     const { nodeId } = req.body || {};
-    res.json(revokeLocalNode(nodeId));
+    res.json(req.wsCtx.revokeLocalNode(nodeId));
   });
 
   router.post('/node/validate-command', requireAuth, (req, res) => {
@@ -3466,13 +3962,14 @@ export function createLocalEdgeRouter({
   // -------------------------------------------------------------------------
   // Proactive Policy, Prospective Memory & 3T Calibration Routes
   // -------------------------------------------------------------------------
-  router.get('/proactive', requireAuth, (_req, res) => {
-    const telemetry = getStudyTelemetrySnapshot();
+  router.get('/proactive', requireAuth, (req, res) => {
+    const ctx = req.wsCtx;
+    const telemetry = ctx.getStudyTelemetrySnapshot();
     res.json({
       ok: true,
-      calibration: getProactiveCalibration(),
-      intentions: getProspectiveIntentions(),
-      auditLog: getProactiveAuditLog(),
+      calibration: ctx.getProactiveCalibration(),
+      intentions: ctx.getProspectiveIntentions(),
+      auditLog: ctx.getProactiveAuditLog(),
       telemetrySummary: {
         syncedAtMs: telemetry.syncedAtMs,
         dueCards: telemetry.dueCards,
@@ -3480,11 +3977,11 @@ export function createLocalEdgeRouter({
         mocksCount: telemetry.mocks.length,
         prelimsDays: telemetry.prelimsDays,
       },
-      knowledgeGraphStats: kgStore.listGraphSnapshot({ limit: 1 }).stats,
+      knowledgeGraphStats: ctx.kgStore.listGraphSnapshot({ limit: 1 }).stats,
       ingestion: {
-        cursors: listIngestionCursors(),
-        webhookSources: listWebhookSources(),
-        recentEvents: listRecentIngestedEvents({ limit: 25 }),
+        cursors: ctx.listIngestionCursors(),
+        webhookSources: ctx.listWebhookSources(),
+        recentEvents: ctx.listRecentIngestedEvents({ limit: 25 }),
       },
     });
   });
@@ -3494,65 +3991,68 @@ export function createLocalEdgeRouter({
     const taintStatus = String(req.query.taintStatus || 'all').trim();
     const query = String(req.query.q || req.query.query || '').trim();
     const limit = Math.max(1, Math.min(120, Number(req.query.limit) || 50));
-    const snap = kgStore.listGraphSnapshot({ sourceKind, taintStatus, query, limit });
+    const snap = req.wsCtx.kgStore.listGraphSnapshot({ sourceKind, taintStatus, query, limit });
     res.json({ ok: true, ...snap });
   });
 
-  router.post('/knowledge-graph/resolve', requireAuth, (req, res) => {
+  router.post('/knowledge-graph/resolve', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const action = body.action === 'discard' ? 'discard' : 'approve';
-    const out = kgStore.resolveQuarantinedEpisode({
+    const out = ctx.kgStore.resolveQuarantinedEpisode({
       episodeId: String(body.episodeId || ''),
       action,
     });
     if (!out.ok) return res.status(404).json(out);
     if (action === 'approve' && out.summary) {
-      const nextMem = kgStore.projectMemorySummary({
-        existingMemory: getMeta('projectMemory', ''),
+      const nextMem = ctx.kgStore.projectMemorySummary({
+        existingMemory: ctx.getMeta('projectMemory', ''),
       });
       const nowIso = new Date().toISOString();
-      setMeta('projectMemory', nextMem, nowIso);
-      bumpRevision(nowIso);
+      ctx.setMeta('projectMemory', nextMem, nowIso);
+      ctx.bumpRevision(nowIso);
     }
-    emitBroadcast({ type: 'proactive_updated' });
-    return res.json({ ...out, stats: kgStore.listGraphSnapshot({ limit: 1 }).stats });
+    emitBroadcast({ type: 'proactive_updated', workspaceId: ctx.workspaceId });
+    return res.json({ ...out, stats: ctx.kgStore.listGraphSnapshot({ limit: 1 }).stats });
   });
 
-  router.post('/knowledge-graph/consolidate', requireAuth, async (_req, res) => {
+  router.post('/knowledge-graph/consolidate', requireAuth, requireRole('member'), async (req, res) => {
+    const ctx = req.wsCtx;
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     try {
-      const digestRow = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
+      const digestRow = ctx.wsDb.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
       if (digestRow?.content) {
         const upDoc = extractGraphUpdatesFromWorkspaceDoc({
           keyPath: 'workspace/schedule_digest.json',
           content: digestRow.content,
           nowMs,
         });
-        kgStore.upsertGraphUpdates({ ...upDoc, nowMs });
+        ctx.kgStore.upsertGraphUpdates({ ...upDoc, nowMs });
       }
-      const nextMemory = kgStore.projectMemorySummary({ existingMemory: getMeta('projectMemory', '') });
-      setMeta('projectMemory', nextMemory, nowIso);
-      kgStore.pruneOldRecords();
-      bumpRevision(nowIso);
-      emitBroadcast({ type: 'proactive_updated' });
+      const nextMemory = ctx.kgStore.projectMemorySummary({ existingMemory: ctx.getMeta('projectMemory', '') });
+      ctx.setMeta('projectMemory', nextMemory, nowIso);
+      ctx.kgStore.pruneOldRecords();
+      ctx.bumpRevision(nowIso);
+      emitBroadcast({ type: 'proactive_updated', workspaceId: ctx.workspaceId });
       return res.json({
         ok: true,
         projectMemoryLength: nextMemory.length,
-        ...kgStore.listGraphSnapshot({ limit: 25 }),
+        ...ctx.kgStore.listGraphSnapshot({ limit: 25 }),
       });
     } catch (err) {
       return res.status(500).json({ error: String(err?.message || 'Knowledge graph consolidation failed') });
     }
   });
 
-  router.post('/proactive/telemetry', requireAuth, async (req, res) => {
+  router.post('/proactive/telemetry', requireAuth, requireRole('member'), async (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const nowMs = Date.now();
-    const saved = saveStudyTelemetrySnapshot(body.studyState || body, nowMs);
+    const saved = ctx.saveStudyTelemetrySnapshot(body.studyState || body, nowMs);
     let evaluation = null;
     if (body.evaluateNow === true) {
-      const evOut = await evaluateServerProactiveCuesAsync({
+      const evOut = await ctx.evaluateServerProactiveCuesAsync({
         focusState: String(body.focusState || saved.focusStateHint || 'idle'),
         recordDecision: body.recordDecision !== false,
       });
@@ -3572,60 +4072,65 @@ export function createLocalEdgeRouter({
     });
   });
 
-  router.post('/proactive/intentions', requireAuth, (req, res) => {
+  router.post('/proactive/intentions', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const raw = req.body && typeof req.body === 'object' ? req.body : {};
     const nowIso = new Date().toISOString();
     const item = normalizeProspectiveIntention(raw);
-    const existing = getProspectiveIntentions().filter(x => x.id !== item.id);
-    const intentions = saveProspectiveIntentions([item, ...existing], nowIso);
-    bumpRevision(nowIso);
-    emitBroadcast({ type: 'proactive_updated' });
+    const existing = ctx.getProspectiveIntentions().filter(x => x.id !== item.id);
+    const intentions = ctx.saveProspectiveIntentions([item, ...existing], nowIso);
+    ctx.bumpRevision(nowIso);
+    emitBroadcast({ type: 'proactive_updated', workspaceId: ctx.workspaceId });
     res.status(201).json({ ok: true, intention: item, intentions });
   });
 
-  router.delete('/proactive/intentions/:id', requireAuth, (req, res) => {
+  router.delete('/proactive/intentions/:id', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const id = String(req.params.id || '').trim();
     const nowIso = new Date().toISOString();
-    const intentions = saveProspectiveIntentions(getProspectiveIntentions().filter(x => x.id !== id), nowIso);
-    bumpRevision(nowIso);
-    emitBroadcast({ type: 'proactive_updated' });
+    const intentions = ctx.saveProspectiveIntentions(ctx.getProspectiveIntentions().filter(x => x.id !== id), nowIso);
+    ctx.bumpRevision(nowIso);
+    emitBroadcast({ type: 'proactive_updated', workspaceId: ctx.workspaceId });
     res.json({ ok: true, deleted: true, intentions });
   });
 
-  router.post('/proactive/feedback', requireAuth, (req, res) => {
+  router.post('/proactive/feedback', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    let nextCal = getProactiveCalibration();
+    let nextCal = ctx.getProactiveCalibration();
     if (typeof body.dndEnabled === 'boolean') nextCal.dndEnabled = body.dndEnabled;
     if (body.posture) nextCal.posture = String(body.posture);
     if (body.outcome) {
       nextCal = recordInterventionFeedback(nextCal, body.outcome, nowMs);
     }
-    const calibration = saveProactiveCalibration(nextCal, nowIso);
+    const calibration = ctx.saveProactiveCalibration(nextCal, nowIso);
     if (body.auditEntry && typeof body.auditEntry === 'object') {
-      appendProactiveAudit(body.auditEntry, nowIso);
+      ctx.appendProactiveAudit(body.auditEntry, nowIso);
     }
-    bumpRevision(nowIso);
-    emitBroadcast({ type: 'proactive_updated' });
-    res.json({ ok: true, calibration, auditLog: getProactiveAuditLog() });
+    ctx.bumpRevision(nowIso);
+    emitBroadcast({ type: 'proactive_updated', workspaceId: ctx.workspaceId });
+    res.json({ ok: true, calibration, auditLog: ctx.getProactiveAuditLog() });
   });
 
   router.post('/proactive/replay', requireAuth, async (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const intention = body.intention || getProspectiveIntentions().find(x => x.id === body.intentionId);
+    const intention = body.intention || ctx.getProspectiveIntentions().find(x => x.id === body.intentionId);
     if (!intention) return res.status(404).json({ error: 'Intention not found' });
-    const studyState = await buildServerStudyStateAsync({ overrideStudyState: body.studyState || null });
+    const studyState = await ctx.buildServerStudyStateAsync({ overrideStudyState: body.studyState || null });
     const replay = runHistoricalReplayCheck(intention, studyState);
     res.json({ ok: true, replay });
   });
 
-  router.post('/proactive/evaluate', requireAuth, async (req, res) => {
+  router.post('/proactive/evaluate', requireAuth, requireRole('member'), async (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     if (body.studyState && typeof body.studyState === 'object' && Object.keys(body.studyState).length > 0) {
-      saveStudyTelemetrySnapshot(body.studyState, Date.now());
+      ctx.saveStudyTelemetrySnapshot(body.studyState, Date.now());
     }
-    const out = await evaluateServerProactiveCuesAsync({
+    const out = await ctx.evaluateServerProactiveCuesAsync({
       overrideStudyState: body.useServerState === true ? null : body.studyState || null,
       focusState: String(body.focusState || ''),
       recordDecision: body.recordDecision !== false,
@@ -3642,13 +4147,14 @@ export function createLocalEdgeRouter({
   // -------------------------------------------------------------------------
   // Event Ingestion Status, Manual Sync & Custom Webhook Sources CRUD
   // -------------------------------------------------------------------------
-  router.get('/ingest/status', requireAuth, (_req, res) => {
-    const telemetry = getStudyTelemetrySnapshot();
+  router.get('/ingest/status', requireAuth, (req, res) => {
+    const ctx = req.wsCtx;
+    const telemetry = ctx.getStudyTelemetrySnapshot();
     res.json({
       ok: true,
-      cursors: listIngestionCursors(),
-      webhookSources: listWebhookSources(),
-      recentEvents: listRecentIngestedEvents({ limit: 25 }),
+      cursors: ctx.listIngestionCursors(),
+      webhookSources: ctx.listWebhookSources(),
+      recentEvents: ctx.listRecentIngestedEvents({ limit: 25 }),
       telemetrySummary: {
         syncedAtMs: telemetry.syncedAtMs,
         dueCards: telemetry.dueCards,
@@ -3662,9 +4168,10 @@ export function createLocalEdgeRouter({
     });
   });
 
-  router.post('/ingest/sync', requireAuth, async (req, res) => {
+  router.post('/ingest/sync', requireAuth, requireRole('member'), async (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const out = await runEventIngestionPassAsync({
+    const out = await ctx.runEventIngestionPassAsync({
       force: true,
       targetSlot: String(body.slot || '').trim().toLowerCase(),
       providers: Array.isArray(body.providers) ? body.providers : null,
@@ -3672,26 +4179,27 @@ export function createLocalEdgeRouter({
     });
     res.json({
       ...out,
-      cursors: listIngestionCursors(),
-      recentEvents: listRecentIngestedEvents({ limit: 25 }),
+      cursors: ctx.listIngestionCursors(),
+      recentEvents: ctx.listRecentIngestedEvents({ limit: 25 }),
     });
   });
 
-  router.get('/ingest/sources', requireAuth, (_req, res) => {
-    res.json({ ok: true, sources: listWebhookSources() });
+  router.get('/ingest/sources', requireAuth, (req, res) => {
+    res.json({ ok: true, sources: req.wsCtx.listWebhookSources() });
   });
 
-  router.post('/ingest/sources', requireAuth, (req, res) => {
+  router.post('/ingest/sources', requireAuth, requireRole('admin'), (req, res) => {
+    const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     if (!String(body.label || body.name || '').trim()) {
       return res.status(400).json({ error: 'Webhook source label is required.' });
     }
     const nowMs = Date.now();
     const norm = normalizeWebhookSourceRecord(body, { nowMs });
-    const existing = db.prepare('SELECT id, secret_hash FROM webhook_sources WHERE id = ?').get(norm.id);
+    const existing = ctx.wsDb.prepare('SELECT id, secret_hash FROM webhook_sources WHERE id = ?').get(norm.id);
     const plainSecret = existing ? '' : `whsec_${randomTokenBase64Url(24)}`;
     const secretHash = existing ? existing.secret_hash : sha256Hex(plainSecret);
-    db.prepare(
+    ctx.wsDb.prepare(
       `INSERT INTO webhook_sources (
         id, label, subject, topic_tags_json, default_priority, target_routine_id,
         auto_triage, secret_hash, enabled, last_event_at_ms, event_count, created_at, updated_at
@@ -3720,19 +4228,20 @@ export function createLocalEdgeRouter({
       norm.createdAt,
       norm.updatedAt
     );
-    const saved = listWebhookSources().find(s => s.id === norm.id);
-    emitBroadcast({ type: 'ingestion_updated' });
+    const saved = ctx.listWebhookSources().find(s => s.id === norm.id);
+    emitBroadcast({ type: 'ingestion_updated', workspaceId: ctx.workspaceId });
     return res.status(existing ? 200 : 201).json({
       ok: true,
       source: saved,
-      webhookPath: `/api/edge/ingest/webhooks/${encodeURIComponent(norm.id)}`,
+      webhookPath: `/api/edge/ingest/webhooks/${encodeURIComponent(norm.id)}?workspaceId=${encodeURIComponent(ctx.workspaceId)}`,
       ...(plainSecret ? { webhookSecret: plainSecret } : {}),
     });
   });
 
-  router.put('/ingest/sources/:id', requireAuth, (req, res) => {
+  router.put('/ingest/sources/:id', requireAuth, requireRole('admin'), (req, res) => {
+    const ctx = req.wsCtx;
     const id = String(req.params.id || '').trim();
-    const existing = db.prepare('SELECT * FROM webhook_sources WHERE id = ?').get(id);
+    const existing = ctx.wsDb.prepare('SELECT * FROM webhook_sources WHERE id = ?').get(id);
     if (!existing) return res.status(404).json({ error: 'Webhook source not found' });
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     let existingTags = [];
@@ -3751,7 +4260,7 @@ export function createLocalEdgeRouter({
       },
       { nowMs: Date.now() }
     );
-    db.prepare(
+    ctx.wsDb.prepare(
       'UPDATE webhook_sources SET label=?, subject=?, topic_tags_json=?, default_priority=?, target_routine_id=?, auto_triage=?, enabled=?, updated_at=? WHERE id=?'
     ).run(
       norm.label,
@@ -3764,42 +4273,43 @@ export function createLocalEdgeRouter({
       norm.updatedAt,
       id
     );
-    const saved = listWebhookSources().find(s => s.id === id);
-    emitBroadcast({ type: 'ingestion_updated' });
+    const saved = ctx.listWebhookSources().find(s => s.id === id);
+    emitBroadcast({ type: 'ingestion_updated', workspaceId: ctx.workspaceId });
     return res.json({ ok: true, source: saved });
   });
 
-  router.delete('/ingest/sources/:id', requireAuth, (req, res) => {
+  router.delete('/ingest/sources/:id', requireAuth, requireRole('admin'), (req, res) => {
+    const ctx = req.wsCtx;
     const id = String(req.params.id || '').trim();
-    db.prepare('DELETE FROM webhook_sources WHERE id = ?').run(id);
-    emitBroadcast({ type: 'ingestion_updated' });
-    res.json({ ok: true, deleted: true, sources: listWebhookSources() });
+    ctx.wsDb.prepare('DELETE FROM webhook_sources WHERE id = ?').run(id);
+    emitBroadcast({ type: 'ingestion_updated', workspaceId: ctx.workspaceId });
+    res.json({ ok: true, deleted: true, sources: ctx.listWebhookSources() });
   });
 
-  router.get('/standing-rules', requireAuth, (_req, res) => {
-    res.json({ ok: true, ...getStandingRulesSnapshot() });
+  router.get('/standing-rules', requireAuth, (req, res) => {
+    res.json({ ok: true, ...req.wsCtx.getStandingRulesSnapshot() });
   });
 
-  router.post('/standing-rules', requireAuth, (req, res) => {
+  router.post('/standing-rules', requireAuth, requireRole('admin'), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const out = upsertStandingRule(body, body.meta || {});
+    const out = req.wsCtx.upsertStandingRule(body, body.meta || {});
     if (!out.ok) {
       return res.status(out.hardBlocked ? 403 : 400).json(out);
     }
     return res.status(201).json(out);
   });
 
-  router.put('/standing-rules/:id', requireAuth, (req, res) => {
+  router.put('/standing-rules/:id', requireAuth, requireRole('admin'), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const out = toggleStandingRule(req.params.id, body);
+    const out = req.wsCtx.toggleStandingRule(req.params.id, body);
     if (!out.ok) {
       return res.status(out.status || 400).json(out);
     }
     return res.json(out);
   });
 
-  router.delete('/standing-rules/:id', requireAuth, (req, res) => {
-    const out = deleteStandingRule(req.params.id);
+  router.delete('/standing-rules/:id', requireAuth, requireRole('admin'), (req, res) => {
+    const out = req.wsCtx.deleteStandingRule(req.params.id);
     if (!out.ok) {
       return res.status(out.status || 404).json(out);
     }
@@ -3808,7 +4318,7 @@ export function createLocalEdgeRouter({
 
   router.post('/standing-rules/evaluate', requireAuth, (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const evaluation = evaluateStandingRuleForTool({
+    const evaluation = req.wsCtx.evaluateStandingRuleForTool({
       toolName: String(body.toolName || ''),
       args: body.args && typeof body.args === 'object' ? body.args : {},
       connectorId: String(body.connectorId || ''),
@@ -3819,38 +4329,38 @@ export function createLocalEdgeRouter({
     res.json({ ok: true, evaluation });
   });
 
-  router.get('/domain-packs', requireAuth, (_req, res) => {
-    res.json({ ok: true, ...getDomainPacksState() });
+  router.get('/domain-packs', requireAuth, (req, res) => {
+    res.json({ ok: true, ...req.wsCtx.getDomainPacksState() });
   });
 
-  router.post('/domain-packs/active', requireAuth, (req, res) => {
+  router.post('/domain-packs/active', requireAuth, requireRole('admin'), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const out = setActiveDomainPackId(String(body.packId || body.id || ''));
+    const out = req.wsCtx.setActiveDomainPackId(String(body.packId || body.id || ''));
     if (!out.ok) return res.status(out.status || 400).json(out);
     return res.json(out);
   });
 
-  router.put('/domain-packs/:id', requireAuth, (req, res) => {
+  router.put('/domain-packs/:id', requireAuth, requireRole('admin'), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const out = upsertDomainPack(body, String(req.params.id || ''));
+    const out = req.wsCtx.upsertDomainPack(body, String(req.params.id || ''));
     if (!out.ok) return res.status(out.status || 400).json(out);
     return res.json(out);
   });
 
-  router.delete('/domain-packs/:id', requireAuth, (req, res) => {
-    const out = deleteOrResetDomainPack(String(req.params.id || ''));
+  router.delete('/domain-packs/:id', requireAuth, requireRole('admin'), (req, res) => {
+    const out = req.wsCtx.deleteOrResetDomainPack(String(req.params.id || ''));
     if (!out.ok) return res.status(out.status || 404).json(out);
     return res.json(out);
   });
 
-  router.post('/domain-packs/import', requireAuth, (req, res) => {
+  router.post('/domain-packs/import', requireAuth, requireRole('admin'), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const rawText = typeof body.rawText === 'string'
       ? body.rawText
       : (typeof body.text === 'string'
         ? body.text
         : (typeof body.content === 'string' ? body.content : JSON.stringify(body.pack || body)));
-    const out = importDomainPack(rawText, { activate: body.activate === true });
+    const out = req.wsCtx.importDomainPack(rawText, { activate: body.activate === true });
     if (!out.ok) return res.status(out.status || 400).json(out);
     return res.json(out);
   });
@@ -3866,7 +4376,10 @@ export function createLocalEdgeRouter({
   const runSchedulerCadencePassAsync = async (now = Date.now()) => {
     if (schedulerTickInFlight) return;
     schedulerTickInFlight = true;
+    let lock = null;
     try {
+      lock = await activeCoordinator.acquireLock('edge:scheduler:leader', Math.max(10_000, resolvedSchedulerMs - 500));
+      if (!lock?.acquired) return;
       const plan = planSchedulerTick({
         nowMs: now,
         lastDueCheckMs,
@@ -3876,50 +4389,58 @@ export function createLocalEdgeRouter({
         ingestIntervalMs: Math.max(30_000, Number(ingestPollIntervalMs) || DEFAULT_INGEST_POLL_INTERVAL_MS),
         consolidateIntervalMs: 300_000,
       });
+      const activeContexts = Array.from(contextsByWorkspace.values());
       if (plan.runDueTimers) {
         lastDueCheckMs = now;
-        const dueReminders = db
-          .prepare("SELECT id, thread_id, message FROM reminders WHERE status = 'pending' AND fire_at_ms <= ?")
-          .all(now);
-        for (const r of dueReminders) {
-          db.prepare("UPDATE reminders SET status = 'fired' WHERE id = ?").run(r.id);
-          addNotification({
-            kind: 'reminder',
-            threadId: r.thread_id,
-            title: 'Thread Reminder',
-            body: r.message || 'Scheduled study check-in.',
-          });
-          emitBroadcast({ type: 'reminder_deleted', reminderId: r.id });
-        }
-        const dueRoutines = db
-          .prepare('SELECT id FROM routines WHERE enabled = 1 AND next_run_ms > 0 AND next_run_ms <= ?')
-          .all(now);
-        for (const rtn of dueRoutines) {
-          void triggerRoutineById(rtn.id, 'scheduler').catch(() => {});
-        }
-        const dueFollowups = db
-          .prepare("SELECT id FROM followups WHERE status = 'pending' AND due_at_ms <= ?")
-          .all(now);
-        for (const fu of dueFollowups) {
-          void triggerFollowupById(fu.id).catch(() => {});
+        for (const ctx of activeContexts) {
+          const dueReminders = ctx.wsDb
+            .prepare("SELECT id, thread_id, message FROM reminders WHERE status = 'pending' AND fire_at_ms <= ?")
+            .all(now);
+          for (const r of dueReminders) {
+            ctx.wsDb.prepare("UPDATE reminders SET status = 'fired' WHERE id = ?").run(r.id);
+            ctx.addNotification({
+              kind: 'reminder',
+              threadId: r.thread_id,
+              title: 'Thread Reminder',
+              body: r.message || 'Scheduled study check-in.',
+            });
+            emitBroadcast({ type: 'reminder_deleted', workspaceId: ctx.workspaceId, reminderId: r.id });
+          }
+          const dueRoutines = ctx.wsDb
+            .prepare('SELECT id FROM routines WHERE enabled = 1 AND next_run_ms > 0 AND next_run_ms <= ?')
+            .all(now);
+          for (const rtn of dueRoutines) {
+            void ctx.triggerRoutineById(rtn.id, 'scheduler').catch(() => {});
+          }
+          const dueFollowups = ctx.wsDb
+            .prepare("SELECT id FROM followups WHERE status = 'pending' AND due_at_ms <= ?")
+            .all(now);
+          for (const fu of dueFollowups) {
+            void ctx.triggerFollowupById(fu.id).catch(() => {});
+          }
         }
       }
       if (plan.runEventIngestion) {
         lastIngestTickMs = now;
-        await refreshScheduleDigestFromVaultAsync().catch(() => {});
-        await runEventIngestionPassAsync().catch(() => {});
+        for (const ctx of activeContexts) {
+          await ctx.refreshScheduleDigestFromVaultAsync().catch(() => {});
+          await ctx.runEventIngestionPassAsync().catch(() => {});
+        }
       }
       if (plan.runKgConsolidation) {
         lastConsolidateMs = now;
-        try {
-          const nextMem = kgStore.projectMemorySummary({ existingMemory: getMeta('projectMemory', '') });
-          if (nextMem !== getMeta('projectMemory', '')) {
-            setMeta('projectMemory', nextMem, new Date(now).toISOString());
-          }
-          kgStore.pruneOldRecords();
-        } catch {}
+        for (const ctx of activeContexts) {
+          try {
+            const nextMem = ctx.kgStore.projectMemorySummary({ existingMemory: ctx.getMeta('projectMemory', '') });
+            if (nextMem !== ctx.getMeta('projectMemory', '')) {
+              ctx.setMeta('projectMemory', nextMem, new Date(now).toISOString());
+            }
+            ctx.kgStore.pruneOldRecords();
+          } catch {}
+        }
       }
     } catch {} finally {
+      try { await lock?.release?.(); } catch {}
       schedulerTickInFlight = false;
     }
   };
@@ -3933,40 +4454,57 @@ export function createLocalEdgeRouter({
   return {
     router,
     db,
+    authService,
+    coordinator: activeCoordinator,
+    tenantDb,
+    getWorkspaceContext,
+    authenticateSessionOrBearer,
+    requireAuth,
+    resolveUpgradeAuthContext,
+    consumeWsTicketWithContext,
     close: () => {
       if (schedulerTimer) clearInterval(schedulerTimer);
+      for (const ctx of contextsByWorkspace.values()) {
+        if (ctx.wsDb && ctx.wsDb !== db) {
+          try { ctx.wsDb.close(); } catch {}
+        }
+      }
+      contextsByWorkspace.clear();
       try { db.close(); } catch {}
+      if (ownsCoordinator) {
+        try { void activeCoordinator.close?.(); } catch {}
+      }
     },
-    addNotification,
-    triggerBrowserTakeoverAlert,
-    dispatchWebPush,
-    issuePushActionToken,
-    verifyAndConsumePushActionToken,
-    createReminder,
-    upsertRoutineRecord,
-    triggerRoutineById,
-    createRoutineRunEntry,
-    settleRoutineRunEntry,
-    listRoutineRuns,
-    getRoutineRunEntry,
-    kgStore,
-    listOutboxItems,
-    addOutboxItem,
-    markOutboxItemRead,
-    dismissOutboxItem,
-    clearOutbox,
-    listFollowups,
-    addFollowup,
-    cancelFollowup,
-    triggerFollowupById,
-    getLocalNodeStatus,
-    pairLocalNode,
-    renewLocalNodeLease,
-    revokeLocalNode,
-    recordLocalNodeHeartbeat,
-    getFullState,
-    getQuotaSummary,
-    recordQuotaUsage,
+    addNotification: (...args) => defaultCtx.addNotification(...args),
+    triggerBrowserTakeoverAlert: (...args) => defaultCtx.triggerBrowserTakeoverAlert(...args),
+    dispatchWebPush: (...args) => defaultCtx.dispatchWebPush(...args),
+    issuePushActionToken: (...args) => defaultCtx.issuePushActionToken(...args),
+    verifyAndConsumePushActionToken: (...args) => defaultCtx.verifyAndConsumePushActionToken(...args),
+    createReminder: (...args) => defaultCtx.createReminder(...args),
+    upsertRoutineRecord: (...args) => defaultCtx.upsertRoutineRecord(...args),
+    triggerRoutineById: (...args) => defaultCtx.triggerRoutineById(...args),
+    createRoutineRunEntry: (...args) => defaultCtx.createRoutineRunEntry(...args),
+    settleRoutineRunEntry: (...args) => defaultCtx.settleRoutineRunEntry(...args),
+    listRoutineRuns: (...args) => defaultCtx.listRoutineRuns(...args),
+    getRoutineRunEntry: (...args) => defaultCtx.getRoutineRunEntry(...args),
+    kgStore: defaultCtx.kgStore,
+    listOutboxItems: (...args) => defaultCtx.listOutboxItems(...args),
+    addOutboxItem: (...args) => defaultCtx.addOutboxItem(...args),
+    markOutboxItemRead: (...args) => defaultCtx.markOutboxItemRead(...args),
+    dismissOutboxItem: (...args) => defaultCtx.dismissOutboxItem(...args),
+    clearOutbox: (...args) => defaultCtx.clearOutbox(...args),
+    listFollowups: (...args) => defaultCtx.listFollowups(...args),
+    addFollowup: (...args) => defaultCtx.addFollowup(...args),
+    cancelFollowup: (...args) => defaultCtx.cancelFollowup(...args),
+    triggerFollowupById: (...args) => defaultCtx.triggerFollowupById(...args),
+    getLocalNodeStatus: (...args) => defaultCtx.getLocalNodeStatus(...args),
+    pairLocalNode: (...args) => defaultCtx.pairLocalNode(...args),
+    renewLocalNodeLease: (...args) => defaultCtx.renewLocalNodeLease(...args),
+    revokeLocalNode: (...args) => defaultCtx.revokeLocalNode(...args),
+    recordLocalNodeHeartbeat: (...args) => defaultCtx.recordLocalNodeHeartbeat(...args),
+    getFullState: (...args) => defaultCtx.getFullState(...args),
+    getQuotaSummary: (...args) => defaultCtx.getQuotaSummary(...args),
+    recordQuotaUsage: (...args) => defaultCtx.recordQuotaUsage(...args),
     consumeWsTicket,
     verifyUpgradeSessionCookie,
     upsertBrowserSession,
@@ -3975,48 +4513,45 @@ export function createLocalEdgeRouter({
     deleteBrowserSession,
     pruneExpiredBrowserSessions,
     emitBroadcast,
-    listStandingRules,
-    getStandingRuleAuditLog,
-    getStandingRulesSnapshot,
-    upsertStandingRule,
-    toggleStandingRule,
-    deleteStandingRule,
-    recordStandingRuleDecision,
-    evaluateStandingRuleForTool,
-    getDomainPacksState,
-    getActiveDomainPack,
-    setActiveDomainPackId,
-    upsertDomainPack,
-    deleteOrResetDomainPack,
-    importDomainPack,
-    getWorkspaceVaultStatusesSync,
-    getWorkspaceVaultStatusesAsync,
-    resolveVaultedTokensAsync,
-    upsertWorkspaceVaultTokensAsync,
-    markVaultedSlotExpiredAsync,
-    deleteVaultedSlotTokenAsync,
-    loadCredentialVaultAsync,
-    listCredentialEntriesSync,
-    listCredentialEntriesAsync,
-    upsertCredentialEntryAsync,
-    deleteCredentialEntryAsync,
-    getCredentialEntryForServerAsync,
+    listStandingRules: (...args) => defaultCtx.listStandingRules(...args),
+    getStandingRuleAuditLog: (...args) => defaultCtx.getStandingRuleAuditLog(...args),
+    getStandingRulesSnapshot: (...args) => defaultCtx.getStandingRulesSnapshot(...args),
+    upsertStandingRule: (...args) => defaultCtx.upsertStandingRule(...args),
+    toggleStandingRule: (...args) => defaultCtx.toggleStandingRule(...args),
+    deleteStandingRule: (...args) => defaultCtx.deleteStandingRule(...args),
+    recordStandingRuleDecision: (...args) => defaultCtx.recordStandingRuleDecision(...args),
+    evaluateStandingRuleForTool: (...args) => defaultCtx.evaluateStandingRuleForTool(...args),
+    getDomainPacksState: (...args) => defaultCtx.getDomainPacksState(...args),
+    getActiveDomainPack: (...args) => defaultCtx.getActiveDomainPack(...args),
+    setActiveDomainPackId: (...args) => defaultCtx.setActiveDomainPackId(...args),
+    upsertDomainPack: (...args) => defaultCtx.upsertDomainPack(...args),
+    deleteOrResetDomainPack: (...args) => defaultCtx.deleteOrResetDomainPack(...args),
+    importDomainPack: (...args) => defaultCtx.importDomainPack(...args),
+    getWorkspaceVaultStatusesSync: (...args) => defaultCtx.getWorkspaceVaultStatusesSync(...args),
+    getWorkspaceVaultStatusesAsync: (...args) => defaultCtx.getWorkspaceVaultStatusesAsync(...args),
+    resolveVaultedTokensAsync: (...args) => defaultCtx.resolveVaultedTokensAsync(...args),
+    upsertWorkspaceVaultTokensAsync: (...args) => defaultCtx.upsertWorkspaceVaultTokensAsync(...args),
+    markVaultedSlotExpiredAsync: (...args) => defaultCtx.markVaultedSlotExpiredAsync(...args),
+    deleteVaultedSlotTokenAsync: (...args) => defaultCtx.deleteVaultedSlotTokenAsync(...args),
+    loadCredentialVaultAsync: (...args) => defaultCtx.loadCredentialVaultAsync(...args),
+    listCredentialEntriesSync: (...args) => defaultCtx.listCredentialEntriesSync(...args),
+    listCredentialEntriesAsync: (...args) => defaultCtx.listCredentialEntriesAsync(...args),
+    upsertCredentialEntryAsync: (...args) => defaultCtx.upsertCredentialEntryAsync(...args),
+    deleteCredentialEntryAsync: (...args) => defaultCtx.deleteCredentialEntryAsync(...args),
+    getCredentialEntryForServerAsync: (...args) => defaultCtx.getCredentialEntryForServerAsync(...args),
     getPasskeyCount,
     verifyCredentialApprovalPasskey,
     verifyActionApprovalPasskey,
-    refreshScheduleDigestFromVaultAsync,
-    ingestCanonicalEventAsync,
-    runEventIngestionPassAsync,
-    evaluateServerProactiveCuesAsync,
-    buildServerStudyStateAsync,
+    refreshScheduleDigestFromVaultAsync: (...args) => defaultCtx.refreshScheduleDigestFromVaultAsync(...args),
+    ingestCanonicalEventAsync: (...args) => defaultCtx.ingestCanonicalEventAsync(...args),
+    runEventIngestionPassAsync: (...args) => defaultCtx.runEventIngestionPassAsync(...args),
+    evaluateServerProactiveCuesAsync: (...args) => defaultCtx.evaluateServerProactiveCuesAsync(...args),
+    buildServerStudyStateAsync: (...args) => defaultCtx.buildServerStudyStateAsync(...args),
     runSchedulerCadencePassAsync,
-    getShareRecord,
-    studyChats,
-    searchStudyChatsWithPipeline,
-    embedPendingStudyChatChunks,
-    getScheduleDigest: () => {
-      const row = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
-      try { return row ? JSON.parse(row.content) : null; } catch { return null; }
-    },
+    getShareRecord: (...args) => defaultCtx.getShareRecord(...args),
+    studyChats: defaultCtx.studyChats,
+    searchStudyChatsWithPipeline: (...args) => defaultCtx.searchStudyChatsWithPipeline(...args),
+    embedPendingStudyChatChunks: (...args) => defaultCtx.embedPendingStudyChatChunks(...args),
+    getScheduleDigest: () => defaultCtx.getScheduleDigest(),
   };
 }
