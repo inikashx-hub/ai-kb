@@ -200,6 +200,11 @@ import {
   resolveConnectItemCredentials,
   upsertCredentialEntryInVault,
 } from "../../web/lib/credential-vault-core.mjs";
+import { wrapDoSqlite } from "../../web/lib/edge-storage-core.mjs";
+import {
+  createStudyChatSqlStore,
+  searchStudyChatsHybrid,
+} from "../../web/lib/study-chats-core.mjs";
 
 const DEFAULT_PRIMARY_TEXT_MODEL = "gemini-4-hydrogen";
 const DEFAULT_FALLBACK_TEXT_MODELS = [
@@ -355,11 +360,16 @@ function parseWorkerMcpBody(contentType = "", rawText = "", targetId = null) {
 const EDGE_BUILTIN_TOOLS = [
   {
     name: "search_workspace_threads",
-    description: "Search synced workspace threads and Shared Project Memory stored on Cloudflare Worker 1.",
+    description: "Search organized Study Chats (active & archived via FTS5 + BM25F + vector similarity) and Shared Project Memory on Cloudflare Worker 1.",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
-      properties: { query: { type: "string", description: "Keyword or topic to search across synced threads & memory" } },
+      properties: {
+        query: { type: "string", description: "Keyword, formula, question, or topic to search across all study chats & memory" },
+        subject: { type: "string", description: "Optional subject filter (Quant, Reasoning, English, GA, General)" },
+        folder: { type: "string", description: "Optional folder/topic filter" },
+        includeArchived: { type: "boolean", description: "Whether to include archived study chats (default true)" },
+      },
     },
   },
   {
@@ -1068,6 +1078,7 @@ export class WorkspaceDO {
     this.credentialVaultLoadPromise = null;
     this.autoDigestRefreshPromise = null;
     this.lastAutoDigestAttemptMs = 0;
+    this.studyChats = createStudyChatSqlStore({ sql: wrapDoSqlite(this.sql), supportsFts5: true });
     this.schemaReady = false;
     if (typeof this.ctx.blockConcurrencyWhile === "function") {
       this.ctx.blockConcurrencyWhile(async () => {
@@ -1361,6 +1372,19 @@ export class WorkspaceDO {
         EDGE_BUILTIN_MCP_ID
       );
     }
+    this.studyChats.ensureSchema();
+    try {
+      const scStats = this.studyChats.getStats();
+      if (scStats.totalChats === 0) {
+        const existingThreads = this.sql.exec("SELECT data_json FROM threads ORDER BY updated_at DESC").toArray();
+        const parsed = existingThreads
+          .map((r) => {
+            try { return JSON.parse(r.data_json); } catch { return null; }
+          })
+          .filter(Boolean);
+        if (parsed.length) this.studyChats.upsertThreads(parsed, { nowIso });
+      }
+    } catch {}
     this.schemaReady = true;
   }
 
@@ -2696,6 +2720,152 @@ export class WorkspaceDO {
       quota: this.getQuotaSummary(),
       workspaceVault: this.getWorkspaceVaultStatusesSync(),
       vaultConnected: Boolean(this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT),
+      studyChatStats: this.studyChats.getStats(),
+    };
+  }
+
+  syncThreadsToStudyChatIndex(threads = [], nowIso = new Date().toISOString()) {
+    try {
+      if (Array.isArray(threads) && threads.length) {
+        return this.studyChats.upsertThreads(threads, { nowIso });
+      }
+    } catch {}
+    return { upserted: 0, reindexedChunks: 0 };
+  }
+
+  async embedStudyChatDocumentText(text = "", { title = "", signal = null } = {}) {
+    const keys = collectGeminiKeys(this.env);
+    const body = String(text || "").trim();
+    if (!keys.length || !body) return null;
+    const fetcher = typeof this.env.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
+    const docPrompt = `task: search result | title: ${String(title || "none").slice(0, 120)} | text: ${body.slice(0, 5600)}`;
+
+    for (const apiKey of keys.slice(0, 3)) {
+      const invokeEmbed = async (useVertex) => {
+        const url = buildGeminiUrl("gemini-embedding-2", "embedContent", apiKey, { useVertex });
+        const resp = await fetcher(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify({
+            content: { parts: [{ text: docPrompt }] },
+            outputDimensionality: 256,
+          }),
+        });
+        if (!resp?.ok) {
+          const err = new Error(`Embed HTTP ${resp?.status || 500}`);
+          err.status = resp?.status;
+          throw err;
+        }
+        const data = await resp.json().catch(() => null);
+        return Array.isArray(data?.embedding?.values) ? data.embedding.values : [];
+      };
+      try {
+        let vec = [];
+        try {
+          vec = await invokeEmbed(false);
+        } catch (primaryErr) {
+          if (signal?.aborted) throw primaryErr;
+          if (isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(Number(primaryErr?.status))) {
+            vec = await invokeEmbed(true);
+          } else {
+            throw primaryErr;
+          }
+        }
+        if (vec.length === 256) return vec;
+      } catch (err) {
+        if (signal?.aborted || err?.name === "AbortError") throw err;
+      }
+    }
+    return null;
+  }
+
+  async embedPendingStudyChatChunks({ limit = 8, signal = null } = {}) {
+    const keys = collectGeminiKeys(this.env);
+    const statsBefore = this.studyChats.getStats();
+    if (!keys.length) {
+      return { ok: true, embedded: 0, remaining: Math.max(0, statsBefore.totalChunks - statsBefore.embeddedChunks), skipped: "no_gemini_key", stats: statsBefore };
+    }
+    const pending = this.studyChats.getUnembeddedChunks(limit);
+    let embedded = 0;
+    const fdeTables = this.kbRuntimeCache?.fdeTables || null;
+    for (const ch of pending) {
+      if (signal?.aborted) break;
+      const docText = `${ch.subject ? `[${ch.subject}${ch.folder ? ` / ${ch.folder}` : ""}] ` : ""}${ch.title}\n${ch.body_text}`;
+      const vec = await this.embedStudyChatDocumentText(docText, { title: ch.title, signal }).catch(() => null);
+      if (vec && vec.length === 256) {
+        this.studyChats.saveChunkVector(ch.chunk_id, vec, fdeTables);
+        embedded += 1;
+      }
+    }
+    const statsAfter = this.studyChats.getStats();
+    return {
+      ok: true,
+      embedded,
+      remaining: Math.max(0, statsAfter.totalChunks - statsAfter.embeddedChunks),
+      stats: statsAfter,
+    };
+  }
+
+  async searchStudyChatsWithPipeline({
+    query = "",
+    subject = "",
+    folder = "",
+    archivedFilter = "all",
+    pinnedOnly = false,
+    topK = 16,
+    rerank = false,
+    signal = null,
+  } = {}) {
+    const cleanQuery = String(query || "").trim();
+    const { chunks, chunkVecsMap } = this.studyChats.getCandidateChunksForSearch({
+      query: cleanQuery,
+      subject,
+      folder,
+      archivedFilter,
+      pinnedOnly,
+    });
+    let queryVecs = null;
+    if (cleanQuery.length >= 3 && chunkVecsMap.size > 0 && collectGeminiKeys(this.env).length > 0) {
+      const clauses = decomposeQueryClauses(cleanQuery);
+      queryVecs = await this.embedWorkerQueryClauses(clauses, signal).catch(() => null);
+    }
+    const filterCandidates = rerank && collectGeminiKeys(this.env).length > 0
+      ? async ({ dual, signal: sig }) => {
+          const [fwdRes, revRes] = await Promise.allSettled([
+            this.callWorkerGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, signal: sig }),
+            this.callWorkerGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema, signal: sig }),
+          ]);
+          const forward = fwdRes.status === "fulfilled" ? fwdRes.value?.parsed : null;
+          const reverse = revRes.status === "fulfilled" ? revRes.value?.parsed : null;
+          if (!forward && !reverse) return null;
+          const used = fwdRes.status === "fulfilled" && fwdRes.value ? fwdRes.value : revRes.value;
+          return {
+            forward,
+            reverse,
+            model: used?.model || FINAL_FILTER_MODEL,
+            thinkingLevel: used?.thinkingLevel || FINAL_FILTER_LEVEL,
+          };
+        }
+      : null;
+
+    const result = await searchStudyChatsHybrid({
+      query: cleanQuery,
+      chunks,
+      chunkVecsMap,
+      queryVecs,
+      subject,
+      folder,
+      archivedFilter,
+      pinnedOnly,
+      topK,
+      filterCandidates,
+      filterEnabled: Boolean(rerank),
+      signal,
+    });
+    return {
+      ...result,
+      stats: this.studyChats.getStats(),
     };
   }
 
@@ -3364,6 +3534,7 @@ export class WorkspaceDO {
     for (const fu of dueFollowups) {
       await this.triggerFollowupById(fu.id).catch(() => {});
     }
+    await this.embedPendingStudyChatChunks({ limit: 4 }).catch(() => {});
     await this.scheduleNextAlarm();
   }
 
@@ -4270,20 +4441,27 @@ export class WorkspaceDO {
     if (connectorRow.transport === "builtin") {
       const nowIso = new Date().toISOString();
       if (rawToolName === "search_workspace_threads") {
-        const q = String(args?.query || "").trim().toLowerCase();
+        const q = String(args?.query || "").trim();
+        const subject = String(args?.subject || "").trim();
+        const folder = String(args?.folder || "").trim();
+        const archivedFilter = args?.includeArchived === false ? "active" : "all";
         const mem = this.getMeta("projectMemory", "");
-        const rows = this.sql.exec("SELECT id, data_json FROM threads ORDER BY updated_at DESC LIMIT 12").toArray();
-        const hits = [];
-        for (const r of rows) {
-          try {
-            const th = JSON.parse(r.data_json);
-            const txt = `${th.title || ""} ${(th.nodes || []).slice(-2).map((n) => n.text).join(" ")}`;
-            if (!q || txt.toLowerCase().includes(q)) {
-              hits.push(`[Thread: ${th.title || th.id}] ${txt.slice(0, 320)}`);
-            }
-          } catch {}
-        }
-        if (mem && (!q || mem.toLowerCase().includes(q))) {
+        const searchOut = await this.searchStudyChatsWithPipeline({
+          query: q,
+          subject,
+          folder,
+          archivedFilter,
+          topK: 10,
+          rerank: false,
+          signal: execOpts?.signal || null,
+        });
+        const hits = (searchOut.hits || []).map((h) => {
+          const tagsStr = h.tags?.length ? ` · tags: ${h.tags.join(", ")}` : "";
+          const statusTag = h.archived ? " [Archived]" : h.pinned ? " [Pinned]" : "";
+          return `[Chat: ${h.title}${statusTag} | ${h.subject} / ${h.folder}${tagsStr} | via ${h.retrievalLayer}]\n${h.matchedSnippet || ""}`;
+        });
+        const qLow = q.toLowerCase();
+        if (mem && (!qLow || mem.toLowerCase().includes(qLow))) {
           hits.unshift(`[Shared Memory]\n${mem.slice(0, 1200)}`);
         }
         return { content: [{ type: "text", text: hits.join("\n\n") || "No matching workspace entries found." }] };
@@ -5081,6 +5259,7 @@ export class WorkspaceDO {
           JSON.stringify(th),
           threadId
         );
+        this.syncThreadsToStudyChatIndex([th], nowIso);
       } catch {}
     }
 
@@ -7255,6 +7434,7 @@ export class WorkspaceDO {
       nowIso,
       JSON.stringify(threadObj)
     );
+    this.syncThreadsToStudyChatIndex([threadObj], nowIso);
 
     const revision = this.bumpRevision(nowIso);
     const briefDoc = JSON.stringify({ date: today, generatedAt: nowIso, model: meta.model, briefText });
@@ -7703,6 +7883,11 @@ export class WorkspaceDO {
             }
           }
         }
+        // Durably index all synced threads in study_chats + FTS5 (even when replaceThreads trims the 24-slot sidebar)
+        const archiveList = Array.isArray(body.studyChats) ? body.studyChats : [];
+        this.syncThreadsToStudyChatIndex([...incoming, ...archiveList], nowIso);
+      } else if (Array.isArray(body.studyChats) && body.studyChats.length) {
+        this.syncThreadsToStudyChatIndex(body.studyChats, nowIso);
       }
 
       // Offload large artifacts (>10 KB) to Worker 2 B2+KV asynchronously
@@ -7726,7 +7911,7 @@ export class WorkspaceDO {
 
       const revision = this.bumpRevision(nowIso);
       this.broadcast({ type: "workspace_sync", revision, updatedAt: nowIso }, String(body.clientId || ""));
-      return jsonRes({ ok: true, revision, updatedAt: nowIso });
+      return jsonRes({ ok: true, revision, updatedAt: nowIso, studyChatStats: this.studyChats.getStats() });
     }
 
     const pinMatch = pathname.match(/^\/api\/edge\/threads\/([a-zA-Z0-9_-]{2,80})\/pin$/);
@@ -7746,9 +7931,73 @@ export class WorkspaceDO {
         JSON.stringify(parsed),
         threadId
       );
+      this.studyChats.organizeChat(threadId, { pinned: Boolean(nextPinned) }, { nowIso });
       const revision = this.bumpRevision(nowIso);
       this.broadcast({ type: "thread_pinned", threadId, pinned: Boolean(nextPinned), revision });
       return jsonRes({ ok: true, threadId, pinned: Boolean(nextPinned), revision });
+    }
+
+    if (pathname === "/api/edge/chats" && request.method === "GET") {
+      const subject = String(url.searchParams.get("subject") || "");
+      const folder = String(url.searchParams.get("folder") || "");
+      const archivedFilter = String(url.searchParams.get("archived") || "all");
+      const pinnedOnly = url.searchParams.get("pinned") === "1" || url.searchParams.get("pinned") === "true";
+      const limit = Number(url.searchParams.get("limit")) || 60;
+      const offset = Number(url.searchParams.get("offset")) || 0;
+      const listed = this.studyChats.listChats({ subject, folder, archivedFilter, pinnedOnly, limit, offset });
+      return jsonRes({ ok: true, ...listed, stats: this.studyChats.getStats() });
+    }
+
+    if (pathname === "/api/edge/chats/organize" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      const threadId = String(body?.threadId || "").trim();
+      if (!threadId) return jsonRes({ error: "threadId is required" }, 400);
+      const nowIso = new Date().toISOString();
+      if (body?.thread && typeof body.thread === "object") {
+        this.syncThreadsToStudyChatIndex([body.thread], nowIso);
+      }
+      const updated = this.studyChats.organizeChat(threadId, body || {}, { nowIso });
+      if (!updated) return jsonRes({ error: "Study chat not found" }, 404);
+      const revision = this.bumpRevision(nowIso);
+      this.broadcast({ type: "study_chat_organized", threadId: updated.threadId, org: updated.org, title: updated.title, revision });
+      return jsonRes({ ok: true, ...updated, revision, stats: this.studyChats.getStats() });
+    }
+
+    if (pathname === "/api/edge/chats/search" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const out = await this.searchStudyChatsWithPipeline({
+        query: body?.query || "",
+        subject: body?.subject || "",
+        folder: body?.folder || "",
+        archivedFilter: body?.archivedFilter || body?.archived || "all",
+        pinnedOnly: Boolean(body?.pinnedOnly),
+        topK: Number(body?.topK) || 16,
+        rerank: Boolean(body?.rerank),
+        signal: request.signal,
+      });
+      return jsonRes({ ok: true, ...out });
+    }
+
+    if (pathname === "/api/edge/chats/embed" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const limit = Math.max(1, Math.min(24, Number(body?.limit) || 12));
+      const out = await this.embedPendingStudyChatChunks({ limit, signal: request.signal });
+      return jsonRes(out);
+    }
+
+    const chatItemMatch = pathname.match(/^\/api\/edge\/chats\/([a-zA-Z0-9_-]{2,80})$/);
+    if (chatItemMatch && request.method === "GET") {
+      const chat = this.studyChats.getChatById(chatItemMatch[1]);
+      if (!chat) return jsonRes({ error: "Study chat not found" }, 404);
+      return jsonRes({ ok: true, chat });
+    }
+    if (chatItemMatch && request.method === "DELETE") {
+      const tid = chatItemMatch[1];
+      const deleted = this.studyChats.deleteChat(tid);
+      this.sql.exec("DELETE FROM threads WHERE id = ?", tid);
+      const revision = this.bumpRevision();
+      this.broadcast({ type: "study_chat_deleted", threadId: tid, revision });
+      return jsonRes({ ok: true, threadId: tid, deleted, revision, stats: this.studyChats.getStats() });
     }
 
     if (pathname === "/api/edge/notifications/read" && request.method === "POST") {

@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import os
+import random
 import re
 import shutil
 import struct
@@ -268,6 +269,407 @@ def pack_binary_sign_b64(vec: list[float]) -> str:
     return base64.b64encode(struct.pack(f"<{n_words}I", *words)).decode("ascii")
 
 
+def _pack_binary_sign_words_py(vec: list[float]) -> list[int]:
+    n = len(vec)
+    n_words = max(1, (n + 31) // 32)
+    words = [0] * n_words
+    for i, val in enumerate(vec):
+        if math.isfinite(val) and val >= 0.0:
+            words[i >> 5] |= 1 << (i & 31)
+    return words
+
+
+def _decode_int8_b64_py(b64: str, scale: float) -> list[float]:
+    raw = base64.b64decode(b64.encode("ascii"))
+    return [(x - 256 if x > 127 else x) * scale for x in raw]
+
+
+def _binary_sign_cos_estimate_py(w1: list[int], w2: list[int], dim: int = MRL_DIM) -> float:
+    if not dim or not w1 or not w2:
+        return 0.0
+    if hasattr(int, "bit_count"):
+        hamming = sum((a ^ b).bit_count() for a, b in zip(w1, w2))
+    else:
+        hamming = sum(bin(a ^ b).count("1") for a, b in zip(w1, w2))
+    return max(0.0, math.cos(math.pi * hamming / float(dim)))
+
+
+def _conformal_quantile(vals: list[float], alpha: float) -> float:
+    if not vals:
+        return 0.24
+    s = sorted(vals)
+    n = len(s)
+    idx = min(n - 1, max(0, math.ceil((n + 1) * (1.0 - alpha)) - 1))
+    return max(0.0, float(s[idx]))
+
+
+def calibrate_b1_conformal_bounds(
+    vecs_256: dict[str, list[float]],
+    unit_meta: dict[str, dict] | None = None,
+    alpha: float = 0.01,
+    num_bins: int = 10,
+    max_pairs: int = 12000,
+    seed: int = MUVERA_SEED,
+    min_bin_samples: int = 25,
+) -> dict:
+    """
+    Split-conformal calibration (Li et al. 2607.02338) of 1-bit b1 Hamming cosine
+    estimates vs exact int8-quantized cosine on real MRL-256 vectors.
+    """
+    if not vecs_256 or len(vecs_256) < 12:
+        return {}
+    rng = random.Random(seed)
+    meta_map = unit_meta if isinstance(unit_meta, dict) else {}
+
+    items: list[tuple[str, str, list[float], list[int]]] = []
+    for uid in sorted(vecs_256.keys()):
+        v = vecs_256[uid]
+        if not isinstance(v, (list, tuple)) or len(v) != MRL_DIM:
+            continue
+        if sum(x * x for x in v) <= 1e-12:
+            continue
+        b64, sc = quantize_int8_b64(v)
+        d_int8 = _decode_int8_b64_py(b64, sc)
+        b1_words = _pack_binary_sign_words_py(v)
+        um = meta_map.get(uid) or {}
+        grp = str(um.get("topic_slug") or um.get("doc_id") or uid.split("#")[0] or "all")
+        items.append((uid, grp, d_int8, b1_words))
+
+    if len(items) < 12:
+        return {}
+    if len(items) > 2000:
+        items = rng.sample(items, 2000)
+
+    by_group: dict[str, list[int]] = defaultdict(list)
+    for idx, (_uid, grp, _d, _b1) in enumerate(items):
+        by_group[grp].append(idx)
+
+    pairs: list[tuple[int, int]] = []
+    seen_pairs: set[tuple[int, int]] = set()
+
+    def _add_pair(i: int, j: int) -> None:
+        if i == j:
+            return
+        key = (i, j) if i < j else (j, i)
+        if key not in seen_pairs:
+            seen_pairs.add(key)
+            pairs.append(key)
+
+    # Intra-topic/doc pairs capture medium-to-high similarity range [0.25..0.95]
+    intra_budget = max_pairs // 2
+    multi_groups = [idxs for idxs in by_group.values() if len(idxs) >= 2]
+    if multi_groups:
+        per_grp_cap = max(8, intra_budget // len(multi_groups))
+        for idxs in multi_groups:
+            n_g = len(idxs)
+            possible = n_g * (n_g - 1) // 2
+            draws = min(possible, per_grp_cap)
+            if possible <= draws:
+                for a_pos in range(n_g):
+                    for b_pos in range(a_pos + 1, n_g):
+                        _add_pair(idxs[a_pos], idxs[b_pos])
+            else:
+                attempts = 0
+                while len(pairs) < intra_budget and attempts < draws * 4:
+                    a, b = rng.sample(idxs, 2)
+                    _add_pair(a, b)
+                    attempts += 1
+            if len(pairs) >= intra_budget:
+                break
+
+    # Cross-corpus random pairs capture low-to-medium tail [0.0..0.35]
+    n_total = len(items)
+    max_possible = n_total * (n_total - 1) // 2
+    target_total = min(max_pairs, max_possible)
+    attempts = 0
+    while len(pairs) < target_total and attempts < target_total * 4:
+        a, b = rng.sample(range(n_total), 2)
+        _add_pair(a, b)
+        attempts += 1
+
+    if len(pairs) < 20:
+        return {}
+
+    bins_pos: list[list[float]] = [[] for _ in range(num_bins)]
+    bins_neg: list[list[float]] = [[] for _ in range(num_bins)]
+    all_pos: list[float] = []
+    all_neg: list[float] = []
+
+    for i, j in pairs:
+        _ui, _gi, d1, b1_i = items[i]
+        _uj, _gj, d2, b1_j = items[j]
+        exact_cos = sum(x * y for x, y in zip(d1, d2))
+        est_cos = _binary_sign_cos_estimate_py(b1_i, b1_j, MRL_DIM)
+        pos_r = exact_cos - est_cos
+        neg_r = est_cos - exact_cos
+        bi = min(num_bins - 1, max(0, int(est_cos * num_bins)))
+        bins_pos[bi].append(pos_r)
+        bins_neg[bi].append(neg_r)
+        all_pos.append(pos_r)
+        all_neg.append(neg_r)
+
+    global_upper = min(0.32, max(0.02, _conformal_quantile(all_pos, alpha)))
+    global_lower = min(0.35, max(0.02, _conformal_quantile(all_neg, alpha)))
+
+    eff_min_bin = max(min_bin_samples, math.ceil(1.0 / max(1e-6, alpha)) - 1)
+    upper_margins: list[float] = []
+    lower_margins: list[float] = []
+    for bi in range(num_bins):
+        cnt = len(bins_pos[bi])
+        if cnt >= eff_min_bin:
+            u_q = min(0.32, max(0.02, _conformal_quantile(bins_pos[bi], alpha)))
+            l_q = min(0.35, max(0.02, _conformal_quantile(bins_neg[bi], alpha)))
+        elif cnt > 0:
+            u_q = min(0.32, max(0.02, _conformal_quantile(bins_pos[bi], alpha), global_upper))
+            l_q = min(0.35, max(0.02, _conformal_quantile(bins_neg[bi], alpha), global_lower))
+        else:
+            u_q = global_upper
+            l_q = global_lower
+        upper_margins.append(round(u_q, 4))
+        lower_margins.append(round(l_q, 4))
+
+    return {
+        "version": 1,
+        "method": "split_conformal_mondrian",
+        "alpha": float(alpha),
+        "dim": MRL_DIM,
+        "num_bins": num_bins,
+        "sample_count": len(all_pos),
+        "global_upper": round(global_upper, 4),
+        "global_lower": round(global_lower, 4),
+        "upper_margins": upper_margins,
+        "lower_margins": lower_margins,
+        "bin_counts": [len(b) for b in bins_pos],
+    }
+
+
+def _normalize_vec_py(vec: list[float]) -> list[float]:
+    n2 = sum(x * x for x in vec)
+    if n2 <= 1e-18:
+        out = [0.0] * len(vec)
+        if out:
+            out[0] = 1.0
+        return out
+    inv = 1.0 / math.sqrt(n2)
+    return [x * inv for x in vec]
+
+
+def _cov_top_pc_py(sub_vecs: list[list[float]], iters: int = 18) -> list[float]:
+    if not sub_vecs:
+        return [1.0] + [0.0] * (MRL_DIM - 1)
+    dim = len(sub_vecs[0])
+    n_v = len(sub_vecs)
+    mean = [sum(v[d] for v in sub_vecs) / n_v for d in range(dim)]
+    centered = [[v[d] - mean[d] for d in range(dim)] for v in sub_vecs]
+    u = _normalize_vec_py([math.sin((d + 1) * 1.37) for d in range(dim)])
+    for _ in range(iters):
+        acc = [0.0] * dim
+        for v in centered:
+            proj = sum(v[d] * u[d] for d in range(dim))
+            if proj != 0.0:
+                for d in range(dim):
+                    acc[d] += proj * v[d]
+        n2 = sum(x * x for x in acc)
+        if n2 <= 1e-18:
+            break
+        inv = 1.0 / math.sqrt(n2)
+        u = [x * inv for x in acc]
+    return u
+
+
+def _gram_top_pc_py(sub_vecs: list[list[float]], iters: int = 18, seed_offset: float = 0.0) -> list[float]:
+    if not sub_vecs:
+        return [1.0] + [0.0] * (MRL_DIM - 1)
+    dim = len(sub_vecs[0])
+    u = _normalize_vec_py([math.sin((d + 1) * (1.37 + seed_offset)) for d in range(dim)])
+    for _ in range(iters):
+        acc = [0.0] * dim
+        for v in sub_vecs:
+            proj = sum(v[d] * u[d] for d in range(dim))
+            if proj != 0.0:
+                for d in range(dim):
+                    acc[d] += proj * v[d]
+        n2 = sum(x * x for x in acc)
+        if n2 <= 1e-18:
+            break
+        inv = 1.0 / math.sqrt(n2)
+        u = [x * inv for x in acc]
+    return u
+
+
+def _orthonormalize_basis_py(axes: list[list[float]]) -> list[list[float]]:
+    ortho: list[list[float]] = []
+    for raw in axes:
+        v = list(raw)
+        for prev in ortho:
+            proj = sum(v[d] * prev[d] for d in range(len(v)))
+            for d in range(len(v)):
+                v[d] -= proj * prev[d]
+        n2 = sum(x * x for x in v)
+        if n2 <= 1e-12:
+            continue
+        inv = 1.0 / math.sqrt(n2)
+        ortho.append([x * inv for x in v])
+    return ortho
+
+
+def _round_down_5(x: float) -> float:
+    return math.floor((x - 1e-6) * 100000.0) / 100000.0
+
+
+def _round_up_5(x: float) -> float:
+    return math.ceil((x + 1e-6) * 100000.0) / 100000.0
+
+
+def build_shard_pca_tree(
+    vec_list: list[dict],
+    max_depth: int = 4,
+    min_vecs: int = 48,
+    min_leaf_size: int = 12,
+    subspace_k: int = 16,
+) -> dict | None:
+    """
+    Build a shallow balanced 3-to-4 level PCA halfspace range tree (8-16 leaves)
+    for large MRL-256 vector shards (Louver + Khanna et al. VecDB) with exact
+    conservative Cauchy-Schwarz bounds (zero false negatives above threshold).
+    """
+    if not isinstance(vec_list, list) or len(vec_list) < max(16, min_vecs):
+        return None
+
+    decoded_vecs: list[list[float]] = []
+    for rec in vec_list:
+        if isinstance(rec, dict) and rec.get("b"):
+            decoded_vecs.append(_decode_int8_b64_py(rec["b"], float(rec.get("s", 1.0) or 1.0)))
+        elif isinstance(rec, (list, tuple)):
+            decoded_vecs.append([float(x) for x in rec])
+        else:
+            decoded_vecs.append([0.0] * MRL_DIM)
+
+    n_vecs = len(decoded_vecs)
+    dim = len(decoded_vecs[0]) if decoded_vecs else MRL_DIM
+    if n_vecs < max(16, min_vecs) or dim <= 0:
+        return None
+
+    eff_max_depth = min(4, max(3, int(max_depth))) if n_vecs >= 96 else 3
+    if n_vecs < 192 and eff_max_depth > 3:
+        eff_max_depth = 3
+    eff_min_leaf = max(6, min(int(min_leaf_size), n_vecs // (1 << eff_max_depth)))
+
+    # Global top-K uncentered PCA basis (minimizes residual ||v_perp|| even if shard mean != 0)
+    k_eff = min(int(subspace_k), dim, max(4, n_vecs // 4))
+    basis_encoded: list[dict] = []
+    basis_raw_decoded: list[list[float]] = []
+    if k_eff >= 2:
+        res = [list(v) for v in decoded_vecs]
+        for c in range(k_eff):
+            u = _gram_top_pc_py(res, iters=16, seed_offset=0.71 * c)
+            for prev in basis_raw_decoded:
+                proj = sum(u[d] * prev[d] for d in range(dim))
+                for d in range(dim):
+                    u[d] -= proj * prev[d]
+            u = _normalize_vec_py(u)
+            b64, sc = quantize_int8_b64(u)
+            u_q = _normalize_vec_py(_decode_int8_b64_py(b64, sc))
+            basis_encoded.append({"b": b64, "s": sc})
+            basis_raw_decoded.append(u_q)
+            for v in res:
+                proj = sum(v[d] * u_q[d] for d in range(dim))
+                for d in range(dim):
+                    v[d] -= proj * u_q[d]
+        basis_ortho = _orthonormalize_basis_py(basis_raw_decoded)
+        k_eff = len(basis_ortho)
+    else:
+        basis_ortho = []
+
+    vec_norms_sq = [sum(x * x for x in v) for v in decoded_vecs]
+    vec_norms = [math.sqrt(n2) for n2 in vec_norms_sq]
+    zs = [
+        [sum(v[d] * b[d] for d in range(dim)) for b in basis_ortho]
+        for v in decoded_vecs
+    ] if k_eff > 0 else [[] for _ in range(n_vecs)]
+
+    leaf_counter = 0
+
+    def _build_node(idxs: list[int], depth: int) -> dict:
+        nonlocal leaf_counter
+        if depth >= eff_max_depth or len(idxs) < 2 * eff_min_leaf:
+            leaf_counter += 1
+            max_norm = max(vec_norms[i] for i in idxs)
+            mean_full = [sum(decoded_vecs[i][d] for i in idxs) / len(idxs) for d in range(dim)]
+            c_unit = _normalize_vec_py(mean_full)
+            cb, cs = quantize_int8_b64(c_unit)
+            c_q = _normalize_vec_py(_decode_int8_b64_py(cb, cs))
+            c_projs = [sum(decoded_vecs[i][d] * c_q[d] for d in range(dim)) for i in idxs]
+            leaf_obj: dict = {
+                "leaf": True,
+                "idx": idxs,
+                "maxNorm": _round_up_5(max_norm),
+                "cb": cb,
+                "cs": cs,
+                "cMin": _round_down_5(min(c_projs)),
+                "cMax": _round_up_5(max(c_projs)),
+            }
+            if k_eff > 0:
+                mins = [_round_down_5(min(zs[i][c] for i in idxs)) for c in range(k_eff)]
+                maxs = [_round_up_5(max(zs[i][c] for i in idxs)) for c in range(k_eff)]
+                cen = [round(sum(zs[i][c] for i in idxs) / len(idxs), 5) for c in range(k_eff)]
+                sub_rad = max(
+                    math.sqrt(sum((zs[i][c] - cen[c]) ** 2 for c in range(k_eff)))
+                    for i in idxs
+                )
+                perp_rad = max(
+                    math.sqrt(max(0.0, vec_norms_sq[i] - sum(zs[i][c] ** 2 for c in range(k_eff))))
+                    for i in idxs
+                )
+                leaf_obj["k"] = {
+                    "mins": mins,
+                    "maxs": maxs,
+                    "cen": cen,
+                    "subRad": _round_up_5(sub_rad),
+                    "perpRad": _round_up_5(perp_rad),
+                }
+            return leaf_obj
+
+        u = _cov_top_pc_py([decoded_vecs[i] for i in idxs], iters=18)
+        ub, us = quantize_int8_b64(u)
+        u_q = _normalize_vec_py(_decode_int8_b64_py(ub, us))
+        projs = sorted(
+            ((sum(decoded_vecs[i][d] * u_q[d] for d in range(dim)), i) for i in idxs),
+            key=lambda x: (x[0], x[1]),
+        )
+        mid = len(projs) // 2
+        left_idxs = [i for _, i in projs[:mid]]
+        right_idxs = [i for _, i in projs[mid:]]
+        l_norms = [vec_norms[i] for i in left_idxs]
+        r_norms = [vec_norms[i] for i in right_idxs]
+        return {
+            "leaf": False,
+            "ub": ub,
+            "us": us,
+            "lMin": _round_down_5(projs[0][0]),
+            "lMax": _round_up_5(projs[mid - 1][0]),
+            "lNorm": _round_up_5(max(l_norms)),
+            "rMin": _round_down_5(projs[mid][0]),
+            "rMax": _round_up_5(projs[-1][0]),
+            "rNorm": _round_up_5(max(r_norms)),
+            "left": _build_node(left_idxs, depth + 1),
+            "right": _build_node(right_idxs, depth + 1),
+        }
+
+    root = _build_node(list(range(n_vecs)), 0)
+    return {
+        "version": 1,
+        "dim": dim,
+        "vec_count": n_vecs,
+        "leaf_count": leaf_counter,
+        "max_depth": eff_max_depth,
+        "subspace_k": k_eff,
+        "basis": basis_encoded,
+        "root": root,
+    }
+
+
+
 def load_sharded_mrl256_vectors() -> tuple[dict[str, list[float]], dict[str, dict]]:
     """Read semantic.py's 768d f16 shards and slice/L2-normalize top 256 MRL dims."""
     vecs_256: dict[str, list[float]] = {}
@@ -411,6 +813,40 @@ def compute_doc_muvera_fde(vecs_256: list[list[float]], proj_tables) -> tuple[st
     norm = math.sqrt(sum(x * x for x in fde)) or 1.0
     fde_unit = [x / norm for x in fde]
     return quantize_int8_b64(fde_unit)
+
+
+FDE_FACET_BUCKETS = ("concept", "trap", "problems")
+
+
+def normalize_fde_facet_bucket(raw_facet: str | None) -> str:
+    low = str(raw_facet or "").strip().lower()
+    if low in {"trap", "mistake", "mistakes", "weak", "shift", "bottleneck"}:
+        return "trap"
+    if low in {"problems", "problem", "question", "questions", "drill", "example"}:
+        return "problems"
+    return "concept"
+
+
+def compute_facet_muvera_fdes(
+    vecs_with_facets: list[tuple[str, list[float]]],
+    proj_tables,
+) -> dict[str, dict]:
+    if not vecs_with_facets:
+        return {}
+    by_bucket: dict[str, list[list[float]]] = defaultdict(list)
+    for raw_f, vec in vecs_with_facets:
+        if not vec or sum(x * x for x in vec) <= 1e-12:
+            continue
+        by_bucket[normalize_fde_facet_bucket(raw_f)].append(vec)
+    out: dict[str, dict] = {}
+    for bucket in FDE_FACET_BUCKETS:
+        b_vecs = by_bucket.get(bucket)
+        if not b_vecs:
+            continue
+        fde_res = compute_doc_muvera_fde(b_vecs, proj_tables)
+        if fde_res:
+            out[bucket] = {"b": fde_res[0], "s": fde_res[1], "count": len(b_vecs)}
+    return out
 
 
 def get_git_created_timestamps() -> dict[Path, float]:
@@ -2116,41 +2552,53 @@ def emit_subject_catalogs_recursive(
 def _mean_unit_vec_for_index_unit(
     u: dict,
     vecs_256: dict[str, list[tuple[str, dict, list[float]]]] | None,
-) -> tuple[list[float] | None, list[list[float]]]:
+    return_facets: bool = False,
+):
     if not vecs_256:
-        return None, []
+        return (None, [], []) if return_facets else (None, [])
     did = u.get("doc_id", "")
     src_chat = u.get("source_chat_rel") or did
     doc_v = vecs_256.get(did, []) or vecs_256.get(src_chat, [])
     if not doc_v:
-        return None, []
+        return (None, [], []) if return_facets else (None, [])
 
     seg_set = set(u.get("seg_indices") or [])
     f0 = float(u.get("frac_start", 0.0) or 0.0)
     f1 = float(u.get("frac_end", 1.0) or 1.0)
     matched: list[list[float]] = []
+    matched_facets: list[tuple[str, list[float]]] = []
     for _, um, v256 in doc_v:
         s_i = int(um.get("seg_idx", 0) or 0)
         sub_tot = int(um.get("sub_total", 1) or 1)
         sub_idx = int(um.get("sub_idx", 1) or 1)
+        f_tag = normalize_fde_facet_bucket(um.get("facet", "concept"))
+        take = False
         if not seg_set or u.get("total_parts", 1) <= 1:
             if sub_tot > 1 and u.get("total_parts", 1) > 1:
                 v_frac = (sub_idx - 0.5) / sub_tot
                 if (f0 - 0.06) <= v_frac <= (f1 + 0.06):
-                    matched.append(v256)
+                    take = True
             else:
-                matched.append(v256)
+                take = True
         elif s_i in seg_set or s_i == 0:
+            take = True
+        if take:
             matched.append(v256)
+            matched_facets.append((f_tag, v256))
     if not matched:
         matched = [v256 for _, _, v256 in doc_v[:6]]
+        matched_facets = [
+            (normalize_fde_facet_bucket(um.get("facet", "concept")), v256)
+            for _, um, v256 in doc_v[:6]
+        ]
     dim = len(matched[0])
     mean_v = [0.0] * dim
     for v in matched:
         for i in range(dim):
             mean_v[i] += v[i]
     nrm = math.sqrt(sum(x * x for x in mean_v)) or 1.0
-    return [x / nrm for x in mean_v], matched
+    mean_unit = [x / nrm for x in mean_v]
+    return (mean_unit, matched, matched_facets) if return_facets else (mean_unit, matched)
 
 
 def _cluster_units_muvera(
@@ -2281,10 +2729,12 @@ def write_topic_raw_indexes(
 
         unit_mean_vecs: list[list[float] | None] = []
         unit_raw_vecs: list[list[list[float]]] = []
+        unit_facet_vecs: list[list[tuple[str, list[float]]]] = []
         for u in t_units:
-            mv, rvs = _mean_unit_vec_for_index_unit(u, vecs_256)
+            mv, rvs, fvs = _mean_unit_vec_for_index_unit(u, vecs_256, return_facets=True)
             unit_mean_vecs.append(mv)
             unit_raw_vecs.append(rvs)
+            unit_facet_vecs.append(fvs)
 
         est_total_bytes = sum(utf8_len(u["url"]) + 180 for u in t_units) + 450
         use_clusters = len(t_units) >= 6 or est_total_bytes > MAX_SIDX_BYTES
@@ -2302,12 +2752,14 @@ def write_topic_raw_indexes(
             c_units = [t_units[i] for i in c_idxs]
             kw_freq: Counter = Counter()
             c_vecs_all: list[list[float]] = []
+            c_vecs_facets: list[tuple[str, list[float]]] = []
             for i in c_idxs:
                 u = t_units[i]
                 for kw in (u.get("concepts") or [])[:4] + (u.get("subtypes") or [])[:3] + (u.get("top_keywords") or [])[:8]:
                     if len(str(kw)) >= 3:
                         kw_freq[str(kw)] += 1
                 c_vecs_all.extend(unit_raw_vecs[i])
+                c_vecs_facets.extend(unit_facet_vecs[i])
 
             cluster_kws = [k for k, _ in kw_freq.most_common(8)]
             cluster_label = smart_truncate(", ".join(cluster_kws[:4]) or f"Cluster {c_num}", 56)
@@ -2375,6 +2827,7 @@ def write_topic_raw_indexes(
                 sub_shards.append(cur)
 
             cluster_fde = compute_doc_muvera_fde(c_vecs_all, proj_tables) if c_vecs_all else None
+            cluster_facet_fdes = compute_facet_muvera_fdes(c_vecs_facets, proj_tables) if c_vecs_facets else {}
 
             for sub_idx, sh_units in enumerate(sub_shards, 1):
                 shard_counter += 1
@@ -2420,6 +2873,7 @@ def write_topic_raw_indexes(
                     "parts_count": len(sh_units),
                     "keywords": cluster_kws,
                     "fde": cluster_fde,
+                    "facet_fdes": cluster_facet_fdes,
                 })
 
         topic_raw_idx_urls[tkey] = urls
@@ -2826,6 +3280,168 @@ def _general_shard_id(u: dict) -> str:
     return "misc"
 
 
+_BRIDGE_NOISE_SUBSTRS = (
+    "githubusercontent",
+    "source-sha256",
+    "distill-mode",
+    "distill-model",
+    "q-map",
+    "semantic_links",
+    "http://",
+    "https://",
+)
+
+
+def _is_valid_bridge_token(tok: str) -> bool:
+    if not tok or len(tok) > 40:
+        return False
+    if tok in SIDX_STOPWORDS:
+        return False
+    if any(ns in tok for ns in _BRIDGE_NOISE_SUBSTRS):
+        return False
+    if tok.startswith(("http", "www.")):
+        return False
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", tok):
+        return False
+    if len(tok) >= 12 and re.fullmatch(r"[0-9a-f]{12,}", tok):
+        return False
+    has_digit = any(ch.isdigit() for ch in tok)
+    if len(tok) < 2:
+        return False
+    if len(tok) == 2 and not has_digit and tok not in SIDX_SHORT_WHITELIST:
+        return False
+    return True
+
+
+def build_entity_bridge_index(
+    index_units: list[dict],
+    topic_key_set: set[str],
+    max_shards_per_key: int = 4,
+    max_entries: int = 4500,
+) -> dict:
+    """
+    Build a compact O(1) Entity-to-Shard Bridge index for Stage-1 routing
+    (Bridge-RAG / hashed recall pointer concept: Wang et al. arXiv:2612.13325).
+    Maps discriminating entities, formulas, numbers, hooks, and rare markers
+    appearing in <= max_shards_per_key shards directly to target topic/general shards.
+    """
+    shard_to_idx: dict[str, int] = {}
+    shards: list[str] = []
+
+    def _shard_idx_for_unit(u: dict) -> int:
+        tk = str(u.get("topic_key") or "")
+        if tk in topic_key_set and not u.get("is_compendium") and not u.get("is_kb_pattern"):
+            code = f"t:{tk}"
+        else:
+            code = f"g:{_general_shard_id(u)}"
+        idx = shard_to_idx.get(code)
+        if idx is None:
+            idx = len(shards)
+            shards.append(code)
+            shard_to_idx[code] = idx
+        return idx
+
+    tok_shards: dict[str, set[int]] = defaultdict(set)
+    tok_tier: dict[str, int] = {}
+    tok_non_misc: dict[str, bool] = {}
+    tok_unit_hits: Counter = Counter()
+
+    for u in index_units:
+        sh_idx = _shard_idx_for_unit(u)
+        is_misc_unit = shards[sh_idx] == "g:misc"
+
+        meta_phrases = [
+            str(u.get("title") or ""),
+            *[str(x) for x in (u.get("concepts") or [])],
+            *[str(x) for x in (u.get("subtypes") or [])],
+            *[str(x) for x in (u.get("archetypes") or [])],
+            *[str(x) for x in (u.get("hooks") or [])],
+            *[str(x) for x in (u.get("sections") or [])],
+            *[str(x) for x in (u.get("numbers") or [])],
+        ]
+        meta_toks = set(sidx_tokenize(" ".join(meta_phrases)))
+
+        # Add clean hyphenated 2-token slugs from short metadata labels (e.g. "predicative-only", "section-45za")
+        for label in [
+            *(u.get("concepts") or []),
+            *(u.get("subtypes") or []),
+            *(u.get("archetypes") or []),
+            *(u.get("sections") or []),
+        ]:
+            parts = [p for p in sidx_tokenize(str(label)) if _is_valid_bridge_token(p)]
+            if 2 <= len(parts) <= 4:
+                for i in range(len(parts) - 1):
+                    slug = f"{parts[i]}-{parts[i + 1]}"
+                    if 5 <= len(slug) <= 40:
+                        meta_toks.add(slug)
+
+        q_kw_toks = set(sidx_tokenize(" ".join([
+            *[str(x) for x in (u.get("questions") or [])[:35]],
+            *[str(x) for x in (u.get("top_keywords") or [])],
+        ])))
+
+        for tok in meta_toks:
+            if not _is_valid_bridge_token(tok):
+                continue
+            tok_shards[tok].add(sh_idx)
+            tok_tier[tok] = 2
+            if not is_misc_unit:
+                tok_non_misc[tok] = True
+            tok_unit_hits[tok] += 1
+
+        for tok in q_kw_toks:
+            if tok in meta_toks or not _is_valid_bridge_token(tok):
+                continue
+            if tok.isdigit() and len(tok) <= 3:
+                continue
+            tok_shards[tok].add(sh_idx)
+            tok_tier[tok] = max(tok_tier.get(tok, 0), 1)
+            if not is_misc_unit:
+                tok_non_misc[tok] = True
+            tok_unit_hits[tok] += 1
+
+        raw_body_tf = [tok.split("*", 1)[0].strip("_.-") for tok in (u.get("body_tf") or "").split() if tok]
+        body_seen: set[str] = set()
+        for tok in raw_body_tf:
+            if tok in meta_toks or tok in q_kw_toks or tok in body_seen:
+                continue
+            body_seen.add(tok)
+            if not _is_valid_bridge_token(tok):
+                continue
+            if tok.isdigit() and len(tok) <= 3:
+                continue
+            if len(tok) < 4 and not any(ch.isdigit() for ch in tok):
+                continue
+            tok_shards[tok].add(sh_idx)
+            tok_tier.setdefault(tok, 0)
+            if not is_misc_unit:
+                tok_non_misc[tok] = True
+            tok_unit_hits[tok] += 1
+
+    eligible = [
+        (tok, sorted(sh_set))
+        for tok, sh_set in tok_shards.items()
+        if 1 <= len(sh_set) <= max_shards_per_key
+    ]
+    eligible.sort(
+        key=lambda item: (
+            not tok_non_misc.get(item[0], False),
+            -tok_tier.get(item[0], 0),
+            len(item[1]),
+            -tok_unit_hits[item[0]],
+            item[0],
+        )
+    )
+
+    entries = {tok: sh_list for tok, sh_list in eligible[:max_entries]}
+    return {
+        "version": 1,
+        "max_shards_per_key": int(max_shards_per_key),
+        "shards": shards,
+        "entries": entries,
+    }
+
+
 def _select_diverse_vecs(chosen_vecs: list[tuple[str, dict, list[float]]], cap: int = 32) -> list[tuple[str, dict, list[float]]]:
     if len(chosen_vecs) <= cap:
         return chosen_vecs
@@ -2992,6 +3608,20 @@ def build_sharded_search_and_muvera_vectors(
             general_units.append(u)
 
     fde_entries: list[dict] = []
+    fde_facet_indexes: dict[str, list[dict]] = {b: [] for b in FDE_FACET_BUCKETS}
+
+    def _emit_facet_entries(base_meta: dict, facet_fdes: dict[str, dict]) -> None:
+        for b_name, f_obj in (facet_fdes or {}).items():
+            if b_name not in fde_facet_indexes:
+                continue
+            fde_facet_indexes[b_name].append({
+                **base_meta,
+                "facet": b_name,
+                "count": int(f_obj.get("count", 1) or 1),
+                "b": f_obj["b"],
+                "s": f_obj["s"],
+            })
+
     topic_catalog_entries: list[dict] = []
     session_catalog_entries: list[dict] = []
 
@@ -3020,7 +3650,9 @@ def build_sharded_search_and_muvera_vectors(
         vec_list: list[dict] = []
         vec_uid_to_idx: dict[str, int] = {}
         topic_raw_vecs_256: list[list[float]] = []
+        topic_raw_facet_vecs: list[tuple[str, list[float]]] = []
         sess_raw_vecs_256: dict[str, list[list[float]]] = defaultdict(list)
+        sess_raw_facet_vecs: dict[str, list[tuple[str, list[float]]]] = defaultdict(list)
         seen_sess_uids: dict[str, set[str]] = defaultdict(set)
         sess_meta: dict[str, dict] = {}
 
@@ -3031,9 +3663,11 @@ def build_sharded_search_and_muvera_vectors(
                 if uid not in vec_uid_to_idx:
                     b64, sc = quantize_int8_b64(v256)
                     b1_b64 = pack_binary_sign_b64(v256)
+                    raw_f = um.get("facet", "mastery")
                     vec_uid_to_idx[uid] = len(vec_list)
-                    vec_list.append({"f": um.get("facet", "mastery"), "b": b64, "b1": b1_b64, "s": sc})
+                    vec_list.append({"f": raw_f, "b": b64, "b1": b1_b64, "s": sc})
                     topic_raw_vecs_256.append(v256)
+                    topic_raw_facet_vecs.append((raw_f, v256))
 
         part_items = []
         part_to_vec_indices: list[list[int]] = []
@@ -3095,57 +3729,67 @@ def build_sharded_search_and_muvera_vectors(
                 if uid not in vec_uid_to_idx:
                     b64, sc = quantize_int8_b64(v256)
                     b1_b64 = pack_binary_sign_b64(v256)
+                    raw_f = um.get("facet", "concept")
                     vec_uid_to_idx[uid] = len(vec_list)
-                    v_rec = {"f": um.get("facet", "concept"), "b": b64, "b1": b1_b64, "s": sc}
+                    v_rec = {"f": raw_f, "b": b64, "b1": b1_b64, "s": sc}
                     if um.get("outcome"):
                         v_rec["o"] = um["outcome"]
                     vec_list.append(v_rec)
                     topic_raw_vecs_256.append(v256)
+                    topic_raw_facet_vecs.append((raw_f, v256))
                 if src_chat == did and uid not in seen_sess_uids[did]:
                     seen_sess_uids[did].add(uid)
                     sess_raw_vecs_256[did].append(v256)
+                    sess_raw_facet_vecs[did].append((um.get("facet", "concept"), v256))
                 matched_v_idxs.append(vec_uid_to_idx[uid])
 
             part_items.append(compact_idx_item(u))
             part_to_vec_indices.append(matched_v_idxs)
 
         idx_path.write_text(json.dumps({"topic_key": tkey, "items": part_items}, ensure_ascii=False), encoding="utf-8")
-        vecs_path.write_text(json.dumps({
+        t_pca_tree = build_shard_pca_tree(vec_list)
+        t_vec_payload = {
             "topic_key": tkey,
             "dim": MRL_DIM,
             "vecs": vec_list,
             "p2v": part_to_vec_indices,
-        }, ensure_ascii=False), encoding="utf-8")
+        }
+        if t_pca_tree is not None:
+            t_vec_payload["pca_tree"] = t_pca_tree
+        vecs_path.write_text(json.dumps(t_vec_payload, ensure_ascii=False), encoding="utf-8")
 
         if topic_raw_vecs_256:
             t_fde = compute_doc_muvera_fde(topic_raw_vecs_256, proj_tables)
+            t_meta = {
+                "id": tkey,
+                "kind": "topic",
+                "topic_key": tkey,
+                "exam": exam,
+                "subject": subj,
+                "title": tc["title"],
+            }
             if t_fde:
-                fde_entries.append({
-                    "id": tkey,
-                    "kind": "topic",
-                    "topic_key": tkey,
-                    "exam": exam,
-                    "subject": subj,
-                    "title": tc["title"],
-                    "b": t_fde[0],
-                    "s": t_fde[1],
-                })
+                fde_entries.append({**t_meta, "b": t_fde[0], "s": t_fde[1]})
+            _emit_facet_entries(t_meta, compute_facet_muvera_fdes(topic_raw_facet_vecs, proj_tables))
 
         for did, sm in sorted(sess_meta.items(), key=lambda x: (x[1]["date"], x[0])):
             sv = sess_raw_vecs_256.get(did, [])
             if sv:
                 s_fde = compute_doc_muvera_fde(sv, proj_tables)
+                s_meta = {
+                    "id": did,
+                    "kind": "session",
+                    "topic_key": tkey,
+                    "exam": exam,
+                    "subject": subj,
+                    "title": sm["title"],
+                }
                 if s_fde:
-                    fde_entries.append({
-                        "id": did,
-                        "kind": "session",
-                        "topic_key": tkey,
-                        "exam": exam,
-                        "subject": subj,
-                        "title": sm["title"],
-                        "b": s_fde[0],
-                        "s": s_fde[1],
-                    })
+                    fde_entries.append({**s_meta, "b": s_fde[0], "s": s_fde[1]})
+                _emit_facet_entries(
+                    s_meta,
+                    compute_facet_muvera_fdes(sess_raw_facet_vecs.get(did, []), proj_tables),
+                )
             session_catalog_entries.append({
                 "doc_id": did,
                 "topic_key": tkey,
@@ -3158,19 +3802,19 @@ def build_sharded_search_and_muvera_vectors(
         public_clusters = []
         for csh in (tc.get("raw_cluster_shards") or []):
             c_fde = csh.get("fde")
+            c_meta = {
+                "id": f"{tkey}::{csh['cluster_id']}",
+                "kind": "topic_cluster",
+                "topic_key": tkey,
+                "cluster_url": csh["url"],
+                "label": csh["label"],
+                "exam": exam,
+                "subject": subj,
+                "title": f"{tc['title']} — {csh['label']}",
+            }
             if c_fde:
-                fde_entries.append({
-                    "id": f"{tkey}::{csh['cluster_id']}",
-                    "kind": "topic_cluster",
-                    "topic_key": tkey,
-                    "cluster_url": csh["url"],
-                    "label": csh["label"],
-                    "exam": exam,
-                    "subject": subj,
-                    "title": f"{tc['title']} — {csh['label']}",
-                    "b": c_fde[0],
-                    "s": c_fde[1],
-                })
+                fde_entries.append({**c_meta, "b": c_fde[0], "s": c_fde[1]})
+            _emit_facet_entries(c_meta, csh.get("facet_fdes") or {})
             public_clusters.append({
                 "cluster_id": csh["cluster_id"],
                 "url": csh["url"],
@@ -3219,7 +3863,7 @@ def build_sharded_search_and_muvera_vectors(
         sh_vec_list: list[dict] = []
         sh_uid_to_idx: dict[str, int] = {}
         sh_p2v: list[list[int]] = []
-        sh_group_vecs: dict[str, tuple[dict, list[list[float]]]] = {}
+        sh_group_vecs: dict[str, tuple[dict, list[list[float]], list[tuple[str, list[float]]]]] = {}
         sh_kw = Counter()
         sh_subjects: set[str] = set()
 
@@ -3276,51 +3920,59 @@ def build_sharded_search_and_muvera_vectors(
 
             matched_v: list[int] = []
             raw_vecs_u: list[list[float]] = []
+            facet_vecs_u: list[tuple[str, list[float]]] = []
             for uid, um, v256 in chosen_vecs:
                 if sum(x * x for x in v256) <= 1e-12:
                     continue
+                raw_f = um.get("facet", "concept")
                 if uid not in sh_uid_to_idx:
                     b64, sc = quantize_int8_b64(v256)
                     b1_b64 = pack_binary_sign_b64(v256)
                     sh_uid_to_idx[uid] = len(sh_vec_list)
-                    v_rec = {"f": um.get("facet", "concept"), "b": b64, "b1": b1_b64, "s": sc}
+                    v_rec = {"f": raw_f, "b": b64, "b1": b1_b64, "s": sc}
                     if um.get("outcome"):
                         v_rec["o"] = um["outcome"]
                     sh_vec_list.append(v_rec)
                 matched_v.append(sh_uid_to_idx[uid])
                 raw_vecs_u.append(v256)
+                facet_vecs_u.append((raw_f, v256))
 
             sh_p2v.append(matched_v)
             if raw_vecs_u:
                 gid = u["group_id"]
                 if gid not in sh_group_vecs:
-                    sh_group_vecs[gid] = (u, [])
+                    sh_group_vecs[gid] = (u, [], [])
                 sh_group_vecs[gid][1].extend(raw_vecs_u)
+                sh_group_vecs[gid][2].extend(facet_vecs_u)
 
-        for gid, (u_rep, g_vecs) in sh_group_vecs.items():
+        for gid, (u_rep, g_vecs, g_facet_vecs) in sh_group_vecs.items():
             if g_vecs:
                 g_fde = compute_doc_muvera_fde(g_vecs, proj_tables)
+                g_meta = {
+                    "id": gid,
+                    "kind": "general",
+                    "shard_id": shard_id,
+                    "topic_key": shard_key,
+                    "exam": u_rep["exam"],
+                    "subject": u_rep["subject"],
+                    "source_subject": u_rep.get("source_subject", u_rep["subject"]),
+                    "title": u_rep["group_title"][:90],
+                }
                 if g_fde:
-                    fde_entries.append({
-                        "id": gid,
-                        "kind": "general",
-                        "shard_id": shard_id,
-                        "topic_key": shard_key,
-                        "exam": u_rep["exam"],
-                        "subject": u_rep["subject"],
-                        "source_subject": u_rep.get("source_subject", u_rep["subject"]),
-                        "title": u_rep["group_title"][:90],
-                        "b": g_fde[0],
-                        "s": g_fde[1],
-                    })
+                    fde_entries.append({**g_meta, "b": g_fde[0], "s": g_fde[1]})
+                _emit_facet_entries(g_meta, compute_facet_muvera_fdes(g_facet_vecs, proj_tables))
 
-        Path(sh_vecs_rel).write_text(json.dumps({
+        sh_pca_tree = build_shard_pca_tree(sh_vec_list)
+        sh_vec_payload = {
             "topic_key": shard_key,
             "shard_id": shard_id,
             "dim": MRL_DIM,
             "vecs": sh_vec_list,
             "p2v": sh_p2v,
-        }, ensure_ascii=False), encoding="utf-8")
+        }
+        if sh_pca_tree is not None:
+            sh_vec_payload["pca_tree"] = sh_pca_tree
+        Path(sh_vecs_rel).write_text(json.dumps(sh_vec_payload, ensure_ascii=False), encoding="utf-8")
 
         general_catalog_entries.append({
             "shard_key": shard_key,
@@ -3350,8 +4002,10 @@ def build_sharded_search_and_muvera_vectors(
         if c >= 2 and not any(noise in t for noise in ("githubusercontent", "source-sha256", "distill-mode", "distill-model", "q-map"))
     }
 
+    b1_conformal = calibrate_b1_conformal_bounds(vecs_256, unit_meta=unit_meta)
+
     Path(VECS_DIR / "fde-router.json").write_text(json.dumps({
-        "version": 7,
+        "version": 8,
         "seed": MUVERA_SEED,
         "mrl_dim": MRL_DIM,
         "reps": MUVERA_REPS,
@@ -3359,7 +4013,9 @@ def build_sharded_search_and_muvera_vectors(
         "proj": MUVERA_PROJ,
         "fde_dim": MUVERA_FDE_DIM,
         "mean_vec": list(mean_vec or []),
+        "b1_conformal": b1_conformal,
         "entries": fde_entries,
+        "facet_indexes": fde_facet_indexes,
     }, ensure_ascii=False), encoding="utf-8")
 
     # Build compact 1-hop topic_graph adjacency map for Stage-1 shard expansion
@@ -3426,6 +4082,8 @@ def build_sharded_search_and_muvera_vectors(
             for (tgt_kind, tgt_val), sc in sorted_edges
         ]
 
+    entity_bridge = build_entity_bridge_index(index_units, topic_key_set)
+
     Path(IDX_DIR / "catalog.json").write_text(json.dumps({
         "version": 7,
         "built": TODAY.isoformat(),
@@ -3434,6 +4092,7 @@ def build_sharded_search_and_muvera_vectors(
         "total_units": len(index_units),
         "global_df": compact_global_df,
         "topic_graph": topic_graph,
+        "entity_bridge": entity_bridge,
         "topics": topic_catalog_entries,
         "sessions": session_catalog_entries,
     }, ensure_ascii=False), encoding="utf-8")

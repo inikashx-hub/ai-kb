@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   FINAL_FILTER_MODEL,
   FINAL_FILTER_LEVEL,
@@ -30,12 +31,22 @@ import {
   packBinarySignWords,
   encodeBinarySignB64,
   decodeBinarySignWords,
+  calibratedBinaryErrorMargin,
   prepareShardDocVecs,
+  halfspaceMaxCos,
+  queryPcaShardTree,
   dotFloat,
   siftMaxEstimateBinary,
+  computePpsInclusionProbs,
+  sampleTailHorvitzThompson,
   siftMaxScoreBatch,
   scoreChamferMultiVec,
   expandStage1GraphHops,
+  lookupEntityBridge,
+  FDE_FACET_BUCKETS,
+  normalizeFdeFacetGroup,
+  resolveStage1FacetWeights,
+  selectStage1Shards,
   AI_STUDIO_SIDX_PROMPT,
   buildAiStudioPromptExport,
   extractUrlsFromRouterOutput,
@@ -1228,3 +1239,897 @@ test("Phase 1: retrieval intent profiles, outcomeFilter, and CDU signal preserva
   assert.ok(filteredOut.coherentUnits[0].hooks.length >= 1);
   assert.ok(filteredOut.coherentUnits[0].hits.length >= 1);
 });
+
+test("O(1) Entity-to-Shard Bridge lookup respects scope, bigrams, and rescues missed shards in Stage 1", async () => {
+  const allTopics = [
+    { topic_key: "sbi-po/ga/monetary", idx_path: "idx/ga/monetary.json", title: "Monetary Policy", subject: "general-awareness", keywords: ["repo", "mpc"] },
+    { topic_key: "sbi-po/ga/banking-act", idx_path: "idx/ga/banking-act.json", title: "Banking Regulation", subject: "general-awareness", keywords: ["license"] },
+    { topic_key: "sbi-po/quant/percentages", idx_path: "idx/quant/pct.json", title: "Percentages", subject: "quant", keywords: ["ratio"] },
+  ];
+  const eligibleGen = [
+    { shard_id: "compendiums", shard_key: "__general__::compendiums", idx_path: "idx/gen/comp.json", subjects: ["general-awareness", "quant"] },
+    { shard_id: "misc", shard_key: "__general__::misc", idx_path: "idx/gen/misc.json", subjects: ["miscellaneous"] },
+  ];
+  const entityBridge = {
+    version: 1,
+    max_shards_per_key: 4,
+    shards: [
+      "t:sbi-po/ga/monetary",
+      "t:sbi-po/ga/banking-act",
+      "t:sbi-po/quant/percentages",
+      "g:compendiums",
+      "g:misc",
+    ],
+    entries: {
+      "45za": [1, 3],
+      "nominee-rule": [1],
+      "rs500": [2],
+      "obscure-note": [4],
+    },
+  };
+
+  // Direct lookup probes exact token, hyphenated bigram ("nominee rule" -> "nominee-rule"), and currency ("₹500" -> "rs500")
+  const hitRes = lookupEntityBridge({
+    entityBridge,
+    qTokObj: tokenizeQuery("Section 45ZA nominee rule ₹500"),
+    rawQ: "Section 45ZA nominee rule ₹500",
+    allTopics,
+    eligibleGen,
+    existingTopicKeys: new Set(["sbi-po/ga/monetary"]),
+    existingGeneralIds: new Set(["compendiums"]),
+    activeSearchSubj: "all-study",
+    includeMisc: false,
+  });
+  assert.deepEqual(hitRes.bridgeExpandedTopicKeys, ["sbi-po/ga/banking-act", "sbi-po/quant/percentages"]);
+  assert.deepEqual(hitRes.bridgeExpandedGeneralIds, []);
+  assert.match(hitRes.bridgeReasons["sbi-po/ga/banking-act"], /^O\(1\) bridge:/);
+  assert.deepEqual(hitRes.bridgeTokensByTarget["g:compendiums"], ["45za"]);
+
+  // Topic scope lock suppresses bridge expansion completely
+  const locked = lookupEntityBridge({
+    entityBridge,
+    qTokObj: tokenizeQuery("45ZA"),
+    rawQ: "45ZA",
+    allTopics,
+    eligibleGen,
+    activeSearchTopicKey: "sbi-po/ga/monetary",
+  });
+  assert.deepEqual(locked.bridgeExpandedTopicKeys, []);
+  assert.deepEqual(locked.bridgeExpandedGeneralIds, []);
+
+  // End-to-end pipeline: minTopics=1 maxTopics=1 picks "sbi-po/ga/monetary" fallback/title,
+  // while "sbi-po/ga/banking-act" has zero title/keyword overlap and MUST be rescued by O(1) bridge!
+  const shards = {
+    "idx/ga/monetary.json": {
+      items: [
+        {
+          doc_id: "doc-mon",
+          url: "https://x.test/mon-p1.md",
+          topic_key: "sbi-po/ga/monetary",
+          subject: "general-awareness",
+          kind: "subtopic",
+          title: "Monetary Policy Repo Rate",
+          questions: ["What is repo rate?"],
+          body_vocab: "monetary policy repo rate",
+        },
+      ],
+    },
+    "idx/ga/banking-act.json": {
+      items: [
+        {
+          doc_id: "doc-act",
+          url: "https://x.test/act-p1.md",
+          topic_key: "sbi-po/ga/banking-act",
+          subject: "general-awareness",
+          kind: "subtopic",
+          outcome: "BOTTLENECK",
+          part_idx: 1,
+          total_parts: 2,
+          title: "Nomination Provisions [Part 1/2]",
+          sections: ["Section 45ZA"],
+          questions: ["Under Section 45ZA deposit nomination rules?"],
+          body_vocab: "section 45za nominee rule bank deposit",
+        },
+        {
+          doc_id: "doc-act",
+          url: "https://x.test/act-p2.md",
+          topic_key: "sbi-po/ga/banking-act",
+          subject: "general-awareness",
+          kind: "subtopic",
+          outcome: "CRUSHED",
+          part_idx: 2,
+          total_parts: 2,
+          title: "Nomination Provisions [Part 2/2]",
+          questions: ["How many nominees under Section 45ZA?"],
+          body_vocab: "section 45za nominee deposit",
+        },
+      ],
+    },
+    "idx/gen/comp.json": {
+      items: [
+        {
+          doc_id: "doc-comp-hit",
+          url: "https://x.test/comp-hit.md",
+          subject: "general-awareness",
+          kind: "compendium",
+          title: "Compendium Banking Law",
+          questions: ["Explain 45ZA deposit rule"],
+          body_vocab: "45za nomination compendium",
+        },
+        {
+          doc_id: "doc-comp-other",
+          url: "https://x.test/comp-other.md",
+          subject: "general-awareness",
+          kind: "compendium",
+          title: "Compendium Agriculture",
+          questions: ["KCC interest subvention rate"],
+          body_vocab: "agriculture kcc",
+        },
+      ],
+    },
+  };
+
+  const pipelineAdapters = {
+    loadBootstrap: async () => ({
+      catalog: {
+        topics: allTopics,
+        general_shards: eligibleGen,
+        topic_graph: {},
+        entity_bridge: entityBridge,
+      },
+      fdeRouter: { entries: [] },
+      fdeTables: null,
+      sessions: [],
+    }),
+    loadShards: async () => {},
+    getShard: p => shards[p] || null,
+    getVecShard: () => null,
+  };
+
+  const out1 = await runHybridSearchPipeline(
+    {
+      query: "Monetary Policy Section 45ZA",
+      minTopics: 1,
+      maxTopics: 1,
+      maxHopTopics: 0,
+      maxHopGeneral: 0,
+      queryVecs: null,
+      filterEnabled: false,
+      reuseCacheKey: "bridge-k1",
+      computeCdus: true,
+    },
+    pipelineAdapters
+  );
+
+  assert.equal(out1.bridgeTopicSet.has("sbi-po/ga/banking-act"), true);
+  assert.ok(out1.matchedBridgeKeys.includes("45za"));
+  const actCand = out1.candidates.find(c => c.it.url === "https://x.test/act-p1.md");
+  assert.ok(actCand, "Rescued shard item must appear in candidates");
+  assert.equal(actCand.viaBridge, true);
+  assert.match(actCand.bridgeReason, /O\(1\) bridge:.*45za/);
+  assert.ok(actCand.hits.some(h => h.startsWith("O(1) Bridge:")));
+
+  // Existing general shard: matched item gets viaBridge=true while unrelated item keeps viaBridge=false
+  const compHitCand = out1.candidates.find(c => c.it.url === "https://x.test/comp-hit.md");
+  assert.ok(compHitCand);
+  assert.equal(compHitCand.viaBridge, true);
+
+  // Coherent Document Unit preserves viaBridge and bridgeReason
+  const bridgedCdu = out1.coherentUnits.find(u => u.viaBridge);
+  assert.ok(bridgedCdu);
+  assert.match(bridgedCdu.bridgeReason, /45za/);
+
+  // Reuse cache preserves viaBridge & bridgeReason on subsequent run
+  const out2 = await runHybridSearchPipeline(
+    {
+      query: "Monetary Policy Section 45ZA",
+      minTopics: 1,
+      maxTopics: 1,
+      maxHopTopics: 0,
+      maxHopGeneral: 0,
+      queryVecs: null,
+      filterEnabled: false,
+      reuseCacheKey: "bridge-k1",
+      reuseState: out1.reusableState,
+    },
+    pipelineAdapters
+  );
+  const actCandReused = out2.candidates.find(c => c.it.url === "https://x.test/act-p1.md");
+  assert.equal(actCandReused?.viaBridge, true);
+  assert.match(actCandReused?.bridgeReason || "", /45za/);
+});
+
+test("calibratedBinaryErrorMargin & siftMaxEstimateBinary consume split-conformal residual curves cleanly", () => {
+  const curve = {
+    version: 1,
+    method: "split_conformal_mondrian",
+    alpha: 0.01,
+    dim: 256,
+    global_upper: 0.11,
+    global_lower: 0.21,
+    upper_margins: [0.09, 0.11, 0.12, 0.13, 0.11, 0.11, 0.11, 0.11, 0.11, 0.11],
+    lower_margins: [0.20, 0.21, 0.22, 0.23, 0.21, 0.21, 0.21, 0.21, 0.21, 0.21],
+  };
+
+  // Parametric fallback when conformalCurve is null
+  const paramMargin = calibratedBinaryErrorMargin(0.35, 256, 0.24, null, "upper");
+  assert.ok(paramMargin > 0.22 && paramMargin <= 0.29);
+
+  // Conformal bin lookup + dim scaling + lower bound selection + invalid-bin global fallback
+  assert.equal(calibratedBinaryErrorMargin(0.35, 256, 0.24, curve, "upper"), 0.13);
+  assert.equal(calibratedBinaryErrorMargin(0.35, 256, 0.24, curve, "lower"), 0.23);
+  assert.equal(calibratedBinaryErrorMargin(0.35, 64, 0.24, curve, "upper"), 0.26);
+
+  const sparseCurve = {
+    dim: 256,
+    global_upper: 0.115,
+    upper_margins: [0.09, -1, 0.12],
+  };
+  assert.equal(calibratedBinaryErrorMargin(0.5, 256, 0.24, sparseCurve, "upper"), 0.115);
+
+  // siftMaxEstimateBinary yields strictly tighter upper bound with calibrated conformal curve than uncalibrated 0.24
+  const qVec = makeDenseUnitVec(4);
+  const dVec = makeDenseUnitVec(i => qVec[i] * 0.4 + 0.6 * Math.cos(i * 3.1));
+  const qSign = packBinarySignWords(qVec);
+  const docObj = { b1: packBinarySignWords(dVec), f: "concept", d: dVec };
+
+  const estParam = siftMaxEstimateBinary({
+    queryVecs: [qVec],
+    qSignWords: [qSign],
+    docVecs: [docObj],
+    conformalCurve: null,
+  });
+  const estConf = siftMaxEstimateBinary({
+    queryVecs: [qVec],
+    qSignWords: [qSign],
+    docVecs: [docObj],
+    conformalCurve: curve,
+  });
+  assert.equal(estConf.binEst, estParam.binEst);
+  assert.ok(estConf.binUpper < estParam.binUpper, `Expected tighter conformal upper ${estConf.binUpper} < parametric ${estParam.binUpper}`);
+});
+
+test("computePpsInclusionProbs & sampleTailHorvitzThompson preserve exact PPS budget and unbiased HT estimator", () => {
+  // Water-filling caps runaway weight cleanly at pi=1.0 and preserves sum(pi) == budget
+  const piCapped = computePpsInclusionProbs([100, 2, 1, 1], 2);
+  assert.equal(piCapped[0], 1.0);
+  const piSum = Array.from(piCapped).reduce((s, x) => s + x, 0);
+  assert.ok(Math.abs(piSum - 2.0) < 1e-9);
+  assert.ok(piCapped[1] > piCapped[2]);
+
+  // Monte Carlo check: empirical P(i in S) == pi_i and E[sum_{i in S} y_i / pi_i] == sum y_i
+  const tailPool = [
+    { binEst: 0.48, y: 12 },
+    { binEst: 0.42, y: 9 },
+    { binEst: 0.36, y: 6 },
+    { binEst: 0.30, y: 3 },
+    { binEst: 0.24, y: 1 },
+  ];
+  const exactTotal = tailPool.reduce((s, r) => s + r.y, 0);
+  const k = 2;
+  const nTrials = 2500;
+  let state = 1337;
+  const rand = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+
+  const counts = new Float64Array(tailPool.length);
+  let piRef = null;
+  let htTotalAcc = 0;
+
+  for (let t = 0; t < nTrials; t++) {
+    const { sampledIndices, piByIdx } = sampleTailHorvitzThompson(tailPool, k, {
+      tailTemp: 4.0,
+      randFn: rand,
+    });
+    if (!piRef) piRef = piByIdx;
+    assert.equal(sampledIndices.size, k);
+    let htTrial = 0;
+    for (const idx of sampledIndices) {
+      counts[idx] += 1;
+      htTrial += tailPool[idx].y / piByIdx[idx];
+    }
+    htTotalAcc += htTrial;
+  }
+
+  for (let i = 0; i < tailPool.length; i++) {
+    const empProb = counts[i] / nTrials;
+    assert.ok(Math.abs(empProb - piRef[i]) < 0.03, `Inclusion prob mismatch at ${i}: emp=${empProb} vs pi=${piRef[i]}`);
+  }
+  const htMean = htTotalAcc / nTrials;
+  assert.ok(Math.abs(htMean - exactTotal) < 0.75, `HT estimator biased: got ${htMean} vs exact ${exactTotal}`);
+});
+
+test("siftMaxScoreBatch replaces hard maxRefinements truncation with HT tail rescue and wires through runHybridSearchPipeline", async () => {
+  const qVec = makeUnitVec({ 0: 1 });
+  // Craft 22 entries:
+  // - Ranks 0..17 have higher b1 similarity (exact cos ~0.35) so they occupy the deterministic head
+  // - Rank 21 (very end of queue) has competitive binEst/binUpper above dynamicFloor (~0.32),
+  //   with crafted exact float vector pointing strongly at dim 0 (chamfer ~0.88) so HT tail sampling can rescue it!
+  // Flip 102 of 256 bits relative to qSignWords -> bSim = cos(102*pi/256) ~ 0.313
+  const qSign = packBinarySignWords(qVec);
+  const flipNBits = (baseWords, nFlips) => {
+    const out = new Uint32Array(baseWords);
+    for (let i = 0; i < nFlips; i++) out[i >> 5] ^= 1 << (i & 31);
+    return out;
+  };
+  const lowExactVec = makeUnitVec({ 0: 0.35, 1: 0.936 });
+  const hiddenGemVec = makeUnitVec({ 0: 0.90, 2: 0.435 });
+
+  const curve = {
+    version: 1,
+    dim: 256,
+    global_upper: 0.12,
+    global_lower: 0.20,
+    upper_margins: Array(10).fill(0.12),
+    lower_margins: Array(10).fill(0.20),
+  };
+
+  const entries = [];
+  for (let i = 0; i < 22; i++) {
+    const isGem = i === 21;
+    // First 18 have 96 flips (bSim ~0.383 -> binUpper 0.503); tail 4 have 104 flips (bSim ~0.290 -> binUpper 0.410 >= basePruneFloor 0.24)
+    const nFlips = i < 18 ? 96 : (isGem ? 102 : 106);
+    entries.push({
+      it: { doc_id: isGem ? "hidden-gem" : `filler-${i}`, url: `https://x.test/d${i}.md` },
+      bm: 0,
+      docVecs: [{ f: isGem ? "trap" : "body", b1: flipNBits(qSign, nFlips), d: isGem ? hiddenGemVec : lowExactVec }],
+    });
+  }
+
+  // With hard truncation (tailReserveRatio: 0, maxRefinements: 15), only first 15 entries refine -> hidden-gem is dropped
+  const hardTrunc = siftMaxScoreBatch(entries, {
+    queryVecs: [qVec],
+    qSignWords: [qSign],
+    conformalCurve: curve,
+    basePruneFloor: 0.24,
+    maxRefinements: 15,
+    tailReserveRatio: 0,
+  });
+  const hardGem = hardTrunc.scored.find(s => s.it.doc_id === "hidden-gem");
+  assert.equal(hardGem.refined, false);
+  assert.equal(hardGem.tailDropped, true);
+  assert.equal(hardTrunc.stats.tailSampled, 0);
+
+  // With tailReserveRatio: 0.25 (maxRefinements: 16 -> 12 head + 4 tail across 10 tail items), HT sampler refines up to budget and rescues hidden-gem
+  let rescuedAnySeed = false;
+  for (let seed = 1; seed <= 12; seed++) {
+    const htBatch = siftMaxScoreBatch(entries, {
+      queryVecs: [qVec],
+      qSignWords: [qSign],
+      conformalCurve: curve,
+      basePruneFloor: 0.24,
+      maxRefinements: 16,
+      tailReserveRatio: 0.25,
+      tailTemp: 5.0,
+      tailSeed: seed,
+    });
+    assert.ok(htBatch.stats.refined <= 16);
+    assert.equal(htBatch.stats.conformalUsed, true);
+    assert.equal(htBatch.stats.tailPoolSize, 10);
+    assert.equal(htBatch.stats.tailSampled, 4);
+    assert.ok(htBatch.stats.htEffectiveCount >= 4);
+    assert.ok(htBatch.stats.htMass > 0);
+    const gem = htBatch.scored.find(s => s.it.doc_id === "hidden-gem");
+    if (gem?.tailSampled && gem.refined) {
+      rescuedAnySeed = true;
+      assert.ok(gem.chamfer > 0.85);
+      assert.ok(gem.inclusionProb > 0 && gem.inclusionProb <= 1);
+      assert.ok(Math.abs(gem.htWeight - 1 / gem.inclusionProb) < 0.01);
+      break;
+    }
+  }
+  assert.equal(rescuedAnySeed, true, "Expected HT tail sampler to rescue competitive hidden-gem past headBudget");
+
+  // When all competitive items fit inside maxRefinements, NO tail sampling occurs (all refine deterministically)
+  const fullFit = siftMaxScoreBatch(entries.slice(0, 10), {
+    queryVecs: [qVec],
+    qSignWords: [qSign],
+    conformalCurve: curve,
+    basePruneFloor: 0.24,
+    maxRefinements: 40,
+    tailReserveRatio: 0.12,
+  });
+  assert.equal(fullFit.stats.refined, 10);
+  assert.equal(fullFit.stats.tailSampled, 0);
+
+  // Pipeline integration: fdeRouter.b1_conformal + tail overflow propagates stats and candidate HT metadata
+  const numDocs = 52;
+  const pipeItems = [];
+  const pipeVecs = [];
+  const p2v = {};
+  for (let i = 0; i < numDocs; i++) {
+    const isGem = i === numDocs - 1;
+    const nFlips = i < 42 ? 96 : (isGem ? 102 : 106);
+    pipeItems.push({
+      doc_id: isGem ? "pipe-gem" : `pipe-${i}`,
+      url: `https://x.test/p${i}.md`,
+      topic_key: "sbi-po/ga/test",
+      subject: "general-awareness",
+      kind: "subtopic",
+      title: `Doc ${i}`,
+      body_vocab: "generic filler token",
+    });
+    pipeVecs.push({
+      f: isGem ? "trap" : "body",
+      b1: encodeBinarySignB64(flipNBits(qSign, nFlips)),
+      ...encodeInt8B64(isGem ? hiddenGemVec : lowExactVec),
+    });
+    p2v[i] = [i];
+  }
+
+  const pipeOut = await runHybridSearchPipeline(
+    {
+      query: "unmatched_sparse_probe_xyz",
+      qbatEnabled: false,
+      minTopics: 1,
+      maxTopics: 1,
+      maxHopTopics: 0,
+      maxHopGeneral: 0,
+      maxRefinements: 40,
+      tailReserveRatio: 0.2,
+      tailTemp: 5.0,
+      tailSeed: 3,
+      queryVecs: [qVec],
+      filterEnabled: false,
+      computeCdus: false,
+      computeConflicts: false,
+    },
+    {
+      loadBootstrap: async () => ({
+        catalog: {
+          topics: [
+            {
+              topic_key: "sbi-po/ga/test",
+              exam: "sbi-po",
+              subject: "general-awareness",
+              title: "Test Topic",
+              keywords: [],
+              idx_path: "idx/test.json",
+              vecs_path: "vecs/test.json",
+            },
+          ],
+          general_shards: [],
+          topic_graph: {},
+        },
+        fdeRouter: { entries: [], b1_conformal: curve },
+        fdeTables: null,
+        sessions: [],
+      }),
+      loadShards: async () => {},
+      getShard: p => (p === "idx/test.json" ? { items: pipeItems } : null),
+      getVecShard: p => (p === "vecs/test.json" ? { vecs: pipeVecs, p2v } : null),
+    }
+  );
+
+  assert.equal(pipeOut.siftMaxStats.conformalUsed, true);
+  assert.ok(pipeOut.siftMaxStats.tailPoolSize > 0);
+  assert.equal(pipeOut.siftMaxStats.tailSampled, 8);
+  assert.ok(pipeOut.siftMaxStats.refined <= 40);
+  assert.ok(pipeOut.candidates.some(c => c.tailSampled && c.inclusionProb > 0 && c.htWeight >= 1));
+});
+
+test("Multi-facet FDE decoupling eliminates single-index dilution and prioritizes trap/problems intents in Stage 1 & pipeline", async () => {
+  assert.deepEqual(FDE_FACET_BUCKETS, ["concept", "trap", "problems"]);
+  assert.equal(normalizeFdeFacetGroup("trap"), "trap");
+  assert.equal(normalizeFdeFacetGroup("mistake"), "trap");
+  assert.equal(normalizeFdeFacetGroup("problems"), "problems");
+  assert.equal(normalizeFdeFacetGroup("chapter"), "concept");
+
+  const neutral = resolveStage1FacetWeights({ intent: "search", rawQ: "monetary policy" });
+  assert.equal(neutral.probeOrder[0], "concept");
+  assert.equal(neutral.weights.trap, 1.0);
+
+  const trapQueryW = resolveStage1FacetWeights({
+    intent: "search",
+    rawQ: "commission slab mistake trap",
+    qTokObj: tokenizeQuery("commission slab mistake trap"),
+  });
+  assert.equal(trapQueryW.probeOrder[0], "trap");
+  assert.ok(trapQueryW.weights.trap > trapQueryW.weights.concept);
+
+  const remW = resolveStage1FacetWeights({ intent: "studio_remediate", rawQ: "ratios" });
+  assert.equal(remW.probeOrder[0], "trap");
+
+  const probW = resolveStage1FacetWeights({ intent: "studio_problems", rawQ: "ratios" });
+  assert.equal(probW.probeOrder[0], "problems");
+
+  // Construct authentic MUVERA FDE vectors demonstrating Zharkov et al. anti-dilution:
+  // - Topic A ("dilution-trap") has 120 off-topic concept vecs (dim 1) + 2 on-topic trap vecs (dim 0)
+  // - Topic B ("mild-concept") has only concept vecs pointing moderately (0.45 * dim0 + 0.89 * dim2)
+  const fdeTables = buildMuveraProjectionTables({ mrl_dim: 256, reps: 8, ksim: 4, proj: 8 });
+  const qVec = makeUnitVec({ 0: 1 });
+  const conceptNoise = makeUnitVec({ 1: 1 });
+  const mildConcept = makeUnitVec({ 0: 0.45, 2: 0.89 });
+
+  const buildMixedFde = vecList => {
+    // Sublinear FDE pooling approximation matching buildQueryMuveraFDE structure over constituent vectors
+    const fdes = vecList.map(v => buildQueryMuveraFDE([v], fdeTables));
+    const sum = new Float32Array(fdeTables.fdeDim);
+    for (const f of fdes) {
+      for (let i = 0; i < f.length; i++) sum[i] += f[i];
+    }
+    let norm = 0;
+    for (let i = 0; i < sum.length; i++) norm += sum[i] * sum[i];
+    norm = Math.sqrt(norm) || 1;
+    for (let i = 0; i < sum.length; i++) sum[i] /= norm;
+    return encodeInt8B64(sum);
+  };
+
+  const pooledDilutedA = buildMixedFde([
+    ...Array.from({ length: 120 }, () => conceptNoise),
+    qVec,
+    qVec,
+  ]);
+  const pureConceptA = encodeInt8B64(buildQueryMuveraFDE([conceptNoise], fdeTables));
+  const pureTrapA = encodeInt8B64(buildQueryMuveraFDE([qVec], fdeTables));
+  const conceptB = encodeInt8B64(buildQueryMuveraFDE([mildConcept], fdeTables));
+
+  const topics = [
+    { topic_key: "sbi-po/quant/dilution-trap", exam: "sbi-po", subject: "quant", title: "Commission Slabs", keywords: [], idx_path: "idx/a.json", vecs_path: "vecs/a.json" },
+    { topic_key: "sbi-po/quant/mild-concept", exam: "sbi-po", subject: "quant", title: "Basic Mixtures", keywords: [], idx_path: "idx/b.json", vecs_path: "vecs/b.json" },
+  ];
+
+  const pooledEntries = [
+    { id: "sbi-po/quant/dilution-trap", kind: "topic", topic_key: "sbi-po/quant/dilution-trap", exam: "sbi-po", subject: "quant", ...pooledDilutedA },
+    { id: "sbi-po/quant/mild-concept", kind: "topic", topic_key: "sbi-po/quant/mild-concept", exam: "sbi-po", subject: "quant", ...conceptB },
+  ];
+
+  const qTokTrap = tokenizeQuery("why trap assumption failed");
+
+  // 1) Pooled single-index FDE ONLY: Topic A is drowned out by 120 concept vectors and loses to Topic B!
+  const singleIdxRes = selectStage1Shards({
+    allTopics: topics,
+    generalShards: [],
+    fdeEntries: pooledEntries,
+    fdeFacetIndexes: null,
+    fdeTables,
+    queryVecs: [qVec],
+    qTokObj: qTokTrap,
+    rawQ: "why trap assumption failed",
+    intent: "search",
+    minTopics: 1,
+    maxTopics: 1,
+    expandGraph: false,
+  });
+  assert.equal(singleIdxRes.targetTopics[0].topic_key, "sbi-po/quant/mild-concept");
+
+  // 2) Decoupled multi-facet FDE indexes: Topic A's pure trap FDE eliminates cross-facet drowning and wins Stage 1!
+  const facetIndexes = {
+    concept: [
+      { id: "sbi-po/quant/dilution-trap", kind: "topic", topic_key: "sbi-po/quant/dilution-trap", exam: "sbi-po", subject: "quant", facet: "concept", ...pureConceptA },
+      { id: "sbi-po/quant/mild-concept", kind: "topic", topic_key: "sbi-po/quant/mild-concept", exam: "sbi-po", subject: "quant", facet: "concept", ...conceptB },
+    ],
+    trap: [
+      { id: "sbi-po/quant/dilution-trap", kind: "topic", topic_key: "sbi-po/quant/dilution-trap", exam: "sbi-po", subject: "quant", facet: "trap", ...pureTrapA },
+    ],
+    problems: [],
+  };
+
+  const multiIdxRes = selectStage1Shards({
+    allTopics: topics,
+    generalShards: [],
+    fdeEntries: pooledEntries,
+    fdeFacetIndexes: facetIndexes,
+    fdeTables,
+    queryVecs: [qVec],
+    qTokObj: qTokTrap,
+    rawQ: "why trap assumption failed",
+    intent: "search",
+    minTopics: 1,
+    maxTopics: 1,
+    expandGraph: false,
+  });
+  assert.equal(multiIdxRes.targetTopics[0].topic_key, "sbi-po/quant/dilution-trap");
+  assert.equal(multiIdxRes.bestFacetByTopic["sbi-po/quant/dilution-trap"], "trap");
+  assert.equal(multiIdxRes.facetProbeOrder[0], "trap");
+
+  // 3) Full runHybridSearchPipeline wiring of fdeRouter.facet_indexes & intent metadata
+  const pipeFacetOut = await runHybridSearchPipeline(
+    {
+      query: "why trap assumption failed",
+      intent: "studio_remediate",
+      qbatEnabled: false,
+      minTopics: 1,
+      maxTopics: 1,
+      maxHopTopics: 0,
+      maxHopGeneral: 0,
+      queryVecs: [qVec],
+      filterEnabled: false,
+      computeCdus: false,
+      computeConflicts: false,
+    },
+    {
+      loadBootstrap: async () => ({
+        catalog: { topics, general_shards: [], topic_graph: {} },
+        fdeRouter: { entries: pooledEntries, facet_indexes: facetIndexes },
+        fdeTables,
+        sessions: [],
+      }),
+      loadShards: async () => {},
+      getShard: p => {
+        if (p === "idx/a.json") {
+          return {
+            items: [{
+              doc_id: "trap-doc",
+              url: "https://x.test/trap.md",
+              topic_key: "sbi-po/quant/dilution-trap",
+              subject: "quant",
+              outcome: "BOTTLENECK",
+              title: "Commission Slab Trap",
+              body_vocab: "commission slab habit",
+            }],
+          };
+        }
+        return { items: [] };
+      },
+      getVecShard: p => {
+        if (p === "vecs/a.json") {
+          return { vecs: [{ f: "trap", ...encodeInt8B64(qVec), b1: encodeBinarySignB64(packBinarySignWords(qVec)) }], p2v: { 0: [0] } };
+        }
+        return null;
+      },
+    }
+  );
+
+  assert.equal(pipeFacetOut.targetTopics[0].topic_key, "sbi-po/quant/dilution-trap");
+  assert.equal(pipeFacetOut.bestFacetByTopic["sbi-po/quant/dilution-trap"], "trap");
+  assert.equal(pipeFacetOut.facetProbeOrder[0], "trap");
+  assert.equal(pipeFacetOut.candidates[0].it.doc_id, "trap-doc");
+});
+
+test("halfspaceMaxCos and queryPcaShardTree prune non-matching leaves with zero false negatives and skip b1/int8 scans", async () => {
+  // 1) Exact Cauchy-Schwarz spherical halfspace upper bound invariants
+  assert.ok(Math.abs(halfspaceMaxCos(0, 0.7, 0.9, 1.0) - Math.sqrt(1 - 0.49)) < 1e-6);
+  assert.ok(Math.abs(halfspaceMaxCos(0.5, 0.4, 0.8, 1.0) - 1.0) < 1e-6);
+  assert.ok(halfspaceMaxCos(0.8, -0.9, -0.5, 1.0) < 0.15);
+  assert.equal(halfspaceMaxCos(0.5, -1, 1, 0), 0);
+
+  // 2) Build clustered 240-vector compendium shard (16 low-dim clusters, 16-leaf PCA tree) via Python builder
+  const buildOut = execFileSync("python3", ["-c", `
+import json, math, random, importlib.util, pathlib
+spec = importlib.util.spec_from_file_location("build_kb", pathlib.Path("build-kb.py"))
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+rng = random.Random(2026)
+dim = 256
+# 8 well-separated manifold clusters + 1 query aligned to cluster 0
+basis = []
+for c in range(12):
+    v = [rng.gauss(0.0, 1.0) for _ in range(dim)]
+    for prev in basis:
+        p = sum(v[d]*prev[d] for d in range(dim))
+        v = [v[d] - p*prev[d] for d in range(dim)]
+    nv = math.sqrt(sum(x*x for x in v))
+    basis.append([x/nv for x in v])
+
+centers = []
+for c in range(8):
+    w = [1.0 if d == c else (0.02 if d < 12 else 0.0) for d in range(12)]
+    v = [sum(w[j]*basis[j][d] for j in range(12)) for d in range(dim)]
+    nv = math.sqrt(sum(x*x for x in v))
+    centers.append([x/nv for x in v])
+
+raw_vecs = []
+for i in range(240):
+    ctr = centers[i // 30]
+    v = [ctr[d] + 0.03 * sum(rng.gauss(0.0, 1.0)*basis[j][d] for j in range(12)) + 0.006 * rng.gauss(0.0, 1.0) for d in range(dim)]
+    nv = math.sqrt(sum(x*x for x in v))
+    raw_vecs.append([x/nv for x in v])
+
+# Apply center_mrl256_unit matching production pipeline
+mean_v = [sum(v[d] for v in raw_vecs) / len(raw_vecs) for d in range(dim)]
+centered_vecs = [m.center_mrl256_unit(v, mean_v) for v in raw_vecs]
+q0_c = m.center_mrl256_unit(centers[0], mean_v)
+q3_c = m.center_mrl256_unit(centers[3], mean_v)
+
+vec_recs = []
+p2v = {}
+for i, u in enumerate(centered_vecs):
+    b64, sc = m.quantize_int8_b64(u)
+    b1 = m.pack_binary_sign_b64(u)
+    vec_recs.append({"f": "chapter", "b": b64, "b1": b1, "s": sc})
+    p2v[str(i)] = [i]
+
+tree = m.build_shard_pca_tree(vec_recs, max_depth=4, min_vecs=48, min_leaf_size=12, subspace_k=16)
+print(json.dumps({"shard": {"vecs": vec_recs, "p2v": p2v, "pca_tree": tree}, "q0": q0_c, "q3": q3_c}))
+  `], { encoding: "utf8" });
+
+  const { shard, q0, q3 } = JSON.parse(buildOut);
+  const q0Vec = new Float32Array(q0);
+  const q3Vec = new Float32Array(q3);
+
+  assert.equal(shard.pca_tree.leaf_count, 16);
+  const resQ0 = queryPcaShardTree(shard, [q0Vec], 0.35);
+  assert.equal(resQ0.used, true);
+  assert.equal(resQ0.totalLeaves, 16);
+  assert.ok(resQ0.prunedLeaves >= 6, `Expected significant leaf pruning on clustered shard, got prunedLeaves=${resQ0.prunedLeaves}/${resQ0.totalLeaves}`);
+  assert.ok(resQ0.prunedVecs >= 90, `Expected significant vector pruning, got prunedVecs=${resQ0.prunedVecs}/${resQ0.totalVecs}`);
+
+  // Zero false negatives check against exhaustive float dot products across thresholds
+  const decodedRaw = shard.vecs.map(v => {
+    const bin = atob(v.b);
+    const out = new Float32Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      let x = bin.charCodeAt(i);
+      if (x > 127) x -= 256;
+      out[i] = x * v.s;
+    }
+    return out;
+  });
+
+  for (const [qLabel, qv] of [["q0", q0Vec], ["q3", q3Vec]]) {
+    for (const tau of [0.24, 0.35, 0.50]) {
+      const pRes = queryPcaShardTree(shard, [qv], tau);
+      let fn = 0;
+      for (let i = 0; i < decodedRaw.length; i++) {
+        const sim = dotFloat(qv, decodedRaw[i]);
+        if (sim >= tau && !pRes.activeMask[i]) fn++;
+      }
+      assert.equal(fn, 0, `False negative detected for ${qLabel} at tau=${tau}`);
+    }
+  }
+
+  // 3) Verify siftMaxScoreBatch skips both b1 popcounts and int8 decoding for PCA-pruned docs
+  let b1Reads = 0;
+  let int8Reads = 0;
+  const wrappedLazy = prepareShardDocVecs(shard);
+  const spiedVecs = wrappedLazy.map(orig => {
+    const proxy = { f: orig.f };
+    Object.defineProperty(proxy, "b1", {
+      enumerable: true,
+      get() {
+        b1Reads++;
+        return orig.b1;
+      },
+    });
+    Object.defineProperty(proxy, "d", {
+      enumerable: true,
+      get() {
+        int8Reads++;
+        return orig.d;
+      },
+    });
+    return proxy;
+  });
+
+  const batchEntries = spiedVecs.map((dv, i) => ({
+    it: { doc_id: `ch-${i}`, url: `https://x.test/c${i}.md`, subject: "general-awareness", title: `Ch ${i}` },
+    bm: 0,
+    docVecs: [dv],
+    vecData: shard,
+    vecIndices: [i],
+    forceExact: false,
+  }));
+
+  const qSign = packBinarySignWords(q0Vec);
+  const withPca = siftMaxScoreBatch(batchEntries, {
+    queryVecs: [q0Vec],
+    qSignWords: [qSign],
+    basePruneFloor: 0.35,
+    usePcaTree: true,
+    maxRefinements: 220,
+  });
+
+  const b1WithPca = b1Reads;
+  const int8WithPca = int8Reads;
+  assert.ok(withPca.stats.pcaPruned >= 90, `Expected PCA whole-doc pruning >= 90, got ${withPca.stats.pcaPruned}`);
+  assert.ok(b1WithPca < 240 - 80, `Expected skipped b1 scans on pruned docs, got b1Reads=${b1WithPca}/240`);
+
+  b1Reads = 0;
+  int8Reads = 0;
+  const withoutPca = siftMaxScoreBatch(batchEntries, {
+    queryVecs: [q0Vec],
+    qSignWords: [qSign],
+    basePruneFloor: 0.35,
+    usePcaTree: false,
+    maxRefinements: 220,
+  });
+  assert.equal(b1Reads, 240);
+  assert.ok(b1WithPca < b1Reads);
+  assert.ok(int8WithPca <= int8Reads);
+
+  const topWithPca = withPca.scored.filter(r => r.chamfer >= 0.35).map(r => r.it.doc_id).sort();
+  const topNoPca = withoutPca.scored.filter(r => r.chamfer >= 0.35).map(r => r.it.doc_id).sort();
+  assert.deepEqual(topWithPca, topNoPca, "PCA pruning must yield identical surviving candidates >= threshold");
+
+  // 4) Multi-clause safety: if clause 0 matches moderately (>=0.35) and clause 1 is pruned (<0.35),
+  // clause 0 + bounded clause 1 must preserve document eligibility with 0 false negatives.
+  const multiDocRes = siftMaxScoreBatch(batchEntries.slice(0, 60), {
+    queryVecs: [q0Vec, q3Vec],
+    basePruneFloor: 0.35,
+    usePcaTree: true,
+    maxRefinements: 100,
+  });
+  const multiNoPca = siftMaxScoreBatch(batchEntries.slice(0, 60), {
+    queryVecs: [q0Vec, q3Vec],
+    basePruneFloor: 0.35,
+    usePcaTree: false,
+    maxRefinements: 100,
+  });
+  const multiTopPca = multiDocRes.scored.filter(r => r.chamfer >= 0.35).map(r => r.it.doc_id).sort();
+  const multiTopNoPca = multiNoPca.scored.filter(r => r.chamfer >= 0.35).map(r => r.it.doc_id).sort();
+  assert.deepEqual(multiTopPca, multiTopNoPca);
+
+  // 5) runHybridSearchPipeline wiring including reuseState cache propagation
+  const pipeItems = shard.vecs.map((_, i) => ({
+    doc_id: `pipe-ch-${i}`,
+    url: `https://x.test/pch${i}.md`,
+    topic_key: "sbi-po/ga/comp",
+    subject: "general-awareness",
+    kind: "compendium",
+    title: `Chapter ${i}`,
+    body_vocab: "compendium entry",
+  }));
+
+  const cleanShard = { vecs: shard.vecs, p2v: shard.p2v, pca_tree: shard.pca_tree };
+  const adapters = {
+    loadBootstrap: async () => ({
+      catalog: {
+        topics: [
+          {
+            topic_key: "sbi-po/ga/comp",
+            exam: "sbi-po",
+            subject: "general-awareness",
+            title: "Compendium Topic",
+            keywords: [],
+            idx_path: "idx/comp.json",
+            vecs_path: "vecs/comp.json",
+          },
+        ],
+        general_shards: [],
+        topic_graph: {},
+      },
+      fdeRouter: { entries: [] },
+      fdeTables: null,
+      sessions: [],
+    }),
+    loadShards: async () => {},
+    getShard: p => (p === "idx/comp.json" ? { items: pipeItems } : null),
+    getVecShard: p => (p === "vecs/comp.json" ? cleanShard : null),
+  };
+
+  const pFast = await runHybridSearchPipeline(
+    {
+      query: "unmatched_sparse_pca_probe",
+      qbatEnabled: false,
+      minTopics: 1,
+      maxTopics: 1,
+      maxHopTopics: 0,
+      maxHopGeneral: 0,
+      queryVecs: null,
+      filterEnabled: false,
+      reuseCacheKey: "pca-k1",
+      computeCdus: false,
+      computeConflicts: false,
+    },
+    adapters
+  );
+
+  const pHybrid = await runHybridSearchPipeline(
+    {
+      query: "unmatched_sparse_pca_probe",
+      qbatEnabled: false,
+      minTopics: 1,
+      maxTopics: 1,
+      maxHopTopics: 0,
+      maxHopGeneral: 0,
+      queryVecs: [q0Vec],
+      basePruneFloor: 0.35,
+      filterEnabled: false,
+      reuseCacheKey: "pca-k1",
+      reuseState: pFast.reusableState,
+      computeCdus: false,
+      computeConflicts: false,
+    },
+    adapters
+  );
+
+  assert.equal(pHybrid.siftMaxStats.pcaShardsUsed, 1);
+  assert.ok(pHybrid.siftMaxStats.pcaPruned >= 90);
+  assert.equal(pHybrid.siftMaxStats.pcaLeavesTotal, 16);
+  assert.ok(pHybrid.siftMaxStats.pcaLeavesVisited < 16);
+  assert.ok(pHybrid.candidates.length > 0 && pHybrid.candidates.every(c => c.chamfer >= 0.35));
+});
+
+

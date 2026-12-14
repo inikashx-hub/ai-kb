@@ -902,7 +902,7 @@ test("Phase 5: applyBackgroundJobToThread hydrates streaming progress, <kb-wait>
 });
 
 test("Phase 6: classifyLibraryStorageOrigin, normalizeCustomLibraryNote, and catalog unification work deterministically", () => {
-  assert.deepEqual(LIBRARY_FILTER_GROUPS, ["all", "mastery", "b2", "clusters", "artifacts", "connectors", "custom"]);
+  assert.deepEqual(LIBRARY_FILTER_GROUPS, ["all", "chats", "mastery", "b2", "clusters", "artifacts", "connectors", "custom"]);
   assert.equal(LIBRARY_ORIGIN_META.b2.label, "Cloudflare · B2");
 
   // Origin classification
@@ -1826,12 +1826,17 @@ test("Phase 1: assembleProjectContext preserves retrieval signals, merges extern
       outcome: "SPEED_DRILL",
       viaGraph: true,
       graphReason: "Percentage bridge",
+      viaBridge: true,
+      bridgeReason: "O(1) bridge: commission-slabs",
       hooks: ["Base above 20k shifts tier"],
       text: "Compute tiered commission cleanly.",
     },
   ]);
   assert.equal(mergedTool.addedSources[0].outcome, "SPEED_DRILL");
   assert.equal(mergedTool.addedSources[0].graphReason, "Percentage bridge");
+  assert.equal(mergedTool.addedSources[0].viaBridge, true);
+  assert.equal(mergedTool.addedSources[0].bridgeReason, "O(1) bridge: commission-slabs");
+  assert.ok(formatProjectSourceSignalTags(mergedTool.addedSources[0]).includes("O(1) bridge: commission-slabs"));
   assert.deepEqual(mergedTool.addedSources[0].hooks, ["Base above 20k shifts tier"]);
 });
 

@@ -107,6 +107,7 @@
             <div class="tutor-actions-more-menu hidden" id="tutorActionsMoreMenu" role="menu" aria-label="Thread actions">
               <button type="button" class="nav-more-item" id="tutorBriefBtn" aria-expanded="false" aria-controls="homeBriefStrip" role="menuitem">Brief</button>
               <button type="button" class="nav-more-item" id="tutorPinThreadBtn" aria-pressed="false" role="menuitem">Pin Thread</button>
+              <button type="button" class="nav-more-item" id="tutorOrganizeThreadBtn" aria-expanded="false" aria-controls="tutorChatOrganizeBox" role="menuitem">Organize Chat</button>
               <button type="button" class="nav-more-item" id="tutorRemindBtn" aria-expanded="false" aria-controls="tutorRemindPopover" role="menuitem">Remind</button>
               <button type="button" class="nav-more-item" id="tutorShareBtn" aria-expanded="false" aria-controls="tutorSharePopover" role="menuitem">Share Link</button>
               <button type="button" class="nav-more-item" id="tutorToggleSideBtn" aria-expanded="false" role="menuitem">/btw Side Q</button>
@@ -452,12 +453,78 @@
 
         <div class="segmented tutor-lib-filter-tabs" id="tutorLibFilterTabs" role="tablist" aria-label="Filter library categories">
           <button type="button" class="seg-btn active" data-lib-filter="all" role="tab" aria-selected="true">All</button>
+          <button type="button" class="seg-btn" data-lib-filter="chats" role="tab" aria-selected="false">Study Chats</button>
           <button type="button" class="seg-btn" data-lib-filter="mastery" role="tab" aria-selected="false">Mastery &amp; Core</button>
           <button type="button" class="seg-btn" data-lib-filter="b2" role="tab" aria-selected="false">B2 Cold &amp; Audio</button>
           <button type="button" class="seg-btn" data-lib-filter="clusters" role="tab" aria-selected="false">Clusters &amp; sidx</button>
           <button type="button" class="seg-btn" data-lib-filter="artifacts" role="tab" aria-selected="false">Artifacts</button>
           <button type="button" class="seg-btn" data-lib-filter="connectors" role="tab" aria-selected="false">Connectors</button>
           <button type="button" class="seg-btn" data-lib-filter="custom" role="tab" aria-selected="false">Custom Notes</button>
+        </div>
+
+        <div id="tutorLibChatFilters" class="tutor-chat-filters hidden">
+          <select id="tutorLibChatSubjectFilter" aria-label="Filter study chats by subject">
+            <option value="all">All Subjects</option>
+          </select>
+          <select id="tutorLibChatFolderFilter" aria-label="Filter study chats by folder">
+            <option value="all">All Folders</option>
+          </select>
+          <select id="tutorLibChatArchiveFilter" aria-label="Filter study chats by status">
+            <option value="all">Active &amp; Archived</option>
+            <option value="active">Active Only</option>
+            <option value="archived">Archived Only</option>
+            <option value="pinned">Pinned Only</option>
+          </select>
+          <button type="button" class="batch-btn" id="tutorLibChatSyncBtn" title="Generate 256-dim Gemini vector embeddings for unindexed study chat chunks on Edge">Index Vectors</button>
+          <span class="meta tabular" id="tutorLibChatIndexStatus"></span>
+        </div>
+
+        <div id="tutorChatOrganizeBox" class="tutor-chat-org-box hidden" role="region" aria-label="Organize study chat metadata">
+          <div class="tutor-panel-head">
+            <strong id="tutorChatOrgHeading">Organize Study Chat</strong>
+            <button type="button" class="batch-btn" id="tutorChatOrgCloseBtn">Close</button>
+          </div>
+          <input type="hidden" id="tutorChatOrgThreadId" />
+          <div class="tutor-chat-org-grid">
+            <label class="tutor-chat-org-field">
+              <span class="meta">Chat Title</span>
+              <input type="text" id="tutorChatOrgTitleInput" maxlength="160" placeholder="Study chat title" aria-label="Study chat title" />
+            </label>
+            <label class="tutor-chat-org-field">
+              <span class="meta">Subject</span>
+              <input type="text" id="tutorChatOrgSubjectInput" list="tutorChatSubjectDatalist" maxlength="48" placeholder="Quant, Reasoning, English, GA..." aria-label="Study chat subject" />
+            </label>
+            <label class="tutor-chat-org-field">
+              <span class="meta">Folder / Topic</span>
+              <input type="text" id="tutorChatOrgFolderInput" maxlength="64" placeholder="Ratios, Syllogisms, RBI Policy..." aria-label="Study chat folder" />
+            </label>
+            <label class="tutor-chat-org-field">
+              <span class="meta">Tags (comma-separated)</span>
+              <input type="text" id="tutorChatOrgTagsInput" maxlength="140" placeholder="mistake-trap, revision, mock-3" aria-label="Study chat tags" />
+            </label>
+          </div>
+          <datalist id="tutorChatSubjectDatalist">
+            <option value="Quant"></option>
+            <option value="Reasoning"></option>
+            <option value="English"></option>
+            <option value="GA"></option>
+            <option value="Interview"></option>
+            <option value="General"></option>
+          </datalist>
+          <label class="tutor-chat-org-field">
+            <span class="meta">Quick Note (indexed for retrieval)</span>
+            <input type="text" id="tutorChatOrgNotesInput" maxlength="240" placeholder="Key formula or mistake takeaway from this conversation..." aria-label="Study chat quick note" />
+          </label>
+          <div class="tutor-chat-org-foot">
+            <div class="tutor-chat-org-checks">
+              <label><input type="checkbox" id="tutorChatOrgPinnedCheck" /> Pinned</label>
+              <label><input type="checkbox" id="tutorChatOrgArchivedCheck" /> Archived</label>
+            </div>
+            <div class="btns">
+              <span class="meta hidden" id="tutorChatOrgStatus" role="status" aria-live="polite"></span>
+              <button type="button" class="good-btn" id="tutorChatOrgSaveBtn">Save Organization</button>
+            </div>
+          </div>
         </div>
 
         <div id="tutorLibPreviewBox" class="tutor-lib-preview hidden">
@@ -581,6 +648,9 @@
               <button type="button" class="seg-btn" data-filter="active" role="tab" aria-selected="false">Active</button>
               <button type="button" class="seg-btn" data-filter="resolved" role="tab" aria-selected="false">Resolved</button>
             </div>
+            <select id="tutorThreadFolderFilter" class="tutor-thread-folder-filter" aria-label="Filter sidebar threads by subject or folder">
+              <option value="all">All Subjects &amp; Folders</option>
+            </select>
             <div class="tutor-thread-list" id="tutorThreadList"></div>
             <div class="tutor-backup-bar">
               <div class="tutor-backup-actions">

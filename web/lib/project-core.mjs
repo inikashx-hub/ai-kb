@@ -81,6 +81,8 @@ function pickPreservedSourceSignals(src = {}) {
     spikeFlagged: Boolean(src.spikeFlagged),
     viaGraph: Boolean(src.viaGraph),
     graphReason: String(src.graphReason || "").trim(),
+    viaBridge: Boolean(src.viaBridge),
+    bridgeReason: String(src.bridgeReason || "").trim(),
     hits: Array.isArray(src.hits) ? src.hits.slice(0, 8).map(h => String(h || "").trim()).filter(Boolean) : [],
     hooks: Array.isArray(src.hooks) ? src.hooks.slice(0, 6).map(h => String(h || "").trim()).filter(Boolean) : [],
     archetypes: Array.isArray(src.archetypes) ? src.archetypes.slice(0, 6).map(a => String(a || "").trim()).filter(Boolean) : [],
@@ -97,6 +99,10 @@ export function formatProjectSourceSignalTags(src = {}) {
   if (src.viaGraph) {
     const gr = String(src.graphReason || "").trim();
     tags.push(gr ? `1-Hop Graph: ${gr}` : "1-Hop Graph");
+  }
+  if (src.viaBridge) {
+    const br = String(src.bridgeReason || "").trim();
+    tags.push(br || "O(1) Bridge");
   }
   const vecReason = String(src.vecReason || "").trim();
   const bestFacet = String(src.bestFacet || "").trim();
@@ -1438,6 +1444,20 @@ export function ensureThreadSchema(rawThread, opts = {}) {
     pinned: Boolean(th.pinned),
     unread: Boolean(th.unread),
     updatedAt: String(th.updatedAt || ""),
+    ...(th.org && typeof th.org === "object"
+      ? {
+          org: {
+            subject: String(th.org.subject || "").trim().slice(0, 48),
+            folder: String(th.org.folder || "").trim().slice(0, 64),
+            tags: Array.isArray(th.org.tags)
+              ? th.org.tags.map(t => String(t || "").trim().toLowerCase()).filter(Boolean).slice(0, 8)
+              : [],
+            archived: Boolean(th.org.archived),
+            pinned: Boolean(th.org.pinned ?? th.pinned),
+            notes: String(th.org.notes || "").trim().slice(0, 240),
+          },
+        }
+      : {}),
     nodes,
     activeRootId,
     sideMessages: Array.isArray(th.sideMessages)
@@ -2511,6 +2531,8 @@ export function mergeToolSources(existingSources = [], newSources = []) {
       ...(raw.spikeFlagged ? { spikeFlagged: true } : {}),
       ...(raw.viaGraph ? { viaGraph: true } : {}),
       ...(raw.graphReason ? { graphReason: String(raw.graphReason) } : {}),
+      ...(raw.viaBridge ? { viaBridge: true } : {}),
+      ...(raw.bridgeReason ? { bridgeReason: String(raw.bridgeReason) } : {}),
       ...(Array.isArray(raw.hits) && raw.hits.length ? { hits: raw.hits.slice(0, 8) } : {}),
       ...(Array.isArray(raw.hooks) && raw.hooks.length ? { hooks: raw.hooks.slice(0, 6) } : {}),
       ...(Array.isArray(raw.archetypes) && raw.archetypes.length ? { archetypes: raw.archetypes.slice(0, 6) } : {}),
@@ -3014,7 +3036,7 @@ export function applyBackgroundJobToThread(rawThread, targetNodeId, jobSnap, opt
 // Phase 6: Unified Project Library Hub Helpers
 // =========================================================================
 
-export const LIBRARY_FILTER_GROUPS = ["all", "mastery", "b2", "clusters", "artifacts", "connectors", "custom"];
+export const LIBRARY_FILTER_GROUPS = ["all", "chats", "mastery", "b2", "clusters", "artifacts", "connectors", "custom"];
 
 export const LIBRARY_ORIGIN_META = {
   local: { key: "local", label: "Local", tagClass: "hit" },
@@ -3410,6 +3432,7 @@ export function formatLibraryOriginStats(items = []) {
     github: 0,
     b2: 0,
     mcp: 0,
+    chats: 0,
     mastery: 0,
     clusters: 0,
     artifacts: 0,
@@ -3423,7 +3446,8 @@ export function formatLibraryOriginStats(items = []) {
     else if (it.origin === "github") stats.github += 1;
     else if (it.origin === "mcp") stats.mcp += 1;
 
-    if (it.filterGroup === "mastery") stats.mastery += 1;
+    if (it.filterGroup === "chats") stats.chats += 1;
+    else if (it.filterGroup === "mastery") stats.mastery += 1;
     if (it.filterGroup === "clusters") stats.clusters += 1;
     else if (it.filterGroup === "artifacts") stats.artifacts += 1;
     else if (it.filterGroup === "connectors") stats.connectors += 1;
@@ -3966,6 +3990,11 @@ export function resolveEdgeApiEndpoints(rawRelayUrl = "", locationOrigin = "") {
     standingRulesUrl: `${origin}/api/edge/standing-rules`,
     standingRuleItemUrl: id => `${origin}/api/edge/standing-rules/${encodeURIComponent(String(id || ""))}`,
     standingRulesEvaluateUrl: `${origin}/api/edge/standing-rules/evaluate`,
+    chatsUrl: `${origin}/api/edge/chats`,
+    chatOrganizeUrl: `${origin}/api/edge/chats/organize`,
+    chatSearchUrl: `${origin}/api/edge/chats/search`,
+    chatEmbedUrl: `${origin}/api/edge/chats/embed`,
+    chatItemUrl: id => `${origin}/api/edge/chats/${encodeURIComponent(String(id || ""))}`,
     nodeStatusUrl: `${origin}/api/node/status`,
     nodePairUrl: `${origin}/api/node/pair`,
     nodeRenewUrl: `${origin}/api/node/renew-lease`,
@@ -3997,7 +4026,7 @@ export function mergeCloudAndLocalWorkspaceState(localState = {}, cloudState = {
     if (lNodes > cNodes || (lNodes === cNodes && lUpdated > cUpdated)) {
       mergedById.set(lth.id, lth);
     } else if (lNodes === cNodes && lUpdated === cUpdated) {
-      mergedById.set(lth.id, { ...cth, pinned: Boolean(cth.pinned || lth.pinned) });
+      mergedById.set(lth.id, { ...cth, pinned: Boolean(cth.pinned || lth.pinned), org: cth.org || lth.org });
     }
   }
 
@@ -4637,6 +4666,7 @@ export function buildCoordinatorRetrievalGrounding({
       const signals = [];
       if (r.outcome) signals.push(`Out:${r.outcome}`);
       if (r.viaGraph) signals.push(r.graphReason ? `Graph:${r.graphReason}` : "1-Hop Graph");
+      if (r.viaBridge) signals.push(r.bridgeReason || "O(1) Bridge");
       if (r.vecReason) signals.push(r.vecReason);
       const sigStr = signals.length ? ` · ${signals.join(" · ")}` : "";
       return `- [Hit ${i + 1}] ${r.title || "Study Unit"} (${r.category || "KB"} · ${topicPart}${span}${sigStr})${qPreview}`;

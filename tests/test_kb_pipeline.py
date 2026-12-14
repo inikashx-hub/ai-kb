@@ -816,6 +816,249 @@ class TestSemanticHybridUpgrade(unittest.TestCase):
         )
         self.assertEqual(safe, [])
 
+    def test_build_entity_bridge_index_filtering_and_catalog_presence(self):
+        units = [
+            {
+                "topic_key": "sbi-po/ga/rbi",
+                "kind": "subtopic",
+                "title": "Section 45ZA Deposit Rules",
+                "concepts": ["section 45za", "nominee rule"],
+                "subtypes": [],
+                "archetypes": [],
+                "hooks": ["Single nominee allowed"],
+                "sections": ["45ZA"],
+                "numbers": ["₹500"],
+                "questions": ["What does Section 45ZA allow?"],
+                "top_keywords": ["45za", "nominee"],
+                "body_tf": "45za*3 nominee*2 sharedhub*1 githubusercontent*2 source-sha256*1",
+            },
+            {
+                "topic_key": "sbi-po/quant/ratio",
+                "kind": "subtopic",
+                "title": "Ratio Basics",
+                "concepts": ["ratio"],
+                "subtypes": [],
+                "archetypes": [],
+                "hooks": [],
+                "sections": [],
+                "numbers": ["3:4"],
+                "questions": [],
+                "top_keywords": ["ratio"],
+                "body_tf": "sharedhub*2",
+            },
+            {
+                "topic_key": "sbi-po/english/grammar",
+                "kind": "subtopic",
+                "title": "Grammar Note",
+                "concepts": [],
+                "subtypes": [],
+                "archetypes": [],
+                "hooks": [],
+                "sections": [],
+                "numbers": [],
+                "questions": [],
+                "top_keywords": [],
+                "body_tf": "sharedhub*1",
+            },
+        ]
+        bridge = build_kb.build_entity_bridge_index(
+            units,
+            topic_key_set={"sbi-po/ga/rbi", "sbi-po/quant/ratio", "sbi-po/english/grammar"},
+            max_shards_per_key=2,
+            max_entries=100,
+        )
+        self.assertEqual(bridge["version"], 1)
+        self.assertEqual(bridge["max_shards_per_key"], 2)
+        entries = bridge["entries"]
+        self.assertIn("45za", entries)
+        self.assertIn("nominee-rule", entries)
+        self.assertIn("rs500", entries)
+        self.assertIn("3:4", entries)
+        # Token appearing in 3 shards exceeds max_shards_per_key=2 and must be excluded
+        self.assertNotIn("sharedhub", entries)
+        # Build/source noise must never enter entity_bridge
+        self.assertNotIn("githubusercontent", entries)
+        self.assertNotIn("source-sha256", entries)
+
+        # Verify rebuilt catalog.json contains valid entity_bridge
+        cat = json.loads(Path("_ai_bundles/idx/catalog.json").read_text(encoding="utf-8"))
+        eb = cat.get("entity_bridge") or {}
+        self.assertEqual(eb.get("version"), 1)
+        self.assertTrue(len(eb.get("shards") or []) >= 2)
+        self.assertTrue(len(eb.get("entries") or {}) >= 20)
+        for bad in ("source-sha256", "githubusercontent", "distill-mode"):
+            self.assertFalse(any(bad in k for k in eb["entries"]), f"Noise key in catalog entity_bridge: {bad}")
+
+    def test_b1_conformal_calibration_and_fde_router_artifact(self):
+        self.assertEqual(build_kb.calibrate_b1_conformal_bounds({}), {})
+
+        # Build synthetic grouped unit vectors and validate split-conformal coverage on held-out pairs
+        rng = build_kb.random.Random(123)
+        dim = build_kb.MRL_DIM
+        vecs = {}
+        meta = {}
+        bases = []
+        for g in range(4):
+            b = [rng.gauss(0.0, 1.0) for _ in range(dim)]
+            n = sum(x * x for x in b) ** 0.5
+            bases.append([x / n for x in b])
+        for i in range(60):
+            g = i % 4
+            v = [bases[g][d] + 0.35 * rng.gauss(0.0, 1.0) for d in range(dim)]
+            n = sum(x * x for x in v) ** 0.5
+            uid = f"u{i}"
+            vecs[uid] = [x / n for x in v]
+            meta[uid] = {"topic_slug": f"topic-{g}"}
+
+        cal = build_kb.calibrate_b1_conformal_bounds(
+            vecs, unit_meta=meta, alpha=0.05, num_bins=10, max_pairs=1600, seed=77
+        )
+        self.assertEqual(cal["version"], 1)
+        self.assertEqual(cal["method"], "split_conformal_mondrian")
+        self.assertEqual(cal["alpha"], 0.05)
+        self.assertEqual(cal["dim"], dim)
+        self.assertEqual(len(cal["upper_margins"]), 10)
+        self.assertEqual(len(cal["lower_margins"]), 10)
+        self.assertEqual(len(cal["bin_counts"]), 10)
+        self.assertGreaterEqual(cal["sample_count"], 500)
+
+        # Held-out vectors from the same distribution must achieve >= ~95% upper bound coverage
+        held_uids = []
+        for j in range(30):
+            g = j % 4
+            v = [bases[g][d] + 0.35 * rng.gauss(0.0, 1.0) for d in range(dim)]
+            n = sum(x * x for x in v) ** 0.5
+            vec = [x / n for x in v]
+            b64, sc = build_kb.quantize_int8_b64(vec)
+            held_uids.append((build_kb._decode_int8_b64_py(b64, sc), build_kb._pack_binary_sign_words_py(vec)))
+
+        covered = 0
+        total = 0
+        for a in range(len(held_uids)):
+            for b in range(a + 1, len(held_uids)):
+                exact = sum(x * y for x, y in zip(held_uids[a][0], held_uids[b][0]))
+                est = build_kb._binary_sign_cos_estimate_py(held_uids[a][1], held_uids[b][1], dim)
+                bi = min(9, max(0, int(est * 10)))
+                if exact <= est + cal["upper_margins"][bi] + 1e-9:
+                    covered += 1
+                total += 1
+        self.assertGreaterEqual(covered / total, 0.90)
+
+        # Live rebuilt fde-router.json contains finite-sample conformal curve
+        fde = json.loads(Path("_ai_bundles/vecs/fde-router.json").read_text(encoding="utf-8"))
+        b1c = fde.get("b1_conformal") or {}
+        self.assertEqual(b1c.get("version"), 1)
+        self.assertEqual(b1c.get("alpha"), 0.01)
+        self.assertEqual(b1c.get("dim"), 256)
+        self.assertEqual(len(b1c.get("upper_margins") or []), 10)
+        self.assertEqual(len(b1c.get("lower_margins") or []), 10)
+        self.assertGreater(b1c.get("sample_count", 0), 1000)
+        # Bins with fewer than ceil(1/alpha)-1 = 99 samples must never dip below global_upper
+        for cnt, um in zip(b1c["bin_counts"], b1c["upper_margins"]):
+            if cnt < 99:
+                self.assertGreaterEqual(um, b1c["global_upper"])
+
+    def test_multi_facet_fde_decoupling_and_fde_router_facet_indexes(self):
+        self.assertEqual(build_kb.normalize_fde_facet_bucket("trap"), "trap")
+        self.assertEqual(build_kb.normalize_fde_facet_bucket("mistake"), "trap")
+        self.assertEqual(build_kb.normalize_fde_facet_bucket("problems"), "problems")
+        self.assertEqual(build_kb.normalize_fde_facet_bucket("chapter"), "concept")
+        self.assertEqual(build_kb.normalize_fde_facet_bucket("mastery"), "concept")
+
+        proj = build_kb.build_muvera_projections()
+        dim = build_kb.MRL_DIM
+        q_trap = [1.0 if i == 0 else 0.0 for i in range(dim)]
+        v_concept = [1.0 if i == 1 else 0.0 for i in range(dim)]
+        q_fde_b64, q_fde_sc = build_kb.compute_doc_muvera_fde([q_trap], proj)
+        q_fde = build_kb._decode_int8_b64_py(q_fde_b64, q_fde_sc)
+
+        # 300 concept vectors vs 4 trap vectors: pooled FDE suffers single-index dilution
+        pooled_vecs = [("concept", v_concept)] * 300 + [("trap", q_trap)] * 4
+        pooled_b64, pooled_sc = build_kb.compute_doc_muvera_fde([v for _, v in pooled_vecs], proj)
+        pooled_vec = build_kb._decode_int8_b64_py(pooled_b64, pooled_sc)
+        pooled_sim = sum(a * b for a, b in zip(q_fde, pooled_vec))
+
+        facet_fdes = build_kb.compute_facet_muvera_fdes(pooled_vecs, proj)
+        self.assertEqual(set(facet_fdes.keys()), {"concept", "trap"})
+        self.assertEqual(facet_fdes["concept"]["count"], 300)
+        self.assertEqual(facet_fdes["trap"]["count"], 4)
+
+        trap_vec = build_kb._decode_int8_b64_py(facet_fdes["trap"]["b"], facet_fdes["trap"]["s"])
+        trap_sim = sum(a * b for a, b in zip(q_fde, trap_vec))
+        self.assertLess(pooled_sim, 0.35, f"Expected pooled FDE to suffer dilution, got {pooled_sim}")
+        self.assertGreater(trap_sim, 0.85, f"Expected decoupled trap FDE to eliminate dilution, got {trap_sim}")
+
+        # Live fde-router.json exposes facet_indexes
+        fde = json.loads(Path("_ai_bundles/vecs/fde-router.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(fde.get("version", 0), 8)
+        fidx = fde.get("facet_indexes") or {}
+        for bucket in build_kb.FDE_FACET_BUCKETS:
+            self.assertIn(bucket, fidx)
+            self.assertIsInstance(fidx[bucket], list)
+        self.assertGreater(len(fidx["concept"]), 0)
+
+    def test_pca_halfspace_tree_builder_and_live_shards(self):
+        # Small shards (< min_vecs=48) must skip pca_tree emission
+        dim = build_kb.MRL_DIM
+        small_vecs = []
+        for i in range(20):
+            v = [1.0 if d == (i % dim) else 0.0 for d in range(dim)]
+            b64, sc = build_kb.quantize_int8_b64(v)
+            small_vecs.append({"f": "concept", "b": b64, "s": sc})
+        self.assertIsNone(build_kb.build_shard_pca_tree(small_vecs, min_vecs=48))
+
+        # Large clustered shard (>= 192 vecs) builds a 4-level 16-leaf balanced PCA tree
+        rng = build_kb.random.Random(314)
+        centers = []
+        for c in range(8):
+            raw_c = [1.0 if (d // 16) == c else (0.05 * rng.gauss(0.0, 1.0)) for d in range(dim)]
+            n_c = sum(x * x for x in raw_c) ** 0.5
+            centers.append([x / n_c for x in raw_c])
+
+        vec_recs = []
+        for i in range(240):
+            ctr = centers[i % len(centers)]
+            v = [ctr[d] + 0.04 * rng.gauss(0.0, 1.0) for d in range(dim)]
+            nv = sum(x * x for x in v) ** 0.5
+            unit_v = [x / nv for x in v]
+            b64, sc = build_kb.quantize_int8_b64(unit_v)
+            vec_recs.append({"f": "chapter", "b": b64, "s": sc})
+
+        tree = build_kb.build_shard_pca_tree(vec_recs, max_depth=4, min_vecs=48, min_leaf_size=12)
+        self.assertIsInstance(tree, dict)
+        self.assertEqual(tree["version"], 1)
+        self.assertEqual(tree["dim"], dim)
+        self.assertEqual(tree["vec_count"], 240)
+        self.assertTrue(8 <= tree["leaf_count"] <= 16)
+        self.assertEqual(tree["max_depth"], 4)
+        self.assertEqual(len(tree["basis"]), tree["subspace_k"])
+
+        seen_indices = []
+
+        def walk_leaves(node, depth=0):
+            if node["leaf"]:
+                seen_indices.extend(node["idx"])
+                self.assertGreaterEqual(len(node["idx"]), 12)
+                self.assertGreaterEqual(node["cMax"], node["cMin"])
+                return [depth]
+            self.assertLessEqual(node["lMin"], node["lMax"])
+            self.assertLessEqual(node["rMin"], node["rMax"])
+            return walk_leaves(node["left"], depth + 1) + walk_leaves(node["right"], depth + 1)
+
+        depths = walk_leaves(tree["root"])
+        self.assertEqual(len(depths), tree["leaf_count"])
+        self.assertEqual(max(depths), 4)
+        self.assertEqual(sorted(seen_indices), list(range(240)))
+
+        # Verify rebuilt live large general shards include balanced pca_tree
+        for shard_name in ("compendiums", "patterns", "distilled"):
+            sh = json.loads(Path(f"_ai_bundles/vecs/general/{shard_name}.json").read_text(encoding="utf-8"))
+            self.assertGreaterEqual(len(sh.get("vecs") or []), 48)
+            pt = sh.get("pca_tree") or {}
+            self.assertEqual(pt.get("version"), 1)
+            self.assertEqual(pt.get("vec_count"), len(sh["vecs"]))
+            self.assertTrue(8 <= pt.get("leaf_count", 0) <= 16)
+
 
 if __name__ == "__main__":
     unittest.main()

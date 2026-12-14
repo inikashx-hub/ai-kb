@@ -11,6 +11,9 @@ import {
   decodeBinarySignWords,
   encodeBinarySignB64,
   packBinarySignWords,
+  calibratedBinaryErrorMargin,
+  prepareShardDocVecs,
+  queryPcaShardTree,
   buildMuveraProjectionTables,
   buildQueryMuveraFDE,
   centerNormalizeVec,
@@ -120,6 +123,16 @@ print(json.dumps({"raw": raw, "centered": c, "b1": m.pack_binary_sign_b64(c)}))
   const cosC = dotFloat(jsC, new Float32Array(pyC.centered));
   assert.ok(cosC > 0.99999, `Expected centered Python/JS cosine > 0.99999, got ${cosC}`);
   assert.equal(encodeBinarySignB64(packBinarySignWords(jsC)), pyC.b1);
+
+  // Split-conformal b1_conformal curve in live fde-router.json integrates cleanly with JS lookup
+  const b1c = fdeRouter.b1_conformal;
+  assert.ok(b1c && Array.isArray(b1c.upper_margins) && b1c.upper_margins.length === 10, 'fde-router.json should store 10-bin b1_conformal curve');
+  assert.equal(calibratedBinaryErrorMargin(0.35, 256, 0.24, b1c, 'upper'), b1c.upper_margins[3]);
+  assert.equal(calibratedBinaryErrorMargin(0.35, 256, 0.24, b1c, 'lower'), b1c.lower_margins[3]);
+
+  assert.ok(fdeRouter.facet_indexes && Array.isArray(fdeRouter.facet_indexes.concept), 'fde-router.json should expose facet_indexes.concept');
+  assert.ok(Array.isArray(fdeRouter.facet_indexes.trap) && Array.isArray(fdeRouter.facet_indexes.problems));
+  assert.ok(fdeRouter.facet_indexes.concept.length > 0);
 });
 
 test('selectStage1Shards & expandStage1GraphHops route topics, general shards, and respect topic lock', () => {
@@ -183,4 +196,24 @@ test('AI Studio 2-branch protocols & router URL extraction behave cleanly', () =
   const known = ['https://ex.com/p1.md', 'https://ex.com/p2.md', 'https://ex.com/p3.md'];
   const picked = extractUrlsFromRouterOutput('Selected U3 and U1 for final answer', known, 10);
   assert.deepEqual(picked, ['https://ex.com/p3.md', 'https://ex.com/p1.md']);
+});
+
+test('live compendiums.json pca_tree loads cleanly in JS and preserves zero false negatives', () => {
+  const compShard = JSON.parse(fs.readFileSync('_ai_bundles/vecs/general/compendiums.json', 'utf8'));
+  assert.ok(compShard.pca_tree && compShard.pca_tree.version === 1, 'compendiums.json must contain pca_tree');
+  assert.equal(compShard.pca_tree.vec_count, compShard.vecs.length);
+  assert.equal(compShard.pca_tree.leaf_count, 16);
+
+  const vecs = prepareShardDocVecs(compShard);
+  const qVec = vecs[0].d;
+  let fn = 0;
+  for (const tau of [0.24, 0.35, 0.45]) {
+    const res = queryPcaShardTree(compShard, [qVec], tau);
+    assert.equal(res.used, true);
+    assert.equal(res.totalVecs, vecs.length);
+    for (let i = 0; i < vecs.length; i++) {
+      if (dotFloat(qVec, vecs[i].d) >= tau && !res.activeMask[i]) fn++;
+    }
+  }
+  assert.equal(fn, 0);
 });

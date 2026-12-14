@@ -224,6 +224,8 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       outcome: u.outcome || "",
       viaGraph: Boolean(u.viaGraph),
       graphReason: u.graphReason || "",
+      viaBridge: Boolean(u.viaBridge),
+      bridgeReason: u.bridgeReason || "",
       matchedQuestions: (u.matchedQs || []).slice(0, 4).map((m) => m.q),
     }));
     const results = topFused.map((c, idx) => ({
@@ -246,6 +248,8 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       spikeFlagged: Boolean(c.spikeFlagged),
       viaGraph: Boolean(c.viaGraph),
       graphReason: c.graphReason || "",
+      viaBridge: Boolean(c.viaBridge),
+      bridgeReason: c.bridgeReason || "",
       llmVerified: Boolean(c.llmVerified),
       retrievalLayer: out.retrievalLabel,
       hits: (c.hits || []).slice(0, 6),
@@ -265,6 +269,8 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         totalScanned: out.totalScanned,
         graphExpandedShards: out.graphTopicSet.size + out.graphGenSet.size,
         graphEdgeReasons: out.graphEdgeReasons || {},
+        bridgeExpandedShards: (out.bridgeTopicSet?.size || 0) + (out.bridgeGenSet?.size || 0),
+        bridgeReasons: out.bridgeReasons || {},
         siftMaxStats: out.siftMaxStats,
         finalFilter: {
           used: Boolean(out.filterInfo.used),

@@ -155,6 +155,13 @@ import {
   enrichWorkerTasksWithCoordinatorGrounding,
 } from "./lib/project-core.mjs";
 import {
+  buildStudyChatSnippet,
+  chunkStudyThreadForSearch,
+  normalizeChatOrganization,
+  normalizeChatTags,
+  searchStudyChatsHybrid,
+} from "./lib/study-chats-core.mjs";
+import {
   DEFAULT_QBAT_CONFIG,
   normalizeQbatConfig,
   resolveQbatPolicyForRole,
@@ -602,6 +609,7 @@ const PROJECT_INST_KEY = "ai_kb_project_inst_v1";
 const PROJECT_MEMORY_KEY = "ai_kb_project_memory_v1";
 const PROJECT_MEMORY_ENTRIES_KEY = "ai_kb_project_memory_entries_v1";
 const PROJECT_THREADS_KEY = "ai_kb_project_threads_v1";
+const PROJECT_STUDY_CHAT_ARCHIVE_KEY = "ai_kb_study_chat_archive_v1";
 const PROJECT_PINS_KEY = "ai_kb_project_pins_v1";
 const PROJECT_ARTIFACTS_KEY = "ai_kb_project_artifacts_v1";
 const PROJECT_BTW_MODE_KEY = "ai_kb_project_btw_ephemeral_v1";
@@ -4931,6 +4939,9 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     targetTopics,
     graphTopicSet,
     graphGenSet,
+    bridgeTopicSet,
+    bridgeGenSet,
+    matchedBridgeKeys,
     siftBatch,
     candidates,
     filterInfo,
@@ -5052,12 +5063,20 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
   }
 
   const graphAddedTotal = graphTopicSet.size + graphGenSet.size;
+  const bridgeAddedTotal = (bridgeTopicSet?.size || 0) + (bridgeGenSet?.size || 0);
+  const bridgeKeySummary = Array.isArray(matchedBridgeKeys) && matchedBridgeKeys.length
+    ? ` · O(1) bridge (${matchedBridgeKeys.slice(0, 2).join(", ")})`
+    : "";
+  const bridgeShardSummary = bridgeAddedTotal ? `, ${bridgeAddedTotal} via O(1) bridge` : "";
+  const bridgeFastSummary = bridgeAddedTotal
+    ? ` (+${bridgeAddedTotal} O(1) bridge)`
+    : bridgeKeySummary;
   st.textContent = embedErrMsg
     ? embedErrMsg
     : (
         queryVecs
-          ? `MUVERA Stage 1 (${targetTopics.length} topic shards${graphAddedTotal ? `, ${graphAddedTotal} via 1-hop graph` : ""}) + SiftMax (${siftBatch.stats.refined} refined · ${siftBatch.stats.pruned} pruned) + RRF (${candidates.length} matches)${filterInfo.used ? ` · Final filter: ${filterInfo.model}@HIGH` : ""}`
-          : `BM25F across ${targetTopics.length} topic shard(s)${graphAddedTotal ? ` (+${graphAddedTotal} 1-hop graph)` : ""} · ${candidates.length} matches — tap Deep Search for SiftMax Chamfer`
+          ? `MUVERA Stage 1 (${targetTopics.length} topic shards${graphAddedTotal ? `, ${graphAddedTotal} via 1-hop graph` : ""}${bridgeShardSummary})${!bridgeAddedTotal ? bridgeKeySummary : ""} + SiftMax (${siftBatch.stats.refined} refined · ${siftBatch.stats.pruned} pruned) + RRF (${candidates.length} matches)${filterInfo.used ? ` · Final filter: ${filterInfo.model}@HIGH` : ""}`
+          : `BM25F across ${targetTopics.length} topic shard(s)${graphAddedTotal ? ` (+${graphAddedTotal} 1-hop graph)` : ""}${bridgeFastSummary} · ${candidates.length} matches — tap Deep Search for SiftMax Chamfer`
       );
 
   root.innerHTML = "";
@@ -5175,7 +5194,7 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
   const pinSet = loadPinnedSourceIds();
   const fullCatalog = getFullLibraryCatalog();
 
-  candidates.slice(0, 30).forEach(({ it, chamfer, hits, matchedQs, vecReason, llmVerified, viaGraph, graphReason, spikeFlagged }, candIdx) => {
+  candidates.slice(0, 30).forEach(({ it, chamfer, hits, matchedQs, vecReason, llmVerified, viaGraph, graphReason, viaBridge, bridgeReason, spikeFlagged }, candIdx) => {
     const isSel = selectedExtraUrls.has(it.url);
     const cduInfo = cduByUrl.get(it.url);
     const pinTarget = resolveLibraryPinTargetForKbResult(it, fullCatalog);
@@ -5189,6 +5208,7 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
       `<span class="meta-tag">${escapeHtml(it.kind)}</span>`,
       it.outcome ? `<span class="meta-tag">${escapeHtml(it.outcome)}</span>` : "",
       cduInfo ? `<span class="meta-tag accent" title="Adjacent chapter parts form a Coherent Document Unit">CDU p${cduInfo.partRange[0]}–${cduInfo.partRange[1]}</span>` : "",
+      viaBridge ? `<span class="meta-tag accent" title="${escapeHtml(bridgeReason || "O(1) Entity-to-Shard Bridge")}">O(1) bridge</span>` : "",
       viaGraph ? `<span class="meta-tag accent" title="${escapeHtml(graphReason || "1-hop semantic graph expansion")}">1-hop graph</span>` : "",
       llmVerified ? `<span class="meta-tag hit">Flash-Lite Verified</span>` : "",
       vecReason ? `<span class="meta-tag hit">${escapeHtml(vecReason)} (${chamfer.toFixed(2)})</span>` : "",
@@ -5967,6 +5987,7 @@ const sandboxRunnerDraft = {
 };
 let tutorMobilePane = "chat";
 let tutorOverviewFilter = "all"; // "all" | "active" | "resolved"
+let tutorThreadFolderFilter = "all";
 let tutorEditingNodeId = "";
 let tutorPastingNodeId = "";
 let tutorSideOpen = false;
@@ -5985,6 +6006,16 @@ let tutorLibFilter = "all";
 let tutorLibOrigin = "all";
 let tutorLibQuery = "";
 let tutorLibPreviewItemId = "";
+let tutorChatSubjectFilter = "all";
+let tutorChatFolderFilter = "all";
+let tutorChatArchiveFilter = "all";
+let tutorChatOrgOpen = false;
+let tutorChatOrgTargetId = "";
+let tutorCloudStudyChatsCache = [];
+let tutorCloudStudyChatSearchOut = null;
+let tutorCloudStudyChatSearchTimer = null;
+let tutorStudyChatStats = null;
+let tutorStudyChatRenderSeq = 0;
 let activeArtifactBridgeNonce = "";
 let activeArtifactIframe = null;
 let artifactQuizTimerHandle = null;
@@ -7078,6 +7109,63 @@ function savePinnedSourceIds(pinSet) {
   scheduleEdgeWorkspaceSync();
 }
 
+function loadStudyChatArchiveMap() {
+  try {
+    const raw = JSON.parse(safeGet(PROJECT_STUDY_CHAT_ARCHIVE_KEY, "{}"));
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveStudyChatArchiveMap(map) {
+  const entries = Object.entries(map && typeof map === "object" ? map : {})
+    .filter(([, th]) => th && th.id)
+    .sort((a, b) => String(b[1]?.updatedAt || "").localeCompare(String(a[1]?.updatedAt || "")))
+    .slice(0, 120);
+  safeSet(PROJECT_STUDY_CHAT_ARCHIVE_KEY, JSON.stringify(Object.fromEntries(entries)));
+}
+
+function upsertThreadsToLocalArchive(threads = []) {
+  const arr = Array.isArray(threads) ? threads : [];
+  if (!arr.length) return;
+  const archive = loadStudyChatArchiveMap();
+  let changed = false;
+  for (const th of arr) {
+    if (!th || !th.id) continue;
+    const normOrg = normalizeChatOrganization({}, th);
+    archive[th.id] = ensureThreadSchema({ ...th, org: normOrg }, todayIso());
+    changed = true;
+  }
+  if (changed) saveStudyChatArchiveMap(archive);
+}
+
+function getAllLocalStudyChats() {
+  const active = loadProjectThreads();
+  const archive = loadStudyChatArchiveMap();
+  const merged = new Map();
+  for (const th of Object.values(archive)) {
+    if (th?.id) {
+      merged.set(th.id, ensureThreadSchema({ ...th, org: normalizeChatOrganization({}, th) }, todayIso()));
+    }
+  }
+  for (const th of active) {
+    if (th?.id) {
+      merged.set(th.id, ensureThreadSchema({ ...th, org: normalizeChatOrganization({}, th) }, todayIso()));
+    }
+  }
+  return Array.from(merged.values());
+}
+
+function getArchivedStudyChatsForSync(limit = 40) {
+  const activeIds = new Set(loadProjectThreads().map(t => t.id));
+  const archive = loadStudyChatArchiveMap();
+  return Object.values(archive)
+    .filter(th => th?.id && !activeIds.has(th.id))
+    .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))
+    .slice(0, limit);
+}
+
 function loadProjectThreads() {
   if (Array.isArray(tutorThreadsCache) && tutorThreadsCache.length) {
     return tutorThreadsCache;
@@ -7092,7 +7180,9 @@ function loadProjectThreads() {
 }
 
 function saveProjectThreads(threads, activeId) {
-  tutorThreadsCache = ensureCoordinatorThread(threads, todayIso()).slice(0, 24);
+  const allEnsured = ensureCoordinatorThread(threads, todayIso());
+  upsertThreadsToLocalArchive(allEnsured);
+  tutorThreadsCache = allEnsured.slice(0, 24);
   safeSet(PROJECT_THREADS_KEY, JSON.stringify(tutorThreadsCache));
   if (activeId) safeSet("ai_kb_project_active_thread", activeId);
   scheduleEdgeWorkspaceSync();
@@ -7321,10 +7411,16 @@ function applyMergedCloudPayloadToLocal(cloud = {}) {
         cloud.workspaceVault
       );
     }
+    if (cloud.studyChatStats && typeof cloud.studyChatStats === "object") {
+      tutorStudyChatStats = cloud.studyChatStats;
+    }
   } finally {
     suppressEdgeSync = false;
   }
   applyActiveDomainPackToUi({ skipSwitchChecks: true });
+  if (isEdgeAuthActive()) {
+    void refreshCloudStudyChatsList({ quiet: true });
+  }
 }
 
 async function syncNotesToEdgeVault(notes) {
@@ -7388,6 +7484,7 @@ async function pushEdgeWorkspaceSync({ force = false, silent = true } = {}) {
         activeThreadId: activeId,
         customNotes: loadCustomLibraryNotes(),
         threads,
+        studyChats: getArchivedStudyChatsForSync(40),
         replaceThreads: true,
         artifacts: loadCustomArtifacts(),
         artifactStates: loadArtifactStates(),
@@ -7418,8 +7515,12 @@ async function pushEdgeWorkspaceSync({ force = false, silent = true } = {}) {
     }
 
     edgeRevision = Number(res.data?.revision || edgeRevision);
+    if (res.data?.studyChatStats && typeof res.data.studyChatStats === "object") {
+      tutorStudyChatStats = res.data.studyChatStats;
+    }
     renderTutorRoutingPopover();
     refreshTutorStatusSummary();
+    if (tutorLibraryOpen && tutorLibFilter === "chats") renderTutorLibraryHub();
     void syncProactiveTelemetryToEdge();
     if (!silent) setEdgeAuthNotice(`Synced workspace at revision ${edgeRevision}.`, "ok");
     return { ok: true, revision: edgeRevision };
@@ -7498,11 +7599,49 @@ function handleEdgeWsMessage(raw) {
     const target = threads.find(t => t.id === msg.threadId);
     if (target) {
       target.pinned = Boolean(msg.pinned);
+      target.org = normalizeChatOrganization({ ...(target.org || {}), pinned: Boolean(msg.pinned) }, target);
       suppressEdgeSync = true;
       try { replaceThreadInCache(target); } finally { suppressEdgeSync = false; }
       renderTutorSidebar();
       renderTutorConversation();
+      if (tutorLibraryOpen && tutorLibFilter === "chats") renderTutorLibraryHub();
     }
+    return;
+  }
+
+  if (msg.type === "study_chat_organized" && msg.threadId) {
+    if (msg.revision) edgeRevision = Math.max(edgeRevision, Number(msg.revision));
+    const archive = loadStudyChatArchiveMap();
+    if (archive[msg.threadId]) {
+      archive[msg.threadId].title = msg.title || archive[msg.threadId].title;
+      archive[msg.threadId].org = normalizeChatOrganization(msg.org || {}, archive[msg.threadId]);
+      archive[msg.threadId].pinned = archive[msg.threadId].org.pinned;
+      saveStudyChatArchiveMap(archive);
+    }
+    const threads = loadProjectThreads();
+    const tTarget = threads.find(t => t.id === msg.threadId);
+    if (tTarget) {
+      tTarget.title = msg.title || tTarget.title;
+      tTarget.org = normalizeChatOrganization(msg.org || {}, tTarget);
+      tTarget.pinned = tTarget.org.pinned;
+      suppressEdgeSync = true;
+      try { replaceThreadInCache(tTarget); } finally { suppressEdgeSync = false; }
+    }
+    void refreshCloudStudyChatsList({ quiet: true });
+    renderTutorSidebar();
+    if (tutorLibraryOpen && tutorLibFilter === "chats") renderTutorLibraryHub();
+    return;
+  }
+
+  if (msg.type === "study_chat_deleted" && msg.threadId) {
+    if (msg.revision) edgeRevision = Math.max(edgeRevision, Number(msg.revision));
+    const archive = loadStudyChatArchiveMap();
+    if (archive[msg.threadId]) {
+      delete archive[msg.threadId];
+      saveStudyChatArchiveMap(archive);
+    }
+    tutorCloudStudyChatsCache = tutorCloudStudyChatsCache.filter(c => c.threadId !== msg.threadId);
+    if (tutorLibraryOpen && tutorLibFilter === "chats") renderTutorLibraryHub();
     return;
   }
 
@@ -10343,7 +10482,9 @@ async function toggleThreadPin(threadId, explicitPinned = null) {
   if (!target || target.role === "coordinator") return;
   const nextPinned = typeof explicitPinned === "boolean" ? explicitPinned : !Boolean(target.pinned);
   target.pinned = nextPinned;
+  target.org = normalizeChatOrganization({ ...(target.org || {}), pinned: nextPinned }, target);
   target.updatedAt = todayIso();
+  upsertThreadsToLocalArchive([target]);
 
   if (isEdgeAuthActive()) {
     suppressEdgeSync = true;
@@ -10367,6 +10508,7 @@ async function toggleThreadPin(threadId, explicitPinned = null) {
 
   renderTutorSidebar();
   renderTutorConversation();
+  if (tutorLibraryOpen && tutorLibFilter === "chats") renderTutorLibraryHub();
 }
 
 function renderTutorAlertsUi() {
@@ -11384,6 +11526,8 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
           spikeFlagged: Boolean(u.spikeFlagged),
           viaGraph: Boolean(u.viaGraph),
           graphReason: u.graphReason || "",
+          viaBridge: Boolean(u.viaBridge),
+          bridgeReason: u.bridgeReason || "",
           hits: Array.isArray(u.hits) ? u.hits.slice(0, 8) : [],
           hooks: Array.isArray(u.hooks) ? u.hooks.slice(0, 6) : [],
           archetypes: Array.isArray(u.archetypes) ? u.archetypes.slice(0, 6) : [],
@@ -11565,7 +11709,7 @@ function renderTutorSidebar() {
     });
   }
 
-  // Overview filter buttons
+  // Overview filter buttons & Subject/Folder filter
   document.querySelectorAll("#tutorOverviewFilter .seg-btn").forEach(b => {
     const active = b.dataset.filter === tutorOverviewFilter;
     b.classList.toggle("active", active);
@@ -11574,12 +11718,46 @@ function renderTutorSidebar() {
 
   // Coordinator + Grouped Worker Thread Overview
   const { threads, activeId } = getTutorThreadsState();
-  const runningIds = getRunningThreadIdSet(threads);
-  const overview = organizeThreadOverview(threads, runningIds);
+  const visibleThreads = threads.filter(th => {
+    if (th.role === "coordinator") return true;
+    const org = normalizeChatOrganization({}, th);
+    return !org.archived || th.id === activeId;
+  });
+
+  const folderFilterSel = document.getElementById("tutorThreadFolderFilter");
+  const folderOptions = Array.from(
+    new Set(
+      visibleThreads.map(th => {
+        const org = normalizeChatOrganization({}, th);
+        return `${org.subject}::${org.folder}`;
+      })
+    )
+  ).sort();
+  if (folderFilterSel) {
+    const curVal = tutorThreadFolderFilter;
+    folderFilterSel.innerHTML = `<option value="all">All Subjects &amp; Folders</option>` +
+      folderOptions.map(k => {
+        const [s, f] = k.split("::");
+        const lbl = f && f !== s ? `${s} / ${f}` : s;
+        return `<option value="${escapeHtml(k)}">${escapeHtml(lbl)}</option>`;
+      }).join("");
+    folderFilterSel.value = folderOptions.includes(curVal) ? curVal : "all";
+    tutorThreadFolderFilter = folderFilterSel.value;
+  }
+
+  const runningIds = getRunningThreadIdSet(visibleThreads);
+  const folderScopedThreads = tutorThreadFolderFilter === "all"
+    ? visibleThreads
+    : visibleThreads.filter(th => {
+        if (th.role === "coordinator") return true;
+        const org = normalizeChatOrganization({}, th);
+        return `${org.subject}::${org.folder}` === tutorThreadFolderFilter;
+      });
+  const overview = organizeThreadOverview(folderScopedThreads, runningIds);
   const countEl = document.getElementById("tutorThreadCount");
   if (countEl) {
     const runN = runningIds.size;
-    countEl.textContent = runN > 0 ? `${runN} running · ${threads.length}` : String(threads.length);
+    countEl.textContent = runN > 0 ? `${runN} running · ${visibleThreads.length}` : String(visibleThreads.length);
   }
   const reduceBtn = document.getElementById("tutorReduceWorkerBtn");
   if (reduceBtn) {
@@ -11600,14 +11778,18 @@ function renderTutorSidebar() {
       const effStatus = isRunning ? "running" : th.status;
       const stMeta = THREAD_STATUS_META[effStatus] || THREAD_STATUS_META.idle;
       const turnCount = getActiveThreadNodes(th).length;
+      const org = normalizeChatOrganization({}, th);
       btn.className = "tutor-thread-btn" + (th.id === activeId ? " active" : "") + (th.pinned ? " pinned" : "") + (th.unread && th.id !== activeId ? " unread" : "");
       const statusTxt = th.role === "coordinator"
         ? (isBgJob ? "Coordinator · Bg Job" : "Coordinator")
         : (isBgJob ? "Bg Job" : stMeta.shortLabel);
       const pinMeta = th.pinned ? "Pinned · " : "";
+      const orgPart = th.role !== "coordinator" && org.subject !== "General"
+        ? ` · ${org.subject}${org.folder && org.folder !== "General" ? `/${org.folder}` : ""}`
+        : (th.role !== "coordinator" && org.folder && org.folder !== "General" ? ` · ${org.folder}` : "");
       btn.innerHTML = `
         <span class="tutor-thread-title">${escapeHtml(th.title)}</span>
-        <span class="tutor-thread-meta tabular">${pinMeta}${escapeHtml(statusTxt)} · ${turnCount} msg${th.unread && th.id !== activeId ? " · New" : ""}</span>`;
+        <span class="tutor-thread-meta tabular">${pinMeta}${escapeHtml(statusTxt)}${escapeHtml(orgPart)} · ${turnCount} msg${th.unread && th.id !== activeId ? " · New" : ""}</span>`;
       btn.onclick = () => {
         if (th.unread) {
           th.unread = false;
@@ -12066,6 +12248,591 @@ async function openLibraryItemPreview(item) {
   }
 }
 
+function buildCombinedStudyChatsList() {
+  const byId = new Map();
+  for (const th of getAllLocalStudyChats()) {
+    const org = normalizeChatOrganization({}, th);
+    const activeNodes = getActiveThreadNodes(th);
+    const firstQ = activeNodes.find(n => n.role === "user")?.text || "";
+    const lastA = [...activeNodes].reverse().find(n => n.role !== "user")?.text || "";
+    const excerpt = buildStudyChatSnippet(org.notes || lastA || firstQ || th.title, "", 220);
+    byId.set(th.id, {
+      threadId: th.id,
+      title: th.title || "Study Chat",
+      role: th.role || "worker",
+      status: th.status || "idle",
+      subject: org.subject,
+      folder: org.folder,
+      tags: org.tags,
+      pinned: org.pinned,
+      archived: org.archived,
+      notes: org.notes,
+      turnCount: activeNodes.length,
+      updatedAt: th.updatedAt || "",
+      matchedSnippet: excerpt,
+      retrievalLayer: "Local Index",
+      localThread: th,
+    });
+  }
+  for (const ch of tutorCloudStudyChatsCache) {
+    if (!ch || !ch.threadId) continue;
+    const prev = byId.get(ch.threadId);
+    byId.set(ch.threadId, {
+      ...(prev || {}),
+      ...ch,
+      matchedSnippet: prev?.matchedSnippet || ch.notes || `Study chat in ${ch.subject} / ${ch.folder}`,
+      retrievalLayer: "Cloudflare · Edge Index",
+      localThread: prev?.localThread || null,
+    });
+  }
+  return Array.from(byId.values()).sort((a, b) =>
+    Number(b.pinned) - Number(a.pinned) || String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))
+  );
+}
+
+async function refreshCloudStudyChatsList({ quiet = true } = {}) {
+  if (!isEdgeAuthActive()) return null;
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.chatsUrl) return null;
+  try {
+    const res = await edgeFetchJson(`${endpoints.chatsUrl}?limit=120`);
+    if (res.ok && Array.isArray(res.data?.chats)) {
+      tutorCloudStudyChatsCache = res.data.chats;
+      if (res.data.stats) tutorStudyChatStats = res.data.stats;
+      if (tutorLibraryOpen && tutorLibFilter === "chats") renderTutorLibraryHub();
+      return res.data;
+    }
+  } catch (err) {
+    if (!quiet) console.warn("Study chats fetch failed:", err);
+  }
+  return null;
+}
+
+async function runCloudStudyChatSearch(rawQuery = tutorLibQuery) {
+  if (!isEdgeAuthActive()) {
+    tutorCloudStudyChatSearchOut = null;
+    return null;
+  }
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.chatSearchUrl) return null;
+  const q = String(rawQuery || "").trim();
+  const subj = tutorChatSubjectFilter;
+  const fld = tutorChatFolderFilter;
+  const archMode = tutorChatArchiveFilter === "pinned" ? "all" : tutorChatArchiveFilter;
+  const pinOnly = tutorChatArchiveFilter === "pinned";
+  try {
+    const res = await edgeFetchJson(endpoints.chatSearchUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: q,
+        subject: subj === "all" ? "" : subj,
+        folder: fld === "all" ? "" : fld,
+        archivedFilter: archMode,
+        pinnedOnly: pinOnly,
+        topK: 30,
+        rerank: false,
+      }),
+    });
+    if (res.ok && Array.isArray(res.data?.hits)) {
+      tutorCloudStudyChatSearchOut = {
+        query: q,
+        subject: subj,
+        folder: fld,
+        archiveFilter: tutorChatArchiveFilter,
+        retrievalLabel: res.data.retrievalLabel || "FTS5 + BM25F",
+        hits: res.data.hits,
+        stats: res.data.stats || null,
+      };
+      if (res.data.stats) tutorStudyChatStats = res.data.stats;
+      if (tutorLibraryOpen && tutorLibFilter === "chats") {
+        void renderTutorStudyChatsGrid(buildCombinedStudyChatsList());
+      }
+      return tutorCloudStudyChatSearchOut;
+    }
+  } catch {}
+  return null;
+}
+
+function scheduleCloudStudyChatSearch() {
+  if (tutorCloudStudyChatSearchTimer) clearTimeout(tutorCloudStudyChatSearchTimer);
+  if (!isEdgeAuthActive()) return;
+  tutorCloudStudyChatSearchTimer = setTimeout(() => {
+    tutorCloudStudyChatSearchTimer = null;
+    void runCloudStudyChatSearch(tutorLibQuery);
+  }, 220);
+}
+
+async function fetchFullStudyChatThread(threadId) {
+  const local = getAllLocalStudyChats().find(t => t.id === threadId);
+  if (local) return local;
+  if (!isEdgeAuthActive()) return null;
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.chatItemUrl) return null;
+  try {
+    const res = await edgeFetchJson(endpoints.chatItemUrl(threadId));
+    if (res.ok && res.data?.chat?.thread) {
+      upsertThreadsToLocalArchive([res.data.chat.thread]);
+      return res.data.chat.thread;
+    }
+  } catch {}
+  return null;
+}
+
+async function openOrganizeStudyChatBox(threadOrId) {
+  const tid = typeof threadOrId === "string" ? threadOrId : threadOrId?.id || threadOrId?.threadId || "";
+  if (!tid) return;
+  const target = (typeof threadOrId === "object" && threadOrId?.nodes ? threadOrId : null) ||
+    (await fetchFullStudyChatThread(tid));
+  const listSummary = buildCombinedStudyChatsList().find(c => c.threadId === tid);
+  const org = normalizeChatOrganization(
+    listSummary
+      ? {
+          subject: listSummary.subject,
+          folder: listSummary.folder,
+          tags: listSummary.tags,
+          archived: listSummary.archived,
+          pinned: listSummary.pinned,
+          notes: listSummary.notes,
+        }
+      : {},
+    target || {}
+  );
+
+  tutorLibraryOpen = true;
+  tutorLibFilter = "chats";
+  tutorChatOrgOpen = true;
+  tutorChatOrgTargetId = tid;
+  renderTutorLibraryHub();
+
+  const idInp = document.getElementById("tutorChatOrgThreadId");
+  const titleInp = document.getElementById("tutorChatOrgTitleInput");
+  const subjInp = document.getElementById("tutorChatOrgSubjectInput");
+  const folderInp = document.getElementById("tutorChatOrgFolderInput");
+  const tagsInp = document.getElementById("tutorChatOrgTagsInput");
+  const notesInp = document.getElementById("tutorChatOrgNotesInput");
+  const pinChk = document.getElementById("tutorChatOrgPinnedCheck");
+  const archChk = document.getElementById("tutorChatOrgArchivedCheck");
+  const statusEl = document.getElementById("tutorChatOrgStatus");
+  if (idInp) idInp.value = tid;
+  if (titleInp) titleInp.value = target?.title || listSummary?.title || "Study Chat";
+  if (subjInp) subjInp.value = org.subject || "General";
+  if (folderInp) folderInp.value = org.folder || "General";
+  if (tagsInp) tagsInp.value = (org.tags || []).join(", ");
+  if (notesInp) notesInp.value = org.notes || "";
+  if (pinChk) pinChk.checked = Boolean(org.pinned);
+  if (archChk) archChk.checked = Boolean(org.archived);
+  if (statusEl) statusEl.classList.add("hidden");
+  titleInp?.focus();
+}
+
+async function saveStudyChatOrganizationForm() {
+  const tid = String(document.getElementById("tutorChatOrgThreadId")?.value || tutorChatOrgTargetId || "").trim();
+  if (!tid) return;
+  const title = String(document.getElementById("tutorChatOrgTitleInput")?.value || "").trim() || "Study Chat";
+  const subject = String(document.getElementById("tutorChatOrgSubjectInput")?.value || "").trim() || "General";
+  const folder = String(document.getElementById("tutorChatOrgFolderInput")?.value || "").trim() || "General";
+  const tags = normalizeChatTags(document.getElementById("tutorChatOrgTagsInput")?.value || "");
+  const notes = String(document.getElementById("tutorChatOrgNotesInput")?.value || "").trim().slice(0, 240);
+  const pinned = Boolean(document.getElementById("tutorChatOrgPinnedCheck")?.checked);
+  const archived = Boolean(document.getElementById("tutorChatOrgArchivedCheck")?.checked);
+  const statusEl = document.getElementById("tutorChatOrgStatus");
+
+  let threadObj = await fetchFullStudyChatThread(tid);
+  const nextOrg = normalizeChatOrganization({ subject, folder, tags, notes, pinned, archived }, threadObj || {});
+  if (threadObj) {
+    threadObj = {
+      ...threadObj,
+      title: title.slice(0, 180),
+      pinned: nextOrg.pinned,
+      updatedAt: todayIso(),
+      org: nextOrg,
+    };
+    upsertThreadsToLocalArchive([threadObj]);
+    const activeThreads = loadProjectThreads();
+    const idx = activeThreads.findIndex(t => t.id === tid);
+    if (idx >= 0) {
+      activeThreads[idx] = threadObj;
+      saveProjectThreads(activeThreads);
+    }
+  }
+
+  if (isEdgeAuthActive()) {
+    const endpoints = getUnifiedEdgeEndpoints();
+    if (endpoints?.chatOrganizeUrl) {
+      try {
+        const res = await edgeFetchJson(endpoints.chatOrganizeUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            threadId: tid,
+            title,
+            subject: nextOrg.subject,
+            folder: nextOrg.folder,
+            tags: nextOrg.tags,
+            notes: nextOrg.notes,
+            pinned: nextOrg.pinned,
+            archived: nextOrg.archived,
+            thread: threadObj || undefined,
+          }),
+        });
+        if (res.ok) {
+          if (res.data?.revision) edgeRevision = Number(res.data.revision);
+          if (res.data?.stats) tutorStudyChatStats = res.data.stats;
+          void refreshCloudStudyChatsList({ quiet: true });
+        }
+      } catch {}
+    }
+  }
+
+  if (statusEl) {
+    statusEl.textContent = "Saved organization ✓";
+    statusEl.className = "meta ok-txt";
+  }
+  tutorCloudStudyChatSearchOut = null;
+  renderTutorSidebar();
+  renderTutorConversation();
+  renderTutorLibraryHub();
+}
+
+async function openStudyChatFromLibrary(chatItem) {
+  if (!chatItem?.threadId) return;
+  const thread = await fetchFullStudyChatThread(chatItem.threadId);
+  if (!thread) return;
+  const threads = loadProjectThreads();
+  const existsIdx = threads.findIndex(t => t.id === thread.id);
+  const updatedList = existsIdx >= 0
+    ? threads.map((t, i) => (i === existsIdx ? thread : t))
+    : [threads[0], thread, ...threads.slice(1).filter(t => t.id !== thread.id)].filter(Boolean);
+  saveProjectThreads(updatedList, thread.id);
+  tutorEditingNodeId = "";
+  tutorPastingNodeId = "";
+  tutorSteerOpen = false;
+  tutorLibraryOpen = false;
+  renderTutorAll();
+  if (window.innerWidth <= 1080) setTutorMobilePane("chat");
+}
+
+async function pinStudyChatAsContext(chatItem, btnEl = null) {
+  if (!chatItem?.threadId) return;
+  const pinId = `chat-ctx-${chatItem.threadId}`;
+  const cur = loadPinnedSourceIds();
+  const willPin = !cur.has(pinId);
+  if (willPin) {
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "Loading...";
+    }
+    const thread = chatItem.localThread || (await fetchFullStudyChatThread(chatItem.threadId));
+    let bodyText = "";
+    if (thread) {
+      const nodes = getActiveThreadNodes(thread).slice(-6);
+      bodyText = nodes
+        .map(n => `${n.role === "user" ? "User" : "Assistant"}: ${String(n.text || "").trim()}`)
+        .join("\n\n");
+    }
+    if (!bodyText) {
+      bodyText = (chatItem.matchedExcerpts || [chatItem.matchedSnippet]).filter(Boolean).join("\n\n");
+    }
+    savePinnedLibraryCacheEntry(
+      {
+        id: pinId,
+        title: `Study Chat: ${chatItem.title}`,
+        originLabel: "Study Chat",
+        kindLabel: `${chatItem.subject || "General"} / ${chatItem.folder || "General"}`,
+        subject: chatItem.subject || "General",
+        url: `chat://${chatItem.threadId}`,
+      },
+      `# ${chatItem.title} (${chatItem.subject} / ${chatItem.folder})\n${bodyText.slice(0, 6000)}`
+    );
+    cur.add(pinId);
+  } else {
+    cur.delete(pinId);
+    removePinnedLibraryCacheEntry(pinId);
+  }
+  savePinnedSourceIds(cur);
+  tutorDynamicController.invalidate();
+  const packed = await tutorDynamicController.ensureReadyForSubmit(
+    document.getElementById("tutorInputBox")?.value || "",
+    { topicScope: getTutorTopicScopeValue(), pinSig: getTutorPinSignature(), forceFresh: true }
+  );
+  tutorActiveSources = packed.includedSources;
+  renderTutorRetrievedSources(packed);
+  renderTutorSidebar();
+  renderTutorLibraryHub();
+}
+
+async function insertStudyChatToComposer(chatItem, btnEl = null) {
+  if (!chatItem?.threadId) return;
+  const input = document.getElementById("tutorInputBox");
+  if (!input) return;
+  let snippet = String(chatItem.matchedSnippet || "").trim();
+  if (!snippet) {
+    const th = chatItem.localThread || (await fetchFullStudyChatThread(chatItem.threadId));
+    const nodes = th ? getActiveThreadNodes(th) : [];
+    snippet = nodes.slice(-2).map(n => n.text).join("\n\n").slice(0, 600);
+  }
+  const block = `[Study Chat: ${chatItem.title} (${chatItem.subject || "General"} / ${chatItem.folder || "General"})]\n${snippet.slice(0, 600)}`;
+  const curVal = input.value.trim();
+  input.value = curVal ? `${curVal}\n\n${block}` : `${block}\n\n`;
+  scheduleTutorDynamicUpdate();
+  if (btnEl) flashBtn(btnEl, "Inserted ✓");
+  if (window.innerWidth <= 1080) setTutorMobilePane("chat");
+  input.focus();
+}
+
+async function toggleStudyChatArchive(chatItem) {
+  if (!chatItem?.threadId) return;
+  const tid = chatItem.threadId;
+  const nextArchived = !Boolean(chatItem.archived);
+  let threadObj = await fetchFullStudyChatThread(tid);
+  if (threadObj) {
+    const nextOrg = normalizeChatOrganization({ ...(threadObj.org || {}), archived: nextArchived }, threadObj);
+    threadObj = { ...threadObj, org: nextOrg, updatedAt: todayIso() };
+    upsertThreadsToLocalArchive([threadObj]);
+    const activeThreads = loadProjectThreads();
+    const idx = activeThreads.findIndex(t => t.id === tid);
+    if (idx >= 0) {
+      activeThreads[idx] = threadObj;
+      saveProjectThreads(activeThreads);
+    }
+  }
+  if (isEdgeAuthActive()) {
+    const endpoints = getUnifiedEdgeEndpoints();
+    if (endpoints?.chatOrganizeUrl) {
+      try {
+        const res = await edgeFetchJson(endpoints.chatOrganizeUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ threadId: tid, archived: nextArchived, thread: threadObj || undefined }),
+        });
+        if (res.ok && res.data?.stats) tutorStudyChatStats = res.data.stats;
+      } catch {}
+    }
+  }
+  tutorCloudStudyChatSearchOut = null;
+  await refreshCloudStudyChatsList({ quiet: true });
+  renderTutorSidebar();
+  renderTutorLibraryHub();
+}
+
+async function triggerStudyChatVectorBackfill(btnEl = null) {
+  const statusEl = document.getElementById("tutorLibChatIndexStatus");
+  if (!isEdgeAuthActive()) {
+    if (statusEl) statusEl.textContent = "Sign in to Cloudflare Edge in Routing to embed vectors.";
+    return;
+  }
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.chatEmbedUrl) return;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Indexing...";
+  }
+  try {
+    const res = await edgeFetchJson(endpoints.chatEmbedUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ limit: 16 }),
+    });
+    if (res.ok) {
+      if (res.data?.stats) tutorStudyChatStats = res.data.stats;
+      if (statusEl) {
+        const st = res.data?.stats || tutorStudyChatStats || {};
+        statusEl.textContent = res.data?.skipped === "no_gemini_key"
+          ? `Server Gemini key missing · ${st.ftsAvailable ? "FTS5" : "BM25F"} active`
+          : `Embedded +${res.data?.embedded || 0} chunks · ${st.embeddedChunks || 0}/${st.totalChunks || 0} vecs`;
+      }
+    }
+  } catch (err) {
+    if (statusEl) statusEl.textContent = err?.message || "Vector indexing failed.";
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = "Index Vectors";
+    }
+  }
+}
+
+async function renderTutorStudyChatsGrid(studyChatList = []) {
+  const seq = ++tutorStudyChatRenderSeq;
+  const grid = document.getElementById("tutorLibGrid");
+  if (!grid) return;
+
+  const subjSel = document.getElementById("tutorLibChatSubjectFilter");
+  const folderSel = document.getElementById("tutorLibChatFolderFilter");
+  const archSel = document.getElementById("tutorLibChatArchiveFilter");
+  const syncBtn = document.getElementById("tutorLibChatSyncBtn");
+  const indexStatus = document.getElementById("tutorLibChatIndexStatus");
+
+  const subjects = Array.from(new Set(studyChatList.map(c => c.subject || "General"))).sort();
+  const folders = Array.from(new Set(studyChatList.map(c => c.folder || "General"))).sort();
+  if (subjSel) {
+    subjSel.innerHTML = `<option value="all">All Subjects</option>` +
+      subjects.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+    subjSel.value = subjects.includes(tutorChatSubjectFilter) ? tutorChatSubjectFilter : "all";
+    tutorChatSubjectFilter = subjSel.value;
+  }
+  if (folderSel) {
+    folderSel.innerHTML = `<option value="all">All Folders</option>` +
+      folders.map(f => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join("");
+    folderSel.value = folders.includes(tutorChatFolderFilter) ? tutorChatFolderFilter : "all";
+    tutorChatFolderFilter = folderSel.value;
+  }
+  if (archSel) archSel.value = tutorChatArchiveFilter;
+  if (syncBtn) {
+    syncBtn.classList.toggle("hidden", !isEdgeAuthActive());
+  }
+  if (indexStatus) {
+    if (tutorStudyChatStats) {
+      indexStatus.textContent = `${tutorStudyChatStats.totalChats || studyChatList.length} indexed · ${tutorStudyChatStats.embeddedChunks || 0}/${tutorStudyChatStats.totalChunks || 0} vecs · ${tutorStudyChatStats.ftsAvailable ? "FTS5" : "BM25F"}`;
+    } else {
+      indexStatus.textContent = `${studyChatList.length} study chats · Local BM25F Index`;
+    }
+  }
+
+  // Run fast local hybrid search across chunked local/archived threads
+  const localThreads = getAllLocalStudyChats();
+  const localChunks = localThreads.flatMap(th => chunkStudyThreadForSearch(th));
+  const localRes = await searchStudyChatsHybrid({
+    query: tutorLibQuery,
+    chunks: localChunks,
+    subject: tutorChatSubjectFilter,
+    folder: tutorChatFolderFilter,
+    archivedFilter: tutorChatArchiveFilter === "pinned" ? "all" : tutorChatArchiveFilter,
+    pinnedOnly: tutorChatArchiveFilter === "pinned",
+    topK: 48,
+  });
+  if (seq !== tutorStudyChatRenderSeq || tutorLibFilter !== "chats" || !tutorLibraryOpen) return;
+
+  const byId = new Map();
+  const localLookup = new Map(studyChatList.map(c => [c.threadId, c]));
+
+  const cleanQ = tutorLibQuery.trim();
+  const cloudSearchValid =
+    tutorCloudStudyChatSearchOut &&
+    tutorCloudStudyChatSearchOut.query === cleanQ &&
+    tutorCloudStudyChatSearchOut.subject === tutorChatSubjectFilter &&
+    tutorCloudStudyChatSearchOut.folder === tutorChatFolderFilter &&
+    tutorCloudStudyChatSearchOut.archiveFilter === tutorChatArchiveFilter;
+
+  if (cloudSearchValid) {
+    for (const hit of tutorCloudStudyChatSearchOut.hits) {
+      byId.set(hit.threadId, {
+        ...(localLookup.get(hit.threadId) || {}),
+        ...hit,
+      });
+    }
+  }
+  for (const hit of localRes.hits || []) {
+    if (!byId.has(hit.threadId)) {
+      byId.set(hit.threadId, {
+        ...(localLookup.get(hit.threadId) || {}),
+        ...hit,
+      });
+    }
+  }
+  if (!cleanQ) {
+    for (const c of studyChatList) {
+      if (byId.has(c.threadId)) continue;
+      if (tutorChatArchiveFilter === "active" && c.archived) continue;
+      if (tutorChatArchiveFilter === "archived" && !c.archived) continue;
+      if (tutorChatArchiveFilter === "pinned" && !c.pinned) continue;
+      if (tutorChatSubjectFilter !== "all" && c.subject !== tutorChatSubjectFilter) continue;
+      if (tutorChatFolderFilter !== "all" && c.folder !== tutorChatFolderFilter) continue;
+      byId.set(c.threadId, c);
+    }
+  }
+
+  const hits = Array.from(byId.values());
+  const pinSet = loadPinnedSourceIds();
+  grid.innerHTML = "";
+
+  if (!hits.length) {
+    const empty = document.createElement("div");
+    empty.className = "tutor-lib-empty";
+    empty.textContent = cleanQ
+      ? `No study chats matched "${cleanQ}". Try broader terms or switch folder/archive filters.`
+      : "No study chats in this folder or status filter yet.";
+    grid.appendChild(empty);
+    return;
+  }
+
+  hits.slice(0, 60).forEach(chat => {
+    const pinId = `chat-ctx-${chat.threadId}`;
+    const isCtxPinned = pinSet.has(pinId);
+    const card = document.createElement("div");
+    card.className = "tutor-lib-card" + (isCtxPinned || chat.pinned ? " pinned" : "");
+    card.dataset.chatId = chat.threadId;
+
+    const statusTags = [
+      chat.pinned ? "Pinned" : "",
+      chat.archived ? "Archived" : "",
+    ].filter(Boolean).join(" · ");
+    const tagLine = Array.isArray(chat.tags) && chat.tags.length
+      ? ` · ${chat.tags.slice(0, 4).map(t => `#${t}`).join(" ")}`
+      : "";
+    const layerLabel = chat.retrievalLayer || (cleanQ ? "BM25F + RRF" : "Organized Index");
+
+    const top = document.createElement("div");
+    top.innerHTML = `
+      <div class="tutor-lib-card-title">${escapeHtml(chat.title || "Study Chat")}${statusTags ? ` · ${escapeHtml(statusTags)}` : ""}</div>
+      <div class="tutor-lib-meta tabular">
+        <span class="tutor-lib-origin local">${escapeHtml(chat.subject || "General")}</span>
+        <span>·</span>
+        <span>${escapeHtml(chat.folder || "General")}</span>
+        <span>·</span>
+        <span>${Number(chat.turnCount || 0)} turns</span>
+        <span>·</span>
+        <span>${escapeHtml(layerLabel)}${escapeHtml(tagLine)}</span>
+      </div>
+      <div class="tutor-lib-summary">${escapeHtml(chat.matchedSnippet || chat.notes || "Click Open to inspect or continue this conversation.")}</div>`;
+    card.appendChild(top);
+
+    const actions = document.createElement("div");
+    actions.className = "tutor-lib-actions";
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "batch-btn";
+    openBtn.textContent = "Open";
+    openBtn.onclick = () => void openStudyChatFromLibrary(chat);
+    actions.appendChild(openBtn);
+
+    const orgBtn = document.createElement("button");
+    orgBtn.type = "button";
+    orgBtn.className = "batch-btn";
+    orgBtn.textContent = "Organize";
+    orgBtn.onclick = () => void openOrganizeStudyChatBox(chat.localThread || chat);
+    actions.appendChild(orgBtn);
+
+    const pinCtxBtn = document.createElement("button");
+    pinCtxBtn.type = "button";
+    pinCtxBtn.className = "batch-btn" + (isCtxPinned ? " pinned" : "");
+    pinCtxBtn.textContent = isCtxPinned ? "Pinned ✓" : "Pin Context";
+    pinCtxBtn.onclick = () => void pinStudyChatAsContext(chat, pinCtxBtn);
+    actions.appendChild(pinCtxBtn);
+
+    const insertBtn = document.createElement("button");
+    insertBtn.type = "button";
+    insertBtn.className = "batch-btn";
+    insertBtn.textContent = "Insert";
+    insertBtn.onclick = () => void insertStudyChatToComposer(chat, insertBtn);
+    actions.appendChild(insertBtn);
+
+    if (chat.role !== "coordinator") {
+      const archBtn = document.createElement("button");
+      archBtn.type = "button";
+      archBtn.className = "batch-btn";
+      archBtn.textContent = chat.archived ? "Unarchive" : "Archive";
+      archBtn.onclick = () => void toggleStudyChatArchive(chat);
+      actions.appendChild(archBtn);
+    }
+
+    card.appendChild(actions);
+    grid.appendChild(card);
+  });
+}
+
 function renderTutorLibraryHub() {
   const hub = document.getElementById("tutorLibraryHub");
   const btn = document.getElementById("tutorLibraryBtn");
@@ -12087,11 +12854,12 @@ function renderTutorLibraryHub() {
   });
   const originStats = formatLibraryOriginStats(originScoped);
   const fullStats = formatLibraryOriginStats(catalog);
+  const studyChatList = buildCombinedStudyChatsList();
 
   const statsEl = document.getElementById("tutorLibStats");
   if (statsEl) {
     const mcpPart = fullStats.mcp > 0 ? ` · MCP ${fullStats.mcp}` : "";
-    statsEl.textContent = `${fullStats.total} items · GitHub Pages ${fullStats.github} · Cloudflare · B2 ${fullStats.b2}${mcpPart} · Local ${fullStats.local}`;
+    statsEl.textContent = `${fullStats.total} items · ${studyChatList.length} study chats · GitHub Pages ${fullStats.github} · Cloudflare · B2 ${fullStats.b2}${mcpPart} · Local ${fullStats.local}`;
   }
 
   const originSel = document.getElementById("tutorLibOriginSelect");
@@ -12103,6 +12871,7 @@ function renderTutorLibraryHub() {
 
   const tabCounts = {
     all: originStats.total,
+    chats: studyChatList.length,
     mastery: originStats.mastery,
     b2: originStats.b2Group,
     clusters: originStats.clusters,
@@ -12112,6 +12881,7 @@ function renderTutorLibraryHub() {
   };
   const tabBaseLabels = {
     all: "All",
+    chats: "Study Chats",
     mastery: "Mastery & Core",
     b2: "B2 Cold & Audio",
     clusters: "Clusters & sidx",
@@ -12127,9 +12897,18 @@ function renderTutorLibraryHub() {
     tabBtn.textContent = `${tabBaseLabels[key] || key} (${tabCounts[key] ?? 0})`;
   });
 
+  const isChatsTab = tutorLibFilter === "chats";
+  const chatFiltersEl = document.getElementById("tutorLibChatFilters");
+  if (chatFiltersEl) chatFiltersEl.classList.toggle("hidden", !isChatsTab);
+  const orgBoxEl = document.getElementById("tutorChatOrganizeBox");
+  if (orgBoxEl) orgBoxEl.classList.toggle("hidden", !tutorChatOrgOpen || !isChatsTab);
+  const orgThreadMenuBtn = document.getElementById("tutorOrganizeThreadBtn");
+  if (orgThreadMenuBtn) orgThreadMenuBtn.setAttribute("aria-expanded", tutorLibraryOpen && tutorChatOrgOpen && isChatsTab ? "true" : "false");
+  if (originSel) originSel.classList.toggle("hidden", isChatsTab);
+
   const pinSet = loadPinnedSourceIds();
   const previewBox = document.getElementById("tutorLibPreviewBox");
-  const previewItem = tutorLibPreviewItemId ? catalog.find(it => it.id === tutorLibPreviewItemId) : null;
+  const previewItem = !isChatsTab && tutorLibPreviewItemId ? catalog.find(it => it.id === tutorLibPreviewItemId) : null;
   if (previewBox) {
     if (!previewItem) {
       previewBox.classList.add("hidden");
@@ -12155,6 +12934,11 @@ function renderTutorLibraryHub() {
         bodyEl.textContent = `${previewItem.inlineText.slice(0, 4000)}${previewItem.inlineText.length > 4000 ? "\n\n... (truncated for preview)" : ""}`;
       }
     }
+  }
+
+  if (isChatsTab) {
+    void renderTutorStudyChatsGrid(studyChatList);
+    return;
   }
 
   const filtered = filterUnifiedLibrary(catalog, {
@@ -14874,6 +15658,8 @@ function serializeSourceForPayload(s = {}) {
     ...(s.spikeFlagged ? { spikeFlagged: true } : {}),
     ...(s.viaGraph ? { viaGraph: true } : {}),
     ...(s.graphReason ? { graphReason: s.graphReason } : {}),
+    ...(s.viaBridge ? { viaBridge: true } : {}),
+    ...(s.bridgeReason ? { bridgeReason: s.bridgeReason } : {}),
     ...(s.llmVerified ? { llmVerified: true } : {}),
     ...(s.isCoherentUnit ? { isCoherentUnit: true, partRange: s.partRange, partCount: s.partCount } : {}),
     ...(Array.isArray(s.matchedQuestions) && s.matchedQuestions.length ? { matchedQuestions: s.matchedQuestions.slice(0, 4) } : {}),
@@ -18507,6 +19293,26 @@ function initAndRenderTutor() {
         tutorLibraryOpen = next;
         renderTopPopovers();
         if (next && !mcpLoadedOnce) void loadMcpConnectors({ quiet: true });
+        if (next && isEdgeAuthActive()) void refreshCloudStudyChatsList({ quiet: true });
+      };
+    }
+
+    const organizeThreadBtn = document.getElementById("tutorOrganizeThreadBtn");
+    if (organizeThreadBtn) {
+      organizeThreadBtn.onclick = () => {
+        const { activeId } = getTutorThreadsState();
+        closeTopPopoversExcept("library");
+        void openOrganizeStudyChatBox(activeId).then(() => {
+          document.getElementById("tutorLibraryHub")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        });
+      };
+    }
+
+    const threadFolderFilterSel = document.getElementById("tutorThreadFolderFilter");
+    if (threadFolderFilterSel) {
+      threadFolderFilterSel.onchange = () => {
+        tutorThreadFolderFilter = threadFolderFilterSel.value || "all";
+        renderTutorSidebar();
       };
     }
 
@@ -18683,8 +19489,10 @@ function initAndRenderTutor() {
     const sidebarOpenLibBtn = document.getElementById("tutorSidebarOpenLibBtn");
     if (sidebarOpenLibBtn) {
       sidebarOpenLibBtn.onclick = () => {
+        closeTopPopoversExcept("library");
         tutorLibraryOpen = true;
         renderTutorLibraryHub();
+        if (isEdgeAuthActive()) void refreshCloudStudyChatsList({ quiet: true });
         document.getElementById("tutorLibraryHub")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       };
     }
@@ -18699,6 +19507,10 @@ function initAndRenderTutor() {
       tabBtn.onclick = () => {
         tutorLibFilter = tabBtn.dataset.libFilter || "all";
         renderTutorLibraryHub();
+        if (tutorLibFilter === "chats" && isEdgeAuthActive()) {
+          void refreshCloudStudyChatsList({ quiet: true });
+          if (tutorLibQuery.trim()) scheduleCloudStudyChatSearch();
+        }
       };
     });
     const libOriginSel = document.getElementById("tutorLibOriginSelect");
@@ -18713,7 +19525,50 @@ function initAndRenderTutor() {
       libSearchInp.oninput = () => {
         tutorLibQuery = libSearchInp.value || "";
         renderTutorLibraryHub();
+        if (tutorLibFilter === "chats") scheduleCloudStudyChatSearch();
       };
+    }
+    const chatSubjFilterSel = document.getElementById("tutorLibChatSubjectFilter");
+    if (chatSubjFilterSel) {
+      chatSubjFilterSel.onchange = () => {
+        tutorChatSubjectFilter = chatSubjFilterSel.value || "all";
+        tutorCloudStudyChatSearchOut = null;
+        renderTutorLibraryHub();
+        if (tutorLibQuery.trim() && isEdgeAuthActive()) scheduleCloudStudyChatSearch();
+      };
+    }
+    const chatFolderFilterSel = document.getElementById("tutorLibChatFolderFilter");
+    if (chatFolderFilterSel) {
+      chatFolderFilterSel.onchange = () => {
+        tutorChatFolderFilter = chatFolderFilterSel.value || "all";
+        tutorCloudStudyChatSearchOut = null;
+        renderTutorLibraryHub();
+        if (tutorLibQuery.trim() && isEdgeAuthActive()) scheduleCloudStudyChatSearch();
+      };
+    }
+    const chatArchFilterSel = document.getElementById("tutorLibChatArchiveFilter");
+    if (chatArchFilterSel) {
+      chatArchFilterSel.onchange = () => {
+        tutorChatArchiveFilter = chatArchFilterSel.value || "active";
+        tutorCloudStudyChatSearchOut = null;
+        renderTutorLibraryHub();
+        if (tutorLibQuery.trim() && isEdgeAuthActive()) scheduleCloudStudyChatSearch();
+      };
+    }
+    const chatSyncVecBtn = document.getElementById("tutorLibChatSyncBtn");
+    if (chatSyncVecBtn) {
+      chatSyncVecBtn.onclick = () => void triggerStudyChatVectorBackfill(chatSyncVecBtn);
+    }
+    const chatOrgCloseBtn = document.getElementById("tutorChatOrgCloseBtn");
+    if (chatOrgCloseBtn) {
+      chatOrgCloseBtn.onclick = () => {
+        tutorChatOrgOpen = false;
+        renderTutorLibraryHub();
+      };
+    }
+    const chatOrgSaveBtn = document.getElementById("tutorChatOrgSaveBtn");
+    if (chatOrgSaveBtn) {
+      chatOrgSaveBtn.onclick = () => void saveStudyChatOrganizationForm();
     }
     const libPreviewCloseBtn = document.getElementById("tutorLibPreviewCloseBtn");
     if (libPreviewCloseBtn) {

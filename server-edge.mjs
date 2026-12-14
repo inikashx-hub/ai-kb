@@ -93,6 +93,20 @@ import {
   listOnePasswordItems,
 } from './server-onepassword.mjs';
 import { normalizeStandingRuleAuditLog } from './web/lib/standing-rules-core.mjs';
+import {
+  FINAL_FILTER_LEVEL,
+  FINAL_FILTER_MODEL,
+  decomposeQueryClauses,
+} from './web/lib/search-core.mjs';
+import {
+  createStudyChatSqlStore,
+  searchStudyChatsHybrid,
+} from './web/lib/study-chats-core.mjs';
+import {
+  collectGeminiApiKeys,
+  isVertexExpressKey,
+  resolveThinkingLevelForModel,
+} from './server-keys.mjs';
 
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
 
@@ -385,8 +399,20 @@ export function createLocalEdgeRouter({
     return Buffer.isBuffer(raw) ? raw.toString('base64') : String(raw);
   };
 
+  const sqlAdapter = wrapNodeSqlite(db);
+  const studyChats = createStudyChatSqlStore({ sql: sqlAdapter, supportsFts5: true });
+  studyChats.ensureSchema();
+  try {
+    const scStats = studyChats.getStats();
+    if (scStats.totalChats === 0) {
+      const existingThreads = db.prepare('SELECT data_json FROM threads ORDER BY updated_at DESC').all();
+      const parsed = existingThreads.map(r => { try { return JSON.parse(r.data_json); } catch { return null; } }).filter(Boolean);
+      if (parsed.length) studyChats.upsertThreads(parsed);
+    }
+  } catch {}
+
   const edgeCore = createEdgeStateCore({
-    sql: wrapNodeSqlite(db),
+    sql: sqlAdapter,
     getEnv: () => process.env,
     fetchImpl,
     quotaPolicy,
@@ -878,6 +904,7 @@ export function createLocalEdgeRouter({
       db.prepare(
         'INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, ?, 1, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at, data_json=excluded.data_json'
       ).run(threadId, role, 'running', nowIso, JSON.stringify(threadObj));
+      try { studyChats.upsertThreads([threadObj], { nowIso }); } catch {}
       bumpRevision(nowIso);
       return { jobId, threadId, routineId: r.id, nextRunMs, triggerSource, allowedConnectors };
     }
@@ -1576,6 +1603,193 @@ export function createLocalEdgeRouter({
       domainPacks: getDomainPacksState(),
       workspaceVault: getWorkspaceVaultStatusesSync(),
       vaultConnected: false,
+      studyChatStats: studyChats.getStats(),
+    };
+  };
+
+  const buildLocalGeminiUrl = (model, action, apiKey, { useVertex = false } = {}) => {
+    const encodedKey = encodeURIComponent(String(apiKey || '').trim());
+    if (useVertex || isVertexExpressKey(apiKey)) {
+      return `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:${action}?key=${encodedKey}`;
+    }
+    return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:${action}?key=${encodedKey}`;
+  };
+
+  const invokeEdgeGeminiEmbed = async (text, { isQuery = false, title = 'none', signal = null } = {}) => {
+    const keys = collectGeminiApiKeys(process.env);
+    const bodyText = String(text || '').trim();
+    if (!keys.length || !bodyText) return null;
+    const promptText = isQuery
+      ? `task: search result | query: ${bodyText}`
+      : `task: search result | title: ${String(title || 'none').slice(0, 120)} | text: ${bodyText.slice(0, 5600)}`;
+    for (const apiKey of keys.slice(0, 3)) {
+      const attempt = async useVertex => {
+        const resp = await fetchImpl(buildLocalGeminiUrl('gemini-embedding-2', 'embedContent', apiKey, { useVertex }), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify({
+            content: { parts: [{ text: promptText }] },
+            outputDimensionality: 256,
+          }),
+        });
+        if (!resp?.ok) {
+          const err = new Error(`Embed HTTP ${resp?.status || 500}`);
+          err.status = resp?.status;
+          throw err;
+        }
+        const data = await resp.json().catch(() => null);
+        return Array.isArray(data?.embedding?.values) ? data.embedding.values : [];
+      };
+      try {
+        let vec = [];
+        try {
+          vec = await attempt(false);
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          if (isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(Number(err?.status))) {
+            vec = await attempt(true);
+          } else {
+            throw err;
+          }
+        }
+        if (vec.length === 256) return vec;
+      } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') throw err;
+      }
+    }
+    return null;
+  };
+
+  const callEdgeGeminiJson = async ({ prompt, responseSchema, model = FINAL_FILTER_MODEL, thinkingLevel = FINAL_FILTER_LEVEL, signal = null }) => {
+    const keys = collectGeminiApiKeys(process.env);
+    if (!keys.length) return null;
+    for (const apiKey of keys.slice(0, 3)) {
+      const effLevel = resolveThinkingLevelForModel(thinkingLevel, model);
+      const genConfig = {
+        thinkingConfig: { thinkingLevel: effLevel },
+        responseMimeType: 'application/json',
+      };
+      if (responseSchema) genConfig.responseSchema = responseSchema;
+      const bodyObj = {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: genConfig,
+      };
+      const attempt = useVertex =>
+        fetchImpl(buildLocalGeminiUrl(model, 'generateContent', apiKey, { useVertex }), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify(bodyObj),
+        });
+      try {
+        let resp = await attempt(false);
+        if (!resp?.ok && isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(Number(resp?.status))) {
+          resp = await attempt(true);
+        }
+        if (!resp?.ok) continue;
+        const data = await resp.json().catch(() => null);
+        const rawText = (data?.candidates?.[0]?.content?.parts || [])
+          .filter(p => !p?.thought && typeof p?.text === 'string')
+          .map(p => p.text)
+          .join('')
+          .trim();
+        if (!rawText) continue;
+        return { parsed: JSON.parse(rawText), model, thinkingLevel: effLevel };
+      } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') throw err;
+      }
+    }
+    return null;
+  };
+
+  const embedPendingStudyChatChunks = async ({ limit = 12, signal = null } = {}) => {
+    const keys = collectGeminiApiKeys(process.env);
+    const statsBefore = studyChats.getStats();
+    if (!keys.length) {
+      return { ok: true, embedded: 0, remaining: Math.max(0, statsBefore.totalChunks - statsBefore.embeddedChunks), skipped: 'no_gemini_key', stats: statsBefore };
+    }
+    const pending = studyChats.getUnembeddedChunks(limit);
+    let embedded = 0;
+    for (const ch of pending) {
+      if (signal?.aborted) break;
+      const docText = `${ch.subject ? `[${ch.subject}${ch.folder ? ` / ${ch.folder}` : ''}] ` : ''}${ch.title}\n${ch.body_text}`;
+      const vec = await invokeEdgeGeminiEmbed(docText, { isQuery: false, title: ch.title, signal }).catch(() => null);
+      if (vec && vec.length === 256) {
+        studyChats.saveChunkVector(ch.chunk_id, vec);
+        embedded += 1;
+      }
+    }
+    const statsAfter = studyChats.getStats();
+    return {
+      ok: true,
+      embedded,
+      remaining: Math.max(0, statsAfter.totalChunks - statsAfter.embeddedChunks),
+      stats: statsAfter,
+    };
+  };
+
+  const searchStudyChatsWithPipeline = async ({
+    query = '',
+    subject = '',
+    folder = '',
+    archivedFilter = 'all',
+    pinnedOnly = false,
+    topK = 16,
+    rerank = false,
+    signal = null,
+  } = {}) => {
+    const cleanQuery = String(query || '').trim();
+    const { chunks, chunkVecsMap } = studyChats.getCandidateChunksForSearch({
+      query: cleanQuery,
+      subject,
+      folder,
+      archivedFilter,
+      pinnedOnly,
+    });
+    let queryVecs = null;
+    if (cleanQuery.length >= 3 && chunkVecsMap.size > 0 && collectGeminiApiKeys(process.env).length > 0) {
+      const clauses = decomposeQueryClauses(cleanQuery).slice(0, 6);
+      const qRes = await Promise.all(clauses.map(c => invokeEdgeGeminiEmbed(c, { isQuery: true, signal }).catch(() => null)));
+      const valid = qRes.filter(v => Array.isArray(v) && v.length === 256);
+      if (valid.length) queryVecs = valid;
+    }
+    const filterCandidates = rerank && collectGeminiApiKeys(process.env).length > 0
+      ? async ({ dual, signal: sig }) => {
+          const [fwdRes, revRes] = await Promise.allSettled([
+            callEdgeGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, signal: sig }),
+            callEdgeGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema, signal: sig }),
+          ]);
+          const forward = fwdRes.status === 'fulfilled' ? fwdRes.value?.parsed : null;
+          const reverse = revRes.status === 'fulfilled' ? revRes.value?.parsed : null;
+          if (!forward && !reverse) return null;
+          const used = fwdRes.status === 'fulfilled' && fwdRes.value ? fwdRes.value : revRes.value;
+          return {
+            forward,
+            reverse,
+            model: used?.model || FINAL_FILTER_MODEL,
+            thinkingLevel: used?.thinkingLevel || FINAL_FILTER_LEVEL,
+          };
+        }
+      : null;
+
+    const result = await searchStudyChatsHybrid({
+      query: cleanQuery,
+      chunks,
+      chunkVecsMap,
+      queryVecs,
+      subject,
+      folder,
+      archivedFilter,
+      pinnedOnly,
+      topK,
+      filterCandidates,
+      filterEnabled: Boolean(rerank),
+      signal,
+    });
+    return {
+      ...result,
+      stats: studyChats.getStats(),
     };
   };
 
@@ -2180,6 +2394,10 @@ export function createLocalEdgeRouter({
           if (!keepSet.has(r.id)) db.prepare('DELETE FROM threads WHERE id = ?').run(r.id);
         }
       }
+      const archiveList = Array.isArray(body.studyChats) ? body.studyChats : [];
+      try { studyChats.upsertThreads([...incoming, ...archiveList], { nowIso }); } catch {}
+    } else if (Array.isArray(body.studyChats) && body.studyChats.length) {
+      try { studyChats.upsertThreads(body.studyChats, { nowIso }); } catch {}
     }
     const revision = bumpRevision(nowIso);
     emitBroadcast({
@@ -2188,7 +2406,7 @@ export function createLocalEdgeRouter({
       updatedAt: nowIso,
       clientId: String(body.clientId || ''),
     });
-    res.json({ ok: true, revision, updatedAt: nowIso });
+    res.json({ ok: true, revision, updatedAt: nowIso, studyChatStats: studyChats.getStats() });
   });
 
   router.post('/threads/:threadId/pin', requireAuth, (req, res) => {
@@ -2205,9 +2423,78 @@ export function createLocalEdgeRouter({
       JSON.stringify(parsed),
       threadId
     );
+    try { studyChats.organizeChat(threadId, { pinned: Boolean(nextPinned) }, { nowIso }); } catch {}
     const revision = bumpRevision(nowIso);
     emitBroadcast({ type: 'thread_pinned', threadId, pinned: Boolean(nextPinned), revision });
     res.json({ ok: true, threadId, pinned: Boolean(nextPinned), revision });
+  });
+
+  router.get('/chats', requireAuth, (req, res) => {
+    const listed = studyChats.listChats({
+      subject: String(req.query.subject || ''),
+      folder: String(req.query.folder || ''),
+      archivedFilter: String(req.query.archived || 'all'),
+      pinnedOnly: req.query.pinned === '1' || req.query.pinned === 'true',
+      limit: Number(req.query.limit) || 60,
+      offset: Number(req.query.offset) || 0,
+    });
+    res.json({ ok: true, ...listed, stats: studyChats.getStats() });
+  });
+
+  router.post('/chats/organize', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const threadId = String(body.threadId || '').trim();
+    if (!threadId) return res.status(400).json({ error: 'threadId is required' });
+    const nowIso = new Date().toISOString();
+    if (body.thread && typeof body.thread === 'object') {
+      try { studyChats.upsertThreads([body.thread], { nowIso }); } catch {}
+    }
+    const updated = studyChats.organizeChat(threadId, body, { nowIso });
+    if (!updated) return res.status(404).json({ error: 'Study chat not found' });
+    const revision = bumpRevision(nowIso);
+    emitBroadcast({ type: 'study_chat_organized', threadId: updated.threadId, org: updated.org, title: updated.title, revision });
+    res.json({ ok: true, ...updated, revision, stats: studyChats.getStats() });
+  });
+
+  router.post('/chats/search', requireAuth, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const ac = new AbortController();
+    req.on('close', () => { try { ac.abort(); } catch {} });
+    const out = await searchStudyChatsWithPipeline({
+      query: body.query || '',
+      subject: body.subject || '',
+      folder: body.folder || '',
+      archivedFilter: body.archivedFilter || body.archived || 'all',
+      pinnedOnly: Boolean(body.pinnedOnly),
+      topK: Number(body.topK) || 16,
+      rerank: Boolean(body.rerank),
+      signal: ac.signal,
+    });
+    res.json({ ok: true, ...out });
+  });
+
+  router.post('/chats/embed', requireAuth, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const limit = Math.max(1, Math.min(24, Number(body.limit) || 12));
+    const ac = new AbortController();
+    req.on('close', () => { try { ac.abort(); } catch {} });
+    const out = await embedPendingStudyChatChunks({ limit, signal: ac.signal });
+    res.json(out);
+  });
+
+  router.get('/chats/:threadId', requireAuth, (req, res) => {
+    const chat = studyChats.getChatById(String(req.params.threadId || '').trim());
+    if (!chat) return res.status(404).json({ error: 'Study chat not found' });
+    res.json({ ok: true, chat });
+  });
+
+  router.delete('/chats/:threadId', requireAuth, (req, res) => {
+    const tid = String(req.params.threadId || '').trim();
+    const deleted = studyChats.deleteChat(tid);
+    db.prepare('DELETE FROM threads WHERE id = ?').run(tid);
+    const revision = bumpRevision();
+    emitBroadcast({ type: 'study_chat_deleted', threadId: tid, revision });
+    res.json({ ok: true, threadId: tid, deleted, revision, stats: studyChats.getStats() });
   });
 
   router.post('/notifications/read', requireAuth, (req, res) => {
@@ -3245,6 +3532,9 @@ export function createLocalEdgeRouter({
     evaluateServerProactiveCuesAsync,
     buildServerStudyStateAsync,
     getShareRecord,
+    studyChats,
+    searchStudyChatsWithPipeline,
+    embedPendingStudyChatChunks,
     getScheduleDigest: () => {
       const row = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
       try { return row ? JSON.parse(row.content) : null; } catch { return null; }

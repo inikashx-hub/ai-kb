@@ -368,5 +368,65 @@ test('Phase 1: search_kb_hybrid & read_pack_section forward intent/subject/outco
     adapters
   );
   assert.equal(explicitOverride.toolResult.intent, 'studio_remediate');
+
+  // Bridge provenance test
+  const bridgedAdapters = {
+    ...adapters,
+    pipelineAdapters: {
+      ...adapters.pipelineAdapters,
+      loadBootstrap: async () => ({
+        catalog: {
+          topics: [
+            { topic_key: 'sbi-po/quant/si-ci', idx_path: 'idx/topics/si-ci.json', title: 'SI & CI', subject: 'quant' },
+            { topic_key: 'sbi-po/quant/mixtures', idx_path: 'idx/topics/mix.json', title: 'Mixtures', subject: 'quant' },
+          ],
+          general_shards: [],
+          topic_graph: {},
+          entity_bridge: {
+            version: 1,
+            max_shards_per_key: 4,
+            shards: ['t:sbi-po/quant/mixtures'],
+            entries: { alligation: [0] },
+          },
+        },
+        fdeRouter: null,
+        fdeTables: null,
+        sessions: [],
+      }),
+      getShard: (k) => {
+        if (k === 'idx/topics/mix.json') {
+          return {
+            items: [
+              {
+                doc_id: 'chats/mix.md',
+                url: 'https://cdn.example/_ai_bundles/packs/quant/mix-p1.md',
+                topic_key: 'sbi-po/quant/mixtures',
+                subject: 'quant',
+                kind: 'subtopic',
+                outcome: 'SPEED_DRILL',
+                title: 'Replacement Ratio Drill',
+                concepts: ['alligation'],
+                questions: ['Use alligation on 20% replacement?'],
+                body_tf: 'alligation*4 replacement*3',
+                tok_len: 80,
+                summary: 'Alligation shortcut',
+              },
+            ],
+          };
+        }
+        return adapters.pipelineAdapters.getShard(k);
+      },
+    },
+  };
+  const bridgeRes = await executeKbToolCore(
+    'search_kb_hybrid',
+    { query: 'alligation', topK: 3 },
+    { citedSources: [], filterEnabled: false },
+    bridgedAdapters
+  );
+  assert.equal(bridgeRes.toolResult.results[0].viaBridge, true);
+  assert.match(bridgeRes.toolResult.results[0].bridgeReason, /alligation/);
+  assert.equal(bridgeRes.toolResult.coherentUnits[0].viaBridge, true);
 });
+
 

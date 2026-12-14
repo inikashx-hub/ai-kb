@@ -1,111 +1,220 @@
-# Subject Pack: distilled-all (Part 3/15 · Oldest-First)
+# Subject Pack: distilled-all (Part 3/12 · Oldest-First)
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch02-banking-financial-awareness-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Regulatory Norms, Thresholds, Limits & Capital… | Q2: Digital Payments, FinTech, UPI & Cyber Security… | Q3: Banking Structure, Mergers, HQs, Ownership &… | Q4: Capital Markets, SEBI, Mutual Funds, Bonds &… | Q5: Financial Acronyms, Terminology, Legal Acts &… | Q6: Insurance, Pension, Small Savings & Social Security… | Q7: Meta-References & Quiz Placeholders (~6% | ~40 Qs) | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: Negative / Exclusion Framing ("NOT / Cannot / Not… | Q2: Middle-Letter Acronym Traps: | Q3: Regulator & Institution Misattribution (RBI vs. SEBI… | Q4: Threshold & Entity-Type Cross-Contamination: | Q5: High-Yield Revision Checklist -->
+## FILE: `distilled/Fixing GitHub Actions Workflow Errors.md`
+<!-- Q-MAP: Q1: `.github/workflows/build-pdfs.yml | Q2: `render.py` (Tokenization, Merge, >1 MB Delete &… | Q3: `Code.gs` & Deploy Order -->
 
-# Pattern Analysis: 2. Banking & Financial Awareness (document)
+# Fixing GitHub Actions Workflow Errors (Distilled)
+
+> **Source:** `chats/Fixing GitHub Actions Workflow Errors.md` | **Updated:** 2026-11-28 | **Engine:** `gemini-4-hydrogen`
+
+---
+
+## TL;DR
+Fixes a GitHub Actions + Google Apps Script (GAS) AI Studio PDF pipeline—resolving Ubuntu 26.04 WeasyPrint deprecations, PEP 668 errors, GAS lock starvation, and MathJax v3 SVG rendering—and upgrades it to incremental turn-only rendering (`Option A`). By hashing turn prefixes and merging deltas via `pypdf`, follow-up renders cut GitHub Actions minutes by **75%–90%+** and Git history bloat by **~98%**.
+
+---
+
+## Key Concepts, Rules & Formulas
+
+* **Platform Quotas & Limits:**
+  * **GitHub Actions (Free, Private):** **2,000 min/month**, **500 MB** artifacts, **20** concurrent jobs, **4 vCPUs / 16 GB RAM / 14 GB SSD**, **1,000 req/hr** (`GITHUB_TOKEN`). `GET /contents/{path}` fails (`403 too_large`) **> 1 MB** (`PUT` allows 100 MB).
+  * **GAS (Consumer):** **6 min/exec** (220s time guard), **90 min/day** triggers, **20,000 URL Fetch/day**, **50 MB** `UrlFetchApp`/`DriveApp` cap (~**20–35 MB** practical `doPost` JSON/base64 V8 ceiling).
+* **Ubuntu 26.04 & PEP 668:** `libgdk-pixbuf2.0-0` is removed. Install `libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola` + `fc-cache -f`, and pass `--break-system-packages` to `pip` in CI.
+* **GAS Auth & Lock Optimization:** Deploy as **Execute as: Me**, **Who has access: Anyone** via `/exec` (never `/dev`). Use `CacheService` (300s TTL) for scan exclusivity; restrict `LockService` (`waitLock(10000)`) to atomic `PropertiesService` writes.
+* **LaTeX & MathJax v3:** Pin `mathjax-full@3` with `SVG({ fontCache: 'none' })`. Keep `height: auto` off inline math SVGs to preserve `ex` alignment. Stash code blocks and math (`$$...$$`, `\(...\)`, `$...$`) into `\uE000M{i}\uE001` tokens *before* text regexes or CommonMark parsing.
+* **Incremental Turn Hashing (`Option A`):** GAS stores `tc` (turn count) and `th` (SHA-256 of `turns[0..tc-1]`):
+  * `prefixHash === th` & `fullTc === tc` → rename/timestamp update only (**0 GH min**).
+  * `prefixHash === th` & `fullTc > tc` & PDF **< 15 MB** → `mode: 'append'` (renders `turns.slice(tc)`, fetches old PDF, merges with `pypdf`; **~0.7 min** vs. 2.5–9+ min).
+  * Existing PDF **>= 15 MB** → `mode: 'new_part'` (keeps `Part 1`, writes `Part 2.pdf`).
+  * `prefixHash !== th` or missing PDF → `mode: 'full'`.
+
+---
+
+## Final Working Code / Config / Decisions ONLY
+
+### 1. `.github/workflows/build-pdfs.yml`
+```yaml
+name: Build AI Studio PDFs
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ai-studio-pdf-renderer
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola
+          fc-cache -f
+      - run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests pypdf
+      - run: npm install --no-save --prefix /tmp/mj mathjax-full@3
+      - env:
+          GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }}
+          GAS_SECRET: ${{ secrets.GAS_SECRET }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: python3 render.py
+```
+
+### 2. `render.py` (Tokenization, Merge, >1 MB Delete & Retry)
+* **MathJax Node bridge:** `TeX({ packages: AllPackages })` + `SVG({ fontCache: 'none' })`; log `proc.returncode`/`proc.stderr` on failure (`timeout=120`).
+* **Tokenize safely:** Stash fenced/inline code first, then `$$...$$`, `\( ... \)`, and `$...$` (`(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)`), then restore code before Markdown parsing.
+* **Incremental merge & >1 MB deletion:** Fetch `existingPdfId` via `doPost` (`action: 'get_pdf'`), stitch with `PdfWriter().append(old)` + `append(delta)`, and use `"Cont. · Page " counter(page) " of " counter(pages)` footers. Resolve large job SHAs locally before `DELETE`:
+```python
+p = subprocess.run(['git', 'rev-parse', f'HEAD:{rel_path}'], text=True, capture_output=True, timeout=10)
+sha = p.stdout.strip() if p.returncode == 0 else None
+```
+* **Webhook retries (`timeout=180`):** Retry up to 4× with `attempt * 15`s backoff on `lock timeout` / `timed out`; wrap `resp.json()` in `try/except`.
+
+### 3. `Code.gs` & Deploy Order
+* **`cleanTextArtifacts_`:** Stash code/math tokens, apply `text.replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')`, then restore.
+* **`doPost` guards:** Verify `expectedTc === prev.tc` on `append` to reject stale deltas; skip trashing `prev.p` when `payload.mode === 'new_part'`.
+* **Deploy order:** Commit workflow + `render.py` → update `Code.gs` → **Deploy → Manage deployments → Edit → New version** → run `requeueAllPastChats()` once.
+
+---
+
+## Gotchas & Pitfalls
+* **Path & YAML Casing:** Path must be exact lowercase `.github/workflows/build-pdfs.yml` with `workflow_dispatch:` indented 2 spaces; `.github/build-pdfs.yml` or `.GitHub/` causes `422` trigger errors.
+* **Workflow Re-runs (`↻`):** Re-running an old run executes its original commit SHA; trigger a **new** `workflow_dispatch` after committing fixes.
+* **Unpinned `mathjax-full`:** Installing v4 breaks `/js/` requires (moved to `cjs/`/`mjs/`), silently producing gray `.math-fallback` boxes.
+* **Regex & Currency:** Using `\s+\*` instead of `[ \t]+\*` collapses newlines (`:\n* item` → `:* item`). Omitting `(?!\d)` or space lookarounds breaks `$50`–`$100` currency text.
+* **>1 MB Jobs & Part 1 Deletion:** Without `git rev-parse`, >1 MB `jobs/*.json` fail deletion and re-render forever. Unconditionally trashing `prev.p` in `doPost` deletes `Part 1` on `new_part` rollover.
+
+
+---
+## FILE: `distilled/kb/document-bf3fcd-ch08-reports-indices-rankings-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | #2: Key Temporal Shifts (2019–2026) | Q1: From "Who is 1st?" to "Who is NOT in the Top 5 /… | Q2: Rise of Sub-Category Granularity: Cleanliness and… | Q3: Shift Toward Regulatory & Economic Depth… | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Global Rankings — India's Rank & Country/City… | Q2: Domestic Rankings (States, Cities, Institutions &… | Q3: Publishing Organizations & Report–Agency Mapping —… | Q4: Corporate, Brand Valuation & Personality Lists — 21… | Q5: Quantitative Findings, Projections &… | Q6: Index Methodology, Pillars, Grades &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "NOT in Top 5" Trap (Most Frequent 2022–2026… | Q2: Population-Bracket & Category Confusion in Domestic… | Q3: Look-Alike Publishing Agencies: | Q4: Pillar / Parameter / Score-Band / Base-Year Traps: | Q5: Global vs. Indian Sub-Continent / BRICS Framing: | Q5: High-Yield Revision Checklist -->
+
+# Pattern Analysis: 8. Reports, Indices & Rankings (document)
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-Chapter 2 contains **642 entries** spanning **2019 to 2026** (including ~40 exam-overview/quiz-reference placeholders such as Q56, Q125, Q144, Q289, Q312–313, Q316–318, Q322–329, Q384, Q426–435, Q487, Q506, Q534, Q544–545, Q581, Q583, Q612, leaving ~600 substantive questions).
+Reports, Indices & Rankings is a consistently high-yield General Awareness chapter comprising **166 questions** across 2019–2026.
 
-| Year | Qs Count (Q# Range) | Dominant Thematic Focus & Shift |
-| :--- | :--- | :--- |
-| **2019** | **158 Qs** (Q485–Q642) | **PSB Mergers & Insurance Boom:** Heavy testing of PSB amalgamations (Q491, Q496, Q503, Q507, Q525, Q594, Q605), insurance concepts/acronyms from LIC ADO/AAO/NIACL AO (Q501–524, Q585–586, Q595), NPA resolution/Project Sashakt (Q541–542), and early SFB/Payments Bank norms (Q493, Q526, Q530–531). |
-| **2020** | **65 Qs** (Q420–Q484) | **Digital Transition & Bank Consolidation:** Digital banking launches (Q423, Q451, Q453, Q457, Q459, Q472 Positive Pay), SBI/OBC/Allahabad mergers (Q464, Q473, Q475), and static ownership/HQs (Q455–456, Q469, Q474). |
-| **2021** | **108 Qs** (Q312–Q419) | **COVID-19 Relief & Fintech Apps:** Pandemic loan/moratorium rules (Q354, Q381, Q390), NARCL/Bad Bank inception (Q341, Q364), bank app launches (Q346–350, Q379, Q388, Q400 e-RUPI, Q415 UPI AutoPay), and NUE/SFB/PB capital caps (Q353, Q359, Q361, Q366). |
-| **2022** | **67 Qs** (Q245–Q311) | **Cross-Border Rupee Trade & SEBI Reforms:** Special Vostro Accounts (Q277), cross-border UPI (Q287), Social Stock Exchange & REIT/InvIT/IPO rules (Q275–276, Q279, Q281), NARCL (Q248, Q296), and e-BG/Green/Wildlife bonds (Q264, Q271, Q301). |
-| **2023** | **95 Qs** (Q150–Q244) | **NBFC Scale-Based Regulation & Legal Acts:** NBFC layers & NOF norms (Q199, Q214, Q216), Digital Lending/Tokenisation/DPI (Q169–170, Q193–194, Q209), FinInfluencers/SSE (Q196, Q226), and statutory Acts (Q234–238, Q242 PMLA). |
-| **2024** | **73 Qs** (Q77–Q149) | **Global UPI, HFCs & D-SIIs:** Project Nexus & Peru UPI (Q98, Q117), HFC liquidity/deposit ceilings (Q82, Q96), D-SIIs (Q78, Q137), UPI123Pay/UPI Lite/TReDS/DRT limits (Q86, Q108, Q122, Q147), and Slice–NESFB merger/SFB-to-Universal Bank (Q87, Q119). |
-| **2025** | **54 Qs** (Q23–Q76) | **AI Fraud Tools, UPI Globalisation & Social Security:** MuleHunter.AI (Q71), UPI in Namibia/Singapore PayNow (Q42–43, Q61, Q66), NPS Vatsalya & EPFO Rs 5L limit (Q25, Q45), ATM fee Rs 23 (Q68), TReDS 5 platforms (Q47), and SEBI *Dharohar* (Q64). |
-| **2026** | **22 Qs** (Q1–Q22) | **AI Banking, Cyber Scams & Core Static Revival:** Digital Arrest Scam (Q3), Slice SFB AI phygital branch (Q17), Pension Sahayak (Q18), BHIM 20 languages & 11 UPI countries (Q12, Q20), alongside classic static banking (Q1 CBI–RRB, Q6 CKYCR, Q11 RTGS UTR, Q13 Basel III LCR, Q15–16, Q21–22). |
+| Year | Question Count | Share of Chapter | Q# Range | Dominant Thematic Focus |
+| :--- | :---: | :---: | :--- | :--- |
+| **2019** | 38 | 22.9% | Q129–Q166 | Direct global toppers, publishing agencies, NITI Aayog Health/Innovation, NIRF/QS |
+| **2020** | 13 | 7.8% | Q116–Q128 | Cleanliness (Swachh Survekshan), Fortune/BrandZ/Hurun lists, EASE themes |
+| **2021** | 22 | 13.3% | Q94–Q115 | Global Hunger/Cybersecurity/CPI, Education (PGI, AISHE), PLFS & SDG score bands |
+| **2022** | 24 | 14.5% | Q70–Q93 | NFHS-5 metrics, UN/WEF/ILO reports, "NOT in Top 5" state/institute eliminations |
+| **2023** | 24 | 14.5% | Q46–Q69 | Swachh Survekshan sub-categories, Hurun/Forbes lists, LEADS/Export/MPI |
+| **2024** | 15 | 9.0% | Q31–Q45 | Startup Ranking categories, Brand Finance/TIME100, Silver/Loan/SDG state ranks |
+| **2025** | 24 | 14.5% | Q7–Q30 | Index pillars/parameters (LEADS, LPI), AI/B-Ready/S&P rating, Swachh Vayu/Survekshan |
+| **2026** | 6 | 3.6% | Q1–Q6 | Swachh Vayu 2026, IMF WEO, World Bank GEP, SDG Top-5 elimination, Maritime |
 
-**Key Macro Shift:** Between 2019 and 2026, examiner focus shifted from **PSB mergers and basic banking/insurance definitions** (2019–2020) toward **RBI/SEBI regulatory micro-thresholds, NBFC/HFC tiers, cross-border UPI, and AI-driven banking/fraud prevention** (2023–2026), while retaining a steady ~30–35% core of static banking structure and statutory limits.
+### Key Temporal Shifts (2019–2026)
+1. **From "Who is 1st?" to "Who is NOT in the Top 5 / Which is NOT a Pillar?":** In 2019–2020, examiners mostly asked straightforward 1st-rank or publishing-agency questions (e.g., Q129, Q136, Q145, Q153). From 2022 onward, negative-filter and structural questions surged (Q5, Q15, Q19, Q27, Q31, Q41, Q57, Q58, Q65, Q68, Q82, Q83).
+2. **Rise of Sub-Category Granularity:** Cleanliness and startup rankings evolved from simple state/city toppers (Q117 Indore, Q153 Andhra Pradesh) to population-bracket and category-specific questions—such as >10 lakh vs. 3–10 lakh cities (Q1, Q16, Q21, Q64), >100 ULBs (Q65), and Category B States in Startup Rankings (Q32, Q63).
+3. **Shift Toward Regulatory & Economic Depth (2024–2026):** Recent papers increasingly test sovereign credit ratings (Q7 S&P BBB), IMF/World Bank flagship projections and new indices (Q2 WEO, Q4 GEP, Q9 IMF Digital Payments, Q23 World Bank B-Ready), and sector-specific rankings like maritime seafarers (Q6), battery energy storage readiness (Q26), and AI roadmaps (Q24).
 
 ---
 
-## 2. Question-Setting Archetypes & Exact Share
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
 
-1. **Regulatory Norms, Thresholds, Limits & Capital Ratios (~26% | ~165 Qs)**
-   - Tests exact numerical caps, minimum net-owned funds (NOF), CAR/LCR, age/tenure rules, and fee/penalty revisions.
-   - *Cited Examples:* Q10 (12-digit UAN), Q11 (22-char RTGS UTR), Q25 (EPFO Rs 5L), Q45 (NPS Vatsalya no max limit), Q46 (MSE guarantee Rs 10cr), Q68 (ATM fee Rs 23), Q76 (LAB Rs 5cr), Q80 (MSME Rs 1cr/5cr), Q86 (UPI123Pay Rs 10k / UPI Lite Rs 5k), Q91 & Q216 (NBFC NOF Rs 10cr), Q93 (UCB CAR 9%), Q108 & Q147 (DRT Rs 20L), Q118 & Q130 (inoperative account 24 months/2 yrs), Q193–194 (NFC Rs 5,000 / UPI ATM Rs 10,000), Q242 (PMLA 10%), Q359 (SFB CAR 15%), Q366 & Q530 (Payments Bank Rs 1L), Q493 & Q526 (SFB capital Rs 200cr / Rs 100cr).
+All **166 questions** divide into six mutually exclusive archetypes:
 
-2. **Digital Payments, FinTech, UPI & Cyber Security (~16% | ~103 Qs)**
-   - Covers NPCI rails, international UPI tie-ups, digital banking apps, tokenisation, AI tools, and cyber-fraud terms.
-   - *Cited Examples:* Q3 (Digital Arrest Scam), Q12 (BHIM 20 languages), Q17 (Slice SFB AI branch), Q18 (Pension Sahayak), Q20, Q42, Q61, Q66, Q98 & Q117 (UPI global expansion: 11 countries, PayNow, Namibia, Project Nexus, Peru), Q35 (AePS/NPCI), Q43 & Q231 (PhonePe/GPay share), Q71 (MuleHunter.AI), Q102 & Q169 (Tokenisation), Q142 (Hello UPI), Q178 (NPCI products), Q201 (Vishing), Q271 (e-BG), Q400 (e-RUPI), Q415 (UPI AutoPay), Q472 (Positive Pay).
+1. **Global Rankings — India's Rank & Country/City Toppers — 52 Qs (31.3%)**
+   * *India's Global Rank:* Q6 (2nd in seafarers), Q10 (9th in GFRA 2025), Q22 (130th HDI), Q25 (38th GII 2025), Q29 (AI rank), Q48 (4th Crude Oil Refining), Q69 (1st Crypto Adoption), Q72 (43rd IIP Index), Q91 (2nd Steel), Q95 (3rd Energy Consumer), Q97 (10th Cybersecurity), Q103 (2nd in BRICS Competitiveness), Q108 (94th Hunger), Q119 (105th Economic Freedom), Q138 (2nd Heritage ASPAC), Q142 (141st Peace), Q152 (78th Corruption).
+   * *Global Country/City/Region Toppers & Eliminations:* Q5 (Austria not in SDG Top 5), Q12 (USA NRI), Q14 (Smart City Top 5), Q18 (Mumbai Power City), Q20/Q129/Q142 (Iceland Peace), Q30 (startup-friendly), Q31 (Competitiveness Top 5), Q33 (Nature Conservation), Q40 (QS), Q47 (Gender Gap), Q50/Q62/Q75/Q99 (Liveability—New Delhi, Osaka, Japan), Q54 (Japan Henley), Q55 (Japan auto market), Q57 (Sri Lanka not top 5 remittances), Q70 (Finland Happiness), Q80 (Sri Lanka HDI sub-continent), Q89 (China Hurun), Q92 (MENA Inequality), Q96 (India OECD migrants), Q101 (Delhi), Q104 (New Zealand & Denmark CPI), Q106 (Denmark Digital Quality), Q113 (Pakistan behind India), Q115 (South Korea fertility), Q134 (Hong Kong), Q145 (Norway HDI), Q146 (Sweden Internet), Q147 (India Nutrition), Q151 (Statue of Unity & Soho House), Q156 (India Migrant Stock), Q166 (India 9.8 GB/month).
 
-3. **Banking Structure, Mergers, HQs, Ownership & Shareholding (~15% | ~96 Qs)**
-   - Tests institutional counts, RRB sponsorship, domestic/international HQs, D-SIIs, and stakeholdings.
-   - *Cited Examples:* Q1, Q48, Q213 & Q560 (RRB sponsorship & 50:15:35 split), Q7, Q21–22, Q40, Q455, Q474 & Q587–588 (HQs), Q49 (SIDBI 20.85% GoI), Q78 & Q137 (D-SIIs), Q87 (Slice–NESFB merger), Q126 (43 RRBs, 12 PSBs, 2 LABs, 12 SFBs), Q221 & Q249 (SBI stake in Yes Bank), Q309, Q464, Q491, Q503, Q507, Q594 & Q605 (PSB mergers), Q310 & Q469 (Jio Payments Bank 30% SBI / 70% RIL).
+2. **Domestic Rankings (States, Cities, Institutions & Banks) — 37 Qs (22.3%)**
+   * *Swachh Survekshan / Vayu:* Q1 (Lucknow), Q8 (Swachh Vayu), Q16 (Navi Mumbai, Indore, Surat), Q21 (3–10 lakh category), Q56/Q124 (Surat), Q64 (MP), Q65 (MP not in Top 5 >100 ULBs), Q67 (Andaman & Nicobar), Q117 (Indore), Q154 (Jaipur railway station).
+   * *NITI Aayog & Central Ministry Indices:* Q13 (SDG 7 states), Q26 (Maharashtra battery storage), Q32 (Himachal Startup Cat B), Q38 (Uttarakhand & Kerala SDG), Q41 (Startup Ranking categories), Q46 (Tamil Nadu Export), Q51/Q88 (MPI—Bihar etc.), Q59 (Kerala LEADS), Q77 (Odisha, UP, AP—NFSA), Q82 (Karnataka not Top 5 Health), Q105 (Maharashtra Justice), Q109 (5 states PGI), Q133/Q140 (Kerala Health), Q153 (Andhra Pradesh EoDB), Q157 (Karnataka Innovation).
+   * *Educational & Banking Rankings:* Q27 (NIRF Top 10), Q34 (NLSU Bengaluru), Q83 (IIT Kharagpur not Top 5 ARIIA), Q84 (Union Bank 3rd EASE 4.0), Q130 (3 Indian univs QS), Q135/Q143 (IIT-Madras), Q141 (IIT Bombay), Q162 (HDFC Bank Forbes).
 
-4. **Capital Markets, SEBI, Mutual Funds, Bonds & Bad-Loan Resolution (~14% | ~90 Qs)**
-   - Covers stock exchanges, SGBs, ETFs, Masala/Green/Electoral bonds, IPO/QIP norms, and ARCs/NARCL.
-   - *Cited Examples:* Q26 (ICEX exit), Q30 (UTI 1963), Q33, Q305, Q358, Q448 & Q637 (SGB), Q58 (CDSL/BSE), Q60 (ELSS 3 yrs), Q131, Q135 & Q219 (Green/AT1/Infra bonds), Q151 & Q320 (Electoral bonds), Q196, Q275 & Q590 (Social Stock Exchange), Q203, Q217, Q248, Q296 & Q364 (NARCL/Bad Bank), Q223 (First ETF 2002), Q279 & Q281 (SEBI NSE Prime/IPO), Q553 (Convertible debentures), Q613 & Q639 (Kerala Masala Bond), Q621 (Perpetual bond).
+3. **Publishing Organizations & Report–Agency Mapping — 29 Qs (17.5%)**
+   * *International Bodies:* Q4 (World Bank—GEP), Q9 (IMF—Digital Payments), Q10 (FAO—GFRA), Q17 (WRI—Global Forest Watch), Q23 (World Bank—B-Ready), Q28/Q136/Q144 (IMF—GFSR & WEO), Q37/Q85/Q118/Q150 (WEF—Global Risks, Future of Jobs, Travel & Tourism), Q60 (GII—WIPO vs. WHO trap), Q71 (FAO + NITI Aayog), Q73/Q161 (ILO—WESO, Warmer Planet), Q81 (UNCTAD), Q127 (WMO), Q137 (UNDP—MPI), Q155/Q159 (UNICEF), Q160 (UNESCO).
+   * *Domestic Bodies:* Q3 (NWIC), Q24 (NITI Aayog—AI Roadmap), Q45 (NHAI & ISRO—Green Cover), Q49 (HDFC Pension—NPS), Q63 (Ministry of Commerce), Q100 (NABARD—NAFIS), Q123 (PCI + PwC), Q149 (Planning Commission 2001).
 
-5. **Financial Acronyms, Terminology, Legal Acts & Committees (~13% | ~84 Qs)**
-   - Focuses on single-letter expansions, risk/market terms, statutory Acts, and RBI expert panels.
-   - *Cited Examples:* Q9 (DRDA), Q14, Q179 & Q264 (ESG), Q28 (NHIS), Q74 (IDPMS), Q77 (NBSL), Q124 (CVV), Q177 (PACS), Q211 (ETF), Q234–238 (BR/Contract/NI/Housing Acts), Q253 & Q477 (FEMA 1999), Q284 (PJ Nayak Committee), Q288 (CCPS), Q295 (ICCW), Q306 (PRAN), Q383 (Janakiraman Committee), Q411–413 (NOHFC, QIP, GRIHA), Q445 (DLT), Q476 (CERSAI/SARFAESI), Q488, Q494 & Q627 (SFIO), Q555 & Q578 (Material alteration), Q616, Q624 & Q630 (Operational/Systematic/Interest rate risk).
+4. **Corporate, Brand Valuation & Personality Lists — 21 Qs (12.7%)**
+   * *Corporate & Brand Lists:* Q35 (Amul AAA+), Q36 (Hindustan Zinc 3rd silver), Q39 (RIL & Tata TIME100), Q43 (TCS $43B), Q44 (HSBC offshore loans), Q93 (Kantar Brandz—Tata Tea & Asian Paints), Q94 (TCS 3rd IT), Q107 (Byju's TIME100), Q121 (HDFC Bank BrandZ), Q122 (Reliance Fortune 500), Q163 (Flipkart LinkedIn).
+   * *Rich, Power & Leadership Lists:* Q58 (Nita Ambani not in Forbes 100), Q61 (Falguni Nayar), Q68 (Gautam Adani), Q87 (TIME100 2022), Q90 (Francoise Meyers), Q98 (Nirmala Sitharaman 41st), Q102 (Jacinda Ardern), Q120/Q158 (Shiv Nadar), Q132 (Akshay Kumar).
 
-6. **Insurance, Pension, Small Savings & Social Security (~10% | ~64 Qs)**
-   - Covers IRDAI norms, life/health insurance products, EPFO, NPS, PPF, SCSS, and government schemes.
-   - *Cited Examples:* Q18 (Pension Sahayak), Q23 & Q72 (GMS), Q27 (NPS 2009), Q45 (NPS Vatsalya), Q50 & Q57 (Small Savings/SCSS 3 yrs), Q51 (LIC Saral Jeevan Bima Rs 5L), Q111 & Q254 (Health insurance max age 65), Q113, Q302 & Q368 (PPF rules), Q158 (Insurance for Everyone 2047), Q180 (RPLI), Q363 (PMJJBY), Q461 (APY/PFRDA), Q501–524 (LIC ADO insurance principles/products).
+5. **Quantitative Findings, Projections & Demographic/Economic Data — 15 Qs (9.0%)**
+   * Q2 (IMF WEO 3.0%), Q7 (S&P BBB), Q11 (NAFIS Rs 12,698), Q42 (UNFPA 64–65% working age), Q66/Q74 (675M urban pop by 2035), Q78/Q86 (NFHS-5 TFR 2.2 to 2.0), Q110 (AISHE GER 27.1%), Q114 (ILO 22.6% wage fall), Q116 (forest cover 24.39%), Q128 (188M global unemployment), Q131 (245M skilled surplus by 2030), Q139 (NHP health GDP%), Q165 (USD 216.48B–490B unaccounted wealth).
 
-7. **Meta-References & Quiz Placeholders (~6% | ~40 Qs)**
-   - Compilation markers and course/quiz pointers (e.g., Q56, Q125, Q144, Q289, Q312–344 placeholders, Q384, Q426–435, Q487, Q506, Q534, Q544–545, Q581, Q583, Q612).
+6. **Index Methodology, Pillars, Grades & Conceptual/Static — 12 Qs (7.2%)**
+   * Q15 (4 pillars of LEADS), Q19 (6 parameters of LPI), Q52 (NFHS indicator), Q53 (Match the following—India Innovation Index), Q76 (PGI-D highest grade "Daksh"), Q79 (NFHS base year 2015–16), Q111 (PLFS duration July–June), Q112 (SDG Performer score 50–64), Q125 (EASE 6 themes), Q126 (EASE 3.0), Q148 (HDI health = life expectancy), Q164 (Gender Gap not dependent on Environmental Degradation).
+
+*Cross-Cutting Trend:* **Negative-Filter / Elimination Framing** ("NOT in Top 5 / NOT a pillar / NOT listed") appears in **17+ questions** (Q5, Q8, Q15, Q19, Q27, Q30, Q31, Q41, Q47, Q57, Q58, Q59, Q65, Q68, Q82, Q83, Q164), making it the primary difficulty lever in recent Mains exams.
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-| Dimension | PO Mains (SBI PO / IBPS PO) | Clerk Mains (SBI Clerk / IBPS Clerk) | RRB (PO / Scale 1 / Clerk Mains) |
-| :--- | :--- | :--- | :--- |
-| **Core Testing Style** | Policy mechanics, regulatory ratios, multi-statement/exclusion traps, and statutory Acts. | High-volume factual recall, exact numerical limits, recent product launches, and acronyms. | Rural/agri-banking, SHGs, NABARD, basic static definitions, and straightforward abbreviations. |
-| **Representative Questions** | **IBPS PO Mains 2026:** Q1 (CBI no RRB), Q2 (TDS), Q6 (CKYCR/CERSAI).<br>**SBI PO Mains 2026:** Q11 (RTGS UTR), Q13 (Basel III LCR), Q15 (Mitsui), Q21–22 (IIB/BNP Paribas HQs).<br>**IBPS PO Mains 2024:** Q91–96 (NBFC NOF, F&O limit, UCB CAR, DRI Rs 15k, HFC 1.5x NOF), Q98 (Project Nexus), Q108 (DRT Rs 20L).<br>**SBI PO Mains 2023:** Q234–238 (Legal Acts), Q240 (FRB capital), Q242 (PMLA 10%), Q244 (DICGC 46.3%). | **SBI Clerk Mains 2025:** Q43 (PhonePe), Q45 (NPS Vatsalya), Q47 (TReDS 5 platforms), Q49 (SIDBI 20.85%), Q51 (Saral Jeevan Bima Rs 5L), Q57 (SCSS 3 yrs), Q60 (ELSS 3 yrs), Q66 (Namibia UPI).<br>**IBPS Clerk Mains 2025:** Q23 (GMS 1–3 yrs), Q25 (EPFO Rs 5L), Q30 (UTI 1963), Q32 (SCORES/SEBI).<br>**SBI Clerk Mains 2024:** Q126 (Banking counts), Q129 (E-way bill Rs 50k), Q134 (Greenwashing), Q148 (Fino PB). | **RRB Clerk Mains 2026:** Q7 (Indian Bank HQ), Q8 (SHG min members), Q9 (DRDA 'A'), Q10 (12-digit UAN).<br>**RRB Clerk Mains 2024:** Q112 (SHG fund sources), Q113 (PPF), Q114 (NABARD e-KCC), Q115 (DEA Fund no time limit).<br>**RRB Scale 1 Mains 2024:** Q117 (Peru UPI), Q118 (Inoperative 24 months), Q119 (SFB to Universal Bank), Q122 (TReDS–GST), Q124 (CVV).<br>**RRB Scale 1 2023:** Q177 (PACS), Q178 (NPCI), Q180 (RPLI). |
-| **Difficulty Differentiator** | Combines **current circulars with static law** (e.g., Q234 property doc release under BR Act; Q275–281 SEBI SSE/REIT/IPO rules). | Tests **granular numbers & recent news** (e.g., Q44 IFCI Rs 500cr; Q68 ATM fee Rs 23; Q81 SEBI 15% interest). | Tests **applied rural/retail basics** with fewer multi-layered traps (e.g., Q362–374 KCC, PPF, cross cheque, demat). |
+* **PO Mains (IBPS PO, SBI PO, SIB PO):**
+  * **Focus:** Global macroeconomic/financial reports, sovereign & banking metrics, and conceptual parameters.
+  * **Examples:** World Bank GEP (Q4), IMF Digital Payments (Q9), S&P BBB upgrade (Q7), UNCTAD climate investment (Q81), Union Bank's 3rd rank in EASE 4.0 (Q84), MENA as most unequal region (Q92), Sri Lanka as best HDI performer in the Indian sub-continent (Q80), Gender Gap Index exclusion parameter (Q164), and Top-5 elimination traps (Q5, Q82, Q83).
+* **Clerk Mains (SBI Clerk, IBPS Clerk, RBI Assistant):**
+  * **Focus:** Highest volume of questions; deeply tests **domestic ranking sub-categories**, **index pillars/grades**, **exact numerical figures**, and **brand/rich lists**.
+  * **Examples:** SBI Clerk Mains tests structural depth—LEADS 4 pillars (Q15), LPI 6 parameters (Q19), Startup categories (Q41), Swachh Survekshan >100 ULBs & population brackets (Q16, Q21, Q64, Q65, Q124), SDG Performer score range 50–64 (Q112), EASE 6 themes (Q125), NAFIS Rs 12,698 (Q11), and TCS $43B (Q43). IBPS Clerk Mains also tests grades/base years like PGI-D "Daksh" (Q76) and NFHS base year 2015–16 (Q79).
+* **RRB Exams (RRB PO / Scale 1 & RRB Clerk / OA):**
+  * **Focus:** Direct, single-fact recall of flagship domestic and global reports without multi-layered traps.
+  * **Examples:** FAO's GFRA 2025 (Q10), WEF Global Risk Index (Q37), Uttarakhand & Kerala topping SDG Index (Q38), TIME100 RIL & Tata (Q39), Hindustan Zinc 3rd in silver (Q36), NAFIS by NABARD (Q100), MPI poorest states (Q51), NFHS-5 TFR 2.0 (Q86), Denmark & NZ topping CPI (Q104), and Maharashtra topping India Justice Report (Q105).
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-1. **Negative / Exclusion Framing ("NOT / Cannot / Not Applicable"):**
-   - Examiners frequently invert factual lists into exclusion MCQs.
-   - *Cited Cases:* Q1 (PSB *not* sponsoring RRB: CBI), Q29 (*not* in Financial Inclusion: Make in India), Q34 (*not* eligible for KCC: Payment Bank), Q70 (*not* PSL), Q98 (*not* a founding member of Project Nexus: UAE), Q122 (TReDS *not* applicable to: GST), Q139 (*not* regulated by SEBI: CCIL), Q143 (Mudra loan *cannot* be extended by), Q170 (*not* in DPI ecosystem: e-Kuber), Q195 (*not* an AIFI: ECGC), Q222 (*doesn't* have share in UTI AMC: Canara Bank), Q274 (*can't* open Savings Account), Q396 (*not* GoI-owned), Q401 (*not* a PSB: IndusInd), Q443 (*not* a Foreign Bank: IDFC First).
-   - *Elimination Rule:* When 3 options belong to the standard statutory/RBI list (e.g., AIFIs = NABARD, SIDBI, NHB, EXIM, NaBFID), eliminate them immediately to isolate the outlier (ECGC).
+1. **The "NOT in Top 5" Trap (Most Frequent 2022–2026 Trap):**
+   * *Pattern:* Instead of asking for Rank 1, examiners list 4 Top-5 performers and 1 outsider—e.g., Austria in SDG 2026 (Q5), MP in >100 ULBs Swachh Survekshan 2022 (Q65), Karnataka in Health Index (Q82), IIT Kharagpur in ARIIA CFTI (Q83), Sri Lanka in remittances (Q57), or Kerala in LEADS coastal achievers (Q59).
+   * *Elimination Rule:* Always memorize **Top 5** (not just Rank 1) for SDG, Swachh Survekshan, NIRF, Hurun/Forbes India, and Global Competitiveness/Innovation indices.
 
-2. **Middle-Letter Acronym Traps:**
-   - Instead of asking the full expansion, questions isolate a single ambiguous letter.
-   - *Cited Cases:* Q9 (`A` in DRDA = Agency), Q14 & Q264 (`G`/`S` in ESG), Q28 (`H` in NHIS), Q74 (`P` in IDPMS = Processing), Q77 (`B` in NBSL = BHIM), Q211 (`E` in ETF = Exchange), Q247 (`A` in NIRYAT = Analysis), Q259 (`U` in USSD), Q411 (`O` in NOHFC = Operative), Q413 (`H` in GRIHA = Habitat), Q423 (`M` in MANI = Mobile), Q424 (`M` in MDR = Merchant), Q478 (`C` in CFT = Combating), Q494 & Q627 (`S`/`F` in SFIO), Q502 (`L` in ULIP = Linked), Q546 (`I` in CIC = Investment), Q552 (`A` in TPA = Administrator).
-   - *Elimination Rule:* Verify the **domain** first (trade, payment, housing, fraud) before locking the word—e.g., *IDPMS* is trade-data *Processing*, not *Payment*.
+2. **Population-Bracket & Category Confusion in Domestic Rankings:**
+   * *Pattern:* Mixing up Swachh Survekshan winners across >10 lakh (Q1, Q16, Q64, Q124), 3–10 lakh (Q21), >100 ULBs (Q65), and Grameen UT (Q67), or mixing Category A vs. Category B in States' Startup Rankings (Q32 Himachal Pradesh, Q63 Meghalaya).
+   * *Elimination Rule:* Tag every city/state winner with its **exact population bracket or category** (e.g., Cat B = smaller states).
 
-3. **Regulator & Institution Misattribution (RBI vs. SEBI vs. NPCI vs. PFRDA):**
-   - Options deliberately swap RBI and NPCI, or RBI and SEBI.
-   - *Cited Cases:* Q400 traps candidates by stating e-RUPI was developed by **RBI** (wrong—it was **NPCI**); Q139 tests **CCIL** (regulated by RBI, not SEBI); Q35/Q497/Q562 anchor AePS, BHIM, and UPI to **NPCI**; Q32/Q64 anchor SCORES and *Dharohar* to **SEBI**; Q461 anchors APY to **PFRDA**.
-   - *Elimination Rule:* Separate **market/investor platforms** (SEBI) and **retail payment rails** (NPCI) from **monetary/clearing oversight** (RBI).
+3. **Look-Alike Publishing Agencies:**
+   * *Pattern:* Swapping **WEF** vs. **World Bank** vs. **IMF** vs. **WIPO/UNDP**. For instance, Q60 explicitly planted a false statement claiming Global Innovation Index is released by *WHO* (actually **WIPO**). Similarly, World Bank publishes *GEP* (Q4) and *B-Ready* (Q23), while IMF publishes *WEO* (Q2, Q136, Q144) and *GFSR* (Q28).
+   * *Elimination Rule:* Anchor each flagship report to its parent body: **IMF** = WEO, GFSR; **World Bank** = GEP, LPI, B-Ready; **WEF** = Global Risks, Gender Gap, Travel & Tourism, Future of Jobs; **UNDP** = HDI, Global MPI.
 
-4. **Threshold & Entity-Type Cross-Contamination:**
-   - Examiners mix up capital/deposit/tenure limits across similar entities:
-     - **SFB vs. LAB vs. PB:** LAB paid-up capital = Rs 5cr (Q76); SFB = Rs 100cr / Rs 200cr on-tap (Q493, Q526); PB deposit cap = Rs 1L (Q366, Q530).
-     - **DRT vs. Ombudsman:** Both share **Rs 20 lakh** (DRT minimum filing Q108/Q147; Insurance Ombudsman relief cap Q516).
-     - **Account & Scheme Tenures:** Inoperative account = **24 months / 2 years** (Q118, Q130); SCSS extension = **3 years** (Q57); ELSS lock-in = **3 years** (Q60); PPF partial withdrawal = **6 years** (Q302).
+4. **Pillar / Parameter / Score-Band / Base-Year Traps:**
+   * *Pattern:* Testing structural components rather than ranks—e.g., LEADS 4 pillars (Q15), LPI 6 parameters (Q19), Startup Ranking categories (Q41), Gender Gap parameters excluding Environmental Degradation (Q164), NFHS base year 2015–16 (Q79), and SDG Performer band 50–64 (Q112).
+   * *Elimination Rule:* When studying any new index (especially NITI Aayog, DPIIT, or World Bank), note **number of pillars/themes**, **grade names/score bands**, and **reference/base year**.
+
+5. **Global vs. Indian Sub-Continent / BRICS Framing:**
+   * *Pattern:* Asking for India's rank within **BRICS** (Q103: 2nd in Competitiveness), **ASPAC** (Q138: 2nd in Heritage), or the **best performer in the Indian sub-continent** (Q80: Sri Lanka in HDI) rather than global Rank 1.
+   * *Elimination Rule:* Read the geographic qualifier in the question stem before locking in a global topper.
 
 ---
 
 ## 5. High-Yield Revision Checklist
 
-- **RBI, NPCI & Payment Rail Caps:**
-  - RTGS UTR length (22 chars, Q11), ATM interchange/customer fee beyond free limit (Rs 23, Q68), UPI123Pay (Rs 10,000) & UPI Lite (Rs 5,000, Q86), NFC/UPI ATM limits (Rs 5,000 / Rs 10,000, Q193–194), Nepal remittance cap (Rs 50,000, Q241, Q332), TReDS platforms (5 platforms, Q47; not for GST, Q122), and BHIM languages/global UPI countries (20 languages / 11 countries, Q12, Q20, Q42, Q61, Q66, Q117).
-- **Banking Structure, Ownership & Mergers:**
-  - Current counts (12 PSBs, 43 RRBs, 12 SFBs, 2 LABs, 6 PBs—Q126, Q225), RRB ownership (50:15:35, Q456, Q560) & CBI sponsoring zero RRBs (Q1), Slice–NESFB merger (Q87) & SFB-to-Universal Bank eligibility (Q119), D-SIIs (LIC, GIC Re, New India Assurance—Q78, Q137), and SIDBI/Jio PB/Yes Bank stakes (Q49, Q221, Q310, Q469).
-- **NBFC, HFC, UCB & Capital Norms:**
-  - NBFC minimum NOF (Rs 10cr, Q91, Q216), UCB CAR (9%, Q93) & 4 tiers (Q160), HFC liquid assets (14%, Q82) & deposit ceiling (1.5x NOF, Q96), SFB CAR (15%, Q359), and AIFIs list (NABARD, SIDBI, NHB, EXIM, NaBFID—not ECGC, Q195).
-- **SEBI, Capital Markets, Bonds & Resolution:**
-  - SGB rules & Digital discount (Q33, Q305, Q358, Q448, Q637), Social Stock Exchange (Q196, Q275, Q590), NARCL/Bad Bank & Canara Bank sponsorship (Q203, Q217, Q248, Q296), DRT Rs 20L limit (Q108, Q147), and CKYCR/CERSAI under SARFAESI (Q6, Q476).
-- **Social Security, Insurance, Small Savings & Cyber Security:**
-  - EPFO 12-digit UAN & Rs 5L auto-settlement (Q10, Q25), NPS 2009 & NPS Vatsalya (Q27, Q45), SCSS/ELSS 3-yr rules (Q57, Q60), LIC Saral Jeevan Bima Rs 5L (Q51), DEA Fund no claim limit (Q115), and AI/Cyber tools: Digital Arrest Scam (Q3), MuleHunter.AI (Q71), Pension Sahayak (Q18), Vishing (Q201).
-- **Core Statutory Acts & Committees:**
-  - Basel III LCR (Q13), FEMA 1999 (Q253, Q477), PMLA 10% beneficial owner (Q242), BR Act 1949 (Q234, Q566), NI Act Section 13 & 3 grace days (Q436, Q568), and PJ Nayak / Janakiraman / T M Bhasin (ABBF) committees (Q284, Q383, Q387).
+* [ ] **Flagship Global Indices (India's Rank + Rank 1 + Top 5 + Publisher):**
+  * Human Development Index (UNDP), Global Innovation Index (WIPO), Global Peace Index (IEP), Global Hunger Index, Global Gender Gap & Global Risks (WEF), Corruption Perception Index (TI), Henley Passport Index, Network Readiness Index, Global Competitiveness Index.
+* [ ] **IMF & World Bank Reports:**
+  * IMF: *World Economic Outlook* (global & India growth %), *Global Financial Stability Report*, *Digital Payments* (Q9).
+  * World Bank: *Global Economic Prospects* (Q4), *B-Ready* (Q23), *Logistics Performance Index* (6 parameters, Q19), *Remittances Top 5* (Q57).
+* [ ] **Domestic Cleanliness & Urban Indices:**
+  * *Swachh Survekshan* & *Swachh Vayu Sarvekshan*—separate winners by **>10 lakh**, **3–10 lakh**, **>100 ULBs vs. <100 ULBs**, and **Grameen**.
+* [ ] **NITI Aayog & Central Ministry Indices (Top 3–5 + Categories + Score Bands):**
+  * *SDG India Index* (Top states, Aspirant/Performer/Front-Runner/Achiever score bands), *National MPI*, *State Health Index*, *LEADS Report* (4 pillars + Coastal/Landlocked/NE Achievers), *States' Startup Ranking* (Cat A & B, Best Performers/Top Performers/Leaders), *Export Preparedness Index*, *NFSA State Ranking*.
+* [ ] **Education & Banking Rankings:**
+  * *NIRF* (Overall, Engineering, Law—NLSU Bengaluru, Top 10), *QS World University Rankings* (Top Indian institutes), *PGI / PGI-D* (highest grade "Daksh"), *AISHE* (GER), *EASE Reforms Index* (number of themes & top PSB).
+* [ ] **Demographic & Rural Surveys:**
+  * *NFHS-5* (TFR 2.0, base year 2015–16), *NABARD NAFIS* (average rural household income Rs 12,698), *PLFS* (survey duration), *UNFPA / UN-Habitat* projections (working-age %, 675M urban population by 2035).
+* [ ] **Corporate, Brand & Rich Lists:**
+  * *Hurun India Rich List* (Top 5), *Forbes 100 Most Powerful Women* (Indian names), *TIME100 Most Influential Companies/People*, *Brand Finance / Kantar BrandZ* (TCS, HDFC Bank, Amul).
 
 ---
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-4-hydrogen:medium`
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
+
+
+---
+## FILE: `distilled/README.md`
+
+# Knowledge Base (Distilled)
+
+> **Source:** `chats/README.md` | **Engine:** `none`
+
+---
+
+# Knowledge Base

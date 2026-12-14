@@ -498,6 +498,262 @@ export function prepareShardDocVecs(vecData) {
   return wrapped;
 }
 
+/**
+ * Exact Cauchy-Schwarz spherical halfspace upper bound:
+ * max { <q, x> : ||q|| = 1, <q, u> = alpha, ||x|| <= maxNorm, minP <= <u, x> <= maxP }.
+ */
+export function halfspaceMaxCos(alpha, minP, maxP, maxNorm = 1.0) {
+  const r = Number(maxNorm) || 0;
+  if (r <= 0) return 0;
+  const a = Math.max(-1, Math.min(1, Number(alpha) || 0));
+  let lo = Number(minP);
+  let hi = Number(maxP);
+  if (!Number.isFinite(lo)) lo = -r;
+  if (!Number.isFinite(hi)) hi = r;
+  if (lo > hi) {
+    const tmp = lo;
+    lo = hi;
+    hi = tmp;
+  }
+  const pStar = a * r;
+  const p = pStar < lo ? lo : (pStar > hi ? hi : pStar);
+  const perpQ = Math.sqrt(Math.max(0, 1 - a * a));
+  const perpX = Math.sqrt(Math.max(0, r * r - p * p));
+  return a * p + perpQ * perpX;
+}
+
+function _decodeUnitInt8(b64, scale) {
+  if (!b64) return null;
+  const raw = decodeInt8B64(b64, Number(scale) || 1.0);
+  let n2 = 0;
+  for (let i = 0; i < raw.length; i++) n2 += raw[i] * raw[i];
+  if (n2 <= 1e-18) return raw;
+  const inv = 1.0 / Math.sqrt(n2);
+  for (let i = 0; i < raw.length; i++) raw[i] *= inv;
+  return raw;
+}
+
+function _orthonormalizeBasisJs(rawAxes) {
+  const ortho = [];
+  for (const ax of rawAxes) {
+    if (!ax?.length) continue;
+    const v = new Float32Array(ax);
+    for (const prev of ortho) {
+      const p = dotFloat(v, prev);
+      for (let i = 0; i < v.length; i++) v[i] -= p * prev[i];
+    }
+    let n2 = 0;
+    for (let i = 0; i < v.length; i++) n2 += v[i] * v[i];
+    if (n2 <= 1e-12) continue;
+    const inv = 1.0 / Math.sqrt(n2);
+    for (let i = 0; i < v.length; i++) v[i] *= inv;
+    ortho.push(v);
+  }
+  return ortho;
+}
+
+function _preparePcaNode(node, leafCounterRef) {
+  if (!node) return null;
+  if (node.leaf) {
+    const id = leafCounterRef.count++;
+    const cVec = _decodeUnitInt8(node.cb, node.cs);
+    return {
+      leaf: true,
+      id,
+      idx: Array.isArray(node.idx) ? node.idx : [],
+      maxNorm: Number(node.maxNorm) || 1.0,
+      cVec,
+      cMin: Number(node.cMin ?? -1),
+      cMax: Number(node.cMax ?? 1),
+      k: node.k || null,
+    };
+  }
+  return {
+    leaf: false,
+    uVec: _decodeUnitInt8(node.ub, node.us),
+    lMin: Number(node.lMin ?? -1),
+    lMax: Number(node.lMax ?? 1),
+    lNorm: Number(node.lNorm ?? 1),
+    rMin: Number(node.rMin ?? -1),
+    rMax: Number(node.rMax ?? 1),
+    rNorm: Number(node.rNorm ?? 1),
+    left: _preparePcaNode(node.left, leafCounterRef),
+    right: _preparePcaNode(node.right, leafCounterRef),
+  };
+}
+
+export function preparePcaTree(pcaTree) {
+  if (!pcaTree || !pcaTree.root) return null;
+  if (pcaTree._prepared) return pcaTree._prepared;
+  const rawBasis = Array.isArray(pcaTree.basis)
+    ? pcaTree.basis.map(b => _decodeUnitInt8(b.b, b.s)).filter(Boolean)
+    : [];
+  const orthoBasis = _orthonormalizeBasisJs(rawBasis);
+  const leafCounterRef = { count: 0 };
+  const root = _preparePcaNode(pcaTree.root, leafCounterRef);
+  const prep = {
+    dim: Number(pcaTree.dim) || 256,
+    vecCount: Number(pcaTree.vec_count) || 0,
+    totalLeaves: leafCounterRef.count || Number(pcaTree.leaf_count) || 0,
+    orthoBasis,
+    root,
+  };
+  pcaTree._prepared = prep;
+  return prep;
+}
+
+/**
+ * Louver + Khanna et al. VecDB PCA halfspace range pruning for MRL-256 vector shards.
+ * Traverses the 3-to-4 level balanced PCA tree per query clause, pruning subtrees and
+ * leaves whose exact Cauchy-Schwarz upper bound sits strictly below threshold.
+ * Zero false negatives above threshold.
+ */
+export function queryPcaShardTree(vecData, queryVecs, threshold = 0.24, opts = {}) {
+  const pcaTree = vecData?.pca_tree || (vecData?.root ? vecData : null);
+  const totalVecs = vecData?.vecs?.length ?? pcaTree?.vec_count ?? 0;
+  if (!pcaTree?.root || !queryVecs?.length || totalVecs <= 0) {
+    return {
+      used: false,
+      totalVecs,
+      activeVecs: totalVecs,
+      prunedVecs: 0,
+      activeMask: null,
+      vecUpper: null,
+      clauseActiveMasks: null,
+      clauseVecUppers: null,
+      totalLeaves: pcaTree?.leaf_count || 0,
+      visitedLeaves: pcaTree?.leaf_count || 0,
+      uniqueVisitedLeaves: pcaTree?.leaf_count || 0,
+      prunedLeaves: 0,
+    };
+  }
+
+  const prep = preparePcaTree(pcaTree);
+  if (!prep?.root) {
+    return { used: false, totalVecs, activeVecs: totalVecs, prunedVecs: 0 };
+  }
+
+  const eps = Number.isFinite(opts.eps) ? opts.eps : 1e-5;
+  const nQ = queryVecs.length;
+  const activeMask = new Uint8Array(totalVecs);
+  const vecUpper = new Float32Array(totalVecs);
+  const clauseActiveMasks = [];
+  const clauseVecUppers = [];
+  const uniqueLeafIds = new Set();
+  let totalClauseLeafVisits = 0;
+
+  const kLen = prep.orthoBasis.length;
+  const zqBuf = kLen > 0 ? new Float32Array(kLen) : null;
+
+  for (let qi = 0; qi < nQ; qi++) {
+    const qRaw = queryVecs[qi];
+    const cMask = new Uint8Array(totalVecs);
+    const cUpper = new Float32Array(totalVecs);
+    clauseActiveMasks.push(cMask);
+    clauseVecUppers.push(cUpper);
+
+    if (!qRaw?.length) continue;
+    let qn2 = 0;
+    for (let d = 0; d < qRaw.length; d++) qn2 += qRaw[d] * qRaw[d];
+    if (qn2 <= 1e-18) continue;
+    const qNorm = Math.sqrt(qn2);
+    const qUnit = new Float32Array(qRaw.length);
+    const invQ = 1.0 / qNorm;
+    for (let d = 0; d < qRaw.length; d++) qUnit[d] = qRaw[d] * invQ;
+
+    const effTau = threshold / qNorm;
+    let zqNormSq = 0;
+    let zqNorm = 0;
+    let qPerp = 1;
+    if (kLen > 0) {
+      for (let c = 0; c < kLen; c++) {
+        const z = dotFloat(qUnit, prep.orthoBasis[c]);
+        zqBuf[c] = z;
+        zqNormSq += z * z;
+      }
+      zqNorm = Math.sqrt(zqNormSq);
+      qPerp = Math.sqrt(Math.max(0, 1 - zqNormSq));
+    }
+
+    const visit = (node, pathUb) => {
+      if (!node) return;
+      if (node.leaf) {
+        let bestUb = pathUb;
+        if (node.cVec) {
+          const cenUb = halfspaceMaxCos(dotFloat(qUnit, node.cVec), node.cMin, node.cMax, node.maxNorm);
+          if (cenUb < effTau - eps) return;
+          if (cenUb < bestUb) bestUb = cenUb;
+        }
+        if (kLen > 0 && node.k) {
+          const { mins, maxs, cen, subRad, perpRad } = node.k;
+          const dimK = Math.min(kLen, mins?.length || 0);
+          let boxUb = 0;
+          let ballDot = 0;
+          for (let c = 0; c < dimK; c++) {
+            const zc = zqBuf[c];
+            const p0 = zc * mins[c];
+            const p1 = zc * maxs[c];
+            boxUb += p0 > p1 ? p0 : p1;
+            ballDot += zc * cen[c];
+          }
+          const ballUb = ballDot + zqNorm * (subRad || 0);
+          const subUb = Math.min(boxUb, ballUb) + qPerp * (perpRad || 0);
+          if (subUb < effTau - eps) return;
+          if (subUb < bestUb) bestUb = subUb;
+        }
+
+        totalClauseLeafVisits++;
+        uniqueLeafIds.add(node.id);
+        const scaledUb = Math.min(qNorm * node.maxNorm, qNorm * bestUb);
+        for (const vi of node.idx) {
+          if (vi < 0 || vi >= totalVecs) continue;
+          cMask[vi] = 1;
+          activeMask[vi] = 1;
+          if (scaledUb > cUpper[vi]) cUpper[vi] = scaledUb;
+          if (scaledUb > vecUpper[vi]) vecUpper[vi] = scaledUb;
+        }
+        return;
+      }
+
+      const alpha = node.uVec ? dotFloat(qUnit, node.uVec) : 0;
+      if (node.left) {
+        const ubL = halfspaceMaxCos(alpha, node.lMin, node.lMax, node.lNorm);
+        if (ubL >= effTau - eps) {
+          visit(node.left, ubL < pathUb ? ubL : pathUb);
+        }
+      }
+      if (node.right) {
+        const ubR = halfspaceMaxCos(alpha, node.rMin, node.rMax, node.rNorm);
+        if (ubR >= effTau - eps) {
+          visit(node.right, ubR < pathUb ? ubR : pathUb);
+        }
+      }
+    };
+
+    visit(prep.root, qNorm);
+  }
+
+  let activeVecs = 0;
+  for (let i = 0; i < totalVecs; i++) {
+    if (activeMask[i]) activeVecs++;
+  }
+
+  return {
+    used: true,
+    totalVecs,
+    activeVecs,
+    prunedVecs: totalVecs - activeVecs,
+    activeMask,
+    vecUpper,
+    clauseActiveMasks,
+    clauseVecUppers,
+    totalLeaves: prep.totalLeaves,
+    visitedLeaves: nQ === 1 ? totalClauseLeafVisits : Number((totalClauseLeafVisits / nQ).toFixed(2)),
+    uniqueVisitedLeaves: uniqueLeafIds.size,
+    prunedLeaves: Math.max(0, prep.totalLeaves - uniqueLeafIds.size),
+  };
+}
+
 function popcount32(x) {
   x = x - ((x >>> 1) & 0x55555555);
   x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
@@ -520,8 +776,34 @@ export function binarySignCosEstimate(aWords, bWords, dim = 256) {
   return Math.max(0, Math.cos((Math.PI * hamming) / dim));
 }
 
-export function calibratedBinaryErrorMargin(cosEst, dim = 256, baseMargin = 0.24) {
-  const sinEst = Math.sqrt(Math.max(0, 1 - cosEst * cosEst));
+export function calibratedBinaryErrorMargin(
+  cosEst,
+  dim = 256,
+  baseMargin = 0.24,
+  conformalCurve = null,
+  boundType = "upper"
+) {
+  const c = Math.max(0, Math.min(1, Number(cosEst) || 0));
+  if (conformalCurve && typeof conformalCurve === "object") {
+    const arr = boundType === "lower" ? conformalCurve.lower_margins : conformalCurve.upper_margins;
+    if (Array.isArray(arr) && arr.length > 0) {
+      const nBins = arr.length;
+      const bi = Math.min(nBins - 1, Math.max(0, Math.floor(c * nBins)));
+      const rawMargin = Number(arr[bi]);
+      const globalFallback = Number(
+        boundType === "lower" ? conformalCurve.global_lower : conformalCurve.global_upper
+      );
+      const calDim = Math.max(64, Number(conformalCurve.dim) || 256);
+      const dimScale = Math.sqrt(calDim / Math.max(64, dim));
+      const chosen = Number.isFinite(rawMargin) && rawMargin >= 0
+        ? rawMargin
+        : (Number.isFinite(globalFallback) && globalFallback >= 0 ? globalFallback : null);
+      if (chosen !== null) {
+        return Math.min(0.35, chosen * dimScale);
+      }
+    }
+  }
+  const sinEst = Math.sqrt(Math.max(0, 1 - c * c));
   const dimScale = Math.sqrt(256 / Math.max(64, dim));
   return Math.min(0.29, baseMargin * (0.58 + 0.62 * sinEst) * dimScale);
 }
@@ -716,6 +998,10 @@ export function siftMaxEstimateBinary({
   docVecs,
   dim = 256,
   boundMargin = 0.24,
+  conformalCurve = null,
+  docVecIndices = null,
+  clauseActiveMasks = null,
+  pcaPrunedFloor = 0,
 }) {
   if (!queryVecs?.length || !docVecs?.length) {
     return { binEst: 0, binUpper: 0, clauseUppers: [] };
@@ -725,20 +1011,39 @@ export function siftMaxEstimateBinary({
   const qSigns = qSignWords || queryVecs.map(packBinarySignWords);
   const clauseEsts = new Float32Array(nQ);
   const clauseUppers = new Float32Array(nQ);
+  const useMask = Boolean(
+    Array.isArray(clauseActiveMasks) &&
+    Array.isArray(docVecIndices) &&
+    docVecIndices.length === nDoc
+  );
 
   for (let qi = 0; qi < nQ; qi++) {
     const qs = qSigns[qi];
+    const cMask = useMask ? clauseActiveMasks[qi] : null;
     let maxB = 0;
+    let maxUpper = 0;
+    let evalCount = 0;
     for (let di = 0; di < nDoc; di++) {
+      if (cMask) {
+        const vi = docVecIndices[di];
+        if (vi !== undefined && cMask[vi] === 0) continue;
+      }
       const dv = docVecs[di];
       if (!dv) continue;
+      evalCount++;
       const b1 = dv.b1;
       const bSim = b1 ? binarySignCosEstimate(qs, b1, dim) : 0;
       if (bSim > maxB) maxB = bSim;
+      const errMargin = calibratedBinaryErrorMargin(bSim, dim, boundMargin, conformalCurve, "upper");
+      const upper = Math.min(1.0, bSim + errMargin);
+      if (upper > maxUpper) maxUpper = upper;
     }
     clauseEsts[qi] = maxB;
-    const errMargin = calibratedBinaryErrorMargin(maxB, dim, boundMargin);
-    clauseUppers[qi] = Math.min(1.0, maxB + errMargin);
+    // When all doc vectors for this clause sit in pruned PCA leaves (< pcaPrunedFloor),
+    // safely bound this clause's upper similarity by pcaPrunedFloor without false negatives.
+    clauseUppers[qi] = evalCount === 0 && cMask && pcaPrunedFloor > 0
+      ? Math.min(1.0, pcaPrunedFloor)
+      : maxUpper;
   }
 
   // Spherical triangle query bound propagation across correlated query clauses
@@ -749,7 +1054,8 @@ export function siftMaxEstimateBinary({
         const cij = queryPairCos ? queryPairCos[qi][qj] : dotFloat(queryVecs[qi], queryVecs[qj]);
         if (cij <= 0.35) continue;
         const uJ = clauseUppers[qj];
-        const lJ = Math.max(0, clauseEsts[qj] - calibratedBinaryErrorMargin(clauseEsts[qj], dim, boundMargin));
+        const lowerMargin = calibratedBinaryErrorMargin(clauseEsts[qj], dim, boundMargin, conformalCurve, "lower");
+        const lJ = Math.max(0, clauseEsts[qj] - lowerMargin);
         const sinJ = Math.sqrt(Math.max(0, 1 - lJ * lJ));
         const sinC = Math.sqrt(Math.max(0, 1 - cij * cij));
         const propUpper = Math.min(1.0, uJ * cij + sinJ * sinC);
@@ -777,7 +1083,7 @@ export function siftMaxEstimateBinary({
 
 /**
  * SiftMax-style progressive multi-vector reranking:
- * 1) Rapidly compute 1-bit Binary Sign Hamming estimates + calibrated spherical upper bounds without decoding int8 floats.
+ * 1) Rapidly compute 1-bit Binary Sign Hamming estimates + calibrated conformal upper bounds without decoding int8 floats.
  * 2) Prune candidates whose binary upper bound sits strictly below the running refinement cutoff.
  * 3) Refine surviving / borderline / lexically-matched candidates via full float Capacity-Capped MaxSim.
  */
@@ -788,6 +1094,7 @@ export function siftMaxScoreItem({
   docVecs,
   dim = 256,
   boundMargin = 0.24,
+  conformalCurve = null,
   pruneFloor = 0.24,
   forceExact = false,
   chamferOpts = {},
@@ -795,7 +1102,15 @@ export function siftMaxScoreItem({
   if (!queryVecs?.length || !docVecs?.length) {
     return { chamfer: 0, vecReason: "", binEst: 0, binUpper: 0, pruned: false, refined: false };
   }
-  const est = siftMaxEstimateBinary({ queryVecs, qSignWords, queryPairCos, docVecs, dim, boundMargin });
+  const est = siftMaxEstimateBinary({
+    queryVecs,
+    qSignWords,
+    queryPairCos,
+    docVecs,
+    dim,
+    boundMargin,
+    conformalCurve,
+  });
   if (!forceExact && est.binUpper < pruneFloor) {
     return { chamfer: 0, vecReason: "", binEst: est.binEst, binUpper: est.binUpper, pruned: true, refined: false };
   }
@@ -810,19 +1125,162 @@ export function siftMaxScoreItem({
   };
 }
 
+function makeTailPrng(queryVecs, entriesLen, maxRefinements, explicitSeed) {
+  let h = 2166136261 >>> 0;
+  if (explicitSeed !== undefined && explicitSeed !== null && Number.isFinite(Number(explicitSeed))) {
+    h = (Number(explicitSeed) >>> 0) || 0x9E3779B9;
+  } else {
+    h ^= (entriesLen >>> 0);
+    h = Math.imul(h, 16777619) >>> 0;
+    h ^= (maxRefinements >>> 0);
+    h = Math.imul(h, 16777619) >>> 0;
+    const q0 = queryVecs?.[0];
+    if (q0 && q0.length) {
+      const step = Math.max(1, Math.floor(q0.length / 16));
+      for (let i = 0; i < q0.length; i += step) {
+        const qInt = Math.round(Number(q0[i] || 0) * 10000);
+        h ^= (qInt >>> 0);
+        h = Math.imul(h, 16777619) >>> 0;
+      }
+    }
+    if (!h) h = 0x9E3779B9;
+  }
+  return () => {
+    h = (h ^ ((h << 13) >>> 0)) >>> 0;
+    h = (h ^ (h >>> 17)) >>> 0;
+    h = (h ^ ((h << 5) >>> 0)) >>> 0;
+    return ((h >>> 0) + 0.5) / 4294967296;
+  };
+}
+
+/**
+ * Water-filled Probability Proportional to Size (PPS) inclusion probabilities
+ * ensuring every item satisfies 0 < pi_i <= 1 and sum(pi_i) == budget.
+ */
+export function computePpsInclusionProbs(weights = [], budget = 1) {
+  const m = weights.length;
+  const pi = new Float64Array(m);
+  if (!m || budget <= 0) return pi;
+  const kTarget = Math.min(m, budget);
+  if (kTarget >= m) {
+    pi.fill(1.0);
+    return pi;
+  }
+
+  const active = new Uint8Array(m).fill(1);
+  let remK = kTarget;
+
+  for (let iter = 0; iter < m; iter++) {
+    let wSum = 0;
+    for (let i = 0; i < m; i++) {
+      if (active[i]) wSum += Math.max(1e-12, Number(weights[i]) || 0);
+    }
+    if (wSum <= 0 || remK <= 0) break;
+
+    let cappedAny = false;
+    for (let i = 0; i < m; i++) {
+      if (!active[i]) continue;
+      const w = Math.max(1e-12, Number(weights[i]) || 0);
+      const p = (remK * w) / wSum;
+      if (p >= 1.0 - 1e-12) {
+        pi[i] = 1.0;
+        active[i] = 0;
+        remK -= 1;
+        cappedAny = true;
+      }
+    }
+    if (!cappedAny) {
+      for (let i = 0; i < m; i++) {
+        if (active[i]) {
+          const w = Math.max(1e-12, Number(weights[i]) || 0);
+          pi[i] = Math.min(1.0, (remK * w) / wSum);
+        }
+      }
+      break;
+    }
+  }
+  return pi;
+}
+
+/**
+ * Exact Horvitz-Thompson systematic PPS tail sampler (Li 2610.24991):
+ * Samples `sampleK` distinct competitive tail items without replacement with exact
+ * inclusion probabilities pi_i proportional to exp(tailTemp * binEst_i).
+ */
+export function sampleTailHorvitzThompson(tailPool = [], sampleK = 0, {
+  tailTemp = 4.0,
+  randFn = Math.random,
+} = {}) {
+  const m = tailPool.length;
+  const k = Math.min(m, Math.max(0, Math.floor(sampleK)));
+  if (!m || k <= 0) {
+    return { sampledIndices: new Set(), piByIdx: new Float64Array(m) };
+  }
+  if (k >= m) {
+    const sampledIndices = new Set(Array.from({ length: m }, (_, i) => i));
+    const piByIdx = new Float64Array(m).fill(1.0);
+    return { sampledIndices, piByIdx };
+  }
+
+  let maxBinEst = -Infinity;
+  for (let i = 0; i < m; i++) {
+    const be = Number(tailPool[i]?.binEst || 0);
+    if (be > maxBinEst) maxBinEst = be;
+  }
+  const beta = Math.max(0, Number(tailTemp) || 0);
+  const weights = new Float64Array(m);
+  for (let i = 0; i < m; i++) {
+    const be = Number(tailPool[i]?.binEst || 0);
+    weights[i] = Math.exp(Math.max(-20, Math.min(20, beta * (be - maxBinEst))));
+  }
+
+  const piByIdx = computePpsInclusionProbs(weights, k);
+  const perm = Array.from({ length: m }, (_, i) => i);
+  for (let i = m - 1; i > 0; i--) {
+    const j = Math.floor(randFn() * (i + 1));
+    const tmp = perm[i];
+    perm[i] = perm[j];
+    perm[j] = tmp;
+  }
+
+  const u = Math.min(0.999999999999, Math.max(0, randFn()));
+  const sampledIndices = new Set();
+  let cum = 0;
+  let nextSlot = 0;
+  for (let pIdx = 0; pIdx < m && nextSlot < k; pIdx++) {
+    const origIdx = perm[pIdx];
+    cum = pIdx === m - 1 ? k : cum + piByIdx[origIdx];
+    const target = u + nextSlot;
+    if (target < cum - 1e-12 || (pIdx === m - 1 && nextSlot < k)) {
+      sampledIndices.add(origIdx);
+      nextSlot++;
+    }
+  }
+
+  return { sampledIndices, piByIdx };
+}
+
 /**
  * Two-tier progressive batch SiftMax scorer across candidate entries:
- * Tier A evaluates every entry using pre-packed 1-bit b1 bitmasks ONLY (zero int8 float decode).
- * Tier B sorts by upper bound / lexical priority and selectively decodes int8 vectors until top-K exact cutoffs prune the tail.
+ * Tier A evaluates every entry using pre-packed 1-bit b1 bitmasks ONLY (zero int8 float decode)
+ *   using conformal residual bounds when provided.
+ * Tier B sorts by upper bound / lexical priority, refines the deterministic head up to (1 - tailReserveRatio),
+ *   and uses Horvitz-Thompson exp(binEst) PPS sampling on any competitive overflow tail past maxRefinements.
  */
 export function siftMaxScoreBatch(entries = [], {
   queryVecs = null,
   qSignWords = null,
   dim = 256,
   boundMargin = 0.24,
+  conformalCurve = null,
   basePruneFloor = 0.24,
   topKCutoff = 20,
   maxRefinements = 220,
+  tailReserveRatio = 0.12,
+  tailTemp = 4.0,
+  tailSeed = undefined,
+  usePcaTree = true,
+  pcaThreshold = undefined,
   getDocVecs = e => e.docVecs,
   isForceExact = e => Boolean(e.forceExact || e.bm > 0),
   chamferOpts = {},
@@ -841,7 +1299,24 @@ export function siftMaxScoreBatch(entries = [], {
         pruned: false,
         refined: false,
       })),
-      stats: { total: entries.length, refined: 0, pruned: 0, spikeDamped: 0, riskPenalized: 0 },
+      stats: {
+        total: entries.length,
+        refined: 0,
+        pruned: 0,
+        spikeDamped: 0,
+        riskPenalized: 0,
+        conformalUsed: Boolean(conformalCurve?.upper_margins?.length),
+        tailPoolSize: 0,
+        tailSampled: 0,
+        htEffectiveCount: 0,
+        htMass: 0,
+        pcaShardsUsed: 0,
+        pcaPruned: 0,
+        pcaVecsPruned: 0,
+        pcaVecsTotal: 0,
+        pcaLeavesVisited: 0,
+        pcaLeavesTotal: 0,
+      },
     };
   }
   const nQ = queryVecs.length;
@@ -850,22 +1325,107 @@ export function siftMaxScoreBatch(entries = [], {
     ? queryVecs.map(a => queryVecs.map(b => dotFloat(a, b)))
     : null;
 
-  // Tier A: 1-bit binary sign Hamming pass (zero int8 decoding)
+  const effPcaThreshold = Number.isFinite(pcaThreshold) ? pcaThreshold : basePruneFloor;
+  const pcaShardCache = new Map();
+  let pcaVecsPruned = 0;
+  let pcaVecsTotal = 0;
+  let pcaLeavesVisited = 0;
+  let pcaLeavesTotal = 0;
+
+  const getPcaInfo = vecData => {
+    if (!usePcaTree || !vecData?.pca_tree?.root) return null;
+    if (pcaShardCache.has(vecData)) return pcaShardCache.get(vecData);
+    const res = queryPcaShardTree(vecData, queryVecs, effPcaThreshold);
+    pcaShardCache.set(vecData, res);
+    if (res?.used) {
+      pcaVecsPruned += res.prunedVecs || 0;
+      pcaVecsTotal += res.totalVecs || 0;
+      pcaLeavesVisited += res.uniqueVisitedLeaves || 0;
+      pcaLeavesTotal += res.totalLeaves || 0;
+    }
+    return res;
+  };
+
+  let pcaPrunedCount = 0;
+
+  // Tier A: PCA halfspace range check + 1-bit binary sign Hamming pass (zero int8 decoding)
   const stageA = entries.map((entry, idx) => {
     const docVecs = getDocVecs(entry) || [];
     const force = Boolean(isForceExact(entry));
     if (!docVecs.length) {
-      return { idx, entry, docVecs, force, binEst: 0, binUpper: 0 };
+      return { idx, entry, docVecs, force, binEst: 0, binUpper: 0, pcaPruned: false };
     }
-    const est = siftMaxEstimateBinary({ queryVecs, qSignWords: qSigns, queryPairCos, docVecs, dim, boundMargin });
-    return { idx, entry, docVecs, force, binEst: est.binEst, binUpper: est.binUpper };
+
+    const vIndices = Array.isArray(entry.vecIndices) ? entry.vecIndices : null;
+    const pcaRes = entry.vecData && vIndices ? getPcaInfo(entry.vecData) : null;
+    let clauseActiveMasks = null;
+
+    if (pcaRes?.used && vIndices.length === docVecs.length) {
+      let anyActive = false;
+      let docPcaMaxUpper = 0;
+      for (let k = 0; k < vIndices.length; k++) {
+        const vi = vIndices[k];
+        if (pcaRes.activeMask[vi]) {
+          anyActive = true;
+          const ub = pcaRes.vecUpper[vi] || 0;
+          if (ub > docPcaMaxUpper) docPcaMaxUpper = ub;
+        }
+      }
+      if (!force && !anyActive) {
+        pcaPrunedCount++;
+        return {
+          idx,
+          entry,
+          docVecs,
+          force,
+          binEst: 0,
+          binUpper: Math.max(0, effPcaThreshold - 1e-6),
+          pcaPruned: true,
+        };
+      }
+      clauseActiveMasks = pcaRes.clauseActiveMasks;
+      const est = siftMaxEstimateBinary({
+        queryVecs,
+        qSignWords: qSigns,
+        queryPairCos,
+        docVecs,
+        dim,
+        boundMargin,
+        conformalCurve,
+        docVecIndices: vIndices,
+        clauseActiveMasks,
+        pcaPrunedFloor: effPcaThreshold,
+      });
+      const tightUpper = anyActive && docPcaMaxUpper > 0
+        ? Math.min(est.binUpper, docPcaMaxUpper)
+        : est.binUpper;
+      return { idx, entry, docVecs, force, binEst: est.binEst, binUpper: tightUpper, pcaPruned: false };
+    }
+
+    const est = siftMaxEstimateBinary({
+      queryVecs,
+      qSignWords: qSigns,
+      queryPairCos,
+      docVecs,
+      dim,
+      boundMargin,
+      conformalCurve,
+    });
+    return { idx, entry, docVecs, force, binEst: est.binEst, binUpper: est.binUpper, pcaPruned: false };
   });
 
   // Order for Tier B refinement: prioritize force-exact hits + highest binary upper bounds
   const refineOrder = [...stageA].sort((a, b) => {
     if (a.force !== b.force) return a.force ? -1 : 1;
+    if (a.pcaPruned !== b.pcaPruned) return a.pcaPruned ? 1 : -1;
     return b.binUpper - a.binUpper || b.binEst - a.binEst;
   });
+
+  const effTailRatio = Math.max(0, Math.min(0.25, Number(tailReserveRatio ?? 0.12)));
+  const tailBudget = maxRefinements >= 8 && effTailRatio > 0
+    ? Math.max(1, Math.round(maxRefinements * effTailRatio))
+    : 0;
+  const headBudget = Math.max(1, maxRefinements - tailBudget);
 
   let refined = 0;
   let pruned = 0;
@@ -875,40 +1435,7 @@ export function siftMaxScoreBatch(entries = [], {
   const exactScores = [];
   const resultsByIdx = new Array(entries.length);
 
-  for (const cand of refineOrder) {
-    if (!cand.docVecs.length) {
-      resultsByIdx[cand.idx] = {
-        ...cand.entry,
-        chamfer: 0,
-        minClauseSim: 0,
-        clauseRisk: 0,
-        bestFacet: "",
-        vecReason: "",
-        binEst: 0,
-        binUpper: 0,
-        pruned: false,
-        refined: false,
-      };
-      continue;
-    }
-    const overBudget = refined >= maxRefinements;
-    if (!cand.force && (cand.binUpper < dynamicFloor || overBudget)) {
-      pruned++;
-      resultsByIdx[cand.idx] = {
-        ...cand.entry,
-        chamfer: 0,
-        minClauseSim: 0,
-        clauseRisk: 0,
-        bestFacet: "",
-        vecReason: "",
-        binEst: cand.binEst,
-        binUpper: cand.binUpper,
-        pruned: true,
-        refined: false,
-      };
-      continue;
-    }
-
+  const refineCandidate = (cand, extraMeta = null) => {
     const exact = scoreChamferMultiVec(queryVecs, cand.docVecs, chamferOpts);
     refined++;
     if (exact.spikeFlagged) spikeDamped++;
@@ -923,7 +1450,6 @@ export function siftMaxScoreBatch(entries = [], {
         dynamicFloor = Math.max(dynamicFloor, Math.min(0.45, exact.chamfer * 0.52));
       }
     }
-
     resultsByIdx[cand.idx] = {
       ...cand.entry,
       ...exact,
@@ -931,12 +1457,148 @@ export function siftMaxScoreBatch(entries = [], {
       binUpper: cand.binUpper,
       pruned: false,
       refined: true,
+      pcaPruned: false,
+      ...(extraMeta || {}),
     };
+    return exact;
+  };
+
+  const markPruned = (cand, extraMeta = null) => {
+    pruned++;
+    resultsByIdx[cand.idx] = {
+      ...cand.entry,
+      chamfer: 0,
+      minClauseSim: 0,
+      clauseRisk: 0,
+      bestFacet: "",
+      vecReason: "",
+      binEst: cand.binEst,
+      binUpper: cand.binUpper,
+      pruned: true,
+      refined: false,
+      pcaPruned: Boolean(cand.pcaPruned),
+      ...(extraMeta || {}),
+    };
+  };
+
+  const markEmpty = cand => {
+    resultsByIdx[cand.idx] = {
+      ...cand.entry,
+      chamfer: 0,
+      minClauseSim: 0,
+      clauseRisk: 0,
+      bestFacet: "",
+      vecReason: "",
+      binEst: 0,
+      binUpper: 0,
+      pruned: false,
+      refined: false,
+      pcaPruned: false,
+    };
+  };
+
+  let splitPos = refineOrder.length;
+  for (let pos = 0; pos < refineOrder.length; pos++) {
+    const cand = refineOrder[pos];
+    if (!cand.docVecs.length) {
+      markEmpty(cand);
+      continue;
+    }
+    if (!cand.force && (cand.pcaPruned || cand.binUpper < dynamicFloor)) {
+      markPruned(cand);
+      continue;
+    }
+    if (!cand.force && refined >= headBudget) {
+      splitPos = pos;
+      break;
+    }
+    refineCandidate(cand);
+  }
+
+  // Tail phase: competitive items past headBudget
+  const tailPool = [];
+  for (let pos = splitPos; pos < refineOrder.length; pos++) {
+    const cand = refineOrder[pos];
+    if (!cand.docVecs.length) {
+      markEmpty(cand);
+      continue;
+    }
+    if (cand.force) {
+      refineCandidate(cand);
+      continue;
+    }
+    if (cand.pcaPruned || cand.binUpper < dynamicFloor) {
+      markPruned(cand);
+      continue;
+    }
+    tailPool.push(cand);
+  }
+
+  let tailSampledCount = 0;
+  let htEffectiveCount = 0;
+  let htMass = 0;
+  const remainingBudget = Math.max(0, maxRefinements - refined);
+
+  if (tailPool.length > 0) {
+    if (tailPool.length <= remainingBudget) {
+      // Fits inside total maxRefinements without truncation -> refine deterministically
+      for (const cand of tailPool) {
+        if (cand.binUpper < dynamicFloor) {
+          markPruned(cand);
+        } else {
+          refineCandidate(cand);
+        }
+      }
+    } else if (remainingBudget > 0) {
+      const randFn = makeTailPrng(queryVecs, entries.length, maxRefinements, tailSeed);
+      const { sampledIndices, piByIdx } = sampleTailHorvitzThompson(tailPool, remainingBudget, {
+        tailTemp,
+        randFn,
+      });
+      for (let ti = 0; ti < tailPool.length; ti++) {
+        const cand = tailPool[ti];
+        if (!sampledIndices.has(ti)) {
+          markPruned(cand, { tailDropped: true });
+          continue;
+        }
+        const pi = Math.max(1e-6, piByIdx[ti] || 1);
+        const htWeight = 1 / pi;
+        const exact = refineCandidate(cand, {
+          tailSampled: true,
+          inclusionProb: Number(pi.toFixed(6)),
+          htWeight: Number(htWeight.toFixed(4)),
+        });
+        tailSampledCount++;
+        htEffectiveCount += htWeight;
+        htMass += (exact.chamfer || 0) * htWeight;
+      }
+    } else {
+      for (const cand of tailPool) {
+        markPruned(cand, { tailDropped: true });
+      }
+    }
   }
 
   return {
     scored: resultsByIdx,
-    stats: { total: entries.length, refined, pruned, spikeDamped, riskPenalized },
+    stats: {
+      total: entries.length,
+      refined,
+      pruned,
+      spikeDamped,
+      riskPenalized,
+      conformalUsed: Boolean(conformalCurve?.upper_margins?.length),
+      tailPoolSize: tailPool.length,
+      tailSampled: tailSampledCount,
+      htEffectiveCount: Number(htEffectiveCount.toFixed(2)),
+      htMass: Number(htMass.toFixed(4)),
+      pcaShardsUsed: pcaShardCache.size,
+      pcaPruned: pcaPrunedCount,
+      pcaVecsPruned,
+      pcaVecsTotal,
+      pcaLeavesVisited,
+      pcaLeavesTotal,
+    },
   };
 }
 
@@ -1163,19 +1825,276 @@ export function expandStage1GraphHops({
   };
 }
 
+function getEntityBridgeMap(entityBridge) {
+  if (!entityBridge || !entityBridge.entries || typeof entityBridge.entries !== "object") return null;
+  if (entityBridge._entryMap instanceof Map && entityBridge._entrySource === entityBridge.entries) {
+    return entityBridge._entryMap;
+  }
+  const map = new Map();
+  for (const [k, v] of Object.entries(entityBridge.entries)) {
+    if (k && Array.isArray(v) && v.length) {
+      map.set(String(k).toLowerCase(), v);
+    }
+  }
+  entityBridge._entryMap = map;
+  entityBridge._entrySource = entityBridge.entries;
+  return map;
+}
+
 /**
- * Wide, borderline-aware Stage-1 shard router (prevents truncated rerank-count misses) + 1-hop graph expansion.
+ * O(1) Entity-to-Shard Bridge lookup (Bridge-RAG / hashed recall pointer pattern).
+ * Probes query tokens, stems, currency variants, and adjacent hyphen/underscore bigrams
+ * against catalog.entity_bridge to rescue shards missed by coarse FDE/title cutoffs.
+ */
+export function lookupEntityBridge({
+  entityBridge = null,
+  qTokObj = { origTokens: [], synTokens: [], allTokens: [] },
+  rawQ = "",
+  allTopics = [],
+  eligibleGen = [],
+  existingTopicKeys = new Set(),
+  existingGeneralIds = new Set(),
+  activeExam = "",
+  activeSearchSubj = "all-study",
+  activeSearchTopicKey = "",
+  includeMisc = false,
+  maxBridgeTopics = 3,
+  maxBridgeGeneral = 2,
+} = {}) {
+  const empty = {
+    bridgeTopics: [],
+    bridgeGeneral: [],
+    bridgeExpandedTopicKeys: [],
+    bridgeExpandedGeneralIds: [],
+    bridgeReasons: {},
+    bridgeTokensByTarget: {},
+    matchedBridgeKeys: [],
+  };
+  if (activeSearchTopicKey) return empty;
+  const entryMap = getEntityBridgeMap(entityBridge);
+  const shards = Array.isArray(entityBridge?.shards) ? entityBridge.shards : null;
+  if (!entryMap || !entryMap.size || !shards || !shards.length) return empty;
+
+  const topicByKey = new Map();
+  for (const t of allTopics || []) {
+    if (t?.exam && activeExam && t.exam !== activeExam) continue;
+    if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && t?.subject !== activeSearchSubj) continue;
+    if (t?.topic_key) topicByKey.set(t.topic_key, t);
+  }
+  const generalById = new Map();
+  for (const s of eligibleGen || []) {
+    if (!includeMisc && s?.shard_id === "misc") continue;
+    if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && !(s?.subjects || []).includes(activeSearchSubj)) continue;
+    if (s?.shard_id) generalById.set(s.shard_id, s);
+  }
+
+  const probes = new Map();
+  const addProbe = (tok, weight) => {
+    const clean = String(tok || "").trim().toLowerCase();
+    if (!clean) return;
+    const prev = probes.get(clean) || 0;
+    if (weight > prev) probes.set(clean, weight);
+  };
+
+  const origTokens = qTokObj?.origTokens || [];
+  for (const t of origTokens) {
+    addProbe(t, 1.0);
+    const stem = simpleStem(t);
+    if (stem && stem !== t) addProbe(stem, 0.85);
+  }
+
+  const normRaw = normalizeCommaNumsJs(rawQ).toLowerCase();
+  const currMatches = normRaw.match(/(?:₹|rs\.?\s*)\d+(?:\.\d+)?/gi) || [];
+  for (const cm of currMatches) {
+    const digits = cm.replace(/^(?:₹|rs\.?\s*)/i, "").trim();
+    if (digits) addProbe(`rs${digits}`, 1.1);
+  }
+
+  const rawWords = splitLexWords(normRaw).filter(w => !SEARCH_STOPWORDS.has(w) && (w.length >= 2 || /\d/.test(w)));
+  for (const w of rawWords) {
+    addProbe(w, 0.95);
+  }
+  for (let i = 0; i < rawWords.length - 1; i++) {
+    const a = rawWords[i];
+    const b = rawWords[i + 1];
+    if (a.includes("-") || b.includes("-")) continue;
+    addProbe(`${a}-${b}`, 1.35);
+    addProbe(`${a}_${b}`, 1.25);
+  }
+
+  if (!probes.size) return empty;
+
+  const targetHits = new Map();
+  const matchedKeySet = new Set();
+
+  for (const [probeTok, weight] of probes.entries()) {
+    const shardIdxs = entryMap.get(probeTok);
+    if (!Array.isArray(shardIdxs) || !shardIdxs.length) continue;
+    const rarity = 1 + 1 / Math.max(1, shardIdxs.length);
+    for (const sIdx of shardIdxs) {
+      const code = shards[sIdx];
+      if (!code || typeof code !== "string") continue;
+      let kind = "";
+      let key = "";
+      if (code.startsWith("t:")) {
+        kind = "topic";
+        key = code.slice(2);
+        if (!topicByKey.has(key)) continue;
+      } else if (code.startsWith("g:")) {
+        kind = "general";
+        key = code.slice(2);
+        if (!generalById.has(key)) continue;
+      } else {
+        continue;
+      }
+      matchedKeySet.add(probeTok);
+      let rec = targetHits.get(code);
+      if (!rec) {
+        rec = { code, kind, key, score: 0, tokens: new Map() };
+        targetHits.set(code, rec);
+      }
+      const contrib = weight * rarity;
+      const prevTokSc = rec.tokens.get(probeTok) || 0;
+      if (contrib > prevTokSc) {
+        rec.score += contrib - prevTokSc;
+        rec.tokens.set(probeTok, contrib);
+      }
+    }
+  }
+
+  if (!targetHits.size) return empty;
+
+  const newTopics = [];
+  const newGeneral = [];
+  const bridgeTokensByTarget = {};
+  const bridgeReasons = {};
+
+  for (const rec of targetHits.values()) {
+    const orderedTokens = [...rec.tokens.entries()]
+      .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length || a[0].localeCompare(b[0]))
+      .map(([tok]) => tok);
+    bridgeTokensByTarget[rec.code] = orderedTokens;
+    const reasonText = `O(1) bridge: ${orderedTokens.slice(0, 3).join(", ")}`;
+    bridgeReasons[rec.key] = reasonText;
+
+    if (rec.kind === "topic" && !existingTopicKeys.has(rec.key)) {
+      newTopics.push({ rec, topic: topicByKey.get(rec.key), tokenCount: orderedTokens.length });
+    } else if (rec.kind === "general" && !existingGeneralIds.has(rec.key)) {
+      newGeneral.push({ rec, shard: generalById.get(rec.key), tokenCount: orderedTokens.length });
+    }
+  }
+
+  newTopics.sort((a, b) => b.tokenCount - a.tokenCount || b.rec.score - a.rec.score || a.rec.key.localeCompare(b.rec.key));
+  newGeneral.sort((a, b) => b.tokenCount - a.tokenCount || b.rec.score - a.rec.score || a.rec.key.localeCompare(b.rec.key));
+
+  const pickedTopics = newTopics.slice(0, Math.max(0, maxBridgeTopics));
+  const pickedGeneral = newGeneral.slice(0, Math.max(0, maxBridgeGeneral));
+
+  return {
+    bridgeTopics: pickedTopics.map(x => x.topic),
+    bridgeGeneral: pickedGeneral.map(x => x.shard),
+    bridgeExpandedTopicKeys: pickedTopics.map(x => x.rec.key),
+    bridgeExpandedGeneralIds: pickedGeneral.map(x => x.rec.key),
+    bridgeReasons,
+    bridgeTokensByTarget,
+    matchedBridgeKeys: Array.from(matchedKeySet),
+  };
+}
+
+export const FDE_FACET_BUCKETS = ["concept", "trap", "problems"];
+
+export function normalizeFdeFacetGroup(facet = "") {
+  const low = String(facet || "").trim().toLowerCase();
+  if (low === "trap" || low === "mistake" || low === "mistakes" || low === "weak" || low === "shift" || low === "bottleneck") {
+    return "trap";
+  }
+  if (low === "problems" || low === "problem" || low === "question" || low === "questions" || low === "drill" || low === "example") {
+    return "problems";
+  }
+  return "concept";
+}
+
+const STAGE1_INTENT_FACET_WEIGHTS = {
+  search: { concept: 1.0, trap: 1.0, problems: 1.0 },
+  tutor: { concept: 1.0, trap: 1.12, problems: 1.02 },
+  drill: { concept: 0.96, trap: 1.14, problems: 1.12 },
+  studio_remediate: { concept: 0.96, trap: 1.18, problems: 1.04 },
+  studio_problems: { concept: 0.96, trap: 1.08, problems: 1.18 },
+  studio_verify_ga: { concept: 1.08, trap: 1.0, problems: 1.0 },
+  synth_verify: { concept: 1.08, trap: 1.04, problems: 1.0 },
+};
+
+const TRAP_INTENT_RE = /\b(?:trap|traps|mistake|mistakes|wrong|error|errors|pitfall|pitfalls|confus\w*|habit|bottleneck|catch|why fail|thought shift|weak area)\b/i;
+const PROBLEM_INTENT_RE = /\b(?:q\d+|problem|problems|question|questions|solve|solved|calculate|compute|numerical|drill|pyq|installment|cistern|mixture|profit|discount|ratio)\b/i;
+const CONCEPT_INTENT_RE = /\b(?:concept|concepts|rule|rules|formula|theorem|chapter|definition|circular|section|guideline|guidelines|policy|norm|norms|framework)\b/i;
+
+export function resolveStage1FacetWeights({
+  intent = "search",
+  rawQ = "",
+  qTokObj = null,
+  facetWeights = null,
+} = {}) {
+  const normIntent = String(intent || "search").trim().toLowerCase();
+  const baseKey = normIntent === "side" ? "tutor" : normIntent;
+  const base = STAGE1_INTENT_FACET_WEIGHTS[baseKey] || STAGE1_INTENT_FACET_WEIGHTS.search;
+  const weights = {
+    concept: Number(base.concept ?? 1.0),
+    trap: Number(base.trap ?? 1.0),
+    problems: Number(base.problems ?? 1.0),
+  };
+
+  const probeText = [
+    String(rawQ || ""),
+    ...(qTokObj?.origTokens || []),
+  ].join(" ");
+
+  const hasTrap = TRAP_INTENT_RE.test(probeText);
+  const hasProblems = PROBLEM_INTENT_RE.test(probeText) || /\d+%|\brs\d+/i.test(probeText);
+  const hasConcept = CONCEPT_INTENT_RE.test(probeText);
+
+  if (hasTrap) {
+    weights.trap = Math.min(1.25, Math.max(weights.trap, 1.16));
+  }
+  if (hasProblems) {
+    weights.problems = Math.min(1.25, Math.max(weights.problems, hasTrap ? 1.06 : 1.14));
+  }
+  if (hasConcept) {
+    weights.concept = Math.min(1.25, Math.max(weights.concept, 1.08));
+  }
+
+  if (facetWeights && typeof facetWeights === "object") {
+    for (const f of FDE_FACET_BUCKETS) {
+      const ov = Number(facetWeights[f]);
+      if (Number.isFinite(ov) && ov > 0) weights[f] = ov;
+    }
+  }
+
+  const tieOrder = { concept: 0, trap: 1, problems: 2 };
+  const probeOrder = [...FDE_FACET_BUCKETS].sort(
+    (a, b) => weights[b] - weights[a] || tieOrder[a] - tieOrder[b]
+  );
+
+  return { weights, probeOrder };
+}
+
+/**
+ * Wide, borderline-aware Stage-1 shard router (prevents truncated rerank-count misses) + multi-facet FDE decoupling + O(1) entity bridge + 1-hop graph expansion.
  * Keeps top `minTopics` and dynamically expands up to `maxTopics` whenever FDE / lexical tail stays competitive.
  */
 export function selectStage1Shards({
   allTopics = [],
   generalShards = [],
   fdeEntries = [],
+  fdeFacetIndexes = null,
   fdeTables = null,
   queryVecs = null,
   qTokObj = { origTokens: [], synTokens: [], allTokens: [] },
+  rawQ = "",
   sessLexByTopic = {},
   topicGraph = null,
+  entityBridge = null,
+  intent = "search",
+  facetWeights = null,
   activeExam = "",
   activeSearchSubj = "all-study",
   activeSearchTopicKey = "",
@@ -1184,6 +2103,8 @@ export function selectStage1Shards({
   includeMisc = true,
   expandGraph = true,
   maxHopTopics = 3,
+  maxBridgeTopics = 3,
+  maxBridgeGeneral = 2,
   decodeEntryFde = null,
   qbatConfig = null,
   qbatRole = "search",
@@ -1191,10 +2112,17 @@ export function selectStage1Shards({
   const origTokens = qTokObj?.origTokens || [];
   const synTokens = qTokObj?.synTokens || [];
   const hasQuery = origTokens.length > 0 || Boolean(queryVecs?.length);
+  const { weights: stage1FacetWeights, probeOrder: facetProbeOrder } = resolveStage1FacetWeights({
+    intent,
+    rawQ,
+    qTokObj,
+    facetWeights,
+  });
   const fdeTopic = {};
   const fdeGeneral = {};
   const bestClusterByTopic = {};
-  const fdeAllTopicSims = [];
+  const bestFacetByTopic = {};
+  const qbatMaxSimById = new Map();
 
   const getFde = e => {
     if (decodeEntryFde) return decodeEntryFde(e);
@@ -1202,42 +2130,81 @@ export function selectStage1Shards({
     return e._decoded;
   };
 
-  if (queryVecs?.length && fdeEntries?.length && fdeTables) {
+  if (queryVecs?.length && fdeTables) {
     const fq = buildQueryMuveraFDE(queryVecs, fdeTables);
-    for (const e of fdeEntries) {
-      if (e.exam && activeExam && e.exam !== activeExam) continue;
-      const tkey = String(e.topic_key || "");
-      const isGen = tkey === "__general__" || tkey.startsWith("__general__::");
-      if (isGen) {
-        if (activeSearchSubj === "all-study" && (e.subject === "miscellaneous" || (e.subject === "distilled" && e.source_subject === "miscellaneous"))) {
-          continue;
-        }
-        if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && e.subject !== activeSearchSubj && e.source_subject !== activeSearchSubj) {
-          continue;
-        }
-        const fdeVec = getFde(e);
-        if (!fdeVec) continue;
-        const sim = dotFloat(fq, fdeVec);
-        const gk = tkey.startsWith("__general__::") ? tkey : "__general__";
-        fdeGeneral[gk] = gk in fdeGeneral ? Math.max(fdeGeneral[gk], sim) : sim;
-      } else {
-        if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && e.subject !== activeSearchSubj) continue;
-        const fdeVec = getFde(e);
-        if (!fdeVec) continue;
-        const sim = dotFloat(fq, fdeVec);
-        fdeAllTopicSims.push(sim);
-        if (e.kind === "topic_cluster" && tkey) {
-          const prevC = bestClusterByTopic[tkey];
-          if (!prevC || sim > prevC.score) {
-            bestClusterByTopic[tkey] = { label: e.label || "", url: e.cluster_url || "", score: sim };
+    const scoreEntryList = (list, weightMultiplier, facetLabelOverride = "") => {
+      if (!Array.isArray(list) || !list.length) return false;
+      let scoredAny = false;
+      for (const e of list) {
+        if (!e) continue;
+        if (e.exam && activeExam && e.exam !== activeExam) continue;
+        const tkey = String(e.topic_key || "");
+        const isGen = tkey === "__general__" || tkey.startsWith("__general__::");
+        if (isGen) {
+          if (activeSearchSubj === "all-study" && (e.subject === "miscellaneous" || (e.subject === "distilled" && e.source_subject === "miscellaneous"))) {
+            continue;
+          }
+          if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && e.subject !== activeSearchSubj && e.source_subject !== activeSearchSubj) {
+            continue;
+          }
+          const fdeVec = getFde(e);
+          if (!fdeVec) continue;
+          scoredAny = true;
+          const sim = dotFloat(fq, fdeVec) * weightMultiplier;
+          const gk = tkey.startsWith("__general__::") ? tkey : "__general__";
+          fdeGeneral[gk] = gk in fdeGeneral ? Math.max(fdeGeneral[gk], sim) : sim;
+        } else {
+          if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && e.subject !== activeSearchSubj) continue;
+          const fdeVec = getFde(e);
+          if (!fdeVec) continue;
+          scoredAny = true;
+          const sim = dotFloat(fq, fdeVec) * weightMultiplier;
+          const facetName = facetLabelOverride || (e.facet ? normalizeFdeFacetGroup(e.facet) : "pooled");
+          const qbatKey = String(e.id || tkey);
+          if (qbatKey) {
+            const prevQ = qbatMaxSimById.get(qbatKey);
+            if (prevQ === undefined || sim > prevQ) qbatMaxSimById.set(qbatKey, sim);
+          }
+          if (e.kind === "topic_cluster" && tkey) {
+            const prevC = bestClusterByTopic[tkey];
+            if (!prevC || sim > prevC.score) {
+              bestClusterByTopic[tkey] = {
+                label: e.label || "",
+                url: e.cluster_url || "",
+                score: sim,
+                facet: facetName,
+              };
+            }
+          }
+          if (tkey) {
+            if (!(tkey in fdeTopic) || sim > fdeTopic[tkey]) {
+              fdeTopic[tkey] = sim;
+              bestFacetByTopic[tkey] = facetName;
+            }
           }
         }
-        if (tkey) {
-          fdeTopic[tkey] = tkey in fdeTopic ? Math.max(fdeTopic[tkey], sim) : sim;
+      }
+      return scoredAny;
+    };
+
+    let usedFacetIndexes = false;
+    if (fdeFacetIndexes && typeof fdeFacetIndexes === "object") {
+      for (const fName of facetProbeOrder) {
+        const list = fdeFacetIndexes[fName];
+        if (!Array.isArray(list) || !list.length) continue;
+        if (scoreEntryList(list, stage1FacetWeights[fName] ?? 1.0, fName)) {
+          usedFacetIndexes = true;
         }
       }
     }
+
+    if (fdeEntries?.length) {
+      // Pooled FDE baseline serves as a slight damped fallback when decoupled facet indexes exist,
+      // and as full 1.0 primary router when facet_indexes is omitted.
+      scoreEntryList(fdeEntries, usedFacetIndexes ? 0.95 : 1.0, "");
+    }
   }
+  const fdeAllTopicSims = Array.from(qbatMaxSimById.values());
 
   const effQbatCfg = qbatConfig ? normalizeQbatConfig(qbatConfig) : null;
   let qbatInfo = null;
@@ -1248,9 +2215,17 @@ export function selectStage1Shards({
       targetGeneral: [],
       bestClusterByTopic,
       fdeTopicScores: fdeTopic,
+      bestFacetByTopic,
+      facetProbeOrder,
+      stage1FacetWeights,
       graphExpandedTopicKeys: [],
       graphExpandedGeneralIds: [],
       graphEdgeReasons: {},
+      bridgeExpandedTopicKeys: [],
+      bridgeExpandedGeneralIds: [],
+      bridgeReasons: {},
+      bridgeTokensByTarget: {},
+      matchedBridgeKeys: [],
       qbat: null,
     };
   }
@@ -1323,11 +2298,44 @@ export function selectStage1Shards({
     if (activeSearchSubj === "all" || activeSearchSubj === "all-study") return true;
     return (sh.subjects || []).includes(activeSearchSubj);
   });
-  const targetGeneral = eligibleGen.filter(sh => {
+  let targetGeneral = eligibleGen.filter(sh => {
     if (sh.shard_id !== "misc") return true;
     if (activeSearchSubj === "miscellaneous" || activeSearchSubj === "all") return true;
     return (fdeGeneral[sh.shard_key] || 0) >= 0.25;
   });
+
+  const bridgeOut = (entityBridge && hasQuery)
+    ? lookupEntityBridge({
+        entityBridge,
+        qTokObj,
+        rawQ,
+        allTopics,
+        eligibleGen,
+        existingTopicKeys: new Set(targetTopics.map(t => t?.topic_key).filter(Boolean)),
+        existingGeneralIds: new Set(targetGeneral.map(s => s?.shard_id).filter(Boolean)),
+        activeExam,
+        activeSearchSubj,
+        activeSearchTopicKey,
+        includeMisc,
+        maxBridgeTopics,
+        maxBridgeGeneral,
+      })
+    : {
+        bridgeTopics: [],
+        bridgeGeneral: [],
+        bridgeExpandedTopicKeys: [],
+        bridgeExpandedGeneralIds: [],
+        bridgeReasons: {},
+        bridgeTokensByTarget: {},
+        matchedBridgeKeys: [],
+      };
+
+  if (bridgeOut.bridgeTopics.length) {
+    targetTopics = [...targetTopics, ...bridgeOut.bridgeTopics];
+  }
+  if (bridgeOut.bridgeGeneral.length) {
+    targetGeneral = [...targetGeneral, ...bridgeOut.bridgeGeneral];
+  }
 
   if (expandGraph && topicGraph && Object.keys(topicGraph).length && hasQuery) {
     const expanded = expandStage1GraphHops({
@@ -1347,9 +2355,17 @@ export function selectStage1Shards({
       targetGeneral: expanded.targetGeneral,
       bestClusterByTopic,
       fdeTopicScores: fdeTopic,
+      bestFacetByTopic,
+      facetProbeOrder,
+      stage1FacetWeights,
       graphExpandedTopicKeys: expanded.graphExpandedTopicKeys,
       graphExpandedGeneralIds: expanded.graphExpandedGeneralIds,
       graphEdgeReasons: expanded.graphEdgeReasons,
+      bridgeExpandedTopicKeys: bridgeOut.bridgeExpandedTopicKeys,
+      bridgeExpandedGeneralIds: bridgeOut.bridgeExpandedGeneralIds,
+      bridgeReasons: bridgeOut.bridgeReasons,
+      bridgeTokensByTarget: bridgeOut.bridgeTokensByTarget,
+      matchedBridgeKeys: bridgeOut.matchedBridgeKeys,
       qbat: qbatInfo,
     };
   }
@@ -1359,9 +2375,17 @@ export function selectStage1Shards({
     targetGeneral,
     bestClusterByTopic,
     fdeTopicScores: fdeTopic,
+    bestFacetByTopic,
+    facetProbeOrder,
+    stage1FacetWeights,
     graphExpandedTopicKeys: [],
     graphExpandedGeneralIds: [],
     graphEdgeReasons: {},
+    bridgeExpandedTopicKeys: bridgeOut.bridgeExpandedTopicKeys,
+    bridgeExpandedGeneralIds: bridgeOut.bridgeExpandedGeneralIds,
+    bridgeReasons: bridgeOut.bridgeReasons,
+    bridgeTokensByTarget: bridgeOut.bridgeTokensByTarget,
+    matchedBridgeKeys: bridgeOut.matchedBridgeKeys,
     qbat: qbatInfo,
   };
 }
@@ -1910,6 +2934,7 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
     }
 
     const graphGroupMember = group.find(g => g?.viaGraph || g?.graphReason);
+    const bridgeGroupMember = group.find(g => g?.viaBridge || g?.bridgeReason);
     const outcome = String(
       pit.outcome || group.find(g => g?.it?.outcome)?.it?.outcome || ""
     ).toUpperCase();
@@ -1932,6 +2957,8 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
       spikeFlagged: Boolean(group.some(g => Boolean(g?.spikeFlagged))),
       viaGraph: Boolean(graphGroupMember),
       graphReason: graphGroupMember?.graphReason || "",
+      viaBridge: Boolean(bridgeGroupMember),
+      bridgeReason: bridgeGroupMember?.bridgeReason || "",
       outcome,
       hooks: Array.from(hookSet).slice(0, 6),
       archetypes: Array.from(archSet).slice(0, 6),
@@ -2597,6 +3624,8 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
   const maxTopics = Math.max(minTopics, Number(params.maxTopics ?? 12));
   const maxHopTopics = Math.max(0, Number(params.maxHopTopics ?? 3));
   const maxHopGeneral = Math.max(0, Number(params.maxHopGeneral ?? 2));
+  const maxBridgeTopics = Math.max(0, Number(params.maxBridgeTopics ?? 3));
+  const maxBridgeGeneral = Math.max(0, Number(params.maxBridgeGeneral ?? 2));
   const topKCutoff = Math.max(8, Number(params.topKCutoff ?? 24));
   const maxRefinements = Math.max(40, Number(params.maxRefinements ?? 240));
   const maxFilterPool = Math.max(2, Number(params.maxFilterPool ?? 6));
@@ -2652,16 +3681,21 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
   const qbatConfig = params.qbatConfig ? normalizeQbatConfig(params.qbatConfig) : null;
   const qbatRole = String(params.qbatRole || intent || "search").trim().toLowerCase();
 
-  // Stage 1: Wide shard selection with QBAT query-hardness sizing
+  // Stage 1: Wide shard selection with decoupled multi-facet FDE + QBAT query-hardness sizing + O(1) Entity Bridge
   const stage1 = selectStage1Shards({
     allTopics,
     generalShards: allGenShards,
     fdeEntries: fdeRouter?.entries || [],
+    fdeFacetIndexes: params.fdeFacetIndexes ?? fdeRouter?.facet_indexes ?? null,
     fdeTables: hasVecs ? fdeTables : null,
     queryVecs,
     qTokObj,
+    rawQ: qLow,
     sessLexByTopic,
     topicGraph: catalog?.topic_graph || {},
+    entityBridge: catalog?.entity_bridge || null,
+    intent,
+    facetWeights: params.facetWeights || null,
     activeExam,
     activeSearchSubj,
     activeSearchTopicKey,
@@ -2669,9 +3703,17 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     maxTopics,
     includeMisc,
     expandGraph: false,
+    maxBridgeTopics,
+    maxBridgeGeneral,
     qbatConfig,
     qbatRole,
   });
+
+  const bridgeTopicSet = new Set(stage1.bridgeExpandedTopicKeys || []);
+  const bridgeGenSet = new Set(stage1.bridgeExpandedGeneralIds || []);
+  const bridgeReasons = { ...(stage1.bridgeReasons || {}) };
+  const bridgeTokensByTarget = stage1.bridgeTokensByTarget || {};
+  const matchedBridgeKeys = stage1.matchedBridgeKeys || [];
 
   const qbatInfo = stage1.qbat || null;
   const qbatActive = Boolean(qbatConfig?.enabled && qbatInfo?.features?.valid);
@@ -2758,6 +3800,9 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
         vecsPath: t.vecs_path || null,
         viaGraph: graphTopicSet.has(t.topic_key),
         graphReason: graphEdgeReasons[t.topic_key] || "",
+        viaBridge: bridgeTopicSet.has(t.topic_key),
+        bridgeReason: bridgeReasons[t.topic_key] || "",
+        bridgeTokens: bridgeTokensByTarget[`t:${t.topic_key}`] || [],
       });
     }
   }
@@ -2768,6 +3813,9 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
         vecsPath: s.vecs_path || null,
         viaGraph: graphGenSet.has(s.shard_id),
         graphReason: graphEdgeReasons[s.shard_id] || "",
+        viaBridge: bridgeGenSet.has(s.shard_id),
+        bridgeReason: bridgeReasons[s.shard_id] || "",
+        bridgeTokens: bridgeTokensByTarget[`g:${s.shard_id}`] || [],
       });
     }
   }
@@ -2803,9 +3851,18 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     batchEntries = reuseState.itemRecords.map(rec => {
       const vecInfo = resolveVecInfo(rec.vecsPath);
       const p2vSlot = rec.vecSlot;
-      const docVecs = (hasVecs && vecInfo?.vecData?.p2v?.[p2vSlot] && vecInfo.decodedVecs)
-        ? vecInfo.vecData.p2v[p2vSlot].map(vi => vecInfo.decodedVecs[vi]).filter(Boolean)
+      const rawSlotVecs = (hasVecs && vecInfo?.vecData?.p2v?.[p2vSlot] && vecInfo.decodedVecs)
+        ? vecInfo.vecData.p2v[p2vSlot]
         : [];
+      const docVecs = [];
+      const vecIndices = [];
+      for (const vi of rawSlotVecs) {
+        const dv = vecInfo?.decodedVecs?.[vi];
+        if (dv) {
+          docVecs.push(dv);
+          vecIndices.push(vi);
+        }
+      }
       return {
         it: rec.it,
         bm: rec.bm,
@@ -2813,8 +3870,12 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
         hits: rec.hits,
         matchedQs: rec.matchedQs,
         docVecs,
+        vecData: vecInfo?.vecData || null,
+        vecIndices,
         viaGraph: rec.viaGraph,
         graphReason: rec.graphReason,
+        viaBridge: rec.viaBridge,
+        bridgeReason: rec.bridgeReason,
         forceExact: rec.bm > 0,
       };
     });
@@ -2846,6 +3907,9 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
           decodedVecs,
           viaGraph: pool.viaGraph,
           graphReason: pool.graphReason,
+          viaBridge: pool.viaBridge,
+          bridgeReason: pool.bridgeReason,
+          bridgeTokens: pool.bridgeTokens,
         });
       });
     }
@@ -2876,12 +3940,61 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       }
     }
 
+    const itemMatchesBridgeTok = (it, tok) => {
+      if (!tok) return false;
+      const bmPrep = prepItemBm25(it);
+      if (
+        bmPrep.titleWords.has(tok) ||
+        bmPrep.qWords.has(tok) ||
+        bmPrep.metaWords.has(tok) ||
+        bmPrep.bodyWords.has(tok)
+      ) {
+        return true;
+      }
+      if (tok.includes("-") || tok.includes("_")) {
+        const subParts = tok.split(/[_\-]+/).filter(Boolean);
+        if (
+          subParts.length >= 2 &&
+          subParts.every(
+            p =>
+              bmPrep.titleWords.has(p) ||
+              bmPrep.qWords.has(p) ||
+              bmPrep.metaWords.has(p) ||
+              bmPrep.bodyWords.has(p)
+          )
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     const itemRecords = [];
-    batchEntries = rawItems.map(({ it, idx, vecSlot, vecsPath, vecData, decodedVecs, viaGraph, graphReason }) => {
+    batchEntries = rawItems.map(({ it, idx, vecSlot, vecsPath, vecData, decodedVecs, viaGraph, graphReason, viaBridge, bridgeReason, bridgeTokens }) => {
       const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
-      const docVecs = (hasVecs && vecData?.p2v?.[vecSlot] && decodedVecs)
-        ? vecData.p2v[vecSlot].map(vi => decodedVecs[vi]).filter(Boolean)
+      const matchedBridgeToks = Array.isArray(bridgeTokens) && bridgeTokens.length
+        ? bridgeTokens.filter(bt => itemMatchesBridgeTok(it, bt))
         : [];
+      const itemViaBridge = Boolean(viaBridge) || matchedBridgeToks.length > 0;
+      const itemBridgeReason = itemViaBridge
+        ? (bridgeReason || `O(1) bridge: ${matchedBridgeToks.slice(0, 3).join(", ")}`)
+        : "";
+      const hitsList = [...(bm.hits || [])];
+      if (matchedBridgeToks.length && !hitsList.some(h => String(h).startsWith("O(1) Bridge:"))) {
+        hitsList.push(`O(1) Bridge: ${matchedBridgeToks[0]}`);
+      }
+      const rawSlotVecs = (hasVecs && vecData?.p2v?.[vecSlot] && decodedVecs)
+        ? vecData.p2v[vecSlot]
+        : [];
+      const docVecs = [];
+      const vecIndices = [];
+      for (const vi of rawSlotVecs) {
+        const dv = decodedVecs?.[vi];
+        if (dv) {
+          docVecs.push(dv);
+          vecIndices.push(vi);
+        }
+      }
       const rec = {
         it,
         idx,
@@ -2889,10 +4002,12 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
         vecsPath,
         bm: bm.score,
         lexClauseRisk: bm.lexClauseRisk || 0,
-        hits: bm.hits || [],
+        hits: hitsList,
         matchedQs: bm.matchedQs || [],
         viaGraph: Boolean(viaGraph),
         graphReason: graphReason || "",
+        viaBridge: itemViaBridge,
+        bridgeReason: itemBridgeReason,
       };
       itemRecords.push(rec);
       return {
@@ -2902,8 +4017,12 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
         hits: rec.hits,
         matchedQs: rec.matchedQs,
         docVecs,
+        vecData: vecData || null,
+        vecIndices,
         viaGraph: rec.viaGraph,
         graphReason: rec.graphReason,
+        viaBridge: rec.viaBridge,
+        bridgeReason: rec.bridgeReason,
         forceExact: rec.bm > 0,
       };
     });
@@ -2919,14 +4038,22 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     }
   }
 
+  const conformalCurve = params.conformalCurve ?? fdeRouter?.b1_conformal ?? null;
+  const effBasePruneFloor = params.basePruneFloor ?? 0.24;
   const siftBatch = siftMaxScoreBatch(batchEntries, {
     queryVecs,
     qSignWords,
     dim: 256,
     boundMargin: 0.24,
-    basePruneFloor: 0.24,
+    conformalCurve,
+    basePruneFloor: effBasePruneFloor,
+    usePcaTree: params.usePcaTree ?? true,
+    pcaThreshold: params.pcaThreshold ?? effBasePruneFloor,
     topKCutoff: effTopKCutoff,
     maxRefinements: effMaxRefinements,
+    tailReserveRatio: params.tailReserveRatio ?? 0.12,
+    tailTemp: params.tailTemp ?? 4.0,
+    tailSeed: params.tailSeed,
     isForceExact: e => e.bm > 0,
   });
 
@@ -2954,8 +4081,13 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       spikeFlagged: Boolean(e.spikeFlagged),
       binEst: e.binEst || 0,
       binUpper: e.binUpper || 0,
+      tailSampled: Boolean(e.tailSampled),
+      inclusionProb: e.inclusionProb ?? null,
+      htWeight: e.htWeight ?? null,
       viaGraph: Boolean(e.viaGraph),
       graphReason: e.graphReason || "",
+      viaBridge: Boolean(e.viaBridge),
+      bridgeReason: e.bridgeReason || "",
     }));
 
   let candidates = rrfFuseCandidates(rawCandidates, hasVecs, { intent });
@@ -3109,6 +4241,13 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     graphTopicSet,
     graphGenSet,
     graphEdgeReasons,
+    bridgeTopicSet,
+    bridgeGenSet,
+    bridgeReasons,
+    matchedBridgeKeys,
+    bestFacetByTopic: stage1.bestFacetByTopic || {},
+    facetProbeOrder: stage1.facetProbeOrder || FDE_FACET_BUCKETS,
+    stage1FacetWeights: stage1.stage1FacetWeights || null,
     totalScanned,
     siftBatch,
     siftMaxStats: hasVecs ? siftBatch.stats : null,
