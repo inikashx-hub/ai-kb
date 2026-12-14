@@ -25,6 +25,7 @@ import {
   normalizeRoutineEventSource,
   parseCookieHeader,
   randomTokenBase64Url,
+  resolveRoutineTargetRole,
   shouldDeliverRoutineResult,
   verifyCookieRequestOrigin,
   verifyPasscodeHash,
@@ -37,6 +38,7 @@ import { makeThreadUid, normalizeMemoryEntries, parseArtifactsFromResponse } fro
 import {
   DEFAULT_PROACTIVITY_CALIBRATION,
   DEFAULT_PROSPECTIVE_INTENTIONS,
+  TIER1_TRIAGE_MODEL,
   createDecisionHash,
   evaluateIngestedEventCandidate,
   evaluateProactiveIntervention,
@@ -48,6 +50,7 @@ import {
   normalizeStudyTelemetrySnapshot,
   recordInterventionFeedback,
   runHistoricalReplayCheck,
+  runTier1TriageWithCascade,
 } from './web/lib/proactivity-core.mjs';
 import { isValidAgentRunId } from './server-runs.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
@@ -86,8 +89,16 @@ import {
 } from './web/lib/browser-stream-core.mjs';
 import {
   createEdgeStateCore,
+  planSchedulerTick,
   wrapNodeSqlite,
 } from './web/lib/edge-storage-core.mjs';
+import {
+  extractGraphUpdatesFromBrowserSession,
+  extractGraphUpdatesFromChatTurn,
+  extractGraphUpdatesFromIngestedEvent,
+  extractGraphUpdatesFromTrackerState,
+  extractGraphUpdatesFromWorkspaceDoc,
+} from './web/lib/knowledge-graph-core.mjs';
 import {
   getOnePasswordStatus,
   listOnePasswordItems,
@@ -104,6 +115,7 @@ import {
 } from './web/lib/study-chats-core.mjs';
 import {
   collectGeminiApiKeys,
+  createCooldownTracker,
   isVertexExpressKey,
   resolveThinkingLevelForModel,
 } from './server-keys.mjs';
@@ -121,9 +133,11 @@ export function createLocalEdgeRouter({
   dispatchBackgroundTurn = null,
   getWeakRadar = null,
   hasGeminiKeys = () => false,
+  getGeminiKeys = () => collectGeminiApiKeys(process.env),
+  runTier1Triage = null,
   fetchImpl = globalThis.fetch,
   startScheduler = true,
-  schedulerIntervalMs = 20_000,
+  schedulerIntervalMs = 15_000,
   ingestPollIntervalMs = DEFAULT_INGEST_POLL_INTERVAL_MS,
   gmailPubSubTopic = process.env.GMAIL_PUBSUB_TOPIC || '',
   gmailPushVerificationToken = process.env.GMAIL_PUSH_VERIFICATION_TOKEN || '',
@@ -339,6 +353,12 @@ export function createLocalEdgeRouter({
       decision TEXT NOT NULL DEFAULT '',
       outbox_id TEXT NOT NULL DEFAULT '',
       routine_job_id TEXT NOT NULL DEFAULT '',
+      triage_tier TEXT NOT NULL DEFAULT '',
+      triage_model TEXT NOT NULL DEFAULT '',
+      triage_verdict TEXT NOT NULL DEFAULT '',
+      triage_reason TEXT NOT NULL DEFAULT '',
+      target_role TEXT NOT NULL DEFAULT '',
+      diff_status TEXT NOT NULL DEFAULT '',
       occurred_at TEXT NOT NULL,
       ingested_at_ms INTEGER NOT NULL,
       processed_at_ms INTEGER NOT NULL DEFAULT 0
@@ -363,6 +383,17 @@ export function createLocalEdgeRouter({
       expires_at_ms INTEGER NOT NULL
     );
   `);
+
+  for (const colDef of [
+    "triage_tier TEXT NOT NULL DEFAULT ''",
+    "triage_model TEXT NOT NULL DEFAULT ''",
+    "triage_verdict TEXT NOT NULL DEFAULT ''",
+    "triage_reason TEXT NOT NULL DEFAULT ''",
+    "target_role TEXT NOT NULL DEFAULT ''",
+    "diff_status TEXT NOT NULL DEFAULT ''",
+  ]) {
+    try { db.exec(`ALTER TABLE ingested_events ADD COLUMN ${colDef}`); } catch {}
+  }
 
   let cachedMentorProfile = null;
   const readDiskMentorProfile = () => {
@@ -449,8 +480,10 @@ export function createLocalEdgeRouter({
       if (typeof dispatchBackgroundTurn !== 'function') return null;
       dispatchBackgroundTurn({
         threadId,
+        role,
         threadRole: role,
         topicScope: `${activePack.name || 'Workspace'} Proactive Follow-Up`,
+        prompt: `[Scheduled Follow-Up: ${followup.reason || 'Proactive check-in'}]\n\n${followup.prompt}`,
         goalPrompt: `[Scheduled Follow-Up: ${followup.reason || 'Proactive check-in'}]\n\n${followup.prompt}`,
         domainPackId: activePack.id,
         workspaceTokens,
@@ -518,6 +551,12 @@ export function createLocalEdgeRouter({
     upsertRoutineRecord,
     revealRoutineWebhookSecret,
     rotateRoutineWebhookSecret,
+    ensureRoutineRunsTable,
+    createRoutineRunEntry,
+    settleRoutineRunEntry,
+    listRoutineRuns,
+    getRoutineRunEntry,
+    kgStore,
     createShareRecord,
     getShareRecord,
     deleteShareRecord,
@@ -534,6 +573,18 @@ export function createLocalEdgeRouter({
     recordLocalNodeHeartbeat,
     buildRoutineScheduleEnrichment,
   } = edgeCore;
+
+  ensureRoutineRunsTable();
+  kgStore.ensureSchema();
+
+  let savedTriageCooldown = null;
+  try { savedTriageCooldown = JSON.parse(getMeta('tier1CooldownJson', 'null')); } catch {}
+  const edgeTriageCooldownTracker = createCooldownTracker({
+    initialState: savedTriageCooldown,
+    persistFn: state => {
+      try { setMeta('tier1CooldownJson', JSON.stringify(state)); } catch {}
+    },
+  });
 
   void loadWorkspaceVaultAsync().catch(() => {});
   void loadCredentialVaultAsync().catch(() => {});
@@ -602,6 +653,28 @@ export function createLocalEdgeRouter({
   const saveStudyTelemetrySnapshot = (rawTel = {}, nowMs = Date.now()) => {
     const norm = normalizeStudyTelemetrySnapshot(rawTel, nowMs);
     setMeta('studyTelemetryJson', JSON.stringify(norm), new Date(nowMs).toISOString());
+    try {
+      const diff = kgStore.computeAndRecordSourceDiff({
+        sourceKind: 'tracker',
+        sourceKey: 'tracker:telemetry',
+        stateObj: {
+          dueCards: norm.dueCards,
+          mistakes: (norm.mistakes || []).slice(0, 15),
+          mocks: (norm.mocks || []).slice(0, 10),
+          prelimsDays: norm.prelimsDays,
+        },
+        nowMs,
+      });
+      if (diff.changed) {
+        const graphUp = extractGraphUpdatesFromTrackerState({
+          mistakes: norm.mistakes,
+          mocks: norm.mocks,
+          topTopics: norm.topTopics,
+          nowMs,
+        });
+        kgStore.upsertGraphUpdates({ ...graphUp, nowMs });
+      }
+    } catch {}
     return norm;
   };
 
@@ -628,6 +701,12 @@ export function createLocalEdgeRouter({
         decision: r.decision,
         outboxId: r.outbox_id,
         routineJobId: r.routine_job_id,
+        triageTier: r.triage_tier || '',
+        triageModel: r.triage_model || '',
+        triageVerdict: r.triage_verdict || '',
+        triageReason: r.triage_reason || '',
+        targetRole: r.target_role || '',
+        diffStatus: r.diff_status || '',
         occurredAt: r.occurred_at,
         ingestedAtMs: Number(r.ingested_at_ms) || 0,
         processedAtMs: Number(r.processed_at_ms) || 0,
@@ -751,7 +830,8 @@ export function createLocalEdgeRouter({
       allowedConnectors = normalizeAllowedConnectors(JSON.parse(r.allowed_connectors_json || '[]'));
     } catch {}
 
-    const role = r.target_role === 'coordinator' ? 'coordinator' : 'worker';
+    const role = resolveRoutineTargetRole(r.target_role, { defaultRole: 'worker' });
+    const routineRunId = makeThreadUid('rrun');
     const userMsgId = makeThreadUid('u');
     const modelMsgId = makeThreadUid('m');
 
@@ -766,25 +846,54 @@ export function createLocalEdgeRouter({
       await refreshScheduleDigestFromVaultAsync({ packId: activePack.id }).catch(() => {});
     }
 
-    let enrichedGoalPrompt = String(r.goal_prompt || '') + buildRoutineScheduleEnrichment();
+    let kgContextBlock = '';
+    try {
+      const kgCtx = kgStore.queryRelevantGraphContext({
+        query: r.goal_prompt || r.title,
+        topicScope: r.topic_scope || '',
+        limitEntities: 8,
+        limitEpisodes: 6,
+      });
+      if (kgCtx?.contextText) {
+        kgContextBlock = `\n\n### Unified Cross-Session Knowledge Graph\n${kgCtx.contextText}`;
+      }
+    } catch {}
 
-    if (typeof dispatchBackgroundTurn === 'function' && hasGeminiKeys()) {
+    let enrichedGoalPrompt = String(r.goal_prompt || '') + buildRoutineScheduleEnrichment() + kgContextBlock;
+
+    if (typeof dispatchBackgroundTurn === 'function' && (hasGeminiKeys() || Number(getGeminiKeys()?.length || 0) > 0)) {
+      createRoutineRunEntry({
+        runId: routineRunId,
+        routineId: r.id,
+        threadId,
+        targetRole: role,
+        triggerSource,
+        status: 'running',
+        startedAtMs: nowMs,
+        summary: `Running ${r.title} (${role})...`,
+      }, nowMs);
+
+      let settledSyncStatus = '';
       const dispatched = dispatchBackgroundTurn({
         threadId,
+        role,
         threadRole: role,
         topicScope: r.topic_scope || '',
+        prompt: enrichedGoalPrompt,
         goalPrompt: enrichedGoalPrompt,
         routineId: r.id,
+        routineRunId,
         notifyMode: r.notify_mode || 'always',
         allowedConnectors,
         domainPackId: activePack.id,
         workspaceTokens: vaultedWorkspaceTokens,
         isAutonomous: true,
-        onSettled: ({ fullText, toolCalls = [], error = '' }) => {
+        onSettled: ({ fullText, toolCalls = [], meta = {}, error = '' }) => {
+          settledSyncStatus = error ? 'error' : 'done';
           const settledAt = new Date().toISOString();
           const settledMs = Date.now();
           db.prepare('UPDATE routines SET last_status = ?, updated_at = ? WHERE id = ?').run(
-            error ? 'error' : 'done',
+            settledSyncStatus,
             settledAt,
             r.id
           );
@@ -826,6 +935,29 @@ export function createLocalEdgeRouter({
                   rationale: 'Routine abstained from interrupting user (no new actionable findings).',
                 };
 
+            settleRoutineRunEntry(routineRunId, {
+              status: deliver ? 'completed' : 'abstained',
+              finishedAtMs: settledMs,
+              modelUsed: String(meta?.model || ''),
+              summary: fullText ? fullText.slice(0, 240).replace(/\s+/g, ' ') : posdp.rationale,
+              outputText: String(fullText || ''),
+              toolCalls,
+              findingsHash: findingHash,
+              deliveryStatus: deliver ? (posdp.decision === 'INTERVENE_NOW' ? 'delivered' : 'outbox_only') : 'abstained',
+            }, settledMs);
+
+            if (fullText) {
+              try {
+                const kgUp = extractGraphUpdatesFromChatTurn({
+                  thread: { id: threadId, title: `Routine · ${r.title}`, topicScope: r.topic_scope || '' },
+                  userText: r.goal_prompt,
+                  assistantText: fullText,
+                  nowMs: settledMs,
+                });
+                kgStore.upsertGraphUpdates({ ...kgUp, nowMs: settledMs });
+              } catch {}
+            }
+
             if (deliver && fullText) {
               const parsedOut = parseArtifactsFromResponse(fullText, `rtn-${r.id}-${settledMs}`);
               const extractedArtifacts = Array.isArray(parsedOut?.artifacts) ? parsedOut.artifacts : [];
@@ -864,50 +996,83 @@ export function createLocalEdgeRouter({
               staleReason: posdp.staleReason,
               rationale: posdp.rationale,
               contentHash: findingHash,
+              targetRole: role,
               createdAt: settledAt,
               createdAtMs: settledMs,
             }, settledAt);
+            emitBroadcast({ type: 'routine_run_settled', routineId: r.id, runId: routineRunId });
             emitBroadcast({ type: 'proactive_updated' });
           } else if (error) {
+            settleRoutineRunEntry(routineRunId, {
+              status: 'failed',
+              finishedAtMs: settledMs,
+              modelUsed: String(meta?.model || ''),
+              summary: error.slice(0, 200),
+              outputText: String(fullText || ''),
+              toolCalls,
+              deliveryStatus: 'failed',
+              error: error.slice(0, 400),
+            }, settledMs);
             addNotification({
               kind: 'worker_error',
               threadId,
               title: `Routine Failed · ${r.title}`,
               body: error.slice(0, 140),
             });
+            emitBroadcast({ type: 'routine_run_settled', routineId: r.id, runId: routineRunId });
           }
         },
       });
       const jobId = dispatched?.jobId || makeThreadUid('job');
+      if (settledSyncStatus) {
+        db.prepare("UPDATE routine_runs SET job_id = ? WHERE run_id = ? AND job_id = ''").run(jobId, routineRunId);
+      } else {
+        createRoutineRunEntry({
+          runId: routineRunId,
+          routineId: r.id,
+          threadId,
+          targetRole: role,
+          jobId,
+          triggerSource,
+          status: 'running',
+          startedAtMs: nowMs,
+        }, nowMs);
+      }
       db.prepare(
         'UPDATE routines SET last_run_at = ?, next_run_ms = ?, last_job_id = ?, last_status = ?, updated_at = ? WHERE id = ?'
-      ).run(nowIso, nextRunMs, jobId, 'running', nowIso, r.id);
+      ).run(nowIso, nextRunMs, jobId, settledSyncStatus || 'running', nowIso, r.id);
 
+      const priorRunsCount = listRoutineRuns(r.id, 100).length;
+      const threadStatus = settledSyncStatus === 'error' ? 'error' : settledSyncStatus === 'done' ? 'done' : 'running';
       const threadObj = {
         id: threadId,
         title: `Routine · ${r.title}`,
         role,
-        status: 'running',
+        targetRole: role,
+        routineId: r.id,
+        latestRunId: routineRunId,
+        runCount: priorRunsCount,
+        status: threadStatus,
         pinned: true,
         parentId: 'thread-coordinator',
         topicScope: r.topic_scope || '',
         bgJobId: jobId,
-        bgJobStatus: 'running',
+        bgJobStatus: threadStatus,
         unread: true,
         updatedAt: nowIso.slice(0, 10),
         activeRootId: userMsgId,
         nodes: [
           { id: userMsgId, parentId: null, role: 'user', text: r.goal_prompt, activeChildId: modelMsgId },
-          { id: modelMsgId, parentId: userMsgId, role: 'model', text: '', isStreaming: true, bgJobId: jobId, activeChildId: '' },
+          { id: modelMsgId, parentId: userMsgId, role: 'model', text: '', isStreaming: !settledSyncStatus, bgJobId: jobId, activeChildId: '' },
         ],
         sideMessages: [],
       };
       db.prepare(
-        'INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, ?, 1, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at, data_json=excluded.data_json'
+        'INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, ?, 1, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET role=excluded.role, status=excluded.status, updated_at=excluded.updated_at, data_json=excluded.data_json'
       ).run(threadId, role, 'running', nowIso, JSON.stringify(threadObj));
       try { studyChats.upsertThreads([threadObj], { nowIso }); } catch {}
       bumpRevision(nowIso);
-      return { jobId, threadId, routineId: r.id, nextRunMs, triggerSource, allowedConnectors };
+      return { jobId, runId: routineRunId, threadId, targetRole: role, routineId: r.id, nextRunMs, triggerSource, allowedConnectors };
     }
 
     return { missingKey: true, routineId: r.id };
@@ -983,12 +1148,33 @@ export function createLocalEdgeRouter({
       return { ok: true, duplicate: true, event: norm, decision: existing.decision };
     }
 
+    const calibration = getProactiveCalibration();
+    const intentions = getProspectiveIntentions();
+    const recentDecisions = getProactiveAuditLog();
+    const telemetry = getStudyTelemetrySnapshot();
+    const effectiveFocus = calibration.dndEnabled ? 'dnd' : String(focusState || telemetry.focusStateHint || 'idle');
+
+    const sourceDiff = kgStore.computeAndRecordSourceDiff({
+      sourceKind: norm.sourceKind,
+      sourceKey: `ingest:${norm.sourceKind}:${norm.sourceId || norm.slotId || norm.dedupHash}`,
+      stateObj: {
+        title: norm.title,
+        summary: norm.summary,
+        urgency: norm.urgency,
+        subject: norm.subject,
+        dedupHash: norm.dedupHash,
+      },
+      nowMs,
+    });
+    const diffStatus = sourceDiff.isNew ? 'new' : (sourceDiff.changed ? 'changed' : 'unchanged');
+
     db.prepare(
       `INSERT INTO ingested_events (
         id, dedup_hash, source_kind, source_id, slot_id, subject, title, summary,
         urgency, expected_utility, payload_json, decision, outbox_id, routine_job_id,
+        triage_tier, triage_model, triage_verdict, triage_reason, target_role, diff_status,
         occurred_at, ingested_at_ms, processed_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, 0)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', '', '', '', '', ?, ?, ?, 0)`
     ).run(
       norm.id,
       norm.dedupHash,
@@ -1001,18 +1187,32 @@ export function createLocalEdgeRouter({
       norm.urgency,
       norm.expectedUtility,
       JSON.stringify(norm.payloadMeta || {}),
+      diffStatus,
       norm.occurredAt,
       norm.ingestedAtMs
     );
     db.prepare(
-      'DELETE FROM ingested_events WHERE id NOT IN (SELECT id FROM ingested_events ORDER BY ingested_at_ms DESC LIMIT 200)'
+      'DELETE FROM ingested_events WHERE id NOT IN (SELECT id FROM ingested_events ORDER BY ingested_at_ms DESC LIMIT 1500)'
     ).run();
 
-    const calibration = getProactiveCalibration();
-    const intentions = getProspectiveIntentions();
-    const recentDecisions = getProactiveAuditLog();
-    const telemetry = getStudyTelemetrySnapshot();
-    const effectiveFocus = calibration.dndEnabled ? 'dnd' : String(focusState || telemetry.focusStateHint || 'idle');
+    let tier1Verdict = null;
+    try {
+      if (typeof runTier1Triage === 'function') {
+        tier1Verdict = await runTier1Triage({ event: norm, intentions, nowMs });
+      } else {
+        const keys = typeof getGeminiKeys === 'function' ? getGeminiKeys() : [];
+        tier1Verdict = await runTier1TriageWithCascade({
+          event: norm,
+          intentions,
+          keys: Array.isArray(keys) ? keys : [],
+          cooldownTracker: edgeTriageCooldownTracker,
+          fetchImpl,
+          nowMs,
+        });
+      }
+    } catch {
+      tier1Verdict = null;
+    }
 
     const evalRes = evaluateIngestedEventCandidate({
       event: norm,
@@ -1020,11 +1220,14 @@ export function createLocalEdgeRouter({
       focusState: effectiveFocus,
       calibration,
       recentDecisions,
+      tier1Verdict,
       nowMs,
     });
 
     const resolvedRoutineId = String(targetRoutineId || evalRes.matchingIntention?.targetRoutineId || '').trim();
-    const shouldAutoTriage = Boolean(autoTriage || evalRes.matchingIntention?.targetRoutineId);
+    const shouldAutoTriage = Boolean(autoTriage || evalRes.matchingIntention?.targetRoutineId || tier1Verdict?.verdict === 'ESCALATE');
+    const resolvedTargetRole = resolveRoutineTargetRole(tier1Verdict?.suggestedRole || 'coordinator', { defaultRole: 'coordinator' });
+
     const delivered = await deliverProactiveDecisionOutcome({
       decision: evalRes.posdp.decision,
       title: `${norm.sourceKind === 'gmail_alert' ? 'Gmail' : norm.sourceKind === 'calendar_change' ? 'Calendar' : 'Webhook'}: ${norm.title}`,
@@ -1033,41 +1236,68 @@ export function createLocalEdgeRouter({
       kind: 'followup',
       priority: norm.urgency,
       targetRoutineId: resolvedRoutineId,
-      autoTriage: shouldAutoTriage,
+      autoTriage: Boolean(autoTriage || evalRes.matchingIntention?.targetRoutineId),
     });
 
     // Also evaluate explicit event-driven Make/Tasks routines bound to Gmail, Calendar, or Webhook rules
     try {
-      const evRoutines = db.prepare("SELECT id, event_source_json FROM routines WHERE enabled = 1 AND schedule_kind = 'event'").all();
-      const srcKind = String(norm.sourceKind || '').toLowerCase();
-      for (const er of evRoutines) {
-        if (resolvedRoutineId && er.id === resolvedRoutineId && shouldAutoTriage) continue;
-        let parsedEvSrc = {};
-        try { parsedEvSrc = JSON.parse(er.event_source_json || '{}'); } catch {}
-        const src = normalizeRoutineEventSource(parsedEvSrc);
-        const providerOk =
-          src.provider === 'all' ||
-          (src.provider === 'gmail' && srcKind === 'gmail_alert') ||
-          (src.provider === 'calendar' && srcKind === 'calendar_change') ||
-          (src.provider === 'webhook' && (srcKind === 'webhook' || srcKind === 'webhook_event'));
-        if (!providerOk) continue;
-        if (src.slot && String(norm.slotId || '').toLowerCase() !== src.slot) continue;
-        if (src.sourceId && String(norm.sourceId || '') !== src.sourceId) continue;
-        if (src.query) {
-          const hay = `${norm.title || ''} ${norm.summary || ''} ${norm.subject || ''}`.toLowerCase();
-          if (!hay.includes(src.query.toLowerCase())) continue;
+      if (evalRes.posdp.decision !== 'ABSTAIN') {
+        const evRoutines = db.prepare("SELECT id, event_source_json FROM routines WHERE enabled = 1 AND schedule_kind = 'event'").all();
+        const srcKind = String(norm.sourceKind || '').toLowerCase();
+        for (const er of evRoutines) {
+          if (resolvedRoutineId && er.id === resolvedRoutineId && shouldAutoTriage) continue;
+          let parsedEvSrc = {};
+          try { parsedEvSrc = JSON.parse(er.event_source_json || '{}'); } catch {}
+          const src = normalizeRoutineEventSource(parsedEvSrc);
+          const providerOk =
+            src.provider === 'all' ||
+            (src.provider === 'gmail' && srcKind === 'gmail_alert') ||
+            (src.provider === 'calendar' && srcKind === 'calendar_change') ||
+            (src.provider === 'webhook' && (srcKind === 'webhook' || srcKind === 'webhook_event'));
+          if (!providerOk) continue;
+          if (src.slot && String(norm.slotId || '').toLowerCase() !== src.slot) continue;
+          if (src.sourceId && String(norm.sourceId || '') !== src.sourceId) continue;
+          if (src.query) {
+            const hay = `${norm.title || ''} ${norm.summary || ''} ${norm.subject || ''}`.toLowerCase();
+            if (!hay.includes(src.query.toLowerCase())) continue;
+          }
+          const runOut = await triggerRoutineById(er.id, 'event_trigger').catch(() => null);
+          if (!delivered.routineRun && runOut) delivered.routineRun = runOut;
         }
-        const runOut = await triggerRoutineById(er.id, 'event_trigger').catch(() => null);
-        if (!delivered.routineRun && runOut) delivered.routineRun = runOut;
+      }
+    } catch {}
+
+    try {
+      const kgUp = extractGraphUpdatesFromIngestedEvent({
+        event: norm,
+        tier1Entities: tier1Verdict?.entities || [],
+        nowMs,
+      });
+      const kgRes = kgStore.upsertGraphUpdates({ ...kgUp, nowMs });
+      if (kgRes.quarantinedAdded > 0) {
+        addNotification({
+          kind: 'memory_quarantine',
+          title: `Knowledge Graph Quarantine · ${kgRes.quarantinedAdded} episode`,
+          body: `External ${norm.sourceKind} episode quarantined pending review before permanent memory projection.`,
+        });
       }
     } catch {}
 
     db.prepare(
-      'UPDATE ingested_events SET decision = ?, outbox_id = ?, routine_job_id = ?, processed_at_ms = ? WHERE id = ?'
+      `UPDATE ingested_events SET
+        decision = ?, outbox_id = ?, routine_job_id = ?,
+        triage_tier = ?, triage_model = ?, triage_verdict = ?, triage_reason = ?, target_role = ?,
+        processed_at_ms = ?
+       WHERE id = ?`
     ).run(
       evalRes.posdp.decision,
       String(delivered.outboxItem?.id || ''),
       String(delivered.routineRun?.jobId || ''),
+      String(tier1Verdict?.triageTier || ''),
+      String(tier1Verdict?.triageModel || ''),
+      String(tier1Verdict?.verdict || ''),
+      String(tier1Verdict?.reason || '').slice(0, 220),
+      String(delivered.routineRun?.targetRole || resolvedTargetRole),
       nowMs,
       norm.id
     );
@@ -1086,6 +1316,11 @@ export function createLocalEdgeRouter({
         staleReason: evalRes.posdp.staleReason,
         rationale: evalRes.posdp.rationale,
         contentHash: evalRes.candidate.contentHash,
+        triageTier: tier1Verdict?.triageTier || '',
+        triageModel: tier1Verdict?.triageModel || '',
+        triageVerdict: tier1Verdict?.verdict || '',
+        targetRole: delivered.routineRun?.targetRole || resolvedTargetRole,
+        diffStatus,
         createdAt: nowIso,
         createdAtMs: nowMs,
       },
@@ -1106,6 +1341,8 @@ export function createLocalEdgeRouter({
       duplicate: false,
       event: norm,
       decision: evalRes.posdp.decision,
+      tier1Verdict,
+      diffStatus,
       posdp: evalRes.posdp,
       outboxItem: delivered.outboxItem,
       routineRun: delivered.routineRun,
@@ -1594,6 +1831,7 @@ export function createLocalEdgeRouter({
         auditLog: getProactiveAuditLog(),
         telemetrySyncedAtMs: getStudyTelemetrySnapshot().syncedAtMs,
         recentIngestedCount: listRecentIngestedEvents({ limit: 25 }).length,
+        knowledgeGraphStats: kgStore.listGraphSnapshot({ limit: 1 }).stats,
       },
       ingestion: {
         cursors: listIngestionCursors(),
@@ -2290,6 +2528,19 @@ export function createLocalEdgeRouter({
       norm.updatedAt,
       norm.expiresAtMs
     );
+    try {
+      const sessMs = Date.now();
+      const diff = kgStore.computeAndRecordSourceDiff({
+        sourceKind: 'browser_session',
+        sourceKey: `browser:${norm.sessionId}`,
+        stateObj: { url: norm.url, title: norm.title, controller: norm.controller, reason: norm.reason },
+        nowMs: sessMs,
+      });
+      if (diff.changed && norm.url) {
+        const kgUp = extractGraphUpdatesFromBrowserSession({ session: norm, nowMs: sessMs });
+        kgStore.upsertGraphUpdates({ ...kgUp, nowMs: sessMs });
+      }
+    } catch {}
     return norm;
   };
 
@@ -2381,13 +2632,13 @@ export function createLocalEdgeRouter({
         if (!th || !th.id) continue;
         const id = String(th.id).slice(0, 80);
         keepIds.push(id);
-        const role = th.role === 'coordinator' ? 'coordinator' : 'worker';
+        const role = resolveRoutineTargetRole(th.role, { defaultRole: 'worker', allowSide: true });
         const status = String(th.status || 'idle').slice(0, 24);
         const pinned = th.pinned ? 1 : 0;
         const updatedAt = String(th.updatedAt || nowIso).slice(0, 40);
         db.prepare(
           'INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET role=excluded.role, status=excluded.status, pinned=excluded.pinned, sort_order=excluded.sort_order, updated_at=excluded.updated_at, data_json=excluded.data_json'
-        ).run(id, role, status, pinned, idx, updatedAt, JSON.stringify(th));
+        ).run(id, role, status, pinned, idx, updatedAt, JSON.stringify({ ...th, role }));
       }
       if (body.replaceThreads === true) {
         const keepSet = new Set(keepIds);
@@ -2570,6 +2821,22 @@ export function createLocalEdgeRouter({
       });
     }
     res.status(202).json({ ok: true, ...out });
+  });
+
+  router.get('/routines/:id/runs', requireAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 40));
+    const routine = listRoutines().find(r => r.id === id);
+    if (!routine) return res.status(404).json({ error: 'Routine not found' });
+    return res.json({ ok: true, routineId: id, runs: listRoutineRuns(id, limit) });
+  });
+
+  router.get('/routines/:id/runs/:runId', requireAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const runId = String(req.params.runId || '').trim();
+    const run = getRoutineRunEntry(id, runId);
+    if (!run) return res.status(404).json({ error: 'Routine run not found' });
+    return res.json({ ok: true, run });
   });
 
   router.get('/routines/:id/webhook-secret', requireAuth, (req, res) => {
@@ -3144,12 +3411,70 @@ export function createLocalEdgeRouter({
         mocksCount: telemetry.mocks.length,
         prelimsDays: telemetry.prelimsDays,
       },
+      knowledgeGraphStats: kgStore.listGraphSnapshot({ limit: 1 }).stats,
       ingestion: {
         cursors: listIngestionCursors(),
         webhookSources: listWebhookSources(),
-        recentEvents: listRecentIngestedEvents({ limit: 15 }),
+        recentEvents: listRecentIngestedEvents({ limit: 25 }),
       },
     });
+  });
+
+  router.get('/knowledge-graph', requireAuth, (req, res) => {
+    const sourceKind = String(req.query.sourceKind || 'all').trim();
+    const taintStatus = String(req.query.taintStatus || 'all').trim();
+    const query = String(req.query.q || req.query.query || '').trim();
+    const limit = Math.max(1, Math.min(120, Number(req.query.limit) || 50));
+    const snap = kgStore.listGraphSnapshot({ sourceKind, taintStatus, query, limit });
+    res.json({ ok: true, ...snap });
+  });
+
+  router.post('/knowledge-graph/resolve', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const action = body.action === 'discard' ? 'discard' : 'approve';
+    const out = kgStore.resolveQuarantinedEpisode({
+      episodeId: String(body.episodeId || ''),
+      action,
+    });
+    if (!out.ok) return res.status(404).json(out);
+    if (action === 'approve' && out.summary) {
+      const nextMem = kgStore.projectMemorySummary({
+        existingMemory: getMeta('projectMemory', ''),
+      });
+      const nowIso = new Date().toISOString();
+      setMeta('projectMemory', nextMem, nowIso);
+      bumpRevision(nowIso);
+    }
+    emitBroadcast({ type: 'proactive_updated' });
+    return res.json({ ...out, stats: kgStore.listGraphSnapshot({ limit: 1 }).stats });
+  });
+
+  router.post('/knowledge-graph/consolidate', requireAuth, async (_req, res) => {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    try {
+      const digestRow = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
+      if (digestRow?.content) {
+        const upDoc = extractGraphUpdatesFromWorkspaceDoc({
+          keyPath: 'workspace/schedule_digest.json',
+          content: digestRow.content,
+          nowMs,
+        });
+        kgStore.upsertGraphUpdates({ ...upDoc, nowMs });
+      }
+      const nextMemory = kgStore.projectMemorySummary({ existingMemory: getMeta('projectMemory', '') });
+      setMeta('projectMemory', nextMemory, nowIso);
+      kgStore.pruneOldRecords();
+      bumpRevision(nowIso);
+      emitBroadcast({ type: 'proactive_updated' });
+      return res.json({
+        ok: true,
+        projectMemoryLength: nextMemory.length,
+        ...kgStore.listGraphSnapshot({ limit: 25 }),
+      });
+    } catch (err) {
+      return res.status(500).json({ error: String(err?.message || 'Knowledge graph consolidation failed') });
+    }
   });
 
   router.post('/proactive/telemetry', requireAuth, async (req, res) => {
@@ -3462,13 +3787,28 @@ export function createLocalEdgeRouter({
   });
 
   let schedulerTimer = null;
+  let schedulerTickInFlight = false;
+  let lastDueCheckMs = 0;
+  let lastIngestTickMs = 0;
+  let lastConsolidateMs = 0;
   const resolvedSchedulerMs = Number.isFinite(Number(schedulerIntervalMs))
     ? Math.max(5000, Math.min(300_000, Math.trunc(Number(schedulerIntervalMs))))
-    : 20_000;
-  if (startScheduler) {
-    schedulerTimer = setInterval(() => {
-      try {
-        const now = Date.now();
+    : 15_000;
+  const runSchedulerCadencePassAsync = async (now = Date.now()) => {
+    if (schedulerTickInFlight) return;
+    schedulerTickInFlight = true;
+    try {
+      const plan = planSchedulerTick({
+        nowMs: now,
+        lastDueCheckMs,
+        lastIngestMs: lastIngestTickMs,
+        lastConsolidateMs,
+        dueCheckIntervalMs: resolvedSchedulerMs,
+        ingestIntervalMs: Math.max(30_000, Number(ingestPollIntervalMs) || DEFAULT_INGEST_POLL_INTERVAL_MS),
+        consolidateIntervalMs: 300_000,
+      });
+      if (plan.runDueTimers) {
+        lastDueCheckMs = now;
         const dueReminders = db
           .prepare("SELECT id, thread_id, message FROM reminders WHERE status = 'pending' AND fire_at_ms <= ?")
           .all(now);
@@ -3494,9 +3834,29 @@ export function createLocalEdgeRouter({
         for (const fu of dueFollowups) {
           void triggerFollowupById(fu.id).catch(() => {});
         }
-        void refreshScheduleDigestFromVaultAsync().catch(() => {});
-        void runEventIngestionPassAsync().catch(() => {});
-      } catch {}
+      }
+      if (plan.runEventIngestion) {
+        lastIngestTickMs = now;
+        await refreshScheduleDigestFromVaultAsync().catch(() => {});
+        await runEventIngestionPassAsync().catch(() => {});
+      }
+      if (plan.runKgConsolidation) {
+        lastConsolidateMs = now;
+        try {
+          const nextMem = kgStore.projectMemorySummary({ existingMemory: getMeta('projectMemory', '') });
+          if (nextMem !== getMeta('projectMemory', '')) {
+            setMeta('projectMemory', nextMem, new Date(now).toISOString());
+          }
+          kgStore.pruneOldRecords();
+        } catch {}
+      }
+    } catch {} finally {
+      schedulerTickInFlight = false;
+    }
+  };
+  if (startScheduler) {
+    schedulerTimer = setInterval(() => {
+      void runSchedulerCadencePassAsync(Date.now()).catch(() => {});
     }, resolvedSchedulerMs);
     schedulerTimer.unref?.();
   }
@@ -3516,6 +3876,11 @@ export function createLocalEdgeRouter({
     createReminder,
     upsertRoutineRecord,
     triggerRoutineById,
+    createRoutineRunEntry,
+    settleRoutineRunEntry,
+    listRoutineRuns,
+    getRoutineRunEntry,
+    kgStore,
     listOutboxItems,
     addOutboxItem,
     markOutboxItemRead,
@@ -3574,6 +3939,7 @@ export function createLocalEdgeRouter({
     runEventIngestionPassAsync,
     evaluateServerProactiveCuesAsync,
     buildServerStudyStateAsync,
+    runSchedulerCadencePassAsync,
     getShareRecord,
     studyChats,
     searchStudyChatsWithPipeline,

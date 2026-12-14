@@ -64,9 +64,13 @@ import {
   normalizeAllowedConnectors,
   parseCookieHeader,
   resolveQuotaAdaptiveThinking,
+  resolveRoutineTargetRole,
   validateEditedToolArgs,
   verifyCookieRequestOrigin,
 } from './web/lib/duet-core.mjs';
+import {
+  extractGraphUpdatesFromChatTurn,
+} from './web/lib/knowledge-graph-core.mjs';
 import {
   buildCuratedConnectorId,
   buildCuratedDirectoryStatusList,
@@ -91,6 +95,7 @@ import {
 import {
   buildDualOrderFilterPayloads,
   fuseDualOrderFilterVerdicts,
+  shouldRunDualOrderFilter,
 } from './web/lib/search-core.mjs';
 import { executeServerKbTool } from './server-kb-tools.mjs';
 import { createBackgroundJobStore, isValidBackgroundJobId } from './server-jobs.mjs';
@@ -369,7 +374,14 @@ async function embedClausesServer(clauses) {
   return [];
 }
 
-async function filterCandidatesServer({ query, intent = 'tutor', candidates = [], isAborted = null, timeoutMs = 5500 } = {}) {
+async function filterCandidatesServer({
+  query,
+  intent = 'tutor',
+  candidates = [],
+  forceDualOrder = false,
+  isAborted = null,
+  timeoutMs = 5500,
+} = {}) {
   const cleanQuery = String(query || '').trim().slice(0, 600);
   const cleanCandidates = (Array.isArray(candidates) ? candidates : [])
     .slice(0, 8)
@@ -380,6 +392,8 @@ async function filterCandidatesServer({ query, intent = 'tutor', candidates = []
       outcome: String(c?.outcome || '-').slice(0, 32),
       chamfer: Number(c?.chamfer || 0).toFixed(3),
       bm25f: Number(c?.bm25f || 0).toFixed(2),
+      rrf: Number(c?.rrf ?? c?.bm25f ?? c?.bm ?? 0),
+      riskScore: Number(c?.riskScore || 0),
       matchedQ: String(c?.matchedQ || '').slice(0, 140),
       hooks: String(c?.hooks || '').slice(0, 160),
       summary: String(c?.summary || '').slice(0, 220),
@@ -387,7 +401,20 @@ async function filterCandidatesServer({ query, intent = 'tutor', candidates = []
     .filter(c => c.id);
 
   if (!cleanQuery || cleanCandidates.length < 2) {
-    return { keep_ids: [], drop_ids: [], reason: 'insufficient_candidates', modelUsed: 'gemini-3.5-flash-lite', thinkingLevel: 'HIGH' };
+    return { keep_ids: [], drop_ids: [], reason: 'insufficient_candidates', modelUsed: 'gemini-3.5-flash-lite', thinkingLevel: 'LOW' };
+  }
+
+  const filterPlan = shouldRunDualOrderFilter(cleanCandidates, { forceDualOrder });
+  if (!filterPlan.runFilter) {
+    return {
+      keep_ids: cleanCandidates.map(c => c.id),
+      drop_ids: [],
+      debiasedConsensus: false,
+      bypassed: true,
+      reason: filterPlan.reason,
+      modelUsed: 'gemini-3.5-flash-lite',
+      thinkingLevel: 'LOW',
+    };
   }
 
   const keys = getGeminiApiKeys();
@@ -421,13 +448,13 @@ async function filterCandidatesServer({ query, intent = 'tutor', candidates = []
       } catch {}
     }, boundedMs);
 
-    const runPass = async (client, promptText) => {
+    const runPass = async (client, promptText, thinkingLevelEnum) => {
       const resp = await client.models.generateContent({
         model: 'gemini-3.5-flash-lite',
         contents: [{ role: 'user', parts: [{ text: promptText }] }],
         config: {
           responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+          thinkingConfig: { thinkingLevel: thinkingLevelEnum },
           abortSignal: attemptCtrl.signal,
           responseSchema: schema,
         },
@@ -441,9 +468,27 @@ async function filterCandidatesServer({ query, intent = 'tutor', candidates = []
     };
 
     const runFilter = async client => {
+      if (!filterPlan.dualOrder) {
+        const fwdVerdict = await runPass(client, dual.forward.prompt, ThinkingLevel.LOW);
+        const fusedList = fuseDualOrderFilterVerdicts(cleanCandidates, fwdVerdict, null, { maxPool: cleanCandidates.length });
+        const keptIdSet = new Set(fusedList.map(c => c.id));
+        const keepIds = fusedList.filter(c => c.llmVerified).map(c => c.id);
+        const dropIds = cleanCandidates.map(c => c.id).filter(id => !keptIdSet.has(id));
+        const reason = fusedList[0]?.filterReason || fwdVerdict?.reason || filterPlan.reason;
+        return {
+          keep_ids: keepIds,
+          drop_ids: dropIds,
+          forward: fwdVerdict,
+          reverse: null,
+          debiasedConsensus: false,
+          reason: String(reason).slice(0, 160),
+          modelUsed: 'gemini-3.5-flash-lite',
+          thinkingLevel: 'LOW',
+        };
+      }
       const [fwdRes, revRes] = await Promise.allSettled([
-        runPass(client, dual.forward.prompt),
-        runPass(client, dual.reverse.prompt),
+        runPass(client, dual.forward.prompt, ThinkingLevel.HIGH),
+        runPass(client, dual.reverse.prompt, ThinkingLevel.HIGH),
       ]);
       const fwdVerdict = fwdRes.status === 'fulfilled' ? fwdRes.value : null;
       const revVerdict = revRes.status === 'fulfilled' ? revRes.value : null;
@@ -607,11 +652,15 @@ async function sanitizeExpressInboundToolText({
 
   if (shouldRunOutOfBandAudit(scan)) {
     const keyList = Array.isArray(keys) && keys.length ? keys : getGeminiApiKeys();
-    const apiKey = keyList[0];
-    const ai = apiKey ? createAiClient(apiKey) : null;
-    if (ai) {
-      try {
-        const auditReq = buildInboundInjectionAuditPayload(scan.text, scan);
+    if (keyList.length) {
+      const auditReq = buildInboundInjectionAuditPayload(scan.text, scan);
+      const orderedKeys = getOrderedKeyEntries(keyList);
+      for (let pos = 0; pos < orderedKeys.length; pos++) {
+        if (signal?.aborted) break;
+        const { idx, apiKey } = orderedKeys[pos];
+        const ai = createAiClient(apiKey);
+        if (!ai) continue;
+
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(new Error('OOB audit timeout')), 3500);
         const onParent = () => ctrl.abort(signal?.reason || new Error('Aborted'));
@@ -619,8 +668,9 @@ async function sanitizeExpressInboundToolText({
           if (signal.aborted) onParent();
           else signal.addEventListener('abort', onParent, { once: true });
         }
-        try {
-          const resp = await ai.models.generateContent({
+
+        const invokeAudit = client =>
+          client.models.generateContent({
             model: 'gemini-3.5-flash-lite',
             contents: [{ role: 'user', parts: [{ text: auditReq.prompt }] }],
             config: {
@@ -630,16 +680,44 @@ async function sanitizeExpressInboundToolText({
               abortSignal: ctrl.signal,
             },
           });
+
+        try {
+          let resp;
+          try {
+            resp = await invokeAudit(ai);
+          } catch (primaryErr) {
+            if (signal?.aborted) throw primaryErr;
+            const { code: primaryCode } = unwrapGeminiError(primaryErr);
+            const canFallbackVertex = isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
+            if (!canFallbackVertex) throw primaryErr;
+            const vertexAi = createAiClient(apiKey, undefined, { useVertex: true });
+            if (!vertexAi) throw primaryErr;
+            resp = await invokeAudit(vertexAi);
+          }
+          clearTimeout(timer);
+          if (signal) signal.removeEventListener('abort', onParent);
+          serverCooldownTracker.markSuccess(idx);
           const verdict = parseInboundInjectionAuditResult(resp?.text || '');
           if (verdict.malicious) {
             blockedByAudit = true;
             auditReason = String(verdict.reason || scan.reasons.join('; ')).replace(/[<>]/g, '');
           }
-        } finally {
+          break;
+        } catch (err) {
           clearTimeout(timer);
           if (signal) signal.removeEventListener('abort', onParent);
+          if (signal?.aborted) break;
+          if (isKeyAuthOrDisabledError(err)) markKeyDisabled(idx);
+          if (
+            pos + 1 < orderedKeys.length &&
+            (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
+          ) {
+            serverCooldownTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
+            continue;
+          }
+          break;
         }
-      } catch {}
+      }
     }
   }
 
@@ -1132,6 +1210,7 @@ function buildTutorSystemPrompt({
   sources,
   preferArtifact,
   projectMemory,
+  knowledgeGraphContext = '',
   threadRole,
   toolsEnabled = false,
   mcpConnectors = [],
@@ -1143,6 +1222,7 @@ function buildTutorSystemPrompt({
     sources,
     preferArtifact,
     projectMemory,
+    knowledgeGraphContext,
     threadRole,
     toolsEnabled,
     mcpConnectors,
@@ -1300,7 +1380,7 @@ function parseChatRequestParams(body = {}, extra = {}) {
     return { error: 'At least one non-empty user message is required' };
   }
 
-  const threadRole = body.threadRole === 'side' ? 'side' : (body.threadRole === 'coordinator' ? 'coordinator' : 'worker');
+  const threadRole = resolveRoutineTargetRole(body.threadRole, { defaultRole: 'worker', allowSide: true });
   const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
   const rawRequestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
   const isAutonomous = Boolean(body.isAutonomous || extra?.isAutonomous || extra?.routineId);
@@ -1341,11 +1421,24 @@ function parseChatRequestParams(body = {}, extra = {}) {
   const sliceRounds = clampSliceRounds(body.sliceRounds ?? extra?.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS);
 
   const activePack = resolveActiveDomainPack(body.domainPackId || extra?.domainPackId || '');
+  const latestUserText = [...contents].reverse().find(m => m.role === 'user')?.parts?.[0]?.text || '';
+  let knowledgeGraphContext = '';
+  try {
+    knowledgeGraphContext =
+      localEdge?.kgStore?.queryRelevantGraphContext?.({
+        query: latestUserText,
+        topicScope,
+        limitEntities: 8,
+        limitEpisodes: 6,
+      })?.contextText || '';
+  } catch {}
+
   const systemInstruction = buildTutorSystemPrompt({
     instructions: body.instructions,
     sources: initialSources,
     preferArtifact: Boolean(body.preferArtifact),
     projectMemory: body.projectMemory,
+    knowledgeGraphContext,
     threadRole,
     toolsEnabled,
     mcpConnectors: enabledMcpConnectors,
@@ -3859,6 +3952,7 @@ app.post('/api/project/chat', async (req, res) => {
     }
   }, 4000);
 
+  let gatheredText = '';
   let result = { completed: false, pausedForApproval: false, approval: null, lastErr: null, meta: {} };
   try {
     result = await runServerChatCascade({
@@ -3875,6 +3969,7 @@ app.post('/api/project/chat', async (req, res) => {
           }
         },
         onChunk: text => {
+          gatheredText += String(text || '');
           if (!aborted && !res.writableEnded) {
             res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
           }
@@ -3907,6 +4002,22 @@ app.post('/api/project/chat', async (req, res) => {
 
   if (!aborted) {
     if (result.completed) {
+      if (gatheredText.trim() && localEdge?.kgStore) {
+        try {
+          const userMsg = [...(params.contents || [])].reverse().find(m => m.role === 'user')?.parts?.[0]?.text || '';
+          const kgUp = extractGraphUpdatesFromChatTurn({
+            thread: {
+              id: params.threadId || 'interactive-chat',
+              title: String(req.body?.threadTitle || params.topicScope || 'Study Chat'),
+              topicScope: params.topicScope || '',
+            },
+            userText: userMsg,
+            assistantText: gatheredText,
+            nowMs: Date.now(),
+          });
+          localEdge.kgStore.upsertGraphUpdates({ ...kgUp, nowMs: Date.now() });
+        } catch {}
+      }
       res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
       res.write(`data: ${JSON.stringify({ done: true, paused: Boolean(result.pausedForApproval) })}\n\n`);
     } else {
@@ -4628,6 +4739,22 @@ function executeExpressBackgroundJob({
             status: 'unread',
             priority: 'normal',
           });
+        }
+        if (!routineId && gatheredText && gatheredText.trim() && localEdge?.kgStore) {
+          try {
+            const userMsg = [...(params?.contents || [])].reverse().find(m => m.role === 'user')?.parts?.[0]?.text || String(params?.promptText || '');
+            const kgUp = extractGraphUpdatesFromChatTurn({
+              thread: {
+                id: threadIdForNotif || job.jobId,
+                title: titleForNotif,
+                topicScope: params?.topicScope || '',
+              },
+              userText: userMsg,
+              assistantText: gatheredText,
+              nowMs: Date.now(),
+            });
+            localEdge.kgStore.upsertGraphUpdates({ ...kgUp, nowMs: Date.now() });
+          } catch {}
         }
         if (onSettled) {
           onSettled({ fullText: gatheredText, toolCalls: gatheredTools, meta: result.meta, error: '' });

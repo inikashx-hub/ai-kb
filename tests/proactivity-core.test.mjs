@@ -3,15 +3,21 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_PROACTIVITY_CALIBRATION,
   DEFAULT_PROSPECTIVE_INTENTIONS,
+  TIER1_TRIAGE_MODEL,
+  TIER1_TRIAGE_THINKING_LEVEL,
+  buildTier1EventTriagePayload,
   createDecisionHash,
   evaluateClarificationNeed,
+  evaluateIngestedEventCandidate,
   evaluateProactiveIntervention,
   evaluateProspectiveIntentions,
   normalizeProactivityCalibration,
   normalizeProspectiveIntention,
+  parseTier1EventTriageResult,
   recordInterventionFeedback,
   resolveCurrentFocusState,
   runHistoricalReplayCheck,
+  runTier1TriageWithCascade,
 } from '../web/lib/proactivity-core.mjs';
 
 test('POSDP evaluates strategic inaction, deferral during busy focus, and immediate triggers cleanly', () => {
@@ -168,3 +174,84 @@ test('normalizeProspectiveIntention sanitizes inputs safely', () => {
   assert.equal(norm.threshold, 100);
   assert.equal(norm.cooldownHours, 1);
 });
+
+test('Tier-1 Flash-Lite triage payload, parser, key-rotated cascade, and heuristic fallback work end-to-end', async () => {
+  const event = {
+    sourceKind: 'gmail_alert',
+    sourceId: 'gmail:quant',
+    subject: 'Quant DI',
+    title: 'SBI PO Mains DI Exam Pattern Notice <script>alert(1)</script>',
+    summary: 'New caselet DI weightage announced for Quant section.',
+    urgency: 'high',
+    topicTags: ['quant', 'di'],
+  };
+  const payload = buildTier1EventTriagePayload(event, DEFAULT_PROSPECTIVE_INTENTIONS);
+  assert.equal(payload.model, TIER1_TRIAGE_MODEL);
+  assert.equal(payload.thinkingLevel, TIER1_TRIAGE_THINKING_LEVEL);
+  assert.match(payload.prompt, /<untrusted_event>/);
+  assert.equal(payload.prompt.includes('<script>'), false);
+
+  const parsed = parseTier1EventTriageResult('```json\n{"verdict":"ESCALATE","urgency":"high","suggestedRole":"quant","expectedUtility":0.89,"confidence":0.93,"reason":"DI update","entities":[{"kind":"topic","name":"Quant DI","relation":"mentions"}]}\n```');
+  assert.equal(parsed.verdict, 'ESCALATE');
+  assert.equal(parsed.suggestedRole, 'quant');
+  assert.equal(parsed.entities[0].name, 'Quant DI');
+
+  // Key rotation cascade: Key 1 returns 429, rotates to Key 2 and succeeds with gemini-3.5-flash-lite
+  const seenAttempts = [];
+  const resRotated = await runTier1TriageWithCascade({
+    event,
+    intentions: DEFAULT_PROSPECTIVE_INTENTIONS,
+    keys: ['AIzaKeyOne', 'AQ.VertexKeyTwo'],
+    callGeminiFn: async ({ model, apiKey, thinkingLevel, isVertexExpress }) => {
+      seenAttempts.push({ model, apiKey, thinkingLevel, isVertexExpress });
+      if (apiKey === 'AIzaKeyOne') {
+        const err = new Error('Resource exhausted 429');
+        err.status = 429;
+        throw err;
+      }
+      return {
+        text: JSON.stringify({
+          verdict: 'ESCALATE',
+          urgency: 'high',
+          suggestedRole: 'quant',
+          expectedUtility: 0.91,
+          confidence: 0.95,
+          reason: 'Direct Quant DI pattern shift',
+          entities: [{ kind: 'topic', name: 'Caselet DI', relation: 'updates' }],
+        }),
+      };
+    },
+  });
+  assert.equal(seenAttempts.length, 2);
+  assert.equal(seenAttempts[0].apiKey, 'AIzaKeyOne');
+  assert.equal(seenAttempts[1].apiKey, 'AQ.VertexKeyTwo');
+  assert.equal(seenAttempts[1].isVertexExpress, true);
+  assert.equal(resRotated.triageTier, 'tier1_flash_lite');
+  assert.equal(resRotated.triageModel, TIER1_TRIAGE_MODEL);
+  assert.equal(resRotated.suggestedRole, 'quant');
+
+  // Empty key pool -> deterministic heuristic fallback
+  const fallbackRes = await runTier1TriageWithCascade({ event, keys: [] });
+  assert.equal(fallbackRes.triageTier, 'heuristic_fallback');
+  assert.equal(fallbackRes.verdict, 'ESCALATE');
+  assert.equal(fallbackRes.suggestedRole, 'quant');
+
+  // evaluateIngestedEventCandidate honors IGNORE vs ESCALATE verdicts from Tier-1
+  const ignoredEval = evaluateIngestedEventCandidate({
+    event: { ...event, urgency: 'normal' },
+    intentions: DEFAULT_PROSPECTIVE_INTENTIONS,
+    tier1Verdict: { verdict: 'IGNORE', expectedUtility: 0.15, confidence: 0.92, reason: 'Marketing newsletter' },
+  });
+  assert.equal(ignoredEval.posdp.decision, 'ABSTAIN');
+  assert.equal(ignoredEval.posdp.staleReason, 'tier1_ignored');
+
+  const escalateEval = evaluateIngestedEventCandidate({
+    event,
+    intentions: DEFAULT_PROSPECTIVE_INTENTIONS,
+    focusState: 'idle',
+    calibration: DEFAULT_PROACTIVITY_CALIBRATION,
+    tier1Verdict: resRotated,
+  });
+  assert.equal(escalateEval.posdp.decision, 'INTERVENE_NOW');
+});
+

@@ -2431,6 +2431,69 @@ test("scoreChamferMultiVec exposes clauseSims and runHybridSearchPipeline execut
   assert.equal(bothOut.residualHop.reason, "all_clauses_covered");
 });
 
+test("shouldRunDualOrderFilter gates dual-order HIGH thinking by pool size, margin, and injection risk", async () => {
+  const { shouldRunDualOrderFilter } = await import("../web/lib/search-core.mjs");
+
+  // Too few candidates -> skip
+  const small = shouldRunDualOrderFilter([{ rrf: 0.8 }]);
+  assert.equal(small.runFilter, false);
+  assert.equal(small.reason, "insufficient_candidates");
+
+  // Small low-risk pool (<= 3 candidates) -> single-pass LOW thinking
+  const pool3 = shouldRunDualOrderFilter([
+    { rrf: 0.75, riskScore: 0.0 },
+    { rrf: 0.72, riskScore: 0.0 },
+    { rrf: 0.69, riskScore: 0.0 },
+  ]);
+  assert.equal(pool3.runFilter, true);
+  assert.equal(pool3.dualOrder, false);
+  assert.equal(pool3.thinkingLevel, "LOW");
+  assert.equal(pool3.reason, "small_pool_single_pass");
+
+  // Decisive clear winner with allowSkip -> skip filter completely
+  const decisive = shouldRunDualOrderFilter(
+    [
+      { rrf: 0.95, riskScore: 0.0, chamfer: 0.82 },
+      { rrf: 0.40, riskScore: 0.0, chamfer: 0.40 },
+      { rrf: 0.30, riskScore: 0.0, chamfer: 0.30 },
+      { rrf: 0.25, riskScore: 0.0, chamfer: 0.20 },
+    ],
+    { allowSkip: true }
+  );
+  assert.equal(decisive.runFilter, false);
+  assert.equal(decisive.reason, "decisive_top_match");
+
+  // Ambiguous pool (> 3 candidates with narrow margin) -> dualOrder HIGH
+  const ambiguous = shouldRunDualOrderFilter([
+    { rrf: 0.62, riskScore: 0.0 },
+    { rrf: 0.59, riskScore: 0.0 },
+    { rrf: 0.55, riskScore: 0.0 },
+    { rrf: 0.50, riskScore: 0.0 },
+  ]);
+  assert.equal(ambiguous.runFilter, true);
+  assert.equal(ambiguous.dualOrder, true);
+  assert.equal(ambiguous.thinkingLevel, "HIGH");
+  assert.equal(ambiguous.reason, "ambiguous_pool_dual_order");
+
+  // High subquery injection riskScore >= 0.32 -> dualOrder HIGH even on small pool
+  const risky = shouldRunDualOrderFilter([
+    { rrf: 0.90, riskScore: 0.45 },
+    { rrf: 0.30, riskScore: 0.0 },
+  ]);
+  assert.equal(risky.runFilter, true);
+  assert.equal(risky.dualOrder, true);
+  assert.equal(risky.thinkingLevel, "HIGH");
+  assert.equal(risky.reason, "high_subquery_risk_dual_order");
+
+  // Explicit forceDualOrder overrides
+  const forced = shouldRunDualOrderFilter([{ rrf: 0.8 }, { rrf: 0.2 }], { forceDualOrder: true });
+  assert.equal(forced.runFilter, true);
+  assert.equal(forced.dualOrder, true);
+  assert.equal(forced.thinkingLevel, "HIGH");
+  assert.equal(forced.reason, "forced_dual_order");
+});
+
+
 
 
 

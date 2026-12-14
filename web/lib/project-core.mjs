@@ -1443,6 +1443,10 @@ export function ensureThreadSchema(rawThread, opts = {}) {
     topicScope: String(th.topicScope || ""),
     pinned: Boolean(th.pinned),
     unread: Boolean(th.unread),
+    ...(th.targetRole ? { targetRole: String(th.targetRole).trim().toLowerCase().slice(0, 32) } : {}),
+    ...(th.routineId ? { routineId: String(th.routineId).trim().slice(0, 64) } : {}),
+    ...(th.latestRunId ? { latestRunId: String(th.latestRunId).trim().slice(0, 80) } : {}),
+    ...(Number.isFinite(Number(th.runCount)) && Number(th.runCount) > 0 ? { runCount: Math.max(0, Number(th.runCount)) } : {}),
     updatedAt: String(th.updatedAt || ""),
     ...(th.org && typeof th.org === "object"
       ? {
@@ -2651,6 +2655,7 @@ export function buildToolInstructionsSection(role = "worker", opts = {}) {
 // =========================================================================
 
 export const ROLE_ROUTING_ROLES = ["coordinator", "worker", "side", "filter"];
+export const SPECIALIST_ROLE_KEYS = ["quant", "reasoning", "english", "synthesizer", "critic"];
 
 export const ROUTABLE_TEXT_MODELS = [
   { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", shortLabel: "H4", tier: "Free · Primary", paid: false, supportsXHigh: true },
@@ -2675,6 +2680,14 @@ export const DEFAULT_ROLE_ROUTING = {
   worker: { model: "gemini-4-hydrogen", thinkingLevel: "HIGH" },
   side: { model: "gemini-3.5-flash-lite", thinkingLevel: "LOW" },
   filter: { model: "gemini-3.5-flash-lite", thinkingLevel: "HIGH", enabled: true },
+};
+
+export const DEFAULT_SPECIALIST_ROLE_ROUTING = {
+  quant: { model: "gemini-4-hydrogen", thinkingLevel: "HIGH" },
+  reasoning: { model: "gemini-4-hydrogen", thinkingLevel: "HIGH" },
+  english: { model: "gemini-4-hydrogen", thinkingLevel: "MEDIUM" },
+  synthesizer: { model: "gemini-4-hydrogen", thinkingLevel: "HIGH" },
+  critic: { model: "gemini-4-hydrogen", thinkingLevel: "XHIGH" },
 };
 
 export const ROLE_ROUTING_PRESETS = {
@@ -2727,8 +2740,8 @@ export function normalizeRoleThinkingLevel(rawLevel, fallbackLevel = "HIGH", all
 export function normalizeRoleRouting(raw) {
   const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
 
-  const normalizeStandardRole = (roleKey) => {
-    const def = DEFAULT_ROLE_ROUTING[roleKey];
+  const normalizeStandardRole = (roleKey, fallbackCfg = DEFAULT_ROLE_ROUTING.worker) => {
+    const def = DEFAULT_ROLE_ROUTING[roleKey] || fallbackCfg;
     const r = src[roleKey] && typeof src[roleKey] === "object" ? src[roleKey] : {};
     const model = normalizeRoutableModelId(r.model, def.model, false);
     const meta = ROUTABLE_MODEL_MAP.get(model);
@@ -2744,7 +2757,7 @@ export function normalizeRoleRouting(raw) {
   const filterModel = filterModelRaw === "off" ? DEFAULT_ROLE_ROUTING.filter.model : filterModelRaw;
   const filterDepth = normalizeRoleThinkingLevel(rawFilter.thinkingLevel, DEFAULT_ROLE_ROUTING.filter.thinkingLevel, false);
 
-  return {
+  const result = {
     coordinator: normalizeStandardRole("coordinator"),
     worker: normalizeStandardRole("worker"),
     side: normalizeStandardRole("side"),
@@ -2754,6 +2767,14 @@ export function normalizeRoleRouting(raw) {
       enabled: filterEnabled,
     },
   };
+
+  for (const specKey of SPECIALIST_ROLE_KEYS) {
+    if (src[specKey] && typeof src[specKey] === "object") {
+      result[specKey] = normalizeStandardRole(specKey, DEFAULT_SPECIALIST_ROLE_ROUTING[specKey] || DEFAULT_ROLE_ROUTING.worker);
+    }
+  }
+
+  return result;
 }
 
 export function buildRoleFallbackModels(primaryModel, role = "worker") {
@@ -2766,10 +2787,28 @@ export function buildRoleFallbackModels(primaryModel, role = "worker") {
 
 export function resolveRoleExecutionRoute(roleRouting, role = "worker", overrides = {}) {
   const normalized = normalizeRoleRouting(roleRouting);
-  const cleanRole = ROLE_ROUTING_ROLES.includes(role) ? role : "worker";
-  const cfg = normalized[cleanRole];
-  const ov = overrides && typeof overrides === "object" ? overrides : {};
+  const rawRole = String(role || "worker").trim().toLowerCase();
+  const isCustomSlug = /^[a-z][a-z0-9_-]{1,31}$/.test(rawRole);
+  const cleanRole = ROLE_ROUTING_ROLES.includes(rawRole) || SPECIALIST_ROLE_KEYS.includes(rawRole) || isCustomSlug
+    ? rawRole
+    : "worker";
 
+  let cfg = normalized[cleanRole];
+  if (!cfg) {
+    const rawWorkerWasOverridden = Boolean(
+      roleRouting &&
+      typeof roleRouting === "object" &&
+      roleRouting.worker &&
+      (roleRouting.worker.model !== DEFAULT_ROLE_ROUTING.worker.model || roleRouting.worker.thinkingLevel !== DEFAULT_ROLE_ROUTING.worker.thinkingLevel)
+    );
+    if (!rawWorkerWasOverridden && DEFAULT_SPECIALIST_ROLE_ROUTING[cleanRole]) {
+      cfg = DEFAULT_SPECIALIST_ROLE_ROUTING[cleanRole];
+    } else {
+      cfg = normalized.worker;
+    }
+  }
+
+  const ov = overrides && typeof overrides === "object" ? overrides : {};
   const primaryModel = ov.model
     ? normalizeRoutableModelId(ov.model, cfg.model, false)
     : cfg.model;
@@ -3999,6 +4038,11 @@ export function resolveEdgeApiEndpoints(rawRelayUrl = "", locationOrigin = "") {
     nodePairUrl: `${origin}/api/node/pair`,
     nodeRenewUrl: `${origin}/api/node/renew-lease`,
     nodeRevokeUrl: `${origin}/api/node/revoke`,
+    routineRunsUrl: id => `${origin}/api/edge/routines/${encodeURIComponent(String(id || ""))}/runs`,
+    routineRunItemUrl: (id, runId) => `${origin}/api/edge/routines/${encodeURIComponent(String(id || ""))}/runs/${encodeURIComponent(String(runId || ""))}`,
+    knowledgeGraphUrl: `${origin}/api/edge/knowledge-graph`,
+    knowledgeGraphResolveUrl: `${origin}/api/edge/knowledge-graph/resolve`,
+    knowledgeGraphConsolidateUrl: `${origin}/api/edge/knowledge-graph/consolidate`,
   };
 }
 

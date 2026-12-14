@@ -9,6 +9,7 @@ import {
   detectCrossSourceContradictions,
   fuseDualOrderFilterVerdicts,
   selectCandidatesForFinalFilter,
+  shouldRunDualOrderFilter,
 } from "../../web/lib/search-core.mjs";
 import {
   KB_TOOL_NAMES,
@@ -37,7 +38,10 @@ import {
   verifyPasskeyRegistrationResponse,
   verifyPasskeyAssertionResponse,
   computeNextRoutineRunMs,
+  normalizeRoutineEventSource,
   normalizeRoutineRecord,
+  normalizeRoutineRunRecord,
+  resolveRoutineTargetRole,
   shouldDeliverRoutineResult,
   ROUTINE_TEMPLATES,
   DEFAULT_QUOTA_POLICY,
@@ -74,6 +78,7 @@ import {
 import {
   WORKSPACE_OAUTH_SCOPES,
   WORKSPACE_SLOTS,
+  buildGmailMessageRequest,
   buildScheduleDigest,
   buildWorkspaceWriteApprovalRequest,
   executeMorningBriefSync,
@@ -81,8 +86,10 @@ import {
   executeWorkspaceTool,
   extractTransientWorkspaceTokens,
   getWorkspaceToolDeclarations,
+  googleFetchJsonOrText,
   isWorkspaceTool,
   isWorkspaceWriteTool,
+  normalizeGmailMessageSummary,
 } from "../../web/lib/workspace-core.mjs";
 import {
   appendTraceStep,
@@ -143,8 +150,11 @@ import {
   findNextCascadeIndex,
   formatGeminiError,
   isKeyAuthOrDisabledError,
+  isModelUnavailableError,
   isVertexExpressKey,
   resolveThinkingLevelForModel,
+  shouldRotateGeminiKey,
+  unwrapGeminiError,
 } from "../../web/lib/gemini-cascade-core.mjs";
 import { runManagedToolLoop } from "../../web/lib/managed-agent-harness.mjs";
 import {
@@ -200,6 +210,7 @@ import {
 } from "../../web/lib/domain-packs-core.mjs";
 import {
   createEmptyWorkspaceVault,
+  isWorkspaceAuthFailure,
   markVaultSlotExpired,
   markVaultSlotExpiringNotified,
   mergeWorkspaceTokenMaps,
@@ -226,11 +237,56 @@ import {
   resolveConnectItemCredentials,
   upsertCredentialEntryInVault,
 } from "../../web/lib/credential-vault-core.mjs";
-import { wrapDoSqlite } from "../../web/lib/edge-storage-core.mjs";
+import {
+  planSchedulerTick,
+  wrapDoSqlite,
+} from "../../web/lib/edge-storage-core.mjs";
 import {
   createStudyChatSqlStore,
   searchStudyChatsHybrid,
 } from "../../web/lib/study-chats-core.mjs";
+import {
+  DEFAULT_PROACTIVITY_CALIBRATION,
+  DEFAULT_PROSPECTIVE_INTENTIONS,
+  TIER1_TRIAGE_MODEL,
+  createDecisionHash,
+  evaluateIngestedEventCandidate,
+  evaluateProactiveIntervention,
+  evaluateProspectiveIntentions,
+  mergeServerStudyState,
+  normalizeAuditDecisionEntry,
+  normalizeProactivityCalibration,
+  normalizeProspectiveIntention,
+  normalizeStudyTelemetrySnapshot,
+  recordInterventionFeedback,
+  runHistoricalReplayCheck,
+  runTier1TriageWithCascade,
+} from "../../web/lib/proactivity-core.mjs";
+import {
+  DEFAULT_CALENDAR_WATCH_TTL_SEC,
+  DEFAULT_INGEST_POLL_INTERVAL_MS,
+  WATCH_RENEWAL_BUFFER_MS,
+  buildCalendarSyncRequest,
+  buildCalendarWatchRequest,
+  buildGmailHistoryListRequest,
+  buildGmailProfileRequest,
+  buildGmailWatchRequest,
+  decodePubSubPushMessage,
+  evaluateGmailAlertEvent,
+  extractGmailAddedMessageIds,
+  normalizeCalendarSyncDelta,
+  normalizeIngestedEvent,
+  normalizeWebhookPayloadToEvent,
+  normalizeWebhookSourceRecord,
+} from "../../web/lib/event-ingestion-core.mjs";
+import {
+  createKnowledgeGraphStore,
+  extractGraphUpdatesFromBrowserSession,
+  extractGraphUpdatesFromChatTurn,
+  extractGraphUpdatesFromIngestedEvent,
+  extractGraphUpdatesFromTrackerState,
+  extractGraphUpdatesFromWorkspaceDoc,
+} from "../../web/lib/knowledge-graph-core.mjs";
 
 const VALID_JOB_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const VALID_RUN_ID_RE = /^[a-zA-Z0-9_-]{6,80}$/;
@@ -756,13 +812,14 @@ async function callB2Vault(env, keyPath, { method = "GET", body = null, contentT
   });
 }
 
-function buildTutorSystemInstruction({ instructions, projectMemory, sources, conflicts = [], threadRole, preferArtifact, toolsEnabled = false, activePack = null }) {
+function buildTutorSystemInstruction({ instructions, projectMemory, knowledgeGraphContext = "", sources, conflicts = [], threadRole, preferArtifact, toolsEnabled = false, activePack = null }) {
   const pack = activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
   const packName = pack.name || "SBI PO 2027";
   const trackerTagHint = pack.persona?.trackerTagHint || "[TRACK | Subject: ... | Topic: ... | Platform: Tutor | Error: ... | Action: ...]";
   const clarificationHint = pack.persona?.clarificationHint || "scope, depth, or target deliverable format";
   const customCoordPersona = String(pack.persona?.coordinatorPrompt || "").trim();
   const customWorkerPersona = String(pack.persona?.workerPrompt || "").trim();
+  const normalizedRole = resolveRoutineTargetRole(threadRole, { defaultRole: "worker", allowSide: true });
 
   const parts = [
     `You are the dedicated ${packName} Project Tutor & Knowledge Mentor working inside the user's synced workspace.`,
@@ -770,21 +827,28 @@ function buildTutorSystemInstruction({ instructions, projectMemory, sources, con
     `Whenever you diagnose a conceptual gap or issue, append ${trackerTagHint} at the end.`,
     "If you uncover a reusable cross-thread rule or blind spot, optionally emit <kb-memory>- Concise takeaway</kb-memory>.",
   ];
-  if (customCoordPersona && threadRole !== "worker") {
+  if (customCoordPersona && normalizedRole === "coordinator") {
     parts.push(`\n### Domain Pack Persona (${packName})\n` + customCoordPersona);
-  } else if (customWorkerPersona && threadRole === "worker") {
+  } else if (customWorkerPersona && normalizedRole !== "coordinator" && normalizedRole !== "side") {
     parts.push(`\n### Domain Pack Worker Directive (${packName})\n` + customWorkerPersona);
   }
-  if (toolsEnabled && threadRole !== "side") {
-    parts.push("\n" + buildToolInstructionsSection(threadRole, { activePack: pack }));
+  if (toolsEnabled && normalizedRole !== "side") {
+    parts.push("\n" + buildToolInstructionsSection(normalizedRole, { activePack: pack }));
   }
-  if (threadRole === "side") {
+  if (normalizedRole === "side") {
     parts.push("Side-Thread (/btw) Mode: answer crisply in 3-6 lines.");
-  } else if (threadRole === "coordinator") {
+  } else if (normalizedRole === "coordinator") {
     parts.push(`${pack.persona?.coordinatorRoleLabel || "Project Coordinator Mode"}: synthesize cross-thread insights and guide priorities.`);
-  } else if (threadRole === "worker") {
+  } else if (normalizedRole === "critic") {
+    parts.push("Adversarial Review Critic Mode: audit assumptions, calculations, edge cases, and conflicting [S#] evidence before finalizing.");
+  } else if (normalizedRole === "synthesizer") {
+    parts.push("Cross-Source Briefing Synthesizer Mode: merge schedule deltas, tracker signals, and alerts into one prioritized action plan.");
+  } else {
+    const rolePrefix = normalizedRole !== "worker"
+      ? `${normalizedRole.charAt(0).toUpperCase()}${normalizedRole.slice(1)} Specialist Worker`
+      : "Worker";
     parts.push(
-      `Worker Clarification Protocol: only if a critical ambiguity blocks delivery (e.g., ${clarificationHint}), pause with <kb-wait question="..." options="A|B|C" detail="..."></kb-wait>.`
+      `${rolePrefix} Clarification Protocol: only if a critical ambiguity blocks delivery (e.g., ${clarificationHint}), pause with <kb-wait question="..." options="A|B|C" detail="..."></kb-wait>.`
     );
   }
   if (preferArtifact) {
@@ -795,6 +859,9 @@ function buildTutorSystemInstruction({ instructions, projectMemory, sources, con
   }
   if (String(projectMemory || "").trim()) {
     parts.push("\n### Shared Project Memory\n" + String(projectMemory).trim().slice(0, 6000));
+  }
+  if (String(knowledgeGraphContext || "").trim()) {
+    parts.push("\n### Unified Cross-Session Knowledge Graph\n" + String(knowledgeGraphContext).trim().slice(0, 3200));
   }
   if (Array.isArray(sources) && sources.length) {
     parts.push("\n### Loaded Project Knowledge Sources");
@@ -1088,7 +1155,17 @@ export class WorkspaceDO {
     this.cooldownTracker = createCooldownTracker({
       persistFn: (state) => this.setRuntimeKv("gemini_cooldowns", state),
     });
-    this.studyChats = createStudyChatSqlStore({ sql: wrapDoSqlite(this.sql), supportsFts5: true });
+    this.triageCooldownTracker = createCooldownTracker({
+      persistFn: (state) => this.setRuntimeKv("tier1_triage_cooldowns", state),
+    });
+    const wrappedSql = wrapDoSqlite(this.sql);
+    this.studyChats = createStudyChatSqlStore({ sql: wrappedSql, supportsFts5: true });
+    this.kgStore = createKnowledgeGraphStore({ sql: wrappedSql, makeUid });
+    this.lastDueCheckMs = 0;
+    this.lastIngestMs = 0;
+    this.lastConsolidateMs = 0;
+    this.lastPeriodicCueEvalMs = 0;
+    this.eventIngestionInFlight = null;
     this.schemaReady = false;
     if (typeof this.ctx.blockConcurrencyWhile === "function") {
       this.ctx.blockConcurrencyWhile(async () => {
@@ -1349,9 +1426,87 @@ export class WorkspaceDO {
         value_json TEXT NOT NULL,
         updated_at_ms INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS routine_runs (
+        run_id TEXT PRIMARY KEY,
+        routine_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        target_role TEXT NOT NULL DEFAULT 'worker',
+        job_id TEXT NOT NULL DEFAULT '',
+        trigger_source TEXT NOT NULL DEFAULT 'schedule',
+        status TEXT NOT NULL DEFAULT 'running',
+        started_at TEXT NOT NULL,
+        started_at_ms INTEGER NOT NULL DEFAULT 0,
+        finished_at TEXT NOT NULL DEFAULT '',
+        finished_at_ms INTEGER NOT NULL DEFAULT 0,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        model_used TEXT NOT NULL DEFAULT '',
+        summary TEXT NOT NULL DEFAULT '',
+        output_text TEXT NOT NULL DEFAULT '',
+        tool_calls_json TEXT NOT NULL DEFAULT '[]',
+        findings_hash TEXT NOT NULL DEFAULT '',
+        delivery_status TEXT NOT NULL DEFAULT 'pending',
+        error TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE IF NOT EXISTS ingested_events (
+        id TEXT PRIMARY KEY,
+        dedup_hash TEXT NOT NULL UNIQUE,
+        source_kind TEXT NOT NULL,
+        source_id TEXT NOT NULL DEFAULT '',
+        slot_id TEXT NOT NULL DEFAULT '',
+        subject TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        urgency TEXT NOT NULL DEFAULT 'normal',
+        expected_utility REAL NOT NULL DEFAULT 0.72,
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        decision TEXT NOT NULL DEFAULT '',
+        outbox_id TEXT NOT NULL DEFAULT '',
+        routine_job_id TEXT NOT NULL DEFAULT '',
+        triage_tier TEXT NOT NULL DEFAULT '',
+        triage_model TEXT NOT NULL DEFAULT '',
+        triage_verdict TEXT NOT NULL DEFAULT '',
+        triage_reason TEXT NOT NULL DEFAULT '',
+        target_role TEXT NOT NULL DEFAULT '',
+        diff_status TEXT NOT NULL DEFAULT '',
+        occurred_at TEXT NOT NULL,
+        ingested_at_ms INTEGER NOT NULL,
+        processed_at_ms INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS webhook_sources (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        subject TEXT NOT NULL DEFAULT 'General',
+        topic_tags_json TEXT NOT NULL DEFAULT '[]',
+        default_priority TEXT NOT NULL DEFAULT 'normal',
+        target_routine_id TEXT NOT NULL DEFAULT '',
+        auto_triage INTEGER NOT NULL DEFAULT 0,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        secret_hash TEXT NOT NULL,
+        last_event_at_ms INTEGER NOT NULL DEFAULT 0,
+        event_count INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS ingestion_cursors (
+        source_key TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        slot_id TEXT NOT NULL DEFAULT '',
+        cursor_value TEXT NOT NULL DEFAULT '',
+        watch_channel_id TEXT NOT NULL DEFAULT '',
+        watch_resource_id TEXT NOT NULL DEFAULT '',
+        watch_token_hash TEXT NOT NULL DEFAULT '',
+        watch_expires_at_ms INTEGER NOT NULL DEFAULT 0,
+        last_polled_at_ms INTEGER NOT NULL DEFAULT 0,
+        last_event_at_ms INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'idle',
+        updated_at TEXT NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS idx_worker_agent_run_steps ON agent_run_steps(run_id, seq);
       CREATE INDEX IF NOT EXISTS idx_worker_agent_run_events ON agent_run_events(run_id, seq);
       CREATE INDEX IF NOT EXISTS idx_worker_run_artifacts ON run_artifacts(run_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_worker_routine_runs ON routine_runs(routine_id, started_at_ms DESC);
+      CREATE INDEX IF NOT EXISTS idx_worker_ingested_events_time ON ingested_events(ingested_at_ms DESC);
     `);
     const safeAddColumn = (table, colsSet, colName, colDef) => {
       if (colsSet.has(colName)) return;
@@ -1376,6 +1531,9 @@ export class WorkspaceDO {
     ]) {
       safeAddColumn("jobs", jobCols, colName, colDef);
     }
+
+    const routineCols = new Set(this.sql.exec("PRAGMA table_info(routines)").toArray().map((c) => c.name));
+    safeAddColumn("routines", routineCols, "event_source_json", "TEXT NOT NULL DEFAULT '{}'");
 
     const mcpCols = new Set(this.sql.exec("PRAGMA table_info(mcp_connectors)").toArray().map((c) => c.name));
     for (const [colName, colDef] of [
@@ -1405,6 +1563,18 @@ export class WorkspaceDO {
       safeAddColumn("agent_runs", runCols, colName, colDef);
     }
 
+    const ingestCols = new Set(this.sql.exec("PRAGMA table_info(ingested_events)").toArray().map((c) => c.name));
+    for (const [colName, colDef] of [
+      ["triage_tier", "TEXT NOT NULL DEFAULT ''"],
+      ["triage_model", "TEXT NOT NULL DEFAULT ''"],
+      ["triage_verdict", "TEXT NOT NULL DEFAULT ''"],
+      ["triage_reason", "TEXT NOT NULL DEFAULT ''"],
+      ["target_role", "TEXT NOT NULL DEFAULT ''"],
+      ["diff_status", "TEXT NOT NULL DEFAULT ''"],
+    ]) {
+      safeAddColumn("ingested_events", ingestCols, colName, colDef);
+    }
+
     try {
       const qRow = this.sql.exec("SELECT COALESCE(MAX(queue_seq), 0) AS max_q FROM agent_runs").toArray();
       this.queueSeqCounter = Number(qRow?.[0]?.max_q || 0);
@@ -1415,7 +1585,13 @@ export class WorkspaceDO {
       if (savedCooldowns) {
         this.cooldownTracker.loadState(savedCooldowns);
       }
+      const savedTriageCooldowns = this.getRuntimeKv("tier1_triage_cooldowns", null);
+      if (savedTriageCooldowns) {
+        this.triageCooldownTracker.loadState(savedTriageCooldowns);
+      }
     } catch {}
+
+    this.kgStore.ensureSchema();
 
     // Seed or refresh built-in Edge Workspace Vault MCP tools
     const builtinRows = this.sql.exec("SELECT id FROM mcp_connectors WHERE id = ?", EDGE_BUILTIN_MCP_ID).toArray();
@@ -1942,6 +2118,29 @@ export class WorkspaceDO {
     };
     const serialized = JSON.stringify(safeDigest);
     this.setMeta("scheduleDigestJson", serialized, nowIso);
+    try {
+      const nowMs = Date.parse(nowIso) || Date.now();
+      const diff = this.kgStore.computeAndRecordSourceDiff({
+        sourceKind: "workspace_doc",
+        sourceKey: "workspace/schedule_digest.json",
+        stateObj: {
+          slots: safeDigest.slots,
+          upcomingEvents: safeDigest.upcomingEvents,
+          dueTasks: safeDigest.dueTasks,
+          examAlerts: safeDigest.examAlerts,
+          weakTopics: safeDigest.weakTopics,
+        },
+        nowMs,
+      });
+      if (diff.changed) {
+        const graphUp = extractGraphUpdatesFromWorkspaceDoc({
+          keyPath: "workspace/schedule_digest.json",
+          digest: safeDigest,
+          nowMs,
+        });
+        this.kgStore.upsertGraphUpdates({ ...graphUp, nowMs });
+      }
+    } catch {}
     this.broadcast({ type: "schedule_digest_updated", updatedAt: nowIso });
     await callB2Vault(this.env, "workspace/schedule_digest.json", {
       method: "PUT",
@@ -2536,7 +2735,9 @@ export class WorkspaceDO {
   listRoutines() {
     return this.sql.exec("SELECT * FROM routines ORDER BY updated_at DESC").toArray().map((r) => {
       let allowedConnectors = [];
+      let eventSource = {};
       try { allowedConnectors = JSON.parse(r.allowed_connectors_json || "[]"); } catch {}
+      try { eventSource = JSON.parse(r.event_source_json || "{}"); } catch {}
       return {
         id: r.id,
         title: r.title,
@@ -2546,8 +2747,9 @@ export class WorkspaceDO {
         timezoneOffsetMin: Number(r.timezone_offset_min ?? 330),
         goalPrompt: r.goal_prompt,
         topicScope: r.topic_scope,
-        targetRole: r.target_role,
+        targetRole: resolveRoutineTargetRole(r.target_role, { defaultRole: "coordinator" }),
         allowedConnectors: normalizeAllowedConnectors(allowedConnectors),
+        eventSource: normalizeRoutineEventSource(eventSource),
         notifyMode: r.notify_mode,
         hasWebhookSecret: Boolean(r.webhook_secret),
         lastRunAt: r.last_run_at,
@@ -2567,9 +2769,9 @@ export class WorkspaceDO {
       norm.webhookSecret = existing[0]?.webhook_secret || randomTokenBase64Url(16);
     }
     this.sql.exec(
-      `INSERT INTO routines (id, title, enabled, schedule_kind, schedule_value, timezone_offset_min, goal_prompt, topic_scope, target_role, allowed_connectors_json, notify_mode, webhook_secret, last_run_at, next_run_ms, last_job_id, last_status, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET title=excluded.title, enabled=excluded.enabled, schedule_kind=excluded.schedule_kind, schedule_value=excluded.schedule_value, timezone_offset_min=excluded.timezone_offset_min, goal_prompt=excluded.goal_prompt, topic_scope=excluded.topic_scope, target_role=excluded.target_role, allowed_connectors_json=excluded.allowed_connectors_json, notify_mode=excluded.notify_mode, webhook_secret=excluded.webhook_secret, next_run_ms=excluded.next_run_ms, updated_at=excluded.updated_at`,
+      `INSERT INTO routines (id, title, enabled, schedule_kind, schedule_value, timezone_offset_min, goal_prompt, topic_scope, target_role, allowed_connectors_json, event_source_json, notify_mode, webhook_secret, last_run_at, next_run_ms, last_job_id, last_status, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET title=excluded.title, enabled=excluded.enabled, schedule_kind=excluded.schedule_kind, schedule_value=excluded.schedule_value, timezone_offset_min=excluded.timezone_offset_min, goal_prompt=excluded.goal_prompt, topic_scope=excluded.topic_scope, target_role=excluded.target_role, allowed_connectors_json=excluded.allowed_connectors_json, event_source_json=excluded.event_source_json, notify_mode=excluded.notify_mode, webhook_secret=excluded.webhook_secret, next_run_ms=excluded.next_run_ms, updated_at=excluded.updated_at`,
       norm.id,
       norm.title,
       norm.enabled ? 1 : 0,
@@ -2580,6 +2782,7 @@ export class WorkspaceDO {
       norm.topicScope,
       norm.targetRole,
       JSON.stringify(norm.allowedConnectors),
+      JSON.stringify(norm.eventSource || {}),
       norm.notifyMode,
       norm.webhookSecret,
       norm.lastRunAt,
@@ -2589,6 +2792,981 @@ export class WorkspaceDO {
       norm.updatedAt
     );
     return { ...this.listRoutines().find((r) => r.id === norm.id), webhookSecret: norm.webhookSecret };
+  }
+
+  createRoutineRunEntry(rawRun = {}, nowMs = Date.now()) {
+    const norm = normalizeRoutineRunRecord(rawRun, nowMs);
+    this.sql.exec(
+      `INSERT INTO routine_runs (
+        run_id, routine_id, thread_id, target_role, job_id, trigger_source, status,
+        started_at, started_at_ms, finished_at, finished_at_ms, duration_ms,
+        model_used, summary, output_text, tool_calls_json, findings_hash, delivery_status, error
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(run_id) DO UPDATE SET
+        job_id = CASE WHEN excluded.job_id != '' THEN excluded.job_id ELSE routine_runs.job_id END,
+        status = excluded.status`,
+      norm.runId,
+      norm.routineId,
+      norm.threadId,
+      norm.targetRole,
+      norm.jobId,
+      norm.triggerSource,
+      norm.status,
+      norm.startedAt,
+      norm.startedAtMs,
+      norm.finishedAt,
+      norm.finishedAtMs,
+      norm.durationMs,
+      norm.modelUsed,
+      norm.summary,
+      norm.outputText,
+      JSON.stringify(norm.toolCalls || []),
+      norm.findingsHash,
+      norm.deliveryStatus,
+      norm.error
+    );
+    this.sql.exec(
+      "DELETE FROM routine_runs WHERE routine_id = ? AND run_id NOT IN (SELECT run_id FROM routine_runs WHERE routine_id = ? ORDER BY started_at_ms DESC LIMIT 120)",
+      norm.routineId,
+      norm.routineId
+    );
+    return norm;
+  }
+
+  settleRoutineRunEntry(runId, patch = {}, nowMs = Date.now()) {
+    const cleanId = String(runId || "").trim();
+    if (!cleanId) return null;
+    const rows = this.sql.exec("SELECT * FROM routine_runs WHERE run_id = ?", cleanId).toArray();
+    if (!rows.length) return null;
+    const existing = rows[0];
+    const finishedAtMs = Number(patch.finishedAtMs || nowMs) || nowMs;
+    const startedAtMs = Number(existing.started_at_ms || finishedAtMs);
+    const durationMs = Math.max(0, finishedAtMs - startedAtMs);
+    const outputText = String(patch.outputText ?? existing.output_text ?? "").slice(0, 60_000);
+    const summary = String(patch.summary ?? existing.summary ?? outputText.slice(0, 240))
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 280);
+    const status = ["completed", "failed", "abstained", "waiting_approval", "running"].includes(String(patch.status || ""))
+      ? String(patch.status)
+      : "completed";
+    const toolCallsJson = Array.isArray(patch.toolCalls)
+      ? JSON.stringify(patch.toolCalls.slice(0, 32))
+      : String(patch.toolCallsJson ?? existing.tool_calls_json ?? "[]");
+    this.sql.exec(
+      `UPDATE routine_runs SET
+        status = ?, finished_at = ?, finished_at_ms = ?, duration_ms = ?,
+        model_used = ?, summary = ?, output_text = ?, tool_calls_json = ?,
+        findings_hash = ?, delivery_status = ?, error = ?
+       WHERE run_id = ?`,
+      status,
+      new Date(finishedAtMs).toISOString(),
+      finishedAtMs,
+      durationMs,
+      String(patch.modelUsed ?? existing.model_used ?? "").slice(0, 80),
+      summary,
+      outputText,
+      toolCallsJson,
+      String(patch.findingsHash ?? existing.findings_hash ?? "").slice(0, 80),
+      String(patch.deliveryStatus ?? existing.delivery_status ?? "delivered").slice(0, 32),
+      String(patch.error ?? existing.error ?? "").slice(0, 400),
+      cleanId
+    );
+    const updated = this.sql.exec("SELECT * FROM routine_runs WHERE run_id = ?", cleanId).toArray();
+    return updated.length ? normalizeRoutineRunRecord(updated[0], nowMs) : null;
+  }
+
+  listRoutineRuns(routineId = "", limit = 40) {
+    const cleanId = String(routineId || "").trim();
+    const capped = Math.max(1, Math.min(100, Number(limit) || 40));
+    const rows = cleanId
+      ? this.sql.exec("SELECT * FROM routine_runs WHERE routine_id = ? ORDER BY started_at_ms DESC LIMIT ?", cleanId, capped).toArray()
+      : this.sql.exec("SELECT * FROM routine_runs ORDER BY started_at_ms DESC LIMIT ?", capped).toArray();
+    return rows.map((r) => normalizeRoutineRunRecord(r));
+  }
+
+  getRoutineRunEntry(routineId = "", runId = "") {
+    const cleanRun = String(runId || "").trim();
+    if (!cleanRun) return null;
+    const rows = routineId
+      ? this.sql.exec("SELECT * FROM routine_runs WHERE routine_id = ? AND run_id = ?", String(routineId).trim(), cleanRun).toArray()
+      : this.sql.exec("SELECT * FROM routine_runs WHERE run_id = ?", cleanRun).toArray();
+    return rows.length ? normalizeRoutineRunRecord(rows[0]) : null;
+  }
+
+  async sha256Hex(value = "") {
+    const buf = await crypto.subtle.digest("SHA-256", enc.encode(String(value || "")));
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  getProactiveCalibration() {
+    try {
+      const raw = this.getMeta("proactiveCalibrationJson", "");
+      return raw ? normalizeProactivityCalibration(JSON.parse(raw)) : { ...DEFAULT_PROACTIVITY_CALIBRATION };
+    } catch {
+      return { ...DEFAULT_PROACTIVITY_CALIBRATION };
+    }
+  }
+
+  saveProactiveCalibration(rawCal, nowIso = new Date().toISOString()) {
+    const norm = normalizeProactivityCalibration(rawCal);
+    this.setMeta("proactiveCalibrationJson", JSON.stringify(norm), nowIso);
+    return norm;
+  }
+
+  getProspectiveIntentions() {
+    try {
+      const raw = this.getMeta("proactiveIntentionsJson", "");
+      if (!raw) return DEFAULT_PROSPECTIVE_INTENTIONS.map((i) => normalizeProspectiveIntention(i));
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.map((i) => normalizeProspectiveIntention(i)).slice(0, 30)
+        : DEFAULT_PROSPECTIVE_INTENTIONS.map((i) => normalizeProspectiveIntention(i));
+    } catch {
+      return DEFAULT_PROSPECTIVE_INTENTIONS.map((i) => normalizeProspectiveIntention(i));
+    }
+  }
+
+  saveProspectiveIntentions(list = [], nowIso = new Date().toISOString()) {
+    const norm = (Array.isArray(list) ? list : []).map((i) => normalizeProspectiveIntention(i)).slice(0, 30);
+    this.setMeta("proactiveIntentionsJson", JSON.stringify(norm), nowIso);
+    return norm;
+  }
+
+  getProactiveAuditLog() {
+    try {
+      const parsed = JSON.parse(this.getMeta("proactiveAuditLogJson", "[]"));
+      return Array.isArray(parsed) ? parsed.map((e) => normalizeAuditDecisionEntry(e)).slice(0, 40) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  appendProactiveAudit(entry, nowIso = new Date().toISOString()) {
+    const norm = normalizeAuditDecisionEntry(entry);
+    const next = [norm, ...this.getProactiveAuditLog()].slice(0, 40);
+    this.setMeta("proactiveAuditLogJson", JSON.stringify(next), nowIso);
+    return { entry: norm, auditLog: next };
+  }
+
+  getStudyTelemetrySnapshot() {
+    try {
+      const raw = this.getMeta("studyTelemetryJson", "");
+      return raw ? normalizeStudyTelemetrySnapshot(JSON.parse(raw)) : normalizeStudyTelemetrySnapshot({});
+    } catch {
+      return normalizeStudyTelemetrySnapshot({});
+    }
+  }
+
+  saveStudyTelemetrySnapshot(rawTel = {}, nowMs = Date.now()) {
+    const norm = normalizeStudyTelemetrySnapshot(rawTel, nowMs);
+    this.setMeta("studyTelemetryJson", JSON.stringify(norm), new Date(nowMs).toISOString());
+    try {
+      const diff = this.kgStore.computeAndRecordSourceDiff({
+        sourceKind: "tracker",
+        sourceKey: "tracker:telemetry",
+        stateObj: {
+          dueCards: norm.dueCards,
+          mistakes: (norm.mistakes || []).slice(0, 15),
+          mocks: (norm.mocks || []).slice(0, 10),
+          prelimsDays: norm.prelimsDays,
+        },
+        nowMs,
+      });
+      if (diff.changed) {
+        const graphUp = extractGraphUpdatesFromTrackerState({
+          mistakes: norm.mistakes,
+          mocks: norm.mocks,
+          topTopics: norm.topTopics,
+          nowMs,
+        });
+        this.kgStore.upsertGraphUpdates({ ...graphUp, nowMs });
+      }
+    } catch {}
+    return norm;
+  }
+
+  listRecentIngestedEvents({ limit = 30, maxAgeMs = 48 * 3_600_000 } = {}) {
+    const cutoffMs = Date.now() - Math.max(60_000, Number(maxAgeMs) || 48 * 3_600_000);
+    const capped = Math.max(1, Math.min(100, Number(limit) || 30));
+    const rows = this.sql
+      .exec("SELECT * FROM ingested_events WHERE ingested_at_ms >= ? ORDER BY ingested_at_ms DESC LIMIT ?", cutoffMs, capped)
+      .toArray();
+    return rows.map((r) => {
+      let payloadMeta = {};
+      try { payloadMeta = JSON.parse(r.payload_json || "{}"); } catch {}
+      return {
+        id: r.id,
+        dedupHash: r.dedup_hash,
+        sourceKind: r.source_kind,
+        sourceId: r.source_id,
+        slotId: r.slot_id,
+        subject: r.subject,
+        title: r.title,
+        summary: r.summary,
+        urgency: r.urgency,
+        expectedUtility: Number(r.expected_utility ?? 0.72),
+        payloadMeta,
+        decision: r.decision,
+        outboxId: r.outbox_id,
+        routineJobId: r.routine_job_id,
+        triageTier: r.triage_tier || "",
+        triageModel: r.triage_model || "",
+        triageVerdict: r.triage_verdict || "",
+        triageReason: r.triage_reason || "",
+        targetRole: r.target_role || "",
+        diffStatus: r.diff_status || "",
+        occurredAt: r.occurred_at,
+        ingestedAtMs: Number(r.ingested_at_ms) || 0,
+        processedAtMs: Number(r.processed_at_ms) || 0,
+      };
+    });
+  }
+
+  listWebhookSources() {
+    return this.sql
+      .exec("SELECT id, label, subject, topic_tags_json, default_priority, target_routine_id, auto_triage, enabled, last_event_at_ms, event_count, created_at, updated_at FROM webhook_sources ORDER BY created_at DESC")
+      .toArray()
+      .map((r) => {
+        let topicTags = [];
+        try { topicTags = JSON.parse(r.topic_tags_json || "[]"); } catch {}
+        return normalizeWebhookSourceRecord({
+          id: r.id,
+          label: r.label,
+          subject: r.subject,
+          topicTags,
+          defaultPriority: r.default_priority,
+          targetRoutineId: r.target_routine_id,
+          autoTriage: Boolean(r.auto_triage),
+          enabled: Boolean(r.enabled),
+          hasSecret: true,
+          lastEventAtMs: Number(r.last_event_at_ms) || 0,
+          eventCount: Number(r.event_count) || 0,
+          createdAt: r.created_at,
+          updatedAt: r.updated_at,
+        });
+      });
+  }
+
+  listIngestionCursors() {
+    return this.sql
+      .exec("SELECT source_key, provider, slot_id, cursor_value, watch_channel_id, watch_expires_at_ms, last_polled_at_ms, last_event_at_ms, last_error, status, updated_at FROM ingestion_cursors ORDER BY provider ASC, slot_id ASC")
+      .toArray()
+      .map((r) => ({
+        sourceKey: r.source_key,
+        provider: r.provider,
+        slotId: r.slot_id,
+        hasCursor: Boolean(r.cursor_value),
+        watchActive: Boolean(r.watch_channel_id && Number(r.watch_expires_at_ms) > Date.now()),
+        watchExpiresAtMs: Number(r.watch_expires_at_ms) || 0,
+        lastPolledAtMs: Number(r.last_polled_at_ms) || 0,
+        lastEventAtMs: Number(r.last_event_at_ms) || 0,
+        lastError: r.last_error || "",
+        status: r.status || "idle",
+        updatedAt: r.updated_at || "",
+      }));
+  }
+
+  upsertIngestionCursor({
+    sourceKey,
+    provider,
+    slotId = "",
+    cursorValue = null,
+    watchChannelId = null,
+    watchResourceId = null,
+    watchTokenHash = null,
+    watchExpiresAtMs = null,
+    lastPolledAtMs = null,
+    lastEventAtMs = null,
+    lastError = "",
+    status = "active",
+  }) {
+    const prevRows = this.sql.exec("SELECT * FROM ingestion_cursors WHERE source_key = ?", sourceKey).toArray();
+    const prev = prevRows[0] || null;
+    const nowIso = new Date().toISOString();
+    this.sql.exec(
+      `INSERT INTO ingestion_cursors (
+        source_key, provider, slot_id, cursor_value, watch_channel_id, watch_resource_id,
+        watch_token_hash, watch_expires_at_ms, last_polled_at_ms, last_event_at_ms,
+        last_error, status, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(source_key) DO UPDATE SET
+        cursor_value=excluded.cursor_value,
+        watch_channel_id=excluded.watch_channel_id,
+        watch_resource_id=excluded.watch_resource_id,
+        watch_token_hash=excluded.watch_token_hash,
+        watch_expires_at_ms=excluded.watch_expires_at_ms,
+        last_polled_at_ms=excluded.last_polled_at_ms,
+        last_event_at_ms=excluded.last_event_at_ms,
+        last_error=excluded.last_error,
+        status=excluded.status,
+        updated_at=excluded.updated_at`,
+      sourceKey,
+      provider,
+      slotId,
+      cursorValue !== null ? String(cursorValue) : String(prev?.cursor_value || ""),
+      watchChannelId !== null ? String(watchChannelId) : String(prev?.watch_channel_id || ""),
+      watchResourceId !== null ? String(watchResourceId) : String(prev?.watch_resource_id || ""),
+      watchTokenHash !== null ? String(watchTokenHash) : String(prev?.watch_token_hash || ""),
+      watchExpiresAtMs !== null ? Number(watchExpiresAtMs) : Number(prev?.watch_expires_at_ms || 0),
+      lastPolledAtMs !== null ? Number(lastPolledAtMs) : Number(prev?.last_polled_at_ms || 0),
+      lastEventAtMs !== null ? Number(lastEventAtMs) : Number(prev?.last_event_at_ms || 0),
+      String(lastError || "").slice(0, 220),
+      String(status || "active").slice(0, 32),
+      nowIso
+    );
+  }
+
+  async buildWorkerStudyStateAsync({ overrideStudyState = null, nowMs = Date.now() } = {}) {
+    const telemetry = this.getStudyTelemetrySnapshot();
+    let trackerRadar = { topTopics: [], mistakes: [] };
+    try {
+      const rOut = await this.executeWorkerKbTool("get_weak_radar_and_clusters", {}, {});
+      trackerRadar = {
+        topTopics: rOut?.toolResult?.recurringWeakTopics || [],
+        mistakes: rOut?.toolResult?.recentMistakes || [],
+      };
+    } catch {}
+    let scheduleDigest = null;
+    try {
+      const raw = this.getMeta("scheduleDigestJson", "");
+      if (raw) scheduleDigest = JSON.parse(raw);
+    } catch {}
+    const ingestedEvents = this.listRecentIngestedEvents({ limit: 40, maxAgeMs: 48 * 3_600_000 });
+    const baseState = mergeServerStudyState({
+      telemetry,
+      trackerRadar,
+      scheduleDigest,
+      ingestedEvents,
+      nowMs,
+    });
+    if (overrideStudyState && typeof overrideStudyState === "object" && Object.keys(overrideStudyState).length > 0) {
+      const mergedOverride = mergeServerStudyState({
+        telemetry: overrideStudyState,
+        trackerRadar,
+        scheduleDigest,
+        ingestedEvents,
+        nowMs,
+      });
+      return { ...baseState, ...mergedOverride, ingestedEvents };
+    }
+    return baseState;
+  }
+
+  async deliverProactiveDecisionOutcome({
+    decision = "ABSTAIN",
+    title = "Proactive Cue",
+    summary = "",
+    contentPreview = "",
+    kind = "followup",
+    priority = "normal",
+    targetRoutineId = "",
+    autoTriage = false,
+    threadId = "",
+  } = {}) {
+    let outboxItem = null;
+    let routineRun = null;
+
+    if (decision === "INTERVENE_NOW" || decision === "QUEUE_OUTBOX_SILENT") {
+      outboxItem = this.addOutboxItem({
+        kind,
+        title: String(title || "Proactive Cue").slice(0, 140),
+        summary: String(summary || "Background event detected.").slice(0, 260),
+        threadId: String(threadId || "").slice(0, 80),
+        contentPreview: String(contentPreview || summary || "").slice(0, 420),
+        status: "unread",
+        priority: decision === "INTERVENE_NOW" && (priority === "urgent" || priority === "high") ? priority : "normal",
+      });
+    }
+
+    if (decision === "INTERVENE_NOW") {
+      this.addNotification({
+        kind: "proactive_event",
+        threadId: String(threadId || "").slice(0, 80),
+        title: String(title || "Proactive Alert").slice(0, 140),
+        body: String(summary || "Background study signal requires attention.").slice(0, 200),
+        url: "/?mode=tasks",
+      });
+    }
+
+    if (
+      autoTriage &&
+      targetRoutineId &&
+      (decision === "INTERVENE_NOW" || decision === "QUEUE_OUTBOX_SILENT")
+    ) {
+      try {
+        routineRun = await this.triggerRoutineById(targetRoutineId, "event_ingest");
+      } catch {}
+    }
+
+    return { outboxItem, routineRun };
+  }
+
+  async ingestCanonicalEventAsync(rawEvent = {}, { targetRoutineId = "", autoTriage = false, focusState = "" } = {}) {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const norm = normalizeIngestedEvent(rawEvent, { nowMs });
+
+    const existing = this.sql
+      .exec("SELECT id, decision FROM ingested_events WHERE dedup_hash = ?", norm.dedupHash)
+      .toArray();
+    if (existing.length) {
+      return { ok: true, duplicate: true, event: norm, decision: existing[0].decision };
+    }
+
+    const calibration = this.getProactiveCalibration();
+    const intentions = this.getProspectiveIntentions();
+    const recentDecisions = this.getProactiveAuditLog();
+    const telemetry = this.getStudyTelemetrySnapshot();
+    const effectiveFocus = calibration.dndEnabled ? "dnd" : String(focusState || telemetry.focusStateHint || "idle");
+
+    const sourceDiff = this.kgStore.computeAndRecordSourceDiff({
+      sourceKind: norm.sourceKind,
+      sourceKey: `ingest:${norm.sourceKind}:${norm.sourceId || norm.slotId || norm.dedupHash}`,
+      stateObj: {
+        title: norm.title,
+        summary: norm.summary,
+        urgency: norm.urgency,
+        subject: norm.subject,
+        dedupHash: norm.dedupHash,
+      },
+      nowMs,
+    });
+    const diffStatus = sourceDiff.isNew ? "new" : (sourceDiff.changed ? "changed" : "unchanged");
+
+    this.sql.exec(
+      `INSERT INTO ingested_events (
+        id, dedup_hash, source_kind, source_id, slot_id, subject, title, summary,
+        urgency, expected_utility, payload_json, decision, outbox_id, routine_job_id,
+        triage_tier, triage_model, triage_verdict, triage_reason, target_role, diff_status,
+        occurred_at, ingested_at_ms, processed_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', '', '', '', '', ?, ?, ?, 0)`,
+      norm.id,
+      norm.dedupHash,
+      norm.sourceKind,
+      norm.sourceId,
+      norm.slotId,
+      norm.subject,
+      norm.title,
+      norm.summary,
+      norm.urgency,
+      norm.expectedUtility,
+      JSON.stringify(norm.payloadMeta || {}),
+      diffStatus,
+      norm.occurredAt,
+      norm.ingestedAtMs
+    );
+    this.sql.exec(
+      "DELETE FROM ingested_events WHERE id NOT IN (SELECT id FROM ingested_events ORDER BY ingested_at_ms DESC LIMIT 1500)"
+    );
+
+    let tier1Verdict = null;
+    try {
+      const fetcher = typeof this.env.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
+      const keys = collectGeminiKeys(this.env);
+      tier1Verdict = await runTier1TriageWithCascade({
+        event: norm,
+        intentions,
+        keys,
+        cooldownTracker: this.triageCooldownTracker,
+        fetchImpl: fetcher,
+        nowMs,
+      });
+    } catch {
+      tier1Verdict = null;
+    }
+
+    const evalRes = evaluateIngestedEventCandidate({
+      event: norm,
+      intentions,
+      focusState: effectiveFocus,
+      calibration,
+      recentDecisions,
+      tier1Verdict,
+      nowMs,
+    });
+
+    const resolvedRoutineId = String(targetRoutineId || evalRes.matchingIntention?.targetRoutineId || "").trim();
+    const shouldAutoTriage = Boolean(autoTriage || evalRes.matchingIntention?.targetRoutineId || tier1Verdict?.verdict === "ESCALATE");
+    const resolvedTargetRole = resolveRoutineTargetRole(tier1Verdict?.suggestedRole || "coordinator", { defaultRole: "coordinator" });
+
+    const delivered = await this.deliverProactiveDecisionOutcome({
+      decision: evalRes.posdp.decision,
+      title: `${norm.sourceKind === "gmail_alert" ? "Gmail" : norm.sourceKind === "calendar_change" ? "Calendar" : "Webhook"}: ${norm.title}`,
+      summary: norm.summary || evalRes.posdp.rationale,
+      contentPreview: evalRes.matchingIntention?.actionPrompt || norm.summary || norm.title,
+      kind: "followup",
+      priority: norm.urgency,
+      targetRoutineId: resolvedRoutineId,
+      autoTriage: Boolean(autoTriage || evalRes.matchingIntention?.targetRoutineId),
+    });
+
+    try {
+      if (evalRes.posdp.decision !== "ABSTAIN") {
+        const evRoutines = this.sql.exec("SELECT id, event_source_json FROM routines WHERE enabled = 1 AND schedule_kind = 'event'").toArray();
+        const srcKind = String(norm.sourceKind || "").toLowerCase();
+        for (const er of evRoutines) {
+          if (resolvedRoutineId && er.id === resolvedRoutineId && shouldAutoTriage) continue;
+          let parsedEvSrc = {};
+          try { parsedEvSrc = JSON.parse(er.event_source_json || "{}"); } catch {}
+          const src = normalizeRoutineEventSource(parsedEvSrc);
+          const providerOk =
+            src.provider === "all" ||
+            (src.provider === "gmail" && srcKind === "gmail_alert") ||
+            (src.provider === "calendar" && srcKind === "calendar_change") ||
+            (src.provider === "webhook" && (srcKind === "webhook" || srcKind === "webhook_event"));
+          if (!providerOk) continue;
+          if (src.slot && String(norm.slotId || "").toLowerCase() !== src.slot) continue;
+          if (src.sourceId && String(norm.sourceId || "") !== src.sourceId) continue;
+          if (src.query) {
+            const hay = `${norm.title || ""} ${norm.summary || ""} ${norm.subject || ""}`.toLowerCase();
+            if (!hay.includes(src.query.toLowerCase())) continue;
+          }
+          const runOut = await this.triggerRoutineById(er.id, "event_trigger").catch(() => null);
+          if (!delivered.routineRun && runOut) delivered.routineRun = runOut;
+        }
+      }
+    } catch {}
+
+    try {
+      const kgUp = extractGraphUpdatesFromIngestedEvent({
+        event: norm,
+        tier1Entities: tier1Verdict?.entities || [],
+        nowMs,
+      });
+      const kgRes = this.kgStore.upsertGraphUpdates({ ...kgUp, nowMs });
+      if (kgRes.quarantinedAdded > 0) {
+        this.addNotification({
+          kind: "memory_quarantine",
+          title: `Knowledge Graph Quarantine · ${kgRes.quarantinedAdded} episode`,
+          body: `External ${norm.sourceKind} episode quarantined pending review before permanent memory projection.`,
+        });
+      }
+    } catch {}
+
+    this.sql.exec(
+      `UPDATE ingested_events SET
+        decision = ?, outbox_id = ?, routine_job_id = ?,
+        triage_tier = ?, triage_model = ?, triage_verdict = ?, triage_reason = ?, target_role = ?,
+        processed_at_ms = ?
+       WHERE id = ?`,
+      evalRes.posdp.decision,
+      String(delivered.outboxItem?.id || ""),
+      String(delivered.routineRun?.jobId || ""),
+      String(tier1Verdict?.triageTier || ""),
+      String(tier1Verdict?.triageModel || ""),
+      String(tier1Verdict?.verdict || ""),
+      String(tier1Verdict?.reason || "").slice(0, 220),
+      String(delivered.routineRun?.targetRole || resolvedTargetRole),
+      nowMs,
+      norm.id
+    );
+
+    this.appendProactiveAudit(
+      {
+        candidateId: evalRes.candidate.id,
+        title: norm.title,
+        source: norm.sourceKind,
+        focusState: effectiveFocus,
+        decision: evalRes.posdp.decision,
+        netValue: evalRes.posdp.netValue,
+        expectedUtility: evalRes.posdp.expectedUtility,
+        interruptionCost: evalRes.posdp.interruptionCost,
+        optionValueOfWaiting: evalRes.posdp.optionValueOfWaiting,
+        staleReason: evalRes.posdp.staleReason,
+        rationale: evalRes.posdp.rationale,
+        contentHash: evalRes.candidate.contentHash,
+        triageTier: tier1Verdict?.triageTier || "",
+        triageModel: tier1Verdict?.triageModel || "",
+        triageVerdict: tier1Verdict?.verdict || "",
+        targetRole: delivered.routineRun?.targetRole || resolvedTargetRole,
+        diffStatus,
+        createdAt: nowIso,
+        createdAtMs: nowMs,
+      },
+      nowIso
+    );
+
+    this.bumpRevision(nowIso);
+    this.broadcast({ type: "proactive_updated" });
+    this.broadcast({
+      type: "ingestion_updated",
+      eventId: norm.id,
+      sourceKind: norm.sourceKind,
+      decision: evalRes.posdp.decision,
+    });
+
+    return {
+      ok: true,
+      duplicate: false,
+      event: norm,
+      decision: evalRes.posdp.decision,
+      tier1Verdict,
+      diffStatus,
+      posdp: evalRes.posdp,
+      outboxItem: delivered.outboxItem,
+      routineRun: delivered.routineRun,
+    };
+  }
+
+  async evaluateWorkerProactiveCuesAsync({ overrideStudyState = null, focusState = "", recordDecision = true } = {}) {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const calibration = this.getProactiveCalibration();
+    const intentions = this.getProspectiveIntentions();
+    const recentDecisions = this.getProactiveAuditLog();
+    const studyState = await this.buildWorkerStudyStateAsync({ overrideStudyState, nowMs });
+    const effectiveFocus = calibration.dndEnabled ? "dnd" : String(focusState || studyState.focusStateHint || "idle");
+
+    const evaluation = evaluateProspectiveIntentions({
+      intentions,
+      studyState,
+      focusState: effectiveFocus,
+      calibration,
+      recentDecisions,
+      nowMs,
+    });
+
+    let auditLog = recentDecisions;
+    const lead = evaluation.results[0] || null;
+    if (lead && recordDecision) {
+      const recorded = this.appendProactiveAudit(
+        {
+          candidateId: lead.intention.id,
+          title: lead.intention.title,
+          source: lead.intention.triggerType,
+          focusState: effectiveFocus,
+          decision: lead.posdp.decision,
+          netValue: lead.posdp.netValue,
+          expectedUtility: lead.posdp.expectedUtility,
+          interruptionCost: lead.posdp.interruptionCost,
+          optionValueOfWaiting: lead.posdp.optionValueOfWaiting,
+          staleReason: lead.posdp.staleReason,
+          rationale: lead.posdp.rationale,
+          contentHash: lead.candidate.contentHash,
+          createdAt: nowIso,
+          createdAtMs: nowMs,
+        },
+        nowIso
+      );
+      auditLog = recorded.auditLog;
+      await this.deliverProactiveDecisionOutcome({
+        decision: lead.posdp.decision,
+        title: `Proactive Cue: ${lead.intention.title}`,
+        summary: lead.cueMatch.evidenceSummary,
+        contentPreview: lead.intention.actionPrompt,
+        kind: "followup",
+        priority: lead.posdp.decision === "INTERVENE_NOW" ? "high" : "normal",
+        targetRoutineId: lead.intention.targetRoutineId || "",
+        autoTriage: Boolean(lead.intention.targetRoutineId),
+      });
+      this.broadcast({ type: "proactive_updated" });
+    }
+
+    return { evaluation, calibration, auditLog, studyState };
+  }
+
+  async pollGmailSlotAsync(slotId, token, pack, { force = false } = {}) {
+    const nowMs = Date.now();
+    const sourceKey = `gmail:${slotId}`;
+    const existingRows = this.sql.exec("SELECT * FROM ingestion_cursors WHERE source_key = ?", sourceKey).toArray();
+    const existing = existingRows[0] || null;
+    const intervalMs = Math.max(5_000, Number(this.env?.INGEST_POLL_INTERVAL_MS) || DEFAULT_INGEST_POLL_INTERVAL_MS);
+    if (!force && existing?.last_polled_at_ms && nowMs - Number(existing.last_polled_at_ms) < intervalMs) {
+      return { ok: true, slotId, provider: "gmail", skipped: "throttle", ingestedCount: 0 };
+    }
+
+    const fetchFn = typeof this.env.__FETCH_GOOGLE === "function" ? this.env.__FETCH_GOOGLE : fetch;
+    let cursor = String(existing?.cursor_value || "").trim();
+    let ingestedCount = 0;
+
+    try {
+      if (!cursor) {
+        const prof = await googleFetchJsonOrText({
+          ...buildGmailProfileRequest(),
+          token,
+          fetchFn,
+        });
+        cursor = String(prof?.historyId || "").trim();
+        this.upsertIngestionCursor({
+          sourceKey,
+          provider: "gmail",
+          slotId,
+          cursorValue: cursor,
+          lastPolledAtMs: nowMs,
+          status: "active",
+        });
+      } else {
+        let historyJson;
+        try {
+          historyJson = await googleFetchJsonOrText({
+            ...buildGmailHistoryListRequest({ startHistoryId: cursor }),
+            token,
+            fetchFn,
+          });
+        } catch (err) {
+          if (err?.httpStatus === 404 || err?.httpStatus === 410) {
+            const prof = await googleFetchJsonOrText({
+              ...buildGmailProfileRequest(),
+              token,
+              fetchFn,
+            });
+            cursor = String(prof?.historyId || "").trim();
+            this.upsertIngestionCursor({
+              sourceKey,
+              provider: "gmail",
+              slotId,
+              cursorValue: cursor,
+              lastPolledAtMs: nowMs,
+              status: "reseeded",
+            });
+            return { ok: true, slotId, provider: "gmail", reseeded: true, ingestedCount: 0 };
+          }
+          throw err;
+        }
+
+        const extracted = extractGmailAddedMessageIds(historyJson);
+        const nextHistoryId = extracted.historyId || cursor;
+        for (const msgId of extracted.messageIds.slice(0, 10)) {
+          try {
+            const rawMsg = await googleFetchJsonOrText({
+              ...buildGmailMessageRequest(msgId),
+              token,
+              fetchFn,
+            });
+            const labels = Array.isArray(rawMsg?.labelIds) ? rawMsg.labelIds : [];
+            if (labels.includes("SENT") && !labels.includes("INBOX")) continue;
+            const normMsg = normalizeGmailMessageSummary(rawMsg, slotId, {
+              slotDefs: pack.workspaceSlots,
+              alertKeywords: Array.isArray(pack.gmailAlertKeywords) ? pack.gmailAlertKeywords : null,
+            });
+            const evt = evaluateGmailAlertEvent(normMsg, { slot: slotId, pack });
+            const ing = await this.ingestCanonicalEventAsync(evt);
+            if (!ing.duplicate) ingestedCount += 1;
+          } catch {}
+        }
+        this.upsertIngestionCursor({
+          sourceKey,
+          provider: "gmail",
+          slotId,
+          cursorValue: nextHistoryId,
+          lastPolledAtMs: nowMs,
+          lastEventAtMs: ingestedCount > 0 ? nowMs : null,
+          status: "active",
+        });
+      }
+
+      const gmailPubSubTopic = String(this.env?.GMAIL_PUBSUB_TOPIC || "").trim();
+      if (
+        gmailPubSubTopic &&
+        (!existing?.watch_expires_at_ms || nowMs > Number(existing.watch_expires_at_ms) - WATCH_RENEWAL_BUFFER_MS)
+      ) {
+        try {
+          const watchRes = await googleFetchJsonOrText({
+            ...buildGmailWatchRequest({ topicName: gmailPubSubTopic }),
+            token,
+            fetchFn,
+          });
+          this.upsertIngestionCursor({
+            sourceKey,
+            provider: "gmail",
+            slotId,
+            watchChannelId: "pubsub",
+            watchExpiresAtMs: Number(watchRes?.expiration) || nowMs + 6 * 86_400_000,
+          });
+        } catch {}
+      }
+
+      return { ok: true, slotId, provider: "gmail", ingestedCount };
+    } catch (err) {
+      if (isWorkspaceAuthFailure(err?.httpStatus || err?.status, err?.message)) {
+        await this.markVaultedSlotExpiredAsync({ packId: pack.id, slot: slotId, reason: err?.message, nowMs });
+      }
+      this.upsertIngestionCursor({
+        sourceKey,
+        provider: "gmail",
+        slotId,
+        lastPolledAtMs: nowMs,
+        lastError: err?.message || "Gmail ingestion poll failed",
+        status: isWorkspaceAuthFailure(err?.httpStatus || err?.status, err?.message) ? "auth_expired" : "error",
+      });
+      return { ok: false, slotId, provider: "gmail", error: err?.message || "Gmail poll failed", ingestedCount: 0 };
+    }
+  }
+
+  async pollCalendarSlotAsync(slotId, token, pack, { force = false } = {}) {
+    const nowMs = Date.now();
+    const sourceKey = `calendar:${slotId}`;
+    const existingRows = this.sql.exec("SELECT * FROM ingestion_cursors WHERE source_key = ?", sourceKey).toArray();
+    const existing = existingRows[0] || null;
+    const intervalMs = Math.max(5_000, Number(this.env?.INGEST_POLL_INTERVAL_MS) || DEFAULT_INGEST_POLL_INTERVAL_MS);
+    if (!force && existing?.last_polled_at_ms && nowMs - Number(existing.last_polled_at_ms) < intervalMs) {
+      return { ok: true, slotId, provider: "calendar", skipped: "throttle", ingestedCount: 0 };
+    }
+
+    const fetchFn = typeof this.env.__FETCH_GOOGLE === "function" ? this.env.__FETCH_GOOGLE : fetch;
+    let syncToken = String(existing?.cursor_value || "").trim();
+    let ingestedCount = 0;
+
+    try {
+      const isBootstrap = !syncToken;
+      let pageToken = "";
+      let nextSyncToken = syncToken;
+      const collectedEvents = [];
+
+      for (let page = 0; page < 3; page += 1) {
+        let calJson;
+        try {
+          calJson = await googleFetchJsonOrText({
+            ...buildCalendarSyncRequest({ syncToken: isBootstrap ? "" : syncToken, pageToken }),
+            token,
+            fetchFn,
+          });
+        } catch (err) {
+          if (!isBootstrap && (err?.httpStatus === 410 || err?.httpStatus === 404)) {
+            syncToken = "";
+            const freshJson = await googleFetchJsonOrText({
+              ...buildCalendarSyncRequest({ syncToken: "" }),
+              token,
+              fetchFn,
+            });
+            const reseed = normalizeCalendarSyncDelta(freshJson, {
+              slot: slotId,
+              slotDefs: pack.workspaceSlots,
+              nowMs,
+              emitEvents: false,
+            });
+            this.upsertIngestionCursor({
+              sourceKey,
+              provider: "calendar",
+              slotId,
+              cursorValue: reseed.nextSyncToken,
+              lastPolledAtMs: nowMs,
+              status: "reseeded",
+            });
+            return { ok: true, slotId, provider: "calendar", reseeded: true, ingestedCount: 0 };
+          }
+          throw err;
+        }
+
+        const delta = normalizeCalendarSyncDelta(calJson, {
+          slot: slotId,
+          slotDefs: pack.workspaceSlots,
+          nowMs,
+          emitEvents: !isBootstrap,
+        });
+        collectedEvents.push(...delta.events);
+        if (delta.nextSyncToken) nextSyncToken = delta.nextSyncToken;
+        pageToken = delta.nextPageToken;
+        if (!pageToken) break;
+      }
+
+      for (const evt of collectedEvents.slice(0, 12)) {
+        const ing = await this.ingestCanonicalEventAsync(evt);
+        if (!ing.duplicate) ingestedCount += 1;
+      }
+
+      this.upsertIngestionCursor({
+        sourceKey,
+        provider: "calendar",
+        slotId,
+        cursorValue: nextSyncToken,
+        lastPolledAtMs: nowMs,
+        lastEventAtMs: ingestedCount > 0 ? nowMs : null,
+        status: "active",
+      });
+
+      const cleanBase = String(this.lastPublicOrigin || this.getMeta("lastPublicOrigin", "") || "").trim().replace(/\/+$/, "");
+      if (
+        /^https:\/\//i.test(cleanBase) &&
+        (!existing?.watch_expires_at_ms || nowMs > Number(existing.watch_expires_at_ms) - WATCH_RENEWAL_BUFFER_MS)
+      ) {
+        try {
+          const channelId = `cal-${slotId}-${randomTokenBase64Url(8)}`;
+          const channelToken = randomTokenBase64Url(20);
+          const watchRes = await googleFetchJsonOrText({
+            ...buildCalendarWatchRequest({
+              channelId,
+              address: `${cleanBase}/api/edge/ingest/push/calendar`,
+              token: channelToken,
+              ttlSec: DEFAULT_CALENDAR_WATCH_TTL_SEC,
+            }),
+            token,
+            fetchFn,
+          });
+          this.upsertIngestionCursor({
+            sourceKey,
+            provider: "calendar",
+            slotId,
+            watchChannelId: String(watchRes?.id || channelId),
+            watchResourceId: String(watchRes?.resourceId || ""),
+            watchTokenHash: await this.sha256Hex(channelToken),
+            watchExpiresAtMs: Number(watchRes?.expiration) || nowMs + DEFAULT_CALENDAR_WATCH_TTL_SEC * 1000,
+          });
+        } catch {}
+      }
+
+      return { ok: true, slotId, provider: "calendar", ingestedCount };
+    } catch (err) {
+      if (isWorkspaceAuthFailure(err?.httpStatus || err?.status, err?.message)) {
+        await this.markVaultedSlotExpiredAsync({ packId: pack.id, slot: slotId, reason: err?.message, nowMs });
+      }
+      this.upsertIngestionCursor({
+        sourceKey,
+        provider: "calendar",
+        slotId,
+        lastPolledAtMs: nowMs,
+        lastError: err?.message || "Calendar ingestion poll failed",
+        status: isWorkspaceAuthFailure(err?.httpStatus || err?.status, err?.message) ? "auth_expired" : "error",
+      });
+      return { ok: false, slotId, provider: "calendar", error: err?.message || "Calendar poll failed", ingestedCount: 0 };
+    }
+  }
+
+  async runWorkerEventIngestionPassAsync({ force = false, targetSlot = "", providers = null, evaluateCues = false } = {}) {
+    if (this.eventIngestionInFlight && !force) return this.eventIngestionInFlight;
+    const job = (async () => {
+      const nowMs = Date.now();
+      const pack = this.getActiveDomainPack("");
+      const tokensMap = await this.resolveVaultedTokensAsync({
+        packId: pack.id,
+        slotDefs: pack.workspaceSlots,
+        nowMs,
+      });
+      const providerSet = Array.isArray(providers) && providers.length ? new Set(providers) : null;
+      const syncResults = [];
+      let ingestedCount = 0;
+
+      for (const [slotId, token] of Object.entries(tokensMap)) {
+        if (targetSlot && slotId !== targetSlot) continue;
+        if (!providerSet || providerSet.has("gmail")) {
+          const gRes = await this.pollGmailSlotAsync(slotId, token, pack, { force });
+          syncResults.push(gRes);
+          ingestedCount += Number(gRes.ingestedCount || 0);
+        }
+        if (!providerSet || providerSet.has("calendar")) {
+          const cRes = await this.pollCalendarSlotAsync(slotId, token, pack, { force });
+          syncResults.push(cRes);
+          ingestedCount += Number(cRes.ingestedCount || 0);
+        }
+      }
+
+      let evaluation = null;
+      if (evaluateCues || nowMs - this.lastPeriodicCueEvalMs >= 5 * 60_000) {
+        this.lastPeriodicCueEvalMs = nowMs;
+        const evOut = await this.evaluateWorkerProactiveCuesAsync({ recordDecision: true }).catch(() => null);
+        evaluation = evOut?.evaluation || null;
+      }
+
+      if (ingestedCount > 0) {
+        this.broadcast({ type: "ingestion_updated", ingestedCount });
+      }
+      return { ok: true, syncResults, ingestedCount, evaluation };
+    })().finally(() => {
+      this.eventIngestionInFlight = null;
+    });
+    if (!force) this.eventIngestionInFlight = job;
+    return job;
   }
 
   async triggerRoutineById(routineId, triggerSource = "manual", { overrideQuota = false } = {}) {
@@ -2601,6 +3779,7 @@ export class WorkspaceDO {
     let parsedAllowed = [];
     try { parsedAllowed = JSON.parse(r.allowed_connectors_json || "[]"); } catch {}
     const allowedConnectors = normalizeAllowedConnectors(parsedAllowed);
+    const role = resolveRoutineTargetRole(r.target_role, { defaultRole: "worker" });
 
     const quota = this.getQuotaSummary(nowMs);
     if (!quota.allowAutonomous && !overrideQuota) {
@@ -2620,33 +3799,8 @@ export class WorkspaceDO {
     }
 
     const jobId = makeUid("job");
+    const routineRunId = makeUid("rrun");
     const threadId = `routine-${r.id}`;
-
-    const threadObj = {
-      id: threadId,
-      title: `Routine · ${r.title}`,
-      role: r.target_role === "coordinator" ? "coordinator" : "worker",
-      status: "running",
-      pinned: true,
-      parentId: "thread-coordinator",
-      topicScope: r.topic_scope || "",
-      bgJobId: jobId,
-      bgJobStatus: "running",
-      unread: true,
-      updatedAt: nowIso.slice(0, 10),
-      activeRootId: "",
-      nodes: [
-        { id: makeUid("u"), parentId: null, role: "user", text: r.goal_prompt, activeChildId: "" },
-      ],
-      sideMessages: [],
-    };
-    this.sql.exec(
-      "INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, 'running', 1, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET status='running', updated_at=excluded.updated_at, data_json=excluded.data_json",
-      threadId,
-      threadObj.role,
-      nowIso,
-      JSON.stringify(threadObj)
-    );
 
     const activePack = this.getActiveDomainPack("");
     await this.refreshScheduleDigestFromVaultAsync({ packId: activePack.id }).catch(() => null);
@@ -2664,10 +3818,63 @@ export class WorkspaceDO {
           enrichedPrompt += `\n\n### Synced Google Workspace Schedule Digest (${sd.updatedAt || "recent"})\n` +
             (evLines.length ? `Calendar:\n${evLines.join("\n")}\n` : "") +
             (tkLines.length ? `Due Tasks:\n${tkLines.join("\n")}\n` : "") +
-            (alLines.length ? `Exam Alerts:\n${alLines.join("\n")}\n` : "");
+            (alLines.length ? `Exam Alerts:\n${alLines.length ? alLines.join("\n") : ""}\n` : "");
         }
       }
     } catch {}
+    try {
+      const kgCtx = this.kgStore.queryRelevantGraphContext({
+        query: r.goal_prompt || r.title,
+        topicScope: r.topic_scope || "",
+        limitEntities: 8,
+        limitEpisodes: 6,
+      });
+      if (kgCtx?.contextText) {
+        enrichedPrompt += `\n\n### Unified Cross-Session Knowledge Graph\n${kgCtx.contextText}`;
+      }
+    } catch {}
+
+    this.createRoutineRunEntry({
+      runId: routineRunId,
+      routineId: r.id,
+      threadId,
+      targetRole: role,
+      jobId,
+      triggerSource,
+      status: "running",
+      startedAtMs: nowMs,
+      summary: `Running ${r.title} (${role})...`,
+    }, nowMs);
+
+    const priorRunsCount = this.listRoutineRuns(r.id, 100).length;
+    const threadObj = {
+      id: threadId,
+      title: `Routine · ${r.title}`,
+      role,
+      routineId: r.id,
+      latestRunId: routineRunId,
+      runCount: priorRunsCount,
+      status: "running",
+      pinned: true,
+      parentId: "thread-coordinator",
+      topicScope: r.topic_scope || "",
+      bgJobId: jobId,
+      bgJobStatus: "running",
+      unread: true,
+      updatedAt: nowIso.slice(0, 10),
+      activeRootId: "",
+      nodes: [
+        { id: makeUid("u"), parentId: null, role: "user", text: r.goal_prompt, activeChildId: "" },
+      ],
+      sideMessages: [],
+    };
+    this.sql.exec(
+      "INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, 'running', 1, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET role=excluded.role, status='running', updated_at=excluded.updated_at, data_json=excluded.data_json",
+      threadId,
+      role,
+      nowIso,
+      JSON.stringify(threadObj)
+    );
 
     const enqueued = await this.enqueueOrStartWorkerJob({
       jobId,
@@ -2680,12 +3887,13 @@ export class WorkspaceDO {
       body: {
         kind: "chat",
         threadId,
-        threadRole: threadObj.role,
+        threadRole: role,
         topicScope: r.topic_scope || "",
         primaryModel: DEFAULT_PRIMARY_TEXT_MODEL,
         thinkingLevel: "HIGH",
         enableTools: true,
         routineId: r.id,
+        routineRunId,
         isAutonomous: true,
         allowedConnectors,
         notifyMode: r.notify_mode || "always",
@@ -2702,7 +3910,7 @@ export class WorkspaceDO {
       nowIso,
       r.id
     );
-    return { jobId: enqueued.jobId, runId: enqueued.runId, queued: Boolean(enqueued.queued), threadId, routineId: r.id, nextRunMs, allowedConnectors };
+    return { jobId: enqueued.jobId, runId: routineRunId, durableRunId: enqueued.runId, routineRunId, targetRole: role, queued: Boolean(enqueued.queued), threadId, routineId: r.id, nextRunMs, allowedConnectors };
   }
 
   getFullState() {
@@ -2772,6 +3980,19 @@ export class WorkspaceDO {
       followups: this.listFollowups({ status: "pending", limit: 30 }),
       companionNode: this.getLocalNodeStatus(),
       quota: this.getQuotaSummary(),
+      proactivity: {
+        calibration: this.getProactiveCalibration(),
+        intentions: this.getProspectiveIntentions(),
+        auditLog: this.getProactiveAuditLog(),
+        telemetrySyncedAtMs: this.getStudyTelemetrySnapshot().syncedAtMs,
+        recentIngestedCount: this.listRecentIngestedEvents({ limit: 25 }).length,
+        knowledgeGraphStats: this.kgStore.listGraphSnapshot({ limit: 1 }).stats,
+      },
+      ingestion: {
+        cursors: this.listIngestionCursors(),
+        webhookSources: this.listWebhookSources(),
+        recentEvents: this.listRecentIngestedEvents({ limit: 15 }),
+      },
       workspaceVault: this.getWorkspaceVaultStatusesSync(),
       vaultConnected: Boolean(this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT),
       studyChatStats: this.studyChats.getStats(),
@@ -2885,10 +4106,33 @@ export class WorkspaceDO {
       queryVecs = await this.embedWorkerQueryClauses(clauses, signal).catch(() => null);
     }
     const filterCandidates = rerank && collectGeminiKeys(this.env).length > 0
-      ? async ({ dual, signal: sig }) => {
+      ? async ({ dual, decision, useVectors, signal: sig }) => {
+          const dualGate = shouldRunDualOrderFilter(decision?.borderline || [], {
+            useVectors: Boolean(useVectors),
+            forceDualOrder: false,
+          });
+          if (!dualGate.runFilter) {
+            return { candidates, used: false, reason: dualGate.reason, model: FINAL_FILTER_MODEL, thinkingLevel: dualGate.thinkingLevel };
+          }
+          if (!dualGate.dualOrder) {
+            const fwdOnly = await this.callWorkerGeminiJson({
+              prompt: dual.forward.prompt,
+              responseSchema: dual.forward.responseSchema,
+              thinkingLevel: dualGate.thinkingLevel,
+              signal: sig,
+            }).catch(() => null);
+            if (!fwdOnly?.parsed) return null;
+            return {
+              forward: fwdOnly.parsed,
+              reverse: null,
+              reason: dualGate.reason,
+              model: fwdOnly.model || FINAL_FILTER_MODEL,
+              thinkingLevel: fwdOnly.thinkingLevel || dualGate.thinkingLevel,
+            };
+          }
           const [fwdRes, revRes] = await Promise.allSettled([
-            this.callWorkerGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, signal: sig }),
-            this.callWorkerGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema, signal: sig }),
+            this.callWorkerGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, thinkingLevel: dualGate.thinkingLevel, signal: sig }),
+            this.callWorkerGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema, thinkingLevel: dualGate.thinkingLevel, signal: sig }),
           ]);
           const forward = fwdRes.status === "fulfilled" ? fwdRes.value?.parsed : null;
           const reverse = revRes.status === "fulfilled" ? revRes.value?.parsed : null;
@@ -2897,8 +4141,9 @@ export class WorkspaceDO {
           return {
             forward,
             reverse,
+            reason: dualGate.reason,
             model: used?.model || FINAL_FILTER_MODEL,
-            thinkingLevel: used?.thinkingLevel || FINAL_FILTER_LEVEL,
+            thinkingLevel: used?.thinkingLevel || dualGate.thinkingLevel,
           };
         }
       : null;
@@ -3153,7 +4398,7 @@ export class WorkspaceDO {
     this.sql.exec("UPDATE followups SET status = 'running' WHERE id = ?", fu.id);
 
     const threadId = fu.thread_id || "thread-coordinator";
-    const role = fu.target_role === "coordinator" ? "coordinator" : "worker";
+    const role = resolveRoutineTargetRole(fu.target_role, { defaultRole: "worker" });
     const jobId = makeUid("job");
     const promptText = `[Scheduled Proactive Follow-Up: ${fu.reason || "Check-In"}]\n\n${fu.prompt}`;
     const activePack = this.getActiveDomainPack("");
@@ -3397,6 +4642,17 @@ export class WorkspaceDO {
       createdAt,
       nowIso
     );
+    if (opts.url) {
+      try {
+        const kgUp = extractGraphUpdatesFromBrowserSession({
+          url: opts.url,
+          title: opts.title || "",
+          summary: opts.reason || "",
+          reason: opts.reason || "",
+        });
+        this.kgStore.upsertGraphUpdates({ ...kgUp, nowMs: Date.now() });
+      } catch {}
+    }
     return this.getTakeoverSession(sid);
   }
 
@@ -3545,38 +4801,68 @@ export class WorkspaceDO {
     }
     await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
 
-    const due = this.sql
-      .exec("SELECT id, thread_id, message FROM reminders WHERE status = 'pending' AND fire_at_ms <= ?", now)
-      .toArray();
-    for (const r of due) {
-      this.sql.exec("UPDATE reminders SET status = 'fired' WHERE id = ?", r.id);
-      const notif = this.addNotification({
-        kind: "reminder",
-        threadId: r.thread_id,
-        title: "Thread Reminder",
-        body: r.message || "Scheduled study thread check-in.",
-      });
-      this.broadcast({
-        type: "reminder_fired",
-        reminderId: r.id,
-        threadId: r.thread_id,
-        message: r.message,
-        notification: notif,
-      });
+    const plan = planSchedulerTick({
+      nowMs: now,
+      lastDueCheckMs: this.lastDueCheckMs,
+      lastIngestMs: this.lastIngestMs,
+      lastConsolidateMs: this.lastConsolidateMs,
+      dueCheckIntervalMs: 15_000,
+      ingestIntervalMs: Math.max(30_000, Number(this.env?.INGEST_POLL_INTERVAL_MS) || DEFAULT_INGEST_POLL_INTERVAL_MS),
+      consolidateIntervalMs: 300_000,
+    });
+
+    if (plan.runDueTimers) {
+      this.lastDueCheckMs = now;
+      const due = this.sql
+        .exec("SELECT id, thread_id, message FROM reminders WHERE status = 'pending' AND fire_at_ms <= ?", now)
+        .toArray();
+      for (const r of due) {
+        this.sql.exec("UPDATE reminders SET status = 'fired' WHERE id = ?", r.id);
+        const notif = this.addNotification({
+          kind: "reminder",
+          threadId: r.thread_id,
+          title: "Thread Reminder",
+          body: r.message || "Scheduled study thread check-in.",
+        });
+        this.broadcast({
+          type: "reminder_fired",
+          reminderId: r.id,
+          threadId: r.thread_id,
+          message: r.message,
+          notification: notif,
+        });
+      }
+      const dueRoutines = this.sql
+        .exec("SELECT id FROM routines WHERE enabled = 1 AND next_run_ms > 0 AND next_run_ms <= ?", now)
+        .toArray();
+      for (const rtn of dueRoutines) {
+        await this.triggerRoutineById(rtn.id, "alarm").catch(() => {});
+      }
+      const dueFollowups = this.sql
+        .exec("SELECT id FROM followups WHERE status = 'pending' AND due_at_ms <= ?", now)
+        .toArray();
+      for (const fu of dueFollowups) {
+        await this.triggerFollowupById(fu.id).catch(() => {});
+      }
     }
-    await this.refreshScheduleDigestFromVaultAsync().catch(() => {});
-    const dueRoutines = this.sql
-      .exec("SELECT id FROM routines WHERE enabled = 1 AND next_run_ms > 0 AND next_run_ms <= ?", now)
-      .toArray();
-    for (const rtn of dueRoutines) {
-      await this.triggerRoutineById(rtn.id, "alarm").catch(() => {});
+
+    if (plan.runEventIngestion) {
+      this.lastIngestMs = now;
+      await this.refreshScheduleDigestFromVaultAsync().catch(() => {});
+      await this.runWorkerEventIngestionPassAsync().catch(() => {});
     }
-    const dueFollowups = this.sql
-      .exec("SELECT id FROM followups WHERE status = 'pending' AND due_at_ms <= ?", now)
-      .toArray();
-    for (const fu of dueFollowups) {
-      await this.triggerFollowupById(fu.id).catch(() => {});
+
+    if (plan.runKgConsolidation) {
+      this.lastConsolidateMs = now;
+      try {
+        const nextMem = this.kgStore.projectMemorySummary({ existingMemory: this.getMeta("projectMemory", "") });
+        if (nextMem !== this.getMeta("projectMemory", "")) {
+          this.setMeta("projectMemory", nextMem, new Date(now).toISOString());
+        }
+        this.kgStore.pruneOldRecords();
+      } catch {}
     }
+
     await this.embedPendingStudyChatChunks({ limit: 4 }).catch(() => {});
     await this.scheduleNextAlarm();
   }
@@ -5634,11 +6920,29 @@ export class WorkspaceDO {
   async callWorkerGeminiJson({ prompt, responseSchema, model = FINAL_FILTER_MODEL, thinkingLevel = FINAL_FILTER_LEVEL, signal = null }) {
     const keys = collectGeminiKeys(this.env);
     if (!keys.length) return null;
-    const attempts = buildModelAttemptList(keys, model, [model, "gemini-3.1-flash-lite"], 0);
+    this.cooldownTracker.syncKeys(keys);
+    const attempts = buildModelAttemptList(
+      keys,
+      model,
+      [model, "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
+      0,
+      this.cooldownTracker
+    );
     const fetcher = typeof this.env.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
+    const requestDisabledKeys = new Set();
+    let pos = 0;
 
-    for (const step of attempts.slice(0, 4)) {
+    while (pos >= 0 && pos < attempts.length) {
       if (signal?.aborted) throw new Error("Cancelled by user");
+      const step = attempts[pos];
+      if (requestDisabledKeys.has(step.idx)) {
+        pos += 1;
+        continue;
+      }
+      if (step.delayMs > 0) {
+        await new Promise((r) => setTimeout(r, step.delayMs));
+        if (signal?.aborted) throw new Error("Cancelled by user");
+      }
       const effLevel = resolveThinkingLevelForModel(thinkingLevel, step.model);
       const genConfig = {
         thinkingConfig: { thinkingLevel: effLevel },
@@ -5661,17 +6965,32 @@ export class WorkspaceDO {
         if (!resp?.ok && isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(Number(resp?.status))) {
           resp = await invoke(true);
         }
-        if (!resp?.ok) continue;
+        if (!resp?.ok) {
+          const errText = await resp?.text?.().catch(() => "") || "";
+          const err = new Error(errText.slice(0, 300) || `Gemini HTTP ${resp?.status || 500}`);
+          err.status = Number(resp?.status || 500);
+          throw err;
+        }
         const data = await resp.json().catch(() => null);
         const rawText = (data?.candidates?.[0]?.content?.parts || [])
           .filter((p) => !p?.thought && typeof p?.text === "string")
           .map((p) => p.text)
           .join("")
           .trim();
-        if (!rawText) continue;
-        return { parsed: JSON.parse(rawText), model: step.model, thinkingLevel: effLevel };
+        if (!rawText) {
+          const err = new Error("Empty Gemini JSON output");
+          err.status = 502;
+          throw err;
+        }
+        const parsed = JSON.parse(rawText);
+        this.cooldownTracker.markSuccess(step.idx);
+        return { parsed, model: step.model, thinkingLevel: effLevel };
       } catch (err) {
         if (signal?.aborted || err?.name === "AbortError") throw err;
+        this.cooldownTracker.recordFailure(step, err, attempts.slice(pos + 1), requestDisabledKeys);
+        const nextPos = findNextCascadeIndex(attempts, pos, err, requestDisabledKeys);
+        if (nextPos === -1) break;
+        pos = nextPos;
       }
     }
     return null;
@@ -5762,34 +7081,54 @@ export class WorkspaceDO {
         if (!sel?.required) {
           return { candidates, used: false, reason: sel?.reason || "not_required", model: FINAL_FILTER_MODEL };
         }
+        const dualGate = shouldRunDualOrderFilter(sel.borderline || candidates, { useVectors, forceDualOrder: false });
+        if (!dualGate.runFilter) {
+          return { candidates, used: false, reason: dualGate.reason, model: FINAL_FILTER_MODEL, thinkingLevel: dualGate.thinkingLevel };
+        }
         try {
           const dual = buildDualOrderFilterPayloads(query, sel.borderline, { intent: "tutor" });
-          const [fwdRes, revRes] = await Promise.allSettled([
-            this.callWorkerGeminiJson({
+          let fwdParsed = null;
+          let revParsed = null;
+          let usedInfo = null;
+          if (!dualGate.dualOrder) {
+            const fwdRes = await this.callWorkerGeminiJson({
               prompt: dual.forward.prompt,
               responseSchema: dual.forward.responseSchema,
+              thinkingLevel: dualGate.thinkingLevel,
               signal,
-            }),
-            this.callWorkerGeminiJson({
-              prompt: dual.reverse.prompt,
-              responseSchema: dual.reverse.responseSchema,
-              signal,
-            }),
-          ]);
-          const fwdParsed = fwdRes.status === "fulfilled" ? fwdRes.value?.parsed : null;
-          const revParsed = revRes.status === "fulfilled" ? revRes.value?.parsed : null;
+            }).catch(() => null);
+            fwdParsed = fwdRes?.parsed || null;
+            usedInfo = fwdRes;
+          } else {
+            const [fwdRes, revRes] = await Promise.allSettled([
+              this.callWorkerGeminiJson({
+                prompt: dual.forward.prompt,
+                responseSchema: dual.forward.responseSchema,
+                thinkingLevel: dualGate.thinkingLevel,
+                signal,
+              }),
+              this.callWorkerGeminiJson({
+                prompt: dual.reverse.prompt,
+                responseSchema: dual.reverse.responseSchema,
+                thinkingLevel: dualGate.thinkingLevel,
+                signal,
+              }),
+            ]);
+            fwdParsed = fwdRes.status === "fulfilled" ? fwdRes.value?.parsed : null;
+            revParsed = revRes.status === "fulfilled" ? revRes.value?.parsed : null;
+            usedInfo = fwdRes.status === "fulfilled" && fwdRes.value ? fwdRes.value : revRes.value;
+          }
           if (!fwdParsed && !revParsed) {
             return { candidates, used: false, reason: "filter_fallback", model: FINAL_FILTER_MODEL };
           }
           const reranked = fuseDualOrderFilterVerdicts(candidates, fwdParsed, revParsed);
-          const usedInfo = fwdRes.status === "fulfilled" && fwdRes.value ? fwdRes.value : revRes.value;
           return {
             candidates: reranked,
             used: true,
             debiasedConsensus: Boolean(fwdParsed && revParsed),
-            reason: reranked[0]?.filterReason || fwdParsed?.reason || revParsed?.reason || sel.reason,
+            reason: reranked[0]?.filterReason || fwdParsed?.reason || revParsed?.reason || dualGate.reason || sel.reason,
             model: usedInfo?.model || FINAL_FILTER_MODEL,
-            thinkingLevel: usedInfo?.thinkingLevel || FINAL_FILTER_LEVEL,
+            thinkingLevel: usedInfo?.thinkingLevel || dualGate.thinkingLevel,
           };
         } catch (err) {
           if (signal?.aborted || err?.name === "AbortError") throw err;
@@ -6100,8 +7439,23 @@ export class WorkspaceDO {
     const tracks = extractTrackTags(memParsed.cleanText);
     if (tracks.length) {
       await this.appendTracksToVault(tracks, nowIso);
+      try {
+        const kgTrack = extractGraphUpdatesFromTrackerState({
+          mistakes: tracks.map((tag) => ({ tag })),
+          nowMs: now,
+        });
+        this.kgStore.upsertGraphUpdates({ ...kgTrack, nowMs: now });
+      } catch {}
     }
 
+    const jobRows = this.sql.exec("SELECT routine_id, tool_calls_json FROM jobs WHERE job_id = ?", jobId).toArray();
+    const routineId = jobRows[0]?.routine_id || "";
+    let notifyMode = "always";
+    let toolCalls = [];
+    try { toolCalls = JSON.parse(jobRows[0]?.tool_calls_json || "[]"); } catch {}
+
+    let lastUserTurnText = "";
+    let threadTopicScope = "";
     if (threadId && tRowsPre.length) {
       try {
         const th = JSON.parse(tRowsPre[0].data_json);
@@ -6110,6 +7464,9 @@ export class WorkspaceDO {
         th.bgJobId = "";
         th.bgJobStatus = "";
         th.updatedAt = nowIso.slice(0, 10);
+        threadTopicScope = th.topicScope || "";
+        const lastUserNode = [...(Array.isArray(th.nodes) ? th.nodes : [])].reverse().find((n) => n.role === "user");
+        lastUserTurnText = lastUserNode?.text || "";
         if (waitReq) {
           th.clarification = { ...waitReq, modelNodeId: targetNodeId, resolvedAnswer: "" };
         } else {
@@ -6129,6 +7486,12 @@ export class WorkspaceDO {
             delete target.bgJobId;
           }
         }
+        if (routineId) {
+          const activeRrun = this.sql.exec("SELECT run_id FROM routine_runs WHERE job_id = ? ORDER BY started_at_ms DESC LIMIT 1", jobId).toArray()[0];
+          if (activeRrun?.run_id) th.latestRunId = activeRrun.run_id;
+          th.routineId = routineId;
+          th.runCount = this.listRoutineRuns(routineId, 100).length;
+        }
         this.sql.exec(
           "UPDATE threads SET status = ?, updated_at = ?, data_json = ? WHERE id = ?",
           nextStatus,
@@ -6140,47 +7503,152 @@ export class WorkspaceDO {
       } catch {}
     }
 
-    const jobRows = this.sql.exec("SELECT routine_id, tool_calls_json FROM jobs WHERE job_id = ?", jobId).toArray();
-    const routineId = jobRows[0]?.routine_id || "";
-    let notifyMode = "always";
-    let toolCalls = [];
-    try { toolCalls = JSON.parse(jobRows[0]?.tool_calls_json || "[]"); } catch {}
+    if (fullText && fullText.trim()) {
+      try {
+        const kgChat = extractGraphUpdatesFromChatTurn({
+          thread: { id: threadId || jobId, title: threadMetaTitle, topicScope: threadTopicScope },
+          userText: lastUserTurnText,
+          assistantText: fullText,
+          nowMs: now,
+        });
+        this.kgStore.upsertGraphUpdates({ ...kgChat, nowMs: now });
+      } catch {}
+    }
+
     if (routineId) {
-      const rtnRows = this.sql.exec("SELECT notify_mode FROM routines WHERE id = ?", routineId).toArray();
+      const rtnRows = this.sql.exec("SELECT title, notify_mode, topic_scope FROM routines WHERE id = ?", routineId).toArray();
+      const rtnTitle = rtnRows[0]?.title || threadMetaTitle || "Routine";
+      const rtnScope = rtnRows[0]?.topic_scope || threadTopicScope || routineId;
       if (rtnRows.length) notifyMode = rtnRows[0].notify_mode || "always";
       this.sql.exec("UPDATE routines SET last_status = 'done', updated_at = ? WHERE id = ?", nowIso, routineId);
+
+      const cal = this.getProactiveCalibration();
+      const audit = this.getProactiveAuditLog();
+      const recentHashes = audit.slice(0, 10).map((a) => a.contentHash).filter(Boolean);
+      const findingHash = fullText ? createDecisionHash(fullText) : "";
+      const focusState = cal.dndEnabled ? "dnd" : "idle";
+      const deliver = shouldDeliverRoutineResult(notifyMode, fullText, toolCalls, {
+        focusState,
+        recentHashes,
+        findingHash,
+      });
+      const posdp = deliver
+        ? evaluateProactiveIntervention({
+            candidate: {
+              id: `rtn:${routineId}`,
+              title: rtnTitle,
+              topicKey: rtnScope,
+              expectedUtility: toolCalls.length > 0 ? 0.82 : 0.72,
+              confidence: 0.9,
+              cooldownHours: 4,
+              deliverableToOutbox: true,
+              contentHash: findingHash,
+            },
+            focusState,
+            calibration: cal,
+            recentDecisions: audit,
+            nowMs: now,
+          })
+        : {
+            decision: "ABSTAIN",
+            netValue: -0.1,
+            expectedUtility: 0.2,
+            interruptionCost: 0,
+            optionValueOfWaiting: 0,
+            staleReason: /^abstain/i.test(String(fullText || "").trim()) ? "strategic_inaction" : "empty_or_duplicate",
+            rationale: "Routine abstained from interrupting user (no new actionable findings).",
+          };
+
+      const activeRrun = this.sql.exec("SELECT run_id FROM routine_runs WHERE job_id = ? ORDER BY started_at_ms DESC LIMIT 1", jobId).toArray()[0];
+      if (activeRrun?.run_id) {
+        this.settleRoutineRunEntry(activeRrun.run_id, {
+          status: deliver ? "completed" : "abstained",
+          finishedAtMs: now,
+          modelUsed: String(meta?.model || ""),
+          summary: fullText ? fullText.slice(0, 240).replace(/\s+/g, " ") : posdp.rationale,
+          outputText: String(fullText || ""),
+          toolCalls,
+          findingsHash: findingHash,
+          deliveryStatus: deliver ? (posdp.decision === "INTERVENE_NOW" ? "delivered" : "outbox_only") : "abstained",
+        }, now);
+      }
+
+      this.appendProactiveAudit({
+        candidateId: `rtn:${routineId}`,
+        title: `Routine: ${rtnTitle}`,
+        source: "routine",
+        focusState,
+        decision: posdp.decision,
+        netValue: posdp.netValue,
+        expectedUtility: posdp.expectedUtility,
+        interruptionCost: posdp.interruptionCost,
+        optionValueOfWaiting: posdp.optionValueOfWaiting,
+        staleReason: posdp.staleReason,
+        rationale: posdp.rationale,
+        contentHash: findingHash,
+        targetRole: threadMetaRole,
+        createdAt: nowIso,
+        createdAtMs: now,
+      }, nowIso);
+
+      const revision = this.bumpRevision(nowIso);
+      this.broadcast({ type: "job_done", jobId, threadId, status: "done", revision, meta: enrichedMeta, text: fullText });
+      if (activeRrun?.run_id) {
+        this.broadcast({ type: "routine_run_settled", routineId, runId: activeRrun.run_id });
+      }
+      this.broadcast({ type: "proactive_updated" });
+
+      if (deliver && fullText && fullText.trim()) {
+        this.addOutboxItem({
+          kind: "routine",
+          title: `Routine: ${rtnTitle}`,
+          summary: fullText.slice(0, 240).replace(/\s+/g, " ") || "Autonomous run finished.",
+          threadId: threadId || "",
+          jobId,
+          routineId,
+          contentPreview: fullText.slice(0, 360),
+          status: "unread",
+          priority: "normal",
+        });
+      }
+      if (deliver && posdp.decision === "INTERVENE_NOW") {
+        this.addNotification({
+          kind: waitReq ? "worker_waiting" : "routine",
+          threadId,
+          title: waitReq ? "Worker Waiting on You" : `Routine Ready · ${rtnTitle}`,
+          body: waitReq ? waitReq.question : (fullText.slice(0, 120).replace(/\s+/g, " ") || "Output ready for review."),
+        });
+      }
+      await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
+      return;
     }
 
     const revision = this.bumpRevision(nowIso);
     this.broadcast({ type: "job_done", jobId, threadId, status: "done", revision, meta: enrichedMeta, text: fullText });
     if (fullText && fullText.trim()) {
-      const outboxKind = routineId ? "routine" : kind === "synthesize" ? "synthesize" : "study";
+      const outboxKind = kind === "synthesize" ? "synthesize" : "study";
       this.addOutboxItem({
         kind: outboxKind,
         title: threadMetaTitle ? `${threadMetaTitle} Deliverable` : "Study Deliverable",
         summary: fullText.slice(0, 240).replace(/\s+/g, " ") || "Study deliverable finished.",
         threadId: threadId || "",
         jobId,
-        routineId: routineId || "",
+        routineId: "",
         contentPreview: fullText.slice(0, 360),
         status: "unread",
         priority: "normal",
       });
     }
-    if (!routineId || shouldDeliverRoutineResult(notifyMode, fullText, toolCalls)) {
-      this.addNotification({
-        kind: waitReq ? "worker_waiting" : routineId ? "routine" : "worker_ready",
-        threadId,
-        title: waitReq
-          ? "Worker Waiting on You"
-          : routineId
-          ? "Routine Check-In Ready"
-          : kind === "synthesize"
-          ? "Coordinator Synthesis Ready"
-          : "Background Worker Settled",
-        body: waitReq ? waitReq.question : (fullText.slice(0, 120).replace(/\s+/g, " ") || "Output ready for review."),
-      });
-    }
+    this.addNotification({
+      kind: waitReq ? "worker_waiting" : "worker_ready",
+      threadId,
+      title: waitReq
+        ? "Worker Waiting on You"
+        : kind === "synthesize"
+        ? "Coordinator Synthesis Ready"
+        : "Background Worker Settled",
+      body: waitReq ? waitReq.question : (fullText.slice(0, 120).replace(/\s+/g, " ") || "Output ready for review."),
+    });
     await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
   }
 
@@ -8259,7 +9727,7 @@ export class WorkspaceDO {
     const requestedLevel = adaptive.effectiveRequestedLevel;
     const allowedConnectors = normalizeAllowedConnectors(body.allowedConnectors);
     const fallbackModels = Array.isArray(body.fallbackModels) ? body.fallbackModels : DEFAULT_FALLBACK_TEXT_MODELS;
-    const threadRole = body.threadRole === "coordinator" ? "coordinator" : body.threadRole === "side" ? "side" : "worker";
+    const threadRole = resolveRoutineTargetRole(body.threadRole, { defaultRole: "worker", allowSide: true });
     const topicScope = String(body.topicScope || "").trim().slice(0, 120);
     const filterEnabled = body.filterEnabled !== false;
     const initialSources = Array.isArray(body.sources) ? body.sources : [];
@@ -8277,17 +9745,23 @@ export class WorkspaceDO {
     } catch {}
 
     const activePack = this.getActiveDomainPack(body.domainPackId || "");
+    let knowledgeGraphContext = "";
     let contents;
     let systemInstruction = "";
     if (kind === "synthesize") {
       const promptText = String(body.promptText || "").trim().slice(0, 40000);
       contents = [{ role: "user", parts: [{ text: promptText }] }];
+      try {
+        const kgCtx = this.kgStore.queryRelevantGraphContext({ query: promptText.slice(0, 300), topicScope, limitEntities: 8, limitEpisodes: 5 });
+        knowledgeGraphContext = kgCtx?.contextText || "";
+      } catch {}
       systemInstruction = [
         `You are the ${activePack.persona?.coordinatorRoleLabel || "Chief-of-Staff Project Coordinator"} for a ${activePack.name || "curated knowledge"} workspace.`,
         "Synthesize worker outputs into one structured executive brief with prioritized next actions.",
         enableTools ? `\n${buildToolInstructionsSection("coordinator", { activePack })}` : "",
         body.instructions ? `\n### Project Instructions\n${String(body.instructions).slice(0, 8000)}` : "",
         body.projectMemory ? `\n### Shared Project Memory\n${String(body.projectMemory).slice(0, 6000)}` : "",
+        knowledgeGraphContext ? `\n### Unified Cross-Session Knowledge Graph\n${knowledgeGraphContext.slice(0, 3200)}` : "",
       ].filter(Boolean).join("\n");
     } else {
       const rawMessages = Array.isArray(body.messages) ? body.messages : (Array.isArray(body.contents) ? body.contents : []);
@@ -8304,12 +9778,17 @@ export class WorkspaceDO {
       while (contents.length && contents[0].role === "model") contents.shift();
       while (contents.length && contents[contents.length - 1].role === "model") contents.pop();
       const lastUserText = [...contents].reverse().find((m) => m.role === "user")?.parts?.[0]?.text || "";
+      try {
+        const kgCtx = this.kgStore.queryRelevantGraphContext({ query: lastUserText || topicScope, topicScope, limitEntities: 6, limitEpisodes: 5 });
+        knowledgeGraphContext = kgCtx?.contextText || "";
+      } catch {}
       const conflicts = initialSources.length
         ? detectCrossSourceContradictions(initialSources, lastUserText, { ignoreQueryFilter: !lastUserText, maxConflicts: 4 })
         : [];
       systemInstruction = buildTutorSystemInstruction({
         instructions: body.instructions || this.getMeta("instructions", ""),
         projectMemory: body.projectMemory || this.getMeta("projectMemory", ""),
+        knowledgeGraphContext,
         sources: initialSources,
         conflicts,
         threadRole,
@@ -8391,6 +9870,18 @@ export class WorkspaceDO {
           this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, nowIso, now, jobId);
           this.appendDurableRunStep(runId, { kind: "error", toolName: "run", status: "failed", summary: msg.slice(0, 200) });
           this.updateDurableRun(runId, "failed", { error: msg, pausedSlice: "" });
+          const activeRrun = this.sql.exec("SELECT run_id, routine_id FROM routine_runs WHERE job_id = ? ORDER BY started_at_ms DESC LIMIT 1", jobId).toArray()[0];
+          if (activeRrun?.run_id) {
+            this.settleRoutineRunEntry(activeRrun.run_id, {
+              status: "failed",
+              finishedAtMs: now,
+              summary: msg.slice(0, 200),
+              deliveryStatus: "failed",
+              error: msg.slice(0, 400),
+            }, now);
+            this.sql.exec("UPDATE routines SET last_status = 'error', updated_at = ? WHERE id = ?", nowIso, activeRrun.routine_id);
+            this.broadcast({ type: "routine_run_settled", routineId: activeRrun.routine_id, runId: activeRrun.run_id });
+          }
           this.broadcast({ type: "job_error", jobId, threadId, error: msg });
         } else {
           this.cancelDurableRun(runId);
@@ -8473,6 +9964,18 @@ export class WorkspaceDO {
         );
         this.appendDurableRunStep(runId, { kind: "error", toolName: "run", status: "failed", summary: msg.slice(0, 200) });
         this.updateDurableRun(runId, "failed", { error: msg, pausedSlice: "" });
+        const activeRrun = this.sql.exec("SELECT run_id, routine_id FROM routine_runs WHERE job_id = ? ORDER BY started_at_ms DESC LIMIT 1", jobId).toArray()[0];
+        if (activeRrun?.run_id) {
+          this.settleRoutineRunEntry(activeRrun.run_id, {
+            status: "failed",
+            finishedAtMs: now,
+            summary: msg.slice(0, 200),
+            deliveryStatus: "failed",
+            error: msg.slice(0, 400),
+          }, now);
+          this.sql.exec("UPDATE routines SET last_status = 'error', updated_at = ? WHERE id = ?", nowIso, activeRrun.routine_id);
+          this.broadcast({ type: "routine_run_settled", routineId: activeRrun.routine_id, runId: activeRrun.run_id });
+        }
         this.broadcast({ type: "job_error", jobId, threadId, error: msg });
         this.addNotification({
           kind: "worker_error",
@@ -9101,7 +10604,7 @@ export class WorkspaceDO {
           if (!th || !th.id) continue;
           const id = String(th.id).slice(0, 80);
           keepIds.push(id);
-          const role = th.role === "coordinator" ? "coordinator" : "worker";
+          const role = resolveRoutineTargetRole(th.role, { defaultRole: "worker", allowSide: true });
           const status = String(th.status || "idle").slice(0, 24);
           const pinned = th.pinned ? 1 : 0;
           const updatedAt = String(th.updatedAt || nowIso).slice(0, 40);
@@ -10021,6 +11524,23 @@ export class WorkspaceDO {
       return jsonRes({ ok: true, deleted: true });
     }
 
+    const rtnRunsMatch = pathname.match(/^\/api\/edge\/routines\/([a-zA-Z0-9_-]{3,48})\/runs$/);
+    if (rtnRunsMatch && request.method === "GET") {
+      const id = rtnRunsMatch[1];
+      const existing = this.listRoutines().find((r) => r.id === id);
+      if (!existing) return jsonRes({ error: "Routine not found" }, 404);
+      const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit")) || 40));
+      return jsonRes({ ok: true, routineId: id, runs: this.listRoutineRuns(id, limit) });
+    }
+
+    const rtnSingleRunMatch = pathname.match(/^\/api\/edge\/routines\/([a-zA-Z0-9_-]{3,48})\/runs\/([a-zA-Z0-9_-]{4,80})$/);
+    if (rtnSingleRunMatch && request.method === "GET") {
+      const [, id, runId] = rtnSingleRunMatch;
+      const run = this.getRoutineRunEntry(id, runId);
+      if (!run) return jsonRes({ error: "Routine run not found" }, 404);
+      return jsonRes({ ok: true, run });
+    }
+
     const rtnRunMatch = pathname.match(/^\/api\/edge\/routines\/([a-zA-Z0-9_-]{3,48})\/run$/);
     if (rtnRunMatch && request.method === "POST") {
       if (!collectGeminiKeys(this.env).length) {
@@ -10039,6 +11559,402 @@ export class WorkspaceDO {
         );
       }
       return jsonRes({ ok: true, ...out }, 202);
+    }
+
+    // Unified Cross-Session Knowledge Graph & Proactivity Triage Endpoints
+    if (pathname === "/api/edge/knowledge-graph" && request.method === "GET") {
+      const sourceKind = String(url.searchParams.get("sourceKind") || "all").trim();
+      const taintStatus = String(url.searchParams.get("taintStatus") || "all").trim();
+      const query = String(url.searchParams.get("q") || url.searchParams.get("query") || "").trim();
+      const limit = Math.max(1, Math.min(120, Number(url.searchParams.get("limit")) || 50));
+      const snap = this.kgStore.listGraphSnapshot({ sourceKind, taintStatus, query, limit });
+      return jsonRes({ ok: true, ...snap });
+    }
+
+    if (pathname === "/api/edge/knowledge-graph/resolve" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const action = body?.action === "discard" ? "discard" : "approve";
+      const out = this.kgStore.resolveQuarantinedEpisode({
+        episodeId: String(body?.episodeId || ""),
+        action,
+      });
+      if (!out.ok) return jsonRes(out, 404);
+      if (action === "approve" && out.summary) {
+        const nextMem = this.kgStore.projectMemorySummary({
+          existingMemory: this.getMeta("projectMemory", ""),
+        });
+        const nowIso = new Date().toISOString();
+        this.setMeta("projectMemory", nextMem, nowIso);
+        this.bumpRevision(nowIso);
+      }
+      this.broadcast({ type: "proactive_updated" });
+      return jsonRes({ ...out, stats: this.kgStore.listGraphSnapshot({ limit: 1 }).stats });
+    }
+
+    if (pathname === "/api/edge/knowledge-graph/consolidate" && request.method === "POST") {
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      try {
+        const digestRaw = this.getMeta("scheduleDigestJson", "");
+        if (digestRaw) {
+          const upDoc = extractGraphUpdatesFromWorkspaceDoc({
+            keyPath: "workspace/schedule_digest.json",
+            content: digestRaw,
+            nowMs,
+          });
+          this.kgStore.upsertGraphUpdates({ ...upDoc, nowMs });
+        }
+        const nextMemory = this.kgStore.projectMemorySummary({ existingMemory: this.getMeta("projectMemory", "") });
+        this.setMeta("projectMemory", nextMemory, nowIso);
+        this.kgStore.pruneOldRecords();
+        this.bumpRevision(nowIso);
+        this.broadcast({ type: "proactive_updated" });
+        return jsonRes({
+          ok: true,
+          projectMemoryLength: nextMemory.length,
+          ...this.kgStore.listGraphSnapshot({ limit: 25 }),
+        });
+      } catch (err) {
+        return jsonRes({ error: String(err?.message || "Knowledge graph consolidation failed") }, 500);
+      }
+    }
+
+    if (pathname === "/api/edge/proactive/telemetry" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const nowMs = Date.now();
+      const saved = this.saveStudyTelemetrySnapshot(body?.studyState || body, nowMs);
+      let evaluation = null;
+      if (body?.evaluateNow === true) {
+        const evOut = await this.evaluateWorkerProactiveCuesAsync({
+          focusState: String(body?.focusState || saved.focusStateHint || "idle"),
+          recordDecision: body?.recordDecision !== false,
+        });
+        evaluation = evOut.evaluation;
+      }
+      return jsonRes({
+        ok: true,
+        syncedAtMs: saved.syncedAtMs,
+        telemetrySummary: {
+          syncedAtMs: saved.syncedAtMs,
+          dueCards: saved.dueCards,
+          mistakesCount: saved.mistakes.length,
+          mocksCount: saved.mocks.length,
+          prelimsDays: saved.prelimsDays,
+        },
+        ...(evaluation ? { evaluation } : {}),
+      });
+    }
+
+    if (pathname === "/api/edge/proactive/intentions" && request.method === "POST") {
+      const raw = await request.json().catch(() => ({}));
+      const nowIso = new Date().toISOString();
+      const item = normalizeProspectiveIntention(raw);
+      const existing = this.getProspectiveIntentions().filter((x) => x.id !== item.id);
+      const intentions = this.saveProspectiveIntentions([item, ...existing], nowIso);
+      this.bumpRevision(nowIso);
+      this.broadcast({ type: "proactive_updated" });
+      return jsonRes({ ok: true, intention: item, intentions }, 201);
+    }
+
+    const proactiveIntDelMatch = pathname.match(/^\/api\/edge\/proactive\/intentions\/([a-zA-Z0-9_-]{3,64})$/);
+    if (proactiveIntDelMatch && request.method === "DELETE") {
+      const id = proactiveIntDelMatch[1];
+      const nowIso = new Date().toISOString();
+      const intentions = this.saveProspectiveIntentions(this.getProspectiveIntentions().filter((x) => x.id !== id), nowIso);
+      this.bumpRevision(nowIso);
+      this.broadcast({ type: "proactive_updated" });
+      return jsonRes({ ok: true, deleted: true, intentions });
+    }
+
+    if (pathname === "/api/edge/proactive/feedback" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      let nextCal = this.getProactiveCalibration();
+      if (typeof body?.dndEnabled === "boolean") nextCal.dndEnabled = body.dndEnabled;
+      if (body?.posture) nextCal.posture = String(body.posture);
+      if (body?.outcome) {
+        nextCal = recordInterventionFeedback(nextCal, body.outcome, nowMs);
+      }
+      const calibration = this.saveProactiveCalibration(nextCal, nowIso);
+      if (body?.auditEntry && typeof body.auditEntry === "object") {
+        this.appendProactiveAudit(body.auditEntry, nowIso);
+      }
+      this.bumpRevision(nowIso);
+      this.broadcast({ type: "proactive_updated" });
+      return jsonRes({ ok: true, calibration, auditLog: this.getProactiveAuditLog() });
+    }
+
+    if (pathname === "/api/edge/proactive/replay" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const intention = body?.intention || this.getProspectiveIntentions().find((x) => x.id === body?.intentionId);
+      if (!intention) return jsonRes({ error: "Intention not found" }, 404);
+      const studyState = await this.buildWorkerStudyStateAsync({ overrideStudyState: body?.studyState || null });
+      const replay = runHistoricalReplayCheck(intention, studyState);
+      return jsonRes({ ok: true, replay });
+    }
+
+    if (pathname === "/api/edge/proactive/evaluate" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      if (body?.studyState && typeof body.studyState === "object" && Object.keys(body.studyState).length > 0) {
+        this.saveStudyTelemetrySnapshot(body.studyState, Date.now());
+      }
+      const out = await this.evaluateWorkerProactiveCuesAsync({
+        overrideStudyState: body?.useServerState === true ? null : body?.studyState || null,
+        focusState: String(body?.focusState || ""),
+        recordDecision: body?.recordDecision !== false,
+      });
+      return jsonRes({
+        ok: true,
+        evaluation: out.evaluation,
+        calibration: out.calibration,
+        auditLog: out.auditLog,
+        usedServerStudyState: !(body?.studyState && Object.keys(body.studyState).length > 0),
+      });
+    }
+
+    if (pathname === "/api/edge/ingest/status" && request.method === "GET") {
+      const telemetry = this.getStudyTelemetrySnapshot();
+      return jsonRes({
+        ok: true,
+        cursors: this.listIngestionCursors(),
+        webhookSources: this.listWebhookSources(),
+        recentEvents: this.listRecentIngestedEvents({ limit: 25 }),
+        telemetrySummary: {
+          syncedAtMs: telemetry.syncedAtMs,
+          dueCards: telemetry.dueCards,
+          mistakesCount: telemetry.mistakes.length,
+          mocksCount: telemetry.mocks.length,
+        },
+        pushConfigured: {
+          gmailPubSub: Boolean(String(this.env?.GMAIL_PUBSUB_TOPIC || "").trim()),
+          calendarWatch: /^https:\/\//i.test(String(this.lastPublicOrigin || this.getMeta("lastPublicOrigin", "") || "").trim()),
+        },
+      });
+    }
+
+    if (pathname === "/api/edge/ingest/sync" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const out = await this.runWorkerEventIngestionPassAsync({
+        force: true,
+        targetSlot: String(body?.slot || "").trim().toLowerCase(),
+        providers: Array.isArray(body?.providers) ? body.providers : null,
+        evaluateCues: body?.evaluateCues !== false,
+      });
+      return jsonRes({
+        ...out,
+        cursors: this.listIngestionCursors(),
+        recentEvents: this.listRecentIngestedEvents({ limit: 25 }),
+      });
+    }
+
+    if ((pathname === "/api/edge/ingest/sources" || pathname === "/api/edge/proactive/ingest/sources") && request.method === "GET") {
+      return jsonRes({ ok: true, sources: this.listWebhookSources() });
+    }
+
+    if ((pathname === "/api/edge/ingest/sources" || pathname === "/api/edge/proactive/ingest/sources") && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      if (!String(body?.label || body?.name || "").trim()) {
+        return jsonRes({ error: "Webhook source label is required." }, 400);
+      }
+      const nowMs = Date.now();
+      const norm = normalizeWebhookSourceRecord(body, { nowMs });
+      const existingRows = this.sql.exec("SELECT id, secret_hash FROM webhook_sources WHERE id = ?", norm.id).toArray();
+      const existing = existingRows[0] || null;
+      const plainSecret = existing ? "" : `whsec_${randomTokenBase64Url(24)}`;
+      const secretHash = existing ? existing.secret_hash : await this.sha256Hex(plainSecret);
+      this.sql.exec(
+        `INSERT INTO webhook_sources (
+          id, label, subject, topic_tags_json, default_priority, target_routine_id,
+          auto_triage, secret_hash, enabled, last_event_at_ms, event_count, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          label=excluded.label, subject=excluded.subject, topic_tags_json=excluded.topic_tags_json,
+          default_priority=excluded.default_priority, target_routine_id=excluded.target_routine_id,
+          auto_triage=excluded.auto_triage, enabled=excluded.enabled, updated_at=excluded.updated_at`,
+        norm.id,
+        norm.label,
+        norm.subject,
+        JSON.stringify(norm.topicTags),
+        norm.defaultPriority,
+        norm.targetRoutineId,
+        norm.autoTriage ? 1 : 0,
+        secretHash,
+        norm.enabled ? 1 : 0,
+        norm.lastEventAtMs,
+        norm.eventCount,
+        norm.createdAt,
+        norm.updatedAt
+      );
+      const saved = this.listWebhookSources().find((s) => s.id === norm.id);
+      this.broadcast({ type: "ingestion_updated" });
+      return jsonRes(
+        {
+          ok: true,
+          source: saved,
+          webhookPath: `/api/edge/ingest/webhooks/${encodeURIComponent(norm.id)}`,
+          ...(plainSecret ? { webhookSecret: plainSecret } : {}),
+        },
+        existing ? 200 : 201
+      );
+    }
+
+    const ingestSrcMatch = pathname.match(/^\/api\/edge\/(?:proactive\/)?ingest\/sources\/([a-zA-Z0-9_-]{3,48})$/);
+    if (ingestSrcMatch && request.method === "PUT") {
+      const id = ingestSrcMatch[1];
+      const rows = this.sql.exec("SELECT * FROM webhook_sources WHERE id = ?", id).toArray();
+      if (!rows.length) return jsonRes({ error: "Webhook source not found" }, 404);
+      const existing = rows[0];
+      const body = await request.json().catch(() => ({}));
+      let existingTags = [];
+      try { existingTags = JSON.parse(existing.topic_tags_json || "[]"); } catch {}
+      const norm = normalizeWebhookSourceRecord(
+        {
+          id,
+          label: body?.label ?? existing.label,
+          subject: body?.subject ?? existing.subject,
+          topicTags: body?.topicTags ?? existingTags,
+          defaultPriority: body?.defaultPriority ?? existing.default_priority,
+          targetRoutineId: body?.targetRoutineId ?? existing.target_routine_id,
+          autoTriage: body?.autoTriage ?? Boolean(existing.auto_triage),
+          enabled: body?.enabled ?? Boolean(existing.enabled),
+          createdAt: existing.created_at,
+        },
+        { nowMs: Date.now() }
+      );
+      this.sql.exec(
+        "UPDATE webhook_sources SET label=?, subject=?, topic_tags_json=?, default_priority=?, target_routine_id=?, auto_triage=?, enabled=?, updated_at=? WHERE id=?",
+        norm.label,
+        norm.subject,
+        JSON.stringify(norm.topicTags),
+        norm.defaultPriority,
+        norm.targetRoutineId,
+        norm.autoTriage ? 1 : 0,
+        norm.enabled ? 1 : 0,
+        norm.updatedAt,
+        id
+      );
+      const saved = this.listWebhookSources().find((s) => s.id === id);
+      this.broadcast({ type: "ingestion_updated" });
+      return jsonRes({ ok: true, source: saved });
+    }
+    if (ingestSrcMatch && request.method === "DELETE") {
+      const id = ingestSrcMatch[1];
+      this.sql.exec("DELETE FROM webhook_sources WHERE id = ?", id);
+      this.broadcast({ type: "ingestion_updated" });
+      return jsonRes({ ok: true, deleted: true, sources: this.listWebhookSources() });
+    }
+
+    const ingestWebhookMatch = pathname.match(/^\/api\/edge\/(?:proactive\/)?ingest\/(?:webhooks|webhook)\/([a-zA-Z0-9_-]{3,48})$/);
+    if (ingestWebhookMatch && request.method === "POST") {
+      const sourceId = ingestWebhookMatch[1];
+      const rows = this.sql.exec("SELECT * FROM webhook_sources WHERE id = ?", sourceId).toArray();
+      if (!rows.length) return jsonRes({ error: "Webhook source not found" }, 404);
+      const row = rows[0];
+      if (!row.enabled) return jsonRes({ error: "Webhook source is paused" }, 409);
+      const authHdr = request.headers.get("Authorization") || "";
+      const bearer = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.replace(/^Bearer\s+/i, "").trim() : "";
+      const provided = bearer || request.headers.get("X-Webhook-Secret") || url.searchParams.get("token") || "";
+      if (!provided || !row.secret_hash || !(await constantTimeEqual(await this.sha256Hex(provided), row.secret_hash))) {
+        return jsonRes({ error: "Invalid webhook secret" }, 401);
+      }
+      let topicTags = [];
+      try { topicTags = JSON.parse(row.topic_tags_json || "[]"); } catch {}
+      const sourceObj = normalizeWebhookSourceRecord({
+        id: row.id,
+        label: row.label,
+        subject: row.subject,
+        topicTags,
+        defaultPriority: row.default_priority,
+        targetRoutineId: row.target_routine_id,
+        autoTriage: Boolean(row.auto_triage),
+        enabled: Boolean(row.enabled),
+      });
+      const nowMs = Date.now();
+      const body = await request.json().catch(() => ({}));
+      const event = normalizeWebhookPayloadToEvent({
+        source: sourceObj,
+        body: body && typeof body === "object" ? body : {},
+        nowMs,
+      });
+      const out = await this.ingestCanonicalEventAsync(event, {
+        targetRoutineId: sourceObj.targetRoutineId,
+        autoTriage: sourceObj.autoTriage,
+      });
+      if (!out.duplicate) {
+        this.sql.exec(
+          "UPDATE webhook_sources SET last_event_at_ms = ?, event_count = event_count + 1, updated_at = ? WHERE id = ?",
+          nowMs,
+          new Date(nowMs).toISOString(),
+          sourceObj.id
+        );
+      }
+      return jsonRes(
+        {
+          ok: true,
+          duplicate: Boolean(out.duplicate),
+          eventId: out.event.id,
+          decision: out.decision,
+          tier1Verdict: out.tier1Verdict,
+          diffStatus: out.diffStatus,
+          outboxId: out.outboxItem?.id || "",
+          routineJobId: out.routineRun?.jobId || "",
+        },
+        out.duplicate ? 200 : 202
+      );
+    }
+
+    if (pathname === "/api/edge/ingest/push/gmail" && request.method === "POST") {
+      const expectedToken = String(this.env?.GMAIL_PUSH_VERIFICATION_TOKEN || this.env?.WORKSPACE_AUTH_SECRET || "").trim();
+      if (!expectedToken) {
+        return jsonRes({ error: "Push verification token not configured on worker." }, 503);
+      }
+      const authHdr = request.headers.get("Authorization") || "";
+      const bearer = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.replace(/^Bearer\s+/i, "").trim() : "";
+      const provided = bearer || request.headers.get("X-Webhook-Secret") || url.searchParams.get("token") || "";
+      if (!provided || !(await constantTimeEqual(provided, expectedToken))) {
+        return jsonRes({ error: "Invalid Gmail push verification token." }, 401);
+      }
+      const body = await request.json().catch(() => ({}));
+      const decoded = decodePubSubPushMessage(body);
+      if (!decoded.ok) return jsonRes({ error: decoded.error }, 400);
+      const pack = this.getActiveDomainPack("");
+      const statuses = this.getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots });
+      const matchedSlot = decoded.emailAddress
+        ? statuses.find((s) => s.connected && String(s.email || "").toLowerCase() === decoded.emailAddress)?.slot || ""
+        : "";
+      const out = await this.runWorkerEventIngestionPassAsync({
+        force: true,
+        targetSlot: matchedSlot,
+        providers: ["gmail"],
+        evaluateCues: false,
+      });
+      return jsonRes({ ok: true, slot: matchedSlot || "all", ...out }, 202);
+    }
+
+    if (pathname === "/api/edge/ingest/push/calendar" && request.method === "POST") {
+      const channelId = String(request.headers.get("x-goog-channel-id") || "").trim();
+      const channelToken = String(request.headers.get("x-goog-channel-token") || "").trim();
+      const resourceState = String(request.headers.get("x-goog-resource-state") || "").trim().toLowerCase();
+      if (!channelId || !channelToken) {
+        return jsonRes({ error: "Missing Calendar watch channel headers." }, 401);
+      }
+      const rows = this.sql
+        .exec("SELECT slot_id, watch_token_hash FROM ingestion_cursors WHERE provider = 'calendar' AND watch_channel_id = ?", channelId)
+        .toArray();
+      if (!rows.length || !rows[0].watch_token_hash || !(await constantTimeEqual(await this.sha256Hex(channelToken), rows[0].watch_token_hash))) {
+        return jsonRes({ error: "Invalid Calendar watch channel token." }, 401);
+      }
+      if (resourceState === "sync") {
+        return jsonRes({ ok: true, ack: "sync", slot: rows[0].slot_id }, 200);
+      }
+      const out = await this.runWorkerEventIngestionPassAsync({
+        force: true,
+        targetSlot: rows[0].slot_id,
+        providers: ["calendar"],
+        evaluateCues: false,
+      });
+      return jsonRes({ ok: true, slot: rows[0].slot_id, ...out }, 202);
     }
 
     // Web Push VAPID & Subscription endpoints
@@ -10212,15 +12128,29 @@ export class WorkspaceDO {
       const query = String(body.query || "").trim();
       const candidates = Array.isArray(body.candidates) ? body.candidates : [];
       if (!query || !candidates.length) return jsonRes({ ok: true, candidates, used: false });
-      const dual = buildDualOrderFilterPayloads(query, candidates.slice(0, 8), { intent: body.intent || "search" });
+      const pool = candidates.slice(0, 8);
+      const dualGate = shouldRunDualOrderFilter(pool, { forceDualOrder: body.forceDualOrder === true });
+      if (!dualGate.runFilter) {
+        return jsonRes({ ok: true, candidates, used: false, reason: dualGate.reason });
+      }
+      const dual = buildDualOrderFilterPayloads(query, pool, { intent: body.intent || "search" });
+      if (!dualGate.dualOrder) {
+        const fwd = await this.callWorkerGeminiJson({
+          prompt: dual.forward.prompt,
+          responseSchema: dual.forward.responseSchema,
+          thinkingLevel: dualGate.thinkingLevel,
+        }).catch(() => null);
+        if (!fwd?.parsed) return jsonRes({ ok: true, candidates, used: false });
+        return jsonRes({ ok: true, candidates: fuseDualOrderFilterVerdicts(candidates, fwd.parsed, null), used: true, dualOrder: false });
+      }
       const [fwd, rev] = await Promise.allSettled([
-        this.callWorkerGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema }),
-        this.callWorkerGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema }),
+        this.callWorkerGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, thinkingLevel: dualGate.thinkingLevel }),
+        this.callWorkerGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema, thinkingLevel: dualGate.thinkingLevel }),
       ]);
       const fwdParsed = fwd.status === "fulfilled" ? fwd.value?.parsed : null;
       const revParsed = rev.status === "fulfilled" ? rev.value?.parsed : null;
       if (!fwdParsed && !revParsed) return jsonRes({ ok: true, candidates, used: false });
-      return jsonRes({ ok: true, candidates: fuseDualOrderFilterVerdicts(candidates, fwdParsed, revParsed), used: true });
+      return jsonRes({ ok: true, candidates: fuseDualOrderFilterVerdicts(candidates, fwdParsed, revParsed), used: true, dualOrder: Boolean(fwdParsed && revParsed) });
     }
 
     if (pathname === "/api/edge/workspace/schedule-digest" && (request.method === "GET" || request.method === "POST")) {
@@ -10241,30 +12171,8 @@ export class WorkspaceDO {
       }
       const raw = await request.json().catch(() => ({}));
       const nowIso = new Date().toISOString();
-      const safeDigest = {
-        version: Number(raw?.version || 1),
-        updatedAt: nowIso,
-        slots: raw?.slots && typeof raw.slots === "object"
-          ? Object.fromEntries(
-              Object.entries(raw.slots).map(([k, v]) => [
-                String(k).slice(0, 24),
-                { label: String(v?.label || k).slice(0, 40), email: String(v?.email || "").slice(0, 120), connected: Boolean(v?.connected) },
-              ])
-            )
-          : {},
-        upcomingEvents: Array.isArray(raw?.upcomingEvents) ? raw.upcomingEvents.slice(0, 12) : [],
-        dueTasks: Array.isArray(raw?.dueTasks) ? raw.dueTasks.slice(0, 12) : [],
-        examAlerts: Array.isArray(raw?.examAlerts) ? raw.examAlerts.slice(0, 10) : [],
-        weakTopics: Array.isArray(raw?.weakTopics) ? raw.weakTopics.slice(0, 8) : [],
-      };
-      const serialized = JSON.stringify(safeDigest);
-      this.setMeta("scheduleDigestJson", serialized, nowIso);
-      await callB2Vault(this.env, "workspace/schedule_digest.json", {
-        method: "PUT",
-        body: serialized,
-        contentType: "application/json; charset=utf-8",
-      }).catch(() => null);
-      return jsonRes({ ok: true, updatedAt: nowIso });
+      const saved = await this.saveScheduleDigestPayload(raw, nowIso);
+      return jsonRes({ ok: true, updatedAt: saved.updatedAt });
     }
 
     if (pathname === "/api/edge/domain-packs" && request.method === "GET") {
@@ -10980,7 +12888,11 @@ export default {
         "/api/edge/auth/passkey/login-options",
         "/api/edge/auth/passkey/login-verify",
       ]);
-      const isPublicWebhook = /^\/api\/edge\/webhooks\/[a-zA-Z0-9_-]{4,48}$/.test(pathname);
+      const isPublicWebhook =
+        /^\/api\/edge\/webhooks\/[a-zA-Z0-9_-]{4,48}$/.test(pathname) ||
+        /^\/api\/edge\/(?:proactive\/)?ingest\/(?:webhooks|webhook)\/[a-zA-Z0-9_-]{3,48}$/.test(pathname) ||
+        pathname === "/api/edge/ingest/push/gmail" ||
+        pathname === "/api/edge/ingest/push/calendar";
 
       const isPushResolveRoute =
         request.method === "POST" &&

@@ -2587,4 +2587,227 @@ test("Worker 1 DO: delegates browser extract, interactive step (value/submitConf
   assert.equal(agentStepCall.body.sessionId, "sess-remote-9");
 });
 
+test("Worker DO parity: append-only routine_runs, specialist targetRole, knowledge-graph routes, Tier-1 rotated triage, and dual-order filter gate", async () => {
+  const seenGeminiCalls = [];
+  const { env, doInstance, flush } = createTestHarness({
+    geminiHandler: async (url, init) => {
+      const body = JSON.parse(init?.body || "{}");
+      const urlStr = String(url);
+      seenGeminiCalls.push({ url: urlStr, body });
+
+      const promptText = String(body?.contents?.[0]?.parts?.[0]?.text || "");
+      const isTriage = promptText.includes("Tier-1") || promptText.includes("Canonical Ingested Event") || Boolean(body?.generationConfig?.responseSchema?.properties?.verdict);
+
+      // Tier-1 Flash-Lite triage: fail Key 1 with 429, rotate to Key 2
+      if (isTriage && urlStr.includes("gemini-3.5-flash-lite")) {
+        if (urlStr.includes("AIzaTestKeyPrimary")) {
+          return new Response(JSON.stringify({ error: { message: "Rate limit 429" } }), { status: 429 });
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        verdict: "ESCALATE",
+                        urgency: "high",
+                        suggestedRole: "reasoning",
+                        expectedUtility: 0.89,
+                        confidence: 0.94,
+                        reason: "Puzzle pattern update detected",
+                        entities: [{ kind: "topic", name: "Floor Puzzle", relation: "updates" }],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      // Filter endpoint JSON response
+      if (body?.generationConfig?.responseMimeType === "application/json" || promptText.includes("candidate_id") || promptText.includes("relevance_score")) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [{ text: JSON.stringify({ keep_ids: ["d1"], drop_ids: [] }) }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      // Routine agent streaming reply
+      return makeSseResponse(["Specialist reasoning analysis complete."]);
+    },
+  });
+
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  // 1. Create specialist routine with targetRole=reasoning and trigger twice
+  const rtnRes = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/routines", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({
+          title: "Reasoning Puzzle Digest",
+          targetRole: "reasoning",
+          scheduleKind: "manual",
+          goalPrompt: "Audit seating arrangement mistakes.",
+          notifyMode: "always",
+        }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(rtnRes.ok, true);
+  assert.equal(rtnRes.routine.targetRole, "reasoning");
+  const rtnId = rtnRes.routine.id;
+
+  const run1 = await (
+    await worker.fetch(
+      new Request(`https://ai-kb.inikashx.workers.dev/api/edge/routines/${rtnId}/run`, {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({ overrideQuota: true }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(run1.ok, true);
+  assert.ok(run1.runId);
+  await flush();
+
+  const run2 = await (
+    await worker.fetch(
+      new Request(`https://ai-kb.inikashx.workers.dev/api/edge/routines/${rtnId}/run`, {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({ overrideQuota: true }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(run2.ok, true);
+  assert.ok(run2.runId && run2.runId !== run1.runId);
+  await flush();
+
+  const runsOut = await (
+    await worker.fetch(
+      new Request(`https://ai-kb.inikashx.workers.dev/api/edge/routines/${rtnId}/runs`, { headers: authHdr }),
+      env
+    )
+  ).json();
+  assert.equal(runsOut.ok, true);
+  assert.equal(runsOut.runs.length, 2);
+  assert.equal(runsOut.runs[0].targetRole, "reasoning");
+
+  const oneRun = await (
+    await worker.fetch(
+      new Request(`https://ai-kb.inikashx.workers.dev/api/edge/routines/${rtnId}/runs/${run1.runId}`, { headers: authHdr }),
+      env
+    )
+  ).json();
+  assert.equal(oneRun.ok, true);
+  assert.equal(oneRun.run.runId, run1.runId);
+  assert.match(oneRun.run.outputText, /Specialist reasoning analysis complete/);
+
+  // 2. Webhook ingestion runs Tier-1 Flash-Lite triage with key rotation and populates KG
+  const srcRes = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/proactive/ingest/sources", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({ label: "Reasoning Feed", subject: "Reasoning", defaultPriority: "high" }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(srcRes.ok, true);
+
+  const ingRes = await (
+    await worker.fetch(
+      new Request(`https://ai-kb.inikashx.workers.dev/api/edge/proactive/ingest/webhook/${srcRes.source.id}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${srcRes.webhookSecret}`,
+        },
+        body: JSON.stringify({
+          eventId: "wk-ev-1",
+          title: "New Floor Puzzle Variation",
+          summary: "Box + floor mixed puzzle spotted in Mains.",
+          urgency: "high",
+        }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(ingRes.ok, true);
+  assert.ok(seenGeminiCalls.filter(c => c.url.includes("gemini-3.5-flash-lite")).length >= 2);
+  assert.ok(doInstance.kgStore);
+
+  // 3. Knowledge Graph endpoints on Worker DO
+  const kgList = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/knowledge-graph", { headers: authHdr }),
+      env
+    )
+  ).json();
+  assert.equal(kgList.ok, true);
+  assert.ok(kgList.stats.entityCount >= 1);
+
+  const kgCons = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/knowledge-graph/consolidate", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({}),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(kgCons.ok, true);
+
+  // 4. Filter endpoint uses shouldRunDualOrderFilter: 2 low-risk candidates -> single-pass LOW thinking
+  const beforeFilterCalls = seenGeminiCalls.length;
+  const filtRes = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/filter", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({
+          query: "Monetary Policy",
+          candidates: [
+            { id: "d1", title: "Monetary Policy", rrf: 0.9, riskScore: 0 },
+            { id: "d2", title: "Fiscal Deficit", rrf: 0.7, riskScore: 0 },
+          ],
+        }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(filtRes.ok, true);
+  assert.equal(filtRes.used, true);
+  assert.equal(filtRes.dualOrder, false);
+  const filterGeminiCalls = seenGeminiCalls.slice(beforeFilterCalls);
+  assert.equal(filterGeminiCalls.length, 1);
+  assert.equal(filterGeminiCalls[0].body?.generationConfig?.thinkingConfig?.thinkingLevel, "LOW");
+});
+
+
 

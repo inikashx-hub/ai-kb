@@ -110,6 +110,7 @@ import {
   extractGeminiFunctionCalls,
   buildToolInstructionsSection,
   ROLE_ROUTING_ROLES,
+  SPECIALIST_ROLE_KEYS,
   ROUTABLE_TEXT_MODELS,
   DEFAULT_ROLE_ROUTING,
   ROLE_ROUTING_PRESETS,
@@ -247,6 +248,7 @@ import {
   parseNaturalLanguageSchedule,
   normalizeRoutineEventSource,
   normalizeRoutineRecord,
+  normalizeRoutineRunRecord,
   normalizeAllowedConnectors,
   validateEditedToolArgs,
   buildEditableToolFields,
@@ -6312,9 +6314,14 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     routinesUrl: `${base}/routines`,
     routineItemUrl: id => `${base}/routines/${encodeURIComponent(id)}`,
     routineRunUrl: id => `${base}/routines/${encodeURIComponent(id)}/run`,
+    routineRunsUrl: id => `${base}/routines/${encodeURIComponent(id)}/runs`,
+    routineRunItemUrl: (id, runId) => `${base}/routines/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`,
     routineWebhookSecretUrl: id => `${base}/routines/${encodeURIComponent(id)}/webhook-secret`,
     routineWebhookRotateUrl: id => `${base}/routines/${encodeURIComponent(id)}/webhook-secret/rotate`,
     webhookUrl: id => `${base}/webhooks/${encodeURIComponent(id)}`,
+    knowledgeGraphUrl: `${base}/knowledge-graph`,
+    knowledgeGraphResolveUrl: `${base}/knowledge-graph/resolve`,
+    knowledgeGraphConsolidateUrl: `${base}/knowledge-graph/consolidate`,
     sharesUrl: `${base}/shares`,
     shareDeleteUrl: token => `${base}/shares/${encodeURIComponent(token)}`,
     outboxUrl: `${base}/outbox`,
@@ -6835,7 +6842,7 @@ function renderTutorRoutingPopover() {
   if (pop) pop.classList.toggle("hidden", !tutorRoutingOpen);
   if (btn) btn.setAttribute("aria-expanded", tutorRoutingOpen ? "true" : "false");
 
-  ROLE_ROUTING_ROLES.forEach(role => {
+  [...ROLE_ROUTING_ROLES, ...SPECIALIST_ROLE_KEYS].forEach(role => {
     const modelSel = document.getElementById(`tutorRouteModel_${role}`);
     const depthSel = document.getElementById(`tutorRouteDepth_${role}`);
     if (!modelSel || !depthSel) return;
@@ -6845,7 +6852,8 @@ function renderTutorRoutingPopover() {
       depthSel.value = routing.filter.thinkingLevel;
       depthSel.disabled = !routing.filter.enabled;
     } else {
-      const cfg = routing[role];
+      const resolved = resolveRoleExecutionRoute(routing, role);
+      const cfg = routing[role] || { model: resolved.primaryModel, thinkingLevel: resolved.thinkingLevel };
       modelSel.value = cfg.model;
       depthSel.value = cfg.thinkingLevel;
       const meta = ROUTABLE_TEXT_MODELS.find(m => m.id === cfg.model);
@@ -7744,6 +7752,21 @@ function handleEdgeWsMessage(raw) {
 
   if (msg.type === "proactive_updated") {
     void refreshProactiveState();
+    if (advancedInspectorOpen || activeMode === "tasks") {
+      void refreshKnowledgeGraphState({ quiet: true });
+    }
+    return;
+  }
+
+  if (msg.type === "routine_run_settled" && msg.routineId) {
+    tutorRoutineRunsCache.delete(String(msg.routineId));
+    const activeThread = getTutorThreadsState().threads.find(t => t.id === getTutorThreadsState().activeId);
+    if (getRoutineIdForThread(activeThread) === String(msg.routineId)) {
+      void fetchRoutineRunsForThread(String(msg.routineId), { force: true });
+    }
+    if (activeMode === "tasks" || activeMode === "make") {
+      void refreshMakeRoutines();
+    }
     return;
   }
 
@@ -7751,6 +7774,9 @@ function handleEdgeWsMessage(raw) {
     void refreshIngestStatus();
     void refreshTasksOutbox();
     void refreshProactiveState();
+    if (advancedInspectorOpen || activeMode === "tasks") {
+      void refreshKnowledgeGraphState({ quiet: true });
+    }
     return;
   }
 
@@ -11826,16 +11852,25 @@ function renderTutorSidebar() {
       const turnCount = getActiveThreadNodes(th).length;
       const org = normalizeChatOrganization({}, th);
       btn.className = "tutor-thread-btn" + (th.id === activeId ? " active" : "") + (th.pinned ? " pinned" : "") + (th.unread && th.id !== activeId ? " unread" : "");
-      const statusTxt = th.role === "coordinator"
+      const roleBadgeText = th.role === "coordinator"
         ? (isBgJob ? "Coordinator · Bg Job" : "Coordinator")
-        : (isBgJob ? "Bg Job" : stMeta.shortLabel);
+        : (() => {
+            const specLabel = formatSpecialistRoleLabel(th.targetRole, "worker");
+            const baseSt = isBgJob ? "Bg Job" : stMeta.shortLabel;
+            const runPrefix = getRoutineIdForThread(th) && Number(th.runCount || 0) > 0
+              ? `Routine #${Number(th.runCount)} · `
+              : "";
+            return specLabel !== "Worker"
+              ? `${runPrefix}${specLabel} · ${baseSt}`
+              : `${runPrefix}${baseSt}`;
+          })();
       const pinMeta = th.pinned ? "Pinned · " : "";
       const orgPart = th.role !== "coordinator" && org.subject !== "General"
         ? ` · ${org.subject}${org.folder && org.folder !== "General" ? `/${org.folder}` : ""}`
         : (th.role !== "coordinator" && org.folder && org.folder !== "General" ? ` · ${org.folder}` : "");
       btn.innerHTML = `
         <span class="tutor-thread-title">${escapeHtml(th.title)}</span>
-        <span class="tutor-thread-meta tabular">${pinMeta}${escapeHtml(statusTxt)}${escapeHtml(orgPart)} · ${turnCount} msg${th.unread && th.id !== activeId ? " · New" : ""}</span>`;
+        <span class="tutor-thread-meta tabular">${pinMeta}${escapeHtml(roleBadgeText)}${escapeHtml(orgPart)} · ${turnCount} msg${th.unread && th.id !== activeId ? " · New" : ""}</span>`;
       btn.onclick = () => {
         if (th.unread) {
           th.unread = false;
@@ -14114,7 +14149,7 @@ function syncTutorComposerControls(thread) {
 
   const depthSel = document.getElementById("tutorDepthSelect");
   if (depthSel && thread) {
-    const activeRole = thread.role === "coordinator" ? "coordinator" : "worker";
+    const activeRole = thread.role === "coordinator" ? "coordinator" : (thread.targetRole || "worker");
     const activeRoute = resolveRoleExecutionRoute(loadRoleRouting(), activeRole);
     const meta = ROUTABLE_TEXT_MODELS.find(m => m.id === activeRoute.primaryModel);
     const supportsXHigh = meta ? meta.supportsXHigh : /^gemini-4-/i.test(activeRoute.primaryModel);
@@ -14124,7 +14159,7 @@ function syncTutorComposerControls(thread) {
       xhighOpt.textContent = supportsXHigh ? "Max (XHIGH)" : "Max (XHIGH · G4 only)";
     }
     depthSel.value = activeRoute.thinkingLevel;
-    depthSel.title = `${activeRole === "coordinator" ? "Coordinator" : "Worker"} depth (${activeRoute.primaryModel})`;
+    depthSel.title = `${formatSpecialistRoleLabel(activeRole)} depth (${activeRoute.primaryModel})`;
   }
   renderTutorRoutingPopover();
 
@@ -15139,9 +15174,12 @@ function renderTutorConversation() {
     const stMeta = THREAD_STATUS_META[effStatus] || THREAD_STATUS_META.idle;
     if (roleEl) {
       const parentThread = thread.parentId ? threads.find(t => t.id === thread.parentId) : null;
-      const rolePrefix = thread.role === "coordinator" ? "Coordinator" : "Worker";
+      const rolePrefix = formatSpecialistRoleLabel(thread.targetRole, thread.role);
       const statusLbl = isBgJob ? "Background Job Active" : stMeta.label;
-      roleEl.textContent = `${rolePrefix} · ${statusLbl}${parentThread ? ` · From ${parentThread.title.slice(0, 22)}` : ""}`;
+      const runInfo = getRoutineIdForThread(thread) && Number(thread.runCount || 0) > 0
+        ? ` · ${Number(thread.runCount)} runs`
+        : "";
+      roleEl.textContent = `${rolePrefix} · ${statusLbl}${runInfo}${parentThread ? ` · From ${parentThread.title.slice(0, 22)}` : ""}`;
       roleEl.className = "meta-tag " + (stMeta.tagClass || "accent");
     }
     if (thread.unread) {
@@ -15151,6 +15189,7 @@ function renderTutorConversation() {
   }
 
   syncTutorComposerControls(thread);
+  syncTutorRoutineRunSelector(thread);
   renderTutorBatchProgressBar();
   renderTutorWaitSteerBanner(thread);
   renderTutorSideDrawer(thread);
@@ -15165,7 +15204,11 @@ function renderTutorConversation() {
   const box = document.getElementById("tutorMessages");
   if (!box) return;
 
-  const activeNodes = thread ? getActiveThreadNodes(thread) : [];
+  const replayState = getRoutineArchiveReplayState(thread);
+  renderTutorRoutineArchiveBanner(thread, replayState);
+  const activeNodes = replayState.viewingArchived && replayState.nodes.length
+    ? replayState.nodes
+    : (thread ? getActiveThreadNodes(thread) : []);
   if (!thread || !activeNodes.length) {
     const isCoord = !thread || thread.role === "coordinator";
     const pack = getActiveDomainPack();
@@ -15219,8 +15262,8 @@ function renderTutorConversation() {
     card.className = `tutor-msg ${msg.role}${msg.isError ? " error" : ""}${msg.isSynthesis ? " synthesis" : ""}`;
 
     const roleLabel = msg.role === "user"
-      ? "YOU"
-      : (msg.isError ? "TUTOR NOTICE" : (msg.isSynthesis ? "COORDINATOR SYNTHESIS" : (thread.role === "coordinator" ? "COORDINATOR" : "WORKER TUTOR")));
+      ? (replayState.viewingArchived ? "ROUTINE PROMPT" : "YOU")
+      : (msg.isError ? "TUTOR NOTICE" : (msg.isSynthesis ? "COORDINATOR SYNTHESIS" : formatSpecialistRoleLabel(msg.targetRole || thread.targetRole, thread.role).toUpperCase()));
     const msgSources = msg.sources || tutorActiveSources;
     let bodyHtml = "";
     let trackTags = [];
@@ -15406,8 +15449,8 @@ function renderTutorConversation() {
       card.appendChild(pasteWrap);
     }
 
-    // Turn actions
-    if (!msg.isStreaming && !getRunningThreadIdSet().has(thread.id)) {
+    // Turn actions (suppressed during read-only historical routine run replay)
+    if (!replayState.viewingArchived && !msg.isStreaming && !getRunningThreadIdSet().has(thread.id)) {
       const actRow = document.createElement("div");
       actRow.className = "tutor-msg-actions";
 
@@ -19016,8 +19059,12 @@ function initAndRenderTutor() {
       depthSel.onchange = () => {
         const { threads, activeId } = getTutorThreadsState();
         const activeThread = threads.find(t => t.id === activeId) || threads[0];
-        const activeRole = activeThread?.role === "coordinator" ? "coordinator" : "worker";
+        const activeRole = activeThread?.role === "coordinator" ? "coordinator" : (activeThread?.targetRole || "worker");
         const routing = loadRoleRouting();
+        if (!routing[activeRole]) {
+          const resolved = resolveRoleExecutionRoute(routing, activeRole);
+          routing[activeRole] = { model: resolved.primaryModel, thinkingLevel: resolved.thinkingLevel };
+        }
         routing[activeRole].thinkingLevel = depthSel.value;
         saveRoleRouting(routing);
         syncTutorComposerControls(activeThread);
@@ -19702,7 +19749,7 @@ function initAndRenderTutor() {
         refreshTutorStatusSummary();
       };
     });
-    document.querySelectorAll("#tutorRoutingGrid select").forEach(sel => {
+    document.querySelectorAll("#tutorRoutingPopover select[data-route-role]").forEach(sel => {
       sel.onchange = () => {
         const role = sel.dataset.routeRole;
         const field = sel.dataset.routeField;
@@ -19715,7 +19762,11 @@ function initAndRenderTutor() {
             routing.filter.enabled = true;
             routing.filter.model = sel.value;
           }
-        } else if (routing[role]) {
+        } else {
+          if (!routing[role]) {
+            const resolved = resolveRoleExecutionRoute(routing, role);
+            routing[role] = { model: resolved.primaryModel, thinkingLevel: resolved.thinkingLevel };
+          }
           routing[role][field] = sel.value;
         }
         saveRoleRouting(routing);
@@ -20846,6 +20897,7 @@ let tasksWorkspacePreview = null; // { path, content, bytes }
 
 function openThreadInProjectMode(threadId) {
   if (!threadId) return;
+  tutorRoutineSelectedRunByThread.delete(threadId);
   const threads = loadProjectThreads();
   if (threads.some(t => t.id === threadId)) {
     saveProjectThreads(threads, threadId);
@@ -22296,6 +22348,7 @@ function openAdvancedInspector(tab = "proactivity", connectorId = "") {
     void refreshProactiveState();
     void refreshStandingRulesState();
     void refreshIngestStatus({ skipRender: false });
+    void refreshKnowledgeGraphState({ quiet: true });
   }
 }
 
@@ -22337,6 +22390,9 @@ function renderAdvancedInspectorDrawer() {
 
   if (advancedInspectorTab === "proactivity") {
     renderProactivePolicySection();
+    if (isEdgeAuthActive() && !edgeKnowledgeGraphState.loadedOnce && !edgeKnowledgeGraphState.loading) {
+      void refreshKnowledgeGraphState({ quiet: true });
+    }
   } else if (advancedInspectorTab === "security") {
     renderMcpSection();
     renderMcpInspectorDrawer();
@@ -22410,6 +22466,187 @@ let edgeWebhookCreatedBanner = null;
 let telemetrySyncTimer = null;
 let telemetrySyncInFlight = false;
 let proactiveReplayCache = new Map(); // id -> replay result
+let edgeKnowledgeGraphState = {
+  entities: [],
+  edges: [],
+  episodes: [],
+  stats: { entityCount: 0, edgeCount: 0, episodeCount: 0, quarantinedCount: 0, bySource: {} },
+  sourceFilter: "all",
+  searchQuery: "",
+  loading: false,
+  consolidating: false,
+  loadedOnce: false,
+};
+const tutorRoutineRunsCache = new Map();
+const tutorRoutineRunDetailCache = new Map();
+const tutorRoutineSelectedRunByThread = new Map();
+
+const SPECIALIST_ROLE_DISPLAY_MAP = {
+  coordinator: "Coordinator",
+  worker: "Worker",
+  quant: "Quant",
+  reasoning: "Reasoning",
+  english: "English",
+  synthesizer: "Synthesizer",
+  critic: "Critic",
+  side: "Side Q",
+};
+
+function formatSpecialistRoleLabel(rawRole = "", fallbackRole = "worker") {
+  const key = String(rawRole || fallbackRole || "worker").trim().toLowerCase();
+  if (!key) return "Worker";
+  if (SPECIALIST_ROLE_DISPLAY_MAP[key]) return SPECIALIST_ROLE_DISPLAY_MAP[key];
+  return key.replace(/[-_]+/g, " ").replace(/\b[a-z]/g, c => c.toUpperCase());
+}
+
+function getRoutineIdForThread(thread) {
+  if (!thread) return "";
+  if (thread.routineId) return String(thread.routineId).trim();
+  const id = String(thread.id || "");
+  return id.startsWith("routine-") ? id.slice("routine-".length) : "";
+}
+
+async function fetchRoutineRunsForThread(routineId, { force = false } = {}) {
+  const cleanId = String(routineId || "").trim();
+  if (!cleanId || !isEdgeAuthActive()) return;
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.routineRunsUrl) return;
+  const cached = tutorRoutineRunsCache.get(cleanId);
+  if (!force && cached && (cached.loading || (Date.now() - cached.loadedAtMs < 15000))) return;
+  tutorRoutineRunsCache.set(cleanId, { runs: cached?.runs || [], loadedAtMs: cached?.loadedAtMs || 0, loading: true });
+  try {
+    const res = await edgeFetchJson(`${endpoints.routineRunsUrl(cleanId)}?limit=40`);
+    const runs = res.ok && Array.isArray(res.data?.runs)
+      ? res.data.runs.map(r => normalizeRoutineRunRecord(r))
+      : (cached?.runs || []);
+    tutorRoutineRunsCache.set(cleanId, { runs, loadedAtMs: Date.now(), loading: false });
+    const { threads, activeId } = getTutorThreadsState();
+    const active = threads.find(t => t.id === activeId);
+    if (getRoutineIdForThread(active) === cleanId) {
+      syncTutorRoutineRunSelector(active);
+      renderTutorRoutineArchiveBanner(active, getRoutineArchiveReplayState(active));
+    }
+  } catch {
+    tutorRoutineRunsCache.set(cleanId, { runs: cached?.runs || [], loadedAtMs: Date.now(), loading: false });
+  }
+}
+
+async function selectRoutineRunForThread(thread, runId = "") {
+  if (!thread) return;
+  const cleanRunId = String(runId || "").trim();
+  if (!cleanRunId) {
+    tutorRoutineSelectedRunByThread.delete(thread.id);
+    renderTutorConversation();
+    return;
+  }
+  tutorRoutineSelectedRunByThread.set(thread.id, cleanRunId);
+  const routineId = getRoutineIdForThread(thread);
+  const cacheKey = `${routineId}::${cleanRunId}`;
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (routineId && !tutorRoutineRunDetailCache.has(cacheKey) && isEdgeAuthActive() && endpoints?.routineRunItemUrl) {
+    try {
+      const res = await edgeFetchJson(endpoints.routineRunItemUrl(routineId, cleanRunId));
+      if (res.ok && res.data?.run) {
+        tutorRoutineRunDetailCache.set(cacheKey, normalizeRoutineRunRecord(res.data.run));
+      }
+    } catch {}
+  }
+  renderTutorConversation();
+}
+
+function syncTutorRoutineRunSelector(thread) {
+  const sel = document.getElementById("tutorRoutineRunSelect");
+  if (!sel) return;
+  const routineId = getRoutineIdForThread(thread);
+  if (!routineId || !isEdgeAuthActive()) {
+    sel.classList.add("hidden");
+    sel.innerHTML = "";
+    return;
+  }
+  sel.classList.remove("hidden");
+  const entry = tutorRoutineRunsCache.get(routineId);
+  if (!entry) {
+    void fetchRoutineRunsForThread(routineId);
+  }
+  const runs = Array.isArray(entry?.runs) ? entry.runs : [];
+  const selected = tutorRoutineSelectedRunByThread.get(thread.id) || "";
+  const totalCount = Math.max(runs.length, Number(thread?.runCount || 0));
+  sel.innerHTML = "";
+  const latestOpt = document.createElement("option");
+  latestOpt.value = "";
+  latestOpt.textContent = totalCount > 0 ? `Latest Run (#${totalCount})` : "Latest Run";
+  sel.appendChild(latestOpt);
+  runs.forEach((run, idx) => {
+    const opt = document.createElement("option");
+    opt.value = run.runId;
+    const runNum = Math.max(1, totalCount - idx);
+    const ts = run.startedAtMs ? new Date(Number(run.startedAtMs)).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    const roleLbl = formatSpecialistRoleLabel(run.targetRole || thread.targetRole, "worker");
+    opt.textContent = `#${runNum} · ${ts || "run"} · ${roleLbl} · ${run.status || "done"}`;
+    sel.appendChild(opt);
+  });
+  sel.value = runs.some(r => r.runId === selected) ? selected : "";
+  sel.onchange = () => void selectRoutineRunForThread(thread, sel.value);
+}
+
+function getRoutineArchiveReplayState(thread) {
+  const routineId = getRoutineIdForThread(thread);
+  if (!routineId) return { viewingArchived: false, run: null, nodes: [] };
+  const selectedId = tutorRoutineSelectedRunByThread.get(thread.id) || "";
+  if (!selectedId) return { viewingArchived: false, run: null, nodes: [] };
+  const runs = tutorRoutineRunsCache.get(routineId)?.runs || [];
+  const latestRunId = thread?.latestRunId || runs[0]?.runId || "";
+  if (!selectedId || (latestRunId && selectedId === latestRunId && runs[0]?.runId === latestRunId && tutorRoutineSelectedRunByThread.get(thread.id) === "")) {
+    return { viewingArchived: false, run: null, nodes: [] };
+  }
+  const run = tutorRoutineRunDetailCache.get(`${routineId}::${selectedId}`) || runs.find(r => r.runId === selectedId) || null;
+  if (!run) return { viewingArchived: false, run: null, nodes: [] };
+  const nodes = [];
+  if (run.promptText) {
+    nodes.push({
+      id: `arch-u-${run.runId}`,
+      role: "user",
+      text: run.promptText,
+      isStreaming: false,
+      isError: false,
+    });
+  }
+  nodes.push({
+    id: `arch-m-${run.runId}`,
+    role: "model",
+    targetRole: run.targetRole || thread.targetRole || "worker",
+    text: run.outputText || (run.error ? `Run failed: ${run.error}` : "(No recorded output for this archived run)"),
+    isStreaming: false,
+    isError: run.status === "failed" || Boolean(run.error),
+    modelUsed: run.modelUsed || "",
+    toolCalls: Array.isArray(run.toolCalls) ? run.toolCalls : [],
+  });
+  return { viewingArchived: true, run, nodes };
+}
+
+function renderTutorRoutineArchiveBanner(thread, replayState) {
+  const banner = document.getElementById("tutorRoutineArchiveBanner");
+  if (!banner) return;
+  if (!replayState?.viewingArchived || !replayState.run) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    return;
+  }
+  const run = replayState.run;
+  const ts = run.startedAtMs ? new Date(Number(run.startedAtMs)).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  const roleLbl = formatSpecialistRoleLabel(run.targetRole || thread?.targetRole, "worker");
+  banner.classList.remove("hidden");
+  banner.innerHTML = `
+    <div class="tutor-archive-banner-meta tabular">
+      <strong>Archived Run Replay (Read-Only)</strong>
+      <span>${escapeHtml(ts || run.runId)} · ${escapeHtml(roleLbl)} · ${escapeHtml(run.status || "done")}${run.modelUsed ? ` · ${escapeHtml(run.modelUsed)}` : ""}</span>
+    </div>
+    <button type="button" class="batch-btn" id="tutorReturnLatestRunBtn">Return to Latest Run</button>`;
+  const retBtn = document.getElementById("tutorReturnLatestRunBtn");
+  if (retBtn) {
+    retBtn.onclick = () => void selectRoutineRunForThread(thread, "");
+  }
+}
 
 function loadLocalProactiveCalibration() {
   try {
@@ -22958,6 +23195,8 @@ function renderProactivePolicySection() {
             <div class="duet-card-meta-line proactive-meta-line tabular">
               <span class="duet-status-text ${decCls}">${escapeHtml(entry.decision)}</span>
               <span>Focus: ${escapeHtml(entry.focusState)}</span>
+              ${entry.triageModel ? `<span>Triage: ${escapeHtml(entry.triageModel)}${entry.triageVerdict ? ` (${escapeHtml(entry.triageVerdict)})` : ""}</span>` : ""}
+              ${entry.targetRole ? `<span>Role: ${escapeHtml(formatSpecialistRoleLabel(entry.targetRole))}</span>` : ""}
               <span>Net: ${Number(entry.netValue).toFixed(2)} (Util ${Number(entry.expectedUtility).toFixed(2)} - Cost ${Number(entry.interruptionCost).toFixed(2)} - Wait ${Number(entry.optionValueOfWaiting).toFixed(2)})</span>
               ${timeStr ? `<span>${escapeHtml(timeStr)}</span>` : ""}
             </div>
@@ -22969,6 +23208,7 @@ function renderProactivePolicySection() {
   }
 
   renderEventIngestionSection();
+  renderKnowledgeGraphSection();
 }
 
 function setTasksWebhookFormNotice(msg = "", kind = "info") {
@@ -23257,11 +23497,208 @@ function renderEventIngestionSection() {
               <span class="duet-status-text ${decCls}">${escapeHtml(ev.decision || "EVALUATED")}</span>
               <span>Source: ${escapeHtml(ev.sourceKind || "webhook_event")}</span>
               <span>Urgency: ${escapeHtml(ev.urgency || "normal")}</span>
+              ${ev.triageModel ? `<span>Triage: ${escapeHtml(ev.triageModel)}${ev.triageVerdict ? ` · ${escapeHtml(ev.triageVerdict)}` : ""}</span>` : ""}
               ${timeTxt ? `<span>${escapeHtml(timeTxt)}</span>` : ""}
             </div>
             ${ev.summary ? `<div class="meta proactive-card-sub">${escapeHtml(ev.summary)}</div>` : ""}
           </div>`;
         eventsRoot.appendChild(card);
+      });
+    }
+  }
+}
+
+function setTasksKgNotice(msg = "", kind = "info") {
+  const el = document.getElementById("tasksKgNotice");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+async function refreshKnowledgeGraphState({ quiet = false } = {}) {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.knowledgeGraphUrl) {
+    renderKnowledgeGraphSection();
+    return;
+  }
+  edgeKnowledgeGraphState.loading = true;
+  if (!quiet) renderKnowledgeGraphSection();
+  try {
+    const qs = new URLSearchParams({
+      sourceKind: edgeKnowledgeGraphState.sourceFilter || "all",
+      q: edgeKnowledgeGraphState.searchQuery || "",
+      limit: "40",
+    });
+    const res = await edgeFetchJson(`${endpoints.knowledgeGraphUrl}?${qs.toString()}`);
+    if (res.ok && res.data?.ok) {
+      edgeKnowledgeGraphState.entities = Array.isArray(res.data.entities) ? res.data.entities : [];
+      edgeKnowledgeGraphState.edges = Array.isArray(res.data.edges) ? res.data.edges : [];
+      edgeKnowledgeGraphState.episodes = Array.isArray(res.data.episodes) ? res.data.episodes : [];
+      if (res.data.stats) edgeKnowledgeGraphState.stats = res.data.stats;
+      edgeKnowledgeGraphState.loadedOnce = true;
+    }
+  } catch (err) {
+    if (!quiet) setTasksKgNotice(err?.message || "Failed to refresh knowledge graph.", "err");
+  } finally {
+    edgeKnowledgeGraphState.loading = false;
+    if (activeMode === "tasks" || advancedInspectorOpen) renderKnowledgeGraphSection();
+  }
+}
+
+async function consolidateKnowledgeGraphNow() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive()) {
+    setTasksKgNotice("Sign in first to consolidate workspace memory.", "err");
+    openAuthWorkspaceModal();
+    return;
+  }
+  if (!endpoints?.knowledgeGraphConsolidateUrl || edgeKnowledgeGraphState.consolidating) return;
+  edgeKnowledgeGraphState.consolidating = true;
+  renderKnowledgeGraphSection();
+  setTasksKgNotice("Consolidating cross-session knowledge graph...", "info");
+  try {
+    const res = await edgeFetchJson(endpoints.knowledgeGraphConsolidateUrl, { method: "POST" });
+    if (!res.ok || !res.data?.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    edgeKnowledgeGraphState.entities = Array.isArray(res.data.entities) ? res.data.entities : edgeKnowledgeGraphState.entities;
+    edgeKnowledgeGraphState.edges = Array.isArray(res.data.edges) ? res.data.edges : edgeKnowledgeGraphState.edges;
+    edgeKnowledgeGraphState.episodes = Array.isArray(res.data.episodes) ? res.data.episodes : edgeKnowledgeGraphState.episodes;
+    if (res.data.stats) edgeKnowledgeGraphState.stats = res.data.stats;
+    edgeKnowledgeGraphState.loadedOnce = true;
+    setTasksKgNotice("Knowledge graph consolidated and projected to shared memory.", "ok");
+    await refreshProactiveState();
+  } catch (err) {
+    setTasksKgNotice(err?.message || "Knowledge graph consolidation failed.", "err");
+  } finally {
+    edgeKnowledgeGraphState.consolidating = false;
+    renderKnowledgeGraphSection();
+  }
+}
+
+async function resolveKnowledgeGraphEpisodeAction(episodeId, action = "approve") {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.knowledgeGraphResolveUrl || !episodeId) return;
+  try {
+    const res = await edgeFetchJson(endpoints.knowledgeGraphResolveUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ episodeId, action }),
+    });
+    if (!res.ok || !res.data?.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    setTasksKgNotice(action === "discard" ? "Quarantined memory discarded." : "Episode approved and promoted to shared memory.", "ok");
+    await refreshKnowledgeGraphState({ quiet: true });
+    await refreshProactiveState();
+  } catch (err) {
+    setTasksKgNotice(err?.message || "Failed to resolve episode.", "err");
+  }
+}
+
+function renderKnowledgeGraphSection() {
+  const metaEl = document.getElementById("tasksKgSummaryMeta");
+  const episodesRoot = document.getElementById("tasksKgEpisodesList");
+  const entitiesRoot = document.getElementById("tasksKgEntitiesList");
+  const consolidateBtn = document.getElementById("tasksKgConsolidateBtn");
+  const refreshBtn = document.getElementById("tasksKgRefreshBtn");
+
+  const stats = edgeKnowledgeGraphState.stats || {};
+  if (metaEl) {
+    metaEl.textContent = `Entities: ${Number(stats.entityCount || 0)} · Relations: ${Number(stats.edgeCount || 0)} · Episodes: ${Number(stats.episodeCount || 0)} · Quarantined: ${Number(stats.quarantinedCount || 0)}`;
+  }
+  if (consolidateBtn) {
+    consolidateBtn.disabled = Boolean(edgeKnowledgeGraphState.consolidating);
+    consolidateBtn.textContent = edgeKnowledgeGraphState.consolidating ? "Consolidating..." : "Consolidate Now";
+  }
+  if (refreshBtn) {
+    refreshBtn.disabled = Boolean(edgeKnowledgeGraphState.loading);
+  }
+  document.querySelectorAll("#tasksKgSourceFilters [data-kg-source]").forEach(btn => {
+    const active = (btn.dataset.kgSource || "all") === (edgeKnowledgeGraphState.sourceFilter || "all");
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+
+  if (episodesRoot) {
+    episodesRoot.innerHTML = "";
+    const eps = Array.isArray(edgeKnowledgeGraphState.episodes) ? edgeKnowledgeGraphState.episodes : [];
+    if (!isEdgeAuthActive()) {
+      episodesRoot.innerHTML = `<div class="card meta">Sign in to inspect unified memory episodes across chats, tracker logs, docs, Gmail, Calendar, and browser sessions.</div>`;
+    } else if (!eps.length) {
+      episodesRoot.innerHTML = `<div class="card meta">No knowledge episodes matched the current filter. Run a chat turn, tracker sync, or click <strong>Consolidate Now</strong>.</div>`;
+    } else {
+      eps.slice(0, 15).forEach(ep => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const isQ = ep.taintStatus === "quarantined";
+        const stCls = isQ ? "err" : "ok";
+        const ts = ep.occurredAtMs ? formatNotificationTimeLabel(new Date(Number(ep.occurredAtMs)).toISOString()) : "";
+        card.innerHTML = `
+          <div class="row proactive-card-row">
+            <div class="proactive-card-main">
+              <strong>${escapeHtml(ep.title || "Memory Episode")}</strong>
+              <div class="duet-card-meta-line proactive-meta-line tabular">
+                <span class="duet-status-text ${stCls}">${escapeHtml(String(ep.taintStatus || "approved").toUpperCase())}</span>
+                <span>Source: ${escapeHtml(ep.sourceKind || "chat")}</span>
+                ${ep.sourceRef ? `<span>Ref: ${escapeHtml(ep.sourceRef)}</span>` : ""}
+                ${ts ? `<span>${escapeHtml(ts)}</span>` : ""}
+              </div>
+              <div class="meta proactive-card-sub">${escapeHtml(ep.summary || "")}</div>
+              ${isQ && ep.taintedReason ? `<div class="meta err-txt proactive-card-sub">Quarantine: ${escapeHtml(ep.taintedReason)}</div>` : ""}
+            </div>
+            ${isQ ? `<div class="btns" data-role="actions"></div>` : ""}
+          </div>`;
+        if (isQ) {
+          const actions = card.querySelector('[data-role="actions"]');
+          const approveBtn = document.createElement("button");
+          approveBtn.type = "button";
+          approveBtn.className = "good-btn";
+          approveBtn.textContent = "Approve";
+          approveBtn.onclick = () => void resolveKnowledgeGraphEpisodeAction(ep.id, "approve");
+          const discardBtn = document.createElement("button");
+          discardBtn.type = "button";
+          discardBtn.className = "rec-btn";
+          discardBtn.textContent = "Discard";
+          discardBtn.onclick = () => void resolveKnowledgeGraphEpisodeAction(ep.id, "discard");
+          actions.appendChild(approveBtn);
+          actions.appendChild(discardBtn);
+        }
+        episodesRoot.appendChild(card);
+      });
+    }
+  }
+
+  if (entitiesRoot) {
+    entitiesRoot.innerHTML = "";
+    const ents = Array.isArray(edgeKnowledgeGraphState.entities) ? edgeKnowledgeGraphState.entities : [];
+    const edges = Array.isArray(edgeKnowledgeGraphState.edges) ? edgeKnowledgeGraphState.edges : [];
+    if (!isEdgeAuthActive()) {
+      entitiesRoot.innerHTML = `<div class="card meta">Sign in to view extracted graph entities and cross-session relationships.</div>`;
+    } else if (!ents.length) {
+      entitiesRoot.innerHTML = `<div class="card meta">No graph entities recorded yet for this filter.</div>`;
+    } else {
+      ents.slice(0, 15).forEach(ent => {
+        const linked = edges
+          .filter(ed => ed.fromKey === ent.key || ed.toKey === ent.key)
+          .slice(0, 3)
+          .map(ed => `${ed.relation} -> ${ed.fromKey === ent.key ? ed.toKey : ed.fromKey}`);
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div>
+            <strong>${escapeHtml(ent.label || ent.key)}</strong>
+            <div class="duet-card-meta-line proactive-meta-line tabular">
+              <span>${escapeHtml(ent.type || "topic")}</span>
+              <span>Source: ${escapeHtml(ent.sourceKind || "chat")}</span>
+              <span>Mentions: ${Number(ent.mentionCount || 1)}</span>
+              <span>Salience: ${Number(ent.salience || 0).toFixed(2)}</span>
+            </div>
+            ${ent.summary ? `<div class="meta proactive-card-sub">${escapeHtml(ent.summary)}</div>` : ""}
+            ${linked.length ? `<div class="meta proactive-card-sub tabular">${escapeHtml(linked.join(" · "))}</div>` : ""}
+          </div>`;
+        entitiesRoot.appendChild(card);
       });
     }
   }
@@ -23436,6 +23873,27 @@ function initProactivePolicyBindings() {
   if (nudgeOutbox) nudgeOutbox.onclick = () => void handleProactiveNudgeAction("deferred");
   const nudgeDismiss = document.getElementById("proactiveNudgeDismissBtn");
   if (nudgeDismiss) nudgeDismiss.onclick = () => void handleProactiveNudgeAction("dismissed");
+
+  const kgRefreshBtn = document.getElementById("tasksKgRefreshBtn");
+  if (kgRefreshBtn) kgRefreshBtn.onclick = () => void refreshKnowledgeGraphState({ quiet: false });
+  const kgConsolidateBtn = document.getElementById("tasksKgConsolidateBtn");
+  if (kgConsolidateBtn) kgConsolidateBtn.onclick = () => void consolidateKnowledgeGraphNow();
+  document.querySelectorAll("#tasksKgSourceFilters [data-kg-source]").forEach(btn => {
+    btn.onclick = () => {
+      edgeKnowledgeGraphState.sourceFilter = btn.dataset.kgSource || "all";
+      renderKnowledgeGraphSection();
+      void refreshKnowledgeGraphState({ quiet: true });
+    };
+  });
+  const kgSearchInp = document.getElementById("tasksKgSearchInput");
+  if (kgSearchInp) {
+    let kgSearchDebounce = null;
+    kgSearchInp.addEventListener("input", () => {
+      edgeKnowledgeGraphState.searchQuery = kgSearchInp.value || "";
+      if (kgSearchDebounce) clearTimeout(kgSearchDebounce);
+      kgSearchDebounce = setTimeout(() => void refreshKnowledgeGraphState({ quiet: true }), 180);
+    });
+  }
 }
 
 function initAndRenderTasks() {
@@ -24176,7 +24634,8 @@ function renderTasksRoutinesList() {
           <div class="duet-card-meta-line tabular">
             <span class="duet-status-text ${r.enabled ? "ok" : ""}">${r.enabled ? "ENABLED" : "PAUSED"}</span>
             · ${escapeHtml(r.scheduleKind)}${evDesc ? ` (${escapeHtml(evDesc)})` : ""}
-            · Role: ${escapeHtml(r.targetRole)}
+            · Role: ${escapeHtml(formatSpecialistRoleLabel(r.targetRole, "coordinator"))}
+            ${Number(r.runCount || 0) > 0 ? `· Runs: ${Number(r.runCount)}` : ""}
             · ${escapeHtml(scopeTxt)}
             · Notify: ${escapeHtml(r.notifyMode)}
             · ${escapeHtml(nextStr)}

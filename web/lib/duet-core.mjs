@@ -1210,6 +1210,75 @@ export function computeNextRoutineRunMs(routine, nowMs = Date.now()) {
   return targetUtcMs;
 }
 
+export const SPECIALIST_THREAD_ROLES = [
+  'quant',
+  'reasoning',
+  'english',
+  'synthesizer',
+  'critic',
+];
+
+const BUILT_IN_THREAD_ROLES = new Set(['coordinator', 'worker', ...SPECIALIST_THREAD_ROLES]);
+
+export function resolveRoutineTargetRole(rawRole = 'worker', { defaultRole = 'worker', allowSide = false } = {}) {
+  const clean = String(rawRole || '').trim().toLowerCase();
+  if (allowSide && clean === 'side') return 'side';
+  if (BUILT_IN_THREAD_ROLES.has(clean)) return clean;
+  if (/^[a-z][a-z0-9_-]{1,31}$/.test(clean) && clean !== 'side') return clean;
+  return BUILT_IN_THREAD_ROLES.has(defaultRole) ? defaultRole : 'worker';
+}
+
+export function normalizeRoutineRunRecord(raw = {}, nowMs = Date.now()) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const runId = String(src.runId || src.run_id || `rrun_${randomTokenBase64Url(6)}`)
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 64);
+  const routineId = String(src.routineId || src.routine_id || '')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 64);
+  const threadId = String(src.threadId || src.thread_id || (routineId ? `routine-${routineId}` : '')).slice(0, 96);
+  const targetRole = resolveRoutineTargetRole(src.targetRole || src.target_role || 'worker');
+  const rawStatus = String(src.status || 'running').trim().toLowerCase();
+  const status = ['running', 'completed', 'failed', 'abstained', 'waiting_approval'].includes(rawStatus)
+    ? rawStatus
+    : 'running';
+  const startedAtMs = Number(src.startedAtMs || src.started_at_ms) || Date.parse(src.startedAt || src.started_at || '') || nowMs;
+  const finishedAtMs = Number(src.finishedAtMs || src.finished_at_ms) || Date.parse(src.finishedAt || src.finished_at || '') || 0;
+  const durationMs = finishedAtMs > 0 && startedAtMs > 0
+    ? Math.max(0, finishedAtMs - startedAtMs)
+    : Math.max(0, Number(src.durationMs ?? src.duration_ms ?? 0) || 0);
+  let toolCalls = [];
+  if (Array.isArray(src.toolCalls)) {
+    toolCalls = src.toolCalls;
+  } else if (typeof src.toolCallsJson === 'string' && src.toolCallsJson.trim()) {
+    try { toolCalls = JSON.parse(src.toolCallsJson); } catch {}
+  } else if (typeof src.tool_calls_json === 'string' && src.tool_calls_json.trim()) {
+    try { toolCalls = JSON.parse(src.tool_calls_json); } catch {}
+  }
+  const outputText = String(src.outputText ?? src.output_text ?? '').slice(0, 48_000);
+  return {
+    runId: runId || `rrun_${nowMs.toString(36)}`,
+    routineId,
+    threadId,
+    targetRole,
+    jobId: String(src.jobId || src.job_id || '').slice(0, 80),
+    triggerSource: String(src.triggerSource || src.trigger_source || 'schedule').slice(0, 48),
+    status,
+    startedAt: String(src.startedAt || src.started_at || new Date(startedAtMs).toISOString()),
+    startedAtMs,
+    finishedAt: finishedAtMs > 0 ? new Date(finishedAtMs).toISOString() : String(src.finishedAt || src.finished_at || ''),
+    finishedAtMs,
+    durationMs,
+    modelUsed: String(src.modelUsed || src.model_used || '').slice(0, 80),
+    summary: String(src.summary || outputText.slice(0, 260) || '').replace(/\s+/g, ' ').trim().slice(0, 280),
+    outputText,
+    toolCalls: Array.isArray(toolCalls) ? toolCalls.slice(0, 32) : [],
+    findingsHash: String(src.findingsHash || src.findings_hash || '').slice(0, 80),
+    deliveryStatus: String(src.deliveryStatus || src.delivery_status || 'pending').slice(0, 32),
+    error: String(src.error || '').slice(0, 400),
+  };
+}
+
 export function normalizeRoutineRecord(input, nowMs = Date.now(), opts = {}) {
   const id = String(input?.id || `rtn_${randomTokenBase64Url(6)}`)
     .replace(/[^a-zA-Z0-9_-]/g, '')
@@ -1236,11 +1305,7 @@ export function normalizeRoutineRecord(input, nowMs = Date.now(), opts = {}) {
   const timezoneOffsetMin = Number.isFinite(Number(input?.timezoneOffsetMin))
     ? Math.max(-720, Math.min(840, Math.trunc(Number(input.timezoneOffsetMin))))
     : 330;
-  const rawRole = String(input?.targetRole || '').trim().toLowerCase();
-  const builtInRoles = new Set(['coordinator', 'worker', 'quant', 'reasoning', 'english', 'synthesizer', 'critic']);
-  const targetRole = builtInRoles.has(rawRole) || /^[a-z][a-z0-9_-]{1,31}$/.test(rawRole)
-    ? rawRole
-    : 'coordinator';
+  const targetRole = resolveRoutineTargetRole(input?.targetRole, { defaultRole: 'coordinator' });
   const notifyMode = ['always', 'non_empty', 'if_findings', 'never'].includes(
     String(input?.notifyMode || '').toLowerCase()
   )

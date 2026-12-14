@@ -2742,6 +2742,52 @@ export function selectCandidatesForFinalFilter(candidates = [], opts = {}) {
   };
 }
 
+export function shouldRunDualOrderFilter(candidates = [], opts = {}) {
+  const list = Array.isArray(candidates) ? candidates : [];
+  if (list.length < 2) {
+    return { runFilter: false, dualOrder: false, thinkingLevel: "LOW", reason: "insufficient_candidates" };
+  }
+  if (opts.forceDualOrder === true) {
+    return { runFilter: true, dualOrder: true, thinkingLevel: "HIGH", reason: "forced_dual_order" };
+  }
+  const smallPoolSize = Math.max(2, Number(opts.smallPoolSize ?? 3) || 3);
+  const ambiguityMargin = Number.isFinite(Number(opts.ambiguityMargin)) ? Number(opts.ambiguityMargin) : 0.15;
+  const top1 = list[0] || {};
+  const top2 = list[1] || {};
+  const s1 = Number(top1.rrf ?? top1.bm25f ?? top1.bm ?? 0);
+  const s2 = Number(top2.rrf ?? top2.bm25f ?? top2.bm ?? 0);
+  const margin = s1 > 0 ? Math.max(0, (s1 - s2) / s1) : 0;
+  const top1Risk = Number(top1.riskScore || 0);
+  const chamfer1 = Number(top1.chamfer || 0);
+
+  if (
+    opts.allowSkip === true &&
+    s1 > 0 &&
+    margin >= 0.35 &&
+    top1Risk < 0.32 &&
+    (chamfer1 === 0 || chamfer1 >= 0.65)
+  ) {
+    return { runFilter: false, dualOrder: false, thinkingLevel: "LOW", reason: "decisive_top_match" };
+  }
+
+  if (top1Risk >= 0.32 || (list.length > smallPoolSize && (s1 <= 0 || margin < ambiguityMargin))) {
+    return {
+      runFilter: true,
+      dualOrder: true,
+      thinkingLevel: "HIGH",
+      reason: top1Risk >= 0.32 ? "high_subquery_risk_dual_order" : "ambiguous_pool_dual_order",
+    };
+  }
+
+  return {
+    runFilter: true,
+    dualOrder: false,
+    thinkingLevel: "LOW",
+    reason: list.length <= smallPoolSize ? "small_pool_single_pass" : "low_ambiguity_single_pass",
+  };
+}
+
+
 export function sanitizeRankerText(rawText, maxLen = 180) {
   let s = String(rawText ?? "")
     .replace(/[\u0000-\u001f\u007f]+/g, " ")

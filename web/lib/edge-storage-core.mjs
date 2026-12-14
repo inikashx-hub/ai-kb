@@ -28,11 +28,17 @@ import {
   normalizeQuotaLog,
   normalizeRoutineEventSource,
   normalizeRoutineRecord,
+  normalizeRoutineRunRecord,
   randomTokenBase64Url,
   recordQuotaEventToLog,
+  resolveRoutineTargetRole,
   summarizeQuotaUsage,
   verifyPushActionToken,
 } from "./duet-core.mjs";
+import {
+  createKnowledgeGraphStore,
+  extractGraphUpdatesFromWorkspaceDoc,
+} from "./knowledge-graph-core.mjs";
 import { makeThreadUid, normalizeMemoryEntries } from "./project-core.mjs";
 import {
   HARD_BLOCK_CATEGORIES,
@@ -157,6 +163,8 @@ export function createEdgeStateCore({
   if (!sql || typeof sql.all !== "function" || typeof sql.get !== "function" || typeof sql.run !== "function") {
     throw new Error("createEdgeStateCore requires a valid sql adapter");
   }
+
+  const kgStore = createKnowledgeGraphStore({ sql, makeUid });
 
   const scheduleBg = promise => {
     if (typeof waitUntil === "function" && promise && typeof promise.then === "function") {
@@ -1302,6 +1310,28 @@ export function createEdgeStateCore({
         nowIso
       );
     }
+    try {
+      const nowMs = Date.parse(nowIso) || Date.now();
+      const diff = kgStore.computeAndRecordSourceDiff({
+        sourceKind: "workspace_doc",
+        sourceKey: "workspace/schedule_digest.json",
+        stateObj: {
+          upcomingEvents: safeDigest.upcomingEvents,
+          dueTasks: safeDigest.dueTasks,
+          examAlerts: safeDigest.examAlerts,
+          weakTopics: safeDigest.weakTopics,
+        },
+        nowMs,
+      });
+      if (diff.changed) {
+        const updates = extractGraphUpdatesFromWorkspaceDoc({
+          keyPath: "workspace/schedule_digest.json",
+          digest: safeDigest,
+          nowMs,
+        });
+        kgStore.upsertGraphUpdates({ ...updates, nowMs });
+      }
+    } catch {}
     emitBroadcast({ type: "schedule_digest_updated", updatedAt: nowIso });
     return safeDigest;
   };
@@ -1500,6 +1530,151 @@ export function createEdgeStateCore({
     return { id: row.id, webhookSecret: nextSecret, updatedAt: nowIso };
   };
 
+  let routineRunsTableEnsured = false;
+  const ensureRoutineRunsTable = () => {
+    if (routineRunsTableEnsured) return;
+    routineRunsTableEnsured = true;
+    try {
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS routine_runs (
+          run_id TEXT PRIMARY KEY,
+          routine_id TEXT NOT NULL,
+          thread_id TEXT NOT NULL,
+          target_role TEXT NOT NULL DEFAULT 'worker',
+          job_id TEXT NOT NULL DEFAULT '',
+          trigger_source TEXT NOT NULL DEFAULT 'schedule',
+          status TEXT NOT NULL DEFAULT 'running',
+          started_at TEXT NOT NULL,
+          started_at_ms INTEGER NOT NULL DEFAULT 0,
+          finished_at TEXT NOT NULL DEFAULT '',
+          finished_at_ms INTEGER NOT NULL DEFAULT 0,
+          duration_ms INTEGER NOT NULL DEFAULT 0,
+          model_used TEXT NOT NULL DEFAULT '',
+          summary TEXT NOT NULL DEFAULT '',
+          output_text TEXT NOT NULL DEFAULT '',
+          tool_calls_json TEXT NOT NULL DEFAULT '[]',
+          findings_hash TEXT NOT NULL DEFAULT '',
+          delivery_status TEXT NOT NULL DEFAULT 'pending',
+          error TEXT NOT NULL DEFAULT ''
+        )
+      `);
+    } catch {}
+  };
+
+  const createRoutineRunEntry = (raw = {}, nowMs = Date.now()) => {
+    ensureRoutineRunsTable();
+    const norm = normalizeRoutineRunRecord({
+      ...raw,
+      runId: raw.runId || makeUid("rrun"),
+      startedAtMs: raw.startedAtMs || nowMs,
+      startedAt: raw.startedAt || new Date(nowMs).toISOString(),
+      status: raw.status || "running",
+    }, nowMs);
+    sql.run(
+      `INSERT INTO routine_runs (
+        run_id, routine_id, thread_id, target_role, job_id, trigger_source, status,
+        started_at, started_at_ms, finished_at, finished_at_ms, duration_ms,
+        model_used, summary, output_text, tool_calls_json, findings_hash, delivery_status, error
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(run_id) DO UPDATE SET
+        job_id=CASE WHEN excluded.job_id != '' THEN excluded.job_id ELSE routine_runs.job_id END,
+        status=CASE WHEN routine_runs.status = 'running' THEN excluded.status ELSE routine_runs.status END,
+        model_used=CASE WHEN routine_runs.model_used = '' THEN excluded.model_used ELSE routine_runs.model_used END,
+        summary=CASE WHEN routine_runs.status = 'running' AND excluded.summary != '' THEN excluded.summary ELSE routine_runs.summary END,
+        output_text=CASE WHEN routine_runs.output_text = '' THEN excluded.output_text ELSE routine_runs.output_text END`,
+      norm.runId,
+      norm.routineId,
+      norm.threadId,
+      norm.targetRole,
+      norm.jobId,
+      norm.triggerSource,
+      norm.status,
+      norm.startedAt,
+      norm.startedAtMs,
+      norm.finishedAt,
+      norm.finishedAtMs,
+      norm.durationMs,
+      norm.modelUsed,
+      norm.summary,
+      norm.outputText,
+      JSON.stringify(norm.toolCalls || []),
+      norm.findingsHash,
+      norm.deliveryStatus,
+      norm.error
+    );
+    return norm;
+  };
+
+  const settleRoutineRunEntry = (runId = "", patch = {}, nowMs = Date.now()) => {
+    ensureRoutineRunsTable();
+    const cleanId = String(runId || "").trim();
+    if (!cleanId) return null;
+    const existing = sql.get("SELECT * FROM routine_runs WHERE run_id = ?", cleanId);
+    if (!existing) return null;
+    const finishedAtMs = Number(patch.finishedAtMs) || nowMs;
+    const startedAtMs = Number(existing.started_at_ms) || Date.parse(existing.started_at || "") || nowMs;
+    const durationMs = Math.max(0, finishedAtMs - startedAtMs);
+    const outputText = String(patch.outputText ?? existing.output_text ?? "").slice(0, 48_000);
+    const summary = String(patch.summary || outputText.slice(0, 260) || existing.summary || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 280);
+    const status = ["completed", "failed", "abstained", "waiting_approval", "running"].includes(String(patch.status || ""))
+      ? String(patch.status)
+      : "completed";
+    const toolCallsJson = Array.isArray(patch.toolCalls)
+      ? JSON.stringify(patch.toolCalls.slice(0, 32))
+      : String(patch.toolCallsJson ?? existing.tool_calls_json ?? "[]");
+    sql.run(
+      `UPDATE routine_runs SET
+        status = ?,
+        finished_at = ?,
+        finished_at_ms = ?,
+        duration_ms = ?,
+        model_used = ?,
+        summary = ?,
+        output_text = ?,
+        tool_calls_json = ?,
+        findings_hash = ?,
+        delivery_status = ?,
+        error = ?
+       WHERE run_id = ?`,
+      status,
+      new Date(finishedAtMs).toISOString(),
+      finishedAtMs,
+      durationMs,
+      String(patch.modelUsed ?? existing.model_used ?? "").slice(0, 80),
+      summary,
+      outputText,
+      toolCallsJson,
+      String(patch.findingsHash ?? existing.findings_hash ?? "").slice(0, 80),
+      String(patch.deliveryStatus ?? existing.delivery_status ?? "delivered").slice(0, 32),
+      String(patch.error ?? existing.error ?? "").slice(0, 400),
+      cleanId
+    );
+    const updated = sql.get("SELECT * FROM routine_runs WHERE run_id = ?", cleanId);
+    return updated ? normalizeRoutineRunRecord(updated, nowMs) : null;
+  };
+
+  const listRoutineRuns = (routineId = "", limit = 40) => {
+    ensureRoutineRunsTable();
+    const cleanId = String(routineId || "").trim();
+    const rows = cleanId
+      ? sql.all("SELECT * FROM routine_runs WHERE routine_id = ? ORDER BY started_at_ms DESC LIMIT ?", cleanId, Math.max(1, Math.min(100, Number(limit) || 40)))
+      : sql.all("SELECT * FROM routine_runs ORDER BY started_at_ms DESC LIMIT ?", Math.max(1, Math.min(100, Number(limit) || 40)));
+    return rows.map(r => normalizeRoutineRunRecord(r));
+  };
+
+  const getRoutineRunEntry = (routineId = "", runId = "") => {
+    ensureRoutineRunsTable();
+    const cleanRun = String(runId || "").trim();
+    if (!cleanRun) return null;
+    const row = routineId
+      ? sql.get("SELECT * FROM routine_runs WHERE routine_id = ? AND run_id = ?", String(routineId).trim(), cleanRun)
+      : sql.get("SELECT * FROM routine_runs WHERE run_id = ?", cleanRun);
+    return row ? normalizeRoutineRunRecord(row) : null;
+  };
+
   const createShareRecord = (snapshotInput = {}) => {
     ensureSharesTable();
     const cleanToken = String(snapshotInput.token || makeUid("sh")).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64)
@@ -1644,7 +1819,7 @@ export function createEdgeStateCore({
 
     if (typeof dispatchFollowupTurn === "function" && hasGeminiKeys()) {
       const threadId = fu.thread_id || "thread-coordinator";
-      const role = fu.target_role === "coordinator" ? "coordinator" : "worker";
+      const role = resolveRoutineTargetRole(fu.target_role, { defaultRole: "worker" });
       const activePack = getActiveDomainPack();
       const workspaceTokens = await resolveVaultedTokensAsync({
         packId: activePack.id,
@@ -1882,6 +2057,12 @@ export function createEdgeStateCore({
     upsertRoutineRecord,
     revealRoutineWebhookSecret,
     rotateRoutineWebhookSecret,
+    ensureRoutineRunsTable,
+    createRoutineRunEntry,
+    settleRoutineRunEntry,
+    listRoutineRuns,
+    getRoutineRunEntry,
+    kgStore,
     createShareRecord,
     getShareRecord,
     deleteShareRecord,
@@ -1898,5 +2079,25 @@ export function createEdgeStateCore({
     recordLocalNodeHeartbeat,
     buildRoutineScheduleEnrichment,
     computeNextRoutineRunMs,
+  };
+}
+
+export function planSchedulerTick({
+  nowMs = Date.now(),
+  lastDueCheckMs = 0,
+  lastIngestMs = 0,
+  lastConsolidateMs = 0,
+  dueCheckIntervalMs = 15_000,
+  ingestIntervalMs = 120_000,
+  consolidateIntervalMs = 300_000,
+} = {}) {
+  const runDueTimers = nowMs - lastDueCheckMs >= Math.max(5_000, Number(dueCheckIntervalMs) || 15_000);
+  const runEventIngestion = nowMs - lastIngestMs >= Math.max(30_000, Number(ingestIntervalMs) || 120_000);
+  const runKgConsolidation = nowMs - lastConsolidateMs >= Math.max(60_000, Number(consolidateIntervalMs) || 300_000);
+  return {
+    runDueTimers,
+    runEventIngestion,
+    runKgConsolidation,
+    nextIntervalMs: Math.min(dueCheckIntervalMs, ingestIntervalMs),
   };
 }
