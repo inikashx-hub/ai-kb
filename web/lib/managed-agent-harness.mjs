@@ -50,6 +50,7 @@ export async function runManagedToolLoop({
   systemInstruction = '',
   compactionSummary = '',
   toolDeclarations = [],
+  resolveToolDeclarations = null,
   round = 0,
   maxRounds = DEFAULT_MAX_RUN_STEPS,
   sliceRounds = 0,
@@ -260,6 +261,11 @@ export async function runManagedToolLoop({
         if (isAborted()) break;
         await runCompaction('pre_round');
 
+        const activeToolDecls =
+          typeof resolveToolDeclarations === 'function'
+            ? await resolveToolDeclarations({ round: r, activeContents, currentDeclarations: toolDeclarations })
+            : toolDeclarations;
+
         const gen = await generateRound({
           step,
           attemptIdx: pos,
@@ -268,7 +274,7 @@ export async function runManagedToolLoop({
           effectiveLevel,
           contents: activeContents,
           systemInstruction,
-          toolDeclarations,
+          toolDeclarations: Array.isArray(activeToolDecls) ? activeToolDecls : toolDeclarations,
           round: r,
         });
 

@@ -185,7 +185,7 @@ export function buildMcpRequestHeaders({
 export function isProtocolVersionMismatchError(errOrMsg) {
   const msg = String(errOrMsg && typeof errOrMsg === "object" ? errOrMsg.message || "" : errOrMsg || "");
   if (!msg) return false;
-  return /unsupported\s+protocol\s+version|protocol\s*version.*(?:mismatch|unsupported|not\s+supported|invalid)|2026-07-28.*(?:unsupported|not\s+supported|invalid)/i.test(
+  return /unsupported\s+protocol\s+version|protocol\s*version.*(?:mismatch|unsupported|not\s+supported|invalid)|2026-07-28.*(?:unsupported|not\s+supported|invalid)|(?:unsupported|not\s+supported|invalid).*2026-07-28/i.test(
     msg
   );
 }

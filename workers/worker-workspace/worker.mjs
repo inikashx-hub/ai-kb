@@ -173,10 +173,20 @@ import {
   shouldRunOutOfBandAudit,
 } from "../../web/lib/security-core.mjs";
 import {
+  MCP_DISCOVER_TOOL_NAME,
   auditMcpConnectorSecurity,
+  buildMcpGeminiToolDeclarations,
+  buildMcpToolCanonicalText,
+  buildMcpToolQualifiedName,
   classifyMcpToolAccess,
   computeMcpManifestDigest,
+  sanitizeMcpServerId,
 } from "../../web/lib/mcp-core.mjs";
+import {
+  analyzeMcpEcosystem,
+  normalizeEcosystemRoutingConfig,
+  retrieveMcpToolsForIntent,
+} from "../../web/lib/mcp-routing-core.mjs";
 import {
   buildMcpInitializeParams,
   buildMcpRequestHeaders,
@@ -1110,6 +1120,9 @@ export class WorkspaceDO {
     this.pendingClientRpcs = new Map();
     this.activeMcpTasks = new Map();
     this.mcpTaskControllers = new Map();
+    this.mcpHttpSessions = new Map();
+    this.mcpHttpSessionTtlMs = Math.max(5_000, Number(env?.MCP_HTTP_SESSION_TTL_MS) || 30 * 60_000);
+    this.mcpQueryVectorLru = new Map();
     this.companionManager = createCompanionNodeManager({
       defaultRpcTimeoutMs: 25_000,
       getLocalNodeStatus: () => this.getLocalNodeStatus(),
@@ -1252,6 +1265,24 @@ export class WorkspaceDO {
         tools_json TEXT NOT NULL DEFAULT '[]',
         resources_json TEXT NOT NULL DEFAULT '[]',
         updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS mcp_tool_vectors (
+        tool_key TEXT PRIMARY KEY,
+        server_id TEXT NOT NULL,
+        manifest_digest TEXT NOT NULL,
+        model_id TEXT NOT NULL DEFAULT 'gemini-embedding-2',
+        dims INTEGER NOT NULL DEFAULT 256,
+        vector_json TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS mcp_tool_transitions (
+        role TEXT NOT NULL,
+        prev_tool TEXT NOT NULL,
+        next_tool TEXT NOT NULL,
+        transition_count INTEGER NOT NULL DEFAULT 1,
+        success_count INTEGER NOT NULL DEFAULT 1,
+        last_used_at_ms INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (role, prev_tool, next_tool)
       );
       CREATE TABLE IF NOT EXISTS passkeys (
         credential_id TEXT PRIMARY KEY,
@@ -1507,6 +1538,8 @@ export class WorkspaceDO {
       CREATE INDEX IF NOT EXISTS idx_worker_run_artifacts ON run_artifacts(run_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_worker_routine_runs ON routine_runs(routine_id, started_at_ms DESC);
       CREATE INDEX IF NOT EXISTS idx_worker_ingested_events_time ON ingested_events(ingested_at_ms DESC);
+      CREATE INDEX IF NOT EXISTS idx_worker_mcp_vectors_server ON mcp_tool_vectors(server_id);
+      CREATE INDEX IF NOT EXISTS idx_worker_mcp_transitions_role ON mcp_tool_transitions(role, transition_count DESC);
     `);
     const safeAddColumn = (table, colsSet, colName, colDef) => {
       if (colsSet.has(colName)) return;
@@ -6341,38 +6374,562 @@ export class WorkspaceDO {
     return rows.length ? rows[0] : null;
   }
 
-  buildWorkerMcpToolBundle(role = "worker") {
-    if (role === "side") return { declarations: [], toolLookup: new Map() };
-    const cleanRole = role === "coordinator" ? "coordinator" : "worker";
-    const rows = this.sql.exec("SELECT * FROM mcp_connectors WHERE enabled = 1").toArray();
-    const declarations = [];
-    const toolLookup = new Map();
-    for (const r of rows) {
-      if (r.drift_detected) continue;
-      let roles = ["coordinator", "worker"];
-      let tools = [];
-      try { roles = JSON.parse(r.enabled_roles_json || '["coordinator","worker"]'); } catch {}
-      if (!Array.isArray(roles) || !roles.includes(cleanRole)) continue;
-      const writePolicy = r.write_policy === "deny" ? "deny" : "ask";
-      try { tools = JSON.parse(r.tools_json || "[]"); } catch {}
-      for (const tool of Array.isArray(tools) ? tools : []) {
-        if (!tool?.name || declarations.length >= 16) continue;
-        const accessLevel = classifyWorkerMcpTool(tool);
-        if (accessLevel === "write" && writePolicy === "deny") continue;
-        const srv = sanitizeMcpId(r.id);
-        const fn = String(tool.name).replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32) || "tool";
-        const qualifiedName = `mcp__${srv}__${fn}`.slice(0, 64);
-        if (toolLookup.has(qualifiedName)) continue;
-        const prefix = accessLevel === "write" ? "[WRITE — requires user approval] " : "";
-        declarations.push({
-          name: qualifiedName,
-          description: `${prefix}[MCP: ${r.name}] ${String(tool.description || tool.name)}`.slice(0, 400),
-          parameters: convertWorkerJsonSchemaToGemini(tool.inputSchema || { type: "object", properties: {} }),
+  getWorkerMcpRoutingConfig() {
+    const raw = this.getMeta("mcpRoutingConfigJson", "");
+    if (!raw) return normalizeEcosystemRoutingConfig({});
+    try {
+      return normalizeEcosystemRoutingConfig(JSON.parse(raw));
+    } catch {
+      return normalizeEcosystemRoutingConfig({});
+    }
+  }
+
+  setWorkerMcpRoutingConfig(patch = {}) {
+    const current = this.getWorkerMcpRoutingConfig();
+    const next = normalizeEcosystemRoutingConfig({ ...current, ...(patch && typeof patch === "object" ? patch : {}) });
+    this.setMeta("mcpRoutingConfigJson", JSON.stringify(next), new Date().toISOString());
+    return next;
+  }
+
+  async embedWorkerTexts(texts = [], { signal = null } = {}) {
+    const keys = collectGeminiKeys(this.env);
+    const items = (Array.isArray(texts) ? texts : []).map((t) => String(t || "").trim().slice(0, 4000)).filter(Boolean);
+    if (!keys.length || !items.length) return null;
+    const fetcher = typeof this.env.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
+    const out = [];
+    for (const text of items) {
+      let embedded = null;
+      for (const apiKey of keys.slice(0, 3)) {
+        const invoke = async (useVertex) => {
+          const url = buildGeminiUrl("gemini-embedding-2", "embedContent", apiKey, { useVertex });
+          const resp = await fetcher(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            ...(signal ? { signal } : {}),
+            body: JSON.stringify({
+              content: { parts: [{ text }] },
+              outputDimensionality: 256,
+            }),
+          });
+          if (!resp?.ok) {
+            const err = new Error(`Embed HTTP ${resp?.status || 500}`);
+            err.status = resp?.status;
+            throw err;
+          }
+          const data = await resp.json().catch(() => null);
+          return Array.isArray(data?.embedding?.values) ? data.embedding.values : [];
+        };
+        try {
+          let vec = [];
+          try {
+            vec = await invoke(false);
+          } catch (primaryErr) {
+            if (signal?.aborted) throw primaryErr;
+            if (isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(Number(primaryErr?.status))) {
+              vec = await invoke(true);
+            } else {
+              throw primaryErr;
+            }
+          }
+          if (vec.length > 0) {
+            embedded = vec;
+            break;
+          }
+        } catch (err) {
+          if (signal?.aborted || err?.name === "AbortError") throw err;
+        }
+      }
+      if (!embedded) return null;
+      out.push(embedded);
+    }
+    return out;
+  }
+
+  getWorkerToolVectorsMap() {
+    const map = new Map();
+    try {
+      const rows = this.sql.exec("SELECT tool_key, vector_json FROM mcp_tool_vectors").toArray();
+      for (const r of rows) {
+        try {
+          const vec = JSON.parse(r.vector_json || "[]");
+          if (Array.isArray(vec) && vec.length > 0) map.set(r.tool_key, vec);
+        } catch {}
+      }
+    } catch {}
+    return map;
+  }
+
+  async warmWorkerMcpToolVectors(serverId = "", { signal = null } = {}) {
+    const keys = collectGeminiKeys(this.env);
+    if (!keys.length) {
+      return { indexedCount: 0, totalVectors: this.getWorkerToolVectorsMap().size, backend: "bm25_fallback" };
+    }
+    const cleanFilter = serverId ? sanitizeMcpServerId(serverId) : "";
+    const connectors = this.listMcpConnectorsPublic();
+    const existingDigests = new Map();
+    try {
+      const rows = this.sql.exec("SELECT tool_key, manifest_digest FROM mcp_tool_vectors").toArray();
+      for (const r of rows) existingDigests.set(r.tool_key, r.manifest_digest);
+    } catch {}
+
+    const pending = [];
+    for (const conn of connectors) {
+      if (!conn || conn.enabled === false) continue;
+      if (cleanFilter && conn.id !== cleanFilter) continue;
+      const digest = String(conn.manifestDigest || conn.attestedDigest || "");
+      for (const tool of Array.isArray(conn.tools) ? conn.tools : []) {
+        if (!tool || !tool.name) continue;
+        const toolKey = buildMcpToolQualifiedName(conn.id, tool.name);
+        if (existingDigests.get(toolKey) === digest) continue;
+        pending.push({
+          toolKey,
+          serverId: conn.id,
+          manifestDigest: digest,
+          text: buildMcpToolCanonicalText({ connector: conn, tool }),
         });
-        toolLookup.set(qualifiedName, { connectorRow: r, tool, accessLevel, qualifiedName });
       }
     }
-    return { declarations, toolLookup };
+
+    let indexedCount = 0;
+    for (let i = 0; i < pending.length; i += 6) {
+      const batch = pending.slice(i, i + 6);
+      const vectors = await this.embedWorkerTexts(batch.map((b) => b.text), { signal }).catch(() => null);
+      if (!Array.isArray(vectors) || !vectors.length) break;
+      const now = Date.now();
+      for (let j = 0; j < batch.length; j += 1) {
+        const vec = vectors[j];
+        if (!Array.isArray(vec) || !vec.length) continue;
+        this.sql.exec(
+          `INSERT INTO mcp_tool_vectors (tool_key, server_id, manifest_digest, model_id, dims, vector_json, updated_at_ms)
+           VALUES (?, ?, ?, 'gemini-embedding-2', ?, ?, ?)
+           ON CONFLICT(tool_key) DO UPDATE SET
+             manifest_digest = excluded.manifest_digest,
+             dims = excluded.dims,
+             vector_json = excluded.vector_json,
+             updated_at_ms = excluded.updated_at_ms`,
+          batch[j].toolKey,
+          batch[j].serverId,
+          batch[j].manifestDigest,
+          vec.length,
+          JSON.stringify(vec),
+          now
+        );
+        indexedCount += 1;
+      }
+    }
+    const totalVectors = this.getWorkerToolVectorsMap().size;
+    return {
+      indexedCount,
+      totalVectors,
+      backend: totalVectors > 0 ? "hybrid_embeddings" : "bm25_fallback",
+    };
+  }
+
+  recordWorkerMcpTransition({ role = "worker", prevTool = "", nextTool = "", ok = true } = {}) {
+    const cleanRole = role === "side" ? "side" : role === "coordinator" ? "coordinator" : "worker";
+    if (cleanRole === "side") return null;
+    const prev = String(prevTool || "").trim().slice(0, 80);
+    const next = String(nextTool || "").trim().slice(0, 80);
+    if (!prev || !next || prev === next || prev === MCP_DISCOVER_TOOL_NAME || next === MCP_DISCOVER_TOOL_NAME) {
+      return null;
+    }
+    const now = Date.now();
+    this.sql.exec(
+      `INSERT INTO mcp_tool_transitions (role, prev_tool, next_tool, transition_count, success_count, last_used_at_ms)
+       VALUES (?, ?, ?, 1, ?, ?)
+       ON CONFLICT(role, prev_tool, next_tool) DO UPDATE SET
+         transition_count = mcp_tool_transitions.transition_count + 1,
+         success_count = mcp_tool_transitions.success_count + ?,
+         last_used_at_ms = excluded.last_used_at_ms`,
+      cleanRole,
+      prev,
+      next,
+      ok ? 1 : 0,
+      now,
+      ok ? 1 : 0
+    );
+    return { role: cleanRole, prevTool: prev, nextTool: next };
+  }
+
+  getWorkerMcpTransitionEdges(role = "", limit = 24) {
+    const filterRole = role === "coordinator" || role === "worker" ? role : "";
+    const lim = Math.max(1, Math.min(64, Number(limit) || 24));
+    try {
+      const rows = filterRole
+        ? this.sql.exec("SELECT role, prev_tool, next_tool, transition_count, success_count, last_used_at_ms FROM mcp_tool_transitions WHERE role = ? ORDER BY transition_count DESC, success_count DESC LIMIT ?", filterRole, lim).toArray()
+        : this.sql.exec("SELECT role, prev_tool, next_tool, transition_count, success_count, last_used_at_ms FROM mcp_tool_transitions ORDER BY transition_count DESC, success_count DESC LIMIT ?", lim).toArray();
+      return rows.map((r) => ({
+        role: r.role,
+        prevTool: r.prev_tool,
+        nextTool: r.next_tool,
+        transitionCount: Number(r.transition_count || 0),
+        successCount: Number(r.success_count || 0),
+        lastUsedAtMs: Number(r.last_used_at_ms || 0),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  async embedWorkerQueryWithCache(query = "", { signal = null } = {}) {
+    const cleanQ = String(query || "").trim().slice(0, 600);
+    const cfg = this.getWorkerMcpRoutingConfig();
+    if (!cleanQ || cfg.semanticMode === "bm25_only") return null;
+    const key = cleanQ.toLowerCase();
+    if (this.mcpQueryVectorLru.has(key)) {
+      const hit = this.mcpQueryVectorLru.get(key);
+      this.mcpQueryVectorLru.delete(key);
+      this.mcpQueryVectorLru.set(key, hit);
+      return hit;
+    }
+    const vecs = await this.embedWorkerTexts([cleanQ], { signal }).catch(() => null);
+    const vec = Array.isArray(vecs?.[0]) && vecs[0].length > 0 ? vecs[0] : null;
+    if (vec) {
+      if (this.mcpQueryVectorLru.size >= 64) {
+        const oldest = this.mcpQueryVectorLru.keys().next().value;
+        if (oldest) this.mcpQueryVectorLru.delete(oldest);
+      }
+      this.mcpQueryVectorLru.set(key, vec);
+    }
+    return vec;
+  }
+
+  async getWorkerMcpRoutingContextAsync({ query = "", role = "worker", signal = null, forceSemantic = false } = {}) {
+    const cleanRole = role === "side" ? "side" : role === "coordinator" ? "coordinator" : "worker";
+    if (cleanRole === "side") {
+      return { queryVector: null, toolVectors: new Map(), transitionEdges: [] };
+    }
+    const cfg = this.getWorkerMcpRoutingConfig();
+    const wantSemantic = (forceSemantic || cfg.mode !== "static_all") && cfg.semanticMode !== "bm25_only";
+    if (wantSemantic) {
+      await this.warmWorkerMcpToolVectors("", { signal }).catch(() => {});
+    }
+    const queryVector = wantSemantic && query ? await this.embedWorkerQueryWithCache(query, { signal }) : null;
+    return {
+      queryVector,
+      toolVectors: this.getWorkerToolVectorsMap(),
+      transitionEdges: this.getWorkerMcpTransitionEdges(cleanRole),
+    };
+  }
+
+  attachWorkerRowsToMcpBundle(bundle) {
+    const rawRows = this.sql.exec("SELECT * FROM mcp_connectors").toArray();
+    const rowById = new Map(rawRows.map((r) => [r.id, r]));
+    const toolLookup = new Map();
+    for (const [qName, entry] of (bundle?.toolLookup instanceof Map ? bundle.toolLookup.entries() : [])) {
+      const srvId = entry?.connector?.id || "";
+      const row = rowById.get(srvId) || this.getMcpConnectorRow(srvId);
+      toolLookup.set(qName, { ...entry, ...(row ? { connectorRow: row } : {}) });
+    }
+    return {
+      declarations: Array.isArray(bundle?.declarations) ? bundle.declarations : [],
+      toolLookup,
+      routingTrace: bundle?.routingTrace || null,
+    };
+  }
+
+  buildWorkerMcpToolBundle(role = "worker", opts = {}) {
+    if (role === "side") return { declarations: [], toolLookup: new Map(), routingTrace: { mode: "isolated_side", role: "side", selectedTools: [] } };
+    const cleanRole = role === "coordinator" ? "coordinator" : "worker";
+    const pubConnectors = this.listMcpConnectorsPublic();
+    const cfg = opts.routingConfig ? normalizeEcosystemRoutingConfig(opts.routingConfig) : this.getWorkerMcpRoutingConfig();
+    const bundle = buildMcpGeminiToolDeclarations(pubConnectors, cleanRole, opts.maxTools, {
+      routingConfig: cfg,
+      userIntentText: String(opts.userIntentText || ""),
+      queryVector: opts.queryVector || null,
+      toolVectors: opts.toolVectors || this.getWorkerToolVectorsMap(),
+      transitionEdges: Array.isArray(opts.transitionEdges) ? opts.transitionEdges : this.getWorkerMcpTransitionEdges(cleanRole),
+      excludeTools: Array.isArray(opts.excludeTools) ? opts.excludeTools : [],
+      usedTools: Array.isArray(opts.usedTools) ? opts.usedTools : [],
+      connectorFilter: String(opts.connectorFilter || ""),
+      includeDiscoveryMetaTool: typeof opts.includeDiscoveryMetaTool === "boolean"
+        ? opts.includeDiscoveryMetaTool
+        : cfg.discoverMetaTool !== false,
+    });
+    return this.attachWorkerRowsToMcpBundle(bundle);
+  }
+
+  async buildWorkerMcpToolBundleAsync(role = "worker", opts = {}) {
+    if (role === "side") {
+      return { declarations: [], toolLookup: new Map(), routingTrace: { mode: "isolated_side", role: "side", selectedTools: [] } };
+    }
+    const cleanRole = role === "coordinator" ? "coordinator" : "worker";
+    const routingCtx = await this.getWorkerMcpRoutingContextAsync({
+      query: String(opts.userIntentText || ""),
+      role: cleanRole,
+      signal: opts.signal || null,
+    }).catch(() => ({ queryVector: null, toolVectors: new Map(), transitionEdges: [] }));
+    return this.buildWorkerMcpToolBundle(cleanRole, {
+      ...opts,
+      queryVector: routingCtx.queryVector,
+      toolVectors: routingCtx.toolVectors,
+      transitionEdges: routingCtx.transitionEdges,
+    });
+  }
+
+  async discoverWorkerMcpToolsForRun({
+    query = "",
+    connectorId = "",
+    role = "worker",
+    excludeTools = [],
+    usedTools = [],
+    limit = 4,
+    signal = null,
+  } = {}) {
+    const cleanRole = role === "side" ? "side" : role === "coordinator" ? "coordinator" : "worker";
+    if (cleanRole === "side") {
+      return {
+        ok: false,
+        scoringBackend: "isolated_side",
+        declarations: [],
+        toolLookup: new Map(),
+        activatedTools: [],
+        matchedResources: [],
+      };
+    }
+    const cleanLimit = Math.max(1, Math.min(6, Number.parseInt(String(limit ?? 4), 10) || 4));
+    const routingCfg = this.getWorkerMcpRoutingConfig();
+    const routingCtx = await this.getWorkerMcpRoutingContextAsync({ query, role: cleanRole, signal, forceSemantic: true });
+    const pubConnectors = this.listMcpConnectorsPublic();
+    const rawPack = buildMcpGeminiToolDeclarations(pubConnectors, cleanRole, cleanLimit, {
+      routingConfig: { ...routingCfg, mode: "rag_mcp_adaptive", topK: cleanLimit },
+      userIntentText: query,
+      connectorFilter: connectorId,
+      excludeTools,
+      usedTools,
+      queryVector: routingCtx.queryVector,
+      toolVectors: routingCtx.toolVectors,
+      transitionEdges: routingCtx.transitionEdges,
+      includeDiscoveryMetaTool: false,
+    });
+    const pack = this.attachWorkerRowsToMcpBundle(rawPack);
+    const trace = retrieveMcpToolsForIntent({
+      connectors: pubConnectors,
+      query,
+      role: cleanRole,
+      routingConfig: { ...routingCfg, mode: "rag_mcp_adaptive", topK: cleanLimit },
+      excludeTools,
+      usedTools,
+      queryVector: routingCtx.queryVector,
+      toolVectors: routingCtx.toolVectors,
+      transitionEdges: routingCtx.transitionEdges,
+      includeDiscoveryMetaTool: false,
+    });
+    return {
+      ok: true,
+      scoringBackend: rawPack.routingTrace.scoringBackend,
+      declarations: pack.declarations,
+      toolLookup: pack.toolLookup,
+      activatedTools: rawPack.routingTrace.selectedTools,
+      matchedResources: trace.matchedResources,
+    };
+  }
+
+  getValidWorkerHttpSession(connectorRow) {
+    if (!connectorRow?.id) return null;
+    const rec = this.mcpHttpSessions.get(connectorRow.id);
+    if (!rec) return null;
+    if (Date.now() - rec.lastUsedAtMs > this.mcpHttpSessionTtlMs) {
+      this.mcpHttpSessions.delete(connectorRow.id);
+      return null;
+    }
+    if (connectorRow.endpoint && rec.endpoint && connectorRow.endpoint !== rec.endpoint) {
+      this.mcpHttpSessions.delete(connectorRow.id);
+      return null;
+    }
+    return rec;
+  }
+
+  getWorkerMcpPoolStatus(serverId = "") {
+    const cleanFilter = serverId ? sanitizeMcpId(serverId) : "";
+    const now = Date.now();
+    const list = [];
+    for (const c of this.listMcpConnectorsPublic()) {
+      if (cleanFilter && c.id !== cleanFilter) continue;
+      if (c.transport === "streamable_http") {
+        const sess = this.getValidWorkerHttpSession({ id: c.id, endpoint: c.endpoint });
+        const stateless = Boolean(c.protocolProfile?.stateless || sess?.stateless);
+        list.push({
+          serverId: c.id,
+          serverName: c.name,
+          transport: "streamable_http",
+          state: sess ? (stateless ? "on_demand" : "warm") : stateless ? "on_demand" : "idle",
+          pid: 0,
+          sessionPrefix: sess?.sessionId ? String(sess.sessionId).slice(0, 8) : "",
+          protocolVersion: sess?.protocolVersion || c.protocolProfile?.protocolVersion || "",
+          callCount: sess?.callCount || 0,
+          spawnCount: 0,
+          reinitCount: sess?.reinitCount || 0,
+          lastUsedAtMs: sess?.lastUsedAtMs || 0,
+          idleExpiresInMs: sess ? Math.max(0, this.mcpHttpSessionTtlMs - (now - sess.lastUsedAtMs)) : 0,
+        });
+      } else {
+        list.push({
+          serverId: c.id,
+          serverName: c.name,
+          transport: c.transport,
+          state: "on_demand",
+          pid: 0,
+          sessionPrefix: "",
+          protocolVersion: c.protocolProfile?.protocolVersion || MCP_PROTOCOL_LATEST,
+          callCount: 0,
+          spawnCount: 0,
+          reinitCount: 0,
+          lastUsedAtMs: 0,
+          idleExpiresInMs: 0,
+        });
+      }
+    }
+    const warmHttpCount = list.filter((x) => x.transport === "streamable_http" && x.state === "warm").length;
+    const totalPooledCalls = list.reduce((acc, x) => acc + Number(x.callCount || 0), 0);
+    return {
+      stdioIdleTtlMs: 0,
+      httpSessionTtlMs: this.mcpHttpSessionTtlMs,
+      connectors: list,
+      summary: {
+        warmStdioCount: 0,
+        warmHttpCount,
+        totalWarmCount: warmHttpCount,
+        totalPooledCalls,
+      },
+    };
+  }
+
+  async ensureWorkerHttpSession(connectorRow, { signal = null, forceReinit = false } = {}) {
+    const existing = forceReinit ? null : this.getValidWorkerHttpSession(connectorRow);
+    if (existing) {
+      existing.lastUsedAtMs = Date.now();
+      return existing;
+    }
+    const prevRec = connectorRow?.id ? this.mcpHttpSessions.get(connectorRow.id) : null;
+    const reinitCount = forceReinit ? Number(prevRec?.reinitCount || 0) + 1 : Number(prevRec?.reinitCount || 0);
+    const protocolProfile = this.parseWorkerRowProtocolProfile(connectorRow);
+    let activeVersion = protocolProfile.protocolVersion || MCP_PROTOCOL_LATEST;
+    let initResp;
+    try {
+      initResp = await this.callWorkerMcpHttp(
+        connectorRow,
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-edge",
+            clientVersion: "1.0.0",
+            preferVersion: activeVersion,
+            includeExtensions: activeVersion === MCP_PROTOCOL_LATEST,
+          }),
+        },
+        { protocolVersion: activeVersion, signal }
+      );
+    } catch (err) {
+      if (!isProtocolVersionMismatchError(err)) throw err;
+      activeVersion = MCP_PROTOCOL_LEGACY;
+      initResp = await this.callWorkerMcpHttp(
+        connectorRow,
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-edge",
+            clientVersion: "1.0.0",
+            preferVersion: MCP_PROTOCOL_LEGACY,
+            includeExtensions: false,
+          }),
+        },
+        { protocolVersion: activeVersion, signal }
+      );
+    }
+    const parsedProf = parseInitializeProtocolProfile(initResp.result || {}, {
+      transport: "streamable_http",
+      requestedVersion: activeVersion,
+      nowIso: new Date().toISOString(),
+    });
+    const finalVersion = parsedProf.protocolVersion || activeVersion;
+    const sessionId = parsedProf.stateless ? "" : (initResp.sessionId || "");
+    if (!parsedProf.stateless) {
+      try {
+        await this.callWorkerMcpHttp(
+          connectorRow,
+          { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
+          { sessionId, protocolVersion: finalVersion, signal }
+        );
+      } catch {}
+    }
+    const record = {
+      sessionId,
+      protocolVersion: finalVersion,
+      stateless: Boolean(parsedProf.stateless),
+      callCount: Number(prevRec?.callCount || 0),
+      reinitCount,
+      lastUsedAtMs: Date.now(),
+      endpoint: connectorRow.endpoint || "",
+    };
+    if (connectorRow?.id) {
+      this.mcpHttpSessions.set(connectorRow.id, record);
+    }
+    return record;
+  }
+
+  async callWorkerWithPooledSession(connectorRow, payloadOrFn, { signal = null } = {}) {
+    const prof = this.parseWorkerRowProtocolProfile(connectorRow);
+    const skipInit = shouldSkipInitializePerCall({ transport: connectorRow.transport, protocolProfile: prof });
+    let sess = skipInit
+      ? (this.getValidWorkerHttpSession(connectorRow) || {
+          sessionId: "",
+          protocolVersion: prof.protocolVersion || MCP_PROTOCOL_LATEST,
+          stateless: true,
+          callCount: 0,
+          reinitCount: 0,
+          lastUsedAtMs: Date.now(),
+          endpoint: connectorRow.endpoint || "",
+        })
+      : await this.ensureWorkerHttpSession(connectorRow, { signal, forceReinit: false });
+
+    const invoke = async (activeSess) => {
+      const payload = typeof payloadOrFn === "function" ? payloadOrFn(activeSess) : payloadOrFn;
+      const resp = await this.callWorkerMcpHttp(connectorRow, payload, {
+        sessionId: activeSess.sessionId,
+        protocolVersion: activeSess.protocolVersion,
+        signal,
+      });
+      activeSess.lastUsedAtMs = Date.now();
+      activeSess.callCount = Number(activeSess.callCount || 0) + 1;
+      if (resp.sessionId && !activeSess.stateless) {
+        activeSess.sessionId = resp.sessionId;
+      }
+      if (connectorRow?.id && !activeSess.stateless) {
+        this.mcpHttpSessions.set(connectorRow.id, activeSess);
+      }
+      return resp;
+    };
+
+    try {
+      return await invoke(sess);
+    } catch (err) {
+      const msg = String(err?.message || "");
+      const isExpired = Number(err?.httpStatus) === 404 || /\bHTTP 404\b|session|initialize|not initialized|expired/i.test(msg);
+      if (isExpired) {
+        if (connectorRow?.id) this.mcpHttpSessions.delete(connectorRow.id);
+        sess = await this.ensureWorkerHttpSession(connectorRow, { signal, forceReinit: true });
+        return await invoke(sess);
+      }
+      throw err;
+    }
+  }
+
+  async reconnectWorkerMcpPool(serverId = "") {
+    const cleanFilter = serverId ? sanitizeMcpId(serverId) : "";
+    const targets = cleanFilter ? [this.getMcpConnectorRow(cleanFilter)].filter(Boolean) : this.sql.exec("SELECT * FROM mcp_connectors").toArray();
+    if (cleanFilter && !targets.length) throw new Error(`Connector "${serverId}" not found.`);
+    for (const row of targets) {
+      this.mcpHttpSessions.delete(row.id);
+    }
+    if (cleanFilter && targets[0].enabled && targets[0].transport === "streamable_http") {
+      await this.ensureWorkerHttpSession(targets[0], { forceReinit: true }).catch(() => {});
+    }
+    return this.getWorkerMcpPoolStatus(cleanFilter);
   }
 
   async callWorkerMcpHttp(connectorRow, payload, sessionOrOpts = "") {
@@ -6402,7 +6959,11 @@ export class WorkspaceDO {
     const nextSessionId = resp.headers.get("Mcp-Session-Id") || resp.headers.get("mcp-session-id") || sessionId;
     const ct = resp.headers.get("content-type") || "";
     const rawText = await resp.text().catch(() => "");
-    if (!resp.ok) throw new Error(`MCP server HTTP ${resp.status}: ${rawText.slice(0, 200)}`);
+    if (!resp.ok) {
+      const err = new Error(`MCP server HTTP ${resp.status}: ${rawText.slice(0, 200)}`);
+      err.httpStatus = resp.status;
+      throw err;
+    }
     if (payload.id === undefined || payload.id === null) return { ok: true, result: null, sessionId: nextSessionId };
     const parsed = parseWorkerMcpBody(ct, rawText, payload.id);
     if (!parsed.ok) throw new Error(parsed.error);
@@ -6481,6 +7042,20 @@ export class WorkspaceDO {
           { sessionId, protocolVersion: activeVersion }
         );
       } catch {}
+    }
+
+    if (connectorRow?.id && !protocolProfile.stateless && sessionId) {
+      this.mcpHttpSessions.set(connectorRow.id, {
+        sessionId,
+        protocolVersion: activeVersion,
+        stateless: false,
+        callCount: 0,
+        reinitCount: 0,
+        lastUsedAtMs: Date.now(),
+        endpoint: connectorRow.endpoint || "",
+      });
+    } else if (connectorRow?.id && protocolProfile.stateless) {
+      this.mcpHttpSessions.delete(connectorRow.id);
     }
 
     const toolsResp = await this.callWorkerMcpHttp(
@@ -6636,37 +7211,6 @@ export class WorkspaceDO {
       return { isError: true, content: [{ type: "text", text: `Unknown built-in Edge tool: ${rawToolName}` }] };
     }
 
-    const protocolProfile = this.parseWorkerRowProtocolProfile(connectorRow);
-    const skipInit = shouldSkipInitializePerCall({ transport: connectorRow.transport, protocolProfile });
-    let activeVersion = protocolProfile.protocolVersion || MCP_PROTOCOL_LEGACY;
-    let activeSessionId = "";
-
-    const ensureWorkerLegacySession = async (signal = null) => {
-      const initResp = await this.callWorkerMcpHttp(
-        connectorRow,
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: buildMcpInitializeParams({
-            clientName: "ai-kb-edge",
-            clientVersion: "1.0.0",
-            preferVersion: activeVersion,
-            includeExtensions: activeVersion === MCP_PROTOCOL_LATEST,
-          }),
-        },
-        { protocolVersion: activeVersion, signal }
-      );
-      activeSessionId = initResp.sessionId || "";
-      try {
-        await this.callWorkerMcpHttp(
-          connectorRow,
-          { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
-          { sessionId: activeSessionId, protocolVersion: activeVersion, signal }
-        );
-      } catch {}
-    };
-
     const taskController = new AbortController();
     const externalSignal = execOpts?.signal || null;
     const onExternalAbort = () => taskController.abort();
@@ -6685,53 +7229,31 @@ export class WorkspaceDO {
           this.trackWorkerAsyncTask(rec, taskController, connectorRow);
         },
         invokeInitial: async () => {
-          if (!skipInit) {
-            await ensureWorkerLegacySession(taskController.signal);
-          }
-          try {
-            const callResp = await this.callWorkerMcpHttp(
-              connectorRow,
-              {
-                jsonrpc: "2.0",
-                id: skipInit ? 1 : 2,
-                method: "tools/call",
-                params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
-              },
-              { sessionId: activeSessionId, protocolVersion: activeVersion, signal: taskController.signal }
-            );
-            return callResp.result || { content: [{ type: "text", text: "Completed." }] };
-          } catch (err) {
-            if (skipInit && /session|initialize|not initialized/i.test(String(err?.message || ""))) {
-              activeVersion = MCP_PROTOCOL_LEGACY;
-              await ensureWorkerLegacySession(taskController.signal);
-              const retryResp = await this.callWorkerMcpHttp(
-                connectorRow,
-                {
-                  jsonrpc: "2.0",
-                  id: 2,
-                  method: "tools/call",
-                  params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
-                },
-                { sessionId: activeSessionId, protocolVersion: activeVersion, signal: taskController.signal }
-              );
-              return retryResp.result || { content: [{ type: "text", text: "Completed." }] };
-            }
-            throw err;
-          }
+          const callResp = await this.callWorkerWithPooledSession(
+            connectorRow,
+            {
+              jsonrpc: "2.0",
+              id: 2,
+              method: "tools/call",
+              params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
+            },
+            { signal: taskController.signal }
+          );
+          return callResp.result || { content: [{ type: "text", text: "Completed." }] };
         },
         pollTask: async (taskId) => {
-          const pollResp = await this.callWorkerMcpHttp(
+          const pollResp = await this.callWorkerWithPooledSession(
             connectorRow,
             { jsonrpc: "2.0", id: 3, method: "tasks/get", params: { taskId } },
-            { sessionId: activeSessionId, protocolVersion: activeVersion, signal: taskController.signal }
+            { signal: taskController.signal }
           );
           return pollResp.result || {};
         },
         cancelTask: async (taskId) => {
-          await this.callWorkerMcpHttp(
+          await this.callWorkerWithPooledSession(
             connectorRow,
             { jsonrpc: "2.0", id: 4, method: "tasks/cancel", params: { taskId } },
-            { sessionId: activeSessionId, protocolVersion: activeVersion }
+            {}
           );
         },
       });
@@ -6755,31 +7277,10 @@ export class WorkspaceDO {
       }
       return { contents: [] };
     }
-    const protocolProfile = this.parseWorkerRowProtocolProfile(row);
-    const skipInit = shouldSkipInitializePerCall({ transport: row.transport, protocolProfile });
-    const activeVersion = protocolProfile.protocolVersion || MCP_PROTOCOL_LEGACY;
-    let sessionId = "";
-    if (!skipInit) {
-      const initResp = await this.callWorkerMcpHttp(
-        row,
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: buildMcpInitializeParams({
-            clientName: "ai-kb-edge",
-            clientVersion: "1.0.0",
-            preferVersion: activeVersion,
-          }),
-        },
-        { protocolVersion: activeVersion }
-      );
-      sessionId = initResp.sessionId || "";
-    }
-    const resResp = await this.callWorkerMcpHttp(
+    const resResp = await this.callWorkerWithPooledSession(
       row,
-      { jsonrpc: "2.0", id: skipInit ? 1 : 2, method: "resources/read", params: { uri } },
-      { sessionId, protocolVersion: activeVersion }
+      { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri } },
+      {}
     );
     return resResp.result || { contents: [] };
   }
@@ -7976,7 +8477,14 @@ export class WorkspaceDO {
       threshold: 3,
       initialHistory: Array.isArray(recentCallSignatures) ? recentCallSignatures : [],
     });
-    const rawMcpBundle = this.buildWorkerMcpToolBundle(threadRole);
+    const initialMessages = Array.isArray(loopContents.messages) ? [...loopContents.messages] : [...(loopContents || [])];
+    const lastWorkerUserMsg = [...initialMessages].reverse().find((m) => m?.role === "user");
+    const workerIntentText = Array.isArray(lastWorkerUserMsg?.parts)
+      ? lastWorkerUserMsg.parts.map((p) => (typeof p?.text === "string" ? p.text : "")).join(" ").slice(0, 1000)
+      : "";
+    const rawMcpBundle = enableTools !== false && threadRole !== "side"
+      ? await this.buildWorkerMcpToolBundleAsync(threadRole, { userIntentText: workerIntentText, signal })
+      : { declarations: [], toolLookup: new Map() };
     const kbDeclarations = enableTools !== false && threadRole !== "side" ? getKbToolDeclarations() : [];
     const wsDeclarations = enableTools !== false && threadRole !== "side" ? getWorkspaceToolDeclarations({ slotDefs: activePack.workspaceSlots }) : [];
     const webDeclarations = enableTools !== false && threadRole !== "side" ? getWebRunnerToolDeclarations() : [];
@@ -7990,11 +8498,14 @@ export class WorkspaceDO {
       mcpBundle: rawMcpBundle,
     });
     const mcpBundle = scopedTools.mcpBundle;
+    const usedMcpTools = Array.isArray(toolCalls)
+      ? toolCalls.filter((t) => String(t?.name || "").startsWith("mcp__")).map((t) => t.name)
+      : [];
+    let lastUsedMcpTool = usedMcpTools.length ? usedMcpTools[usedMcpTools.length - 1] : "";
     const kbToolSet = new Set(KB_TOOL_NAMES);
     const allToolDeclarations = enableTools !== false && threadRole !== "side"
       ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION]
       : [...scopedTools.allDeclarations];
-    const initialMessages = Array.isArray(loopContents.messages) ? [...loopContents.messages] : [...(loopContents || [])];
     const records = Array.isArray(toolCalls) ? [...toolCalls] : [];
     let traces = Array.isArray(traceSteps) ? [...traceSteps] : [];
     const sources = Array.isArray(addedSources) ? [...addedSources] : [];
@@ -9276,6 +9787,75 @@ export class WorkspaceDO {
               response: { result: artRes },
             },
           };
+        } else if (fc.name === MCP_DISCOVER_TOOL_NAME && enableTools !== false && threadRole !== "side") {
+          const callId = fc.id || makeUid("tc");
+          const dt0 = Date.now();
+          const excludeTools = Array.from(mcpBundle.toolLookup.keys());
+          const disc = await this.discoverWorkerMcpToolsForRun({
+            query: String(fc.args?.query || workerIntentText || ""),
+            connectorId: String(fc.args?.connectorId || ""),
+            role: threadRole,
+            excludeTools,
+            usedTools: usedMcpTools,
+            limit: fc.args?.limit,
+            signal,
+          });
+          const existingNames = new Set(allToolDeclarations.map((d) => d?.name).filter(Boolean));
+          const newlyActivated = [];
+          for (const decl of disc.declarations) {
+            if (!decl?.name || decl.name === MCP_DISCOVER_TOOL_NAME) continue;
+            const lookupCandidate = disc.toolLookup.get(decl.name);
+            const candidateBundle = { toolLookup: new Map([[decl.name, lookupCandidate]]) };
+            if (!isToolAllowedByConnectors(decl.name, scopedTools.scope, candidateBundle)) continue;
+            if (lookupCandidate) mcpBundle.toolLookup.set(decl.name, lookupCandidate);
+            if (!existingNames.has(decl.name)) {
+              existingNames.add(decl.name);
+              allToolDeclarations.push(decl);
+            }
+            const meta = disc.activatedTools.find((a) => a.qualifiedName === decl.name);
+            newlyActivated.push({
+              qualifiedName: decl.name,
+              toolName: meta?.rawName || decl.name,
+              serverId: meta?.serverId || lookupCandidate?.connector?.id || "",
+              accessLevel: meta?.accessLevel || lookupCandidate?.accessLevel || "read",
+              score: meta?.score || 0,
+            });
+          }
+          const discSummary = newlyActivated.length
+            ? `Activated ${newlyActivated.length} tool(s): ${newlyActivated.map((a) => a.toolName).join(", ")}`
+            : "No additional unactivated MCP tools matched this query.";
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: fc.args || {},
+            status: "done",
+            summary: discSummary.slice(0, 140),
+            layerLabel: `MCP · ${disc.scoringBackend === "hybrid_embeddings" ? "Hybrid Discovery" : "BM25 Discovery"}`,
+            durationMs: Date.now() - dt0,
+            addedCiteKeys: [],
+          });
+          this.appendDurableRunStep(activeRunId, {
+            round: curRound,
+            kind: "mcp_discovery",
+            toolName: fc.name,
+            status: "done",
+            summary: discSummary.slice(0, 140),
+          });
+          outPart = {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: {
+                result: {
+                  ok: true,
+                  scoringBackend: disc.scoringBackend,
+                  activatedCount: newlyActivated.length,
+                  activatedTools: newlyActivated,
+                  matchedResources: disc.matchedResources.slice(0, 5),
+                },
+              },
+            },
+          };
         } else if (kbToolSet.has(fc.name)) {
           outPart = await runSingleKbCall(fc);
           this.appendDurableRunStep(activeRunId, { round: curRound, kind: "kb", toolName: fc.name, status: "done", summary: fc.name });
@@ -9292,7 +9872,20 @@ export class WorkspaceDO {
           });
         } else {
           outPart = await runSingleMcpCall(fc, isFirstResumed ? firstDecision : autoApproveDecision);
-          this.appendDurableRunStep(activeRunId, { round: curRound, kind: "mcp", toolName: fc.name, status: "done", summary: fc.name });
+          const callOk = !outPart?.functionResponse?.response?.result?.error;
+          if (String(fc.name || "").startsWith("mcp__")) {
+            usedMcpTools.push(fc.name);
+            if (lastUsedMcpTool && lastUsedMcpTool !== fc.name) {
+              this.recordWorkerMcpTransition({
+                role: threadRole,
+                prevTool: lastUsedMcpTool,
+                nextTool: fc.name,
+                ok: callOk,
+              });
+            }
+            lastUsedMcpTool = fc.name;
+          }
+          this.appendDurableRunStep(activeRunId, { round: curRound, kind: "mcp", toolName: fc.name, status: callOk ? "done" : "error", summary: fc.name });
         }
         responseParts.push(outPart);
         if (takeoverPaused) {
@@ -9363,6 +9956,7 @@ export class WorkspaceDO {
       systemInstruction,
       compactionSummary: latestCompactionSummary,
       toolDeclarations: allToolDeclarations,
+      resolveToolDeclarations: () => [...allToolDeclarations],
       round,
       maxRounds,
       sliceRounds: effectiveSliceRounds,
@@ -9798,8 +10392,14 @@ export class WorkspaceDO {
       });
     }
 
+    const lastUserIntent = kind === "synthesize"
+      ? String(body.promptText || "").trim().slice(0, 1000)
+      : (() => {
+          const lastU = [...contents].reverse().find((m) => m.role === "user");
+          return lastU?.parts?.[0]?.text ? String(lastU.parts[0].text).slice(0, 1000) : "";
+        })();
     const rawMcpBundle = enableTools
-      ? this.buildWorkerMcpToolBundle(threadRole)
+      ? await this.buildWorkerMcpToolBundleAsync(threadRole, { userIntentText: lastUserIntent, signal })
       : { declarations: [], toolLookup: new Map() };
     const scopedInit = filterToolDeclarationsByScope({
       allowedConnectors,
@@ -10091,7 +10691,10 @@ export class WorkspaceDO {
       toolsEnabled: true,
     });
 
-    const cronMcp = this.buildWorkerMcpToolBundle("coordinator");
+    const cronMcp = await this.buildWorkerMcpToolBundleAsync("coordinator", {
+      userIntentText: promptText.slice(0, 600),
+      includeDiscoveryMetaTool: false,
+    });
     const cronReadDecls = [
       ...getKbToolDeclarations(),
       ...cronMcp.declarations.filter((d) => cronMcp.toolLookup.get(d.name)?.accessLevel === "read"),
@@ -11171,6 +11774,8 @@ export class WorkspaceDO {
         ok: true,
         runtime: "worker",
         connectors: this.listMcpConnectorsPublic(),
+        routingConfig: this.getWorkerMcpRoutingConfig(),
+        pool: this.getWorkerMcpPoolStatus(),
         asyncTasks: Array.from(this.activeMcpTasks.values()).reverse(),
       });
     }
@@ -11204,7 +11809,7 @@ export class WorkspaceDO {
       let status = "connected";
       let lastError = "";
       try {
-        const disc = await this.discoverWorkerMcpConnector({ transport: "streamable_http", endpoint: urlCheck.url, headers_json: JSON.stringify(storedHeaders) });
+        const disc = await this.discoverWorkerMcpConnector({ id, transport: "streamable_http", endpoint: urlCheck.url, headers_json: JSON.stringify(storedHeaders) });
         tools = disc.tools;
         resources = disc.resources;
         protocolProfile = disc.protocolProfile || protocolProfile;
@@ -11384,6 +11989,8 @@ export class WorkspaceDO {
     if (mcpDelMatch && request.method === "DELETE") {
       const cleanId = sanitizeMcpId(mcpDelMatch[1]);
       if (cleanId === EDGE_BUILTIN_MCP_ID) return jsonRes({ error: "Built-in Edge connector cannot be deleted." }, 400);
+      this.mcpHttpSessions.delete(cleanId);
+      try { this.sql.exec("DELETE FROM mcp_tool_vectors WHERE server_id = ?", cleanId); } catch {}
       this.sql.exec("DELETE FROM mcp_connectors WHERE id = ?", cleanId);
       return jsonRes({ ok: true, deleted: true });
     }
@@ -11441,6 +12048,79 @@ export class WorkspaceDO {
       } catch (err) {
         return jsonRes({ error: String(err?.message || "MCP tool execution failed") }, 400);
       }
+    }
+
+    if (pathname === "/api/edge/mcp/ecosystem" && request.method === "GET") {
+      const query = String(url.searchParams.get("query") || "").trim().slice(0, 400);
+      const role = String(url.searchParams.get("role") || "worker").trim();
+      const ctx = await this.getWorkerMcpRoutingContextAsync({ query, role, forceSemantic: true });
+      const report = analyzeMcpEcosystem({
+        connectors: this.listMcpConnectorsPublic(),
+        routingConfig: this.getWorkerMcpRoutingConfig(),
+        query,
+        role,
+        queryVector: ctx.queryVector,
+        toolVectors: ctx.toolVectors,
+        transitionEdges: this.getWorkerMcpTransitionEdges(role === "coordinator" ? "coordinator" : role === "worker" ? "worker" : ""),
+        poolStatus: this.getWorkerMcpPoolStatus(),
+      });
+      return jsonRes({ ok: true, runtime: "worker", report });
+    }
+
+    if (pathname === "/api/edge/mcp/routing-config" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const routingConfig = this.setWorkerMcpRoutingConfig(body);
+      const ctx = await this.getWorkerMcpRoutingContextAsync({ query: "", role: "worker", forceSemantic: routingConfig.mode !== "static_all" });
+      const report = analyzeMcpEcosystem({
+        connectors: this.listMcpConnectorsPublic(),
+        routingConfig,
+        query: "",
+        role: "worker",
+        queryVector: ctx.queryVector,
+        toolVectors: ctx.toolVectors,
+        transitionEdges: this.getWorkerMcpTransitionEdges(),
+        poolStatus: this.getWorkerMcpPoolStatus(),
+      });
+      return jsonRes({ ok: true, runtime: "worker", routingConfig, report });
+    }
+
+    if (pathname === "/api/edge/mcp/routing/simulate" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const query = String(body?.query || "").trim().slice(0, 400);
+      const role = String(body?.role || "worker").trim();
+      const routingConfig = this.getWorkerMcpRoutingConfig();
+      const ctx = await this.getWorkerMcpRoutingContextAsync({ query, role, forceSemantic: true });
+      const trace = retrieveMcpToolsForIntent({
+        connectors: this.listMcpConnectorsPublic(),
+        query,
+        role,
+        routingConfig,
+        queryVector: ctx.queryVector,
+        toolVectors: ctx.toolVectors,
+        transitionEdges: ctx.transitionEdges,
+        includeDiscoveryMetaTool: routingConfig.discoverMetaTool !== false,
+      });
+      return jsonRes({ ok: true, runtime: "worker", trace });
+    }
+
+    if (pathname === "/api/edge/mcp/pool" && request.method === "GET") {
+      const serverId = String(url.searchParams.get("serverId") || "").trim();
+      return jsonRes({ ok: true, runtime: "worker", pool: this.getWorkerMcpPoolStatus(serverId) });
+    }
+
+    const mcpReconnectMatch = pathname.match(/^\/api\/edge\/mcp\/connectors\/([a-zA-Z0-9_-]{2,40})\/reconnect$/);
+    if (mcpReconnectMatch && request.method === "POST") {
+      try {
+        const pool = await this.reconnectWorkerMcpPool(mcpReconnectMatch[1]);
+        return jsonRes({ ok: true, runtime: "worker", pool });
+      } catch (err) {
+        return jsonRes({ error: String(err?.message || "Failed to reconnect MCP connector") }, 404);
+      }
+    }
+
+    if (pathname === "/api/edge/mcp/pool/reset" && request.method === "POST") {
+      const pool = await this.reconnectWorkerMcpPool("");
+      return jsonRes({ ok: true, runtime: "worker", pool });
     }
 
     // Standing Rules & Hard-Block Routes

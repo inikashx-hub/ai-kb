@@ -142,3 +142,70 @@ test("mcp-core + Division 4: buildMcpGeminiToolDeclarations honors RAG-MCP Top-K
   assert.equal(pack.routingTrace.selectedCount, 3);
   assert.equal(pack.routingTrace.selectedTools[0].rawName, "schedule_duet_checkin");
 });
+
+test("mcp-routing-core: hybrid cosine vectors, transition graph priors, and excludeTools work cleanly", () => {
+  const toolVectors = new Map([
+    ["mcp__study-actions__list_study_backlog", [1, 0, 0, 0]],
+    ["mcp__study-actions__read_study_log", [0.85, 0.2, 0, 0]],
+    ["mcp__study-actions__log_mock_scorecard", [0.1, 0.9, 0, 0]],
+    ["mcp__anki-vault__search_flashcard_decks", [0, 0, 1, 0]],
+  ]);
+  const queryVector = [0.02, 0.01, 0.99, 0];
+
+  const semTrace = retrieveMcpToolsForIntent({
+    connectors: MOCK_CONNECTORS,
+    query: "memory spaced cards formula check",
+    role: "worker",
+    routingConfig: { mode: "rag_mcp_adaptive", topK: 2, semanticMode: "hybrid", discoverMetaTool: true },
+    queryVector,
+    toolVectors,
+    includeDiscoveryMetaTool: true,
+  });
+
+  assert.equal(semTrace.scoringBackend, "hybrid_embeddings");
+  assert.equal(semTrace.discoveryMetaToolActive, true);
+  assert.equal(semTrace.selectedTools[0].toolName, "search_flashcard_decks");
+  assert.ok(semTrace.selectedTools[0].semanticScore > 0.5);
+
+  // Transition graph priors boost chained next-tool even when query is generic
+  const graphTrace = retrieveMcpToolsForIntent({
+    connectors: MOCK_CONNECTORS,
+    query: "next step",
+    role: "worker",
+    routingConfig: { mode: "rag_mcp_adaptive", topK: 2, semanticMode: "bm25_only", useTransitionPriors: true },
+    usedTools: ["mcp__study-actions__list_study_backlog"],
+    transitionEdges: [
+      { role: "worker", prevTool: "mcp__study-actions__list_study_backlog", nextTool: "mcp__anki-vault__search_flashcard_decks", transitionCount: 6, successCount: 6 },
+    ],
+  });
+  assert.equal(graphTrace.transitionPriorsApplied, true);
+  assert.equal(graphTrace.selectedTools[0].toolName, "search_flashcard_decks");
+  assert.ok(graphTrace.selectedTools[0].graphScore > 0);
+
+  // Exclude already-active tools during mid-run discovery
+  const discTrace = retrieveMcpToolsForIntent({
+    connectors: MOCK_CONNECTORS,
+    query: "spaced flashcard formula reminder",
+    role: "worker",
+    routingConfig: { mode: "rag_mcp_adaptive", topK: 2 },
+    excludeTools: ["mcp__anki-vault__search_flashcard_decks"],
+  });
+  assert.equal(discTrace.selectedTools.some(t => t.toolName === "search_flashcard_decks"), false);
+  assert.equal(discTrace.selectedTools.some(t => t.toolName === "schedule_duet_checkin"), true);
+
+  // Semantic cross-server overlap via vectors catches near-duplicate functionality
+  const semEco = analyzeMcpEcosystem({
+    connectors: MOCK_CONNECTORS,
+    routingConfig: { mode: "rag_mcp_adaptive", topK: 3 },
+    query: "cards",
+    role: "worker",
+    queryVector,
+    toolVectors: new Map([
+      ["mcp__study-actions__read_study_log", [0.99, 0.1, 0, 0]],
+      ["mcp__anki-vault__search_flashcard_decks", [0.98, 0.12, 0, 0]],
+    ]),
+  });
+  assert.ok(semEco.topology.indexedVectorCount >= 2);
+  assert.ok(semEco.crossServerOverlaps.some(o => o.basis === "semantic_vector"));
+});
+

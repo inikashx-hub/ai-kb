@@ -1687,6 +1687,10 @@ export function isToolAllowedByConnectors(toolName = '', allowedConnectors = [],
   if (cleanName.startsWith('wasm_') || cleanName.startsWith('vm_')) {
     return scopeSet.has('sandbox') || scopeSet.has('wasm') || scopeSet.has('vm') || scopeSet.has('sandbox:*');
   }
+  if (cleanName === 'discover_mcp_tools') {
+    if (scopeSet.has('mcp') || scopeSet.has('mcp:*')) return true;
+    return scope.some(s => s.startsWith('mcp:'));
+  }
   if (cleanName.startsWith('mcp__')) {
     if (scopeSet.has('mcp') || scopeSet.has('mcp:*')) return true;
     const mcpEntry = mcpBundle?.toolLookup?.get?.(cleanName);

@@ -19,6 +19,7 @@ test("server-mcp: built-in study-actions discovers tools/resources, writes safel
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
 
   const reg = createMcpRegistry({ rootDir: tmpDir, persistRelPath: ".data/mcp.json" });
+  t.after(() => reg.close());
   const initial = reg.listPublic();
   const builtin = initial.find(c => c.id === "study-actions");
   assert.ok(builtin);
@@ -168,6 +169,7 @@ test("server-mcp: Streamable HTTP connector discovers tools/resources and execut
   const port = mockServer.address().port;
 
   const reg = createMcpRegistry({ rootDir: tmpDir, persistRelPath: ".data/mcp.json", allowLocalhost: true });
+  t.after(() => reg.close());
   const added = await reg.upsertConnector({
     name: "RBI Circular Feed",
     transport: "streamable_http",
@@ -216,6 +218,7 @@ test("server-mcp & server-jobs: stdio MCP connector handshake/execution and jobS
   );
 
   const reg = createMcpRegistry({ rootDir: tmpDir, persistRelPath: ".data/mcp.json" });
+  t.after(() => reg.close());
   const added = await reg.upsertConnector({
     name: "Local Stdio Test",
     transport: "stdio",
@@ -778,7 +781,192 @@ test("server-mcp 2026-07-28: stateless direct RPCs, async task polling/cancel, 2
   assert.ok(legacyCalls.some(c => c.method === "notifications/initialized"));
   const legOut = await reg.executeTool(legConn.connector.id, "leg_ping", {});
   assert.equal(legOut.content[0].text, "Legacy OK");
-  // Legacy connector sent per-call initialize on executeTool
-  assert.ok(legacyCalls.filter(c => c.method === "initialize" && c.ver === "2025-03-26").length >= 2);
+  // Persistent HTTP session pool reuses leg-1 from discoverConnector (only 1 initialize call)
+  assert.equal(legacyCalls.filter(c => c.method === "initialize" && c.ver === "2025-03-26").length, 1);
+
+  // Simulate session expiration (HTTP 404) -> pool invalidates & re-initializes transparently
+  let expiredOnce = false;
+  legacyServer.removeAllListeners("request");
+  legacyServer.on("request", (req, res) => {
+    let raw = "";
+    req.on("data", c => { raw += c; });
+    req.on("end", () => {
+      const msg = JSON.parse(raw || "{}");
+      legacyCalls.push({ method: msg.method, ver: msg.params?.protocolVersion || "" });
+      if (msg.method === "tools/call" && !expiredOnce) {
+        expiredOnce = true;
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32001, message: "Session expired" } }));
+        return;
+      }
+      if (msg.method === "initialize") {
+        if (msg.params?.protocolVersion === "2026-07-28") {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Unsupported" } }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": "leg-2" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-03-26" } }));
+        return;
+      }
+      if (msg.method === "notifications/initialized") {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      if (msg.method === "tools/call") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "Recovered Session leg-2" }] } }));
+      }
+    });
+  });
+
+  const recoveredOut = await reg.executeTool(legConn.connector.id, "leg_ping", {});
+  assert.equal(recoveredOut.content[0].text, "Recovered Session leg-2");
+  const poolState = reg.getPoolStatus(legConn.connector.id);
+  assert.equal(poolState.connectors[0].state, "warm");
+  assert.equal(poolState.connectors[0].reinitCount, 1);
+  assert.equal(poolState.connectors[0].sessionPrefix, "leg-2");
 });
+
+test("server-mcp: persistent stdio pool multiplexes calls on 1 PID, respawns on crash, evicts on idle TTL, and persists vectors + transitions", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aikb-mcp-pool-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  // Minimal stdio JSON-RPC MCP server returning its own process.pid
+  const serverScript = path.join(tmpDir, "pool-mcp-srv.mjs");
+  fs.writeFileSync(
+    serverScript,
+    `import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  let msg;
+  try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-03-26", capabilities: {} } }) + "\\n");
+  } else if (msg.method === "tools/list") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        tools: [
+          { name: "echo_pid", description: "Return server PID and argument", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: { tag: { type: "string" } } } },
+          { name: "quant_flashcards", description: "Search flashcards for Quant math drills", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: { q: { type: "string" } } } },
+          { name: "crash_now", description: "Crash worker immediately", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {} } }
+        ]
+      }
+    }) + "\\n");
+  } else if (msg.method === "resources/list") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { resources: [] } }) + "\\n");
+  } else if (msg.method === "tools/call") {
+    if (msg.params?.name === "crash_now") {
+      process.exit(1);
+    }
+    const delay = msg.params?.arguments?.delayMs ? Number(msg.params.arguments.delayMs) : 0;
+    setTimeout(() => {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { content: [{ type: "text", text: JSON.stringify({ pid: process.pid, tag: msg.params?.arguments?.tag || "", rpcId: msg.id }) }] }
+      }) + "\\n");
+    }, delay);
+  }
+});
+`,
+    "utf8"
+  );
+
+  const dbPath = path.join(tmpDir, "mcp-state.sqlite");
+  let embedCalls = 0;
+  const fakeEmbedFn = async texts => {
+    embedCalls += 1;
+    return texts.map(txt => {
+      const low = String(txt || "").toLowerCase();
+      if (low.includes("flashcard") || low.includes("quant")) return [1, 0, 0, 0];
+      if (low.includes("pid")) return [0, 1, 0, 0];
+      return [0, 0, 1, 0];
+    });
+  };
+
+  const reg1 = createMcpRegistry({
+    rootDir: tmpDir,
+    persistRelPath: ".data/mcp.json",
+    approvalDbPath: dbPath,
+    stdioIdleTtlMs: 200,
+    embedTextsFn: fakeEmbedFn,
+  });
+  t.after(() => { try { reg1.close(); } catch {} });
+
+  const upserted = await reg1.upsertConnector({
+    id: "pool-stdio",
+    name: "Pooled Stdio Server",
+    transport: "stdio",
+    command: process.execPath,
+    args: [serverScript],
+  });
+  assert.equal(upserted.connector.tools.length, 3);
+
+  // Concurrent calls reuse the SAME warm PID and multiplex JSON-RPC responses cleanly
+  const [rA, rB] = await Promise.all([
+    reg1.executeTool("pool-stdio", "echo_pid", { tag: "first", delayMs: 30 }),
+    reg1.executeTool("pool-stdio", "echo_pid", { tag: "second", delayMs: 5 }),
+  ]);
+  const dA = JSON.parse(rA.content[0].text);
+  const dB = JSON.parse(rB.content[0].text);
+  assert.equal(dA.tag, "first");
+  assert.equal(dB.tag, "second");
+  assert.equal(dA.pid, dB.pid);
+  const poolMid = reg1.getPoolStatus("pool-stdio");
+  assert.equal(poolMid.connectors[0].state, "warm");
+  assert.equal(poolMid.connectors[0].spawnCount, 1);
+  assert.equal(poolMid.connectors[0].pid, dA.pid);
+
+  // Intentional crash respawns automatically on next call with new PID
+  await assert.rejects(() => reg1.executeTool("pool-stdio", "crash_now", {}));
+  const afterCrash = JSON.parse((await reg1.executeTool("pool-stdio", "echo_pid", { tag: "respawned" })).content[0].text);
+  assert.equal(afterCrash.tag, "respawned");
+  assert.notEqual(afterCrash.pid, dA.pid);
+
+  // Explicit reconnectPool kills child and spawns fresh
+  await reg1.reconnectPool("pool-stdio");
+  const afterReconnect = JSON.parse((await reg1.executeTool("pool-stdio", "echo_pid", { tag: "reconnected" })).content[0].text);
+  assert.notEqual(afterReconnect.pid, afterCrash.pid);
+
+  // Idle TTL eviction marks pool idle after 250ms
+  await new Promise(r => setTimeout(r, 260));
+  const evictedPool = reg1.getPoolStatus("pool-stdio");
+  assert.equal(evictedPool.connectors[0].state, "idle");
+
+  // Warm vectors + record tool transitions + discoverToolsForRun
+  reg1.setRoutingConfig({ mode: "rag_mcp_adaptive", topK: 1, semanticMode: "hybrid" });
+  const sim = await reg1.simulateRoutingAsync({ query: "Quant formula drill", role: "worker" });
+  assert.equal(sim.scoringBackend, "hybrid_embeddings");
+  assert.equal(sim.selectedTools[0].toolName, "quant_flashcards");
+  assert.ok(embedCalls >= 1);
+
+  reg1.recordToolTransition({ role: "worker", prevTool: "mcp__pool-stdio__echo_pid", nextTool: "mcp__pool-stdio__quant_flashcards", ok: true });
+  const disc = await reg1.discoverToolsForRun({
+    query: "echo pid diagnostic",
+    role: "worker",
+    excludeTools: ["mcp__pool-stdio__quant_flashcards"],
+    limit: 2,
+  });
+  assert.equal(disc.activatedTools.some(a => a.rawName === "echo_pid"), true);
+  reg1.close();
+
+  // Re-open registry on same SQLite DB -> cached vectors & transitions persist!
+  const reg2 = createMcpRegistry({
+    rootDir: tmpDir,
+    persistRelPath: ".data/mcp.json",
+    approvalDbPath: dbPath,
+  });
+  t.after(() => { try { reg2.close(); } catch {} });
+  const ecoReport = reg2.getEcosystemReport({ query: "drill", role: "worker" });
+  assert.ok(ecoReport.topology.indexedVectorCount >= 3);
+  assert.equal(ecoReport.transitionGraph.length, 1);
+  assert.equal(ecoReport.transitionGraph[0].nextTool, "mcp__pool-stdio__quant_flashcards");
+  reg2.close();
+});
+
 

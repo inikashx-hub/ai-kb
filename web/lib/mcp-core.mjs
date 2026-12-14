@@ -6,6 +6,31 @@ import { scanAndSanitizeInboundContent } from "./security-core.mjs";
 import { normalizeMcpProtocolProfile } from "./mcp-protocol-core.mjs";
 
 export const MCP_MAX_TOOLS_PER_TURN = 16;
+export const MCP_DISCOVER_TOOL_NAME = "discover_mcp_tools";
+
+export const DISCOVER_MCP_TOOLS_DECLARATION = {
+  name: MCP_DISCOVER_TOOL_NAME,
+  description:
+    "Search all connected external MCP tools and resources semantically by intent or connectorId, activating up to 6 additional matching tools for your next steps in this turn.",
+  parameters: {
+    type: "OBJECT",
+    properties: {
+      query: {
+        type: "STRING",
+        description: "Describe the capability, workflow, or external data source you need to discover.",
+      },
+      connectorId: {
+        type: "STRING",
+        description: "Optional MCP connector ID filter (leave blank to search across all allowed connectors).",
+      },
+      limit: {
+        type: "INTEGER",
+        description: "Maximum additional MCP tools to activate (1 to 6, default 4).",
+      },
+    },
+    required: ["query"],
+  },
+};
 
 export const RESERVED_WORKSPACE_TOOL_NAMES = new Set([
   "search_kb_hybrid",
@@ -551,41 +576,386 @@ function buildInlineAugmentedMeta(tool, accessLevel) {
   };
 }
 
-function scoreInlineRoutingCandidate({ connName, tool, accessLevel, descText, propsObj, intentTokens, routingMode, role, isPinned }) {
-  let score = isPinned ? 4.0 : 0;
-  const matchedTerms = [];
-  if (intentTokens.length > 0) {
-    const nameStr = String(tool.name || "").toLowerCase();
-    const descStr = String(descText || "").toLowerCase();
-    const srvStr = String(connName || "").toLowerCase();
-    const propStr = Object.entries(propsObj || {})
-      .map(([k, v]) => `${k} ${v?.description || ""}`)
-      .join(" ")
-      .toLowerCase();
-    for (const qt of intentTokens) {
-      let w = 0;
-      if (nameStr.includes(qt)) w += 3.2;
-      if (propStr.includes(qt)) w += 2.0;
-      if (descStr.includes(qt)) w += 1.7;
-      if (srvStr.includes(qt)) w += 1.1;
-      if (w > 0) {
-        score += w;
-        matchedTerms.push(qt);
+const MCP_SYNONYM_GROUPS = [
+  ["mock", "test", "exam", "score", "scorecard", "marks", "percentile", "quiz", "assessment", "paper"],
+  ["note", "notes", "memo", "doc", "docs", "document", "markdown", "page", "pages", "wiki", "notion"],
+  ["flashcard", "flashcards", "anki", "deck", "decks", "spaced", "repetition", "srs", "card", "cards"],
+  ["mistake", "mistakes", "error", "errors", "weak", "weakness", "radar", "trap", "traps", "backlog", "gap"],
+  ["calendar", "event", "events", "schedule", "reminder", "reminders", "checkin", "followup", "meeting", "slot"],
+  ["email", "mail", "gmail", "message", "messages", "inbox", "thread", "send", "draft", "reply"],
+  ["search", "find", "query", "lookup", "list", "browse", "fetch", "read", "retrieve", "inspect", "check"],
+  ["write", "save", "create", "add", "append", "log", "record", "update", "upsert", "edit", "modify", "post"],
+  ["delete", "remove", "clear", "purge", "archive", "revoke", "drop"],
+  ["task", "tasks", "todo", "todos", "issue", "issues", "ticket", "tickets", "action", "habit"],
+  ["file", "files", "drive", "folder", "storage", "workspace", "repo", "repository", "code", "artifact"],
+  ["quant", "math", "arithmetic", "algebra", "geometry", "calculation", "formula", "number"],
+  ["english", "grammar", "vocab", "vocabulary", "reading", "cloze", "parajumble", "verbal"],
+  ["reasoning", "puzzle", "seating", "syllogism", "logic", "analytical"],
+  ["current", "affairs", "news", "rbi", "sebi", "banking", "economy", "finance", "awareness"],
+];
+
+const MCP_SYNONYM_MAP = (() => {
+  const map = new Map();
+  for (const group of MCP_SYNONYM_GROUPS) {
+    const clean = group.map(w => w.toLowerCase());
+    for (const term of clean) {
+      const existing = map.get(term) || [];
+      for (const peer of clean) {
+        if (peer !== term && !existing.includes(peer)) existing.push(peer);
+      }
+      map.set(term, existing);
+    }
+  }
+  return map;
+})();
+
+export function tokenizeSemanticTerms(text = "", { includeSynonyms = true, includeNgrams = true } = {}) {
+  const spaced = String(text || "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase();
+  const baseTokens = Array.from(
+    new Set(
+      spaced
+        .split(/[^a-z0-9]+/g)
+        .filter(t => t.length >= 2)
+    )
+  );
+  const terms = new Map();
+  for (const tok of baseTokens) {
+    terms.set(tok, Math.max(terms.get(tok) || 0, 1.0));
+    if (includeSynonyms) {
+      const syns = MCP_SYNONYM_MAP.get(tok);
+      if (syns) {
+        for (const s of syns) {
+          terms.set(s, Math.max(terms.get(s) || 0, 0.48));
+        }
       }
     }
-  } else {
-    score += accessLevel === "read" ? 1.5 : 1.0;
-  }
-  if (routingMode === "delegate_specialized") {
-    const low = String(tool.name || "").toLowerCase();
-    if (role === "coordinator") {
-      if (accessLevel === "read") score += 2.5;
-      if (/list|read|schedule|upsert|checkin|followup/.test(low)) score += 1.8;
-    } else if (role === "worker") {
-      if (/log|read|list|search|query|exec|score|action/.test(low)) score += 1.6;
+    if (includeNgrams && tok.length >= 4) {
+      for (let i = 0; i <= tok.length - 3; i += 1) {
+        const tri = `#${tok.slice(i, i + 3)}`;
+        terms.set(tri, Math.max(terms.get(tri) || 0, 0.22));
+      }
     }
   }
-  return { score: Number(score.toFixed(2)), matchedTerms };
+  return { baseTokens, weightedTerms: terms };
+}
+
+export function buildMcpToolCanonicalText({
+  connector = {},
+  tool = {},
+  augmentedDescription = "",
+  accessLevel = "",
+} = {}) {
+  const srv = String(connector?.name || connector?.id || "MCP").trim();
+  const name = String(tool?.name || "tool").trim();
+  const level = accessLevel || classifyMcpToolAccess(tool);
+  const desc = String(augmentedDescription || tool?.description || name).trim();
+  const props = tool?.inputSchema?.properties && typeof tool.inputSchema.properties === "object"
+    ? Object.entries(tool.inputSchema.properties)
+        .slice(0, 16)
+        .map(([k, v]) => `${k}${v?.description ? `: ${String(v.description).slice(0, 80)}` : ""}`)
+        .join(", ")
+    : "";
+  const resHints = Array.isArray(connector?.resources)
+    ? connector.resources
+        .slice(0, 8)
+        .map(r => `${r?.name || ""} ${r?.uri || ""}`.trim())
+        .filter(Boolean)
+        .join("; ")
+    : "";
+  return [
+    `connector: ${srv}`,
+    `tool: ${name} (${level})`,
+    `description: ${desc}`,
+    props ? `params: ${props}` : "",
+    resHints ? `resources: ${resHints}` : "",
+  ]
+    .filter(Boolean)
+    .join(" | ")
+    .slice(0, 1200);
+}
+
+export function computeCosineSimilarity(vecA, vecB) {
+  if (!Array.isArray(vecA) || !Array.isArray(vecB) || !vecA.length || vecA.length !== vecB.length) {
+    return 0;
+  }
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < vecA.length; i += 1) {
+    const a = Number(vecA[i]) || 0;
+    const b = Number(vecB[i]) || 0;
+    dot += a * b;
+    normA += a * a;
+    normB += b * b;
+  }
+  if (normA <= 0 || normB <= 0) return 0;
+  const raw = dot / (Math.sqrt(normA) * Math.sqrt(normB));
+  return Math.max(0, Math.min(1, raw));
+}
+
+export function scoreBm25Documents(query = "", docs = [], { k1 = 1.4, b = 0.72 } = {}) {
+  const cleanDocs = Array.isArray(docs) ? docs : [];
+  if (!cleanDocs.length) return [];
+  const { baseTokens: queryBaseTokens, weightedTerms: queryWeighted } = tokenizeSemanticTerms(query, {
+    includeSynonyms: true,
+    includeNgrams: true,
+  });
+  if (!queryBaseTokens.length) {
+    return cleanDocs.map(() => ({ rawScore: 0, normScore: 0, matchedTerms: [] }));
+  }
+
+  const parsedDocs = cleanDocs.map(doc => {
+    const text = typeof doc === "string" ? doc : String(doc?.text || "");
+    const title = typeof doc === "object" && doc ? String(doc.title || "") : "";
+    const paramsText = typeof doc === "object" && doc ? String(doc.paramsText || "") : "";
+    const tokenized = tokenizeSemanticTerms(text, { includeSynonyms: false, includeNgrams: true });
+    const tf = new Map();
+    const docFreqTokens = new Set();
+    const rawWords = String(text || "")
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/g)
+      .filter(t => t.length >= 2);
+    for (const w of rawWords) {
+      tf.set(w, (tf.get(w) || 0) + 1);
+      docFreqTokens.add(w);
+      if (w.length >= 4) {
+        for (let i = 0; i <= w.length - 3; i += 1) {
+          const tri = `#${w.slice(i, i + 3)}`;
+          tf.set(tri, (tf.get(tri) || 0) + 1);
+          docFreqTokens.add(tri);
+        }
+      }
+    }
+    return {
+      tf,
+      docFreqTokens,
+      length: Math.max(1, rawWords.length),
+      titleLower: title.toLowerCase(),
+      paramsLower: paramsText.toLowerCase(),
+      textLower: text.toLowerCase(),
+      baseTokens: tokenized.baseTokens,
+    };
+  });
+
+  const N = parsedDocs.length;
+  const avgLen = parsedDocs.reduce((acc, d) => acc + d.length, 0) / Math.max(1, N);
+  const df = new Map();
+  for (const pd of parsedDocs) {
+    for (const tok of pd.docFreqTokens) {
+      df.set(tok, (df.get(tok) || 0) + 1);
+    }
+  }
+
+  return parsedDocs.map(pd => {
+    let rawScore = 0;
+    const matchedSet = new Set();
+    for (const [qTerm, qWeight] of queryWeighted.entries()) {
+      const freq = pd.tf.get(qTerm) || 0;
+      if (freq <= 0) continue;
+      const termDf = df.get(qTerm) || 1;
+      const idf = Math.log(1 + (N - termDf + 0.5) / (termDf + 0.5));
+      const tfNorm = (freq * (k1 + 1)) / (freq + k1 * (1 - b + b * (pd.length / Math.max(1, avgLen))));
+      rawScore += idf * tfNorm * qWeight;
+      if (!qTerm.startsWith("#") && queryBaseTokens.includes(qTerm)) {
+        matchedSet.add(qTerm);
+      } else if (!qTerm.startsWith("#")) {
+        matchedSet.add(qTerm);
+      }
+    }
+    // Exact name and parameter boosts for crisp disambiguation
+    for (const qt of queryBaseTokens) {
+      if (pd.titleLower.includes(qt)) {
+        rawScore += 2.6;
+        matchedSet.add(qt);
+      } else if (pd.paramsLower.includes(qt)) {
+        rawScore += 1.25;
+        matchedSet.add(qt);
+      } else if (pd.textLower.includes(qt)) {
+        matchedSet.add(qt);
+      }
+    }
+    const normScore = Number(Math.min(10, rawScore * 1.15).toFixed(3));
+    return {
+      rawScore: Number(rawScore.toFixed(3)),
+      normScore,
+      matchedTerms: Array.from(matchedSet).slice(0, 12),
+    };
+  });
+}
+
+function lookupToolVector(toolVectors, { qualifiedName = "", serverId = "", rawName = "" } = {}) {
+  if (!toolVectors) return null;
+  const get = key => (toolVectors instanceof Map ? toolVectors.get(key) : toolVectors[key]);
+  return (
+    (qualifiedName && get(qualifiedName)) ||
+    (serverId && rawName && get(`${serverId}:${rawName}`)) ||
+    (rawName && get(rawName)) ||
+    null
+  );
+}
+
+function computeGraphPriorScore({
+  qualifiedName = "",
+  rawName = "",
+  serverId = "",
+  accessLevel = "read",
+  usedTools = [],
+  transitionEdges = [],
+  enabled = true,
+} = {}) {
+  if (!enabled) return 0;
+  const usedList = Array.isArray(usedTools) ? usedTools.map(x => String(x || "").trim()).filter(Boolean) : [];
+  const usedSet = new Set(usedList);
+  const edges = Array.isArray(transitionEdges) ? transitionEdges : [];
+
+  let boost = 0;
+  for (const edge of edges) {
+    if (!edge || typeof edge !== "object") continue;
+    const prev = String(edge.prevTool || edge.prev_tool || "").trim();
+    const next = String(edge.nextTool || edge.next_tool || "").trim();
+    const matchesNext =
+      next === qualifiedName ||
+      next === `${serverId}:${rawName}` ||
+      next === rawName;
+    if (!matchesNext) continue;
+
+    const count = Math.max(0, Number(edge.transitionCount ?? edge.count ?? 0));
+    const successCount = Math.max(0, Number(edge.successCount ?? count));
+    const successRate = count > 0 ? Math.max(0.15, Math.min(1, successCount / count)) : 0.7;
+
+    if (usedSet.size > 0 && prev) {
+      const parsedPrev = parseMcpToolQualifiedName(prev);
+      if (
+        usedSet.has(prev) ||
+        (parsedPrev.toolName && usedSet.has(parsedPrev.toolName)) ||
+        usedList.some(u => parseMcpToolQualifiedName(u).toolName === prev)
+      ) {
+        boost += Math.min(3.2, 1.35 * Math.log1p(count) * successRate);
+      }
+    } else if (count > 0) {
+      // Mild reliability/frequency prior when no active history yet
+      boost += Math.min(0.65, 0.25 * Math.log1p(count) * successRate);
+    }
+  }
+
+  // Implicit same-connector read -> write chain prior
+  if (usedSet.size > 0 && accessLevel === "write" && serverId) {
+    const usedSameConnector = usedList.some(u => {
+      const parsed = parseMcpToolQualifiedName(u);
+      return parsed.isMcp && parsed.serverId === serverId;
+    });
+    if (usedSameConnector) {
+      boost += 1.15;
+    }
+  }
+  return Number(Math.min(4.0, boost).toFixed(3));
+}
+
+export function scoreMcpCandidatesHybrid({
+  candidates = [],
+  query = "",
+  role = "worker",
+  routingConfig = {},
+  queryVector = null,
+  toolVectors = null,
+  transitionEdges = [],
+  usedTools = [],
+} = {}) {
+  const list = Array.isArray(candidates) ? candidates : [];
+  if (!list.length) {
+    return { items: [], scoringBackend: "bm25_fallback" };
+  }
+  const semanticMode = String(routingConfig?.semanticMode || "hybrid").toLowerCase();
+  const useTransitionPriors = routingConfig?.useTransitionPriors !== false;
+  const routingMode = String(routingConfig?.mode || "static_all").toLowerCase();
+  const hasQuery = String(query || "").trim().length > 0;
+  const hasQueryVector = Array.isArray(queryVector) && queryVector.length > 0 && semanticMode !== "bm25_only";
+
+  const bm25Docs = list.map(c => ({
+    title: `${c.rawName || ""} ${c.connectorName || ""}`,
+    paramsText: c.paramsText || "",
+    text: c.canonicalText || `${c.rawName || ""} ${c.descriptionText || ""} ${c.connectorName || ""}`,
+  }));
+  const bm25Results = scoreBm25Documents(query, bm25Docs);
+
+  let matchedVectorCount = 0;
+  const vectorScores = list.map(c => {
+    if (!hasQueryVector) return 0;
+    const vec = lookupToolVector(toolVectors, {
+      qualifiedName: c.qualifiedName,
+      serverId: c.serverId,
+      rawName: c.rawName,
+    });
+    if (!Array.isArray(vec) || vec.length !== queryVector.length) return null;
+    matchedVectorCount += 1;
+    const cos = computeCosineSimilarity(queryVector, vec);
+    // Calibrate cosine [0.20 .. 0.85] -> [0 .. 10]
+    return Number(Math.max(0, Math.min(10, ((cos - 0.18) / 0.65) * 10)).toFixed(3));
+  });
+
+  const embeddingsActive = hasQueryVector && matchedVectorCount > 0;
+  const scoringBackend = embeddingsActive ? "hybrid_embeddings" : "bm25_fallback";
+
+  const items = list.map((c, idx) => {
+    const bm = bm25Results[idx] || { rawScore: 0, normScore: 0, matchedTerms: [] };
+    const vecNorm = vectorScores[idx];
+    const hasVecForItem = embeddingsActive && vecNorm !== null;
+    const semanticScore = hasVecForItem ? vecNorm : 0;
+    const bm25Score = bm.normScore;
+    const graphScore = computeGraphPriorScore({
+      qualifiedName: c.qualifiedName,
+      rawName: c.rawName,
+      serverId: c.serverId,
+      accessLevel: c.accessLevel,
+      usedTools,
+      transitionEdges,
+      enabled: useTransitionPriors,
+    });
+
+    let roleScore = 0;
+    if (routingMode === "delegate_specialized") {
+      const low = String(c.rawName || "").toLowerCase();
+      if (role === "coordinator") {
+        if (c.accessLevel === "read") roleScore += 2.2;
+        if (/list|read|schedule|upsert|checkin|followup/.test(low)) roleScore += 1.6;
+      } else if (role === "worker") {
+        if (/log|read|list|search|query|exec|score|action/.test(low)) roleScore += 1.5;
+      }
+    }
+    const pinnedScore = c.isPinned ? 2.8 : 0;
+    const emptyQueryDefault = !hasQuery ? (c.accessLevel === "read" ? 1.4 : 0.9) : 0;
+
+    let combined = 0;
+    if (!hasQuery) {
+      combined = emptyQueryDefault + roleScore + pinnedScore + graphScore;
+    } else if (hasVecForItem) {
+      if (semanticMode === "embeddings_only") {
+        combined = semanticScore * 0.88 + graphScore * 0.55 + roleScore + pinnedScore;
+      } else {
+        // Hybrid Gemini embeddings (58%) + BM25/synonym (32%) + Graph/Role/Pin
+        combined = semanticScore * 0.58 + bm25Score * 0.32 + graphScore * 0.5 + roleScore + pinnedScore;
+      }
+    } else {
+      // Offline / BM25 + synonym fallback
+      combined = bm25Score * 0.85 + graphScore * 0.5 + roleScore + pinnedScore;
+    }
+
+    return {
+      ...c,
+      score: Number(combined.toFixed(2)),
+      semanticScore: Number(semanticScore.toFixed(2)),
+      bm25Score: Number(bm25Score.toFixed(2)),
+      graphScore: Number(graphScore.toFixed(2)),
+      roleScore: Number(roleScore.toFixed(2)),
+      matchedTerms: bm.matchedTerms,
+      scoringBackend,
+    };
+  });
+
+  return { items, scoringBackend };
 }
 
 export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker", maxExternalTools = MCP_MAX_TOOLS_PER_TURN, opts = {}) {
@@ -593,7 +963,16 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
     return {
       declarations: [],
       toolLookup: new Map(),
-      routingTrace: { mode: "isolated_side", role: "side", selectedCount: 0, candidateCount: 0, selectedTools: [] },
+      routingTrace: {
+        mode: "isolated_side",
+        role: "side",
+        scoringBackend: "isolated_side",
+        selectedCount: 0,
+        candidateCount: 0,
+        prunedCount: 0,
+        discoveryMetaToolIncluded: false,
+        selectedTools: [],
+      },
     };
   }
   const cleanRole = role === "coordinator" ? "coordinator" : "worker";
@@ -609,21 +988,18 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
       ? maxExternalTools
       : Math.max(1, Math.min(maxExternalTools, Number.isFinite(topKRaw) ? topKRaw : maxExternalTools));
   const crossServerDedupe = Boolean(rawRouting.crossServerDedupe);
-  const intentTokens = Array.from(
-    new Set(
-      String(opts?.userIntentText || "")
-        .toLowerCase()
-        .split(/[^a-z0-9]+/g)
-        .filter(t => t.length >= 2)
-    )
+  const excludeSet = new Set(
+    (Array.isArray(opts?.excludeTools) ? opts.excludeTools : []).map(x => String(x || "").trim()).filter(Boolean)
   );
+  const connectorFilter = String(opts?.connectorFilter || "").trim().toLowerCase();
 
   const list = Array.isArray(connectors) ? connectors : [];
-  const candidates = [];
+  const rawCandidates = [];
   const seenQualified = new Set();
 
   for (const conn of list) {
     if (!conn || conn.enabled === false) continue;
+    if (connectorFilter && String(conn.id || "").toLowerCase() !== connectorFilter) continue;
     const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
     if (!roles.includes(cleanRole)) continue;
     const designCfg = conn.interfaceDesign && typeof conn.interfaceDesign === "object" ? conn.interfaceDesign : {};
@@ -651,6 +1027,7 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
       if (accessLevel === "write" && writePolicy === "deny") continue;
 
       const qualifiedName = buildMcpToolQualifiedName(conn.id, tool.name);
+      if (excludeSet.has(qualifiedName) || excludeSet.has(String(tool.name))) continue;
       if (seenQualified.has(qualifiedName)) continue;
       seenQualified.add(qualifiedName);
 
@@ -664,31 +1041,48 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
         .trim();
       const desc = `${prefix}[MCP: ${conn.name || conn.id}] ${safeRawDesc}`.slice(0, 400);
       const parameters = convertJsonSchemaToGeminiParameters(effMeta.inputSchema || { type: "object", properties: {} });
-      const scored = scoreInlineRoutingCandidate({
-        connName: conn.name || conn.id,
-        tool,
-        accessLevel,
-        descText: safeRawDesc,
-        propsObj: effMeta.inputSchema?.properties,
-        intentTokens,
-        routingMode,
-        role: cleanRole,
-        isPinned: pinnedTools.includes(tool.name),
-      });
+      const propsObj = effMeta.inputSchema?.properties && typeof effMeta.inputSchema.properties === "object"
+        ? effMeta.inputSchema.properties
+        : {};
+      const paramsText = Object.entries(propsObj)
+        .map(([k, v]) => `${k} ${v?.description || ""}`)
+        .join(" ");
 
-      candidates.push({
+      rawCandidates.push({
         declaration: { name: qualifiedName, description: desc, parameters },
         lookupEntry: { connector: conn, tool, accessLevel, qualifiedName },
+        qualifiedName,
+        serverId: String(conn.id || ""),
+        connectorName: String(conn.name || conn.id || ""),
         rawName: String(tool.name),
-        score: scored.score,
-        matchedTerms: scored.matchedTerms,
+        accessLevel,
+        descriptionText: safeRawDesc,
+        paramsText,
+        canonicalText: buildMcpToolCanonicalText({
+          connector: conn,
+          tool,
+          augmentedDescription: safeRawDesc,
+          accessLevel,
+        }),
+        isPinned: pinnedTools.includes(tool.name),
       });
     }
   }
 
-  let ordered = candidates;
+  const scoredPack = scoreMcpCandidatesHybrid({
+    candidates: rawCandidates,
+    query: opts?.userIntentText || "",
+    role: cleanRole,
+    routingConfig: rawRouting,
+    queryVector: opts?.queryVector || null,
+    toolVectors: opts?.toolVectors || null,
+    transitionEdges: opts?.transitionEdges || [],
+    usedTools: opts?.usedTools || [],
+  });
+
+  let ordered = scoredPack.items;
   if (routingMode !== "static_all") {
-    ordered = [...candidates].sort((a, b) => b.score - a.score || a.rawName.localeCompare(b.rawName));
+    ordered = [...scoredPack.items].sort((a, b) => b.score - a.score || a.rawName.localeCompare(b.rawName));
   }
 
   const declarations = [];
@@ -709,9 +1103,25 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
       qualifiedName: item.lookupEntry.qualifiedName,
       rawName: item.rawName,
       serverId: item.lookupEntry.connector.id,
+      serverName: item.connectorName,
+      accessLevel: item.accessLevel,
       score: item.score,
+      semanticScore: item.semanticScore,
+      bm25Score: item.bm25Score,
+      graphScore: item.graphScore,
       matchedTerms: item.matchedTerms,
+      scoringBackend: item.scoringBackend,
     });
+  }
+
+  const prunedCount = Math.max(0, ordered.length - selectedTools.length);
+  const wantMetaTool =
+    Boolean(opts?.forceDiscoveryMetaTool) ||
+    (Boolean(opts?.includeDiscoveryMetaTool) && prunedCount > 0);
+  let discoveryMetaToolIncluded = false;
+  if (wantMetaTool && !declarations.some(d => d?.name === MCP_DISCOVER_TOOL_NAME)) {
+    declarations.push(DISCOVER_MCP_TOOLS_DECLARATION);
+    discoveryMetaToolIncluded = true;
   }
 
   return {
@@ -720,8 +1130,11 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
     routingTrace: {
       mode: routingMode,
       role: cleanRole,
-      candidateCount: candidates.length,
-      selectedCount: declarations.length,
+      scoringBackend: scoredPack.scoringBackend,
+      candidateCount: ordered.length,
+      selectedCount: selectedTools.length,
+      prunedCount,
+      discoveryMetaToolIncluded,
       selectedTools,
     },
   };
@@ -898,6 +1311,7 @@ export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
     name: String(t?.name || "").slice(0, 64),
     description: String(t?.description || "").slice(0, 320),
     accessLevel: classifyMcpToolAccess(t),
+    ...(t?.annotations && typeof t.annotations === "object" ? { annotations: t.annotations } : {}),
     inputSchema: t?.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : { type: "object", properties: {} },
   }));
   const baseResources = (Array.isArray(raw.resources) ? raw.resources : []).map(r => ({

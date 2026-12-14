@@ -2560,6 +2560,16 @@
       </div>
 
       <div id="inspectorPaneConnectors" class="inspector-pane hidden" role="tabpanel" aria-labelledby="inspectorTabConnectors">
+        <div class="tutor-mcp-pool-strip" id="tutorMcpPoolStrip">
+          <div class="tutor-mcp-pool-head">
+            <div class="tutor-mcp-pool-title-wrap">
+              <strong>Connection Pool &amp; Session Health</strong>
+              <span class="meta tabular" id="tutorMcpPoolSummary">Idle · 0 warm · 0 pooled calls</span>
+            </div>
+            <button type="button" class="batch-btn" id="tutorMcpPoolResetBtn">Reconnect Pool</button>
+          </div>
+          <div class="tutor-mcp-pool-list tabular" id="tutorMcpPoolList"></div>
+        </div>
         <div class="seg-control tutor-mcp-inspector-tabs" role="tablist" aria-label="Connector inspector view">
           <button type="button" class="seg-btn active" id="tutorMcpTabReliabilityBtn" role="tab" aria-selected="true" data-mcp-tab="reliability">Reliability &amp; Benchmarks</button>
           <button type="button" class="seg-btn" id="tutorMcpTabDesignBtn" role="tab" aria-selected="false" data-mcp-tab="design">Tool Design &amp; Protocol</button>
@@ -2616,20 +2626,34 @@
           <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpRoutingKpis"></div>
           <div class="tutor-mcp-design-row">
             <div class="tutor-mcp-fault-copy">
-              <strong>Dynamic RAG-MCP &amp; Federated Routing Policy</strong>
+              <strong>Dynamic RAG-MCP &amp; Semantic Routing Policy</strong>
               <span class="meta tabular" id="tutorMcpRoutingStatus">Static All — exposing all active connector tools up to the 16-tool turn cap.</span>
+              <span class="meta tabular" id="tutorMcpRoutingBackendMeta">Scoring: Hybrid Embeddings + BM25 Fallback</span>
             </div>
-            <div class="tutor-mcp-design-controls">
-              <select id="tutorMcpRoutingModeSelect" aria-label="Select ecosystem routing mode"></select>
-              <select id="tutorMcpRoutingTopKSelect" aria-label="Select RAG-MCP Top-K tool limit">
-                <option value="2">Top-2 tools</option>
-                <option value="4">Top-4 tools</option>
-                <option value="6" selected>Top-6 tools</option>
-                <option value="8">Top-8 tools</option>
-                <option value="12">Top-12 tools</option>
-              </select>
-              <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingDedupeCheck" /> Dedupe Collisions</label>
-              <button type="button" class="primary-btn" id="tutorMcpApplyRoutingBtn">Apply Routing Policy</button>
+            <div class="tutor-mcp-design-controls tutor-mcp-routing-controls">
+              <div class="tutor-mcp-routing-selects">
+                <select id="tutorMcpRoutingModeSelect" aria-label="Select ecosystem routing mode"></select>
+                <select id="tutorMcpRoutingTopKSelect" aria-label="Select RAG-MCP Top-K tool limit">
+                  <option value="2">Top-2 tools</option>
+                  <option value="4">Top-4 tools</option>
+                  <option value="6" selected>Top-6 tools</option>
+                  <option value="8">Top-8 tools</option>
+                  <option value="12">Top-12 tools</option>
+                </select>
+                <select id="tutorMcpRoutingSemanticSelect" aria-label="Select semantic scoring backend mode">
+                  <option value="hybrid">Hybrid (Vec + BM25)</option>
+                  <option value="bm25_only">BM25 Lexical Only</option>
+                  <option value="embeddings_only">Embeddings + Graph</option>
+                </select>
+              </div>
+              <div class="tutor-mcp-routing-actions">
+                <div class="tutor-mcp-routing-toggles">
+                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingDedupeCheck" /> Dedupe Collisions</label>
+                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingGraphCheck" checked /> Transition Priors</label>
+                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingDiscoverCheck" checked /> Discovery Meta-Tool</label>
+                </div>
+                <button type="button" class="primary-btn" id="tutorMcpApplyRoutingBtn">Apply Routing Policy</button>
+              </div>
             </div>
           </div>
           <div class="tutor-mcp-guard-box">
@@ -2653,6 +2677,7 @@
             <div class="meta tabular" id="tutorMcpRouteProbeSummary" role="status" aria-live="polite">Simulate an intent query to inspect cross-server RAG-MCP ranking, matched resources, and declaration token savings.</div>
           </div>
           <div class="tutor-mcp-eval-cases tabular" id="tutorMcpRoutingResults"></div>
+          <div class="tutor-mcp-eval-cases tabular" id="tutorMcpTransitionEdges"></div>
         </div>
       </div>
     </div>

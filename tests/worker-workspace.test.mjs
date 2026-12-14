@@ -8,7 +8,7 @@ import worker, {
 } from "../workers/worker-workspace/worker.mjs";
 import workerB2 from "../workers/worker-b2/worker.mjs";
 
-function createTestHarness({ geminiHandler, pagesHandler } = {}) {
+function createTestHarness({ geminiHandler, pagesHandler, mcpHandler } = {}) {
   const db = new DatabaseSync(":memory:");
   const pendingWaitUntil = [];
   const wsEvents = [];
@@ -123,6 +123,7 @@ function createTestHarness({ geminiHandler, pagesHandler } = {}) {
     },
     __FETCH_GEMINI: geminiHandler || (async () => makeSseResponse(["Default reply"])),
     __FETCH_PAGES: pagesHandler || (async () => new Response("Pages Mock", { status: 200 })),
+    ...(typeof mcpHandler === "function" ? { __FETCH_MCP: mcpHandler } : {}),
   };
 
   const doInstance = new WorkspaceDO(doCtx, env);
@@ -2808,6 +2809,254 @@ test("Worker DO parity: append-only routine_runs, specialist targetRole, knowled
   assert.equal(filterGeminiCalls.length, 1);
   assert.equal(filterGeminiCalls[0].body?.generationConfig?.thinkingConfig?.thinkingLevel, "LOW");
 });
+
+test("Worker 1 DO: pools stateful HTTP MCP sessions, recovers on 404 expiry, exposes ecosystem/pool routes, and supports mid-run discover_mcp_tools + transitions", async () => {
+  const rpcLog = [];
+  let expireOnce = false;
+  let activeSessionToken = "edge-sess-1";
+
+  const mockMcpHandler = async (_url, init) => {
+    const hdrSession =
+      typeof init?.headers?.get === "function"
+        ? (init.headers.get("Mcp-Session-Id") || "")
+        : (init?.headers?.["Mcp-Session-Id"] || init?.headers?.["mcp-session-id"] || "");
+    const msg = JSON.parse(String(init?.body || "{}"));
+    rpcLog.push({ method: msg.method, hdrSession });
+
+    if (msg.method === "initialize") {
+      if (msg.params?.protocolVersion === "2026-07-28") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Unsupported 2026-07-28" } }), { status: 400 });
+      }
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-03-26", capabilities: {} } }),
+        { status: 200, headers: { "Content-Type": "application/json", "Mcp-Session-Id": activeSessionToken } }
+      );
+    }
+    if (msg.method === "notifications/initialized") {
+      return new Response("", { status: 202 });
+    }
+    if (msg.method === "tools/list") {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: {
+            tools: [
+              { name: "alpha_lookup", description: "Lookup alpha financial records", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: { q: { type: "string" } } } },
+              { name: "beta_archive_search", description: "Search historical quant archive formulas", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: { q: { type: "string" } } } },
+            ],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (msg.method === "resources/list") {
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { resources: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (msg.method === "tools/call") {
+      if (expireOnce) {
+        expireOnce = false;
+        activeSessionToken = "edge-sess-2";
+        return new Response(JSON.stringify({ error: "Session expired" }), { status: 404, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: `Pooled:${msg.params?.name}:${hdrSession}` }] } }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response("{}", { status: 200 });
+  };
+
+  let geminiStep = 0;
+  const { env, doInstance, flush } = createTestHarness({
+    mcpHandler: mockMcpHandler,
+    geminiHandler: async (url, init) => {
+      const u = String(url);
+      if (u.includes("embedContent")) {
+        const b = JSON.parse(String(init?.body || "{}"));
+        const t = String(b?.content?.parts?.[0]?.text || "").toLowerCase();
+        const vec = t.includes("archive") || t.includes("quant") ? [1, 0, 0, 0] : [0, 1, 0, 0];
+        return new Response(JSON.stringify({ embedding: { values: vec } }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (u.includes(":generateContent")) {
+        const b = JSON.parse(String(init?.body || "{}"));
+        const declNames = (b?.tools?.[0]?.functionDeclarations || []).map(d => d.name);
+        geminiStep += 1;
+        if (geminiStep === 1) {
+          assert.ok(declNames.includes("discover_mcp_tools"));
+          return new Response(
+            JSON.stringify({
+              candidates: [{ content: { role: "model", parts: [{ functionCall: { id: "c1", name: "discover_mcp_tools", args: { query: "quant archive formulas", limit: 2 } } }] } }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (geminiStep === 2) {
+          assert.ok(declNames.includes("mcp__pooled-http__beta_archive_search"));
+          return new Response(
+            JSON.stringify({
+              candidates: [{ content: { role: "model", parts: [{ functionCall: { id: "c2", name: "mcp__pooled-http__beta_archive_search", args: { q: "ratio" } } }] } }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (geminiStep === 3) {
+          return new Response(
+            JSON.stringify({
+              candidates: [{ content: { role: "model", parts: [{ functionCall: { id: "c3", name: "mcp__pooled-http__alpha_lookup", args: { q: "summary" } } }] } }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "Discovered and chained tools." }] } }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return makeSseResponse(["Discovered and chained tools."]);
+    },
+  });
+
+  const authHdr = { Authorization: "Bearer ws-secret-9999", "Content-Type": "application/json" };
+
+  // 1. Add stateful 2025-03-26 connector
+  const addRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        id: "pooled-http",
+        name: "Pooled HTTP MCP",
+        transport: "streamable_http",
+        endpoint: "https://pooled-mcp.example.com/mcp",
+        authToken: "tok-pool",
+      }),
+    }),
+    env
+  );
+  assert.equal(addRes.status, 201);
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors/pooled-http/attest", {
+      method: "POST",
+      headers: authHdr,
+    }),
+    env
+  );
+
+  // Disable built-in vault connector so Top-K=1 isolates our external connector deterministically
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors/edge-study-vault/toggle", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ enabled: false }),
+    }),
+    env
+  );
+
+  // 2. Two execute calls reuse edge-sess-1 with zero extra initialize handshakes
+  const initCountAfterAdd = rpcLog.filter(r => r.method === "initialize" && r.hdrSession === "").length;
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/tools/execute", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ serverId: "pooled-http", toolName: "alpha_lookup", args: { q: "1" } }),
+    }),
+    env
+  );
+  const secExec = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/tools/execute", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({ serverId: "pooled-http", toolName: "alpha_lookup", args: { q: "2" } }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(secExec.result.content[0].text, "Pooled:alpha_lookup:edge-sess-1");
+  assert.equal(rpcLog.filter(r => r.method === "initialize").length, initCountAfterAdd);
+
+  // 3. Simulate HTTP 404 session expiration -> Worker re-initializes to edge-sess-2 transparently
+  expireOnce = true;
+  const recExec = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/tools/execute", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({ serverId: "pooled-http", toolName: "alpha_lookup", args: { q: "3" } }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(recExec.result.content[0].text, "Pooled:alpha_lookup:edge-sess-2");
+
+  const poolJson = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/pool?serverId=pooled-http", { headers: authHdr }), env)
+  ).json();
+  assert.equal(poolJson.pool.connectors[0].state, "warm");
+  assert.equal(poolJson.pool.connectors[0].sessionPrefix, "edge-ses");
+  assert.equal(poolJson.pool.connectors[0].reinitCount, 1);
+
+  // 4. Configure RAG-MCP Top-1 + simulate routing + verify /api/edge/mcp/ecosystem
+  const cfgRes = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/routing-config", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({ mode: "rag_mcp_adaptive", topK: 1, semanticMode: "hybrid", discoverMetaTool: true }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(cfgRes.routingConfig.mode, "rag_mcp_adaptive");
+
+  const simRes = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/routing/simulate", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({ query: "alpha financial records", role: "worker" }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(simRes.trace.selectedTools[0].toolName, "alpha_lookup");
+  assert.equal(simRes.trace.discoveryMetaToolActive, true);
+
+  // 5. Run live Worker job: Gemini uses discover_mcp_tools mid-run -> activates beta_archive_search -> chains to alpha_lookup -> transition edge persisted!
+  const jobRes = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/jobs", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({
+          clientJobId: "job-mcp-discover-1",
+          threadId: "thr-mcp-disc",
+          kind: "chat",
+          messages: [{ role: "user", text: "alpha financial records first then discover quant archive" }],
+        }),
+      }),
+      env
+    )
+  ).json();
+  assert.ok(jobRes.jobId);
+  await flush();
+  for (let s = 0; s < 4; s++) {
+    const j = doInstance.getJob(jobRes.jobId);
+    if (!j || j.status !== "running") break;
+    await doInstance.alarm();
+    await flush();
+  }
+  assert.equal(doInstance.getJob(jobRes.jobId)?.status, "done");
+
+  const ecoAfter = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/ecosystem?role=worker", { headers: authHdr }), env)
+  ).json();
+  assert.ok(ecoAfter.report.transitionGraph.length >= 1);
+  assert.equal(ecoAfter.report.transitionGraph[0].prevTool, "mcp__pooled-http__beta_archive_search");
+  assert.equal(ecoAfter.report.transitionGraph[0].nextTool, "mcp__pooled-http__alpha_lookup");
+});
+
 
 
 

@@ -6057,6 +6057,8 @@ let mcpEvalReportsByServer = new Map();
 let mcpEvalRunning = false;
 let mcpRoutingConfig = normalizeEcosystemRoutingConfig();
 let mcpRouteProbeResult = null;
+let mcpEcosystemReport = null;
+let mcpPoolStatus = null;
 let mcpAsyncTasks = [];
 let mcpDirectoryProviders = buildCuratedDirectoryStatusList({
   connectors: [],
@@ -8646,9 +8648,12 @@ function getMcpApiEndpoints() {
       evalMetricsUrl: null,
       faultModeUrl: null,
       interfaceDesignUrl: null,
-      ecosystemUrl: null,
-      routingConfigUrl: null,
-      routingSimulateUrl: null,
+      ecosystemUrl: endpoints.mcpEcosystemUrl || null,
+      routingConfigUrl: endpoints.mcpRoutingConfigUrl || null,
+      routingSimulateUrl: endpoints.mcpRoutingSimulateUrl || null,
+      poolUrl: endpoints.mcpPoolUrl || null,
+      reconnectUrl: endpoints.mcpReconnectUrl || null,
+      poolResetUrl: endpoints.mcpPoolResetUrl || null,
     };
   }
   if (window.location.protocol === "file:") return null;
@@ -8676,6 +8681,9 @@ function getMcpApiEndpoints() {
     ecosystemUrl: resolveSiteUrl("api/mcp/ecosystem"),
     routingConfigUrl: resolveSiteUrl("api/mcp/routing-config"),
     routingSimulateUrl: resolveSiteUrl("api/mcp/routing/simulate"),
+    poolUrl: id => resolveSiteUrl(`api/mcp/pool${id ? `?serverId=${encodeURIComponent(id)}` : ""}`),
+    reconnectUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}/reconnect`),
+    poolResetUrl: resolveSiteUrl("api/mcp/pool/reset"),
   };
 }
 
@@ -8717,10 +8725,13 @@ async function loadMcpConnectors({ quiet = true } = {}) {
     return [];
   }
   try {
-    const [res, dirRes] = await Promise.all([
+    const [res, dirRes, ecoRes] = await Promise.all([
       mcpFetchJson(api.connectorsUrl, { method: "GET" }, api.useEdge),
       !api.useEdge && api.directoryUrl
         ? mcpFetchJson(api.directoryUrl, { method: "GET" }, false).catch(() => null)
+        : Promise.resolve(null),
+      api.ecosystemUrl
+        ? mcpFetchJson(api.ecosystemUrl, { method: "GET" }, api.useEdge).catch(() => null)
         : Promise.resolve(null),
     ]);
     if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
@@ -8728,6 +8739,15 @@ async function loadMcpConnectors({ quiet = true } = {}) {
     mcpConnectors = list.map(c => normalizeMcpConnectorPublic(c, list)).filter(Boolean);
     if (res.data?.routingConfig && typeof res.data.routingConfig === "object") {
       mcpRoutingConfig = normalizeEcosystemRoutingConfig(res.data.routingConfig);
+    }
+    mcpPoolStatus = res.data?.pool && typeof res.data.pool === "object" ? res.data.pool : null;
+    if (ecoRes?.ok && ecoRes.data?.report) {
+      mcpEcosystemReport = ecoRes.data.report;
+      if (!mcpPoolStatus && ecoRes.data.report.poolStatus) {
+        mcpPoolStatus = ecoRes.data.report.poolStatus;
+      }
+    } else {
+      mcpEcosystemReport = null;
     }
     if (Array.isArray(res.data?.asyncTasks)) {
       mcpAsyncTasks = res.data.asyncTasks.map(t => normalizeMcpTaskRecord(t)).filter(t => t.taskId);
@@ -9341,12 +9361,14 @@ function renderMcpInspectorDrawer() {
     if (mcpInspectedId) connSel.value = mcpInspectedId;
   }
 
+  renderMcpPoolStrip();
   const drawer = document.getElementById("tutorMcpInspectorDrawer") || document.getElementById("tutorMcpSecurityPane");
   if (!drawer) return;
   const conn = mcpConnectors.find(c => c.id === mcpInspectedId) || mcpConnectors[0] || null;
   if (!conn) {
     const findingsEl = document.getElementById("tutorMcpInspectorFindings");
     if (findingsEl) findingsEl.innerHTML = `<div class="tutor-mcp-finding-row">No MCP connectors loaded yet.</div>`;
+    renderMcpInspectorRouting();
     return;
   }
   mcpInspectedId = conn.id;
@@ -9442,9 +9464,120 @@ function renderMcpInspectorDrawer() {
     }
   }
 
+  renderMcpPoolStrip();
   renderMcpInspectorReliability(conn);
   renderMcpInspectorDesign(conn);
   renderMcpInspectorRouting(conn);
+}
+
+function formatPoolTtlRemaining(ms = 0) {
+  const sec = Math.max(0, Math.round(Number(ms || 0) / 1000));
+  if (!sec) return "";
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m > 0 ? `${m}m ${s}s TTL` : `${s}s TTL`;
+}
+
+function renderMcpPoolStrip() {
+  const summaryEl = document.getElementById("tutorMcpPoolSummary");
+  const listEl = document.getElementById("tutorMcpPoolList");
+  const resetBtn = document.getElementById("tutorMcpPoolResetBtn");
+  const api = getMcpApiEndpoints();
+
+  const pool = mcpPoolStatus || mcpEcosystemReport?.poolStatus || {
+    stdioIdleTtlMs: 0,
+    httpSessionTtlMs: 0,
+    connectors: mcpConnectors.map(c => ({
+      serverId: c.id,
+      serverName: c.name,
+      transport: c.transport,
+      state: c.transport === "builtin" ? "on_demand" : "idle",
+      pid: 0,
+      sessionPrefix: "",
+      protocolVersion: c.protocolProfile?.protocolVersion || "",
+      callCount: 0,
+      idleExpiresInMs: 0,
+    })),
+    summary: { warmStdioCount: 0, warmHttpCount: 0, totalWarmCount: 0, totalPooledCalls: 0 },
+  };
+  const sum = pool.summary || {};
+  const rows = Array.isArray(pool.connectors) ? pool.connectors : [];
+  if (summaryEl) {
+    const parts = [
+      `${sum.warmStdioCount || 0} warm stdio`,
+      `${sum.warmHttpCount || 0} warm HTTP`,
+      `${sum.totalPooledCalls || 0} pooled calls`,
+    ];
+    if (pool.stdioIdleTtlMs) parts.push(`stdio TTL ${Math.round(pool.stdioIdleTtlMs / 60000)}m`);
+    if (pool.httpSessionTtlMs) parts.push(`HTTP TTL ${Math.round(pool.httpSessionTtlMs / 60000)}m`);
+    summaryEl.textContent = parts.join(" · ");
+  }
+  if (resetBtn) {
+    resetBtn.disabled = !api?.poolResetUrl;
+  }
+  if (!listEl) return;
+  listEl.innerHTML = "";
+  if (!rows.length) {
+    listEl.innerHTML = `<div class="tutor-mcp-pool-row"><span class="meta">No pooled MCP connectors active.</span></div>`;
+    return;
+  }
+  rows.forEach(item => {
+    const row = document.createElement("div");
+    row.className = "tutor-mcp-pool-row";
+    const stCls = item.state === "warm" ? "warm" : item.state === "idle" ? "idle" : "on_demand";
+    const stLabel = item.state === "warm" ? "Warm" : item.state === "idle" ? "Idle" : "On-demand";
+    const detailParts = [item.transport];
+    if (item.pid) detailParts.push(`PID ${item.pid}`);
+    if (item.sessionPrefix) detailParts.push(`sess ${item.sessionPrefix}`);
+    if (item.protocolVersion) detailParts.push(item.protocolVersion);
+    detailParts.push(`${item.callCount || 0} calls`);
+    const ttlTxt = formatPoolTtlRemaining(item.idleExpiresInMs);
+    if (ttlTxt) detailParts.push(ttlTxt);
+
+    const info = document.createElement("div");
+    info.className = "tutor-mcp-pool-info";
+    info.innerHTML = `
+      <span class="tutor-mcp-pool-status ${stCls}"><span class="tutor-mcp-pool-dot" aria-hidden="true"></span>${escapeHtml(stLabel)}</span>
+      <strong>${escapeHtml(item.serverName || item.serverId)}</strong>
+      <span class="meta tabular">${escapeHtml(detailParts.join(" · "))}</span>`;
+    row.appendChild(info);
+
+    if (api?.reconnectUrl && (item.transport === "stdio" || item.transport === "streamable_http")) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "batch-btn";
+      btn.textContent = "Reconnect";
+      btn.onclick = () => void handleReconnectMcpPool(item.serverId, btn);
+      row.appendChild(btn);
+    }
+    listEl.appendChild(row);
+  });
+}
+
+async function handleReconnectMcpPool(serverId = "", btnEl = null) {
+  const api = getMcpApiEndpoints();
+  const targetUrl = serverId ? api?.reconnectUrl?.(serverId) : api?.poolResetUrl;
+  if (!targetUrl) return;
+  const origText = btnEl ? btnEl.textContent : "";
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Reconnecting...";
+  }
+  try {
+    const res = await mcpFetchJson(targetUrl, { method: "POST" }, api.useEdge);
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    if (res.data?.pool) mcpPoolStatus = res.data.pool;
+    await loadMcpConnectors({ quiet: true });
+    renderMcpPoolStrip();
+  } catch (err) {
+    const summaryEl = document.getElementById("tutorMcpPoolSummary");
+    if (summaryEl) summaryEl.textContent = err?.message || "Failed to reconnect pool.";
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = origText || (serverId ? "Reconnect" : "Reconnect Pool");
+    }
+  }
 }
 
 function renderMcpInspectorReliability(conn) {
@@ -9982,22 +10115,31 @@ async function handleApplyMcpInterfaceDesign() {
 function renderMcpInspectorRouting() {
   const kpiEl = document.getElementById("tutorMcpRoutingKpis");
   const statusEl = document.getElementById("tutorMcpRoutingStatus");
+  const backendMetaEl = document.getElementById("tutorMcpRoutingBackendMeta");
   const modeSel = document.getElementById("tutorMcpRoutingModeSelect");
   const topKSel = document.getElementById("tutorMcpRoutingTopKSelect");
+  const semSel = document.getElementById("tutorMcpRoutingSemanticSelect");
   const dedupeCheck = document.getElementById("tutorMcpRoutingDedupeCheck");
+  const graphCheck = document.getElementById("tutorMcpRoutingGraphCheck");
+  const discoverCheck = document.getElementById("tutorMcpRoutingDiscoverCheck");
   const probeInput = document.getElementById("tutorMcpRouteProbeInput");
   const probeRoleSel = document.getElementById("tutorMcpRouteProbeRoleSelect");
   const probeSummaryEl = document.getElementById("tutorMcpRouteProbeSummary");
   const resultsEl = document.getElementById("tutorMcpRoutingResults");
+  const transitionsEl = document.getElementById("tutorMcpTransitionEdges");
 
   const probeQuery = String(probeInput?.value || "").trim();
   const probeRole = probeRoleSel?.value || "worker";
-  const eco = analyzeMcpEcosystem({
-    connectors: mcpConnectors,
-    routingConfig: mcpRoutingConfig,
-    query: probeQuery,
-    role: probeRole,
-  });
+  const eco = mcpEcosystemReport && !probeQuery
+    ? mcpEcosystemReport
+    : analyzeMcpEcosystem({
+        connectors: mcpConnectors,
+        routingConfig: mcpRoutingConfig,
+        query: probeQuery,
+        role: probeRole,
+        transitionEdges: mcpEcosystemReport?.transitionGraph || [],
+        poolStatus: mcpPoolStatus,
+      });
   const trace = mcpRouteProbeResult || eco.routingPreview;
   const budget = trace?.tokenBudget || { flatTokens: 0, routedTokens: 0, savedTokens: 0, savedPct: 0 };
 
@@ -10036,12 +10178,28 @@ function renderMcpInspectorRouting() {
   if (topKSel) {
     topKSel.value = String(mcpRoutingConfig.topK || 6);
   }
-  if (dedupeCheck) {
-    dedupeCheck.checked = Boolean(mcpRoutingConfig.crossServerDedupe);
+  if (semSel) {
+    semSel.value = ["hybrid", "bm25_only", "embeddings_only"].includes(mcpRoutingConfig.semanticMode)
+      ? mcpRoutingConfig.semanticMode
+      : "hybrid";
   }
+  if (dedupeCheck) dedupeCheck.checked = Boolean(mcpRoutingConfig.crossServerDedupe);
+  if (graphCheck) graphCheck.checked = mcpRoutingConfig.useTransitionPriors !== false;
+  if (discoverCheck) discoverCheck.checked = mcpRoutingConfig.discoverMetaTool !== false;
   if (statusEl) {
     const modeInfo = MCP_ROUTING_MODES.find(m => m.id === mcpRoutingConfig.mode) || MCP_ROUTING_MODES[0];
     statusEl.textContent = `${modeInfo.label} (Top-${mcpRoutingConfig.topK}) — ${modeInfo.description}`;
+  }
+  if (backendMetaEl) {
+    const backendLabel =
+      trace?.scoringBackend === "hybrid_embeddings"
+        ? "Hybrid Gemini Embeddings + BM25"
+        : trace?.scoringBackend === "bm25_only"
+          ? "BM25 Lexical + Synonymous"
+          : "BM25 + Synonym Fallback";
+    const vecCnt = Number(eco.topology?.indexedVectorCount || 0);
+    const edgeCnt = Number(eco.topology?.transitionEdgeCount || (eco.transitionGraph?.length || 0));
+    backendMetaEl.textContent = `Backend: ${backendLabel} · Indexed Vectors: ${vecCnt} · Transition Edges: ${edgeCnt}`;
   }
 
   if (probeSummaryEl && trace) {
@@ -10052,7 +10210,8 @@ function renderMcpInspectorRouting() {
       const selCount = trace.selectedTools?.length || 0;
       const totCount = selCount + (trace.prunedTools?.length || 0);
       const resCount = trace.matchedResources?.length || 0;
-      probeSummaryEl.textContent = `Routed ${selCount}/${totCount} tools (${trace.role}) · ${resCount} matched resource(s) · ~${budget.routedTokens}/${budget.flatTokens} schema tok (${budget.savedPct}% saved)`;
+      const metaTag = trace.discoveryMetaToolActive ? " · discover_mcp_tools Active" : "";
+      probeSummaryEl.textContent = `Routed ${selCount}/${totCount} tools (${trace.role}) · ${resCount} resource(s) · ~${budget.routedTokens}/${budget.flatTokens} tok (${budget.savedPct}% saved)${metaTag}`;
       probeSummaryEl.className = "meta ok-txt tabular";
     }
   }
@@ -10066,62 +10225,91 @@ function renderMcpInspectorRouting() {
 
     if (!selected.length && !matchedRes.length && !overlaps.length) {
       resultsEl.innerHTML = `<div class="tutor-mcp-eval-case-row"><div class="meta">${trace?.role === "side" ? "/btw side threads remain isolated from external MCP connectors." : "No matching tools or resources found."}</div></div>`;
-      return;
+    } else {
+      selected.forEach((item, idx) => {
+        const row = document.createElement("div");
+        row.className = "tutor-mcp-eval-case-row";
+        const breakdown = [
+          `score ${item.score}`,
+          `Vec ${item.semanticScore ?? 0}`,
+          `BM25 ${item.bm25Score ?? 0}`,
+          `Graph ${item.graphScore ?? 0}`,
+          `~${item.tokensEstimate} tok`,
+        ].join(" · ");
+        const termsTxt = item.matchedTerms?.length ? `Matched: ${item.matchedTerms.join(", ")}` : "Semantic / baseline priority match";
+        row.innerHTML = `
+          <div class="tutor-mcp-eval-case-top">
+            <span><strong>#${idx + 1} ${escapeHtml(item.toolName)}</strong> · <span class="meta">${escapeHtml(item.serverName)} · ${escapeHtml(item.accessLevel)}</span></span>
+            <span class="tutor-mcp-eval-case-status ok">${escapeHtml(breakdown)}</span>
+          </div>
+          <div class="meta">${escapeHtml(termsTxt)}</div>`;
+        resultsEl.appendChild(row);
+      });
+
+      matchedRes.forEach(res => {
+        const row = document.createElement("div");
+        row.className = "tutor-mcp-eval-case-row";
+        row.innerHTML = `
+          <div class="tutor-mcp-eval-case-top">
+            <span><strong>Resource: ${escapeHtml(res.uri)}</strong> · <span class="meta">${escapeHtml(res.serverName)}</span></span>
+            <span class="tutor-mcp-design-tool-meta ok">Resource Match · score ${res.score}</span>
+          </div>
+          <div class="meta">${escapeHtml(res.name)} (${escapeHtml(res.mimeType)})</div>`;
+        resultsEl.appendChild(row);
+      });
+
+      pruned.slice(0, 4).forEach(item => {
+        const row = document.createElement("div");
+        row.className = "tutor-mcp-eval-case-row";
+        row.innerHTML = `
+          <div class="tutor-mcp-eval-case-top">
+            <span>${escapeHtml(item.toolName)} · <span class="meta">${escapeHtml(item.serverName)}</span></span>
+            <span class="tutor-mcp-design-tool-meta">Pruned by Top-K · score ${item.score}</span>
+          </div>`;
+        resultsEl.appendChild(row);
+      });
+
+      overlaps.slice(0, 3).forEach(ov => {
+        const row = document.createElement("div");
+        row.className = "tutor-mcp-eval-case-row";
+        row.innerHTML = `
+          <div class="tutor-mcp-eval-case-top">
+            <span>Overlap: ${escapeHtml(ov.left)} &#8596; ${escapeHtml(ov.right)}</span>
+            <span class="tutor-mcp-design-tool-meta warn">${ov.exactCollision ? "Collision" : `${ov.similarityPct}% overlap`} (${escapeHtml(ov.method || "lexical")})</span>
+          </div>`;
+        resultsEl.appendChild(row);
+      });
     }
+  }
 
-    selected.forEach((item, idx) => {
-      const row = document.createElement("div");
-      row.className = "tutor-mcp-eval-case-row";
-      const termsTxt = item.matchedTerms?.length ? `Matched: ${item.matchedTerms.join(", ")}` : "Baseline priority match";
-      row.innerHTML = `
-        <div class="tutor-mcp-eval-case-top">
-          <span><strong>#${idx + 1} ${escapeHtml(item.toolName)}</strong> · <span class="meta">${escapeHtml(item.serverName)} · ${escapeHtml(item.accessLevel)}</span></span>
-          <span class="tutor-mcp-eval-case-status ok">Selected · score ${item.score} · ~${item.tokensEstimate} tok</span>
-        </div>
-        <div class="meta">${escapeHtml(termsTxt)}</div>`;
-      resultsEl.appendChild(row);
-    });
-
-    matchedRes.forEach(res => {
-      const row = document.createElement("div");
-      row.className = "tutor-mcp-eval-case-row";
-      row.innerHTML = `
-        <div class="tutor-mcp-eval-case-top">
-          <span><strong>Resource: ${escapeHtml(res.uri)}</strong> · <span class="meta">${escapeHtml(res.serverName)}</span></span>
-          <span class="tutor-mcp-design-tool-meta ok">Resource Match · score ${res.score}</span>
-        </div>
-        <div class="meta">${escapeHtml(res.name)} (${escapeHtml(res.mimeType)})</div>`;
-      resultsEl.appendChild(row);
-    });
-
-    pruned.slice(0, 4).forEach(item => {
-      const row = document.createElement("div");
-      row.className = "tutor-mcp-eval-case-row";
-      row.innerHTML = `
-        <div class="tutor-mcp-eval-case-top">
-          <span>${escapeHtml(item.toolName)} · <span class="meta">${escapeHtml(item.serverName)}</span></span>
-          <span class="tutor-mcp-design-tool-meta">Pruned by Top-K · score ${item.score}</span>
-        </div>`;
-      resultsEl.appendChild(row);
-    });
-
-    overlaps.slice(0, 3).forEach(ov => {
-      const row = document.createElement("div");
-      row.className = "tutor-mcp-eval-case-row";
-      row.innerHTML = `
-        <div class="tutor-mcp-eval-case-top">
-          <span>Overlap: ${escapeHtml(ov.left)} &#8596; ${escapeHtml(ov.right)}</span>
-          <span class="tutor-mcp-design-tool-meta warn">${ov.exactCollision ? "Collision" : `${ov.similarityPct}% overlap`}</span>
-        </div>`;
-      resultsEl.appendChild(row);
-    });
+  if (transitionsEl) {
+    transitionsEl.innerHTML = "";
+    const edges = Array.isArray(eco.transitionGraph) ? eco.transitionGraph : [];
+    if (!edges.length) {
+      transitionsEl.innerHTML = `<div class="tutor-mcp-eval-case-row"><div class="meta">No multi-step MCP tool transitions learned yet. Runs that chain tools record transition priors automatically.</div></div>`;
+    } else {
+      edges.slice(0, 6).forEach(edge => {
+        const succPct = edge.transitionCount > 0 ? Math.round((edge.successCount / edge.transitionCount) * 100) : 100;
+        const row = document.createElement("div");
+        row.className = "tutor-mcp-eval-case-row";
+        row.innerHTML = `
+          <div class="tutor-mcp-eval-case-top">
+            <span><strong>Transition (${escapeHtml(edge.role)})</strong>: ${escapeHtml(edge.prevTool)} &#8594; ${escapeHtml(edge.nextTool)}</span>
+            <span class="tutor-mcp-design-tool-meta ok">${edge.transitionCount}x · ${succPct}% ok</span>
+          </div>`;
+        transitionsEl.appendChild(row);
+      });
+    }
   }
 }
 
 async function handleApplyMcpRoutingPolicy() {
   const modeSel = document.getElementById("tutorMcpRoutingModeSelect");
   const topKSel = document.getElementById("tutorMcpRoutingTopKSelect");
+  const semSel = document.getElementById("tutorMcpRoutingSemanticSelect");
   const dedupeCheck = document.getElementById("tutorMcpRoutingDedupeCheck");
+  const graphCheck = document.getElementById("tutorMcpRoutingGraphCheck");
+  const discoverCheck = document.getElementById("tutorMcpRoutingDiscoverCheck");
   const applyBtn = document.getElementById("tutorMcpApplyRoutingBtn");
   const api = getMcpApiEndpoints();
   if (!modeSel) return;
@@ -10129,9 +10317,12 @@ async function handleApplyMcpRoutingPolicy() {
     mode: modeSel.value || "static_all",
     topK: Number.parseInt(topKSel?.value || "6", 10) || 6,
     crossServerDedupe: Boolean(dedupeCheck?.checked),
+    semanticMode: semSel?.value || "hybrid",
+    useTransitionPriors: graphCheck ? Boolean(graphCheck.checked) : true,
+    discoverMetaTool: discoverCheck ? Boolean(discoverCheck.checked) : true,
   };
   if (!api?.routingConfigUrl) {
-    mcpLoadError = "Ecosystem routing policy requires Express runtime.";
+    mcpLoadError = "Ecosystem routing policy requires an active Express or Edge runtime.";
     renderMcpSection();
     return;
   }
@@ -10147,10 +10338,11 @@ async function handleApplyMcpRoutingPolicy() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       },
-      false
+      api.useEdge
     );
     if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
     mcpRoutingConfig = normalizeEcosystemRoutingConfig(res.data?.routingConfig || payload);
+    if (res.data?.report) mcpEcosystemReport = res.data.report;
     mcpRouteProbeResult = null;
     await loadMcpConnectors({ quiet: false });
   } catch (err) {
@@ -10178,7 +10370,7 @@ async function handleSimulateMcpRouting() {
     probeBtn.textContent = "Simulating...";
   }
   try {
-    if (api?.routingSimulateUrl && !api.useEdge) {
+    if (api?.routingSimulateUrl) {
       const res = await mcpFetchJson(
         api.routingSimulateUrl,
         {
@@ -10186,7 +10378,7 @@ async function handleSimulateMcpRouting() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ query, role }),
         },
-        false
+        api.useEdge
       );
       if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
       mcpRouteProbeResult = res.data?.trace || null;
@@ -19314,6 +19506,10 @@ function initAndRenderTutor() {
     const mcpRefreshTasksBtn = document.getElementById("tutorMcpRefreshTasksBtn");
     if (mcpRefreshTasksBtn) {
       mcpRefreshTasksBtn.onclick = () => void handleRefreshMcpTasks();
+    }
+    const mcpPoolResetBtn = document.getElementById("tutorMcpPoolResetBtn");
+    if (mcpPoolResetBtn) {
+      mcpPoolResetBtn.onclick = () => void handleReconnectMcpPool("", mcpPoolResetBtn);
     }
     const mcpApplyRoutingBtn = document.getElementById("tutorMcpApplyRoutingBtn");
     if (mcpApplyRoutingBtn) {

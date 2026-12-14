@@ -1,10 +1,12 @@
 {
-  "updatedAt": "2026-12-13T08:29:02.668Z",
+  "updatedAt": "2026-12-14T13:19:14.130Z",
   "routingConfig": {
-    "mode": "static_all",
+    "mode": "rag_mcp_adaptive",
     "topK": 6,
-    "includeResources": true,
-    "crossServerDedupe": true
+    "crossServerDedupe": true,
+    "semanticMode": "hybrid",
+    "useTransitionPriors": true,
+    "discoverMetaTool": true
   },
   "builtin": {
     "enabled": true,

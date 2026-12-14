@@ -250,3 +250,48 @@ test("MCPInspect & AttestMCP detect tool description poisoning, schema poisoning
   assert.equal(buildMcpGeminiToolDeclarations([driftedConn], "worker").declarations.length, 0);
 });
 
+test("discover_mcp_tools meta-tool gating respects pruned count, side isolation, and connector scope", async () => {
+  const {
+    MCP_DISCOVER_TOOL_NAME,
+    DISCOVER_MCP_TOOLS_DECLARATION,
+  } = await import("../web/lib/mcp-core.mjs");
+  const { isToolAllowedByConnectors } = await import("../web/lib/duet-core.mjs");
+
+  assert.equal(MCP_DISCOVER_TOOL_NAME, "discover_mcp_tools");
+  assert.equal(DISCOVER_MCP_TOOLS_DECLARATION.name, "discover_mcp_tools");
+
+  const tools = Array.from({ length: 6 }, (_, i) => ({
+    name: `read_metric_${i}`,
+    description: `Read metric ${i}`,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: "object", properties: { query: { type: "string" } } },
+  }));
+  const conn = { id: "srv-a", name: "Server A", enabled: true, enabledRoles: ["worker", "coordinator"], tools };
+
+  // When Top-K prunes remaining tools and includeDiscoveryMetaTool is enabled, discover_mcp_tools is appended
+  const withMeta = buildMcpGeminiToolDeclarations([conn], "worker", 16, {
+    routingConfig: { mode: "rag_mcp_adaptive", topK: 2 },
+    userIntentText: "read metric",
+    includeDiscoveryMetaTool: true,
+  });
+  assert.equal(withMeta.declarations.length, 3);
+  assert.equal(withMeta.declarations.some(d => d.name === "discover_mcp_tools"), true);
+  assert.equal(withMeta.routingTrace.discoveryMetaToolIncluded, true);
+
+  // Side threads NEVER receive discover_mcp_tools
+  const sidePack = buildMcpGeminiToolDeclarations([conn], "side", 16, {
+    routingConfig: { mode: "rag_mcp_adaptive", topK: 2 },
+    includeDiscoveryMetaTool: true,
+    forceDiscoveryMetaTool: true,
+  });
+  assert.equal(sidePack.declarations.length, 0);
+  assert.equal(sidePack.routingTrace.discoveryMetaToolIncluded, false);
+
+  // Scope enforcement for discover_mcp_tools
+  assert.equal(isToolAllowedByConnectors("discover_mcp_tools", []), true);
+  assert.equal(isToolAllowedByConnectors("discover_mcp_tools", ["mcp"]), true);
+  assert.equal(isToolAllowedByConnectors("discover_mcp_tools", ["mcp:srv-a"]), true);
+  assert.equal(isToolAllowedByConnectors("discover_mcp_tools", ["kb", "workspace"]), false);
+});
+
+

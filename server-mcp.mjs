@@ -6,8 +6,12 @@ import { DatabaseSync } from "node:sqlite";
 import { makeThreadUid } from "./web/lib/project-core.mjs";
 import {
   auditMcpConnectorSecurity,
+  buildMcpGeminiToolDeclarations,
+  buildMcpToolCanonicalText,
+  buildMcpToolQualifiedName,
   classifyMcpToolAccess,
   computeMcpManifestDigest,
+  MCP_DISCOVER_TOOL_NAME,
   normalizeMcpConnectorPublic,
   parseStreamableHttpMcpBody,
   sanitizeMcpServerId,
@@ -560,92 +564,13 @@ function buildSafeSubprocessEnv(extraEnv = {}) {
   return env;
 }
 
-async function runStdioMcpSequence(command, args, requests = [], { envVars = {}, timeoutMs = 12_000 } = {}) {
-  const check = validateStdioCommand(command, args);
-  if (!check.ok) {
-    throw new Error(check.error);
-  }
-
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const child = spawn(check.command, check.args, {
-      shell: false,
-      stdio: ["pipe", "pipe", "pipe"],
-      env: buildSafeSubprocessEnv(envVars),
-    });
-
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      try { child.kill("SIGKILL"); } catch {}
-      reject(new Error(`stdio MCP command timed out after ${Math.round(timeoutMs / 1000)}s`));
-    }, timeoutMs);
-
-    const responsesById = new Map();
-    const expectedIds = requests.filter(r => r.id !== undefined && r.id !== null).map(r => String(r.id));
-    let stdoutBuf = "";
-    let stderrBuf = "";
-
-    const cleanup = () => {
-      clearTimeout(timer);
-      try { child.stdin.end(); } catch {}
-      try { child.kill("SIGTERM"); } catch {}
-    };
-
-    const maybeFinish = () => {
-      if (settled) return;
-      if (expectedIds.every(id => responsesById.has(id))) {
-        settled = true;
-        cleanup();
-        resolve(responsesById);
-      }
-    };
-
-    child.stdout.on("data", chunk => {
-      stdoutBuf += chunk.toString("utf8");
-      const lines = stdoutBuf.split(/\r?\n/);
-      stdoutBuf = lines.pop() || "";
-      for (const ln of lines) {
-        const clean = ln.trim();
-        if (!clean) continue;
-        try {
-          const msg = JSON.parse(clean);
-          if (msg && msg.id !== undefined && msg.id !== null) {
-            responsesById.set(String(msg.id), msg);
-          }
-        } catch {}
-      }
-      maybeFinish();
-    });
-
-    child.stderr.on("data", chunk => {
-      if (stderrBuf.length < 2000) stderrBuf += chunk.toString("utf8");
-    });
-
-    child.on("error", err => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(err);
-    });
-
-    child.on("close", code => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (expectedIds.every(id => responsesById.has(id))) {
-        resolve(responsesById);
-      } else {
-        reject(new Error(stderrBuf.trim() || `stdio MCP process exited (${code}) before responding`));
-      }
-    });
-
-    for (const req of requests) {
-      try {
-        child.stdin.write(JSON.stringify(req) + "\n");
-      } catch {}
-    }
+function computeStdioConfigFingerprint(command = "", args = [], envVars = {}) {
+  const payload = JSON.stringify({
+    command: String(command || ""),
+    args: Array.isArray(args) ? args : [],
+    envVars: envVars && typeof envVars === "object" ? Object.entries(envVars).sort() : [],
   });
+  return crypto.createHash("sha1").update(payload).digest("hex").slice(0, 16);
 }
 
 async function callStreamableHttpRpc(
@@ -681,7 +606,9 @@ async function callStreamableHttpRpc(
   const rawText = await resp.text().catch(() => "");
 
   if (!resp.ok) {
-    throw new Error(`MCP server HTTP ${resp.status}: ${rawText.slice(0, 240) || resp.statusText}`);
+    const err = new Error(`MCP server HTTP ${resp.status}: ${rawText.slice(0, 240) || resp.statusText}`);
+    err.httpStatus = resp.status;
+    throw err;
   }
   if (payload.id === undefined || payload.id === null) {
     return { ok: true, result: null, sessionId: nextSessionId };
@@ -698,6 +625,9 @@ export function createMcpRegistry({
   persistRelPath = ".data/mcp-connectors.json",
   allowLocalhost = true,
   approvalTtlMs = 20 * 60 * 1000,
+  stdioIdleTtlMs = 10 * 60 * 1000,
+  httpSessionTtlMs = 10 * 60 * 1000,
+  embedTextsFn = null,
   duetHooks = null,
   encryptionSecret = "",
   approvalDbPath = "",
@@ -715,6 +645,14 @@ export function createMcpRegistry({
   const pendingApprovals = new Map();
   const activeAsyncTasks = new Map();
   const asyncTaskControllers = new Map();
+  const stdioPool = new Map();
+  const httpSessionPool = new Map();
+  const toolVectorsCache = new Map();
+  const transitionGraphCache = new Map();
+  const queryVectorLru = new Map();
+  const effectiveStdioIdleTtlMs = Math.max(50, Number(stdioIdleTtlMs) || 10 * 60 * 1000);
+  const effectiveHttpSessionTtlMs = Math.max(50, Number(httpSessionTtlMs) || 10 * 60 * 1000);
+  let activeEmbedTextsFn = typeof embedTextsFn === "function" ? embedTextsFn : null;
   let routingConfig = normalizeEcosystemRoutingConfig();
   let activeDuetHooks = duetHooks;
 
@@ -738,6 +676,24 @@ export function createMcpRegistry({
           entries_json TEXT NOT NULL,
           updated_at_ms INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS mcp_tool_vectors (
+          tool_key TEXT PRIMARY KEY,
+          server_id TEXT NOT NULL,
+          manifest_digest TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          dims INTEGER NOT NULL,
+          vector_json TEXT NOT NULL,
+          updated_at_ms INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS mcp_tool_transitions (
+          role TEXT NOT NULL,
+          prev_tool TEXT NOT NULL,
+          next_tool TEXT NOT NULL,
+          transition_count INTEGER NOT NULL,
+          success_count INTEGER NOT NULL,
+          last_used_at_ms INTEGER NOT NULL,
+          PRIMARY KEY (role, prev_tool, next_tool)
+        );
       `);
       try {
         const telRows = approvalDb.prepare("SELECT server_id, entries_json FROM mcp_telemetry").all();
@@ -745,6 +701,44 @@ export function createMcpRegistry({
           const id = sanitizeMcpServerId(r.server_id);
           const arr = JSON.parse(String(r.entries_json || "[]"));
           if (id && Array.isArray(arr)) telemetryByConnector.set(id, arr.slice(-200));
+        }
+      } catch {}
+      try {
+        const vecRows = approvalDb
+          .prepare("SELECT tool_key, server_id, manifest_digest, model_id, dims, vector_json, updated_at_ms FROM mcp_tool_vectors")
+          .all();
+        for (const r of vecRows) {
+          const vec = JSON.parse(String(r.vector_json || "[]"));
+          if (r.tool_key && Array.isArray(vec) && vec.length > 0) {
+            toolVectorsCache.set(String(r.tool_key), {
+              toolKey: String(r.tool_key),
+              serverId: String(r.server_id || ""),
+              manifestDigest: String(r.manifest_digest || ""),
+              modelId: String(r.model_id || "gemini-embedding-2"),
+              vector: vec,
+              updatedAtMs: Number(r.updated_at_ms || 0),
+            });
+          }
+        }
+      } catch {}
+      try {
+        const edgeRows = approvalDb
+          .prepare("SELECT role, prev_tool, next_tool, transition_count, success_count, last_used_at_ms FROM mcp_tool_transitions")
+          .all();
+        for (const r of edgeRows) {
+          const role = String(r.role || "worker");
+          const prevTool = String(r.prev_tool || "");
+          const nextTool = String(r.next_tool || "");
+          if (prevTool && nextTool) {
+            transitionGraphCache.set(`${role}::${prevTool}::${nextTool}`, {
+              role,
+              prevTool,
+              nextTool,
+              transitionCount: Number(r.transition_count || 0),
+              successCount: Number(r.success_count || 0),
+              lastUsedAtMs: Number(r.last_used_at_ms || 0),
+            });
+          }
         }
       } catch {}
     } catch {
@@ -932,6 +926,393 @@ export function createMcpRegistry({
   loadFromDisk();
   loadEvalHistory();
 
+  const closeStdioEntry = (serverId, reason = "closed") => {
+    const cleanId = sanitizeMcpServerId(serverId);
+    const entry = stdioPool.get(cleanId);
+    if (!entry) return false;
+    entry.state = "closed";
+    if (entry.idleTimer) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = null;
+    }
+    stdioPool.delete(cleanId);
+    for (const [reqId, p] of entry.pending.entries()) {
+      clearTimeout(p.timer);
+      try { p.abortCleanup?.(); } catch {}
+      p.reject(new Error(`stdio MCP connection ${reason}`));
+      entry.pending.delete(reqId);
+    }
+    try { entry.child.stdin?.end?.(); } catch {}
+    try { entry.child.kill?.("SIGTERM"); } catch {}
+    return true;
+  };
+
+  const bumpStdioIdleTimer = entry => {
+    if (!entry || entry.state === "closed") return;
+    if (entry.idleTimer) clearTimeout(entry.idleTimer);
+    entry.idleTimer = setTimeout(() => {
+      if (entry.pending.size > 0) {
+        bumpStdioIdleTimer(entry);
+        return;
+      }
+      closeStdioEntry(entry.serverId, "idle TTL expired");
+    }, effectiveStdioIdleTtlMs);
+    if (typeof entry.idleTimer.unref === "function") entry.idleTimer.unref();
+  };
+
+  const sendStdioRawRpc = (entry, method, params = {}, { timeoutMs = 12_000, isNotification = false, signal = null } = {}) => {
+    if (!entry || entry.state === "closed" || entry.child.killed || entry.child.exitCode !== null) {
+      return Promise.reject(new Error("stdio MCP process is not running"));
+    }
+    if (isNotification) {
+      try {
+        entry.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
+      } catch {}
+      return Promise.resolve(null);
+    }
+    const rpcId = entry.nextRpcId;
+    entry.nextRpcId += 1;
+    const reqKey = String(rpcId);
+
+    return new Promise((resolve, reject) => {
+      const cleanupPending = () => {
+        const rec = entry.pending.get(reqKey);
+        if (!rec) return null;
+        clearTimeout(rec.timer);
+        try { rec.abortCleanup?.(); } catch {}
+        entry.pending.delete(reqKey);
+        return rec;
+      };
+      const timer = setTimeout(() => {
+        cleanupPending();
+        reject(new Error(`stdio MCP "${method}" timed out after ${Math.round(timeoutMs / 1000)}s`));
+      }, timeoutMs);
+
+      let abortCleanup = null;
+      if (signal) {
+        const onAbort = () => {
+          cleanupPending();
+          reject(new Error(`stdio MCP "${method}" aborted`));
+        };
+        if (signal.aborted) {
+          clearTimeout(timer);
+          reject(new Error(`stdio MCP "${method}" aborted`));
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+        abortCleanup = () => signal.removeEventListener("abort", onAbort);
+      }
+
+      entry.pending.set(reqKey, { resolve, reject, timer, abortCleanup });
+      try {
+        entry.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: rpcId, method, params }) + "\n");
+      } catch (writeErr) {
+        cleanupPending();
+        reject(writeErr);
+      }
+    });
+  };
+
+  const getOrCreateStdioEntry = async (conn, { forceRespawn = false, timeoutMs = 12_000 } = {}) => {
+    const serverId = sanitizeMcpServerId(conn.id, conn.name);
+    const check = validateStdioCommand(conn.command, conn.args || []);
+    if (!check.ok) throw new Error(check.error);
+    const fingerprint = computeStdioConfigFingerprint(check.command, check.args, conn.envVars || {});
+    const existing = stdioPool.get(serverId);
+
+    if (
+      !forceRespawn &&
+      existing &&
+      existing.state !== "closed" &&
+      existing.fingerprint === fingerprint &&
+      !existing.child.killed &&
+      existing.child.exitCode === null
+    ) {
+      await existing.readyPromise;
+      existing.lastUsedAtMs = Date.now();
+      bumpStdioIdleTimer(existing);
+      return existing;
+    }
+
+    if (existing) {
+      closeStdioEntry(serverId, "reconfigured");
+    }
+
+    const child = spawn(check.command, check.args, {
+      shell: false,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: buildSafeSubprocessEnv(conn.envVars || {}),
+    });
+
+    const entry = {
+      serverId,
+      fingerprint,
+      child,
+      pid: Number(child.pid || 0),
+      nextRpcId: 1,
+      pending: new Map(),
+      readyPromise: null,
+      protocolVersion: conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LATEST,
+      requestedVersion: MCP_PROTOCOL_LATEST,
+      initResult: {},
+      stderrBuf: "",
+      idleTimer: null,
+      createdAtMs: Date.now(),
+      lastUsedAtMs: Date.now(),
+      callCount: 0,
+      spawnCount: (existing?.spawnCount || 0) + 1,
+      state: "starting",
+    };
+
+    let stdoutBuf = "";
+    child.stdout.on("data", chunk => {
+      stdoutBuf += chunk.toString("utf8");
+      const lines = stdoutBuf.split(/\r?\n/);
+      stdoutBuf = lines.pop() || "";
+      for (const ln of lines) {
+        const clean = ln.trim();
+        if (!clean) continue;
+        try {
+          const msg = JSON.parse(clean);
+          if (msg && msg.id !== undefined && msg.id !== null) {
+            const p = entry.pending.get(String(msg.id));
+            if (p) {
+              clearTimeout(p.timer);
+              try { p.abortCleanup?.(); } catch {}
+              entry.pending.delete(String(msg.id));
+              p.resolve(msg);
+            }
+          }
+        } catch {}
+      }
+    });
+
+    child.stderr.on("data", chunk => {
+      if (entry.stderrBuf.length < 2000) entry.stderrBuf += chunk.toString("utf8");
+    });
+
+    const handleTermination = reason => {
+      if (entry.state === "closed") return;
+      entry.state = "closed";
+      if (entry.idleTimer) {
+        clearTimeout(entry.idleTimer);
+        entry.idleTimer = null;
+      }
+      if (stdioPool.get(serverId) === entry) {
+        stdioPool.delete(serverId);
+      }
+      const errMsg = entry.stderrBuf.trim() || reason;
+      for (const [reqId, p] of entry.pending.entries()) {
+        clearTimeout(p.timer);
+        try { p.abortCleanup?.(); } catch {}
+        p.reject(new Error(errMsg));
+        entry.pending.delete(reqId);
+      }
+    };
+
+    child.on("error", err => handleTermination(err?.message || "stdio MCP spawn error"));
+    child.on("close", code => handleTermination(`stdio MCP process exited (${code})`));
+
+    stdioPool.set(serverId, entry);
+
+    entry.readyPromise = (async () => {
+      let requestedVersion = MCP_PROTOCOL_LATEST;
+      let initMsg = await sendStdioRawRpc(
+        entry,
+        "initialize",
+        buildMcpInitializeParams({
+          clientName: "ai-kb-workspace",
+          clientVersion: "1.0.0",
+          preferVersion: MCP_PROTOCOL_LATEST,
+          includeExtensions: true,
+        }),
+        { timeoutMs }
+      );
+      if (initMsg?.error && isProtocolVersionMismatchError(initMsg.error.message)) {
+        requestedVersion = MCP_PROTOCOL_LEGACY;
+        initMsg = await sendStdioRawRpc(
+          entry,
+          "initialize",
+          buildMcpInitializeParams({
+            clientName: "ai-kb-workspace",
+            clientVersion: "1.0.0",
+            preferVersion: MCP_PROTOCOL_LEGACY,
+            includeExtensions: false,
+          }),
+          { timeoutMs }
+        );
+      }
+      if (initMsg?.error) {
+        throw new Error(initMsg.error.message || "stdio initialize failed");
+      }
+      await sendStdioRawRpc(entry, "notifications/initialized", {}, { isNotification: true });
+      entry.requestedVersion = requestedVersion;
+      entry.initResult = initMsg?.result || {};
+      entry.protocolVersion = String(entry.initResult?.protocolVersion || requestedVersion);
+      entry.state = "warm";
+      entry.lastUsedAtMs = Date.now();
+      bumpStdioIdleTimer(entry);
+      return entry;
+    })();
+
+    try {
+      await entry.readyPromise;
+      return entry;
+    } catch (err) {
+      closeStdioEntry(serverId, err?.message || "initialize failed");
+      throw err;
+    }
+  };
+
+  const callPooledStdioRpc = async (conn, method, params = {}, { timeoutMs = 12_000, signal = null } = {}) => {
+    let entry = await getOrCreateStdioEntry(conn, { timeoutMs });
+    try {
+      entry.lastUsedAtMs = Date.now();
+      entry.callCount += 1;
+      bumpStdioIdleTimer(entry);
+      const msg = await sendStdioRawRpc(entry, method, params, { timeoutMs, signal });
+      if (msg?.error) {
+        throw new Error(msg.error.message || `stdio ${method} failed`);
+      }
+      return msg?.result ?? {};
+    } catch (err) {
+      // Auto-respawn once if pooled child died unexpectedly right before/during RPC
+      if (!signal?.aborted && (entry.state === "closed" || entry.child.exitCode !== null)) {
+        entry = await getOrCreateStdioEntry(conn, { forceRespawn: true, timeoutMs });
+        entry.lastUsedAtMs = Date.now();
+        entry.callCount += 1;
+        bumpStdioIdleTimer(entry);
+        const retryMsg = await sendStdioRawRpc(entry, method, params, { timeoutMs, signal });
+        if (retryMsg?.error) {
+          throw new Error(retryMsg.error.message || `stdio ${method} failed`);
+        }
+        return retryMsg?.result ?? {};
+      }
+      throw err;
+    }
+  };
+
+  const getValidHttpSession = conn => {
+    const serverId = sanitizeMcpServerId(conn.id, conn.name);
+    const cached = httpSessionPool.get(serverId);
+    if (!cached) return null;
+    if (cached.endpoint !== String(conn.endpoint || "").trim()) {
+      httpSessionPool.delete(serverId);
+      return null;
+    }
+    if (Date.now() - cached.lastUsedAtMs > effectiveHttpSessionTtlMs) {
+      httpSessionPool.delete(serverId);
+      return null;
+    }
+    return cached;
+  };
+
+  const saveHttpSession = (conn, { sessionId = "", protocolVersion = MCP_PROTOCOL_LEGACY, stateless = false, incrementReinit = false } = {}) => {
+    const serverId = sanitizeMcpServerId(conn.id, conn.name);
+    const prev = httpSessionPool.get(serverId);
+    const now = Date.now();
+    const record = {
+      serverId,
+      endpoint: String(conn.endpoint || "").trim(),
+      sessionId: String(sessionId || ""),
+      protocolVersion: String(protocolVersion || MCP_PROTOCOL_LEGACY),
+      stateless: Boolean(stateless),
+      createdAtMs: prev?.createdAtMs || now,
+      lastUsedAtMs: now,
+      callCount: prev?.callCount || 0,
+      reinitCount: (prev?.reinitCount || 0) + (incrementReinit ? 1 : 0),
+    };
+    httpSessionPool.set(serverId, record);
+    return record;
+  };
+
+  const ensureHttpSession = async (conn, { forceRefresh = false, timeoutMs = 12_000, signal = null } = {}) => {
+    const serverId = sanitizeMcpServerId(conn.id, conn.name);
+    if (!forceRefresh) {
+      const valid = getValidHttpSession(conn);
+      if (valid) {
+        valid.lastUsedAtMs = Date.now();
+        return { ...valid, reused: true };
+      }
+    } else {
+      httpSessionPool.delete(serverId);
+    }
+
+    let requestedVersion =
+      conn.protocolProfile?.protocolVersion === MCP_PROTOCOL_LEGACY
+        ? MCP_PROTOCOL_LEGACY
+        : MCP_PROTOCOL_LATEST;
+    let initResp;
+    try {
+      initResp = await callStreamableHttpRpc(
+        conn,
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-workspace",
+            clientVersion: "1.0.0",
+            preferVersion: requestedVersion,
+            includeExtensions: requestedVersion === MCP_PROTOCOL_LATEST,
+          }),
+        },
+        { protocolVersion: requestedVersion, timeoutMs, allowLocalhost, signal }
+      );
+    } catch (err) {
+      const canFallback =
+        requestedVersion === MCP_PROTOCOL_LATEST &&
+        (isProtocolVersionMismatchError(err) || /unsupported/i.test(String(err?.message || "")));
+      if (!canFallback) throw err;
+      requestedVersion = MCP_PROTOCOL_LEGACY;
+      initResp = await callStreamableHttpRpc(
+        conn,
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-workspace",
+            clientVersion: "1.0.0",
+            preferVersion: MCP_PROTOCOL_LEGACY,
+            includeExtensions: false,
+          }),
+        },
+        { protocolVersion: MCP_PROTOCOL_LEGACY, timeoutMs, allowLocalhost, signal }
+      );
+    }
+
+    const negotiatedProfile = parseInitializeProtocolProfile(initResp.result || {}, {
+      transport: "streamable_http",
+      requestedVersion,
+      existingOptIn: Boolean(conn.protocolProfile?.extensions?.mcpAppsOptIn),
+      attested: Boolean(conn.builtIn || (conn.attestedDigest && !conn.driftDetected)),
+      driftDetected: Boolean(conn.driftDetected),
+      nowIso: new Date().toISOString(),
+    });
+    const sessionId = negotiatedProfile.stateless ? "" : (initResp.sessionId || "");
+    const activeVersion = negotiatedProfile.protocolVersion;
+
+    if (!negotiatedProfile.stateless) {
+      try {
+        await callStreamableHttpRpc(
+          conn,
+          { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
+          { sessionId, protocolVersion: activeVersion, timeoutMs, allowLocalhost, signal }
+        );
+      } catch {}
+    }
+
+    conn.protocolProfile = negotiatedProfile;
+    const saved = saveHttpSession(conn, {
+      sessionId,
+      protocolVersion: activeVersion,
+      stateless: negotiatedProfile.stateless,
+      incrementReinit: forceRefresh,
+    });
+    return { ...saved, initResult: initResp.result || {}, negotiatedProfile, reused: false };
+  };
+
   const discoverConnector = async conn => {
     const nowIso = new Date().toISOString();
     if (conn.transport === "builtin") {
@@ -955,56 +1336,11 @@ export function createMcpRegistry({
       if ((mode === "hybrid" || mode === "remote_mcp") && remoteUrl) {
         try {
           const remoteConn = { ...conn, endpoint: remoteUrl, transport: "streamable_http" };
-          let requestedVersion = MCP_PROTOCOL_LATEST;
-          let initResp;
-          try {
-            initResp = await callStreamableHttpRpc(
-              remoteConn,
-              {
-                jsonrpc: "2.0",
-                id: 1,
-                method: "initialize",
-                params: buildMcpInitializeParams({
-                  clientName: "ai-kb-workspace",
-                  clientVersion: "1.0.0",
-                  preferVersion: MCP_PROTOCOL_LATEST,
-                }),
-              },
-              { protocolVersion: MCP_PROTOCOL_LATEST, timeoutMs: 7000, allowLocalhost }
-            );
-          } catch (err) {
-            if (!isProtocolVersionMismatchError(err)) throw err;
-            requestedVersion = MCP_PROTOCOL_LEGACY;
-            initResp = await callStreamableHttpRpc(
-              remoteConn,
-              {
-                jsonrpc: "2.0",
-                id: 1,
-                method: "initialize",
-                params: buildMcpInitializeParams({
-                  clientName: "ai-kb-workspace",
-                  clientVersion: "1.0.0",
-                  preferVersion: MCP_PROTOCOL_LEGACY,
-                  includeExtensions: false,
-                }),
-              },
-              { protocolVersion: MCP_PROTOCOL_LEGACY, timeoutMs: 7000, allowLocalhost }
-            );
-          }
-          const negotiatedProfile = parseInitializeProtocolProfile(initResp.result || {}, {
-            transport: "streamable_http",
-            requestedVersion,
-            existingOptIn: Boolean(conn.protocolProfile?.extensions?.mcpAppsOptIn),
-            attested: true,
-            driftDetected: false,
-            nowIso,
-          });
-          const sessionId = negotiatedProfile.stateless ? "" : (initResp.sessionId || "");
-          const activeVersion = negotiatedProfile.protocolVersion;
+          const sess = await ensureHttpSession(remoteConn, { forceRefresh: true, timeoutMs: 7000 });
           const toolsResp = await callStreamableHttpRpc(
             remoteConn,
             { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-            { sessionId, protocolVersion: activeVersion, timeoutMs: 7000, allowLocalhost }
+            { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, timeoutMs: 7000, allowLocalhost }
           );
           const remoteTools = Array.isArray(toolsResp.result?.tools) ? toolsResp.result.tools : [];
           if (remoteTools.length > 0) {
@@ -1013,14 +1349,14 @@ export function createMcpRegistry({
               const resResp = await callStreamableHttpRpc(
                 remoteConn,
                 { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} },
-                { sessionId, protocolVersion: activeVersion, timeoutMs: 5000, allowLocalhost }
+                { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, timeoutMs: 5000, allowLocalhost }
               );
               if (Array.isArray(resResp.result?.resources)) remoteResources = resResp.result.resources;
             } catch {}
             conn.activeBackend = "remote_mcp";
             conn.tools = remoteTools;
             conn.resources = remoteResources.length ? remoteResources : spec.resources;
-            conn.protocolProfile = negotiatedProfile;
+            conn.protocolProfile = sess.negotiatedProfile;
             conn.status = "connected";
             conn.lastError = "";
             conn.lastSyncedAt = nowIso;
@@ -1044,42 +1380,18 @@ export function createMcpRegistry({
     }
 
     if (conn.transport === "stdio") {
-      const runStdioHandshake = async preferVersion => {
-        const reqs = [
-          {
-            jsonrpc: "2.0",
-            id: 1,
-            method: "initialize",
-            params: buildMcpInitializeParams({
-              clientName: "ai-kb-workspace",
-              clientVersion: "1.0.0",
-              preferVersion,
-              includeExtensions: preferVersion === MCP_PROTOCOL_LATEST,
-            }),
-          },
-          { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
-          { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-          { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} },
-        ];
-        const respMap = await runStdioMcpSequence(conn.command, conn.args || [], reqs, {
-          envVars: conn.envVars || {},
-        });
-        const initMsg = respMap.get("1");
-        if (initMsg?.error && preferVersion === MCP_PROTOCOL_LATEST && isProtocolVersionMismatchError(initMsg.error.message)) {
-          return runStdioHandshake(MCP_PROTOCOL_LEGACY);
-        }
-        return { respMap, initMsg, requestedVersion: preferVersion };
-      };
-
-      const { respMap, initMsg, requestedVersion } = await runStdioHandshake(MCP_PROTOCOL_LATEST);
-      const toolsMsg = respMap.get("2");
-      if (toolsMsg?.error) throw new Error(toolsMsg.error.message || "stdio tools/list failed");
-      const resMsg = respMap.get("3");
-      conn.tools = Array.isArray(toolsMsg?.result?.tools) ? toolsMsg.result.tools : [];
-      conn.resources = !resMsg?.error && Array.isArray(resMsg?.result?.resources) ? resMsg.result.resources : [];
-      conn.protocolProfile = parseInitializeProtocolProfile(initMsg?.result || {}, {
+      const entry = await getOrCreateStdioEntry(conn, { timeoutMs: 12_000 });
+      const toolsResult = await callPooledStdioRpc(conn, "tools/list", {}, { timeoutMs: 12_000 });
+      let resources = [];
+      try {
+        const resResult = await callPooledStdioRpc(conn, "resources/list", {}, { timeoutMs: 8_000 });
+        if (Array.isArray(resResult?.resources)) resources = resResult.resources;
+      } catch {}
+      conn.tools = Array.isArray(toolsResult?.tools) ? toolsResult.tools : [];
+      conn.resources = resources;
+      conn.protocolProfile = parseInitializeProtocolProfile(entry.initResult || {}, {
         transport: "stdio",
-        requestedVersion,
+        requestedVersion: entry.requestedVersion || MCP_PROTOCOL_LATEST,
         existingOptIn: Boolean(conn.protocolProfile?.extensions?.mcpAppsOptIn),
         attested: Boolean(conn.attestedDigest && !conn.driftDetected),
         driftDetected: Boolean(conn.driftDetected),
@@ -1091,85 +1403,26 @@ export function createMcpRegistry({
       return conn;
     }
 
-    // Streamable HTTP: negotiate MCP 2026-07-28 first, fallback to 2025-03-26 on version mismatch
-    let requestedVersion = MCP_PROTOCOL_LATEST;
-    let initResp;
-    try {
-      initResp = await callStreamableHttpRpc(
-        conn,
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: buildMcpInitializeParams({
-            clientName: "ai-kb-workspace",
-            clientVersion: "1.0.0",
-            preferVersion: MCP_PROTOCOL_LATEST,
-          }),
-        },
-        { protocolVersion: MCP_PROTOCOL_LATEST, allowLocalhost }
-      );
-    } catch (err) {
-      if (!isProtocolVersionMismatchError(err)) {
-        throw err;
-      }
-      requestedVersion = MCP_PROTOCOL_LEGACY;
-      initResp = await callStreamableHttpRpc(
-        conn,
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: buildMcpInitializeParams({
-            clientName: "ai-kb-workspace",
-            clientVersion: "1.0.0",
-            preferVersion: MCP_PROTOCOL_LEGACY,
-            includeExtensions: false,
-          }),
-        },
-        { protocolVersion: MCP_PROTOCOL_LEGACY, allowLocalhost }
-      );
-    }
-
-    const negotiatedProfile = parseInitializeProtocolProfile(initResp.result || {}, {
-      transport: "streamable_http",
-      requestedVersion,
-      existingOptIn: Boolean(conn.protocolProfile?.extensions?.mcpAppsOptIn),
-      attested: Boolean(conn.attestedDigest && !conn.driftDetected),
-      driftDetected: Boolean(conn.driftDetected),
-      nowIso,
-    });
-    const sessionId = negotiatedProfile.stateless ? "" : (initResp.sessionId || "");
-    const activeVersion = negotiatedProfile.protocolVersion;
-
-    if (!negotiatedProfile.stateless) {
-      try {
-        await callStreamableHttpRpc(
-          conn,
-          { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
-          { sessionId, protocolVersion: activeVersion, allowLocalhost }
-        );
-      } catch {}
-    }
-
+    // Streamable HTTP: negotiate & cache session
+    const sess = await ensureHttpSession(conn, { forceRefresh: true, timeoutMs: 12_000 });
     const toolsResp = await callStreamableHttpRpc(
       conn,
       { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-      { sessionId, protocolVersion: activeVersion, allowLocalhost }
+      { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, allowLocalhost }
     );
     let resources = [];
     try {
       const resResp = await callStreamableHttpRpc(
         conn,
         { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} },
-        { sessionId, protocolVersion: activeVersion, allowLocalhost }
+        { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, allowLocalhost }
       );
       if (Array.isArray(resResp.result?.resources)) resources = resResp.result.resources;
     } catch {}
 
     conn.tools = Array.isArray(toolsResp.result?.tools) ? toolsResp.result.tools : [];
     conn.resources = resources;
-    conn.protocolProfile = negotiatedProfile;
+    conn.protocolProfile = sess.negotiatedProfile;
     conn.status = "connected";
     conn.lastError = "";
     conn.lastSyncedAt = nowIso;
@@ -1492,6 +1745,14 @@ export function createMcpRegistry({
     if (cleanId === BUILTIN_STUDY_CONNECTOR_ID) {
       throw new Error("Built-in Study Actions MCP cannot be deleted (toggle it off instead).");
     }
+    closeStdioEntry(cleanId, "connector deleted");
+    httpSessionPool.delete(cleanId);
+    for (const [k, v] of toolVectorsCache.entries()) {
+      if (v?.serverId === cleanId) toolVectorsCache.delete(k);
+    }
+    if (approvalDb) {
+      try { approvalDb.prepare("DELETE FROM mcp_tool_vectors WHERE server_id = ?").run(cleanId); } catch {}
+    }
     const deleted = connectors.delete(cleanId);
     if (deleted) persistToDisk();
     return deleted;
@@ -1515,6 +1776,51 @@ export function createMcpRegistry({
     }
   };
 
+  const isSessionExpiredHttpError = err => {
+    const status = Number(err?.httpStatus || 0);
+    const msg = String(err?.message || "");
+    return status === 404 || /HTTP 404|session not found|unknown session|not initialized|invalid session/i.test(msg);
+  };
+
+  const callHttpWithPooledSession = async (conn, rpcMethod, rpcParams, { signal = null } = {}) => {
+    const skipInitStateless = Boolean(conn?.protocolProfile?.stateless);
+    let session = getValidHttpSession(conn);
+
+    if (!session && !skipInitStateless) {
+      session = await ensureHttpSession(conn, { forceRefresh: false, signal });
+    }
+    const activeVersion = session?.protocolVersion || conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LEGACY;
+    const activeSessionId = skipInitStateless ? "" : (session?.sessionId || "");
+
+    const executeRpc = async (sid, ver) => {
+      const liveSess = httpSessionPool.get(sanitizeMcpServerId(conn.id, conn.name));
+      if (liveSess) {
+        liveSess.lastUsedAtMs = Date.now();
+        liveSess.callCount += 1;
+      }
+      return callStreamableHttpRpc(
+        conn,
+        {
+          jsonrpc: "2.0",
+          id: Math.floor(Math.random() * 900_000) + 10,
+          method: rpcMethod,
+          params: rpcParams,
+        },
+        { sessionId: sid, protocolVersion: ver, allowLocalhost, signal }
+      );
+    };
+
+    try {
+      return await executeRpc(activeSessionId, activeVersion);
+    } catch (err) {
+      if (isSessionExpiredHttpError(err) || (skipInitStateless && /session|initialize|not initialized/i.test(String(err?.message || "")))) {
+        const refreshed = await ensureHttpSession(conn, { forceRefresh: true, signal });
+        return executeRpc(refreshed.sessionId, refreshed.protocolVersion);
+      }
+      throw err;
+    }
+  };
+
   const invokeConnectorRaw = async (conn, rawToolName, args = {}, execOpts = {}) => {
     if (conn.transport === "builtin") {
       return executeBuiltinStudyTool(realRoot, rawToolName, args, activeDuetHooks);
@@ -1526,35 +1832,12 @@ export function createMcpRegistry({
       const hasFallbackTool = spec.tools.some(t => t.name === rawToolName);
       if (conn.activeBackend === "remote_mcp" && conn.endpoint) {
         try {
-          const skipInit = shouldSkipInitializePerCall(conn);
-          const activeVersion = conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LEGACY;
-          let sessionId = "";
-          if (!skipInit) {
-            const initResp = await callStreamableHttpRpc(
-              conn,
-              {
-                jsonrpc: "2.0",
-                id: 1,
-                method: "initialize",
-                params: buildMcpInitializeParams({
-                  clientName: "ai-kb-workspace",
-                  clientVersion: "1.0.0",
-                  preferVersion: activeVersion,
-                }),
-              },
-              { protocolVersion: activeVersion, allowLocalhost, signal: execOpts?.signal || null }
-            );
-            sessionId = initResp.sessionId || "";
-          }
-          const callResp = await callStreamableHttpRpc(
-            conn,
-            {
-              jsonrpc: "2.0",
-              id: skipInit ? 1 : 2,
-              method: "tools/call",
-              params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
-            },
-            { sessionId, protocolVersion: activeVersion, allowLocalhost, signal: execOpts?.signal || null }
+          const remoteConn = { ...conn, transport: "streamable_http" };
+          const callResp = await callHttpWithPooledSession(
+            remoteConn,
+            "tools/call",
+            { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
+            { signal: execOpts?.signal || null }
           );
           return callResp.result || { content: [{ type: "text", text: "Completed." }] };
         } catch (remoteErr) {
@@ -1567,64 +1850,14 @@ export function createMcpRegistry({
     }
 
     if (conn.transport === "stdio") {
-      const preferVersion = conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LEGACY;
-      const reqs = [
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: buildMcpInitializeParams({
-            clientName: "ai-kb-workspace",
-            clientVersion: "1.0.0",
-            preferVersion,
-            includeExtensions: preferVersion === MCP_PROTOCOL_LATEST,
-          }),
-        },
-        { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
-        {
-          jsonrpc: "2.0",
-          id: 2,
-          method: "tools/call",
-          params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
-        },
-      ];
-      const respMap = await runStdioMcpSequence(conn.command, conn.args || [], reqs, {
-        envVars: conn.envVars || {},
-      });
-      const callMsg = respMap.get("2");
-      if (callMsg?.error) throw new Error(callMsg.error.message || "stdio tools/call failed");
-      return callMsg?.result || { content: [{ type: "text", text: "Completed." }] };
-    }
-
-    const skipInit = shouldSkipInitializePerCall(conn);
-    let activeVersion = conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LEGACY;
-    let activeSessionId = "";
-
-    const ensureLegacySession = async () => {
-      const initResp = await callStreamableHttpRpc(
+      const res = await callPooledStdioRpc(
         conn,
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: buildMcpInitializeParams({
-            clientName: "ai-kb-workspace",
-            clientVersion: "1.0.0",
-            preferVersion: activeVersion,
-            includeExtensions: activeVersion === MCP_PROTOCOL_LATEST,
-          }),
-        },
-        { protocolVersion: activeVersion, allowLocalhost, signal: execOpts?.signal || null }
+        "tools/call",
+        { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
+        { signal: execOpts?.signal || null }
       );
-      activeSessionId = initResp.sessionId || "";
-      try {
-        await callStreamableHttpRpc(
-          conn,
-          { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
-          { sessionId: activeSessionId, protocolVersion: activeVersion, allowLocalhost, signal: execOpts?.signal || null }
-        );
-      } catch {}
-    };
+      return res || { content: [{ type: "text", text: "Completed." }] };
+    }
 
     const taskController = new AbortController();
     const externalSignal = execOpts?.signal || null;
@@ -1644,63 +1877,29 @@ export function createMcpRegistry({
           execOpts?.onTaskUpdate?.(rec);
         },
         invokeInitial: async () => {
-          if (!skipInit) {
-            await ensureLegacySession();
-          }
-          try {
-            const callResp = await callStreamableHttpRpc(
-              conn,
-              {
-                jsonrpc: "2.0",
-                id: skipInit ? 1 : 2,
-                method: "tools/call",
-                params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
-              },
-              { sessionId: activeSessionId, protocolVersion: activeVersion, allowLocalhost, signal: taskController.signal }
-            );
-            return callResp.result || { content: [{ type: "text", text: "Completed." }] };
-          } catch (err) {
-            if (skipInit && /session|initialize|not initialized/i.test(String(err?.message || ""))) {
-              activeVersion = MCP_PROTOCOL_LEGACY;
-              await ensureLegacySession();
-              const retryResp = await callStreamableHttpRpc(
-                conn,
-                {
-                  jsonrpc: "2.0",
-                  id: 2,
-                  method: "tools/call",
-                  params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
-                },
-                { sessionId: activeSessionId, protocolVersion: activeVersion, allowLocalhost, signal: taskController.signal }
-              );
-              return retryResp.result || { content: [{ type: "text", text: "Completed." }] };
-            }
-            throw err;
-          }
+          const callResp = await callHttpWithPooledSession(
+            conn,
+            "tools/call",
+            { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
+            { signal: taskController.signal }
+          );
+          return callResp.result || { content: [{ type: "text", text: "Completed." }] };
         },
         pollTask: async taskId => {
-          const pollResp = await callStreamableHttpRpc(
+          const pollResp = await callHttpWithPooledSession(
             conn,
-            {
-              jsonrpc: "2.0",
-              id: 3,
-              method: "tasks/get",
-              params: { taskId },
-            },
-            { sessionId: activeSessionId, protocolVersion: activeVersion, allowLocalhost, signal: taskController.signal }
+            "tasks/get",
+            { taskId },
+            { signal: taskController.signal }
           );
           return pollResp.result || {};
         },
         cancelTask: async taskId => {
-          await callStreamableHttpRpc(
+          await callHttpWithPooledSession(
             conn,
-            {
-              jsonrpc: "2.0",
-              id: 4,
-              method: "tasks/cancel",
-              params: { taskId },
-            },
-            { sessionId: activeSessionId, protocolVersion: activeVersion, allowLocalhost }
+            "tasks/cancel",
+            { taskId },
+            {}
           );
         },
       });
@@ -1839,53 +2038,11 @@ export function createMcpRegistry({
     }
 
     if (conn.transport === "stdio") {
-      const reqs = [
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: buildMcpInitializeParams({
-            clientName: "ai-kb-workspace",
-            clientVersion: "1.0.0",
-            preferVersion: conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LEGACY,
-          }),
-        },
-        { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
-        { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: cleanUri } },
-      ];
-      const respMap = await runStdioMcpSequence(conn.command, conn.args || [], reqs, {
-        envVars: conn.envVars || {},
-      });
-      const resMsg = respMap.get("2");
-      if (resMsg?.error) throw new Error(resMsg.error.message || "stdio resources/read failed");
-      return resMsg?.result || { contents: [] };
+      const res = await callPooledStdioRpc(conn, "resources/read", { uri: cleanUri }, { timeoutMs: 12_000 });
+      return res || { contents: [] };
     }
 
-    const skipInit = shouldSkipInitializePerCall(conn);
-    const activeVersion = conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LEGACY;
-    let sessionId = "";
-    if (!skipInit) {
-      const initResp = await callStreamableHttpRpc(
-        conn,
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: buildMcpInitializeParams({
-            clientName: "ai-kb-workspace",
-            clientVersion: "1.0.0",
-            preferVersion: activeVersion,
-          }),
-        },
-        { protocolVersion: activeVersion, allowLocalhost }
-      );
-      sessionId = initResp.sessionId || "";
-    }
-    const readResp = await callStreamableHttpRpc(
-      conn,
-      { jsonrpc: "2.0", id: skipInit ? 1 : 2, method: "resources/read", params: { uri: cleanUri } },
-      { sessionId, protocolVersion: activeVersion, allowLocalhost }
-    );
+    const readResp = await callHttpWithPooledSession(conn, "resources/read", { uri: cleanUri });
     return readResp.result || { contents: [] };
   };
 
@@ -1981,23 +2138,390 @@ export function createMcpRegistry({
     return routingConfig;
   };
 
-  const getEcosystemReport = ({ query = "", role = "worker" } = {}) => {
+  const getPoolStatus = (serverId = "") => {
+    const cleanFilter = serverId ? sanitizeMcpServerId(serverId) : "";
+    const now = Date.now();
+    const list = [];
+    for (const conn of connectors.values()) {
+      if (cleanFilter && conn.id !== cleanFilter) continue;
+      if (conn.transport === "stdio") {
+        const entry = stdioPool.get(conn.id);
+        const isWarm = Boolean(entry && entry.state === "warm" && !entry.child.killed && entry.child.exitCode === null);
+        list.push({
+          serverId: conn.id,
+          serverName: conn.name,
+          transport: "stdio",
+          state: isWarm ? "warm" : entry ? entry.state : "idle",
+          pid: isWarm ? entry.pid : 0,
+          sessionPrefix: "",
+          protocolVersion: entry?.protocolVersion || conn.protocolProfile?.protocolVersion || "",
+          callCount: entry?.callCount || 0,
+          spawnCount: entry?.spawnCount || 0,
+          reinitCount: 0,
+          lastUsedAtMs: entry?.lastUsedAtMs || 0,
+          idleExpiresInMs: isWarm ? Math.max(0, effectiveStdioIdleTtlMs - (now - entry.lastUsedAtMs)) : 0,
+        });
+      } else if (conn.transport === "streamable_http" || (conn.transport === "curated_hybrid" && conn.activeBackend === "remote_mcp")) {
+        const sess = getValidHttpSession(conn);
+        const stateless = Boolean(conn.protocolProfile?.stateless || sess?.stateless);
+        list.push({
+          serverId: conn.id,
+          serverName: conn.name,
+          transport: conn.transport,
+          state: sess ? (stateless ? "on_demand" : "warm") : stateless ? "on_demand" : "idle",
+          pid: 0,
+          sessionPrefix: sess?.sessionId ? String(sess.sessionId).slice(0, 8) : "",
+          protocolVersion: sess?.protocolVersion || conn.protocolProfile?.protocolVersion || "",
+          callCount: sess?.callCount || 0,
+          spawnCount: 0,
+          reinitCount: sess?.reinitCount || 0,
+          lastUsedAtMs: sess?.lastUsedAtMs || 0,
+          idleExpiresInMs: sess ? Math.max(0, effectiveHttpSessionTtlMs - (now - sess.lastUsedAtMs)) : 0,
+        });
+      } else {
+        list.push({
+          serverId: conn.id,
+          serverName: conn.name,
+          transport: conn.transport,
+          state: "on_demand",
+          pid: 0,
+          sessionPrefix: "",
+          protocolVersion: conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LATEST,
+          callCount: 0,
+          spawnCount: 0,
+          reinitCount: 0,
+          lastUsedAtMs: 0,
+          idleExpiresInMs: 0,
+        });
+      }
+    }
+    const warmStdioCount = list.filter(x => x.transport === "stdio" && x.state === "warm").length;
+    const warmHttpCount = list.filter(x => (x.transport === "streamable_http" || x.transport === "curated_hybrid") && x.state === "warm").length;
+    const totalPooledCalls = list.reduce((acc, x) => acc + Number(x.callCount || 0), 0);
+    return {
+      stdioIdleTtlMs: effectiveStdioIdleTtlMs,
+      httpSessionTtlMs: effectiveHttpSessionTtlMs,
+      connectors: list,
+      summary: {
+        warmStdioCount,
+        warmHttpCount,
+        totalWarmCount: warmStdioCount + warmHttpCount,
+        totalPooledCalls,
+      },
+    };
+  };
+
+  const reconnectPool = async (serverId = "") => {
+    const cleanFilter = serverId ? sanitizeMcpServerId(serverId) : "";
+    const targets = cleanFilter
+      ? [connectors.get(cleanFilter)].filter(Boolean)
+      : Array.from(connectors.values());
+    if (cleanFilter && !targets.length) {
+      throw new Error(`Connector "${serverId}" not found.`);
+    }
+    for (const conn of targets) {
+      closeStdioEntry(conn.id, "reconnecting pool");
+      httpSessionPool.delete(conn.id);
+    }
+    if (cleanFilter && targets[0].enabled !== false && (targets[0].transport === "stdio" || targets[0].transport === "streamable_http")) {
+      await refreshConnector(cleanFilter).catch(() => {});
+    }
+    return getPoolStatus(cleanFilter);
+  };
+
+  const getToolVectorsMap = () => {
+    const out = new Map();
+    for (const [k, rec] of toolVectorsCache.entries()) {
+      if (Array.isArray(rec?.vector) && rec.vector.length > 0) {
+        out.set(k, rec.vector);
+      }
+    }
+    return out;
+  };
+
+  const recordToolTransition = ({ role = "worker", prevTool = "", nextTool = "", ok = true } = {}) => {
+    const cleanRole = role === "side" ? "side" : role === "coordinator" ? "coordinator" : "worker";
+    if (cleanRole === "side") return null;
+    const prev = String(prevTool || "").trim().slice(0, 80);
+    const next = String(nextTool || "").trim().slice(0, 80);
+    if (!prev || !next || prev === next || next === MCP_DISCOVER_TOOL_NAME || prev === MCP_DISCOVER_TOOL_NAME) {
+      return null;
+    }
+    const key = `${cleanRole}::${prev}::${next}`;
+    const existing = transitionGraphCache.get(key) || {
+      role: cleanRole,
+      prevTool: prev,
+      nextTool: next,
+      transitionCount: 0,
+      successCount: 0,
+      lastUsedAtMs: 0,
+    };
+    const nextRec = {
+      role: cleanRole,
+      prevTool: prev,
+      nextTool: next,
+      transitionCount: existing.transitionCount + 1,
+      successCount: existing.successCount + (ok ? 1 : 0),
+      lastUsedAtMs: Date.now(),
+    };
+    transitionGraphCache.set(key, nextRec);
+    if (approvalDb) {
+      try {
+        approvalDb
+          .prepare(
+            `INSERT INTO mcp_tool_transitions (role, prev_tool, next_tool, transition_count, success_count, last_used_at_ms)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(role, prev_tool, next_tool) DO UPDATE SET
+               transition_count = excluded.transition_count,
+               success_count = excluded.success_count,
+               last_used_at_ms = excluded.last_used_at_ms`
+          )
+          .run(nextRec.role, nextRec.prevTool, nextRec.nextTool, nextRec.transitionCount, nextRec.successCount, nextRec.lastUsedAtMs);
+      } catch {}
+    }
+    return nextRec;
+  };
+
+  const getTransitionEdges = (role = "", limit = 24) => {
+    const filterRole = role === "coordinator" || role === "worker" ? role : "";
+    return Array.from(transitionGraphCache.values())
+      .filter(e => !filterRole || e.role === filterRole)
+      .sort((a, b) => b.transitionCount - a.transitionCount || b.successCount - a.successCount)
+      .slice(0, Math.max(1, Number(limit) || 24));
+  };
+
+  const warmToolEmbeddings = async (serverId = "") => {
+    if (!activeEmbedTextsFn) {
+      return { indexedCount: 0, totalVectors: toolVectorsCache.size, backend: "bm25_fallback" };
+    }
+    const cleanFilter = serverId ? sanitizeMcpServerId(serverId) : "";
+    const pending = [];
+    for (const conn of connectors.values()) {
+      if (!conn || conn.enabled === false) continue;
+      if (cleanFilter && conn.id !== cleanFilter) continue;
+      const digest = String(conn.manifestDigest || conn.attestedDigest || computeMcpManifestDigest(conn.tools || [], conn.resources || []));
+      for (const tool of Array.isArray(conn.tools) ? conn.tools : []) {
+        if (!tool || !tool.name) continue;
+        const toolKey = buildMcpToolQualifiedName(conn.id, tool.name);
+        const cached = toolVectorsCache.get(toolKey);
+        if (cached && cached.manifestDigest === digest && Array.isArray(cached.vector) && cached.vector.length > 0) {
+          continue;
+        }
+        pending.push({
+          toolKey,
+          serverId: conn.id,
+          manifestDigest: digest,
+          text: buildMcpToolCanonicalText({ connector: conn, tool }),
+        });
+      }
+    }
+    let indexedCount = 0;
+    for (let i = 0; i < pending.length; i += 6) {
+      const batch = pending.slice(i, i + 6);
+      try {
+        const vectors = await activeEmbedTextsFn(batch.map(b => b.text));
+        if (!Array.isArray(vectors) || !vectors.length) continue;
+        const now = Date.now();
+        for (let j = 0; j < batch.length; j += 1) {
+          const vec = vectors[j];
+          if (!Array.isArray(vec) || !vec.length) continue;
+          const rec = {
+            toolKey: batch[j].toolKey,
+            serverId: batch[j].serverId,
+            manifestDigest: batch[j].manifestDigest,
+            modelId: "gemini-embedding-2",
+            vector: vec,
+            updatedAtMs: now,
+          };
+          toolVectorsCache.set(rec.toolKey, rec);
+          indexedCount += 1;
+          if (approvalDb) {
+            try {
+              approvalDb
+                .prepare(
+                  `INSERT INTO mcp_tool_vectors (tool_key, server_id, manifest_digest, model_id, dims, vector_json, updated_at_ms)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(tool_key) DO UPDATE SET
+                     manifest_digest = excluded.manifest_digest,
+                     model_id = excluded.model_id,
+                     dims = excluded.dims,
+                     vector_json = excluded.vector_json,
+                     updated_at_ms = excluded.updated_at_ms`
+                )
+                .run(rec.toolKey, rec.serverId, rec.manifestDigest, rec.modelId, vec.length, JSON.stringify(vec), now);
+            } catch {}
+          }
+        }
+      } catch {
+        break;
+      }
+    }
+    return {
+      indexedCount,
+      totalVectors: toolVectorsCache.size,
+      backend: toolVectorsCache.size > 0 ? "hybrid_embeddings" : "bm25_fallback",
+    };
+  };
+
+  const embedQueryWithCache = async (query = "") => {
+    const cleanQ = String(query || "").trim().slice(0, 600);
+    if (!cleanQ || !activeEmbedTextsFn || routingConfig.semanticMode === "bm25_only") return null;
+    const cacheKey = cleanQ.toLowerCase();
+    if (queryVectorLru.has(cacheKey)) {
+      const hit = queryVectorLru.get(cacheKey);
+      queryVectorLru.delete(cacheKey);
+      queryVectorLru.set(cacheKey, hit);
+      return hit;
+    }
+    try {
+      const vectors = await activeEmbedTextsFn([cleanQ]);
+      const vec = Array.isArray(vectors?.[0]) && vectors[0].length > 0 ? vectors[0] : null;
+      if (vec) {
+        if (queryVectorLru.size >= 64) {
+          const oldest = queryVectorLru.keys().next().value;
+          if (oldest) queryVectorLru.delete(oldest);
+        }
+        queryVectorLru.set(cacheKey, vec);
+      }
+      return vec;
+    } catch {
+      return null;
+    }
+  };
+
+  const getRoutingContextAsync = async ({ query = "", role = "worker", forceSemantic = false } = {}) => {
+    const cleanRole = role === "side" ? "side" : role === "coordinator" ? "coordinator" : "worker";
+    if (cleanRole === "side") {
+      return { queryVector: null, toolVectors: new Map(), transitionEdges: [] };
+    }
+    const wantSemantic = (forceSemantic || routingConfig.mode !== "static_all") && routingConfig.semanticMode !== "bm25_only";
+    if (wantSemantic && activeEmbedTextsFn) {
+      await warmToolEmbeddings().catch(() => {});
+    }
+    const queryVector = wantSemantic && query ? await embedQueryWithCache(query) : null;
+    return {
+      queryVector,
+      toolVectors: getToolVectorsMap(),
+      transitionEdges: getTransitionEdges(cleanRole),
+    };
+  };
+
+  const discoverToolsForRun = async ({
+    query = "",
+    connectorId = "",
+    role = "worker",
+    excludeTools = [],
+    usedTools = [],
+    limit = 4,
+  } = {}) => {
+    const cleanRole = role === "side" ? "side" : role === "coordinator" ? "coordinator" : "worker";
+    if (cleanRole === "side") {
+      return {
+        ok: false,
+        scoringBackend: "isolated_side",
+        declarations: [],
+        toolLookup: new Map(),
+        activatedTools: [],
+        matchedResources: [],
+      };
+    }
+    const cleanLimit = Math.max(1, Math.min(6, Number.parseInt(String(limit ?? 4), 10) || 4));
+    const routingCtx = await getRoutingContextAsync({ query, role: cleanRole, forceSemantic: true });
+    const enabled = listEnabledForRole(cleanRole);
+    const pack = buildMcpGeminiToolDeclarations(enabled, cleanRole, cleanLimit, {
+      routingConfig: {
+        ...routingConfig,
+        mode: "rag_mcp_adaptive",
+        topK: cleanLimit,
+      },
+      userIntentText: query,
+      connectorFilter: connectorId,
+      excludeTools,
+      usedTools,
+      queryVector: routingCtx.queryVector,
+      toolVectors: routingCtx.toolVectors,
+      transitionEdges: routingCtx.transitionEdges,
+      includeDiscoveryMetaTool: false,
+    });
+    const trace = retrieveMcpToolsForIntent({
+      connectors: enabled,
+      query,
+      role: cleanRole,
+      routingConfig: { ...routingConfig, mode: "rag_mcp_adaptive", topK: cleanLimit },
+      excludeTools,
+      usedTools,
+      queryVector: routingCtx.queryVector,
+      toolVectors: routingCtx.toolVectors,
+      transitionEdges: routingCtx.transitionEdges,
+      includeDiscoveryMetaTool: false,
+    });
+    return {
+      ok: true,
+      scoringBackend: pack.routingTrace.scoringBackend,
+      declarations: pack.declarations,
+      toolLookup: pack.toolLookup,
+      activatedTools: pack.routingTrace.selectedTools,
+      matchedResources: trace.matchedResources,
+    };
+  };
+
+  const getEcosystemReport = ({ query = "", role = "worker", usedTools = [] } = {}) => {
     const pub = listPublic();
     return analyzeMcpEcosystem({
       connectors: pub,
       routingConfig,
       query,
       role,
+      toolVectors: getToolVectorsMap(),
+      transitionEdges: getTransitionEdges(role === "coordinator" ? "coordinator" : role === "worker" ? "worker" : ""),
+      usedTools,
+      poolStatus: getPoolStatus(),
     });
   };
 
-  const simulateRouting = ({ query = "", role = "worker" } = {}) => {
+  const getEcosystemReportAsync = async ({ query = "", role = "worker", usedTools = [] } = {}) => {
+    const pub = listPublic();
+    const ctx = await getRoutingContextAsync({ query, role, forceSemantic: true });
+    return analyzeMcpEcosystem({
+      connectors: pub,
+      routingConfig,
+      query,
+      role,
+      queryVector: ctx.queryVector,
+      toolVectors: ctx.toolVectors,
+      transitionEdges: getTransitionEdges(role === "coordinator" ? "coordinator" : role === "worker" ? "worker" : ""),
+      usedTools,
+      poolStatus: getPoolStatus(),
+    });
+  };
+
+  const simulateRouting = ({ query = "", role = "worker", usedTools = [] } = {}) => {
     const pub = listPublic();
     return retrieveMcpToolsForIntent({
       connectors: pub,
       query,
       role,
       routingConfig,
+      toolVectors: getToolVectorsMap(),
+      transitionEdges: getTransitionEdges(role === "coordinator" ? "coordinator" : role === "worker" ? "worker" : ""),
+      usedTools,
+      includeDiscoveryMetaTool: routingConfig.discoverMetaTool !== false,
+    });
+  };
+
+  const simulateRoutingAsync = async ({ query = "", role = "worker", usedTools = [] } = {}) => {
+    const pub = listPublic();
+    const ctx = await getRoutingContextAsync({ query, role, forceSemantic: true });
+    return retrieveMcpToolsForIntent({
+      connectors: pub,
+      query,
+      role,
+      routingConfig,
+      queryVector: ctx.queryVector,
+      toolVectors: ctx.toolVectors,
+      transitionEdges: ctx.transitionEdges,
+      usedTools,
+      includeDiscoveryMetaTool: routingConfig.discoverMetaTool !== false,
     });
   };
 
@@ -2028,11 +2552,7 @@ export function createMcpRegistry({
       activeAsyncTasks.set(cleanId, updated);
       const conn = connectors.get(existing.connectorId);
       if (conn && conn.transport === "streamable_http") {
-        await callStreamableHttpRpc(
-          conn,
-          { jsonrpc: "2.0", id: 5, method: "tasks/cancel", params: { taskId: cleanId } },
-          { protocolVersion: conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LATEST, allowLocalhost }
-        ).catch(() => {});
+        await callHttpWithPooledSession(conn, "tasks/cancel", { taskId: cleanId }).catch(() => {});
       }
       return updated;
     }
@@ -2053,7 +2573,17 @@ export function createMcpRegistry({
     getRoutingConfig,
     setRoutingConfig,
     getEcosystemReport,
+    getEcosystemReportAsync,
     simulateRouting,
+    simulateRoutingAsync,
+    getRoutingContextAsync,
+    discoverToolsForRun,
+    warmToolEmbeddings,
+    recordToolTransition,
+    getTransitionEdges,
+    getPoolStatus,
+    reconnectPool,
+    setEmbedTextsFn: fn => { activeEmbedTextsFn = typeof fn === "function" ? fn : null; },
     toggleConnector,
     removeConnector,
     executeTool,
@@ -2076,6 +2606,10 @@ export function createMcpRegistry({
     consumePendingApproval,
     setDuetHooks: hooks => { activeDuetHooks = hooks || null; },
     close: () => {
+      for (const sid of Array.from(stdioPool.keys())) {
+        closeStdioEntry(sid, "registry closed");
+      }
+      httpSessionPool.clear();
       for (const h of asyncTaskControllers.values()) {
         try { h.controller.abort(); } catch {}
       }

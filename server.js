@@ -55,6 +55,7 @@ import {
   classifyMcpToolAccess,
   formatMcpToolResultAsCitation,
   inspectMcpToolMetadata,
+  MCP_DISCOVER_TOOL_NAME,
 } from './web/lib/mcp-core.mjs';
 import { escapeHtml } from './web/lib/studio-core.mjs';
 import {
@@ -1245,6 +1246,7 @@ const mcpRegistry = createMcpRegistry({
   persistRelPath: DEPLOY_PATHS.mcpJsonPath,
   allowLocalhost: true,
   approvalDbPath: LOCAL_DATA_DB_PATH,
+  embedTextsFn: texts => embedClausesServer(texts),
 });
 
 const serverJobStore = createBackgroundJobStore({
@@ -1576,13 +1578,25 @@ async function runExpressManagedLoop({
   const userIntentText = Array.isArray(lastUserMsg?.parts)
     ? lastUserMsg.parts.map(p => (typeof p?.text === 'string' ? p.text : '')).join(' ').slice(0, 1000)
     : '';
+  const routingCfg = mcpRegistry.getRoutingConfig();
+  const routingCtx = threadRole === 'side'
+    ? { queryVector: null, toolVectors: null, transitionEdges: [] }
+    : await mcpRegistry.getRoutingContextAsync({ query: userIntentText, role: threadRole }).catch(() => ({
+        queryVector: null,
+        toolVectors: null,
+        transitionEdges: [],
+      }));
   const rawMcpBundle = buildMcpGeminiToolDeclarations(
     src.enabledMcpConnectors || mcpRegistry.listEnabledForRole(threadRole),
     threadRole,
     undefined,
     {
-      routingConfig: mcpRegistry.getRoutingConfig(),
+      routingConfig: routingCfg,
       userIntentText,
+      queryVector: routingCtx.queryVector,
+      toolVectors: routingCtx.toolVectors,
+      transitionEdges: routingCtx.transitionEdges,
+      includeDiscoveryMetaTool: routingCfg.discoverMetaTool !== false,
     }
   );
   const activePack = src.activePack || resolveActiveDomainPack(src.domainPackId || '');
@@ -1595,6 +1609,8 @@ async function runExpressManagedLoop({
     mcpBundle: rawMcpBundle,
   });
   const mcpBundle = scopedTools.mcpBundle;
+  const usedMcpTools = [];
+  let lastUsedMcpTool = '';
   const toolsEnabled = src.toolsEnabled !== false;
   const toolDecls = toolsEnabled
     ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION]
@@ -1807,6 +1823,7 @@ async function runExpressManagedLoop({
     systemInstruction,
     compactionSummary: initialCompactionSummary,
     toolDeclarations: toolDecls,
+    resolveToolDeclarations: () => [...toolDecls],
     round: startRound,
     maxRounds,
     recentCallSignatures: src.recentCallSignatures || [],
@@ -1938,6 +1955,90 @@ async function runExpressManagedLoop({
                 ...(fc.id ? { id: fc.id } : {}),
                 name: fc.name,
                 response: { result: artRes },
+              },
+            });
+            continue;
+          }
+
+          if (fc.name === MCP_DISCOVER_TOOL_NAME) {
+            const cid = fc.id || makeThreadUid('tc');
+            const dt0 = Date.now();
+            if (threadRole === 'side' || !isToolAllowedByConnectors(MCP_DISCOVER_TOOL_NAME, toolCtx.allowedConnectors, mcpBundle)) {
+              callbacks.onToolEvent?.({
+                id: cid,
+                name: fc.name,
+                args: fc.args || {},
+                status: 'error',
+                summary: 'Blocked by thread/connector scope',
+                layerLabel: 'MCP · Semantic Discovery',
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { result: { ok: false, error: 'MCP tool discovery is disabled for this thread scope.' } },
+                },
+              });
+              continue;
+            }
+            const excludeTools = Array.from(mcpBundle.toolLookup.keys());
+            const disc = await mcpRegistry.discoverToolsForRun({
+              query: String(fc.args?.query || userIntentText),
+              connectorId: String(fc.args?.connectorId || ''),
+              role: threadRole,
+              excludeTools,
+              usedTools: usedMcpTools,
+              limit: fc.args?.limit,
+            });
+            const existingNames = new Set(toolDecls.map(d => d?.name).filter(Boolean));
+            const newlyActivated = [];
+            for (const decl of disc.declarations) {
+              if (!decl?.name || decl.name === MCP_DISCOVER_TOOL_NAME) continue;
+              const lookupCandidate = disc.toolLookup.get(decl.name);
+              const candidateBundle = { toolLookup: new Map([[decl.name, lookupCandidate]]) };
+              if (!isToolAllowedByConnectors(decl.name, toolCtx.allowedConnectors, candidateBundle)) continue;
+              if (lookupCandidate) mcpBundle.toolLookup.set(decl.name, lookupCandidate);
+              if (!existingNames.has(decl.name)) {
+                existingNames.add(decl.name);
+                toolDecls.push(decl);
+              }
+              const meta = disc.activatedTools.find(a => a.qualifiedName === decl.name);
+              newlyActivated.push({
+                qualifiedName: decl.name,
+                toolName: meta?.rawName || decl.name,
+                serverId: meta?.serverId || lookupCandidate?.connector?.id || '',
+                accessLevel: meta?.accessLevel || lookupCandidate?.accessLevel || 'read',
+                score: meta?.score || 0,
+              });
+            }
+            const discSummary = newlyActivated.length
+              ? `Activated ${newlyActivated.length} tool(s): ${newlyActivated.map(a => a.toolName).join(', ')}`
+              : 'No additional unactivated MCP tools matched this query.';
+            callbacks.onToolEvent?.({
+              id: cid,
+              name: fc.name,
+              args: fc.args || {},
+              status: 'done',
+              summary: discSummary.slice(0, 140),
+              layerLabel: `MCP · ${disc.scoringBackend === 'hybrid_embeddings' ? 'Hybrid Discovery' : 'BM25 Discovery'}`,
+              durationMs: Date.now() - dt0,
+              addedCiteKeys: [],
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: {
+                  result: {
+                    ok: true,
+                    scoringBackend: disc.scoringBackend,
+                    activatedCount: newlyActivated.length,
+                    activatedTools: newlyActivated,
+                    matchedResources: disc.matchedResources.slice(0, 5),
+                  },
+                },
               },
             });
             continue;
@@ -2168,7 +2269,22 @@ async function runExpressManagedLoop({
             pausedResult = { paused: true, pausedForApproval: true, approval: fbApproval };
             return pausedResult;
           }
-          if (execOut?.responsePart) responseParts.push(execOut.responsePart);
+          if (execOut?.responsePart) {
+            responseParts.push(execOut.responsePart);
+            if (String(fc.name || '').startsWith('mcp__')) {
+              const callOk = !execOut.responsePart?.functionResponse?.response?.result?.error;
+              usedMcpTools.push(fc.name);
+              if (lastUsedMcpTool && lastUsedMcpTool !== fc.name) {
+                mcpRegistry.recordToolTransition({
+                  role: threadRole,
+                  prevTool: lastUsedMcpTool,
+                  nextTool: fc.name,
+                  ok: callOk,
+                });
+              }
+              lastUsedMcpTool = fc.name;
+            }
+          }
           if (execOut?.takeoverPaused) {
             const takeoverCp = buildLoopCheckpoint({
               jobId: toolCtx.jobId,
@@ -5791,6 +5907,7 @@ app.get('/api/mcp/connectors', (_req, res) => {
     runtime: 'express',
     connectors: mcpRegistry.listPublic(),
     routingConfig: mcpRegistry.getRoutingConfig(),
+    pool: mcpRegistry.getPoolStatus(),
     asyncTasks: mcpRegistry.listAsyncTasks(),
   });
 });
@@ -6024,35 +6141,63 @@ app.post('/api/mcp/connectors/:id/interface-design', (req, res) => {
   }
 });
 
-app.get('/api/mcp/ecosystem', (req, res) => {
+app.get('/api/mcp/ecosystem', async (req, res) => {
   try {
     const query = String(req.query?.query || '').trim().slice(0, 400);
     const role = String(req.query?.role || 'worker').trim();
-    const report = mcpRegistry.getEcosystemReport({ query, role });
+    const report = await mcpRegistry.getEcosystemReportAsync({ query, role });
     return res.json({ ok: true, runtime: 'express', report });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to compute MCP ecosystem report') });
   }
 });
 
-app.post('/api/mcp/routing-config', (req, res) => {
+app.post('/api/mcp/routing-config', async (req, res) => {
   try {
     const routingConfig = mcpRegistry.setRoutingConfig(req.body || {});
-    const report = mcpRegistry.getEcosystemReport({});
+    const report = await mcpRegistry.getEcosystemReportAsync({});
     return res.json({ ok: true, runtime: 'express', routingConfig, report });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to update MCP routing policy') });
   }
 });
 
-app.post('/api/mcp/routing/simulate', (req, res) => {
+app.post('/api/mcp/routing/simulate', async (req, res) => {
   try {
     const query = String(req.body?.query || '').trim().slice(0, 400);
     const role = String(req.body?.role || 'worker').trim();
-    const trace = mcpRegistry.simulateRouting({ query, role });
+    const trace = await mcpRegistry.simulateRoutingAsync({ query, role });
     return res.json({ ok: true, runtime: 'express', trace });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to simulate MCP intent routing') });
+  }
+});
+
+app.get('/api/mcp/pool', (req, res) => {
+  try {
+    const serverId = String(req.query?.serverId || '').trim();
+    const pool = mcpRegistry.getPoolStatus(serverId);
+    return res.json({ ok: true, runtime: 'express', pool });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to inspect MCP connection pool') });
+  }
+});
+
+app.post('/api/mcp/connectors/:id/reconnect', async (req, res) => {
+  try {
+    const pool = await mcpRegistry.reconnectPool(req.params.id);
+    return res.json({ ok: true, runtime: 'express', pool });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to reconnect MCP connector') });
+  }
+});
+
+app.post('/api/mcp/pool/reset', async (_req, res) => {
+  try {
+    const pool = await mcpRegistry.reconnectPool('');
+    return res.json({ ok: true, runtime: 'express', pool });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to reset MCP connection pool') });
   }
 });
 

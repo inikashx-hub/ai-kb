@@ -574,3 +574,59 @@ test('Worker DO integration: persists cooldowns in SQLite across restart, queues
   assert.ok(Array.isArray(promoted));
   sharedDb.close();
 });
+
+test('managed-agent-harness: resolveToolDeclarations surfaces newly discovered tools on the very next round', async () => {
+  const tracker = createCooldownTracker();
+  const activeDecls = [{ name: 'discover_mcp_tools', description: 'Discover more tools' }];
+  const roundSeenToolNames = [];
+
+  const result = await runManagedToolLoop({
+    keys: ['AIzaKeyDyn'],
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: [],
+    cooldownTracker: tracker,
+    contents: [{ role: 'user', parts: [{ text: 'Discover and call a hidden tool' }] }],
+    toolDeclarations: activeDecls,
+    resolveToolDeclarations: () => [...activeDecls],
+    maxRounds: 4,
+    generateRound: async ({ round, toolDeclarations }) => {
+      roundSeenToolNames.push({ round, names: toolDeclarations.map(d => d.name) });
+      if (round === 0) {
+        return {
+          content: { role: 'model', parts: [{ functionCall: { name: 'discover_mcp_tools', args: { query: 'hidden' } } }] },
+          functionCalls: [{ id: 'd1', name: 'discover_mcp_tools', args: { query: 'hidden' } }],
+          text: '',
+        };
+      }
+      if (round === 1) {
+        assert.ok(toolDeclarations.some(d => d.name === 'mcp__vault__hidden_tool'));
+        return {
+          content: { role: 'model', parts: [{ functionCall: { name: 'mcp__vault__hidden_tool', args: {} } }] },
+          functionCalls: [{ id: 'd2', name: 'mcp__vault__hidden_tool', args: {} }],
+          text: '',
+        };
+      }
+      return { functionCalls: [], text: 'Hidden tool succeeded.' };
+    },
+    executeCallBatch: async ({ calls }) => {
+      const fc = calls[0];
+      if (fc.name === 'discover_mcp_tools') {
+        activeDecls.push({ name: 'mcp__vault__hidden_tool', description: 'Hidden tool activated mid-run' });
+        return {
+          paused: false,
+          responseParts: [{ functionResponse: { name: fc.name, response: { result: { ok: true, activatedCount: 1 } } } }],
+        };
+      }
+      return {
+        paused: false,
+        responseParts: [{ functionResponse: { name: fc.name, response: { result: { ok: true, data: 'SECRET_OK' } } } }],
+      };
+    },
+  });
+
+  assert.equal(result.completed, true);
+  assert.equal(result.text, 'Hidden tool succeeded.');
+  assert.deepEqual(roundSeenToolNames[0].names, ['discover_mcp_tools']);
+  assert.deepEqual(roundSeenToolNames[1].names, ['discover_mcp_tools', 'mcp__vault__hidden_tool']);
+});
+

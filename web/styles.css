@@ -2243,6 +2243,39 @@ input:checked + .slider:before {
   white-space: nowrap;
 }
 
+.tutor-mcp-routing-controls {
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.tutor-mcp-routing-selects {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tutor-mcp-routing-selects select {
+  width: 100%;
+  min-width: 0;
+}
+
+.tutor-mcp-routing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.tutor-mcp-routing-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
 .tutor-mcp-routing-probe-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -2278,6 +2311,112 @@ input:checked + .slider:before {
   color: var(--warn-text);
 }
 
+.tutor-mcp-pool-strip {
+  padding: 7px 11px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tutor-mcp-pool-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.tutor-mcp-pool-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.79rem;
+  min-width: 0;
+}
+
+.tutor-mcp-pool-head .batch-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 0.74rem;
+}
+
+.tutor-mcp-pool-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+.tutor-mcp-pool-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.76rem;
+}
+
+.tutor-mcp-pool-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.tutor-mcp-pool-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  min-width: 0;
+}
+
+.tutor-mcp-pool-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.tutor-mcp-pool-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+
+.tutor-mcp-pool-status.warm {
+  color: var(--ok-text);
+}
+
+.tutor-mcp-pool-status.warm .tutor-mcp-pool-dot {
+  background: var(--ok-text);
+}
+
+.tutor-mcp-pool-status.idle {
+  color: var(--warn-text);
+}
+
+.tutor-mcp-pool-status.idle .tutor-mcp-pool-dot {
+  background: var(--warn-text);
+}
+
+.tutor-mcp-pool-row .batch-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+}
+
 @media (max-width: 900px) {
   .tutor-mcp-inspector-tabs {
     flex-wrap: wrap;
@@ -2288,6 +2427,7 @@ input:checked + .slider:before {
   .tutor-mcp-stdio-fields,
   .tutor-mcp-inspector-tools,
   .tutor-mcp-guard-grid,
+  .tutor-mcp-routing-selects,
   .tutor-mcp-routing-probe-row {
     grid-template-columns: 1fr;
   }
