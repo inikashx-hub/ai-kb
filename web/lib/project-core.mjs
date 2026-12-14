@@ -352,9 +352,12 @@ function parseTagAttrs(attrStr) {
 }
 
 export function normalizeArtifactType(rawType, content) {
-  const t = String(rawType || "").toLowerCase();
+  const t = String(rawType || "").trim().toLowerCase();
   if (t === "py" || t === "python") return "python";
   if (t === "js" || t === "javascript") return "javascript";
+  if (t === "slides" || t === "slide" || t === "deck" || t === "pptx" || t === "presentation") return "slides";
+  if (t === "sheet" || t === "spreadsheet" || t === "xlsx" || t === "csv") return "sheet";
+  if (t === "dashboard" || t === "chart" || t === "kpi") return "dashboard";
   if (t === "html" || t === "svg" || t === "quiz" || t === "table" || t === "markdown") {
     return t;
   }
@@ -1236,11 +1239,28 @@ export function getArtifactDownloadInfo(artifact) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "") || "study-artifact";
-  const type = String(artifact?.type || "").toLowerCase();
+  const type = normalizeArtifactType(artifact?.type || "", artifact?.content || "");
   const isHtml = type === "html";
   const isPython = type === "python";
   const isJs = type === "javascript";
-  const ext = isHtml ? "html" : isPython ? "py" : isJs ? "js" : type === "svg" ? "svg" : "md";
+  const isJsonStruct = type === "quiz" || type === "slides" || type === "sheet" || type === "dashboard";
+  const ext = isHtml
+    ? "html"
+    : isPython
+      ? "py"
+      : isJs
+        ? "js"
+        : type === "svg"
+          ? "svg"
+          : type === "slides"
+            ? "slides.json"
+            : type === "sheet"
+              ? "sheet.json"
+              : type === "dashboard"
+                ? "dashboard.json"
+                : type === "quiz"
+                  ? "quiz.json"
+                  : "md";
   const mime = isHtml
     ? "text/html;charset=utf-8"
     : isPython
@@ -1249,7 +1269,9 @@ export function getArtifactDownloadInfo(artifact) {
         ? "text/javascript;charset=utf-8"
         : type === "svg"
           ? "image/svg+xml;charset=utf-8"
-          : "text/markdown;charset=utf-8";
+          : isJsonStruct
+            ? "application/json;charset=utf-8"
+            : "text/markdown;charset=utf-8";
   let content = String(artifact?.content || "");
   if (isHtml && !/<html/i.test(content)) {
     content = `<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8"><title>${escapeHtml(artifact?.title || "Artifact")}</title></head>\n<body>\n${content}\n</body>\n</html>`;

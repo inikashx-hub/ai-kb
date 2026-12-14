@@ -786,6 +786,330 @@ export const ROUTINE_TEMPLATES = [
   },
 ];
 
+const WEEKDAY_NAMES_SHORT = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const WEEKDAY_TOKEN_MAP = {
+  '0': 0, '7': 0, sun: 0, sunday: 0,
+  '1': 1, mon: 1, monday: 1,
+  '2': 2, tue: 2, tues: 2, tuesday: 2,
+  '3': 3, wed: 3, weds: 3, wednesday: 3,
+  '4': 4, thu: 4, thur: 4, thurs: 4, thursday: 4,
+  '5': 5, fri: 5, friday: 5,
+  '6': 6, sat: 6, saturday: 6,
+};
+const MONTH_TOKEN_MAP = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+
+function padTwo(n) {
+  return String(Math.max(0, Math.trunc(Number(n) || 0))).padStart(2, '0');
+}
+
+export function parseClockTimeString(raw = '') {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return null;
+  if (s === 'noon') return { hour: 12, minute: 0, formatted: '12:00' };
+  if (s === 'midnight') return { hour: 0, minute: 0, formatted: '00:00' };
+  const ampm = s.match(/(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)\b/i);
+  if (ampm) {
+    let h = Number.parseInt(ampm[1], 10);
+    const m = Math.max(0, Math.min(59, Number.parseInt(ampm[2] || '0', 10) || 0));
+    const isPm = /^p/i.test(ampm[3]);
+    if (h < 1 || h > 12) return null;
+    if (isPm && h < 12) h += 12;
+    if (!isPm && h === 12) h = 0;
+    return { hour: h, minute: m, formatted: `${padTwo(h)}:${padTwo(m)}` };
+  }
+  const mil = s.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  if (mil) {
+    const h = Number.parseInt(mil[1], 10);
+    const m = Number.parseInt(mil[2], 10);
+    return { hour: h, minute: m, formatted: `${padTwo(h)}:${padTwo(m)}` };
+  }
+  return null;
+}
+
+export function parseWeeklyScheduleValue(val = '') {
+  const raw = String(val || '').trim().toLowerCase();
+  const [leftPart, rightPart] = raw.includes('@')
+    ? raw.split('@', 2)
+    : [raw.replace(/\d{1,2}:\d{2}/, '').trim(), raw];
+  const clock = parseClockTimeString(rightPart) || parseClockTimeString(raw) || { hour: 9, minute: 0, formatted: '09:00' };
+  const tokens = String(leftPart || '')
+    .split(/[\s,;/|&]+/)
+    .map(t => t.trim())
+    .filter(Boolean);
+  const days = new Set();
+  for (const tok of tokens) {
+    if (tok === 'weekdays' || tok === 'weekday') {
+      [1, 2, 3, 4, 5].forEach(d => days.add(d));
+    } else if (tok === 'weekends' || tok === 'weekend') {
+      [0, 6].forEach(d => days.add(d));
+    } else if (tok in WEEKDAY_TOKEN_MAP) {
+      days.add(WEEKDAY_TOKEN_MAP[tok]);
+    }
+  }
+  if (!days.size) days.add(1); // Monday fallback
+  const sorted = Array.from(days).sort((a, b) => a - b);
+  const dayTokens = sorted.map(d => WEEKDAY_NAMES_SHORT[d]);
+  return {
+    days,
+    dayTokens,
+    hour: clock.hour,
+    minute: clock.minute,
+    formatted: `${dayTokens.join(',')}@${clock.formatted}`,
+  };
+}
+
+export function parseMonthlyScheduleValue(val = '') {
+  const raw = String(val || '').trim();
+  const [leftPart, rightPart] = raw.includes('@')
+    ? raw.split('@', 2)
+    : [raw, ''];
+  const dayNum = Number.parseInt(String(leftPart || '1').replace(/[^0-9]/g, ''), 10);
+  const dom = Number.isFinite(dayNum) ? Math.max(1, Math.min(31, dayNum)) : 1;
+  const clock = parseClockTimeString(rightPart) || parseClockTimeString(raw) || { hour: 9, minute: 0, formatted: '09:00' };
+  return {
+    dayOfMonth: dom,
+    hour: clock.hour,
+    minute: clock.minute,
+    formatted: `${dom}@${clock.formatted}`,
+  };
+}
+
+function parseCronTokenValue(rawToken, minVal, maxVal, namedMap = null, map7To0 = false) {
+  const clean = String(rawToken || '').trim().toLowerCase();
+  if (!clean) return null;
+  if (namedMap && clean in namedMap) {
+    const v = namedMap[clean];
+    return map7To0 && v === 7 ? 0 : v;
+  }
+  if (!/^\d+$/.test(clean)) return null;
+  let num = Number.parseInt(clean, 10);
+  if (map7To0 && num === 7) num = 0;
+  if (num < minVal || num > maxVal) return null;
+  return num;
+}
+
+function parseCronField(fieldStr, minVal, maxVal, { namedMap = null, map7To0 = false } = {}) {
+  const raw = String(fieldStr || '').trim().toLowerCase();
+  if (!raw) return null;
+  if (raw === '*') {
+    const all = new Set();
+    for (let i = minVal; i <= maxVal; i++) all.add(i);
+    return { any: true, set: all };
+  }
+  const out = new Set();
+  const parts = raw.split(',');
+  for (const part of parts) {
+    const seg = part.trim();
+    if (!seg) return null;
+    const slashParts = seg.split('/');
+    if (slashParts.length > 2) return null;
+    const rangePart = slashParts[0];
+    const step = slashParts.length === 2 ? Number.parseInt(slashParts[1], 10) : 1;
+    if (!Number.isFinite(step) || step < 1 || step > 59) return null;
+
+    let start = minVal;
+    let end = maxVal;
+    if (rangePart !== '*') {
+      if (rangePart.includes('-')) {
+        const [aRaw, bRaw] = rangePart.split('-', 2);
+        const a = parseCronTokenValue(aRaw, minVal, maxVal, namedMap, map7To0);
+        const b = parseCronTokenValue(bRaw, minVal, maxVal, namedMap, map7To0);
+        if (a === null || b === null || a > b) return null;
+        start = a;
+        end = b;
+      } else {
+        const single = parseCronTokenValue(rangePart, minVal, maxVal, namedMap, map7To0);
+        if (single === null) return null;
+        if (slashParts.length === 1) {
+          out.add(single);
+          continue;
+        }
+        start = single;
+        end = maxVal;
+      }
+    }
+    for (let v = start; v <= end; v += step) {
+      out.add(v);
+    }
+  }
+  if (!out.size) return null;
+  return { any: false, set: out };
+}
+
+export function parseCronExpression(expr = '') {
+  const fields = String(expr || '').trim().split(/\s+/).filter(Boolean);
+  if (fields.length !== 5) return null;
+  const minute = parseCronField(fields[0], 0, 59);
+  const hour = parseCronField(fields[1], 0, 23);
+  const dom = parseCronField(fields[2], 1, 31);
+  const month = parseCronField(fields[3], 1, 12, { namedMap: MONTH_TOKEN_MAP });
+  const dow = parseCronField(fields[4], 0, 6, { namedMap: WEEKDAY_TOKEN_MAP, map7To0: true });
+  if (!minute || !hour || !dom || !month || !dow) return null;
+  return {
+    minute,
+    hour,
+    dom,
+    month,
+    dow,
+    normalized: fields.join(' '),
+  };
+}
+
+export function parseNaturalLanguageSchedule(inputText = '') {
+  const raw = String(inputText || '').trim();
+  if (!raw) {
+    return { ok: false, error: 'Enter a schedule phrase such as "Every Friday at 3 PM" or "Every 90 minutes".' };
+  }
+  const low = raw.toLowerCase();
+
+  const directCron = parseCronExpression(raw);
+  if (directCron) {
+    return {
+      ok: true,
+      scheduleKind: 'cron',
+      scheduleValue: directCron.normalized,
+      summary: `Cron (${directCron.normalized})`,
+    };
+  }
+
+  if (/\b(webhook|http\s*post|api\s*trigger)\b/.test(low)) {
+    return { ok: true, scheduleKind: 'webhook', scheduleValue: '', summary: 'Webhook trigger' };
+  }
+  if (/\b(on\s+(?:gmail|email|calendar|event)|when\s+(?:email|mail|event|calendar))\b/.test(low)) {
+    return { ok: true, scheduleKind: 'event', scheduleValue: '', summary: 'Event-driven trigger' };
+  }
+
+  const intervalHourMatch = low.match(/\bevery\s+(\d{1,3})\s*(?:hours?|hrs?|h)\b/) || (/\bhourly\b/.test(low) ? ['', '1'] : null);
+  if (intervalHourMatch) {
+    const mins = Math.max(5, Math.min(10080, Number.parseInt(intervalHourMatch[1], 10) * 60));
+    return {
+      ok: true,
+      scheduleKind: 'interval',
+      scheduleValue: String(mins),
+      summary: `Every ${intervalHourMatch[1]} hour(s) (${mins} min)`,
+    };
+  }
+  const intervalMinMatch = low.match(/\bevery\s+(\d{1,4})\s*(?:minutes?|mins?|m)\b/);
+  if (intervalMinMatch) {
+    const mins = Math.max(5, Math.min(10080, Number.parseInt(intervalMinMatch[1], 10)));
+    return {
+      ok: true,
+      scheduleKind: 'interval',
+      scheduleValue: String(mins),
+      summary: `Every ${mins} minutes`,
+    };
+  }
+
+  let clock = parseClockTimeString(low);
+  if (!clock) {
+    if (/\bmorning\b/.test(low)) clock = { hour: 8, minute: 0, formatted: '08:00' };
+    else if (/\bafternoon\b/.test(low)) clock = { hour: 15, minute: 0, formatted: '15:00' };
+    else if (/\bevening\b/.test(low)) clock = { hour: 19, minute: 0, formatted: '19:00' };
+    else if (/\bnight\b/.test(low)) clock = { hour: 21, minute: 0, formatted: '21:00' };
+  }
+  const resolvedClock = clock || { hour: 9, minute: 0, formatted: '09:00' };
+
+  const monthlyMatch = low.match(/\b(?:monthly|every\s+month)(?:\s+on)?(?:\s+the)?\s*(\d{1,2})(?:st|nd|rd|th)?\b/)
+    || low.match(/\bon\s+the\s+(\d{1,2})(?:st|nd|rd|th)\s+of\s+(?:every|each)\s+month\b/);
+  if (monthlyMatch || /\bmonthly\b|\bevery\s+month\b/.test(low)) {
+    const dom = monthlyMatch ? Math.max(1, Math.min(31, Number.parseInt(monthlyMatch[1], 10) || 1)) : 1;
+    return {
+      ok: true,
+      scheduleKind: 'monthly',
+      scheduleValue: `${dom}@${resolvedClock.formatted}`,
+      summary: `Monthly on day ${dom} at ${resolvedClock.formatted}`,
+    };
+  }
+
+  const matchedDays = new Set();
+  if (/\bweekdays?\b|\bmon\s*-\s*fri\b|\bmonday\s*(?:through|to|-)\s*friday\b/.test(low)) {
+    [1, 2, 3, 4, 5].forEach(d => matchedDays.add(d));
+  }
+  if (/\bweekends?\b|\bsat\s*-\s*sun\b/.test(low)) {
+    [0, 6].forEach(d => matchedDays.add(d));
+  }
+  const dayWords = low.match(/\b(?:sundays?|sun|mondays?|mon|tuesdays?|tues?|wednesdays?|weds?|thursdays?|thurs?|fridays?|fri|saturdays?|sat)\b/gi) || [];
+  for (const w of dayWords) {
+    const key = w.replace(/s$/i, '').toLowerCase();
+    if (key in WEEKDAY_TOKEN_MAP) matchedDays.add(WEEKDAY_TOKEN_MAP[key]);
+  }
+  if (matchedDays.size > 0) {
+    const sorted = Array.from(matchedDays).sort((a, b) => a - b).map(d => WEEKDAY_NAMES_SHORT[d]);
+    return {
+      ok: true,
+      scheduleKind: 'weekly',
+      scheduleValue: `${sorted.join(',')}@${resolvedClock.formatted}`,
+      summary: `Weekly (${sorted.join(', ')}) at ${resolvedClock.formatted}`,
+    };
+  }
+
+  if (/\bdaily\b|\bevery\s+day\b|\beach\s+day\b|\bevery\s+(?:morning|afternoon|evening|night)\b/.test(low) || clock) {
+    return {
+      ok: true,
+      scheduleKind: 'daily',
+      scheduleValue: resolvedClock.formatted,
+      summary: `Daily at ${resolvedClock.formatted}`,
+    };
+  }
+
+  return {
+    ok: false,
+    error: `Could not understand "${raw}". Try "Every Friday at 3 PM", "Weekdays at 08:30", "Monthly on the 1st at 9am", or "Every 90 minutes".`,
+  };
+}
+
+export function normalizeRoutineEventSource(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const providerRaw = String(src.provider || 'all').trim().toLowerCase();
+  const provider = ['all', 'gmail', 'calendar', 'webhook'].includes(providerRaw) ? providerRaw : 'all';
+  return {
+    provider,
+    query: String(src.query || '').trim().slice(0, 160),
+    slot: String(src.slot || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32),
+    sourceId: String(src.sourceId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
+  };
+}
+
+export function getPackRoutineRoles(pack = null) {
+  const custom = Array.isArray(pack?.workflows?.routineRoles) ? pack.workflows.routineRoles : [];
+  if (custom.length > 0) {
+    return custom
+      .map(r => ({
+        id: String(r?.id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32),
+        label: String(r?.label || r?.id || '').trim().slice(0, 64),
+      }))
+      .filter(r => r.id && r.label);
+  }
+  const base = [
+    { id: 'coordinator', label: 'Project Coordinator' },
+    { id: 'worker', label: 'Focused Worker' },
+  ];
+  if (pack?.id === 'sbi-po-2027') {
+    return [
+      ...base,
+      { id: 'quant', label: 'Quant Specialist Worker' },
+      { id: 'reasoning', label: 'Reasoning Specialist Worker' },
+      { id: 'english', label: 'English Specialist Worker' },
+      { id: 'synthesizer', label: 'GA / Briefing Synthesizer' },
+      { id: 'critic', label: 'Review Critic' },
+    ];
+  }
+  const roles = [...base, { id: 'synthesizer', label: 'Briefing Synthesizer' }, { id: 'critic', label: 'Review & QA Critic' }];
+  const seen = new Set(roles.map(r => r.id));
+  const slots = Array.isArray(pack?.workspaceSlots) ? pack.workspaceSlots : [];
+  for (const s of slots) {
+    const slug = String(s?.id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    const label = String(s?.shortLabel || s?.label || slug).trim().slice(0, 40);
+    roles.push({ id: slug, label: `${label} Specialist` });
+  }
+  return roles;
+}
+
 export function getPackRoutineTemplates(pack = null) {
   const templates = pack?.workflows?.routineTemplates;
   return Array.isArray(templates) && templates.length ? templates : ROUTINE_TEMPLATES;
@@ -795,20 +1119,81 @@ export function computeNextRoutineRunMs(routine, nowMs = Date.now()) {
   if (!routine || routine.enabled === false || routine.enabled === 0) return 0;
   const kind = String(routine.scheduleKind || routine.schedule_kind || 'daily').toLowerCase();
   const val = String(routine.scheduleValue || routine.schedule_value || '').trim();
-  if (kind === 'webhook' || kind === 'manual') return 0;
+  if (kind === 'webhook' || kind === 'manual' || kind === 'event') return 0;
   if (kind === 'interval') {
     const mins = Math.max(5, Math.min(10080, Number.parseInt(val || '60', 10) || 60));
     return nowMs + mins * 60_000;
   }
-  // Daily HH:MM in specified timezoneOffsetMin (minutes ahead of UTC, e.g. +330 for IST)
-  const match = val.match(/^(\d{1,2}):(\d{2})$/);
-  const hour = match ? Math.max(0, Math.min(23, Number.parseInt(match[1], 10))) : 8;
-  const minute = match ? Math.max(0, Math.min(59, Number.parseInt(match[2], 10))) : 0;
+
   const tzOffsetMin = Number.isFinite(Number(routine.timezoneOffsetMin ?? routine.timezone_offset_min))
     ? Number(routine.timezoneOffsetMin ?? routine.timezone_offset_min)
     : 330;
   const offsetMs = tzOffsetMin * 60_000;
   const localNow = new Date(nowMs + offsetMs);
+
+  if (kind === 'weekly') {
+    const parsed = parseWeeklyScheduleValue(val);
+    const baseYear = localNow.getUTCFullYear();
+    const baseMonth = localNow.getUTCMonth();
+    const baseDate = localNow.getUTCDate();
+    for (let dayOffset = 0; dayOffset <= 8; dayOffset++) {
+      const localTargetUtcMs = Date.UTC(baseYear, baseMonth, baseDate + dayOffset, parsed.hour, parsed.minute, 0, 0);
+      const localDay = new Date(localTargetUtcMs).getUTCDay();
+      if (!parsed.days.has(localDay)) continue;
+      const candidateUtcMs = localTargetUtcMs - offsetMs;
+      if (candidateUtcMs > nowMs + 5_000) return candidateUtcMs;
+    }
+    return 0;
+  }
+
+  if (kind === 'monthly') {
+    const parsed = parseMonthlyScheduleValue(val);
+    const baseYear = localNow.getUTCFullYear();
+    const baseMonth = localNow.getUTCMonth();
+    for (let monthOffset = 0; monthOffset <= 3; monthOffset++) {
+      const probe = new Date(Date.UTC(baseYear, baseMonth + monthOffset, 1));
+      const y = probe.getUTCFullYear();
+      const m = probe.getUTCMonth();
+      const maxDom = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+      const dom = Math.min(parsed.dayOfMonth, maxDom);
+      const candidateUtcMs = Date.UTC(y, m, dom, parsed.hour, parsed.minute, 0, 0) - offsetMs;
+      if (candidateUtcMs > nowMs + 5_000) return candidateUtcMs;
+    }
+    return 0;
+  }
+
+  if (kind === 'cron') {
+    const parsed = parseCronExpression(val);
+    if (!parsed) return 0;
+    const baseYear = localNow.getUTCFullYear();
+    const baseMonth = localNow.getUTCMonth();
+    const baseDate = localNow.getUTCDate();
+    const sortedHours = Array.from(parsed.hour.set).sort((a, b) => a - b);
+    const sortedMins = Array.from(parsed.minute.set).sort((a, b) => a - b);
+    for (let dayOffset = 0; dayOffset <= 366; dayOffset++) {
+      const d = new Date(Date.UTC(baseYear, baseMonth, baseDate + dayOffset, 0, 0, 0, 0));
+      const month1 = d.getUTCMonth() + 1;
+      if (!parsed.month.set.has(month1)) continue;
+      const dom = d.getUTCDate();
+      const dow = d.getUTCDay();
+      const domOk = parsed.dom.set.has(dom);
+      const dowOk = parsed.dow.set.has(dow);
+      const dayMatches = (!parsed.dom.any && !parsed.dow.any) ? (domOk || dowOk) : (domOk && dowOk);
+      if (!dayMatches) continue;
+      for (const h of sortedHours) {
+        for (const m of sortedMins) {
+          const candidateUtcMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), dom, h, m, 0, 0) - offsetMs;
+          if (candidateUtcMs > nowMs + 5_000) return candidateUtcMs;
+        }
+      }
+    }
+    return 0;
+  }
+
+  // Daily HH:MM in specified timezoneOffsetMin (minutes ahead of UTC, e.g. +330 for IST)
+  const match = val.match(/^(\d{1,2}):(\d{2})$/);
+  const hour = match ? Math.max(0, Math.min(23, Number.parseInt(match[1], 10))) : 8;
+  const minute = match ? Math.max(0, Math.min(59, Number.parseInt(match[2], 10))) : 0;
   const localTargetUtcMs = Date.UTC(
     localNow.getUTCFullYear(),
     localNow.getUTCMonth(),
@@ -829,27 +1214,32 @@ export function normalizeRoutineRecord(input, nowMs = Date.now(), opts = {}) {
   const id = String(input?.id || `rtn_${randomTokenBase64Url(6)}`)
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 48);
-  const scheduleKind = ['daily', 'interval', 'webhook', 'manual'].includes(
-    String(input?.scheduleKind || '').toLowerCase()
-  )
-    ? String(input.scheduleKind).toLowerCase()
-    : 'daily';
-  const scheduleValue =
-    scheduleKind === 'interval'
-      ? String(Math.max(5, Math.min(10080, Number.parseInt(input?.scheduleValue || '60', 10) || 60)))
-      : scheduleKind === 'daily'
-      ? /^\d{1,2}:\d{2}$/.test(String(input?.scheduleValue || ''))
-        ? String(input.scheduleValue)
-        : '08:00'
-      : '';
+  const allowedKinds = ['daily', 'weekly', 'monthly', 'cron', 'interval', 'webhook', 'event', 'manual'];
+  const rawKind = String(input?.scheduleKind || '').toLowerCase();
+  const scheduleKind = allowedKinds.includes(rawKind) ? rawKind : 'daily';
+
+  let scheduleValue = '';
+  if (scheduleKind === 'interval') {
+    scheduleValue = String(Math.max(5, Math.min(10080, Number.parseInt(input?.scheduleValue || '60', 10) || 60)));
+  } else if (scheduleKind === 'daily') {
+    scheduleValue = /^\d{1,2}:\d{2}$/.test(String(input?.scheduleValue || '')) ? String(input.scheduleValue) : '08:00';
+  } else if (scheduleKind === 'weekly') {
+    scheduleValue = parseWeeklyScheduleValue(input?.scheduleValue || 'mon@09:00').formatted;
+  } else if (scheduleKind === 'monthly') {
+    scheduleValue = parseMonthlyScheduleValue(input?.scheduleValue || '1@09:00').formatted;
+  } else if (scheduleKind === 'cron') {
+    const cron = parseCronExpression(input?.scheduleValue || '');
+    scheduleValue = cron ? cron.normalized : '0 9 * * 1-5';
+  }
+
   const enabled = input?.enabled !== false && input?.enabled !== 0;
   const timezoneOffsetMin = Number.isFinite(Number(input?.timezoneOffsetMin))
     ? Math.max(-720, Math.min(840, Math.trunc(Number(input.timezoneOffsetMin))))
     : 330;
-  const targetRole = ['coordinator', 'worker', 'quant', 'reasoning', 'english', 'synthesizer', 'critic'].includes(
-    String(input?.targetRole || '').toLowerCase()
-  )
-    ? String(input.targetRole).toLowerCase()
+  const rawRole = String(input?.targetRole || '').trim().toLowerCase();
+  const builtInRoles = new Set(['coordinator', 'worker', 'quant', 'reasoning', 'english', 'synthesizer', 'critic']);
+  const targetRole = builtInRoles.has(rawRole) || /^[a-z][a-z0-9_-]{1,31}$/.test(rawRole)
+    ? rawRole
     : 'coordinator';
   const notifyMode = ['always', 'non_empty', 'if_findings', 'never'].includes(
     String(input?.notifyMode || '').toLowerCase()
@@ -857,11 +1247,12 @@ export function normalizeRoutineRecord(input, nowMs = Date.now(), opts = {}) {
     ? String(input.notifyMode).toLowerCase()
     : 'always';
   const allowedConnectors = normalizeAllowedConnectors(input?.allowedConnectors);
-  const defaultScope = String(opts?.defaultTopicScope || 'SBI PO 2027').trim().slice(0, 120) || 'SBI PO 2027';
+  const defaultScope = String(opts?.defaultTopicScope || 'General').trim().slice(0, 120) || 'General';
+  const eventSource = normalizeRoutineEventSource(input?.eventSource);
 
   const normalized = {
     id: id || `rtn_${Date.now().toString(36)}`,
-    title: String(input?.title || 'Study Routine').trim().slice(0, 120) || 'Study Routine',
+    title: String(input?.title || 'Autonomous Routine').trim().slice(0, 120) || 'Autonomous Routine',
     enabled,
     scheduleKind,
     scheduleValue,
@@ -871,6 +1262,7 @@ export function normalizeRoutineRecord(input, nowMs = Date.now(), opts = {}) {
     targetRole,
     allowedConnectors,
     notifyMode,
+    eventSource,
     webhookSecret: String(input?.webhookSecret || '').trim().slice(0, 128),
     lastRunAt: String(input?.lastRunAt || ''),
     lastJobId: String(input?.lastJobId || ''),
@@ -1477,21 +1869,28 @@ export function normalizeOutboxItem(raw = {}, nowIso = new Date().toISOString())
     const id = String(a?.id || '').trim().slice(0, 64);
     const title = String(a?.title || (id ? 'Deliverable Artifact' : '')).trim().slice(0, 120);
     const type = String(a?.type || 'markdown').slice(0, 32);
-    return { id, title, type };
+    const content = typeof a?.content === 'string' && a.content ? a.content.slice(0, 48_000) : '';
+    const artifactKey = String(a?.artifactKey || '').trim().slice(0, 64);
+    const version = Number.isFinite(Number(a?.version)) && Number(a.version) >= 1 ? Math.trunc(Number(a.version)) : 0;
+    const out = { id, title, type };
+    if (content) out.content = content;
+    if (artifactKey) out.artifactKey = artifactKey;
+    if (version > 0) out.version = version;
+    return out;
   }).filter(a => Boolean(a.id || a.title));
 
   return {
     id: cleanId.slice(0, 64),
     kind,
     title: String(raw?.title || 'Study Deliverable').slice(0, 140),
-    summary: String(raw?.summary || '').slice(0, 320),
+    summary: String(raw?.summary || '').slice(0, 480),
     threadId: String(raw?.threadId || '').slice(0, 80),
     jobId: String(raw?.jobId || '').slice(0, 64),
     routineId: String(raw?.routineId || '').slice(0, 48),
     sessionId: String(raw?.sessionId || rawArtifacts[0]?.sessionId || '').slice(0, 80),
     runId: String(raw?.runId || rawArtifacts[0]?.runId || '').slice(0, 80),
     url: String(raw?.url || rawArtifacts[0]?.url || '').slice(0, 320),
-    contentPreview: String(raw?.contentPreview || raw?.text || '').slice(0, 360),
+    contentPreview: String(raw?.contentPreview || raw?.text || '').slice(0, 2400),
     artifacts,
     status,
     priority,

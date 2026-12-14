@@ -30,12 +30,14 @@ import {
   filterToolDeclarationsByScope,
   formatSessionCookieHeader,
   generateVapidKeyPair,
+  getPackRoutineRoles,
   hashPasscode,
   isToolAllowedByConnectors,
   normalizeAllowedConnectors,
   normalizeQuotaLog,
   normalizeRoutineRecord,
   parseCookieHeader,
+  parseNaturalLanguageSchedule,
   recordQuotaEventToLog,
   resolveQuotaAdaptiveThinking,
   sha256Bytes,
@@ -610,4 +612,85 @@ test('P2: Opt-In Local Companion Node 18-hour cryptographic lease and strict com
   assert.equal(cmdCurlPipe.safe, false);
   assert.equal(cmdCurlPipe.isDangerous, true);
 });
+
+test('duet-core: computes weekly, monthly, cron, event triggers and parses natural-language schedules', () => {
+  // 2026-06-01T00:00:00Z is Monday 00:00 UTC
+  const monMidnightUtc = Date.UTC(2026, 5, 1, 0, 0, 0, 0);
+
+  const weeklyFri = computeNextRoutineRunMs(
+    { enabled: true, scheduleKind: 'weekly', scheduleValue: 'fri@15:00', timezoneOffsetMin: 0 },
+    monMidnightUtc
+  );
+  // Friday June 5, 2026 15:00 UTC
+  assert.equal(weeklyFri, Date.UTC(2026, 5, 5, 15, 0, 0, 0));
+
+  const monthly15 = computeNextRoutineRunMs(
+    { enabled: true, scheduleKind: 'monthly', scheduleValue: '15@09:30', timezoneOffsetMin: 0 },
+    monMidnightUtc
+  );
+  assert.equal(monthly15, Date.UTC(2026, 5, 15, 9, 30, 0, 0));
+
+  const cronRun = computeNextRoutineRunMs(
+    { enabled: true, scheduleKind: 'cron', scheduleValue: '30 8 * * 1,3,5', timezoneOffsetMin: 0 },
+    monMidnightUtc
+  );
+  assert.equal(cronRun, Date.UTC(2026, 5, 1, 8, 30, 0, 0));
+
+  const eventRun = computeNextRoutineRunMs(
+    { enabled: true, scheduleKind: 'event', scheduleValue: '' },
+    monMidnightUtc
+  );
+  assert.equal(eventRun, 0);
+
+  // Natural language phrases
+  const nlFri = parseNaturalLanguageSchedule('Every Friday at 3 PM');
+  assert.equal(nlFri.ok, true);
+  assert.equal(nlFri.scheduleKind, 'weekly');
+  assert.equal(nlFri.scheduleValue, 'fri@15:00');
+
+  const nlWeekdays = parseNaturalLanguageSchedule('Weekdays at 08:30');
+  assert.equal(nlWeekdays.ok, true);
+  assert.equal(nlWeekdays.scheduleKind, 'weekly');
+  assert.equal(nlWeekdays.scheduleValue, 'mon,tue,wed,thu,fri@08:30');
+
+  const nlMonthly = parseNaturalLanguageSchedule('Monthly on the 1st at 9am');
+  assert.equal(nlMonthly.ok, true);
+  assert.equal(nlMonthly.scheduleKind, 'monthly');
+  assert.equal(nlMonthly.scheduleValue, '1@09:00');
+
+  const nlInterval = parseNaturalLanguageSchedule('Every 90 minutes');
+  assert.equal(nlInterval.ok, true);
+  assert.equal(nlInterval.scheduleKind, 'interval');
+  assert.equal(nlInterval.scheduleValue, '90');
+});
+
+test('duet-core: getPackRoutineRoles returns domain-neutral roles for non-SBI packs and preserves outbox artifact content', () => {
+  const researchRoles = getPackRoutineRoles({
+    id: 'research-analyst',
+    workspaceSlots: [{ id: 'primary', shortLabel: 'Primary Docs' }],
+  });
+  const labelsJoined = researchRoles.map(r => r.label).join(' ');
+  assert.doesNotMatch(labelsJoined, /SBI PO|Quant Specialist|GA \/ Briefing/i);
+  assert.ok(researchRoles.some(r => r.id === 'coordinator'));
+  assert.ok(researchRoles.some(r => r.id === 'primary' && r.label === 'Primary Docs Specialist'));
+
+  const ob = normalizeOutboxItem({
+    title: 'Research Deck Ready',
+    artifacts: [
+      {
+        id: 'art-deck-1',
+        title: 'Market Deck',
+        type: 'slides',
+        artifactKey: 'market-deck',
+        version: 2,
+        content: '{"title":"Market Deck","slides":[{"title":"Overview","bullets":["A"]}]}',
+      },
+    ],
+  });
+  assert.equal(ob.artifacts[0].type, 'slides');
+  assert.equal(ob.artifacts[0].artifactKey, 'market-deck');
+  assert.equal(ob.artifacts[0].version, 2);
+  assert.match(ob.artifacts[0].content, /Market Deck/);
+});
+
 

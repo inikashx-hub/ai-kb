@@ -1209,6 +1209,168 @@ test("server-edge: hybrid Gmail history & Calendar syncToken polling, 410 reseed
   }
 });
 
+test("server-edge: webhook secret reveal/rotate, local SQLite shares create/delete, artifact outbox extraction, and event routine triggers", async () => {
+  let triggeredPromptCount = 0;
+  const ctx = await startTestApp({
+    hasGeminiKeys: () => true,
+    dispatchBackgroundTurn: ({ prompt, onSettled }) => {
+      triggeredPromptCount += 1;
+      const jobId = `job_test_${triggeredPromptCount}`;
+      if (onSettled) {
+        onSettled({
+          jobId,
+          fullText: [
+            "Generated structured weekly output.",
+            '<kb-artifact title="Weekly KPI Board" type="dashboard" key="weekly-kpi" version="1">',
+            '{"title":"Weekly KPI Board","kpis":[{"label":"Score","value":"92%","tone":"ok"}],"charts":[],"insights":["Strong quant speed"]}',
+            "</kb-artifact>",
+          ].join("\n"),
+          toolLog: [],
+        });
+      }
+      return { jobId };
+    },
+  });
+
+  try {
+    const boot = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({ passcode: "make-studio-2026" }),
+    });
+    assert.equal(boot.status, 201);
+    const cookieHeader = extractCookieValue(boot.headers.get("set-cookie") || "");
+    const headers = { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin };
+
+    // 1. Webhook secret is hidden from /routines list, revealed on /webhook-secret, and rotated on /webhook-secret/rotate
+    const createdWebhookRtn = await (await fetch(`${ctx.baseUrl}/routines`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Inbound Alert Build",
+        scheduleKind: "webhook",
+        goalPrompt: "Summarize webhook payload and emit a dashboard.",
+        notifyMode: "always",
+      }),
+    })).json();
+    assert.equal(createdWebhookRtn.ok, true);
+    const rtnId = createdWebhookRtn.routine.id;
+    assert.equal(createdWebhookRtn.routine.hasWebhookSecret, true);
+    assert.ok(createdWebhookRtn.routine.webhookSecret);
+
+    const listJson = await (await fetch(`${ctx.baseUrl}/routines`, { headers })).json();
+    const listed = listJson.routines.find(r => r.id === rtnId);
+    assert.equal(listed.hasWebhookSecret, true);
+    assert.equal("webhookSecret" in listed, false);
+
+    const sec1 = await (await fetch(`${ctx.baseUrl}/routines/${rtnId}/webhook-secret`, { headers })).json();
+    assert.equal(sec1.ok, true);
+    assert.ok(sec1.webhookSecret.length >= 16);
+
+    const rot = await (await fetch(`${ctx.baseUrl}/routines/${rtnId}/webhook-secret/rotate`, {
+      method: "POST",
+      headers,
+    })).json();
+    assert.equal(rot.ok, true);
+    assert.ok(rot.webhookSecret.length >= 16);
+    assert.notEqual(rot.webhookSecret, sec1.webhookSecret);
+
+    // Old secret is rejected; rotated secret succeeds (202) and extracts <kb-artifact> into outbox
+    const oldHookRes = await fetch(`${ctx.baseUrl}/webhooks/${rtnId}`, {
+      method: "POST",
+      headers: { "X-Webhook-Secret": sec1.webhookSecret },
+    });
+    assert.equal(oldHookRes.status, 401);
+
+    const newHookRes = await fetch(`${ctx.baseUrl}/webhooks/${rtnId}`, {
+      method: "POST",
+      headers: { "X-Webhook-Secret": rot.webhookSecret },
+    });
+    assert.equal(newHookRes.status, 202);
+
+    const outboxJson = await (await fetch(`${ctx.baseUrl}/outbox`, { headers })).json();
+    const routineOutbox = outboxJson.items.find(i => i.routineId === rtnId);
+    assert.ok(routineOutbox, "Expected outbox item created for webhook routine");
+    assert.equal(routineOutbox.artifacts.length, 1);
+    assert.equal(routineOutbox.artifacts[0].title, "Weekly KPI Board");
+    assert.equal(routineOutbox.artifacts[0].type, "dashboard");
+    assert.equal(routineOutbox.artifacts[0].artifactKey, "weekly-kpi");
+    assert.match(routineOutbox.artifacts[0].content, /Strong quant speed/);
+
+    // 2. Local SQLite shares create, read via getShareRecord, and revoke via DELETE /shares/:token
+    const shareCreate = await fetch(`${ctx.baseUrl}/shares`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Weekly KPI Board",
+        role: "synthesizer",
+        artifacts: routineOutbox.artifacts,
+      }),
+    });
+    assert.equal(shareCreate.status, 201);
+    const shareJson = await shareCreate.json();
+    assert.equal(shareJson.ok, true);
+    assert.ok(shareJson.token);
+    assert.equal(shareJson.sharePath, `/s/${shareJson.token}`);
+
+    const storedShare = ctx.edge.getShareRecord(shareJson.token);
+    assert.ok(storedShare);
+    assert.equal(storedShare.title, "Weekly KPI Board");
+    assert.equal(storedShare.artifacts[0].type, "dashboard");
+
+    const delShare = await (await fetch(`${ctx.baseUrl}/shares/${shareJson.token}`, {
+      method: "DELETE",
+      headers,
+    })).json();
+    assert.equal(delShare.ok, true);
+    assert.equal(delShare.deleted, true);
+    assert.equal(ctx.edge.getShareRecord(shareJson.token), null);
+
+    // 3. Event-driven routine matches canonical webhook event via /ingest/webhooks/:sourceId (query + provider)
+    const evRoutineRes = await (await fetch(`${ctx.baseUrl}/routines`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Admit Card Extractor",
+        scheduleKind: "event",
+        eventSource: { provider: "webhook", query: "Admit Card" },
+        goalPrompt: "Build exam day checklist from admit card webhook notice.",
+        notifyMode: "always",
+      }),
+    })).json();
+    assert.equal(evRoutineRes.routine.scheduleKind, "event");
+
+    const srcRes = await (await fetch(`${ctx.baseUrl}/ingest/sources`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        label: "Exam Notices Feed",
+        subject: "General",
+        defaultPriority: "normal",
+        autoTriage: false,
+      }),
+    })).json();
+    assert.equal(srcRes.ok, true);
+
+    const countBeforeEvent = triggeredPromptCount;
+    const ingestRes = await (await fetch(`${ctx.baseUrl}/ingest/webhooks/${srcRes.source.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srcRes.webhookSecret}` },
+      body: JSON.stringify({
+        eventId: "evt-admit-2026",
+        title: "SBI PO Prelims Admit Card Released",
+        summary: "Download your admit card before Friday.",
+        urgency: "high",
+      }),
+    })).json();
+    assert.equal(ingestRes.ok, true);
+    assert.equal(triggeredPromptCount, countBeforeEvent + 1);
+  } finally {
+    await ctx.close();
+  }
+});
+
+
 
 
 

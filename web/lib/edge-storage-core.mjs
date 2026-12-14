@@ -26,6 +26,7 @@ import {
   normalizeFollowupItem,
   normalizeOutboxItem,
   normalizeQuotaLog,
+  normalizeRoutineEventSource,
   normalizeRoutineRecord,
   randomTokenBase64Url,
   recordQuotaEventToLog,
@@ -1386,12 +1387,38 @@ export function createEdgeStateCore({
   // ---------------------------------------------------------------------------
   // Routines, Reminders & Followups
   // ---------------------------------------------------------------------------
-  const listRoutines = () =>
-    sql
+  let routineEventColEnsured = false;
+  const ensureRoutineEventCol = () => {
+    if (routineEventColEnsured) return;
+    routineEventColEnsured = true;
+    try {
+      const cols = sql.all("PRAGMA table_info(routines)");
+      if (Array.isArray(cols) && !cols.some(c => c?.name === "event_source_json")) {
+        sql.exec("ALTER TABLE routines ADD COLUMN event_source_json TEXT NOT NULL DEFAULT '{}'");
+      }
+    } catch {}
+  };
+
+  let sharesTableEnsured = false;
+  const ensureSharesTable = () => {
+    if (sharesTableEnsured) return;
+    sharesTableEnsured = true;
+    try {
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS shares (token TEXT PRIMARY KEY, title TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'worker', data_json TEXT NOT NULL, created_at TEXT NOT NULL)"
+      );
+    } catch {}
+  };
+
+  const listRoutines = () => {
+    ensureRoutineEventCol();
+    return sql
       .all("SELECT * FROM routines ORDER BY updated_at DESC")
       .map(r => {
         let allowedConnectors = [];
         try { allowedConnectors = JSON.parse(r.allowed_connectors_json || "[]"); } catch {}
+        let rawEventSource = {};
+        try { rawEventSource = JSON.parse(r.event_source_json || "{}"); } catch {}
         return {
           id: r.id,
           title: r.title,
@@ -1404,6 +1431,7 @@ export function createEdgeStateCore({
           targetRole: r.target_role,
           allowedConnectors: normalizeAllowedConnectors(allowedConnectors),
           notifyMode: r.notify_mode,
+          eventSource: normalizeRoutineEventSource(rawEventSource),
           hasWebhookSecret: Boolean(r.webhook_secret),
           lastRunAt: r.last_run_at,
           nextRunMs: Number(r.next_run_ms || 0),
@@ -1412,8 +1440,10 @@ export function createEdgeStateCore({
           updatedAt: r.updated_at,
         };
       });
+  };
 
   const upsertRoutineRecord = input => {
+    ensureRoutineEventCol();
     const nowMs = Date.now();
     const norm = normalizeRoutineRecord(input, nowMs);
     if (!norm.webhookSecret) {
@@ -1421,9 +1451,9 @@ export function createEdgeStateCore({
       norm.webhookSecret = existing?.webhook_secret || randomTokenBase64Url(16);
     }
     sql.run(
-      `INSERT INTO routines (id, title, enabled, schedule_kind, schedule_value, timezone_offset_min, goal_prompt, topic_scope, target_role, allowed_connectors_json, notify_mode, webhook_secret, last_run_at, next_run_ms, last_job_id, last_status, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET title=excluded.title, enabled=excluded.enabled, schedule_kind=excluded.schedule_kind, schedule_value=excluded.schedule_value, timezone_offset_min=excluded.timezone_offset_min, goal_prompt=excluded.goal_prompt, topic_scope=excluded.topic_scope, target_role=excluded.target_role, allowed_connectors_json=excluded.allowed_connectors_json, notify_mode=excluded.notify_mode, webhook_secret=excluded.webhook_secret, next_run_ms=excluded.next_run_ms, updated_at=excluded.updated_at`,
+      `INSERT INTO routines (id, title, enabled, schedule_kind, schedule_value, timezone_offset_min, goal_prompt, topic_scope, target_role, allowed_connectors_json, notify_mode, event_source_json, webhook_secret, last_run_at, next_run_ms, last_job_id, last_status, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET title=excluded.title, enabled=excluded.enabled, schedule_kind=excluded.schedule_kind, schedule_value=excluded.schedule_value, timezone_offset_min=excluded.timezone_offset_min, goal_prompt=excluded.goal_prompt, topic_scope=excluded.topic_scope, target_role=excluded.target_role, allowed_connectors_json=excluded.allowed_connectors_json, notify_mode=excluded.notify_mode, event_source_json=excluded.event_source_json, webhook_secret=excluded.webhook_secret, next_run_ms=excluded.next_run_ms, updated_at=excluded.updated_at`,
       norm.id,
       norm.title,
       norm.enabled ? 1 : 0,
@@ -1435,6 +1465,7 @@ export function createEdgeStateCore({
       norm.targetRole,
       JSON.stringify(norm.allowedConnectors),
       norm.notifyMode,
+      JSON.stringify(norm.eventSource || {}),
       norm.webhookSecret,
       norm.lastRunAt,
       norm.nextRunMs,
@@ -1444,6 +1475,79 @@ export function createEdgeStateCore({
     );
     const saved = listRoutines().find(r => r.id === norm.id);
     return { ...saved, webhookSecret: norm.webhookSecret };
+  };
+
+  const revealRoutineWebhookSecret = routineId => {
+    const cleanId = String(routineId || "").trim();
+    const row = sql.get("SELECT id, webhook_secret FROM routines WHERE id = ?", cleanId);
+    if (!row) return null;
+    let secret = String(row.webhook_secret || "").trim();
+    if (!secret) {
+      secret = randomTokenBase64Url(16);
+      sql.run("UPDATE routines SET webhook_secret = ?, updated_at = ? WHERE id = ?", secret, new Date().toISOString(), cleanId);
+    }
+    return { id: row.id, webhookSecret: secret };
+  };
+
+  const rotateRoutineWebhookSecret = routineId => {
+    const cleanId = String(routineId || "").trim();
+    const row = sql.get("SELECT id FROM routines WHERE id = ?", cleanId);
+    if (!row) return null;
+    const nextSecret = randomTokenBase64Url(18);
+    const nowIso = new Date().toISOString();
+    sql.run("UPDATE routines SET webhook_secret = ?, updated_at = ? WHERE id = ?", nextSecret, nowIso, cleanId);
+    bumpRevision(nowIso);
+    return { id: row.id, webhookSecret: nextSecret, updatedAt: nowIso };
+  };
+
+  const createShareRecord = (snapshotInput = {}) => {
+    ensureSharesTable();
+    const cleanToken = String(snapshotInput.token || makeUid("sh")).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64)
+      || `sh_${Date.now().toString(36)}`;
+    const nowIso = new Date().toISOString();
+    const title = String(snapshotInput.title || "Shared Deliverable").trim().slice(0, 140) || "Shared Deliverable";
+    const role = snapshotInput.role === "coordinator" ? "coordinator" : "worker";
+    const snapshot = {
+      schema: "ai-kb-share-v1",
+      token: cleanToken,
+      title,
+      role,
+      updatedAt: String(snapshotInput.updatedAt || nowIso.slice(0, 10)),
+      sharedAt: nowIso,
+      nodes: Array.isArray(snapshotInput.nodes) ? snapshotInput.nodes.slice(-40) : [],
+      artifacts: Array.isArray(snapshotInput.artifacts) ? snapshotInput.artifacts.slice(0, 10) : [],
+    };
+    sql.run(
+      `INSERT INTO shares (token, title, role, data_json, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(token) DO UPDATE SET title=excluded.title, role=excluded.role, data_json=excluded.data_json`,
+      cleanToken,
+      title,
+      role,
+      JSON.stringify(snapshot),
+      nowIso
+    );
+    return snapshot;
+  };
+
+  const getShareRecord = token => {
+    ensureSharesTable();
+    const clean = String(token || "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
+    if (!clean) return null;
+    const row = sql.get("SELECT data_json FROM shares WHERE token = ?", clean);
+    if (!row) return null;
+    try {
+      return JSON.parse(row.data_json);
+    } catch {
+      return null;
+    }
+  };
+
+  const deleteShareRecord = token => {
+    ensureSharesTable();
+    const clean = String(token || "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
+    if (!clean) return false;
+    const res = sql.run("DELETE FROM shares WHERE token = ?", clean);
+    return Number(res?.changes || 0) > 0;
   };
 
   const createReminder = ({ threadId = "thread-coordinator", message = "Study check-in", delayMs = 3_600_000, fireAtMs = 0 } = {}) => {
@@ -1776,6 +1880,11 @@ export function createEdgeStateCore({
     clearOutbox,
     listRoutines,
     upsertRoutineRecord,
+    revealRoutineWebhookSecret,
+    rotateRoutineWebhookSecret,
+    createShareRecord,
+    getShareRecord,
+    deleteShareRecord,
     createReminder,
     listReminders,
     listFollowups,

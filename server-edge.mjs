@@ -22,6 +22,7 @@ import {
   formatSessionCookieHeader,
   hashPasscode,
   normalizeAllowedConnectors,
+  normalizeRoutineEventSource,
   parseCookieHeader,
   randomTokenBase64Url,
   shouldDeliverRoutineResult,
@@ -32,7 +33,7 @@ import {
   verifySignedSessionToken,
   createSignedSessionToken,
 } from './web/lib/duet-core.mjs';
-import { makeThreadUid, normalizeMemoryEntries } from './web/lib/project-core.mjs';
+import { makeThreadUid, normalizeMemoryEntries, parseArtifactsFromResponse } from './web/lib/project-core.mjs';
 import {
   DEFAULT_PROACTIVITY_CALIBRATION,
   DEFAULT_PROSPECTIVE_INTENTIONS,
@@ -201,12 +202,20 @@ export function createLocalEdgeRouter({
       target_role TEXT NOT NULL DEFAULT 'coordinator',
       allowed_connectors_json TEXT NOT NULL DEFAULT '[]',
       notify_mode TEXT NOT NULL DEFAULT 'always',
+      event_source_json TEXT NOT NULL DEFAULT '{}',
       webhook_secret TEXT NOT NULL DEFAULT '',
       last_run_at TEXT NOT NULL DEFAULT '',
       next_run_ms INTEGER NOT NULL DEFAULT 0,
       last_job_id TEXT NOT NULL DEFAULT '',
       last_status TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS shares (
+      token TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'worker',
+      data_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS push_subscriptions (
       endpoint TEXT PRIMARY KEY,
@@ -480,6 +489,11 @@ export function createLocalEdgeRouter({
     clearOutbox,
     listRoutines,
     upsertRoutineRecord,
+    revealRoutineWebhookSecret,
+    rotateRoutineWebhookSecret,
+    createShareRecord,
+    getShareRecord,
+    deleteShareRecord,
     createReminder,
     listReminders,
     listFollowups,
@@ -786,13 +800,18 @@ export function createLocalEdgeRouter({
                 };
 
             if (deliver && fullText) {
+              const parsedOut = parseArtifactsFromResponse(fullText, `rtn-${r.id}-${settledMs}`);
+              const extractedArtifacts = Array.isArray(parsedOut?.artifacts) ? parsedOut.artifacts : [];
+              const cleanBody = String(parsedOut?.cleanText || fullText).trim();
+              const cleanSummary = cleanBody.slice(0, 320).replace(/\s+/g, ' ') || 'Autonomous run finished.';
               addOutboxItem({
                 kind: 'routine',
                 title: `Routine: ${r.title}`,
-                summary: fullText.slice(0, 240).replace(/\s+/g, ' ') || 'Autonomous study run finished.',
+                summary: cleanSummary,
                 threadId,
                 routineId: r.id,
-                contentPreview: fullText.slice(0, 360),
+                contentPreview: cleanBody.slice(0, 2400),
+                artifacts: extractedArtifacts,
                 status: 'unread',
                 priority: 'normal',
               });
@@ -988,6 +1007,32 @@ export function createLocalEdgeRouter({
       targetRoutineId: resolvedRoutineId,
       autoTriage: shouldAutoTriage,
     });
+
+    // Also evaluate explicit event-driven Make/Tasks routines bound to Gmail, Calendar, or Webhook rules
+    try {
+      const evRoutines = db.prepare("SELECT id, event_source_json FROM routines WHERE enabled = 1 AND schedule_kind = 'event'").all();
+      const srcKind = String(norm.sourceKind || '').toLowerCase();
+      for (const er of evRoutines) {
+        if (resolvedRoutineId && er.id === resolvedRoutineId && shouldAutoTriage) continue;
+        let parsedEvSrc = {};
+        try { parsedEvSrc = JSON.parse(er.event_source_json || '{}'); } catch {}
+        const src = normalizeRoutineEventSource(parsedEvSrc);
+        const providerOk =
+          src.provider === 'all' ||
+          (src.provider === 'gmail' && srcKind === 'gmail_alert') ||
+          (src.provider === 'calendar' && srcKind === 'calendar_change') ||
+          (src.provider === 'webhook' && (srcKind === 'webhook' || srcKind === 'webhook_event'));
+        if (!providerOk) continue;
+        if (src.slot && String(norm.slotId || '').toLowerCase() !== src.slot) continue;
+        if (src.sourceId && String(norm.sourceId || '') !== src.sourceId) continue;
+        if (src.query) {
+          const hay = `${norm.title || ''} ${norm.summary || ''} ${norm.subject || ''}`.toLowerCase();
+          if (!hay.includes(src.query.toLowerCase())) continue;
+        }
+        const runOut = await triggerRoutineById(er.id, 'event_trigger').catch(() => null);
+        if (!delivered.routineRun && runOut) delivered.routineRun = runOut;
+      }
+    } catch {}
 
     db.prepare(
       'UPDATE ingested_events SET decision = ?, outbox_id = ?, routine_job_id = ?, processed_at_ms = ? WHERE id = ?'
@@ -2239,6 +2284,76 @@ export function createLocalEdgeRouter({
     res.status(202).json({ ok: true, ...out });
   });
 
+  router.get('/routines/:id/webhook-secret', requireAuth, (req, res) => {
+    const out = revealRoutineWebhookSecret(String(req.params.id || '').trim());
+    if (!out) return res.status(404).json({ error: 'Routine not found' });
+    return res.json({ ok: true, routineId: out.id, webhookSecret: out.webhookSecret });
+  });
+
+  router.post('/routines/:id/webhook-secret/rotate', requireAuth, (req, res) => {
+    const out = rotateRoutineWebhookSecret(String(req.params.id || '').trim());
+    if (!out) return res.status(404).json({ error: 'Routine not found' });
+    return res.json({ ok: true, routineId: out.id, webhookSecret: out.webhookSecret, updatedAt: out.updatedAt });
+  });
+
+  router.post('/shares', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const threadId = String(body.threadId || '').trim();
+    let threadObj = body.thread && typeof body.thread === 'object' ? body.thread : null;
+    if (!threadObj && threadId) {
+      const row = db.prepare('SELECT data_json FROM threads WHERE id = ?').get(threadId);
+      if (row) {
+        try { threadObj = JSON.parse(row.data_json); } catch {}
+      }
+    }
+    const rawNodes = Array.isArray(body.nodes)
+      ? body.nodes
+      : Array.isArray(threadObj?.nodes)
+        ? threadObj.nodes
+        : [];
+    const sanitizedNodes = rawNodes.slice(-40).map(n => ({
+      role: n?.role === 'user' ? 'user' : 'model',
+      text: String(n?.text || ''),
+    }));
+    const rawArtifacts = Array.isArray(body.artifacts)
+      ? body.artifacts.slice(0, 10).map(a => ({
+          id: String(a?.id || makeThreadUid('art')).slice(0, 64),
+          title: String(a?.title || 'Deliverable Artifact').slice(0, 140),
+          type: String(a?.type || 'markdown').slice(0, 32),
+          content: String(a?.content || '').slice(0, 120_000),
+          version: Number(a?.version || 1) || 1,
+        }))
+      : sanitizedNodes.flatMap((n, idx) =>
+          n.role === 'model' ? parseArtifactsFromResponse(n.text, `sh-${idx}`).artifacts : []
+        );
+    if (!threadObj && !sanitizedNodes.length && !rawArtifacts.length) {
+      return res.status(404).json({ error: 'Thread or deliverable not found to share' });
+    }
+    const shareTitle = String(body.title || threadObj?.title || rawArtifacts[0]?.title || 'Shared Deliverable').trim().slice(0, 140);
+    const snap = createShareRecord({
+      title: shareTitle,
+      role: body.role || threadObj?.role || 'worker',
+      updatedAt: threadObj?.updatedAt || new Date().toISOString().slice(0, 10),
+      nodes: sanitizedNodes,
+      artifacts: rawArtifacts,
+    });
+    const { origin } = getRequestOriginInfo(req);
+    const sharePath = `/s/${snap.token}`;
+    return res.status(201).json({
+      ok: true,
+      token: snap.token,
+      sharePath,
+      shareUrl: `${origin}${sharePath}`,
+      share: snap,
+    });
+  });
+
+  router.delete('/shares/:token', requireAuth, (req, res) => {
+    const token = String(req.params.token || '').trim();
+    const deleted = deleteShareRecord(token);
+    return res.json({ ok: true, token, deleted });
+  });
+
   router.get('/quota', requireAuth, (_req, res) => {
     res.json({ ok: true, quota: getQuotaSummary() });
   });
@@ -3129,6 +3244,7 @@ export function createLocalEdgeRouter({
     runEventIngestionPassAsync,
     evaluateServerProactiveCuesAsync,
     buildServerStudyStateAsync,
+    getShareRecord,
     getScheduleDigest: () => {
       const row = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
       try { return row ? JSON.parse(row.content) : null; } catch { return null; }

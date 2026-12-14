@@ -884,8 +884,8 @@
       <div id="tasksRoutinesBlock">
         <div class="duet-section-head">
           <div>
-            <div class="section-title">Scheduled Study Routines</div>
-            <div class="meta">Automate recurring Coordinator or Worker runs on daily schedules, intervals, or external webhooks.</div>
+            <div class="section-title">Scheduled Routines &amp; Event Triggers</div>
+            <div class="meta">Automate recurring Coordinator or Worker runs on daily, weekly, monthly, cron, interval, webhook, or Gmail/Calendar event rules.</div>
           </div>
           <div class="btns">
             <button type="button" class="primary-btn" id="makeNewRoutineBtn" aria-expanded="false">+ New Routine</button>
@@ -894,33 +894,43 @@
 
         <div class="card hidden" id="makeRoutineEditor">
           <div class="tutor-panel-head" style="margin-bottom:10px;">
-            <strong id="makeEditorHeading">Schedule Study Routine</strong>
+            <strong id="makeEditorHeading">Schedule Routine</strong>
             <button type="button" class="batch-btn" id="makeRoutineCancelBtn">Cancel</button>
+          </div>
+          <div class="make-nl-row">
+            <label class="meta" for="makeRoutineNlInput"><strong>Natural-Language Schedule</strong></label>
+            <div class="make-nl-controls">
+              <input type="text" id="makeRoutineNlInput" maxlength="140" placeholder="e.g. Every Friday at 3 PM, Weekdays at 08:30, Monthly on the 1st at 9am, or Every 90 minutes" />
+              <button type="button" class="batch-btn" id="makeRoutineNlApplyBtn">Apply Schedule</button>
+            </div>
+            <span class="meta hidden" id="makeRoutineNlStatus" role="status" aria-live="polite"></span>
           </div>
           <div class="make-form-grid">
             <div>
               <label class="meta" for="makeRoutineTitleInput"><strong>Routine Title</strong></label>
-              <input type="text" id="makeRoutineTitleInput" maxlength="96" placeholder="e.g. Morning Quant &amp; CA Brief" />
+              <input type="text" id="makeRoutineTitleInput" maxlength="96" placeholder="e.g. Weekly Executive Summary" />
             </div>
             <div>
               <label class="meta" for="makeRoutineKindSelect"><strong>Trigger Schedule</strong></label>
               <select id="makeRoutineKindSelect">
-                <option value="daily">Daily (IST HH:MM)</option>
+                <option value="daily">Daily (HH:MM)</option>
+                <option value="weekly">Weekly (Days @ HH:MM)</option>
+                <option value="monthly">Monthly (Day @ HH:MM)</option>
+                <option value="cron">Custom Cron (5-field)</option>
                 <option value="interval">Interval (Every N Minutes)</option>
                 <option value="webhook">External Webhook Trigger</option>
+                <option value="event">Event Rule (Gmail / Calendar / Webhook)</option>
               </select>
             </div>
-            <div>
-              <label class="meta" for="makeRoutineValueInput"><strong>Time (HH:MM) or Minutes</strong></label>
-              <input type="text" id="makeRoutineValueInput" value="07:30" placeholder="07:30 or 120" />
+            <div id="makeRoutineValueGroup">
+              <label class="meta" for="makeRoutineValueInput"><strong id="makeRoutineValueLabel">Schedule Value</strong></label>
+              <input type="text" id="makeRoutineValueInput" value="07:30" placeholder="07:30, mon,fri@15:00, 15@09:00, or 0 9 * * 1-5" />
             </div>
             <div>
               <label class="meta" for="makeRoutineRoleSelect"><strong>Execution Role</strong></label>
               <select id="makeRoutineRoleSelect">
-                <option value="coordinator">Coordinator (Synthesize + KB)</option>
+                <option value="coordinator">Project Coordinator</option>
                 <option value="worker">Focused Worker</option>
-                <option value="quant">Quant Specialist Worker</option>
-                <option value="synthesizer">GA / Briefing Synthesizer</option>
               </select>
             </div>
             <div>
@@ -939,18 +949,54 @@
               </select>
             </div>
           </div>
+          <div class="make-event-config hidden" id="makeRoutineEventConfig">
+            <div class="make-form-grid">
+              <div>
+                <label class="meta" for="makeRoutineEventProviderSelect"><strong>Event Source</strong></label>
+                <select id="makeRoutineEventProviderSelect">
+                  <option value="all">Any Ingested Event</option>
+                  <option value="gmail">Gmail Alert</option>
+                  <option value="calendar">Calendar Change</option>
+                  <option value="webhook">Inbound Webhook Source</option>
+                </select>
+              </div>
+              <div>
+                <label class="meta" for="makeRoutineEventSlotSelect"><strong>Workspace Account Slot</strong></label>
+                <select id="makeRoutineEventSlotSelect">
+                  <option value="">Any Account Slot</option>
+                </select>
+              </div>
+              <div>
+                <label class="meta" for="makeRoutineEventQueryInput"><strong>Match Keyword / Subject Filter</strong></label>
+                <input type="text" id="makeRoutineEventQueryInput" maxlength="160" placeholder="e.g. Invoice, Scorecard, or Weekly Standup" />
+              </div>
+            </div>
+          </div>
           <div class="duet-scope-group" id="makeRoutineScopeConnectors">
             <div class="duet-scope-head">
               <strong>Connector Scope (Least-Privilege)</strong>
-              <span class="meta">Leave all unchecked for full tool access, or check allowed connectors.</span>
+              <span class="meta">Leave all unchecked for full tool access, or check allowed connectors &amp; specific MCP servers.</span>
             </div>
             <div class="duet-scope-options">
               <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="kb" /> Local Study KB</label>
               <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="workspace" /> Google Workspace</label>
               <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="web" /> Web Browser</label>
               <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="sandbox" /> Cloud VM &amp; WASM Sandbox</label>
-              <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="mcp" /> MCP Connectors</label>
+              <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="mcp" /> All MCP Connectors</label>
             </div>
+            <div class="duet-scope-options make-mcp-scope-list hidden" id="makeRoutineMcpServersScope"></div>
+          </div>
+          <div class="make-webhook-box hidden" id="makeRoutineWebhookBox">
+            <div class="make-webhook-head">
+              <strong>Webhook Endpoint &amp; Secret</strong>
+              <div class="btns">
+                <button type="button" class="batch-btn" id="makeRoutineWebhookRevealBtn">Reveal Secret</button>
+                <button type="button" class="batch-btn" id="makeRoutineWebhookCopyCurlBtn">Copy curl</button>
+                <button type="button" class="batch-btn" id="makeRoutineWebhookRotateBtn">Rotate Secret</button>
+              </div>
+            </div>
+            <div class="meta tabular make-webhook-url" id="makeRoutineWebhookUrlText">Save the routine to generate a signed webhook URL.</div>
+            <div class="meta tabular hidden" id="makeRoutineWebhookSecretRow">Secret: <code id="makeRoutineWebhookSecretValue"></code></div>
           </div>
           <label class="meta" for="makeRoutinePromptInput"><strong>Autonomous Goal Prompt</strong></label>
           <textarea id="makeRoutinePromptInput" rows="3" placeholder="Instruction executed each time this routine triggers..."></textarea>
@@ -1132,7 +1178,10 @@
           <input type="text" id="makeCreateTitleInput" maxlength="96" placeholder="Deliverable title (optional)" aria-label="Deliverable title" />
           <select id="makeCreateFormatSelect" aria-label="Deliverable output format">
             <option value="auto">Auto Format</option>
-            <option value="markdown">Structured Brief (Markdown)</option>
+            <option value="markdown">Structured Brief (.docx/.md)</option>
+            <option value="slides">Presentation Deck (.pptx)</option>
+            <option value="sheet">Interactive Spreadsheet (.xlsx/.csv)</option>
+            <option value="dashboard">Data Dashboard (KPI &amp; Charts)</option>
             <option value="table">Comparison Matrix (Table)</option>
             <option value="html">Interactive HTML App</option>
             <option value="quiz">Timed Practice Quiz</option>
@@ -1151,7 +1200,7 @@
             <span>Background</span>
           </label>
         </div>
-        <textarea id="makeCreatePromptInput" rows="2" placeholder="Describe what to create — e.g. 'Build an interactive compound interest &amp; instalment visualizer' or 'Compare RBI monetary policy tools in a clean Mains matrix'..." aria-label="Deliverable creation prompt"></textarea>
+        <textarea id="makeCreatePromptInput" rows="2" placeholder="Describe what to create — e.g. 'Build a 6-slide executive deck', 'Create a live formula model', or 'Build an interactive visualizer'..." aria-label="Deliverable creation prompt"></textarea>
         <div class="make-attachments-bar">
           <button type="button" class="batch-btn" id="makeAttachBtn">+ Attach File</button>
           <input type="file" id="makeAttachInput" class="hidden" accept=".txt,.md,.csv,.json,.html,.py,.js,.ts" multiple />
@@ -1174,7 +1223,7 @@
 
       <details class="make-launchers-details" id="makeLaunchersDetails">
         <summary class="make-launchers-summary">
-          <span class="section-title" id="makeLaunchersTitle" style="margin:0;">SBI PO Creation Launchers</span>
+          <span class="section-title" id="makeLaunchersTitle" style="margin:0;">Creation Launchers</span>
           <span class="meta">Expand workflows to run once inline or promote to a scheduled routine in Tasks ▾</span>
         </summary>
         <div class="make-templates-grid" id="makeTemplatesGrid"></div>
@@ -1183,8 +1232,8 @@
       <div class="make-catalog-toolbar" id="makeCatalogToolbar">
         <div class="segmented" id="makeFilterTabs" role="tablist" aria-label="Filter deliverables by type">
           <button type="button" class="seg-btn active" data-make-filter="all" role="tab" aria-selected="true">All</button>
-          <button type="button" class="seg-btn" data-make-filter="html" role="tab" aria-selected="false">HTML &amp; Visuals</button>
-          <button type="button" class="seg-btn" data-make-filter="docs" role="tab" aria-selected="false">Docs &amp; Tables</button>
+          <button type="button" class="seg-btn" data-make-filter="html" role="tab" aria-selected="false">Apps &amp; Charts</button>
+          <button type="button" class="seg-btn" data-make-filter="docs" role="tab" aria-selected="false">Docs, Slides &amp; Sheets</button>
           <button type="button" class="seg-btn" data-make-filter="quiz" role="tab" aria-selected="false">Quizzes</button>
           <button type="button" class="seg-btn" data-make-filter="code" role="tab" aria-selected="false">Code &amp; Tools</button>
           <button type="button" class="seg-btn" data-make-filter="routine" role="tab" aria-selected="false">Routine Outputs</button>
@@ -1227,12 +1276,25 @@
             </div>
             <div class="btns" style="margin-left:auto;">
               <button type="button" class="batch-btn hidden" id="makeViewerOpenThreadBtn">Open Thread</button>
+              <button type="button" class="batch-btn hidden" id="makeViewerCommentsBtn" aria-expanded="false">Comments (0)</button>
+              <button type="button" class="batch-btn hidden" id="makeViewerDocxBtn">.docx</button>
+              <button type="button" class="batch-btn hidden" id="makeViewerPptxBtn">.pptx</button>
+              <button type="button" class="batch-btn hidden" id="makeViewerXlsxBtn">.xlsx</button>
               <button type="button" class="batch-btn hidden" id="makeViewerCsvBtn">Export CSV</button>
               <button type="button" class="batch-btn" id="makeViewerPrintBtn">Print / PDF</button>
               <button type="button" class="batch-btn" id="makeViewerCopyBtn">Copy</button>
               <button type="button" class="batch-btn" id="makeViewerShareBtn">Share</button>
               <button type="button" class="batch-btn" id="makeViewerDownloadBtn">Download</button>
               <button type="button" class="rec-btn hidden" id="makeViewerRemoveBtn">Remove</button>
+            </div>
+          </div>
+
+          <div class="make-share-bar hidden" id="makeShareResultBar" role="status" aria-live="polite">
+            <span class="meta">Shared link:</span>
+            <a id="makeShareResultLink" href="#" target="_blank" rel="noopener"></a>
+            <div class="btns" style="margin-left:auto;">
+              <button type="button" class="batch-btn" id="makeShareCopyBtn">Copy Link</button>
+              <button type="button" class="rec-btn" id="makeShareRevokeBtn">Revoke</button>
             </div>
           </div>
 
@@ -1244,17 +1306,63 @@
             </div>
           </div>
 
+          <div class="make-comments-panel hidden" id="makeCommentsPanel" aria-label="Targeted deliverable comments">
+            <div class="make-comments-head">
+              <strong>Inline Review Comments</strong>
+              <span class="meta">Select any block or slide to anchor targeted edits, then apply open feedback in one click.</span>
+            </div>
+            <div class="make-comments-form">
+              <select id="makeCommentAnchorSelect" aria-label="Comment anchor target"></select>
+              <input type="text" id="makeCommentInput" maxlength="400" placeholder="Add targeted feedback on this section, slide, or table..." aria-label="Comment text" />
+              <button type="button" class="batch-btn" id="makeCommentAddBtn">Add Note</button>
+              <button type="button" class="primary-btn hidden" id="makeCommentRefineBtn">Apply Open Comments</button>
+            </div>
+            <div class="make-comments-list" id="makeCommentsList"></div>
+          </div>
+
           <div class="artifact-viewer make-viewer-body" id="makeViewerBody"></div>
 
           <div class="make-refine-bar hidden" id="makeRefineBar" aria-label="Iterate on deliverable">
+            <div class="make-voice-bar hidden" id="makeVoiceBar" aria-live="polite">
+              <div class="make-voice-head">
+                <div class="tutor-voice-meter" id="makeVoiceMeter"><span></span><span></span><span></span></div>
+                <strong id="makeVoiceStateText">Voice studio idle</strong>
+                <div class="btns" style="margin-left:auto;">
+                  <button type="button" class="batch-btn" id="makeVoiceMuteBtn">Mute</button>
+                  <button type="button" class="primary-btn hidden" id="makeVoiceApplyBtn">Use Transcript in Refine</button>
+                  <button type="button" class="rec-btn" id="makeVoiceStopBtn">End Voice</button>
+                </div>
+              </div>
+              <div class="make-voice-transcript meta" id="makeVoiceTranscript">Speak your edits or questions about this deliverable...</div>
+            </div>
             <div class="make-refine-presets" id="makeRefinePresets" role="group" aria-label="Quick refinement presets"></div>
             <div class="make-refine-row">
-              <input type="text" id="makeRefineInput" maxlength="400" placeholder="Iterate on this deliverable — e.g. 'Add 2 trickier Mains examples' or 'Shorten to a 1-page cheat sheet'..." aria-label="Deliverable refinement instruction" />
+              <button type="button" class="batch-btn" id="makeVoiceBtn" title="Speak changes directly to this deliverable">Voice</button>
+              <input type="text" id="makeRefineInput" maxlength="400" placeholder="Iterate on this deliverable — e.g. 'Add 2 trickier examples' or 'Convert to a slide deck'..." aria-label="Deliverable refinement instruction" />
               <button type="button" class="primary-btn" id="makeRefineSubmitBtn">Iterate</button>
             </div>
           </div>
         </section>
       </div>
+
+      <details class="make-vm-details" id="makeVmDetails">
+        <summary class="make-launchers-summary">
+          <span class="section-title" style="margin:0;">Cloud VM (/workspace) &amp; Browser Runs</span>
+          <span class="meta tabular" id="makeVmSummaryMeta">Inspect persistent Cloud VM files, launch 1-click previews, or take over paused browser runs ▾</span>
+        </summary>
+        <div class="make-vm-body">
+          <div class="make-vm-toolbar">
+            <div class="btns">
+              <button type="button" class="batch-btn" id="makeVmRefreshBtn">Refresh /workspace</button>
+              <button type="button" class="batch-btn" id="makeVmSnapshotBtn">Snapshot VM</button>
+              <button type="button" class="primary-btn hidden" id="makeVmTakeoverBtn">Take Over Browser Run</button>
+            </div>
+            <span class="meta tabular" id="makeVmStatusNotice" role="status" aria-live="polite"></span>
+          </div>
+          <div class="make-vm-browser-strip hidden" id="makeVmBrowserStrip"></div>
+          <div class="make-vm-list" id="makeVmList"></div>
+        </div>
+      </details>
     </section>
 
     <section id="view-studio" class="hidden">
@@ -2325,13 +2433,13 @@
 
   <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Primary mobile navigation">
     <button type="button" class="mobile-nav-btn active" data-mode="home">Home</button>
+    <button type="button" class="mobile-nav-btn" data-mode="make" id="mobileNavMakeBtn">Make</button>
     <button type="button" class="mobile-nav-btn" data-mode="packs">Packs</button>
     <button type="button" class="mobile-nav-btn" data-mode="studio">Studio</button>
     <button type="button" class="mobile-nav-btn" id="mobileNavMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="navMoreMenu">More &#9662;</button>
   </nav>
 
   <div class="nav-more-menu hidden" id="navMoreMenu" role="menu" aria-label="Additional study tools">
-    <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="make" id="mobileNavMakeBtn" role="menuitem">Make</button>
     <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="tasks" id="mobileNavTasksBtn" role="menuitem">Tasks</button>
     <button type="button" class="nav-more-item" data-mode="search" role="menuitem">Search</button>
     <button type="button" class="nav-more-item" data-mode="semantic" role="menuitem">Clusters</button>

@@ -275,6 +275,7 @@ async function openCdpBrowser(
 
   const spawnOpts = {
     stdio: ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
   };
   const uid = Number(process.env.AIKB_BROWSER_UID);
   const gid = Number(process.env.AIKB_BROWSER_GID);
@@ -388,12 +389,31 @@ async function openCdpBrowser(
     try {
       ws.close();
     } catch {}
-    try {
-      proc.kill('SIGKILL');
-    } catch {}
+    if (proc.exitCode === null) {
+      await new Promise(resolve => {
+        const t = setTimeout(resolve, 600);
+        proc.once('exit', () => {
+          clearTimeout(t);
+          resolve();
+        });
+        try {
+          if (process.platform !== 'win32' && proc.pid) {
+            process.kill(-proc.pid, 'SIGKILL');
+          } else {
+            proc.kill('SIGKILL');
+          }
+        } catch {
+          try {
+            proc.kill('SIGKILL');
+          } catch {}
+          clearTimeout(t);
+          resolve();
+        }
+      });
+    }
     if (!persistent) {
       try {
-        fs.rmSync(userDataDir, { recursive: true, force: true });
+        fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       } catch {}
     }
   };

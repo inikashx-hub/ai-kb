@@ -195,6 +195,23 @@ import {
   extractMarkdownTableToCsv,
   buildPrintableDeliverableHtml,
   extractStreamingDeliverablePreview,
+  parseSlideDeck,
+  serializeSlideDeck,
+  columnIndexToLetters,
+  parseSheetData,
+  serializeSheetData,
+  evaluateSheetFormulas,
+  sheetToCsv,
+  parseDashboardData,
+  extractDeliverableBlocks,
+  normalizeDeliverableComments,
+  addDeliverableComment,
+  toggleResolveDeliverableComment,
+  deleteDeliverableComment,
+  buildCommentGroundedRefinePrompt,
+  buildDocxBytes,
+  buildXlsxBytes,
+  buildPptxBytes,
 } from "./lib/make-studio-core.mjs";
 import {
   normalizeMcpProtocolProfile,
@@ -219,6 +236,9 @@ import {
 import {
   ROUTINE_TEMPLATES,
   getPackRoutineTemplates,
+  getPackRoutineRoles,
+  parseNaturalLanguageSchedule,
+  normalizeRoutineEventSource,
   normalizeRoutineRecord,
   normalizeAllowedConnectors,
   validateEditedToolArgs,
@@ -1742,7 +1762,7 @@ function renderTopbarMoreMenu() {
   }
   if (mobileBtn) {
     mobileBtn.setAttribute("aria-expanded", navMoreOpen ? "true" : "false");
-    mobileBtn.classList.toggle("active", activeMode === "make" || activeMode === "tasks" || SECONDARY_NAV_MODES.has(activeMode) || advancedInspectorOpen);
+    mobileBtn.classList.toggle("active", activeMode === "tasks" || SECONDARY_NAV_MODES.has(activeMode) || advancedInspectorOpen);
   }
   menu.querySelectorAll(".nav-more-item[data-mode]").forEach(item => {
     item.classList.toggle("active", item.dataset.mode === activeMode);
@@ -2008,7 +2028,9 @@ function switchMode(mode, opts = {}) {
   }
   syncContextBackButtons();
   if (normalized !== "studio") stopStudioTimers();
-  if (normalized !== "home" && tutorVoiceActive) void stopTutorVoiceSession({ commitPending: true });
+  if (tutorVoiceActive && ((tutorVoiceSurface === "home" && normalized !== "home") || (tutorVoiceSurface === "make" && normalized !== "make"))) {
+    void stopTutorVoiceSession({ commitPending: tutorVoiceSurface === "home" });
+  }
   renderProactiveNudgeBar();
   if (normalized === "home") initAndRenderTutor();
   if (normalized === "tasks") initAndRenderTasks();
@@ -6235,7 +6257,11 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     routinesUrl: `${base}/routines`,
     routineItemUrl: id => `${base}/routines/${encodeURIComponent(id)}`,
     routineRunUrl: id => `${base}/routines/${encodeURIComponent(id)}/run`,
+    routineWebhookSecretUrl: id => `${base}/routines/${encodeURIComponent(id)}/webhook-secret`,
+    routineWebhookRotateUrl: id => `${base}/routines/${encodeURIComponent(id)}/webhook-secret/rotate`,
     webhookUrl: id => `${base}/webhooks/${encodeURIComponent(id)}`,
+    sharesUrl: `${base}/shares`,
+    shareDeleteUrl: token => `${base}/shares/${encodeURIComponent(token)}`,
     outboxUrl: `${base}/outbox`,
     outboxReadUrl: id => `${base}/outbox/${encodeURIComponent(id)}/read`,
     outboxDismissUrl: id => `${base}/outbox/${encodeURIComponent(id)}/dismiss`,
@@ -8514,6 +8540,7 @@ async function loadMcpConnectors({ quiet = true } = {}) {
     if (!quiet) mcpLoadError = err?.message || "Failed to load MCP connectors.";
   }
   renderMcpSection();
+  if (typeof renderMakeRoutineDynamicOptions === "function") renderMakeRoutineDynamicOptions();
   if (tutorLibraryOpen) renderTutorLibraryHub();
   return mcpConnectors;
 }
@@ -10692,12 +10719,12 @@ function renderTutorSharePopover() {
 
 async function createEdgeShareLink() {
   const noticeEl = document.getElementById("tutorShareNotice");
-  const endpoints = getEdgeEndpoints();
+  const endpoints = getUnifiedEdgeEndpoints();
   if (!isEdgeAuthActive() || !endpoints?.sharesUrl) {
     if (noticeEl) {
       noticeEl.dataset.customNotice = "1";
       noticeEl.className = "meta err-txt";
-      noticeEl.textContent = "Sign in with a Cloudflare Worker URL configured to create a public /s/ share link.";
+      noticeEl.textContent = "Sign in first to create a public /s/ share link.";
     }
     return;
   }
@@ -10751,7 +10778,7 @@ async function createEdgeShareLink() {
 async function revokeEdgeShareLink() {
   if (!edgeLastShare?.token) return;
   const noticeEl = document.getElementById("tutorShareNotice");
-  const endpoints = getEdgeEndpoints();
+  const endpoints = getUnifiedEdgeEndpoints();
   if (!edgeWorkspaceUnlocked || !endpoints?.shareDeleteUrl) return;
   try {
     const res = await edgeFetchJson(endpoints.shareDeleteUrl(edgeLastShare.token), { method: "DELETE" });
@@ -19462,6 +19489,8 @@ function initAndRenderTutor() {
 // =========================================================================
 let tutorVoiceActive = false;
 let tutorVoiceMuted = false;
+let tutorVoiceSurface = "home"; // "home" | "make"
+let makeVoiceLastTranscript = "";
 let tutorVoiceThreadId = "";
 let tutorVoiceWs = null;
 let tutorVoiceEngine = ""; // "server" | "browser"
@@ -19473,26 +19502,54 @@ let tutorVoiceInBuf = "";
 let tutorVoiceOutBuf = "";
 
 function renderTutorVoiceUiState({ stateText = "", toolText = "", transcriptText = "" } = {}) {
+  const isHomeActive = tutorVoiceActive && tutorVoiceSurface === "home";
+  const isMakeActive = tutorVoiceActive && tutorVoiceSurface === "make";
+
   const bar = document.getElementById("tutorVoiceBar");
   const btn = document.getElementById("tutorVoiceBtn");
   const muteBtn = document.getElementById("tutorVoiceMuteBtn");
   const stateEl = document.getElementById("tutorVoiceStateText");
   const toolEl = document.getElementById("tutorVoiceToolText");
   const trEl = document.getElementById("tutorVoiceTranscript");
-  if (bar) bar.classList.toggle("hidden", !tutorVoiceActive);
+  if (bar) bar.classList.toggle("hidden", !isHomeActive);
   if (btn) {
-    btn.setAttribute("aria-pressed", tutorVoiceActive ? "true" : "false");
-    btn.classList.toggle("good-btn", tutorVoiceActive);
-    btn.classList.toggle("batch-btn", !tutorVoiceActive);
-    btn.textContent = tutorVoiceActive ? "Voice On" : "Voice";
+    btn.setAttribute("aria-pressed", isHomeActive ? "true" : "false");
+    btn.classList.toggle("good-btn", isHomeActive);
+    btn.classList.toggle("batch-btn", !isHomeActive);
+    btn.textContent = isHomeActive ? "Voice On" : "Voice";
   }
-  if (muteBtn) {
+  if (muteBtn && isHomeActive) {
     muteBtn.setAttribute("aria-pressed", tutorVoiceMuted ? "true" : "false");
     muteBtn.textContent = tutorVoiceMuted ? "Unmute Mic" : "Mute Mic";
   }
-  if (stateText && stateEl) stateEl.textContent = stateText;
-  if (toolText !== undefined && toolEl) toolEl.textContent = toolText;
-  if (transcriptText && trEl) trEl.textContent = transcriptText;
+  if (isHomeActive) {
+    if (stateText && stateEl) stateEl.textContent = stateText;
+    if (toolText !== undefined && toolEl) toolEl.textContent = toolText;
+    if (transcriptText && trEl) trEl.textContent = transcriptText;
+  }
+
+  const mBar = document.getElementById("makeVoiceBar");
+  const mBtn = document.getElementById("makeVoiceBtn");
+  const mMuteBtn = document.getElementById("makeVoiceMuteBtn");
+  const mStateEl = document.getElementById("makeVoiceStateText");
+  const mTrEl = document.getElementById("makeVoiceTranscript");
+  const mApplyBtn = document.getElementById("makeVoiceApplyBtn");
+  if (mBar) mBar.classList.toggle("hidden", !isMakeActive);
+  if (mBtn) {
+    mBtn.setAttribute("aria-pressed", isMakeActive ? "true" : "false");
+    mBtn.classList.toggle("good-btn", isMakeActive);
+    mBtn.classList.toggle("batch-btn", !isMakeActive);
+    mBtn.textContent = isMakeActive ? "Voice On" : "Voice";
+  }
+  if (mMuteBtn && isMakeActive) {
+    mMuteBtn.setAttribute("aria-pressed", tutorVoiceMuted ? "true" : "false");
+    mMuteBtn.textContent = tutorVoiceMuted ? "Unmute" : "Mute";
+  }
+  if (isMakeActive) {
+    if (stateText && mStateEl) mStateEl.textContent = stateText;
+    if (transcriptText && mTrEl) mTrEl.textContent = transcriptText;
+    if (mApplyBtn) mApplyBtn.classList.toggle("hidden", !makeVoiceLastTranscript.trim());
+  }
 }
 
 function commitTutorVoiceTurn() {
@@ -19501,6 +19558,14 @@ function commitTutorVoiceTurn() {
   tutorVoiceInBuf = "";
   tutorVoiceOutBuf = "";
   if (!userText && !modelText) return;
+  if (tutorVoiceSurface === "make") {
+    if (userText) {
+      makeVoiceLastTranscript = userText;
+      const mApplyBtn = document.getElementById("makeVoiceApplyBtn");
+      if (mApplyBtn) mApplyBtn.classList.remove("hidden");
+    }
+    return;
+  }
   const threads = loadProjectThreads();
   const th = threads.find(t => t.id === tutorVoiceThreadId) || threads.find(t => t.id === getTutorThreadsState().activeId);
   if (!th) return;
@@ -19542,8 +19607,16 @@ async function initTutorVoiceMic(targetSampleRate = 16000) {
       peak = Math.max(peak, Math.abs(s));
       i16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
     }
+    const pct = Math.min(100, Math.round(peak * 180));
     const meter = document.getElementById("tutorVoiceMeter");
-    if (meter) meter.style.width = `${Math.min(100, Math.round(peak * 180))}%`;
+    if (meter) meter.style.width = `${pct}%`;
+    const mBars = document.querySelectorAll("#makeVoiceMeter span");
+    if (mBars.length) {
+      const baseH = 4 + Math.round((pct / 100) * 12);
+      mBars.forEach((b, idx) => {
+        b.style.height = `${Math.max(4, idx === 1 ? baseH : Math.round(baseH * 0.72))}px`;
+      });
+    }
     const u8 = new Uint8Array(i16.buffer);
     const chunks = [];
     for (let i = 0; i < u8.length; i += 4096) {
@@ -19563,6 +19636,9 @@ function toggleTutorVoiceMute() {
   tutorVoiceMuted = !tutorVoiceMuted;
   const meter = document.getElementById("tutorVoiceMeter");
   if (tutorVoiceMuted && meter) meter.style.width = "0%";
+  if (tutorVoiceMuted) {
+    document.querySelectorAll("#makeVoiceMeter span").forEach(b => { b.style.height = "4px"; });
+  }
   if (tutorVoiceMuted && tutorVoiceWs && tutorVoiceWs.readyState === WebSocket.OPEN) {
     if (tutorVoiceEngine === "browser") tutorVoiceWs.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
     else tutorVoiceWs.send(JSON.stringify({ type: "audioStreamEnd" }));
@@ -19588,37 +19664,69 @@ async function stopTutorVoiceSession({ commitPending = true } = {}) {
   }
   const meter = document.getElementById("tutorVoiceMeter");
   if (meter) meter.style.width = "0%";
+  document.querySelectorAll("#makeVoiceMeter span").forEach(b => { b.style.height = "4px"; });
   renderTutorVoiceUiState();
 }
 
+async function startMakeVoiceSession(cur = null) {
+  if (tutorVoiceActive) {
+    await stopTutorVoiceSession({ commitPending: tutorVoiceSurface === "home" });
+  }
+  const deliverable = cur || getCurrentMakeCatalog().byId.get(makeSelectedArtifactId) || null;
+  if (!deliverable) {
+    setMakeNotice("makeGlobalNotice", "Select or create a deliverable first to start Make Voice.", "err");
+    return;
+  }
+  tutorVoiceSurface = "make";
+  makeVoiceLastTranscript = "";
+  const activePack = getActiveDomainPack();
+  await launchVoiceConnection({
+    title: `Make Deliverable: ${deliverable.title || "Untitled"}`,
+    topicScope: "",
+    memory: loadProjectMemory(),
+    historySummary: `Active Format: ${deliverable.type}\nDeliverable Excerpt:\n${String(deliverable.content || "").slice(0, 1400)}`,
+    voicePrompt: `You are collaborating in Make Studio on the "${deliverable.title}" (${deliverable.type}) deliverable for ${activePack.name}. Answer concisely and propose direct edits or feedback.`,
+    initMsg: `Voice ready (${deliverable.title}). Speak questions or edits you want applied.`,
+  });
+}
+
 async function startTutorVoiceSession() {
-  if (tutorVoiceActive) return;
+  if (tutorVoiceActive) {
+    await stopTutorVoiceSession({ commitPending: true });
+  }
   const { threads, activeId } = getTutorThreadsState();
   const thread = threads.find(t => t.id === activeId) || threads[0];
   if (!thread) return;
 
-  tutorVoiceActive = true;
-  tutorVoiceMuted = false;
+  tutorVoiceSurface = "home";
   tutorVoiceThreadId = thread.id;
-  tutorVoiceInBuf = "";
-  tutorVoiceOutBuf = "";
-
   const activePack = getActiveDomainPack();
   const recentNodes = getActiveThreadNodes(thread).slice(-4);
   const historySummary = recentNodes
     .map(n => `${n.role === "user" ? "User" : "Coordinator"}: ${String(n.text || "").slice(0, 320)}`)
     .join("\n");
-  const threadContext = {
+  await launchVoiceConnection({
     title: thread.title || `${activePack.shortLabel || activePack.name} Thread`,
     topicScope: thread.topicScope || "",
     memory: loadProjectMemory(),
     historySummary,
-  };
+    voicePrompt: activePack.persona?.voicePrompt || `You are the ${activePack.name} Coordinator in Voice-in-Chat mode.`,
+    initMsg: "Speak naturally — answers use your active thread & 5-layer KB tools.",
+  });
+}
+
+async function launchVoiceConnection(threadContext) {
+  tutorVoiceActive = true;
+  tutorVoiceMuted = false;
+  tutorVoiceInBuf = "";
+  tutorVoiceOutBuf = "";
+
+  const activePack = getActiveDomainPack();
 
   renderTutorVoiceUiState({
-    stateText: "Connecting Voice-in-Chat...",
-    toolText: thread.topicScope ? `Scope: ${thread.topicScope}` : "5-Layer KB tools active",
-    transcriptText: "Preparing bidirectional audio + thread context...",
+    stateText: "Connecting Voice...",
+    toolText: threadContext.topicScope ? `Scope: ${threadContext.topicScope}` : "5-Layer KB tools active",
+    transcriptText: threadContext.initMsg || "Preparing bidirectional audio + context...",
   });
 
   const browserKeys = loadBrowserKeyPool();
@@ -19644,11 +19752,11 @@ async function startTutorVoiceSession() {
           systemInstruction: {
             parts: [{
               text: [
-                activePack.persona?.voicePrompt || `You are the ${activePack.name} Coordinator in Voice-in-Chat mode.`,
-                `Thread: ${threadContext.title}.`,
+                threadContext.voicePrompt || activePack.persona?.voicePrompt || `You are the ${activePack.name} Coordinator in Voice mode.`,
+                `Context: ${threadContext.title}.`,
                 threadContext.topicScope ? `Topic Scope: ${threadContext.topicScope}.` : "",
                 threadContext.memory ? `Shared Workspace Memory:\n${threadContext.memory.slice(0, 1200)}` : "",
-                threadContext.historySummary ? `Recent Conversation:\n${threadContext.historySummary}` : "",
+                threadContext.historySummary ? `Recent Context:\n${threadContext.historySummary}` : "",
               ].filter(Boolean).join("\n"),
             }],
           },
@@ -19664,12 +19772,12 @@ async function startTutorVoiceSession() {
           await initTutorVoiceMic(16000);
           renderTutorVoiceUiState({
             stateText: "Listening — speak naturally...",
-            transcriptText: `Voice connected (Browser Gemini Live · ${activePack.shortLabel || activePack.name}). Ask your question aloud.`,
+            transcriptText: `Voice connected (Browser Gemini Live · ${activePack.shortLabel || activePack.name}).`,
           });
         } catch (err) {
           renderTutorVoiceUiState({
             stateText: "Microphone unavailable",
-            transcriptText: err?.message || "Check microphone permission to use Voice-in-Chat.",
+            transcriptText: err?.message || "Check microphone permission to use Voice.",
           });
         }
         return;
@@ -19681,7 +19789,7 @@ async function startTutorVoiceSession() {
           renderTutorVoiceUiState({ toolText: `Tool: ${fc.name}` });
           const exec = await executeBrowserKbTool(fc.name, fc.args || {}, {
             citedSources: [],
-            topicScope: thread.topicScope || "",
+            topicScope: threadContext.topicScope || "",
             defaultIntent: "tutor",
             filterEnabled: false,
           });
@@ -19700,7 +19808,10 @@ async function startTutorVoiceSession() {
       const sc = msg.serverContent;
       if (!sc) return;
       if (sc.interrupted) clearPlayQueue();
-      if (sc.inputTranscription?.text) tutorVoiceInBuf += sc.inputTranscription.text;
+      if (sc.inputTranscription?.text) {
+        tutorVoiceInBuf += sc.inputTranscription.text;
+        if (tutorVoiceSurface === "make") makeVoiceLastTranscript = tutorVoiceInBuf.trim();
+      }
       if (sc.outputTranscription?.text) tutorVoiceOutBuf += sc.outputTranscription.text;
       for (const part of sc.modelTurn?.parts || []) {
         if (part.inlineData?.data) playPcmChunkStream(part.inlineData.data, 24000);
@@ -19708,7 +19819,7 @@ async function startTutorVoiceSession() {
       }
       const preview = [
         tutorVoiceInBuf ? `You: ${tutorVoiceInBuf}` : "",
-        tutorVoiceOutBuf ? `Tutor: ${tutorVoiceOutBuf}` : "",
+        tutorVoiceOutBuf ? `Assistant: ${tutorVoiceOutBuf}` : "",
       ].filter(Boolean).join("\n");
       if (preview) renderTutorVoiceUiState({ transcriptText: preview });
       if (sc.turnComplete || sc.interactionStatus === "IDLE") {
@@ -19772,13 +19883,16 @@ async function startTutorVoiceSession() {
     if (msg.type === "toolEvent") {
       renderTutorVoiceUiState({ toolText: `${msg.name}: ${msg.summary || msg.status}` });
     }
-    if (msg.type === "inputTranscript" && msg.text) tutorVoiceInBuf += msg.text;
+    if (msg.type === "inputTranscript" && msg.text) {
+      tutorVoiceInBuf += msg.text;
+      if (tutorVoiceSurface === "make") makeVoiceLastTranscript = tutorVoiceInBuf.trim();
+    }
     if (msg.type === "outputTranscript" && msg.text) tutorVoiceOutBuf += msg.text;
     if (msg.type === "text" && msg.text) tutorVoiceOutBuf += msg.text;
     if (msg.type === "audio" && msg.data) playPcmChunkStream(msg.data, 24000);
     const preview = [
       tutorVoiceInBuf ? `You: ${tutorVoiceInBuf}` : "",
-      tutorVoiceOutBuf ? `Tutor: ${tutorVoiceOutBuf}` : "",
+      tutorVoiceOutBuf ? `Assistant: ${tutorVoiceOutBuf}` : "",
     ].filter(Boolean).join("\n");
     if (preview) renderTutorVoiceUiState({ transcriptText: preview });
     if (msg.type === "status" && (msg.interactionStatus === "IDLE" || msg.turnComplete)) {
@@ -20432,10 +20546,12 @@ function renderTasksView() {
               <div class="duet-card-meta-line tabular">${Number(f.sizeBytes ?? f.bytes ?? 0)} B${f.updatedAt ? ` · ${escapeHtml(String(f.updatedAt).slice(0, 16).replace("T", " "))}` : ""}</div>
             </div>
             <div class="btns">
+              <button type="button" class="primary-btn" data-role="open-make">Open in Make</button>
               <button type="button" class="batch-btn" data-role="preview">${isPreviewed ? "Hide" : "Inspect"}</button>
             </div>
           </div>
           ${isPreviewed ? `<pre class="sandbox-runner-pre" style="margin-top:8px;">${escapeHtml(tasksWorkspacePreview.content)}</pre>` : ""}`;
+        card.querySelector('[data-role="open-make"]').onclick = () => void openWorkspaceFileInMake(f.path);
         card.querySelector('[data-role="preview"]').onclick = () => {
           if (isPreviewed) {
             tasksWorkspacePreview = null;
@@ -20566,7 +20682,7 @@ function renderTasksView() {
         const timeStr = formatNotificationTimeLabel(item.createdAt) || String(item.createdAt || "").slice(0, 16).replace("T", " ");
         const showPreview = item.contentPreview && item.contentPreview.trim() && item.contentPreview.trim() !== item.summary.trim();
         const artifactHtml = Array.isArray(item.artifacts) && item.artifacts.length
-          ? `<div class="duet-card-meta-line">${item.artifacts.map(a => `<span class="meta-tag">${escapeHtml(a.title || a.type || "Artifact")}</span>`).join("")}</div>`
+          ? `<div class="duet-card-meta-line">${item.artifacts.map((a, aIdx) => `<button type="button" class="meta-tag make-outbox-art-btn" data-art-idx="${aIdx}" title="Open this deliverable directly in Make">${escapeHtml(a.title || a.type || "Artifact")} (${escapeHtml(String(a.type || "md").toUpperCase())}) ↗</button>`).join("")}</div>`
           : "";
         card.innerHTML = `
           <div class="row" style="align-items:flex-start;">
@@ -20584,6 +20700,9 @@ function renderTasksView() {
             </div>
             <div class="btns" data-role="actions"></div>
           </div>`;
+        card.querySelectorAll(".make-outbox-art-btn").forEach(btn => {
+          btn.onclick = () => openMakeDeliverableFromOutbox(item, Number(btn.dataset.artIdx || 0));
+        });
         const actions = card.querySelector('[data-role="actions"]');
         if (item.status === "unread" && endpoints?.outboxReadUrl) {
           const readBtn = document.createElement("button");
@@ -22501,6 +22620,23 @@ let makeStreamPinnedToCanvas = false;
 let makeCanvasRuntimeError = null;
 let makeStreamRenderTimer = null;
 
+// Interactive Studio Editing, Comments, Cloud VM & Webhook Secret State
+const MAKE_COMMENTS_KEY = "aikb_make_comments_v1";
+let makeRoutineWebhookSecretCache = new Map();
+let makeActiveSlideIndex = 0;
+let makeSlideEditOpen = false;
+let makeSheetSelectedCell = { row: 0, col: 0 };
+let makeSheetEditingCell = false;
+let makeSheetDraft = null;
+let makeDashEditOpen = false;
+let makeEditingMdBlockIdx = -1;
+let makeCommentsOpen = false;
+let makeSelectedCommentAnchorId = "";
+let makeVmFiles = [];
+let makeVmLease = null;
+let makeVmPausedRun = null;
+let makeVmLoading = false;
+
 let makeRunState = {
   status: "idle",
   threadId: "",
@@ -22514,6 +22650,41 @@ let makeRunState = {
   lineage: null,
   lastPromptPayload: null,
 };
+
+function getMakeCommentsMap() {
+  try {
+    const parsed = JSON.parse(safeGet(MAKE_COMMENTS_KEY) || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getDeliverableCommentGroupKey(cur = null, curGroup = null) {
+  if (curGroup?.groupId) return String(curGroup.groupId);
+  if (cur?.artifactKey) return `key:${String(cur.artifactKey).toLowerCase()}`;
+  if (cur?.parentGroupId) return String(cur.parentGroupId);
+  if (cur?.id) return String(cur.id);
+  return "";
+}
+
+function getDeliverableComments(groupKey = "") {
+  if (!groupKey) return [];
+  const all = getMakeCommentsMap();
+  return normalizeDeliverableComments(all[groupKey] || []);
+}
+
+function setDeliverableComments(groupKey = "", comments = []) {
+  if (!groupKey) return;
+  const all = getMakeCommentsMap();
+  const norm = normalizeDeliverableComments(comments);
+  if (norm.length) {
+    all[groupKey] = norm;
+  } else {
+    delete all[groupKey];
+  }
+  safeSet(MAKE_COMMENTS_KEY, JSON.stringify(all));
+}
 
 function clearMakeUndoBanner() {
   if (makeUndoTimer) {
@@ -22581,8 +22752,106 @@ function setMakeNotice(elId, msg = "", kind = "info") {
   el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
 }
 
+function renderMakeRoutineDynamicOptions() {
+  const pack = getActiveDomainPack();
+
+  // 1. Execution Role options from active Domain Pack (domain-neutral)
+  const roleSel = document.getElementById("makeRoutineRoleSelect");
+  if (roleSel) {
+    const prevVal = roleSel.value;
+    const roles = getPackRoutineRoles(pack);
+    roleSel.innerHTML = "";
+    roles.forEach(r => {
+      const opt = document.createElement("option");
+      opt.value = r.id;
+      opt.textContent = r.label;
+      roleSel.appendChild(opt);
+    });
+    if (prevVal && roles.some(r => r.id === prevVal)) {
+      roleSel.value = prevVal;
+    }
+  }
+
+  // 2. Event Source Workspace Slot selector
+  const slotSel = document.getElementById("makeRoutineEventSlotSelect");
+  if (slotSel) {
+    const prevSlot = slotSel.value;
+    const slots = Array.isArray(pack?.workspaceSlots) ? pack.workspaceSlots : [];
+    slotSel.innerHTML = `<option value="">Any Account Slot</option>`;
+    slots.forEach(s => {
+      const id = String(s?.id || "").trim().toLowerCase();
+      if (!id) return;
+      const opt = document.createElement("option");
+      opt.value = id;
+      opt.textContent = s.label || s.shortLabel || id;
+      slotSel.appendChild(opt);
+    });
+    if (prevSlot && Array.from(slotSel.options).some(o => o.value === prevSlot)) {
+      slotSel.value = prevSlot;
+    }
+  }
+
+  // 3. Topic Scope options
+  const scopeSel = document.getElementById("makeRoutineScopeSelect");
+  if (scopeSel) {
+    const prevScope = scopeSel.value;
+    scopeSel.innerHTML = `<option value="">Auto-Retrieve All Topics</option>`;
+    (DATA.topics || []).forEach(t => {
+      const opt = document.createElement("option");
+      opt.value = t.topic_key;
+      opt.textContent = `${t.subject}: ${t.title}`;
+      scopeSel.appendChild(opt);
+    });
+    if (prevScope && Array.from(scopeSel.options).some(o => o.value === prevScope)) {
+      scopeSel.value = prevScope;
+    }
+  }
+
+  // 4. Granular MCP Server checkboxes (mcp:<serverId>)
+  const mcpRoot = document.getElementById("makeRoutineMcpServersScope");
+  if (mcpRoot) {
+    const prevChecked = new Set(
+      Array.from(mcpRoot.querySelectorAll('input[name="makeRoutineMcpServer"]:checked')).map(el => el.value)
+    );
+    const list = Array.isArray(mcpConnectors) ? mcpConnectors : [];
+    mcpRoot.innerHTML = "";
+    mcpRoot.classList.toggle("hidden", list.length === 0);
+    if (list.length > 0) {
+      const lbl = document.createElement("span");
+      lbl.className = "meta";
+      lbl.style.fontWeight = "600";
+      lbl.textContent = "Specific MCP Servers:";
+      mcpRoot.appendChild(lbl);
+      list.forEach(conn => {
+        const val = `mcp:${conn.id}`;
+        const wrap = document.createElement("label");
+        wrap.className = "duet-scope-option";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.name = "makeRoutineMcpServer";
+        cb.value = val;
+        cb.checked = prevChecked.has(val);
+        cb.onchange = () => {
+          if (cb.checked) {
+            const broadMcp = document.querySelector('#makeRoutineScopeConnectors input[name="makeRoutineConnector"][value="mcp"]');
+            if (broadMcp) broadMcp.checked = false;
+          }
+        };
+        const span = document.createElement("span");
+        span.textContent = conn.label || conn.id;
+        wrap.appendChild(cb);
+        wrap.appendChild(span);
+        mcpRoot.appendChild(wrap);
+      });
+    }
+  }
+}
+
 function getSelectedMakeConnectors() {
-  const checked = Array.from(document.querySelectorAll('#makeRoutineScopeConnectors input[name="makeRoutineConnector"]:checked'))
+  const checked = [
+    ...Array.from(document.querySelectorAll('#makeRoutineScopeConnectors input[name="makeRoutineConnector"]:checked')),
+    ...Array.from(document.querySelectorAll('#makeRoutineMcpServersScope input[name="makeRoutineMcpServer"]:checked')),
+  ]
     .map(el => String(el.value || "").trim())
     .filter(Boolean);
   return normalizeAllowedConnectors(checked);
@@ -22591,38 +22860,192 @@ function getSelectedMakeConnectors() {
 function setMakeConnectorCheckboxes(allowedConnectors = []) {
   const scope = normalizeAllowedConnectors(allowedConnectors);
   const unrestricted = !scope.length || scope.includes("*");
+  const hasWildcardMcp = scope.includes("mcp");
   document.querySelectorAll('#makeRoutineScopeConnectors input[name="makeRoutineConnector"]').forEach(el => {
     const val = String(el.value || "").toLowerCase();
     if (unrestricted) {
       el.checked = false;
     } else if (val === "mcp") {
-      el.checked = scope.some(s => s === "mcp" || s.startsWith("mcp:"));
+      el.checked = hasWildcardMcp;
     } else {
       el.checked = scope.includes(val);
     }
   });
+  document.querySelectorAll('#makeRoutineMcpServersScope input[name="makeRoutineMcpServer"]').forEach(el => {
+    const val = String(el.value || "").toLowerCase();
+    el.checked = !unrestricted && !hasWildcardMcp && scope.includes(val);
+  });
+}
+
+function syncMakeRoutineScheduleFields() {
+  const kind = document.getElementById("makeRoutineKindSelect")?.value || "daily";
+  const valGroup = document.getElementById("makeRoutineValueGroup");
+  const valLbl = document.getElementById("makeRoutineValueLabel");
+  const valInp = document.getElementById("makeRoutineValueInput");
+  const eventBox = document.getElementById("makeRoutineEventConfig");
+  const webhookBox = document.getElementById("makeRoutineWebhookBox");
+  const whUrlEl = document.getElementById("makeRoutineWebhookUrlText");
+  const whSecretRow = document.getElementById("makeRoutineWebhookSecretRow");
+  const whSecretVal = document.getElementById("makeRoutineWebhookSecretValue");
+  const whRevealBtn = document.getElementById("makeRoutineWebhookRevealBtn");
+  const whCopyCurlBtn = document.getElementById("makeRoutineWebhookCopyCurlBtn");
+  const whRotateBtn = document.getElementById("makeRoutineWebhookRotateBtn");
+
+  const hideValue = kind === "webhook" || kind === "event";
+  if (valGroup) valGroup.classList.toggle("hidden", hideValue);
+  if (eventBox) eventBox.classList.toggle("hidden", kind !== "event");
+  if (webhookBox) webhookBox.classList.toggle("hidden", kind !== "webhook");
+
+  if (valLbl && valInp) {
+    if (kind === "daily") {
+      valLbl.textContent = "Daily Time (HH:MM)";
+      valInp.placeholder = "07:30";
+      if (!/^\d{1,2}:\d{2}$/.test(valInp.value.trim())) valInp.value = "07:30";
+    } else if (kind === "weekly") {
+      valLbl.textContent = "Weekly (Days @ HH:MM)";
+      valInp.placeholder = "mon,wed,fri@15:00";
+      if (!valInp.value.includes("@") || /^\d{1,2}@/.test(valInp.value.trim())) valInp.value = "fri@15:00";
+    } else if (kind === "monthly") {
+      valLbl.textContent = "Monthly (Day @ HH:MM)";
+      valInp.placeholder = "1@09:00";
+      if (!/^\d{1,2}@\d{1,2}:\d{2}$/.test(valInp.value.trim())) valInp.value = "1@09:00";
+    } else if (kind === "cron") {
+      valLbl.textContent = "Cron Expression (5 fields)";
+      valInp.placeholder = "0 9 * * 1-5";
+      if (valInp.value.trim().split(/\s+/).length !== 5) valInp.value = "0 9 * * 1-5";
+    } else if (kind === "interval") {
+      valLbl.textContent = "Interval (Minutes)";
+      valInp.placeholder = "90";
+      if (!/^\d+$/.test(valInp.value.trim())) valInp.value = "90";
+    }
+  }
+
+  if (kind === "webhook") {
+    const endpoints = getUnifiedEdgeEndpoints();
+    const hasSavedId = Boolean(makeEditingId);
+    const fullUrl = hasSavedId && endpoints?.webhookUrl ? endpoints.webhookUrl(makeEditingId) : "";
+    if (whUrlEl) {
+      whUrlEl.textContent = fullUrl
+        ? `POST ${fullUrl}`
+        : "Save the routine first to generate a signed webhook endpoint and bearer secret.";
+    }
+    [whRevealBtn, whCopyCurlBtn, whRotateBtn].forEach(b => {
+      if (b) b.disabled = !hasSavedId;
+    });
+    const cachedSec = hasSavedId ? makeRoutineWebhookSecretCache.get(makeEditingId) || "" : "";
+    if (whSecretRow && whSecretVal) {
+      if (cachedSec) {
+        whSecretVal.textContent = cachedSec;
+        whSecretRow.classList.remove("hidden");
+      } else {
+        whSecretVal.textContent = "";
+        whSecretRow.classList.add("hidden");
+      }
+    }
+  }
+}
+
+function applyMakeNaturalLanguageSchedule() {
+  const inp = document.getElementById("makeRoutineNlInput");
+  const statusEl = document.getElementById("makeRoutineNlStatus");
+  if (!inp) return;
+  const parsed = parseNaturalLanguageSchedule(inp.value);
+  if (!parsed.ok) {
+    if (statusEl) {
+      statusEl.textContent = parsed.error || "Could not parse schedule.";
+      statusEl.className = "meta err-txt";
+    }
+    return;
+  }
+  const kindSel = document.getElementById("makeRoutineKindSelect");
+  const valInp = document.getElementById("makeRoutineValueInput");
+  if (kindSel) kindSel.value = parsed.scheduleKind;
+  if (valInp && parsed.scheduleValue !== undefined && parsed.scheduleValue !== "") {
+    valInp.value = parsed.scheduleValue;
+  }
+  syncMakeRoutineScheduleFields();
+  if (statusEl) {
+    statusEl.textContent = `Applied: ${parsed.summary}`;
+    statusEl.className = "meta ok-txt";
+  }
+}
+
+async function fetchOrRotateMakeRoutineWebhookSecret(rotate = false) {
+  if (!makeEditingId) return "";
+  const endpoints = getUnifiedEdgeEndpoints();
+  const url = rotate
+    ? endpoints?.routineWebhookRotateUrl?.(makeEditingId)
+    : endpoints?.routineWebhookSecretUrl?.(makeEditingId);
+  if (!url) {
+    setMakeNotice("makeRoutineNotice", "Sign in first to access webhook credentials.", "err");
+    return "";
+  }
+  try {
+    const res = await edgeFetchJson(url, { method: rotate ? "POST" : "GET" });
+    if (!res.ok || !res.data?.webhookSecret) {
+      throw new Error(res.data?.error || `HTTP ${res.status}`);
+    }
+    const secret = String(res.data.webhookSecret);
+    makeRoutineWebhookSecretCache.set(makeEditingId, secret);
+    const whSecretRow = document.getElementById("makeRoutineWebhookSecretRow");
+    const whSecretVal = document.getElementById("makeRoutineWebhookSecretValue");
+    if (whSecretVal) whSecretVal.textContent = secret;
+    if (whSecretRow) whSecretRow.classList.remove("hidden");
+    setMakeNotice(
+      "makeRoutineNotice",
+      rotate ? "Rotated webhook signing secret." : "Webhook secret revealed.",
+      "ok"
+    );
+    return secret;
+  } catch (err) {
+    setMakeNotice("makeRoutineNotice", err?.message || "Failed to fetch webhook secret.", "err");
+    return "";
+  }
+}
+
+async function copyMakeRoutineWebhookCurl() {
+  if (!makeEditingId) return;
+  const endpoints = getUnifiedEdgeEndpoints();
+  const whUrl = endpoints?.webhookUrl ? endpoints.webhookUrl(makeEditingId) : "";
+  if (!whUrl) return;
+  let secret = makeRoutineWebhookSecretCache.get(makeEditingId) || "";
+  if (!secret) {
+    secret = await fetchOrRotateMakeRoutineWebhookSecret(false);
+  }
+  if (!secret) return;
+  const curlCmd = `curl -X POST "${whUrl}" -H "Authorization: Bearer ${secret}" -H "Content-Type: application/json" -d '{"title":"External Trigger","summary":"Run update"}'`;
+  const btn = document.getElementById("makeRoutineWebhookCopyCurlBtn");
+  copyText(curlCmd, btn);
+  setMakeNotice("makeRoutineNotice", "Copied authenticated webhook curl command.", "ok");
 }
 
 function openMakeRoutineEditor(preset = null, opts = {}) {
   const isEdit = Boolean(opts?.isEdit && preset?.id);
   makeEditorOpen = true;
   makeEditingId = isEdit ? String(preset.id) : "";
+  renderMakeRoutineDynamicOptions();
+
   const editor = document.getElementById("makeRoutineEditor");
   const newBtn = document.getElementById("makeNewRoutineBtn");
   const heading = document.getElementById("makeEditorHeading");
   if (editor) editor.classList.remove("hidden");
   if (newBtn) newBtn.setAttribute("aria-expanded", "true");
-  if (heading) heading.textContent = makeEditingId ? "Edit Study Routine" : "Schedule Study Routine";
+  if (heading) heading.textContent = makeEditingId ? "Edit Routine" : "Schedule Routine";
 
   document.getElementById("makeRoutineTitleInput").value = preset?.title || "";
   document.getElementById("makeRoutineKindSelect").value = preset?.scheduleKind || "daily";
   document.getElementById("makeRoutineValueInput").value = preset?.scheduleValue || "07:30";
+
   const roleSel = document.getElementById("makeRoutineRoleSelect");
   const wantRole = String(preset?.targetRole || "coordinator").toLowerCase();
   if (roleSel) {
-    roleSel.value = Array.from(roleSel.options).some(o => o.value === wantRole)
-      ? wantRole
-      : (wantRole !== "coordinator" ? "worker" : "coordinator");
+    if (Array.from(roleSel.options).some(o => o.value === wantRole)) {
+      roleSel.value = wantRole;
+    } else if (Array.from(roleSel.options).some(o => o.value === "worker")) {
+      roleSel.value = "worker";
+    } else if (roleSel.options.length) {
+      roleSel.selectedIndex = 0;
+    }
   }
   document.getElementById("makeRoutineNotifySelect").value = preset?.notifyMode || "always";
   const scopeSel = document.getElementById("makeRoutineScopeSelect");
@@ -22630,9 +23053,29 @@ function openMakeRoutineEditor(preset = null, opts = {}) {
   if (scopeSel) {
     scopeSel.value = Array.from(scopeSel.options).some(o => o.value === wantScope) ? wantScope : "";
   }
+
+  const evSrc = normalizeRoutineEventSource(preset?.eventSource || {});
+  const evProvSel = document.getElementById("makeRoutineEventProviderSelect");
+  const evSlotSel = document.getElementById("makeRoutineEventSlotSelect");
+  const evQueryInp = document.getElementById("makeRoutineEventQueryInput");
+  if (evProvSel) evProvSel.value = evSrc.provider || "all";
+  if (evSlotSel) {
+    evSlotSel.value = Array.from(evSlotSel.options).some(o => o.value === evSrc.slot) ? evSrc.slot : "";
+  }
+  if (evQueryInp) evQueryInp.value = evSrc.query || "";
+
+  const nlInp = document.getElementById("makeRoutineNlInput");
+  const nlStatus = document.getElementById("makeRoutineNlStatus");
+  if (nlInp) nlInp.value = "";
+  if (nlStatus) {
+    nlStatus.textContent = "";
+    nlStatus.className = "meta hidden";
+  }
+
   setMakeConnectorCheckboxes(preset?.allowedConnectors || []);
   document.getElementById("makeRoutinePromptInput").value = preset?.goalPrompt || "";
   setMakeNotice("makeRoutineNotice", "");
+  syncMakeRoutineScheduleFields();
   document.getElementById("makeRoutineTitleInput")?.focus();
 }
 
@@ -22649,15 +23092,8 @@ function closeMakeRoutineEditor() {
 function initRoutineControls() {
   if (makeRoutinesInited) return;
   makeRoutinesInited = true;
-  const scopeSel = document.getElementById("makeRoutineScopeSelect");
-  if (scopeSel && scopeSel.options.length <= 1) {
-    (DATA.topics || []).forEach(t => {
-      const opt = document.createElement("option");
-      opt.value = t.topic_key;
-      opt.textContent = `${t.subject}: ${t.title}`;
-      scopeSel.appendChild(opt);
-    });
-  }
+  renderMakeRoutineDynamicOptions();
+
   const newBtn = document.getElementById("makeNewRoutineBtn");
   if (newBtn) {
     newBtn.onclick = () => {
@@ -22669,6 +23105,39 @@ function initRoutineControls() {
   if (cancelBtn) cancelBtn.onclick = () => closeMakeRoutineEditor();
   const saveBtn = document.getElementById("makeRoutineSaveBtn");
   if (saveBtn) saveBtn.onclick = () => void saveMakeRoutineFromForm();
+
+  const kindSel = document.getElementById("makeRoutineKindSelect");
+  if (kindSel) kindSel.onchange = () => syncMakeRoutineScheduleFields();
+
+  const nlBtn = document.getElementById("makeRoutineNlApplyBtn");
+  if (nlBtn) nlBtn.onclick = () => applyMakeNaturalLanguageSchedule();
+  const nlInp = document.getElementById("makeRoutineNlInput");
+  if (nlInp) {
+    nlInp.addEventListener("keydown", ev => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        applyMakeNaturalLanguageSchedule();
+      }
+    });
+  }
+
+  const whRevealBtn = document.getElementById("makeRoutineWebhookRevealBtn");
+  if (whRevealBtn) whRevealBtn.onclick = () => void fetchOrRotateMakeRoutineWebhookSecret(false);
+  const whCopyCurlBtn = document.getElementById("makeRoutineWebhookCopyCurlBtn");
+  if (whCopyCurlBtn) whCopyCurlBtn.onclick = () => void copyMakeRoutineWebhookCurl();
+  const whRotateBtn = document.getElementById("makeRoutineWebhookRotateBtn");
+  if (whRotateBtn) whRotateBtn.onclick = () => void fetchOrRotateMakeRoutineWebhookSecret(true);
+
+  const broadMcpCb = document.querySelector('#makeRoutineScopeConnectors input[name="makeRoutineConnector"][value="mcp"]');
+  if (broadMcpCb) {
+    broadMcpCb.addEventListener("change", () => {
+      if (broadMcpCb.checked) {
+        document.querySelectorAll('#makeRoutineMcpServersScope input[name="makeRoutineMcpServer"]').forEach(el => {
+          el.checked = false;
+        });
+      }
+    });
+  }
 }
 
 async function refreshMakeRoutines() {
@@ -22706,6 +23175,13 @@ async function saveMakeRoutineFromForm() {
   const topicScope = document.getElementById("makeRoutineScopeSelect")?.value || "";
   const allowedConnectors = getSelectedMakeConnectors();
   const goalPrompt = document.getElementById("makeRoutinePromptInput")?.value.trim() || "";
+  const eventSource = scheduleKind === "event"
+    ? normalizeRoutineEventSource({
+        provider: document.getElementById("makeRoutineEventProviderSelect")?.value || "all",
+        slot: document.getElementById("makeRoutineEventSlotSelect")?.value || "",
+        query: document.getElementById("makeRoutineEventQueryInput")?.value || "",
+      })
+    : undefined;
 
   if (!title || !goalPrompt) {
     setMakeNotice("makeRoutineNotice", "Routine title and autonomous goal prompt are required.", "err");
@@ -22727,6 +23203,7 @@ async function saveMakeRoutineFromForm() {
         notifyMode,
         topicScope,
         allowedConnectors,
+        ...(eventSource ? { eventSource } : {}),
         goalPrompt,
         timezoneOffsetMin: -new Date().getTimezoneOffset(),
       }),
@@ -22735,9 +23212,18 @@ async function saveMakeRoutineFromForm() {
       throw new Error(res.data?.error || `HTTP ${res.status}`);
     }
     const saved = normalizeRoutineRecord(res.data.routine);
+    if (res.data?.webhookSecret) {
+      makeRoutineWebhookSecretCache.set(saved.id, String(res.data.webhookSecret));
+    }
     edgeRoutines = [saved, ...edgeRoutines.filter(r => r.id !== saved.id)];
-    closeMakeRoutineEditor();
-    setMakeNotice("tasksRoutineNotice", `Saved routine "${saved.title}".`, "ok");
+    if (saved.scheduleKind === "webhook" && !isEdit) {
+      // Keep editor open cleanly on newly created webhook routine so user can immediately copy secret/curl
+      openMakeRoutineEditor(saved, { isEdit: true });
+      setMakeNotice("makeRoutineNotice", `Saved webhook routine "${saved.title}". Secret ready below.`, "ok");
+    } else {
+      closeMakeRoutineEditor();
+      setMakeNotice("tasksRoutineNotice", `Saved routine "${saved.title}".`, "ok");
+    }
     renderTasksView();
   } catch (err) {
     setMakeNotice("makeRoutineNotice", err?.message || "Failed to save routine.", "err");
@@ -22760,9 +23246,12 @@ function renderTasksRoutinesList() {
   edgeRoutines.forEach(r => {
     const card = document.createElement("div");
     card.className = "card";
+    const evDesc = r.scheduleKind === "event"
+      ? `${r.eventSource?.provider || "all"}${r.eventSource?.slot ? `:${r.eventSource.slot}` : ""}${r.eventSource?.query ? ` · "${r.eventSource.query}"` : ""}`
+      : r.scheduleValue;
     const nextStr = r.enabled && r.nextRunMs
       ? `Next ${new Date(Number(r.nextRunMs)).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
-      : (r.enabled ? "Webhook / Manual trigger" : "Paused");
+      : (r.enabled ? (r.scheduleKind === "event" ? "Event-triggered" : "Webhook / Manual trigger") : "Paused");
     const scopeTxt = Array.isArray(r.allowedConnectors) && r.allowedConnectors.length
       ? `Scope: ${r.allowedConnectors.join(", ")}`
       : "Scope: all tools";
@@ -22772,7 +23261,7 @@ function renderTasksRoutinesList() {
           <strong>${escapeHtml(r.title)}</strong>
           <div class="duet-card-meta-line tabular">
             <span class="duet-status-text ${r.enabled ? "ok" : ""}">${r.enabled ? "ENABLED" : "PAUSED"}</span>
-            · ${escapeHtml(r.scheduleKind)}${r.scheduleValue ? ` (${escapeHtml(r.scheduleValue)})` : ""}
+            · ${escapeHtml(r.scheduleKind)}${evDesc ? ` (${escapeHtml(evDesc)})` : ""}
             · Role: ${escapeHtml(r.targetRole)}
             · ${escapeHtml(scopeTxt)}
             · Notify: ${escapeHtml(r.notifyMode)}
@@ -22784,6 +23273,25 @@ function renderTasksRoutinesList() {
         <div class="btns" data-role="actions"></div>
       </div>`;
     const actions = card.querySelector('[data-role="actions"]');
+
+    const matchedOutbox = edgeOutboxItems.find(
+      o => o && o.status !== "dismissed" && (o.routineId === r.id || (r.lastThreadId && o.threadId === r.lastThreadId))
+    );
+    if (matchedOutbox) {
+      const viewOutBtn = document.createElement("button");
+      viewOutBtn.type = "button";
+      viewOutBtn.className = "primary-btn";
+      viewOutBtn.textContent = "View Output";
+      viewOutBtn.onclick = () => openMakeDeliverableFromOutbox(matchedOutbox, 0);
+      actions.appendChild(viewOutBtn);
+    } else if (r.lastThreadId) {
+      const openThrBtn = document.createElement("button");
+      openThrBtn.type = "button";
+      openThrBtn.className = "batch-btn";
+      openThrBtn.textContent = "Open Thread";
+      openThrBtn.onclick = () => openThreadInProjectMode(r.lastThreadId);
+      actions.appendChild(openThrBtn);
+    }
 
     const runBtn = document.createElement("button");
     runBtn.type = "button";
@@ -22853,18 +23361,14 @@ function renderTasksRoutinesList() {
     const editBtn = document.createElement("button");
     editBtn.type = "button";
     editBtn.className = "batch-btn";
-    editBtn.textContent = "Edit";
-    editBtn.onclick = () => openMakeRoutineEditor(r, { isEdit: true });
+    editBtn.textContent = r.scheduleKind === "webhook" ? "Webhook Setup" : "Edit";
+    editBtn.onclick = () => {
+      openMakeRoutineEditor(r, { isEdit: true });
+      if (r.scheduleKind === "webhook") {
+        void fetchOrRotateMakeRoutineWebhookSecret(false);
+      }
+    };
     actions.appendChild(editBtn);
-
-    if (r.scheduleKind === "webhook" && endpoints?.webhookUrl) {
-      const copyWhBtn = document.createElement("button");
-      copyWhBtn.type = "button";
-      copyWhBtn.className = "batch-btn";
-      copyWhBtn.textContent = "Copy Webhook";
-      copyWhBtn.onclick = () => copyText(endpoints.webhookUrl(r.id), copyWhBtn);
-      actions.appendChild(copyWhBtn);
-    }
 
     const delBtn = document.createElement("button");
     delBtn.type = "button";
@@ -22874,6 +23378,7 @@ function renderTasksRoutinesList() {
       if (!endpoints?.routineItemUrl) return;
       const res = await edgeFetchJson(endpoints.routineItemUrl(r.id), { method: "DELETE" });
       if (res.ok) {
+        makeRoutineWebhookSecretCache.delete(r.id);
         edgeRoutines = edgeRoutines.filter(x => x.id !== r.id);
         renderTasksView();
         setMakeNotice("tasksRoutineNotice", `Deleted routine "${r.title}".`, "info");
@@ -22892,27 +23397,109 @@ function scheduleWorkflowInTasks(tpl) {
   document.getElementById("makeRoutineEditor")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
-function openMakeDeliverableFromOutbox(item) {
+function openMakeDeliverableFromOutbox(item, artIdx = 0) {
   if (!item) {
     switchMode("make");
     return;
   }
   const obArtifacts = Array.isArray(item.artifacts) ? item.artifacts : [];
+  const chosenIdx = Number.isInteger(Number(artIdx)) && Number(artIdx) >= 0 ? Number(artIdx) : 0;
+  const chosen = obArtifacts[chosenIdx] || obArtifacts[0] || null;
   let targetId = "";
-  if (obArtifacts.length) {
-    const first = obArtifacts[0];
-    if (first) targetId = String(first.id || `${item.id}-art-1`);
+  if (chosen) {
+    targetId = String(chosen.id || `${item.id}-art-${chosenIdx + 1}`);
   }
   if (!targetId && item.id) {
     targetId = `outbox_${item.id}`;
   }
+  if (item.id && !edgeOutboxItems.some(x => x && x.id === item.id)) {
+    edgeOutboxItems = [normalizeOutboxItem(item), ...edgeOutboxItems];
+  }
   makeFilterCategory = "all";
   makeSearchQuery = "";
+  makeActiveSlideIndex = 0;
+  makeSlideEditOpen = false;
+  makeDashEditOpen = false;
+  makeEditingMdBlockIdx = -1;
   const searchInp = document.getElementById("makeSearchInput");
   if (searchInp) searchInp.value = "";
   if (targetId) makeSelectedArtifactId = targetId;
-  makeArtifactMode = "preview";
+  const chosenType = normalizeDeliverableType(chosen?.type || "markdown");
+  makeArtifactMode = chosenType === "python" || chosenType === "javascript" ? "runner" : "preview";
+  makeLastRenderedCanvasKey = "";
   switchMode("make");
+}
+
+function inferWorkspaceDeliverableType(filePath = "", content = "") {
+  const lower = String(filePath || "").toLowerCase();
+  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
+  if (lower.endsWith(".svg")) return "svg";
+  if (lower.endsWith(".py")) return "python";
+  if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "javascript";
+  if (lower.endsWith(".csv")) return "sheet";
+  if (lower.endsWith(".json")) {
+    try {
+      const obj = JSON.parse(String(content || "{}"));
+      if (obj && typeof obj === "object") {
+        if (Array.isArray(obj.slides)) return "slides";
+        if (Array.isArray(obj.columns) && Array.isArray(obj.rows)) return "sheet";
+        if (Array.isArray(obj.kpis) || Array.isArray(obj.charts)) return "dashboard";
+        if (Array.isArray(obj.questions)) return "quiz";
+      }
+    } catch {}
+    return "markdown";
+  }
+  return "markdown";
+}
+
+async function openWorkspaceFileInMake(filePath = "") {
+  if (!filePath) return;
+  try {
+    const base = resolveWorkspaceApiUrl("sandbox-file");
+    const url = `${base}?workspaceId=default&path=${encodeURIComponent(filePath)}`;
+    const resp = await edgeRelayAwareFetch(url, { headers: edgeAuthHeaders(), cache: "no-store" });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) {
+      setMakeNotice("makeGlobalNotice", data.error || `Could not read ${filePath}`, "err");
+      return;
+    }
+    const resolvedPath = String(data.path || filePath);
+    const rawContent = String(data.content || "");
+    const type = inferWorkspaceDeliverableType(resolvedPath, rawContent);
+    const cleanContent =
+      resolvedPath.toLowerCase().endsWith(".json") && type === "markdown"
+        ? `\`\`\`json\n${rawContent}\n\`\`\``
+        : rawContent;
+    const baseName = resolvedPath.split("/").filter(Boolean).pop() || resolvedPath;
+    const keySlug = `ws-${resolvedPath.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`.slice(0, 64);
+    const entry = {
+      id: makeThreadUid("ws-art"),
+      title: baseName,
+      type,
+      content: cleanContent || "(Empty file)",
+      artifactKey: keySlug,
+      sourceLabel: `/workspace VM (${resolvedPath})`,
+      createdAt: todayIso(),
+      origin: "custom",
+    };
+    const nextCustom = mergeVersionedArtifacts(loadCustomArtifacts(), [entry], {
+      sourceLabel: `/workspace VM`,
+      createdAt: todayIso(),
+    });
+    saveCustomArtifacts(nextCustom);
+    makeFilterCategory = "all";
+    makeSearchQuery = "";
+    const searchInp = document.getElementById("makeSearchInput");
+    if (searchInp) searchInp.value = "";
+    makeSelectedArtifactId = entry.id;
+    makeArtifactMode = type === "python" || type === "javascript" ? "runner" : "preview";
+    makeLastRenderedCanvasKey = "";
+    switchMode("make");
+    renderArtifactWorkspace();
+    setMakeNotice("makeGlobalNotice", `Opened ${resolvedPath} from Cloud VM in Make.`, "ok");
+  } catch (err) {
+    setMakeNotice("makeGlobalNotice", err?.message || "Failed to open Cloud VM file.", "err");
+  }
 }
 
 function scheduleMakeStreamCanvasRender() {
@@ -23599,29 +24186,34 @@ async function submitMakeRefinement() {
   });
 }
 
-function saveMakeEditedSource(cur, curGroup) {
-  if (!cur) return;
-  const nextText = getMakeSourceDraftText(cur);
+function saveDirectDeliverableEdit(cur, curGroup, nextContent, { nextTitle = "", sourceLabel = "Edited in Make" } = {}) {
+  if (!cur) return false;
   const res = prepareNextDeliverableVersion({
     currentItem: cur,
     currentGroup: curGroup,
-    nextContent: nextText,
-    sourceLabel: "Edited in Make",
+    nextContent,
+    nextTitle,
+    sourceLabel,
     createdAt: todayIso(),
     newId: makeThreadUid("make-edit"),
   });
   if (!res.ok) {
     setMakeNotice("makeGlobalNotice", res.error || "Content cannot be empty.", "err");
-    return;
+    return false;
   }
   const prevSnapshot = [...loadCustomArtifacts()];
   const prevSelectedId = cur.id;
   const nextCustom = mergeVersionedArtifacts(prevSnapshot, [res.entry], {
-    sourceLabel: "Edited in Make",
+    sourceLabel,
     createdAt: todayIso(),
   });
   saveCustomArtifacts(nextCustom);
   makeSourceDraft = { artifactId: "", text: "" };
+  makeSheetDraft = null;
+  makeSheetEditingCell = false;
+  makeSlideEditOpen = false;
+  makeDashEditOpen = false;
+  makeEditingMdBlockIdx = -1;
   makeDiffBaseId = cur.id;
   makeSelectedArtifactId = res.entry.id;
   makeArtifactMode = cur.type === "python" || cur.type === "javascript" ? "runner" : "preview";
@@ -23639,26 +24231,58 @@ function saveMakeEditedSource(cur, curGroup) {
       renderArtifactWorkspace();
     },
   });
+  return true;
 }
 
-function printMakeDeliverable(cur) {
+function saveMakeEditedSource(cur, curGroup) {
   if (!cur) return;
-  let printHtml = "";
+  const nextText = getMakeSourceDraftText(cur);
+  saveDirectDeliverableEdit(cur, curGroup, nextText, { sourceLabel: "Edited in Make" });
+}
+
+function buildPrintableRichHtmlForMake(cur) {
+  if (!cur) return "";
+  if (cur.type === "slides") {
+    const deck = parseSlideDeck(cur.content, cur.title);
+    const slidesHtml = deck.slides.map((sl, i) => `
+      <section style="border:1px solid #cbd5e1;border-radius:8px;padding:14px 16px;margin-bottom:14px;page-break-inside:avoid;">
+        <div style="font-size:11px;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Slide ${i + 1} of ${deck.slides.length}</div>
+        <h2 style="margin:0 0 4px;">${escapeHtml(sl.title)}</h2>
+        ${sl.subtitle ? `<p style="color:#475569;margin:0 0 8px;">${escapeHtml(sl.subtitle)}</p>` : ""}
+        ${(sl.bullets || []).length ? `<ul>${sl.bullets.map(b => `<li>${escapeHtml(b)}</li>`).join("")}</ul>` : ""}
+        ${sl.callout ? `<blockquote style="margin-top:8px;"><strong>Takeaway:</strong> ${escapeHtml(sl.callout)}</blockquote>` : ""}
+        ${sl.speakerNotes ? `<p style="font-size:12px;color:#475569;margin-top:8px;"><em>Notes:</em> ${escapeHtml(sl.speakerNotes)}</p>` : ""}
+      </section>`).join("");
+    return buildPrintableDeliverableHtml(cur, slidesHtml);
+  }
+  if (cur.type === "sheet") {
+    const ev = evaluateSheetFormulas(parseSheetData(cur.content, cur.title));
+    const ths = ev.columns.map(c => `<th>${escapeHtml(c)}</th>`).join("");
+    const trs = ev.evaluatedRows.map(row => `<tr>${row.map(v => `<td>${escapeHtml(String(v ?? ""))}</td>`).join("")}</tr>`).join("");
+    return buildPrintableDeliverableHtml(cur, `<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`);
+  }
+  if (cur.type === "dashboard") {
+    const dash = parseDashboardData(cur.content, cur.title);
+    const kpiHtml = dash.kpis.length
+      ? `<table><thead><tr><th>Metric</th><th>Value</th><th>Delta</th></tr></thead><tbody>${dash.kpis.map(k => `<tr><td>${escapeHtml(k.label)}</td><td><strong>${escapeHtml(k.value)}</strong></td><td>${escapeHtml(k.delta || "")}</td></tr>`).join("")}</tbody></table>`
+      : "";
+    const chartsHtml = dash.charts.map(c => `
+      <h3>${escapeHtml(c.title)}</h3>
+      <table><thead><tr><th>Label</th><th>Value</th></tr></thead><tbody>${c.labels.map((lb, idx) => `<tr><td>${escapeHtml(lb)}</td><td>${escapeHtml(String(c.values[idx] ?? ""))}</td></tr>`).join("")}</tbody></table>`).join("");
+    const insHtml = dash.insights.length ? `<h3>Key Insights</h3><ul>${dash.insights.map(x => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : "";
+    return buildPrintableDeliverableHtml(cur, `${dash.subtitle ? `<p>${escapeHtml(dash.subtitle)}</p>` : ""}${kpiHtml}${chartsHtml}${insHtml}`);
+  }
   if (cur.type === "html") {
     const raw = String(cur.content || "").trim();
-    if (/<html[\s>]/i.test(raw)) {
-      printHtml = raw;
-    } else {
-      printHtml = buildPrintableDeliverableHtml(cur, raw);
-    }
-  } else if (cur.type === "svg") {
-    printHtml = buildPrintableDeliverableHtml(
-      cur,
-      `<div style="display:flex;justify-content:center;padding:12px 0;">${cur.content}</div>`
-    );
-  } else if (cur.type === "python" || cur.type === "javascript") {
-    printHtml = buildPrintableDeliverableHtml(cur, `<pre><code>${escapeHtml(cur.content)}</code></pre>`);
-  } else if (cur.type === "quiz") {
+    return /<html[\s>]/i.test(raw) ? raw : buildPrintableDeliverableHtml(cur, raw);
+  }
+  if (cur.type === "svg") {
+    return buildPrintableDeliverableHtml(cur, `<div style="display:flex;justify-content:center;padding:12px 0;">${cur.content}</div>`);
+  }
+  if (cur.type === "python" || cur.type === "javascript") {
+    return buildPrintableDeliverableHtml(cur, `<pre><code>${escapeHtml(cur.content)}</code></pre>`);
+  }
+  if (cur.type === "quiz") {
     const quiz = cur.quizData || normalizeArtifactQuizData(cur.content, cur.title).quiz;
     if (quiz && Array.isArray(quiz.questions) && quiz.questions.length) {
       const qHtml = quiz.questions
@@ -23669,14 +24293,17 @@ function printMakeDeliverable(cur) {
           return `<section style="margin-bottom:14px;"><strong>Q${idx + 1}. ${escapeHtml(q.question || "")}</strong>${opts ? `<ul>${opts}</ul>` : ""}${q.explanation ? `<p><em>Answer / Note:</em> ${escapeHtml(q.explanation)}</p>` : ""}</section>`;
         })
         .join("");
-      printHtml = buildPrintableDeliverableHtml(cur, qHtml);
-    } else {
-      printHtml = buildPrintableDeliverableHtml(cur, `<pre>${escapeHtml(cur.content)}</pre>`);
+      return buildPrintableDeliverableHtml(cur, qHtml);
     }
-  } else {
-    const renderedMd = renderMarkdownSafe(cur.content, tutorActiveSources, getAllWorkspaceArtifacts());
-    printHtml = buildPrintableDeliverableHtml(cur, renderedMd);
+    return buildPrintableDeliverableHtml(cur, `<pre>${escapeHtml(cur.content)}</pre>`);
   }
+  const renderedMd = renderMarkdownSafe(cur.content, tutorActiveSources, getAllWorkspaceArtifacts());
+  return buildPrintableDeliverableHtml(cur, renderedMd);
+}
+
+function printMakeDeliverable(cur) {
+  if (!cur) return;
+  const printHtml = buildPrintableRichHtmlForMake(cur);
 
   const iframe = document.createElement("iframe");
   iframe.setAttribute("aria-hidden", "true");
@@ -23755,13 +24382,55 @@ function renderMakeCanvasErrorBar(cur = null) {
   }
 }
 
+function renderMakeShareBar() {
+  const bar = document.getElementById("makeShareResultBar");
+  const linkEl = document.getElementById("makeShareResultLink");
+  const copyBtn = document.getElementById("makeShareCopyBtn");
+  const revokeBtn = document.getElementById("makeShareRevokeBtn");
+  if (!bar || !linkEl) return;
+  const hasShare = Boolean(edgeLastShare && edgeLastShare.url);
+  bar.classList.toggle("hidden", !hasShare);
+  if (!hasShare) {
+    linkEl.href = "#";
+    linkEl.textContent = "";
+    return;
+  }
+  linkEl.href = edgeLastShare.url;
+  linkEl.textContent = edgeLastShare.url;
+  if (copyBtn) {
+    copyBtn.onclick = () => copyText(edgeLastShare.url, copyBtn);
+  }
+  if (revokeBtn) {
+    revokeBtn.onclick = () => void revokeMakeShareLink();
+  }
+}
+
+async function revokeMakeShareLink() {
+  if (!edgeLastShare?.token) return;
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.shareDeleteUrl) {
+    setMakeNotice("makeGlobalNotice", "Sign in first to revoke shared links.", "err");
+    return;
+  }
+  try {
+    const res = await edgeFetchJson(endpoints.shareDeleteUrl(edgeLastShare.token), { method: "DELETE" });
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    edgeLastShare = null;
+    renderMakeShareBar();
+    if (tutorShareOpen) renderTutorSharePopover();
+    setMakeNotice("makeGlobalNotice", "Share link revoked and deleted.", "info");
+  } catch (err) {
+    setMakeNotice("makeGlobalNotice", err?.message || "Failed to revoke share link.", "err");
+  }
+}
+
 async function shareMakeDeliverable(cur) {
   if (!cur) return;
-  const endpoints = getEdgeEndpoints();
+  const endpoints = getUnifiedEdgeEndpoints();
   if (!isEdgeAuthActive() || !endpoints?.sharesUrl) {
     setMakeNotice(
       "makeGlobalNotice",
-      "Sign in with a Cloudflare Worker URL in Settings to create a public /s/ share link — or use Copy / Download / Print.",
+      "Sign in first via top-right Sign In to create a read-only /s/ share link — or use Copy / Download / Print.",
       "info"
     );
     return;
@@ -23801,10 +24470,11 @@ async function shareMakeDeliverable(cur) {
       threadId: shareThread.id,
       threadTitle: cur.title || shareThread.title,
     };
+    renderMakeShareBar();
     try {
       await navigator.clipboard?.writeText(shareUrl);
     } catch {}
-    setMakeNotice("makeGlobalNotice", `Share link copied: ${shareUrl}`, "ok");
+    setMakeNotice("makeGlobalNotice", `Share link created & copied: ${shareUrl}`, "ok");
   } catch (err) {
     setMakeNotice("makeGlobalNotice", err?.message || "Failed to create share link.", "err");
   } finally {
@@ -23812,6 +24482,851 @@ async function shareMakeDeliverable(cur) {
       shareBtn.disabled = false;
       shareBtn.textContent = "Share";
     }
+  }
+}
+
+function renderMakeCommentsDrawer(cur = null, curGroup = null) {
+  const cmtBtn = document.getElementById("makeViewerCommentsBtn");
+  const panel = document.getElementById("makeCommentsPanel");
+  const anchorSel = document.getElementById("makeCommentAnchorSelect");
+  const inputEl = document.getElementById("makeCommentInput");
+  const addBtn = document.getElementById("makeCommentAddBtn");
+  const refineBtn = document.getElementById("makeCommentRefineBtn");
+  const listEl = document.getElementById("makeCommentsList");
+
+  if (!cur) {
+    if (cmtBtn) cmtBtn.classList.add("hidden");
+    if (panel) panel.classList.add("hidden");
+    return;
+  }
+
+  const groupKey = getDeliverableCommentGroupKey(cur, curGroup);
+  const comments = getDeliverableComments(groupKey);
+  const openCount = comments.filter(c => !c.resolved).length;
+
+  if (cmtBtn) {
+    cmtBtn.classList.remove("hidden");
+    cmtBtn.textContent = `Comments (${openCount})`;
+    cmtBtn.classList.toggle("active", makeCommentsOpen);
+    cmtBtn.setAttribute("aria-expanded", makeCommentsOpen ? "true" : "false");
+    cmtBtn.onclick = () => {
+      makeCommentsOpen = !makeCommentsOpen;
+      renderMakeCommentsDrawer(cur, curGroup);
+      if (makeCommentsOpen) document.getElementById("makeCommentInput")?.focus();
+    };
+  }
+  if (!panel) return;
+  panel.classList.toggle("hidden", !makeCommentsOpen);
+  if (!makeCommentsOpen) return;
+
+  const blocks = extractDeliverableBlocks(cur);
+  if (anchorSel) {
+    const prev = makeSelectedCommentAnchorId || anchorSel.value;
+    anchorSel.innerHTML = `<option value="full">Whole Deliverable</option>`;
+    blocks.forEach(b => {
+      const opt = document.createElement("option");
+      opt.value = b.anchorId;
+      opt.textContent = b.label;
+      anchorSel.appendChild(opt);
+    });
+    if (prev && Array.from(anchorSel.options).some(o => o.value === prev)) {
+      anchorSel.value = prev;
+    }
+    anchorSel.onchange = () => {
+      makeSelectedCommentAnchorId = anchorSel.value;
+    };
+  }
+
+  const submitNewComment = () => {
+    const text = inputEl?.value.trim() || "";
+    const anchorId = anchorSel?.value || "full";
+    const anchorLabel = anchorSel?.options?.[anchorSel.selectedIndex]?.textContent || "General";
+    const added = addDeliverableComment(getDeliverableComments(groupKey), {
+      anchorId,
+      anchorLabel,
+      text,
+      author: "You",
+    });
+    if (!added.ok) {
+      setMakeNotice("makeGlobalNotice", added.error || "Enter a review note first.", "err");
+      inputEl?.focus();
+      return;
+    }
+    setDeliverableComments(groupKey, added.comments);
+    if (inputEl) inputEl.value = "";
+    makeSelectedCommentAnchorId = anchorId;
+    makeLastRenderedCanvasKey = "";
+    renderMakeCatalogAndCanvas({ forceCanvas: true });
+  };
+
+  if (addBtn) addBtn.onclick = submitNewComment;
+  if (inputEl) {
+    inputEl.onkeydown = ev => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        submitNewComment();
+      }
+    };
+  }
+
+  if (refineBtn) {
+    refineBtn.classList.toggle("hidden", openCount === 0);
+    refineBtn.disabled = makeRunState.status === "running";
+    refineBtn.onclick = async () => {
+      const built = buildCommentGroundedRefinePrompt({
+        deliverable: cur,
+        comments: getDeliverableComments(groupKey),
+        currentGroup: curGroup,
+      });
+      if (!built.ok) {
+        setMakeNotice("makeGlobalNotice", built.error || "No open comments to apply.", "err");
+        return;
+      }
+      await runInlineMakeWorkflow({
+        title: built.title,
+        userText: built.userText,
+        format: built.format,
+        targetRole: "worker",
+        lineage: built.lineage,
+      });
+    };
+  }
+
+  if (listEl) {
+    listEl.innerHTML = "";
+    if (!comments.length) {
+      listEl.innerHTML = `<div class="meta">No review comments yet. Anchor a note to any section, slide, or spreadsheet row above.</div>`;
+    } else {
+      comments.forEach(c => {
+        const row = document.createElement("div");
+        row.className = `make-comment-item${c.resolved ? " resolved" : ""}`;
+        row.innerHTML = `
+          <div class="make-comment-body">
+            <div class="make-comment-meta">
+              <span class="meta-tag">${escapeHtml(c.anchorLabel)}</span>
+              <span>${escapeHtml(c.author)}</span>
+              <span>${escapeHtml(String(c.createdAt || "").slice(0, 16).replace("T", " "))}</span>
+            </div>
+            <div class="make-comment-text">${escapeHtml(c.text)}</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="batch-btn" data-role="resolve">${c.resolved ? "Reopen" : "Resolve"}</button>
+            <button type="button" class="rec-btn" data-role="delete">Delete</button>
+          </div>`;
+        row.querySelector('[data-role="resolve"]').onclick = () => {
+          setDeliverableComments(groupKey, toggleResolveDeliverableComment(getDeliverableComments(groupKey), c.id));
+          makeLastRenderedCanvasKey = "";
+          renderMakeCatalogAndCanvas({ forceCanvas: true });
+        };
+        row.querySelector('[data-role="delete"]').onclick = () => {
+          setDeliverableComments(groupKey, deleteDeliverableComment(getDeliverableComments(groupKey), c.id));
+          makeLastRenderedCanvasKey = "";
+          renderMakeCatalogAndCanvas({ forceCanvas: true });
+        };
+        listEl.appendChild(row);
+      });
+    }
+  }
+}
+
+function splitMarkdownSectionsLossless(markdown = "", fallbackTitle = "Section 1") {
+  const normalized = String(markdown || "").replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  const sections = [];
+  let curTitle = String(fallbackTitle || "Section 1").trim();
+  let curRawLines = [];
+  let headingLine = "";
+  const flush = () => {
+    const bodyNonEmpty = curRawLines.some(l => l.trim().length > 0);
+    if (headingLine || bodyNonEmpty) {
+      const raw = headingLine ? [headingLine, ...curRawLines].join("\n") : curRawLines.join("\n");
+      if (raw.trim()) {
+        sections.push({
+          anchorId: `sec-${sections.length + 1}`,
+          title: curTitle.slice(0, 64),
+          raw,
+        });
+      }
+    }
+    curRawLines = [];
+  };
+  for (const ln of lines) {
+    const hm = ln.trim().match(/^#{1,4}\s+(.+)$/);
+    if (hm) {
+      if (curRawLines.some(l => l.trim().length > 0)) {
+        flush();
+      } else if (headingLine) {
+        // consecutive heading with empty body: keep previous heading glued
+        curRawLines.unshift(headingLine);
+      }
+      headingLine = ln;
+      curTitle = hm[1].trim();
+    } else {
+      curRawLines.push(ln);
+    }
+  }
+  flush();
+  if (!sections.length) {
+    return [{ anchorId: "sec-1", title: curTitle.slice(0, 64), raw: normalized }];
+  }
+  return sections;
+}
+
+function renderDashboardChartSvg(chart = {}) {
+  const labels = Array.isArray(chart.labels) ? chart.labels : [];
+  const values = Array.isArray(chart.values) ? chart.values.map(v => Number(v) || 0) : [];
+  if (!labels.length || !values.length) {
+    return `<div class="meta">No series data provided.</div>`;
+  }
+  const w = 440;
+  const h = 188;
+  const padL = 38;
+  const padR = 14;
+  const padT = 18;
+  const padB = 34;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const minVal = Math.min(0, ...values);
+  const maxVal = Math.max(...values, minVal + 1);
+  const span = maxVal - minVal || 1;
+  const yFor = v => padT + plotH - ((v - minVal) / span) * plotH;
+  const baseY = yFor(0);
+
+  let marksSvg = "";
+  if (chart.type === "line") {
+    const stepX = values.length > 1 ? plotW / (values.length - 1) : plotW / 2;
+    const pts = values.map((v, i) => [
+      padL + (values.length > 1 ? i * stepX : plotW / 2),
+      yFor(v),
+    ]);
+    const pathD = pts.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+    marksSvg = `<path d="${pathD}" fill="none" stroke="#60a5fa" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`
+      + pts.map(([x, y], i) => `
+        <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="#93c5fd" stroke="#0f172a" stroke-width="1.5"/>
+        <text x="${x.toFixed(1)}" y="${Math.max(11, y - 8).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="10">${escapeHtml(String(values[i]))}</text>
+        <text x="${x.toFixed(1)}" y="${(h - 10).toFixed(1)}" text-anchor="middle" fill="#94a3b8" font-size="10">${escapeHtml(String(labels[i] || "").slice(0, 10))}</text>`).join("");
+  } else {
+    const slotW = plotW / values.length;
+    const barW = Math.max(12, Math.min(48, slotW * 0.62));
+    marksSvg = values.map((v, i) => {
+      const x = padL + i * slotW + (slotW - barW) / 2;
+      const y = yFor(v);
+      const topY = Math.min(y, baseY);
+      const barH = Math.max(2, Math.abs(baseY - y));
+      const cx = x + barW / 2;
+      return `
+        <rect x="${x.toFixed(1)}" y="${topY.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="4" fill="#3b82f6" opacity="0.88"/>
+        <text x="${cx.toFixed(1)}" y="${Math.max(11, topY - 5).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="10">${escapeHtml(String(v))}</text>
+        <text x="${cx.toFixed(1)}" y="${(h - 10).toFixed(1)}" text-anchor="middle" fill="#94a3b8" font-size="10">${escapeHtml(String(labels[i] || "").slice(0, 10))}</text>`;
+    }).join("");
+  }
+
+  return `
+    <svg class="make-dash-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="${escapeHtml(chart.title || "Chart")}">
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="rgba(148,163,184,0.28)" stroke-width="1"/>
+      <line x1="${padL}" y1="${baseY.toFixed(1)}" x2="${w - padR}" y2="${baseY.toFixed(1)}" stroke="rgba(148,163,184,0.35)" stroke-width="1"/>
+      <text x="${padL - 5}" y="${padT + 8}" text-anchor="end" fill="#64748b" font-size="9">${escapeHtml(String(maxVal))}</text>
+      <text x="${padL - 5}" y="${padT + plotH}" text-anchor="end" fill="#64748b" font-size="9">${escapeHtml(String(minVal))}</text>
+      ${marksSvg}
+    </svg>`;
+}
+
+function renderInteractiveSlideDeck(viewer, cur, curGroup, openAnchorSet) {
+  const deck = parseSlideDeck(cur.content, cur.title);
+  if (makeActiveSlideIndex < 0) makeActiveSlideIndex = 0;
+  if (makeActiveSlideIndex >= deck.slides.length) makeActiveSlideIndex = deck.slides.length - 1;
+  const idx = makeActiveSlideIndex;
+  const sl = deck.slides[idx] || { title: "Slide 1", subtitle: "", bullets: [], callout: "", speakerNotes: "" };
+  const slideAnchorId = `slide-${idx + 1}`;
+  const hasComment = openAnchorSet.has(slideAnchorId);
+
+  const tabsHtml = deck.slides
+    .map((s, i) => `<button type="button" class="make-deck-pill${i === idx ? " active" : ""}${openAnchorSet.has(`slide-${i + 1}`) ? " has-cmt" : ""}" data-slide-idx="${i}">${i + 1}. ${escapeHtml(String(s.title || `Slide ${i + 1}`).slice(0, 20))}</button>`)
+    .join("");
+
+  const bulletsHtml = (sl.bullets || []).length
+    ? `<ul class="make-deck-bullets">${sl.bullets.map(b => `<li>${escapeHtml(b)}</li>`).join("")}</ul>`
+    : `<div class="meta">No bullet points yet on this slide.</div>`;
+
+  viewer.innerHTML = `
+    <div class="make-deck-wrap">
+      <div class="make-deck-strip">
+        <div class="make-deck-pills" role="tablist" aria-label="Presentation slides">${tabsHtml}</div>
+        <button type="button" class="batch-btn" id="makeSlideAddBtn">+ Slide</button>
+      </div>
+      <div class="make-deck-stage${hasComment ? " commented" : ""}">
+        <div class="make-deck-stage-top">
+          <span class="meta-tag tabular">SLIDE ${idx + 1} / ${deck.slides.length}</span>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="makeSlideCommentBtn">Comment Slide</button>
+            <button type="button" class="batch-btn" id="makeSlideEditToggleBtn">${makeSlideEditOpen ? "Close Editor" : "Edit Slide"}</button>
+            <button type="button" class="batch-btn" id="makeSlidePrevBtn"${idx === 0 ? " disabled" : ""}>← Prev</button>
+            <button type="button" class="batch-btn" id="makeSlideNextBtn"${idx >= deck.slides.length - 1 ? " disabled" : ""}>Next →</button>
+          </div>
+        </div>
+        <h3 class="make-deck-title">${escapeHtml(sl.title || `Slide ${idx + 1}`)}</h3>
+        ${sl.subtitle ? `<div class="make-deck-sub">${escapeHtml(sl.subtitle)}</div>` : ""}
+        ${bulletsHtml}
+        ${sl.callout ? `<div class="make-deck-callout"><strong>Takeaway:</strong> ${escapeHtml(sl.callout)}</div>` : ""}
+        ${sl.speakerNotes ? `<div class="make-deck-notes"><strong>Speaker Notes:</strong> ${escapeHtml(sl.speakerNotes)}</div>` : ""}
+      </div>
+      ${makeSlideEditOpen ? `
+        <div class="make-inline-edit-wrap" id="makeSlideEditForm">
+          <div class="make-form-grid">
+            <div>
+              <label class="meta" for="makeSlideTitleInp"><strong>Slide Title</strong></label>
+              <input type="text" id="makeSlideTitleInp" value="${escapeHtml(sl.title || "")}" />
+            </div>
+            <div>
+              <label class="meta" for="makeSlideSubInp"><strong>Subtitle</strong></label>
+              <input type="text" id="makeSlideSubInp" value="${escapeHtml(sl.subtitle || "")}" />
+            </div>
+          </div>
+          <label class="meta" for="makeSlideBulletsInp"><strong>Bullets (one per line)</strong></label>
+          <textarea id="makeSlideBulletsInp" rows="4"></textarea>
+          <div class="make-form-grid" style="margin-top:8px;">
+            <div>
+              <label class="meta" for="makeSlideCalloutInp"><strong>Callout Banner</strong></label>
+              <input type="text" id="makeSlideCalloutInp" value="${escapeHtml(sl.callout || "")}" />
+            </div>
+            <div>
+              <label class="meta" for="makeSlideNotesInp"><strong>Speaker Notes</strong></label>
+              <input type="text" id="makeSlideNotesInp" value="${escapeHtml(sl.speakerNotes || "")}" />
+            </div>
+          </div>
+          <div class="btns" style="margin-top:10px;justify-content:space-between;">
+            <button type="button" class="rec-btn" id="makeSlideDeleteBtn"${deck.slides.length <= 1 ? " disabled" : ""}>Delete Slide</button>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="makeSlideEditCancelBtn">Cancel</button>
+              <button type="button" class="primary-btn" id="makeSlideEditSaveBtn">Save Slide as v${curGroup.versions.reduce((a, v) => Math.max(a, Number(v?.version || 1) || 1), 1) + 1}</button>
+            </div>
+          </div>
+        </div>` : ""}
+    </div>`;
+
+  viewer.querySelectorAll("[data-slide-idx]").forEach(b => {
+    b.onclick = () => {
+      makeActiveSlideIndex = Number(b.dataset.slideIdx || 0);
+      makeLastRenderedCanvasKey = "";
+      renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+    };
+  });
+  viewer.querySelector("#makeSlidePrevBtn").onclick = () => {
+    if (makeActiveSlideIndex > 0) {
+      makeActiveSlideIndex -= 1;
+      makeLastRenderedCanvasKey = "";
+      renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+    }
+  };
+  viewer.querySelector("#makeSlideNextBtn").onclick = () => {
+    if (makeActiveSlideIndex < deck.slides.length - 1) {
+      makeActiveSlideIndex += 1;
+      makeLastRenderedCanvasKey = "";
+      renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+    }
+  };
+  viewer.querySelector("#makeSlideCommentBtn").onclick = () => {
+    makeCommentsOpen = true;
+    makeSelectedCommentAnchorId = slideAnchorId;
+    makeLastRenderedCanvasKey = "";
+    renderMakeCommentsDrawer(cur, curGroup);
+    document.getElementById("makeCommentInput")?.focus();
+  };
+  viewer.querySelector("#makeSlideEditToggleBtn").onclick = () => {
+    makeSlideEditOpen = !makeSlideEditOpen;
+    makeLastRenderedCanvasKey = "";
+    renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+  };
+  viewer.querySelector("#makeSlideAddBtn").onclick = () => {
+    const nextDeck = {
+      ...deck,
+      slides: [
+        ...deck.slides,
+        {
+          title: `Slide ${deck.slides.length + 1}`,
+          subtitle: "New Slide",
+          bullets: ["Add primary point here"],
+          callout: "",
+          speakerNotes: "",
+        },
+      ],
+    };
+    makeActiveSlideIndex = nextDeck.slides.length - 1;
+    makeSlideEditOpen = true;
+    saveDirectDeliverableEdit(cur, curGroup, serializeSlideDeck(nextDeck), { sourceLabel: "Added Slide" });
+  };
+
+  if (makeSlideEditOpen) {
+    const bulInp = viewer.querySelector("#makeSlideBulletsInp");
+    if (bulInp) bulInp.value = (sl.bullets || []).join("\n");
+    viewer.querySelector("#makeSlideEditCancelBtn").onclick = () => {
+      makeSlideEditOpen = false;
+      makeLastRenderedCanvasKey = "";
+      renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+    };
+    viewer.querySelector("#makeSlideDeleteBtn").onclick = () => {
+      if (deck.slides.length <= 1) return;
+      const nextDeck = { ...deck, slides: deck.slides.filter((_, i) => i !== idx) };
+      makeActiveSlideIndex = Math.max(0, idx - 1);
+      saveDirectDeliverableEdit(cur, curGroup, serializeSlideDeck(nextDeck), { sourceLabel: "Removed Slide" });
+    };
+    viewer.querySelector("#makeSlideEditSaveBtn").onclick = () => {
+      const nextSlides = deck.slides.map((s, i) =>
+        i === idx
+          ? {
+              title: viewer.querySelector("#makeSlideTitleInp")?.value.trim() || `Slide ${idx + 1}`,
+              subtitle: viewer.querySelector("#makeSlideSubInp")?.value.trim() || "",
+              bullets: (viewer.querySelector("#makeSlideBulletsInp")?.value || "")
+                .split("\n")
+                .map(x => x.trim())
+                .filter(Boolean),
+              callout: viewer.querySelector("#makeSlideCalloutInp")?.value.trim() || "",
+              speakerNotes: viewer.querySelector("#makeSlideNotesInp")?.value.trim() || "",
+            }
+          : s
+      );
+      saveDirectDeliverableEdit(cur, curGroup, serializeSlideDeck({ ...deck, slides: nextSlides }), {
+        sourceLabel: `Edited Slide ${idx + 1}`,
+      });
+    };
+  }
+}
+
+function renderInteractiveSheet(viewer, cur, curGroup, openAnchorSet) {
+  if (!makeSheetDraft || makeSheetDraft.artifactId !== cur.id) {
+    makeSheetDraft = {
+      artifactId: cur.id,
+      sheet: parseSheetData(cur.content, cur.title),
+      dirty: false,
+    };
+    makeSheetSelectedCell = { row: 0, col: 0 };
+    makeSheetEditingCell = false;
+  }
+  const sheet = makeSheetDraft.sheet;
+  const evaluated = evaluateSheetFormulas(sheet);
+  const nextVer = curGroup.versions.reduce((a, v) => Math.max(a, Number(v?.version || 1) || 1), 1) + 1;
+
+  if (makeSheetSelectedCell.col >= evaluated.columns.length) makeSheetSelectedCell.col = Math.max(0, evaluated.columns.length - 1);
+  if (makeSheetSelectedCell.row >= evaluated.rows.length) makeSheetSelectedCell.row = evaluated.rows.length - 1;
+  if (makeSheetSelectedCell.row < -1) makeSheetSelectedCell.row = -1;
+
+  const selR = makeSheetSelectedCell.row;
+  const selC = makeSheetSelectedCell.col;
+  const selRef = `${columnIndexToLetters(selC)}${selR === -1 ? 1 : selR + 2}`;
+  const selRawVal = selR === -1 ? (sheet.columns[selC] ?? "") : (sheet.rows[selR]?.[selC] ?? "");
+
+  const colHeadersHtml = evaluated.columns
+    .map((c, ci) => `<th class="make-sheet-colhdr tabular">${columnIndexToLetters(ci)}</th>`)
+    .join("");
+  const headerCellsHtml = evaluated.columns
+    .map((c, ci) => {
+      const isSel = selR === -1 && selC === ci;
+      return `<th class="make-sheet-cell make-sheet-hdr-cell${isSel ? " selected" : ""}" data-srow="-1" data-scol="${ci}">${escapeHtml(String(c ?? ""))}</th>`;
+    })
+    .join("");
+
+  const bodyRowsHtml = evaluated.rows
+    .map((row, ri) => {
+      const rNum = ri + 2;
+      const rowCommented = openAnchorSet.has(`row-${rNum}`);
+      const tds = evaluated.columns
+        .map((_, ci) => {
+          const raw = row[ci] ?? "";
+          const evalVal = evaluated.evaluatedRows[ri]?.[ci] ?? "";
+          const isFormula = typeof raw === "string" && raw.startsWith("=");
+          const isSel = selR === ri && selC === ci;
+          if (isSel && makeSheetEditingCell) {
+            return `<td class="make-sheet-cell selected editing" data-srow="${ri}" data-scol="${ci}"><input type="text" class="make-sheet-inline-inp" id="makeSheetInlineInput" /></td>`;
+          }
+          return `<td class="make-sheet-cell${isSel ? " selected" : ""}${isFormula ? " formula" : ""}" data-srow="${ri}" data-scol="${ci}" title="${escapeHtml(String(raw))}">${escapeHtml(String(evalVal))}</td>`;
+        })
+        .join("");
+      return `<tr class="${rowCommented ? "commented" : ""}"><th class="make-sheet-rowhdr tabular">${rNum}</th>${tds}</tr>`;
+    })
+    .join("");
+
+  viewer.innerHTML = `
+    <div class="make-sheet-wrap">
+      <div class="make-sheet-toolbar">
+        <div class="make-sheet-formula-bar">
+          <span class="make-sheet-ref tabular" id="makeSheetRefBadge">${escapeHtml(selRef)}</span>
+          <input type="text" id="makeSheetFormulaInput" value="${escapeHtml(String(selRawVal))}" placeholder="Enter value or =SUM(B2:C2)..." aria-label="Cell value or formula" />
+          <button type="button" class="batch-btn" id="makeSheetFormulaApplyBtn">Set Cell</button>
+        </div>
+        <div class="btns">
+          <button type="button" class="batch-btn" id="makeSheetAddRowBtn">+ Row</button>
+          <button type="button" class="batch-btn" id="makeSheetAddColBtn">+ Col</button>
+          ${makeSheetDraft.dirty ? `<button type="button" class="batch-btn" id="makeSheetDiscardBtn">Discard</button>` : ""}
+          <button type="button" class="primary-btn" id="makeSheetSaveBtn"${makeSheetDraft.dirty ? "" : " disabled"}>Save as v${nextVer}</button>
+        </div>
+      </div>
+      <div class="make-sheet-scroll">
+        <table class="make-sheet-table">
+          <thead>
+            <tr><th class="make-sheet-corner"></th>${colHeadersHtml}</tr>
+            <tr><th class="make-sheet-rowhdr tabular">1</th>${headerCellsHtml}</tr>
+          </thead>
+          <tbody>${bodyRowsHtml}</tbody>
+        </table>
+      </div>
+    </div>`;
+
+  const applyCellChange = (r, c, newVal) => {
+    const parsedVal =
+      typeof newVal === "string" && /^-?\d+(?:\.\d+)?$/.test(newVal.trim()) && !newVal.trim().startsWith("0")
+        ? Number(newVal.trim())
+        : (newVal === "0" ? 0 : newVal);
+    if (r === -1) {
+      sheet.columns[c] = String(newVal ?? "");
+    } else if (sheet.rows[r]) {
+      sheet.rows[r][c] = parsedVal;
+    }
+    makeSheetDraft.dirty = true;
+    makeSheetEditingCell = false;
+    makeLastRenderedCanvasKey = "";
+    renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+  };
+
+  const formulaInp = viewer.querySelector("#makeSheetFormulaInput");
+  viewer.querySelector("#makeSheetFormulaApplyBtn").onclick = () => {
+    applyCellChange(selR, selC, formulaInp?.value ?? "");
+  };
+  if (formulaInp) {
+    formulaInp.onkeydown = ev => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        applyCellChange(selR, selC, formulaInp.value);
+      }
+    };
+  }
+
+  viewer.querySelectorAll(".make-sheet-cell").forEach(cellEl => {
+    cellEl.onclick = () => {
+      const r = Number(cellEl.dataset.srow);
+      const c = Number(cellEl.dataset.scol);
+      if (makeSheetSelectedCell.row === r && makeSheetSelectedCell.col === c && r >= 0) {
+        makeSheetEditingCell = true;
+      } else {
+        makeSheetSelectedCell = { row: r, col: c };
+        makeSheetEditingCell = false;
+      }
+      makeLastRenderedCanvasKey = "";
+      renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+    };
+  });
+
+  const inlineInp = viewer.querySelector("#makeSheetInlineInput");
+  if (inlineInp) {
+    inlineInp.value = String(selRawVal ?? "");
+    inlineInp.focus();
+    inlineInp.select();
+    let committed = false;
+    const commitInline = () => {
+      if (committed) return;
+      committed = true;
+      applyCellChange(selR, selC, inlineInp.value);
+    };
+    inlineInp.onkeydown = ev => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        commitInline();
+      } else if (ev.key === "Escape") {
+        committed = true;
+        makeSheetEditingCell = false;
+        makeLastRenderedCanvasKey = "";
+        renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+      }
+    };
+    inlineInp.onblur = () => commitInline();
+  }
+
+  viewer.querySelector("#makeSheetAddRowBtn").onclick = () => {
+    sheet.rows.push(Array(sheet.columns.length).fill(""));
+    makeSheetDraft.dirty = true;
+    makeSheetSelectedCell = { row: sheet.rows.length - 1, col: 0 };
+    makeLastRenderedCanvasKey = "";
+    renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+  };
+  viewer.querySelector("#makeSheetAddColBtn").onclick = () => {
+    const newHdr = `Col ${columnIndexToLetters(sheet.columns.length)}`;
+    sheet.columns.push(newHdr);
+    sheet.rows.forEach(r => r.push(""));
+    makeSheetDraft.dirty = true;
+    makeLastRenderedCanvasKey = "";
+    renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+  };
+  const discardBtn = viewer.querySelector("#makeSheetDiscardBtn");
+  if (discardBtn) {
+    discardBtn.onclick = () => {
+      makeSheetDraft = null;
+      makeSheetEditingCell = false;
+      makeLastRenderedCanvasKey = "";
+      renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+    };
+  }
+  viewer.querySelector("#makeSheetSaveBtn").onclick = () => {
+    saveDirectDeliverableEdit(cur, curGroup, serializeSheetData(sheet), { sourceLabel: "Edited Sheet" });
+  };
+}
+
+function renderInteractiveDashboard(viewer, cur, curGroup, openAnchorSet) {
+  const dash = parseDashboardData(cur.content, cur.title);
+  const nextVer = curGroup.versions.reduce((a, v) => Math.max(a, Number(v?.version || 1) || 1), 1) + 1;
+
+  const kpisHtml = dash.kpis.length
+    ? `<div class="make-dash-kpi-grid">${dash.kpis.map((k, i) => `
+        <div class="make-dash-kpi ${escapeHtml(k.tone || "")}${openAnchorSet.has(`kpi-${i + 1}`) ? " commented" : ""}">
+          <span class="make-dash-kpi-label">${escapeHtml(k.label)}</span>
+          <strong class="make-dash-kpi-val tabular">${escapeHtml(k.value)}</strong>
+          ${k.delta ? `<span class="make-dash-kpi-delta tabular">${escapeHtml(k.delta)}</span>` : ""}
+        </div>`).join("")}</div>`
+    : "";
+
+  const chartsHtml = dash.charts.length
+    ? `<div class="make-dash-charts-grid">${dash.charts.map((c, i) => `
+        <div class="make-dash-chart-card${openAnchorSet.has(`chart-${i + 1}`) ? " commented" : ""}">
+          <div class="make-dash-chart-head">
+            <strong>${escapeHtml(c.title)}</strong>
+            ${c.unit ? `<span class="meta tabular">${escapeHtml(c.unit)}</span>` : ""}
+          </div>
+          ${renderDashboardChartSvg(c)}
+        </div>`).join("")}</div>`
+    : "";
+
+  const insightsHtml = dash.insights.length
+    ? `<div class="make-dash-insights"><strong>Key Insights</strong><ul>${dash.insights.map(x => `<li>${escapeHtml(x)}</li>`).join("")}</ul></div>`
+    : "";
+
+  viewer.innerHTML = `
+    <div class="make-dash-wrap">
+      <div class="make-dash-top">
+        <div class="meta">${escapeHtml(dash.subtitle || "Interactive Data Dashboard")}</div>
+        <button type="button" class="batch-btn" id="makeDashEditToggleBtn">${makeDashEditOpen ? "Close Editor" : "Edit KPIs & Notes"}</button>
+      </div>
+      ${kpisHtml}
+      ${chartsHtml}
+      ${insightsHtml}
+      ${makeDashEditOpen ? `
+        <div class="make-inline-edit-wrap" id="makeDashEditForm">
+          <label class="meta" for="makeDashKpiText"><strong>KPIs (format: Label | Value | Delta per line)</strong></label>
+          <textarea id="makeDashKpiText" rows="3"></textarea>
+          <label class="meta" for="makeDashInsightsText" style="margin-top:8px;display:block;"><strong>Insights (one per line)</strong></label>
+          <textarea id="makeDashInsightsText" rows="3"></textarea>
+          <div class="btns" style="margin-top:8px;justify-content:flex-end;">
+            <button type="button" class="batch-btn" id="makeDashEditCancelBtn">Cancel</button>
+            <button type="button" class="primary-btn" id="makeDashEditSaveBtn">Save Dashboard as v${nextVer}</button>
+          </div>
+        </div>` : ""}
+    </div>`;
+
+  viewer.querySelector("#makeDashEditToggleBtn").onclick = () => {
+    makeDashEditOpen = !makeDashEditOpen;
+    makeLastRenderedCanvasKey = "";
+    renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+  };
+  if (makeDashEditOpen) {
+    const kpiTa = viewer.querySelector("#makeDashKpiText");
+    const insTa = viewer.querySelector("#makeDashInsightsText");
+    if (kpiTa) kpiTa.value = dash.kpis.map(k => [k.label, k.value, k.delta].filter(Boolean).join(" | ")).join("\n");
+    if (insTa) insTa.value = dash.insights.join("\n");
+    viewer.querySelector("#makeDashEditCancelBtn").onclick = () => {
+      makeDashEditOpen = false;
+      makeLastRenderedCanvasKey = "";
+      renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+    };
+    viewer.querySelector("#makeDashEditSaveBtn").onclick = () => {
+      const nextKpis = (kpiTa?.value || "")
+        .split("\n")
+        .map(ln => ln.trim())
+        .filter(Boolean)
+        .map(ln => {
+          const parts = ln.split("|").map(p => p.trim());
+          return {
+            label: parts[0] || "Metric",
+            value: parts[1] ?? "0",
+            delta: parts[2] || "",
+            tone: "",
+          };
+        });
+      const nextInsights = (insTa?.value || "")
+        .split("\n")
+        .map(ln => ln.trim())
+        .filter(Boolean);
+      const nextDash = { ...dash, kpis: nextKpis, insights: nextInsights };
+      saveDirectDeliverableEdit(cur, curGroup, JSON.stringify(nextDash, null, 2), { sourceLabel: "Edited Dashboard" });
+    };
+  }
+}
+
+function renderEditableMarkdownBlocks(viewer, cur, curGroup, openAnchorSet) {
+  const sections = splitMarkdownSectionsLossless(cur.content, cur.title);
+  const nextVer = curGroup.versions.reduce((a, v) => Math.max(a, Number(v?.version || 1) || 1), 1) + 1;
+
+  viewer.innerHTML = `<div class="make-md-blocks"></div>`;
+  const root = viewer.querySelector(".make-md-blocks");
+  sections.forEach((sec, idx) => {
+    const blockEl = document.createElement("div");
+    const isCommented = openAnchorSet.has(sec.anchorId);
+    const isEditing = makeEditingMdBlockIdx === idx;
+    blockEl.className = `make-md-block${isCommented ? " commented" : ""}`;
+    blockEl.innerHTML = `
+      <div class="make-md-block-actions">
+        <button type="button" class="batch-btn" data-role="cmt">Comment</button>
+        <button type="button" class="batch-btn" data-role="edit">${isEditing ? "Cancel" : "Edit Block"}</button>
+      </div>
+      <div class="make-md-block-content">${renderMarkdownSafe(sec.raw, tutorActiveSources, getAllWorkspaceArtifacts())}</div>
+      ${isEditing ? `
+        <div class="make-inline-edit-wrap">
+          <textarea class="make-md-block-ta" rows="5" aria-label="Edit section ${escapeHtml(sec.title)}"></textarea>
+          <div class="btns" style="margin-top:8px;justify-content:flex-end;">
+            <button type="button" class="batch-btn" data-role="cancel">Cancel</button>
+            <button type="button" class="primary-btn" data-role="save">Save Section as v${nextVer}</button>
+          </div>
+        </div>` : ""}`;
+
+    blockEl.querySelector('[data-role="cmt"]').onclick = () => {
+      makeCommentsOpen = true;
+      makeSelectedCommentAnchorId = sec.anchorId;
+      makeLastRenderedCanvasKey = "";
+      renderMakeCommentsDrawer(cur, curGroup);
+      document.getElementById("makeCommentInput")?.focus();
+    };
+    blockEl.querySelector('[data-role="edit"]').onclick = () => {
+      makeEditingMdBlockIdx = isEditing ? -1 : idx;
+      makeLastRenderedCanvasKey = "";
+      renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+    };
+    if (isEditing) {
+      const ta = blockEl.querySelector(".make-md-block-ta");
+      if (ta) {
+        ta.value = sec.raw;
+        ta.focus();
+      }
+      blockEl.querySelector('[data-role="cancel"]').onclick = () => {
+        makeEditingMdBlockIdx = -1;
+        makeLastRenderedCanvasKey = "";
+        renderMakeCanvas(getCurrentMakeCatalog(), { forceCanvas: true });
+      };
+      blockEl.querySelector('[data-role="save"]').onclick = () => {
+        const updatedSec = String(ta?.value || "").trim();
+        if (!updatedSec) {
+          setMakeNotice("makeGlobalNotice", "Section content cannot be empty.", "err");
+          return;
+        }
+        const rebuilt = sections.map((s, si) => (si === idx ? updatedSec : s.raw)).join("\n\n");
+        saveDirectDeliverableEdit(cur, curGroup, rebuilt, { sourceLabel: `Edited ${sec.title}` });
+      };
+    }
+    root.appendChild(blockEl);
+  });
+}
+
+async function refreshMakeVmPanel() {
+  if (makeVmLoading) return;
+  makeVmLoading = true;
+  const noticeEl = document.getElementById("makeVmStatusNotice");
+  const summaryMeta = document.getElementById("makeVmSummaryMeta");
+  const listEl = document.getElementById("makeVmList");
+  const takeBtn = document.getElementById("makeVmTakeoverBtn");
+  const stripEl = document.getElementById("makeVmBrowserStrip");
+
+  try {
+    if (window.location.protocol !== "file:") {
+      try {
+        const fResp = await edgeRelayAwareFetch(resolveWorkspaceApiUrl("sandbox-files"), {
+          headers: edgeAuthHeaders(),
+          cache: "no-store",
+        });
+        if (fResp.ok) {
+          const fd = await fResp.json().catch(() => ({}));
+          if (Array.isArray(fd.files)) makeVmFiles = fd.files;
+          makeVmLease = fd.lease || { state: fd.runtime || "warm", lastSnapshotAt: fd.lastSnapshotAt || "" };
+        }
+      } catch {}
+      try {
+        const rResp = await fetch(resolveSiteUrl("api/runs"), { cache: "no-store" });
+        if (rResp.ok) {
+          const rd = await rResp.json().catch(() => ({}));
+          const runs = Array.isArray(rd.runs) ? rd.runs : [];
+          makeVmPausedRun = runs.find(r => r && (r.status === "paused_browser_takeover" || r.status === "paused_takeover")) || null;
+        }
+      } catch {}
+    }
+
+    if (summaryMeta) {
+      const leaseState = makeVmLease?.status || makeVmLease?.state || "ready";
+      const browserLabel = makeVmPausedRun ? " · 1 Paused Browser Takeover" : "";
+      summaryMeta.textContent = `/workspace · ${makeVmFiles.length} file${makeVmFiles.length === 1 ? "" : "s"} · VM ${leaseState}${browserLabel} ▾`;
+    }
+
+    if (takeBtn && stripEl) {
+      const hasPaused = Boolean(makeVmPausedRun);
+      takeBtn.classList.toggle("hidden", !hasPaused);
+      stripEl.classList.toggle("hidden", !hasPaused);
+      if (hasPaused) {
+        const sId = makeVmPausedRun.pendingToolAction?.sessionId || makeVmPausedRun.sessionId || "";
+        const rId = makeVmPausedRun.runId || "";
+        takeBtn.onclick = () => void openBrowserTakeoverModal(sId, rId);
+        stripEl.innerHTML = `<span><strong>Paused Browser Session</strong> (${escapeHtml(rId || "active run")}) waiting for manual login/2FA takeover.</span>`;
+        const bBtn = document.createElement("button");
+        bBtn.type = "button";
+        bBtn.className = "good-btn";
+        bBtn.textContent = "Take Control";
+        bBtn.onclick = () => void openBrowserTakeoverModal(sId, rId);
+        stripEl.appendChild(bBtn);
+      } else {
+        stripEl.innerHTML = "";
+      }
+    }
+
+    if (listEl) {
+      listEl.innerHTML = "";
+      if (!makeVmFiles.length) {
+        listEl.innerHTML = `<div class="card meta">No persisted Cloud VM files yet. Files created under <code class="inline-code">/workspace</code> during routine or agent runs appear here for 1-click preview.</div>`;
+      } else {
+        makeVmFiles.slice(0, 24).forEach(f => {
+          const row = document.createElement("div");
+          row.className = "make-vm-item";
+          row.innerHTML = `
+            <div style="min-width:0;flex:1;">
+              <code>${escapeHtml(f.path)}</code>
+              <div class="meta tabular">${Number(f.sizeBytes ?? f.bytes ?? 0)} B${f.updatedAt ? ` · ${escapeHtml(String(f.updatedAt).slice(0, 16).replace("T", " "))}` : ""}</div>
+            </div>
+            <div class="btns">
+              <button type="button" class="primary-btn" data-role="open">Preview in Make</button>
+            </div>`;
+          row.querySelector('[data-role="open"]').onclick = () => void openWorkspaceFileInMake(f.path);
+          listEl.appendChild(row);
+        });
+      }
+    }
+    if (noticeEl && !noticeEl.textContent) {
+      noticeEl.textContent = makeVmLease?.lastSnapshotAt
+        ? `Last snapshot ${String(makeVmLease.lastSnapshotAt).slice(0, 16).replace("T", " ")}`
+        : "";
+    }
+  } finally {
+    makeVmLoading = false;
+  }
+}
+
+async function snapshotMakeVmWorkspace() {
+  const noticeEl = document.getElementById("makeVmStatusNotice");
+  try {
+    const resp = await edgeRelayAwareFetch(resolveWorkspaceApiUrl("sandbox-snapshot"), {
+      method: "POST",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ workspaceId: "default" }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (noticeEl) {
+      noticeEl.textContent = data.ok
+        ? `Snapshot saved (${data.fileCount ?? makeVmFiles.length} files)`
+        : (data.error || "Snapshot unavailable");
+    }
+    await refreshMakeVmPanel();
+  } catch (err) {
+    if (noticeEl) noticeEl.textContent = err?.message || "Snapshot failed";
   }
 }
 
@@ -23823,6 +25338,9 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
   const cmpSel = document.getElementById("makeViewerCompareSelect");
   const diffSummaryEl = document.getElementById("makeDiffSummaryLabel");
   const openThreadBtn = document.getElementById("makeViewerOpenThreadBtn");
+  const docxBtn = document.getElementById("makeViewerDocxBtn");
+  const pptxBtn = document.getElementById("makeViewerPptxBtn");
+  const xlsxBtn = document.getElementById("makeViewerXlsxBtn");
   const csvBtn = document.getElementById("makeViewerCsvBtn");
   const printBtn = document.getElementById("makeViewerPrintBtn");
   const copyBtn = document.getElementById("makeViewerCopyBtn");
@@ -23845,6 +25363,8 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
   setTabState(diffBtn, makeArtifactMode === "diff");
   setTabState(runnerBtn, makeArtifactMode === "runner");
 
+  renderMakeShareBar();
+
   if (makeRunState.status === "running" && makeStreamPinnedToCanvas && viewer) {
     const stream = extractStreamingDeliverablePreview(makeRunState.streamText, makeRunState.title, makeRunState.format);
     const streamKey = `stream::${makeRunState.threadId}::${makeArtifactMode}::${stream.type}::${stream.charCount}::${(makeRunState.traceSteps || []).length}::${(makeRunState.toolCalls || []).length}`;
@@ -23852,11 +25372,11 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
     makeActiveBridgeNonce = "";
     stopArtifactQuizTimer();
     renderMakeCanvasErrorBar(null);
+    renderMakeCommentsDrawer(null, null);
     if (verSel) verSel.classList.add("hidden");
     if (cmpWrap) cmpWrap.classList.add("hidden");
     if (openThreadBtn) openThreadBtn.classList.add("hidden");
-    if (csvBtn) csvBtn.classList.add("hidden");
-    if (removeBtn) removeBtn.classList.add("hidden");
+    [docxBtn, pptxBtn, xlsxBtn, csvBtn, removeBtn].forEach(b => b && b.classList.add("hidden"));
     if (printBtn) printBtn.disabled = true;
     if (shareBtn) shareBtn.disabled = true;
     if (dlBtn) dlBtn.disabled = true;
@@ -23915,11 +25435,11 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
     makeLastRenderedCanvasKey = "";
     stopArtifactQuizTimer();
     renderMakeCanvasErrorBar(null);
+    renderMakeCommentsDrawer(null, null);
     if (verSel) verSel.classList.add("hidden");
     if (cmpWrap) cmpWrap.classList.add("hidden");
     if (openThreadBtn) openThreadBtn.classList.add("hidden");
-    if (csvBtn) csvBtn.classList.add("hidden");
-    if (removeBtn) removeBtn.classList.add("hidden");
+    [docxBtn, pptxBtn, xlsxBtn, csvBtn, removeBtn].forEach(b => b && b.classList.add("hidden"));
     if (printBtn) printBtn.disabled = true;
     if (copyBtn) copyBtn.disabled = true;
     if (shareBtn) shareBtn.disabled = true;
@@ -23942,7 +25462,7 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
     if (titleEl) titleEl.textContent = "No deliverable selected";
     if (metaEl) metaEl.textContent = "";
     if (viewer) {
-      viewer.innerHTML = `<div class="meta">Create a brief, comparison table, interactive HTML app, timed quiz, or Python tool above — or pick a starter from the Deliverables Library.</div>`;
+      viewer.innerHTML = `<div class="meta">Create a brief, slide deck, spreadsheet, dashboard, interactive HTML app, timed quiz, or Python tool above — or pick an item from the Deliverables Library.</div>`;
     }
     return;
   }
@@ -23955,6 +25475,8 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
   renderMakeCanvasErrorBar(cur);
 
   const curGroup = catalog.groups.find(g => g.versions.some(v => v.id === cur.id)) || { versions: [cur], latest: cur };
+  renderMakeCommentsDrawer(cur, curGroup);
+
   const dirtySource = isMakeSourceDirty(cur);
   const canDiff = curGroup.versions.length > 1 || dirtySource;
   if (diffBtn) {
@@ -23986,9 +25508,19 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
     }
   }
 
+  const curType = normalizeDeliverableType(cur.type);
+  const hasMdTable = Boolean(extractMarkdownTableToCsv(cur.content));
+  if (docxBtn) {
+    docxBtn.classList.toggle("hidden", !["markdown", "table", "slides", "sheet", "dashboard"].includes(curType));
+  }
+  if (pptxBtn) {
+    pptxBtn.classList.toggle("hidden", !["slides", "markdown", "dashboard"].includes(curType));
+  }
+  if (xlsxBtn) {
+    xlsxBtn.classList.toggle("hidden", !(curType === "sheet" || curType === "table" || hasMdTable));
+  }
   if (csvBtn) {
-    const hasCsv = Boolean(extractMarkdownTableToCsv(cur.content));
-    csvBtn.classList.toggle("hidden", !hasCsv);
+    csvBtn.classList.toggle("hidden", !(curType === "sheet" || hasMdTable));
   }
 
   if (openThreadBtn) {
@@ -24000,12 +25532,12 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
     removeBtn.classList.toggle("hidden", !canRemove);
   }
 
-  if (titleEl && !(makeArtifactMode === "runner" && cur.type !== "python" && cur.type !== "javascript")) {
+  if (titleEl && !(makeArtifactMode === "runner" && curType !== "python" && curType !== "javascript")) {
     titleEl.textContent = cur.title;
   }
   if (metaEl) {
     metaEl.textContent = [
-      String(cur.type || "markdown").toUpperCase(),
+      String(curType || "markdown").toUpperCase(),
       `v${cur.version || 1}`,
       cur.sourceLabel || "Workspace",
       cur.createdAt || "",
@@ -24055,8 +25587,13 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
 
   if (!viewer) return;
 
+  const groupKey = getDeliverableCommentGroupKey(cur, curGroup);
+  const openComments = getDeliverableComments(groupKey).filter(c => !c.resolved);
+  const openAnchorSet = new Set(openComments.map(c => c.anchorId));
+
   const draftSig = dirtySource ? `::draft:${makeSourceDraft.text.length}` : "";
-  const canvasKey = `${cur.id}::${cur.version || 1}::${makeArtifactMode}::${cur.content.length}::${diffBaseVersion?.id || ""}${draftSig}`;
+  const extraSig = `::sl:${makeActiveSlideIndex}:${makeSlideEditOpen}::sh:${makeSheetSelectedCell.row},${makeSheetSelectedCell.col},${makeSheetEditingCell},${Boolean(makeSheetDraft?.dirty)}::da:${makeDashEditOpen}::mb:${makeEditingMdBlockIdx}::cm:${openComments.length}`;
+  const canvasKey = `${cur.id}::${cur.version || 1}::${makeArtifactMode}::${cur.content.length}::${diffBaseVersion?.id || ""}${draftSig}${extraSig}`;
   if (!forceCanvas && canvasKey === makeLastRenderedCanvasKey) return;
   makeLastRenderedCanvasKey = canvasKey;
 
@@ -24067,7 +25604,7 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
   const makeRunnerOpts = {
     titleEl,
     metaEl,
-    onShouldRerender: () => activeMode === "make" && (makeArtifactMode === "runner" || cur.type === "python" || cur.type === "javascript"),
+    onShouldRerender: () => activeMode === "make" && (makeArtifactMode === "runner" || curType === "python" || curType === "javascript"),
     onSaveArtifact: savedEntry => {
       makeSelectedArtifactId = savedEntry.id;
       makeArtifactMode = "preview";
@@ -24169,15 +25706,27 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
     return;
   }
 
-  if (cur.type === "python" || cur.type === "javascript") {
+  if (curType === "python" || curType === "javascript") {
     renderSandboxArtifactRunner(viewer, cur, makeRunnerOpts);
     return;
   }
-  if (cur.type === "html" || cur.type === "svg") {
+  if (curType === "slides") {
+    renderInteractiveSlideDeck(viewer, cur, curGroup, openAnchorSet);
+    return;
+  }
+  if (curType === "sheet") {
+    renderInteractiveSheet(viewer, cur, curGroup, openAnchorSet);
+    return;
+  }
+  if (curType === "dashboard") {
+    renderInteractiveDashboard(viewer, cur, curGroup, openAnchorSet);
+    return;
+  }
+  if (curType === "html" || curType === "svg") {
     const nonce = makeThreadUid("make");
     makeActiveBridgeNonce = nonce;
     const savedState = getArtifactState(cur.id);
-    const wrappedHtml = cur.type === "svg" && !/<html[\s>]/i.test(cur.content)
+    const wrappedHtml = curType === "svg" && !/<html[\s>]/i.test(cur.content)
       ? `<div style="display:flex;justify-content:center;align-items:center;min-height:220px;">${cur.content}</div>`
       : cur.content;
     const iframe = document.createElement("iframe");
@@ -24195,7 +25744,7 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
     makeActiveIframe = iframe;
     return;
   }
-  if (cur.type === "quiz") {
+  if (curType === "quiz") {
     const quiz = cur.quizData || normalizeArtifactQuizData(cur.content, cur.title).quiz;
     if (quiz) {
       renderArtifactQuizRunner(viewer, cur, quiz);
@@ -24204,7 +25753,7 @@ function renderMakeCanvas(catalog, { forceCanvas = false } = {}) {
     }
     return;
   }
-  viewer.innerHTML = renderMarkdownSafe(cur.content, tutorActiveSources, getAllWorkspaceArtifacts());
+  renderEditableMarkdownBlocks(viewer, cur, curGroup, openAnchorSet);
 }
 
 function renderMakeCatalogAndCanvas({ forceCanvas = false } = {}) {
@@ -24255,11 +25804,29 @@ function renderMakeCatalogAndCanvas({ forceCanvas = false } = {}) {
           item.sourceLabel || "Workspace",
           item.createdAt || "",
         ].filter(Boolean);
-        const rawPreview = String(item.summary || item.content || "")
-          .replace(/<[^>]+>/g, " ")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 110);
+        const itemType = normalizeDeliverableType(item.type);
+        let rawPreview = String(item.summary || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+        if (!rawPreview || rawPreview.startsWith("{")) {
+          if (itemType === "slides") {
+            const dk = parseSlideDeck(item.content, item.title);
+            rawPreview = `${dk.slides.length} slide${dk.slides.length === 1 ? "" : "s"} · ${dk.slides[0]?.title || dk.title || "Deck"}`;
+          } else if (itemType === "sheet") {
+            const sh = parseSheetData(item.content, item.title);
+            const cols = sh.columns.slice(0, 3).join(", ");
+            rawPreview = `${sh.columns.length} cols × ${sh.rows.length} rows${cols ? ` · ${cols}` : ""}`;
+          } else if (itemType === "dashboard") {
+            const db = parseDashboardData(item.content, item.title);
+            const lead = db.kpis[0] ? ` · ${db.kpis[0].label}: ${db.kpis[0].value}` : "";
+            rawPreview = `${db.kpis.length} KPI${db.kpis.length === 1 ? "" : "s"} · ${db.charts.length} chart${db.charts.length === 1 ? "" : "s"}${lead}`;
+          } else {
+            rawPreview = String(item.content || "")
+              .replace(/<[^>]+>/g, " ")
+              .replace(/^[#>*`\-\s]+/gm, "")
+              .replace(/\s+/g, " ")
+              .trim();
+          }
+        }
+        rawPreview = rawPreview.slice(0, 110);
         btn.innerHTML = `
           <div class="make-deliverable-title">${escapeHtml(item.title)}</div>
           <div class="duet-card-meta-line tabular">${escapeHtml(metaParts.join(" · "))}</div>
@@ -24269,6 +25836,12 @@ function renderMakeCatalogAndCanvas({ forceCanvas = false } = {}) {
           makeCanvasRuntimeError = null;
           makeSelectedArtifactId = item.id;
           makeSourceDraft = { artifactId: "", text: "" };
+          makeSheetDraft = null;
+          makeSheetEditingCell = false;
+          makeActiveSlideIndex = 0;
+          makeSlideEditOpen = false;
+          makeDashEditOpen = false;
+          makeEditingMdBlockIdx = -1;
           makeDiffBaseId = "";
           makeArtifactMode = item.type === "python" || item.type === "javascript" ? "runner" : "preview";
           renderMakeCatalogAndCanvas({ forceCanvas: true });
@@ -24291,6 +25864,7 @@ async function refreshMakeCatalogData() {
       }
     } catch {}
   }
+  await refreshMakeVmPanel();
   renderMakeView({ forceCanvas: true });
 }
 
@@ -24302,6 +25876,16 @@ function renderMakeView({ forceCanvas = false } = {}) {
   renderMakeRunStatusBar();
   renderMakeWorkflowLaunchers();
   renderMakeCatalogAndCanvas({ forceCanvas });
+}
+
+function triggerBinaryDownload(bytes, filename, mime) {
+  const blob = new Blob([bytes], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function initAndRenderMake() {
@@ -24402,6 +25986,11 @@ function initAndRenderMake() {
       verSel.onchange = ev => {
         makeSelectedArtifactId = ev.target.value || "";
         makeSourceDraft = { artifactId: "", text: "" };
+        makeSheetDraft = null;
+        makeSheetEditingCell = false;
+        makeSlideEditOpen = false;
+        makeDashEditOpen = false;
+        makeEditingMdBlockIdx = -1;
         renderMakeCatalogAndCanvas({ forceCanvas: true });
       };
     }
@@ -24454,21 +26043,89 @@ function initAndRenderMake() {
       });
     }
 
+    // Make Voice Studio Buttons
+    const mVoiceBtn = document.getElementById("makeVoiceBtn");
+    if (mVoiceBtn) {
+      mVoiceBtn.onclick = () => {
+        if (tutorVoiceActive && tutorVoiceSurface === "make") {
+          void stopTutorVoiceSession({ commitPending: true });
+        } else {
+          const cur = getCurrentMakeCatalog().byId.get(makeSelectedArtifactId) || null;
+          void startMakeVoiceSession(cur);
+        }
+      };
+    }
+    const mVoiceMuteBtn = document.getElementById("makeVoiceMuteBtn");
+    if (mVoiceMuteBtn) mVoiceMuteBtn.onclick = () => toggleTutorVoiceMute();
+    const mVoiceStopBtn = document.getElementById("makeVoiceStopBtn");
+    if (mVoiceStopBtn) mVoiceStopBtn.onclick = () => void stopTutorVoiceSession({ commitPending: false });
+    const mVoiceApplyBtn = document.getElementById("makeVoiceApplyBtn");
+    if (mVoiceApplyBtn) {
+      mVoiceApplyBtn.onclick = () => {
+        const text = String(makeVoiceLastTranscript || "").trim();
+        if (!text) return;
+        const inp = document.getElementById("makeRefineInput");
+        if (inp) {
+          inp.value = text;
+          inp.focus();
+        }
+        makeVoiceLastTranscript = "";
+        mVoiceApplyBtn.classList.add("hidden");
+      };
+    }
+
+    // Native OOXML & CSV Exports (.docx / .pptx / .xlsx / .csv)
+    const docxBtn = document.getElementById("makeViewerDocxBtn");
+    if (docxBtn) {
+      docxBtn.onclick = () => {
+        const cur = getCurrentMakeCatalog().byId.get(makeSelectedArtifactId);
+        if (!cur) return;
+        const base = getArtifactDownloadInfo(cur).filename.replace(/(?:\.[^.]+)+$/, "");
+        triggerBinaryDownload(
+          buildDocxBytes(cur),
+          `${base}.docx`,
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        );
+      };
+    }
+    const pptxBtn = document.getElementById("makeViewerPptxBtn");
+    if (pptxBtn) {
+      pptxBtn.onclick = () => {
+        const cur = getCurrentMakeCatalog().byId.get(makeSelectedArtifactId);
+        if (!cur) return;
+        const base = getArtifactDownloadInfo(cur).filename.replace(/(?:\.[^.]+)+$/, "");
+        triggerBinaryDownload(
+          buildPptxBytes(cur),
+          `${base}.pptx`,
+          "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        );
+      };
+    }
+    const xlsxBtn = document.getElementById("makeViewerXlsxBtn");
+    if (xlsxBtn) {
+      xlsxBtn.onclick = () => {
+        const cur = getCurrentMakeCatalog().byId.get(makeSelectedArtifactId);
+        if (!cur) return;
+        const base = getArtifactDownloadInfo(cur).filename.replace(/(?:\.[^.]+)+$/, "");
+        triggerBinaryDownload(
+          buildXlsxBytes(cur),
+          `${base}.xlsx`,
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
+      };
+    }
     const csvBtn = document.getElementById("makeViewerCsvBtn");
     if (csvBtn) {
       csvBtn.onclick = () => {
         const cur = getCurrentMakeCatalog().byId.get(makeSelectedArtifactId);
         if (!cur) return;
-        const csvText = extractMarkdownTableToCsv(cur.content);
+        const curType = normalizeDeliverableType(cur.type);
+        const csvText = curType === "sheet"
+          ? sheetToCsv(parseSheetData(cur.content, cur.title))
+          : extractMarkdownTableToCsv(cur.content);
         if (!csvText) return;
-        const base = getArtifactDownloadInfo(cur).filename.replace(/\.[^.]+$/, "");
-        const blob = new Blob([csvText], { type: "text/csv;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${base}.csv`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        const base = getArtifactDownloadInfo(cur).filename.replace(/(?:\.[^.]+)+$/, "");
+        triggerBinaryDownload(csvText, `${base}.csv`, "text/csv;charset=utf-8");
       };
     }
 
@@ -24505,13 +26162,7 @@ function initAndRenderMake() {
         const cur = getCurrentMakeCatalog().byId.get(makeSelectedArtifactId);
         if (!cur) return;
         const dl = getArtifactDownloadInfo(cur);
-        const blob = new Blob([dl.content], { type: dl.mime });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = dl.filename;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        triggerBinaryDownload(dl.content, dl.filename, dl.mime);
       };
     }
     const removeBtn = document.getElementById("makeViewerRemoveBtn");
@@ -24537,6 +26188,18 @@ function initAndRenderMake() {
           },
         });
       };
+    }
+
+    // Cloud VM (/workspace) & Browser Panel inside Make
+    const vmRefreshBtn = document.getElementById("makeVmRefreshBtn");
+    if (vmRefreshBtn) vmRefreshBtn.onclick = () => void refreshMakeVmPanel();
+    const vmSnapBtn = document.getElementById("makeVmSnapshotBtn");
+    if (vmSnapBtn) vmSnapBtn.onclick = () => void snapshotMakeVmWorkspace();
+    const vmDetails = document.getElementById("makeVmDetails");
+    if (vmDetails) {
+      vmDetails.addEventListener("toggle", () => {
+        if (vmDetails.open) void refreshMakeVmPanel();
+      });
     }
 
     window.addEventListener("message", ev => {
@@ -28061,6 +29724,7 @@ function applyActiveDomainPackToUi({ skipSwitchChecks = false } = {}) {
   renderMorningBriefCard("tasks");
   renderHomePriorityDeck();
   renderJourney();
+  if (typeof renderMakeRoutineDynamicOptions === "function") renderMakeRoutineDynamicOptions();
   renderMakeView();
   renderStandingRulesSection();
   if (advancedInspectorOpen && advancedInspectorTab === "proactivity") renderProactivePolicySection();

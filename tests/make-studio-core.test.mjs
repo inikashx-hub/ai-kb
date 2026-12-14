@@ -3,18 +3,32 @@ import assert from 'node:assert/strict';
 import {
   MAKE_FORMAT_STARTERS,
   MAKE_REFINE_PRESETS,
+  addDeliverableComment,
+  buildCommentGroundedRefinePrompt,
+  buildDocxBytes,
   buildMakeCreationPrompt,
   buildMakeDeliverablesCatalog,
   buildMakeRefinementPrompt,
+  buildPptxBytes,
   buildPrintableDeliverableHtml,
+  buildXlsxBytes,
   classifyDeliverableCategory,
   computeDeliverableLineDiff,
+  deleteDeliverableComment,
+  evaluateSheetFormulas,
+  extractDeliverableBlocks,
   extractMarkdownTableToCsv,
   extractStreamingDeliverablePreview,
   filterMakeDeliverables,
   normalizeMakeAttachment,
+  parseDashboardData,
+  parseSheetData,
+  parseSlideDeck,
   prepareNextDeliverableVersion,
+  serializeSlideDeck,
+  sheetToCsv,
   summarizeMakeDeliverableCounts,
+  toggleResolveDeliverableComment,
 } from '../web/lib/make-studio-core.mjs';
 
 test('make-studio-core: classifies artifact and outbox categories accurately', () => {
@@ -338,5 +352,146 @@ test('make-studio-core: extracts partial and closed streaming deliverable previe
   assert.equal(closedFence.title, 'Quick Quiz');
   assert.equal(closedFence.type, 'quiz');
 });
+
+test('make-studio-core: parses and serializes slide decks cleanly', () => {
+  const mdDeck = parseSlideDeck('# Executive Brief\n- Bullet 1\n> Callout: High ROI\n---\n## Roadmap\n- Phase 1\n> Speaker: Emphasize Q1', 'Fallback Deck');
+  assert.equal(mdDeck.slides.length, 2);
+  assert.equal(mdDeck.slides[0].title, 'Executive Brief');
+  assert.equal(mdDeck.slides[0].callout, 'Callout: High ROI');
+  assert.equal(mdDeck.slides[1].speakerNotes, 'Emphasize Q1');
+
+  const jsonStr = serializeSlideDeck(mdDeck);
+  const roundTripped = parseSlideDeck(jsonStr, 'Ignored');
+  assert.equal(roundTripped.slides.length, 2);
+  assert.equal(roundTripped.slides[1].title, 'Roadmap');
+});
+
+test('make-studio-core: parses sheets, evaluates live formulas including #DIV/0!, and exports CSV', () => {
+  const sheet = parseSheetData(JSON.stringify({
+    title: 'Quarterly Revenue',
+    columns: ['Line Item', 'Q1', 'Q2', 'Total', 'Ratio'],
+    rows: [
+      ['Core', 100, 150, '=SUM(B2:C2)', '=C2/0'],
+      ['Expansion', 50, 70, '=SUM(B3:C3)', '=AVG(B2:C3)'],
+      ['Grand Total', '=SUM(B2:B3)', '=SUM(C2:C3)', '=SUM(D2:D3)', '=MAX(B2:C3)'],
+    ],
+  }));
+
+  const ev = evaluateSheetFormulas(sheet);
+  assert.equal(ev.evaluatedRows[0][3], 250);
+  assert.equal(ev.evaluatedRows[0][4], '#DIV/0!');
+  assert.equal(ev.evaluatedRows[1][3], 120);
+  assert.equal(ev.evaluatedRows[1][4], 92.5);
+  assert.equal(ev.evaluatedRows[2][3], 370);
+  assert.equal(ev.evaluatedRows[2][4], 150);
+
+  // Recalculate after editing a cell
+  sheet.rows[0][1] = 200;
+  const ev2 = evaluateSheetFormulas(sheet);
+  assert.equal(ev2.evaluatedRows[0][3], 350);
+  assert.equal(ev2.evaluatedRows[2][3], 470);
+
+  const csv = sheetToCsv(sheet);
+  assert.match(csv, /^Line Item,Q1,Q2,Total,Ratio/);
+  assert.match(csv, /Core,200,150,350,#DIV\/0!/);
+});
+
+test('make-studio-core: parses structured dashboards and synthesizes markdown table fallback', () => {
+  const structured = parseDashboardData(JSON.stringify({
+    title: 'Pipeline Health',
+    subtitle: 'Q4 Snapshot',
+    kpis: [{ label: 'Conversion', value: '34%', delta: '+4%', tone: 'ok' }],
+    charts: [{ title: 'Monthly Revenue', type: 'line', labels: ['Jan', 'Feb'], values: [12, 18] }],
+    insights: ['Growth led by inbound signups.'],
+  }));
+  assert.equal(structured.title, 'Pipeline Health');
+  assert.equal(structured.kpis[0].tone, 'ok');
+  assert.equal(structured.charts[0].type, 'line');
+  assert.equal(structured.insights[0], 'Growth led by inbound signups.');
+
+  const mdFallback = parseDashboardData('| Segment | Value |\n|---|---|\n| Enterprise | 82 |\n| SMB | 45 |\n\n- Strong enterprise retention', 'Fallback');
+  assert.equal(mdFallback.charts.length, 1);
+  assert.deepEqual(mdFallback.charts[0].labels, ['Enterprise', 'SMB']);
+  assert.deepEqual(mdFallback.charts[0].values, [82, 45]);
+  assert.deepEqual(mdFallback.insights, ['Strong enterprise retention']);
+});
+
+test('make-studio-core: extracts comment blocks, manages comment lifecycle, and builds grounded refine prompts', () => {
+  const deliv = {
+    id: 'del-1',
+    artifactKey: 'q4-memo',
+    title: 'Q4 Launch Memo',
+    type: 'markdown',
+    version: 1,
+    content: '# Executive Summary\nInitial summary text.\n\n## Risks\nTimeline sensitivity.',
+  };
+  const blocks = extractDeliverableBlocks(deliv);
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0].anchorId, 'sec-1');
+  assert.equal(blocks[1].anchorId, 'sec-2');
+
+  const added1 = addDeliverableComment([], {
+    anchorId: blocks[1].anchorId,
+    anchorLabel: blocks[1].label,
+    text: 'Quantify buffer days here.',
+    nowIso: '2026-12-14T10:00:00Z',
+  });
+  assert.equal(added1.ok, true);
+  assert.equal(added1.comments.length, 1);
+
+  const added2 = addDeliverableComment(added1.comments, {
+    anchorId: blocks[0].anchorId,
+    anchorLabel: blocks[0].label,
+    text: 'Add headline metric.',
+  });
+  assert.equal(added2.comments.length, 2);
+
+  // Resolve comment 1 -> only comment 2 should feed into prompt
+  const afterResolve = toggleResolveDeliverableComment(added2.comments, added1.entry.id);
+  const refine = buildCommentGroundedRefinePrompt({
+    deliverable: deliv,
+    comments: afterResolve,
+    currentGroup: { versions: [deliv] },
+  });
+  assert.equal(refine.ok, true);
+  assert.match(refine.userText, /\[Target: Executive Summary \(sec-1\)\] Add headline metric\./);
+  assert.doesNotMatch(refine.userText, /Quantify buffer days/);
+
+  const afterDel = deleteDeliverableComment(afterResolve, added1.entry.id);
+  assert.equal(afterDel.length, 1);
+});
+
+test('make-studio-core: builds valid OOXML ZIP headers and XML payloads for .docx, .xlsx, and .pptx', () => {
+  const decoder = new TextDecoder('utf-8');
+  const assertZipAndPayload = (bytes, expectedPathSnippet) => {
+    assert.ok(bytes instanceof Uint8Array);
+    // ZIP local file header signature PK\x03\x04
+    assert.deepEqual(Array.from(bytes.slice(0, 4)), [0x50, 0x4b, 0x03, 0x04]);
+    const text = decoder.decode(bytes);
+    assert.ok(text.includes(expectedPathSnippet), `Expected ${expectedPathSnippet} inside archive`);
+    assert.ok(text.includes('[Content_Types].xml'));
+  };
+
+  const docx = buildDocxBytes({ title: 'Brief', type: 'markdown', content: '# Goals\nLaunch cleanly' });
+  assertZipAndPayload(docx, 'word/document.xml');
+  assert.ok(decoder.decode(docx).includes('Launch cleanly'));
+
+  const xlsx = buildXlsxBytes({
+    title: 'Budget',
+    type: 'sheet',
+    content: JSON.stringify({ columns: ['Item', 'Cost'], rows: [['Server', 40], ['Total', '=SUM(B2:B2)']] }),
+  });
+  assertZipAndPayload(xlsx, 'xl/worksheets/sheet1.xml');
+  assert.ok(decoder.decode(xlsx).includes('<f>SUM(B2:B2)</f>'));
+
+  const pptx = buildPptxBytes({
+    title: 'Deck',
+    type: 'slides',
+    content: JSON.stringify({ title: 'Deck', slides: [{ title: 'Slide One', bullets: ['Point A'] }] }),
+  });
+  assertZipAndPayload(pptx, 'ppt/slides/slide1.xml');
+  assert.ok(decoder.decode(pptx).includes('Slide One'));
+});
+
 
 

@@ -199,7 +199,7 @@ test("server-browser: BrowserSessionRuntime persists/rehydrates via SQLite, disp
 
     await rt2.dispose();
   } finally {
-    fs.rmSync(tmpProfiles, { recursive: true, force: true });
+    fs.rmSync(tmpProfiles, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
