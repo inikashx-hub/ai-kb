@@ -14,6 +14,17 @@ const NOTION_API_VERSION = '2022-06-28';
 
 const globalStore = globalThis;
 const pendingOAuthStates = (globalStore.__aiKbMcpOAuthStates ??= new Map());
+let oauthCoordinator = null;
+let oauthTenantDb = null;
+
+export function configureOAuthStateStore({ coordinator = null, tenantDb = null } = {}) {
+  oauthCoordinator = coordinator || null;
+  oauthTenantDb = tenantDb || null;
+}
+
+export function configureOAuthStateCoordinator(coordinator = null) {
+  oauthCoordinator = coordinator || null;
+}
 
 function sha256Hex(value = '') {
   return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
@@ -63,7 +74,7 @@ export function isAllowedOAuthMutationOrigin(req, env = process.env) {
   return verifyCookieRequestOrigin(req.headers || {}, allowed);
 }
 
-export function createOAuthStateEntry(meta = {}, nowMs = Date.now()) {
+function pruneLocalOAuthStates(nowMs = Date.now()) {
   for (const [key, entry] of pendingOAuthStates.entries()) {
     if (!entry || entry.expiresAt <= nowMs) {
       pendingOAuthStates.delete(key);
@@ -74,14 +85,63 @@ export function createOAuthStateEntry(meta = {}, nowMs = Date.now()) {
     if (!oldestKey) break;
     pendingOAuthStates.delete(oldestKey);
   }
+}
 
+export function createOAuthStateEntry(meta = {}, nowMs = Date.now()) {
+  pruneLocalOAuthStates(nowMs);
   const state = crypto.randomBytes(32).toString('hex');
   const nonce = crypto.randomBytes(32).toString('hex');
-  pendingOAuthStates.set(state, {
+  const record = {
     ...meta,
     nonceHash: sha256Hex(nonce),
     expiresAt: nowMs + OAUTH_STATE_TTL_MS,
-  });
+  };
+  pendingOAuthStates.set(state, record);
+  return { state, nonce };
+}
+
+export async function createOAuthStateEntryAsync(
+  meta = {},
+  nowMs = Date.now(),
+  { coordinator = oauthCoordinator, tenantDb = oauthTenantDb } = {}
+) {
+  const { state, nonce } = createOAuthStateEntry(meta, nowMs);
+  const record = pendingOAuthStates.get(state);
+  const useRedis = Boolean(coordinator && (coordinator.isRemoteEnabled?.() || coordinator.isDistributed) && typeof coordinator.setEx === 'function');
+  const usePg = Boolean(tenantDb && tenantDb.mode === 'postgres');
+  let persistedRemotely = false;
+  if (useRedis) {
+    try {
+      await coordinator.setEx(`oauth_state:${state}`, JSON.stringify(record), OAUTH_STATE_TTL_MS);
+      persistedRemotely = true;
+    } catch {}
+  }
+  if (usePg) {
+    try {
+      await tenantDb.exec('DELETE FROM oauth_states WHERE expires_at_ms < ?', [nowMs]);
+      await tenantDb.exec(
+        `INSERT INTO oauth_states (state, nonce_hash, kind, provider_id, slot, pack_id, workspace_id, meta_json, expires_at_ms, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (state) DO UPDATE SET nonce_hash = excluded.nonce_hash, expires_at_ms = excluded.expires_at_ms`,
+        [
+          state,
+          record.nonceHash,
+          String(meta.kind || 'curated_mcp'),
+          String(meta.providerId || ''),
+          String(meta.slot || ''),
+          String(meta.packId || ''),
+          String(meta.workspaceId || 'default'),
+          JSON.stringify(record),
+          record.expiresAt,
+          nowMs,
+        ]
+      );
+      persistedRemotely = true;
+    } catch {}
+  }
+  if (persistedRemotely) {
+    pendingOAuthStates.delete(state);
+  }
   return { state, nonce };
 }
 
@@ -95,6 +155,30 @@ export function createProviderOAuthState(providerId = '', nowMs = Date.now(), { 
   return { state, nonce, providerId: spec.providerId };
 }
 
+export async function createProviderOAuthStateAsync(
+  providerId = '',
+  nowMs = Date.now(),
+  { workspaceId = 'default', coordinator = oauthCoordinator, tenantDb = oauthTenantDb } = {}
+) {
+  const spec = getCuratedDirectorySpec(providerId);
+  if (!spec) throw new Error(`Unknown OAuth provider "${providerId}".`);
+  const { state, nonce } = await createOAuthStateEntryAsync(
+    { kind: 'curated_mcp', providerId: spec.providerId, workspaceId: String(workspaceId || 'default').trim() || 'default' },
+    nowMs,
+    { coordinator, tenantDb }
+  );
+  return { state, nonce, providerId: spec.providerId };
+}
+
+function verifyConsumedOAuthEntry(entry, cleanNonce, nowMs) {
+  if (!entry || Number(entry.expiresAt) <= nowMs) return null;
+  const expectedBuf = Buffer.from(String(entry.nonceHash || ''), 'utf8');
+  const actualBuf = Buffer.from(sha256Hex(cleanNonce), 'utf8');
+  if (!expectedBuf.length || expectedBuf.length !== actualBuf.length) return null;
+  if (!crypto.timingSafeEqual(expectedBuf, actualBuf)) return null;
+  return { ...entry };
+}
+
 export function consumeOAuthState(incomingState = '', cookieNonce = '', nowMs = Date.now()) {
   const cleanState = String(incomingState || '').trim();
   const cleanNonce = String(cookieNonce || '').trim();
@@ -103,19 +187,81 @@ export function consumeOAuthState(incomingState = '', cookieNonce = '', nowMs = 
   const entry = pendingOAuthStates.get(cleanState);
   if (!entry) return null;
   pendingOAuthStates.delete(cleanState);
-  if (entry.expiresAt <= nowMs) return null;
+  return verifyConsumedOAuthEntry(entry, cleanNonce, nowMs);
+}
 
-  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
-  const actualBuf = Buffer.from(sha256Hex(cleanNonce), 'utf8');
-  if (expectedBuf.length !== actualBuf.length) return null;
-  if (!crypto.timingSafeEqual(expectedBuf, actualBuf)) return null;
-  return { ...entry };
+export async function consumeOAuthStateAsync(
+  incomingState = '',
+  cookieNonce = '',
+  nowMs = Date.now(),
+  { coordinator = oauthCoordinator, tenantDb = oauthTenantDb } = {}
+) {
+  const cleanState = String(incomingState || '').trim();
+  const cleanNonce = String(cookieNonce || '').trim();
+  if (!cleanState || !cleanNonce) return null;
+
+  const useRedis = Boolean(coordinator && (coordinator.isRemoteEnabled?.() || coordinator.isDistributed));
+  const usePg = Boolean(tenantDb && tenantDb.mode === 'postgres');
+
+  let entry = null;
+  if (useRedis) {
+    try {
+      const raw = typeof coordinator.consumeKey === 'function'
+        ? await coordinator.consumeKey(`oauth_state:${cleanState}`)
+        : await coordinator.get(`oauth_state:${cleanState}`).then(async v => {
+            if (v !== null) await coordinator.del(`oauth_state:${cleanState}`);
+            return v;
+          });
+      if (raw) {
+        entry = JSON.parse(raw);
+      }
+    } catch {}
+    if (entry && usePg) {
+      try {
+        await tenantDb.exec('DELETE FROM oauth_states WHERE state = ?', [cleanState]);
+      } catch {}
+    }
+  }
+
+  if (!entry && usePg) {
+    try {
+      const rows = await tenantDb.query(
+        'DELETE FROM oauth_states WHERE state = ? RETURNING meta_json, expires_at_ms',
+        [cleanState]
+      );
+      const row = rows?.[0];
+      if (row) {
+        try {
+          entry = JSON.parse(String(row.meta_json || '{}'));
+        } catch {
+          entry = null;
+        }
+      }
+    } catch {}
+  }
+
+  if (!entry && !useRedis && !usePg) {
+    entry = pendingOAuthStates.get(cleanState) || null;
+  }
+  pendingOAuthStates.delete(cleanState);
+  return verifyConsumedOAuthEntry(entry, cleanNonce, nowMs);
 }
 
 export function consumeProviderOAuthState(incomingState = '', cookieNonce = '', nowMs = Date.now()) {
   const entry = consumeOAuthState(incomingState, cookieNonce, nowMs);
   if (!entry || entry.kind === 'workspace_google') return null;
   return { providerId: entry.providerId };
+}
+
+export async function consumeProviderOAuthStateAsync(
+  incomingState = '',
+  cookieNonce = '',
+  nowMs = Date.now(),
+  opts = {}
+) {
+  const entry = await consumeOAuthStateAsync(incomingState, cookieNonce, nowMs, opts);
+  if (!entry || entry.kind === 'workspace_google') return null;
+  return { providerId: entry.providerId, workspaceId: entry.workspaceId || 'default' };
 }
 
 export function getGoogleWorkspaceOAuthStatus(env = process.env) {
@@ -130,6 +276,39 @@ export function getGoogleWorkspaceOAuthStatus(env = process.env) {
     callbackUrl: redirectUri,
     redirectUri,
     appUrl: getOAuthAppUrl(env),
+  };
+}
+
+function buildGoogleWorkspaceOAuthPayload({
+  cleanSlot,
+  packId = '',
+  loginHint = '',
+  clientId,
+  redirectUri,
+  state,
+  nonce,
+}) {
+  const scopes = ['openid', 'email', 'profile', ...WORKSPACE_OAUTH_SCOPES];
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    access_type: 'offline',
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+    scope: scopes.join(' '),
+    state,
+  });
+  const hint = String(loginHint || '').trim();
+  if (hint) params.set('login_hint', hint);
+
+  return {
+    slot: cleanSlot,
+    packId: String(packId || '').trim(),
+    url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+    state,
+    nonce,
+    redirectUri,
   };
 }
 
@@ -159,28 +338,55 @@ export function buildGoogleWorkspaceOAuthStart({
     nowMs
   );
   const redirectUri = getOAuthRedirectUri(env, '/auth/callback');
-  const scopes = ['openid', 'email', 'profile', ...WORKSPACE_OAUTH_SCOPES];
-  const params = new URLSearchParams({
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    response_type: 'code',
-    access_type: 'offline',
-    prompt: 'consent',
-    include_granted_scopes: 'true',
-    scope: scopes.join(' '),
-    state,
-  });
-  const hint = String(loginHint || '').trim();
-  if (hint) params.set('login_hint', hint);
-
-  return {
-    slot: cleanSlot,
-    packId: String(packId || '').trim(),
-    url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+  return buildGoogleWorkspaceOAuthPayload({
+    cleanSlot,
+    packId,
+    loginHint,
+    clientId,
+    redirectUri,
     state,
     nonce,
+  });
+}
+
+export async function buildGoogleWorkspaceOAuthStartAsync({
+  slot = '',
+  packId = '',
+  loginHint = '',
+  workspaceId = 'default',
+  env = process.env,
+  nowMs = Date.now(),
+  coordinator = oauthCoordinator,
+  tenantDb = oauthTenantDb,
+} = {}) {
+  const cleanSlot = String(slot || '').trim().toLowerCase();
+  if (!cleanSlot) throw new Error('Workspace slot ID is required.');
+  const clientId = String(env?.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = String(env?.GOOGLE_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) {
+    throw new Error('Google offline OAuth is not configured (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET missing).');
+  }
+
+  const { state, nonce } = await createOAuthStateEntryAsync(
+    {
+      kind: 'workspace_google',
+      slot: cleanSlot,
+      packId: String(packId || '').trim(),
+      workspaceId: String(workspaceId || 'default').trim() || 'default',
+    },
+    nowMs,
+    { coordinator, tenantDb }
+  );
+  const redirectUri = getOAuthRedirectUri(env, '/auth/callback');
+  return buildGoogleWorkspaceOAuthPayload({
+    cleanSlot,
+    packId,
+    loginHint,
+    clientId,
     redirectUri,
-  };
+    state,
+    nonce,
+  });
 }
 
 export async function exchangeGoogleWorkspaceOAuthCode({
@@ -266,6 +472,36 @@ export function buildProviderOAuthStart(providerId = '', { workspaceId = 'defaul
   }
   const clientId = String(env[spec.clientIdEnv] || '').trim();
   const { state, nonce } = createProviderOAuthState(spec.providerId, nowMs, { workspaceId });
+  const redirectUri = getOAuthRedirectUri(env, '/auth/callback');
+  const url = buildProviderAuthorizeUrl(spec, { clientId, redirectUri, state });
+  return {
+    providerId: spec.providerId,
+    providerName: spec.name,
+    url,
+    state,
+    nonce,
+    redirectUri,
+  };
+}
+
+export async function buildProviderOAuthStartAsync(
+  providerId = '',
+  { workspaceId = 'default', env = process.env, nowMs = Date.now(), coordinator = oauthCoordinator, tenantDb = oauthTenantDb } = {}
+) {
+  const spec = getCuratedDirectorySpec(providerId);
+  if (!spec) {
+    throw new Error(`Unknown curated OAuth provider "${providerId}".`);
+  }
+  const envStatus = getCuratedProviderEnvStatus(spec.providerId, env);
+  if (!envStatus.oauthConfigured) {
+    throw new Error(`${spec.name} OAuth is not configured (${spec.clientIdEnv} / ${spec.clientSecretEnv} missing). Use Token mode or add them in Settings > Secrets.`);
+  }
+  const clientId = String(env[spec.clientIdEnv] || '').trim();
+  const { state, nonce } = await createProviderOAuthStateAsync(spec.providerId, nowMs, {
+    workspaceId,
+    coordinator,
+    tenantDb,
+  });
   const redirectUri = getOAuthRedirectUri(env, '/auth/callback');
   const url = buildProviderAuthorizeUrl(spec, { clientId, redirectUri, state });
   return {

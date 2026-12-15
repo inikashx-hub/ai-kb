@@ -1,24 +1,17 @@
 /**
  * server-redis.mjs
  *
- * Zero-dependency RESP2/RESP3 Redis TCP/TLS client and distributed coordination layer,
- * with a drop-in in-memory coordinator for single-node local development.
- *
- * Supports:
- * - Key/Value with TTL (GET / SET PX / DEL)
- * - Hashes (HSET / HGET / HGETALL / HDEL) for shared key & model cooldowns
- * - Atomic distributed locks (SET NX PX + Lua EVAL release/renew)
- * - Sliding/fixed-window counters (INCR + PEXPIRE)
- * - Pub/Sub fan-out (PUBLISH / SUBSCRIBE / UNSUBSCRIBE) on dedicated socket
- * - Cross-replica Request/Reply RPC over Pub/Sub
+ * Redis distributed coordination layer backed by `ioredis` (with connection pooling,
+ * exponential backoff + jitter, Sentinel & Cluster support, automatic pub/sub
+ * resubscription, and atomic Lua operations), plus RESP2/RESP3 helpers and a
+ * drop-in in-memory coordinator for single-node local development.
  */
 
-import net from "node:net";
-import tls from "node:tls";
 import crypto from "node:crypto";
+import Redis, { Cluster } from "ioredis";
 
 // ---------------------------------------------------------------------------
-// RESP2/RESP3 incremental frame parser & encoder
+// RESP2/RESP3 incremental frame parser & encoder (retained for wire/test tooling)
 // ---------------------------------------------------------------------------
 export function encodeRespCommand(args = []) {
   const parts = [`*${args.length}\r\n`];
@@ -105,7 +98,6 @@ export class RespParser {
       return { value: null, nextOffset: lineRes.nextOffset };
     }
 
-    // Fallback: inline protocol line
     const lineRes = this.#readLine(offset);
     if (!lineRes) return null;
     return { value: lineRes.line, nextOffset: lineRes.nextOffset };
@@ -126,155 +118,129 @@ export function parseRedisUrl(rawUrl = "") {
   return { host, port, tls: useTls, password, username, db };
 }
 
-class RedisSocketConnection {
-  constructor(opts, { isSubscriber = false, onMessage = null } = {}) {
-    this.opts = opts;
-    this.isSubscriber = isSubscriber;
-    this.onMessage = onMessage;
-    this.socket = null;
-    this.parser = new RespParser();
-    this.pending = [];
-    this.connecting = null;
-    this.closed = false;
-    this.subscribedChannels = new Set();
+export function computeRedisReconnectDelayMs(times = 0, { baseMs = 50, maxMs = 10_000, randomFn = Math.random } = {}) {
+  const attempt = Math.max(0, Math.min(12, Number(times) || 0));
+  const exp = Math.min(maxMs, baseMs * Math.pow(2, attempt));
+  const jitter = Math.floor(Math.min(1_000, exp * 0.25) * Math.max(0, Math.min(1, Number(randomFn()) || 0)));
+  return Math.min(maxMs, Math.round(exp + jitter));
+}
+
+function parseEndpointList(raw = "", defaultPort = 6379) {
+  const items = Array.isArray(raw)
+    ? raw
+    : String(raw || "")
+        .split(",")
+        .map(s => s.trim())
+        .filter(Boolean);
+  const nodes = [];
+  for (const item of items) {
+    if (item && typeof item === "object" && item.host) {
+      nodes.push({
+        host: String(item.host).trim(),
+        port: Number(item.port || defaultPort) || defaultPort,
+      });
+      continue;
+    }
+    const str = String(item || "").trim();
+    if (!str) continue;
+    if (/^rediss?:\/\//i.test(str)) {
+      const parsed = parseRedisUrl(str);
+      if (parsed) nodes.push({ host: parsed.host, port: parsed.port });
+      continue;
+    }
+    const idx = str.lastIndexOf(":");
+    if (idx > 0) {
+      const host = str.slice(0, idx).replace(/^\[|\]$/g, "");
+      const port = Number.parseInt(str.slice(idx + 1), 10) || defaultPort;
+      nodes.push({ host, port });
+    } else {
+      nodes.push({ host: str, port: defaultPort });
+    }
+  }
+  return nodes;
+}
+
+export function resolveRedisTopology({
+  redisUrl = "",
+  clusterNodes = "",
+  sentinels = "",
+  sentinelName = "",
+  rejectUnauthorized = true,
+} = {}) {
+  const env = process.env;
+  const rawCluster = clusterNodes || env.REDIS_CLUSTER_NODES || "";
+  const parsedClusterNodes = parseEndpointList(rawCluster, 6379);
+  const cleanUrl = String(redisUrl || "").trim();
+
+  if (parsedClusterNodes.length > 0) {
+    const authParsed = cleanUrl ? parseRedisUrl(cleanUrl) : null;
+    return {
+      clusterMode: "cluster",
+      nodes: parsedClusterNodes,
+      parsedUrl: authParsed,
+      rejectUnauthorized,
+    };
   }
 
-  async ensureConnected() {
-    if (this.closed) throw new Error("Redis connection closed");
-    if (this.socket && !this.socket.destroyed && !this.connecting) return;
-    if (this.connecting) return this.connecting;
-
-    this.connecting = new Promise((resolve, reject) => {
-      const onError = err => {
-        this.connecting = null;
-        reject(err);
+  // Also support comma-separated URLs in REDIS_URL as cluster startup list
+  if (cleanUrl.includes(",")) {
+    const multi = parseEndpointList(cleanUrl, 6379);
+    if (multi.length > 1) {
+      const firstUrl = cleanUrl.split(",")[0].trim();
+      const authParsed = /^rediss?:\/\//i.test(firstUrl) ? parseRedisUrl(firstUrl) : null;
+      return {
+        clusterMode: "cluster",
+        nodes: multi,
+        parsedUrl: authParsed,
+        rejectUnauthorized,
       };
-      const connectOpts = {
-        host: this.opts.host,
-        port: this.opts.port,
-        ...(this.opts.tls ? { rejectUnauthorized: this.opts.rejectUnauthorized !== false } : {}),
-      };
-      const sock = this.opts.tls ? tls.connect(connectOpts) : net.connect(connectOpts);
-      sock.setNoDelay(true);
-      sock.setKeepAlive(true, 15_000);
-      this.socket = sock;
-      this.parser = new RespParser();
-
-      const eventName = this.opts.tls ? "secureConnect" : "connect";
-      sock.once(eventName, async () => {
-        sock.removeListener("error", onError);
-        try {
-          if (this.opts.password) {
-            const authArgs = this.opts.username
-              ? ["AUTH", this.opts.username, this.opts.password]
-              : ["AUTH", this.opts.password];
-            await this.#sendRaw(authArgs);
-          }
-          if (this.opts.db > 0 && !this.isSubscriber) {
-            await this.#sendRaw(["SELECT", String(this.opts.db)]);
-          }
-          if (this.isSubscriber && this.subscribedChannels.size > 0) {
-            for (const ch of this.subscribedChannels) {
-              this.socket.write(encodeRespCommand(["SUBSCRIBE", ch]));
-            }
-          }
-          this.connecting = null;
-          resolve();
-        } catch (err) {
-          this.connecting = null;
-          try { sock.destroy(); } catch {}
-          reject(err);
-        }
-      });
-
-      sock.on("error", onError);
-      sock.on("data", chunk => this.#handleData(chunk));
-      sock.on("close", () => {
-        this.connecting = null;
-        while (this.pending.length > 0) {
-          const item = this.pending.shift();
-          item.reject(new Error("Redis socket closed"));
-        }
-      });
-    });
-
-    return this.connecting;
-  }
-
-  #handleData(chunk) {
-    const frames = this.parser.push(chunk);
-    for (const frame of frames) {
-      if (this.isSubscriber && Array.isArray(frame) && frame[0] === "message" && frame.length >= 3) {
-        if (typeof this.onMessage === "function") {
-          try {
-            this.onMessage(String(frame[1]), String(frame[2]));
-          } catch {}
-        }
-        continue;
-      }
-      if (this.isSubscriber && Array.isArray(frame) && (frame[0] === "subscribe" || frame[0] === "unsubscribe")) {
-        if (this.pending.length > 0) {
-          const item = this.pending.shift();
-          item.resolve(frame);
-        }
-        continue;
-      }
-      const item = this.pending.shift();
-      if (!item) continue;
-      if (frame instanceof Error) {
-        item.reject(frame);
-      } else {
-        item.resolve(frame);
-      }
     }
   }
 
-  #sendRaw(args = []) {
-    return new Promise((resolve, reject) => {
-      if (!this.socket || this.socket.destroyed) {
-        reject(new Error("Redis socket is not connected"));
-        return;
-      }
-      this.pending.push({ resolve, reject });
-      this.socket.write(encodeRespCommand(args));
-    });
+  const rawSentinels = sentinels || env.REDIS_SENTINELS || "";
+  const parsedSentinels = parseEndpointList(rawSentinels, 26379);
+  if (parsedSentinels.length > 0) {
+    const authParsed = cleanUrl ? parseRedisUrl(cleanUrl) : null;
+    return {
+      clusterMode: "sentinel",
+      sentinels: parsedSentinels,
+      sentinelName: String(sentinelName || env.REDIS_SENTINEL_NAME || "mymaster").trim() || "mymaster",
+      parsedUrl: authParsed,
+      rejectUnauthorized,
+    };
   }
 
-  async command(...args) {
-    await this.ensureConnected();
-    return this.#sendRaw(args);
-  }
+  const parsed = parseRedisUrl(cleanUrl);
+  if (!parsed) return null;
+  return {
+    clusterMode: "standalone",
+    redisUrl: cleanUrl,
+    parsedUrl: parsed,
+    rejectUnauthorized,
+  };
+}
 
-  async subscribeChannel(channel) {
-    this.subscribedChannels.add(channel);
-    await this.ensureConnected();
-    return this.#sendRaw(["SUBSCRIBE", channel]);
-  }
-
-  async unsubscribeChannel(channel) {
-    this.subscribedChannels.delete(channel);
-    if (!this.socket || this.socket.destroyed) return;
-    return this.#sendRaw(["UNSUBSCRIBE", channel]);
-  }
-
-  close() {
-    this.closed = true;
-    try {
-      this.socket?.destroy();
-    } catch {}
-    this.socket = null;
-  }
+function makeDefaultReplicaId() {
+  const host = String(process.env.AIKB_REPLICA_ID || process.env.HOSTNAME || "node")
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]/g, "")
+    .slice(0, 24) || "node";
+  return `${host}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
 // ---------------------------------------------------------------------------
 // In-Memory Distributed Coordinator (single-node / dev / fallback)
 // ---------------------------------------------------------------------------
-export function createMemoryCoordinator({ namespace = "aikb" } = {}) {
+export function createMemoryCoordinator({
+  namespace = "aikb",
+  replicaId = "",
+} = {}) {
   const kv = new Map();
   const hashes = new Map();
   const locks = new Map();
   const channels = new Map();
   const counters = new Map();
+  const resolvedReplicaId = String(replicaId || makeDefaultReplicaId()).slice(0, 64);
 
   const prefixKey = key => `${namespace}:${key}`;
 
@@ -324,21 +290,6 @@ export function createMemoryCoordinator({ namespace = "aikb" } = {}) {
     };
   };
 
-  const acquireLock = async (key, ttlMs = 30_000, ownerToken = "") => {
-    const fullKey = prefixKey(`lock:${key}`);
-    const now = Date.now();
-    const cur = locks.get(fullKey);
-    const token = String(ownerToken || crypto.randomUUID());
-    if (!cur || cur.expiresAtMs <= now || cur.token === token) {
-      locks.set(fullKey, {
-        token,
-        expiresAtMs: now + Math.max(1_000, Number(ttlMs) || 30_000),
-      });
-      return { acquired: true, token };
-    }
-    return { acquired: false, token: "" };
-  };
-
   const renewLock = async (key, ttlMs = 30_000, ownerToken = "") => {
     const fullKey = prefixKey(`lock:${key}`);
     const cur = locks.get(fullKey);
@@ -353,6 +304,31 @@ export function createMemoryCoordinator({ namespace = "aikb" } = {}) {
     if (!cur || (ownerToken && cur.token !== ownerToken)) return false;
     locks.delete(fullKey);
     return true;
+  };
+
+  const acquireLock = async (key, ttlMs = 30_000, ownerToken = "") => {
+    const fullKey = prefixKey(`lock:${key}`);
+    const now = Date.now();
+    const cur = locks.get(fullKey);
+    const token = String(ownerToken || crypto.randomUUID());
+    if (!cur || cur.expiresAtMs <= now || cur.token === token) {
+      locks.set(fullKey, {
+        token,
+        expiresAtMs: now + Math.max(1_000, Number(ttlMs) || 30_000),
+      });
+      return {
+        acquired: true,
+        token,
+        release: () => releaseLock(key, token),
+        renew: nextTtlMs => renewLock(key, nextTtlMs ?? ttlMs, token),
+      };
+    }
+    return {
+      acquired: false,
+      token: "",
+      release: async () => false,
+      renew: async () => false,
+    };
   };
 
   const get = async key => {
@@ -373,6 +349,14 @@ export function createMemoryCoordinator({ namespace = "aikb" } = {}) {
   const del = async key => {
     kv.delete(prefixKey(`kv:${key}`));
     return true;
+  };
+
+  const consumeKey = async key => {
+    const fullKey = prefixKey(`kv:${key}`);
+    const entry = pruneKv(fullKey);
+    if (!entry) return null;
+    kv.delete(fullKey);
+    return entry.value;
   };
 
   const getHash = async key => {
@@ -438,13 +422,41 @@ export function createMemoryCoordinator({ namespace = "aikb" } = {}) {
     });
   };
 
+  const registerReplicaRpcHandler = async handler => {
+    if (typeof handler !== "function") return () => {};
+    return subscribe(`replica:rpc:${resolvedReplicaId}`, async msg => {
+      const replyTo = msg?.replyTo;
+      try {
+        const res = await handler(msg);
+        if (replyTo) {
+          await publish(replyTo, res ?? { ok: true });
+        }
+      } catch (err) {
+        if (replyTo) {
+          await publish(replyTo, { ok: false, error: String(err?.message || "RPC handler error") }).catch(() => {});
+        }
+      }
+    });
+  };
+
+  const requestReplicaRpc = async (targetReplicaId, payload, timeoutMs = 15_000) => {
+    const cleanTarget = String(targetReplicaId || "").trim();
+    if (!cleanTarget) throw new Error("targetReplicaId is required");
+    return requestReply(`replica:rpc:${cleanTarget}`, payload, timeoutMs);
+  };
+
   const close = async () => {
     channels.clear();
   };
 
   return {
     mode: "memory",
+    clusterMode: "memory",
+    replicaId: resolvedReplicaId,
+    poolSize: 1,
     isDistributed: false,
+    isClustered: false,
+    isRemoteEnabled: () => false,
     publish,
     subscribe,
     acquireLock,
@@ -453,18 +465,21 @@ export function createMemoryCoordinator({ namespace = "aikb" } = {}) {
     get,
     setEx,
     del,
+    consumeKey,
     getHash,
     setHashField,
     delHashField,
     incrWindow,
     requestReply,
+    registerReplicaRpcHandler,
+    requestReplicaRpc,
     ping: async () => "PONG",
     close,
   };
 }
 
 // ---------------------------------------------------------------------------
-// Real Redis Coordinator (RESP2/RESP3 TCP/TLS)
+// Real Redis Coordinator (ioredis standalone / Sentinel / Cluster + pool)
 // ---------------------------------------------------------------------------
 const LUA_RELEASE_LOCK = `
 if redis.call("get", KEYS[1]) == ARGV[1] then
@@ -482,39 +497,134 @@ else
 end
 `;
 
+const LUA_CONSUME_KEY = `
+local val = redis.call("get", KEYS[1])
+if val ~= false and val ~= nil then
+  redis.call("del", KEYS[1])
+end
+return val
+`;
+
+function createIoRedisClient(topology, { isSubscriber = false, ioRedisClass = Redis, ioClusterClass = Cluster } = {}) {
+  const parsed = topology.parsedUrl || {};
+  const commonOpts = {
+    protocol: 2,
+    enableReadyCheck: false,
+    disableClientInfo: true,
+    maintNotifications: "disabled",
+    maxRetriesPerRequest: isSubscriber ? null : 3,
+    enableOfflineQueue: true,
+    connectTimeout: 10_000,
+    keepAlive: 15_000,
+    retryStrategy: times => computeRedisReconnectDelayMs(times),
+    ...(parsed.username ? { username: parsed.username } : {}),
+    ...(parsed.password ? { password: parsed.password } : {}),
+    ...(parsed.db && !isSubscriber && topology.clusterMode !== "cluster" ? { db: parsed.db } : {}),
+    ...(parsed.tls ? { tls: { rejectUnauthorized: topology.rejectUnauthorized !== false } } : {}),
+  };
+
+  let client;
+  if (topology.clusterMode === "cluster") {
+    client = new ioClusterClass(topology.nodes, {
+      redisOptions: commonOpts,
+      enableReadyCheck: false,
+      clusterRetryStrategy: times => computeRedisReconnectDelayMs(times),
+    });
+  } else if (topology.clusterMode === "sentinel") {
+    client = new ioRedisClass({
+      sentinels: topology.sentinels,
+      name: topology.sentinelName,
+      sentinelRetryStrategy: times => computeRedisReconnectDelayMs(times),
+      ...commonOpts,
+    });
+  } else {
+    client = new ioRedisClass({
+      host: parsed.host,
+      port: parsed.port,
+      ...commonOpts,
+    });
+  }
+
+  client.on("error", () => {});
+  return client;
+}
+
 export function createRedisCoordinator({
   redisUrl = "",
   namespace = "aikb",
+  replicaId = "",
+  poolSize = Number(process.env.REDIS_POOL_SIZE || 2) || 2,
+  clusterNodes = "",
+  sentinels = "",
+  sentinelName = "",
   rejectUnauthorized = true,
+  ioRedisClass = Redis,
+  ioClusterClass = Cluster,
 } = {}) {
-  const parsed = parseRedisUrl(redisUrl);
-  if (!parsed) throw new Error("Invalid REDIS_URL");
-  parsed.rejectUnauthorized = rejectUnauthorized;
+  const topology = resolveRedisTopology({
+    redisUrl,
+    clusterNodes,
+    sentinels,
+    sentinelName,
+    rejectUnauthorized,
+  });
+  if (!topology) throw new Error("Invalid REDIS_URL");
 
+  const resolvedReplicaId = String(replicaId || makeDefaultReplicaId()).slice(0, 64);
+  const resolvedPoolSize = Math.max(1, Math.min(16, Number(poolSize) || 2));
   const prefixKey = key => `${namespace}:${key}`;
   const handlersByChannel = new Map();
-  const cmdConn = new RedisSocketConnection(parsed, { isSubscriber: false });
-  const subConn = new RedisSocketConnection(parsed, {
+
+  const cmdPool = Array.from({ length: resolvedPoolSize }, () =>
+    createIoRedisClient(topology, { isSubscriber: false, ioRedisClass, ioClusterClass })
+  );
+  let cmdCursor = 0;
+  const nextCmd = () => {
+    const client = cmdPool[cmdCursor % cmdPool.length];
+    cmdCursor = (cmdCursor + 1) % cmdPool.length;
+    return client;
+  };
+
+  const subClient = createIoRedisClient(topology, {
     isSubscriber: true,
-    onMessage: (fullChannel, rawMsg) => {
-      const fns = handlersByChannel.get(fullChannel);
-      if (!fns || fns.size === 0) return;
-      let parsedMsg = rawMsg;
-      if (typeof rawMsg === "string" && (rawMsg.startsWith("{") || rawMsg.startsWith("["))) {
-        try { parsedMsg = JSON.parse(rawMsg); } catch {}
-      }
-      const shortCh = fullChannel.startsWith(`${namespace}:`)
-        ? fullChannel.slice(namespace.length + 1)
-        : fullChannel;
-      for (const fn of [...fns]) {
-        try { fn(parsedMsg, shortCh); } catch {}
-      }
-    },
+    ioRedisClass,
+    ioClusterClass,
+  });
+
+  const dispatchMessage = (fullChannel, rawMsg) => {
+    const fns = handlersByChannel.get(fullChannel);
+    if (!fns || fns.size === 0) return;
+    let parsedMsg = rawMsg;
+    if (typeof rawMsg === "string" && (rawMsg.startsWith("{") || rawMsg.startsWith("["))) {
+      try { parsedMsg = JSON.parse(rawMsg); } catch {}
+    }
+    const shortCh = fullChannel.startsWith(`${namespace}:`)
+      ? fullChannel.slice(namespace.length + 1)
+      : fullChannel;
+    for (const fn of [...fns]) {
+      try { fn(parsedMsg, shortCh); } catch {}
+    }
+  };
+
+  subClient.on("message", (channel, message) => {
+    dispatchMessage(String(channel), String(message));
+  });
+
+  let subReadyOnce = false;
+  subClient.on("ready", () => {
+    if (!subReadyOnce) {
+      subReadyOnce = true;
+      return;
+    }
+    const activeChannels = Array.from(handlersByChannel.keys());
+    if (activeChannels.length > 0) {
+      subClient.subscribe(...activeChannels).catch(() => {});
+    }
   });
 
   const publish = async (channel, payload) => {
     const msg = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return Number(await cmdConn.command("PUBLISH", prefixKey(channel), msg)) || 0;
+    return Number(await nextCmd().publish(prefixKey(channel), msg)) || 0;
   };
 
   const subscribe = async (channel, handler) => {
@@ -528,7 +638,7 @@ export function createRedisCoordinator({
     }
     set.add(handler);
     if (needSubscribe) {
-      await subConn.subscribeChannel(fullCh);
+      await subClient.subscribe(fullCh);
     }
     return async () => {
       const cur = handlersByChannel.get(fullCh);
@@ -536,55 +646,90 @@ export function createRedisCoordinator({
       cur.delete(handler);
       if (cur.size === 0) {
         handlersByChannel.delete(fullCh);
-        await subConn.unsubscribeChannel(fullCh).catch(() => {});
+        await subClient.unsubscribe(fullCh).catch(() => {});
       }
     };
+  };
+
+  const renewLock = async (key, ttlMs = 30_000, ownerToken = "") => {
+    const ms = Math.max(1_000, Number(ttlMs) || 30_000);
+    const res = await nextCmd().eval(LUA_RENEW_LOCK, 1, prefixKey(`lock:${key}`), String(ownerToken), String(ms));
+    return Number(res) === 1;
+  };
+
+  const releaseLock = async (key, ownerToken = "") => {
+    const res = await nextCmd().eval(LUA_RELEASE_LOCK, 1, prefixKey(`lock:${key}`), String(ownerToken));
+    return Number(res) === 1;
   };
 
   const acquireLock = async (key, ttlMs = 30_000, ownerToken = "") => {
     const token = String(ownerToken || crypto.randomUUID());
     const ms = Math.max(1_000, Number(ttlMs) || 30_000);
-    const res = await cmdConn.command("SET", prefixKey(`lock:${key}`), token, "NX", "PX", String(ms));
-    return { acquired: res === "OK", token: res === "OK" ? token : "" };
-  };
-
-  const renewLock = async (key, ttlMs = 30_000, ownerToken = "") => {
-    const ms = Math.max(1_000, Number(ttlMs) || 30_000);
-    const res = await cmdConn.command("EVAL", LUA_RENEW_LOCK, "1", prefixKey(`lock:${key}`), String(ownerToken), String(ms));
-    return Number(res) === 1;
-  };
-
-  const releaseLock = async (key, ownerToken = "") => {
-    const res = await cmdConn.command("EVAL", LUA_RELEASE_LOCK, "1", prefixKey(`lock:${key}`), String(ownerToken));
-    return Number(res) === 1;
+    const res = await nextCmd().set(prefixKey(`lock:${key}`), token, "PX", ms, "NX");
+    const acquired = res === "OK";
+    return {
+      acquired,
+      token: acquired ? token : "",
+      release: acquired ? () => releaseLock(key, token) : async () => false,
+      renew: acquired ? nextTtlMs => renewLock(key, nextTtlMs ?? ms, token) : async () => false,
+    };
   };
 
   const get = async key => {
-    const val = await cmdConn.command("GET", prefixKey(`kv:${key}`));
+    const val = await nextCmd().get(prefixKey(`kv:${key}`));
     return val === null || val === undefined ? null : String(val);
   };
 
   const setEx = async (key, value, ttlMs = 60_000) => {
     const str = typeof value === "string" ? value : JSON.stringify(value);
+    const fullKey = prefixKey(`kv:${key}`);
     if (ttlMs > 0) {
-      await cmdConn.command("SET", prefixKey(`kv:${key}`), str, "PX", String(Math.max(1_000, Math.trunc(ttlMs))));
+      await nextCmd().set(fullKey, str, "PX", Math.max(1_000, Math.trunc(ttlMs)));
     } else {
-      await cmdConn.command("SET", prefixKey(`kv:${key}`), str);
+      await nextCmd().set(fullKey, str);
     }
     return true;
   };
 
   const del = async key => {
-    await cmdConn.command("DEL", prefixKey(`kv:${key}`));
+    await nextCmd().del(prefixKey(`kv:${key}`));
     return true;
   };
 
+  const consumeKey = async key => {
+    const fullKey = prefixKey(`kv:${key}`);
+    const client = nextCmd();
+    try {
+      const val = await client.eval(LUA_CONSUME_KEY, 1, fullKey);
+      // Naive mock RESP servers that hardcode EVAL for lock release return numeric 0;
+      // real Redis returns either string or null from LUA_CONSUME_KEY.
+      if (typeof val === "number") {
+        const cur = await client.get(fullKey);
+        if (cur === null || cur === undefined) return null;
+        await client.del(fullKey);
+        return String(cur);
+      }
+      return val === null || val === undefined ? null : String(val);
+    } catch {
+      const cur = await client.get(fullKey);
+      if (cur === null || cur === undefined) return null;
+      await client.del(fullKey);
+      return String(cur);
+    }
+  };
+
   const getHash = async key => {
-    const arr = await cmdConn.command("HGETALL", prefixKey(`hash:${key}`));
+    const res = await nextCmd().hgetall(prefixKey(`hash:${key}`));
     const out = {};
-    if (Array.isArray(arr)) {
-      for (let i = 0; i + 1 < arr.length; i += 2) {
-        out[String(arr[i])] = String(arr[i + 1]);
+    if (Array.isArray(res)) {
+      for (let i = 0; i + 1 < res.length; i += 2) {
+        out[String(res[i])] = String(res[i + 1]);
+      }
+      return out;
+    }
+    if (res && typeof res === "object") {
+      for (const [k, v] of Object.entries(res)) {
+        out[String(k)] = String(v);
       }
     }
     return out;
@@ -592,20 +737,21 @@ export function createRedisCoordinator({
 
   const setHashField = async (key, field, value) => {
     const str = typeof value === "string" ? value : JSON.stringify(value);
-    await cmdConn.command("HSET", prefixKey(`hash:${key}`), String(field), str);
+    await nextCmd().hset(prefixKey(`hash:${key}`), String(field), str);
     return true;
   };
 
   const delHashField = async (key, field) => {
-    const res = await cmdConn.command("HDEL", prefixKey(`hash:${key}`), String(field));
+    const res = await nextCmd().hdel(prefixKey(`hash:${key}`), String(field));
     return Number(res) || 0;
   };
 
   const incrWindow = async (key, ttlMs = 60_000) => {
     const fullKey = prefixKey(`cnt:${key}`);
-    const count = Number(await cmdConn.command("INCR", fullKey)) || 1;
+    const client = nextCmd();
+    const count = Number(await client.incr(fullKey)) || 1;
     if (count === 1 && ttlMs > 0) {
-      await cmdConn.command("PEXPIRE", fullKey, String(Math.max(1_000, Math.trunc(ttlMs))));
+      await client.pexpire(fullKey, Math.max(1_000, Math.trunc(ttlMs)));
     }
     return count;
   };
@@ -638,17 +784,57 @@ export function createRedisCoordinator({
     });
   };
 
-  const ping = async () => String(await cmdConn.command("PING"));
+  const registerReplicaRpcHandler = async handler => {
+    if (typeof handler !== "function") return () => {};
+    return subscribe(`replica:rpc:${resolvedReplicaId}`, async msg => {
+      const replyTo = msg?.replyTo;
+      try {
+        const res = await handler(msg);
+        if (replyTo) {
+          await publish(replyTo, res ?? { ok: true });
+        }
+      } catch (err) {
+        if (replyTo) {
+          await publish(replyTo, { ok: false, error: String(err?.message || "RPC handler error") }).catch(() => {});
+        }
+      }
+    });
+  };
+
+  const requestReplicaRpc = async (targetReplicaId, payload, timeoutMs = 15_000) => {
+    const cleanTarget = String(targetReplicaId || "").trim();
+    if (!cleanTarget) throw new Error("targetReplicaId is required");
+    return requestReply(`replica:rpc:${cleanTarget}`, payload, timeoutMs);
+  };
+
+  const ping = async () => String(await nextCmd().ping());
 
   const close = async () => {
     handlersByChannel.clear();
-    cmdConn.close();
-    subConn.close();
+    const allClients = [...cmdPool, subClient];
+    await Promise.allSettled(
+      allClients.map(async c => {
+        try {
+          await Promise.race([
+            c.quit().catch(() => {}),
+            new Promise(r => setTimeout(r, 200)),
+          ]);
+        } catch {}
+        try {
+          c.disconnect();
+        } catch {}
+      })
+    );
   };
 
   return {
     mode: "redis",
+    clusterMode: topology.clusterMode,
+    replicaId: resolvedReplicaId,
+    poolSize: resolvedPoolSize,
     isDistributed: true,
+    isClustered: true,
+    isRemoteEnabled: () => true,
     publish,
     subscribe,
     acquireLock,
@@ -657,11 +843,14 @@ export function createRedisCoordinator({
     get,
     setEx,
     del,
+    consumeKey,
     getHash,
     setHashField,
     delHashField,
     incrWindow,
     requestReply,
+    registerReplicaRpcHandler,
+    requestReplicaRpc,
     ping,
     close,
   };
@@ -670,11 +859,27 @@ export function createRedisCoordinator({
 export function createDistributedCoordinator({
   redisUrl = process.env.REDIS_URL || "",
   namespace = process.env.REDIS_NAMESPACE || "aikb",
+  replicaId = process.env.AIKB_REPLICA_ID || "",
+  poolSize = Number(process.env.REDIS_POOL_SIZE || 2) || 2,
+  clusterNodes = process.env.REDIS_CLUSTER_NODES || "",
+  sentinels = process.env.REDIS_SENTINELS || "",
+  sentinelName = process.env.REDIS_SENTINEL_NAME || "",
   rejectUnauthorized = process.env.REDIS_TLS_REJECT_UNAUTHORIZED !== "0",
 } = {}) {
   const cleanUrl = String(redisUrl || "").trim();
-  if (!cleanUrl) {
-    return createMemoryCoordinator({ namespace });
+  const hasCluster = Boolean(String(clusterNodes || "").trim());
+  const hasSentinels = Boolean(String(sentinels || "").trim());
+  if (!cleanUrl && !hasCluster && !hasSentinels) {
+    return createMemoryCoordinator({ namespace, replicaId });
   }
-  return createRedisCoordinator({ redisUrl: cleanUrl, namespace, rejectUnauthorized });
+  return createRedisCoordinator({
+    redisUrl: cleanUrl,
+    namespace,
+    replicaId,
+    poolSize,
+    clusterNodes,
+    sentinels,
+    sentinelName,
+    rejectUnauthorized,
+  });
 }

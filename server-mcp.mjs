@@ -57,6 +57,7 @@ import {
   executeCuratedProviderApiTool,
   readCuratedProviderResource,
 } from "./server-oauth-mcp.mjs";
+import { convertQuestionPlaceholdersToDollar } from "./server-postgres.mjs";
 
 const SEAL_PREFIX = "enc:v1:";
 
@@ -670,12 +671,20 @@ export function createMcpRegistry({
   encryptionSecret = "",
   approvalDbPath = "",
   credentialBroker = null,
+  tenantDb = null,
+  pgPool = null,
+  coordinator = null,
+  workspaceId = "default",
+  remoteRpcFn = null,
 } = {}) {
   const realRoot = fs.realpathSync(rootDir);
   const persistFile = path.resolve(realRoot, persistRelPath);
+  const resolvePgPool = pgPool || (tenantDb?.mode === "postgres" ? tenantDb.pgPool : null);
+  const hasPg = Boolean(resolvePgPool && typeof resolvePgPool.query === "function");
+  const cleanWs = String(workspaceId || "default").trim() || "default";
   const sealKeyBytes = resolveMcpSealKeyBytes({
     encryptionSecret,
-    persistDir: path.dirname(persistFile),
+    persistDir: hasPg ? "" : path.dirname(persistFile),
   });
   const evalHistoryFile = path.resolve(path.dirname(persistFile), "mcp-eval-history.json");
   const connectors = new Map();
@@ -695,9 +704,30 @@ export function createMcpRegistry({
   let routingConfig = normalizeEcosystemRoutingConfig();
   let activeDuetHooks = duetHooks;
   let activeCredentialBroker = credentialBroker || null;
+  const activeRemoteRpcFn = typeof remoteRpcFn === "function" ? remoteRpcFn : null;
+
+  let pgWriteQueue = Promise.resolve();
+  const enqueuePgWrite = fn => {
+    if (!hasPg) return Promise.resolve();
+    pgWriteQueue = pgWriteQueue.then(() => fn()).catch(() => {});
+    return pgWriteQueue;
+  };
+  const flushPendingWrites = async () => {
+    await pgWriteQueue;
+  };
+  const pgQuery = async (sqlText, params = []) => {
+    if (!hasPg) return [];
+    const res = await resolvePgPool.query(convertQuestionPlaceholdersToDollar(sqlText), params);
+    return res?.rows || [];
+  };
+  const pgExec = async (sqlText, params = []) => {
+    if (!hasPg) return { changes: 0 };
+    const res = await resolvePgPool.query(convertQuestionPlaceholdersToDollar(sqlText), params);
+    return { changes: Number(res?.rowCount || 0) };
+  };
 
   let approvalDb = null;
-  if (approvalDbPath) {
+  if (!hasPg && approvalDbPath) {
     try {
       if (approvalDbPath !== ":memory:") {
         const dbDir = path.dirname(approvalDbPath);
@@ -889,30 +919,112 @@ export function createMcpRegistry({
     };
   };
 
-  const persistToDisk = () => {
+  const publishMcpSync = () => {
+    if (!hasPg || !coordinator?.isRemoteEnabled?.()) return;
+    void coordinator
+      .publish?.(`mcp:sync:${cleanWs}`, {
+        workspaceId: cleanWs,
+        originReplicaId: coordinator.replicaId || "",
+        updatedAtMs: Date.now(),
+      })
+      .catch(() => {});
+  };
+
+  const buildPersistSnapshot = () => {
+    const builtin = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
+    const custom = Array.from(connectors.values())
+      .filter(c => c.id !== BUILTIN_STUDY_CONNECTOR_ID)
+      .map(stripSecretsForStorage);
+    return {
+      updatedAt: new Date().toISOString(),
+      routingConfig: normalizeEcosystemRoutingConfig(routingConfig),
+      builtin: builtin
+        ? {
+            enabled: builtin.enabled,
+            enabledRoles: builtin.enabledRoles,
+            writePolicy: builtin.writePolicy,
+            faultInjection: normalizeFaultInjectionConfig(builtin.faultInjection),
+            interfaceDesign: normalizeInterfaceDesignConfig(builtin.interfaceDesign),
+          }
+        : null,
+      connectors: custom,
+      evalHistory: evalHistory.slice(0, 25),
+    };
+  };
+
+  const syncSnapshotToPgNow = async snap => {
+    if (!hasPg) return;
+    const nowMs = Date.now();
+    await pgExec(
+      `INSERT INTO mcp_registry_state (workspace_id, routing_config_json, builtin_overrides_json, eval_history_json, updated_at_ms)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(workspace_id) DO UPDATE SET
+         routing_config_json = excluded.routing_config_json,
+         builtin_overrides_json = excluded.builtin_overrides_json,
+         eval_history_json = excluded.eval_history_json,
+         updated_at_ms = excluded.updated_at_ms`,
+      [
+        cleanWs,
+        JSON.stringify(snap.routingConfig || {}),
+        JSON.stringify(snap.builtin || {}),
+        JSON.stringify(snap.evalHistory || []),
+        nowMs,
+      ]
+    );
+    const customIds = [];
+    for (const rawConn of snap.connectors || []) {
+      const { encryptedSecrets, ...cleanData } = rawConn;
+      customIds.push(rawConn.id);
+      await pgExec(
+        `INSERT INTO mcp_connectors (workspace_id, id, label, transport, enabled, data_json, secrets_enc, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
+         ON CONFLICT(workspace_id, id) DO UPDATE SET
+           label = excluded.label,
+           transport = excluded.transport,
+           enabled = excluded.enabled,
+           data_json = excluded.data_json,
+           secrets_enc = excluded.secrets_enc,
+           updated_at = NOW()`,
+        [
+          cleanWs,
+          String(rawConn.id),
+          String(rawConn.name || rawConn.id || ""),
+          String(rawConn.transport || "streamable_http"),
+          rawConn.enabled !== false ? 1 : 0,
+          JSON.stringify(cleanData),
+          String(encryptedSecrets || ""),
+        ]
+      );
+    }
+    if (customIds.length === 0) {
+      await pgExec("DELETE FROM mcp_connectors WHERE workspace_id = ?", [cleanWs]);
+    } else {
+      const placeholders = customIds.map(() => "?").join(", ");
+      await pgExec(
+        `DELETE FROM mcp_connectors WHERE workspace_id = ? AND id NOT IN (${placeholders})`,
+        [cleanWs, ...customIds]
+      );
+    }
+    publishMcpSync();
+  };
+
+  const persistStateAsync = async () => {
+    const snap = buildPersistSnapshot();
+    if (hasPg) {
+      await enqueuePgWrite(() => syncSnapshotToPgNow(snap));
+      return;
+    }
     try {
       const dir = path.dirname(persistFile);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      const builtin = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
-      const custom = Array.from(connectors.values())
-        .filter(c => c.id !== BUILTIN_STUDY_CONNECTOR_ID)
-        .map(stripSecretsForStorage);
       fs.writeFileSync(
         persistFile,
         JSON.stringify(
           {
-            updatedAt: new Date().toISOString(),
-            routingConfig: normalizeEcosystemRoutingConfig(routingConfig),
-            builtin: builtin
-              ? {
-                  enabled: builtin.enabled,
-                  enabledRoles: builtin.enabledRoles,
-                  writePolicy: builtin.writePolicy,
-                  faultInjection: normalizeFaultInjectionConfig(builtin.faultInjection),
-                  interfaceDesign: normalizeInterfaceDesignConfig(builtin.interfaceDesign),
-                }
-              : null,
-            connectors: custom,
+            updatedAt: snap.updatedAt,
+            routingConfig: snap.routingConfig,
+            builtin: snap.builtin,
+            connectors: snap.connectors,
           },
           null,
           2
@@ -922,7 +1034,66 @@ export function createMcpRegistry({
     } catch {}
   };
 
+  const persistToDisk = () => {
+    const snap = buildPersistSnapshot();
+    if (hasPg) {
+      enqueuePgWrite(() => syncSnapshotToPgNow(snap));
+      return;
+    }
+    try {
+      const dir = path.dirname(persistFile);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        persistFile,
+        JSON.stringify(
+          {
+            updatedAt: snap.updatedAt,
+            routingConfig: snap.routingConfig,
+            builtin: snap.builtin,
+            connectors: snap.connectors,
+          },
+          null,
+          2
+        ),
+        "utf8"
+      );
+    } catch {}
+  };
+
+  const persistEvalHistoryAsync = async () => {
+    const snap = buildPersistSnapshot();
+    if (hasPg) {
+      await enqueuePgWrite(async () => {
+        await pgExec(
+          `INSERT INTO mcp_registry_state (workspace_id, routing_config_json, builtin_overrides_json, eval_history_json, updated_at_ms)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(workspace_id) DO UPDATE SET
+             eval_history_json = excluded.eval_history_json,
+             updated_at_ms = excluded.updated_at_ms`,
+          [
+            cleanWs,
+            JSON.stringify(snap.routingConfig || {}),
+            JSON.stringify(snap.builtin || {}),
+            JSON.stringify(snap.evalHistory || []),
+            Date.now(),
+          ]
+        );
+        publishMcpSync();
+      });
+      return;
+    }
+    try {
+      const dir = path.dirname(evalHistoryFile);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(evalHistoryFile, JSON.stringify({ updatedAt: snap.updatedAt, runs: snap.evalHistory }, null, 2), "utf8");
+    } catch {}
+  };
+
   const persistEvalHistory = () => {
+    if (hasPg) {
+      void persistEvalHistoryAsync();
+      return;
+    }
     try {
       const dir = path.dirname(evalHistoryFile);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -931,7 +1102,7 @@ export function createMcpRegistry({
   };
 
   const loadEvalHistory = () => {
-    if (!fs.existsSync(evalHistoryFile)) return;
+    if (hasPg || !fs.existsSync(evalHistoryFile)) return;
     try {
       const saved = JSON.parse(fs.readFileSync(evalHistoryFile, "utf8"));
       if (Array.isArray(saved?.runs)) {
@@ -946,6 +1117,21 @@ export function createMcpRegistry({
     arr.push(entry);
     if (arr.length > 200) arr.splice(0, arr.length - 200);
     telemetryByConnector.set(id, arr);
+    const nowMs = Date.now();
+    const json = JSON.stringify(arr);
+    if (hasPg) {
+      enqueuePgWrite(() =>
+        pgExec(
+          `INSERT INTO mcp_telemetry (workspace_id, server_id, entries_json, updated_at_ms)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(workspace_id, server_id) DO UPDATE SET
+             entries_json = excluded.entries_json,
+             updated_at_ms = excluded.updated_at_ms`,
+          [cleanWs, id, json, nowMs]
+        )
+      );
+      return;
+    }
     if (approvalDb) {
       try {
         approvalDb
@@ -956,7 +1142,7 @@ export function createMcpRegistry({
                entries_json = excluded.entries_json,
                updated_at_ms = excluded.updated_at_ms`
           )
-          .run(id, JSON.stringify(arr), Date.now());
+          .run(id, json, nowMs);
       } catch {}
     }
   };
@@ -966,9 +1152,40 @@ export function createMcpRegistry({
     return summarizeConnectorMetrics(telemetryByConnector.get(id) || []);
   };
 
+  const hydrateConnectorRecord = (raw, secretsEncOverride = "") => {
+    if (!raw || !raw.id || raw.id === BUILTIN_STUDY_CONNECTOR_ID) return null;
+    const hydrated = { ...raw };
+    hydrated.faultInjection = normalizeFaultInjectionConfig(hydrated.faultInjection);
+    hydrated.interfaceDesign = normalizeInterfaceDesignConfig(hydrated.interfaceDesign);
+    hydrated.protocolProfile = normalizeMcpProtocolProfile(hydrated.protocolProfile, {
+      transport: hydrated.transport || "streamable_http",
+      attested: Boolean(hydrated.attestedDigest),
+      driftDetected: Boolean(hydrated.driftDetected),
+    });
+    const sealed = String(secretsEncOverride || hydrated.encryptedSecrets || "");
+    let migratedPlaintext = false;
+    if (sealed && sealed.startsWith(SEAL_PREFIX)) {
+      const decrypted = unsealSecretObjectSync(sealed, sealKeyBytes);
+      delete hydrated.encryptedSecrets;
+      if (decrypted) {
+        hydrated.authToken = String(decrypted.authToken || "");
+        hydrated.refreshToken = String(decrypted.refreshToken || "");
+        hydrated.headers = decrypted.headers && typeof decrypted.headers === "object" ? decrypted.headers : {};
+        hydrated.envVars = decrypted.envVars && typeof decrypted.envVars === "object" ? decrypted.envVars : {};
+      }
+    } else if (
+      hydrated.authToken ||
+      (hydrated.headers && Object.keys(hydrated.headers).length > 0) ||
+      (hydrated.envVars && Object.keys(hydrated.envVars).length > 0)
+    ) {
+      migratedPlaintext = true;
+    }
+    return { hydrated, migratedPlaintext };
+  };
+
   const loadFromDisk = () => {
     connectors.set(BUILTIN_STUDY_CONNECTOR_ID, buildDefaultBuiltin());
-    if (!fs.existsSync(persistFile)) return;
+    if (hasPg || !fs.existsSync(persistFile)) return;
     let migratedPlaintext = false;
     try {
       const saved = JSON.parse(fs.readFileSync(persistFile, "utf8"));
@@ -990,39 +1207,176 @@ export function createMcpRegistry({
         }
       }
       for (const raw of Array.isArray(saved?.connectors) ? saved.connectors : []) {
-        if (!raw || !raw.id || raw.id === BUILTIN_STUDY_CONNECTOR_ID) continue;
-        const hydrated = { ...raw };
-        hydrated.faultInjection = normalizeFaultInjectionConfig(hydrated.faultInjection);
-        hydrated.interfaceDesign = normalizeInterfaceDesignConfig(hydrated.interfaceDesign);
-        hydrated.protocolProfile = normalizeMcpProtocolProfile(hydrated.protocolProfile, {
-          transport: hydrated.transport || "streamable_http",
-          attested: Boolean(hydrated.attestedDigest),
-          driftDetected: Boolean(hydrated.driftDetected),
-        });
-        if (typeof hydrated.encryptedSecrets === "string" && hydrated.encryptedSecrets.startsWith(SEAL_PREFIX)) {
-          const decrypted = unsealSecretObjectSync(hydrated.encryptedSecrets, sealKeyBytes);
-          delete hydrated.encryptedSecrets;
-          if (decrypted) {
-            hydrated.authToken = String(decrypted.authToken || "");
-            hydrated.refreshToken = String(decrypted.refreshToken || "");
-            hydrated.headers = decrypted.headers && typeof decrypted.headers === "object" ? decrypted.headers : {};
-            hydrated.envVars = decrypted.envVars && typeof decrypted.envVars === "object" ? decrypted.envVars : {};
-          }
-        } else if (
-          hydrated.authToken ||
-          (hydrated.headers && Object.keys(hydrated.headers).length > 0) ||
-          (hydrated.envVars && Object.keys(hydrated.envVars).length > 0)
-        ) {
-          // Legacy unencrypted record -> re-persist with AES-256-GCM encryption
-          migratedPlaintext = true;
-        }
-        connectors.set(hydrated.id, hydrated);
+        const res = hydrateConnectorRecord(raw);
+        if (!res) continue;
+        if (res.migratedPlaintext) migratedPlaintext = true;
+        connectors.set(res.hydrated.id, res.hydrated);
       }
     } catch {}
     if (migratedPlaintext) {
       persistToDisk();
     }
   };
+
+  let hydrateInFlight = null;
+  const hydrateFromDb = async () => {
+    if (!hasPg) return { hydrated: false, mode: "local" };
+    if (hydrateInFlight) return hydrateInFlight;
+    hydrateInFlight = (async () => {
+      await flushPendingWrites();
+      const [stateRows, connRows, telRows, vecRows, edgeRows, approvalRows] = await Promise.all([
+        pgQuery(
+          "SELECT routing_config_json, builtin_overrides_json, eval_history_json FROM mcp_registry_state WHERE workspace_id = ?",
+          [cleanWs]
+        ),
+        pgQuery(
+          "SELECT id, label, transport, enabled, data_json, secrets_enc FROM mcp_connectors WHERE workspace_id = ?",
+          [cleanWs]
+        ),
+        pgQuery(
+          "SELECT server_id, entries_json FROM mcp_telemetry WHERE workspace_id = ?",
+          [cleanWs]
+        ),
+        pgQuery(
+          "SELECT tool_key, server_id, manifest_digest, model_id, dims, vector_json, updated_at_ms FROM mcp_tool_vectors WHERE workspace_id = ?",
+          [cleanWs]
+        ),
+        pgQuery(
+          "SELECT role, prev_tool, next_tool, transition_count, success_count, last_used_at_ms FROM mcp_tool_transitions WHERE workspace_id = ?",
+          [cleanWs]
+        ),
+        pgQuery(
+          "SELECT approval_id, state_json, created_at_ms FROM mcp_pending_approvals WHERE workspace_id = ? AND created_at_ms >= ?",
+          [cleanWs, Date.now() - approvalTtlMs]
+        ),
+      ]);
+
+      const builtin = buildDefaultBuiltin();
+      const st = stateRows[0];
+      if (st) {
+        try {
+          const parsedRouting = JSON.parse(String(st.routing_config_json || "{}"));
+          if (parsedRouting && typeof parsedRouting === "object" && Object.keys(parsedRouting).length > 0) {
+            routingConfig = normalizeEcosystemRoutingConfig(parsedRouting);
+          }
+        } catch {}
+        try {
+          const parsedBuiltin = JSON.parse(String(st.builtin_overrides_json || "{}"));
+          if (parsedBuiltin && typeof parsedBuiltin === "object") {
+            if (typeof parsedBuiltin.enabled === "boolean") builtin.enabled = parsedBuiltin.enabled;
+            if (Array.isArray(parsedBuiltin.enabledRoles)) builtin.enabledRoles = parsedBuiltin.enabledRoles;
+            if (parsedBuiltin.writePolicy === "deny" || parsedBuiltin.writePolicy === "ask") {
+              builtin.writePolicy = parsedBuiltin.writePolicy;
+            }
+            if (parsedBuiltin.faultInjection) {
+              builtin.faultInjection = normalizeFaultInjectionConfig(parsedBuiltin.faultInjection);
+            }
+            if (parsedBuiltin.interfaceDesign) {
+              builtin.interfaceDesign = normalizeInterfaceDesignConfig(parsedBuiltin.interfaceDesign);
+            }
+          }
+        } catch {}
+        try {
+          const parsedEval = JSON.parse(String(st.eval_history_json || "[]"));
+          if (Array.isArray(parsedEval)) {
+            evalHistory.splice(0, evalHistory.length, ...parsedEval.slice(0, 25));
+          }
+        } catch {}
+      }
+
+      const nextCustom = [];
+      for (const r of connRows) {
+        try {
+          const raw = JSON.parse(String(r.data_json || "{}"));
+          raw.id = raw.id || String(r.id || "");
+          if (typeof r.enabled === "number") raw.enabled = r.enabled !== 0;
+          const res = hydrateConnectorRecord(raw, String(r.secrets_enc || ""));
+          if (!res) continue;
+          await syncConnectorToBroker(res.hydrated);
+          nextCustom.push(res.hydrated);
+        } catch {}
+      }
+
+      connectors.clear();
+      connectors.set(BUILTIN_STUDY_CONNECTOR_ID, builtin);
+      for (const c of nextCustom) {
+        connectors.set(c.id, c);
+      }
+
+      telemetryByConnector.clear();
+      for (const r of telRows) {
+        try {
+          const id = sanitizeMcpServerId(r.server_id);
+          const arr = JSON.parse(String(r.entries_json || "[]"));
+          if (id && Array.isArray(arr)) telemetryByConnector.set(id, arr.slice(-200));
+        } catch {}
+      }
+
+      toolVectorsCache.clear();
+      for (const r of vecRows) {
+        try {
+          const vec = JSON.parse(String(r.vector_json || "[]"));
+          if (r.tool_key && Array.isArray(vec) && vec.length > 0) {
+            toolVectorsCache.set(String(r.tool_key), {
+              toolKey: String(r.tool_key),
+              serverId: String(r.server_id || ""),
+              manifestDigest: String(r.manifest_digest || ""),
+              modelId: String(r.model_id || "gemini-embedding-2"),
+              vector: vec,
+              updatedAtMs: Number(r.updated_at_ms || 0),
+            });
+          }
+        } catch {}
+      }
+
+      transitionGraphCache.clear();
+      for (const r of edgeRows) {
+        const role = String(r.role || "worker");
+        const prevTool = String(r.prev_tool || "");
+        const nextTool = String(r.next_tool || "");
+        if (prevTool && nextTool) {
+          transitionGraphCache.set(`${role}::${prevTool}::${nextTool}`, {
+            role,
+            prevTool,
+            nextTool,
+            transitionCount: Number(r.transition_count || 0),
+            successCount: Number(r.success_count || 0),
+            lastUsedAtMs: Number(r.last_used_at_ms || 0),
+          });
+        }
+      }
+
+      pendingApprovals.clear();
+      for (const r of approvalRows) {
+        try {
+          const parsed = JSON.parse(String(r.state_json || "{}"));
+          if (r.approval_id && parsed && typeof parsed === "object") {
+            pendingApprovals.set(String(r.approval_id), {
+              ...parsed,
+              createdAtMs: Number(r.created_at_ms || parsed.createdAtMs || 0),
+            });
+          }
+        } catch {}
+      }
+
+      return {
+        hydrated: true,
+        mode: "postgres",
+        connectorCount: connectors.size,
+      };
+    })().finally(() => {
+      hydrateInFlight = null;
+    });
+    return hydrateInFlight;
+  };
+
+  let unsubscribeMcpSync = null;
+  if (hasPg && typeof coordinator?.subscribe === "function") {
+    unsubscribeMcpSync = coordinator.subscribe(`mcp:sync:${cleanWs}`, evt => {
+      if (evt?.originReplicaId && evt.originReplicaId === coordinator.replicaId) return;
+      void hydrateFromDb().catch(() => {});
+    });
+  }
 
   loadFromDisk();
   loadEvalHistory();
@@ -1619,7 +1973,7 @@ export function createMcpRegistry({
       conn.status = "error";
       conn.lastError = scrubSecretsFromText(String(err?.message || "MCP handshake failed"), secretVals).slice(0, 240);
       connectors.set(id, conn);
-      persistToDisk();
+      await persistStateAsync();
       const all = Array.from(connectors.values());
       return { connector: normalizeMcpConnectorPublic(conn, all), discoveryError: conn.lastError };
     }
@@ -1639,7 +1993,7 @@ export function createMcpRegistry({
     }
 
     connectors.set(id, conn);
-    persistToDisk();
+    await persistStateAsync();
     const all = Array.from(connectors.values());
     return { connector: attachTelemetry(conn, all), discoveryError: "" };
   };
@@ -1716,7 +2070,7 @@ export function createMcpRegistry({
       conn.status = "error";
       conn.lastError = scrubSecretsFromText(String(err?.message || `${spec.name} discovery failed`), secretVals).slice(0, 240);
       connectors.set(spec.connectorId, conn);
-      persistToDisk();
+      await persistStateAsync();
       const all = Array.from(connectors.values());
       return { connector: attachTelemetry(conn, all), discoveryError: conn.lastError };
     }
@@ -1726,7 +2080,7 @@ export function createMcpRegistry({
     });
     conn.driftDetected = false;
     connectors.set(spec.connectorId, conn);
-    persistToDisk();
+    await persistStateAsync();
     const all = Array.from(connectors.values());
     return { connector: attachTelemetry(conn, all), discoveryError: "" };
   };
@@ -1751,12 +2105,12 @@ export function createMcpRegistry({
         conn.attestedDigest = audit.manifestDigest;
         conn.driftDetected = false;
       }
-      persistToDisk();
+      await persistStateAsync();
       return attachTelemetry(conn, all);
     } catch (err) {
       conn.status = "error";
       conn.lastError = scrubSecretsFromText(String(err?.message || "Refresh failed"), secretVals).slice(0, 240);
-      persistToDisk();
+      await persistStateAsync();
       throw err;
     }
   };
@@ -1860,7 +2214,12 @@ export function createMcpRegistry({
     for (const [k, v] of toolVectorsCache.entries()) {
       if (v?.serverId === cleanId) toolVectorsCache.delete(k);
     }
-    if (approvalDb) {
+    if (hasPg) {
+      enqueuePgWrite(async () => {
+        await pgExec("DELETE FROM mcp_tool_vectors WHERE workspace_id = ? AND server_id = ?", [cleanWs, cleanId]);
+        await pgExec("DELETE FROM mcp_connectors WHERE workspace_id = ? AND id = ?", [cleanWs, cleanId]);
+      });
+    } else if (approvalDb) {
       try { approvalDb.prepare("DELETE FROM mcp_tool_vectors WHERE server_id = ?").run(cleanId); } catch {}
     }
     const deleted = connectors.delete(cleanId);
@@ -2165,6 +2524,15 @@ export function createMcpRegistry({
         pendingApprovals.delete(k);
       }
     }
+    if (hasPg) {
+      enqueuePgWrite(() =>
+        pgExec("DELETE FROM mcp_pending_approvals WHERE workspace_id = ? AND created_at_ms < ?", [
+          cleanWs,
+          now - approvalTtlMs,
+        ])
+      );
+      return;
+    }
     if (approvalDb) {
       try {
         approvalDb.prepare("DELETE FROM pending_tool_approvals WHERE created_at_ms < ?").run(now - approvalTtlMs);
@@ -2181,6 +2549,21 @@ export function createMcpRegistry({
     }
     const payload = { ...state, createdAtMs: nowMs };
     pendingApprovals.set(approvalId, payload);
+    if (hasPg) {
+      const cleanId = String(approvalId);
+      const stateJson = JSON.stringify(payload);
+      enqueuePgWrite(() =>
+        pgExec(
+          `INSERT INTO mcp_pending_approvals (workspace_id, approval_id, state_json, created_at_ms)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(workspace_id, approval_id) DO UPDATE SET
+             state_json = excluded.state_json,
+             created_at_ms = excluded.created_at_ms`,
+          [cleanWs, cleanId, stateJson, nowMs]
+        )
+      );
+      return;
+    }
     if (approvalDb) {
       try {
         approvalDb
@@ -2192,6 +2575,11 @@ export function createMcpRegistry({
     }
   };
 
+  const savePendingApprovalAsync = async (approvalId, state) => {
+    savePendingApproval(approvalId, state);
+    await flushPendingWrites();
+  };
+
   const consumePendingApproval = approvalId => {
     prunePendingApprovals();
     const id = String(approvalId || "").trim();
@@ -2199,14 +2587,18 @@ export function createMcpRegistry({
     if (pendingApprovals.has(id)) {
       const state = pendingApprovals.get(id);
       pendingApprovals.delete(id);
-      if (approvalDb) {
+      if (hasPg) {
+        enqueuePgWrite(() =>
+          pgExec("DELETE FROM mcp_pending_approvals WHERE workspace_id = ? AND approval_id = ?", [cleanWs, id])
+        );
+      } else if (approvalDb) {
         try {
           approvalDb.prepare("DELETE FROM pending_tool_approvals WHERE approval_id = ?").run(id);
         } catch {}
       }
       return state;
     }
-    if (approvalDb) {
+    if (!hasPg && approvalDb) {
       try {
         const row = approvalDb.prepare("SELECT state_json FROM pending_tool_approvals WHERE approval_id = ?").get(id);
         if (row?.state_json) {
@@ -2216,6 +2608,29 @@ export function createMcpRegistry({
       } catch {}
     }
     return null;
+  };
+
+  const consumePendingApprovalAsync = async approvalId => {
+    const id = String(approvalId || "").trim();
+    if (!id) return null;
+    if (!hasPg) {
+      return consumePendingApproval(id);
+    }
+    await flushPendingWrites();
+    pendingApprovals.delete(id);
+    const cutoff = Date.now() - approvalTtlMs;
+    await pgExec("DELETE FROM mcp_pending_approvals WHERE workspace_id = ? AND created_at_ms < ?", [cleanWs, cutoff]);
+    const rows = await pgQuery(
+      "DELETE FROM mcp_pending_approvals WHERE workspace_id = ? AND approval_id = ? RETURNING state_json",
+      [cleanWs, id]
+    );
+    const raw = rows[0]?.state_json;
+    if (!raw) return null;
+    try {
+      return JSON.parse(String(raw));
+    } catch {
+      return null;
+    }
   };
 
   const runReliabilityBenchmark = async (serverId, { suites = ["all"] } = {}) => {
@@ -2232,7 +2647,7 @@ export function createMcpRegistry({
     report.metricsSnapshot = getTelemetry(conn.id);
     evalHistory.unshift(report);
     if (evalHistory.length > 25) evalHistory.length = 25;
-    persistEvalHistory();
+    await persistEvalHistoryAsync();
     return { report, connector: attachTelemetry(conn, all) };
   };
 
@@ -2377,7 +2792,19 @@ export function createMcpRegistry({
       lastUsedAtMs: Date.now(),
     };
     transitionGraphCache.set(key, nextRec);
-    if (approvalDb) {
+    if (hasPg) {
+      enqueuePgWrite(() =>
+        pgExec(
+          `INSERT INTO mcp_tool_transitions (workspace_id, role, prev_tool, next_tool, transition_count, success_count, last_used_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(workspace_id, role, prev_tool, next_tool) DO UPDATE SET
+             transition_count = excluded.transition_count,
+             success_count = excluded.success_count,
+             last_used_at_ms = excluded.last_used_at_ms`,
+          [cleanWs, nextRec.role, nextRec.prevTool, nextRec.nextTool, nextRec.transitionCount, nextRec.successCount, nextRec.lastUsedAtMs]
+        )
+      );
+    } else if (approvalDb) {
       try {
         approvalDb
           .prepare(
@@ -2447,7 +2874,21 @@ export function createMcpRegistry({
           };
           toolVectorsCache.set(rec.toolKey, rec);
           indexedCount += 1;
-          if (approvalDb) {
+          if (hasPg) {
+            await enqueuePgWrite(() =>
+              pgExec(
+                `INSERT INTO mcp_tool_vectors (workspace_id, tool_key, server_id, manifest_digest, model_id, dims, vector_json, updated_at_ms)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(workspace_id, tool_key) DO UPDATE SET
+                   manifest_digest = excluded.manifest_digest,
+                   model_id = excluded.model_id,
+                   dims = excluded.dims,
+                   vector_json = excluded.vector_json,
+                   updated_at_ms = excluded.updated_at_ms`,
+                [cleanWs, rec.toolKey, rec.serverId, rec.manifestDigest, rec.modelId, vec.length, JSON.stringify(vec), now]
+              )
+            );
+          } else if (approvalDb) {
             try {
               approvalDb
                 .prepare(
@@ -2715,7 +3156,14 @@ export function createMcpRegistry({
     listEvalHistory,
     runReliabilityBenchmark,
     savePendingApproval,
+    savePendingApprovalAsync,
     consumePendingApproval,
+    consumePendingApprovalAsync,
+    hydrateFromDb,
+    flushPendingWrites,
+    isPg: hasPg,
+    workspaceId: cleanWs,
+    remoteRpcFn: activeRemoteRpcFn,
     setDuetHooks: hooks => { activeDuetHooks = hooks || null; },
     setCredentialBroker: async broker => {
       activeCredentialBroker = broker || null;
@@ -2726,6 +3174,7 @@ export function createMcpRegistry({
       }
     },
     close: () => {
+      try { unsubscribeMcpSync?.(); } catch {}
       for (const sid of Array.from(stdioPool.keys())) {
         closeStdioEntry(sid, "registry closed");
       }

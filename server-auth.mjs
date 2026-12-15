@@ -339,6 +339,42 @@ export function createTenantAuthService({
 
   if (sqliteDb) ensureSqliteMultiTenantSchema();
 
+  const ensureTenantSchema = async () => {
+    if (!tenantDb || tenantDb.mode !== "postgres") return;
+    await tenantDb.ensureSchema();
+    const nowIso = new Date().toISOString();
+    await tenantDb.exec(
+      `INSERT INTO users (user_id, email, display_name, avatar_url, status, created_at, updated_at)
+       VALUES (?, NULL, ?, '', 'active', ?, ?)
+       ON CONFLICT (user_id) DO NOTHING`,
+      [DEFAULT_OWNER_USER_ID, "Workspace Owner", nowIso, nowIso]
+    );
+    let packId = "sbi-po-2027";
+    try {
+      if (sqliteDb) {
+        const metaPack = sqliteDb.prepare("SELECT value FROM workspace_meta WHERE key = 'activeDomainPackId'").get();
+        if (metaPack?.value) packId = String(metaPack.value);
+      }
+    } catch {}
+    await tenantDb.exec(
+      `INSERT INTO workspaces (workspace_id, slug, name, kind, owner_user_id, active_domain_pack_id, byok_key_enc, quota_policy_json, preferred_key_index, created_at, updated_at)
+       VALUES (?, ?, ?, 'personal', ?, ?, '', '{}', 0, ?, ?)
+       ON CONFLICT (workspace_id) DO NOTHING`,
+      [DEFAULT_PERSONAL_WORKSPACE_ID, "personal", "Personal Workspace", DEFAULT_OWNER_USER_ID, packId, nowIso, nowIso]
+    );
+    await tenantDb.exec(
+      `INSERT INTO workspace_members (workspace_id, user_id, role, invited_by, joined_at)
+       VALUES (?, ?, 'owner', '', ?)
+       ON CONFLICT (workspace_id, user_id) DO NOTHING`,
+      [DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_OWNER_USER_ID, nowIso]
+    );
+  };
+
+  const parseCredJson = raw => {
+    if (raw && typeof raw === "object") return raw;
+    try { return JSON.parse(String(raw || "{}")); } catch { return {}; }
+  };
+
   const dbGet = async (sql, params = []) => {
     if (tenantDb) return tenantDb.queryOne(sql, params);
     return sqliteDb.prepare(sql).get(...params) || null;
@@ -772,7 +808,7 @@ export function createTenantAuthService({
       );
       for (const inv of pendingInvites) {
         await dbRun(
-          "INSERT OR IGNORE INTO workspace_members (workspace_id, user_id, role, invited_by, joined_at) VALUES (?, ?, ?, ?, ?)",
+          "INSERT INTO workspace_members (workspace_id, user_id, role, invited_by, joined_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(workspace_id, user_id) DO NOTHING",
           [inv.workspace_id, user.userId, normalizeWorkspaceRole(inv.role, "member"), inv.invited_by || "", nowIso]
         );
         await dbRun("UPDATE workspace_invites SET status = 'accepted' WHERE invite_id = ?", [inv.invite_id]);
@@ -802,8 +838,7 @@ export function createTenantAuthService({
           "SELECT subject, credential_json, created_at FROM user_identities WHERE provider = 'passkey' ORDER BY created_at DESC"
         );
     return rows.map(r => {
-      let cred = {};
-      try { cred = JSON.parse(r.credential_json || "{}"); } catch {}
+      const cred = parseCredJson(r.credential_json);
       return {
         id: r.subject,
         label: cred.label || "Passkey Device",
@@ -833,8 +868,7 @@ export function createTenantAuthService({
       rows = await dbAll("SELECT subject, credential_json FROM user_identities WHERE provider = 'passkey'");
     }
     return rows.map(r => {
-      let cred = {};
-      try { cred = JSON.parse(r.credential_json || "{}"); } catch {}
+      const cred = parseCredJson(r.credential_json);
       return {
         id: r.subject,
         type: "public-key",
@@ -857,8 +891,7 @@ export function createTenantAuthService({
     if (!row) {
       return { ok: false, status: 401, error: "Passkey credential not registered." };
     }
-    let cred = {};
-    try { cred = JSON.parse(row.credential_json || "{}"); } catch {}
+    const cred = parseCredJson(row.credential_json);
 
     const ver = await verifyPasskeyAssertionResponse({
       clientDataJSONB64U: response?.clientDataJSON,
@@ -1233,6 +1266,7 @@ export function createTenantAuthService({
 
   return {
     firebaseProjectId,
+    ensureTenantSchema,
     needsInitialBootstrap,
     bootstrapInitialOwner,
     authenticateWithPasscode,
