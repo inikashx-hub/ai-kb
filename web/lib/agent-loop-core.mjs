@@ -1072,6 +1072,10 @@ export function hydrateCheckpointLoopContents(checkpoint = {}, store = null) {
     ropeStore: res.store,
     source: res.source,
     hashropeStats: cp.hashropeStats || res.stats,
+    capabilityVars:
+      cp.capabilityVars && typeof cp.capabilityVars === 'object' && !Array.isArray(cp.capabilityVars)
+        ? cp.capabilityVars
+        : {},
   };
 }
 
@@ -1103,6 +1107,7 @@ export function buildLoopCheckpoint({
   compactionSummary = '',
   citedSources = [],
   taintedReasons = [],
+  capabilityVars = null,
   toolCalls = [],
   traceSteps = [],
   addedSources = [],
@@ -1170,6 +1175,16 @@ export function buildLoopCheckpoint({
     compactionSummary: String(compactionSummary || '').slice(0, 8000),
     citedSources: Array.isArray(citedSources) ? citedSources.slice(0, 32).map(s => ({ ...s })) : [],
     taintedReasons: Array.isArray(taintedReasons) ? Array.from(new Set(taintedReasons)).slice(0, 24) : [],
+    ...(capabilityVars && typeof capabilityVars === 'object' && !Array.isArray(capabilityVars) && Object.keys(capabilityVars).length > 0
+      ? {
+          capabilityVars: Object.fromEntries(
+            Object.entries(capabilityVars)
+              .filter(([k, v]) => String(k || '').startsWith('$cap_var_') && v && typeof v === 'object')
+              .slice(-48)
+              .map(([k, v]) => [k, { ...v }])
+          ),
+        }
+      : {}),
     toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(0, 48).map(t => ({ ...t })) : [],
     traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(0, 60).map(s => ({ ...s })) : [],
     addedSources: Array.isArray(addedSources) ? addedSources.slice(0, 32).map(s => ({ ...s })) : [],

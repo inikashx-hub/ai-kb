@@ -90,7 +90,11 @@ export async function computeApprovalBindingDigestAsync({
   workspaceTaintDigest = '',
   hardBlockCategory = '',
   tainted = false,
+  varDigests = [],
 } = {}) {
+  const cleanVarDigests = Array.isArray(varDigests)
+    ? Array.from(new Set(varDigests.map(d => String(d || '').trim().toLowerCase()).filter(Boolean))).sort()
+    : [];
   const canonical = canonicalizeJson({
     jobId: String(jobId || '').trim(),
     approvalId: String(approvalId || '').trim(),
@@ -100,6 +104,7 @@ export async function computeApprovalBindingDigestAsync({
     workspaceTaintDigest: String(workspaceTaintDigest || '').trim(),
     hardBlockCategory: String(hardBlockCategory || '').trim(),
     tainted: Boolean(tainted),
+    ...(cleanVarDigests.length > 0 ? { varDigests: cleanVarDigests } : {}),
   });
   return sha256HexAsync(canonical);
 }
@@ -196,21 +201,37 @@ export function classifyToolCapabilities(toolName = '', args = {}, meta = {}) {
     if (hardBlock.category === 'external_send') effects.add('external_mutation');
   }
 
+  const capabilityFlow = meta?.capabilityFlow && typeof meta.capabilityFlow === 'object' ? meta.capabilityFlow : null;
+  const resolvedVarTags = Array.isArray(meta?.resolvedVarTags)
+    ? meta.resolvedVarTags
+    : Array.isArray(capabilityFlow?.resolvedVarTags)
+      ? capabilityFlow.resolvedVarTags
+      : [];
+  const varDigests = Array.isArray(meta?.varDigests)
+    ? meta.varDigests
+    : Array.isArray(capabilityFlow?.varDigests)
+      ? capabilityFlow.varDigests
+      : [];
+  const capabilityRequiresPasskey = Boolean(capabilityFlow?.requiresPasskey);
+  const capabilityTainted = Boolean(capabilityFlow?.tainted || resolvedVarTags.some(v => v?.flagged || v?.integrity === 'untrusted_raw'));
+
   const effectClasses = Array.from(effects);
   const hasMutationOrExec =
     effectClasses.some(e => e !== 'read_only');
   const requiresPasskey = Boolean(
     hardBlock.hardBlocked ||
     (isTainted && hasMutationOrExec) ||
+    capabilityRequiresPasskey ||
+    capabilityTainted ||
     meta?.dlpWarning ||
     meta?.taintedFileExecution
   );
-  const networkPolicy = isTainted ? 'offline' : 'proxy_enforced';
+  const networkPolicy = isTainted || capabilityTainted ? 'offline' : 'proxy_enforced';
 
   let primaryRisk = 'low';
   if (hardBlock.hardBlocked) primaryRisk = 'critical';
-  else if (isTainted && hasMutationOrExec) primaryRisk = 'high';
-  else if (effects.has('process_exec') || effects.has('external_mutation')) primaryRisk = 'medium';
+  else if ((isTainted && hasMutationOrExec) || capabilityRequiresPasskey) primaryRisk = 'high';
+  else if (effects.has('process_exec') || effects.has('external_mutation') || resolvedVarTags.length > 0) primaryRisk = 'medium';
 
   return {
     toolName: cleanTool,
@@ -221,10 +242,21 @@ export function classifyToolCapabilities(toolName = '', args = {}, meta = {}) {
     hardBlockCategory: hardBlock.category || '',
     hardBlockCategoryLabel: hardBlock.categoryLabel || '',
     hardBlockReason: hardBlock.reason || '',
-    tainted: isTainted,
+    tainted: Boolean(isTainted || capabilityTainted),
     requiresPasskey,
-    requiresStrictReview: Boolean(hardBlock.hardBlocked || isTainted || effects.has('credential_use') || effects.has('financial') || effects.has('destructive')),
+    requiresStrictReview: Boolean(
+      hardBlock.hardBlocked ||
+      isTainted ||
+      capabilityTainted ||
+      capabilityRequiresPasskey ||
+      resolvedVarTags.length > 0 ||
+      effects.has('credential_use') ||
+      effects.has('financial') ||
+      effects.has('destructive')
+    ),
     networkPolicy,
+    resolvedVarTags,
+    varDigests,
   };
 }
 
@@ -632,9 +664,21 @@ export async function evaluateStructuralApprovalPolicy({
   });
   const argDigestSha256 = await computeArgDigestSha256Async(toolName, args);
   const workspaceTaintDigest = getWorkspaceTaintDigest(workspaceTaint);
+  const approvalBindingDigestSha256 = await computeApprovalBindingDigestAsync({
+    jobId: String(meta?.jobId || ''),
+    approvalId: String(meta?.approvalId || ''),
+    toolName,
+    args,
+    capabilityScope: cap.capabilityScope,
+    workspaceTaintDigest,
+    hardBlockCategory: cap.hardBlockCategory,
+    tainted: cap.tainted,
+    varDigests: cap.varDigests || [],
+  });
   return {
     ...cap,
     argDigestSha256,
     workspaceTaintDigest,
+    approvalBindingDigestSha256,
   };
 }

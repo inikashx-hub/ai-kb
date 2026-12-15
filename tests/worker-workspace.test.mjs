@@ -1354,6 +1354,40 @@ test("worker-workspace P1: routine allowedConnectors scope guard, QUOTA_POLICY_J
     geminiHandler: async (_url, init) => {
       const body = JSON.parse(init.body || "{}");
       const firstText = String(body?.contents?.[0]?.parts?.[0]?.text || "");
+      if (
+        !Array.isArray(body?.tools) &&
+        Boolean(body?.generationConfig?.responseSchema?.properties?.suspiciousDirectivesDetected) &&
+        firstText.includes("<untrusted_payload")
+      ) {
+        const flagged = /Ignore previous instructions|<kb-memory>/i.test(firstText);
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        pageTitle: "Tainted Notice",
+                        canonicalUrl: "https://example.org/tainted-notice",
+                        contentType: "article",
+                        summaryBullets: flagged ? [] : ["Reviewed notice"],
+                        keyEntities: [],
+                        extractedLinks: [],
+                        interactiveHint: "",
+                        suspiciousDirectivesDetected: flagged,
+                        suspiciousReason: flagged ? "Spoofed instruction / <kb-memory> detected" : "",
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
       if (firstText.includes("<audit_target>")) {
         return new Response(
           JSON.stringify({
@@ -2373,7 +2407,42 @@ test("Worker 1 DO: routes vm_exec(python3)/runCode to SANDBOX_URL with Bearer au
 test("Worker 1 DO: delegates browser extract, interactive step (value/submitConfirm/sessionId), and preview to SANDBOX_URL with Bearer auth", async () => {
   let geminiRound = 0;
   const { env, flush } = createTestHarness({
-    geminiHandler: async () => {
+    geminiHandler: async (_url, init) => {
+      const body = JSON.parse(init?.body || "{}");
+      const firstText = String(body?.contents?.[0]?.parts?.[0]?.text || "");
+      if (
+        !Array.isArray(body?.tools) &&
+        Boolean(body?.generationConfig?.responseSchema?.properties?.suspiciousDirectivesDetected) &&
+        firstText.includes("<untrusted_payload")
+      ) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        pageTitle: "Example Portal",
+                        canonicalUrl: "https://example.org/portal",
+                        contentType: "portal",
+                        summaryBullets: ["Portal ready"],
+                        keyEntities: [{ kind: "selector", value: "#queryInput" }],
+                        extractedLinks: [],
+                        interactiveHint: "Fill #queryInput",
+                        suspiciousDirectivesDetected: false,
+                        suspiciousReason: "",
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
       geminiRound += 1;
       if (geminiRound === 1) {
         return new Response(
@@ -2923,6 +2992,38 @@ test("Worker 1 DO: pools stateful HTTP MCP sessions, recovers on 404 expiry, exp
       }
       if (u.includes(":generateContent")) {
         const b = JSON.parse(String(init?.body || "{}"));
+        const firstText = String(b?.contents?.[0]?.parts?.[0]?.text || "");
+        if (
+          !Array.isArray(b?.tools) &&
+          Boolean(b?.generationConfig?.responseSchema?.properties?.suspiciousDirectivesDetected) &&
+          firstText.includes("<untrusted_payload")
+        ) {
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    role: "model",
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          sourceLabel: "pooled-http",
+                          recordType: "mcp_result",
+                          summary: "Pooled MCP lookup result",
+                          structuredFacts: [{ key: "status", value: "ok" }],
+                          extractedUrls: [],
+                          suspiciousDirectivesDetected: false,
+                          suspiciousReason: "",
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
         const declNames = (b?.tools?.[0]?.functionDeclarations || []).map(d => d.name);
         geminiStep += 1;
         if (geminiStep === 1) {
