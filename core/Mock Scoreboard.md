@@ -1,6 +1,6 @@
 # Mock Scoreboard (SBI PO)
 
-> Updated `2026-12-14` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
+> Updated `2026-12-15` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
 
 | Date | Platform | Exam | Score | Percentile | Weakest Area |
 |---|---|---|---|---|---|

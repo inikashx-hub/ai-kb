@@ -1,6 +1,72 @@
 {
-  "last_generated_date": "2026-12-14",
+  "last_generated_date": "2026-12-15",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-15",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Interview and Group Exercise Initiation Drill",
+      "date": "2026-12-15",
+      "topics": [
+        "Retail NPA Risk Management",
+        "AI in Rural Banking Inclusion",
+        "PREP Framework",
+        "OBQ Framework"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-15.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-15.mp3",
+      "transcript": [
+        "Panelist: Welcome to this SBI PO interview preparation session. Today, we are testing your ability to initiate Group Exercises and handle tough banking interview prompts under pressure.",
+        "Coach: Right. To grab the panel's attention immediately, use structured frameworks like P-R-E-P or O-B-Q. Let us jump right into our first rapid-fire scenario.",
+        "Panelist: Prompt one: Should public sector banks aggressively expand unsecured retail loans, or tighten caps to prevent rising non-performing assets in tier-three towns? Pause the audio now and deliver your two-sentence opener.",
+        "Coach: Here is a model P-R-E-P response. While retail credit expansion drives top-line growth, unmonitored unsecured lending in smaller centers risks high asset slippages. For instance, combining biometric re-KYC with stricter risk-based pricing allows banks to maintain loan growth while keeping asset quality intact.",
+        "Panelist: Excellent application of the Point, Reason, and Example structure. Notice how framing credit growth alongside asset quality shows sound banking judgment.",
+        "Coach: Exactly. For our second scenario, we will practice the O-B-Q framework: state your Opinion, Bridge to the core issue, and ask a leading Question to guide the group.",
+        "Panelist: Prompt two: Will artificial intelligence replace traditional brick-and-mortar branches in rural India, or simply empower local business correspondents? Pause and practice your opening statement now.",
+        "Coach: Here is a strong O-B-Q opener. Artificial intelligence will empower rather than replace rural business correspondents by automating credit underwriting and fraud checks right at the customer's doorstep. The real strategic question for SBI is how rapidly we can scale digital literacy alongside these AI tools.",
+        "Panelist: That opener asserts leadership without monopolizing the discussion. It bridges technological innovation directly to financial inclusion, which is precisely what the SBI interview board looks for.",
+        "Coach: Keep practicing these two-sentence frameworks daily. Clear structure, steady pacing, and relevant banking context will make your conversation initiation stand out in both the interview and the Group Exercise."
+      ],
+      "size_kb": 796.4,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-15.mp3"
+    },
+    {
+      "id": "daily-briefing-2026-12-15",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Baseline Trap-Buster and Cognitive Triggers",
+      "date": "2026-12-15",
+      "topics": [
+        "Quant Data Sufficiency",
+        "Syllogism Only A Few Asymmetry",
+        "English Comparative Structures",
+        "Phase 1 Foundation Baseline"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-15.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-15.mp3",
+      "transcript": [
+        "Host: Welcome back SBI PO 2027 aspirants! We are two hundred forty-three days out from Prelims, sitting on a clean slate with zero logged mistakes so far. Today we are kicking off our Phase One baseline trap drills. Mentor, where do we start?",
+        "Mentor: We start by auditing our cognitive triggers before jumping into full mock tests. Today's practice brief targets three massive classic traps across Quant, Reasoning, and English grammar. The goal is moving from slow habit to five-second optimal execution.",
+        "Host: Let's talk Quant! Drill two tackled Data Sufficiency with male employees up twenty percent and females down ten percent. Many students default to needing actual headcounts. What is the trigger here?",
+        "Mentor: The trigger is recognizing weighted bases! To find overall percentage change, you only need relative initial weights. Statement one gives the initial ratio of five to four, which is instantly sufficient. Statement two gives a raw difference without total base, failing on its own.",
+        "Host: That saves so much calculation time! Now, what about Reasoning syllogisms? The phrase only a few always trips people up when checking possibilities.",
+        "Mentor: Remember the asymmetric rule! Only a few Ledgers are Audits means some Ledgers are definitely not Audits. So, all Ledgers can never be Audits. But all Audits CAN still sit inside Ledgers! Keep that asymmetry locked in your head.",
+        "Host: Got it! And for English, our semantic notes highlighted two specific comparative structure traps that show up constantly in Error Spotting.",
+        "Mentor: Exactly. First, always compare like with like. Don't compare the climate of town A to town B; compare it to THAT OF town B. Second, in exclusive comparisons, write more precious than any OTHER metal, not just any metal.",
+        "Host: That makes complete sense. So for today's brief, we write down our logic on paper BEFORE checking any solution keys, right?",
+        "Mentor: Precisely! Solve on paper first, expose your latent baseline traps, and build these high-signal triggers early. You have two hundred forty-three days—make every single drill count!"
+      ],
+      "size_kb": 719.0,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-15.mp3"
+    },
     {
       "id": "daily-briefing-2026-12-14",
       "kind": "briefing",
@@ -235,5 +301,5 @@
       "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-10.mp3"
     }
   ],
-  "updated_at": "2026-12-14T10:38:47Z"
+  "updated_at": "2026-12-15T10:17:54Z"
 }

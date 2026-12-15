@@ -1,54 +1,54 @@
 {
-  "date": "2026-12-14",
+  "date": "2026-12-15",
   "model": "gemini-4-hydrogen:high",
   "items": [
     {
-      "id": "int-01",
-      "category": "Personal & Motivation",
-      "title": "Why SBI PO & Your 8-Month Runway",
-      "framework": "PEEL (Point -> Evidence -> Execution -> Long-term alignment)",
-      "prompt": "You are starting your preparation roughly eight months ahead of the 2027 cycle. Why SBI PO specifically over other public sector banks or corporate roles, and how do you plan to sustain consistency without burning out?",
-      "sample_opener": "Sir/Ma'am, SBI's scale—handling nearly a fifth of India's banking business—offers unmatched early-career exposure across retail, credit, and rural banking that no corporate desk matches. To avoid burnout over an eight-month runway, I've structured my prep into phases: building conceptual depth in DI and puzzles first before shifting to high-frequency mock diagnostics."
+      "id": "Q1",
+      "category": "Personal & Career Motivation",
+      "title": "Why SBI PO and Why Now?",
+      "framework": "Past-Present-Future (Alignment Arc)",
+      "prompt": "You are starting your structured preparation early for SBI PO 2027. Why choose the rigour of a Probationary Officer role at SBI over corporate or other regulatory roles?",
+      "sample_opener": "Sir/Ma'am, I am drawn to SBI PO because very few roles combine grassroots financial impact with institutional scale right from day one. My preparation focus right now is building conceptual depth in data interpretation and credit-risk awareness so that when I step into a branch, I can balance customer trust with operational discipline."
     },
     {
-      "id": "int-02",
-      "category": "Banking Awareness",
-      "title": "Profitability vs. Financial Inclusion Mandate",
-      "framework": "Dual-Lens Balance (Commercial Viability + Social Mandate -> Tech Lever)",
-      "prompt": "As the largest public sector bank, SBI must deliver shareholder returns while also driving low-ticket financial inclusion like Jan Dhan accounts. Aren't these two goals contradictory?",
-      "sample_opener": "They appear conflicting only in a brick-and-mortar cost model, Sir/Ma'am. Through digital channels like YONO and Business Correspondents, SBI lowers the marginal cost of servicing small accounts while converting inclusion into a sticky, low-cost CASA base that directly funds profitable credit growth."
+      "id": "Q2",
+      "category": "Banking Domain & RBI Policy",
+      "title": "Collateral-Free Liquidity & SDF Utility",
+      "framework": "What-Why-Impact (Policy Lens)",
+      "prompt": "Why did the RBI need to introduce the Standing Deposit Facility (SDF) when the Reverse Repo window already existed?",
+      "sample_opener": "Ma'am, during periods of surplus liquidity, the Fixed Rate Reverse Repo constrained the RBI because it required pledging Government Securities as collateral. By introducing SDF as a collateral-free absorption tool and the new LAF floor, the RBI gained unlimited flexibility to manage liquidity without depleting its G-Sec stock."
     },
     {
-      "id": "int-03",
-      "category": "Situational Judgment",
-      "title": "Cross-Selling Pressure vs. Customer Suitability",
-      "framework": "CARE (Comply with rules -> Assess customer need -> Recommend transparently -> Escalate/Document)",
-      "prompt": "Suppose you are posted as a PO at a semi-urban branch and face quarterly targets for third-party insurance products. A senior citizen walks in to renew a fixed deposit for monthly income, and a colleague suggests pitching a high-commission ULIP instead. What do you do?",
-      "sample_opener": "I would never mis-sell a market-linked product to a retiree seeking capital safety and fixed income. I would renew her FD as requested, fulfill my targets ethically by pitching wealth or protection plans only to salaried customers with matching risk appetite, and flag any mis-selling pressure transparently."
+      "id": "Q3",
+      "category": "Situational Leadership (Branch Operations)",
+      "title": "Handling Compliance vs. Disbursal Pressure",
+      "framework": "STAR + Risk-First Principle",
+      "prompt": "Suppose you are a newly posted PO in a semi-urban branch chasing monthly retail loan targets, and a high-value borrower presses you to waive a mandatory KYC/document verification step. How do you respond?",
+      "sample_opener": "Sir, business targets are reversible, but compliance lapses create systemic credit risk. I would politely explain to the customer that KYC norms protect both the bank and their own account security, offer to help them complete the alternate officially valid documentation on priority, and never bypass the verification checklist."
     },
     {
-      "id": "int-04",
-      "category": "Group Exercise (GE)",
-      "title": "Branch Turnaround Budget Prioritization",
-      "framework": "Impact-Urgency Matrix (1. Risk/Compliance -> 2. Revenue/Recovery -> 3. Experience -> 4. Long-term Tech)",
-      "prompt": "In a Group Exercise, your team manages a struggling semi-urban branch and must rank 5 initiatives: (1) Aggressive NPA recovery drive, (2) CASA mobilization campaign, (3) Migrating walk-in customers to digital kiosks, (4) Hiring temporary staff for queue reduction, (5) Staff compliance training. How do you pitch your priority order?",
-      "sample_opener": "Let's evaluate these five options against two clear criteria: immediate balance-sheet protection and sustainable branch efficiency. On that basis, I propose prioritizing NPA recovery and staff compliance first to stop capital leakage, followed by CASA mobilization to boost low-cost funds, and digital migration to permanently solve queue congestion."
+      "id": "Q4",
+      "category": "Group Exercise / Prioritization",
+      "title": "Turnaround Priorities for a High-NPA Rural Branch",
+      "framework": "Urgency vs. Impact Matrix (3-Step Sequencing)",
+      "prompt": "If your Group Exercise gives you five levers to revive a loss-making rural branch—new cross-selling, NPA recovery drives, biometric re-KYC, digital onboarding, and staff rotation—how would you rank the top two?",
+      "sample_opener": "Team, before expanding the asset book, we must plug existing leakage. I propose ranking structured NPA recovery and early-warning follow-ups first to protect capital, followed immediately by digital onboarding and re-KYC to free up teller bandwidth and reduce operational friction."
     },
     {
-      "id": "int-05",
-      "category": "Conversation Initiation",
-      "title": "Opening a GD on AI vs. Human Touch in Banking",
-      "framework": "HOOK -> THESIS -> DIMENSION SPLIT (Frame the debate in 25 seconds)",
-      "prompt": "The panel opens a Group Discussion on: 'Rapid AI adoption in Indian banking is eroding customer trust rather than enhancing service.' Initiate the discussion cleanly.",
-      "sample_opener": "Good morning, everyone. While AI has undeniably cut loan turnaround times from days to minutes, trust in banking still hinges on accountability when something goes wrong. Today, let's examine this through two lenses: where automation genuinely elevates routine efficiency, and where human judgment remains irreplaceable—such as credit appraisal and grievance redressal."
+      "id": "Q5",
+      "category": "Current Banking & Tech Debate",
+      "title": "AI Credit Underwriting vs. Human Judgment",
+      "framework": "PREP (Point-Reason-Example-Point)",
+      "prompt": "With automated underwriting and AI fraud detection rising in Indian banking, will relationship managers and branch POs become less relevant in credit decisions?",
+      "sample_opener": "In my view, AI strengthens rather than replaces a PO's judgment. While algorithms excel at flagging transaction anomalies and scoring formal cash flows, field-level verification in tier-2 and tier-3 markets still relies on human assessment of borrower intent and local business viability."
     },
     {
-      "id": "int-06",
-      "category": "Regulatory & Editorial Synthesis",
-      "title": "Connecting RBI's Liquidity Stance to Branch Operations",
-      "framework": "Macro Signal -> Transmission Channel -> Ground Impact",
-      "prompt": "You read daily business editorials alongside your Mains prep. How does a shift in the RBI's liquidity tools—like using SDF to absorb surplus cash—actually affect the day-to-day lending and deposit strategy of an SBI branch?",
-      "sample_opener": "When the RBI absorbs excess liquidity through tools like SDF, interbank money-market rates stay anchored near the policy corridor, preventing idle cash from chasing risky credit. At the branch level, this directly sharpens our focus on mobilizing sticky retail CASA deposits rather than relying on costly bulk funds, while pricing MCLR and EBLR loans with disciplined credit underwriting."
+      "id": "Q6",
+      "category": "Conversation Initiation & Self-Awareness",
+      "title": "Handling an Unfamiliar Policy Question Gracefully",
+      "framework": "Acknowledge-Bridge-Learn (Composure Rule)",
+      "prompt": "During the interview, a panelist asks you about a specialized circular you haven't studied yet. Initiate a calm, honest response that keeps your credibility intact.",
+      "sample_opener": "Thank you for raising that, Sir. I have not read the exact stipulations of that specific circular yet, so I wouldn't want to guess. However, from my understanding of the broader RBI framework on this theme, the core intent is depositor protection—and I will certainly review the exact guidelines right after this session."
     }
   ]
 }
