@@ -2197,11 +2197,21 @@ export function createLocalEdgeRouter({
 
   const defaultCtx = getWorkspaceContext(DEFAULT_PERSONAL_WORKSPACE_ID);
 
+  const reqGetHeader = (req, name) => {
+    if (!req) return '';
+    if (typeof req.get === 'function') return req.get(name) || '';
+    if (req.headers && typeof req.headers === 'object') {
+      const lower = String(name || '').toLowerCase();
+      return req.headers[lower] || req.headers[name] || '';
+    }
+    return '';
+  };
+
   const getAllowedOriginsForReq = req => {
-    const host = String(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000');
-    const proto = req.secure || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http';
+    const host = String(reqGetHeader(req, 'x-forwarded-host') || reqGetHeader(req, 'host') || 'localhost:3000');
+    const proto = req?.secure || reqGetHeader(req, 'x-forwarded-proto') === 'https' ? 'https' : 'http';
     const origins = [`${proto}://${host}`, 'http://localhost:3000', 'http://127.0.0.1:3000'];
-    const originHdr = String(req.get('origin') || '').trim();
+    const originHdr = String(reqGetHeader(req, 'origin') || '').trim();
     if (/^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(originHdr)) {
       origins.push(originHdr);
     }
@@ -2209,22 +2219,22 @@ export function createLocalEdgeRouter({
   };
 
   const getRequestOriginInfo = req => {
-    const rawHost = String(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000');
+    const rawHost = String(reqGetHeader(req, 'x-forwarded-host') || reqGetHeader(req, 'host') || 'localhost:3000');
     const hostname = rawHost.split(':')[0] || 'localhost';
-    const isSecure = Boolean(req.secure || req.get('x-forwarded-proto') === 'https' || hostname === 'localhost' || hostname === '127.0.0.1');
+    const isSecure = Boolean(req?.secure || reqGetHeader(req, 'x-forwarded-proto') === 'https' || hostname === 'localhost' || hostname === '127.0.0.1');
     return { rawHost, hostname, isSecure };
   };
 
   const resolveExplicitRequestedWorkspace = req => {
-    const hdr = String(req.get('x-workspace-id') || '').trim();
+    const hdr = String(reqGetHeader(req, 'x-workspace-id') || '').trim();
     if (hdr) return hdr;
-    const p = String(req.path || '');
+    const p = String(req?.path || '');
     if (p.startsWith('/workspaces/switch') || p === '/workspaces' || p.startsWith('/workspaces/invites/accept') || p.startsWith('/auth/')) {
       return '';
     }
-    const q = String(req.query?.workspaceId || '').trim();
+    const q = String(req?.query?.workspaceId || '').trim();
     if (q) return q;
-    const b = req.body && typeof req.body === 'object' ? String(req.body.workspaceId || '').trim() : '';
+    const b = req?.body && typeof req.body === 'object' ? String(req.body.workspaceId || '').trim() : '';
     if (b) return b;
     return '';
   };

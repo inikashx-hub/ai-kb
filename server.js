@@ -81,9 +81,12 @@ import {
 import {
   OAUTH_STATE_COOKIE_NAME,
   buildGoogleWorkspaceOAuthStart,
+  buildGoogleWorkspaceOAuthStartAsync,
   buildOAuthStateCookieOptions,
   buildProviderOAuthStart,
+  buildProviderOAuthStartAsync,
   consumeOAuthState,
+  consumeOAuthStateAsync,
   exchangeGoogleWorkspaceOAuthCode,
   exchangeProviderOAuthCode,
   getGoogleWorkspaceOAuthStatus,
@@ -221,8 +224,9 @@ import {
   resolveSchedulerConfig,
 } from './web/lib/deploy-core.mjs';
 import { createDistributedCoordinator } from './server-redis.mjs';
-import { createPostgresPool } from './server-postgres.mjs';
+import { createPostgresPool, createTenantDatabase, validateDistributedRuntimeEnv } from './server-postgres.mjs';
 import { createTenantObjectStore } from './server-object-store.mjs';
+import { importLegacyLocalStateIfNeeded } from './server-legacy-import.mjs';
 import {
   DEFAULT_OWNER_USER_ID,
   DEFAULT_PERSONAL_WORKSPACE_ID,
@@ -360,7 +364,12 @@ function ensureCredentialBrokerStarted() {
       const keys = getGeminiApiKeys();
       lastBrokerKeySig = keys.join('|');
       await broker.syncGeminiKeys(keys).catch(() => {});
-      await mcpRegistry.setCredentialBroker(broker).catch(() => {});
+      for (const reg of mcpRegistriesByWorkspace.values()) {
+        await reg?.setCredentialBroker?.(broker).catch(() => {});
+      }
+      if (mcpRegistry) {
+        await mcpRegistry?.setCredentialBroker?.(broker).catch(() => {});
+      }
       return broker;
     })
     .catch(err => {
@@ -942,9 +951,9 @@ async function enrichApprovalWithStructuralPolicy(approval, toolName, args = {},
   };
 }
 
-function evaluateToolStandingRule(toolName, args, toolCtx, { connectorId = '', workspaceSlot = '', meta = {} } = {}) {
+async function evaluateToolStandingRule(toolName, args, toolCtx, { connectorId = '', workspaceSlot = '', meta = {} } = {}) {
   const wsCtx = localEdge?.getWorkspaceContext?.(toolCtx?.workspaceId || 'default') || localEdge;
-  const rules = wsCtx?.listStandingRules?.() || [];
+  const rules = (await wsCtx?.listStandingRules?.()) || [];
   const standing = evaluateStandingRules({
     toolName,
     args,
@@ -955,7 +964,7 @@ function evaluateToolStandingRule(toolName, args, toolCtx, { connectorId = '', w
     meta,
   });
   if (standing.taintedSuspended && standing.suspendedRule) {
-    wsCtx?.recordStandingRuleDecision?.({
+    await wsCtx?.recordStandingRuleDecision?.({
       decision: 'suspended_taint',
       ruleId: standing.suspendedRule.id,
       ruleLabel: standing.suspendedRule.label,
@@ -1030,7 +1039,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
   const wsCtx = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
   const wsMcp = mcpEntry ? mcpEntry.connector : null;
   if (mcpEntry && mcpEntry.accessLevel === 'write') {
-    const standing = evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
+    const standing = await evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
       connectorId: mcpEntry.connector.id,
       meta: { rawToolName: mcpEntry.tool.name, description: mcpEntry.tool.description || '' },
     });
@@ -1043,7 +1052,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
     });
     if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey) {
-      wsCtx?.recordStandingRuleDecision?.({
+      await wsCtx?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
         ruleLabel: standing.matchedRule.label,
@@ -1111,7 +1120,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       runtime: 'express',
       slotDefs: toolCtx?.activePack?.workspaceSlots || null,
     });
-    const standing = evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
+    const standing = await evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
       workspaceSlot: rawApproval?.pendingToolAction?.slot || '',
       meta: { rawToolName: fc.name },
     });
@@ -1122,7 +1131,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
     });
     if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey) {
-      wsCtx?.recordStandingRuleDecision?.({
+      await wsCtx?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
         ruleLabel: standing.matchedRule.label,
@@ -1171,12 +1180,22 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
     };
   }
   if (isWebCredentialTool(fc?.name)) {
-    const standing = evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
+    const standing = await evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
       meta: { rawToolName: fc.name },
     });
     const targetUrl = String(fc?.args?.url || '').trim();
-    const candidateEntries = wsCtx?.listCredentialEntriesSync?.({ targetUrl }) || localEdge?.listCredentialEntriesSync?.({ targetUrl }) || [];
-    const passkeyRequired = (localEdge?.getPasskeyCount?.(toolCtx?.actorUserId || '') || 0) > 0;
+    let candidateEntries = [];
+    if (wsCtx?.listCredentialEntriesAsync) {
+      candidateEntries = await wsCtx.listCredentialEntriesAsync({ targetUrl });
+    } else if (wsCtx?.listCredentialEntriesSync) {
+      candidateEntries = wsCtx.listCredentialEntriesSync({ targetUrl });
+    } else if (localEdge?.listCredentialEntriesAsync) {
+      candidateEntries = await localEdge.listCredentialEntriesAsync({ targetUrl });
+    } else if (localEdge?.listCredentialEntriesSync) {
+      candidateEntries = localEdge.listCredentialEntriesSync({ targetUrl });
+    }
+    const passkeyCount = (await wsCtx?.getPasskeyCount?.(toolCtx?.actorUserId || '')) || (await localEdge?.getPasskeyCount?.(toolCtx?.actorUserId || '')) || 0;
+    const passkeyRequired = passkeyCount > 0;
     const rawApproval = buildWebCredentialApprovalRequest({
       callId,
       args: fc.args || {},
@@ -1214,7 +1233,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
     };
   }
   if (isWebInteractiveTool(fc?.name)) {
-    const standing = evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
+    const standing = await evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
       meta: { rawToolName: fc.name },
     });
     const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
@@ -1224,7 +1243,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
     });
     if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey) {
-      wsCtx?.recordStandingRuleDecision?.({
+      await wsCtx?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
         ruleLabel: standing.matchedRule.label,
@@ -1448,7 +1467,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       rawApproval.detail = gate.reason.slice(0, 360);
     }
     const standing = !toolCtx?.sandboxAutoRun && !escalation.escalate
-      ? evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, { meta: { rawToolName: fc.name } })
+      ? await evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, { meta: { rawToolName: fc.name } })
       : null;
     const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
       tainted: effectiveTurnTainted,
@@ -1465,7 +1484,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       !capCheck.requiresPasskey
     );
     if (standingAuto) {
-      wsCtx?.recordStandingRuleDecision?.({
+      await wsCtx?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
         ruleLabel: standing.matchedRule.label,
@@ -1535,17 +1554,38 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
   return { requiresApproval: false, mcpEntry, dlp };
 }
 
-function resolveActiveDomainPack(requestedId = '', workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+async function resolveActiveDomainPackAsync(requestedId = '', workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
   const cleanId = String(requestedId || '').trim().toLowerCase();
   const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
   const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs);
   if (wsCtx?.getActiveDomainPack) {
-    return wsCtx.getActiveDomainPack(cleanId);
+    return await wsCtx.getActiveDomainPack(cleanId);
   }
   if (localEdge?.getActiveDomainPack) {
-    return localEdge.getActiveDomainPack(cleanId);
+    return await localEdge.getActiveDomainPack(cleanId);
   }
   return getBuiltInDomainPack(cleanId || DEFAULT_DOMAIN_PACK_ID);
+}
+
+function resolveActiveDomainPack(requestedId = '', workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+  const cleanId = String(requestedId || '').trim().toLowerCase();
+  const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+  const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs);
+  if (wsCtx?.getActiveDomainPackSync) {
+    return wsCtx.getActiveDomainPackSync(cleanId);
+  }
+  if (localEdge?.getActiveDomainPackSync) {
+    return localEdge.getActiveDomainPackSync(cleanId);
+  }
+  return getBuiltInDomainPack(cleanId || DEFAULT_DOMAIN_PACK_ID);
+}
+
+async function resolveRequestDomainPackAsync(req, fallbackBody = null, workspaceId = '') {
+  const headerId = String(req?.get?.('x-domain-pack-id') || '').trim();
+  const queryId = String(req?.query?.domainPackId || req?.query?.packId || '').trim();
+  const bodyId = String(fallbackBody?.domainPackId || fallbackBody?.packId || req?.body?.domainPackId || '').trim();
+  const wsId = workspaceId || req?.get?.('x-workspace-id') || req?.query?.workspaceId || fallbackBody?.workspaceId || req?.body?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID;
+  return await resolveActiveDomainPackAsync(headerId || bodyId || queryId || '', wsId);
 }
 
 function resolveRequestDomainPack(req, fallbackBody = null, workspaceId = '') {
@@ -1561,7 +1601,7 @@ async function resolveMergedWorkspaceTokens(req = null, activePack = null, seedT
     workspaceId || req?.get?.('x-workspace-id') || req?.query?.workspaceId || req?.body?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
     DEFAULT_PERSONAL_WORKSPACE_ID
   );
-  const pack = activePack || resolveActiveDomainPack('', cleanWs);
+  const pack = activePack || (await resolveActiveDomainPackAsync('', cleanWs));
   const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs) || localEdge;
   const allowVault = !req || verifyExpressSameOrigin(req).ok;
   const rawTokens = await resolveMergedWorkspaceTokensCore({
@@ -1623,6 +1663,16 @@ const HOST = '0.0.0.0';
 
 app.use(express.json({ limit: '28mb' }));
 
+app.use((req, res, next) => {
+  if (!localEdge && !req.path.startsWith('/healthz')) {
+    return res.status(503).json({
+      error: 'AI KB server is initializing distributed clusters. Please retry in a few seconds.',
+      code: 'SERVER_INITIALIZING',
+    });
+  }
+  next();
+});
+
 const coordinator = createDistributedCoordinator({
   redisUrl: process.env.REDIS_URL || '',
 });
@@ -1631,24 +1681,25 @@ const tenantObjectStore = createTenantObjectStore({
   dataDir: DEPLOY_PATHS.dataDir || path.join(ROOT_REAL, '.data'),
 });
 let pgPool = null;
-void createPostgresPool(process.env)
-  .then(pool => { pgPool = pool; })
-  .catch(() => {});
+let tenantDb = null;
+let localEdge = null;
+let serverJobStore = null;
+let serverRunStore = null;
+let distributedEnvReport = null;
 
-const mcpRegistry = createMcpRegistry({
-  rootDir: ROOT_REAL,
-  persistRelPath: DEPLOY_PATHS.mcpJsonPath,
-  allowLocalhost: true,
-  approvalDbPath: LOCAL_DATA_DB_PATH,
-  embedTextsFn: texts => embedClausesServer(texts),
-});
+const remoteRpcFn = async (targetReplicaId, msg, timeoutMs = 15000) => {
+  if (!coordinator?.isClustered) {
+    throw new Error(`Cannot forward RPC to replica "${targetReplicaId}": Redis coordinator is not clustered.`);
+  }
+  return await coordinator.requestReplicaRpc(targetReplicaId, msg, timeoutMs);
+};
 
-const serverJobStore = createBackgroundJobStore({
+serverJobStore = createBackgroundJobStore({
   maxJobs: 32,
   ttlMs: 30 * 60 * 1000,
   dbPath: LOCAL_DATA_DB_PATH,
 });
-const serverRunStore = createAgentRunStore({
+serverRunStore = createAgentRunStore({
   dbPath: LOCAL_DATA_DB_PATH,
   coordinator,
 });
@@ -1662,7 +1713,7 @@ if (savedExpressCooldowns) serverCooldownTracker.loadState(savedExpressCooldowns
 persistServerCooldowns = state => {
   serverRunStore.setRuntimeKv('gemini_cooldowns', state);
   void coordinator.setEx?.('gemini_cooldowns:default', JSON.stringify(state), 3600).catch(() => {});
-  void coordinator.publish?.('gemini_cooldowns:update', { workspaceId: DEFAULT_PERSONAL_WORKSPACE_ID, state }).catch(() => {});
+  void coordinator.publish?.('gemini_cooldowns:update', { workspaceId: DEFAULT_PERSONAL_WORKSPACE_ID, state, originReplicaId: coordinator.replicaId }).catch(() => {});
 };
 
 const workspaceCooldownTrackers = new Map([[DEFAULT_PERSONAL_WORKSPACE_ID, serverCooldownTracker]]);
@@ -1673,7 +1724,7 @@ function getCooldownTrackerForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE
     persistFn: state => {
       serverRunStore.setRuntimeKv(`gemini_cooldowns:${cleanWs}`, state);
       void coordinator.setEx?.(`gemini_cooldowns:${cleanWs}`, JSON.stringify(state), 3600).catch(() => {});
-      void coordinator.publish?.('gemini_cooldowns:update', { workspaceId: cleanWs, state }).catch(() => {});
+      void coordinator.publish?.('gemini_cooldowns:update', { workspaceId: cleanWs, state, originReplicaId: coordinator.replicaId }).catch(() => {});
     },
   });
   const saved = serverRunStore.getRuntimeKv(`gemini_cooldowns:${cleanWs}`);
@@ -1684,11 +1735,49 @@ function getCooldownTrackerForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE
 
 void coordinator.subscribe?.('gemini_cooldowns:update', evt => {
   if (!evt?.state || !evt?.workspaceId) return;
+  if (evt.originReplicaId && evt.originReplicaId === coordinator.replicaId) return;
   const tr = getCooldownTrackerForWorkspace(evt.workspaceId);
   tr.loadState(evt.state);
 });
 
-const mcpRegistriesByWorkspace = new Map([[DEFAULT_PERSONAL_WORKSPACE_ID, mcpRegistry]]);
+const mcpRegistriesByWorkspace = new Map();
+let mcpRegistry = null;
+
+async function getMcpRegistryForWorkspaceAsync(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+  const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+  if (mcpRegistriesByWorkspace.has(cleanWs)) return mcpRegistriesByWorkspace.get(cleanWs);
+  const baseSecret = String(
+    process.env.MCP_ENCRYPTION_SECRET ||
+    process.env.WORKSPACE_AUTH_SECRET ||
+    process.env.SESSION_SIGNING_SECRET ||
+    'aikb-mcp-default-secret'
+  ).trim();
+  const wsDir = path.join(DEPLOY_PATHS.dataDir || path.join(ROOT_REAL, '.data'), 'tenants', cleanWs);
+  const wsDbPath = path.join(DEPLOY_PATHS.dataDir || path.join(ROOT_REAL, '.data'), 'tenants', `${cleanWs}.sqlite`);
+  const relJson = path.relative(ROOT_REAL, path.join(wsDir, 'mcp-connectors.json'));
+  const reg = createMcpRegistry({
+    rootDir: ROOT_REAL,
+    persistRelPath: relJson,
+    encryptionSecret: `${baseSecret}:mcp:${cleanWs}`,
+    allowLocalhost: true,
+    approvalDbPath: wsDbPath,
+    embedTextsFn: texts => embedClausesServer(texts),
+    tenantDb,
+    coordinator,
+    workspaceId: cleanWs,
+    remoteRpcFn,
+  });
+  if (serverCredentialBroker?.isReady?.()) {
+    await reg.setCredentialBroker(serverCredentialBroker).catch(() => {});
+  }
+  if (reg.hydrateFromDb) {
+    await reg.hydrateFromDb().catch(() => {});
+  }
+  mcpRegistriesByWorkspace.set(cleanWs, reg);
+  if (cleanWs === DEFAULT_PERSONAL_WORKSPACE_ID) mcpRegistry = reg;
+  return reg;
+}
+
 function getMcpRegistryForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
   const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
   if (mcpRegistriesByWorkspace.has(cleanWs)) return mcpRegistriesByWorkspace.get(cleanWs);
@@ -1708,10 +1797,23 @@ function getMcpRegistryForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID)
     allowLocalhost: true,
     approvalDbPath: wsDbPath,
     embedTextsFn: texts => embedClausesServer(texts),
+    tenantDb,
+    coordinator,
+    workspaceId: cleanWs,
+    remoteRpcFn,
   });
+  if (serverCredentialBroker?.isReady?.()) {
+    void reg.setCredentialBroker(serverCredentialBroker).catch(() => {});
+  }
+  if (reg.hydrateFromDb) {
+    void reg.hydrateFromDb().catch(() => {});
+  }
   mcpRegistriesByWorkspace.set(cleanWs, reg);
+  if (cleanWs === DEFAULT_PERSONAL_WORKSPACE_ID) mcpRegistry = reg;
   return reg;
 }
+
+mcpRegistry = getMcpRegistryForWorkspace(DEFAULT_PERSONAL_WORKSPACE_ID);
 
 async function resolveEffectiveGeminiKeysForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
   const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
@@ -1883,7 +1985,7 @@ function resolveExpressRuntimeAdapter(toolCtx = {}) {
 const connectedBrowserClientWs = new Set();
 const pendingBrowserClientRpcs = new Map();
 
-async function dispatchBrowserClientToolOverWs(approval, timeoutMs = 25000, workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+async function dispatchBrowserClientToolLocally(approval, timeoutMs = 25000, workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
   const targetWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
   let activeWs = null;
   for (const ws of connectedBrowserClientWs) {
@@ -1918,6 +2020,26 @@ async function dispatchBrowserClientToolOverWs(approval, timeoutMs = 25000, work
       resolve({ ok: false, error: String(err?.message || 'WS client tool dispatch failed') });
     }
   });
+}
+
+async function dispatchBrowserClientToolOverWs(approval, timeoutMs = 25000, workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+  const localRes = await dispatchBrowserClientToolLocally(approval, timeoutMs, workspaceId);
+  if (localRes !== null) return localRes;
+  const targetWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+  if (coordinator?.isClustered && coordinator.get) {
+    try {
+      const remoteReplicaId = await coordinator.get(`client:ws:${targetWs}`);
+      if (remoteReplicaId && remoteReplicaId !== coordinator.replicaId) {
+        return await remoteRpcFn(remoteReplicaId, {
+          type: 'client_tool_rpc',
+          approval,
+          timeoutMs,
+          workspaceId: targetWs,
+        }, timeoutMs);
+      }
+    } catch {}
+  }
+  return null;
 }
 
 const lastBrowserPreviewCache = new Map();
@@ -2686,7 +2808,7 @@ async function runExpressManagedLoop({
                 sliceRounds: src.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
                 fallbackModels: roleFallbackModels,
               });
-              callbacks.onBrowserTakeoverPaused?.({
+              await callbacks.onBrowserTakeoverPaused?.({
                 ...firstOut.takeoverPaused,
                 checkpoint: takeoverCp,
                 model: lastMeta.model,
@@ -2763,7 +2885,7 @@ async function runExpressManagedLoop({
               durationMs: 0,
               addedCiteKeys: [],
             });
-            callbacks.onToolApproval?.({
+            await callbacks.onToolApproval?.({
               approval: approvalGate.approval,
               loopState: {
                 model: lastMeta.model,
@@ -4494,12 +4616,21 @@ app.get('/api/project/health', async (req, res) => {
     : { keys: getGeminiApiKeys(), hasByok: false };
   const wsCtx = tenant.ok ? (localEdge?.getWorkspaceContext?.(wsId) || localEdge) : null;
   const activePack = tenant.ok
-    ? resolveRequestDomainPack(req, null, wsId)
+    ? await resolveRequestDomainPackAsync(req, null, wsId)
     : getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
   const packSlots = Array.isArray(activePack?.workspaceSlots) && activePack.workspaceSlots.length
     ? activePack.workspaceSlots
     : WORKSPACE_SLOTS;
   const needsBootstrap = await localEdge?.authService?.needsInitialBootstrap?.();
+  const vaultStatuses = tenant.ok && wsCtx
+    ? (wsCtx.getWorkspaceVaultStatusesAsync
+        ? await wsCtx.getWorkspaceVaultStatusesAsync({ packId: activePack?.id, slotDefs: packSlots })
+        : (wsCtx.getWorkspaceVaultStatusesSync?.({ packId: activePack?.id, slotDefs: packSlots }) || []))
+    : [];
+  const quotaSummary = wsCtx?.getQuotaSummary ? await wsCtx.getQuotaSummary() : null;
+  const activeConcurrentRuns = tenant.ok
+    ? (serverRunStore.isPg ? await serverRunStore.countActiveRunningRuns({ workspaceId: wsId }) : serverRunStore.countActiveRunningRuns({ workspaceId: wsId }))
+    : 0;
   res.json({
     ok: true,
     serverAiAvailable: keys.length > 0,
@@ -4514,7 +4645,7 @@ app.get('/api/project/health', async (req, res) => {
     browserRunner: readiness.browserRunner,
     chromiumReady: readiness.chromiumReady,
     browserPool: readiness.browserPool,
-    sandboxReady: readiness.sandboxReady,
+    sandboxReady: Boolean(serverSandbox),
     sandboxMode: readiness.sandboxMode,
     isolationTier: readiness.isolationTier,
     dockerAvailable: readiness.dockerAvailable,
@@ -4528,14 +4659,12 @@ app.get('/api/project/health', async (req, res) => {
     workspaceOAuthConfigured: Boolean(fbCfg?.apiKey && fbCfg?.authDomain),
     activeDomainPackId: activePack?.id || DEFAULT_DOMAIN_PACK_ID,
     workspaceSlots: packSlots.map(s => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),
-    workspaceVaultConnectedCount: tenant.ok
-      ? (wsCtx?.getWorkspaceVaultStatusesSync?.({ packId: activePack?.id, slotDefs: packSlots }) || []).filter(s => s.connected).length
-      : 0,
+    workspaceVaultConnectedCount: vaultStatuses.filter(s => s.connected).length,
     workspaceScopes: WORKSPACE_OAUTH_SCOPES,
     keyCount: keys.length,
     model: 'gemini-4-hydrogen',
-    quota: wsCtx?.getQuotaSummary?.() || null,
-    activeConcurrentRuns: tenant.ok ? serverRunStore.countActiveRunningRuns({ workspaceId: wsId }) : 0,
+    quota: quotaSummary,
+    activeConcurrentRuns,
   });
 });
 
@@ -4545,14 +4674,18 @@ app.get('/api/project/quota', async (req, res) => {
   const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
   const { hasByok } = await resolveEffectiveGeminiKeysForWorkspace(tenant.workspaceId);
   const wsRecord = await localEdge?.authService?.getWorkspaceRecord?.(tenant.workspaceId).catch(() => null);
+  const quotaSummary = wsCtx?.getQuotaSummary ? await wsCtx.getQuotaSummary() : null;
+  const activeRuns = serverRunStore?.isPg
+    ? await serverRunStore.countActiveRunningRuns({ workspaceId: tenant.workspaceId })
+    : serverRunStore.countActiveRunningRuns({ workspaceId: tenant.workspaceId });
   res.json({
     ok: true,
     workspaceId: tenant.workspaceId,
     role: tenant.role,
     hasByok,
     quotaPolicy: wsRecord?.quotaPolicy || {},
-    activeConcurrentRuns: serverRunStore.countActiveRunningRuns({ workspaceId: tenant.workspaceId }),
-    quota: wsCtx?.getQuotaSummary?.() || null,
+    activeConcurrentRuns: activeRuns,
+    quota: quotaSummary,
   });
 });
 
@@ -4810,16 +4943,19 @@ app.post('/api/browser/preview', async (req, res) => {
 app.get('/api/browser/takeover', async (req, res) => {
   const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
   if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
-  const sessions = browserSessionRuntime
-    .listSessions()
-    .filter(s => sanitizeTenantId(s.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) === tenant.workspaceId);
+  const rawSessions = browserSessionRuntime.listSessionsAsync
+    ? await browserSessionRuntime.listSessionsAsync()
+    : browserSessionRuntime.listSessions();
+  const sessions = (rawSessions || []).filter(s => sanitizeTenantId(s.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) === tenant.workspaceId);
   res.json({ ok: true, runtime: 'express', workspaceId: tenant.workspaceId, sessions });
 });
 
 app.get('/api/browser/takeover/:sessionId', async (req, res) => {
   const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
   if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
-  const session = browserSessionRuntime.getSessionPublicState(req.params.sessionId);
+  const session = browserSessionRuntime.getSessionPublicStateAsync
+    ? await browserSessionRuntime.getSessionPublicStateAsync(req.params.sessionId)
+    : browserSessionRuntime.getSessionPublicState(req.params.sessionId);
   if (!session) return res.status(404).json({ ok: false, error: 'Browser takeover session not found.' });
   if (sanitizeTenantId(session.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
     return res.status(403).json({ ok: false, error: 'Browser takeover session belongs to another workspace.' });
@@ -4860,7 +4996,9 @@ app.post('/api/browser/takeover/:sessionId/action', async (req, res) => {
   if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site browser takeover action rejected.' });
-  const existing = browserSessionRuntime.getSessionPublicState(req.params.sessionId);
+  const existing = browserSessionRuntime.getSessionPublicStateAsync
+    ? await browserSessionRuntime.getSessionPublicStateAsync(req.params.sessionId)
+    : browserSessionRuntime.getSessionPublicState(req.params.sessionId);
   if (!existing) return res.status(404).json({ ok: false, error: 'Browser takeover session not found.' });
   if (sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
     return res.status(403).json({ ok: false, error: 'Browser takeover session belongs to another workspace.' });
@@ -4887,7 +5025,9 @@ app.post('/api/browser/takeover/:sessionId/handback', async (req, res) => {
   if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site browser handback rejected.' });
-  const existing = browserSessionRuntime.getSessionPublicState(req.params.sessionId);
+  const existing = browserSessionRuntime.getSessionPublicStateAsync
+    ? await browserSessionRuntime.getSessionPublicStateAsync(req.params.sessionId)
+    : browserSessionRuntime.getSessionPublicState(req.params.sessionId);
   if (!existing) return res.status(404).json({ ok: false, error: 'Browser takeover session not found.' });
   if (sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
     return res.status(403).json({ ok: false, error: 'Browser takeover session belongs to another workspace.' });
@@ -4897,22 +5037,26 @@ app.post('/api/browser/takeover/:sessionId/handback', async (req, res) => {
     if (!out.ok) return res.status(404).json(out);
     const s = out.session;
     let resumedJob = null;
-    if (s?.jobId && serverJobStore.getJob(s.jobId)?.status === 'paused_browser_takeover') {
+    const existingJob = s?.jobId ? await serverJobStore.getJob(s.jobId) : null;
+    if (s?.jobId && existingJob?.status === 'paused_browser_takeover') {
       const { keys: wsKeys } = await resolveEffectiveGeminiKeysForWorkspace(tenant.workspaceId);
-      resumedJob = launchResumedExpressBackgroundJob(s.jobId, {
+      resumedJob = await launchResumedExpressBackgroundJob(s.jobId, {
         appendUserPrompt: `Manual browser takeover complete at ${s.url || 'target portal'} (sessionId: ${s.sessionId}). Continue the task using the authenticated browser session.`,
         workspaceTokens: extractTransientWorkspaceTokens(req),
         keys: wsKeys,
       });
-    } else if (s?.runId && serverRunStore.getRun(s.runId)?.status === 'paused_browser_takeover') {
-      serverRunStore.appendStep(s.runId, {
-        round: serverRunStore.getRun(s.runId)?.currentRound || 0,
-        kind: 'browser_takeover',
-        toolName: 'handback',
-        status: 'done',
-        summary: 'Human handed browser control back to agent (Privacy Mode active; no credentials logged).',
-      });
-      serverRunStore.updateRunState(s.runId, 'running', { pendingToolAction: null });
+    } else if (s?.runId) {
+      const existingRun = await serverRunStore.getRun(s.runId);
+      if (existingRun?.status === 'paused_browser_takeover') {
+        await serverRunStore.appendStep(s.runId, {
+          round: existingRun?.currentRound || 0,
+          kind: 'browser_takeover',
+          toolName: 'handback',
+          status: 'done',
+          summary: 'Human handed browser control back to agent (Privacy Mode active; no credentials logged).',
+        });
+        await serverRunStore.updateRunState(s.runId, 'running', { pendingToolAction: null });
+      }
     }
     return res.json({ ok: true, session: s, resumedJob: resumedJob?.job || null });
   } catch (err) {
@@ -4925,7 +5069,9 @@ app.delete('/api/browser/takeover/:sessionId', async (req, res) => {
   if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   const originCheck = verifyExpressSameOrigin(req);
   if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site browser close rejected.' });
-  const existing = browserSessionRuntime.getSessionPublicState(req.params.sessionId);
+  const existing = browserSessionRuntime.getSessionPublicStateAsync
+    ? await browserSessionRuntime.getSessionPublicStateAsync(req.params.sessionId)
+    : browserSessionRuntime.getSessionPublicState(req.params.sessionId);
   if (existing && sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
     return res.status(403).json({ ok: false, error: 'Browser takeover session belongs to another workspace.' });
   }
@@ -4946,9 +5092,9 @@ app.post('/api/project/chat', async (req, res) => {
   const keys = quotaCheck.keys;
   const wsId = tenant.workspaceId;
   const wsCtx = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
-  const wsMcp = getMcpRegistryForWorkspace(wsId);
+  const wsMcp = await getMcpRegistryForWorkspaceAsync(wsId);
 
-  const activePack = resolveRequestDomainPack(req, req.body || {}, wsId);
+  const activePack = await resolveRequestDomainPackAsync(req, req.body || {}, wsId);
   const workspaceTokens = await resolveMergedWorkspaceTokens(req, activePack, null, wsId);
   const params = parseChatRequestParams(
     { ...(req.body || {}), workspaceId: wsId, actorUserId: tenant.userId },
@@ -5016,9 +5162,9 @@ app.post('/api/project/chat', async (req, res) => {
             res.write(`data: ${JSON.stringify({ sourcesAppend: addedSources })}\n\n`);
           }
         },
-        onToolApproval: ({ approval, loopState }) => {
+        onToolApproval: async ({ approval, loopState }) => {
           if (!aborted && !res.writableEnded && approval?.pendingToolAction?.approvalId) {
-            wsMcp.savePendingApproval(approval.pendingToolAction.approvalId, { ...loopState, workspaceId: wsId, actorUserId: tenant.userId });
+            await wsMcp.savePendingApproval(approval.pendingToolAction.approvalId, { ...loopState, workspaceId: wsId, actorUserId: tenant.userId });
             const payload =
               approval.kind === 'client_tool_request'
                 ? { client_tool_request: approval, toolApproval: approval }
@@ -5072,15 +5218,15 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
       code: 'MISSING_API_KEY',
     });
   }
-  const wsMcp = getMcpRegistryForWorkspace(wsId);
+  const wsMcp = await getMcpRegistryForWorkspaceAsync(wsId);
   const body = req.body || {};
   const approvalId = String(body.approvalId || '').trim();
-  const pausedState = wsMcp.consumePendingApproval(approvalId);
+  const pausedState = await wsMcp.consumePendingApproval(approvalId);
   if (!pausedState) {
     return res.status(404).json({ error: 'Pending tool approval session expired or was already resolved.' });
   }
   if (pausedState.workspaceId && sanitizeTenantId(pausedState.workspaceId, wsId) !== wsId) {
-    wsMcp.savePendingApproval(approvalId, pausedState);
+    await wsMcp.savePendingApproval(approvalId, pausedState);
     return res.status(403).json({ error: 'Pending approval belongs to another workspace.' });
   }
 
@@ -5097,7 +5243,7 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
     pendingAct?.hardBlocked ||
     pendingAct?.tainted
   );
-  const passkeyCount = localEdge?.getPasskeyCount?.(tenant.userId) || 0;
+  const passkeyCount = (await localEdge?.getPasskeyCount?.(tenant.userId)) || 0;
   const authVal = await validateAndAuthorizeToolApprovalCore({
     jobId: String(pausedState?.jobId || body.jobId || ''),
     expectedApprovalId: approvalId,
@@ -5112,7 +5258,7 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
     hasOriginOrReferer: Boolean(req.headers.origin || req.headers.referer),
   });
   if (!authVal.ok) {
-    wsMcp.savePendingApproval(approvalId, pausedState);
+    await wsMcp.savePendingApproval(approvalId, pausedState);
     return res.status(authVal.status).json(authVal.body);
   }
 
@@ -5139,7 +5285,7 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
 
   let result = { completed: false, pausedForApproval: false, lastErr: null, meta: {} };
   try {
-    const resumePack = resolveActiveDomainPack(pausedState?.domainPackId || '', wsId);
+    const resumePack = await resolveActiveDomainPackAsync(pausedState?.domainPackId || '', wsId);
     const workspaceTokens = await resolveMergedWorkspaceTokens(req, resumePack, null, wsId);
     result = await resumeServerChatAfterApproval({
       keys,
@@ -5167,9 +5313,9 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
         onSourcesAppend: addedSources => {
           if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ sourcesAppend: addedSources })}\n\n`);
         },
-        onToolApproval: ({ approval, loopState }) => {
+        onToolApproval: async ({ approval, loopState }) => {
           if (!aborted && !res.writableEnded && approval?.pendingToolAction?.approvalId) {
-            wsMcp.savePendingApproval(approval.pendingToolAction.approvalId, { ...loopState, workspaceId: wsId, actorUserId: tenant.userId });
+            await wsMcp.savePendingApproval(approval.pendingToolAction.approvalId, { ...loopState, workspaceId: wsId, actorUserId: tenant.userId });
             const payload =
               approval.kind === 'client_tool_request'
                 ? { client_tool_request: approval, toolApproval: approval }
