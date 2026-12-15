@@ -97,6 +97,9 @@ export const DEFAULT_AUTO_DIGEST_STALE_MS = 15 * 60_000;
  * Wrap Node's DatabaseSync into the minimal universal SQL adapter.
  */
 export function wrapNodeSqlite(db) {
+  let txDepth = 0;
+  let readDepth = 0;
+  let spCounter = 0;
   return {
     all(sql, ...params) {
       return db.prepare(sql).all(...params);
@@ -111,13 +114,65 @@ export function wrapNodeSqlite(db) {
     exec(sql) {
       db.exec(sql);
     },
+    transaction(fn) {
+      if (txDepth === 0 && readDepth === 0) {
+        db.exec("BEGIN IMMEDIATE");
+        txDepth = 1;
+        try {
+          const out = fn();
+          db.exec("COMMIT");
+          return out;
+        } catch (err) {
+          try { db.exec("ROLLBACK"); } catch {}
+          throw err;
+        } finally {
+          txDepth = 0;
+        }
+      }
+      const sp = `edge_sp_${++spCounter}`;
+      db.exec(`SAVEPOINT ${sp}`);
+      txDepth += 1;
+      try {
+        const out = fn();
+        db.exec(`RELEASE SAVEPOINT ${sp}`);
+        return out;
+      } catch (err) {
+        try { db.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch {}
+        try { db.exec(`RELEASE SAVEPOINT ${sp}`); } catch {}
+        throw err;
+      } finally {
+        txDepth -= 1;
+      }
+    },
+    readSnapshot(fn) {
+      if (txDepth > 0 || readDepth > 0) return fn();
+      db.exec("BEGIN");
+      readDepth = 1;
+      try {
+        const out = fn();
+        try { db.exec("COMMIT"); } catch {}
+        return out;
+      } catch (err) {
+        try { db.exec("ROLLBACK"); } catch {}
+        throw err;
+      } finally {
+        readDepth = 0;
+      }
+    },
   };
 }
 
 /**
  * Wrap Cloudflare Durable Object `ctx.storage.sql` into the same SQL adapter.
  */
-export function wrapDoSqlite(sqlStorage) {
+export function wrapDoSqlite(sqlStorage, storageCtx = null) {
+  let txDepth = 0;
+  let readDepth = 0;
+  let spCounter = 0;
+  const isTxBlocked = err => {
+    const msg = String(err?.message || "").toLowerCase();
+    return msg.includes("not authorized") || msg.includes("cannot start a transaction") || msg.includes("authorizer");
+  };
   return {
     all(sql, ...params) {
       return sqlStorage.exec(sql, ...params).toArray();
@@ -132,6 +187,78 @@ export function wrapDoSqlite(sqlStorage) {
     },
     exec(sql) {
       sqlStorage.exec(sql);
+    },
+    transaction(fn) {
+      if (storageCtx && typeof storageCtx.transactionSync === "function") {
+        if (txDepth > 0) return fn();
+        txDepth += 1;
+        try {
+          return storageCtx.transactionSync(fn);
+        } finally {
+          txDepth -= 1;
+        }
+      }
+      if (txDepth === 0 && readDepth === 0) {
+        try {
+          sqlStorage.exec("BEGIN IMMEDIATE");
+        } catch (err) {
+          if (isTxBlocked(err)) return fn();
+          sqlStorage.exec("BEGIN");
+        }
+        txDepth = 1;
+        try {
+          const out = fn();
+          sqlStorage.exec("COMMIT");
+          return out;
+        } catch (err) {
+          try { sqlStorage.exec("ROLLBACK"); } catch {}
+          throw err;
+        } finally {
+          txDepth = 0;
+        }
+      }
+      const sp = `do_sp_${++spCounter}`;
+      try {
+        sqlStorage.exec(`SAVEPOINT ${sp}`);
+      } catch (err) {
+        if (isTxBlocked(err)) return fn();
+        throw err;
+      }
+      txDepth += 1;
+      try {
+        const out = fn();
+        sqlStorage.exec(`RELEASE SAVEPOINT ${sp}`);
+        return out;
+      } catch (err) {
+        try { sqlStorage.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch {}
+        try { sqlStorage.exec(`RELEASE SAVEPOINT ${sp}`); } catch {}
+        throw err;
+      } finally {
+        txDepth -= 1;
+      }
+    },
+    readSnapshot(fn) {
+      if (txDepth > 0 || readDepth > 0) return fn();
+      if (storageCtx && typeof storageCtx.transactionSync === "function") {
+        return fn();
+      }
+      try {
+        sqlStorage.exec("BEGIN");
+      } catch (err) {
+        if (isTxBlocked(err)) return fn();
+        throw err;
+      }
+      readDepth = 1;
+      try {
+        const out = fn();
+        try { sqlStorage.exec("COMMIT"); } catch {}
+        return out;
+      } catch (err) {
+        try { sqlStorage.exec("ROLLBACK"); } catch {}
+        throw err;
+      } finally {
+        readDepth = 0;
+      }
     },
   };
 }

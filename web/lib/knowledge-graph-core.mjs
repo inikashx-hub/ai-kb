@@ -27,6 +27,11 @@ import {
   normalizeTemporalInterval,
   resolveTemporalQuerySpec,
 } from './tiger-graph-core.mjs';
+import {
+  createSnapshotIterator,
+  executeSqlBatchTx,
+  executeSqlReadSnapshot,
+} from './kdb-flintkv-core.mjs';
 
 export const KG_EPISODE_VEC_DIM = 256;
 
@@ -796,24 +801,57 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
   };
 
   const persistTigerEdgesForSources = (sourceIds = []) => {
-    for (const srcId of sourceIds) {
-      sql.run('DELETE FROM kg_tiger_edges WHERE source_id = ?', srcId);
-      const node = tigerIndex.nodes.get(srcId);
-      if (!node) continue;
-      for (const nb of node.neighbors) {
-        sql.run(
-          `INSERT OR REPLACE INTO kg_tiger_edges (
-            source_id, target_id, sim, target_time_ms, valid_from_ms, valid_to_ms, is_temporal_bridge
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          srcId,
-          nb.targetId,
-          nb.sim,
-          nb.targetTimeMs,
-          nb.validFromMs,
-          nb.validToMs ?? null,
-          nb.isTemporalBridge ? 1 : 0
-        );
+    const list = Array.isArray(sourceIds) ? sourceIds : Array.from(sourceIds || []);
+    if (!list.length) return;
+    executeSqlBatchTx(sql, () => {
+      for (const srcId of list) {
+        sql.run('DELETE FROM kg_tiger_edges WHERE source_id = ?', srcId);
+        const node = tigerIndex.nodes.get(srcId);
+        if (!node) continue;
+        for (const nb of node.neighbors) {
+          sql.run(
+            `INSERT OR REPLACE INTO kg_tiger_edges (
+              source_id, target_id, sim, target_time_ms, valid_from_ms, valid_to_ms, is_temporal_bridge
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            srcId,
+            nb.targetId,
+            nb.sim,
+            nb.targetTimeMs,
+            nb.validFromMs,
+            nb.validToMs ?? null,
+            nb.isTemporalBridge ? 1 : 0
+          );
+        }
       }
+    });
+  };
+
+  const getSnapshotSeq = () => {
+    try {
+      return Number(sql.get('SELECT commit_seq FROM kg_tx_meta WHERE id = 1')?.commit_seq || 0);
+    } catch {
+      return 0;
+    }
+  };
+
+  const bumpSnapshotSeq = (tsMs = Date.now()) => {
+    try {
+      sql.run('INSERT OR IGNORE INTO kg_tx_meta (id, commit_seq, updated_at_ms) VALUES (1, 0, ?)', Number(tsMs) || Date.now());
+      sql.run('UPDATE kg_tx_meta SET commit_seq = commit_seq + 1, updated_at_ms = ? WHERE id = 1', Number(tsMs) || Date.now());
+      return Number(sql.get('SELECT commit_seq FROM kg_tx_meta WHERE id = 1')?.commit_seq || 0);
+    } catch {
+      return 0;
+    }
+  };
+
+  const runKgMutationTx = fn => {
+    try {
+      return executeSqlBatchTx(sql, fn);
+    } catch (err) {
+      // Keep in-memory TiGER graph strictly aligned with SQLite rollback state.
+      tigerReady = false;
+      tigerIndex.clear();
+      throw err;
     }
   };
 
@@ -904,11 +942,17 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
         is_temporal_bridge INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (source_id, target_id)
       );
+      CREATE TABLE IF NOT EXISTS kg_tx_meta (
+        id INTEGER PRIMARY KEY,
+        commit_seq INTEGER NOT NULL DEFAULT 0,
+        updated_at_ms INTEGER NOT NULL DEFAULT 0
+      );
       CREATE INDEX IF NOT EXISTS idx_kg_ent_ver_key_time ON kg_entity_versions(entity_key, valid_from_ms, valid_to_ms);
       CREATE INDEX IF NOT EXISTS idx_kg_edge_ver_id_time ON kg_edge_versions(edge_id, valid_from_ms, valid_to_ms);
       CREATE INDEX IF NOT EXISTS idx_kg_episodes_time_taint ON kg_episodes(taint_status, occurred_at_ms DESC);
       CREATE INDEX IF NOT EXISTS idx_kg_tiger_source ON kg_tiger_edges(source_id);
     `);
+    sql.run('INSERT OR IGNORE INTO kg_tx_meta (id, commit_seq, updated_at_ms) VALUES (1, 0, 0)');
 
     // Idempotent schema migration for pre-existing SQLite databases
     const migrateTable = (table, cols) => {
@@ -940,84 +984,83 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
       ['valid_to_ms', 'ALTER TABLE kg_edges ADD COLUMN valid_to_ms INTEGER DEFAULT NULL'],
     ]);
 
-    // Backfill temporal intervals & initial version rows for legacy entities/edges
+    // Backfill temporal intervals, version rows, and vectors atomically
     try {
-      sql.run('UPDATE kg_entities SET valid_from_ms = last_seen_ms WHERE valid_from_ms = 0 AND last_seen_ms > 0');
-      sql.run('UPDATE kg_edges SET valid_from_ms = last_seen_ms WHERE valid_from_ms = 0 AND last_seen_ms > 0');
+      executeSqlBatchTx(sql, () => {
+        sql.run('UPDATE kg_entities SET valid_from_ms = last_seen_ms WHERE valid_from_ms = 0 AND last_seen_ms > 0');
+        sql.run('UPDATE kg_edges SET valid_from_ms = last_seen_ms WHERE valid_from_ms = 0 AND last_seen_ms > 0');
 
-      const entVerCount = Number(sql.get('SELECT COUNT(*) AS c FROM kg_entity_versions')?.c || 0);
-      if (entVerCount === 0) {
-        const legacyEnts = sql.all('SELECT * FROM kg_entities');
-        for (const e of legacyEnts) {
-          const vf = Number(e.valid_from_ms || e.last_seen_ms || 0);
-          const vid = `ev-${createKgHash(`${e.entity_key}:${vf}`).slice(3)}`;
-          sql.run(
-            `INSERT OR IGNORE INTO kg_entity_versions (
-              version_id, entity_key, entity_type, label, summary, source_kind,
-              salience, mention_count, meta_json, valid_from_ms, valid_to_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            vid,
-            e.entity_key,
-            e.entity_type,
-            e.label,
-            e.summary || '',
-            e.source_kind || 'chat',
-            Number(e.salience || 0.65),
-            Number(e.mention_count || 1),
-            e.meta_json || '{}',
-            vf,
-            e.valid_to_ms ?? null
-          );
+        const entVerCount = Number(sql.get('SELECT COUNT(*) AS c FROM kg_entity_versions')?.c || 0);
+        if (entVerCount === 0) {
+          const legacyEnts = sql.all('SELECT * FROM kg_entities');
+          for (const e of legacyEnts) {
+            const vf = Number(e.valid_from_ms || e.last_seen_ms || 0);
+            const vid = `ev-${createKgHash(`${e.entity_key}:${vf}`).slice(3)}`;
+            sql.run(
+              `INSERT OR IGNORE INTO kg_entity_versions (
+                version_id, entity_key, entity_type, label, summary, source_kind,
+                salience, mention_count, meta_json, valid_from_ms, valid_to_ms
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              vid,
+              e.entity_key,
+              e.entity_type,
+              e.label,
+              e.summary || '',
+              e.source_kind || 'chat',
+              Number(e.salience || 0.65),
+              Number(e.mention_count || 1),
+              e.meta_json || '{}',
+              vf,
+              e.valid_to_ms ?? null
+            );
+          }
         }
-      }
 
-      const edgeVerCount = Number(sql.get('SELECT COUNT(*) AS c FROM kg_edge_versions')?.c || 0);
-      if (edgeVerCount === 0) {
-        const legacyEdges = sql.all('SELECT * FROM kg_edges');
-        for (const ed of legacyEdges) {
-          const vf = Number(ed.valid_from_ms || ed.last_seen_ms || 0);
-          const vid = `edv-${createKgHash(`${ed.edge_id}:${vf}`).slice(3)}`;
-          sql.run(
-            `INSERT OR IGNORE INTO kg_edge_versions (
-              version_id, edge_id, from_key, to_key, relation, weight,
-              source_kind, valid_from_ms, valid_to_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            vid,
-            ed.edge_id,
-            ed.from_key,
-            ed.to_key,
-            ed.relation,
-            Number(ed.weight || 1.0),
-            ed.source_kind || 'chat',
-            vf,
-            ed.valid_to_ms ?? null
-          );
+        const edgeVerCount = Number(sql.get('SELECT COUNT(*) AS c FROM kg_edge_versions')?.c || 0);
+        if (edgeVerCount === 0) {
+          const legacyEdges = sql.all('SELECT * FROM kg_edges');
+          for (const ed of legacyEdges) {
+            const vf = Number(ed.valid_from_ms || ed.last_seen_ms || 0);
+            const vid = `edv-${createKgHash(`${ed.edge_id}:${vf}`).slice(3)}`;
+            sql.run(
+              `INSERT OR IGNORE INTO kg_edge_versions (
+                version_id, edge_id, from_key, to_key, relation, weight,
+                source_kind, valid_from_ms, valid_to_ms
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              vid,
+              ed.edge_id,
+              ed.from_key,
+              ed.to_key,
+              ed.relation,
+              Number(ed.weight || 1.0),
+              ed.source_kind || 'chat',
+              vf,
+              ed.valid_to_ms ?? null
+            );
+          }
         }
-      }
-    } catch {}
 
-    // Backfill unvectorized legacy episodes so historical rows immediately gain vector search
-    try {
-      const legacyRows = sql.all(
-        "SELECT episode_id, title, summary, entity_keys_json FROM kg_episodes WHERE vec_b1 = '' OR vec_i8 = '' LIMIT 200"
-      );
-      for (const r of legacyRows) {
-        let eKeys = [];
-        try { eKeys = JSON.parse(r.entity_keys_json || '[]'); } catch {}
-        const qv = quantizeEpisodeVec256(
-          computeLocalEpisodeEmbedding256(`${r.title || ''} ${r.summary || ''} ${eKeys.join(' ')}`)
+        const legacyRows = sql.all(
+          "SELECT episode_id, title, summary, entity_keys_json FROM kg_episodes WHERE vec_b1 = '' OR vec_i8 = '' LIMIT 200"
         );
-        if (qv.vecB1 && qv.vecI8) {
-          sql.run(
-            "UPDATE kg_episodes SET vec_b1 = ?, vec_i8 = ?, vec_scale = ?, vec_kind = 'local', vec_dim = ? WHERE episode_id = ?",
-            qv.vecB1,
-            qv.vecI8,
-            qv.vecScale,
-            qv.vecDim,
-            r.episode_id
+        for (const r of legacyRows) {
+          let eKeys = [];
+          try { eKeys = JSON.parse(r.entity_keys_json || '[]'); } catch {}
+          const qv = quantizeEpisodeVec256(
+            computeLocalEpisodeEmbedding256(`${r.title || ''} ${r.summary || ''} ${eKeys.join(' ')}`)
           );
+          if (qv.vecB1 && qv.vecI8) {
+            sql.run(
+              "UPDATE kg_episodes SET vec_b1 = ?, vec_i8 = ?, vec_scale = ?, vec_kind = 'local', vec_dim = ? WHERE episode_id = ?",
+              qv.vecB1,
+              qv.vecI8,
+              qv.vecScale,
+              qv.vecDim,
+              r.episode_id
+            );
+          }
         }
-      }
+      });
     } catch {}
 
     schemaReady = true;
@@ -1108,11 +1151,12 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
 
   const upsertGraphUpdates = ({ entities = [], edges = [], episodes = [], nowMs = Date.now() } = {}) => {
     ensureSchema();
-    let entityUpserts = 0;
-    let edgeUpserts = 0;
-    let episodeUpserts = 0;
-    let quarantinedAdded = 0;
-    const touchedEpisodeIds = [];
+    return runKgMutationTx(() => {
+      let entityUpserts = 0;
+      let edgeUpserts = 0;
+      let episodeUpserts = 0;
+      let quarantinedAdded = 0;
+      const touchedEpisodeIds = [];
 
     for (const rawEnt of Array.isArray(entities) ? entities : []) {
       const ent = normalizeKgEntity(rawEnt, nowMs);
@@ -1422,51 +1466,62 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
       if (ep.taintStatus === 'quarantined') quarantinedAdded += 1;
     }
 
-    if (tigerReady && touchedEpisodeIds.length) {
-      const dirtySources = new Set();
-      for (const epId of touchedEpisodeIds) {
-        const row = sql.get('SELECT * FROM kg_episodes WHERE episode_id = ?', epId);
-        if (!row) continue;
-        const { dirtySourceIds } = tigerIndex.upsertNode(rowToTigerNode(row), { reconnect: true });
-        for (const sid of dirtySourceIds) dirtySources.add(sid);
+      if (tigerReady && touchedEpisodeIds.length) {
+        const dirtySources = new Set();
+        for (const epId of touchedEpisodeIds) {
+          const row = sql.get('SELECT * FROM kg_episodes WHERE episode_id = ?', epId);
+          if (!row) continue;
+          const { dirtySourceIds } = tigerIndex.upsertNode(rowToTigerNode(row), { reconnect: true });
+          for (const sid of dirtySourceIds) dirtySources.add(sid);
+        }
+        persistTigerEdgesForSources(Array.from(dirtySources));
       }
-      persistTigerEdgesForSources(Array.from(dirtySources));
-    }
 
-    return { entityUpserts, edgeUpserts, episodeUpserts, quarantinedAdded };
+      const snapshotSeq = (entityUpserts > 0 || edgeUpserts > 0 || touchedEpisodeIds.length > 0)
+        ? bumpSnapshotSeq(nowMs)
+        : getSnapshotSeq();
+
+      return { entityUpserts, edgeUpserts, episodeUpserts, quarantinedAdded, snapshotSeq };
+    });
   };
 
   const retireGraphFact = ({ entityKey = '', edgeId = '', validToMs = Date.now() } = {}) => {
     ensureSchema();
-    const vt = Math.max(0, Number(validToMs) || Date.now());
-    let retiredEntities = 0;
-    let retiredEdges = 0;
+    return runKgMutationTx(() => {
+      const vt = Math.max(0, Number(validToMs) || Date.now());
+      let retiredEntities = 0;
+      let retiredEdges = 0;
 
-    if (entityKey) {
-      const cleanKey = String(entityKey).trim();
-      const res = sql.run('UPDATE kg_entities SET valid_to_ms = ? WHERE entity_key = ?', vt, cleanKey);
-      sql.run(
-        'UPDATE kg_entity_versions SET valid_to_ms = ? WHERE entity_key = ? AND valid_to_ms IS NULL AND valid_from_ms <= ?',
-        vt,
-        cleanKey,
-        vt
-      );
-      retiredEntities += Number(res?.changes || 0);
-    }
+      if (entityKey) {
+        const cleanKey = String(entityKey).trim();
+        const res = sql.run('UPDATE kg_entities SET valid_to_ms = ? WHERE entity_key = ?', vt, cleanKey);
+        sql.run(
+          'UPDATE kg_entity_versions SET valid_to_ms = ? WHERE entity_key = ? AND valid_to_ms IS NULL AND valid_from_ms <= ?',
+          vt,
+          cleanKey,
+          vt
+        );
+        retiredEntities += Number(res?.changes || 0);
+      }
 
-    if (edgeId) {
-      const cleanId = String(edgeId).trim();
-      const res = sql.run('UPDATE kg_edges SET valid_to_ms = ? WHERE edge_id = ?', vt, cleanId);
-      sql.run(
-        'UPDATE kg_edge_versions SET valid_to_ms = ? WHERE edge_id = ? AND valid_to_ms IS NULL AND valid_from_ms <= ?',
-        vt,
-        cleanId,
-        vt
-      );
-      retiredEdges += Number(res?.changes || 0);
-    }
+      if (edgeId) {
+        const cleanId = String(edgeId).trim();
+        const res = sql.run('UPDATE kg_edges SET valid_to_ms = ? WHERE edge_id = ?', vt, cleanId);
+        sql.run(
+          'UPDATE kg_edge_versions SET valid_to_ms = ? WHERE edge_id = ? AND valid_to_ms IS NULL AND valid_from_ms <= ?',
+          vt,
+          cleanId,
+          vt
+        );
+        retiredEdges += Number(res?.changes || 0);
+      }
 
-    return { ok: retiredEntities > 0 || retiredEdges > 0, retiredEntities, retiredEdges, validToMs: vt };
+      const snapshotSeq = (retiredEntities > 0 || retiredEdges > 0)
+        ? bumpSnapshotSeq(vt)
+        : getSnapshotSeq();
+
+      return { ok: retiredEntities > 0 || retiredEdges > 0, retiredEntities, retiredEdges, validToMs: vt, snapshotSeq };
+    });
   };
 
   const getEntityHistory = ({ entityKey = '', edgeId = '', limit = 30 } = {}) => {
@@ -1521,29 +1576,34 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     ensureSchema();
     const id = String(episodeId || '').trim();
     if (!id) return { ok: false, error: 'episodeId is required' };
-    const existing = sql.get('SELECT episode_id FROM kg_episodes WHERE episode_id = ?', id);
-    if (!existing) return { ok: false, error: 'Episode not found' };
     const qv = quantizeEpisodeVec256(vec);
     if (!qv.vecB1 || !qv.vecI8) return { ok: false, error: 'Invalid embedding vector' };
     const kind = vecKind === 'local' ? 'local' : 'dense';
-    sql.run(
-      'UPDATE kg_episodes SET vec_b1 = ?, vec_i8 = ?, vec_scale = ?, vec_kind = ?, vec_dim = ?, occurred_at_ms = MAX(occurred_at_ms, ?) WHERE episode_id = ?',
-      qv.vecB1,
-      qv.vecI8,
-      qv.vecScale,
-      kind,
-      qv.vecDim,
-      Number(nowMs) || Date.now(),
-      id
-    );
-    if (tigerReady) {
-      const updatedRow = sql.get('SELECT * FROM kg_episodes WHERE episode_id = ?', id);
-      if (updatedRow) {
-        const { dirtySourceIds } = tigerIndex.upsertNode(rowToTigerNode(updatedRow), { reconnect: true });
-        persistTigerEdgesForSources(dirtySourceIds);
+
+    return runKgMutationTx(() => {
+      const existing = sql.get('SELECT episode_id FROM kg_episodes WHERE episode_id = ?', id);
+      if (!existing) return { ok: false, error: 'Episode not found' };
+      const ts = Number(nowMs) || Date.now();
+      sql.run(
+        'UPDATE kg_episodes SET vec_b1 = ?, vec_i8 = ?, vec_scale = ?, vec_kind = ?, vec_dim = ?, occurred_at_ms = MAX(occurred_at_ms, ?) WHERE episode_id = ?',
+        qv.vecB1,
+        qv.vecI8,
+        qv.vecScale,
+        kind,
+        qv.vecDim,
+        ts,
+        id
+      );
+      if (tigerReady) {
+        const updatedRow = sql.get('SELECT * FROM kg_episodes WHERE episode_id = ?', id);
+        if (updatedRow) {
+          const { dirtySourceIds } = tigerIndex.upsertNode(rowToTigerNode(updatedRow), { reconnect: true });
+          persistTigerEdgesForSources(dirtySourceIds);
+        }
       }
-    }
-    return { ok: true, episodeId: id, vecKind: kind, vecDim: qv.vecDim };
+      const snapshotSeq = bumpSnapshotSeq(ts);
+      return { ok: true, episodeId: id, vecKind: kind, vecDim: qv.vecDim, snapshotSeq };
+    });
   };
 
   const selectVersionedEntitiesForWindow = (temporalSpec) => {
@@ -1679,6 +1739,8 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     } = opts || {};
 
     ensureSchema();
+    return executeSqlReadSnapshot(sql, () => {
+    const snapshotSeq = getSnapshotSeq();
     const temporalSpec = resolveTemporalQuerySpec(opts, nowMs);
     const queryText = cleanText(`${query} ${topicScope}`, 400);
     const tokens = queryText
@@ -1905,9 +1967,11 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
       episodes: scoredEpisodes,
       contextText: lines.join('\n').slice(0, 3200),
       temporalSpec,
+      snapshotSeq,
       ...(temporalComparison ? { temporalComparison } : {}),
       vectorSearchStats,
     };
+    });
   };
 
   /**
@@ -1925,6 +1989,8 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     nowMs = Date.now(),
   } = {}) => {
     ensureSchema();
+    return executeSqlReadSnapshot(sql, () => {
+    const snapshotSeq = getSnapshotSeq();
     const baseSpec = resolveTemporalQuerySpec(baselineWindow, nowMs);
     const targetSpec = resolveTemporalQuerySpec(targetWindow, nowMs);
     const allowedTypes = Array.isArray(entityTypes) && entityTypes.length
@@ -2066,6 +2132,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     }
 
     return {
+      snapshotSeq,
       baseline: {
         temporalSpec: baseSpec,
         episodeTotal: base.episodeTotal,
@@ -2083,6 +2150,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
       persisted: persisted.slice(0, limit),
       comparisonSummary: summaryLines.join('\n'),
     };
+    });
   };
 
   const listGraphSnapshot = (opts = {}) => {
@@ -2094,6 +2162,8 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
       nowMs = Date.now(),
     } = opts || {};
     ensureSchema();
+    return executeSqlReadSnapshot(sql, () => {
+    const snapshotSeq = getSnapshotSeq();
     const temporalSpec = resolveTemporalQuerySpec(opts, nowMs);
     const q = cleanText(query, 80).toLowerCase();
 
@@ -2189,6 +2259,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     const tigerEdgeCount = Number(sql.get('SELECT COUNT(*) AS c FROM kg_tiger_edges')?.c || 0);
 
     return {
+      snapshotSeq,
       entities,
       edges,
       episodes,
@@ -2205,94 +2276,156 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
         bySource,
       },
     };
+    });
+  };
+
+  /**
+   * FlintKV / LibFPP snapshot-consistent iterator over entities, edges, or episodes.
+   * Captures a consistent read snapshot at iterator creation time so concurrent graph
+   * mutations never tear or alias an in-progress traversal.
+   */
+  const iterateGraphSnapshot = (opts = {}) => {
+    const {
+      kind = 'episodes',
+      sourceKind = 'all',
+      taintStatus = 'all',
+      query = '',
+      limit = Infinity,
+      reverse = false,
+      nowMs = Date.now(),
+    } = opts || {};
+    ensureSchema();
+    const snap = listGraphSnapshot({
+      ...opts,
+      sourceKind,
+      taintStatus,
+      query,
+      limit: Number.isFinite(Number(limit)) ? Math.max(1, Math.min(1000, Number(limit))) : 500,
+      nowMs,
+    });
+    const cleanKind = String(kind || 'episodes').toLowerCase();
+    let records = [];
+    if (cleanKind === 'entities') {
+      records = snap.entities;
+    } else if (cleanKind === 'edges') {
+      records = snap.edges;
+    } else if (cleanKind === 'all') {
+      records = [
+        ...snap.entities.map(item => ({ recordKind: 'entity', ...item })),
+        ...snap.edges.map(item => ({ recordKind: 'edge', ...item })),
+        ...snap.episodes.map(item => ({ recordKind: 'episode', ...item })),
+      ];
+    } else {
+      records = snap.episodes;
+    }
+    const it = createSnapshotIterator(records, { snapshotSeq: snap.snapshotSeq, reverse });
+    return {
+      ...it,
+      kind: cleanKind,
+      [Symbol.iterator]() {
+        return this;
+      },
+    };
   };
 
   const resolveQuarantinedEpisode = ({ episodeId = '', action = 'approve' } = {}) => {
     ensureSchema();
     const id = String(episodeId || '').trim();
     if (!id) return { ok: false, error: 'episodeId is required' };
-    const existing = sql.get('SELECT * FROM kg_episodes WHERE episode_id = ?', id);
-    if (!existing) return { ok: false, error: 'Episode not found' };
-    if (action === 'discard') {
-      sql.run('DELETE FROM kg_episodes WHERE episode_id = ?', id);
-      sql.run('DELETE FROM kg_tiger_edges WHERE source_id = ? OR target_id = ?', id, id);
+    return runKgMutationTx(() => {
+      const existing = sql.get('SELECT * FROM kg_episodes WHERE episode_id = ?', id);
+      if (!existing) return { ok: false, error: 'Episode not found' };
+      if (action === 'discard') {
+        sql.run('DELETE FROM kg_episodes WHERE episode_id = ?', id);
+        sql.run('DELETE FROM kg_tiger_edges WHERE source_id = ? OR target_id = ?', id, id);
+        if (tigerReady) {
+          const dirty = tigerIndex.removeNode(id);
+          persistTigerEdgesForSources(dirty);
+        }
+        const snapshotSeq = bumpSnapshotSeq();
+        return { ok: true, action: 'discard', episodeId: id, snapshotSeq };
+      }
+      sql.run("UPDATE kg_episodes SET taint_status = 'approved', tainted_reason = '' WHERE episode_id = ?", id);
       if (tigerReady) {
-        const dirty = tigerIndex.removeNode(id);
-        persistTigerEdgesForSources(dirty);
+        const updated = sql.get('SELECT * FROM kg_episodes WHERE episode_id = ?', id);
+        if (updated) {
+          const { dirtySourceIds } = tigerIndex.upsertNode(rowToTigerNode(updated), { reconnect: true });
+          persistTigerEdgesForSources(dirtySourceIds);
+        }
       }
-      return { ok: true, action: 'discard', episodeId: id };
-    }
-    sql.run("UPDATE kg_episodes SET taint_status = 'approved', tainted_reason = '' WHERE episode_id = ?", id);
-    if (tigerReady) {
-      const updated = sql.get('SELECT * FROM kg_episodes WHERE episode_id = ?', id);
-      if (updated) {
-        const { dirtySourceIds } = tigerIndex.upsertNode(rowToTigerNode(updated), { reconnect: true });
-        persistTigerEdgesForSources(dirtySourceIds);
-      }
-    }
-    return {
-      ok: true,
-      action: 'approve',
-      episodeId: id,
-      summary: existing.summary,
-      sourceKind: existing.source_kind,
-    };
+      const snapshotSeq = bumpSnapshotSeq();
+      return {
+        ok: true,
+        action: 'approve',
+        episodeId: id,
+        summary: existing.summary,
+        sourceKind: existing.source_kind,
+        snapshotSeq,
+      };
+    });
   };
 
   const projectMemorySummary = ({ existingMemory = '', maxChars = 6000 } = {}) => {
     ensureSchema();
-    const manualLines = String(existingMemory || '')
-      .replace(/\r\n/g, '\n')
-      .split('\n')
-      .map(l => l.trimEnd())
-      .filter(l => l.trim().length > 0);
-    const seen = new Set(manualLines.map(l => l.replace(/^[-*•]\s*/, '').trim().toLowerCase()));
-    const approvedEpisodes = sql.all(
-      "SELECT source_kind, summary FROM kg_episodes WHERE taint_status = 'approved' ORDER BY salience DESC, occurred_at_ms DESC LIMIT 25"
-    );
-    const out = [...manualLines];
-    for (const ep of approvedEpisodes) {
-      const line = `[${ep.source_kind}] ${ep.summary}`.replace(/\s+/g, ' ').trim();
-      const norm = line.toLowerCase();
-      if (!line || seen.has(norm)) continue;
-      seen.add(norm);
-      out.push(`- ${line}`);
-      if (out.join('\n').length >= maxChars) break;
-    }
-    while (out.join('\n').length > maxChars && out.length > 1) {
-      out.shift();
-    }
-    return out.join('\n').slice(0, maxChars);
+    return executeSqlReadSnapshot(sql, () => {
+      const manualLines = String(existingMemory || '')
+        .replace(/\r\n/g, '\n')
+        .split('\n')
+        .map(l => l.trimEnd())
+        .filter(l => l.trim().length > 0);
+      const seen = new Set(manualLines.map(l => l.replace(/^[-*•]\s*/, '').trim().toLowerCase()));
+      const approvedEpisodes = sql.all(
+        "SELECT source_kind, summary FROM kg_episodes WHERE taint_status = 'approved' ORDER BY salience DESC, occurred_at_ms DESC LIMIT 25"
+      );
+      const out = [...manualLines];
+      for (const ep of approvedEpisodes) {
+        const line = `[${ep.source_kind}] ${ep.summary}`.replace(/\s+/g, ' ').trim();
+        const norm = line.toLowerCase();
+        if (!line || seen.has(norm)) continue;
+        seen.add(norm);
+        out.push(`- ${line}`);
+        if (out.join('\n').length >= maxChars) break;
+      }
+      while (out.join('\n').length > maxChars && out.length > 1) {
+        out.shift();
+      }
+      return out.join('\n').slice(0, maxChars);
+    });
   };
 
   const pruneOldRecords = ({ maxSnapshots = 600, maxEpisodes = 500, maxEntities = 400 } = {}) => {
     ensureSchema();
-    sql.run(
-      'DELETE FROM source_state_snapshots WHERE source_key NOT IN (SELECT source_key FROM source_state_snapshots ORDER BY last_seen_ms DESC LIMIT ?)',
-      maxSnapshots
-    );
-    sql.run(
-      'DELETE FROM kg_episodes WHERE episode_id NOT IN (SELECT episode_id FROM kg_episodes ORDER BY occurred_at_ms DESC LIMIT ?)',
-      maxEpisodes
-    );
-    sql.run(
-      'DELETE FROM kg_entities WHERE entity_key NOT IN (SELECT entity_key FROM kg_entities ORDER BY salience DESC, last_seen_ms DESC LIMIT ?)',
-      maxEntities
-    );
-    sql.run('DELETE FROM kg_entity_versions WHERE entity_key NOT IN (SELECT entity_key FROM kg_entities)');
-    sql.run('DELETE FROM kg_edge_versions WHERE edge_id NOT IN (SELECT edge_id FROM kg_edges)');
-    sql.run(
-      'DELETE FROM kg_tiger_edges WHERE source_id NOT IN (SELECT episode_id FROM kg_episodes) OR target_id NOT IN (SELECT episode_id FROM kg_episodes)'
-    );
-    if (tigerReady) {
-      tigerReady = false;
-      tigerIndex.clear();
-    }
+    return runKgMutationTx(() => {
+      sql.run(
+        'DELETE FROM source_state_snapshots WHERE source_key NOT IN (SELECT source_key FROM source_state_snapshots ORDER BY last_seen_ms DESC LIMIT ?)',
+        maxSnapshots
+      );
+      sql.run(
+        'DELETE FROM kg_episodes WHERE episode_id NOT IN (SELECT episode_id FROM kg_episodes ORDER BY occurred_at_ms DESC LIMIT ?)',
+        maxEpisodes
+      );
+      sql.run(
+        'DELETE FROM kg_entities WHERE entity_key NOT IN (SELECT entity_key FROM kg_entities ORDER BY salience DESC, last_seen_ms DESC LIMIT ?)',
+        maxEntities
+      );
+      sql.run('DELETE FROM kg_entity_versions WHERE entity_key NOT IN (SELECT entity_key FROM kg_entities)');
+      sql.run('DELETE FROM kg_edge_versions WHERE edge_id NOT IN (SELECT edge_id FROM kg_edges)');
+      sql.run(
+        'DELETE FROM kg_tiger_edges WHERE source_id NOT IN (SELECT episode_id FROM kg_episodes) OR target_id NOT IN (SELECT episode_id FROM kg_episodes)'
+      );
+      if (tigerReady) {
+        tigerReady = false;
+        tigerIndex.clear();
+      }
+      const snapshotSeq = bumpSnapshotSeq();
+      return { ok: true, snapshotSeq };
+    });
   };
 
   return {
     ensureSchema,
     ensureTigerIndex,
+    getSnapshotSeq,
     computeAndRecordSourceDiff,
     upsertGraphUpdates,
     retireGraphFact,
@@ -2301,6 +2434,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     queryRelevantGraphContext,
     compareGraphTimeWindows,
     listGraphSnapshot,
+    iterateGraphSnapshot,
     resolveQuarantinedEpisode,
     projectMemorySummary,
     pruneOldRecords,

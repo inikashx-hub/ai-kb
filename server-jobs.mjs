@@ -125,6 +125,16 @@ export function createBackgroundJobStore({
         workspace_id TEXT NOT NULL DEFAULT 'default',
         actor_user_id TEXT NOT NULL DEFAULT ''
       );
+      CREATE TABLE IF NOT EXISTS pg_sync_outbox (
+        outbox_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        op_type TEXT NOT NULL,
+        entity_key TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT NOT NULL DEFAULT '',
+        created_at_ms INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_jobs_pg_sync_outbox_entity ON pg_sync_outbox (entity_key, outbox_id);
     `);
 
     const cols = sqliteDb.prepare("PRAGMA table_info(background_jobs)").all();
@@ -186,25 +196,238 @@ export function createBackgroundJobStore({
     return { changes: Number(res.rowCount || 0) };
   };
 
-  const writeQueues = new Map();
-  const enqueuePgWrite = (jobId, fn) => {
+  let sqliteTxDepth = 0;
+  let sqliteSpCounter = 0;
+  let afterCommitCallbacks = [];
+
+  const onAfterCommit = cb => {
+    if (typeof cb !== "function") return;
+    if (sqliteTxDepth > 0) {
+      afterCommitCallbacks.push(cb);
+    } else {
+      cb();
+    }
+  };
+
+  const runSqliteTx = fn => {
+    if (!sqliteDb) return fn();
+    if (sqliteTxDepth === 0) {
+      sqliteDb.exec("BEGIN IMMEDIATE");
+      sqliteTxDepth = 1;
+      try {
+        const res = fn();
+        sqliteDb.exec("COMMIT");
+        const cbs = afterCommitCallbacks;
+        afterCommitCallbacks = [];
+        sqliteTxDepth = 0;
+        for (const cb of cbs) {
+          try { cb(); } catch {}
+        }
+        return res;
+      } catch (err) {
+        afterCommitCallbacks = [];
+        try { sqliteDb.exec("ROLLBACK"); } catch {}
+        sqliteTxDepth = 0;
+        throw err;
+      }
+    }
+    const sp = `jobs_sp_${++sqliteSpCounter}`;
+    const savedLen = afterCommitCallbacks.length;
+    sqliteDb.exec(`SAVEPOINT ${sp}`);
+    sqliteTxDepth += 1;
+    try {
+      const res = fn();
+      sqliteDb.exec(`RELEASE SAVEPOINT ${sp}`);
+      sqliteTxDepth -= 1;
+      return res;
+    } catch (err) {
+      afterCommitCallbacks.length = savedLen;
+      try { sqliteDb.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch {}
+      try { sqliteDb.exec(`RELEASE SAVEPOINT ${sp}`); } catch {}
+      sqliteTxDepth -= 1;
+      throw err;
+    }
+  };
+
+  const enqueueSyncOutbox = (opType, entityKey, payloadObj, { coalesceAllForEntity = false } = {}) => {
+    if (!sqliteDb) return;
+    const cleanOp = String(opType || "job_sql").slice(0, 64);
+    const cleanKey = String(entityKey || "__global__").slice(0, 128);
+    if (coalesceAllForEntity) {
+      sqliteDb.prepare("DELETE FROM pg_sync_outbox WHERE entity_key = ?").run(cleanKey);
+    }
+    sqliteDb
+      .prepare(
+        `INSERT INTO pg_sync_outbox (op_type, entity_key, payload_json, attempts, last_error, created_at_ms)
+         VALUES (?, ?, ?, 0, '', ?)`
+      )
+      .run(cleanOp, cleanKey, JSON.stringify(payloadObj || {}), nowFn());
+  };
+
+  let outboxDrainInFlight = null;
+  let outboxDrainRequested = false;
+  let outboxRetryFailedRequested = false;
+  let storeClosed = false;
+
+  const drainPgOutbox = async ({ retryFailed = true, batchLimit = 64 } = {}) => {
+    if (storeClosed || !isPg || !sqliteDb) {
+      return { flushed: 0, failed: 0, pendingCount: 0, lastError: "" };
+    }
+    if (outboxDrainInFlight) {
+      outboxDrainRequested = true;
+      if (retryFailed) outboxRetryFailedRequested = true;
+      return outboxDrainInFlight;
+    }
+
+    let effectiveRetryFailed = Boolean(retryFailed);
+    let drainPromise = null;
+    drainPromise = (async () => {
+      try {
+        await Promise.resolve();
+        if (storeClosed) return { flushed: 0, failed: 0, pendingCount: 0, lastError: "" };
+        let flushed = 0;
+        let failed = 0;
+        let lastError = "";
+        do {
+          outboxDrainRequested = false;
+          if (outboxRetryFailedRequested) {
+            effectiveRetryFailed = true;
+            outboxRetryFailedRequested = false;
+          }
+          while (!storeClosed) {
+            const rows = sqliteDb
+              .prepare("SELECT outbox_id, op_type, entity_key, payload_json, attempts FROM pg_sync_outbox ORDER BY outbox_id ASC LIMIT ?")
+              .all(batchLimit);
+            if (!rows.length) break;
+            let hitError = false;
+            for (const row of rows) {
+              if (!effectiveRetryFailed && Number(row.attempts || 0) > 0) {
+                hitError = true;
+                break;
+              }
+              const payload = safeJsonParse(row.payload_json, {});
+              try {
+                if (payload?.sql) {
+                  await pgExec(payload.sql, Array.isArray(payload.params) ? payload.params : []);
+                }
+                sqliteDb.prepare("DELETE FROM pg_sync_outbox WHERE outbox_id = ?").run(row.outbox_id);
+                flushed += 1;
+              } catch (err) {
+                failed += 1;
+                lastError = String(err?.message || err || "PG outbox sync failed").slice(0, 500);
+                try {
+                  sqliteDb
+                    .prepare("UPDATE pg_sync_outbox SET attempts = attempts + 1, last_error = ? WHERE outbox_id = ?")
+                    .run(lastError, row.outbox_id);
+                } catch {}
+                hitError = true;
+                break;
+              }
+            }
+            if (hitError) break;
+          }
+        } while (!storeClosed && (outboxDrainRequested || outboxRetryFailedRequested));
+        if (storeClosed) return { flushed, failed, pendingCount: 0, lastError };
+        const pendingCount = Number(sqliteDb.prepare("SELECT COUNT(*) AS c FROM pg_sync_outbox").get()?.c || 0);
+        return { flushed, failed, pendingCount, lastError };
+      } finally {
+        if (outboxDrainInFlight === drainPromise) {
+          outboxDrainInFlight = null;
+        }
+      }
+    })();
+
+    outboxDrainInFlight = drainPromise;
+    return drainPromise;
+  };
+
+  const memoryWriteQueues = new Map();
+  const enqueueMemoryPgWrite = (jobId, fn) => {
     if (!isPg) return Promise.resolve();
     const k = String(jobId || "__global__");
-    const prev = writeQueues.get(k) || Promise.resolve();
+    const prev = memoryWriteQueues.get(k) || Promise.resolve();
     const next = prev.then(fn, fn);
     const tracked = next.catch(() => {});
-    writeQueues.set(k, tracked);
+    memoryWriteQueues.set(k, tracked);
     tracked.finally(() => {
-      if (writeQueues.get(k) === tracked) writeQueues.delete(k);
+      if (memoryWriteQueues.get(k) === tracked) memoryWriteQueues.delete(k);
     });
     return next;
   };
 
-  const flushPendingWrites = async () => {
-    if (!isPg) return;
-    while (writeQueues.size > 0) {
-      await Promise.allSettled(Array.from(writeQueues.values()));
+  const scheduleOutboxDrain = () => {
+    if (!isPg || !sqliteDb) return;
+    if (outboxDrainInFlight) {
+      outboxDrainRequested = true;
+      return;
     }
+    void drainPgOutbox({ retryFailed: false }).catch(() => {});
+  };
+
+  const flushPendingWrites = async () => {
+    if (!isPg) return { flushed: 0, failed: 0, pendingCount: 0, lastError: "" };
+    if (sqliteDb) {
+      return drainPgOutbox({ retryFailed: true });
+    }
+    while (memoryWriteQueues.size > 0) {
+      await Promise.allSettled(Array.from(memoryWriteQueues.values()));
+    }
+    return { flushed: 0, failed: 0, pendingCount: 0, lastError: "" };
+  };
+
+  const getOutboxStats = () => {
+    if (!sqliteDb) return { pendingCount: 0, failedCount: 0, totalAttempts: 0, oldestCreatedAtMs: null };
+    const row = sqliteDb
+      .prepare(
+        `SELECT
+           COUNT(*) AS pending_count,
+           SUM(CASE WHEN attempts > 0 THEN 1 ELSE 0 END) AS failed_count,
+           COALESCE(SUM(attempts), 0) AS total_attempts,
+           MIN(created_at_ms) AS oldest_created_at_ms
+         FROM pg_sync_outbox`
+      )
+      .get();
+    return {
+      pendingCount: Number(row?.pending_count || 0),
+      failedCount: Number(row?.failed_count || 0),
+      totalAttempts: Number(row?.total_attempts || 0),
+      oldestCreatedAtMs: row?.oldest_created_at_ms ? Number(row.oldest_created_at_ms) : null,
+    };
+  };
+
+  const hasPendingOutboxForEntity = entityKey => {
+    if (!sqliteDb || !entityKey) return false;
+    try {
+      return Boolean(sqliteDb.prepare("SELECT 1 FROM pg_sync_outbox WHERE entity_key = ? LIMIT 1").get(String(entityKey)));
+    } catch {
+      return false;
+    }
+  };
+
+  const getPendingOutboxEntitySet = () => {
+    if (!sqliteDb) return new Set();
+    try {
+      const rows = sqliteDb.prepare("SELECT DISTINCT entity_key FROM pg_sync_outbox").all();
+      return new Set(rows.map(r => String(r.entity_key || "")));
+    } catch {
+      return new Set();
+    }
+  };
+
+  const ensureOutboxDrainedForAsync = async ({ retryFailed = false } = {}) => {
+    if (storeClosed || !isPg) {
+      return { flushed: 0, failed: 0, pendingCount: 0, lastError: "" };
+    }
+    if (sqliteDb) {
+      if (outboxDrainInFlight || sqliteDb.prepare("SELECT 1 FROM pg_sync_outbox LIMIT 1").get()) {
+        return drainPgOutbox({ retryFailed }).catch(() => ({ flushed: 0, failed: 1, pendingCount: 1, lastError: "" }));
+      }
+      return { flushed: 0, failed: 0, pendingCount: 0, lastError: "" };
+    }
+    while (memoryWriteQueues.size > 0) {
+      await Promise.allSettled(Array.from(memoryWriteQueues.values()));
+    }
+    return { flushed: 0, failed: 0, pendingCount: 0, lastError: "" };
   };
 
   const jobToTuple = job => {
@@ -266,13 +489,23 @@ export function createBackgroundJobStore({
   const persistJob = job => {
     if (!job) return;
     const tuple = jobToTuple(job);
-    if (stmtUpsert) {
+    if (sqliteDb && stmtUpsert) {
       try {
-        stmtUpsert.run(...tuple);
+        runSqliteTx(() => {
+          stmtUpsert.run(...tuple);
+          if (isPg) {
+            enqueueSyncOutbox(
+              "job_upsert",
+              job.jobId,
+              { sql: PG_UPSERT_SQL, params: tuple },
+              { coalesceAllForEntity: true }
+            );
+          }
+        });
+        onAfterCommit(() => scheduleOutboxDrain());
       } catch {}
-    }
-    if (isPg) {
-      void enqueuePgWrite(job.jobId, () => pgExec(PG_UPSERT_SQL, tuple)).catch(() => {});
+    } else if (isPg) {
+      void enqueueMemoryPgWrite(job.jobId, () => pgExec(PG_UPSERT_SQL, tuple)).catch(() => {});
     }
   };
 
@@ -291,11 +524,23 @@ export function createBackgroundJobStore({
 
   const deleteJobFromDb = jobId => {
     if (!jobId) return;
-    if (stmtDelete) {
-      try { stmtDelete.run(jobId); } catch {}
-    }
-    if (isPg) {
-      void enqueuePgWrite(jobId, () => pgExec("DELETE FROM background_jobs WHERE job_id = ?", [jobId])).catch(() => {});
+    if (sqliteDb && stmtDelete) {
+      try {
+        runSqliteTx(() => {
+          stmtDelete.run(jobId);
+          if (isPg) {
+            enqueueSyncOutbox(
+              "job_delete",
+              jobId,
+              { sql: "DELETE FROM background_jobs WHERE job_id = ?", params: [jobId] },
+              { coalesceAllForEntity: true }
+            );
+          }
+        });
+        onAfterCommit(() => scheduleOutboxDrain());
+      } catch {}
+    } else if (isPg) {
+      void enqueueMemoryPgWrite(jobId, () => pgExec("DELETE FROM background_jobs WHERE job_id = ?", [jobId])).catch(() => {});
     }
   };
 
@@ -406,8 +651,9 @@ export function createBackgroundJobStore({
   hydrateFromDb();
 
   let unsubControl = null;
+  let controlSubPromise = null;
   if (coordinator && (coordinator.isDistributed || coordinator.isRemoteEnabled?.()) && typeof coordinator.subscribe === "function") {
-    coordinator
+    controlSubPromise = coordinator
       .subscribe("jobs:control", msg => {
         if (!msg || typeof msg !== "object") return;
         if (msg.originReplicaId && coordinator.replicaId && msg.originReplicaId === coordinator.replicaId) return;
@@ -430,10 +676,20 @@ export function createBackgroundJobStore({
   }
 
   const init = async () => {
+    if (controlSubPromise) {
+      await controlSubPromise.catch(() => {});
+    }
     if (!isPg) return;
     try {
+      await drainPgOutbox({ retryFailed: true });
       const rows = await pgQuery("SELECT * FROM background_jobs ORDER BY updated_at_ms DESC LIMIT ?", [cap]);
       for (const r of rows) {
+        if (sqliteDb) {
+          const hasPending = sqliteDb
+            .prepare("SELECT 1 FROM pg_sync_outbox WHERE entity_key = ? LIMIT 1")
+            .get(r.job_id);
+          if (hasPending) continue;
+        }
         const res = hydrateRowToJob(r, { recoverInterrupted: true });
         if (!res) continue;
         if (res.expired) {
@@ -550,9 +806,18 @@ export function createBackgroundJobStore({
     const id = normalizeBackgroundJobId(jobId);
     if (!id) return null;
     if (!isPg) return getJob(id);
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
+    if (hasPendingOutboxForEntity(id)) {
+      const local = getJob(id);
+      if (local) return local;
+    }
     const rows = await pgQuery("SELECT * FROM background_jobs WHERE job_id = ?", [id]);
     const r = rows?.[0];
     if (!r) return getJob(id);
+    if (hasPendingOutboxForEntity(id)) {
+      const local = getJob(id);
+      if (local) return local;
+    }
     const existing = jobs.get(id);
     const res = hydrateRowToJob(r, {
       recoverInterrupted: false,
@@ -599,6 +864,7 @@ export function createBackgroundJobStore({
 
   const listJobsAsync = async (ids = [], { workspaceId = "" } = {}) => {
     if (!isPg) return listJobs(ids, { workspaceId });
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
     const idFilter = Array.isArray(ids) && ids.length
       ? ids.map(normalizeBackgroundJobId).filter(Boolean)
       : [];
@@ -612,11 +878,18 @@ export function createBackgroundJobStore({
     } else {
       rows = await pgQuery("SELECT * FROM background_jobs ORDER BY updated_at_ms DESC LIMIT ?", [cap]);
     }
+    const pendingKeys = getPendingOutboxEntitySet();
     const idSet = idFilter.length ? new Set(idFilter) : null;
     const out = [];
+    const seen = new Set();
     for (const r of rows) {
       if (idSet && !idSet.has(r.job_id)) continue;
+      seen.add(r.job_id);
       const existing = jobs.get(r.job_id);
+      if (pendingKeys.has(r.job_id) && existing) {
+        out.push(formatJobSummary(existing));
+        continue;
+      }
       const res = hydrateRowToJob(r, {
         recoverInterrupted: false,
         existingAbortController: existing?.abortController || null,
@@ -625,6 +898,15 @@ export function createBackgroundJobStore({
       jobs.set(res.job.jobId, res.job);
       out.push(formatJobSummary(res.job));
     }
+    for (const key of pendingKeys) {
+      if (seen.has(key)) continue;
+      if (idSet && !idSet.has(key)) continue;
+      const existing = jobs.get(key);
+      if (!existing) continue;
+      if (cleanWs && String(existing.workspaceId || "default") !== cleanWs) continue;
+      out.push(formatJobSummary(existing));
+    }
+    out.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
     return out;
   };
 
@@ -772,12 +1054,31 @@ export function createBackgroundJobStore({
     return serializePublicJob(job);
   };
 
-  const resumeJobFromPause = (jobId, abortController = null) => {
+  const resumeJobFromPause = (jobId, abortController = null, opts = {}) => {
+    const { fallbackCheckpoint = null, allowRecoverFromRun = false } = opts && typeof opts === "object" ? opts : {};
     const id = normalizeBackgroundJobId(jobId);
     const job = id ? jobs.get(id) : null;
-    if (!job || (job.status !== "queued" && job.status !== "waiting_approval" && job.status !== "paused_resumable" && job.status !== "paused_browser_takeover")) return null;
-    const pausedLoopState = job.pausedLoopState || job.checkpoint;
+    if (!job) return null;
+    const normalStatuses =
+      job.status === "queued" ||
+      job.status === "waiting_approval" ||
+      job.status === "paused_resumable" ||
+      job.status === "paused_browser_takeover";
+    const resolvedFallback = fallbackCheckpoint && typeof fallbackCheckpoint === "object" ? fallbackCheckpoint : null;
+    const pausedLoopState = job.pausedLoopState || job.checkpoint || resolvedFallback;
+    const canRecoverStaleRunning =
+      allowRecoverFromRun &&
+      (job.status === "running" || job.status === "error") &&
+      Boolean(pausedLoopState);
+    if (!normalStatuses && !canRecoverStaleRunning) return null;
+    if (!pausedLoopState && job.status !== "queued") return null;
+    if (resolvedFallback && !job.checkpoint) {
+      job.checkpoint = resolvedFallback;
+      if (resolvedFallback.model) job.modelUsed = String(resolvedFallback.model).slice(0, 80);
+      if (resolvedFallback.thinkingLevel) job.effectiveThinkingLevel = String(resolvedFallback.thinkingLevel).slice(0, 24);
+    }
     job.status = "running";
+    job.error = "";
     job.pendingToolAction = null;
     job.pausedLoopState = null;
     job.abortController = abortController || new AbortController();
@@ -786,18 +1087,20 @@ export function createBackgroundJobStore({
     return { job: serializePublicJob(job), pausedLoopState };
   };
 
-  const resumeJobFromPauseAsync = async (jobId, abortController = null) => {
+  const resumeJobFromPauseAsync = async (jobId, abortController = null, opts = {}) => {
     const id = normalizeBackgroundJobId(jobId);
     if (!id) return null;
-    if (isPg && !jobs.has(id)) {
-      await getJobAsync(id);
-    } else if (isPg) {
+    if (isPg && !hasPendingOutboxForEntity(id)) {
       await getJobAsync(id);
     }
-    const res = resumeJobFromPause(id, abortController);
+    const res = resumeJobFromPause(id, abortController, opts);
     if (res && isPg) {
-      const liveJob = jobs.get(id);
-      if (liveJob) await persistJobAsync(liveJob).catch(() => {});
+      if (sqliteDb) {
+        await drainPgOutbox({ retryFailed: false }).catch(() => {});
+      } else {
+        const liveJob = jobs.get(id);
+        if (liveJob) await persistJobAsync(liveJob).catch(() => {});
+      }
     }
     return res;
   };
@@ -819,9 +1122,25 @@ export function createBackgroundJobStore({
 
   const getResumableJobsAsync = async () => {
     if (!isPg) return getResumableJobs();
+    await ensureOutboxDrainedForAsync({ retryFailed: true });
     const rows = await pgQuery("SELECT * FROM background_jobs WHERE status = 'paused_resumable' ORDER BY updated_at_ms ASC LIMIT ?", [cap]);
+    const pendingKeys = getPendingOutboxEntitySet();
     const out = [];
+    const seen = new Set();
     for (const r of rows) {
+      seen.add(r.job_id);
+      if (pendingKeys.has(r.job_id) && jobs.has(r.job_id)) {
+        const j = jobs.get(r.job_id);
+        if (j.status === "paused_resumable" && (j.checkpoint || j.pausedLoopState)) {
+          out.push({
+            jobId: j.jobId,
+            workspaceId: j.workspaceId || "default",
+            checkpoint: j.checkpoint || j.pausedLoopState,
+            job: serializePublicJob(j),
+          });
+        }
+        continue;
+      }
       const res = hydrateRowToJob(r, { recoverInterrupted: false });
       if (!res || res.expired) continue;
       jobs.set(res.job.jobId, res.job);
@@ -831,6 +1150,18 @@ export function createBackgroundJobStore({
           workspaceId: res.job.workspaceId || "default",
           checkpoint: res.job.checkpoint || res.job.pausedLoopState,
           job: serializePublicJob(res.job),
+        });
+      }
+    }
+    for (const key of pendingKeys) {
+      if (seen.has(key)) continue;
+      const j = jobs.get(key);
+      if (j && j.status === "paused_resumable" && (j.checkpoint || j.pausedLoopState)) {
+        out.push({
+          jobId: j.jobId,
+          workspaceId: j.workspaceId || "default",
+          checkpoint: j.checkpoint || j.pausedLoopState,
+          job: serializePublicJob(j),
         });
       }
     }
@@ -919,6 +1250,7 @@ export function createBackgroundJobStore({
   };
 
   const close = () => {
+    storeClosed = true;
     if (typeof unsubControl === "function") {
       try { void unsubControl(); } catch {}
     }
@@ -931,6 +1263,8 @@ export function createBackgroundJobStore({
     isPg,
     init,
     flushPendingWrites,
+    replayPgOutbox: () => drainPgOutbox({ retryFailed: true }),
+    getOutboxStats,
     createJob,
     getJob,
     getJobAsync,

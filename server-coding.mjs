@@ -95,12 +95,83 @@ function resolveContainedRealPath(rootReal, relPath = '', { allowEmpty = false, 
   return { cleanRel, absPath: abs };
 }
 
+/**
+ * Crash-safe write-temp-fsync-rename file persistence (KDB/FlintKV durability invariant).
+ * Writes to a unique staging file in the same directory, flushes to disk via fsync,
+ * atomically renames over the target path, and cleans up staging files on failure.
+ */
+export function atomicWriteFileSync(
+  filePath,
+  data,
+  { encoding = 'utf8', mode = undefined, fsImpl = fs } = {}
+) {
+  const target = path.resolve(String(filePath));
+  const dir = path.dirname(target);
+  fsImpl.mkdirSync(dir, { recursive: true });
+
+  const suffix = `.tmp.${process.pid}.${Date.now().toString(36)}.${crypto.randomBytes(4).toString('hex')}`;
+  const tmpPath = `${target}${suffix}`;
+  const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data ?? ''), encoding);
+
+  let fd = null;
+  try {
+    if (typeof fsImpl.openSync === 'function' && typeof fsImpl.closeSync === 'function') {
+      fd = fsImpl.openSync(tmpPath, 'wx', mode ?? 0o666);
+      if (typeof fsImpl.writeSync === 'function') {
+        let offset = 0;
+        while (offset < buf.length) {
+          const written = fsImpl.writeSync(fd, buf, offset, buf.length - offset);
+          if (written <= 0) break;
+          offset += written;
+        }
+      } else {
+        fsImpl.writeFileSync(fd, buf);
+      }
+      if (typeof fsImpl.fsyncSync === 'function') {
+        fsImpl.fsyncSync(fd);
+      }
+      fsImpl.closeSync(fd);
+      fd = null;
+    } else {
+      fsImpl.writeFileSync(tmpPath, buf);
+    }
+
+    fsImpl.renameSync(tmpPath, target);
+
+    if (typeof fsImpl.openSync === 'function' && typeof fsImpl.fsyncSync === 'function' && typeof fsImpl.closeSync === 'function') {
+      let dirFd = null;
+      try {
+        dirFd = fsImpl.openSync(dir, 'r');
+        fsImpl.fsyncSync(dirFd);
+      } catch {
+        // Directory fsync is unsupported on some filesystems; best-effort only.
+      } finally {
+        if (dirFd !== null) {
+          try { fsImpl.closeSync(dirFd); } catch {}
+        }
+      }
+    }
+  } catch (err) {
+    if (fd !== null && typeof fsImpl.closeSync === 'function') {
+      try { fsImpl.closeSync(fd); } catch {}
+      fd = null;
+    }
+    try {
+      if (typeof fsImpl.unlinkSync === 'function' && (!fsImpl.existsSync || fsImpl.existsSync(tmpPath))) {
+        fsImpl.unlinkSync(tmpPath);
+      }
+    } catch {}
+    throw err;
+  }
+}
+
 export function createCodingSessionManager({
   sandboxRuntime = null,
   defaultBaseDir = path.join(process.cwd(), '.data', 'workspaces'),
   dataDir = path.join(process.cwd(), '.data'),
   spawnImpl = spawn,
   fetchImpl = fetch,
+  fsImpl = fs,
 } = {}) {
   const sessionsById = new Map();
   const lspClients = new Map(); // `${worktreePath}:${lang}` -> { proc, nextId, pending, diagnosticsByUri, ready }
@@ -128,8 +199,7 @@ export function createCodingSessionManager({
       .slice(-40);
     const filePath = path.join(sessionsStateDir, `${cleanWs}.json`);
     try {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, JSON.stringify(list, null, 2), 'utf8');
+      atomicWriteFileSync(filePath, JSON.stringify(list, null, 2), { encoding: 'utf8', fsImpl });
     } catch {}
   }
 
@@ -674,8 +744,7 @@ export function createCodingSessionManager({
       });
     }
     const nextText = String(content ?? '');
-    fs.mkdirSync(path.dirname(resolved.absPath), { recursive: true });
-    fs.writeFileSync(resolved.absPath, nextText, 'utf8');
+    atomicWriteFileSync(resolved.absPath, nextText, { encoding: 'utf8', fsImpl });
     const feavlRev = hist.commitVersion(resolved.cleanRel, nextText, {
       source: 'agent_edit',
       reason: 'writeFileInSession',
@@ -771,8 +840,7 @@ export function createCodingSessionManager({
     if (!snap) {
       return { ok: false, status: 404, error: `FeAVL version "${version}" not found for "${resolved.cleanRel}".` };
     }
-    fs.mkdirSync(path.dirname(resolved.absPath), { recursive: true });
-    fs.writeFileSync(resolved.absPath, snap.content, 'utf8');
+    atomicWriteFileSync(resolved.absPath, snap.content, { encoding: 'utf8', fsImpl });
     const committed = hist.commitVersion(resolved.cleanRel, snap.content, {
       source: 'rollback',
       reason: `Rollback to v${snap.version}`,

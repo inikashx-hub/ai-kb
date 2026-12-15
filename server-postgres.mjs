@@ -665,6 +665,7 @@ CREATE TABLE IF NOT EXISTS agent_run_steps (
   created_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_pg_run_steps_run ON agent_run_steps(run_id, seq);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_run_steps_run_seq_uniq ON agent_run_steps(run_id, seq);
 
 CREATE TABLE IF NOT EXISTS agent_run_events (
   id BIGSERIAL PRIMARY KEY,
@@ -675,6 +676,7 @@ CREATE TABLE IF NOT EXISTS agent_run_events (
   created_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_pg_run_events_run ON agent_run_events(run_id, seq);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_run_events_run_seq_uniq ON agent_run_events(run_id, seq);
 
 CREATE TABLE IF NOT EXISTS run_artifacts (
   artifact_id TEXT PRIMARY KEY,

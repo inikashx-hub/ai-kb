@@ -111,6 +111,9 @@ export function isRunStaleHeartbeat(run = {}, {
   if (normalizeRunState(run?.status) !== 'running') return false;
   if (hasActiveController) return false;
   if (hasScheduledSlice) return false;
+  if (staleAfterMs !== undefined && staleAfterMs !== null && Number(staleAfterMs) <= 0) {
+    return true;
+  }
   const lastBeat = Number(run?.heartbeatMs || run?.heartbeat_ms || run?.updatedAtMs || run?.updated_at_ms || 0);
   if (!lastBeat) return true;
   return nowMs - lastBeat >= Math.max(1000, Number(staleAfterMs) || DEFAULT_STALE_HEARTBEAT_MS);

@@ -91,6 +91,7 @@ export function normalizeAndValidateKey(pathname) {
 
   const isPrivateWorkspace =
     /^workspace\/artifacts\/[a-zA-Z0-9._-]+\.(html|md|txt|json)$/i.test(key) ||
+    /^(?:workspace\/)?runs\/artifacts\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+\.(txt|json|md)$/i.test(key) ||
     /^workspace\/snapshots\/[a-zA-Z0-9._-]+\.json$/i.test(key) ||
     /^workspace\/briefs\/[a-zA-Z0-9._-]+\.json$/i.test(key) ||
     /^workspace\/audio-notes\/[a-zA-Z0-9._-]+\.(mp3|webm|wav|json)$/i.test(key) ||
@@ -107,6 +108,7 @@ export function normalizeAndValidateKey(pathname) {
     const [, workspaceId, subKey] = tenantMatch;
     const isTenantPrivate =
       /^artifacts\/[a-zA-Z0-9._-]+\.(html|md|txt|json)$/i.test(subKey) ||
+      /^runs\/artifacts\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+\.(txt|json|md)$/i.test(subKey) ||
       /^snapshots\/[a-zA-Z0-9._-]+\.json$/i.test(subKey) ||
       /^briefs\/[a-zA-Z0-9._-]+\.json$/i.test(subKey) ||
       /^audio-notes\/[a-zA-Z0-9._-]+\.(mp3|webm|wav|json)$/i.test(subKey) ||

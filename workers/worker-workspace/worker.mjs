@@ -1214,6 +1214,8 @@ export class WorkspaceDO {
     this.maxConcurrentRuns = Math.max(1, Math.min(16, Number(env?.MAX_CONCURRENT_RUNS) || DEFAULT_MAX_CONCURRENT_RUNS));
     this.staleHeartbeatMs = Math.max(5_000, Number(env?.STALE_RUN_HEARTBEAT_MS) || DEFAULT_STALE_HEARTBEAT_MS);
     this.bootReapDone = false;
+    this.reapDrainInFlight = null;
+    this.reapDrainRequested = null;
     this.runEventListeners = new Map();
     this.queueSeqCounter = 0;
     this.cooldownTracker = createCooldownTracker({
@@ -1223,7 +1225,8 @@ export class WorkspaceDO {
       persistFn: (state) => this.setRuntimeKv("tier1_triage_cooldowns", state),
     });
     this.thunkPool = createPersistentThunkPool();
-    const wrappedSql = wrapDoSqlite(this.sql);
+    const wrappedSql = wrapDoSqlite(this.sql, this.ctx?.storage || null);
+    this.sqlTx = wrappedSql;
     this.studyChats = createStudyChatSqlStore({ sql: wrappedSql, supportsFts5: true });
     this.kgStore = createKnowledgeGraphStore({ sql: wrappedSql, makeUid });
     this.docHistory = createSqlFeavlDocRevisionStore({ sql: wrappedSql });
@@ -5255,27 +5258,29 @@ export class WorkspaceDO {
       .exec("SELECT run_id, job_id, paused_slice_json FROM agent_runs WHERE status = 'running' AND paused_slice_json != '' ORDER BY updated_at_ms ASC LIMIT 4")
       .toArray();
     for (const sRow of dueSlices) {
-      this.sql.exec("UPDATE agent_runs SET paused_slice_json = '', heartbeat_ms = ? WHERE run_id = ?", Date.now(), sRow.run_id);
       let slice = null;
       try { slice = JSON.parse(sRow.paused_slice_json || "null"); } catch {}
+      this.sql.exec("UPDATE agent_runs SET paused_slice_json = '', heartbeat_ms = ? WHERE run_id = ?", Date.now(), sRow.run_id);
       if (!slice || !slice.jobId) continue;
-      const slicePack = this.getActiveDomainPack(slice.domainPackId || "");
-      const sliceTokens = await this.resolveMergedWorkspaceTokens(null, slicePack);
       const ctrl = new AbortController();
       this.activeJobControllers.set(slice.jobId, ctrl);
-      await this.continueWorkerToolLoop({
-        ...slice,
-        runId: sRow.run_id,
-        signal: ctrl.signal,
-        workspaceTokens: sliceTokens,
-      }).catch((err) => {
+      try {
+        const slicePack = this.getActiveDomainPack(slice.domainPackId || "");
+        const sliceTokens = await this.resolveMergedWorkspaceTokens(null, slicePack);
+        await this.continueWorkerToolLoop({
+          ...slice,
+          runId: sRow.run_id,
+          signal: ctrl.signal,
+          workspaceTokens: sliceTokens,
+        });
+      } catch (err) {
         const msg = String(err?.message || "Durable slice resume failed").slice(0, 1200);
         this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, new Date().toISOString(), Date.now(), slice.jobId);
         this.updateDurableRun(sRow.run_id, "failed", { error: msg, pausedSlice: "" });
         this.broadcast({ type: "job_error", jobId: slice.jobId, threadId: slice.threadId || "", error: msg });
-      }).finally(() => {
+      } finally {
         this.activeJobControllers.delete(slice.jobId);
-      });
+      }
     }
     await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
 
@@ -6058,11 +6063,14 @@ export class WorkspaceDO {
       nowIso
     );
     if (bytes > 65536 && (this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT)) {
-      void callB2Vault(this.env, this.getTenantB2Key(`runs/artifacts/${art.runId}/${art.artifactId}.txt`), {
+      const b2Put = callB2Vault(this.env, this.getTenantB2Key(`runs/artifacts/${art.runId}/${art.artifactId}.txt`), {
         method: "PUT",
         body: content,
         contentType: "text/plain; charset=utf-8",
       }).catch(() => {});
+      if (typeof this.ctx?.waitUntil === "function") {
+        this.ctx.waitUntil(b2Put);
+      }
     }
     return {
       artifactId: String(art.artifactId),
@@ -6419,28 +6427,66 @@ export class WorkspaceDO {
   }
 
   async reapOrphanedRunsAndDrainQueue({ onBoot = false, launchDrained = true } = {}) {
+    if (this.reapDrainInFlight) {
+      this.reapDrainRequested = {
+        onBoot: Boolean(this.reapDrainRequested?.onBoot || onBoot),
+        launchDrained: Boolean((this.reapDrainRequested?.launchDrained ?? false) || launchDrained),
+      };
+      return this.reapDrainInFlight;
+    }
+    let nextOpts = { onBoot, launchDrained };
+    const runPromise = (async () => {
+      const allPromoted = [];
+      do {
+        const curOpts = nextOpts;
+        this.reapDrainRequested = null;
+        const promotedBatch = await this._reapOrphanedRunsAndDrainQueueOnce(curOpts);
+        allPromoted.push(...promotedBatch);
+        nextOpts = this.reapDrainRequested;
+      } while (nextOpts);
+      return allPromoted;
+    })().finally(() => {
+      if (this.reapDrainInFlight === runPromise) {
+        this.reapDrainInFlight = null;
+      }
+    });
+    this.reapDrainInFlight = runPromise;
+    return runPromise;
+  }
+
+  async _reapOrphanedRunsAndDrainQueueOnce({ onBoot = false, launchDrained = true } = {}) {
     const now = Date.now();
     const nowIso = new Date(now).toISOString();
+    const scheduledAlarm =
+      onBoot && typeof this.ctx?.storage?.getAlarm === "function"
+        ? await this.ctx.storage.getAlarm().catch(() => null)
+        : null;
+    const hasAlarmCheck = onBoot && typeof this.ctx?.storage?.getAlarm === "function";
     // Step 1: Detect orphaned `running` runs (isolate crash / stale heartbeat without active controller)
     const runningRows = this.sql
       .exec("SELECT * FROM agent_runs WHERE status = 'running' ORDER BY updated_at_ms ASC")
       .toArray();
     for (const r of runningRows) {
       const hasCtrl = this.activeJobControllers.has(r.job_id);
-      const hasSlice = Boolean(String(r.paused_slice_json || "").trim());
-      const stale = isRunStaleHeartbeat(
-        {
-          status: r.status,
-          heartbeatMs: Number(r.heartbeat_ms || r.updated_at_ms || 0),
-          updatedAtMs: Number(r.updated_at_ms || 0),
-        },
-        {
-          nowMs: now,
-          staleAfterMs: onBoot ? 0 : this.staleHeartbeatMs,
-          hasActiveController: hasCtrl,
-          hasScheduledSlice: hasSlice,
-        }
-      );
+      let hasSlice = Boolean(String(r.paused_slice_json || "").trim());
+      if (hasSlice && hasAlarmCheck && !scheduledAlarm) {
+        hasSlice = false;
+      }
+      const stale =
+        (onBoot && !hasCtrl && !hasSlice) ||
+        isRunStaleHeartbeat(
+          {
+            status: r.status,
+            heartbeatMs: Number(r.heartbeat_ms || r.updated_at_ms || 0),
+            updatedAtMs: Number(r.updated_at_ms || 0),
+          },
+          {
+            nowMs: now,
+            staleAfterMs: onBoot ? 0 : this.staleHeartbeatMs,
+            hasActiveController: hasCtrl,
+            hasScheduledSlice: hasSlice,
+          }
+        );
       if (!stale) continue;
       const jobRows = r.job_id ? this.sql.exec("SELECT checkpoint_json, paused_state_json FROM jobs WHERE job_id = ?", r.job_id).toArray() : [];
       const rawCp = String(r.checkpoint_json || jobRows[0]?.checkpoint_json || jobRows[0]?.paused_state_json || "").trim();
@@ -9036,15 +9082,22 @@ export class WorkspaceDO {
     }
     const ctrl = new AbortController();
     this.activeJobControllers.set(jobId, ctrl);
-    const hydratedLoop = (state.ropeRootHash || state.loopContents)
-      ? hydrateCheckpointLoopContents(state)
-      : { messages: [] };
-    const loopMessages = hydratedLoop.messages;
-    const mergedWorkspaceTokens = await this.resolveMergedWorkspaceTokens(
-      null,
-      this.getActiveDomainPack(state.domainPackId || ""),
-      workspaceTokens
-    );
+    let loopMessages = [];
+    let mergedWorkspaceTokens = workspaceTokens;
+    try {
+      const hydratedLoop = (state.ropeRootHash || state.loopContents)
+        ? hydrateCheckpointLoopContents(state)
+        : { messages: [] };
+      loopMessages = hydratedLoop.messages;
+      mergedWorkspaceTokens = await this.resolveMergedWorkspaceTokens(
+        null,
+        this.getActiveDomainPack(state.domainPackId || ""),
+        workspaceTokens
+      );
+    } catch (err) {
+      this.activeJobControllers.delete(jobId);
+      throw err;
+    }
     const resumePromise = this.continueWorkerToolLoop({
       jobId,
       runId: resumeRunId,
@@ -11054,18 +11107,20 @@ export class WorkspaceDO {
           sliceRounds: effectiveSliceRounds,
           fallbackModels,
         });
-        this.checkpointWorkerJob(jobId, cp);
-        this.updateDurableRun(activeRunId, "running", {
-          currentRound: info.round,
-          modelUsed: meta.model,
-          fallbackFrom: meta.fallbackFrom || "",
-          effectiveThinkingLevel: meta.thinkingLevel || "HIGH",
-          partialText: gatheredText,
-          compactionSummary: latestCompactionSummary,
-          checkpoint: cp,
-          toolCalls: records,
-          addedSources: sources,
-          taintedReasons: turnTaintedReasons,
+        this.sqlTx.transaction(() => {
+          this.checkpointWorkerJob(jobId, cp);
+          this.updateDurableRun(activeRunId, "running", {
+            currentRound: info.round,
+            modelUsed: meta.model,
+            fallbackFrom: meta.fallbackFrom || "",
+            effectiveThinkingLevel: meta.thinkingLevel || "HIGH",
+            partialText: gatheredText,
+            compactionSummary: latestCompactionSummary,
+            checkpoint: cp,
+            toolCalls: records,
+            addedSources: sources,
+            taintedReasons: turnTaintedReasons,
+          });
         });
       },
       onSlicePause: async (info) => {
@@ -11142,13 +11197,16 @@ export class WorkspaceDO {
           citedSources: toolCtx.citedSources,
           recentCallSignatures: info.recentCallSignatures,
         };
-        this.updateDurableRun(activeRunId, "running", {
-          currentRound: info.round,
-          modelUsed: meta.model,
-          fallbackFrom: meta.fallbackFrom || "",
-          compactionSummary: latestCompactionSummary,
-          checkpoint: cp,
-          pausedSlice: nextSliceState,
+        this.sqlTx.transaction(() => {
+          this.checkpointWorkerJob(jobId, cp);
+          this.updateDurableRun(activeRunId, "running", {
+            currentRound: info.round,
+            modelUsed: meta.model,
+            fallbackFrom: meta.fallbackFrom || "",
+            compactionSummary: latestCompactionSummary,
+            checkpoint: cp,
+            pausedSlice: nextSliceState,
+          });
         });
         await this.ctx.storage.setAlarm(info.slicePlan.nextAlarmAtMs);
         return true;

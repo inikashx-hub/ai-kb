@@ -645,15 +645,18 @@ export function createOrchestrationService(deps = {}) {
       workspaceId = '',
       actorUserId = DEFAULT_OWNER_USER_ID,
       keys: providedKeys = null,
+      fallbackCheckpoint = null,
+      allowRecoverFromRun = false,
     } = {}
   ) {
     const serverJobStore = getServerJobStore?.();
     const serverRunStore = getServerRunStore?.();
     const cleanJobId = String(jobId || '').trim();
     const ctrl = new AbortController();
+    const resumeOpts = { fallbackCheckpoint, allowRecoverFromRun };
     const resumed = serverJobStore?.resumeJobFromPauseAsync
-      ? await serverJobStore.resumeJobFromPauseAsync(cleanJobId, ctrl)
-      : serverJobStore?.resumeJobFromPause?.(cleanJobId, ctrl);
+      ? await serverJobStore.resumeJobFromPauseAsync(cleanJobId, ctrl, resumeOpts)
+      : serverJobStore?.resumeJobFromPause?.(cleanJobId, ctrl, resumeOpts);
     if (!resumed || !resumed.pausedLoopState) {
       return { errorStatus: 404, error: 'Background job is not paused in a resumable state.' };
     }
@@ -811,14 +814,18 @@ export function createOrchestrationService(deps = {}) {
     try {
       const serverRunStore = getServerRunStore?.();
       const serverJobStore = getServerJobStore?.();
-      const coordinator = getCoordinator?.();
       if (!serverRunStore) return;
-      const candidates = serverRunStore.selectNextRunnableAsync
+      const candidateResult = serverRunStore.selectNextRunnableAsync
         ? await serverRunStore.selectNextRunnableAsync({ maxConcurrent: MAX_CONCURRENT_RUNS })
         : serverRunStore.selectNextRunnable({ maxConcurrent: MAX_CONCURRENT_RUNS });
+      const candidates = Array.isArray(candidateResult)
+        ? candidateResult
+        : Array.isArray(candidateResult?.selected)
+          ? candidateResult.selected
+          : [];
       for (const run of candidates) {
         if (serverRunStore.claimRunAsync) {
-          const claimed = await serverRunStore.claimRunAsync(run.runId, coordinator?.replicaId || 'local');
+          const claimed = await serverRunStore.claimRunAsync(run.runId, ['queued', 'paused_resumable', 'waiting_approval']);
           if (!claimed) continue;
         }
         const cleanWs = sanitizeTenantId(run.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
@@ -826,8 +833,13 @@ export function createOrchestrationService(deps = {}) {
           const existingJob = serverJobStore?.getJobAsync
             ? await serverJobStore.getJobAsync(run.jobId)
             : serverJobStore?.getJob?.(run.jobId);
+          let resumeOut = null;
           if (existingJob) {
-            await launchResumedBackgroundJob(run.jobId, { workspaceId: cleanWs });
+            resumeOut = await launchResumedBackgroundJob(run.jobId, {
+              workspaceId: cleanWs,
+              fallbackCheckpoint: run.checkpoint || null,
+              allowRecoverFromRun: true,
+            });
           } else if (run.checkpoint) {
             const created = serverJobStore.createJob({
               jobId: run.jobId,
@@ -838,7 +850,16 @@ export function createOrchestrationService(deps = {}) {
               status: 'queued',
             });
             serverJobStore.checkpointJob(created.jobId, run.checkpoint);
-            await launchResumedBackgroundJob(created.jobId, { workspaceId: cleanWs });
+            resumeOut = await launchResumedBackgroundJob(created.jobId, {
+              workspaceId: cleanWs,
+              fallbackCheckpoint: run.checkpoint,
+              allowRecoverFromRun: true,
+            });
+          }
+          if (!resumeOut?.ok && run.checkpoint) {
+            serverRunStore.updateRunState(run.runId, 'paused_resumable', {
+              error: resumeOut?.error || 'Failed to launch resumed job; kept resumable.',
+            });
           }
         } else if (run.status === 'queued') {
           await launchQueuedBackgroundJob(run);
@@ -1351,15 +1372,45 @@ export function createOrchestrationService(deps = {}) {
     });
   }
 
+  const resolveFallbackCheckpointSync = row => {
+    const serverJobStore = getServerJobStore?.();
+    if (!row?.job_id || !serverJobStore) return null;
+    const job = serverJobStore.getJob?.(row.job_id);
+    const cp = job?.checkpoint || job?.pausedLoopState || null;
+    if (cp && typeof cp === 'object' && (Array.isArray(cp.loopContents) || Boolean(cp.ropeRootHash))) {
+      return cp;
+    }
+    return null;
+  };
+
+  const resolveFallbackCheckpointAsync = async row => {
+    const serverJobStore = getServerJobStore?.();
+    if (!row?.job_id || !serverJobStore) return null;
+    const job = serverJobStore.getJobAsync
+      ? await serverJobStore.getJobAsync(row.job_id).catch(() => null)
+      : serverJobStore.getJob?.(row.job_id);
+    const cp = job?.checkpoint || job?.pausedLoopState || null;
+    if (cp && typeof cp === 'object' && (Array.isArray(cp.loopContents) || Boolean(cp.ropeRootHash))) {
+      return cp;
+    }
+    return null;
+  };
+
   async function reapStaleAndRecoverOnBoot() {
     const serverRunStore = getServerRunStore?.();
     const serverJobStore = getServerJobStore?.();
     if (!serverRunStore) return;
     try {
       if (serverRunStore.reapStaleRunsAsync) {
-        await serverRunStore.reapStaleRunsAsync({ forceOrphaned: true });
+        await serverRunStore.reapStaleRunsAsync({
+          forceOrphaned: true,
+          resolveFallbackCheckpointFn: resolveFallbackCheckpointAsync,
+        });
       } else {
-        serverRunStore.reapStaleRuns({ forceOrphaned: true });
+        serverRunStore.reapStaleRuns({
+          forceOrphaned: true,
+          resolveFallbackCheckpointFn: resolveFallbackCheckpointSync,
+        });
       }
       const resumable = serverJobStore?.getResumableJobsAsync
         ? await serverJobStore.getResumableJobsAsync()
@@ -1368,7 +1419,11 @@ export function createOrchestrationService(deps = {}) {
       for (const item of resumable) {
         if (launched >= MAX_CONCURRENT_RUNS) break;
         const itemWs = sanitizeTenantId(item.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-        const res = await launchResumedBackgroundJob(item.jobId, { workspaceId: itemWs });
+        const res = await launchResumedBackgroundJob(item.jobId, {
+          workspaceId: itemWs,
+          fallbackCheckpoint: item.checkpoint || null,
+          allowRecoverFromRun: true,
+        });
         if (res?.ok) launched += 1;
       }
       await drainRunQueue();
@@ -1385,9 +1440,11 @@ export function createOrchestrationService(deps = {}) {
           const reapRes = serverRunStore.reapStaleRunsAsync
             ? await serverRunStore.reapStaleRunsAsync({
                 isInMemoryActiveFn: row => activeJobControllers.has(row.job_id),
+                resolveFallbackCheckpointFn: resolveFallbackCheckpointAsync,
               })
             : serverRunStore.reapStaleRuns({
                 isInMemoryActiveFn: row => activeJobControllers.has(row.job_id),
+                resolveFallbackCheckpointFn: resolveFallbackCheckpointSync,
               });
           if (reapRes?.resumableRuns?.length) {
             await drainRunQueue();

@@ -156,6 +156,17 @@ export function createAgentRunStore({
       value_json TEXT NOT NULL,
       updated_at_ms INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS pg_sync_outbox (
+      outbox_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      op_type TEXT NOT NULL,
+      entity_key TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT NOT NULL DEFAULT '',
+      created_at_ms INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_pg_sync_outbox_entity ON pg_sync_outbox (entity_key, outbox_id);
   `);
 
   const existingCols = new Set(
@@ -205,25 +216,269 @@ export function createAgentRunStore({
     return { changes: Number(res.rowCount || 0) };
   };
 
-  const writeQueues = new Map();
-  const enqueuePgWrite = (queueKey, fn) => {
-    if (!hasPg) return Promise.resolve();
-    const k = String(queueKey || '__global__');
-    const prev = writeQueues.get(k) || Promise.resolve();
-    const next = prev.then(fn, fn);
-    const tracked = next.catch(() => {});
-    writeQueues.set(k, tracked);
-    tracked.finally(() => {
-      if (writeQueues.get(k) === tracked) writeQueues.delete(k);
-    });
-    return next;
+  let sqliteTxDepth = 0;
+  let sqliteSpCounter = 0;
+  let afterCommitCallbacks = [];
+
+  const onAfterCommit = cb => {
+    if (typeof cb !== 'function') return;
+    if (sqliteTxDepth > 0) {
+      afterCommitCallbacks.push(cb);
+    } else {
+      cb();
+    }
+  };
+
+  const runSqliteTx = fn => {
+    if (sqliteTxDepth === 0) {
+      sqliteDb.exec('BEGIN IMMEDIATE');
+      sqliteTxDepth = 1;
+      try {
+        const res = fn();
+        sqliteDb.exec('COMMIT');
+        const cbs = afterCommitCallbacks;
+        afterCommitCallbacks = [];
+        sqliteTxDepth = 0;
+        for (const cb of cbs) {
+          try { cb(); } catch {}
+        }
+        return res;
+      } catch (err) {
+        afterCommitCallbacks = [];
+        try { sqliteDb.exec('ROLLBACK'); } catch {}
+        sqliteTxDepth = 0;
+        throw err;
+      }
+    }
+    const sp = `runs_sp_${++sqliteSpCounter}`;
+    const savedLen = afterCommitCallbacks.length;
+    sqliteDb.exec(`SAVEPOINT ${sp}`);
+    sqliteTxDepth += 1;
+    try {
+      const res = fn();
+      sqliteDb.exec(`RELEASE SAVEPOINT ${sp}`);
+      sqliteTxDepth -= 1;
+      return res;
+    } catch (err) {
+      afterCommitCallbacks.length = savedLen;
+      try { sqliteDb.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch {}
+      try { sqliteDb.exec(`RELEASE SAVEPOINT ${sp}`); } catch {}
+      sqliteTxDepth -= 1;
+      throw err;
+    }
+  };
+
+  const shouldUseRemoteObjectStore = () =>
+    Boolean(objectStore && typeof objectStore.putObject === 'function' && objectStore.mode && objectStore.mode !== 'local_disk');
+
+  const enqueueSyncOutbox = (opType, entityKey, payloadObj, { coalesceOpType = '' } = {}) => {
+    const cleanOp = String(opType || 'pg_sql').slice(0, 64);
+    const cleanKey = String(entityKey || '__global__').slice(0, 128);
+    if (coalesceOpType) {
+      sqliteDb
+        .prepare('DELETE FROM pg_sync_outbox WHERE entity_key = ? AND op_type = ?')
+        .run(cleanKey, String(coalesceOpType).slice(0, 64));
+    }
+    sqliteDb
+      .prepare(
+        `INSERT INTO pg_sync_outbox (op_type, entity_key, payload_json, attempts, last_error, created_at_ms)
+         VALUES (?, ?, ?, 0, '', ?)`
+      )
+      .run(cleanOp, cleanKey, JSON.stringify(payloadObj || {}), nowFn());
+  };
+
+  let outboxDrainInFlight = null;
+  let outboxDrainRequested = false;
+  let outboxRetryFailedRequested = false;
+  let storeClosed = false;
+
+  const executeOutboxRow = async row => {
+    const payload = safeParseJson(row.payload_json, {});
+    if (row.op_type === 'artifact_upsert') {
+      const {
+        artifactId,
+        runId,
+        workspaceId,
+        toolName,
+        round,
+        body = '',
+        objectKey = '',
+        byteLen = 0,
+        iso = '',
+        updatedAtMs = 0,
+      } = payload;
+      if (shouldUseRemoteObjectStore()) {
+        await objectStore.putObject(
+          workspaceId,
+          'run-artifacts',
+          `${runId || 'orphan'}/${artifactId}.txt`,
+          Buffer.from(String(body ?? ''), 'utf8'),
+          'text/plain; charset=utf-8'
+        );
+      }
+      if (hasPg) {
+        const pgBody = objectKey ? '' : String(body ?? '');
+        await pgExec(
+          `INSERT INTO run_artifacts (artifact_id, run_id, workspace_id, tool_name, round, content, object_key, byte_length, created_at, updated_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(artifact_id) DO UPDATE SET
+             content = excluded.content,
+             object_key = excluded.object_key,
+             byte_length = excluded.byte_length,
+             updated_at_ms = excluded.updated_at_ms`,
+          [artifactId, runId, workspaceId, toolName, round, pgBody, objectKey, byteLen, iso, updatedAtMs]
+        );
+      }
+      return;
+    }
+    if (hasPg && payload?.sql) {
+      await pgExec(payload.sql, Array.isArray(payload.params) ? payload.params : []);
+    }
+  };
+
+  const drainPgOutbox = async ({ retryFailed = true, batchLimit = 64 } = {}) => {
+    if (storeClosed || (!hasPg && !shouldUseRemoteObjectStore())) {
+      return { flushed: 0, failed: 0, pendingCount: 0, lastError: '' };
+    }
+    if (outboxDrainInFlight) {
+      outboxDrainRequested = true;
+      if (retryFailed) outboxRetryFailedRequested = true;
+      return outboxDrainInFlight;
+    }
+
+    let effectiveRetryFailed = Boolean(retryFailed);
+    let drainPromise = null;
+    drainPromise = (async () => {
+      try {
+        await Promise.resolve();
+        if (storeClosed) return { flushed: 0, failed: 0, pendingCount: 0, lastError: '' };
+        let flushed = 0;
+        let failed = 0;
+        let lastError = '';
+        do {
+          outboxDrainRequested = false;
+          if (outboxRetryFailedRequested) {
+            effectiveRetryFailed = true;
+            outboxRetryFailedRequested = false;
+          }
+          while (!storeClosed) {
+            const rows = sqliteDb
+              .prepare('SELECT outbox_id, op_type, entity_key, payload_json, attempts FROM pg_sync_outbox ORDER BY outbox_id ASC LIMIT ?')
+              .all(batchLimit);
+            if (!rows.length) break;
+            let hitError = false;
+            for (const row of rows) {
+              if (!effectiveRetryFailed && Number(row.attempts || 0) > 0) {
+                hitError = true;
+                break;
+              }
+              try {
+                await executeOutboxRow(row);
+                sqliteDb.prepare('DELETE FROM pg_sync_outbox WHERE outbox_id = ?').run(row.outbox_id);
+                flushed += 1;
+              } catch (err) {
+                failed += 1;
+                lastError = String(err?.message || err || 'PG outbox sync failed').slice(0, 500);
+                try {
+                  sqliteDb
+                    .prepare('UPDATE pg_sync_outbox SET attempts = attempts + 1, last_error = ? WHERE outbox_id = ?')
+                    .run(lastError, row.outbox_id);
+                } catch {}
+                hitError = true;
+                break;
+              }
+            }
+            if (hitError) break;
+          }
+        } while (!storeClosed && (outboxDrainRequested || outboxRetryFailedRequested));
+        if (storeClosed) return { flushed, failed, pendingCount: 0, lastError };
+        const pendingCount = Number(sqliteDb.prepare('SELECT COUNT(*) AS c FROM pg_sync_outbox').get()?.c || 0);
+        return { flushed, failed, pendingCount, lastError };
+      } finally {
+        if (outboxDrainInFlight === drainPromise) {
+          outboxDrainInFlight = null;
+        }
+      }
+    })();
+
+    outboxDrainInFlight = drainPromise;
+    return drainPromise;
+  };
+
+  const scheduleOutboxDrain = () => {
+    if (!hasPg && !shouldUseRemoteObjectStore()) return;
+    if (outboxDrainInFlight) {
+      outboxDrainRequested = true;
+      return;
+    }
+    void drainPgOutbox({ retryFailed: false }).catch(() => {});
   };
 
   const flushPendingWrites = async () => {
-    if (!hasPg) return;
-    while (writeQueues.size > 0) {
-      await Promise.allSettled(Array.from(writeQueues.values()));
+    if (!hasPg && !shouldUseRemoteObjectStore()) return { flushed: 0, failed: 0, pendingCount: 0, lastError: '' };
+    return drainPgOutbox({ retryFailed: true });
+  };
+
+  const getOutboxStats = () => {
+    const row = sqliteDb
+      .prepare(
+        `SELECT
+           COUNT(*) AS pending_count,
+           SUM(CASE WHEN attempts > 0 THEN 1 ELSE 0 END) AS failed_count,
+           COALESCE(SUM(attempts), 0) AS total_attempts,
+           MIN(created_at_ms) AS oldest_created_at_ms
+         FROM pg_sync_outbox`
+      )
+      .get();
+    return {
+      pendingCount: Number(row?.pending_count || 0),
+      failedCount: Number(row?.failed_count || 0),
+      totalAttempts: Number(row?.total_attempts || 0),
+      oldestCreatedAtMs: row?.oldest_created_at_ms ? Number(row.oldest_created_at_ms) : null,
+    };
+  };
+
+  const hasPendingOutboxForEntity = entityKey => {
+    if (!entityKey || !sqliteDb) return false;
+    try {
+      return Boolean(sqliteDb.prepare('SELECT 1 FROM pg_sync_outbox WHERE entity_key = ? LIMIT 1').get(String(entityKey)));
+    } catch {
+      return false;
     }
+  };
+
+  const hasAnyPendingOutbox = () => {
+    if (!sqliteDb) return false;
+    try {
+      return Boolean(sqliteDb.prepare('SELECT 1 FROM pg_sync_outbox LIMIT 1').get());
+    } catch {
+      return false;
+    }
+  };
+
+  const getPendingOutboxEntitySet = () => {
+    if (!sqliteDb) return new Set();
+    try {
+      const rows = sqliteDb.prepare('SELECT DISTINCT entity_key FROM pg_sync_outbox').all();
+      return new Set(rows.map(r => String(r.entity_key || '')));
+    } catch {
+      return new Set();
+    }
+  };
+
+  const ensureOutboxDrainedForAsync = async ({ retryFailed = false } = {}) => {
+    if (storeClosed || (!hasPg && !shouldUseRemoteObjectStore())) {
+      return { flushed: 0, failed: 0, pendingCount: 0, lastError: '' };
+    }
+    if (outboxDrainInFlight || hasAnyPendingOutbox()) {
+      return drainPgOutbox({ retryFailed }).catch(err => ({
+        flushed: 0,
+        failed: 1,
+        pendingCount: hasAnyPendingOutbox() ? 1 : 0,
+        lastError: String(err?.message || err || ''),
+      }));
+    }
+    return { flushed: 0, failed: 0, pendingCount: 0, lastError: '' };
   };
 
   let queueSeqCounter = Number(
@@ -373,41 +628,57 @@ export function createAgentRunStore({
     }
   };
 
+  const INSERT_EVENT_SQL = `INSERT INTO agent_run_events (run_id, seq, event_type, payload_json, created_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(run_id, seq) DO NOTHING`;
+
   const writeEventToPg = async (id, nextSeq, cleanType, eventObj, iso) => {
-    await pgExec(
-      `INSERT INTO agent_run_events (run_id, seq, event_type, payload_json, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      [id, nextSeq, cleanType, JSON.stringify(eventObj), iso]
-    );
+    await pgExec(INSERT_EVENT_SQL, [id, nextSeq, cleanType, JSON.stringify(eventObj), iso]);
   };
 
   const appendRunEvent = (runId, eventType, payload = {}) => {
     const id = String(runId || '').trim();
     if (!isValidAgentRunId(id)) return null;
-    const maxRow = sqliteDb
-      .prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM agent_run_events WHERE run_id = ?')
-      .get(id);
-    const nextSeq = Number(maxRow?.max_seq || 0) + 1;
     const nowMs = nowFn();
     const iso = new Date(nowMs).toISOString();
     const cleanType = String(eventType || 'run_state');
-    const eventObj = {
-      ...payload,
-      type: cleanType,
-      eventType: cleanType,
-      eventSeq: nextSeq,
-      seq: payload.seq !== undefined ? payload.seq : nextSeq,
-      runId: id,
-      createdAt: payload.createdAt || iso,
-    };
-    sqliteDb
-      .prepare('INSERT INTO agent_run_events (run_id, seq, event_type, payload_json, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(id, nextSeq, cleanType, JSON.stringify(eventObj), iso);
-    if (hasPg) {
-      void enqueuePgWrite(id, () => writeEventToPg(id, nextSeq, cleanType, eventObj, iso)).catch(() => {});
+
+    let emitted = null;
+    runSqliteTx(() => {
+      const maxRow = sqliteDb
+        .prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM agent_run_events WHERE run_id = ?')
+        .get(id);
+      const nextSeq = Number(maxRow?.max_seq || 0) + 1;
+      const eventObj = {
+        ...payload,
+        type: cleanType,
+        eventType: cleanType,
+        eventSeq: nextSeq,
+        seq: payload.seq !== undefined ? payload.seq : nextSeq,
+        runId: id,
+        createdAt: payload.createdAt || iso,
+      };
+      const eventJson = JSON.stringify(eventObj);
+      sqliteDb
+        .prepare('INSERT INTO agent_run_events (run_id, seq, event_type, payload_json, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(id, nextSeq, cleanType, eventJson, iso);
+      if (hasPg) {
+        enqueueSyncOutbox('run_event_insert', id, {
+          sql: INSERT_EVENT_SQL,
+          params: [id, nextSeq, cleanType, eventJson, iso],
+        });
+      }
+      emitted = { eventObj, seq: nextSeq };
+    });
+
+    if (emitted) {
+      onAfterCommit(() => {
+        scheduleOutboxDrain();
+        emitEvent(id, emitted.eventObj);
+      });
+      return { ...emitted.eventObj, seq: emitted.seq };
     }
-    emitEvent(id, eventObj);
-    return { ...eventObj, seq: nextSeq };
+    return null;
   };
 
   const appendRunEventAsync = async (runId, eventType, payload = {}) => {
@@ -444,39 +715,40 @@ export function createAgentRunStore({
   const pruneOldRuns = () => {
     const cap = hasPg ? effectiveMaxRuns : Math.max(8, Math.min(200, Number(effectiveMaxRuns) || 64));
     try {
-      const totalRow = sqliteDb.prepare('SELECT COUNT(*) AS cnt FROM agent_runs').get();
-      const total = Number(totalRow?.cnt || 0);
-      if (total > cap) {
-        const excess = total - cap;
-        const victims = sqliteDb
-          .prepare(
-            `SELECT run_id FROM agent_runs
-             WHERE status IN ('completed', 'failed', 'cancelled', 'done', 'error')
-             ORDER BY updated_at_ms ASC
-             LIMIT ?`
-          )
-          .all(excess);
-        if (victims.length) {
-          const delRun = sqliteDb.prepare('DELETE FROM agent_runs WHERE run_id = ?');
-          const delSteps = sqliteDb.prepare('DELETE FROM agent_run_steps WHERE run_id = ?');
-          const delEvents = sqliteDb.prepare('DELETE FROM agent_run_events WHERE run_id = ?');
-          const delArts = sqliteDb.prepare('DELETE FROM run_artifacts WHERE run_id = ?');
-          for (const v of victims) {
-            delSteps.run(v.run_id);
-            delEvents.run(v.run_id);
-            delArts.run(v.run_id);
-            delRun.run(v.run_id);
-          }
-          if (hasPg) {
-            const ids = victims.map(v => v.run_id);
-            void enqueuePgWrite('__prune__', async () => {
-              for (const vid of ids) {
-                await pgExec('DELETE FROM agent_runs WHERE run_id = ?', [vid]);
+      runSqliteTx(() => {
+        const totalRow = sqliteDb.prepare('SELECT COUNT(*) AS cnt FROM agent_runs').get();
+        const total = Number(totalRow?.cnt || 0);
+        if (total > cap) {
+          const excess = total - cap;
+          const victims = sqliteDb
+            .prepare(
+              `SELECT run_id FROM agent_runs
+               WHERE status IN ('completed', 'failed', 'cancelled', 'done', 'error')
+               ORDER BY updated_at_ms ASC
+               LIMIT ?`
+            )
+            .all(excess);
+          if (victims.length) {
+            const delRun = sqliteDb.prepare('DELETE FROM agent_runs WHERE run_id = ?');
+            const delSteps = sqliteDb.prepare('DELETE FROM agent_run_steps WHERE run_id = ?');
+            const delEvents = sqliteDb.prepare('DELETE FROM agent_run_events WHERE run_id = ?');
+            const delArts = sqliteDb.prepare('DELETE FROM run_artifacts WHERE run_id = ?');
+            for (const v of victims) {
+              delSteps.run(v.run_id);
+              delEvents.run(v.run_id);
+              delArts.run(v.run_id);
+              delRun.run(v.run_id);
+              if (hasPg) {
+                enqueueSyncOutbox('run_delete', v.run_id, {
+                  sql: 'DELETE FROM agent_runs WHERE run_id = ?',
+                  params: [v.run_id],
+                });
               }
-            }).catch(() => {});
+            }
           }
         }
-      }
+      });
+      onAfterCommit(() => scheduleOutboxDrain());
     } catch {}
   };
 
@@ -592,30 +864,31 @@ export function createAgentRunStore({
       iso,
     });
 
-    sqliteDb
-      .prepare(
-        `INSERT INTO agent_runs (
-          run_id, job_id, thread_id, workspace_id, actor_user_id, kind, status, sandbox_mode,
-          model_used, fallback_from, current_step, max_steps, slice_rounds, current_round,
-          text, tool_calls_json, added_sources_json, pending_tool_json,
-          compaction_summary, checkpoint_json, queued_payload_json, queue_seq, heartbeat_ms,
-          error, created_at, updated_at, updated_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, '', ?, ?, ?)
-        ON CONFLICT(run_id) DO UPDATE SET
-          status = excluded.status,
-          heartbeat_ms = excluded.heartbeat_ms,
-          updated_at = excluded.updated_at,
-          updated_at_ms = excluded.updated_at_ms`
-      )
-      .run(...tuple);
+    const INSERT_RUN_SQL = `INSERT INTO agent_runs (
+        run_id, job_id, thread_id, workspace_id, actor_user_id, kind, status, sandbox_mode,
+        model_used, fallback_from, current_step, max_steps, slice_rounds, current_round,
+        text, tool_calls_json, added_sources_json, pending_tool_json,
+        compaction_summary, checkpoint_json, queued_payload_json, queue_seq, heartbeat_ms,
+        error, created_at, updated_at, updated_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, '', ?, ?, ?)
+      ON CONFLICT(run_id) DO UPDATE SET
+        status = excluded.status,
+        heartbeat_ms = excluded.heartbeat_ms,
+        updated_at = excluded.updated_at,
+        updated_at_ms = excluded.updated_at_ms`;
 
-    if (hasPg) {
-      void enqueuePgWrite(id, () => writeRunInsertToPg(tuple)).catch(() => {});
-    }
+    const run = runSqliteTx(() => {
+      sqliteDb.prepare(INSERT_RUN_SQL).run(...tuple);
+      if (hasPg) {
+        enqueueSyncOutbox('run_insert', id, { sql: INSERT_RUN_SQL, params: tuple });
+      }
+      const created = getRun(id);
+      const evtType = cleanStatus === 'queued' ? RUN_EVENT_TYPES.QUEUED : RUN_EVENT_TYPES.CREATED;
+      appendRunEvent(id, evtType, { seq: 0, status: cleanStatus, run: created });
+      return created;
+    });
 
-    const run = getRun(id);
-    const evtType = cleanStatus === 'queued' ? RUN_EVENT_TYPES.QUEUED : RUN_EVENT_TYPES.CREATED;
-    appendRunEvent(id, evtType, { seq: 0, status: cleanStatus, run });
+    onAfterCommit(() => scheduleOutboxDrain());
     return run;
   };
 
@@ -678,9 +951,16 @@ export function createAgentRunStore({
     const id = String(runId || '').trim();
     if (!isValidAgentRunId(id)) return null;
     if (!hasPg) return getRun(id);
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
+    if (hasPendingOutboxForEntity(id)) {
+      const local = getRun(id);
+      if (local) return local;
+    }
     const rows = await pgQuery('SELECT * FROM agent_runs WHERE run_id = ?', [id]);
     const row = rows?.[0];
-    if (!row) return null;
+    if (!row) {
+      return hasPendingOutboxForEntity(id) ? getRun(id) : null;
+    }
     const stepRows = await pgQuery(
       'SELECT seq, round, kind, tool_name, status, summary, duration_ms, created_at FROM agent_run_steps WHERE run_id = ? ORDER BY seq ASC LIMIT 500',
       [id]
@@ -689,6 +969,10 @@ export function createAgentRunStore({
       'SELECT COUNT(*) AS cnt FROM run_artifacts WHERE run_id = ?',
       [id]
     );
+    if (hasPendingOutboxForEntity(id)) {
+      const local = getRun(id);
+      if (local) return local;
+    }
     mirrorRunRowToSqlite(row);
     return serializeRunRowFromRows(row, stepRows, Number(artCntRows?.[0]?.cnt || 0));
   };
@@ -720,6 +1004,7 @@ export function createAgentRunStore({
 
   const listRunsAsync = async ({ limit = 24, status = '', workspaceId = '' } = {}) => {
     if (!hasPg) return listRuns({ limit, status, workspaceId });
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
     const cap = Math.max(1, Math.min(100, Number(limit) || 24));
     const cleanStatus = status ? normalizeRunState(status) : '';
     const cleanWs = String(workspaceId || '').trim();
@@ -745,8 +1030,18 @@ export function createAgentRunStore({
         [cap]
       );
     }
+    const pendingKeys = getPendingOutboxEntitySet();
     const out = [];
+    const seen = new Set();
     for (const r of rows) {
+      seen.add(r.run_id);
+      if (pendingKeys.has(r.run_id)) {
+        const local = getRun(r.run_id);
+        if (local) {
+          out.push(local);
+          continue;
+        }
+      }
       const stepRows = await pgQuery(
         'SELECT seq, round, kind, tool_name, status, summary, duration_ms, created_at FROM agent_run_steps WHERE run_id = ? ORDER BY seq ASC LIMIT 500',
         [r.run_id]
@@ -757,55 +1052,73 @@ export function createAgentRunStore({
       );
       out.push(serializeRunRowFromRows(r, stepRows, Number(artCntRows?.[0]?.cnt || 0)));
     }
+    if (pendingKeys.size > 0) {
+      for (const localRun of listRuns({ limit: cap, status, workspaceId })) {
+        if (!seen.has(localRun.runId) && pendingKeys.has(localRun.runId)) {
+          out.push(localRun);
+        }
+      }
+      out.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+      if (out.length > cap) out.length = cap;
+    }
     return out;
   };
 
+  const INSERT_STEP_PG_SQL = `INSERT INTO agent_run_steps (run_id, workspace_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(run_id, seq) DO NOTHING`;
+
   const appendStep = (runId, stepData = {}) => {
     const id = String(runId || '').trim();
-    const row = sqliteDb.prepare('SELECT * FROM agent_runs WHERE run_id = ?').get(id);
-    if (!row) return null;
-    const maxRow = sqliteDb
-      .prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM agent_run_steps WHERE run_id = ?')
-      .get(id);
-    const nextSeq = Number(maxRow?.max_seq || 0) + 1;
-    const nowMs = nowFn();
-    const iso = new Date(nowMs).toISOString();
-    const norm = normalizeRunStepRecord({ ...stepData, seq: nextSeq, createdAt: iso }, nextSeq);
-    const cpStr = stepData.checkpoint ? JSON.stringify(sanitizeCheckpointTokens(stepData.checkpoint)).slice(0, 120_000) : '';
-    const nextRound = Math.max(Number(row.current_round || 0), norm.round);
+    const norm = runSqliteTx(() => {
+      const row = sqliteDb.prepare('SELECT * FROM agent_runs WHERE run_id = ?').get(id);
+      if (!row) return null;
+      const maxRow = sqliteDb
+        .prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM agent_run_steps WHERE run_id = ?')
+        .get(id);
+      const nextSeq = Number(maxRow?.max_seq || 0) + 1;
+      const nowMs = nowFn();
+      const iso = new Date(nowMs).toISOString();
+      const stepNorm = normalizeRunStepRecord({ ...stepData, seq: nextSeq, createdAt: iso }, nextSeq);
+      const cpStr = stepData.checkpoint ? JSON.stringify(sanitizeCheckpointTokens(stepData.checkpoint)).slice(0, 120_000) : '';
+      const nextRound = Math.max(Number(row.current_round || 0), stepNorm.round);
 
-    sqliteDb
-      .prepare(
-        `INSERT INTO agent_run_steps (run_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(id, norm.seq, norm.round, norm.kind, norm.toolName, norm.status, norm.summary, norm.durationMs, cpStr, norm.createdAt);
-    sqliteDb
-      .prepare('UPDATE agent_runs SET current_step = ?, current_round = ?, heartbeat_ms = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?')
-      .run(norm.seq, nextRound, nowMs, iso, nowMs, id);
+      sqliteDb
+        .prepare(
+          `INSERT INTO agent_run_steps (run_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(id, stepNorm.seq, stepNorm.round, stepNorm.kind, stepNorm.toolName, stepNorm.status, stepNorm.summary, stepNorm.durationMs, cpStr, stepNorm.createdAt);
+      sqliteDb
+        .prepare('UPDATE agent_runs SET current_step = ?, current_round = ?, heartbeat_ms = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?')
+        .run(stepNorm.seq, nextRound, nowMs, iso, nowMs, id);
 
-    if (hasPg) {
-      void enqueuePgWrite(id, async () => {
-        await pgExec(
-          `INSERT INTO agent_run_steps (run_id, workspace_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [id, String(row.workspace_id || 'default'), norm.seq, norm.round, norm.kind, norm.toolName, norm.status, norm.summary, norm.durationMs, cpStr, norm.createdAt]
-        );
-        await pgExec(
-          'UPDATE agent_runs SET current_step = ?, current_round = ?, heartbeat_ms = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?',
-          [norm.seq, nextRound, nowMs, iso, nowMs, id]
-        );
-      }).catch(() => {});
-    }
+      if (hasPg) {
+        enqueueSyncOutbox('run_step_insert', id, {
+          sql: INSERT_STEP_PG_SQL,
+          params: [id, String(row.workspace_id || 'default'), stepNorm.seq, stepNorm.round, stepNorm.kind, stepNorm.toolName, stepNorm.status, stepNorm.summary, stepNorm.durationMs, cpStr, stepNorm.createdAt],
+        });
+        enqueueSyncOutbox('run_step_progress', id, {
+          sql: 'UPDATE agent_runs SET current_step = ?, current_round = ?, heartbeat_ms = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?',
+          params: [stepNorm.seq, nextRound, nowMs, iso, nowMs, id],
+        });
+      }
 
-    const eventType = String(stepData.eventType || RUN_EVENT_TYPES.STEP);
-    appendRunEvent(id, eventType, { seq: norm.seq, step: norm, runId: id });
+      const eventType = String(stepData.eventType || RUN_EVENT_TYPES.STEP);
+      appendRunEvent(id, eventType, { seq: stepNorm.seq, step: stepNorm, runId: id });
+      return stepNorm;
+    });
+    if (norm) onAfterCommit(() => scheduleOutboxDrain());
     return norm;
   };
 
   const appendStepAsync = async (runId, stepData = {}) => {
     const id = String(runId || '').trim();
     if (!hasPg) return appendStep(id, stepData);
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
+    if (hasPendingOutboxForEntity(id)) {
+      return appendStep(id, stepData);
+    }
     const rows = await pgQuery('SELECT * FROM agent_runs WHERE run_id = ?', [id]);
     const row = rows?.[0];
     if (!row) return null;
@@ -820,23 +1133,23 @@ export function createAgentRunStore({
     const cpStr = stepData.checkpoint ? JSON.stringify(sanitizeCheckpointTokens(stepData.checkpoint)).slice(0, 120_000) : '';
     const nextRound = Math.max(Number(row.current_round || 0), norm.round);
 
-    await pgExec(
-      `INSERT INTO agent_run_steps (run_id, workspace_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, String(row.workspace_id || 'default'), norm.seq, norm.round, norm.kind, norm.toolName, norm.status, norm.summary, norm.durationMs, cpStr, norm.createdAt]
-    );
+    await pgExec(INSERT_STEP_PG_SQL, [
+      id, String(row.workspace_id || 'default'), norm.seq, norm.round, norm.kind, norm.toolName, norm.status, norm.summary, norm.durationMs, cpStr, norm.createdAt,
+    ]);
     await pgExec(
       'UPDATE agent_runs SET current_step = ?, current_round = ?, heartbeat_ms = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?',
       [norm.seq, nextRound, nowMs, iso, nowMs, id]
     );
     try {
-      mirrorRunRowToSqlite({ ...row, current_step: norm.seq, current_round: nextRound, heartbeat_ms: nowMs, updated_at: iso, updated_at_ms: nowMs });
-      sqliteDb
-        .prepare(
-          `INSERT INTO agent_run_steps (run_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(id, norm.seq, norm.round, norm.kind, norm.toolName, norm.status, norm.summary, norm.durationMs, cpStr, norm.createdAt);
+      if (!hasPendingOutboxForEntity(id)) {
+        mirrorRunRowToSqlite({ ...row, current_step: norm.seq, current_round: nextRound, heartbeat_ms: nowMs, updated_at: iso, updated_at_ms: nowMs });
+        sqliteDb
+          .prepare(
+            `INSERT INTO agent_run_steps (run_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(id, norm.seq, norm.round, norm.kind, norm.toolName, norm.status, norm.summary, norm.durationMs, cpStr, norm.createdAt);
+      }
     } catch {}
     const eventType = String(stepData.eventType || RUN_EVENT_TYPES.STEP);
     await appendRunEventAsync(id, eventType, { seq: norm.seq, step: norm, runId: id });
@@ -905,32 +1218,44 @@ export function createAgentRunStore({
 
   const updateRunState = (runId, nextState, patch = {}) => {
     const id = String(runId || '').trim();
-    const row = sqliteDb.prepare('SELECT * FROM agent_runs WHERE run_id = ?').get(id);
-    if (!row) return null;
-    const comp = applyRunStateUpdateFields(row, nextState, patch);
-    if (comp.skip) return serializeRunRow(row);
+    const updated = runSqliteTx(() => {
+      const row = sqliteDb.prepare('SELECT * FROM agent_runs WHERE run_id = ?').get(id);
+      if (!row) return null;
+      const comp = applyRunStateUpdateFields(row, nextState, patch);
+      if (comp.skip) return serializeRunRow(row);
 
-    sqliteDb.prepare(UPDATE_RUN_SQL).run(...comp.params, id);
-    if (hasPg) {
-      void enqueuePgWrite(id, () => pgExec(UPDATE_RUN_SQL, [...comp.params, id])).catch(() => {});
-    }
-
-    const updated = getRun(id);
-    appendRunEvent(
-      id,
-      isTerminalRunState(comp.targetState) ? RUN_EVENT_TYPES.SETTLED : RUN_EVENT_TYPES.STATE,
-      {
-        seq: updated?.currentStep || 0,
-        status: comp.targetState,
-        run: updated,
+      sqliteDb.prepare(UPDATE_RUN_SQL).run(...comp.params, id);
+      if (hasPg) {
+        enqueueSyncOutbox('run_state_update', id, {
+          sql: UPDATE_RUN_SQL,
+          params: [...comp.params, id],
+        });
       }
-    );
+
+      const nextRun = getRun(id);
+      appendRunEvent(
+        id,
+        isTerminalRunState(comp.targetState) ? RUN_EVENT_TYPES.SETTLED : RUN_EVENT_TYPES.STATE,
+        {
+          seq: nextRun?.currentStep || 0,
+          status: comp.targetState,
+          run: nextRun,
+        }
+      );
+      return nextRun;
+    });
+    if (updated) onAfterCommit(() => scheduleOutboxDrain());
     return updated;
   };
 
   const updateRunStateAsync = async (runId, nextState, patch = {}) => {
     const id = String(runId || '').trim();
     if (!hasPg) return updateRunState(id, nextState, patch);
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
+    // Keep FIFO persistency order with any un-flushed outbox writes (e.g., pending artifact_upsert before checkpoint)
+    if (hasAnyPendingOutbox()) {
+      return updateRunState(id, nextState, patch);
+    }
     const rows = await pgQuery('SELECT * FROM agent_runs WHERE run_id = ?', [id]);
     const row = rows?.[0];
     if (!row) return null;
@@ -938,7 +1263,9 @@ export function createAgentRunStore({
     if (comp.skip) return getRunAsync(id);
     await pgExec(UPDATE_RUN_SQL, [...comp.params, id]);
     try {
-      sqliteDb.prepare(UPDATE_RUN_SQL).run(...comp.params, id);
+      if (!hasPendingOutboxForEntity(id)) {
+        sqliteDb.prepare(UPDATE_RUN_SQL).run(...comp.params, id);
+      }
     } catch {}
     const updated = await getRunAsync(id);
     await appendRunEventAsync(
@@ -953,19 +1280,25 @@ export function createAgentRunStore({
     return updated;
   };
 
+  const HEARTBEAT_SQL = "UPDATE agent_runs SET heartbeat_ms = ?, updated_at_ms = ?, updated_at = ? WHERE run_id = ? AND status = 'running'";
+
   const touchHeartbeat = (runId, ts = nowFn()) => {
     const id = String(runId || '').trim();
     if (!isValidAgentRunId(id)) return;
     const iso = new Date(ts).toISOString();
     try {
-      sqliteDb
-        .prepare("UPDATE agent_runs SET heartbeat_ms = ?, updated_at_ms = ?, updated_at = ? WHERE run_id = ? AND status = 'running'")
-        .run(ts, ts, iso, id);
-      if (hasPg) {
-        void enqueuePgWrite(id, () =>
-          pgExec("UPDATE agent_runs SET heartbeat_ms = ?, updated_at_ms = ?, updated_at = ? WHERE run_id = ? AND status = 'running'", [ts, ts, iso, id])
-        ).catch(() => {});
-      }
+      runSqliteTx(() => {
+        const res = sqliteDb.prepare(HEARTBEAT_SQL).run(ts, ts, iso, id);
+        if (hasPg && Number(res?.changes || 0) > 0) {
+          enqueueSyncOutbox(
+            'run_heartbeat',
+            id,
+            { sql: HEARTBEAT_SQL, params: [ts, ts, iso, id] },
+            { coalesceOpType: 'run_heartbeat' }
+          );
+        }
+      });
+      onAfterCommit(() => scheduleOutboxDrain());
     } catch {}
   };
 
@@ -994,10 +1327,14 @@ export function createAgentRunStore({
     }
   };
 
+  const hasValidCheckpointShape = cp =>
+    Boolean(cp && typeof cp === 'object' && (Array.isArray(cp.loopContents) || Boolean(cp.ropeRootHash)));
+
   const reapStaleRuns = ({
     staleMs = DEFAULT_STALE_HEARTBEAT_MS,
     forceOrphaned = false,
     isInMemoryActiveFn = null,
+    resolveFallbackCheckpointFn = null,
   } = {}) => {
     const nowMs = nowFn();
     const rows = sqliteDb
@@ -1013,16 +1350,29 @@ export function createAgentRunStore({
         staleMs,
       });
       if (!stale) continue;
-      const cp = safeParseJson(row.checkpoint_json, null);
-      if (cp && typeof cp === 'object' && (Array.isArray(cp.loopContents) || Boolean(cp.ropeRootHash))) {
+      let cp = safeParseJson(row.checkpoint_json, null);
+      let usedFallback = false;
+      if (!hasValidCheckpointShape(cp) && typeof resolveFallbackCheckpointFn === 'function') {
+        try {
+          const fallbackCp = resolveFallbackCheckpointFn(row);
+          if (hasValidCheckpointShape(fallbackCp)) {
+            cp = fallbackCp;
+            usedFallback = true;
+          }
+        } catch {}
+      }
+      if (hasValidCheckpointShape(cp)) {
         appendStep(row.run_id, {
-          round: Number(row.current_round || 0),
+          round: Number(cp.round || row.current_round || 0),
           kind: 'reaper',
           toolName: 'crash_recovery',
           status: 'paused_resumable',
-          summary: 'Recovered interrupted run from last checkpoint; queued for auto-resume.',
+          summary: usedFallback
+            ? 'Recovered interrupted run from companion job checkpoint; queued for auto-resume.'
+            : 'Recovered interrupted run from last checkpoint; queued for auto-resume.',
         });
         const updated = updateRunState(row.run_id, 'paused_resumable', {
+          ...(usedFallback ? { checkpoint: cp, currentRound: Number(cp.round || row.current_round || 0) } : {}),
           error: 'Interrupted prior to completion; resumable from last checkpoint.',
           pendingToolAction: null,
         });
@@ -1052,10 +1402,16 @@ export function createAgentRunStore({
     staleMs = DEFAULT_STALE_HEARTBEAT_MS,
     forceOrphaned = false,
     isInMemoryActiveFn = null,
+    resolveFallbackCheckpointFn = null,
   } = {}) => {
-    if (!hasPg) return reapStaleRuns({ staleMs, forceOrphaned, isInMemoryActiveFn });
+    if (hasPg) {
+      await ensureOutboxDrainedForAsync({ retryFailed: true });
+    }
     const nowMs = nowFn();
-    const rows = await pgQuery("SELECT * FROM agent_runs WHERE status = 'running' ORDER BY updated_at_ms ASC LIMIT 100");
+    const useLocalFallback = !hasPg || hasAnyPendingOutbox();
+    const rows = useLocalFallback
+      ? sqliteDb.prepare("SELECT * FROM agent_runs WHERE status = 'running' ORDER BY updated_at_ms ASC LIMIT 100").all()
+      : await pgQuery("SELECT * FROM agent_runs WHERE status = 'running' ORDER BY updated_at_ms ASC LIMIT 100");
     const reaped = [];
     for (const row of rows) {
       if (isInMemoryActiveFn && isInMemoryActiveFn(row)) continue;
@@ -1066,33 +1422,62 @@ export function createAgentRunStore({
         staleMs,
       });
       if (!stale) continue;
-      const cp = safeParseJson(row.checkpoint_json, null);
-      if (cp && typeof cp === 'object' && (Array.isArray(cp.loopContents) || Boolean(cp.ropeRootHash))) {
-        await appendStepAsync(row.run_id, {
-          round: Number(row.current_round || 0),
+      let cp = safeParseJson(row.checkpoint_json, null);
+      let usedFallback = false;
+      if (!hasValidCheckpointShape(cp) && typeof resolveFallbackCheckpointFn === 'function') {
+        try {
+          const fallbackCp = await Promise.resolve(resolveFallbackCheckpointFn(row));
+          if (hasValidCheckpointShape(fallbackCp)) {
+            cp = fallbackCp;
+            usedFallback = true;
+          }
+        } catch {}
+      }
+      if (hasValidCheckpointShape(cp)) {
+        const stepData = {
+          round: Number(cp.round || row.current_round || 0),
           kind: 'reaper',
           toolName: 'crash_recovery',
           status: 'paused_resumable',
-          summary: 'Recovered interrupted run from last checkpoint; queued for auto-resume.',
-        });
-        const updated = await updateRunStateAsync(row.run_id, 'paused_resumable', {
+          summary: usedFallback
+            ? 'Recovered interrupted run from companion job checkpoint; queued for auto-resume.'
+            : 'Recovered interrupted run from last checkpoint; queued for auto-resume.',
+        };
+        const patch = {
+          ...(usedFallback ? { checkpoint: cp, currentRound: Number(cp.round || row.current_round || 0) } : {}),
           error: 'Interrupted prior to completion; resumable from last checkpoint.',
           pendingToolAction: null,
-        });
-        if (updated) reaped.push(updated);
+        };
+        if (useLocalFallback || hasAnyPendingOutbox()) {
+          appendStep(row.run_id, stepData);
+          const updated = updateRunState(row.run_id, 'paused_resumable', patch);
+          if (updated) reaped.push(updated);
+        } else {
+          await appendStepAsync(row.run_id, stepData);
+          const updated = await updateRunStateAsync(row.run_id, 'paused_resumable', patch);
+          if (updated) reaped.push(updated);
+        }
       } else {
-        await appendStepAsync(row.run_id, {
+        const stepData = {
           round: Number(row.current_round || 0),
           kind: 'reaper',
           toolName: 'crash_recovery',
           status: 'failed',
           summary: 'Interrupted before any round checkpoint could be persisted.',
-        });
-        const updated = await updateRunStateAsync(row.run_id, 'failed', {
+        };
+        const patch = {
           error: 'Interrupted before any round checkpoint was saved.',
           pendingToolAction: null,
-        });
-        if (updated) reaped.push(updated);
+        };
+        if (useLocalFallback || hasAnyPendingOutbox()) {
+          appendStep(row.run_id, stepData);
+          const updated = updateRunState(row.run_id, 'failed', patch);
+          if (updated) reaped.push(updated);
+        } else {
+          await appendStepAsync(row.run_id, stepData);
+          const updated = await updateRunStateAsync(row.run_id, 'failed', patch);
+          if (updated) reaped.push(updated);
+        }
       }
     }
     return {
@@ -1116,6 +1501,10 @@ export function createAgentRunStore({
 
   const selectNextRunnableAsync = async ({ maxConcurrent = DEFAULT_MAX_CONCURRENT_RUNS } = {}) => {
     if (!hasPg) return selectNextRunnable({ maxConcurrent });
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
+    if (hasAnyPendingOutbox()) {
+      return selectNextRunnable({ maxConcurrent });
+    }
     const candidateRows = await pgQuery(
       `SELECT * FROM agent_runs
        WHERE status IN ('running', 'paused_resumable', 'queued')
@@ -1129,29 +1518,42 @@ export function createAgentRunStore({
   const claimRunAsync = async (runId, expectedStatuses = ['queued', 'paused_resumable', 'waiting_approval']) => {
     const id = String(runId || '').trim();
     if (!isValidAgentRunId(id)) return null;
+    const statuses =
+      Array.isArray(expectedStatuses) && expectedStatuses.length
+        ? expectedStatuses
+        : ['queued', 'paused_resumable', 'waiting_approval'];
     if (!hasPg) {
-      const cur = getRun(id);
-      if (!cur || !expectedStatuses.includes(cur.status)) return null;
-      return updateRunState(id, 'running');
+      return runSqliteTx(() => {
+        const row = sqliteDb.prepare('SELECT status FROM agent_runs WHERE run_id = ?').get(id);
+        if (!row || !statuses.includes(normalizeRunState(row.status))) return null;
+        return updateRunState(id, 'running');
+      });
+    }
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
+    if (hasAnyPendingOutbox()) {
+      return runSqliteTx(() => {
+        const row = sqliteDb.prepare('SELECT status FROM agent_runs WHERE run_id = ?').get(id);
+        if (!row || !statuses.includes(normalizeRunState(row.status))) return null;
+        return updateRunState(id, 'running');
+      });
     }
     const nowMs = nowFn();
     const iso = new Date(nowMs).toISOString();
-    const ph = expectedStatuses.map(() => '?').join(', ');
+    const ph = statuses.map(() => '?').join(', ');
     const rows = await pgQuery(
       `UPDATE agent_runs
        SET status = 'running', heartbeat_ms = ?, updated_at = ?, updated_at_ms = ?
        WHERE run_id = ? AND status IN (${ph})
        RETURNING *`,
-      [nowMs, iso, nowMs, id, ...expectedStatuses]
+      [nowMs, iso, nowMs, id, ...statuses]
     );
     const row = rows?.[0];
     if (!row) return null;
-    mirrorRunRowToSqlite(row);
+    if (!hasPendingOutboxForEntity(id)) {
+      mirrorRunRowToSqlite(row);
+    }
     return getRunAsync(id);
   };
-
-  const shouldUseRemoteObjectStore = () =>
-    Boolean(objectStore && typeof objectStore.putObject === 'function' && objectStore.mode && objectStore.mode !== 'local_disk');
 
   const saveArtifact = ({
     artifactId = '',
@@ -1165,61 +1567,67 @@ export function createAgentRunStore({
       ? String(artifactId).trim()
       : `art-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const cleanRunId = String(runId || '').trim();
-    const runRow = cleanRunId ? sqliteDb.prepare('SELECT workspace_id FROM agent_runs WHERE run_id = ?').get(cleanRunId) : null;
-    const cleanWs = String(workspaceId || runRow?.workspace_id || 'default').slice(0, 48) || 'default';
     const body = String(content ?? '');
     const nowMs = nowFn();
     const iso = new Date(nowMs).toISOString();
     const cleanTool = String(toolName || '').slice(0, 120);
     const cleanRound = Math.max(0, Number(round) || 0);
     const byteLen = Buffer.byteLength(body, 'utf8');
-    const objectKey = shouldUseRemoteObjectStore()
-      ? `tenants/${cleanWs}/run-artifacts/${cleanRunId || 'orphan'}/${id}.txt`
-      : '';
+    const remoteObj = shouldUseRemoteObjectStore();
 
-    sqliteDb
-      .prepare(
-        `INSERT INTO run_artifacts (artifact_id, run_id, workspace_id, tool_name, round, content, object_key, byte_length, created_at, updated_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(artifact_id) DO UPDATE SET
-           content = excluded.content,
-           object_key = excluded.object_key,
-           byte_length = excluded.byte_length,
-           updated_at_ms = excluded.updated_at_ms`
-      )
-      .run(id, cleanRunId, cleanWs, cleanTool, cleanRound, body, objectKey, byteLen, iso, nowMs);
+    const outObj = runSqliteTx(() => {
+      const runRow = cleanRunId ? sqliteDb.prepare('SELECT workspace_id FROM agent_runs WHERE run_id = ?').get(cleanRunId) : null;
+      const cleanWs = String(workspaceId || runRow?.workspace_id || 'default').slice(0, 48) || 'default';
+      const objectKey = remoteObj
+        ? `tenants/${cleanWs}/run-artifacts/${cleanRunId || 'orphan'}/${id}.txt`
+        : '';
 
-    if (hasPg || shouldUseRemoteObjectStore()) {
-      void enqueuePgWrite(`art:${id}`, async () => {
-        if (shouldUseRemoteObjectStore()) {
-          await objectStore.putObject(cleanWs, 'run-artifacts', `${cleanRunId || 'orphan'}/${id}.txt`, Buffer.from(body, 'utf8'), 'text/plain; charset=utf-8');
-        }
-        if (hasPg) {
-          const pgBody = objectKey ? '' : body;
-          await pgExec(
-            `INSERT INTO run_artifacts (artifact_id, run_id, workspace_id, tool_name, round, content, object_key, byte_length, created_at, updated_at_ms)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(artifact_id) DO UPDATE SET
-               content = excluded.content,
-               object_key = excluded.object_key,
-               byte_length = excluded.byte_length,
-               updated_at_ms = excluded.updated_at_ms`,
-            [id, cleanRunId, cleanWs, cleanTool, cleanRound, pgBody, objectKey, byteLen, iso, nowMs]
-          );
-        }
-      }).catch(() => {});
-    }
+      sqliteDb
+        .prepare(
+          `INSERT INTO run_artifacts (artifact_id, run_id, workspace_id, tool_name, round, content, object_key, byte_length, created_at, updated_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(artifact_id) DO UPDATE SET
+             content = excluded.content,
+             object_key = excluded.object_key,
+             byte_length = excluded.byte_length,
+             updated_at_ms = excluded.updated_at_ms`
+        )
+        .run(id, cleanRunId, cleanWs, cleanTool, cleanRound, body, objectKey, byteLen, iso, nowMs);
 
-    return {
-      ok: true,
-      artifactId: id,
-      runId: cleanRunId,
-      toolName: cleanTool,
-      round: cleanRound,
-      byteLength: byteLen,
-      objectKey,
-      createdAt: iso,
-    };
+      if (hasPg || remoteObj) {
+        enqueueSyncOutbox(
+          'artifact_upsert',
+          `art:${id}`,
+          {
+            artifactId: id,
+            runId: cleanRunId,
+            workspaceId: cleanWs,
+            toolName: cleanTool,
+            round: cleanRound,
+            body,
+            objectKey,
+            byteLen,
+            iso,
+            updatedAtMs: nowMs,
+          },
+          { coalesceOpType: 'artifact_upsert' }
+        );
+      }
+
+      return {
+        ok: true,
+        artifactId: id,
+        runId: cleanRunId,
+        toolName: cleanTool,
+        round: cleanRound,
+        byteLength: byteLen,
+        objectKey,
+        createdAt: iso,
+      };
+    });
+
+    onAfterCommit(() => scheduleOutboxDrain());
+    return outObj;
   };
 
   const saveArtifactAsync = async ({
@@ -1340,6 +1748,11 @@ export function createAgentRunStore({
     if (!hasPg && !shouldUseRemoteObjectStore()) {
       return getArtifact(id, { runId, offsetChars, maxChars });
     }
+    await ensureOutboxDrainedForAsync({ retryFailed: true });
+    if (hasPendingOutboxForEntity(`art:${id}`)) {
+      const localArt = getArtifact(id, { runId, offsetChars, maxChars });
+      if (localArt?.ok) return localArt;
+    }
     let row = null;
     if (hasPg) {
       const rows = runId
@@ -1367,15 +1780,23 @@ export function createAgentRunStore({
       }
     }
     if (!row) {
+      if (hasPendingOutboxForEntity(`art:${id}`)) {
+        return getArtifact(id, { runId, offsetChars, maxChars });
+      }
       return { ok: false, error: `Artifact "${id}" not found.` };
     }
     let full = String(row.content || '');
     if (!full && row.object_key && objectStore && typeof objectStore.getObject === 'function') {
       const cleanWs = String(row.workspace_id || 'default');
       const obj = await objectStore.getObject(cleanWs, 'run-artifacts', `${row.run_id || 'orphan'}/${row.artifact_id}.txt`).catch(() => null);
-      if (obj?.buffer) {
-        full = obj.buffer.toString('utf8');
+      const rawBytes = obj?.bytes || obj?.buffer || null;
+      if (rawBytes) {
+        full = Buffer.isBuffer(rawBytes) ? rawBytes.toString('utf8') : Buffer.from(rawBytes).toString('utf8');
       }
+    }
+    if (!full && hasPendingOutboxForEntity(`art:${id}`)) {
+      const localArt = getArtifact(id, { runId, offsetChars, maxChars });
+      if (localArt?.ok) return localArt;
     }
     return sliceArtifactRow(row, full, { offsetChars, maxChars });
   };
@@ -1400,11 +1821,12 @@ export function createAgentRunStore({
     const id = String(runId || '').trim();
     if (!isValidAgentRunId(id)) return [];
     if (!hasPg) return listArtifacts(id);
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
     const rows = await pgQuery(
       'SELECT artifact_id, run_id, tool_name, round, byte_length, created_at FROM run_artifacts WHERE run_id = ? ORDER BY updated_at_ms ASC',
       [id]
     );
-    return rows.map(r => ({
+    const out = rows.map(r => ({
       artifactId: r.artifact_id,
       runId: r.run_id,
       toolName: r.tool_name || '',
@@ -1412,6 +1834,15 @@ export function createAgentRunStore({
       byteLength: Number(r.byte_length || 0),
       createdAt: r.created_at,
     }));
+    if (hasAnyPendingOutbox()) {
+      const seen = new Set(out.map(a => a.artifactId));
+      for (const localArt of listArtifacts(id)) {
+        if (!seen.has(localArt.artifactId) && hasPendingOutboxForEntity(`art:${localArt.artifactId}`)) {
+          out.push(localArt);
+        }
+      }
+    }
+    return out;
   };
 
   const getRuntimeKv = kvKey => {
@@ -1437,33 +1868,30 @@ export function createAgentRunStore({
     }
   };
 
+  const UPSERT_KV_SQL = `INSERT INTO runtime_kv_state (kv_key, value_json, updated_at_ms)
+     VALUES (?, ?, ?)
+     ON CONFLICT(kv_key) DO UPDATE SET
+       value_json = excluded.value_json,
+       updated_at_ms = excluded.updated_at_ms`;
+
   const setRuntimeKv = (kvKey, valueObj) => {
     const key = String(kvKey || '').trim();
     if (!key) return;
     const json = JSON.stringify(valueObj ?? null);
     const ts = nowFn();
     try {
-      sqliteDb
-        .prepare(
-          `INSERT INTO runtime_kv_state (kv_key, value_json, updated_at_ms)
-           VALUES (?, ?, ?)
-           ON CONFLICT(kv_key) DO UPDATE SET
-             value_json = excluded.value_json,
-             updated_at_ms = excluded.updated_at_ms`
-        )
-        .run(key, json, ts);
-      if (hasPg) {
-        void enqueuePgWrite(`kv:${key}`, () =>
-          pgExec(
-            `INSERT INTO runtime_kv_state (kv_key, value_json, updated_at_ms)
-             VALUES (?, ?, ?)
-             ON CONFLICT(kv_key) DO UPDATE SET
-               value_json = excluded.value_json,
-               updated_at_ms = excluded.updated_at_ms`,
-            [key, json, ts]
-          )
-        ).catch(() => {});
-      }
+      runSqliteTx(() => {
+        sqliteDb.prepare(UPSERT_KV_SQL).run(key, json, ts);
+        if (hasPg) {
+          enqueueSyncOutbox(
+            'runtime_kv_upsert',
+            `kv:${key}`,
+            { sql: UPSERT_KV_SQL, params: [key, json, ts] },
+            { coalesceOpType: 'runtime_kv_upsert' }
+          );
+        }
+      });
+      onAfterCommit(() => scheduleOutboxDrain());
     } catch {}
   };
 
@@ -1606,20 +2034,26 @@ export function createAgentRunStore({
   };
 
   const cancelRun = runId => {
-    const run = getRun(runId);
-    if (!run || isTerminalRunState(run.status)) return run;
-    appendStep(run.runId, {
-      kind: 'system',
-      round: run.currentRound,
-      toolName: 'cancel',
-      status: 'cancelled',
-      summary: 'Run cancelled by user.',
+    const result = runSqliteTx(() => {
+      const run = getRun(runId);
+      if (!run || isTerminalRunState(run.status)) return run;
+      appendStep(run.runId, {
+        kind: 'system',
+        round: run.currentRound,
+        toolName: 'cancel',
+        status: 'cancelled',
+        summary: 'Run cancelled by user.',
+      });
+      return updateRunState(run.runId, 'cancelled', { pendingToolAction: null, queuedPayload: null });
     });
-    return updateRunState(run.runId, 'cancelled', { pendingToolAction: null, queuedPayload: null });
+    onAfterCommit(() => scheduleOutboxDrain());
+    return result;
   };
 
   const cancelRunAsync = async runId => {
     if (!hasPg) return cancelRun(runId);
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
+    if (hasAnyPendingOutbox()) return cancelRun(runId);
     const run = await getRunAsync(runId);
     if (!run || isTerminalRunState(run.status)) return run;
     await appendStepAsync(run.runId, {
@@ -1666,12 +2100,20 @@ export function createAgentRunStore({
   };
 
   const init = async () => {
-    if (!hasPg) return;
+    if (!hasPg && !shouldUseRemoteObjectStore()) return;
     try {
+      // KDB/FlintKV crash recovery: flush any durable SQLite outbox entries to PG
+      // BEFORE reading PG state back into SQLite so local committed writes never disappear.
+      await drainPgOutbox({ retryFailed: true });
+      if (!hasPg) return;
       const maxRow = await pgQuery('SELECT COALESCE(MAX(queue_seq), 0) AS m FROM agent_runs');
       queueSeqCounter = Math.max(queueSeqCounter, Number(maxRow?.[0]?.m || 0));
       const kvRows = await pgQuery('SELECT kv_key, value_json, updated_at_ms FROM runtime_kv_state');
       for (const r of kvRows) {
+        const hasPendingKv = sqliteDb
+          .prepare('SELECT 1 FROM pg_sync_outbox WHERE entity_key = ? LIMIT 1')
+          .get(`kv:${r.kv_key}`);
+        if (hasPendingKv) continue;
         try {
           sqliteDb
             .prepare(
@@ -1686,12 +2128,17 @@ export function createAgentRunStore({
       }
       const recentRuns = await pgQuery('SELECT * FROM agent_runs ORDER BY updated_at_ms DESC LIMIT ?', [Math.min(200, effectiveMaxRuns)]);
       for (const r of recentRuns) {
+        const hasPendingRun = sqliteDb
+          .prepare('SELECT 1 FROM pg_sync_outbox WHERE entity_key = ? LIMIT 1')
+          .get(r.run_id);
+        if (hasPendingRun) continue;
         mirrorRunRowToSqlite(r);
       }
     } catch {}
   };
 
   const close = () => {
+    storeClosed = true;
     if (!db && sqliteDb) {
       try { sqliteDb.close(); } catch {}
     }
@@ -1701,6 +2148,8 @@ export function createAgentRunStore({
     isPg: hasPg,
     init,
     flushPendingWrites,
+    replayPgOutbox: () => drainPgOutbox({ retryFailed: true }),
+    getOutboxStats,
     createRun,
     createRunAsync,
     getRun,
