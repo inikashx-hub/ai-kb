@@ -1,111 +1,119 @@
-# Subject Pack: distilled-kb-patterns (Part 7/11 · Oldest-First)
+# Subject Pack: distilled-kb-patterns (Part 7/14 · Oldest-First)
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch17-art-culture-heritage-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Festivals, Fairs, Folk Dances & Performing Arts — 33… | Q2: UNESCO Recognitions, World Heritage &… | Q3: GI Tags, Traditional Handicrafts & Cultural Symbols… | Q4: Museums, Libraries & Cultural Initiatives — 11 Qs… | Q5: Historical Reform Movements, Organizations &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Current-Triggered Static" Trap (Especially SBI… | Q2: Ordinal & Numerical Precision Traps: | Q3: The Post-2019 UT Reorganization Trap (Hemis Festival): | Q4: Cluster Confusion Across Adjacent States: | Q5: Cutoff-Date Trap on Classical Languages & Lists: | Q5: High-Yield Revision Checklist -->
+## FILE: `distilled/kb/document-bf3fcd-ch07-summits-conferences-events-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: International Summit Venues & Future Hosts — 46 Qs… | Q2: National/Domestic Events, Conferences & Indian Host… | Q3: Personalities, Chief Guests, Chairs & Attendees — 7… | Q4: Diplomatic Visits, Presidency & Bilateral Dialogues… | Q5: Conceptual, Format-Based & Global Initiatives — 6 Qs… | Q6: Summit & Event Themes — 3 Qs (3.4%) | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The Sub-Summit vs. Main Summit Trap: | Q2: The City-Over-Country Precision Trap: | Q3: The Forward-Looking / Rotating Host Trap: | Q4: The "Inaugural / First-Ever" Magnet: | Q5: Geographic Clustering & Elimination: | Q5: High-Yield Revision Checklist -->
 
-# Pattern Analysis: 17. Art, Culture & Heritage (document)
-
----
+# Pattern Analysis: 7. Summits, Conferences & Events (document)
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-Across **88 questions** spanning 2019–2026, Art, Culture & Heritage is a steady, medium-weight General Awareness chapter, averaging **9–11 questions per year** across major banking and insurance mains exams (excluding the pandemic-disrupted 2020 cycle).
+Across 2019–2026, this chapter accounts for **88 questions**, making it a staple of General Awareness sections across Banking, Insurance, and Regulatory Body Mains exams.
 
-| Year | Total Qs | Share (%) | Dominant Thematic Focus |
-| :--- | :---: | :---: | :--- |
-| **2026** | 10 | 11.4% | UNESCO milestones (Q1, Q4, Q9), WHIS (Q3), new museums (Q2), state GI/festivals (Q5–Q7), static heritage (Q8, Q10) |
-| **2025** | 8 | 9.1% | GI-tagged crafts (Q11, Q13–Q14, Q16), manuscript heritage (Q17–Q18), landmark infrastructure (Q15), music-tech (Q12) |
-| **2024** | 9 | 10.2% | Regional festivals & folk dances (Q20–Q21, Q23–Q24), tribal crafts (Q19), GI rules (Q25), temple style & languages (Q26–Q27) |
-| **2023** | 10 | 11.4% | UNESCO 42nd site (Q30), GI/regional crafts (Q29, Q31, Q34), cinema/awards (Q35, Q37), statues & parades (Q32–Q33) |
-| **2022** | 9 | 10.2% | Static historical reformers/institutions (Q38–Q40), festivals (Q42, Q44, Q46), libraries/monuments (Q41, Q43, Q45) |
-| **2021** | 11 | 12.5% | Regional festivals (Q52, Q54–Q55), cinema (Q47, Q56), GI exports (Q53), static museums/architects/music (Q49–Q51, Q57) |
-| **2020** | 4 | 4.5% | Pure static GK: dances (Q61), festivals (Q58), museums (Q60), World Heritage City (Q59) |
-| **2019** | 27 | 30.7% | High volume across ESIC/LIC/RBI/Banking: classical musicians (Q67, Q69), Jaipur UNESCO (Q64, Q86, Q88), museums/festivals (Q62, Q73–Q76, Q81, Q83, Q85, Q87) |
-| **Total** | **88** | **100%** | **Shift from pure Static GK (2019–2022) to "Current-Triggered Static" & GI/UNESCO precision (2023–2026)** |
+| Year | Q# Range | Question Count | Share of Chapter | Dominant Focus |
+| :--- | :--- | :---: | :---: | :--- |
+| **2026** | Q1–Q2 | 2 | 2.3% | Niche inaugural summits (Space) & BRICS city+theme |
+| **2025** | Q3–Q8 | 6 | 6.8% | WEF theme, G20, IEC, AIBD leadership, Green/Maritime events |
+| **2024** | Q9–Q14 | 6 | 6.8% | 1st Nuclear Summit, ICC, Raisina Dialogue, G20 Sherpa, WEF static |
+| **2023** | Q15–Q22 | 8 | 9.1% | COP28/COP29, BRICS Chair, 2+2 Dialogues, Biofuels Alliance, WCOA |
+| **2022** | Q23–Q27 | 5 | 5.7% | G7, ASEM, SCO Cultural Capital, World Spice Congress, River Comm. |
+| **2021** | Q28–Q30 | 3 | 3.4% | G20 future host/theme, IFFI Jury Head |
+| **2020** | Q31–Q34 | 4 | 4.5% | Indian Science Congress, Book Fair theme, 2+2 format, Inauguration |
+| **2019** | Q35–Q88 | 54 | 61.4% | Heavy volume of G20, BRICS, SCO, UN Climate, Republic Day, Trade Fairs |
 
-**Key Structural Shift (2019–2026):**
-* **2019–2022:** Heavy reliance on textbook Static GK—classical instrument exponents (Q49, Q67, Q69), freedom-era reformers/founders (Q38–Q40, Q70), and standard monuments/museums (Q50–Q51, Q57, Q60, Q66).
-* **2023–2026:** The examiner shifted sharply toward **Current-Triggered Static** and **Policy/Registry-Linked Culture**. Rather than asking random static trivia, recent papers anchor questions to recent UNESCO inscriptions (Q1, Q9–Q10, Q18, Q30), Creative Cities (Q4), GI-tagged regional crafts (Q6, Q11, Q13–Q14, Q16, Q25, Q34), and newly inaugurated cultural infrastructure/initiatives (Q2, Q15, Q17).
+**Key Longitudinal Shifts (2019 vs. 2022–2026):**
+* **From Broad Volume to Surgical Depth:** In 2019, exams asked repetitive, direct venue questions for the same flagship events (e.g., G20 Osaka/Riyadh appeared in Q47, Q48, Q49, Q53, Q60, Q72; BRICS Brazil in Q54, Q62, Q66, Q85). From 2022 onward, repetition dropped sharply, and examiners shifted to single, high-specificity questions.
+* **Rise of Sectoral & First-Edition Summits:** Recent papers target specialized summits over generic ones—e.g., *Inaugural International Space Summit 2026* (Q1), *1st Nuclear Energy Summit 2024* (Q10), *89th IEC General Meeting* (Q8), and *21st World Congress of Accountants* (Q22).
+* **Shift from "Which Country?" to "Which City / Theme / Role?":** While 2019–2020 frequently accepted country-level answers (Q53, Q54, Q63, Q64), 2022–2026 PO and Clerk Mains increasingly embed the country or theme in the stem and demand the exact city (Q2, Q23, Q27) or institutional role (Q7, Q13, Q15).
 
 ---
 
 ## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
 
-Every question in the 88-question set maps cleanly into five distinct examiner archetypes:
+Every question in the 88-question dataset maps cleanly to one of six examiner archetypes:
 
-### 1. Festivals, Fairs, Folk Dances & Performing Arts — **33 Qs (37.5%)**
-* **Regional Festivals & Fairs (19 Qs):** Q5, Q7, Q20, Q21, Q24, Q42, Q44, Q46, Q48, Q52, Q54, Q55, Q58, Q73, Q74, Q75, Q81, Q83, Q87.
-* **Folk & Classical Dances (5 Qs):** Q23 (*Bidesia* – Bihar), Q61 (*Garba/Dandiya* – Gujarat), Q72 (*Fugdi* – Goa), Q78 (*Bagurumba* – Assam), Q84 (*Kuchipudi* – Andhra Pradesh).
-* **Classical Music & Modern Collaborations (4 Qs):** Q12 (A.R. Rahman – *Secret Mountain*), Q49 (Ustad Rais Khan – Sitar), Q67 (Bhajan Sopori – Santoor), Q69 (Amjad Ali Khan – Sarod).
-* **Cinema & Film Awards (5 Qs):** Q35 (*2018* – Malayalam), Q37 (IFFI Golden Peacock – ₹40 lakh), Q47 (Irrfan Khan's *The Warrior*), Q56 (*Marakkar* – Malayalam), Q79 (*Gully Boy* – Zoya Akhtar).
+1. **International Summit Venues & Future Hosts — 46 Qs (52.3%)**
+   * *Cite:* Q1, Q2, Q3, Q6, Q8, Q9, Q10, Q12, Q17, Q18, Q20, Q23, Q27, Q29, Q35, Q36, Q38, Q39, Q41, Q42, Q44, Q45, Q46, Q47, Q48, Q49, Q53, Q54, Q55, Q57, Q58, Q60, Q62, Q63, Q64, Q66, Q67, Q68, Q70, Q71, Q72, Q77, Q78, Q82, Q85, Q87.
+   * *Pattern:* Over half the chapter tests "Where was/will X be held?" Dominated by **G20** (10 Qs), **BRICS** (8 Qs), **UN/COP Climate Summits** (6 Qs), **SCO** (3 Qs), **WEF** (2 Qs), and **G7** (2 Qs).
 
-### 2. UNESCO Recognitions, World Heritage & Monuments/Statues — **26 Qs (29.5%)**
-* **UNESCO Sites, Cities, Registers & WHIS (11 Qs):** Q1 & Q9 (45th site – Sarnath), Q3 (Parichha Dam WHIS – UP), Q4 (Lucknow – Creative City of Gastronomy), Q18 (Bhagavad Gita & Natyashastra – Memory of the World Register), Q30 (42nd site – Hoysalas), Q59 (Ahmedabad – 1st Heritage City), Q64, Q86 & Q88 (Jaipur – 2nd Heritage City), Q71 (Hyderabad – UCCN).
-* **Monuments, Temples, Statues & Landmarks (15 Qs):** Q8 (Florence – Italy), Q10 (Dhamek Stupa – Sarnath), Q15 (77m sea glass bridge – Kanyakumari), Q26 (Ayodhya Ram Mandir – Nagara style), Q33 (122-ft polo statue – Manipur), Q36 (Kumbhalgarh – Rajasthan), Q43 (Bibi-ka-Maqbara – Maharashtra), Q45 (M. Karunanidhi statue), Q51 (Angkor Wat – Cambodia), Q57 (Parliament House – Lutyens & Baker), Q63 (Lord Ram statue – Ayodhya), Q65 (Chennai Central renamed MGR), Q66 (Hawa Mahal – Jaipur), Q77 (Arun Jaitley Stadium), Q82 (Buddhist circuit – Nepal).
+2. **National/Domestic Events, Conferences & Indian Host Cities — 20 Qs (22.7%)**
+   * *Cite:* Q4, Q24, Q25, Q31, Q34, Q37, Q40, Q43, Q50, Q52, Q56, Q61, Q74, Q75, Q76, Q79, Q80, Q81, Q83, Q88.
+   * *Pattern:* Tests Indian host cities/states for national congresses, trade fairs, festivals, and global events hosted in India (e.g., *Maritime Week* in Mumbai Q4, *14th World Spice Congress* in Navi Mumbai Q25, *SCO Cultural Capital* Varanasi Q24, *10th National Science Film Festival* in Tripura Q88).
+   * *(Note: Combined Venue/Host questions across Archetypes 1 & 2 = **66 Qs / 75.0%**.)*
 
-### 3. GI Tags, Traditional Handicrafts & Cultural Symbols — **12 Qs (13.6%)**
-* **GI-Tagged Products & Regulations (8 Qs):** Q6 (Arani Silk – TN), Q11 (Pochampalli Ikat – Telangana), Q13 (Bidriware – Karnataka), Q14 (Kasuti embroidery – Karnataka), Q16 (Patola – Gujarat), Q25 (Statement Qs on GI Tag rules), Q34 (Kishtwar Saffron – J&K), Q53 (Jalgaon banana GI export to Dubai).
-* **Tribal Crafts, Calligraphy & National Symbols (4 Qs):** Q19 (Karthumbi umbrella – Kerala), Q28 (Indian National Flag materials), Q29 (Mana village Bhojpatra calligraphy), Q31 (Longpi pottery – Manipur).
+3. **Personalities, Chief Guests, Chairs & Attendees — 7 Qs (8.0%)**
+   * *Cite:* Q13, Q21, Q22, Q28, Q51, Q69, Q84.
+   * *Pattern:* Tests summit chairs (Xi Jinping at 14th BRICS Q21), Chief Guests (Om Birla at WCOA Q22; Cyril Ramaphosa at Republic Day Q51, Q69), jury heads (Pablo Cesar at 51st IFFI Q28), Union Minister representation (Piyush Goyal at G20 Trade Ministerial Q84), and negative Sherpa identification (Q13).
 
-### 4. Museums, Libraries & Cultural Initiatives — **11 Qs (12.5%)**
-* **Museums & Libraries (7 Qs):** Q2 (Shabdalok – Alipore, Kolkata), Q41 (Khuda Bakhsh Oriental Library – Bihar), Q50 (Nehru Memorial Museum & Library – New Delhi), Q60 (Indian Museum – Kolkata), Q62 (India's 1st Dinosaur museum – Gujarat), Q76 & Q85 (National Museum of Indian Cinema / 1st Film Museum – Mumbai).
-* **Preservation, Languages & National Events (4 Qs):** Q17 (*Gyaan Bharatam* manuscript initiative), Q27 (Classical languages exclusion), Q32 (Republic Day 2023 tableau 3rd prize – UP), Q80 (UNESCO 550th anniversary anthology – Guru Nanak Devji).
+4. **Diplomatic Visits, Presidency & Bilateral Dialogues — 6 Qs (6.8%)**
+   * *Cite:* Q7, Q19, Q59, Q65, Q73, Q86.
+   * *Pattern:* Tracks India's leadership elections (AIBD Executive Board Chair Q7; UNCCD Presidency Q73), 2+2 Dialogue partners (US & Australia Q19), and high-level bilateral visits (Q59, Q65, Q86).
 
-### 5. Historical Reform Movements, Organizations & Personalities — **6 Qs (6.8%)**
-* Q22 (*Tattvabodhini Sabha* – Debendranath Tagore), Q38 (East India Association – Dadabhai Naoroji), Q39 (IIM Ahmedabad founder – Vikram Sarabhai), Q40 (Wardha education system – Mahatma Gandhi), Q68 (Jallianwala Bagh 100th anniversary), Q70 (Chipko Movement).
+5. **Conceptual, Format-Based & Global Initiatives — 6 Qs (6.8%)**
+   * *Cite:* Q11, Q14, Q15, Q16, Q26, Q33.
+   * *Pattern:* Tests *what* a forum does (Raisina Dialogue Q11), India-led alliances (Global Biofuels Alliance after ISA & CDRI Q15), static equivalence (Davos = WEF Q14), ministerial composition (MEA + Defence in 2+2 Q33), and bilateral commissions/COP26 (Q16, Q26).
+
+6. **Summit & Event Themes — 3 Qs (3.4%)**
+   * *Cite:* Q5, Q30, Q32.
+   * *Pattern:* Direct theme recall for flagship annual events: *55th WEF 2025* (Q5), *15th G20 2020* (Q30), and *Delhi Book Fair 2020* (Q32).
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-| Exam Tier | Question Complexity & Framing Style | Representative Q#s |
+| Exam Tier | Representative Q#s | Difficulty & Question-Setting Signature |
 | :--- | :--- | :--- |
-| **PO Mains** *(IBPS PO, SBI PO, RRB PO)* | **Depth, Numbers & Multi-Layered Links:** Tests exact UNESCO counts/registers, international heritage bodies (ICID WHIS), prize money, statement-based GI rules, and static monuments linked to current news. | Q1, Q2, Q3, Q8, Q9, Q10, Q12, Q13, Q18, Q25, Q30, Q37, Q42–Q44, Q53, Q57, Q71, Q74, Q88 |
-| **Clerk Mains** *(IBPS Clerk, SBI Clerk)* | **Direct Current-Static Mapping:** Straightforward 1-line questions on newly launched initiatives, GI-state pairs, temple styles, classical languages, regional festivals, and famous libraries/museums. | Q11, Q14–Q17, Q19–Q20, Q26–Q29, Q36, Q41, Q47–Q49, Q54–Q56, Q58–Q59, Q61, Q70, Q85–Q87 |
-| **RRB Mains** *(RRB Clerk)* | **High-Frequency State-Culture One-Liners:** Heavy focus on state-festival/folk-dance matching, GI-state links, and classic static GK (historical sabhas, world monuments). | Q4–Q7, Q21–Q24, Q45–Q46, Q50–Q52, Q72–Q73 |
-| **Insurance / Regulatory** *(ESIC, LIC, RBI, CWC)* | **Static Arts & Commemorations:** Emphasizes classical instrument exponents, historical founders/anniversaries, state trade fairs, and film/museum facts. | Q32–Q35, Q38–Q40, Q62–Q69, Q75–Q84 |
+| **PO Mains & Regulatory** *(IBPS PO, SBI PO, RBI Gr. B, LIC AAO, NIACL AO)* | Q1, Q2, Q15, Q22, Q24, Q25, Q27, Q28, Q57, Q69–Q79, Q87 | **Deep, Non-Obvious & Multi-Layered:** Avoids plain "G20 country" questions. Tests India-led initiatives (Biofuels Alliance Q15), niche summits (Space Summit Q1, ASEM Q27, WSC Q25, WHEF Q75), specific designations (SCO Cultural Capital Q24), Jury Heads (Q28), Chief Guests (Q22), and sub-summits (BRICS Culture Ministers Q77, SCO CHG Q71, G20 FinMin Q87). |
+| **Clerk Mains & Assistant** *(SBI Clerk, IBPS Clerk, LIC HFL/ADO, EPFO, ESIC, RBI Asst.)* | Q5–Q8, Q13–Q14, Q19–Q21, Q23, Q31–Q34, Q36–Q56, Q65–Q68, Q82–Q86 | **Flagship-Heavy, Theme & Static-Linked:** Focuses on high-visibility summits (G20, BRICS, WEF, G7, SCO), exact themes (Q5, Q32), static/format links (Davos=WEF Q14, 2+2 ministries Q33), and institutional appointments (AIBD Chair Q7). SBI Clerk Mains also uses negative elimination (*"does not head G20 Sherpa"* Q13). |
+| **RRB Mains** *(RRB PO / Scale 1 & RRB Clerk)* | Q3–Q4, Q9–Q12, Q16, Q26, Q29–Q30, Q58–Q61 | **Crisp One-Liner Venues & Regional/Climate Focus:** Prefers direct city/country recall for major and emerging summits (Dubai Q3, Mumbai Q4, Colombo Q9, Brussels Q10, Riyadh Q60), flagship geopolitical/climate forums (Raisina Dialogue Q11, COP26 Q16, G20 Q12/Q29/Q30), and India's neighborhood/regional meetings (Joint Rivers Commission Q26, Mekong-Ganga Q59). |
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-1. **The "Current-Triggered Static" Trap (Especially SBI PO):**
-   * *Pattern:* When a heritage site enters the news, PO exams often skip the headline and ask a **static monument or geography fact** inside it. For example, Sarnath becoming India's 45th UNESCO site (Q1, Q9) triggered Q10 (*Where is the Dhamek Stupa located?*). Similarly, Ayodhya Ram Mandir news triggered Q26 (Nagara architecture style).
-   * *Rule:* Whenever a site gets a UNESCO tag or major inauguration, revise its **ancient monuments, river, dynasty, and architectural style**.
+1. **The Sub-Summit vs. Main Summit Trap:**
+   * *Evidence:* BRICS 2019 was held in Brasília, Brazil (Q66), **but** the *BRICS Informal Summit 2019* was in Osaka, Japan (Q58, on the sidelines of G20), and the *BRICS Culture Ministers' Meeting* was in Curitiba, Brazil (Q77). Similarly, *19th SCO 2019* was in Bishkek (Q82), whereas *SCO Heads of Government* met in Tashkent (Q71).
+   * *Rule:* Always verify whether the stem asks for the **Leaders' Summit**, **Informal Summit**, or **Ministerial/CHG Meeting**.
 
-2. **Ordinal & Numerical Precision Traps:**
-   * *Pattern:* Examiners swap ordinals and exact figures: **45th** UNESCO site / total **45** (Q1, Q9), **42nd** UNESCO site Hoysalas (Q30), Jaipur as **2nd** Indian UNESCO Heritage City after Ahmedabad (Q59, Q88), **3rd** prize in R-Day Parade (Q32), **122-ft** polo statue (Q33), **77m** sea glass bridge (Q15), **₹40 lakh** Golden Peacock prize (Q37), and **12-year** Mahamaham cycle (Q7).
-   * *Rule:* Never approximate counts on UNESCO lists or national firsts; track both the *rank* (45th) and the *total* (45).
+2. **The City-Over-Country Precision Trap:**
+   * *Evidence:* Recent PO and Clerk Mains embed the theme or host context and ask for the **city**—e.g., *Rio de Janeiro* (Q2), *Bavarian Alps* (Q23), *Phnom Penh* (Q27), *Vladivostok* (Q42), *Curitiba* (Q77).
+   * *Rule:* Never stop at memorizing the host country for G7, G20, BRICS, SCO, or ASEM; memorize the exact city/region.
 
-3. **The Post-2019 UT Reorganization Trap (Hemis Festival):**
-   * *Pattern:* *Hemis Festival* appeared three times (Q54, Q73, Q87). In 2019 (pre-reorganization), it was mapped to J&K (Q87) and Leh Ladakh (Q73); by 2021, it strictly maps to **Ladakh** (Q54).
-   * *Rule:* Always distinguish **Ladakh** (Hemis) from **Jammu & Kashmir** (Kishtwar Saffron, Q34).
+3. **The Forward-Looking / Rotating Host Trap:**
+   * *Evidence:* Examiners routinely ask for hosts **1 to 3 years in the future**: 2019 exams asked about 2020 G20 (Q49, Q60, Q72), 2020 G7 (Q78), and 2022 G20 (Q63); 2021 asked 2023 G20 (Q29); 2023 asked COP29 (Q20); 2024 asked 2025 G20 (Q12).
+   * *Rule:* For rotating summits (G20, BRICS, COP, G7, SCO), always prepare the **Previous + Current + Next** host trio.
 
-4. **Cluster Confusion Across Adjacent States:**
-   * **South India GI & Craft Traps:** Karnataka holds *Bidriware* (Q13) and *Kasuti* (Q14); Telangana holds *Pochampalli Ikat* (Q11) and *Medaram Jathara* (Q21); Tamil Nadu holds *Arani Silk* (Q6) and *Mahamaham* (Q7); Kerala holds *Karthumbi umbrella* (Q19) and *Kalappoottu* (Q20).
-   * **North-East State Traps:** Nagaland = *Hornbill* / *Land of Festivals* (Q5, Q52); Manipur = *Longpi Pottery* / *Shirui Lily* / *Polo statue* (Q31, Q33, Q81); Assam = *Bagurumba* (Q78); Meghalaya = *Cherry Blossom Festival* (Q24).
+4. **The "Inaugural / First-Ever" Magnet:**
+   * *Evidence:* First editions have an unusually high strike rate: *Inaugural International Space Summit 2026* (Q1), *1st Nuclear Energy Summit 2024* (Q10), and *1st India International Cooperatives Trade Fair* (Q50, Q79).
+   * *Rule:* Flag any summit carrying the tag "1st", "Inaugural", or "First-ever" as Tier-1 exam material.
 
-5. **Cutoff-Date Trap on Classical Languages & Lists:**
-   * *Pattern:* In early 2024 (Q27), *Bengali* was the correct "not a classical language" answer alongside Tamil, Sanskrit, Malayalam, and Odia—before the October 2024 Cabinet expansion added Bengali, Marathi, Pali, Prakrit, and Assamese.
-   * *Rule:* For dynamic statutory lists (Classical Languages, UNESCO sites, GI tags), memorize the **exact status as of the exam's notification/cutoff month**.
+5. **Geographic Clustering & Elimination:**
+   * **New Delhi** is the default hub for Indian trade fairs, cooperative conventions, and international technical bodies hosted by India (Q8, Q26, Q45, Q50, Q56, Q61, Q76, Q79, Q81, Q83).
+   * **New York** is the recurring venue for UN Climate Summits and PM side-events at UNHQ (Q36, Q41, Q44, Q46).
+   * **Odd-One-Out / Ministry Format:** In 2+2 Dialogue questions (Q33), eliminate Finance/Home—only **External Affairs + Defence** participate. In Sherpa/Appointment questions (Q13), separate constitutional/audit heads (e.g., CAG Girish Chandra Murmu) from diplomatic/administrative Sherpas.
 
 ---
 
 ## 5. High-Yield Revision Checklist
 
-* [ ] **UNESCO World Heritage Sites (India):** Master the latest count (**45** as of July 2026, Q1), recent additions (**45th: Sarnath**, Q9; **42nd: Hoysalas**, Q30), and static monuments inside them (**Dhamek Stupa**, Q10).
-* [ ] **UNESCO Creative Cities & Registers:** **Lucknow** (Gastronomy, Oct 2025, Q4), **Hyderabad** (Gastronomy, Q71), Heritage Cities (**Ahmedabad** 1st, Q59; **Jaipur** 2nd, Q88), and **Memory of the World Register** (Bhagavad Gita & Natyashastra, Q18).
-* [ ] **Other Global Heritage Tags:** ICID World Heritage Irrigation Structures (e.g., **Parichha Dam, UP**, Q3).
-* [ ] **GI Tags & Tribal Crafts (State-Wise Grid):**
-  * *Tamil Nadu:* Arani Silk (Q6) | *Telangana:* Pochampalli Ikat (Q11) | *Karnataka:* Bidriware (Q13), Kasuti (Q14) | *Gujarat:* Patola (Q16) | *J&K:* Kishtwar Saffron (Q34) | *Maharashtra:* Jalgaon Banana (Q53) | *Kerala:* Karthumbi umbrella (Q19) | *Manipur:* Longpi Pottery (Q31) | *Uttarakhand:* Mana Bhojpatra calligraphy (Q29).
-* [ ] **Flagship Festivals & Folk Dances:**
-  * *Odisha:* Dhanu Jatra (Q46), Adivasi Mela (Q48), Konark Dance (Q58), Bali Yatra (Q83), International Sand Art (Q42).
-  * *Nagaland:* Hornbill (Q52), Land of Festivals (Q5) | *Manipur:* Shirui Lily (Q81) | *Ladakh:* Hemis (Q54) | *Telangana:* Medaram Jathara (Q21) | *Tamil Nadu:* Mahamaham (Q7), Puthandu (Q74) | *Kerala:* Kalappoottu (Q20) | *Bihar:* Bidesia (Q23) | *Goa:* Fugdi (Q72), Serendipity/Carnival (Q24, Q55) | *Assam:* Bagurumba (Q78).
-* [ ] **New Museums, Libraries & Cultural Schemes:**
-  * **Shabdalok** (Museum of Word – Alipore, Kolkata, Q2), **Gyaan Bharatam** (manuscript digitization, Q17), **Indian Museum** (Kolkata, Q60), **National Museum of Indian Cinema** (Mumbai, Q76/Q85), **Khuda Bakhsh Oriental Library** (Bihar, Q41), **NMML** (New Delhi, Q50).
-* [ ] **Temple Architecture & Classical Arts:** Nagara vs. Dravida vs. Vesara styles (Q26); Classical Language status (Q27); Classical instrument exponents (Santoor – Bhajan Sopori Q67; Sarod – Amjad Ali Khan Q69; Sitar – Ustad Rais Khan Q49).
+Prioritize your revision in this exact order to cover >90% of testable patterns:
+
+- [ ] **1. Rotating Multilateral Trios (Past, Current & Next Host + City):**
+  - **G20:** Host country, exact city, theme (Q30), and Sherpa/Ministerial venues (Q12, Q13, Q35, Q87).
+  - **BRICS:** Host city, theme (Q2), Chair (Q21), and any Informal/Ministerial side-meetings (Q58, Q77).
+  - **UNFCCC COP:** COP28 (UAE Q17), COP29 (Azerbaijan Q20), and upcoming COP hosts.
+  - **G7, SCO & WEF:** Exact host city/region (Q23, Q70, Q82) + WEF Annual Meeting theme (Q5) + SCO Cultural Capital (Q24).
+- [ ] **2. "First-Ever / Inaugural" Global & National Summits:**
+  - Any 1st-edition summit in the last 12 months (patterned after Q1, Q10, Q50/Q79).
+- [ ] **3. India's Global Leadership, Elections & Alliances:**
+  - India-led initiatives (following ISA, CDRI, Global Biofuels Alliance Q15).
+  - India's election as Chair/President of international bodies (following AIBD Q7, UNCCD Q73).
+  - 2+2 Ministerial Dialogue partners (Q19) & bilateral commissions (Q26).
+- [ ] **4. Domestic Conferences, Festivals & Indian Host Cities (Non-Delhi):**
+  - Pay special attention to non-Delhi venues (Mumbai/Navi Mumbai Q4/Q25, Varanasi Q24/Q52, Bengaluru Q31, Kolkata Q37, Shillong Q43, Pune Q74, Goa Q80, Tripura Q88).
+- [ ] **5. PO-Mains Differentiators (People & Niche Events):**
+  - Chief Guests of Republic Day / major congresses (Q22, Q51, Q69), Film Festival Jury Heads (Q28), and niche professional/geopolitical forums (Raisina Dialogue Q11, IEC Q8, ICC Q9, ASEM Q27).
 
 ---
 - **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
