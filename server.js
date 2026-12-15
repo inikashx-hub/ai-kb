@@ -76,17 +76,26 @@ import {
   normalizeCuratedTokenInput,
 } from './web/lib/mcp-directory-core.mjs';
 import {
+  MCP_MARKETPLACE_CATALOG,
+  MCP_MARKETPLACE_CATEGORIES,
+  buildClientMetadataDocument,
+  filterMcpMarketplace,
+} from './web/lib/mcp-oauth-dcr-core.mjs';
+import {
   OAUTH_STATE_COOKIE_NAME,
   buildGoogleWorkspaceOAuthStart,
   buildGoogleWorkspaceOAuthStartAsync,
   buildOAuthStateCookieOptions,
   buildProviderOAuthStart,
   buildProviderOAuthStartAsync,
+  buildRemoteMcpOAuthStartAsync,
   configureOAuthStateStore,
   consumeOAuthState,
   consumeOAuthStateAsync,
+  discoverRemoteMcpOAuth,
   exchangeGoogleWorkspaceOAuthCode,
   exchangeProviderOAuthCode,
+  exchangeRemoteMcpOAuthCode,
   getGoogleWorkspaceOAuthStatus,
   getOAuthAppUrl,
   getOAuthRedirectUri,
@@ -148,6 +157,12 @@ import {
   shouldEscalateSandboxTool,
 } from './web/lib/sandbox-core.mjs';
 import {
+  CODING_WRITE_TOOL_NAMES,
+  getCodingToolDeclarations,
+  isCodingTool,
+} from './web/lib/coding-session-core.mjs';
+import { createCodingSessionManager } from './server-coding.mjs';
+import {
   DEFAULT_MAX_CONCURRENT_RUNS,
   DEFAULT_MAX_RUN_STEPS,
   DEFAULT_RUN_SLICE_ROUNDS,
@@ -157,7 +172,10 @@ import {
   normalizeSandboxMode,
 } from './web/lib/run-state-core.mjs';
 import {
+  DEFAULT_COMPACTION_TIMEOUT_MS,
+  FREE_COMPACTION_MODELS,
   READ_RUN_ARTIFACT_DECLARATION,
+  assembleTokenBudgetedMessages,
   buildLoopCheckpoint,
   createRepeatCallDetector,
 } from './web/lib/agent-loop-core.mjs';
@@ -1474,6 +1492,51 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
     }
     return { requiresApproval: false, mcpEntry, dlp };
   }
+  if (CODING_WRITE_TOOL_NAMES.has(fc?.name)) {
+    const cleanArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
+    const prTitle = String(cleanArgs.title || 'Agent Pull Request').slice(0, 120);
+    const prBase = String(cleanArgs.baseBranch || 'main').slice(0, 64);
+    const rawApproval = buildMcpWriteApprovalRequest({
+      callId,
+      serverId: 'coding-worktree',
+      serverName: 'Coding Worktree · Git PR',
+      toolName: fc.name,
+      rawToolName: fc.name,
+      args: cleanArgs,
+      runtime: 'express',
+    });
+    rawApproval.question = `Commit, push branch, and open GitHub PR "${prTitle}" -> ${prBase}?`;
+    rawApproval.detail = `Session ${String(cleanArgs.sessionId || '').slice(0, 40)} · Base ${prBase}`;
+    rawApproval.requiresInput = true;
+    rawApproval.pendingToolAction = {
+      ...rawApproval.pendingToolAction,
+      kind: 'coding_pr_approval',
+      summary: `GitHub PR "${prTitle}" -> ${prBase}`,
+      requiresInput: true,
+    };
+    const approval = await enrichApprovalWithStructuralPolicy(
+      attachDlpConsentToApproval(rawApproval, dlp),
+      fc.name,
+      cleanArgs,
+      { accessLevel: 'write' },
+      toolCtx
+    );
+    return {
+      requiresApproval: true,
+      callId,
+      approval,
+      eventSummary: `PR approval required: "${prTitle}"`,
+      layerLabel: 'Coding · GitHub PR Gate',
+      pendingCallMeta: {
+        callId,
+        fc,
+        category: 'coding_pr',
+        serverId: 'coding-worktree',
+        serverName: 'Coding Worktree · Git PR',
+        rawToolName: fc.name,
+      },
+    };
+  }
   if (isSandboxTool(fc?.name)) {
     const escalation = shouldEscalateSandboxTool({
       toolName: fc.name,
@@ -2002,6 +2065,11 @@ const browserSessionRuntime = createBrowserSessionRuntime({
   runtimeAdapter: microVmWorkerAdapter.isAvailable() ? microVmWorkerAdapter : null,
 });
 setDefaultBrowserSessionRuntime(browserSessionRuntime);
+const codingManager = createCodingSessionManager({
+  sandboxRuntime: serverSandbox,
+  defaultBaseDir: DEPLOY_PATHS.workspacesDir,
+  dataDir: DEPLOY_PATHS.dataDir || path.join(ROOT_REAL, '.data'),
+});
 const companionManager = createCompanionNodeManager({
   getLocalNodeStatus: () => localEdge?.getLocalNodeStatus?.() || { node: null },
   recordHeartbeat: nodeId => localEdge?.recordLocalNodeHeartbeat?.(nodeId),
@@ -2113,16 +2181,12 @@ function parseChatRequestParams(body = {}, extra = {}) {
     return { error: 'messages array is required' };
   }
 
-  const contents = rawMessages
-    .slice(-16)
-    .map(m => ({
-      role: m?.role === 'model' ? 'model' : 'user',
-      parts: [{ text: String(m?.text || '').slice(0, 16000) }],
-    }))
-    .filter(m => m.parts[0].text.trim().length > 0);
-
-  while (contents.length && contents[0].role === 'model') contents.shift();
-  while (contents.length && contents[contents.length - 1].role === 'model') contents.pop();
+  const budgeted = assembleTokenBudgetedMessages(rawMessages, {
+    maxTokens: Number(body.maxContextTokens) || undefined,
+    summaryText: String(body.compactionSummary || extra?.compactionSummary || ''),
+  });
+  const contents = budgeted.contents;
+  const contextBudget = budgeted.stats;
 
   if (!contents.length) {
     return { error: 'At least one non-empty user message is required' };
@@ -2232,12 +2296,13 @@ function parseChatRequestParams(body = {}, extra = {}) {
     filterEnabled,
     workspaceTokens,
     systemInstruction,
+    contextBudget,
   };
 }
 
 async function summarizeExpressLoopHistory({
   prompt,
-  models = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+  models = FREE_COMPACTION_MODELS,
   keys = [],
   isAborted = () => false,
 } = {}) {
@@ -2249,7 +2314,7 @@ async function summarizeExpressLoopHistory({
       const ai = await getServerAiClient({ slotIndex: idx, apiKey });
       if (!ai) continue;
       const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(new Error('Compaction timeout')), 15000);
+      const t = setTimeout(() => ctrl.abort(new Error('Compaction timeout')), DEFAULT_COMPACTION_TIMEOUT_MS);
       try {
         const resp = await raceWithAbort(
           ai.models.generateContent({
@@ -2364,6 +2429,7 @@ async function runExpressManagedLoop({
     workspaceDeclarations: getWorkspaceToolDeclarations({ slotDefs: activePack.workspaceSlots }),
     webDeclarations: getWebRunnerToolDeclarations(),
     sandboxDeclarations: getSandboxToolDeclarations({ includeVmTools: true }),
+    codingDeclarations: getCodingToolDeclarations(),
     mcpBundle: rawMcpBundle,
   });
   const mcpBundle = scopedTools.mcpBundle;
@@ -4228,6 +4294,100 @@ async function runExpressSingleToolCall({
         durationMs: Date.now() - t0,
       };
     }
+  } else if (isCodingTool(fc.name)) {
+    const codeArgs =
+      forceMcpDecision?.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)
+        ? forceMcpDecision.args
+        : (fc.args || {});
+    if (forceMcpDecision && !forceMcpDecision.approved) {
+      exec = {
+        toolResult: { denied: true, error: 'Denied by user in coding action approval gate.' },
+        addedSources: [],
+        summary: `Denied: ${fc.name}`,
+        layerLabel: 'Coding · Denied',
+        durationMs: Date.now() - t0,
+      };
+    } else if (fc.name === 'code_session_start') {
+      const started = await codingManager.startSession({
+        workspaceId: wsId,
+        title: codeArgs.title || 'Agent Coding Task',
+        branchName: codeArgs.branchName || '',
+        baseRef: codeArgs.baseRef || 'HEAD',
+      });
+      exec = {
+        toolResult: started,
+        addedSources: [],
+        summary: started.ok ? `Worktree ${started.session.branch}` : (started.error || 'Worktree start failed'),
+        layerLabel: 'Coding · Worktree',
+        durationMs: Date.now() - t0,
+      };
+    } else if (fc.name === 'code_exec') {
+      const runOut = await codingManager.execInSession({
+        workspaceId: wsId,
+        sessionId: codeArgs.sessionId || '',
+        command: codeArgs.command || '',
+        args: Array.isArray(codeArgs.args) ? codeArgs.args : [],
+        cwd: codeArgs.cwd || '',
+        timeoutMs: codeArgs.timeoutMs,
+      });
+      exec = {
+        toolResult: runOut,
+        addedSources: [],
+        summary: runOut.ok
+          ? `${codeArgs.command} ${Array.isArray(codeArgs.args) ? codeArgs.args.slice(0, 3).join(' ') : ''}`.trim()
+          : (runOut.error || 'Coding exec failed').slice(0, 120),
+        layerLabel: 'Coding · Exec',
+        durationMs: Number(runOut.durationMs || (Date.now() - t0)),
+      };
+    } else if (fc.name === 'code_diagnostics') {
+      const diagRes = await codingManager.runDiagnostics({
+        workspaceId: wsId,
+        sessionId: codeArgs.sessionId || '',
+        relPath: codeArgs.path || '',
+      });
+      exec = {
+        toolResult: diagRes,
+        addedSources: [],
+        summary: diagRes.ok
+          ? `${diagRes.errorCount} error(s), ${diagRes.warningCount} warning(s) (${diagRes.engine})`
+          : (diagRes.error || 'Diagnostics failed').slice(0, 120),
+        layerLabel: 'Coding · LSP Diagnostics',
+        durationMs: Date.now() - t0,
+      };
+    } else if (fc.name === 'code_diff') {
+      const diffRes = await codingManager.getDiff({
+        workspaceId: wsId,
+        sessionId: codeArgs.sessionId || '',
+      });
+      exec = {
+        toolResult: diffRes,
+        addedSources: [],
+        summary: diffRes.ok
+          ? `${diffRes.totalFiles} file(s) (+${diffRes.totalAdditions}/-${diffRes.totalDeletions})`
+          : (diffRes.error || 'Diff failed').slice(0, 120),
+        layerLabel: 'Coding · Git Diff',
+        durationMs: Date.now() - t0,
+      };
+    } else if (fc.name === 'code_git_pr') {
+      const wsMcp = await getMcpRegistryForWorkspaceAsync(wsId).catch(() => null);
+      const ghConn = wsMcp?.getConnector?.('github') || wsMcp?.getConnector?.('curated-github') || null;
+      const ghToken = String(ghConn?.authToken || '').trim();
+      const prRes = await codingManager.createPullRequestFromSession({
+        workspaceId: wsId,
+        sessionId: codeArgs.sessionId || '',
+        title: codeArgs.title || '',
+        body: codeArgs.body || '',
+        baseBranch: codeArgs.baseBranch || 'main',
+        githubToken: ghToken,
+      });
+      exec = {
+        toolResult: prRes,
+        addedSources: [],
+        summary: prRes.ok ? `Opened PR #${prRes.prNumber}` : (prRes.error || 'PR failed').slice(0, 120),
+        layerLabel: 'Coding · GitHub PR',
+        durationMs: Date.now() - t0,
+      };
+    }
   } else {
     exec = await executeServerKbTool(fc.name, fc.args, toolCtx);
   }
@@ -5290,6 +5450,9 @@ app.post('/api/project/chat', async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
   res.write(': connected\n\n');
+  if (params.contextBudget) {
+    res.write(`data: ${JSON.stringify({ contextBudget: params.contextBudget })}\n\n`);
+  }
 
   let aborted = false;
   let activeAttemptController = null;
@@ -5970,6 +6133,105 @@ app.get('/api/mcp/oauth/:providerId/url', async (req, res) => {
   }
 });
 
+app.get('/.well-known/oauth-client.json', (_req, res) => {
+  const appUrl = getOAuthAppUrl(process.env);
+  const redirectUri = getOAuthRedirectUri(process.env, '/auth/callback');
+  return res.json(buildClientMetadataDocument({ appUrl, redirectUri }));
+});
+
+app.get('/api/mcp/marketplace', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const wsMcp = await getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+  const connectors = wsMcp.listPublic();
+  const byProviderOrEndpoint = new Map();
+  for (const c of connectors) {
+    if (c.providerId) byProviderOrEndpoint.set(String(c.providerId).toLowerCase(), c);
+    if (c.endpoint) byProviderOrEndpoint.set(String(c.endpoint).replace(/\/+$/, '').toLowerCase(), c);
+    if (c.id) byProviderOrEndpoint.set(String(c.id).toLowerCase(), c);
+  }
+  const query = typeof req.query.q === 'string' ? req.query.q : '';
+  const category = typeof req.query.category === 'string' ? req.query.category : 'all';
+  const filtered = filterMcpMarketplace(MCP_MARKETPLACE_CATALOG, { query, category }).map(item => {
+    const conn =
+      byProviderOrEndpoint.get(String(item.id || '').toLowerCase()) ||
+      byProviderOrEndpoint.get(String(item.providerId || '').toLowerCase()) ||
+      (item.endpoint ? byProviderOrEndpoint.get(String(item.endpoint).replace(/\/+$/, '').toLowerCase()) : null) ||
+      null;
+    return {
+      ...item,
+      connected: Boolean(conn && (conn.hasAuth || conn.status === 'connected' || conn.transport === 'builtin')),
+      connectorStatus: conn ? conn.status : 'available',
+      connectorId: conn ? conn.id : item.id,
+      activeToolCount: conn ? (conn.tools || []).length : (item.toolCount || 0),
+    };
+  });
+  return res.json({
+    ok: true,
+    workspaceId: tenant.workspaceId,
+    categories: MCP_MARKETPLACE_CATEGORIES,
+    items: filtered,
+  });
+});
+
+app.post('/api/mcp/oauth/discover', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const endpoint = String(req.body?.endpoint || req.body?.url || '').trim();
+  if (!endpoint) return res.status(400).json({ error: 'Remote MCP endpoint URL is required.' });
+  try {
+    const discovery = await discoverRemoteMcpOAuth(endpoint, {
+      allowLocalhost: process.env.NODE_ENV !== 'production',
+    });
+    return res.json({
+      ok: true,
+      workspaceId: tenant.workspaceId,
+      ...discovery,
+    });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to discover OAuth 2.1 metadata.') });
+  }
+});
+
+app.post('/api/mcp/oauth/remote/start', async (req, res) => {
+  const originCheck = isAllowedOAuthMutationOrigin(req, process.env);
+  if (!originCheck.ok) {
+    return res.status(403).json({ error: 'Cross-site remote OAuth initiation rejected.' });
+  }
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'admin' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const body = req.body || {};
+  const endpoint = String(body.endpoint || body.url || '').trim();
+  if (!endpoint) return res.status(400).json({ error: 'Remote MCP endpoint URL is required.' });
+  try {
+    const started = await buildRemoteMcpOAuthStartAsync({
+      resourceUrl: endpoint,
+      serverName: String(body.name || '').trim(),
+      scopes: Array.isArray(body.scopes) ? body.scopes : [],
+      clientId: String(body.clientId || '').trim(),
+      clientSecret: String(body.clientSecret || '').trim(),
+      workspaceId: tenant.workspaceId,
+      env: process.env,
+      coordinator,
+      tenantDb,
+      allowLocalhost: process.env.NODE_ENV !== 'production',
+    });
+    res.cookie(OAUTH_STATE_COOKIE_NAME, started.nonce, buildOAuthStateCookieOptions());
+    return res.json({
+      ok: true,
+      workspaceId: tenant.workspaceId,
+      url: started.url,
+      redirectUri: started.redirectUri,
+      clientId: started.clientId,
+      registrationMode: started.registrationMode,
+      serverName: started.serverName,
+      discovery: started.discovery,
+    });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to initiate remote OAuth 2.1 DCR flow.') });
+  }
+});
+
 app.get('/api/workspace/oauth/status', async (req, res) => {
   const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
   if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
@@ -6089,6 +6351,54 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
           slot: consumed.slot,
           packId: consumed.packId,
           error: String(err?.message || 'Google Workspace OAuth exchange failed'),
+        })
+      );
+    }
+  }
+
+  if (consumed.kind === 'remote_mcp_dcr') {
+    try {
+      const redirectUri = getOAuthRedirectUri(process.env, '/auth/callback');
+      const tokenRes = await exchangeRemoteMcpOAuthCode({
+        code,
+        redirectUri,
+        stateRecord: consumed,
+        allowLocalhost: process.env.NODE_ENV !== 'production',
+      });
+      const upserted = await wsMcp.upsertConnector({
+        name: consumed.serverName || 'Remote MCP',
+        transport: 'streamable_http',
+        endpoint: consumed.resourceUrl,
+        authMethod: 'oauth2_dcr',
+        authToken: tokenRes.accessToken,
+        refreshToken: tokenRes.refreshToken,
+        oauthClientSecret: tokenRes.clientSecret,
+        expiresAtMs: tokenRes.expiresAtMs,
+        oauthMeta: {
+          tokenUrl: tokenRes.tokenUrl,
+          clientId: tokenRes.clientId,
+          tokenAuthMethod: tokenRes.tokenAuthMethod,
+          oauthResource: tokenRes.oauthResource,
+          registrationMode: consumed.registrationMode || 'rfc7591_dcr',
+        },
+        authHeaderName: 'Authorization',
+        writePolicy: 'ask',
+      });
+      return res.status(200).type('html').send(
+        renderOAuthCallbackHtml(true, {
+          kind: 'remote_mcp_dcr',
+          connectorId: upserted?.connector?.id || '',
+          connectorName: upserted?.connector?.name || consumed.serverName || 'Remote MCP',
+          endpoint: consumed.resourceUrl,
+        })
+      );
+    } catch (err) {
+      return res.status(500).type('html').send(
+        renderOAuthCallbackHtml(false, {
+          kind: 'remote_mcp_dcr',
+          connectorName: consumed.serverName || 'Remote MCP',
+          endpoint: consumed.resourceUrl,
+          error: String(err?.message || 'Remote MCP OAuth 2.1 exchange failed'),
         })
       );
     }
@@ -8070,6 +8380,96 @@ app.post('/api/sandbox/hibernate', async (req, res) => {
 
 // [Durable /api/runs* routes live in server-orchestrator.mjs]
 
+app.get('/api/coding/sessions', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+  return res.json({
+    ok: true,
+    workspaceId: auth.workspaceId,
+    sessions: codingManager.listSessions(auth.workspaceId),
+  });
+});
+
+app.post('/api/coding/sessions', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+  const out = await codingManager.startSession({
+    workspaceId: auth.workspaceId,
+    title: req.body?.title || 'Coding Session',
+    branchName: req.body?.branchName || '',
+    baseRef: req.body?.baseRef || 'HEAD',
+  });
+  return res.status(out.ok ? 200 : 400).json(out);
+});
+
+app.post('/api/coding/sessions/:id/exec', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+  const out = await codingManager.execInSession({
+    workspaceId: auth.workspaceId,
+    sessionId: String(req.params.id || '').trim(),
+    command: req.body?.command || '',
+    args: Array.isArray(req.body?.args) ? req.body.args : [],
+    cwd: req.body?.cwd || '',
+    timeoutMs: req.body?.timeoutMs,
+  });
+  return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+});
+
+app.get('/api/coding/sessions/:id/diff', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+  const out = await codingManager.getDiff({
+    workspaceId: auth.workspaceId,
+    sessionId: String(req.params.id || '').trim(),
+  });
+  return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+});
+
+app.post('/api/coding/sessions/:id/diagnostics', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+  const out = await codingManager.runDiagnostics({
+    workspaceId: auth.workspaceId,
+    sessionId: String(req.params.id || '').trim(),
+    relPath: req.body?.path || '',
+  });
+  return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+});
+
+app.post('/api/coding/sessions/:id/pr', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+  if (req.body?.confirmed !== true) {
+    return res.status(400).json({ ok: false, error: 'Explicit human confirmation (`confirmed: true`) is required to push and create a Pull Request.' });
+  }
+  const wsMcp = await getMcpRegistryForWorkspaceAsync(auth.workspaceId).catch(() => null);
+  const ghConn = wsMcp?.getConnector?.('github') || wsMcp?.getConnector?.('curated-github') || null;
+  const ghToken = String(ghConn?.authToken || '').trim();
+  const out = await codingManager.createPullRequestFromSession({
+    workspaceId: auth.workspaceId,
+    sessionId: String(req.params.id || '').trim(),
+    title: req.body?.title || '',
+    body: req.body?.body || '',
+    baseBranch: req.body?.baseBranch || 'main',
+    remoteName: req.body?.remoteName || 'origin',
+    githubToken: ghToken,
+    commitMessage: req.body?.commitMessage || '',
+  });
+  return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+});
+
+app.delete('/api/coding/sessions/:id', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.query.workspaceId || req.body?.workspaceId, 'member');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+  const out = await codingManager.closeSession({
+    workspaceId: auth.workspaceId,
+    sessionId: String(req.params.id || '').trim(),
+    removeBranch: req.query.removeBranch === '1',
+  });
+  return res.status(out.ok ? 200 : (out.status || 404)).json(out);
+});
+
 app.get('/s/:token', async (req, res) => {
   const token = String(req.params.token || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
   const snap = token
@@ -8218,6 +8618,7 @@ const wsGateway = attachWebSocketGateway({
   shouldRotateGeminiKey,
   executeServerKbTool,
   browserSessionRuntime,
+  codingManager,
   companionManager,
   connectedBrowserClientWs,
   pendingBrowserClientRpcs,
@@ -8249,6 +8650,7 @@ const shutdownBrowserPools = () => {
       try { await reg?.flushPendingWrites?.(); } catch {}
       try { reg?.close?.(); } catch {}
     }
+    void codingManager?.dispose?.();
     void serverCredentialBroker?.close?.().catch(() => {});
     void serverEgressProxy?.close?.().catch(() => {});
     void browserSessionRuntime?.dispose?.().catch(() => {});

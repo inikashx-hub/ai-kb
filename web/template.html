@@ -184,9 +184,9 @@
               <select id="tutorRouteModel_coordinator" data-route-role="coordinator" data-route-field="model" aria-label="Coordinator model">
                 <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
                 <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
+                <option value="gemini-3.6-flash">Gemini 3.6 Flash (Free Standard)</option>
                 <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
-                <option value="gemini-4-neon">Gemini 4 Neon (Paid Key)</option>
-                <option value="gemini-4-carbon">Gemini 4 Carbon (Paid Max)</option>
+                <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (Free Ultra-Fast)</option>
               </select>
               <select id="tutorRouteDepth_coordinator" data-route-role="coordinator" data-route-field="thinkingLevel" aria-label="Coordinator reasoning depth">
                 <option value="LOW">LOW</option>
@@ -205,9 +205,9 @@
               <select id="tutorRouteModel_worker" data-route-role="worker" data-route-field="model" aria-label="Worker model">
                 <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
                 <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
+                <option value="gemini-3.6-flash">Gemini 3.6 Flash (Free Standard)</option>
                 <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
-                <option value="gemini-4-neon">Gemini 4 Neon (Paid Key)</option>
-                <option value="gemini-4-carbon">Gemini 4 Carbon (Paid Max)</option>
+                <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (Free Ultra-Fast)</option>
               </select>
               <select id="tutorRouteDepth_worker" data-route-role="worker" data-route-field="thinkingLevel" aria-label="Worker reasoning depth">
                 <option value="LOW">LOW</option>
@@ -225,10 +225,10 @@
             <div class="tutor-routing-controls">
               <select id="tutorRouteModel_side" data-route-role="side" data-route-field="model" aria-label="/btw model">
                 <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
+                <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (Free Ultra-Fast)</option>
+                <option value="gemini-3.6-flash">Gemini 3.6 Flash (Free Standard)</option>
                 <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
                 <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
-                <option value="gemini-4-neon">Gemini 4 Neon (Paid Key)</option>
-                <option value="gemini-4-carbon">Gemini 4 Carbon (Paid Max)</option>
               </select>
               <select id="tutorRouteDepth_side" data-route-role="side" data-route-field="thinkingLevel" aria-label="/btw reasoning depth">
                 <option value="LOW">LOW</option>
@@ -246,6 +246,7 @@
             <div class="tutor-routing-controls">
               <select id="tutorRouteModel_filter" data-route-role="filter" data-route-field="model" aria-label="Search filter model">
                 <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
+                <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (Free Ultra-Fast)</option>
                 <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
                 <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
                 <option value="off">Off (Heuristic Only)</option>
@@ -259,7 +260,7 @@
           </div>
         </div>
         <details class="tutor-specialist-routing-details" id="tutorSpecialistRoutingDetails">
-          <summary class="tutor-specialist-routing-summary">Specialist Role Routing (Quant · Reasoning · English · Synthesizer · Critic)</summary>
+          <summary class="tutor-specialist-routing-summary">Specialist Role Routing (Quant · Reasoning · English · Synthesizer · Critic · Coder)</summary>
           <div class="tutor-routing-grid tutor-specialist-routing-grid" id="tutorSpecialistRoutingGrid">
             <div class="tutor-routing-row" data-role="quant">
               <div class="tutor-routing-role">
@@ -270,9 +271,8 @@
                 <select id="tutorRouteModel_quant" data-route-role="quant" data-route-field="model" aria-label="Quant specialist model">
                   <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
                   <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
+                  <option value="gemini-3.6-flash">Gemini 3.6 Flash (Free Standard)</option>
                   <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
-                  <option value="gemini-4-neon">Gemini 4 Neon (Paid Key)</option>
-                  <option value="gemini-4-carbon">Gemini 4 Carbon (Paid Max)</option>
                 </select>
                 <select id="tutorRouteDepth_quant" data-route-role="quant" data-route-field="thinkingLevel" aria-label="Quant reasoning depth">
                   <option value="LOW">LOW</option>
@@ -291,9 +291,8 @@
                 <select id="tutorRouteModel_reasoning" data-route-role="reasoning" data-route-field="model" aria-label="Reasoning specialist model">
                   <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
                   <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
+                  <option value="gemini-3.6-flash">Gemini 3.6 Flash (Free Standard)</option>
                   <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
-                  <option value="gemini-4-neon">Gemini 4 Neon (Paid Key)</option>
-                  <option value="gemini-4-carbon">Gemini 4 Carbon (Paid Max)</option>
                 </select>
                 <select id="tutorRouteDepth_reasoning" data-route-role="reasoning" data-route-field="thinkingLevel" aria-label="Reasoning depth">
                   <option value="LOW">LOW</option>
@@ -312,9 +311,8 @@
                 <select id="tutorRouteModel_english" data-route-role="english" data-route-field="model" aria-label="English specialist model">
                   <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
                   <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
+                  <option value="gemini-3.6-flash">Gemini 3.6 Flash (Free Standard)</option>
                   <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
-                  <option value="gemini-4-neon">Gemini 4 Neon (Paid Key)</option>
-                  <option value="gemini-4-carbon">Gemini 4 Carbon (Paid Max)</option>
                 </select>
                 <select id="tutorRouteDepth_english" data-route-role="english" data-route-field="thinkingLevel" aria-label="English reasoning depth">
                   <option value="LOW">LOW</option>
@@ -333,9 +331,8 @@
                 <select id="tutorRouteModel_synthesizer" data-route-role="synthesizer" data-route-field="model" aria-label="Synthesizer model">
                   <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
                   <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
+                  <option value="gemini-3.6-flash">Gemini 3.6 Flash (Free Standard)</option>
                   <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
-                  <option value="gemini-4-neon">Gemini 4 Neon (Paid Key)</option>
-                  <option value="gemini-4-carbon">Gemini 4 Carbon (Paid Max)</option>
                 </select>
                 <select id="tutorRouteDepth_synthesizer" data-route-role="synthesizer" data-route-field="thinkingLevel" aria-label="Synthesizer reasoning depth">
                   <option value="LOW">LOW</option>
@@ -354,9 +351,8 @@
                 <select id="tutorRouteModel_critic" data-route-role="critic" data-route-field="model" aria-label="Critic model">
                   <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
                   <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
+                  <option value="gemini-3.6-flash">Gemini 3.6 Flash (Free Standard)</option>
                   <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
-                  <option value="gemini-4-neon">Gemini 4 Neon (Paid Key)</option>
-                  <option value="gemini-4-carbon">Gemini 4 Carbon (Paid Max)</option>
                 </select>
                 <select id="tutorRouteDepth_critic" data-route-role="critic" data-route-field="thinkingLevel" aria-label="Critic reasoning depth">
                   <option value="LOW">LOW</option>
@@ -366,9 +362,29 @@
                 </select>
               </div>
             </div>
+            <div class="tutor-routing-row" data-role="coder">
+              <div class="tutor-routing-role">
+                <strong>Coding Agent</strong>
+                <span class="meta">Git worktrees · Tests · Diagnostics</span>
+              </div>
+              <div class="tutor-routing-controls">
+                <select id="tutorRouteModel_coder" data-route-role="coder" data-route-field="model" aria-label="Coder model">
+                  <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
+                  <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
+                  <option value="gemini-3.6-flash">Gemini 3.6 Flash (Free Standard)</option>
+                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
+                </select>
+                <select id="tutorRouteDepth_coder" data-route-role="coder" data-route-field="thinkingLevel" aria-label="Coder reasoning depth">
+                  <option value="LOW">LOW</option>
+                  <option value="MEDIUM">MEDIUM</option>
+                  <option value="HIGH">HIGH</option>
+                  <option value="XHIGH">XHIGH</option>
+                </select>
+              </div>
+            </div>
           </div>
         </details>
-        <div class="meta" id="tutorRoutingNote" style="margin-top:8px;">Free tier uses Hydrogen &amp; Flash 3.x with automatic fallback. Paid Gemini keys unlock Gemini 4 Neon &amp; Carbon.</div>
+        <div class="meta" id="tutorRoutingNote" style="margin-top:8px;">Free-tier Gemini orchestration only: Gemini 4 Hydrogen (up to XHIGH) with Flash 3.8 / 3.6 / 3.5-Lite / 3.1-Lite automatic fallback.</div>
         <div class="tutor-routing-relay">
           <div class="tutor-routing-relay-head">
             <label for="tutorEdgeRelayInput"><strong>Cloudflare Edge Workspace &amp; Background Relay</strong></label>
@@ -410,10 +426,20 @@
           <div class="tutor-mcp-directory-wrap" id="tutorMcpDirectoryWrap">
             <div class="tutor-mcp-directory-head">
               <div>
-                <strong>Curated OAuth Directory</strong>
-                <span class="meta tabular" id="tutorMcpDirectoryMeta">Slack · Notion · GitHub · Linear</span>
+                <strong>Connector Marketplace &amp; OAuth Directory</strong>
+                <span class="meta tabular" id="tutorMcpDirectoryMeta">Curated + OAuth 2.1 DCR Remote Connectors</span>
               </div>
               <button type="button" class="batch-btn" id="tutorMcpCallbackHelpBtn" aria-expanded="false" aria-controls="tutorMcpCallbackHelpBox">OAuth Callback URI</button>
+            </div>
+            <div class="tutor-mcp-marketplace-bar">
+              <input type="search" id="tutorMcpMarketplaceSearch" placeholder="Search connectors (GitHub, Sentry, Cloudflare, Stripe, Neon...)" aria-label="Search MCP connector marketplace" />
+              <div class="segmented tutor-mcp-marketplace-cats" id="tutorMcpMarketplaceCats" role="tablist" aria-label="Marketplace category filter">
+                <button type="button" class="seg-btn active" data-mcp-cat="all" role="tab" aria-selected="true">All</button>
+                <button type="button" class="seg-btn" data-mcp-cat="dev" role="tab" aria-selected="false">Dev &amp; Repo</button>
+                <button type="button" class="seg-btn" data-mcp-cat="cloud" role="tab" aria-selected="false">Cloud &amp; DB</button>
+                <button type="button" class="seg-btn" data-mcp-cat="productivity" role="tab" aria-selected="false">Productivity</button>
+                <button type="button" class="seg-btn" data-mcp-cat="ai" role="tab" aria-selected="false">Data &amp; AI</button>
+              </div>
             </div>
             <div class="tutor-mcp-callback-box hidden" id="tutorMcpCallbackHelpBox" role="region" aria-label="OAuth Callback URL Setup">
               <div class="meta">Register this callback URL in your Slack, Notion, GitHub, or Linear OAuth app settings:</div>
@@ -468,6 +494,11 @@
             <div class="tutor-mcp-http-fields" id="tutorMcpHttpFields">
               <input type="url" id="tutorMcpEndpointInput" placeholder="https://mcp.example.com/mcp (HTTPS required)" aria-label="MCP Server HTTPS URL" />
               <input type="password" id="tutorMcpAuthInput" autocomplete="off" spellcheck="false" placeholder="Optional Bearer Token (stored only on server/Worker)" aria-label="Optional MCP Bearer Token" />
+            </div>
+            <div class="tutor-mcp-oauth-bar" id="tutorMcpOAuthBar">
+              <button type="button" class="batch-btn" id="tutorMcpDiscoverBtn">Discover OAuth 2.1</button>
+              <button type="button" class="primary-btn hidden" id="tutorMcpRemoteOAuthBtn">Authorize via OAuth 2.1 PKCE</button>
+              <span class="meta tabular" id="tutorMcpDiscoverStatus">RFC 9728 / RFC 8414 &amp; Dynamic Client Registration</span>
             </div>
             <div class="tutor-mcp-stdio-fields hidden" id="tutorMcpStdioFields">
               <input type="text" id="tutorMcpCommandInput" placeholder="Command binary (node, npx, python3, uvx)" aria-label="Local stdio command" />
@@ -913,6 +944,7 @@
             </div>
             <div class="tutor-dynamic-strip" id="tutorDynamicStrip" role="status" aria-live="polite" data-target-query="" data-retrieval-mode="idle">
               <span class="tutor-dynamic-summary tabular" id="tutorDynamicSummary">Live context · Type to target relevant study slices dynamically</span>
+              <span class="tutor-context-budget tabular" id="tutorContextBudgetMeta" title="Free-tier long-context token window budget">0 / 48,000 tok</span>
               <button type="button" class="tutor-dynamic-inspect hidden" id="tutorDynamicInspectBtn">Inspect [S1]</button>
             </div>
             <div class="tutor-input-row">
@@ -955,10 +987,11 @@
               <button type="button" class="seg-btn active" id="artModePreviewBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Preview</button>
               <button type="button" class="seg-btn" id="artModeSourceBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Source</button>
               <button type="button" class="seg-btn" id="artModeRunnerBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Runner</button>
+              <button type="button" class="seg-btn" id="artModeCodeBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Code</button>
             </div>
           </div>
 
-          <div class="tutor-artifact-bar">
+          <div class="tutor-artifact-bar" id="tutorArtifactBar">
             <select id="artifactSelect" aria-label="Select workspace artifact"></select>
             <select id="artifactVersionSelect" class="hidden" aria-label="Select artifact version"></select>
             <button type="button" class="batch-btn" id="artifactCopyBtn">Copy</button>
@@ -967,6 +1000,66 @@
           </div>
 
           <div class="artifact-viewer" id="artifactViewerBody"></div>
+
+          <div class="coding-workbench hidden" id="codingWorkbenchPane">
+            <div class="coding-session-bar">
+              <select id="codingSessionSelect" aria-label="Select coding worktree session"></select>
+              <button type="button" class="primary-btn" id="codingNewSessionBtn">+ New Worktree</button>
+              <button type="button" class="batch-btn" id="codingOpenPrBtn">Review &amp; PR</button>
+              <button type="button" class="rec-btn" id="codingCloseSessionBtn">Close</button>
+            </div>
+            <div class="coding-subtab-row">
+              <div class="segmented" role="tablist" aria-label="Coding workbench views">
+                <button type="button" class="seg-btn active" id="codingSubTabDiff" data-coding-tab="diff" role="tab" aria-selected="true">Diff</button>
+                <button type="button" class="seg-btn" id="codingSubTabDiag" data-coding-tab="diagnostics" role="tab" aria-selected="false">Diagnostics</button>
+                <button type="button" class="seg-btn" id="codingSubTabTerm" data-coding-tab="terminal" role="tab" aria-selected="false">Terminal</button>
+              </div>
+              <span class="meta tabular" id="codingWsStatus">Worktree idle</span>
+            </div>
+
+            <div class="coding-subpanel" id="codingDiffPanel">
+              <div class="coding-panel-toolbar">
+                <span class="meta tabular" id="codingDiffSummary">No worktree selected</span>
+                <button type="button" class="batch-btn" id="codingRefreshDiffBtn">Refresh Diff</button>
+              </div>
+              <div class="coding-diff-body" id="codingDiffBody">
+                <div class="meta">Select or create a git worktree session to inspect modified files and diff hunks.</div>
+              </div>
+            </div>
+
+            <div class="coding-subpanel hidden" id="codingDiagPanel">
+              <div class="coding-panel-toolbar">
+                <span class="meta tabular" id="codingDiagSummary">LSP &amp; syntax diagnostics ready</span>
+                <button type="button" class="batch-btn" id="codingRunDiagBtn">Run Checks</button>
+              </div>
+              <div class="coding-diag-body" id="codingDiagBody">
+                <div class="meta">Run Checks inspects modified source files with LSP JSON-RPC or native syntax verifiers.</div>
+              </div>
+            </div>
+
+            <div class="coding-subpanel hidden" id="codingTermPanel">
+              <form class="coding-term-form" id="codingTermForm">
+                <input type="text" id="codingCmdInput" placeholder="Command in worktree (e.g. git status, node --version, python3 -m unittest)" aria-label="Coding worktree command" />
+                <button type="submit" class="primary-btn" id="codingRunCmdBtn">Run</button>
+              </form>
+              <pre class="coding-term-output tabular" id="codingTermOutput">Select or create a worktree session, then run allowlisted commands cleanly with shell: false.</pre>
+            </div>
+
+            <form class="coding-pr-modal hidden" id="codingPrModal" aria-label="Pull Request Review and Approval">
+              <div class="coding-pr-head">
+                <strong>Create Pull Request (HITL Confirmation)</strong>
+                <span class="meta tabular" id="codingPrBranchLabel"></span>
+              </div>
+              <input type="text" id="codingPrTitleInput" maxlength="160" placeholder="Pull Request title" aria-label="Pull Request title" />
+              <input type="text" id="codingPrBaseInput" maxlength="64" value="main" placeholder="Base branch (default: main)" aria-label="Base branch" />
+              <textarea id="codingPrBodyInput" rows="3" placeholder="Summary of verified changes and checks..." aria-label="Pull Request description"></textarea>
+              <div class="coding-pr-actions">
+                <button type="submit" class="good-btn" id="codingPrSubmitBtn">Confirm Push &amp; Open PR</button>
+                <button type="button" class="batch-btn" id="codingPrCancelBtn">Cancel</button>
+              </div>
+              <div class="meta hidden" id="codingPrNotice" role="status" aria-live="polite"></div>
+            </form>
+          </div>
         </aside>
       </div>
     </section>

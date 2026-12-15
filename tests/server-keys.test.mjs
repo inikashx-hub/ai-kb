@@ -35,9 +35,9 @@ test("collectGeminiApiKeys parses comma, newline, semicolon, and numbered env va
   ]);
 });
 
-test("resolveThinkingLevelForModel preserves XHIGH on Gemini 4 Hydrogen/Neon and downgrades to HIGH on Gemini 3.x fallbacks", () => {
+test("resolveThinkingLevelForModel preserves XHIGH on Gemini 4 Hydrogen and downgrades to HIGH on Gemini 3.x fallbacks", () => {
   assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-4-hydrogen"), "XHIGH");
-  assert.equal(resolveThinkingLevelForModel("xhigh", "gemini-4-neon"), "XHIGH");
+  assert.equal(resolveThinkingLevelForModel("xhigh", "gemini-4-hydrogen"), "XHIGH");
   assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-3.8-flash"), "HIGH");
   assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-3.6-flash"), "HIGH");
   assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-3.5-flash-lite"), "HIGH");
@@ -48,7 +48,7 @@ test("resolveThinkingLevelForModel preserves XHIGH on Gemini 4 Hydrogen/Neon and
   assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-3.5-flash-lite"), "MINIMAL");
   assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-3.6-flash"), "MINIMAL");
   assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-4-hydrogen"), "LOW");
-  assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-4-neon"), "LOW");
+  assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-4-neon"), "HIGH");
   assert.equal(resolveThinkingLevelForModel("unknown", "gemini-4-hydrogen"), "HIGH");
   assert.equal(resolveThinkingLevelForModel(undefined, "gemini-4-hydrogen"), "HIGH");
 });

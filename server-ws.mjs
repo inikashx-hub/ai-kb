@@ -84,6 +84,7 @@ export function attachWebSocketGateway(deps = {}) {
     shouldRotateGeminiKey,
     executeServerKbTool,
     browserSessionRuntime,
+    codingManager,
     companionManager,
     connectedBrowserClientWs,
     pendingBrowserClientRpcs,
@@ -102,6 +103,10 @@ export function attachWebSocketGateway(deps = {}) {
   const takeoverWsWss = new WebSocketServer({
     noServer: true,
     maxPayload: 512 * 1024,
+  });
+  const codingWsWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 1024 * 1024,
   });
 
   function deliverEdgeBroadcastLocally(evt) {
@@ -242,6 +247,93 @@ export function attachWebSocketGateway(deps = {}) {
     });
     await browserSessionRuntime.attachStreamSubscriber(sessionId, ws).catch(err => {
       sendWsJson(ws, { type: 'stream_unavailable', error: String(err?.message || 'Stream attach failed.') });
+    });
+  });
+
+  codingWsWss.on('connection', (ws, request) => {
+    const wsAuth = request?.wsAuth || {
+      userId: DEFAULT_OWNER_USER_ID,
+      workspaceId: DEFAULT_PERSONAL_WORKSPACE_ID,
+      role: 'owner',
+    };
+    ws.workspaceId = sanitizeTenantId(wsAuth.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+    ws.codingSessionId = String(request?.codingSessionId || '').trim();
+    if (ws.codingSessionId) {
+      codingManager?.subscribeSession?.(ws.codingSessionId, ws);
+    }
+    sendWsJson(ws, {
+      type: 'coding_ready',
+      workspaceId: ws.workspaceId,
+      sessionId: ws.codingSessionId,
+    });
+
+    const cleanup = () => {
+      codingManager?.unsubscribeSocket?.(ws);
+    };
+    ws.on('close', cleanup);
+    ws.on('error', cleanup);
+    ws.on('message', async raw => {
+      let msg;
+      try {
+        msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
+      } catch {
+        sendWsJson(ws, { type: 'coding_error', error: 'Invalid JSON frame.' });
+        return;
+      }
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'ping') {
+        sendWsJson(ws, { type: 'pong', ts: Date.now() });
+        return;
+      }
+      if (!codingManager) {
+        sendWsJson(ws, { type: 'coding_error', error: 'Coding session manager is unavailable.' });
+        return;
+      }
+      const targetSessionId = String(msg.sessionId || ws.codingSessionId || '').trim();
+      if (msg.type === 'subscribe' && targetSessionId) {
+        const s = codingManager.getSession({ workspaceId: ws.workspaceId, sessionId: targetSessionId });
+        if (!s) {
+          sendWsJson(ws, { type: 'coding_error', error: `Session "${targetSessionId}" not found in workspace.` });
+          return;
+        }
+        codingManager.unsubscribeSocket(ws);
+        ws.codingSessionId = targetSessionId;
+        codingManager.subscribeSession(targetSessionId, ws);
+        sendWsJson(ws, { type: 'subscribed', sessionId: targetSessionId, branch: s.branch });
+        return;
+      }
+      if (!hasMinimumRole(wsAuth.role || 'owner', 'member')) {
+        sendWsJson(ws, { type: 'coding_error', error: 'Viewer role cannot execute coding commands.' });
+        return;
+      }
+      if (msg.type === 'exec' && targetSessionId) {
+        const res = await codingManager.execInSession({
+          workspaceId: ws.workspaceId,
+          sessionId: targetSessionId,
+          command: msg.command,
+          args: msg.args,
+          cwd: msg.cwd || '',
+          timeoutMs: msg.timeoutMs,
+        });
+        if (!res.ok && res.error) {
+          sendWsJson(ws, { type: 'terminal_error', sessionId: targetSessionId, error: res.error });
+        }
+        return;
+      }
+      if (msg.type === 'diagnostics' && targetSessionId) {
+        await codingManager.runDiagnostics({
+          workspaceId: ws.workspaceId,
+          sessionId: targetSessionId,
+          relPath: msg.path || '',
+        });
+        return;
+      }
+      if (msg.type === 'diff' && targetSessionId) {
+        await codingManager.getDiff({
+          workspaceId: ws.workspaceId,
+          sessionId: targetSessionId,
+        });
+      }
     });
   });
 
@@ -692,6 +784,40 @@ export function attachWebSocketGateway(deps = {}) {
       return { action: 'upgrade', target: 'takeover', wss: takeoverWsWss, wsAuth, takeoverSessionId: sessionId };
     }
 
+    if (pathname === '/api/coding/ws') {
+      const u = new URL(request.url || '/', 'http://localhost');
+      const sessionId = String(u.searchParams.get('sessionId') || '').trim();
+      const ticketCtx = ticket
+        ? typeof localEdge?.consumeWsTicketWithContextAsync === 'function'
+          ? await localEdge.consumeWsTicketWithContextAsync(ticket)
+          : localEdge?.consumeWsTicketWithContext?.(ticket)
+        : null;
+      let cookieCtx = null;
+      if (!ticketCtx && !bearerOk) {
+        const originCheck = verifyExpressSameOrigin(request);
+        if (originCheck.ok) {
+          cookieCtx = await localEdge?.resolveUpgradeAuthContext?.(request)?.catch?.(() => null);
+        }
+      }
+      if (!ticketCtx && !bearerOk && !cookieCtx) {
+        const needsBootstrap = await localEdge?.authService?.needsInitialBootstrap?.()?.catch?.(() => false);
+        const originCheck = verifyExpressSameOrigin(request);
+        if (!needsBootstrap || !originCheck.ok) {
+          return { action: 'reject', status: 401, statusText: 'Unauthorized' };
+        }
+      }
+      const wsAuth = ticketCtx ||
+        cookieCtx || {
+          userId: DEFAULT_OWNER_USER_ID,
+          workspaceId: sanitizeTenantId(requestedWs || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID),
+          role: 'owner',
+        };
+      if (sessionId && codingManager && !codingManager.getSession({ workspaceId: wsAuth.workspaceId, sessionId })) {
+        return { action: 'reject', status: 404, statusText: 'Coding session not found' };
+      }
+      return { action: 'upgrade', target: 'coding', wss: codingWsWss, wsAuth, codingSessionId: sessionId };
+    }
+
     return { action: 'destroy', status: 404 };
   }
 
@@ -710,6 +836,7 @@ export function attachWebSocketGateway(deps = {}) {
       request.wsAuth = decision.wsAuth;
       if (decision.isTicketAuthenticated) request.isTicketAuthenticated = true;
       if (decision.takeoverSessionId) request.takeoverSessionId = decision.takeoverSessionId;
+      if (decision.codingSessionId) request.codingSessionId = decision.codingSessionId;
       decision.wss.handleUpgrade(request, socket, head, ws => {
         decision.wss.emit('connection', ws, request);
       });
@@ -725,7 +852,7 @@ export function attachWebSocketGateway(deps = {}) {
   }
 
   function close() {
-    for (const wss of [liveWss, edgeWsWss, takeoverWsWss]) {
+    for (const wss of [liveWss, edgeWsWss, takeoverWsWss, codingWsWss]) {
       try {
         wss.close();
       } catch {}
@@ -736,6 +863,7 @@ export function attachWebSocketGateway(deps = {}) {
     liveWss,
     edgeWsWss,
     takeoverWsWss,
+    codingWsWss,
     edgeWsClients,
     deliverEdgeBroadcastLocally,
     broadcastEdgeEvent,

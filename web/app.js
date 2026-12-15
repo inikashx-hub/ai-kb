@@ -187,6 +187,10 @@ import {
   getCuratedDirectorySpec,
 } from "./lib/mcp-directory-core.mjs";
 import {
+  MCP_MARKETPLACE_CATALOG,
+  filterMcpMarketplace,
+} from "./lib/mcp-oauth-dcr-core.mjs";
+import {
   MAKE_DELIVERABLE_CATEGORIES,
   MAKE_FORMAT_STARTERS,
   MAKE_REFINE_PRESETS,
@@ -332,6 +336,10 @@ import {
   formatRunStatusBadge,
   normalizeSandboxMode,
 } from "./lib/run-state-core.mjs";
+import {
+  DEFAULT_MAX_CONTEXT_INPUT_TOKENS,
+  estimateTextTokens,
+} from "./lib/agent-loop-core.mjs";
 import {
   executeSandboxCode,
   executeSandboxToolCall,
@@ -6105,6 +6113,24 @@ let mcpCallbackHelpOpen = false;
 let mcpOAuthConnectingProviderId = "";
 let mcpOAuthPopupRef = null;
 let mcpOAuthPollTimer = null;
+let mcpMarketplaceCategory = "all";
+let mcpMarketplaceQuery = "";
+let mcpMarketplaceServerItems = [];
+let mcpOAuthDiscovery = null;
+let mcpRemoteConnecting = false;
+let tutorLastServerContextBudget = null;
+let codingSessions = [];
+let codingActiveSessionId = "";
+let codingActiveSubTab = "diff";
+let codingDiffData = null;
+let codingDiagData = null;
+let codingTermLog = "";
+let codingWs = null;
+let codingWsConnectedId = "";
+let codingPrModalOpen = false;
+let codingLoading = false;
+let codingNoticeMsg = "";
+let codingNoticeTone = "info";
 let tutorUndoEntry = null;
 let tutorUndoTimer = null;
 let deployOpen = false;
@@ -8728,6 +8754,9 @@ function getMcpApiEndpoints() {
     useEdge: false,
     connectorsUrl: resolveSiteUrl("api/mcp/connectors"),
     directoryUrl: resolveSiteUrl("api/mcp/directory"),
+    marketplaceUrl: resolveSiteUrl("api/mcp/marketplace"),
+    oauthDiscoverUrl: resolveSiteUrl("api/mcp/oauth/discover"),
+    oauthRemoteStartUrl: resolveSiteUrl("api/mcp/oauth/remote/start"),
     oauthStartUrl: pid => resolveSiteUrl(`api/mcp/oauth/${encodeURIComponent(pid)}/url`),
     oauthTokenUrl: pid => resolveSiteUrl(`api/mcp/oauth/${encodeURIComponent(pid)}/token`),
     oauthDisconnectUrl: pid => resolveSiteUrl(`api/mcp/oauth/${encodeURIComponent(pid)}/disconnect`),
@@ -8791,13 +8820,16 @@ async function loadMcpConnectors({ quiet = true } = {}) {
     return [];
   }
   try {
-    const [res, dirRes, ecoRes] = await Promise.all([
+    const [res, dirRes, ecoRes, mktRes] = await Promise.all([
       mcpFetchJson(api.connectorsUrl, { method: "GET" }, api.useEdge),
       !api.useEdge && api.directoryUrl
         ? mcpFetchJson(api.directoryUrl, { method: "GET" }, false).catch(() => null)
         : Promise.resolve(null),
       api.ecosystemUrl
         ? mcpFetchJson(api.ecosystemUrl, { method: "GET" }, api.useEdge).catch(() => null)
+        : Promise.resolve(null),
+      !api.useEdge && api.marketplaceUrl
+        ? mcpFetchJson(api.marketplaceUrl, { method: "GET" }, false).catch(() => null)
         : Promise.resolve(null),
     ]);
     if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
@@ -8827,6 +8859,9 @@ async function loadMcpConnectors({ quiet = true } = {}) {
         env: {},
         appUrl: window.location.origin,
       });
+    }
+    if (mktRes?.ok && Array.isArray(mktRes.data?.items)) {
+      mcpMarketplaceServerItems = mktRes.data.items;
     }
     mcpRuntimeMode = res.data?.runtime || api.runtime;
     mcpLoadedOnce = true;
@@ -9038,6 +9073,150 @@ async function handleDisconnectCuratedProvider(providerId) {
   }
 }
 
+function setMcpOAuthDiscoveryUi(discovery = null, statusText = "", tone = "info") {
+  mcpOAuthDiscovery = discovery || null;
+  const statusEl = document.getElementById("tutorMcpDiscoverStatus");
+  const authBtn = document.getElementById("tutorMcpRemoteOAuthBtn");
+  if (statusEl) {
+    statusEl.textContent = statusText || "RFC 9728 / RFC 8414 & Dynamic Client Registration";
+    statusEl.className = tone === "err" ? "meta err-txt tabular" : tone === "ok" ? "meta ok-txt tabular" : "meta tabular";
+  }
+  if (authBtn) {
+    const canAuthorize = Boolean(discovery?.oauthSupported && discovery?.authorizationServer?.authorizationEndpoint);
+    authBtn.classList.toggle("hidden", !canAuthorize);
+    authBtn.disabled = mcpRemoteConnecting;
+    authBtn.textContent = mcpRemoteConnecting ? "Authorizing..." : "Authorize via OAuth 2.1 PKCE";
+  }
+}
+
+async function handleDiscoverRemoteMcpOAuth() {
+  const api = getMcpApiEndpoints();
+  const endpoint = document.getElementById("tutorMcpEndpointInput")?.value.trim() || "";
+  if (!endpoint) {
+    setMcpOAuthDiscoveryUi(null, "Enter a remote https:// MCP endpoint first.", "err");
+    return;
+  }
+  if (!api || api.useEdge || !api.oauthDiscoverUrl) {
+    setMcpOAuthDiscoveryUi(null, "OAuth 2.1 discovery requires Express server runtime.", "err");
+    return;
+  }
+  const btn = document.getElementById("tutorMcpDiscoverBtn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Discovering...";
+  }
+  setMcpOAuthDiscoveryUi(null, "Probing RFC 9728 / RFC 8414 metadata...", "info");
+  try {
+    const res = await mcpFetchJson(
+      api.oauthDiscoverUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint }),
+      },
+      false
+    );
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    if (res.data?.oauthSupported) {
+      const dcrFlag = res.data?.supportsDcr ? "DCR ready" : "Client ID optional";
+      const issuer = res.data?.authorizationServer?.issuer || "OAuth Server";
+      setMcpOAuthDiscoveryUi(res.data, `Discovered ${issuer} · PKCE S256 · ${dcrFlag}`, "ok");
+    } else {
+      setMcpOAuthDiscoveryUi(res.data, "No OAuth challenge required (use Bearer Token or open MCP).", "info");
+    }
+  } catch (err) {
+    setMcpOAuthDiscoveryUi(null, err?.message || "Discovery probe failed.", "err");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Discover OAuth 2.1";
+    }
+  }
+}
+
+async function handleStartRemoteMcpOAuth() {
+  const api = getMcpApiEndpoints();
+  if (!api || api.useEdge || !api.oauthRemoteStartUrl) {
+    setMcpFormNotice("Remote OAuth 2.1 DCR flow requires Express server runtime.", "err");
+    return;
+  }
+  const endpoint = document.getElementById("tutorMcpEndpointInput")?.value.trim() || "";
+  const name = document.getElementById("tutorMcpNameInput")?.value.trim() || "";
+  if (!endpoint) {
+    setMcpFormNotice("Enter remote https:// MCP URL before authorizing.", "err");
+    return;
+  }
+  mcpRemoteConnecting = true;
+  setMcpOAuthDiscoveryUi(mcpOAuthDiscovery, "Registering OAuth 2.1 DCR client & starting PKCE...", "info");
+  try {
+    const scopes = Array.isArray(mcpOAuthDiscovery?.scopesRecommended) ? mcpOAuthDiscovery.scopesRecommended : [];
+    const res = await mcpFetchJson(
+      api.oauthRemoteStartUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint, name, scopes }),
+      },
+      false
+    );
+    if (!res.ok || !res.data?.url) {
+      throw new Error(res.data?.error || `HTTP ${res.status}`);
+    }
+    const popup = window.open(res.data.url, "oauth_popup", "width=600,height=700");
+    if (!popup) {
+      mcpRemoteConnecting = false;
+      setMcpOAuthDiscoveryUi(mcpOAuthDiscovery, "Popup blocked — allow popups for OAuth 2.1 consent.", "err");
+      return;
+    }
+    mcpOAuthPopupRef = popup;
+    stopMcpOAuthPolling();
+    mcpOAuthPollTimer = window.setInterval(async () => {
+      if (!popup.closed) return;
+      stopMcpOAuthPolling();
+      mcpOAuthPopupRef = null;
+      mcpRemoteConnecting = false;
+      setMcpOAuthDiscoveryUi(mcpOAuthDiscovery, "OAuth 2.1 consent window closed.", "info");
+      await loadMcpConnectors({ quiet: false });
+    }, 500);
+  } catch (err) {
+    mcpRemoteConnecting = false;
+    setMcpOAuthDiscoveryUi(mcpOAuthDiscovery, err?.message || "Failed to start remote OAuth 2.1.", "err");
+  }
+}
+
+function openMarketplaceRemoteSetup(item) {
+  if (!item) return;
+  mcpAddOpen = true;
+  const nameInput = document.getElementById("tutorMcpNameInput");
+  const transportSel = document.getElementById("tutorMcpTransportSelect");
+  const endpointInput = document.getElementById("tutorMcpEndpointInput");
+  const authInput = document.getElementById("tutorMcpAuthInput");
+  if (nameInput) nameInput.value = item.name || "";
+  if (transportSel) transportSel.value = "http";
+  if (endpointInput) endpointInput.value = item.endpoint || "";
+  if (authInput) authInput.value = "";
+  setMcpFormNotice(`Loaded ${item.name} (${item.endpoint}). Discover OAuth 2.1 or click Connect & Discover.`, "info");
+  setMcpOAuthDiscoveryUi(null, "Ready to discover RFC 9728 / RFC 8414 metadata", "info");
+  renderMcpSection();
+  document.getElementById("tutorMcpAddForm")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function matchesMarketplaceUiCategory(item, cat = "all") {
+  const c = String(cat || "all").toLowerCase();
+  if (!c || c === "all") return true;
+  const pid = String(item?.providerId || "").toLowerCase();
+  if (c === "cloud") {
+    return ["cloudflare", "neon", "stripe"].includes(pid);
+  }
+  if (c === "dev") {
+    return item?.category === "dev_code" || ["github", "sentry", "gitlab", "figma"].includes(pid);
+  }
+  if (c === "ai") {
+    return item?.category === "knowledge" || ["notion", "context7", "huggingface"].includes(pid);
+  }
+  return String(item?.category || "").toLowerCase() === c;
+}
+
 function renderMcpDirectory() {
   const gridEl = document.getElementById("tutorMcpDirectoryGrid");
   const metaEl = document.getElementById("tutorMcpDirectoryMeta");
@@ -9046,15 +9225,39 @@ function renderMcpDirectory() {
   const cbUrlEl = document.getElementById("tutorMcpCallbackUrlText");
   const cbEnvEl = document.getElementById("tutorMcpCallbackEnvHint");
   const drawer = document.getElementById("tutorMcpTokenDrawer");
+  const catsWrap = document.getElementById("tutorMcpMarketplaceCats");
+
+  if (catsWrap) {
+    catsWrap.querySelectorAll("[data-mcp-cat]").forEach(btn => {
+      const active = (btn.dataset.mcpCat || "all") === mcpMarketplaceCategory;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+  }
 
   const providers = Array.isArray(mcpDirectoryProviders) && mcpDirectoryProviders.length
     ? mcpDirectoryProviders
     : buildCuratedDirectoryStatusList({ connectors: mcpConnectors, env: {}, appUrl: window.location.origin });
+  const providerById = new Map(providers.map(p => [String(p.providerId || "").toLowerCase(), p]));
 
-  const connectedCount = providers.filter(p => p.connected).length;
-  const oauthReadyCount = providers.filter(p => p.oauthConfigured).length;
+  const baseCatalog = Array.isArray(mcpMarketplaceServerItems) && mcpMarketplaceServerItems.length
+    ? mcpMarketplaceServerItems
+    : MCP_MARKETPLACE_CATALOG.map(item => ({
+        ...item,
+        connected: mcpConnectors.some(
+          c =>
+            (c.providerId && c.providerId === item.providerId) ||
+            (c.endpoint && item.endpoint && c.endpoint.replace(/\/+$/, "") === item.endpoint.replace(/\/+$/, ""))
+        ),
+      }));
+
+  const textFiltered = filterMcpMarketplace(baseCatalog, { query: mcpMarketplaceQuery, category: "all" });
+  const visibleItems = textFiltered.filter(item => matchesMarketplaceUiCategory(item, mcpMarketplaceCategory));
+
+  const connectedCurated = providers.filter(p => p.connected).length;
+  const connectedRemote = mcpConnectors.filter(c => c.enabled && !c.curatedProviderId).length;
   if (metaEl) {
-    metaEl.textContent = `${connectedCount}/4 connected · ${oauthReadyCount}/4 OAuth secrets ready`;
+    metaEl.textContent = `${visibleItems.length}/${baseCatalog.length} shown · ${connectedCurated + connectedRemote} connected · OAuth 2.1 DCR ready`;
   }
 
   if (helpBox) helpBox.classList.toggle("hidden", !mcpCallbackHelpOpen);
@@ -9078,120 +9281,183 @@ function renderMcpDirectory() {
 
   if (gridEl) {
     gridEl.innerHTML = "";
-    providers.forEach(prov => {
-      const card = document.createElement("div");
-      card.className = "tutor-mcp-dir-card" + (prov.connected ? " connected" : "");
-      card.dataset.providerId = prov.providerId;
+    if (!visibleItems.length) {
+      const emptyEl = document.createElement("div");
+      emptyEl.className = "meta";
+      emptyEl.style.gridColumn = "1 / -1";
+      emptyEl.textContent = "No marketplace connectors match this filter. Clear search or add any custom HTTPS MCP URL below.";
+      gridEl.appendChild(emptyEl);
+    }
+    visibleItems.forEach(item => {
+      const curatedProv = item.curated ? providerById.get(String(item.providerId || "").toLowerCase()) : null;
+      if (curatedProv) {
+        const prov = curatedProv;
+        const card = document.createElement("div");
+        card.className = "tutor-mcp-dir-card" + (prov.connected ? " connected" : "");
+        card.dataset.providerId = prov.providerId;
 
-      const isConnecting = mcpOAuthConnectingProviderId === prov.providerId;
-      const statusText = prov.connected
-        ? "Connected"
-        : isConnecting
-          ? "Authorizing..."
-          : prov.oauthConfigured
-            ? "OAuth Ready"
-            : "Token Fallback";
-      const statusCls = prov.connected ? "connected" : prov.oauthConfigured ? "oauth" : "";
-      const backendTag = prov.connected
-        ? (prov.activeBackend === "remote_mcp" ? "Remote MCP" : "API Adapter")
-        : (prov.remoteMcpUrl ? "Hybrid MCP" : "API Adapter");
-      const metaItems = [
-        `${prov.readToolCount} read`,
-        `${prov.writeToolCount} write`,
-        backendTag,
-      ];
-      if (prov.connected && prov.accountMeta?.label) {
-        metaItems.push(prov.accountMeta.label);
+        const isConnecting = mcpOAuthConnectingProviderId === prov.providerId;
+        const statusText = prov.connected
+          ? "Connected"
+          : isConnecting
+            ? "Authorizing..."
+            : prov.oauthConfigured
+              ? "OAuth Ready"
+              : "Token Fallback";
+        const statusCls = prov.connected ? "connected" : prov.oauthConfigured ? "oauth" : "";
+        const backendTag = prov.connected
+          ? (prov.activeBackend === "remote_mcp" ? "Remote MCP" : "API Adapter")
+          : (prov.remoteMcpUrl ? "Hybrid MCP" : "API Adapter");
+        const metaItems = [
+          `${prov.readToolCount} read`,
+          `${prov.writeToolCount} write`,
+          backendTag,
+        ];
+        if (prov.connected && prov.accountMeta?.label) {
+          metaItems.push(prov.accountMeta.label);
+        }
+
+        card.innerHTML = `
+          <div>
+            <div class="tutor-mcp-dir-top">
+              <div class="tutor-mcp-dir-brand">
+                <span class="tutor-mcp-dir-icon">${getCuratedProviderSvgIcon(prov.providerId)}</span>
+                <span class="tutor-mcp-dir-name">${escapeHtml(prov.name)}</span>
+              </div>
+              <span class="tutor-mcp-dir-status ${statusCls}">${escapeHtml(statusText)}</span>
+            </div>
+            <div class="tutor-mcp-dir-tagline">${escapeHtml(prov.tagline)}</div>
+            <div class="tutor-mcp-dir-meta">${metaItems.map(m => `<span>${escapeHtml(m)}</span>`).join('<span aria-hidden="true">·</span>')}</div>
+          </div>
+          <div class="tutor-mcp-dir-actions"></div>`;
+
+        const actionsEl = card.querySelector(".tutor-mcp-dir-actions");
+        if (!prov.connected) {
+          if (prov.oauthConfigured) {
+            const oauthBtn = document.createElement("button");
+            oauthBtn.type = "button";
+            oauthBtn.className = "primary-btn";
+            oauthBtn.textContent = isConnecting ? "Authorizing..." : "Connect OAuth";
+            oauthBtn.setAttribute("aria-label", `Connect ${prov.name} via OAuth`);
+            oauthBtn.disabled = isConnecting;
+            oauthBtn.onclick = () => void handleStartCuratedOAuth(prov.providerId);
+            actionsEl.appendChild(oauthBtn);
+
+            const tokenBtn = document.createElement("button");
+            tokenBtn.type = "button";
+            tokenBtn.className = "batch-btn";
+            tokenBtn.textContent = "Use Token";
+            tokenBtn.setAttribute("aria-label", `Use token for ${prov.name}`);
+            tokenBtn.onclick = () => openMcpTokenDrawer(prov.providerId);
+            actionsEl.appendChild(tokenBtn);
+          } else {
+            const tokenBtn = document.createElement("button");
+            tokenBtn.type = "button";
+            tokenBtn.className = "primary-btn";
+            tokenBtn.textContent = "Use Token";
+            tokenBtn.setAttribute("aria-label", `Connect ${prov.name} with Token`);
+            tokenBtn.onclick = () => openMcpTokenDrawer(prov.providerId);
+            actionsEl.appendChild(tokenBtn);
+
+            const setupBtn = document.createElement("button");
+            setupBtn.type = "button";
+            setupBtn.className = "batch-btn";
+            setupBtn.textContent = "OAuth Setup";
+            setupBtn.setAttribute("aria-label", `View OAuth setup for ${prov.name}`);
+            setupBtn.onclick = () => {
+              mcpCallbackHelpOpen = true;
+              renderMcpDirectory();
+            };
+            actionsEl.appendChild(setupBtn);
+          }
+        } else {
+          const inspectBtn = document.createElement("button");
+          inspectBtn.type = "button";
+          inspectBtn.className = "batch-btn";
+          inspectBtn.textContent = mcpInspectedId === prov.connectorId ? "Hide Audit" : "Inspect";
+          inspectBtn.setAttribute("aria-label", `Inspect ${prov.name} connector`);
+          inspectBtn.onclick = () => {
+            mcpInspectedId = mcpInspectedId === prov.connectorId ? "" : prov.connectorId;
+            renderMcpSection();
+          };
+          actionsEl.appendChild(inspectBtn);
+
+          const updateBtn = document.createElement("button");
+          updateBtn.type = "button";
+          updateBtn.className = "batch-btn";
+          updateBtn.textContent = prov.oauthConfigured ? "Reconnect" : "Update Token";
+          updateBtn.setAttribute("aria-label", `Update ${prov.name} credentials`);
+          updateBtn.onclick = () => {
+            if (prov.oauthConfigured && prov.authMethod === "oauth") {
+              void handleStartCuratedOAuth(prov.providerId);
+            } else {
+              openMcpTokenDrawer(prov.providerId);
+            }
+          };
+          actionsEl.appendChild(updateBtn);
+
+          const disconnectBtn = document.createElement("button");
+          disconnectBtn.type = "button";
+          disconnectBtn.className = "rec-btn";
+          disconnectBtn.textContent = "Disconnect";
+          disconnectBtn.setAttribute("aria-label", `Disconnect ${prov.name}`);
+          disconnectBtn.onclick = () => void handleDisconnectCuratedProvider(prov.providerId);
+          actionsEl.appendChild(disconnectBtn);
+        }
+
+        gridEl.appendChild(card);
+        return;
       }
 
+      // Remote OAuth 2.1 DCR Marketplace Connector Card
+      const matchedConn = mcpConnectors.find(
+        c => c.endpoint && item.endpoint && c.endpoint.replace(/\/+$/, "").toLowerCase() === item.endpoint.replace(/\/+$/, "").toLowerCase()
+      );
+      const isConnected = Boolean(item.connected || matchedConn);
+      const card = document.createElement("div");
+      card.className = "tutor-mcp-dir-card" + (isConnected ? " connected" : "");
+      card.dataset.providerId = item.providerId || item.id;
+      const statusText = isConnected ? "Connected" : item.oauth21Ready ? "OAuth 2.1 DCR" : "Public / Token";
+      const statusCls = isConnected ? "connected" : item.oauth21Ready ? "oauth" : "";
+      const metaItems = [
+        item.oauth21Ready ? "RFC 9728 / PKCE" : "Streamable HTTP",
+        item.endpoint ? item.endpoint.replace(/^https?:\/\//i, "").split("/")[0] : "Remote MCP",
+      ];
       card.innerHTML = `
         <div>
           <div class="tutor-mcp-dir-top">
             <div class="tutor-mcp-dir-brand">
-              <span class="tutor-mcp-dir-icon">${getCuratedProviderSvgIcon(prov.providerId)}</span>
-              <span class="tutor-mcp-dir-name">${escapeHtml(prov.name)}</span>
+              <span class="tutor-mcp-dir-icon">${getCuratedProviderSvgIcon(item.providerId)}</span>
+              <span class="tutor-mcp-dir-name">${escapeHtml(item.name)}</span>
             </div>
             <span class="tutor-mcp-dir-status ${statusCls}">${escapeHtml(statusText)}</span>
           </div>
-          <div class="tutor-mcp-dir-tagline">${escapeHtml(prov.tagline)}</div>
+          <div class="tutor-mcp-dir-tagline">${escapeHtml(item.tagline)}</div>
           <div class="tutor-mcp-dir-meta">${metaItems.map(m => `<span>${escapeHtml(m)}</span>`).join('<span aria-hidden="true">·</span>')}</div>
         </div>
         <div class="tutor-mcp-dir-actions"></div>`;
 
       const actionsEl = card.querySelector(".tutor-mcp-dir-actions");
-      if (!prov.connected) {
-        if (prov.oauthConfigured) {
-          const oauthBtn = document.createElement("button");
-          oauthBtn.type = "button";
-          oauthBtn.className = "primary-btn";
-          oauthBtn.textContent = isConnecting ? "Authorizing..." : "Connect OAuth";
-          oauthBtn.setAttribute("aria-label", `Connect ${prov.name} via OAuth`);
-          oauthBtn.disabled = isConnecting;
-          oauthBtn.onclick = () => void handleStartCuratedOAuth(prov.providerId);
-          actionsEl.appendChild(oauthBtn);
-
-          const tokenBtn = document.createElement("button");
-          tokenBtn.type = "button";
-          tokenBtn.className = "batch-btn";
-          tokenBtn.textContent = "Use Token";
-          tokenBtn.setAttribute("aria-label", `Use token for ${prov.name}`);
-          tokenBtn.onclick = () => openMcpTokenDrawer(prov.providerId);
-          actionsEl.appendChild(tokenBtn);
-        } else {
-          const tokenBtn = document.createElement("button");
-          tokenBtn.type = "button";
-          tokenBtn.className = "primary-btn";
-          tokenBtn.textContent = "Use Token";
-          tokenBtn.setAttribute("aria-label", `Connect ${prov.name} with Token`);
-          tokenBtn.onclick = () => openMcpTokenDrawer(prov.providerId);
-          actionsEl.appendChild(tokenBtn);
-
-          const setupBtn = document.createElement("button");
-          setupBtn.type = "button";
-          setupBtn.className = "batch-btn";
-          setupBtn.textContent = "OAuth Setup";
-          setupBtn.setAttribute("aria-label", `View OAuth setup for ${prov.name}`);
-          setupBtn.onclick = () => {
-            mcpCallbackHelpOpen = true;
-            renderMcpDirectory();
-          };
-          actionsEl.appendChild(setupBtn);
-        }
-      } else {
+      if (matchedConn) {
         const inspectBtn = document.createElement("button");
         inspectBtn.type = "button";
         inspectBtn.className = "batch-btn";
-        inspectBtn.textContent = mcpInspectedId === prov.connectorId ? "Hide Audit" : "Inspect";
-        inspectBtn.setAttribute("aria-label", `Inspect ${prov.name} connector`);
+        inspectBtn.textContent = mcpInspectedId === matchedConn.id ? "Hide Audit" : "Inspect";
+        inspectBtn.setAttribute("aria-label", `Inspect ${item.name} connector`);
         inspectBtn.onclick = () => {
-          mcpInspectedId = mcpInspectedId === prov.connectorId ? "" : prov.connectorId;
+          mcpInspectedId = mcpInspectedId === matchedConn.id ? "" : matchedConn.id;
           renderMcpSection();
         };
         actionsEl.appendChild(inspectBtn);
-
-        const updateBtn = document.createElement("button");
-        updateBtn.type = "button";
-        updateBtn.className = "batch-btn";
-        updateBtn.textContent = prov.oauthConfigured ? "Reconnect" : "Update Token";
-        updateBtn.setAttribute("aria-label", `Update ${prov.name} credentials`);
-        updateBtn.onclick = () => {
-          if (prov.oauthConfigured && prov.authMethod === "oauth") {
-            void handleStartCuratedOAuth(prov.providerId);
-          } else {
-            openMcpTokenDrawer(prov.providerId);
-          }
-        };
-        actionsEl.appendChild(updateBtn);
-
-        const disconnectBtn = document.createElement("button");
-        disconnectBtn.type = "button";
-        disconnectBtn.className = "rec-btn";
-        disconnectBtn.textContent = "Disconnect";
-        disconnectBtn.setAttribute("aria-label", `Disconnect ${prov.name}`);
-        disconnectBtn.onclick = () => void handleDisconnectCuratedProvider(prov.providerId);
-        actionsEl.appendChild(disconnectBtn);
+      } else {
+        const connectBtn = document.createElement("button");
+        connectBtn.type = "button";
+        connectBtn.className = item.oauth21Ready ? "primary-btn" : "batch-btn";
+        connectBtn.textContent = item.oauth21Ready ? "Connect OAuth 2.1" : "Setup Remote MCP";
+        connectBtn.setAttribute("aria-label", `Configure ${item.name} MCP connector`);
+        connectBtn.onclick = () => openMarketplaceRemoteSetup(item);
+        actionsEl.appendChild(connectBtn);
       }
-
       gridEl.appendChild(card);
     });
   }
@@ -12334,12 +12600,40 @@ const tutorDynamicController = createDynamicRetrievalController({
   },
 });
 
+function updateComposerContextBudget(serverBudget = null) {
+  if (serverBudget && typeof serverBudget === "object") {
+    tutorLastServerContextBudget = serverBudget;
+  }
+  const metaEl = document.getElementById("tutorContextBudgetMeta");
+  if (!metaEl) return;
+  const maxTok = Number(tutorLastServerContextBudget?.maxTokens || DEFAULT_MAX_CONTEXT_INPUT_TOKENS);
+  let usedTok = 0;
+  if (tutorLastServerContextBudget && Number.isFinite(Number(tutorLastServerContextBudget.usedTokensEst))) {
+    usedTok = Number(tutorLastServerContextBudget.usedTokensEst);
+  } else {
+    const { threads, activeId } = getTutorThreadsState();
+    const activeThread = threads.find(t => t.id === activeId) || threads[0];
+    const nodes = activeThread ? getActiveThreadNodes(activeThread) : [];
+    const historyTokens = nodes.reduce((acc, n) => acc + estimateTextTokens(n?.text || ""), 0);
+    const kbTokens = Number(tutorLastPackedContext?.estTokens || 0);
+    const draftTokens = estimateTextTokens(document.getElementById("tutorInputBox")?.value || "");
+    const instTokens = estimateTextTokens(loadProjectInstructions());
+    usedTok = historyTokens + kbTokens + draftTokens + instTokens;
+  }
+  const pct = maxTok > 0 ? Math.round((usedTok / maxTok) * 100) : 0;
+  metaEl.textContent = `${usedTok.toLocaleString()} / ${maxTok.toLocaleString()} tok`;
+  metaEl.classList.toggle("warn", pct >= 75 && pct < 92);
+  metaEl.classList.toggle("danger", pct >= 92);
+}
+
 function scheduleTutorDynamicUpdate({ immediate = false } = {}) {
   const inputBox = document.getElementById("tutorInputBox");
   const draft = inputBox ? inputBox.value : "";
   if (!String(draft || "").trim()) {
     tutorSeedRetrievalMeta = { intent: "", outcomeFilter: "" };
   }
+  tutorLastServerContextBudget = null;
+  updateComposerContextBudget();
   const { threads, activeId } = getTutorThreadsState();
   const activeThread = threads.find(t => t.id === activeId) || threads[0];
   return tutorDynamicController.onDraftChange(draft, {
@@ -12361,6 +12655,7 @@ function getSourceSignalBadgeTone(tag = "") {
 
 function renderTutorRetrievedSources(packed) {
   tutorLastPackedContext = packed;
+  updateComposerContextBudget();
   const stats = packed?.budgetStats || {};
   const budgetEl = document.getElementById("tutorBudgetTag");
   if (budgetEl) {
@@ -14214,6 +14509,407 @@ function renderSandboxArtifactRunner(viewer, artifact = null, runnerOpts = {}) {
   }
 }
 
+function closeCodingWs() {
+  if (codingWs) {
+    try { codingWs.close(); } catch {}
+    codingWs = null;
+  }
+  codingWsConnectedId = "";
+}
+
+function appendCodingTerminalLine(text = "") {
+  const line = String(text || "");
+  if (!line) return;
+  codingTermLog = (codingTermLog + line).slice(-60_000);
+  const outEl = document.getElementById("codingTermOutput");
+  if (outEl) {
+    outEl.textContent = codingTermLog || "Worktree terminal ready.";
+    outEl.scrollTop = outEl.scrollHeight;
+  }
+}
+
+function ensureCodingWs(sessionId) {
+  const cleanId = String(sessionId || "").trim();
+  if (!cleanId || window.location.protocol === "file:") {
+    closeCodingWs();
+    return;
+  }
+  if (codingWs && codingWs.readyState <= 1 && codingWsConnectedId === cleanId) {
+    return;
+  }
+  closeCodingWs();
+  const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const url = `${wsProto}//${window.location.host}/api/coding/ws?sessionId=${encodeURIComponent(cleanId)}`;
+  try {
+    const ws = new WebSocket(url);
+    codingWs = ws;
+    codingWsConnectedId = cleanId;
+    ws.onmessage = ev => {
+      let msg = null;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "coding_ready" || msg.type === "subscribed") {
+        const wsEl = document.getElementById("codingWsStatus");
+        if (wsEl) wsEl.textContent = `Live WS · ${cleanId.slice(0, 18)}`;
+      } else if (msg.type === "terminal_chunk") {
+        appendCodingTerminalLine(msg.text || "");
+      } else if (msg.type === "terminal_done") {
+        appendCodingTerminalLine(`\n[exit ${msg.exitCode ?? 0} in ${msg.durationMs ?? 0}ms]\n`);
+      } else if (msg.type === "terminal_error" || msg.type === "coding_error") {
+        appendCodingTerminalLine(`\n[error] ${msg.error || "Command error"}\n`);
+      } else if (msg.type === "diagnostics") {
+        codingDiagData = msg;
+        renderCodingWorkbench();
+      } else if (msg.type === "diff") {
+        codingDiffData = msg;
+        renderCodingWorkbench();
+      }
+    };
+    ws.onclose = () => {
+      if (codingWs === ws) {
+        codingWs = null;
+        codingWsConnectedId = "";
+        const wsEl = document.getElementById("codingWsStatus");
+        if (wsEl && tutorArtifactMode === "code") wsEl.textContent = "Worktree ready (HTTP)";
+      }
+    };
+  } catch {}
+}
+
+async function codingFetchJson(pathRel, opts = {}) {
+  const resp = await fetch(resolveSiteUrl(pathRel), {
+    cache: "no-store",
+    credentials: "include",
+    headers: edgeWorkspaceHeaders({ "Content-Type": "application/json", ...(opts.headers || {}) }),
+    ...opts,
+  });
+  const data = await resp.json().catch(() => ({}));
+  return { ok: resp.ok, status: resp.status, data };
+}
+
+async function loadCodingSessions() {
+  if (window.location.protocol === "file:") return;
+  codingLoading = true;
+  renderCodingWorkbench();
+  try {
+    const res = await codingFetchJson("api/coding/sessions", { method: "GET" });
+    if (res.ok && Array.isArray(res.data?.sessions)) {
+      codingSessions = res.data.sessions;
+      if (!codingSessions.some(s => s.sessionId === codingActiveSessionId)) {
+        codingActiveSessionId = codingSessions[0]?.sessionId || "";
+      }
+      if (codingActiveSessionId) {
+        ensureCodingWs(codingActiveSessionId);
+        void refreshCodingDiff();
+      }
+    }
+  } catch {}
+  codingLoading = false;
+  renderCodingWorkbench();
+}
+
+async function createCodingSession() {
+  if (window.location.protocol === "file:") return;
+  const { threads, activeId } = getTutorThreadsState();
+  const activeThread = threads.find(t => t.id === activeId) || threads[0];
+  const title = (activeThread?.title || "Feature Worktree").slice(0, 60);
+  codingLoading = true;
+  codingNoticeMsg = "";
+  renderCodingWorkbench();
+  try {
+    const res = await codingFetchJson("api/coding/sessions", {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    });
+    if (!res.ok || !res.data?.session) {
+      codingNoticeMsg = res.data?.error || "Failed to provision git worktree.";
+      codingNoticeTone = "err";
+    } else {
+      const s = res.data.session;
+      codingSessions = [s, ...codingSessions.filter(x => x.sessionId !== s.sessionId)];
+      codingActiveSessionId = s.sessionId;
+      codingDiffData = null;
+      codingDiagData = null;
+      codingTermLog = `$ worktree ready (${s.branch}) at ${s.worktreePath}\n`;
+      ensureCodingWs(s.sessionId);
+      await refreshCodingDiff();
+    }
+  } catch (err) {
+    codingNoticeMsg = err?.message || "Failed to create worktree.";
+    codingNoticeTone = "err";
+  } finally {
+    codingLoading = false;
+    renderCodingWorkbench();
+  }
+}
+
+async function closeActiveCodingSession() {
+  if (!codingActiveSessionId) return;
+  const targetId = codingActiveSessionId;
+  codingLoading = true;
+  renderCodingWorkbench();
+  try {
+    await codingFetchJson(`api/coding/sessions/${encodeURIComponent(targetId)}`, { method: "DELETE" });
+    codingSessions = codingSessions.filter(s => s.sessionId !== targetId);
+    codingActiveSessionId = codingSessions[0]?.sessionId || "";
+    codingDiffData = null;
+    codingDiagData = null;
+    codingPrModalOpen = false;
+    closeCodingWs();
+    if (codingActiveSessionId) ensureCodingWs(codingActiveSessionId);
+  } catch {}
+  codingLoading = false;
+  renderCodingWorkbench();
+}
+
+async function refreshCodingDiff() {
+  if (!codingActiveSessionId) return;
+  try {
+    const res = await codingFetchJson(`api/coding/sessions/${encodeURIComponent(codingActiveSessionId)}/diff`, { method: "GET" });
+    if (res.ok) {
+      codingDiffData = res.data;
+      renderCodingWorkbench();
+    }
+  } catch {}
+}
+
+async function runCodingDiagnostics() {
+  if (!codingActiveSessionId) return;
+  const btn = document.getElementById("codingRunDiagBtn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Checking...";
+  }
+  try {
+    const res = await codingFetchJson(`api/coding/sessions/${encodeURIComponent(codingActiveSessionId)}/diagnostics`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    if (res.ok) {
+      codingDiagData = res.data;
+    }
+  } catch {} finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Run Checks";
+    }
+    renderCodingWorkbench();
+  }
+}
+
+async function execCodingCommand(rawCmd = "") {
+  if (!codingActiveSessionId) {
+    appendCodingTerminalLine("Create or select a git worktree session first.\n");
+    return;
+  }
+  const tokens = String(rawCmd || "").trim().match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
+  if (!tokens.length) return;
+  const cleanTokens = tokens.map(t => t.replace(/^["']|["']$/g, ""));
+  const command = cleanTokens[0];
+  const args = cleanTokens.slice(1);
+  appendCodingTerminalLine(`\n$ ${command} ${args.join(" ")}\n`);
+
+  try {
+    const res = await codingFetchJson(`api/coding/sessions/${encodeURIComponent(codingActiveSessionId)}/exec`, {
+      method: "POST",
+      body: JSON.stringify({ command, args }),
+    });
+    if (!codingWs || codingWs.readyState !== 1) {
+      if (res.data?.stdout) appendCodingTerminalLine(res.data.stdout);
+      if (res.data?.stderr) appendCodingTerminalLine(res.data.stderr);
+      if (!res.ok && res.data?.error && !res.data?.stderr) {
+        appendCodingTerminalLine(`[error] ${res.data.error}\n`);
+      } else {
+        appendCodingTerminalLine(`[exit ${res.data?.exitCode ?? (res.ok ? 0 : 1)}]\n`);
+      }
+    }
+    void refreshCodingDiff();
+  } catch (err) {
+    appendCodingTerminalLine(`[error] ${err?.message || "Execution failed"}\n`);
+  }
+}
+
+async function submitCodingPr(e) {
+  if (e?.preventDefault) e.preventDefault();
+  if (!codingActiveSessionId) return;
+  const title = document.getElementById("codingPrTitleInput")?.value.trim() || "";
+  const baseBranch = document.getElementById("codingPrBaseInput")?.value.trim() || "main";
+  const body = document.getElementById("codingPrBodyInput")?.value.trim() || "";
+  const noticeEl = document.getElementById("codingPrNotice");
+  const submitBtn = document.getElementById("codingPrSubmitBtn");
+  if (!title) {
+    if (noticeEl) {
+      noticeEl.textContent = "Pull Request title is required.";
+      noticeEl.className = "meta err-txt";
+    }
+    return;
+  }
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Creating PR...";
+  }
+  if (noticeEl) {
+    noticeEl.textContent = "Committing changes, pushing branch, and opening Pull Request...";
+    noticeEl.className = "meta";
+  }
+  try {
+    const res = await codingFetchJson(`api/coding/sessions/${encodeURIComponent(codingActiveSessionId)}/pr`, {
+      method: "POST",
+      body: JSON.stringify({ confirmed: true, title, baseBranch, body }),
+    });
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    if (noticeEl) {
+      noticeEl.textContent = res.data?.prUrl ? `PR #${res.data.prNumber} opened: ${res.data.prUrl}` : "Pull Request created.";
+      noticeEl.className = "meta ok-txt";
+    }
+  } catch (err) {
+    if (noticeEl) {
+      noticeEl.textContent = err?.message || "Failed to create Pull Request.";
+      noticeEl.className = "meta err-txt";
+    }
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Confirm Push & Open PR";
+    }
+  }
+}
+
+function renderCodingWorkbench() {
+  const pane = document.getElementById("codingWorkbenchPane");
+  if (!pane) return;
+  const sel = document.getElementById("codingSessionSelect");
+  const wsEl = document.getElementById("codingWsStatus");
+  const closeBtn = document.getElementById("codingCloseSessionBtn");
+  const prOpenBtn = document.getElementById("codingOpenPrBtn");
+  const activeSession = codingSessions.find(s => s.sessionId === codingActiveSessionId) || null;
+
+  if (sel) {
+    sel.innerHTML = "";
+    if (!codingSessions.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = codingLoading ? "Loading worktrees..." : "No active worktrees";
+      sel.appendChild(opt);
+    } else {
+      codingSessions.forEach(s => {
+        const opt = document.createElement("option");
+        opt.value = s.sessionId;
+        opt.textContent = `${s.branch} (${s.title || s.sessionId.slice(0, 12)})`;
+        opt.selected = s.sessionId === codingActiveSessionId;
+        sel.appendChild(opt);
+      });
+    }
+  }
+
+  if (closeBtn) closeBtn.disabled = !activeSession || codingLoading;
+  if (prOpenBtn) prOpenBtn.disabled = !activeSession;
+  if (wsEl) {
+    if (codingNoticeMsg) {
+      wsEl.textContent = codingNoticeMsg;
+      wsEl.className = codingNoticeTone === "err" ? "meta err-txt tabular" : "meta tabular";
+    } else {
+      wsEl.className = "meta tabular";
+      wsEl.textContent = activeSession
+        ? `${codingWs && codingWs.readyState === 1 ? "Live WS" : "HTTP"} · ${activeSession.branch}`
+        : "Worktree idle";
+    }
+  }
+
+  const diffTab = document.getElementById("codingSubTabDiff");
+  const diagTab = document.getElementById("codingSubTabDiag");
+  const termTab = document.getElementById("codingSubTabTerm");
+  const diffPanel = document.getElementById("codingDiffPanel");
+  const diagPanel = document.getElementById("codingDiagPanel");
+  const termPanel = document.getElementById("codingTermPanel");
+
+  if (diffTab) {
+    diffTab.classList.toggle("active", codingActiveSubTab === "diff");
+    diffTab.setAttribute("aria-selected", codingActiveSubTab === "diff" ? "true" : "false");
+  }
+  if (diagTab) {
+    diagTab.classList.toggle("active", codingActiveSubTab === "diagnostics");
+    diagTab.setAttribute("aria-selected", codingActiveSubTab === "diagnostics" ? "true" : "false");
+  }
+  if (termTab) {
+    termTab.classList.toggle("active", codingActiveSubTab === "terminal");
+    termTab.setAttribute("aria-selected", codingActiveSubTab === "terminal" ? "true" : "false");
+  }
+  if (diffPanel) diffPanel.classList.toggle("hidden", codingActiveSubTab !== "diff");
+  if (diagPanel) diagPanel.classList.toggle("hidden", codingActiveSubTab !== "diagnostics");
+  if (termPanel) termPanel.classList.toggle("hidden", codingActiveSubTab !== "terminal");
+
+  const diffSumEl = document.getElementById("codingDiffSummary");
+  const diffBodyEl = document.getElementById("codingDiffBody");
+  if (diffSumEl && diffBodyEl) {
+    if (!activeSession) {
+      diffSumEl.textContent = "No worktree selected";
+      diffBodyEl.innerHTML = `<div class="meta">Click <strong>+ New Worktree</strong> to create an isolated git branch and inspect live file diffs.</div>`;
+    } else if (!codingDiffData) {
+      diffSumEl.textContent = `${activeSession.branch} · Ready`;
+      diffBodyEl.innerHTML = `<div class="meta">Click <strong>Refresh Diff</strong> or edit files inside this worktree.</div>`;
+    } else {
+      const files = Array.isArray(codingDiffData.files) ? codingDiffData.files : [];
+      diffSumEl.textContent = `${files.length} changed file${files.length === 1 ? "" : "s"} · +${codingDiffData.totalAdditions || 0} / -${codingDiffData.totalDeletions || 0}`;
+      if (!files.length) {
+        diffBodyEl.innerHTML = `<div class="meta">Clean working tree on <code>${escapeHtml(activeSession.branch)}</code>.</div>`;
+      } else {
+        diffBodyEl.innerHTML = files.map(f => {
+          const hunksHtml = (Array.isArray(f.hunks) ? f.hunks : []).map(h => {
+            const linesHtml = (Array.isArray(h.lines) ? h.lines : []).map(l => {
+              const cls = l.startsWith("+") ? "coding-diff-add" : l.startsWith("-") ? "coding-diff-del" : "";
+              return `<div class="${cls}">${escapeHtml(l)}</div>`;
+            }).join("");
+            return `<pre class="coding-diff-hunk"><div>${escapeHtml(h.header || "")}</div>${linesHtml}</pre>`;
+          }).join("");
+          return `<div class="coding-diff-file">
+            <div class="coding-diff-file-head">
+              <span>${escapeHtml(f.path)}</span>
+              <span>${escapeHtml(f.status || "M")} +${Number(f.additions || 0)}/-${Number(f.deletions || 0)}</span>
+            </div>
+            ${hunksHtml || '<div class="meta" style="padding:8px;">Untracked or binary change.</div>'}
+          </div>`;
+        }).join("");
+      }
+    }
+  }
+
+  const diagSumEl = document.getElementById("codingDiagSummary");
+  const diagBodyEl = document.getElementById("codingDiagBody");
+  if (diagSumEl && diagBodyEl) {
+    if (!codingDiagData) {
+      diagSumEl.textContent = activeSession ? `${activeSession.branch} · Ready` : "LSP & syntax diagnostics ready";
+      diagBodyEl.innerHTML = `<div class="meta">Run Checks inspects modified source files with LSP JSON-RPC or native syntax verifiers.</div>`;
+    } else {
+      const diags = Array.isArray(codingDiagData.diagnostics) ? codingDiagData.diagnostics : [];
+      diagSumEl.textContent = `${codingDiagData.engine || "check"} · ${codingDiagData.errorCount || 0} errors · ${codingDiagData.warningCount || 0} warnings`;
+      if (!diags.length) {
+        diagBodyEl.innerHTML = `<div class="meta ok-txt">All scanned files passed with 0 errors.</div>`;
+      } else {
+        diagBodyEl.innerHTML = diags.map(d => `
+          <div class="coding-diag-row ${escapeHtml(d.severity || "error")}">
+            <div class="coding-diag-loc">${escapeHtml(d.file)}:${Number(d.line || 1)}:${Number(d.column || 1)} · ${escapeHtml(d.severity || "error")} (${escapeHtml(d.source || "lsp")})</div>
+            <div>${escapeHtml(d.message || "")}</div>
+          </div>`).join("");
+      }
+    }
+  }
+
+  const termOut = document.getElementById("codingTermOutput");
+  if (termOut && codingTermLog) {
+    termOut.textContent = codingTermLog;
+  }
+
+  const prModal = document.getElementById("codingPrModal");
+  const prBranchLabel = document.getElementById("codingPrBranchLabel");
+  if (prModal) {
+    prModal.classList.toggle("hidden", !codingPrModalOpen || !activeSession);
+  }
+  if (prBranchLabel && activeSession) {
+    prBranchLabel.textContent = `${activeSession.branch} -> ${document.getElementById("codingPrBaseInput")?.value || "main"}`;
+  }
+}
+
 function renderArtifactWorkspace(selectId = "") {
   stopArtifactQuizTimer();
   activeArtifactIframe = null;
@@ -14225,16 +14921,35 @@ function renderArtifactWorkspace(selectId = "") {
   const titleEl = document.getElementById("artifactTitleDisplay");
   const metaEl = document.getElementById("artifactMetaDisplay");
   const viewer = document.getElementById("artifactViewerBody");
+  const artifactBarEl = document.getElementById("tutorArtifactBar");
+  const codingPaneEl = document.getElementById("codingWorkbenchPane");
   const mobTab = document.getElementById("tutorMobileArtTab");
   const removeBtn = document.getElementById("artifactRemoveBtn");
   const previewBtn = document.getElementById("artModePreviewBtn");
   const sourceBtn = document.getElementById("artModeSourceBtn");
   const runnerBtn = document.getElementById("artModeRunnerBtn");
+  const codeBtn = document.getElementById("artModeCodeBtn");
   if (mobTab) mobTab.textContent = artifacts.length ? `Artifacts (${artifacts.length})` : "Artifacts";
 
+  const isCodeMode = tutorArtifactMode === "code";
   if (previewBtn) previewBtn.classList.toggle("active", tutorArtifactMode === "preview");
   if (sourceBtn) sourceBtn.classList.toggle("active", tutorArtifactMode === "source");
   if (runnerBtn) runnerBtn.classList.toggle("active", tutorArtifactMode === "runner");
+  if (codeBtn) codeBtn.classList.toggle("active", isCodeMode);
+  if (artifactBarEl) artifactBarEl.classList.toggle("hidden", isCodeMode);
+  if (viewer) viewer.classList.toggle("hidden", isCodeMode);
+  if (codingPaneEl) codingPaneEl.classList.toggle("hidden", !isCodeMode);
+
+  if (isCodeMode) {
+    if (titleEl) titleEl.textContent = "Code Workbench";
+    if (metaEl) metaEl.textContent = "Git Worktrees · LSP Diagnostics · Streaming Terminal · HITL PR";
+    if (!codingSessions.length && !codingLoading) {
+      void loadCodingSessions();
+    } else {
+      renderCodingWorkbench();
+    }
+    return;
+  }
 
   if (!artifacts.length) {
     if (sel) sel.innerHTML = "<option>No artifacts yet</option>";
@@ -14248,7 +14963,7 @@ function renderArtifactWorkspace(selectId = "") {
     }
     if (titleEl) titleEl.textContent = "No artifact selected";
     if (metaEl) metaEl.textContent = "";
-    if (viewer) viewer.innerHTML = `<div class="meta">Ask the Project Tutor to generate a cheat-sheet, comparison table, interactive quiz, or HTML visualizer — or switch to <strong>Runner</strong> to run Python &amp; JavaScript locally.</div>`;
+    if (viewer) viewer.innerHTML = `<div class="meta">Ask the Project Tutor to generate a cheat-sheet, comparison table, interactive quiz, or HTML visualizer — or switch to <strong>Runner</strong> or <strong>Code</strong> for local &amp; worktree execution.</div>`;
     return;
   }
 
@@ -14301,6 +15016,7 @@ function renderArtifactWorkspace(selectId = "") {
   if (previewBtn) previewBtn.classList.toggle("active", tutorArtifactMode === "preview");
   if (sourceBtn) sourceBtn.classList.toggle("active", tutorArtifactMode === "source");
   if (runnerBtn) runnerBtn.classList.toggle("active", tutorArtifactMode === "runner");
+  if (codeBtn) codeBtn.classList.toggle("active", tutorArtifactMode === "code");
 
   if (titleEl) {
     titleEl.textContent = tutorArtifactMode === "runner" && cur.type !== "python" && cur.type !== "javascript"
@@ -17563,6 +18279,7 @@ async function consumeProjectChatSseStream(resp, {
   onToolEvent,
   onTraceStep,
   onSourcesAppend,
+  onContextBudget,
   onChunk,
 } = {}) {
   const reader = resp.body.getReader();
@@ -17586,6 +18303,7 @@ async function consumeProjectChatSseStream(resp, {
       let obj = null;
       try { obj = JSON.parse(jStr); } catch { continue; }
       if (obj.error) throw new Error(obj.error);
+      if (obj.contextBudget) onContextBudget?.(obj.contextBudget);
       if (obj.meta && modelNode) {
         if (obj.meta.model) modelNode.modelUsed = obj.meta.model;
         modelNode.fallbackFrom = obj.meta.fallbackFrom || "";
@@ -18405,6 +19123,7 @@ async function executeThreadTurn(threadId, opts = {}) {
         onToolEvent: applyToolEvent,
         onTraceStep: applyTraceStep,
         onSourcesAppend: applySourcesAppend,
+        onContextBudget: budget => updateComposerContextBudget(budget),
         onChunk: applyChunk,
       });
 
@@ -19513,6 +20232,7 @@ async function renderTutorAll() {
   renderTutorSplitPane();
   refreshTutorStatusSummary();
   renderArtifactWorkspace();
+  updateComposerContextBudget();
 }
 
 function renderTutorActionsMoreMenu() {
@@ -19754,6 +20474,30 @@ function initAndRenderTutor() {
     if (mcpTokenCancelBtn) {
       mcpTokenCancelBtn.onclick = () => closeMcpTokenDrawer();
     }
+    const mcpDiscoverBtn = document.getElementById("tutorMcpDiscoverBtn");
+    if (mcpDiscoverBtn) {
+      mcpDiscoverBtn.onclick = () => void handleDiscoverRemoteMcpOAuth();
+    }
+    const mcpRemoteOAuthBtn = document.getElementById("tutorMcpRemoteOAuthBtn");
+    if (mcpRemoteOAuthBtn) {
+      mcpRemoteOAuthBtn.onclick = () => void handleStartRemoteMcpOAuth();
+    }
+    const mcpMarketplaceSearch = document.getElementById("tutorMcpMarketplaceSearch");
+    if (mcpMarketplaceSearch) {
+      mcpMarketplaceSearch.addEventListener("input", () => {
+        mcpMarketplaceQuery = mcpMarketplaceSearch.value || "";
+        renderMcpDirectory();
+      });
+    }
+    const mcpMarketplaceCats = document.getElementById("tutorMcpMarketplaceCats");
+    if (mcpMarketplaceCats) {
+      mcpMarketplaceCats.addEventListener("click", event => {
+        const catBtn = event.target?.closest?.("[data-mcp-cat]");
+        if (!catBtn) return;
+        mcpMarketplaceCategory = catBtn.dataset.mcpCat || "all";
+        renderMcpDirectory();
+      });
+    }
     window.addEventListener("message", event => {
       if (event.origin !== window.location.origin) return;
       if (!mcpOAuthPopupRef || event.source !== mcpOAuthPopupRef) return;
@@ -19770,6 +20514,18 @@ function initAndRenderTutor() {
         mcpOAuthConnectingProviderId = "";
         renderMcpDirectory();
         setMcpDirectoryNotice(event.data?.error || "OAuth authorization failed.", "err");
+      } else if (msgType === "OAUTH_REMOTE_MCP_SUCCESS") {
+        stopMcpOAuthPolling();
+        mcpOAuthPopupRef = null;
+        mcpRemoteConnecting = false;
+        mcpAddOpen = false;
+        setMcpDirectoryNotice(`${event.data?.serverName || "Remote MCP"} authorized via OAuth 2.1 PKCE (${event.data?.toolCount ?? 0} tools).`, "ok");
+        void loadMcpConnectors({ quiet: false });
+      } else if (msgType === "OAUTH_REMOTE_MCP_ERROR") {
+        stopMcpOAuthPolling();
+        mcpOAuthPopupRef = null;
+        mcpRemoteConnecting = false;
+        setMcpOAuthDiscoveryUi(mcpOAuthDiscovery, event.data?.error || "Remote OAuth 2.1 authorization failed.", "err");
       }
     });
     const mcpInspectorCloseBtn = document.getElementById("tutorMcpInspectorCloseBtn");
@@ -20900,6 +21656,91 @@ function initAndRenderTutor() {
       artRunnerBtn.onclick = () => {
         tutorArtifactMode = "runner";
         renderArtifactWorkspace();
+      };
+    }
+    const artCodeBtn = document.getElementById("artModeCodeBtn");
+    if (artCodeBtn) {
+      artCodeBtn.onclick = () => {
+        tutorArtifactMode = "code";
+        renderArtifactWorkspace();
+      };
+    }
+    const codingSessionSel = document.getElementById("codingSessionSelect");
+    if (codingSessionSel) {
+      codingSessionSel.onchange = () => {
+        codingActiveSessionId = codingSessionSel.value || "";
+        codingDiffData = null;
+        codingDiagData = null;
+        codingPrModalOpen = false;
+        if (codingActiveSessionId) {
+          ensureCodingWs(codingActiveSessionId);
+          void refreshCodingDiff();
+        } else {
+          closeCodingWs();
+        }
+        renderCodingWorkbench();
+      };
+    }
+    const codingNewSessionBtn = document.getElementById("codingNewSessionBtn");
+    if (codingNewSessionBtn) {
+      codingNewSessionBtn.onclick = () => void createCodingSession();
+    }
+    const codingCloseSessionBtn = document.getElementById("codingCloseSessionBtn");
+    if (codingCloseSessionBtn) {
+      codingCloseSessionBtn.onclick = () => void closeActiveCodingSession();
+    }
+    const codingOpenPrBtn = document.getElementById("codingOpenPrBtn");
+    if (codingOpenPrBtn) {
+      codingOpenPrBtn.onclick = () => {
+        codingPrModalOpen = !codingPrModalOpen;
+        if (codingPrModalOpen) {
+          const activeSession = codingSessions.find(s => s.sessionId === codingActiveSessionId);
+          const prTitleEl = document.getElementById("codingPrTitleInput");
+          if (prTitleEl && !prTitleEl.value && activeSession) {
+            prTitleEl.value = activeSession.title || `Worktree changes (${activeSession.branch})`;
+          }
+          const prNoticeEl = document.getElementById("codingPrNotice");
+          if (prNoticeEl) {
+            prNoticeEl.textContent = "";
+            prNoticeEl.className = "meta hidden";
+          }
+        }
+        renderCodingWorkbench();
+      };
+    }
+    const codingPrCancelBtn = document.getElementById("codingPrCancelBtn");
+    if (codingPrCancelBtn) {
+      codingPrCancelBtn.onclick = () => {
+        codingPrModalOpen = false;
+        renderCodingWorkbench();
+      };
+    }
+    const codingPrModal = document.getElementById("codingPrModal");
+    if (codingPrModal) {
+      codingPrModal.onsubmit = e => void submitCodingPr(e);
+    }
+    document.querySelectorAll("[data-coding-tab]").forEach(tabBtn => {
+      tabBtn.onclick = () => {
+        codingActiveSubTab = tabBtn.dataset.codingTab || "diff";
+        renderCodingWorkbench();
+      };
+    });
+    const codingRefreshDiffBtn = document.getElementById("codingRefreshDiffBtn");
+    if (codingRefreshDiffBtn) {
+      codingRefreshDiffBtn.onclick = () => void refreshCodingDiff();
+    }
+    const codingRunDiagBtn = document.getElementById("codingRunDiagBtn");
+    if (codingRunDiagBtn) {
+      codingRunDiagBtn.onclick = () => void runCodingDiagnostics();
+    }
+    const codingTermForm = document.getElementById("codingTermForm");
+    if (codingTermForm) {
+      codingTermForm.onsubmit = e => {
+        e.preventDefault();
+        const inp = document.getElementById("codingCmdInput");
+        const val = inp ? inp.value : "";
+        if (inp) inp.value = "";
+        void execCodingCommand(val);
       };
     }
     document.getElementById("artifactCopyBtn").onclick = () => {

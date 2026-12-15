@@ -137,6 +137,7 @@ import {
   DEFAULT_COMPACTION_MODEL,
   COMPACTION_FALLBACK_MODEL,
   READ_RUN_ARTIFACT_DECLARATION,
+  assembleTokenBudgetedMessages,
   buildLoopCheckpoint,
   createRepeatCallDetector,
   planWorkerSliceExecution,
@@ -10888,18 +10889,11 @@ export class WorkspaceDO {
       ].filter(Boolean).join("\n");
     } else {
       const rawMessages = Array.isArray(body.messages) ? body.messages : (Array.isArray(body.contents) ? body.contents : []);
-      contents = rawMessages
-        .slice(-16)
-        .map((m) => {
-          const partText = typeof m?.text === "string" ? m.text : (typeof m?.parts?.[0]?.text === "string" ? m.parts[0].text : "");
-          return {
-            role: m?.role === "model" ? "model" : "user",
-            parts: [{ text: String(partText || "").slice(0, 16000) }],
-          };
-        })
-        .filter((m) => m.parts[0].text.trim().length > 0);
-      while (contents.length && contents[0].role === "model") contents.shift();
-      while (contents.length && contents[contents.length - 1].role === "model") contents.pop();
+      const budgeted = assembleTokenBudgetedMessages(rawMessages, {
+        maxTokens: Number(body.maxContextTokens) || undefined,
+        summaryText: String(body.compactionSummary || ""),
+      });
+      contents = budgeted.contents;
       const lastUserText = [...contents].reverse().find((m) => m.role === "user")?.parts?.[0]?.text || "";
       try {
         const kgCtx = this.kgStore.queryRelevantGraphContext({ query: lastUserText || topicScope, topicScope, limitEntities: 6, limitEpisodes: 5 });

@@ -12,7 +12,17 @@ export const DEFAULT_FALLBACK_TEXT_MODELS = [
   'gemini-3.1-flash-lite',
 ];
 
-const XHIGH_CAPABLE_MODELS = new Set(['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon']);
+export const FREE_TEXT_MODELS = [
+  DEFAULT_PRIMARY_TEXT_MODEL,
+  ...DEFAULT_FALLBACK_TEXT_MODELS,
+];
+
+const XHIGH_CAPABLE_MODELS = new Set(['gemini-4-hydrogen']);
+
+export function isFreeTierGeminiModel(model) {
+  const clean = String(model || '').trim().toLowerCase();
+  return FREE_TEXT_MODELS.includes(clean);
+}
 
 function splitKeyValues(raw) {
   return String(raw || '')

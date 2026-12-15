@@ -4,6 +4,19 @@ import {
   getCuratedDirectorySpec,
   getCuratedProviderEnvStatus,
 } from './web/lib/mcp-directory-core.mjs';
+import {
+  buildAuthServerWellKnownUrls,
+  buildClientMetadataDocument,
+  buildDynamicClientRegistrationRequest,
+  buildOAuth21AuthorizeUrl,
+  buildProtectedResourceWellKnownUrls,
+  generatePkcePairAsync,
+  normalizeAuthorizationServerMetadata,
+  normalizeProtectedResourceMetadata,
+  parseWwwAuthenticateResourceMetadata,
+  validateDynamicClientRegistrationResponse,
+  validateRemoteOAuthUrl,
+} from './web/lib/mcp-oauth-dcr-core.mjs';
 import { verifyCookieRequestOrigin } from './web/lib/duet-core.mjs';
 import { WORKSPACE_OAUTH_SCOPES } from './web/lib/workspace-core.mjs';
 
@@ -520,6 +533,9 @@ export function renderOAuthCallbackHtml(
     kind = 'curated_mcp',
     providerId = '',
     providerName = '',
+    connectorId = '',
+    connectorName = '',
+    endpoint = '',
     slot = '',
     packId = '',
     email = '',
@@ -528,10 +544,15 @@ export function renderOAuthCallbackHtml(
   } = {}
 ) {
   const isWs = kind === 'workspace_google';
+  const isRemoteDcr = kind === 'remote_mcp_dcr';
   const payload = isWs
     ? (success
         ? { type: 'WORKSPACE_OAUTH_SUCCESS', slot, packId, email, hasRefreshToken: Boolean(hasRefreshToken) }
         : { type: 'WORKSPACE_OAUTH_ERROR', slot, packId, error: String(error || 'Authentication failed') })
+    : isRemoteDcr
+    ? (success
+        ? { type: 'OAUTH_REMOTE_MCP_SUCCESS', connectorId, connectorName, endpoint }
+        : { type: 'OAUTH_REMOTE_MCP_ERROR', connectorId, connectorName, endpoint, error: String(error || 'Authentication failed') })
     : (success
         ? { type: 'OAUTH_AUTH_SUCCESS', providerId, providerName }
         : { type: 'OAUTH_AUTH_ERROR', providerId, error: String(error || 'Authentication failed') });
@@ -539,6 +560,8 @@ export function renderOAuthCallbackHtml(
   const titleText = success
     ? isWs
       ? `Google Workspace (${slot}${email ? ` · ${email}` : ''}) connected. This window will close automatically.`
+      : isRemoteDcr
+      ? `${connectorName || 'Remote MCP Server'} connected via OAuth 2.1. This window will close automatically.`
       : `${providerName || 'Connector'} connected. This window will close automatically.`
     : `Authentication failed: ${String(error || 'Please close this window and try again.')}`;
   const safeStatus = titleText
@@ -1298,3 +1321,574 @@ export async function readCuratedProviderResource(
   }
   return { contents: [] };
 }
+
+// =========================================================================
+// OAuth 2.1 + PKCE + RFC 9728 / RFC 8414 / RFC 7591 DCR for Remote MCP
+// =========================================================================
+
+const dcrClientMemoryCache = (globalStore.__aiKbOAuthDcrClients ??= new Map());
+
+async function fetchJsonSafely(url, { fetchImpl = fetch, timeoutMs = 8000, headers = {}, method = 'GET', body = undefined } = {}) {
+  const resp = await fetchImpl(url, {
+    method,
+    headers: { Accept: 'application/json', ...headers },
+    ...(body !== undefined ? { body } : {}),
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const text = await resp.text().catch(() => '');
+  let json = null;
+  try {
+    json = JSON.parse(text || '{}');
+  } catch {
+    json = null;
+  }
+  return { ok: resp.ok, status: resp.status, headers: resp.headers, json, text };
+}
+
+/**
+ * Probe an arbitrary remote MCP endpoint per RFC 9728 + RFC 8414 to discover OAuth 2.1 metadata.
+ */
+export async function discoverRemoteMcpOAuth(
+  resourceUrl = '',
+  { fetchImpl = fetch, allowLocalhost = false, timeoutMs = 8000 } = {}
+) {
+  const urlCheck = validateRemoteOAuthUrl(resourceUrl, { allowLocalhost });
+  if (!urlCheck.ok) {
+    throw new Error(urlCheck.error);
+  }
+  const cleanUrl = urlCheck.url;
+  let challenge = { scheme: '', resourceMetadataUrl: '', scope: '', error: '' };
+  let authRequired = false;
+  let reachable = false;
+
+  try {
+    const probe = await fetchImpl(cleanUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'oauth-probe-1',
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'ai-kb-oauth-probe', version: '1.0.0' },
+        },
+      }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    reachable = true;
+    const wwwAuth = probe.headers?.get?.('www-authenticate') || '';
+    if (wwwAuth) {
+      challenge = parseWwwAuthenticateResourceMetadata(wwwAuth);
+    }
+    if (probe.status === 401 || probe.status === 403) {
+      authRequired = true;
+    }
+  } catch {
+    // Endpoint probe may time out or reject unauthenticated POST; proceed with well-known checks
+  }
+
+  let protectedResource = null;
+  const prCandidates = [];
+  if (challenge.resourceMetadataUrl) {
+    const check = validateRemoteOAuthUrl(challenge.resourceMetadataUrl, { allowLocalhost });
+    if (check.ok) prCandidates.push(check.url);
+  }
+  for (const u of buildProtectedResourceWellKnownUrls(cleanUrl)) {
+    const check = validateRemoteOAuthUrl(u, { allowLocalhost });
+    if (check.ok && !prCandidates.includes(check.url)) prCandidates.push(check.url);
+  }
+
+  for (const prUrl of prCandidates) {
+    try {
+      const res = await fetchJsonSafely(prUrl, { fetchImpl, timeoutMs });
+      if (res.ok && res.json && (res.json.authorization_servers || res.json.resource)) {
+        protectedResource = normalizeProtectedResourceMetadata(res.json, cleanUrl);
+        reachable = true;
+        break;
+      }
+    } catch {}
+  }
+
+  if (!protectedResource) {
+    protectedResource = normalizeProtectedResourceMetadata(
+      {
+        resource: cleanUrl,
+        authorization_servers: [urlCheck.origin],
+        scopes_supported: challenge.scope ? challenge.scope.split(/\s+/).filter(Boolean) : [],
+      },
+      cleanUrl
+    );
+  }
+
+  let authorizationServer = null;
+  const issuerCandidates = [...(protectedResource.authorizationServers || [])];
+  if (!issuerCandidates.length) issuerCandidates.push(urlCheck.origin);
+
+  for (const rawIssuer of issuerCandidates) {
+    const issuerCheck = validateRemoteOAuthUrl(rawIssuer, { allowLocalhost });
+    if (!issuerCheck.ok) continue;
+    for (const asUrl of buildAuthServerWellKnownUrls(issuerCheck.url)) {
+      const asCheck = validateRemoteOAuthUrl(asUrl, { allowLocalhost });
+      if (!asCheck.ok) continue;
+      try {
+        const res = await fetchJsonSafely(asCheck.url, { fetchImpl, timeoutMs });
+        if (res.ok && res.json && (res.json.authorization_endpoint || res.json.token_endpoint)) {
+          authorizationServer = normalizeAuthorizationServerMetadata(res.json, issuerCheck.url);
+          reachable = true;
+          break;
+        }
+      } catch {}
+    }
+    if (authorizationServer) break;
+  }
+
+  const scopes = Array.from(
+    new Set([
+      ...(challenge.scope ? challenge.scope.split(/\s+/).filter(Boolean) : []),
+      ...(protectedResource?.scopesSupported || []),
+      ...(authorizationServer?.scopesSupported || []),
+    ])
+  ).slice(0, 24);
+
+  return {
+    ok: true,
+    reachable,
+    authRequired,
+    resourceUrl: cleanUrl,
+    protectedResource,
+    authorizationServer,
+    supportsOAuth: Boolean(authorizationServer?.authorizationEndpoint && authorizationServer?.tokenEndpoint),
+    supportsDcr: Boolean(authorizationServer?.registrationEndpoint),
+    supportsClientMetadataDocument: Boolean(authorizationServer?.clientIdMetadataDocumentSupported),
+    supportsPkceS256: Boolean(authorizationServer?.supportsPkceS256 ?? true),
+    scopes,
+  };
+}
+
+async function loadStoredDcrClient({ workspaceId = 'default', issuer = '', resource = '', tenantDb = oauthTenantDb } = {}) {
+  const cleanWs = String(workspaceId || 'default').trim() || 'default';
+  const cacheKey = `${cleanWs}::${issuer}::${resource}`;
+  const mem = dcrClientMemoryCache.get(cacheKey);
+  if (mem && (!mem.expiresAtMs || mem.expiresAtMs > Date.now())) {
+    return mem;
+  }
+  if (tenantDb && tenantDb.mode === 'postgres') {
+    try {
+      const rows = await tenantDb.query(
+        `SELECT client_id, client_secret_enc, token_auth_method, registration_json, expires_at_ms
+         FROM oauth_dcr_clients WHERE workspace_id = ? AND issuer = ? AND resource = ? LIMIT 1`,
+        [cleanWs, issuer, resource]
+      );
+      const row = rows?.[0];
+      if (row && (!row.expires_at_ms || Number(row.expires_at_ms) > Date.now())) {
+        let reg = {};
+        try { reg = JSON.parse(String(row.registration_json || '{}')); } catch {}
+        const rec = {
+          clientId: String(row.client_id || ''),
+          clientSecret: String(row.client_secret_enc || ''),
+          tokenEndpointAuthMethod: String(row.token_auth_method || 'none'),
+          registration: reg,
+          expiresAtMs: Number(row.expires_at_ms || 0) || 0,
+        };
+        if (rec.clientId) {
+          dcrClientMemoryCache.set(cacheKey, rec);
+          return rec;
+        }
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function saveStoredDcrClient({
+  workspaceId = 'default',
+  issuer = '',
+  resource = '',
+  clientId = '',
+  clientSecret = '',
+  tokenEndpointAuthMethod = 'none',
+  registration = {},
+  expiresAtMs = 0,
+  tenantDb = oauthTenantDb,
+} = {}) {
+  const cleanWs = String(workspaceId || 'default').trim() || 'default';
+  const cacheKey = `${cleanWs}::${issuer}::${resource}`;
+  const rec = {
+    clientId: String(clientId || ''),
+    clientSecret: String(clientSecret || ''),
+    tokenEndpointAuthMethod: String(tokenEndpointAuthMethod || 'none'),
+    registration,
+    expiresAtMs: Number(expiresAtMs || 0) || 0,
+  };
+  dcrClientMemoryCache.set(cacheKey, rec);
+  if (tenantDb && tenantDb.mode === 'postgres') {
+    try {
+      await tenantDb.exec(
+        `INSERT INTO oauth_dcr_clients (
+          workspace_id, issuer, resource, client_id, client_secret_enc, token_auth_method, registration_json, expires_at_ms, updated_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (workspace_id, issuer, resource) DO UPDATE SET
+          client_id = excluded.client_id,
+          client_secret_enc = excluded.client_secret_enc,
+          token_auth_method = excluded.token_auth_method,
+          registration_json = excluded.registration_json,
+          expires_at_ms = excluded.expires_at_ms,
+          updated_at_ms = excluded.updated_at_ms`,
+        [
+          cleanWs,
+          issuer,
+          resource,
+          rec.clientId,
+          rec.clientSecret,
+          rec.tokenEndpointAuthMethod,
+          JSON.stringify(registration || {}),
+          rec.expiresAtMs,
+          Date.now(),
+        ]
+      );
+    } catch {}
+  }
+  return rec;
+}
+
+export async function registerOrLoadDcrClient({
+  workspaceId = 'default',
+  authorizationServer,
+  issuer: flatIssuer = '',
+  registrationEndpoint: flatRegistrationEndpoint = '',
+  tokenEndpointAuthMethodsSupported: flatAuthMethods,
+  resourceUrl = '',
+  scopes = [],
+  env = process.env,
+  fetchImpl = fetch,
+  allowLocalhost = false,
+  tenantDb = oauthTenantDb,
+} = {}) {
+  const asMeta = authorizationServer || {
+    issuer: flatIssuer,
+    registrationEndpoint: flatRegistrationEndpoint,
+    tokenEndpointAuthMethodsSupported: flatAuthMethods,
+  };
+  const issuer = String(asMeta.issuer || asMeta.authorizationEndpoint || '').trim();
+  const redirectUri = getOAuthRedirectUri(env, '/auth/callback');
+  const appUrl = getOAuthAppUrl(env);
+
+  const cached = await loadStoredDcrClient({ workspaceId, issuer, resource: resourceUrl, tenantDb });
+  if (cached?.clientId) {
+    return { ...cached, registrationMode: 'cached_dcr' };
+  }
+
+  if (asMeta.registrationEndpoint) {
+    const regCheck = validateRemoteOAuthUrl(asMeta.registrationEndpoint, { allowLocalhost });
+    if (!regCheck.ok) {
+      throw new Error(`Invalid DCR registration endpoint: ${regCheck.error}`);
+    }
+    const authMethods = Array.isArray(asMeta.tokenEndpointAuthMethodsSupported)
+      ? asMeta.tokenEndpointAuthMethodsSupported
+      : ['none'];
+    const preferredMethod = authMethods.includes('none')
+      ? 'none'
+      : authMethods.includes('client_secret_post')
+      ? 'client_secret_post'
+      : 'client_secret_basic';
+
+    const dcrBody = buildDynamicClientRegistrationRequest({
+      redirectUri,
+      clientName: 'AI Workspace MCP Client',
+      clientUri: appUrl,
+      scopes,
+      tokenEndpointAuthMethod: preferredMethod,
+    });
+    const resp = await fetchImpl(regCheck.url, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(dcrBody),
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(String(json.error_description || json.error || `DCR failed (HTTP ${resp.status})`));
+    }
+    const validated = validateDynamicClientRegistrationResponse(json);
+    if (!validated.ok) {
+      throw new Error(validated.error);
+    }
+    const expiresAtMs = validated.clientSecretExpiresAt > 0
+      ? validated.clientSecretExpiresAt * 1000
+      : 0;
+    const saved = await saveStoredDcrClient({
+      workspaceId,
+      issuer,
+      resource: resourceUrl,
+      clientId: validated.clientId,
+      clientSecret: validated.clientSecret,
+      tokenEndpointAuthMethod: validated.tokenEndpointAuthMethod,
+      registration: json,
+      expiresAtMs,
+      tenantDb,
+    });
+    return { ...saved, registrationMode: 'rfc7591_dcr' };
+  }
+
+  if (asMeta.clientIdMetadataDocumentSupported) {
+    const doc = buildClientMetadataDocument({ appUrl, redirectUri, scopes });
+    return {
+      clientId: doc.client_id,
+      clientSecret: '',
+      tokenEndpointAuthMethod: 'none',
+      registration: doc,
+      registrationMode: 'client_id_metadata_document',
+    };
+  }
+
+  throw new Error(
+    'Remote MCP server authorization metadata does not expose RFC 7591 registration_endpoint or Client ID Metadata Document support. Provide a manual OAuth clientId or access token.'
+  );
+}
+
+export async function buildRemoteMcpOAuthStartAsync({
+  resourceUrl = '',
+  serverName = '',
+  scopes = [],
+  workspaceId = 'default',
+  clientId: manualClientId = '',
+  clientSecret: manualClientSecret = '',
+  env = process.env,
+  nowMs = Date.now(),
+  coordinator = oauthCoordinator,
+  tenantDb = oauthTenantDb,
+  fetchImpl = fetch,
+  allowLocalhost = false,
+} = {}) {
+  const discovery = await discoverRemoteMcpOAuth(resourceUrl, { fetchImpl, allowLocalhost });
+  if (!discovery.supportsOAuth || !discovery.authorizationServer?.authorizationEndpoint) {
+    throw new Error('Remote MCP server does not advertise RFC 9728 / RFC 8414 OAuth 2.1 endpoints.');
+  }
+
+  const chosenScopes = (Array.isArray(scopes) && scopes.length ? scopes : discovery.scopes)
+    .map(s => String(s || '').trim())
+    .filter(Boolean);
+
+  let clientInfo;
+  if (String(manualClientId || '').trim()) {
+    clientInfo = {
+      clientId: String(manualClientId).trim(),
+      clientSecret: String(manualClientSecret || '').trim(),
+      tokenEndpointAuthMethod: manualClientSecret ? 'client_secret_post' : 'none',
+      registrationMode: 'manual',
+    };
+  } else {
+    clientInfo = await registerOrLoadDcrClient({
+      workspaceId,
+      authorizationServer: discovery.authorizationServer,
+      resourceUrl: discovery.protectedResource?.resource || discovery.resourceUrl,
+      scopes: chosenScopes,
+      env,
+      fetchImpl,
+      allowLocalhost,
+      tenantDb,
+    });
+  }
+
+  const pkce = await generatePkcePairAsync();
+  const redirectUri = getOAuthRedirectUri(env, '/auth/callback');
+  const cleanName = String(
+    serverName ||
+    discovery.protectedResource?.resourceName ||
+    new URL(discovery.resourceUrl).hostname
+  ).trim().slice(0, 80);
+
+  const { state, nonce } = await createOAuthStateEntryAsync(
+    {
+      kind: 'remote_mcp_dcr',
+      workspaceId: String(workspaceId || 'default').trim() || 'default',
+      resourceUrl: discovery.resourceUrl,
+      oauthResource: discovery.protectedResource?.resource || discovery.resourceUrl,
+      serverName: cleanName,
+      tokenUrl: discovery.authorizationServer.tokenEndpoint,
+      tokenAuthMethod: clientInfo.tokenEndpointAuthMethod || 'none',
+      clientId: clientInfo.clientId,
+      clientSecret: clientInfo.clientSecret || '',
+      codeVerifier: pkce.codeVerifier,
+      scopes: chosenScopes,
+      registrationMode: clientInfo.registrationMode || 'rfc7591_dcr',
+    },
+    nowMs,
+    { coordinator, tenantDb }
+  );
+
+  const url = buildOAuth21AuthorizeUrl({
+    authorizationEndpoint: discovery.authorizationServer.authorizationEndpoint,
+    clientId: clientInfo.clientId,
+    redirectUri,
+    state,
+    codeChallenge: pkce.codeChallenge,
+    codeChallengeMethod: pkce.codeChallengeMethod,
+    resource: discovery.protectedResource?.resource || discovery.resourceUrl,
+    scopes: chosenScopes,
+  });
+
+  return {
+    ok: true,
+    kind: 'remote_mcp_dcr',
+    serverName: cleanName,
+    resourceUrl: discovery.resourceUrl,
+    clientId: clientInfo.clientId,
+    registrationMode: clientInfo.registrationMode,
+    url,
+    state,
+    nonce,
+    redirectUri,
+    discovery,
+  };
+}
+
+export async function exchangeRemoteMcpOAuthCode({
+  code = '',
+  redirectUri = '',
+  stateRecord = {},
+  fetchImpl = fetch,
+  allowLocalhost = false,
+  nowMs = Date.now(),
+} = {}) {
+  const cleanCode = String(code || '').trim();
+  if (!cleanCode) throw new Error('Missing OAuth authorization code.');
+  const tokenUrlCheck = validateRemoteOAuthUrl(stateRecord.tokenUrl || '', { allowLocalhost });
+  if (!tokenUrlCheck.ok) {
+    throw new Error(`Invalid OAuth token endpoint: ${tokenUrlCheck.error}`);
+  }
+  const clientId = String(stateRecord.clientId || '').trim();
+  const clientSecret = String(stateRecord.clientSecret || '').trim();
+  const codeVerifier = String(stateRecord.codeVerifier || '').trim();
+  const resource = String(stateRecord.oauthResource || stateRecord.resourceUrl || '').trim();
+  const authMethod = String(stateRecord.tokenAuthMethod || (clientSecret ? 'client_secret_post' : 'none')).trim();
+
+  const bodyParams = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code: cleanCode,
+    redirect_uri: redirectUri,
+  });
+  if (codeVerifier) bodyParams.set('code_verifier', codeVerifier);
+  if (resource) bodyParams.set('resource', resource);
+
+  const headers = {
+    Accept: 'application/json',
+    'Content-Type': 'application/x-www-form-urlencoded',
+  };
+  if (authMethod === 'client_secret_basic' && clientSecret) {
+    const basic = Buffer.from(`${clientId}:${clientSecret}`, 'utf8').toString('base64');
+    headers.Authorization = `Basic ${basic}`;
+  } else {
+    bodyParams.set('client_id', clientId);
+    if (clientSecret) bodyParams.set('client_secret', clientSecret);
+  }
+
+  const resp = await fetchImpl(tokenUrlCheck.url, {
+    method: 'POST',
+    headers,
+    body: bodyParams.toString(),
+    redirect: 'error',
+    signal: AbortSignal.timeout(12_000),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || data.error) {
+    throw new Error(String(data.error_description || data.error || `OAuth 2.1 token exchange failed (HTTP ${resp.status})`));
+  }
+  const accessToken = String(data.access_token || '').trim();
+  if (!accessToken) throw new Error('OAuth 2.1 token endpoint did not return access_token.');
+  const expiresInSec = Number(data.expires_in || 0);
+  const expiresAtMs = Number.isFinite(expiresInSec) && expiresInSec > 0
+    ? Math.trunc(nowMs + expiresInSec * 1000)
+    : 0;
+
+  return {
+    accessToken,
+    refreshToken: String(data.refresh_token || '').trim(),
+    tokenType: String(data.token_type || 'Bearer').trim(),
+    scope: String(data.scope || '').trim(),
+    expiresAtMs,
+    clientId,
+    clientSecret,
+    tokenUrl: tokenUrlCheck.url,
+    tokenAuthMethod: authMethod,
+    oauthResource: resource,
+  };
+}
+
+export async function refreshOAuthAccessToken({
+  tokenUrl = '',
+  tokenEndpoint = '',
+  refreshToken = '',
+  clientId = '',
+  clientSecret = '',
+  tokenAuthMethod = '',
+  authMethod = 'none',
+  resource = '',
+  fetchImpl = fetch,
+  allowLocalhost = false,
+  nowMs = Date.now(),
+} = {}) {
+  const effectiveTokenUrl = tokenUrl || tokenEndpoint;
+  const effectiveAuthMethod = tokenAuthMethod || authMethod || 'none';
+  const urlCheck = validateRemoteOAuthUrl(effectiveTokenUrl, { allowLocalhost });
+  if (!urlCheck.ok) {
+    throw new Error(`Invalid refresh tokenUrl: ${urlCheck.error}`);
+  }
+  const cleanRefresh = String(refreshToken || '').trim();
+  if (!cleanRefresh) throw new Error('Missing refresh_token.');
+
+  const bodyParams = new URLSearchParams({
+    grant_type: 'refresh_token',
+    refresh_token: cleanRefresh,
+  });
+  if (resource) bodyParams.set('resource', String(resource));
+
+  const headers = {
+    Accept: 'application/json',
+    'Content-Type': 'application/x-www-form-urlencoded',
+  };
+  if (effectiveAuthMethod === 'client_secret_basic' && clientSecret) {
+    const basic = Buffer.from(`${clientId}:${clientSecret}`, 'utf8').toString('base64');
+    headers.Authorization = `Basic ${basic}`;
+  } else {
+    if (clientId) bodyParams.set('client_id', String(clientId));
+    if (clientSecret) bodyParams.set('client_secret', String(clientSecret));
+  }
+
+  const resp = await fetchImpl(urlCheck.url, {
+    method: 'POST',
+    headers,
+    body: bodyParams.toString(),
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || data.error) {
+    throw new Error(String(data.error_description || data.error || `OAuth token refresh failed (HTTP ${resp.status})`));
+  }
+  const accessToken = String(data.access_token || '').trim();
+  if (!accessToken) throw new Error('OAuth refresh response did not include access_token.');
+  const expiresInSec = Number(data.expires_in || 0);
+  const expiresAtMs = Number.isFinite(expiresInSec) && expiresInSec > 0
+    ? Math.trunc(nowMs + expiresInSec * 1000)
+    : 0;
+
+  return {
+    accessToken,
+    refreshToken: String(data.refresh_token || cleanRefresh).trim(),
+    tokenType: String(data.token_type || 'Bearer').trim(),
+    expiresAtMs,
+  };
+}
+

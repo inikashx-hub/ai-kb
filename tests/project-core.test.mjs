@@ -635,38 +635,46 @@ test("Phase 3b: executeServerKbTool supports SiftMax b1 vector scoring, borderli
 
 test("Phase 4: normalizeRoleRouting, presets, XHIGH clamping, and fallback cascades behave deterministically", () => {
   assert.deepEqual(ROLE_ROUTING_ROLES, ["coordinator", "worker", "side", "filter"]);
-  assert.ok(ROUTABLE_TEXT_MODELS.some(m => m.id === "gemini-4-carbon" && m.supportsXHigh));
+  assert.ok(ROUTABLE_TEXT_MODELS.every(m => !m.paid));
+  assert.ok(ROUTABLE_TEXT_MODELS.some(m => m.id === "gemini-4-hydrogen" && m.supportsXHigh));
+  assert.ok(!ROUTABLE_TEXT_MODELS.some(m => /neon|carbon|argon|claude/i.test(m.id)));
 
   const defaults = normalizeRoleRouting(null);
   assert.deepEqual(defaults, DEFAULT_ROLE_ROUTING);
 
-  // Gemini 3.x does not support XHIGH -> clamp to HIGH; reject deprecated model IDs -> fallback
+  // Gemini 3.x does not support XHIGH -> clamp to HIGH; reject deprecated, paid, or Claude IDs -> fallback to free Hydrogen
   const sanitized = normalizeRoleRouting({
     coordinator: { model: "gemini-1.5-pro", thinkingLevel: "XHIGH" },
     worker: { model: "gemini-3.5-flash-lite", thinkingLevel: "XHIGH" },
     side: { model: "gemini-4-carbon", thinkingLevel: "XHIGH" },
     filter: { model: "off", thinkingLevel: "XHIGH" },
+    coder: { model: "claude-opus-5.5", thinkingLevel: "XHIGH" },
   });
   assert.equal(sanitized.coordinator.model, "gemini-4-hydrogen");
   assert.equal(sanitized.coordinator.thinkingLevel, "XHIGH");
   assert.equal(sanitized.worker.model, "gemini-3.5-flash-lite");
   assert.equal(sanitized.worker.thinkingLevel, "HIGH");
-  assert.equal(sanitized.side.model, "gemini-4-carbon");
-  assert.equal(sanitized.side.thinkingLevel, "XHIGH");
+  assert.equal(sanitized.side.model, "gemini-3.5-flash-lite");
+  assert.equal(sanitized.side.thinkingLevel, "HIGH");
+  assert.equal(sanitized.coder.model, "gemini-4-hydrogen");
+  assert.equal(sanitized.coder.thinkingLevel, "XHIGH");
   assert.equal(sanitized.filter.enabled, false);
   assert.equal(sanitized.filter.thinkingLevel, "HIGH");
 
-  // Browser & Server thinking level helpers agree on Carbon-4 vs Flash-Lite 3.5
-  assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-4-carbon"), "XHIGH");
-  assert.equal(resolveServerThinkingLevel("XHIGH", "gemini-4-carbon"), "XHIGH");
+  // Browser & Server thinking level helpers agree on Hydrogen-4 vs Flash-Lite 3.5 / Flash 3.8
+  assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-4-hydrogen"), "XHIGH");
+  assert.equal(resolveServerThinkingLevel("XHIGH", "gemini-4-hydrogen"), "XHIGH");
   assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-3.5-flash-lite"), "HIGH");
   assert.equal(resolveServerThinkingLevel("XHIGH", "gemini-3.5-flash-lite"), "HIGH");
+  assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-3.8-flash"), "HIGH");
+  assert.equal(resolveServerThinkingLevel("XHIGH", "gemini-3.8-flash"), "HIGH");
 
   // Presets & route execution resolution
   const quotaPreset = ROLE_ROUTING_PRESETS.speed_quota.routing;
   const workerRoute = resolveRoleExecutionRoute(quotaPreset, "worker");
   assert.equal(workerRoute.primaryModel, "gemini-3.5-flash-lite");
   assert.equal(workerRoute.thinkingLevel, "MEDIUM");
+  assert.equal(workerRoute.isPaidModel, false);
   assert.equal(workerRoute.fallbackModels.includes("gemini-3.5-flash-lite"), false);
   assert.equal(workerRoute.fallbackModels[0], "gemini-4-hydrogen");
 
@@ -685,22 +693,24 @@ test("Phase 4: normalizeRoleRouting, presets, XHIGH clamping, and fallback casca
 
 test("Phase 4: workspace backup round-trip preserves roleRouting cleanly and falls back safely", () => {
   const customRouting = {
-    coordinator: { model: "gemini-4-neon", thinkingLevel: "XHIGH" },
+    coordinator: { model: "gemini-4-hydrogen", thinkingLevel: "XHIGH" },
     worker: { model: "gemini-3.8-flash", thinkingLevel: "MEDIUM" },
     side: { model: "gemini-3.5-flash-lite", thinkingLevel: "LOW" },
     filter: { model: "off", thinkingLevel: "LOW", enabled: false },
+    coder: { model: "gemini-4-hydrogen", thinkingLevel: "HIGH" },
   };
   const snap = buildWorkspaceBackupSnapshot({
     threads: [{ id: "coord-1", title: "Project Coordinator", role: "coordinator", messages: [] }],
     activeThreadId: "coord-1",
     roleRouting: customRouting,
   });
-  assert.equal(snap.roleRouting.coordinator.model, "gemini-4-neon");
+  assert.equal(snap.roleRouting.coordinator.model, "gemini-4-hydrogen");
+  assert.equal(snap.roleRouting.coder.model, "gemini-4-hydrogen");
   assert.equal(snap.roleRouting.filter.enabled, false);
 
   const parsed = parseWorkspaceBackupSnapshot(JSON.stringify(snap));
   assert.equal(parsed.ok, true);
-  assert.equal(parsed.data.roleRouting.coordinator.model, "gemini-4-neon");
+  assert.equal(parsed.data.roleRouting.coordinator.model, "gemini-4-hydrogen");
   assert.equal(parsed.data.roleRouting.coordinator.thinkingLevel, "XHIGH");
   assert.equal(parsed.data.roleRouting.worker.model, "gemini-3.8-flash");
   assert.equal(parsed.data.roleRouting.filter.enabled, false);

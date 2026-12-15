@@ -56,6 +56,7 @@ import {
 import {
   executeCuratedProviderApiTool,
   readCuratedProviderResource,
+  refreshOAuthAccessToken,
 } from "./server-oauth-mcp.mjs";
 import { convertQuestionPlaceholdersToDollar } from "./server-postgres.mjs";
 import { resolveSandboxIsolationPolicy } from "./server-sandbox.mjs";
@@ -848,12 +849,13 @@ export function createMcpRegistry({
 
   const extractConnectorSecrets = conn => {
     if (!conn || typeof conn !== "object") {
-      return { authToken: "", refreshToken: "", headers: {}, envVars: {} };
+      return { authToken: "", refreshToken: "", oauthClientSecret: "", headers: {}, envVars: {} };
     }
     const sealed = conn.sealedSecrets ? unsealSecretObjectSync(conn.sealedSecrets, sealKeyBytes) : null;
     return {
       authToken: String(conn.authToken || sealed?.authToken || ""),
       refreshToken: String(conn.refreshToken || sealed?.refreshToken || ""),
+      oauthClientSecret: String(conn.oauthClientSecret || sealed?.oauthClientSecret || ""),
       headers:
         conn.headers && typeof conn.headers === "object" && Object.keys(conn.headers).length > 0
           ? conn.headers
@@ -870,6 +872,7 @@ export function createMcpRegistry({
     const out = [];
     if (sec.authToken) out.push(sec.authToken);
     if (sec.refreshToken) out.push(sec.refreshToken);
+    if (sec.oauthClientSecret) out.push(sec.oauthClientSecret);
     for (const v of Object.values(sec.headers || {})) {
       if (typeof v === "string" && v.trim()) out.push(v);
     }
@@ -879,7 +882,7 @@ export function createMcpRegistry({
   const syncConnectorToBroker = async conn => {
     if (!conn || conn.builtIn || !activeCredentialBroker?.isReady?.()) return conn;
     const sec = extractConnectorSecrets(conn);
-    const hasHttpSecrets = Boolean(sec.authToken || sec.refreshToken || Object.keys(sec.headers || {}).length > 0);
+    const hasHttpSecrets = Boolean(sec.authToken || sec.refreshToken || sec.oauthClientSecret || Object.keys(sec.headers || {}).length > 0);
     if (!hasHttpSecrets) return conn;
     if (conn.transport !== "streamable_http" && conn.transport !== "curated_hybrid") {
       return conn;
@@ -897,6 +900,7 @@ export function createMcpRegistry({
         conn.sealedSecrets = sealSecretObjectSync(sec, sealKeyBytes);
         delete conn.authToken;
         delete conn.refreshToken;
+        delete conn.oauthClientSecret;
         delete conn.headers;
       }
     } catch {}
@@ -908,12 +912,14 @@ export function createMcpRegistry({
     const hasSecrets = Boolean(
       secrets.authToken ||
         secrets.refreshToken ||
+        secrets.oauthClientSecret ||
         Object.keys(secrets.headers).length > 0 ||
         Object.keys(secrets.envVars).length > 0
     );
     const {
       authToken: _at,
       refreshToken: _rt,
+      oauthClientSecret: _ocs,
       headers: _hdr,
       envVars: _env,
       encryptedSecrets: _es,
@@ -1179,11 +1185,13 @@ export function createMcpRegistry({
       if (decrypted) {
         hydrated.authToken = String(decrypted.authToken || "");
         hydrated.refreshToken = String(decrypted.refreshToken || "");
+        hydrated.oauthClientSecret = String(decrypted.oauthClientSecret || "");
         hydrated.headers = decrypted.headers && typeof decrypted.headers === "object" ? decrypted.headers : {};
         hydrated.envVars = decrypted.envVars && typeof decrypted.envVars === "object" ? decrypted.envVars : {};
       }
     } else if (
       hydrated.authToken ||
+      hydrated.oauthClientSecret ||
       (hydrated.headers && Object.keys(hydrated.headers).length > 0) ||
       (hydrated.envVars && Object.keys(hydrated.envVars).length > 0)
     ) {
@@ -1989,6 +1997,7 @@ export function createMcpRegistry({
 
     const existing = connectors.get(id);
     const existingSecrets = extractConnectorSecrets(existing);
+    const rawOauthMeta = raw.oauthMeta && typeof raw.oauthMeta === "object" ? raw.oauthMeta : (existing?.oauthMeta || null);
     const conn = {
       id,
       name,
@@ -1997,8 +2006,20 @@ export function createMcpRegistry({
       command,
       args,
       envVars: raw.envVars && typeof raw.envVars === "object" ? raw.envVars : existingSecrets.envVars,
-      authToken: String(raw.authToken || existingSecrets.authToken || "").trim().slice(0, 2048),
-      refreshToken: String(existingSecrets.refreshToken || "").trim().slice(0, 2048),
+      authMethod: String(raw.authMethod || existing?.authMethod || (raw.authToken ? "token" : "")).slice(0, 32),
+      authToken: String(raw.authToken || existingSecrets.authToken || "").trim().slice(0, 4096),
+      refreshToken: String(raw.refreshToken || existingSecrets.refreshToken || "").trim().slice(0, 4096),
+      oauthClientSecret: String(raw.oauthClientSecret || existingSecrets.oauthClientSecret || "").trim().slice(0, 2048),
+      expiresAtMs: Number(raw.expiresAtMs ?? existing?.expiresAtMs ?? 0) || 0,
+      oauthMeta: rawOauthMeta
+        ? {
+            tokenUrl: String(rawOauthMeta.tokenUrl || "").slice(0, 512),
+            clientId: String(rawOauthMeta.clientId || "").slice(0, 256),
+            tokenAuthMethod: String(rawOauthMeta.tokenAuthMethod || "none").slice(0, 32),
+            oauthResource: String(rawOauthMeta.oauthResource || endpoint || "").slice(0, 512),
+            registrationMode: String(rawOauthMeta.registrationMode || "rfc7591_dcr").slice(0, 48),
+          }
+        : null,
       authHeaderName: String(raw.authHeaderName || existing?.authHeaderName || (raw.authToken ? "Authorization" : "")).slice(0, 48),
       headers: raw.headers && typeof raw.headers === "object" ? raw.headers : existingSecrets.headers,
       enabled: raw.enabled !== false,
@@ -2305,7 +2326,33 @@ export function createMcpRegistry({
     return status === 404 || /HTTP 404|session not found|unknown session|not initialized|invalid session/i.test(msg);
   };
 
+  const refreshConnectorOAuthTokenIfNeeded = async (conn, { force = false } = {}) => {
+    if (!conn || !conn.oauthMeta?.tokenUrl) return false;
+    const exp = Number(conn.expiresAtMs || 0);
+    if (!force && (!exp || exp - Date.now() > 60_000)) return false;
+    const secrets = extractConnectorSecrets(conn);
+    if (!secrets.refreshToken) return false;
+    const refreshed = await refreshOAuthAccessToken({
+      tokenUrl: conn.oauthMeta.tokenUrl,
+      refreshToken: secrets.refreshToken,
+      clientId: conn.oauthMeta.clientId,
+      clientSecret: secrets.oauthClientSecret,
+      tokenAuthMethod: conn.oauthMeta.tokenAuthMethod || "none",
+      resource: conn.oauthMeta.oauthResource || conn.endpoint,
+      allowLocalhost,
+    });
+    conn.authToken = refreshed.accessToken;
+    conn.refreshToken = refreshed.refreshToken;
+    conn.expiresAtMs = refreshed.expiresAtMs;
+    await syncConnectorToBroker(conn);
+    await persistStateAsync();
+    return true;
+  };
+
   const callHttpWithPooledSession = async (conn, rpcMethod, rpcParams, { signal = null } = {}) => {
+    try {
+      await refreshConnectorOAuthTokenIfNeeded(conn, { force: false });
+    } catch {}
     const skipInitStateless = Boolean(conn?.protocolProfile?.stateless);
     let session = getValidHttpSession(conn);
 
@@ -2336,6 +2383,10 @@ export function createMcpRegistry({
     try {
       return await executeRpc(activeSessionId, activeVersion);
     } catch (err) {
+      if (Number(err?.httpStatus || 0) === 401 && (await refreshConnectorOAuthTokenIfNeeded(conn, { force: true }).catch(() => false))) {
+        const refreshed = await ensureHttpSession(conn, { forceRefresh: true, signal });
+        return executeRpc(refreshed.sessionId, refreshed.protocolVersion);
+      }
       if (isSessionExpiredHttpError(err) || (skipInitStateless && /session|initialize|not initialized/i.test(String(err?.message || "")))) {
         const refreshed = await ensureHttpSession(conn, { forceRefresh: true, signal });
         return executeRpc(refreshed.sessionId, refreshed.protocolVersion);

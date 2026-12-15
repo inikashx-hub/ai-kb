@@ -399,6 +399,19 @@ CREATE TABLE IF NOT EXISTS oauth_states (
   created_at_ms BIGINT NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS oauth_dcr_clients (
+  workspace_id TEXT NOT NULL DEFAULT 'default',
+  issuer TEXT NOT NULL,
+  resource TEXT NOT NULL DEFAULT '',
+  client_id TEXT NOT NULL,
+  client_secret_enc TEXT NOT NULL DEFAULT '',
+  token_auth_method TEXT NOT NULL DEFAULT 'none',
+  registration_json TEXT NOT NULL DEFAULT '{}',
+  expires_at_ms BIGINT NOT NULL DEFAULT 0,
+  updated_at_ms BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (workspace_id, issuer, resource)
+);
+
 CREATE TABLE IF NOT EXISTS study_chats (
   workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
   thread_id TEXT NOT NULL,

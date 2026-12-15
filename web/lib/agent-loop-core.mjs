@@ -193,6 +193,237 @@ export const DEFAULT_COMPACTION_BYTE_THRESHOLD = 96_000;
 export const DEFAULT_COMPACTION_RECENT_TURNS = 10;
 export const DEFAULT_COMPACTION_MODEL = 'gemini-3.5-flash-lite';
 export const COMPACTION_FALLBACK_MODEL = 'gemini-4-hydrogen';
+export const FREE_COMPACTION_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
+];
+export const DEFAULT_COMPACTION_TIMEOUT_MS = 50_000;
+export const DEFAULT_MAX_CONTEXT_INPUT_TOKENS = 48_000;
+
+export function estimateTextTokens(text = '') {
+  const s = String(text || '');
+  if (!s) return 0;
+  return Math.max(1, Math.ceil(s.length / 3.8));
+}
+
+export function estimateTurnTokens(turn = {}) {
+  if (!turn || typeof turn !== 'object') return 0;
+  const parts = Array.isArray(turn.parts) ? turn.parts : [];
+  let tokens = 12;
+  for (const part of parts) {
+    if (!part || typeof part !== 'object') continue;
+    if (typeof part.text === 'string') {
+      tokens += estimateTextTokens(part.text);
+    } else if (part.functionCall) {
+      try {
+        tokens += estimateTextTokens(JSON.stringify(part.functionCall));
+      } catch {
+        tokens += 64;
+      }
+    } else if (part.functionResponse) {
+      try {
+        tokens += estimateTextTokens(JSON.stringify(part.functionResponse));
+      } catch {
+        tokens += 128;
+      }
+    } else {
+      tokens += 16;
+    }
+  }
+  return tokens;
+}
+
+function normalizeRawChatMessage(m = {}, maxPartChars = 24000) {
+  const role = m?.role === 'model' ? 'model' : 'user';
+  if (Array.isArray(m?.parts) && m.parts.length > 0) {
+    const cleanParts = m.parts
+      .map(p => {
+        if (!p || typeof p !== 'object') return null;
+        const out = {};
+        if (typeof p.text === 'string' && p.text.trim()) {
+          out.text = p.text.slice(0, maxPartChars);
+        }
+        if (p.functionCall) out.functionCall = p.functionCall;
+        if (p.functionResponse) out.functionResponse = p.functionResponse;
+        if (p.thoughtSignature) out.thoughtSignature = p.thoughtSignature;
+        if (p.thought !== undefined) out.thought = p.thought;
+        return Object.keys(out).length ? out : null;
+      })
+      .filter(Boolean);
+    if (!cleanParts.length) return null;
+    return { role, parts: cleanParts };
+  }
+  const text = String(m?.text || '').slice(0, maxPartChars);
+  if (!text.trim()) return null;
+  return { role, parts: [{ text }] };
+}
+
+/**
+ * Dynamically assemble conversation history by token budget instead of a fixed `.slice(-16)` clip.
+ * Preserves the initial user objective turn and fits as many recent turns (without splitting tool
+ * call/response pairs) as fit within `maxTokens`.
+ */
+export function assembleTokenBudgetedMessages(
+  rawMessages = [],
+  {
+    maxTokens = DEFAULT_MAX_CONTEXT_INPUT_TOKENS,
+    maxPartChars = 24_000,
+    summaryText = '',
+  } = {}
+) {
+  const budgetCap = Math.max(4096, Math.min(240_000, Number(maxTokens) || DEFAULT_MAX_CONTEXT_INPUT_TOKENS));
+  const normalized = (Array.isArray(rawMessages) ? rawMessages : [])
+    .map(m => normalizeRawChatMessage(m, maxPartChars))
+    .filter(Boolean);
+
+  while (normalized.length && normalized[0].role === 'model') normalized.shift();
+  while (normalized.length && normalized[normalized.length - 1].role === 'model') normalized.pop();
+
+  if (!normalized.length) {
+    return {
+      contents: [],
+      droppedMessages: [],
+      stats: {
+        inputMessages: 0,
+        keptMessages: 0,
+        droppedMessages: 0,
+        totalTokensEst: 0,
+        usedTokensEst: 0,
+        maxTokens: budgetCap,
+        utilizationPct: 0,
+        hasSummaryAnchor: false,
+      },
+    };
+  }
+
+  const perTurnTokens = normalized.map(estimateTurnTokens);
+  const totalTokensEst = perTurnTokens.reduce((sum, t) => sum + t, 0);
+
+  if (totalTokensEst <= budgetCap && !summaryText) {
+    return {
+      contents: normalized,
+      droppedMessages: [],
+      stats: {
+        inputMessages: normalized.length,
+        keptMessages: normalized.length,
+        droppedMessages: 0,
+        totalTokensEst,
+        usedTokensEst: totalTokensEst,
+        maxTokens: budgetCap,
+        utilizationPct: Math.min(100, Math.round((totalTokensEst / budgetCap) * 100)),
+        hasSummaryAnchor: false,
+      },
+    };
+  }
+
+  const firstTurn = normalized[0];
+  const firstTokens = perTurnTokens[0];
+  let runningTokens = firstTokens;
+
+  const cleanSummary = String(summaryText || '').trim();
+  const summaryTurn = cleanSummary
+    ? {
+        role: 'model',
+        parts: [
+          {
+            text: cleanSummary.includes('<session-summary>')
+              ? cleanSummary
+              : `<session-summary>\n${cleanSummary}\n</session-summary>`,
+          },
+        ],
+      }
+    : null;
+  const summaryTokens = summaryTurn ? estimateTurnTokens(summaryTurn) : 960;
+  runningTokens += summaryTokens;
+
+  let startIdx = normalized.length - 1;
+  let tailTokens = perTurnTokens[startIdx];
+  while (startIdx > 1) {
+    const nextTokens = perTurnTokens[startIdx - 1];
+    if (runningTokens + tailTokens + nextTokens > budgetCap) {
+      break;
+    }
+    startIdx -= 1;
+    tailTokens += nextTokens;
+  }
+
+  // Never split a trailing tool functionResponse from its preceding functionCall;
+  // advance forward if stepping back would exceed budgetCap.
+  const isFnRespTurn = t => Array.isArray(t?.parts) && t.parts.some(p => Boolean(p?.functionResponse));
+  const isFnCallTurn = t => Array.isArray(t?.parts) && t.parts.some(p => Boolean(p?.functionCall));
+  if (startIdx > 1 && isFnRespTurn(normalized[startIdx])) {
+    if (
+      startIdx > 1 &&
+      isFnCallTurn(normalized[startIdx - 1]) &&
+      runningTokens + tailTokens + perTurnTokens[startIdx - 1] <= budgetCap
+    ) {
+      startIdx -= 1;
+      tailTokens += perTurnTokens[startIdx];
+    } else {
+      while (startIdx < normalized.length - 1 && isFnRespTurn(normalized[startIdx])) {
+        startIdx += 1;
+      }
+    }
+  }
+
+  // Keep valid alternating role boundaries after summary if needed
+  const tailTurns = normalized.slice(startIdx);
+  const droppedMessages = startIdx > 1 ? normalized.slice(1, startIdx) : [];
+
+  const contents = [firstTurn];
+  if (summaryTurn && tailTurns[0]?.role === 'user') {
+    contents.push(summaryTurn);
+  } else if (droppedMessages.length > 0 && tailTurns[0]?.role === 'user') {
+    const remainingBudgetChars = Math.max(400, (budgetCap - firstTokens - tailTokens - 40) * 3.4);
+    const autoSummary = buildDeterministicFallbackSummary({ middleTurns: droppedMessages });
+    contents.push({
+      role: 'model',
+      parts: [
+        {
+          text: cleanSummary || (autoSummary.length > remainingBudgetChars ? `${autoSummary.slice(0, remainingBudgetChars)}\n</session-summary>` : autoSummary),
+        },
+      ],
+    });
+  } else if (tailTurns[0]?.role === 'model') {
+    contents.push({
+      role: 'model',
+      parts: [{ text: 'Continuing conversation within active context budget.' }],
+    });
+    if (droppedMessages.length > 0 || summaryTurn) {
+      const remainingBudgetChars = Math.max(400, (budgetCap - firstTokens - tailTokens - 60) * 3.4);
+      const autoSummary = buildDeterministicFallbackSummary({ middleTurns: droppedMessages });
+      contents.push({
+        role: 'user',
+        parts: [
+          {
+            text: cleanSummary || (autoSummary.length > remainingBudgetChars ? `${autoSummary.slice(0, remainingBudgetChars)}\n</session-summary>` : autoSummary),
+          },
+        ],
+      });
+    }
+  }
+  contents.push(...tailTurns);
+
+  while (contents.length && contents[contents.length - 1].role === 'model') contents.pop();
+  const usedTokensEst = contents.reduce((sum, t) => sum + estimateTurnTokens(t), 0);
+
+  return {
+    contents,
+    droppedMessages,
+    stats: {
+      inputMessages: normalized.length,
+      keptMessages: contents.length,
+      droppedMessages: droppedMessages.length,
+      totalTokensEst,
+      usedTokensEst,
+      maxTokens: budgetCap,
+      utilizationPct: Math.min(100, Math.round((usedTokensEst / budgetCap) * 100)),
+      hasSummaryAnchor: droppedMessages.length > 0 || Boolean(summaryTurn),
+    },
+  };
+}
 
 export const READ_RUN_ARTIFACT_DECLARATION = {
   name: 'read_run_artifact',
@@ -563,7 +794,7 @@ export async function prepareCompactedLoopContext({
       try {
         const res = await summarizeFn({
           prompt,
-          models: [DEFAULT_COMPACTION_MODEL, COMPACTION_FALLBACK_MODEL],
+          models: FREE_COMPACTION_MODELS,
         });
         if (typeof res === 'string') {
           summaryText = res.trim();

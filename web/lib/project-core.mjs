@@ -2682,14 +2682,14 @@ export function buildToolInstructionsSection(role = "worker", opts = {}) {
 // =========================================================================
 
 export const ROLE_ROUTING_ROLES = ["coordinator", "worker", "side", "filter"];
-export const SPECIALIST_ROLE_KEYS = ["quant", "reasoning", "english", "synthesizer", "critic"];
+export const SPECIALIST_ROLE_KEYS = ["quant", "reasoning", "english", "synthesizer", "critic", "coder"];
 
 export const ROUTABLE_TEXT_MODELS = [
   { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", shortLabel: "H4", tier: "Free · Primary", paid: false, supportsXHigh: true },
-  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", shortLabel: "3.5-Lite", tier: "Free · Fast / Filter", paid: false, supportsXHigh: false },
   { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", shortLabel: "3.8-Flash", tier: "Free · Balanced", paid: false, supportsXHigh: false },
-  { id: "gemini-4-neon", label: "Gemini 4 Neon", shortLabel: "Neon-4", tier: "Paid Key · Deep Pro", paid: true, supportsXHigh: true },
-  { id: "gemini-4-carbon", label: "Gemini 4 Carbon", shortLabel: "Carbon-4", tier: "Paid Key · Max Depth", paid: true, supportsXHigh: true },
+  { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash", shortLabel: "3.6-Flash", tier: "Free · Standard", paid: false, supportsXHigh: false },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", shortLabel: "3.5-Lite", tier: "Free · Fast / Filter", paid: false, supportsXHigh: false },
+  { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", shortLabel: "3.1-Lite", tier: "Free · Ultra-Fast", paid: false, supportsXHigh: false },
 ];
 
 const ROUTABLE_MODEL_MAP = new Map(ROUTABLE_TEXT_MODELS.map(m => [m.id, m]));
@@ -2700,6 +2700,7 @@ const FREE_CASCADE_POOL = [
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
 ];
+const DISALLOWED_PAID_OR_EXTERNAL_MODEL_RE = /(gemini-1\.5|gemini-2\.0|gemini-pro$|gemini-4-neon|gemini-4-carbon|gemini-4-argon|claude|opus|sonnet|haiku|paid)/i;
 const VALID_THINKING_LEVELS = ["LOW", "MEDIUM", "HIGH", "XHIGH"];
 
 export const DEFAULT_ROLE_ROUTING = {
@@ -2715,6 +2716,7 @@ export const DEFAULT_SPECIALIST_ROLE_ROUTING = {
   english: { model: "gemini-4-hydrogen", thinkingLevel: "MEDIUM" },
   synthesizer: { model: "gemini-4-hydrogen", thinkingLevel: "HIGH" },
   critic: { model: "gemini-4-hydrogen", thinkingLevel: "XHIGH" },
+  coder: { model: "gemini-4-hydrogen", thinkingLevel: "XHIGH" },
 };
 
 export const ROLE_ROUTING_PRESETS = {
@@ -2751,7 +2753,7 @@ export function normalizeRoutableModelId(rawModel, fallbackModel = "gemini-4-hyd
   const s = String(rawModel || "").trim();
   if (allowOff && s.toLowerCase() === "off") return "off";
   if (ROUTABLE_MODEL_MAP.has(s)) return s;
-  if (/^gemini-[a-z0-9._-]{2,48}$/i.test(s) && !/(gemini-1\.5|gemini-2\.0|gemini-pro$)/i.test(s)) {
+  if (/^gemini-[a-z0-9._-]{2,48}$/i.test(s) && !DISALLOWED_PAID_OR_EXTERNAL_MODEL_RE.test(s)) {
     return s;
   }
   return fallbackModel;

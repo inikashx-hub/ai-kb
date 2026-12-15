@@ -39,6 +39,32 @@ export const VM_EXEC_ALLOWED_COMMANDS = new Set([
   'stat',
   'find',
 ]);
+export const VM_DEV_EXEC_ALLOWED_COMMANDS = new Set([
+  ...VM_EXEC_ALLOWED_COMMANDS,
+  'git',
+  'npm',
+  'pnpm',
+  'bun',
+  'npx',
+  'uv',
+  'pytest',
+  'tsc',
+  'eslint',
+  'rg',
+  'cargo',
+  'go',
+  'make',
+  'gh',
+]);
+export const DEV_EXEC_BLOCKED_PATTERNS = [
+  /[;&|`$<>]/,
+  /\$\(/,
+  /\bext::/i,
+  /core\.sshCommand/i,
+  /core\.fsmonitor/i,
+  /upload-pack/i,
+  /receive-pack/i,
+];
 export const SANDBOX_LANGUAGES = new Set(['python', 'javascript']);
 export const SANDBOX_CACHE_NAME = 'aikb-wasm-runtime-v1';
 export const SANDBOX_AUTO_RUN_STORAGE_KEY = 'aikb_sandbox_auto_run_v1';
