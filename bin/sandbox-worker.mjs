@@ -1,57 +1,261 @@
 #!/usr/bin/env node
 /**
- * Dedicated MicroVM / Sandbox Worker Process (`sandbox-worker`).
- * Runs independently of the Express API server to eliminate `/var/run/docker.sock`
- * and `--no-sandbox` Chromium exposure from the API container.
+ * bin/sandbox-worker.mjs
+ *
+ * Dedicated Isolated Sandbox & Per-Tenant Chromium Worker Microservice.
+ * Exposes Bearer-authenticated `/healthz`, `/run`, `/vm-tool`, `/hibernate`,
+ * `/network-policy`, `/browser/cdp`, and WebSocket CDP proxy routes consumed by
+ * `server-microvm-worker.mjs`.
  */
 
+import http from 'node:http';
 import path from 'node:path';
-import { createExpressSandboxRuntime } from '../server-sandbox.mjs';
-import { createOutboundEgressProxy } from '../server-egress-proxy.mjs';
-import { createBrowserSessionRuntime } from '../server-browser.mjs';
-import { createMicroVmWorkerServer } from '../server-microvm-worker.mjs';
+import { timingSafeEqual } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import express from 'express';
+import { WebSocket, WebSocketServer } from 'ws';
+import {
+  createExpressSandboxRuntime,
+  normalizeNetworkPolicy,
+  normalizeWorkspaceId,
+} from '../server-sandbox.mjs';
+import { createDockerSandboxAdapter } from '../server-runtime-adapters.mjs';
+import { detectBrowserCapability } from '../server-browser.mjs';
 
-const port = Number(process.env.SANDBOX_WORKER_PORT || process.env.PORT || 4100);
-const dataDir = path.resolve(process.env.AIKB_DATA_DIR || path.join(process.cwd(), '.data'));
-
-async function main() {
-  const egressProxy = await createOutboundEgressProxy({
-    enableTlsMitm: String(process.env.AIKB_EGRESS_TLS_MITM || '1') !== '0',
-  });
-  const sandboxRuntime = createExpressSandboxRuntime({
-    baseDir: path.join(dataDir, 'workspaces'),
-    snapshotsDir: path.join(dataDir, 'workspace-snapshots'),
-    egressProxy,
-    getProxyEnv: () => egressProxy.getProxyEnv(),
-  });
-  const browserSessionRuntime = createBrowserSessionRuntime({
-    sandboxRuntime,
-    profilesRoot: path.join(dataDir, 'browser-profiles'),
-    enforcePerTenantProcess: true,
-  });
-  const worker = createMicroVmWorkerServer({
-    sandboxRuntime,
-    browserSessionRuntime,
-    egressProxy,
-  });
-
-  await new Promise(resolve => worker.server.listen(port, '0.0.0.0', resolve));
-  console.log(
-    `[sandbox-worker] listening on :${port} (driver=${worker.probe.activeDriver}, isolationTier=${worker.getEffectiveIsolationTier()})`
-  );
-
-  const shutdown = async () => {
-    await worker.close().catch(() => {});
-    await browserSessionRuntime.dispose().catch(() => {});
-    sandboxRuntime.dispose();
-    await egressProxy.close().catch(() => {});
-    process.exit(0);
-  };
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
+function timingSafeBearerCheck(authHeader = '', expectedSecret = '') {
+  const cleanSecret = String(expectedSecret || '').trim();
+  if (!cleanSecret) return false;
+  const m = String(authHeader || '').match(/^Bearer\s+(.+)$/i);
+  if (!m) return false;
+  const a = Buffer.from(m[1].trim(), 'utf8');
+  const b = Buffer.from(cleanSecret, 'utf8');
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
 }
 
-main().catch(err => {
-  console.error('[sandbox-worker] fatal:', err);
-  process.exit(1);
-});
+export function createSandboxWorkerApp({
+  workerSecret = process.env.SANDBOX_WORKER_SECRET || '',
+  baseDir = process.env.SANDBOX_WORKER_DATA_DIR
+    ? path.join(process.env.SANDBOX_WORKER_DATA_DIR, 'workspaces')
+    : path.join(process.cwd(), '.data', 'worker-workspaces'),
+  snapshotsDir = process.env.SANDBOX_WORKER_DATA_DIR
+    ? path.join(process.env.SANDBOX_WORKER_DATA_DIR, 'snapshots')
+    : path.join(process.cwd(), '.data', 'worker-snapshots'),
+  driver = String(process.env.SANDBOX_WORKER_DRIVER || 'docker_gvisor').trim(),
+} = {}) {
+  const sandboxRuntime = createExpressSandboxRuntime({
+    baseDir,
+    snapshotsDir,
+    allowUnisolatedDev: process.env.AIKB_ALLOW_UNISOLATED_DEV_SANDBOX !== '0',
+  });
+  const dockerAdapter = createDockerSandboxAdapter({ sandboxRuntime });
+  const cdpTargets = new Map(); // token -> { wsUrl, childProc }
+
+  const app = express();
+  app.use(express.json({ limit: '32mb' }));
+
+  const requireWorkerAuth = (req, res, next) => {
+    if (String(workerSecret || '').trim()) {
+      if (!timingSafeBearerCheck(req.get('authorization') || '', workerSecret)) {
+        return res.status(401).json({ ok: false, error: 'Unauthorized sandbox worker request' });
+      }
+    } else if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({ ok: false, error: 'SANDBOX_WORKER_SECRET is required in production' });
+    }
+    return next();
+  };
+
+  app.get('/healthz', (req, res) => {
+    const iso = sandboxRuntime.getIsolationCapabilities();
+    const browserCap = detectBrowserCapability();
+    return res.json({
+      ok: iso.isolationTier !== 'isolation_blocked',
+      driver,
+      isolationTier: iso.isolationTier,
+      bwrapAvailable: iso.bwrapAvailable,
+      chromiumAvailable: browserCap.browserRunner === 'playwright',
+      microVmWorkerAvailable: true,
+    });
+  });
+
+  app.use(requireWorkerAuth);
+
+  const maybeHydrateSnapshot = async (workspaceId, b64) => {
+    if (!b64) return;
+    await sandboxRuntime.restoreFromArchiveBuffer(workspaceId, Buffer.from(String(b64), 'base64'));
+  };
+
+  const maybeAttachSnapshot = async (workspaceId, includeArchiveB64) => {
+    if (!includeArchiveB64) return {};
+    try {
+      await sandboxRuntime.snapshot(workspaceId);
+      const bytes = sandboxRuntime.getSnapshotArchiveBytes(workspaceId);
+      return bytes ? { archiveB64: bytes.toString('base64') } : {};
+    } catch {
+      return {};
+    }
+  };
+
+  app.post('/run', async (req, res) => {
+    const body = req.body || {};
+    const wsId = normalizeWorkspaceId(body.workspaceId || 'default');
+    try {
+      await maybeHydrateSnapshot(wsId, body.workspaceSnapshotB64);
+      const out = await dockerAdapter.runCode(wsId, body.language || 'python', body);
+      const arch = await maybeAttachSnapshot(wsId, body.includeArchiveB64);
+      return res.json({ ...out, ...arch });
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: String(err?.message || 'Worker run failed') });
+    }
+  });
+
+  app.post('/vm-tool', async (req, res) => {
+    const body = req.body || {};
+    const wsId = normalizeWorkspaceId(body.workspaceId || 'default');
+    try {
+      await maybeHydrateSnapshot(wsId, body.workspaceSnapshotB64);
+      const out = await dockerAdapter.executeVmTool(body.toolName, body.args || {}, { workspaceId: wsId });
+      const arch = await maybeAttachSnapshot(wsId, body.includeArchiveB64);
+      return res.json({ ...out, ...arch });
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: String(err?.message || 'Worker vm-tool failed') });
+    }
+  });
+
+  app.post('/hibernate', async (req, res) => {
+    const wsId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    try {
+      const snapRes = await sandboxRuntime.hibernate(wsId);
+      const bytes = sandboxRuntime.getSnapshotArchiveBytes(wsId);
+      return res.json({
+        ...snapRes,
+        ...(bytes ? { archiveB64: bytes.toString('base64') } : {}),
+      });
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: String(err?.message || 'Worker hibernate failed') });
+    }
+  });
+
+  app.post('/network-policy', (req, res) => {
+    const wsId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const policy = normalizeNetworkPolicy(req.body?.networkPolicy || 'offline');
+    const out = sandboxRuntime.setWorkspaceNetworkPolicy(wsId, policy);
+    return res.json(out);
+  });
+
+  app.post('/browser/cdp', async (req, res) => {
+    const cap = detectBrowserCapability();
+    if (cap.browserRunner !== 'playwright' || !cap.executablePath) {
+      return res.status(503).json({ ok: false, error: cap.reason || 'Chromium unavailable on sandbox worker' });
+    }
+    const body = req.body || {};
+    const wsId = normalizeWorkspaceId(body.workspaceId || 'default');
+    const token = `cdp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      const { spawn } = await import('node:child_process');
+      const profileDir = path.join(baseDir, wsId, '.browser-profile');
+      const child = spawn(
+        cap.executablePath,
+        [
+          '--headless=new',
+          '--no-sandbox',
+          '--disable-dev-shm-usage',
+          '--remote-debugging-port=0',
+          `--user-data-dir=${profileDir}`,
+          'about:blank',
+        ],
+        { stdio: ['ignore', 'ignore', 'pipe'] }
+      );
+      const wsUrl = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Timed out waiting for Chromium CDP endpoint')), 10_000);
+        let stderr = '';
+        child.stderr.on('data', d => {
+          stderr += d.toString('utf8');
+          const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/i);
+          if (m) {
+            clearTimeout(timer);
+            resolve(m[1].trim());
+          }
+        });
+        child.once('exit', code => {
+          clearTimeout(timer);
+          reject(new Error(`Chromium exited (${code}) before DevTools started`));
+        });
+      });
+      cdpTargets.set(token, { wsUrl, child });
+      const hostHdr = req.get('host') || `127.0.0.1:${process.env.SANDBOX_WORKER_PORT || 4100}`;
+      const proto = req.protocol === 'https' ? 'wss' : 'ws';
+      return res.json({
+        ok: true,
+        token,
+        wsUrl: `${proto}://${hostHdr}/browser/cdp/ws/${token}`,
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: String(err?.message || 'Failed to spawn tenant Chromium') });
+    }
+  });
+
+  return { app, sandboxRuntime, cdpTargets, workerSecret };
+}
+
+export function startSandboxWorkerServer(opts = {}) {
+  const { app, sandboxRuntime, cdpTargets, workerSecret } = createSandboxWorkerApp(opts);
+  const port = Number(opts.port || process.env.SANDBOX_WORKER_PORT || 4100);
+  const host = String(opts.host || process.env.SANDBOX_WORKER_HOST || '0.0.0.0');
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (req, socket, head) => {
+    let urlObj;
+    try { urlObj = new URL(req.url || '/', 'http://127.0.0.1'); } catch {
+      socket.destroy();
+      return;
+    }
+    const m = urlObj.pathname.match(/^\/browser\/cdp\/ws\/([a-zA-Z0-9_-]+)$/);
+    if (!m) return;
+    if (String(workerSecret || '').trim() && !timingSafeBearerCheck(req.headers.authorization || '', workerSecret)) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const entry = cdpTargets.get(m[1]);
+    if (!entry) {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, clientWs => {
+      const upstream = new WebSocket(entry.wsUrl);
+      upstream.on('open', () => {
+        clientWs.on('message', data => { if (upstream.readyState === WebSocket.OPEN) upstream.send(data); });
+        upstream.on('message', data => { if (clientWs.readyState === WebSocket.OPEN) clientWs.send(data); });
+      });
+      const cleanup = () => {
+        try { clientWs.close(); } catch {}
+        try { upstream.close(); } catch {}
+        try { entry.child?.kill?.('SIGTERM'); } catch {}
+        cdpTargets.delete(m[1]);
+      };
+      clientWs.once('close', cleanup);
+      upstream.once('close', cleanup);
+      upstream.once('error', cleanup);
+    });
+  });
+
+  server.listen(port, host, () => {
+    console.log(`[ai-kb sandbox-worker] listening on http://${host}:${port}`);
+  });
+
+  return {
+    server,
+    close: () => {
+      sandboxRuntime.dispose();
+      wss.close();
+      server.close();
+    },
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  startSandboxWorkerServer();
+}

@@ -170,7 +170,16 @@ test("parseDailyBriefMarkdown handles the live Daily Practice Brief on disk clea
   const d5 = parsed.items.find(x => x.id === "drill-5");
   assert.ok(d5);
   assert.match(d5.correctKey, /^[A-E]$/);
+  assert.equal(d5.options.length, 5);
   assert.ok(d5.trigger.length > 0);
+
+  const d1 = parsed.items.find(x => x.id === "drill-1");
+  assert.ok(d1);
+  assert.equal(d1.options.length, 0);
+  const selfEval = evaluateQuizAttempt([d1, d5], { [d1.id]: "SELF_OK", [d5.id]: d5.correctKey }, { [d1.id]: 10, [d5.id]: 8 });
+  assert.equal(selfEval.attempted, 2);
+  assert.equal(selfEval.correct, 2);
+  assert.equal(selfEval.accuracyPct, 100);
 });
 
 test("extractMasteryCardsFromMarkdown extracts Section 2 habits and Section 4 traps cleanly without HTML comments", () => {

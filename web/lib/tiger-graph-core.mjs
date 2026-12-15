@@ -1,585 +1,380 @@
 /**
- * TiGER: Versioned Unified Proximity Graph Index & Temporal Interval Algebra
- * (Inspired by Chung & Zhao, 2026 — arXiv:2608.27663)
- *
- * Pure runtime-agnostic ESM module (zero Node/DOM globals).
- * Provides:
- * - Half-open temporal validity interval algebra [validFromMs, validToMs)
- * - Natural-language temporal window & comparison cue parsing
- * - Single unified versioned proximity graph (Vamana-style alpha-RNG + temporal-strata bridges)
- *   supporting arbitrary time-range and point-in-time approximate nearest neighbor queries
- *   without maintaining O(T^2) per-window indices.
+ * TiGER (Temporal & In-Graph Episodic Retrieval) Core.
+ * Pure runtime-agnostic temporal interval math, natural-language comparison
+ * cue detection, and hybrid HNSW-like proximity + temporal bridge graph index.
  */
 
 import {
   binarySignCosEstimate,
   decodeInt8B64,
   dotFloat,
-  parseIsoDateMs,
-  parseMaxDateRangeEndMs,
 } from './search-core.mjs';
 
-export const TIGER_DEFAULT_MAX_DEGREE = 16;
-export const TIGER_DEFAULT_TEMPORAL_SLOTS = 6;
-export const TIGER_DEFAULT_ALPHA = 1.2;
-export const TIGER_GRAPH_ACTIVATE_THRESHOLD = 64;
+export const TIGER_GRAPH_ACTIVATE_THRESHOLD = 240;
 
 const DAY_MS = 86_400_000;
 
-export function normalizeTemporalInterval({ validFromMs = 0, validToMs = null, fallbackMs = 0 } = {}) {
-  const rawFrom = Number(validFromMs);
-  const rawFallback = Number(fallbackMs);
-  const vf = Number.isFinite(rawFrom) && rawFrom > 0
-    ? Math.floor(rawFrom)
-    : (Number.isFinite(rawFallback) && rawFallback > 0 ? Math.floor(rawFallback) : 0);
-
+export function normalizeTemporalInterval({
+  validFromMs = undefined,
+  validToMs = undefined,
+  fallbackMs = 0,
+} = {}) {
+  const fb = Math.max(0, Number(fallbackMs) || 0);
+  const vfNum = Number(validFromMs);
+  const vf = Number.isFinite(vfNum) && vfNum > 0 ? Math.trunc(vfNum) : fb;
   let vt = null;
-  if (validToMs !== null && validToMs !== undefined && validToMs !== '' && validToMs !== Infinity) {
-    const numTo = Number(validToMs);
-    if (Number.isFinite(numTo) && numTo > 0) {
-      vt = Math.max(vf, Math.floor(numTo));
+  if (validToMs !== null && validToMs !== undefined && validToMs !== '') {
+    const vtNum = Number(validToMs);
+    if (Number.isFinite(vtNum) && vtNum >= 0) {
+      vt = Math.trunc(vtNum);
     }
   }
   return { validFromMs: vf, validToMs: vt };
 }
 
-/**
- * Half-open interval [validFromMs, validToMs) overlap with query window [queryStartMs, queryEndMs].
- * Special case: point-instant intervals where validFromMs === validToMs match iff query covers that instant.
- */
-export function intervalOverlapsWindow(validFromMs, validToMs, queryStartMs = 0, queryEndMs = null) {
+export function intervalOverlapsWindow(validFromMs, validToMs, startMs = 0, endMs = null) {
   const vf = Math.max(0, Number(validFromMs) || 0);
-  const vt = (validToMs === null || validToMs === undefined || validToMs === Infinity)
-    ? null
-    : Math.max(vf, Number(validToMs) || 0);
+  const vt =
+    validToMs === null || validToMs === undefined || validToMs === ''
+      ? null
+      : Number(validToMs);
+  const qs = Math.max(0, Number(startMs) || 0);
+  const qe = endMs === null || endMs === undefined || Number(endMs) <= 0 ? null : Number(endMs);
 
-  const qs = Math.max(0, Number(queryStartMs) || 0);
-  const hasUpper = queryEndMs !== null && queryEndMs !== undefined && queryEndMs !== Infinity && Number(queryEndMs) > 0;
-  const qe = hasUpper ? Math.max(qs, Number(queryEndMs) || 0) : null;
-
-  if (qe !== null && vf > qe) return false;
-  if (vt !== null) {
-    if (vt < qs) return false;
-    if (vt === qs) {
-      return vf === vt && vf === qs;
-    }
+  if (qe !== null && vf > qe) {
+    return false;
   }
-  return true;
+  if (vt === null) return true;
+  if (vf === vt) {
+    return qe !== null ? vf >= qs && vf <= qe : vf >= qs;
+  }
+  return vt > qs;
 }
 
-export function resolveTemporalQuerySpec(params = {}, nowMs = Date.now()) {
-  const p = params && typeof params === 'object' ? params : {};
-  const tr = p.timeRange && typeof p.timeRange === 'object' ? p.timeRange : {};
+export function resolveTemporalQuerySpec(opts = {}, nowMs = Date.now()) {
+  const src = opts && typeof opts === 'object' ? opts : {};
+  const tr = src.timeRange && typeof src.timeRange === 'object' ? src.timeRange : {};
+  const merged = { ...tr, ...src };
+  const label = String(merged.label || '').trim();
+  const refNow = Number(nowMs) || Date.now();
 
-  const rawAsOf = p.asOfMs ?? p.pointInTimeMs ?? tr.asOfMs ?? tr.pointInTimeMs ?? p.asOf ?? tr.asOf ?? null;
-  if (rawAsOf !== null && rawAsOf !== undefined && rawAsOf !== '') {
-    const asOfMs = typeof rawAsOf === 'number'
-      ? (Number.isFinite(rawAsOf) && rawAsOf > 0 ? Math.floor(rawAsOf) : 0)
-      : parseIsoDateMs(rawAsOf);
-    if (asOfMs > 0) {
-      return {
-        hasFilter: true,
-        mode: 'point_in_time',
-        startMs: asOfMs,
-        endMs: asOfMs,
-        asOfMs,
-        label: String(tr.label || p.timeLabel || `asOf:${asOfMs}`),
-      };
+  const asOfRaw = Number(merged.asOfMs);
+  if (Number.isFinite(asOfRaw) && asOfRaw > 0) {
+    const asOfMs = Math.trunc(asOfRaw);
+    return {
+      hasFilter: true,
+      mode: 'point_in_time',
+      asOfMs,
+      startMs: asOfMs,
+      endMs: asOfMs,
+      label: label || `asOf:${new Date(asOfMs).toISOString().slice(0, 10)}`,
+    };
+  }
+
+  const parseDateMs = (raw, isEnd = false) => {
+    const s = String(raw || '').trim();
+    if (!s) return 0;
+    const ms = Date.parse(s);
+    if (!Number.isFinite(ms) || ms <= 0) return 0;
+    if (isEnd && /^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      return Math.trunc(ms + DAY_MS - 1);
     }
+    return Math.trunc(ms);
+  };
+
+  const recencyRaw = Number(merged.recencyDays);
+  if (Number.isFinite(recencyRaw) && recencyRaw > 0) {
+    const startMs = Math.max(0, Math.trunc(refNow - recencyRaw * DAY_MS));
+    const endMs = Math.trunc(refNow);
+    return {
+      hasFilter: true,
+      mode: 'range',
+      asOfMs: 0,
+      startMs,
+      endMs,
+      label: label || `last ${recencyRaw}d`,
+    };
   }
 
-  let startMs = 0;
-  const rawStart = p.startMs ?? p.validFromMs ?? tr.startMs ?? tr.validFromMs ?? p.dateFrom ?? tr.dateFrom ?? tr.from ?? null;
-  if (rawStart !== null && rawStart !== undefined && rawStart !== '') {
-    startMs = typeof rawStart === 'number'
-      ? (Number.isFinite(rawStart) && rawStart > 0 ? Math.floor(rawStart) : 0)
-      : parseIsoDateMs(rawStart);
+  const startRaw = Number(merged.startMs ?? merged.fromMs);
+  const parsedFrom = parseDateMs(merged.dateFrom, false);
+  const effectiveStart = Number.isFinite(startRaw) && startRaw > 0 ? Math.trunc(startRaw) : parsedFrom;
+
+  const endRaw = merged.endMs !== undefined ? merged.endMs : merged.toMs;
+  const endNum = endRaw !== null && endRaw !== undefined && endRaw !== '' ? Number(endRaw) : null;
+  const parsedTo = parseDateMs(merged.dateTo, true);
+  const effectiveEnd =
+    endNum !== null && Number.isFinite(endNum) && endNum > 0
+      ? Math.trunc(endNum)
+      : parsedTo > 0
+        ? parsedTo
+        : null;
+
+  if (effectiveStart > 0 || (effectiveEnd !== null && effectiveEnd > 0)) {
+    return {
+      hasFilter: true,
+      mode: 'range',
+      asOfMs: 0,
+      startMs: effectiveStart > 0 ? effectiveStart : 0,
+      endMs: effectiveEnd,
+      label: label || 'range',
+    };
   }
 
-  const recencyDaysRaw = Number(p.recencyDays ?? tr.recencyDays ?? 0);
-  if (Number.isFinite(recencyDaysRaw) && recencyDaysRaw > 0) {
-    const winStart = Math.max(1, Math.floor(nowMs - recencyDaysRaw * DAY_MS));
-    startMs = Math.max(startMs, winStart);
-  }
-
-  let endMs = null;
-  const rawEnd = p.endMs ?? p.validToMs ?? tr.endMs ?? tr.validToMs ?? p.dateTo ?? tr.dateTo ?? tr.to ?? null;
-  if (rawEnd !== null && rawEnd !== undefined && rawEnd !== '') {
-    const parsedEnd = typeof rawEnd === 'number'
-      ? (Number.isFinite(rawEnd) && rawEnd > 0 ? Math.floor(rawEnd) : 0)
-      : parseMaxDateRangeEndMs(rawEnd);
-    if (parsedEnd > 0) endMs = parsedEnd;
-  }
-
-  if (endMs !== null && startMs > endMs) {
-    const tmp = startMs;
-    startMs = endMs;
-    endMs = tmp;
-  }
-
-  const hasFilter = startMs > 0 || endMs !== null;
   return {
-    hasFilter,
-    mode: hasFilter ? 'range' : 'unbounded',
-    startMs,
-    endMs,
-    asOfMs: null,
-    label: String(tr.label || p.timeLabel || ''),
+    hasFilter: false,
+    mode: 'all',
+    asOfMs: 0,
+    startMs: 0,
+    endMs: null,
+    label: label || '',
+    nowMs: refNow,
   };
 }
 
-export function parseSingleTemporalWindowCue(phrase = '', nowMs = Date.now()) {
-  const s = String(phrase || '').toLowerCase().trim();
-  if (!s) return null;
-  const ref = Math.max(1, Number(nowMs) || Date.now());
-
-  if (/\btoday\b/.test(s)) {
-    return { startMs: ref - DAY_MS, endMs: ref, label: 'today' };
+function resolveNamedTimePhrase(phrase = '', nowMs = Date.now()) {
+  const s = String(phrase || '').toLowerCase();
+  if (/\blast\s+month\b|\bprevious\s+month\b|\b60\s*days?\b/.test(s)) {
+    return {
+      startMs: nowMs - 60 * DAY_MS,
+      endMs: nowMs - 21 * DAY_MS,
+      label: 'last month',
+    };
+  }
+  if (/\b2\s*weeks?\s+ago\b|\btwo\s+weeks?\s+ago\b/.test(s)) {
+    return {
+      startMs: nowMs - 21 * DAY_MS,
+      endMs: nowMs - 7 * DAY_MS,
+      label: 'two weeks ago',
+    };
+  }
+  if (/\blast\s+week\b|\bprevious\s+week\b/.test(s)) {
+    return {
+      startMs: nowMs - 14 * DAY_MS,
+      endMs: nowMs - 7 * DAY_MS,
+      label: 'last week',
+    };
+  }
+  if (/\bthis\s+week\b|\brecent\b|\blast\s+7\s*days?\b/.test(s)) {
+    return {
+      startMs: nowMs - 7 * DAY_MS,
+      endMs: nowMs,
+      label: 'this week',
+    };
   }
   if (/\byesterday\b/.test(s)) {
-    return { startMs: ref - 2 * DAY_MS, endMs: ref - DAY_MS, label: 'yesterday' };
+    return {
+      startMs: nowMs - 2 * DAY_MS,
+      endMs: nowMs - DAY_MS,
+      label: 'yesterday',
+    };
   }
-  if (/\b(this\s+week|past\s+7\s+days|last\s+7\s+days|past\s+week)\b/.test(s)) {
-    return { startMs: ref - 7 * DAY_MS, endMs: ref, label: 'this week' };
-  }
-  if (/\b(last\s+week|previous\s+week|prior\s+week)\b/.test(s)) {
-    return { startMs: ref - 14 * DAY_MS, endMs: ref - 7 * DAY_MS, label: 'last week' };
-  }
-  if (/\b(this\s+month|past\s+30\s+days|last\s+30\s+days)\b/.test(s)) {
-    return { startMs: ref - 30 * DAY_MS, endMs: ref, label: 'this month' };
-  }
-  if (/\b(before\s+last\s+month(?:'s)?(?:\s+mock)?|last\s+month(?:'s)?(?:\s+mock)?|previous\s+month|prior\s+month)\b/.test(s)) {
-    return { startMs: ref - 60 * DAY_MS, endMs: ref - 21 * DAY_MS, label: 'last month' };
-  }
-  const mDays = s.match(/\blast\s+(\d{1,3})\s+days?\b/);
-  if (mDays) {
-    const d = Math.max(1, Math.min(365, Number(mDays[1]) || 7));
-    return { startMs: ref - d * DAY_MS, endMs: ref, label: `last ${d} days` };
+  if (/\btoday\b/.test(s)) {
+    return {
+      startMs: nowMs - DAY_MS,
+      endMs: nowMs,
+      label: 'today',
+    };
   }
   return null;
 }
 
 export function detectTemporalComparisonCue(query = '', nowMs = Date.now()) {
   const q = String(query || '').trim();
-  if (!q) return { isComparison: false };
-  const hasCompareSignal = /\b(vs\.?|versus|compared\s+to|compare|spiked?|spike|changed|trend|shift)\b/i.test(q);
-  if (!hasCompareSignal) return { isComparison: false };
-
-  const parts = q.split(/\b(?:vs\.?|versus|compared\s+to)\b/i);
-  if (parts.length >= 2) {
-    const leftCue = parseSingleTemporalWindowCue(parts[0], nowMs);
-    const rightCue = parseSingleTemporalWindowCue(parts.slice(1).join(' '), nowMs);
-    if (leftCue && rightCue) {
-      const [baselineWindow, targetWindow] = leftCue.startMs <= rightCue.startMs
-        ? [leftCue, rightCue]
-        : [rightCue, leftCue];
+  if (!q) {
+    return { isComparison: false, baselineWindow: null, targetWindow: null };
+  }
+  const splitMatch = q.match(/(.+?)\s+(?:vs\.?|versus|compared\s+(?:to|with)|against)\s+(.+)/i);
+  if (splitMatch) {
+    const leftWin = resolveNamedTimePhrase(splitMatch[1], nowMs);
+    const rightWin = resolveNamedTimePhrase(splitMatch[2], nowMs);
+    if (leftWin && rightWin) {
       return {
         isComparison: true,
-        baselineWindow,
-        targetWindow,
-        label: `${baselineWindow.label} vs ${targetWindow.label}`,
+        baselineWindow: leftWin,
+        targetWindow: rightWin,
       };
     }
   }
-
-  if (/\b(spiked?|spike|trend|shift)\b/i.test(q)) {
-    const ref = Math.max(1, Number(nowMs) || Date.now());
-    if (/last\s+month/i.test(q) && /this\s+week/i.test(q)) {
+  if (/\b(spik|increas|regress|trend|chang|shift|compar)\w*/i.test(q)) {
+    if (/\blast\s+month\b/i.test(q) && /\bthis\s+week\b/i.test(q)) {
       return {
         isComparison: true,
-        baselineWindow: { startMs: ref - 60 * DAY_MS, endMs: ref - 21 * DAY_MS, label: 'last month' },
-        targetWindow: { startMs: ref - 7 * DAY_MS, endMs: ref, label: 'this week' },
-        label: 'last month vs this week',
+        baselineWindow: { startMs: nowMs - 60 * DAY_MS, endMs: nowMs - 21 * DAY_MS, label: 'last month' },
+        targetWindow: { startMs: nowMs - 7 * DAY_MS, endMs: nowMs, label: 'this week' },
       };
     }
-    if (/last\s+week/i.test(q) && /this\s+week/i.test(q)) {
+    if (/\blast\s+week\b/i.test(q) && /\bthis\s+week\b/i.test(q)) {
       return {
         isComparison: true,
-        baselineWindow: { startMs: ref - 14 * DAY_MS, endMs: ref - 7 * DAY_MS, label: 'last week' },
-        targetWindow: { startMs: ref - 7 * DAY_MS, endMs: ref, label: 'this week' },
-        label: 'last week vs this week',
+        baselineWindow: { startMs: nowMs - 14 * DAY_MS, endMs: nowMs - 7 * DAY_MS, label: 'last week' },
+        targetWindow: { startMs: nowMs - 7 * DAY_MS, endMs: nowMs, label: 'this week' },
       };
     }
   }
-
-  return { isComparison: false };
-}
-
-function lowerBoundTimeline(timeline, targetMs) {
-  let lo = 0;
-  let hi = timeline.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (timeline[mid].occurredAtMs < targetMs) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-function upperBoundTimeline(timeline, targetMs) {
-  let lo = 0;
-  let hi = timeline.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (timeline[mid].occurredAtMs <= targetMs) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-class MaxHeap {
-  constructor() {
-    this.items = [];
-  }
-  get size() {
-    return this.items.length;
-  }
-  push(item) {
-    this.items.push(item);
-    let idx = this.items.length - 1;
-    while (idx > 0) {
-      const parent = (idx - 1) >> 1;
-      if (this.items[parent].score >= this.items[idx].score) break;
-      const tmp = this.items[parent];
-      this.items[parent] = this.items[idx];
-      this.items[idx] = tmp;
-      idx = parent;
-    }
-  }
-  pop() {
-    if (!this.items.length) return null;
-    const top = this.items[0];
-    const last = this.items.pop();
-    if (this.items.length) {
-      this.items[0] = last;
-      let idx = 0;
-      const len = this.items.length;
-      while (true) {
-        const l = idx * 2 + 1;
-        const r = l + 1;
-        let best = idx;
-        if (l < len && this.items[l].score > this.items[best].score) best = l;
-        if (r < len && this.items[r].score > this.items[best].score) best = r;
-        if (best === idx) break;
-        const tmp = this.items[idx];
-        this.items[idx] = this.items[best];
-        this.items[best] = tmp;
-        idx = best;
-      }
-    }
-    return top;
-  }
+  return { isComparison: false, baselineWindow: null, targetWindow: null };
 }
 
 export class TigerTemporalGraphIndex {
-  constructor({
-    maxDegree = TIGER_DEFAULT_MAX_DEGREE,
-    temporalSlots = TIGER_DEFAULT_TEMPORAL_SLOTS,
-    alpha = TIGER_DEFAULT_ALPHA,
-  } = {}) {
-    this.maxDegree = Math.max(4, Number(maxDegree) || TIGER_DEFAULT_MAX_DEGREE);
-    this.temporalSlots = Math.max(2, Math.min(this.maxDegree - 2, Number(temporalSlots) || TIGER_DEFAULT_TEMPORAL_SLOTS));
-    this.alpha = Math.max(1.0, Number(alpha) || TIGER_DEFAULT_ALPHA);
+  constructor({ maxNeighbors = 16, temporalWindowMs = 14 * DAY_MS } = {}) {
+    this.maxNeighbors = Math.max(4, Math.min(64, Number(maxNeighbors) || 16));
+    this.temporalWindowMs = Math.max(DAY_MS, Number(temporalWindowMs) || 14 * DAY_MS);
     this.nodes = new Map();
-    this.sortedTimeline = [];
-  }
-
-  get size() {
-    return this.nodes.size;
+    this._decodedFloatCache = new Map();
   }
 
   clear() {
     this.nodes.clear();
-    this.sortedTimeline = [];
+    this._decodedFloatCache.clear();
   }
 
-  _getFloatVec(node) {
-    if (!node) return null;
-    if (node._floatVec) return node._floatVec;
-    if (!node.vecI8 || !(node.vecScale > 0)) return null;
-    node._floatVec = decodeInt8B64(node.vecI8, Number(node.vecScale));
-    return node._floatVec;
+  _getDecodedVec(node) {
+    if (!node || !node.vecI8 || !(Number(node.vecScale) > 0)) return null;
+    const cached = this._decodedFloatCache.get(node.id);
+    if (cached && cached.vecI8 === node.vecI8 && cached.vecScale === node.vecScale) {
+      return cached.vec;
+    }
+    const vec = decodeInt8B64(node.vecI8, Number(node.vecScale));
+    this._decodedFloatCache.set(node.id, {
+      vecI8: node.vecI8,
+      vecScale: node.vecScale,
+      vec,
+    });
+    return vec;
   }
 
   _nodeSimilarity(a, b) {
-    if (!a || !b) return 0;
+    if (!a || !b || a.id === b.id) return 0;
     let sim = 0;
-    if (a.vecKind === b.vecKind) {
-      const va = this._getFloatVec(a);
-      const vb = this._getFloatVec(b);
-      if (va && vb) {
-        sim = Math.max(0, dotFloat(va, vb));
-      } else if (a.b1Words && b.b1Words) {
-        sim = Math.max(0, binarySignCosEstimate(a.b1Words, b.b1Words, a.vecDim || 256));
-      }
-    } else if (a.b1Words && b.b1Words && a.vecDim === b.vecDim) {
-      sim = Math.max(0, binarySignCosEstimate(a.b1Words, b.b1Words, a.vecDim || 256)) * 0.35;
+    if (a.b1Words && b.b1Words && a.vecKind === b.vecKind) {
+      const dim = Number(a.vecDim || b.vecDim || 256);
+      sim = Math.max(0, binarySignCosEstimate(a.b1Words, b.b1Words, dim));
     }
-
-    if (a.entityKeys?.length && b.entityKeys?.length) {
-      const setA = new Set(a.entityKeys);
-      let shared = 0;
+    const dt = Math.abs(Number(a.occurredAtMs || 0) - Number(b.occurredAtMs || 0));
+    const tempBonus = dt <= this.temporalWindowMs ? 0.12 * (1 - dt / this.temporalWindowMs) : 0;
+    const entA = new Set(Array.isArray(a.entityKeys) ? a.entityKeys : []);
+    let sharedEnts = 0;
+    if (entA.size > 0 && Array.isArray(b.entityKeys)) {
       for (const k of b.entityKeys) {
-        if (setA.has(k)) shared += 1;
-      }
-      if (shared > 0) {
-        sim += Math.min(0.28, shared * 0.14);
+        if (entA.has(k)) sharedEnts += 1;
       }
     }
-    return Number(Math.min(1.5, sim).toFixed(4));
-  }
-
-  _insertTimelineEntry(id, occurredAtMs) {
-    const existingIdx = this.sortedTimeline.findIndex(item => item.id === id);
-    if (existingIdx !== -1) {
-      this.sortedTimeline.splice(existingIdx, 1);
-    }
-    const pos = lowerBoundTimeline(this.sortedTimeline, occurredAtMs);
-    this.sortedTimeline.splice(pos, 0, { id, occurredAtMs });
-  }
-
-  _removeTimelineEntry(id) {
-    const idx = this.sortedTimeline.findIndex(item => item.id === id);
-    if (idx !== -1) this.sortedTimeline.splice(idx, 1);
-  }
-
-  /**
-   * TiGER Temporal-Aware Vamana Alpha-RNG Pruning:
-   * Preserves both global similarity hubs and temporally-stratified local neighbors
-   * so arbitrary time-range queries stay connected inside one unified index.
-   */
-  _selectTemporalDiverseNeighbors(node, candidates) {
-    const sorted = [...candidates]
-      .filter(c => c.targetId !== node.id)
-      .sort((a, b) => b.sim - a.sim);
-
-    const selected = [];
-    const selectedIds = new Set();
-
-    // Pass 1: Reserve temporal-epoch neighbors near node.occurredAtMs
-    const nodePos = lowerBoundTimeline(this.sortedTimeline, node.occurredAtMs);
-    const localWindowIds = new Set();
-    const span = Math.max(this.temporalSlots * 2, 12);
-    const lo = Math.max(0, nodePos - span);
-    const hi = Math.min(this.sortedTimeline.length, nodePos + span + 1);
-    for (let i = lo; i < hi; i += 1) {
-      const tid = this.sortedTimeline[i].id;
-      if (tid !== node.id) localWindowIds.add(tid);
-    }
-
-    const temporalCands = sorted.filter(c => localWindowIds.has(c.targetId));
-    for (const c of temporalCands) {
-      if (selected.length >= this.temporalSlots) break;
-      selected.push({ ...c, isTemporalBridge: 1 });
-      selectedIds.add(c.targetId);
-    }
-
-    // Pass 2: Global Vamana alpha-RNG diversity fill
-    for (const c of sorted) {
-      if (selected.length >= this.maxDegree) break;
-      if (selectedIds.has(c.targetId)) continue;
-      const candNode = this.nodes.get(c.targetId);
-      if (!candNode) continue;
-
-      const distU = Math.max(0.001, 1.5 - c.sim);
-      let occluded = false;
-      for (const p of selected) {
-        const pNode = this.nodes.get(p.targetId);
-        if (!pNode) continue;
-        // Only prune if p is both closer in similarity AND temporally close to c
-        const simPW = this._nodeSimilarity(pNode, candNode);
-        const distPW = Math.max(0.001, 1.5 - simPW);
-        const distUP = Math.max(0.001, 1.5 - p.sim);
-        const sameEpoch = Math.abs(pNode.occurredAtMs - candNode.occurredAtMs) <= 7 * DAY_MS;
-        if (sameEpoch && distUP < distU && this.alpha * distPW < distU) {
-          occluded = true;
-          break;
-        }
-      }
-      if (!occluded) {
-        selected.push({ ...c, isTemporalBridge: 0 });
-        selectedIds.add(c.targetId);
-      }
-    }
-
-    // Backfill if alpha pruning left degree under maxDegree
-    for (const c of sorted) {
-      if (selected.length >= this.maxDegree) break;
-      if (selectedIds.has(c.targetId)) continue;
-      selected.push({ ...c, isTemporalBridge: 0 });
-      selectedIds.add(c.targetId);
-    }
-
-    return selected;
+    const entBonus = Math.min(0.25, sharedEnts * 0.12);
+    return Number((sim + tempBonus + entBonus).toFixed(4));
   }
 
   hydrate({ nodes = [], edges = [] } = {}) {
     this.clear();
     for (const raw of Array.isArray(nodes) ? nodes : []) {
-      if (!raw || !raw.id) continue;
-      const occurredAtMs = Math.max(0, Number(raw.occurredAtMs) || 0);
-      const { validFromMs, validToMs } = normalizeTemporalInterval({
-        validFromMs: raw.validFromMs,
-        validToMs: raw.validToMs,
-        fallbackMs: occurredAtMs,
-      });
+      if (!raw?.id) continue;
       this.nodes.set(raw.id, {
         ...raw,
-        occurredAtMs,
-        validFromMs,
-        validToMs,
-        _floatVec: null,
         neighbors: [],
       });
-      this.sortedTimeline.push({ id: raw.id, occurredAtMs });
     }
-    this.sortedTimeline.sort((a, b) => a.occurredAtMs - b.occurredAtMs || a.id.localeCompare(b.id));
-
-    for (const e of Array.isArray(edges) ? edges : []) {
-      const src = this.nodes.get(e.sourceId);
-      const tgt = this.nodes.get(e.targetId);
-      if (!src || !tgt) continue;
+    for (const ed of Array.isArray(edges) ? edges : []) {
+      const src = this.nodes.get(ed?.sourceId);
+      if (!src || !ed?.targetId || !this.nodes.has(ed.targetId)) continue;
       src.neighbors.push({
-        targetId: tgt.id,
-        sim: Number(e.sim || 0),
-        targetTimeMs: Number(e.targetTimeMs ?? tgt.occurredAtMs),
-        validFromMs: Number(e.validFromMs ?? Math.min(src.occurredAtMs, tgt.occurredAtMs)),
-        validToMs: e.validToMs === null || e.validToMs === undefined ? null : Number(e.validToMs),
-        isTemporalBridge: e.isTemporalBridge ? 1 : 0,
+        targetId: ed.targetId,
+        sim: Number(ed.sim || 0),
+        targetTimeMs: Number(ed.targetTimeMs || 0),
+        validFromMs: Number(ed.validFromMs || 0),
+        validToMs: ed.validToMs ?? null,
+        isTemporalBridge: Boolean(ed.isTemporalBridge),
       });
+    }
+    for (const node of this.nodes.values()) {
+      if (node.neighbors.length > this.maxNeighbors) {
+        node.neighbors.sort((a, b) => b.sim - a.sim);
+        node.neighbors.length = this.maxNeighbors;
+      }
     }
   }
 
-  upsertNode(raw, { reconnect = true, sampleScanLimit = 72 } = {}) {
-    if (!raw || !raw.id) return { dirtySourceIds: [] };
-    const occurredAtMs = Math.max(0, Number(raw.occurredAtMs) || 0);
-    const { validFromMs, validToMs } = normalizeTemporalInterval({
-      validFromMs: raw.validFromMs,
-      validToMs: raw.validToMs,
-      fallbackMs: occurredAtMs,
-    });
-    const prev = this.nodes.get(raw.id);
+  _connectNode(node, dirtySources) {
+    const candidates = [];
+    const allNodes = Array.from(this.nodes.values());
+    const maxSample = allNodes.length > 360 ? 220 : allNodes.length;
+    const step = maxSample < allNodes.length ? Math.max(1, Math.floor(allNodes.length / maxSample)) : 1;
+
+    for (let i = 0; i < allNodes.length; i += step) {
+      const other = allNodes[i];
+      if (!other || other.id === node.id) continue;
+      const sim = this._nodeSimilarity(node, other);
+      const isTemporalBridge =
+        Math.abs(Number(node.occurredAtMs || 0) - Number(other.occurredAtMs || 0)) <= this.temporalWindowMs;
+      if (sim > 0.1 || isTemporalBridge) {
+        candidates.push({
+          targetId: other.id,
+          sim,
+          targetTimeMs: Number(other.occurredAtMs || 0),
+          validFromMs: Number(other.validFromMs || other.occurredAtMs || 0),
+          validToMs: other.validToMs ?? null,
+          isTemporalBridge,
+        });
+      }
+    }
+    candidates.sort((a, b) => b.sim - a.sim || b.targetTimeMs - a.targetTimeMs);
+    node.neighbors = candidates.slice(0, this.maxNeighbors);
+    dirtySources.add(node.id);
+
+    for (const nb of node.neighbors.slice(0, 6)) {
+      const target = this.nodes.get(nb.targetId);
+      if (!target) continue;
+      if (!target.neighbors.some(x => x.targetId === node.id)) {
+        target.neighbors.push({
+          targetId: node.id,
+          sim: nb.sim,
+          targetTimeMs: Number(node.occurredAtMs || 0),
+          validFromMs: Number(node.validFromMs || node.occurredAtMs || 0),
+          validToMs: node.validToMs ?? null,
+          isTemporalBridge: nb.isTemporalBridge,
+        });
+        target.neighbors.sort((a, b) => b.sim - a.sim);
+        if (target.neighbors.length > this.maxNeighbors) {
+          target.neighbors.length = this.maxNeighbors;
+        }
+        dirtySources.add(target.id);
+      }
+    }
+  }
+
+  upsertNode(rawNode, { reconnect = true } = {}) {
+    if (!rawNode?.id) return { dirtySourceIds: [] };
+    const existing = this.nodes.get(rawNode.id);
     const node = {
-      ...raw,
-      occurredAtMs,
-      validFromMs,
-      validToMs,
-      _floatVec: null,
-      neighbors: prev?.neighbors ? [...prev.neighbors] : [],
+      ...rawNode,
+      neighbors: existing ? existing.neighbors : [],
     };
     this.nodes.set(node.id, node);
-    this._insertTimelineEntry(node.id, occurredAtMs);
+    this._decodedFloatCache.delete(node.id);
 
-    const dirtySourceIds = new Set([node.id]);
-    if (!reconnect || this.nodes.size <= 1) {
-      return { dirtySourceIds: Array.from(dirtySourceIds) };
+    const dirtySources = new Set();
+    if (reconnect) {
+      this._connectNode(node, dirtySources);
     }
-
-    // Gather candidate neighbors: temporal window around node + evenly stratified global samples
-    const candIds = new Set();
-    const pos = lowerBoundTimeline(this.sortedTimeline, occurredAtMs);
-    const localSpan = Math.min(this.sortedTimeline.length, 24);
-    const lo = Math.max(0, pos - Math.floor(localSpan / 2));
-    const hi = Math.min(this.sortedTimeline.length, lo + localSpan);
-    for (let i = lo; i < hi; i += 1) {
-      if (this.sortedTimeline[i].id !== node.id) candIds.add(this.sortedTimeline[i].id);
-    }
-
-    const total = this.sortedTimeline.length;
-    const stride = Math.max(1, Math.floor(total / Math.max(1, sampleScanLimit)));
-    for (let i = 0; i < total; i += stride) {
-      const tid = this.sortedTimeline[i].id;
-      if (tid !== node.id) candIds.add(tid);
-    }
-
-    // Also include 1-hop and 2-hop neighbors from nearest entry node to preserve Vamana connectivity
-    const nearestEntryId = this.sortedTimeline[Math.min(total - 1, Math.max(0, pos > 0 ? pos - 1 : 0))]?.id;
-    const entryNode = nearestEntryId && nearestEntryId !== node.id ? this.nodes.get(nearestEntryId) : null;
-    if (entryNode) {
-      for (const nb of entryNode.neighbors) {
-        if (nb.targetId !== node.id) candIds.add(nb.targetId);
-      }
-    }
-
-    const scoredCands = [];
-    for (const tid of candIds) {
-      const other = this.nodes.get(tid);
-      if (!other) continue;
-      // Do not route approved graph through quarantined nodes
-      if (node.taintStatus === 'approved' && other.taintStatus === 'quarantined') continue;
-      const sim = this._nodeSimilarity(node, other);
-      scoredCands.push({
-        targetId: other.id,
-        sim,
-        targetTimeMs: other.occurredAtMs,
-        validFromMs: Math.min(node.occurredAtMs, other.occurredAtMs),
-        validToMs: null,
-      });
-    }
-
-    node.neighbors = this._selectTemporalDiverseNeighbors(node, scoredCands);
-
-    // Symmetric back-edge insertion with bounded degree pruning
-    for (const nb of node.neighbors) {
-      const other = this.nodes.get(nb.targetId);
-      if (!other) continue;
-      if (other.taintStatus === 'approved' && node.taintStatus === 'quarantined') continue;
-      const existingIdx = other.neighbors.findIndex(e => e.targetId === node.id);
-      const backEdge = {
-        targetId: node.id,
-        sim: nb.sim,
-        targetTimeMs: node.occurredAtMs,
-        validFromMs: Math.min(node.occurredAtMs, other.occurredAtMs),
-        validToMs: null,
-        isTemporalBridge: nb.isTemporalBridge ? 1 : 0,
-      };
-      if (existingIdx !== -1) {
-        other.neighbors[existingIdx] = backEdge;
-      } else if (other.neighbors.length < this.maxDegree) {
-        other.neighbors.push(backEdge);
-      } else {
-        other.neighbors = this._selectTemporalDiverseNeighbors(other, [...other.neighbors, backEdge]);
-      }
-      dirtySourceIds.add(other.id);
-    }
-
-    return { dirtySourceIds: Array.from(dirtySourceIds) };
+    return { dirtySourceIds: Array.from(dirtySources) };
   }
 
   removeNode(id) {
-    if (!this.nodes.has(id)) return [];
+    if (!this.nodes.has(id)) return false;
     this.nodes.delete(id);
-    this._removeTimelineEntry(id);
-    const dirtySourceIds = [];
-    for (const node of this.nodes.values()) {
-      const before = node.neighbors.length;
-      node.neighbors = node.neighbors.filter(nb => nb.targetId !== id);
-      if (node.neighbors.length !== before) dirtySourceIds.push(node.id);
+    this._decodedFloatCache.delete(id);
+    for (const n of this.nodes.values()) {
+      n.neighbors = n.neighbors.filter(nb => nb.targetId !== id);
     }
-    return dirtySourceIds;
+    return true;
   }
 
   rebuildAllEdges() {
+    const dirty = new Set();
     for (const node of this.nodes.values()) {
-      node.neighbors = [];
+      this._connectNode(node, dirty);
     }
-    for (const entry of this.sortedTimeline) {
-      const node = this.nodes.get(entry.id);
-      if (node) this.upsertNode(node, { reconnect: true });
-    }
+    return Array.from(dirty);
   }
 
-  getRangeSliceBounds(startMs = 0, endMs = null) {
-    const lo = startMs > 0 ? lowerBoundTimeline(this.sortedTimeline, startMs) : 0;
-    const hi = (endMs !== null && endMs !== undefined && endMs > 0)
-      ? upperBoundTimeline(this.sortedTimeline, endMs)
-      : this.sortedTimeline.length;
-    return { lo, hi: Math.max(lo, hi) };
-  }
-
-  /**
-   * Unified Timestamp-Aware Beam Search over the single versioned graph.
-   */
   search({
     localQVec = null,
     localQB1 = null,
@@ -591,48 +386,55 @@ export class TigerTemporalGraphIndex {
     includeQuarantined = false,
     b1PruneThreshold = 0.08,
     queryTokens = [],
-    topEntKeys = null,
+    topEntKeys = new Set(),
     limit = 10,
-    efSearch = 0,
     nowMs = Date.now(),
   } = {}) {
-    const { lo, hi } = this.getRangeSliceBounds(startMs, endMs);
-    const rangeSpan = hi - lo;
-    if (rangeSpan <= 0) {
-      return {
-        results: [],
-        stats: {
-          indexMode: 'tiger_graph',
-          totalNodes: this.nodes.size,
-          rangeCandidates: 0,
-          visitedNodes: 0,
-          hops: 0,
-          tierBRefined: 0,
-          prunedByB1: 0,
-        },
-      };
+    const hasTimeFilter = (Number(startMs) > 0) || (endMs !== null && endMs !== undefined && Number(endMs) > 0);
+    const refEndMs = (hasTimeFilter && Number(endMs) > 0) ? Number(endMs) : (Number(nowMs) || Date.now());
+    const tokens = Array.isArray(queryTokens) ? queryTokens : [];
+    const entSet = topEntKeys instanceof Set ? topEntKeys : new Set(Array.isArray(topEntKeys) ? topEntKeys : []);
+
+    // 1. Temporal + taint + sourceKind candidate pool (no artificial row blind spot)
+    const rangeCandidates = [];
+    for (const node of this.nodes.values()) {
+      if (!includeQuarantined && node.taintStatus !== 'approved') continue;
+      if (sourceKind !== 'all' && node.sourceKind !== sourceKind) continue;
+      if (hasTimeFilter) {
+        const occ = Number(node.occurredAtMs || 0);
+        if (Number(startMs) > 0 && occ < Number(startMs)) continue;
+        if (endMs !== null && Number(endMs) > 0 && occ > Number(endMs)) continue;
+      }
+      rangeCandidates.push(node);
     }
 
-    const effEf = Math.max(limit * 10, Number(efSearch) || 64);
-    const refEndMs = (endMs !== null && endMs !== undefined && endMs > 0) ? endMs : nowMs;
-    const visited = new Set();
-    const beam = new MaxHeap();
-    const collected = [];
+    // 2. Graph expansion via 1-hop neighbors inside filter bounds
+    const candidateMap = new Map();
+    for (const c of rangeCandidates) {
+      candidateMap.set(c.id, c);
+      for (const nb of c.neighbors || []) {
+        if (candidateMap.has(nb.targetId)) continue;
+        const nObj = this.nodes.get(nb.targetId);
+        if (!nObj) continue;
+        if (!includeQuarantined && nObj.taintStatus !== 'approved') continue;
+        if (sourceKind !== 'all' && nObj.sourceKind !== sourceKind) continue;
+        if (hasTimeFilter) {
+          const occ = Number(nObj.occurredAtMs || 0);
+          if (Number(startMs) > 0 && occ < Number(startMs)) continue;
+          if (endMs !== null && Number(endMs) > 0 && occ > Number(endMs)) continue;
+        }
+        candidateMap.set(nObj.id, nObj);
+      }
+    }
 
     let tierBRefined = 0;
     let prunedByB1 = 0;
-    let hops = 0;
+    const scored = [];
 
-    const scoreCandidateNode = (node) => {
-      if (!node) return null;
-      if (!includeQuarantined && node.taintStatus === 'quarantined') return null;
-      if (sourceKind !== 'all' && node.sourceKind !== sourceKind) return null;
-      if (!intervalOverlapsWindow(node.occurredAtMs, node.occurredAtMs, startMs, endMs)) return null;
-
-      const hay = node._haystack || (node._haystack = `${node.title || ''} ${node.summary || ''} ${(node.entityKeys || []).join(' ')}`.toLowerCase());
-      const hits = queryTokens.length
-        ? queryTokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0)
-        : 0;
+    for (const node of candidateMap.values()) {
+      const entityKeys = Array.isArray(node.entityKeys) ? node.entityKeys : [];
+      const hay = `${node.title} ${node.summary} ${entityKeys.join(' ')}`.toLowerCase();
+      const hits = tokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
 
       const rowKind = node.vecKind === 'dense' ? 'dense' : 'local';
       const activeQVec = rowKind === 'dense' ? denseQVec : localQVec;
@@ -647,7 +449,7 @@ export class TigerTemporalGraphIndex {
         }
         const passTierA = hits > 0 || !node.b1Words || b1Score >= b1PruneThreshold;
         if (passTierA) {
-          const epFloat = this._getFloatVec(node);
+          const epFloat = this._getDecodedVec(node);
           if (epFloat) {
             vecScore = Math.max(0, dotFloat(activeQVec, epFloat));
             tierBRefined += 1;
@@ -657,11 +459,9 @@ export class TigerTemporalGraphIndex {
         }
       }
 
-      const ageDays = Math.max(0, (refEndMs - node.occurredAtMs) / DAY_MS);
+      const ageDays = Math.max(0, (refEndMs - Number(node.occurredAtMs || refEndMs)) / DAY_MS);
       const recencyBoost = 0.08 * Math.exp(-ageDays / 30);
-      const entOverlap = topEntKeys && node.entityKeys?.length
-        ? node.entityKeys.reduce((acc, k) => acc + (topEntKeys.has(k) ? 1 : 0), 0)
-        : 0;
+      const entOverlap = entityKeys.reduce((acc, k) => acc + (entSet.has(k) ? 1 : 0), 0);
 
       const score =
         Number(node.salience || 0.6) +
@@ -670,96 +470,34 @@ export class TigerTemporalGraphIndex {
         Math.min(0.24, entOverlap * 0.12) +
         recencyBoost;
 
-      return {
-        node,
-        b1Score,
-        vecScore,
+      scored.push({
+        id: node.id,
+        sourceKind: node.sourceKind,
+        sourceRef: node.sourceRef || '',
+        title: node.title || '',
+        summary: node.summary || '',
+        entityKeys,
+        salience: Number(node.salience || 0.7),
+        taintStatus: node.taintStatus || 'approved',
+        taintedReason: node.taintedReason || '',
+        occurredAtMs: Number(node.occurredAtMs || 0),
+        vecKind: rowKind,
+        b1Score: Number(b1Score.toFixed(4)),
+        vecScore: Number(vecScore.toFixed(4)),
         score,
-      };
-    };
-
-    // Stratified temporal entry points inside [lo, hi) so disconnected sub-windows are always seeded
-    const numSeeds = Math.min(rangeSpan, Math.max(16, Math.min(48, Math.ceil(Math.sqrt(rangeSpan) * 2))));
-    const step = rangeSpan <= numSeeds ? 1 : rangeSpan / numSeeds;
-    let validInRangeCount = 0;
-    for (let k = 0; k < numSeeds; k += 1) {
-      const idx = Math.min(hi - 1, lo + Math.floor(k * step));
-      const id = this.sortedTimeline[idx]?.id;
-      if (!id || visited.has(id)) continue;
-      visited.add(id);
-      const scored = scoreCandidateNode(this.nodes.get(id));
-      if (scored) {
-        validInRangeCount += 1;
-        beam.push(scored);
-        collected.push(scored);
-      }
+      });
     }
 
-    // Greedy beam expansion along temporally-valid edges
-    let expansions = 0;
-    while (beam.size > 0 && expansions < effEf) {
-      const curr = beam.pop();
-      expansions += 1;
-      for (const edge of curr.node.neighbors) {
-        if (visited.has(edge.targetId)) continue;
-        // TiGER temporal edge & target timestamp pruning before scoring vectors
-        if (!intervalOverlapsWindow(edge.targetTimeMs, edge.targetTimeMs, startMs, endMs)) continue;
-        visited.add(edge.targetId);
-        hops += 1;
-        const scored = scoreCandidateNode(this.nodes.get(edge.targetId));
-        if (scored) {
-          validInRangeCount += 1;
-          beam.push(scored);
-          collected.push(scored);
-        }
-      }
-    }
-
-    collected.sort((a, b) => b.score - a.score || b.node.occurredAtMs - a.node.occurredAtMs);
-
+    scored.sort((a, b) => b.score - a.score || b.occurredAtMs - a.occurredAtMs);
     return {
-      results: collected.slice(0, limit).map(c => ({
-        id: c.node.id,
-        sourceKind: c.node.sourceKind,
-        sourceRef: c.node.sourceRef,
-        title: c.node.title,
-        summary: c.node.summary,
-        entityKeys: c.node.entityKeys || [],
-        salience: Number(c.node.salience),
-        taintStatus: c.node.taintStatus,
-        taintedReason: c.node.taintedReason || '',
-        occurredAtMs: c.node.occurredAtMs,
-        vecKind: c.node.vecKind === 'dense' ? 'dense' : 'local',
-        b1Score: Number(c.b1Score.toFixed(4)),
-        vecScore: Number(c.vecScore.toFixed(4)),
-        score: c.score,
-      })),
+      results: scored.slice(0, Math.max(1, Number(limit) || 10)),
       stats: {
         indexMode: 'tiger_graph',
         totalNodes: this.nodes.size,
-        rangeCandidates: rangeSpan,
-        validEvaluated: validInRangeCount,
-        visitedNodes: visited.size,
-        hops,
+        rangeCandidates: candidateMap.size,
         tierBRefined,
         prunedByB1,
       },
-    };
-  }
-
-  getStats() {
-    let edgeCount = 0;
-    for (const node of this.nodes.values()) {
-      edgeCount += node.neighbors.length;
-    }
-    const minTimeMs = this.sortedTimeline.length ? this.sortedTimeline[0].occurredAtMs : 0;
-    const maxTimeMs = this.sortedTimeline.length ? this.sortedTimeline[this.sortedTimeline.length - 1].occurredAtMs : 0;
-    return {
-      nodeCount: this.nodes.size,
-      edgeCount,
-      minTimeMs,
-      maxTimeMs,
-      avgDegree: this.nodes.size ? Number((edgeCount / this.nodes.size).toFixed(2)) : 0,
     };
   }
 }

@@ -1,1307 +1,1019 @@
 /**
  * server-orchestrator.mjs
  *
- * Decoupled background run/job orchestration engine with a single unified
- * lifecycle adapter synchronizing authoritative `serverRunStore` transitions
- * onto `serverJobStore`, reactive queue draining, and REST/SSE run routes.
+ * Background Job Execution, Approval Resume (Cookie + Push Action), Crash Recovery Reaper,
+ * FIFO Concurrency Queue, and Durable `/api/project/jobs*` + `/api/runs*` Express Routes.
  */
 
-import { isValidBackgroundJobId } from './server-jobs.mjs';
-import { isValidAgentRunId, isValidRunArtifactId } from './server-runs.mjs';
-import { sanitizeTenantId, DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_OWNER_USER_ID } from './web/lib/tenancy-core.mjs';
 import {
   DEFAULT_MAX_CONCURRENT_RUNS,
   DEFAULT_MAX_RUN_STEPS,
   DEFAULT_RUN_SLICE_ROUNDS,
+  RUN_EVENT_TYPES,
+  clampMaxRunSteps,
+  clampSliceRounds,
   isTerminalRunState,
 } from './web/lib/run-state-core.mjs';
-import { validateAndAuthorizeToolApprovalCore } from './web/lib/agent-runtime-core.mjs';
-import { hydrateCheckpointLoopContents } from './web/lib/agent-loop-core.mjs';
-import { appendRopeItem, computeRopeStats, exportRopeDelta } from './web/lib/hashrope-core.mjs';
-import { createTransientSequence } from './web/lib/transient-seq-core.mjs';
-import { extractGraphUpdatesFromChatTurn } from './web/lib/knowledge-graph-core.mjs';
+import {
+  buildApprovalNotificationPayload,
+  buildApprovalResolvedEvent,
+  sanitizeCheckpointTokens,
+  validateAndAuthorizeToolApprovalCore,
+} from './web/lib/agent-runtime-core.mjs';
+import {
+  DEFAULT_PERSONAL_WORKSPACE_ID,
+  sanitizeTenantId,
+} from './web/lib/tenancy-core.mjs';
+import { isValidAgentRunId, isValidRunArtifactId } from './server-runs.mjs';
+import { normalizeBackgroundJobId } from './server-jobs.mjs';
 
-export function pendingActionLabel(job) {
-  const toolName = String(job?.pendingToolAction?.name || job?.pendingToolAction?.rawToolName || '').trim();
-  return toolName ? toolName.replace(/^ws_|^mcp__[^_]+__/i, '').replace(/_/g, ' ') : '';
-}
-
-/**
- * Single authoritative lifecycle adapter bridging `serverRunStore` (durable source
- * of truth) and `serverJobStore` (HTTP polling projection) so start, resume, and
- * approval resolution never duplicate dual-store synchronization code.
- */
-export function createUnifiedRunLifecycle({
-  jobId,
-  runId,
-  hasDurableRun = true,
-  workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
-  actorUserId = DEFAULT_OWNER_USER_ID,
-  threadId = '',
-  threadTitle = 'Background Worker',
-  kind = 'chat',
-  routineId = '',
-  topicScope = '',
-  requestedPrimaryModel = '',
-  promptText = '',
-  contents = [],
-  initialText = '',
-  initialTools = [],
-  initialRound = 0,
-  initialCompactionSummary = '',
-  serverJobStore = null,
-  serverRunStore = null,
-  wsCtx = null,
-  onSettled = null,
+export function createOrchestrationService({
+  defaultPrimaryModel = 'gemini-2.5-flash',
+  getServerJobStore,
+  getServerRunStore,
+  getLocalEdge,
+  getCoordinator,
+  getMcpRegistryForWorkspaceAsync,
+  getGeminiApiKeys,
+  resolveEffectiveGeminiKeysForWorkspace,
+  enforceTenantQuotaForRequest,
+  resolveExpressTenantAuth,
+  verifyExpressSameOrigin,
+  extractTransientWorkspaceTokens,
+  resolveActiveDomainPack,
+  resolveActiveDomainPackAsync,
+  resolveRequestDomainPackAsync,
+  resolveMergedWorkspaceTokens,
+  parseChatRequestParams,
+  parseSynthesizeRequestParams,
+  runServerChatCascade,
+  runServerSynthesizeCascade,
+  resumeServerChatAfterApproval,
+  formatGeminiError,
 } = {}) {
-  const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
-  const cleanActor = String(actorUserId || DEFAULT_OWNER_USER_ID);
-  let paused = false;
-  let gatheredText = String(initialText || '');
-  const toolsSeq = createTransientSequence(Array.isArray(initialTools) ? initialTools : []);
-  let currentRound = Number(initialRound || 0);
-  let latestCompactionSummary = String(initialCompactionSummary || '');
+  const activeExecutionJobs = new Set();
+  let reaperTimer = null;
 
-  const runSync = fn => {
-    if (!hasDurableRun || !serverRunStore) return;
-    fn(serverRunStore);
-  };
+  const getMaxConcurrentRuns = () =>
+    Math.max(1, Math.min(16, Number(process.env.AIKB_MAX_CONCURRENT_RUNS || DEFAULT_MAX_CONCURRENT_RUNS) || DEFAULT_MAX_CONCURRENT_RUNS));
 
-  const fail = (errorMsg, { appendErrorStep = false } = {}) => {
-    const msg = String(errorMsg || 'Background execution failed');
-    const frozenTools = toolsSeq.freeze().toArray();
-    serverJobStore?.failJob?.(jobId, msg);
-    runSync(runs => {
-      if (appendErrorStep) {
-        runs.appendStep(runId, {
-          round: currentRound,
-          kind: 'error',
-          toolName: 'run',
-          status: 'failed',
-          summary: msg.slice(0, 240),
-        });
-      }
-      runs.updateRunState(runId, 'failed', {
-        error: msg,
-        text: gatheredText,
-        toolCalls: frozenTools,
-      });
-    });
-    if (onSettled) {
-      onSettled({ fullText: gatheredText, toolCalls: frozenTools, error: msg });
-    } else {
-      wsCtx?.addNotification?.({
-        kind: 'worker_error',
-        threadId,
-        title: `Failed · ${threadTitle}`,
-        body: msg.slice(0, 140),
-      });
-    }
-  };
-
-  const cancel = () => {
-    serverJobStore?.cancelJob?.(jobId);
-    runSync(runs => runs.cancelRun(runId));
-  };
-
-  const complete = (meta = null, { finalCompactionSummary = '', finalStepSummary = '', isApprovalResume = false } = {}) => {
-    const resolvedCompaction = String(finalCompactionSummary || latestCompactionSummary || '');
-    const frozenTools = toolsSeq.freeze().toArray();
-    serverJobStore?.finishJob?.(jobId, meta);
-    runSync(runs => {
-      runs.appendStep(runId, {
-        round: currentRound,
-        kind: 'final',
-        toolName: 'synthesize',
-        status: 'completed',
-        summary:
-          finalStepSummary ||
-          (isApprovalResume
-            ? 'Completed after tool approval'
-            : `Completed in ${frozenTools.length} tool call${frozenTools.length === 1 ? '' : 's'}`),
-      });
-      runs.updateRunState(runId, 'completed', {
-        modelUsed: meta?.model || requestedPrimaryModel || '',
-        fallbackFrom: meta?.fallbackFrom || '',
-        text: gatheredText,
-        toolCalls: frozenTools,
-        pendingToolAction: null,
-        compactionSummary: resolvedCompaction,
-      });
-    });
-
-    try {
-      wsCtx?.recordQuotaUsage?.({
-        kind: kind === 'synthesize' ? 'synthesize' : routineId ? 'routine' : 'chat',
-        model: meta?.model || requestedPrimaryModel || '',
-        tokensEst: Math.max(150, Math.round(gatheredText.length / 4)),
-      });
-    } catch {}
-
-    if (gatheredText && gatheredText.trim()) {
-      const deliverableTitle = isApprovalResume
-        ? `${pendingActionLabel(serverJobStore?.getJob?.(jobId)) || 'Approved Task'} Deliverable`
-        : threadTitle
-          ? `${threadTitle} Deliverable`
-          : 'Workspace Deliverable';
-      wsCtx?.addOutboxItem?.({
-        kind: isApprovalResume ? 'approval' : routineId ? 'routine' : kind === 'synthesize' ? 'synthesize' : 'workspace',
-        title: deliverableTitle,
-        summary: gatheredText.slice(0, 240).replace(/\s+/g, ' ') || 'Background task finished.',
-        threadId,
-        jobId,
-        routineId: routineId || '',
-        contentPreview: gatheredText.slice(0, 360),
-        status: 'unread',
-        priority: 'normal',
-      });
-    }
-
-    if (!isApprovalResume && !routineId && gatheredText && gatheredText.trim() && wsCtx?.kgStore) {
+  const buildJobCallbacks = ({ jobId, runId, threadId, wsId, wsMcp, actorUserId, payload }) => {
+    const jobStore = getServerJobStore();
+    const runStore = getServerRunStore();
+    const edge = getLocalEdge();
+    let heartbeatAt = 0;
+    let lastChunkText = '';
+    const emitEdge = evt => {
       try {
-        const userMsg =
-          [...(Array.isArray(contents) ? contents : [])].reverse().find(m => m.role === 'user')?.parts?.[0]?.text ||
-          String(promptText || '');
-        const kgUp = extractGraphUpdatesFromChatTurn({
-          thread: { id: threadId || jobId, title: threadTitle, topicScope: topicScope || '' },
-          userText: userMsg,
-          assistantText: gatheredText,
-          nowMs: Date.now(),
-        });
-        wsCtx.kgStore.upsertGraphUpdates({ ...kgUp, nowMs: Date.now() });
+        edge?.broadcastEvent?.(evt);
       } catch {}
-    }
-
-    if (onSettled) {
-      onSettled({ fullText: gatheredText, toolCalls: frozenTools, meta, error: '' });
-    } else {
-      wsCtx?.addNotification?.({
-        kind: 'worker_ready',
-        threadId,
-        title: isApprovalResume ? 'Approved Action Completed' : `Ready · ${threadTitle}`,
-        body: gatheredText.slice(0, 140).replace(/\s+/g, ' ') || 'Background task finished.',
-      });
-    }
-  };
-
-  const callbacks = {
-    onMeta: meta => {
-      serverJobStore?.setMeta?.(jobId, meta);
-      runSync(runs => {
-        runs.touchHeartbeat(runId);
-        if (meta?.model) {
-          runs.updateRunState(runId, 'running', {
-            modelUsed: meta.model,
-            fallbackFrom: meta.fallbackFrom || '',
-          });
-        }
-      });
-    },
-    onChunk: chunk => {
-      gatheredText += String(chunk || '');
-      serverJobStore?.appendChunk?.(jobId, chunk);
-      runSync(runs => runs.touchHeartbeat(runId));
-    },
-    onToolEvent: evt => {
-      if (evt) {
-        if (toolsSeq.isFrozen) toolsSeq.thaw();
-        toolsSeq.push(evt);
-      }
-      serverJobStore?.upsertToolEvent?.(jobId, evt);
-      runSync(runs => {
-        if (evt && evt.status && evt.status !== 'running') {
-          runs.appendStep(runId, {
-            round: currentRound,
-            kind: 'tool',
-            toolName: evt.name,
-            status: evt.status,
-            summary: evt.summary || evt.name,
-            durationMs: evt.durationMs || 0,
-          });
-        }
-      });
-    },
-    onContextCompacted: info => {
-      latestCompactionSummary = String(info?.compactionSummary || '');
-    },
-    onRoundCheckpoint: cp => {
-      currentRound = Number(cp?.round || currentRound + 1);
-      if (typeof cp?.compactionSummary === 'string') latestCompactionSummary = cp.compactionSummary;
-      const toolsSnap = toolsSeq.checkpoint();
-      const snapTools = toolsSnap.toArray();
-      const enrichedCp = {
-        ...cp,
-        partialText: gatheredText,
-        toolCalls: snapTools,
-        compactionSummary: latestCompactionSummary,
-        workspaceId: cleanWs,
-        actorUserId: cleanActor,
-      };
-      serverJobStore?.checkpointJob?.(jobId, enrichedCp);
-      runSync(runs => {
-        runs.updateRunState(runId, 'running', {
-          currentRound,
-          text: gatheredText,
-          toolCalls: snapTools,
-          compactionSummary: latestCompactionSummary,
-          checkpoint: enrichedCp,
-        });
-      });
-    },
-    onSourcesAppend: sources => serverJobStore?.appendSources?.(jobId, sources),
-    onBrowserTakeoverPaused: takeover => {
-      paused = true;
-      const sessId = takeover?.session?.sessionId || '';
-      const pendingAction = {
-        kind: 'browser_takeover',
-        sessionId: sessId,
-        runId,
-        jobId,
-        workspaceId: cleanWs,
-        url: takeover?.url || '',
-        title: takeover?.title || '',
-        reason: takeover?.loginWall?.reason || 'login_or_2fa_wall',
-        summary: `Paused at login/2FA wall (${takeover?.url || 'portal'}). Take Control to authenticate.`,
-        runtime: 'express',
-      };
-      const snapTools = toolsSeq.checkpoint().toArray();
-      const pausedCp = takeover?.checkpoint
-        ? {
-            ...takeover.checkpoint,
-            partialText: gatheredText,
-            toolCalls: snapTools,
-            workspaceId: cleanWs,
-            actorUserId: cleanActor,
-          }
-        : null;
-      serverJobStore?.pauseJobForBrowserTakeover?.(jobId, {
-        pendingToolAction: pendingAction,
-        checkpoint: pausedCp,
-        meta: takeover?.model ? { model: takeover.model, thinkingLevel: takeover.thinkingLevel } : undefined,
-      });
-      runSync(runs => {
-        runs.appendStep(runId, {
-          round: Number(takeover?.round || currentRound),
-          kind: 'browser_takeover',
-          toolName: 'takeover',
-          status: 'paused_browser_takeover',
-          summary: pendingAction.summary,
-        });
-        runs.updateRunState(runId, 'paused_browser_takeover', {
-          pendingToolAction: pendingAction,
-          text: gatheredText,
-          toolCalls: snapTools,
-          compactionSummary: latestCompactionSummary,
-          checkpoint: pausedCp,
-        });
-      });
-      wsCtx?.triggerBrowserTakeoverAlert?.({
-        sessionId: sessId,
-        runId,
-        jobId,
-        threadId,
-        title: threadTitle ? `Take Control · ${threadTitle}` : 'Take Control Required',
-        reason: pendingAction.reason,
-        summary: pendingAction.summary,
-        url: takeover?.url || '',
-      });
-    },
-    onToolApproval: ({ approval, loopState }) => {
-      paused = true;
-      const snapTools = toolsSeq.checkpoint().toArray();
-      const pendingAction = {
-        ...approval.pendingToolAction,
-        jobId,
-        runId,
-        workspaceId: cleanWs,
-        runtime: 'express',
-      };
-      const enrichedLoopState = {
-        ...(loopState || {}),
-        workspaceId: cleanWs,
-        actorUserId: cleanActor,
-        partialText: gatheredText,
-        toolCalls: snapTools,
-        compactionSummary: loopState?.compactionSummary || latestCompactionSummary,
-      };
-      serverJobStore?.pauseJobForApproval?.(jobId, {
-        pendingToolAction: pendingAction,
-        pausedLoopState: enrichedLoopState,
-      });
-      runSync(runs => {
-        runs.appendStep(runId, {
-          round: loopState?.round || currentRound,
-          kind: 'approval',
-          toolName: pendingAction.rawToolName || pendingAction.toolName || 'approval',
-          status: 'paused_approval',
-          summary: pendingAction.summary || approval?.question || 'Paused for human approval',
-        });
-        runs.updateRunState(runId, 'paused_approval', {
-          pendingToolAction: pendingAction,
-          text: gatheredText,
-          toolCalls: snapTools,
-          compactionSummary: enrichedLoopState.compactionSummary || '',
-          checkpoint: enrichedLoopState,
-        });
-      });
-      wsCtx?.addNotification?.({
-        kind: 'worker_waiting',
-        threadId,
-        title: threadTitle ? `Approval Needed · ${threadTitle}` : 'Approval Needed',
-        body: approval?.question || pendingAction.summary || 'Review pending write action.',
-        extraPush: {
-          jobId,
-          approvalId: pendingAction.approvalId || '',
-          runId,
-          workspaceId: cleanWs,
-          toolName: pendingAction.rawToolName || pendingAction.toolName || '',
-          summary: pendingAction.summary || approval?.question || '',
-          pendingToolAction: pendingAction,
-          approval,
-          resolveUrl: `/api/project/jobs/${encodeURIComponent(jobId)}/resolve-tool`,
-        },
-      });
-    },
-  };
-
-  return {
-    callbacks,
-    fail,
-    cancel,
-    complete,
-    isPaused: () => paused,
-    getGatheredText: () => gatheredText,
-    getGatheredTools: () => toolsSeq.snapshot().toArray(),
-    getCurrentRound: () => currentRound,
-  };
-}
-
-export function createOrchestrationService(deps = {}) {
-  const {
-    defaultPrimaryModel = 'gemini-4-hydrogen',
-    maxConcurrentRuns: providedMaxConcurrent = null,
-    getServerJobStore,
-    getServerRunStore,
-    getLocalEdge,
-    getCoordinator,
-    getMcpRegistryForWorkspaceAsync,
-    getGeminiApiKeys,
-    resolveEffectiveGeminiKeysForWorkspace,
-    enforceTenantQuotaForRequest,
-    resolveExpressTenantAuth,
-    verifyExpressSameOrigin,
-    extractTransientWorkspaceTokens,
-    resolveActiveDomainPack,
-    resolveActiveDomainPackAsync,
-    resolveRequestDomainPackAsync,
-    resolveMergedWorkspaceTokens,
-    parseChatRequestParams,
-    parseSynthesizeRequestParams,
-    runServerChatCascade,
-    runServerSynthesizeCascade,
-    resumeServerChatAfterApproval,
-    formatGeminiError,
-  } = deps;
-
-  const MAX_CONCURRENT_RUNS = Math.max(
-    1,
-    Math.min(
-      32,
-      Number(providedMaxConcurrent || process.env.MAX_CONCURRENT_RUNS || DEFAULT_MAX_CONCURRENT_RUNS) ||
-        DEFAULT_MAX_CONCURRENT_RUNS
-    )
-  );
-  const activeJobControllers = new Map();
-  let queueDrainScheduled = false;
-  let queueDrainInFlight = false;
-  let reapIntervalTimer = null;
-
-  const scheduleQueueDrain = () => {
-    if (queueDrainScheduled) return;
-    queueDrainScheduled = true;
-    queueMicrotask(() => {
-      queueDrainScheduled = false;
-      void drainRunQueue();
-    });
-  };
-
-  function executeBackgroundJob({
-    job,
-    durableRun,
-    body = {},
-    params,
-    keys,
-    routineId = '',
-    onSettled = null,
-    workspaceTokens = {},
-    jobController = null,
-    workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
-    actorUserId = DEFAULT_OWNER_USER_ID,
-  } = {}) {
-    const serverJobStore = getServerJobStore?.();
-    const serverRunStore = getServerRunStore?.();
-    const localEdge = getLocalEdge?.();
-    const cleanWs = sanitizeTenantId(
-      workspaceId || params?.workspaceId || body?.workspaceId || durableRun?.workspaceId || job?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
-      DEFAULT_PERSONAL_WORKSPACE_ID
-    );
-    const cleanActor = String(actorUserId || params?.actorUserId || durableRun?.actorUserId || DEFAULT_OWNER_USER_ID);
-    const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs) || localEdge;
-    const ctrl = jobController || new AbortController();
-    const jobSignal = serverJobStore?.getAbortSignal?.(job.jobId) || ctrl.signal;
-    activeJobControllers.set(job.jobId, ctrl);
-    let activeAttemptController = null;
-    jobSignal?.addEventListener(
-      'abort',
-      () => {
-        activeAttemptController?.abort(new Error('Background job cancelled'));
-      },
-      { once: true }
-    );
-
-    const threadId = String(body.threadId || durableRun.threadId || (routineId ? `routine-${routineId}` : '')).slice(0, 80);
-    const threadTitle = String(body.threadTitle || 'Background Worker').slice(0, 80);
-    const kind = job.kind === 'synthesize' ? 'synthesize' : 'chat';
-    job.runId = durableRun.runId;
-    job.workspaceId = cleanWs;
-    params.jobId = job.jobId;
-    params.runId = durableRun.runId;
-    params.threadId = threadId;
-    params.workspaceId = cleanWs;
-    params.actorUserId = cleanActor;
-
-    const lifecycle = createUnifiedRunLifecycle({
-      jobId: job.jobId,
-      runId: durableRun.runId,
-      hasDurableRun: true,
-      workspaceId: cleanWs,
-      actorUserId: cleanActor,
-      threadId,
-      threadTitle,
-      kind,
-      routineId,
-      topicScope: params?.topicScope || '',
-      requestedPrimaryModel: params.requestedPrimaryModel,
-      promptText: params?.promptText || '',
-      contents: params?.contents || [],
-      serverJobStore,
-      serverRunStore,
-      wsCtx,
-      onSettled,
-    });
-
-    void (async () => {
-      try {
-        const effectiveKeys =
-          Array.isArray(keys) && keys.length
-            ? keys
-            : (await resolveEffectiveGeminiKeysForWorkspace(cleanWs)).keys;
-        if (!effectiveKeys.length) {
-          lifecycle.fail('Server GEMINI_API_KEY is not configured and workspace has no BYOK key.');
-          return;
-        }
-        const bgPack = resolveActiveDomainPack(body.domainPackId || params.domainPackId || '', cleanWs);
-        params.workspaceTokens = await resolveMergedWorkspaceTokens(null, bgPack, params.workspaceTokens || workspaceTokens, cleanWs);
-        const runner = kind === 'synthesize' ? runServerSynthesizeCascade : runServerChatCascade;
-        const result = await runner({
-          keys: effectiveKeys,
-          params,
-          isAborted: () => Boolean(jobSignal?.aborted),
-          registerController: c => {
-            activeAttemptController = c;
-          },
-          callbacks: lifecycle.callbacks,
-        });
-
-        if (jobSignal?.aborted) {
-          serverRunStore?.cancelRun?.(durableRun.runId);
-          return;
-        }
-        if (lifecycle.isPaused() || result.pausedForApproval || result.pausedForTakeover) return;
-        if (result.completed) {
-          lifecycle.complete(result.meta, { finalCompactionSummary: result.compactionSummary || '' });
-        } else {
-          const msg = formatGeminiError(result.lastErr, 'Background job failed');
-          console.error(`[project-jobs:${job.jobId}] all cascade attempts failed:`, msg);
-          lifecycle.fail(msg, { appendErrorStep: true });
-        }
-      } catch (err) {
-        if (!jobSignal?.aborted && !lifecycle.isPaused()) {
-          lifecycle.fail(formatGeminiError(err, 'Background job failed'));
-        }
-      } finally {
-        activeJobControllers.delete(job.jobId);
-        scheduleQueueDrain();
-      }
-    })();
-  }
-
-  function runResumedLifecycleLoop({
-    jobId,
-    runId,
-    hasDurableRun,
-    resumedJob,
-    pausedState,
-    decision,
-    workspaceId,
-    actorUserId,
-    ctrl,
-    keys = null,
-    req = null,
-    workspaceTokens = {},
-    threadTitle = '',
-    isApprovalResume = false,
-  }) {
-    const serverJobStore = getServerJobStore?.();
-    const serverRunStore = getServerRunStore?.();
-    const localEdge = getLocalEdge?.();
-    const wsCtx = localEdge?.getWorkspaceContext?.(workspaceId) || localEdge;
-    activeJobControllers.set(jobId, ctrl);
-    let activeAttemptController = null;
-    ctrl.signal.addEventListener(
-      'abort',
-      () => {
-        activeAttemptController?.abort(new Error('Background job cancelled'));
-      },
-      { once: true }
-    );
-
-    const lifecycle = createUnifiedRunLifecycle({
-      jobId,
-      runId,
-      hasDurableRun,
-      workspaceId,
-      actorUserId,
-      threadId: pausedState?.threadId || '',
-      threadTitle,
-      kind: 'chat',
-      requestedPrimaryModel: pausedState?.model || defaultPrimaryModel,
-      initialText: String(pausedState?.partialText || resumedJob?.text || ''),
-      initialTools: Array.isArray(pausedState?.toolCalls)
-        ? pausedState.toolCalls
-        : Array.isArray(resumedJob?.toolCalls)
-          ? resumedJob.toolCalls
-          : [],
-      initialRound: Number(pausedState?.round || 0),
-      initialCompactionSummary: String(pausedState?.compactionSummary || ''),
-      serverJobStore,
-      serverRunStore,
-      wsCtx,
-    });
-
-    void (async () => {
-      try {
-        const effectiveKeys =
-          Array.isArray(keys) && keys.length
-            ? keys
-            : (await resolveEffectiveGeminiKeysForWorkspace(workspaceId)).keys;
-        if (!effectiveKeys.length) {
-          lifecycle.fail('Server GEMINI_API_KEY is not configured and workspace has no BYOK key.');
-          return;
-        }
-        const pausedPack = resolveActiveDomainPack(pausedState?.domainPackId || '', workspaceId);
-        const mergedWorkspaceTokens = await resolveMergedWorkspaceTokens(req, pausedPack, workspaceTokens, workspaceId);
-        const result = await resumeServerChatAfterApproval({
-          keys: effectiveKeys,
-          pausedState: { ...pausedState, workspaceId, actorUserId },
-          decision,
-          workspaceTokens: mergedWorkspaceTokens,
-          isAborted: () => ctrl.signal.aborted,
-          registerController: c => {
-            activeAttemptController = c;
-          },
-          callbacks: lifecycle.callbacks,
-        });
-        if (ctrl.signal.aborted) {
-          if (hasDurableRun) serverRunStore?.cancelRun?.(runId);
-          return;
-        }
-        if (lifecycle.isPaused() || result.pausedForApproval || result.pausedForTakeover) return;
-        if (result.completed) {
-          lifecycle.complete(result.meta, {
-            finalCompactionSummary: result.compactionSummary || '',
-            isApprovalResume,
-          });
-        } else {
-          const errMsg = formatGeminiError(result.lastErr, isApprovalResume ? 'Background tool resume failed' : 'Resumed job failed');
-          lifecycle.fail(errMsg, { appendErrorStep: true });
-        }
-      } catch (err) {
-        if (!ctrl.signal.aborted && !lifecycle.isPaused()) {
-          lifecycle.fail(formatGeminiError(err, isApprovalResume ? 'Background tool resume failed' : 'Resumed job failed'));
-        }
-      } finally {
-        activeJobControllers.delete(jobId);
-        scheduleQueueDrain();
-      }
-    })();
-  }
-
-  async function launchResumedBackgroundJob(
-    jobId,
-    {
-      appendUserPrompt = '',
-      workspaceTokens = {},
-      workspaceId = '',
-      actorUserId = DEFAULT_OWNER_USER_ID,
-      keys: providedKeys = null,
-      fallbackCheckpoint = null,
-      allowRecoverFromRun = false,
-    } = {}
-  ) {
-    const serverJobStore = getServerJobStore?.();
-    const serverRunStore = getServerRunStore?.();
-    const cleanJobId = String(jobId || '').trim();
-    const ctrl = new AbortController();
-    const resumeOpts = { fallbackCheckpoint, allowRecoverFromRun };
-    const resumed = serverJobStore?.resumeJobFromPauseAsync
-      ? await serverJobStore.resumeJobFromPauseAsync(cleanJobId, ctrl, resumeOpts)
-      : serverJobStore?.resumeJobFromPause?.(cleanJobId, ctrl, resumeOpts);
-    if (!resumed || !resumed.pausedLoopState) {
-      return { errorStatus: 404, error: 'Background job is not paused in a resumable state.' };
-    }
-    const cp = resumed.pausedLoopState;
-    const cleanWs = sanitizeTenantId(
-      workspaceId || cp.workspaceId || resumed.job?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
-      DEFAULT_PERSONAL_WORKSPACE_ID
-    );
-    const cleanActor = String(actorUserId || cp.actorUserId || DEFAULT_OWNER_USER_ID);
-    const localEdge = getLocalEdge?.();
-    await localEdge?.getWorkspaceContextAsync?.(cleanWs)?.catch?.(() => {});
-    await getMcpRegistryForWorkspaceAsync?.(cleanWs);
-    const runId = cp.runId || `run-${cleanJobId}`;
-    const existingRun = serverRunStore?.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore?.getRun?.(runId);
-    const hasDurableRun = Boolean(existingRun);
-    const hydratedCp = hydrateCheckpointLoopContents(cp);
-    const resumedState = {
-      ...cp,
-      workspaceId: cleanWs,
-      actorUserId: cleanActor,
-      pendingCall: null,
-      remainingCalls: [],
-      completedResponseParts: [],
-      compactionSummary: String(cp.compactionSummary || ''),
-      loopContents: [...hydratedCp.messages],
-      ropeRootHash: hydratedCp.ropeRootHash,
-      hashropeStats: hydratedCp.hashropeStats,
     };
-    if (appendUserPrompt) {
-      const promptTurn = { role: 'user', parts: [{ text: String(appendUserPrompt).slice(0, 2000) }] };
-      resumedState.loopContents.push(promptTurn);
-      if (hydratedCp.ropeStore) {
-        const nextRoot = appendRopeItem(hydratedCp.ropeStore, hydratedCp.ropeRootHash, promptTurn);
-        const exported = exportRopeDelta(hydratedCp.ropeStore, nextRoot);
-        resumedState.ropeRootHash = exported.rootHash;
-        resumedState.ropeNodesDelta = exported.nodes;
-        resumedState.hashropeStats = computeRopeStats(hydratedCp.ropeStore, nextRoot, {
-          parentRootHash: hydratedCp.ropeRootHash,
-          mode: 'dual_write',
-        });
+    const maybeTouchHeartbeat = () => {
+      const now = Date.now();
+      if (now - heartbeatAt >= 2000 && isValidAgentRunId(runId)) {
+        heartbeatAt = now;
+        runStore?.touchHeartbeat?.(runId, now);
       }
-    }
-    if (hasDurableRun) {
-      serverRunStore.appendStep(runId, {
-        round: Number(cp.round || 0),
-        kind: 'resume',
-        toolName: 'checkpoint_resume',
-        status: 'done',
-        summary: `Resumed from checkpoint round ${Number(cp.round || 0)}`,
-      });
-      serverRunStore.updateRunState(runId, 'running', { pendingToolAction: null });
-    }
+    };
 
-    runResumedLifecycleLoop({
-      jobId: cleanJobId,
-      runId,
-      hasDurableRun,
-      resumedJob: resumed.job,
-      pausedState: resumedState,
-      decision: { approved: true },
-      workspaceId: cleanWs,
-      actorUserId: cleanActor,
-      ctrl,
-      keys: providedKeys,
-      workspaceTokens,
-      threadTitle: 'Resumed Run',
-      isApprovalResume: false,
-    });
+    return {
+      onMeta: meta => {
+        jobStore?.setMeta?.(jobId, meta);
+        maybeTouchHeartbeat();
+        if (isValidAgentRunId(runId)) {
+          runStore?.updateRunState?.(runId, 'running', {
+            modelUsed: meta?.model || '',
+            fallbackFrom: meta?.fallbackFrom || '',
+          });
+        }
+      },
+      onChunk: text => {
+        const chunk = String(text || '');
+        if (!chunk) return;
+        lastChunkText += chunk;
+        jobStore?.appendChunk?.(jobId, chunk);
+        maybeTouchHeartbeat();
+      },
+      onToolEvent: evt => {
+        jobStore?.upsertToolEvent?.(jobId, evt);
+        maybeTouchHeartbeat();
+        if (isValidAgentRunId(runId) && evt) {
+          runStore?.appendStep?.(runId, {
+            round: Number(evt.round || 0),
+            kind: 'tool',
+            toolName: String(evt.name || ''),
+            status: String(evt.status || 'done'),
+            summary: String(evt.summary || evt.name || ''),
+            durationMs: Number(evt.durationMs || 0),
+          });
+        }
+      },
+      onSourcesAppend: addedSources => {
+        if (Array.isArray(addedSources) && addedSources.length) {
+          jobStore?.appendSources?.(jobId, addedSources);
+        }
+      },
+      onRoundCheckpoint: cp => {
+        jobStore?.checkpointJob?.(jobId, cp);
+        if (isValidAgentRunId(runId) && cp) {
+          runStore?.updateRunState?.(runId, 'running', {
+            currentRound: Number(cp.round || 0),
+            compactionSummary: String(cp.compactionSummary || ''),
+            checkpoint: cp,
+            text: lastChunkText,
+          });
+        }
+      },
+      onToolApproval: async ({ approval, loopState }) => {
+        const approvalId = String(approval?.pendingToolAction?.approvalId || '').trim();
+        const sanitizedLoop = {
+          ...sanitizeCheckpointTokens(loopState || {}),
+          workspaceId: wsId,
+          actorUserId: actorUserId || '',
+        };
+        const saveFn = wsMcp?.savePendingApprovalAsync || wsMcp?.savePendingApproval;
+        if (approvalId && typeof saveFn === 'function') {
+          await saveFn(approvalId, sanitizedLoop).catch(() => {});
+        }
+        jobStore?.pauseJobForApproval?.(jobId, {
+          pendingToolAction: approval?.pendingToolAction || null,
+          pausedLoopState: sanitizedLoop,
+          meta: {
+            model: loopState?.model || '',
+            thinkingLevel: loopState?.thinkingLevel || '',
+          },
+        });
+        if (isValidAgentRunId(runId)) {
+          await runStore?.updateRunStateAsync?.(runId, 'paused_approval', {
+            pendingToolAction: approval?.pendingToolAction || null,
+            checkpoint: sanitizedLoop,
+            currentRound: Number(loopState?.round || 0),
+          }).catch(() => {});
+        }
+        const resolveUrl = `/api/project/jobs/${encodeURIComponent(jobId)}/resolve-tool`;
+        const notif = buildApprovalNotificationPayload({
+          threadId,
+          jobId,
+          runId,
+          pendingAction: approval?.pendingToolAction || {},
+          approval,
+          resolveUrl,
+        });
+        const actionToken = await edge?.issuePushActionToken?.({
+          jobId,
+          approvalId,
+          runId,
+          threadId,
+          workspaceId: wsId,
+        }).catch(() => '');
+        if (edge?.recordNotification) {
+          await edge.recordNotification({
+            ...notif,
+            extraPush: { ...notif.extraPush, actionToken },
+          }).catch(() => {});
+        }
+        emitEdge({
+          type: 'job_waiting_approval',
+          jobId,
+          runId,
+          threadId,
+          workspaceId: wsId,
+          approvalId,
+          approval,
+          resolveUrl,
+          ...(actionToken ? { actionToken } : {}),
+        });
+      },
+      onBrowserTakeoverPaused: async takeover => {
+        const pendingAction = {
+          approvalId: `takeover_${takeover?.session?.sessionId || jobId}`,
+          kind: 'browser_takeover',
+          sessionId: takeover?.session?.sessionId || '',
+          url: takeover?.url || '',
+          title: takeover?.title || '',
+          reason: takeover?.loginWall?.reason || 'login_or_2fa_wall',
+        };
+        const cp = sanitizeCheckpointTokens(takeover?.checkpoint || {});
+        jobStore?.pauseJobForBrowserTakeover?.(jobId, {
+          pendingToolAction: pendingAction,
+          checkpoint: cp,
+          meta: {
+            model: takeover?.model || '',
+            thinkingLevel: takeover?.thinkingLevel || '',
+          },
+        });
+        if (isValidAgentRunId(runId)) {
+          await runStore?.updateRunStateAsync?.(runId, 'paused_browser_takeover', {
+            pendingToolAction: pendingAction,
+            checkpoint: cp,
+            currentRound: Number(takeover?.round || 0),
+          }).catch(() => {});
+        }
+        emitEdge({
+          type: 'browser_takeover_paused',
+          jobId,
+          runId,
+          threadId,
+          workspaceId: wsId,
+          session: takeover?.session || null,
+        });
+      },
+    };
+  };
 
-    return { ok: true, job: resumed.job };
-  }
+  const settleBackgroundJob = async ({ jobId, runId, threadId, wsId, result, onSettled }) => {
+    const jobStore = getServerJobStore();
+    const runStore = getServerRunStore();
+    const edge = getLocalEdge();
+    const currentJob = (await jobStore?.getJobAsync?.(jobId)) || jobStore?.getJob?.(jobId);
 
-  async function launchQueuedBackgroundJob(queuedRun) {
-    if (!queuedRun) return null;
-    const serverJobStore = getServerJobStore?.();
-    const serverRunStore = getServerRunStore?.();
-    const localEdge = getLocalEdge?.();
-    const payload = queuedRun.queuedPayload || {};
-    const body = payload.body || {};
-    const opts = payload.opts || {};
-    const cleanWs = sanitizeTenantId(
-      queuedRun.workspaceId || body.workspaceId || opts.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
-      DEFAULT_PERSONAL_WORKSPACE_ID
-    );
-    const actorUserId = String(opts.actorUserId || body.actorUserId || DEFAULT_OWNER_USER_ID);
-    const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
-    const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(cleanWs)) || localEdge?.getWorkspaceContext?.(cleanWs) || null;
-    const wsMcpRegistry = await getMcpRegistryForWorkspaceAsync(cleanWs);
-    const params =
-      kind === 'synthesize'
-        ? parseSynthesizeRequestParams({ ...body, workspaceId: cleanWs })
-        : parseChatRequestParams(
-            { ...body, workspaceId: cleanWs },
-            {
-              workspaceTokens: opts.workspaceTokens || {},
-              routineId: opts.routineId || '',
-              isAutonomous: Boolean(opts.isAutonomous),
-              isBackground: true,
-              workspaceId: cleanWs,
-              actorUserId,
-              wsCtx,
-              wsMcpRegistry,
-            }
-          );
-    if (params.error) {
-      serverRunStore?.updateRunState?.(queuedRun.runId, 'failed', { error: params.error, queuedPayload: null });
-      if (queuedRun.jobId) serverJobStore?.failJob?.(queuedRun.jobId, params.error);
-      return null;
-    }
-
-    const ctrl = new AbortController();
-    let job = null;
-    const existingQueuedJob = queuedRun.jobId
-      ? serverJobStore?.getJobAsync
-        ? await serverJobStore.getJobAsync(queuedRun.jobId)
-        : serverJobStore?.getJob?.(queuedRun.jobId)
-      : null;
-    if (existingQueuedJob) {
-      const activated = serverJobStore?.resumeJobFromPauseAsync
-        ? await serverJobStore.resumeJobFromPauseAsync(queuedRun.jobId, ctrl)
-        : serverJobStore?.resumeJobFromPause?.(queuedRun.jobId, ctrl);
-      job = activated?.job || existingQueuedJob;
-    } else {
-      job = serverJobStore.createJob({
-        jobId: queuedRun.jobId || undefined,
-        workspaceId: cleanWs,
-        kind,
-        requestedThinkingLevel: params.requestedLevel,
-        primaryModel: params.requestedPrimaryModel,
-        abortController: ctrl,
-      });
-    }
-    const updatedRun = serverRunStore.updateRunState(queuedRun.runId, 'running', { queuedPayload: null });
-    executeBackgroundJob({
-      job,
-      durableRun: updatedRun,
-      body,
-      params,
-      keys: getGeminiApiKeys(),
-      routineId: opts.routineId || '',
-      workspaceTokens: opts.workspaceTokens || {},
-      jobController: ctrl,
-      workspaceId: cleanWs,
-      actorUserId,
-    });
-    return job;
-  }
-
-  async function drainRunQueue() {
-    if (queueDrainInFlight) {
-      scheduleQueueDrain();
+    if (result?.pausedForApproval || result?.pausedForTakeover || currentJob?.status === 'cancelled') {
       return;
     }
-    queueDrainInFlight = true;
-    try {
-      const serverRunStore = getServerRunStore?.();
-      const serverJobStore = getServerJobStore?.();
-      if (!serverRunStore) return;
-      const candidateResult = serverRunStore.selectNextRunnableAsync
-        ? await serverRunStore.selectNextRunnableAsync({ maxConcurrent: MAX_CONCURRENT_RUNS })
-        : serverRunStore.selectNextRunnable({ maxConcurrent: MAX_CONCURRENT_RUNS });
-      const candidates = Array.isArray(candidateResult)
-        ? candidateResult
-        : Array.isArray(candidateResult?.selected)
-          ? candidateResult.selected
-          : [];
-      for (const run of candidates) {
-        if (serverRunStore.claimRunAsync) {
-          const claimed = await serverRunStore.claimRunAsync(run.runId, ['queued', 'paused_resumable', 'waiting_approval']);
-          if (!claimed) continue;
-        }
-        const cleanWs = sanitizeTenantId(run.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-        if (run.status === 'paused_resumable' && run.jobId) {
-          const existingJob = serverJobStore?.getJobAsync
-            ? await serverJobStore.getJobAsync(run.jobId)
-            : serverJobStore?.getJob?.(run.jobId);
-          let resumeOut = null;
-          if (existingJob) {
-            resumeOut = await launchResumedBackgroundJob(run.jobId, {
-              workspaceId: cleanWs,
-              fallbackCheckpoint: run.checkpoint || null,
-              allowRecoverFromRun: true,
-            });
-          } else if (run.checkpoint) {
-            const created = serverJobStore.createJob({
-              jobId: run.jobId,
-              workspaceId: cleanWs,
-              kind: run.kind,
-              requestedThinkingLevel: run.checkpoint?.requestedLevel || 'HIGH',
-              primaryModel: run.modelUsed || run.checkpoint?.model || defaultPrimaryModel,
-              status: 'queued',
-            });
-            serverJobStore.checkpointJob(created.jobId, run.checkpoint);
-            resumeOut = await launchResumedBackgroundJob(created.jobId, {
-              workspaceId: cleanWs,
-              fallbackCheckpoint: run.checkpoint,
-              allowRecoverFromRun: true,
-            });
-          }
-          if (!resumeOut?.ok && run.checkpoint) {
-            serverRunStore.updateRunState(run.runId, 'paused_resumable', {
-              error: resumeOut?.error || 'Failed to launch resumed job; kept resumable.',
-            });
-          }
-        } else if (run.status === 'queued') {
-          await launchQueuedBackgroundJob(run);
-        }
+
+    if (result?.completed) {
+      const doneJob = jobStore?.finishJob?.(jobId, result.meta);
+      if (isValidAgentRunId(runId)) {
+        await runStore?.updateRunStateAsync?.(runId, 'completed', {
+          text: doneJob?.text || '',
+          modelUsed: result?.meta?.model || doneJob?.modelUsed || '',
+          fallbackFrom: result?.meta?.fallbackFrom || '',
+          pendingToolAction: null,
+        }).catch(() => {});
       }
-    } catch {} finally {
-      queueDrainInFlight = false;
-    }
-  }
-
-  async function startBackgroundJob(
-    body = {},
-    {
-      routineId = '',
-      isAutonomous = false,
-      onSettled = null,
-      workspaceTokens = {},
-      workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
-      actorUserId = DEFAULT_OWNER_USER_ID,
-      keys: providedKeys = null,
-    } = {}
-  ) {
-    const serverJobStore = getServerJobStore?.();
-    const serverRunStore = getServerRunStore?.();
-    const localEdge = getLocalEdge?.();
-    const cleanWs = sanitizeTenantId(workspaceId || body.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-    const cleanActor = String(actorUserId || body.actorUserId || DEFAULT_OWNER_USER_ID);
-    const keys = Array.isArray(providedKeys) && providedKeys.length ? providedKeys : getGeminiApiKeys();
-    const hasPotentialByok = Boolean(body.allowByokResolve || (cleanWs && localEdge?.authService));
-    if (!keys.length && !hasPotentialByok) {
-      return {
-        errorStatus: 503,
-        error: 'Server GEMINI_API_KEY is not configured for background jobs. Configure an Edge Job Relay URL or turn off Background mode.',
-        code: 'MISSING_API_KEY',
-      };
-    }
-
-    const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(cleanWs)) || localEdge?.getWorkspaceContext?.(cleanWs) || null;
-    const wsMcpRegistry = await getMcpRegistryForWorkspaceAsync(cleanWs);
-    const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
-    const params =
-      kind === 'synthesize'
-        ? parseSynthesizeRequestParams({ ...body, workspaceId: cleanWs })
-        : parseChatRequestParams(
-            { ...body, workspaceId: cleanWs },
-            {
-              workspaceTokens,
-              routineId,
-              isAutonomous,
-              isBackground: true,
-              workspaceId: cleanWs,
-              actorUserId: cleanActor,
-              wsCtx,
-              wsMcpRegistry,
-            }
-          );
-
-    if (params.error) {
-      return { errorStatus: 400, error: params.error };
-    }
-
-    if (serverRunStore.reapStaleRunsAsync) {
-      await serverRunStore.reapStaleRunsAsync({
-        isInMemoryActiveFn: row => activeJobControllers.has(row.job_id),
+      if (typeof onSettled === 'function') {
+        try { await onSettled(doneJob); } catch {}
+      }
+      edge?.broadcastEvent?.({
+        type: 'job_completed',
+        jobId,
+        runId,
+        threadId,
+        workspaceId: wsId,
+        job: doneJob,
       });
     } else {
-      serverRunStore.reapStaleRuns({
-        isInMemoryActiveFn: row => activeJobControllers.has(row.job_id),
+      const errMsg = formatGeminiError(result?.lastErr, 'Background task failed');
+      const errJob = jobStore?.failJob?.(jobId, errMsg);
+      if (isValidAgentRunId(runId)) {
+        await runStore?.updateRunStateAsync?.(runId, 'failed', {
+          error: errMsg,
+          pendingToolAction: null,
+        }).catch(() => {});
+      }
+      if (typeof onSettled === 'function') {
+        try { await onSettled(errJob); } catch {}
+      }
+      edge?.broadcastEvent?.({
+        type: 'job_failed',
+        jobId,
+        runId,
+        threadId,
+        workspaceId: wsId,
+        error: errMsg,
       });
     }
-    const activeCount = serverRunStore.countActiveRunningRunsAsync
-      ? await serverRunStore.countActiveRunningRunsAsync()
-      : serverRunStore.countActiveRunningRuns();
-    const shouldQueue = activeCount >= MAX_CONCURRENT_RUNS && !onSettled;
+  };
 
-    const jobController = new AbortController();
-    const job = serverJobStore.createJob({
-      jobId: body.clientJobId,
-      workspaceId: cleanWs,
-      kind,
-      requestedThinkingLevel: params.requestedLevel,
-      primaryModel: params.requestedPrimaryModel,
-      status: shouldQueue ? 'queued' : 'running',
-      abortController: jobController,
-    });
+  const executeJobAsync = async ({
+    jobId,
+    runId,
+    wsId,
+    actorUserId,
+    payload,
+    keys,
+    workspaceTokens = {},
+    isResuming = false,
+    pausedState = null,
+    decision = null,
+    onSettled = null,
+  }) => {
+    const jobStore = getServerJobStore();
+    const runStore = getServerRunStore();
+    if (activeExecutionJobs.has(jobId)) return;
+    activeExecutionJobs.add(jobId);
 
-    const threadId = String(body.threadId || (routineId ? `routine-${routineId}` : '')).slice(0, 80);
-    const durableRun = serverRunStore.createRun({
-      runId: isValidAgentRunId(body.runId) ? body.runId : `run-${job.jobId}`,
-      jobId: job.jobId,
-      threadId,
-      workspaceId: cleanWs,
-      kind,
-      sandboxMode: params.sandboxMode || 'cloud_vm',
-      modelUsed: params.requestedPrimaryModel,
-      status: shouldQueue ? 'queued' : 'running',
-      maxSteps: params.maxRounds || DEFAULT_MAX_RUN_STEPS,
-      sliceRounds: params.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
-      queuedPayload: shouldQueue
-        ? { body, opts: { routineId, isAutonomous, workspaceTokens, workspaceId: cleanWs, actorUserId: cleanActor } }
-        : null,
-    });
-    job.runId = durableRun.runId;
+    const abortSignal = jobStore?.getAbortSignal?.(jobId);
+    let activeAttemptController = null;
+    const abortHandler = () => {
+      try { activeAttemptController?.abort(new Error('Job cancelled')); } catch {}
+    };
+    abortSignal?.addEventListener?.('abort', abortHandler, { once: true });
 
-    if (shouldQueue) {
-      return { ok: true, queued: true, job };
-    }
-
-    executeBackgroundJob({
-      job,
-      durableRun,
-      body,
-      params,
-      keys,
-      routineId,
-      onSettled,
-      workspaceTokens,
-      jobController,
-      workspaceId: cleanWs,
-      actorUserId: cleanActor,
-    });
-
-    return { ok: true, queued: false, job };
-  }
-
-  async function resolveJobToolApproval(req, res) {
-    const serverJobStore = getServerJobStore?.();
-    const serverRunStore = getServerRunStore?.();
-    const localEdge = getLocalEdge?.();
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const pushToken = String(req.get('x-push-action-token') || body.actionToken || '').trim();
-    const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
-    if (!tenant.ok && !pushToken) {
-      return res.status(tenant.status || 401).json({ error: tenant.error });
-    }
-    const jobId = String(req.params.jobId || '').trim();
-    if (!isValidBackgroundJobId(jobId)) {
-      return res.status(400).json({ error: 'Invalid jobId format' });
-    }
-    const existingJob = serverJobStore?.getJobAsync
-      ? await serverJobStore.getJobAsync(jobId)
-      : serverJobStore?.getJob?.(jobId);
-    if (!existingJob || existingJob.status !== 'waiting_approval') {
-      return res.status(404).json({ error: 'Background job not waiting for tool approval' });
-    }
-    const jobWsId = sanitizeTenantId(existingJob.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-    if (tenant.ok && jobWsId !== tenant.workspaceId) {
-      return res.status(403).json({ error: 'Background job belongs to another workspace.' });
-    }
-    const effectiveKeys = (await resolveEffectiveGeminiKeysForWorkspace(jobWsId)).keys;
-    if (!effectiveKeys.length) {
-      return res.status(503).json({ error: 'Server GEMINI_API_KEY is not configured and workspace has no BYOK key.', code: 'MISSING_API_KEY' });
-    }
-    const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(jobWsId)) || localEdge?.getWorkspaceContext?.(jobWsId) || localEdge;
-    const actorUserId = tenant.ok ? tenant.userId : String(existingJob.pausedLoopState?.actorUserId || DEFAULT_OWNER_USER_ID);
-    const pendingAct = existingJob.pendingToolAction || {};
-    const expectedApprovalId = String(pendingAct.approvalId || '').trim();
-    if (body.approvalId && expectedApprovalId && String(body.approvalId).trim() !== expectedApprovalId) {
-      return res.status(409).json({ error: 'Approval ID mismatch or stale notification' });
-    }
-    const isCredentialPause = Boolean(
-      pendingAct.kind === 'credential_injection' ||
-        pendingAct.category === 'credential_injection' ||
-        pendingAct.toolName === 'browser_request_credential_fill' ||
-        pendingAct.rawToolName === 'browser_request_credential_fill'
-    );
-    const requiresPasskey = Boolean(
-      isCredentialPause ||
-        pendingAct.requiresPasskey ||
-        pendingAct.hardBlocked ||
-        pendingAct.tainted ||
-        pendingAct.paymentIntent
-    );
-    const passkeyCount = (await (localEdge?.getPasskeyCountAsync?.(actorUserId) ?? localEdge?.getPasskeyCount?.(actorUserId))) || 0;
-    const authVal = await validateAndAuthorizeToolApprovalCore({
-      jobId,
-      expectedApprovalId,
-      body,
-      pendingArgs: pendingAct.args || {},
-      pendingToolName: pendingAct.toolName || pendingAct.rawToolName || '',
-      pendingArgDigestSha256: String(pendingAct.argDigestSha256 || ''),
-      requiresPasskey,
-      passkeyCount,
-      verifyPasskey: (assertion, meta) => localEdge.verifyActionApprovalPasskey(req, assertion, meta),
-      pushToken,
-      verifyAndConsumePushActionToken: wsCtx?.verifyAndConsumePushActionToken
-        ? (token, opts) => wsCtx.verifyAndConsumePushActionToken(token, opts)
-        : null,
-      verifySameOrigin: () => verifyExpressSameOrigin(req),
-      hasOriginOrReferer: Boolean(req.headers.origin || req.headers.referer),
-    });
-    if (!authVal.ok) {
-      return res.status(authVal.status).json(authVal.body);
-    }
-    const ctrl = new AbortController();
-    const resumed = serverJobStore.resumeJobFromPauseAsync
-      ? await serverJobStore.resumeJobFromPauseAsync(jobId, ctrl)
-      : serverJobStore.resumeJobFromPause(jobId, ctrl);
-    if (!resumed || !resumed.pausedLoopState) {
-      return res.status(404).json({ error: 'Background job not waiting for tool approval' });
-    }
-    const runId = resumed.pausedLoopState?.runId || `run-${jobId}`;
-    const hasDurableRun = Boolean(
-      serverRunStore?.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore?.getRun?.(runId)
-    );
-    localEdge?.emitBroadcast?.({
-      type: 'approval_resolved',
-      workspaceId: jobWsId,
-      jobId,
-      approvalId: expectedApprovalId || String(body.approvalId || ''),
-      threadId: resumed.pausedLoopState?.threadId || '',
-      approved: Boolean(body.approved),
-      status: 'running',
-    });
-    if (hasDurableRun) {
-      serverRunStore.appendStep(runId, {
-        round: Number(resumed.pausedLoopState?.round || 0),
-        kind: 'approval',
-        toolName: resumed.pausedLoopState?.pendingCall?.name || 'approval',
-        status: body.approved ? 'done' : 'denied',
-        summary: body.approved ? 'Approved by user; resuming run' : 'Denied by user; resuming run',
+    try {
+      const wsCtx = (await getLocalEdge()?.getWorkspaceContextAsync?.(wsId)) || getLocalEdge()?.getWorkspaceContext?.(wsId) || null;
+      const wsMcp = await getMcpRegistryForWorkspaceAsync(wsId);
+      const callbacks = buildJobCallbacks({
+        jobId,
+        runId,
+        threadId: String(payload?.threadId || pausedState?.threadId || ''),
+        wsId,
+        wsMcp,
+        actorUserId,
+        payload,
       });
-      serverRunStore.updateRunState(runId, 'running', { pendingToolAction: null });
-    }
 
-    runResumedLifecycleLoop({
-      jobId,
-      runId,
-      hasDurableRun,
-      resumedJob: resumed.job,
-      pausedState: resumed.pausedLoopState,
-      decision: {
-        approved: Boolean(body.approved),
-        credentialAuthorized: Boolean(isCredentialPause && body.approved),
-        entryId: String(body.entryId || body.args?.entryId || pendingAct.args?.entryId || ''),
-        args: body.args,
-        sandboxResult: body.sandboxResult,
-      },
-      workspaceId: jobWsId,
+      const isAborted = () => Boolean(abortSignal?.aborted);
+      const registerController = ctrl => { activeAttemptController = ctrl; };
+
+      let result;
+      if (isResuming && pausedState) {
+        result = await resumeServerChatAfterApproval({
+          keys,
+          pausedState: { ...pausedState, jobId, runId, workspaceId: wsId, actorUserId },
+          decision: decision || { approved: true, appendUserPrompt: payload?.appendUserPrompt || '' },
+          workspaceTokens,
+          callbacks,
+          isAborted,
+          registerController,
+        });
+      } else if (payload?.kind === 'synthesize') {
+        const synthParams = parseSynthesizeRequestParams(
+          { ...(payload || {}), workspaceId: wsId, actorUserId },
+          { workspaceId: wsId, actorUserId }
+        );
+        if (synthParams.error) {
+          throw new Error(synthParams.error);
+        }
+        result = await runServerSynthesizeCascade({
+          keys,
+          params: synthParams,
+          callbacks,
+          isAborted,
+          registerController,
+        });
+      } else {
+        const activePack = await resolveActiveDomainPackAsync(payload?.domainPackId || '', wsId);
+        const chatParams = parseChatRequestParams(
+          { ...(payload || {}), workspaceId: wsId, actorUserId, jobId, runId, isBackground: true },
+          {
+            workspaceId: wsId,
+            actorUserId,
+            workspaceTokens,
+            domainPackId: activePack?.id || '',
+            wsCtx,
+            wsMcpRegistry: wsMcp,
+            jobId,
+            runId,
+            isBackground: true,
+            isAutonomous: Boolean(payload?.isAutonomous),
+            routineId: payload?.routineId || '',
+          }
+        );
+        if (chatParams.error) {
+          throw new Error(chatParams.error);
+        }
+        result = await runServerChatCascade({
+          keys,
+          params: chatParams,
+          callbacks,
+          isAborted,
+          registerController,
+        });
+      }
+
+      await settleBackgroundJob({
+        jobId,
+        runId,
+        threadId: String(payload?.threadId || pausedState?.threadId || ''),
+        wsId,
+        result,
+        onSettled,
+      });
+    } catch (err) {
+      await settleBackgroundJob({
+        jobId,
+        runId,
+        threadId: String(payload?.threadId || pausedState?.threadId || ''),
+        wsId,
+        result: { completed: false, lastErr: err },
+        onSettled,
+      });
+    } finally {
+      abortSignal?.removeEventListener?.('abort', abortHandler);
+      activeExecutionJobs.delete(jobId);
+      void drainQueuedRuns().catch(() => {});
+    }
+  };
+
+  const drainQueuedRuns = async () => {
+    const runStore = getServerRunStore();
+    const jobStore = getServerJobStore();
+    if (!runStore || !jobStore) return 0;
+    const maxConcurrent = getMaxConcurrentRuns();
+    const next = await (runStore.selectNextRunnableAsync
+      ? runStore.selectNextRunnableAsync({ maxConcurrent })
+      : runStore.selectNextRunnable({ maxConcurrent }));
+    const selected = Array.isArray(next?.selected) ? next.selected : [];
+    let launched = 0;
+
+    for (const run of selected) {
+      if (!run?.runId || activeExecutionJobs.has(run.jobId)) continue;
+      if (run.status !== 'queued' && run.status !== 'paused_resumable') continue;
+      const claimed = runStore.claimRunAsync
+        ? await runStore.claimRunAsync(run.runId, ['queued', 'paused_resumable'])
+        : runStore.updateRunState(run.runId, 'running');
+      if (!claimed) continue;
+
+      const wsId = sanitizeTenantId(run.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+      const { keys } = await resolveEffectiveGeminiKeysForWorkspace(wsId);
+      if (!keys.length) {
+        await runStore.updateRunStateAsync?.(run.runId, 'failed', { error: 'No Gemini API keys configured.' }).catch(() => {});
+        jobStore.failJob?.(run.jobId, 'No Gemini API keys configured.');
+        continue;
+      }
+
+      if (run.status === 'paused_resumable' && run.jobId) {
+        await launchResumedBackgroundJob(run.jobId, { keys, workspaceTokens: {} });
+        launched += 1;
+      } else if (run.queuedPayload && run.jobId) {
+        const resumed = jobStore.resumeJobFromPauseAsync
+          ? await jobStore.resumeJobFromPauseAsync(run.jobId)
+          : jobStore.resumeJobFromPause(run.jobId);
+        if (resumed) {
+          launched += 1;
+          void executeJobAsync({
+            jobId: run.jobId,
+            runId: run.runId,
+            wsId,
+            actorUserId: run.actorUserId || '',
+            payload: run.queuedPayload,
+            keys,
+            workspaceTokens: {},
+          });
+        }
+      }
+    }
+    return launched;
+  };
+
+  const startBackgroundJob = async (payload = {}, opts = {}) => {
+    const jobStore = getServerJobStore();
+    const runStore = getServerRunStore();
+    const wsId = sanitizeTenantId(
+      opts.workspaceId || payload.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
+      DEFAULT_PERSONAL_WORKSPACE_ID
+    );
+    const actorUserId = String(opts.actorUserId || payload.actorUserId || '').slice(0, 80);
+    const kind = payload.kind === 'synthesize' ? 'synthesize' : 'chat';
+    const jobIdReq = normalizeBackgroundJobId(opts.jobId || payload.clientJobId || '');
+    const activeCount = await (runStore?.countActiveRunningRunsAsync
+      ? runStore.countActiveRunningRunsAsync({ workspaceId: wsId })
+      : Promise.resolve(runStore?.countActiveRunningRuns?.({ workspaceId: wsId }) || 0));
+    const shouldQueue = activeCount >= getMaxConcurrentRuns();
+    const initialStatus = shouldQueue ? 'queued' : 'running';
+
+    const resolvedKeys = Array.isArray(opts.keys) && opts.keys.length
+      ? opts.keys
+      : (await resolveEffectiveGeminiKeysForWorkspace(wsId)).keys;
+
+    const job = jobStore.createJob({
+      jobId: jobIdReq,
+      workspaceId: wsId,
       actorUserId,
-      ctrl,
-      keys: effectiveKeys,
-      req,
-      threadTitle: pendingActionLabel(resumed.job) || 'Approved Task',
-      isApprovalResume: true,
+      kind,
+      requestedThinkingLevel: payload.thinkingLevel || 'HIGH',
+      primaryModel: payload.primaryModel || payload.model || defaultPrimaryModel,
+      status: initialStatus,
+    });
+    const runId = `run-${job.jobId}`.slice(0, 64);
+    const run = runStore
+      ? await (runStore.createRunAsync
+          ? runStore.createRunAsync({
+              runId,
+              jobId: job.jobId,
+              threadId: String(payload.threadId || ''),
+              workspaceId: wsId,
+              actorUserId,
+              kind,
+              sandboxMode: payload.sandboxMode || 'cloud_vm',
+              modelUsed: payload.primaryModel || payload.model || defaultPrimaryModel,
+              status: initialStatus,
+              maxSteps: clampMaxRunSteps(payload.maxRounds ?? opts.maxRounds ?? DEFAULT_MAX_RUN_STEPS),
+              sliceRounds: clampSliceRounds(payload.sliceRounds ?? opts.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS),
+              queuedPayload: shouldQueue ? sanitizeCheckpointTokens(payload) : null,
+            })
+          : runStore.createRun({
+              runId,
+              jobId: job.jobId,
+              threadId: String(payload.threadId || ''),
+              workspaceId: wsId,
+              actorUserId,
+              kind,
+              status: initialStatus,
+              queuedPayload: shouldQueue ? sanitizeCheckpointTokens(payload) : null,
+            }))
+      : null;
+
+    if (!shouldQueue) {
+      if (!resolvedKeys.length) {
+        const failed = jobStore.failJob(job.jobId, 'Server GEMINI_API_KEY is not configured.');
+        if (run?.runId) {
+          await runStore.updateRunStateAsync?.(run.runId, 'failed', { error: 'Server GEMINI_API_KEY is not configured.' }).catch(() => {});
+        }
+        return { ok: false, queued: false, error: 'Server GEMINI_API_KEY is not configured.', job: failed, run, runId };
+      }
+      void executeJobAsync({
+        jobId: job.jobId,
+        runId: run?.runId || runId,
+        wsId,
+        actorUserId,
+        payload,
+        keys: resolvedKeys,
+        workspaceTokens: opts.workspaceTokens || {},
+        onSettled: opts.onSettled || null,
+      });
+    }
+
+    return { ok: true, queued: shouldQueue, jobId: job.jobId, runId: run?.runId || runId, job, run };
+  };
+
+  const launchResumedBackgroundJob = async (jobId, { appendUserPrompt = '', workspaceTokens = {}, keys = null } = {}) => {
+    const jobStore = getServerJobStore();
+    const runStore = getServerRunStore();
+    const cleanJobId = normalizeBackgroundJobId(jobId);
+    if (!cleanJobId) return { ok: false, status: 400, error: 'Invalid jobId' };
+
+    const existingRunId = `run-${cleanJobId}`.slice(0, 64);
+    const runSnap = runStore ? await (runStore.getRunAsync ? runStore.getRunAsync(existingRunId) : runStore.getRun(existingRunId)) : null;
+
+    const resumed = jobStore?.resumeJobFromPauseAsync
+      ? await jobStore.resumeJobFromPauseAsync(cleanJobId, null, {
+          fallbackCheckpoint: runSnap?.checkpoint || null,
+          allowRecoverFromRun: true,
+        })
+      : jobStore?.resumeJobFromPause?.(cleanJobId, null, {
+          fallbackCheckpoint: runSnap?.checkpoint || null,
+          allowRecoverFromRun: true,
+        });
+
+    if (!resumed || !resumed.job) {
+      return { ok: false, status: 404, error: 'Job cannot be resumed or has no checkpoint state.' };
+    }
+
+    const wsId = sanitizeTenantId(resumed.job.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+    const effKeys = Array.isArray(keys) && keys.length
+      ? keys
+      : (await resolveEffectiveGeminiKeysForWorkspace(wsId)).keys;
+    if (!effKeys.length) {
+      return { ok: false, status: 503, error: 'GEMINI_API_KEY is not configured.' };
+    }
+
+    if (runStore && runSnap) {
+      await runStore.updateRunStateAsync?.(existingRunId, 'running', {
+        pendingToolAction: null,
+      }).catch(() => {});
+    }
+
+    const pausedState = { ...(resumed.pausedLoopState || {}) };
+    if (appendUserPrompt && Array.isArray(pausedState.loopContents)) {
+      pausedState.loopContents = [
+        ...pausedState.loopContents,
+        { role: 'user', parts: [{ text: String(appendUserPrompt) }] },
+      ];
+    }
+
+    void executeJobAsync({
+      jobId: cleanJobId,
+      runId: existingRunId,
+      wsId,
+      actorUserId: resumed.job.actorUserId || '',
+      payload: { appendUserPrompt, threadId: pausedState.threadId || '' },
+      keys: effKeys,
+      workspaceTokens,
+      isResuming: true,
+      pausedState,
+      decision: {
+        approved: true,
+        appendUserPrompt,
+      },
     });
 
-    return res.json({ ok: true, ...resumed.job });
-  }
+    return { ok: true, job: resumed.job, runId: existingRunId };
+  };
 
-  function mountOrchestrationRoutes(app) {
+  const reapStaleAndRecoverOnBoot = async () => {
+    const runStore = getServerRunStore();
+    const jobStore = getServerJobStore();
+    if (!runStore) return { reaped: [], recoveredCount: 0 };
+
+    const reapRes = await (runStore.reapStaleRunsAsync
+      ? runStore.reapStaleRunsAsync({
+          isInMemoryActiveFn: row => activeExecutionJobs.has(row.job_id),
+          resolveFallbackCheckpointFn: async row => {
+            if (!row?.job_id || !jobStore) return null;
+            const j = await (jobStore.getJobAsync ? jobStore.getJobAsync(row.job_id) : jobStore.getJob(row.job_id));
+            return j?.checkpoint || j?.pausedLoopState || null;
+          },
+        })
+      : runStore.reapStaleRuns({
+          isInMemoryActiveFn: row => activeExecutionJobs.has(row.job_id),
+        }));
+
+    const launched = await drainQueuedRuns().catch(() => 0);
+    return {
+      reapedCount: Array.isArray(reapRes?.reaped) ? reapRes.reaped.length : 0,
+      resumableCount: Array.isArray(reapRes?.resumableRuns) ? reapRes.resumableRuns.length : 0,
+      launchedCount: launched,
+    };
+  };
+
+  const startReaper = () => {
+    if (reaperTimer) return;
+    reaperTimer = setInterval(() => {
+      void reapStaleAndRecoverOnBoot().catch(() => {});
+    }, 30_000);
+    reaperTimer.unref?.();
+  };
+
+  const stopReaper = () => {
+    if (reaperTimer) {
+      clearInterval(reaperTimer);
+      reaperTimer = null;
+    }
+  };
+
+  const mountOrchestrationRoutes = app => {
+    // 1. Background Jobs API (/api/project/jobs*)
     app.post('/api/project/jobs', async (req, res) => {
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
-      if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-      const quota = await enforceTenantQuotaForRequest(tenant.workspaceId, {
-        isAutonomous: Boolean(req.body?.isAutonomous),
-      });
-      if (!quota.allowed) {
-        return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const quotaCheck = await enforceTenantQuotaForRequest(tenant.workspaceId);
+      if (!quotaCheck.allowed) {
+        return res.status(quotaCheck.status).json({ error: quotaCheck.message, code: quotaCheck.code });
       }
-      const activePack = await resolveRequestDomainPackAsync(req, req.body || {}, tenant.workspaceId);
+      const body = req.body || {};
+      const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
+      const msgs = Array.isArray(body.messages) ? body.messages : (Array.isArray(body.contents) ? body.contents : []);
+      if (kind === 'chat' && !msgs.length) {
+        return res.status(400).json({ error: 'messages array is required' });
+      }
+      if (kind === 'synthesize' && !String(body.promptText || '').trim()) {
+        return res.status(400).json({ error: 'promptText is required' });
+      }
+      const activePack = await resolveRequestDomainPackAsync(req, body, tenant.workspaceId);
+      const workspaceTokens = await resolveMergedWorkspaceTokens(req, activePack, null, tenant.workspaceId);
       const out = await startBackgroundJob(
-        { ...(req.body || {}), domainPackId: activePack.id, workspaceId: tenant.workspaceId },
         {
-          workspaceTokens: extractTransientWorkspaceTokens(req),
+          ...body,
+          messages: msgs,
+          kind,
+          domainPackId: activePack?.id || '',
+        },
+        {
           workspaceId: tenant.workspaceId,
           actorUserId: tenant.userId,
-          keys: quota.keys,
+          keys: quotaCheck.keys,
+          workspaceTokens,
         }
       );
-      if (out.errorStatus) {
-        return res.status(out.errorStatus).json({ error: out.error, ...(out.code ? { code: out.code } : {}) });
+      if (!out.ok) {
+        return res.status(503).json({ ok: false, error: out.error || 'Unable to start background job' });
       }
-      return res.status(202).json({ ok: true, queued: Boolean(out.queued), ...out.job });
+      return res.status(202).json({
+        ok: true,
+        queued: out.queued,
+        jobId: out.jobId,
+        runId: out.runId,
+        ...(out.job || {}),
+      });
     });
 
     app.get('/api/project/jobs', async (req, res) => {
-      const serverJobStore = getServerJobStore?.();
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-      if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-      const rawIds = typeof req.query.ids === 'string' ? req.query.ids.split(',').filter(Boolean).slice(0, 24) : [];
-      const jobs = serverJobStore?.listJobsAsync
-        ? await serverJobStore.listJobsAsync(rawIds, { workspaceId: tenant.workspaceId })
-        : serverJobStore?.listJobs?.(rawIds, { workspaceId: tenant.workspaceId }) || [];
-      return res.json({ ok: true, workspaceId: tenant.workspaceId, jobs });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const rawIds = String(req.query.ids || '')
+        .split(',')
+        .map(normalizeBackgroundJobId)
+        .filter(Boolean)
+        .slice(0, 32);
+      const jobStore = getServerJobStore();
+      const jobs = await (jobStore.listJobsAsync
+        ? jobStore.listJobsAsync(rawIds, { workspaceId: tenant.workspaceId })
+        : jobStore.listJobs(rawIds, { workspaceId: tenant.workspaceId }));
+      return res.json({ ok: true, jobs });
     });
 
     app.get('/api/project/jobs/:jobId', async (req, res) => {
-      const serverJobStore = getServerJobStore?.();
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-      if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-      const jobId = String(req.params.jobId || '').trim();
-      if (!isValidBackgroundJobId(jobId)) return res.status(400).json({ error: 'Invalid jobId format' });
-      const job = serverJobStore?.getJobAsync ? await serverJobStore.getJobAsync(jobId) : serverJobStore?.getJob?.(jobId);
-      if (!job) return res.status(404).json({ error: 'Background job not found or expired' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const jobStore = getServerJobStore();
+      const job = await (jobStore.getJobAsync
+        ? jobStore.getJobAsync(req.params.jobId)
+        : jobStore.getJob(req.params.jobId));
+      if (!job) return res.status(404).json({ error: 'Background job not found' });
       if (sanitizeTenantId(job.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
         return res.status(403).json({ error: 'Background job belongs to another workspace.' });
       }
       return res.json({ ok: true, ...job });
     });
 
-    app.post('/api/project/jobs/:jobId/resume', async (req, res) => {
-      const serverJobStore = getServerJobStore?.();
-      const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
-      if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-      const jobId = String(req.params.jobId || '').trim();
-      if (!isValidBackgroundJobId(jobId)) return res.status(400).json({ error: 'Invalid jobId format' });
-      const existing = serverJobStore?.getJobAsync ? await serverJobStore.getJobAsync(jobId) : serverJobStore?.getJob?.(jobId);
-      if (existing && sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+    app.get('/api/project/jobs/:jobId/stream', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const jobStore = getServerJobStore();
+      const initialJob = await (jobStore.getJobAsync
+        ? jobStore.getJobAsync(req.params.jobId)
+        : jobStore.getJob(req.params.jobId));
+      if (!initialJob) return res.status(404).json({ error: 'Background job not found' });
+      if (sanitizeTenantId(initialJob.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
         return res.status(403).json({ error: 'Background job belongs to another workspace.' });
       }
-      const quota = await enforceTenantQuotaForRequest(tenant.workspaceId);
-      if (!quota.allowed) {
-        return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
+
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+      res.write(`data: ${JSON.stringify({ type: 'job', job: initialJob })}\n\n`);
+
+      let closed = false;
+      let prevSig = `${initialJob.status}:${initialJob.text.length}:${initialJob.toolCalls.length}:${initialJob.updatedAt}`;
+      const isTerminalJob = st => st === 'done' || st === 'error' || st === 'cancelled';
+      if (isTerminalJob(initialJob.status)) {
+        res.end();
+        return;
       }
-      const out = await launchResumedBackgroundJob(jobId, {
-        appendUserPrompt: String(req.body?.prompt || ''),
-        workspaceTokens: extractTransientWorkspaceTokens(req),
-        workspaceId: tenant.workspaceId,
-        actorUserId: tenant.userId,
-        keys: quota.keys,
+
+      const pollTimer = setInterval(async () => {
+        if (closed || res.writableEnded) return;
+        const latest = await (jobStore.getJobAsync
+          ? jobStore.getJobAsync(req.params.jobId)
+          : Promise.resolve(jobStore.getJob(req.params.jobId))).catch(() => null);
+        if (!latest) {
+          clearInterval(pollTimer);
+          if (!res.writableEnded) res.end();
+          return;
+        }
+        const sig = `${latest.status}:${latest.text.length}:${latest.toolCalls.length}:${latest.updatedAt}`;
+        if (sig !== prevSig) {
+          prevSig = sig;
+          res.write(`data: ${JSON.stringify({ type: 'job', job: latest })}\n\n`);
+        } else {
+          res.write(': keepalive\n\n');
+        }
+        if (isTerminalJob(latest.status)) {
+          clearInterval(pollTimer);
+          if (!res.writableEnded) res.end();
+        }
+      }, 650);
+
+      res.on('close', () => {
+        closed = true;
+        clearInterval(pollTimer);
       });
-      if (out.errorStatus) return res.status(out.errorStatus).json({ error: out.error });
+    });
+
+    app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
+      const jobId = normalizeBackgroundJobId(req.params.jobId);
+      if (!jobId) return res.status(400).json({ error: 'Invalid jobId' });
+      const body = req.body || {};
+      const pushToken = String(req.get('X-Push-Action-Token') || body.actionToken || '').trim();
+      const pushAuthMode = String(req.get('X-Internal-Auth-Mode') || '').trim();
+      const edge = getLocalEdge();
+
+      // Push action notifications may authorize via single-use X-Push-Action-Token or normal tenant session
+      let wsId = DEFAULT_PERSONAL_WORKSPACE_ID;
+      let actorUserId = '';
+      if (!pushToken) {
+        const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+        if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+        wsId = tenant.workspaceId;
+        actorUserId = tenant.userId;
+      }
+
+      const jobStore = getServerJobStore();
+      const job = await (jobStore.getJobAsync ? jobStore.getJobAsync(jobId) : jobStore.getJob(jobId));
+      if (!job) return res.status(404).json({ error: 'Background job not found' });
+      if (!pushToken && sanitizeTenantId(job.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== wsId) {
+        return res.status(403).json({ error: 'Background job belongs to another workspace.' });
+      }
+      wsId = sanitizeTenantId(job.workspaceId || wsId, DEFAULT_PERSONAL_WORKSPACE_ID);
+      if (!actorUserId) actorUserId = String(job.actorUserId || '');
+
+      const pendingAct = job.pendingToolAction || {};
+      const expectedApprovalId = String(pendingAct.approvalId || '').trim();
+      if (job.status !== 'waiting_approval') {
+        const incomingId = String(body.approvalId || '').trim();
+        if (incomingId && expectedApprovalId && incomingId !== expectedApprovalId) {
+          return res.status(409).json({ error: 'Approval ID mismatch or stale notification' });
+        }
+        return res.status(400).json({ error: 'Background job is not waiting for tool approval' });
+      }
+
+      const wsMcp = await getMcpRegistryForWorkspaceAsync(wsId);
+      const consumeApprovalFn = wsMcp?.consumePendingApprovalAsync || wsMcp?.consumePendingApproval;
+      const saveApprovalFn = wsMcp?.savePendingApprovalAsync || wsMcp?.savePendingApproval;
+      const pausedState = expectedApprovalId && consumeApprovalFn ? await consumeApprovalFn(expectedApprovalId) : null;
+
+      const isCredentialPause = Boolean(
+        pendingAct?.kind === 'credential_injection' ||
+        pendingAct?.category === 'credential_injection' ||
+        pausedState?.pendingCall?.fc?.name === 'browser_request_credential_fill'
+      );
+      const requiresPasskey = Boolean(
+        pendingAct?.requiresPasskey ||
+        pendingAct?.hardBlocked ||
+        pendingAct?.tainted ||
+        pendingAct?.paymentIntent ||
+        isCredentialPause
+      );
+      const passkeyCount = actorUserId
+        ? ((await (edge?.getPasskeyCountAsync?.(actorUserId) ?? edge?.getPasskeyCount?.(actorUserId))) || 0)
+        : 0;
+
+      const authGate = await validateAndAuthorizeToolApprovalCore({
+        jobId,
+        expectedApprovalId,
+        body,
+        pendingArgs: pausedState?.pendingCall?.fc?.args || pendingAct?.args || {},
+        pendingToolName: pausedState?.pendingCall?.fc?.name || pendingAct?.toolName || pendingAct?.rawToolName || '',
+        pendingArgDigestSha256: String(pendingAct?.argDigestSha256 || ''),
+        requiresPasskey,
+        passkeyCount,
+        verifyPasskey: (assertion, meta) => edge?.verifyActionApprovalPasskey?.(req, assertion, meta),
+        pushToken,
+        pushAuthMode,
+        verifyAndConsumePushActionToken: (tok, opts) =>
+          edge?.verifyAndConsumePushActionToken
+            ? edge.verifyAndConsumePushActionToken(tok, opts)
+            : { ok: false, reason: 'unavailable' },
+        verifySameOrigin: () => verifyExpressSameOrigin(req),
+        hasOriginOrReferer: Boolean(req.headers.origin || req.headers.referer),
+      });
+
+      if (!authGate.ok) {
+        if (pausedState && expectedApprovalId && saveApprovalFn) {
+          await saveApprovalFn(expectedApprovalId, pausedState).catch(() => {});
+        }
+        return res.status(authGate.status).json(authGate.body);
+      }
+
+      const resumed = await (jobStore.resumeJobFromPauseAsync
+        ? jobStore.resumeJobFromPauseAsync(jobId)
+        : jobStore.resumeJobFromPause(jobId));
+      const runId = `run-${jobId}`.slice(0, 64);
+      const runStore = getServerRunStore();
+      if (runStore) {
+        await runStore.updateRunStateAsync?.(runId, 'running', { pendingToolAction: null }).catch(() => {});
+      }
+
+      const approved = Boolean(body.approved);
+      edge?.broadcastEvent?.(buildApprovalResolvedEvent({
+        jobId,
+        approvalId: expectedApprovalId,
+        threadId: String(pausedState?.threadId || ''),
+        approved,
+        status: 'running',
+      }));
+
+      const resolvedEvt = {
+        type: 'approval_resolved',
+        jobId,
+        approvalId: expectedApprovalId,
+        approved,
+        status: 'running',
+      };
+      if (getCoordinator()?.publish) {
+        void getCoordinator().publish('edge:broadcast', resolvedEvt).catch(() => {});
+      }
+
+      const { keys } = await resolveEffectiveGeminiKeysForWorkspace(wsId);
+      const resumePack = await resolveActiveDomainPackAsync(pausedState?.domainPackId || '', wsId);
+      const workspaceTokens = await resolveMergedWorkspaceTokens(req, resumePack, null, wsId);
+
+      const finalPaused = pausedState || (resumed?.pausedLoopState ? { ...resumed.pausedLoopState, workspaceId: wsId } : null);
+      if (finalPaused && keys.length) {
+        void executeJobAsync({
+          jobId,
+          runId,
+          wsId,
+          actorUserId,
+          payload: { threadId: finalPaused.threadId || '' },
+          keys,
+          workspaceTokens,
+          isResuming: true,
+          pausedState: finalPaused,
+          decision: {
+            approved,
+            credentialAuthorized: Boolean(isCredentialPause && approved),
+            entryId: String(body.entryId || body.args?.entryId || finalPaused?.pendingCall?.fc?.args?.entryId || ''),
+            args: body.args,
+            sandboxResult: body.sandboxResult,
+          },
+        });
+      }
+
+      return res.json({
+        ok: true,
+        jobId,
+        runId,
+        approvalId: expectedApprovalId,
+        approved,
+        status: 'running',
+      });
+    });
+
+    app.post('/api/project/jobs/:jobId/resume', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const originCheck = verifyExpressSameOrigin(req);
+      if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site resume rejected.' });
+      const jobStore = getServerJobStore();
+      const job = await (jobStore.getJobAsync ? jobStore.getJobAsync(req.params.jobId) : jobStore.getJob(req.params.jobId));
+      if (!job) return res.status(404).json({ error: 'Background job not found' });
+      if (sanitizeTenantId(job.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Background job belongs to another workspace.' });
+      }
+      const { keys } = await resolveEffectiveGeminiKeysForWorkspace(tenant.workspaceId);
+      const pack = await resolveRequestDomainPackAsync(req, req.body || {}, tenant.workspaceId);
+      const workspaceTokens = await resolveMergedWorkspaceTokens(req, pack, null, tenant.workspaceId);
+      const out = await launchResumedBackgroundJob(req.params.jobId, {
+        appendUserPrompt: String(req.body?.appendUserPrompt || req.body?.prompt || ''),
+        workspaceTokens,
+        keys,
+      });
+      if (!out.ok) return res.status(out.status || 400).json({ error: out.error || 'Unable to resume job' });
       return res.json({ ok: true, ...out.job });
     });
 
-    app.post('/api/project/jobs/:jobId/resolve-tool', resolveJobToolApproval);
-
     app.post('/api/project/jobs/:jobId/cancel', async (req, res) => {
-      const serverJobStore = getServerJobStore?.();
-      const serverRunStore = getServerRunStore?.();
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
-      if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-      const jobId = String(req.params.jobId || '').trim();
-      if (!isValidBackgroundJobId(jobId)) return res.status(400).json({ error: 'Invalid jobId format' });
-      const existing = serverJobStore?.getJobAsync ? await serverJobStore.getJobAsync(jobId) : serverJobStore?.getJob?.(jobId);
-      if (!existing) return res.status(404).json({ error: 'Background job not found or expired' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const jobStore = getServerJobStore();
+      const existing = await (jobStore.getJobAsync ? jobStore.getJobAsync(req.params.jobId) : jobStore.getJob(req.params.jobId));
+      if (!existing) return res.status(404).json({ error: 'Background job not found' });
       if (sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
         return res.status(403).json({ error: 'Background job belongs to another workspace.' });
       }
-      const job = serverJobStore?.cancelJobAsync ? await serverJobStore.cancelJobAsync(jobId) : serverJobStore?.cancelJob?.(jobId);
-      if (!job) return res.status(404).json({ error: 'Background job not found or expired' });
-      if (serverRunStore?.cancelRunAsync) await serverRunStore.cancelRunAsync(`run-${jobId}`);
-      else serverRunStore?.cancelRun?.(`run-${jobId}`);
-      scheduleQueueDrain();
-      return res.json({ ok: true, ...job });
+      const cancelled = await (jobStore.cancelJobAsync
+        ? jobStore.cancelJobAsync(req.params.jobId)
+        : jobStore.cancelJob(req.params.jobId));
+      const runStore = getServerRunStore();
+      const runId = `run-${req.params.jobId}`.slice(0, 64);
+      if (runStore && isValidAgentRunId(runId)) {
+        await (runStore.cancelRunAsync ? runStore.cancelRunAsync(runId) : runStore.cancelRun(runId)).catch(() => {});
+      }
+      getLocalEdge()?.broadcastEvent?.({ type: 'job_cancelled', jobId: req.params.jobId, workspaceId: tenant.workspaceId });
+      void drainQueuedRuns().catch(() => {});
+      return res.json({ ok: true, ...(cancelled || {}) });
     });
 
+    // 2. Durable Agent Runs API (/api/runs*)
     app.get('/api/runs', async (req, res) => {
-      const serverRunStore = getServerRunStore?.();
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-      if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-      const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 24));
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const runStore = getServerRunStore();
+      const limit = Number(req.query.limit || 24) || 24;
       const status = String(req.query.status || '').trim();
-      const runs = serverRunStore?.listRunsAsync
-        ? await serverRunStore.listRunsAsync({ limit, status, workspaceId: tenant.workspaceId })
-        : serverRunStore?.listRuns?.({ limit, status, workspaceId: tenant.workspaceId }) || [];
+      const runs = await (runStore.listRunsAsync
+        ? runStore.listRunsAsync({ limit, status, workspaceId: tenant.workspaceId })
+        : runStore.listRuns({ limit, status, workspaceId: tenant.workspaceId }));
       return res.json({ ok: true, workspaceId: tenant.workspaceId, runs });
     });
 
     app.get('/api/runs/:runId', async (req, res) => {
-      const serverRunStore = getServerRunStore?.();
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-      if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
       const runId = String(req.params.runId || '').trim();
-      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
-      const run = serverRunStore?.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore?.getRun?.(runId);
-      if (!run) return res.status(404).json({ error: 'Durable run not found' });
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const run = await (runStore.getRunAsync ? runStore.getRunAsync(runId) : runStore.getRun(runId));
+      if (!run) return res.status(404).json({ error: 'Run not found' });
       if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-        return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
       }
       return res.json({ ok: true, run });
     });
 
-    app.get('/api/runs/:runId/artifacts', async (req, res) => {
-      const serverRunStore = getServerRunStore?.();
-      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-      if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-      const runId = String(req.params.runId || '').trim();
-      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
-      const run = serverRunStore?.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore?.getRun?.(runId);
-      if (!run) return res.status(404).json({ error: 'Durable run not found' });
-      if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-        return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
-      }
-      const artifacts = serverRunStore?.listArtifactsAsync
-        ? await serverRunStore.listArtifactsAsync(runId)
-        : serverRunStore?.listArtifacts?.(runId) || [];
-      return res.json({ ok: true, runId, artifacts });
-    });
-
-    app.get('/api/runs/:runId/artifacts/:artifactId', async (req, res) => {
-      const serverRunStore = getServerRunStore?.();
-      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-      if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-      const runId = String(req.params.runId || '').trim();
-      const artifactId = String(req.params.artifactId || '').trim();
-      if (!isValidAgentRunId(runId) || !isValidRunArtifactId(artifactId)) {
-        return res.status(400).json({ error: 'Invalid runId or artifactId format' });
-      }
-      const run = serverRunStore?.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore?.getRun?.(runId);
-      if (!run) return res.status(404).json({ error: 'Durable run not found' });
-      if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-        return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
-      }
-      const offsetChars = Math.max(0, Number.parseInt(String(req.query.offsetChars || 0), 10) || 0);
-      const maxChars = Math.max(256, Math.min(32000, Number.parseInt(String(req.query.maxChars || 12000), 10) || 12000));
-      const out = serverRunStore?.getArtifactAsync
-        ? await serverRunStore.getArtifactAsync(artifactId, { runId, offsetChars, maxChars })
-        : serverRunStore?.getArtifact?.(artifactId, { runId, offsetChars, maxChars });
-      if (!out?.ok) return res.status(404).json({ ok: false, error: out?.error || 'Artifact not found' });
-      return res.json(out);
-    });
-
     app.get('/api/runs/:runId/events', async (req, res) => {
-      const serverRunStore = getServerRunStore?.();
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-      if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
       const runId = String(req.params.runId || '').trim();
-      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
-      const run = serverRunStore?.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore?.getRun?.(runId);
-      if (!run) return res.status(404).json({ error: 'Durable run not found' });
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const run = await (runStore.getRunAsync ? runStore.getRunAsync(runId) : runStore.getRun(runId));
+      if (!run) return res.status(404).json({ error: 'Run not found' });
       if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-        return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
       }
+      const afterSeq = Number(req.query.afterSeq || 0) || 0;
+      const limit = Number(req.query.limit || 200) || 200;
+      const evts = await (runStore.getRunEventsAsync
+        ? runStore.getRunEventsAsync(runId, { afterSeq, limit })
+        : runStore.getRunEvents(runId, { afterSeq, limit }));
+      return res.json({ ok: true, runId, ...evts });
+    });
 
-      const afterSeqRaw = req.query.afterSeq ?? req.get('last-event-id') ?? 0;
-      const afterSeq = Math.max(0, Number.parseInt(String(afterSeqRaw), 10) || 0);
-      const limit = Math.max(1, Math.min(1000, Number.parseInt(String(req.query.limit || 200), 10) || 200));
-      const page = serverRunStore?.getRunEventsAsync
-        ? await serverRunStore.getRunEventsAsync(runId, { afterSeq, limit })
-        : serverRunStore?.getRunEvents?.(runId, { afterSeq, limit });
-
-      if (req.query.format === 'json') {
-        return res.json({
-          ok: true,
-          run,
-          steps: run.steps || [],
-          events: page.events,
-          nextAfterSeq: page.nextAfterSeq,
-          hasMore: page.hasMore,
-        });
+    app.get('/api/runs/:runId/stream', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const runId = String(req.params.runId || '').trim();
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const run = await (runStore.getRunAsync ? runStore.getRunAsync(runId) : runStore.getRun(runId));
+      if (!run) return res.status(404).json({ error: 'Run not found' });
+      if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
       }
 
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -1309,170 +1021,113 @@ export function createOrchestrationService(deps = {}) {
       res.setHeader('Connection', 'keep-alive');
       res.flushHeaders?.();
 
-      res.write(`event: run_state\ndata: ${JSON.stringify({ type: 'run_state', seq: run.currentStep, run })}\n\n`);
-      for (const evt of page.events) {
-        res.write(`id: ${evt.seq}\nevent: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
+      const afterSeq = Number(req.query.afterSeq ?? req.get('Last-Event-ID') ?? 0) || 0;
+      const replay = await (runStore.getRunEventsAsync
+        ? runStore.getRunEventsAsync(runId, { afterSeq, limit: 500 })
+        : runStore.getRunEvents(runId, { afterSeq, limit: 500 }));
+      let lastSentSeq = afterSeq;
+      for (const evt of replay.events || []) {
+        res.write(`id: ${evt.seq}\ndata: ${JSON.stringify(evt)}\n\n`);
+        lastSentSeq = Math.max(lastSentSeq, Number(evt.seq || 0));
       }
 
       if (isTerminalRunState(run.status)) {
-        res.write(`event: run_settled\ndata: ${JSON.stringify({ type: 'run_settled', seq: run.currentStep, status: run.status, run })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: RUN_EVENT_TYPES.SETTLED, status: run.status, run })}\n\n`);
         res.end();
         return;
       }
 
-      let closed = false;
-      const unsub = serverRunStore.subscribe(runId, evt => {
-        if (closed || res.writableEnded) return;
-        try {
-          const evtId = Number(evt.eventSeq || evt.seq || 0);
-          res.write(`id: ${evtId}\nevent: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
-          if (evt.type === 'run_settled') {
-            closed = true;
-            clearInterval(keepalive);
-            unsub();
-            res.end();
-          }
-        } catch {}
+      const unsub = runStore.subscribe(runId, evt => {
+        if (!evt || res.writableEnded) return;
+        const seq = Number(evt.eventSeq ?? evt.seq ?? 0);
+        if (seq > 0 && seq <= lastSentSeq) return;
+        if (seq > 0) lastSentSeq = seq;
+        res.write(`${seq ? `id: ${seq}\n` : ''}data: ${JSON.stringify(evt)}\n\n`);
+        if (evt.type === RUN_EVENT_TYPES.SETTLED || isTerminalRunState(evt.status)) {
+          unsub();
+          if (!res.writableEnded) res.end();
+        }
       });
+
       const keepalive = setInterval(() => {
-        if (!closed && !res.writableEnded) {
+        if (!res.writableEnded) {
           try { res.write(': keepalive\n\n'); } catch {}
         }
-      }, 5000);
-      req.on('close', () => {
-        closed = true;
+      }, 4000);
+      res.on('close', () => {
         clearInterval(keepalive);
         unsub();
       });
     });
 
     app.post('/api/runs/:runId/cancel', async (req, res) => {
-      const serverRunStore = getServerRunStore?.();
-      const serverJobStore = getServerJobStore?.();
-      const originCheck = verifyExpressSameOrigin(req);
-      if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site run cancel rejected.' });
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
-      if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
       const runId = String(req.params.runId || '').trim();
-      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
-      const run = serverRunStore?.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore?.getRun?.(runId);
-      if (!run) return res.status(404).json({ error: 'Durable run not found' });
-      if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-        return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const existing = await (runStore.getRunAsync ? runStore.getRunAsync(runId) : runStore.getRun(runId));
+      if (!existing) return res.status(404).json({ error: 'Run not found' });
+      if (sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
       }
-      if (run.jobId) {
-        if (serverJobStore?.cancelJobAsync) await serverJobStore.cancelJobAsync(run.jobId);
-        else serverJobStore?.cancelJob?.(run.jobId);
+      const cancelled = await (runStore.cancelRunAsync ? runStore.cancelRunAsync(runId) : runStore.cancelRun(runId));
+      if (existing.jobId) {
+        const jobStore = getServerJobStore();
+        await (jobStore?.cancelJobAsync ? jobStore.cancelJobAsync(existing.jobId) : Promise.resolve(jobStore?.cancelJob?.(existing.jobId))).catch(() => {});
       }
-      const cancelled = serverRunStore?.cancelRunAsync
-        ? await serverRunStore.cancelRunAsync(runId)
-        : serverRunStore?.cancelRun?.(runId);
-      scheduleQueueDrain();
+      void drainQueuedRuns().catch(() => {});
       return res.json({ ok: true, run: cancelled });
     });
-  }
 
-  const resolveFallbackCheckpointSync = row => {
-    const serverJobStore = getServerJobStore?.();
-    if (!row?.job_id || !serverJobStore) return null;
-    const job = serverJobStore.getJob?.(row.job_id);
-    const cp = job?.checkpoint || job?.pausedLoopState || null;
-    if (cp && typeof cp === 'object' && (Array.isArray(cp.loopContents) || Boolean(cp.ropeRootHash))) {
-      return cp;
-    }
-    return null;
-  };
-
-  const resolveFallbackCheckpointAsync = async row => {
-    const serverJobStore = getServerJobStore?.();
-    if (!row?.job_id || !serverJobStore) return null;
-    const job = serverJobStore.getJobAsync
-      ? await serverJobStore.getJobAsync(row.job_id).catch(() => null)
-      : serverJobStore.getJob?.(row.job_id);
-    const cp = job?.checkpoint || job?.pausedLoopState || null;
-    if (cp && typeof cp === 'object' && (Array.isArray(cp.loopContents) || Boolean(cp.ropeRootHash))) {
-      return cp;
-    }
-    return null;
-  };
-
-  async function reapStaleAndRecoverOnBoot() {
-    const serverRunStore = getServerRunStore?.();
-    const serverJobStore = getServerJobStore?.();
-    if (!serverRunStore) return;
-    try {
-      if (serverRunStore.reapStaleRunsAsync) {
-        await serverRunStore.reapStaleRunsAsync({
-          forceOrphaned: true,
-          resolveFallbackCheckpointFn: resolveFallbackCheckpointAsync,
-        });
-      } else {
-        serverRunStore.reapStaleRuns({
-          forceOrphaned: true,
-          resolveFallbackCheckpointFn: resolveFallbackCheckpointSync,
-        });
+    app.get('/api/runs/:runId/artifacts', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const runId = String(req.params.runId || '').trim();
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const run = await (runStore.getRunAsync ? runStore.getRunAsync(runId) : runStore.getRun(runId));
+      if (!run) return res.status(404).json({ error: 'Run not found' });
+      if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
       }
-      const resumable = serverJobStore?.getResumableJobsAsync
-        ? await serverJobStore.getResumableJobsAsync()
-        : serverJobStore?.getResumableJobs?.() || [];
-      let launched = 0;
-      for (const item of resumable) {
-        if (launched >= MAX_CONCURRENT_RUNS) break;
-        const itemWs = sanitizeTenantId(item.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-        const res = await launchResumedBackgroundJob(item.jobId, {
-          workspaceId: itemWs,
-          fallbackCheckpoint: item.checkpoint || null,
-          allowRecoverFromRun: true,
-        });
-        if (res?.ok) launched += 1;
+      const artifacts = await (runStore.listArtifactsAsync ? runStore.listArtifactsAsync(runId) : runStore.listArtifacts(runId));
+      return res.json({ ok: true, runId, artifacts });
+    });
+
+    app.get('/api/runs/:runId/artifacts/:artifactId', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const runId = String(req.params.runId || '').trim();
+      const artifactId = String(req.params.artifactId || '').trim();
+      if (!isValidAgentRunId(runId) || !isValidRunArtifactId(artifactId)) {
+        return res.status(400).json({ error: 'Invalid runId or artifactId' });
       }
-      await drainRunQueue();
-    } catch {}
-  }
-
-  function startReaper() {
-    if (reapIntervalTimer) return;
-    reapIntervalTimer = setInterval(() => {
-      void (async () => {
-        try {
-          const serverRunStore = getServerRunStore?.();
-          if (!serverRunStore) return;
-          const reapRes = serverRunStore.reapStaleRunsAsync
-            ? await serverRunStore.reapStaleRunsAsync({
-                isInMemoryActiveFn: row => activeJobControllers.has(row.job_id),
-                resolveFallbackCheckpointFn: resolveFallbackCheckpointAsync,
-              })
-            : serverRunStore.reapStaleRuns({
-                isInMemoryActiveFn: row => activeJobControllers.has(row.job_id),
-                resolveFallbackCheckpointFn: resolveFallbackCheckpointSync,
-              });
-          if (reapRes?.resumableRuns?.length) {
-            await drainRunQueue();
-          }
-        } catch {}
-      })();
-    }, 30_000);
-    reapIntervalTimer.unref?.();
-  }
-
-  function stopReaper() {
-    if (reapIntervalTimer) {
-      clearInterval(reapIntervalTimer);
-      reapIntervalTimer = null;
-    }
-  }
+      const runStore = getServerRunStore();
+      const run = await (runStore.getRunAsync ? runStore.getRunAsync(runId) : runStore.getRun(runId));
+      if (!run) return res.status(404).json({ error: 'Run not found' });
+      if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
+      }
+      const art = await (runStore.getArtifactAsync
+        ? runStore.getArtifactAsync(artifactId, {
+            runId,
+            offsetChars: Number(req.query.offsetChars || 0) || 0,
+            maxChars: Number(req.query.maxChars || 12_000) || 12_000,
+          })
+        : runStore.getArtifact(artifactId, {
+            runId,
+            offsetChars: Number(req.query.offsetChars || 0) || 0,
+            maxChars: Number(req.query.maxChars || 12_000) || 12_000,
+          }));
+      return res.status(art?.ok ? 200 : 404).json(art);
+    });
+  };
 
   return {
-    MAX_CONCURRENT_RUNS,
-    activeJobControllers,
-    scheduleQueueDrain,
-    drainRunQueue,
+    mountOrchestrationRoutes,
     startBackgroundJob,
     launchResumedBackgroundJob,
-    launchQueuedBackgroundJob,
-    executeBackgroundJob,
-    resolveJobToolApproval,
-    mountOrchestrationRoutes,
     reapStaleAndRecoverOnBoot,
     startReaper,
     stopReaper,

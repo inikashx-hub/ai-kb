@@ -134,6 +134,18 @@ export function parseDailyBriefMarkdown(mdText) {
     }
 
     const promptMarkdown = promptLines.join("\n").replace(/^\n+|\n+$/g, "").trim();
+    if (!options.length) {
+      const segLine = promptLines.find(ln => /\*{0,2}\(A\)\*{0,2}\s*\//.test(ln) && /\*{0,2}\(B\)\*{0,2}/.test(ln));
+      if (segLine) {
+        const cleanedLine = segLine.replace(/^>\s*/, "").replace(/\*\*/g, "").trim();
+        for (const chunk of cleanedLine.split(/\s*\/\s*/)) {
+          const sm = chunk.trim().match(/^(.*?)\s*\*{0,2}\(([A-E])\)\*{0,2}\s*$/);
+          if (sm && sm[1].trim()) {
+            options.push({ key: sm[2].toUpperCase(), text: sm[1].trim() });
+          }
+        }
+      }
+    }
     const topicHint = rawSubtitle || `${kind === "drill" ? "Trap Drill" : "GA Question"} ${num}`;
     const subject = kind === "ga" ? "general-awareness" : inferSubjectFromText(`${topicHint} ${promptMarkdown}`);
 
@@ -158,7 +170,7 @@ export function parseDailyBriefMarkdown(mdText) {
     const item = items.find(x => x.id === id);
     if (!item) return;
 
-    const cleanHeader = String(solHeader || "").replace(/^\*{1,2}|\*{1,2}$/g, "").trim();
+    const cleanHeader = String(solHeader || "").replace(/\*\*/g, "").trim();
     const hdrKeyM = cleanHeader.match(/\(([A-E])\)/);
     const bodyAnsM = solBody.match(/(?:^|\n)\s*[-*]\s*\*\*Answer:\*\*\s*\*{0,2}\(([A-E])\)/i);
     const headingKey = (hdrKeyM ? hdrKeyM[1] : bodyAnsM ? bodyAnsM[1] : "").toUpperCase();
@@ -171,7 +183,7 @@ export function parseDailyBriefMarkdown(mdText) {
     const overrideKey = overrideM ? (overrideM[1] || overrideM[2] || "").toUpperCase() : "";
     item.correctKey = overrideKey || headingKey;
 
-    const trigM = solBody.match(/(?:^|\n)\s*[-*]\s*\*\*(?:(?:5-Second\s+)?Trigger|Fact Check):\*\*\s*([\s\S]*?)(?=\n(?:\s*[-*]\s*\*\*|####|###|---)|\s*$)/i);
+    const trigM = solBody.match(/(?:^|\n)\s*[-*]\s+\*{1,2}(?:(?:5-Second\s+)?Trigger|Fact Check):\*{1,2}\s*([\s\S]*?)(?=\n(?:\s*[-*]\s+\*{1,2}|####|###|---)|\s*$)/i);
     if (trigM) {
       item.trigger = trigM[1].trim().replace(/^\*|\*$/g, "").trim();
     }
@@ -181,7 +193,7 @@ export function parseDailyBriefMarkdown(mdText) {
       const t = ln.trim();
       if (!t || t === "---") continue;
       if (/^[-*]\s*\*\*Answer:\*\*/i.test(t)) continue;
-      if (/^[-*]\s*\*\*(?:5-Second\s+)?Trigger:\*\*/i.test(t)) continue;
+      if (/^[-*]\s*\*{1,2}(?:5-Second\s+)?Trigger:\*{1,2}/i.test(t)) continue;
       if (/^[-*]\s*\*\*Thought Process:\*\*\s*$/i.test(t)) continue;
       tpLines.push(ln.replace(/^\s*[-*]\s+/, "• "));
     }
@@ -189,7 +201,7 @@ export function parseDailyBriefMarkdown(mdText) {
   };
 
   if (solutionsPart.trim()) {
-    const legacySolRegex = /(?:^|\n)####\s+(Drill|Question|Q|GA)\s*[-–—]?\s*(\d+)(?:\s*:\s*([^\n]+))?\s*\n([\s\S]*?)(?=\n####\s+(?:Drill|Question|Q|GA)\s*[-–—]?\s*\d+|\n###\s+|\n---+\s*\n>\s*Generated|\s*$)/g;
+    const legacySolRegex = /(?:^|\n)####\s+(Drill|Question|Q|GA)\s*[-–—]?\s*(\d+)(?:\s*[:-–—]\s*([^\n]+))?\s*\n([\s\S]*?)(?=\n####\s+(?:Drill|Question|Q|GA)\s*[-–—]?\s*\d+|\n###\s+|\n---+\s*\n>\s*Generated|\s*$)/g;
     let sm;
     while ((sm = legacySolRegex.exec(solutionsPart)) !== null) {
       const kind = sm[1].toLowerCase() === "drill" ? "drill" : "ga";
@@ -201,6 +213,13 @@ export function parseDailyBriefMarkdown(mdText) {
     while ((nm = numberedSolRegex.exec(solutionsPart)) !== null) {
       const kind = nm[1].toLowerCase() === "drill" ? "drill" : "ga";
       applySolution(`${kind}-${Number(nm[2])}`, nm[3].trim(), (nm[4] || "").trim());
+    }
+
+    const bulletSolRegex = /(?:^|\n)\s*[-*]\s+\*\*(Drill|Question|Q|GA)\s*[-–—]?\s*(\d+)\s*(?:[\u2014\u2013:-]\s*)?(?:Answer:\s*)?([^\n*]+?)(?::\*\*|\*\*:?)\s*([\s\S]*?)(?=\n\s*[-*]\s+\*\*(?:Drill|Question|Q|GA)\s*[-–—]?\s*\d+|\n####\s+|\n###\s+|\n---+\s*(?:\n|$)|\s*$)/g;
+    let bm;
+    while ((bm = bulletSolRegex.exec(solutionsPart)) !== null) {
+      const kind = bm[1].toLowerCase() === "drill" ? "drill" : "ga";
+      applySolution(`${kind}-${Number(bm[2])}`, bm[3].trim(), (bm[4] || "").trim());
     }
   }
 
@@ -519,7 +538,7 @@ export function buildQuizMistakeFlashcards(items = [], answersMap = {}, timingsM
     const picked = answersMap[item.id] || "";
     const elapsedSec = Number(timingsMap[item.id] || 0);
     if (!picked) continue;
-    const isCorrect = item.correctKey ? picked === item.correctKey : false;
+    const isCorrect = item.correctKey ? picked === item.correctKey : picked === "SELF_OK";
     const isSlow = elapsedSec > slowThresholdSec;
     if (isCorrect && !isSlow) continue;
 
@@ -533,7 +552,7 @@ export function buildQuizMistakeFlashcards(items = [], answersMap = {}, timingsM
     const promptText = (item.question || item.prompt || title).trim();
     const explanationText = (item.explanation || item.trigger || "").trim();
     const triggerText = (item.trigger || explanationText || "").trim();
-    const expected = item.correctKey ? `(${item.correctKey})` : "";
+    const expected = item.correctKey ? `(${item.correctKey})` : (item.headingAnswer || "Think-First");
 
     cards.push({
       id: cardId,
@@ -567,12 +586,14 @@ export function evaluateQuizAttempt(items, answersMap = {}, timingsMap = {}, slo
     if (picked) {
       attempted++;
       totalSec += elapsedSec;
-      const isCorrect = item.correctKey ? picked === item.correctKey : false;
+      const isCorrect = item.correctKey ? picked === item.correctKey : picked === "SELF_OK";
       if (isCorrect) correct++;
       const isSlow = elapsedSec > slowThresholdSec;
       if (!isCorrect || isSlow) {
+        const pickedLbl = picked === "SELF_OK" ? "Got It" : (picked === "SELF_MISS" ? "Missed" : `(${picked})`);
+        const expLbl = item.correctKey ? `(${item.correctKey})` : (item.headingAnswer || "Self-Check");
         const errTxt = !isCorrect
-          ? `Picked (${picked}), expected (${item.correctKey || "?"}) in ${elapsedSec.toFixed(1)}s`
+          ? `Picked ${pickedLbl}, expected ${expLbl} in ${elapsedSec.toFixed(1)}s`
           : `Solved slowly (${elapsedSec.toFixed(1)}s > ${slowThresholdSec}s)`;
         trackLogs.push(
           formatTrackLog({
@@ -584,7 +605,7 @@ export function evaluateQuizAttempt(items, answersMap = {}, timingsMap = {}, slo
           })
         );
       }
-      details.push({ id: item.id, picked, expected: item.correctKey, isCorrect, elapsedSec, isSlow });
+      details.push({ id: item.id, picked, expected: item.correctKey || item.headingAnswer || "", isCorrect, elapsedSec, isSlow });
     }
   }
 

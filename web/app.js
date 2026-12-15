@@ -2704,7 +2704,8 @@ function renderQuizPane() {
   const item = items[curIdx];
   const picked = quizState.answers[item.id] || "";
   const isChecked = Boolean(quizState.checked[item.id]);
-  const isCorrect = isChecked && picked === item.correctKey;
+  const isOpenEnded = !Array.isArray(item.options) || item.options.length === 0;
+  const isCorrect = isChecked && (isOpenEnded ? picked === "SELF_OK" : picked === item.correctKey);
   const elapsedSec = currentElapsedForQuizItem(item.id);
   const quizCfg = resolveStudioRetrievalConfig({
     kind: item.kind === "ga" ? "quiz_ga" : "quiz_item",
@@ -2719,6 +2720,13 @@ function renderQuizPane() {
   const quizKbHtml = isChecked && quizDrawerOpen
     ? renderStudioKbDrawerHtml({ idPrefix: "quizKb", cfg: quizCfg, state: quizDrawer })
     : "";
+
+  const displayOptions = isOpenEnded
+    ? [
+        { key: "SELF_OK", label: "✓", text: "Solved on paper / Verified setup — mark Got It" },
+        { key: "SELF_MISS", label: "✕", text: "Trapped / Unsure — mark Need Review & reveal solution" },
+      ]
+    : item.options.map(opt => ({ key: opt.key, label: `(${opt.key})`, text: opt.text }));
 
   stage.innerHTML = `
     <div class="stage-head">
@@ -2736,11 +2744,17 @@ function renderQuizPane() {
     <div class="prompt-lead" style="font-size:0.96rem;">${formatStudyRichText(item.promptMarkdown).replace(/\n/g, "<br>")}</div>
 
     <div class="options-stack" id="quizOptionsStack">
-      ${item.options.map(opt => {
+      ${displayOptions.map(opt => {
         let cls = "opt-btn";
         let stateGlyph = "";
         if (isChecked) {
-          if (opt.key === item.correctKey) {
+          if (isOpenEnded) {
+            if (opt.key === picked && picked === "SELF_OK") {
+              cls += " correct";
+            } else if (opt.key === picked && picked === "SELF_MISS") {
+              cls += " wrong";
+            }
+          } else if (opt.key === item.correctKey) {
             cls += " correct";
             stateGlyph = "✓ ";
           } else if (opt.key === picked) {
@@ -2752,7 +2766,7 @@ function renderQuizPane() {
         }
         return `
           <button type="button" class="${cls}" data-opt="${opt.key}" ${isChecked ? "disabled" : ""}>
-            <span class="opt-key">${stateGlyph}(${opt.key})</span>
+            <span class="opt-key">${stateGlyph}${escapeHtml(opt.label)}</span>
             <span>${formatStudyRichText(opt.text)}</span>
           </button>`;
       }).join("")}
@@ -2761,7 +2775,7 @@ function renderQuizPane() {
     <div class="btns" style="margin-top:14px;">
       <button type="button" class="batch-btn" id="quizPrevBtn" ${curIdx === 0 ? "disabled" : ""}>&larr; Previous</button>
       ${!isChecked
-        ? `<button type="button" class="primary-btn" id="quizCheckBtn" ${picked ? "" : "disabled"} style="min-height:44px;padding:10px 20px;">Check Answer (Enter)</button>
+        ? `<button type="button" class="primary-btn" id="quizCheckBtn" ${picked || isOpenEnded ? "" : "disabled"} style="min-height:44px;padding:10px 20px;">${isOpenEnded && !picked ? "Reveal Solution (Enter)" : "Check Answer (Enter)"}</button>
            ${picked ? `<button type="button" class="batch-btn" id="quizClearChoiceBtn">Clear Choice</button>` : ""}`
         : `<button type="button" class="primary-btn" id="quizNextBtn" style="min-height:44px;">${curIdx + 1 < items.length ? "Next Question →" : "Finish & Open Summary"}</button>
            <button type="button" class="batch-btn" id="quizRedoItemBtn">Redo Question</button>
@@ -2774,8 +2788,11 @@ function renderQuizPane() {
     ${isChecked ? `
       <div class="answer-reveal" id="quizSolutionBox">
         <div class="meta-tag ${isCorrect ? "hit" : "err"}" style="margin-bottom:6px;">
-          ${isCorrect ? `✓ CORRECT · ${elapsedSec.toFixed(1)}s` : `✕ MISSED — EXPECTED (${escapeHtml(item.correctKey)}) · ${elapsedSec.toFixed(1)}s`}
+          ${isOpenEnded
+            ? (isCorrect ? `✓ SOLVED · ${elapsedSec.toFixed(1)}s` : `✕ NEED REVIEW — ${escapeHtml(item.headingAnswer || "Verify Solution")} · ${elapsedSec.toFixed(1)}s`)
+            : (isCorrect ? `✓ CORRECT · ${elapsedSec.toFixed(1)}s` : `✕ MISSED — EXPECTED (${escapeHtml(item.correctKey)}) · ${elapsedSec.toFixed(1)}s`)}
         </div>
+        ${isOpenEnded && item.headingAnswer ? `<div style="font-size:0.9rem;font-weight:700;margin-bottom:6px;">${formatStudyRichText(item.headingAnswer)}</div>` : ""}
         ${item.thoughtProcess ? `<div style="font-size:0.88rem;line-height:1.55;white-space:pre-wrap;">${formatStudyRichText(item.thoughtProcess)}</div>` : ""}
         ${item.trigger ? `
           <div class="trigger-box ${isCorrect ? "" : "missed"}">
@@ -2854,11 +2871,13 @@ function renderQuizPane() {
   const trackItemBtn = document.getElementById("quizTrackItemBtn");
   if (trackItemBtn) {
     trackItemBtn.onclick = () => {
+      const pickedTxt = isOpenEnded ? (picked === "SELF_OK" ? "Got It" : "Need Review") : `(${picked})`;
+      const expectedTxt = isOpenEnded ? (item.headingAnswer || "Self-Check") : `(${item.correctKey})`;
       const log = formatTrackLog({
         subject: item.subjectLabel,
         topic: item.title,
         platform: "Daily Practice Brief",
-        error: isCorrect ? `Solved in ${elapsedSec.toFixed(1)}s` : `Picked (${picked}), expected (${item.correctKey}) in ${elapsedSec.toFixed(1)}s`,
+        error: isCorrect ? `Solved in ${elapsedSec.toFixed(1)}s` : `Picked ${pickedTxt}, expected ${expectedTxt} in ${elapsedSec.toFixed(1)}s`,
         action: item.trigger || `Review ${item.label}`,
       });
       copyText(log, trackItemBtn);
@@ -2938,7 +2957,7 @@ function renderQuizPane() {
   const navGrid = document.getElementById("quizNavGrid");
   items.forEach((it, idx) => {
     const ch = Boolean(quizState.checked[it.id]);
-    const ok = ch && quizState.answers[it.id] === it.correctKey;
+    const ok = ch && (it.correctKey ? quizState.answers[it.id] === it.correctKey : quizState.answers[it.id] === "SELF_OK");
     const cls = "quiz-dot" + (it.id === item.id ? " current" : "") + (ch ? (ok ? " right" : " wrong") : "");
     const glyph = ch ? (ok ? "✓" : "✕") : "•";
     const b = document.createElement("button");
@@ -2992,10 +3011,12 @@ function renderQuizPane() {
                 const verdict = det.isCorrect
                   ? (det.isSlow ? `<span class="meta-tag warn">✓ Slow (&gt;45s)</span>` : `<span class="meta-tag hit">✓ Clean</span>`)
                   : `<span class="meta-tag err">✕ Missed</span>`;
+                const pickedDisp = det.picked === "SELF_OK" ? "Got It" : (det.picked === "SELF_MISS" ? "Need Review" : `(${det.picked})`);
+                const expDisp = /^[A-E]$/.test(String(det.expected || "")) ? `(${det.expected})` : (det.expected || "Self-Check");
                 return `<tr>
                   <td><strong>${escapeHtml(it.label)}</strong> · ${escapeHtml(it.title)}</td>
-                  <td class="tabular">(${escapeHtml(det.picked)})</td>
-                  <td class="tabular">(${escapeHtml(det.expected)})</td>
+                  <td class="tabular">${escapeHtml(pickedDisp)}</td>
+                  <td class="tabular">${escapeHtml(expDisp)}</td>
                   <td class="tabular">${det.elapsedSec.toFixed(1)}s</td>
                   <td>${verdict}</td>
                 </tr>`;
@@ -3046,11 +3067,17 @@ function renderQuizPane() {
 }
 
 function submitCurrentQuizQuestion(itemId) {
-  if (!quizState.answers[itemId]) return;
+  const item = parsedBrief.items.find(it => it.id === itemId);
+  if (!quizState.answers[itemId]) {
+    if (item && (!Array.isArray(item.options) || item.options.length === 0)) {
+      quizState.answers[itemId] = "SELF_MISS";
+    } else {
+      return;
+    }
+  }
   flushActiveQuizTiming();
   quizState.checked[itemId] = true;
   saveQuizState();
-  const item = parsedBrief.items.find(it => it.id === itemId);
   if (item?.subject || item?.topic) {
     markTopicPracticedNow(item.subject || item.topic);
   }

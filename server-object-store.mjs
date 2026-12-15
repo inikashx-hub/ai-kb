@@ -1,284 +1,175 @@
-/**
- * server-object-store.mjs
- *
- * Tenant-prefixed object storage client (`tenants/<workspaceId>/<category>/...`)
- * supporting:
- * 1. Direct S3/Backblaze B2 SigV4 endpoints (S3_ENDPOINT / B2_ENDPOINT)
- * 2. Cloudflare Worker-B2 HTTP proxy (KB_B2_BASE_URL / B2_VAULT_URL)
- * 3. Local filesystem fallback (.data/object-store/tenants/<workspaceId>/...)
- */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
-import fs from "node:fs/promises";
-import path from "node:path";
-import crypto from "node:crypto";
-import { buildTenantObjectKey, sanitizeTenantId } from "./web/lib/tenancy-core.mjs";
-
-const EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-
-function sha256Hex(buf) {
-  return crypto.createHash("sha256").update(buf).digest("hex");
+function sanitizeSegment(raw = '', fallback = 'item') {
+  const clean = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._/-]/g, '_')
+    .replace(/\.{2,}/g, '_')
+    .replace(/^\/+|\/+$/g, '');
+  return clean || fallback;
 }
 
-function hmacSha256(key, msg) {
-  return crypto.createHmac("sha256", key).update(msg).digest();
-}
+export function createTenantObjectStore({ env = process.env, dataDir = '' } = {}) {
+  const s3Endpoint = String(env?.AIKB_OBJECT_STORE_ENDPOINT || env?.B2_S3_ENDPOINT || env?.S3_ENDPOINT || '').trim();
+  const s3Bucket = String(env?.AIKB_OBJECT_STORE_BUCKET || env?.B2_BUCKET_NAME || env?.S3_BUCKET || '').trim();
+  const accessKeyId = String(env?.AIKB_OBJECT_STORE_KEY_ID || env?.B2_KEY_ID || env?.AWS_ACCESS_KEY_ID || '').trim();
+  const secretAccessKey = String(env?.AIKB_OBJECT_STORE_SECRET || env?.B2_APP_KEY || env?.AWS_SECRET_ACCESS_KEY || '').trim();
+  const s3Region = String(env?.AIKB_OBJECT_STORE_REGION || env?.AWS_REGION || 'us-east-1').trim();
 
-function encodeAwsPath(key) {
-  return String(key || "")
-    .split("/")
-    .filter(Boolean)
-    .map(seg => encodeURIComponent(seg).replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase()))
-    .join("/");
-}
-
-function signS3Request({
-  method,
-  endpointUrl,
-  bucket,
-  key,
-  region,
-  accessKeyId,
-  secretAccessKey,
-  bodyBuf = null,
-  contentType = "",
-}) {
-  const base = new URL(endpointUrl.startsWith("http") ? endpointUrl : `https://${endpointUrl}`);
-  const host = base.host;
-  const encodedKey = encodeAwsPath(key);
-  const basePath = base.pathname.replace(/\/+$/, "");
-  const canonicalUri = `${basePath}/${encodeURIComponent(bucket)}/${encodedKey}`;
-
-  const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
-  const dateStamp = amzDate.slice(0, 8);
-  const payloadHash = bodyBuf ? sha256Hex(bodyBuf) : EMPTY_SHA256;
-
-  const headerPairs = [];
-  if (contentType) headerPairs.push(["content-type", contentType]);
-  headerPairs.push(["host", host]);
-  headerPairs.push(["x-amz-content-sha256", payloadHash]);
-  headerPairs.push(["x-amz-date", amzDate]);
-  headerPairs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-
-  const canonicalHeaders = headerPairs.map(([k, v]) => `${k}:${v}\n`).join("");
-  const signedHeaders = headerPairs.map(([k]) => k).join(";");
-  const canonicalRequest = `${method}\n${canonicalUri}\n\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
-
-  const scope = `${dateStamp}/${region}/s3/aws4_request`;
-  const stringToSign = `AWS4-HMAC-SHA256\n${amzDate}\n${scope}\n${sha256Hex(canonicalRequest)}`;
-  const kDate = hmacSha256("AWS4" + secretAccessKey, dateStamp);
-  const kRegion = hmacSha256(kDate, region);
-  const kService = hmacSha256(kRegion, "s3");
-  const kSigning = hmacSha256(kService, "aws4_request");
-  const signature = hmacSha256(kSigning, stringToSign).toString("hex");
-
-  const headers = {
-    "x-amz-content-sha256": payloadHash,
-    "x-amz-date": amzDate,
-    Authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-  };
-  if (contentType) headers["Content-Type"] = contentType;
-
-  return {
-    url: `${base.origin}${canonicalUri}`,
-    headers,
-  };
-}
-
-export function createTenantObjectStore({
-  env = process.env,
-  dataDir = path.join(process.cwd(), ".data"),
-  fetchImpl = (...args) => globalThis.fetch(...args),
-} = {}) {
-  const s3Endpoint = String(env.S3_ENDPOINT || env.B2_ENDPOINT || "").trim();
-  const s3Bucket = String(env.S3_BUCKET || env.B2_BUCKET || "").trim();
-  const s3AccessKey = String(env.S3_ACCESS_KEY_ID || env.B2_KEY_ID || "").trim();
-  const s3SecretKey = String(env.S3_SECRET_ACCESS_KEY || env.B2_APP_KEY || "").trim();
-  const s3Region = String(env.S3_REGION || env.B2_REGION || "us-east-1").trim();
-
-  const b2WorkerBaseUrl = String(env.B2_VAULT_URL || env.KB_B2_BASE_URL || "").trim().replace(/\/+$/, "");
-  const vaultSecret = String(env.VAULT_SECRET || env.WORKSPACE_AUTH_SECRET || "").trim();
-
-  const useS3 = Boolean(s3Endpoint && s3Bucket && s3AccessKey && s3SecretKey);
-  const useWorkerB2 = !useS3 && Boolean(b2WorkerBaseUrl && vaultSecret);
-  const mode = useS3 ? "s3" : useWorkerB2 ? "worker_b2" : "local_disk";
-  const localRoot = path.join(dataDir, "object-store");
-
-  const resolveKey = (workspaceId, category, name) => {
-    const cleanWs = sanitizeTenantId(workspaceId, "default");
-    return buildTenantObjectKey(cleanWs, category, name);
-  };
-
-  const resolveLocalPath = key => {
-    const abs = path.resolve(localRoot, key);
-    if (!abs.startsWith(path.resolve(localRoot) + path.sep)) {
-      throw new Error("Invalid object storage path");
-    }
-    return abs;
-  };
-
-  async function putObject(workspaceId, category, name, body, { contentType = "application/octet-stream" } = {}) {
-    const key = resolveKey(workspaceId, category, name);
-    const buf = Buffer.isBuffer(body)
-      ? body
-      : body instanceof Uint8Array
-        ? Buffer.from(body)
-        : Buffer.from(String(body ?? ""), "utf8");
-
-    if (useS3) {
-      const signed = signS3Request({
-        method: "PUT",
-        endpointUrl: s3Endpoint,
-        bucket: s3Bucket,
-        key,
-        region: s3Region,
-        accessKeyId: s3AccessKey,
-        secretAccessKey: s3SecretKey,
-        bodyBuf: buf,
-        contentType,
-      });
-      const resp = await fetchImpl(signed.url, {
-        method: "PUT",
-        headers: signed.headers,
-        body: buf,
-      });
-      if (!resp.ok) {
-        const text = await resp.text().catch(() => "");
-        throw new Error(`S3 PUT ${key} failed (${resp.status}): ${text.slice(0, 200)}`);
-      }
-      return { ok: true, mode, key, bytes: buf.byteLength, etag: resp.headers.get("ETag") || "" };
-    }
-
-    if (useWorkerB2) {
-      const resp = await fetchImpl(`${b2WorkerBaseUrl}/${encodeAwsPath(key)}`, {
-        method: "PUT",
-        headers: {
-          "X-Vault-Token": vaultSecret,
-          "X-Workspace-Id": sanitizeTenantId(workspaceId, "default"),
-          "Content-Type": contentType,
-        },
-        body: buf,
-      });
-      if (!resp.ok) {
-        const text = await resp.text().catch(() => "");
-        throw new Error(`B2 Worker PUT ${key} failed (${resp.status}): ${text.slice(0, 200)}`);
-      }
-      return { ok: true, mode, key, bytes: buf.byteLength };
-    }
-
-    const filePath = resolveLocalPath(key);
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, buf);
-    return { ok: true, mode, key, bytes: buf.byteLength };
+  const useS3 = Boolean(s3Endpoint && s3Bucket && accessKeyId && secretAccessKey);
+  const rootDir = path.resolve(String(dataDir || path.join(process.cwd(), '.data')), 'object-store');
+  if (!useS3) {
+    try {
+      fs.mkdirSync(rootDir, { recursive: true });
+    } catch {}
   }
 
-  async function getObject(workspaceId, category, name) {
-    const key = resolveKey(workspaceId, category, name);
+  const buildObjectKey = (workspaceId, namespace, key) => {
+    const ws = sanitizeSegment(workspaceId, 'default').replace(/\//g, '_');
+    const ns = sanitizeSegment(namespace, 'artifacts').replace(/\//g, '_');
+    const cleanKey = sanitizeSegment(key, 'object.bin');
+    return `tenants/${ws}/${ns}/${cleanKey}`;
+  };
+
+  const resolveDiskPath = relKey => {
+    const full = path.resolve(rootDir, relKey);
+    if (full !== rootDir && !full.startsWith(rootDir + path.sep)) {
+      throw new Error('Object path traversal rejected.');
+    }
+    return full;
+  };
+
+  const sha256Hex = data => crypto.createHash('sha256').update(data).digest('hex');
+  const hmac = (key, data) => crypto.createHmac('sha256', key).update(data).digest();
+
+  const signS3Request = ({ method, objectKey, payloadHash, contentType = '' }) => {
+    const url = new URL(`${s3Endpoint.replace(/\/+$/, '')}/${s3Bucket}/${objectKey}`);
+    const now = new Date();
+    const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+    const dateStamp = amzDate.slice(0, 8);
+    const host = url.host;
+    const headerEntries = [
+      ['host', host],
+      ['x-amz-content-sha256', payloadHash],
+      ['x-amz-date', amzDate],
+    ];
+    if (contentType) headerEntries.push(['content-type', contentType]);
+    headerEntries.sort((a, b) => a[0].localeCompare(b[0]));
+
+    const canonicalHeaders = headerEntries.map(([k, v]) => `${k}:${v}\n`).join('');
+    const signedHeaders = headerEntries.map(([k]) => k).join(';');
+    const canonicalRequest = [
+      method.toUpperCase(),
+      url.pathname,
+      '',
+      canonicalHeaders,
+      signedHeaders,
+      payloadHash,
+    ].join('\n');
+
+    const scope = `${dateStamp}/${s3Region}/s3/aws4_request`;
+    const stringToSign = [
+      'AWS4-HMAC-SHA256',
+      amzDate,
+      scope,
+      sha256Hex(canonicalRequest),
+    ].join('\n');
+
+    const kDate = hmac(`AWS4${secretAccessKey}`, dateStamp);
+    const kRegion = hmac(kDate, s3Region);
+    const kService = hmac(kRegion, 's3');
+    const kSigning = hmac(kService, 'aws4_request');
+    const signature = crypto.createHmac('sha256', kSigning).update(stringToSign).digest('hex');
+
+    const headers = {
+      'x-amz-date': amzDate,
+      'x-amz-content-sha256': payloadHash,
+      Authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+    };
+    if (contentType) headers['content-type'] = contentType;
+    return { url: url.toString(), headers };
+  };
+
+  const putObject = async (workspaceId, namespace, key, bodyBytes, contentTypeOrOpts = 'application/octet-stream') => {
+    const objectKey = buildObjectKey(workspaceId, namespace, key);
+    const buf = Buffer.isBuffer(bodyBytes)
+      ? bodyBytes
+      : (typeof bodyBytes === 'string' ? Buffer.from(bodyBytes, 'utf8') : Buffer.from(bodyBytes || []));
+    const contentType = typeof contentTypeOrOpts === 'string'
+      ? contentTypeOrOpts
+      : String(contentTypeOrOpts?.contentType || 'application/octet-stream');
 
     if (useS3) {
-      const signed = signS3Request({
-        method: "GET",
-        endpointUrl: s3Endpoint,
-        bucket: s3Bucket,
-        key,
-        region: s3Region,
-        accessKeyId: s3AccessKey,
-        secretAccessKey: s3SecretKey,
-      });
-      const resp = await fetchImpl(signed.url, { method: "GET", headers: signed.headers });
-      if (resp.status === 404) return null;
-      if (!resp.ok) throw new Error(`S3 GET ${key} failed (${resp.status})`);
+      const payloadHash = sha256Hex(buf);
+      const signed = signS3Request({ method: 'PUT', objectKey, payloadHash, contentType });
+      const res = await fetch(signed.url, { method: 'PUT', headers: signed.headers, body: buf });
+      if (!res.ok) {
+        throw new Error(`Object store PUT failed (${res.status})`);
+      }
+      return { ok: true, key: objectKey, byteLength: buf.length, contentType };
+    }
+
+    const diskPath = resolveDiskPath(objectKey);
+    fs.mkdirSync(path.dirname(diskPath), { recursive: true });
+    fs.writeFileSync(diskPath, buf);
+    fs.writeFileSync(
+      `${diskPath}.meta.json`,
+      JSON.stringify({ key: objectKey, contentType, byteLength: buf.length, updatedAt: new Date().toISOString() }),
+      'utf8'
+    );
+    return { ok: true, key: objectKey, byteLength: buf.length, contentType };
+  };
+
+  const getObject = async (workspaceId, namespace, key) => {
+    const objectKey = buildObjectKey(workspaceId, namespace, key);
+    if (useS3) {
+      const payloadHash = sha256Hex('');
+      const signed = signS3Request({ method: 'GET', objectKey, payloadHash });
+      const res = await fetch(signed.url, { method: 'GET', headers: signed.headers });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`Object store GET failed (${res.status})`);
+      const bytes = Buffer.from(await res.arrayBuffer());
       return {
-        key,
-        bytes: Buffer.from(await resp.arrayBuffer()),
-        contentType: resp.headers.get("Content-Type") || "application/octet-stream",
+        ok: true,
+        key: objectKey,
+        bytes,
+        contentType: res.headers.get('content-type') || 'application/octet-stream',
       };
     }
 
-    if (useWorkerB2) {
-      const resp = await fetchImpl(`${b2WorkerBaseUrl}/${encodeAwsPath(key)}`, {
-        method: "GET",
-        headers: {
-          "X-Vault-Token": vaultSecret,
-          "X-Workspace-Id": sanitizeTenantId(workspaceId, "default"),
-        },
-      });
-      if (resp.status === 404) return null;
-      if (!resp.ok) throw new Error(`B2 Worker GET ${key} failed (${resp.status})`);
-      return {
-        key,
-        bytes: Buffer.from(await resp.arrayBuffer()),
-        contentType: resp.headers.get("Content-Type") || "application/octet-stream",
-      };
-    }
-
-    const filePath = resolveLocalPath(key);
+    const diskPath = resolveDiskPath(objectKey);
+    if (!fs.existsSync(diskPath)) return null;
+    const bytes = fs.readFileSync(diskPath);
+    let contentType = 'application/octet-stream';
     try {
-      const bytes = await fs.readFile(filePath);
-      return { key, bytes, contentType: "application/octet-stream" };
-    } catch (err) {
-      if (err?.code === "ENOENT") return null;
-      throw err;
-    }
-  }
+      const meta = JSON.parse(fs.readFileSync(`${diskPath}.meta.json`, 'utf8'));
+      if (meta?.contentType) contentType = String(meta.contentType);
+    } catch {}
+    return { ok: true, key: objectKey, bytes, contentType };
+  };
 
-  async function deleteObject(workspaceId, category, name) {
-    const key = resolveKey(workspaceId, category, name);
+  const deleteObject = async (workspaceId, namespace, key) => {
+    const objectKey = buildObjectKey(workspaceId, namespace, key);
     if (useS3) {
-      const signed = signS3Request({
-        method: "DELETE",
-        endpointUrl: s3Endpoint,
-        bucket: s3Bucket,
-        key,
-        region: s3Region,
-        accessKeyId: s3AccessKey,
-        secretAccessKey: s3SecretKey,
-      });
-      const resp = await fetchImpl(signed.url, { method: "DELETE", headers: signed.headers });
-      if (!resp.ok && resp.status !== 404) throw new Error(`S3 DELETE ${key} failed (${resp.status})`);
-      return { ok: true, key };
+      const payloadHash = sha256Hex('');
+      const signed = signS3Request({ method: 'DELETE', objectKey, payloadHash });
+      await fetch(signed.url, { method: 'DELETE', headers: signed.headers }).catch(() => {});
+      return { ok: true, key: objectKey };
     }
-    if (useWorkerB2) {
-      const resp = await fetchImpl(`${b2WorkerBaseUrl}/${encodeAwsPath(key)}`, {
-        method: "DELETE",
-        headers: {
-          "X-Vault-Token": vaultSecret,
-          "X-Workspace-Id": sanitizeTenantId(workspaceId, "default"),
-        },
-      });
-      if (!resp.ok && resp.status !== 404) throw new Error(`B2 Worker DELETE ${key} failed (${resp.status})`);
-      return { ok: true, key };
-    }
-    const filePath = resolveLocalPath(key);
-    await fs.unlink(filePath).catch(err => {
-      if (err?.code !== "ENOENT") throw err;
-    });
-    return { ok: true, key };
-  }
 
-  async function putJson(workspaceId, category, name, data) {
-    return putObject(workspaceId, category, name, JSON.stringify(data), {
-      contentType: "application/json; charset=utf-8",
-    });
-  }
-
-  async function getJson(workspaceId, category, name) {
-    const obj = await getObject(workspaceId, category, name);
-    if (!obj) return null;
-    try {
-      return JSON.parse(obj.bytes.toString("utf8"));
-    } catch {
-      return null;
-    }
-  }
+    const diskPath = resolveDiskPath(objectKey);
+    try { fs.rmSync(diskPath, { force: true }); } catch {}
+    try { fs.rmSync(`${diskPath}.meta.json`, { force: true }); } catch {}
+    return { ok: true, key: objectKey };
+  };
 
   return {
-    mode,
-    isRemote: useS3 || useWorkerB2,
-    resolveKey,
+    mode: useS3 ? 's3' : 'local_disk',
+    rootDir,
     putObject,
     getObject,
     deleteObject,
-    putJson,
-    getJson,
   };
 }
