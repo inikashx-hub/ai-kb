@@ -2364,7 +2364,7 @@ export function getKbToolDeclarations() {
           },
           subject: {
             type: "STRING",
-            description: "Optional subject filter such as all-study, quant, reasoning, english, or general-awareness.",
+            description: "Optional subject filter (single or comma-separated): all-study, quant, reasoning, english, general-awareness.",
           },
           intent: {
             type: "STRING",
@@ -2373,6 +2373,22 @@ export function getKbToolDeclarations() {
           outcomeFilter: {
             type: "STRING",
             description: "Optional outcome filter: BOTTLENECK, SPEED_DRILL, CRUSHED, or WEAK (matches BOTTLENECK + SPEED_DRILL).",
+          },
+          dateFrom: {
+            type: "STRING",
+            description: "Optional inclusive start date (YYYY-MM-DD) for temporal predicate pushdown.",
+          },
+          dateTo: {
+            type: "STRING",
+            description: "Optional inclusive end date (YYYY-MM-DD) for temporal predicate pushdown.",
+          },
+          recencyDays: {
+            type: "INTEGER",
+            description: "Optional rolling lookback window in days (e.g. 7, 30, 90) to restrict results to recent items.",
+          },
+          recencyBoost: {
+            type: "NUMBER",
+            description: "Optional soft recency decay boost weight (0 to 0.8) favoring newer study dates during ranking.",
           },
           topK: {
             type: "INTEGER",

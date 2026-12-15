@@ -7,6 +7,7 @@ import {
   extractQueryHardnessFeatures,
   predictQbatBudget,
   allocateSearchAndContextBudgets,
+  evaluateEarlyProbingTermination,
   solvePerformanceDpBudgets,
   solveConsistencyMinBudgets,
   fitQbatHeuristicFromSamples,
@@ -303,3 +304,147 @@ test("computeAdaptiveContextBudget and assembleProjectContext honor QBAT role po
   );
   assert.equal(packed.budgetStats.qbat?.modeUsed, "consistency");
 });
+
+test("E2E filter-aware QBAT hardness and earlyStopBudget expand probe depth under low selectivity", () => {
+  const baseDists = [0.15, 0.45, 0.55, 0.62, 0.70, 0.78, 0.85, 0.90];
+  const unfilteredFeat = extractQueryHardnessFeatures({ distances: baseDists });
+  const lowSelFeat = extractQueryHardnessFeatures({
+    distances: baseDists,
+    filterSelectivity: 0.18,
+    hasFilter: true,
+    predicateCount: 2,
+  });
+
+  assert.equal(unfilteredFeat.hasFilter, false);
+  assert.equal(unfilteredFeat.filterMultiplier, 1);
+  assert.equal(lowSelFeat.hasFilter, true);
+  assert.equal(lowSelFeat.predicateCount, 2);
+  assert.ok(lowSelFeat.filterMultiplier > 1.2);
+  assert.ok(lowSelFeat.ambiguityRatio > unfilteredFeat.ambiguityRatio);
+
+  const unfilteredAlloc = allocateSearchAndContextBudgets({
+    features: unfilteredFeat,
+    config: DEFAULT_QBAT_CONFIG,
+    role: "search",
+    baseSearchParams: { minTopics: 4, maxTopics: 12, maxRefinements: 220, topKCutoff: 16 },
+  });
+  const lowSelAlloc = allocateSearchAndContextBudgets({
+    features: lowSelFeat,
+    config: DEFAULT_QBAT_CONFIG,
+    role: "search",
+    baseSearchParams: { minTopics: 4, maxTopics: 12, maxRefinements: 220, topKCutoff: 16 },
+  });
+
+  assert.equal(unfilteredAlloc.earlyStopBudget.selectivityRegime, "unfiltered");
+  assert.equal(lowSelAlloc.earlyStopBudget.selectivityRegime, "low");
+  assert.ok(lowSelAlloc.searchBudget.maxRefinements > unfilteredAlloc.searchBudget.maxRefinements);
+  assert.ok(lowSelAlloc.earlyStopBudget.probeK > unfilteredAlloc.earlyStopBudget.probeK);
+  assert.ok(lowSelAlloc.earlyStopBudget.maxHeadroomEpsilon < unfilteredAlloc.earlyStopBudget.maxHeadroomEpsilon);
+  assert.ok(lowSelAlloc.earlyStopBudget.maxPlateauWaves > unfilteredAlloc.earlyStopBudget.maxPlateauWaves);
+});
+
+test("evaluateEarlyProbingTermination stops on bound-gap closure & score plateau while guarding low-selectivity filters", () => {
+  // 1) Still probing before probeK
+  const probing = evaluateEarlyProbingTermination({
+    enabled: true,
+    refinedCount: 6,
+    nonZeroExactCount: 6,
+    topKCutoff: 10,
+    kthScore: 0.82,
+    top1Score: 0.90,
+    maxRemainingUpper: 0.60,
+    remainingCount: 25,
+    probeK: 10,
+  });
+  assert.equal(probing.shouldTerminate, false);
+  assert.equal(probing.reason, "probing");
+
+  // 2) Bound-gap closed: maxRemainingUpper <= kthScore + effEps triggers deterministic early stop
+  const closed = evaluateEarlyProbingTermination({
+    enabled: true,
+    refinedCount: 12,
+    nonZeroExactCount: 12,
+    topKCutoff: 10,
+    kthScore: 0.84,
+    top1Score: 0.92,
+    maxRemainingUpper: 0.83,
+    remainingCount: 40,
+    dynamicFloor: 0.24,
+    probeK: 10,
+  });
+  assert.equal(closed.shouldTerminate, true);
+  assert.equal(closed.reason, "bound_gap_closed");
+
+  // 3) Score plateau terminates easy unfiltered query after consecutive flat waves
+  const plateau = evaluateEarlyProbingTermination({
+    enabled: true,
+    refinedCount: 18,
+    nonZeroExactCount: 18,
+    topKCutoff: 10,
+    kthScore: 0.78,
+    top1Score: 0.88,
+    maxRemainingUpper: 0.83,
+    remainingCount: 30,
+    dynamicFloor: 0.24,
+    filterSelectivity: 1.0,
+    hasFilter: false,
+    probeK: 10,
+    consecutivePlateauWaves: 2,
+    maxPlateauWaves: 2,
+    modeUsed: "consistency",
+  });
+  assert.equal(plateau.shouldTerminate, true);
+  assert.equal(plateau.reason, "score_plateau");
+
+  // 4) Restrictive low-selectivity filter resists premature plateau stop until stronger proof
+  const lowSelResist = evaluateEarlyProbingTermination({
+    enabled: true,
+    refinedCount: 18,
+    nonZeroExactCount: 18,
+    topKCutoff: 10,
+    kthScore: 0.78,
+    top1Score: 0.88,
+    maxRemainingUpper: 0.84,
+    remainingCount: 30,
+    dynamicFloor: 0.24,
+    filterSelectivity: 0.18,
+    hasFilter: true,
+    probeK: 10,
+    consecutivePlateauWaves: 2,
+    maxPlateauWaves: 2,
+    modeUsed: "consistency",
+  });
+  assert.equal(lowSelResist.selectivityRegime, "low");
+  assert.equal(lowSelResist.shouldTerminate, false);
+});
+
+test("filter-aware calibration and evaluateQbatDrift track selectivity mix and selectivity shifts", () => {
+  const { samples, budgetLevels } = buildCalibrationSampleWorkload({
+    topicCount: 14,
+    sampleSize: 36,
+    includeFilteredMix: true,
+  });
+  const cal = runQbatCalibration({ samples, budgetLevels, targetRecall: 0.95 });
+
+  assert.equal(cal.ok, true);
+  assert.equal(cal.filterAwareCalibrated, true);
+  assert.ok(cal.filteredSampleCount >= 8);
+  assert.ok(cal.earlyTermination?.enabled);
+  assert.ok(cal.baselineComparison.earlyStopRefinementSavingsPct > 0);
+  assert.ok(cal.driftBaseline.meanSelectivity > 0 && cal.driftBaseline.meanSelectivity < 1);
+
+  const selDrift = evaluateQbatDrift(
+    [
+      { ambiguityRatio: cal.driftBaseline.meanAmbiguity, filterSelectivity: 0.15 },
+      { ambiguityRatio: cal.driftBaseline.meanAmbiguity, filterSelectivity: 0.18 },
+      { ambiguityRatio: cal.driftBaseline.meanAmbiguity, filterSelectivity: 0.20 },
+      { ambiguityRatio: cal.driftBaseline.meanAmbiguity, filterSelectivity: 0.16 },
+    ],
+    cal.driftBaseline,
+    0.15
+  );
+  assert.equal(selDrift.evaluated, true);
+  assert.equal(selDrift.selectivityDriftDetected, true);
+  assert.equal(selDrift.driftDetected, true);
+});
+

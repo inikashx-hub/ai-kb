@@ -205,7 +205,15 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
     const topicKeyFilter = String(args?.topicKey || ctx?.topicScope || "").trim();
     const intent = String(args?.intent || ctx?.defaultIntent || "tutor").trim() || "tutor";
     const subject = String(args?.subject || "all-study").trim() || "all-study";
+    const subjectFilter = args?.subjectFilter ?? (args?.subject ? args.subject : null);
     const outcomeFilter = String(args?.outcomeFilter || "").trim();
+    const dateFrom = String(args?.dateFrom || args?.afterDate || "").trim();
+    const dateTo = String(args?.dateTo || args?.beforeDate || "").trim();
+    const recencyDaysRaw = Number(args?.recencyDays ?? args?.maxAgeDays ?? 0);
+    const recencyDays = Number.isFinite(recencyDaysRaw) && recencyDaysRaw > 0 ? recencyDaysRaw : 0;
+    const recencyBoost = args?.recencyBoost;
+    const recencyHalfLifeDays = args?.recencyHalfLifeDays;
+    const referenceDate = args?.referenceDate;
     const hasExplicitTopK = Number.isFinite(Number(args?.topK)) && Number(args.topK) > 0;
     const requestedTopK = hasExplicitTopK ? Math.max(1, Math.min(8, Number(args.topK))) : 5;
     const qbatConfig = resolveToolQbatConfig(args, ctx, adapters);
@@ -222,6 +230,13 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         includeMisc: false,
         intent,
         outcomeFilter,
+        subjectFilter,
+        dateFrom,
+        dateTo,
+        recencyDays,
+        recencyBoost,
+        recencyHalfLifeDays,
+        referenceDate,
         minTopics: 5,
         maxTopics: 12,
         maxHopTopics: 3,
@@ -238,6 +253,7 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         residualTopK: hasExplicitTopK ? requestedTopK : undefined,
         qbatConfig,
         qbatRole,
+        earlyTermination: args?.earlyTermination,
         signal,
       },
       adapters.pipelineAdapters
@@ -338,6 +354,10 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         intent: out.intent || intent,
         subject,
         outcomeFilter,
+        dateFrom,
+        dateTo,
+        recencyDays,
+        predicatePushdown: out.predicatePushdown || null,
         effectiveTopK,
         totalScanned: out.totalScanned,
         graphExpandedShards: out.graphTopicSet.size + out.graphGenSet.size,

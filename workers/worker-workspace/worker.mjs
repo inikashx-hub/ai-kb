@@ -6,6 +6,7 @@ import {
   buildMuveraProjectionTables,
   centerQueryVecs,
   decomposeQueryClauses,
+  decomposeQueryClausesDetailed,
   detectCrossSourceContradictions,
   fuseDualOrderFilterVerdicts,
   selectCandidatesForFinalFilter,
@@ -1179,6 +1180,7 @@ export class WorkspaceDO {
       shards: new Map(),
       vecShards: new Map(),
       packs: new Map(),
+      slabFullBuffers: new Map(),
       queryVecs: new Map(),
     };
     this.cachedWorkspaceVault = createEmptyWorkspaceVault();
@@ -7634,6 +7636,101 @@ export class WorkspaceDO {
     }
   }
 
+  async fetchWorkerKbBytesRange(rawUrlOrRel, startByte, endByteExclusive, signal = null) {
+    const start = Math.max(0, Math.floor(Number(startByte) || 0));
+    const end = Math.max(start, Math.floor(Number(endByteExclusive) || 0));
+    const expectedLen = end - start;
+    if (expectedLen <= 0) return null;
+
+    const rawInput = String(rawUrlOrRel || "").trim();
+    if (!rawInput) return null;
+    const cache = this.kbRuntimeCache;
+    if (!cache.slabFullBuffers) cache.slabFullBuffers = new Map();
+
+    const b2BaseUrl = String(this.env.B2_PUBLIC_URL || "").trim().replace(/\/+$/, "");
+    const cleanRel = extractRelPathFromUrl(rawInput, b2BaseUrl);
+    if (!cleanRel || !cleanRel.startsWith("_ai_bundles/vecs/") || !cleanRel.endsWith(".bin")) {
+      return null;
+    }
+
+    if (cache.slabFullBuffers.has(cleanRel)) {
+      const full = cache.slabFullBuffers.get(cleanRel);
+      return { start, end, bytes: full.subarray(start, end), bytesTransferred: 0 };
+    }
+
+    const pagesBase = String(this.env.PAGES_ORIGIN || DEFAULT_PAGES_ORIGIN).replace(/\/+$/, "");
+    const pagesFetcher = typeof this.env.__FETCH_PAGES === "function" ? this.env.__FETCH_PAGES : fetch;
+    const rangeHdr = `bytes=${start}-${end - 1}`;
+
+    const handleResp = async (resp) => {
+      if (!resp) return null;
+      if (resp.status === 206) {
+        const bytes = new Uint8Array(await resp.arrayBuffer());
+        return {
+          start,
+          end,
+          bytes: bytes.byteLength > expectedLen ? bytes.subarray(0, expectedLen) : bytes,
+          bytesTransferred: bytes.byteLength,
+        };
+      }
+      if (resp.status === 200) {
+        const full = new Uint8Array(await resp.arrayBuffer());
+        if (cache.slabFullBuffers.size >= 16) {
+          const oldest = cache.slabFullBuffers.keys().next().value;
+          if (oldest !== undefined) cache.slabFullBuffers.delete(oldest);
+        }
+        cache.slabFullBuffers.set(cleanRel, full);
+        return {
+          start,
+          end,
+          bytes: full.subarray(start, end),
+          bytesTransferred: full.byteLength,
+        };
+      }
+      return null;
+    };
+
+    if (this.env.ASSETS && typeof this.env.ASSETS.fetch === "function") {
+      try {
+        const resp = await this.env.ASSETS.fetch(
+          new Request(`https://assets.internal/${cleanRel}`, { headers: { Range: rangeHdr } }),
+          { signal }
+        );
+        const out = await handleResp(resp);
+        if (out) return out;
+      } catch (err) {
+        if (err?.name === "AbortError" || signal?.aborted) throw err;
+      }
+    }
+
+    if (pagesBase) {
+      try {
+        const init = { headers: { Range: rangeHdr } };
+        if (signal) init.signal = signal;
+        const resp = await pagesFetcher(`${pagesBase}/${cleanRel}`, init);
+        const out = await handleResp(resp);
+        if (out) return out;
+      } catch (err) {
+        if (err?.name === "AbortError" || signal?.aborted) throw err;
+      }
+    }
+
+    if (this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT) {
+      try {
+        const resp = await callB2Vault(this.env, cleanRel, {
+          method: "GET",
+          headers: { Range: rangeHdr },
+        });
+        const out = await handleResp(resp);
+        if (out) return out;
+      } catch (err) {
+        if (err?.name === "AbortError" || signal?.aborted) throw err;
+      }
+    }
+
+    return null;
+  }
+
   async embedWorkerQueryClauses(clauses = [], signal = null) {
     const keys = collectGeminiKeys(this.env);
     if (!keys.length || !Array.isArray(clauses) || !clauses.length) return null;
@@ -7825,17 +7922,26 @@ export class WorkspaceDO {
       },
       getShard: (p) => cache.shards.get(String(p || "").replace(/^\/+/, "")) || null,
       getVecShard: (p) => cache.vecShards.get(String(p || "").replace(/^\/+/, "")) || null,
+      loadVecSlabRanges: async (slabPath, ranges = [], { signal = null } = {}) => {
+        const sig = signal || toolCtx?.abortSignal || null;
+        return Promise.all(
+          (ranges || []).map((r) => this.fetchWorkerKbBytesRange(slabPath, r.start, r.end, sig))
+        );
+      },
       embedQuery: async ({ query, signal }) => {
         const clean = String(query || "").trim();
         if (!clean || clean.length < 6) return null;
         const cKey = clean.toLowerCase();
         if (cache.queryVecs.has(cKey)) return cache.queryVecs.get(cKey);
-        const clauses = decomposeQueryClauses(clean);
+        const decomp = decomposeQueryClausesDetailed(clean);
+        const clauses = decomp.clauses.length ? decomp.clauses : decomposeQueryClauses(clean);
         const raw = await this.embedWorkerQueryClauses(clauses, signal);
         if (!raw || !raw.length) return null;
         const cat = await loadCatalog(signal);
         const tables = await ensureFdeTables(cat, signal);
-        const carved = ballCarving(centerQueryVecs(raw, tables?.meanVec || null), 0.85);
+        const centered = centerQueryVecs(raw, tables?.meanVec || null);
+        const weights = centered.length === decomp.weights?.length ? decomp.weights : null;
+        const carved = ballCarving(centered, 0.85, weights);
         if (cache.queryVecs.size >= 32) {
           const firstKey = cache.queryVecs.keys().next().value;
           if (firstKey !== undefined) cache.queryVecs.delete(firstKey);

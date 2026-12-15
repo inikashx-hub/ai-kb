@@ -1,104 +1,196 @@
-# Subject Pack: distilled-all (Part 6/15 · Oldest-First)
+# Subject Pack: distilled-all (Part 6/13 · Oldest-First)
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch05-appointments-resignations-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Direct Post-to-Person Recall — 86 Qs (61.9%) | Q2: Reverse / Attribution / Previous-Role Mapping — 25… | Q3: Numeric, Ordinal, Date & "First-Ever" Milestones —… | Q4: Multi-Entity / Match-the-Following / Odd-One-Out — 6… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Previous Designation" Trap (PO Mains Favorite): | Q2: Cabinet vs. Minister of State (MoS) Confusion: | Q3: Ordinal Rank & Tenure Precision: | Q4: "First Woman / First-Ever" Overlap: | Q5: Corporate Role Swaps (Chair vs. MD & CEO vs. Founder): | Q5: High-Yield Revision Checklist -->
+## FILE: `distilled/Fixing GitHub Actions Workflow Errors.md`
+<!-- Q-MAP: Q1: `.github/workflows/build-pdfs.yml | Q2: `render.py` (Tokenization, Merge, >1 MB Delete &… | Q3: `Code.gs` & Deploy Order -->
 
-# Pattern Analysis: 5. Appointments & Resignations (document)
+# Fixing GitHub Actions Workflow Errors (Distilled)
+
+> **Source:** `chats/Fixing GitHub Actions Workflow Errors.md` | **Updated:** 2026-11-28 | **Engine:** `gemini-4-hydrogen`
+
+---
+
+## TL;DR
+Fixes a GitHub Actions + Google Apps Script (GAS) AI Studio PDF pipeline—resolving Ubuntu 26.04 WeasyPrint deprecations, PEP 668 errors, GAS lock starvation, and MathJax v3 SVG rendering—and upgrades it to incremental turn-only rendering (`Option A`). By hashing turn prefixes and merging deltas via `pypdf`, follow-up renders cut GitHub Actions minutes by **75%–90%+** and Git history bloat by **~98%**.
+
+---
+
+## Key Concepts, Rules & Formulas
+
+* **Platform Quotas & Limits:**
+  * **GitHub Actions (Free, Private):** **2,000 min/month**, **500 MB** artifacts, **20** concurrent jobs, **4 vCPUs / 16 GB RAM / 14 GB SSD**, **1,000 req/hr** (`GITHUB_TOKEN`). `GET /contents/{path}` fails (`403 too_large`) **> 1 MB** (`PUT` allows 100 MB).
+  * **GAS (Consumer):** **6 min/exec** (220s time guard), **90 min/day** triggers, **20,000 URL Fetch/day**, **50 MB** `UrlFetchApp`/`DriveApp` cap (~**20–35 MB** practical `doPost` JSON/base64 V8 ceiling).
+* **Ubuntu 26.04 & PEP 668:** `libgdk-pixbuf2.0-0` is removed. Install `libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola` + `fc-cache -f`, and pass `--break-system-packages` to `pip` in CI.
+* **GAS Auth & Lock Optimization:** Deploy as **Execute as: Me**, **Who has access: Anyone** via `/exec` (never `/dev`). Use `CacheService` (300s TTL) for scan exclusivity; restrict `LockService` (`waitLock(10000)`) to atomic `PropertiesService` writes.
+* **LaTeX & MathJax v3:** Pin `mathjax-full@3` with `SVG({ fontCache: 'none' })`. Keep `height: auto` off inline math SVGs to preserve `ex` alignment. Stash code blocks and math (`$$...$$`, `\(...\)`, `$...$`) into `\uE000M{i}\uE001` tokens *before* text regexes or CommonMark parsing.
+* **Incremental Turn Hashing (`Option A`):** GAS stores `tc` (turn count) and `th` (SHA-256 of `turns[0..tc-1]`):
+  * `prefixHash === th` & `fullTc === tc` → rename/timestamp update only (**0 GH min**).
+  * `prefixHash === th` & `fullTc > tc` & PDF **< 15 MB** → `mode: 'append'` (renders `turns.slice(tc)`, fetches old PDF, merges with `pypdf`; **~0.7 min** vs. 2.5–9+ min).
+  * Existing PDF **>= 15 MB** → `mode: 'new_part'` (keeps `Part 1`, writes `Part 2.pdf`).
+  * `prefixHash !== th` or missing PDF → `mode: 'full'`.
+
+---
+
+## Final Working Code / Config / Decisions ONLY
+
+### 1. `.github/workflows/build-pdfs.yml`
+```yaml
+name: Build AI Studio PDFs
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ai-studio-pdf-renderer
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola
+          fc-cache -f
+      - run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests pypdf
+      - run: npm install --no-save --prefix /tmp/mj mathjax-full@3
+      - env:
+          GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }}
+          GAS_SECRET: ${{ secrets.GAS_SECRET }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: python3 render.py
+```
+
+### 2. `render.py` (Tokenization, Merge, >1 MB Delete & Retry)
+* **MathJax Node bridge:** `TeX({ packages: AllPackages })` + `SVG({ fontCache: 'none' })`; log `proc.returncode`/`proc.stderr` on failure (`timeout=120`).
+* **Tokenize safely:** Stash fenced/inline code first, then `$$...$$`, `\( ... \)`, and `$...$` (`(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)`), then restore code before Markdown parsing.
+* **Incremental merge & >1 MB deletion:** Fetch `existingPdfId` via `doPost` (`action: 'get_pdf'`), stitch with `PdfWriter().append(old)` + `append(delta)`, and use `"Cont. · Page " counter(page) " of " counter(pages)` footers. Resolve large job SHAs locally before `DELETE`:
+```python
+p = subprocess.run(['git', 'rev-parse', f'HEAD:{rel_path}'], text=True, capture_output=True, timeout=10)
+sha = p.stdout.strip() if p.returncode == 0 else None
+```
+* **Webhook retries (`timeout=180`):** Retry up to 4× with `attempt * 15`s backoff on `lock timeout` / `timed out`; wrap `resp.json()` in `try/except`.
+
+### 3. `Code.gs` & Deploy Order
+* **`cleanTextArtifacts_`:** Stash code/math tokens, apply `text.replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')`, then restore.
+* **`doPost` guards:** Verify `expectedTc === prev.tc` on `append` to reject stale deltas; skip trashing `prev.p` when `payload.mode === 'new_part'`.
+* **Deploy order:** Commit workflow + `render.py` → update `Code.gs` → **Deploy → Manage deployments → Edit → New version** → run `requeueAllPastChats()` once.
+
+---
+
+## Gotchas & Pitfalls
+* **Path & YAML Casing:** Path must be exact lowercase `.github/workflows/build-pdfs.yml` with `workflow_dispatch:` indented 2 spaces; `.github/build-pdfs.yml` or `.GitHub/` causes `422` trigger errors.
+* **Workflow Re-runs (`↻`):** Re-running an old run executes its original commit SHA; trigger a **new** `workflow_dispatch` after committing fixes.
+* **Unpinned `mathjax-full`:** Installing v4 breaks `/js/` requires (moved to `cjs/`/`mjs/`), silently producing gray `.math-fallback` boxes.
+* **Regex & Currency:** Using `\s+\*` instead of `[ \t]+\*` collapses newlines (`:\n* item` → `:* item`). Omitting `(?!\d)` or space lookarounds breaks `$50`–`$100` currency text.
+* **>1 MB Jobs & Part 1 Deletion:** Without `git rev-parse`, >1 MB `jobs/*.json` fail deletion and re-render forever. Unconditionally trashing `prev.p` in `doPost` deletes `Part 1` on `new_part` rollover.
+
+
+---
+## FILE: `distilled/kb/document-bf3fcd-ch09-mous-partnerships-acq-a13df2-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Banking, Fintech & Insurance Partnerships — 42 Qs… | Q2: Bilateral/Multilateral Agreements, Trade Deals & MDB… | Q3: Corporate, Defence, Energy & Tech Partnerships — 24… | Q4: M&A, Equity Stakes, Bank Amalgamations & Rebranding… | Q5: Govt–Academia–Institutional Collaborations &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Swapped PSB / DFI Pair" Trap | Q2: The "Multilateral Lender Role" Trap (World Bank vs… | Q3: The "Parent Group vs. Operating Subsidiary" Trap | Q4: The "Similar Trade Pact / Acronym" Trap | Q5: The "Second-Order Metric" Trap (Cost, Tenure, or… | Q5: High-Yield Revision Checklist -->
+
+# Pattern Analysis: 9. MoUs, Partnerships & Acquisitions (document)
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-This chapter comprises **139 questions** across 2019–2026, making Appointments & Resignations one of the highest-frequency pillars of Banking & Insurance General Awareness. However, the **volume and depth** of questions have shifted significantly over time:
+Chapter 9 comprises **135 questions** across 2019–2026, making it one of the highest-yielding Current Affairs chapters in banking and regulatory Mains exams.
 
-| Year | Question Count | Share (%) | Dominant Thematic & Structural Shift |
-| :--- | :---: | :---: | :--- |
-| **2019** | 63 | 45.3% | **Post-Election Cabinet & First-Ever Surge:** Driven by the 2019 Lok Sabha reshuffle (Union Ministers, CMs, Governors, Ladakh's 1st LG) and landmark "firsts" (1st Lokpal, 1st BCCI Ombudsman, 1st woman INSA/JMI/ICC officials). |
-| **2020** | 11 | 7.9% | **Pandemic Governance & Bank/Committee Heads:** Shift toward TRAI, NIPFP, National Medical Commission (Q74), RBI Internal Working Group (Q76), and bank liquidator/CEO roles (Q66, Q68, Q75). |
-| **2021** | 11 | 7.9% | **Health, Statistics & Corporate/Aviation Static:** Focus on NHA (Q55), EAC-PM (Q61), CSI (Q62), SAIL's 1st woman chair (Q65), and corporate-founder links (HCL Q58, Akasa Q59). |
-| **2022** | 24 | 17.3% | **Global Churn, G20 & Diplomatic/Defence:** Surge in international leadership (57th UK PM Q35, 23rd Pakistan PM Q40, ILO DG Q49), G20 Sherpa (Q32), Foreign/Ukraine Envoys (Q43–Q44), and Tech CEOs (Q51–Q54). |
-| **2023** | 9 | 6.5% | **Indian-Origin Global CEOs & G20/B20:** Concentrated on Indian-origin tech/finance leaders (Q25–Q26), G20/B20 chairs (Q27, Q30), and bank/trust boards (Q22, Q28, Q29). |
-| **2024** | 5 | 3.6% | **Low Volume, High Depth:** Fewer direct questions; shift to **previous-role mapping** (Partha Pratim Sengupta's prior bank Q17, Arvind Panagariya's NITI Aayog role Q21) and global events (Pavel Durov Q19, Nita Ambani IOC Q18). |
-| **2025** | 11 | 7.9% | **Post-2024 Cabinet, MoS & Regulatory/Fintech:** Covers new Union/MoS portfolios (Q9, Q13), VP's former Governor state (Q6), Fintech committee (Q16), CCI (Q8), DGCA (Q10), and WIPO (Q7). |
-| **2026** | 5 | 3.6% | **Financial Institutions & Core Cabinet:** Sharp focus on NABARD (Q1), LIC MD & CEO (Q4), World Bank ED (Q5), MNRE (Q3), and Brand Ambassadors (Q2). |
+| Year | Q Count | Share | Q# Range | Dominant Thematic Focus |
+| :--- | :---: | :---: | :---: | :--- |
+| **2026** | 6 | 4.4% | Q1–Q6 | RBI 9.99% equity caps, PSB–defence/AI/M&A MoUs, UPI merchant expansion |
+| **2025** | 18 | 13.3% | Q7–Q24 | Defence/shipbuilding indigenization, IIT/NITI tech portals, ADB loans, CEPA/ECTA |
+| **2024** | 16 | 11.9% | Q25–Q40 | Green/blue finance ($500M IFC lines), PSB–DFI co-lending, critical minerals, UPI |
+| **2023** | 24 | 17.8% | Q41–Q64 | EV financing ($1B SIDBI–WB), Tata Group restructuring, decarbonization, FTAs |
+| **2022** | 15 | 11.1% | Q65–Q79 | Mega M&As (ZEE–Sony, HSBC–L&T), corporate rebranding, EVs, sports tie-ups |
+| **2021** | 18 | 13.3% | Q80–Q97 | Insurtech/fintech tie-ups, EV manufacturing, social impact bonds, rebranding |
+| **2020** | 9 | 6.7% | Q98–Q106 | PSB mega-amalgamation, ed-tech/skill tie-ups, healthcare/infra acquisitions |
+| **2019** | 29 | 21.5% | Q107–Q135 | Bank/NBFC mergers, ADB/World Bank state loans, co-branded cards, sponsorships |
 
-**Key Trend:** Between 2019 and 2026, examiners moved away from bulk, surface-level Cabinet/Governor lists toward **fewer, higher-value questions** that test **prior designations, international financial/regulatory bodies, and Ministry of State (MoS) portfolios**.
+**Structural Shift (2019 → 2026):**
+* **2019–2020** prioritized domestic bank amalgamations (Q98, Q120, Q128, Q130), state-level ADB/World Bank infra loans (Q110, Q111, Q134), and brand ambassador/sports tie-ups (Q118, Q119, Q123).
+* **2021–2023** pivoted sharply toward **EV ecosystems** (Q53, Q55, Q66, Q69, Q85, Q90), **corporate consolidation & rebranding** (Q56, Q72, Q75, Q79, Q92), and **bilateral FTAs** (Q41, Q57).
+* **2024–2026** reflects India’s strategic priorities: **UPI globalization via NIPL** (Q3, Q20, Q36), **defence & space co-production** (Q8, Q15, Q21, Q27, Q39), **critical minerals** (Q35), **green/renewable co-lending** (Q28, Q37, Q38), and **AI/digital public infrastructure** (Q6, Q11).
 
 ---
 
-## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
+## 2. Question-Setting Archetypes & Exact Share
 
-Every question in this chapter falls into one of four distinct structural archetypes:
+All 135 questions fall into five distinct archetypes:
 
-### 1. Direct Post-to-Person Recall — **86 Qs (61.9%)**
-* **Pattern:** *"Who is the current/newly appointed [Post/Organization]?"*
-* **Coverage:**
-  * **Union Cabinet & Political:** Q3 (MNRE), Q9 (Rural Dev), Q13 (MoS Jal Shakti), Q14 (Odisha CM), Q80–Q82, Q85–Q87, Q92, Q97, Q104, Q107, Q116, Q120, Q123.
-  * **Banking, Insurance & Regulatory:** Q1 (NABARD), Q4 (LIC MD & CEO), Q8 (CCI), Q16 (IMICF), Q22 (HDFC Bank), Q63 (ICICI), Q68 (HDFC), Q69 (TRAI), Q75 (BoB), Q76 (RBI IWG), Q99 (IBA), Q100 (HDFC Chair), Q105 (SEBI), Q115 (FSDC), Q118 (LIC), Q135 (NHB), Q136 (Yes Bank).
-  * **Constitutional, Statutory, Defence & Diplomatic:** Q10 (DGCA), Q15 (AIIA), Q20 (Census Commissioner), Q27 (G20 Sherpa), Q28 (PM CARES), Q30 (B20), Q36 (IN-SPACe), Q37 (Delimitation Comm.), Q42/Q112/Q139 (CEA), Q43 (Foreign Secy), Q44 (Ukraine Envoy), Q61 (EAC-PM), Q62 (CSI), Q70 (Finance Standing Comm.), Q72 (NIPFP), Q91/Q93 (NSA), Q94/Q137 (Navy Chief), Q109/Q121 (NGT), Q122 (CIC).
-  * **International & Corporate:** Q5 (World Bank ED), Q7 (WIPO), Q18 (IOC), Q24 (Vedanta), Q45 (Jio), Q46 (Infosys), Q47 (Zomato), Q49 (ILO), Q56 (Twitter), Q57 (SpaceX), Q71 (Japan PM), Q73 (MakeMyTrip), Q78 (Mongolia), Q79 (World Bank CFO), Q83 (UK PM), Q98 (UN Women), Q110/Q131 (World Bank Pres.), Q119 (Truecaller), Q127 (Malaysia PM), Q133 (Japan Emperor).
+1. **Banking, Fintech & Insurance Partnerships — 42 Qs (31.1%)**
+   * *Scope:* Co-branded credit cards, co-lending MoUs, bancassurance, UPI cross-border tie-ups, and AI/digital banking collaborations.
+   * *Exact Q#s:* Q2, Q3, Q5, Q6, Q7, Q12, Q19, Q20, Q22, Q25, Q34, Q36, Q37, Q38, Q44, Q47, Q49, Q51, Q53, Q55, Q69, Q70, Q73, Q78, Q82, Q84, Q87, Q88, Q90, Q99, Q100, Q102, Q105, Q108, Q123, Q124, Q126, Q127, Q129, Q131, Q133, Q135.
 
-### 2. Reverse / Attribution / Previous-Role Mapping — **25 Qs (18.0%)**
-* **Pattern:** The person's name is given in the stem; the candidate must identify their **country, state, organization, sport, constituency, or previous role/predecessor**.
-* **Sub-types & Q#s:**
-  * **Previous Role / Predecessor:** Q6 (C.P. Radhakrishnan — former Governor of Maharashtra), Q17 (Partha Pratim Sengupta — former MD & CEO of IOB), Q21 (Arvind Panagariya — former Vice Chairman NITI Aayog), Q26 (Ajay Banga — former CEO of Mastercard), Q34 (Ruchir Sharma — resigned from Morgan Stanley), Q55 (R S Sharma — succeeded Indu Bhushan), Q102 (Karnam Sekar — former MD & CEO of Dena Bank).
-  * **Country / State / Constituency Mapping:** Q12 (Mark Carney — Canada), Q23 (Doraiswami — UK), Q67 (Hemant Soren — Jharkhand), Q77 (Arif Mohammad Khan — Kerala), Q124 (Lalji Tandon — MP), Q126 (Edgar Lungu — Zambia), Q128 (Ram Vilas Paswan — Bihar constituency), Q129 (Jagdeep Dhankhar — West Bengal).
-  * **Organization / Sport / Company Link:** Q11 (Bahadur Singh Sagoo — Shot Put), Q19 (Pavel Durov — Telegram), Q32 (Amitabh Kant — G20 Sherpa), Q38 (Sanjiv Mehta — FICCI), Q58 (Shiv Nadar — HCL), Q59 (Rakesh Jhunjhunwala — Akasa), Q64 (Narinder Batra — FIH), Q66 (Vijay Kumar Iyer — Aditya Birla Idea Payments Bank), Q111 (Vikramjit Singh Sahney — ICC-India), Q134 (Anshula Kant — World Bank).
+2. **Bilateral/Multilateral Agreements, Trade Deals & MDB Loans — 30 Qs (22.2%)**
+   * *Scope:* FTAs (CEPA/ECTA), World Bank/ADB/IFC loan lines, ISRO international pacts, and country-to-country mineral/agri/defence MoUs.
+   * *Exact Q#s:* Q4, Q8, Q9, Q13, Q16, Q17, Q18, Q23, Q24, Q27, Q28, Q32, Q35, Q39, Q41, Q57, Q60, Q76, Q80, Q81, Q83, Q95, Q97, Q104, Q107, Q110, Q111, Q122, Q125, Q134.
 
-### 3. Numeric, Ordinal, Date & "First-Ever" Milestones — **22 Qs (15.8%)**
-* **Pattern:** Explicitly tests rank/edition numbers, tenure length, exact dates, or "First Woman / First-Ever" tags.
-* **Exact Q#s:**
-  * **Exact Number / Tenure / Date:** Q29 (R Gandhi Yes Bank tenure — 3 years), Q33 (Shinzo Abe 1st PM date — 26 Sep 2006), Q35 (Rishi Sunak — 57th UK PM), Q60 (N Rangaswamy — 4th time CM).
-  * **Ordinal Rank in Stem:** Q39 (29th Army Chief), Q40 (23rd Pakistan PM), Q41 (22nd Delhi LG), Q101 (47th CJI), Q113 (23rd CEC).
-  * **"First-Ever" / "First Woman" / "Youngest":** Q31 (1st woman SEBI Chair), Q48 (1st woman combat aviator), Q65 (1st woman SAIL Chair), Q74 (1st NMC Chair), Q84 (1st woman INSA head), Q89 (1st BCCI Ombudsman), Q95 (1st Lokpal), Q106 (1st woman ICC match referee), Q108 & Q114 (1st lady VC JMI), Q125 (1st LG Ladakh), Q130 (Myntra's 1st brand ambassadors), Q138 (youngest RBI Deputy Governor).
+3. **Corporate, Defence, Energy & Tech Partnerships — 24 Qs (17.8%)**
+   * *Scope:* B2B manufacturing JVs, aviation/defence production transfers, decarbonization pacts, IT contracts, and unicorn/infra deals.
+   * *Exact Q#s:* Q15, Q21, Q26, Q29, Q33, Q42, Q46, Q48, Q50, Q58, Q59, Q61, Q62, Q66, Q71, Q85, Q86, Q89, Q106, Q109, Q113, Q114, Q116, Q117.
 
-### 4. Multi-Entity / Match-the-Following / Odd-One-Out — **6 Qs (4.3%)**
-* **Pattern:** Tests 3–4 appointments simultaneously within a single question frame.
-* **Exact Q#s:** Q25 (multi-select Indian-origin global CEOs — IBPS RRB Scale 1 2023), Q51–Q54 (4-part Match-the-Following Companies & CEOs — SBI PO Mains 2022), Q96 ("Which option is wrong?" Cabinet Ministers — LIC ADO Mains 2019).
+4. **M&A, Equity Stakes, Bank Amalgamations & Rebranding — 22 Qs (16.3%)**
+   * *Scope:* RBI-approved bank stake acquisitions (up to 9.99%), CCI merger approvals, PSU/bank amalgamations, IPO stake sales, and brand renamings.
+   * *Exact Q#s:* Q1, Q30, Q43, Q56, Q63, Q64, Q65, Q72, Q74, Q75, Q77, Q79, Q92, Q93, Q98, Q101, Q112, Q115, Q120, Q128, Q130, Q132.
+
+5. **Govt–Academia–Institutional Collaborations & Sports/Brand Sponsorships — 17 Qs (12.6%)**
+   * *Scope:* Ministries/NITI Aayog partnering with IITs/IISc/universities, ed-tech tie-ups, and BCCI/IOA/marathon sponsorships.
+   * *Exact Q#s:* Q10, Q11, Q14, Q31, Q40, Q45, Q52, Q54, Q67, Q68, Q91, Q94, Q96, Q103, Q118, Q119, Q121.
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-| Parameter | PO Mains (SBI PO, IBPS PO, RBI Gr B, NABARD, NIACL AO) | Clerk Mains (SBI Clerk, IBPS Clerk, RBI Asst, ESIC, EPFO) | RRB (RRB PO/Scale 1 & RRB Clerk/OA Mains) |
-| :--- | :--- | :--- | :--- |
-| **Cognitive Depth** | **High:** Tests **previous roles** (Q17, Q102), **former governorships** (Q6), **committees** (Q16, Q103), **minister constituencies** (Q128), and **Match/Multi-select** (Q51–Q54). | **Moderate / Direct:** Heavy on one-liner current appointments, **exact numbers/tenures/dates** (Q29, Q33, Q60), and **corporate founders** (Q58, Q59, Q73). | **Targeted / Practical:** Mix of direct recall and **multi-option/reverse** items (Q25 Indian-origin CEOs, Q39 29th Army Chief, Q48 1st woman aviator). |
-| **Preferred Domains** | **Global Financial Orgs** (World Bank ED Q5, WB CFO Q79), **Insurance/Banking** (LIC Q4, IOB Q17), **Cabinet & Commissions** (MNRE Q3, Delimitation Q37, B20 Q30). | **MoS & State CMs** (MoS Jal Shakti Q13, Odisha CM Q14), **Sports/Health/Stats** (AFI sport Q11, DGCA Q10, AIIA Q15, CSI Q62, NHA Q55), **Private Bank CEOs** (Q63, Q68). | **Rural/Agri & Regulatory** (NABARD Q1, Rural Dev Q9, CCI Q8), **Diplomacy & Defence** (UK Envoy Q23, Ukraine Envoy Q44, Foreign Secy Q43, Army Chief Q39), **WIPO/Tech** (Q7, Q45–Q47). |
-| **2024–2026 Focus** | SBI PO 2026 (Q3–Q5), SBI PO 2024–25 (Q16), IBPS PO 2025 (Q6), IBPS PO 2024 (Q17–Q19). | SBI Clerk 2025 (Q10–Q15), SBI Clerk 2023–24 (Q21), RRB Clerk 2024 (Q20). | RRB Clerk 2025–26 (Q1–Q2), RRB PO 2025 (Q7–Q9). |
+| Exam Tier | Q Count (Share) | Question Complexity & Examiner Focus |
+| :--- | :---: | :--- |
+| **PO Mains** *(IBPS PO, SBI PO, RRB PO/Scale 1)* | **53 Qs (39.3%)** | **Granular & Quantitative:** Tests exact stake caps (Q1, Q43: 9.99%; Q74: 6%), deal valuations (Q75: $425M; Q71: ₹60,000 cr; Q132: ₹31 cr), loan amounts & program names (Q23: $350M ADB SMILE; Q28: $500M Axis–IFC; Q32: $500M HDFC–IFC), statement-based MoUs (Q62: IBM–IndiaAI), and JV founding partners (Q131: RXIL). |
+| **Clerk Mains** *(SBI Clerk, IBPS Clerk, RRB Clerk/OA)* | **60 Qs (44.4%)** | **Direct Partner Identification:** One-liner "Who partnered with whom?" format focusing on flagship portals/initiatives (Q11: IIT Madras VISTAAR; Q8: ISRO–ESA; Q21: TASL–Dassault; Q36: GPay–NPCI), PSB–DFI co-lending (Q37, Q38), FTAs (Q16, Q57), and sponsorships (Q14, Q40). Occasionally tests exact counts/costs (Q13: ₹391 cr; Q56: 7 firms). |
+| **RRB** *(Subset of PO/Clerk above: 8 PO + 9 Clerk/OA)* | **17 Qs (12.6%)** | **Rural, Agri, MSME & Domestic Focus:** Heavily skewed toward rural/SHG financing (Q32), agri-tech & cooperatives (Q30: IFFCO; Q48: Amazon Kisan–ICAR; Q87: Dvara–IFFCO Tokio cattle tag), MSME/aviation SMEs (Q33: Airbus–SIDBI), domestic cards/apps (Q47, Q88, Q89), and water/dam institutes (Q31: Jal Shakti–IISc). |
+| **Regulatory / Insurance / Other** *(RBI Gr B/Asst, LIC, NABARD, ESIC)* | **22 Qs (16.3%)** | **Policy, Infra & Financial Inclusion:** Focuses on industry-academia sustainability schools (Q51), overseas corporate capex (Q50), bilateral aid/ports (Q107, Q122, Q125), and bank/NBFC mergers (Q120, Q128). |
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-1. **The "Previous Designation" Trap (PO Mains Favorite):**
-   * Examiners increasingly name the *newly appointed* head in the question and ask for their **immediate prior post**—e.g., C.P. Radhakrishnan's former state as Governor (Q6), Partha Pratim Sengupta's former bank (Q17), Arvind Panagariya's former NITI Aayog role (Q21), Ajay Banga's former company (Q26), and Karnam Sekar's former bank (Q102).
-   * *Rule:* Never memorize a high-profile appointment in isolation; always log **"From Where → To Where"**.
-2. **Cabinet vs. Minister of State (MoS) Confusion:**
-   * While Cabinet Ministers are standard (Q3, Q9), Clerk Mains now probes **Ministers of State (MoS)**—e.g., MoS for Jal Shakti (Q13: Raj Bhushan Choudhary & V. Somanna)—and **Minister Constituencies** (Q128).
-   * *Rule:* Check whether the question specifies *Cabinet* or *MoS* before eliminating options.
-3. **Ordinal Rank & Tenure Precision:**
-   * Questions like Q29 (3 years), Q35 (57th UK PM), Q39 (29th Army Chief), Q40 (23rd Pakistan PM), Q41 (22nd Delhi LG), Q60 (4th time CM), Q101 (47th CJI), and Q113 (23rd CEC) punish vague familiarity.
-   * *Rule:* Pair every constitutional/global head with their **exact ordinal number** and **standard tenure** (3 vs. 5 years).
-4. **"First Woman / First-Ever" Overlap:**
-   * Examiners repeatedly test "Firsts" across years (Q31, Q48, Q65, Q74, Q84, Q89, Q95, Q106, Q108/Q114, Q125).
-   * *Rule:* Maintain a dedicated "First-Ever" micro-list; if an option is a male incumbent or a second-term appointee, eliminate immediately.
-5. **Corporate Role Swaps (Chair vs. MD & CEO vs. Founder):**
-   * Questions distinguish between **Chairman** (Q24 Vedanta, Q45 Jio, Q100 HDFC Bank) and **MD & CEO** (Q4 LIC, Q22 HDFC Bank, Q46 Infosys, Q63 ICICI, Q75 BoB), as well as **Founders** (Q19 Telegram, Q47 Zomato, Q73 MakeMyTrip).
-   * *Rule:* Verify the exact corporate title—especially in Banking (PSB/Private Bank Chairman vs. MD & CEO) and Tech.
+1. **The "Swapped PSB / DFI Pair" Trap**
+   * *Pattern:* Examiners frequently test near-identical MoUs signed in the same window by different PSBs or DFIs.
+   * *Examples:* **PNB** signed with **IREDA** for renewable energy (Q37), whereas **Bank of Baroda** signed with **REC** for power/infra (Q38). Similarly, **LIC** got RBI nod for **9.99% in ICICI Bank** (Q1), while **SBIFML** got **9.99% in IndusInd Bank** (Q43).
+   * *Elimination Rule:* Anchor each PSB to its specific DFI/target partner (PNB–IREDA; BoB–REC; BoB–Mizuho Q5; PNB–BHASHINI Q6).
+
+2. **The "Multilateral Lender Role" Trap (World Bank vs. ADB vs. IFC)**
+   * *Pattern:* Mixing up which multilateral institution funded which sector or entity.
+   * *Examples:* **World Bank** backs sovereign/state resilience, DIPAM advisory, and SIDBI/NITI EV risk-sharing funds (Q53, Q55, Q69, Q81, Q104, Q134). **ADB** backs sovereign logistics (SMILE, Q23), Pacific private-sector ocean impact (Q24), and state power/road corridors (Q110, Q111). **IFC** (World Bank's private-sector arm) specifically funds **private Indian banks/HFCs** like Axis Bank (Q28) and HDFC (Q32, Q95).
+   * *Elimination Rule:* If the borrower is a **private bank/HFC**, eliminate ADB and default to **IFC**; if it is a **state govt or SIDBI guarantee fund**, choose **World Bank** or **ADB** based on sector.
+
+3. **The "Parent Group vs. Operating Subsidiary" Trap**
+   * *Pattern:* Options list both the parent conglomerate and the specific subsidiary.
+   * *Examples:* **NPCI International (NIPL)** handles cross-border UPI deals (Q3, Q20, Q36), not domestic NPCI alone; **Tata Advanced Systems (TASL)** signed the Dassault Rafale deal (Q21), **Tata Sons** bought Tejas Networks (Q93), **Tata Group** bought Wistron (Q63), and **Tata Projects** won the Parliament bid (Q106); **Reliance Industries** owns Campa (Q40).
+   * *Elimination Rule:* Match the vertical to the exact legal entity (Defence = TASL; Infra = Tata Projects; UPI Global = NIPL).
+
+4. **The "Similar Trade Pact / Acronym" Trap**
+   * *Pattern:* Confusing India’s recent FTAs by acronym or anniversary milestone.
+   * *Examples:* **CEPA** (3rd anniversary in Feb 2025; Business Council in Feb 2023) is always **UAE** (Q16, Q41), whereas **ECTA** is always **Australia** (Q9, Q57).
+   * *Elimination Rule:* Lock **CEPA = UAE** and **ECTA = Australia**; do not confuse with EFTA.
+
+5. **The "Second-Order Metric" Trap (Cost, Tenure, or Purpose)**
+   * *Pattern:* Instead of asking *who* signed the deal, PO/Clerk Mains increasingly ask *what* the deal value, tenure, or specific purpose is (Q13: ₹391 cr India–EU Marine Plastic; Q29: 15-year TCS deal; Q32: SHG microloans; Q56: 7 Tata Steel metal firms; Q75: $425M HSBC–L&T).
+   * *Elimination Rule:* Never memorize only the two signing parties—always note the **₹/$ figure, % stake, tenure, or exact sub-program name**.
 
 ---
 
 ## 5. High-Yield Revision Checklist
 
-Use this prioritized checklist for final revision before Mains:
-
-- [ ] **Union Council of Ministers:** All Cabinet Ministers (especially newly reshuffled portfolios like MNRE Q3, Rural Dev Q9) + key **MoS** (Q13) + **Chief Ministers & Governors** (especially recently changed states/UTs and former states of newly elevated leaders like VP Q6).
-- [ ] **Financial & Regulatory Chiefs:** RBI (Governor & Dy Governors), SEBI, NABARD (Q1), LIC (Q4), CCI (Q8), TRAI, PFRDA, IRDAI, and **MD & CEOs of major Public/Private Banks** (with their **previous bank**, Q17).
-- [ ] **Constitutional, Judicial & Statutory Heads:** CJI (with ordinal #, Q101), CEC (with ordinal #), Lokpal, NGT, CIC, CEA, Foreign Secretary, Census Commissioner (Q20), Finance Commission Chair (with prior role, Q21), and **1st-ever appointees** in any statutory/defence body.
-- [ ] **Committees & Commissions:** Recent GoI/RBI/SEBI committees (e.g., IMICF Fintech Committee Q16, Delimitation Commission, Social Stock Exchange panel) — **Chairperson + Purpose**.
-- [ ] **International Orgs & Indian-Origin Global Leaders:** World Bank (President, MD/CFO, ED representing India-Bangladesh-Bhutan-Sri Lanka Q5), IMF, WIPO (Q7), ILO, UN bodies, and **Indian-origin CEOs** of Fortune 500 tech/finance firms (Q25–Q26, Q51–Q54).
-- [ ] **World Leaders & Envoys:** Newly elected PMs/Presidents of G7/G20/neighbouring nations (e.g., Canada Q12, UK, Pakistan) + **Indian Ambassadors/High Commissioners** to key nations (UK, USA, Ukraine, Russia).
-- [ ] **Sports Federations & Brand Ambassadors:** Heads of IOC/IOA, AFI (plus their **associated sport**, Q11), BCCI/ICC, FIH, and major national/corporate **Brand Ambassadors** (Q2, Q130).
+* **RBI Equity & Bank M&A Approvals:** Memorize all RBI-approved **9.99% stake** acquisitions (Q1: LIC–ICICI; Q43: SBIFML–IndusInd), bank-fintech/M&A MoUs (Q5: BoB–Mizuho; Q6: PNB–BHASHINI; Q2: PNB–Indian Army cards), and major CCI/NCLT mergers (Q56, Q72, Q75, Q98).
+* **UPI & Payment Globalization (NIPL):** Track every country/platform partnered with NIPL for UPI merchant/remittance corridors (Q3: Uzbekistan; Q20: UPU; Q36: GPay).
+* **Multilateral Loan Matrix (ADB / World Bank / IFC):** Maintain a 3-column table separating **IFC** (private bank lines: Axis Q28, HDFC Q32/Q95), **ADB** (SMILE $350M Q23, Frontier Seed Q24, state power/roads Q110/Q111), and **World Bank** (SIDBI EV $1B Q53/Q55, state resilience Q134).
+* **PSB–DFI Co-Lending Pairs:** Revise exact pairings—PNB–IREDA (Q37), BoB–REC (Q38), SIDBI–IPPB (Q44), Airbus–SIDBI (Q33), IEPFA–IPPB (Q7, Q19).
+* **Strategic Defence, Space & Critical Minerals:** Focus on indigenization and bilateral tech MoUs (Q8: ISRO–ESA; Q15: GRSE–Kongsberg Norway; Q21: TASL–Dassault; Q27: India–Japan UNICORN mast; Q35: KABIL–CAMYEN Argentina; Q39: ISRO–Mauritius).
+* **IIT/IISc & Ministry Flagship Portals:** Note every academic-government tech launch (Q10: NITI–IIMB GearShift; Q11: MoA&FW–IIT Madras VISTAAR; Q31: Jal Shakti–IISc Dams; Q51: Kotak–IIT Kanpur KSS).
+* **Trade Agreements & Rebrands:** Verify **CEPA (UAE)** vs. **ECTA (Australia)** milestones (Q9, Q16, Q41, Q57) and major corporate rebrandings/ownerships (Q40: Campa–RIL; Q66: Hero–Vida; Q79: Grofers–Blinkit; Q92: Magma–Poonawalla).
 
 ---
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-4-hydrogen:medium`
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`

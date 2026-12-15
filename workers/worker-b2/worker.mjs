@@ -77,6 +77,7 @@ export function normalizeAndValidateKey(pathname) {
     /^_ai_bundles\/audio\/[a-zA-Z0-9._-]+\.(mp3|json)$/.test(key) ||
     /^_ai_bundles\/cold\/.+\.(md|txt|json)$/i.test(key) ||
     /^_ai_bundles\/packs\/.+\.(md|txt|json)$/i.test(key) ||
+    /^_ai_bundles\/vecs\/.+\.(json|bin)$/i.test(key) ||
     /^(core|distilled)\/.+\.(md|txt|json|csv|ya?ml)$/i.test(key);
 
   if (isPublicBundle) {

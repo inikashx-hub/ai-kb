@@ -3058,6 +3058,143 @@ test("Worker 1 DO: pools stateful HTTP MCP sessions, recovers on 404 expiry, exp
   assert.equal(ecoAfter.report.transitionGraph[0].nextTool, "mcp__pooled-http__alpha_lookup");
 });
 
+test("Worker 1 DO: search_kb_hybrid hydrates split .bin vec slabs via HTTP 206 Range requests", async () => {
+  const { packBinarySignWords, encodeBinarySignB64, RABITQ_ROT_METHOD, RABITQ_ROT_SEED } = await import("../web/lib/search-core.mjs");
+  const dim = 256;
+  const stride = 4 + dim;
+  const nVecs = 60;
+
+  const qVec = new Float32Array(dim);
+  for (let i = 0; i < dim; i++) qVec[i] = Math.sin(i * 0.5 + 0.2);
+  let qNorm = 0;
+  for (let i = 0; i < dim; i++) qNorm += qVec[i] * qVec[i];
+  qNorm = Math.sqrt(qNorm);
+  for (let i = 0; i < dim; i++) qVec[i] /= qNorm;
+
+  const slabBuf = new Uint8Array(nVecs * stride);
+  const leanVecs = [];
+  const items = [];
+  const p2v = [];
+
+  for (let i = 0; i < nVecs; i++) {
+    const u = new Float32Array(dim);
+    let n2 = 0;
+    for (let k = 0; k < dim; k++) {
+      const val = i === 12 ? qVec[k] : Math.cos((k + 1) * (i + 3) * 1.37);
+      u[k] = val;
+      n2 += val * val;
+    }
+    const inv = 1 / Math.sqrt(n2);
+    for (let k = 0; k < dim; k++) u[k] *= inv;
+    let maxAbs = 0;
+    for (let k = 0; k < dim; k++) maxAbs = Math.max(maxAbs, Math.abs(u[k]));
+    const scale = new Float32Array([maxAbs > 1e-12 ? maxAbs / 127 : 1])[0];
+    new DataView(slabBuf.buffer, i * stride, stride).setFloat32(0, scale, true);
+    for (let k = 0; k < dim; k++) {
+      slabBuf[i * stride + 4 + k] = Math.max(-127, Math.min(127, Math.round(u[k] / scale))) & 0xff;
+    }
+    leanVecs.push({
+      f: i === 12 ? "mastery" : "concept",
+      b1: encodeBinarySignB64(packBinarySignWords(u)),
+    });
+    items.push({
+      doc_id: `doc-${i}`,
+      url: `https://example.com/doc-${i}`,
+      topic_key: "sbi-po/quant/split-worker",
+      subject: "quant",
+      kind: "subtopic",
+      title: `Worker Doc ${i}`,
+      questions: [],
+      body_vocab: "quant topic",
+    });
+    p2v.push([i]);
+  }
+
+  const idxPath = "_ai_bundles/idx/sbi-po/quant/split-worker.json";
+  const vecsPath = "_ai_bundles/vecs/sbi-po/quant/split-worker.json";
+  const binPath = "_ai_bundles/vecs/sbi-po/quant/split-worker.bin";
+
+  const mockCatalog = {
+    topics: [
+      {
+        topic_key: "sbi-po/quant/split-worker",
+        exam: "sbi-po",
+        subject: "quant",
+        title: "Split Worker Topic",
+        idx_path: idxPath,
+        vecs_path: vecsPath,
+      },
+    ],
+    general_shards: [],
+    topic_graph: {},
+  };
+  const mockSplitVecs = {
+    topic_key: "sbi-po/quant/split-worker",
+    dim,
+    b1_rot: RABITQ_ROT_METHOD,
+    b1_rot_seed: RABITQ_ROT_SEED,
+    int8_slab: binPath,
+    int8_format: "f32_i8_v1",
+    int8_stride: stride,
+    int8_count: nVecs,
+    vecs: leanVecs,
+    p2v,
+  };
+
+  const rangeRequestsSeen = [];
+  const { doInstance } = createTestHarness({
+    pagesHandler: async (url, init) => {
+      if (url.endsWith("/_ai_bundles/idx/catalog.json")) {
+        return new Response(JSON.stringify(mockCatalog), { status: 200 });
+      }
+      if (url.endsWith(`/${idxPath}`)) {
+        return new Response(JSON.stringify({ topic_key: "sbi-po/quant/split-worker", items }), { status: 200 });
+      }
+      if (url.endsWith(`/${vecsPath}`)) {
+        return new Response(JSON.stringify(mockSplitVecs), { status: 200 });
+      }
+      if (url.endsWith(`/${binPath}`)) {
+        const rangeHdr = String(init?.headers?.Range || init?.headers?.range || "");
+        rangeRequestsSeen.push(rangeHdr);
+        const m = rangeHdr.match(/^bytes=(\d+)-(\d+)$/);
+        assert.ok(m, `Expected HTTP Range header for .bin slab, got: ${rangeHdr}`);
+        const start = Number(m[1]);
+        const endIncl = Number(m[2]);
+        const slice = slabBuf.slice(start, endIncl + 1);
+        return new Response(slice, {
+          status: 206,
+          headers: {
+            "Content-Range": `bytes ${start}-${endIncl}/${slabBuf.byteLength}`,
+            "Content-Length": String(slice.byteLength),
+          },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    },
+    geminiHandler: async (url) => {
+      if (String(url).includes(":embedContent")) {
+        return new Response(JSON.stringify({ embedding: { values: Array.from(qVec) } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    },
+  });
+
+  const out = await doInstance.executeWorkerKbTool("search_kb_hybrid", {
+    query: "split slab worker lookup",
+    topicScope: "sbi-po/quant/split-worker",
+    topK: 4,
+    filterEnabled: false,
+  });
+
+  assert.ok(rangeRequestsSeen.length >= 1);
+  assert.equal(out.toolResult.results[0].docId, "doc-12");
+  assert.ok(out.toolResult.results[0].chamfer > 0.95);
+});
+
+
 
 
 

@@ -185,6 +185,35 @@ test("Worker 2: public GET caches in KV (MISS -> HIT), supports Range 206, 416, 
     ctx
   );
   assert.equal(r304.status, 304);
+
+  // 5. Split vec slab JSON and .bin allowlist + HTTP 206 Range read
+  assert.equal(normalizeAndValidateKey("/_ai_bundles/vecs/general/compendiums.json").status, "ok");
+  assert.equal(normalizeAndValidateKey("/_ai_bundles/vecs/general/compendiums.bin").status, "ok");
+  assert.equal(normalizeAndValidateKey("/_ai_bundles/vecs/general/compendiums.exe").status, "forbidden");
+
+  const slabBytes = new Uint8Array(520);
+  slabBytes[0] = 0x3f;
+  slabBytes[260] = 0x42;
+  slabBytes[265] = 0x7a;
+  b2Objects.set("https://s3.us-west-004.backblazeb2.com/ai-kb-private/_ai_bundles/vecs/general/test.bin", {
+    body: slabBytes,
+    contentType: "application/octet-stream",
+    etag: "\"etag-bin-1\"",
+  });
+  const binRangeResp = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/_ai_bundles/vecs/general/test.bin", {
+      headers: { Range: "bytes=260-519" },
+    }),
+    env,
+    ctx
+  );
+  await Promise.all(ctxPromises);
+  assert.equal(binRangeResp.status, 206);
+  assert.equal(binRangeResp.headers.get("Content-Range"), "bytes 260-519/520");
+  const sliceArr = new Uint8Array(await binRangeResp.arrayBuffer());
+  assert.equal(sliceArr.byteLength, 260);
+  assert.equal(sliceArr[0], 0x42);
+  assert.equal(sliceArr[5], 0x7a);
 });
 
 test("Worker 2: private workspace & writes fail closed on auth, enforce strict CORS, sign SigV4 PUT/DELETE, and invalidate KV", async () => {

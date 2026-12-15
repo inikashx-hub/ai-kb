@@ -11,8 +11,12 @@ import {
   decodeBinarySignWords,
   encodeBinarySignB64,
   packBinarySignWords,
+  fwhtRotateVec,
+  RABITQ_ROT_SEED,
+  RABITQ_ROT_METHOD,
   calibratedBinaryErrorMargin,
   prepareShardDocVecs,
+  hydrateShardVecIndices,
   queryPcaShardTree,
   buildMuveraProjectionTables,
   buildQueryMuveraFDE,
@@ -24,6 +28,7 @@ import {
   buildAiStudioPromptExport,
   extractUrlsFromRouterOutput,
 } from '../web/lib/search-core.mjs';
+import { readVecSlabRanges } from '../server-kb-tools.mjs';
 
 test('tokenizeQuery preserves numbers, percentages, and expands domain synonyms', () => {
   const tokObj = tokenizeQuery('Ratio 3:4, fraction 1/4, hike 29.9%, bonus ₹500 and Rs. 20,000 RBI PSL');
@@ -86,7 +91,9 @@ v3 = list(v1)
 v_signed = [(-1.0 if i % 3 == 0 else 1.0) * (1.0 / 16.0) for i in range(256)]
 b64, sc = m.compute_doc_muvera_fde([v1, v2, v3], proj)
 b1 = m.pack_binary_sign_b64(v_signed)
-print(json.dumps({"v1": v1, "v2": v2, "b": b64, "s": sc, "v_signed": v_signed, "b1": b1}))
+rot_v1 = m.apply_fwht_rotation_py(v1)
+b1_v1 = m.pack_binary_sign_b64(v1)
+print(json.dumps({"v1": v1, "v2": v2, "b": b64, "s": sc, "v_signed": v_signed, "b1": b1, "rot_v1": rot_v1, "b1_v1": b1_v1}))
   `], { encoding: 'utf8' });
   const pyObj = JSON.parse(pyOut);
   const pyDecoded = decodeInt8B64(pyObj.b, pyObj.s);
@@ -98,7 +105,12 @@ print(json.dumps({"v1": v1, "v2": v2, "b": b64, "s": sc, "v_signed": v_signed, "
   // Accounting for 0.18 soft Hamming neighbor fill on doc FDE (~0.946 expected)
   assert.ok(cos > 0.93, `Expected Python/JS MUVERA FDE cosine > 0.93, got ${cos}`);
 
-  // Bit-exact 1-bit b1 sign code parity
+  // FWHT + Rademacher rotation & bit-exact 1-bit b1 sign code parity
+  const jsRotV1 = fwhtRotateVec(pyObj.v1);
+  const rotDiff = Math.max(...Array.from(jsRotV1).map((v, i) => Math.abs(v - pyObj.rot_v1[i])));
+  assert.ok(rotDiff < 1e-12, `Expected float64 FWHT parity between Python and JS, got maxDiff=${rotDiff}`);
+  assert.equal(encodeBinarySignB64(packBinarySignWords(pyObj.v1)), pyObj.b1_v1);
+
   const jsWords = packBinarySignWords(new Float32Array(pyObj.v_signed));
   const jsB1 = encodeBinarySignB64(jsWords);
   assert.equal(jsB1, pyObj.b1, 'Python pack_binary_sign_b64 must match JS encodeBinarySignB64');
@@ -124,8 +136,11 @@ print(json.dumps({"raw": raw, "centered": c, "b1": m.pack_binary_sign_b64(c)}))
   assert.ok(cosC > 0.99999, `Expected centered Python/JS cosine > 0.99999, got ${cosC}`);
   assert.equal(encodeBinarySignB64(packBinarySignWords(jsC)), pyC.b1);
 
-  // Split-conformal b1_conformal curve in live fde-router.json integrates cleanly with JS lookup
+  // Split-conformal b1_conformal curve & FWHT rotation metadata in live fde-router.json
+  assert.equal(fdeRouter.b1_rot, RABITQ_ROT_METHOD);
+  assert.equal(fdeRouter.b1_rot_seed, RABITQ_ROT_SEED);
   const b1c = fdeRouter.b1_conformal;
+  assert.equal(b1c.rotation, RABITQ_ROT_METHOD);
   assert.ok(b1c && Array.isArray(b1c.upper_margins) && b1c.upper_margins.length === 10, 'fde-router.json should store 10-bin b1_conformal curve');
   assert.equal(calibratedBinaryErrorMargin(0.35, 256, 0.24, b1c, 'upper'), b1c.upper_margins[3]);
   assert.equal(calibratedBinaryErrorMargin(0.35, 256, 0.24, b1c, 'lower'), b1c.lower_margins[3]);
@@ -198,20 +213,46 @@ test('AI Studio 2-branch protocols & router URL extraction behave cleanly', () =
   assert.deepEqual(picked, ['https://ex.com/p3.md', 'https://ex.com/p1.md']);
 });
 
-test('live compendiums.json pca_tree loads cleanly in JS and preserves zero false negatives', () => {
+test('live split compendiums.json + compendiums.bin hydrates cleanly via Range reads and preserves zero false negatives', async () => {
+  const jsonStat = fs.statSync('_ai_bundles/vecs/general/compendiums.json');
+  const binStat = fs.statSync('_ai_bundles/vecs/general/compendiums.bin');
+  assert.ok(jsonStat.size < 75_000, `Expected split compendiums.json < 75KB, got ${jsonStat.size}`);
   const compShard = JSON.parse(fs.readFileSync('_ai_bundles/vecs/general/compendiums.json', 'utf8'));
+  assert.equal(compShard.b1_rot, RABITQ_ROT_METHOD);
+  assert.equal(compShard.b1_rot_seed, RABITQ_ROT_SEED);
+  assert.equal(compShard.int8_slab, '_ai_bundles/vecs/general/compendiums.bin');
+  assert.equal(compShard.int8_format, 'f32_i8_v1');
+  assert.equal(compShard.int8_stride, 260);
+  assert.equal(compShard.int8_count, compShard.vecs.length);
+  assert.equal(binStat.size, compShard.int8_count * compShard.int8_stride);
+  assert.equal(compShard.vecs[0].b, undefined);
+  assert.equal(compShard.vecs[0].s, undefined);
+  assert.ok(compShard.vecs[0].b1);
   assert.ok(compShard.pca_tree && compShard.pca_tree.version === 1, 'compendiums.json must contain pca_tree');
   assert.equal(compShard.pca_tree.vec_count, compShard.vecs.length);
   assert.equal(compShard.pca_tree.leaf_count, 16);
 
   const vecs = prepareShardDocVecs(compShard);
+  // Before slab hydration, .d stays null while b1 is already decoded for Tier-A
+  assert.equal(vecs[0].d, null);
+  assert.ok(vecs[0].b1 instanceof Uint32Array);
+
+  const allIdx = Array.from({ length: vecs.length }, (_, i) => i);
+  const hyd = await hydrateShardVecIndices(compShard, allIdx, (slabPath, ranges) =>
+    readVecSlabRanges(process.cwd(), slabPath, ranges)
+  );
+  assert.equal(hyd.vecsHydrated, vecs.length);
   const qVec = vecs[0].d;
+  assert.ok(qVec instanceof Float32Array && qVec.length === 256);
+  assert.ok(Math.abs(dotFloat(qVec, qVec) - 1.0) < 0.02);
+
   let fn = 0;
   for (const tau of [0.24, 0.35, 0.45]) {
     const res = queryPcaShardTree(compShard, [qVec], tau);
     assert.equal(res.used, true);
     assert.equal(res.totalVecs, vecs.length);
     for (let i = 0; i < vecs.length; i++) {
+      assert.ok(vecs[i].d instanceof Float32Array);
       if (dotFloat(qVec, vecs[i].d) >= tau && !res.activeMask[i]) fn++;
     }
   }

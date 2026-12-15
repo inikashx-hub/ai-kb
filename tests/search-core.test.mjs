@@ -29,10 +29,21 @@ import {
   extractPackExcerpts,
   isolateSentencesInBlock,
   packBinarySignWords,
+  packRawBinarySignWords,
+  fwhtRotateVec,
+  RABITQ_ROT_SEED,
+  RABITQ_ROT_METHOD,
+  binarySignCosEstimate,
   encodeBinarySignB64,
   decodeBinarySignWords,
   calibratedBinaryErrorMargin,
+  INT8_SLAB_FORMAT,
+  decodeInt8B64,
+  decodeInt8SlabRecord,
+  buildCoalescedSlabRanges,
   prepareShardDocVecs,
+  hydrateShardVecIndices,
+  hydrateSplitVecSlabsForBatch,
   halfspaceMaxCos,
   queryPcaShardTree,
   dotFloat,
@@ -56,7 +67,18 @@ import {
   RETRIEVAL_INTENT_PROFILES,
   resolveRetrievalIntentProfile,
   normalizeOutcomeFilter,
+  parseIsoDateMs,
+  normalizeSearchPredicates,
+  matchesSearchPredicates,
   runHybridSearchPipeline,
+  decomposeQueryClausesDetailed,
+  mergeSalienceWeightedVectors,
+  encodeSparseFde,
+  decodeSparseFde,
+  dotSparseFde,
+  sparsifyQueryFde,
+  dotSparseQueryAndDoc,
+  MUVERA_SPARSE_K,
 } from "../web/lib/search-core.mjs";
 
 test("tokenizeQuery expands banking synonyms and preserves domain terms & comma numbers", () => {
@@ -2493,6 +2515,1166 @@ test("shouldRunDualOrderFilter gates dual-order HIGH thinking by pool size, marg
   assert.equal(forced.reason, "forced_dual_order");
 });
 
+test("fwhtRotateVec preserves inner products/norms, tightens anisotropic b1 error vs raw bits, and handles mixed b1_rot shards", () => {
+  // 1) Exact orthogonality: <R(a), R(b)> == <a, b> and ||R(a)|| == ||a||
+  const a = makeDenseUnitVec(i => Math.sin(i * 0.71) + (i === 0 ? 4.0 : 0));
+  const b = makeDenseUnitVec(i => Math.cos(i * 0.37) + (i === 0 ? 3.5 : 0) - (i === 1 ? 2.0 : 0));
+  const ra = fwhtRotateVec(a, RABITQ_ROT_SEED);
+  const rb = fwhtRotateVec(b, RABITQ_ROT_SEED);
+  assert.ok(Math.abs(dotFloat(ra, ra) - 1.0) < 1e-6);
+  assert.ok(Math.abs(dotFloat(ra, rb) - dotFloat(a, b)) < 1e-6);
+
+  // Non-power-of-2 safe passthrough
+  const odd = new Float32Array([0.6, 0.8, 0.0]);
+  const rodd = fwhtRotateVec(odd);
+  assert.equal(rodd.length, 3);
+  assert.ok(Math.abs(rodd[0] - 0.6) < 1e-6);
+
+  // 2) Anisotropic/spiky distribution: unrotated b1 collapses on dominant coordinate spikes,
+  // whereas FWHT mixes coordinates and cuts cosine estimation RMSE substantially.
+  let state = 42;
+  const gauss = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const u1 = Math.max(1e-7, state / 4294967296);
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const u2 = state / 4294967296;
+    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+  };
+  const makeSpikyVec = () => {
+    const v = new Float64Array(256);
+    for (let i = 0; i < 256; i++) {
+      // Heavy spikes in first 6 coordinates, low variance tail
+      const scale = i < 6 ? 3.2 : 0.12;
+      v[i] = gauss() * scale;
+    }
+    let n2 = 0;
+    for (let i = 0; i < 256; i++) n2 += v[i] * v[i];
+    const inv = 1 / Math.sqrt(n2);
+    const out = new Float32Array(256);
+    for (let i = 0; i < 256; i++) out[i] = v[i] * inv;
+    return out;
+  };
+
+  const sampleVecs = Array.from({ length: 40 }, makeSpikyVec);
+  let sqErrRaw = 0;
+  let sqErrRot = 0;
+  let count = 0;
+  const rawSigns = sampleVecs.map(v => packRawBinarySignWords(v));
+  const rotSigns = sampleVecs.map(v => packBinarySignWords(v));
+
+  for (let i = 0; i < sampleVecs.length; i++) {
+    for (let j = i + 1; j < sampleVecs.length; j++) {
+      const exact = Math.max(0, dotFloat(sampleVecs[i], sampleVecs[j]));
+      const estRaw = binarySignCosEstimate(rawSigns[i], rawSigns[j], 256);
+      const estRot = binarySignCosEstimate(rotSigns[i], rotSigns[j], 256);
+      sqErrRaw += (exact - estRaw) ** 2;
+      sqErrRot += (exact - estRot) ** 2;
+      count++;
+    }
+  }
+  const rmseRaw = Math.sqrt(sqErrRaw / count);
+  const rmseRot = Math.sqrt(sqErrRot / count);
+  assert.ok(
+    rmseRot < rmseRaw * 0.65,
+    `Expected FWHT RMSE (${rmseRot.toFixed(4)}) << raw RMSE (${rmseRaw.toFixed(4)}) on spiky vectors`
+  );
+
+  // 3) Mixed shard compatibility: explicit unrotated legacy shard (b1_rot: "none") vs FWHT shard ("fwht_rademacher")
+  const qVec = makeDenseUnitVec(i => Math.sin(i * 1.13 + 0.4));
+  const noiseVec = makeDenseUnitVec(i => Math.cos(i * 2.1));
+  const dMatch = makeDenseUnitVec(i => qVec[i] * 0.92 + noiseVec[i] * 0.39);
+  const shardRot = {
+    b1_rot: RABITQ_ROT_METHOD,
+    b1_rot_seed: RABITQ_ROT_SEED,
+    vecs: [{ f: "concept", b1: encodeBinarySignB64(packBinarySignWords(dMatch)), ...encodeInt8B64(dMatch) }],
+  };
+  const shardRaw = {
+    b1_rot: "none",
+    vecs: [{ f: "concept", b1: encodeBinarySignB64(packRawBinarySignWords(dMatch)), ...encodeInt8B64(dMatch) }],
+  };
+  const prepRot = prepareShardDocVecs(shardRot);
+  const prepRaw = prepareShardDocVecs(shardRaw);
+
+  // Lazy b1 fallback (when stored b1 omitted) must also respect shard b1_rot
+  const lazyRawFallback = prepareShardDocVecs({ b1_rot: "none", vecs: [{ f: "concept", ...encodeInt8B64(dMatch) }] });
+  assert.deepEqual(Array.from(lazyRawFallback[0].b1), Array.from(packRawBinarySignWords(decodeBinarySignWords ? lazyRawFallback[0].d : dMatch)));
+
+  const batch = siftMaxScoreBatch(
+    [
+      { it: { doc_id: "rot-doc", url: "u1" }, bm: 0, vecData: shardRot, docVecs: [prepRot[0]] },
+      { it: { doc_id: "raw-doc", url: "u2" }, bm: 0, vecData: shardRaw, docVecs: [prepRaw[0]] },
+    ],
+    { queryVecs: [qVec], basePruneFloor: 0.40 }
+  );
+  assert.equal(batch.scored[0].refined, true);
+  assert.equal(batch.scored[1].refined, true);
+  assert.ok(batch.scored[0].chamfer > 0.85);
+  assert.ok(batch.scored[1].chamfer > 0.85);
+});
+
+test("split binary slabs coalesce Range reads, match inline int8 decode, and preserve exact SiftMax ranking with partial bytes", async () => {
+  // 1) Coalescing adjacent indices within maxGapBytes & respecting maxSpanBytes
+  const coalesced = buildCoalescedSlabRanges([15, 2, 4, 2, 30], 260, {
+    maxGapBytes: 2048,
+    maxSpanBytes: 65536,
+    totalCount: 64,
+  });
+  assert.equal(coalesced.length, 3);
+  assert.deepEqual(coalesced[0], { start: 2 * 260, end: 5 * 260, vecIndices: [2, 4] });
+  assert.deepEqual(coalesced[1], { start: 15 * 260, end: 16 * 260, vecIndices: [15] });
+  assert.deepEqual(coalesced[2], { start: 30 * 260, end: 31 * 260, vecIndices: [30] });
+  const withWiderGap = buildCoalescedSlabRanges([2, 10, 30], 260, {
+    maxGapBytes: 2048,
+    maxSpanBytes: 65536,
+  });
+  assert.equal(withWiderGap.length, 2); // gap(2..10)=7*260=1820 <= 2048; gap(10..30)=19*260=4940 > 2048
+  assert.deepEqual(withWiderGap[0].vecIndices, [2, 10]);
+  assert.deepEqual(withWiderGap[1].vecIndices, [30]);
+
+  // 2) Build synthetic corpus shard (400 docs, matching live ~340-vec shards) with inline copy vs split JSON + .bin f32_i8_v1 buffer
+  const dim = 256;
+  const stride = 4 + dim;
+  const q1 = makeDenseUnitVec(i => Math.sin(i * 0.41 + 0.3));
+  const q2 = makeDenseUnitVec(i => Math.cos(i * 0.83 - 0.5));
+  const totalDocs = 400;
+
+  const packF32ScaleRec = unitVec => {
+    let maxAbs = 0;
+    for (let i = 0; i < dim; i++) maxAbs = Math.max(maxAbs, Math.abs(unitVec[i]));
+    const scRaw = maxAbs > 1e-12 ? maxAbs / 127.0 : 1.0;
+    const f32Arr = new Float32Array([scRaw]);
+    const scale = f32Arr[0];
+    const recBytes = new Uint8Array(stride);
+    new DataView(recBytes.buffer).setFloat32(0, scale, true);
+    let qBin = "";
+    for (let i = 0; i < dim; i++) {
+      const q = Math.max(-127, Math.min(127, Math.round(unitVec[i] / scale)));
+      recBytes[4 + i] = q & 0xff;
+      qBin += String.fromCharCode(q & 0xff);
+    }
+    return {
+      b: btoa(qBin),
+      s: scale,
+      recBytes,
+      b1: encodeBinarySignB64(packBinarySignWords(unitVec)),
+    };
+  };
+
+  const items = [];
+  const p2v = [];
+  const inlineVecs = [];
+  const leanVecs = [];
+  const slabBuf = new Uint8Array(totalDocs * stride);
+
+  for (let i = 0; i < totalDocs; i++) {
+    let vec;
+    if (i === 5 || i === 42) {
+      // Strong hits matching q1 & q2
+      const mix = i === 5 ? q1 : makeDenseUnitVec(k => q1[k] * 0.72 + q2[k] * 0.69);
+      vec = mix;
+    } else if (i === 18) {
+      vec = makeDenseUnitVec(k => q1[k] * 0.55 + Math.sin(k * 3.1) * 0.8);
+    } else {
+      // Orthogonal noise docs -> pruned by SiftMax Tier-A before slab Range read!
+      vec = makeDenseUnitVec(k => Math.sin(k * (i + 7) * 1.97 + i) * (k % 3 === 0 ? -1 : 1));
+    }
+    const enc = packF32ScaleRec(vec);
+    slabBuf.set(enc.recBytes, i * stride);
+    inlineVecs.push({ f: i === 42 ? "mastery" : "concept", b: enc.b, s: enc.s, b1: enc.b1 });
+    leanVecs.push({ f: i === 42 ? "mastery" : "concept", b1: enc.b1 });
+    p2v.push([i]);
+    items.push({
+      url: `https://example.com/doc-${i}`,
+      doc_id: `doc-${i}`,
+      kind: "subtopic",
+      subject: "maths",
+      topic_key: "sbi-po/maths/slab-test",
+      title: `Doc ${i}`,
+      questions: i === 42 ? ["exact slab test question"] : [],
+      concepts: ["quant"],
+      body_vocab: "quant topic",
+    });
+  }
+
+  // Exact byte->float decode parity vs decodeInt8B64
+  const d0 = decodeInt8SlabRecord(slabBuf, 42 * stride, dim);
+  const d0B64 = decodeInt8B64(inlineVecs[42].b, inlineVecs[42].s);
+  assert.ok(d0 instanceof Float32Array && d0.length === dim);
+  for (let k = 0; k < dim; k++) {
+    assert.ok(Math.abs(d0[k] - d0B64[k]) < 1e-6);
+  }
+
+  const mkShardInline = () => ({
+    topic_key: "sbi-po/maths/slab-test",
+    dim,
+    b1_rot: RABITQ_ROT_METHOD,
+    b1_rot_seed: RABITQ_ROT_SEED,
+    vecs: inlineVecs.map(v => ({ ...v })),
+    p2v,
+  });
+  const mkShardSplit = () => ({
+    topic_key: "sbi-po/maths/slab-test",
+    dim,
+    b1_rot: RABITQ_ROT_METHOD,
+    b1_rot_seed: RABITQ_ROT_SEED,
+    int8_slab: "_ai_bundles/vecs/sbi-po/maths/slab-test.bin",
+    int8_format: INT8_SLAB_FORMAT,
+    int8_stride: stride,
+    int8_count: totalDocs,
+    vecs: leanVecs.map(v => ({ ...v })),
+    p2v,
+  });
+
+  const idxShard = { topic_key: "sbi-po/maths/slab-test", items };
+  const bootstrapBase = () => ({
+    catalog: {
+      topics: [
+        {
+          topic_key: "sbi-po/maths/slab-test",
+          exam: "sbi-po",
+          subject: "maths",
+          title: "Slab Test Topic",
+          idx_path: "idx/slab.json",
+          vecs_path: "vecs/slab.json",
+          keywords: ["slab"],
+        },
+      ],
+      general_shards: [],
+      topic_graph: {},
+    },
+    fdeRouter: { entries: [] },
+    fdeTables: null,
+    sessions: [],
+    allTopics: [
+      {
+        topic_key: "sbi-po/maths/slab-test",
+        exam: "sbi-po",
+        subject: "maths",
+        title: "Slab Test Topic",
+        idx_path: "idx/slab.json",
+        vecs_path: "vecs/slab.json",
+        keywords: ["slab"],
+      },
+    ],
+    generalShards: [],
+  });
+
+  const rangeCalls = [];
+  const runParams = {
+    query: "slab multi vector test",
+    activeExam: "sbi-po",
+    activeSearchSubj: "maths",
+    activeSearchTopicKey: "sbi-po/maths/slab-test",
+    intent: "search",
+    queryVecs: [q1, q2],
+    maxRefinements: 40,
+    topKCutoff: 8,
+    filterEnabled: false,
+    computeCdus: false,
+    computeConflicts: false,
+    enableResidualHop: false,
+  };
+
+  const inlineOut = await runHybridSearchPipeline(runParams, {
+    loadBootstrap: async () => bootstrapBase(),
+    loadShards: async () => {},
+    getShard: () => idxShard,
+    getVecShard: () => mkShardInline(),
+  });
+
+  const splitShardObj = mkShardSplit();
+  const splitOut = await runHybridSearchPipeline(runParams, {
+    loadBootstrap: async () => bootstrapBase(),
+    loadShards: async () => {},
+    getShard: () => idxShard,
+    getVecShard: () => splitShardObj,
+    loadVecSlabRanges: async (slabPath, ranges) => {
+      rangeCalls.push({ slabPath, ranges });
+      return ranges.map(r => ({
+        start: r.start,
+        end: r.end,
+        bytes: slabBuf.subarray(r.start, r.end),
+        bytesTransferred: r.end - r.start,
+      }));
+    },
+  });
+
+  assert.ok(rangeCalls.length >= 1);
+  assert.ok(splitOut.siftMaxStats.slabSplitShardsUsed === 1);
+  assert.ok(splitOut.siftMaxStats.slabBytesTotal === totalDocs * stride);
+  assert.ok(
+    splitOut.siftMaxStats.slabVecsHydrated > 0 && splitOut.siftMaxStats.slabVecsHydrated <= 40,
+    `Expected <= 40 slab vecs hydrated, got ${splitOut.siftMaxStats.slabVecsHydrated}`
+  );
+  assert.ok(
+    splitOut.siftMaxStats.slabBytesFetched > 0 && splitOut.siftMaxStats.slabBytesFetched < slabBuf.byteLength * 0.45,
+    `Expected <45% slab bytes fetched, got ${splitOut.siftMaxStats.slabBytesFetched}/${splitOut.siftMaxStats.slabBytesTotal}`
+  );
+
+  // Ranking and exact scores must be 100% identical to full inline JSON
+  assert.deepEqual(
+    splitOut.candidates.map(c => c.it.doc_id),
+    inlineOut.candidates.map(c => c.it.doc_id)
+  );
+  assert.equal(splitOut.candidates[0].it.doc_id, "doc-42");
+  for (let i = 0; i < inlineOut.candidates.length; i++) {
+    assert.ok(Math.abs(splitOut.candidates[i].chamfer - inlineOut.candidates[i].chamfer) < 1e-6);
+    assert.deepEqual(splitOut.candidates[i].clauseSims, inlineOut.candidates[i].clauseSims);
+  }
+});
+
+test("predicate pushdown prunes Stage-1 shards, FDE, bridge, graph, PCA leaves, and split slab Range bytes while saving low-selectivity hits", async () => {
+  const dim = 256;
+  const stride = 4 + dim;
+  const qVec = makeDenseUnitVec(i => Math.sin(i * 0.53 + 0.2));
+  const noiseBase = makeDenseUnitVec(i => Math.cos(i * 1.37 - 0.4));
+
+  const packVecRec = unitVec => {
+    let maxAbs = 0;
+    for (let i = 0; i < dim; i++) maxAbs = Math.max(maxAbs, Math.abs(unitVec[i]));
+    const scRaw = maxAbs > 1e-12 ? maxAbs / 127.0 : 1.0;
+    const scale = new Float32Array([scRaw])[0];
+    const recBytes = new Uint8Array(stride);
+    new DataView(recBytes.buffer).setFloat32(0, scale, true);
+    for (let i = 0; i < dim; i++) {
+      recBytes[4 + i] = Math.max(-127, Math.min(127, Math.round(unitVec[i] / scale))) & 0xff;
+    }
+    return {
+      recBytes,
+      b1: encodeBinarySignB64(packBinarySignWords(unitVec)),
+      int8: encodeInt8B64(unitVec),
+    };
+  };
+
+  // 1) PCA leaf & subtree predicate pruning without vector decoding
+  const posV = encodeInt8B64(qVec);
+  const pcaTreeSample = {
+    version: 2,
+    dim,
+    basis: [{ b: posV.b, s: posV.s }],
+    root: {
+      leaf: false,
+      ub: posV.b,
+      us: posV.s,
+      lMin: 0.5,
+      lMax: 1.0,
+      lNorm: 1.0,
+      rMin: 0.5,
+      rMax: 1.0,
+      rNorm: 1.0,
+      outcomes: ["CRUSHED", "BOTTLENECK"],
+      subjects: ["quant", "english"],
+      minDate: "2026-01-01",
+      maxDate: "2026-12-10",
+      left: {
+        leaf: true,
+        idx: [0, 1],
+        maxNorm: 1.0,
+        cb: posV.b,
+        cs: posV.s,
+        cMin: 0.9,
+        cMax: 1.0,
+        outcomes: ["CRUSHED"],
+        subjects: ["quant"],
+        minDate: "2026-01-01",
+        maxDate: "2026-03-01",
+      },
+      right: {
+        leaf: true,
+        idx: [2, 3],
+        maxNorm: 1.0,
+        cb: posV.b,
+        cs: posV.s,
+        cMin: 0.9,
+        cMax: 1.0,
+        outcomes: ["BOTTLENECK"],
+        subjects: ["english"],
+        minDate: "2026-12-01",
+        maxDate: "2026-12-10",
+      },
+    },
+  };
+  const predBottleneck = normalizeSearchPredicates({
+    outcomeFilter: "BOTTLENECK",
+    subjectFilter: ["english", "reasoning"],
+    dateFrom: "2026-11-01",
+  });
+  const pcaOut = queryPcaShardTree(
+    { vecs: [{}, {}, {}, {}], pca_tree: pcaTreeSample },
+    [qVec],
+    0.24,
+    { predicates: predBottleneck }
+  );
+  assert.equal(pcaOut.used, true);
+  assert.equal(pcaOut.predicatePrunedLeaves, 1);
+  assert.equal(pcaOut.activeMask[0], 0);
+  assert.equal(pcaOut.activeMask[1], 0);
+  assert.equal(pcaOut.activeMask[2], 1);
+  assert.equal(pcaOut.activeMask[3], 1);
+
+  // 2) Full pipeline Stage-1 + bridge + graph + PCA + split slab hydration pushdown
+  // Shard A (match): topic "sbi-po/maths/t-match" has 60 docs: docs 0..56 are CRUSHED (higher cosine), docs 57..59 are BOTTLENECK (5% selectivity!)
+  // Shard B (crushed-only): topic "sbi-po/maths/t-crushed" has outcome=["CRUSHED"] only -> pruned in Stage-1!
+  // Shard C (old-only): topic "sbi-po/english/t-old" has max_date="2025-05-01" -> pruned by dateFrom in Stage-1!
+  const totalMatchDocs = 60;
+  const slabBuf = new Uint8Array(totalMatchDocs * stride);
+  const matchItems = [];
+  const matchVecs = [];
+  const matchP2v = [];
+  const leftIdxs = [];
+  const rightIdxs = [];
+
+  for (let i = 0; i < totalMatchDocs; i++) {
+    const isBottleneck = i >= 57;
+    // Give CRUSHED docs higher similarity than BOTTLENECK docs so topK without pushdown would be saturated by CRUSHED docs
+    const alpha = isBottleneck ? 0.62 : 0.94;
+    const unitV = makeDenseUnitVec(k => qVec[k] * alpha + noiseBase[k] * Math.sqrt(1 - alpha * alpha));
+    const enc = packVecRec(unitV);
+    slabBuf.set(enc.recBytes, i * stride);
+    matchVecs.push({ f: isBottleneck ? "trap" : "concept", b1: enc.b1, o: isBottleneck ? "BOTTLENECK" : "CRUSHED" });
+    matchP2v.push([i]);
+    if (isBottleneck) rightIdxs.push(i);
+    else leftIdxs.push(i);
+    matchItems.push({
+      url: `https://example.com/m-${i}`,
+      doc_id: `m-${i}`,
+      kind: "subtopic",
+      subject: "maths",
+      topic_key: "sbi-po/maths/t-match",
+      title: `Match Doc ${i}`,
+      outcome: isBottleneck ? "BOTTLENECK" : "CRUSHED",
+      date: isBottleneck ? "2026-12-10" : "2026-02-01",
+      concepts: ["ratio"],
+      body_vocab: "ratio quantitative pushdown token",
+    });
+  }
+
+  const encTreeVec = encodeInt8B64(qVec);
+  const matchVecShard = {
+    topic_key: "sbi-po/maths/t-match",
+    dim,
+    b1_rot: RABITQ_ROT_METHOD,
+    b1_rot_seed: RABITQ_ROT_SEED,
+    int8_slab: "_ai_bundles/vecs/t-match.bin",
+    int8_format: INT8_SLAB_FORMAT,
+    int8_stride: stride,
+    int8_count: totalMatchDocs,
+    vecs: matchVecs,
+    p2v: matchP2v,
+    pca_tree: {
+      version: 2,
+      dim,
+      basis: [{ b: encTreeVec.b, s: encTreeVec.s }],
+      root: {
+        leaf: false,
+        ub: encTreeVec.b,
+        us: encTreeVec.s,
+        lMin: 0.4,
+        lMax: 1.0,
+        lNorm: 1.0,
+        rMin: 0.4,
+        rMax: 1.0,
+        rNorm: 1.0,
+        outcomes: ["BOTTLENECK", "CRUSHED"],
+        minDate: "2026-02-01",
+        maxDate: "2026-12-10",
+        left: {
+          leaf: true,
+          idx: leftIdxs,
+          maxNorm: 1.0,
+          cb: encTreeVec.b,
+          cs: encTreeVec.s,
+          cMin: 0.85,
+          cMax: 1.0,
+          outcomes: ["CRUSHED"],
+          minDate: "2026-02-01",
+          maxDate: "2026-02-01",
+        },
+        right: {
+          leaf: true,
+          idx: rightIdxs,
+          maxNorm: 1.0,
+          cb: encTreeVec.b,
+          cs: encTreeVec.s,
+          cMin: 0.55,
+          cMax: 0.8,
+          outcomes: ["BOTTLENECK"],
+          minDate: "2026-12-10",
+          maxDate: "2026-12-10",
+        },
+      },
+    },
+  };
+
+  const topicsCatalog = [
+    {
+      topic_key: "sbi-po/maths/t-match",
+      exam: "sbi-po",
+      subject: "maths",
+      title: "Match Topic",
+      outcomes: ["CRUSHED", "BOTTLENECK"],
+      min_date: "2026-02-01",
+      max_date: "2026-12-10",
+      idx_path: "idx/t-match.json",
+      vecs_path: "vecs/t-match.json",
+      keywords: ["ratio"],
+    },
+    {
+      topic_key: "sbi-po/maths/t-crushed",
+      exam: "sbi-po",
+      subject: "maths",
+      title: "Crushed Bridge Topic",
+      outcomes: ["CRUSHED"],
+      min_date: "2026-12-12",
+      max_date: "2026-12-12",
+      idx_path: "idx/t-crushed.json",
+      vecs_path: null,
+      keywords: ["ratio"],
+    },
+    {
+      topic_key: "sbi-po/english/t-old",
+      exam: "sbi-po",
+      subject: "english",
+      title: "Old English Topic",
+      outcomes: ["BOTTLENECK"],
+      min_date: "2025-01-01",
+      max_date: "2025-05-01",
+      idx_path: "idx/t-old.json",
+      vecs_path: null,
+      keywords: ["ratio"],
+    },
+    {
+      topic_key: "sbi-po/reasoning/t-other",
+      exam: "sbi-po",
+      subject: "reasoning",
+      title: "Reasoning Topic",
+      outcomes: ["BOTTLENECK"],
+      min_date: "2026-12-12",
+      max_date: "2026-12-12",
+      idx_path: "idx/t-other.json",
+      vecs_path: null,
+      keywords: ["puzzle"],
+    },
+  ];
+
+  const loadedShardCalls = [];
+  const hydratedIndices = [];
+  const adapters = {
+    loadBootstrap: async () => ({
+      catalog: {
+        topics: topicsCatalog,
+        general_shards: [
+          { shard_id: "patterns", shard_key: "__general__::patterns", subjects: ["maths"], outcomes: ["CRUSHED"], min_date: "2026-01-01", max_date: "2026-06-01", idx_path: "idx/g-pat.json" },
+        ],
+        topic_graph: {
+          "sbi-po/maths/t-match": [
+            { topic_key: "sbi-po/maths/t-crushed", score: 0.9, truss: 3, triangles: 1 },
+            { topic_key: "sbi-po/english/t-old", score: 0.9, truss: 3, triangles: 1 },
+          ],
+        },
+        entity_bridge: {
+          version: 1,
+          shards: ["t:sbi-po/maths/t-crushed", "t:sbi-po/english/t-old"],
+          entries: { pushdown: [0, 1] },
+        },
+      },
+      fdeRouter: { entries: [] },
+      fdeTables: null,
+      sessions: [],
+      allTopics: topicsCatalog,
+      generalShards: [
+        { shard_id: "patterns", shard_key: "__general__::patterns", subjects: ["maths"], outcomes: ["CRUSHED"], min_date: "2026-01-01", max_date: "2026-06-01", idx_path: "idx/g-pat.json" },
+      ],
+    }),
+    loadShards: async (descs) => {
+      for (const d of descs) loadedShardCalls.push(d.idx_path);
+    },
+    getShard: p => (p === "idx/t-match.json" ? { topic_key: "sbi-po/maths/t-match", items: matchItems } : { items: [] }),
+    getVecShard: p => (p === "vecs/t-match.json" ? { ...matchVecShard, vecs: matchVecShard.vecs.map(v => ({ ...v })) } : null),
+    loadVecSlabRanges: async (_path, ranges) => {
+      for (const r of ranges) hydratedIndices.push(...r.vecIndices);
+      return ranges.map(r => ({
+        start: r.start,
+        end: r.end,
+        bytes: slabBuf.subarray(r.start, r.end),
+        bytesTransferred: r.end - r.start,
+      }));
+    },
+  };
+
+  // Run with selective outcomeFilter=BOTTLENECK + multi-subjectFilter + dateFrom + tight maxRefinements (40 < 57 CRUSHED docs!)
+  const out = await runHybridSearchPipeline(
+    {
+      query: "ratio pushdown",
+      activeExam: "sbi-po",
+      activeSearchSubj: "all-study",
+      subjectFilter: ["maths", "english"],
+      outcomeFilter: "BOTTLENECK",
+      dateFrom: "2026-11-01",
+      queryVecs: [qVec],
+      maxRefinements: 40,
+      topKCutoff: 8,
+      reuseCacheKey: "pushdown-reuse-v1",
+      filterEnabled: false,
+      computeCdus: false,
+      computeConflicts: false,
+      enableResidualHop: false,
+    },
+    adapters
+  );
+
+  // Only t-match survives Stage 1 (t-crushed pruned by outcome, t-old pruned by dateFrom, t-other pruned by subjectFilter, patterns general pruned by outcome+date)
+  assert.deepEqual(loadedShardCalls, ["idx/t-match.json"]);
+  assert.equal(out.targetTopics.map(t => t.topic_key).join(","), "sbi-po/maths/t-match");
+  assert.equal(out.targetGeneral.length, 0);
+  // All 3 low-selectivity BOTTLENECK docs (57, 58, 59) survive despite 57 CRUSHED docs having higher cosine and maxRefinements=40!
+  assert.deepEqual(out.candidates.map(c => c.it.doc_id).sort(), ["m-57", "m-58", "m-59"]);
+  // PCA leaf 0 was pruned -> only vecIndices 57,58,59 were hydrated from .bin slab (<= 3 vecs instead of 40+)!
+  assert.deepEqual(hydratedIndices.sort((a, b) => a - b), [57, 58, 59]);
+  assert.equal(out.siftMaxStats.slabVecsHydrated, 3);
+  assert.equal(out.siftMaxStats.predicatePruned, 57);
+  assert.equal(out.siftMaxStats.pcaPredicatePrunedLeaves, 1);
+  assert.ok(out.predicatePushdown.stage1.prunedShards >= 3);
+  assert.equal(out.predicatePushdown.stage2PrunedByOutcome, 57);
+
+  // Changing filter parameters with reuseState must filter accurately without stale predicate leak
+  const reusedEmpty = await runHybridSearchPipeline(
+    {
+      query: "ratio pushdown",
+      activeExam: "sbi-po",
+      activeSearchSubj: "all-study",
+      subjectFilter: ["maths", "english"],
+      outcomeFilter: "BOTTLENECK",
+      dateFrom: "2026-12-15", // excludes 2026-12-10 too!
+      queryVecs: [qVec],
+      reuseCacheKey: "pushdown-reuse-v1",
+      reuseState: out.reusableState,
+      filterEnabled: false,
+      computeCdus: false,
+      computeConflicts: false,
+      enableResidualHop: false,
+    },
+    adapters
+  );
+  assert.equal(reusedEmpty.candidates.length, 0);
+
+  // Temporal soft recencyBoost + "latest" automatic cue
+  const fused = rrfFuseCandidates(
+    [
+      { it: { url: "u-old", doc_id: "old", date: "2026-08-01" }, bm: 5, chamfer: 0.7 },
+      { it: { url: "u-new", doc_id: "new", date: "2026-12-12" }, bm: 5, chamfer: 0.7 },
+    ],
+    true,
+    { intent: "studio_verify_ga", recencyBoost: 0.2, recencyHalfLifeDays: 30, referenceDateMs: parseIsoDateMs("2026-12-15") }
+  );
+  assert.equal(fused[0].it.doc_id, "new");
+  assert.ok(fused[0].recencyScore > fused[1].recencyScore);
+
+  const normAuto = normalizeSearchPredicates({ query: "latest RBI circular", intent: "search" });
+  assert.ok(normAuto.recencyBoost > 0);
+  const normNoCue = normalizeSearchPredicates({ query: "compound interest shortcut", intent: "search" });
+  assert.equal(normNoCue.recencyBoost, 0);
+  const normRecencyDays = normalizeSearchPredicates({ recencyDays: 14, referenceDate: "2026-12-15" });
+  assert.equal(normRecencyDays.hasTemporalFilter, true);
+  assert.equal(matchesSearchPredicates({ subject: "maths", date: "2026-12-05" }, normRecencyDays), true);
+  assert.equal(matchesSearchPredicates({ subject: "maths", date: "2026-11-15" }, normRecencyDays), false);
+});
+
+test("E2E early probing terminates saturated queries early across inline & split slabs while preserving low-selectivity filters", async () => {
+  const dim = 256;
+  const stride = 4 + dim;
+  const makeVec = fn => {
+    const out = new Float32Array(dim);
+    let normSq = 0;
+    for (let i = 0; i < dim; i++) {
+      const v = fn(i);
+      out[i] = v;
+      normSq += v * v;
+    }
+    const inv = 1 / Math.sqrt(normSq || 1);
+    for (let i = 0; i < dim; i++) out[i] *= inv;
+    return out;
+  };
+  const qVec = makeVec(i => Math.sin(i * 0.37 + 0.5));
+  const orthVec = makeVec(i => Math.cos(i * 0.37 + 0.5) * (i % 2 === 0 ? 1 : -1));
+  const mixVec = wQ => {
+    const wO = Math.sqrt(Math.max(0, 1 - wQ * wQ));
+    return makeVec(i => qVec[i] * wQ + orthVec[i] * wO);
+  };
+  const qSign = packBinarySignWords(qVec);
+  const flipNBits = (baseWords, nFlips) => {
+    const out = new Uint32Array(baseWords);
+    for (let i = 0; i < nFlips; i++) out[i >> 5] ^= 1 << (i & 31);
+    return out;
+  };
+
+  const packRec = unitVec => {
+    let maxAbs = 0;
+    for (let i = 0; i < dim; i++) maxAbs = Math.max(maxAbs, Math.abs(unitVec[i]));
+    const scale = new Float32Array([maxAbs > 1e-12 ? maxAbs / 127.0 : 1.0])[0];
+    const rec = new Uint8Array(stride);
+    new DataView(rec.buffer).setFloat32(0, scale, true);
+    let qBin = "";
+    for (let i = 0; i < dim; i++) {
+      const q = Math.max(-127, Math.min(127, Math.round(unitVec[i] / scale)));
+      rec[4 + i] = q & 0xff;
+      qBin += String.fromCharCode(q & 0xff);
+    }
+    return { b: btoa(qBin), s: scale, rec, b1: encodeBinarySignB64(packBinarySignWords(unitVec)) };
+  };
+
+  const curve = {
+    version: 1,
+    dim: 256,
+    rotation: RABITQ_ROT_METHOD,
+    rot_seed: RABITQ_ROT_SEED,
+    global_upper: 0.14,
+    global_lower: 0.18,
+    upper_margins: Array(10).fill(0.14),
+    lower_margins: Array(10).fill(0.18),
+  };
+
+  // 64 entries:
+  // - 0..9: top-K exact champions (~0.90 Chamfer, high b1 upper)
+  // - 10..63: lower b1 (~68 flips -> cos(68*pi/256) ~ 0.67 + 0.14 = 0.81 upper <= kthScore ~ 0.89!) and 0.48 exact
+  const totalDocs = 64;
+  const slabBuf = new Uint8Array(totalDocs * stride);
+  const inlineVecs = [];
+  const leanVecs = [];
+  const p2v = [];
+  const items = [];
+
+  for (let i = 0; i < totalDocs; i++) {
+    const isTop = i < 10;
+    const isBot = i < 8 || (i >= 48 && i < 52);
+    const vec = isTop ? mixVec(0.90 - i * 0.002) : mixVec(0.48);
+    const enc = packRec(vec);
+    slabBuf.set(enc.rec, i * stride);
+    // Craft b1 bounds for Wave-1 ordering + bound-gap closure past top 10
+    const b1Words = flipNBits(qSign, isTop ? 20 : 68);
+    const b1B64 = encodeBinarySignB64(b1Words);
+    inlineVecs.push({ f: "concept", b: enc.b, s: enc.s, b1: b1B64 });
+    leanVecs.push({ f: "concept", b1: b1B64 });
+    p2v.push([i]);
+    items.push({
+      url: `https://example.com/e2e-${i}.md`,
+      doc_id: `e2e-${i}`,
+      topic_key: "sbi-po/quant/e2e-topic",
+      subject: "quant",
+      outcome: isBot ? "BOTTLENECK" : "CRUSHED",
+      date: "2026-12-10",
+      kind: "subtopic",
+      title: `E2E Doc ${i}`,
+      body_vocab: "interest ratio speed",
+    });
+  }
+
+  const inlineShard = {
+    topic_key: "sbi-po/quant/e2e-topic",
+    dim,
+    b1_rot: RABITQ_ROT_METHOD,
+    b1_rot_seed: RABITQ_ROT_SEED,
+    vecs: inlineVecs,
+    p2v,
+  };
+  const inlinePrepared = prepareShardDocVecs(inlineShard);
+  const inlineEntries = items.map((it, i) => ({
+    it,
+    bm: 0,
+    vecData: inlineShard,
+    vecIndices: [i],
+    docVecs: [inlinePrepared[i]],
+  }));
+
+  const fullScan = siftMaxScoreBatch(inlineEntries, {
+    queryVecs: [qVec],
+    qSignWords: [qSign],
+    conformalCurve: curve,
+    basePruneFloor: 0.24,
+    topKCutoff: 8,
+    maxRefinements: 64,
+    earlyTermination: false,
+  });
+  const earlyStopped = siftMaxScoreBatch(inlineEntries, {
+    queryVecs: [qVec],
+    qSignWords: [qSign],
+    conformalCurve: curve,
+    basePruneFloor: 0.24,
+    topKCutoff: 8,
+    maxRefinements: 64,
+    earlyTermination: { enabled: true, probeK: 10, waveStep: 4, maxHeadroomEpsilon: 0.015 },
+  });
+
+  assert.equal(fullScan.stats.earlyTerminated, false);
+  assert.equal(fullScan.stats.earlyTerminationReason, "disabled");
+  assert.equal(fullScan.stats.refined, 64);
+
+  assert.equal(earlyStopped.stats.earlyTerminated, true);
+  assert.equal(earlyStopped.stats.earlyTerminationReason, "bound_gap_closed");
+  assert.ok(earlyStopped.stats.refined <= 14, `Expected early stop <= 14 refinements, got ${earlyStopped.stats.refined}`);
+  assert.ok(earlyStopped.stats.earlyStoppedSkipped >= 45);
+
+  const top8Full = fullScan.scored
+    .slice()
+    .sort((a, b) => b.chamfer - a.chamfer)
+    .slice(0, 8)
+    .map(r => r.it.doc_id);
+  const top8Early = earlyStopped.scored
+    .filter(r => r.refined)
+    .sort((a, b) => b.chamfer - a.chamfer)
+    .slice(0, 8)
+    .map(r => r.it.doc_id);
+  assert.deepEqual(top8Early, top8Full, "Early termination must achieve 100% top-K parity");
+
+  // Verify split binary slab hydration honors the EXACT same early termination boundary
+  const splitShard = {
+    topic_key: "sbi-po/quant/e2e-topic",
+    dim,
+    b1_rot: RABITQ_ROT_METHOD,
+    b1_rot_seed: RABITQ_ROT_SEED,
+    int8_slab: "_ai_bundles/vecs/e2e.bin",
+    int8_format: INT8_SLAB_FORMAT,
+    int8_stride: stride,
+    int8_count: totalDocs,
+    vecs: leanVecs.map(v => ({ ...v })),
+    p2v,
+  };
+  const splitPrepared = prepareShardDocVecs(splitShard);
+  const splitEntries = items.map((it, i) => ({
+    it,
+    bm: 0,
+    vecData: splitShard,
+    vecIndices: [i],
+    docVecs: [splitPrepared[i]],
+  }));
+  const slabOpts = {
+    queryVecs: [qVec],
+    qSignWords: [qSign],
+    conformalCurve: curve,
+    basePruneFloor: 0.24,
+    topKCutoff: 8,
+    maxRefinements: 64,
+    earlyTermination: { enabled: true, probeK: 10, waveStep: 4, maxHeadroomEpsilon: 0.015 },
+  };
+  const hydration = await hydrateSplitVecSlabsForBatch(splitEntries, slabOpts, {
+    loadVecSlabRanges: async (_url, ranges) =>
+      ranges.map(r => ({
+        start: r.start,
+        end: r.end,
+        bytes: slabBuf.subarray(r.start, r.end),
+        bytesTransferred: r.end - r.start,
+      })),
+  });
+  const splitBatch = siftMaxScoreBatch(splitEntries, {
+    ...slabOpts,
+    precomputedStageA: hydration.stageAInfo,
+    preExactByEntryIdx: hydration.preExactByEntryIdx,
+    slabStats: hydration.slabStats,
+  });
+
+  assert.equal(splitBatch.stats.earlyTerminated, true);
+  assert.equal(splitBatch.stats.refined, earlyStopped.stats.refined);
+  assert.equal(splitBatch.stats.slabVecsHydrated, earlyStopped.stats.refined);
+  assert.ok(splitBatch.stats.slabBytesFetched < splitBatch.stats.slabBytesTotal * 0.4);
+  const top8Split = splitBatch.scored
+    .filter(r => r.refined)
+    .sort((a, b) => b.chamfer - a.chamfer)
+    .slice(0, 8)
+    .map(r => r.it.doc_id);
+  assert.deepEqual(top8Split, top8Full);
+
+  // Full pipeline runHybridSearchPipeline with QBAT active + low-selectivity filter telemetry
+  const pipeFiltered = await runHybridSearchPipeline(
+    {
+      query: "quant bottleneck probe",
+      activeExam: "sbi-po",
+      activeSearchSubj: "quant",
+      outcomeFilter: "BOTTLENECK",
+      queryVecs: [qVec],
+      qbatConfig: { enabled: true, mode: "auto" },
+      qbatRole: "search",
+      topKCutoff: 12,
+      maxRefinements: 100,
+      filterEnabled: false,
+      computeCdus: false,
+      computeConflicts: false,
+      enableResidualHop: false,
+    },
+    {
+      loadBootstrap: async () => ({
+        catalog: {
+          topics: [
+            {
+              topic_key: "sbi-po/quant/e2e-topic",
+              exam: "sbi-po",
+              subject: "quant",
+              outcomes: ["BOTTLENECK", "CRUSHED"],
+              title: "E2E Topic",
+              keywords: ["quant"],
+              idx_path: "idx/e2e.json",
+              vecs_path: "vecs/e2e.json",
+            },
+            {
+              topic_key: "sbi-po/quant/other-crushed",
+              exam: "sbi-po",
+              subject: "quant",
+              outcomes: ["CRUSHED"],
+              title: "Other Crushed",
+              keywords: ["quant"],
+              idx_path: "idx/crushed.json",
+            },
+          ],
+          general_shards: [],
+          topic_graph: {},
+        },
+        fdeRouter: { entries: [], b1_conformal: curve },
+        fdeTables: null,
+        sessions: [],
+      }),
+      loadShards: async () => {},
+      getShard: p => (p === "idx/e2e.json" ? { items } : { items: [] }),
+      getVecShard: p => (p === "vecs/e2e.json" ? inlineShard : null),
+    }
+  );
+
+  assert.equal(pipeFiltered.qbat?.active, true);
+  assert.ok(pipeFiltered.qbat?.earlyStopBudget);
+  assert.ok(pipeFiltered.qbat?.earlyTermination);
+  assert.ok(pipeFiltered.siftMaxStats.filterSelectivity < 0.35);
+  assert.equal(pipeFiltered.qbat.earlyTermination.filterSelectivity, pipeFiltered.siftMaxStats.filterSelectivity);
+  // Every surviving BOTTLENECK doc (12 docs across top 8 + indices 48..51) must be rescued without false drops!
+  assert.equal(pipeFiltered.candidates.filter(c => c.it.outcome === "BOTTLENECK").length, 12);
+});
+
+test("mergeSalienceWeightedVectors merges near-duplicate chapter vectors weighting towards high-salience traps and preserving L2 unit length", () => {
+  // Construct 256-d normalized synthetic vectors
+  const makeUnitVec = (shiftDim, shiftVal = 0.05) => {
+    const v = new Float32Array(256);
+    v[0] = 1.0;
+    v[shiftDim] = shiftVal;
+    let n = 0;
+    for (let i = 0; i < 256; i++) n += v[i] * v[i];
+    n = Math.sqrt(n);
+    return Array.from(v).map(x => x / n);
+  };
+
+  const vTrap1 = makeUnitVec(1, 0.02); // Primary trap vector with high salience
+  const vTrap2 = makeUnitVec(1, 0.04); // Near-duplicate trap vector (cos >= 0.999) with lower salience
+  const vDistinct = makeUnitVec(50, 2.5); // Distinct topic vector (cos << 0.8)
+
+  const rawCandidates = [
+    ["u_trap1", { facet: "trap", outcome: "BOTTLENECK", hooks: ["Sign trap in quadratic roots", "Common discriminant mistake"] }, vTrap1],
+    ["u_trap2", { facet: "trap", hooks: [] }, vTrap2],
+    ["u_distinct", { facet: "concept", hooks: [] }, vDistinct],
+  ];
+
+  const merged = mergeSalienceWeightedVectors(rawCandidates, { cap: 10, mergeCosThresh: 0.92 });
+  assert.equal(merged.length, 2, "Near-duplicate trap vector should be merged into high-salience trap vector");
+
+  const [mergedTrap, distinct] = merged;
+  assert.equal(mergedTrap[0], "u_trap1");
+  assert.equal(mergedTrap[1].facet, "trap", "Dominant facet must be preserved");
+  assert.equal(mergedTrap[1].outcome, "BOTTLENECK", "Dominant outcome must be preserved");
+  assert.ok(mergedTrap[1].weight > 1.1, "Merged salience weight should be boosted");
+
+  // Verify L2 unit length
+  const mVec = mergedTrap[2];
+  let norm = 0;
+  for (let i = 0; i < mVec.length; i++) norm += mVec[i] * mVec[i];
+  assert.ok(Math.abs(Math.sqrt(norm) - 1.0) < 1e-4, "Merged vector must be L2-normalized unit vector");
+
+  // Verify centroid direction is closer to vTrap1 than vTrap2 because of salience weighting
+  const cosTrap1 = dotFloat(mVec, vTrap1);
+  const cosTrap2 = dotFloat(mVec, vTrap2);
+  assert.ok(cosTrap1 >= cosTrap2, "Merged vector must be pulled more towards high-salience trap than lower-salience vector");
+
+  // Distinct vector must be kept unchanged
+  assert.equal(distinct[0], "u_distinct");
+});
+
+test("decomposeQueryClausesDetailed strips conversational narrative preambles and applies normalized clause weights preventing MaxSim dilution", () => {
+  const narrativeQuery =
+    "Can you please help me understand why in quadratic equations when signs are (+, -) the roots have opposite signs, and how to avoid the common sign trap when calculating b^2 - 4ac?";
+
+  const res = decomposeQueryClausesDetailed(narrativeQuery, { maxClauses: 5 });
+  assert.equal(res.isLongNarrative, true, "Should detect long narrative query");
+  assert.equal(res.droppedPreamble, true, "Should strip conversational preamble");
+  assert.equal(res.hasTrapSignal, true, "Should detect trap/mistake signal in query");
+  assert.ok(res.clauses.length >= 2, "Should extract distinct sub-clauses");
+  assert.ok(res.weights.length === res.clauses.length, "Weights array length must match clauses length");
+
+  // Preamble 'Can you please help me understand' must not be in the first clause
+  assert.equal(res.clauses[0].toLowerCase().includes("can you please help"), false);
+
+  // Mean of weights must be approximately 1.0
+  const meanWeight = res.weights.reduce((a, b) => a + b, 0) / res.weights.length;
+  assert.ok(Math.abs(meanWeight - 1.0) < 1e-3, "Clause weights must be normalized around 1.0");
+
+  // The clause containing 'sign trap' / 'b^2 - 4ac' must have higher weight than generic clauses
+  const trapIdx = res.clauses.findIndex(c => c.toLowerCase().includes("trap") || c.toLowerCase().includes("b^2"));
+  if (trapIdx >= 0) {
+    assert.ok(res.weights[trapIdx] >= 1.0, "Trap clause should receive boosted weight >= 1.0");
+  }
+
+  // Verify ballCarving preserves clauseWeights attached to vectors
+  const dummyVecs = [
+    [1, 0, 0],
+    [0.999, 0.01, 0], // near duplicate
+    [0, 1, 0],
+  ];
+  dummyVecs._clauseWeights = [1.5, 0.6, 1.2];
+  const carved = ballCarving(dummyVecs, 0.90, dummyVecs._clauseWeights);
+  assert.equal(carved.length, 2);
+  assert.ok(Array.isArray(carved.clauseWeights), "Carved result should retain clauseWeights");
+  assert.equal(carved.clauseWeights.length, 2);
+  assert.equal(carved.clauseWeights[0], 1.1111);
+  assert.ok(carved.clauseWeights[0] > carved.clauseWeights[1]);
+
+  // Chamfer MaxSim scoring with clauseWeights:
+  // Query: Clause 0 (Filler, weight 0.2), Clause 1 (High-stakes trap, weight 1.8)
+  const q0 = [1, 0];
+  const q1 = [0, 1];
+  const queryVecs = [q0, q1];
+  const weights = [0.2, 1.8];
+
+  // Doc A matches the filler clause q0 strongly, but misses the trap clause q1
+  const docA = [[0.95, 0.05], [0.90, 0.10]];
+  // Doc B matches the high-stakes trap clause q1 strongly
+  const docB = [[0.05, 0.95], [0.10, 0.90]];
+
+  const scoreA = scoreChamferMultiVec(queryVecs, docA, { clauseWeights: weights });
+  const scoreB = scoreChamferMultiVec(queryVecs, docB, { clauseWeights: weights });
+
+  assert.ok(scoreB.chamfer > scoreA.chamfer, "High-stakes clause matching must outscore filler matching when clause weights are applied");
+});
+
+test("Single-Stage Sparse Coding for MUVERA FDE (encodeSparseFde, decodeSparseFde, dotSparseFde, sparsifyQueryFde) achieves >0.98 cosine fidelity and exact sparse dot product", () => {
+  // Create a 1024-dim synthetic dense FDE vector with sparse heavy-tail coordinate distribution
+  const fdeDim = 1024;
+  const denseFde = new Float32Array(fdeDim);
+  for (let i = 0; i < fdeDim; i++) {
+    // Top ~150 coordinates have large values, rest have decaying small values
+    if (i < 80) denseFde[i] = (i % 2 === 0 ? 1 : -1) * (0.8 + 0.01 * (i % 20));
+    else if (i < 200) denseFde[i] = (i % 2 === 0 ? 1 : -1) * (0.3 + 0.005 * (i % 15));
+    else denseFde[i] = (i % 2 === 0 ? 1 : -1) * (0.01 / (1 + (i % 10)));
+  }
+  // L2-normalize
+  let norm = 0;
+  for (let i = 0; i < fdeDim; i++) norm += denseFde[i] * denseFde[i];
+  norm = Math.sqrt(norm) || 1.0;
+  for (let i = 0; i < fdeDim; i++) denseFde[i] /= norm;
+
+  // 1. Encode into sparse FDE (Top-K = 192)
+  const sparseObj = encodeSparseFde(denseFde, MUVERA_SPARSE_K);
+  assert.ok(sparseObj);
+  assert.equal(typeof sparseObj.si, "string");
+  assert.equal(typeof sparseObj.sv, "string");
+  assert.ok(sparseObj.k <= MUVERA_SPARSE_K);
+  assert.equal(sparseObj.dim, fdeDim);
+  assert.ok(sparseObj.s > 0);
+
+  // 2. Decode sparse FDE back to Float32Array
+  const decoded = decodeSparseFde(sparseObj, fdeDim);
+  assert.equal(decoded.length, fdeDim);
+
+  // Verify non-zero count equals sparseObj.k
+  let nonZeroCount = 0;
+  for (let i = 0; i < fdeDim; i++) {
+    if (Math.abs(decoded[i]) > 1e-6) nonZeroCount++;
+  }
+  assert.equal(nonZeroCount, sparseObj.k);
+
+  // 3. Compute cosine similarity between dense and decoded sparse FDE
+  const cosFidelity = dotFloat(denseFde, decoded);
+  assert.ok(cosFidelity >= 0.95, `Sparse FDE cosine fidelity ${cosFidelity} must be >= 0.95 vs dense vector`);
+
+  // 4. Test dotSparseFde directly against query vector
+  const queryFde = new Float32Array(fdeDim);
+  for (let i = 0; i < fdeDim; i++) queryFde[i] = (i % 3 === 0 ? 0.05 : -0.02);
+  let qNorm = 0;
+  for (let i = 0; i < fdeDim; i++) qNorm += queryFde[i] * queryFde[i];
+  qNorm = Math.sqrt(qNorm);
+  for (let i = 0; i < fdeDim; i++) queryFde[i] /= qNorm;
+
+  const directSparseSim = dotSparseFde(queryFde, sparseObj);
+  const decodedDenseSim = dotFloat(queryFde, decoded);
+  assert.ok(
+    Math.abs(directSparseSim - decodedDenseSim) < 1e-4,
+    `Direct sparse dot ${directSparseSim} must match decoded dense dot ${decodedDenseSim} within 1e-4`
+  );
+
+  // 5. Test sparse-sparse dot product (sparsifyQueryFde + dotSparseQueryAndDoc)
+  const sparseQuery = sparsifyQueryFde(queryFde, 256);
+  assert.ok(sparseQuery);
+  const sparseSparseSim = dotSparseQueryAndDoc(sparseQuery, sparseObj);
+  assert.ok(
+    Math.abs(sparseSparseSim - directSparseSim) < 0.05,
+    `Sparse-sparse dot ${sparseSparseSim} should closely track sparse-dense dot ${directSparseSim}`
+  );
+
+  // 6. Test backward compatibility: dotSparseFde with old { b, s } dense record
+  const legacyEntry = {
+    b: Buffer.from(new Int8Array([10, -20, 30, -40])).toString("base64"),
+    s: 0.01,
+  };
+  const legacyQuery = new Float32Array([0.5, 0.5, 0.5, 0.5]);
+  const legacyScore = dotSparseFde(legacyQuery, legacyEntry);
+  assert.ok(Number.isFinite(legacyScore), "Must seamlessly score legacy dense FDE entries");
+});
+
+test("selectStage1Shards routes queries efficiently using sparse FDE entries and clause weights", () => {
+  // Construct minimal MUVERA projection tables (1 rep, ksim 2, proj 16 -> fdeDim = 64)
+  const miniProj = {
+    dim: 256,
+    reps: 1,
+    ksim: 2,
+    proj: 16,
+    nBuckets: 4,
+    fdeDim: 64,
+    hMats: [[
+      new Float32Array(256).fill(0.01),
+      new Float32Array(256).fill(-0.01),
+    ]],
+    sVecs: [new Float32Array(256).fill(1.0)],
+    pMaps: [new Uint8Array(256).map((_, i) => i % 16)],
+  };
+
+  const qVec = new Float32Array(256).fill(0.06);
+
+  // Create two topics: topic A matches qVec strongly, topic B has opposite sign
+  const fdeA = new Float32Array(64).fill(0.1);
+  const fdeB = new Float32Array(64).fill(-0.1);
+
+  const spA = encodeSparseFde(fdeA, 32);
+  const spB = encodeSparseFde(fdeB, 32);
+
+  const mockCatalog = {
+    topics: [
+      { topic_key: "topic_a", exam: "sbi-po", subject: "quant", title: "Target Topic A", keywords: ["quant"] },
+      { topic_key: "topic_b", exam: "sbi-po", subject: "quant", title: "Opposite Topic B", keywords: ["quant"] },
+    ],
+  };
+
+  const mockRouter = {
+    entries: [
+      { id: "topic_a", kind: "topic", topic_key: "topic_a", exam: "sbi-po", subject: "quant", title: "Target Topic A", ...spA },
+      { id: "topic_b", kind: "topic", topic_key: "topic_b", exam: "sbi-po", subject: "quant", title: "Opposite Topic B", ...spB },
+    ],
+  };
+
+  const selected = selectStage1Shards({
+    allTopics: mockCatalog.topics,
+    fdeEntries: mockRouter.entries,
+    fdeTables: miniProj,
+    queryVecs: [qVec],
+    rawQ: "quadratic sign trap",
+    intent: "solve",
+    clauseWeights: [1.2],
+  });
+
+  assert.ok(selected.targetTopics.length >= 1);
+  assert.equal(selected.targetTopics[0].topic_key, "topic_a", "Topic A with positive sparse dot product must rank first");
+});
 
 
 

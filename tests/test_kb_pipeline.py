@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -1026,7 +1027,7 @@ class TestSemanticHybridUpgrade(unittest.TestCase):
 
         tree = build_kb.build_shard_pca_tree(vec_recs, max_depth=4, min_vecs=48, min_leaf_size=12)
         self.assertIsInstance(tree, dict)
-        self.assertEqual(tree["version"], 1)
+        self.assertEqual(tree["version"], 2)
         self.assertEqual(tree["dim"], dim)
         self.assertEqual(tree["vec_count"], 240)
         self.assertTrue(8 <= tree["leaf_count"] <= 16)
@@ -1055,7 +1056,7 @@ class TestSemanticHybridUpgrade(unittest.TestCase):
             sh = json.loads(Path(f"_ai_bundles/vecs/general/{shard_name}.json").read_text(encoding="utf-8"))
             self.assertGreaterEqual(len(sh.get("vecs") or []), 48)
             pt = sh.get("pca_tree") or {}
-            self.assertEqual(pt.get("version"), 1)
+            self.assertEqual(pt.get("version"), 2)
             self.assertEqual(pt.get("vec_count"), len(sh["vecs"]))
             self.assertTrue(8 <= pt.get("leaf_count", 0) <= 16)
 
@@ -1129,6 +1130,281 @@ class TestSemanticHybridUpgrade(unittest.TestCase):
             for edge in elist:
                 self.assertIn("truss", edge)
                 self.assertIn("triangles", edge)
+
+    def test_fwht_rotation_orthogonality_and_conformal_tightening(self):
+        rng = build_kb.random.Random(202601)
+        dim = build_kb.MRL_DIM
+        # 1) Exact inner-product & norm invariance
+        v1 = [rng.gauss(0.0, 1.0) * (4.0 if i < 4 else 0.15) for i in range(dim)]
+        v2 = [rng.gauss(0.0, 1.0) * (4.0 if i < 4 else 0.15) for i in range(dim)]
+        r1 = build_kb.apply_fwht_rotation_py(v1)
+        r2 = build_kb.apply_fwht_rotation_py(v2)
+        self.assertAlmostEqual(sum(x * y for x, y in zip(v1, v2)), sum(x * y for x, y in zip(r1, r2)), places=9)
+        self.assertAlmostEqual(sum(x * x for x in v1), sum(x * x for x in r1), places=9)
+
+        # 2) Anisotropic spiky vectors get ~4x tighter conformal global_upper with FWHT vs raw
+        spiky_vecs = {}
+        for idx in range(120):
+            vec = [rng.gauss(0.0, 1.0) * (2.2 if d < 6 else 0.25) for d in range(dim)]
+            nrm = sum(x * x for x in vec) ** 0.5
+            spiky_vecs[f"sp{idx}"] = [x / nrm for x in vec]
+
+        cal_raw = build_kb.calibrate_b1_conformal_bounds(spiky_vecs, alpha=0.05, max_pairs=2000, rotate=False)
+        cal_rot = build_kb.calibrate_b1_conformal_bounds(spiky_vecs, alpha=0.05, max_pairs=2000, rotate=True)
+        self.assertEqual(cal_raw["rotation"], "none")
+        self.assertEqual(cal_rot["rotation"], build_kb.RABITQ_ROT_METHOD)
+        self.assertLess(cal_rot["global_upper"], cal_raw["global_upper"] * 0.4)
+
+        # 3) Live artifacts expose FWHT rotation metadata
+        fde = json.loads(Path("_ai_bundles/vecs/fde-router.json").read_text(encoding="utf-8"))
+        self.assertEqual(fde.get("b1_rot"), build_kb.RABITQ_ROT_METHOD)
+        self.assertEqual(fde.get("b1_rot_seed"), build_kb.RABITQ_ROT_SEED)
+        self.assertEqual((fde.get("b1_conformal") or {}).get("rotation"), build_kb.RABITQ_ROT_METHOD)
+        comp = json.loads(Path("_ai_bundles/vecs/general/compendiums.json").read_text(encoding="utf-8"))
+        self.assertEqual(comp.get("b1_rot"), build_kb.RABITQ_ROT_METHOD)
+
+    def test_split_vec_slab_generation_and_live_artifacts(self):
+        rng = build_kb.random.Random(202602)
+        dim = build_kb.MRL_DIM
+        with tempfile.TemporaryDirectory() as tmpdir:
+            vecs_root = Path(tmpdir)
+            big_json = vecs_root / "big.json"
+            big_bin = vecs_root / "big.bin"
+
+            big_recs = []
+            raw_unit_vecs = []
+            for idx in range(60):
+                raw = [rng.gauss(0.0, 1.0) for _ in range(dim)]
+                nrm = sum(x * x for x in raw) ** 0.5
+                u = [x / nrm for x in raw]
+                raw_unit_vecs.append(u)
+                b64, sc = build_kb.quantize_int8_b64(u)
+                b1 = build_kb.pack_binary_sign_b64(u)
+                big_recs.append({"f": "chapter" if idx % 2 == 0 else "concept", "b": b64, "b1": b1, "s": sc})
+
+            out_big = build_kb.emit_split_vec_shard_py(
+                str(big_json),
+                {
+                    "topic_key": "test/split",
+                    "dim": dim,
+                    "b1_rot": build_kb.RABITQ_ROT_METHOD,
+                    "b1_rot_seed": build_kb.RABITQ_ROT_SEED,
+                    "vecs": big_recs,
+                    "p2v": [[i] for i in range(60)],
+                },
+            )
+            self.assertEqual(out_big.get("int8_slab"), str(big_bin))
+            self.assertEqual(out_big.get("int8_format"), build_kb.INT8_SLAB_FORMAT)
+            self.assertEqual(out_big.get("int8_stride"), 4 + dim)
+            self.assertEqual(out_big.get("int8_count"), 60)
+            self.assertTrue(big_bin.exists())
+            bin_bytes = big_bin.read_bytes()
+            self.assertEqual(len(bin_bytes), 60 * (4 + dim))
+
+            loaded_big = json.loads(big_json.read_text(encoding="utf-8"))
+            self.assertNotIn("b", loaded_big["vecs"][0])
+            self.assertNotIn("s", loaded_big["vecs"][0])
+            self.assertIn("b1", loaded_big["vecs"][0])
+            self.assertIsInstance(loaded_big.get("pca_tree"), dict)
+
+            # Verify bit-exact float32 scale + int8 decode parity on record 17
+            rec_off = 17 * (4 + dim)
+            rec_scale = build_kb.struct.unpack("<f", bin_bytes[rec_off : rec_off + 4])[0]
+            rec_q = [x - 256 if x > 127 else x for x in bin_bytes[rec_off + 4 : rec_off + 4 + dim]]
+            decoded = [q * rec_scale for q in rec_q]
+            cos_err = abs(sum(a * b for a, b in zip(decoded, raw_unit_vecs[17])) - 1.0)
+            self.assertLess(cos_err, 0.02)
+
+            # Small shard (<48 vecs) stays inline and cleans up any stale .bin
+            small_json = vecs_root / "small.json"
+            small_bin = vecs_root / "small.bin"
+            small_bin.write_bytes(b"stale")
+            out_small = build_kb.emit_split_vec_shard_py(
+                str(small_json),
+                {
+                    "topic_key": "test/small",
+                    "dim": dim,
+                    "b1_rot": build_kb.RABITQ_ROT_METHOD,
+                    "b1_rot_seed": build_kb.RABITQ_ROT_SEED,
+                    "vecs": big_recs[:10],
+                    "p2v": [[i] for i in range(10)],
+                },
+            )
+            self.assertNotIn("int8_slab", out_small)
+            self.assertFalse(small_bin.exists())
+            self.assertIn("b", out_small["vecs"][0])
+            self.assertIn("s", out_small["vecs"][0])
+
+        # Verify live large general shards are split and small core shard stays inline
+        for name in ("compendiums", "patterns", "distilled"):
+            j_path = Path(f"_ai_bundles/vecs/general/{name}.json")
+            b_path = Path(f"_ai_bundles/vecs/general/{name}.bin")
+            self.assertTrue(b_path.exists(), f"{b_path} must exist")
+            self.assertLess(j_path.stat().st_size, 75_000)
+            sh = json.loads(j_path.read_text(encoding="utf-8"))
+            self.assertEqual(sh.get("int8_slab"), f"_ai_bundles/vecs/general/{name}.bin")
+            self.assertEqual(b_path.stat().st_size, len(sh["vecs"]) * (4 + dim))
+            self.assertNotIn("b", sh["vecs"][0])
+
+        core_j = json.loads(Path("_ai_bundles/vecs/general/core.json").read_text(encoding="utf-8"))
+        self.assertLess(len(core_j["vecs"]), build_kb.INT8_SLAB_MIN_VECS)
+        self.assertIn("b", core_j["vecs"][0])
+        self.assertNotIn("int8_slab", core_j)
+        self.assertFalse(Path("_ai_bundles/vecs/general/core.bin").exists())
+
+    def test_predicate_metadata_on_pca_tree_fde_router_and_catalog(self):
+        rng = build_kb.random.Random(202603)
+        dim = build_kb.MRL_DIM
+        vecs = []
+        items = []
+        p2v = []
+        for idx in range(64):
+            raw = [1.0 if (d == 0) else 0.05 * rng.gauss(0.0, 1.0) for d in range(dim)]
+            if idx >= 32:
+                raw[0] = -1.0
+            nrm = sum(x * x for x in raw) ** 0.5
+            u = [x / nrm for x in raw]
+            b64, sc = build_kb.quantize_int8_b64(u)
+            oc = "BOTTLENECK" if idx < 32 else "CRUSHED"
+            subj = "maths" if idx % 2 == 0 else "english"
+            dt = f"2026-12-{(idx % 28) + 1:02d}"
+            vecs.append({"f": "concept", "b": b64, "s": sc, "o": oc})
+            items.append({"outcome": oc, "subject": subj, "date": dt})
+            p2v.append([idx])
+
+        tree = build_kb.build_shard_pca_tree(vecs, min_vecs=48, items=items, p2v=p2v)
+        self.assertEqual(tree["version"], 2)
+        root = tree["root"]
+        self.assertEqual(root.get("outcomes"), ["BOTTLENECK", "CRUSHED"])
+        self.assertEqual(root.get("subjects"), ["english", "maths"])
+        self.assertEqual(root.get("minDate"), "2026-12-01")
+        self.assertEqual(root.get("maxDate"), "2026-12-28")
+
+        def check_node(node):
+            if node["leaf"]:
+                self.assertTrue(node.get("outcomes"))
+                self.assertLessEqual(node["minDate"], node["maxDate"])
+                return
+            self.assertEqual(node["minDate"], min(node["left"]["minDate"], node["right"]["minDate"]))
+            self.assertEqual(node["maxDate"], max(node["left"]["maxDate"], node["right"]["maxDate"]))
+            check_node(node["left"])
+            check_node(node["right"])
+
+        check_node(root)
+
+        # Live rebuilt catalog.json & fde-router.json expose temporal metadata
+        cat = json.loads(Path("_ai_bundles/idx/catalog.json").read_text(encoding="utf-8"))
+        dated_topics = [t for t in cat.get("topics") or [] if t.get("min_date") and t.get("max_date")]
+        self.assertTrue(dated_topics, "Expected rebuilt topics to carry min_date/max_date")
+        fde = json.loads(Path("_ai_bundles/vecs/fde-router.json").read_text(encoding="utf-8"))
+        dated_fde = [e for e in fde.get("entries") or [] if e.get("min_date") and e.get("max_date")]
+        self.assertTrue(dated_fde, "Expected rebuilt FDE entries to carry min_date/max_date")
+
+
+class Test2026VectorSearchUpgrades(unittest.TestCase):
+    def test_compute_vector_unit_salience_prioritizes_traps_and_cognitive_outcomes(self):
+        # 256-d unit vector
+        v = [0.0] * 256
+        v[0] = 1.0
+
+        # Trap + BOTTLENECK + richness signals
+        um_trap = {
+            "facet": "trap",
+            "outcome": "BOTTLENECK",
+            "hooks": ["Sign trap in quadratic roots"],
+            "shifts": ["Negative discriminant reversal"],
+        }
+        sal_trap = build_kb.compute_vector_unit_salience("u1", um_trap, v, centroid=v)
+
+        # Generic concept without outcome or richness
+        um_concept = {
+            "facet": "concept",
+            "outcome": "CRUSHED",
+        }
+        sal_concept = build_kb.compute_vector_unit_salience("u2", um_concept, v, centroid=v)
+
+        self.assertGreater(sal_trap, sal_concept * 1.3, "Trap with BOTTLENECK and richness must have >1.3x salience")
+
+    def test_merge_salience_weighted_chapter_vecs(self):
+        # Create 3 vectors: v1 and v2 near-duplicates (cos > 0.99), v3 orthogonal
+        v1 = [0.0] * 256
+        v1[0] = 1.0
+        v2 = [0.0] * 256
+        v2[0] = 0.999
+        v2[1] = 0.0447
+        n2 = sum(x * x for x in v2) ** 0.5
+        v2 = [x / n2 for x in v2]
+
+        v3 = [0.0] * 256
+        v3[10] = 1.0
+
+        candidates = [
+            ("u1", {"facet": "trap", "outcome": "BOTTLENECK", "hooks": ["Trap hook"]}, v1),
+            ("u2", {"facet": "trap"}, v2),
+            ("u3", {"facet": "concept"}, v3),
+        ]
+
+        merged = build_kb.merge_salience_weighted_chapter_vecs(candidates, cap=10, merge_cos_thresh=0.92)
+        self.assertEqual(len(merged), 2, "Near-duplicate trap vectors must merge into 1 centroid")
+
+        m_id, m_meta, m_vec = merged[0]
+        self.assertEqual(m_id, "u1#m2", "Dominant salience vector ID with merge count should be preserved")
+        self.assertEqual(m_meta.get("facet"), "trap")
+        self.assertEqual(m_meta.get("outcome"), "BOTTLENECK")
+        self.assertGreater(m_meta.get("weight", 1.0), 1.1)
+
+        # L2 norm must be 1.0
+        norm = sum(x * x for x in m_vec) ** 0.5
+        self.assertAlmostEqual(norm, 1.0, places=4)
+
+        # Centroid direction must be pulled closer to high-salience v1 than v2
+        cos_v1 = sum(m_vec[i] * v1[i] for i in range(256))
+        cos_v2 = sum(m_vec[i] * v2[i] for i in range(256))
+        self.assertGreaterEqual(cos_v1, cos_v2)
+
+        # Distinct vector must remain untouched
+        self.assertEqual(merged[1][0], "u3")
+
+    def test_encode_and_decode_sparse_fde_fidelity(self):
+        # 1024-dim synthetic heavy-tail FDE vector
+        fde = [0.0] * 1024
+        for i in range(100):
+            fde[i] = (1.0 if i % 2 == 0 else -1.0) * (0.8 + 0.01 * (i % 20))
+        for i in range(100, 300):
+            fde[i] = (1.0 if i % 2 == 0 else -1.0) * (0.2 + 0.005 * (i % 15))
+        for i in range(300, 1024):
+            fde[i] = (1.0 if i % 2 == 0 else -1.0) * (0.01 / (1 + (i % 10)))
+
+        # Normalize
+        norm = sum(x * x for x in fde) ** 0.5
+        fde = [x / norm for x in fde]
+
+        sp = build_kb.encode_sparse_fde(fde, top_k=192)
+        self.assertIsNotNone(sp)
+        self.assertIn("si", sp)
+        self.assertIn("sv", sp)
+        self.assertIn("s", sp)
+        self.assertIn("k", sp)
+        self.assertLessEqual(sp["k"], 192)
+        self.assertEqual(sp["dim"], 1024)
+
+        decoded = build_kb.decode_sparse_fde_py(sp, dim=1024)
+        self.assertEqual(len(decoded), 1024)
+
+        # Non-zero count equals k
+        non_zero = sum(1 for x in decoded if abs(x) > 1e-6)
+        self.assertEqual(non_zero, sp["k"])
+
+        # Cosine fidelity >= 0.95 vs dense vector
+        cos_fidelity = sum(fde[i] * decoded[i] for i in range(1024))
+        self.assertGreaterEqual(cos_fidelity, 0.95)
+
+        # Zero vector edge case
+        zero_sp = build_kb.encode_sparse_fde([0.0] * 1024, top_k=192)
+        self.assertIsNotNone(zero_sp)
+        decoded_zero = build_kb.decode_sparse_fde_py(zero_sp, dim=1024)
+        self.assertEqual(len(decoded_zero), 1024)
+        self.assertEqual(sum(abs(x) for x in decoded_zero), 0.0)
 
 
 if __name__ == "__main__":

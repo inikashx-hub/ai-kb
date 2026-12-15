@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executeServerKbTool } from '../server-kb-tools.mjs';
+import fs from 'node:fs';
+import { executeServerKbTool, readVecSlabRanges } from '../server-kb-tools.mjs';
+
+test('readVecSlabRanges slices live .bin slabs accurately and rejects disallowed paths', () => {
+  const slabPath = '_ai_bundles/vecs/general/compendiums.bin';
+  const rawBin = fs.readFileSync(slabPath);
+  const ranges = [
+    { start: 0, end: 260 },
+    { start: 5 * 260, end: 7 * 260 },
+  ];
+  const res = readVecSlabRanges(process.cwd(), slabPath, ranges);
+  assert.equal(res.length, 2);
+  assert.equal(res[0].bytesTransferred, 260);
+  assert.deepEqual(Buffer.from(res[0].bytes), rawBin.subarray(0, 260));
+  assert.equal(res[1].bytesTransferred, 520);
+  assert.deepEqual(Buffer.from(res[1].bytes), rawBin.subarray(5 * 260, 7 * 260));
+
+  // Traversal & non-.bin allowlist blocks
+  assert.deepEqual(readVecSlabRanges(process.cwd(), '_ai_bundles/vecs/../../package.json', [{ start: 0, end: 32 }]), []);
+  assert.deepEqual(readVecSlabRanges(process.cwd(), '_ai_bundles/vecs/general/compendiums.json', [{ start: 0, end: 32 }]), []);
+  assert.deepEqual(readVecSlabRanges(process.cwd(), 'server.js', [{ start: 0, end: 32 }]), []);
+});
 
 test('executeServerKbTool search_kb_hybrid honors topicScope fallback, filterEnabled, AbortSignal, CDUs, and conflicts', async () => {
   const baseline = await executeServerKbTool(

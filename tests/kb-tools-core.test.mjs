@@ -610,5 +610,198 @@ test('QBAT contextBudget dynamically scales topK, read_pack_section maxChars, an
   assert.equal(noQbatPack.toolResult.qbatTier, '');
 });
 
+test('kb-tools-core forwards temporal, subject, and outcome predicates and returns predicatePushdown telemetry', async () => {
+  const topics = [
+    {
+      topic_key: 'sbi-po/quant/t-new',
+      topic_slug: 't-new',
+      title: 'Quant Recent',
+      subject: 'quant',
+      outcomes: ['BOTTLENECK'],
+      min_date: '2026-12-01',
+      max_date: '2026-12-12',
+      keywords: ['percentage'],
+      idx_path: 'idx/t-new.json',
+    },
+    {
+      topic_key: 'sbi-po/quant/t-old',
+      topic_slug: 't-old',
+      title: 'Quant Old',
+      subject: 'quant',
+      outcomes: ['CRUSHED'],
+      min_date: '2026-01-01',
+      max_date: '2026-02-01',
+      keywords: ['percentage'],
+      idx_path: 'idx/t-old.json',
+    },
+    {
+      topic_key: 'sbi-po/english/t-eng',
+      topic_slug: 't-eng',
+      title: 'English Grammar',
+      subject: 'english',
+      outcomes: ['BOTTLENECK'],
+      min_date: '2026-12-10',
+      max_date: '2026-12-10',
+      keywords: ['percentage'],
+      idx_path: 'idx/t-eng.json',
+    },
+  ];
+  const shards = {
+    'idx/t-new.json': {
+      items: [
+        {
+          doc_id: 'q-new-weak',
+          url: 'https://cdn.example/q-new-weak.md',
+          topic_key: 'sbi-po/quant/t-new',
+          subject: 'quant',
+          outcome: 'BOTTLENECK',
+          date: '2026-12-12',
+          title: 'Percentage Trap Recent',
+          body_vocab: 'percentage revision rule',
+        },
+        {
+          doc_id: 'q-new-stale',
+          url: 'https://cdn.example/q-new-stale.md',
+          topic_key: 'sbi-po/quant/t-new',
+          subject: 'quant',
+          outcome: 'BOTTLENECK',
+          date: '2026-10-01',
+          title: 'Percentage Trap Stale',
+          body_vocab: 'percentage revision rule',
+        },
+      ],
+    },
+    'idx/t-eng.json': {
+      items: [
+        {
+          doc_id: 'e-weak',
+          url: 'https://cdn.example/e-weak.md',
+          topic_key: 'sbi-po/english/t-eng',
+          subject: 'english',
+          outcome: 'BOTTLENECK',
+          date: '2026-12-10',
+          title: 'English Percentage Usage',
+          body_vocab: 'percentage revision rule',
+        },
+      ],
+    },
+  };
+
+  const out = await executeKbToolCore(
+    'search_kb_hybrid',
+    {
+      query: 'percentage revision',
+      subject: 'quant,english',
+      outcomeFilter: 'WEAK',
+      dateFrom: '2026-12-01',
+      recencyDays: 10,
+      recencyBoost: 0.2,
+      referenceDate: '2026-12-15',
+    },
+    { citedSources: [], filterEnabled: false },
+    {
+      pipelineAdapters: {
+        isAborted: () => false,
+        loadBootstrap: async () => ({
+          catalog: { topics, general_shards: [], topic_graph: {} },
+          fdeRouter: { entries: [] },
+          sessions: [],
+        }),
+        loadShards: async () => {},
+        getShard: p => shards[p] || null,
+        getVecShard: () => null,
+        embedQuery: async () => null,
+        filterCandidates: async () => null,
+      },
+    }
+  );
+
+  assert.equal(out.toolResult.dateFrom, '2026-12-01');
+  assert.equal(out.toolResult.recencyDays, 10);
+  assert.ok(out.toolResult.predicatePushdown);
+  assert.deepEqual(out.toolResult.predicatePushdown.outcomeFilter, ['BOTTLENECK', 'SPEED_DRILL']);
+  assert.deepEqual(out.toolResult.predicatePushdown.subjects, ['quant', 'english']);
+  assert.ok(out.toolResult.predicatePushdown.stage1.prunedShards >= 1);
+  assert.deepEqual(
+    out.toolResult.results.map(r => r.docId).sort(),
+    ['e-weak', 'q-new-weak']
+  );
+});
+
+test('search_kb_hybrid exposes filter-aware QBAT earlyStopBudget & earlyTermination telemetry cleanly', async () => {
+  const mkUnit = (fn) => {
+    const out = new Array(256).fill(0);
+    let n2 = 0;
+    for (let i = 0; i < 256; i++) {
+      out[i] = fn(i);
+      n2 += out[i] * out[i];
+    }
+    const inv = 1 / Math.sqrt(n2 || 1);
+    return out.map(v => v * inv);
+  };
+  const qv = mkUnit(i => Math.sin(i * 0.51 + 0.2));
+  const encodeVec = v => {
+    let m = 0;
+    for (const x of v) m = Math.max(m, Math.abs(x));
+    const s = m / 127.0;
+    let bin = '';
+    for (const x of v) bin += String.fromCharCode(Math.max(-127, Math.min(127, Math.round(x / s))) & 0xff);
+    return { b: btoa(bin), s };
+  };
+  const topics = [
+    { topic_key: 'quant/a', subject: 'quant', outcomes: ['BOTTLENECK', 'CRUSHED'], title: 'Alpha Quant', idx_path: 'idx/a.json', vecs_path: 'vecs/a.json', keywords: ['ratio'] },
+    { topic_key: 'quant/b', subject: 'quant', outcomes: ['CRUSHED'], title: 'Beta Quant', idx_path: 'idx/b.json', vecs_path: 'vecs/b.json', keywords: ['ratio'] },
+  ];
+  const itemsA = Array.from({ length: 16 }, (_, i) => ({
+    doc_id: `qa-${i}`,
+    url: `https://example.com/qa-${i}.md`,
+    topic_key: 'quant/a',
+    subject: 'quant',
+    outcome: i < 4 ? 'BOTTLENECK' : 'CRUSHED',
+    kind: 'subtopic',
+    title: `Quant Item ${i}`,
+    body: 'ratio proportion derivation',
+  }));
+  const vecA = {
+    vecs: itemsA.map((_, i) => ({ f: 'concept', ...encodeVec(mkUnit(k => qv[k] * (0.92 - i * 0.03) + Math.cos(k * (i + 1)) * 0.1)) })),
+    p2v: itemsA.map((_, i) => [i]),
+  };
+  const out = await executeKbToolCore(
+    'search_kb_hybrid',
+    {
+      query: 'ratio derivation',
+      subject: 'quant',
+      outcomeFilter: 'BOTTLENECK',
+      topK: 4,
+      earlyTermination: true,
+    },
+    { citedSources: [], filterEnabled: false, qbatConfig: { enabled: true, mode: 'auto' } },
+    {
+      pipelineAdapters: {
+        isAborted: () => false,
+        loadBootstrap: async () => ({
+          catalog: { topics, general_shards: [], topic_graph: {} },
+          fdeRouter: { entries: [] },
+          sessions: [],
+        }),
+        loadShards: async () => {},
+        getShard: p => (p === 'idx/a.json' ? { items: itemsA } : { items: [] }),
+        getVecShard: p => (p === 'vecs/a.json' ? vecA : null),
+        embedQuery: async () => [qv],
+        filterCandidates: async () => null,
+      },
+    }
+  );
+
+  assert.equal(out.toolResult.qbat?.active, true);
+  assert.ok(out.toolResult.qbat?.earlyStopBudget);
+  assert.ok(out.toolResult.qbat?.earlyTermination);
+  assert.equal(out.toolResult.siftMaxStats.filterSelectivity, 0.25);
+  assert.equal(out.toolResult.results.length, 4);
+  assert.ok(out.toolResult.results.every(r => r.outcome === 'BOTTLENECK'));
+});
+
+
+
 
 

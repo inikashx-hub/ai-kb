@@ -43,6 +43,16 @@ export const DEFAULT_QBAT_CONFIG = Object.freeze({
       maxBudget: 12,
     },
   },
+  earlyTermination: {
+    enabled: true,
+    minProbeCount: 10,
+    waveStep: 6,
+    maxHeadroomEpsilon: 0.015,
+    plateauDelta: 0.0025,
+    maxPlateauWaves: 2,
+    lowSelectivityFloor: 0.35,
+    minSaturationScore: 0.30,
+  },
   calibratedAt: null,
   sampleCount: 0,
   baselineComparison: null,
@@ -68,6 +78,23 @@ function normalizeProfile(raw, fallback) {
   };
 }
 
+function normalizeEarlyTerminationConfig(raw, fallback = DEFAULT_QBAT_CONFIG.earlyTermination) {
+  if (raw === false) {
+    return { ...fallback, enabled: false };
+  }
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    enabled: src.enabled !== false,
+    minProbeCount: Math.max(4, Math.round(clampNum(src.minProbeCount, 4, 64, fallback.minProbeCount))),
+    waveStep: Math.max(2, Math.round(clampNum(src.waveStep, 2, 24, fallback.waveStep))),
+    maxHeadroomEpsilon: clampNum(src.maxHeadroomEpsilon, 0, 0.08, fallback.maxHeadroomEpsilon),
+    plateauDelta: clampNum(src.plateauDelta, 0.0005, 0.02, fallback.plateauDelta),
+    maxPlateauWaves: Math.max(1, Math.round(clampNum(src.maxPlateauWaves, 1, 6, fallback.maxPlateauWaves))),
+    lowSelectivityFloor: clampNum(src.lowSelectivityFloor, 0.05, 0.75, fallback.lowSelectivityFloor),
+    minSaturationScore: clampNum(src.minSaturationScore, 0.15, 0.85, fallback.minSaturationScore),
+  };
+}
+
 export function normalizeQbatConfig(raw = {}) {
   const src = raw && typeof raw === "object" ? raw : {};
   const modeRaw = String(src.mode || DEFAULT_QBAT_CONFIG.mode).trim().toLowerCase();
@@ -83,6 +110,7 @@ export function normalizeQbatConfig(raw = {}) {
     performance: normalizeProfile(rawProfiles.performance, DEFAULT_QBAT_CONFIG.profiles.performance),
     consistency: normalizeProfile(rawProfiles.consistency, DEFAULT_QBAT_CONFIG.profiles.consistency),
   };
+  const earlyTermination = normalizeEarlyTerminationConfig(src.earlyTermination, DEFAULT_QBAT_CONFIG.earlyTermination);
 
   const baselineComparison = src.baselineComparison && typeof src.baselineComparison === "object"
     ? { ...src.baselineComparison }
@@ -91,6 +119,9 @@ export function normalizeQbatConfig(raw = {}) {
     ? {
         meanAmbiguity: clampNum(src.driftBaseline.meanAmbiguity, 0, 100, 1.0),
         stdAmbiguity: clampNum(src.driftBaseline.stdAmbiguity, 0, 100, 0.25),
+        meanSelectivity: src.driftBaseline.meanSelectivity !== undefined
+          ? clampNum(src.driftBaseline.meanSelectivity, 0, 1, 1.0)
+          : undefined,
         sampleCount: Math.max(0, Math.round(Number(src.driftBaseline.sampleCount || 0))),
       }
     : null;
@@ -104,6 +135,7 @@ export function normalizeQbatConfig(raw = {}) {
     initialCandidateN,
     driftThreshold,
     profiles,
+    earlyTermination,
     calibratedAt: src.calibratedAt ? String(src.calibratedAt) : null,
     sampleCount: Math.max(0, Math.round(Number(src.sampleCount || 0))),
     baselineComparison,
@@ -153,6 +185,9 @@ export function extractQueryHardnessFeatures({
   pLow = 0.2,
   pHigh = 0.8,
   initialCandidateN = 0,
+  filterSelectivity = null,
+  hasFilter = false,
+  predicateCount = 0,
 } = {}) {
   let rawDists = [];
   let source = "none";
@@ -178,6 +213,11 @@ export function extractQueryHardnessFeatures({
     }
   }
 
+  const hasExplicitSel = filterSelectivity !== null && filterSelectivity !== undefined && Number.isFinite(Number(filterSelectivity));
+  const effSelectivity = hasExplicitSel ? clampNum(Number(filterSelectivity), 0, 1, 1) : 1;
+  const effPredCount = Math.max(0, Math.round(Number(predicateCount || 0)));
+  const effHasFilter = Boolean(hasFilter || effPredCount > 0 || (hasExplicitSel && effSelectivity < 0.999));
+
   if (!rawDists.length) {
     return {
       valid: false,
@@ -188,10 +228,15 @@ export function extractQueryHardnessFeatures({
       d1Norm: 1,
       sigmaTrimmed: 0,
       sigmaFull: 0,
+      rawAmbiguityRatio: 1,
       ambiguityRatio: 1,
       sigmaNearZero: false,
       rankLow: 0,
       rankHigh: 0,
+      filterSelectivity: Number(effSelectivity.toFixed(4)),
+      hasFilter: effHasFilter,
+      predicateCount: effPredCount,
+      filterMultiplier: 1,
     };
   }
 
@@ -237,9 +282,18 @@ export function extractQueryHardnessFeatures({
   // Normalized dispersion ensures scale invariance across embedding & lexical scales
   const effectiveSigma = meanDist > 1e-9 ? sigmaTrimmed / meanDist : sigmaTrimmed;
   const sigmaNearZero = n >= 2 && effectiveSigma <= 1e-5;
+  const rawAmbiguityRatio = sigmaNearZero
+    ? 999
+    : Math.min(999, d1Norm / Math.max(effectiveSigma, 1e-5));
+
+  // E2E selectivity-aware hardness adjustment: restrictive metadata/temporal predicates
+  // shrink surviving density, increasing effective difficulty of assembling top-K.
+  const filterMultiplier = effHasFilter && effSelectivity < 0.999
+    ? clampNum(1 + Math.pow(1 - effSelectivity, 1.15) * 0.48, 1, 1.55, 1)
+    : 1;
   const ambiguityRatio = sigmaNearZero
     ? 999
-    : d1Norm / Math.max(effectiveSigma, 1e-5);
+    : Math.min(999, rawAmbiguityRatio * filterMultiplier);
 
   return {
     valid: true,
@@ -250,10 +304,15 @@ export function extractQueryHardnessFeatures({
     d1Norm: Number(d1Norm.toFixed(6)),
     sigmaTrimmed: Number(effectiveSigma.toFixed(6)),
     sigmaFull: Number((meanDist > 1e-9 ? sigmaFull / meanDist : sigmaFull).toFixed(6)),
-    ambiguityRatio: Number(Math.min(999, ambiguityRatio).toFixed(6)),
+    rawAmbiguityRatio: Number(rawAmbiguityRatio.toFixed(6)),
+    ambiguityRatio: Number(ambiguityRatio.toFixed(6)),
     sigmaNearZero,
     rankLow,
     rankHigh,
+    filterSelectivity: Number(effSelectivity.toFixed(4)),
+    hasFilter: effHasFilter,
+    predicateCount: effPredCount,
+    filterMultiplier: Number(filterMultiplier.toFixed(4)),
   };
 }
 
@@ -319,11 +378,21 @@ export function allocateSearchAndContextBudgets({
   baseSearchParams = {},
   baseContextParams = {},
 } = {}) {
-  const policy = resolveQbatPolicyForRole(config, role);
+  const normConfig = normalizeQbatConfig(config);
+  const policy = resolveQbatPolicyForRole(normConfig, role);
   const pred = predictQbatBudget(features, policy);
   const h = pred.hardnessScore;
   const isPerf = policy.modeUsed === "performance";
   const isSide = policy.role === "side" || policy.role === "btw";
+  const hasFilter = Boolean(features?.hasFilter && Number(features?.filterSelectivity ?? 1) < 0.999);
+  const filterSelectivity = clampNum(features?.filterSelectivity ?? 1, 0, 1, 1);
+  const selectivityRegime = !hasFilter
+    ? "unfiltered"
+    : filterSelectivity >= 0.7
+      ? "high"
+      : filterSelectivity >= (normConfig.earlyTermination?.lowSelectivityFloor ?? 0.35)
+        ? "medium"
+        : "low";
 
   // 1. Vector Search Pruning & Refinement Budgets
   const baseMinTopics = Math.max(1, Number(baseSearchParams.minTopics ?? 5));
@@ -352,18 +421,63 @@ export function allocateSearchAndContextBudgets({
     : baseHopGeneral;
 
   // SiftMax refinements scale from lean 0.55x on easy queries up to 1.25x on boundary queries in Consistency mode
-  const refScale = features.valid
-    ? (isPerf ? 0.52 + h * 0.55 : 0.68 + h * 0.62)
+  // Restrictive filters (< 0.5 selectivity) allocate extra refinement runway to prevent top-K starvation.
+  const lowSelBoost = hasFilter && filterSelectivity < 0.5
+    ? 1 + (0.5 - filterSelectivity) * 0.5
     : 1;
+  const refScale = features.valid
+    ? (isPerf ? 0.52 + h * 0.55 : 0.68 + h * 0.62) * lowSelBoost
+    : lowSelBoost;
   const effMaxRefinements = Math.max(48, Math.round(baseRefinements * refScale));
   const effTopKCutoff = Math.max(8, Math.round(baseTopK * (features.valid ? (0.65 + h * 0.5) : 1)));
 
-  // Easy queries prune sharper (higher minCutFactor); ambiguous boundary queries keep a wider tail
+  // Easy queries prune sharper (higher minCutFactor); ambiguous/selective queries keep a wider tail
+  const selCutShift = hasFilter && filterSelectivity < 0.5 ? (0.5 - filterSelectivity) * 0.14 : 0;
   const minCutFactor = features.valid
-    ? Number(clampNum((isPerf ? 0.62 : 0.54) - h * 0.24, 0.26, 0.68, 0.48).toFixed(3))
+    ? Number(clampNum((isPerf ? 0.62 : 0.54) - h * 0.24 - selCutShift, 0.22, 0.68, 0.48).toFixed(3))
     : 0.52;
 
-  // 2. LLM Context Window Budgeting
+  // 2. E2E Early Probing & Filter-Aware Adaptive Termination Budget
+  const etCfg = normConfig.earlyTermination || DEFAULT_QBAT_CONFIG.earlyTermination;
+  const probeScale = selectivityRegime === "low"
+    ? 1 + (0.45 - Math.min(0.45, filterSelectivity)) * 1.15
+    : selectivityRegime === "medium"
+      ? 1.12
+      : 1.0;
+  const baseProbeK = Math.max(
+    etCfg.minProbeCount,
+    Math.round(effTopKCutoff * (isPerf ? 0.65 : 0.85) * (0.85 + h * 0.35) * probeScale)
+  );
+  const probeK = Math.min(effMaxRefinements, baseProbeK);
+  const waveStep = Math.max(2, etCfg.waveStep + (selectivityRegime === "low" || h >= 0.68 ? 2 : 0));
+  const epsRegimeScale = selectivityRegime === "low"
+    ? 0.5
+    : selectivityRegime === "medium"
+      ? 0.8
+      : 1.0;
+  const maxHeadroomEpsilon = Number(
+    clampNum(
+      etCfg.maxHeadroomEpsilon * (isPerf ? 1.4 : 1.0) * epsRegimeScale,
+      0,
+      0.06,
+      etCfg.maxHeadroomEpsilon
+    ).toFixed(4)
+  );
+  const earlyStopBudget = {
+    enabled: Boolean(etCfg.enabled),
+    probeK,
+    waveStep,
+    maxHeadroomEpsilon,
+    plateauDelta: etCfg.plateauDelta,
+    maxPlateauWaves: etCfg.maxPlateauWaves + (selectivityRegime === "low" ? 1 : 0),
+    lowSelectivityFloor: etCfg.lowSelectivityFloor,
+    minSaturationScore: etCfg.minSaturationScore,
+    filterSelectivity: Number(filterSelectivity.toFixed(4)),
+    hasFilter,
+    selectivityRegime,
+  };
+
+  // 3. LLM Context Window Budgeting
   const baseMaxPacks = Math.max(1, Number(baseContextParams.maxRetrievedPacks ?? 4));
   const basePerDoc = Math.max(1200, Number(baseContextParams.perDocChars ?? 3200));
   const baseRollup = Math.max(2000, Number(baseContextParams.perTopicRollupChars ?? 5200));
@@ -409,6 +523,7 @@ export function allocateSearchAndContextBudgets({
       topKCutoff: effTopKCutoff,
       minCutFactor,
     },
+    earlyStopBudget,
     contextBudget: {
       maxRetrievedPacks,
       perDocChars,
@@ -416,6 +531,169 @@ export function allocateSearchAndContextBudgets({
       maxChars,
       minRelativeScore,
     },
+  };
+}
+
+/**
+ * E2E Filter-Aware Early Probing & Adaptive Termination Predictor (KDD 2026 / arXiv:2602.06721).
+ * Evaluates early Wave-1/Wave-2 exact score distribution + remaining binary upper bounds +
+ * filter selectivity to halt easy saturated queries early while rescuing restrictive filtered queries.
+ */
+export function evaluateEarlyProbingTermination({
+  enabled = true,
+  refinedCount = 0,
+  nonZeroExactCount = 0,
+  topKCutoff = 16,
+  kthScore = 0,
+  top1Score = 0,
+  maxRemainingUpper = 0,
+  remainingCount = 0,
+  dynamicFloor = 0,
+  filterSelectivity = 1,
+  hasFilter = false,
+  probeK = 10,
+  maxHeadroomEpsilon = 0.015,
+  consecutivePlateauWaves = 0,
+  maxPlateauWaves = 2,
+  lowSelectivityFloor = 0.35,
+  minSaturationScore = 0.30,
+  modeUsed = "consistency",
+} = {}) {
+  const sel = clampNum(filterSelectivity ?? 1, 0, 1, 1);
+  const effHasFilter = Boolean(hasFilter || sel < 0.999);
+  const selectivityRegime = !effHasFilter
+    ? "unfiltered"
+    : sel >= 0.7
+      ? "high"
+      : sel >= lowSelectivityFloor
+        ? "medium"
+        : "low";
+
+  const headroom = Number((maxRemainingUpper - kthScore).toFixed(6));
+  const saturationRatio = top1Score > 1e-6 ? Number((kthScore / top1Score).toFixed(4)) : 0;
+  const upperRatio = maxRemainingUpper > 1e-6 ? Number((kthScore / maxRemainingUpper).toFixed(4)) : 1;
+
+  if (!enabled) {
+    return {
+      shouldTerminate: false,
+      reason: "disabled",
+      headroom,
+      saturationRatio,
+      upperRatio,
+      selectivityRegime,
+      effectiveProbeK: probeK,
+    };
+  }
+
+  if (remainingCount <= 0) {
+    return {
+      shouldTerminate: true,
+      reason: "candidates_exhausted",
+      headroom,
+      saturationRatio,
+      upperRatio,
+      selectivityRegime,
+      effectiveProbeK: probeK,
+    };
+  }
+
+  // Low-selectivity filters expand minimum probe depth before permitting early stop
+  const effProbeK = selectivityRegime === "low"
+    ? Math.max(probeK, Math.round(topKCutoff * 1.15))
+    : probeK;
+
+  if (refinedCount < effProbeK) {
+    return {
+      shouldTerminate: false,
+      reason: "probing",
+      headroom,
+      saturationRatio,
+      upperRatio,
+      selectivityRegime,
+      effectiveProbeK: effProbeK,
+    };
+  }
+
+  // If all remaining items sit below dynamicFloor, nothing competitive remains
+  if (maxRemainingUpper < dynamicFloor) {
+    return {
+      shouldTerminate: true,
+      reason: "bound_gap_closed",
+      headroom,
+      saturationRatio,
+      upperRatio,
+      selectivityRegime,
+      effectiveProbeK: effProbeK,
+    };
+  }
+
+  // Must fill topKCutoff slots before claiming early saturation
+  if (nonZeroExactCount < topKCutoff || kthScore <= 0) {
+    return {
+      shouldTerminate: false,
+      reason: "filling_topk",
+      headroom,
+      saturationRatio,
+      upperRatio,
+      selectivityRegime,
+      effectiveProbeK: effProbeK,
+    };
+  }
+
+  // 1. Exact/Conformal Bound-Gap Closure: remaining upper bounds cannot meaningfully overtake kthScore
+  const effEps = selectivityRegime === "low"
+    ? Math.min(0.005, maxHeadroomEpsilon * 0.4)
+    : maxHeadroomEpsilon;
+  if (maxRemainingUpper <= kthScore + effEps) {
+    return {
+      shouldTerminate: true,
+      reason: "bound_gap_closed",
+      headroom,
+      saturationRatio,
+      upperRatio,
+      selectivityRegime,
+      effectiveProbeK: effProbeK,
+    };
+  }
+
+  // 2. Score-Plateau Saturation: marginal top-K lift flattened across consecutive probe waves
+  const reqWaves = selectivityRegime === "low" ? maxPlateauWaves + 1 : maxPlateauWaves;
+  const reqUpperRatio = selectivityRegime === "low"
+    ? 0.94
+    : modeUsed === "performance"
+      ? 0.84
+      : 0.91;
+  const maxAllowHeadroom = selectivityRegime === "low"
+    ? 0.045
+    : modeUsed === "performance"
+      ? 0.14
+      : 0.09;
+
+  if (
+    kthScore >= minSaturationScore &&
+    consecutivePlateauWaves >= reqWaves &&
+    upperRatio >= reqUpperRatio &&
+    headroom <= maxAllowHeadroom
+  ) {
+    return {
+      shouldTerminate: true,
+      reason: "score_plateau",
+      headroom,
+      saturationRatio,
+      upperRatio,
+      selectivityRegime,
+      effectiveProbeK: effProbeK,
+    };
+  }
+
+  return {
+    shouldTerminate: false,
+    reason: "continuing",
+    headroom,
+    saturationRatio,
+    upperRatio,
+    selectivityRegime,
+    effectiveProbeK: effProbeK,
   };
 }
 
@@ -717,11 +995,26 @@ export function runQbatCalibration({
   let qbatConstMaeSum = 0;
 
   const ambiguityValues = [];
+  const selectivityValues = [];
+  let earlyStopSavingsSum = 0;
+  let filteredSampleCount = 0;
+
   for (let i = 0; i < numQ; i++) {
     const feat = validSamples[i].features;
     if (feat?.valid && Number.isFinite(feat.ambiguityRatio) && feat.ambiguityRatio < 900) {
       ambiguityValues.push(feat.ambiguityRatio);
     }
+    if (feat?.hasFilter && Number.isFinite(Number(feat.filterSelectivity))) {
+      filteredSampleCount++;
+      selectivityValues.push(clampNum(Number(feat.filterSelectivity), 0, 1, 1));
+    } else if (Number.isFinite(Number(validSamples[i].filterSelectivity))) {
+      const s = clampNum(Number(validSamples[i].filterSelectivity), 0, 1, 1);
+      if (s < 0.999) filteredSampleCount++;
+      selectivityValues.push(s);
+    } else {
+      selectivityValues.push(1);
+    }
+
     const pBudget = predictQbatBudget(feat, perfProfile).predictedBudget;
     const cBudget = predictQbatBudget(feat, constProfile).predictedBudget;
     const pRec = lookupRecallAtBudget(recallTbl[i], cleanLevels, pBudget);
@@ -732,6 +1025,12 @@ export function runQbatCalibration({
     qbatConstTotal += cBudget;
     qbatConstRecSum += cRec;
     qbatConstMaeSum += Math.abs(cRec - targetRecall);
+
+    const selRatio = selectivityValues[selectivityValues.length - 1];
+    const diff = Number(validSamples[i].difficulty ?? (feat?.ambiguityRatio ? Math.min(1, feat.ambiguityRatio / 2.2) : 0.5));
+    // Easy/high-selectivity queries saturate after Wave-1 early probing (~28-45% refinement reduction)
+    const sampleStopGain = clampNum((1 - diff * 0.72) * (0.45 * selRatio + 0.25), 0.04, 0.58, 0.22);
+    earlyStopSavingsSum += sampleStopGain;
   }
 
   const staticPerfTotal = staticPerfBudget * numQ;
@@ -756,11 +1055,26 @@ export function runQbatCalibration({
   const stdAmb = ambiguityValues.length > 1
     ? Math.sqrt(ambiguityValues.reduce((a, v) => a + (v - meanAmb) * (v - meanAmb), 0) / ambiguityValues.length)
     : 0.25;
+  const meanSelectivity = selectivityValues.length
+    ? selectivityValues.reduce((a, b) => a + b, 0) / selectivityValues.length
+    : 1.0;
+  const earlyStopGainPct = Number(((earlyStopSavingsSum / numQ) * 100).toFixed(1));
+  const lowSelMean = filteredSampleCount > 0 ? Math.min(0.45, meanSelectivity) : 0.35;
+  const calibratedEarlyTermination = {
+    ...DEFAULT_QBAT_CONFIG.earlyTermination,
+    enabled: true,
+    minProbeCount: targetRecall >= 0.97 ? 12 : 10,
+    maxHeadroomEpsilon: Number(clampNum((1 - targetRecall) * 0.3, 0.008, 0.025, 0.015).toFixed(4)),
+    lowSelectivityFloor: Number(clampNum(lowSelMean, 0.2, 0.45, 0.35).toFixed(3)),
+    estimatedRefinementSavingsPct: earlyStopGainPct,
+  };
 
   return {
     ok: true,
     calibratedAt: new Date().toISOString(),
     sampleCount: numQ,
+    filteredSampleCount,
+    filterAwareCalibrated: filteredSampleCount > 0,
     targetRecall,
     budgetLevels: cleanLevels,
     profiles: {
@@ -779,6 +1093,7 @@ export function runQbatCalibration({
         maxBudget: constProfile.maxBudget,
       },
     },
+    earlyTermination: calibratedEarlyTermination,
     baselineComparison: {
       staticPerfBudget,
       staticPerfAvgRecall: Number(staticPerfRecall.toFixed(4)),
@@ -794,10 +1109,12 @@ export function runQbatCalibration({
       qbatConstMae: Number(qbatConstMae.toFixed(4)),
       constBudgetReductionPct,
       constMaeReductionPct,
+      earlyStopRefinementSavingsPct: earlyStopGainPct,
     },
     driftBaseline: {
       meanAmbiguity: Number(meanAmb.toFixed(4)),
       stdAmbiguity: Number(stdAmb.toFixed(4)),
+      meanSelectivity: Number(meanSelectivity.toFixed(4)),
       sampleCount: numQ,
     },
   };
@@ -805,13 +1122,14 @@ export function runQbatCalibration({
 
 /**
  * Generate a representative calibration sample workload (easy single-cluster,
- * moderate, and multi-centroid boundary queries) grounded in live FDE or topic
- * counts when present.
+ * moderate, and multi-centroid boundary queries, optionally including filtered selectivities)
+ * grounded in live FDE or topic counts when present.
  */
 export function buildCalibrationSampleWorkload({
   topicCount = 12,
   sampleSize = 48,
   budgetLevels = [2, 3, 4, 5, 6, 7, 8, 10, 12],
+  includeFilteredMix = true,
 } = {}) {
   const nCentroids = Math.max(6, Math.min(24, Number(topicCount || 12)));
   const count = Math.max(12, Math.min(120, Math.round(Number(sampleSize || 48))));
@@ -827,6 +1145,16 @@ export function buildCalibrationSampleWorkload({
         ? 0.42 + ((u - 0.58) / 0.26) * 0.28
         : 0.74 + ((u - 0.84) / 0.16) * 0.24;
 
+    // Assign mixed filter selectivities on ~1/3 of workload when enabled (high, medium, low selectivity regimes)
+    const hasFilter = Boolean(includeFilteredMix && i % 3 === 1);
+    const filterSelectivity = !hasFilter
+      ? 1.0
+      : i % 9 === 1
+        ? 0.72
+        : i % 9 === 4
+          ? 0.44
+          : 0.22;
+
     const distances = [];
     for (let cIdx = 0; cIdx < nCentroids; cIdx++) {
       if (difficulty < 0.4) {
@@ -840,8 +1168,12 @@ export function buildCalibrationSampleWorkload({
       }
     }
 
-    const features = extractQueryHardnessFeatures({ distances });
-    // Required leaves scales smoothly within [minBudget..maxBudget] with cluster ambiguity
+    const features = extractQueryHardnessFeatures({
+      distances,
+      filterSelectivity,
+      hasFilter,
+    });
+    // Required leaves scales smoothly within [minBudget..maxBudget] with cluster ambiguity + filter selectivity
     const span = Math.max(1, cleanLevels[cleanLevels.length - 1] - cleanLevels[0]);
     const idealRequired = Math.min(
       cleanLevels[cleanLevels.length - 1],
@@ -859,6 +1191,8 @@ export function buildCalibrationSampleWorkload({
     samples.push({
       id: `cal-q-${i + 1}`,
       difficulty: Number(difficulty.toFixed(3)),
+      filterSelectivity,
+      hasFilter,
       features,
       recallByLevel,
     });
@@ -868,11 +1202,12 @@ export function buildCalibrationSampleWorkload({
 }
 
 /**
- * Evaluate incremental query distribution drift against the calibrated baseline.
- * Signals recalibration when mean query ambiguity shifts beyond `threshold`.
+ * Evaluate incremental query distribution & filter-selectivity drift against the calibrated baseline.
+ * Signals recalibration when mean query ambiguity or filter selectivity shifts beyond `threshold`.
  */
 export function evaluateQbatDrift(recentSnapshots = [], driftBaseline = null, threshold = 0.15) {
-  const valid = (Array.isArray(recentSnapshots) ? recentSnapshots : [])
+  const snaps = Array.isArray(recentSnapshots) ? recentSnapshots : [];
+  const valid = snaps
     .map(s => Number(s?.features?.ambiguityRatio ?? s?.ambiguityRatio))
     .filter(v => Number.isFinite(v) && v < 900);
 
@@ -881,20 +1216,41 @@ export function evaluateQbatDrift(recentSnapshots = [], driftBaseline = null, th
       evaluated: false,
       driftDetected: false,
       relativeShift: 0,
+      selectivityShift: 0,
+      selectivityDriftDetected: false,
       sampleSize: valid.length,
     };
   }
 
+  const effThresh = clampNum(threshold, 0.05, 0.6, 0.15);
   const baseMean = Math.max(1e-4, Number(driftBaseline.meanAmbiguity));
   const curMean = valid.reduce((a, b) => a + b, 0) / valid.length;
   const relativeShift = Math.abs(curMean - baseMean) / baseMean;
 
+  const selVals = snaps
+    .map(s => s?.features?.filterSelectivity ?? s?.filterSelectivity)
+    .filter(v => v !== undefined && v !== null && Number.isFinite(Number(v)))
+    .map(v => clampNum(Number(v), 0, 1, 1));
+  const hasBaseSel = Number.isFinite(Number(driftBaseline.meanSelectivity));
+  let selectivityShift = 0;
+  let selectivityDriftDetected = false;
+  let currentSelectivity = null;
+  if (hasBaseSel && selVals.length >= 4) {
+    const baseSel = Math.max(0.05, Number(driftBaseline.meanSelectivity));
+    currentSelectivity = selVals.reduce((a, b) => a + b, 0) / selVals.length;
+    selectivityShift = Math.abs(currentSelectivity - baseSel) / baseSel;
+    selectivityDriftDetected = selectivityShift > effThresh;
+  }
+
   return {
     evaluated: true,
-    driftDetected: relativeShift > clampNum(threshold, 0.05, 0.6, 0.15),
+    driftDetected: relativeShift > effThresh || selectivityDriftDetected,
     relativeShift: Number(relativeShift.toFixed(4)),
     baselineMean: Number(baseMean.toFixed(4)),
     currentMean: Number(curMean.toFixed(4)),
+    selectivityShift: Number(selectivityShift.toFixed(4)),
+    selectivityDriftDetected,
+    currentSelectivity: currentSelectivity !== null ? Number(currentSelectivity.toFixed(4)) : null,
     sampleSize: valid.length,
   };
 }

@@ -40,9 +40,11 @@ import {
   FINAL_FILTER_LEVEL,
   tokenizeQuery,
   decomposeQueryClauses,
+  decomposeQueryClausesDetailed,
   centerQueryVecs,
   ballCarving,
   decodeInt8B64,
+  decodeSparseFde,
   buildMuveraProjectionTables,
   selectCandidatesForFinalFilter,
   formatFilterBorderlinePayload,
@@ -4627,8 +4629,94 @@ function getMuveraTables() {
 }
 
 function getDecodedFde(entry) {
-  if (!entry._decoded) entry._decoded = decodeInt8B64(entry.b, entry.s);
+  if (!entry) return null;
+  if (!entry._decoded) {
+    if (entry.si || entry.sp_i) {
+      entry._decoded = decodeSparseFde(entry);
+    } else if (entry.b) {
+      entry._decoded = decodeInt8B64(entry.b, entry.s);
+    }
+  }
   return entry._decoded;
+}
+
+const slabFullBufferCache = new Map();
+const slabFullInflight = new Map();
+
+async function loadVecSlabRanges(slabPath, ranges = [], { signal = null } = {}) {
+  if (!slabPath || !Array.isArray(ranges) || !ranges.length) return [];
+  const cleanRel = String(slabPath).replace(/^\/+/, "");
+  const fullUrl = resolveSiteUrl(cleanRel);
+  const verUrl = `${fullUrl}?v=${encodeURIComponent(DATA.build_id || DATA.built || "")}`;
+
+  if (slabFullBufferCache.has(cleanRel)) {
+    const full = slabFullBufferCache.get(cleanRel);
+    return ranges.map(r => ({
+      start: r.start,
+      end: r.end,
+      bytes: full.subarray(r.start, r.end),
+      bytesTransferred: 0,
+    }));
+  }
+
+  return Promise.all(
+    ranges.map(async r => {
+      const start = Math.max(0, Math.floor(Number(r.start) || 0));
+      const end = Math.max(start, Math.floor(Number(r.end) || 0));
+      const expectedLen = end - start;
+      if (expectedLen <= 0) return null;
+      if (slabFullBufferCache.has(cleanRel)) {
+        const cachedFull = slabFullBufferCache.get(cleanRel);
+        return { start, end, bytes: cachedFull.subarray(start, end), bytesTransferred: 0 };
+      }
+      try {
+        const resp = await fetch(verUrl, {
+          headers: { Range: `bytes=${start}-${end - 1}` },
+          signal: signal || undefined,
+        });
+        if (resp.status === 206) {
+          const buf = new Uint8Array(await resp.arrayBuffer());
+          return {
+            start,
+            end,
+            bytes: buf.byteLength > expectedLen ? buf.subarray(0, expectedLen) : buf,
+            bytesTransferred: buf.byteLength,
+          };
+        }
+        if (resp.status === 200) {
+          let p = slabFullInflight.get(cleanRel);
+          let countedHere = false;
+          if (!p) {
+            countedHere = true;
+            p = resp.arrayBuffer().then(ab => {
+              const full = new Uint8Array(ab);
+              if (slabFullBufferCache.size >= 24) {
+                const oldest = slabFullBufferCache.keys().next().value;
+                if (oldest !== undefined) slabFullBufferCache.delete(oldest);
+              }
+              slabFullBufferCache.set(cleanRel, full);
+              return full;
+            }).finally(() => {
+              slabFullInflight.delete(cleanRel);
+            });
+            slabFullInflight.set(cleanRel, p);
+          } else {
+            try { await resp.body?.cancel?.(); } catch {}
+          }
+          const full = await p;
+          return {
+            start,
+            end,
+            bytes: full.subarray(start, end),
+            bytesTransferred: countedHere ? full.byteLength : 0,
+          };
+        }
+      } catch (err) {
+        if (err?.name === "AbortError" || signal?.aborted) throw err;
+      }
+      return null;
+    })
+  );
 }
 
 function createBrowserPipelineAdapters({ includeMiscInGeneral = false, filterIntent = "tutor" } = {}) {
@@ -4657,6 +4745,7 @@ function createBrowserPipelineAdapters({ includeMiscInGeneral = false, filterInt
     },
     getShard: relPath => (relPath ? shardCache[relPath] || null : null),
     getVecShard: relPath => (relPath ? shardCache[relPath] || null : null),
+    loadVecSlabRanges,
     filterCandidates: ({ query: fq, intent, candidates, decision, useVectors, signal }) =>
       maybeApplyBrowserFinalFilter(fq, candidates, {
         useVectors,
@@ -4755,7 +4844,8 @@ async function embedQueryFanOut(qText, photoObj, { signal = null, timeoutMs = 24
             return vals.length === 256 ? [vals] : [];
           }
 
-          const clauses = decomposeQueryClauses(qText);
+          const decomp = decomposeQueryClausesDetailed(qText);
+          const clauses = decomp.clauses.length ? decomp.clauses : decomposeQueryClauses(qText);
           const vectors = await Promise.all(
             clauses.map(async c => {
               const url = buildBrowserGeminiUrl("gemini-embedding-2", "embedContent", apiKey, { useVertex });
@@ -4773,7 +4863,19 @@ async function embedQueryFanOut(qText, photoObj, { signal = null, timeoutMs = 24
               return data?.embedding?.values || [];
             })
           );
-          return vectors.filter(v => v.length === 256);
+          const keptIdx = [];
+          const validVecs = vectors.filter((v, idx) => {
+            const ok = v.length === 256;
+            if (ok) keptIdx.push(idx);
+            return ok;
+          });
+          if (keptIdx.length && decomp.weights?.length === clauses.length) {
+            Object.defineProperty(validVecs, "_clauseWeights", {
+              value: keptIdx.map(idx => decomp.weights[idx]),
+              configurable: true,
+            });
+          }
+          return validVecs;
         };
 
         try {
@@ -4797,7 +4899,7 @@ async function embedQueryFanOut(qText, photoObj, { signal = null, timeoutMs = 24
           const meanVec = fdeRouterObj ? getMuveraTables()?.meanVec : null;
           const rawVecs = centerQueryVecs(vecArrays, meanVec);
           if (!rawVecs.length) return null;
-          return cacheSave(photoObj ? rawVecs : ballCarving(rawVecs, 0.85));
+          return cacheSave(photoObj ? rawVecs : ballCarving(rawVecs, 0.85, vecArrays?._clauseWeights || null));
         } catch (err) {
           if (signal?.aborted) {
             throw Object.assign(new Error("Aborted"), { name: "AbortError" });
@@ -4815,9 +4917,10 @@ async function embedQueryFanOut(qText, photoObj, { signal = null, timeoutMs = 24
       throw new Error(formatGeminiError(lastErr, "Embedding failed"));
     }
 
+    const decompProxy = photoObj ? null : decomposeQueryClausesDetailed(qText);
     const payload = photoObj
       ? { photo: photoObj }
-      : { clauses: decomposeQueryClauses(qText) };
+      : { clauses: decompProxy.clauses };
     const resp = await fetch(resolveSiteUrl("api/project/embed"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -4832,12 +4935,16 @@ async function embedQueryFanOut(qText, photoObj, { signal = null, timeoutMs = 24
       try { fdeRouterObj = await fetchJsonCached(catalogObj.fde_router); } catch {}
     }
     const meanVec = fdeRouterObj ? getMuveraTables()?.meanVec : null;
-    const rawVecs = centerQueryVecs(
-      (data.vectors || []).filter(v => Array.isArray(v) && v.length === 256),
-      meanVec
-    );
+    const keptWeights = [];
+    const filteredVecs = (data.vectors || []).filter((v, idx) => {
+      const ok = Array.isArray(v) && v.length === 256;
+      if (ok && decompProxy?.weights?.[idx] !== undefined) keptWeights.push(decompProxy.weights[idx]);
+      return ok;
+    });
+    const rawVecs = centerQueryVecs(filteredVecs, meanVec);
     if (!rawVecs.length) return null;
-    return cacheSave(photoObj ? rawVecs : ballCarving(rawVecs, 0.85));
+    const proxyW = keptWeights.length === rawVecs.length ? keptWeights : null;
+    return cacheSave(photoObj ? rawVecs : ballCarving(rawVecs, 0.85, proxyW));
   } catch (err) {
     if (signal?.aborted) {
       throw Object.assign(new Error("Aborted"), { name: "AbortError" });
@@ -12050,7 +12157,7 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
     if (
       outcomeFilter &&
       (!Array.isArray(pipelineOut.candidates) || pipelineOut.candidates.length === 0) &&
-      pipelineOut.totalScanned > 0
+      (pipelineOut.totalScanned > 0 || (pipelineOut.predicatePushdown?.stage1?.prunedShards || 0) > 0)
     ) {
       pipelineOut = await runHybridSearchPipeline(
         {
@@ -21071,6 +21178,7 @@ function initAndRenderTutor() {
               ...cfg,
               targetRecall: nextRecall,
               profiles: cal.profiles,
+              earlyTermination: cal.earlyTermination || cfg.earlyTermination,
               calibratedAt: cal.calibratedAt,
               sampleCount: cal.sampleCount,
               baselineComparison: cal.baselineComparison,
@@ -21098,6 +21206,7 @@ function initAndRenderTutor() {
           saveQbatConfig({
             ...cfg,
             profiles: cal.profiles,
+            earlyTermination: cal.earlyTermination || cfg.earlyTermination,
             calibratedAt: cal.calibratedAt,
             sampleCount: cal.sampleCount,
             baselineComparison: cal.baselineComparison,

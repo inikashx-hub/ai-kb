@@ -5,6 +5,7 @@ import {
   buildMuveraProjectionTables,
   centerQueryVecs,
   decomposeQueryClauses,
+  decomposeQueryClausesDetailed,
 } from './web/lib/search-core.mjs';
 import {
   executeKbToolCore,
@@ -55,6 +56,51 @@ function readAllowedFile(realRoot, relPath) {
     return fs.readFileSync(realTarget, 'utf8');
   } catch {
     return '';
+  }
+}
+
+export function readVecSlabRanges(realRoot, relPath, ranges = []) {
+  if (typeof relPath !== 'string' || !relPath.trim() || !Array.isArray(ranges) || !ranges.length) {
+    return [];
+  }
+  const cleaned = relPath.trim().replace(/^\/+/, '').replace(/\\/g, '/');
+  if (!cleaned.startsWith('_ai_bundles/vecs/') || !cleaned.endsWith('.bin')) return [];
+  const resolved = path.resolve(realRoot, cleaned);
+  if (!fs.existsSync(resolved)) return [];
+  let realTarget;
+  try {
+    realTarget = fs.realpathSync(resolved);
+  } catch {
+    return [];
+  }
+  const vecsDir = path.resolve(realRoot, '_ai_bundles', 'vecs');
+  if (!realTarget.startsWith(vecsDir + path.sep)) return [];
+  let fd = null;
+  try {
+    const st = fs.statSync(realTarget);
+    if (!st.isFile() || st.size <= 0 || st.size > 64_000_000) return [];
+    fd = fs.openSync(realTarget, 'r');
+    const out = [];
+    for (const r of ranges) {
+      const start = Math.max(0, Math.floor(Number(r?.start) || 0));
+      const end = Math.min(st.size, Math.max(start, Math.floor(Number(r?.end) || 0)));
+      const len = end - start;
+      if (len <= 0) {
+        out.push(null);
+        continue;
+      }
+      const buf = Buffer.allocUnsafe(len);
+      const bytesRead = fs.readSync(fd, buf, 0, len, start);
+      const slice = bytesRead === len ? buf : buf.subarray(0, bytesRead);
+      out.push({ start, end: start + bytesRead, bytes: slice, bytesTransferred: bytesRead });
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
   }
 }
 
@@ -147,12 +193,14 @@ async function embedQueryClausesServer(state, query, ctx, signal = null) {
     return state.queryVecCache.get(cacheKey);
   }
   try {
-    const clauses = decomposeQueryClauses(clean);
+    const decomp = decomposeQueryClausesDetailed(clean);
+    const clauses = decomp.clauses.length ? decomp.clauses : decomposeQueryClauses(clean);
     const vecs = await ctx.embedClauses(clauses);
     if (signal?.aborted || ctx?.abortSignal?.aborted) return null;
     if (Array.isArray(vecs) && vecs.length > 0) {
       const centered = centerQueryVecs(vecs, state.fdeTables?.meanVec || null);
-      const carved = ballCarving(centered, 0.85);
+      const weights = centered.length === decomp.weights?.length ? decomp.weights : null;
+      const carved = ballCarving(centered, 0.85, weights);
       if (state.queryVecCache.size >= 60) {
         const firstKey = state.queryVecCache.keys().next().value;
         state.queryVecCache.delete(firstKey);
@@ -247,6 +295,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       },
       getShard: p => loadShard(state, p),
       getVecShard: p => loadVecShard(state, p),
+      loadVecSlabRanges: (slabPath, ranges) => readVecSlabRanges(state.realRoot, slabPath, ranges),
       filterCandidates:
         typeof ctx?.filterCandidates === 'function'
           ? ({ query: fq, intent, payloadCandidates, signal }) =>
