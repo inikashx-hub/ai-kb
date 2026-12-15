@@ -465,7 +465,7 @@ async function openCdpBrowser(
     }
   };
 
-  return { send, eventListeners, close, isAlive, userDataDir, proxyUrl: proxy.proxyUrl };
+  return { send, eventListeners, close, isAlive, userDataDir, proxyUrl: proxy.proxyUrl, wsUrl };
 }
 
 /**
@@ -2110,6 +2110,7 @@ export function createBrowserSessionRuntime({
         await redactPasswordInputsInDom(cdp, cdpSessionId);
       }
       s.cdp = cdp;
+      s.targetId = targetId;
       s.cdpSessionId = cdpSessionId;
       s.runner = 'playwright';
       s.isolatedInMicroVm = Boolean(cdp.isolatedInMicroVm);
@@ -2440,6 +2441,7 @@ export function createBrowserSessionRuntime({
 
     let cdp = existing?.cdp && isCdpAlive(existing.cdp) ? existing.cdp : null;
     let cdpSessionId = cdp ? (existing?.cdpSessionId || '') : '';
+    let targetId = cdp ? (existing?.targetId || '') : '';
     let runner = existing?.runner || 'http-fallback';
     let finalScreenshot = screenshotDataUrl || existing?.screenshotDataUrl || '';
     let finalElements = Array.isArray(interactiveElements) && interactiveElements.length
@@ -2460,7 +2462,8 @@ export function createBrowserSessionRuntime({
             downloadsDir: handoffDownloadsDir,
           });
           if (cdp) {
-            const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+            const created = await cdp.send('Target.createTarget', { url: 'about:blank' });
+            targetId = created.targetId;
             const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
             cdpSessionId = attached.sessionId;
             await cdp.send(
@@ -2489,6 +2492,7 @@ export function createBrowserSessionRuntime({
         if (cdp && !existing?.cdp) {
           await cdp.close().catch(() => {});
           cdp = null;
+          targetId = '';
           cdpSessionId = '';
         }
       }
@@ -2508,6 +2512,7 @@ export function createBrowserSessionRuntime({
       reason: String(reason || ''),
       runner,
       cdp,
+      targetId,
       cdpSessionId,
       screenshotDataUrl: String(finalScreenshot || ''),
       interactiveElements: finalElements,
@@ -2814,6 +2819,91 @@ export function createBrowserSessionRuntime({
     });
   };
 
+  const prepareCdpInjectionTicket = async ({
+    sessionId = '',
+    workspaceId = 'default',
+    url = '',
+    allowedOrigins = [],
+    entry = null,
+  } = {}) => {
+    const cleanOrigins = Array.isArray(allowedOrigins) && allowedOrigins.length
+      ? allowedOrigins
+      : (Array.isArray(entry?.allowedOrigins) ? entry.allowedOrigins : []);
+    if (url && !isOriginAllowedForCredential(url, cleanOrigins)) {
+      return {
+        ok: false,
+        error: `Origin guard blocked credential injection: "${url}" is outside allowedOrigins.`,
+      };
+    }
+    let targetSessionId = String(sessionId || '').trim();
+    let s = targetSessionId ? getOrHydrateSession(targetSessionId) : null;
+    if (!s) {
+      const parked = await openOrParkSession({
+        sessionId: targetSessionId,
+        workspaceId,
+        url,
+        controller: 'agent',
+        reason: 'credential_injection',
+      });
+      targetSessionId = parked.sessionId;
+      s = sessions.get(targetSessionId) || getOrHydrateSession(targetSessionId);
+    }
+    if (!s) {
+      return { ok: false, error: 'Could not initialize isolated Chromium session for credential injection.' };
+    }
+    if (!s.cdp || !s.cdpSessionId) {
+      await ensureLiveCdpSession(s);
+    }
+    if (!s.cdp || !s.cdpSessionId) {
+      return { ok: false, error: 'Headless Chromium is unavailable on this runtime for live CDP credential injection.' };
+    }
+    if (url && (!s.url || !isOriginAllowedForCredential(s.url, cleanOrigins))) {
+      await navigatePageWithEgressGuard(s.cdp, s.cdpSessionId, url, { allowLoopbackForTest });
+    }
+    s.privacyMode = true;
+    const liveHref = await evaluateInSession(s.cdp, s.cdpSessionId, 'location.href').catch(() => url || s.url || '');
+    if (!isOriginAllowedForCredential(liveHref || url, cleanOrigins)) {
+      return {
+        ok: false,
+        error: `Live page origin "${liveHref || url}" failed allowedOrigins verification.`,
+      };
+    }
+    if (!s.cdp.wsUrl) {
+      return {
+        ok: false,
+        noDirectWs: true,
+        sessionId: s.sessionId,
+        error: 'Session CDP transport does not expose a direct WebSocket endpoint for broker attachment.',
+      };
+    }
+    const ticketId = `cdptkt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    return {
+      ok: true,
+      sessionId: s.sessionId,
+      ticket: {
+        ticketId,
+        wsUrl: s.cdp.wsUrl,
+        targetId: s.targetId || '',
+        cdpSessionId: s.cdpSessionId,
+        expectedOrigin: liveHref || url,
+        expiresAtMs: Date.now() + 20_000,
+      },
+    };
+  };
+
+  const finalizeCredentialInjection = async (sessionId = '', injRes = null) => {
+    const s = getOrHydrateSession(sessionId);
+    if (s && s.cdp && s.cdpSessionId) {
+      s.lastActivityAt = Date.now();
+      s.updatedAt = new Date().toISOString();
+      await redactPasswordInputsInDom(s.cdp, s.cdpSessionId).catch(() => {});
+      s.screenshotDataUrl = await captureCdpViewportPreview(s.cdp, s.cdpSessionId, { redactPasswords: true }).catch(() => s.screenshotDataUrl);
+      s.interactiveElements = await collectAxElementsAndAnnotateSom(s.cdp, s.cdpSessionId, { includeSomOverlays: false }).catch(() => s.interactiveElements);
+      persistSessionRecord(s);
+    }
+    return injRes;
+  };
+
   const acquireAgentCdpSession = async ({
     sessionId = '',
     workspaceId = 'default',
@@ -2940,6 +3030,8 @@ export function createBrowserSessionRuntime({
     detachStreamSubscriber,
     dispatchLiveInput,
     injectCredentialsIntoSession,
+    prepareCdpInjectionTicket,
+    finalizeCredentialInjection,
     reapIdleProcesses,
     dispose,
   };

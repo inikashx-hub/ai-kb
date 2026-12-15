@@ -191,6 +191,9 @@ import {
   normalizeWorkspaceTaintMap,
 } from "../../web/lib/structural-policy-core.mjs";
 import {
+  evaluateDeterministicFinancialGuardrail,
+} from "../../web/lib/financial-policy-core.mjs";
+import {
   MCP_DISCOVER_TOOL_NAME,
   auditMcpConnectorSecurity,
   buildMcpGeminiToolDeclarations,
@@ -9738,6 +9741,45 @@ export class WorkspaceDO {
         );
         if (!isFirstResumed && (isMcpWrite || isWsWrite || isWebWrite || isWebCredential || requiresVmGateHitl || requiresSandboxGateHitl)) {
           const callId = fc.id || makeUid("tc");
+          const preFinGuard = await evaluateDeterministicFinancialGuardrail({
+            toolName: fc.name,
+            args: fc.args || {},
+            meta: {
+              rawToolName: entry?.tool?.name || fc.name,
+              description: entry?.tool?.description || "",
+            },
+            approvalId: callId,
+            jobId,
+          });
+          if (preFinGuard.decision === "unconditional_block" || preFinGuard.decision === "block") {
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: "error",
+              summary: preFinGuard.reason.slice(0, 120),
+              layerLabel: preFinGuard.decision === "unconditional_block"
+                ? `Financial Custody · Prohibited (${preFinGuard.railLabel || "Rail"})`
+                : "Financial Custody · Blocked",
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: {
+                  result: {
+                    error: preFinGuard.reason,
+                    financialCustodyBlocked: true,
+                    unconditionalBlock: preFinGuard.decision === "unconditional_block",
+                    prohibitedRailId: preFinGuard.railId || "",
+                  },
+                },
+              },
+            });
+            continue;
+          }
           const preDlp = inspectOutboundPayloadDlp(fc.name, fc.args || {});
           if (preDlp.blocked) {
             upsertToolRecord({
@@ -9842,10 +9884,11 @@ export class WorkspaceDO {
               args: fc.args || {},
               jobId,
               runtime: "worker",
-              passkeyRequired: this.getPasskeyCount() > 0,
+              passkeyRequired: true,
               candidateEntries,
             });
             pendingAction = reqObj.pendingToolAction;
+            pendingAction.passkeyEnrollmentRequired = this.getPasskeyCount() === 0;
             waitLayer = "Credential Vault · Passkey HITL";
             waitSummary = `Awaiting Passkey credential authorization (${targetUrl || "login portal"})`;
           } else if (isWebWrite) {
@@ -9931,7 +9974,9 @@ export class WorkspaceDO {
             !safeMcp.requireHitl &&
             !vmOrSandboxGate?.requireHitl &&
             !capCheck.requiresStrictReview &&
-            !capCheck.requiresPasskey
+            !capCheck.requiresPasskey &&
+            !preFinGuard?.requiresPasskey &&
+            preFinGuard?.decision !== "require_scoped_passkey_hitl"
           ) {
             this.recordStandingRuleDecision({
               decision: "auto_approved",
@@ -9976,6 +10021,13 @@ export class WorkspaceDO {
               toolCtx
             );
             pendingAction = enrichedApproval.pendingToolAction;
+            if (preFinGuard?.decision === "require_scoped_passkey_hitl" && pendingAction) {
+              pendingAction.paymentIntent = preFinGuard.paymentIntent;
+              pendingAction.paymentIntentDigestSha256 = preFinGuard.paymentIntentDigestSha256;
+              pendingAction.requiresPasskey = true;
+              pendingAction.requiresInput = true;
+              pendingAction.promotionEligible = false;
+            }
 
             upsertToolRecord({
               id: callId,
@@ -12136,6 +12188,7 @@ export class WorkspaceDO {
         pendingToolObj?.requiresPasskey ||
         pendingToolObj?.hardBlocked ||
         pendingToolObj?.tainted ||
+        pendingToolObj?.paymentIntent ||
         isCredentialPause ||
         workspaceTaintNow?.workspaceTainted
       );

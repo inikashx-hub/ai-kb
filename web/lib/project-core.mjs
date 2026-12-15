@@ -1371,7 +1371,8 @@ export function ensureThreadSchema(rawThread, opts = {}) {
     pendingToolAction = {
       approvalId: String(pta.approvalId || "").slice(0, 80),
       callId: String(pta.callId || "").slice(0, 80),
-      ...(cat === "browser" || cat === "workspace" || cat === "mcp" || cat === "sandbox" ? { category: cat } : {}),
+      ...(cat === "browser" || cat === "workspace" || cat === "mcp" || cat === "sandbox" || cat === "credential_injection" || cat === "browser_http_fallback" ? { category: cat } : {}),
+      ...(pta.kind ? { kind: String(pta.kind).slice(0, 48) } : {}),
       ...(pta.isClientSandbox ? { isClientSandbox: true } : {}),
       ...(pta.language ? { language: String(pta.language).slice(0, 24) } : {}),
       ...(browserSessionId ? { browserSessionId } : {}),
@@ -1410,6 +1411,19 @@ export function ensureThreadSchema(rawThread, opts = {}) {
         ? { taintReasons: pta.taintReasons.map(x => String(x || "").trim().slice(0, 140)).filter(Boolean).slice(0, 8) }
         : {}),
       ...(pta.requiresPasskey ? { requiresPasskey: true } : {}),
+      ...(pta.passkeyEnrollmentRequired ? { passkeyEnrollmentRequired: true } : {}),
+      ...(pta.unconditionalBlock ? { unconditionalBlock: true } : {}),
+      ...(pta.prohibitedFinancialRail ? { prohibitedFinancialRail: String(pta.prohibitedFinancialRail).slice(0, 64) } : {}),
+      ...(pta.prohibitedRailReason ? { prohibitedRailReason: String(pta.prohibitedRailReason).slice(0, 320) } : {}),
+      ...(pta.paymentIntent && typeof pta.paymentIntent === "object" && !Array.isArray(pta.paymentIntent)
+        ? { paymentIntent: pta.paymentIntent }
+        : {}),
+      ...(pta.paymentIntentDigestSha256
+        ? { paymentIntentDigestSha256: String(pta.paymentIntentDigestSha256).replace(/[^a-f0-9]/gi, "").toLowerCase().slice(0, 64) }
+        : {}),
+      ...(Array.isArray(pta.candidateEntries)
+        ? { candidateEntries: pta.candidateEntries.slice(0, 12) }
+        : {}),
       ...(pta.taintSuspendedRule && typeof pta.taintSuspendedRule === "object"
         ? {
             taintSuspendedRule: {

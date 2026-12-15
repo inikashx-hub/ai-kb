@@ -374,12 +374,82 @@ function extractTableMarkers(rawStdout = '') {
   return { cleanStdout: kept.join('\n').trimEnd(), tableData };
 }
 
+const PYTHON_AST_PREFLIGHT_SCRIPT = `
+import ast, json, sys
+src = sys.stdin.read()
+try:
+    tree = ast.parse(src)
+except SyntaxError as exc:
+    print(json.dumps({"ok": True, "syntaxError": str(exc), "violations": []}))
+    sys.exit(0)
+
+FORBIDDEN_MODS = {
+    "subprocess", "pty", "ctypes", "importlib", "socket", "urllib",
+    "requests", "httpx", "aiohttp", "webbrowser", "ftplib", "smtplib", "multiprocessing"
+}
+DANGEROUS_CALLS = {"eval", "exec", "compile", "__import__", "getattr", "setattr", "delattr"}
+DANGEROUS_ATTRS = {"__builtins__", "__subclasses__", "__globals__", "__code__", "__mro__", "__loader__", "__spec__"}
+violations = []
+
+for node in ast.walk(tree):
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            root = (alias.name or "").split(".")[0]
+            if root in FORBIDDEN_MODS:
+                violations.append({"kind": "ast_import", "symbol": alias.name, "line": getattr(node, "lineno", 0)})
+    elif isinstance(node, ast.ImportFrom):
+        root = (node.module or "").split(".")[0]
+        if root in FORBIDDEN_MODS:
+            violations.append({"kind": "ast_import_from", "symbol": node.module, "line": getattr(node, "lineno", 0)})
+    elif isinstance(node, ast.Call):
+        fn = node.func
+        if isinstance(fn, ast.Name) and fn.id in DANGEROUS_CALLS:
+            violations.append({"kind": "ast_dynamic_call", "symbol": fn.id, "line": getattr(node, "lineno", 0)})
+        elif isinstance(fn, ast.Attribute) and fn.attr in {"system", "popen", "posix_spawn", "dlopen", "import_module"}:
+            violations.append({"kind": "ast_method_call", "symbol": fn.attr, "line": getattr(node, "lineno", 0)})
+    elif isinstance(node, ast.Attribute):
+        if node.attr in DANGEROUS_ATTRS:
+            violations.append({"kind": "ast_dunder_attr", "symbol": node.attr, "line": getattr(node, "lineno", 0)})
+
+print(json.dumps({"ok": len(violations) == 0, "violations": violations[:24]}))
+`;
+
+/**
+ * Run a zero-execution Python `ast.parse` inspection via `python3 -I` on stdin.
+ * Catches dynamic reflection (`getattr`, `importlib`, `__subclasses__`) and hidden imports
+ * before any script executes.
+ */
+export function inspectPythonAstWithInterpreter(code = '', { pythonBin = process.env.AIKB_PYTHON_BIN || 'python3', spawnSyncImpl = spawnSync } = {}) {
+  const src = String(code || '');
+  if (!src.trim()) return { ok: true, available: true, violations: [] };
+  try {
+    const res = spawnSyncImpl(pythonBin, ['-I', '-c', PYTHON_AST_PREFLIGHT_SCRIPT], {
+      input: src,
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+      timeout: 3000,
+    });
+    if (res.error || res.status !== 0) {
+      return { ok: true, available: false, violations: [] };
+    }
+    const parsed = JSON.parse(String(res.stdout || '{}').trim() || '{}');
+    const violations = Array.isArray(parsed.violations) ? parsed.violations : [];
+    return {
+      ok: violations.length === 0,
+      available: true,
+      violations,
+    };
+  } catch {
+    return { ok: true, available: false, violations: [] };
+  }
+}
+
 /**
  * Build isolated Python or Node.js wrapper script placed inside `<workspaceRoot>/.tmp/`.
- * Never uses `node:vm` with host `require`/`process`/`Buffer`; instead relies on
- * container/namespace isolation + Node `--permission` FS scoping.
+ * Installs runtime enforcement hooks (`sys.addaudithook` in Python; frozen bindings & network
+ * guards in Node) in addition to OS namespaces and `--permission`.
  */
-export function buildRunnerScriptContent(language, code, { useUdsEgressRelay = false } = {}) {
+export function buildRunnerScriptContent(language, code, { useUdsEgressRelay = false, allowNetwork = false } = {}) {
   if (language === 'python') {
     const relayLines = useUdsEgressRelay
       ? [
@@ -419,9 +489,31 @@ export function buildRunnerScriptContent(language, code, { useUdsEgressRelay = f
           '_aikb_start_uds_proxy()',
         ]
       : [];
+    const auditHookLines = [
+      'def _aikb_install_audit_hook():',
+      `    allow_net = ${allowNetwork ? 'True' : 'False'}`,
+      `    use_uds = ${useUdsEgressRelay ? 'True' : 'False'}`,
+      '    restricted_paths = ("/etc/passwd", "/etc/shadow", "/etc/sudoers", "/proc/self/environ", "/.ssh/", "browser-profiles")',
+      '    def _hook(event, args):',
+      '        if event in ("subprocess.Popen", "os.system", "os.posix_spawn", "os.fork", "os.exec", "pty.spawn", "ctypes.dlopen"):',
+      '            raise PermissionError(f"Sandbox audit hook blocked privileged event: {event}")',
+      '        if event == "open" and args:',
+      '            p = str(args[0] or "")',
+      '            for bad in restricted_paths:',
+      '                if bad in p:',
+      '                    raise PermissionError(f"Sandbox audit hook blocked restricted path read: {p}")',
+      '        if not allow_net and event in ("socket.connect", "socket.bind", "socket.getaddrinfo", "urllib.Request", "http.client.connect"):',
+      '            if use_uds and args and str(args[0]) == "/run/aikb-net/proxy.sock":',
+      '                return',
+      '            raise PermissionError(f"Sandbox audit hook blocked offline network event: {event}")',
+      '    sys.addaudithook(_hook)',
+      '_aikb_install_audit_hook()',
+      'del _aikb_install_audit_hook',
+    ];
     return [
       'import json, sys',
       ...relayLines,
+      ...auditHookLines,
       'def aikb_table(rows):',
       `    print("${TABLE_SENTINEL}" + json.dumps(rows, default=str))`,
       'def outputTable(rows):',
@@ -430,7 +522,36 @@ export function buildRunnerScriptContent(language, code, { useUdsEgressRelay = f
     ].join('\n');
   }
 
+  const nodeGuardLines = [
+    `(() => {`,
+    `  const origBinding = process.binding;`,
+    `  process.binding = function(name) {`,
+    `    if (/^(?:spawn_sync|process_wrap|tcp_wrap|pipe_wrap|cares_wrap|inspector)$/i.test(String(name || ''))) {`,
+    `      throw new Error('Sandbox runtime permission denied for restricted process.binding: ' + name);`,
+    `    }`,
+    `    return origBinding.apply(process, arguments);`,
+    `  };`,
+    `  process.dlopen = function() { throw new Error('Sandbox runtime permission denied for process.dlopen'); };`,
+    ...(!allowNetwork
+      ? [
+          `  const Mod = require('module');`,
+          `  const origLoad = Mod._load;`,
+          `  const BLOCKED_NET = new Set(['net', 'http', 'https', 'http2', 'tls', 'dgram', 'dns', 'child_process', 'worker_threads', 'inspector', 'node:net', 'node:http', 'node:https', 'node:http2', 'node:tls', 'node:dgram', 'node:dns', 'node:child_process', 'node:worker_threads', 'node:inspector']);`,
+          `  Mod._load = function(request) {`,
+          `    if (BLOCKED_NET.has(String(request || ''))) {`,
+          `      throw new Error('Sandbox runtime permission denied (offline module blocked): ' + request);`,
+          `    }`,
+          `    return origLoad.apply(this, arguments);`,
+          `  };`,
+          `  globalThis.fetch = async () => { throw new Error('Sandbox runtime permission denied: offline fetch() is disabled'); };`,
+          `  globalThis.WebSocket = class { constructor() { throw new Error('Sandbox runtime permission denied: offline WebSocket is disabled'); } };`,
+        ]
+      : []),
+    `})();`,
+  ];
+
   return [
+    ...nodeGuardLines,
     `globalThis.require = require;`,
     `globalThis.outputTable = function(rows) { process.stdout.write(${JSON.stringify(TABLE_SENTINEL)} + JSON.stringify(rows) + "\\n"); };`,
     `globalThis.aikb_table = globalThis.outputTable;`,
@@ -955,6 +1076,19 @@ export function createExpressSandboxRuntime({
     if (scriptGate.decision === 'block') {
       return { ok: false, workspaceId: id, blocked: true, policy: scriptGate.policy, error: scriptGate.reason };
     }
+    if (checked.command === 'python3' && targetFileContent && !normalizedOpts.confirmed) {
+      const pyAst = inspectPythonAstWithInterpreter(targetFileContent, { pythonBin });
+      if (!pyAst.ok && pyAst.violations.length > 0 && (taintState.workspaceTainted || normalizedOpts.turnTainted || pyAst.violations.some(v => v.kind === 'ast_dynamic_call' || v.kind === 'ast_dunder_attr'))) {
+        return {
+          ok: false,
+          workspaceId: id,
+          requiresApproval: true,
+          requiresPasskey: true,
+          policy: 'python_ast_gate',
+          error: `Passkey approval required: Python AST inspection flagged ${pyAst.violations.map(v => v.symbol).join(', ')}.`,
+        };
+      }
+    }
     if (scriptGate.decision === 'require_hitl' && !normalizedOpts.confirmed) {
       return {
         ok: false,
@@ -1047,6 +1181,17 @@ export function createExpressSandboxRuntime({
     if (codeGate.decision === 'block') {
       return sanitizeSandboxResult({ ok: false, error: codeGate.reason, durationMs: 0 }, { toolName, language: normalizedLang });
     }
+    if (normalizedLang === 'python' && !rawArgs?.confirmed) {
+      const pyAst = inspectPythonAstWithInterpreter(checked.code, { pythonBin });
+      if (!pyAst.ok && pyAst.violations.length > 0 && (taintState.workspaceTainted || rawArgs?.turnTainted || pyAst.violations.some(v => v.kind === 'ast_dynamic_call' || v.kind === 'ast_dunder_attr'))) {
+        return {
+          ...sanitizeSandboxResult({ ok: false, error: `Passkey approval required: Python AST flagged ${pyAst.violations.map(v => v.symbol).join(', ')}.`, durationMs: 0 }, { toolName, language: normalizedLang }),
+          requiresApproval: true,
+          requiresPasskey: true,
+          policy: 'python_ast_gate',
+        };
+      }
+    }
     if (codeGate.decision === 'require_hitl' && !rawArgs?.confirmed) {
       return {
         ...sanitizeSandboxResult({ ok: false, error: codeGate.reason, durationMs: 0 }, { toolName, language: normalizedLang }),
@@ -1065,6 +1210,7 @@ export function createExpressSandboxRuntime({
     const useEgress = !taintBlocksNet && Boolean(rawArgs?.allowNetwork || getWorkspaceNetworkPolicy(id) === 'egress_proxy');
     const scriptText = buildRunnerScriptContent(normalizedLang, checked.code, {
       useUdsEgressRelay: bwrapCheck.available && useEgress,
+      allowNetwork: useEgress,
     });
     fs.writeFileSync(hostRunnerPath, scriptText, 'utf8');
 

@@ -7,14 +7,19 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import express from 'express';
 
+import { WebSocketServer } from 'ws';
 import {
   classifyToolCapabilities,
   computeArgDigestSha256Async,
   evaluateStructuralApprovalPolicy,
   evaluateWorkspaceScriptAndExecGate,
+  inspectScriptAstSecurity,
   markWorkspaceFileTainted,
   normalizeWorkspaceTaintMap,
 } from '../web/lib/structural-policy-core.mjs';
+import {
+  evaluateDeterministicFinancialGuardrail,
+} from '../web/lib/financial-policy-core.mjs';
 import {
   sanitizeCheckpointTokens,
   validateAndAuthorizeToolApprovalCore,
@@ -24,8 +29,8 @@ import {
   inspectStreamingPayloadDlp,
   scrubSecretsFromText,
 } from '../web/lib/security-core.mjs';
-import { startCredentialBroker } from '../server-credential-broker.mjs';
-import { createExpressSandboxRuntime } from '../server-sandbox.mjs';
+import { buildBrokerSanitizedEnv, startCredentialBroker } from '../server-credential-broker.mjs';
+import { createExpressSandboxRuntime, inspectPythonAstWithInterpreter } from '../server-sandbox.mjs';
 import { createOutboundEgressProxy } from '../server-egress-proxy.mjs';
 import { createLocalEdgeRouter } from '../server-edge.mjs';
 
@@ -192,6 +197,24 @@ test('out-of-process Credential Broker isolates keys, serves 0600 UDS, handles o
     assert.equal(checkpointCleaned.apiKey, '[REDACTED]');
     assert.equal(checkpointCleaned.authToken, '[REDACTED]');
 
+    // Default plaintext IPC resolveVaultCredential is disabled (fail-closed)
+    await assert.rejects(
+      () =>
+        broker.resolveVaultCredential({
+          entry: {
+            id: 'cred-1',
+            label: 'Test Login',
+            provider: 'vault',
+            allowedOrigins: ['https://example.com'],
+            username: 'alice',
+            password: 'hunter2-secret-password',
+          },
+          targetUrl: 'https://example.com/login',
+        }),
+      /Plaintext credential resolution.*disabled/i
+    );
+
+    // Explicit legacy override still works for diagnostics if explicitly opted-in
     const vaultCred = await broker.resolveVaultCredential({
       entry: {
         id: 'cred-1',
@@ -202,6 +225,7 @@ test('out-of-process Credential Broker isolates keys, serves 0600 UDS, handles o
         password: 'hunter2-secret-password',
       },
       targetUrl: 'https://example.com/login',
+      allowPlaintextLegacyForTest: true,
     });
     assert.equal(vaultCred.ok, true);
     assert.equal(vaultCred.username, 'alice');
@@ -407,7 +431,9 @@ test('validateAndAuthorizeToolApprovalCore & server-edge: rejects unconfirmed ar
     const chJson = await chResp.json();
     assert.equal(chJson.ok, true);
     assert.equal(chJson.argDigestSha256, lockedDigest);
-    assert.equal(chJson.passkeyRequired, false);
+    assert.equal(chJson.passkeyRequired, true);
+    assert.equal(chJson.enrollmentRequired, true);
+    assert.equal(chJson.passkeyCount, 0);
 
     sbx.markWorkspaceTainted('default', { path: 'bad.py', reason: 'test_taint' });
     const taintGet = await fetch(`http://127.0.0.1:${port}/api/edge/workspace/taint?workspaceId=default`, {
@@ -442,4 +468,287 @@ test('scrubSecretsFromText redacts multiple secrets cleanly', () => {
   const clean = scrubSecretsFromText(`Leak: ${s1} and ${s2}`, [s1, s2]);
   assert.ok(!clean.includes(s1));
   assert.ok(!clean.includes(s2));
+});
+
+test('Credential Broker strips host secrets from spawn env and performs direct WebSocket CDP injection without returning plaintext', async t => {
+  const cleanEnv = buildBrokerSanitizedEnv({
+    PATH: '/usr/bin:/bin',
+    DATABASE_URL: 'postgres://user:supersecret@db.internal/prod',
+    SESSION_SECRET: 'host-session-secret-xyz',
+    AWS_SECRET_ACCESS_KEY: 'aws-secret-key',
+    OP_SERVICE_ACCOUNT_TOKEN: 'ops_token_kept_for_broker',
+    GEMINI_API_KEY: 'AIzaBrokerKeptKey123',
+  });
+  assert.equal(cleanEnv.DATABASE_URL, undefined);
+  assert.equal(cleanEnv.SESSION_SECRET, undefined);
+  assert.equal(cleanEnv.AWS_SECRET_ACCESS_KEY, undefined);
+  assert.equal(cleanEnv.OP_SERVICE_ACCOUNT_TOKEN, 'ops_token_kept_for_broker');
+  assert.equal(cleanEnv.GEMINI_API_KEY, 'AIzaBrokerKeptKey123');
+
+  // Mock CDP WebSocket server
+  const cdpInserted = [];
+  let liveHref = 'https://portal.example.edu/signin';
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise(resolve => wss.once('listening', resolve));
+  t.after(() => wss.close());
+  const wsPort = wss.address().port;
+
+  wss.on('connection', ws => {
+    ws.on('message', raw => {
+      const msg = JSON.parse(String(raw));
+      if (msg.method === 'Target.attachToTarget') {
+        ws.send(JSON.stringify({ id: msg.id, result: { sessionId: 'cdp-sess-1' } }));
+        return;
+      }
+      if (msg.method === 'Runtime.evaluate') {
+        const expr = String(msg.params?.expression || '');
+        if (expr === 'location.href') {
+          ws.send(JSON.stringify({ id: msg.id, result: { result: { value: liveHref } } }));
+          return;
+        }
+        ws.send(JSON.stringify({ id: msg.id, result: { result: { value: true } } }));
+        return;
+      }
+      if (msg.method === 'Input.insertText') {
+        cdpInserted.push(String(msg.params?.text || ''));
+        ws.send(JSON.stringify({ id: msg.id, result: {} }));
+        return;
+      }
+      ws.send(JSON.stringify({ id: msg.id, result: {} }));
+    });
+  });
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-broker-cdp-'));
+  t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+  const broker = await startCredentialBroker({
+    runtimeDir: path.join(tmpRoot, 'runtime'),
+    env: process.env,
+  });
+  t.after(() => broker.close());
+
+  const secretPass = 'VerySecretCampusPass!42';
+  const ticket = {
+    ticketId: 'tick-1',
+    wsUrl: `ws://127.0.0.1:${wsPort}/devtools/browser/test`,
+    targetId: 'page-target-1',
+    cdpSessionId: '',
+    expiresAtMs: Date.now() + 60_000,
+    allowedOrigins: ['https://portal.example.edu'],
+  };
+
+  // Phishing redirect mismatch rejects before typing any text
+  liveHref = 'https://evil-phish.example.com/login';
+  const blocked = await broker.injectVaultCredentialIntoCdp({
+    ticket,
+    entry: {
+      id: 'cred-cdp-1',
+      label: 'Portal',
+      provider: 'vault',
+      allowedOrigins: ['https://portal.example.edu'],
+      username: 'student01',
+      password: secretPass,
+    },
+    targetUrl: 'https://portal.example.edu/signin',
+    fieldTypes: ['username', 'password'],
+  });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /allowedOrigins/i);
+  assert.equal(cdpInserted.length, 0);
+
+  // Replay of single-use ticket is rejected
+  await assert.rejects(
+    () =>
+      broker.injectVaultCredentialIntoCdp({
+        ticket,
+        entry: {
+          id: 'cred-cdp-1',
+          allowedOrigins: ['https://portal.example.edu'],
+          username: 'student01',
+          password: secretPass,
+        },
+        targetUrl: 'https://portal.example.edu/signin',
+      }),
+    /already been consumed/i
+  );
+
+  // Matching live origin types directly into CDP WebSocket and returns zero plaintext
+  liveHref = 'https://portal.example.edu/signin';
+  const res = await broker.injectVaultCredentialIntoCdp({
+    ticket: { ...ticket, ticketId: 'tick-2' },
+    entry: {
+      id: 'cred-cdp-1',
+      label: 'Portal',
+      provider: 'vault',
+      allowedOrigins: ['https://portal.example.edu'],
+      username: 'student01',
+      password: secretPass,
+    },
+    targetUrl: 'https://portal.example.edu/signin',
+    fieldTypes: ['username', 'password'],
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.zeroExposure, true);
+  assert.equal(res.brokerCdpInjected, true);
+  assert.deepEqual(cdpInserted, ['student01', secretPass]);
+  assert.equal(JSON.stringify(res).includes(secretPass), false);
+});
+
+test('validateAndAuthorizeToolApprovalCore fails closed with HTTP 428 when requiresPasskey=true and passkeyCount=0', async () => {
+  const lockedArgs = { url: 'https://portal.example.com' };
+  const digest = await computeArgDigestSha256Async('browser_request_credential_fill', lockedArgs);
+  const res = await validateAndAuthorizeToolApprovalCore({
+    jobId: 'job-fail-closed-1',
+    expectedApprovalId: 'appr-fail-closed-1',
+    body: {
+      approvalId: 'appr-fail-closed-1',
+      approved: true,
+      args: lockedArgs,
+      argDigestSha256: digest,
+    },
+    pendingArgs: lockedArgs,
+    pendingToolName: 'browser_request_credential_fill',
+    pendingArgDigestSha256: digest,
+    requiresPasskey: true,
+    passkeyCount: 0,
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.status, 428);
+  assert.equal(res.body.code, 'passkey_enrollment_required');
+  assert.equal(res.body.enrollmentRequired, true);
+  assert.equal(res.body.passkeyRequired, true);
+});
+
+test('AST gate + Python ast.parse & sys.addaudithook runtime hooks block reflection/importlib/concat/offline escapes', async () => {
+  // 1. Dynamic Python reflection + string concatenation caught by inspectScriptAstSecurity
+  const pyConcat = inspectScriptAstSecurity('python', 'm = __import__("sub" + "process")\nm.Popen(["ls"])');
+  assert.equal(pyConcat.safe, false);
+  assert.equal(pyConcat.hasStringConcatBypass, true);
+
+  const gateConcat = evaluateWorkspaceScriptAndExecGate({
+    toolName: 'vm_write_file',
+    args: {
+      path: 'tricky.py',
+      content: 'm = getattr(__builtins__, "ev" + "al")\n',
+    },
+  });
+  assert.equal(gateConcat.decision, 'block');
+  assert.equal(gateConcat.policy, 'ast_concat_obfuscation');
+
+  const jsDynamic = inspectScriptAstSecurity('javascript', 'const fn = globalThis["ev" + "al"]; Reflect.apply(fn, null, ["1+1"]);');
+  assert.equal(jsDynamic.safe, false);
+  assert.equal(jsDynamic.hasDynamicReflection, true);
+
+  // 2. Python interpreter AST pre-flight detects getattr/importlib/subprocess dynamically
+  const pyAst = await inspectPythonAstWithInterpreter('import importlib\nmod = importlib.import_module("urllib")\n');
+  assert.equal(pyAst.available, true);
+  assert.equal(pyAst.ok, false);
+  assert.ok(pyAst.violations.some(v => v.kind === 'ast_import' || v.kind === 'ast_method_call' || v.kind === 'dynamic_import'));
+
+  // 3. End-to-end offline sandbox runtime audit hook blocks socket/subprocess even in unisolated_dev fallback
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-sbx-ast-'));
+  const sbx = createExpressSandboxRuntime({
+    baseDir: path.join(tmpDir, 'ws'),
+    snapshotsDir: path.join(tmpDir, 'snaps'),
+    enableBwrap: false,
+    requireIsolation: false,
+  });
+  try {
+    const preflightBlocked = await sbx.executeVmTool(
+      'vm_exec',
+      { command: 'python3', args: ['-c', 'import ctypes; ctypes.CDLL(None)'] },
+      { workspaceId: 'ws-ast-1' }
+    );
+    assert.equal(preflightBlocked.ok, false);
+    assert.match(preflightBlocked.error, /AST|dynamic reflection|restricted/i);
+
+    const auditHookBlocked = await sbx.runCode('ws-ast-2', 'python', {
+      code: 'import socket\ns = socket.socket()\ns.connect(("93.184.216.34", 80))',
+      allowNetwork: false,
+    });
+    assert.equal(auditHookBlocked.ok, false);
+    assert.match(
+      `${auditHookBlocked.error || ''} ${auditHookBlocked.stderr || ''}`,
+      /offline|PermissionError|blocked|audit/i
+    );
+
+    const nodeOfflineBlocked = await sbx.runCode('ws-ast-3', 'javascript', {
+      code: 'new WebSocket("wss://example.com")',
+      allowNetwork: false,
+    });
+    assert.equal(nodeOfflineBlocked.ok, false);
+    assert.match(
+      `${nodeOfflineBlocked.error || ''} ${nodeOfflineBlocked.stderr || ''}`,
+      /disabled|offline|permission denied/i
+    );
+  } finally {
+    sbx.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Deterministic Financial Custody unconditionally blocks prohibited rails and scopes commerce payment intents via Broker', async t => {
+  const wireRes = await evaluateDeterministicFinancialGuardrail({
+    toolName: 'mcp__bank__send_wire',
+    args: { routing_number: '021000021', amountCents: 10000 },
+  });
+  assert.equal(wireRes.decision, 'unconditional_block');
+  assert.equal(wireRes.blocked, true);
+  assert.equal(wireRes.railId, 'wire_transfer');
+
+  const stockRes = await evaluateDeterministicFinancialGuardrail({
+    toolName: 'mcp__brokerage__place_order_equity',
+    args: { symbol: 'AAPL', shares: 5 },
+  });
+  assert.equal(stockRes.decision, 'unconditional_block');
+  assert.equal(stockRes.railId, 'securities_trading');
+
+  const cryptoRes = await evaluateDeterministicFinancialGuardrail({
+    toolName: 'mcp__wallet__eth_send',
+    args: { to: '0x1234', amount: 1 },
+  });
+  assert.equal(cryptoRes.decision, 'unconditional_block');
+  assert.equal(cryptoRes.railId, 'crypto_transfer');
+
+  const capExceeded = await evaluateDeterministicFinancialGuardrail({
+    toolName: 'mcp__shop__checkout',
+    args: { merchantOrigin: 'https://books.example.com', amountCents: 99_999, currency: 'USD' },
+    workspacePolicy: { defaultCapCents: 25_000, maxCapCents: 50_000 },
+  });
+  assert.equal(capExceeded.decision, 'block');
+  assert.equal(capExceeded.railId, 'spend_cap_exceeded');
+
+  const scopedOk = await evaluateDeterministicFinancialGuardrail({
+    toolName: 'mcp__shop__checkout',
+    args: { merchantOrigin: 'https://books.example.com', amountCents: 4900, currency: 'USD' },
+    workspacePolicy: { defaultCapCents: 25_000 },
+    approvalId: 'appr-pay-1',
+    jobId: 'job-pay-1',
+  });
+  assert.equal(scopedOk.decision, 'require_scoped_passkey_hitl');
+  assert.equal(scopedOk.requiresPasskey, true);
+  assert.equal(scopedOk.paymentIntent.merchantOrigin, 'https://books.example.com');
+  assert.equal(scopedOk.paymentIntent.amountCents, 4900);
+  assert.equal(scopedOk.paymentIntentDigestSha256.length, 64);
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-broker-pay-'));
+  t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+  const broker = await startCredentialBroker({
+    runtimeDir: path.join(tmpRoot, 'runtime'),
+    env: process.env,
+  });
+  t.after(() => broker.close());
+
+  const issued = await broker.issuePaymentIntentToken({
+    paymentIntent: scopedOk.paymentIntent,
+    paymentIntentDigestSha256: scopedOk.paymentIntentDigestSha256,
+    approvalId: 'appr-pay-1',
+    jobId: 'job-pay-1',
+  });
+  assert.equal(issued.ok, true);
+  assert.ok(issued.paymentTokenHandle.startsWith('cap_pay_'));
+  assert.equal(issued.merchantOrigin, 'https://books.example.com');
+
+  const rev = await broker.revokePaymentIntentToken({ handle: issued.paymentTokenHandle });
+  assert.equal(rev.ok, true);
+  assert.equal(rev.revoked, true);
 });

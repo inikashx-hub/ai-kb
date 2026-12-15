@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import WebSocket from 'ws';
 import { GoogleGenAI } from '@google/genai';
 import { collectGeminiApiKeys, isVertexExpressKey } from '../web/lib/gemini-cascade-core.mjs';
 import {
@@ -27,10 +28,12 @@ import {
   executeWorkspaceTool,
 } from '../web/lib/workspace-core.mjs';
 import {
+  buildCredentialFillToolResult,
   extractOriginSafe,
   generateTotpCode,
   isOriginAllowedForCredential,
 } from '../web/lib/credential-vault-core.mjs';
+import { normalizeScopedPaymentIntent } from '../web/lib/financial-policy-core.mjs';
 import { decryptSecretPayloadAsync, scrubSecretsFromText } from '../web/lib/security-core.mjs';
 import { resolveOnePasswordCredential } from '../server-onepassword.mjs';
 
@@ -106,11 +109,113 @@ async function main() {
   const workspaceSlotToHandle = new Map(); // `${packId}:${slot}` -> handle
   const mcpHandles = new Map(); // handle -> { serverId, endpoint, authToken, headers }
   const mcpServerToHandle = new Map(); // serverId -> handle
+  const usedCdpTickets = new Set(); // single-use CDP injection ticket IDs
+  const paymentIntentTokens = new Map(); // cap_pay_... -> { intent, issuedAtMs, expiresAtMs, status, last4 }
 
   const registerSecret = val => {
     const s = String(val || '').trim();
     if (s.length >= 6) knownSecrets.add(s);
   };
+
+  async function resolveEntrySecretsInsideBroker(params = {}) {
+    const entry = params?.entry && typeof params.entry === 'object' ? params.entry : null;
+    const targetUrl = String(params?.targetUrl || '').trim();
+    if (!entry) throw new Error('Credential entry is required.');
+    if (targetUrl) {
+      const parsedOrigin = extractOriginSafe(targetUrl);
+      if (!parsedOrigin || !isOriginAllowedForCredential(targetUrl, entry.allowedOrigins || [])) {
+        throw new Error(`Origin "${parsedOrigin || targetUrl}" is not permitted for credential "${entry.label || entry.id}".`);
+      }
+    }
+    let username = '';
+    let password = '';
+    let totp = '';
+
+    if (entry.provider === 'onepassword') {
+      const opRes = await resolveOnePasswordCredential({ entry, env: process.env });
+      if (opRes?.error && opRes?.ok === false) {
+        throw new Error(scrub(opRes.error));
+      }
+      username = String(opRes?.username || '');
+      password = String(opRes?.password || '');
+      totp = String(opRes?.totpCode || opRes?.totp || '');
+    } else {
+      let unlocked = entry;
+      if (typeof params?.sealedSecret === 'string' && params?.sealMaterial) {
+        const dec = await decryptSecretPayloadAsync(params.sealedSecret, params.sealMaterial);
+        if (dec && typeof dec === 'object') unlocked = { ...entry, ...dec };
+      }
+      username = String(unlocked.username || '');
+      password = String(unlocked.password || '');
+      const wantTotp = Array.isArray(params?.fieldTypes) && params.fieldTypes.some(f => String(f).toLowerCase() === 'totp');
+      if (unlocked.totpSecret && (wantTotp || !password)) {
+        const gen = await generateTotpCode(unlocked.totpSecret);
+        totp = String(gen?.code || '');
+      }
+    }
+    if (username) registerSecret(username);
+    if (password) registerSecret(password);
+    if (totp) registerSecret(totp);
+    return { entry, username, password, totp };
+  }
+
+  function isAllowedLoopbackCdpWsUrl(rawWsUrl = '') {
+    try {
+      const u = new URL(String(rawWsUrl || '').trim());
+      if (u.protocol !== 'ws:' && u.protocol !== 'wss:') return false;
+      const h = u.hostname.toLowerCase();
+      return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+    } catch {
+      return false;
+    }
+  }
+
+  async function openBrokerCdpConnection(wsUrl, timeoutMs = 8000) {
+    const ws = new WebSocket(wsUrl);
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('Broker CDP WebSocket open timeout')), timeoutMs);
+      ws.once('open', () => { clearTimeout(t); resolve(); });
+      ws.once('error', err => { clearTimeout(t); reject(err); });
+    });
+    let seq = 0;
+    const pending = new Map();
+    ws.on('message', raw => {
+      let msg;
+      try { msg = JSON.parse(String(raw)); } catch { return; }
+      if (msg.id && pending.has(msg.id)) {
+        const p = pending.get(msg.id);
+        pending.delete(msg.id);
+        clearTimeout(p.timer);
+        if (msg.error) p.reject(new Error(msg.error.message || 'Broker CDP error'));
+        else p.resolve(msg.result);
+      }
+    });
+    ws.once('close', () => {
+      for (const p of pending.values()) {
+        clearTimeout(p.timer);
+        p.reject(new Error('Broker CDP connection closed'));
+      }
+      pending.clear();
+    });
+    const send = (method, params = {}, sessionId = undefined) =>
+      new Promise((resolve, reject) => {
+        if (ws.readyState !== WebSocket.OPEN) return reject(new Error(`CDP socket closed for ${method}`));
+        seq += 1;
+        const id = seq;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`Broker CDP timeout calling ${method}`));
+        }, 12_000);
+        pending.set(id, { resolve, reject, timer });
+        const payload = { id, method, params };
+        if (sessionId) payload.sessionId = sessionId;
+        ws.send(JSON.stringify(payload));
+      });
+    const close = () => {
+      try { ws.close(); } catch {}
+    };
+    return { send, close };
+  }
 
   if (process.env.OP_SERVICE_ACCOUNT_TOKEN) registerSecret(process.env.OP_SERVICE_ACCOUNT_TOKEN);
   if (process.env.OP_CONNECT_TOKEN) registerSecret(process.env.OP_CONNECT_TOKEN);
@@ -410,52 +515,217 @@ async function main() {
         return { ok: true, result: scrubDeep(parsed.result), sessionId: nextSessionId };
       }
 
+      case 'vault.injectCredentialIntoCdp': {
+        const ticket = params?.ticket && typeof params.ticket === 'object' ? params.ticket : null;
+        if (!ticket || !ticket.ticketId || !ticket.wsUrl) {
+          throw new Error('Scoped CDP injection ticket is required.');
+        }
+        if (usedCdpTickets.has(ticket.ticketId)) {
+          throw new Error('Scoped CDP injection ticket has already been consumed.');
+        }
+        if (Number(ticket.expiresAtMs || 0) <= Date.now()) {
+          throw new Error('Scoped CDP injection ticket expired.');
+        }
+        if (!isAllowedLoopbackCdpWsUrl(ticket.wsUrl)) {
+          throw new Error('Broker CDP injection rejected: non-loopback DevTools endpoint.');
+        }
+        usedCdpTickets.add(ticket.ticketId);
+        if (usedCdpTickets.size > 500) {
+          const oldest = usedCdpTickets.values().next().value;
+          if (oldest) usedCdpTickets.delete(oldest);
+        }
+
+        const { entry, username, password, totp } = await resolveEntrySecretsInsideBroker(params);
+        const targetUrl = String(params?.targetUrl || ticket.expectedOrigin || '').trim();
+        const allowedOrigins = Array.isArray(entry.allowedOrigins) ? entry.allowedOrigins : [];
+        const requestedFields = Array.isArray(params?.fieldTypes) && params.fieldTypes.length
+          ? params.fieldTypes.map(f => String(f).toLowerCase())
+          : ['username', 'password'];
+        const selectors = params?.selectors && typeof params.selectors === 'object' ? params.selectors : {};
+        const submitAfterFill = Boolean(params?.submitAfterFill);
+
+        const cdp = await openBrokerCdpConnection(ticket.wsUrl);
+        try {
+          let cdpSessionId = String(ticket.cdpSessionId || '').trim();
+          if (ticket.targetId) {
+            const attached = await cdp.send('Target.attachToTarget', { targetId: ticket.targetId, flatten: true });
+            if (attached?.sessionId) cdpSessionId = attached.sessionId;
+          }
+          if (!cdpSessionId) {
+            throw new Error('Unable to attach broker CDP session to target.');
+          }
+          await cdp.send('Runtime.enable', {}, cdpSessionId).catch(() => {});
+
+          const evalRes = await cdp.send(
+            'Runtime.evaluate',
+            { expression: 'location.href', returnByValue: true },
+            cdpSessionId
+          );
+          const liveHref = String(evalRes?.result?.value || targetUrl);
+          if (!isOriginAllowedForCredential(liveHref, allowedOrigins)) {
+            return buildCredentialFillToolResult({
+              ok: false,
+              entry,
+              origin: liveHref,
+              error: `Live page origin "${liveHref}" failed broker allowedOrigins verification.`,
+            });
+          }
+
+          await cdp.send(
+            'Runtime.evaluate',
+            {
+              expression: `(() => { try { document.querySelectorAll('input[name*="pass" i], input[id*="pass" i], input[autocomplete*="password" i]').forEach(el => { if (el.type === 'text') el.type = 'password'; }); } catch {} return true; })()`,
+              returnByValue: true,
+            },
+            cdpSessionId
+          ).catch(() => {});
+
+          const focusDomField = async (kind, customSel = '') => {
+            const defaults = {
+              username: 'input[autocomplete="username"], input[type="email"], input[name*="user" i], input[name*="email" i], input[id*="user" i], input[id*="email" i], input[type="text"]',
+              password: 'input[type="password"], input[autocomplete="current-password"], input[name*="pass" i]',
+              totp: 'input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="totp" i], input[id*="otp" i], input[id*="2fa" i]',
+            };
+            const expr = `(() => {
+              const custom = ${JSON.stringify(String(customSel || '').trim())};
+              const fallback = ${JSON.stringify(defaults[kind] || 'input')};
+              const list = [];
+              if (custom) { try { const m = document.querySelector(custom); if (m) list.push(m); } catch {} }
+              if (!list.length) {
+                try {
+                  for (const c of Array.from(document.querySelectorAll(fallback))) {
+                    const r = c.getBoundingClientRect();
+                    if (!c.disabled && !c.readOnly && (r.width > 0 || r.height > 0 || c.offsetParent !== null)) { list.push(c); break; }
+                  }
+                } catch {}
+              }
+              const el = list[0];
+              if (!el) return false;
+              el.focus();
+              if (typeof el.select === 'function') { try { el.select(); } catch {} }
+              el.value = '';
+              return true;
+            })()`;
+            const res = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true }, cdpSessionId).catch(() => null);
+            return Boolean(res?.result?.value);
+          };
+
+          const fieldsInjected = [];
+          const reqSet = new Set(requestedFields);
+          if (reqSet.has('username') && username && await focusDomField('username', selectors.usernameSelector)) {
+            await cdp.send('Input.insertText', { text: username }, cdpSessionId);
+            await cdp.send('Runtime.evaluate', { expression: 'document.activeElement && document.activeElement.dispatchEvent(new Event("input",{bubbles:true}))', returnByValue: true }, cdpSessionId).catch(() => {});
+            fieldsInjected.push('username');
+          }
+          if (reqSet.has('password') && password && await focusDomField('password', selectors.passwordSelector)) {
+            await cdp.send('Input.insertText', { text: password }, cdpSessionId);
+            await cdp.send('Runtime.evaluate', { expression: 'document.activeElement && document.activeElement.dispatchEvent(new Event("input",{bubbles:true}))', returnByValue: true }, cdpSessionId).catch(() => {});
+            fieldsInjected.push('password');
+          }
+          if (reqSet.has('totp') && totp && await focusDomField('totp', selectors.totpSelector)) {
+            await cdp.send('Input.insertText', { text: totp }, cdpSessionId);
+            await cdp.send('Runtime.evaluate', { expression: 'document.activeElement && document.activeElement.dispatchEvent(new Event("input",{bubbles:true}))', returnByValue: true }, cdpSessionId).catch(() => {});
+            fieldsInjected.push('totp');
+          }
+          if (submitAfterFill && fieldsInjected.length > 0) {
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, cdpSessionId).catch(() => {});
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, cdpSessionId).catch(() => {});
+          }
+
+          return {
+            ...buildCredentialFillToolResult({
+              ok: fieldsInjected.length > 0,
+              entry,
+              origin: liveHref || targetUrl,
+              fieldsInjected,
+              totpGenerated: fieldsInjected.includes('totp'),
+              error: fieldsInjected.length > 0 ? '' : 'No matching input fields found on page for credential injection.',
+            }),
+            brokerCdpInjected: true,
+          };
+        } finally {
+          cdp.close();
+        }
+      }
+
       case 'vault.resolveCredential': {
-        const entry = params?.entry && typeof params.entry === 'object' ? params.entry : null;
-        const targetUrl = String(params?.targetUrl || '').trim();
-        if (!entry) throw new Error('Credential entry is required.');
-        if (targetUrl) {
-          const parsedOrigin = extractOriginSafe(targetUrl);
-          if (!parsedOrigin || !isOriginAllowedForCredential(targetUrl, entry.allowedOrigins || [])) {
-            throw new Error(`Origin "${parsedOrigin || targetUrl}" is not permitted for credential "${entry.label || entry.id}".`);
-          }
+        const legacyAllowed =
+          process.env.AIKB_ALLOW_LEGACY_PLAINTEXT_BROKER_RESOLVE === '1' ||
+          params?.allowPlaintextLegacyForTest === true;
+        if (!legacyAllowed) {
+          throw new Error('Plaintext credential resolution across host IPC is disabled; use vault.injectCredentialIntoCdp.');
         }
-        let username = '';
-        let password = '';
-        let totp = '';
-
-        if (entry.provider === 'onepassword') {
-          const opRes = await resolveOnePasswordCredential({ entry, env: process.env });
-          if (opRes?.error && opRes?.ok === false) {
-            throw new Error(scrub(opRes.error));
-          }
-          username = String(opRes?.username || '');
-          password = String(opRes?.password || '');
-          totp = String(opRes?.totpCode || opRes?.totp || '');
-        } else {
-          let unlocked = entry;
-          if (typeof params?.sealedSecret === 'string' && params?.sealMaterial) {
-            const dec = await decryptSecretPayloadAsync(params.sealedSecret, params.sealMaterial);
-            if (dec && typeof dec === 'object') unlocked = { ...entry, ...dec };
-          }
-          username = String(unlocked.username || '');
-          password = String(unlocked.password || '');
-          const wantTotp = Array.isArray(params?.fieldTypes) && params.fieldTypes.some(f => String(f).toLowerCase() === 'totp');
-          if (unlocked.totpSecret && (wantTotp || !password)) {
-            const gen = await generateTotpCode(unlocked.totpSecret);
-            totp = String(gen?.code || '');
-          }
-        }
-        if (username) registerSecret(username);
-        if (password) registerSecret(password);
-        if (totp) registerSecret(totp);
-
+        const { entry, username, password, totp } = await resolveEntrySecretsInsideBroker(params);
         return {
           ok: true,
           username,
           password,
           totp,
           provider: entry.provider || 'vault',
+        };
+      }
+
+      case 'payment.issueIntentToken': {
+        const intentCheck = normalizeScopedPaymentIntent(params?.paymentIntent || params || {}, {
+          allowedMerchants: params?.allowedMerchants || [],
+          maxCapCents: params?.maxCapCents,
+        });
+        if (!intentCheck.ok) {
+          throw new Error(intentCheck.error);
+        }
+        const intent = intentCheck.intent;
+        const handle = makeOpaqueHandle('cap_pay');
+        const last4 = String(crypto.randomInt(1000, 9999));
+        const expiresAtMs = Date.parse(intent.expiresAtIso) || (Date.now() + 10 * 60 * 1000);
+        const rec = {
+          handle,
+          intent,
+          last4,
+          status: 'active',
+          custodyMode: process.env.STRIPE_ISSUING_KEY ? 'stripe_issuing_enclave' : 'virtual_card_enclave',
+          issuedAtMs: Date.now(),
+          expiresAtMs,
+        };
+        paymentIntentTokens.set(handle, rec);
+        return {
+          ok: true,
+          handle,
+          paymentTokenHandle: handle,
+          intentId: intent.intentId,
+          merchantOrigin: intent.merchantOrigin,
+          amountCents: intent.amountCents,
+          maxCapCents: intent.maxCapCents,
+          currency: intent.currency,
+          singleUse: intent.singleUse,
+          expiresAtIso: intent.expiresAtIso,
+          last4,
+          maskedCardHint: `•••• ${last4}`,
+          custodyMode: rec.custodyMode,
+        };
+      }
+
+      case 'payment.revokeIntentToken': {
+        const handle = String(params?.handle || '').trim();
+        const existing = handle ? paymentIntentTokens.get(handle) : null;
+        if (!existing) {
+          return { ok: true, revoked: false };
+        }
+        existing.status = 'revoked';
+        paymentIntentTokens.delete(handle);
+        return { ok: true, revoked: true, handle };
+      }
+
+      case 'payment.status': {
+        const now = Date.now();
+        let activeCount = 0;
+        for (const [k, v] of paymentIntentTokens.entries()) {
+          if (v.expiresAtMs <= now || v.status !== 'active') paymentIntentTokens.delete(k);
+          else activeCount += 1;
+        }
+        return {
+          ok: true,
+          custodyMode: process.env.STRIPE_ISSUING_KEY ? 'stripe_issuing_enclave' : 'virtual_card_enclave',
+          activeIntentTokens: activeCount,
         };
       }
 

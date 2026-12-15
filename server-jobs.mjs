@@ -9,8 +9,8 @@ import { convertQuestionPlaceholdersToDollar } from "./server-postgres.mjs";
 const VALID_JOB_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const MAX_JOB_TEXT_CHARS = 240_000;
 const MAX_JOB_SOURCES = 28;
-const MAX_JOB_TOOLS = 24;
-const MAX_JOB_TRACE_STEPS = 40;
+export const MAX_JOB_TOOLS = 96;
+export const MAX_JOB_TRACE_STEPS = 128;
 const CHUNK_PERSIST_INTERVAL_MS = 450;
 
 export function isValidBackgroundJobId(jobId) {
@@ -41,7 +41,7 @@ function serializePublicJob(job) {
     pendingToolAction: job.pendingToolAction ? { ...job.pendingToolAction } : null,
     checkpoint: job.checkpoint ? {
       round: Number(job.checkpoint.round || 0),
-      maxRounds: Number(job.checkpoint.maxRounds || 16),
+      maxRounds: Number(job.checkpoint.maxRounds || 48),
       model: String(job.checkpoint.model || ""),
       taintedReasons: Array.isArray(job.checkpoint.taintedReasons) ? [...job.checkpoint.taintedReasons] : [],
       checkpointedAt: String(job.checkpoint.checkpointedAt || ""),

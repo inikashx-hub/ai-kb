@@ -14649,14 +14649,19 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
     pending.hardBlockReason || capManifest.hardBlockReason || initialRuleDraft.reason || "This action belongs to a non-overridable locked category.";
   const hasTaintPause = Boolean(pending.taintSuspendedRule || pending.taintSuspendedReason);
   const isTaintedAction = Boolean(pending.tainted || capManifest.tainted || hasTaintPause);
+  const paymentIntent = pending.paymentIntent && typeof pending.paymentIntent === "object" ? pending.paymentIntent : null;
+  const isProhibitedRail = Boolean(pending.unconditionalBlock || pending.prohibitedFinancialRail);
   const requiresPasskeyApproval = Boolean(
     isCredentialApproval ||
     isHardBlockedRule ||
     isTaintedAction ||
+    paymentIntent ||
     pending.requiresPasskey ||
     capManifest.requiresPasskey ||
     pending.dlpWarning
   );
+  const enrolledPasskeyCount = Number(edgeAuthState?.passkeyCount || edgePasskeys?.length || 0);
+  const needsPasskeyEnrollment = Boolean(requiresPasskeyApproval && (pending.passkeyEnrollmentRequired || enrolledPasskeyCount === 0));
   const networkPolicy = String(pending.networkPolicy || capManifest.networkPolicy || (isTaintedAction ? "offline" : "proxy_enforced"));
   const EFFECT_LABELS = {
     read_only: "Read Only",
@@ -14687,6 +14692,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
   const canPromoteRule = Boolean(
     !isCredentialApproval &&
     !isHttpFallbackApproval &&
+    !paymentIntent &&
     !pending.dlpWarning &&
     !isHardBlockedRule &&
     !isTaintedAction &&
@@ -14699,12 +14705,19 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
   const credSelectId = `credApprovalSel_${safeApprovalDomId}`;
   const initialCandidates = Array.isArray(pending.candidateEntries) ? pending.candidateEntries : [];
   const approveCtaLabel = isCredentialApproval
-    ? "Authorize with Passkey & Inject"
+    ? (needsPasskeyEnrollment ? "Enroll Passkey & Inject" : "Authorize with Passkey & Inject")
     : isHttpFallbackApproval
       ? "Proceed with HTTP Fetch"
       : requiresPasskeyApproval
-        ? "Verify Passkey & Approve"
+        ? (needsPasskeyEnrollment ? "Enroll Passkey & Approve" : "Verify Passkey & Approve")
         : "Approve & Run";
+  const paymentAmountFormatted = paymentIntent
+    ? `${paymentIntent.currency || "USD"} ${(Number(paymentIntent.amountCents || 0) / 100).toFixed(2)}`
+    : "";
+  const paymentCapFormatted = paymentIntent
+    ? `${paymentIntent.currency || "USD"} ${(Number(paymentIntent.maxCapCents || 0) / 100).toFixed(2)}`
+    : "";
+  const paymentDigestShort = shortDigestLabel(String(pending.paymentIntentDigestSha256 || ""));
 
   containerEl.innerHTML = `
     <div class="tutor-mcp-approval-box" data-testid="mcp-approval-banner">
@@ -14733,14 +14746,30 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
         <span class="action-digest-label">Argument Digest</span>
         <code class="action-digest-badge tabular" data-role="arg-digest-badge" data-arg-digest="${escapeHtml(initialDigest)}" title="${escapeHtml(initialDigest || "Computing SHA-256 argument digest")}">SHA-256 · ${escapeHtml(shortDigestLabel(initialDigest))}</code>
         <span class="action-digest-edited hidden" data-role="arg-digest-edited">Edited · Re-hashed</span>
-        ${requiresPasskeyApproval ? `<span class="action-passkey-note">Passkey Signature Required</span>` : ""}
+        ${requiresPasskeyApproval ? `<span class="action-passkey-note">${needsPasskeyEnrollment ? "Passkey Enrollment Required" : "Passkey Signature Required"}</span>` : ""}
       </div>
       ${pending.dlpWarning ? `<div class="tutor-dlp-warning-box" role="alert"><span class="meta-tag warn">DLP REVIEW</span> <span>${escapeHtml(pending.dlpWarning)}</span></div>` : ""}
+      ${isProhibitedRail ? `<div class="prohibited-rail-banner" role="alert"><strong>Prohibited Financial Rail Blocked</strong> · ${escapeHtml(pending.prohibitedRailReason || hardBlockText)}</div>` : ""}
       ${isHardBlockedRule ? `<div class="standing-rule-hardblock-box" role="note"><strong>Locked Category (${escapeHtml(hardBlockCategoryTitle)})</strong> · ${escapeHtml(hardBlockText)}</div>` : ""}
+      ${paymentIntent ? `
+        <div class="payment-intent-panel" data-role="payment-intent-panel" role="note">
+          <div class="payment-intent-head">
+            <span class="meta-tag warn">SCOPED PAYMENT INTENT · SINGLE-USE CUSTODY</span>
+            <span class="meta tabular" title="${escapeHtml(String(pending.paymentIntentDigestSha256 || ""))}">Intent SHA-256 · ${escapeHtml(paymentDigestShort)}</span>
+          </div>
+          <div class="payment-intent-grid">
+            <div><span class="payment-intent-k">Merchant Origin</span><strong class="payment-intent-v">${escapeHtml(paymentIntent.merchantOrigin || paymentIntent.merchantName || "")}</strong></div>
+            <div><span class="payment-intent-k">Amount</span><strong class="payment-intent-v tabular">${escapeHtml(paymentAmountFormatted)}</strong></div>
+            <div><span class="payment-intent-k">Single-Use Cap</span><strong class="payment-intent-v tabular">${escapeHtml(paymentCapFormatted)}</strong></div>
+            <div><span class="payment-intent-k">Expires</span><strong class="payment-intent-v tabular">${escapeHtml(String(paymentIntent.expiresAtIso || "").slice(0, 19).replace("T", " "))}</strong></div>
+          </div>
+        </div>
+      ` : ""}
       ${isTaintedAction ? `<div class="action-taint-banner" role="note"><strong>Tainted Provenance · Offline Sandbox Enforced</strong> · ${escapeHtml(pending.taintSuspendedReason || (networkPolicy === "offline" ? "Untrusted external input detected. Network egress is blocked and Passkey verification is required." : "Untrusted external input requires explicit review and Passkey verification."))}</div>` : ""}
+      ${needsPasskeyEnrollment ? `<div class="action-passkey-enroll-banner" data-role="passkey-enroll-banner" role="note"><strong>Fail-Closed Passkey Gate</strong> · No Passkey is enrolled on this workspace yet. Selecting <em>${escapeHtml(approveCtaLabel)}</em> will guide WebAuthn Passkey enrollment first before authorizing.</div>` : ""}
       ${isCredentialApproval ? `
         <div class="cred-approval-panel" data-role="cred-approval-panel">
-          <div class="meta">Zero-exposure injection: secrets are verified against the active tab origin on the server and typed via CDP without entering LLM context.</div>
+          <div class="meta">Zero-exposure injection: secrets are verified against the active tab origin inside the Credential Broker enclave and typed directly via CDP without entering LLM or host runtime memory.</div>
           <div class="cred-approval-row">
             <label for="${credSelectId}">Vault Credential</label>
             <select id="${credSelectId}" data-role="cred-entry-select"></select>
@@ -15153,7 +15182,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
 
       approveBtn.disabled = true;
       const origLabel = approveBtn.textContent;
-      approveBtn.textContent = "Verifying Passkey...";
+      approveBtn.textContent = needsPasskeyEnrollment ? "Enrolling Passkey..." : "Verifying Passkey...";
       try {
         const authRes = await promptActionApprovalPasskey({
           kind: isCredentialApproval ? "credential_inject" : "approval_action",
@@ -15163,6 +15192,9 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
           argDigestSha256: finalDigest,
           hardBlockCategory: String(pending.hardBlockCategory || capManifest.hardBlockCategory || ""),
           tainted: isTaintedAction,
+          onStatus: msg => {
+            if (approveBtn && msg) approveBtn.textContent = msg;
+          },
         });
         onApprove?.(finalArgs, {
           ...extraPayload,
@@ -17879,7 +17911,7 @@ async function resolveMcpToolApproval(
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        if (resp.status === 401 || data.passkeyRequired) {
+        if (resp.status === 401 || resp.status === 428 || data.passkeyRequired || data.enrollmentRequired) {
           thread.clarification = clar;
         }
         throw new Error(data.error || `Failed to resolve tool (${resp.status})`);
@@ -17931,7 +17963,7 @@ async function resolveMcpToolApproval(
     });
     if (!resp.ok) {
       const errJson = await resp.json().catch(() => ({}));
-      if (resp.status === 401 || errJson.passkeyRequired) {
+      if (resp.status === 401 || resp.status === 428 || errJson.passkeyRequired || errJson.enrollmentRequired) {
         thread.clarification = clar;
       }
       throw new Error(errJson.error || `Server returned HTTP ${resp.status}`);
@@ -29512,6 +29544,59 @@ async function bindOnePasswordEntry() {
   }
 }
 
+async function enrollInlinePasskeyForAction(label = "Workspace Approval Passkey") {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.passkeyRegOptsUrl || !endpoints?.passkeyRegVerifyUrl) {
+    throw new Error("Sign in to your workspace before registering a Passkey.");
+  }
+  if (typeof window.PublicKeyCredential === "undefined") {
+    throw new Error("WebAuthn Passkeys are not supported in this browser; cannot enroll a hardware Passkey.");
+  }
+  const optsRes = await edgeFetchJson(endpoints.passkeyRegOptsUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!optsRes.ok || !optsRes.data?.challenge) {
+    throw new Error(optsRes.data?.error || "Failed to start Passkey enrollment.");
+  }
+  const d = optsRes.data;
+  const cred = await navigator.credentials.create({
+    publicKey: {
+      challenge: base64UrlToBytes(d.challenge),
+      rp: d.rp,
+      user: {
+        id: base64UrlToBytes(d.user.id),
+        name: d.user.name,
+        displayName: d.user.displayName,
+      },
+      pubKeyCredParams: d.pubKeyCredParams,
+      excludeCredentials: (d.excludeCredentials || []).map(c => ({ id: base64UrlToBytes(c.id), type: "public-key" })),
+      authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
+      timeout: 60_000,
+    },
+  });
+  if (!cred) throw new Error("Passkey enrollment was cancelled.");
+  const payload = {
+    challenge: d.challenge,
+    label,
+    id: bytesToBase64Url(new Uint8Array(cred.rawId)),
+    response: {
+      clientDataJSON: bytesToBase64Url(new Uint8Array(cred.response.clientDataJSON)),
+      attestationObject: bytesToBase64Url(new Uint8Array(cred.response.attestationObject)),
+      transports: typeof cred.response.getTransports === "function" ? cred.response.getTransports() : [],
+    },
+  };
+  const verRes = await edgeFetchJson(endpoints.passkeyRegVerifyUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!verRes.ok) throw new Error(verRes.data?.error || "Passkey verification failed during enrollment.");
+  await loadEdgePasskeys();
+  return true;
+}
+
 async function promptActionApprovalPasskey({
   kind = "approval_action",
   jobId = "",
@@ -29520,6 +29605,7 @@ async function promptActionApprovalPasskey({
   argDigestSha256 = "",
   hardBlockCategory = "",
   tainted = false,
+  onStatus = null,
 } = {}) {
   const endpoints = getUnifiedEdgeEndpoints();
   const isCredKind = kind === "credential_inject";
@@ -29537,17 +29623,19 @@ async function promptActionApprovalPasskey({
     return { passkeyRequired: false, passkeyAssertion: null };
   }
 
-  const res = await edgeFetchJson(challengeUrl, {
+  const reqPayload = JSON.stringify({
+    jobId: String(jobId || "").trim(),
+    approvalId: String(approvalId || "").trim(),
+    toolName: String(toolName || "").trim(),
+    argDigestSha256: String(argDigestSha256 || "").trim(),
+    hardBlockCategory: String(hardBlockCategory || "").trim(),
+    tainted: Boolean(tainted),
+  });
+
+  let res = await edgeFetchJson(challengeUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      jobId: String(jobId || "").trim(),
-      approvalId: String(approvalId || "").trim(),
-      toolName: String(toolName || "").trim(),
-      argDigestSha256: String(argDigestSha256 || "").trim(),
-      hardBlockCategory: String(hardBlockCategory || "").trim(),
-      tainted: Boolean(tainted),
-    }),
+    body: reqPayload,
   });
   if (!res.ok || !res.data?.ok) {
     throw new Error(res.data?.error || `Unable to obtain approval challenge (${res.status}).`);
@@ -29558,6 +29646,23 @@ async function promptActionApprovalPasskey({
   if (typeof window.PublicKeyCredential === "undefined") {
     throw new Error("WebAuthn Passkeys are not supported in this browser; cannot verify hardware assertion.");
   }
+
+  let enrolledInline = false;
+  if (res.data.enrollmentRequired || Number(res.data.passkeyCount || 0) === 0 || !(res.data.allowCredentials || []).length) {
+    onStatus?.("Enrolling Passkey...");
+    await enrollInlinePasskeyForAction("Workspace Approval Passkey");
+    enrolledInline = true;
+    onStatus?.("Verifying Passkey...");
+    res = await edgeFetchJson(challengeUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: reqPayload,
+    });
+    if (!res.ok || !res.data?.ok || !(res.data.allowCredentials || []).length) {
+      throw new Error(res.data?.error || "Passkey enrollment succeeded, but challenge refresh returned no credentials.");
+    }
+  }
+
   const allowCredentials = (res.data.allowCredentials || []).map(c => ({
     id: base64UrlToBytes(c.id),
     type: "public-key",
@@ -29575,6 +29680,7 @@ async function promptActionApprovalPasskey({
   if (!assertion) throw new Error("Passkey verification was cancelled.");
   return {
     passkeyRequired: true,
+    enrolledInline,
     passkeyAssertion: {
       challenge: res.data.challenge,
       id: bytesToBase64Url(new Uint8Array(assertion.rawId)),

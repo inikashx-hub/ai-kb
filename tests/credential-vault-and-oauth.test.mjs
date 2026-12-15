@@ -468,7 +468,7 @@ test("server-edge & server-browser: /credentials CRUD, single-use Passkey challe
   assert.equal(fullEntry.username, "alex@uni.edu");
   assert.equal(fullEntry.password, "MySecretPassword987");
 
-  // Approval challenge works cleanly
+  // Approval challenge works cleanly & fails closed when un-enrolled
   const chRes = await fetch(`${baseUrl}/credentials/approval-challenge`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: originHeader, Cookie: cookieHeader },
@@ -477,7 +477,9 @@ test("server-edge & server-browser: /credentials CRUD, single-use Passkey challe
   assert.equal(chRes.status, 200);
   const chJson = await chRes.json();
   assert.equal(chJson.ok, true);
-  assert.equal(chJson.passkeyRequired, false);
+  assert.equal(chJson.passkeyRequired, true);
+  assert.equal(chJson.enrollmentRequired, true);
+  assert.equal(chJson.passkeyCount, 0);
 
   // Verify verifyCredentialApprovalPasskey rejects missing/forged assertions
   const forged = await edge.verifyCredentialApprovalPasskey({ headers: { host: `127.0.0.1:${port}` } }, { challenge: chJson.challenge, id: "missing" });

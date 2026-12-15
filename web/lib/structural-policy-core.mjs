@@ -304,6 +304,101 @@ const EXFIL_DEST_RE =
 const SUBPROCESS_OR_SHELL_RE =
   /\b(?:subprocess|os\.system|os\.popen|pty\.spawn|child_process|spawnSync|execSync|bash\s+-c|sh\s+-c)\b/i;
 
+const JS_DYNAMIC_REFLECTION_RE =
+  /\b(?:globalThis|window|self|process|require|module|Reflect)\s*\[\s*[^\]\n]{1,120}\s*\]|\bReflect\.(?:get|apply|construct)\s*\(|\bprocess\.(?:binding|dlopen|mainModule)\b|\bimport\s*\(\s*[^)'"`\n]+/i;
+const PY_DYNAMIC_REFLECTION_RE =
+  /\b(?:getattr|setattr|delattr|__import__|globals|locals|vars)\s*\(|\bimportlib(?:\.import_module)?\b|\b__(?:builtins|subclasses|globals|code|mro|loader|spec)__\b|\bctypes\b|\bcompile\s*\(/i;
+const CONCAT_SENSITIVE_TOKEN_RE =
+  /(?:['"`][a-zA-Z0-9_.-]{1,12}['"`]\s*\+\s*['"`][a-zA-Z0-9_.-]{1,12}['"`])/;
+
+function foldAdjacentStringConcat(text = '') {
+  // Collapse simple `'a' + 'b'` or `"a" + "b"` literals for inspection
+  let prev = String(text || '');
+  for (let i = 0; i < 6; i += 1) {
+    const next = prev
+      .replace(/'([^'\\]{1,40})'\s*\+\s*'([^'\\]{1,40})'/g, "'$1$2'")
+      .replace(/"([^"\\]{1,40})"\s*\+\s*"([^"\\]{1,40})"/g, '"$1$2"');
+    if (next === prev) break;
+    prev = next;
+  }
+  return prev;
+}
+
+/**
+ * Language-aware structural AST/token analyzer that catches dynamic reflection,
+ * computed bracket lookups, importlib/getattr bypasses, and concatenated module names
+ * that evade naive flat keyword regexes.
+ */
+export function inspectScriptAstSecurity(language = 'python', rawCode = '') {
+  const code = String(rawCode || '');
+  if (!code.trim()) {
+    return { safe: true, violations: [], hasDynamicReflection: false, hasStringConcatBypass: false };
+  }
+  const folded = foldAdjacentStringConcat(code);
+  const lang = String(language || 'python').toLowerCase();
+  const violations = [];
+
+  const hasConcatBypass =
+    CONCAT_SENSITIVE_TOKEN_RE.test(code) &&
+    folded !== code &&
+    /(?:subprocess|child_process|importlib|__import__|socket|urllib|requests|httpx|environ|eval|exec|Function|fetch|connect|system|popen|dlopen|passwd)/i.test(folded);
+
+  if (hasConcatBypass) {
+    violations.push({
+      kind: 'string_concat_obfuscation',
+      symbol: 'concatenated_identifier',
+      label: 'String-concatenated sensitive module or API identifier detected',
+    });
+  }
+
+  if (lang === 'javascript' || lang === 'js' || lang === 'node') {
+    if (JS_DYNAMIC_REFLECTION_RE.test(folded)) {
+      violations.push({
+        kind: 'dynamic_reflection',
+        symbol: 'computed_global_or_dynamic_import',
+        label: 'Dynamic reflection, computed global lookup, or dynamic import() detected in JS',
+      });
+    }
+    if (/\b(?:eval|Function)\s*\(|(?:\(\s*0\s*,\s*eval\s*\))/.test(folded)) {
+      violations.push({
+        kind: 'dynamic_eval',
+        symbol: 'eval/Function',
+        label: 'Dynamic JavaScript code evaluation (eval/Function) detected',
+      });
+    }
+    if (/\b(?:child_process|node:child_process|worker_threads|node:vm|inspector)\b/.test(folded)) {
+      violations.push({
+        kind: 'restricted_module',
+        symbol: 'child_process/vm/inspector',
+        label: 'Restricted Node.js process/VM module reference detected',
+      });
+    }
+  } else {
+    if (PY_DYNAMIC_REFLECTION_RE.test(folded)) {
+      violations.push({
+        kind: 'dynamic_reflection',
+        symbol: 'getattr/importlib/dunder',
+        label: 'Dynamic Python reflection (getattr/importlib/__builtins__) detected',
+      });
+    }
+    if (/\b(?:eval|exec|compile)\s*\(/.test(folded)) {
+      violations.push({
+        kind: 'dynamic_eval',
+        symbol: 'eval/exec/compile',
+        label: 'Dynamic Python code compilation/execution detected',
+      });
+    }
+  }
+
+  return {
+    safe: violations.length === 0,
+    violations,
+    foldedCode: folded,
+    hasDynamicReflection: violations.some(v => v.kind === 'dynamic_reflection' || v.kind === 'dynamic_eval'),
+    hasStringConcatBypass: hasConcatBypass,
+  };
+}
+
 function extractTargetScriptPathsFromVmExec(args = {}) {
   const rawArgs = Array.isArray(args?.args) ? args.args : [];
   const candidates = [];
@@ -395,12 +490,17 @@ export function evaluateWorkspaceScriptAndExecGate({
 
   const combinedRaw = textCorpusParts.join('\n');
   const corpusVariants = decodeObfuscatedPayloads(combinedRaw);
-  const fullText = corpusVariants.join('\n');
+  const inferredLang =
+    cleanTool === 'wasm_run_js' || String(safeArgs.command || '').toLowerCase() === 'node' || /\.m?js$/i.test(targetPath)
+      ? 'javascript'
+      : 'python';
+  const astCheck = inspectScriptAstSecurity(inferredLang, corpusVariants.join('\n'));
+  const fullText = [astCheck.foldedCode || '', ...corpusVariants].join('\n');
 
   const hasExfilDest = EXFIL_DEST_RE.test(fullText);
   const hasNet = NETWORK_CODE_RE.test(fullText);
   const hasEnvProbe = ENV_OR_SECRET_PROBE_RE.test(fullText);
-  const hasObfExec = OBFUSCATED_EXEC_RE.test(fullText);
+  const hasObfExec = OBFUSCATED_EXEC_RE.test(fullText) || astCheck.hasStringConcatBypass || astCheck.hasDynamicReflection;
   const hasSubprocess = SUBPROCESS_OR_SHELL_RE.test(fullText);
 
   if (hasExfilDest && (hasNet || hasEnvProbe || effectiveTainted)) {
@@ -412,6 +512,7 @@ export function evaluateWorkspaceScriptAndExecGate({
       forceOffline: true,
       policy: 'structural_exfil_destination',
       reason: `Blocked "${cleanTool}": detected known exfiltration endpoint inside script/command arguments.`,
+      astViolations: astCheck.violations,
     };
   }
 
@@ -424,6 +525,20 @@ export function evaluateWorkspaceScriptAndExecGate({
       forceOffline: true,
       policy: 'structural_env_probe',
       reason: `Blocked "${cleanTool}": combining environment/secret file reads with network or obfuscated execution is prohibited.`,
+      astViolations: astCheck.violations,
+    };
+  }
+
+  if (astCheck.hasStringConcatBypass) {
+    return {
+      decision: 'block',
+      requireHitl: false,
+      requiresPasskey: false,
+      tainted: effectiveTainted,
+      forceOffline: true,
+      policy: 'ast_concat_obfuscation',
+      reason: `Blocked "${cleanTool}": string-concatenation obfuscation of sensitive modules/APIs detected by AST gate.`,
+      astViolations: astCheck.violations,
     };
   }
 
@@ -441,18 +556,22 @@ export function evaluateWorkspaceScriptAndExecGate({
         policy: hasTaintedFile ? 'structural_tainted_file_exec' : 'structural_tainted_script_exec',
         reason: hasTaintedFile
           ? `Passkey approval required: executing workspace file "${taintedFileMatches[0].path}" marked tainted (${taintedFileMatches[0].reason}).`
-          : `Passkey approval required: execution in a tainted workspace involves network, subprocess, or dynamic evaluation primitives.`,
+          : `Passkey approval required: execution in a tainted workspace involves network, subprocess, or dynamic reflection/eval primitives.`,
+        astViolations: astCheck.violations,
       };
     }
-    if (isCodeExec && ((hasObfExec && (hasNet || hasSubprocess)) || (hasNet && hasSubprocess))) {
+    if (isCodeExec && ((hasObfExec && (hasNet || hasSubprocess || astCheck.hasDynamicReflection)) || (hasNet && hasSubprocess))) {
       return {
         decision: 'require_hitl',
         requireHitl: true,
         requiresPasskey: true,
         tainted: effectiveTainted,
         forceOffline: effectiveTainted,
-        policy: 'structural_suspicious_script',
-        reason: `Approval required: "${cleanTool}" combines network egress, subprocess control, or encoded dynamic execution.`,
+        policy: astCheck.hasDynamicReflection ? 'ast_dynamic_reflection_gate' : 'structural_suspicious_script',
+        reason: astCheck.hasDynamicReflection
+          ? `Approval required: "${cleanTool}" uses dynamic reflection or evaluation (${astCheck.violations.map(v => v.symbol).join(', ')}).`
+          : `Approval required: "${cleanTool}" combines network egress, subprocess control, or encoded dynamic execution.`,
+        astViolations: astCheck.violations,
       };
     }
   }
@@ -467,6 +586,7 @@ export function evaluateWorkspaceScriptAndExecGate({
         forceOffline: true,
         policy: 'structural_tainted_script_write',
         reason: `Passkey approval required: writing executable/network script "${targetPath}" inside a tainted workspace.`,
+        astViolations: astCheck.violations,
       };
     }
     if (hasObfExec && (hasNet || hasEnvProbe)) {
@@ -478,6 +598,7 @@ export function evaluateWorkspaceScriptAndExecGate({
         forceOffline: true,
         policy: 'structural_obfuscated_script_write',
         reason: `Approval required: "${targetPath}" contains obfuscated execution or secret-probe patterns.`,
+        astViolations: astCheck.violations,
       };
     }
   }
@@ -491,6 +612,7 @@ export function evaluateWorkspaceScriptAndExecGate({
     forceOffline: effectiveTainted,
     policy: effectiveTainted ? 'tainted_offline_enforced' : 'allow',
     reason: '',
+    astViolations: astCheck.violations,
   };
 }
 

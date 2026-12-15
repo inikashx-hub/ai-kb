@@ -88,6 +88,7 @@ import {
   normalizePersistentBrowserSessionRecord,
 } from './web/lib/browser-stream-core.mjs';
 import {
+  computeNextWorkflowDeadlineMs,
   createEdgeStateCore,
   planSchedulerTick,
   wrapNodeSqlite,
@@ -164,12 +165,42 @@ export function createLocalEdgeRouter({
   tenantDb: providedTenantDb = null,
   tenantObjectStore = null,
   verifyFirebaseTokenFn = null,
+  workflowDispatchUrl = process.env.WORKFLOW_DISPATCH_URL || process.env.CLOUD_TASKS_QUEUE_URL || '',
 } = {}) {
   const emitBroadcast = evt => {
     if (typeof onBroadcast === 'function' && evt && typeof evt === 'object') {
       try {
         onBroadcast(evt);
       } catch {}
+    }
+  };
+  let wakeWorkflowSchedulerFn = () => {};
+  const validateWorkflowDispatchUrl = rawUrl => {
+    const clean = String(rawUrl || '').trim();
+    if (!clean) return { ok: false, reason: 'empty' };
+    try {
+      const parsed = new URL(clean);
+      if (parsed.protocol !== 'https:') return { ok: false, reason: 'https_required' };
+      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      if (!host || !host.includes('.')) return { ok: false, reason: 'invalid_host' };
+      if (
+        host === 'localhost' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        host.startsWith('127.') ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        host.startsWith('169.254.') ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        /^(fc|fd|fe80):/i.test(host)
+      ) {
+        return { ok: false, reason: 'private_or_loopback_blocked' };
+      }
+      return { ok: true, url: parsed.toString() };
+    } catch {
+      return { ok: false, reason: 'malformed_url' };
     }
   };
   const sha256Hex = value => crypto.createHash('sha256').update(String(value || '')).digest('hex');
@@ -623,6 +654,13 @@ export function createLocalEdgeRouter({
       fallbackSealKeys: cleanWs === DEFAULT_PERSONAL_WORKSPACE_ID ? [getWorkspaceVaultSealKey] : [],
       getWeakRadar,
       hasGeminiKeys,
+      onScheduleMutated: meta => {
+        wakeWorkflowSchedulerFn(`mutation:${meta?.kind || 'schedule'}`, {
+          workspaceId: cleanWs,
+          targetAtMs: Number(meta?.fireAtMs || meta?.nextRunMs || meta?.dueAtMs || 0),
+          propagateCluster: true,
+        });
+      },
       onDomainPacksMerged: (merged, { sbiOverridden }) => {
         if (!sbiOverridden) {
           const diskMentor = readDiskMentorProfile();
@@ -1321,7 +1359,7 @@ export function createLocalEdgeRouter({
         kind: 'proactive_event',
         threadId: String(threadId || '').slice(0, 80),
         title: String(title || 'Proactive Alert').slice(0, 140),
-        body: String(summary || 'Background study signal requires attention.').slice(0, 200),
+        body: String(summary || 'Background workspace signal requires attention.').slice(0, 200),
         url: '/?mode=tasks',
       });
     }
@@ -2270,11 +2308,14 @@ export function createLocalEdgeRouter({
       getProactiveAuditLog,
       appendProactiveAudit,
       getStudyTelemetrySnapshot,
+      getDomainTelemetrySnapshot: getStudyTelemetrySnapshot,
       saveStudyTelemetrySnapshot,
+      saveDomainTelemetrySnapshot: saveStudyTelemetrySnapshot,
       listRecentIngestedEvents,
       listWebhookSources,
       listIngestionCursors,
       buildServerStudyStateAsync,
+      buildServerDomainStateAsync: buildServerStudyStateAsync,
       triggerRoutineById,
       ingestCanonicalEventAsync,
       evaluateServerProactiveCuesAsync,
@@ -2309,13 +2350,20 @@ export function createLocalEdgeRouter({
   };
 
   let unsubscribeWsSync = null;
-  if (isPg && typeof activeCoordinator?.subscribe === 'function') {
-    unsubscribeWsSync = activeCoordinator.subscribe('ws:sync', evt => {
-      if (!evt?.workspaceId) return;
-      if (evt.originReplicaId && evt.originReplicaId === activeCoordinator.replicaId) return;
-      const cleanWs = sanitizeTenantId(evt.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
-      const ctx = contextsByWorkspace.get(cleanWs);
-      if (ctx) ctx.markRemoteStale(Number(evt.revision || 0));
+  let unsubscribeWorkflowWake = null;
+  if (typeof activeCoordinator?.subscribe === 'function') {
+    if (isPg) {
+      unsubscribeWsSync = activeCoordinator.subscribe('ws:sync', evt => {
+        if (!evt?.workspaceId) return;
+        if (evt.originReplicaId && evt.originReplicaId === activeCoordinator.replicaId) return;
+        const cleanWs = sanitizeTenantId(evt.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+        const ctx = contextsByWorkspace.get(cleanWs);
+        if (ctx) ctx.markRemoteStale(Number(evt.revision || 0));
+      });
+    }
+    unsubscribeWorkflowWake = activeCoordinator.subscribe('edge:workflow:wake', evt => {
+      if (!evt || (evt.originReplicaId && evt.originReplicaId === activeCoordinator.replicaId)) return;
+      wakeWorkflowSchedulerFn(`cluster:${evt.reason || 'remote_wake'}`, { propagateCluster: false });
     });
   }
 
@@ -3950,7 +3998,9 @@ export function createLocalEdgeRouter({
       : allowIds;
     return res.json({
       ok: true,
-      passkeyRequired: legacyCreds.length > 0,
+      passkeyRequired: true,
+      enrollmentRequired: legacyCreds.length === 0,
+      passkeyCount: legacyCreds.length,
       challenge,
       rpId: hostname,
       argDigestSha256: meta.argDigestSha256,
@@ -4420,11 +4470,20 @@ export function createLocalEdgeRouter({
   router.get('/proactive', requireAuth, (req, res) => {
     const ctx = req.wsCtx;
     const telemetry = ctx.getStudyTelemetrySnapshot();
+    const domainTelemetry = {
+      syncedAtMs: telemetry.syncedAtMs,
+      pendingReviews: telemetry.pendingReviews ?? telemetry.dueCards,
+      signalsCount: Array.isArray(telemetry.signals) ? telemetry.signals.length : telemetry.mistakes.length,
+      benchmarksCount: Array.isArray(telemetry.benchmarks) ? telemetry.benchmarks.length : telemetry.mocks.length,
+      nextMilestoneDays: telemetry.nextMilestoneDays ?? telemetry.prelimsDays,
+      milestoneLabel: telemetry.milestoneLabel || 'Milestone',
+    };
     res.json({
       ok: true,
       calibration: ctx.getProactiveCalibration(),
       intentions: ctx.getProspectiveIntentions(),
       auditLog: ctx.getProactiveAuditLog(),
+      domainTelemetry,
       telemetrySummary: {
         syncedAtMs: telemetry.syncedAtMs,
         dueCards: telemetry.dueCards,
@@ -4504,7 +4563,7 @@ export function createLocalEdgeRouter({
     const ctx = req.wsCtx;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const nowMs = Date.now();
-    const saved = ctx.saveStudyTelemetrySnapshot(body.studyState || body, nowMs);
+    const saved = ctx.saveStudyTelemetrySnapshot(body.domainState || body.studyState || body, nowMs);
     let evaluation = null;
     if (body.evaluateNow === true) {
       const evOut = await ctx.evaluateServerProactiveCuesAsync({
@@ -4516,6 +4575,14 @@ export function createLocalEdgeRouter({
     res.json({
       ok: true,
       syncedAtMs: saved.syncedAtMs,
+      domainTelemetry: {
+        syncedAtMs: saved.syncedAtMs,
+        pendingReviews: saved.pendingReviews ?? saved.dueCards,
+        signalsCount: Array.isArray(saved.signals) ? saved.signals.length : saved.mistakes.length,
+        benchmarksCount: Array.isArray(saved.benchmarks) ? saved.benchmarks.length : saved.mocks.length,
+        nextMilestoneDays: saved.nextMilestoneDays ?? saved.prelimsDays,
+        milestoneLabel: saved.milestoneLabel || 'Milestone',
+      },
       telemetrySummary: {
         syncedAtMs: saved.syncedAtMs,
         dueCards: saved.dueCards,
@@ -4610,6 +4677,12 @@ export function createLocalEdgeRouter({
       cursors: ctx.listIngestionCursors(),
       webhookSources: ctx.listWebhookSources(),
       recentEvents: ctx.listRecentIngestedEvents({ limit: 25 }),
+      domainTelemetry: {
+        syncedAtMs: telemetry.syncedAtMs,
+        pendingReviews: telemetry.pendingReviews ?? telemetry.dueCards,
+        signalsCount: Array.isArray(telemetry.signals) ? telemetry.signals.length : telemetry.mistakes.length,
+        benchmarksCount: Array.isArray(telemetry.benchmarks) ? telemetry.benchmarks.length : telemetry.mocks.length,
+      },
       telemetrySummary: {
         syncedAtMs: telemetry.syncedAtMs,
         dueCards: telemetry.dueCards,
@@ -4825,23 +4898,137 @@ export function createLocalEdgeRouter({
   let lastDueCheckMs = 0;
   let lastIngestTickMs = 0;
   let lastConsolidateMs = 0;
+  let lastTickAtMs = 0;
+  let lastWakeReason = 'boot';
+  let nextWakeAtMs = 0;
+  let nextWakeDelayMs = 0;
+  let nextWakeReason = 'idle';
+  let wakeCount = 0;
   const resolvedSchedulerMs = Number.isFinite(Number(schedulerIntervalMs))
     ? Math.max(5000, Math.min(300_000, Math.trunc(Number(schedulerIntervalMs))))
     : 15_000;
-  const runSchedulerCadencePassAsync = async (now = Date.now()) => {
-    if (schedulerTickInFlight) return;
+  const resolvedIngestMs = Math.max(30_000, Number(ingestPollIntervalMs) || DEFAULT_INGEST_POLL_INTERVAL_MS);
+
+  const inspectPendingWorkflowDeadlines = () => {
+    let minReminderMs = 0;
+    let minRoutineMs = 0;
+    let minFollowupMs = 0;
+    const consider = (current, val) => {
+      const n = Number(val || 0);
+      if (!Number.isFinite(n) || n <= 0) return current;
+      return current === 0 ? n : Math.min(current, n);
+    };
+    for (const ctx of contextsByWorkspace.values()) {
+      try {
+        const remRow = ctx.wsDb
+          .prepare("SELECT MIN(fire_at_ms) AS m FROM reminders WHERE status = 'pending' AND fire_at_ms > 0")
+          .get();
+        minReminderMs = consider(minReminderMs, remRow?.m);
+        const rtnRow = ctx.wsDb
+          .prepare('SELECT MIN(next_run_ms) AS m FROM routines WHERE enabled = 1 AND next_run_ms > 0')
+          .get();
+        minRoutineMs = consider(minRoutineMs, rtnRow?.m);
+        const fuRow = ctx.wsDb
+          .prepare("SELECT MIN(due_at_ms) AS m FROM followups WHERE status = 'pending' AND due_at_ms > 0")
+          .get();
+        minFollowupMs = consider(minFollowupMs, fuRow?.m);
+      } catch {}
+    }
+    return { minReminderMs, minRoutineMs, minFollowupMs };
+  };
+
+  const dispatchExternalWorkflowTrigger = async (reason = 'wake', meta = {}) => {
+    const valid = validateWorkflowDispatchUrl(workflowDispatchUrl);
+    if (!valid.ok) return { dispatched: false, reason: valid.reason };
+    try {
+      const res = await fetchImpl(valid.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'edge_workflow_wake',
+          reason: String(reason || 'wake').slice(0, 64),
+          workspaceId: String(meta?.workspaceId || ''),
+          targetAtMs: Number(meta?.targetAtMs || 0),
+          sentAtMs: Date.now(),
+        }),
+      });
+      return { dispatched: res.ok, status: res.status };
+    } catch (err) {
+      return { dispatched: false, error: String(err?.message || 'dispatch_failed') };
+    }
+  };
+
+  const scheduleNextWorkflowWake = (nowMs = Date.now(), { forceImmediate = false } = {}) => {
+    if (!startScheduler) return null;
+    if (schedulerTimer) {
+      clearTimeout(schedulerTimer);
+      schedulerTimer = null;
+    }
+    const deadlines = inspectPendingWorkflowDeadlines();
+    const nextPlan = computeNextWorkflowDeadlineMs({
+      nowMs,
+      ...deadlines,
+      lastIngestMs: lastIngestTickMs,
+      ingestIntervalMs: resolvedIngestMs,
+      lastConsolidateMs,
+      consolidateIntervalMs: 300_000,
+      maxSleepMs: Math.max(resolvedSchedulerMs, 60_000),
+      minSleepMs: forceImmediate ? 10 : 50,
+    });
+    const delayMs = forceImmediate ? 10 : nextPlan.delayMs;
+    nextWakeReason = forceImmediate ? 'immediate' : nextPlan.reason;
+    nextWakeDelayMs = delayMs;
+    nextWakeAtMs = nowMs + delayMs;
+    schedulerTimer = setTimeout(() => {
+      schedulerTimer = null;
+      void runSchedulerCadencePassAsync(Date.now(), { reason: `deadline:${nextWakeReason}` }).catch(() => {});
+    }, delayMs);
+    schedulerTimer.unref?.();
+    return { nextWakeAtMs, nextWakeDelayMs, nextWakeReason, deadlines };
+  };
+
+  const getWorkflowSchedulerStatus = () => ({
+    mode: 'event_driven',
+    schedulerEnabled: Boolean(startScheduler),
+    nextWakeAtMs,
+    nextWakeDelayMs,
+    nextWakeReason,
+    lastTickAtMs,
+    lastWakeReason,
+    wakeCount,
+    pendingDeadlines: inspectPendingWorkflowDeadlines(),
+    externalDispatcher: {
+      configured: Boolean(String(workflowDispatchUrl || '').trim()),
+      valid: validateWorkflowDispatchUrl(workflowDispatchUrl).ok,
+    },
+  });
+
+  const runSchedulerCadencePassAsync = async (now = Date.now(), { reason = 'manual', forceDueTimers = false } = {}) => {
+    if (schedulerTickInFlight) return { skipped: true, reason: 'in_flight' };
     schedulerTickInFlight = true;
+    lastTickAtMs = now;
+    lastWakeReason = String(reason || 'tick');
     let lock = null;
     try {
       lock = await activeCoordinator.acquireLock('edge:scheduler:leader', Math.max(10_000, resolvedSchedulerMs - 500));
-      if (!lock?.acquired) return;
+      if (!lock?.acquired) return { skipped: true, reason: 'lock_not_acquired' };
+      const deadlines = inspectPendingWorkflowDeadlines();
+      const hasImmediateDue =
+        forceDueTimers ||
+        reason.startsWith('deadline:reminder') ||
+        reason.startsWith('deadline:routine') ||
+        reason.startsWith('deadline:followup') ||
+        reason.startsWith('mutation:') ||
+        (deadlines.minReminderMs > 0 && deadlines.minReminderMs <= now) ||
+        (deadlines.minRoutineMs > 0 && deadlines.minRoutineMs <= now) ||
+        (deadlines.minFollowupMs > 0 && deadlines.minFollowupMs <= now);
       const plan = planSchedulerTick({
         nowMs: now,
         lastDueCheckMs,
         lastIngestMs: lastIngestTickMs,
         lastConsolidateMs,
         dueCheckIntervalMs: resolvedSchedulerMs,
-        ingestIntervalMs: Math.max(30_000, Number(ingestPollIntervalMs) || DEFAULT_INGEST_POLL_INTERVAL_MS),
+        ingestIntervalMs: resolvedIngestMs,
         consolidateIntervalMs: 300_000,
       });
       if (pgSync.enabled) {
@@ -4859,7 +5046,7 @@ export function createLocalEdgeRouter({
           await ctx.ensureHydrated().catch(() => {});
         }
       }
-      if (plan.runDueTimers) {
+      if (plan.runDueTimers || hasImmediateDue) {
         lastDueCheckMs = now;
         for (const ctx of activeContexts) {
           const dueReminders = ctx.wsDb
@@ -4870,8 +5057,8 @@ export function createLocalEdgeRouter({
             ctx.addNotification({
               kind: 'reminder',
               threadId: r.thread_id,
-              title: 'Thread Reminder',
-              body: r.message || 'Scheduled study check-in.',
+              title: 'Workspace Reminder',
+              body: r.message || 'Scheduled workspace reminder.',
             });
             emitBroadcast({ type: 'reminder_deleted', workspaceId: ctx.workspaceId, reminderId: r.id });
           }
@@ -4913,16 +5100,45 @@ export function createLocalEdgeRouter({
           await ctx.flushPgSync().catch(() => {});
         }
       }
-    } catch {} finally {
+      return { ok: true, now, ranDueTimers: plan.runDueTimers || hasImmediateDue };
+    } catch {
+      return { ok: false };
+    } finally {
       try { await lock?.release?.(); } catch {}
       schedulerTickInFlight = false;
+      scheduleNextWorkflowWake(Date.now());
     }
   };
+
+  wakeWorkflowSchedulerFn = (reason = 'wake', meta = {}) => {
+    wakeCount += 1;
+    lastWakeReason = String(reason || 'wake');
+    if (meta?.propagateCluster !== false && activeCoordinator?.isClustered && typeof activeCoordinator.publish === 'function') {
+      void activeCoordinator.publish('edge:workflow:wake', {
+        reason: lastWakeReason,
+        workspaceId: meta?.workspaceId || '',
+        originReplicaId: activeCoordinator.replicaId,
+        atMs: Date.now(),
+      }).catch(() => {});
+    }
+    if (validateWorkflowDispatchUrl(workflowDispatchUrl).ok && meta?.targetAtMs) {
+      void dispatchExternalWorkflowTrigger(lastWakeReason, meta).catch(() => {});
+    }
+    return scheduleNextWorkflowWake(Date.now(), { forceImmediate: Boolean(meta?.forceImmediate) });
+  };
+
+  router.get('/workflows/status', requireAuth, (req, res) => {
+    res.json({ ok: true, workspaceId: req.wsCtx?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, ...getWorkflowSchedulerStatus() });
+  });
+
+  router.post('/workflows/wake', requireAuth, requireRole('member'), async (req, res) => {
+    const reason = String(req.body?.reason || 'api_wake').slice(0, 64);
+    const out = await runSchedulerCadencePassAsync(Date.now(), { reason, forceDueTimers: true });
+    res.json({ ok: true, pass: out, ...getWorkflowSchedulerStatus() });
+  });
+
   if (startScheduler) {
-    schedulerTimer = setInterval(() => {
-      void runSchedulerCadencePassAsync(Date.now()).catch(() => {});
-    }, resolvedSchedulerMs);
-    schedulerTimer.unref?.();
+    scheduleNextWorkflowWake(Date.now());
   }
 
   const flushPendingWrites = async () => {
@@ -5028,8 +5244,12 @@ export function createLocalEdgeRouter({
     consumeWsTicketWithContext,
     consumeWsTicketWithContextAsync,
     close: () => {
-      if (schedulerTimer) clearInterval(schedulerTimer);
+      if (schedulerTimer) {
+        clearTimeout(schedulerTimer);
+        schedulerTimer = null;
+      }
       try { unsubscribeWsSync?.(); } catch {}
+      try { unsubscribeWorkflowWake?.(); } catch {}
       for (const ctx of contextsByWorkspace.values()) {
         const targetDb = ctx.rawWsDb || ctx.wsDb;
         if (targetDb && targetDb !== db) {
@@ -5118,7 +5338,11 @@ export function createLocalEdgeRouter({
     runEventIngestionPassAsync: (...args) => defaultCtx.runEventIngestionPassAsync(...args),
     evaluateServerProactiveCuesAsync: (...args) => defaultCtx.evaluateServerProactiveCuesAsync(...args),
     buildServerStudyStateAsync: (...args) => defaultCtx.buildServerStudyStateAsync(...args),
+    buildServerDomainStateAsync: (...args) => defaultCtx.buildServerStudyStateAsync(...args),
     runSchedulerCadencePassAsync,
+    wakeWorkflowScheduler: (...args) => wakeWorkflowSchedulerFn(...args),
+    getWorkflowSchedulerStatus,
+    validateWorkflowDispatchUrl,
     getShareRecord,
     getShareRecordAsync,
     studyChats: defaultCtx.studyChats,

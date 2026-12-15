@@ -282,6 +282,8 @@ button.sel-btn.on {
 .search,
 input[type="password"],
 input[type="text"],
+input[type="number"],
+input[type="email"],
 input[type="search"],
 input[type="url"],
 textarea,
@@ -3156,6 +3158,66 @@ input:checked + .slider:before {
   line-height: 1.4;
 }
 
+.action-passkey-enroll-banner {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #bae6fd;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  margin-top: 6px;
+}
+
+.prohibited-rail-banner {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  color: #fecaca;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  margin-top: 6px;
+}
+
+.payment-intent-panel {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  background: var(--surface-inset);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.payment-intent-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-bottom: 7px;
+}
+
+.payment-intent-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+}
+
+.payment-intent-k {
+  display: block;
+  font-size: 0.69rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.payment-intent-v {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--text);
+  word-break: break-word;
+}
+
 .tutor-dlp-warning-box {
   display: flex;
   align-items: flex-start;
@@ -5809,6 +5871,7 @@ input:checked + .slider:before {
   .make-form-grid,
   .make-templates-grid,
   .duet-hitl-fields,
+  .payment-intent-grid,
   .duet-quota-grid,
   .triage-grid {
     grid-template-columns: 1fr;

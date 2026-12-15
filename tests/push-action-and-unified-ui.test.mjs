@@ -148,7 +148,10 @@ test('sw.js & runtimes implement background Approve/Deny push action protocol', 
   assert.match(swCode, /data\.requiresInput/);
   assert.match(swCode, /\/?mode=home/);
 
-  const serverCode = fs.readFileSync(path.join(ROOT_DIR, 'server.js'), 'utf8');
+  const serverCode =
+    fs.readFileSync(path.join(ROOT_DIR, 'server.js'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.join(ROOT_DIR, 'server-orchestrator.mjs'), 'utf8');
   assert.match(serverCode, /verifyAndConsumePushActionToken/);
   assert.match(serverCode, /Approval ID mismatch or stale notification/);
   assert.match(serverCode, /type:\s*'approval_resolved'/);

@@ -50,9 +50,10 @@ export function parseWaitTag(rawText) {
   return parseWaitRequestFromResponse(rawText);
 }
 
-export function parseArtifacts(rawText, idPrefix = "art") {
+export function parseArtifacts(rawText, idPrefix = "art", { artifactLabel = "Workspace Artifact" } = {}) {
   const artifacts = [];
   let seq = 0;
+  const labelStem = String(artifactLabel || "Workspace Artifact").trim() || "Workspace Artifact";
   const closedRe = /<(kb-artifact|artifact)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
   const cleanText = String(rawText || "").replace(closedRe, (_m, _tag, attrStr, body) => {
     const attrs = {};
@@ -68,8 +69,9 @@ export function parseArtifacts(rawText, idPrefix = "art") {
     const type = ["html", "svg", "quiz", "table", "markdown"].includes((attrs.type || "").toLowerCase())
       ? attrs.type.toLowerCase()
       : (/^(?:<!doctype html|<html|<svg)/i.test(content) ? "html" : "markdown");
-    artifacts.push({ id, title: attrs.title || `Study Artifact ${seq}`, type, content });
-    return `\n\n[[ARTIFACT:${id}|${attrs.title || `Study Artifact ${seq}`}|${type}]]\n\n`;
+    const title = attrs.title || `${labelStem} ${seq}`;
+    artifacts.push({ id, title, type, content });
+    return `\n\n[[ARTIFACT:${id}|${title}|${type}]]\n\n`;
   });
   return { cleanText, artifacts };
 }
@@ -124,27 +126,30 @@ export function buildTutorSystemPromptCore({
   readDiskSource = null,
 } = {}) {
   const pack = activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
-  const isSbi = pack.id === DEFAULT_DOMAIN_PACK_ID;
-  const packName = pack.name || "SBI PO 2027";
+  const packName = String(pack?.name || "Workspace").trim() || "Workspace";
+  const roleLabel = String(pack?.persona?.roleLabel || "Project Assistant & Knowledge Specialist").trim();
+  const groundingGuidance =
+    String(pack?.persona?.groundingGuidance || "").trim() ||
+    `what is missing from loaded sources before giving general ${packName} guidance`;
+  const styleDirective =
+    String(pack?.persona?.styleDirective || "").trim() ||
+    `Keep explanations concise, structured, and high-signal for ${packName}.`;
   const trackerTagHint =
-    pack.persona?.trackerTagHint ||
-    "[TRACK | Subject: ... | Topic: ... | Platform: Tutor | Error: ... | Action: ...]";
-  const clarificationHint = pack.persona?.clarificationHint || "scope, depth, or target deliverable format";
-  const customCoordPersona = String(pack.persona?.coordinatorPrompt || "").trim();
-  const customWorkerPersona = String(pack.persona?.workerPrompt || "").trim();
+    pack?.persona?.trackerTagHint ||
+    "[TRACK | Subject: <Area> | Topic: <Topic> | Platform: <Source> | Error: <Issue> | Action: <1-line action>]";
+  const clarificationHint = pack?.persona?.clarificationHint || "scope, depth, or target deliverable format";
+  const quizTopicHint = pack?.persona?.quizDefaultTopic || "General";
+  const customCoordPersona = String(pack?.persona?.coordinatorPrompt || "").trim();
+  const customWorkerPersona = String(pack?.persona?.workerPrompt || "").trim();
 
   const parts = [
-    `You are the dedicated ${packName} Project Tutor & Knowledge Mentor working inside the user's curated workspace.`,
+    `You are the dedicated ${packName} ${roleLabel} working inside the user's curated workspace.`,
     "Follow the Project Instructions below strictly while grounding every factual claim in the numbered Project Knowledge Sources.",
     "",
     "### Grounding & Citation Rules",
-    "- When referencing rules, numbers, traps, or examples from a loaded source, cite it inline with [S1], [S2], etc.",
-    isSbi
-      ? "- If the loaded sources do not cover part of the question, state clearly what is missing from loaded sources before giving general banking exam guidance."
-      : `- If the loaded sources do not cover part of the question, state clearly what is missing from loaded sources before giving general ${packName} guidance.`,
-    isSbi
-      ? "- Keep explanations concise, crisp, and exam-oriented (Mains depth first, then fastest Prelims shortcut)."
-      : `- Keep explanations concise, structured, and high-signal for ${packName}.`,
+    "- When referencing rules, numbers, edge cases, or examples from a loaded source, cite it inline with [S1], [S2], etc.",
+    `- If the loaded sources do not cover part of the question, state clearly ${groundingGuidance}.`,
+    `- ${styleDirective}`,
     `- Whenever you diagnose a gap, bug, or recurring issue, append a single structured line at the end: ${trackerTagHint}`,
     "- If you uncover a reusable rule, recurring blind spot, or cross-topic pattern worth sharing with sibling worker threads, optionally append <kb-memory>- Concise 1-line takeaway</kb-memory> at the end.",
   ];
@@ -194,7 +199,7 @@ export function buildTutorSystemPromptCore({
     parts.push(
       "",
       "### Cross-Source Briefing Synthesizer Mode",
-      "- Merge schedule deltas, tracker signals, email/calendar alerts, and active study priorities into one cohesive action plan."
+      "- Merge schedule deltas, tracker signals, email/calendar alerts, and active workspace priorities into one cohesive action plan."
     );
   } else {
     const roleLabel = threadRole && threadRole !== "worker"
@@ -214,10 +219,10 @@ export function buildTutorSystemPromptCore({
     "",
     "### Interactive Artifacts Protocol",
     preferArtifact
-      ? '- The user explicitly requested an interactive Artifact deliverable for this turn. Wrap the main structured deliverable (cheat-sheet, comparison table, timed quiz, runnable Python/JS script, or self-contained HTML+JS interactive explainer) inside <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz|python|javascript">...</kb-artifact>.'
-      : '- When the user asks for a reusable cheat-sheet, comparison table, drill quiz, runnable Python/JS verification script, or visual explainer, wrap that standalone deliverable in <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz|python|javascript">...</kb-artifact> and keep conversational guidance outside the tag.',
+      ? '- The user explicitly requested an interactive Artifact deliverable for this turn. Wrap the main structured deliverable (reference sheet, comparison table, interactive check, runnable Python/JS script, or self-contained HTML+JS explainer) inside <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz|python|javascript">...</kb-artifact>.'
+      : '- When the user asks for a reusable reference sheet, comparison table, interactive check, runnable Python/JS verification script, or visual explainer, wrap that standalone deliverable in <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz|python|javascript">...</kb-artifact> and keep conversational guidance outside the tag.',
     '- For type="html", output clean self-contained HTML + inline <style> + inline <script> (dark slate palette compatible, zero external CDNs or network calls; optional host bridge window.__AIKB_BRIDGE__.emitTrack({subject,topic,error,action}) and saveState(obj)).',
-    '- For type="quiz", output valid JSON matching {"questions":[{"id":"q1","question":"...","options":["...","...","...","..."],"correctIndex":0,"explanation":"...","subject":"Quant","topic":"..."}],"timeLimitSec":300,"negativeMark":0.25}.'
+    `- For type="quiz", output valid JSON matching {"questions":[{"id":"q1","question":"...","options":["...","...","...","..."],"correctIndex":0,"explanation":"...","subject":"${quizTopicHint}","topic":"..."}],"timeLimitSec":300,"negativeMark":0.25}.`
   );
 
   const cleanInst = String(instructions || "").trim().slice(0, 8000);
@@ -416,12 +421,26 @@ export async function validateAndAuthorizeToolApprovalCore({
       };
     }
 
-    if (requiresPasskey && Number(passkeyCount || 0) > 0) {
+    if (requiresPasskey) {
+      if (Number(passkeyCount || 0) <= 0) {
+        return {
+          ok: false,
+          status: 428,
+          body: {
+            error: "Passkey enrollment required: register a WebAuthn Passkey before authorizing high-risk, credential, or tainted actions.",
+            requiresPasskey: true,
+            passkeyRequired: true,
+            enrollmentRequired: true,
+            code: "passkey_enrollment_required",
+            argDigestSha256: submittedArgDigestSha256,
+          },
+        };
+      }
       if (typeof verifyPasskey !== "function") {
         return {
           ok: false,
           status: 401,
-          body: { error: "Passkey verification required for high-risk or tainted action.", requiresPasskey: true },
+          body: { error: "Passkey verification required for high-risk or tainted action.", requiresPasskey: true, passkeyRequired: true },
         };
       }
       const pk = await verifyPasskey(body?.passkeyAssertion, {
@@ -436,6 +455,7 @@ export async function validateAndAuthorizeToolApprovalCore({
           body: {
             error: pk?.error || "Valid Passkey biometric signature bound to these arguments is required.",
             requiresPasskey: true,
+            passkeyRequired: true,
             code: pk?.code || "passkey_required",
             argDigestSha256: submittedArgDigestSha256,
           },

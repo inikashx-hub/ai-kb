@@ -4,12 +4,9 @@ import fs from 'fs';
 import path from 'path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'url';
-import { WebSocketServer, WebSocket } from 'ws';
+import { WebSocket } from 'ws';
 import {
-  Behavior,
   GoogleGenAI,
-  InteractionStatus,
-  Modality,
   ThinkingLevel,
   Type,
 } from '@google/genai';
@@ -103,9 +100,11 @@ import {
   shouldRunDualOrderFilter,
 } from './web/lib/search-core.mjs';
 import { executeServerKbTool } from './server-kb-tools.mjs';
-import { createBackgroundJobStore, isValidBackgroundJobId } from './server-jobs.mjs';
+import { createBackgroundJobStore } from './server-jobs.mjs';
 import { createMcpRegistry } from './server-mcp.mjs';
 import { createLocalEdgeRouter } from './server-edge.mjs';
+import { createOrchestrationService } from './server-orchestrator.mjs';
+import { attachWebSocketGateway } from './server-ws.mjs';
 import {
   WORKSPACE_OAUTH_SCOPES,
   WORKSPACE_SLOTS,
@@ -155,7 +154,6 @@ import {
   RUN_EVENT_TYPES,
   clampMaxRunSteps,
   clampSliceRounds,
-  isTerminalRunState,
   normalizeSandboxMode,
 } from './web/lib/run-state-core.mjs';
 import {
@@ -211,6 +209,9 @@ import {
   evaluateStructuralApprovalPolicy,
   evaluateWorkspaceScriptAndExecGate,
 } from './web/lib/structural-policy-core.mjs';
+import {
+  evaluateDeterministicFinancialGuardrail,
+} from './web/lib/financial-policy-core.mjs';
 import {
   evaluateStandingRules,
 } from './web/lib/standing-rules-core.mjs';
@@ -1000,6 +1001,35 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
   );
 
   const mcpEntry = mcpBundle?.toolLookup?.get(fc?.name);
+  const finGuard = await evaluateDeterministicFinancialGuardrail({
+    toolName: fc?.name || '',
+    args: fc?.args || {},
+    meta: {
+      rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+      description: mcpEntry?.tool?.description || '',
+    },
+    approvalId: callId,
+    jobId: toolCtx?.jobId || '',
+  });
+  if (finGuard.decision === 'unconditional_block' || finGuard.decision === 'block') {
+    return {
+      requiresApproval: false,
+      blockedByDlp: true,
+      unconditionalBlock: finGuard.decision === 'unconditional_block',
+      dlp: {
+        ...dlp,
+        blocked: true,
+        blockReason: finGuard.reason,
+        prohibitedRailId: finGuard.railId || '',
+        prohibitedRailLabel: finGuard.railLabel || '',
+      },
+      callId,
+      eventSummary: finGuard.reason.slice(0, 120),
+      layerLabel: finGuard.decision === 'unconditional_block'
+        ? `Financial Custody · Prohibited (${finGuard.railLabel || 'Rail'})`
+        : 'Financial Custody · Blocked',
+    };
+  }
   const safeMcp = evaluateSafeMcpLookahead({
     toolName: fc?.name || '',
     args: fc?.args || {},
@@ -1052,7 +1082,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       taintedReasons: toolCtx?.taintedReasons || [],
       workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
     });
-    if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey) {
+    if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey && !finGuard?.requiresPasskey) {
       await wsCtx?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
@@ -1096,6 +1126,15 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       { accessLevel: 'write', rawToolName: mcpEntry.tool.name, description: mcpEntry.tool.description || '' },
       toolCtx
     );
+    if (finGuard?.decision === 'require_scoped_passkey_hitl' && approval?.pendingToolAction) {
+      approval.requiresInput = true;
+      approval.detail = `[Scoped Payment Intent · ${finGuard.paymentIntent.currency} ${(finGuard.paymentIntent.amountCents / 100).toFixed(2)} @ ${finGuard.paymentIntent.merchantOrigin}] · ${approval.detail || ''}`.slice(0, 360);
+      approval.pendingToolAction.paymentIntent = finGuard.paymentIntent;
+      approval.pendingToolAction.paymentIntentDigestSha256 = finGuard.paymentIntentDigestSha256;
+      approval.pendingToolAction.requiresPasskey = true;
+      approval.pendingToolAction.requiresInput = true;
+      approval.pendingToolAction.promotionEligible = false;
+    }
     return {
       requiresApproval: true,
       callId,
@@ -1196,7 +1235,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       candidateEntries = localEdge.listCredentialEntriesSync({ targetUrl });
     }
     const passkeyCount = (await wsCtx?.getPasskeyCount?.(toolCtx?.actorUserId || '')) || (await localEdge?.getPasskeyCount?.(toolCtx?.actorUserId || '')) || 0;
-    const passkeyRequired = passkeyCount > 0;
+    const passkeyRequired = true;
     const rawApproval = buildWebCredentialApprovalRequest({
       callId,
       args: fc.args || {},
@@ -1204,6 +1243,9 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       passkeyRequired,
       candidateEntries,
     });
+    if (rawApproval?.pendingToolAction) {
+      rawApproval.pendingToolAction.passkeyEnrollmentRequired = passkeyCount === 0;
+    }
     const approval = await enrichApprovalWithStructuralPolicy(
       attachStandingRuleMetaToApproval(
         attachDlpConsentToApproval(rawApproval, dlp),
@@ -1283,6 +1325,15 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       { accessLevel: 'write' },
       toolCtx
     );
+    if (finGuard?.decision === 'require_scoped_passkey_hitl' && approval?.pendingToolAction) {
+      approval.requiresInput = true;
+      approval.detail = `[Scoped Payment Intent · ${finGuard.paymentIntent.currency} ${(finGuard.paymentIntent.amountCents / 100).toFixed(2)} @ ${finGuard.paymentIntent.merchantOrigin}] · ${approval.detail || ''}`.slice(0, 360);
+      approval.pendingToolAction.paymentIntent = finGuard.paymentIntent;
+      approval.pendingToolAction.paymentIntentDigestSha256 = finGuard.paymentIntentDigestSha256;
+      approval.pendingToolAction.requiresPasskey = true;
+      approval.pendingToolAction.requiresInput = true;
+      approval.pendingToolAction.promotionEligible = false;
+    }
     const pa = approval.pendingToolAction;
     return {
       requiresApproval: true,
@@ -1694,12 +1745,6 @@ const remoteRpcFn = async (targetReplicaId, msg, timeoutMs = 15000) => {
   }
   return await coordinator.requestReplicaRpc(targetReplicaId, msg, timeoutMs);
 };
-
-const MAX_CONCURRENT_RUNS = Math.max(
-  1,
-  Math.min(16, Number(process.env.MAX_CONCURRENT_RUNS || DEFAULT_MAX_CONCURRENT_RUNS) || DEFAULT_MAX_CONCURRENT_RUNS)
-);
-const activeExpressJobControllers = new Map();
 persistServerCooldowns = state => {
   serverRunStore?.setRuntimeKv?.('gemini_cooldowns', state);
   void coordinator.setEx?.('gemini_cooldowns:default', JSON.stringify(state), 3600).catch(() => {});
@@ -3482,6 +3527,47 @@ async function runExpressSingleToolCall({
       };
     }
 
+    const postEditFin = await evaluateDeterministicFinancialGuardrail({
+      toolName: fc.name,
+      args: finalArgs,
+      meta: {
+        rawToolName: mcpEntry?.tool?.name || fc.name,
+        description: mcpEntry?.tool?.description || '',
+      },
+      approvalId: forceMcpDecision.approvalId || callId,
+      jobId: toolCtx?.jobId || '',
+    });
+    if (postEditFin.decision === 'unconditional_block' || postEditFin.decision === 'block') {
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: finalArgs,
+        status: 'error',
+        summary: postEditFin.reason.slice(0, 120),
+        layerLabel: postEditFin.decision === 'unconditional_block'
+          ? `Financial Custody · Prohibited (${postEditFin.railLabel || 'Rail'})`
+          : 'Financial Custody · Blocked',
+        durationMs: Date.now() - t0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: {
+              result: {
+                error: postEditFin.reason,
+                financialCustodyBlocked: true,
+                unconditionalBlock: postEditFin.decision === 'unconditional_block',
+                prohibitedRailId: postEditFin.railId || '',
+              },
+            },
+          },
+        },
+      };
+    }
+
     callbacks.onToolEvent?.({
       id: callId,
       name: fc.name,
@@ -3495,10 +3581,41 @@ async function runExpressSingleToolCall({
     try {
       let exec;
       if (mcpEntry) {
+        let issuedPaymentCustody = null;
+        if (postEditFin.decision === 'require_scoped_passkey_hitl') {
+          const broker = await ensureCredentialBrokerStarted();
+          if (broker?.isReady?.()) {
+            const tokenRes = await broker.issuePaymentIntentToken({
+              paymentIntent: postEditFin.paymentIntent,
+              paymentIntentDigestSha256: postEditFin.paymentIntentDigestSha256,
+              approvalId: forceMcpDecision.approvalId || callId,
+              jobId: toolCtx?.jobId || '',
+            });
+            if (!tokenRes?.ok || !tokenRes.paymentTokenHandle) {
+              throw new Error(tokenRes?.error || 'Could not issue single-use scoped payment intent handle.');
+            }
+            issuedPaymentCustody = {
+              paymentTokenHandle: tokenRes.paymentTokenHandle,
+              maskedCardHint: tokenRes.maskedCardHint,
+              last4: tokenRes.last4,
+              merchantOrigin: tokenRes.merchantOrigin,
+              amountCents: tokenRes.amountCents,
+              currency: tokenRes.currency,
+              expiresAtIso: tokenRes.expiresAtIso,
+            };
+          }
+        }
         const wsMcp = await getMcpRegistryForWorkspaceAsync(wsId);
-        const rawRes = await wsMcp.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, finalArgs, {
-          signal: toolCtx.abortSignal,
-        });
+        let rawRes;
+        try {
+          rawRes = await wsMcp.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, finalArgs, {
+            signal: toolCtx.abortSignal,
+          });
+        } finally {
+          if (issuedPaymentCustody?.paymentTokenHandle && serverCredentialBroker?.isReady?.()) {
+            await serverCredentialBroker.revokePaymentIntentToken({ handle: issuedPaymentCustody.paymentTokenHandle }).catch(() => {});
+          }
+        }
         const cited = formatMcpToolResultAsCitation(
           mcpEntry.connector.name,
           mcpEntry.tool.name,
@@ -3523,7 +3640,12 @@ async function runExpressSingleToolCall({
           outContent = scan.wrappedText || outContent;
         }
         exec = {
-          toolResult: { ok: !rawRes?.isError, citeKey: cited.citeKey, content: outContent },
+          toolResult: {
+            ok: !rawRes?.isError,
+            citeKey: cited.citeKey,
+            content: outContent,
+            ...(issuedPaymentCustody ? { paymentCustody: issuedPaymentCustody } : {}),
+          },
           addedSources: cited.addedSources,
           summary: `${forceMcpDecision.standingRule ? `Auto-Approved (${forceMcpDecision.standingRule.label}): ` : 'Approved & ran '}${mcpEntry.tool.name}${cited.citeKey ? ` [${cited.citeKey}]` : ''}`,
           layerLabel: writeLayer,
@@ -3601,64 +3723,40 @@ async function runExpressSingleToolCall({
             };
           } else {
             const credEntry = entryLookup.entry;
-            let secretUser = '';
-            let secretPass = '';
-            let secretTotp = '';
             const requestedFields = Array.isArray(finalArgs.fieldTypes) && finalArgs.fieldTypes.length
               ? finalArgs.fieldTypes
               : ['username', 'password'];
             try {
               const broker = await ensureCredentialBrokerStarted();
-              if (broker?.isReady?.()) {
-                const brokerCred = await broker.resolveVaultCredential({
-                  entry: credEntry,
-                  targetUrl: String(finalArgs.url || ''),
-                  fieldTypes: requestedFields,
-                });
-                if (!brokerCred?.ok) {
-                  throw new Error(brokerCred?.error || 'Broker credential resolution failed.');
-                }
-                secretUser = String(brokerCred.username || '');
-                secretPass = String(brokerCred.password || '');
-                secretTotp = String(brokerCred.totp || '');
-              } else if (credEntry.provider === 'onepassword') {
-                const opRes = await resolveOnePasswordCredential({ entry: credEntry, env: process.env });
-                if (!opRes?.ok) {
-                  throw new Error(opRes?.error || '1Password credential resolution failed.');
-                }
-                secretUser = String(opRes.username || '');
-                secretPass = String(opRes.password || '');
-                secretTotp = String(opRes.totp || '');
-              } else {
-                secretUser = String(credEntry.username || '');
-                secretPass = String(credEntry.password || '');
-                const wantTotp = requestedFields.some(f => String(f).toLowerCase() === 'totp');
-                if (credEntry.totpSecret && (wantTotp || !secretPass)) {
-                  const totpGen = await generateTotpCode(credEntry.totpSecret);
-                  secretTotp = String(totpGen?.code || '');
-                }
+              if (!broker?.isReady?.()) {
+                throw new Error('Credential broker enclave is unavailable; zero-exposure injection aborted.');
               }
-              const injRes = await browserSessionRuntime.injectCredentialsIntoSession(
-                String(finalArgs.sessionId || ''),
-                {
-                  url: String(finalArgs.url || ''),
-                  allowedOrigins: credEntry.allowedOrigins,
-                  entry: credEntry,
-                  username: secretUser,
-                  password: secretPass,
-                  totp: secretTotp,
-                  fieldTypes: requestedFields,
-                  selectors: finalArgs,
-                  submitAfterFill: Boolean(finalArgs.submitAfterFill),
-                }
-              );
+              const prep = await browserSessionRuntime.prepareCdpInjectionTicket({
+                sessionId: String(finalArgs.sessionId || ''),
+                workspaceId: wsId,
+                url: String(finalArgs.url || ''),
+                allowedOrigins: credEntry.allowedOrigins,
+                entry: credEntry,
+              });
+              if (!prep?.ok || !prep.ticket) {
+                throw new Error(prep?.error || 'Could not acquire scoped CDP injection ticket.');
+              }
+              const brokerInj = await broker.injectVaultCredentialIntoCdp({
+                ticket: prep.ticket,
+                entry: credEntry,
+                targetUrl: String(finalArgs.url || ''),
+                fieldTypes: requestedFields,
+                selectors: finalArgs,
+                submitAfterFill: Boolean(finalArgs.submitAfterFill),
+              });
+              const injRes = await browserSessionRuntime.finalizeCredentialInjection(prep.sessionId, brokerInj);
               exec = {
                 toolResult: injRes,
                 addedSources: [],
                 summary: injRes?.ok
-                  ? `Injected [${(injRes.fieldsInjected || []).join(', ')}] via ${credEntry.provider === 'onepassword' ? '1Password' : 'Vault'}`
+                  ? `Injected [${(injRes.fieldsInjected || []).join(', ')}] via ${credEntry.provider === 'onepassword' ? '1Password' : 'Vault'} Enclave`
                   : (injRes?.error || 'Credential injection failed').slice(0, 100),
-                layerLabel: 'Credential Vault · Zero-Exposure',
+                layerLabel: 'Credential Vault · Enclave CDP',
                 durationMs: Date.now() - t0,
               };
             } catch (credErr) {
@@ -3674,10 +3772,6 @@ async function runExpressSingleToolCall({
                 layerLabel: 'Credential Vault · Error',
                 durationMs: Date.now() - t0,
               };
-            } finally {
-              secretUser = '';
-              secretPass = '';
-              secretTotp = '';
             }
           }
         }
@@ -4544,6 +4638,32 @@ async function runServerSynthesizeCascade({
   };
 }
 
+const orchestrator = createOrchestrationService({
+  defaultPrimaryModel: DEFAULT_PRIMARY_TEXT_MODEL,
+  getServerJobStore: () => serverJobStore,
+  getServerRunStore: () => serverRunStore,
+  getLocalEdge: () => localEdge,
+  getCoordinator: () => coordinator,
+  getMcpRegistryForWorkspaceAsync,
+  getGeminiApiKeys,
+  resolveEffectiveGeminiKeysForWorkspace,
+  enforceTenantQuotaForRequest,
+  resolveExpressTenantAuth,
+  verifyExpressSameOrigin,
+  extractTransientWorkspaceTokens,
+  resolveActiveDomainPack,
+  resolveActiveDomainPackAsync,
+  resolveRequestDomainPackAsync,
+  resolveMergedWorkspaceTokens,
+  parseChatRequestParams,
+  parseSynthesizeRequestParams,
+  runServerChatCascade,
+  runServerSynthesizeCascade,
+  resumeServerChatAfterApproval,
+  formatGeminiError,
+});
+orchestrator.mountOrchestrationRoutes(app);
+
 app.get('/api/project/firebase-config', (_req, res) => {
   const cfg = readPublicFirebaseConfig();
   if (!cfg) {
@@ -4660,7 +4780,7 @@ app.get('/api/project/health', async (req, res) => {
     ? (serverRunStore.countActiveRunningRunsAsync ? await serverRunStore.countActiveRunningRunsAsync({ workspaceId: wsId }) : serverRunStore.countActiveRunningRuns({ workspaceId: wsId }))
     : 0;
   const postgresEnabled = Boolean(pgPool && (tenantDb?.mode === 'postgres' || localEdge?.isPg));
-  const redisEnabled = Boolean(coordinator?.isRemoteEnabled?.());
+  const redisEnabled = Boolean(coordinator?.isRemoteEnabled?.() || coordinator?.isClustered || coordinator?.isDistributed);
   res.json({
     ok: true,
     serverAiAvailable: keys.length > 0,
@@ -5094,7 +5214,7 @@ app.post('/api/browser/takeover/:sessionId/handback', async (req, res) => {
     const existingJob = s?.jobId ? await serverJobStore.getJob(s.jobId) : null;
     if (s?.jobId && existingJob?.status === 'paused_browser_takeover') {
       const { keys: wsKeys } = await resolveEffectiveGeminiKeysForWorkspace(tenant.workspaceId);
-      resumedJob = await launchResumedExpressBackgroundJob(s.jobId, {
+      resumedJob = await orchestrator.launchResumedBackgroundJob(s.jobId, {
         appendUserPrompt: `Manual browser takeover complete at ${s.url || 'target portal'} (sessionId: ${s.sessionId}). Continue the task using the authenticated browser session.`,
         workspaceTokens: extractTransientWorkspaceTokens(req),
         keys: wsKeys,
@@ -5300,7 +5420,8 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
     isCredentialPause ||
     pendingAct?.requiresPasskey ||
     pendingAct?.hardBlocked ||
-    pendingAct?.tainted
+    pendingAct?.tainted ||
+    pendingAct?.paymentIntent
   );
   const passkeyCount = (await (localEdge?.getPasskeyCountAsync?.(tenant.userId) ?? localEdge?.getPasskeyCount?.(tenant.userId))) || 0;
   const authVal = await validateAndAuthorizeToolApprovalCore({
@@ -5799,1188 +5920,7 @@ app.post('/api/project/synthesize', async (req, res) => {
   }
 });
 
-function executeExpressBackgroundJob({
-  job,
-  durableRun,
-  body = {},
-  params,
-  keys,
-  routineId = '',
-  onSettled = null,
-  workspaceTokens = {},
-  jobController = null,
-  workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
-  actorUserId = DEFAULT_OWNER_USER_ID,
-} = {}) {
-  const cleanWs = sanitizeTenantId(
-    workspaceId || params?.workspaceId || body?.workspaceId || durableRun?.workspaceId || job?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
-    DEFAULT_PERSONAL_WORKSPACE_ID
-  );
-  const cleanActor = String(actorUserId || params?.actorUserId || durableRun?.actorUserId || DEFAULT_OWNER_USER_ID);
-  const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs) || localEdge;
-  const ctrl = jobController || new AbortController();
-  const jobSignal = serverJobStore.getAbortSignal(job.jobId) || ctrl.signal;
-  activeExpressJobControllers.set(job.jobId, ctrl);
-  let activeAttemptController = null;
-  jobSignal?.addEventListener('abort', () => {
-    activeAttemptController?.abort(new Error('Background job cancelled'));
-  }, { once: true });
-
-  const threadIdForNotif = String(body.threadId || durableRun.threadId || (routineId ? `routine-${routineId}` : '')).slice(0, 80);
-  const titleForNotif = String(body.threadTitle || 'Background Worker').slice(0, 80);
-  const kind = job.kind === 'synthesize' ? 'synthesize' : 'chat';
-  job.runId = durableRun.runId;
-  job.workspaceId = cleanWs;
-  params.jobId = job.jobId;
-  params.runId = durableRun.runId;
-  params.threadId = threadIdForNotif;
-  params.workspaceId = cleanWs;
-  params.actorUserId = cleanActor;
-
-  void (async () => {
-    let pausedByApproval = false;
-    let pausedByTakeover = false;
-    let gatheredText = '';
-    const gatheredTools = [];
-    let currentRound = 0;
-    let latestCompactionSummary = '';
-    try {
-      const effectiveKeys = Array.isArray(keys) && keys.length
-        ? keys
-        : (await resolveEffectiveGeminiKeysForWorkspace(cleanWs)).keys;
-      if (!effectiveKeys.length) {
-        const missingMsg = 'Server GEMINI_API_KEY is not configured and workspace has no BYOK key.';
-        serverJobStore.failJob(job.jobId, missingMsg);
-        serverRunStore.updateRunState(durableRun.runId, 'failed', { error: missingMsg });
-        if (onSettled) onSettled({ fullText: '', toolCalls: [], error: missingMsg });
-        return;
-      }
-      const bgPack = resolveActiveDomainPack(body.domainPackId || params.domainPackId || '', cleanWs);
-      params.workspaceTokens = await resolveMergedWorkspaceTokens(null, bgPack, params.workspaceTokens || workspaceTokens, cleanWs);
-      const runner = kind === 'synthesize' ? runServerSynthesizeCascade : runServerChatCascade;
-      const result = await runner({
-        keys: effectiveKeys,
-        params,
-        isAborted: () => Boolean(jobSignal?.aborted),
-        registerController: c => {
-          activeAttemptController = c;
-        },
-        callbacks: {
-          onMeta: meta => {
-            serverJobStore.setMeta(job.jobId, meta);
-            serverRunStore.touchHeartbeat(durableRun.runId);
-            if (meta?.model) {
-              serverRunStore.updateRunState(durableRun.runId, 'running', {
-                modelUsed: meta.model,
-                fallbackFrom: meta.fallbackFrom || '',
-              });
-            }
-          },
-          onChunk: chunk => {
-            gatheredText += String(chunk || '');
-            serverJobStore.appendChunk(job.jobId, chunk);
-            serverRunStore.touchHeartbeat(durableRun.runId);
-          },
-          onToolEvent: evt => {
-            if (evt) gatheredTools.push(evt);
-            serverJobStore.upsertToolEvent(job.jobId, evt);
-            if (evt && evt.status && evt.status !== 'running') {
-              serverRunStore.appendStep(durableRun.runId, {
-                round: currentRound,
-                kind: 'tool',
-                toolName: evt.name,
-                status: evt.status,
-                summary: evt.summary || evt.name,
-                durationMs: evt.durationMs || 0,
-              });
-            }
-          },
-          onContextCompacted: info => {
-            latestCompactionSummary = String(info?.compactionSummary || '');
-          },
-          onRoundCheckpoint: cp => {
-            currentRound = Number(cp?.round || currentRound + 1);
-            if (typeof cp?.compactionSummary === 'string') latestCompactionSummary = cp.compactionSummary;
-            const enrichedCp = { ...cp, partialText: gatheredText, toolCalls: gatheredTools, compactionSummary: latestCompactionSummary, workspaceId: cleanWs, actorUserId: cleanActor };
-            serverJobStore.checkpointJob(job.jobId, enrichedCp);
-            serverRunStore.updateRunState(durableRun.runId, 'running', {
-              currentRound,
-              text: gatheredText,
-              toolCalls: gatheredTools,
-              compactionSummary: latestCompactionSummary,
-              checkpoint: enrichedCp,
-            });
-          },
-          onSourcesAppend: sources => serverJobStore.appendSources(job.jobId, sources),
-          onBrowserTakeoverPaused: takeover => {
-            pausedByTakeover = true;
-            const sessId = takeover?.session?.sessionId || '';
-            const pendingAction = {
-              kind: 'browser_takeover',
-              sessionId: sessId,
-              runId: durableRun.runId,
-              jobId: job.jobId,
-              workspaceId: cleanWs,
-              url: takeover?.url || '',
-              title: takeover?.title || '',
-              reason: takeover?.loginWall?.reason || 'login_or_2fa_wall',
-              summary: `Paused at login/2FA wall (${takeover?.url || 'portal'}). Take Control to authenticate.`,
-              runtime: 'express',
-            };
-            const pausedCp = takeover?.checkpoint ? { ...takeover.checkpoint, partialText: gatheredText, toolCalls: gatheredTools, workspaceId: cleanWs, actorUserId: cleanActor } : null;
-            serverJobStore.pauseJobForBrowserTakeover(job.jobId, {
-              pendingToolAction: pendingAction,
-              checkpoint: pausedCp,
-              meta: { model: takeover?.model, thinkingLevel: takeover?.thinkingLevel },
-            });
-            serverRunStore.appendStep(durableRun.runId, {
-              round: Number(takeover?.round || currentRound),
-              kind: 'browser_takeover',
-              toolName: 'takeover',
-              status: 'paused_browser_takeover',
-              summary: pendingAction.summary,
-            });
-            serverRunStore.updateRunState(durableRun.runId, 'paused_browser_takeover', {
-              pendingToolAction: pendingAction,
-              text: gatheredText,
-              toolCalls: gatheredTools,
-              compactionSummary: latestCompactionSummary,
-              checkpoint: pausedCp,
-            });
-            wsCtx?.triggerBrowserTakeoverAlert?.({
-              sessionId: sessId,
-              runId: durableRun.runId,
-              jobId: job.jobId,
-              threadId: threadIdForNotif,
-              title: `Take Control · ${titleForNotif}`,
-              reason: pendingAction.reason,
-              summary: pendingAction.summary,
-              url: takeover?.url || '',
-            });
-          },
-          onToolApproval: ({ approval, loopState }) => {
-            pausedByApproval = true;
-            const pendingAction = { ...approval.pendingToolAction, jobId: job.jobId, runId: durableRun.runId, workspaceId: cleanWs, runtime: 'express' };
-            const enrichedLoopState = {
-              ...(loopState || {}),
-              workspaceId: cleanWs,
-              actorUserId: cleanActor,
-              partialText: gatheredText,
-              toolCalls: gatheredTools,
-              compactionSummary: loopState?.compactionSummary || latestCompactionSummary,
-            };
-            serverJobStore.pauseJobForApproval(job.jobId, {
-              pendingToolAction: pendingAction,
-              pausedLoopState: enrichedLoopState,
-            });
-            serverRunStore.appendStep(durableRun.runId, {
-              round: loopState?.round || currentRound,
-              kind: 'approval',
-              toolName: pendingAction.rawToolName || pendingAction.toolName || 'approval',
-              status: 'paused_approval',
-              summary: pendingAction.summary || approval?.question || 'Paused for human approval',
-            });
-            serverRunStore.updateRunState(durableRun.runId, 'paused_approval', {
-              pendingToolAction: pendingAction,
-              text: gatheredText,
-              toolCalls: gatheredTools,
-              compactionSummary: enrichedLoopState.compactionSummary || '',
-              checkpoint: enrichedLoopState,
-            });
-            wsCtx?.addNotification?.({
-              kind: 'worker_waiting',
-              threadId: threadIdForNotif,
-              title: `Approval Needed · ${titleForNotif}`,
-              body: approval?.question || pendingAction.summary || 'Review pending write action.',
-              extraPush: {
-                jobId: job.jobId,
-                approvalId: pendingAction.approvalId || '',
-                runId: durableRun.runId,
-                workspaceId: cleanWs,
-                toolName: pendingAction.rawToolName || pendingAction.toolName || '',
-                summary: pendingAction.summary || approval?.question || '',
-                pendingToolAction: pendingAction,
-                approval,
-                resolveUrl: `/api/project/jobs/${encodeURIComponent(job.jobId)}/resolve-tool`,
-              },
-            });
-          },
-        },
-      });
-
-      if (jobSignal?.aborted) {
-        serverRunStore.cancelRun(durableRun.runId);
-        return;
-      }
-      if (pausedByApproval || pausedByTakeover || result.pausedForApproval || result.pausedForTakeover) return;
-      if (result.completed) {
-        serverJobStore.finishJob(job.jobId, result.meta);
-        serverRunStore.appendStep(durableRun.runId, {
-          round: currentRound,
-          kind: 'final',
-          toolName: 'synthesize',
-          status: 'completed',
-          summary: `Completed in ${gatheredTools.length} tool call${gatheredTools.length === 1 ? '' : 's'}`,
-        });
-        serverRunStore.updateRunState(durableRun.runId, 'completed', {
-          modelUsed: result.meta?.model || params.requestedPrimaryModel,
-          fallbackFrom: result.meta?.fallbackFrom || '',
-          text: gatheredText,
-          toolCalls: gatheredTools,
-          pendingToolAction: null,
-          compactionSummary: result.compactionSummary || latestCompactionSummary,
-        });
-        try {
-          wsCtx?.recordQuotaUsage?.({
-            kind: kind === 'synthesize' ? 'synthesize' : (routineId ? 'routine' : 'chat'),
-            model: result.meta?.model || params.requestedPrimaryModel,
-            tokensEst: Math.max(200, Math.round(gatheredText.length / 4)),
-          });
-        } catch {}
-        if (gatheredText && gatheredText.trim()) {
-          wsCtx?.addOutboxItem?.({
-            kind: routineId ? 'routine' : kind === 'synthesize' ? 'synthesize' : 'study',
-            title: titleForNotif ? `${titleForNotif} Deliverable` : 'Study Deliverable',
-            summary: gatheredText.slice(0, 240).replace(/\s+/g, ' ') || 'Background study task finished.',
-            threadId: threadIdForNotif,
-            jobId: job.jobId,
-            routineId: routineId || '',
-            contentPreview: gatheredText.slice(0, 360),
-            status: 'unread',
-            priority: 'normal',
-          });
-        }
-        if (!routineId && gatheredText && gatheredText.trim() && wsCtx?.kgStore) {
-          try {
-            const userMsg = [...(params?.contents || [])].reverse().find(m => m.role === 'user')?.parts?.[0]?.text || String(params?.promptText || '');
-            const kgUp = extractGraphUpdatesFromChatTurn({
-              thread: {
-                id: threadIdForNotif || job.jobId,
-                title: titleForNotif,
-                topicScope: params?.topicScope || '',
-              },
-              userText: userMsg,
-              assistantText: gatheredText,
-              nowMs: Date.now(),
-            });
-            wsCtx.kgStore.upsertGraphUpdates({ ...kgUp, nowMs: Date.now() });
-          } catch {}
-        }
-        if (onSettled) {
-          onSettled({ fullText: gatheredText, toolCalls: gatheredTools, meta: result.meta, error: '' });
-        } else {
-          wsCtx?.addNotification?.({
-            kind: 'worker_ready',
-            threadId: threadIdForNotif,
-            title: `Ready · ${titleForNotif}`,
-            body: gatheredText.slice(0, 140).replace(/\s+/g, ' ') || 'Background study task finished.',
-          });
-        }
-      } else {
-        const msg = formatGeminiError(result.lastErr, 'Background job failed');
-        console.error(`[project-jobs:${job.jobId}] all cascade attempts failed:`, msg);
-        serverJobStore.failJob(job.jobId, msg);
-        serverRunStore.appendStep(durableRun.runId, {
-          round: currentRound,
-          kind: 'error',
-          toolName: 'run',
-          status: 'failed',
-          summary: msg.slice(0, 240),
-        });
-        serverRunStore.updateRunState(durableRun.runId, 'failed', { error: msg, text: gatheredText, toolCalls: gatheredTools });
-        if (onSettled) {
-          onSettled({ fullText: gatheredText, toolCalls: gatheredTools, error: msg });
-        } else {
-          wsCtx?.addNotification?.({
-            kind: 'worker_error',
-            threadId: threadIdForNotif,
-            title: `Failed · ${titleForNotif}`,
-            body: msg.slice(0, 140),
-          });
-        }
-      }
-    } catch (err) {
-      if (!jobSignal?.aborted && !pausedByApproval && !pausedByTakeover) {
-        const errMsg = formatGeminiError(err, 'Background job failed');
-        serverJobStore.failJob(job.jobId, errMsg);
-        serverRunStore.updateRunState(durableRun.runId, 'failed', { error: errMsg, text: gatheredText });
-        if (onSettled) {
-          onSettled({ fullText: gatheredText, toolCalls: gatheredTools, error: errMsg });
-        }
-      }
-    } finally {
-      activeExpressJobControllers.delete(job.jobId);
-      setTimeout(() => { drainExpressRunQueue(); }, 0).unref?.();
-    }
-  })();
-}
-
-async function launchQueuedExpressBackgroundJob(queuedRun) {
-  if (!queuedRun) return null;
-  const payload = queuedRun.queuedPayload || {};
-  const body = payload.body || {};
-  const opts = payload.opts || {};
-  const cleanWs = sanitizeTenantId(queuedRun.workspaceId || body.workspaceId || opts.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-  const actorUserId = String(opts.actorUserId || body.actorUserId || DEFAULT_OWNER_USER_ID);
-  const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
-  const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(cleanWs)) || localEdge?.getWorkspaceContext?.(cleanWs) || null;
-  const wsMcpRegistry = await getMcpRegistryForWorkspaceAsync(cleanWs);
-  const params = kind === 'synthesize'
-    ? parseSynthesizeRequestParams({ ...body, workspaceId: cleanWs })
-    : parseChatRequestParams({ ...body, workspaceId: cleanWs }, {
-        workspaceTokens: opts.workspaceTokens || {},
-        routineId: opts.routineId || '',
-        isAutonomous: Boolean(opts.isAutonomous),
-        isBackground: true,
-        workspaceId: cleanWs,
-        actorUserId,
-        wsCtx,
-        wsMcpRegistry,
-      });
-  if (params.error) {
-    serverRunStore.updateRunState(queuedRun.runId, 'failed', { error: params.error, queuedPayload: null });
-    if (queuedRun.jobId) serverJobStore.failJob(queuedRun.jobId, params.error);
-    return null;
-  }
-
-  const ctrl = new AbortController();
-  let job = null;
-  const existingQueuedJob = queuedRun.jobId
-    ? (serverJobStore.getJobAsync ? await serverJobStore.getJobAsync(queuedRun.jobId) : serverJobStore.getJob(queuedRun.jobId))
-    : null;
-  if (existingQueuedJob) {
-    const activated = serverJobStore.resumeJobFromPauseAsync
-      ? await serverJobStore.resumeJobFromPauseAsync(queuedRun.jobId, ctrl)
-      : serverJobStore.resumeJobFromPause(queuedRun.jobId, ctrl);
-    job = activated?.job || existingQueuedJob;
-  } else {
-    job = serverJobStore.createJob({
-      jobId: queuedRun.jobId || undefined,
-      workspaceId: cleanWs,
-      kind,
-      requestedThinkingLevel: params.requestedLevel,
-      primaryModel: params.requestedPrimaryModel,
-      abortController: ctrl,
-    });
-  }
-  const updatedRun = serverRunStore.updateRunState(queuedRun.runId, 'running', {
-    queuedPayload: null,
-  });
-  executeExpressBackgroundJob({
-    job,
-    durableRun: updatedRun,
-    body,
-    params,
-    keys: getGeminiApiKeys(),
-    routineId: opts.routineId || '',
-    workspaceTokens: opts.workspaceTokens || {},
-    jobController: ctrl,
-    workspaceId: cleanWs,
-    actorUserId,
-  });
-  return job;
-}
-
-async function drainExpressRunQueue() {
-  try {
-    const candidates = serverRunStore.selectNextRunnableAsync
-      ? await serverRunStore.selectNextRunnableAsync({ maxConcurrent: MAX_CONCURRENT_RUNS })
-      : serverRunStore.selectNextRunnable({ maxConcurrent: MAX_CONCURRENT_RUNS });
-    for (const run of candidates) {
-      if (serverRunStore.claimRunAsync) {
-        const claimed = await serverRunStore.claimRunAsync(run.runId, coordinator?.replicaId || 'local');
-        if (!claimed) continue;
-      }
-      const cleanWs = sanitizeTenantId(run.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-      if (run.status === 'paused_resumable' && run.jobId) {
-        const existingJob = serverJobStore.getJobAsync
-          ? await serverJobStore.getJobAsync(run.jobId)
-          : serverJobStore.getJob(run.jobId);
-        if (existingJob) {
-          await launchResumedExpressBackgroundJob(run.jobId, { workspaceId: cleanWs });
-        } else if (run.checkpoint) {
-          const created = serverJobStore.createJob({
-            jobId: run.jobId,
-            workspaceId: cleanWs,
-            kind: run.kind,
-            requestedThinkingLevel: run.checkpoint?.requestedLevel || 'HIGH',
-            primaryModel: run.modelUsed || run.checkpoint?.model || DEFAULT_PRIMARY_TEXT_MODEL,
-            status: 'queued',
-          });
-          serverJobStore.checkpointJob(created.jobId, run.checkpoint);
-          await launchResumedExpressBackgroundJob(created.jobId, { workspaceId: cleanWs });
-        }
-      } else if (run.status === 'queued') {
-        await launchQueuedExpressBackgroundJob(run);
-      }
-    }
-  } catch {}
-}
-
-async function startExpressBackgroundJob(
-  body = {},
-  {
-    routineId = '',
-    isAutonomous = false,
-    onSettled = null,
-    workspaceTokens = {},
-    workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
-    actorUserId = DEFAULT_OWNER_USER_ID,
-    keys: providedKeys = null,
-  } = {}
-) {
-  const cleanWs = sanitizeTenantId(workspaceId || body.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-  const cleanActor = String(actorUserId || body.actorUserId || DEFAULT_OWNER_USER_ID);
-  const keys = Array.isArray(providedKeys) && providedKeys.length ? providedKeys : getGeminiApiKeys();
-  const hasPotentialByok = Boolean(body.allowByokResolve || (cleanWs && localEdge?.authService));
-  if (!keys.length && !hasPotentialByok) {
-    return {
-      errorStatus: 503,
-      error: 'Server GEMINI_API_KEY is not configured for background jobs. Configure an Edge Job Relay URL or turn off Background mode.',
-      code: 'MISSING_API_KEY',
-    };
-  }
-
-  const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(cleanWs)) || localEdge?.getWorkspaceContext?.(cleanWs) || null;
-  const wsMcpRegistry = await getMcpRegistryForWorkspaceAsync(cleanWs);
-  const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
-  const params = kind === 'synthesize'
-    ? parseSynthesizeRequestParams({ ...body, workspaceId: cleanWs })
-    : parseChatRequestParams({ ...body, workspaceId: cleanWs }, {
-        workspaceTokens,
-        routineId,
-        isAutonomous,
-        isBackground: true,
-        workspaceId: cleanWs,
-        actorUserId: cleanActor,
-        wsCtx,
-        wsMcpRegistry,
-      });
-
-  if (params.error) {
-    return { errorStatus: 400, error: params.error };
-  }
-
-  if (serverRunStore.reapStaleRunsAsync) {
-    await serverRunStore.reapStaleRunsAsync({
-      isInMemoryActiveFn: row => activeExpressJobControllers.has(row.job_id),
-    });
-  } else {
-    serverRunStore.reapStaleRuns({
-      isInMemoryActiveFn: row => activeExpressJobControllers.has(row.job_id),
-    });
-  }
-  const activeCount = serverRunStore.countActiveRunningRunsAsync
-    ? await serverRunStore.countActiveRunningRunsAsync()
-    : serverRunStore.countActiveRunningRuns();
-  const shouldQueue = activeCount >= MAX_CONCURRENT_RUNS && !onSettled;
-
-  const jobController = new AbortController();
-  const job = serverJobStore.createJob({
-    jobId: body.clientJobId,
-    workspaceId: cleanWs,
-    kind,
-    requestedThinkingLevel: params.requestedLevel,
-    primaryModel: params.requestedPrimaryModel,
-    status: shouldQueue ? 'queued' : 'running',
-    abortController: jobController,
-  });
-
-  const threadIdForNotif = String(body.threadId || (routineId ? `routine-${routineId}` : '')).slice(0, 80);
-  const durableRun = serverRunStore.createRun({
-    runId: isValidAgentRunId(body.runId) ? body.runId : `run-${job.jobId}`,
-    jobId: job.jobId,
-    threadId: threadIdForNotif,
-    workspaceId: cleanWs,
-    kind,
-    sandboxMode: params.sandboxMode || 'cloud_vm',
-    modelUsed: params.requestedPrimaryModel,
-    status: shouldQueue ? 'queued' : 'running',
-    maxSteps: params.maxRounds || DEFAULT_MAX_RUN_STEPS,
-    sliceRounds: params.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
-    queuedPayload: shouldQueue
-      ? { body, opts: { routineId, isAutonomous, workspaceTokens, workspaceId: cleanWs, actorUserId: cleanActor } }
-      : null,
-  });
-  job.runId = durableRun.runId;
-
-  if (shouldQueue) {
-    return { ok: true, queued: true, job };
-  }
-
-  executeExpressBackgroundJob({
-    job,
-    durableRun,
-    body,
-    params,
-    keys,
-    routineId,
-    onSettled,
-    workspaceTokens,
-    jobController,
-    workspaceId: cleanWs,
-    actorUserId: cleanActor,
-  });
-
-  return { ok: true, queued: false, job };
-}
-
-async function launchResumedExpressBackgroundJob(
-  jobId,
-  {
-    appendUserPrompt = '',
-    workspaceTokens = {},
-    workspaceId = '',
-    actorUserId = DEFAULT_OWNER_USER_ID,
-    keys: providedKeys = null,
-  } = {}
-) {
-  const ctrl = new AbortController();
-  const resumed = serverJobStore.resumeJobFromPauseAsync
-    ? await serverJobStore.resumeJobFromPauseAsync(jobId, ctrl)
-    : serverJobStore.resumeJobFromPause(jobId, ctrl);
-  if (!resumed || !resumed.pausedLoopState) {
-    return { errorStatus: 404, error: 'Background job is not paused in a resumable state.' };
-  }
-  const cp = resumed.pausedLoopState;
-  const cleanWs = sanitizeTenantId(workspaceId || cp.workspaceId || resumed.job?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-  const cleanActor = String(actorUserId || cp.actorUserId || DEFAULT_OWNER_USER_ID);
-  const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(cleanWs)) || localEdge?.getWorkspaceContext?.(cleanWs) || localEdge;
-  await getMcpRegistryForWorkspaceAsync(cleanWs);
-  const runId = cp.runId || `run-${jobId}`;
-  const existingRun = serverRunStore.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore.getRun(runId);
-  const hasDurableRun = Boolean(existingRun);
-  const resumedState = {
-    ...cp,
-    workspaceId: cleanWs,
-    actorUserId: cleanActor,
-    pendingCall: null,
-    remainingCalls: [],
-    completedResponseParts: [],
-    compactionSummary: String(cp.compactionSummary || ''),
-    loopContents: Array.isArray(cp.loopContents) ? [...cp.loopContents] : [],
-  };
-  if (appendUserPrompt) {
-    resumedState.loopContents.push({ role: 'user', parts: [{ text: String(appendUserPrompt).slice(0, 2000) }] });
-  }
-  if (hasDurableRun) {
-    serverRunStore.appendStep(runId, {
-      round: Number(cp.round || 0),
-      kind: 'resume',
-      toolName: 'checkpoint_resume',
-      status: 'done',
-      summary: `Resumed from checkpoint round ${Number(cp.round || 0)}`,
-    });
-    serverRunStore.updateRunState(runId, 'running', { pendingToolAction: null });
-  }
-
-  activeExpressJobControllers.set(jobId, ctrl);
-  let activeAttemptController = null;
-  ctrl.signal.addEventListener('abort', () => {
-    activeAttemptController?.abort(new Error('Background job cancelled'));
-  }, { once: true });
-
-  void (async () => {
-    let pausedAgain = false;
-    let pausedTakeoverAgain = false;
-    let gatheredText = String(cp.partialText || resumed.job?.text || '');
-    const gatheredTools = Array.isArray(cp.toolCalls) ? [...cp.toolCalls] : [];
-    let currentRound = Number(cp.round || 0);
-    let latestCompactionSummary = String(cp.compactionSummary || '');
-    try {
-      const effectiveKeys = Array.isArray(providedKeys) && providedKeys.length
-        ? providedKeys
-        : (await resolveEffectiveGeminiKeysForWorkspace(cleanWs)).keys;
-      if (!effectiveKeys.length) {
-        const missingMsg = 'Server GEMINI_API_KEY is not configured and workspace has no BYOK key.';
-        serverJobStore.failJob(jobId, missingMsg);
-        if (hasDurableRun) serverRunStore.updateRunState(runId, 'failed', { error: missingMsg, text: gatheredText });
-        return;
-      }
-      const cpPack = resolveActiveDomainPack(cp?.domainPackId || '', cleanWs);
-      const mergedWorkspaceTokens = await resolveMergedWorkspaceTokens(null, cpPack, workspaceTokens, cleanWs);
-      const result = await resumeServerChatAfterApproval({
-        keys: effectiveKeys,
-        pausedState: resumedState,
-        decision: { approved: true },
-        workspaceTokens: mergedWorkspaceTokens,
-        isAborted: () => ctrl.signal.aborted,
-        registerController: c => { activeAttemptController = c; },
-        callbacks: {
-          onMeta: meta => {
-            serverJobStore.setMeta(jobId, meta);
-            if (hasDurableRun) {
-              serverRunStore.touchHeartbeat(runId);
-              if (meta?.model) {
-                serverRunStore.updateRunState(runId, 'running', {
-                  modelUsed: meta.model,
-                  fallbackFrom: meta.fallbackFrom || '',
-                });
-              }
-            }
-          },
-          onChunk: chunk => {
-            gatheredText += String(chunk || '');
-            serverJobStore.appendChunk(jobId, chunk);
-            if (hasDurableRun) serverRunStore.touchHeartbeat(runId);
-          },
-          onToolEvent: evt => {
-            if (evt) gatheredTools.push(evt);
-            serverJobStore.upsertToolEvent(jobId, evt);
-          },
-          onContextCompacted: info => {
-            latestCompactionSummary = String(info?.compactionSummary || '');
-          },
-          onRoundCheckpoint: nextCp => {
-            currentRound = Number(nextCp?.round || currentRound + 1);
-            if (typeof nextCp?.compactionSummary === 'string') latestCompactionSummary = nextCp.compactionSummary;
-            const enrichedCp = { ...nextCp, workspaceId: cleanWs, actorUserId: cleanActor, partialText: gatheredText, toolCalls: gatheredTools, compactionSummary: latestCompactionSummary };
-            serverJobStore.checkpointJob(jobId, enrichedCp);
-            if (hasDurableRun) {
-              serverRunStore.updateRunState(runId, 'running', {
-                currentRound,
-                text: gatheredText,
-                toolCalls: gatheredTools,
-                compactionSummary: latestCompactionSummary,
-                checkpoint: enrichedCp,
-              });
-            }
-          },
-          onSourcesAppend: sources => serverJobStore.appendSources(jobId, sources),
-          onBrowserTakeoverPaused: takeover => {
-            pausedTakeoverAgain = true;
-            const sessId = takeover?.session?.sessionId || '';
-            const pendingAction = {
-              kind: 'browser_takeover',
-              sessionId: sessId,
-              runId,
-              jobId,
-              workspaceId: cleanWs,
-              url: takeover?.url || '',
-              title: takeover?.title || '',
-              reason: takeover?.loginWall?.reason || 'login_or_2fa_wall',
-              summary: `Paused at login/2FA wall (${takeover?.url || 'portal'}).`,
-              runtime: 'express',
-            };
-            const pausedCp = takeover?.checkpoint ? { ...takeover.checkpoint, workspaceId: cleanWs, actorUserId: cleanActor, partialText: gatheredText, toolCalls: gatheredTools } : null;
-            serverJobStore.pauseJobForBrowserTakeover(jobId, { pendingToolAction: pendingAction, checkpoint: pausedCp });
-            if (hasDurableRun) {
-              serverRunStore.appendStep(runId, {
-                round: Number(takeover?.round || currentRound),
-                kind: 'browser_takeover',
-                toolName: 'takeover',
-                status: 'paused_browser_takeover',
-                summary: pendingAction.summary,
-              });
-              serverRunStore.updateRunState(runId, 'paused_browser_takeover', {
-                pendingToolAction: pendingAction,
-                text: gatheredText,
-                toolCalls: gatheredTools,
-                compactionSummary: latestCompactionSummary,
-                checkpoint: pausedCp,
-              });
-            }
-            wsCtx?.triggerBrowserTakeoverAlert?.({
-              sessionId: sessId,
-              runId,
-              jobId,
-              threadId: cp.threadId || '',
-              title: 'Take Control Required',
-              reason: pendingAction.reason,
-              summary: pendingAction.summary,
-              url: takeover?.url || '',
-            });
-          },
-          onToolApproval: ({ approval, loopState }) => {
-            pausedAgain = true;
-            const pendingAction = { ...approval.pendingToolAction, jobId, runId, workspaceId: cleanWs, runtime: 'express' };
-            const enrichedLoopState = {
-              ...(loopState || {}),
-              workspaceId: cleanWs,
-              actorUserId: cleanActor,
-              partialText: gatheredText,
-              toolCalls: gatheredTools,
-              compactionSummary: loopState?.compactionSummary || latestCompactionSummary,
-            };
-            serverJobStore.pauseJobForApproval(jobId, { pendingToolAction: pendingAction, pausedLoopState: enrichedLoopState });
-            if (hasDurableRun) {
-              serverRunStore.appendStep(runId, {
-                round: loopState?.round || currentRound,
-                kind: 'approval',
-                toolName: pendingAction.rawToolName || pendingAction.toolName || 'approval',
-                status: 'paused_approval',
-                summary: pendingAction.summary || approval?.question || 'Paused for human approval',
-              });
-              serverRunStore.updateRunState(runId, 'paused_approval', {
-                pendingToolAction: pendingAction,
-                text: gatheredText,
-                toolCalls: gatheredTools,
-                compactionSummary: enrichedLoopState.compactionSummary || '',
-                checkpoint: enrichedLoopState,
-              });
-            }
-            wsCtx?.addNotification?.({
-              kind: 'worker_waiting',
-              threadId: cp.threadId || '',
-              title: 'Approval Needed',
-              body: approval?.question || pendingAction.summary || 'Review pending write action.',
-              extraPush: {
-                jobId,
-                approvalId: pendingAction.approvalId || '',
-                runId,
-                workspaceId: cleanWs,
-                toolName: pendingAction.rawToolName || pendingAction.toolName || '',
-                summary: pendingAction.summary || approval?.question || '',
-                pendingToolAction: pendingAction,
-                approval,
-                resolveUrl: `/api/project/jobs/${encodeURIComponent(jobId)}/resolve-tool`,
-              },
-            });
-          },
-        },
-      });
-      if (ctrl.signal.aborted) {
-        if (hasDurableRun) serverRunStore.cancelRun(runId);
-        return;
-      }
-      if (pausedAgain || pausedTakeoverAgain || result.pausedForApproval || result.pausedForTakeover) return;
-      if (result.completed) {
-        serverJobStore.finishJob(jobId, result.meta);
-        if (hasDurableRun) {
-          serverRunStore.updateRunState(runId, 'completed', {
-            modelUsed: result.meta?.model,
-            fallbackFrom: result.meta?.fallbackFrom || '',
-            text: gatheredText,
-            toolCalls: gatheredTools,
-            pendingToolAction: null,
-            compactionSummary: result.compactionSummary || latestCompactionSummary,
-          });
-        }
-        try {
-          wsCtx?.recordQuotaUsage?.({
-            kind: 'chat',
-            model: result.meta?.model || cp.model || DEFAULT_PRIMARY_TEXT_MODEL,
-            tokensEst: Math.max(150, Math.round(gatheredText.length / 4)),
-          });
-        } catch {}
-        wsCtx?.addNotification?.({
-          kind: 'worker_ready',
-          threadId: cp.threadId || '',
-          title: 'Resumed Run Completed',
-          body: gatheredText.slice(0, 140).replace(/\s+/g, ' ') || 'Checkpoint-resumed task completed.',
-        });
-      } else {
-        const errMsg = formatGeminiError(result.lastErr, 'Resumed job failed');
-        serverJobStore.failJob(jobId, errMsg);
-        if (hasDurableRun) serverRunStore.updateRunState(runId, 'failed', { error: errMsg, text: gatheredText });
-      }
-    } catch (err) {
-      if (!ctrl.signal.aborted && !pausedAgain && !pausedTakeoverAgain) {
-        const errMsg = formatGeminiError(err, 'Resumed job failed');
-        serverJobStore.failJob(jobId, errMsg);
-        if (hasDurableRun) serverRunStore.updateRunState(runId, 'failed', { error: errMsg, text: gatheredText });
-      }
-    } finally {
-      activeExpressJobControllers.delete(jobId);
-      setTimeout(() => { drainExpressRunQueue(); }, 0).unref?.();
-    }
-  })();
-
-  return { ok: true, job: resumed.job };
-}
-
-app.post('/api/project/jobs', async (req, res) => {
-  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
-  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-  const quota = await enforceTenantQuotaForRequest(tenant.workspaceId, {
-    isAutonomous: Boolean(req.body?.isAutonomous),
-  });
-  if (!quota.allowed) {
-    return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
-  }
-  const activePack = await resolveRequestDomainPackAsync(req, req.body || {}, tenant.workspaceId);
-  const out = await startExpressBackgroundJob(
-    { ...(req.body || {}), domainPackId: activePack.id, workspaceId: tenant.workspaceId },
-    {
-      workspaceTokens: extractTransientWorkspaceTokens(req),
-      workspaceId: tenant.workspaceId,
-      actorUserId: tenant.userId,
-      keys: quota.keys,
-    }
-  );
-  if (out.errorStatus) {
-    return res.status(out.errorStatus).json({ error: out.error, ...(out.code ? { code: out.code } : {}) });
-  }
-  return res.status(202).json({
-    ok: true,
-    queued: Boolean(out.queued),
-    ...out.job,
-  });
-});
-
-app.post('/api/project/jobs/:jobId/resume', async (req, res) => {
-  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
-  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-  const jobId = String(req.params.jobId || '').trim();
-  if (!isValidBackgroundJobId(jobId)) {
-    return res.status(400).json({ error: 'Invalid jobId format' });
-  }
-  const existing = serverJobStore.getJobAsync ? await serverJobStore.getJobAsync(jobId) : serverJobStore.getJob(jobId);
-  if (existing && sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-    return res.status(403).json({ error: 'Background job belongs to another workspace.' });
-  }
-  const quota = await enforceTenantQuotaForRequest(tenant.workspaceId);
-  if (!quota.allowed) {
-    return res.status(quota.status || 429).json({ error: quota.message, code: quota.code, quota: quota.verdict });
-  }
-  const out = await launchResumedExpressBackgroundJob(jobId, {
-    appendUserPrompt: String(req.body?.prompt || ''),
-    workspaceTokens: extractTransientWorkspaceTokens(req),
-    workspaceId: tenant.workspaceId,
-    actorUserId: tenant.userId,
-    keys: quota.keys,
-  });
-  if (out.errorStatus) {
-    return res.status(out.errorStatus).json({ error: out.error });
-  }
-  return res.json({ ok: true, ...out.job });
-});
-
-app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const pushToken = String(req.get('x-push-action-token') || body.actionToken || '').trim();
-  let tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
-  if (!tenant.ok && !pushToken) {
-    return res.status(tenant.status || 401).json({ error: tenant.error });
-  }
-  const jobId = String(req.params.jobId || '').trim();
-  if (!isValidBackgroundJobId(jobId)) {
-    return res.status(400).json({ error: 'Invalid jobId format' });
-  }
-  const existingJob = serverJobStore.getJobAsync ? await serverJobStore.getJobAsync(jobId) : serverJobStore.getJob(jobId);
-  if (!existingJob || existingJob.status !== 'waiting_approval') {
-    return res.status(404).json({ error: 'Background job not waiting for tool approval' });
-  }
-  const jobWsId = sanitizeTenantId(existingJob.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-  if (tenant.ok && jobWsId !== tenant.workspaceId) {
-    return res.status(403).json({ error: 'Background job belongs to another workspace.' });
-  }
-  const effectiveKeys = (await resolveEffectiveGeminiKeysForWorkspace(jobWsId)).keys;
-  if (!effectiveKeys.length) {
-    return res.status(503).json({ error: 'Server GEMINI_API_KEY is not configured and workspace has no BYOK key.', code: 'MISSING_API_KEY' });
-  }
-  const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(jobWsId)) || localEdge?.getWorkspaceContext?.(jobWsId) || localEdge;
-  const actorUserId = tenant.ok ? tenant.userId : String(existingJob.pausedLoopState?.actorUserId || DEFAULT_OWNER_USER_ID);
-  const pendingAct = existingJob.pendingToolAction || {};
-  const expectedApprovalId = String(pendingAct.approvalId || '').trim();
-  if (body.approvalId && expectedApprovalId && String(body.approvalId).trim() !== expectedApprovalId) {
-    return res.status(409).json({ error: 'Approval ID mismatch or stale notification' });
-  }
-  const isCredentialPause = Boolean(
-    pendingAct.kind === 'credential_injection' ||
-    pendingAct.category === 'credential_injection' ||
-    pendingAct.toolName === 'browser_request_credential_fill' ||
-    pendingAct.rawToolName === 'browser_request_credential_fill'
-  );
-  const requiresPasskey = Boolean(
-    isCredentialPause ||
-    pendingAct.requiresPasskey ||
-    pendingAct.hardBlocked ||
-    pendingAct.tainted
-  );
-  const passkeyCount = (await (localEdge?.getPasskeyCountAsync?.(actorUserId) ?? localEdge?.getPasskeyCount?.(actorUserId))) || 0;
-  const authVal = await validateAndAuthorizeToolApprovalCore({
-    jobId,
-    expectedApprovalId,
-    body,
-    pendingArgs: pendingAct.args || {},
-    pendingToolName: pendingAct.toolName || pendingAct.rawToolName || '',
-    pendingArgDigestSha256: String(pendingAct.argDigestSha256 || ''),
-    requiresPasskey,
-    passkeyCount,
-    verifyPasskey: (assertion, meta) => localEdge.verifyActionApprovalPasskey(req, assertion, meta),
-    pushToken,
-    verifyAndConsumePushActionToken: wsCtx?.verifyAndConsumePushActionToken
-      ? (token, opts) => wsCtx.verifyAndConsumePushActionToken(token, opts)
-      : null,
-    verifySameOrigin: () => verifyExpressSameOrigin(req),
-    hasOriginOrReferer: Boolean(req.headers.origin || req.headers.referer),
-  });
-  if (!authVal.ok) {
-    return res.status(authVal.status).json(authVal.body);
-  }
-  const ctrl = new AbortController();
-  const resumed = serverJobStore.resumeJobFromPauseAsync
-    ? await serverJobStore.resumeJobFromPauseAsync(jobId, ctrl)
-    : serverJobStore.resumeJobFromPause(jobId, ctrl);
-  if (!resumed || !resumed.pausedLoopState) {
-    return res.status(404).json({ error: 'Background job not waiting for tool approval' });
-  }
-  const runId = resumed.pausedLoopState?.runId || `run-${jobId}`;
-  const hasDurableRun = Boolean(serverRunStore.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore.getRun(runId));
-  localEdge?.emitBroadcast?.({
-    type: 'approval_resolved',
-    workspaceId: jobWsId,
-    jobId,
-    approvalId: expectedApprovalId || String(body.approvalId || ''),
-    threadId: resumed.pausedLoopState?.threadId || '',
-    approved: Boolean(body.approved),
-    status: 'running',
-  });
-  if (hasDurableRun) {
-    serverRunStore.appendStep(runId, {
-      round: Number(resumed.pausedLoopState?.round || 0),
-      kind: 'approval',
-      toolName: resumed.pausedLoopState?.pendingCall?.name || 'approval',
-      status: body.approved ? 'done' : 'denied',
-      summary: body.approved ? 'Approved by user; resuming run' : 'Denied by user; resuming run',
-    });
-    serverRunStore.updateRunState(runId, 'running', { pendingToolAction: null });
-  }
-  activeExpressJobControllers.set(jobId, ctrl);
-  const jobSignal = ctrl.signal;
-  let activeAttemptController = null;
-  jobSignal.addEventListener('abort', () => {
-    activeAttemptController?.abort(new Error('Background job cancelled'));
-  }, { once: true });
-
-  void (async () => {
-    let pausedAgain = false;
-    let gatheredText = String(resumed.pausedLoopState?.partialText || resumed.job?.text || '');
-    const gatheredTools = Array.isArray(resumed.job?.toolCalls) ? [...resumed.job.toolCalls] : [];
-    let currentRound = Number(resumed.pausedLoopState?.round || 0);
-    let latestCompactionSummary = String(resumed.pausedLoopState?.compactionSummary || '');
-    try {
-      const pausedPack = resolveActiveDomainPack(resumed.pausedLoopState?.domainPackId || '', jobWsId);
-      const mergedWorkspaceTokens = await resolveMergedWorkspaceTokens(req, pausedPack, {}, jobWsId);
-      const result = await resumeServerChatAfterApproval({
-        keys: effectiveKeys,
-        pausedState: { ...resumed.pausedLoopState, workspaceId: jobWsId, actorUserId },
-        decision: {
-          approved: Boolean(body.approved),
-          credentialAuthorized: Boolean(isCredentialPause && body.approved),
-          entryId: String(body.entryId || body.args?.entryId || pendingAct.args?.entryId || ''),
-          args: body.args,
-          sandboxResult: body.sandboxResult,
-        },
-        workspaceTokens: mergedWorkspaceTokens,
-        isAborted: () => jobSignal.aborted,
-        registerController: c => { activeAttemptController = c; },
-        callbacks: {
-          onMeta: meta => {
-            serverJobStore.setMeta(jobId, meta);
-            if (hasDurableRun) {
-              serverRunStore.touchHeartbeat(runId);
-              if (meta?.model) {
-                serverRunStore.updateRunState(runId, 'running', {
-                  modelUsed: meta.model,
-                  fallbackFrom: meta.fallbackFrom || '',
-                });
-              }
-            }
-          },
-          onChunk: chunk => {
-            gatheredText += String(chunk || '');
-            serverJobStore.appendChunk(jobId, chunk);
-            if (hasDurableRun) serverRunStore.touchHeartbeat(runId);
-          },
-          onToolEvent: evt => {
-            if (evt) gatheredTools.push(evt);
-            serverJobStore.upsertToolEvent(jobId, evt);
-            if (hasDurableRun && evt && evt.status && evt.status !== 'running') {
-              serverRunStore.appendStep(runId, {
-                round: currentRound,
-                kind: 'tool',
-                toolName: evt.name,
-                status: evt.status,
-                summary: evt.summary || evt.name,
-                durationMs: evt.durationMs || 0,
-              });
-            }
-          },
-          onContextCompacted: info => {
-            latestCompactionSummary = String(info?.compactionSummary || '');
-          },
-          onRoundCheckpoint: cp => {
-            currentRound = Number(cp?.round || currentRound + 1);
-            if (typeof cp?.compactionSummary === 'string') latestCompactionSummary = cp.compactionSummary;
-            const enrichedCp = { ...cp, workspaceId: jobWsId, actorUserId, partialText: gatheredText, toolCalls: gatheredTools, compactionSummary: latestCompactionSummary };
-            serverJobStore.checkpointJob(jobId, enrichedCp);
-            if (hasDurableRun) {
-              serverRunStore.updateRunState(runId, 'running', {
-                currentRound,
-                text: gatheredText,
-                toolCalls: gatheredTools,
-                compactionSummary: latestCompactionSummary,
-                checkpoint: enrichedCp,
-              });
-            }
-          },
-          onSourcesAppend: sources => serverJobStore.appendSources(jobId, sources),
-          onBrowserTakeoverPaused: takeover => {
-            pausedAgain = true;
-            const sessId = takeover?.session?.sessionId || '';
-            const pendingAction = {
-              kind: 'browser_takeover',
-              sessionId: sessId,
-              runId,
-              jobId,
-              workspaceId: jobWsId,
-              url: takeover?.url || '',
-              title: takeover?.title || '',
-              reason: takeover?.loginWall?.reason || 'login_or_2fa_wall',
-              summary: `Paused at login/2FA wall (${takeover?.url || 'portal'}).`,
-              runtime: 'express',
-            };
-            const pausedCp = takeover?.checkpoint ? { ...takeover.checkpoint, workspaceId: jobWsId, actorUserId, partialText: gatheredText, toolCalls: gatheredTools } : null;
-            serverJobStore.pauseJobForBrowserTakeover(jobId, { pendingToolAction: pendingAction, checkpoint: pausedCp });
-            if (hasDurableRun) {
-              serverRunStore.updateRunState(runId, 'paused_browser_takeover', {
-                pendingToolAction: pendingAction,
-                text: gatheredText,
-                toolCalls: gatheredTools,
-                compactionSummary: latestCompactionSummary,
-                checkpoint: pausedCp,
-              });
-            }
-            wsCtx?.triggerBrowserTakeoverAlert?.({
-              sessionId: sessId,
-              runId,
-              jobId,
-              threadId: resumed.pausedLoopState?.threadId || '',
-              title: 'Take Control Required',
-              reason: pendingAction.reason,
-              summary: pendingAction.summary,
-              url: takeover?.url || '',
-            });
-          },
-          onToolApproval: ({ approval, loopState }) => {
-            pausedAgain = true;
-            const pendingAction = { ...approval.pendingToolAction, jobId, runId, workspaceId: jobWsId, runtime: 'express' };
-            const enrichedLoopState = {
-              ...(loopState || {}),
-              workspaceId: jobWsId,
-              actorUserId,
-              partialText: gatheredText,
-              toolCalls: gatheredTools,
-              compactionSummary: loopState?.compactionSummary || latestCompactionSummary,
-            };
-            serverJobStore.pauseJobForApproval(jobId, { pendingToolAction: pendingAction, pausedLoopState: enrichedLoopState });
-            if (hasDurableRun) {
-              serverRunStore.appendStep(runId, {
-                round: loopState?.round || currentRound,
-                kind: 'approval',
-                toolName: pendingAction.rawToolName || pendingAction.toolName || 'approval',
-                status: 'paused_approval',
-                summary: pendingAction.summary || approval?.question || 'Paused for human approval',
-              });
-              serverRunStore.updateRunState(runId, 'paused_approval', {
-                pendingToolAction: pendingAction,
-                text: gatheredText,
-                toolCalls: gatheredTools,
-                compactionSummary: enrichedLoopState.compactionSummary || '',
-                checkpoint: enrichedLoopState,
-              });
-            }
-            wsCtx?.addNotification?.({
-              kind: 'worker_waiting',
-              threadId: resumed.pausedLoopState?.threadId || '',
-              title: 'Approval Needed',
-              body: approval?.question || pendingAction.summary || 'Review pending write action.',
-              extraPush: {
-                jobId,
-                approvalId: pendingAction.approvalId || '',
-                runId,
-                workspaceId: jobWsId,
-                toolName: pendingAction.rawToolName || pendingAction.toolName || '',
-                summary: pendingAction.summary || approval?.question || '',
-                pendingToolAction: pendingAction,
-                approval,
-                resolveUrl: `/api/project/jobs/${encodeURIComponent(jobId)}/resolve-tool`,
-              },
-            });
-          },
-        },
-      });
-      if (jobSignal.aborted) {
-        if (hasDurableRun) serverRunStore.cancelRun(runId);
-        return;
-      }
-      if (pausedAgain || result.pausedForApproval || result.pausedForTakeover) return;
-      if (result.completed) {
-        serverJobStore.finishJob(jobId, result.meta);
-        if (hasDurableRun) {
-          serverRunStore.appendStep(runId, {
-            round: currentRound,
-            kind: 'final',
-            toolName: 'synthesize',
-            status: 'completed',
-            summary: 'Completed after tool approval',
-          });
-          serverRunStore.updateRunState(runId, 'completed', {
-            modelUsed: result.meta?.model,
-            fallbackFrom: result.meta?.fallbackFrom || '',
-            text: gatheredText,
-            toolCalls: gatheredTools,
-            pendingToolAction: null,
-            compactionSummary: result.compactionSummary || latestCompactionSummary,
-          });
-        }
-        try {
-          wsCtx?.recordQuotaUsage?.({
-            kind: 'chat',
-            model: result.meta?.model || DEFAULT_PRIMARY_TEXT_MODEL,
-            tokensEst: Math.max(150, Math.round(gatheredText.length / 4)),
-          });
-        } catch {}
-        if (gatheredText && gatheredText.trim()) {
-          wsCtx?.addOutboxItem?.({
-            kind: 'approval',
-            title: `${pendingActionLabel(resumed.job) || 'Approved Task'} Deliverable`,
-            summary: gatheredText.slice(0, 240).replace(/\s+/g, ' ') || 'Background task finished after approval.',
-            threadId: '',
-            jobId,
-            contentPreview: gatheredText.slice(0, 360),
-            status: 'unread',
-            priority: 'normal',
-          });
-        }
-        wsCtx?.addNotification?.({
-          kind: 'worker_ready',
-          threadId: '',
-          title: 'Approved Action Completed',
-          body: gatheredText.slice(0, 140).replace(/\s+/g, ' ') || 'Background task finished after approval.',
-        });
-      } else {
-        const errMsg = formatGeminiError(result.lastErr, 'Background tool resume failed');
-        serverJobStore.failJob(jobId, errMsg);
-        if (hasDurableRun) {
-          serverRunStore.appendStep(runId, {
-            round: currentRound,
-            kind: 'error',
-            toolName: 'run',
-            status: 'failed',
-            summary: errMsg.slice(0, 240),
-          });
-          serverRunStore.updateRunState(runId, 'failed', { error: errMsg, text: gatheredText });
-        }
-      }
-    } catch (err) {
-      if (!jobSignal.aborted && !pausedAgain) {
-        const errMsg = formatGeminiError(err, 'Background tool resume failed');
-        serverJobStore.failJob(jobId, errMsg);
-        if (hasDurableRun) {
-          serverRunStore.updateRunState(runId, 'failed', { error: errMsg, text: gatheredText });
-        }
-      }
-    } finally {
-      activeExpressJobControllers.delete(jobId);
-      setTimeout(() => { drainExpressRunQueue(); }, 0).unref?.();
-    }
-  })();
-
-  return res.json({ ok: true, ...resumed.job });
-});
+// [Decoupled background execution, approval resume, and /api/project/jobs routes live in server-orchestrator.mjs]
 
 app.get('/api/mcp/directory', async (req, res) => {
   const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
@@ -7724,66 +6664,7 @@ app.post('/api/mcp/tools/execute', async (req, res) => {
   }
 });
 
-app.get('/api/project/jobs', async (req, res) => {
-  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-  const rawIds = typeof req.query.ids === 'string' ? req.query.ids.split(',').filter(Boolean).slice(0, 24) : [];
-  const jobs = serverJobStore.listJobsAsync
-    ? await serverJobStore.listJobsAsync(rawIds, { workspaceId: tenant.workspaceId })
-    : serverJobStore.listJobs(rawIds, { workspaceId: tenant.workspaceId });
-  return res.json({
-    ok: true,
-    workspaceId: tenant.workspaceId,
-    jobs,
-  });
-});
-
-app.get('/api/project/jobs/:jobId', async (req, res) => {
-  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-  const jobId = String(req.params.jobId || '').trim();
-  if (!isValidBackgroundJobId(jobId)) {
-    return res.status(400).json({ error: 'Invalid jobId format' });
-  }
-  const job = serverJobStore.getJobAsync ? await serverJobStore.getJobAsync(jobId) : serverJobStore.getJob(jobId);
-  if (!job) {
-    return res.status(404).json({ error: 'Background job not found or expired' });
-  }
-  if (sanitizeTenantId(job.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-    return res.status(403).json({ error: 'Background job belongs to another workspace.' });
-  }
-  return res.json({
-    ok: true,
-    ...job,
-  });
-});
-
-app.post('/api/project/jobs/:jobId/cancel', async (req, res) => {
-  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
-  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-  const jobId = String(req.params.jobId || '').trim();
-  if (!isValidBackgroundJobId(jobId)) {
-    return res.status(400).json({ error: 'Invalid jobId format' });
-  }
-  const existing = serverJobStore.getJobAsync ? await serverJobStore.getJobAsync(jobId) : serverJobStore.getJob(jobId);
-  if (!existing) {
-    return res.status(404).json({ error: 'Background job not found or expired' });
-  }
-  if (sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-    return res.status(403).json({ error: 'Background job belongs to another workspace.' });
-  }
-  const job = serverJobStore.cancelJobAsync ? await serverJobStore.cancelJobAsync(jobId) : serverJobStore.cancelJob(jobId);
-  if (!job) {
-    return res.status(404).json({ error: 'Background job not found or expired' });
-  }
-  if (serverRunStore.cancelRunAsync) await serverRunStore.cancelRunAsync(`run-${jobId}`);
-  else serverRunStore.cancelRun(`run-${jobId}`);
-  setTimeout(() => { void drainExpressRunQueue(); }, 0).unref?.();
-  return res.json({
-    ok: true,
-    ...job,
-  });
-});
+// [Background job list/inspect/cancel routes live in server-orchestrator.mjs]
 
 app.post('/api/project/embed', async (req, res) => {
   const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
@@ -8418,9 +7299,11 @@ app.post('/api/audio/audit', async (req, res) => {
   }
   const keys = quota.keys;
   const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
+  const audioPack = await resolveRequestDomainPackAsync(req, req.body || {}, tenant.workspaceId);
+  const audioPrefix = audioPack?.capabilities?.audioPromptPrefix || `${audioPack?.name || 'Workspace'} Coach`;
 
   const { prompt, audioB64, mimeType, onsetDelaySec } = checked.value;
-  const evalPrompt = `Evaluate this SBI PO candidate's spoken answer for: "${prompt}". Measured start delay: ${onsetDelaySec ?? 'unknown'}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
+  const evalPrompt = `As a ${audioPrefix}, evaluate this spoken response for: "${prompt}". Measured start delay: ${onsetDelaySec ?? 'unknown'}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure, (3) One sharper 2-sentence model opener.`;
 
   const outcome = await runGenerateContentCascade({
     keys,
@@ -8474,11 +7357,13 @@ app.post('/api/audio/blitz-audit', async (req, res) => {
   }
   const keys = quota.keys;
   const wsCtx = localEdge?.getWorkspaceContext?.(tenant.workspaceId) || localEdge;
+  const audioPack = await resolveRequestDomainPackAsync(req, req.body || {}, tenant.workspaceId);
+  const audioPrefix = audioPack?.capabilities?.audioPromptPrefix || `${audioPack?.name || 'Workspace'} Panelist`;
 
   const parts = [
     {
       text:
-        'You are an SBI PO Interview Panelist auditing a Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Banking/Logical sharpness, and give 1 sharper 2-sentence model reply:\n' +
+        `You are a ${audioPrefix} auditing a Rapid-Fire Q&A Blitz. For each numbered question + audio clip, score Fluency/Onset, Domain/Logical sharpness, and give 1 sharper 2-sentence model reply:\n` +
         checked.value.clips
           .map(
             (n, i) =>
@@ -8566,7 +7451,9 @@ app.post('/api/audio/lite-4g', async (req, res) => {
     return res.status(400).json({ error: 'At least one user turn is required.' });
   }
 
-  const systemInstruction = `You are a sharp SBI PO Rapid-Fire Interviewer. Active topic: ${scenarioPrompt}. Give 1 brief reaction on clarity/logic + immediately ask 1 crisp rapid-fire follow-up question (MAX 40 words total, plain conversational text).`;
+  const audioPack = await resolveRequestDomainPackAsync(req, req.body || {}, tenant.workspaceId);
+  const audioPrefix = audioPack?.capabilities?.audioPromptPrefix || `${audioPack?.name || 'Workspace'} Coach`;
+  const systemInstruction = `You are a sharp ${audioPrefix}. Active topic: ${scenarioPrompt}. Give 1 brief reaction on clarity/logic + immediately ask 1 crisp rapid-fire follow-up question (MAX 40 words total, plain conversational text).`;
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -8735,41 +7622,7 @@ app.post('/api/audio/lite-4g', async (req, res) => {
   }
 });
 
-const edgeWsClients = new Set();
-
-function deliverEdgeBroadcastLocally(evt) {
-  if (!evt || typeof evt !== 'object' || !edgeWsClients.size) return;
-  const targetWs = sanitizeTenantId(evt.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-  const payload = JSON.stringify(evt);
-  for (const client of edgeWsClients) {
-    if (client.readyState === WebSocket.OPEN) {
-      const clientWs = sanitizeTenantId(client.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-      if (clientWs !== targetWs) continue;
-      try {
-        client.send(payload);
-      } catch {}
-    }
-  }
-}
-
-function broadcastEdgeEvent(evt) {
-  if (!evt || typeof evt !== 'object') return;
-  deliverEdgeBroadcastLocally(evt);
-  if (coordinator?.isRemoteEnabled?.()) {
-    const stamped = evt.originReplicaId ? evt : { ...evt, originReplicaId: coordinator.replicaId };
-    void coordinator.publish('edge:ws:broadcast', stamped).catch(() => {});
-  }
-}
-
-void coordinator.subscribe?.('edge:ws:broadcast', evt => {
-  if (!evt || (evt.originReplicaId && evt.originReplicaId === coordinator.replicaId)) return;
-  deliverEdgeBroadcastLocally(evt);
-});
-
-function pendingActionLabel(job) {
-  const toolName = String(job?.pendingToolAction?.name || '').trim();
-  return toolName ? toolName.replace(/^ws_|^mcp__[^_]+__/i, '').replace(/_/g, ' ') : '';
-}
+// [Edge WebSocket delivery & pub/sub live in server-ws.mjs]
 
 async function bootstrapDistributedServer() {
   pgPool = await createPostgresPool(process.env);
@@ -8819,7 +7672,7 @@ async function bootstrapDistributedServer() {
     startScheduler: SCHEDULER_CONFIG.enabled,
     schedulerIntervalMs: SCHEDULER_CONFIG.pollIntervalMs,
     ingestPollIntervalMs: Number(process.env.AIKB_INGEST_POLL_INTERVAL_MS || 0) || undefined,
-    onBroadcast: broadcastEdgeEvent,
+    onBroadcast: evt => wsGateway?.broadcastEdgeEvent?.(evt),
     getWeakRadar: async () => {
       const rOut = await executeServerKbTool('get_weak_radar_and_clusters', {}, { rootDir: ROOT_REAL, citedSources: [] });
       return {
@@ -8830,7 +7683,7 @@ async function bootstrapDistributedServer() {
     dispatchBackgroundTurn: async ({ workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID, actorUserId = DEFAULT_OWNER_USER_ID, threadId, threadRole, topicScope, goalPrompt, routineId, notifyMode, allowedConnectors = [], isAutonomous = true, domainPackId = '', workspaceTokens = {}, onSettled }) => {
       const cleanWs = sanitizeTenantId(workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
       const resolvedPack = await resolveActiveDomainPackAsync(domainPackId || '', cleanWs);
-      const out = await startExpressBackgroundJob(
+      const out = await orchestrator.startBackgroundJob(
         {
           kind: 'chat',
           workspaceId: cleanWs,
@@ -9215,161 +8068,7 @@ app.post('/api/sandbox/hibernate', async (req, res) => {
   }
 });
 
-app.get('/api/runs', async (req, res) => {
-  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 24));
-  const status = String(req.query.status || '').trim();
-  const runs = serverRunStore.listRunsAsync
-    ? await serverRunStore.listRunsAsync({ limit, status, workspaceId: tenant.workspaceId })
-    : serverRunStore.listRuns({ limit, status, workspaceId: tenant.workspaceId });
-  return res.json({ ok: true, workspaceId: tenant.workspaceId, runs });
-});
-
-app.get('/api/runs/:runId', async (req, res) => {
-  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-  const runId = String(req.params.runId || '').trim();
-  if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
-  const run = serverRunStore.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore.getRun(runId);
-  if (!run) return res.status(404).json({ error: 'Durable run not found' });
-  if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-    return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
-  }
-  return res.json({ ok: true, run });
-});
-
-app.get('/api/runs/:runId/artifacts', async (req, res) => {
-  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-  const runId = String(req.params.runId || '').trim();
-  if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
-  const run = serverRunStore.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore.getRun(runId);
-  if (!run) return res.status(404).json({ error: 'Durable run not found' });
-  if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-    return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
-  }
-  const artifacts = serverRunStore.listArtifactsAsync
-    ? await serverRunStore.listArtifactsAsync(runId)
-    : serverRunStore.listArtifacts(runId);
-  return res.json({ ok: true, runId, artifacts });
-});
-
-app.get('/api/runs/:runId/artifacts/:artifactId', async (req, res) => {
-  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-  const runId = String(req.params.runId || '').trim();
-  const artifactId = String(req.params.artifactId || '').trim();
-  if (!isValidAgentRunId(runId) || !isValidRunArtifactId(artifactId)) {
-    return res.status(400).json({ error: 'Invalid runId or artifactId format' });
-  }
-  const run = serverRunStore.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore.getRun(runId);
-  if (!run) return res.status(404).json({ error: 'Durable run not found' });
-  if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-    return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
-  }
-  const offsetChars = Math.max(0, Number.parseInt(String(req.query.offsetChars || 0), 10) || 0);
-  const maxChars = Math.max(256, Math.min(32000, Number.parseInt(String(req.query.maxChars || 12000), 10) || 12000));
-  const out = serverRunStore.getArtifactAsync
-    ? await serverRunStore.getArtifactAsync(artifactId, { runId, offsetChars, maxChars })
-    : serverRunStore.getArtifact(artifactId, { runId, offsetChars, maxChars });
-  if (!out.ok) return res.status(404).json({ ok: false, error: out.error });
-  return res.json(out);
-});
-
-app.get('/api/runs/:runId/events', async (req, res) => {
-  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
-  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-  const runId = String(req.params.runId || '').trim();
-  if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
-  const run = serverRunStore.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore.getRun(runId);
-  if (!run) return res.status(404).json({ error: 'Durable run not found' });
-  if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-    return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
-  }
-
-  const afterSeqRaw = req.query.afterSeq ?? req.get('last-event-id') ?? 0;
-  const afterSeq = Math.max(0, Number.parseInt(String(afterSeqRaw), 10) || 0);
-  const limit = Math.max(1, Math.min(1000, Number.parseInt(String(req.query.limit || 200), 10) || 200));
-  const page = serverRunStore.getRunEventsAsync
-    ? await serverRunStore.getRunEventsAsync(runId, { afterSeq, limit })
-    : serverRunStore.getRunEvents(runId, { afterSeq, limit });
-
-  if (req.query.format === 'json') {
-    return res.json({
-      ok: true,
-      run,
-      steps: run.steps || [],
-      events: page.events,
-      nextAfterSeq: page.nextAfterSeq,
-      hasMore: page.hasMore,
-    });
-  }
-
-  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache, no-transform');
-  res.setHeader('Connection', 'keep-alive');
-  res.flushHeaders?.();
-
-  res.write(`event: run_state\ndata: ${JSON.stringify({ type: 'run_state', seq: run.currentStep, run })}\n\n`);
-  for (const evt of page.events) {
-    res.write(`id: ${evt.seq}\nevent: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
-  }
-
-  if (isTerminalRunState(run.status)) {
-    res.write(`event: run_settled\ndata: ${JSON.stringify({ type: 'run_settled', seq: run.currentStep, status: run.status, run })}\n\n`);
-    res.end();
-    return;
-  }
-
-  let closed = false;
-  const unsub = serverRunStore.subscribe(runId, evt => {
-    if (closed || res.writableEnded) return;
-    try {
-      const evtId = Number(evt.eventSeq || evt.seq || 0);
-      res.write(`id: ${evtId}\nevent: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
-      if (evt.type === 'run_settled') {
-        closed = true;
-        clearInterval(keepalive);
-        unsub();
-        res.end();
-      }
-    } catch {}
-  });
-  const keepalive = setInterval(() => {
-    if (!closed && !res.writableEnded) {
-      try { res.write(': keepalive\n\n'); } catch {}
-    }
-  }, 5000);
-  req.on('close', () => {
-    closed = true;
-    clearInterval(keepalive);
-    unsub();
-  });
-});
-
-app.post('/api/runs/:runId/cancel', async (req, res) => {
-  const originCheck = verifyExpressSameOrigin(req);
-  if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site run cancel rejected.' });
-  const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
-  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
-  const runId = String(req.params.runId || '').trim();
-  if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
-  const run = serverRunStore.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore.getRun(runId);
-  if (!run) return res.status(404).json({ error: 'Durable run not found' });
-  if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
-    return res.status(403).json({ error: 'Durable run belongs to another workspace.' });
-  }
-  if (run.jobId) {
-    if (serverJobStore.cancelJobAsync) await serverJobStore.cancelJobAsync(run.jobId);
-    else serverJobStore.cancelJob(run.jobId);
-  }
-  const cancelled = serverRunStore.cancelRunAsync
-    ? await serverRunStore.cancelRunAsync(runId)
-    : serverRunStore.cancelRun(runId);
-  setTimeout(() => { void drainExpressRunQueue(); }, 0).unref?.();
-  return res.json({ ok: true, run: cancelled });
-});
+// [Durable /api/runs* routes live in server-orchestrator.mjs]
 
 app.get('/s/:token', async (req, res) => {
   const token = String(req.params.token || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -9502,599 +8201,36 @@ app.get('/', (_req, res) => {
 });
 
 const server = http.createServer(app);
-const liveWss = new WebSocketServer({
-  noServer: true,
-  maxPayload: 4 * 1024 * 1024,
+const wsGateway = attachWebSocketGateway({
+  server,
+  rootReal: ROOT_REAL,
+  getLocalEdge: () => localEdge,
+  getCoordinator: () => coordinator,
+  getMcpRegistryForWorkspaceAsync,
+  getCooldownTrackerForWorkspace,
+  enforceTenantQuotaForRequest,
+  resolveActiveDomainPackAsync,
+  verifyExpressSameOrigin,
+  getOrderedKeyEntries,
+  getLiveAiClient,
+  formatGeminiError,
+  isKeyAuthOrDisabledError,
+  shouldRotateGeminiKey,
+  executeServerKbTool,
+  browserSessionRuntime,
+  companionManager,
+  connectedBrowserClientWs,
+  pendingBrowserClientRpcs,
 });
-const edgeWsWss = new WebSocketServer({
-  noServer: true,
-  maxPayload: 1024 * 1024,
-});
-const takeoverWsWss = new WebSocketServer({
-  noServer: true,
-  maxPayload: 512 * 1024,
-});
-
-function sendWsJson(ws, payload) {
-  if (ws.readyState === WebSocket.OPEN) {
-    try {
-      ws.send(JSON.stringify(payload));
-    } catch {}
-  }
-}
-
-edgeWsWss.on('connection', (ws, request) => {
-  const wsAuth = request?.wsAuth || {
-    userId: DEFAULT_OWNER_USER_ID,
-    workspaceId: DEFAULT_PERSONAL_WORKSPACE_ID,
-    role: 'owner',
-  };
-  ws.workspaceId = sanitizeTenantId(wsAuth.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-  ws.userId = String(wsAuth.userId || DEFAULT_OWNER_USER_ID);
-  ws.role = String(wsAuth.role || 'owner');
-  edgeWsClients.add(ws);
-  const cleanup = () => {
-    edgeWsClients.delete(ws);
-    connectedBrowserClientWs.delete(ws);
-    companionManager.unregisterSocket(ws);
-  };
-  ws.on('close', cleanup);
-  ws.on('error', cleanup);
-  ws.on('message', raw => {
-    try {
-      const msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
-      if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'ping') {
-        sendWsJson(ws, { type: 'pong', ts: Date.now() });
-        return;
-      }
-      if (msg.type === 'client_register') {
-        connectedBrowserClientWs.add(ws);
-        if (coordinator?.isClustered && coordinator.setEx) {
-          void coordinator.setEx(`client:ws:${ws.workspaceId}`, coordinator.replicaId, 120).catch(() => {});
-        }
-        sendWsJson(ws, { type: 'client_registered', ok: true, workspaceId: ws.workspaceId, capabilities: Array.isArray(msg.capabilities) ? msg.capabilities : ['sandbox_wasm'] });
-        return;
-      }
-      if (msg.type === 'client_tool_result' && msg.rpcId) {
-        const pending = pendingBrowserClientRpcs.get(msg.rpcId);
-        if (pending) {
-          pendingBrowserClientRpcs.delete(msg.rpcId);
-          pending.resolve({
-            approved: msg.approved !== false,
-            sandboxResult: msg.sandboxResult || null,
-            error: msg.error || '',
-          });
-        }
-        return;
-      }
-      if (msg.type === 'node_hello' || msg.type === 'node_heartbeat' || msg.type === 'node_rpc_response') {
-        if (msg.type === 'node_hello') {
-          const authHdr = String(request?.headers?.authorization || '').trim();
-          const expectedSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
-          const hasBearer = Boolean(expectedSecret && authHdr.toLowerCase().startsWith('bearer ') && constantTimeEqual(authHdr.slice(7).trim(), expectedSecret));
-          const wsCtx = localEdge?.getWorkspaceContext?.(ws.workspaceId) || localEdge;
-          const leaseStatus = wsCtx?.getLocalNodeStatus?.() || null;
-          const matchesNode = Boolean(leaseStatus?.node?.nodeId && msg.nodeId && leaseStatus.node.nodeId === msg.nodeId);
-          if (!hasBearer && !matchesNode && !request?.isTicketAuthenticated) {
-            sendWsJson(ws, { type: 'node_error', error: 'Unauthorized companion node registration.' });
-            return;
-          }
-        }
-        companionManager.handleIncomingMessage(ws, msg);
-      }
-    } catch {}
-  });
-});
-
-takeoverWsWss.on('connection', async (ws, request) => {
-  const sessionId = String(request?.takeoverSessionId || '').trim();
-  const cleanup = () => {
-    void browserSessionRuntime.detachStreamSubscriber(sessionId, ws).catch(() => {});
-  };
-  ws.on('close', cleanup);
-  ws.on('error', cleanup);
-  ws.on('message', async raw => {
-    let msg;
-    try {
-      msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
-    } catch {
-      sendWsJson(ws, { type: 'control_error', error: 'Invalid control frame JSON.' });
-      return;
-    }
-    if (!msg || typeof msg !== 'object') return;
-    if (msg.type === 'ping') {
-      sendWsJson(ws, { type: 'pong', ts: Date.now() });
-      return;
-    }
-    const res = await browserSessionRuntime.dispatchLiveInput(sessionId, msg);
-    if (res && !res.ok && res.error) {
-      sendWsJson(ws, { type: 'control_error', error: res.error });
-    }
-  });
-  await browserSessionRuntime.attachStreamSubscriber(sessionId, ws).catch(err => {
-    sendWsJson(ws, { type: 'stream_unavailable', error: String(err?.message || 'Stream attach failed.') });
-  });
-});
-
-server.on('upgrade', async (request, socket, head) => {
-  try {
-    let pathname = '';
-    let ticket = '';
-    let nodeId = '';
-    let requestedWs = '';
-    try {
-      const u = new URL(request.url || '/', 'http://localhost');
-      pathname = u.pathname;
-      ticket = String(u.searchParams.get('ticket') || '').trim();
-      nodeId = String(u.searchParams.get('nodeId') || '').trim();
-      requestedWs = String(u.searchParams.get('workspaceId') || '').trim();
-    } catch {
-      socket.destroy();
-      return;
-    }
-    const authHdr = String(request.headers?.authorization || '').trim();
-    const expectedSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
-    const bearerOk = Boolean(expectedSecret && authHdr.toLowerCase().startsWith('bearer ') && constantTimeEqual(authHdr.slice(7).trim(), expectedSecret));
-
-    if (pathname === '/api/live') {
-      const ticketCtx = ticket
-        ? (typeof localEdge?.consumeWsTicketWithContextAsync === 'function'
-            ? await localEdge.consumeWsTicketWithContextAsync(ticket)
-            : localEdge?.consumeWsTicketWithContext?.(ticket))
-        : null;
-      let cookieCtx = null;
-      if (!ticketCtx && !bearerOk) {
-        const originCheck = verifyExpressSameOrigin(request);
-        if (originCheck.ok) {
-          cookieCtx = await localEdge?.resolveUpgradeAuthContext?.(request).catch(() => null);
-        }
-      }
-      if (!ticketCtx && !bearerOk && !cookieCtx) {
-        const needsBootstrap = await localEdge?.authService?.needsInitialBootstrap?.().catch(() => false);
-        const originCheck = verifyExpressSameOrigin(request);
-        if (!needsBootstrap || !originCheck.ok) {
-          socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
-          socket.destroy();
-          return;
-        }
-      }
-      request.wsAuth = ticketCtx || cookieCtx || {
-        userId: DEFAULT_OWNER_USER_ID,
-        workspaceId: sanitizeTenantId(requestedWs || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID),
-        role: 'owner',
-      };
-      liveWss.handleUpgrade(request, socket, head, ws => {
-        liveWss.emit('connection', ws, request);
-      });
-      return;
-    }
-    if (pathname === '/api/edge/ws') {
-      const ticketCtx = ticket
-        ? (typeof localEdge?.consumeWsTicketWithContextAsync === 'function'
-            ? await localEdge.consumeWsTicketWithContextAsync(ticket)
-            : localEdge?.consumeWsTicketWithContext?.(ticket))
-        : null;
-      const targetWsForNode = sanitizeTenantId(requestedWs || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-      const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(targetWsForNode)) || localEdge?.getWorkspaceContext?.(targetWsForNode) || localEdge;
-      const leaseStatus = wsCtx?.getLocalNodeStatus?.() || null;
-      const nodeLeaseOk = Boolean(nodeId && leaseStatus?.node?.nodeId === nodeId && !leaseStatus?.node?.revoked);
-      if (!ticketCtx && !bearerOk && !nodeLeaseOk) {
-        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
-        socket.destroy();
-        return;
-      }
-      request.isTicketAuthenticated = Boolean(ticketCtx || bearerOk);
-      request.wsAuth = ticketCtx || {
-        userId: DEFAULT_OWNER_USER_ID,
-        workspaceId: targetWsForNode,
-        role: 'owner',
-      };
-      edgeWsWss.handleUpgrade(request, socket, head, ws => {
-        edgeWsWss.emit('connection', ws, request);
-      });
-      return;
-    }
-    const takeoverMatch = pathname.match(/^\/api\/browser\/takeover\/([A-Za-z0-9_-]{3,64})\/stream$/);
-    if (takeoverMatch) {
-      const sessionId = takeoverMatch[1];
-      const ticketCtx = ticket
-        ? (typeof localEdge?.consumeWsTicketWithContextAsync === 'function'
-            ? await localEdge.consumeWsTicketWithContextAsync(ticket)
-            : localEdge?.consumeWsTicketWithContext?.(ticket))
-        : null;
-      let cookieCtx = null;
-      if (!ticketCtx && !bearerOk) {
-        const originCheck = verifyExpressSameOrigin(request);
-        if (originCheck.ok) {
-          cookieCtx = await localEdge?.resolveUpgradeAuthContext?.(request).catch(() => null);
-        }
-      }
-      if (!ticketCtx && !bearerOk && !cookieCtx) {
-        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
-        socket.destroy();
-        return;
-      }
-      const existing = browserSessionRuntime.getSessionPublicStateAsync
-        ? await browserSessionRuntime.getSessionPublicStateAsync(sessionId)
-        : browserSessionRuntime.getSessionPublicState(sessionId);
-      if (!existing) {
-        socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
-        socket.destroy();
-        return;
-      }
-      const authCtx = ticketCtx || cookieCtx;
-      if (authCtx && sanitizeTenantId(existing.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID) !== sanitizeTenantId(authCtx.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID)) {
-        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-        socket.destroy();
-        return;
-      }
-      request.takeoverSessionId = sessionId;
-      request.wsAuth = authCtx || { userId: DEFAULT_OWNER_USER_ID, workspaceId: existing.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, role: 'owner' };
-      takeoverWsWss.handleUpgrade(request, socket, head, ws => {
-        takeoverWsWss.emit('connection', ws, request);
-      });
-      return;
-    }
-    socket.destroy();
-  } catch {
-    try { socket.destroy(); } catch {}
-  }
-});
-
-liveWss.on('connection', async (clientWs, request) => {
-  const wsAuth = request?.wsAuth || {
-    userId: DEFAULT_OWNER_USER_ID,
-    workspaceId: DEFAULT_PERSONAL_WORKSPACE_ID,
-    role: 'owner',
-  };
-  const wsId = sanitizeTenantId(wsAuth.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-  const wsMcp = await getMcpRegistryForWorkspaceAsync(wsId);
-  const tracker = getCooldownTrackerForWorkspace(wsId);
-  const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(wsId)) || localEdge?.getWorkspaceContext?.(wsId) || localEdge;
-  let session = null;
-  let closed = false;
-  let connecting = false;
-  let sampleRate = 16000;
-
-  const cleanup = () => {
-    closed = true;
-    const active = session;
-    session = null;
-    if (active) {
-      try { active.close(); } catch {}
-    }
-  };
-
-  clientWs.on('close', cleanup);
-  clientWs.on('error', cleanup);
-
-  clientWs.on('message', async raw => {
-    if (closed) return;
-    let msg;
-    try {
-      msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
-    } catch {
-      sendWsJson(clientWs, { type: 'error', error: 'Invalid JSON frame.' });
-      return;
-    }
-    if (!msg || typeof msg !== 'object') return;
-
-    if (msg.type === 'setup') {
-      if (session || connecting) return;
-      if (!hasMinimumRole(wsAuth.role || 'owner', 'member')) {
-        sendWsJson(clientWs, { type: 'error', error: 'Viewer role cannot start Gemini Live voice sessions.' });
-        clientWs.close();
-        return;
-      }
-      connecting = true;
-      const quota = await enforceTenantQuotaForRequest(wsId);
-      if (!quota.allowed) {
-        connecting = false;
-        sendWsJson(clientWs, {
-          type: 'error',
-          error: quota.message || 'Workspace quota reached or no Gemini API key configured.',
-        });
-        clientWs.close();
-        return;
-      }
-      const keys = quota.keys;
-
-      const scenarioPrompt = String(msg.prompt || 'Introduce yourself briefly.').trim().slice(0, 1200);
-      sampleRate = Number(msg.sampleRate) === 8000 ? 8000 : 16000;
-      const initMode = Boolean(msg.initMode);
-      const voiceMode = msg.mode === 'thread' ? 'thread' : 'drill';
-      const ctx = msg.threadContext && typeof msg.threadContext === 'object' ? msg.threadContext : {};
-      const thinkingLevel = voiceMode === 'thread' ? ThinkingLevel.HIGH : (initMode ? ThinkingLevel.MINIMAL : ThinkingLevel.HIGH);
-      const orderedKeys = getOrderedKeyEntries(keys, 0, tracker);
-      let lastErr = null;
-
-      const liveSystemInstruction = voiceMode === 'thread'
-        ? [
-            'You are the SBI PO 2027 Study Tutor in Voice-in-Chat mode.',
-            ctx.title ? `Current thread: ${String(ctx.title).slice(0, 140)}.` : '',
-            ctx.topicScope ? `Focused topic scope: ${String(ctx.topicScope).slice(0, 120)}.` : '',
-            ctx.memory ? `Shared study memory:\n${String(ctx.memory).slice(0, 1500)}` : '',
-            ctx.historySummary ? `Recent thread context:\n${String(ctx.historySummary).slice(0, 2000)}` : '',
-            'Use your read-only KB and tracker tools cleanly when the student asks about rules, formulas, weak areas, or mock scores.',
-            'Give crisp, high-signal spoken explanations in 2-4 concise sentences unless solving step-by-step.',
-          ].filter(Boolean).join('\n')
-        : `You are an SBI PO Rapid-Fire Interviewer & coach. Prompt: ${scenarioPrompt}. Wait for the candidate to speak first, then give sharp 1-2 sentence feedback + rapid follow-up.`;
-
-      const liveTools = voiceMode === 'thread'
-        ? [
-            {
-              functionDeclarations: [
-                ...getKbToolDeclarations().map(d => ({ ...d, behavior: Behavior.NON_BLOCKING })),
-                {
-                  name: 'list_study_backlog',
-                  description: 'List SBI PO tracker files, mistake log counts, and mock study summaries.',
-                  behavior: Behavior.NON_BLOCKING,
-                  parameters: {
-                    type: Type.OBJECT,
-                    properties: {
-                      subject: { type: Type.STRING, description: 'Optional subject filter (Quant, Reasoning, English, GA)' },
-                    },
-                  },
-                },
-              ],
-            },
-          ]
-        : undefined;
-
-      for (let pos = 0; pos < orderedKeys.length; pos++) {
-        if (closed) break;
-        const { idx, apiKey } = orderedKeys[pos];
-        const liveAi = getLiveAiClient(apiKey);
-        if (!liveAi) continue;
-
-        let sawOpenOrMsg = false;
-        try {
-          const liveConfig = {
-            responseModalities: [Modality.AUDIO],
-            thinkingConfig: { thinkingLevel },
-            inputAudioTranscription: {},
-            outputAudioTranscription: {},
-            realtimeInputConfig: {
-              automaticActivityDetection: {
-                disabled: false,
-                endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
-                silenceDurationMs: initMode ? 350 : 600,
-              },
-            },
-            contextWindowCompression: { slidingWindow: {} },
-            systemInstruction: liveSystemInstruction,
-            ...(liveTools ? { tools: liveTools } : {}),
-          };
-
-          const liveSession = await liveAi.live.connect({
-            model: 'gemini-4-live',
-            config: liveConfig,
-            callbacks: {
-              onmessage: async message => {
-                sawOpenOrMsg = true;
-                if (Array.isArray(message?.toolCall?.functionCalls) && message.toolCall.functionCalls.length) {
-                  const functionResponses = [];
-                  for (const fc of message.toolCall.functionCalls) {
-                    const callId = fc.id || makeThreadUid('livetc');
-                    sendWsJson(clientWs, {
-                      type: 'toolEvent',
-                      id: callId,
-                      name: fc.name,
-                      status: 'running',
-                    });
-                    let resultObj = {};
-                    let summary = fc.name;
-                    try {
-                      if (fc.name === 'list_study_backlog') {
-                        const raw = await wsMcp.executeTool('study-actions', 'list_study_backlog', fc.args || {});
-                        resultObj = { content: raw?.content?.[0]?.text || JSON.stringify(raw) };
-                        summary = 'Loaded study backlog';
-                      } else {
-                        const exec = await executeServerKbTool(fc.name, fc.args || {}, {
-                          rootDir: ROOT_REAL,
-                          workspaceId: wsId,
-                          topicScope: String(ctx.topicScope || ''),
-                          defaultIntent: 'tutor',
-                          filterEnabled: false,
-                          citedSources: [],
-                        });
-                        resultObj = exec.toolResult || {};
-                        summary = exec.summary || fc.name;
-                      }
-                      sendWsJson(clientWs, {
-                        type: 'toolEvent',
-                        id: callId,
-                        name: fc.name,
-                        status: 'done',
-                        summary,
-                      });
-                    } catch (toolErr) {
-                      resultObj = { error: String(toolErr?.message || 'Tool execution failed') };
-                      sendWsJson(clientWs, {
-                        type: 'toolEvent',
-                        id: callId,
-                        name: fc.name,
-                        status: 'error',
-                        summary: resultObj.error,
-                      });
-                    }
-                    functionResponses.push({
-                      id: fc.id,
-                      name: fc.name,
-                      response: resultObj,
-                    });
-                  }
-                  if (session === liveSession && !closed) {
-                    try {
-                      liveSession.sendToolResponse({ functionResponses });
-                    } catch {}
-                  }
-                }
-
-                const sc = message?.serverContent;
-                if (!sc) return;
-                if (sc.interrupted) {
-                  sendWsJson(clientWs, { type: 'interrupted' });
-                }
-                if (sc.inputTranscription?.text) {
-                  sendWsJson(clientWs, { type: 'inputTranscript', text: sc.inputTranscription.text });
-                }
-                if (sc.outputTranscription?.text) {
-                  sendWsJson(clientWs, { type: 'outputTranscript', text: sc.outputTranscription.text });
-                }
-                for (const part of sc.modelTurn?.parts || []) {
-                  if (part.inlineData?.data) {
-                    sendWsJson(clientWs, { type: 'audio', data: part.inlineData.data });
-                  }
-                  if (part.text && !part.thought) {
-                    sendWsJson(clientWs, { type: 'text', text: part.text });
-                  }
-                }
-                const istat = sc.interactionStatus;
-                if (istat || sc.turnComplete) {
-                  sendWsJson(clientWs, {
-                    type: 'status',
-                    interactionStatus:
-                      istat === InteractionStatus.IN_PROGRESS
-                        ? 'IN_PROGRESS'
-                        : istat === InteractionStatus.IDLE
-                        ? 'IDLE'
-                        : String(istat || ''),
-                    turnComplete: Boolean(sc.turnComplete),
-                  });
-                }
-              },
-              onerror: errEvent => {
-                if (closed) return;
-                const errText = formatGeminiError(errEvent?.error || errEvent, 'Gemini Live Voice error.');
-                sendWsJson(clientWs, { type: 'error', error: errText });
-              },
-              onclose: () => {
-                if (session === liveSession) {
-                  session = null;
-                  if (!closed) {
-                    try { clientWs.close(); } catch {}
-                  }
-                }
-              },
-            },
-          });
-
-          if (closed) {
-            try { liveSession.close(); } catch {}
-            return;
-          }
-          tracker.markSuccess(idx);
-          try { wsCtx?.recordQuotaUsage?.({ kind: 'live_voice', model: 'gemini-4-live', tokensEst: 300 }); } catch {}
-          session = liveSession;
-          connecting = false;
-          sendWsJson(clientWs, {
-            type: 'ready',
-            workspaceId: wsId,
-            sampleRate,
-            voiceMode,
-            thinkingLevel: voiceMode === 'thread' ? 'HIGH' : (initMode ? 'MINIMAL' : 'HIGH'),
-          });
-          return;
-        } catch (err) {
-          lastErr = err;
-          if (!sawOpenOrMsg && isKeyAuthOrDisabledError(err)) {
-            tracker.markKeyDisabled(idx);
-          }
-          if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
-            continue;
-          }
-          break;
-        }
-      }
-
-      connecting = false;
-      if (!closed) {
-        sendWsJson(clientWs, {
-          type: 'error',
-          error: formatGeminiError(lastErr, 'Unable to connect to Gemini Live Voice.'),
-        });
-        try { clientWs.close(); } catch {}
-      }
-      return;
-    }
-
-    if (!session) return;
-
-    if (msg.type === 'audio' && typeof msg.data === 'string' && msg.data.length > 0 && msg.data.length <= 2 * 1024 * 1024 && /^[A-Za-z0-9+/=]+$/.test(msg.data)) {
-      const rate = Number(msg.sampleRate) === 8000 ? 8000 : sampleRate;
-      const mimeType =
-        typeof msg.mimeType === 'string' && /^audio\/pcm;rate=(8000|16000)$/.test(msg.mimeType)
-          ? msg.mimeType
-          : `audio/pcm;rate=${rate}`;
-      try {
-        session.sendRealtimeInput({
-          audio: { data: msg.data, mimeType },
-        });
-      } catch (err) {
-        sendWsJson(clientWs, { type: 'error', error: formatGeminiError(err, 'Audio send failed.') });
-      }
-    } else if (msg.type === 'audioStreamEnd') {
-      try {
-        session.sendRealtimeInput({ audioStreamEnd: true });
-      } catch {}
-    } else if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
-      try {
-        session.sendClientContent({
-          turns: [{ role: 'user', parts: [{ text: msg.text.trim().slice(0, 2000) }] }],
-          turnComplete: true,
-        });
-      } catch {}
-    }
-  });
-});
-
-let reapIntervalTimer = null;
 
 bootstrapDistributedServer()
   .then(() => {
     server.listen(PORT, HOST, () => {
       console.log(`AI KB server listening at http://${HOST}:${PORT}`);
       setTimeout(() => {
-        void (async () => {
-          try {
-            if (serverRunStore.reapStaleRunsAsync) {
-              await serverRunStore.reapStaleRunsAsync({ forceOrphaned: true });
-            } else {
-              serverRunStore.reapStaleRuns({ forceOrphaned: true });
-            }
-            const resumable = serverJobStore.getResumableJobsAsync
-              ? await serverJobStore.getResumableJobsAsync()
-              : (serverJobStore.getResumableJobs?.() || []);
-            let launched = 0;
-            for (const item of resumable) {
-              if (launched >= MAX_CONCURRENT_RUNS) break;
-              const itemWs = sanitizeTenantId(item.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
-              const res = await launchResumedExpressBackgroundJob(item.jobId, { workspaceId: itemWs });
-              if (res?.ok) launched += 1;
-            }
-            await drainExpressRunQueue();
-          } catch {}
-        })();
+        void orchestrator.reapStaleAndRecoverOnBoot();
       }, 1500).unref?.();
-      reapIntervalTimer = setInterval(() => {
-        void (async () => {
-          try {
-            const reapRes = serverRunStore.reapStaleRunsAsync
-              ? await serverRunStore.reapStaleRunsAsync({
-                  isInMemoryActiveFn: row => activeExpressJobControllers.has(row.job_id),
-                })
-              : serverRunStore.reapStaleRuns({
-                  isInMemoryActiveFn: row => activeExpressJobControllers.has(row.job_id),
-                });
-            if (reapRes?.resumableRuns?.length) {
-              await drainExpressRunQueue();
-            }
-          } catch {}
-        })();
-      }, 30_000);
-      reapIntervalTimer.unref?.();
+      orchestrator.startReaper();
     });
   })
   .catch(err => {
@@ -10103,8 +8239,9 @@ bootstrapDistributedServer()
   });
 
 const shutdownBrowserPools = () => {
-  if (reapIntervalTimer) clearInterval(reapIntervalTimer);
+  orchestrator.stopReaper();
   void (async () => {
+    try { wsGateway?.close?.(); } catch {}
     try { await serverJobStore?.flushPendingWrites?.(); } catch {}
     try { await serverRunStore?.flushPendingWrites?.(); } catch {}
     try { await localEdge?.flushPendingWrites?.(); } catch {}

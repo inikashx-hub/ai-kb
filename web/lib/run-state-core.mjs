@@ -37,11 +37,11 @@ export const RUN_EVENT_TYPES = {
 
 export const SANDBOX_MODES = new Set(['cloud_vm', 'browser_tier0']);
 export const DEFAULT_SANDBOX_MODE = 'cloud_vm';
-export const DEFAULT_MAX_RUN_STEPS = 16;
-export const MAX_ALLOWED_RUN_STEPS = 24;
-export const DEFAULT_RUN_SLICE_ROUNDS = 2;
+export const DEFAULT_MAX_RUN_STEPS = 48;
+export const MAX_ALLOWED_RUN_STEPS = 128;
+export const DEFAULT_RUN_SLICE_ROUNDS = 4;
 export const DEFAULT_WORKER_ALARM_DELAY_MS = 50;
-export const DEFAULT_MAX_CONCURRENT_RUNS = 4;
+export const DEFAULT_MAX_CONCURRENT_RUNS = 8;
 export const DEFAULT_STALE_HEARTBEAT_MS = 90_000;
 
 const ALLOWED_TRANSITIONS = new Map([
@@ -123,7 +123,7 @@ export function isRunStaleHeartbeat(run = {}, {
 export function selectRunnableQueueCandidates(runs = [], {
   maxConcurrent = DEFAULT_MAX_CONCURRENT_RUNS,
 } = {}) {
-  const cap = Math.max(1, Math.min(16, Math.round(Number(maxConcurrent) || DEFAULT_MAX_CONCURRENT_RUNS)));
+  const cap = Math.max(1, Math.min(32, Math.round(Number(maxConcurrent) || DEFAULT_MAX_CONCURRENT_RUNS)));
   const list = Array.isArray(runs) ? runs : [];
   let activeCount = 0;
   const resumable = [];

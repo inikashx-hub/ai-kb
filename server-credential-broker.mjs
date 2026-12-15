@@ -16,6 +16,60 @@ import { fileURLToPath } from 'node:url';
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const BROKER_SCRIPT = path.resolve(MODULE_DIR, 'bin', 'credential-broker.mjs');
 
+const BROKER_ALLOWED_ENV_KEYS = new Set([
+  'PATH',
+  'NODE_ENV',
+  'HOME',
+  'TMPDIR',
+  'TEMP',
+  'LANG',
+  'LC_ALL',
+  'TZ',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'NODE_EXTRA_CA_CERTS',
+  'OP_SERVICE_ACCOUNT_TOKEN',
+  'OP_CONNECT_HOST',
+  'OP_CONNECT_TOKEN',
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GEMINI_API_KEYS',
+  'AIKB_VAULT_SEAL_SECRET',
+  'AIKB_CREDENTIAL_VAULT_SECRET',
+  'AIKB_ALLOW_LEGACY_PLAINTEXT_BROKER_RESOLVE',
+  'AIKB_PAYMENT_CUSTODY_MODE',
+  'STRIPE_ISSUING_KEY',
+]);
+
+/**
+ * Build a least-privilege environment object for the Credential Broker child process.
+ * Strips host database credentials, session/JWT secrets, cloud storage keys, and
+ * arbitrary application secrets while retaining only explicit vault/AI/TLS variables.
+ */
+export function buildBrokerSanitizedEnv(sourceEnv = process.env, extraAllowedKeys = []) {
+  const src = sourceEnv && typeof sourceEnv === 'object' ? sourceEnv : {};
+  const allowed = new Set(BROKER_ALLOWED_ENV_KEYS);
+  for (const k of Array.isArray(extraAllowedKeys) ? extraAllowedKeys : []) {
+    const clean = String(k || '').trim();
+    if (clean) allowed.add(clean);
+  }
+  const out = {};
+  for (const key of allowed) {
+    if (src[key] !== undefined && src[key] !== null) {
+      out[key] = String(src[key]);
+    }
+  }
+  for (const [key, val] of Object.entries(src)) {
+    if (/^GEMINI_API_KEY_\d+$/i.test(key) && val !== undefined && val !== null) {
+      out[key] = String(val);
+    }
+  }
+  if (!out.PATH) {
+    out.PATH = '/usr/local/bin:/usr/bin:/bin';
+  }
+  return out;
+}
+
 export function createBrokeredAiClient(brokerClient, slotIndex = 0, apiVersion = '', { useVertex = false } = {}) {
   return {
     models: {
@@ -108,6 +162,7 @@ export async function startCredentialBroker({
   runtimeDir = '',
   env = process.env,
   nodeBin = process.execPath || 'node',
+  extraAllowedEnvKeys = [],
 } = {}) {
   const dir = runtimeDir
     ? path.resolve(runtimeDir)
@@ -118,10 +173,22 @@ export async function startCredentialBroker({
   const socketPath = path.join(dir, 'broker.sock');
   const sharedSecret = crypto.randomBytes(32).toString('hex');
 
-  const child = spawn(nodeBin, [BROKER_SCRIPT, '--socket', socketPath], {
-    env: { ...env },
+  const sanitizedEnv = buildBrokerSanitizedEnv(env, extraAllowedEnvKeys);
+  const spawnOpts = {
+    env: sanitizedEnv,
     stdio: ['pipe', 'pipe', 'pipe'],
-  });
+  };
+  const brokerUid = Number(env?.AIKB_BROKER_UID);
+  const brokerGid = Number(env?.AIKB_BROKER_GID);
+  if (Number.isInteger(brokerUid) && brokerUid > 0) {
+    spawnOpts.uid = brokerUid;
+    try { fs.chownSync(dir, brokerUid, Number.isInteger(brokerGid) && brokerGid > 0 ? brokerGid : -1); } catch {}
+  }
+  if (Number.isInteger(brokerGid) && brokerGid > 0) {
+    spawnOpts.gid = brokerGid;
+  }
+
+  const child = spawn(nodeBin, [BROKER_SCRIPT, '--socket', socketPath], spawnOpts);
 
   let closed = false;
   let readyError = '';
@@ -261,7 +328,11 @@ export async function startCredentialBroker({
     executeMorningBrief: params => rpc('workspace.morningBrief', params),
     syncMcpConnector: params => rpc('mcp.syncConnector', params),
     mcpHttpRpc: params => rpc('mcp.httpRpc', params),
+    injectVaultCredentialIntoCdp: params => rpc('vault.injectCredentialIntoCdp', params),
     resolveVaultCredential: params => rpc('vault.resolveCredential', params),
+    issuePaymentIntentToken: params => rpc('payment.issueIntentToken', params),
+    revokePaymentIntentToken: params => rpc('payment.revokeIntentToken', params),
+    getPaymentCustodyStatus: () => rpc('payment.status'),
     close,
   };
 }

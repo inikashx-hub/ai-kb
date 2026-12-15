@@ -155,6 +155,7 @@ export function createEdgeStateCore({
   getWeakRadar = null,
   onDomainPacksMerged = null,
   onFollowupChanged = null,
+  onScheduleMutated = null,
   onNotificationCreated = null,
   reverseStandingRuleAuditInSnapshot = false,
   dispatchFollowupTurn = null,
@@ -1521,6 +1522,9 @@ export function createEdgeStateCore({
       norm.updatedAt
     );
     const saved = listRoutines().find(r => r.id === norm.id);
+    if (typeof onScheduleMutated === "function") {
+      try { onScheduleMutated({ kind: "routine", id: norm.id, nextRunMs: norm.nextRunMs }); } catch {}
+    }
     return { ...saved, webhookSecret: norm.webhookSecret };
   };
 
@@ -1742,7 +1746,7 @@ export function createEdgeStateCore({
     return Number(res?.changes || 0) > 0;
   };
 
-  const createReminder = ({ threadId = "thread-coordinator", message = "Study check-in", delayMs = 3_600_000, fireAtMs = 0 } = {}) => {
+  const createReminder = ({ threadId = "thread-coordinator", message = "Workspace check-in", delayMs = 3_600_000, fireAtMs = 0 } = {}) => {
     const id = makeUid("rem");
     const createdAt = new Date().toISOString();
     const targetMs =
@@ -1757,6 +1761,9 @@ export function createEdgeStateCore({
       targetMs,
       createdAt
     );
+    if (typeof onScheduleMutated === "function") {
+      try { onScheduleMutated({ kind: "reminder", id, fireAtMs: targetMs }); } catch {}
+    }
     return { id, threadId, message, fireAtMs: targetMs, status: "pending", createdAt };
   };
 
@@ -1810,6 +1817,11 @@ export function createEdgeStateCore({
     if (typeof onFollowupChanged === "function") {
       try {
         onFollowupChanged(norm);
+      } catch {}
+    }
+    if (typeof onScheduleMutated === "function") {
+      try {
+        onScheduleMutated({ kind: "followup", id: norm.id, dueAtMs: norm.dueAtMs });
       } catch {}
     }
     return norm;
@@ -2118,3 +2130,52 @@ export function planSchedulerTick({
     nextIntervalMs: Math.min(dueCheckIntervalMs, ingestIntervalMs),
   };
 }
+
+export function computeNextWorkflowDeadlineMs({
+  nowMs = Date.now(),
+  minReminderMs = 0,
+  minRoutineMs = 0,
+  minFollowupMs = 0,
+  lastIngestMs = 0,
+  ingestIntervalMs = 120_000,
+  lastConsolidateMs = 0,
+  consolidateIntervalMs = 300_000,
+  maxSleepMs = 60_000,
+  minSleepMs = 50,
+} = {}) {
+  const safeMaxSleep = Math.max(1000, Number(maxSleepMs) || 60_000);
+  const safeMinSleep = Math.max(0, Number(minSleepMs) || 50);
+  const ingestStep = Math.max(30_000, Number(ingestIntervalMs) || 120_000);
+  const consolidateStep = Math.max(60_000, Number(consolidateIntervalMs) || 300_000);
+
+  const candidates = [];
+  if (Number.isFinite(Number(minReminderMs)) && Number(minReminderMs) > 0) {
+    candidates.push({ reason: "reminder", atMs: Number(minReminderMs) });
+  }
+  if (Number.isFinite(Number(minRoutineMs)) && Number(minRoutineMs) > 0) {
+    candidates.push({ reason: "routine", atMs: Number(minRoutineMs) });
+  }
+  if (Number.isFinite(Number(minFollowupMs)) && Number(minFollowupMs) > 0) {
+    candidates.push({ reason: "followup", atMs: Number(minFollowupMs) });
+  }
+  candidates.push({
+    reason: "ingest",
+    atMs: lastIngestMs > 0 ? Number(lastIngestMs) + ingestStep : nowMs + ingestStep,
+  });
+  candidates.push({
+    reason: "consolidate",
+    atMs: lastConsolidateMs > 0 ? Number(lastConsolidateMs) + consolidateStep : nowMs + consolidateStep,
+  });
+
+  candidates.sort((a, b) => a.atMs - b.atMs);
+  const earliest = candidates[0] || { reason: "idle", atMs: nowMs + safeMaxSleep };
+  const rawDelay = earliest.atMs - nowMs;
+  const delayMs = rawDelay <= safeMinSleep ? safeMinSleep : Math.min(safeMaxSleep, Math.round(rawDelay));
+  return {
+    reason: earliest.reason,
+    targetAtMs: earliest.atMs,
+    delayMs,
+    wakeAtMs: nowMs + delayMs,
+  };
+}
+

@@ -104,6 +104,15 @@ const BUILTIN_PACK_RAW = [
         'Execute your focused SBI PO sub-task with exact [S1]/[S2] source citations whenever clear. Prioritize Mains edge cases followed by Prelims speed eliminations.',
       voicePrompt:
         'You are the SBI PO 2027 Study Tutor & Interview Panelist in Voice mode. Keep responses crisp, structured, and exam-calibrated.',
+      voiceThreadPrompt:
+        'You are the SBI PO 2027 Study Tutor in Voice-in-Chat mode.',
+      roleLabel: 'Project Tutor & Banking Exam Mentor',
+      groundingGuidance:
+        'what is missing from loaded sources before giving general banking exam guidance',
+      styleDirective:
+        'Keep explanations concise, crisp, and exam-oriented (Mains depth first, then fastest Prelims shortcut).',
+      artifactLabel: 'Study Artifact',
+      quizDefaultTopic: 'Quant',
       clarificationHint:
         'Prelims speed drill vs. Mains depth, difficulty tier, or subtopic scope',
       trackerTagHint:
@@ -819,6 +828,16 @@ export function normalizeDomainPack(raw = {}, { preserveBuiltInFlag = false } = 
     coordinatorPrompt: String(pRaw.coordinatorPrompt || '').trim().slice(0, 6000),
     workerPrompt: String(pRaw.workerPrompt || '').trim().slice(0, 2000),
     voicePrompt: String(pRaw.voicePrompt || '').trim().slice(0, 2000),
+    voiceThreadPrompt: String(pRaw.voiceThreadPrompt || '').trim().slice(0, 2000),
+    roleLabel: String(pRaw.roleLabel || 'Project Assistant & Coordinator').trim().slice(0, 100),
+    groundingGuidance: String(
+      pRaw.groundingGuidance || `what is missing from loaded sources before giving general ${name} guidance`
+    ).trim().slice(0, 320),
+    styleDirective: String(
+      pRaw.styleDirective || `Keep explanations concise, structured, and high-signal for ${name}.`
+    ).trim().slice(0, 320),
+    artifactLabel: String(pRaw.artifactLabel || 'Workspace Artifact').trim().slice(0, 64),
+    quizDefaultTopic: String(pRaw.quizDefaultTopic || 'General').trim().slice(0, 48),
     clarificationHint: String(pRaw.clarificationHint || 'scope, depth, or target output format').trim().slice(0, 240),
     trackerTagHint: String(
       pRaw.trackerTagHint ||
