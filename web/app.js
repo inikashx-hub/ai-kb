@@ -12219,6 +12219,9 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
           partCount: u.partCount,
           title: u.title,
           category: u.it.kind === "topic_rollup" ? "L1 Mastery" : u.it.kind === "distilled" ? "L2 Digest" : "L3 Study Part",
+          docType: u.docType || u.it.doc_type || "",
+          granularity: u.granularity || u.it.granularity || "",
+          diversityBucket: u.diversityBucket || "",
           subject: u.it.subject || "",
           topicKey: u.it.topic_key || "",
           outcome: u.outcome || u.it.outcome || "",
@@ -33510,8 +33513,92 @@ document.getElementById("docSearchBox").addEventListener("keydown", e => {
     runHybridSearch(true);
   }
 });
-document.getElementById("deepSearchBtn").onclick = () => runHybridSearch(true);
-document.getElementById("aiStudioRouteBtn").onclick = runAiStudioRouter;
+const deepSearchBtnEl = document.getElementById("deepSearchBtn");
+if (deepSearchBtnEl) deepSearchBtnEl.onclick = () => runHybridSearch(true);
+const exactGrepBtnEl = document.getElementById("exactGrepBtn");
+if (exactGrepBtnEl) exactGrepBtnEl.onclick = runExactGrepSearch;
+const aiStudioRouteBtnEl = document.getElementById("aiStudioRouteBtn");
+if (aiStudioRouteBtnEl) aiStudioRouteBtnEl.onclick = runAiStudioRouter;
+
+async function runExactGrepSearch() {
+  const pattern = (activeDocQuery || "").trim();
+  const st = document.getElementById("searchStatusLine");
+  const root = document.getElementById("docSearchRoot");
+  const banner = document.getElementById("smartBundleBanner");
+  if (banner) banner.classList.add("hidden");
+
+  if (!pattern) {
+    if (st) st.textContent = "Please enter an exact phrase, numeric value (e.g. 'Rs.20000', '75%'), or formula to grep.";
+    return;
+  }
+
+  if (st) st.textContent = `Running Direct Corpus Grep for "${pattern}" across topic shards & markdown packs...`;
+  root.innerHTML = `<div class="card"><div class="meta">Scanning shards and pack markdown files for exact matches...</div></div>`;
+
+  try {
+    const isNum = /^Rs\.?\s*\d+|\b\d+(\.\d+)?%|\b\d{4,}\b/i.test(pattern);
+    const mode = isNum ? "numeric" : "literal";
+    const toolRes = await executeBrowserKbTool(
+      "grep_kb_corpus",
+      {
+        pattern,
+        mode,
+        topicKey: activeSearchTopicKey || undefined,
+        subject: activeSearchSubj === "all" ? undefined : activeSearchSubj,
+        maxPacks: 8,
+        maxMatches: 24,
+      },
+      { citedSources: [] }
+    );
+
+    const matches = Array.isArray(toolRes?.toolResult?.matches) ? toolRes.toolResult.matches : [];
+    const durMs = toolRes?.durationMs || 0;
+    const scanned = toolRes?.toolResult?.scannedPacks || 0;
+
+    if (!matches.length) {
+      if (st) st.textContent = `Direct Corpus Grep (${durMs}ms): 0 matches for "${pattern}" across ${scanned} packs.`;
+      root.innerHTML = `<div class="card"><div class="meta">No exact matches found for "<strong>${escapeHtml(pattern)}</strong>". Try broader keywords in standard search or Deep Search.</div></div>`;
+      return;
+    }
+
+    if (st) {
+      st.textContent = `Direct Corpus Grep (${durMs}ms): ${matches.length} match(es) for "${pattern}" across ${scanned} pack(s) · SeQureDB sanitized.`;
+    }
+
+    root.innerHTML = "";
+    matches.forEach(m => {
+      const card = document.createElement("div");
+      card.className = "card";
+      const sourceTag = m.sourceId ? `<span class="badge" style="background:var(--accent-glow);color:var(--text);font-weight:700;margin-right:6px;">[${escapeHtml(m.sourceId)}]</span>` : "";
+      const lineTag = m.lineNumber ? `<span class="meta" style="margin-left:6px;">Line ${m.lineNumber}</span>` : "";
+      const matchTypeTag = m.exactPhrase ? `<span class="badge good-badge" style="margin-left:6px;">Exact Match</span>` : `<span class="badge" style="margin-left:6px;">Keyword Overlap</span>`;
+
+      card.innerHTML = `
+        <div class="title" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div>
+            ${sourceTag}
+            <span>${escapeHtml(m.title || "Corpus Match")}</span>
+            ${lineTag}
+            ${matchTypeTag}
+          </div>
+          <div class="btns">
+            ${m.url ? `<button type="button" class="idx-btn copy-btn copy-url-btn" data-url="${escapeHtml(m.url)}">Copy URL</button>` : ""}
+          </div>
+        </div>
+        <div class="meta" style="margin:4px 0;">${escapeHtml(m.topicTitle || m.topicKey || "")} ${m.category ? `· <em>${escapeHtml(m.category)}</em>` : ""}</div>
+        <div class="excerpt" style="background:var(--code-bg, rgba(0,0,0,0.15));padding:8px 12px;border-radius:6px;font-family:var(--font-mono, monospace);font-size:13px;white-space:pre-wrap;margin-top:6px;border-left:3px solid var(--accent);">${escapeHtml(m.snippet || m.matchedText || "")}</div>
+      `;
+      const copyBtn = card.querySelector(".copy-url-btn");
+      if (copyBtn && m.url) {
+        copyBtn.onclick = () => copyText(m.url, copyBtn);
+      }
+      root.appendChild(card);
+    });
+  } catch (err) {
+    if (st) st.textContent = `Direct Corpus Grep error: ${err?.message || err}`;
+    root.innerHTML = `<div class="card"><div class="meta" style="color:var(--err-text);">Corpus Grep failed: ${escapeHtml(err?.message || String(err))}</div></div>`;
+  }
+}
 document.getElementById("photoSearchBtn").onclick = () => document.getElementById("photoSearchInput").click();
 document.getElementById("photoSearchInput").onchange = async ev => {
   const f = ev.target.files?.[0];

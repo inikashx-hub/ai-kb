@@ -2299,6 +2299,35 @@ test("P1: recordMemoryNotesWithProvenance quarantines tainted turns and approve/
   assert.equal(normSessionAndSandbox.clarification.pendingToolAction.browserSessionId, "bsess_live_99");
 });
 
+test("selectTargetCandidatesForWindow balances (doc_type, outcome, archetype) while honoring minRelativeScore and assembleProjectContext metadata", () => {
+  const pool = [
+    { it: { doc_id: "drill-1", kind: "subtopic", doc_type: "study_part", outcome: "CRUSHED", archetypes: ["Mixture"] }, rrf: 1.0 },
+    { it: { doc_id: "drill-2", kind: "subtopic", doc_type: "study_part", outcome: "CRUSHED", archetypes: ["Mixture"] }, rrf: 0.95 },
+    { it: { doc_id: "drill-3", kind: "subtopic", doc_type: "study_part", outcome: "CRUSHED", archetypes: ["Mixture"] }, rrf: 0.91 },
+    { it: { doc_id: "l1-mastery", kind: "topic_rollup", doc_type: "topic_mastery", granularity: "L1" }, rrf: 0.72 },
+    { it: { doc_id: "trap-hit", kind: "subtopic", doc_type: "study_part", outcome: "BOTTLENECK", archetypes: ["Inversion"] }, rrf: 0.70 },
+    { it: { doc_id: "below-floor", kind: "distilled", doc_type: "l2_digest", outcome: "SPEED_DRILL" }, rrf: 0.15 },
+  ];
+  const chosen = selectTargetCandidatesForWindow(pool, { maxRetrievedPacks: 3, minRelativeScore: 0.35 });
+  assert.equal(chosen.length, 3);
+  const chosenIds = chosen.map(c => c.it.doc_id);
+  assert.equal(chosenIds[0], "drill-1");
+  assert.ok(chosenIds.includes("l1-mastery"));
+  assert.ok(chosenIds.includes("trap-hit"));
+  assert.equal(chosenIds.includes("below-floor"), false);
 
-
-
+  const assembled = assembleProjectContext([
+    {
+      id: "src-l1",
+      title: "Ratio L1 Mastery",
+      docType: "topic_mastery",
+      granularity: "L1",
+      diversityBucket: "topic_mastery|NONE|general",
+      text: "Master ratio balancing concepts first.",
+      score: 0.9,
+    },
+  ]);
+  assert.equal(assembled.includedSources[0].docType, "topic_mastery");
+  assert.equal(assembled.includedSources[0].granularity, "L1");
+  assert.equal(assembled.includedSources[0].diversityBucket, "topic_mastery|NONE|general");
+});

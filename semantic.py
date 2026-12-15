@@ -530,6 +530,367 @@ def center_mrl256_unit(vec: list[float], mean_vec: list[float] | None) -> list[f
     return [c / cnorm for c in centered]
 
 
+def infer_unit_hierarchy_level(doc_type: str = "", facet: str = "", doc_id: str = "") -> str:
+    """Classify study unit into HypRAG granularity hierarchy: L1 (overview/mastery), L2 (digest/pattern), or L3 (granular/drill)."""
+    dt = str(doc_type or "").strip().lower()
+    fc = str(facet or "").strip().lower()
+    did = str(doc_id or "").strip().lower()
+    if dt in {"topic_mastery", "core"} or fc in {"mastery", "core"} or "topic-mastery/" in did:
+        return "L1"
+    if dt in {"kb_pattern", "distilled", "l2_digest", "cluster"} or fc == "pattern" or did.startswith("distilled/"):
+        return "L2"
+    return "L3"
+
+
+def compute_rae_projection(
+    vecs: list[list[float]],
+    labels: list[str],
+    out_dim: int = MRL_DIM_256,
+    reg_lambda: float = 0.1,
+    total_cov_gamma: float = 0.35,
+) -> dict | None:
+    """
+    Rayleigh-Regularized Dimensionality Reduction (RAE, KDD 2026) from 768d -> out_dim (128d/256d).
+    Optimizes generalized Rayleigh quotient tr((W^T (Sw + lambda*I) W)^-1 W^T (Sb + gamma*Sigma) W)
+    via symmetric whitened eigendecomposition + QR orthonormalization so projected unit vectors
+    suppress cross-level L1/L3 interference while preserving semantic neighborhood geometry.
+    """
+    if not vecs or len(vecs) < 3 or len(vecs) != len(labels):
+        return None
+    in_dim = len(vecs[0] or [])
+    if in_dim <= 0:
+        return None
+    target_dim = max(1, min(int(out_dim), in_dim))
+
+    if np is None:
+        # Pure-Python Rayleigh-Regularized Subspace Iteration + Modified Gram-Schmidt QR
+        n_i = len(vecs)
+        n_f = float(n_i)
+        lam = max(1e-4, float(reg_lambda))
+        gamma = max(0.0, float(total_cov_gamma))
+
+        x_norm = []
+        for v in vecs:
+            row = [float(v[j]) for j in range(in_dim)]
+            nrm = math.sqrt(sum(c * c for c in row)) or 1.0
+            x_norm.append([c / nrm for c in row])
+
+        mean = [sum(x_norm[i][j] for i in range(n_i)) / n_f for j in range(in_dim)]
+        xc = [[x_norm[i][j] - mean[j] for j in range(in_dim)] for i in range(n_i)]
+
+        groups_py: dict[str, list[int]] = defaultdict(list)
+        for idx, lbl in enumerate(labels):
+            groups_py[str(lbl or "default")].append(idx)
+
+        group_stats: list[tuple[float, list[float]]] = []
+        sb_diag = [0.0] * in_dim
+        tot_diag = [sum(xc[i][j] * xc[i][j] for i in range(n_i)) / n_f for j in range(in_dim)]
+        for idxs in groups_py.values():
+            ng = float(len(idxs))
+            mu_g = [sum(xc[i][j] for i in idxs) / ng for j in range(in_dim)]
+            w_g = ng / n_f
+            group_stats.append((w_g, mu_g))
+            for j in range(in_dim):
+                sb_diag[j] += w_g * mu_g[j] * mu_g[j]
+
+        sw_diag = [max(0.0, tot_diag[j] - sb_diag[j]) for j in range(in_dim)]
+        inv_sw_diag = [1.0 / (sw_diag[j] + lam) for j in range(in_dim)]
+        fisher_diag = [
+            (sb_diag[j] + gamma * tot_diag[j]) * inv_sw_diag[j] for j in range(in_dim)
+        ]
+        coord_order = sorted(range(in_dim), key=lambda j: fisher_diag[j], reverse=True)
+
+        def _gs_add(basis: list[list[float]], cand: list[float]) -> bool:
+            v = list(cand)
+            for b in basis:
+                dot = sum(v[j] * b[j] for j in range(in_dim))
+                if dot != 0.0:
+                    for j in range(in_dim):
+                        v[j] -= dot * b[j]
+            nrm = math.sqrt(sum(c * c for c in v))
+            if nrm > 1e-8:
+                inv = 1.0 / nrm
+                basis.append([c * inv for c in v])
+                return True
+            return False
+
+        cols: list[list[float]] = []
+        for _, mu_g in group_stats:
+            if len(cols) >= target_dim:
+                break
+            _gs_add(cols, [mu_g[j] * inv_sw_diag[j] for j in range(in_dim)])
+        for j in coord_order:
+            if len(cols) >= target_dim:
+                break
+            e_j = [0.0] * in_dim
+            e_j[j] = 1.0
+            _gs_add(cols, e_j)
+        for j in range(in_dim):
+            if len(cols) >= target_dim:
+                break
+            e_j = [0.0] * in_dim
+            e_j[j] = 1.0
+            _gs_add(cols, e_j)
+
+        def _apply_sb_sigma(vec_w: list[float]) -> tuple[list[float], list[float]]:
+            sb_u = [0.0] * in_dim
+            for w_g, mu_g in group_stats:
+                d_val = w_g * sum(mu_g[j] * vec_w[j] for j in range(in_dim))
+                if d_val != 0.0:
+                    for j in range(in_dim):
+                        sb_u[j] += d_val * mu_g[j]
+            tot_u = [0.0] * in_dim
+            for i in range(n_i):
+                xi = xc[i]
+                d_val = sum(xi[j] * vec_w[j] for j in range(in_dim))
+                if d_val != 0.0:
+                    for j in range(in_dim):
+                        tot_u[j] += d_val * xi[j]
+            inv_n = 1.0 / n_f
+            for j in range(in_dim):
+                tot_u[j] *= inv_n
+            return sb_u, tot_u
+
+        def _apply_a_reg(vec_u: list[float]) -> list[float]:
+            sb_u, tot_u = _apply_sb_sigma(vec_u)
+            return [max(0.0, tot_u[j] - sb_u[j]) if False else (tot_u[j] - sb_u[j] + lam * vec_u[j]) for j in range(in_dim)]
+
+        use_cg = (n_i * in_dim) <= 60_000
+        k_ref = min(target_dim, max(len(group_stats) + 4, 16))
+        for _it in range(4):
+            next_ref: list[list[float]] = []
+            for w_col in cols[:k_ref]:
+                sb_w, tot_w = _apply_sb_sigma(w_col)
+                rhs = [sb_w[j] + gamma * tot_w[j] for j in range(in_dim)]
+                if use_cg:
+                    # 4 preconditioned CG steps solving (Sw + lam*I) z = rhs
+                    z = [rhs[j] * inv_sw_diag[j] for j in range(in_dim)]
+                    az = _apply_a_reg(z)
+                    r = [rhs[j] - az[j] for j in range(in_dim)]
+                    p = [r[j] * inv_sw_diag[j] for j in range(in_dim)]
+                    rz = sum(r[j] * p[j] for j in range(in_dim))
+                    for _cg in range(4):
+                        if rz <= 1e-12:
+                            break
+                        ap = _apply_a_reg(p)
+                        denom = sum(p[j] * ap[j] for j in range(in_dim))
+                        if denom <= 1e-12:
+                            break
+                        alpha = rz / denom
+                        for j in range(in_dim):
+                            z[j] += alpha * p[j]
+                            r[j] -= alpha * ap[j]
+                        z_new = [r[j] * inv_sw_diag[j] for j in range(in_dim)]
+                        rz_new = sum(r[j] * z_new[j] for j in range(in_dim))
+                        beta = rz_new / max(1e-12, rz)
+                        p = [z_new[j] + beta * p[j] for j in range(in_dim)]
+                        rz = rz_new
+                    _gs_add(next_ref, z)
+                else:
+                    _gs_add(next_ref, [rhs[j] * inv_sw_diag[j] for j in range(in_dim)])
+            for w_tail in cols[k_ref:]:
+                _gs_add(next_ref, w_tail)
+            for j in coord_order:
+                if len(next_ref) >= target_dim:
+                    break
+                e_j = [0.0] * in_dim
+                e_j[j] = 1.0
+                _gs_add(next_ref, e_j)
+            cols = next_ref[:target_dim]
+
+        top_eigs: list[float] = []
+        for w_col in cols[: min(8, len(cols))]:
+            sb_w, tot_w = _apply_sb_sigma(w_col)
+            num = sum(w_col[j] * (sb_w[j] + gamma * tot_w[j]) for j in range(in_dim))
+            den = sum(w_col[j] * (tot_w[j] - sb_w[j] + lam * w_col[j]) for j in range(in_dim))
+            top_eigs.append(round(num / max(1e-9, den), 6))
+
+        proj = [[round(cols[d][i], 6) for d in range(target_dim)] for i in range(in_dim)]
+        return {
+            "method": "rae_kdd2026_py",
+            "in_dim": int(in_dim),
+            "out_dim": int(target_dim),
+            "reg_lambda": float(lam),
+            "total_cov_gamma": float(gamma),
+            "top_eigenvalues": top_eigs,
+            "mean": [round(x, 6) for x in mean],
+            "components": proj,
+        }
+
+    x = np.asarray(vecs, dtype=np.float64)
+    # Row L2 normalize first to ensure cosine space consistency
+    norms = np.linalg.norm(x, axis=1, keepdims=True)
+    norms = np.where(norms > 1e-12, norms, 1.0)
+    x = x / norms
+
+    mean = np.mean(x, axis=0)
+    xc = x - mean
+    n = float(x.shape[0])
+    sigma_total = (xc.T @ xc) / max(1.0, n)
+
+    groups: dict[str, list[int]] = defaultdict(list)
+    for idx, lbl in enumerate(labels):
+        groups[str(lbl or "default")].append(idx)
+
+    sb = np.zeros((in_dim, in_dim), dtype=np.float64)
+    sw = np.zeros((in_dim, in_dim), dtype=np.float64)
+    for idxs in groups.values():
+        xg = xc[idxs]
+        ng = float(len(idxs))
+        mu_g = np.mean(xg, axis=0)
+        sb += ng * np.outer(mu_g, mu_g)
+        if len(idxs) > 1:
+            dg = xg - mu_g
+            sw += dg.T @ dg
+
+    sb = sb / max(1.0, n)
+    sw = sw / max(1.0, n)
+    lam = max(1e-4, float(reg_lambda))
+    gamma = max(0.0, float(total_cov_gamma))
+
+    # Symmetric whitened generalized eigenproblem: A_reg = Sw + lam*I, B = Sb + gamma*Sigma_total
+    a_mat = 0.5 * (sw + sw.T) + lam * np.eye(in_dim, dtype=np.float64)
+    b_mat = 0.5 * (sb + sb.T) + gamma * 0.5 * (sigma_total + sigma_total.T)
+
+    eig_a, vec_a = np.linalg.eigh(a_mat)
+    eig_a = np.maximum(eig_a, lam * 0.5)
+    inv_sqrt_a = (vec_a * (1.0 / np.sqrt(eig_a))) @ vec_a.T
+
+    m_mat = inv_sqrt_a @ b_mat @ inv_sqrt_a
+    m_mat = 0.5 * (m_mat + m_mat.T)
+    eig_m, vec_m = np.linalg.eigh(m_mat)
+    top_idx = np.argsort(eig_m)[::-1][:target_dim]
+    w_raw = inv_sqrt_a @ vec_m[:, top_idx]
+    # QR orthonormalization keeps projection well-conditioned & preserves norm stability
+    w_ortho, _ = np.linalg.qr(w_raw)
+    w_proj = w_ortho[:, :target_dim]
+
+    return {
+        "method": "rae_kdd2026",
+        "in_dim": int(in_dim),
+        "out_dim": int(target_dim),
+        "reg_lambda": float(lam),
+        "total_cov_gamma": float(gamma),
+        "top_eigenvalues": [round(float(eig_m[i]), 6) for i in top_idx[: min(8, len(top_idx))]],
+        "mean": [round(float(v), 6) for v in mean.tolist()],
+        "components": w_proj.astype(np.float32).tolist(),
+    }
+
+
+def apply_rae_projection(vec_or_vecs: list[float] | list[list[float]], rae_model: dict | None) -> list:
+    """Project 768d vector(s) into RAE reduced unit space."""
+    if not rae_model or not rae_model.get("components"):
+        return []
+    is_single = bool(vec_or_vecs) and isinstance(vec_or_vecs[0], (int, float))
+    vecs = [vec_or_vecs] if is_single else list(vec_or_vecs or [])
+    if not vecs:
+        return [] if not is_single else []
+    in_dim = int(rae_model.get("in_dim") or len(vecs[0]))
+    mean = rae_model.get("mean") or [0.0] * in_dim
+    comps = rae_model["components"]
+
+    if np is not None:
+        x = np.asarray(vecs, dtype=np.float64)
+        norms = np.linalg.norm(x, axis=1, keepdims=True)
+        x = x / np.where(norms > 1e-12, norms, 1.0)
+        m = np.asarray(mean, dtype=np.float64)
+        w = np.asarray(comps, dtype=np.float64)
+        proj = (x - m) @ w
+        p_norms = np.linalg.norm(proj, axis=1, keepdims=True)
+        proj = proj / np.where(p_norms > 1e-12, p_norms, 1.0)
+        out = proj.tolist()
+        return out[0] if is_single else out
+
+    out_dim = int(rae_model.get("out_dim") or len(comps[0]))
+    out = []
+    for v in vecs:
+        nrm = math.sqrt(sum(float(x) * float(x) for x in v)) or 1.0
+        xc = [(float(v[j]) / nrm) - float(mean[j]) for j in range(in_dim)]
+        p = [sum(xc[j] * float(comps[j][d]) for j in range(in_dim)) for d in range(out_dim)]
+        pn = math.sqrt(sum(x * x for x in p)) or 1.0
+        out.append([x / pn for x in p])
+    return out[0] if is_single else out
+
+
+def evaluate_rae_vs_mrl_separation(
+    vecs_768: list[list[float]],
+    labels: list[str],
+    out_dim: int = MRL_DIM_256,
+    reg_lambda: float = 0.1,
+    total_cov_gamma: float = 0.35,
+) -> dict:
+    """Measure Fisher/Rayleigh class-separation ratio & cosine margin for RAE vs raw MRL truncation."""
+    if not vecs_768 or len(vecs_768) < 4 or len(vecs_768) != len(labels):
+        return {"valid": False}
+    rae_model = compute_rae_projection(
+        vecs_768, labels, out_dim=out_dim, reg_lambda=reg_lambda, total_cov_gamma=total_cov_gamma
+    )
+    if not rae_model:
+        return {"valid": False}
+
+    mrl_vecs = [slice_mrl256_unit(v)[:out_dim] for v in vecs_768]
+    # Re-normalize MRL slice if out_dim < 256
+    mrl_normed = []
+    for v in mrl_vecs:
+        nrm = math.sqrt(sum(x * x for x in v)) or 1.0
+        mrl_normed.append([x / nrm for x in v])
+    rae_vecs = apply_rae_projection(vecs_768, rae_model)
+
+    def _stats(proj_vecs: list[list[float]]) -> dict:
+        n = len(proj_vecs)
+        d = len(proj_vecs[0])
+        g_map: dict[str, list[int]] = defaultdict(list)
+        for idx, lbl in enumerate(labels):
+            g_map[str(lbl)].append(idx)
+        mu_all = [sum(proj_vecs[i][c] for i in range(n)) / n for c in range(d)]
+        tr_sb = 0.0
+        tr_sw = 0.0
+        for idxs in g_map.values():
+            ng = float(len(idxs))
+            mu_g = [sum(proj_vecs[i][c] for i in idxs) / ng for c in range(d)]
+            tr_sb += ng * sum((mu_g[c] - mu_all[c]) ** 2 for c in range(d))
+            for i in idxs:
+                tr_sw += sum((proj_vecs[i][c] - mu_g[c]) ** 2 for c in range(d))
+        fisher_ratio = (tr_sb / max(1e-9, tr_sw)) if tr_sw > 1e-9 else tr_sb
+
+        intra_sum, intra_cnt = 0.0, 0
+        inter_sum, inter_cnt = 0.0, 0
+        limit_n = min(n, 160)
+        for i in range(limit_n):
+            vi = proj_vecs[i]
+            li = labels[i]
+            for j in range(i + 1, limit_n):
+                vj = proj_vecs[j]
+                cos = sum(vi[c] * vj[c] for c in range(d))
+                if labels[j] == li:
+                    intra_sum += cos
+                    intra_cnt += 1
+                else:
+                    inter_sum += cos
+                    inter_cnt += 1
+        mean_intra = intra_sum / max(1, intra_cnt)
+        mean_inter = inter_sum / max(1, inter_cnt)
+        return {
+            "fisher_ratio": round(fisher_ratio, 6),
+            "mean_intra_cos": round(mean_intra, 6),
+            "mean_inter_cos": round(mean_inter, 6),
+            "cosine_margin": round(mean_intra - mean_inter, 6),
+        }
+
+    mrl_stats = _stats(mrl_normed)
+    rae_stats = _stats(rae_vecs)
+    return {
+        "valid": True,
+        "out_dim": out_dim,
+        "n_samples": len(vecs_768),
+        "n_groups": len(set(labels)),
+        "mrl": mrl_stats,
+        "rae": rae_stats,
+        "fisher_gain": round(rae_stats["fisher_ratio"] / max(1e-9, mrl_stats["fisher_ratio"]), 4),
+        "margin_delta": round(rae_stats["cosine_margin"] - mrl_stats["cosine_margin"], 6),
+    }
+
+
 def compute_muvera_fde_256(vecs_256: list[list[float]], proj_tables=None) -> list[float]:
     """Encode a bag of 256-dim vectors into a unit-norm 1024-dim MUVERA FDE vector."""
     if not vecs_256:

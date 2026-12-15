@@ -4,7 +4,7 @@
 // Zero-dependency ES module usable in both Node.js tests and browser UI.
 
 import { escapeHtml, formatStudyRichText, stripHtmlComments } from "./studio-core.mjs";
-import { detectCrossSourceContradictions, sliceAnchorBlock } from "./search-core.mjs";
+import { detectCrossSourceContradictions, selectDiverseCandidates, sliceAnchorBlock } from "./search-core.mjs";
 import { assessMemoryPoisoningRisk, isSafePreviewImageDataUrl } from "./security-core.mjs";
 import {
   DEFAULT_QBAT_CONFIG,
@@ -73,6 +73,9 @@ function pickPreservedSourceSignals(src = {}) {
   return {
     subject: String(src.subject || "").trim(),
     topicKey: String(src.topicKey || src.topic_key || "").trim(),
+    docType: String(src.docType || src.doc_type || "").trim(),
+    granularity: String(src.granularity || "").trim().toUpperCase(),
+    diversityBucket: String(src.diversityBucket || "").trim(),
     outcome: String(src.outcome || "").trim().toUpperCase(),
     bestFacet: String(src.bestFacet || "").trim(),
     vecReason: String(src.vecReason || "").trim(),
@@ -2340,6 +2343,7 @@ export function parseWorkspaceBackupSnapshot(rawInput) {
 
 export const KB_TOOL_NAMES = [
   "search_kb_hybrid",
+  "grep_kb_corpus",
   "read_topic_mastery",
   "read_pack_section",
   "get_weak_radar_and_clusters",
@@ -2396,6 +2400,45 @@ export function getKbToolDeclarations() {
           },
         },
         required: ["query"],
+      },
+    },
+    {
+      name: "grep_kb_corpus",
+      description:
+        "Direct symbolic/exact corpus grep across shard metadata and markdown packs for exact numbers (Rs.20000, 6.15%, 75%), RBI Sections/Circular years, formulas, question numbers (Q#181), or guarded /regex/ patterns. Enforces SeQureDB policy filtering and registers top matching pack snippets as citable [S#] sources.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          pattern: {
+            type: "STRING",
+            description: "Exact literal, numeric figure, formula, Section/Circular reference, question anchor (e.g. Q#181), or guarded /regex/ to probe directly.",
+          },
+          mode: {
+            type: "STRING",
+            description: "Match mode: auto (default symbolic + numeric normalization), literal, or regex.",
+          },
+          topicKey: {
+            type: "STRING",
+            description: "Optional topic_key to confine direct grep probing.",
+          },
+          subject: {
+            type: "STRING",
+            description: "Optional subject scope: all-study, quant, reasoning, english, general-awareness.",
+          },
+          outcomeFilter: {
+            type: "STRING",
+            description: "Optional outcome filter: BOTTLENECK, SPEED_DRILL, CRUSHED, or WEAK.",
+          },
+          maxPacks: {
+            type: "INTEGER",
+            description: "Maximum markdown packs to scan after zero-network shard probing (1 to 16, default 10).",
+          },
+          maxMatches: {
+            type: "INTEGER",
+            description: "Maximum ranked hits to return (1 to 25, default 12).",
+          },
+        },
+        required: ["pattern"],
       },
     },
     {
@@ -2677,7 +2720,7 @@ export function buildToolInstructionsSection(role = "worker", opts = {}) {
 
   const lines = [
     "### 5-Layer Knowledge Base, Persistent Cloud VM, Workspace & Web Tools",
-    "- You have live read/search tools over the workspace 5-layer KB (`search_kb_hybrid`, `read_topic_mastery`, `read_pack_section`, `get_weak_radar_and_clusters`).",
+    "- You have live read/search tools over the workspace 5-layer KB (`search_kb_hybrid`, `grep_kb_corpus`, `read_topic_mastery`, `read_pack_section`, `get_weak_radar_and_clusters`). Use `grep_kb_corpus` whenever verifying exact figures, percentages, RBI Circulars, Section numbers, formulas, or Q# references.",
     "- Whenever pre-loaded [S#] sources are incomplete, too brief, or you need exact rules/examples from another pack or L1 Topic Mastery, call the relevant KB tool BEFORE answering instead of guessing.",
     "- For multi-step quantitative math, statistics, ratios, probability, or data analysis, call `wasm_run_python` or `wasm_run_js` (executes automatically inside the Cloud VM workspace or Tier-0 browser sandbox) instead of mental arithmetic.",
     "- You have persistent Cloud Workspace `/workspace` tools (`vm_list_files`, `vm_read_file`, `vm_write_file`, `vm_edit_file`, `vm_exec`) that save scripts, notes, datasets, and reports across turns and autonomous routines even when tabs are closed.",
@@ -3727,18 +3770,26 @@ export function selectTargetCandidatesForWindow(candidates = [], budget = {}) {
   const getScore = c => Number(c?.rrf || c?.score || c?.bm || c?.chamfer || 0);
   const topScore = getScore(list[0]);
 
-  const kept = [];
-  for (let i = 0; i < list.length && kept.length < maxPacks; i++) {
+  const eligible = [];
+  for (let i = 0; i < list.length; i++) {
     const c = list[i];
-    if (i === 0 || c?.llmVerified || minRel <= 0 || topScore <= 0) {
-      kept.push(c);
-      continue;
-    }
-    if (getScore(c) >= topScore * minRel) {
-      kept.push(c);
+    if (i === 0 || c?.llmVerified || minRel <= 0 || topScore <= 0 || getScore(c) >= topScore * minRel) {
+      eligible.push(c);
     }
   }
-  return kept;
+  if (!eligible.length) return [];
+
+  if (eligible.length <= 2 || budget.diverse === false) {
+    return eligible.slice(0, maxPacks);
+  }
+
+  return selectDiverseCandidates(eligible, {
+    maxSelect: maxPacks,
+    lambda: Number.isFinite(Number(budget.diversityLambda)) ? Number(budget.diversityLambda) : 0.74,
+    minRelevanceRatio: minRel > 0 ? minRel : 0.35,
+    preserveTop1: true,
+    allowSameBaseDocSiblings: false,
+  });
 }
 
 export function createDynamicRetrievalController({

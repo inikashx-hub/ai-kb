@@ -4,12 +4,20 @@
 import {
   getBaseDocumentKey,
   getCandidateChapterKey,
+  matchesSearchPredicates,
   mergeCoherentUnitTexts,
+  normalizeCommaNumsJs,
+  normalizeSearchPredicates,
   runHybridSearchPipeline,
   sliceAnchorBlock,
 } from "./search-core.mjs";
 import { DEFAULT_QBAT_CONFIG, normalizeQbatConfig } from "./qbat-core.mjs";
 import { mergeToolSources } from "./project-core.mjs";
+import {
+  evaluateKbItemPolicy,
+  normalizeKbPolicyContext,
+  sanitizeKbExcerptForContext,
+} from "./security-core.mjs";
 
 function resolveToolQbatConfig(args = {}, ctx = {}, adapters = {}) {
   if (
@@ -44,8 +52,277 @@ export function extractRelPathFromUrl(rawUrl = "", b2BaseUrl = "") {
   return "";
 }
 
+function resolveToolPolicyContext(args = {}, ctx = {}, adapters = {}) {
+  if (args?.policy === false || ctx?.policy === false || adapters?.policy === false) {
+    return normalizeKbPolicyContext(false);
+  }
+  const merged = {
+    ...(adapters?.policy && typeof adapters.policy === "object" ? adapters.policy : {}),
+    ...(ctx?.policy && typeof ctx.policy === "object" ? ctx.policy : {}),
+    ...(args?.policy && typeof args.policy === "object" ? args.policy : {}),
+  };
+  if (!merged.tenantId && !merged.workspaceId) {
+    const tid = ctx?.tenantId || ctx?.workspaceId || adapters?.tenantId || adapters?.workspaceId || "";
+    if (tid) merged.tenantId = String(tid).trim();
+  }
+  if (args?.clearance && !merged.clearance && !merged.maxSensitivity) {
+    merged.clearance = String(args.clearance).trim();
+  }
+  return normalizeKbPolicyContext(merged);
+}
+
+const REGEX_REDOS_HAZARD_RE = /\((?:[^()\\]|\\.)*[+*?{][^()]*\)\s*[+*?{]|\\[1-9]|\(\?[<=!]/;
+
+function escapeRegExpLiteral(str = "") {
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildFlexibleLiteralRegexSource(pattern = "") {
+  const tokens = String(pattern || "").trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return "";
+  return tokens
+    .map((tok) => {
+      const qMatch = tok.match(/^q#?(\d+)$/i);
+      if (qMatch) {
+        return `(?:q#?\\s*)?\\b${qMatch[1]}(?=[.):,\\s]|$)`;
+      }
+      const numNormalized = normalizeCommaNumsJs(tok);
+      if (/^(?:rs\.?|inr|\$)?\d[\d.,]*%?$/i.test(numNormalized)) {
+        const cleanNum = numNormalized.replace(/^rs\.?\s*/i, "");
+        const hasRs = /^rs\.?/i.test(numNormalized);
+        const digits = cleanNum.replace(/[^\d.]/g, "");
+        if (digits && !digits.includes(".")) {
+          const commaAware = digits.split("").join(",?");
+          const suffix = cleanNum.endsWith("%") ? "(?:\\s*%|\\s+percent\\b)" : "";
+          return hasRs ? `(?:rs\\.?\\s*)?${commaAware}${suffix}` : `${commaAware}${suffix}`;
+        }
+        return escapeRegExpLiteral(tok).replace(/\\ /g, "\\s+");
+      }
+      return escapeRegExpLiteral(tok);
+    })
+    .join("[\\s\\-:/.]*");
+}
+
+/**
+ * Compile a ReDoS-guarded exact/symbolic/regex matcher for direct corpus grep.
+ * Supports /regex/, literal substring mode, or auto symbolic mode (Rs/percentage/Section/Q#).
+ */
+export function buildSymbolicProbeMatcher(rawPattern = "", { mode = "auto", caseSensitive = false } = {}) {
+  const input = String(rawPattern || "").trim();
+  if (!input) {
+    return {
+      valid: false,
+      pattern: "",
+      mode: "empty",
+      regexFallbackReason: "",
+      tokens: [],
+      scoreText: () => ({ matched: false, exactPhrase: false, score: 0, matchedTokens: 0, preview: "" }),
+    };
+  }
+
+  let effectiveMode = String(mode || "auto").trim().toLowerCase();
+  let regexSrc = input;
+  let regexFlags = caseSensitive ? "" : "i";
+  let regexFallbackReason = "";
+
+  const slashRegex = input.match(/^\/(.+)\/([gimsuvy]{0,4})$/);
+  if (effectiveMode === "auto" && slashRegex) {
+    effectiveMode = "regex";
+    regexSrc = slashRegex[1];
+    const cleanFlags = slashRegex[2].replace(/[gy]/g, "");
+    regexFlags = caseSensitive ? cleanFlags.replace(/i/g, "") : (cleanFlags.includes("i") ? cleanFlags : `${cleanFlags}i`);
+  }
+
+  if (effectiveMode === "regex") {
+    if (regexSrc.length > 160) {
+      regexFallbackReason = "Pattern exceeded 160-char regex limit; fell back to literal match";
+      effectiveMode = "literal";
+    } else if (REGEX_REDOS_HAZARD_RE.test(regexSrc)) {
+      regexFallbackReason = "Rejected nested-quantifier/lookaround regex for ReDoS safety; fell back to literal match";
+      effectiveMode = "literal";
+    } else {
+      try {
+        const compiled = new RegExp(regexSrc, regexFlags);
+        return {
+          valid: true,
+          pattern: input,
+          mode: "regex",
+          regexFallbackReason: "",
+          tokens: [],
+          scoreText: (txt = "") => {
+            const s = String(txt || "");
+            if (!s) return { matched: false, exactPhrase: false, score: 0, matchedTokens: 0, preview: "" };
+            compiled.lastIndex = 0;
+            const m = compiled.exec(s);
+            if (!m) return { matched: false, exactPhrase: false, score: 0, matchedTokens: 0, preview: "" };
+            return {
+              matched: true,
+              exactPhrase: true,
+              score: 12,
+              matchedTokens: 1,
+              offset: m.index,
+              preview: m[0].slice(0, 120),
+            };
+          },
+        };
+      } catch {
+        regexFallbackReason = "Invalid regex syntax; fell back to literal match";
+        effectiveMode = "literal";
+      }
+    }
+  }
+
+  const normalizedInput = normalizeCommaNumsJs(input);
+  const literalNeedle = caseSensitive ? input : input.toLowerCase();
+  const normNeedle = caseSensitive ? normalizedInput : normalizedInput.toLowerCase();
+
+  let flexRegex = null;
+  if (effectiveMode === "auto" || effectiveMode === "numeric") {
+    try {
+      const src = buildFlexibleLiteralRegexSource(input);
+      if (src && src.length <= 320) {
+        flexRegex = new RegExp(src, caseSensitive ? "" : "i");
+      }
+    } catch {
+      flexRegex = null;
+    }
+  }
+
+  const anchorTokens = effectiveMode === "literal"
+    ? []
+    : Array.from(
+        new Set(
+          normalizedInput
+            .split(/[^a-zA-Z0-9.%]+/)
+            .map((t) => (caseSensitive ? t.trim() : t.trim().toLowerCase()))
+            .filter((t) => t.length >= 2 || /\d/.test(t))
+        )
+      ).slice(0, 10);
+
+  return {
+    valid: true,
+    pattern: input,
+    mode: effectiveMode === "literal" ? "literal" : (effectiveMode === "numeric" ? "numeric" : "auto"),
+    regexFallbackReason,
+    tokens: anchorTokens,
+    scoreText: (txt = "") => {
+      const raw = String(txt || "");
+      if (!raw) return { matched: false, exactPhrase: false, score: 0, matchedTokens: 0, preview: "" };
+      const hay = caseSensitive ? raw : raw.toLowerCase();
+      const idx = hay.indexOf(literalNeedle);
+      if (idx !== -1) {
+        return {
+          matched: true,
+          exactPhrase: true,
+          score: 14,
+          matchedTokens: Math.max(1, anchorTokens.length),
+          offset: idx,
+          preview: raw.slice(idx, idx + literalNeedle.length),
+        };
+      }
+      const hayNorm = caseSensitive ? normalizeCommaNumsJs(raw) : normalizeCommaNumsJs(raw).toLowerCase();
+      const idxNorm = hayNorm.indexOf(normNeedle);
+      if (idxNorm !== -1) {
+        return {
+          matched: true,
+          exactPhrase: true,
+          score: 12,
+          matchedTokens: Math.max(1, anchorTokens.length),
+          offset: idxNorm,
+          preview: input,
+        };
+      }
+      if (flexRegex) {
+        const fm = flexRegex.exec(raw);
+        if (fm) {
+          return {
+            matched: true,
+            exactPhrase: true,
+            score: 11,
+            matchedTokens: Math.max(1, anchorTokens.length),
+            offset: fm.index,
+            preview: fm[0].slice(0, 120),
+          };
+        }
+      }
+      if (anchorTokens.length >= 2) {
+        let hits = 0;
+        let firstIdx = -1;
+        for (const tok of anchorTokens) {
+          const ti = hayNorm.indexOf(tok);
+          if (ti !== -1) {
+            hits += 1;
+            if (firstIdx === -1 || ti < firstIdx) firstIdx = ti;
+          }
+        }
+        const minNeeded = anchorTokens.length <= 2 ? anchorTokens.length : Math.ceil(anchorTokens.length * 0.75);
+        if (hits >= minNeeded) {
+          return {
+            matched: true,
+            exactPhrase: false,
+            score: 4 + (hits / anchorTokens.length) * 5,
+            matchedTokens: hits,
+            offset: Math.max(0, firstIdx),
+            preview: anchorTokens.filter((t) => hayNorm.includes(t)).join(" "),
+          };
+        }
+      }
+      return { matched: false, exactPhrase: false, score: 0, matchedTokens: 0, preview: "" };
+    },
+  };
+}
+
+/**
+ * Scan raw markdown text line-by-line with bounded context extraction.
+ */
+export function probeMarkdownCorpusMatches(
+  markdown = "",
+  matcher,
+  { maxHits = 4, contextLines = 1, maxSnippetChars = 420 } = {}
+) {
+  if (!markdown || !matcher?.valid) return [];
+  const lines = String(markdown).slice(0, 450_000).replace(/\r\n/g, "\n").split("\n");
+  const limitLines = Math.min(lines.length, 4500);
+  const rawHits = [];
+
+  for (let i = 0; i < limitLines; i++) {
+    const ln = lines[i];
+    if (!ln || ln.length < 2) continue;
+    const res = matcher.scoreText(ln);
+    if (!res.matched) continue;
+    rawHits.push({ lineIdx: i, lineNumber: i + 1, ...res });
+  }
+
+  if (!rawHits.length) return [];
+  rawHits.sort((a, b) => Number(b.exactPhrase) - Number(a.exactPhrase) || b.score - a.score || a.lineNumber - b.lineNumber);
+
+  const picked = [];
+  const usedRanges = [];
+  for (const h of rawHits) {
+    if (picked.length >= maxHits) break;
+    if (usedRanges.some(([s, e]) => h.lineIdx >= s && h.lineIdx <= e)) continue;
+    const start = Math.max(0, h.lineIdx - contextLines);
+    const end = Math.min(lines.length - 1, h.lineIdx + contextLines);
+    usedRanges.push([start, end]);
+    const snippet = lines
+      .slice(start, end + 1)
+      .join("\n")
+      .trim()
+      .slice(0, maxSnippetChars);
+    picked.push({
+      lineNumber: h.lineNumber,
+      exactPhrase: h.exactPhrase,
+      score: Number(h.score.toFixed(2)),
+      matchedText: h.preview || lines[h.lineIdx].trim().slice(0, 120),
+      snippet,
+    });
+  }
+  return picked;
+}
+
 export function getKbToolLayerHint(name = "") {
   if (name === "search_kb_hybrid") return "Stage-1/2/3 Hybrid";
+  if (name === "grep_kb_corpus") return "Direct Corpus Grep";
   if (name === "read_topic_mastery") return "L1 Precache";
   if (name === "read_pack_section") return "CDU + Pack";
   if (name === "get_weak_radar_and_clusters") return "Semantic + Radar";
@@ -214,6 +491,7 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
     const recencyBoost = args?.recencyBoost;
     const recencyHalfLifeDays = args?.recencyHalfLifeDays;
     const referenceDate = args?.referenceDate;
+    const policy = resolveToolPolicyContext(args, ctx, adapters);
     const hasExplicitTopK = Number.isFinite(Number(args?.topK)) && Number(args.topK) > 0;
     const requestedTopK = hasExplicitTopK ? Math.max(1, Math.min(8, Number(args.topK))) : 5;
     const qbatConfig = resolveToolQbatConfig(args, ctx, adapters);
@@ -237,6 +515,7 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         recencyBoost,
         recencyHalfLifeDays,
         referenceDate,
+        policy,
         minTopics: 5,
         maxTopics: 12,
         maxHopTopics: 3,
@@ -301,6 +580,9 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       partRange: u.partRange,
       partCount: u.partCount,
       urls: u.urls,
+      docType: u.docType || u.it?.doc_type || "",
+      granularity: u.granularity || u.it?.granularity || "",
+      diversityBucket: u.diversityBucket || "",
       bestFacet: u.bestFacet || "",
       vecReason: u.vecReason || "",
       outcome: u.outcome || "",
@@ -322,6 +604,9 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       subject: c.it?.subject || "",
       topicKey: c.it?.topic_key || "",
       category: getPackCategoryLabel(c.it?.kind),
+      docType: c.docType || c.it?.doc_type || "",
+      granularity: c.granularity || c.it?.granularity || "",
+      diversityBucket: c.diversityBucket || "",
       outcome: c.it?.outcome || "",
       date: c.it?.date || "",
       score: Number((c.rrf || c.bm || c.chamfer || 0).toFixed(4)),
@@ -344,7 +629,11 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       hooks: (c.it?.hooks || []).slice(0, 4),
       archetypes: (c.it?.archetypes || []).slice(0, 4),
       matchedQuestions: (c.matchedQs || []).slice(0, 3).map((mq) => mq.q),
-      summary: String(c.it?.summary || "").slice(0, 260),
+      summary: sanitizeKbExcerptForContext(String(c.it?.summary || "").slice(0, 260), {
+        sourceKind: "kb_summary",
+        sourceName: c.it?.title || "Study Unit",
+        maxChars: 300,
+      }).text,
     }));
 
     return {
@@ -357,7 +646,10 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         dateFrom,
         dateTo,
         recencyDays,
+        policyStats: out.policyStats || null,
         predicatePushdown: out.predicatePushdown || null,
+        hierarchyPrior: out.hierarchyPrior || null,
+        diversityStats: out.diversityStats || null,
         effectiveTopK,
         totalScanned: out.totalScanned,
         graphExpandedShards: out.graphTopicSet.size + out.graphGenSet.size,
@@ -384,6 +676,357 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
     };
   }
 
+  if (name === "grep_kb_corpus") {
+    if (signal?.aborted) {
+      throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+    }
+    const pattern = String(args?.pattern || args?.query || "").trim();
+    const mode = String(args?.mode || "auto").trim().toLowerCase() || "auto";
+    const caseSensitive = Boolean(args?.caseSensitive);
+    const topicKeyFilter = String(args?.topicKey || ctx?.topicScope || "").trim();
+    const subject = String(args?.subject || "all-study").trim() || "all-study";
+    const subjectFilter = args?.subjectFilter ?? (args?.subject ? args.subject : null);
+    const outcomeFilter = String(args?.outcomeFilter || "").trim();
+    const scanPacks = args?.scanPacks !== false;
+    const maxPacks = Math.max(1, Math.min(16, Number(args?.maxPacks) || 10));
+    const maxMatches = Math.max(1, Math.min(25, Number(args?.maxMatches) || 12));
+    const policy = resolveToolPolicyContext(args, ctx, adapters);
+
+    if (!pattern) {
+      return {
+        toolResult: { found: false, pattern: "", matches: [], error: "pattern is required for grep_kb_corpus" },
+        addedSources: [],
+        summary: "Missing grep pattern",
+        layerLabel: "Direct Corpus Grep",
+        durationMs: Date.now() - t0,
+      };
+    }
+
+    const matcher = buildSymbolicProbeMatcher(pattern, { mode, caseSensitive });
+    const grepPredicates = normalizeSearchPredicates({
+      query: pattern,
+      outcomeFilter,
+      subjectFilter,
+      activeSearchSubj: subject,
+      includeMisc: subject === "all" || subject === "miscellaneous",
+      policy,
+    });
+
+    const shardsSeen = new Set();
+    const allShards = [];
+    const pushShard = (sh) => {
+      if (!sh || typeof sh !== "object" || !Array.isArray(sh.items)) return;
+      if (shardsSeen.has(sh)) return;
+      shardsSeen.add(sh);
+      allShards.push(sh);
+    };
+
+    if (typeof adapters.getLoadedShards === "function") {
+      for (const sh of adapters.getLoadedShards() || []) pushShard(sh);
+    }
+    if (typeof adapters.loadShardsForLookup === "function") {
+      const extra = await adapters.loadShardsForLookup(topicKeyFilter || pattern, { signal });
+      if (signal?.aborted) throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+      for (const sh of extra || []) pushShard(sh);
+    }
+
+    const seenItemKeys = new Set();
+    const eligibleItems = [];
+    let policyBlockedCount = 0;
+    const policyBlockedByCode = {};
+    let predicateSkippedCount = 0;
+
+    for (const sh of allShards) {
+      if (policy.enforced) {
+        const sv = evaluateKbItemPolicy(sh, policy, { isShardMeta: true });
+        if (!sv.allowed) {
+          policyBlockedCount += Array.isArray(sh.items) ? sh.items.length : 1;
+          policyBlockedByCode[sv.code] = (policyBlockedByCode[sv.code] || 0) + 1;
+          continue;
+        }
+      }
+      for (const it of sh.items || []) {
+        if (!it || typeof it !== "object") continue;
+        const itemKey = String(it.url || `${it.doc_id || ""}#${it.part_idx || 0}`);
+        if (itemKey && seenItemKeys.has(itemKey)) continue;
+        if (itemKey) seenItemKeys.add(itemKey);
+
+        if (policy.enforced) {
+          const pv = evaluateKbItemPolicy(it, policy);
+          if (!pv.allowed) {
+            policyBlockedCount += 1;
+            policyBlockedByCode[pv.code] = (policyBlockedByCode[pv.code] || 0) + 1;
+            continue;
+          }
+        }
+        if (topicKeyFilter && String(it.topic_key || "").trim() !== topicKeyFilter) {
+          predicateSkippedCount += 1;
+          continue;
+        }
+        if (!matchesSearchPredicates(it, grepPredicates)) {
+          predicateSkippedCount += 1;
+          continue;
+        }
+        eligibleItems.push(it);
+      }
+    }
+
+    const matchesByUrl = new Map();
+    const recordMetaMatch = (it, score, exactPhrase, matchedLines, summarySnippet) => {
+      const urlKey = String(it.url || it.doc_id || it.title || `meta-${matchesByUrl.size}`);
+      const relPath = extractRel(it.url || "");
+      const prev = matchesByUrl.get(urlKey);
+      const entry = {
+        id: it.url || `${it.doc_id || "grep"}#${it.part_idx || 0}`,
+        docId: it.doc_id || it.url || "",
+        url: /^https?:\/\//i.test(it.url || "") ? it.url : "",
+        relPath,
+        title: it.title || it.session || "Study Unit",
+        subject: it.subject || "",
+        topicKey: it.topic_key || "",
+        category: getPackCategoryLabel(it.kind),
+        outcome: String(it.outcome || "").toUpperCase(),
+        date: it.date || "",
+        sourceType: "shard_meta",
+        exactPhrase: Boolean(exactPhrase),
+        score: Number(score.toFixed(2)),
+        matchedLines: matchedLines.slice(0, 4),
+        snippet: summarySnippet,
+        citeKey: "",
+      };
+      if (!prev || entry.score > prev.score) {
+        matchesByUrl.set(urlKey, entry);
+      }
+    };
+
+    // Phase A: Probe in-memory shard metadata fields (titles, Qs, hooks, numbers, summaries)
+    for (const it of eligibleItems) {
+      const candidates = [
+        { label: "title", text: String(it.title || "") },
+        ...((Array.isArray(it.questions) ? it.questions : []).map((q) => ({ label: "question", text: String(q || "") }))),
+        ...((Array.isArray(it.hooks) ? it.hooks : []).map((h) => ({ label: "hook", text: String(h || "") }))),
+        ...((Array.isArray(it.numbers) ? it.numbers : []).length
+          ? [{ label: "numbers", text: it.numbers.join(" ") }]
+          : []),
+        ...((Array.isArray(it.sections) ? it.sections : []).map((s) => ({ label: "section", text: String(s || "") }))),
+        { label: "summary", text: String(it.summary || "") },
+      ];
+      let bestScore = 0;
+      let anyExact = false;
+      const lineHits = [];
+      for (const field of candidates) {
+        if (!field.text) continue;
+        const m = matcher.scoreText(field.text);
+        if (!m.matched) continue;
+        const fieldBoost = field.label === "question" ? 2.5 : field.label === "title" || field.label === "hook" ? 1.5 : 0;
+        const sc = m.score + fieldBoost;
+        if (sc > bestScore) bestScore = sc;
+        if (m.exactPhrase) anyExact = true;
+        lineHits.push({
+          field: field.label,
+          exactPhrase: m.exactPhrase,
+          score: Number(sc.toFixed(2)),
+          text: field.text.slice(0, 260),
+        });
+      }
+      if (lineHits.length) {
+        lineHits.sort((a, b) => Number(b.exactPhrase) - Number(a.exactPhrase) || b.score - a.score);
+        const rawSnippet = lineHits.slice(0, 3).map((lh) => `[${lh.field}] ${lh.text}`).join("\n");
+        const cleanSnippet = sanitizeKbExcerptForContext(rawSnippet, {
+          sourceKind: "kb_grep_meta",
+          sourceName: it.title || "Shard",
+          maxChars: 900,
+        }).text;
+        recordMetaMatch(it, bestScore, anyExact, lineHits, cleanSnippet);
+      }
+    }
+
+    // Phase B: Direct bounded markdown pack scan (exact formulas, tables, lines omitted from Q previews)
+    let packsScanned = 0;
+    let packErrors = 0;
+    const packCandidates = [];
+    if (scanPacks && typeof adapters.loadPackText === "function") {
+      const rankedItems = [...eligibleItems].sort((a, b) => {
+        const ka = matchesByUrl.has(String(a.url || a.doc_id || a.title)) ? matchesByUrl.get(String(a.url || a.doc_id || a.title)).score : 0;
+        const kb = matchesByUrl.has(String(b.url || b.doc_id || b.title)) ? matchesByUrl.get(String(b.url || b.doc_id || b.title)).score : 0;
+        if (kb !== ka) return kb - ka;
+        const ta = topicKeyFilter && a.topic_key === topicKeyFilter ? 1 : 0;
+        const tb = topicKeyFilter && b.topic_key === topicKeyFilter ? 1 : 0;
+        if (tb !== ta) return tb - ta;
+        const weakA = a.outcome === "BOTTLENECK" || a.outcome === "SPEED_DRILL" ? 1 : 0;
+        const weakB = b.outcome === "BOTTLENECK" || b.outcome === "SPEED_DRILL" ? 1 : 0;
+        if (weakB !== weakA) return weakB - weakA;
+        return (Array.isArray(b.questions) ? b.questions.length : 0) - (Array.isArray(a.questions) ? a.questions.length : 0);
+      });
+
+      const seenPackUrls = new Set();
+      for (const it of rankedItems) {
+        if (packCandidates.length >= maxPacks) break;
+        const u = String(it.url || "").trim();
+        if (!u || seenPackUrls.has(u)) continue;
+        seenPackUrls.add(u);
+        packCandidates.push({ item: it, url: u });
+      }
+
+      if (topicKeyFilter && typeof adapters.getTopics === "function" && packCandidates.length < maxPacks) {
+        const topics = (await adapters.getTopics(signal)) || [];
+        const tMeta = topics.find((t) => t?.topic_key === topicKeyFilter);
+        if (tMeta && (!policy.enforced || evaluateKbItemPolicy(tMeta, policy, { isShardMeta: true }).allowed)) {
+          const l1Url = tMeta.l1_url || tMeta.l1_rel_path || "";
+          if (l1Url && !seenPackUrls.has(l1Url)) {
+            seenPackUrls.add(l1Url);
+            packCandidates.unshift({
+              item: {
+                url: l1Url,
+                doc_id: `l1-${tMeta.topic_key}`,
+                topic_key: tMeta.topic_key,
+                subject: tMeta.subject || "",
+                kind: "topic_rollup",
+                title: `L1 Mastery: ${tMeta.title}`,
+              },
+              url: l1Url,
+            });
+            if (packCandidates.length > maxPacks) packCandidates.pop();
+          }
+        }
+      }
+
+      const BATCH_SIZE = 4;
+      for (let i = 0; i < packCandidates.length; i += BATCH_SIZE) {
+        if (signal?.aborted) throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+        const slice = packCandidates.slice(i, i + BATCH_SIZE);
+        const texts = await Promise.all(
+          slice.map(async (pc) => {
+            try {
+              const md = await adapters.loadPackText(pc.url, { signal });
+              return { pc, md: md || "" };
+            } catch (err) {
+              if (err?.name === "AbortError" || signal?.aborted) throw err;
+              packErrors += 1;
+              return { pc, md: "" };
+            }
+          })
+        );
+        for (const { pc, md } of texts) {
+          if (!md) continue;
+          packsScanned += 1;
+          const packHits = probeMarkdownCorpusMatches(md, matcher, { maxHits: 4, contextLines: 1 });
+          if (!packHits.length) continue;
+          const topHit = packHits[0];
+          const urlKey = String(pc.item.url || pc.url);
+          const relPath = extractRel(pc.url);
+          const combinedSnippet = packHits
+            .map((h) => `[L${h.lineNumber}] ${h.snippet}`)
+            .join("\n---\n")
+            .slice(0, 1400);
+          const sanitized = sanitizeKbExcerptForContext(combinedSnippet, {
+            sourceKind: "kb_grep_pack",
+            sourceName: pc.item.title || relPath || "Pack",
+            maxChars: 1500,
+          });
+          const existingMeta = matchesByUrl.get(urlKey);
+          const mergedLines = [
+            ...packHits.map((h) => ({
+              field: `line:${h.lineNumber}`,
+              lineNumber: h.lineNumber,
+              exactPhrase: h.exactPhrase,
+              score: h.score,
+              text: h.matchedText,
+            })),
+            ...(existingMeta?.matchedLines || []),
+          ].slice(0, 5);
+          matchesByUrl.set(urlKey, {
+            id: pc.item.url || `${pc.item.doc_id || "pack"}#${pc.item.part_idx || 0}`,
+            docId: pc.item.doc_id || pc.item.url || "",
+            url: /^https?:\/\//i.test(pc.url) ? pc.url : "",
+            relPath,
+            title: pc.item.title || pc.item.session || "Study Pack",
+            subject: pc.item.subject || "",
+            topicKey: pc.item.topic_key || "",
+            category: getPackCategoryLabel(pc.item.kind),
+            outcome: String(pc.item.outcome || "").toUpperCase(),
+            date: pc.item.date || "",
+            sourceType: "pack_grep",
+            exactPhrase: Boolean(topHit.exactPhrase || existingMeta?.exactPhrase),
+            score: Number((topHit.score + (existingMeta ? 2 : 0) + 3).toFixed(2)),
+            matchedLines: mergedLines,
+            snippet: sanitized.text,
+            sanitizedFlagged: sanitized.flagged,
+            citeKey: "",
+          });
+        }
+      }
+    }
+
+    const sortedMatches = Array.from(matchesByUrl.values())
+      .sort(
+        (a, b) =>
+          Number(b.exactPhrase) - Number(a.exactPhrase) ||
+          b.score - a.score ||
+          (b.sourceType === "pack_grep" ? 1 : 0) - (a.sourceType === "pack_grep" ? 1 : 0)
+      )
+      .slice(0, maxMatches);
+
+    const toCite = sortedMatches.slice(0, 4).filter((m) => String(m.snippet || "").trim());
+    let addedSources = [];
+    if (toCite.length) {
+      const merged = mergeToolSources(
+        existingSources,
+        toCite.map((m) => ({
+          id: `tool-grep-${m.relPath || m.id}`,
+          title: `Grep Hit: ${m.title}`,
+          category: m.category || "Direct Grep",
+          url: m.url || "",
+          relPath: m.relPath || "",
+          outcome: m.outcome || "",
+          topicKey: m.topicKey || "",
+          subject: m.subject || "",
+          text: m.snippet,
+        }))
+      );
+      ctx.citedSources = merged.allSources;
+      addedSources = merged.addedSources;
+      for (const m of sortedMatches) {
+        const hitSrc =
+          merged.allSources.find(
+            (s) =>
+              (m.relPath && s.relPath === m.relPath) ||
+              (m.url && s.url === m.url) ||
+              s.id === `tool-grep-${m.relPath || m.id}`
+          ) || null;
+        if (hitSrc?.citeKey) m.citeKey = hitSrc.citeKey;
+      }
+    }
+
+    return {
+      toolResult: {
+        found: sortedMatches.length > 0,
+        pattern,
+        modeUsed: matcher.mode,
+        ...(matcher.regexFallbackReason ? { regexFallbackReason: matcher.regexFallbackReason } : {}),
+        topicKey: topicKeyFilter,
+        subject,
+        outcomeFilter,
+        itemsScanned: eligibleItems.length,
+        packsScanned,
+        packErrors,
+        predicateSkippedCount,
+        policyStats: {
+          enforced: policy.enforced,
+          maxSensitivity: policy.maxSensitivity,
+          tenantId: policy.tenantId,
+          blockedCount: policyBlockedCount,
+          blockedByCode: policyBlockedByCode,
+        },
+        matches: sortedMatches,
+      },
+      addedSources,
+      summary: `${sortedMatches.length} exact grep hit${sortedMatches.length === 1 ? "" : "s"} across ${packsScanned} pack${packsScanned === 1 ? "" : "s"}`,
+      layerLabel: "Direct Corpus Grep",
+      durationMs: Date.now() - t0,
+    };
+  }
+
   if (name === "read_topic_mastery") {
     const topicKey = String(args?.topicKey || "").trim();
     const topics = (await adapters.getTopics?.(signal)) || [];
@@ -401,15 +1044,36 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         toolResult: {
           found: false,
           requestedTopicKey: topicKey,
-          availableTopics: topics.slice(0, 25).map((t) => ({
-            topic_key: t.topic_key,
-            title: t.title,
-            subject: t.subject,
-          })),
+          availableTopics: topics
+            .filter((t) => evaluateKbItemPolicy(t, resolveToolPolicyContext(args, ctx, adapters), { isShardMeta: true }).allowed)
+            .slice(0, 25)
+            .map((t) => ({
+              topic_key: t.topic_key,
+              title: t.title,
+              subject: t.subject,
+            })),
         },
         addedSources: [],
         summary: topicKey ? `Topic "${topicKey}" not found` : `Listed ${topics.length} KB topics`,
         layerLabel: "L1 Catalog",
+        durationMs: Date.now() - t0,
+      };
+    }
+
+    const masteryPolicy = resolveToolPolicyContext(args, ctx, adapters);
+    const masteryVerdict = evaluateKbItemPolicy(matched, masteryPolicy, { isShardMeta: true });
+    if (!masteryVerdict.allowed) {
+      return {
+        toolResult: {
+          found: false,
+          policyBlocked: true,
+          policyCode: masteryVerdict.code,
+          topicKey: matched.topic_key,
+          error: masteryVerdict.reason,
+        },
+        addedSources: [],
+        summary: `Policy blocked L1 Mastery: ${matched.title}`,
+        layerLabel: "SeQureDB Policy",
         durationMs: Date.now() - t0,
       };
     }
@@ -442,10 +1106,16 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         : 8500;
 
     const masteryQuery = String(args?.query || "").trim();
-    const excerpt =
+    const rawExcerpt =
       masteryQuery && md.length > masteryMaxChars
         ? sliceAnchorBlock(md, masteryQuery, masteryMaxChars)
         : md.slice(0, masteryMaxChars);
+    const sanitizedMastery = sanitizeKbExcerptForContext(rawExcerpt, {
+      sourceKind: "kb_mastery",
+      sourceName: matched.title || matched.topic_key,
+      maxChars: masteryMaxChars + 600,
+    });
+    const excerpt = sanitizedMastery.text;
 
     const merged = mergeToolSources(existingSources, [
       {
@@ -471,6 +1141,7 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         chars: excerpt.length,
         maxCharsBudget: masteryMaxChars,
         qbatTier: qbatInfo?.tierLabel || "",
+        sanitizedFlagged: sanitizedMastery.flagged,
         content: excerpt,
       },
       addedSources: merged.addedSources,
@@ -544,6 +1215,26 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       }
     }
 
+    const packPolicy = resolveToolPolicyContext(args, ctx, adapters);
+    if (matchedItem && packPolicy.enforced) {
+      const packVerdict = evaluateKbItemPolicy(matchedItem, packPolicy);
+      if (!packVerdict.allowed) {
+        return {
+          toolResult: {
+            found: false,
+            policyBlocked: true,
+            policyCode: packVerdict.code,
+            urlOrDocId,
+            error: packVerdict.reason,
+          },
+          addedSources: [],
+          summary: `Policy blocked pack: ${matchedItem.title || urlOrDocId.slice(0, 32)}`,
+          layerLabel: "SeQureDB Policy",
+          durationMs: Date.now() - t0,
+        };
+      }
+    }
+
     const resolvedUrl = matchedItem?.url || urlOrDocId;
     const primaryMd = await adapters.loadPackText(resolvedUrl, { signal });
     if (!primaryMd) {
@@ -561,12 +1252,15 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
     }
 
     const allowSiblings = args?.includeSiblings !== false;
-    const siblingCandidates =
+    const rawSiblings =
       allowSiblings && matchedItem && matchedShard?.items?.length
         ? findAdjacentShardParts(matchedShard.items, matchedItem, 1)
         : matchedItem
         ? [matchedItem]
         : [];
+    const siblingCandidates = packPolicy.enforced
+      ? rawSiblings.filter((part) => evaluateKbItemPolicy(part, packPolicy).allowed)
+      : rawSiblings;
 
     let excerpt = "";
     let isCoherentUnit = false;
@@ -604,6 +1298,13 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
     if (!excerpt) {
       excerpt = sliceAnchorBlock(primaryMd, query, maxChars);
     }
+
+    const sanitizedPack = sanitizeKbExcerptForContext(excerpt, {
+      sourceKind: "kb_pack",
+      sourceName: matchedItem?.title || extractRel(resolvedUrl) || "Study Pack",
+      maxChars: maxChars + 600,
+    });
+    excerpt = sanitizedPack.text;
 
     const relPath = extractRel(resolvedUrl);
     const rawTitle =
@@ -679,6 +1380,7 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         chars: excerpt.length,
         maxCharsBudget: maxChars,
         qbatTier: qbatInfo?.tierLabel || "",
+        sanitizedFlagged: sanitizedPack.flagged,
         excerpt,
       },
       addedSources: merged.addedSources,

@@ -1001,5 +1001,275 @@ export function evaluateSafeMcpLookahead({
   };
 }
 
+// ---------------------------------------------------------------------------
+// SeQureDB KB Policy Filtering & Context Excerpt Sanitization
+// ---------------------------------------------------------------------------
 
+const KB_SENSITIVITY_RANKS = {
+  public: 0,
+  open: 0,
+  internal: 1,
+  study: 1,
+  standard: 1,
+  confidential: 2,
+  private: 2,
+  restricted: 3,
+  secret: 4,
+};
 
+function normalizeSensitivityRank(raw = '', fallbackRank = 1) {
+  const key = String(raw || '').trim().toLowerCase();
+  if (!key) return fallbackRank;
+  return key in KB_SENSITIVITY_RANKS ? KB_SENSITIVITY_RANKS[key] : fallbackRank;
+}
+
+function normalizeStringSet(rawList) {
+  if (!rawList) return null;
+  const arr = rawList instanceof Set
+    ? Array.from(rawList)
+    : Array.isArray(rawList)
+      ? rawList
+      : typeof rawList === 'string'
+        ? rawList.split(',')
+        : [];
+  const clean = arr.map(v => String(v || '').trim().toLowerCase()).filter(Boolean);
+  return clean.length ? new Set(clean) : null;
+}
+
+/**
+ * Normalize a SeQureDB KB retrieval policy context.
+ * Enforces baseline quarantine, restriction, clearance, and tenant isolation by default.
+ */
+export function normalizeKbPolicyContext(policy = null) {
+  if (policy === false || policy?.enforced === false) {
+    return {
+      enforced: false,
+      allowQuarantined: true,
+      allowRestricted: true,
+      maxSensitivity: 'secret',
+      maxSensitivityRank: KB_SENSITIVITY_RANKS.secret,
+      tenantId: '',
+      allowedSubjects: null,
+      deniedSubjects: null,
+      allowedTopics: null,
+      deniedTopics: null,
+      allowedExams: null,
+      sanitizeExcerpts: true,
+      hasExplicitScopeRules: false,
+    };
+  }
+  const src = policy && typeof policy === 'object' ? policy : {};
+  if (src._normalizedKbPolicy) return src;
+
+  const rawMaxSens = String(src.maxSensitivity ?? src.clearance ?? 'internal').trim().toLowerCase() || 'internal';
+  const maxSensitivityRank = normalizeSensitivityRank(rawMaxSens, KB_SENSITIVITY_RANKS.internal);
+  const tenantId = String(src.tenantId ?? src.workspaceId ?? '').trim();
+  const allowedSubjects = normalizeStringSet(src.allowedSubjects);
+  const deniedSubjects = normalizeStringSet(src.deniedSubjects);
+  const allowedTopics = normalizeStringSet(src.allowedTopics);
+  const deniedTopics = normalizeStringSet(src.deniedTopics);
+  const allowedExams = normalizeStringSet(src.allowedExams);
+  const allowQuarantined = Boolean(src.allowQuarantined);
+  const allowRestricted = Boolean(src.allowRestricted);
+  const sanitizeExcerpts = src.sanitizeExcerpts !== false;
+
+  const hasExplicitScopeRules = Boolean(
+    tenantId ||
+    allowedSubjects ||
+    deniedSubjects ||
+    allowedTopics ||
+    deniedTopics ||
+    allowedExams ||
+    rawMaxSens !== 'internal'
+  );
+
+  return {
+    _normalizedKbPolicy: true,
+    enforced: true,
+    allowQuarantined,
+    allowRestricted,
+    maxSensitivity: rawMaxSens,
+    maxSensitivityRank,
+    tenantId,
+    allowedSubjects,
+    deniedSubjects,
+    allowedTopics,
+    deniedTopics,
+    allowedExams,
+    sanitizeExcerpts,
+    hasExplicitScopeRules,
+  };
+}
+
+/**
+ * SeQureDB policy check for a single KB item, shard summary, FDE entry, or topic entry.
+ * Evaluates taint/quarantine status, restriction flags, sensitivity/clearance rank,
+ * multi-tenant isolation, and subject/topic ACLs prior to vector/lexical scoring.
+ */
+export function evaluateKbItemPolicy(target, policy = null, { isShardMeta = false } = {}) {
+  const ctx = normalizeKbPolicyContext(policy);
+  if (!ctx.enforced) {
+    return { allowed: true, code: 'policy_disabled', reason: '' };
+  }
+  if (!target || typeof target !== 'object') {
+    return { allowed: false, code: 'invalid_target', reason: 'Missing target metadata' };
+  }
+
+  // 1. Taint / Quarantine status
+  const rawTaint = String(target.taint_status ?? target.taintStatus ?? '').trim().toLowerCase();
+  if (
+    !ctx.allowQuarantined &&
+    (target.quarantined === true ||
+      target.tainted === true ||
+      (rawTaint && rawTaint !== 'approved' && rawTaint !== 'clean' && rawTaint !== 'verified'))
+  ) {
+    return {
+      allowed: false,
+      code: 'taint_quarantined',
+      reason: `Blocked by SeQureDB taint policy (${rawTaint || 'quarantined'})`,
+    };
+  }
+
+  // 2. Access policy / explicit restriction flags
+  const rawAccess = String(
+    target.policy_status ?? target.access_policy ?? target.policyStatus ?? ''
+  ).trim().toLowerCase();
+  if (
+    !ctx.allowRestricted &&
+    (target.restricted === true ||
+      rawAccess === 'restricted' ||
+      rawAccess === 'denied' ||
+      rawAccess === 'blocked' ||
+      rawAccess === 'private')
+  ) {
+    return {
+      allowed: false,
+      code: 'restricted_policy',
+      reason: `Blocked by SeQureDB access policy (${rawAccess || 'restricted'})`,
+    };
+  }
+
+  // 3. Sensitivity / classification / clearance rank
+  const rawSens = isShardMeta
+    ? (target.min_sensitivity ?? target.sensitivity ?? target.classification ?? '')
+    : (target.sensitivity ?? target.classification ?? target.clearance ?? '');
+  if (rawSens) {
+    const itemRank = normalizeSensitivityRank(rawSens, KB_SENSITIVITY_RANKS.internal);
+    if (itemRank > ctx.maxSensitivityRank) {
+      return {
+        allowed: false,
+        code: 'clearance_exceeded',
+        reason: `Item classification "${String(rawSens).trim()}" exceeds clearance "${ctx.maxSensitivity}"`,
+      };
+    }
+  }
+
+  // 4. Tenant / workspace isolation (shared/untagged corpus items remain accessible across workspaces)
+  const itemTenant = String(
+    target.tenant_id ?? target.tenantId ?? target.workspace_id ?? target.workspaceId ?? ''
+  ).trim();
+  if (itemTenant && itemTenant !== '*' && itemTenant !== 'shared' && itemTenant !== 'public') {
+    if (!ctx.tenantId || ctx.tenantId !== itemTenant) {
+      return {
+        allowed: false,
+        code: 'tenant_mismatch',
+        reason: `Item belongs to another tenant scope (${itemTenant})`,
+      };
+    }
+  }
+
+  // 5. Topic ACLs
+  const topicKey = String(target.topic_key ?? target.topicKey ?? '').trim().toLowerCase();
+  if (topicKey) {
+    if (ctx.deniedTopics && ctx.deniedTopics.has(topicKey)) {
+      return { allowed: false, code: 'denied_topic', reason: `Topic "${topicKey}" is denied by policy` };
+    }
+    if (ctx.allowedTopics && !ctx.allowedTopics.has(topicKey)) {
+      return { allowed: false, code: 'topic_not_allowed', reason: `Topic "${topicKey}" is outside allowed scope` };
+    }
+  }
+
+  // 6. Subject ACLs
+  const subj = String(target.subject || '').trim().toLowerCase();
+  const srcSubj = String(target.source_subject || '').trim().toLowerCase();
+  const shardSubjects = isShardMeta && Array.isArray(target.subjects)
+    ? target.subjects.map(s => String(s || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+
+  if (ctx.deniedSubjects) {
+    if (shardSubjects.length) {
+      if (shardSubjects.every(s => ctx.deniedSubjects.has(s))) {
+        return { allowed: false, code: 'denied_subject', reason: `Shard subjects denied by policy` };
+      }
+    } else if ((subj && ctx.deniedSubjects.has(subj)) || (srcSubj && ctx.deniedSubjects.has(srcSubj))) {
+      return { allowed: false, code: 'denied_subject', reason: `Subject "${subj || srcSubj}" denied by policy` };
+    }
+  }
+
+  if (ctx.allowedSubjects) {
+    if (shardSubjects.length) {
+      if (!shardSubjects.some(s => ctx.allowedSubjects.has(s))) {
+        return { allowed: false, code: 'subject_not_allowed', reason: 'Shard subjects outside allowed scope' };
+      }
+    } else if (subj || srcSubj) {
+      const ok = (subj && ctx.allowedSubjects.has(subj)) || (srcSubj && ctx.allowedSubjects.has(srcSubj));
+      if (!ok) {
+        return { allowed: false, code: 'subject_not_allowed', reason: `Subject "${subj || srcSubj}" outside allowed scope` };
+      }
+    }
+  }
+
+  // 7. Exam ACLs
+  if (ctx.allowedExams) {
+    const exam = String(target.exam || '').trim().toLowerCase();
+    if (exam && !ctx.allowedExams.has(exam)) {
+      return { allowed: false, code: 'exam_not_allowed', reason: `Exam "${exam}" outside allowed scope` };
+    }
+  }
+
+  return { allowed: true, code: 'allow', reason: '' };
+}
+
+/**
+ * Filter a list of KB shard/catalog items through SeQureDB policy enforcement and return telemetry.
+ */
+export function filterKbItemsByPolicy(items = [], policy = null, { isShardMeta = false } = {}) {
+  const ctx = normalizeKbPolicyContext(policy);
+  const list = Array.isArray(items) ? items : [];
+  if (!ctx.enforced) {
+    return { allowedItems: list, blockedCount: 0, blockedByCode: {} };
+  }
+  const allowedItems = [];
+  let blockedCount = 0;
+  const blockedByCode = {};
+  for (const item of list) {
+    const verdict = evaluateKbItemPolicy(item, ctx, { isShardMeta });
+    if (verdict.allowed) {
+      allowedItems.push(item);
+    } else {
+      blockedCount += 1;
+      blockedByCode[verdict.code] = (blockedByCode[verdict.code] || 0) + 1;
+    }
+  }
+  return { allowedItems, blockedCount, blockedByCode };
+}
+
+/**
+ * Sanitize retrieved KB markdown/grep excerpts against embedded instruction spoofing or
+ * invisible bidi/control characters, keeping clean study content unencumbered while wrapping flagged risks.
+ */
+export function sanitizeKbExcerptForContext(
+  rawText = '',
+  { sourceKind = 'kb_pack', sourceName = '', maxChars = 9000 } = {}
+) {
+  const scan = scanAndSanitizeInboundContent(rawText, { sourceKind, sourceName, maxChars });
+  return {
+    text: scan.flagged ? scan.wrappedText : scan.text,
+    rawCleanedText: scan.text,
+    flagged: scan.flagged,
+    risk: scan.risk,
+    reasons: scan.reasons,
+    tagsNeutralized: scan.tagsNeutralized,
+    hiddenCharsStripped: scan.hiddenCharsStripped,
+  };
+}

@@ -732,6 +732,7 @@ function readAllowedKbFile(relPath) {
 
 function getKbToolLayerHint(name) {
   if (name === 'search_kb_hybrid') return 'BM25F + RRF';
+  if (name === 'grep_kb_corpus') return 'Direct Corpus Grep';
   if (name === 'read_topic_mastery') return 'L1 Precache';
   if (name === 'read_pack_section') return 'Local + B2 Pack';
   if (name === 'get_weak_radar_and_clusters') return 'Semantic + Radar';
@@ -7303,6 +7304,70 @@ app.post('/api/project/pack', async (req, res) => {
   } catch (err) {
     if (clientClosed || res.writableEnded || err?.name === 'AbortError') return;
     return res.status(500).json({ error: String(err?.message || 'Pack read failed') });
+  }
+});
+
+app.post('/api/project/grep', async (req, res) => {
+  const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+  if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+  const body = req.body || {};
+  const pattern = String(body.pattern || '').trim().slice(0, 160);
+  if (!pattern) {
+    return res.status(400).json({ error: 'pattern is required for corpus grep' });
+  }
+
+  const mode = ['literal', 'numeric', 'regex'].includes(String(body.mode || '').toLowerCase())
+    ? String(body.mode).toLowerCase()
+    : 'literal';
+  const topicKey = String(body.topicKey || '').trim().slice(0, 120);
+  const subject = String(body.subject || '').trim().slice(0, 60);
+  const outcomeFilter = String(body.outcomeFilter || '').trim().slice(0, 40);
+  const maxPacks = Math.max(1, Math.min(16, Number(body.maxPacks) || 6));
+  const maxMatches = Math.max(1, Math.min(50, Number(body.maxMatches) || 12));
+
+  const ac = new AbortController();
+  let clientClosed = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      ac.abort();
+    }
+  });
+
+  try {
+    const toolCtx = {
+      rootDir: __dirname,
+      workspaceId: tenant.workspaceId,
+      policy: body.policy && typeof body.policy === 'object' ? body.policy : { tenantId: tenant.workspaceId },
+      abortSignal: ac.signal,
+      citedSources: [],
+    };
+
+    const out = await executeServerKbTool(
+      'grep_kb_corpus',
+      {
+        pattern,
+        mode,
+        ...(topicKey ? { topicKey } : {}),
+        ...(subject ? { subject } : {}),
+        ...(outcomeFilter ? { outcomeFilter } : {}),
+        maxPacks,
+        maxMatches,
+      },
+      toolCtx
+    );
+
+    if (clientClosed || res.writableEnded) return;
+    return res.json({
+      ok: true,
+      layerLabel: out.layerLabel,
+      durationMs: out.durationMs,
+      ...out.toolResult,
+      citedSources: toolCtx.citedSources || [],
+    });
+  } catch (err) {
+    if (clientClosed || res.writableEnded || err?.name === 'AbortError') return;
+    return res.status(500).json({ error: String(err?.message || 'Corpus grep failed') });
   }
 });
 

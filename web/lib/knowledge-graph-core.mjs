@@ -6,6 +6,39 @@
 
 import { assessMemoryPoisoningRisk } from './security-core.mjs';
 import { makeThreadUid } from './project-core.mjs';
+import {
+  RABITQ_ROT_SEED,
+  SEARCH_STOPWORDS,
+  SYNONYMS,
+  binarySignCosEstimate,
+  decodeBinarySignWords,
+  decodeInt8B64,
+  dotFloat,
+  encodeBinarySignB64,
+  packBinarySignWords,
+  simpleStem,
+  splitLexWords,
+} from './search-core.mjs';
+
+export const KG_EPISODE_VEC_DIM = 256;
+
+const KG_SEMANTIC_SYNONYMS = {
+  ...SYNONYMS,
+  alligation: ['weighted', 'average', 'mixture', 'ratio', 'proportion'],
+  weighted: ['alligation', 'average', 'mixture', 'mean'],
+  mixture: ['alligation', 'ratio', 'solution', 'concentration'],
+  miscalculation: ['calculation', 'arithmetic', 'error', 'mistake'],
+  calculation: ['arithmetic', 'compute', 'miscalculation', 'numeric'],
+  inversion: ['reversal', 'flipped', 'swap', 'error', 'mistake'],
+  syllogism: ['venn', 'possibility', 'conclusion', 'statement'],
+  seating: ['arrangement', 'puzzle', 'direction', 'linear', 'circular'],
+  percentage: ['percent', 'pct', 'fraction', 'ratio'],
+  fraction: ['percentage', 'ratio', 'decimal', 'proportion'],
+  repo: ['rbi', 'monetary', 'mpc', 'policy', 'interest'],
+  inflation: ['cpi', 'wpi', 'rbi', 'monetary', 'price'],
+  adjective: ['comparative', 'superlative', 'grammar', 'error'],
+  preposition: ['grammar', 'usage', 'collocation', 'error'],
+};
 
 export const KG_ENTITY_TYPES = [
   'topic',
@@ -67,6 +100,134 @@ function cleanText(raw = '', maxLen = 240) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLen);
+}
+
+function fnv1a32(str = '', seed = 0x811c9dc5) {
+  let h = seed >>> 0;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function normalizeUnit256(vec) {
+  if (!vec || !vec.length) return null;
+  const out = new Float32Array(KG_EPISODE_VEC_DIM);
+  const copyLen = Math.min(KG_EPISODE_VEC_DIM, vec.length);
+  let nSq = 0;
+  for (let i = 0; i < copyLen; i += 1) {
+    const val = Number(vec[i]);
+    const clean = Number.isFinite(val) ? val : 0;
+    out[i] = clean;
+    nSq += clean * clean;
+  }
+  if (nSq <= 1e-12) return null;
+  const invNrm = 1 / Math.sqrt(nSq);
+  for (let i = 0; i < KG_EPISODE_VEC_DIM; i += 1) {
+    out[i] *= invNrm;
+  }
+  return out;
+}
+
+export function encodeInt8B64(vec) {
+  const unit = normalizeUnit256(vec);
+  if (!unit) return { b64: '', scale: 0, dim: KG_EPISODE_VEC_DIM };
+  let maxAbs = 0;
+  for (let i = 0; i < KG_EPISODE_VEC_DIM; i += 1) {
+    const a = Math.abs(unit[i]);
+    if (a > maxAbs) maxAbs = a;
+  }
+  const scale = maxAbs > 1e-12 ? maxAbs / 127 : 1e-6;
+  let bin = '';
+  for (let i = 0; i < KG_EPISODE_VEC_DIM; i += 1) {
+    const q = Math.max(-127, Math.min(127, Math.round(unit[i] / scale)));
+    bin += String.fromCharCode(q < 0 ? q + 256 : q);
+  }
+  return {
+    b64: btoa(bin),
+    scale: Number(scale.toPrecision(7)),
+    dim: KG_EPISODE_VEC_DIM,
+  };
+}
+
+function stemEpisodeToken(tok = '') {
+  let s = simpleStem(tok);
+  if (s.length >= 7) {
+    if (s.endsWith('ation')) s = s.slice(0, -5);
+    else if (s.endsWith('ition')) s = s.slice(0, -5);
+    else if (s.endsWith('ment')) s = s.slice(0, -4);
+    else if (s.endsWith('ness')) s = s.slice(0, -4);
+    else if (s.endsWith('able')) s = s.slice(0, -4);
+    else if (s.endsWith('tion')) s = s.slice(0, -4);
+    else if (s.endsWith('sion')) s = s.slice(0, -4);
+  }
+  if (s.startsWith('mis') && s.length >= 7) {
+    return [s, s.slice(3)];
+  }
+  return [s];
+}
+
+export function computeLocalEpisodeEmbedding256(text = '') {
+  const clean = cleanText(text, 1200).toLowerCase();
+  if (!clean) return new Float32Array(KG_EPISODE_VEC_DIM);
+  const rawTokens = splitLexWords(clean).filter(
+    w => !SEARCH_STOPWORDS.has(w) && (w.length >= 2 || /\d/.test(w))
+  );
+  if (!rawTokens.length) return new Float32Array(KG_EPISODE_VEC_DIM);
+
+  const vec = new Float32Array(KG_EPISODE_VEC_DIM);
+  const addFeature = (feat, weight = 1.0) => {
+    if (!feat || !weight) return;
+    const h1 = fnv1a32(feat, 0x811c9dc5);
+    const h2 = fnv1a32(feat, 0x9e3779b1);
+    const idx1 = h1 & (KG_EPISODE_VEC_DIM - 1);
+    const idx2 = h2 & (KG_EPISODE_VEC_DIM - 1);
+    const s1 = (h1 & 0x100) ? 1 : -1;
+    const s2 = (h2 & 0x100) ? 1 : -1;
+    vec[idx1] += s1 * weight;
+    vec[idx2] += s2 * weight * 0.7;
+  };
+
+  const stems = [];
+  for (const tok of rawTokens) {
+    addFeature(`t:${tok}`, 1.0);
+    const roots = stemEpisodeToken(tok);
+    for (const r of roots) {
+      addFeature(`s:${r}`, 1.25);
+      stems.push(r);
+    }
+    const syns = KG_SEMANTIC_SYNONYMS[tok] || (roots[0] && KG_SEMANTIC_SYNONYMS[roots[0]]);
+    if (Array.isArray(syns)) {
+      for (const syn of syns) {
+        addFeature(`t:${syn}`, 0.72);
+        for (const sr of stemEpisodeToken(syn)) {
+          addFeature(`s:${sr}`, 0.85);
+        }
+      }
+    }
+    const padded = `#${tok}#`;
+    for (let i = 0; i <= padded.length - 4; i += 1) {
+      addFeature(`g4:${padded.slice(i, i + 4)}`, 0.35);
+    }
+  }
+
+  for (let i = 0; i + 1 < stems.length; i += 1) {
+    addFeature(`bg:${stems[i]}_${stems[i + 1]}`, 0.85);
+  }
+
+  return normalizeUnit256(vec) || new Float32Array(KG_EPISODE_VEC_DIM);
+}
+
+export function quantizeEpisodeVec256(vec) {
+  const unit = normalizeUnit256(vec);
+  if (!unit) {
+    return { unit: null, vecB1: '', vecI8: '', vecScale: 0, vecDim: KG_EPISODE_VEC_DIM };
+  }
+  const b1Words = packBinarySignWords(unit, { rotate: true, seed: RABITQ_ROT_SEED });
+  const vecB1 = encodeBinarySignB64(b1Words);
+  const { b64: vecI8, scale: vecScale, dim: vecDim } = encodeInt8B64(unit);
+  return { unit, vecB1, vecI8, vecScale, vecDim };
 }
 
 export function makeEntityKey(type = 'concept', name = '') {
@@ -134,6 +295,7 @@ export function normalizeKgEpisode(raw = {}, nowMs = Date.now()) {
   const sourceKind = KG_SOURCE_KINDS.includes(String(src.sourceKind || '').trim().toLowerCase())
     ? String(src.sourceKind).trim().toLowerCase()
     : 'chat';
+  const title = cleanText(src.title || '', 120);
   const summary = cleanText(src.summary || src.text || '', 360);
   if (summary.length < 4) return null;
   const taintStatus = src.taintStatus === 'quarantined' ? 'quarantined' : 'approved';
@@ -144,18 +306,50 @@ export function normalizeKgEpisode(raw = {}, nowMs = Date.now()) {
   const salience = Number.isFinite(salienceRaw) ? Number(Math.max(0.1, Math.min(1.0, salienceRaw)).toFixed(3)) : 0.7;
   const sourceRef = cleanText(src.sourceRef || '', 120);
   const contentHash = String(src.contentHash || createKgHash(`${sourceKind}:${sourceRef}:${summary.toLowerCase()}`)).slice(0, 64);
+
+  const rawDenseVec = src.vec || src.embedding || null;
+  let vecB1 = typeof src.vecB1 === 'string' ? src.vecB1 : '';
+  let vecI8 = typeof src.vecI8 === 'string' ? src.vecI8 : '';
+  let vecScale = Number(src.vecScale || 0);
+  let vecKind = src.vecKind === 'dense' ? 'dense' : 'local';
+  let vecDim = Number(src.vecDim || KG_EPISODE_VEC_DIM) || KG_EPISODE_VEC_DIM;
+
+  if (rawDenseVec && rawDenseVec.length >= 16) {
+    const qv = quantizeEpisodeVec256(rawDenseVec);
+    if (qv.vecB1 && qv.vecI8) {
+      vecB1 = qv.vecB1;
+      vecI8 = qv.vecI8;
+      vecScale = qv.vecScale;
+      vecKind = src.vecKind === 'local' ? 'local' : 'dense';
+      vecDim = qv.vecDim;
+    }
+  } else if (!vecB1 || !vecI8 || !(vecScale > 0)) {
+    const localVec = computeLocalEpisodeEmbedding256(`${title} ${summary} ${entityKeys.join(' ')}`);
+    const qv = quantizeEpisodeVec256(localVec);
+    vecB1 = qv.vecB1;
+    vecI8 = qv.vecI8;
+    vecScale = qv.vecScale;
+    vecKind = 'local';
+    vecDim = qv.vecDim;
+  }
+
   return {
     id: String(src.id || `ep-${contentHash.slice(-10)}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
     contentHash,
     sourceKind,
     sourceRef,
-    title: cleanText(src.title || '', 120),
+    title,
     summary,
     entityKeys,
     salience,
     taintStatus,
     taintedReason: cleanText(src.taintedReason || '', 180),
     occurredAtMs: Math.max(0, Number(src.occurredAtMs) || nowMs),
+    vecB1,
+    vecI8,
+    vecScale,
+    vecKind,
+    vecDim,
   };
 }
 
@@ -591,9 +785,58 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
         salience REAL NOT NULL DEFAULT 0.7,
         taint_status TEXT NOT NULL DEFAULT 'approved',
         tainted_reason TEXT NOT NULL DEFAULT '',
-        occurred_at_ms INTEGER NOT NULL
+        occurred_at_ms INTEGER NOT NULL,
+        vec_b1 TEXT NOT NULL DEFAULT '',
+        vec_i8 TEXT NOT NULL DEFAULT '',
+        vec_scale REAL NOT NULL DEFAULT 0,
+        vec_kind TEXT NOT NULL DEFAULT 'local',
+        vec_dim INTEGER NOT NULL DEFAULT 256
       );
     `);
+
+    // Idempotent schema migration for pre-existing SQLite databases
+    let colNames = [];
+    try {
+      colNames = sql.all('PRAGMA table_info(kg_episodes)').map(c => String(c?.name || '').toLowerCase());
+    } catch {}
+    const colSet = new Set(colNames);
+    const migrations = [
+      ['vec_b1', "ALTER TABLE kg_episodes ADD COLUMN vec_b1 TEXT NOT NULL DEFAULT ''"],
+      ['vec_i8', "ALTER TABLE kg_episodes ADD COLUMN vec_i8 TEXT NOT NULL DEFAULT ''"],
+      ['vec_scale', 'ALTER TABLE kg_episodes ADD COLUMN vec_scale REAL NOT NULL DEFAULT 0'],
+      ['vec_kind', "ALTER TABLE kg_episodes ADD COLUMN vec_kind TEXT NOT NULL DEFAULT 'local'"],
+      ['vec_dim', 'ALTER TABLE kg_episodes ADD COLUMN vec_dim INTEGER NOT NULL DEFAULT 256'],
+    ];
+    for (const [col, ddl] of migrations) {
+      if (!colSet.has(col)) {
+        try { sql.exec(ddl); } catch {}
+      }
+    }
+
+    // Backfill unvectorized legacy episodes so historical rows immediately gain vector search
+    try {
+      const legacyRows = sql.all(
+        "SELECT episode_id, title, summary, entity_keys_json FROM kg_episodes WHERE vec_b1 = '' OR vec_i8 = '' LIMIT 200"
+      );
+      for (const r of legacyRows) {
+        let eKeys = [];
+        try { eKeys = JSON.parse(r.entity_keys_json || '[]'); } catch {}
+        const qv = quantizeEpisodeVec256(
+          computeLocalEpisodeEmbedding256(`${r.title || ''} ${r.summary || ''} ${eKeys.join(' ')}`)
+        );
+        if (qv.vecB1 && qv.vecI8) {
+          sql.run(
+            "UPDATE kg_episodes SET vec_b1 = ?, vec_i8 = ?, vec_scale = ?, vec_kind = 'local', vec_dim = ? WHERE episode_id = ?",
+            qv.vecB1,
+            qv.vecI8,
+            qv.vecScale,
+            qv.vecDim,
+            r.episode_id
+          );
+        }
+      }
+    } catch {}
+
     schemaReady = true;
   };
 
@@ -702,17 +945,38 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     for (const rawEp of Array.isArray(episodes) ? episodes : []) {
       const ep = normalizeKgEpisode(rawEp, nowMs);
       if (!ep) continue;
-      const existing = sql.get('SELECT episode_id, taint_status FROM kg_episodes WHERE content_hash = ?', ep.contentHash);
+      const existing = sql.get('SELECT episode_id, taint_status, vec_kind, vec_b1 FROM kg_episodes WHERE content_hash = ?', ep.contentHash);
       if (existing) {
-        sql.run('UPDATE kg_episodes SET occurred_at_ms = ?, salience = MAX(salience, ?) WHERE episode_id = ?', ep.occurredAtMs, ep.salience, existing.episode_id);
+        const upgradeVec = Boolean(
+          ep.vecB1 && ep.vecI8 && (
+            !existing.vec_b1 ||
+            (ep.vecKind === 'dense' && existing.vec_kind !== 'dense')
+          )
+        );
+        if (upgradeVec) {
+          sql.run(
+            'UPDATE kg_episodes SET occurred_at_ms = ?, salience = MAX(salience, ?), vec_b1 = ?, vec_i8 = ?, vec_scale = ?, vec_kind = ?, vec_dim = ? WHERE episode_id = ?',
+            ep.occurredAtMs,
+            ep.salience,
+            ep.vecB1,
+            ep.vecI8,
+            ep.vecScale,
+            ep.vecKind,
+            ep.vecDim,
+            existing.episode_id
+          );
+        } else {
+          sql.run('UPDATE kg_episodes SET occurred_at_ms = ?, salience = MAX(salience, ?) WHERE episode_id = ?', ep.occurredAtMs, ep.salience, existing.episode_id);
+        }
         continue;
       }
       const id = ep.id || makeUid('ep');
       sql.run(
         `INSERT INTO kg_episodes (
           episode_id, content_hash, source_kind, source_ref, title, summary,
-          entity_keys_json, salience, taint_status, tainted_reason, occurred_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          entity_keys_json, salience, taint_status, tainted_reason, occurred_at_ms,
+          vec_b1, vec_i8, vec_scale, vec_kind, vec_dim
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         ep.contentHash,
         ep.sourceKind,
@@ -723,7 +987,12 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
         ep.salience,
         ep.taintStatus,
         ep.taintedReason,
-        ep.occurredAtMs
+        ep.occurredAtMs,
+        ep.vecB1,
+        ep.vecI8,
+        ep.vecScale,
+        ep.vecKind,
+        ep.vecDim
       );
       episodeUpserts += 1;
       if (ep.taintStatus === 'quarantined') quarantinedAdded += 1;
@@ -732,20 +1001,51 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     return { entityUpserts, edgeUpserts, episodeUpserts, quarantinedAdded };
   };
 
+  const updateEpisodeEmbedding = ({
+    episodeId = '',
+    vec = null,
+    vecKind = 'dense',
+    nowMs = Date.now(),
+  } = {}) => {
+    ensureSchema();
+    const id = String(episodeId || '').trim();
+    if (!id) return { ok: false, error: 'episodeId is required' };
+    const existing = sql.get('SELECT episode_id FROM kg_episodes WHERE episode_id = ?', id);
+    if (!existing) return { ok: false, error: 'Episode not found' };
+    const qv = quantizeEpisodeVec256(vec);
+    if (!qv.vecB1 || !qv.vecI8) return { ok: false, error: 'Invalid embedding vector' };
+    const kind = vecKind === 'local' ? 'local' : 'dense';
+    sql.run(
+      'UPDATE kg_episodes SET vec_b1 = ?, vec_i8 = ?, vec_scale = ?, vec_kind = ?, vec_dim = ?, occurred_at_ms = MAX(occurred_at_ms, ?) WHERE episode_id = ?',
+      qv.vecB1,
+      qv.vecI8,
+      qv.vecScale,
+      kind,
+      qv.vecDim,
+      Number(nowMs) || Date.now(),
+      id
+    );
+    return { ok: true, episodeId: id, vecKind: kind, vecDim: qv.vecDim };
+  };
+
   const queryRelevantGraphContext = ({
     query = '',
     topicScope = '',
+    queryVec = null,
     sourceKind = 'all',
     limitEntities = 10,
     limitEpisodes = 10,
     includeQuarantined = false,
+    b1PruneThreshold = 0.08,
+    nowMs = Date.now(),
   } = {}) => {
     ensureSchema();
-    const tokens = cleanText(`${query} ${topicScope}`, 200)
+    const queryText = cleanText(`${query} ${topicScope}`, 400);
+    const tokens = queryText
       .toLowerCase()
       .split(/[^a-z0-9]+/)
       .filter(t => t.length >= 2)
-      .slice(0, 12);
+      .slice(0, 14);
 
     const rawEntities = sql.all('SELECT * FROM kg_entities ORDER BY salience DESC, last_seen_ms DESC LIMIT 120');
     const scoredEntities = rawEntities
@@ -768,18 +1068,61 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
       .sort((a, b) => b.score - a.score)
       .slice(0, limitEntities);
 
+    // SeQureDB pre-filter enforcement: exclude quarantined episodes before vector similarity scoring
     const rawEpisodes = includeQuarantined
-      ? sql.all('SELECT * FROM kg_episodes ORDER BY occurred_at_ms DESC LIMIT 160')
-      : sql.all("SELECT * FROM kg_episodes WHERE taint_status = 'approved' ORDER BY occurred_at_ms DESC LIMIT 160");
+      ? sql.all('SELECT * FROM kg_episodes ORDER BY occurred_at_ms DESC LIMIT 240')
+      : sql.all("SELECT * FROM kg_episodes WHERE taint_status = 'approved' ORDER BY occurred_at_ms DESC LIMIT 240");
 
-    const scoredEpisodes = rawEpisodes
-      .filter(r => sourceKind === 'all' || r.source_kind === sourceKind)
+    const localQVec = queryText ? computeLocalEpisodeEmbedding256(queryText) : null;
+    const localQB1 = localQVec ? packBinarySignWords(localQVec, { rotate: true, seed: RABITQ_ROT_SEED }) : null;
+    const denseQVec = (queryVec && queryVec.length >= 16) ? normalizeUnit256(queryVec) : null;
+    const denseQB1 = denseQVec ? packBinarySignWords(denseQVec, { rotate: true, seed: RABITQ_ROT_SEED }) : null;
+    const topEntKeys = new Set(scoredEntities.slice(0, 6).map(e => e.key));
+
+    const filteredEpisodes = rawEpisodes.filter(r => sourceKind === 'all' || r.source_kind === sourceKind);
+    let tierBRefined = 0;
+    let prunedByB1 = 0;
+
+    const scoredEpisodes = filteredEpisodes
       .map(r => {
         let entityKeys = [];
         try { entityKeys = JSON.parse(r.entity_keys_json || '[]'); } catch {}
         const hay = `${r.title} ${r.summary} ${entityKeys.join(' ')}`.toLowerCase();
         const hits = tokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
-        const score = Number(r.salience || 0.6) + hits * 0.4;
+
+        const rowKind = r.vec_kind === 'dense' ? 'dense' : 'local';
+        const epDim = Number(r.vec_dim || KG_EPISODE_VEC_DIM) || KG_EPISODE_VEC_DIM;
+        const activeQVec = rowKind === 'dense' ? denseQVec : localQVec;
+        const activeQB1 = rowKind === 'dense' ? denseQB1 : localQB1;
+
+        let b1Score = 0;
+        let vecScore = 0;
+        if (activeQVec && activeQB1) {
+          const epB1 = r.vec_b1 ? decodeBinarySignWords(r.vec_b1) : null;
+          if (epB1) {
+            b1Score = binarySignCosEstimate(activeQB1, epB1, epDim);
+          }
+          const passTierA = hits > 0 || !epB1 || b1Score >= b1PruneThreshold;
+          if (passTierA && r.vec_i8 && Number(r.vec_scale) > 0) {
+            const epFloat = decodeInt8B64(r.vec_i8, Number(r.vec_scale));
+            vecScore = Math.max(0, dotFloat(activeQVec, epFloat));
+            tierBRefined += 1;
+          } else if (!passTierA) {
+            prunedByB1 += 1;
+          }
+        }
+
+        const ageDays = Math.max(0, (nowMs - Number(r.occurred_at_ms || nowMs)) / 86_400_000);
+        const recencyBoost = 0.08 * Math.exp(-ageDays / 30);
+        const entOverlap = entityKeys.reduce((acc, k) => acc + (topEntKeys.has(k) ? 1 : 0), 0);
+
+        const score =
+          Number(r.salience || 0.6) +
+          hits * 0.35 +
+          vecScore * 1.15 +
+          Math.min(0.24, entOverlap * 0.12) +
+          recencyBoost;
+
         return {
           id: r.episode_id,
           sourceKind: r.source_kind,
@@ -791,6 +1134,9 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
           taintStatus: r.taint_status,
           taintedReason: r.tainted_reason,
           occurredAtMs: Number(r.occurred_at_ms),
+          vecKind: rowKind,
+          b1Score: Number(b1Score.toFixed(4)),
+          vecScore: Number(vecScore.toFixed(4)),
           score,
         };
       })
@@ -832,6 +1178,13 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
       edges: relatedEdges,
       episodes: scoredEpisodes,
       contextText: lines.join('\n').slice(0, 3200),
+      vectorSearchStats: {
+        active: Boolean(localQVec || denseQVec),
+        denseQuery: Boolean(denseQVec),
+        candidates: filteredEpisodes.length,
+        tierBRefined,
+        prunedByB1,
+      },
     };
   };
 
@@ -844,9 +1197,11 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
 
     const bySource = {};
     let quarantinedCount = 0;
+    let vectorizedCount = 0;
     for (const ep of allEpisodes) {
       bySource[ep.source_kind] = (bySource[ep.source_kind] || 0) + 1;
       if (ep.taint_status === 'quarantined') quarantinedCount += 1;
+      if (ep.vec_b1 && ep.vec_i8) vectorizedCount += 1;
     }
 
     const filterText = (str = '') => !q || String(str).toLowerCase().includes(q);
@@ -885,6 +1240,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
           taintStatus: ep.taint_status,
           taintedReason: ep.tainted_reason,
           occurredAtMs: Number(ep.occurred_at_ms),
+          vecKind: ep.vec_kind || 'local',
         };
       });
 
@@ -909,6 +1265,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
         edgeCount: allEdges.length,
         episodeCount: allEpisodes.length,
         quarantinedCount,
+        vectorizedCount,
         bySource,
       },
     };
@@ -980,6 +1337,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     ensureSchema,
     computeAndRecordSourceDiff,
     upsertGraphUpdates,
+    updateEpisodeEmbedding,
     queryRelevantGraphContext,
     listGraphSnapshot,
     resolveQuarantinedEpisode,

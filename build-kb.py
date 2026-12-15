@@ -2719,6 +2719,27 @@ def _encode_body_tf(toks: list[str], limit: int = 2200) -> tuple[str, int, Count
     return encoded, len(toks), tf
 
 
+def infer_unit_hierarchy_fields(u: dict) -> tuple[str, str]:
+    """Return canonical (doc_type, granularity) for HypRAG L1/L2/L3 & FDNN diversity bucketing."""
+    if not isinstance(u, dict):
+        return "study_part", "L3"
+    kind = str(u.get("kind") or "").strip().lower()
+    title = str(u.get("title") or "").strip().lower()
+    if u.get("is_topic_mastery") or (kind == "topic_rollup" and not u.get("is_l2_digest") and ("l1" in title or "mastery" in title)):
+        return "topic_mastery", "L1"
+    if kind == "core":
+        return "core", "L1"
+    if u.get("is_l2_digest") or kind == "distilled" or (kind == "topic_rollup" and ("l2" in title or "digest" in title)):
+        return "l2_digest", "L2"
+    if u.get("is_kb_pattern"):
+        return "kb_pattern", "L2"
+    if kind == "semantic":
+        return "cluster", "L2"
+    if u.get("is_compendium"):
+        return "compendium", "L3"
+    return "study_part", "L3"
+
+
 def build_index_units(
     all_pack_part_records: list[dict],
     chats_journal: dict[str, dict],
@@ -2863,6 +2884,15 @@ def build_index_units(
         if not seg_arch:
             seg_arch = list(grec.get("archetypes") or [])[:6]
 
+        doc_type, granularity = infer_unit_hierarchy_fields({
+            "kind": rec["kind"],
+            "is_compendium": bool(rec.get("is_compendium", False)),
+            "is_kb_pattern": bool(rec.get("is_kb_pattern", False)),
+            "is_topic_mastery": bool(rec.get("is_topic_mastery", False)),
+            "is_l2_digest": bool(rec.get("is_l2_digest", False)),
+            "title": disp_title,
+        })
+
         units.append({
             "unit_key": f"{did}::{rec['url']}",
             "group_id": group_id,
@@ -2880,6 +2910,8 @@ def build_index_units(
             "topic_label": topic_label,
             "topic_key": f"{exam}/{subj}/{topic_slug}" if topic_slug else "",
             "kind": rec["kind"],
+            "doc_type": doc_type,
+            "granularity": granularity,
             "is_compendium": bool(rec.get("is_compendium", False)),
             "is_kb_pattern": bool(rec.get("is_kb_pattern", False)),
             "is_topic_mastery": bool(rec.get("is_topic_mastery", False)),
@@ -2931,6 +2963,8 @@ def build_index_units(
             "topic_label": "",
             "topic_key": "",
             "kind": "semantic",
+            "doc_type": "cluster",
+            "granularity": "L2",
             "is_compendium": False,
             "is_kb_pattern": False,
             "is_topic_mastery": False,
@@ -2984,6 +3018,8 @@ def build_index_units(
             "topic_label": "",
             "topic_key": "",
             "kind": "core",
+            "doc_type": "core",
+            "granularity": "L1",
             "is_compendium": False,
             "is_kb_pattern": False,
             "is_topic_mastery": False,
@@ -4372,11 +4408,14 @@ def build_sharded_search_and_muvera_vectors(
         return nbs
 
     def compact_idx_item(u: dict) -> dict:
+        doc_type, granularity = infer_unit_hierarchy_fields(u)
         return {
             "url": u["url"],
             "doc_id": u["doc_id"],
             "session": u["session_title"],
             "kind": u["kind"],
+            "doc_type": u.get("doc_type") or doc_type,
+            "granularity": u.get("granularity") or granularity,
             "exam": u["exam"],
             "subject": u["subject"],
             "source_subject": u.get("source_subject", u["subject"]),

@@ -79,6 +79,11 @@ import {
   sparsifyQueryFde,
   dotSparseQueryAndDoc,
   MUVERA_SPARSE_K,
+  projectQueryVecRae,
+  inferItemHierarchyProfile,
+  classifyQueryGranularityIntent,
+  selectDiverseCandidates,
+  summarizeDiversityMetrics,
 } from "../web/lib/search-core.mjs";
 
 test("tokenizeQuery expands banking synonyms and preserves domain terms & comma numbers", () => {
@@ -3676,6 +3681,106 @@ test("selectStage1Shards routes queries efficiently using sparse FDE entries and
   assert.equal(selected.targetTopics[0].topic_key, "topic_a", "Topic A with positive sparse dot product must rank first");
 });
 
+test("HypRAG hierarchy priors, RAE projection, and query granularity intent shift L1 vs L3 ranking", () => {
+  // 1. classifyQueryGranularityIntent detects broad L1 vs pattern L2 vs granular L3 queries
+  const broadIntent = classifyQueryGranularityIntent("Complete overview concept fundamentals mastery rules of percentage", "tutor");
+  assert.equal(broadIntent.level, "L1");
+  assert.ok(broadIntent.weights.L1 > broadIntent.weights.L3);
 
+  const drillIntent = classifyQueryGranularityIntent("Q14 12.5% trap formula wrong calculation mismatch", "solve");
+  assert.equal(drillIntent.level, "L3");
+  assert.ok(drillIntent.weights.L3 > drillIntent.weights.L1);
 
+  const patIntent = classifyQueryGranularityIntent("Examiner pattern analysis trend across recent shifts", "study");
+  assert.equal(patIntent.level, "L2");
+  assert.ok(patIntent.weights.L2 >= patIntent.weights.L1);
 
+  // 2. inferItemHierarchyProfile assigns canonical doc_type + granularity + diversity colorKey
+  const l1Prof = inferItemHierarchyProfile({ kind: "topic_rollup", title: "L1 Mastery", outcome: "" });
+  assert.equal(l1Prof.granularity, "L1");
+  assert.equal(l1Prof.docType, "topic_mastery");
+
+  const l3Prof = inferItemHierarchyProfile({ kind: "subtopic", outcome: "BOTTLENECK", archetypes: ["Slab Mixing"] });
+  assert.equal(l3Prof.granularity, "L3");
+  assert.equal(l3Prof.colorKey, "study_part::BOTTLENECK::slab_mixing");
+
+  // 3. rrfFuseCandidates applies gentle HypRAG granularity priors cleanly
+  const l1Item = { url: "https://ex/l1", doc_id: "l1", kind: "topic_rollup", doc_type: "topic_mastery", granularity: "L1", title: "L1 Mastery" };
+  const l3Item = { url: "https://ex/l3", doc_id: "l3", kind: "subtopic", doc_type: "study_part", granularity: "L3", title: "Q14 Drill" };
+  const bm = [
+    { it: l1Item, bm: 10, hits: ["concept"], matchedQs: [] },
+    { it: l3Item, bm: 10, hits: ["formula"], matchedQs: [] },
+  ];
+  const vec = [
+    { it: l3Item, chamfer: 0.72, bestFacet: "problems" },
+    { it: l1Item, chamfer: 0.72, bestFacet: "mastery" },
+  ];
+
+  const fusedL1 = rrfFuseCandidates(bm, vec, { query: "concept overview mastery fundamentals", intent: "tutor" });
+  assert.equal(fusedL1[0].it.url, "https://ex/l1", "Broad concept query should prioritize L1 mastery under equal base evidence");
+  assert.equal(fusedL1[0].granularity, "L1");
+
+  const fusedL3 = rrfFuseCandidates(bm, vec, { query: "Q14 exact formula 12.5% trap calculation", intent: "solve" });
+  assert.equal(fusedL3[0].it.url, "https://ex/l3", "Granular formula/trap query should prioritize L3 drill under equal base evidence");
+  assert.equal(fusedL3[0].granularity, "L3");
+
+  // 4. projectQueryVecRae centers, projects, and normalizes unit vector; falls back on dim mismatch
+  const raeModel = {
+    in_dim: 4,
+    out_dim: 2,
+    mean: [0.25, 0.25, 0.25, 0.25],
+    components: [
+      [1, 0],
+      [0, 1],
+      [0, 0],
+      [0, 0],
+    ],
+  };
+  const proj = projectQueryVecRae([1, 0, 0, 0], raeModel);
+  assert.equal(proj.length, 2);
+  assert.ok(Math.abs(dotFloat(proj, proj) - 1.0) < 1e-5);
+  assert.equal(proj._meanCentered, true);
+
+  const fallback = projectQueryVecRae([1, 2, 3], raeModel);
+  assert.equal(fallback.length, 3);
+});
+
+test("FDNN selectDiverseCandidates & stitchCoherentDocumentUnits break homogeneous L3 clusters within relevance floor", () => {
+  // Top 5 candidates are near-duplicate L3 CRUSHED drills of the same archetype;
+  // positions 6-8 hold complementary L1 Mastery, BOTTLENECK trap, and Compendium chapter, plus a below-floor noise doc.
+  const pool = [
+    { it: { url: "https://ex/drill-1", doc_id: "d1", kind: "subtopic", doc_type: "study_part", outcome: "CRUSHED", archetypes: ["Linear Ratio"] }, rrf: 1.0 },
+    { it: { url: "https://ex/drill-2", doc_id: "d2", kind: "subtopic", doc_type: "study_part", outcome: "CRUSHED", archetypes: ["Linear Ratio"] }, rrf: 0.96 },
+    { it: { url: "https://ex/drill-3", doc_id: "d3", kind: "subtopic", doc_type: "study_part", outcome: "CRUSHED", archetypes: ["Linear Ratio"] }, rrf: 0.94 },
+    { it: { url: "https://ex/drill-4", doc_id: "d4", kind: "subtopic", doc_type: "study_part", outcome: "CRUSHED", archetypes: ["Linear Ratio"] }, rrf: 0.92 },
+    { it: { url: "https://ex/l1-mastery", doc_id: "l1", kind: "topic_rollup", doc_type: "topic_mastery", granularity: "L1", title: "L1 Mastery" }, rrf: 0.78 },
+    { it: { url: "https://ex/trap-1", doc_id: "t1", kind: "subtopic", doc_type: "study_part", outcome: "BOTTLENECK", archetypes: ["Weighted Inversion"] }, rrf: 0.76 },
+    { it: { url: "https://ex/comp-1", doc_id: "c1", kind: "subject", doc_type: "compendium", is_compendium: true, title: "Compendium Ch1" }, rrf: 0.72 },
+    { it: { url: "https://ex/noise-1", doc_id: "n1", kind: "distilled", doc_type: "l2_digest", outcome: "SPEED_DRILL", archetypes: ["Unrelated"] }, rrf: 0.10 },
+  ];
+
+  const diverse = selectDiverseCandidates(pool, {
+    maxSelect: 4,
+    lambda: 0.74,
+    minRelevanceRatio: 0.35,
+    preserveTop1: true,
+  });
+
+  assert.equal(diverse.length, 4);
+  assert.equal(diverse[0].it.doc_id, "d1", "Top-1 highest relevance hit must always be preserved");
+  const ids = diverse.map(x => x.it.doc_id);
+  assert.ok(ids.includes("l1"), "L1 Mastery should be surfaced for structural balance");
+  assert.ok(ids.includes("t1"), "BOTTLENECK trap should be surfaced over duplicate CRUSHED L3 drills");
+  assert.ok(ids.includes("c1"), "Compendium chapter should be surfaced for breadth");
+  assert.equal(ids.includes("n1"), false, "Below-floor noise candidate must never leapfrog via diversity");
+
+  const stats = summarizeDiversityMetrics(diverse);
+  assert.equal(stats.uniqueBuckets, 4);
+  assert.equal(stats.diversityRatio, 1);
+
+  // stitchCoherentDocumentUnits applies diversity on top-ranked CDUs
+  const cdus = stitchCoherentDocumentUnits(pool, pool, { maxUnits: 4, diverse: true });
+  assert.equal(cdus.length, 4);
+  assert.ok(cdus.some(u => u.docType === "topic_mastery"));
+  assert.ok(cdus.some(u => u.outcome === "BOTTLENECK"));
+});

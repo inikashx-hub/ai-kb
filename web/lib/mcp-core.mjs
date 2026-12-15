@@ -34,7 +34,10 @@ export const DISCOVER_MCP_TOOLS_DECLARATION = {
 
 export const RESERVED_WORKSPACE_TOOL_NAMES = new Set([
   "search_kb_hybrid",
+  "grep_kb_corpus",
+  "read_topic_mastery",
   "read_pack_section",
+  "get_weak_radar_and_clusters",
   "ws_calendar_list_events",
   "ws_calendar_create_event",
   "ws_gmail_search_messages",

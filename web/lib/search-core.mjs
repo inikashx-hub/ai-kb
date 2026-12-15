@@ -8,6 +8,7 @@ import {
   allocateSearchAndContextBudgets,
   evaluateEarlyProbingTermination,
 } from "./qbat-core.mjs";
+import { normalizeKbPolicyContext, evaluateKbItemPolicy } from "./security-core.mjs";
 
 export const FINAL_FILTER_MODEL = "gemini-3.5-flash-lite";
 export const FINAL_FILTER_LEVEL = "HIGH";
@@ -573,6 +574,45 @@ export function centerQueryVecs(queryVecs, meanVec = null) {
   return queryVecs
     .filter(v => v && v.length > 0)
     .map(v => centerNormalizeVec(v, meanVec));
+}
+
+export function projectQueryVecRae(vec, raeProj = null) {
+  if (!vec || !vec.length) return new Float32Array(0);
+  if (!raeProj || !Array.isArray(raeProj.components) || !raeProj.components.length) {
+    return centerNormalizeVec(vec, null);
+  }
+  const inDim = Number(raeProj.in_dim || raeProj.components.length || vec.length);
+  const outDim = Number(raeProj.out_dim || raeProj.components[0]?.length || inDim);
+  if (vec.length !== inDim) {
+    return centerNormalizeVec(vec, null);
+  }
+  let vNormSq = 0;
+  for (let i = 0; i < inDim; i++) {
+    const val = Number(vec[i]);
+    if (Number.isFinite(val)) vNormSq += val * val;
+  }
+  const vNorm = Math.sqrt(vNormSq) || 1.0;
+  const mean = Array.isArray(raeProj.mean) && raeProj.mean.length === inDim ? raeProj.mean : null;
+  const xc = new Float64Array(inDim);
+  for (let i = 0; i < inDim; i++) {
+    const val = Number(vec[i]);
+    const clean = Number.isFinite(val) ? val / vNorm : 0;
+    xc[i] = mean ? clean - (Number(mean[i]) || 0) : clean;
+  }
+  const proj = new Float32Array(outDim);
+  let pNormSq = 0;
+  for (let d = 0; d < outDim; d++) {
+    let acc = 0;
+    for (let i = 0; i < inDim; i++) {
+      acc += xc[i] * (Number(raeProj.components[i]?.[d]) || 0);
+    }
+    proj[d] = acc;
+    pNormSq += acc * acc;
+  }
+  const pNorm = Math.sqrt(pNormSq) || 1.0;
+  for (let d = 0; d < outDim; d++) proj[d] /= pNorm;
+  proj._meanCentered = true;
+  return proj;
 }
 
 export function ballCarving(vecs, cosThresh = 0.85, weights = null) {
@@ -1422,10 +1462,13 @@ export function normalizeSearchPredicates(params = {}) {
     Number(params.recencyHalfLifeDays) || (cue.hasRecencyCue ? cue.inferredHalfLifeDays : 30)
   );
 
+  const policy = normalizeKbPolicyContext(params.policy);
+
   const activeFilters = [];
   if (outcomeSet) activeFilters.push("outcome");
   if (subjectSpec.mode !== "all" || !includeMisc) activeFilters.push("subject");
   if (hasTemporalFilter) activeFilters.push("temporal");
+  if (policy.enforced && policy.hasExplicitScopeRules) activeFilters.push("policy");
 
   return {
     outcomeTargets,
@@ -1439,8 +1482,15 @@ export function normalizeSearchPredicates(params = {}) {
     hasTemporalFilter,
     recencyBoost,
     recencyHalfLifeDays,
+    policy,
     activeFilters,
-    hasHardPredicates: Boolean(outcomeSet || hasTemporalFilter || subjectSpec.mode !== "all" || !includeMisc),
+    hasHardPredicates: Boolean(
+      outcomeSet ||
+      hasTemporalFilter ||
+      subjectSpec.mode !== "all" ||
+      !includeMisc ||
+      (policy.enforced && policy.hasExplicitScopeRules)
+    ),
   };
 }
 
@@ -1469,6 +1519,12 @@ export function matchesSearchPredicates(target, predicates, opts = {}) {
   if (!predicates) return true;
   if (!target || typeof target !== "object") return false;
   const isShardMeta = Boolean(opts.isShardMeta);
+
+  // 0) SeQureDB Policy / Taint / Clearance / Tenant predicate
+  if (predicates.policy?.enforced) {
+    const polVerdict = evaluateKbItemPolicy(target, predicates.policy, { isShardMeta });
+    if (!polVerdict.allowed) return false;
+  }
 
   // 1) Subject predicate
   if (isShardMeta && target.shard_id === "misc" && !predicates.includeMisc) {
@@ -2365,6 +2421,7 @@ export function computeSiftMaxStageA(entries = [], {
   usePcaTree = true,
   pcaThreshold = undefined,
   predicates = null,
+  policy = undefined,
   outcomeFilter = "",
   subjectFilter = null,
   activeSearchSubj = "all",
@@ -2387,27 +2444,40 @@ export function computeSiftMaxStageA(entries = [], {
     (activeSearchSubj && activeSearchSubj !== "all") ||
     includeMisc === false
   );
-  const effPredicates = hasExplicitPreds
-    ? (predicates || normalizeSearchPredicates({
-        outcomeFilter,
-        subjectFilter,
-        activeSearchSubj,
-        includeMisc,
-        dateFrom,
-        dateTo,
-        recencyDays,
-        referenceDate,
-      }))
-    : null;
+  const effPredicates = predicates
+    ? predicates
+    : (hasExplicitPreds || policy !== false)
+      ? normalizeSearchPredicates({
+          outcomeFilter,
+          subjectFilter,
+          activeSearchSubj: hasExplicitPreds ? activeSearchSubj : "all",
+          includeMisc: hasExplicitPreds ? includeMisc : true,
+          dateFrom,
+          dateTo,
+          recencyDays,
+          referenceDate,
+          policy,
+        })
+      : null;
 
   const entryPredPass = new Uint8Array(entries.length);
   const predicateVecMaskByShard = new Map();
   let predicatePrunedCount = 0;
+  let policyPrunedCount = 0;
 
-  if (effPredicates?.hasHardPredicates) {
+  if (effPredicates?.hasHardPredicates || effPredicates?.policy?.enforced) {
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i];
-      const ok = matchesSearchPredicates(e?.it || e, effPredicates);
+      const target = e?.it || e;
+      if (effPredicates.policy?.enforced) {
+        const polVerdict = evaluateKbItemPolicy(target, effPredicates.policy);
+        if (!polVerdict.allowed) {
+          policyPrunedCount++;
+          predicatePrunedCount++;
+          continue;
+        }
+      }
+      const ok = effPredicates.hasHardPredicates ? matchesSearchPredicates(target, effPredicates) : true;
       if (ok) {
         entryPredPass[i] = 1;
         const vd = e?.vecData;
@@ -2590,7 +2660,7 @@ export function computeSiftMaxStageA(entries = [], {
   const filterSelectivity = entries.length > 0
     ? Number(((entries.length - predicatePrunedCount) / entries.length).toFixed(4))
     : 1;
-  const hasFilter = Boolean(effPredicates?.hasHardPredicates);
+  const hasFilter = Boolean(effPredicates?.hasHardPredicates || policyPrunedCount > 0);
 
   return {
     stageA,
@@ -2605,6 +2675,7 @@ export function computeSiftMaxStageA(entries = [], {
     pcaLeavesTotal,
     pcaPredicatePrunedLeaves,
     predicatePrunedCount,
+    policyPrunedCount,
     filterSelectivity,
     hasFilter,
     effPcaThreshold,
@@ -3083,6 +3154,7 @@ export function siftMaxScoreBatch(entries = [], {
   usePcaTree = true,
   pcaThreshold = undefined,
   predicates = null,
+  policy = undefined,
   outcomeFilter = "",
   subjectFilter = null,
   activeSearchSubj = "all",
@@ -3120,6 +3192,7 @@ export function siftMaxScoreBatch(entries = [], {
         refined: 0,
         pruned: 0,
         predicatePruned: 0,
+        policyPruned: 0,
         filterSelectivity: 1,
         spikeDamped: 0,
         riskPenalized: 0,
@@ -3161,6 +3234,7 @@ export function siftMaxScoreBatch(entries = [], {
     usePcaTree,
     pcaThreshold,
     predicates,
+    policy,
     outcomeFilter,
     subjectFilter,
     activeSearchSubj,
@@ -3184,6 +3258,7 @@ export function siftMaxScoreBatch(entries = [], {
     pcaLeavesTotal,
     pcaPredicatePrunedLeaves = 0,
     predicatePrunedCount = 0,
+    policyPrunedCount = 0,
     filterSelectivity = 1,
     hasFilter = false,
   } = stageAInfo;
@@ -3508,6 +3583,7 @@ export function siftMaxScoreBatch(entries = [], {
       refined,
       pruned,
       predicatePruned: predicatePrunedCount,
+      policyPruned: policyPrunedCount,
       filterSelectivity,
       spikeDamped,
       riskPenalized,
@@ -4444,6 +4520,7 @@ export function selectStage1Shards({
   maxTopics = 12,
   includeMisc = true,
   predicates = null,
+  policy = undefined,
   outcomeFilter = "",
   subjectFilter = null,
   dateFrom = "",
@@ -4477,17 +4554,42 @@ export function selectStage1Shards({
     recencyBoost,
     recencyHalfLifeDays,
     referenceDate,
+    policy,
   });
   const effIncludeMisc = effPredicates.includeMisc;
+
+  let policyPrunedTopics = 0;
+  let policyPrunedGeneral = 0;
+  const policyBlockedByCode = {};
+  const recordPolicyBlock = verdict => {
+    if (!verdict || verdict.allowed) return;
+    policyBlockedByCode[verdict.code] = (policyBlockedByCode[verdict.code] || 0) + 1;
+  };
 
   const preTopics = (allTopics || []).filter(t => {
     if (!t) return false;
     if (t.exam && activeExam && t.exam !== activeExam) return false;
+    if (effPredicates.policy?.enforced) {
+      const pv = evaluateKbItemPolicy(t, effPredicates.policy, { isShardMeta: true });
+      if (!pv.allowed) {
+        policyPrunedTopics++;
+        recordPolicyBlock(pv);
+        return false;
+      }
+    }
     return matchesSearchPredicates(t, effPredicates, { isShardMeta: true });
   });
   const preGeneral = (generalShards || []).filter(sh => {
     if (!sh) return false;
     if (!effIncludeMisc && sh.shard_id === "misc") return false;
+    if (effPredicates.policy?.enforced) {
+      const pv = evaluateKbItemPolicy(sh, effPredicates.policy, { isShardMeta: true });
+      if (!pv.allowed) {
+        policyPrunedGeneral++;
+        recordPolicyBlock(pv);
+        return false;
+      }
+    }
     return matchesSearchPredicates(sh, effPredicates, { isShardMeta: true });
   });
   const preTopicKeySet = new Set(preTopics.map(t => t?.topic_key).filter(Boolean));
@@ -4500,7 +4602,9 @@ export function selectStage1Shards({
   const shardTotalBefore = (allTopics?.length || 0) + (generalShards?.length || 0);
   const shardTotalAfter = preTopics.length + preGeneral.length;
   const shardSel = shardTotalBefore > 0 ? shardTotalAfter / shardTotalBefore : 1;
-  const stage1Selectivity = effPredicates.hasHardPredicates ? Number(shardSel.toFixed(4)) : 1;
+  const stage1Selectivity = (effPredicates.hasHardPredicates || policyPrunedTopics + policyPrunedGeneral > 0)
+    ? Number(shardSel.toFixed(4))
+    : 1;
   const predicateStats = {
     topicsBefore: Array.isArray(allTopics) ? allTopics.length : 0,
     topicsAfter: preTopics.length,
@@ -4511,9 +4615,11 @@ export function selectStage1Shards({
     prunedShards:
       Math.max(0, (allTopics?.length || 0) - preTopics.length) +
       Math.max(0, (generalShards?.length || 0) - preGeneral.length),
+    policyPrunedShards: policyPrunedTopics + policyPrunedGeneral,
+    policyBlockedByCode,
     fdeEntriesSkipped: 0,
     filterSelectivity: stage1Selectivity,
-    hasFilter: Boolean(effPredicates.hasHardPredicates),
+    hasFilter: Boolean(effPredicates.hasHardPredicates || policyPrunedTopics + policyPrunedGeneral > 0),
     activeFilters: effPredicates.activeFilters || [],
   };
 
@@ -4898,6 +5004,159 @@ export function resolveRetrievalIntentProfile(intent = "search") {
   return RETRIEVAL_INTENT_PROFILES[key] || RETRIEVAL_INTENT_PROFILES.search;
 }
 
+export function inferItemHierarchyProfile(itemOrCand = {}) {
+  const cand = itemOrCand && typeof itemOrCand === "object" ? itemOrCand : {};
+  const it = cand.it && typeof cand.it === "object" ? cand.it : cand;
+  const rawDocType = String(it.doc_type || cand.docType || "").trim().toLowerCase();
+  const kind = String(it.kind || "").trim().toLowerCase();
+  const title = String(it.title || "").trim().toLowerCase();
+  const docId = String(it.doc_id || "").trim().toLowerCase();
+
+  let docType = rawDocType;
+  if (!docType) {
+    if (it.is_topic_mastery || (kind === "topic_rollup" && !it.is_l2_digest && (/\bl1\b|mastery/i.test(title) || docId.includes("topic-mastery")))) {
+      docType = "topic_mastery";
+    } else if (kind === "core") {
+      docType = "core";
+    } else if (it.is_l2_digest || kind === "distilled" || (kind === "topic_rollup" && (/\bl2\b|digest/i.test(title) || !docId.includes("topic-mastery")))) {
+      docType = "l2_digest";
+    } else if (it.is_kb_pattern) {
+      docType = "kb_pattern";
+    } else if (kind === "semantic") {
+      docType = "cluster";
+    } else if (it.is_compendium || docId.startsWith("kb/")) {
+      docType = "compendium";
+    } else {
+      docType = "study_part";
+    }
+  }
+
+  let granularity = String(it.granularity || cand.granularity || "").trim().toUpperCase();
+  if (granularity !== "L1" && granularity !== "L2" && granularity !== "L3") {
+    if (docType === "topic_mastery" || docType === "core") granularity = "L1";
+    else if (docType === "l2_digest" || docType === "kb_pattern" || docType === "cluster") granularity = "L2";
+    else granularity = "L3";
+  }
+
+  const rawOut = String(cand.outcome || it.outcome || "").trim().toUpperCase();
+  const outcome = (rawOut === "BOTTLENECK" || rawOut === "SPEED_DRILL" || rawOut === "CRUSHED") ? rawOut : "NONE";
+
+  const rawArch =
+    (Array.isArray(cand.archetypes) && cand.archetypes[0]) ||
+    (Array.isArray(it.archetypes) && it.archetypes[0]) ||
+    (Array.isArray(it.subtypes) && it.subtypes[0]) ||
+    cand.bestFacet ||
+    "general";
+  const archetype = String(rawArch || "general")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "_")
+    .slice(0, 40) || "general";
+
+  return {
+    docType,
+    granularity,
+    outcome,
+    archetype,
+    colorKey: `${docType}::${outcome}::${archetype}`,
+  };
+}
+
+export function classifyQueryGranularityIntent(query = "", intent = "search") {
+  const q = String(query || "").trim();
+  const qLow = q.toLowerCase();
+  const normIntent = String(intent || "search").trim().toLowerCase();
+  const reasons = [];
+
+  if (!q && normIntent === "search") {
+    return {
+      level: "balanced",
+      confidence: 0,
+      weights: { L1: 1.0, L2: 1.0, L3: 1.0 },
+      reasons: [],
+    };
+  }
+
+  let l1Score = 0;
+  let l2Score = 0;
+  let l3Score = 0;
+
+  // L1: broad conceptual, overview, roadmap, mastery, fundamentals
+  if (/\b(?:overview|summary|roadmap|basics?|fundamentals?|concepts?|mastery|strategy|approach|guide|syllabus|revision|weak\s+areas?|framework|principles?)\b/i.test(qLow)) {
+    l1Score += 2.0;
+    reasons.push("broad_concept_cue");
+  }
+  if (normIntent === "synth_verify") {
+    l1Score += 1.2;
+    reasons.push("intent_synth_verify");
+  }
+
+  // L2: pattern synthesis, recurring mistakes, thought shifts, comparisons
+  if (/\b(?:examiner\s+patterns?|patterns?|digest|recurring|common\s+(?:mistakes?|traps?)|thought\s+shifts?|compare|comparison|difference\s+between|trends?)\b/i.test(qLow)) {
+    l2Score += 2.0;
+    reasons.push("pattern_digest_cue");
+  }
+  if (normIntent === "studio_remediate") {
+    l2Score += 1.0;
+    reasons.push("intent_remediate");
+  }
+
+  // L3: exact question numbers, numeric/math/ratio tokens, traps, formulas, calculations, circulars
+  if (/\bq\s*#?\s*\d+\b/i.test(qLow)) {
+    l3Score += 2.5;
+    reasons.push("exact_question_ref");
+  }
+  if (/\d+(?:\.\d+)?%|\d+\s*:\s*\d+|\d+\/\d+|[=^]|\b\d{2,4}\b/.test(qLow)) {
+    l3Score += 1.5;
+    reasons.push("numeric_or_year_token");
+  }
+  if (/\b(?:formula|shortcut|trick|trap|solve|calculate|compute|prove|step\s+by\s+step|why\s+did|mistake|error|mock|circular)\b/i.test(qLow)) {
+    l3Score += 1.6;
+    reasons.push("granular_formula_or_trap_cue");
+  }
+  if (normIntent === "drill" || normIntent === "studio_problems") {
+    l3Score += 1.2;
+    reasons.push(`intent_${normIntent}`);
+  }
+
+  // Short non-numeric conceptual query without trap/solve keywords gently prefers L1
+  const wordCount = qLow ? qLow.split(/\s+/).filter(Boolean).length : 0;
+  if (wordCount >= 1 && wordCount <= 3 && l3Score === 0 && l2Score === 0) {
+    l1Score += 1.0;
+    reasons.push("short_topic_query");
+  }
+
+  let level = "balanced";
+  let confidence = 0;
+  const maxSc = Math.max(l1Score, l2Score, l3Score);
+  const sorted = [l1Score, l2Score, l3Score].sort((a, b) => b - a);
+  const margin = sorted[0] - sorted[1];
+
+  if (maxSc >= 1.0 && margin >= 0.5) {
+    if (l1Score === maxSc) level = "L1";
+    else if (l2Score === maxSc) level = "L2";
+    else level = "L3";
+    confidence = Number(Math.min(1, 0.35 + margin * 0.28).toFixed(3));
+  }
+
+  const weights = { L1: 1.0, L2: 1.0, L3: 1.0 };
+  if (level === "L1") {
+    weights.L1 = Number((1 + 0.11 * confidence).toFixed(4));
+    weights.L2 = Number((1 + 0.03 * confidence).toFixed(4));
+    weights.L3 = Number((1 - 0.06 * confidence).toFixed(4));
+  } else if (level === "L2") {
+    weights.L1 = Number((1 + 0.02 * confidence).toFixed(4));
+    weights.L2 = Number((1 + 0.11 * confidence).toFixed(4));
+    weights.L3 = Number((1 - 0.04 * confidence).toFixed(4));
+  } else if (level === "L3") {
+    weights.L1 = Number((1 - 0.06 * confidence).toFixed(4));
+    weights.L2 = Number((1 + 0.01 * confidence).toFixed(4));
+    weights.L3 = Number((1 + 0.10 * confidence).toFixed(4));
+  }
+
+  return { level, confidence, weights, reasons };
+}
+
 export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
   const byBm = [...candidates].sort((a, b) => b.bm - a.bm);
   const byCh = [...candidates].sort((a, b) => b.chamfer - a.chamfer);
@@ -4911,6 +5170,10 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
   const recencyBoost = Math.max(0, Number(opts.recencyBoost || 0));
   const recencyHalfLifeDays = Math.max(1, Number(opts.recencyHalfLifeDays || 30));
   const referenceDateMs = Number(opts.referenceDateMs || 0);
+  const applyHierarchyPrior = opts.applyHierarchyPrior !== false;
+  const hierarchyPrior = opts.hierarchyPrior || (applyHierarchyPrior && (opts.query || opts.intent)
+    ? classifyQueryGranularityIntent(opts.query || "", opts.intent || "search")
+    : null);
 
   candidates.forEach(c => {
     const k = `${c.it.url}::${c.it.doc_id}`;
@@ -4951,6 +5214,13 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
       if (fw) base *= fw;
     }
 
+    const hier = inferItemHierarchyProfile(c);
+    let hierarchyWeight = 1.0;
+    if (applyHierarchyPrior && hierarchyPrior?.weights?.[hier.granularity]) {
+      hierarchyWeight = Number(hierarchyPrior.weights[hier.granularity]) || 1.0;
+      base *= hierarchyWeight;
+    }
+
     let recencyScore = 0;
     if (recencyBoost > 0 && c.it?.date) {
       recencyScore = computeTemporalRecencyScore(c.it.date, {
@@ -4966,6 +5236,10 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
     const rawRisk = combinedClauseRisk + singleChannelRisk + (c.spikeFlagged ? 0.22 : 0);
     c.riskScore = Number(Math.min(1, Math.max(0, rawRisk)).toFixed(4));
     c.recencyScore = Number(recencyScore.toFixed(4));
+    c.docType = hier.docType;
+    c.granularity = hier.granularity;
+    c.diversityBucket = hier.colorKey;
+    c.hierarchyWeight = Number(hierarchyWeight.toFixed(4));
     c.rrf = base;
   });
   return [...candidates].sort((a, b) => b.rrf - a.rrf || b.bm - a.bm || (b.it.date || "").localeCompare(a.it.date || ""));
@@ -5313,6 +5587,151 @@ export function getCandidateChapterKey(it = {}) {
   return "";
 }
 
+export function selectDiverseCandidates(candidates = [], opts = {}) {
+  const list = Array.isArray(candidates) ? candidates.filter(Boolean) : [];
+  if (!list.length) return [];
+  const maxSelect = Math.max(1, Number(opts.maxSelect || list.length));
+  if (list.length <= 1) return list.slice(0, maxSelect);
+
+  const lambda = Number.isFinite(Number(opts.lambda))
+    ? Math.max(0.2, Math.min(1.0, Number(opts.lambda)))
+    : 0.74;
+  const minRelevanceRatio = Number.isFinite(Number(opts.minRelevanceRatio))
+    ? Math.max(0, Math.min(0.95, Number(opts.minRelevanceRatio)))
+    : 0.35;
+  const preserveTop1 = opts.preserveTop1 !== false;
+  const maxPerColor = Math.max(1, Number(opts.maxPerColor || 1));
+
+  const getRel = c => Number(c?.rrf ?? c?.score ?? c?.bm ?? c?.chamfer ?? 0);
+  const scoredPool = list.map((c, idx) => ({
+    c,
+    idx,
+    rel: getRel(c),
+    hier: inferItemHierarchyProfile(c),
+    baseKey: getBaseDocumentKey(c?.it || c) || "",
+  }));
+
+  const maxRel = Math.max(...scoredPool.map(x => x.rel), 0);
+  const normRel = r => (maxRel > 0 ? Math.max(0, r / maxRel) : 1);
+
+  const colorCounts = new Map();
+  const docTypeCounts = new Map();
+  const outcomeCounts = new Map();
+  const archetypeCounts = new Map();
+  const baseDocCounts = new Map();
+
+  const remaining = [...scoredPool];
+  const selected = [];
+
+  const recordChosen = entry => {
+    const { colorKey, docType, outcome, archetype } = entry.hier;
+    colorCounts.set(colorKey, (colorCounts.get(colorKey) || 0) + 1);
+    docTypeCounts.set(docType, (docTypeCounts.get(docType) || 0) + 1);
+    if (outcome && outcome !== "NONE") {
+      outcomeCounts.set(outcome, (outcomeCounts.get(outcome) || 0) + 1);
+    }
+    archetypeCounts.set(archetype, (archetypeCounts.get(archetype) || 0) + 1);
+    if (entry.baseKey) {
+      baseDocCounts.set(entry.baseKey, (baseDocCounts.get(entry.baseKey) || 0) + 1);
+    }
+    selected.push({
+      ...entry.c,
+      docType,
+      granularity: entry.hier.granularity,
+      diversityBucket: colorKey,
+    });
+  };
+
+  if (preserveTop1 && remaining.length) {
+    remaining.sort((a, b) => b.rel - a.rel || a.idx - b.idx);
+    recordChosen(remaining.shift());
+  }
+
+  while (remaining.length && selected.length < maxSelect) {
+    let bestPos = 0;
+    let bestScore = -Infinity;
+
+    for (let i = 0; i < remaining.length; i++) {
+      const entry = remaining[i];
+      const nr = normRel(entry.rel);
+      const { colorKey, docType, outcome, archetype } = entry.hier;
+      const cColor = colorCounts.get(colorKey) || 0;
+      const cDocType = docTypeCounts.get(docType) || 0;
+      const cOutcome = (outcome && outcome !== "NONE") ? (outcomeCounts.get(outcome) || 0) : 0;
+      const cArch = archetypeCounts.get(archetype) || 0;
+      const cBase = entry.baseKey ? (baseDocCounts.get(entry.baseKey) || 0) : 0;
+
+      // Fast Diverse NN color-bucket penalty across (doc_type, outcome, archetype)
+      let redundancy = 0;
+      if (cColor > 0) {
+        redundancy += 0.55 * Math.min(1.5, cColor / maxPerColor);
+      }
+      if (cDocType > 0) {
+        redundancy += 0.22 * Math.min(1.2, cDocType / Math.max(1, selected.length));
+      }
+      if (cArch > 0) {
+        redundancy += 0.15 * Math.min(1.2, cArch / Math.max(1, selected.length));
+      }
+      if (cOutcome > 0) {
+        redundancy += 0.08 * Math.min(1.0, cOutcome / Math.max(1, selected.length));
+      }
+      if (cBase > 0 && !opts.allowSameBaseDocSiblings) {
+        redundancy += 0.35;
+      }
+
+      // Coverage bonus for unseen complementary doc_types or BOTTLENECK traps (only above minRelevanceRatio)
+      let coverageBonus = 0;
+      const passesFloor = maxRel <= 0 || nr >= minRelevanceRatio;
+      if (passesFloor) {
+        if (cColor === 0) coverageBonus += 0.14;
+        if (cDocType === 0) {
+          coverageBonus += (docType === "topic_mastery" || docType === "compendium" || docType === "kb_pattern") ? 0.14 : 0.08;
+        }
+        if (outcome === "BOTTLENECK" && cOutcome === 0) {
+          coverageBonus += 0.12;
+        }
+      } else {
+        // Relevance floor prevents weak/noisy candidates from leapfrogging via diversity
+        redundancy += 0.65;
+      }
+
+      const mmrScore = lambda * nr - (1 - lambda) * redundancy + (1 - lambda) * coverageBonus;
+      if (mmrScore > bestScore + 1e-9 || (Math.abs(mmrScore - bestScore) <= 1e-9 && entry.rel > remaining[bestPos].rel)) {
+        bestScore = mmrScore;
+        bestPos = i;
+      }
+    }
+
+    const [picked] = remaining.splice(bestPos, 1);
+    recordChosen(picked);
+  }
+
+  return selected;
+}
+
+export function summarizeDiversityMetrics(items = []) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const docTypes = {};
+  const granularities = {};
+  const outcomes = {};
+  const buckets = new Set();
+  for (const item of list) {
+    const h = inferItemHierarchyProfile(item);
+    docTypes[h.docType] = (docTypes[h.docType] || 0) + 1;
+    granularities[h.granularity] = (granularities[h.granularity] || 0) + 1;
+    if (h.outcome !== "NONE") outcomes[h.outcome] = (outcomes[h.outcome] || 0) + 1;
+    buckets.add(h.colorKey);
+  }
+  return {
+    total: list.length,
+    uniqueBuckets: buckets.size,
+    diversityRatio: list.length ? Number((buckets.size / list.length).toFixed(4)) : 0,
+    docTypes,
+    granularities,
+    outcomes,
+  };
+}
+
 export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandidates = [], opts = {}) {
   const selected = Array.isArray(selectedCandidates) ? selectedCandidates.filter(Boolean) : [];
   if (!selected.length) return [];
@@ -5320,6 +5739,7 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
   const maxUnits = Math.max(1, Number(opts.maxUnits || 5));
   const maxGroupParts = Math.max(1, Number(opts.maxGroupParts || 3));
   const expandSiblings = opts.expandSiblings !== false;
+  const diverse = opts.diverse !== false;
   const pool = Array.isArray(poolCandidates) && poolCandidates.length ? poolCandidates : selected;
 
   const candUrlOrId = c => String(c?.it?.url || `${c?.it?.doc_id || ""}#${c?.it?.part_idx || 1}`);
@@ -5436,6 +5856,13 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
     const outcome = String(
       pit.outcome || group.find(g => g?.it?.outcome)?.it?.outcome || ""
     ).toUpperCase();
+    const archList = Array.from(archSet).slice(0, 6);
+    const hier = inferItemHierarchyProfile({
+      it: pit,
+      outcome,
+      archetypes: archList,
+      bestFacet: primary.bestFacet || "",
+    });
 
     units.push({
       cduId: isCoherentUnit ? `cdu-${baseKey}-p${firstPart}-${lastPart}` : `unit-${candUrlOrId(primary)}`,
@@ -5461,8 +5888,11 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
       residualClauseIdx: residualGroupMember?.residualClauseIdx ?? null,
       residualClauseSim: residualGroupMember?.residualClauseSim ?? 0,
       outcome,
+      docType: hier.docType,
+      granularity: hier.granularity,
+      diversityBucket: hier.colorKey,
       hooks: Array.from(hookSet).slice(0, 6),
-      archetypes: Array.from(archSet).slice(0, 6),
+      archetypes: archList,
       hits: Array.from(hitSet).slice(0, 8),
       title: isCoherentUnit
         ? `${rawBaseTitle} [Coherent Parts ${firstPart}–${lastPart}${totalParts > 1 ? `/${totalParts}` : ""}]`
@@ -5472,9 +5902,18 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
     });
   }
 
-  return units
-    .sort((a, b) => b.score - a.score)
-    .slice(0, maxUnits);
+  const sortedUnits = units.sort((a, b) => b.score - a.score);
+  if (!diverse || sortedUnits.length <= 1) {
+    return sortedUnits.slice(0, maxUnits);
+  }
+  return selectDiverseCandidates(sortedUnits, {
+    maxSelect: maxUnits,
+    lambda: opts.diversityLambda ?? 0.74,
+    minRelevanceRatio: opts.diversityMinRelevanceRatio ?? 0.35,
+    maxPerColor: opts.maxPerColor ?? 1,
+    preserveTop1: true,
+    allowSameBaseDocSiblings: false,
+  });
 }
 
 export function mergeCoherentUnitTexts(partRecords = [], anchorQuery = "", maxChars = 4800) {
@@ -6129,10 +6568,20 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     recencyBoost: params.recencyBoost,
     recencyHalfLifeDays: params.recencyHalfLifeDays,
     referenceDate: params.referenceDate,
+    policy: params.policy,
   });
   const includeMisc = predicates.includeMisc;
   const outcomeTargets = predicates.outcomeTargets;
   const outcomeSet = predicates.outcomeSet;
+  const policyBlockedByCode = {};
+  let stage1PolicyBlocked = 0;
+  let stage2PolicyBlocked = 0;
+  const recordPipelinePolicyBlock = (verdict, isStage1 = false) => {
+    if (!verdict || verdict.allowed) return;
+    if (isStage1) stage1PolicyBlocked++;
+    else stage2PolicyBlocked++;
+    policyBlockedByCode[verdict.code] = (policyBlockedByCode[verdict.code] || 0) + 1;
+  };
   const minTopics = Math.max(1, Number(params.minTopics ?? 5));
   const maxTopics = Math.max(minTopics, Number(params.maxTopics ?? 12));
   const maxHopTopics = Math.max(0, Number(params.maxHopTopics ?? 3));
@@ -6164,6 +6613,13 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
   const rawTopics = Array.isArray(boot.allTopics) ? boot.allTopics : (catalog.topics || []);
   const allTopics = rawTopics.filter(t => {
     if (t?.exam && activeExam && t.exam !== activeExam) return false;
+    if (predicates.policy?.enforced) {
+      const pv = evaluateKbItemPolicy(t, predicates.policy, { isShardMeta: true });
+      if (!pv.allowed) {
+        recordPipelinePolicyBlock(pv, true);
+        return false;
+      }
+    }
     return itemMatchesSubjectPredicate(t, predicates.subjectSpec, includeMisc);
   });
 
@@ -6174,7 +6630,17 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       : catalog.general_idx
         ? [{ idx_path: catalog.general_idx, vecs_path: catalog.general_vecs || null }]
         : [];
-  const allGenShards = rawGeneral.filter(s => includeMisc || s?.shard_id !== "misc");
+  const allGenShards = rawGeneral.filter(s => {
+    if (!includeMisc && s?.shard_id === "misc") return false;
+    if (predicates.policy?.enforced) {
+      const pv = evaluateKbItemPolicy(s, predicates.policy, { isShardMeta: true });
+      if (!pv.allowed) {
+        recordPipelinePolicyBlock(pv, true);
+        return false;
+      }
+    }
+    return true;
+  });
   const sessions = Array.isArray(boot.sessions) ? boot.sessions : (catalog.sessions || []);
 
   const qLow = normalizeCommaNumsJs((qAnchor || query).toLowerCase());
@@ -6187,7 +6653,14 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     queryVecs = await adapters.embedQuery({ query, qAnchor, signal });
     checkAborted();
   }
+  if (Array.isArray(queryVecs) && queryVecs.length && fdeRouter?.rae_proj?.components?.length) {
+    const inDim = Number(fdeRouter.rae_proj.in_dim || 0);
+    if (inDim > 0 && queryVecs.every(v => v && v.length === inDim)) {
+      queryVecs = queryVecs.map(v => projectQueryVecRae(v, fdeRouter.rae_proj));
+    }
+  }
   const hasVecs = Boolean(queryVecs?.length);
+  const hierarchyPrior = classifyQueryGranularityIntent(qAnchor || query, intent);
   const decompMeta = hasVecs && queryVecs.length > 1
     ? decomposeQueryClausesDetailed(qAnchor || query, { maxClauses: Math.max(5, queryVecs.length) })
     : null;
@@ -6373,7 +6846,15 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       return val;
     };
 
-    batchEntries = reuseState.itemRecords.map(rec => {
+    batchEntries = [];
+    for (const rec of reuseState.itemRecords) {
+      if (predicates.policy?.enforced) {
+        const pv = evaluateKbItemPolicy(rec?.it, predicates.policy);
+        if (!pv.allowed) {
+          recordPipelinePolicyBlock(pv, false);
+          continue;
+        }
+      }
       const vecInfo = resolveVecInfo(rec.vecsPath);
       const p2vSlot = rec.vecSlot;
       const rawSlotVecs = (hasVecs && vecInfo?.vecData?.p2v?.[p2vSlot] && vecInfo.decodedVecs)
@@ -6388,7 +6869,7 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
           vecIndices.push(vi);
         }
       }
-      return {
+      batchEntries.push({
         it: rec.it,
         bm: rec.bm,
         lexClauseRisk: rec.lexClauseRisk,
@@ -6402,8 +6883,8 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
         viaBridge: rec.viaBridge,
         bridgeReason: rec.bridgeReason,
         forceExact: rec.bm > 0,
-      };
-    });
+      });
+    }
     reusableState = reuseState;
   } else {
     const rawItems = [];
@@ -6416,6 +6897,13 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       const vecData = hasVecs && pool.vecsPath ? getVecShard(pool.vecsPath) : null;
       const decodedVecs = hasVecs && vecData ? prepareShardDocVecs(vecData) : null;
       idxData.items.forEach((it, idx) => {
+        if (predicates.policy?.enforced) {
+          const pv = evaluateKbItemPolicy(it, predicates.policy);
+          if (!pv.allowed) {
+            recordPipelinePolicyBlock(pv, false);
+            return;
+          }
+        }
         if (!itemMatchesSubjectPredicate(it, predicates.subjectSpec, includeMisc)) return;
         if (applyEmptyQueryItemCap && tokens.length === 0 && !hasVecs && it.kind !== "topic_rollup" && it.kind !== "core" && !it.is_kb_pattern) {
           if (!activeSearchTopicKey && idx > 8) return;
@@ -6672,6 +7160,9 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
 
   let candidates = rrfFuseCandidates(rawCandidates, hasVecs, {
     intent,
+    query: qAnchor || query,
+    hierarchyPrior,
+    applyHierarchyPrior: params.applyHierarchyPrior !== false,
     recencyBoost: predicates.recencyBoost,
     recencyHalfLifeDays: predicates.recencyHalfLifeDays,
     referenceDateMs: predicates.referenceDateMs,
@@ -6939,6 +7430,13 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
         const vecData = pool.vecsPath ? getVecShard(pool.vecsPath) : null;
         const decodedVecs = vecData ? prepareShardDocVecs(vecData) : null;
         idxData.items.forEach((it, idx) => {
+          if (predicates.policy?.enforced) {
+            const pv = evaluateKbItemPolicy(it, predicates.policy);
+            if (!pv.allowed) {
+              recordPipelinePolicyBlock(pv, false);
+              return;
+            }
+          }
           if (!itemMatchesSubjectPredicate(it, predicates.subjectSpec, includeMisc)) return;
           const vecSlot = (it.vecs_idx !== undefined && it.vecs_idx !== null) ? it.vecs_idx : idx;
           resNewRawItems.push({
@@ -7251,13 +7749,20 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     }
   }
 
+  const diverseCdusEnabled = params.diverse !== false;
+  const effCduPoolN = diverseCdusEnabled ? Math.max(cduTopN, maxCdus * 3) : cduTopN;
   const coherentUnits = computeCdus && candidates.length
-    ? stitchCoherentDocumentUnits(candidates.slice(0, cduTopN), candidates, {
+    ? stitchCoherentDocumentUnits(candidates.slice(0, effCduPoolN), candidates, {
         maxUnits: maxCdus,
         maxGroupParts,
         query,
+        diverse: diverseCdusEnabled,
+        diversityLambda: params.diversityLambda,
       })
     : [];
+  const diversityStats = summarizeDiversityMetrics(
+    coherentUnits.length ? coherentUnits : candidates.slice(0, maxCdus)
+  );
 
   const conflicts = computeConflicts && query && candidates.length >= 2
     ? detectCrossSourceContradictions(
@@ -7324,6 +7829,18 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     ? (filterInfo.used ? "MUVERA + SiftMax + Flash-Lite" : "MUVERA + SiftMax + RRF")
     : (filterInfo.used ? "BM25F + Flash-Lite" : "BM25F + Outcome RRF");
 
+  const totalPolicyBlocked = stage1PolicyBlocked + stage2PolicyBlocked + (siftBatch?.stats?.policyPruned || 0);
+  const policyStats = {
+    enforced: Boolean(predicates.policy?.enforced),
+    maxSensitivity: predicates.policy?.maxSensitivity || "internal",
+    tenantId: predicates.policy?.tenantId || "",
+    stage1Blocked: stage1PolicyBlocked,
+    stage2Blocked: stage2PolicyBlocked,
+    stageABlocked: siftBatch?.stats?.policyPruned || 0,
+    blockedCount: totalPolicyBlocked,
+    blockedByCode: policyBlockedByCode,
+  };
+
   return {
     query,
     qAnchor,
@@ -7333,6 +7850,7 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     intent,
     intentProfile,
     outcomeFilter: outcomeTargets,
+    policyStats,
     predicatePushdown: {
       activeFilters: predicates.activeFilters || [],
       outcomeFilter: outcomeTargets,
@@ -7348,10 +7866,12 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       stage2PrunedByOutcome,
       stage2PrunedBySubject,
       stage2PrunedByTemporal,
+      stage2PrunedByPolicy: stage2PolicyBlocked,
       stage2PrunedTotal,
       stageA: siftBatch?.stats
         ? {
             predicatePruned: siftBatch.stats.predicatePruned || 0,
+            policyPruned: siftBatch.stats.policyPruned || 0,
             filterSelectivity: siftBatch.stats.filterSelectivity ?? 1,
             pcaPredicatePrunedLeaves: siftBatch.stats.pcaPredicatePrunedLeaves || 0,
           }
@@ -7377,6 +7897,8 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     candidates,
     filterInfo,
     coherentUnits,
+    hierarchyPrior,
+    diversityStats,
     conflicts,
     residualHop,
     retrievalLabel,

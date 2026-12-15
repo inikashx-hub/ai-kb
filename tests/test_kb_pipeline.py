@@ -1406,9 +1406,72 @@ class Test2026VectorSearchUpgrades(unittest.TestCase):
         self.assertEqual(len(decoded_zero), 1024)
         self.assertEqual(sum(abs(x) for x in decoded_zero), 0.0)
 
+    def test_infer_unit_hierarchy_fields_and_rae_separation(self):
+        self.assertEqual(build_kb.infer_unit_hierarchy_fields({"kind": "topic_rollup", "is_topic_mastery": True}), ("topic_mastery", "L1"))
+        self.assertEqual(build_kb.infer_unit_hierarchy_fields({"kind": "core"}), ("core", "L1"))
+        self.assertEqual(build_kb.infer_unit_hierarchy_fields({"kind": "distilled"}), ("l2_digest", "L2"))
+        self.assertEqual(build_kb.infer_unit_hierarchy_fields({"kind": "subtopic", "is_kb_pattern": True}), ("kb_pattern", "L2"))
+        self.assertEqual(build_kb.infer_unit_hierarchy_fields({"kind": "semantic"}), ("cluster", "L2"))
+        self.assertEqual(build_kb.infer_unit_hierarchy_fields({"kind": "subject", "is_compendium": True}), ("compendium", "L3"))
+        self.assertEqual(build_kb.infer_unit_hierarchy_fields({"kind": "subtopic"}), ("study_part", "L3"))
+
+        self.assertEqual(semantic.infer_unit_hierarchy_level("topic_mastery", "concept", "a"), "L1")
+        self.assertEqual(semantic.infer_unit_hierarchy_level("study_part", "pattern", "b"), "L2")
+        self.assertEqual(semantic.infer_unit_hierarchy_level("study_part", "problems", "c"), "L3")
+
+        # Synthetic 32-dim multi-level dataset where leading MRL dims [0..7] carry high-variance cross-level nuisance noise,
+        # while true L1/L2/L3 class signal sits in dims [16..23] -> RAE (32d -> 8d) must outperform MRL truncation.
+        import random
+        rng = random.Random(42)
+        vecs = []
+        labels = []
+        class_centers = {"L1": (16, 17), "L2": (18, 19), "L3": (20, 21)}
+        for lbl, (d1, d2) in class_centers.items():
+            for _ in range(18):
+                v = [rng.gauss(0.0, 0.05) for _ in range(32)]
+                for j in range(8):
+                    v[j] += rng.gauss(0.0, 0.65)
+                v[d1] += 0.55
+                v[d2] += 0.55
+                nrm = sum(x * x for x in v) ** 0.5
+                vecs.append([x / nrm for x in v])
+                labels.append(lbl)
+
+        eval_res = semantic.evaluate_rae_vs_mrl_separation(vecs, labels, out_dim=8)
+        self.assertTrue(eval_res["valid"])
+        self.assertGreater(eval_res["fisher_gain"], 1.5, f"Expected RAE Fisher gain > 1.5 over raw MRL, got {eval_res}")
+        self.assertGreater(eval_res["margin_delta"], 0.1, f"Expected RAE cosine margin improvement, got {eval_res}")
+
+        rae_model = semantic.compute_rae_projection(vecs, labels, out_dim=8)
+        self.assertIsNotNone(rae_model)
+        proj_one = semantic.apply_rae_projection(vecs[0], rae_model)
+        self.assertEqual(len(proj_one), 8)
+        self.assertAlmostEqual(sum(x * x for x in proj_one) ** 0.5, 1.0, places=4)
+
+        # Smoke test on real local 768d tracker embeddings when available
+        core_emb_path = Path("tracker/embeddings/core.json")
+        if core_emb_path.exists() and semantic.np is not None:
+            core_data = json.loads(core_emb_path.read_text(encoding="utf-8"))
+            raw_items = core_data.get("items") or core_data.get("vecs") or {}
+            sample_vecs = []
+            sample_labels = []
+            iterable = raw_items.items() if isinstance(raw_items, dict) else enumerate(raw_items)
+            for k, rec in iterable:
+                v768 = rec.get("vec_f16") or rec.get("vec") or []
+                if len(v768) == 768:
+                    sample_vecs.append([float(x) for x in v768])
+                    sample_labels.append(semantic.infer_unit_hierarchy_level(str(rec.get("doc_type") or ""), str(rec.get("facet") or ""), str(k)))
+                if len(sample_vecs) >= 40:
+                    break
+            if len(sample_vecs) >= 8 and len(set(sample_labels)) >= 2:
+                real_eval = semantic.evaluate_rae_vs_mrl_separation(sample_vecs, sample_labels, out_dim=128)
+                self.assertTrue(real_eval["valid"])
+                self.assertGreaterEqual(real_eval["fisher_gain"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
 
