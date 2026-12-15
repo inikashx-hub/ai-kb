@@ -325,3 +325,85 @@ test("study-chats-core: SQLite store persists >30 threads, FTS5 search, vectors,
   assert.equal(store.getStats().totalChats, 31);
   db.close();
 });
+
+test("study-chats-core: PermART MVCC provides linearizable search snapshots, delta log, consolidation & restart hydration", () => {
+  const db = new DatabaseSync(":memory:");
+  const store = createStudyChatSqlStore({ sql: makeNodeSqliteAdapter(db), supportsFts5: true });
+  store.ensureSchema();
+
+  store.upsertThreads([
+    {
+      id: "mvcc_th_1",
+      title: "Basel III LCR Rules",
+      org: { subject: "GA", folder: "Banking", tags: ["basel"] },
+      nodes: [
+        { id: "u1", role: "user", text: "What is minimum LCR requirement?" },
+        { id: "m1", role: "model", text: "HQLA divided by 30-day net cash outflows must be at least 100%." },
+      ],
+    },
+    {
+      id: "mvcc_th_2",
+      title: "Time & Work Efficiency",
+      org: { subject: "Quant", folder: "Arithmetic", tags: ["efficiency"] },
+      nodes: [
+        { id: "u1", role: "user", text: "Compare pipe filling and leak drain." },
+        { id: "m1", role: "model", text: "Subtract negative leak efficiency from inlet rate." },
+      ],
+    },
+  ]);
+
+  const snapBefore = store.beginSearchSnapshot();
+  const epochBefore = snapBefore.version;
+  assert.ok(epochBefore >= 1);
+
+  // Concurrently add thread 3, embed thread 1, and delete thread 2 while snapBefore is pinned
+  store.upsertThreads([
+    {
+      id: "mvcc_th_3",
+      title: "Circular Arrangement Inside/Outside",
+      org: { subject: "Reasoning", folder: "Puzzles", tags: ["seating"] },
+      nodes: [{ id: "u1", role: "user", text: "Track left/right reversals for center vs outward." }],
+    },
+  ]);
+  store.saveChunkVector("mvcc_th_1#chunk-0", makeUnitVec([4, 15, 92]));
+  store.deleteChat("mvcc_th_2");
+
+  // Pinned snapshot still sees mvcc_th_2 and does NOT see mvcc_th_3 or thread 1 vector
+  const viewBefore = store.getCandidateChunksForSearch({ snapshot: snapBefore });
+  assert.equal(viewBefore.mvccEpoch, epochBefore);
+  assert.equal(viewBefore.chunks.some(c => c.threadId === "mvcc_th_2"), true);
+  assert.equal(viewBefore.chunks.some(c => c.threadId === "mvcc_th_3"), false);
+  assert.equal(viewBefore.chunkVecsMap.has("mvcc_th_1#chunk-0"), false);
+
+  // Fresh latest snapshot observes mvcc_th_3, thread 1 vector, and deletion of mvcc_th_2
+  const snapAfter = store.beginSearchSnapshot();
+  const viewAfter = store.getCandidateChunksForSearch({ snapshot: snapAfter });
+  assert.equal(viewAfter.chunks.some(c => c.threadId === "mvcc_th_2"), false);
+  assert.equal(viewAfter.chunks.some(c => c.threadId === "mvcc_th_3"), true);
+  assert.equal(viewAfter.chunkVecsMap.has("mvcc_th_1#chunk-0"), true);
+
+  const deltaLog = store.getDeltaLogSince(epochBefore, 20);
+  assert.ok(deltaLog.length >= 3);
+  assert.equal(deltaLog.some(r => r.thread_id === "mvcc_th_3" && r.op === "upsert"), true);
+  assert.equal(deltaLog.some(r => r.thread_id === "mvcc_th_1" && r.op === "vector_upsert"), true);
+  assert.equal(deltaLog.some(r => r.thread_id === "mvcc_th_2" && r.op === "delete"), true);
+
+  snapBefore.release();
+  snapAfter.release();
+
+  const cons = store.consolidateMvcc({ pruneOldEpochs: true });
+  assert.ok(cons.epoch >= epochBefore);
+  assert.equal(store.getMvccStats().bufferedDeltas, 0);
+
+  // Re-opening store over persisted SQLite cleanly hydrates ART from study_chat_chunks
+  const reopened = createStudyChatSqlStore({ sql: makeNodeSqliteAdapter(db), supportsFts5: true });
+  const snapReopened = reopened.beginSearchSnapshot();
+  const viewReopened = reopened.getCandidateChunksForSearch({ snapshot: snapReopened });
+  assert.equal(viewReopened.chunks.some(c => c.threadId === "mvcc_th_1"), true);
+  assert.equal(viewReopened.chunks.some(c => c.threadId === "mvcc_th_3"), true);
+  assert.equal(viewReopened.chunkVecsMap.has("mvcc_th_1#chunk-0"), true);
+  snapReopened.release();
+
+  db.close();
+});
+

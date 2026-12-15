@@ -6542,8 +6542,14 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     routineWebhookRotateUrl: id => `${base}/routines/${encodeURIComponent(id)}/webhook-secret/rotate`,
     webhookUrl: id => `${base}/webhooks/${encodeURIComponent(id)}`,
     knowledgeGraphUrl: `${base}/knowledge-graph`,
+    knowledgeGraphQueryUrl: `${base}/knowledge-graph/query`,
+    knowledgeGraphCompareUrl: `${base}/knowledge-graph/compare`,
+    knowledgeGraphHistoryUrl: `${base}/knowledge-graph/history`,
     knowledgeGraphResolveUrl: `${base}/knowledge-graph/resolve`,
     knowledgeGraphConsolidateUrl: `${base}/knowledge-graph/consolidate`,
+    indexMvccUrl: `${base}/index/mvcc`,
+    indexMvccConsolidateUrl: `${base}/index/mvcc/consolidate`,
+    indexMvccDeltaUrl: `${base}/index/mvcc/delta`,
     sharesUrl: `${base}/shares`,
     shareDeleteUrl: token => `${base}/shares/${encodeURIComponent(token)}`,
     outboxUrl: `${base}/outbox`,
@@ -23988,6 +23994,7 @@ function openAdvancedInspector(tab = "proactivity", connectorId = "") {
     void refreshStandingRulesState();
     void refreshIngestStatus({ skipRender: false });
     void refreshKnowledgeGraphState({ quiet: true });
+    void refreshMvccIndexState({ quiet: true });
   }
 }
 
@@ -24038,6 +24045,10 @@ function renderAdvancedInspectorDrawer() {
     renderStandingRulesSection();
   } else if (advancedInspectorTab === "retrieval") {
     renderQbatControlsUI();
+    renderMvccIndexSection();
+    if (isEdgeAuthActive() && !edgeMvccState.loadedOnce && !edgeMvccState.loading) {
+      void refreshMvccIndexState({ quiet: true });
+    }
   } else if (advancedInspectorTab === "connectors") {
     if (mcpInspectorTab === "security") mcpInspectorTab = "reliability";
     renderMcpSection();
@@ -24080,6 +24091,15 @@ function initAdvancedInspectorBindings() {
   if (tasksSecBtn) {
     tasksSecBtn.onclick = () => openAdvancedInspector("security");
   }
+
+  const mvccRefreshBtn = document.getElementById("mvccRefreshBtn");
+  if (mvccRefreshBtn) {
+    mvccRefreshBtn.onclick = () => void refreshMvccIndexState({ quiet: false });
+  }
+  const mvccConsolidateBtn = document.getElementById("mvccConsolidateBtn");
+  if (mvccConsolidateBtn) {
+    mvccConsolidateBtn.onclick = () => void consolidateMvccDeltasNow();
+  }
 }
 
 // =========================================================================
@@ -24109,13 +24129,136 @@ let edgeKnowledgeGraphState = {
   entities: [],
   edges: [],
   episodes: [],
-  stats: { entityCount: 0, edgeCount: 0, episodeCount: 0, quarantinedCount: 0, bySource: {} },
+  stats: { entityCount: 0, edgeCount: 0, episodeCount: 0, quarantinedCount: 0, entityVersionCount: 0, bySource: {} },
   sourceFilter: "all",
+  timeWindow: "all",
+  dateFrom: "",
+  dateTo: "",
   searchQuery: "",
   loading: false,
   consolidating: false,
   loadedOnce: false,
 };
+let edgeMvccState = {
+  kb: null,
+  studyChats: null,
+  studyChatStats: null,
+  loading: false,
+  consolidating: false,
+  loadedOnce: false,
+};
+
+function setMvccNotice(msg = "", kind = "info") {
+  const el = document.getElementById("mvccNoticeMeta");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+function renderMvccIndexSection() {
+  const summaryEl = document.getElementById("mvccSummaryMeta");
+  const wrapEl = document.getElementById("mvccStatsTableWrap");
+  const refreshBtn = document.getElementById("mvccRefreshBtn");
+  const consolidateBtn = document.getElementById("mvccConsolidateBtn");
+
+  const kb = edgeMvccState.kb || {};
+  const sc = edgeMvccState.studyChats || {};
+  const totalEpoch = Number(kb.epoch || 0) + Number(sc.epoch || 0);
+  const totalKeys = Number(kb.keyCount || 0) + Number(sc.keyCount || 0);
+  const totalBuffered = Number(kb.bufferedDeltas || 0) + Number(sc.bufferedDeltas || 0);
+  const deltaLogCount = Number(sc.deltaLogCount || 0);
+
+  if (summaryEl) {
+    summaryEl.textContent = isEdgeAuthActive()
+      ? `Epoch: ${totalEpoch} · Keys: ${totalKeys} · Buffered Deltas: ${totalBuffered} · Delta Log: ${deltaLogCount}`
+      : `Local mode · Cached Shards: ${typeof shardCache === "object" && shardCache ? Object.keys(shardCache).length : 0} · Sign in to inspect workspace MVCC epochs`;
+  }
+  if (refreshBtn) refreshBtn.disabled = Boolean(edgeMvccState.loading);
+  if (consolidateBtn) consolidateBtn.disabled = Boolean(edgeMvccState.consolidating);
+  if (!wrapEl) return;
+
+  const kbNodes = Number(kb.internalNodes || 0);
+  const scNodes = Number(sc.internalNodes || 0);
+  const kbShards = Number(kb.cachedShards || 0);
+  const activeSnaps = Number(kb.activeSnapshots || 0) + Number(sc.activeSnapshots || 0);
+  const totalChunks = Number(edgeMvccState.studyChatStats?.totalChunks || sc.keyCount || 0);
+
+  wrapEl.innerHTML = `
+    <div class="mvcc-stat-card">
+      <div class="mvcc-stat-card-title">KB Shards Tree (PermART)</div>
+      <div class="mvcc-stat-card-meta">Epoch ${Number(kb.epoch || 0)} · ${Number(kb.keyCount || 0)} keys · ${kbNodes} ART nodes · ${kbShards} cached shards · ${Number(kb.bufferedDeltas || 0)} pending deltas</div>
+    </div>
+    <div class="mvcc-stat-card">
+      <div class="mvcc-stat-card-title">Study Chats Tree (MVCC + Log)</div>
+      <div class="mvcc-stat-card-meta">Epoch ${Number(sc.epoch || 0)} · ${totalChunks} chunks · ${scNodes} ART nodes · ${deltaLogCount} log rows · ${activeSnaps} active snapshots</div>
+    </div>
+  `;
+}
+
+async function refreshMvccIndexState({ quiet = false } = {}) {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.indexMvccUrl) {
+    renderMvccIndexSection();
+    return;
+  }
+  edgeMvccState.loading = true;
+  if (!quiet) setMvccNotice("Refreshing ConTree + PermART MVCC snapshot stats...", "info");
+  renderMvccIndexSection();
+  try {
+    const res = await edgeFetchJson(endpoints.indexMvccUrl);
+    if (res.ok && res.data?.ok) {
+      edgeMvccState.kb = res.data.kb || null;
+      edgeMvccState.studyChats = res.data.studyChats || null;
+      edgeMvccState.studyChatStats = res.data.studyChatStats || null;
+      edgeMvccState.loadedOnce = true;
+      if (!quiet) setMvccNotice("MVCC index snapshot stats updated.", "ok");
+    } else if (!quiet) {
+      setMvccNotice(res.data?.error || `HTTP ${res.status}`, "err");
+    }
+  } catch (err) {
+    if (!quiet) setMvccNotice(err?.message || "Failed to refresh MVCC index stats.", "err");
+  } finally {
+    edgeMvccState.loading = false;
+    renderMvccIndexSection();
+  }
+}
+
+async function consolidateMvccDeltasNow() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive()) {
+    setMvccNotice("Sign in first to consolidate workspace index deltas.", "err");
+    openAuthWorkspaceModal();
+    return;
+  }
+  if (!endpoints?.indexMvccConsolidateUrl || edgeMvccState.consolidating) return;
+  edgeMvccState.consolidating = true;
+  renderMvccIndexSection();
+  setMvccNotice("Consolidating PermART delta tails and pruning old epochs...", "info");
+  try {
+    const res = await edgeFetchJson(endpoints.indexMvccConsolidateUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pruneOldEpochs: true }),
+    });
+    if (!res.ok || !res.data?.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    edgeMvccState.kb = res.data.kb || edgeMvccState.kb;
+    edgeMvccState.studyChats = res.data.studyChats || edgeMvccState.studyChats;
+    edgeMvccState.studyChatStats = res.data.studyChatStats || edgeMvccState.studyChatStats;
+    edgeMvccState.loadedOnce = true;
+    const pruned = Number(res.data.consolidated?.kb?.prunedEpochs || 0) + Number(res.data.consolidated?.studyChats?.prunedEpochs || 0);
+    setMvccNotice(`Consolidated buffered deltas (pruned ${pruned} old epochs).`, "ok");
+  } catch (err) {
+    setMvccNotice(err?.message || "Delta consolidation failed.", "err");
+  } finally {
+    edgeMvccState.consolidating = false;
+    renderMvccIndexSection();
+  }
+}
 const tutorRoutineRunsCache = new Map();
 const tutorRoutineRunDetailCache = new Map();
 const tutorRoutineSelectedRunByThread = new Map();
@@ -25173,6 +25316,13 @@ async function refreshKnowledgeGraphState({ quiet = false } = {}) {
       q: edgeKnowledgeGraphState.searchQuery || "",
       limit: "40",
     });
+    const tw = edgeKnowledgeGraphState.timeWindow || "all";
+    if (tw === "1" || tw === "7" || tw === "30") {
+      qs.set("recencyDays", tw);
+    } else if (tw === "custom") {
+      if (edgeKnowledgeGraphState.dateFrom) qs.set("dateFrom", edgeKnowledgeGraphState.dateFrom);
+      if (edgeKnowledgeGraphState.dateTo) qs.set("dateTo", edgeKnowledgeGraphState.dateTo);
+    }
     const res = await edgeFetchJson(`${endpoints.knowledgeGraphUrl}?${qs.toString()}`);
     if (res.ok && res.data?.ok) {
       edgeKnowledgeGraphState.entities = Array.isArray(res.data.entities) ? res.data.entities : [];
@@ -25245,7 +25395,8 @@ function renderKnowledgeGraphSection() {
 
   const stats = edgeKnowledgeGraphState.stats || {};
   if (metaEl) {
-    metaEl.textContent = `Entities: ${Number(stats.entityCount || 0)} · Relations: ${Number(stats.edgeCount || 0)} · Episodes: ${Number(stats.episodeCount || 0)} · Quarantined: ${Number(stats.quarantinedCount || 0)}`;
+    const verMeta = Number(stats.entityVersionCount || 0) > 0 ? ` · Versions: ${Number(stats.entityVersionCount || 0)}` : "";
+    metaEl.textContent = `Entities: ${Number(stats.entityCount || 0)} · Relations: ${Number(stats.edgeCount || 0)} · Episodes: ${Number(stats.episodeCount || 0)} · Quarantined: ${Number(stats.quarantinedCount || 0)}${verMeta}`;
   }
   if (consolidateBtn) {
     consolidateBtn.disabled = Boolean(edgeKnowledgeGraphState.consolidating);
@@ -25259,6 +25410,15 @@ function renderKnowledgeGraphSection() {
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-pressed", active ? "true" : "false");
   });
+  document.querySelectorAll("#tasksKgTimeFilters [data-kg-window]").forEach(btn => {
+    const active = (btn.dataset.kgWindow || "all") === (edgeKnowledgeGraphState.timeWindow || "all");
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  const dateRangeEl = document.getElementById("tasksKgDateRange");
+  if (dateRangeEl) {
+    dateRangeEl.classList.toggle("hidden", edgeKnowledgeGraphState.timeWindow !== "custom");
+  }
 
   if (episodesRoot) {
     episodesRoot.innerHTML = "";
@@ -25323,6 +25483,8 @@ function renderKnowledgeGraphSection() {
           .filter(ed => ed.fromKey === ent.key || ed.toKey === ent.key)
           .slice(0, 3)
           .map(ed => `${ed.relation} -> ${ed.fromKey === ent.key ? ed.toKey : ed.fromKey}`);
+        const validFromLabel = ent.validFromMs ? new Date(Number(ent.validFromMs)).toISOString().slice(0, 10) : "";
+        const validToLabel = ent.validToMs ? new Date(Number(ent.validToMs)).toISOString().slice(0, 10) : "active";
         const card = document.createElement("div");
         card.className = "card";
         card.innerHTML = `
@@ -25333,6 +25495,7 @@ function renderKnowledgeGraphSection() {
               <span>Source: ${escapeHtml(ent.sourceKind || "chat")}</span>
               <span>Mentions: ${Number(ent.mentionCount || 1)}</span>
               <span>Salience: ${Number(ent.salience || 0).toFixed(2)}</span>
+              ${validFromLabel ? `<span>Valid: ${escapeHtml(validFromLabel)}..${escapeHtml(validToLabel)}</span>` : ""}
             </div>
             ${ent.summary ? `<div class="meta proactive-card-sub">${escapeHtml(ent.summary)}</div>` : ""}
             ${linked.length ? `<div class="meta proactive-card-sub tabular">${escapeHtml(linked.join(" · "))}</div>` : ""}
@@ -25524,6 +25687,31 @@ function initProactivePolicyBindings() {
       void refreshKnowledgeGraphState({ quiet: true });
     };
   });
+  document.querySelectorAll("#tasksKgTimeFilters [data-kg-window]").forEach(btn => {
+    btn.onclick = () => {
+      edgeKnowledgeGraphState.timeWindow = btn.dataset.kgWindow || "all";
+      renderKnowledgeGraphSection();
+      void refreshKnowledgeGraphState({ quiet: true });
+    };
+  });
+  const kgDateFromInp = document.getElementById("tasksKgDateFrom");
+  if (kgDateFromInp) {
+    kgDateFromInp.addEventListener("change", () => {
+      edgeKnowledgeGraphState.dateFrom = kgDateFromInp.value || "";
+      if (edgeKnowledgeGraphState.timeWindow === "custom") {
+        void refreshKnowledgeGraphState({ quiet: true });
+      }
+    });
+  }
+  const kgDateToInp = document.getElementById("tasksKgDateTo");
+  if (kgDateToInp) {
+    kgDateToInp.addEventListener("change", () => {
+      edgeKnowledgeGraphState.dateTo = kgDateToInp.value || "";
+      if (edgeKnowledgeGraphState.timeWindow === "custom") {
+        void refreshKnowledgeGraphState({ quiet: true });
+      }
+    });
+  }
   const kgSearchInp = document.getElementById("tasksKgSearchInput");
   if (kgSearchInp) {
     let kgSearchDebounce = null;

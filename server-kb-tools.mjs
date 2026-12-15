@@ -13,6 +13,7 @@ import {
   extractRelPathFromUrl as extractRelPathCore,
 } from './web/lib/kb-tools-core.mjs';
 import { createSnapshotMap } from './web/lib/transient-seq-core.mjs';
+import { createPermArtShardRegistry } from './web/lib/permart-contree-core.mjs';
 
 const kbCacheByRoot = new Map();
 
@@ -27,11 +28,32 @@ function getRootState(rootDir) {
       fdeTables: null,
       shards: createSnapshotMap(),
       vecShards: createSnapshotMap(),
+      mvccRegistry: createPermArtShardRegistry(),
       queryVecCache: new Map(),
       packs: new Map(),
     });
   }
   return kbCacheByRoot.get(realRoot);
+}
+
+export function applyServerKbShardDelta(rootDir = process.cwd(), delta = {}) {
+  const state = getRootState(rootDir);
+  return state.mvccRegistry.applyShardDelta(delta);
+}
+
+export function consolidateServerKbDeltas(rootDir = process.cwd(), opts = {}) {
+  const state = getRootState(rootDir);
+  return state.mvccRegistry.consolidate(opts);
+}
+
+export function getServerKbMvccStats(rootDir = process.cwd()) {
+  const state = getRootState(rootDir);
+  return {
+    ...state.mvccRegistry.getStats(),
+    cachedShards: state.shards.size,
+    cachedVecShards: state.vecShards.size,
+    recentDeltas: state.mvccRegistry.getRecentDeltas(12),
+  };
 }
 
 function readAllowedFile(realRoot, relPath) {
@@ -281,6 +303,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
   const kbData = loadEmbeddedKbData(state);
   const b2BaseUrl = String(kbData.b2_base_url || '');
   const abortSignal = ctx?.abortSignal || null;
+  const mvccSnap = state.mvccRegistry.beginSnapshot(ctx?.snapshotVersion ?? args?.snapshotVersion ?? null);
 
   const adapters = {
     b2BaseUrl,
@@ -288,6 +311,13 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
     extractRelPath: u => extractRelPathCore(u, b2BaseUrl),
     pipelineAdapters: {
       isAborted: () => Boolean(abortSignal?.aborted),
+      beginSearchSnapshot: () => ({
+        version: mvccSnap.version,
+        root: mvccSnap.root,
+        release() {},
+      }),
+      getShardAtSnapshot: (p, snap) =>
+        state.mvccRegistry.materializeShardSnapshot(p, loadShard(state, p), snap || mvccSnap),
       loadBootstrap: () => {
         const fdeRouter = loadFdeRouter(state, catalog);
         return {
@@ -304,7 +334,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
           if (loadVecs && d?.vecs_path) loadVecShard(state, d.vecs_path);
         }
       },
-      getShard: p => loadShard(state, p),
+      getShard: p => state.mvccRegistry.materializeShardSnapshot(p, loadShard(state, p), mvccSnap),
       getVecShard: p => loadVecShard(state, p),
       loadVecSlabRanges: (slabPath, ranges) => readVecSlabRanges(state.realRoot, slabPath, ranges),
       filterCandidates:
@@ -328,7 +358,10 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       loadPackContent(state, targetUrl, b2BaseUrl, opts?.signal || abortSignal),
     loadMasteryMarkdown: (matched, opts = {}) =>
       loadPackContent(state, matched.l1_rel_path || matched.l1_url || '', b2BaseUrl, opts?.signal || abortSignal),
-    getLoadedShards: () => state.shards.snapshotValues(),
+    getLoadedShards: () =>
+      Array.from(state.shards.snapshotEntries(), ([p, sh]) =>
+        state.mvccRegistry.materializeShardSnapshot(p, sh, mvccSnap)
+      ),
     loadShardsForLookup: () => {
       const allShardMeta = [
         ...(catalog.topics || []).map(t => ({ idx_path: t.idx_path })),
@@ -340,7 +373,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
         const clean = String(sm.idx_path).replace(/^\/+/, '');
         if (state.shards.has(clean)) continue;
         const sh = loadShard(state, clean);
-        if (sh) loaded.push(sh);
+        if (sh) loaded.push(state.mvccRegistry.materializeShardSnapshot(clean, sh, mvccSnap));
       }
       return loaded;
     },
@@ -368,5 +401,9 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
     },
   };
 
-  return executeKbToolCore(name, args, ctx, adapters);
+  try {
+    return await executeKbToolCore(name, args, ctx, adapters);
+  } finally {
+    mvccSnap.release();
+  }
 }

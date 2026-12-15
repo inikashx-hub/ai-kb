@@ -171,6 +171,7 @@ import {
 import { runManagedToolLoop } from "../../web/lib/managed-agent-harness.mjs";
 import { createSnapshotMap, createTransientSequence } from "../../web/lib/transient-seq-core.mjs";
 import { createPersistentThunkPool } from "../../web/lib/persistent-thunk-core.mjs";
+import { createPermArtShardRegistry } from "../../web/lib/permart-contree-core.mjs";
 import {
   createCloudflareContainerAdapter,
   createCompanionNodeManager,
@@ -1184,6 +1185,7 @@ export class WorkspaceDO {
       fdeTables: null,
       shards: createSnapshotMap(),
       vecShards: createSnapshotMap(),
+      mvccRegistry: createPermArtShardRegistry(),
       packs: new Map(),
       slabFullBuffers: new Map(),
       queryVecs: new Map(),
@@ -4383,6 +4385,24 @@ export class WorkspaceDO {
     };
   }
 
+  applyKbShardDelta(delta = {}) {
+    return this.kbRuntimeCache.mvccRegistry.applyShardDelta(delta);
+  }
+
+  consolidateKbDeltas(opts = {}) {
+    return this.kbRuntimeCache.mvccRegistry.consolidate(opts);
+  }
+
+  getKbMvccStats() {
+    const cache = this.kbRuntimeCache;
+    return {
+      ...cache.mvccRegistry.getStats(),
+      cachedShards: cache.shards.size,
+      cachedVecShards: cache.vecShards.size,
+      recentDeltas: cache.mvccRegistry.getRecentDeltas(12),
+    };
+  }
+
   async searchStudyChatsWithPipeline({
     query = "",
     subject = "",
@@ -4391,82 +4411,95 @@ export class WorkspaceDO {
     pinnedOnly = false,
     topK = 16,
     rerank = false,
+    snapshotVersion = null,
     signal = null,
   } = {}) {
     const cleanQuery = String(query || "").trim();
-    const { chunks, chunkVecsMap } = this.studyChats.getCandidateChunksForSearch({
-      query: cleanQuery,
-      subject,
-      folder,
-      archivedFilter,
-      pinnedOnly,
-    });
-    let queryVecs = null;
-    if (cleanQuery.length >= 3 && chunkVecsMap.size > 0 && collectGeminiKeys(this.env).length > 0) {
-      const clauses = decomposeQueryClauses(cleanQuery);
-      queryVecs = await this.embedWorkerQueryClauses(clauses, signal).catch(() => null);
-    }
-    const filterCandidates = rerank && collectGeminiKeys(this.env).length > 0
-      ? async ({ dual, decision, useVectors, signal: sig }) => {
-          const dualGate = shouldRunDualOrderFilter(decision?.borderline || [], {
-            useVectors: Boolean(useVectors),
-            forceDualOrder: false,
-          });
-          if (!dualGate.runFilter) {
-            return { candidates, used: false, reason: dualGate.reason, model: FINAL_FILTER_MODEL, thinkingLevel: dualGate.thinkingLevel };
-          }
-          if (!dualGate.dualOrder) {
-            const fwdOnly = await this.callWorkerGeminiJson({
-              prompt: dual.forward.prompt,
-              responseSchema: dual.forward.responseSchema,
-              thinkingLevel: dualGate.thinkingLevel,
-              signal: sig,
-            }).catch(() => null);
-            if (!fwdOnly?.parsed) return null;
+    const mvccSnap = this.studyChats.beginSearchSnapshot(snapshotVersion);
+    try {
+      const { chunks, chunkVecsMap } = this.studyChats.getCandidateChunksForSearch({
+        query: cleanQuery,
+        subject,
+        folder,
+        archivedFilter,
+        pinnedOnly,
+        ftsLimit: 1000,
+        fallbackLimit: 1000,
+        snapshot: mvccSnap,
+      });
+      let queryVecs = null;
+      if (cleanQuery.length >= 3 && chunkVecsMap.size > 0 && collectGeminiKeys(this.env).length > 0) {
+        const clauses = decomposeQueryClauses(cleanQuery);
+        queryVecs = await this.embedWorkerQueryClauses(clauses, signal).catch(() => null);
+      }
+      const filterCandidates = rerank && collectGeminiKeys(this.env).length > 0
+        ? async ({ dual, decision, useVectors, signal: sig }) => {
+            const dualGate = shouldRunDualOrderFilter(decision?.borderline || [], {
+              useVectors: Boolean(useVectors),
+              forceDualOrder: false,
+            });
+            if (!dualGate.runFilter) {
+              return { candidates: decision?.borderline || [], used: false, reason: dualGate.reason, model: FINAL_FILTER_MODEL, thinkingLevel: dualGate.thinkingLevel };
+            }
+            if (!dualGate.dualOrder) {
+              const fwdOnly = await this.callWorkerGeminiJson({
+                prompt: dual.forward.prompt,
+                responseSchema: dual.forward.responseSchema,
+                thinkingLevel: dualGate.thinkingLevel,
+                signal: sig,
+              }).catch(() => null);
+              if (!fwdOnly?.parsed) return null;
+              return {
+                forward: fwdOnly.parsed,
+                reverse: null,
+                reason: dualGate.reason,
+                model: fwdOnly.model || FINAL_FILTER_MODEL,
+                thinkingLevel: fwdOnly.thinkingLevel || dualGate.thinkingLevel,
+              };
+            }
+            const [fwdRes, revRes] = await Promise.allSettled([
+              this.callWorkerGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, thinkingLevel: dualGate.thinkingLevel, signal: sig }),
+              this.callWorkerGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema, thinkingLevel: dualGate.thinkingLevel, signal: sig }),
+            ]);
+            const forward = fwdRes.status === "fulfilled" ? fwdRes.value?.parsed : null;
+            const reverse = revRes.status === "fulfilled" ? revRes.value?.parsed : null;
+            if (!forward && !reverse) return null;
+            const used = fwdRes.status === "fulfilled" && fwdRes.value ? fwdRes.value : revRes.value;
             return {
-              forward: fwdOnly.parsed,
-              reverse: null,
+              forward,
+              reverse,
               reason: dualGate.reason,
-              model: fwdOnly.model || FINAL_FILTER_MODEL,
-              thinkingLevel: fwdOnly.thinkingLevel || dualGate.thinkingLevel,
+              model: used?.model || FINAL_FILTER_MODEL,
+              thinkingLevel: used?.thinkingLevel || dualGate.thinkingLevel,
             };
           }
-          const [fwdRes, revRes] = await Promise.allSettled([
-            this.callWorkerGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, thinkingLevel: dualGate.thinkingLevel, signal: sig }),
-            this.callWorkerGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema, thinkingLevel: dualGate.thinkingLevel, signal: sig }),
-          ]);
-          const forward = fwdRes.status === "fulfilled" ? fwdRes.value?.parsed : null;
-          const reverse = revRes.status === "fulfilled" ? revRes.value?.parsed : null;
-          if (!forward && !reverse) return null;
-          const used = fwdRes.status === "fulfilled" && fwdRes.value ? fwdRes.value : revRes.value;
-          return {
-            forward,
-            reverse,
-            reason: dualGate.reason,
-            model: used?.model || FINAL_FILTER_MODEL,
-            thinkingLevel: used?.thinkingLevel || dualGate.thinkingLevel,
-          };
-        }
-      : null;
+        : null;
 
-    const result = await searchStudyChatsHybrid({
-      query: cleanQuery,
-      chunks,
-      chunkVecsMap,
-      queryVecs,
-      subject,
-      folder,
-      archivedFilter,
-      pinnedOnly,
-      topK,
-      filterCandidates,
-      filterEnabled: Boolean(rerank),
-      signal,
-    });
-    return {
-      ...result,
-      stats: this.studyChats.getStats(),
-    };
+      const result = await searchStudyChatsHybrid({
+        query: cleanQuery,
+        chunks,
+        chunkVecsMap,
+        queryVecs,
+        subject,
+        folder,
+        archivedFilter,
+        pinnedOnly,
+        topK,
+        filterCandidates,
+        filterEnabled: Boolean(rerank),
+        signal,
+      });
+      return {
+        ...result,
+        mvcc: {
+          snapshotEpoch: mvccSnap.version,
+          ...this.studyChats.getMvccStats(),
+        },
+        stats: this.studyChats.getStats(),
+      };
+    } finally {
+      mvccSnap.release();
+    }
   }
 
   getDomainPacksState() {
@@ -7872,6 +7905,7 @@ export class WorkspaceDO {
   async executeWorkerKbTool(name, args = {}, toolCtx = {}) {
     const cache = this.kbRuntimeCache;
     const b2BaseUrl = String(this.env.B2_PUBLIC_URL || "").trim();
+    const mvccSnap = cache.mvccRegistry.beginSnapshot(toolCtx?.snapshotVersion ?? args?.snapshotVersion ?? null);
 
     const loadCatalog = async (sig) => {
       if (cache.catalog) return cache.catalog;
@@ -7933,6 +7967,15 @@ export class WorkspaceDO {
 
     const pipelineAdapters = {
       isAborted: () => Boolean(toolCtx?.abortSignal?.aborted),
+      beginSearchSnapshot: () => ({
+        version: mvccSnap.version,
+        root: mvccSnap.root,
+        release() {},
+      }),
+      getShardAtSnapshot: (p, snap) => {
+        const clean = String(p || "").replace(/^\/+/, "");
+        return cache.mvccRegistry.materializeShardSnapshot(clean, cache.shards.get(clean) || null, snap || mvccSnap);
+      },
       loadBootstrap: async ({ signal } = {}) => {
         const sig = signal || toolCtx?.abortSignal || null;
         const catalog = await loadCatalog(sig);
@@ -7953,7 +7996,10 @@ export class WorkspaceDO {
           })
         );
       },
-      getShard: (p) => cache.shards.get(String(p || "").replace(/^\/+/, "")) || null,
+      getShard: (p) => {
+        const clean = String(p || "").replace(/^\/+/, "");
+        return cache.mvccRegistry.materializeShardSnapshot(clean, cache.shards.get(clean) || null, mvccSnap);
+      },
       getVecShard: (p) => cache.vecShards.get(String(p || "").replace(/^\/+/, "")) || null,
       loadVecSlabRanges: async (slabPath, ranges = [], { signal = null } = {}) => {
         const sig = signal || toolCtx?.abortSignal || null;
@@ -8051,7 +8097,10 @@ export class WorkspaceDO {
         return cat?.topics || [];
       },
       loadPackText: async (urlOrRel, opts = {}) => this.fetchWorkerKbText(urlOrRel, opts?.signal || null),
-      getLoadedShards: () => cache.shards.snapshotValues(),
+      getLoadedShards: () =>
+        Array.from(cache.shards.snapshotEntries(), ([p, sh]) =>
+          cache.mvccRegistry.materializeShardSnapshot(p, sh, mvccSnap)
+        ),
       loadShardsForLookup: async (_urlOrDocId, { signal } = {}) => {
         const cat = await loadCatalog(signal);
         const paths = [
@@ -8060,9 +8109,10 @@ export class WorkspaceDO {
         ].filter(Boolean);
         const loaded = [];
         for (const p of paths) {
-          if (cache.shards.has(String(p).replace(/^\/+/, ""))) continue;
-          const sh = await loadShard(p, signal);
-          if (sh) loaded.push(sh);
+          const clean = String(p).replace(/^\/+/, "");
+          if (cache.shards.has(clean)) continue;
+          const sh = await loadShard(clean, signal);
+          if (sh) loaded.push(cache.mvccRegistry.materializeShardSnapshot(clean, sh, mvccSnap));
         }
         return loaded;
       },
@@ -8094,7 +8144,11 @@ export class WorkspaceDO {
       },
     };
 
-    return executeKbToolCore(name, args, toolCtx, adapters);
+    try {
+      return await executeKbToolCore(name, args, toolCtx, adapters);
+    } finally {
+      mvccSnap.release();
+    }
   }
 
   async executeWorkerGeminiModelStep({ env, step, effectiveLevel, contents, systemInstruction, toolDeclarations, primaryModel, signal }) {
@@ -12022,6 +12076,7 @@ export class WorkspaceDO {
         pinnedOnly: Boolean(body?.pinnedOnly),
         topK: Number(body?.topK) || 16,
         rerank: Boolean(body?.rerank),
+        snapshotVersion: body?.snapshotVersion !== undefined ? body.snapshotVersion : null,
         signal: request.signal,
       });
       return jsonRes({ ok: true, ...out });
@@ -12032,6 +12087,51 @@ export class WorkspaceDO {
       const limit = Math.max(1, Math.min(24, Number(body?.limit) || 12));
       const out = await this.embedPendingStudyChatChunks({ limit, signal: request.signal });
       return jsonRes(out);
+    }
+
+    if (pathname === "/api/edge/index/mvcc" && request.method === "GET") {
+      const sinceEpoch = Number(url.searchParams.get("sinceEpoch")) || 0;
+      return jsonRes({
+        ok: true,
+        kb: this.getKbMvccStats(),
+        studyChats: this.studyChats.getMvccStats(),
+        studyChatStats: this.studyChats.getStats(),
+        recentStudyChatDeltas: sinceEpoch > 0 ? this.studyChats.getDeltaLogSince(sinceEpoch, 24) : [],
+      });
+    }
+
+    if (pathname === "/api/edge/index/mvcc/consolidate" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const pruneOldEpochs = body?.pruneOldEpochs !== false;
+      const kbRes = this.consolidateKbDeltas({ pruneOldEpochs });
+      const chatRes = this.studyChats.consolidateMvcc({ pruneOldEpochs });
+      return jsonRes({
+        ok: true,
+        consolidated: { kb: kbRes, studyChats: chatRes },
+        kb: this.getKbMvccStats(),
+        studyChats: this.studyChats.getMvccStats(),
+        studyChatStats: this.studyChats.getStats(),
+      });
+    }
+
+    if (pathname === "/api/edge/index/mvcc/delta" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const idxPath = String(body?.idxPath || "").trim().replace(/^\/+/, "");
+      if (!idxPath || !idxPath.startsWith("_ai_bundles/idx/")) {
+        return jsonRes({ error: "idxPath starting with _ai_bundles/idx/ is required" }, 400);
+      }
+      const upserts = Array.isArray(body?.upserts) ? body.upserts : [];
+      const deletes = Array.isArray(body?.deletes) ? body.deletes : [];
+      if (!upserts.length && !deletes.length) {
+        return jsonRes({ error: "upserts or deletes must be non-empty" }, 400);
+      }
+      const applied = this.applyKbShardDelta({
+        idxPath,
+        upserts,
+        deletes,
+        reason: String(body?.reason || "edge_delta").slice(0, 64),
+      });
+      return jsonRes({ ok: true, applied, kb: this.getKbMvccStats() });
     }
 
     const chatItemMatch = pathname.match(/^\/api\/edge\/chats\/([a-zA-Z0-9_-]{2,80})$/);
@@ -12950,8 +13050,67 @@ export class WorkspaceDO {
       const taintStatus = String(url.searchParams.get("taintStatus") || "all").trim();
       const query = String(url.searchParams.get("q") || url.searchParams.get("query") || "").trim();
       const limit = Math.max(1, Math.min(120, Number(url.searchParams.get("limit")) || 50));
-      const snap = this.kgStore.listGraphSnapshot({ sourceKind, taintStatus, query, limit });
+      const startMs = Number(url.searchParams.get("startMs")) || 0;
+      const endMs = Number(url.searchParams.get("endMs")) || 0;
+      const asOfMs = Number(url.searchParams.get("asOfMs")) || 0;
+      const recencyDays = Number(url.searchParams.get("recencyDays")) || 0;
+      const dateFrom = String(url.searchParams.get("dateFrom") || "").trim();
+      const dateTo = String(url.searchParams.get("dateTo") || "").trim();
+      const snap = this.kgStore.listGraphSnapshot({
+        sourceKind,
+        taintStatus,
+        query,
+        limit,
+        startMs,
+        endMs,
+        asOfMs,
+        recencyDays,
+        dateFrom,
+        dateTo,
+      });
       return jsonRes({ ok: true, ...snap });
+    }
+
+    if (pathname === "/api/edge/knowledge-graph/query" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const out = this.kgStore.queryRelevantGraphContext({
+        query: String(body?.query || body?.q || ""),
+        topicScope: String(body?.topicScope || ""),
+        sourceKind: String(body?.sourceKind || "all"),
+        limitEntities: Math.max(1, Math.min(50, Number(body?.limitEntities) || 10)),
+        limitEpisodes: Math.max(1, Math.min(50, Number(body?.limitEpisodes) || 10)),
+        startMs: body?.startMs,
+        endMs: body?.endMs,
+        asOfMs: body?.asOfMs,
+        dateFrom: body?.dateFrom,
+        dateTo: body?.dateTo,
+        recencyDays: body?.recencyDays,
+        timeRange: body?.timeRange,
+        useGraphIndex: body?.useGraphIndex,
+      });
+      return jsonRes({ ok: true, ...out });
+    }
+
+    if (pathname === "/api/edge/knowledge-graph/compare" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const out = this.kgStore.compareGraphTimeWindows({
+        baselineWindow: body?.baselineWindow || {},
+        targetWindow: body?.targetWindow || {},
+        query: String(body?.query || ""),
+        topicScope: String(body?.topicScope || ""),
+        sourceKind: String(body?.sourceKind || "all"),
+        entityTypes: Array.isArray(body?.entityTypes) ? body.entityTypes : null,
+        limit: Math.max(1, Math.min(30, Number(body?.limit) || 10)),
+      });
+      return jsonRes({ ok: true, ...out });
+    }
+
+    if (pathname === "/api/edge/knowledge-graph/history" && request.method === "GET") {
+      const entityKey = String(url.searchParams.get("entityKey") || "").trim();
+      const edgeId = String(url.searchParams.get("edgeId") || "").trim();
+      const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit")) || 30));
+      const hist = this.kgStore.getEntityHistory({ entityKey, edgeId, limit });
+      return jsonRes({ ok: true, ...hist });
     }
 
     if (pathname === "/api/edge/knowledge-graph/resolve" && request.method === "POST") {

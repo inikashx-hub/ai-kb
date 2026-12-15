@@ -2566,6 +2566,18 @@
               <button type="button" class="seg-btn" data-kg-source="calendar_change" aria-pressed="false">Calendar</button>
               <button type="button" class="seg-btn" data-kg-source="browser_session" aria-pressed="false">Browser</button>
             </div>
+            <div class="kg-source-filters kg-time-filters" id="tasksKgTimeFilters" role="group" aria-label="Filter knowledge graph by temporal window">
+              <button type="button" class="seg-btn active" data-kg-window="all" aria-pressed="true">All Time</button>
+              <button type="button" class="seg-btn" data-kg-window="1" aria-pressed="false">24h</button>
+              <button type="button" class="seg-btn" data-kg-window="7" aria-pressed="false">7d</button>
+              <button type="button" class="seg-btn" data-kg-window="30" aria-pressed="false">30d</button>
+              <button type="button" class="seg-btn" data-kg-window="custom" aria-pressed="false">Range</button>
+            </div>
+            <div class="kg-date-range hidden" id="tasksKgDateRange">
+              <input type="date" class="kg-date-input" id="tasksKgDateFrom" aria-label="Knowledge graph start date" />
+              <span class="meta">to</span>
+              <input type="date" class="kg-date-input" id="tasksKgDateTo" aria-label="Knowledge graph end date" />
+            </div>
             <input type="search" class="kg-search-input" id="tasksKgSearchInput" placeholder="Filter entities, topics, or provenance..." aria-label="Search knowledge graph" />
           </div>
           <div class="meta hidden" id="tasksKgNotice" role="status" aria-live="polite"></div>
@@ -2667,6 +2679,20 @@
             <button type="button" class="seg-btn" data-qbat-mode="consistency" aria-pressed="false">Consistency</button>
           </div>
           <span class="meta tabular" id="qbatSearchHardnessMeta">Auto Consistency for search · D1/σ evaluated per query</span>
+        </div>
+        <div class="mvcc-index-section" id="mvccIndexSection">
+          <div class="qbat-section-head">
+            <div>
+              <strong>Live Incremental Index (ConTree + PermART MVCC)</strong>
+              <div class="meta tabular" id="mvccSummaryMeta">Epoch: 0 · Keys: 0 · Buffered Deltas: 0 · Delta Log: 0</div>
+            </div>
+            <div class="btns" style="margin-top:0;width:auto;">
+              <button type="button" class="batch-btn" id="mvccRefreshBtn">Refresh Index</button>
+              <button type="button" class="good-btn" id="mvccConsolidateBtn">Consolidate Deltas</button>
+            </div>
+          </div>
+          <div id="mvccNoticeMeta" class="meta hidden" role="status" aria-live="polite"></div>
+          <div class="mvcc-stats-grid tabular" id="mvccStatsTableWrap"></div>
         </div>
       </div>
 

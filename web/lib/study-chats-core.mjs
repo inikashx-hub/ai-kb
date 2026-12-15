@@ -39,6 +39,7 @@ import {
   createSnapshotIterator,
   snapshotThreadNodes,
 } from "./transient-seq-core.mjs";
+import { PermArtTree } from "./permart-contree-core.mjs";
 
 export const STUDY_CHAT_VEC_DIM = 256;
 export const STUDY_CHAT_MAX_CHUNKS_PER_THREAD = 48;
@@ -79,6 +80,15 @@ export const STUDY_CHAT_SQL_SCHEMA = `
     updated_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_study_chat_chunks_thread ON study_chat_chunks (thread_id, chunk_idx);
+  CREATE TABLE IF NOT EXISTS study_chat_delta_log (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    epoch INTEGER NOT NULL,
+    thread_id TEXT NOT NULL,
+    chunk_id TEXT NOT NULL DEFAULT '',
+    op TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_study_chat_delta_epoch ON study_chat_delta_log (epoch, seq);
 `;
 
 export const STUDY_CHAT_FTS5_SCHEMA = `
@@ -807,18 +817,62 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
 
   let ftsAvailable = Boolean(supportsFts5);
   let schemaEnsured = false;
+  let mvccHydrated = false;
+  const mvccArt = new PermArtTree({ deltaCap: 8, maxHistoryEpochs: 64 });
+
+  const makeArtChunkKey = (threadId, chunkId) => `${String(threadId || "")}\u0000${String(chunkId || "")}`;
+
+  const hydrateMvccArt = () => {
+    if (mvccHydrated) return;
+    mvccHydrated = true;
+    try {
+      const metaRows = sql.all("SELECT thread_id, archived, pinned, turn_count FROM study_chats");
+      const metaMap = new Map(metaRows.map(m => [m.thread_id, m]));
+      const chunkRows = sql.all("SELECT * FROM study_chat_chunks ORDER BY updated_at ASC");
+      const batch = [];
+      for (const r of chunkRows) {
+        if (!r || !r.chunk_id) continue;
+        const meta = metaMap.get(r.thread_id) || null;
+        const hydrated = hydrateChunkRow(r, meta);
+        batch.push({
+          op: "upsert",
+          key: makeArtChunkKey(r.thread_id, r.chunk_id),
+          value: hydrated,
+        });
+      }
+      if (batch.length) mvccArt.applyBatch(batch);
+    } catch {}
+  };
 
   const ensureSchema = () => {
-    if (schemaEnsured) return;
-    sql.exec(STUDY_CHAT_SQL_SCHEMA);
-    if (ftsAvailable) {
-      try {
-        sql.exec(STUDY_CHAT_FTS5_SCHEMA);
-      } catch {
-        ftsAvailable = false;
+    if (!schemaEnsured) {
+      sql.exec(STUDY_CHAT_SQL_SCHEMA);
+      if (ftsAvailable) {
+        try {
+          sql.exec(STUDY_CHAT_FTS5_SCHEMA);
+        } catch {
+          ftsAvailable = false;
+        }
       }
+      schemaEnsured = true;
     }
-    schemaEnsured = true;
+    hydrateMvccArt();
+  };
+
+  const recordDeltaLogBatch = (epoch, rows = [], nowIso = new Date().toISOString()) => {
+    for (const r of rows) {
+      try {
+        sql.run(
+          `INSERT INTO study_chat_delta_log (epoch, thread_id, chunk_id, op, updated_at)
+           VALUES (?, ?, ?, ?, ?)`,
+          epoch,
+          String(r.threadId || ""),
+          String(r.chunkId || ""),
+          String(r.op || "upsert"),
+          nowIso
+        );
+      } catch {}
+    }
   };
 
   const writeChunksAndFts = (thread, org, nowIso) => {
@@ -840,6 +894,18 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
     }
 
     const chunks = chunkStudyThreadForSearch(thread, { org, nowIso });
+    const newChunkIdSet = new Set(chunks.map(c => c.chunkId));
+    const mvccMutations = [];
+    const deltaLogRows = [];
+    const turnCount = Array.isArray(thread.nodes) ? thread.nodes.length : 0;
+
+    for (const old of existingRows) {
+      if (!newChunkIdSet.has(old.chunk_id)) {
+        mvccMutations.push({ op: "delete", key: makeArtChunkKey(threadId, old.chunk_id) });
+        deltaLogRows.push({ threadId, chunkId: old.chunk_id, op: "delete" });
+      }
+    }
+
     for (const ch of chunks) {
       const prev = existingByChunk.get(ch.chunkId);
       const keepVec = prev && prev.body_text === ch.bodyText && prev.vec_f32;
@@ -887,6 +953,44 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
           );
         } catch {}
       }
+
+      const decodedVec = keepVec ? decodeFloat32VecBlob(vecBlob) : null;
+      mvccMutations.push({
+        op: "upsert",
+        key: makeArtChunkKey(threadId, ch.chunkId),
+        value: {
+          chunk: {
+            chunkId: ch.chunkId,
+            threadId,
+            chunkIdx: Number(ch.chunkIdx || 0),
+            doc_id: `chat://${threadId}`,
+            url: `chat://${threadId}#chunk-${Number(ch.chunkIdx || 0)}`,
+            part_idx: Number(ch.chunkIdx || 0) + 1,
+            total_parts: 1,
+            kind: "study_chat",
+            title: ch.title,
+            subject: ch.subject || "General",
+            folder: ch.folder || "General",
+            tags: Array.isArray(ch.tags) ? ch.tags : [],
+            archived: Boolean(org?.archived),
+            pinned: Boolean(org?.pinned),
+            turnCount,
+            questions: Array.isArray(ch.questions) ? ch.questions : [],
+            hooks: Array.isArray(ch.hooks) ? ch.hooks : [],
+            archetypes: [ch.subject, ch.folder, ...(ch.tags || [])].filter(Boolean),
+            summary: ch.summary || "",
+            bodyText: ch.bodyText || "",
+            updatedAt: ch.updatedAt || nowIso,
+          },
+          vec: decodedVec,
+        },
+      });
+      deltaLogRows.push({ threadId, chunkId: ch.chunkId, op: "upsert" });
+    }
+
+    if (mvccMutations.length) {
+      const batchRes = mvccArt.applyBatch(mvccMutations);
+      recordDeltaLogBatch(batchRes.epoch, deltaLogRows, nowIso);
     }
     return chunks.length;
   };
@@ -1196,10 +1300,19 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
     ensureSchema();
     const id = String(threadId || "").trim();
     if (!id) return false;
+    const oldRows = sql.all("SELECT chunk_id FROM study_chat_chunks WHERE thread_id = ?", id);
     sql.run("DELETE FROM study_chats WHERE thread_id = ?", id);
     sql.run("DELETE FROM study_chat_chunks WHERE thread_id = ?", id);
     if (ftsAvailable) {
       try { sql.run("DELETE FROM study_chat_fts WHERE thread_id = ?", id); } catch {}
+    }
+    if (oldRows.length) {
+      const muts = oldRows.map(r => ({ op: "delete", key: makeArtChunkKey(id, r.chunk_id) }));
+      const batchRes = mvccArt.applyBatch(muts);
+      recordDeltaLogBatch(
+        batchRes.epoch,
+        oldRows.map(r => ({ threadId: id, chunkId: r.chunk_id, op: "delete" }))
+      );
     }
     return true;
   };
@@ -1247,8 +1360,44 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
     pinnedOnly = false,
     ftsLimit = 120,
     fallbackLimit = 120,
+    snapshot = null,
+    snapshotVersion = null,
   } = {}) => {
     ensureSchema();
+
+    // Linearizable MVCC snapshot read path when caller supplies a snapshot handle or version
+    const useSnapshotView = Boolean(
+      (snapshot && typeof snapshot === "object" && "root" in snapshot) ||
+      (snapshotVersion !== null && snapshotVersion !== undefined && Number.isFinite(Number(snapshotVersion)))
+    );
+    if (useSnapshotView) {
+      const scanned = mvccArt.rangeScan({
+        snapshot: snapshot && "root" in snapshot ? snapshot : null,
+        version: snapshotVersion !== null && snapshotVersion !== undefined ? Number(snapshotVersion) : null,
+        limit: Math.max(200, Math.min(20_000, (Number(ftsLimit) || 120) + (Number(fallbackLimit) || 120))),
+      });
+      const chunks = [];
+      const chunkVecsMap = new Map();
+      for (const entry of scanned) {
+        const chunk = entry?.value?.chunk;
+        const vec = entry?.value?.vec || null;
+        if (!chunk) continue;
+        if (archivedFilter === "active" && chunk.archived) continue;
+        if (archivedFilter === "archived" && !chunk.archived) continue;
+        if (pinnedOnly && !chunk.pinned) continue;
+        if (subject && subject !== "all" && String(chunk.subject || "").toLowerCase() !== String(subject).toLowerCase()) continue;
+        if (folder && folder !== "all" && String(chunk.folder || "").toLowerCase() !== String(folder).toLowerCase()) continue;
+        chunks.push(chunk);
+        if (vec) chunkVecsMap.set(chunk.chunkId, vec);
+      }
+      return {
+        chunks,
+        chunkVecsMap,
+        ftsAvailable,
+        mvccEpoch: snapshot?.version ?? Number(snapshotVersion ?? mvccArt.epoch),
+      };
+    }
+
     const metaRows = sql.all(
       "SELECT thread_id, archived, pinned, turn_count FROM study_chats"
     );
@@ -1302,6 +1451,7 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
       chunks: Array.from(chunksById.values()),
       chunkVecsMap,
       ftsAvailable,
+      mvccEpoch: mvccArt.epoch,
     };
   };
 
@@ -1322,13 +1472,77 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
     const blob = encodeFloat32VecBlob(vec256);
     if (!blob) return false;
     const b1 = computeStudyChatBinarySign(vec256, fdeTables);
+    const cleanId = String(chunkId || "");
     sql.run(
       "UPDATE study_chat_chunks SET vec_f32 = ?, vec_b1 = ? WHERE chunk_id = ?",
       blob,
       b1,
-      String(chunkId || "")
+      cleanId
     );
+    const row = sql.get("SELECT * FROM study_chat_chunks WHERE chunk_id = ?", cleanId);
+    if (row) {
+      const meta = sql.get(
+        "SELECT thread_id, archived, pinned, turn_count FROM study_chats WHERE thread_id = ?",
+        row.thread_id
+      );
+      const hydrated = hydrateChunkRow(row, meta);
+      const batchRes = mvccArt.applyBatch([
+        {
+          op: "upsert",
+          key: makeArtChunkKey(row.thread_id, row.chunk_id),
+          value: hydrated,
+        },
+      ]);
+      recordDeltaLogBatch(batchRes.epoch, [{ threadId: row.thread_id, chunkId: cleanId, op: "vector_upsert" }]);
+    }
     return true;
+  };
+
+  const beginSearchSnapshot = (requestedVersion = null) => {
+    ensureSchema();
+    return mvccArt.beginSnapshot(requestedVersion);
+  };
+
+  const getDeltaLogSince = (sinceEpoch = 0, limit = 40) => {
+    ensureSchema();
+    const minEp = Math.max(0, Number(sinceEpoch) || 0);
+    const lim = Math.max(1, Math.min(200, Number(limit) || 40));
+    return sql.all(
+      `SELECT seq, epoch, thread_id, chunk_id, op, updated_at
+       FROM study_chat_delta_log
+       WHERE epoch > ?
+       ORDER BY seq DESC
+       LIMIT ?`,
+      minEp,
+      lim
+    );
+  };
+
+  const getMvccStats = () => {
+    ensureSchema();
+    const logRow = sql.get("SELECT COUNT(*) AS n FROM study_chat_delta_log");
+    return {
+      ...mvccArt.getStats(),
+      deltaLogCount: Number(logRow?.n || 0),
+    };
+  };
+
+  const consolidateMvcc = ({ pruneOldEpochs = true, keepDeltaLogRows = 120 } = {}) => {
+    ensureSchema();
+    const treeRes = mvccArt.consolidate({ pruneOldEpochs });
+    const keepN = Math.max(20, Math.min(2000, Number(keepDeltaLogRows) || 120));
+    try {
+      sql.run(
+        `DELETE FROM study_chat_delta_log
+         WHERE seq NOT IN (SELECT seq FROM study_chat_delta_log ORDER BY seq DESC LIMIT ?)`,
+        keepN
+      );
+    } catch {}
+    const logRow = sql.get("SELECT COUNT(*) AS n FROM study_chat_delta_log");
+    return {
+      ...treeRes,
+      deltaLogCount: Number(logRow?.n || 0),
+    };
   };
 
   const getStats = () => {
@@ -1341,6 +1555,8 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
       totalChunks: Number(chunksRow?.n || 0),
       embeddedChunks: Number(vecsRow?.n || 0),
       ftsAvailable,
+      mvccEpoch: mvccArt.epoch,
+      mvccBufferedDeltas: mvccArt.getStats().bufferedDeltas,
     };
   };
 
@@ -1354,6 +1570,10 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
     getCandidateChunksForSearch,
     getUnembeddedChunks,
     saveChunkVector,
+    beginSearchSnapshot,
+    getDeltaLogSince,
+    getMvccStats,
+    consolidateMvcc,
     getStats,
   };
 }

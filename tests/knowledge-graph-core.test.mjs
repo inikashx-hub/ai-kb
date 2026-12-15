@@ -417,3 +417,192 @@ test("knowledge-graph-core: SQLite schema migration, live semantic b1+int8 vecto
   }
 });
 
+test("knowledge-graph-core (TiGER): non-destructive [valid_from_ms, valid_to_ms) versioning, point-in-time queries, >240 history retrieval, and window spike comparison", () => {
+  const { db, sql } = makeSqliteAdapter();
+  try {
+    const store = createKnowledgeGraphStore({ sql });
+    const dayMs = 86_400_000;
+    const nowMs = Date.UTC(2026, 11, 15, 12, 0, 0);
+    const t1 = nowMs - 45 * dayMs; // ~6 weeks ago (before last month's mock)
+    const t2 = nowMs - 20 * dayMs; // ~3 weeks ago
+    const t3 = nowMs - 3 * dayMs;  // this week
+
+    // 1. Evolve entity & edge across t1 -> t2 -> t3 without erasing historical topology
+    store.upsertGraphUpdates({
+      entities: [
+        { type: "topic", label: "Quant: Ratio & Mixture", summary: "Initial practice baseline", salience: 0.55, sourceKind: "tracker" },
+        { type: "mistake_pattern", label: "Alligation inversion", summary: "Rare slip before mock", salience: 0.45, sourceKind: "tracker" },
+      ],
+      edges: [
+        { fromKey: "topic:quant_ratio_mixture", toKey: "mistake_pattern:alligation_inversion", relation: "exhibits_error", weight: 1.0, sourceKind: "tracker" },
+      ],
+      nowMs: t1,
+    });
+
+    store.upsertGraphUpdates({
+      entities: [
+        { type: "topic", label: "Quant: Ratio & Mixture", summary: "Needs cross-difference speed drills", salience: 0.72, sourceKind: "tracker" },
+      ],
+      edges: [
+        { fromKey: "topic:quant_ratio_mixture", toKey: "mistake_pattern:alligation_inversion", relation: "exhibits_error", weight: 1.4, sourceKind: "tracker" },
+      ],
+      nowMs: t2,
+    });
+
+    store.upsertGraphUpdates({
+      entities: [
+        { type: "topic", label: "Quant: Ratio & Mixture", summary: "Spiking errors in timed DI sets", salience: 0.92, sourceKind: "tracker" },
+        { type: "mistake_pattern", label: "Alligation inversion", summary: "Frequent swap of numerator weights", salience: 0.88, sourceKind: "tracker" },
+      ],
+      edges: [
+        { fromKey: "topic:quant_ratio_mixture", toKey: "mistake_pattern:alligation_inversion", relation: "exhibits_error", weight: 2.0, sourceKind: "tracker" },
+      ],
+      nowMs: t3,
+    });
+
+    const hist = store.getEntityHistory({
+      entityKey: "topic:quant_ratio_mixture",
+      edgeId: store.listGraphSnapshot({ limit: 10 }).edges.find(e => e.relation === "exhibits_error")?.id || "",
+    });
+    assert.equal(hist.entityVersions.length, 3, "Entity must preserve 3 distinct temporal validity intervals");
+    assert.equal(hist.entityVersions[0].validFromMs, t1);
+    assert.equal(hist.entityVersions[0].validToMs, t2);
+    assert.equal(hist.entityVersions[1].validFromMs, t2);
+    assert.equal(hist.entityVersions[1].validToMs, t3);
+    assert.equal(hist.entityVersions[2].validFromMs, t3);
+    assert.equal(hist.entityVersions[2].validToMs, null);
+    assert.equal(hist.edgeVersions.length, 3, "Edge must preserve 3 versioned weight intervals");
+
+    // Point-in-time retrieval at t1 + 1000 must return v1 summary & salience
+    const pit1 = store.queryRelevantGraphContext({
+      query: "Quant Ratio Mixture",
+      asOfMs: t1 + 1000,
+      nowMs,
+    });
+    const ratioV1 = pit1.entities.find(e => e.key === "topic:quant_ratio_mixture");
+    assert.ok(ratioV1);
+    assert.equal(ratioV1.summary, "Initial practice baseline");
+    assert.equal(ratioV1.salience, 0.55);
+
+    // Point-in-time retrieval at exact transition boundary t2 must cleanly switch to v2
+    const pit2 = store.queryRelevantGraphContext({
+      query: "Quant Ratio Mixture",
+      asOfMs: t2,
+      nowMs,
+    });
+    const ratioV2 = pit2.entities.find(e => e.key === "topic:quant_ratio_mixture");
+    assert.ok(ratioV2);
+    assert.equal(ratioV2.summary, "Needs cross-difference speed drills");
+
+    // 2. Retire an entity at t3 + 1000 and verify it is excluded after retirement
+    const retireOut = store.retireGraphFact({
+      entityKey: "mistake_pattern:alligation_inversion",
+      validToMs: t3 + 1000,
+    });
+    assert.equal(retireOut.ok, true);
+    const afterRetire = store.queryRelevantGraphContext({
+      query: "Alligation inversion",
+      asOfMs: t3 + 5000,
+      nowMs,
+    });
+    assert.equal(afterRetire.entities.some(e => e.key === "mistake_pattern:alligation_inversion"), false);
+
+    // Re-open mistake_pattern for spike comparison & populate > 270 episodes across last month vs this week
+    // (exceeding the legacy 240-row horizon!)
+    const episodesBatch = [];
+    // 1 baseline episode last month for Alligation inversion + 1 resolved syllogism trap
+    episodesBatch.push({
+      id: "ep-lm-allig-1",
+      sourceKind: "tracker",
+      title: "Mock 4 Quant Trap",
+      summary: "Quant · Ratio & Mixture — Error: Alligation inversion on milk-water question",
+      entityKeys: ["topic:quant_ratio_mixture", "mistake_pattern:alligation_inversion"],
+      salience: 0.78,
+      occurredAtMs: nowMs - 40 * dayMs,
+    });
+    episodesBatch.push({
+      id: "ep-lm-syll-1",
+      sourceKind: "tracker",
+      title: "Mock 4 Reasoning Trap",
+      summary: "Reasoning · Syllogism — Error: Only-a-few Venn overlap error",
+      entityKeys: ["mistake_pattern:only_a_few_trap"],
+      salience: 0.75,
+      occurredAtMs: nowMs - 38 * dayMs,
+    });
+    // 260 intermediate filler episodes between 30d ago and 8d ago (pushes Month-1 past old LIMIT 240!)
+    for (let i = 0; i < 260; i += 1) {
+      episodesBatch.push({
+        id: `ep-fill-${i}`,
+        sourceKind: "workspace_doc",
+        title: `Daily Digest ${i}`,
+        summary: `Routine vocabulary & current affairs review log entry #${i}`,
+        entityKeys: [],
+        salience: 0.45,
+        occurredAtMs: nowMs - 29 * dayMs + i * 7_000_000,
+      });
+    }
+    // 4 recent episodes this week showing Alligation inversion spiking
+    for (let j = 0; j < 4; j += 1) {
+      episodesBatch.push({
+        id: `ep-tw-allig-${j}`,
+        sourceKind: "tracker",
+        title: `This Week Drill ${j}`,
+        summary: `Quant · Ratio & Mixture — Error: Alligation inversion weighted swap #${j}`,
+        entityKeys: ["topic:quant_ratio_mixture", "mistake_pattern:alligation_inversion"],
+        salience: 0.88,
+        occurredAtMs: nowMs - (5 - j) * dayMs,
+      });
+    }
+
+    store.upsertGraphUpdates({
+      entities: [
+        { type: "mistake_pattern", label: "Only-a-few trap", summary: "Resolved after drills", sourceKind: "tracker", validFromMs: nowMs - 38 * dayMs, validToMs: nowMs - 20 * dayMs },
+        { type: "mistake_pattern", label: "Alligation inversion", summary: "Re-opened active pattern", sourceKind: "tracker", salience: 0.9, lastSeenMs: nowMs - dayMs },
+      ],
+      episodes: episodesBatch,
+      nowMs,
+    });
+
+    // TiGER unified graph index must retrieve Month-1 episode even with >265 episodes in DB!
+    const oldMonthCtx = store.queryRelevantGraphContext({
+      query: "weighted average alligation milk water",
+      startMs: nowMs - 50 * dayMs,
+      endMs: nowMs - 32 * dayMs,
+      useGraphIndex: true,
+      limitEpisodes: 5,
+      nowMs,
+    });
+    assert.equal(oldMonthCtx.vectorSearchStats.indexMode, "tiger_graph");
+    assert.ok(oldMonthCtx.vectorSearchStats.totalNodes >= 265);
+    assert.ok(
+      oldMonthCtx.episodes.some(ep => ep.id === "ep-lm-allig-1"),
+      "TiGER unified proximity index must retrieve Month-1 episode beyond the legacy 240-row cutoff"
+    );
+
+    // Natural-language & explicit temporal window comparison: "before last month's mock vs. this week"
+    const cmpOut = store.compareGraphTimeWindows({
+      baselineWindow: { startMs: nowMs - 60 * dayMs, endMs: nowMs - 21 * dayMs, label: "last month" },
+      targetWindow: { startMs: nowMs - 7 * dayMs, endMs: nowMs, label: "this week" },
+      entityTypes: ["mistake_pattern"],
+      nowMs,
+    });
+    const spikedAllig = cmpOut.spiked.find(s => s.key === "mistake_pattern:alligation_inversion");
+    assert.ok(spikedAllig, "Alligation inversion should appear in spiked patterns");
+    assert.equal(spikedAllig.baselineCount, 1);
+    assert.equal(spikedAllig.targetCount, 4);
+    assert.equal(spikedAllig.deltaCount, 3);
+    assert.ok(cmpOut.resolved.some(r => r.key === "mistake_pattern:only_a_few_trap"), "Resolved Month-1 mistake should appear in resolved list");
+
+    // Auto-detected comparative query inside queryRelevantGraphContext
+    const autoCmpCtx = store.queryRelevantGraphContext({
+      query: "what mistake patterns spiked before last month's mock vs. this week?",
+      nowMs,
+    });
+    assert.ok(autoCmpCtx.temporalComparison);
+    assert.match(autoCmpCtx.contextText, /Temporal Spike/i);
+  } finally {
+    db.close();
+  }
+});
+
+

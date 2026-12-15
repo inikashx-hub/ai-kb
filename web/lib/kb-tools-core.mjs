@@ -658,6 +658,7 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         bridgeReasons: out.bridgeReasons || {},
         residualHop: out.residualHop || null,
         qbat: out.qbat || null,
+        mvcc: out.mvcc || null,
         siftMaxStats: out.siftMaxStats,
         finalFilter: {
           used: Boolean(out.filterInfo.used),

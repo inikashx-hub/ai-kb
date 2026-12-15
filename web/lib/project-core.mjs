@@ -4389,8 +4389,14 @@ export function resolveEdgeApiEndpoints(rawRelayUrl = "", locationOrigin = "") {
     routineRunsUrl: id => `${origin}/api/edge/routines/${encodeURIComponent(String(id || ""))}/runs`,
     routineRunItemUrl: (id, runId) => `${origin}/api/edge/routines/${encodeURIComponent(String(id || ""))}/runs/${encodeURIComponent(String(runId || ""))}`,
     knowledgeGraphUrl: `${origin}/api/edge/knowledge-graph`,
+    knowledgeGraphQueryUrl: `${origin}/api/edge/knowledge-graph/query`,
+    knowledgeGraphCompareUrl: `${origin}/api/edge/knowledge-graph/compare`,
+    knowledgeGraphHistoryUrl: `${origin}/api/edge/knowledge-graph/history`,
     knowledgeGraphResolveUrl: `${origin}/api/edge/knowledge-graph/resolve`,
     knowledgeGraphConsolidateUrl: `${origin}/api/edge/knowledge-graph/consolidate`,
+    indexMvccUrl: `${origin}/api/edge/index/mvcc`,
+    indexMvccConsolidateUrl: `${origin}/api/edge/index/mvcc/consolidate`,
+    indexMvccDeltaUrl: `${origin}/api/edge/index/mvcc/delta`,
   };
 }
 

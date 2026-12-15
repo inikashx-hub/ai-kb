@@ -2772,6 +2772,48 @@ test("Worker DO parity: append-only routine_runs, specialist targetRole, knowled
   ).json();
   assert.equal(kgList.ok, true);
   assert.ok(kgList.stats.entityCount >= 1);
+  assert.ok(kgList.stats.entityVersionCount >= 1);
+
+  const kgQuery = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/knowledge-graph/query", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({ query: "Floor Puzzle", recencyDays: 7 }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(kgQuery.ok, true);
+  assert.equal(kgQuery.temporalSpec?.mode, "range");
+
+  const kgCompare = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/knowledge-graph/compare", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({
+          baselineWindow: { recencyDays: 60 },
+          targetWindow: { recencyDays: 7 },
+        }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(kgCompare.ok, true);
+  assert.ok(Array.isArray(kgCompare.spiked));
+
+  const firstEntKey = kgList.entities?.[0]?.key || "";
+  if (firstEntKey) {
+    const kgHist = await (
+      await worker.fetch(
+        new Request(`https://ai-kb.inikashx.workers.dev/api/edge/knowledge-graph/history?entityKey=${encodeURIComponent(firstEntKey)}`, { headers: authHdr }),
+        env
+      )
+    ).json();
+    assert.equal(kgHist.ok, true);
+    assert.ok(kgHist.entityVersions.length >= 1);
+  }
 
   const kgCons = await (
     await worker.fetch(
@@ -3192,6 +3234,146 @@ test("Worker 1 DO: search_kb_hybrid hydrates split .bin vec slabs via HTTP 206 R
   assert.ok(rangeRequestsSeen.length >= 1);
   assert.equal(out.toolResult.results[0].docId, "doc-12");
   assert.ok(out.toolResult.results[0].chamfer > 0.95);
+});
+
+test("Worker 1 DO: exposes ConTree + PermART /api/edge/index/mvcc* endpoints & live shard deltas", async () => {
+  const idxPath = "_ai_bundles/idx/topics/live-mvcc.json";
+  const { env, doInstance } = createTestHarness({
+    pagesHandler: async (url) => {
+      if (url.endsWith("/_ai_bundles/idx/catalog.json")) {
+        return new Response(
+          JSON.stringify({
+            topics: [
+              {
+                topic_key: "sbi-po/quant/live-mvcc",
+                exam: "sbi-po",
+                subject: "quant",
+                title: "Live MVCC Ratios",
+                keywords: ["ratio", "mixture"],
+                idx_path: idxPath,
+              },
+            ],
+            general_shards: [],
+            topic_graph: {},
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith(`/${idxPath}`)) {
+        return new Response(
+          JSON.stringify({
+            topic_key: "sbi-po/quant/live-mvcc",
+            items: [
+              {
+                doc_id: "worker-base-1",
+                url: "core/worker-base-1.md",
+                subject: "Quant",
+                title: "Legacy Ratio Shortcut",
+                summary: "legacy base shortcut text",
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    },
+  });
+  const authHdr = { Authorization: "Bearer ws-secret-9999", "Content-Type": "application/json" };
+
+  // Seed study chat via sync then search to verify MVCC metadata
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        threads: [
+          {
+            id: "do_mvcc_th_1",
+            title: "Ratio Allocation Drill",
+            org: { subject: "Quant", folder: "Ratios", tags: ["ratio"] },
+            nodes: [{ id: "n1", role: "user", text: "Divide profit in ratio 3:5." }],
+          },
+        ],
+      }),
+    }),
+    env
+  );
+
+  // Inject live KB delta via HTTP
+  const deltaResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/index/mvcc/delta", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        idxPath,
+        upserts: [
+          {
+            doc_id: "worker-live-2",
+            url: "core/worker-live-2.md",
+            subject: "Quant",
+            title: "Live Mixture Replacement",
+            summary: "live updated mixture ratio without shard rebuild",
+          },
+        ],
+        deletes: ["worker-base-1"],
+        reason: "worker_http_delta",
+      }),
+    }),
+    env
+  );
+  assert.equal(deltaResp.status, 200);
+  const deltaJson = await deltaResp.json();
+  assert.equal(deltaJson.ok, true);
+  assert.equal(deltaJson.kb.epoch, 1);
+
+  const kbSearchOut = await doInstance.executeWorkerKbTool("search_kb_hybrid", {
+    query: "mixture replacement",
+    topicScope: "sbi-po/quant/live-mvcc",
+    topK: 4,
+    filterEnabled: false,
+  });
+  assert.equal(kbSearchOut.toolResult.results.some((r) => r.docId === "worker-live-2"), true);
+  assert.equal(kbSearchOut.toolResult.results.some((r) => r.docId === "worker-base-1"), false);
+
+  const statsResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/index/mvcc?sinceEpoch=0", {
+      headers: { Authorization: "Bearer ws-secret-9999" },
+    }),
+    env
+  );
+  assert.equal(statsResp.status, 200);
+  const statsJson = await statsResp.json();
+  assert.equal(statsJson.ok, true);
+  assert.equal(statsJson.kb.epoch, 1);
+  assert.ok(statsJson.studyChats.epoch >= 1);
+
+  const chatSearchResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/chats/search", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ query: "profit ratio", topK: 5 }),
+    }),
+    env
+  );
+  assert.equal(chatSearchResp.status, 200);
+  const chatSearchJson = await chatSearchResp.json();
+  assert.ok(chatSearchJson.mvcc?.snapshotEpoch >= 1);
+  assert.equal(chatSearchJson.hits[0]?.threadId, "do_mvcc_th_1");
+
+  const consResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/index/mvcc/consolidate", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ pruneOldEpochs: true }),
+    }),
+    env
+  );
+  assert.equal(consResp.status, 200);
+  const consJson = await consResp.json();
+  assert.equal(consJson.ok, true);
+  assert.equal(consJson.kb.bufferedDeltas, 0);
+  assert.equal(consJson.studyChats.bufferedDeltas, 0);
 });
 
 

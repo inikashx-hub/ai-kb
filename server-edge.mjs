@@ -115,6 +115,11 @@ import {
   searchStudyChatsHybrid,
 } from './web/lib/study-chats-core.mjs';
 import {
+  applyServerKbShardDelta,
+  consolidateServerKbDeltas,
+  getServerKbMvccStats,
+} from './server-kb-tools.mjs';
+import {
   collectGeminiApiKeys,
   createCooldownTracker,
   isVertexExpressKey,
@@ -2229,61 +2234,74 @@ export function createLocalEdgeRouter({
     pinnedOnly = false,
     topK = 16,
     rerank = false,
+    snapshotVersion = null,
     signal = null,
   } = {}) => {
     const cleanQuery = String(query || '').trim();
-    const { chunks, chunkVecsMap } = studyChats.getCandidateChunksForSearch({
-      query: cleanQuery,
-      subject,
-      folder,
-      archivedFilter,
-      pinnedOnly,
-    });
-    const keys = await getEffectiveWorkspaceGeminiKeys();
-    let queryVecs = null;
-    if (cleanQuery.length >= 3 && chunkVecsMap.size > 0 && keys.length > 0) {
-      const clauses = decomposeQueryClauses(cleanQuery).slice(0, 6);
-      const qRes = await Promise.all(clauses.map(c => invokeEdgeGeminiEmbed(c, { isQuery: true, signal }).catch(() => null)));
-      const valid = qRes.filter(v => Array.isArray(v) && v.length === 256);
-      if (valid.length) queryVecs = valid;
-    }
-    const filterCandidates = rerank && keys.length > 0
-      ? async ({ dual, signal: sig }) => {
-          const [fwdRes, revRes] = await Promise.allSettled([
-            callEdgeGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, signal: sig }),
-            callEdgeGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema, signal: sig }),
-          ]);
-          const forward = fwdRes.status === 'fulfilled' ? fwdRes.value?.parsed : null;
-          const reverse = revRes.status === 'fulfilled' ? revRes.value?.parsed : null;
-          if (!forward && !reverse) return null;
-          const used = fwdRes.status === 'fulfilled' && fwdRes.value ? fwdRes.value : revRes.value;
-          return {
-            forward,
-            reverse,
-            model: used?.model || FINAL_FILTER_MODEL,
-            thinkingLevel: used?.thinkingLevel || FINAL_FILTER_LEVEL,
-          };
-        }
-      : null;
+    const mvccSnap = studyChats.beginSearchSnapshot(snapshotVersion);
+    try {
+      const { chunks, chunkVecsMap } = studyChats.getCandidateChunksForSearch({
+        query: cleanQuery,
+        subject,
+        folder,
+        archivedFilter,
+        pinnedOnly,
+        ftsLimit: 1000,
+        fallbackLimit: 1000,
+        snapshot: mvccSnap,
+      });
+      const keys = await getEffectiveWorkspaceGeminiKeys();
+      let queryVecs = null;
+      if (cleanQuery.length >= 3 && chunkVecsMap.size > 0 && keys.length > 0) {
+        const clauses = decomposeQueryClauses(cleanQuery).slice(0, 6);
+        const qRes = await Promise.all(clauses.map(c => invokeEdgeGeminiEmbed(c, { isQuery: true, signal }).catch(() => null)));
+        const valid = qRes.filter(v => Array.isArray(v) && v.length === 256);
+        if (valid.length) queryVecs = valid;
+      }
+      const filterCandidates = rerank && keys.length > 0
+        ? async ({ dual, signal: sig }) => {
+            const [fwdRes, revRes] = await Promise.allSettled([
+              callEdgeGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, signal: sig }),
+              callEdgeGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema, signal: sig }),
+            ]);
+            const forward = fwdRes.status === 'fulfilled' ? fwdRes.value?.parsed : null;
+            const reverse = revRes.status === 'fulfilled' ? revRes.value?.parsed : null;
+            if (!forward && !reverse) return null;
+            const used = fwdRes.status === 'fulfilled' && fwdRes.value ? fwdRes.value : revRes.value;
+            return {
+              forward,
+              reverse,
+              model: used?.model || FINAL_FILTER_MODEL,
+              thinkingLevel: used?.thinkingLevel || FINAL_FILTER_LEVEL,
+            };
+          }
+        : null;
 
-    const result = await searchStudyChatsHybrid({
-      query: cleanQuery,
-      chunks,
-      chunkVecsMap,
-      queryVecs,
-      subject,
-      folder,
-      archivedFilter,
-      pinnedOnly,
-      topK,
-      filterCandidates,
-      filterEnabled: Boolean(rerank),
-      signal,
-    });
-    return {
-      ...result,
-      stats: studyChats.getStats(),
-    };
+      const result = await searchStudyChatsHybrid({
+        query: cleanQuery,
+        chunks,
+        chunkVecsMap,
+        queryVecs,
+        subject,
+        folder,
+        archivedFilter,
+        pinnedOnly,
+        topK,
+        filterCandidates,
+        filterEnabled: Boolean(rerank),
+        signal,
+      });
+      return {
+        ...result,
+        mvcc: {
+          snapshotEpoch: mvccSnap.version,
+          ...studyChats.getMvccStats(),
+        },
+        stats: studyChats.getStats(),
+      };
+    } finally {
+      mvccSnap.release();
+    }
   };
 
     return {
@@ -3597,6 +3615,7 @@ export function createLocalEdgeRouter({
       pinnedOnly: Boolean(body.pinnedOnly),
       topK: Number(body.topK) || 16,
       rerank: Boolean(body.rerank),
+      snapshotVersion: body.snapshotVersion !== undefined ? body.snapshotVersion : null,
       signal: ac.signal,
     });
     res.json({ ok: true, ...out });
@@ -3610,6 +3629,55 @@ export function createLocalEdgeRouter({
     req.on('close', () => { try { ac.abort(); } catch {} });
     const out = await ctx.embedPendingStudyChatChunks({ limit, signal: ac.signal });
     res.json(out);
+  });
+
+  router.get('/index/mvcc', requireAuth, (req, res) => {
+    const ctx = req.wsCtx;
+    const sinceEpoch = Number(req.query?.sinceEpoch) || 0;
+    res.json({
+      ok: true,
+      workspaceId: ctx.workspaceId,
+      kb: getServerKbMvccStats(rootDir),
+      studyChats: ctx.studyChats.getMvccStats(),
+      studyChatStats: ctx.studyChats.getStats(),
+      recentStudyChatDeltas: sinceEpoch > 0 ? ctx.studyChats.getDeltaLogSince(sinceEpoch, 24) : [],
+    });
+  });
+
+  router.post('/index/mvcc/consolidate', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const pruneOldEpochs = body.pruneOldEpochs !== false;
+    const kbRes = consolidateServerKbDeltas(rootDir, { pruneOldEpochs });
+    const chatRes = ctx.studyChats.consolidateMvcc({ pruneOldEpochs });
+    res.json({
+      ok: true,
+      workspaceId: ctx.workspaceId,
+      consolidated: { kb: kbRes, studyChats: chatRes },
+      kb: getServerKbMvccStats(rootDir),
+      studyChats: ctx.studyChats.getMvccStats(),
+      studyChatStats: ctx.studyChats.getStats(),
+    });
+  });
+
+  router.post('/index/mvcc/delta', requireAuth, requireRole('member'), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const idxPath = String(body.idxPath || '').trim().replace(/^\/+/, '');
+    if (!idxPath || !idxPath.startsWith('_ai_bundles/idx/')) {
+      return res.status(400).json({ error: 'idxPath starting with _ai_bundles/idx/ is required' });
+    }
+    const upserts = Array.isArray(body.upserts) ? body.upserts : [];
+    const deletes = Array.isArray(body.deletes) ? body.deletes : [];
+    if (!upserts.length && !deletes.length) {
+      return res.status(400).json({ error: 'upserts or deletes must be non-empty' });
+    }
+    const applied = applyServerKbShardDelta(rootDir, {
+      idxPath,
+      upserts,
+      deletes,
+      reason: String(body.reason || 'edge_delta').slice(0, 64),
+    });
+    res.json({ ok: true, applied, kb: getServerKbMvccStats(rootDir) });
   });
 
   router.get('/chats/:threadId', requireAuth, (req, res) => {
@@ -4505,8 +4573,67 @@ export function createLocalEdgeRouter({
     const taintStatus = String(req.query.taintStatus || 'all').trim();
     const query = String(req.query.q || req.query.query || '').trim();
     const limit = Math.max(1, Math.min(120, Number(req.query.limit) || 50));
-    const snap = req.wsCtx.kgStore.listGraphSnapshot({ sourceKind, taintStatus, query, limit });
+    const startMs = Number(req.query.startMs) || 0;
+    const endMs = Number(req.query.endMs) || 0;
+    const asOfMs = Number(req.query.asOfMs) || 0;
+    const recencyDays = Number(req.query.recencyDays) || 0;
+    const dateFrom = String(req.query.dateFrom || '').trim();
+    const dateTo = String(req.query.dateTo || '').trim();
+    const snap = req.wsCtx.kgStore.listGraphSnapshot({
+      sourceKind,
+      taintStatus,
+      query,
+      limit,
+      startMs,
+      endMs,
+      asOfMs,
+      recencyDays,
+      dateFrom,
+      dateTo,
+    });
     res.json({ ok: true, ...snap });
+  });
+
+  router.post('/knowledge-graph/query', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const out = req.wsCtx.kgStore.queryRelevantGraphContext({
+      query: String(body.query || body.q || ''),
+      topicScope: String(body.topicScope || ''),
+      sourceKind: String(body.sourceKind || 'all'),
+      limitEntities: Math.max(1, Math.min(50, Number(body.limitEntities) || 10)),
+      limitEpisodes: Math.max(1, Math.min(50, Number(body.limitEpisodes) || 10)),
+      startMs: body.startMs,
+      endMs: body.endMs,
+      asOfMs: body.asOfMs,
+      dateFrom: body.dateFrom,
+      dateTo: body.dateTo,
+      recencyDays: body.recencyDays,
+      timeRange: body.timeRange,
+      useGraphIndex: body.useGraphIndex,
+    });
+    res.json({ ok: true, ...out });
+  });
+
+  router.post('/knowledge-graph/compare', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const out = req.wsCtx.kgStore.compareGraphTimeWindows({
+      baselineWindow: body.baselineWindow || {},
+      targetWindow: body.targetWindow || {},
+      query: String(body.query || ''),
+      topicScope: String(body.topicScope || ''),
+      sourceKind: String(body.sourceKind || 'all'),
+      entityTypes: Array.isArray(body.entityTypes) ? body.entityTypes : null,
+      limit: Math.max(1, Math.min(30, Number(body.limit) || 10)),
+    });
+    res.json({ ok: true, ...out });
+  });
+
+  router.get('/knowledge-graph/history', requireAuth, (req, res) => {
+    const entityKey = String(req.query.entityKey || '').trim();
+    const edgeId = String(req.query.edgeId || '').trim();
+    const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 30));
+    const hist = req.wsCtx.kgStore.getEntityHistory({ entityKey, edgeId, limit });
+    res.json({ ok: true, ...hist });
   });
 
   router.post('/knowledge-graph/resolve', requireAuth, requireRole('member'), (req, res) => {

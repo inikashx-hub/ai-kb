@@ -8433,6 +8433,15 @@ function makePipelineAbortError() {
 }
 
 export async function runHybridSearchPipeline(params = {}, adapters = {}) {
+  const mvccSnap = typeof adapters.beginSearchSnapshot === "function" ? adapters.beginSearchSnapshot(params.snapshotVersion) : null;
+  try {
+    return await _runHybridSearchPipelineInner(params, adapters, mvccSnap);
+  } finally {
+    try { mvccSnap?.release?.(); } catch {}
+  }
+}
+
+async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSnap = null) {
   const signal = params.signal || null;
   const isAdapterAborted = () => Boolean(signal?.aborted || (typeof adapters.isAborted === "function" && adapters.isAborted()));
   const checkAborted = () => {
@@ -8651,8 +8660,12 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     checkAborted();
   }
 
-  const getShard = typeof adapters.getShard === "function" ? adapters.getShard : () => null;
+  const rawGetShard = typeof adapters.getShard === "function" ? adapters.getShard : () => null;
+  const getShard = typeof adapters.getShardAtSnapshot === "function"
+    ? p => adapters.getShardAtSnapshot(p, mvccSnap)
+    : rawGetShard;
   const getVecShard = typeof adapters.getVecShard === "function" ? adapters.getVecShard : () => null;
+  let mvccShardsWithDeltas = 0;
 
   const loadedStage1Shards = stage1Descriptors.map(d => getShard(d.idx_path)).filter(Boolean);
   const hasQuerySignal = (qTokObj.origTokens?.length || 0) > 0 || hasVecs;
@@ -8812,11 +8825,12 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       seenPools.add(pool.idxPath);
       const idxData = getShard(pool.idxPath);
       if (!idxData?.items) continue;
+      if (idxData._mvcc) mvccShardsWithDeltas += 1;
       const vecData = hasVecs && pool.vecsPath ? getVecShard(pool.vecsPath) : null;
       const decodedVecs = hasVecs && vecData ? prepareShardDocVecs(vecData) : null;
 
       let flixRes = null;
-      if (idxData._flix && idxData.items.length > 0) {
+      if (idxData._flix && !idxData._mvcc && idxData.items.length > 0) {
         flixRes = queryFlixShard(idxData, {
           qTokObj,
           rawQ: qLow,
@@ -8849,7 +8863,9 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
           if (!activeSearchTopicKey && idx > 8) return;
         }
         keptShardIndices.push(idx);
-        const vecSlot = (it.vecs_idx !== undefined && it.vecs_idx !== null) ? it.vecs_idx : idx;
+        const vecSlot = idxData._mvcc && !it._mvccEpoch && it.vecs_idx === undefined ? idx : ((it.vecs_idx !== undefined && it.vecs_idx !== null) ? it.vecs_idx : idx);
+        const liveKey = String(it.doc_id || it.url || "").trim();
+        const liveVec = liveKey && idxData._liveVecsByDocKey?.get(liveKey) || null;
         const flixLexHit = flixRes ? flixRes.lexMatchMask.test(idx) : true;
         const flixDocLen = flixRes && Number.isFinite(flixRes.docLens?.[idx]) ? flixRes.docLens[idx] : -1;
         rawItems.push({
@@ -8857,8 +8873,9 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
           idx,
           vecSlot,
           vecsPath: pool.vecsPath || null,
-          vecData,
-          decodedVecs,
+          vecData: liveVec ? null : vecData,
+          decodedVecs: liveVec ? null : decodedVecs,
+          liveVec,
           viaGraph: pool.viaGraph,
           graphReason: pool.graphReason,
           viaBridge: pool.viaBridge,
@@ -8959,7 +8976,7 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     };
 
     const itemRecords = [];
-    batchEntries = rawItems.map(({ it, idx, vecSlot, vecsPath, vecData, decodedVecs, viaGraph, graphReason, viaBridge, bridgeReason, bridgeTokens, flixRes, flixLexHit }) => {
+    batchEntries = rawItems.map(({ it, idx, vecSlot, vecsPath, vecData, decodedVecs, liveVec, viaGraph, graphReason, viaBridge, bridgeReason, bridgeTokens, flixRes, flixLexHit }) => {
       let bm;
       if (flixRes && !flixLexHit && tokens.length > 0) {
         bm = { score: 0, hits: [], matchedQs: [], lexClauseRisk: 0, lexMinCov: 1 };
@@ -8978,16 +8995,25 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       if (matchedBridgeToks.length && !hitsList.some(h => String(h).startsWith("O(1) Bridge:"))) {
         hitsList.push(`O(1) Bridge: ${matchedBridgeToks[0]}`);
       }
-      const rawSlotVecs = (hasVecs && vecData?.p2v?.[vecSlot] && decodedVecs)
-        ? vecData.p2v[vecSlot]
-        : [];
       const docVecs = [];
       const vecIndices = [];
-      for (const vi of rawSlotVecs) {
-        const dv = decodedVecs?.[vi];
-        if (dv) {
-          docVecs.push(dv);
-          vecIndices.push(vi);
+      if (hasVecs && liveVec) {
+        docVecs.push({
+          f: "live_delta",
+          o: String(it.outcome || ""),
+          d: liveVec,
+          b1: packBinarySignWords(liveVec, { rotate: shouldRotQuery, seed: rotSeed }),
+        });
+      } else {
+        const rawSlotVecs = (hasVecs && vecData?.p2v?.[vecSlot] && decodedVecs)
+          ? vecData.p2v[vecSlot]
+          : [];
+        for (const vi of rawSlotVecs) {
+          const dv = decodedVecs?.[vi];
+          if (dv) {
+            docVecs.push(dv);
+            vecIndices.push(vi);
+          }
         }
       }
       const rec = {
@@ -9411,6 +9437,7 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
         seenNewResPaths.add(pool.idxPath);
         const idxData = getShard(pool.idxPath);
         if (!idxData?.items) continue;
+        if (idxData._mvcc) mvccShardsWithDeltas += 1;
         const vecData = pool.vecsPath ? getVecShard(pool.vecsPath) : null;
         const decodedVecs = vecData ? prepareShardDocVecs(vecData) : null;
         idxData.items.forEach((it, idx) => {
@@ -9422,12 +9449,15 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
             }
           }
           if (!itemMatchesSubjectPredicate(it, predicates.subjectSpec, includeMisc)) return;
-          const vecSlot = (it.vecs_idx !== undefined && it.vecs_idx !== null) ? it.vecs_idx : idx;
+          const vecSlot = idxData._mvcc && !it._mvccEpoch && it.vecs_idx === undefined ? idx : ((it.vecs_idx !== undefined && it.vecs_idx !== null) ? it.vecs_idx : idx);
+          const liveKey = String(it.doc_id || it.url || "").trim();
+          const liveVec = liveKey && idxData._liveVecsByDocKey?.get(liveKey) || null;
           resNewRawItems.push({
             it,
             vecSlot,
-            vecData,
-            decodedVecs,
+            vecData: liveVec ? null : vecData,
+            decodedVecs: liveVec ? null : decodedVecs,
+            liveVec,
             viaGraph: pool.viaGraph,
             graphReason: pool.graphReason,
             viaBridge: pool.viaBridge,
@@ -9475,14 +9505,23 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
         if (seenResItemKeys.has(ik)) continue;
         seenResItemKeys.add(ik);
         const bm = bm25fScore(r.it, resQTokObj, resQLow, resIdfMap, resAvgDocLen);
-        const rawSlotVecs = (r.vecData?.p2v?.[r.vecSlot] && r.decodedVecs) ? r.vecData.p2v[r.vecSlot] : [];
         const docVecs = [];
         const vecIndices = [];
-        for (const vi of rawSlotVecs) {
-          const dv = r.decodedVecs?.[vi];
-          if (dv) {
-            docVecs.push(dv);
-            vecIndices.push(vi);
+        if (hasVecs && r.liveVec) {
+          docVecs.push({
+            f: "live_delta",
+            o: String(r.it.outcome || ""),
+            d: r.liveVec,
+            b1: packBinarySignWords(r.liveVec, { rotate: shouldRotQuery, seed: rotSeed }),
+          });
+        } else {
+          const rawSlotVecs = (r.vecData?.p2v?.[r.vecSlot] && r.decodedVecs) ? r.vecData.p2v[r.vecSlot] : [];
+          for (const vi of rawSlotVecs) {
+            const dv = r.decodedVecs?.[vi];
+            if (dv) {
+              docVecs.push(dv);
+              vecIndices.push(vi);
+            }
           }
         }
         resBatchEntries.push({
@@ -9894,6 +9933,12 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     residualHop,
     retrievalLabel,
     reusableState,
+    mvcc: mvccSnap || mvccShardsWithDeltas > 0
+      ? {
+          version: mvccSnap?.version ?? null,
+          shardsWithDeltas: mvccShardsWithDeltas,
+        }
+      : null,
     qbat: finalQbatInfo ? {
       active: finalQbatActive,
       role: finalQbatInfo.policy.role,

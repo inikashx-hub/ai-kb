@@ -286,6 +286,7 @@ input[type="number"],
 input[type="email"],
 input[type="search"],
 input[type="url"],
+input[type="date"],
 textarea,
 select {
   width: 100%;
@@ -1495,6 +1496,52 @@ input:checked + .slider:before {
 .qbat-routing-section .seg-btn {
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.mvcc-index-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mvcc-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mvcc-stat-card {
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mvcc-stat-card-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mvcc-stat-card-meta {
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .mvcc-stats-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .tutor-routing-relay {
@@ -6789,6 +6836,29 @@ input:checked + .slider:before {
   min-width: 220px;
   flex: 1 1 220px;
   margin-bottom: 0;
+}
+
+.kg-date-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.kg-date-range .kg-date-input {
+  width: auto;
+  flex: 0 1 auto;
+  min-width: 136px;
+  min-height: 38px;
+  margin-bottom: 0;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-family: var(--font-sans);
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  color-scheme: dark;
 }
 
 .kg-columns {
