@@ -12,6 +12,7 @@ import {
   executeKbToolCore,
   extractRelPathFromUrl as extractRelPathCore,
 } from './web/lib/kb-tools-core.mjs';
+import { createSnapshotMap } from './web/lib/transient-seq-core.mjs';
 
 const kbCacheByRoot = new Map();
 
@@ -24,8 +25,8 @@ function getRootState(rootDir) {
       dataJson: null,
       fdeRouter: null,
       fdeTables: null,
-      shards: new Map(),
-      vecShards: new Map(),
+      shards: createSnapshotMap(),
+      vecShards: createSnapshotMap(),
       queryVecCache: new Map(),
       packs: new Map(),
     });
@@ -327,7 +328,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       loadPackContent(state, targetUrl, b2BaseUrl, opts?.signal || abortSignal),
     loadMasteryMarkdown: (matched, opts = {}) =>
       loadPackContent(state, matched.l1_rel_path || matched.l1_url || '', b2BaseUrl, opts?.signal || abortSignal),
-    getLoadedShards: () => Array.from(state.shards.values()),
+    getLoadedShards: () => state.shards.snapshotValues(),
     loadShardsForLookup: () => {
       const allShardMeta = [
         ...(catalog.topics || []).map(t => ({ idx_path: t.idx_path })),

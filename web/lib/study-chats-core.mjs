@@ -25,6 +25,20 @@ import {
   selectCandidatesForFinalFilter,
   tokenizeQuery,
 } from "./search-core.mjs";
+import {
+  addMod61,
+  canonicalStringify,
+  createRopeStore,
+  formatHash61Hex,
+  fromArrayToRope,
+  hashString61,
+  mulMod61,
+  powBase61,
+} from "./hashrope-core.mjs";
+import {
+  createSnapshotIterator,
+  snapshotThreadNodes,
+} from "./transient-seq-core.mjs";
 
 export const STUDY_CHAT_VEC_DIM = 256;
 export const STUDY_CHAT_MAX_CHUNKS_PER_THREAD = 48;
@@ -197,14 +211,21 @@ export function normalizeChatOrganization(rawOrg = {}, thread = null) {
   };
 }
 
-export function extractOrderedThreadNodes(thread = {}) {
-  const nodes = Array.isArray(thread?.nodes) ? thread.nodes.filter(n => n && n.id) : [];
+function orderNodesFromSnapshot(threadSnap) {
+  if (!threadSnap || !threadSnap.nodesSeq || threadSnap.nodesSeq.isEmpty()) return [];
+  const nodes = [];
+  const byId = new Map();
+  for (const n of threadSnap.nodesSeq.iterator()) {
+    if (n && n.id) {
+      nodes.push(n);
+      byId.set(n.id, n);
+    }
+  }
   if (!nodes.length) return [];
-  const byId = new Map(nodes.map(n => [n.id, n]));
   const ordered = [];
   const seen = new Set();
 
-  let curId = thread.activeRootId || nodes.find(n => !n.parentId)?.id || nodes[0]?.id;
+  let curId = threadSnap.activeRootId || nodes.find(n => !n.parentId)?.id || nodes[0]?.id;
   while (curId && !seen.has(curId)) {
     seen.add(curId);
     const node = byId.get(curId);
@@ -212,7 +233,7 @@ export function extractOrderedThreadNodes(thread = {}) {
     ordered.push(node);
     curId = node.activeChildId || "";
   }
-  for (const n of nodes) {
+  for (const n of createSnapshotIterator(nodes)) {
     if (!seen.has(n.id)) {
       seen.add(n.id);
       ordered.push(n);
@@ -221,28 +242,42 @@ export function extractOrderedThreadNodes(thread = {}) {
   return ordered;
 }
 
+export function extractOrderedThreadNodes(thread = {}) {
+  return orderNodesFromSnapshot(snapshotThreadNodes(thread));
+}
+
 export function computeStudyChatHash(thread = {}, org = null) {
   const effOrg = org || normalizeChatOrganization({}, thread);
-  const nodes = Array.isArray(thread?.nodes) ? thread.nodes : [];
-  const side = Array.isArray(thread?.sideMessages) ? thread.sideMessages : [];
-  const sig = JSON.stringify({
+  const threadSnap = snapshotThreadNodes(thread);
+  const nodes = orderNodesFromSnapshot(threadSnap);
+  const side = threadSnap.sideSeq.toArray();
+
+  const store = createRopeStore();
+  const semanticItems = nodes.map(n => ({
+    id: String(n.id || ""),
+    parentId: String(n.parentId || ""),
+    activeChildId: String(n.activeChildId || ""),
+    role: String(n.role || "user"),
+    text: String(n.text || ""),
+    isError: Boolean(n.isError),
+    sources: Array.isArray(n.sources) ? n.sources : undefined,
+    toolCalls: Array.isArray(n.toolCalls) ? n.toolCalls : undefined,
+  }));
+  const rootHash = fromArrayToRope(store, semanticItems);
+  const nodesHash61 = rootHash ? BigInt(`0x${store.get(rootHash).subtreeHash}`) : 0n;
+
+  const metaSig = canonicalStringify({
     title: String(thread?.title || ""),
     status: String(thread?.status || ""),
     updatedAt: String(thread?.updatedAt || ""),
+    activeRootId: String(thread?.activeRootId || ""),
     org: effOrg,
-    nodes: nodes.map(n => [n.id, n.role, String(n.text || "").length, String(n.text || "").slice(0, 80), String(n.text || "").slice(-80)]),
-    side: side.map(s => [s.id || "", String(s.text || "").length]),
+    nodeLinks: nodes.map(n => [n.id || "", n.parentId || "", n.activeChildId || ""]),
+    side: side.map(s => [s.id || "", s.role || "", String(s.text || "")]),
   });
-  let h1 = 2166136261 >>> 0;
-  let h2 = 3735928559 >>> 0;
-  for (let i = 0; i < sig.length; i++) {
-    const ch = sig.charCodeAt(i);
-    h1 ^= ch;
-    h1 = Math.imul(h1, 16777619) >>> 0;
-    h2 ^= ch + i;
-    h2 = Math.imul(h2, 2654435761) >>> 0;
-  }
-  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+  const metaHash61 = hashString61(metaSig);
+  const combined61 = addMod61(mulMod61(nodesHash61, powBase61(1)), metaHash61);
+  return formatHash61Hex(combined61);
 }
 
 export function chunkStudyThreadForSearch(thread = {}, opts = {}) {
@@ -250,18 +285,22 @@ export function chunkStudyThreadForSearch(thread = {}, opts = {}) {
   const threadId = String(th.id || "").trim();
   if (!threadId) return [];
 
+  const threadSnap = snapshotThreadNodes(th);
   const org = normalizeChatOrganization(opts.org || {}, th);
   const title = String(th.title || (th.role === "coordinator" ? "Project Coordinator" : "Study Chat")).trim() || "Study Chat";
   const updatedAt = String(th.updatedAt || opts.nowIso || new Date().toISOString()).slice(0, 40);
   const maxChars = Math.max(400, Math.min(3600, Number(opts.maxChunkChars) || STUDY_CHAT_CHUNK_MAX_CHARS));
   const maxChunks = Math.max(1, Math.min(80, Number(opts.maxChunks) || STUDY_CHAT_MAX_CHUNKS_PER_THREAD));
 
-  const orderedNodes = extractOrderedThreadNodes(th).filter(n => String(n?.text || "").trim());
-  const sideNodes = (Array.isArray(th.sideMessages) ? th.sideMessages : []).filter(s => String(s?.text || "").trim());
+  const orderedNodes = orderNodesFromSnapshot(threadSnap).filter(n => String(n?.text || "").trim());
+  const sideNodes = [];
+  for (const s of threadSnap.sideSeq.iterator()) {
+    if (String(s?.text || "").trim()) sideNodes.push(s);
+  }
 
   const turnPairs = [];
   let pendingUser = null;
-  for (const n of orderedNodes) {
+  for (const n of createSnapshotIterator(orderedNodes)) {
     if (n.role === "user") {
       if (pendingUser) {
         turnPairs.push({ userText: pendingUser, modelText: "" });
@@ -276,7 +315,7 @@ export function chunkStudyThreadForSearch(thread = {}, opts = {}) {
   if (pendingUser) {
     turnPairs.push({ userText: pendingUser, modelText: "" });
   }
-  for (const sm of sideNodes) {
+  for (const sm of createSnapshotIterator(sideNodes)) {
     turnPairs.push({
       userText: sm.role === "user" ? String(sm.text || "").trim() : "",
       modelText: sm.role !== "user" ? String(sm.text || "").trim() : "",

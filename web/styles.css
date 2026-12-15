@@ -1205,6 +1205,95 @@ input:checked + .slider:before {
   border-radius: 10px;
 }
 
+.tutor-status-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.tutor-hashrope-meta-btn {
+  appearance: none;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 140ms ease;
+  white-space: nowrap;
+}
+
+.tutor-hashrope-meta-btn:hover,
+.tutor-hashrope-meta-btn:focus-visible,
+.tutor-hashrope-meta-btn[aria-expanded="true"] {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tutor-hashrope-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tutor-hashrope-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.tutor-hashrope-label {
+  font-size: 0.69rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.tutor-hashrope-val {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tutor-hashrope-sub {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .tutor-hashrope-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tutor-status-meta-row {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 520px) {
+  .tutor-hashrope-grid {
+    grid-template-columns: 1fr;
+  }
+  .tutor-hashrope-meta-btn {
+    white-space: normal;
+    text-align: left;
+  }
+}
+
 .tutor-routing-head {
   display: flex;
   flex-wrap: wrap;

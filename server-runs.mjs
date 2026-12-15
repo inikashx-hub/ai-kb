@@ -1014,7 +1014,7 @@ export function createAgentRunStore({
       });
       if (!stale) continue;
       const cp = safeParseJson(row.checkpoint_json, null);
-      if (cp && typeof cp === 'object' && Array.isArray(cp.loopContents)) {
+      if (cp && typeof cp === 'object' && (Array.isArray(cp.loopContents) || Boolean(cp.ropeRootHash))) {
         appendStep(row.run_id, {
           round: Number(row.current_round || 0),
           kind: 'reaper',
@@ -1067,7 +1067,7 @@ export function createAgentRunStore({
       });
       if (!stale) continue;
       const cp = safeParseJson(row.checkpoint_json, null);
-      if (cp && typeof cp === 'object' && Array.isArray(cp.loopContents)) {
+      if (cp && typeof cp === 'object' && (Array.isArray(cp.loopContents) || Boolean(cp.ropeRootHash))) {
         await appendStepAsync(row.run_id, {
           round: Number(row.current_round || 0),
           kind: 'reaper',
@@ -1316,9 +1316,16 @@ export function createAgentRunStore({
     if (!isValidRunArtifactId(id)) {
       return { ok: false, error: 'Invalid artifactId format.' };
     }
-    const row = runId
+    let row = runId
       ? sqliteDb.prepare('SELECT * FROM run_artifacts WHERE artifact_id = ? AND run_id = ?').get(id, String(runId).trim())
       : sqliteDb.prepare('SELECT * FROM run_artifacts WHERE artifact_id = ?').get(id);
+    if (!row && runId && id.startsWith('artca_')) {
+      const reqRun = sqliteDb.prepare('SELECT workspace_id FROM agent_runs WHERE run_id = ?').get(String(runId).trim());
+      const reqWs = String(reqRun?.workspace_id || '').trim();
+      if (reqWs) {
+        row = sqliteDb.prepare('SELECT * FROM run_artifacts WHERE artifact_id = ? AND workspace_id = ?').get(id, reqWs);
+      }
+    }
     if (!row) {
       return { ok: false, error: `Artifact "${id}" not found.` };
     }
@@ -1339,10 +1346,25 @@ export function createAgentRunStore({
         ? await pgQuery('SELECT * FROM run_artifacts WHERE artifact_id = ? AND run_id = ?', [id, String(runId).trim()])
         : await pgQuery('SELECT * FROM run_artifacts WHERE artifact_id = ?', [id]);
       row = rows?.[0] || null;
+      if (!row && runId && id.startsWith('artca_')) {
+        const reqRows = await pgQuery('SELECT workspace_id FROM agent_runs WHERE run_id = ?', [String(runId).trim()]);
+        const reqWs = String(reqRows?.[0]?.workspace_id || '').trim();
+        if (reqWs) {
+          const wsRows = await pgQuery('SELECT * FROM run_artifacts WHERE artifact_id = ? AND workspace_id = ?', [id, reqWs]);
+          row = wsRows?.[0] || null;
+        }
+      }
     } else {
       row = runId
         ? sqliteDb.prepare('SELECT * FROM run_artifacts WHERE artifact_id = ? AND run_id = ?').get(id, String(runId).trim())
         : sqliteDb.prepare('SELECT * FROM run_artifacts WHERE artifact_id = ?').get(id);
+      if (!row && runId && id.startsWith('artca_')) {
+        const reqRun = sqliteDb.prepare('SELECT workspace_id FROM agent_runs WHERE run_id = ?').get(String(runId).trim());
+        const reqWs = String(reqRun?.workspace_id || '').trim();
+        if (reqWs) {
+          row = sqliteDb.prepare('SELECT * FROM run_artifacts WHERE artifact_id = ? AND workspace_id = ?').get(id, reqWs);
+        }
+      }
     }
     if (!row) {
       return { ok: false, error: `Artifact "${id}" not found.` };

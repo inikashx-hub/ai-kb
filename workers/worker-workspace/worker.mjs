@@ -103,6 +103,7 @@ import {
   getWebRunnerToolDeclarations,
   isWebCredentialTool,
   isWebInteractiveTool,
+  normalizeTraceStep,
   validatePublicWebUrl,
 } from "../../web/lib/web-runner-core.mjs";
 import {
@@ -142,6 +143,7 @@ import {
   assembleTokenBudgetedMessages,
   buildLoopCheckpoint,
   createRepeatCallDetector,
+  hydrateCheckpointLoopContents,
   planWorkerSliceExecution,
 } from "../../web/lib/agent-loop-core.mjs";
 import {
@@ -167,6 +169,8 @@ import {
   unwrapGeminiError,
 } from "../../web/lib/gemini-cascade-core.mjs";
 import { runManagedToolLoop } from "../../web/lib/managed-agent-harness.mjs";
+import { createSnapshotMap, createTransientSequence } from "../../web/lib/transient-seq-core.mjs";
+import { createPersistentThunkPool } from "../../web/lib/persistent-thunk-core.mjs";
 import {
   createCloudflareContainerAdapter,
   createCompanionNodeManager,
@@ -1178,8 +1182,8 @@ export class WorkspaceDO {
       catalog: null,
       fdeRouter: null,
       fdeTables: null,
-      shards: new Map(),
-      vecShards: new Map(),
+      shards: createSnapshotMap(),
+      vecShards: createSnapshotMap(),
       packs: new Map(),
       slabFullBuffers: new Map(),
       queryVecs: new Map(),
@@ -1204,6 +1208,7 @@ export class WorkspaceDO {
     this.triageCooldownTracker = createCooldownTracker({
       persistFn: (state) => this.setRuntimeKv("tier1_triage_cooldowns", state),
     });
+    this.thunkPool = createPersistentThunkPool();
     const wrappedSql = wrapDoSqlite(this.sql);
     this.studyChats = createStudyChatSqlStore({ sql: wrappedSql, supportsFts5: true });
     this.kgStore = createKnowledgeGraphStore({ sql: wrappedSql, makeUid });
@@ -5879,9 +5884,12 @@ export class WorkspaceDO {
   getRunArtifact(artifactId, { runId = "", offsetChars = 0, maxChars = 8000 } = {}) {
     const cleanId = String(artifactId || "").trim();
     if (!cleanId) return { ok: false, error: "artifactId is required" };
-    const rows = runId
+    let rows = runId
       ? this.sql.exec("SELECT * FROM run_artifacts WHERE artifact_id = ? AND run_id = ?", cleanId, String(runId)).toArray()
       : this.sql.exec("SELECT * FROM run_artifacts WHERE artifact_id = ?", cleanId).toArray();
+    if (!rows.length && runId && cleanId.startsWith("artca_")) {
+      rows = this.sql.exec("SELECT * FROM run_artifacts WHERE artifact_id = ?", cleanId).toArray();
+    }
     if (!rows.length) {
       return { ok: false, error: `Artifact "${cleanId}" not found` };
     }
@@ -8043,7 +8051,7 @@ export class WorkspaceDO {
         return cat?.topics || [];
       },
       loadPackText: async (urlOrRel, opts = {}) => this.fetchWorkerKbText(urlOrRel, opts?.signal || null),
-      getLoadedShards: () => Array.from(cache.shards.values()),
+      getLoadedShards: () => cache.shards.snapshotValues(),
       loadShardsForLookup: async (_urlOrDocId, { signal } = {}) => {
         const cat = await loadCatalog(signal);
         const paths = [
@@ -8814,11 +8822,10 @@ export class WorkspaceDO {
     }
     const ctrl = new AbortController();
     this.activeJobControllers.set(jobId, ctrl);
-    const loopMessages = Array.isArray(state.loopContents?.messages)
-      ? state.loopContents.messages
-      : Array.isArray(state.loopContents)
-        ? state.loopContents
-        : [];
+    const hydratedLoop = (state.ropeRootHash || state.loopContents)
+      ? hydrateCheckpointLoopContents(state)
+      : { messages: [] };
+    const loopMessages = hydratedLoop.messages;
     const mergedWorkspaceTokens = await this.resolveMergedWorkspaceTokens(
       null,
       this.getActiveDomainPack(state.domainPackId || ""),
@@ -8917,7 +8924,9 @@ export class WorkspaceDO {
       ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION]
       : [...scopedTools.allDeclarations];
     const records = Array.isArray(toolCalls) ? [...toolCalls] : [];
-    let traces = Array.isArray(traceSteps) ? [...traceSteps] : [];
+    const traceSeq = createTransientSequence(
+      Array.isArray(traceSteps) ? traceSteps.map(normalizeTraceStep) : []
+    );
     const sources = Array.isArray(addedSources) ? [...addedSources] : [];
     const turnTaintedReasons = Array.isArray(taintedReasons) ? [...taintedReasons] : [];
     let latestCompactionSummary = String(compactionSummary || "");
@@ -8940,12 +8949,15 @@ export class WorkspaceDO {
       const idx = records.findIndex((t) => t.id === rec.id);
       if (idx >= 0) records[idx] = { ...records[idx], ...rec };
       else records.push(rec);
-      traces = appendTraceStep(traces, rec, 40);
+      const normTrace = normalizeTraceStep(rec);
+      traceSeq.upsert(item => item.id === normTrace.id, prev => (prev ? { ...prev, ...normTrace } : normTrace));
+      traceSeq.trimTail(40);
+      const tracesSnap = traceSeq.checkpoint().toArray();
       const now = Date.now();
       this.sql.exec(
         "UPDATE jobs SET tool_calls_json = ?, trace_steps_json = ?, added_sources_json = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
         JSON.stringify(records),
-        JSON.stringify(traces),
+        JSON.stringify(tracesSnap),
         JSON.stringify(sources),
         new Date(now).toISOString(),
         now,
@@ -10203,9 +10215,9 @@ export class WorkspaceDO {
                 pendingCall: fc,
                 remainingCalls: callsList.slice(i + 1),
                 completedResponseParts: responseParts,
-                toolCalls: records,
-                traceSteps: traces,
-                addedSources: sources,
+                toolCalls: [...records],
+                traceSteps: traceSeq.checkpoint().toArray(),
+                addedSources: [...sources],
                 round: curRound,
                 maxRounds,
                 sliceRounds: effectiveSliceRounds,
@@ -10592,9 +10604,9 @@ export class WorkspaceDO {
               targetNodeId,
               fallbackModels,
               loopContents: { messages: pausedLoopContents, threadRole },
-              toolCalls: records,
-              traceSteps: traces,
-              addedSources: sources,
+              toolCalls: [...records],
+              traceSteps: traceSeq.checkpoint().toArray(),
+              addedSources: [...sources],
               enableTools: enableTools !== false,
             },
             takeover: takeoverPaused,
@@ -10624,6 +10636,18 @@ export class WorkspaceDO {
       alarmDelayMs: DEFAULT_WORKER_ALARM_DELAY_MS,
       recentCallSignatures,
       runId: activeRunId,
+      thunkPool: this.thunkPool,
+      onQuotaCharge: ({ creditKey, model }) => {
+        try {
+          this.recordQuotaUsage({
+            kind: isAutonomous ? "autonomous" : "interactive",
+            model: model || primaryModel,
+            routineId: String(body.routineId || ""),
+            role: threadRole,
+            creditKey,
+          });
+        } catch {}
+      },
       pendingCall,
       remainingCalls,
       completedResponseParts,
@@ -10797,13 +10821,16 @@ export class WorkspaceDO {
           allowedConnectors: scopedTools.scope,
           systemInstruction,
           loopContents: info.activeContents,
+          ropeStore: info.ropeStore || null,
+          ropeRootHash: info.ropeRootHash || "",
+          hashropeStats: info.hashropeStats || null,
           compactionSummary: latestCompactionSummary,
           partialText: gatheredText,
           citedSources: toolCtx.citedSources,
           taintedReasons: turnTaintedReasons,
-          toolCalls: records,
-          traceSteps: traces,
-          addedSources: sources,
+          toolCalls: [...records],
+          traceSteps: traceSeq.checkpoint().toArray(),
+          addedSources: [...sources],
           recentCallSignatures: info.recentCallSignatures,
           sandboxMode: normalizedSandboxMode,
           isAutonomous,
@@ -10848,13 +10875,16 @@ export class WorkspaceDO {
           allowedConnectors: scopedTools.scope,
           systemInstruction,
           loopContents: info.activeContents,
+          ropeStore: info.ropeStore || null,
+          ropeRootHash: info.ropeRootHash || "",
+          hashropeStats: info.hashropeStats || null,
           compactionSummary: latestCompactionSummary,
           partialText: gatheredText,
           citedSources: toolCtx.citedSources,
           taintedReasons: turnTaintedReasons,
-          toolCalls: records,
-          traceSteps: traces,
-          addedSources: sources,
+          toolCalls: [...records],
+          traceSteps: traceSeq.checkpoint().toArray(),
+          addedSources: [...sources],
           recentCallSignatures: info.recentCallSignatures,
           sandboxMode: normalizedSandboxMode,
           isAutonomous,
@@ -10877,9 +10907,9 @@ export class WorkspaceDO {
           loopContents: { messages: info.activeContents, threadRole },
           compactionSummary: latestCompactionSummary,
           partialText: gatheredText,
-          toolCalls: records,
-          traceSteps: traces,
-          addedSources: sources,
+          toolCalls: [...records],
+          traceSteps: cp.traceSteps,
+          addedSources: [...sources],
           round: info.round,
           maxRounds,
           sliceRounds: effectiveSliceRounds,

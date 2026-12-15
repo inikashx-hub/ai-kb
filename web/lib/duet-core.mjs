@@ -1800,12 +1800,14 @@ export function normalizeQuotaLog(rawEvents = [], nowMs = Date.now(), window24hM
     if (!ev || typeof ev !== 'object') continue;
     const ts = Number(ev.ts || 0);
     if (!Number.isFinite(ts) || ts < cutoff || ts > Number(nowMs) + 60_000) continue;
+    const creditKey = String(ev.creditKey || '').trim().slice(0, 96);
     out.push({
       ts: Math.trunc(ts),
       kind: ev.kind === 'autonomous' ? 'autonomous' : 'interactive',
       model: String(ev.model || '').slice(0, 64),
       routineId: String(ev.routineId || '').slice(0, 48),
       role: String(ev.role || '').slice(0, 24),
+      ...(creditKey ? { creditKey } : {}),
     });
   }
   out.sort((a, b) => a.ts - b.ts);
@@ -1814,12 +1816,17 @@ export function normalizeQuotaLog(rawEvents = [], nowMs = Date.now(), window24hM
 
 export function recordQuotaEventToLog(rawEvents = [], evt = {}, nowMs = Date.now()) {
   const list = normalizeQuotaLog(rawEvents, nowMs);
+  const creditKey = String(evt?.creditKey || '').trim().slice(0, 96);
+  if (creditKey && list.some(existing => existing.creditKey === creditKey)) {
+    return list;
+  }
   list.push({
     ts: Math.trunc(Number(evt?.ts || nowMs)),
     kind: evt?.kind === 'autonomous' ? 'autonomous' : 'interactive',
     model: String(evt?.model || '').slice(0, 64),
     routineId: String(evt?.routineId || '').slice(0, 48),
     role: String(evt?.role || '').slice(0, 24),
+    ...(creditKey ? { creditKey } : {}),
   });
   return normalizeQuotaLog(list, nowMs);
 }

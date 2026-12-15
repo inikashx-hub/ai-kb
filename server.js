@@ -178,8 +178,10 @@ import {
   assembleTokenBudgetedMessages,
   buildLoopCheckpoint,
   createRepeatCallDetector,
+  hydrateCheckpointLoopContents,
 } from './web/lib/agent-loop-core.mjs';
 import { runManagedToolLoop } from './web/lib/managed-agent-harness.mjs';
+import { createPersistentThunkPool } from './web/lib/persistent-thunk-core.mjs';
 import {
   buildTutorSystemPromptCore,
   resolveMergedWorkspaceTokensCore,
@@ -1839,6 +1841,15 @@ void coordinator.subscribe?.('gemini_cooldowns:update', evt => {
   tr.loadState(evt.state);
 });
 
+const workspaceThunkPools = new Map();
+function getThunkPoolForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+  const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+  if (workspaceThunkPools.has(cleanWs)) return workspaceThunkPools.get(cleanWs);
+  const pool = createPersistentThunkPool();
+  workspaceThunkPools.set(cleanWs, pool);
+  return pool;
+}
+
 const mcpRegistriesByWorkspace = new Map();
 const mcpRegistryPromisesByWorkspace = new Map();
 let mcpRegistry = null;
@@ -2361,7 +2372,12 @@ async function runExpressManagedLoop({
     : Array.isArray(src.fallbackModels) && src.fallbackModels.length
     ? src.fallbackModels
     : buildRoleFallbackModels(primaryModel, threadRole);
-  const initialContents = Array.isArray(src.loopContents)
+  const hydratedInitial = (src.ropeRootHash && !Array.isArray(src.contents))
+    ? hydrateCheckpointLoopContents(src)
+    : null;
+  const initialContents = hydratedInitial && hydratedInitial.messages.length
+    ? hydratedInitial.messages
+    : Array.isArray(src.loopContents)
     ? src.loopContents
     : Array.isArray(src.contents)
     ? src.contents
@@ -2386,6 +2402,18 @@ async function runExpressManagedLoop({
   const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(wsId)) || localEdge?.getWorkspaceContext?.(wsId) || null;
   const wsMcpRegistry = await getMcpRegistryForWorkspaceAsync(wsId);
   const wsCooldownTracker = getCooldownTrackerForWorkspace(wsId);
+  const wsThunkPool = getThunkPoolForWorkspace(wsId);
+  const chargeCompactionQuotaOnce = ({ creditKey, model }) => {
+    try {
+      (wsCtx?.recordQuotaUsage || localEdge?.recordQuotaUsage)?.({
+        kind: src.isAutonomous ? 'autonomous' : 'interactive',
+        model: model || requestedPrimaryModel,
+        routineId: src.routineId || '',
+        role: threadRole,
+        creditKey,
+      });
+    } catch {}
+  };
 
   try {
     (wsCtx?.recordQuotaUsage || localEdge?.recordQuotaUsage)?.({
@@ -2574,6 +2602,9 @@ async function runExpressManagedLoop({
       round: startRound,
       maxRounds: 1,
       runId: toolCtx.runId,
+      workspaceId: wsId,
+      thunkPool: wsThunkPool,
+      onQuotaCharge: chargeCompactionQuotaOnce,
       saveArtifact: toolCtx.runId ? art => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
       summarizeHistory: ({ prompt, models }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
       isAborted,
@@ -2664,6 +2695,9 @@ async function runExpressManagedLoop({
     maxRounds,
     recentCallSignatures: src.recentCallSignatures || [],
     runId: toolCtx.runId,
+    workspaceId: wsId,
+    thunkPool: wsThunkPool,
+    onQuotaCharge: chargeCompactionQuotaOnce,
     pendingCall: src.pendingCall || null,
     remainingCalls: src.remainingCalls || [],
     completedResponseParts: src.completedResponseParts || [],
@@ -3227,6 +3261,9 @@ async function runExpressManagedLoop({
         allowedConnectors: scopedTools.scope,
         systemInstruction,
         loopContents: info.activeContents,
+        ropeStore: info.ropeStore || null,
+        ropeRootHash: info.ropeRootHash || '',
+        hashropeStats: info.hashropeStats || null,
         compactionSummary: latestCompactionSummary,
         citedSources: toolCtx.citedSources,
         taintedReasons: turnTaintedReasons,

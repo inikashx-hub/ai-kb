@@ -23,6 +23,18 @@ import {
   prepareCompactedLoopContext,
 } from './agent-loop-core.mjs';
 import {
+  appendRopeItem,
+  computeRopeStats,
+  createRopeStore,
+  fromArrayToRope,
+} from './hashrope-core.mjs';
+import {
+  createTransientSequence,
+  isPersistentSequence,
+  isTransientSequence,
+} from './transient-seq-core.mjs';
+import { createPersistentThunkPool } from './persistent-thunk-core.mjs';
+import {
   DEFAULT_FALLBACK_TEXT_MODELS,
   DEFAULT_PRIMARY_TEXT_MODEL,
   buildTextModelAttemptSequence,
@@ -31,11 +43,14 @@ import {
   resolveThinkingLevelForModel,
 } from './gemini-cascade-core.mjs';
 
-function cloneTurns(contents = []) {
+function normalizeInputTurns(contents = []) {
+  if (isPersistentSequence(contents) || isTransientSequence(contents)) {
+    return contents;
+  }
   if (!Array.isArray(contents)) return [];
   return contents.map(c => ({
     role: String(c?.role || 'user'),
-    parts: Array.isArray(c?.parts) ? c.parts.map(p => ({ ...p })) : [],
+    parts: Array.isArray(c?.parts) ? c.parts : [],
   }));
 }
 
@@ -57,10 +72,14 @@ export async function runManagedToolLoop({
   alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS,
   recentCallSignatures = [],
   runId = '',
+  workspaceId = 'default',
+  thunkPool = null,
+  onQuotaCharge = null,
   pendingCall = null,
   remainingCalls = [],
   completedResponseParts = [],
   forceDecision = null,
+  traceSteps = [],
   offloadThresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES,
   compactionTurnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD,
   compactionByteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD,
@@ -90,36 +109,65 @@ export async function runManagedToolLoop({
   const clampedMaxRounds = clampMaxRunSteps(maxRounds);
   const effectiveSliceRounds = Number(sliceRounds) > 0 ? Math.max(1, Math.min(8, Math.round(Number(sliceRounds)))) : 0;
   const repeatDetector = createRepeatCallDetector({ initialHistory: recentCallSignatures });
+  const activeThunkPool =
+    thunkPool && typeof thunkPool.resolveSummary === 'function'
+      ? thunkPool
+      : createPersistentThunkPool({ onQuotaCharge });
 
-  let activeContents = cloneTurns(contents);
+  // Transient-freeze lifecycle: batched O(1) in-place mutations during rounds/slices,
+  // O(1) freeze into immutable PersistentSequence snapshots on checkpoint & slice pause.
+  let contentsSeq = createTransientSequence(normalizeInputTurns(contents));
+  let traceSeq = createTransientSequence(Array.isArray(traceSteps) ? traceSteps : []);
+  const ropeStore = createRopeStore();
+  let activeRopeRoot = fromArrayToRope(ropeStore, contentsSeq.toArray());
   let activeSummary = String(compactionSummary || '');
   let currentRound = Math.max(0, Math.round(Number(round) || 0));
 
   const runCompaction = async (stage = 'pre_round') => {
+    const frozenBefore = contentsSeq.snapshot();
     const res = await prepareCompactedLoopContext({
-      contents: activeContents,
+      contents: frozenBefore.toArray(),
+      contentsSeq: frozenBefore,
       compactionSummary: activeSummary,
       runId,
+      workspaceId,
       thresholdBytes: offloadThresholdBytes,
       turnThreshold: compactionTurnThreshold,
       byteThreshold: compactionByteThreshold,
       keepRecentTurns: compactionRecentTurns,
       saveArtifactFn: saveArtifact,
       summarizeFn: summarizeHistory,
+      ropeStore,
+      ropeRootHash: activeRopeRoot,
+      thunkPool: activeThunkPool,
+      onQuotaCharge,
     });
-    activeContents = res.contents;
+    if (res.offloadedCount > 0 || res.compacted) {
+      contentsSeq = res.contentsSeq ? res.contentsSeq.thaw() : createTransientSequence(res.contents);
+    }
     activeSummary = res.compactionSummary;
+    if (res.ropeRootHash) {
+      activeRopeRoot = res.ropeRootHash;
+    }
     if (res.offloadedCount > 0 || res.compacted) {
       await onContextCompacted?.({
         stage,
         round: currentRound,
         offloadedCount: res.offloadedCount,
+        offloadDeduplicatedCount: res.offloadDeduplicatedCount || 0,
         savedBytes: res.savedBytes,
         compacted: res.compacted,
         foldedTurnCount: res.foldedTurnCount,
         compactorModel: res.compactorModel || DEFAULT_COMPACTION_MODEL,
         compactionSummary: activeSummary,
+        summaryThunkKey: res.summaryThunkKey || '',
+        summaryThunkHit: Boolean(res.summaryThunkHit),
+        compactionCreditCharged: Number(res.compactionCreditCharged || 0),
         artifacts: res.offloadedArtifacts,
+        ropeRootHash: activeRopeRoot,
+        hashropeStats: res.hashropeStats,
+        transientStats: contentsSeq.getStats(),
+        thunkStats: res.thunkStats || activeThunkPool.getStats(),
       });
     }
     return res;
@@ -135,13 +183,15 @@ export async function runManagedToolLoop({
   // Phase A: Finish any paused pending tool call batch before resuming model generation
   if (pendingCall) {
     const batchCalls = [pendingCall, ...(Array.isArray(remainingCalls) ? remainingCalls : [])];
+    const preResumeSnap = contentsSeq.snapshot();
     const batchRes = await executeCallBatch({
       calls: batchCalls,
       round: currentRound,
       isFirstResumed: true,
       completedResponseParts: Array.isArray(completedResponseParts) ? [...completedResponseParts] : [],
       forceDecision,
-      activeContents,
+      activeContents: preResumeSnap.toArray(),
+      contentsSnapshot: preResumeSnap,
       compactionSummary: activeSummary,
       modelMeta: lastMeta,
       repeatDetector,
@@ -155,17 +205,38 @@ export async function runManagedToolLoop({
         round: currentRound,
         meta: lastMeta,
         compactionSummary: activeSummary,
+        contentsSnapshot: preResumeSnap,
+        transientStats: preResumeSnap.getStats(),
       };
     }
-    activeContents.push({ role: 'user', parts: batchRes?.responseParts || [] });
+    const resumedTurn = { role: 'user', parts: batchRes?.responseParts || [] };
+    contentsSeq.push(resumedTurn);
+    if (Array.isArray(batchRes?.traceSteps) && batchRes.traceSteps.length > 0) {
+      traceSeq.push(...batchRes.traceSteps);
+    }
+    activeRopeRoot = appendRopeItem(ropeStore, activeRopeRoot, resumedTurn);
     await runCompaction('post_resume_batch');
     currentRound += 1;
+    const checkpointSnap = contentsSeq.checkpoint();
+    const traceSnap = traceSeq.checkpoint();
+    const checkpointStats = computeRopeStats(ropeStore, activeRopeRoot, { mode: 'dual_write' });
+    const transientStats = checkpointSnap.getStats();
+    const checkpointContentsArr = checkpointSnap.toArray();
+    const checkpointTracesArr = traceSnap.toArray();
     await onRoundCheckpoint?.({
       round: currentRound,
-      activeContents: cloneTurns(activeContents),
+      activeContents: checkpointContentsArr,
+      contentsSnapshot: checkpointSnap,
+      traceSteps: checkpointTracesArr,
+      traceStepsSnapshot: traceSnap,
+      transientStats,
+      ropeStore,
+      ropeRootHash: activeRopeRoot,
+      hashropeStats: checkpointStats,
       compactionSummary: activeSummary,
       recentCallSignatures: repeatDetector.getHistory(),
       toolCount: batchCalls.length,
+      thunkStats: activeThunkPool.getStats(),
       meta: lastMeta,
     });
 
@@ -182,7 +253,15 @@ export async function runManagedToolLoop({
           round: currentRound,
           maxRounds: clampedMaxRounds,
           slicePlan,
-          activeContents: cloneTurns(activeContents),
+          activeContents: checkpointContentsArr,
+          contentsSnapshot: checkpointSnap,
+          traceSteps: checkpointTracesArr,
+          traceStepsSnapshot: traceSnap,
+          transientStats,
+          ropeStore,
+          ropeRootHash: activeRopeRoot,
+          hashropeStats: checkpointStats,
+          thunkStats: activeThunkPool.getStats(),
           compactionSummary: activeSummary,
           recentCallSignatures: repeatDetector.getHistory(),
           meta: lastMeta,
@@ -196,6 +275,12 @@ export async function runManagedToolLoop({
             round: currentRound,
             meta: lastMeta,
             compactionSummary: activeSummary,
+            ropeRootHash: activeRopeRoot,
+            hashropeStats: checkpointStats,
+            contentsSnapshot: checkpointSnap,
+            traceStepsSnapshot: traceSnap,
+            transientStats,
+            thunkStats: activeThunkPool.getStats(),
           };
         }
       }
@@ -256,14 +341,17 @@ export async function runManagedToolLoop({
     lastMeta = stepMeta;
     onMeta?.(stepMeta);
 
+    let roundRollbackSnap = null;
     try {
       for (let r = currentRound; r < clampedMaxRounds; r++) {
         if (isAborted()) break;
         await runCompaction('pre_round');
 
+        const preRoundSnap = contentsSeq.snapshot();
+        const activeContentsArr = preRoundSnap.toArray();
         const activeToolDecls =
           typeof resolveToolDeclarations === 'function'
-            ? await resolveToolDeclarations({ round: r, activeContents, currentDeclarations: toolDeclarations })
+            ? await resolveToolDeclarations({ round: r, activeContents: activeContentsArr, currentDeclarations: toolDeclarations })
             : toolDeclarations;
 
         const gen = await generateRound({
@@ -272,7 +360,7 @@ export async function runManagedToolLoop({
           hasMoreModels,
           primaryTimeoutCount,
           effectiveLevel,
-          contents: activeContents,
+          contents: activeContentsArr,
           systemInstruction,
           toolDeclarations: Array.isArray(activeToolDecls) ? activeToolDecls : toolDeclarations,
           round: r,
@@ -299,6 +387,7 @@ export async function runManagedToolLoop({
               onChunk?.(loopMsg);
             }
             tracker.markSuccess(step.idx);
+            const finalSnap = contentsSeq.freeze();
             return {
               completed: true,
               loopStopped: true,
@@ -308,13 +397,18 @@ export async function runManagedToolLoop({
               text: fullLoopText,
               meta: stepMeta,
               compactionSummary: activeSummary,
+              contentsSnapshot: finalSnap,
+              transientStats: finalSnap.getStats(),
             };
           }
 
-          const roundContents = [...activeContents];
+          roundRollbackSnap = preRoundSnap;
+          let roundRopeRoot = activeRopeRoot;
           if (gen.content) {
-            roundContents.push(gen.content);
+            contentsSeq.push(gen.content);
+            roundRopeRoot = appendRopeItem(ropeStore, roundRopeRoot, gen.content);
           }
+          const roundSnap = contentsSeq.snapshot();
 
           const batchRes = await executeCallBatch({
             calls,
@@ -322,12 +416,14 @@ export async function runManagedToolLoop({
             isFirstResumed: false,
             completedResponseParts: [],
             forceDecision: null,
-            activeContents: roundContents,
+            activeContents: roundSnap.toArray(),
+            contentsSnapshot: roundSnap,
             compactionSummary: activeSummary,
             modelMeta: stepMeta,
             repeatDetector,
           });
           if (batchRes?.paused) {
+            const pausedSnap = contentsSeq.freeze();
             return {
               completed: true,
               pausedForApproval: Boolean(batchRes.pausedForApproval),
@@ -336,20 +432,44 @@ export async function runManagedToolLoop({
               round: r,
               meta: stepMeta,
               compactionSummary: activeSummary,
+              ropeRootHash: roundRopeRoot,
+              hashropeStats: computeRopeStats(ropeStore, roundRopeRoot, { mode: 'dual_write' }),
+              contentsSnapshot: pausedSnap,
+              transientStats: pausedSnap.getStats(),
             };
           }
 
-          activeContents = [...roundContents, { role: 'user', parts: batchRes?.responseParts || [] }];
+          const responseTurn = { role: 'user', parts: batchRes?.responseParts || [] };
+          contentsSeq.push(responseTurn);
+          roundRollbackSnap = null;
+          if (Array.isArray(batchRes?.traceSteps) && batchRes.traceSteps.length > 0) {
+            traceSeq.push(...batchRes.traceSteps);
+          }
+          activeRopeRoot = appendRopeItem(ropeStore, roundRopeRoot, responseTurn);
           await runCompaction('post_round');
           currentRound = r + 1;
           roundsExecutedInSlice += 1;
+          const checkpointStats = computeRopeStats(ropeStore, activeRopeRoot, { mode: 'dual_write' });
+          const checkpointSnap = contentsSeq.checkpoint();
+          const traceSnap = traceSeq.checkpoint();
+          const transientStats = checkpointSnap.getStats();
+          const checkpointContentsArr = checkpointSnap.toArray();
+          const checkpointTracesArr = traceSnap.toArray();
 
           await onRoundCheckpoint?.({
             round: currentRound,
-            activeContents: cloneTurns(activeContents),
+            activeContents: checkpointContentsArr,
+            contentsSnapshot: checkpointSnap,
+            traceSteps: checkpointTracesArr,
+            traceStepsSnapshot: traceSnap,
+            transientStats,
+            ropeStore,
+            ropeRootHash: activeRopeRoot,
+            hashropeStats: checkpointStats,
             compactionSummary: activeSummary,
             recentCallSignatures: repeatDetector.getHistory(),
             toolCount: calls.length,
+            thunkStats: activeThunkPool.getStats(),
             meta: stepMeta,
           });
 
@@ -366,7 +486,15 @@ export async function runManagedToolLoop({
                 round: currentRound,
                 maxRounds: clampedMaxRounds,
                 slicePlan,
-                activeContents: cloneTurns(activeContents),
+                activeContents: checkpointContentsArr,
+                contentsSnapshot: checkpointSnap,
+                traceSteps: checkpointTracesArr,
+                traceStepsSnapshot: traceSnap,
+                transientStats,
+                ropeStore,
+                ropeRootHash: activeRopeRoot,
+                hashropeStats: checkpointStats,
+                thunkStats: activeThunkPool.getStats(),
                 compactionSummary: activeSummary,
                 recentCallSignatures: repeatDetector.getHistory(),
                 meta: stepMeta,
@@ -380,6 +508,12 @@ export async function runManagedToolLoop({
                   round: currentRound,
                   meta: stepMeta,
                   compactionSummary: activeSummary,
+                  ropeRootHash: activeRopeRoot,
+                  hashropeStats: checkpointStats,
+                  contentsSnapshot: checkpointSnap,
+                  traceStepsSnapshot: traceSnap,
+                  transientStats,
+                  thunkStats: activeThunkPool.getStats(),
                 };
               }
             }
@@ -391,6 +525,7 @@ export async function runManagedToolLoop({
           tracker.markSuccess(step.idx);
           streamedAnswerStarted = true;
           onChunk?.(answerText);
+          const finalSnap = contentsSeq.freeze();
           return {
             completed: true,
             pausedForApproval: false,
@@ -399,6 +534,9 @@ export async function runManagedToolLoop({
             text: answerText,
             meta: stepMeta,
             compactionSummary: activeSummary,
+            contentsSnapshot: finalSnap,
+            transientStats: finalSnap.getStats(),
+            thunkStats: activeThunkPool.getStats(),
           };
         }
         break;
@@ -407,13 +545,14 @@ export async function runManagedToolLoop({
       if (isAborted()) break;
       let streamedText = '';
       if (typeof streamFinalAnswer === 'function') {
+        const streamSnap = contentsSeq.snapshot();
         streamedText = await streamFinalAnswer({
           step,
           attemptIdx: pos,
           hasMoreModels,
           primaryTimeoutCount,
           effectiveLevel,
-          contents: activeContents,
+          contents: streamSnap.toArray(),
           systemInstruction,
           onChunk: txt => {
             if (!txt) return;
@@ -423,6 +562,7 @@ export async function runManagedToolLoop({
         });
       }
       tracker.markSuccess(step.idx);
+      const finalSnap = contentsSeq.freeze();
       return {
         completed: true,
         pausedForApproval: false,
@@ -431,8 +571,15 @@ export async function runManagedToolLoop({
         text: String(streamedText || ''),
         meta: stepMeta,
         compactionSummary: activeSummary,
+        contentsSnapshot: finalSnap,
+        transientStats: finalSnap.getStats(),
+        thunkStats: activeThunkPool.getStats(),
       };
     } catch (err) {
+      if (roundRollbackSnap) {
+        contentsSeq = roundRollbackSnap.thaw();
+        roundRollbackSnap = null;
+      }
       lastErr = err;
       if (isAborted() || streamedAnswerStarted) break;
 

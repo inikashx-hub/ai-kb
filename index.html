@@ -89,7 +89,10 @@
             <div class="title" id="tutorActiveThreadTitle">Project Coordinator</div>
             <span class="meta-tag accent" id="tutorThreadRoleStatus">Coordinator · Idle</span>
           </div>
-          <div class="meta tabular" id="tutorStatusSummary">Checking server AI availability...</div>
+          <div class="tutor-status-meta-row">
+            <div class="meta tabular" id="tutorStatusSummary">Checking server AI availability...</div>
+            <button type="button" class="tutor-hashrope-meta-btn tabular" id="tutorHashropeMetaBtn" aria-expanded="false" aria-controls="tutorHashropePopover" title="Inspect Hashrope subtree prefix hash, shared branch nodes, and deduplicated bytes">New context · 0 turns</button>
+          </div>
         </div>
         <div class="tutor-header-controls">
           <select id="tutorRoutineRunSelect" class="hidden" aria-label="Select archived routine run"></select>
@@ -159,6 +162,20 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <div id="tutorHashropePopover" class="tutor-routing-popover tutor-hashrope-popover hidden" role="region" aria-label="Hashrope context lineage and deduplication">
+        <div class="tutor-routing-head">
+          <div>
+            <strong>Context Lineage &amp; Deduplication</strong>
+            <div class="meta" id="tutorHashropePopoverSub">Persistent 61-bit Mersenne Hashrope · Dual-Write</div>
+          </div>
+          <div class="btns">
+            <span class="meta tabular" id="tutorHashropeModeLabel">Dual-Write Rope</span>
+            <button type="button" class="batch-btn" id="tutorHashropeCloseBtn" aria-label="Close context lineage details">Done</button>
+          </div>
+        </div>
+        <div class="tutor-hashrope-grid" id="tutorHashropeGrid"></div>
       </div>
 
       <div id="tutorRoutingPopover" class="tutor-routing-popover hidden" role="region" aria-label="Per-role model and reasoning depth routing">

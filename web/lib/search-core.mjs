@@ -1115,8 +1115,12 @@ Object.defineProperty(ShardDocVec.prototype, "d", {
   enumerable: true,
   configurable: true,
   get() {
+    const meta = this[B1_SLAB_META];
     if (!this._d && this._b) {
       this._d = decodeInt8B64(this._b, this._s);
+      if (meta?.stats) meta.stats.int8ThunksForced += 1;
+    } else if (this._d && meta?.stats) {
+      meta.stats.int8MemoHits += 1;
     }
     return this._d;
   },
@@ -1129,14 +1133,15 @@ Object.defineProperty(ShardDocVec.prototype, "b1", {
   enumerable: true,
   configurable: true,
   get() {
+    const meta = this[B1_SLAB_META];
     if (!this._b1) {
       const flt = this.d;
-      const meta = this[B1_SLAB_META];
       if (flt) {
         const packed = packBinarySignWords(flt, {
           rotate: meta ? meta.shouldRotate : true,
           seed: meta ? meta.rotSeed : RABITQ_ROT_SEED,
         });
+        if (meta?.stats) meta.stats.b1ThunksForced += 1;
         if (meta && this._b1Offset >= 0 && packed.length === this._b1Words) {
           meta.slab.set(packed, this._b1Offset);
           meta.ready[this._idx] = 1;
@@ -1145,6 +1150,8 @@ Object.defineProperty(ShardDocVec.prototype, "b1", {
           this._b1 = packed;
         }
       }
+    } else if (meta?.stats) {
+      meta.stats.b1MemoHits += 1;
     }
     return this._b1;
   },
@@ -1194,11 +1201,27 @@ export function decodeBinarySignWords(b1B64) {
   return decodeBinarySignWordsInto(b1B64, null, 0, -1);
 }
 
+export function getShardThunkStats(vecData) {
+  const st = vecData?._thunkStats || null;
+  const total = Number(st?.int8ThunksTotal ?? vecData?.vecs?.length ?? 0);
+  const forced = Number(st?.int8ThunksForced || 0);
+  const hits = Number(st?.int8MemoHits || 0);
+  return {
+    int8ThunksTotal: total,
+    int8ThunksForced: forced,
+    int8MemoHits: hits,
+    b1ThunksForced: Number(st?.b1ThunksForced || 0),
+    b1MemoHits: Number(st?.b1MemoHits || 0),
+    lazySavingsRatio: total > 0 ? Number(Math.max(0, 1 - forced / total).toFixed(4)) : 1,
+  };
+}
+
 /**
  * Wraps shard vector entries lazily:
  * - Parses pre-packed 1-bit sign codes (`b1`) into a single contiguous Uint32Array slab (`_b1Slab`)
  *   without decoding `int8` (`b`/`s` or split `.bin` slabs).
  * - Decodes `int8` floats on demand (from inline `b`/`s` or Range-hydrated `.bin` slabs) only for survivors.
+ * - Attaches one-time amortized decode accounting via `_thunkStats` so repeated accesses across forks reuse memoized slabs.
  */
 export function prepareShardDocVecs(vecData) {
   if (!vecData) return null;
@@ -1223,7 +1246,14 @@ export function prepareShardDocVecs(vecData) {
   }
   const b1Slab = new Uint32Array(rawVecs.length * nWords);
   const b1Ready = new Uint8Array(rawVecs.length);
-  const slabMeta = { slab: b1Slab, ready: b1Ready, words: nWords, shouldRotate, rotSeed };
+  const thunkStats = {
+    int8ThunksTotal: rawVecs.length,
+    int8ThunksForced: 0,
+    int8MemoHits: 0,
+    b1ThunksForced: 0,
+    b1MemoHits: 0,
+  };
+  const slabMeta = { slab: b1Slab, ready: b1Ready, words: nWords, shouldRotate, rotSeed, stats: thunkStats };
   const wrapped = new Array(rawVecs.length);
   for (let idx = 0; idx < rawVecs.length; idx++) {
     const v = rawVecs[idx];
@@ -1258,7 +1288,9 @@ export function prepareShardDocVecs(vecData) {
   vecData._b1Slab = b1Slab;
   vecData._b1Ready = b1Ready;
   vecData._b1Words = nWords;
+  vecData._thunkStats = thunkStats;
   Object.defineProperty(wrapped, "_b1Slab", { value: b1Slab, configurable: true });
+  Object.defineProperty(wrapped, "_thunkStats", { value: thunkStats, configurable: true });
   vecData._lazyVecs = wrapped;
   return wrapped;
 }

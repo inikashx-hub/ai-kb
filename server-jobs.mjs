@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { makeThreadUid, normalizeToolCallRecord } from "./web/lib/project-core.mjs";
 import { appendTraceStep } from "./web/lib/web-runner-core.mjs";
 import { sanitizeCheckpointTokens } from "./web/lib/agent-runtime-core.mjs";
+import { hydrateCheckpointLoopContents } from "./web/lib/agent-loop-core.mjs";
 import { convertQuestionPlaceholdersToDollar } from "./server-postgres.mjs";
 
 const VALID_JOB_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
@@ -44,6 +45,8 @@ function serializePublicJob(job) {
       maxRounds: Number(job.checkpoint.maxRounds || 48),
       model: String(job.checkpoint.model || ""),
       taintedReasons: Array.isArray(job.checkpoint.taintedReasons) ? [...job.checkpoint.taintedReasons] : [],
+      ropeRootHash: String(job.checkpoint.ropeRootHash || ""),
+      hashropeStats: job.checkpoint.hashropeStats ? { ...job.checkpoint.hashropeStats } : null,
       checkpointedAt: String(job.checkpoint.checkpointedAt || ""),
     } : null,
     memoryTainted: Boolean(job.memoryTainted),
@@ -313,11 +316,17 @@ export function createBackgroundJobStore({
     if (!Array.isArray(toolCalls)) toolCalls = [];
 
     if (recoverInterrupted && status === "running") {
-      if (checkpoint && typeof checkpoint === "object" && Array.isArray(checkpoint.loopContents)) {
+      if (checkpoint && typeof checkpoint === "object" && (Array.isArray(checkpoint.loopContents) || Boolean(checkpoint.ropeRootHash))) {
+        const hydratedCp = hydrateCheckpointLoopContents(checkpoint);
         status = "paused_resumable";
         updatedAtMs = now;
         updatedAt = new Date(now).toISOString();
-        pausedLoopState = checkpoint;
+        pausedLoopState = {
+          ...checkpoint,
+          loopContents: hydratedCp.loopContents,
+          ropeRootHash: hydratedCp.ropeRootHash || checkpoint.ropeRootHash || "",
+          hashropeStats: hydratedCp.hashropeStats || checkpoint.hashropeStats || null,
+        };
         toolCalls = toolCalls.map(t => (t.status === "running" ? { ...t, status: "done" } : t));
       } else {
         status = "error";

@@ -12,6 +12,16 @@ import {
   extractQueryHardnessFeatures,
   allocateSearchAndContextBudgets,
 } from "./qbat-core.mjs";
+import {
+  appendRopeItem,
+  computeRopeStats,
+  concatRopes,
+  createRopeStore,
+  exportRopeDelta,
+  fromArrayToRope,
+  hydrateRopeFromSnapshot,
+  sliceRope,
+} from "./hashrope-core.mjs";
 
 export const DEFAULT_MENTOR_FALLBACK = `# Banking Exam Mentor Profile (SBI PO 2027)
 1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
@@ -1457,6 +1467,47 @@ export function ensureThreadSchema(rawThread, opts = {}) {
       }
     : null;
 
+  const rawRopeRoot = typeof th.ropeRootHash === "string" ? String(th.ropeRootHash).trim().slice(0, 128) : "";
+  const rawRopeParentRoot = typeof th.ropeParentRootHash === "string" ? String(th.ropeParentRootHash).trim().slice(0, 128) : "";
+  const rawRopeNodes = th.ropeNodes && typeof th.ropeNodes === "object" && !Array.isArray(th.ropeNodes) ? th.ropeNodes : null;
+  const rawHashropeStats = th.hashropeStats && typeof th.hashropeStats === "object" && !Array.isArray(th.hashropeStats)
+    ? { ...th.hashropeStats }
+    : null;
+
+  if (!nodes.length && rawRopeRoot && rawRopeNodes) {
+    const hydrated = hydrateRopeFromSnapshot({
+      rootHash: rawRopeRoot,
+      ropeNodes: rawRopeNodes,
+    });
+    if (hydrated.items.length > 0) {
+      let prevId = null;
+      for (let i = 0; i < hydrated.items.length; i++) {
+        const item = hydrated.items[i] || {};
+        const role = item.role === "user" ? "user" : "model";
+        const nid = makeThreadUid(role === "user" ? "u" : "m");
+        const node = {
+          id: nid,
+          parentId: prevId,
+          role,
+          text: String(item.text || ""),
+          isStreaming: false,
+          isError: Boolean(item.isError),
+          fallbackPrompt: item.fallbackPrompt || "",
+          sources: Array.isArray(item.sources) ? item.sources : undefined,
+          toolCalls: Array.isArray(item.toolCalls) ? normalizeToolCalls(item.toolCalls, true) : undefined,
+          activeChildId: "",
+        };
+        if (prevId && nodes.length) {
+          nodes[nodes.length - 1].activeChildId = nid;
+        } else if (i === 0) {
+          activeRootId = nid;
+        }
+        nodes.push(node);
+        prevId = nid;
+      }
+    }
+  }
+
   return {
     id: String(th.id || makeThreadUid("thread")),
     title: String(th.title || (role === "coordinator" ? "Project Coordinator" : "Study Worker")),
@@ -1494,6 +1545,10 @@ export function ensureThreadSchema(rawThread, opts = {}) {
       : {}),
     nodes,
     activeRootId,
+    ...(rawRopeRoot ? { ropeRootHash: rawRopeRoot } : {}),
+    ...(rawRopeParentRoot ? { ropeParentRootHash: rawRopeParentRoot } : {}),
+    ...(rawRopeNodes ? { ropeNodes: rawRopeNodes } : {}),
+    ...(rawHashropeStats ? { hashropeStats: rawHashropeStats } : {}),
     sideMessages: Array.isArray(th.sideMessages)
       ? th.sideMessages.map(sm => ({
           ...sm,
@@ -1561,6 +1616,101 @@ export function getActiveThreadNodes(rawThread) {
   return path;
 }
 
+function stripOversizedLeafPayloads(deltaNodes = {}, maxPayloadBytes = 16_384) {
+  const out = {};
+  for (const [h, node] of Object.entries(deltaNodes || {})) {
+    if (!node || typeof node !== "object") continue;
+    if (node.kind === "leaf" && Number(node.byteLength || 0) > maxPayloadBytes) {
+      const { payload: _drop, ...compact } = node;
+      out[h] = compact;
+    } else {
+      out[h] = node;
+    }
+  }
+  return out;
+}
+
+function buildThreadRopeEnvelope(thread, activePath, { store = null, rootHash = "", parentRootHash = "", parentStore = null } = {}) {
+  const activeStore = store || createRopeStore(thread?.ropeNodes || null);
+  const path = Array.isArray(activePath) ? activePath : getActiveThreadNodes(thread);
+  const effRoot = rootHash || fromArrayToRope(activeStore, path);
+  if (!effRoot) {
+    return {
+      ropeRootHash: "",
+      ropeParentRootHash: parentRootHash || thread?.ropeParentRootHash || "",
+      ropeNodes: {},
+      hashropeStats: computeRopeStats(activeStore, "", { mode: "empty" }),
+    };
+  }
+  const exported = exportRopeDelta(activeStore, effRoot, { includeLeafPayloads: true });
+  const effParentRoot = parentRootHash || thread?.ropeParentRootHash || "";
+  const stats = computeRopeStats(activeStore, effRoot, {
+    parentRootHash: effParentRoot,
+    parentStore: parentStore || activeStore,
+    mode: "dual_write",
+  });
+  return {
+    ropeRootHash: exported.rootHash,
+    ropeParentRootHash: effParentRoot,
+    ropeNodes: stripOversizedLeafPayloads(exported.nodes),
+    hashropeStats: stats,
+  };
+}
+
+export function getThreadHashropeStats(rawThread, allThreads = []) {
+  const thread = ensureThreadSchema(rawThread || {});
+  const path = getActiveThreadNodes(thread);
+  const list = Array.isArray(allThreads) ? allThreads : [];
+  const parentThread = thread.parentId ? list.find(t => t && t.id === thread.parentId) : null;
+
+  if (!path.length && !thread.ropeRootHash) {
+    return {
+      prefixHash: "00000000",
+      subtreeHash: "0000000000000000",
+      totalTurns: 0,
+      byteLength: 0,
+      tokenEst: 0,
+      height: 0,
+      uniqueNodes: 0,
+      uniqueLeaves: 0,
+      totalLogicalNodes: 0,
+      sharedNodes: 0,
+      sharedPrefixTurns: 0,
+      dedupedBytes: 0,
+      parentPrefixHash: "",
+      mode: "empty",
+    };
+  }
+
+  const hasDualWrite = Boolean(thread.ropeRootHash && thread.ropeNodes && Object.keys(thread.ropeNodes).length > 0);
+  const store = createRopeStore(thread.ropeNodes || null);
+  let rootHash = hasDualWrite ? thread.ropeRootHash : "";
+  if (!rootHash || !store.get(rootHash)) {
+    rootHash = fromArrayToRope(store, path);
+  }
+
+  let parentStore = null;
+  let parentRootHash = thread.ropeParentRootHash || "";
+  if (parentThread) {
+    const parentEnsured = ensureThreadSchema(parentThread);
+    const parentPath = getActiveThreadNodes(parentEnsured);
+    if (parentPath.length > 0 || parentEnsured.ropeRootHash) {
+      parentStore = createRopeStore(parentEnsured.ropeNodes || null);
+      if (parentEnsured.ropeRootHash && parentStore.get(parentEnsured.ropeRootHash)) {
+        parentRootHash = parentEnsured.ropeRootHash;
+      } else {
+        parentRootHash = fromArrayToRope(parentStore, parentPath);
+      }
+    }
+  }
+
+  return computeRopeStats(store, rootHash, {
+    parentRootHash,
+    parentStore: parentStore || store,
+    mode: hasDualWrite ? "dual_write" : "json_fallback",
+  });
+}
+
 export function appendTurnPairToThread(rawThread, { userText, modelText = "", sources = [], toolCalls = [], isStreaming = true, isError = false, fallbackPrompt = "" }) {
   const thread = ensureThreadSchema(rawThread);
   const path = getActiveThreadNodes(thread);
@@ -1598,6 +1748,19 @@ export function appendTurnPairToThread(rawThread, { userText, modelText = "", so
   }
 
   thread.nodes.push(userNode, modelNode);
+
+  const store = createRopeStore(thread.ropeNodes || null);
+  let nextRoot = thread.ropeRootHash && store.get(thread.ropeRootHash)
+    ? thread.ropeRootHash
+    : fromArrayToRope(store, path);
+  nextRoot = appendRopeItem(store, nextRoot, userNode);
+  nextRoot = appendRopeItem(store, nextRoot, modelNode);
+  const env = buildThreadRopeEnvelope(thread, [...path, userNode, modelNode], { store, rootHash: nextRoot });
+  thread.ropeRootHash = env.ropeRootHash;
+  if (env.ropeParentRootHash) thread.ropeParentRootHash = env.ropeParentRootHash;
+  thread.ropeNodes = env.ropeNodes;
+  thread.hashropeStats = env.hashropeStats;
+
   return { thread, userNode, modelNode };
 }
 
@@ -1607,6 +1770,9 @@ export function branchFromUserNode(rawThread, targetUserNodeId, newUserText, { s
   if (!target) {
     return appendTurnPairToThread(thread, { userText: newUserText, modelText, sources, toolCalls, isStreaming });
   }
+
+  const prevPath = getActiveThreadNodes(thread);
+  const targetPathIdx = prevPath.findIndex(n => n.id === target.id);
 
   const userNode = {
     id: makeThreadUid("u"),
@@ -1638,6 +1804,25 @@ export function branchFromUserNode(rawThread, targetUserNodeId, newUserText, { s
   }
 
   thread.nodes.push(userNode, modelNode);
+
+  const store = createRopeStore(thread.ropeNodes || null);
+  let baseRoot = thread.ropeRootHash && store.get(thread.ropeRootHash)
+    ? thread.ropeRootHash
+    : fromArrayToRope(store, prevPath);
+  let prefixRoot = "";
+  if (targetPathIdx > 0) {
+    prefixRoot = sliceRope(store, baseRoot, 0, targetPathIdx);
+  } else if (targetPathIdx < 0) {
+    prefixRoot = fromArrayToRope(store, getActiveThreadNodes(thread).slice(0, -2));
+  }
+  let nextRoot = appendRopeItem(store, prefixRoot, userNode);
+  nextRoot = appendRopeItem(store, nextRoot, modelNode);
+  const env = buildThreadRopeEnvelope(thread, getActiveThreadNodes(thread), { store, rootHash: nextRoot });
+  thread.ropeRootHash = env.ropeRootHash;
+  if (env.ropeParentRootHash) thread.ropeParentRootHash = env.ropeParentRootHash;
+  thread.ropeNodes = env.ropeNodes;
+  thread.hashropeStats = env.hashropeStats;
+
   return { thread, userNode, modelNode };
 }
 
@@ -1647,6 +1832,9 @@ export function retryFromModelNode(rawThread, targetModelNodeId, { sources = [],
   if (!targetModel || !targetModel.parentId) return null;
   const parentUser = thread.nodes.find(n => n.id === targetModel.parentId);
   if (!parentUser) return null;
+
+  const prevPath = getActiveThreadNodes(thread);
+  const parentIdx = prevPath.findIndex(n => n.id === parentUser.id);
 
   const modelNode = {
     id: makeThreadUid("m"),
@@ -1661,6 +1849,21 @@ export function retryFromModelNode(rawThread, targetModelNodeId, { sources = [],
   };
   parentUser.activeChildId = modelNode.id;
   thread.nodes.push(modelNode);
+
+  const store = createRopeStore(thread.ropeNodes || null);
+  const baseRoot = thread.ropeRootHash && store.get(thread.ropeRootHash)
+    ? thread.ropeRootHash
+    : fromArrayToRope(store, prevPath);
+  const prefixRoot = parentIdx >= 0
+    ? sliceRope(store, baseRoot, 0, parentIdx + 1)
+    : fromArrayToRope(store, getActiveThreadNodes(thread).slice(0, -1));
+  const nextRoot = appendRopeItem(store, prefixRoot, modelNode);
+  const env = buildThreadRopeEnvelope(thread, getActiveThreadNodes(thread), { store, rootHash: nextRoot });
+  thread.ropeRootHash = env.ropeRootHash;
+  if (env.ropeParentRootHash) thread.ropeParentRootHash = env.ropeParentRootHash;
+  thread.ropeNodes = env.ropeNodes;
+  thread.hashropeStats = env.hashropeStats;
+
   return { thread, userNode: parentUser, modelNode };
 }
 
@@ -1676,12 +1879,34 @@ export function switchNodeBranch(rawThread, nodeId, delta) {
   const chosen = siblings[nextIdx];
   if (!chosen) return thread;
 
+  const prevPath = getActiveThreadNodes(thread);
+  const store = createRopeStore(thread.ropeNodes || null);
+  const prevRoot = thread.ropeRootHash && store.get(thread.ropeRootHash)
+    ? thread.ropeRootHash
+    : fromArrayToRope(store, prevPath);
+
   if (!target.parentId) {
     thread.activeRootId = chosen.id;
   } else {
     const parent = thread.nodes.find(n => n.id === target.parentId);
     if (parent) parent.activeChildId = chosen.id;
   }
+
+  const nextPath = getActiveThreadNodes(thread);
+  const branchIdx = nextPath.findIndex(n => n.id === chosen.id);
+  let nextRoot = "";
+  if (branchIdx > 0 && prevRoot) {
+    const prefixRoot = sliceRope(store, prevRoot, 0, branchIdx);
+    const suffixRoot = fromArrayToRope(store, nextPath.slice(branchIdx));
+    nextRoot = concatRopes(store, prefixRoot, suffixRoot);
+  } else {
+    nextRoot = fromArrayToRope(store, nextPath);
+  }
+  const env = buildThreadRopeEnvelope(thread, nextPath, { store, rootHash: nextRoot });
+  thread.ropeRootHash = env.ropeRootHash;
+  if (env.ropeParentRootHash) thread.ropeParentRootHash = env.ropeParentRootHash;
+  thread.ropeNodes = env.ropeNodes;
+  thread.hashropeStats = env.hashropeStats;
   return thread;
 }
 
@@ -1690,6 +1915,14 @@ export function forkThreadFromNode(rawThread, upToNodeId = "", newTitle = "", to
   const activePath = getActiveThreadNodes(source);
   const stopIdx = upToNodeId ? activePath.findIndex(n => n.id === upToNodeId) : activePath.length - 1;
   const slice = stopIdx >= 0 ? activePath.slice(0, stopIdx + 1) : activePath;
+
+  const sharedStore = createRopeStore(source.ropeNodes || null);
+  const sourceRootHash = source.ropeRootHash && sharedStore.get(source.ropeRootHash)
+    ? source.ropeRootHash
+    : fromArrayToRope(sharedStore, activePath);
+  const forkedRootHash = sourceRootHash && slice.length > 0
+    ? sliceRope(sharedStore, sourceRootHash, 0, slice.length)
+    : "";
 
   const newNodes = [];
   let prevId = null;
@@ -1714,6 +1947,15 @@ export function forkThreadFromNode(rawThread, upToNodeId = "", newTitle = "", to
     prevId = clonedId;
   }
 
+  const exportedFork = forkedRootHash
+    ? exportRopeDelta(sharedStore, forkedRootHash, { includeLeafPayloads: true })
+    : { rootHash: "", nodes: {} };
+  const forkStats = computeRopeStats(sharedStore, forkedRootHash, {
+    parentRootHash: sourceRootHash,
+    parentStore: sharedStore,
+    mode: forkedRootHash ? "dual_write" : "empty",
+  });
+
   return ensureThreadSchema({
     id: makeThreadUid("fork"),
     title: String(newTitle || `Fork: ${source.title}`).slice(0, 56),
@@ -1726,6 +1968,10 @@ export function forkThreadFromNode(rawThread, upToNodeId = "", newTitle = "", to
     updatedAt: todayStr || source.updatedAt,
     activeRootId: newNodes[0]?.id || "",
     nodes: newNodes,
+    ...(exportedFork.rootHash ? { ropeRootHash: exportedFork.rootHash } : {}),
+    ...(sourceRootHash ? { ropeParentRootHash: sourceRootHash } : {}),
+    ...(Object.keys(exportedFork.nodes).length ? { ropeNodes: stripOversizedLeafPayloads(exportedFork.nodes) } : {}),
+    hashropeStats: forkStats,
     sideMessages: [],
   });
 }

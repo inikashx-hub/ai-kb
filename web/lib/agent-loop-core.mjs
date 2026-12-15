@@ -12,6 +12,31 @@ import {
   clampSliceRounds,
   planNextRunSlice,
 } from './run-state-core.mjs';
+import {
+  appendRopeItem,
+  collectReachableHashes,
+  computeRopeStats,
+  concatRopes,
+  createRopeStore,
+  exportRopeDelta,
+  fromArrayToRope,
+  hydrateRopeFromSnapshot,
+  ropeToArray,
+  splitRope,
+} from './hashrope-core.mjs';
+import {
+  concatSequences,
+  createPersistentSequence,
+  isPersistentSequence,
+  isTransientSequence,
+  splitSequence,
+} from './transient-seq-core.mjs';
+import {
+  computeContentAddressedArtifactId,
+  computeContentHashKey,
+  computeSummaryThunkKey,
+  createPersistentThunkPool,
+} from './persistent-thunk-core.mjs';
 
 export const DEFAULT_REPEAT_WINDOW_ROUNDS = 3;
 export const DEFAULT_REPEAT_THRESHOLD = 3;
@@ -441,11 +466,20 @@ export const READ_RUN_ARTIFACT_DECLARATION = {
 };
 
 function unwrapMessagesContainer(loopContents = []) {
+  if (isPersistentSequence(loopContents) || isTransientSequence(loopContents)) {
+    return {
+      isWrapped: false,
+      container: null,
+      messages: loopContents.toArray(),
+      seq: isTransientSequence(loopContents) ? loopContents.snapshot() : loopContents,
+    };
+  }
   if (Array.isArray(loopContents)) {
     return {
       isWrapped: false,
       container: null,
       messages: loopContents,
+      seq: null,
     };
   }
   if (loopContents && typeof loopContents === 'object' && Array.isArray(loopContents.messages)) {
@@ -453,12 +487,25 @@ function unwrapMessagesContainer(loopContents = []) {
       isWrapped: true,
       container: loopContents,
       messages: loopContents.messages,
+      seq: null,
+    };
+  }
+  if (loopContents && typeof loopContents === 'object' && (isPersistentSequence(loopContents.messages) || isTransientSequence(loopContents.messages))) {
+    const seq = isTransientSequence(loopContents.messages)
+      ? loopContents.messages.snapshot()
+      : loopContents.messages;
+    return {
+      isWrapped: true,
+      container: loopContents,
+      messages: seq.toArray(),
+      seq,
     };
   }
   return {
     isWrapped: false,
     container: null,
     messages: [],
+    seq: null,
   };
 }
 
@@ -498,7 +545,9 @@ export function offloadLargeToolOutputs(
   {
     thresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES,
     runId = '',
-    nextIdFn = defaultArtifactIdGen,
+    workspaceId = 'default',
+    nextIdFn = null,
+    contentAddressed = true,
   } = {}
 ) {
   const capBytes = Math.max(1024, Number(thresholdBytes) || DEFAULT_OFFLOAD_THRESHOLD_BYTES);
@@ -524,8 +573,14 @@ export function offloadLargeToolOutputs(
         if (serialized.includes('[[OFFLOAD:')) return part;
         if (serialized.length <= capBytes) return part;
 
-        const artifactId = nextIdFn('art', turnIdx, partIdx);
         const toolName = String(part.functionResponse.name || 'tool');
+        const contentHash = computeContentHashKey(toolName, serialized);
+        const artifactId =
+          typeof nextIdFn === 'function'
+            ? nextIdFn('art', turnIdx, partIdx, { contentHash, toolName, bytes: serialized.length })
+            : contentAddressed !== false
+            ? computeContentAddressedArtifactId({ workspaceId, toolName, payloadText: serialized })
+            : defaultArtifactIdGen('art');
         const head = serialized.slice(0, 800);
         const tail = serialized.slice(-400);
         const marker = makeOffloadMarker(artifactId, serialized.length);
@@ -539,6 +594,8 @@ export function offloadLargeToolOutputs(
         }
         artifacts.push({
           artifactId,
+          contentHash,
+          workspaceId: String(workspaceId || 'default'),
           runId: String(runId || ''),
           toolName,
           content: serialized,
@@ -556,6 +613,7 @@ export function offloadLargeToolOutputs(
                 ...compactMeta,
                 offloaded: true,
                 artifactId,
+                contentHash,
                 bytes: serialized.length,
                 preview,
               },
@@ -565,14 +623,23 @@ export function offloadLargeToolOutputs(
       }
 
       if (typeof part.text === 'string' && !part.text.includes('[[OFFLOAD:') && part.text.length > capBytes * 2) {
-        const artifactId = nextIdFn('art', turnIdx, partIdx);
         const serialized = part.text;
+        const toolName = String(turn.role || 'message');
+        const contentHash = computeContentHashKey(toolName, serialized);
+        const artifactId =
+          typeof nextIdFn === 'function'
+            ? nextIdFn('art', turnIdx, partIdx, { contentHash, toolName, bytes: serialized.length })
+            : contentAddressed !== false
+            ? computeContentAddressedArtifactId({ workspaceId, toolName, payloadText: serialized })
+            : defaultArtifactIdGen('art');
         const marker = makeOffloadMarker(artifactId, serialized.length);
         const stub = `${serialized.slice(0, 1200)}\n... ${marker} ...\n${serialized.slice(-400)}`;
         artifacts.push({
           artifactId,
+          contentHash,
+          workspaceId: String(workspaceId || 'default'),
           runId: String(runId || ''),
-          toolName: String(turn.role || 'message'),
+          toolName,
           content: serialized,
           bytes: serialized.length,
           summaryPreview: serialized.slice(0, 280).replace(/\s+/g, ' '),
@@ -676,18 +743,33 @@ export function buildDeterministicFallbackSummary({ previousSummary = '', middle
  */
 export function applyRollingCompaction({
   contents = [],
+  contentsSeq = null,
   previousSummary = '',
   summaryText = '',
   keepRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS,
+  ropeStore = null,
+  ropeRootHash = '',
 } = {}) {
-  const { isWrapped, container, messages } = unwrapMessagesContainer(contents);
+  const { isWrapped, container, messages, seq: unwrappedSeq } = unwrapMessagesContainer(contents);
+  const activeSeq = contentsSeq
+    ? (isTransientSequence(contentsSeq) ? contentsSeq.snapshot() : contentsSeq)
+    : (unwrappedSeq || createPersistentSequence(messages));
+  const store = ropeStore || createRopeStore();
+  let activeRoot = ropeRootHash && store.get(ropeRootHash)
+    ? ropeRootHash
+    : fromArrayToRope(store, messages);
   const recentCap = Math.max(4, Math.min(24, Number(keepRecentTurns) || DEFAULT_COMPACTION_RECENT_TURNS));
   if (messages.length <= recentCap + 2) {
     return {
       contents: wrapMessagesContainer(messages, { isWrapped, container }),
+      contentsSeq: activeSeq,
+      transientStats: activeSeq.getStats(),
       compacted: false,
       compactionSummary: previousSummary || '',
       foldedTurnCount: 0,
+      ropeStore: store,
+      ropeRootHash: activeRoot,
+      hashropeStats: computeRopeStats(store, activeRoot, { mode: 'dual_write' }),
     };
   }
 
@@ -705,15 +787,26 @@ export function applyRollingCompaction({
   if (cutIdx <= 1) {
     return {
       contents: wrapMessagesContainer(messages, { isWrapped, container }),
+      contentsSeq: activeSeq,
+      transientStats: activeSeq.getStats(),
       compacted: false,
       compactionSummary: previousSummary || '',
       foldedTurnCount: 0,
+      ropeStore: store,
+      ropeRootHash: activeRoot,
+      hashropeStats: computeRopeStats(store, activeRoot, { mode: 'dual_write' }),
     };
   }
 
-  const headTurns = messages
-    .slice(0, cutIdx)
-    .filter(t => !(Array.isArray(t?.parts) && typeof t.parts[0]?.text === 'string' && (t.parts[0].text.startsWith('<session-summary>') || t.parts[0].text === 'Continuing task from compacted session state.')));
+  // O(log n) persistent split on both the AVL-chunked sequence and Hashrope preserves the tail subtree
+  const { left: headSeq, right: tailSeq } = splitSequence(activeSeq, cutIdx);
+  const { leftHash: headRopeHash, rightHash: tailRopeHash } = splitRope(store, activeRoot, cutIdx);
+  const rawHeadTurns = headSeq ? headSeq.toArray() : (headRopeHash ? ropeToArray(store, headRopeHash) : messages.slice(0, cutIdx));
+  const tailTurns = tailSeq ? tailSeq.toArray() : (tailRopeHash ? ropeToArray(store, tailRopeHash) : messages.slice(cutIdx));
+
+  const headTurns = rawHeadTurns.filter(
+    t => !(Array.isArray(t?.parts) && typeof t.parts[0]?.text === 'string' && (t.parts[0].text.startsWith('<session-summary>') || t.parts[0].text === 'Continuing task from compacted session state.'))
+  );
   const firstGoalTurn = headTurns[0] && headTurns[0].role === 'user' ? headTurns[0] : null;
   const middleTurns = firstGoalTurn ? headTurns.slice(1) : headTurns;
   const cleanSummary = String(summaryText || '').trim();
@@ -721,35 +814,50 @@ export function applyRollingCompaction({
     ? (cleanSummary.includes('<session-summary>') ? cleanSummary : `<session-summary>\n${cleanSummary}\n</session-summary>`)
     : buildDeterministicFallbackSummary({ previousSummary, middleTurns });
 
-  const tailTurns = messages.slice(cutIdx);
-  const nextMessages = [];
-  if (firstGoalTurn) nextMessages.push(firstGoalTurn);
+  let prefixRopeHash = '';
+  const prefixMessages = [];
+  if (firstGoalTurn) {
+    prefixMessages.push(firstGoalTurn);
+    prefixRopeHash = appendRopeItem(store, prefixRopeHash, firstGoalTurn);
+  }
   if (tailTurns[0]?.role === 'model') {
     if (firstGoalTurn) {
-      nextMessages.push({
+      const bridgeTurn = {
         role: 'model',
         parts: [{ text: 'Continuing task from compacted session state.' }],
-      });
+      };
+      prefixMessages.push(bridgeTurn);
+      prefixRopeHash = appendRopeItem(store, prefixRopeHash, bridgeTurn);
     }
-    nextMessages.push({
+    const summaryTurn = {
       role: 'user',
       parts: [{ text: `${normalizedSummary}` }],
-    });
+    };
+    prefixMessages.push(summaryTurn);
+    prefixRopeHash = appendRopeItem(store, prefixRopeHash, summaryTurn);
   } else {
-    nextMessages.push({
+    const summaryTurn = {
       role: 'model',
       parts: [{ text: `${normalizedSummary}` }],
-    });
+    };
+    prefixMessages.push(summaryTurn);
+    prefixRopeHash = appendRopeItem(store, prefixRopeHash, summaryTurn);
   }
-  for (const t of tailTurns) {
-    nextMessages.push(t);
-  }
+
+  const nextSeq = concatSequences(createPersistentSequence(prefixMessages), tailSeq);
+  const nextRootHash = concatRopes(store, prefixRopeHash, tailRopeHash);
+  const nextMessages = nextSeq.toArray();
 
   return {
     contents: wrapMessagesContainer(nextMessages, { isWrapped, container }),
+    contentsSeq: nextSeq,
+    transientStats: nextSeq.getStats(),
     compacted: true,
     compactionSummary: normalizedSummary,
     foldedTurnCount: middleTurns.length,
+    ropeStore: store,
+    ropeRootHash: nextRootHash,
+    hashropeStats: computeRopeStats(store, nextRootHash, { parentRootHash: activeRoot, mode: 'dual_write' }),
   };
 }
 
@@ -760,71 +868,177 @@ export function applyRollingCompaction({
  */
 export async function prepareCompactedLoopContext({
   contents = [],
+  contentsSeq = null,
   compactionSummary = '',
   runId = '',
+  workspaceId = 'default',
   thresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES,
   turnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD,
   byteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD,
   keepRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS,
-  nextIdFn = defaultArtifactIdGen,
+  nextIdFn = null,
   saveArtifactFn = null,
   summarizeFn = null,
+  ropeStore = null,
+  ropeRootHash = '',
+  thunkPool = null,
+  onQuotaCharge = null,
 } = {}) {
-  const offloadRes = offloadLargeToolOutputs(contents, { thresholdBytes, runId, nextIdFn });
+  const store = ropeStore || createRopeStore();
+  const pool =
+    thunkPool && typeof thunkPool.resolveSummary === 'function'
+      ? thunkPool
+      : createPersistentThunkPool({ onQuotaCharge });
+  const offloadRes = offloadLargeToolOutputs(contents, {
+    thresholdBytes,
+    runId,
+    workspaceId,
+    nextIdFn,
+  });
+  let offloadDeduplicatedCount = 0;
+  let offloadCreditsCharged = 0;
   if (offloadRes.artifacts.length > 0 && typeof saveArtifactFn === 'function') {
     for (const art of offloadRes.artifacts) {
-      await saveArtifactFn(art);
+      const contentKey = `${String(workspaceId || 'default')}:${art.contentHash || art.artifactId}`;
+      const offRes = await pool.resolveOffload({
+        contentKey,
+        byteWeight: art.bytes,
+        creditCost: 1,
+        saveFn: async () => saveArtifactFn(art),
+      });
+      if (offRes.hit) offloadDeduplicatedCount += 1;
+      else offloadCreditsCharged += Number(offRes.creditCharged || 0);
     }
   }
 
   let activeContents = offloadRes.contents;
+  const { messages: offloadedMsgs } = unwrapMessagesContainer(activeContents);
+  let activeSeq = (!offloadRes.offloadedCount && contentsSeq)
+    ? (isTransientSequence(contentsSeq) ? contentsSeq.snapshot() : contentsSeq)
+    : createPersistentSequence(offloadedMsgs);
+  let activeRopeRoot = (!offloadRes.offloadedCount && ropeRootHash && store.get(ropeRootHash))
+    ? ropeRootHash
+    : fromArrayToRope(store, offloadedMsgs);
   let activeSummary = String(compactionSummary || '');
   let compacted = false;
   let compactorModel = '';
   let foldedTurnCount = 0;
+  let summaryThunkKey = '';
+  let summaryThunkHit = false;
+  let compactionCreditCharged = 0;
 
   const check = shouldCompactLoopHistory(activeContents, { turnThreshold, byteThreshold });
   if (check.shouldCompact) {
-    const { messages } = unwrapMessagesContainer(activeContents);
     const keepCount = Math.max(4, Math.min(24, Number(keepRecentTurns) || DEFAULT_COMPACTION_RECENT_TURNS));
-    const middleTurns = messages.slice(1, Math.max(1, messages.length - keepCount));
+    const middleTurns = offloadedMsgs.slice(1, Math.max(1, offloadedMsgs.length - keepCount));
+    summaryThunkKey = computeSummaryThunkKey({
+      workspaceId,
+      previousSummary: activeSummary,
+      middleTurns,
+      keepRecentTurns: keepCount,
+    });
     let summaryText = '';
     if (typeof summarizeFn === 'function' && middleTurns.length > 0) {
       const prompt = buildRollingSummaryPrompt({ previousSummary: activeSummary, middleTurns });
       try {
-        const res = await summarizeFn({
-          prompt,
-          models: FREE_COMPACTION_MODELS,
+        const sumOut = await pool.resolveSummary({
+          summaryKey: summaryThunkKey,
+          creditCost: 1,
+          byteWeight: check.totalBytes,
+          quotaSpec: { kind: 'compaction', model: DEFAULT_COMPACTION_MODEL },
+          computeFn: async () => {
+            const res = await summarizeFn({
+              prompt,
+              models: FREE_COMPACTION_MODELS,
+              summaryKey: summaryThunkKey,
+              creditKey: `compaction:${summaryThunkKey}`,
+            });
+            if (typeof res === 'string') {
+              const txt = res.trim();
+              return txt ? { text: txt, model: DEFAULT_COMPACTION_MODEL } : null;
+            }
+            if (res && (typeof res.text === 'string' || typeof res.summary === 'string')) {
+              const txt = String(res.text ?? res.summary ?? '').trim();
+              return txt ? { text: txt, model: String(res.model || DEFAULT_COMPACTION_MODEL) } : null;
+            }
+            return null;
+          },
         });
-        if (typeof res === 'string') {
-          summaryText = res.trim();
-        } else if (res && (typeof res.text === 'string' || typeof res.summary === 'string')) {
-          summaryText = String(res.text ?? res.summary ?? '').trim();
-          compactorModel = String(res.model || DEFAULT_COMPACTION_MODEL);
+        summaryThunkHit = Boolean(sumOut.hit);
+        compactionCreditCharged = Number(sumOut.creditCharged || 0);
+        if (sumOut.value && typeof sumOut.value.text === 'string') {
+          summaryText = sumOut.value.text.trim();
+          compactorModel = String(sumOut.value.model || DEFAULT_COMPACTION_MODEL);
         }
       } catch {}
     }
     const rolled = applyRollingCompaction({
       contents: activeContents,
+      contentsSeq: activeSeq,
       previousSummary: activeSummary,
       summaryText,
       keepRecentTurns: keepCount,
+      ropeStore: store,
+      ropeRootHash: activeRopeRoot,
     });
     activeContents = rolled.contents;
     activeSummary = rolled.compactionSummary;
     compacted = rolled.compacted;
     foldedTurnCount = rolled.foldedTurnCount;
+    activeRopeRoot = rolled.ropeRootHash;
+    if (rolled.contentsSeq) activeSeq = rolled.contentsSeq;
   }
 
   return {
     contents: activeContents,
+    contentsSeq: activeSeq,
+    transientStats: activeSeq.getStats(),
     compactionSummary: activeSummary,
     offloadedArtifacts: offloadRes.artifacts,
     offloadedCount: offloadRes.offloadedCount,
+    offloadDeduplicatedCount,
     savedBytes: offloadRes.savedBytes,
     compacted,
     foldedTurnCount,
     compactorModel,
+    summaryThunkKey,
+    summaryThunkHit,
+    compactionCreditCharged,
+    creditsCharged: offloadCreditsCharged + compactionCreditCharged,
+    thunkStats: pool.getStats(),
+    ropeStore: store,
+    ropeRootHash: activeRopeRoot,
+    hashropeStats: computeRopeStats(store, activeRopeRoot, { mode: 'dual_write' }),
+  };
+}
+
+/**
+ * Hydrate loop contents from a checkpoint envelope, preferring content-addressed
+ * Hashrope nodes (`ropeRootHash` + `ropeNodesDelta`) with transparent fallback
+ * to flat JSON `loopContents`.
+ */
+export function hydrateCheckpointLoopContents(checkpoint = {}, store = null) {
+  const cp = checkpoint && typeof checkpoint === 'object' ? checkpoint : {};
+  const rawFallback = Array.isArray(cp.loopContents?.messages)
+    ? cp.loopContents.messages
+    : Array.isArray(cp.loopContents)
+    ? cp.loopContents
+    : Array.isArray(cp.contents)
+    ? cp.contents
+    : [];
+  const res = hydrateRopeFromSnapshot({
+    store,
+    rootHash: String(cp.ropeRootHash || ''),
+    ropeNodes: cp.ropeNodesDelta || cp.ropeNodes || null,
+    fallbackArray: rawFallback,
+  });
+  return {
+    messages: res.items,
+    loopContents: res.items,
+    ropeRootHash: res.rootHash,
+    ropeStore: res.store,
+    source: res.source,
+    hashropeStats: cp.hashropeStats || res.stats,
   };
 }
 
@@ -832,6 +1046,8 @@ export async function prepareCompactedLoopContext({
  * Build a portable per-round checkpoint object stored on `jobs` & `agent_runs`
  * after EVERY tool round (so Express restarts and Worker alarms resume from the
  * exact last completed round rather than losing progress).
+ * Dual-writes content-addressed Hashrope nodes alongside compact `loopContents`
+ * fallback for full backward compatibility.
  */
 export function buildLoopCheckpoint({
   jobId = '',
@@ -868,7 +1084,33 @@ export function buildLoopCheckpoint({
   fallbackModels = [],
   partialText = '',
   updatedAt = '',
+  ropeStore = null,
+  ropeRootHash = '',
+  knownRopeHashes = null,
+  hashropeStats = null,
+  transientStats = null,
 } = {}) {
+  const rawTraceSteps = (isPersistentSequence(traceSteps) || isTransientSequence(traceSteps))
+    ? traceSteps.toArray()
+    : traceSteps;
+  const rawToolCalls = (isPersistentSequence(toolCalls) || isTransientSequence(toolCalls))
+    ? toolCalls.toArray()
+    : toolCalls;
+  const unwrappedLoop = (isPersistentSequence(loopContents) || isTransientSequence(loopContents))
+    ? loopContents.toArray()
+    : loopContents;
+  const compactedLoop = compactLoopContents(unwrappedLoop);
+  const { messages: fallbackMsgs } = unwrapMessagesContainer(compactedLoop);
+  const store = ropeStore || createRopeStore();
+  let activeRoot = ropeRootHash && store.get(ropeRootHash) ? String(ropeRootHash) : '';
+  if (!activeRoot && fallbackMsgs.length > 0) {
+    activeRoot = fromArrayToRope(store, fallbackMsgs);
+  }
+  const exported = activeRoot
+    ? exportRopeDelta(store, activeRoot, { knownHashes: knownRopeHashes, includeLeafPayloads: true })
+    : { rootHash: '', nodes: {} };
+  const stats = hashropeStats || computeRopeStats(store, activeRoot, { mode: 'dual_write' });
+
   return {
     version: 2,
     jobId: String(jobId || ''),
@@ -887,12 +1129,16 @@ export function buildLoopCheckpoint({
     enableTools: enableTools !== false,
     allowedConnectors: Array.isArray(allowedConnectors) ? [...allowedConnectors] : [],
     systemInstruction: String(systemInstruction || '').slice(0, 60_000),
-    loopContents: compactLoopContents(loopContents),
+    loopContents: compactedLoop,
+    ropeRootHash: exported.rootHash,
+    ropeNodesDelta: exported.nodes,
+    hashropeStats: stats,
+    ...(transientStats ? { transientStats: { ...transientStats } } : {}),
     compactionSummary: String(compactionSummary || '').slice(0, 8000),
     citedSources: Array.isArray(citedSources) ? citedSources.slice(0, 32).map(s => ({ ...s })) : [],
     taintedReasons: Array.isArray(taintedReasons) ? Array.from(new Set(taintedReasons)).slice(0, 24) : [],
-    toolCalls: Array.isArray(toolCalls) ? toolCalls.slice(0, 48).map(t => ({ ...t })) : [],
-    traceSteps: Array.isArray(traceSteps) ? traceSteps.slice(0, 60).map(s => ({ ...s })) : [],
+    toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(0, 48).map(t => ({ ...t })) : [],
+    traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(0, 60).map(s => ({ ...s })) : [],
     addedSources: Array.isArray(addedSources) ? addedSources.slice(0, 32).map(s => ({ ...s })) : [],
     recentCallSignatures: normalizeRepeatHistory(recentCallSignatures),
     workspaceId: String(workspaceId || 'default'),

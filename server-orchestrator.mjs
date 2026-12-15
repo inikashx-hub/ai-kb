@@ -16,6 +16,9 @@ import {
   isTerminalRunState,
 } from './web/lib/run-state-core.mjs';
 import { validateAndAuthorizeToolApprovalCore } from './web/lib/agent-runtime-core.mjs';
+import { hydrateCheckpointLoopContents } from './web/lib/agent-loop-core.mjs';
+import { appendRopeItem, computeRopeStats, exportRopeDelta } from './web/lib/hashrope-core.mjs';
+import { createTransientSequence } from './web/lib/transient-seq-core.mjs';
 import { extractGraphUpdatesFromChatTurn } from './web/lib/knowledge-graph-core.mjs';
 
 export function pendingActionLabel(job) {
@@ -55,7 +58,7 @@ export function createUnifiedRunLifecycle({
   const cleanActor = String(actorUserId || DEFAULT_OWNER_USER_ID);
   let paused = false;
   let gatheredText = String(initialText || '');
-  const gatheredTools = Array.isArray(initialTools) ? [...initialTools] : [];
+  const toolsSeq = createTransientSequence(Array.isArray(initialTools) ? initialTools : []);
   let currentRound = Number(initialRound || 0);
   let latestCompactionSummary = String(initialCompactionSummary || '');
 
@@ -66,6 +69,7 @@ export function createUnifiedRunLifecycle({
 
   const fail = (errorMsg, { appendErrorStep = false } = {}) => {
     const msg = String(errorMsg || 'Background execution failed');
+    const frozenTools = toolsSeq.freeze().toArray();
     serverJobStore?.failJob?.(jobId, msg);
     runSync(runs => {
       if (appendErrorStep) {
@@ -80,11 +84,11 @@ export function createUnifiedRunLifecycle({
       runs.updateRunState(runId, 'failed', {
         error: msg,
         text: gatheredText,
-        toolCalls: gatheredTools,
+        toolCalls: frozenTools,
       });
     });
     if (onSettled) {
-      onSettled({ fullText: gatheredText, toolCalls: gatheredTools, error: msg });
+      onSettled({ fullText: gatheredText, toolCalls: frozenTools, error: msg });
     } else {
       wsCtx?.addNotification?.({
         kind: 'worker_error',
@@ -102,6 +106,7 @@ export function createUnifiedRunLifecycle({
 
   const complete = (meta = null, { finalCompactionSummary = '', finalStepSummary = '', isApprovalResume = false } = {}) => {
     const resolvedCompaction = String(finalCompactionSummary || latestCompactionSummary || '');
+    const frozenTools = toolsSeq.freeze().toArray();
     serverJobStore?.finishJob?.(jobId, meta);
     runSync(runs => {
       runs.appendStep(runId, {
@@ -113,13 +118,13 @@ export function createUnifiedRunLifecycle({
           finalStepSummary ||
           (isApprovalResume
             ? 'Completed after tool approval'
-            : `Completed in ${gatheredTools.length} tool call${gatheredTools.length === 1 ? '' : 's'}`),
+            : `Completed in ${frozenTools.length} tool call${frozenTools.length === 1 ? '' : 's'}`),
       });
       runs.updateRunState(runId, 'completed', {
         modelUsed: meta?.model || requestedPrimaryModel || '',
         fallbackFrom: meta?.fallbackFrom || '',
         text: gatheredText,
-        toolCalls: gatheredTools,
+        toolCalls: frozenTools,
         pendingToolAction: null,
         compactionSummary: resolvedCompaction,
       });
@@ -168,7 +173,7 @@ export function createUnifiedRunLifecycle({
     }
 
     if (onSettled) {
-      onSettled({ fullText: gatheredText, toolCalls: gatheredTools, meta, error: '' });
+      onSettled({ fullText: gatheredText, toolCalls: frozenTools, meta, error: '' });
     } else {
       wsCtx?.addNotification?.({
         kind: 'worker_ready',
@@ -198,7 +203,10 @@ export function createUnifiedRunLifecycle({
       runSync(runs => runs.touchHeartbeat(runId));
     },
     onToolEvent: evt => {
-      if (evt) gatheredTools.push(evt);
+      if (evt) {
+        if (toolsSeq.isFrozen) toolsSeq.thaw();
+        toolsSeq.push(evt);
+      }
       serverJobStore?.upsertToolEvent?.(jobId, evt);
       runSync(runs => {
         if (evt && evt.status && evt.status !== 'running') {
@@ -219,10 +227,12 @@ export function createUnifiedRunLifecycle({
     onRoundCheckpoint: cp => {
       currentRound = Number(cp?.round || currentRound + 1);
       if (typeof cp?.compactionSummary === 'string') latestCompactionSummary = cp.compactionSummary;
+      const toolsSnap = toolsSeq.checkpoint();
+      const snapTools = toolsSnap.toArray();
       const enrichedCp = {
         ...cp,
         partialText: gatheredText,
-        toolCalls: gatheredTools,
+        toolCalls: snapTools,
         compactionSummary: latestCompactionSummary,
         workspaceId: cleanWs,
         actorUserId: cleanActor,
@@ -232,7 +242,7 @@ export function createUnifiedRunLifecycle({
         runs.updateRunState(runId, 'running', {
           currentRound,
           text: gatheredText,
-          toolCalls: gatheredTools,
+          toolCalls: snapTools,
           compactionSummary: latestCompactionSummary,
           checkpoint: enrichedCp,
         });
@@ -254,11 +264,12 @@ export function createUnifiedRunLifecycle({
         summary: `Paused at login/2FA wall (${takeover?.url || 'portal'}). Take Control to authenticate.`,
         runtime: 'express',
       };
+      const snapTools = toolsSeq.checkpoint().toArray();
       const pausedCp = takeover?.checkpoint
         ? {
             ...takeover.checkpoint,
             partialText: gatheredText,
-            toolCalls: gatheredTools,
+            toolCalls: snapTools,
             workspaceId: cleanWs,
             actorUserId: cleanActor,
           }
@@ -279,7 +290,7 @@ export function createUnifiedRunLifecycle({
         runs.updateRunState(runId, 'paused_browser_takeover', {
           pendingToolAction: pendingAction,
           text: gatheredText,
-          toolCalls: gatheredTools,
+          toolCalls: snapTools,
           compactionSummary: latestCompactionSummary,
           checkpoint: pausedCp,
         });
@@ -297,6 +308,7 @@ export function createUnifiedRunLifecycle({
     },
     onToolApproval: ({ approval, loopState }) => {
       paused = true;
+      const snapTools = toolsSeq.checkpoint().toArray();
       const pendingAction = {
         ...approval.pendingToolAction,
         jobId,
@@ -309,7 +321,7 @@ export function createUnifiedRunLifecycle({
         workspaceId: cleanWs,
         actorUserId: cleanActor,
         partialText: gatheredText,
-        toolCalls: gatheredTools,
+        toolCalls: snapTools,
         compactionSummary: loopState?.compactionSummary || latestCompactionSummary,
       };
       serverJobStore?.pauseJobForApproval?.(jobId, {
@@ -327,7 +339,7 @@ export function createUnifiedRunLifecycle({
         runs.updateRunState(runId, 'paused_approval', {
           pendingToolAction: pendingAction,
           text: gatheredText,
-          toolCalls: gatheredTools,
+          toolCalls: snapTools,
           compactionSummary: enrichedLoopState.compactionSummary || '',
           checkpoint: enrichedLoopState,
         });
@@ -359,7 +371,7 @@ export function createUnifiedRunLifecycle({
     complete,
     isPaused: () => paused,
     getGatheredText: () => gatheredText,
-    getGatheredTools: () => gatheredTools,
+    getGatheredTools: () => toolsSeq.snapshot().toArray(),
     getCurrentRound: () => currentRound,
   };
 }
@@ -657,6 +669,7 @@ export function createOrchestrationService(deps = {}) {
     const runId = cp.runId || `run-${cleanJobId}`;
     const existingRun = serverRunStore?.getRunAsync ? await serverRunStore.getRunAsync(runId) : serverRunStore?.getRun?.(runId);
     const hasDurableRun = Boolean(existingRun);
+    const hydratedCp = hydrateCheckpointLoopContents(cp);
     const resumedState = {
       ...cp,
       workspaceId: cleanWs,
@@ -665,10 +678,23 @@ export function createOrchestrationService(deps = {}) {
       remainingCalls: [],
       completedResponseParts: [],
       compactionSummary: String(cp.compactionSummary || ''),
-      loopContents: Array.isArray(cp.loopContents) ? [...cp.loopContents] : [],
+      loopContents: [...hydratedCp.messages],
+      ropeRootHash: hydratedCp.ropeRootHash,
+      hashropeStats: hydratedCp.hashropeStats,
     };
     if (appendUserPrompt) {
-      resumedState.loopContents.push({ role: 'user', parts: [{ text: String(appendUserPrompt).slice(0, 2000) }] });
+      const promptTurn = { role: 'user', parts: [{ text: String(appendUserPrompt).slice(0, 2000) }] };
+      resumedState.loopContents.push(promptTurn);
+      if (hydratedCp.ropeStore) {
+        const nextRoot = appendRopeItem(hydratedCp.ropeStore, hydratedCp.ropeRootHash, promptTurn);
+        const exported = exportRopeDelta(hydratedCp.ropeStore, nextRoot);
+        resumedState.ropeRootHash = exported.rootHash;
+        resumedState.ropeNodesDelta = exported.nodes;
+        resumedState.hashropeStats = computeRopeStats(hydratedCp.ropeStore, nextRoot, {
+          parentRootHash: hydratedCp.ropeRootHash,
+          mode: 'dual_write',
+        });
+      }
     }
     if (hasDurableRun) {
       serverRunStore.appendStep(runId, {

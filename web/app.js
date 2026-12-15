@@ -21,6 +21,7 @@ import {
   splitMatchedQuestionForCard,
   stableShortHash,
 } from "./lib/studio-core.mjs";
+import { formatBytesCompact } from "./lib/hashrope-core.mjs";
 import {
   CALC_STORE_KEY,
   CALC_PRESETS,
@@ -95,6 +96,7 @@ import {
   retryFromModelNode,
   switchNodeBranch,
   forkThreadFromNode,
+  getThreadHashropeStats,
   organizeThreadOverview,
   parseSlashCommand,
   parseMultiTaskInput,
@@ -869,17 +871,21 @@ function refreshTutorStatusSummary() {
     : "";
   if (browserKeys.length > 0) {
     st.textContent = `Browser Key Pool (${browserKeys.length} key${browserKeys.length === 1 ? "" : "s"}) · ${routeSummary}${cloudBadge}`;
+    renderTutorHashropeMeta();
     return;
   }
   if (serverProjectHealth.serverAiAvailable) {
     st.textContent = `Server Gemini active · ${routeSummary}${cloudBadge}`;
+    renderTutorHashropeMeta();
     return;
   }
   if (!serverProjectHealth.checked) {
     st.textContent = `Checking AI availability... · ${routeSummary}${cloudBadge}`;
+    renderTutorHashropeMeta();
     return;
   }
   st.textContent = `No browser keys saved (Copy Grounded Prompt ready) · ${routeSummary}${cloudBadge}`;
+  renderTutorHashropeMeta();
 }
 
 let serverProjectHealth = {
@@ -2200,6 +2206,18 @@ document.addEventListener("click", ev => {
       renderTutorActionsMoreMenu();
     }
   }
+  if (tutorHashropeOpen) {
+    const hPop = document.getElementById("tutorHashropePopover");
+    const hBtn = document.getElementById("tutorHashropeMetaBtn");
+    if (
+      hPop &&
+      !hPop.contains(ev.target) &&
+      (!hBtn || (ev.target !== hBtn && !hBtn.contains(ev.target)))
+    ) {
+      tutorHashropeOpen = false;
+      renderTutorHashropeMeta();
+    }
+  }
 });
 document.addEventListener("keydown", ev => {
   if (ev.key === "Escape") {
@@ -2207,6 +2225,10 @@ document.addEventListener("keydown", ev => {
     if (tutorActionsMoreOpen) {
       tutorActionsMoreOpen = false;
       renderTutorActionsMoreMenu();
+    }
+    if (tutorHashropeOpen) {
+      tutorHashropeOpen = false;
+      renderTutorHashropeMeta();
     }
     closeAdvancedInspector();
     closeAuthWorkspaceModal();
@@ -6198,9 +6220,11 @@ let tutorSideOpen = false;
 let tutorBatchOpen = false;
 let tutorSteerOpen = false;
 let tutorRoutingOpen = false;
+let tutorHashropeOpen = false;
 let tutorBtwEphemeral = safeGet(PROJECT_BTW_MODE_KEY, "0") === "1";
 let tutorBgMode = safeGet(PROJECT_BG_MODE_KEY, "0") === "1";
 const tutorBgPollMap = new Map();
+const tutorBgCheckpointStatsMap = new Map();
 let ephemeralSideMessages = [];
 let activeSynthBatchId = "";
 let tutorBackupNoticeTimer = null;
@@ -7026,11 +7050,103 @@ function setEdgeAuthNotice(message = "", kind = "info") {
 
 function closeTopPopoversExcept(keep = "") {
   if (keep !== "routing") tutorRoutingOpen = false;
+  if (keep !== "hashrope") tutorHashropeOpen = false;
   if (keep !== "library") tutorLibraryOpen = false;
   if (keep !== "notif") tutorNotifOpen = false;
   if (keep !== "remind") tutorRemindOpen = false;
   if (keep !== "share") tutorShareOpen = false;
   if (keep !== "brief") tutorBriefOpen = false;
+}
+
+function renderTutorHashropeMeta() {
+  const btn = document.getElementById("tutorHashropeMetaBtn");
+  const pop = document.getElementById("tutorHashropePopover");
+  const grid = document.getElementById("tutorHashropeGrid");
+  const modeLbl = document.getElementById("tutorHashropeModeLabel");
+  const subLbl = document.getElementById("tutorHashropePopoverSub");
+  if (!btn && !pop) return;
+
+  const { threads, activeId } = getTutorThreadsState();
+  const thread = threads.find(t => t.id === activeId) || threads[0] || null;
+  const stats = getThreadHashropeStats(thread, threads);
+  const bgCp = thread ? tutorBgCheckpointStatsMap.get(thread.id) || null : null;
+  const cpStats = bgCp?.hashropeStats || null;
+
+  const effPrefix = cpStats?.prefixHash && stats.totalTurns === 0 ? cpStats.prefixHash : stats.prefixHash;
+  const effTurns = Number(stats.totalTurns || 0);
+  const effDedupBytes = Number(stats.dedupedBytes || 0) + Number(cpStats?.dedupedBytes || 0);
+  const modeText =
+    stats.mode === "json_fallback"
+      ? "Legacy JSON Fallback"
+      : stats.mode === "empty"
+      ? "Empty Context"
+      : "Dual-Write Rope";
+
+  if (btn) {
+    if (effTurns === 0 && !cpStats) {
+      btn.textContent = "New context · 0 turns";
+    } else if (stats.sharedPrefixTurns > 0) {
+      btn.textContent = `Prefix ${effPrefix} · ${stats.sharedPrefixTurns} shared · ${formatBytesCompact(effDedupBytes)} deduped`;
+    } else {
+      const turnWord = effTurns === 1 ? "turn" : "turns";
+      const legacySuffix = stats.mode === "json_fallback" ? " · Legacy JSON" : "";
+      btn.textContent = `Prefix ${effPrefix} · ${effTurns} ${turnWord} · ${formatBytesCompact(effDedupBytes)} deduped${legacySuffix}`;
+    }
+    btn.setAttribute("aria-expanded", tutorHashropeOpen ? "true" : "false");
+  }
+
+  if (pop) pop.classList.toggle("hidden", !tutorHashropeOpen);
+  if (modeLbl) modeLbl.textContent = modeText;
+  if (subLbl) {
+    const parentThread = thread?.parentId ? threads.find(t => t.id === thread.parentId) : null;
+    subLbl.textContent = parentThread
+      ? `Branched from "${parentThread.title}" · Exact 61-bit Mersenne subtree lineage`
+      : "Persistent 61-bit Mersenne Hashrope · Content-addressed prefix & deduplication metrics";
+  }
+
+  if (grid) {
+    const subtreeDisplay = effTurns > 0 ? stats.subtreeHash : cpStats?.subtreeHash || "—";
+    const geometryDisplay = `${effTurns} ${effTurns === 1 ? "turn" : "turns"} · h=${stats.height || 0}`;
+    const geometrySub = `${formatBytesCompact(stats.byteLength || 0)} · ~${Number(stats.tokenEst || 0)} tok`;
+    const sharedDisplay =
+      stats.sharedPrefixTurns > 0
+        ? `${stats.sharedPrefixTurns} shared · ${stats.sharedNodes} nodes`
+        : effTurns > 0
+        ? `${stats.uniqueNodes || 0} unique nodes`
+        : "No branch nodes yet";
+    const sharedSub = stats.parentPrefixHash
+      ? `Parent prefix ${stats.parentPrefixHash}`
+      : stats.mode === "json_fallback"
+      ? "Upgrades to Hashrope on next edit"
+      : "Root context branch";
+    const dedupDisplay = `${formatBytesCompact(effDedupBytes)} saved`;
+    const dedupSub = cpStats
+      ? `Checkpoint r${Number(bgCp?.round || 0)} · ${cpStats.uniqueNodes || 0} rope nodes`
+      : `${stats.uniqueLeaves || 0}/${effTurns || 0} unique leaves`;
+
+    grid.innerHTML = `
+      <div class="tutor-hashrope-cell">
+        <span class="tutor-hashrope-label">Subtree Hash</span>
+        <strong class="tutor-hashrope-val tabular" title="${escapeHtml(subtreeDisplay)}">${escapeHtml(subtreeDisplay)}</strong>
+        <span class="tutor-hashrope-sub tabular">61-bit Mersenne prefix ${escapeHtml(effPrefix)}</span>
+      </div>
+      <div class="tutor-hashrope-cell">
+        <span class="tutor-hashrope-label">Rope Geometry</span>
+        <strong class="tutor-hashrope-val tabular">${escapeHtml(geometryDisplay)}</strong>
+        <span class="tutor-hashrope-sub tabular">${escapeHtml(geometrySub)}</span>
+      </div>
+      <div class="tutor-hashrope-cell">
+        <span class="tutor-hashrope-label">Shared Prefix</span>
+        <strong class="tutor-hashrope-val tabular">${escapeHtml(sharedDisplay)}</strong>
+        <span class="tutor-hashrope-sub tabular">${escapeHtml(sharedSub)}</span>
+      </div>
+      <div class="tutor-hashrope-cell">
+        <span class="tutor-hashrope-label">Deduplication</span>
+        <strong class="tutor-hashrope-val tabular">${escapeHtml(dedupDisplay)}</strong>
+        <span class="tutor-hashrope-sub tabular">${escapeHtml(dedupSub)}</span>
+      </div>
+    `;
+  }
 }
 
 function renderTutorRoutingPopover() {
@@ -16490,6 +16606,7 @@ function renderTutorConversation() {
   renderTutorSideDrawer(thread);
   renderTutorSplitPane();
   renderTutorAlertsUi();
+  renderTutorHashropeMeta();
 
   const batchPanel = document.getElementById("tutorBatchPanel");
   const openBatchBtn = document.getElementById("tutorOpenBatchBtn");
@@ -18287,6 +18404,13 @@ function pollBackgroundJob(threadId, targetNodeId, jobId, endpointBase = "") {
           return;
         }
         const isActive = getTutorThreadsState().activeId === threadId;
+        if (snap.checkpoint && (snap.checkpoint.hashropeStats || snap.checkpoint.ropeRootHash)) {
+          tutorBgCheckpointStatsMap.set(threadId, {
+            round: Number(snap.checkpoint.round || 0),
+            ropeRootHash: String(snap.checkpoint.ropeRootHash || ""),
+            hashropeStats: snap.checkpoint.hashropeStats || null,
+          });
+        }
         const applied = applyBackgroundJobToThread(curThread, targetNodeId, snap, {
           isThreadActive: isActive,
           endpointBase: base,
@@ -20443,12 +20567,31 @@ function initAndRenderTutor() {
 
     const renderTopPopovers = () => {
       renderTutorRoutingPopover();
+      renderTutorHashropeMeta();
       renderTutorLibraryHub();
       renderTutorMorningBriefPanel();
       renderTutorAlertsUi();
       renderTutorRemindPopover();
       renderTutorSharePopover();
     };
+
+    const hashropeBtn = document.getElementById("tutorHashropeMetaBtn");
+    if (hashropeBtn) {
+      hashropeBtn.onclick = ev => {
+        ev.stopPropagation();
+        const next = !tutorHashropeOpen;
+        if (next) closeTopPopoversExcept("hashrope");
+        tutorHashropeOpen = next;
+        renderTopPopovers();
+      };
+    }
+    const hashropeCloseBtn = document.getElementById("tutorHashropeCloseBtn");
+    if (hashropeCloseBtn) {
+      hashropeCloseBtn.onclick = () => {
+        tutorHashropeOpen = false;
+        renderTopPopovers();
+      };
+    }
 
     const briefBtn = document.getElementById("tutorBriefBtn");
     if (briefBtn) {
