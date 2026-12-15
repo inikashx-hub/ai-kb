@@ -175,6 +175,39 @@ export function scoreItemQuestions(item, qTokObj, rawQ, idfMap) {
   return out.slice(0, 10);
 }
 
+export function sortedHasPrefixMatch(sortedWords, t, tRoot = "") {
+  const n = sortedWords?.length || 0;
+  if (!n || !t || t.length < 4) return false;
+  const lowerBound = (prefix) => {
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (sortedWords[mid] < prefix) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const isFour = t.length === 4;
+  let pos = lowerBound(t);
+  while (pos < n) {
+    const w = sortedWords[pos];
+    if (!w.startsWith(t)) break;
+    if (!isFour || w.length <= 8) return true;
+    pos++;
+  }
+  if (!isFour && tRoot && tRoot.length >= 4 && tRoot !== t) {
+    let rPos = lowerBound(tRoot);
+    if (rPos < n && sortedWords[rPos].startsWith(tRoot)) return true;
+  }
+  if (t.length >= 6) {
+    for (let i = 0; i < n; i++) {
+      if (sortedWords[i].includes(t)) return true;
+    }
+  }
+  return false;
+}
+
 export function prepItemBm25(it) {
   if (it._bm) return it._bm;
   const titleStr = normalizeCommaNumsJs(`${it.title || ""} ${(it.subtypes || []).join(" ")} ${(it.archetypes || []).join(" ")} ${(it.hooks || []).join(" ")}`).toLowerCase();
@@ -187,7 +220,7 @@ export function prepItemBm25(it) {
   const qWords = new Set(splitLexWords(qStr));
   const metaWords = new Set(splitLexWords(metaStr));
   const bodyWords = new Set(splitLexWords(bodyStr));
-  const allWordArr = Array.from(new Set([...titleWords, ...qWords, ...metaWords, ...bodyWords])).filter(w => w.length >= 3);
+  const allWordArr = Array.from(new Set([...titleWords, ...qWords, ...metaWords, ...bodyWords])).filter(w => w.length >= 3).sort();
   const docLen = Math.max(20, bodyWords.size + metaWords.size);
 
   it._bm = { titleStr, qStr, titleWords, qWords, metaWords, bodyWords, allWordArr, docLen };
@@ -259,11 +292,7 @@ export function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280) {
         sc += sat * idf * mult;
         if (isOrig) origMatched++;
       } else if (t.length >= 4) {
-        const prefixMatch = bm.allWordArr.some(w =>
-          t.length === 4
-            ? w.startsWith(t) && w.length <= 8
-            : w.startsWith(t) || (tRoot.length >= 4 && w.startsWith(tRoot)) || (t.length >= 6 && w.includes(t))
-        );
+        const prefixMatch = sortedHasPrefixMatch(bm.allWordArr, t, tRoot);
         if (prefixMatch) {
           sc += (1.6 / lenNorm) * idf * mult;
           if (isOrig) origMatched += 0.7;
@@ -297,14 +326,7 @@ export function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280) {
           const tRoot = simpleStem(t);
           if (bm.titleWords.has(t) || bm.qWords.has(t) || bm.metaWords.has(t) || bm.bodyWords.has(t)) {
             m += 1;
-          } else if (
-            t.length >= 4 &&
-            bm.allWordArr.some(w =>
-              t.length === 4
-                ? w.startsWith(t) && w.length <= 8
-                : w.startsWith(t) || (tRoot.length >= 4 && w.startsWith(tRoot)) || (t.length >= 6 && w.includes(t))
-            )
-          ) {
+          } else if (t.length >= 4 && sortedHasPrefixMatch(bm.allWordArr, t, tRoot)) {
             m += 0.7;
           }
         }
@@ -1072,25 +1094,110 @@ export function encodeBinarySignB64(words) {
   return btoa(bin);
 }
 
-export function decodeBinarySignWords(b1B64) {
-  if (!b1B64) return null;
+const B1_SLAB_META = Symbol("b1SlabMeta");
+
+class ShardDocVec {
+  constructor(f, o, idx, b, s, b1, d, b1Offset, b1Words, slabMeta) {
+    this.f = f;
+    this._o = o;
+    this._idx = idx;
+    this._b = b;
+    this._s = s;
+    this._b1 = b1;
+    this._d = d;
+    this._b1Offset = b1Offset;
+    this._b1Words = b1Words;
+    this[B1_SLAB_META] = slabMeta;
+  }
+}
+
+Object.defineProperty(ShardDocVec.prototype, "d", {
+  enumerable: true,
+  configurable: true,
+  get() {
+    if (!this._d && this._b) {
+      this._d = decodeInt8B64(this._b, this._s);
+    }
+    return this._d;
+  },
+  set(val) {
+    this._d = val;
+  },
+});
+
+Object.defineProperty(ShardDocVec.prototype, "b1", {
+  enumerable: true,
+  configurable: true,
+  get() {
+    if (!this._b1) {
+      const flt = this.d;
+      const meta = this[B1_SLAB_META];
+      if (flt) {
+        const packed = packBinarySignWords(flt, {
+          rotate: meta ? meta.shouldRotate : true,
+          seed: meta ? meta.rotSeed : RABITQ_ROT_SEED,
+        });
+        if (meta && this._b1Offset >= 0 && packed.length === this._b1Words) {
+          meta.slab.set(packed, this._b1Offset);
+          meta.ready[this._idx] = 1;
+          this._b1 = meta.slab.subarray(this._b1Offset, this._b1Offset + this._b1Words);
+        } else {
+          this._b1 = packed;
+        }
+      }
+    }
+    return this._b1;
+  },
+  set(val) {
+    const meta = this[B1_SLAB_META];
+    if (meta && val && this._b1Offset >= 0 && val.length === this._b1Words) {
+      meta.slab.set(val, this._b1Offset);
+      meta.ready[this._idx] = 1;
+      this._b1 = meta.slab.subarray(this._b1Offset, this._b1Offset + this._b1Words);
+    } else {
+      if (meta && this._idx >= 0 && this._idx < meta.ready.length) {
+        meta.ready[this._idx] = 0;
+      }
+      this._b1 = val;
+    }
+  },
+});
+
+function decodeBinarySignWordsInto(b1B64, dst, dstOffset, expectedWords) {
   const bin = atob(b1B64);
   const nWords = Math.ceil(bin.length / 4);
-  const words = new Uint32Array(nWords);
+  if (nWords !== expectedWords || !dst) {
+    const words = new Uint32Array(nWords);
+    for (let w = 0; w < nWords; w++) {
+      const o = w * 4;
+      const b0 = o < bin.length ? bin.charCodeAt(o) : 0;
+      const b1 = o + 1 < bin.length ? bin.charCodeAt(o + 1) : 0;
+      const b2 = o + 2 < bin.length ? bin.charCodeAt(o + 2) : 0;
+      const b3 = o + 3 < bin.length ? bin.charCodeAt(o + 3) : 0;
+      words[w] = (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+    }
+    return words;
+  }
   for (let w = 0; w < nWords; w++) {
     const o = w * 4;
     const b0 = o < bin.length ? bin.charCodeAt(o) : 0;
     const b1 = o + 1 < bin.length ? bin.charCodeAt(o + 1) : 0;
     const b2 = o + 2 < bin.length ? bin.charCodeAt(o + 2) : 0;
     const b3 = o + 3 < bin.length ? bin.charCodeAt(o + 3) : 0;
-    words[w] = (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+    dst[dstOffset + w] = (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
   }
-  return words;
+  return dst.subarray(dstOffset, dstOffset + nWords);
+}
+
+export function decodeBinarySignWords(b1B64) {
+  if (!b1B64) return null;
+  return decodeBinarySignWordsInto(b1B64, null, 0, -1);
 }
 
 /**
  * Wraps shard vector entries lazily:
- * - Parses pre-packed 1-bit sign codes (`b1`) without decoding `int8` (`b`/`s` or split `.bin` slabs).
+ * - Parses pre-packed 1-bit sign codes (`b1`) into a single contiguous Uint32Array slab (`_b1Slab`)
+ *   without decoding `int8` (`b`/`s` or split `.bin` slabs).
  * - Decodes `int8` floats on demand (from inline `b`/`s` or Range-hydrated `.bin` slabs) only for survivors.
  */
 export function prepareShardDocVecs(vecData) {
@@ -1104,46 +1211,54 @@ export function prepareShardDocVecs(vecData) {
   if (vecData.int8_slab && (!vecData._slabHydrated || vecData._slabHydrated.length !== rawVecs.length)) {
     vecData._slabHydrated = new Uint8Array(rawVecs.length);
   }
-  const wrapped = rawVecs.map((v, idx) => {
-    const entry = {
-      f: v.f || "concept",
-      _o: v.o || "",
-      _idx: idx,
-      _b: v.b || "",
-      _s: v.s || 0,
-      _b1: v.b1 ? decodeBinarySignWords(v.b1) : null,
-      _d: v._d || null,
-    };
+  let nWords = Math.max(1, Math.ceil((Number(vecData.dim) || 256) / 32));
+  if (!vecData.dim && rawVecs.length) {
+    for (let i = 0; i < rawVecs.length; i++) {
+      if (rawVecs[i]?.b1) {
+        const probeLen = Math.ceil(atob(rawVecs[i].b1).length / 4);
+        if (probeLen > 0) nWords = probeLen;
+        break;
+      }
+    }
+  }
+  const b1Slab = new Uint32Array(rawVecs.length * nWords);
+  const b1Ready = new Uint8Array(rawVecs.length);
+  const slabMeta = { slab: b1Slab, ready: b1Ready, words: nWords, shouldRotate, rotSeed };
+  const wrapped = new Array(rawVecs.length);
+  for (let idx = 0; idx < rawVecs.length; idx++) {
+    const v = rawVecs[idx];
+    const b1Offset = idx * nWords;
+    let b1Words = null;
+    let effectiveOffset = b1Offset;
+    if (v.b1) {
+      b1Words = decodeBinarySignWordsInto(v.b1, b1Slab, b1Offset, nWords);
+      if (b1Words.buffer === b1Slab.buffer && b1Words.byteOffset === b1Offset * 4) {
+        b1Ready[idx] = 1;
+      } else {
+        effectiveOffset = -1;
+      }
+    }
+    const entry = new ShardDocVec(
+      v.f || "concept",
+      v.o || "",
+      idx,
+      v.b || "",
+      v.s || 0,
+      b1Words,
+      v._d || null,
+      effectiveOffset,
+      nWords,
+      slabMeta
+    );
     if (vecData._slabHydrated && (entry._d || entry._b)) {
       vecData._slabHydrated[idx] = 1;
     }
-    Object.defineProperty(entry, "d", {
-      enumerable: true,
-      get() {
-        if (!this._d && this._b) {
-          this._d = decodeInt8B64(this._b, this._s);
-        }
-        return this._d;
-      },
-      set(val) {
-        this._d = val;
-      },
-    });
-    Object.defineProperty(entry, "b1", {
-      enumerable: true,
-      get() {
-        if (!this._b1) {
-          const flt = this.d;
-          if (flt) this._b1 = packBinarySignWords(flt, { rotate: shouldRotate, seed: rotSeed });
-        }
-        return this._b1;
-      },
-      set(val) {
-        this._b1 = val;
-      },
-    });
-    return entry;
-  });
+    wrapped[idx] = entry;
+  }
+  vecData._b1Slab = b1Slab;
+  vecData._b1Ready = b1Ready;
+  vecData._b1Words = nWords;
+  Object.defineProperty(wrapped, "_b1Slab", { value: b1Slab, configurable: true });
   vecData._lazyVecs = wrapped;
   return wrapped;
 }
@@ -1886,6 +2001,27 @@ export function popcountXor32(aWords, bWords) {
   return dist;
 }
 
+function popcountXor32Slab(qWords, slab, offset, nWords) {
+  const n = qWords.length < nWords ? qWords.length : nWords;
+  if (n === 8) {
+    return (
+      popcount32((qWords[0] ^ slab[offset]) >>> 0) +
+      popcount32((qWords[1] ^ slab[offset + 1]) >>> 0) +
+      popcount32((qWords[2] ^ slab[offset + 2]) >>> 0) +
+      popcount32((qWords[3] ^ slab[offset + 3]) >>> 0) +
+      popcount32((qWords[4] ^ slab[offset + 4]) >>> 0) +
+      popcount32((qWords[5] ^ slab[offset + 5]) >>> 0) +
+      popcount32((qWords[6] ^ slab[offset + 6]) >>> 0) +
+      popcount32((qWords[7] ^ slab[offset + 7]) >>> 0)
+    );
+  }
+  let dist = 0;
+  for (let i = 0; i < n; i++) {
+    dist += popcount32((qWords[i] ^ slab[offset + i]) >>> 0);
+  }
+  return dist;
+}
+
 export function binarySignCosEstimate(aWords, bWords, dim = 256) {
   if (!dim || !aWords?.length || !bWords?.length) return 0;
   const hamming = popcountXor32(aWords, bWords);
@@ -1934,6 +2070,21 @@ export function facetToVecReason(bestFacet) {
   return "";
 }
 
+let _chamferScratchCap = 0;
+let _chamferPairSims = new Float64Array(0);
+let _chamferPairQi = new Int32Array(0);
+let _chamferPairDi = new Int32Array(0);
+
+function ensureChamferPairScratch(needed) {
+  if (needed <= _chamferScratchCap) return;
+  let nextCap = Math.max(256, _chamferScratchCap || 256);
+  while (nextCap < needed) nextCap <<= 1;
+  _chamferScratchCap = nextCap;
+  _chamferPairSims = new Float64Array(nextCap);
+  _chamferPairQi = new Int32Array(nextCap);
+  _chamferPairDi = new Int32Array(nextCap);
+}
+
 /**
  * Capacity-Capped + Boilerplate-Spike-Resilient + Cardinality-Calibrated Multi-Vector MaxSim.
  * Defeats "One-Vector Hijack" (where 1 generic/footer vector wins max for all query tokens)
@@ -1959,14 +2110,32 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
     };
   }
 
-  const getFloat = dv => (dv && dv.d ? dv.d : dv);
+  const getFloat = dv => {
+    if (!dv) return null;
+    if (typeof dv === "object" && "d" in dv) return dv.d || null;
+    return dv.length ? dv : null;
+  };
   const getFacet = dv => (dv && dv.f ? dv.f : "concept");
 
-  const simMat = [];
+  const docFloats = new Array(nDoc);
+  const docFacets = new Array(nDoc);
+  for (let di = 0; di < nDoc; di++) {
+    const dv = docVecs[di];
+    docFloats[di] = getFloat(dv);
+    docFacets[di] = getFacet(dv);
+  }
+
   const rowTop1 = new Float32Array(nQ);
   const rowTop2Mean = new Float32Array(nQ);
   const unconstrainedWins = new Int32Array(nDoc);
-  const pairs = [];
+  const useBoundedPairs = nQ >= 2 && nDoc >= 2;
+  let pairCount = 0;
+  if (useBoundedPairs) {
+    ensureChamferPairScratch(nQ * nDoc);
+  }
+  const pairSims = _chamferPairSims;
+  const pairQi = _chamferPairQi;
+  const pairDi = _chamferPairDi;
 
   let peakSim = 0;
   let bestFacet = "";
@@ -1974,16 +2143,13 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
 
   for (let qi = 0; qi < nQ; qi++) {
     const qv = queryVecs[qi];
-    const row = new Float32Array(nDoc);
     let m1 = 0;
     let m2 = 0;
     let bestDi = 0;
     for (let di = 0; di < nDoc; di++) {
-      const dv = docVecs[di];
-      const vec = getFloat(dv);
+      const vec = docFloats[di];
       if (!vec) continue;
       const sim = Math.max(0, dotFloat(qv, vec));
-      row[di] = sim;
       if (sim > m1) {
         m2 = m1;
         m1 = sim;
@@ -1993,13 +2159,15 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
       }
       if (sim > bestFacetSim) {
         bestFacetSim = sim;
-        bestFacet = getFacet(dv);
+        bestFacet = docFacets[di];
       }
-      if (nQ >= 2 && nDoc >= 2) {
-        pairs.push({ qi, di, sim });
+      if (useBoundedPairs) {
+        pairSims[pairCount] = sim;
+        pairQi[pairCount] = qi;
+        pairDi[pairCount] = di;
+        pairCount++;
       }
     }
-    simMat.push(row);
     rowTop1[qi] = m1;
     rowTop2Mean[qi] = nDoc >= 2 ? 0.5 * (m1 + m2) : m1;
     unconstrainedWins[bestDi] += 1;
@@ -2032,7 +2200,12 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
   rawMean /= totalClauseW;
   top2Mean /= totalClauseW;
 
-  const maxUnconstrainedWins = Math.max(...unconstrainedWins);
+  let maxUnconstrainedWins = 0;
+  for (let di = 0; di < nDoc; di++) {
+    if (unconstrainedWins[di] > maxUnconstrainedWins) {
+      maxUnconstrainedWins = unconstrainedWins[di];
+    }
+  }
   const maxWinnerShare = nQ > 0 ? maxUnconstrainedWins / nQ : 0;
   const spikeFlagged = Boolean(
     (nQ >= 3 && nDoc >= 3 && maxWinnerShare >= 0.75) ||
@@ -2047,20 +2220,90 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
   }
   let qClauseScores = rowTop1;
 
-  if (nQ >= 2 && nDoc >= 2) {
+  if (useBoundedPairs) {
     const cap = opts.maxWinsPerDocVec ?? Math.max(1, Math.ceil(nQ / 2));
-    pairs.sort((a, b) => b.sim - a.sim);
+    // Floyd O(M) bottom-up binary max-heapify over flat scratch typed arrays (preserving stable row-major ties)
+    const m = pairCount;
+    for (let start = (m >>> 1) - 1; start >= 0; start--) {
+      let i = start;
+      const sim = pairSims[i];
+      const qi = pairQi[i];
+      const di = pairDi[i];
+      const half = m >>> 1;
+      while (i < half) {
+        let best = (i << 1) + 1;
+        const right = best + 1;
+        if (
+          right < m &&
+          (pairSims[right] > pairSims[best] ||
+            (pairSims[right] === pairSims[best] &&
+              (pairQi[right] < pairQi[best] || (pairQi[right] === pairQi[best] && pairDi[right] < pairDi[best]))))
+        ) {
+          best = right;
+        }
+        if (
+          sim > pairSims[best] ||
+          (sim === pairSims[best] && (qi < pairQi[best] || (qi === pairQi[best] && di < pairDi[best])))
+        ) {
+          break;
+        }
+        pairSims[i] = pairSims[best];
+        pairQi[i] = pairQi[best];
+        pairDi[i] = pairDi[best];
+        i = best;
+      }
+      pairSims[i] = sim;
+      pairQi[i] = qi;
+      pairDi[i] = di;
+    }
+
     const qAssigned = new Uint8Array(nQ);
     const qScore = new Float32Array(nQ);
     const dWins = new Int32Array(nDoc);
     let assignedCnt = 0;
-    for (const p of pairs) {
-      if (qAssigned[p.qi] || dWins[p.di] >= cap) continue;
-      qAssigned[p.qi] = 1;
-      qScore[p.qi] = p.sim;
-      dWins[p.di] += 1;
+    let heapLen = m;
+    while (heapLen > 0 && assignedCnt < nQ) {
+      const topSim = pairSims[0];
+      const topQi = pairQi[0];
+      const topDi = pairDi[0];
+      heapLen--;
+      if (heapLen > 0) {
+        const sim = pairSims[heapLen];
+        const qi = pairQi[heapLen];
+        const di = pairDi[heapLen];
+        let i = 0;
+        const half = heapLen >>> 1;
+        while (i < half) {
+          let best = (i << 1) + 1;
+          const right = best + 1;
+          if (
+            right < heapLen &&
+            (pairSims[right] > pairSims[best] ||
+              (pairSims[right] === pairSims[best] &&
+                (pairQi[right] < pairQi[best] || (pairQi[right] === pairQi[best] && pairDi[right] < pairDi[best]))))
+          ) {
+            best = right;
+          }
+          if (
+            sim > pairSims[best] ||
+            (sim === pairSims[best] && (qi < pairQi[best] || (qi === pairQi[best] && di < pairDi[best])))
+          ) {
+            break;
+          }
+          pairSims[i] = pairSims[best];
+          pairQi[i] = pairQi[best];
+          pairDi[i] = pairDi[best];
+          i = best;
+        }
+        pairSims[i] = sim;
+        pairQi[i] = qi;
+        pairDi[i] = di;
+      }
+      if (qAssigned[topQi] || dWins[topDi] >= cap) continue;
+      qAssigned[topQi] = 1;
+      qScore[topQi] = topSim;
+      dWins[topDi] += 1;
       assignedCnt++;
-      if (assignedCnt === nQ) break;
     }
     // Fallback for any leftover query row if nQ > nDoc * cap
     if (assignedCnt < nQ) {
@@ -2179,8 +2422,15 @@ export function siftMaxEstimateBinary({
       const dv = docVecs[di];
       if (!dv) continue;
       evalCount++;
-      const b1 = dv.b1;
-      const bSim = b1 ? binarySignCosEstimate(qs, b1, dim) : 0;
+      let bSim = 0;
+      const meta = dv[B1_SLAB_META];
+      if (meta && meta.ready[dv._idx] === 1 && dv._b1Offset >= 0 && qs?.length && dim) {
+        const hamming = popcountXor32Slab(qs, meta.slab, dv._b1Offset, dv._b1Words);
+        bSim = Math.max(0, Math.cos((Math.PI * hamming) / dim));
+      } else {
+        const b1 = dv.b1;
+        bSim = b1 ? binarySignCosEstimate(qs, b1, dim) : 0;
+      }
       if (bSim > maxB) maxB = bSim;
       const errMargin = calibratedBinaryErrorMargin(bSim, dim, boundMargin, conformalCurve, "upper");
       const upper = Math.min(1.0, bSim + errMargin);
@@ -2643,19 +2893,55 @@ export function computeSiftMaxStageA(entries = [], {
     return { idx, entry, docVecs, force, binEst: est.binEst, binUpper: est.binUpper, pcaPruned: false, predicatePruned: false };
   });
 
-  // Order for Tier B refinement: prioritize force-exact hits + highest binary upper bounds, pushing pruned to end
-  const refineOrder = [...stageA].sort((a, b) => {
-    if (a.predicatePruned !== b.predicatePruned) return a.predicatePruned ? 1 : -1;
-    if (a.force !== b.force) return a.force ? -1 : 1;
-    if (a.pcaPruned !== b.pcaPruned) return a.pcaPruned ? 1 : -1;
-    return b.binUpper - a.binUpper || b.binEst - a.binEst;
-  });
-
   const effTailRatio = Math.max(0, Math.min(0.25, Number(tailReserveRatio ?? 0.12)));
   const tailBudget = maxRefinements >= 8 && effTailRatio > 0
     ? Math.max(1, Math.round(maxRefinements * effTailRatio))
     : 0;
   const headBudget = Math.max(1, maxRefinements - tailBudget);
+
+  // Order for Tier B refinement via O(N) bucket partition + bounded Quickselect on active head
+  const effFloor = Number(basePruneFloor) || 0;
+  const forcedActive = [];
+  const forcedEmpty = [];
+  const active = [];
+  const floorPruned = [];
+  const inactiveTail = [];
+  for (let i = 0; i < stageA.length; i++) {
+    const r = stageA[i];
+    if (r.predicatePruned) {
+      inactiveTail.push(r);
+    } else if (r.force) {
+      if (r.docVecs.length) forcedActive.push(r);
+      else forcedEmpty.push(r);
+    } else if (!r.pcaPruned && r.docVecs.length) {
+      if (r.binUpper < effFloor) floorPruned.push(r);
+      else active.push(r);
+    } else {
+      inactiveTail.push(r);
+    }
+  }
+
+  const cmpStageAScore = (a, b) => (b.binUpper - a.binUpper) || (b.binEst - a.binEst) || (a.idx - b.idx);
+  if (forcedActive.length > 1) forcedActive.sort(cmpStageAScore);
+
+  const remHeadBudget = Math.max(0, headBudget - forcedActive.length);
+  if (active.length > 1) {
+    if (remHeadBudget >= active.length || active.length <= remHeadBudget + 256) {
+      active.sort(cmpStageAScore);
+    } else if (remHeadBudget > 0) {
+      quickSelectTopK(active, remHeadBudget, cmpStageAScore);
+      const sortedHead = active.slice(0, remHeadBudget).sort(cmpStageAScore);
+      for (let i = 0; i < remHeadBudget; i++) active[i] = sortedHead[i];
+    }
+  }
+
+  const refineOrder = new Array(stageA.length);
+  let ro = 0;
+  for (let i = 0; i < forcedActive.length; i++) refineOrder[ro++] = forcedActive[i];
+  for (let i = 0; i < forcedEmpty.length; i++) refineOrder[ro++] = forcedEmpty[i];
+  for (let i = 0; i < active.length; i++) refineOrder[ro++] = active[i];
+  for (let i = 0; i < floorPruned.length; i++) refineOrder[ro++] = floorPruned[i];
+  for (let i = 0; i < inactiveTail.length; i++) refineOrder[ro++] = inactiveTail[i];
 
   const filterSelectivity = entries.length > 0
     ? Number(((entries.length - predicatePrunedCount) / entries.length).toFixed(4))
@@ -2769,13 +3055,97 @@ function selectNextTierBWave(refineOrder, startPos, {
   };
 }
 
+function quickSelectTopK(arr, k, cmp) {
+  const n = arr.length;
+  if (k <= 0 || k >= n) return;
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (cmp(arr[mid], arr[lo]) < 0) { const t = arr[mid]; arr[mid] = arr[lo]; arr[lo] = t; }
+    if (cmp(arr[hi], arr[lo]) < 0) { const t = arr[hi]; arr[hi] = arr[lo]; arr[lo] = t; }
+    if (cmp(arr[mid], arr[hi]) > 0) { const t = arr[mid]; arr[mid] = arr[hi]; arr[hi] = t; }
+    const pivot = arr[mid];
+    let lt = lo;
+    let i = lo;
+    let gt = hi;
+    while (i <= gt) {
+      const c = cmp(arr[i], pivot);
+      if (c < 0) {
+        const t = arr[lt]; arr[lt] = arr[i]; arr[i] = t;
+        lt++;
+        i++;
+      } else if (c > 0) {
+        const t = arr[i]; arr[i] = arr[gt]; arr[gt] = t;
+        gt--;
+      } else {
+        i++;
+      }
+    }
+    if (k <= lt) hi = lt - 1;
+    else if (k > gt + 1) lo = gt + 1;
+    else break;
+  }
+}
+
+export class TopKScoreTracker {
+  constructor(topKCutoff = 20) {
+    this.k = Math.max(0, Math.floor(Number(topKCutoff) || 0));
+    this.heap = this.k > 0 ? new Float64Array(this.k) : null;
+    this.size = 0;
+    this.count = 0;
+    this.top1Score = 0;
+  }
+
+  push(val) {
+    const v = Number(val) || 0;
+    this.count++;
+    if (v > this.top1Score) this.top1Score = v;
+    const k = this.k;
+    if (k <= 0) return;
+    const h = this.heap;
+    if (this.size < k) {
+      let i = this.size++;
+      while (i > 0) {
+        const p = (i - 1) >>> 1;
+        if (h[p] <= v) break;
+        h[i] = h[p];
+        i = p;
+      }
+      h[i] = v;
+    } else if (v > h[0]) {
+      let i = 0;
+      const half = k >>> 1;
+      while (i < half) {
+        let minIdx = (i << 1) + 1;
+        const right = minIdx + 1;
+        if (right < k && h[right] < h[minIdx]) minIdx = right;
+        if (v <= h[minIdx]) break;
+        h[i] = h[minIdx];
+        i = minIdx;
+      }
+      h[i] = v;
+    }
+  }
+
+  get kthScore() {
+    return this.k > 0 && this.size >= this.k ? this.heap[0] : 0;
+  }
+
+  summary() {
+    if (!this.count) return { top1Score: 0, kthScore: 0 };
+    return { top1Score: this.top1Score, kthScore: this.kthScore };
+  }
+}
+
 function computeTopKScoreSummary(exactScores = [], topKCutoff = 20) {
+  if (exactScores instanceof TopKScoreTracker) {
+    return exactScores.summary();
+  }
   if (!exactScores.length) return { top1Score: 0, kthScore: 0 };
-  exactScores.sort((a, b) => b - a);
-  return {
-    top1Score: exactScores[0] || 0,
-    kthScore: exactScores.length >= topKCutoff ? (exactScores[topKCutoff - 1] || 0) : 0,
-  };
+  const tracker = new TopKScoreTracker(topKCutoff);
+  for (let i = 0; i < exactScores.length; i++) tracker.push(exactScores[i]);
+  return tracker.summary();
 }
 
 function scanRemainingVectorBounds(refineOrder = [], fromPos = 0, dynamicFloor = 0.24) {
@@ -2898,7 +3268,7 @@ export async function hydrateSplitVecSlabsForBatch(entries = [], siftOpts = {}, 
 
   let dynamicFloor = basePruneFloor;
   let refined = 0;
-  const exactScores = [];
+  const scoreTracker = new TopKScoreTracker(topKCutoff);
   const preExactByEntryIdx = new Map();
 
   const scoreAndAdvanceFloor = cand => {
@@ -2906,10 +3276,9 @@ export async function hydrateSplitVecSlabsForBatch(entries = [], siftOpts = {}, 
     preExactByEntryIdx.set(cand.idx, exact);
     refined++;
     if (exact.chamfer > 0) {
-      exactScores.push(exact.chamfer);
-      if (exactScores.length >= topKCutoff && exactScores.length % 8 === 0) {
-        exactScores.sort((a, b) => b - a);
-        const kth = exactScores[topKCutoff - 1] || 0;
+      scoreTracker.push(exact.chamfer);
+      if (scoreTracker.count >= topKCutoff && scoreTracker.count % 8 === 0) {
+        const kth = scoreTracker.kthScore;
         dynamicFloor = Math.max(dynamicFloor, Math.min(0.50, kth * 0.85));
       } else if (exact.chamfer > 0.58) {
         dynamicFloor = Math.max(dynamicFloor, Math.min(0.45, exact.chamfer * 0.52));
@@ -2970,14 +3339,14 @@ export async function hydrateSplitVecSlabsForBatch(entries = [], siftOpts = {}, 
     }
   }
 
-  const w1Top = computeTopKScoreSummary(exactScores, topKCutoff);
+  const w1Top = scoreTracker.summary();
   prevWaveKth = w1Top.kthScore;
   if (earlyStopCfg.enabled && cursor < refineOrder.length) {
     const rem = scanRemainingVectorBounds(refineOrder, cursor, dynamicFloor);
     const dec = evaluateEarlyProbingTermination({
       ...earlyStopCfg,
       refinedCount: refined,
-      nonZeroExactCount: exactScores.length,
+      nonZeroExactCount: scoreTracker.count,
       topKCutoff,
       kthScore: w1Top.kthScore,
       top1Score: w1Top.top1Score,
@@ -3024,8 +3393,8 @@ export async function hydrateSplitVecSlabsForBatch(entries = [], siftOpts = {}, 
       if (w2.hitHeadBudget) splitPos = w2.splitPos;
     }
 
-    const wTop = computeTopKScoreSummary(exactScores, topKCutoff);
-    if (exactScores.length >= topKCutoff && (wTop.kthScore - prevWaveKth) <= earlyStopCfg.plateauDelta) {
+    const wTop = scoreTracker.summary();
+    if (scoreTracker.count >= topKCutoff && (wTop.kthScore - prevWaveKth) <= earlyStopCfg.plateauDelta) {
       consecutivePlateauWaves++;
     } else {
       consecutivePlateauWaves = 0;
@@ -3037,7 +3406,7 @@ export async function hydrateSplitVecSlabsForBatch(entries = [], siftOpts = {}, 
       const dec = evaluateEarlyProbingTermination({
         ...earlyStopCfg,
         refinedCount: refined,
-        nonZeroExactCount: exactScores.length,
+        nonZeroExactCount: scoreTracker.count,
         topKCutoff,
         kthScore: wTop.kthScore,
         top1Score: wTop.top1Score,
@@ -3276,7 +3645,7 @@ export function siftMaxScoreBatch(entries = [], {
   let spikeDamped = 0;
   let riskPenalized = 0;
   let dynamicFloor = basePruneFloor;
-  const exactScores = [];
+  const scoreTracker = new TopKScoreTracker(topKCutoff);
   const resultsByIdx = new Array(entries.length);
 
   const refineCandidate = (cand, extraMeta = null) => {
@@ -3285,10 +3654,9 @@ export function siftMaxScoreBatch(entries = [], {
     if (exact.spikeFlagged) spikeDamped++;
     if (exact.clauseRisk >= 0.15) riskPenalized++;
     if (exact.chamfer > 0) {
-      exactScores.push(exact.chamfer);
-      if (exactScores.length >= topKCutoff && exactScores.length % 8 === 0) {
-        exactScores.sort((a, b) => b - a);
-        const kth = exactScores[topKCutoff - 1] || 0;
+      scoreTracker.push(exact.chamfer);
+      if (scoreTracker.count >= topKCutoff && scoreTracker.count % 8 === 0) {
+        const kth = scoreTracker.kthScore;
         dynamicFloor = Math.max(dynamicFloor, Math.min(0.50, kth * 0.85));
       } else if (exact.chamfer > 0.58) {
         dynamicFloor = Math.max(dynamicFloor, Math.min(0.45, exact.chamfer * 0.52));
@@ -3400,14 +3768,14 @@ export function siftMaxScoreBatch(entries = [], {
     if (w1.hitHeadBudget) splitPos = w1.splitPos;
   }
 
-  const w1Top = computeTopKScoreSummary(exactScores, topKCutoff);
+  const w1Top = scoreTracker.summary();
   prevWaveKth = w1Top.kthScore;
   if (earlyStopCfg.enabled && cursor < refineOrder.length) {
     const rem = scanRemainingVectorBounds(refineOrder, cursor, dynamicFloor);
     const dec = evaluateEarlyProbingTermination({
       ...earlyStopCfg,
       refinedCount: refined,
-      nonZeroExactCount: exactScores.length,
+      nonZeroExactCount: scoreTracker.count,
       topKCutoff,
       kthScore: w1Top.kthScore,
       top1Score: w1Top.top1Score,
@@ -3453,8 +3821,8 @@ export function siftMaxScoreBatch(entries = [], {
       if (w2.hitHeadBudget) splitPos = w2.splitPos;
     }
 
-    const wTop = computeTopKScoreSummary(exactScores, topKCutoff);
-    if (exactScores.length >= topKCutoff && (wTop.kthScore - prevWaveKth) <= earlyStopCfg.plateauDelta) {
+    const wTop = scoreTracker.summary();
+    if (scoreTracker.count >= topKCutoff && (wTop.kthScore - prevWaveKth) <= earlyStopCfg.plateauDelta) {
       consecutivePlateauWaves++;
     } else {
       consecutivePlateauWaves = 0;
@@ -3466,7 +3834,7 @@ export function siftMaxScoreBatch(entries = [], {
       const dec = evaluateEarlyProbingTermination({
         ...earlyStopCfg,
         refinedCount: refined,
-        nonZeroExactCount: exactScores.length,
+        nonZeroExactCount: scoreTracker.count,
         topKCutoff,
         kthScore: wTop.kthScore,
         top1Score: wTop.top1Score,
@@ -3668,6 +4036,11 @@ export function buildMuveraProjectionTables(cfg = {}) {
 
 export const MUVERA_SPARSE_K = 192;
 export const FDE_SPARSE_ENCODING = "sparse_topk_i8_v1";
+export const FDE_SUCCINCT_ENCODING = "sparse_ef_i8_v2";
+export const FDE_ROUTER_SLAB_FORMAT = "fder_ef_i8_v2";
+const FDE_ROUTER_MAGIC = [0x46, 0x44, 0x45, 0x52, 0x30, 0x32, 0x00, 0x00]; // "FDER02\0\0"
+const FDE_BIN_VER_MASK = 0xf0;
+const FDE_BIN_VER_EF2 = 0x20;
 
 function base64ToBytes(b64) {
   const bin = atob(String(b64 || ""));
@@ -3683,65 +4056,1558 @@ function bytesToBase64(bytes) {
 }
 
 /**
- * Single-Stage Sparse Coding for MUVERA FDE (SSR-style Top-K coordinate sparsification, ICML 2026):
- * Compresses 1024-dim FDE vectors to Top-K non-zero (uint16 index, int8 value) pairs.
+ * SuccinctSortedArray (Elias-Fano, Dec 2026) magnitude-adaptive encoding for strictly non-decreasing
+ * coordinate indices `sortedIdx` in `[0, universe)`.
+ * Splits each value into `lowBits = floor(log2(universe / k))` LSB bits + unary upper quotient gaps.
  */
-export function encodeSparseFde(fdeVec, topK = MUVERA_SPARSE_K) {
+export function encodeSuccinctSortedArray(sortedIdx, universe = 1024) {
+  const k = sortedIdx?.length || 0;
+  const U = Math.max(1, Math.floor(Number(universe) || 1024));
+  if (k <= 0) {
+    return { lowBits: 0, lowByteLen: 0, upperByteLen: 0, bytes: new Uint8Array(0) };
+  }
+  const ratio = Math.floor(U / k);
+  const lowBits = ratio >= 1 ? Math.min(15, 31 - Math.clz32(ratio)) : 0;
+  const lowMask = (1 << lowBits) - 1;
+  const lowByteLen = (k * lowBits + 7) >>> 3;
+  const lastVal = Math.min(U - 1, Math.max(0, Math.floor(Number(sortedIdx[k - 1]) || 0)));
+  const maxUpperBit = (lastVal >>> lowBits) + k - 1;
+  const upperByteLen = (maxUpperBit >>> 3) + 1;
+  const out = new Uint8Array(lowByteLen + upperByteLen);
+
+  // Pack lower bits LSB-first via rolling bit accumulator
+  if (lowBits > 0) {
+    let bitBuf = 0;
+    let bitCount = 0;
+    let outPos = 0;
+    for (let p = 0; p < k; p++) {
+      const v = Math.min(U - 1, Math.max(0, Math.floor(Number(sortedIdx[p]) || 0)));
+      bitBuf |= (v & lowMask) << bitCount;
+      bitCount += lowBits;
+      while (bitCount >= 8) {
+        out[outPos++] = bitBuf & 0xff;
+        bitBuf >>>= 8;
+        bitCount -= 8;
+      }
+    }
+    if (bitCount > 0 && outPos < lowByteLen) {
+      out[outPos] = bitBuf & 0xff;
+    }
+  }
+
+  // Pack unary upper quotients: bit at ((val >>> lowBits) + p) is 1
+  for (let p = 0; p < k; p++) {
+    const v = Math.min(U - 1, Math.max(0, Math.floor(Number(sortedIdx[p]) || 0)));
+    const bitIdx = (v >>> lowBits) + p;
+    out[lowByteLen + (bitIdx >>> 3)] |= 1 << (bitIdx & 7);
+  }
+
+  return { lowBits, lowByteLen, upperByteLen, bytes: out };
+}
+
+/**
+ * Decode Elias-Fano SuccinctSortedArray bytes via LSB bitscan (`Math.clz32`).
+ */
+export function decodeSuccinctSortedArray(bytes, count, lowBits, offset = 0, maxByteEnd = -1, outArr = null) {
+  const k = Math.max(0, Math.floor(Number(count) || 0));
+  const out = outArr && outArr.length >= k ? outArr : new Uint16Array(k);
+  if (k === 0) return out;
+  const lb = Math.max(0, Math.min(15, Math.floor(Number(lowBits) || 0)));
+  const lowByteLen = (k * lb + 7) >>> 3;
+  const lowStart = offset;
+  const upperStart = offset + lowByteLen;
+  const byteEnd = maxByteEnd > 0 ? Math.min(bytes.length, maxByteEnd) : bytes.length;
+  const lowMask = (1 << lb) - 1;
+
+  let bitBuf = 0;
+  let bitCount = 0;
+  let lowPtr = lowStart;
+  let p = 0;
+
+  for (let bytePtr = upperStart; bytePtr < byteEnd && p < k; bytePtr++) {
+    let w = bytes[bytePtr];
+    if (w === 0) continue;
+    const baseBit = (bytePtr - upperStart) << 3;
+    while (w !== 0 && p < k) {
+      const lsb = w & -w;
+      const bitInByte = 31 - Math.clz32(lsb);
+      const q = (baseBit | bitInByte) - p;
+      let lowVal = 0;
+      if (lb > 0) {
+        while (bitCount < lb && lowPtr < upperStart) {
+          bitBuf |= bytes[lowPtr++] << bitCount;
+          bitCount += 8;
+        }
+        lowVal = bitBuf & lowMask;
+        bitBuf >>>= lb;
+        bitCount -= lb;
+      }
+      out[p++] = (q << lb) | lowVal;
+      w ^= lsb;
+    }
+  }
+  return out;
+}
+
+function selectTopKSparseCoords(fdeVec, topK = MUVERA_SPARSE_K) {
   const n = fdeVec?.length || 0;
   if (!n) return null;
   const kCap = Math.max(1, Math.min(n, Math.floor(Number(topK) || MUVERA_SPARSE_K)));
-  const active = [];
+
+  // Fixed-capacity min-heap of size kCap storing worst (smallest abs, largest idx) at root
+  const heapAv = new Float64Array(kCap);
+  const heapIdx = new Int32Array(kCap);
+  const heapVal = new Float64Array(kCap);
+  let count = 0;
+  let heapified = false;
+
+  const isWorseAt = (a, b) => (
+    heapAv[a] < heapAv[b] || (heapAv[a] === heapAv[b] && heapIdx[a] > heapIdx[b])
+  );
+
+  const siftDown = (start, len) => {
+    let i = start;
+    const av = heapAv[i];
+    const idx = heapIdx[i];
+    const val = heapVal[i];
+    const half = len >>> 1;
+    while (i < half) {
+      let minChild = (i << 1) + 1;
+      const right = minChild + 1;
+      if (right < len && isWorseAt(right, minChild)) minChild = right;
+      if (av < heapAv[minChild] || (av === heapAv[minChild] && idx >= heapIdx[minChild])) break;
+      heapAv[i] = heapAv[minChild];
+      heapIdx[i] = heapIdx[minChild];
+      heapVal[i] = heapVal[minChild];
+      i = minChild;
+    }
+    heapAv[i] = av;
+    heapIdx[i] = idx;
+    heapVal[i] = val;
+  };
+
   for (let i = 0; i < n; i++) {
     const v = Number(fdeVec[i]) || 0;
     const av = Math.abs(v);
-    if (av > 1e-8) active.push([av, i, v]);
+    if (av <= 1e-8) continue;
+    if (count < kCap) {
+      heapAv[count] = av;
+      heapIdx[count] = i;
+      heapVal[count] = v;
+      count++;
+    } else {
+      if (!heapified) {
+        for (let s = (kCap >>> 1) - 1; s >= 0; s--) siftDown(s, kCap);
+        heapified = true;
+      }
+      // Since i strictly increases (> heapIdx[0]), incoming beats root iff av > heapAv[0]
+      if (av > heapAv[0]) {
+        heapAv[0] = av;
+        heapIdx[0] = i;
+        heapVal[0] = v;
+        siftDown(0, kCap);
+      }
+    }
   }
-  if (!active.length) {
+
+  if (count === 0) {
     return {
-      si: bytesToBase64(new Uint8Array(2)),
-      sv: bytesToBase64(new Uint8Array(1)),
-      s: 0.0,
-      k: 1,
+      pickedIdx: new Int32Array([0]),
+      qVals: new Int8Array([0]),
+      scale: 0.0,
       dim: n,
     };
   }
-  active.sort((a, b) => b[0] - a[0] || a[1] - b[1]);
-  const picked = active.slice(0, kCap).sort((a, b) => a[1] - b[1]);
 
+  let pickedIdx;
+  let pickedVal;
+  if (!heapified) {
+    pickedIdx = count === kCap ? heapIdx : heapIdx.subarray(0, count);
+    pickedVal = count === kCap ? heapVal : heapVal.subarray(0, count);
+  } else if (n <= 8192) {
+    // O(kCap + n/32) bitmask scan extracts selected coordinates in ascending order without sorting
+    const nMaskWords = (n + 31) >>> 5;
+    const mask = new Uint32Array(nMaskWords);
+    for (let p = 0; p < kCap; p++) {
+      const idx = heapIdx[p];
+      mask[idx >>> 5] |= 1 << (idx & 31);
+    }
+    pickedIdx = new Int32Array(kCap);
+    pickedVal = new Float64Array(kCap);
+    let outPos = 0;
+    for (let w = 0; w < nMaskWords; w++) {
+      let word = mask[w] | 0;
+      const base = w << 5;
+      while (word !== 0) {
+        const lsb = word & -word;
+        const bit = 31 - Math.clz32(lsb);
+        const idx = base | bit;
+        pickedIdx[outPos] = idx;
+        pickedVal[outPos] = Number(fdeVec[idx]) || 0;
+        outPos++;
+        word ^= lsb;
+      }
+    }
+  } else {
+    const order = new Int32Array(kCap);
+    for (let p = 0; p < kCap; p++) order[p] = heapIdx[p];
+    order.sort();
+    pickedIdx = order;
+    pickedVal = new Float64Array(kCap);
+    for (let p = 0; p < kCap; p++) pickedVal[p] = Number(fdeVec[order[p]]) || 0;
+  }
+
+  const pickedLen = pickedIdx.length;
   let normSq = 0;
-  for (const p of picked) normSq += p[2] * p[2];
+  for (let p = 0; p < pickedLen; p++) {
+    const v = pickedVal[p];
+    normSq += v * v;
+  }
   const invNrm = 1 / (Math.sqrt(normSq) || 1.0);
   let maxAbs = 0;
-  const unitVals = new Float32Array(picked.length);
-  for (let p = 0; p < picked.length; p++) {
-    const uv = picked[p][2] * invNrm;
+  const unitVals = new Float32Array(pickedLen);
+  for (let p = 0; p < pickedLen; p++) {
+    const uv = pickedVal[p] * invNrm;
     unitVals[p] = uv;
     const au = Math.abs(uv);
     if (au > maxAbs) maxAbs = au;
   }
   const scale = maxAbs > 1e-12 ? maxAbs / 127.0 : 1.0 / 127.0;
-  const idxBytes = new Uint8Array(picked.length * 2);
-  const idxView = new DataView(idxBytes.buffer);
-  const valBytes = new Uint8Array(picked.length);
-  for (let p = 0; p < picked.length; p++) {
-    idxView.setUint16(p * 2, picked[p][1], true);
+  const qVals = new Int8Array(pickedLen);
+  for (let p = 0; p < pickedLen; p++) {
     let q = Math.round(unitVals[p] / scale);
     if (q > 127) q = 127;
     else if (q < -127) q = -127;
-    valBytes[p] = q & 0xff;
+    qVals[p] = q;
+  }
+  return { pickedIdx, qVals, scale, dim: n };
+}
+
+/**
+ * Single-Stage Sparse Coding for MUVERA FDE (SSR-style Top-K coordinate sparsification, ICML 2026):
+ * Compresses 1024-dim FDE vectors to Top-K non-zero (uint16 index, int8 value) pairs.
+ */
+export function encodeSparseFde(fdeVec, topK = MUVERA_SPARSE_K) {
+  const sel = selectTopKSparseCoords(fdeVec, topK);
+  if (!sel) return null;
+  const { pickedIdx, qVals, scale, dim } = sel;
+  const pickedLen = pickedIdx.length;
+  const idxBytes = new Uint8Array(pickedLen * 2);
+  const idxView = new DataView(idxBytes.buffer);
+  const valBytes = new Uint8Array(pickedLen);
+  for (let p = 0; p < pickedLen; p++) {
+    idxView.setUint16(p * 2, pickedIdx[p], true);
+    valBytes[p] = qVals[p] & 0xff;
   }
   return {
     si: bytesToBase64(idxBytes),
     sv: bytesToBase64(valBytes),
-    s: Number(scale.toFixed(8)),
-    k: picked.length,
-    dim: n,
+    s: scale === 0 ? 0.0 : Number(scale.toFixed(8)),
+    k: pickedLen,
+    dim,
   };
 }
 
-function getParsedSparseEntry(entry) {
+/**
+ * Pack a float vector or pre-quantized sparse `{ idx, vals, scale, dim }` into a compact
+ * binary FDE record: [flags(u8)][k(u16_le)][dim(u16_le)][scale(f32_le)][int8[k]][SuccinctSortedArray].
+ */
+export function packSparseFdeBinary(input, topK = MUVERA_SPARSE_K) {
+  let pickedIdx;
+  let qVals;
+  let scale;
+  let dim;
+  if (input && typeof input === "object" && !Array.isArray(input) && !(input instanceof Float32Array) && !(input instanceof Float64Array)) {
+    const parsed = input.idx && input.vals ? input : getParsedSparseEntry(input);
+    if (!parsed) return null;
+    pickedIdx = parsed.idx;
+    qVals = parsed.vals;
+    scale = Number(parsed.scale ?? 0);
+    dim = Math.max(1, Math.floor(Number(parsed.dim || 1024)));
+  } else {
+    const sel = selectTopKSparseCoords(input, topK);
+    if (!sel) return null;
+    pickedIdx = sel.pickedIdx;
+    qVals = sel.qVals;
+    scale = sel.scale;
+    dim = sel.dim;
+  }
+  const k = pickedIdx.length;
+  const ef = encodeSuccinctSortedArray(pickedIdx, dim);
+  const out = new Uint8Array(9 + k + ef.bytes.length);
+  const view = new DataView(out.buffer);
+  out[0] = FDE_BIN_VER_EF2 | (ef.lowBits & 0x0f);
+  view.setUint16(1, k, true);
+  view.setUint16(3, dim, true);
+  view.setFloat32(5, scale, true);
+  for (let p = 0; p < k; p++) {
+    out[9 + p] = qVals[p] & 0xff;
+  }
+  out.set(ef.bytes, 9 + k);
+  return out;
+}
+
+export function unpackSparseFdeBinary(rawBytes, offset = 0, byteLength = -1) {
+  if (!rawBytes) return null;
+  const bytes = rawBytes instanceof Uint8Array
+    ? rawBytes
+    : new Uint8Array(rawBytes.buffer || rawBytes, rawBytes.byteOffset || 0, rawBytes.byteLength || rawBytes.length || 0);
+  const end = byteLength >= 0 ? Math.min(bytes.length, offset + byteLength) : bytes.length;
+  if (end - offset < 9) return null;
+  const flags = bytes[offset];
+  if ((flags & FDE_BIN_VER_MASK) !== FDE_BIN_VER_EF2) return null;
+  const lowBits = flags & 0x0f;
+  const view = new DataView(bytes.buffer, bytes.byteOffset + offset, end - offset);
+  const k = view.getUint16(1, true);
+  const dim = Math.max(1, view.getUint16(3, true));
+  const scale = view.getFloat32(5, true);
+  if (offset + 9 + k > end) return null;
+  const vals = new Int8Array(k);
+  for (let p = 0; p < k; p++) {
+    const b = bytes[offset + 9 + p];
+    vals[p] = b > 127 ? b - 256 : b;
+  }
+  const idx = decodeSuccinctSortedArray(bytes, k, lowBits, offset + 9 + k, end);
+  return { idx, vals, scale, dim };
+}
+
+export function encodeSuccinctSparseFde(fdeVec, topK = MUVERA_SPARSE_K) {
+  const bin = packSparseFdeBinary(fdeVec, topK);
+  if (!bin) return null;
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  return {
+    sf: bytesToBase64(bin),
+    k: view.getUint16(1, true),
+    dim: view.getUint16(3, true),
+  };
+}
+
+/**
+ * Hydrate an `fde-router.json` payload from a contiguous binary `FDER02` slab (`fde-router.bin`),
+ * decoding each unique sparse FDE record once and wiring shared `_sparseParsed` references onto
+ * `entries` and `facet_indexes[*]`.
+ */
+export function hydrateFdeRouterBinarySlab(fdeRouter, slabRawBytes) {
+  if (!fdeRouter || !slabRawBytes) return { vectorsLoaded: 0, entriesHydrated: 0 };
+  const bytes = slabRawBytes instanceof Uint8Array
+    ? slabRawBytes
+    : slabRawBytes?.bytes instanceof Uint8Array
+      ? slabRawBytes.bytes
+      : new Uint8Array(slabRawBytes);
+  if (bytes.byteLength < 16) return { vectorsLoaded: 0, entriesHydrated: 0 };
+  for (let i = 0; i < FDE_ROUTER_MAGIC.length; i++) {
+    if (bytes[i] !== FDE_ROUTER_MAGIC[i]) return { vectorsLoaded: 0, entriesHydrated: 0 };
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const vecCount = view.getUint32(8, true);
+  const dirBytes = 16 + (vecCount + 1) * 4;
+  if (vecCount === 0 || bytes.byteLength < dirBytes) {
+    fdeRouter._slabVectors = [];
+    return { vectorsLoaded: 0, entriesHydrated: 0 };
+  }
+
+  const vectors = new Array(vecCount);
+  for (let i = 0; i < vecCount; i++) {
+    const start = view.getUint32(16 + i * 4, true);
+    const end = view.getUint32(16 + (i + 1) * 4, true);
+    vectors[i] = end > start && end <= bytes.byteLength
+      ? unpackSparseFdeBinary(bytes, start, end - start)
+      : null;
+  }
+  fdeRouter._slabVectors = vectors;
+
+  let entriesHydrated = 0;
+  const attachList = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const e of list) {
+      if (!e || typeof e !== "object") continue;
+      if (Number.isInteger(e.fv) && e.fv >= 0 && e.fv < vecCount && vectors[e.fv]) {
+        e._sparseParsed = vectors[e.fv];
+        e._slabVectors = vectors;
+        entriesHydrated++;
+      }
+    }
+  };
+  attachList(fdeRouter.entries);
+  if (fdeRouter.facet_indexes && typeof fdeRouter.facet_indexes === "object") {
+    for (const bucket of Object.values(fdeRouter.facet_indexes)) {
+      attachList(bucket);
+    }
+  }
+  return { vectorsLoaded: vecCount, entriesHydrated };
+}
+
+// ---------------------------------------------------------------------------
+// QuadRank & RRRBitVec Succinct Bit Vectors + FliX Flipped Shard Index (2026)
+// ---------------------------------------------------------------------------
+
+function popcnt32Fast(x) {
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  x = (x + (x >>> 4)) & 0x0f0f0f0f;
+  return (Math.imul(x, 0x01010101) >>> 24) & 0x3f;
+}
+
+function selectInWord32(w, k) {
+  let rem = k | 0;
+  let cur = w >>> 0;
+  while (cur !== 0) {
+    const lsb = (cur & -cur) >>> 0;
+    if (rem === 0) return 31 - Math.clz32(lsb);
+    cur = (cur ^ lsb) >>> 0;
+    rem--;
+  }
+  return -1;
+}
+
+function writeVarUint(outArr, val) {
+  let v = val >>> 0;
+  while (v >= 0x80) {
+    outArr.push((v & 0x7f) | 0x80);
+    v >>>= 7;
+  }
+  outArr.push(v & 0x7f);
+}
+
+function readVarUint(bytes, state) {
+  let val = 0;
+  let shift = 0;
+  while (state.pos < bytes.length) {
+    const b = bytes[state.pos++];
+    val |= (b & 0x7f) << shift;
+    if ((b & 0x80) === 0) break;
+    shift += 7;
+  }
+  return val >>> 0;
+}
+
+/**
+ * QuadRankBitVec (arXiv Feb 2026 QuadRank):
+ * Cache-line two-level popcount directory:
+ * - L1 superblock prefix sums every 512 bits (16 Uint32 words)
+ * - L2 inline 32-bit quad header packing four 128-bit (4-word) block counts (8 bits each)
+ * Delivers branch-light O(1) rank1/rank0, O(log(n/512)) select1, and fast bitwise intersections.
+ */
+export class QuadRankBitVec {
+  constructor(numBits = 0, words = null) {
+    this.numBits = Math.max(0, Math.floor(Number(numBits) || 0));
+    this.numWords = (this.numBits + 31) >>> 5;
+    if (words instanceof Uint32Array) {
+      this.words = words.length === this.numWords ? words : words.slice(0, this.numWords);
+    } else if (Array.isArray(words)) {
+      this.words = new Uint32Array(this.numWords);
+      for (let i = 0; i < Math.min(this.numWords, words.length); i++) this.words[i] = words[i] >>> 0;
+    } else {
+      this.words = new Uint32Array(this.numWords);
+    }
+    const remBits = this.numBits & 31;
+    if (this.numWords > 0 && remBits !== 0) {
+      this.words[this.numWords - 1] &= ((1 << remBits) - 1) >>> 0;
+    }
+    this.numSuperblocks = Math.max(1, (this.numWords + 15) >>> 4);
+    this.superPrefix = new Uint32Array(this.numSuperblocks + 1);
+    this.quadHeaders = new Uint32Array(this.numSuperblocks);
+    this.totalOnes = 0;
+    this.rebuildDirectory();
+  }
+
+  rebuildDirectory() {
+    let total = 0;
+    for (let sb = 0; sb < this.numSuperblocks; sb++) {
+      this.superPrefix[sb] = total;
+      const wBase = sb << 4;
+      let qh = 0;
+      for (let q = 0; q < 4; q++) {
+        const qBase = wBase + (q << 2);
+        let qPop = 0;
+        const limit = Math.min(this.numWords, qBase + 4);
+        for (let wi = qBase; wi < limit; wi++) {
+          qPop += popcnt32Fast(this.words[wi]);
+        }
+        qh |= (qPop & 0xff) << (q << 3);
+        total += qPop;
+      }
+      this.quadHeaders[sb] = qh >>> 0;
+    }
+    this.superPrefix[this.numSuperblocks] = total;
+    this.totalOnes = total;
+    return this;
+  }
+
+  get popcount() {
+    return this.totalOnes;
+  }
+
+  test(idx) {
+    if (idx < 0 || idx >= this.numBits) return false;
+    return ((this.words[idx >>> 5] >>> (idx & 31)) & 1) !== 0;
+  }
+
+  /** Number of 1-bits strictly before `idx` (in `[0, idx)`). */
+  rank1(idx) {
+    if (idx <= 0) return 0;
+    if (idx >= this.numBits) return this.totalOnes;
+    const sb = idx >>> 9;
+    let sum = this.superPrefix[sb];
+    const q = (idx >>> 7) & 3;
+    const qh = this.quadHeaders[sb];
+    if (q >= 1) sum += qh & 0xff;
+    if (q >= 2) sum += (qh >>> 8) & 0xff;
+    if (q >= 3) sum += (qh >>> 16) & 0xff;
+    const qWordBase = (sb << 4) | (q << 2);
+    const targetWord = idx >>> 5;
+    for (let wi = qWordBase; wi < targetWord; wi++) {
+      sum += popcnt32Fast(this.words[wi]);
+    }
+    const bitOff = idx & 31;
+    if (bitOff > 0) {
+      const mask = (1 << bitOff) - 1;
+      sum += popcnt32Fast((this.words[targetWord] & mask) >>> 0);
+    }
+    return sum;
+  }
+
+  rank0(idx) {
+    const clamped = idx <= 0 ? 0 : idx >= this.numBits ? this.numBits : idx;
+    return clamped - this.rank1(clamped);
+  }
+
+  /** 0-indexed position of the `k`-th set bit (`0 <= k < popcount`). */
+  select1(k) {
+    const target = Math.floor(Number(k));
+    if (target < 0 || target >= this.totalOnes) return -1;
+    let lo = 0;
+    let hi = this.numSuperblocks - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      if (this.superPrefix[mid] <= target) lo = mid;
+      else hi = mid - 1;
+    }
+    const sb = lo;
+    let rem = target - this.superPrefix[sb];
+    const qh = this.quadHeaders[sb];
+    let q = 0;
+    for (; q < 3; q++) {
+      const qPop = (qh >>> (q << 3)) & 0xff;
+      if (rem < qPop) break;
+      rem -= qPop;
+    }
+    const wBase = (sb << 4) | (q << 2);
+    const wLimit = Math.min(this.numWords, wBase + 4);
+    for (let wi = wBase; wi < wLimit; wi++) {
+      const w = this.words[wi];
+      const pc = popcnt32Fast(w);
+      if (rem < pc) {
+        return (wi << 5) + selectInWord32(w, rem);
+      }
+      rem -= pc;
+    }
+    return -1;
+  }
+
+  countRange(lo, hi) {
+    if (hi <= lo) return 0;
+    return this.rank1(hi) - this.rank1(lo);
+  }
+
+  andWith(other) {
+    if (!other) return new QuadRankBitVec(this.numBits);
+    const n = Math.min(this.numBits, other.numBits);
+    const nw = (n + 31) >>> 5;
+    const out = new Uint32Array(nw);
+    for (let i = 0; i < nw; i++) out[i] = (this.words[i] & other.words[i]) >>> 0;
+    return new QuadRankBitVec(n, out);
+  }
+
+  andCount(other) {
+    if (!other) return 0;
+    const nw = Math.min(this.numWords, other.numWords);
+    let cnt = 0;
+    for (let i = 0; i < nw; i++) {
+      cnt += popcnt32Fast((this.words[i] & other.words[i]) >>> 0);
+    }
+    return cnt;
+  }
+
+  orWith(other) {
+    if (!other) return new QuadRankBitVec(this.numBits, this.words.slice());
+    const n = Math.max(this.numBits, other.numBits);
+    const nw = (n + 31) >>> 5;
+    const out = new Uint32Array(nw);
+    for (let i = 0; i < this.numWords; i++) out[i] = this.words[i];
+    for (let i = 0; i < other.numWords; i++) out[i] = (out[i] | other.words[i]) >>> 0;
+    return new QuadRankBitVec(n, out);
+  }
+
+  orInPlace(other) {
+    if (!other) return this;
+    const nw = Math.min(this.numWords, other.numWords);
+    for (let i = 0; i < nw; i++) this.words[i] = (this.words[i] | other.words[i]) >>> 0;
+    return this.rebuildDirectory();
+  }
+
+  andInPlace(other) {
+    if (!other) return this;
+    const nw = Math.min(this.numWords, other.numWords);
+    for (let i = 0; i < nw; i++) this.words[i] = (this.words[i] & other.words[i]) >>> 0;
+    for (let i = nw; i < this.numWords; i++) this.words[i] = 0;
+    return this.rebuildDirectory();
+  }
+
+  forEachSetBit(fn) {
+    for (let wi = 0; wi < this.numWords; wi++) {
+      let w = this.words[wi];
+      if (w === 0) continue;
+      const base = wi << 5;
+      while (w !== 0) {
+        const lsb = (w & -w) >>> 0;
+        const idx = base + (31 - Math.clz32(lsb));
+        if (idx < this.numBits) fn(idx);
+        w = (w ^ lsb) >>> 0;
+      }
+    }
+  }
+
+  toIndices() {
+    const out = new Array(this.totalOnes);
+    let p = 0;
+    for (let wi = 0; wi < this.numWords; wi++) {
+      let w = this.words[wi];
+      if (w === 0) continue;
+      const base = wi << 5;
+      while (w !== 0) {
+        const lsb = (w & -w) >>> 0;
+        const idx = base + (31 - Math.clz32(lsb));
+        if (idx < this.numBits) out[p++] = idx;
+        w = (w ^ lsb) >>> 0;
+      }
+    }
+    if (p < out.length) out.length = p;
+    return out;
+  }
+
+  static fromIndices(numBits, indices) {
+    const n = Math.max(0, Math.floor(Number(numBits) || 0));
+    const words = new Uint32Array((n + 31) >>> 5);
+    if (indices) {
+      for (const rawIdx of indices) {
+        const idx = rawIdx | 0;
+        if (idx >= 0 && idx < n) {
+          words[idx >>> 5] |= 1 << (idx & 31);
+        }
+      }
+    }
+    return new QuadRankBitVec(n, words);
+  }
+
+  static fromWords(numBits, words) {
+    return new QuadRankBitVec(numBits, words);
+  }
+
+  static allOnes(numBits) {
+    const n = Math.max(0, Math.floor(Number(numBits) || 0));
+    const nw = (n + 31) >>> 5;
+    const words = new Uint32Array(nw);
+    words.fill(0xffffffff);
+    const rem = n & 31;
+    if (nw > 0 && rem !== 0) words[nw - 1] = ((1 << rem) - 1) >>> 0;
+    return new QuadRankBitVec(n, words);
+  }
+
+  encodeB64() {
+    const hdr = [];
+    writeVarUint(hdr, this.numBits);
+    const wordBytes = new Uint8Array(this.words.buffer, this.words.byteOffset, this.numWords * 4);
+    const packed = new Uint8Array(hdr.length + wordBytes.length);
+    packed.set(hdr, 0);
+    packed.set(wordBytes, hdr.length);
+    return bytesToBase64(packed);
+  }
+
+  static decodeB64(b64) {
+    const raw = base64ToBytes(b64);
+    const st = { pos: 0 };
+    const n = readVarUint(raw, st);
+    const nw = (n + 31) >>> 5;
+    const words = new Uint32Array(nw);
+    const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    for (let i = 0; i < nw && st.pos + i * 4 + 4 <= raw.length; i++) {
+      words[i] = dv.getUint32(st.pos + i * 4, true);
+    }
+    return new QuadRankBitVec(n, words);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// RRRBitVec (15-bit binomial block succinct bit vector + superblocks)
+// ---------------------------------------------------------------------------
+
+const RRR_BLOCK_SIZE = 15;
+const RRR_SUPER_BLOCKS = 16;
+
+const RRR_BINOM = (() => {
+  const tri = Array.from({ length: 16 }, () => new Uint16Array(16));
+  for (let n = 0; n <= 15; n++) {
+    tri[n][0] = 1;
+    for (let k = 1; k <= n; k++) {
+      tri[n][k] = tri[n - 1][k - 1] + tri[n - 1][k];
+    }
+  }
+  return tri;
+})();
+
+const RRR_CLASS_OFFSET_BITS = (() => {
+  const bits = new Uint8Array(16);
+  for (let c = 0; c <= 15; c++) {
+    const comb = RRR_BINOM[15][c];
+    bits[c] = comb <= 1 ? 0 : 32 - Math.clz32(comb - 1);
+  }
+  return bits;
+})();
+
+function encodeRRRBlock15(blockVal) {
+  const v = blockVal & 0x7fff;
+  const c = popcnt32Fast(v);
+  if (c === 0 || c === 15) return { c, o: 0 };
+  let o = 0;
+  let rem = c;
+  for (let i = 14; i >= 0 && rem > 0; i--) {
+    if ((v >>> i) & 1) {
+      o += RRR_BINOM[i][rem];
+      rem--;
+    }
+  }
+  return { c, o };
+}
+
+function decodeRRRBlock15(c, o) {
+  if (c <= 0) return 0;
+  if (c >= 15) return 0x7fff;
+  let v = 0;
+  let rem = c;
+  let rank = o;
+  for (let i = 14; i >= 0 && rem > 0; i--) {
+    const comb = RRR_BINOM[i][rem];
+    if (rank >= comb) {
+      v |= 1 << i;
+      rank -= comb;
+      rem--;
+    }
+  }
+  return v;
+}
+
+function readBitsLE(bytes, bitPos, count) {
+  if (count <= 0) return 0;
+  let byteIdx = bitPos >>> 3;
+  let bitOff = bitPos & 7;
+  let acc = 0;
+  let shift = 0;
+  let rem = count;
+  while (rem > 0 && byteIdx < bytes.length) {
+    const take = Math.min(rem, 8 - bitOff);
+    const mask = (1 << take) - 1;
+    acc |= ((bytes[byteIdx] >>> bitOff) & mask) << shift;
+    shift += take;
+    rem -= take;
+    byteIdx++;
+    bitOff = 0;
+  }
+  return acc;
+}
+
+function getBlock15FromWords(words, blockIdx, numBits) {
+  const startBit = blockIdx * RRR_BLOCK_SIZE;
+  if (startBit >= numBits) return 0;
+  const wi = startBit >>> 5;
+  const bo = startBit & 31;
+  let val = (words[wi] || 0) >>> bo;
+  if (bo > 17 && wi + 1 < words.length) {
+    val |= (words[wi + 1] || 0) << (32 - bo);
+  }
+  const remBits = Math.min(RRR_BLOCK_SIZE, numBits - startBit);
+  return val & ((1 << remBits) - 1);
+}
+
+/**
+ * Encode raw 15-bit RRR `(class, offset)` bitstream (no header) for compact FLIX01 postings.
+ */
+export function encodeRRRStreamBytes(numBits, words) {
+  const n = Math.max(0, Math.floor(Number(numBits) || 0));
+  if (n === 0) return new Uint8Array(0);
+  const numBlocks = Math.ceil(n / RRR_BLOCK_SIZE);
+  const out = [];
+  let bitBuf = 0;
+  let bitCnt = 0;
+  const pushBits = (val, nBits) => {
+    if (nBits <= 0) return;
+    bitBuf |= (val & ((1 << nBits) - 1)) << bitCnt;
+    bitCnt += nBits;
+    while (bitCnt >= 8) {
+      out.push(bitBuf & 0xff);
+      bitBuf >>>= 8;
+      bitCnt -= 8;
+    }
+  };
+  for (let b = 0; b < numBlocks; b++) {
+    const rawBlock = getBlock15FromWords(words, b, n);
+    const { c, o } = encodeRRRBlock15(rawBlock);
+    pushBits(c, 4);
+    const oBits = RRR_CLASS_OFFSET_BITS[c];
+    if (oBits > 0) pushBits(o, oBits);
+  }
+  if (bitCnt > 0) out.push(bitBuf & 0xff);
+  return new Uint8Array(out);
+}
+
+export function decodeRRRStreamToWords(numBits, bytes, byteStart = 0, byteEnd = -1) {
+  const n = Math.max(0, Math.floor(Number(numBits) || 0));
+  const nw = (n + 31) >>> 5;
+  const words = new Uint32Array(nw);
+  if (n === 0) return words;
+  const end = byteEnd > 0 ? Math.min(bytes.length, byteEnd) : bytes.length;
+  const slice = byteStart === 0 && end === bytes.length ? bytes : bytes.subarray(byteStart, end);
+  const numBlocks = Math.ceil(n / RRR_BLOCK_SIZE);
+  let bitPos = 0;
+  for (let b = 0; b < numBlocks; b++) {
+    const c = readBitsLE(slice, bitPos, 4);
+    bitPos += 4;
+    const oBits = RRR_CLASS_OFFSET_BITS[c];
+    const o = oBits > 0 ? readBitsLE(slice, bitPos, oBits) : 0;
+    bitPos += oBits;
+    if (c === 0) continue;
+    const bVal = decodeRRRBlock15(c, o);
+    const startBit = b * RRR_BLOCK_SIZE;
+    const wi = startBit >>> 5;
+    const bo = startBit & 31;
+    words[wi] = (words[wi] | (bVal << bo)) >>> 0;
+    if (bo > 17 && wi + 1 < nw) {
+      words[wi + 1] = (words[wi + 1] | (bVal >>> (32 - bo))) >>> 0;
+    }
+  }
+  const rem = n & 31;
+  if (nw > 0 && rem !== 0) words[nw - 1] &= ((1 << rem) - 1) >>> 0;
+  return words;
+}
+
+/**
+ * RRRBitVec (May 2026 Engineering Practical Succinct Bit Vectors):
+ * Compresses sparse/clustered bitmaps using 15-bit binomial blocks `(class c, offset o)`
+ * with superblock checkpoints (`S = 16` blocks) for direct compressed `test`, `rank1`, and `select1`.
+ */
+export class RRRBitVec {
+  constructor(numBits, streamBytes, superPop = null, superBitPos = null, totalOnes = -1) {
+    this.numBits = Math.max(0, Math.floor(Number(numBits) || 0));
+    this.numBlocks = Math.ceil(this.numBits / RRR_BLOCK_SIZE);
+    this.stream = streamBytes instanceof Uint8Array ? streamBytes : new Uint8Array(streamBytes || 0);
+    this.numSuperblocks = Math.max(1, Math.ceil(this.numBlocks / RRR_SUPER_BLOCKS));
+    if (superPop && superBitPos && totalOnes >= 0) {
+      this.superPop = superPop;
+      this.superBitPos = superBitPos;
+      this.totalOnes = totalOnes;
+    } else {
+      this.superPop = new Uint32Array(this.numSuperblocks + 1);
+      this.superBitPos = new Uint32Array(this.numSuperblocks + 1);
+      let pop = 0;
+      let bitPos = 0;
+      for (let b = 0; b < this.numBlocks; b++) {
+        if (b % RRR_SUPER_BLOCKS === 0) {
+          const sb = (b / RRR_SUPER_BLOCKS) | 0;
+          this.superPop[sb] = pop;
+          this.superBitPos[sb] = bitPos;
+        }
+        const c = readBitsLE(this.stream, bitPos, 4);
+        bitPos += 4 + RRR_CLASS_OFFSET_BITS[c];
+        pop += c;
+      }
+      this.superPop[this.numSuperblocks] = pop;
+      this.superBitPos[this.numSuperblocks] = bitPos;
+      this.totalOnes = pop;
+    }
+  }
+
+  get popcount() {
+    return this.totalOnes;
+  }
+
+  get byteLength() {
+    return this.stream.byteLength;
+  }
+
+  test(idx) {
+    if (idx < 0 || idx >= this.numBits) return false;
+    const bIdx = Math.floor(idx / RRR_BLOCK_SIZE);
+    const sb = Math.floor(bIdx / RRR_SUPER_BLOCKS);
+    let bitPos = this.superBitPos[sb];
+    const bStart = sb * RRR_SUPER_BLOCKS;
+    for (let b = bStart; b < bIdx; b++) {
+      const c = readBitsLE(this.stream, bitPos, 4);
+      bitPos += 4 + RRR_CLASS_OFFSET_BITS[c];
+    }
+    const c = readBitsLE(this.stream, bitPos, 4);
+    if (c === 0) return false;
+    if (c === 15) return true;
+    const oBits = RRR_CLASS_OFFSET_BITS[c];
+    const o = oBits > 0 ? readBitsLE(this.stream, bitPos + 4, oBits) : 0;
+    const bVal = decodeRRRBlock15(c, o);
+    const inBlock = idx - bIdx * RRR_BLOCK_SIZE;
+    return ((bVal >>> inBlock) & 1) !== 0;
+  }
+
+  rank1(idx) {
+    if (idx <= 0) return 0;
+    if (idx >= this.numBits) return this.totalOnes;
+    const bIdx = Math.floor(idx / RRR_BLOCK_SIZE);
+    const sb = Math.floor(bIdx / RRR_SUPER_BLOCKS);
+    let sum = this.superPop[sb];
+    let bitPos = this.superBitPos[sb];
+    const bStart = sb * RRR_SUPER_BLOCKS;
+    for (let b = bStart; b < bIdx; b++) {
+      const c = readBitsLE(this.stream, bitPos, 4);
+      sum += c;
+      bitPos += 4 + RRR_CLASS_OFFSET_BITS[c];
+    }
+    const inBlock = idx - bIdx * RRR_BLOCK_SIZE;
+    if (inBlock > 0) {
+      const c = readBitsLE(this.stream, bitPos, 4);
+      if (c === 15) {
+        sum += inBlock;
+      } else if (c > 0) {
+        const oBits = RRR_CLASS_OFFSET_BITS[c];
+        const o = oBits > 0 ? readBitsLE(this.stream, bitPos + 4, oBits) : 0;
+        const bVal = decodeRRRBlock15(c, o);
+        sum += popcnt32Fast(bVal & ((1 << inBlock) - 1));
+      }
+    }
+    return sum;
+  }
+
+  rank0(idx) {
+    const clamped = idx <= 0 ? 0 : idx >= this.numBits ? this.numBits : idx;
+    return clamped - this.rank1(clamped);
+  }
+
+  select1(k) {
+    const target = Math.floor(Number(k));
+    if (target < 0 || target >= this.totalOnes) return -1;
+    let lo = 0;
+    let hi = this.numSuperblocks - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      if (this.superPop[mid] <= target) lo = mid;
+      else hi = mid - 1;
+    }
+    const sb = lo;
+    let rem = target - this.superPop[sb];
+    let bitPos = this.superBitPos[sb];
+    const bStart = sb * RRR_SUPER_BLOCKS;
+    const bEnd = Math.min(this.numBlocks, bStart + RRR_SUPER_BLOCKS);
+    for (let b = bStart; b < bEnd; b++) {
+      const c = readBitsLE(this.stream, bitPos, 4);
+      const oBits = RRR_CLASS_OFFSET_BITS[c];
+      if (rem < c) {
+        const o = oBits > 0 ? readBitsLE(this.stream, bitPos + 4, oBits) : 0;
+        const bVal = decodeRRRBlock15(c, o);
+        return b * RRR_BLOCK_SIZE + selectInWord32(bVal, rem);
+      }
+      rem -= c;
+      bitPos += 4 + oBits;
+    }
+    return -1;
+  }
+
+  toQuadRankBitVec() {
+    const words = decodeRRRStreamToWords(this.numBits, this.stream);
+    return new QuadRankBitVec(this.numBits, words);
+  }
+
+  toIndices() {
+    const out = new Array(this.totalOnes);
+    let p = 0;
+    let bitPos = 0;
+    for (let b = 0; b < this.numBlocks; b++) {
+      const c = readBitsLE(this.stream, bitPos, 4);
+      bitPos += 4;
+      const oBits = RRR_CLASS_OFFSET_BITS[c];
+      if (c > 0) {
+        const o = oBits > 0 ? readBitsLE(this.stream, bitPos, oBits) : 0;
+        let bVal = decodeRRRBlock15(c, o);
+        const base = b * RRR_BLOCK_SIZE;
+        while (bVal !== 0) {
+          const lsb = bVal & -bVal;
+          const idx = base + (31 - Math.clz32(lsb));
+          if (idx < this.numBits) out[p++] = idx;
+          bVal ^= lsb;
+        }
+      }
+      bitPos += oBits;
+    }
+    if (p < out.length) out.length = p;
+    return out;
+  }
+
+  static fromWords(numBits, words) {
+    const stream = encodeRRRStreamBytes(numBits, words);
+    return new RRRBitVec(numBits, stream);
+  }
+
+  static fromIndices(numBits, indices) {
+    const n = Math.max(0, Math.floor(Number(numBits) || 0));
+    const words = new Uint32Array((n + 31) >>> 5);
+    if (indices) {
+      for (const rawIdx of indices) {
+        const idx = rawIdx | 0;
+        if (idx >= 0 && idx < n) words[idx >>> 5] |= 1 << (idx & 31);
+      }
+    }
+    return RRRBitVec.fromWords(n, words);
+  }
+
+  encodeBytes() {
+    const out = [];
+    writeVarUint(out, this.numBits);
+    const outBuf = new Uint8Array(out.length + this.stream.length);
+    outBuf.set(out, 0);
+    outBuf.set(this.stream, out.length);
+    return outBuf;
+  }
+
+  encodeB64() {
+    return bytesToBase64(this.encodeBytes());
+  }
+
+  static decodeBytes(bytes, offset = 0, byteEnd = -1) {
+    const end = byteEnd > 0 ? Math.min(bytes.length, byteEnd) : bytes.length;
+    const slice = offset === 0 && end === bytes.length ? bytes : bytes.subarray(offset, end);
+    const st = { pos: 0 };
+    const n = readVarUint(slice, st);
+    const stream = slice.slice(st.pos);
+    return new RRRBitVec(n, stream);
+  }
+
+  static decodeB64(b64) {
+    return RRRBitVec.decodeBytes(base64ToBytes(b64));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// FliX Flipped Shard Index (FLIX01): blocked front-coded vocab + RRRBitVec
+// ---------------------------------------------------------------------------
+
+const FLIX_MAGIC = [0x46, 0x4c, 0x49, 0x58, 0x30, 0x31, 0x00, 0x00]; // "FLIX01\0\0"
+const FLIX_BUCKET_SIZE = 16;
+const FLIX_TEXT_ENCODER = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+const FLIX_TEXT_DECODER = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
+
+function utf8EncodeStr(str) {
+  if (FLIX_TEXT_ENCODER) return FLIX_TEXT_ENCODER.encode(str);
+  const buf = Buffer.from(str, "utf8");
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+}
+
+function utf8DecodeSlice(bytes, start, end) {
+  const sub = bytes.subarray(start, end);
+  if (FLIX_TEXT_DECODER) return FLIX_TEXT_DECODER.decode(sub);
+  return Buffer.from(sub.buffer, sub.byteOffset, sub.byteLength).toString("utf8");
+}
+
+function encodeFlixBinaryV1(numDocs, sortedTerms, postingWordsByTerm) {
+  const nTerms = sortedTerms.length;
+  const bSize = FLIX_BUCKET_SIZE;
+  const nBuckets = nTerms > 0 ? Math.ceil(nTerms / bSize) : 0;
+  const headerLen = 20 + nBuckets * 4;
+  const bucketOffsets = new Uint32Array(nBuckets);
+  const body = [];
+
+  for (let b = 0; b < nBuckets; b++) {
+    bucketOffsets[b] = headerLen + body.length;
+    const tStart = b * bSize;
+    const tEnd = Math.min(nTerms, tStart + bSize);
+    let prevBytes = new Uint8Array(0);
+    for (let ti = tStart; ti < tEnd; ti++) {
+      const term = sortedTerms[ti];
+      const curBytes = utf8EncodeStr(term);
+      let lcp = 0;
+      if (ti > tStart) {
+        const lim = Math.min(255, prevBytes.length, curBytes.length);
+        while (lcp < lim && prevBytes[lcp] === curBytes[lcp]) lcp++;
+      }
+      const sufLen = curBytes.length - lcp;
+      body.push(lcp & 0xff);
+      writeVarUint(body, sufLen);
+      for (let i = lcp; i < curBytes.length; i++) body.push(curBytes[i]);
+      const postBytes = encodeRRRStreamBytes(numDocs, postingWordsByTerm.get(term));
+      writeVarUint(body, postBytes.length);
+      for (let i = 0; i < postBytes.length; i++) body.push(postBytes[i]);
+      prevBytes = curBytes;
+    }
+  }
+
+  const out = new Uint8Array(headerLen + body.length);
+  for (let i = 0; i < FLIX_MAGIC.length; i++) out[i] = FLIX_MAGIC[i];
+  const dv = new DataView(out.buffer);
+  dv.setUint32(8, numDocs >>> 0, true);
+  dv.setUint32(12, nTerms >>> 0, true);
+  dv.setUint16(16, bSize, true);
+  dv.setUint16(18, nBuckets, true);
+  for (let b = 0; b < nBuckets; b++) {
+    dv.setUint32(20 + b * 4, bucketOffsets[b], true);
+  }
+  out.set(body, headerLen);
+  return out;
+}
+
+class FlixRuntimeIndex {
+  constructor(flixObj) {
+    this.numDocs = Math.max(0, Number(flixObj?.n) || 0);
+    this.avgDocLen = Number(flixObj?.avg_dl) || 280;
+    this.docLens = Array.isArray(flixObj?.dl) ? flixObj.dl : [];
+    this.fullVocab = flixObj?.full_vocab !== false;
+
+    this.predMasks = new Map();
+    const rawPred = flixObj?.pred || {};
+    for (const [key, b64] of Object.entries(rawPred)) {
+      if (typeof b64 === "string" && b64) {
+        try {
+          this.predMasks.set(key, RRRBitVec.decodeB64(b64).toQuadRankBitVec());
+        } catch {}
+      }
+    }
+
+    this.vbin = flixObj?.vbin ? base64ToBytes(flixObj.vbin) : new Uint8Array(0);
+    this.numTerms = 0;
+    this.bucketSize = FLIX_BUCKET_SIZE;
+    this.numBuckets = 0;
+    this.bucketOffsets = new Uint32Array(0);
+    this.bucketHeads = [];
+    this.decodedBuckets = [];
+    this.allVocab = null;
+
+    if (this.vbin.byteLength >= 20) {
+      let magicOk = true;
+      for (let i = 0; i < FLIX_MAGIC.length; i++) {
+        if (this.vbin[i] !== FLIX_MAGIC[i]) {
+          magicOk = false;
+          break;
+        }
+      }
+      if (magicOk) {
+        const dv = new DataView(this.vbin.buffer, this.vbin.byteOffset, this.vbin.byteLength);
+        this.numDocs = dv.getUint32(8, true) || this.numDocs;
+        this.numTerms = dv.getUint32(12, true);
+        this.bucketSize = Math.max(1, dv.getUint16(16, true));
+        this.numBuckets = dv.getUint16(18, true);
+        if (20 + this.numBuckets * 4 <= this.vbin.byteLength) {
+          this.bucketOffsets = new Uint32Array(this.numBuckets);
+          for (let b = 0; b < this.numBuckets; b++) {
+            this.bucketOffsets[b] = dv.getUint32(20 + b * 4, true);
+          }
+          this.bucketHeads = new Array(this.numBuckets);
+          this.decodedBuckets = new Array(this.numBuckets);
+        }
+      }
+    }
+  }
+
+  getBucketHead(bIdx) {
+    if (bIdx < 0 || bIdx >= this.numBuckets) return "";
+    if (this.bucketHeads[bIdx] !== undefined) return this.bucketHeads[bIdx];
+    const st = { pos: this.bucketOffsets[bIdx] };
+    st.pos++; // lcp === 0 for bucket head
+    const sufLen = readVarUint(this.vbin, st);
+    const head = utf8DecodeSlice(this.vbin, st.pos, st.pos + sufLen);
+    this.bucketHeads[bIdx] = head;
+    return head;
+  }
+
+  decodeBucket(bIdx) {
+    if (bIdx < 0 || bIdx >= this.numBuckets) return [];
+    if (this.decodedBuckets[bIdx]) return this.decodedBuckets[bIdx];
+    const startOff = this.bucketOffsets[bIdx];
+    const endOff = bIdx + 1 < this.numBuckets ? this.bucketOffsets[bIdx + 1] : this.vbin.byteLength;
+    const st = { pos: startOff };
+    let prevBytes = new Uint8Array(0);
+    const entries = [];
+    while (st.pos < endOff) {
+      const lcp = this.vbin[st.pos++];
+      const sufLen = readVarUint(this.vbin, st);
+      const curBytes = new Uint8Array(lcp + sufLen);
+      if (lcp > 0) curBytes.set(prevBytes.subarray(0, lcp), 0);
+      curBytes.set(this.vbin.subarray(st.pos, st.pos + sufLen), lcp);
+      st.pos += sufLen;
+      const term = FLIX_TEXT_DECODER
+        ? FLIX_TEXT_DECODER.decode(curBytes)
+        : Buffer.from(curBytes.buffer, curBytes.byteOffset, curBytes.byteLength).toString("utf8");
+      prevBytes = curBytes;
+      const postLen = readVarUint(this.vbin, st);
+      const postStart = st.pos;
+      const postEnd = postStart + postLen;
+      st.pos = postEnd;
+      entries.push({ term, postStart, postEnd, words: null });
+    }
+    this.decodedBuckets[bIdx] = entries;
+    return entries;
+  }
+
+  findBucketForKey(target) {
+    if (this.numBuckets === 0) return -1;
+    let lo = 0;
+    let hi = this.numBuckets - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      if (this.getBucketHead(mid) <= target) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+
+  getPostingWords(entry) {
+    if (!entry) return null;
+    if (!entry.words) {
+      entry.words = decodeRRRStreamToWords(this.numDocs, this.vbin, entry.postStart, entry.postEnd);
+    }
+    return entry.words;
+  }
+
+  lookupExactWords(term) {
+    if (!term || this.numBuckets === 0) return null;
+    const bIdx = this.findBucketForKey(term);
+    if (bIdx < 0) return null;
+    const bucket = this.decodeBucket(bIdx);
+    let lo = 0;
+    let hi = bucket.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const mt = bucket[mid].term;
+      if (mt === term) return this.getPostingWords(bucket[mid]);
+      if (mt < term) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return null;
+  }
+
+  collectPrefixWords(prefix, outWords, maxTermLen = Infinity, minTermLen = 3) {
+    if (!prefix || this.numBuckets === 0) return false;
+    let bIdx = this.findBucketForKey(prefix);
+    if (bIdx < 0) bIdx = 0;
+    let matchedAny = false;
+    for (let b = bIdx; b < this.numBuckets; b++) {
+      if (b > bIdx && this.getBucketHead(b) > `${prefix}\uffff`) break;
+      const bucket = this.decodeBucket(b);
+      let pastPrefix = false;
+      for (let i = 0; i < bucket.length; i++) {
+        const e = bucket[i];
+        if (e.term < prefix) continue;
+        if (!e.term.startsWith(prefix)) {
+          pastPrefix = true;
+          break;
+        }
+        if (e.term.length >= minTermLen && e.term.length <= maxTermLen) {
+          matchedAny = true;
+          const pw = this.getPostingWords(e);
+          for (let wi = 0; wi < pw.length; wi++) outWords[wi] = (outWords[wi] | pw[wi]) >>> 0;
+        }
+      }
+      if (pastPrefix) break;
+    }
+    return matchedAny;
+  }
+
+  ensureAllVocab() {
+    if (this.allVocab) return this.allVocab;
+    const vocab = [];
+    for (let b = 0; b < this.numBuckets; b++) {
+      const bucket = this.decodeBucket(b);
+      for (let i = 0; i < bucket.length; i++) {
+        vocab.push(bucket[i]);
+      }
+    }
+    this.allVocab = vocab;
+    return vocab;
+  }
+
+  collectSubstringOrFuzzyWords(tok, outWords, { allowSubstring = false, maxEditDist = 0, minTermLen = 3 } = {}) {
+    const vocab = this.ensureAllVocab();
+    const tLen = tok.length;
+    for (let i = 0; i < vocab.length; i++) {
+      const e = vocab[i];
+      const w = e.term;
+      if (w.length < minTermLen) continue;
+      let hit = false;
+      if (allowSubstring && w.includes(tok)) {
+        hit = true;
+      } else if (maxEditDist > 0 && Math.abs(w.length - tLen) <= maxEditDist && editDistLE(tok, w, maxEditDist)) {
+        hit = true;
+      }
+      if (hit) {
+        const pw = this.getPostingWords(e);
+        for (let wi = 0; wi < pw.length; wi++) outWords[wi] = (outWords[wi] | pw[wi]) >>> 0;
+      }
+    }
+  }
+}
+
+export function buildFlixShardIndex(shardData) {
+  const items = Array.isArray(shardData?.items) ? shardData.items : [];
+  const n = items.length;
+  const docLens = new Array(n);
+  let sumDl = 0;
+  const termSets = new Map();
+  const predSets = new Map();
+
+  const addPred = (key, idx) => {
+    let arr = predSets.get(key);
+    if (!arr) {
+      arr = [];
+      predSets.set(key, arr);
+    }
+    arr.push(idx);
+  };
+
+  for (let i = 0; i < n; i++) {
+    const it = items[i] || {};
+    const bm = prepItemBm25(it);
+    docLens[i] = bm.docLen;
+    sumDl += bm.docLen;
+
+    const allDocTerms = new Set([...bm.titleWords, ...bm.qWords, ...bm.metaWords, ...bm.bodyWords]);
+    for (const tok of allDocTerms) {
+      if (!tok) continue;
+      let arr = termSets.get(tok);
+      if (!arr) {
+        arr = [];
+        termSets.set(tok, arr);
+      }
+      arr.push(i);
+    }
+
+    const subj = String(it.subject || "").trim().toLowerCase();
+    const srcSubj = String(it.source_subject || "").trim().toLowerCase();
+    if (subj) addPred(`s:${subj}`, i);
+    if (srcSubj) addPred(`ss:${srcSubj}`, i);
+    if (subj === "miscellaneous" || (subj === "distilled" && srcSubj === "miscellaneous")) {
+      addPred("misc_eff", i);
+    }
+    if (it.outcome) addPred(`o:${String(it.outcome).trim().toLowerCase()}`, i);
+    if (it.kind) addPred(`k:${String(it.kind).trim().toLowerCase()}`, i);
+    if (it.is_kb_pattern) addPred("pat", i);
+    const hier = inferItemHierarchyProfile(it);
+    if (hier?.granularity) addPred(`g:${hier.granularity}`, i);
+  }
+
+  const nw = (n + 31) >>> 5;
+  const sortedTerms = Array.from(termSets.keys()).sort();
+  const postingWordsByTerm = new Map();
+  for (const term of sortedTerms) {
+    const words = new Uint32Array(nw);
+    for (const idx of termSets.get(term)) {
+      words[idx >>> 5] |= 1 << (idx & 31);
+    }
+    postingWordsByTerm.set(term, words);
+  }
+
+  const predObj = {};
+  for (const [k, idxs] of predSets.entries()) {
+    predObj[k] = RRRBitVec.fromIndices(n, idxs).encodeB64();
+  }
+
+  const vbinBytes = encodeFlixBinaryV1(n, sortedTerms, postingWordsByTerm);
+  const flix = {
+    v: 1,
+    n,
+    avg_dl: n > 0 ? Number((sumDl / n).toFixed(2)) : 280,
+    dl: docLens,
+    full_vocab: true,
+    pred: predObj,
+    vbin: bytesToBase64(vbinBytes),
+  };
+  if (shardData && typeof shardData === "object") {
+    shardData._flix = flix;
+    Object.defineProperty(shardData, "_flixRuntime", {
+      value: new FlixRuntimeIndex(flix),
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return flix;
+}
+
+export function getFlixRuntime(shardData) {
+  if (!shardData || !shardData._flix) return null;
+  if (!shardData._flixRuntime) {
+    const rt = new FlixRuntimeIndex(shardData._flix);
+    Object.defineProperty(shardData, "_flixRuntime", {
+      value: rt,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return shardData._flixRuntime;
+}
+
+/**
+ * Query a shard's FliX flipped index (`_flix`) in O(log(V/B)) bucket binary search
+ * + QuadRankBitVec / RRRBitVec bitwise operations.
+ */
+export function queryFlixShard(shardData, {
+  qTokObj = { origTokens: [], synTokens: [], allTokens: [] },
+  rawQ = "",
+  predicates = null,
+  subjectSpec = null,
+  includeMisc = true,
+  extraTokens = [],
+} = {}) {
+  const rt = getFlixRuntime(shardData);
+  if (!rt) return null;
+  const n = rt.numDocs;
+  const nw = (n + 31) >>> 5;
+
+  // 1. Exact subject + misc exclusion bitmask matching itemMatchesSubjectPredicate
+  let subjectMask = QuadRankBitVec.allOnes(n);
+  const effSubjSpec = subjectSpec || predicates?.subjectSpec || null;
+  const effIncludeMisc = predicates?.includeMisc !== undefined ? Boolean(predicates.includeMisc) : Boolean(includeMisc);
+  if (!effIncludeMisc || effSubjSpec?.mode === "all-study") {
+    const miscMask = rt.predMasks.get("misc_eff") || rt.predMasks.get("s:miscellaneous");
+    if (miscMask) {
+      const nonMiscWords = new Uint32Array(nw);
+      for (let i = 0; i < nw; i++) nonMiscWords[i] = (~miscMask.words[i]) >>> 0;
+      subjectMask = subjectMask.andWith(new QuadRankBitVec(n, nonMiscWords));
+    }
+  }
+  if (effSubjSpec && effSubjSpec.mode !== "all" && effSubjSpec.mode !== "all-study" && effSubjSpec.subjects?.size > 0) {
+    let subUnion = new QuadRankBitVec(n);
+    for (const rawSub of effSubjSpec.subjects) {
+      const sub = String(rawSub || "").trim().toLowerCase();
+      const sMask = rt.predMasks.get(`s:${sub}`);
+      const ssMask = rt.predMasks.get(`ss:${sub}`);
+      if (sMask) subUnion.orInPlace(sMask);
+      if (ssMask) subUnion.orInPlace(ssMask);
+    }
+    subjectMask = subjectMask.andWith(subUnion);
+  }
+
+  // Optional outcome mask (exposed in predMask while preserving Stage-2 outcome telemetry)
+  let outcomeMask = QuadRankBitVec.allOnes(n);
+  const outcomeTargets = predicates?.outcomeSet;
+  if (outcomeTargets instanceof Set && outcomeTargets.size > 0) {
+    let outUnion = new QuadRankBitVec(n);
+    for (const oc of outcomeTargets) {
+      const om = rt.predMasks.get(`o:${String(oc).trim().toLowerCase()}`);
+      if (om) outUnion.orInPlace(om);
+    }
+    outcomeMask = outUnion;
+  }
+  const predMask = subjectMask.andWith(outcomeMask);
+
+  const origTokens = qTokObj?.origTokens || [];
+  const synTokens = qTokObj?.synTokens || [];
+  const dfWordsByTok = new Map();
+
+  // 2. Empty query or partial vocab skips lexical pruning safely
+  if ((!origTokens.length && !extraTokens?.length) || !rt.fullVocab) {
+    return {
+      subjectMask,
+      outcomeMask,
+      predMask,
+      lexMatchMask: subjectMask,
+      docLens: rt.docLens,
+      avgDocLen: rt.avgDocLen,
+      dfWordsByTok,
+      termMaskForToken: t => {
+        const w = rt.lookupExactWords(t);
+        return w ? new QuadRankBitVec(n, w) : null;
+      },
+      stats: { flixUsed: true, vocabTerms: rt.numTerms, vbinBytes: rt.vbin.byteLength },
+    };
+  }
+
+  // 3. Inverted term union (exact, stem/prefix binary search, long substring, fuzzy edit-distance)
+  const lexWords = new Uint32Array(nw);
+  const processToken = (t, allowPrefixAndFuzzy) => {
+    if (!t) return;
+    const exactW = rt.lookupExactWords(t);
+    if (exactW) {
+      dfWordsByTok.set(t, exactW);
+      for (let wi = 0; wi < nw; wi++) lexWords[wi] = (lexWords[wi] | exactW[wi]) >>> 0;
+    }
+    if (!allowPrefixAndFuzzy || t.length < 4) return;
+    const maxLen = t.length === 4 ? 8 : Infinity;
+    rt.collectPrefixWords(t, lexWords, maxLen, 3);
+    const tRoot = simpleStem(t);
+    if (t.length >= 5 && tRoot.length >= 4 && tRoot !== t) {
+      rt.collectPrefixWords(tRoot, lexWords, Infinity, 3);
+    }
+    if (t.length >= 6) {
+      rt.collectSubstringOrFuzzyWords(t, lexWords, { allowSubstring: true, maxEditDist: 0, minTermLen: 3 });
+    }
+    if (t.length >= 5) {
+      const maxD = t.length >= 7 ? 2 : 1;
+      rt.collectSubstringOrFuzzyWords(t, lexWords, { allowSubstring: false, maxEditDist: maxD, minTermLen: 3 });
+    }
+  };
+
+  for (const t of origTokens) processToken(t, true);
+  for (const st of synTokens) processToken(st, true);
+
+  const rawClean = String(rawQ || "").trim().toLowerCase();
+  if (rawClean.length >= 4 && rawClean.length < 6 && !/\s/.test(rawClean)) {
+    rt.collectSubstringOrFuzzyWords(rawClean, lexWords, { allowSubstring: true, maxEditDist: 0, minTermLen: 3 });
+  }
+
+  for (const bt of extraTokens || []) {
+    if (!bt) continue;
+    processToken(bt, false);
+    if (bt.includes("-") || bt.includes("_")) {
+      for (const sp of bt.split(/[_\-]+/)) {
+        if (sp) processToken(sp, false);
+      }
+    }
+  }
+
+  const rawLexMask = new QuadRankBitVec(n, lexWords);
+  const lexMatchMask = subjectMask.andWith(rawLexMask);
+
+  return {
+    subjectMask,
+    outcomeMask,
+    predMask,
+    lexMatchMask,
+    docLens: rt.docLens,
+    avgDocLen: rt.avgDocLen,
+    dfWordsByTok,
+    termMaskForToken: t => {
+      const cached = dfWordsByTok.get(t);
+      if (cached) return new QuadRankBitVec(n, cached);
+      const w = rt.lookupExactWords(t);
+      return w ? new QuadRankBitVec(n, w) : null;
+    },
+    stats: {
+      flixUsed: true,
+      vocabTerms: rt.numTerms,
+      vbinBytes: rt.vbin.byteLength,
+      predMatched: subjectMask.popcount,
+      lexMatched: lexMatchMask.popcount,
+    },
+  };
+}
+
+function getParsedSparseEntry(entry, slabVectors = null) {
   if (!entry) return null;
   if (entry._sparseParsed) return entry._sparseParsed;
+  const effSlab = slabVectors || entry._slabVectors || null;
+  if (Number.isInteger(entry.fv) && effSlab && effSlab[entry.fv]) {
+    entry._sparseParsed = effSlab[entry.fv];
+    return entry._sparseParsed;
+  }
+  if (entry.sf) {
+    const parsedSf = unpackSparseFdeBinary(base64ToBytes(entry.sf));
+    if (parsedSf) {
+      entry._sparseParsed = parsedSf;
+      return parsedSf;
+    }
+  }
   const siStr = entry.si || entry.sp_i;
   const svStr = entry.sv || entry.sp_v;
   if (!siStr || !svStr) return null;
@@ -3762,12 +5628,13 @@ function getParsedSparseEntry(entry) {
   return parsed;
 }
 
-export function decodeSparseFde(entry, dim = 1024) {
+export function decodeSparseFde(entry, dim = 1024, slabVectors = null) {
   if (!entry) return null;
-  if (entry.b && !(entry.si || entry.sp_i)) {
+  const hasSparse = Boolean(entry.sf || entry.si || entry.sp_i || Number.isInteger(entry.fv));
+  if (entry.b && !hasSparse) {
     return decodeInt8B64(entry.b, entry.s);
   }
-  const parsed = getParsedSparseEntry(entry);
+  const parsed = getParsedSparseEntry(entry, slabVectors);
   if (!parsed) return entry.b ? decodeInt8B64(entry.b, entry.s) : null;
   const effDim = Math.max(1, Number(parsed.dim || dim) || 1024);
   const out = new Float32Array(effDim);
@@ -3783,9 +5650,9 @@ export function decodeSparseFde(entry, dim = 1024) {
  * Direct sparse inner product between a query FDE vector and a sparse-coded document FDE entry.
  * Touches only the `k <= 192` active coordinates instead of allocating or scanning all 1024 dims.
  */
-export function dotSparseFde(fq, entry) {
+export function dotSparseFde(fq, entry, slabVectors = null) {
   if (!fq || !entry) return 0;
-  const parsed = getParsedSparseEntry(entry);
+  const parsed = getParsedSparseEntry(entry, slabVectors);
   if (!parsed) {
     if (!entry._decoded && entry.b) entry._decoded = decodeInt8B64(entry.b, entry.s);
     return entry._decoded ? dotFloat(fq, entry._decoded) : 0;
@@ -3805,8 +5672,8 @@ export function sparsifyQueryFde(fq, topK = 256) {
   return getParsedSparseEntry({ ...sp });
 }
 
-export function dotSparseQueryAndDoc(fqSparse, docEntry) {
-  const dp = getParsedSparseEntry(docEntry);
+export function dotSparseQueryAndDoc(fqSparse, docEntry, slabVectors = null) {
+  const dp = getParsedSparseEntry(docEntry, slabVectors);
   if (!fqSparse || !dp) return 0;
   const aIdx = fqSparse.idx;
   const aVal = fqSparse.vals;
@@ -4641,7 +6508,7 @@ export function selectStage1Shards({
       const fdeVec = decodeEntryFde(e);
       return fdeVec ? dotFloat(fq, fdeVec) : null;
     }
-    if (e.si || e.sp_i) {
+    if (e.sf || e.si || e.sp_i || Number.isInteger(e.fv)) {
       return dotSparseFde(fq, e);
     }
     if (!e._decoded && e.b) e._decoded = decodeInt8B64(e.b, e.s);
@@ -6660,6 +8527,19 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     }
   }
   const hasVecs = Boolean(queryVecs?.length);
+  if (hasVecs && fdeRouter?.fde_slab && !fdeRouter._slabVectors && typeof adapters.loadVecSlabRanges === "function") {
+    const slabLen = Number(fdeRouter.fde_slab_bytes || 0);
+    if (slabLen > 0) {
+      try {
+        const res = await adapters.loadVecSlabRanges(fdeRouter.fde_slab, [{ start: 0, end: slabLen }], { signal });
+        const chunk = Array.isArray(res) ? res[0] : res;
+        const binBytes = chunk?.bytes || (chunk instanceof Uint8Array ? chunk : null);
+        if (binBytes) hydrateFdeRouterBinarySlab(fdeRouter, binBytes);
+      } catch (err) {
+        if (err?.name === "AbortError" || signal?.aborted) throw err;
+      }
+    }
+  }
   const hierarchyPrior = classifyQueryGranularityIntent(qAnchor || query, intent);
   const decompMeta = hasVecs && queryVecs.length > 1
     ? decomposeQueryClausesDetailed(qAnchor || query, { maxClauses: Math.max(5, queryVecs.length) })
@@ -6833,6 +8713,11 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
   let totalScanned = 0;
   let reusableState = null;
 
+  let flixShardsUsed = 0;
+  let flixPredPruned = 0;
+  let flixLexSkipped = 0;
+  let flixBytesTotal = 0;
+
   if (canReuseLexical) {
     totalScanned = reuseState.itemRecords.length;
     const vecCacheByPath = new Map();
@@ -6889,6 +8774,7 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
   } else {
     const rawItems = [];
     const seenPools = new Set();
+    const flixShardEntries = [];
     for (const pool of activePools) {
       if (!pool.idxPath || seenPools.has(pool.idxPath)) continue;
       seenPools.add(pool.idxPath);
@@ -6896,7 +8782,29 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       if (!idxData?.items) continue;
       const vecData = hasVecs && pool.vecsPath ? getVecShard(pool.vecsPath) : null;
       const decodedVecs = hasVecs && vecData ? prepareShardDocVecs(vecData) : null;
+
+      let flixRes = null;
+      if (idxData._flix && idxData.items.length > 0) {
+        flixRes = queryFlixShard(idxData, {
+          qTokObj,
+          rawQ: qLow,
+          predicates: predicates.hasHardPredicates ? predicates : null,
+          subjectSpec: predicates.subjectSpec,
+          includeMisc,
+          extraTokens: pool.bridgeTokens || [],
+        });
+        if (flixRes) {
+          flixShardsUsed++;
+          flixBytesTotal += flixRes.stats?.vbinBytes || 0;
+        }
+      }
+
+      const keptShardIndices = [];
       idxData.items.forEach((it, idx) => {
+        if (flixRes && !flixRes.subjectMask.test(idx)) {
+          flixPredPruned++;
+          return;
+        }
         if (predicates.policy?.enforced) {
           const pv = evaluateKbItemPolicy(it, predicates.policy);
           if (!pv.allowed) {
@@ -6904,11 +8812,14 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
             return;
           }
         }
-        if (!itemMatchesSubjectPredicate(it, predicates.subjectSpec, includeMisc)) return;
+        if (!flixRes && !itemMatchesSubjectPredicate(it, predicates.subjectSpec, includeMisc)) return;
         if (applyEmptyQueryItemCap && tokens.length === 0 && !hasVecs && it.kind !== "topic_rollup" && it.kind !== "core" && !it.is_kb_pattern) {
           if (!activeSearchTopicKey && idx > 8) return;
         }
+        keptShardIndices.push(idx);
         const vecSlot = (it.vecs_idx !== undefined && it.vecs_idx !== null) ? it.vecs_idx : idx;
+        const flixLexHit = flixRes ? flixRes.lexMatchMask.test(idx) : true;
+        const flixDocLen = flixRes && Number.isFinite(flixRes.docLens?.[idx]) ? flixRes.docLens[idx] : -1;
         rawItems.push({
           it,
           idx,
@@ -6921,8 +8832,18 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
           viaBridge: pool.viaBridge,
           bridgeReason: pool.bridgeReason,
           bridgeTokens: pool.bridgeTokens,
+          flixRes,
+          flixLexHit,
+          flixDocLen,
         });
       });
+
+      if (flixRes && keptShardIndices.length > 0) {
+        flixShardEntries.push({
+          flixRes,
+          keptMask: QuadRankBitVec.fromIndices(idxData.items.length, keptShardIndices),
+        });
+      }
     }
 
     totalScanned = rawItems.length;
@@ -6933,8 +8854,33 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       const df = {};
       const nItems = Math.max(catalog?.total_units || 0, rawItems.length);
       const globalDf = catalog?.global_df || {};
-      for (const { it } of rawItems) {
-        const bmPrep = prepItemBm25(it);
+
+      // Use FliX docLens + RRRBitVec popcounts for FliX-indexed shards (zero prepItemBm25!)
+      const flixHandledShards = new Set();
+      if (flixShardEntries.length && tokens.length) {
+        for (const { flixRes, keptMask } of flixShardEntries) {
+          flixHandledShards.add(flixRes);
+          for (const t of tokens) {
+            const tm = flixRes.termMaskForToken(t);
+            if (tm) df[t] = (df[t] || 0) + tm.andCount(keptMask);
+          }
+        }
+      }
+
+      for (const rItem of rawItems) {
+        if (rItem.flixRes && rItem.flixDocLen >= 0) {
+          sumLen += rItem.flixDocLen;
+          if (!flixHandledShards.has(rItem.flixRes) && tokens.length) {
+            const bmPrep = prepItemBm25(rItem.it);
+            for (const t of tokens) {
+              if (bmPrep.titleWords.has(t) || bmPrep.qWords.has(t) || bmPrep.metaWords.has(t) || bmPrep.bodyWords.has(t)) {
+                df[t] = (df[t] || 0) + 1;
+              }
+            }
+          }
+          continue;
+        }
+        const bmPrep = prepItemBm25(rItem.it);
         sumLen += bmPrep.docLen;
         if (tokens.length) {
           for (const t of tokens) {
@@ -6981,9 +8927,15 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     };
 
     const itemRecords = [];
-    batchEntries = rawItems.map(({ it, idx, vecSlot, vecsPath, vecData, decodedVecs, viaGraph, graphReason, viaBridge, bridgeReason, bridgeTokens }) => {
-      const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
-      const matchedBridgeToks = Array.isArray(bridgeTokens) && bridgeTokens.length
+    batchEntries = rawItems.map(({ it, idx, vecSlot, vecsPath, vecData, decodedVecs, viaGraph, graphReason, viaBridge, bridgeReason, bridgeTokens, flixRes, flixLexHit }) => {
+      let bm;
+      if (flixRes && !flixLexHit && tokens.length > 0) {
+        bm = { score: 0, hits: [], matchedQs: [], lexClauseRisk: 0, lexMinCov: 1 };
+        flixLexSkipped++;
+      } else {
+        bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
+      }
+      const matchedBridgeToks = (!flixRes || flixLexHit) && Array.isArray(bridgeTokens) && bridgeTokens.length
         ? bridgeTokens.filter(bt => itemMatchesBridgeTok(it, bt))
         : [];
       const itemViaBridge = Boolean(viaBridge) || matchedBridgeToks.length > 0;
@@ -7892,6 +9844,13 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     facetProbeOrder: stage1.facetProbeOrder || FDE_FACET_BUCKETS,
     stage1FacetWeights: stage1.stage1FacetWeights || null,
     totalScanned,
+    flixStats: {
+      flixUsed: flixShardsUsed > 0,
+      flixShardsUsed,
+      flixPredPruned,
+      flixLexSkipped,
+      flixBytesTotal,
+    },
     siftBatch,
     siftMaxStats: hasVecs ? siftBatch.stats : null,
     candidates,

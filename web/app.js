@@ -45,6 +45,7 @@ import {
   ballCarving,
   decodeInt8B64,
   decodeSparseFde,
+  hydrateFdeRouterBinarySlab,
   buildMuveraProjectionTables,
   selectCandidatesForFinalFilter,
   formatFilterBorderlinePayload,
@@ -1733,15 +1734,45 @@ function getGeneralShardList() {
   return [];
 }
 
+async function ensureFdeRouterLoaded() {
+  if (!catalogObj?.fde_router) return null;
+  if (!fdeRouterObj) {
+    const slabPath = catalogObj?.fde_router_slab || "";
+    const slabMaxBytes = Number(catalogObj?.fde_router_slab_bytes || 0);
+    if (slabPath && slabMaxBytes > 0) {
+      const [routerJson, slabRanges] = await Promise.all([
+        fetchJsonCached(catalogObj.fde_router),
+        loadVecSlabRanges(slabPath, [{ start: 0, end: slabMaxBytes }]).catch(() => null),
+      ]);
+      fdeRouterObj = routerJson;
+      const chunk = Array.isArray(slabRanges) ? slabRanges[0] : null;
+      if (fdeRouterObj && chunk?.bytes) {
+        hydrateFdeRouterBinarySlab(fdeRouterObj, chunk.bytes);
+      }
+    } else {
+      fdeRouterObj = await fetchJsonCached(catalogObj.fde_router);
+    }
+  }
+  if (fdeRouterObj?.fde_slab && !fdeRouterObj._slabVectors) {
+    const slabLen = Number(fdeRouterObj.fde_slab_bytes || 0);
+    if (slabLen > 0) {
+      const slabRanges = await loadVecSlabRanges(fdeRouterObj.fde_slab, [{ start: 0, end: slabLen }]).catch(() => null);
+      const chunk = Array.isArray(slabRanges) ? slabRanges[0] : null;
+      if (chunk?.bytes) hydrateFdeRouterBinarySlab(fdeRouterObj, chunk.bytes);
+    }
+  }
+  return fdeRouterObj;
+}
+
 async function ensureSearchBootstrap() {
   if (!catalogObj) catalogObj = await fetchJsonCached("_ai_bundles/idx/catalog.json");
   const generalShards = getGeneralShardList();
-  await Promise.all(
-    generalShards
+  await Promise.all([
+    ...generalShards
       .filter(s => s?.idx_path && !shardCache[s.idx_path])
-      .map(s => fetchJsonCached(s.idx_path))
-  );
-  if (!fdeRouterObj && catalogObj?.fde_router) fdeRouterObj = await fetchJsonCached(catalogObj.fde_router);
+      .map(s => fetchJsonCached(s.idx_path)),
+    ensureFdeRouterLoaded(),
+  ]);
 }
 
 function speakLocal(text, onEnd, cancelPrev = true) {
@@ -4631,7 +4662,7 @@ function getMuveraTables() {
 function getDecodedFde(entry) {
   if (!entry) return null;
   if (!entry._decoded) {
-    if (entry.si || entry.sp_i) {
+    if (entry.sf || entry.si || entry.sp_i || Number.isInteger(entry.fv)) {
       entry._decoded = decodeSparseFde(entry);
     } else if (entry.b) {
       entry._decoded = decodeInt8B64(entry.b, entry.s);
@@ -4893,8 +4924,8 @@ async function embedQueryFanOut(qText, photoObj, { signal = null, timeoutMs = 24
           }
           browserDisabledKeyCooldowns.delete(idx);
           browserPreferredKeyIndex = idx;
-          if (!fdeRouterObj && catalogObj?.fde_router) {
-            try { fdeRouterObj = await fetchJsonCached(catalogObj.fde_router); } catch {}
+          if ((!fdeRouterObj || (fdeRouterObj.fde_slab && !fdeRouterObj._slabVectors)) && catalogObj?.fde_router) {
+            try { await ensureFdeRouterLoaded(); } catch {}
           }
           const meanVec = fdeRouterObj ? getMuveraTables()?.meanVec : null;
           const rawVecs = centerQueryVecs(vecArrays, meanVec);
@@ -4931,8 +4962,8 @@ async function embedQueryFanOut(qText, photoObj, { signal = null, timeoutMs = 24
     if (!resp.ok) {
       throw new Error(data?.error || `HTTP ${resp.status}`);
     }
-    if (!fdeRouterObj && catalogObj?.fde_router) {
-      try { fdeRouterObj = await fetchJsonCached(catalogObj.fde_router); } catch {}
+    if ((!fdeRouterObj || (fdeRouterObj.fde_slab && !fdeRouterObj._slabVectors)) && catalogObj?.fde_router) {
+      try { await ensureFdeRouterLoaded(); } catch {}
     }
     const meanVec = fdeRouterObj ? getMuveraTables()?.meanVec : null;
     const keptWeights = [];

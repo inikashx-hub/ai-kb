@@ -6,6 +6,7 @@ import {
   centerQueryVecs,
   decomposeQueryClauses,
   decomposeQueryClausesDetailed,
+  hydrateFdeRouterBinarySlab,
 } from './web/lib/search-core.mjs';
 import {
   executeKbToolCore,
@@ -159,6 +160,15 @@ function loadFdeRouter(state, catalog) {
   }
   try {
     const parsed = JSON.parse(raw);
+    if (parsed?.fde_slab && Number(parsed.fde_slab_bytes || 0) > 0) {
+      const ranges = readVecSlabRanges(state.realRoot, parsed.fde_slab, [
+        { start: 0, end: Number(parsed.fde_slab_bytes) },
+      ]);
+      const chunk = Array.isArray(ranges) ? ranges[0] : null;
+      if (chunk?.bytes) {
+        hydrateFdeRouterBinarySlab(parsed, chunk.bytes);
+      }
+    }
     state.fdeRouter = parsed;
     state.fdeTables = buildMuveraProjectionTables(parsed);
     return state.fdeRouter;

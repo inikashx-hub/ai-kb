@@ -9,6 +9,7 @@ import {
   decomposeQueryClausesDetailed,
   detectCrossSourceContradictions,
   fuseDualOrderFilterVerdicts,
+  hydrateFdeRouterBinarySlab,
   selectCandidatesForFinalFilter,
   shouldRunDualOrderFilter,
 } from "../../web/lib/search-core.mjs";
@@ -7892,7 +7893,31 @@ export class WorkspaceDO {
     const ensureFdeTables = async (cat, sig) => {
       if (cache.fdeTables) return cache.fdeTables;
       const fdePath = cat?.fde_router || "_ai_bundles/vecs/fde-router.json";
-      const parsed = await this.fetchWorkerKbJson(fdePath, sig);
+      const slabPath = cat?.fde_router_slab || "";
+      const slabMaxBytes = Number(cat?.fde_router_slab_bytes || 0);
+      let parsed = null;
+      let slabChunk = null;
+      if (slabPath && slabMaxBytes > 0) {
+        const [jsonRes, slabRes] = await Promise.all([
+          this.fetchWorkerKbJson(fdePath, sig),
+          this.fetchWorkerKbBytesRange(slabPath, 0, slabMaxBytes, sig).catch(() => null),
+        ]);
+        parsed = jsonRes;
+        slabChunk = slabRes;
+      } else {
+        parsed = await this.fetchWorkerKbJson(fdePath, sig);
+      }
+      if (parsed?.fde_slab && !slabChunk && Number(parsed.fde_slab_bytes || 0) > 0) {
+        slabChunk = await this.fetchWorkerKbBytesRange(
+          parsed.fde_slab,
+          0,
+          Number(parsed.fde_slab_bytes),
+          sig
+        ).catch(() => null);
+      }
+      if (parsed && slabChunk?.bytes) {
+        hydrateFdeRouterBinarySlab(parsed, slabChunk.bytes);
+      }
       cache.fdeRouter = parsed || { entries: [] };
       cache.fdeTables = buildMuveraProjectionTables(cache.fdeRouter);
       return cache.fdeTables;

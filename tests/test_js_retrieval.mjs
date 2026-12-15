@@ -20,6 +20,11 @@ import {
   queryPcaShardTree,
   buildMuveraProjectionTables,
   buildQueryMuveraFDE,
+  encodeSuccinctSortedArray,
+  packSparseFdeBinary,
+  hydrateFdeRouterBinarySlab,
+  decodeSparseFde,
+  dotSparseFde,
   centerNormalizeVec,
   selectStage1Shards,
   expandStage1GraphHops,
@@ -27,6 +32,11 @@ import {
   AI_STUDIO_DRILL_PROMPT,
   buildAiStudioPromptExport,
   extractUrlsFromRouterOutput,
+  QuadRankBitVec,
+  RRRBitVec,
+  buildFlixShardIndex,
+  queryFlixShard,
+  runHybridSearchPipeline,
 } from '../web/lib/search-core.mjs';
 import { readVecSlabRanges } from '../server-kb-tools.mjs';
 
@@ -228,7 +238,7 @@ test('live split compendiums.json + compendiums.bin hydrates cleanly via Range r
   assert.equal(compShard.vecs[0].b, undefined);
   assert.equal(compShard.vecs[0].s, undefined);
   assert.ok(compShard.vecs[0].b1);
-  assert.ok(compShard.pca_tree && compShard.pca_tree.version === 1, 'compendiums.json must contain pca_tree');
+  assert.ok(compShard.pca_tree && (compShard.pca_tree.version === 1 || compShard.pca_tree.version === 2), 'compendiums.json must contain pca_tree');
   assert.equal(compShard.pca_tree.vec_count, compShard.vecs.length);
   assert.equal(compShard.pca_tree.leaf_count, 16);
 
@@ -258,3 +268,130 @@ test('live split compendiums.json + compendiums.bin hydrates cleanly via Range r
   }
   assert.equal(fn, 0);
 });
+
+test('SuccinctSortedArray + FDER02 fde-router.bin binary codec matches Python byte-for-byte and hydrates live router', () => {
+  const fdeRouter = JSON.parse(fs.readFileSync('_ai_bundles/vecs/fde-router.json', 'utf8'));
+  const binStat = fs.statSync('_ai_bundles/vecs/fde-router.bin');
+  const jsonStat = fs.statSync('_ai_bundles/vecs/fde-router.json');
+  assert.equal(fdeRouter.fde_encoding, 'sparse_ef_i8_v2');
+  assert.equal(fdeRouter.fde_slab, '_ai_bundles/vecs/fde-router.bin');
+  assert.equal(fdeRouter.fde_slab_format, 'fder_ef_i8_v2');
+  assert.equal(binStat.size, fdeRouter.fde_slab_bytes);
+  assert.ok(jsonStat.size < 55_000, `Expected compact fde-router.json < 55KB, got ${jsonStat.size}`);
+  assert.ok(Number.isInteger(fdeRouter.entries[0].fv));
+  assert.equal(fdeRouter.entries[0].b, undefined);
+  assert.equal(fdeRouter.entries[0].si, undefined);
+
+  const binBytes = fs.readFileSync('_ai_bundles/vecs/fde-router.bin');
+  const hyd = hydrateFdeRouterBinarySlab(fdeRouter, binBytes);
+  assert.equal(hyd.vectorsLoaded, fdeRouter.fde_slab_count);
+  assert.ok(hyd.entriesHydrated >= fdeRouter.entries.length);
+  const firstDecoded = decodeSparseFde(fdeRouter.entries[0], 1024);
+  assert.ok(firstDecoded instanceof Float32Array && firstDecoded.length === 1024);
+  const selfSim = dotSparseFde(firstDecoded, fdeRouter.entries[0]);
+  assert.ok(selfSim > 0.95 && selfSim < 1.05, `Expected unit self-dot ~1.0, got ${selfSim}`);
+
+  // Python <-> JS byte-exact Elias-Fano & binary record parity
+  const sortedIdx = [1, 7, 19, 64, 128, 255, 311, 512, 777, 1020];
+  const jsEf = encodeSuccinctSortedArray(sortedIdx, 1024);
+  const sampleFde = new Float32Array(1024);
+  for (let i = 0; i < 1024; i++) sampleFde[i] = (i % 2 === 0 ? 1 : -1) * (1.0 / (1 + (i % 19)));
+  const jsBin = packSparseFdeBinary(sampleFde, 192);
+
+  const pyOut = execFileSync('python3', ['-c', `
+import json, base64, importlib.util, pathlib
+spec = importlib.util.spec_from_file_location("build_kb", pathlib.Path("build-kb.py"))
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+lb, ef_bytes = m.encode_succinct_sorted_array_py(${JSON.stringify(sortedIdx)}, universe=1024)
+sample = [(1.0 if i % 2 == 0 else -1.0) * (1.0 / (1 + (i % 19))) for i in range(1024)]
+bin_rec = m.pack_sparse_fde_binary_py(sample, top_k=192)
+print(json.dumps({
+  "lb": lb,
+  "ef": base64.b64encode(ef_bytes).decode("ascii"),
+  "rec": base64.b64encode(bin_rec).decode("ascii"),
+}))
+  `], { encoding: 'utf8' });
+  const pyObj = JSON.parse(pyOut);
+  assert.equal(jsEf.lowBits, pyObj.lb);
+  assert.equal(Buffer.from(jsEf.bytes).toString('base64'), pyObj.ef);
+  assert.equal(Buffer.from(jsBin).toString('base64'), pyObj.rec);
+});
+
+test('FliX FLIX01 + RRRBitVec matches Python byte-for-byte and preserves exact scores on live shards', async () => {
+  // 1. Live shard _flix metadata & Python <-> JS FLIX01 / RRRBitVec byte-level parity
+  const sampleItems = [
+    { doc_id: 'd0', kind: 'subtopic', subject: 'quant', outcome: 'BOTTLENECK', title: 'Ratio and Proportion 29.9%', keywords: ['ratio'], body_vocab: 'proportion compounded', summary: 'First item' },
+    { doc_id: 'd1', kind: 'topic_rollup', subject: 'english', title: 'Latin Comparatives', keywords: ['adjectives'], body_vocab: 'preferable senior', summary: 'Second item' },
+    { doc_id: 'd2', kind: 'distilled', subject: 'distilled', source_subject: 'miscellaneous', title: 'Misc Digest Note', keywords: ['misc'], body_vocab: 'strategy revision', summary: 'Third item' },
+  ];
+  const jsFlix = buildFlixShardIndex({ items: sampleItems.map(x => ({ ...x })) });
+  const rrrBits = [0, 2, 15, 29, 44];
+  const jsRrrB64 = RRRBitVec.fromIndices(64, rrrBits).encodeB64();
+
+  const pyOut = execFileSync('python3', ['-c', `
+import json, base64, importlib.util, pathlib
+spec = importlib.util.spec_from_file_location("build_kb", pathlib.Path("build-kb.py"))
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+items = json.loads(r'''${JSON.stringify(sampleItems)}''')
+flix = m.build_flix_shard_index_py(items)
+rrr_b64 = base64.b64encode(m.encode_rrr_bitvec_py(64, ${JSON.stringify(rrrBits)})).decode("ascii")
+print(json.dumps({"flix": flix, "rrr_b64": rrr_b64}))
+  `], { encoding: 'utf8' });
+  const pyObj = JSON.parse(pyOut);
+
+  assert.equal(jsRrrB64, pyObj.rrr_b64);
+  assert.equal(jsFlix.vbin, pyObj.flix.vbin);
+  assert.deepEqual(jsFlix.dl, pyObj.flix.dl);
+  assert.deepEqual(jsFlix.pred, pyObj.flix.pred);
+
+  // 2. Live shards (_ai_bundles/idx/general/compendiums.json & patterns.json) strict score parity with vs without _flix
+  const catalog = JSON.parse(fs.readFileSync('_ai_bundles/idx/catalog.json', 'utf8'));
+  for (const shardPath of ['_ai_bundles/idx/general/compendiums.json', '_ai_bundles/idx/general/patterns.json']) {
+    const rawShard = JSON.parse(fs.readFileSync(shardPath, 'utf8'));
+    assert.ok(rawShard._flix && rawShard._flix.v === 1, `${shardPath} must embed _flix v1`);
+    const qRes = queryFlixShard(rawShard, { qTokObj: tokenizeQuery('ratio'), rawQ: 'ratio', includeMisc: true });
+    assert.ok(qRes.subjectMask instanceof QuadRankBitVec);
+    assert.ok(qRes.lexMatchMask.popcount > 0);
+  }
+
+  for (const query of ['syllogism possibility', 'error spotting adjectives', 'compound interest 20,000']) {
+    const loadFresh = (stripFlix) => {
+      const shards = new Map();
+      const register = (p) => {
+        if (!p || shards.has(p) || !fs.existsSync(p)) return;
+        const d = JSON.parse(fs.readFileSync(p, 'utf8'));
+        if (stripFlix) delete d._flix;
+        shards.set(p, d);
+      };
+      for (const t of catalog.topics || []) register(t.idx_path);
+      for (const g of catalog.general_shards || []) register(g.idx_path);
+      return shards;
+    };
+    const baseShards = loadFresh(true);
+    const flixShards = loadFresh(false);
+    const makeAdapters = (map) => ({
+      loadBootstrap: () => ({ catalog, fdeRouter: { entries: [] }, fdeTables: null, sessions: [] }),
+      loadShards: () => {},
+      getShard: (p) => map.get(p) || null,
+    });
+    const outBase = await runHybridSearchPipeline(
+      { query, intent: 'search', activeExam: 'sbi-po', activeSearchSubj: 'all', includeMisc: true, filterEnabled: false },
+      makeAdapters(baseShards)
+    );
+    const outFlix = await runHybridSearchPipeline(
+      { query, intent: 'search', activeExam: 'sbi-po', activeSearchSubj: 'all', includeMisc: true, filterEnabled: false },
+      makeAdapters(flixShards)
+    );
+    assert.equal(outFlix.flixStats.flixUsed, true);
+    assert.deepEqual(
+      outFlix.candidates.map(c => c.it.doc_id),
+      outBase.candidates.map(c => c.it.doc_id)
+    );
+    for (let i = 0; i < outBase.candidates.length; i++) {
+      assert.ok(Math.abs(outFlix.candidates[i].bm - outBase.candidates[i].bm) < 1e-6);
+      assert.ok(Math.abs(outFlix.candidates[i].rrf - outBase.candidates[i].rrf) < 1e-6);
+    }
+  }
+});
+
+

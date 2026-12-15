@@ -1468,6 +1468,104 @@ class Test2026VectorSearchUpgrades(unittest.TestCase):
                 self.assertTrue(real_eval["valid"])
                 self.assertGreaterEqual(real_eval["fisher_gain"], 1.0)
 
+    def test_succinct_sorted_array_and_binary_fde_router_slab(self):
+        # 1. SuccinctSortedArray exact roundtrip & compression ratio
+        sorted_idx = [min(1023, i * 5 + (i % 3)) for i in range(192)]
+        lb, ef_bytes = build_kb.encode_succinct_sorted_array_py(sorted_idx, universe=1024)
+        self.assertLessEqual(len(ef_bytes), 120)
+        self.assertEqual(build_kb.decode_succinct_sorted_array_py(ef_bytes, len(sorted_idx), lb), sorted_idx)
+
+        # 2. Inline succinct 'sf' roundtrip parity with dense FDE
+        fde = [(1.0 if i % 2 == 0 else -1.0) * (0.9 if i < 160 else 0.01) for i in range(1024)]
+        nrm = sum(x * x for x in fde) ** 0.5
+        fde = [x / nrm for x in fde]
+        sp_v1 = build_kb.encode_sparse_fde(fde, top_k=192)
+        sp_v2 = build_kb.encode_succinct_sparse_fde_py(fde, top_k=192)
+        self.assertIsNotNone(sp_v2)
+        self.assertIn("sf", sp_v2)
+        dec_v1 = build_kb.decode_sparse_fde_py(sp_v1, dim=1024)
+        dec_v2 = build_kb.decode_sparse_fde_py(sp_v2, dim=1024)
+        max_diff = max(abs(a - b) for a, b in zip(dec_v1, dec_v2))
+        self.assertLess(max_diff, 1e-6)
+
+        # 3. emit_split_fde_router_py deduplicates identical pooled+facet vectors into FDER02 .bin slab
+        b64, sc = build_kb.quantize_int8_b64(fde)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            r_json = Path(tmpdir) / "fde-router.json"
+            r_bin = Path(tmpdir) / "fde-router.bin"
+            payload = {
+                "version": 9,
+                "fde_dim": 1024,
+                "sparse_k": 192,
+                "entries": [
+                    {"id": "t1", "kind": "topic", "topic_key": "t1", "b": b64, "s": sc, **sp_v1},
+                ],
+                "facet_indexes": {
+                    "concept": [
+                        {"id": "t1", "kind": "topic", "topic_key": "t1", "facet": "concept", "b": b64, "s": sc, **sp_v1},
+                    ],
+                    "trap": [],
+                    "problems": [],
+                },
+            }
+            emitted = build_kb.emit_split_fde_router_py(str(r_json), payload)
+            self.assertTrue(r_bin.exists())
+            self.assertEqual(emitted["fde_slab_count"], 1, "Identical pooled & facet entries must deduplicate to 1 slab record")
+            self.assertEqual(emitted["entries"][0]["fv"], 0)
+            self.assertEqual(emitted["facet_indexes"]["concept"][0]["fv"], 0)
+            self.assertNotIn("b", emitted["entries"][0])
+            self.assertNotIn("si", emitted["entries"][0])
+
+    def test_rrr_bitvec_and_flix_shard_index(self):
+        # 1. RRRBitVec exact roundtrip across multi-superblocks
+        n_bits = 400
+        set_idxs = [0, 5, 14, 15, 29, 30, 120, 239, 240, 311, 399]
+        raw_rrr = build_kb.encode_rrr_bitvec_py(n_bits, set_idxs)
+        self.assertLess(len(raw_rrr), (n_bits + 7) // 8)
+        dec_n, dec_idxs = build_kb.decode_rrr_bitvec_py(raw_rrr)
+        self.assertEqual(dec_n, n_bits)
+        self.assertEqual(dec_idxs, set_idxs)
+
+        # 2. FliX flipped shard index structure, FLIX01 header, and live shard verification
+        items = [
+            {
+                "doc_id": "q1",
+                "kind": "subtopic",
+                "subject": "quant",
+                "outcome": "BOTTLENECK",
+                "title": "Compound Interest 20,000",
+                "questions": ["Find 29.9% on 20,000?"],
+                "keywords": ["ci", "interest"],
+                "body_vocab": "compounded half-yearly rate",
+            },
+            {
+                "doc_id": "m1",
+                "kind": "distilled",
+                "subject": "distilled",
+                "source_subject": "miscellaneous",
+                "title": "Misc Digest",
+                "body_vocab": "planning revision",
+            },
+        ]
+        flix = build_kb.build_flix_shard_index_py(items)
+        self.assertEqual(flix["v"], 1)
+        self.assertEqual(flix["n"], 2)
+        self.assertTrue(flix["full_vocab"])
+        self.assertEqual(len(flix["dl"]), 2)
+        self.assertIn("s:quant", flix["pred"])
+        self.assertIn("misc_eff", flix["pred"])
+        self.assertIn("o:bottleneck", flix["pred"])
+        import base64
+        vbin = base64.b64decode(flix["vbin"])
+        self.assertEqual(vbin[:8], build_kb.FLIX_MAGIC_PY)
+
+        comp_path = Path("_ai_bundles/idx/general/compendiums.json")
+        if comp_path.exists():
+            comp_data = json.loads(comp_path.read_text(encoding="utf-8"))
+            self.assertIn("_flix", comp_data)
+            self.assertEqual(comp_data["_flix"]["v"], 1)
+            self.assertEqual(comp_data["_flix"]["n"], len(comp_data["items"]))
+
 
 if __name__ == "__main__":
     unittest.main()

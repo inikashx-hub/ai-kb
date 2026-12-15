@@ -79,11 +79,26 @@ import {
   sparsifyQueryFde,
   dotSparseQueryAndDoc,
   MUVERA_SPARSE_K,
+  FDE_SUCCINCT_ENCODING,
+  FDE_ROUTER_SLAB_FORMAT,
+  encodeSuccinctSortedArray,
+  decodeSuccinctSortedArray,
+  packSparseFdeBinary,
+  unpackSparseFdeBinary,
+  encodeSuccinctSparseFde,
+  hydrateFdeRouterBinarySlab,
   projectQueryVecRae,
   inferItemHierarchyProfile,
   classifyQueryGranularityIntent,
   selectDiverseCandidates,
   summarizeDiversityMetrics,
+  TopKScoreTracker,
+  computeSiftMaxStageA,
+  QuadRankBitVec,
+  RRRBitVec,
+  sortedHasPrefixMatch,
+  buildFlixShardIndex,
+  queryFlixShard,
 } from "../web/lib/search-core.mjs";
 
 test("tokenizeQuery expands banking synonyms and preserves domain terms & comma numbers", () => {
@@ -3784,3 +3799,474 @@ test("FDNN selectDiverseCandidates & stitchCoherentDocumentUnits break homogeneo
   assert.ok(cdus.some(u => u.docType === "topic_mastery"));
   assert.ok(cdus.some(u => u.outcome === "BOTTLENECK"));
 });
+
+test("Pure-JS bounded Top-K min-heap, Stage-A Quickselect, Chamfer max-heap, Sparse FDE bitmask heap, and contiguous _b1Slab match reference semantics", () => {
+  // 1. TopKScoreTracker vs brute-force reference sort across edge cases & random stream
+  assert.deepEqual(new TopKScoreTracker(10).summary(), { top1Score: 0, kthScore: 0 });
+  const k0 = new TopKScoreTracker(0);
+  k0.push(0.75);
+  assert.deepEqual(k0.summary(), { top1Score: 0.75, kthScore: 0 });
+
+  const tracker = new TopKScoreTracker(12);
+  const refScores = [];
+  let seed = 0x12345678;
+  const nextRand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 400; i++) {
+    // Include repeated ties every 10 steps
+    const s = i % 10 === 0 ? 0.5 : nextRand();
+    tracker.push(s);
+    refScores.push(s);
+    refScores.sort((a, b) => b - a);
+    const summ = tracker.summary();
+    assert.equal(tracker.count, refScores.length);
+    assert.equal(summ.top1Score, refScores[0]);
+    const expKth = refScores.length >= 12 ? refScores[11] : 0;
+    assert.equal(summ.kthScore, expKth);
+  }
+
+  // 2. computeSiftMaxStageA Quickselect on > headBudget + 256 active pool preserves exact sorted head
+  const qVec = makeDenseUnitVec(i => Math.cos(i * 0.7 + 0.2));
+  const qSign = packBinarySignWords(qVec);
+  const totalStageA = 460;
+  const stageAEntries = [];
+  for (let i = 0; i < totalStageA; i++) {
+    const isPredPruned = i % 23 === 0;
+    const isForced = !isPredPruned && i % 41 === 0;
+    const flips = isForced ? 40 : (i % 140);
+    const b1Words = new Uint32Array(qSign);
+    for (let f = 0; f < flips; f++) b1Words[f >> 5] ^= 1 << (f & 31);
+    const dVec = makeDenseUnitVec(j => qVec[j] * (1 - flips / 256) + (j === (i % 256) ? 0.4 : 0));
+    stageAEntries.push({
+      it: {
+        doc_id: `sa-${i}`,
+        url: `https://x.test/sa-${i}.md`,
+        outcome: isPredPruned ? "CRUSHED" : "BOTTLENECK",
+      },
+      bm: isForced ? 3.5 : 0,
+      forceExact: isForced,
+      docVecs: i % 59 === 0 ? [] : [{ f: "concept", b1: b1Words, d: dVec }],
+    });
+  }
+  const stageARes = computeSiftMaxStageA(stageAEntries, {
+    queryVecs: [qVec],
+    qSignWords: [qSign],
+    outcomeFilter: "BOTTLENECK",
+    maxRefinements: 60,
+    tailReserveRatio: 0.15,
+    basePruneFloor: 0.24,
+  });
+  const refOrder = [...stageARes.stageA].sort((a, b) => {
+    if (a.predicatePruned !== b.predicatePruned) return a.predicatePruned ? 1 : -1;
+    if (a.force !== b.force) return a.force ? -1 : 1;
+    if (a.pcaPruned !== b.pcaPruned) return a.pcaPruned ? 1 : -1;
+    return b.binUpper - a.binUpper || b.binEst - a.binEst || a.idx - b.idx;
+  });
+  assert.deepEqual(
+    stageARes.refineOrder.slice(0, stageARes.headBudget).map(r => r.idx),
+    refOrder.slice(0, stageARes.headBudget).map(r => r.idx),
+    "Quickselect Stage-A head must match full stable reference sort bit-for-bit"
+  );
+
+  // 3. scoreChamferMultiVec greedy max-heap matches tie-preserving sorted assignment + fallback + null vecs
+  const eqQ = [
+    makeUnitVec({ 0: 1 }),
+    makeUnitVec({ 1: 1 }),
+    makeUnitVec({ 2: 1 }),
+    makeUnitVec({ 3: 1 }),
+  ];
+  const eqDocs = [
+    { f: "concept", d: makeUnitVec({ 0: 0.8, 1: 0.8 }) },
+    { f: "trap", d: makeUnitVec({ 2: 0.8, 3: 0.8 }) },
+    { f: "problems", d: null },
+  ];
+  const chamferRes = scoreChamferMultiVec(eqQ, eqDocs, { maxWinsPerDocVec: 1 });
+  // Only 2 non-null docs * cap 1 = 2 clauses assigned greedily, 2 fallback to rowTop2Mean
+  assert.equal(chamferRes.clauseSims.length, 4);
+  assert.ok(chamferRes.chamfer > 0);
+  assert.ok(Math.abs(chamferRes.clauseSims[0] - Math.SQRT1_2) < 1e-4);
+  assert.ok(Math.abs(chamferRes.clauseSims[2] - Math.SQRT1_2) < 1e-4);
+
+  // 4. encodeSparseFde min-heap + bitmask scan matches exact reference sort including ties & >8192 dims
+  const refEncodeSparseFde = (vec, topK) => {
+    const active = [];
+    for (let i = 0; i < vec.length; i++) {
+      const av = Math.abs(Number(vec[i]) || 0);
+      if (av > 1e-8) active.push([av, i, Number(vec[i])]);
+    }
+    if (!active.length) return encodeSparseFde(vec, topK);
+    active.sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+    const picked = active.slice(0, topK).sort((a, b) => a[1] - b[1]);
+    let normSq = 0;
+    for (const p of picked) normSq += p[2] * p[2];
+    const inv = 1 / (Math.sqrt(normSq) || 1);
+    let maxAbs = 0;
+    for (const p of picked) maxAbs = Math.max(maxAbs, Math.abs(p[2] * inv));
+    const scale = maxAbs > 1e-12 ? maxAbs / 127 : 1 / 127;
+    return { pickedIdx: picked.map(p => p[1]), scale: Number(scale.toFixed(8)) };
+  };
+
+  const tieFde = new Float32Array(1024);
+  for (let i = 0; i < 1024; i++) {
+    // Deliberate exact magnitude ties including bit-31 positions (31, 63, ..., 1023)
+    tieFde[i] = i % 3 === 0 ? ((i % 2 === 0 ? 1 : -1) * 0.5) : ((i % 7) * 0.13);
+  }
+  tieFde[31] = 0.99;
+  tieFde[1023] = -0.99;
+  const spTie = encodeSparseFde(tieFde, 192);
+  const decTie = decodeSparseFde(spTie, 1024);
+  const refTie = refEncodeSparseFde(tieFde, 192);
+  assert.equal(spTie.k, 192);
+  assert.equal(spTie.s, refTie.scale);
+  assert.ok(Math.abs(decTie[31]) > 0.05 && Math.abs(decTie[1023]) > 0.05);
+
+  const sparseFew = new Float32Array(1024);
+  sparseFew[0] = 0.4;
+  sparseFew[31] = -0.7;
+  sparseFew[1023] = 0.6;
+  const spFew = encodeSparseFde(sparseFew, 192);
+  assert.equal(spFew.k, 3);
+
+  const largeFde = new Float32Array(10000);
+  for (let i = 0; i < largeFde.length; i++) largeFde[i] = Math.sin(i * 1.73) * 0.5;
+  const spLarge = encodeSparseFde(largeFde, 128);
+  const refLarge = refEncodeSparseFde(largeFde, 128);
+  assert.equal(spLarge.k, 128);
+  assert.equal(spLarge.s, refLarge.scale);
+
+  // 5. prepareShardDocVecs flattens b1 into one contiguous Uint32Array slab and supports lazy & custom updates
+  const slabShard = {
+    dim: 256,
+    b1_rot: RABITQ_ROT_METHOD,
+    b1_rot_seed: RABITQ_ROT_SEED,
+    vecs: Array.from({ length: 16 }, (_, idx) => {
+      const dv = makeDenseUnitVec(j => Math.sin((j + 1) * (idx + 1) * 0.17));
+      const enc = encodeInt8B64(dv);
+      // Leave idx=3 without pre-packed b1 to test lazy .d -> .b1 slab backfill
+      if (idx === 3) return { f: "trap", b: enc.b, s: enc.s };
+      return { f: "concept", b: enc.b, s: enc.s, b1: encodeBinarySignB64(packBinarySignWords(dv)) };
+    }),
+  };
+  const prepSlab = prepareShardDocVecs(slabShard);
+  assert.ok(slabShard._b1Slab instanceof Uint32Array);
+  assert.equal(slabShard._b1Slab.length, 16 * 8);
+  assert.equal(prepSlab._b1Slab.buffer, slabShard._b1Slab.buffer);
+  assert.equal(prepSlab[0].b1.buffer, slabShard._b1Slab.buffer);
+  assert.equal(prepSlab[5].b1.buffer, slabShard._b1Slab.buffer);
+  assert.equal(prepSlab[5].b1.byteOffset, 5 * 8 * 4);
+  assert.equal(slabShard._b1Ready[3], 0);
+  // JSON.stringify must not serialize the contiguous slab
+  assert.equal(JSON.stringify(prepSlab[0]).includes("_b1Slab"), false);
+
+  // Trigger lazy b1 derivation via siftMaxEstimateBinary on idx=3
+  const estLazy = siftMaxEstimateBinary({
+    queryVecs: [qVec],
+    qSignWords: [qSign],
+    docVecs: [prepSlab[3]],
+  });
+  assert.equal(slabShard._b1Ready[3], 1);
+  assert.equal(prepSlab[3].b1.buffer, slabShard._b1Slab.buffer);
+  assert.ok(estLazy.binUpper >= estLazy.binEst);
+});
+
+test("SuccinctSortedArray (Elias-Fano), compact binary sparse FDE (sf), and FDER02 fde-router.bin hydration preserve exact scoring and compress payloads", async () => {
+  // 1. SuccinctSortedArray roundtrips across k=0, k=1, sparse k=12, typical k=192, and dense k=64 in [0, U)
+  const emptyEf = encodeSuccinctSortedArray([], 1024);
+  assert.equal(emptyEf.bytes.length, 0);
+  assert.equal(decodeSuccinctSortedArray(emptyEf.bytes, 0, emptyEf.lowBits).length, 0);
+
+  const singleEf = encodeSuccinctSortedArray([997], 1024);
+  assert.deepEqual(Array.from(decodeSuccinctSortedArray(singleEf.bytes, 1, singleEf.lowBits)), [997]);
+
+  const cases = [
+    { U: 1024, idx: [0, 3, 17, 64, 129, 255, 512, 777, 999, 1023] },
+    { U: 1024, idx: Array.from({ length: 192 }, (_, i) => Math.min(1023, i * 5 + (i % 3))) },
+    { U: 64, idx: Array.from({ length: 64 }, (_, i) => i) },
+  ];
+  for (const c of cases) {
+    const enc = encodeSuccinctSortedArray(c.idx, c.U);
+    const dec = decodeSuccinctSortedArray(enc.bytes, c.idx.length, enc.lowBits);
+    assert.deepEqual(Array.from(dec), c.idx);
+    if (c.idx.length >= 192) {
+      // Elias-Fano must beat fixed uint16 (384 bytes) by > 3x
+      assert.ok(enc.bytes.length <= 120, `Expected <= 120B for 192 Elias-Fano indices, got ${enc.bytes.length}`);
+    }
+  }
+
+  // 2. packSparseFdeBinary / encodeSuccinctSparseFde parity vs legacy encodeSparseFde
+  const fdeVec = new Float32Array(1024);
+  for (let i = 0; i < 1024; i++) {
+    fdeVec[i] = (i % 2 === 0 ? 1 : -1) * (i < 220 ? 0.5 + (i % 13) * 0.03 : 0.005);
+  }
+  const spLegacy = encodeSparseFde(fdeVec, 192);
+  const spSuccinct = encodeSuccinctSparseFde(fdeVec, 192);
+  assert.ok(spSuccinct && typeof spSuccinct.sf === "string");
+  assert.equal(spSuccinct.k, spLegacy.k);
+  assert.equal(spSuccinct.dim, 1024);
+  // Single compact sf base64 must be less than half of old si+sv (768 chars)
+  assert.ok(spSuccinct.sf.length < spLegacy.si.length + spLegacy.sv.length);
+
+  const qFde = new Float32Array(1024).map((_, i) => ((i % 7) - 3) * 0.02);
+  const simLegacy = dotSparseFde(qFde, { ...spLegacy });
+  const simSuccinct = dotSparseFde(qFde, { sf: spSuccinct.sf });
+  assert.ok(Math.abs(simLegacy - simSuccinct) < 1e-6, `dot parity: legacy=${simLegacy} sf=${simSuccinct}`);
+
+  const fqSp = sparsifyQueryFde(qFde, 256);
+  const spSpLegacy = dotSparseQueryAndDoc(fqSp, { ...spLegacy });
+  const spSpSuccinct = dotSparseQueryAndDoc(fqSp, { sf: spSuccinct.sf });
+  assert.ok(Math.abs(spSpLegacy - spSpSuccinct) < 1e-6);
+
+  const decLegacy = decodeSparseFde({ ...spLegacy }, 1024);
+  const decSuccinct = decodeSparseFde({ sf: spSuccinct.sf }, 1024);
+  for (let i = 0; i < 1024; i++) {
+    assert.ok(Math.abs(decLegacy[i] - decSuccinct[i]) < 1e-6);
+  }
+
+  // 3. Construct synthetic FDER02 binary slab matching build-kb.py layout + hydrateFdeRouterBinarySlab
+  const fdeVecB = new Float32Array(1024).map((_, i) => ((i % 5 === 0 ? -1 : 1) * (i > 700 ? 0.4 : 0.01)));
+  const binA = packSparseFdeBinary(fdeVec, 192);
+  const binB = packSparseFdeBinary(fdeVecB, 192);
+  const records = [binA, binB];
+  const dirEnd = 16 + (records.length + 1) * 4;
+  const totalBytes = dirEnd + binA.length + binB.length;
+  const slabBuf = new Uint8Array(totalBytes);
+  const magic = [0x46, 0x44, 0x45, 0x52, 0x30, 0x32, 0x00, 0x00];
+  for (let i = 0; i < magic.length; i++) slabBuf[i] = magic[i];
+  const dv = new DataView(slabBuf.buffer);
+  dv.setUint32(8, records.length, true);
+  dv.setUint32(12, 0, true);
+  dv.setUint32(16, dirEnd, true);
+  dv.setUint32(20, dirEnd + binA.length, true);
+  dv.setUint32(24, totalBytes, true);
+  slabBuf.set(binA, dirEnd);
+  slabBuf.set(binB, dirEnd + binA.length);
+
+  const router = {
+    version: 9,
+    fde_encoding: FDE_SUCCINCT_ENCODING,
+    fde_slab: "_ai_bundles/vecs/fde-router.bin",
+    fde_slab_format: FDE_ROUTER_SLAB_FORMAT,
+    fde_slab_count: 2,
+    fde_slab_bytes: totalBytes,
+    entries: [
+      { id: "t1", kind: "topic", topic_key: "t1", exam: "sbi-po", subject: "quant", fv: 0 },
+      { id: "t2", kind: "topic", topic_key: "t2", exam: "sbi-po", subject: "quant", fv: 1 },
+    ],
+    facet_indexes: {
+      concept: [{ id: "t1", kind: "topic", topic_key: "t1", exam: "sbi-po", subject: "quant", facet: "concept", fv: 0 }],
+      trap: [],
+      problems: [],
+    },
+  };
+
+  const hyd = hydrateFdeRouterBinarySlab(router, slabBuf);
+  assert.equal(hyd.vectorsLoaded, 2);
+  assert.equal(hyd.entriesHydrated, 3);
+  // Pooled and facet entry pointing to fv=0 share the exact parsed vector object
+  assert.equal(router.entries[0]._sparseParsed, router.facet_indexes.concept[0]._sparseParsed);
+  assert.ok(Math.abs(dotSparseFde(qFde, router.entries[0]) - simSuccinct) < 1e-6);
+
+  // 4. runHybridSearchPipeline auto-hydrates unhydrated fdeRouter via adapters.loadVecSlabRanges
+  const { _slabVectors: _omitSlab, ...routerClean } = router;
+  const unhydratedRouter = {
+    ...routerClean,
+    entries: router.entries.map(e => ({ id: e.id, kind: e.kind, topic_key: e.topic_key, exam: e.exam, subject: e.subject, fv: e.fv })),
+    facet_indexes: {
+      concept: router.facet_indexes.concept.map(e => ({ id: e.id, kind: e.kind, topic_key: e.topic_key, exam: e.exam, subject: e.subject, facet: e.facet, fv: e.fv })),
+      trap: [],
+      problems: [],
+    },
+  };
+  let slabFetchCount = 0;
+  const miniTables = {
+    dim: 256,
+    reps: 1,
+    ksim: 2,
+    proj: 16,
+    nBuckets: 4,
+    fdeDim: 64,
+    hMats: [[new Float32Array(256).fill(0.01), new Float32Array(256).fill(-0.01)]],
+    sVecs: [new Float32Array(256).fill(1.0)],
+    pMaps: [new Uint8Array(256).map((_, i) => i % 16)],
+  };
+  const q256 = new Float32Array(256).fill(0.06);
+  const pipeOut = await runHybridSearchPipeline(
+    {
+      query: "quant percentage ratio",
+      intent: "solve",
+      activeExam: "sbi-po",
+      activeSearchSubj: "quant",
+      queryVecs: [q256],
+      filterEnabled: false,
+    },
+    {
+      loadBootstrap: () => ({
+        catalog: {
+          topics: [
+            { topic_key: "t1", exam: "sbi-po", subject: "quant", title: "Topic 1", idx_path: "idx1.json" },
+            { topic_key: "t2", exam: "sbi-po", subject: "quant", title: "Topic 2", idx_path: "idx2.json" },
+          ],
+          general_shards: [],
+        },
+        fdeRouter: unhydratedRouter,
+        fdeTables: miniTables,
+        sessions: [],
+      }),
+      loadVecSlabRanges: async (slabPath, ranges) => {
+        slabFetchCount++;
+        assert.equal(slabPath, "_ai_bundles/vecs/fde-router.bin");
+        return ranges.map(r => ({ start: r.start, end: r.end, bytes: slabBuf.subarray(r.start, r.end) }));
+      },
+      loadShards: () => {},
+      getShard: () => ({ items: [] }),
+    }
+  );
+  assert.equal(slabFetchCount, 1);
+  assert.ok(Array.isArray(unhydratedRouter._slabVectors));
+  assert.equal(pipeOut.candidates.length, 0);
+});
+
+test("QuadRankBitVec and RRRBitVec deliver exact rank1/rank0/select1/bitwise/roundtrip parity across multi-superblocks", () => {
+  const n = 1620; // spans > 3 QuadRank 512-bit superblocks and > 6 RRR 240-bit superblocks
+  const indices = [];
+  for (let i = 0; i < n; i++) {
+    if (i === 0 || i === 127 || i === 128 || i === 511 || i === 512 || i === 1023 || i === 1024 || i === 1619 || (i % 37 === 3) || (i >= 600 && i < 640)) {
+      indices.push(i);
+    }
+  }
+  const uniqIndices = Array.from(new Set(indices)).sort((a, b) => a - b);
+  const idxSet = new Set(uniqIndices);
+
+  const qr = QuadRankBitVec.fromIndices(n, uniqIndices);
+  const rrr = RRRBitVec.fromIndices(n, uniqIndices);
+
+  assert.equal(qr.popcount, uniqIndices.length);
+  assert.equal(rrr.popcount, uniqIndices.length);
+  assert.ok(rrr.byteLength < ((n + 7) >> 3), `Expected compressed RRR stream < raw bitmap, got ${rrr.byteLength}`);
+
+  // Brute-force prefix reference
+  let expectedRank = 0;
+  for (let i = 0; i <= n; i++) {
+    if (i < n) {
+      assert.equal(qr.test(i), idxSet.has(i));
+      assert.equal(rrr.test(i), idxSet.has(i));
+    }
+    assert.equal(qr.rank1(i), expectedRank);
+    assert.equal(rrr.rank1(i), expectedRank);
+    assert.equal(qr.rank0(i), i - expectedRank);
+    assert.equal(rrr.rank0(i), i - expectedRank);
+    if (i < n && idxSet.has(i)) expectedRank++;
+  }
+
+  for (let k = 0; k < uniqIndices.length; k++) {
+    assert.equal(qr.select1(k), uniqIndices[k]);
+    assert.equal(rrr.select1(k), uniqIndices[k]);
+  }
+  assert.equal(qr.select1(-1), -1);
+  assert.equal(qr.select1(uniqIndices.length), -1);
+  assert.equal(rrr.select1(uniqIndices.length), -1);
+
+  assert.equal(qr.countRange(128, 640), qr.rank1(640) - qr.rank1(128));
+  assert.deepEqual(rrr.toIndices(), uniqIndices);
+  assert.deepEqual(rrr.toQuadRankBitVec().toIndices(), uniqIndices);
+
+  const qrRound = QuadRankBitVec.decodeB64(qr.encodeB64());
+  const rrrRound = RRRBitVec.decodeB64(rrr.encodeB64());
+  assert.deepEqual(qrRound.toIndices(), uniqIndices);
+  assert.deepEqual(rrrRound.toIndices(), uniqIndices);
+
+  const qrOther = QuadRankBitVec.fromIndices(n, [128, 512, 605, 1619, 1618]);
+  assert.deepEqual(qr.andWith(qrOther).toIndices(), [128, 512, 605, 1619]);
+  assert.equal(qr.andCount(qrOther), 4);
+});
+
+test("sortedHasPrefixMatch and FliX _flix shard index match un-indexed pipeline scores while skipping non-matching prepItemBm25", async () => {
+  const sorted = ["adjective", "compendiums", "compound", "comparative", "interest", "multiplication", "percent", "percentage", "percentages"].sort();
+  assert.equal(sortedHasPrefixMatch(sorted, "comp", "comp"), true); // <= 8 len ("compound")
+  assert.equal(sortedHasPrefixMatch(sorted, "mult", "mult"), false); // "multiplication" > 8 chars for len-4 token
+  assert.equal(sortedHasPrefixMatch(sorted, "comparing", "compar"), true); // stem prefix "compar"
+  assert.equal(sortedHasPrefixMatch(sorted, "pendium", "pendium"), true); // substring len >= 6
+  assert.equal(sortedHasPrefixMatch(sorted, "zzzzzx", "zzzzzx"), false);
+
+  const subjects = ["quant", "english", "reasoning", "miscellaneous"];
+  const outcomes = ["BOTTLENECK", "CRUSHED", "SPEED_DRILL", ""];
+  const items = [];
+  for (let i = 0; i < 40; i++) {
+    const subj = subjects[i % subjects.length];
+    const srcSubj = i === 11 ? "miscellaneous" : subj;
+    const isTarget = i === 2 || i === 18 || i === 34;
+    items.push({
+      url: `https://example.com/doc-${i}.md`,
+      doc_id: `doc-${i}.md`,
+      exam: "sbi-po",
+      subject: i === 11 ? "distilled" : subj,
+      source_subject: srcSubj,
+      kind: i === 0 ? "topic_rollup" : i === 11 ? "distilled" : "subtopic",
+      outcome: outcomes[i % outcomes.length],
+      title: isTarget
+        ? `Compound Interest and Multiplication Strategy ${i}`
+        : `Unrelated Topic Entry ${i} Alpha Beta`,
+      questions: isTarget ? [`How to compute compound rate on Rs 12,500 in year ${i}?`] : ["Generic filler question?"],
+      keywords: isTarget ? ["compound", "interest", "si/ci"] : ["alpha", "beta"],
+      concepts: isTarget ? ["effective rate", "ci formula"] : ["other concept"],
+      summary: isTarget ? "Compounded half-yearly interest derivation and multiplication shortcut." : "Unrelated background notes.",
+      body_vocab: isTarget ? "compound compounding compoundedness multiplication ci" : "alpha beta gamma delta epsilon",
+    });
+  }
+
+  const cloneItems = () => items.map(it => ({ ...it }));
+  const shardBase = { shard_key: "__general__::test", shard_id: "test", items: cloneItems() };
+  const shardFlix = { shard_key: "__general__::test", shard_id: "test", items: cloneItems() };
+  buildFlixShardIndex(shardFlix);
+  assert.ok(shardFlix._flix && shardFlix._flix.v === 1);
+
+  const testCases = [
+    { query: "compound multiplication 12500", activeSearchSubj: "all", includeMisc: true },
+    { query: "multiplica", activeSearchSubj: "quant", includeMisc: false }, // prefix/fuzzy on "multiplication"
+    { query: "ci", activeSearchSubj: "all-study", includeMisc: false }, // synonym -> compound interest
+  ];
+
+  for (const tc of testCases) {
+    const makeBootstrap = () => ({
+      catalog: {
+        total_units: items.length,
+        topics: [],
+        general_shards: [{ shard_id: "test", title: "Test", idx_path: "idx/test.json", subjects: ["quant", "english", "reasoning", "miscellaneous"] }],
+        global_df: { compound: 3, multiplication: 3 },
+      },
+      fdeRouter: { entries: [] },
+      fdeTables: null,
+      sessions: [],
+    });
+
+    const freshBase = { shard_key: "__general__::test", shard_id: "test", items: cloneItems() };
+    const freshFlix = { shard_key: "__general__::test", shard_id: "test", items: cloneItems(), _flix: shardFlix._flix };
+
+    const outBase = await runHybridSearchPipeline(
+      { query: tc.query, intent: "search", activeExam: "sbi-po", activeSearchSubj: tc.activeSearchSubj, includeMisc: tc.includeMisc, filterEnabled: false },
+      { loadBootstrap: makeBootstrap, loadShards: () => {}, getShard: () => freshBase }
+    );
+    const outFlix = await runHybridSearchPipeline(
+      { query: tc.query, intent: "search", activeExam: "sbi-po", activeSearchSubj: tc.activeSearchSubj, includeMisc: tc.includeMisc, filterEnabled: false },
+      { loadBootstrap: makeBootstrap, loadShards: () => {}, getShard: () => freshFlix }
+    );
+
+    assert.equal(outFlix.flixStats.flixUsed, true);
+    assert.ok(outFlix.flixStats.flixLexSkipped > 0, `Expected FliX to skip prepItemBm25 on non-matching docs for "${tc.query}"`);
+    assert.deepEqual(
+      outFlix.candidates.map(c => c.it.doc_id),
+      outBase.candidates.map(c => c.it.doc_id)
+    );
+    for (let i = 0; i < outBase.candidates.length; i++) {
+      assert.ok(Math.abs(outFlix.candidates[i].bm - outBase.candidates[i].bm) < 1e-6);
+      assert.ok(Math.abs(outFlix.candidates[i].rrf - outBase.candidates[i].rrf) < 1e-6);
+    }
+    // Non-matching item #5 ("Unrelated Topic Entry 5") must never have _bm initialized under FliX
+    assert.equal(freshFlix.items[5]._bm, undefined);
+  }
+});
+
+
+
