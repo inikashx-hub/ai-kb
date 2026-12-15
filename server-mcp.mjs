@@ -58,6 +58,9 @@ import {
   readCuratedProviderResource,
 } from "./server-oauth-mcp.mjs";
 import { convertQuestionPlaceholdersToDollar } from "./server-postgres.mjs";
+import { resolveSandboxIsolationPolicy } from "./server-sandbox.mjs";
+
+export { validateStdioCommand };
 
 const SEAL_PREFIX = "enc:v1:";
 
@@ -549,7 +552,7 @@ function readBuiltinStudyResource(realRoot, uri) {
   return { contents: [] };
 }
 
-function buildSafeSubprocessEnv(extraEnv = {}) {
+export function buildSafeSubprocessEnv(extraEnv = {}) {
   const env = {
     PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin",
     HOME: process.env.HOME || "/tmp",
@@ -676,6 +679,9 @@ export function createMcpRegistry({
   coordinator = null,
   workspaceId = "default",
   remoteRpcFn = null,
+  sandboxAdapter = null,
+  sandboxRuntime = null,
+  allowUnisolatedStdio = undefined,
 } = {}) {
   const realRoot = fs.realpathSync(rootDir);
   const persistFile = path.resolve(realRoot, persistRelPath);
@@ -704,6 +710,9 @@ export function createMcpRegistry({
   let routingConfig = normalizeEcosystemRoutingConfig();
   let activeDuetHooks = duetHooks;
   let activeCredentialBroker = credentialBroker || null;
+  let activeSandboxAdapter = sandboxAdapter || null;
+  let activeSandboxRuntime = sandboxRuntime || null;
+  const stdioIsolationPolicy = resolveSandboxIsolationPolicy({ allowUnisolatedDev: allowUnisolatedStdio });
   const activeRemoteRpcFn = typeof remoteRpcFn === "function" ? remoteRpcFn : null;
 
   let pgWriteQueue = Promise.resolve();
@@ -1493,17 +1502,62 @@ export function createMcpRegistry({
       closeStdioEntry(serverId, "reconfigured");
     }
 
-    const child = spawn(check.command, check.args, {
-      shell: false,
-      stdio: ["pipe", "pipe", "pipe"],
-      env: buildSafeSubprocessEnv(conn.envVars || {}),
-    });
+    let child;
+    let stdioIsolationTier = "isolation_blocked";
+    const adapterIso = activeSandboxAdapter?.getIsolationStatus?.();
+    const canUseMicroVmStdio = Boolean(
+      activeSandboxAdapter &&
+      typeof activeSandboxAdapter.spawnStdioMcp === "function" &&
+      (adapterIso ? adapterIso.microVmWorkerAvailable : activeSandboxAdapter.isAvailable?.() !== false)
+    );
+
+    if (canUseMicroVmStdio) {
+      child = await activeSandboxAdapter.spawnStdioMcp({
+        workspaceId: cleanWs,
+        command: check.command,
+        args: check.args,
+        envVars: conn.envVars || {},
+        allowNetwork: Boolean(conn.allowNetwork),
+      });
+      stdioIsolationTier = String(child?.isolationTier || adapterIso?.isolationTier || "microvm_gvisor");
+    } else if (activeSandboxRuntime && typeof activeSandboxRuntime.prepareCommandExecutionSpec === "function") {
+      const spec = await activeSandboxRuntime.prepareCommandExecutionSpec(cleanWs, {
+        command: check.command,
+        args: check.args,
+        allowNetwork: Boolean(conn.allowNetwork),
+        extraEnv: buildSafeSubprocessEnv(conn.envVars || {}),
+      });
+      child = spawn(spec.spawnCommand, spec.spawnArgs, {
+        cwd: spec.cwd,
+        shell: false,
+        stdio: ["pipe", "pipe", "pipe"],
+        env: spec.env,
+      });
+      stdioIsolationTier = String(spec.isolationTier || "linux_bwrap");
+    } else {
+      if (stdioIsolationPolicy.requireIsolation) {
+        const err = new Error(
+          stdioIsolationPolicy.isProduction
+            ? "stdio MCP spawn blocked in production: MicroVM worker or bubblewrap sandbox runtime is required."
+            : "stdio MCP spawn blocked (fail-closed): attach a MicroVM/bwrap sandbox runtime or set allowUnisolatedStdio: true / AIKB_ALLOW_UNISOLATED_DEV=1 for local dev."
+        );
+        err.code = "ISOLATION_UNAVAILABLE";
+        throw err;
+      }
+      child = spawn(check.command, check.args, {
+        shell: false,
+        stdio: ["pipe", "pipe", "pipe"],
+        env: buildSafeSubprocessEnv(conn.envVars || {}),
+      });
+      stdioIsolationTier = "dev_opt_in";
+    }
 
     const entry = {
       serverId,
       fingerprint,
       child,
       pid: Number(child.pid || 0),
+      isolationTier: stdioIsolationTier,
       nextRpcId: 1,
       pending: new Map(),
       readyPromise: null,
@@ -2680,6 +2734,7 @@ export function createMcpRegistry({
           transport: "stdio",
           state: isWarm ? "warm" : entry ? entry.state : "idle",
           pid: isWarm ? entry.pid : 0,
+          isolationTier: entry?.isolationTier || "",
           sessionPrefix: "",
           protocolVersion: entry?.protocolVersion || conn.protocolProfile?.protocolVersion || "",
           callCount: entry?.callCount || 0,
@@ -3165,6 +3220,8 @@ export function createMcpRegistry({
     workspaceId: cleanWs,
     remoteRpcFn: activeRemoteRpcFn,
     setDuetHooks: hooks => { activeDuetHooks = hooks || null; },
+    setSandboxAdapter: adapter => { activeSandboxAdapter = adapter || null; },
+    setSandboxRuntime: runtime => { activeSandboxRuntime = runtime || null; },
     setCredentialBroker: async broker => {
       activeCredentialBroker = broker || null;
       if (activeCredentialBroker?.isReady?.()) {

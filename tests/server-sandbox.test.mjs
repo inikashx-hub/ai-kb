@@ -14,6 +14,7 @@ test('server-sandbox: workspace lifecycle, file ops, symlink/traversal guards, a
     baseDir: path.join(tmpRoot, 'workspaces'),
     snapshotsDir: path.join(tmpRoot, 'snapshots'),
     idleTtlMs: 60_000,
+    allowUnisolatedDev: true,
   });
 
   try {
@@ -166,6 +167,7 @@ test('server-sandbox: Node --permission blocks child_process & host /etc/passwd 
   const runtime = createExpressSandboxRuntime({
     baseDir: path.join(tmpRoot, 'workspaces'),
     snapshotsDir: path.join(tmpRoot, 'snapshots'),
+    allowUnisolatedDev: true,
   });
 
   try {

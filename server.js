@@ -195,6 +195,7 @@ import {
   createDockerSandboxAdapter,
   selectSandboxRuntimeAdapter,
 } from './server-runtime-adapters.mjs';
+import { createMicroVmWorkerAdapter } from './server-microvm-worker.mjs';
 import {
   buildInboundInjectionAuditPayload,
   evaluateIntentBoundToolAuth,
@@ -1755,6 +1756,8 @@ function createConfiguredMcpRegistry(cleanWs) {
     coordinator,
     workspaceId: cleanWs,
     remoteRpcFn,
+    sandboxAdapter: microVmWorkerAdapter?.isAvailable?.() ? microVmWorkerAdapter : null,
+    sandboxRuntime: serverSandbox,
   });
 }
 
@@ -1919,12 +1922,15 @@ async function resolveExpressTenantAuth(req, { minRole = 'viewer', requireAuthen
 }
 
 let serverEgressProxy = null;
-void createOutboundEgressProxy()
+void createOutboundEgressProxy({
+  enableTlsMitm: String(process.env.AIKB_EGRESS_TLS_MITM ?? '1').trim() !== '0',
+})
   .then(p => { serverEgressProxy = p; })
   .catch(() => {});
 void ensureCredentialBrokerStarted();
 
 let dockerSandboxAdapter = null;
+let microVmWorkerAdapter = null;
 const serverSandbox = createExpressSandboxRuntime({
   baseDir: DEPLOY_PATHS.workspacesDir,
   snapshotsDir: DEPLOY_PATHS.snapshotsDir,
@@ -1933,12 +1939,22 @@ const serverSandbox = createExpressSandboxRuntime({
   getProxyEnv: () => serverEgressProxy?.getProxyEnv?.() || null,
   egressProxy: {
     createUnixBridge: sock => serverEgressProxy?.createUnixBridge?.(sock),
+    getCaCertPem: () => serverEgressProxy?.getCaCertPem?.() || '',
   },
-  onBeforeHibernate: id => dockerSandboxAdapter?.stopContainer?.(id),
+  onBeforeHibernate: id => (microVmWorkerAdapter?.isAvailable?.() ? microVmWorkerAdapter.hibernate(id) : dockerSandboxAdapter?.stopContainer?.(id)),
 });
+microVmWorkerAdapter = createMicroVmWorkerAdapter({
+  workerUrl: process.env.SANDBOX_WORKER_URL || '',
+  workerSecret: process.env.SANDBOX_WORKER_SECRET || '',
+  sandboxRuntimeFallback: serverSandbox,
+});
+if (microVmWorkerAdapter.isAvailable()) {
+  void microVmWorkerAdapter.probeHealth().catch(() => {});
+}
 const browserSessionRuntime = createBrowserSessionRuntime({
   sandboxRuntime: serverSandbox,
   profilesRoot: DEPLOY_PATHS.browserProfilesDir || path.join(DEPLOY_PATHS.dataDir, 'browser-profiles'),
+  runtimeAdapter: microVmWorkerAdapter.isAvailable() ? microVmWorkerAdapter : null,
 });
 setDefaultBrowserSessionRuntime(browserSessionRuntime);
 const companionManager = createCompanionNodeManager({
@@ -1951,18 +1967,27 @@ dockerSandboxAdapter = createDockerSandboxAdapter({
   spawnImpl: spawn,
 });
 
+function getActiveServerSandboxAdapter() {
+  return microVmWorkerAdapter?.isAvailable?.() ? microVmWorkerAdapter : dockerSandboxAdapter;
+}
+
 function resolveExpressRuntimeAdapter(toolCtx = {}) {
   const decision = selectSandboxRuntimeAdapter({
     preferred: toolCtx?.preferredRuntime || '',
     companionNodeStatus: localEdge?.getLocalNodeStatus?.() || null,
     hasCompanionConnection: companionManager.isAvailable(),
+    hasMicroVmWorker: Boolean(microVmWorkerAdapter?.isAvailable?.()),
     hasCloudflareSandbox: false,
     hasDockerOrLocalServer: true,
     isAutonomous: Boolean(toolCtx?.isAutonomous),
   });
-  return decision.adapter === 'companion_node'
-    ? { decision, adapter: companionManager }
-    : { decision, adapter: dockerSandboxAdapter };
+  if (decision.adapter === 'companion_node') {
+    return { decision, adapter: companionManager };
+  }
+  if (decision.adapter === 'microvm_worker') {
+    return { decision, adapter: microVmWorkerAdapter };
+  }
+  return { decision, adapter: dockerSandboxAdapter };
 }
 
 const connectedBrowserClientWs = new Set();
@@ -4536,12 +4561,15 @@ function getServerRuntimeReadiness() {
     fs.accessSync(DEPLOY_PATHS.dataDir, fs.constants.W_OK);
     dataDirWritable = true;
   } catch {}
+  const activeAdapter = getActiveServerSandboxAdapter();
   return buildRuntimeReadinessSummary({
     browserCap,
     browserPool,
+    browserIsolation: browserSessionRuntime?.getBrowserIsolationStatus?.() || null,
     sandboxReady: Boolean(serverSandbox),
     dockerImage: String(process.env.AIKB_DOCKER_SANDBOX_IMAGE || '').trim(),
-    sandboxIsolation: dockerSandboxAdapter?.getIsolationStatus?.() || null,
+    sandboxIsolation: activeAdapter?.getIsolationStatus?.() || null,
+    egressTlsMitmEnabled: Boolean(serverEgressProxy?.enableTlsMitm ?? (String(process.env.AIKB_EGRESS_TLS_MITM ?? '1').trim() !== '0')),
     schedulerEnabled: SCHEDULER_CONFIG.enabled,
     schedulerPollMs: SCHEDULER_CONFIG.pollIntervalMs,
     dataDir: DEPLOY_PATHS.dataDir,
@@ -4563,9 +4591,17 @@ app.get('/healthz', (_req, res) => {
     browserRunner: readiness.browserRunner,
     chromiumReady: readiness.chromiumReady,
     browserPool: readiness.browserPool,
+    browserIsolationMode: readiness.browserIsolationMode,
+    sharedBrowserPoolDisabled: readiness.sharedBrowserPoolDisabled,
+    microVmBrowserReady: readiness.microVmBrowserReady,
     sandboxReady: readiness.sandboxReady,
     sandboxMode: readiness.sandboxMode,
     isolationTier: readiness.isolationTier,
+    microVmWorkerAvailable: readiness.microVmWorkerAvailable,
+    microVmDriver: readiness.microVmDriver,
+    egressTlsMitmEnabled: readiness.egressTlsMitmEnabled,
+    requireIsolation: readiness.requireIsolation,
+    allowUnisolatedDev: readiness.allowUnisolatedDev,
     dockerAvailable: readiness.dockerAvailable,
     bwrapAvailable: readiness.bwrapAvailable,
     defaultNetworkPolicy: readiness.defaultNetworkPolicy,
@@ -4639,9 +4675,17 @@ app.get('/api/project/health', async (req, res) => {
     browserRunner: readiness.browserRunner,
     chromiumReady: readiness.chromiumReady,
     browserPool: readiness.browserPool,
+    browserIsolationMode: readiness.browserIsolationMode,
+    sharedBrowserPoolDisabled: readiness.sharedBrowserPoolDisabled,
+    microVmBrowserReady: readiness.microVmBrowserReady,
     sandboxReady: Boolean(serverSandbox),
     sandboxMode: readiness.sandboxMode,
     isolationTier: readiness.isolationTier,
+    microVmWorkerAvailable: readiness.microVmWorkerAvailable,
+    microVmDriver: readiness.microVmDriver,
+    egressTlsMitmEnabled: readiness.egressTlsMitmEnabled,
+    requireIsolation: readiness.requireIsolation,
+    allowUnisolatedDev: readiness.allowUnisolatedDev,
     dockerAvailable: readiness.dockerAvailable,
     bwrapAvailable: readiness.bwrapAvailable,
     defaultNetworkPolicy: readiness.defaultNetworkPolicy,
@@ -4798,6 +4842,16 @@ app.post('/api/browser/warm', async (req, res) => {
     : await resolveExpressTenantAuth(req, { minRole: 'member' });
   if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
   try {
+    const browserIso = browserSessionRuntime?.getBrowserIsolationStatus?.();
+    if (browserIso?.sharedPoolDisabled) {
+      return res.json({
+        ok: true,
+        warm: false,
+        skippedSharedPool: true,
+        browserIsolationMode: browserIso.browserIsolationMode,
+        browserPool: getBrowserPoolStatus(),
+      });
+    }
     const warmed = await warmUpBrowserPool();
     return res.status(warmed.ok ? 200 : 503).json({
       ...warmed,
@@ -8752,7 +8806,7 @@ async function bootstrapDistributedServer() {
     serverJobStore,
     serverRunStore,
     serverSandbox,
-    dockerSandboxAdapter,
+    dockerSandboxAdapter: getActiveServerSandboxAdapter(),
     mcpRegistry: null,
     getMcpRegistryForWorkspace,
     getMcpRegistryForWorkspaceAsync,
@@ -9021,7 +9075,7 @@ app.get('/api/sandbox/files', async (req, res) => {
     return res.status(out.ok ? 200 : 400).json({
       ...out,
       lease: serverSandbox.getLeaseStatus(workspaceId),
-      isolation: dockerSandboxAdapter.getIsolationStatus(),
+      isolation: getActiveServerSandboxAdapter().getIsolationStatus(),
     });
   } catch (err) {
     return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to list workspace files') });
@@ -9063,7 +9117,7 @@ app.post(['/api/sandbox/run', '/run'], async (req, res) => {
       await serverSandbox.restoreFromArchiveBuffer(workspaceId, buf);
     }
     const lang = String(req.body?.language || 'python');
-    const out = await dockerSandboxAdapter.runCode(workspaceId, lang, req.body || {});
+    const out = await getActiveServerSandboxAdapter().runCode(workspaceId, lang, req.body || {});
     if (req.body?.includeArchiveB64 && out?.ok) {
       await serverSandbox.snapshot(workspaceId);
       const bytes = serverSandbox.getSnapshotArchiveBytes(workspaceId);
@@ -9086,7 +9140,7 @@ app.post(['/api/sandbox/vm-tool', '/vm-tool'], async (req, res) => {
     }
     const toolName = String(req.body?.toolName || '').trim();
     const args = req.body?.args && typeof req.body.args === 'object' ? req.body.args : {};
-    const out = await dockerSandboxAdapter.executeVmTool(toolName, args, { workspaceId });
+    const out = await getActiveServerSandboxAdapter().executeVmTool(toolName, args, { workspaceId });
     if (req.body?.includeArchiveB64 && out?.ok) {
       await serverSandbox.snapshot(workspaceId);
       const bytes = serverSandbox.getSnapshotArchiveBytes(workspaceId);
@@ -9106,7 +9160,7 @@ app.get('/api/sandbox/network-policy', async (req, res) => {
     ok: true,
     workspaceId,
     networkPolicy: serverSandbox.getWorkspaceNetworkPolicy(workspaceId),
-    isolation: dockerSandboxAdapter.getIsolationStatus(),
+    isolation: getActiveServerSandboxAdapter().getIsolationStatus(),
   });
 });
 
@@ -9114,7 +9168,7 @@ app.post('/api/sandbox/network-policy', async (req, res) => {
   const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'admin');
   if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
   const workspaceId = auth.workspaceId;
-  const out = dockerSandboxAdapter.setWorkspaceNetworkPolicy(workspaceId, req.body?.networkPolicy || 'offline');
+  const out = await getActiveServerSandboxAdapter().setWorkspaceNetworkPolicy(workspaceId, req.body?.networkPolicy || 'offline');
   return res.json(out);
 });
 
@@ -9154,7 +9208,7 @@ app.post('/api/sandbox/hibernate', async (req, res) => {
   if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
   try {
     const workspaceId = auth.workspaceId;
-    const out = await dockerSandboxAdapter.hibernate(workspaceId);
+    const out = await getActiveServerSandboxAdapter().hibernate(workspaceId);
     return res.json(out);
   } catch (err) {
     return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to hibernate workspace') });

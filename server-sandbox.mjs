@@ -89,10 +89,64 @@ export function decryptWorkspaceArchiveBuffer(encBytes, secret = '') {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 }
 
+export function resolveSandboxIsolationPolicy({
+  env = typeof process !== 'undefined' && process.env ? process.env : {},
+  requireIsolation = undefined,
+  allowUnisolatedDev = undefined,
+} = {}) {
+  const sourceEnv = env && typeof env === 'object' ? env : {};
+  const isProduction = String(sourceEnv.NODE_ENV || '').trim().toLowerCase() === 'production';
+  const explicitStrictEnv = String(sourceEnv.AIKB_STRICT_SANDBOX || '').trim() === '1';
+  const explicitDisableDevEnv = String(sourceEnv.AIKB_ALLOW_UNISOLATED_DEV || '').trim() === '0';
+  const explicitEnableDevEnv = String(sourceEnv.AIKB_ALLOW_UNISOLATED_DEV || '').trim() === '1';
+
+  if (isProduction) {
+    return {
+      isProduction: true,
+      requireIsolation: true,
+      allowUnisolatedDev: false,
+      mode: 'strict_production',
+    };
+  }
+
+  if (explicitStrictEnv || explicitDisableDevEnv) {
+    return {
+      isProduction: false,
+      requireIsolation: true,
+      allowUnisolatedDev: false,
+      mode: 'strict_env',
+    };
+  }
+
+  if (typeof requireIsolation === 'boolean') {
+    return {
+      isProduction: false,
+      requireIsolation,
+      allowUnisolatedDev: !requireIsolation,
+      mode: requireIsolation ? 'strict_explicit' : 'dev_opt_in',
+    };
+  }
+
+  const devOptIn = allowUnisolatedDev === true || explicitEnableDevEnv;
+  return {
+    isProduction: false,
+    requireIsolation: !devOptIn,
+    allowUnisolatedDev: devOptIn,
+    mode: devOptIn ? 'dev_opt_in' : 'strict_default',
+  };
+}
+
 function detectNodePermissionFlag(nodeBin = process.execPath || 'node') {
+  const cleanEnv = {
+    PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+    HOME: process.cwd(),
+    TMPDIR: '/tmp',
+    LANG: 'C.UTF-8',
+  };
   try {
     const res = spawnSync(nodeBin, ['--permission', '--allow-fs-read=.', '-e', 'process.exit(0)'], {
       stdio: 'ignore',
+      env: cleanEnv,
       timeout: 3000,
     });
     if (res.status === 0) return '--permission';
@@ -100,6 +154,7 @@ function detectNodePermissionFlag(nodeBin = process.execPath || 'node') {
   try {
     const res = spawnSync(nodeBin, ['--experimental-permission', '--allow-fs-read=.', '-e', 'process.exit(0)'], {
       stdio: 'ignore',
+      env: cleanEnv,
       timeout: 3000,
     });
     if (res.status === 0) return '--experimental-permission';
@@ -176,7 +231,7 @@ export function buildBwrapMountArgs({
   return args;
 }
 
-function buildSanitizedEnv({ homeDir = '/workspace', tmpDir = '/tmp', proxyEnv = null } = {}) {
+function buildSanitizedEnv({ homeDir = '/workspace', tmpDir = '/tmp', proxyEnv = null, extraEnv = null } = {}) {
   return {
     PATH: '/usr/local/bin:/usr/bin:/bin',
     HOME: homeDir,
@@ -187,6 +242,7 @@ function buildSanitizedEnv({ homeDir = '/workspace', tmpDir = '/tmp', proxyEnv =
     PYTHONDONTWRITEBYTECODE: '1',
     NODE_NO_WARNINGS: '1',
     ...(proxyEnv && typeof proxyEnv === 'object' ? proxyEnv : {}),
+    ...(extraEnv && typeof extraEnv === 'object' ? extraEnv : {}),
   };
 }
 
@@ -394,7 +450,8 @@ export function createExpressSandboxRuntime({
   bwrapBin = process.env.AIKB_BWRAP_BIN || 'bwrap',
   getProxyEnv = null,
   egressProxy = null,
-  requireIsolation = String(process.env.AIKB_STRICT_SANDBOX || '') === '1',
+  requireIsolation = undefined,
+  allowUnisolatedDev = undefined,
   enableBwrap = String(process.env.AIKB_ENABLE_BWRAP || '1') !== '0',
   bwrapProbe = null,
   spawnImpl = spawn,
@@ -405,6 +462,13 @@ export function createExpressSandboxRuntime({
   const leases = new Map();
   const networkPolicies = new Map();
   const unixBridges = new Map();
+
+  const isolationPolicy = resolveSandboxIsolationPolicy({
+    requireIsolation,
+    allowUnisolatedDev,
+  });
+  const effectiveRequireIsolation = isolationPolicy.requireIsolation;
+  const effectiveAllowDev = isolationPolicy.allowUnisolatedDev;
 
   fs.mkdirSync(baseDir, { recursive: true });
   fs.mkdirSync(snapshotsDir, { recursive: true });
@@ -477,6 +541,12 @@ export function createExpressSandboxRuntime({
     return { relPath: norm, absPath };
   };
 
+  const resolveLocalIsolationTier = () => {
+    if (bwrapCheck.available) return 'linux_bwrap';
+    if (effectiveAllowDev && !effectiveRequireIsolation) return 'dev_opt_in';
+    return 'isolation_blocked';
+  };
+
   const touchLease = (id, state = 'warm') => {
     const now = Date.now();
     const prev = leases.get(id) || {};
@@ -484,7 +554,7 @@ export function createExpressSandboxRuntime({
       workspaceId: id,
       status: state,
       networkPolicy: networkPolicies.get(id) || 'offline',
-      isolationTier: bwrapCheck.available ? 'linux_bwrap' : 'unisolated_dev',
+      isolationTier: resolveLocalIsolationTier(),
       createdAt: prev.createdAt || new Date(now).toISOString(),
       lastActivityAt: new Date(now).toISOString(),
       lastActivityMs: now,
@@ -576,7 +646,25 @@ export function createExpressSandboxRuntime({
     return networkPolicies.get(id) || 'offline';
   };
 
+  const ensureWorkspaceCaCertFile = (rootReal) => {
+    const caPem = typeof egressProxy?.getCaCertPem === 'function' ? String(egressProxy.getCaCertPem() || '').trim() : '';
+    if (!caPem) return '';
+    const netDir = path.join(rootReal, '.aikb-net');
+    fs.mkdirSync(netDir, { recursive: true });
+    const caPath = path.join(netDir, 'ca.pem');
+    try {
+      const existing = fs.existsSync(caPath) ? fs.readFileSync(caPath, 'utf8') : '';
+      if (existing !== caPem) {
+        fs.writeFileSync(caPath, caPem, { encoding: 'utf8', mode: 0o644 });
+      }
+      return caPath;
+    } catch {
+      return '';
+    }
+  };
+
   const ensureWorkspaceUnixEgressBridge = async (id, rootReal) => {
+    ensureWorkspaceCaCertFile(rootReal);
     if (!egressProxy || typeof egressProxy.createUnixBridge !== 'function') return null;
     const sockPath = path.join(rootReal, '.aikb-net', 'proxy.sock');
     const bridge = await egressProxy.createUnixBridge(sockPath);
@@ -722,11 +810,14 @@ export function createExpressSandboxRuntime({
     args,
     cwdRel = '',
     allowNetwork = false,
+    extraEnv = null,
   }) => {
     const useEgress = Boolean(allowNetwork || getWorkspaceNetworkPolicy(id) === 'egress_proxy');
     if (bwrapCheck.available) {
+      let hostCaPath = '';
       if (useEgress) {
         await ensureWorkspaceUnixEgressBridge(id, rootReal);
+        hostCaPath = ensureWorkspaceCaCertFile(rootReal);
       }
       const inSandboxCwd = cwdRel ? `/workspace/${cwdRel}` : '/workspace';
       const bwrapArgs = buildBwrapMountArgs({
@@ -737,19 +828,37 @@ export function createExpressSandboxRuntime({
         command,
         commandArgs: args,
       });
+      const tlsCaEnv = useEgress && hostCaPath
+        ? {
+            SSL_CERT_FILE: '/run/aikb-net/ca.pem',
+            REQUESTS_CA_BUNDLE: '/run/aikb-net/ca.pem',
+            NODE_EXTRA_CA_CERTS: '/run/aikb-net/ca.pem',
+          }
+        : null;
       return {
         isolationTier: 'linux_bwrap',
         networkPolicy: useEgress ? 'egress_proxy' : 'offline',
         spawnCommand: bwrapBin,
         spawnArgs: bwrapArgs,
         cwd: rootReal,
-        env: buildSanitizedEnv({ homeDir: '/workspace', tmpDir: '/tmp', proxyEnv: null }),
+        env: buildSanitizedEnv({
+          homeDir: '/workspace',
+          tmpDir: '/tmp',
+          proxyEnv: null,
+          extraEnv: { ...(tlsCaEnv || {}), ...(extraEnv || {}) },
+        }),
         useUdsEgressRelay: useEgress,
       };
     }
 
-    if (requireIsolation) {
-      throw new Error('OS sandbox isolation unavailable: neither Docker nor bubblewrap (bwrap) is functional on this host.');
+    if (effectiveRequireIsolation) {
+      const err = new Error(
+        isolationPolicy.isProduction
+          ? 'OS/MicroVM sandbox isolation unavailable in production (fail-closed): configure SANDBOX_WORKER_URL (gVisor/Firecracker) or Linux bubblewrap (bwrap).'
+          : 'OS/MicroVM sandbox isolation unavailable (fail-closed): configure SANDBOX_WORKER_URL or bwrap, or set AIKB_ALLOW_UNISOLATED_DEV=1 for local dev.'
+      );
+      err.code = 'ISOLATION_UNAVAILABLE';
+      throw err;
     }
 
     const cwdInfo = resolveSafeTarget(rootReal, cwdRel, { allowEmpty: true });
@@ -757,8 +866,16 @@ export function createExpressSandboxRuntime({
       ? cwdInfo.absPath
       : rootReal;
     const proxyEnv = useEgress && typeof getProxyEnv === 'function' ? getProxyEnv() : null;
+    const hostCaPath = useEgress ? ensureWorkspaceCaCertFile(rootReal) : '';
+    const tlsCaEnv = useEgress && hostCaPath
+      ? {
+          SSL_CERT_FILE: hostCaPath,
+          REQUESTS_CA_BUNDLE: hostCaPath,
+          NODE_EXTRA_CA_CERTS: hostCaPath,
+        }
+      : null;
     return {
-      isolationTier: 'unisolated_dev',
+      isolationTier: 'dev_opt_in',
       networkPolicy: useEgress ? 'egress_proxy' : 'offline',
       spawnCommand: command,
       spawnArgs: args,
@@ -767,9 +884,23 @@ export function createExpressSandboxRuntime({
         homeDir: rootReal,
         tmpDir: path.join(rootReal, '.tmp'),
         proxyEnv,
+        extraEnv: { ...(tlsCaEnv || {}), ...(extraEnv || {}) },
       }),
       useUdsEgressRelay: false,
     };
+  };
+
+  const prepareCommandExecutionSpec = async (workspaceId = DEFAULT_WORKSPACE_ID, { command, args = [], cwdRel = '', allowNetwork = false, extraEnv = null } = {}) => {
+    const { workspaceId: id, rootDir: rootReal } = await ensureWorkspace(workspaceId);
+    return buildCommandExecutionSpec({
+      id,
+      rootReal,
+      command,
+      args,
+      cwdRel,
+      allowNetwork,
+      extraEnv,
+    });
   };
 
   const exec = async (workspaceId = DEFAULT_WORKSPACE_ID, cmdOrOpts = {}, maybeArgs = undefined, maybeOpts = undefined) => {
@@ -1239,7 +1370,7 @@ export function createExpressSandboxRuntime({
       workspaceId: id,
       status: 'cold',
       networkPolicy: getWorkspaceNetworkPolicy(id),
-      isolationTier: bwrapCheck.available ? 'linux_bwrap' : 'unisolated_dev',
+      isolationTier: resolveLocalIsolationTier(),
       lastActivityAt: '',
       lastSnapshotAt: '',
     };
@@ -1249,7 +1380,11 @@ export function createExpressSandboxRuntime({
     bwrapAvailable: Boolean(bwrapCheck.available),
     bwrapReason: bwrapCheck.reason || '',
     nodePermissionFlag: nodePermFlag,
-    requireIsolation: Boolean(requireIsolation),
+    requireIsolation: Boolean(effectiveRequireIsolation),
+    allowUnisolatedDev: Boolean(effectiveAllowDev),
+    isProduction: Boolean(isolationPolicy.isProduction),
+    policyMode: isolationPolicy.mode,
+    isolationTier: resolveLocalIsolationTier(),
     defaultNetworkPolicy: 'offline',
     snapshotFormat: 'tar.gz',
   });
@@ -1328,6 +1463,8 @@ export function createExpressSandboxRuntime({
     clearWorkspaceTaint,
     ensureWorkspaceUnixEgressBridge,
     closeWorkspaceUnixEgressBridge,
+    ensureWorkspaceCaCertFile,
+    prepareCommandExecutionSpec,
     getIsolationCapabilities,
     getLeaseStatus,
     reapIdleWorkspaces,

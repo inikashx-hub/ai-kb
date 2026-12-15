@@ -217,7 +217,7 @@ test("server-mcp & server-jobs: stdio MCP connector handshake/execution and jobS
     "utf8"
   );
 
-  const reg = createMcpRegistry({ rootDir: tmpDir, persistRelPath: ".data/mcp.json" });
+  const reg = createMcpRegistry({ rootDir: tmpDir, persistRelPath: ".data/mcp.json", allowUnisolatedStdio: true });
   t.after(() => reg.close());
   const added = await reg.upsertConnector({
     name: "Local Stdio Test",
@@ -895,6 +895,7 @@ rl.on("line", (line) => {
     approvalDbPath: dbPath,
     stdioIdleTtlMs: 200,
     embedTextsFn: fakeEmbedFn,
+    allowUnisolatedStdio: true,
   });
   t.after(() => { try { reg1.close(); } catch {} });
 

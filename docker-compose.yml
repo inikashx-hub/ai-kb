@@ -9,6 +9,9 @@ services:
     shm_size: "1gb"
     init: true
     restart: unless-stopped
+    depends_on:
+      sandbox-worker:
+        condition: service_healthy
     environment:
       PORT: ${PORT:-3000}
       APP_URL: ${APP_URL:-http://localhost:3000}
@@ -17,7 +20,12 @@ services:
       CHROME_BIN: /usr/bin/chromium
       ENABLE_WORKER_SCHEDULER: ${ENABLE_WORKER_SCHEDULER:-1}
       AIKB_SCHEDULER_INTERVAL_MS: ${AIKB_SCHEDULER_INTERVAL_MS:-20000}
-      AIKB_DOCKER_SANDBOX_IMAGE: ${AIKB_DOCKER_SANDBOX_IMAGE:-}
+      AIKB_DOCKER_SANDBOX_IMAGE: ${AIKB_DOCKER_SANDBOX_IMAGE:-ai-kb-sandbox:latest}
+      AIKB_STRICT_SANDBOX: ${AIKB_STRICT_SANDBOX:-1}
+      AIKB_ALLOW_UNISOLATED_DEV: ${AIKB_ALLOW_UNISOLATED_DEV:-0}
+      AIKB_EGRESS_TLS_MITM: ${AIKB_EGRESS_TLS_MITM:-1}
+      SANDBOX_WORKER_URL: ${SANDBOX_WORKER_URL:-http://sandbox-worker:4100}
+      SANDBOX_WORKER_SECRET: ${SANDBOX_WORKER_SECRET:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_API_KEYS: ${GEMINI_API_KEYS:-}
       WORKSPACE_AUTH_SECRET: ${WORKSPACE_AUTH_SECRET:-}
@@ -54,6 +62,44 @@ services:
       retries: 3
       start_period: 15s
 
+  sandbox-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    image: ai-kb-sandbox:latest
+    working_dir: /app
+    command: ["node", "bin/sandbox-worker.mjs"]
+    shm_size: "1gb"
+    init: true
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      SANDBOX_WORKER_PORT: 4100
+      SANDBOX_WORKER_HOST: 0.0.0.0
+      SANDBOX_WORKER_SECRET: ${SANDBOX_WORKER_SECRET:-}
+      AIKB_DATA_DIR: /data
+      AIKB_SANDBOX_WORKSPACES_DIR: /data/workspaces
+      AIKB_SANDBOX_SNAPSHOTS_DIR: /data/workspace-snapshots
+      AIKB_BROWSER_PROFILES_DIR: /data/browser-profiles
+      CHROME_BIN: /usr/bin/chromium
+      AIKB_MICROVM_DRIVER: ${AIKB_MICROVM_DRIVER:-gvisor}
+      AIKB_DOCKER_SANDBOX_IMAGE: ${AIKB_DOCKER_SANDBOX_IMAGE:-ai-kb-sandbox:latest}
+      AIKB_STRICT_SANDBOX: ${AIKB_STRICT_SANDBOX:-1}
+      AIKB_ALLOW_UNISOLATED_DEV: ${AIKB_ALLOW_UNISOLATED_DEV:-0}
+      AIKB_EGRESS_TLS_MITM: ${AIKB_EGRESS_TLS_MITM:-1}
+      WORKSPACE_AUTH_SECRET: ${WORKSPACE_AUTH_SECRET:-}
+      MCP_ENCRYPTION_SECRET: ${MCP_ENCRYPTION_SECRET:-}
+    volumes:
+      - aikb_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4100/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   postgres:
     image: postgres:16-alpine
     profiles: ["distributed"]
@@ -82,14 +128,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-
-  sandbox-image:
-    build:
-      context: .
-      dockerfile: Dockerfile.sandbox
-    image: ai-kb-sandbox:latest
-    profiles: ["sandbox"]
-    command: ["true"]
 
 volumes:
   aikb_data:

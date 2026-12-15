@@ -877,9 +877,16 @@ let serverProjectHealth = {
   backgroundJobsAvailable: false,
   chromiumReady: false,
   browserPool: null,
+  browserIsolationMode: "isolation_blocked",
+  sharedBrowserPoolDisabled: false,
   sandboxReady: false,
-  sandboxMode: "unisolated_dev",
-  isolationTier: "unisolated_dev",
+  sandboxMode: "isolation_blocked",
+  isolationTier: "isolation_blocked",
+  microVmWorkerAvailable: false,
+  microVmDriver: "none",
+  egressTlsMitmEnabled: true,
+  requireIsolation: true,
+  allowUnisolatedDev: false,
   dockerAvailable: false,
   bwrapAvailable: false,
   defaultNetworkPolicy: "offline",
@@ -897,9 +904,16 @@ async function checkServerProjectHealth(force = false) {
       backgroundJobsAvailable: false,
       chromiumReady: false,
       browserPool: null,
+      browserIsolationMode: "browser_only",
+      sharedBrowserPoolDisabled: true,
       sandboxReady: false,
       sandboxMode: "browser_only",
       isolationTier: "browser_only",
+      microVmWorkerAvailable: false,
+      microVmDriver: "none",
+      egressTlsMitmEnabled: false,
+      requireIsolation: true,
+      allowUnisolatedDev: false,
       dockerAvailable: false,
       bwrapAvailable: false,
       defaultNetworkPolicy: "offline",
@@ -923,9 +937,16 @@ async function checkServerProjectHealth(force = false) {
         browserRunner: j.browserRunner || null,
         chromiumReady: Boolean(j.chromiumReady),
         browserPool: j.browserPool && typeof j.browserPool === "object" ? j.browserPool : null,
+        browserIsolationMode: j.browserIsolationMode || (j.microVmWorkerAvailable ? "microvm_per_tenant" : "isolation_blocked"),
+        sharedBrowserPoolDisabled: Boolean(j.sharedBrowserPoolDisabled),
         sandboxReady: Boolean(j.sandboxReady),
-        sandboxMode: j.sandboxMode || "unisolated_dev",
-        isolationTier: j.isolationTier || (j.sandboxMode === "docker_sibling" ? "docker_persistent" : j.sandboxMode === "bwrap_namespace" ? "linux_bwrap" : "unisolated_dev"),
+        sandboxMode: j.sandboxMode || "isolation_blocked",
+        isolationTier: j.isolationTier || (j.sandboxMode === "docker_sibling" ? "docker_persistent" : j.sandboxMode === "bwrap_namespace" ? "linux_bwrap" : "isolation_blocked"),
+        microVmWorkerAvailable: Boolean(j.microVmWorkerAvailable),
+        microVmDriver: j.microVmDriver || "none",
+        egressTlsMitmEnabled: j.egressTlsMitmEnabled !== false,
+        requireIsolation: j.requireIsolation !== false,
+        allowUnisolatedDev: Boolean(j.allowUnisolatedDev),
         dockerAvailable: Boolean(j.dockerAvailable),
         bwrapAvailable: Boolean(j.bwrapAvailable),
         defaultNetworkPolicy: j.defaultNetworkPolicy || "offline",
@@ -947,9 +968,16 @@ async function checkServerProjectHealth(force = false) {
     browserRunner: null,
     chromiumReady: false,
     browserPool: null,
+    browserIsolationMode: "unknown",
+    sharedBrowserPoolDisabled: false,
     sandboxReady: false,
     sandboxMode: "unknown",
     isolationTier: "unknown",
+    microVmWorkerAvailable: false,
+    microVmDriver: "none",
+    egressTlsMitmEnabled: false,
+    requireIsolation: true,
+    allowUnisolatedDev: false,
     dockerAvailable: false,
     bwrapAvailable: false,
     defaultNetworkPolicy: "offline",
@@ -6997,47 +7025,80 @@ function renderDeploySection() {
     sandboxIsolation: {
       isolationTier: serverProjectHealth.isolationTier || "unisolated_dev",
       dockerAvailable: Boolean(serverProjectHealth.dockerAvailable),
+      isolationTier: serverProjectHealth.isolationTier || "",
+      microVmWorkerAvailable: Boolean(serverProjectHealth.microVmWorkerAvailable),
+      microVmDriver: serverProjectHealth.microVmDriver || "none",
+      dockerAvailable: Boolean(serverProjectHealth.dockerAvailable),
       bwrapAvailable: Boolean(serverProjectHealth.bwrapAvailable),
+      requireIsolation: serverProjectHealth.requireIsolation !== false,
+      allowUnisolatedDev: Boolean(serverProjectHealth.allowUnisolatedDev),
       defaultNetworkPolicy: serverProjectHealth.defaultNetworkPolicy || "offline",
       snapshotFormat: serverProjectHealth.snapshotFormat || "tar.gz",
     },
+    browserIsolation: {
+      browserIsolationMode: serverProjectHealth.browserIsolationMode || "isolation_blocked",
+      sharedPoolDisabled: Boolean(serverProjectHealth.sharedBrowserPoolDisabled),
+      microVmBrowserReady: Boolean(serverProjectHealth.microVmWorkerAvailable),
+    },
+    egressTlsMitmEnabled: serverProjectHealth.egressTlsMitmEnabled !== false,
     schedulerEnabled: serverProjectHealth.workerSchedulerActive ?? true,
   });
 
   if (summaryEl) {
     const warmCount = Number(r.browserPool?.warmCount || 0);
-    const browserTxt = r.chromiumReady
-      ? (warmCount > 0 ? `Chromium Warm (${warmCount})` : "Chromium Ready")
-      : "HTTP Fallback";
-    const sandboxTxt = r.sandboxMode === "docker_sibling"
-      ? "Docker Sandbox"
-      : r.sandboxMode === "bwrap_namespace"
-        ? "bwrap Namespace"
-        : "Subprocess (Dev)";
+    const browserTxt = r.browserIsolationMode === "microvm_per_tenant"
+      ? "Per-Tenant MicroVM Chromium"
+      : r.chromiumReady
+        ? (warmCount > 0 ? `Chromium Warm (${warmCount})` : "Chromium Ready")
+        : "HTTP Fallback";
+    const sandboxTxt = r.isolationTier === "microvm_firecracker"
+      ? "Firecracker MicroVM"
+      : r.isolationTier === "microvm_gvisor"
+        ? "gVisor MicroVM"
+        : r.sandboxMode === "docker_sibling"
+          ? "Docker Sandbox"
+          : r.sandboxMode === "bwrap_namespace"
+            ? "bwrap Namespace"
+            : r.isolationTier === "dev_opt_in"
+              ? "Dev Opt-In"
+              : "Fail-Closed Blocked";
     const schedTxt = r.workerSchedulerActive ? "Scheduler Active" : "Scheduler Off";
     summaryEl.textContent = `${browserTxt} · ${sandboxTxt} · ${schedTxt}`;
   }
 
   if (gridEl) {
     const warmCount = Number(r.browserPool?.warmCount || 0);
+    const strongIso = ["microvm_firecracker", "microvm_gvisor", "docker_persistent", "linux_bwrap"].includes(r.isolationTier);
     const cards = [
       {
         label: "Browser Engine",
-        value: r.chromiumReady ? (warmCount > 0 ? `Warm (${warmCount})` : "Chromium Ready") : "Fallback Mode",
+        value: r.browserIsolationMode === "microvm_per_tenant"
+          ? "Per-Tenant MicroVM"
+          : r.chromiumReady
+            ? (warmCount > 0 ? `Warm (${warmCount})` : "Chromium Ready")
+            : "Fallback Mode",
         tone: r.chromiumReady ? "ok" : "warn",
-        sub: r.chromePath ? r.chromePath.split("/").slice(-1)[0] : r.browserRunner,
+        sub: r.browserIsolationMode === "microvm_per_tenant"
+          ? "Isolated inside tenant VM"
+          : (r.chromePath ? r.chromePath.split("/").slice(-1)[0] : r.browserRunner),
       },
       {
         label: "Code Sandbox",
         value: !r.sandboxReady
           ? "Unavailable"
-          : r.sandboxMode === "docker_sibling"
-            ? "Docker Container"
-            : r.sandboxMode === "bwrap_namespace"
-              ? "bwrap Namespace"
-              : "Dev Subprocess",
-        tone: r.sandboxReady && (r.sandboxMode === "docker_sibling" || r.sandboxMode === "bwrap_namespace") ? "ok" : "warn",
-        sub: `${r.dockerImage || "Node + Python 3"} · ${r.defaultNetworkPolicy || "offline"} · ${r.snapshotFormat || "tar.gz"}`,
+          : r.isolationTier === "microvm_firecracker"
+            ? "Firecracker MicroVM"
+            : r.isolationTier === "microvm_gvisor"
+              ? "gVisor MicroVM"
+              : r.sandboxMode === "docker_sibling"
+                ? "Docker Container"
+                : r.sandboxMode === "bwrap_namespace"
+                  ? "bwrap Namespace"
+                  : r.isolationTier === "dev_opt_in"
+                    ? "Dev Opt-In"
+                    : "Fail-Closed Blocked",
+        tone: r.sandboxReady && strongIso ? "ok" : "warn",
+        sub: `${r.egressTlsMitmEnabled ? "HTTPS MITM DLP" : "HTTP DLP"} · ${r.defaultNetworkPolicy || "offline"} · ${r.snapshotFormat || "tar.gz"}`,
       },
       {
         label: "Worker Scheduler",
@@ -13876,12 +13937,20 @@ function renderSandboxArtifactRunner(viewer, artifact = null, runnerOpts = {}) {
       : "Empty (/aikb-scratch/" + activeThreadId.slice(0, 18) + ")";
   const confirmChecked = !loadSandboxAutoRun();
 
-  const tierTag = serverProjectHealth.isolationTier === "docker_persistent"
-    ? "Docker"
-    : serverProjectHealth.isolationTier === "linux_bwrap"
-      ? "bwrap"
-      : "Dev";
-  const netTag = serverProjectHealth.defaultNetworkPolicy === "egress_proxy" ? "SSRF Proxy" : "Offline";
+  const tierTag = serverProjectHealth.isolationTier === "microvm_firecracker"
+    ? "Firecracker"
+    : serverProjectHealth.isolationTier === "microvm_gvisor"
+      ? "gVisor"
+      : serverProjectHealth.isolationTier === "docker_persistent"
+        ? "Docker"
+        : serverProjectHealth.isolationTier === "linux_bwrap"
+          ? "bwrap"
+          : serverProjectHealth.isolationTier === "dev_opt_in"
+            ? "Dev Opt-In"
+            : "Blocked";
+  const netTag = serverProjectHealth.defaultNetworkPolicy === "egress_proxy"
+    ? (serverProjectHealth.egressTlsMitmEnabled ? "HTTPS MITM DLP" : "SSRF Proxy")
+    : (serverProjectHealth.egressTlsMitmEnabled ? "Offline + TLS DLP" : "Offline");
   const runtimeBadge = isCloudVm
     ? (sandboxRunnerDraft.language === "python"
         ? `Cloud VM (${tierTag}) · Python 3 · ${netTag} · tar.gz`
@@ -28927,27 +28996,45 @@ function renderContainerRuntimeStatus() {
   const chromOk = Boolean(serverProjectHealth.chromiumReady);
   const sbxOk = Boolean(serverProjectHealth.sandboxReady);
   const tier = serverProjectHealth.isolationTier || serverProjectHealth.sandboxMode;
-  const isoOk = tier === "docker_persistent" || tier === "linux_bwrap" || serverProjectHealth.sandboxMode === "docker_sibling" || serverProjectHealth.sandboxMode === "bwrap_namespace";
+  const isoOk = [
+    "microvm_firecracker",
+    "microvm_gvisor",
+    "docker_persistent",
+    "linux_bwrap",
+  ].includes(tier) || serverProjectHealth.sandboxMode === "docker_sibling" || serverProjectHealth.sandboxMode === "bwrap_namespace";
+  const isDevOptIn = tier === "dev_opt_in" || serverProjectHealth.sandboxMode === "dev_opt_in";
   if (badgeEl) {
     badgeEl.textContent = !sbxOk
       ? "DEGRADED"
       : !isoOk
-        ? "DEV FALLBACK"
+        ? (isDevOptIn ? "DEV OPT-IN" : "ISOLATION BLOCKED")
         : chromOk
           ? "READY"
           : "NO CHROMIUM";
     badgeEl.className = chromOk && sbxOk && isoOk ? "meta-tag ok" : "meta-tag warn";
   }
   if (lineEl) {
-    const modeLabel = tier === "docker_persistent" || serverProjectHealth.sandboxMode === "docker_sibling"
-      ? "Docker Persistent"
-      : tier === "linux_bwrap" || serverProjectHealth.sandboxMode === "bwrap_namespace"
-        ? "bwrap Namespace"
-        : "Dev Subprocess (Unisolated)";
-    const netLabel = serverProjectHealth.defaultNetworkPolicy === "egress_proxy" ? "SSRF Proxy" : "Offline";
-    const profLabel = serverProjectHealth.profilesPersistent ? "Persistent Browser Profiles" : "Ephemeral Browser Profiles";
+    const modeLabel = tier === "microvm_firecracker"
+      ? "Firecracker MicroVM"
+      : tier === "microvm_gvisor"
+        ? "gVisor MicroVM"
+        : tier === "docker_persistent" || serverProjectHealth.sandboxMode === "docker_sibling"
+          ? "Docker Worker"
+          : tier === "linux_bwrap" || serverProjectHealth.sandboxMode === "bwrap_namespace"
+            ? "bwrap Namespace"
+            : isDevOptIn
+              ? "Dev Opt-In (Unisolated)"
+              : "Isolation Blocked (Fail-Closed)";
+    const netLabel = serverProjectHealth.defaultNetworkPolicy === "egress_proxy"
+      ? (serverProjectHealth.egressTlsMitmEnabled ? "HTTPS MITM DLP" : "SSRF Proxy")
+      : (serverProjectHealth.egressTlsMitmEnabled ? "Offline · TLS MITM Ready" : "Offline");
+    const profLabel = serverProjectHealth.browserIsolationMode === "microvm_per_tenant"
+      ? "Per-Tenant MicroVM Browser"
+      : (serverProjectHealth.profilesPersistent ? "Isolated Browser Profiles" : "Ephemeral Browser Profiles");
     const warmCount = Number(serverProjectHealth.browserPool?.warmCount || 0);
-    const chromLabel = warmCount > 0 ? `Chromium Warm (${warmCount})` : "Chromium Ready";
+    const chromLabel = serverProjectHealth.browserIsolationMode === "microvm_per_tenant"
+      ? "Per-Tenant Chromium"
+      : (warmCount > 0 ? `Chromium Warm (${warmCount})` : "Chromium Ready");
     lineEl.textContent = chromOk
       ? `${modeLabel} (${netLabel} · ${serverProjectHealth.snapshotFormat || "tar.gz"}) · ${chromLabel} · ${profLabel}`
       : `${modeLabel} (${netLabel} · ${serverProjectHealth.snapshotFormat || "tar.gz"}) · Chromium missing (HTTP fallback consent required)`;

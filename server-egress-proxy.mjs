@@ -1,13 +1,19 @@
 /**
- * Outbound HTTP/HTTPS Egress Proxy enforcing public-web SSRF and DNS-rebinding checks.
- * Shared across Chromium (`--proxy-server`), Node/Python sandboxes (`HTTP_PROXY`/`HTTPS_PROXY`),
- * eliminating per-subresource CDP `Fetch.enable('*')` pause latency while protecting all egress.
+ * Outbound HTTP/HTTPS Egress Proxy enforcing public-web SSRF, DNS-rebinding,
+ * domain allowlisting, and Sandbox-Scoped MITM TLS + Wire-Level DLP inspection.
+ *
+ * Shared across Chromium (`--proxy-server` + SPKI pin), Node/Python sandboxes
+ * (`HTTP_PROXY`/`HTTPS_PROXY` + `SSL_CERT_FILE`/`NODE_EXTRA_CA_CERTS`),
+ * and Bubblewrap UDS bridges so encrypted HTTPS egress cannot bypass DLP.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
+import tls from 'node:tls';
 import dns from 'node:dns/promises';
 import { validatePublicWebUrl } from './web/lib/web-runner-core.mjs';
 import { inspectStreamingPayloadDlp } from './web/lib/security-core.mjs';
@@ -113,13 +119,265 @@ export async function resolveAndValidatePublicHost(
   return { ok: true, error: '', addresses: verifiedIps };
 }
 
-function isDomainAllowed(hostname = '', allowlist = []) {
-  if (!Array.isArray(allowlist) || allowlist.length === 0) return true;
+function matchesDomainList(hostname = '', list = []) {
+  if (!Array.isArray(list) || list.length === 0) return false;
   const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
-  return allowlist.some(rawDom => {
+  return list.some(rawDom => {
     const dom = String(rawDom || '').trim().toLowerCase();
     return dom && (host === dom || host.endsWith(`.${dom}`));
   });
+}
+
+function isDomainAllowed(hostname = '', allowlist = []) {
+  if (!Array.isArray(allowlist) || allowlist.length === 0) return true;
+  return matchesDomainList(hostname, allowlist);
+}
+
+// --- Pure-Node ASN.1 DER X.509 v3 Certificate Authority for Ephemeral TLS MITM ---
+
+function derLen(len) {
+  if (len < 0x80) return Buffer.from([len]);
+  const bytes = [];
+  let n = len;
+  while (n > 0) {
+    bytes.unshift(n & 0xff);
+    n >>= 8;
+  }
+  return Buffer.from([0x80 | bytes.length, ...bytes]);
+}
+
+function derTlv(tag, content) {
+  const buf = Buffer.isBuffer(content) ? content : Buffer.from(content || '');
+  return Buffer.concat([Buffer.from([tag]), derLen(buf.length), buf]);
+}
+
+function derSeq(...items) {
+  return derTlv(0x30, Buffer.concat(items));
+}
+
+function derSet(...items) {
+  return derTlv(0x31, Buffer.concat(items));
+}
+
+function derInt(val) {
+  if (typeof val === 'number') {
+    if (val === 0) return derTlv(0x02, Buffer.from([0]));
+    const bytes = [];
+    let n = val;
+    while (n > 0) {
+      bytes.unshift(n & 0xff);
+      n >>= 8;
+    }
+    if (bytes[0] & 0x80) bytes.unshift(0);
+    return derTlv(0x02, Buffer.from(bytes));
+  }
+  let buf = Buffer.isBuffer(val) ? val : Buffer.from(val);
+  let i = 0;
+  while (i < buf.length - 1 && buf[i] === 0) i += 1;
+  buf = buf.subarray(i);
+  if (!buf.length) buf = Buffer.from([0]);
+  if (buf[0] & 0x80) buf = Buffer.concat([Buffer.from([0]), buf]);
+  return derTlv(0x02, buf);
+}
+
+function derOid(oid) {
+  const parts = String(oid).split('.').map(Number);
+  const out = [parts[0] * 40 + parts[1]];
+  for (let i = 2; i < parts.length; i += 1) {
+    let n = parts[i];
+    if (n === 0) {
+      out.push(0);
+      continue;
+    }
+    const vlq = [];
+    while (n > 0) {
+      vlq.unshift(n & 0x7f);
+      n >>= 7;
+    }
+    for (let j = 0; j < vlq.length - 1; j += 1) vlq[j] |= 0x80;
+    out.push(...vlq);
+  }
+  return derTlv(0x06, Buffer.from(out));
+}
+
+function derBitString(bytes, unusedBits = 0) {
+  return derTlv(0x03, Buffer.concat([Buffer.from([unusedBits]), bytes]));
+}
+
+function derUtf8(str) {
+  return derTlv(0x0c, Buffer.from(String(str), 'utf8'));
+}
+
+function derTime(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  const pad = (n, w = 2) => String(n).padStart(w, '0');
+  const yr = d.getUTCFullYear();
+  const body = `${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
+  if (yr >= 1950 && yr < 2050) {
+    return derTlv(0x17, Buffer.from(`${pad(yr % 100)}${body}`, 'ascii'));
+  }
+  return derTlv(0x18, Buffer.from(`${yr}${body}`, 'ascii'));
+}
+
+function derExplicit(tagNum, inner) {
+  return derTlv(0xa0 + tagNum, inner);
+}
+
+function derCnName(cn) {
+  return derSeq(derSet(derSeq(derOid('2.5.4.3'), derUtf8(cn))));
+}
+
+function derExtension(oid, critical, innerValue) {
+  const items = [derOid(oid)];
+  if (critical) items.push(derTlv(0x01, Buffer.from([0xff])));
+  items.push(derTlv(0x04, innerValue));
+  return derSeq(...items);
+}
+
+function ipToBytes(ipStr) {
+  const ip = String(ipStr || '').trim().replace(/^\[|\]$/g, '');
+  if (net.isIPv4(ip)) {
+    return Buffer.from(ip.split('.').map(Number));
+  }
+  if (net.isIPv6(ip)) {
+    const [head, tail] = ip.split('::');
+    const headParts = head ? head.split(':').filter(Boolean) : [];
+    const tailParts = tail !== undefined ? tail.split(':').filter(Boolean) : [];
+    const missing = Math.max(0, 8 - headParts.length - tailParts.length);
+    const full = [...headParts, ...Array(missing).fill('0'), ...tailParts];
+    const out = Buffer.alloc(16);
+    for (let i = 0; i < 8; i += 1) {
+      const val = parseInt(full[i] || '0', 16) || 0;
+      out.writeUInt16BE(val, i * 2);
+    }
+    return out;
+  }
+  return null;
+}
+
+function derToPemCert(derBuf) {
+  const b64 = derBuf.toString('base64').match(/.{1,64}/g)?.join('\n') || '';
+  return `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`;
+}
+
+const OID_ECDSA_SHA256 = derSeq(derOid('1.2.840.10045.4.3.2'));
+
+function signX509Certificate({
+  serialBuf,
+  issuerDer,
+  subjectDer,
+  subjectSpkiDer,
+  notBefore,
+  notAfter,
+  extensions,
+  signingKey,
+}) {
+  const tbs = derSeq(
+    derExplicit(0, derInt(2)), // v3
+    derInt(serialBuf),
+    OID_ECDSA_SHA256,
+    issuerDer,
+    derSeq(derTime(notBefore), derTime(notAfter)),
+    subjectDer,
+    subjectSpkiDer,
+    derExplicit(3, derSeq(...extensions))
+  );
+  const signer = crypto.createSign('SHA256');
+  signer.update(tbs);
+  const sig = signer.sign(signingKey);
+  const fullDer = derSeq(tbs, OID_ECDSA_SHA256, derBitString(sig, 0));
+  return derToPemCert(fullDer);
+}
+
+export function createEphemeralMitmAuthority({ maxLeafCache = 256 } = {}) {
+  const { publicKey: caPub, privateKey: caPriv } = crypto.generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+  });
+  const caSpkiDer = caPub.export({ type: 'spki', format: 'der' });
+  const caSpkiSha256 = crypto.createHash('sha256').update(caSpkiDer).digest('base64');
+  const caSubjectDer = derCnName('AIKB Sandbox Ephemeral Egress CA');
+
+  const now = Date.now();
+  const caNotBefore = new Date(now - 60_000);
+  const caNotAfter = new Date(now + 24 * 60 * 60 * 1000);
+
+  const caCertPem = signX509Certificate({
+    serialBuf: crypto.randomBytes(16),
+    issuerDer: caSubjectDer,
+    subjectDer: caSubjectDer,
+    subjectSpkiDer: caSpkiDer,
+    notBefore: caNotBefore,
+    notAfter: caNotAfter,
+    extensions: [
+      derExtension('2.5.29.19', true, derSeq(derTlv(0x01, Buffer.from([0xff])))), // BasicConstraints cA=true
+      derExtension('2.5.29.15', true, derBitString(Buffer.from([0x86]), 1)), // digitalSignature | keyCertSign | cRLSign
+    ],
+    signingKey: caPriv,
+  });
+
+  // Share one ECDSA leaf keypair per authority instance for sub-millisecond leaf cert minting
+  const { publicKey: leafPub, privateKey: leafPriv } = crypto.generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+  });
+  const leafSpkiDer = leafPub.export({ type: 'spki', format: 'der' });
+  const leafKeyPem = leafPriv.export({ type: 'pkcs8', format: 'pem' });
+  const leafCache = new Map();
+
+  const getLeafCert = rawHost => {
+    const cleanHost = String(rawHost || 'localhost').trim().toLowerCase().replace(/^\[|\]$/g, '');
+    const cached = leafCache.get(cleanHost);
+    if (cached && cached.expiresAtMs > Date.now() + 60_000) {
+      leafCache.delete(cleanHost);
+      leafCache.set(cleanHost, cached);
+      return cached;
+    }
+
+    const leafNow = Date.now();
+    const notBefore = new Date(leafNow - 60_000);
+    const notAfter = new Date(leafNow + 12 * 60 * 60 * 1000);
+    const sanItems = [];
+    const ipBytes = net.isIP(cleanHost) ? ipToBytes(cleanHost) : null;
+    if (ipBytes) {
+      sanItems.push(derTlv(0x87, ipBytes)); // [7] iPAddress
+    } else {
+      sanItems.push(derTlv(0x82, Buffer.from(cleanHost, 'ascii'))); // [2] dNSName
+    }
+
+    const certPem = signX509Certificate({
+      serialBuf: crypto.randomBytes(16),
+      issuerDer: caSubjectDer,
+      subjectDer: derCnName(cleanHost.slice(0, 64) || 'localhost'),
+      subjectSpkiDer: leafSpkiDer,
+      notBefore,
+      notAfter,
+      extensions: [
+        derExtension('2.5.29.19', true, derSeq()), // BasicConstraints cA=false
+        derExtension('2.5.29.15', true, derBitString(Buffer.from([0xa0]), 5)), // digitalSignature | keyEncipherment
+        derExtension('2.5.29.37', false, derSeq(derOid('1.3.6.1.5.5.7.3.1'))), // id-kp-serverAuth
+        derExtension('2.5.29.17', false, derSeq(...sanItems)), // SubjectAltName
+      ],
+      signingKey: caPriv,
+    });
+
+    const entry = {
+      host: cleanHost,
+      keyPem: leafKeyPem,
+      certPem,
+      expiresAtMs: notAfter.getTime(),
+    };
+    if (leafCache.size >= maxLeafCache) {
+      const oldest = leafCache.keys().next().value;
+      if (oldest) leafCache.delete(oldest);
+    }
+    leafCache.set(cleanHost, entry);
+    return entry;
+  };
+
+  return {
+    caCertPem,
+    caSpkiSha256,
+    getLeafCert,
+  };
 }
 
 function readBoundedRequestBody(req, maxBytes = 2 * 1024 * 1024) {
@@ -157,9 +415,132 @@ function buildSsrfProxyHttpServer({
   connectTimeoutMs = 12_000,
   maxBodyInspectBytes = 2 * 1024 * 1024,
   getAllowedDomains = () => [],
+  enableTlsMitm = true,
+  tlsMitmBypassDomains = [],
+  caAuthority = null,
+  upstreamRejectUnauthorized = !allowLoopbackForTest,
   stats,
   recordBlock,
 }) {
+  const socketContextMap = new WeakMap();
+
+  const tlsMitmHttpServer = http.createServer(async (req, res) => {
+    const ctx = socketContextMap.get(req.socket);
+    if (!ctx) {
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end('Missing TLS tunnel context');
+      return;
+    }
+
+    const { cleanHost, rawPort, targetIp } = ctx;
+    const reqHostHeader = String(req.headers.host || '').trim().toLowerCase();
+    if (reqHostHeader) {
+      const hostOnly = reqHostHeader.startsWith('[')
+        ? reqHostHeader.slice(1, reqHostHeader.indexOf(']'))
+        : reqHostHeader.split(':')[0];
+      if (hostOnly && hostOnly !== cleanHost.toLowerCase()) {
+        const reason = `TLS host-header mismatch ("${hostOnly}" != "${cleanHost}") blocked.`;
+        recordBlock(reason);
+        res.writeHead(403, { 'Content-Type': 'text/plain', 'X-Egress-Blocked': 'domain-fronting' });
+        res.end(`Egress blocked: ${reason}`);
+        return;
+      }
+    }
+
+    const rawPath = String(req.url || '/');
+    const fullUrl = /^https?:\/\//i.test(rawPath)
+      ? rawPath
+      : `https://${cleanHost}${rawPort !== 443 ? `:${rawPort}` : ''}${rawPath.startsWith('/') ? rawPath : `/${rawPath}`}`;
+    const check = validatePublicWebUrl(fullUrl, { allowLoopbackForTest });
+    if (!check.ok) {
+      recordBlock(check.error);
+      res.writeHead(403, { 'Content-Type': 'text/plain', 'X-Egress-Blocked': 'ssrf' });
+      res.end(`Egress blocked: ${check.error}`);
+      return;
+    }
+
+    const allowedDomains = getAllowedDomains();
+    if (!isDomainAllowed(cleanHost, allowedDomains)) {
+      stats.domainBlockedRequests += 1;
+      const reason = `Domain "${cleanHost}" is not in allowed egress domains.`;
+      recordBlock(reason);
+      res.writeHead(403, { 'Content-Type': 'text/plain', 'X-Egress-Blocked': 'domain-allowlist' });
+      res.end(`Egress blocked: ${reason}`);
+      return;
+    }
+
+    let bodyBuf = Buffer.alloc(0);
+    try {
+      bodyBuf = await readBoundedRequestBody(req, maxBodyInspectBytes);
+    } catch (bodyErr) {
+      const code = bodyErr?.tooLarge ? 413 : 400;
+      recordBlock(bodyErr?.message || 'Invalid HTTPS request body');
+      res.writeHead(code, { 'Content-Type': 'text/plain', 'X-Egress-Blocked': bodyErr?.tooLarge ? 'dlp-size-limit' : 'bad-request' });
+      res.end(`Egress blocked: ${String(bodyErr?.message || 'Body read failed')}`);
+      return;
+    }
+
+    const dlpCheck = inspectStreamingPayloadDlp({
+      method: req.method || 'GET',
+      url: fullUrl,
+      headers: req.headers,
+      bodyText: bodyBuf.length > 0 ? bodyBuf.toString('utf8') : '',
+      allowedDomains,
+    });
+    if (dlpCheck.blocked) {
+      if (dlpCheck.reasonCode === 'domain_allowlist') stats.domainBlockedRequests += 1;
+      else stats.dlpBlockedRequests += 1;
+      recordBlock(dlpCheck.blockReason);
+      res.writeHead(403, {
+        'Content-Type': 'text/plain',
+        'X-Egress-Blocked': dlpCheck.reasonCode === 'domain_allowlist' ? 'domain-allowlist' : 'dlp',
+      });
+      res.end(`Egress blocked: ${dlpCheck.blockReason}`);
+      return;
+    }
+
+    stats.allowedRequests += 1;
+    stats.tlsInspectedRequests += 1;
+    const headers = { ...req.headers };
+    delete headers['proxy-connection'];
+    headers.host = rawPort !== 443 ? `${cleanHost}:${rawPort}` : cleanHost;
+    if (bodyBuf.length > 0) {
+      headers['content-length'] = String(bodyBuf.length);
+    }
+
+    const parsedTarget = new URL(fullUrl);
+    const upstreamReq = https.request(
+      {
+        host: targetIp,
+        port: rawPort,
+        method: req.method,
+        path: `${parsedTarget.pathname}${parsedTarget.search}`,
+        headers,
+        servername: net.isIP(cleanHost) ? undefined : cleanHost,
+        rejectUnauthorized: Boolean(upstreamRejectUnauthorized),
+        timeout: connectTimeoutMs,
+      },
+      upstreamRes => {
+        res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
+        upstreamRes.pipe(res);
+      }
+    );
+
+    upstreamReq.on('error', err => {
+      if (!res.headersSent) {
+        res.writeHead(502, { 'Content-Type': 'text/plain' });
+      }
+      res.end(`Upstream TLS error: ${String(err?.message || 'Bad Gateway')}`);
+    });
+    upstreamReq.on('timeout', () => {
+      upstreamReq.destroy(new Error('Upstream TLS request timed out'));
+    });
+    if (bodyBuf.length > 0) {
+      upstreamReq.write(bodyBuf);
+    }
+    upstreamReq.end();
+  });
+
   const server = http.createServer(async (req, res) => {
     const rawTarget = String(req.url || '');
     const check = validatePublicWebUrl(rawTarget, { allowLoopbackForTest });
@@ -298,6 +679,53 @@ function buildSsrfProxyHttpServer({
       return;
     }
 
+    const shouldMitm = Boolean(
+      enableTlsMitm &&
+      caAuthority &&
+      !matchesDomainList(cleanHost, tlsMitmBypassDomains)
+    );
+
+    if (shouldMitm) {
+      let leaf;
+      try {
+        leaf = caAuthority.getLeafCert(cleanHost);
+      } catch (certErr) {
+        recordBlock(`TLS MITM cert mint failed: ${certErr?.message || 'unknown'}`);
+        clientSocket.write('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+        clientSocket.destroy();
+        return;
+      }
+
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\nConnection: keep-alive\r\n\r\n');
+      if (head && head.length > 0) {
+        clientSocket.unshift(head);
+      }
+
+      const secureContext = tls.createSecureContext({
+        key: leaf.keyPem,
+        cert: leaf.certPem,
+      });
+      const tlsSocket = new tls.TLSSocket(clientSocket, {
+        isServer: true,
+        secureContext,
+        ALPNProtocols: ['http/1.1'],
+      });
+      socketContextMap.set(tlsSocket, {
+        cleanHost,
+        rawPort,
+        targetIp: dnsCheck.addresses[0],
+      });
+      tlsSocket.on('error', () => {
+        try { tlsSocket.destroy(); } catch {}
+      });
+      clientSocket.on('error', () => {
+        try { tlsSocket.destroy(); } catch {}
+      });
+      tlsMitmHttpServer.emit('connection', tlsSocket);
+      return;
+    }
+
+    // Legacy direct TCP tunnel (used only when AIKB_EGRESS_TLS_MITM=0 or explicit bypass domain)
     stats.allowedRequests += 1;
     const upstream = net.connect({
       host: dnsCheck.addresses[0],
@@ -330,16 +758,23 @@ export async function createOutboundEgressProxy({
   connectTimeoutMs = 12_000,
   allowedDomains = [],
   maxBodyInspectBytes = 2 * 1024 * 1024,
+  enableTlsMitm = String(process.env.AIKB_EGRESS_TLS_MITM ?? '1').trim() !== '0',
+  tlsMitmBypassDomains = [],
+  upstreamRejectUnauthorized = !allowLoopbackForTest,
 } = {}) {
   let domainAllowlist = Array.isArray(allowedDomains)
     ? allowedDomains.map(d => String(d || '').trim().toLowerCase()).filter(Boolean)
     : [];
+
+  const caAuthority = enableTlsMitm ? createEphemeralMitmAuthority() : null;
 
   const stats = {
     allowedRequests: 0,
     blockedRequests: 0,
     dlpBlockedRequests: 0,
     domainBlockedRequests: 0,
+    tlsInspectedRequests: 0,
+    tlsMitmEnabled: Boolean(enableTlsMitm && caAuthority),
     lastBlockedReason: '',
   };
 
@@ -354,6 +789,10 @@ export async function createOutboundEgressProxy({
     connectTimeoutMs,
     maxBodyInspectBytes,
     getAllowedDomains: () => domainAllowlist,
+    enableTlsMitm: Boolean(enableTlsMitm),
+    tlsMitmBypassDomains,
+    caAuthority,
+    upstreamRejectUnauthorized,
     stats,
     recordBlock,
   });
@@ -389,6 +828,10 @@ export async function createOutboundEgressProxy({
       connectTimeoutMs,
       maxBodyInspectBytes,
       getAllowedDomains: () => domainAllowlist,
+      enableTlsMitm: Boolean(enableTlsMitm),
+      tlsMitmBypassDomains,
+      caAuthority,
+      upstreamRejectUnauthorized,
       stats,
       recordBlock,
     });
@@ -427,6 +870,10 @@ export async function createOutboundEgressProxy({
   return {
     port,
     proxyUrl,
+    enableTlsMitm: Boolean(enableTlsMitm && caAuthority),
+    caCertPem: caAuthority?.caCertPem || '',
+    caSpkiSha256: caAuthority?.caSpkiSha256 || '',
+    getCaCertPem: () => caAuthority?.caCertPem || '',
     setAllowedDomains(domains = []) {
       domainAllowlist = Array.isArray(domains)
         ? domains.map(d => String(d || '').trim().toLowerCase()).filter(Boolean)
@@ -449,6 +896,7 @@ export async function createOutboundEgressProxy({
       for (const b of Array.from(unixBridges.values())) {
         await b.close();
       }
+      try { server.closeAllConnections?.(); } catch {}
       await new Promise(resolve => {
         try {
           server.close(() => resolve());

@@ -41,6 +41,8 @@ export const DEPLOY_REQUIRED_SECRETS = [
   { key: 'MCP_ENCRYPTION_SECRET', label: 'MCP Vault Secret', required: false, purpose: 'AES-256-GCM encryption key for OAuth & MCP connector tokens' },
   { key: 'SESSION_SIGNING_SECRET', label: 'Session Signing Secret', required: false, purpose: 'HMAC key for browser session cookies' },
   { key: 'APP_URL', label: 'Public App URL', required: false, purpose: 'Exact origin used for Slack/Notion/GitHub/Linear OAuth callbacks' },
+  { key: 'SANDBOX_WORKER_URL', label: 'MicroVM Sandbox Worker URL', required: false, purpose: 'Dedicated HTTP/WS gVisor or Firecracker worker isolating tenant code, Chromium, and stdio MCP' },
+  { key: 'SANDBOX_WORKER_SECRET', label: 'Sandbox Worker Secret', required: false, purpose: 'HMAC/Bearer secret authenticating control-plane calls to sandbox-worker' },
 ];
 
 function trimSlash(val = '') {
@@ -101,9 +103,11 @@ export function resolveSchedulerConfig(env = {}) {
 export function buildRuntimeReadinessSummary({
   browserCap = {},
   browserPool = null,
+  browserIsolation = null,
   sandboxReady = true,
   dockerImage = '',
   sandboxIsolation = null,
+  egressTlsMitmEnabled = undefined,
   schedulerEnabled = true,
   schedulerPollMs = 20000,
   dataDir = '.data',
@@ -112,7 +116,7 @@ export function buildRuntimeReadinessSummary({
 } = {}) {
   const sourceEnv = env && typeof env === 'object' ? env : {};
   const browserRunner = String(browserCap?.browserRunner || 'http-fallback');
-  const chromiumReady = browserRunner === 'playwright' || browserRunner === 'remote-chromium';
+  const chromiumReady = browserRunner === 'playwright' || browserRunner === 'remote-chromium' || Boolean(browserIsolation?.microVmBrowserReady);
   const normalizedPool = browserPool && typeof browserPool === 'object'
     ? {
         warmCount: Number(browserPool.warmCount || 0),
@@ -137,15 +141,27 @@ export function buildRuntimeReadinessSummary({
     };
   });
 
+  const isProd = String(sourceEnv.NODE_ENV || '').trim().toLowerCase() === 'production';
+  const workerUrlConfigured = Boolean(String(sourceEnv.SANDBOX_WORKER_URL || sandboxIsolation?.workerUrl || '').trim());
   const isoTier = String(
     sandboxIsolation?.isolationTier ||
-    (dockerImage ? 'docker_persistent' : 'unisolated_dev')
+    (workerUrlConfigured
+      ? 'microvm_gvisor'
+      : dockerImage
+        ? 'docker_persistent'
+        : 'isolation_blocked')
   );
-  const sandboxMode = dockerImage
-    ? 'docker_sibling'
-    : isoTier === 'linux_bwrap'
-      ? 'bwrap_namespace'
-      : 'unisolated_dev';
+  const sandboxMode = isoTier === 'microvm_firecracker'
+    ? 'microvm_firecracker'
+    : isoTier === 'microvm_gvisor' || isoTier === 'microvm_worker_unprobed'
+      ? 'microvm_gvisor'
+      : isoTier === 'docker_persistent' || dockerImage
+        ? 'docker_sibling'
+        : isoTier === 'linux_bwrap'
+          ? 'bwrap_namespace'
+          : isoTier === 'dev_opt_in' || isoTier === 'unisolated_dev'
+            ? 'dev_opt_in'
+            : 'isolation_blocked';
 
   const hasPostgres = Boolean(String(sourceEnv.DATABASE_URL || sourceEnv.POSTGRES_URL || '').trim());
   const hasRedis = Boolean(String(sourceEnv.REDIS_URL || '').trim());
@@ -155,6 +171,21 @@ export function buildRuntimeReadinessSummary({
   const hasFirebaseAuth = Boolean(
     String(sourceEnv.FIREBASE_PROJECT_ID || sourceEnv.FIREBASE_API_KEY || '').trim()
   );
+  const tlsMitm = typeof egressTlsMitmEnabled === 'boolean'
+    ? egressTlsMitmEnabled
+    : String(sourceEnv.AIKB_EGRESS_TLS_MITM ?? '1').trim() !== '0';
+
+  const browserIsolationMode = String(
+    browserIsolation?.browserIsolationMode ||
+    (sandboxIsolation?.microVmWorkerAvailable
+      ? 'microvm_per_tenant'
+      : isProd
+        ? 'isolation_blocked'
+        : chromiumReady ? 'shared_pool_dev' : 'http_fallback')
+  );
+  const sharedBrowserPoolDisabled = Boolean(
+    browserIsolation?.sharedPoolDisabled ?? (sandboxIsolation?.microVmWorkerAvailable || isProd)
+  );
 
   return {
     ok: Boolean(sandboxReady && dataDirWritable),
@@ -162,15 +193,24 @@ export function buildRuntimeReadinessSummary({
     browserWarm: Boolean(normalizedPool && normalizedPool.warmCount > 0),
     browserPool: normalizedPool,
     browserRunner,
+    browserIsolationMode,
+    sharedBrowserPoolDisabled,
+    microVmBrowserReady: Boolean(browserIsolation?.microVmBrowserReady),
     chromePath: String(browserCap?.executablePath || ''),
     profilesPersistent: Boolean(String(sourceEnv.AIKB_BROWSER_PROFILES_DIR || sourceEnv.AIKB_DATA_DIR || '').trim() || chromiumReady),
     companionOptional: true,
     sandboxReady: Boolean(sandboxReady),
     sandboxMode,
     isolationTier: isoTier,
+    microVmWorkerAvailable: Boolean(sandboxIsolation?.microVmWorkerAvailable),
+    microVmDriver: String(sandboxIsolation?.microVmDriver || 'none'),
+    kvmAvailable: Boolean(sandboxIsolation?.kvmAvailable),
+    runscAvailable: Boolean(sandboxIsolation?.runscAvailable),
     dockerAvailable: Boolean(sandboxIsolation?.dockerAvailable),
     bwrapAvailable: Boolean(sandboxIsolation?.bwrapAvailable),
-    requireIsolation: Boolean(sandboxIsolation?.requireIsolation),
+    requireIsolation: typeof sandboxIsolation?.requireIsolation === 'boolean' ? sandboxIsolation.requireIsolation : true,
+    allowUnisolatedDev: Boolean(sandboxIsolation?.allowUnisolatedDev),
+    egressTlsMitmEnabled: tlsMitm,
     defaultNetworkPolicy: String(sandboxIsolation?.defaultNetworkPolicy || 'offline'),
     snapshotFormat: String(sandboxIsolation?.snapshotFormat || 'tar.gz'),
     dockerImage: String(dockerImage || ''),

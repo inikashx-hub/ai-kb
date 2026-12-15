@@ -40,6 +40,7 @@ import {
   normalizePersistentBrowserSessionRecord,
   sanitizeTakeoverControlMessage,
 } from './web/lib/browser-stream-core.mjs';
+import { resolveSandboxIsolationPolicy } from './server-sandbox.mjs';
 
 export class ChromiumUnavailableError extends Error {
   constructor(
@@ -256,6 +257,7 @@ async function openCdpBrowser(
   executablePath,
   timeoutMs = 12000,
   {
+    workspaceId = 'default',
     profileId = '',
     profilesRoot = '',
     persistent = false,
@@ -264,17 +266,20 @@ async function openCdpBrowser(
   } = {}
 ) {
   const effectiveProfilesRoot = String(profilesRoot || '').trim() || resolveBrowserProfilesRoot();
-  fs.mkdirSync(effectiveProfilesRoot, { recursive: true, mode: 0o700 });
+  const cleanWs = String(workspaceId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'default';
+  const tenantProfilesRoot = path.join(effectiveProfilesRoot, cleanWs);
+  fs.mkdirSync(tenantProfilesRoot, { recursive: true, mode: 0o700 });
   const userDataDir = persistent && profileId
-    ? path.join(effectiveProfilesRoot, String(profileId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64))
-    : fs.mkdtempSync(path.join(effectiveProfilesRoot, 'ephemeral-'));
+    ? path.join(tenantProfilesRoot, String(profileId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64))
+    : fs.mkdtempSync(path.join(tenantProfilesRoot, 'ephemeral-'));
   fs.mkdirSync(userDataDir, { recursive: true, mode: 0o700 });
 
   const proxy = await getSharedEgressProxy({ allowLoopbackForTest });
+  const useBrowserSandbox = String(process.env.AIKB_BROWSER_SANDBOX || '') === '1';
 
   const args = [
     '--headless',
-    '--no-sandbox',
+    ...(useBrowserSandbox ? [] : ['--no-sandbox']),
     '--disable-gpu',
     '--disable-dev-shm-usage',
     '--disable-extensions',
@@ -288,6 +293,7 @@ async function openCdpBrowser(
     '--remote-debugging-port=0',
     `--proxy-server=${proxy.proxyUrl}`,
     '--proxy-bypass-list=<-loopback>',
+    ...(proxy.caSpkiSha256 ? [`--ignore-certificate-errors-spki-list=${proxy.caSpkiSha256}`] : []),
     `--user-data-dir=${userDataDir}`,
     'about:blank',
   ];
@@ -1472,7 +1478,11 @@ export async function runWebBrowseExtract(
       let reusedBrowser = false;
       let reusedLivePage = false;
 
-      if ((activeSessionId || keepSession) && effectiveRuntime?.acquireAgentCdpSession) {
+      const useIsolatedTenantBrowser = Boolean(
+        (activeSessionId || keepSession || effectiveRuntime?.shouldIsolatePerTenant?.()) &&
+        effectiveRuntime?.acquireAgentCdpSession
+      );
+      if (useIsolatedTenantBrowser) {
         const acquired = await effectiveRuntime.acquireAgentCdpSession({
           sessionId: activeSessionId,
           workspaceId,
@@ -1688,7 +1698,11 @@ export async function runWebInteractiveStep(
     let reusedBrowser = false;
     let reusedLivePage = false;
 
-    if (activeSessionId && effectiveRuntime?.acquireAgentCdpSession) {
+    const useIsolatedTenantStep = Boolean(
+      (activeSessionId || effectiveRuntime?.shouldIsolatePerTenant?.()) &&
+      effectiveRuntime?.acquireAgentCdpSession
+    );
+    if (useIsolatedTenantStep) {
       const acquired = await effectiveRuntime.acquireAgentCdpSession({
         sessionId: activeSessionId,
         workspaceId,
@@ -1812,6 +1826,8 @@ export async function runWebInteractiveStep(
 
 export function createBrowserSessionRuntime({
   sandboxRuntime = null,
+  runtimeAdapter = null,
+  enforcePerTenantProcess = undefined,
   profilesRoot = '',
   sessionStore = null,
   idleTtlMs = Number(process.env.AIKB_TAKEOVER_IDLE_TTL_MS || 0) || TAKEOVER_SESSION_IDLE_TTL_MS,
@@ -1820,6 +1836,11 @@ export function createBrowserSessionRuntime({
 } = {}) {
   const sessions = new Map();
   let activeStore = sessionStore || null;
+  let activeRuntimeAdapter = runtimeAdapter || null;
+  const isoPolicy = resolveSandboxIsolationPolicy();
+  const perTenantEnforced = typeof enforcePerTenantProcess === 'boolean'
+    ? enforcePerTenantProcess
+    : Boolean(activeRuntimeAdapter?.openTenantBrowserCdp || isoPolicy.requireIsolation);
   const effectiveProfilesRoot = profilesRoot || resolveBrowserProfilesRoot();
   try {
     fs.mkdirSync(effectiveProfilesRoot, { recursive: true, mode: 0o700 });
@@ -2013,6 +2034,40 @@ export function createBrowserSessionRuntime({
 
   const isCdpAlive = cdp => Boolean(cdp && (typeof cdp.isAlive !== 'function' || cdp.isAlive()));
 
+  const acquireTenantCdpTransport = async ({
+    workspaceId = 'default',
+    sessionId = '',
+    allowLoopback = false,
+    downloadsDir = '',
+  } = {}) => {
+    if (activeRuntimeAdapter?.isAvailable?.() && typeof activeRuntimeAdapter.openTenantBrowserCdp === 'function') {
+      return activeRuntimeAdapter.openTenantBrowserCdp({
+        workspaceId,
+        sessionId,
+        allowLoopbackForTest: allowLoopback,
+        downloadsDir,
+      });
+    }
+    const cap = detectBrowserCapability();
+    if (cap.browserRunner !== 'playwright' || !cap.executablePath) {
+      return null;
+    }
+    if (isoPolicy.isProduction && process.env.AIKB_MICROVM_GUEST !== '1') {
+      throw new ChromiumUnavailableError(
+        'In-process Chromium is disabled in production (fail-closed): configure SANDBOX_WORKER_URL for per-tenant microVM browser isolation.',
+        { reason: 'microvm_browser_required', canHttpFallback: true }
+      );
+    }
+    return openCdpBrowser(cap.executablePath, 12000, {
+      workspaceId,
+      profileId: sessionId,
+      profilesRoot: effectiveProfilesRoot,
+      persistent: true,
+      allowLoopbackForTest: allowLoopback,
+      downloadsDir,
+    });
+  };
+
   const ensureLiveCdpSession = async (s, { allowLoopbackOverride = false } = {}) => {
     if (!s) return false;
     if (s.cdp && s.cdpSessionId && isCdpAlive(s.cdp)) return true;
@@ -2021,20 +2076,16 @@ export function createBrowserSessionRuntime({
       s.cdp = null;
       s.cdpSessionId = '';
     }
-    const cap = detectBrowserCapability();
-    if (cap.browserRunner !== 'playwright' || !cap.executablePath) {
-      return false;
-    }
     const effectiveLoopback = Boolean(allowLoopbackForTest || allowLoopbackOverride);
     let cdp = null;
     try {
-      cdp = await openCdpBrowser(cap.executablePath, 12000, {
-        profileId: s.sessionId,
-        profilesRoot: effectiveProfilesRoot,
-        persistent: true,
-        allowLoopbackForTest: effectiveLoopback,
+      cdp = await acquireTenantCdpTransport({
+        workspaceId: s.workspaceId,
+        sessionId: s.sessionId,
+        allowLoopback: effectiveLoopback,
         downloadsDir: s.handoffDownloadsDir || resolveDownloadsDir(s.workspaceId),
       });
+      if (!cdp) return false;
       const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
       const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
       const cdpSessionId = attached.sessionId;
@@ -2061,6 +2112,7 @@ export function createBrowserSessionRuntime({
       s.cdp = cdp;
       s.cdpSessionId = cdpSessionId;
       s.runner = 'playwright';
+      s.isolatedInMicroVm = Boolean(cdp.isolatedInMicroVm);
       s.lastActivityAt = Date.now();
       return true;
     } catch {
@@ -2396,39 +2448,43 @@ export function createBrowserSessionRuntime({
     let finalTitle = title || existing?.title || '';
     let finalUrl = url || existing?.url || '';
 
+    const canUseMicroVmBrowser = Boolean(activeRuntimeAdapter?.isAvailable?.() && typeof activeRuntimeAdapter.openTenantBrowserCdp === 'function');
     const cap = detectBrowserCapability();
-    if (cap.browserRunner === 'playwright' && cap.executablePath && finalUrl && (!cdp || (url && url !== existing?.url))) {
+    if (((cap.browserRunner === 'playwright' && cap.executablePath) || canUseMicroVmBrowser) && finalUrl && (!cdp || (url && url !== existing?.url))) {
       try {
         if (!cdp) {
-          cdp = await openCdpBrowser(cap.executablePath, 12000, {
-            profileId: cleanId,
-            profilesRoot: effectiveProfilesRoot,
-            persistent: true,
-            allowLoopbackForTest,
+          cdp = await acquireTenantCdpTransport({
+            workspaceId,
+            sessionId: cleanId,
+            allowLoopback: allowLoopbackForTest,
             downloadsDir: handoffDownloadsDir,
           });
-          const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
-          const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-          cdpSessionId = attached.sessionId;
-          await cdp.send(
-            'Emulation.setDeviceMetricsOverride',
-            { width: TAKEOVER_VIEWPORT_WIDTH, height: TAKEOVER_VIEWPORT_HEIGHT, deviceScaleFactor: 1, mobile: false },
-            cdpSessionId
-          ).catch(() => {});
+          if (cdp) {
+            const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+            const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+            cdpSessionId = attached.sessionId;
+            await cdp.send(
+              'Emulation.setDeviceMetricsOverride',
+              { width: TAKEOVER_VIEWPORT_WIDTH, height: TAKEOVER_VIEWPORT_HEIGHT, deviceScaleFactor: 1, mobile: false },
+              cdpSessionId
+            ).catch(() => {});
+          }
         }
-        await navigatePageWithEgressGuard(cdp, cdpSessionId, finalUrl, { allowLoopbackForTest });
-        runner = 'playwright';
-        finalElements = await collectAxElementsAndAnnotateSom(cdp, cdpSessionId, { includeSomOverlays: false });
-        if (!finalScreenshot) {
-          finalScreenshot = await captureCdpViewportPreview(cdp, cdpSessionId, { redactPasswords: true });
+        if (cdp && cdpSessionId) {
+          await navigatePageWithEgressGuard(cdp, cdpSessionId, finalUrl, { allowLoopbackForTest });
+          runner = 'playwright';
+          finalElements = await collectAxElementsAndAnnotateSom(cdp, cdpSessionId, { includeSomOverlays: false });
+          if (!finalScreenshot) {
+            finalScreenshot = await captureCdpViewportPreview(cdp, cdpSessionId, { redactPasswords: true });
+          }
+          const meta = await evaluateInSession(
+            cdp,
+            cdpSessionId,
+            `({ url: location.href, title: document.title || '' })`
+          ).catch(() => null);
+          if (meta?.url) finalUrl = meta.url;
+          if (meta?.title) finalTitle = meta.title;
         }
-        const meta = await evaluateInSession(
-          cdp,
-          cdpSessionId,
-          `({ url: location.href, title: document.title || '' })`
-        ).catch(() => null);
-        if (meta?.url) finalUrl = meta.url;
-        if (meta?.title) finalTitle = meta.title;
       } catch {
         if (cdp && !existing?.cdp) {
           await cdp.close().catch(() => {});
@@ -2438,6 +2494,7 @@ export function createBrowserSessionRuntime({
       }
     }
 
+    const cleanWsDir = String(workspaceId || existing?.workspaceId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'default';
     const record = {
       sessionId: cleanId,
       runId: String(runId || existing?.runId || ''),
@@ -2455,7 +2512,7 @@ export function createBrowserSessionRuntime({
       screenshotDataUrl: String(finalScreenshot || ''),
       interactiveElements: finalElements,
       handoffDownloadsDir,
-      profileDir: path.join(effectiveProfilesRoot, cleanId),
+      profileDir: path.join(effectiveProfilesRoot, cleanWsDir, cleanId),
       subscribers: existing?.subscribers || new Set(),
       screencastActive: Boolean(existing?.screencastActive),
       screencastListener: existing?.screencastListener || null,
@@ -2840,8 +2897,36 @@ export function createBrowserSessionRuntime({
     }
   };
 
+  const setRuntimeAdapter = adapter => {
+    activeRuntimeAdapter = adapter || null;
+  };
+
+  const shouldIsolatePerTenant = () =>
+    Boolean(perTenantEnforced || (activeRuntimeAdapter?.isAvailable?.() && typeof activeRuntimeAdapter.openTenantBrowserCdp === 'function'));
+
+  const getBrowserIsolationStatus = () => {
+    const hasWorker = Boolean(activeRuntimeAdapter?.isAvailable?.() && typeof activeRuntimeAdapter.openTenantBrowserCdp === 'function');
+    const cap = detectBrowserCapability();
+    const browserIsolationMode = hasWorker
+      ? 'microvm_per_tenant'
+      : isoPolicy.isProduction
+        ? 'isolation_blocked'
+        : perTenantEnforced
+          ? 'per_tenant_subprocess'
+          : (cap.browserRunner === 'playwright' ? 'shared_pool_dev' : 'http_fallback');
+    return {
+      browserIsolationMode,
+      sharedPoolDisabled: Boolean(hasWorker || perTenantEnforced || isoPolicy.isProduction),
+      microVmBrowserReady: hasWorker,
+      activeSessions: sessions.size,
+    };
+  };
+
   return {
     attachSessionStore,
+    setRuntimeAdapter,
+    shouldIsolatePerTenant,
+    getBrowserIsolationStatus,
     hydrateFromStore,
     openOrParkSession,
     acquireAgentCdpSession,

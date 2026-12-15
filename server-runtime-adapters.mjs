@@ -28,7 +28,7 @@ import {
   normalizeWorkspaceId,
 } from './server-sandbox.mjs';
 
-export const RUNTIME_ADAPTER_TYPES = ['docker_local', 'cloudflare_container', 'companion_node'];
+export const RUNTIME_ADAPTER_TYPES = ['microvm_worker', 'docker_local', 'cloudflare_container', 'companion_node'];
 const TABLE_SENTINEL = '__AIKB_TABLE_JSON__:';
 
 function extractTableMarkers(rawStdout = '') {
@@ -85,11 +85,14 @@ export function buildDockerContainerRunArgs({
   netMountSrc = '',
   allowNetwork = false,
   dockerImage,
+  runtime = '',
 } = {}) {
+  const cleanRuntime = String(runtime || '').trim();
   const args = [
     'run',
     '-d',
     '--init',
+    ...(cleanRuntime ? [`--runtime=${cleanRuntime}`] : []),
     '--name', containerName,
     '--label', 'aikb.sandbox=1',
     '--label', `aikb.workspace=${workspaceId}`,
@@ -118,6 +121,7 @@ export function selectSandboxRuntimeAdapter({
   preferred = '',
   companionNodeStatus = null,
   hasCompanionConnection = false,
+  hasMicroVmWorker = false,
   hasCloudflareSandbox = false,
   hasDockerOrLocalServer = true,
   isAutonomous = false,
@@ -132,6 +136,9 @@ export function selectSandboxRuntimeAdapter({
   if (pref === 'companion_node' && leaseValid) {
     return { adapter: 'companion_node', reason: 'explicit_companion_node' };
   }
+  if (pref === 'microvm_worker' && hasMicroVmWorker) {
+    return { adapter: 'microvm_worker', reason: 'explicit_microvm_worker' };
+  }
   if (pref === 'cloudflare_container' && hasCloudflareSandbox) {
     return { adapter: 'cloudflare_container', reason: 'explicit_cloudflare_container' };
   }
@@ -139,7 +146,10 @@ export function selectSandboxRuntimeAdapter({
     return { adapter: 'docker_local', reason: 'explicit_docker_local' };
   }
 
-  // Prefer built-in container or cloud container runtimes first; Companion Node is strictly optional.
+  // Prefer dedicated MicroVM worker or cloud container runtimes first; Companion Node is strictly optional.
+  if (hasMicroVmWorker) {
+    return { adapter: 'microvm_worker', reason: 'microvm_worker_api' };
+  }
   if (hasCloudflareSandbox) {
     return { adapter: 'cloudflare_container', reason: 'cloudflare_container_binding' };
   }
@@ -167,6 +177,7 @@ export function createDockerSandboxAdapter({
   sandboxRuntime,
   browserSessionRuntime = null,
   dockerImage = (typeof process !== 'undefined' && process.env?.AIKB_DOCKER_SANDBOX_IMAGE) || '',
+  dockerRuntime = (typeof process !== 'undefined' && process.env?.AIKB_DOCKER_RUNTIME) || '',
   dockerBin = 'docker',
   workspaceHostBase = '',
   spawnImpl = null,
@@ -284,6 +295,7 @@ export function createDockerSandboxAdapter({
       netMountSrc,
       allowNetwork: useEgress,
       dockerImage: cleanDockerImage,
+      runtime: dockerRuntime,
     });
 
     let runOut = await spawnDockerCommand(runArgs, { timeoutMs: 12_000 });
@@ -443,19 +455,24 @@ export function createDockerSandboxAdapter({
   const getIsolationStatus = () => {
     const sbxCaps = sandboxRuntime?.getIsolationCapabilities?.() || {};
     const dockerReady = Boolean(cleanDockerImage && probedDocker.available);
+    const cleanRuntime = String(dockerRuntime || '').trim().toLowerCase();
+    const dockerTier = cleanRuntime === 'runsc' ? 'microvm_gvisor' : 'docker_persistent';
     const isolationTier = dockerReady
-      ? 'docker_persistent'
+      ? dockerTier
       : sbxCaps.bwrapAvailable
         ? 'linux_bwrap'
-        : 'unisolated_dev';
+        : (sbxCaps.isolationTier || 'isolation_blocked');
     return {
       isolationTier,
       dockerAvailable: dockerReady,
       dockerImage: cleanDockerImage,
+      dockerRuntime: cleanRuntime,
       dockerReason: probedDocker.reason || '',
       bwrapAvailable: Boolean(sbxCaps.bwrapAvailable),
       bwrapReason: sbxCaps.bwrapReason || '',
       requireIsolation: Boolean(sbxCaps.requireIsolation),
+      allowUnisolatedDev: Boolean(sbxCaps.allowUnisolatedDev),
+      isProduction: Boolean(sbxCaps.isProduction),
       defaultNetworkPolicy: 'offline',
       snapshotFormat: 'tar.gz',
       activeContainerCount: activeContainers.size,
