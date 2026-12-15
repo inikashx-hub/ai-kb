@@ -358,7 +358,7 @@ export function normalizeKgEpisode(raw = {}, nowMs = Date.now()) {
   }
 
   return {
-    id: String(src.id || `ep-${contentHash.slice(-10)}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
+    id: String(src.id || src.episodeId || `ep-${contentHash.slice(-10)}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
     contentHash,
     sourceKind,
     sourceRef,

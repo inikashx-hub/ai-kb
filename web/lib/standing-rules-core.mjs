@@ -7,6 +7,8 @@
  * Shared across Browser UI, Express server, Cloudflare Worker, and unit tests.
  */
 
+import { canonicalCavJson, sha256HexSync } from './cav-skiplist-core.mjs';
+
 export const HARD_BLOCK_CATEGORIES = [
   {
     id: 'financial',
@@ -401,7 +403,7 @@ export function normalizeStandingRule(input = {}, nowMs = Date.now()) {
     hitCount: Math.max(0, Math.trunc(Number(raw.hitCount || 0))),
     lastMatchedAt: String(raw.lastMatchedAt || ''),
     createdAt: String(raw.createdAt || nowIso),
-    updatedAt: nowIso,
+    updatedAt: String(raw.updatedAt || nowIso),
   };
   if (!normalized.label) {
     normalized.label = `${normalized.rawToolName || normalized.toolName} (${formatStandingRuleScopeSummary(normalized)})`.slice(0, 140);
@@ -826,26 +828,33 @@ export function normalizeStandingRuleAuditLog(rawLog = []) {
   const out = [];
   for (const item of rawLog) {
     if (!item || typeof item !== 'object') continue;
-    out.push({
+    const norm = {
       id: String(item.id || makeRuleId('sra')).slice(0, 48),
       timestamp: String(item.timestamp || new Date().toISOString()),
-      decision: ['auto_approved', 'suspended_taint', 'hard_block_enforced'].includes(String(item.decision || ''))
-        ? String(item.decision)
-        : 'auto_approved',
+      decision: String(item.decision || 'auto_approved'),
       ruleId: String(item.ruleId || '').slice(0, 48),
       ruleLabel: String(item.ruleLabel || '').slice(0, 140),
       toolName: String(item.toolName || '').slice(0, 120),
       summary: String(item.summary || '').slice(0, 220),
       threadId: String(item.threadId || '').slice(0, 64),
       runtime: String(item.runtime || 'express').slice(0, 24),
-    });
+    };
+    if (typeof item.prevHash === 'string' && /^[a-f0-9]{64}$/i.test(item.prevHash)) {
+      norm.prevHash = item.prevHash.toLowerCase();
+    }
+    if (typeof item.entryHash === 'string' && /^[a-f0-9]{64}$/i.test(item.entryHash)) {
+      norm.entryHash = item.entryHash.toLowerCase();
+    }
+    out.push(norm);
   }
   return out.slice(-100);
 }
 
 export function appendStandingRuleAuditEntry(rawLog = [], entry = {}, nowMs = Date.now()) {
   const list = normalizeStandingRuleAuditLog(rawLog);
-  list.push({
+  const last = list.length ? list[list.length - 1] : null;
+  const prevHash = last?.entryHash || sha256HexSync('cav-audit-genesis-v1');
+  const body = {
     id: String(entry.id || makeRuleId('sra')).slice(0, 48),
     timestamp: String(entry.timestamp || new Date(nowMs).toISOString()),
     decision: ['auto_approved', 'suspended_taint', 'hard_block_enforced'].includes(String(entry.decision || ''))
@@ -857,6 +866,12 @@ export function appendStandingRuleAuditEntry(rawLog = [], entry = {}, nowMs = Da
     summary: String(entry.summary || '').slice(0, 220),
     threadId: String(entry.threadId || '').slice(0, 64),
     runtime: String(entry.runtime || 'express').slice(0, 24),
+  };
+  const entryHash = sha256HexSync(canonicalCavJson({ prevHash, body }));
+  list.push({
+    ...body,
+    prevHash,
+    entryHash,
   });
   return list.slice(-100);
 }

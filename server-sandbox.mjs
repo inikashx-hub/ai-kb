@@ -38,6 +38,7 @@ import {
   markWorkspaceFileTainted,
   normalizeWorkspaceTaintMap,
 } from './web/lib/structural-policy-core.mjs';
+import { createFeavlDocHistoryStore } from './web/lib/feavl-core.mjs';
 
 const TABLE_SENTINEL = '__AIKB_TABLE_JSON__:';
 const DEFAULT_WORKSPACE_ID = 'default';
@@ -687,6 +688,15 @@ export function createExpressSandboxRuntime({
   };
 
   const taintStates = new Map();
+  const feavlByWorkspace = new Map();
+  const getWorkspaceFeavlHistory = id => {
+    let hist = feavlByWorkspace.get(id);
+    if (!hist) {
+      hist = createFeavlDocHistoryStore({ maxVersionsPerDoc: 40 });
+      feavlByWorkspace.set(id, hist);
+    }
+    return hist;
+  };
 
   const readWorkspaceTaintFile = (id, rootReal) => {
     const taintFile = path.join(rootReal, '.aikb-taint.json');
@@ -892,8 +902,33 @@ export function createExpressSandboxRuntime({
     if (parentReal !== rootReal && !parentReal.startsWith(rootReal + path.sep)) {
       return { ok: false, error: 'Target parent escapes workspace root.' };
     }
+    const hist = getWorkspaceFeavlHistory(id);
+    const isTextWrite = typeof content === 'string' || isLikelyUtf8TextBytes(dataBuf);
+    if (isTextWrite && !hist.hasDoc(norm) && fs.existsSync(absPath)) {
+      try {
+        const prevBuf = fs.readFileSync(absPath);
+        if (isLikelyUtf8TextBytes(prevBuf)) {
+          hist.commitVersion(norm, prevBuf.toString('utf8'), { source: 'sandbox_base' });
+        }
+      } catch {}
+    }
     fs.writeFileSync(absPath, dataBuf);
     const st = fs.statSync(absPath);
+    let feavlMeta = null;
+    if (isTextWrite) {
+      const nextText = typeof content === 'string' ? content : dataBuf.toString('utf8');
+      const rev = hist.commitVersion(norm, nextText, {
+        source: opts?.source || 'sandbox_write',
+        reason: opts?.reason || '',
+        updatedAt: new Date(st.mtimeMs).toISOString(),
+      });
+      feavlMeta = {
+        version: rev.version,
+        rootId: rev.rootId,
+        hash61: rev.hash61,
+        deduplicated: rev.deduplicated,
+      };
+    }
     if (opts?.tainted) {
       const contentDigest = crypto.createHash('sha256').update(dataBuf).digest('hex').slice(0, 16);
       markWorkspaceTainted(id, {
@@ -911,6 +946,7 @@ export function createExpressSandboxRuntime({
       bytes: st.size,
       tainted: Boolean(opts?.tainted),
       updatedAt: new Date(st.mtimeMs).toISOString(),
+      ...(feavlMeta ? { feavl: feavlMeta } : {}),
     };
   };
 
@@ -921,7 +957,36 @@ export function createExpressSandboxRuntime({
       return { ok: false, error: `Could not find target text in ${existing.path}.` };
     }
     const updated = existing.content.replace(oldText, newText);
-    return writeFile(workspaceId, existing.path, updated, opts);
+    return writeFile(workspaceId, existing.path, updated, { ...opts, source: opts?.source || 'sandbox_edit' });
+  };
+
+  const getFileHistory = (workspaceId = DEFAULT_WORKSPACE_ID, relPath = '') => {
+    const id = normalizeWorkspaceId(workspaceId);
+    const hist = getWorkspaceFeavlHistory(id);
+    if (relPath) {
+      const norm = normalizeWorkspaceRelPath(relPath);
+      if (!norm) return { ok: false, error: 'Invalid workspace file path' };
+      return {
+        ok: true,
+        workspaceId: id,
+        path: norm,
+        versions: hist.listVersions(norm),
+        stats: hist.getStats(norm),
+      };
+    }
+    return {
+      ok: true,
+      workspaceId: id,
+      files: hist.listDocKeys().map(p => ({ path: p, versions: hist.listVersions(p) })),
+      stats: hist.getStats(),
+    };
+  };
+
+  const diffFileVersions = (workspaceId = DEFAULT_WORKSPACE_ID, relPath = '', fromVer = 'base', toVer = 'latest') => {
+    const id = normalizeWorkspaceId(workspaceId);
+    const norm = normalizeWorkspaceRelPath(relPath);
+    if (!norm) return { ok: false, error: 'Invalid workspace file path' };
+    return getWorkspaceFeavlHistory(id).diffVersions(norm, fromVer, toVer);
   };
 
   const buildCommandExecutionSpec = async ({
@@ -1597,6 +1662,8 @@ export function createExpressSandboxRuntime({
     readFile,
     writeFile,
     editFile,
+    getFileHistory,
+    diffFileVersions,
     snapshot,
     hydrate,
     hibernate,

@@ -39,6 +39,9 @@ import {
   createKnowledgeGraphStore,
   extractGraphUpdatesFromWorkspaceDoc,
 } from "./knowledge-graph-core.mjs";
+import { createSqlFeavlDocRevisionStore } from "./feavl-core.mjs";
+import { createSqlAeroSketchStore } from "./aerosketch-core.mjs";
+import { createSqlCavSkipListStore } from "./cav-skiplist-core.mjs";
 import { makeThreadUid, normalizeMemoryEntries } from "./project-core.mjs";
 import {
   HARD_BLOCK_CATEGORIES,
@@ -167,6 +170,9 @@ export function createEdgeStateCore({
   }
 
   const kgStore = createKnowledgeGraphStore({ sql, makeUid });
+  const docHistory = createSqlFeavlDocRevisionStore({ sql });
+  const aeroSketch = createSqlAeroSketchStore({ sql });
+  const cavIndex = createSqlCavSkipListStore({ sql });
 
   const scheduleBg = promise => {
     if (typeof waitUntil === "function" && promise && typeof promise.then === "function") {
@@ -226,7 +232,20 @@ export function createEdgeStateCore({
   const recordQuotaUsage = (evt = {}, nowMs = Date.now()) => {
     const nextLog = recordQuotaEventToLog(getQuotaLog(), evt, nowMs);
     setMeta("quotaLogJson", JSON.stringify(nextLog), new Date(nowMs).toISOString());
-    return summarizeQuotaUsage(nextLog, resolveQuotaPolicy(), nowMs);
+    const summary = summarizeQuotaUsage(nextLog, resolveQuotaPolicy(), nowMs);
+    try {
+      aeroSketch.record(
+        {
+          tsMs: nowMs,
+          quotaPressure: Number(summary?.peakRatio ?? 0),
+          budgetUtil: Number(summary?.pct24hTotal ?? 0),
+          source: `quota:${String(evt?.kind || "interactive")}`,
+          topic: String(evt?.role || "").slice(0, 40),
+        },
+        { streamKey: "global", tsMs: nowMs }
+      );
+    } catch {}
+    return summary;
   };
 
   const getMemoryEntries = () => {
@@ -267,6 +286,9 @@ export function createEdgeStateCore({
       .filter(r => validateStandingRuleCandidate(r).ok)
       .slice(0, 80);
     setMeta("standingRulesJson", JSON.stringify(clean), nowIso);
+    try {
+      cavIndex.recordStandingRulesAndAudit({ rules: clean, nowMs });
+    } catch {}
     return clean;
   };
 
@@ -404,6 +426,9 @@ export function createEdgeStateCore({
     }
     const nextAudit = appendStandingRuleAuditEntry(getStandingRuleAuditLog(), entry, nowMs);
     setMeta("standingRuleAuditJson", JSON.stringify(nextAudit), nowIso);
+    try {
+      cavIndex.recordStandingRulesAndAudit({ auditLog: nextAudit, nowMs });
+    } catch {}
     emitBroadcast({ type: "standing_rules_updated" });
     return nextAudit;
   };
@@ -1329,6 +1354,16 @@ export function createEdgeStateCore({
       );
     }
     try {
+      docHistory.commitDoc({
+        keyPath: "workspace/schedule_digest.json",
+        content: serialized,
+        source: "schedule_digest",
+        reason: "Morning brief / workspace schedule digest sync",
+        updatedAt: nowIso,
+        updateWorkspaceDocs: false,
+      });
+    } catch {}
+    try {
       const nowMs = Date.parse(nowIso) || Date.now();
       const diff = kgStore.computeAndRecordSourceDiff({
         sourceKind: "workspace_doc",
@@ -2092,6 +2127,9 @@ export function createEdgeStateCore({
     listRoutineRuns,
     getRoutineRunEntry,
     kgStore,
+    docHistory,
+    aeroSketch,
+    cavIndex,
     createShareRecord,
     getShareRecord,
     deleteShareRecord,

@@ -1115,3 +1115,48 @@ export function evaluateClarificationNeed({
     score: amb,
   };
 }
+
+/**
+ * Derive an AeroSketch longitudinal observation vector from workspace study telemetry
+ * and current quota summary.
+ */
+export function summarizeTelemetryForAeroSketch({
+  telemetry = {},
+  quotaSummary = null,
+  queryHardness = 0.45,
+  retrievalLatencyMs = 0,
+  tsMs = Date.now(),
+} = {}) {
+  const norm = normalizeStudyTelemetrySnapshot(telemetry, tsMs);
+  const mocks = Array.isArray(norm.mocks) ? norm.mocks : [];
+  const mistakes = Array.isArray(norm.mistakes) ? norm.mistakes : [];
+  const avgMockAcc = mocks.length
+    ? mocks.reduce((acc, m) => acc + Math.max(0, Math.min(100, Number(m?.accuracyPct ?? 75))), 0) / mocks.length
+    : null;
+  const mockErrorRate = avgMockAcc !== null ? Math.max(0, Math.min(1, (100 - avgMockAcc) / 100)) : 0;
+  const tagErrorRate = Math.min(1, mistakes.length / 20);
+  const mistakeRate = avgMockAcc !== null
+    ? Number((mockErrorRate * 0.65 + tagErrorRate * 0.35).toFixed(4))
+    : Number(tagErrorRate.toFixed(4));
+
+  const primaryTopic = norm.topTopics?.[0];
+  const topicLabel = typeof primaryTopic === "string"
+    ? primaryTopic
+    : String(primaryTopic?.topic || primaryTopic?.subject || "").slice(0, 80);
+
+  const qPeak = Number(quotaSummary?.peakRatio ?? 0);
+  const quotaPressure = Math.max(0, Math.min(1, Number.isFinite(qPeak) ? qPeak : 0));
+
+  return {
+    tsMs: Math.trunc(Number(tsMs) || Date.now()),
+    mistakeRate,
+    queryHardness: Math.max(0, Math.min(1, Number(queryHardness) || 0)),
+    retrievalLatencyMs: Math.max(0, Number(retrievalLatencyMs) || 0),
+    budgetUtil: Math.min(1, (norm.dueCards || 0) / 40),
+    quotaPressure,
+    selectivityInv: 0,
+    topic: topicLabel,
+    source: "proactive_telemetry",
+  };
+}
+

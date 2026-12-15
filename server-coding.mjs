@@ -23,6 +23,7 @@ import {
   sanitizeWorktreeSlug,
   validateCodingCommand,
 } from './web/lib/coding-session-core.mjs';
+import { createFeavlDocHistoryStore } from './web/lib/feavl-core.mjs';
 
 const MAX_STDOUT_CHARS = 32_000;
 const MAX_STDERR_CHARS = 16_000;
@@ -104,6 +105,16 @@ export function createCodingSessionManager({
   const sessionsById = new Map();
   const lspClients = new Map(); // `${worktreePath}:${lang}` -> { proc, nextId, pending, diagnosticsByUri, ready }
   const wsSubscribers = new Map(); // sessionId -> Set<ws>
+  const feavlHistoryBySession = new Map(); // sessionId -> FeavlDocHistoryStore
+
+  function getSessionHistoryStore(sessionId) {
+    let hist = feavlHistoryBySession.get(sessionId);
+    if (!hist) {
+      hist = createFeavlDocHistoryStore({ maxVersionsPerDoc: 60 });
+      feavlHistoryBySession.set(sessionId, hist);
+    }
+    return hist;
+  }
 
   const sessionsStateDir = path.join(dataDir, 'coding-sessions');
   try {
@@ -611,12 +622,33 @@ export function createCodingSessionManager({
     const statusOut = runGitSync(['status', '--porcelain'], session.worktreePath, env);
     const diffOut = runGitSync(['diff', 'HEAD'], session.worktreePath, env);
     const summary = parseGitDiffSummary(diffOut.stdout || '', statusOut.stdout || '');
+    const hist = feavlHistoryBySession.get(session.sessionId) || null;
+    const feavlFiles = hist
+      ? hist.listDocKeys().map(docKey => {
+          const versions = hist.listVersions(docKey);
+          const baseToLatest = versions.length >= 2 ? hist.diffVersions(docKey, 'base', 'latest') : null;
+          return {
+            path: docKey,
+            versionCount: versions.length,
+            latestVersion: versions[versions.length - 1]?.version || 0,
+            hash61: versions[versions.length - 1]?.hash61 || '',
+            additions: baseToLatest?.additions || 0,
+            deletions: baseToLatest?.deletions || 0,
+            lcpChars: baseToLatest?.lcpChars || 0,
+            lcsChars: baseToLatest?.lcsChars || 0,
+          };
+        })
+      : [];
     const payload = {
       ok: true,
       sessionId: session.sessionId,
       branch: session.branch,
       baseRef: session.baseRef,
       ...summary,
+      feavl: {
+        ...(hist ? hist.getStats() : { engine: 'feavl-avl-grammar-v1', trackedDocs: 0, totalVersions: 0, dedupedCommits: 0, logicalBytes: 0, compressedBytes: 0, compressionRatio: 1 }),
+        files: feavlFiles,
+      },
     };
     emitSessionEvent(session.sessionId, { type: 'diff', ...payload });
     return payload;
@@ -628,10 +660,132 @@ export function createCodingSessionManager({
       return { ok: false, status: 404, error: `Coding worktree session "${sessionId}" not found.` };
     }
     const resolved = resolveContainedRealPath(session.worktreePath, relPath, { allowEmpty: false, mustExist: false });
+    const hist = getSessionHistoryStore(session.sessionId);
+    if (!hist.hasDoc(resolved.cleanRel)) {
+      let baseText = '';
+      if (fs.existsSync(resolved.absPath)) {
+        try {
+          baseText = fs.readFileSync(resolved.absPath, 'utf8');
+        } catch {}
+      }
+      hist.commitVersion(resolved.cleanRel, baseText, {
+        source: 'worktree_base',
+        reason: fs.existsSync(resolved.absPath) ? 'Pre-edit baseline' : 'New file baseline',
+      });
+    }
+    const nextText = String(content ?? '');
     fs.mkdirSync(path.dirname(resolved.absPath), { recursive: true });
-    fs.writeFileSync(resolved.absPath, String(content ?? ''), 'utf8');
+    fs.writeFileSync(resolved.absPath, nextText, 'utf8');
+    const feavlRev = hist.commitVersion(resolved.cleanRel, nextText, {
+      source: 'agent_edit',
+      reason: 'writeFileInSession',
+    });
     session.lastActivityAt = new Date().toISOString();
-    return { ok: true, sessionId: session.sessionId, path: resolved.cleanRel, bytes: Buffer.byteLength(String(content ?? ''), 'utf8') };
+    return {
+      ok: true,
+      sessionId: session.sessionId,
+      path: resolved.cleanRel,
+      bytes: Buffer.byteLength(nextText, 'utf8'),
+      feavl: {
+        version: feavlRev.version,
+        rootId: feavlRev.rootId,
+        hash61: feavlRev.hash61,
+        deduplicated: feavlRev.deduplicated,
+        lcpChars: feavlRev.lcpChars,
+        lcsChars: feavlRev.lcsChars,
+      },
+    };
+  }
+
+  function getFileHistory({ workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID, sessionId = '', path: relPath = '' } = {}) {
+    const session = getSession({ workspaceId, sessionId });
+    if (!session) {
+      return { ok: false, status: 404, error: `Coding worktree session "${sessionId}" not found.` };
+    }
+    const hist = getSessionHistoryStore(session.sessionId);
+    const cleanRel = relPath ? normalizeCodingRelPath(relPath, { allowEmpty: false }) : '';
+    if (relPath && cleanRel === null) {
+      return { ok: false, status: 400, error: `Invalid relative coding path: "${String(relPath).slice(0, 80)}"` };
+    }
+    if (cleanRel) {
+      const versions = hist.listVersions(cleanRel);
+      const diff = versions.length >= 2 ? hist.diffVersions(cleanRel, 'base', 'latest') : null;
+      return {
+        ok: true,
+        sessionId: session.sessionId,
+        path: cleanRel,
+        versions,
+        diff,
+        stats: hist.getStats(cleanRel),
+      };
+    }
+    const files = hist.listDocKeys().map(docKey => {
+      const versions = hist.listVersions(docKey);
+      return {
+        path: docKey,
+        versions,
+        latestDiff: versions.length >= 2 ? hist.diffVersions(docKey, 'base', 'latest') : null,
+      };
+    });
+    return {
+      ok: true,
+      sessionId: session.sessionId,
+      files,
+      stats: hist.getStats(),
+    };
+  }
+
+  function diffSessionFileVersions({
+    workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
+    sessionId = '',
+    path: relPath = '',
+    fromVersion = 'base',
+    toVersion = 'latest',
+  } = {}) {
+    const session = getSession({ workspaceId, sessionId });
+    if (!session) {
+      return { ok: false, status: 404, error: `Coding worktree session "${sessionId}" not found.` };
+    }
+    const cleanRel = normalizeCodingRelPath(relPath, { allowEmpty: false });
+    if (!cleanRel) {
+      return { ok: false, status: 400, error: 'Valid relative path is required.' };
+    }
+    const hist = getSessionHistoryStore(session.sessionId);
+    const out = hist.diffVersions(cleanRel, fromVersion, toVersion);
+    return out.ok ? { sessionId: session.sessionId, ...out } : { ...out, status: 404 };
+  }
+
+  function rollbackSessionFile({
+    workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
+    sessionId = '',
+    path: relPath = '',
+    version = 'base',
+  } = {}) {
+    const session = getSession({ workspaceId, sessionId });
+    if (!session) {
+      return { ok: false, status: 404, error: `Coding worktree session "${sessionId}" not found.` };
+    }
+    const resolved = resolveContainedRealPath(session.worktreePath, relPath, { allowEmpty: false, mustExist: false });
+    const hist = getSessionHistoryStore(session.sessionId);
+    const snap = hist.getVersionText(resolved.cleanRel, version);
+    if (!snap) {
+      return { ok: false, status: 404, error: `FeAVL version "${version}" not found for "${resolved.cleanRel}".` };
+    }
+    fs.mkdirSync(path.dirname(resolved.absPath), { recursive: true });
+    fs.writeFileSync(resolved.absPath, snap.content, 'utf8');
+    const committed = hist.commitVersion(resolved.cleanRel, snap.content, {
+      source: 'rollback',
+      reason: `Rollback to v${snap.version}`,
+    });
+    session.lastActivityAt = new Date().toISOString();
+    return {
+      ok: true,
+      sessionId: session.sessionId,
+      path: resolved.cleanRel,
+      restoredFromVersion: snap.version,
+      bytes: Buffer.byteLength(snap.content, 'utf8'),
+      feavl: committed,
+    };
   }
 
   async function createPullRequestFromSession({
@@ -766,6 +920,7 @@ export function createCodingSessionManager({
     }
     sessionsById.delete(session.sessionId);
     wsSubscribers.delete(session.sessionId);
+    feavlHistoryBySession.delete(session.sessionId);
     persistWorkspaceSessions(session.workspaceId);
     return { ok: true, sessionId: session.sessionId, closed: true };
   }
@@ -775,6 +930,7 @@ export function createCodingSessionManager({
       try { client.proc.kill(); } catch {}
     }
     lspClients.clear();
+    feavlHistoryBySession.clear();
   }
 
   return {
@@ -783,6 +939,9 @@ export function createCodingSessionManager({
     getSession,
     execInSession,
     writeFileInSession,
+    getFileHistory,
+    diffSessionFileVersions,
+    rollbackSessionFile,
     runDiagnostics,
     getDiff,
     createPullRequestFromSession,

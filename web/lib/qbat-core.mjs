@@ -1254,3 +1254,74 @@ export function evaluateQbatDrift(recentSnapshots = [], driftBaseline = null, th
     sampleSize: valid.length,
   };
 }
+
+/**
+ * Convert a live QBAT retrieval trace + timing/mistake context into an AeroSketch observation.
+ */
+export function buildQbatAeroObservation({
+  allocation = null,
+  features = null,
+  latencyMs = 0,
+  mistakeRate = 0,
+  quotaPressure = 0,
+  topic = "",
+  source = "qbat_search",
+  tsMs = Date.now(),
+} = {}) {
+  const f = features || allocation?.features || {};
+  const pred = allocation?.prediction || {};
+  const maxB = Math.max(1, Number(pred.maxBudget || 12));
+  const usedB = Number(pred.predictedBudget ?? allocation?.searchBudget?.maxTopics ?? 6);
+  const hardness = Number(
+    pred.hardnessScore ??
+      (f?.valid && Number.isFinite(Number(f.ambiguityRatio))
+        ? clampNum(Number(f.ambiguityRatio) / 3.0, 0, 1, 0.5)
+        : 0.5)
+  );
+  const filterSel = clampNum(f?.filterSelectivity ?? 1, 0, 1, 1);
+
+  return {
+    tsMs: Math.trunc(Number(tsMs) || Date.now()),
+    mistakeRate: clampNum(mistakeRate, 0, 1, 0),
+    queryHardness: clampNum(hardness, 0, 1, 0.5),
+    retrievalLatencyMs: Math.max(0, Number(latencyMs) || 0),
+    budgetUtil: clampNum(usedB / maxB, 0, 1, 0.5),
+    quotaPressure: clampNum(quotaPressure, 0, 1, 0),
+    selectivityInv: Number((1 - filterSel).toFixed(4)),
+    topic: String(topic || "").slice(0, 80),
+    source: String(source || "qbat_search").slice(0, 48),
+  };
+}
+
+/**
+ * Inspect AeroSketch historical covariance between QBAT query hardness, retrieval latency,
+ * and topic mistake rates to recommend whether QBAT budget curves need recalibration.
+ */
+export function evaluateQbatSketchWindowCorrelation(aeroSummary = null) {
+  if (!aeroSummary || aeroSummary.empty || Number(aeroSummary.sampleCount || 0) < 4) {
+    return {
+      evaluated: false,
+      sampleCount: Number(aeroSummary?.sampleCount || 0),
+      hardnessLatencyCorr: 0,
+      hardnessLatencySlopeMs: 0,
+      hardnessMistakeCorr: 0,
+      recalibrationRecommended: false,
+    };
+  }
+  const hl = aeroSummary.pairs?.queryHardness__retrievalLatencyMs || {};
+  const hm = aeroSummary.pairs?.mistakeRate__queryHardness || {};
+  const hlCorr = Number(hl.correlation || 0);
+  const hmCorr = Number(hm.correlation || 0);
+  const meanLat = Number(aeroSummary.means?.retrievalLatencyMs || 0);
+  const recalibrationRecommended = hlCorr >= 0.72 && meanLat >= 320;
+  return {
+    evaluated: true,
+    sampleCount: aeroSummary.sampleCount,
+    hardnessLatencyCorr: hlCorr,
+    hardnessLatencySlopeMs: Number(hl.slopeBPerA || 0),
+    hardnessMistakeCorr: hmCorr,
+    meanLatencyMs: meanLat,
+    recalibrationRecommended,
+  };
+}
+

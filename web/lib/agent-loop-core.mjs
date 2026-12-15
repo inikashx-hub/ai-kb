@@ -15,6 +15,7 @@ import {
 import {
   appendRopeItem,
   collectReachableHashes,
+  commonPrefixLength,
   computeRopeStats,
   concatRopes,
   createRopeStore,
@@ -296,9 +297,12 @@ export function assembleTokenBudgetedMessages(
     maxTokens = DEFAULT_MAX_CONTEXT_INPUT_TOKENS,
     maxPartChars = 24_000,
     summaryText = '',
+    ropeStore = null,
+    ropeRootHash = '',
   } = {}
 ) {
   const budgetCap = Math.max(4096, Math.min(240_000, Number(maxTokens) || DEFAULT_MAX_CONTEXT_INPUT_TOKENS));
+  const store = ropeStore || createRopeStore();
   const normalized = (Array.isArray(rawMessages) ? rawMessages : [])
     .map(m => normalizeRawChatMessage(m, maxPartChars))
     .filter(Boolean);
@@ -307,9 +311,13 @@ export function assembleTokenBudgetedMessages(
   while (normalized.length && normalized[normalized.length - 1].role === 'model') normalized.pop();
 
   if (!normalized.length) {
+    const emptyStats = computeRopeStats(store, '', { mode: 'empty' });
     return {
       contents: [],
       droppedMessages: [],
+      ropeStore: store,
+      ropeRootHash: '',
+      hashropeStats: emptyStats,
       stats: {
         inputMessages: 0,
         keptMessages: 0,
@@ -319,17 +327,29 @@ export function assembleTokenBudgetedMessages(
         maxTokens: budgetCap,
         utilizationPct: 0,
         hasSummaryAnchor: false,
+        prefixHash: emptyStats.prefixHash,
+        sharedPrefixTurns: 0,
       },
     };
   }
 
+  const inputRootHash = ropeRootHash && store.get(ropeRootHash)
+    ? String(ropeRootHash)
+    : fromArrayToRope(store, normalized);
   const perTurnTokens = normalized.map(estimateTurnTokens);
   const totalTokensEst = perTurnTokens.reduce((sum, t) => sum + t, 0);
 
   if (totalTokensEst <= budgetCap && !summaryText) {
+    const keptStats = computeRopeStats(store, inputRootHash, {
+      parentRootHash: inputRootHash,
+      mode: 'dual_write',
+    });
     return {
       contents: normalized,
       droppedMessages: [],
+      ropeStore: store,
+      ropeRootHash: inputRootHash,
+      hashropeStats: keptStats,
       stats: {
         inputMessages: normalized.length,
         keptMessages: normalized.length,
@@ -339,6 +359,8 @@ export function assembleTokenBudgetedMessages(
         maxTokens: budgetCap,
         utilizationPct: Math.min(100, Math.round((totalTokensEst / budgetCap) * 100)),
         hasSummaryAnchor: false,
+        prefixHash: keptStats.prefixHash,
+        sharedPrefixTurns: normalized.length,
       },
     };
   }
@@ -433,10 +455,19 @@ export function assembleTokenBudgetedMessages(
 
   while (contents.length && contents[contents.length - 1].role === 'model') contents.pop();
   const usedTokensEst = contents.reduce((sum, t) => sum + estimateTurnTokens(t), 0);
+  const outRootHash = fromArrayToRope(store, contents);
+  const sharedPrefixTurns = commonPrefixLength(store, inputRootHash, store, outRootHash);
+  const outRopeStats = computeRopeStats(store, outRootHash, {
+    parentRootHash: inputRootHash,
+    mode: 'dual_write',
+  });
 
   return {
     contents,
     droppedMessages,
+    ropeStore: store,
+    ropeRootHash: outRootHash,
+    hashropeStats: outRopeStats,
     stats: {
       inputMessages: normalized.length,
       keptMessages: contents.length,
@@ -446,6 +477,8 @@ export function assembleTokenBudgetedMessages(
       maxTokens: budgetCap,
       utilizationPct: Math.min(100, Math.round((usedTokensEst / budgetCap) * 100)),
       hasSummaryAnchor: droppedMessages.length > 0 || Boolean(summaryTurn),
+      prefixHash: outRopeStats.prefixHash,
+      sharedPrefixTurns,
     },
   };
 }

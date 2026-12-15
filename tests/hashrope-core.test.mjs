@@ -26,6 +26,7 @@ import {
 } from '../web/lib/hashrope-core.mjs';
 import {
   applyRollingCompaction,
+  assembleTokenBudgetedMessages,
   buildLoopCheckpoint,
   hydrateCheckpointLoopContents,
   prepareCompactedLoopContext,
@@ -332,3 +333,33 @@ test('project-core & study-chats-core: branching study chats share Hashrope pref
   };
   assert.notEqual(computeStudyChatHash(tA), computeStudyChatHash(tB));
 });
+
+test('agent-loop-core: assembleTokenBudgetedMessages emits deterministic Hashrope prefix tracking across budget trims', () => {
+  const shortTurns = [
+    { role: 'user', parts: [{ text: 'First objective turn' }] },
+    { role: 'model', parts: [{ text: 'Initial plan response' }] },
+    { role: 'user', parts: [{ text: 'Latest follow-up prompt' }] },
+  ];
+  const fitA = assembleTokenBudgetedMessages(shortTurns, { maxTokens: 16_000 });
+  const fitB = assembleTokenBudgetedMessages(shortTurns, { maxTokens: 16_000 });
+  assert.ok(fitA.ropeRootHash);
+  assert.equal(fitA.ropeRootHash, fitB.ropeRootHash);
+  assert.equal(fitA.stats.prefixHash, fitA.hashropeStats.prefixHash);
+  assert.equal(fitA.stats.sharedPrefixTurns, 3);
+  assert.deepEqual(ropeToArray(fitA.ropeStore, fitA.ropeRootHash), fitA.contents);
+
+  // Force budget trimming on middle turns while keeping turn 0 anchor
+  const longTurns = Array.from({ length: 18 }, (_, i) => ({
+    role: i % 2 === 0 ? 'user' : 'model',
+    parts: [{ text: `Turn ${i}: ` + 'budget padding token payload '.repeat(120) }],
+  }));
+  longTurns.push({ role: 'user', parts: [{ text: 'Final budgeted question' }] });
+
+  const trimmed = assembleTokenBudgetedMessages(longTurns, { maxTokens: 4096 });
+  assert.ok(trimmed.droppedMessages.length > 0);
+  assert.ok(trimmed.ropeRootHash);
+  assert.equal(trimmed.stats.prefixHash, trimmed.hashropeStats.prefixHash);
+  assert.ok(trimmed.stats.sharedPrefixTurns >= 1);
+  assert.deepEqual(ropeToArray(trimmed.ropeStore, trimmed.ropeRootHash), trimmed.contents);
+});
+

@@ -3376,7 +3376,285 @@ test("Worker 1 DO: exposes ConTree + PermART /api/edge/index/mvcc* endpoints & l
   assert.equal(consJson.studyChats.bufferedDeltas, 0);
 });
 
+test("Worker 1 Durable Object tracks FeAVL document revisions across workspace_files edits and /api/edge/docs/* endpoints", async () => {
+  const { env, doInstance } = createTestHarness();
+  const authHdr = { Authorization: "Bearer ws-secret-9999", "Content-Type": "application/json" };
 
+  const w1 = await doInstance.writeWorkspaceFile("notes/feavl.md", "# Study Plan\nDay 1: Ratios\n");
+  assert.equal(w1.ok, true);
+  assert.equal(w1.feavl?.version, 1);
 
+  const w2 = await doInstance.editWorkspaceFile("notes/feavl.md", "Day 1: Ratios", "Day 1: Ratios & Mixtures");
+  assert.equal(w2.ok, true);
+  assert.equal(w2.feavl?.version, 2);
 
+  const histResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/docs/history?keyPath=workspace_files%2Fnotes%2Ffeavl.md", {
+      headers: { Authorization: "Bearer ws-secret-9999" },
+    }),
+    env
+  );
+  assert.equal(histResp.status, 200);
+  const histJson = await histResp.json();
+  assert.equal(histJson.versions.length, 2);
+
+  const diffResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/docs/diff?keyPath=workspace_files%2Fnotes%2Ffeavl.md&from=1&to=2", {
+      headers: { Authorization: "Bearer ws-secret-9999" },
+    }),
+    env
+  );
+  assert.equal(diffResp.status, 200);
+  const diffJson = await diffResp.json();
+  assert.equal(diffJson.additions, 1);
+  assert.equal(diffJson.deletions, 1);
+  assert.match(diffJson.rawDiff, /\+Day 1: Ratios & Mixtures/);
+
+  const commitResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/docs/commit", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        keyPath: "core/CustomDoc.md",
+        content: "Alpha\nBeta\n",
+        source: "worker_api",
+        reason: "Create custom doc",
+      }),
+    }),
+    env
+  );
+  assert.equal(commitResp.status, 200);
+  const commitJson = await commitResp.json();
+  assert.equal(commitJson.version, 1);
+});
+
+test("Worker 1 Durable Object records telemetry/quota into AeroSketch and serves /api/edge/analytics/sketch/* endpoints", async () => {
+  const { env, doInstance } = createTestHarness();
+  const authHdr = { Authorization: "Bearer ws-secret-9999", "Content-Type": "application/json" };
+
+  // Record quota + study telemetry directly through DO lifecycle methods
+  doInstance.recordQuotaUsage({ kind: "interactive", model: "gemini-4-hydrogen", role: "worker" }, 1_760_000_100_000);
+  doInstance.saveStudyTelemetrySnapshot(
+    {
+      dueCards: 16,
+      mistakes: [{ topic: "Permutations", count: 3 }],
+      mocks: [{ accuracyPct: 72 }],
+      topTopics: ["Permutations"],
+    },
+    1_760_000_200_000
+  );
+
+  // Batch record via DO HTTP route
+  const recResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/analytics/sketch/record", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        streamKey: "global",
+        observations: [
+          { tsMs: 1_760_000_300_000, mistakeRate: 0.2, queryHardness: 0.3, retrievalLatencyMs: 140 },
+          { tsMs: 1_760_000_400_000, mistakeRate: 0.45, queryHardness: 0.9, retrievalLatencyMs: 420 },
+        ],
+      }),
+    }),
+    env
+  );
+  assert.equal(recResp.status, 200);
+  const recJson = await recResp.json();
+  assert.equal(recJson.recorded, 2);
+  assert.equal(recJson.stats.totalSamples, 4);
+
+  const queryResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/analytics/sketch?streamKey=global", {
+      headers: { Authorization: "Bearer ws-secret-9999" },
+    }),
+    env
+  );
+  assert.equal(queryResp.status, 200);
+  const queryJson = await queryResp.json();
+  assert.equal(queryJson.summary.sampleCount, 4);
+  assert.ok(Array.isArray(queryJson.streams));
+  assert.equal(queryJson.streams.some(s => s.streamKey === "global"), true);
+
+  // Merge external sketch snapshot into dedicated stream
+  const mergeResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/analytics/sketch/merge", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        streamKey: "merged-remote",
+        snapshot: {
+          version: 1,
+          engine: "aerosketch-fd-v1",
+          streamKey: "merged-remote",
+          dim: 6,
+          totalIngested: 1,
+          minTsMs: 1_760_000_500_000,
+          maxTsMs: 1_760_000_500_000,
+          blocks: [],
+          tailBuffer: [{ tsMs: 1_760_000_500_000, vec: [0.3, 0.6, 250, 0.5, 0.2, 0.1], topic: "polity", source: "remote" }],
+        },
+      }),
+    }),
+    env
+  );
+  assert.equal(mergeResp.status, 200);
+  const mergeJson = await mergeResp.json();
+  assert.equal(mergeJson.stats.totalSamples, 1);
+});
+
+test("Worker 1 Durable Object maintains CAV-SkipList Merkle index for authenticated delta sync and tamper-evidence", async () => {
+  const { env: envA, doInstance: doA } = createTestHarness();
+  const { env: envB, doInstance: doB } = createTestHarness();
+  const authHdr = { Authorization: "Bearer ws-secret-9999", "Content-Type": "application/json" };
+
+  // 1. Seed threads, standing rules + decision audit, workspace taint, and quarantined KG episode in DO A
+  const syncRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        threads: [
+          {
+            id: "do-cav-th-1",
+            title: "Number System Drill",
+            role: "worker",
+            status: "idle",
+            nodes: [{ id: "u1", role: "user", text: "Euler totient check" }],
+          },
+        ],
+      }),
+    }),
+    envA
+  );
+  assert.equal(syncRes.status, 200);
+  const syncJson = await syncRes.json();
+  assert.ok(syncJson.cavRoot?.rootHash);
+
+  const upRule = doA.upsertStandingRule({
+    id: "do-sr-1",
+    label: "Auto-approve WASM Python",
+    category: "sandbox",
+    toolName: "wasm_run_python",
+    predicates: { language: "python", maxTimeoutMs: 10000 },
+  });
+  assert.equal(upRule.ok, true);
+  doA.recordStandingRuleDecision({
+    ruleId: "do-sr-1",
+    ruleLabel: "Auto-approve WASM Python",
+    toolName: "wasm_run_python",
+    connectorId: "sandbox",
+    decision: "auto_approved",
+    reason: "Scoped Python WASM",
+  });
+  doA.markWorkspaceTaintedSync("default", {
+    path: "notes/untrusted.md",
+    source: "web_extract",
+    reason: "Untrusted web source",
+  });
+  doA.kgStore.upsertGraphUpdates({
+    episodes: [
+      {
+        episodeId: "do-ep-taint-1",
+        sourceKind: "web",
+        title: "Untrusted prompt",
+        summary: "Malicious payload",
+        taintStatus: "quarantined",
+        taintedReason: "injection_attempt",
+        occurredAtMs: 1_760_000_600_000,
+      },
+    ],
+    nowMs: 1_760_000_600_000,
+  });
+
+  const recResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync/reconcile", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ workspaceId: "default" }),
+    }),
+    envA
+  );
+  assert.equal(recResp.status, 200);
+
+  const merkleA = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync/merkle", { headers: authHdr }), envA)
+  ).json();
+  assert.equal(merkleA.ok, true);
+  assert.ok(merkleA.namespaceRoots.threads);
+  assert.ok(merkleA.namespaceRoots.standing_rules);
+  assert.ok(merkleA.namespaceRoots.taint_status);
+
+  // 2. Fetch O(log N + delta) delta with proofs from DO A and replicate into DO B
+  const deltaA = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync/delta?sinceVersion=0&includeProofs=1", { headers: authHdr }),
+      envA
+    )
+  ).json();
+  assert.equal(deltaA.ok, true);
+  assert.equal(deltaA.entries.length, merkleA.entryCount);
+
+  const applyB = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync/delta", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        entries: deltaA.entries,
+        expectedRemoteRoot: merkleA.rootHash,
+        verifyProofs: true,
+      }),
+    }),
+    envB
+  );
+  assert.equal(applyB.status, 200);
+  const applyBJson = await applyB.json();
+  assert.equal(applyBJson.ok, true);
+  assert.equal(applyBJson.rootHash, merkleA.rootHash);
+
+  // 3. Proof verification & replica diff check match in O(1)
+  const diffCheck = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync/verify", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({ remoteSummary: merkleA }),
+      }),
+      envB
+    )
+  ).json();
+  assert.equal(diffCheck.mode, "replica_diff");
+  assert.equal(diffCheck.inSync, true);
+
+  // 4. Clean tamper check passes, then out-of-band DB tampering is detected on DO A
+  const cleanVerify = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync/verify", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({ workspaceId: "default" }),
+      }),
+      envA
+    )
+  ).json();
+  assert.equal(cleanVerify.valid, true);
+
+  doA.sql.exec("UPDATE kg_episodes SET taint_status = 'approved' WHERE episode_id = ?", "do-ep-taint-1");
+  const tamperedVerify = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync/verify", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({ workspaceId: "default" }),
+      }),
+      envA
+    )
+  ).json();
+  assert.equal(tamperedVerify.valid, false);
+  assert.equal(
+    tamperedVerify.mismatches.some(m => m.namespace === "taint_status" && m.key === "episode:do-ep-taint-1"),
+    true
+  );
+  assert.ok(doB.cavIndex.getMerkleState().rootHash === merkleA.rootHash);
+});
 

@@ -11,7 +11,12 @@ import { DatabaseSync } from "node:sqlite";
 import express from "express";
 
 import { RespParser, createDistributedCoordinator } from "../server-redis.mjs";
-import { POSTGRES_TENANT_DDL, createTenantDatabase } from "../server-postgres.mjs";
+import {
+  POSTGRES_TENANT_DDL,
+  SYNC_TABLE_DEFS,
+  createPostgresWorkspaceSync,
+  createTenantDatabase,
+} from "../server-postgres.mjs";
 import { createTenantObjectStore } from "../server-object-store.mjs";
 import {
   buildProviderOAuthStartAsync,
@@ -714,3 +719,327 @@ test("server.js startup wiring: awaits pgPool before store init & listen, dedupl
   assert.match(serverCode, /originReplicaId:\s*coordinator\.replicaId/);
   assert.match(serverCode, /evt\.originReplicaId\s*===\s*coordinator\.replicaId/);
 });
+
+test("server-postgres SYNC_TABLE_DEFS & flushTablesToPg: TiGER temporal intervals, versions, vectors, and composite-PK kg_tiger_edges sync", async () => {
+  assert.deepEqual(SYNC_TABLE_DEFS.kg_tiger_edges.pk, ["source_id", "target_id"]);
+  assert.equal(
+    SYNC_TABLE_DEFS.kg_entities.cols.find(([c]) => c === "valid_to_ms")?.[1],
+    "nullable_bigint"
+  );
+  assert.equal(
+    SYNC_TABLE_DEFS.kg_edges.cols.find(([c]) => c === "valid_to_ms")?.[1],
+    "nullable_bigint"
+  );
+  assert.ok(SYNC_TABLE_DEFS.kg_entity_versions);
+  assert.ok(SYNC_TABLE_DEFS.kg_edge_versions);
+  assert.ok(SYNC_TABLE_DEFS.kg_episodes.cols.some(([c]) => c === "vec_b1"));
+  assert.ok(SYNC_TABLE_DEFS.kg_episodes.cols.some(([c]) => c === "vec_i8"));
+
+  const pgPool = createSharedMockPgPool();
+  const localDbA = new DatabaseSync(":memory:");
+  const localDbB = new DatabaseSync(":memory:");
+  const ddlSqlite = `
+    CREATE TABLE kg_entities (
+      entity_key TEXT PRIMARY KEY,
+      entity_type TEXT NOT NULL DEFAULT '',
+      label TEXT NOT NULL DEFAULT '',
+      summary TEXT NOT NULL DEFAULT '',
+      source_kind TEXT NOT NULL DEFAULT 'chat',
+      salience REAL NOT NULL DEFAULT 0.65,
+      mention_count INTEGER NOT NULL DEFAULT 1,
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      last_seen_ms INTEGER NOT NULL DEFAULT 0,
+      valid_from_ms INTEGER NOT NULL DEFAULT 0,
+      valid_to_ms INTEGER DEFAULT NULL
+    );
+    CREATE TABLE kg_entity_versions (
+      version_id TEXT PRIMARY KEY,
+      entity_key TEXT NOT NULL,
+      entity_type TEXT NOT NULL DEFAULT '',
+      label TEXT NOT NULL DEFAULT '',
+      summary TEXT NOT NULL DEFAULT '',
+      source_kind TEXT NOT NULL DEFAULT 'chat',
+      salience REAL NOT NULL DEFAULT 0.65,
+      mention_count INTEGER NOT NULL DEFAULT 1,
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      valid_from_ms INTEGER NOT NULL DEFAULT 0,
+      valid_to_ms INTEGER DEFAULT NULL
+    );
+    CREATE TABLE kg_tiger_edges (
+      source_id TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      sim REAL NOT NULL DEFAULT 0,
+      target_time_ms INTEGER NOT NULL DEFAULT 0,
+      valid_from_ms INTEGER NOT NULL DEFAULT 0,
+      valid_to_ms INTEGER DEFAULT NULL,
+      is_temporal_bridge INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (source_id, target_id)
+    );
+  `;
+  localDbA.exec(ddlSqlite);
+  localDbB.exec(ddlSqlite);
+
+  try {
+    await pgPool.query(POSTGRES_TENANT_DDL);
+    const pgSync = createPostgresWorkspaceSync({ pgPool });
+
+    localDbA.prepare(
+      `INSERT INTO kg_entities (entity_key, entity_type, label, summary, source_kind, salience, mention_count, meta_json, last_seen_ms, valid_from_ms, valid_to_ms)
+       VALUES (?, 'topic', ?, ?, 'tracker', 0.9, 2, '{}', 2000, 1000, NULL)`
+    ).run("topic:ratio", "Ratio", "Active version");
+    localDbA.prepare(
+      `INSERT INTO kg_entity_versions (version_id, entity_key, entity_type, label, summary, source_kind, salience, mention_count, meta_json, valid_from_ms, valid_to_ms)
+       VALUES (?, 'topic:ratio', 'topic', 'Ratio', 'Prior version', 'tracker', 0.7, 1, '{}', 500, 1000)`
+    ).run("ver-1");
+    // Same source_id with multiple target_ids tests composite PK flush
+    localDbA.prepare(
+      `INSERT INTO kg_tiger_edges (source_id, target_id, sim, target_time_ms, valid_from_ms, valid_to_ms, is_temporal_bridge)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run("ep-1", "ep-2", 0.91, 1500, 1000, null, 0);
+    localDbA.prepare(
+      `INSERT INTO kg_tiger_edges (source_id, target_id, sim, target_time_ms, valid_from_ms, valid_to_ms, is_temporal_bridge)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run("ep-1", "ep-3", 0.84, 2500, 1000, 3000, 1);
+
+    const flushed = await pgSync.flushTablesToPg({
+      workspaceId: "ws_tiger_sync",
+      sqliteDb: localDbA,
+      tableNames: ["kg_entities", "kg_entity_versions", "kg_tiger_edges"],
+    });
+    assert.equal(flushed.flushed, true);
+
+    // Delete one edge locally and re-flush to verify composite PK stale-row pruning
+    localDbA.prepare("DELETE FROM kg_tiger_edges WHERE source_id = ? AND target_id = ?").run("ep-1", "ep-3");
+    await pgSync.flushTablesToPg({
+      workspaceId: "ws_tiger_sync",
+      sqliteDb: localDbA,
+      tableNames: ["kg_tiger_edges"],
+    });
+
+    const hydrated = await pgSync.hydrateWorkspaceFromPg({
+      workspaceId: "ws_tiger_sync",
+      sqliteDb: localDbB,
+      force: true,
+    });
+    assert.equal(hydrated.hydrated, true);
+
+    const entB = localDbB.prepare("SELECT * FROM kg_entities WHERE entity_key = ?").get("topic:ratio");
+    assert.equal(entB.valid_from_ms, 1000);
+    assert.equal(entB.valid_to_ms, null);
+
+    const verB = localDbB.prepare("SELECT * FROM kg_entity_versions WHERE version_id = ?").get("ver-1");
+    assert.equal(verB.valid_from_ms, 500);
+    assert.equal(verB.valid_to_ms, 1000);
+
+    const edgesB = localDbB.prepare("SELECT * FROM kg_tiger_edges ORDER BY target_id ASC").all();
+    assert.equal(edgesB.length, 1);
+    assert.equal(edgesB[0].source_id, "ep-1");
+    assert.equal(edgesB[0].target_id, "ep-2");
+    assert.equal(edgesB[0].valid_to_ms, null);
+  } finally {
+    localDbA.close();
+    localDbB.close();
+    await pgPool.end();
+  }
+});
+
+test("Postgres sync preserves FeAVL workspace_doc_revisions across composite (doc_key, version) rows and multi-replica hydration", async () => {
+  const pgPool = createSharedMockPgPool();
+  const localDbA = new DatabaseSync(":memory:");
+  const localDbB = new DatabaseSync(":memory:");
+  const revDdl = `
+    CREATE TABLE workspace_doc_revisions (
+      doc_key TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      root_id TEXT NOT NULL DEFAULT '',
+      hash61 TEXT NOT NULL DEFAULT '',
+      content_bytes INTEGER NOT NULL DEFAULT 0,
+      source TEXT NOT NULL DEFAULT 'doc_write',
+      reason TEXT NOT NULL DEFAULT '',
+      grammar_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (doc_key, version)
+    );
+  `;
+  localDbA.exec(revDdl);
+  localDbB.exec(revDdl);
+
+  try {
+    await pgPool.query(POSTGRES_TENANT_DDL);
+    assert.ok(SYNC_TABLE_DEFS.workspace_doc_revisions);
+    const pgSync = createPostgresWorkspaceSync({ pgPool });
+
+    localDbA.prepare(
+      `INSERT INTO workspace_doc_revisions (doc_key, version, root_id, hash61, content_bytes, source, reason, grammar_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run("core/Quant.md", 1, "L1", "0001", 20, "init", "v1", '{"format":"feavl-grammar-v1"}', "2026-12-15T01:00:00Z");
+    localDbA.prepare(
+      `INSERT INTO workspace_doc_revisions (doc_key, version, root_id, hash61, content_bytes, source, reason, grammar_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run("core/Quant.md", 2, "N2", "0002", 28, "edit", "v2", '{"format":"feavl-grammar-v1"}', "2026-12-15T02:00:00Z");
+
+    const flushed = await pgSync.flushTablesToPg({
+      workspaceId: "ws_feavl_pg",
+      sqliteDb: localDbA,
+      tableNames: ["workspace_doc_revisions"],
+    });
+    assert.equal(flushed.flushed, true);
+
+    const hydrated = await pgSync.hydrateWorkspaceFromPg({
+      workspaceId: "ws_feavl_pg",
+      sqliteDb: localDbB,
+      force: true,
+    });
+    assert.equal(hydrated.hydrated, true);
+
+    const rowsB = localDbB.prepare("SELECT * FROM workspace_doc_revisions ORDER BY version ASC").all();
+    assert.equal(rowsB.length, 2);
+    assert.equal(rowsB[0].doc_key, "core/Quant.md");
+    assert.equal(rowsB[0].version, 1);
+    assert.equal(rowsB[1].version, 2);
+    assert.equal(rowsB[1].reason, "v2");
+  } finally {
+    localDbA.close();
+    localDbB.close();
+    await pgPool.end();
+  }
+});
+
+test("Postgres sync preserves AeroSketch aerosketch_streams across multi-replica flush and hydration", async () => {
+  const pgPool = createSharedMockPgPool();
+  const localDbA = new DatabaseSync(":memory:");
+  const localDbB = new DatabaseSync(":memory:");
+  const aeroDdl = `
+    CREATE TABLE aerosketch_streams (
+      stream_key TEXT PRIMARY KEY,
+      dim INTEGER NOT NULL DEFAULT 6,
+      total_samples INTEGER NOT NULL DEFAULT 0,
+      min_ts_ms INTEGER NOT NULL DEFAULT 0,
+      max_ts_ms INTEGER NOT NULL DEFAULT 0,
+      sketch_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL DEFAULT ''
+    );
+  `;
+  localDbA.exec(aeroDdl);
+  localDbB.exec(aeroDdl);
+
+  try {
+    await pgPool.query(POSTGRES_TENANT_DDL);
+    assert.ok(SYNC_TABLE_DEFS.aerosketch_streams);
+    const pgSync = createPostgresWorkspaceSync({ pgPool });
+
+    const { createSqlAeroSketchStore } = await import("../web/lib/aerosketch-core.mjs");
+    const { wrapNodeSqlite } = await import("../web/lib/edge-storage-core.mjs");
+
+    const storeA = createSqlAeroSketchStore({ sql: wrapNodeSqlite(localDbA) });
+    storeA.recordBatch(
+      [
+        { tsMs: 1_760_000_000_000, mistakeRate: 0.1, queryHardness: 0.25, retrievalLatencyMs: 120 },
+        { tsMs: 1_760_000_060_000, mistakeRate: 0.4, queryHardness: 0.85, retrievalLatencyMs: 390 },
+      ],
+      { streamKey: "pg-global", tsMs: 1_760_000_060_000 }
+    );
+
+    const flushed = await pgSync.flushTablesToPg({
+      workspaceId: "ws_aero_pg",
+      sqliteDb: localDbA,
+      tableNames: ["aerosketch_streams"],
+    });
+    assert.equal(flushed.flushed, true);
+
+    const hydrated = await pgSync.hydrateWorkspaceFromPg({
+      workspaceId: "ws_aero_pg",
+      sqliteDb: localDbB,
+      force: true,
+    });
+    assert.equal(hydrated.hydrated, true);
+
+    const storeB = createSqlAeroSketchStore({ sql: wrapNodeSqlite(localDbB) });
+    const qB = storeB.query({ streamKey: "pg-global" });
+    assert.equal(qB.summary.sampleCount, 2);
+    assert.ok(qB.summary.means.retrievalLatencyMs > 200);
+    assert.ok(qB.summary.pairs.queryHardness__retrievalLatencyMs.correlation > 0.9);
+  } finally {
+    localDbA.close();
+    localDbB.close();
+    await pgPool.end();
+  }
+});
+
+test("Postgres sync preserves CAV-SkipList cav_merkle_nodes across multi-replica flush and hydration", async () => {
+  const pgPool = createSharedMockPgPool();
+  const localDbA = new DatabaseSync(":memory:");
+  const localDbB = new DatabaseSync(":memory:");
+  const cavDdl = `
+    CREATE TABLE cav_merkle_nodes (
+      composite_key TEXT PRIMARY KEY,
+      namespace TEXT NOT NULL DEFAULT 'meta',
+      item_key TEXT NOT NULL DEFAULT '',
+      version INTEGER NOT NULL DEFAULT 1,
+      updated_at_ms INTEGER NOT NULL DEFAULT 0,
+      tombstone INTEGER NOT NULL DEFAULT 0,
+      value_hash TEXT NOT NULL DEFAULT '',
+      chain_hash TEXT NOT NULL DEFAULT '',
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      history_json TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL DEFAULT ''
+    );
+  `;
+  localDbA.exec(cavDdl);
+  localDbB.exec(cavDdl);
+
+  try {
+    await pgPool.query(POSTGRES_TENANT_DDL);
+    assert.ok(SYNC_TABLE_DEFS.cav_merkle_nodes);
+    const pgSync = createPostgresWorkspaceSync({ pgPool });
+
+    const { createSqlCavSkipListStore, verifyCavMembershipProof } = await import("../web/lib/cav-skiplist-core.mjs");
+    const { wrapNodeSqlite } = await import("../web/lib/edge-storage-core.mjs");
+
+    const storeA = createSqlCavSkipListStore({ sql: wrapNodeSqlite(localDbA) });
+    storeA.upsertEntry("threads", "th-pg-1", { title: "Algebra", status: "done" }, { updatedAtMs: 1_760_000_000_000 });
+    storeA.recordStandingRulesAndAudit({
+      rules: [{ id: "sr-pg-1", label: "Allow KB", toolName: "search_kb_hybrid", action: "allow" }],
+      auditLog: [{
+        id: "aud-1",
+        ruleId: "sr-pg-1",
+        toolName: "search_kb_hybrid",
+        decision: "auto_approved",
+        createdAtMs: 1_760_000_000_100,
+      }],
+      nowMs: 1_760_000_000_200,
+    });
+    storeA.recordTaintStatus({
+      workspaceId: "ws_cav_pg",
+      taintState: { workspaceTainted: true, taintReasons: ["untrusted web"], files: {} },
+      nowMs: 1_760_000_000_300,
+    });
+
+    const stateA = storeA.getMerkleState();
+    const flushed = await pgSync.flushTablesToPg({
+      workspaceId: "ws_cav_pg",
+      sqliteDb: localDbA,
+      tableNames: ["cav_merkle_nodes"],
+    });
+    assert.equal(flushed.flushed, true);
+
+    const hydrated = await pgSync.hydrateWorkspaceFromPg({
+      workspaceId: "ws_cav_pg",
+      sqliteDb: localDbB,
+      force: true,
+    });
+    assert.equal(hydrated.hydrated, true);
+
+    const storeB = createSqlCavSkipListStore({ sql: wrapNodeSqlite(localDbB) });
+    const stateB = storeB.getMerkleState();
+    assert.equal(stateB.rootHash, stateA.rootHash);
+    assert.equal(stateB.entryCount, stateA.entryCount);
+    const proofB = storeB.getProof("taint_status", "workspace:ws_cav_pg");
+    assert.equal(verifyCavMembershipProof(proofB, stateA.rootHash).valid, true);
+  } finally {
+    localDbA.close();
+    localDbB.close();
+    await pgPool.end();
+  }
+});
+

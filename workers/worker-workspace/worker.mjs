@@ -284,6 +284,17 @@ import {
   createStudyChatSqlStore,
   searchStudyChatsHybrid,
 } from "../../web/lib/study-chats-core.mjs";
+import { createSqlFeavlDocRevisionStore } from "../../web/lib/feavl-core.mjs";
+import {
+  buildObservationFromQuotaToday,
+  createSqlAeroSketchStore,
+} from "../../web/lib/aerosketch-core.mjs";
+import {
+  createSqlCavSkipListStore,
+  diffCavMerkleSummaries,
+  verifyCavMembershipProof,
+} from "../../web/lib/cav-skiplist-core.mjs";
+import { evaluateQbatSketchWindowCorrelation } from "../../web/lib/qbat-core.mjs";
 import {
   DEFAULT_PROACTIVITY_CALIBRATION,
   DEFAULT_PROSPECTIVE_INTENTIONS,
@@ -300,6 +311,7 @@ import {
   recordInterventionFeedback,
   runHistoricalReplayCheck,
   runTier1TriageWithCascade,
+  summarizeTelemetryForAeroSketch,
 } from "../../web/lib/proactivity-core.mjs";
 import {
   DEFAULT_CALENDAR_WATCH_TTL_SEC,
@@ -1214,6 +1226,9 @@ export class WorkspaceDO {
     const wrappedSql = wrapDoSqlite(this.sql);
     this.studyChats = createStudyChatSqlStore({ sql: wrappedSql, supportsFts5: true });
     this.kgStore = createKnowledgeGraphStore({ sql: wrappedSql, makeUid });
+    this.docHistory = createSqlFeavlDocRevisionStore({ sql: wrappedSql });
+    this.aeroSketch = createSqlAeroSketchStore({ sql: wrappedSql });
+    this.cavIndex = createSqlCavSkipListStore({ sql: wrappedSql });
     this.lastDueCheckMs = 0;
     this.lastIngestMs = 0;
     this.lastConsolidateMs = 0;
@@ -1415,6 +1430,42 @@ export class WorkspaceDO {
         bytes INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS workspace_doc_revisions (
+        doc_key TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        root_id TEXT NOT NULL DEFAULT '',
+        hash61 TEXT NOT NULL DEFAULT '',
+        content_bytes INTEGER NOT NULL DEFAULT 0,
+        source TEXT NOT NULL DEFAULT 'doc_write',
+        reason TEXT NOT NULL DEFAULT '',
+        grammar_json TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (doc_key, version)
+      );
+      CREATE INDEX IF NOT EXISTS idx_ws_doc_rev_key ON workspace_doc_revisions(doc_key, version DESC);
+      CREATE TABLE IF NOT EXISTS aerosketch_streams (
+        stream_key TEXT PRIMARY KEY,
+        dim INTEGER NOT NULL DEFAULT 6,
+        total_samples INTEGER NOT NULL DEFAULT 0,
+        min_ts_ms INTEGER NOT NULL DEFAULT 0,
+        max_ts_ms INTEGER NOT NULL DEFAULT 0,
+        sketch_json TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE IF NOT EXISTS cav_merkle_nodes (
+        composite_key TEXT PRIMARY KEY,
+        namespace TEXT NOT NULL DEFAULT 'meta',
+        item_key TEXT NOT NULL DEFAULT '',
+        version INTEGER NOT NULL DEFAULT 1,
+        updated_at_ms INTEGER NOT NULL DEFAULT 0,
+        tombstone INTEGER NOT NULL DEFAULT 0,
+        value_hash TEXT NOT NULL DEFAULT '',
+        chain_hash TEXT NOT NULL DEFAULT '',
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        history_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_cav_merkle_ns_ver ON cav_merkle_nodes(namespace, version DESC);
       CREATE TABLE IF NOT EXISTS workspace_blobs (
         path TEXT PRIMARY KEY,
         data_b64 TEXT NOT NULL DEFAULT '',
@@ -2174,6 +2225,9 @@ export class WorkspaceDO {
       nowIso
     );
     this.cachedWorkspaceTaint = next;
+    try {
+      this.cavIndex.recordTaintStatus({ workspaceId: cleanWs, taintState: next, nowMs: Date.now() });
+    } catch {}
     return { ok: true, workspaceId: cleanWs, ...next };
   }
 
@@ -2197,7 +2251,46 @@ export class WorkspaceDO {
       nowIso
     );
     this.cachedWorkspaceTaint = next;
+    try {
+      this.cavIndex.recordTaintStatus({ workspaceId: cleanWs, taintState: next, nowMs: Date.now() });
+    } catch {}
     return { ok: true, workspaceId: cleanWs, ...next };
+  }
+
+  collectLiveThreadsForCav() {
+    return this.sql
+      .exec("SELECT id, role, status, pinned, updated_at, data_json FROM threads ORDER BY pinned DESC, sort_order ASC, updated_at DESC")
+      .toArray()
+      .map((r) => {
+        let parsed = {};
+        try { parsed = JSON.parse(String(r.data_json || "{}")); } catch {}
+        return {
+          ...parsed,
+          id: r.id,
+          role: r.role,
+          status: r.status,
+          pinned: Boolean(r.pinned),
+          updatedAt: r.updated_at,
+        };
+      });
+  }
+
+  collectLiveEpisodesForCav(limit = 500) {
+    return this.sql
+      .exec("SELECT episode_id, content_hash, source_kind, title, summary, taint_status, tainted_reason, occurred_at_ms FROM kg_episodes ORDER BY occurred_at_ms DESC LIMIT ?", limit)
+      .toArray();
+  }
+
+  collectLiveCavInputs(workspaceId = "default") {
+    const cleanWs = String(workspaceId || "default").trim() || "default";
+    return {
+      threads: this.collectLiveThreadsForCav(),
+      kgEpisodes: this.collectLiveEpisodesForCav(500),
+      standingRules: this.listStandingRules(),
+      standingAudit: this.getStandingRuleAuditLog(),
+      workspaceId: cleanWs,
+      workspaceTaint: this.getWorkspaceTaintStatusSync(cleanWs),
+    };
   }
 
   collectKnownWorkerSecrets(extraSecrets = []) {
@@ -2441,7 +2534,23 @@ export class WorkspaceDO {
           nowMs,
         });
         this.kgStore.upsertGraphUpdates({ ...graphUp, nowMs });
+        this.cavIndex.syncFromLiveState({
+          kgEpisodes: this.collectLiveEpisodesForCav(200),
+          workspaceId: "default",
+          workspaceTaint: this.getWorkspaceTaintStatusSync("default"),
+          nowMs,
+        });
       }
+    } catch {}
+    try {
+      this.docHistory.commitDoc({
+        keyPath: "workspace/schedule_digest.json",
+        content: serialized,
+        source: "schedule_digest_sync",
+        reason: "Schedule digest update",
+        updatedAt: nowIso,
+        updateWorkspaceDocs: false,
+      });
     } catch {}
     this.broadcast({ type: "schedule_digest_updated", updatedAt: nowIso });
     await callB2Vault(this.env, this.getTenantB2Key("workspace/schedule_digest.json"), {
@@ -2596,7 +2705,20 @@ export class WorkspaceDO {
   recordQuotaUsage({ kind = "interactive", model = "", routineId = "", role = "worker" } = {}, nowMs = Date.now()) {
     const nextLog = recordQuotaEventToLog(this.getQuotaLog(), { kind, model, routineId, role, ts: nowMs }, nowMs);
     this.setMeta("quotaLogJson", JSON.stringify(nextLog), new Date(nowMs).toISOString());
-    return summarizeQuotaUsage(nextLog, this.quotaPolicy, nowMs);
+    const summary = summarizeQuotaUsage(nextLog, this.quotaPolicy, nowMs);
+    try {
+      this.aeroSketch.record(
+        {
+          tsMs: nowMs,
+          quotaPressure: Number(summary?.peakRatio ?? 0),
+          budgetUtil: Number(summary?.pct24hTotal ?? 0),
+          source: `quota:${String(kind || "interactive")}`,
+          topic: String(role || "").slice(0, 40),
+        },
+        { streamKey: "global", tsMs: nowMs }
+      );
+    } catch {}
+    return summary;
   }
 
   getMemoryEntries() {
@@ -2633,6 +2755,9 @@ export class WorkspaceDO {
           .slice(0, 80)
       : [];
     this.setMeta("standingRulesJson", JSON.stringify(normalized), nowIso);
+    try {
+      this.cavIndex.recordStandingRulesAndAudit({ rules: normalized, nowMs });
+    } catch {}
     return normalized;
   }
 
@@ -2769,6 +2894,9 @@ export class WorkspaceDO {
     }
     const nextAudit = appendStandingRuleAuditEntry(this.getStandingRuleAuditLog(), entry, nowMs);
     this.setMeta("standingRuleAuditJson", JSON.stringify(nextAudit), nowIso);
+    try {
+      this.cavIndex.recordStandingRulesAndAudit({ auditLog: nextAudit, nowMs });
+    } catch {}
     this.broadcast({ type: "standing_rules_updated" });
     return nextAudit;
   }
@@ -3284,6 +3412,14 @@ export class WorkspaceDO {
         });
         this.kgStore.upsertGraphUpdates({ ...graphUp, nowMs });
       }
+      this.aeroSketch.record(
+        summarizeTelemetryForAeroSketch({
+          telemetry: norm,
+          quotaSummary: this.getQuotaSummary(nowMs),
+          tsMs: nowMs,
+        }),
+        { streamKey: "global", tsMs: nowMs }
+      );
     } catch {}
     return norm;
   }
@@ -4296,6 +4432,13 @@ export class WorkspaceDO {
         webhookSources: this.listWebhookSources(),
         recentEvents: this.listRecentIngestedEvents({ limit: 15 }),
       },
+      cavMerkle: (() => {
+        try {
+          return this.cavIndex.getMerkleState();
+        } catch {
+          return null;
+        }
+      })(),
       workspaceVault: this.getWorkspaceVaultStatusesSync(),
       vaultConnected: Boolean(this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT),
       studyChatStats: this.studyChats.getStats(),
@@ -5491,7 +5634,24 @@ export class WorkspaceDO {
       bytes,
       nowIso
     );
-    return { ok: true, workspaceId: "default", path: check.relPath, bytes, updatedAt: nowIso };
+    let feavl = null;
+    try {
+      const committed = this.docHistory.commitDoc({
+        keyPath: `workspace_files/${check.relPath}`,
+        content: text,
+        source: "worker_file_write",
+        reason: `writeWorkspaceFile:${check.relPath}`,
+        updatedAt: nowIso,
+        updateWorkspaceDocs: false,
+      });
+      feavl = {
+        docKey: `workspace_files/${check.relPath}`,
+        version: committed.version,
+        hash61: committed.hash61,
+        deduplicated: committed.deduplicated,
+      };
+    } catch {}
+    return { ok: true, workspaceId: "default", path: check.relPath, bytes, updatedAt: nowIso, ...(feavl ? { feavl } : {}) };
   }
 
   async editWorkspaceFile(relPath, oldText, newText) {
@@ -10878,6 +11038,7 @@ export class WorkspaceDO {
           ropeStore: info.ropeStore || null,
           ropeRootHash: info.ropeRootHash || "",
           hashropeStats: info.hashropeStats || null,
+          transientStats: info.transientStats || null,
           compactionSummary: latestCompactionSummary,
           partialText: gatheredText,
           citedSources: toolCtx.citedSources,
@@ -10932,6 +11093,7 @@ export class WorkspaceDO {
           ropeStore: info.ropeStore || null,
           ropeRootHash: info.ropeRootHash || "",
           hashropeStats: info.hashropeStats || null,
+          transientStats: info.transientStats || null,
           compactionSummary: latestCompactionSummary,
           partialText: gatheredText,
           citedSources: toolCtx.citedSources,
@@ -12012,9 +12174,21 @@ export class WorkspaceDO {
         }
       }
 
+      try {
+        this.cavIndex.syncFromLiveState({
+          threads: this.collectLiveThreadsForCav(),
+          nowMs: Date.parse(nowIso) || Date.now(),
+        });
+      } catch {}
       const revision = this.bumpRevision(nowIso);
       this.broadcast({ type: "workspace_sync", revision, updatedAt: nowIso }, String(body.clientId || ""));
-      return jsonRes({ ok: true, revision, updatedAt: nowIso, studyChatStats: this.studyChats.getStats() });
+      return jsonRes({
+        ok: true,
+        revision,
+        updatedAt: nowIso,
+        studyChatStats: this.studyChats.getStats(),
+        cavRoot: this.cavIndex.getMerkleState(),
+      });
     }
 
     const pinMatch = pathname.match(/^\/api\/edge\/threads\/([a-zA-Z0-9_-]{2,80})\/pin$/);
@@ -12035,6 +12209,12 @@ export class WorkspaceDO {
         threadId
       );
       this.studyChats.organizeChat(threadId, { pinned: Boolean(nextPinned) }, { nowIso });
+      try {
+        this.cavIndex.syncFromLiveState({
+          threads: this.collectLiveThreadsForCav().filter((t) => t.id === threadId),
+          nowMs: Date.parse(nowIso) || Date.now(),
+        });
+      } catch {}
       const revision = this.bumpRevision(nowIso);
       this.broadcast({ type: "thread_pinned", threadId, pinned: Boolean(nextPinned), revision });
       return jsonRes({ ok: true, threadId, pinned: Boolean(nextPinned), revision });
@@ -12134,6 +12314,152 @@ export class WorkspaceDO {
       return jsonRes({ ok: true, applied, kb: this.getKbMvccStats() });
     }
 
+    if (pathname === "/api/edge/docs/history" && request.method === "GET") {
+      const keyPath = String(url.searchParams.get("keyPath") || url.searchParams.get("docKey") || "").trim();
+      const out = this.docHistory.listHistory(keyPath);
+      return jsonRes(out);
+    }
+
+    if (pathname === "/api/edge/docs/commit" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const keyPath = String(body?.keyPath || body?.docKey || "").trim().replace(/^\/+/, "");
+      if (!keyPath || keyPath.includes("..") || keyPath.length > 220) {
+        return jsonRes({ error: "Valid keyPath is required" }, 400);
+      }
+      const out = this.docHistory.commitDoc({
+        keyPath,
+        content: String(body?.content ?? ""),
+        source: String(body?.source || "api_doc_commit").slice(0, 64),
+        reason: String(body?.reason || "").slice(0, 180),
+        updateWorkspaceDocs: false,
+      });
+      const revision = this.bumpRevision();
+      return jsonRes({ ok: true, revision, ...out });
+    }
+
+    if (pathname === "/api/edge/docs/diff" && request.method === "GET") {
+      const keyPath = String(url.searchParams.get("keyPath") || url.searchParams.get("docKey") || "").trim();
+      const fromVersion = url.searchParams.get("from") ?? url.searchParams.get("fromVersion") ?? "base";
+      const toVersion = url.searchParams.get("to") ?? url.searchParams.get("toVersion") ?? "latest";
+      const out = this.docHistory.diffVersions(keyPath, fromVersion, toVersion);
+      return jsonRes(out, out.ok ? 200 : 404);
+    }
+
+    if (pathname === "/api/edge/analytics/sketch" && request.method === "GET") {
+      const streamKey = String(url.searchParams.get("streamKey") || "global").trim().slice(0, 120) || "global";
+      const parseOptNum = (v) => (v !== null && v !== undefined && String(v).trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
+      const fromMs = parseOptNum(url.searchParams.get("fromMs"));
+      const toMs = parseOptNum(url.searchParams.get("toMs"));
+      const windowMs = parseOptNum(url.searchParams.get("windowMs"));
+      const comparePrevMs = parseOptNum(url.searchParams.get("comparePrevMs"));
+      const queryOut = this.aeroSketch.query({ streamKey, fromMs, toMs, windowMs, comparePrevMs });
+      const qbatCorrelation = evaluateQbatSketchWindowCorrelation(queryOut.summary);
+      const streams = this.aeroSketch.listStreams();
+      return jsonRes({ ok: true, ...queryOut, qbatCorrelation, streams });
+    }
+
+    if (pathname === "/api/edge/analytics/sketch/record" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const streamKey = String(body?.streamKey || "global").trim().slice(0, 120) || "global";
+      if (Array.isArray(body?.observations)) {
+        const out = this.aeroSketch.recordBatch(body.observations.slice(0, 500), { streamKey });
+        const revision = this.bumpRevision();
+        return jsonRes({ ...out, revision });
+      }
+      const rawObs = body?.quotaToday
+        ? buildObservationFromQuotaToday(body.quotaToday)
+        : (body?.observation && typeof body.observation === "object" ? body.observation : body);
+      const out = this.aeroSketch.record(rawObs, { streamKey });
+      const revision = this.bumpRevision();
+      return jsonRes({ ...out, revision });
+    }
+
+    if (pathname === "/api/edge/analytics/sketch/merge" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      if (!body?.snapshot || typeof body.snapshot !== "object") {
+        return jsonRes({ error: "snapshot object is required" }, 400);
+      }
+      const streamKey = String(body.streamKey || body.snapshot.streamKey || "global").trim().slice(0, 120) || "global";
+      const out = this.aeroSketch.mergeSnapshot(body.snapshot, { streamKey });
+      const revision = this.bumpRevision();
+      return jsonRes({ ...out, revision });
+    }
+
+    if (pathname === "/api/edge/sync/merkle" && request.method === "GET") {
+      return jsonRes(this.cavIndex.getMerkleState());
+    }
+
+    if (pathname === "/api/edge/sync/reconcile" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const wsId = String(body?.workspaceId || "default").trim() || "default";
+      const out = this.cavIndex.syncFromLiveState(this.collectLiveCavInputs(wsId));
+      if (out.changed > 0) this.bumpRevision();
+      return jsonRes({ ...out, workspaceId: wsId, ...this.cavIndex.getMerkleState() });
+    }
+
+    if (pathname === "/api/edge/sync/delta" && request.method === "GET") {
+      const sinceVersion = Math.max(0, Number(url.searchParams.get("sinceVersion") ?? url.searchParams.get("since") ?? 0) || 0);
+      const rawNs = String(url.searchParams.get("namespaces") || "").trim();
+      const namespaces = rawNs
+        ? rawNs.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)
+        : null;
+      const limit = Math.max(1, Math.min(2000, Number(url.searchParams.get("limit")) || 500));
+      const includeProofs = url.searchParams.get("includeProofs") === "1" || url.searchParams.get("includeProofs") === "true";
+      return jsonRes(this.cavIndex.getDeltaSince(sinceVersion, { namespaces, limit, includeProofs }));
+    }
+
+    if (pathname === "/api/edge/sync/delta" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const current = this.cavIndex.getMerkleState();
+      if (body?.baseRootHash && body.baseRootHash !== current.rootHash && !body.force) {
+        const diff = body.remoteSummary
+          ? diffCavMerkleSummaries(current, body.remoteSummary)
+          : diffCavMerkleSummaries(current, { rootHash: body.baseRootHash });
+        return jsonRes({
+          ok: false,
+          conflict: true,
+          error: "CAV root hash mismatch with baseRootHash; resolve or pass force=true.",
+          currentRoot: current.rootHash,
+          baseRootHash: body.baseRootHash,
+          diff,
+        }, 409);
+      }
+      const entries = Array.isArray(body?.entries) ? body.entries : [];
+      const out = this.cavIndex.applyRemoteDelta(entries, {
+        verifyProofs: body?.verifyProofs !== false,
+        expectedRemoteRoot: String(body?.expectedRemoteRoot || ""),
+      });
+      if (Array.isArray(out.rejected) && out.rejected.length > 0 && out.appliedCount === 0 && body?.verifyProofs !== false) {
+        return jsonRes({ ...out, ok: false }, 400);
+      }
+      const revision = out.appliedCount > 0 ? this.bumpRevision() : this.getRevision();
+      return jsonRes({ ...out, ok: out.rejected.length === 0, revision });
+    }
+
+    if (pathname === "/api/edge/sync/proof" && request.method === "GET") {
+      const namespace = String(url.searchParams.get("namespace") || "threads").trim();
+      const key = String(url.searchParams.get("key") || "").trim();
+      if (!key) return jsonRes({ error: "key query parameter is required" }, 400);
+      const proof = this.cavIndex.getProof(namespace, key);
+      const verification = verifyCavMembershipProof(proof, proof.rootHash);
+      return jsonRes({ ok: true, proof, verification });
+    }
+
+    if (pathname === "/api/edge/sync/verify" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      if (body?.proof && typeof body.proof === "object") {
+        const proofCheck = verifyCavMembershipProof(body.proof, body.expectedRootHash || body.proof.rootHash || "");
+        return jsonRes({ ok: true, mode: "proof", ...proofCheck });
+      }
+      if (body?.remoteSummary && typeof body.remoteSummary === "object") {
+        const diff = this.cavIndex.diffAgainstRemote(body.remoteSummary);
+        return jsonRes({ ok: true, mode: "replica_diff", ...diff });
+      }
+      const wsId = String(body?.workspaceId || "default").trim() || "default";
+      const report = this.cavIndex.verifyIntegrityAgainstLive(this.collectLiveCavInputs(wsId));
+      return jsonRes({ ...report, mode: "live_tamper_check", workspaceId: wsId });
+    }
+
     const chatItemMatch = pathname.match(/^\/api\/edge\/chats\/([a-zA-Z0-9_-]{2,80})$/);
     if (chatItemMatch && request.method === "GET") {
       const chat = this.studyChats.getChatById(chatItemMatch[1]);
@@ -12144,6 +12470,7 @@ export class WorkspaceDO {
       const tid = chatItemMatch[1];
       const deleted = this.studyChats.deleteChat(tid);
       this.sql.exec("DELETE FROM threads WHERE id = ?", tid);
+      try { this.cavIndex.removeEntry("threads", tid); } catch {}
       const revision = this.bumpRevision();
       this.broadcast({ type: "study_chat_deleted", threadId: tid, revision });
       return jsonRes({ ok: true, threadId: tid, deleted, revision, stats: this.studyChats.getStats() });
@@ -13129,6 +13456,13 @@ export class WorkspaceDO {
         this.setMeta("projectMemory", nextMem, nowIso);
         this.bumpRevision(nowIso);
       }
+      try {
+        this.cavIndex.syncFromLiveState({
+          kgEpisodes: this.collectLiveEpisodesForCav(200),
+          workspaceId: "default",
+          workspaceTaint: this.getWorkspaceTaintStatusSync("default"),
+        });
+      } catch {}
       this.broadcast({ type: "proactive_updated" });
       return jsonRes({ ...out, stats: this.kgStore.listGraphSnapshot({ limit: 1 }).stats });
     }

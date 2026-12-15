@@ -15113,7 +15113,11 @@ function renderCodingWorkbench() {
       diffBodyEl.innerHTML = `<div class="meta">Click <strong>Refresh Diff</strong> or edit files inside this worktree.</div>`;
     } else {
       const files = Array.isArray(codingDiffData.files) ? codingDiffData.files : [];
-      diffSumEl.textContent = `${files.length} changed file${files.length === 1 ? "" : "s"} · +${codingDiffData.totalAdditions || 0} / -${codingDiffData.totalDeletions || 0}`;
+      const feavlStats = codingDiffData.feavl;
+      const feavlText = feavlStats && Number(feavlStats.totalVersions) > 0
+        ? ` · FeAVL ${feavlStats.totalVersions}v (${feavlStats.compressionRatio || 1}x)`
+        : "";
+      diffSumEl.textContent = `${files.length} changed file${files.length === 1 ? "" : "s"} · +${codingDiffData.totalAdditions || 0} / -${codingDiffData.totalDeletions || 0}${feavlText}`;
       if (!files.length) {
         diffBodyEl.innerHTML = `<div class="meta">Clean working tree on <code>${escapeHtml(activeSession.branch)}</code>.</div>`;
       } else {

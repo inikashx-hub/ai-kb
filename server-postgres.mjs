@@ -212,6 +212,50 @@ CREATE TABLE IF NOT EXISTS workspace_docs (
   PRIMARY KEY (workspace_id, key_path)
 );
 
+CREATE TABLE IF NOT EXISTS workspace_doc_revisions (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+  doc_key TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  root_id TEXT NOT NULL DEFAULT '',
+  hash61 TEXT NOT NULL DEFAULT '',
+  content_bytes INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'doc_write',
+  reason TEXT NOT NULL DEFAULT '',
+  grammar_json TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (workspace_id, doc_key, version)
+);
+CREATE INDEX IF NOT EXISTS idx_pg_ws_doc_rev_key ON workspace_doc_revisions(workspace_id, doc_key, version DESC);
+
+CREATE TABLE IF NOT EXISTS aerosketch_streams (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+  stream_key TEXT NOT NULL,
+  dim INTEGER NOT NULL DEFAULT 6,
+  total_samples INTEGER NOT NULL DEFAULT 0,
+  min_ts_ms BIGINT NOT NULL DEFAULT 0,
+  max_ts_ms BIGINT NOT NULL DEFAULT 0,
+  sketch_json TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (workspace_id, stream_key)
+);
+
+CREATE TABLE IF NOT EXISTS cav_merkle_nodes (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+  composite_key TEXT NOT NULL,
+  namespace TEXT NOT NULL DEFAULT 'meta',
+  item_key TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 1,
+  updated_at_ms BIGINT NOT NULL DEFAULT 0,
+  tombstone INTEGER NOT NULL DEFAULT 0,
+  value_hash TEXT NOT NULL DEFAULT '',
+  chain_hash TEXT NOT NULL DEFAULT '',
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  history_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (workspace_id, composite_key)
+);
+CREATE INDEX IF NOT EXISTS idx_pg_cav_merkle_ns_ver ON cav_merkle_nodes(workspace_id, namespace, version DESC);
+
 CREATE TABLE IF NOT EXISTS outbox_items (
   workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
   id TEXT NOT NULL,
@@ -488,8 +532,27 @@ CREATE TABLE IF NOT EXISTS kg_entities (
   mention_count INTEGER NOT NULL DEFAULT 1,
   meta_json TEXT NOT NULL DEFAULT '{}',
   last_seen_ms BIGINT NOT NULL DEFAULT 0,
+  valid_from_ms BIGINT NOT NULL DEFAULT 0,
+  valid_to_ms BIGINT DEFAULT NULL,
   PRIMARY KEY (workspace_id, entity_key)
 );
+
+CREATE TABLE IF NOT EXISTS kg_entity_versions (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+  version_id TEXT NOT NULL,
+  entity_key TEXT NOT NULL,
+  entity_type TEXT NOT NULL DEFAULT '',
+  label TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  source_kind TEXT NOT NULL DEFAULT 'chat',
+  salience DOUBLE PRECISION NOT NULL DEFAULT 0.65,
+  mention_count INTEGER NOT NULL DEFAULT 1,
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  valid_from_ms BIGINT NOT NULL DEFAULT 0,
+  valid_to_ms BIGINT DEFAULT NULL,
+  PRIMARY KEY (workspace_id, version_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pg_kg_ent_ver ON kg_entity_versions(workspace_id, entity_key, valid_from_ms, valid_to_ms);
 
 CREATE TABLE IF NOT EXISTS kg_edges (
   workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
@@ -500,8 +563,25 @@ CREATE TABLE IF NOT EXISTS kg_edges (
   weight DOUBLE PRECISION NOT NULL DEFAULT 1.0,
   source_kind TEXT NOT NULL DEFAULT 'chat',
   last_seen_ms BIGINT NOT NULL DEFAULT 0,
+  valid_from_ms BIGINT NOT NULL DEFAULT 0,
+  valid_to_ms BIGINT DEFAULT NULL,
   PRIMARY KEY (workspace_id, edge_id)
 );
+
+CREATE TABLE IF NOT EXISTS kg_edge_versions (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+  version_id TEXT NOT NULL,
+  edge_id TEXT NOT NULL,
+  from_key TEXT NOT NULL DEFAULT '',
+  to_key TEXT NOT NULL DEFAULT '',
+  relation TEXT NOT NULL DEFAULT '',
+  weight DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+  source_kind TEXT NOT NULL DEFAULT 'chat',
+  valid_from_ms BIGINT NOT NULL DEFAULT 0,
+  valid_to_ms BIGINT DEFAULT NULL,
+  PRIMARY KEY (workspace_id, version_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pg_kg_edge_ver ON kg_edge_versions(workspace_id, edge_id, valid_from_ms, valid_to_ms);
 
 CREATE TABLE IF NOT EXISTS kg_episodes (
   workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
@@ -516,9 +596,27 @@ CREATE TABLE IF NOT EXISTS kg_episodes (
   taint_status TEXT NOT NULL DEFAULT 'approved',
   tainted_reason TEXT NOT NULL DEFAULT '',
   occurred_at_ms BIGINT NOT NULL DEFAULT 0,
+  vec_b1 TEXT NOT NULL DEFAULT '',
+  vec_i8 TEXT NOT NULL DEFAULT '',
+  vec_scale DOUBLE PRECISION NOT NULL DEFAULT 0,
+  vec_kind TEXT NOT NULL DEFAULT 'local',
+  vec_dim INTEGER NOT NULL DEFAULT 256,
   PRIMARY KEY (workspace_id, episode_id),
   UNIQUE (workspace_id, content_hash)
 );
+
+CREATE TABLE IF NOT EXISTS kg_tiger_edges (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  sim DOUBLE PRECISION NOT NULL DEFAULT 0,
+  target_time_ms BIGINT NOT NULL DEFAULT 0,
+  valid_from_ms BIGINT NOT NULL DEFAULT 0,
+  valid_to_ms BIGINT DEFAULT NULL,
+  is_temporal_bridge INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (workspace_id, source_id, target_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pg_kg_tiger_src ON kg_tiger_edges(workspace_id, source_id);
 
 CREATE TABLE IF NOT EXISTS agent_runs (
   run_id TEXT PRIMARY KEY,
@@ -707,6 +805,15 @@ ALTER TABLE agent_run_steps ADD COLUMN IF NOT EXISTS duration_ms BIGINT NOT NULL
 ALTER TABLE agent_run_steps ADD COLUMN IF NOT EXISTS checkpoint_json TEXT NOT NULL DEFAULT '';
 ALTER TABLE run_artifacts ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'default';
 ALTER TABLE run_artifacts ADD COLUMN IF NOT EXISTS object_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE kg_entities ADD COLUMN IF NOT EXISTS valid_from_ms BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE kg_entities ADD COLUMN IF NOT EXISTS valid_to_ms BIGINT DEFAULT NULL;
+ALTER TABLE kg_edges ADD COLUMN IF NOT EXISTS valid_from_ms BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE kg_edges ADD COLUMN IF NOT EXISTS valid_to_ms BIGINT DEFAULT NULL;
+ALTER TABLE kg_episodes ADD COLUMN IF NOT EXISTS vec_b1 TEXT NOT NULL DEFAULT '';
+ALTER TABLE kg_episodes ADD COLUMN IF NOT EXISTS vec_i8 TEXT NOT NULL DEFAULT '';
+ALTER TABLE kg_episodes ADD COLUMN IF NOT EXISTS vec_scale DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE kg_episodes ADD COLUMN IF NOT EXISTS vec_kind TEXT NOT NULL DEFAULT 'local';
+ALTER TABLE kg_episodes ADD COLUMN IF NOT EXISTS vec_dim INTEGER NOT NULL DEFAULT 256;
 `;
 
 export function resolvePostgresConfig(env = process.env) {
@@ -1008,6 +1115,48 @@ export const SYNC_TABLE_DEFS = {
       ["updated_at", "text"],
     ],
   },
+  workspace_doc_revisions: {
+    pk: ["doc_key", "version"],
+    cols: [
+      ["doc_key", "text"],
+      ["version", "int"],
+      ["root_id", "text"],
+      ["hash61", "text"],
+      ["content_bytes", "int"],
+      ["source", "text"],
+      ["reason", "text"],
+      ["grammar_json", "text"],
+      ["updated_at", "text"],
+    ],
+  },
+  aerosketch_streams: {
+    pk: "stream_key",
+    cols: [
+      ["stream_key", "text"],
+      ["dim", "int"],
+      ["total_samples", "int"],
+      ["min_ts_ms", "bigint"],
+      ["max_ts_ms", "bigint"],
+      ["sketch_json", "text"],
+      ["updated_at", "text"],
+    ],
+  },
+  cav_merkle_nodes: {
+    pk: "composite_key",
+    cols: [
+      ["composite_key", "text"],
+      ["namespace", "text"],
+      ["item_key", "text"],
+      ["version", "int"],
+      ["updated_at_ms", "bigint"],
+      ["tombstone", "int"],
+      ["value_hash", "text"],
+      ["chain_hash", "text"],
+      ["payload_json", "text"],
+      ["history_json", "text"],
+      ["updated_at", "text"],
+    ],
+  },
   outbox_items: {
     pk: "id",
     cols: [
@@ -1205,6 +1354,24 @@ export const SYNC_TABLE_DEFS = {
       ["mention_count", "int"],
       ["meta_json", "text"],
       ["last_seen_ms", "bigint"],
+      ["valid_from_ms", "bigint"],
+      ["valid_to_ms", "nullable_bigint"],
+    ],
+  },
+  kg_entity_versions: {
+    pk: "version_id",
+    cols: [
+      ["version_id", "text"],
+      ["entity_key", "text"],
+      ["entity_type", "text"],
+      ["label", "text"],
+      ["summary", "text"],
+      ["source_kind", "text"],
+      ["salience", "real"],
+      ["mention_count", "int"],
+      ["meta_json", "text"],
+      ["valid_from_ms", "bigint"],
+      ["valid_to_ms", "nullable_bigint"],
     ],
   },
   kg_edges: {
@@ -1217,6 +1384,22 @@ export const SYNC_TABLE_DEFS = {
       ["weight", "real"],
       ["source_kind", "text"],
       ["last_seen_ms", "bigint"],
+      ["valid_from_ms", "bigint"],
+      ["valid_to_ms", "nullable_bigint"],
+    ],
+  },
+  kg_edge_versions: {
+    pk: "version_id",
+    cols: [
+      ["version_id", "text"],
+      ["edge_id", "text"],
+      ["from_key", "text"],
+      ["to_key", "text"],
+      ["relation", "text"],
+      ["weight", "real"],
+      ["source_kind", "text"],
+      ["valid_from_ms", "bigint"],
+      ["valid_to_ms", "nullable_bigint"],
     ],
   },
   kg_episodes: {
@@ -1233,6 +1416,23 @@ export const SYNC_TABLE_DEFS = {
       ["taint_status", "text"],
       ["tainted_reason", "text"],
       ["occurred_at_ms", "bigint"],
+      ["vec_b1", "text"],
+      ["vec_i8", "text"],
+      ["vec_scale", "real"],
+      ["vec_kind", "text"],
+      ["vec_dim", "int"],
+    ],
+  },
+  kg_tiger_edges: {
+    pk: ["source_id", "target_id"],
+    cols: [
+      ["source_id", "text"],
+      ["target_id", "text"],
+      ["sim", "real"],
+      ["target_time_ms", "bigint"],
+      ["valid_from_ms", "bigint"],
+      ["valid_to_ms", "nullable_bigint"],
+      ["is_temporal_bridge", "int"],
     ],
   },
 };
@@ -1248,6 +1448,11 @@ function coerceForPg(val, kind) {
   }
   if (kind === "nullable_text") {
     return val === null || val === undefined ? null : String(val);
+  }
+  if (kind === "nullable_bigint") {
+    if (val === null || val === undefined || val === "") return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.trunc(n) : null;
   }
   if (kind === "int" || kind === "bigint") {
     const n = Number(val);
@@ -1268,6 +1473,11 @@ function coerceForSqlite(val, kind) {
   }
   if (kind === "nullable_text") {
     return val === null || val === undefined ? null : String(val);
+  }
+  if (kind === "nullable_bigint") {
+    if (val === null || val === undefined || val === "") return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.trunc(n) : null;
   }
   if (kind === "int" || kind === "bigint") {
     const n = Number(val);
@@ -1447,36 +1657,42 @@ export function createPostgresWorkspaceSync({ pgPool = null, coordinator = null 
             .get(tbl);
           if (!exists) continue;
           const def = SYNC_TABLE_DEFS[tbl];
+          const pkCols = Array.isArray(def.pk) ? def.pk : [def.pk];
+          const pkSet = new Set(pkCols);
           const colNames = def.cols.map(([c]) => c);
           const localRows = sqliteDb.prepare(`SELECT ${colNames.join(", ")} FROM ${tbl}`).all();
-          const pks = localRows.map(r => String(r[def.pk]));
 
-          if (pks.length === 0) {
+          if (localRows.length === 0 || pkCols.length > 1) {
             await queryable.query(`DELETE FROM ${tbl} WHERE workspace_id = $1`, [cleanWs]);
-          } else if (pks.length <= 2000) {
-            const notInPlaceholders = pks.map((_, idx) => `$${idx + 2}`).join(", ");
-            await queryable.query(
-              `DELETE FROM ${tbl} WHERE workspace_id = $1 AND ${def.pk} NOT IN (${notInPlaceholders})`,
-              [cleanWs, ...pks]
-            );
           } else {
-            await queryable.query(
-              `DELETE FROM ${tbl} WHERE workspace_id = $1 AND NOT (${def.pk} = ANY($2::text[]))`,
-              [cleanWs, pks]
-            );
+            const pkCol = pkCols[0];
+            const pks = localRows.map(r => String(r[pkCol]));
+            if (pks.length <= 2000) {
+              const notInPlaceholders = pks.map((_, idx) => `$${idx + 2}`).join(", ");
+              await queryable.query(
+                `DELETE FROM ${tbl} WHERE workspace_id = $1 AND ${pkCol} NOT IN (${notInPlaceholders})`,
+                [cleanWs, ...pks]
+              );
+            } else {
+              await queryable.query(
+                `DELETE FROM ${tbl} WHERE workspace_id = $1 AND NOT (${pkCol} = ANY($2::text[]))`,
+                [cleanWs, pks]
+              );
+            }
           }
 
           if (localRows.length > 0) {
             const allCols = ["workspace_id", ...colNames];
             const placeholders = allCols.map((_, idx) => `$${idx + 1}`).join(", ");
             const updateCols = colNames
-              .filter(c => c !== def.pk)
+              .filter(c => !pkSet.has(c))
               .map(c => `${c} = EXCLUDED.${c}`)
               .join(", ");
+            const conflictCols = ["workspace_id", ...pkCols].join(", ");
             const sql = `
               INSERT INTO ${tbl} (${allCols.join(", ")})
               VALUES (${placeholders})
-              ON CONFLICT (workspace_id, ${def.pk})
+              ON CONFLICT (${conflictCols})
               ${updateCols ? `DO UPDATE SET ${updateCols}` : "DO NOTHING"}
             `;
             for (const row of localRows) {

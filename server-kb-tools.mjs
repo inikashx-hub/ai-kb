@@ -14,6 +14,7 @@ import {
 } from './web/lib/kb-tools-core.mjs';
 import { createSnapshotMap } from './web/lib/transient-seq-core.mjs';
 import { createPermArtShardRegistry } from './web/lib/permart-contree-core.mjs';
+import { buildQbatAeroObservation } from './web/lib/qbat-core.mjs';
 
 const kbCacheByRoot = new Map();
 
@@ -401,8 +402,25 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
     },
   };
 
+  const t0 = Date.now();
   try {
-    return await executeKbToolCore(name, args, ctx, adapters);
+    const out = await executeKbToolCore(name, args, ctx, adapters);
+    if (name === 'search_kb_hybrid' && out && (typeof ctx?.onAeroObservation === 'function' || ctx?.aeroSketch)) {
+      const obs = buildQbatAeroObservation({
+        allocation: out.qbat || null,
+        features: out.qbat?.features || null,
+        latencyMs: Math.max(0, Date.now() - t0),
+        mistakeRate: Number(ctx?.mistakeRate ?? 0),
+        quotaPressure: Number(ctx?.quotaPressure ?? 0),
+        topic: String(args?.topic_scope || args?.subject || '').slice(0, 80),
+        source: 'search_kb_hybrid',
+      });
+      try {
+        if (typeof ctx?.onAeroObservation === 'function') ctx.onAeroObservation(obs);
+        else if (typeof ctx?.aeroSketch?.record === 'function') ctx.aeroSketch.record(obs, { streamKey: 'global' });
+      } catch {}
+    }
+    return out;
   } finally {
     mvccSnap.release();
   }

@@ -51,7 +51,14 @@ import {
   recordInterventionFeedback,
   runHistoricalReplayCheck,
   runTier1TriageWithCascade,
+  summarizeTelemetryForAeroSketch,
 } from './web/lib/proactivity-core.mjs';
+import { buildObservationFromQuotaToday } from './web/lib/aerosketch-core.mjs';
+import {
+  diffCavMerkleSummaries,
+  verifyCavMembershipProof,
+} from './web/lib/cav-skiplist-core.mjs';
+import { evaluateQbatSketchWindowCorrelation } from './web/lib/qbat-core.mjs';
 import { isValidAgentRunId } from './server-runs.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
 import {
@@ -322,6 +329,42 @@ export function createLocalEdgeRouter({
       content TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS workspace_doc_revisions (
+      doc_key TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      root_id TEXT NOT NULL DEFAULT '',
+      hash61 TEXT NOT NULL DEFAULT '',
+      content_bytes INTEGER NOT NULL DEFAULT 0,
+      source TEXT NOT NULL DEFAULT 'doc_write',
+      reason TEXT NOT NULL DEFAULT '',
+      grammar_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (doc_key, version)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ws_doc_rev_key ON workspace_doc_revisions(doc_key, version DESC);
+    CREATE TABLE IF NOT EXISTS aerosketch_streams (
+      stream_key TEXT PRIMARY KEY,
+      dim INTEGER NOT NULL DEFAULT 6,
+      total_samples INTEGER NOT NULL DEFAULT 0,
+      min_ts_ms INTEGER NOT NULL DEFAULT 0,
+      max_ts_ms INTEGER NOT NULL DEFAULT 0,
+      sketch_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS cav_merkle_nodes (
+      composite_key TEXT PRIMARY KEY,
+      namespace TEXT NOT NULL DEFAULT 'meta',
+      item_key TEXT NOT NULL DEFAULT '',
+      version INTEGER NOT NULL DEFAULT 1,
+      updated_at_ms INTEGER NOT NULL DEFAULT 0,
+      tombstone INTEGER NOT NULL DEFAULT 0,
+      value_hash TEXT NOT NULL DEFAULT '',
+      chain_hash TEXT NOT NULL DEFAULT '',
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      history_json TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_cav_merkle_ns_ver ON cav_merkle_nodes(namespace, version DESC);
     CREATE TABLE IF NOT EXISTS outbox_items (
       id TEXT PRIMARY KEY,
       kind TEXT NOT NULL DEFAULT 'study',
@@ -538,6 +581,11 @@ export function createLocalEdgeRouter({
       CREATE TABLE IF NOT EXISTS shares (token TEXT PRIMARY KEY, title TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'worker', data_json TEXT NOT NULL, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS workspace_docs (key_path TEXT PRIMARY KEY, content TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS workspace_doc_revisions (doc_key TEXT NOT NULL, version INTEGER NOT NULL, root_id TEXT NOT NULL DEFAULT '', hash61 TEXT NOT NULL DEFAULT '', content_bytes INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'doc_write', reason TEXT NOT NULL DEFAULT '', grammar_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL DEFAULT '', PRIMARY KEY (doc_key, version));
+      CREATE INDEX IF NOT EXISTS idx_ws_doc_rev_key ON workspace_doc_revisions(doc_key, version DESC);
+      CREATE TABLE IF NOT EXISTS aerosketch_streams (stream_key TEXT PRIMARY KEY, dim INTEGER NOT NULL DEFAULT 6, total_samples INTEGER NOT NULL DEFAULT 0, min_ts_ms INTEGER NOT NULL DEFAULT 0, max_ts_ms INTEGER NOT NULL DEFAULT 0, sketch_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL DEFAULT '');
+      CREATE TABLE IF NOT EXISTS cav_merkle_nodes (composite_key TEXT PRIMARY KEY, namespace TEXT NOT NULL DEFAULT 'meta', item_key TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 1, updated_at_ms INTEGER NOT NULL DEFAULT 0, tombstone INTEGER NOT NULL DEFAULT 0, value_hash TEXT NOT NULL DEFAULT '', chain_hash TEXT NOT NULL DEFAULT '', payload_json TEXT NOT NULL DEFAULT '{}', history_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL DEFAULT '');
+      CREATE INDEX IF NOT EXISTS idx_cav_merkle_ns_ver ON cav_merkle_nodes(namespace, version DESC);
       CREATE TABLE IF NOT EXISTS outbox_items (id TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'study', title TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', thread_id TEXT NOT NULL DEFAULT '', job_id TEXT NOT NULL DEFAULT '', routine_id TEXT NOT NULL DEFAULT '', content_preview TEXT NOT NULL DEFAULT '', artifacts_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'unread', priority TEXT NOT NULL DEFAULT 'normal', created_at TEXT NOT NULL, read_at TEXT);
       CREATE TABLE IF NOT EXISTS followups (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, target_role TEXT NOT NULL DEFAULT 'coordinator', due_at_ms INTEGER NOT NULL, prompt TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS local_nodes (node_id TEXT PRIMARY KEY, node_name TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'darwin', status TEXT NOT NULL DEFAULT 'active', capabilities_json TEXT NOT NULL DEFAULT '["fs_read","terminal_exec"]', lease_expires_at_ms INTEGER NOT NULL, paired_at TEXT NOT NULL, last_heartbeat_at TEXT NOT NULL);
@@ -770,6 +818,9 @@ export function createLocalEdgeRouter({
     listRoutineRuns,
     getRoutineRunEntry,
     kgStore,
+    docHistory,
+    aeroSketch,
+    cavIndex,
     createShareRecord,
     getShareRecord,
     deleteShareRecord,
@@ -789,7 +840,39 @@ export function createLocalEdgeRouter({
 
   ensureRoutineRunsTable();
   kgStore.ensureSchema();
+  cavIndex.ensureSchema();
   trackMutations = true;
+
+  const collectLiveThreadsForCav = () =>
+    wsDb
+      .prepare('SELECT id, role, status, pinned, updated_at, data_json FROM threads ORDER BY pinned DESC, sort_order ASC, updated_at DESC')
+      .all()
+      .map(r => {
+        let parsed = {};
+        try { parsed = JSON.parse(r.data_json || '{}'); } catch {}
+        return {
+          ...parsed,
+          id: r.id,
+          role: r.role,
+          status: r.status,
+          pinned: Boolean(r.pinned),
+          updatedAt: r.updated_at,
+        };
+      });
+
+  const collectLiveEpisodesForCav = (limit = 500) =>
+    wsDb
+      .prepare('SELECT episode_id, content_hash, source_kind, title, summary, taint_status, tainted_reason, occurred_at_ms FROM kg_episodes ORDER BY occurred_at_ms DESC LIMIT ?')
+      .all(limit);
+
+  const collectLiveCavInputs = () => ({
+    threads: collectLiveThreadsForCav(),
+    kgEpisodes: collectLiveEpisodesForCav(500),
+    standingRules: edgeCore.listStandingRules(),
+    standingAudit: edgeCore.getStandingRuleAuditLog(),
+    workspaceId: cleanWs,
+    workspaceTaint: serverSandbox?.getWorkspaceTaintStatus?.(cleanWs) || null,
+  });
 
   const ensureHydrated = async (force = false) => {
     if (!isPg) return { hydrated: false, revision: 0 };
@@ -812,6 +895,9 @@ export function createLocalEdgeRouter({
       hydratedOnce = true;
       if (out?.revision) localPgRevision = Math.max(localPgRevision, out.revision);
       if (out?.hydrated) {
+        docHistory.resetMemoryCache();
+        aeroSketch.resetMemoryCache();
+        cavIndex.resetMemoryCache();
         await loadWorkspaceVaultAsync().catch(() => {});
         await loadCredentialVaultAsync().catch(() => {});
       }
@@ -916,7 +1002,21 @@ export function createLocalEdgeRouter({
           nowMs,
         });
         kgStore.upsertGraphUpdates({ ...graphUp, nowMs });
+        cavIndex.syncFromLiveState({
+          kgEpisodes: collectLiveEpisodesForCav(200),
+          workspaceId: cleanWs,
+          workspaceTaint: serverSandbox?.getWorkspaceTaintStatus?.(cleanWs) || null,
+          nowMs,
+        });
       }
+      aeroSketch.record(
+        summarizeTelemetryForAeroSketch({
+          telemetry: norm,
+          quotaSummary: getQuotaSummary(nowMs),
+          tsMs: nowMs,
+        }),
+        { streamKey: 'global', tsMs: nowMs }
+      );
     } catch {}
     return norm;
   };
@@ -2095,6 +2195,13 @@ export function createLocalEdgeRouter({
       workspaceVault: getWorkspaceVaultStatusesSync(),
       vaultConnected: false,
       studyChatStats: studyChats.getStats(),
+      cavMerkle: (() => {
+        try {
+          return cavIndex.getMerkleState();
+        } catch {
+          return null;
+        }
+      })(),
     };
   };
 
@@ -2311,6 +2418,9 @@ export function createLocalEdgeRouter({
       edgeCore,
       studyChats,
       ...edgeCore,
+      collectLiveCavInputs,
+      collectLiveThreadsForCav,
+      collectLiveEpisodesForCav,
       flushPgSync,
       ensureHydrated,
       hasDirtyTables: () => dirtyTables.size > 0,
@@ -2347,6 +2457,48 @@ export function createLocalEdgeRouter({
       getScheduleDigest: () => {
         const row = wsDb.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
         try { return row ? JSON.parse(row.content) : null; } catch { return null; }
+      },
+      seedCoreDocsToFeavl: () => {
+        const coreDir = path.join(realRoot, 'core');
+        if (!fs.existsSync(coreDir)) {
+          return { ok: true, seeded: [], stats: docHistory.getStats() };
+        }
+        const candidatePaths = [];
+        const walkCore = (dirAbs, relPrefix) => {
+          for (const entry of fs.readdirSync(dirAbs, { withFileTypes: true })) {
+            if (entry.name.startsWith('.')) continue;
+            const childAbs = path.join(dirAbs, entry.name);
+            const childRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+            if (entry.isDirectory()) {
+              if (childRel === 'core/topic-mastery' || relPrefix === 'core/topic-mastery') {
+                walkCore(childAbs, childRel);
+              }
+            } else if (entry.isFile() && /\.(md|json)$/i.test(entry.name)) {
+              candidatePaths.push({ abs: childAbs, keyPath: childRel });
+            }
+          }
+        };
+        walkCore(coreDir, 'core');
+        const seeded = [];
+        for (const item of candidatePaths) {
+          try {
+            const content = fs.readFileSync(item.abs, 'utf8');
+            const committed = docHistory.commitDoc({
+              keyPath: item.keyPath,
+              content,
+              source: 'core_md_seed',
+              reason: 'Sync core KB file to FeAVL history',
+              updateWorkspaceDocs: false,
+            });
+            seeded.push({
+              keyPath: item.keyPath,
+              version: committed.version,
+              deduplicated: Boolean(committed.deduplicated),
+              hash61: committed.hash61,
+            });
+          } catch {}
+        }
+        return { ok: true, seeded, stats: docHistory.getStats() };
       },
     };
   };
@@ -3533,11 +3685,20 @@ export function createLocalEdgeRouter({
       if (body.replaceThreads === true) {
         const keepSet = new Set(keepIds);
         for (const r of ctx.wsDb.prepare('SELECT id FROM threads').all()) {
-          if (!keepSet.has(r.id)) ctx.wsDb.prepare('DELETE FROM threads WHERE id = ?').run(r.id);
+          if (!keepSet.has(r.id)) {
+            ctx.wsDb.prepare('DELETE FROM threads WHERE id = ?').run(r.id);
+            try { ctx.cavIndex.removeEntry('threads', r.id, { nowIso }); } catch {}
+          }
         }
       }
       const archiveList = Array.isArray(body.studyChats) ? body.studyChats : [];
       try { ctx.studyChats.upsertThreads([...incoming, ...archiveList], { nowIso }); } catch {}
+      try {
+        ctx.cavIndex.syncFromLiveState({
+          threads: ctx.collectLiveThreadsForCav(),
+          nowMs: Date.parse(nowIso) || Date.now(),
+        });
+      } catch {}
     } else if (Array.isArray(body.studyChats) && body.studyChats.length) {
       try { ctx.studyChats.upsertThreads(body.studyChats, { nowIso }); } catch {}
     }
@@ -3549,7 +3710,14 @@ export function createLocalEdgeRouter({
       updatedAt: nowIso,
       clientId: String(body.clientId || ''),
     });
-    res.json({ ok: true, workspaceId: ctx.workspaceId, revision, updatedAt: nowIso, studyChatStats: ctx.studyChats.getStats() });
+    res.json({
+      ok: true,
+      workspaceId: ctx.workspaceId,
+      revision,
+      updatedAt: nowIso,
+      studyChatStats: ctx.studyChats.getStats(),
+      cavRoot: ctx.cavIndex.getMerkleState(),
+    });
   });
 
   router.post('/threads/:threadId/pin', requireAuth, requireRole('member'), (req, res) => {
@@ -3568,6 +3736,12 @@ export function createLocalEdgeRouter({
       threadId
     );
     try { ctx.studyChats.organizeChat(threadId, { pinned: Boolean(nextPinned) }, { nowIso }); } catch {}
+    try {
+      ctx.cavIndex.syncFromLiveState({
+        threads: ctx.collectLiveThreadsForCav().filter(t => t.id === threadId),
+        nowMs: Date.parse(nowIso) || Date.now(),
+      });
+    } catch {}
     const revision = ctx.bumpRevision(nowIso);
     emitBroadcast({ type: 'thread_pinned', workspaceId: ctx.workspaceId, threadId, pinned: Boolean(nextPinned), revision });
     res.json({ ok: true, threadId, pinned: Boolean(nextPinned), revision });
@@ -3680,6 +3854,194 @@ export function createLocalEdgeRouter({
     res.json({ ok: true, applied, kb: getServerKbMvccStats(rootDir) });
   });
 
+  router.get('/docs/history', requireAuth, (req, res) => {
+    const keyPath = String(req.query.keyPath || req.query.docKey || '').trim();
+    const out = req.wsCtx.docHistory.listHistory(keyPath);
+    res.json({ workspaceId: req.wsCtx.workspaceId, ...out });
+  });
+
+  router.post('/docs/commit', requireAuth, requireRole('member'), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const keyPath = String(body.keyPath || body.docKey || '').trim().replace(/^\/+/, '');
+    if (!keyPath || keyPath.includes('..') || keyPath.length > 220) {
+      return res.status(400).json({ error: 'Valid keyPath is required' });
+    }
+    const content = String(body.content ?? '');
+    const out = req.wsCtx.docHistory.commitDoc({
+      keyPath,
+      content,
+      source: String(body.source || 'api_doc_commit').slice(0, 64),
+      reason: String(body.reason || '').slice(0, 180),
+      updateWorkspaceDocs: body.updateWorkspaceDocs !== false,
+    });
+    const revision = req.wsCtx.bumpRevision();
+    res.json({ ok: true, workspaceId: req.wsCtx.workspaceId, revision, ...out });
+  });
+
+  router.get('/docs/diff', requireAuth, (req, res) => {
+    const keyPath = String(req.query.keyPath || req.query.docKey || '').trim();
+    const fromVersion = req.query.from ?? req.query.fromVersion ?? 'base';
+    const toVersion = req.query.to ?? req.query.toVersion ?? 'latest';
+    const out = req.wsCtx.docHistory.diffVersions(keyPath, fromVersion, toVersion);
+    if (!out.ok) return res.status(404).json(out);
+    res.json({ workspaceId: req.wsCtx.workspaceId, ...out });
+  });
+
+  router.post('/docs/seed-core', requireAuth, requireRole('member'), (req, res) => {
+    const out = req.wsCtx.seedCoreDocsToFeavl();
+    const revision = req.wsCtx.bumpRevision();
+    res.json({ ...out, workspaceId: req.wsCtx.workspaceId, revision });
+  });
+
+  router.get('/analytics/sketch', requireAuth, (req, res) => {
+    const streamKey = String(req.query.streamKey || 'global').trim().slice(0, 120) || 'global';
+    const parseOptNum = v => (v !== undefined && v !== null && String(v).trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+    const fromMs = parseOptNum(req.query.fromMs);
+    const toMs = parseOptNum(req.query.toMs);
+    const windowMs = parseOptNum(req.query.windowMs);
+    const comparePrevMs = parseOptNum(req.query.comparePrevMs);
+    const queryOut = req.wsCtx.aeroSketch.query({ streamKey, fromMs, toMs, windowMs, comparePrevMs });
+    const qbatCorrelation = evaluateQbatSketchWindowCorrelation(queryOut.summary);
+    const streams = req.wsCtx.aeroSketch.listStreams();
+    res.json({
+      ok: true,
+      workspaceId: req.wsCtx.workspaceId,
+      ...queryOut,
+      qbatCorrelation,
+      streams,
+    });
+  });
+
+  router.post('/analytics/sketch/record', requireAuth, requireRole('member'), (req, res) => {
+    const body = req.body || {};
+    const streamKey = String(body.streamKey || 'global').trim().slice(0, 120) || 'global';
+    if (Array.isArray(body.observations)) {
+      const out = req.wsCtx.aeroSketch.recordBatch(body.observations.slice(0, 500), { streamKey });
+      const revision = req.wsCtx.bumpRevision();
+      return res.json({ ...out, workspaceId: req.wsCtx.workspaceId, revision });
+    }
+    const rawObs = body.quotaToday
+      ? buildObservationFromQuotaToday(body.quotaToday)
+      : (body.observation && typeof body.observation === 'object' ? body.observation : body);
+    const out = req.wsCtx.aeroSketch.record(rawObs, { streamKey });
+    const revision = req.wsCtx.bumpRevision();
+    res.json({ ...out, workspaceId: req.wsCtx.workspaceId, revision });
+  });
+
+  router.post('/analytics/sketch/merge', requireAuth, requireRole('member'), (req, res) => {
+    const body = req.body || {};
+    if (!body.snapshot || typeof body.snapshot !== 'object') {
+      return res.status(400).json({ error: 'snapshot object is required' });
+    }
+    const streamKey = String(body.streamKey || body.snapshot.streamKey || 'global').trim().slice(0, 120) || 'global';
+    const out = req.wsCtx.aeroSketch.mergeSnapshot(body.snapshot, { streamKey });
+    const revision = req.wsCtx.bumpRevision();
+    res.json({ ...out, workspaceId: req.wsCtx.workspaceId, revision });
+  });
+
+  router.post('/analytics/sketch/ingest-tracker', requireAuth, requireRole('member'), (req, res) => {
+    const body = req.body || {};
+    const streamKey = String(body.streamKey || 'global').trim().slice(0, 120) || 'global';
+    const trackerQuotaPath = path.resolve(realRoot, 'tracker', 'quota_today.json');
+    if (!fs.existsSync(trackerQuotaPath)) {
+      return res.status(404).json({ error: 'tracker/quota_today.json not found' });
+    }
+    let parsedQuota = null;
+    try {
+      parsedQuota = JSON.parse(fs.readFileSync(trackerQuotaPath, 'utf8'));
+    } catch {
+      return res.status(400).json({ error: 'Invalid tracker/quota_today.json format' });
+    }
+    const obs = buildObservationFromQuotaToday(parsedQuota);
+    const out = req.wsCtx.aeroSketch.record(obs, { streamKey, tsMs: obs.tsMs });
+    const revision = req.wsCtx.bumpRevision();
+    res.json({ ...out, workspaceId: req.wsCtx.workspaceId, revision });
+  });
+
+  // -------------------------------------------------------------------------
+  // CAV-SkipList Authenticated Versioned Sync & Tamper-Evidence Routes
+  // -------------------------------------------------------------------------
+  router.get('/sync/merkle', requireAuth, (req, res) => {
+    const state = req.wsCtx.cavIndex.getMerkleState();
+    res.json({ ...state, workspaceId: req.wsCtx.workspaceId });
+  });
+
+  router.post('/sync/reconcile', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
+    const inputs = ctx.collectLiveCavInputs();
+    const out = ctx.cavIndex.syncFromLiveState(inputs);
+    if (out.changed > 0) {
+      ctx.bumpRevision();
+    }
+    res.json({ ...out, workspaceId: ctx.workspaceId, ...ctx.cavIndex.getMerkleState() });
+  });
+
+  router.get('/sync/delta', requireAuth, (req, res) => {
+    const sinceVersion = Math.max(0, Number(req.query.sinceVersion ?? req.query.since ?? 0) || 0);
+    const rawNs = String(req.query.namespaces || '').trim();
+    const namespaces = rawNs
+      ? rawNs.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+      : null;
+    const limit = Math.max(1, Math.min(2000, Number(req.query.limit) || 500));
+    const includeProofs = req.query.includeProofs === '1' || req.query.includeProofs === 'true';
+    const delta = req.wsCtx.cavIndex.getDeltaSince(sinceVersion, { namespaces, limit, includeProofs });
+    res.json({ ...delta, workspaceId: req.wsCtx.workspaceId });
+  });
+
+  router.post('/sync/delta', requireAuth, requireRole('member'), (req, res) => {
+    const ctx = req.wsCtx;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const current = ctx.cavIndex.getMerkleState();
+    if (body.baseRootHash && body.baseRootHash !== current.rootHash && !body.force) {
+      const diff = body.remoteSummary
+        ? diffCavMerkleSummaries(current, body.remoteSummary)
+        : diffCavMerkleSummaries(current, { rootHash: body.baseRootHash });
+      return res.status(409).json({
+        ok: false,
+        conflict: true,
+        error: 'CAV root hash mismatch with baseRootHash; resolve or pass force=true.',
+        workspaceId: ctx.workspaceId,
+        currentRoot: current.rootHash,
+        baseRootHash: body.baseRootHash,
+        diff,
+      });
+    }
+    const entries = Array.isArray(body.entries) ? body.entries : [];
+    const out = ctx.cavIndex.applyRemoteDelta(entries, {
+      verifyProofs: body.verifyProofs !== false,
+      expectedRemoteRoot: String(body.expectedRemoteRoot || ''),
+    });
+    if (Array.isArray(out.rejected) && out.rejected.length > 0 && out.appliedCount === 0 && body.verifyProofs !== false) {
+      return res.status(400).json({ ...out, ok: false, workspaceId: ctx.workspaceId });
+    }
+    const revision = out.appliedCount > 0 ? ctx.bumpRevision() : ctx.getRevision();
+    res.json({ ...out, ok: out.rejected.length === 0, workspaceId: ctx.workspaceId, revision });
+  });
+
+  router.get('/sync/proof', requireAuth, (req, res) => {
+    const namespace = String(req.query.namespace || 'threads').trim();
+    const key = String(req.query.key || '').trim();
+    if (!key) return res.status(400).json({ error: 'key query parameter is required' });
+    const proof = req.wsCtx.cavIndex.getProof(namespace, key);
+    const verification = verifyCavMembershipProof(proof, proof.rootHash);
+    res.json({ ok: true, workspaceId: req.wsCtx.workspaceId, proof, verification });
+  });
+
+  router.post('/sync/verify', requireAuth, (req, res) => {
+    const ctx = req.wsCtx;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (body.proof && typeof body.proof === 'object') {
+      const proofCheck = verifyCavMembershipProof(body.proof, body.expectedRootHash || body.proof.rootHash || '');
+      return res.json({ ok: true, mode: 'proof', workspaceId: ctx.workspaceId, ...proofCheck });
+    }
+    if (body.remoteSummary && typeof body.remoteSummary === 'object') {
+      const diff = ctx.cavIndex.diffAgainstRemote(body.remoteSummary);
+      return res.json({ ok: true, mode: 'replica_diff', workspaceId: ctx.workspaceId, ...diff });
+    }
+    const report = ctx.cavIndex.verifyIntegrityAgainstLive(ctx.collectLiveCavInputs());
+    return res.json({ ...report, mode: 'live_tamper_check', workspaceId: ctx.workspaceId });
+  });
+
   router.get('/chats/:threadId', requireAuth, (req, res) => {
     const chat = req.wsCtx.studyChats.getChatById(String(req.params.threadId || '').trim());
     if (!chat) return res.status(404).json({ error: 'Study chat not found' });
@@ -3691,6 +4053,7 @@ export function createLocalEdgeRouter({
     const tid = String(req.params.threadId || '').trim();
     const deleted = ctx.studyChats.deleteChat(tid);
     ctx.wsDb.prepare('DELETE FROM threads WHERE id = ?').run(tid);
+    try { ctx.cavIndex.removeEntry('threads', tid); } catch {}
     const revision = ctx.bumpRevision();
     emitBroadcast({ type: 'study_chat_deleted', workspaceId: ctx.workspaceId, threadId: tid, revision });
     res.json({ ok: true, threadId: tid, deleted, revision, stats: ctx.studyChats.getStats() });
@@ -4449,7 +4812,17 @@ export function createLocalEdgeRouter({
     if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
     const workspaceId = normalizeWorkspaceId(req.edgeAuth.workspaceId || 'default');
     const targetPath = String(req.body?.path || '').trim();
-    return res.json(serverSandbox.clearWorkspaceTaint?.(workspaceId, targetPath) || { ok: false });
+    const out = serverSandbox.clearWorkspaceTaint?.(workspaceId, targetPath) || { ok: false };
+    try {
+      if (out?.ok) {
+        req.wsCtx.cavIndex.recordTaintStatus({
+          workspaceId,
+          taintState: out,
+          episodes: req.wsCtx.collectLiveEpisodesForCav(200),
+        });
+      }
+    } catch {}
+    return res.json(out);
   });
 
   // -------------------------------------------------------------------------
@@ -4653,6 +5026,13 @@ export function createLocalEdgeRouter({
       ctx.setMeta('projectMemory', nextMem, nowIso);
       ctx.bumpRevision(nowIso);
     }
+    try {
+      ctx.cavIndex.syncFromLiveState({
+        kgEpisodes: ctx.collectLiveEpisodesForCav(200),
+        workspaceId: ctx.workspaceId,
+        workspaceTaint: serverSandbox?.getWorkspaceTaintStatus?.(ctx.workspaceId) || null,
+      });
+    } catch {}
     emitBroadcast({ type: 'proactive_updated', workspaceId: ctx.workspaceId });
     return res.json({ ...out, stats: ctx.kgStore.listGraphSnapshot({ limit: 1 }).stats });
   });

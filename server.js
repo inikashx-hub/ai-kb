@@ -3264,6 +3264,8 @@ async function runExpressManagedLoop({
         ropeStore: info.ropeStore || null,
         ropeRootHash: info.ropeRootHash || '',
         hashropeStats: info.hashropeStats || null,
+        transientStats: info.transientStats || null,
+        traceSteps: Array.isArray(info.traceSteps) ? info.traceSteps : [],
         compactionSummary: latestCompactionSummary,
         citedSources: toolCtx.citedSources,
         taintedReasons: turnTaintedReasons,
@@ -8524,6 +8526,41 @@ app.get('/api/coding/sessions/:id/diff', async (req, res) => {
   const out = await codingManager.getDiff({
     workspaceId: auth.workspaceId,
     sessionId: String(req.params.id || '').trim(),
+  });
+  return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+});
+
+app.get('/api/coding/sessions/:id/history', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+  const sid = String(req.params.id || '').trim();
+  const relPath = String(req.query.path || '').trim();
+  if (req.query.from !== undefined || req.query.to !== undefined) {
+    const out = codingManager.diffSessionFileVersions({
+      workspaceId: auth.workspaceId,
+      sessionId: sid,
+      path: relPath,
+      fromVersion: req.query.from ?? 'base',
+      toVersion: req.query.to ?? 'latest',
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  }
+  const out = codingManager.getFileHistory({
+    workspaceId: auth.workspaceId,
+    sessionId: sid,
+    path: relPath,
+  });
+  return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+});
+
+app.post('/api/coding/sessions/:id/rollback', async (req, res) => {
+  const auth = await authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+  if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+  const out = codingManager.rollbackSessionFile({
+    workspaceId: auth.workspaceId,
+    sessionId: String(req.params.id || '').trim(),
+    path: req.body?.path || '',
+    version: req.body?.version ?? 'base',
   });
   return res.status(out.ok ? 200 : (out.status || 400)).json(out);
 });
