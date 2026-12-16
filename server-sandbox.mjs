@@ -38,6 +38,13 @@ import {
   markWorkspaceFileTainted,
   normalizeWorkspaceTaintMap,
 } from './web/lib/structural-policy-core.mjs';
+import {
+  classifyWorkspaceArtifactKind,
+  endorseLibOsArtifact,
+  evaluateLibOsOperationAdmission,
+  normalizeWorkspaceProvenanceManifest,
+  upsertWorkspaceArtifactProvenance,
+} from './web/lib/agent-libos-core.mjs';
 import { evaluateProgentToolCall } from './web/lib/progent-policy-core.mjs';
 import { createFeavlDocHistoryStore } from './web/lib/feavl-core.mjs';
 
@@ -755,6 +762,65 @@ export function createExpressSandboxRuntime({
     return clean;
   };
 
+  const provenanceStates = new Map();
+
+  const readWorkspaceProvenanceFile = (id, rootReal) => {
+    const provFile = path.join(rootReal, '.aikb-provenance.json');
+    if (fs.existsSync(provFile)) {
+      try {
+        const parsed = normalizeWorkspaceProvenanceManifest(JSON.parse(fs.readFileSync(provFile, 'utf8')));
+        provenanceStates.set(id, parsed);
+        return parsed;
+      } catch {}
+    }
+    const existing = provenanceStates.get(id);
+    if (existing) return existing;
+    const empty = normalizeWorkspaceProvenanceManifest();
+    provenanceStates.set(id, empty);
+    return empty;
+  };
+
+  const writeWorkspaceProvenanceFile = (id, rootReal, nextManifest) => {
+    const norm = normalizeWorkspaceProvenanceManifest(nextManifest);
+    provenanceStates.set(id, norm);
+    try {
+      fs.writeFileSync(path.join(rootReal, '.aikb-provenance.json'), JSON.stringify(norm, null, 2), 'utf8');
+    } catch {}
+    return norm;
+  };
+
+  const getWorkspaceProvenanceStatus = (workspaceId = DEFAULT_WORKSPACE_ID) => {
+    const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
+    const manifest = readWorkspaceProvenanceFile(id, rootReal);
+    return {
+      ok: true,
+      workspaceId: id,
+      ...manifest,
+    };
+  };
+
+  const endorseWorkspaceArtifact = (workspaceId = DEFAULT_WORKSPACE_ID, relPath = '', { endorsementId = '', endorsedBy = 'passkey_hitl' } = {}) => {
+    const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
+    const norm = normalizeWorkspaceRelPath(relPath);
+    if (!norm) return { ok: false, error: 'Invalid artifact path' };
+    const manifest = readWorkspaceProvenanceFile(id, rootReal);
+    const existing = manifest.artifacts?.[norm];
+    if (!existing) {
+      return { ok: false, error: `No provenance record found for "${norm}"` };
+    }
+    const { ok, provenance, error } = endorseLibOsArtifact(existing, { endorsementId, endorsedBy });
+    if (!ok) return { ok: false, error: error || 'Endorsement failed' };
+    manifest.artifacts[norm] = provenance;
+    manifest.updatedAt = provenance.endorsedAt || new Date().toISOString();
+    writeWorkspaceProvenanceFile(id, rootReal, manifest);
+    return {
+      ok: true,
+      workspaceId: id,
+      path: norm,
+      provenance,
+    };
+  };
+
   const setWorkspaceNetworkPolicy = (workspaceId = DEFAULT_WORKSPACE_ID, policy = 'offline', { allowTaintedOverride = false } = {}) => {
     const id = normalizeWorkspaceId(workspaceId);
     let norm = normalizeNetworkPolicy(policy);
@@ -897,6 +963,33 @@ export function createExpressSandboxRuntime({
       };
     }
     const raw = rawBuf.toString('utf8');
+    const provManifest = readWorkspaceProvenanceFile(id, rootReal);
+    if (provManifest.artifacts?.[norm] || classifyWorkspaceArtifactKind(norm) === 'workspace_skill' || opts?.claimedTrustRole) {
+      const readAdmission = evaluateLibOsOperationAdmission({
+        toolName: 'vm_read_file',
+        args: { path: norm },
+        currentRunId: String(opts?.runId || ''),
+        authorRole: opts?.authorRole || 'worker',
+        claimedTrustRole: opts?.claimedTrustRole || '',
+        workspaceProvenance: provManifest,
+        targetContentsByPath: { [norm]: raw },
+        confirmed: Boolean(opts?.confirmed),
+      });
+      if (!readAdmission.allowed) {
+        return {
+          ok: false,
+          workspaceId: id,
+          blocked: readAdmission.decision === 'block',
+          requiresApproval: Boolean(readAdmission.requireHitl),
+          requiresPasskey: Boolean(readAdmission.requiresPasskey),
+          requiresEndorsement: Boolean(readAdmission.requiresEndorsement),
+          tampered: Boolean(readAdmission.tampered),
+          privilegeEscalationDetected: Boolean(readAdmission.privilegeEscalationDetected),
+          policy: readAdmission.policy,
+          error: readAdmission.reason,
+        };
+      }
+    }
     const cap = Math.max(256, Math.min(80_000, Number(maxChars) || 16_000));
     const truncated = raw.length > cap;
     return {
@@ -906,6 +999,7 @@ export function createExpressSandboxRuntime({
       bytes: st.size,
       truncated,
       content: truncated ? raw.slice(0, cap) : raw,
+      ...(provManifest.artifacts?.[norm] ? { provenance: provManifest.artifacts[norm] } : {}),
       updatedAt: new Date(st.mtimeMs).toISOString(),
     };
   };
@@ -921,6 +1015,37 @@ export function createExpressSandboxRuntime({
       return { ok: false, error: String(err?.message || 'Invalid workspace file path') };
     }
     const { relPath: norm, absPath } = safeTarget;
+    if (norm === '.aikb-provenance.json' || norm === '.aikb-taint.json' || norm.startsWith('.aikb-net/')) {
+      return {
+        ok: false,
+        blocked: true,
+        policy: 'agent_libos_manifest_protected',
+        error: `Protected Agent libOS metadata file "${norm}" cannot be modified by workspace tools.`,
+      };
+    }
+    const currentProv = readWorkspaceProvenanceFile(id, rootReal);
+    const writeAdmission = evaluateLibOsOperationAdmission({
+      toolName: 'vm_write_file',
+      args: { path: norm },
+      currentRunId: String(opts?.runId || ''),
+      authorRole: opts?.authorRole || 'worker',
+      claimedTrustRole: opts?.claimedTrustRole || '',
+      workspaceProvenance: currentProv,
+      confirmed: Boolean(opts?.confirmed),
+    });
+    if (!writeAdmission.allowed) {
+      return {
+        ok: false,
+        workspaceId: id,
+        blocked: writeAdmission.decision === 'block',
+        requiresApproval: Boolean(writeAdmission.requireHitl),
+        requiresPasskey: Boolean(writeAdmission.requiresPasskey),
+        requiresEndorsement: Boolean(writeAdmission.requiresEndorsement),
+        privilegeEscalationDetected: Boolean(writeAdmission.privilegeEscalationDetected),
+        policy: writeAdmission.policy,
+        error: writeAdmission.reason,
+      };
+    }
     const dataBuf = Buffer.isBuffer(content)
       ? content
       : content instanceof Uint8Array
@@ -961,15 +1086,38 @@ export function createExpressSandboxRuntime({
         deduplicated: rev.deduplicated,
       };
     }
+    const contentSha256 = crypto.createHash('sha256').update(dataBuf).digest('hex');
     if (opts?.tainted) {
-      const contentDigest = crypto.createHash('sha256').update(dataBuf).digest('hex').slice(0, 16);
       markWorkspaceTainted(id, {
         path: norm,
         source: opts.taintSource || 'external',
         reason: opts.taintReason || 'Written during tainted execution context',
-        contentDigest,
+        contentDigest: contentSha256.slice(0, 16),
       });
     }
+    const currentTaint = readWorkspaceTaintFile(id, rootReal);
+    const provUpsert = upsertWorkspaceArtifactProvenance(readWorkspaceProvenanceFile(id, rootReal), {
+      artifactKey: norm,
+      artifactKind: opts?.artifactKind || classifyWorkspaceArtifactKind(norm),
+      contentDigestSha256: contentSha256,
+      runId: String(opts?.runId || ''),
+      jobId: String(opts?.jobId || ''),
+      stepSeq: Number(opts?.stepSeq || 0),
+      round: Number(opts?.round || 0),
+      toolName: opts?.toolName || (opts?.source === 'sandbox_edit' ? 'vm_edit_file' : 'vm_write_file'),
+      authorRole: opts?.authorRole || (opts?.tainted ? 'external_untrusted' : 'worker'),
+      claimedTrustRole: opts?.claimedTrustRole || '',
+      selfAuthored: opts?.selfAuthored !== false,
+      tainted: Boolean(opts?.tainted || currentTaint?.workspaceTainted),
+      taintReason: opts?.taintReason || '',
+      stepEvidenceHash: String(opts?.stepEvidenceHash || ''),
+      parentEvidenceHash: String(opts?.parentEvidenceHash || ''),
+      endorsed: Boolean(opts?.endorsed && opts?.endorsedBy),
+      endorsedBy: String(opts?.endorsedBy || ''),
+      endorsedAt: String(opts?.endorsedAt || ''),
+      endorsementId: String(opts?.endorsementId || ''),
+    });
+    writeWorkspaceProvenanceFile(id, rootReal, provUpsert.manifest);
     touchLease(id, 'warm');
     return {
       ok: true,
@@ -977,6 +1125,7 @@ export function createExpressSandboxRuntime({
       path: norm,
       bytes: st.size,
       tainted: Boolean(opts?.tainted),
+      provenance: provUpsert.record,
       updatedAt: new Date(st.mtimeMs).toISOString(),
       ...(feavlMeta ? { feavl: feavlMeta } : {}),
     };
@@ -1165,13 +1314,18 @@ export function createExpressSandboxRuntime({
     }
 
     const taintState = readWorkspaceTaintFile(id, rootReal);
+    const provManifest = readWorkspaceProvenanceFile(id, rootReal);
     let targetFileContent = '';
+    const targetContentsByPath = {};
     for (const arg of checked.args) {
       if (!arg || arg.startsWith('-')) continue;
       try {
-        const { absPath } = resolveSafeTarget(rootReal, arg.replace(/^\.\//, ''));
+        const cleanArgPath = arg.replace(/^\.\//, '').replace(/\\/g, '/');
+        const { absPath, relPath: normTarget } = resolveSafeTarget(rootReal, cleanArgPath);
         if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
-          targetFileContent += '\n' + fs.readFileSync(absPath, 'utf8').slice(0, 65_536);
+          const fullText = fs.readFileSync(absPath, 'utf8');
+          targetContentsByPath[normTarget || cleanArgPath] = fullText;
+          targetFileContent += '\n' + fullText.slice(0, 65_536);
         }
       } catch {}
     }
@@ -1180,12 +1334,27 @@ export function createExpressSandboxRuntime({
       toolName: 'vm_exec',
       args: checked,
       workspaceTaint: taintState,
+      workspaceProvenance: provManifest,
+      targetContentsByPath,
+      currentRunId: String(normalizedOpts.runId || ''),
+      authorRole: normalizedOpts.authorRole || 'worker',
+      claimedTrustRole: normalizedOpts.claimedTrustRole || '',
+      confirmed: Boolean(normalizedOpts.confirmed),
       turnTainted: Boolean(normalizedOpts.turnTainted),
       turnTaintReasons: normalizedOpts.turnTaintReasons || [],
       targetFileContent,
     });
     if (scriptGate.decision === 'block') {
-      return { ok: false, workspaceId: id, blocked: true, policy: scriptGate.policy, error: scriptGate.reason };
+      return {
+        ok: false,
+        workspaceId: id,
+        blocked: true,
+        tampered: Boolean(scriptGate.tampered),
+        privilegeEscalationDetected: Boolean(scriptGate.privilegeEscalationDetected),
+        requiresEndorsement: Boolean(scriptGate.requiresEndorsement),
+        policy: scriptGate.policy,
+        error: scriptGate.reason,
+      };
     }
     if (checked.command === 'python3' && targetFileContent && !normalizedOpts.confirmed) {
       const pyAst = inspectPythonAstWithInterpreter(targetFileContent, { pythonBin });
@@ -1204,8 +1373,11 @@ export function createExpressSandboxRuntime({
       return {
         ok: false,
         workspaceId: id,
+        requireHitl: true,
         requiresApproval: true,
         requiresPasskey: Boolean(scriptGate.requiresPasskey),
+        requiresEndorsement: Boolean(scriptGate.requiresEndorsement),
+        provenance: scriptGate.libosAdmission?.provenance || null,
         policy: scriptGate.policy,
         error: scriptGate.reason,
       };
@@ -1287,7 +1459,15 @@ export function createExpressSandboxRuntime({
     for (const [fname, content] of Object.entries(checked.inputFiles || {})) {
       const safeName = sanitizeScratchFilename(fname);
       if (!safeName) continue;
-      await writeFile(id, safeName, content);
+      await writeFile(id, safeName, content, {
+        runId: String(rawArgs?.runId || ''),
+        stepSeq: Number(rawArgs?.stepSeq || 0),
+        round: Number(rawArgs?.round || 0),
+        authorRole: rawArgs?.authorRole || 'worker',
+        stepEvidenceHash: String(rawArgs?.stepEvidenceHash || ''),
+        tainted: Boolean(rawArgs?.turnTainted),
+        toolName,
+      });
     }
 
     const beforeFiles = new Map(
@@ -1295,15 +1475,28 @@ export function createExpressSandboxRuntime({
     );
 
     const taintState = readWorkspaceTaintFile(id, rootReal);
+    const provManifest = readWorkspaceProvenanceFile(id, rootReal);
     const codeGate = evaluateWorkspaceScriptAndExecGate({
       toolName,
       args: checked,
       workspaceTaint: taintState,
+      workspaceProvenance: provManifest,
+      currentRunId: String(rawArgs?.runId || ''),
+      authorRole: rawArgs?.authorRole || 'worker',
+      claimedTrustRole: rawArgs?.claimedTrustRole || '',
+      confirmed: Boolean(rawArgs?.confirmed),
       turnTainted: Boolean(rawArgs?.turnTainted),
       turnTaintReasons: rawArgs?.turnTaintedReasons || rawArgs?.turnTaintReasons || [],
     });
     if (codeGate.decision === 'block') {
-      return sanitizeSandboxResult({ ok: false, error: codeGate.reason, durationMs: 0 }, { toolName, language: normalizedLang });
+      return {
+        ...sanitizeSandboxResult({ ok: false, error: codeGate.reason, durationMs: 0 }, { toolName, language: normalizedLang }),
+        blocked: true,
+        tampered: Boolean(codeGate.tampered),
+        privilegeEscalationDetected: Boolean(codeGate.privilegeEscalationDetected),
+        requiresEndorsement: Boolean(codeGate.requiresEndorsement),
+        policy: codeGate.policy,
+      };
     }
     if (normalizedLang === 'python' && !rawArgs?.confirmed) {
       const pyAst = inspectPythonAstWithInterpreter(checked.code, { pythonBin });
@@ -1321,6 +1514,7 @@ export function createExpressSandboxRuntime({
         ...sanitizeSandboxResult({ ok: false, error: codeGate.reason, durationMs: 0 }, { toolName, language: normalizedLang }),
         requiresApproval: true,
         requiresPasskey: Boolean(codeGate.requiresPasskey),
+        requiresEndorsement: Boolean(codeGate.requiresEndorsement),
         policy: codeGate.policy,
       };
     }
@@ -1386,6 +1580,34 @@ export function createExpressSandboxRuntime({
         .filter(f => !beforeFiles.has(f.path) || beforeFiles.get(f.path) !== f.mtimeMs)
         .map(f => normalizeWorkspaceRelPath(f.path))
         .filter(Boolean);
+
+      if (workspaceFilesCreated.length > 0) {
+        let updatedManifest = readWorkspaceProvenanceFile(id, rootReal);
+        for (const createdPath of workspaceFilesCreated) {
+          try {
+            const absCreated = path.join(rootReal, createdPath);
+            if (!fs.existsSync(absCreated) || !fs.statSync(absCreated).isFile()) continue;
+            const buf = fs.readFileSync(absCreated);
+            const digest = crypto.createHash('sha256').update(buf).digest('hex');
+            const up = upsertWorkspaceArtifactProvenance(updatedManifest, {
+              artifactKey: createdPath,
+              artifactKind: classifyWorkspaceArtifactKind(createdPath),
+              contentDigestSha256: digest,
+              runId: String(rawArgs?.runId || ''),
+              jobId: String(rawArgs?.jobId || ''),
+              stepSeq: Number(rawArgs?.stepSeq || 0),
+              round: Number(rawArgs?.round || 0),
+              toolName,
+              authorRole: rawArgs?.authorRole || (rawArgs?.turnTainted ? 'external_untrusted' : 'worker'),
+              selfAuthored: true,
+              tainted: Boolean(rawArgs?.turnTainted || taintState?.workspaceTainted),
+              stepEvidenceHash: String(rawArgs?.stepEvidenceHash || ''),
+            });
+            updatedManifest = up.manifest;
+          } catch {}
+        }
+        writeWorkspaceProvenanceFile(id, rootReal, updatedManifest);
+      }
 
       touchLease(id, 'warm');
       const sanitized = sanitizeSandboxResult(
@@ -1470,9 +1692,11 @@ export function createExpressSandboxRuntime({
     const snapshotAt = new Date().toISOString();
 
     fs.writeFileSync(snapTarPath, built.gzBytes);
-    const currentTaint = readWorkspaceTaintFile(id, resolveWorkspaceRoot(id).rootReal);
+    const snapRoot = resolveWorkspaceRoot(id).rootReal;
+    const currentTaint = readWorkspaceTaintFile(id, snapRoot);
+    const currentProvenance = readWorkspaceProvenanceFile(id, snapRoot);
     const meta = {
-      version: 2,
+      version: 3,
       format: 'tar.gz',
       workspaceId: id,
       snapshotAt,
@@ -1482,6 +1706,7 @@ export function createExpressSandboxRuntime({
       compressedBytes: built.compressedBytes,
       sha256: built.sha256,
       taintState: currentTaint,
+      provenanceManifest: currentProvenance,
     };
     fs.writeFileSync(snapMetaPath, JSON.stringify(meta, null, 2), 'utf8');
 
@@ -1579,6 +1804,9 @@ export function createExpressSandboxRuntime({
           const snapMeta = JSON.parse(fs.readFileSync(snapMetaPath, 'utf8'));
           if (snapMeta?.taintState?.workspaceTainted) {
             writeWorkspaceTaintFile(id, rootReal, snapMeta.taintState);
+          }
+          if (snapMeta?.provenanceManifest) {
+            writeWorkspaceProvenanceFile(id, rootReal, snapMeta.provenanceManifest);
           }
         } catch {}
       }
@@ -1678,6 +1906,13 @@ export function createExpressSandboxRuntime({
     {
       workspaceId = DEFAULT_WORKSPACE_ID,
       runId = '',
+      jobId = '',
+      stepSeq = 0,
+      round = 0,
+      authorRole = 'worker',
+      claimedTrustRole = '',
+      stepEvidenceHash = '',
+      parentEvidenceHash = '',
       progentPolicy = null,
       progentAuthorized = false,
       confirmed = false,
@@ -1691,7 +1926,16 @@ export function createExpressSandboxRuntime({
     const progentBlock = enforceSandboxProgentPolicy(name, checked, { progentPolicy, progentAuthorized, runId });
     if (progentBlock) return progentBlock;
     if (name === 'vm_list_files') return listFiles(workspaceId, checked.dirPath, { progentPolicy, progentAuthorized, runId });
-    if (name === 'vm_read_file') return readFile(workspaceId, checked.path, checked.maxChars, { progentPolicy, progentAuthorized, runId });
+    if (name === 'vm_read_file') {
+      return readFile(workspaceId, checked.path, checked.maxChars, {
+        progentPolicy,
+        progentAuthorized,
+        runId,
+        authorRole,
+        claimedTrustRole,
+        confirmed,
+      });
+    }
     if (name === 'vm_write_file') {
       return writeFile(workspaceId, checked.path, checked.content, {
         tainted: Boolean(turnTainted),
@@ -1699,6 +1943,15 @@ export function createExpressSandboxRuntime({
         progentPolicy,
         progentAuthorized,
         runId,
+        jobId,
+        stepSeq,
+        round,
+        authorRole,
+        claimedTrustRole,
+        stepEvidenceHash,
+        parentEvidenceHash,
+        confirmed,
+        toolName: name,
       });
     }
     if (name === 'vm_edit_file') {
@@ -1708,6 +1961,15 @@ export function createExpressSandboxRuntime({
         progentPolicy,
         progentAuthorized,
         runId,
+        jobId,
+        stepSeq,
+        round,
+        authorRole,
+        claimedTrustRole,
+        stepEvidenceHash,
+        parentEvidenceHash,
+        confirmed,
+        toolName: name,
       });
     }
     if (name === 'vm_exec') {
@@ -1719,6 +1981,8 @@ export function createExpressSandboxRuntime({
         progentPolicy,
         progentAuthorized,
         runId,
+        authorRole,
+        claimedTrustRole,
       });
     }
     return { ok: false, error: `Unsupported VM tool: ${name}` };
@@ -1757,6 +2021,8 @@ export function createExpressSandboxRuntime({
     getWorkspaceTaintStatus,
     markWorkspaceTainted,
     clearWorkspaceTaint,
+    getWorkspaceProvenanceStatus,
+    endorseWorkspaceArtifact,
     ensureWorkspaceUnixEgressBridge,
     closeWorkspaceUnixEgressBridge,
     ensureWorkspaceCaCertFile,

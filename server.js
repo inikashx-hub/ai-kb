@@ -1244,11 +1244,14 @@ async function enrichApprovalWithStructuralPolicy(approval, toolName, args = {},
   const pa = approval.pendingToolAction || {};
   const wsId = normalizeWorkspaceId(toolCtx?.workspaceId || 'default');
   const workspaceTaint = serverSandbox?.getWorkspaceTaintStatus?.(wsId) || null;
+  const workspaceProvenance = serverSandbox?.getWorkspaceProvenanceStatus?.(wsId) || null;
   const capabilityFlow = meta?.capabilityFlow && typeof meta.capabilityFlow === 'object' ? meta.capabilityFlow : null;
   const mergedMeta = {
     ...meta,
     jobId: toolCtx?.jobId || pa.jobId || '',
     approvalId: pa.approvalId || '',
+    runId: toolCtx?.runId || meta?.runId || '',
+    authorRole: meta?.authorRole || (toolCtx?.isAutonomous ? 'autonomous_routine' : 'worker'),
     capabilityFlow,
     ifcState: toolCtx?.ifcState || meta?.ifcState || null,
     progentPolicy: meta?.progentPolicy || toolCtx?.progentPolicy || null,
@@ -1269,6 +1272,7 @@ async function enrichApprovalWithStructuralPolicy(approval, toolName, args = {},
     args: args && typeof args === 'object' ? args : {},
     meta: mergedMeta,
     workspaceTaint,
+    workspaceProvenance,
   });
   let resolvedPreviewArgs = null;
   if (capabilityFlow?.hasCapabilityVars && toolCtx?.capabilityVars) {
@@ -1280,7 +1284,9 @@ async function enrichApprovalWithStructuralPolicy(approval, toolName, args = {},
     }).catch(() => null);
     if (prev?.ok) resolvedPreviewArgs = prev.previewArgs;
   }
-  const requiresIfcGate = Boolean(pol.requiresEndorsement || pol.requiresDeclassification);
+  const libosAdmission = meta?.libosAdmission || pol.libosAdmission || null;
+  const requiresLibosEndorsement = Boolean(pol.requiresEndorsement || libosAdmission?.requiresEndorsement);
+  const requiresIfcGate = Boolean(pol.requiresEndorsement || pol.requiresDeclassification || requiresLibosEndorsement);
   const requiresProgentReauth = Boolean(pa.progentReauth || pol.progentReauth);
   const requiresInput = Boolean(
     approval.requiresInput ||
@@ -1295,12 +1301,15 @@ async function enrichApprovalWithStructuralPolicy(approval, toolName, args = {},
     pa.kind === 'credential_injection'
   );
   let detail = approval.detail || '';
+  if (libosAdmission && !libosAdmission.allowed && libosAdmission.reason) {
+    detail = `[Agent libOS · ${libosAdmission.reason}] · ${detail}`.slice(0, 360);
+  }
   if (requiresProgentReauth) {
     const pReason = pol.progentVerdict?.reason || pa.progentReason || pol.progentViolation || '';
     detail = `[Progent Privilege Re-Auth Required${pReason ? `: ${pReason}` : ''}] · ${detail}`.slice(0, 360);
   }
   if (requiresIfcGate) {
-    const ifcReasonText = pol.declassificationReason || pol.endorsementReason || '';
+    const ifcReasonText = pol.declassificationReason || pol.endorsementReason || libosAdmission?.reason || '';
     detail = `[Fides IFC · ${pol.requiresDeclassification ? 'Declassification' : 'Endorsement'} Required${ifcReasonText ? `: ${ifcReasonText}` : ''}] · ${detail}`.slice(0, 360);
   }
   if (capabilityFlow?.hasCapabilityVars && capabilityFlow.provenanceList.length) {
@@ -1324,7 +1333,7 @@ async function enrichApprovalWithStructuralPolicy(approval, toolName, args = {},
       hardBlockCategoryLabel: pa.hardBlockCategoryLabel || pol.hardBlockCategoryLabel || '',
       hardBlockReason: pa.hardBlockReason || pol.hardBlockReason || '',
       tainted: Boolean(pol.tainted),
-      requiresPasskey: Boolean(pol.requiresPasskey || requiresProgentReauth),
+      requiresPasskey: Boolean(pol.requiresPasskey || requiresProgentReauth || libosAdmission?.requiresPasskey),
       progentReauth: requiresProgentReauth,
       progentViolation: pa.progentViolation || pol.progentViolation || '',
       progentPolicyDigest: pa.progentPolicyDigest || pol.progentPolicyDigest || '',
@@ -1338,11 +1347,13 @@ async function enrichApprovalWithStructuralPolicy(approval, toolName, args = {},
       ifcInputLabel: pol.ifcInputLabel || null,
       ifcSinkPolicy: pol.ifcSinkPolicy || null,
       ifcDecision: pol.ifcDecision || 'allow',
-      requiresEndorsement: Boolean(pol.requiresEndorsement),
+      requiresEndorsement: Boolean(requiresLibosEndorsement),
       requiresDeclassification: Boolean(pol.requiresDeclassification),
-      endorsementReason: pol.endorsementReason || '',
+      endorsementReason: pol.endorsementReason || libosAdmission?.reason || '',
       declassificationReason: pol.declassificationReason || '',
       referencedArtifactIds: Array.isArray(pol.referencedArtifactIds) ? pol.referencedArtifactIds : [],
+      ...(libosAdmission?.provenance?.artifactKey ? { libosArtifactKey: libosAdmission.provenance.artifactKey } : {}),
+      ...(libosAdmission ? { libosAdmission } : {}),
       ...(capabilityFlow?.hasCapabilityVars
         ? {
             varHandles: capabilityFlow.handles,
@@ -1904,26 +1915,39 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
   }
   if (isVmWorkspaceTool(fc?.name)) {
     let targetFileContent = '';
-    if (fc.name === 'vm_exec' && Array.isArray(fc.args?.args) && serverSandbox) {
+    const targetContentsByPath = {};
+    if ((fc.name === 'vm_exec' || fc.name === 'vm_read_file') && serverSandbox) {
+      const targetArgs = fc.name === 'vm_exec' && Array.isArray(fc.args?.args)
+        ? fc.args.args.slice(0, 3)
+        : (fc.args?.path ? [fc.args.path] : []);
       const chunks = [];
-      for (const a of fc.args.args.slice(0, 3)) {
-        const argStr = String(a || '').trim();
+      for (const a of targetArgs) {
+        const argStr = String(a || '').trim().replace(/^\.\//, '').replace(/\\/g, '/');
         if (!argStr || argStr.startsWith('-')) continue;
         try {
           const readOut = await serverSandbox.executeVmTool(
             'vm_read_file',
             { path: argStr, maxBytes: 12000 },
-            { workspaceId: wsId }
+            { workspaceId: wsId, runId: toolCtx?.runId || '' }
           );
-          if (readOut?.ok && readOut.content) chunks.push(String(readOut.content));
+          if (readOut?.ok && readOut.content) {
+            targetContentsByPath[argStr] = String(readOut.content);
+            chunks.push(String(readOut.content));
+          }
         } catch {}
       }
       targetFileContent = chunks.join('\n');
     }
+    const workspaceProvenance = serverSandbox?.getWorkspaceProvenanceStatus?.(wsId) || null;
     const gate = evaluateWorkspaceScriptAndExecGate({
       toolName: fc.name,
       args: fc.args || {},
       workspaceTaint,
+      workspaceProvenance,
+      targetContentsByPath,
+      currentRunId: toolCtx?.runId || '',
+      authorRole: toolCtx?.isAutonomous ? 'autonomous_routine' : 'worker',
+      claimedTrustRole: String(fc.args?.claimedTrustRole || ''),
       turnTainted: Boolean(toolCtx?.taintedReasons?.length),
       turnTaintReasons: toolCtx?.taintedReasons || [],
       targetFileContent,
@@ -1938,7 +1962,9 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
         dlp: { ...dlp, blocked: true, blockReason: gate.reason },
         callId,
         eventSummary: gate.reason.slice(0, 120),
-        layerLabel: 'Structural Gate · Script/Exec Block',
+        layerLabel: gate.tampered
+          ? 'Agent libOS · Provenance Tamper Block'
+          : (gate.privilegeEscalationDetected ? 'Agent libOS · Privilege Escalation Block' : 'Structural Gate · Script/Exec Block'),
       };
     }
     const vmIfcCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
@@ -1988,7 +2014,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
         attachDlpConsentToApproval(rawApproval, dlp),
         fc.name,
         fc.args || {},
-        { taintedFileExecution: Boolean(gate.taintedFileExecution), capabilityFlow },
+        { taintedFileExecution: Boolean(gate.taintedFileExecution), capabilityFlow, libosAdmission: gate.libosAdmission || null },
         toolCtx
       );
       return {
@@ -1998,7 +2024,9 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
         eventSummary: reasonText.slice(0, 120),
         layerLabel: capabilityFlow.hasCapabilityVars
           ? 'CaMeL · Control Sink Passkey'
-          : (gate.tainted ? 'Cloud VM · Tainted Execution Passkey' : 'Cloud VM · Script Gate HITL'),
+          : (gate.libosAdmission?.requiresEndorsement
+              ? 'Agent libOS · Endorsement Passkey'
+              : (gate.tainted ? 'Cloud VM · Tainted Execution Passkey' : 'Cloud VM · Script Gate HITL')),
         pendingCallMeta: {
           callId,
           fc,
@@ -4397,6 +4425,11 @@ async function runExpressSingleToolCall({
       toolName: fc.name,
       args: vmArgs,
       workspaceTaint: serverSandbox?.getWorkspaceTaintStatus?.(wsId) || null,
+      workspaceProvenance: serverSandbox?.getWorkspaceProvenanceStatus?.(wsId) || null,
+      currentRunId: toolCtx?.runId || '',
+      authorRole: toolCtx?.isAutonomous ? 'autonomous_routine' : 'worker',
+      claimedTrustRole: String(vmArgs?.claimedTrustRole || ''),
+      confirmed: Boolean(forceMcpDecision?.approved),
       turnTainted: Boolean(toolCtx?.taintedReasons?.length || vmCapFlow.tainted),
       turnTaintReasons: [
         ...(toolCtx?.taintedReasons || []),
@@ -4410,7 +4443,7 @@ async function runExpressSingleToolCall({
         args: rawVmArgs,
         status: 'error',
         summary: vmGate.reason.slice(0, 120),
-        layerLabel: 'Structural Gate · Block',
+        layerLabel: vmGate.tampered ? 'Agent libOS · Tamper Block' : 'Structural Gate · Block',
         durationMs: Date.now() - t0,
         addedCiteKeys: [],
       });
@@ -4444,8 +4477,15 @@ async function runExpressSingleToolCall({
     const vmRes = await adapter.executeVmTool(fc.name, vmArgs, {
       workspaceId: wsId,
       runId: toolCtx.runId || '',
+      jobId: toolCtx.jobId || '',
+      round: Number(toolCtx.round || 0),
+      authorRole: toolCtx?.isAutonomous ? 'autonomous_routine' : 'worker',
+      claimedTrustRole: String(vmArgs?.claimedTrustRole || ''),
+      stepEvidenceHash: String(toolCtx.lastEvidenceHash || ''),
       progentPolicy: toolCtx.progentPolicy || null,
       progentAuthorized: Boolean(forceMcpDecision?.progentAuthorized),
+      confirmed: Boolean(forceMcpDecision?.approved),
+      turnTainted: Boolean(toolCtx?.taintedReasons?.length || vmCapFlow.tainted),
       taintedReasons: toolCtx.taintedReasons || [],
     });
     const runtimeBadge = decision.adapter === 'companion_node' ? 'Companion Node' : 'Cloud VM';
@@ -4461,6 +4501,7 @@ async function runExpressSingleToolCall({
       summary: summaryText,
       layerLabel: vmLayer,
       durationMs: Number(vmRes.durationMs || (Date.now() - t0)),
+      provenance: vmRes.provenance || null,
       addedCiteKeys: [],
     });
     return {
@@ -4606,8 +4647,14 @@ async function runExpressSingleToolCall({
       });
       sanitized = await adapter.runCode(wsId, lang, sandboxArgs, {
         runId: toolCtx.runId || '',
+        jobId: toolCtx.jobId || '',
+        round: Number(toolCtx.round || 0),
+        authorRole: toolCtx?.isAutonomous ? 'autonomous_routine' : 'worker',
+        stepEvidenceHash: String(toolCtx.lastEvidenceHash || ''),
+        confirmed: Boolean(forceMcpDecision?.approved),
         progentPolicy: toolCtx.progentPolicy || null,
         progentAuthorized: Boolean(forceMcpDecision?.progentAuthorized),
+        turnTainted: Boolean(toolCtx?.taintedReasons?.length || sbCapFlow.tainted),
         taintedReasons: toolCtx.taintedReasons || [],
       });
     }
@@ -6142,6 +6189,7 @@ const orchestrator = createOrchestrationService({
   formatGeminiError,
   getCredentialBroker: () => serverCredentialBroker,
   getEgressProxy: () => serverEgressProxy,
+  getServerSandbox: () => serverSandbox,
 });
 orchestrator.mountOrchestrationRoutes(app);
 
@@ -6852,9 +6900,10 @@ app.post('/api/project/chat', async (req, res) => {
             },
             userText: userMsg,
             assistantText: gatheredText,
+            authorRole: 'worker',
             nowMs: Date.now(),
           });
-          wsCtx.kgStore.upsertGraphUpdates({ ...kgUp, nowMs: Date.now() });
+          wsCtx.kgStore.upsertGraphUpdates({ ...kgUp, authorRole: 'worker', nowMs: Date.now() });
         } catch {}
       }
       res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
@@ -7064,6 +7113,27 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
           serverEgressProxy?.widenRunAllowedDomains?.(chatRunId, widenedProgentPolicy.allowedDomains);
         }
       }
+    }
+    const chatLibosArtKey = String(
+      pendingAct?.libosArtifactKey ||
+      pendingAct?.libosAdmission?.provenance?.artifactKey ||
+      ''
+    ).trim();
+    if (approved && chatLibosArtKey) {
+      const endBy = tenant.userId || 'passkey_hitl';
+      const endId = ifcEndorsement?.endorsementId || approvalId;
+      try {
+        serverSandbox?.endorseWorkspaceArtifact?.(wsId, chatLibosArtKey, {
+          endorsementId: endId,
+          endorsedBy: endBy,
+        });
+      } catch {}
+      try {
+        serverRunStore?.endorseArtifactProvenance?.(wsId, chatLibosArtKey, {
+          endorsementId: endId,
+          endorsedBy: endBy,
+        });
+      } catch {}
     }
     result = await resumeServerChatAfterApproval({
       keys,

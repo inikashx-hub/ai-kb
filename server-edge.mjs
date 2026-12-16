@@ -5016,8 +5016,10 @@ export function createLocalEdgeRouter({
     const out = ctx.kgStore.resolveQuarantinedEpisode({
       episodeId: String(body.episodeId || ''),
       action,
+      endorsedBy: req.tenantUser?.userId || 'workspace_member',
+      endorsementId: String(body.endorsementId || ''),
     });
-    if (!out.ok) return res.status(404).json(out);
+    if (!out.ok) return res.status(out.tampered ? 409 : 404).json(out);
     if (action === 'approve' && out.summary) {
       const nextMem = ctx.kgStore.projectMemorySummary({
         existingMemory: ctx.getMeta('projectMemory', ''),

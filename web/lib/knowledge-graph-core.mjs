@@ -7,6 +7,16 @@
 import { assessMemoryPoisoningRisk } from './security-core.mjs';
 import { makeThreadUid } from './project-core.mjs';
 import {
+  LIBOS_GENESIS_EVIDENCE_HASH,
+  bindMemoryProvenanceSync,
+  compareTrustRoles,
+  endorseLibOsArtifact,
+  isPrivilegedTrustRole,
+  normalizeArtifactProvenanceRecord,
+  normalizeTrustRole,
+  verifyArtifactProvenanceSync,
+} from './agent-libos-core.mjs';
+import {
   RABITQ_ROT_SEED,
   SEARCH_STOPWORDS,
   SYNONYMS,
@@ -327,7 +337,7 @@ export function normalizeKgEpisode(raw = {}, nowMs = Date.now()) {
   const title = cleanText(src.title || '', 120);
   const summary = cleanText(src.summary || src.text || '', 360);
   if (summary.length < 4) return null;
-  const taintStatus = src.taintStatus === 'quarantined' ? 'quarantined' : 'approved';
+  const occurredAtMs = Math.max(0, Number(src.occurredAtMs) || nowMs);
   const entityKeys = Array.isArray(src.entityKeys)
     ? Array.from(new Set(src.entityKeys.map(k => String(k || '').trim().slice(0, 96)).filter(Boolean))).slice(0, 12)
     : [];
@@ -335,6 +345,55 @@ export function normalizeKgEpisode(raw = {}, nowMs = Date.now()) {
   const salience = Number.isFinite(salienceRaw) ? Number(Math.max(0.1, Math.min(1.0, salienceRaw)).toFixed(3)) : 0.7;
   const sourceRef = cleanText(src.sourceRef || '', 120);
   const contentHash = String(src.contentHash || createKgHash(`${sourceKind}:${sourceRef}:${summary.toLowerCase()}`)).slice(0, 64);
+  const id = String(src.id || src.episodeId || `ep-${contentHash.slice(-10)}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+
+  const isExternalUntrustedSource = sourceKind === 'gmail_alert' || sourceKind === 'webhook_event' || sourceKind === 'browser_session';
+  const authorRole = normalizeTrustRole(
+    src.authorRole || (isExternalUntrustedSource ? 'external_untrusted' : 'worker'),
+    isExternalUntrustedSource ? 'external_untrusted' : 'worker'
+  );
+  const selfAuthored = src.selfAuthored === false ? false : true;
+  const claimedTrustRole = src.claimedTrustRole || src.trustRole || '';
+  const initialQuarantined = src.taintStatus === 'quarantined';
+  const stepEvidenceHash = String(src.stepEvidenceHash || src.evidenceHash || '').trim();
+  const runId = String(src.runId || src.authoredByRunId || '').trim().slice(0, 120);
+  const stepSeq = Math.max(0, Number.parseInt(String(src.stepSeq ?? src.authoredByStepSeq ?? 0), 10) || 0);
+
+  const existingProv = src.provenanceRecord && typeof src.provenanceRecord === 'object'
+    ? normalizeArtifactProvenanceRecord(src.provenanceRecord)
+    : null;
+  const provenanceRecord = existingProv || bindMemoryProvenanceSync({
+    memoryKind: 'kg_episode',
+    memoryKey: id,
+    summary,
+    runId,
+    stepSeq,
+    toolName: src.toolName || `kg_ingest:${sourceKind}`,
+    authorRole,
+    claimedTrustRole,
+    selfAuthored,
+    tainted: initialQuarantined,
+    taintReason: cleanText(src.taintedReason || '', 180),
+    parentEvidenceHash: src.parentEvidenceHash || LIBOS_GENESIS_EVIDENCE_HASH,
+    stepEvidenceHash,
+    endorsed: Boolean(src.endorsed && src.endorsedBy),
+    endorsementId: String(src.endorsementId || '').trim(),
+    endorsedBy: String(src.endorsedBy || '').trim(),
+    endorsedAt: String(src.endorsedAt || '').trim(),
+    createdAt: String(src.createdAt || new Date(occurredAtMs).toISOString()),
+  });
+
+  const escalationAttempted = Boolean(
+    provenanceRecord.privilegeEscalationAttempted ||
+    (selfAuthored && !provenanceRecord.endorsed && claimedTrustRole && isPrivilegedTrustRole(claimedTrustRole))
+  );
+
+  const taintStatus = (initialQuarantined || escalationAttempted) ? 'quarantined' : 'approved';
+  const baseReason = cleanText(src.taintedReason || '', 180);
+  const escalationReason = escalationAttempted
+    ? `Agent libOS anti-escalation: self-authored episode cannot claim privileged role "${normalizeTrustRole(claimedTrustRole, 'standard_memory')}" without endorsement.`
+    : '';
+  const taintedReason = [baseReason, escalationReason].filter(Boolean).join('; ').slice(0, 180);
 
   const rawDenseVec = src.vec || src.embedding || null;
   let vecB1 = typeof src.vecB1 === 'string' ? src.vecB1 : '';
@@ -363,7 +422,7 @@ export function normalizeKgEpisode(raw = {}, nowMs = Date.now()) {
   }
 
   return {
-    id: String(src.id || src.episodeId || `ep-${contentHash.slice(-10)}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
+    id,
     contentHash,
     sourceKind,
     sourceRef,
@@ -372,8 +431,21 @@ export function normalizeKgEpisode(raw = {}, nowMs = Date.now()) {
     entityKeys,
     salience,
     taintStatus,
-    taintedReason: cleanText(src.taintedReason || '', 180),
-    occurredAtMs: Math.max(0, Number(src.occurredAtMs) || nowMs),
+    taintedReason,
+    occurredAtMs,
+    authoredByRunId: provenanceRecord.runId,
+    authoredByStepSeq: provenanceRecord.stepSeq,
+    authorRole: provenanceRecord.authorRole,
+    trustRole: provenanceRecord.trustRole,
+    maxTrustRole: provenanceRecord.maxTrustRole,
+    selfAuthored: provenanceRecord.selfAuthored,
+    provenanceHash: provenanceRecord.provenanceHash,
+    stepEvidenceHash: provenanceRecord.stepEvidenceHash,
+    evidenceHash: provenanceRecord.stepEvidenceHash,
+    endorsed: provenanceRecord.endorsed,
+    endorsedBy: provenanceRecord.endorsedBy,
+    endorsedAt: provenanceRecord.endorsedAt,
+    provenanceRecord,
     vecB1,
     vecI8,
     vecScale,
@@ -394,6 +466,12 @@ export function extractGraphUpdatesFromChatTurn({
   trackTags = [],
   tainted = false,
   taintedReason = '',
+  runId = '',
+  stepSeq = 0,
+  authorRole = 'worker',
+  claimedTrustRole = '',
+  stepEvidenceHash = '',
+  selfAuthored = true,
   nowMs = Date.now(),
 } = {}) {
   const entities = [];
@@ -403,6 +481,14 @@ export function extractGraphUpdatesFromChatTurn({
   const threadId = String(thread?.id || '').slice(0, 80);
   const threadTitle = cleanText(thread?.title || 'Study Thread', 96);
   const topicScope = cleanText(thread?.topicScope || '', 80);
+  const provMeta = {
+    runId,
+    stepSeq,
+    authorRole,
+    claimedTrustRole,
+    stepEvidenceHash,
+    selfAuthored,
+  };
 
   let scopeEntity = null;
   if (topicScope && topicScope.toLowerCase() !== 'general') {
@@ -433,6 +519,7 @@ export function extractGraphUpdatesFromChatTurn({
       if (edge) edges.push(edge);
     }
     const ep = normalizeKgEpisode({
+      ...provMeta,
       sourceKind: 'tracker',
       sourceRef: threadId,
       title: `Track: ${subj || topic || 'Study Gap'}`,
@@ -450,6 +537,7 @@ export function extractGraphUpdatesFromChatTurn({
     if (clean.length < 4) continue;
     const guard = assessMemoryPoisoningRisk(clean, { tainted });
     const ep = normalizeKgEpisode({
+      ...provMeta,
       sourceKind: 'chat',
       sourceRef: threadId,
       title: threadTitle,
@@ -468,6 +556,7 @@ export function extractGraphUpdatesFromChatTurn({
     const summary = `Thread "${threadTitle}": ${cleanText(userText, 100)} -> ${cleanText(assistantText, 160)}`;
     const guard = assessMemoryPoisoningRisk(summary, { tainted });
     const ep = normalizeKgEpisode({
+      ...provMeta,
       sourceKind: 'chat',
       sourceRef: threadId,
       title: threadTitle,
@@ -589,6 +678,12 @@ export function extractGraphUpdatesFromIngestedEvent({
   tier1Entities = [],
   tainted = false,
   taintedReason = '',
+  runId = '',
+  stepSeq = 0,
+  authorRole = '',
+  claimedTrustRole = '',
+  stepEvidenceHash = '',
+  selfAuthored = true,
   nowMs = Date.now(),
 } = {}) {
   const entities = [];
@@ -649,6 +744,12 @@ export function extractGraphUpdatesFromIngestedEvent({
     salience: ev.urgency === 'urgent' ? 0.92 : ev.urgency === 'high' ? 0.82 : 0.66,
     taintStatus: guard.quarantine ? 'quarantined' : 'approved',
     taintedReason: guard.quarantine ? (guard.reasons.join('; ') || taintedReason || `Inbound ${sourceKind} payload`) : '',
+    runId,
+    stepSeq,
+    authorRole: authorRole || (isExternalUntrusted ? 'external_untrusted' : 'autonomous_routine'),
+    claimedTrustRole,
+    stepEvidenceHash,
+    selfAuthored,
     occurredAtMs: Number(ev.ingestedAtMs) || nowMs,
   }, nowMs);
   if (ep) episodes.push(ep);
@@ -775,10 +876,85 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
   let tigerReady = false;
   const tigerIndex = new TigerTemporalGraphIndex();
 
+  const verifyKgEpisodeRowProvenance = (row = {}) => {
+    const rawJson = String(row?.provenance_json || '').trim();
+    const rawHash = String(row?.provenance_hash || '').trim();
+    const selfAuthored = Number(row?.self_authored ?? 1) !== 0;
+    const endorsed = Boolean(row?.endorsed_by);
+    const trustRole = normalizeTrustRole(row?.trust_role || 'standard_memory', 'standard_memory');
+
+    if (!rawHash && (!rawJson || rawJson === '{}')) {
+      if (selfAuthored && !endorsed && isPrivilegedTrustRole(trustRole)) {
+        return {
+          ok: false,
+          tampered: false,
+          privilegeEscalationDetected: true,
+          legacy: true,
+          reason: `Legacy self-authored episode "${row.episode_id}" illegally holds privileged role "${trustRole}".`,
+        };
+      }
+      return { ok: true, tampered: false, privilegeEscalationDetected: false, legacy: true, reason: '' };
+    }
+
+    let parsed = null;
+    try { parsed = rawJson ? JSON.parse(rawJson) : null; } catch { parsed = null; }
+    const norm = normalizeArtifactProvenanceRecord(parsed);
+    if (!norm) {
+      return {
+        ok: false,
+        tampered: true,
+        privilegeEscalationDetected: false,
+        legacy: false,
+        reason: `Corrupt or missing provenance JSON for episode "${row.episode_id}".`,
+      };
+    }
+
+    const ver = verifyArtifactProvenanceSync(norm, {
+      actualContent: String(row.summary || ''),
+      claimedTrustRole: trustRole,
+    });
+    if (!ver.ok) return { ...ver, legacy: false };
+
+    if (rawHash && norm.provenanceHash !== rawHash) {
+      return {
+        ok: false,
+        tampered: true,
+        privilegeEscalationDetected: false,
+        legacy: false,
+        reason: `Episode "${row.episode_id}" provenance_hash mismatch against signed record.`,
+      };
+    }
+    const rowEvHash = String(row?.evidence_hash || '').trim();
+    if (rowEvHash && norm.stepEvidenceHash !== rowEvHash) {
+      return {
+        ok: false,
+        tampered: true,
+        privilegeEscalationDetected: false,
+        legacy: false,
+        reason: `Episode "${row.episode_id}" step evidence hash mismatch.`,
+      };
+    }
+    if (trustRole !== norm.trustRole || selfAuthored !== Boolean(norm.selfAuthored)) {
+      return {
+        ok: false,
+        tampered: true,
+        privilegeEscalationDetected: compareTrustRoles(trustRole, norm.trustRole) > 0,
+        legacy: false,
+        reason: `Episode "${row.episode_id}" trust_role column does not match signed provenance record.`,
+      };
+    }
+    return { ...ver, legacy: false };
+  };
+
   const rowToTigerNode = (r) => {
     let entityKeys = [];
     try { entityKeys = JSON.parse(r.entity_keys_json || '[]'); } catch {}
     const occurredAtMs = Math.max(0, Number(r.occurred_at_ms) || 0);
+    const ver = verifyKgEpisodeRowProvenance(r);
+    const effectiveTaint = (!ver.ok || r.taint_status === 'quarantined') ? 'quarantined' : 'approved';
+    const effectiveReason = !ver.ok
+      ? [r.tainted_reason, ver.reason].filter(Boolean).join('; ').slice(0, 180)
+      : (r.tainted_reason || '');
     return {
       id: r.episode_id,
       sourceKind: r.source_kind,
@@ -787,11 +963,20 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
       summary: r.summary || '',
       entityKeys,
       salience: Number(r.salience || 0.7),
-      taintStatus: r.taint_status || 'approved',
-      taintedReason: r.tainted_reason || '',
+      taintStatus: effectiveTaint,
+      taintedReason: effectiveReason,
       occurredAtMs,
       validFromMs: occurredAtMs,
       validToMs: null,
+      authoredByRunId: r.authored_by_run_id || '',
+      authoredByStepSeq: Number(r.authored_by_step_seq || 0),
+      authorRole: r.author_role || 'worker',
+      trustRole: r.trust_role || 'standard_memory',
+      maxTrustRole: r.max_trust_role || 'standard_memory',
+      selfAuthored: Number(r.self_authored ?? 1) !== 0,
+      provenanceHash: r.provenance_hash || '',
+      evidenceHash: r.evidence_hash || '',
+      provenanceVerified: Boolean(ver.ok),
       vecKind: r.vec_kind === 'dense' ? 'dense' : 'local',
       vecDim: Number(r.vec_dim || KG_EPISODE_VEC_DIM) || KG_EPISODE_VEC_DIM,
       b1Words: r.vec_b1 ? decodeBinarySignWords(r.vec_b1) : null,
@@ -926,6 +1111,17 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
         taint_status TEXT NOT NULL DEFAULT 'approved',
         tainted_reason TEXT NOT NULL DEFAULT '',
         occurred_at_ms INTEGER NOT NULL,
+        authored_by_run_id TEXT NOT NULL DEFAULT '',
+        authored_by_step_seq INTEGER NOT NULL DEFAULT 0,
+        author_role TEXT NOT NULL DEFAULT 'worker',
+        trust_role TEXT NOT NULL DEFAULT 'standard_memory',
+        max_trust_role TEXT NOT NULL DEFAULT 'standard_memory',
+        self_authored INTEGER NOT NULL DEFAULT 1,
+        provenance_hash TEXT NOT NULL DEFAULT '',
+        evidence_hash TEXT NOT NULL DEFAULT '',
+        endorsed_by TEXT NOT NULL DEFAULT '',
+        endorsed_at TEXT NOT NULL DEFAULT '',
+        provenance_json TEXT NOT NULL DEFAULT '{}',
         vec_b1 TEXT NOT NULL DEFAULT '',
         vec_i8 TEXT NOT NULL DEFAULT '',
         vec_scale REAL NOT NULL DEFAULT 0,
@@ -969,6 +1165,17 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     };
 
     migrateTable('kg_episodes', [
+      ['authored_by_run_id', "ALTER TABLE kg_episodes ADD COLUMN authored_by_run_id TEXT NOT NULL DEFAULT ''"],
+      ['authored_by_step_seq', 'ALTER TABLE kg_episodes ADD COLUMN authored_by_step_seq INTEGER NOT NULL DEFAULT 0'],
+      ['author_role', "ALTER TABLE kg_episodes ADD COLUMN author_role TEXT NOT NULL DEFAULT 'worker'"],
+      ['trust_role', "ALTER TABLE kg_episodes ADD COLUMN trust_role TEXT NOT NULL DEFAULT 'standard_memory'"],
+      ['max_trust_role', "ALTER TABLE kg_episodes ADD COLUMN max_trust_role TEXT NOT NULL DEFAULT 'standard_memory'"],
+      ['self_authored', 'ALTER TABLE kg_episodes ADD COLUMN self_authored INTEGER NOT NULL DEFAULT 1'],
+      ['provenance_hash', "ALTER TABLE kg_episodes ADD COLUMN provenance_hash TEXT NOT NULL DEFAULT ''"],
+      ['evidence_hash', "ALTER TABLE kg_episodes ADD COLUMN evidence_hash TEXT NOT NULL DEFAULT ''"],
+      ['endorsed_by', "ALTER TABLE kg_episodes ADD COLUMN endorsed_by TEXT NOT NULL DEFAULT ''"],
+      ['endorsed_at', "ALTER TABLE kg_episodes ADD COLUMN endorsed_at TEXT NOT NULL DEFAULT ''"],
+      ['provenance_json', "ALTER TABLE kg_episodes ADD COLUMN provenance_json TEXT NOT NULL DEFAULT '{}'"],
       ['vec_b1', "ALTER TABLE kg_episodes ADD COLUMN vec_b1 TEXT NOT NULL DEFAULT ''"],
       ['vec_i8', "ALTER TABLE kg_episodes ADD COLUMN vec_i8 TEXT NOT NULL DEFAULT ''"],
       ['vec_scale', 'ALTER TABLE kg_episodes ADD COLUMN vec_scale REAL NOT NULL DEFAULT 0'],
@@ -1149,13 +1356,24 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     return { changed, isNew, changedFields, prevDigest, nextDigest };
   };
 
-  const upsertGraphUpdates = ({ entities = [], edges = [], episodes = [], nowMs = Date.now() } = {}) => {
+  const upsertGraphUpdates = ({
+    entities = [],
+    edges = [],
+    episodes = [],
+    runId = '',
+    stepSeq = 0,
+    authorRole = '',
+    stepEvidenceHash = '',
+    selfAuthored = undefined,
+    nowMs = Date.now(),
+  } = {}) => {
     ensureSchema();
     return runKgMutationTx(() => {
       let entityUpserts = 0;
       let edgeUpserts = 0;
       let episodeUpserts = 0;
       let quarantinedAdded = 0;
+      let escalationBlockedCount = 0;
       const touchedEpisodeIds = [];
 
     for (const rawEnt of Array.isArray(entities) ? entities : []) {
@@ -1409,9 +1627,23 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     }
 
     for (const rawEp of Array.isArray(episodes) ? episodes : []) {
-      const ep = normalizeKgEpisode(rawEp, nowMs);
+      const mergedEpInput = rawEp && typeof rawEp === 'object'
+        ? {
+            ...rawEp,
+            ...(runId && !rawEp.runId && !rawEp.authoredByRunId ? { runId } : {}),
+            ...(stepSeq && !rawEp.stepSeq && !rawEp.authoredByStepSeq ? { stepSeq } : {}),
+            ...(authorRole && !rawEp.authorRole ? { authorRole } : {}),
+            ...(stepEvidenceHash && !rawEp.stepEvidenceHash && !rawEp.evidenceHash ? { stepEvidenceHash } : {}),
+            ...(selfAuthored !== undefined && rawEp.selfAuthored === undefined ? { selfAuthored } : {}),
+          }
+        : rawEp;
+      const ep = normalizeKgEpisode(mergedEpInput, nowMs);
       if (!ep) continue;
-      const existing = sql.get('SELECT episode_id, taint_status, vec_kind, vec_b1 FROM kg_episodes WHERE content_hash = ?', ep.contentHash);
+      if (ep.provenanceRecord?.privilegeEscalationAttempted) escalationBlockedCount += 1;
+      const existing = sql.get(
+        'SELECT episode_id, taint_status, tainted_reason, max_trust_role, vec_kind, vec_b1 FROM kg_episodes WHERE content_hash = ?',
+        ep.contentHash
+      );
       if (existing) {
         const upgradeVec = Boolean(
           ep.vecB1 && ep.vecI8 && (
@@ -1419,11 +1651,20 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
             (ep.vecKind === 'dense' && existing.vec_kind !== 'dense')
           )
         );
+        // Sticky quarantine & trust-role confinement: never clear quarantine or raise trust above existing max_trust_role on duplicate write
+        const nextTaintStatus = (existing.taint_status === 'quarantined' || ep.taintStatus === 'quarantined')
+          ? 'quarantined'
+          : 'approved';
+        const nextTaintedReason = nextTaintStatus === 'quarantined'
+          ? (existing.tainted_reason || ep.taintedReason || 'Quarantined by Agent libOS policy')
+          : '';
         if (upgradeVec) {
           sql.run(
-            'UPDATE kg_episodes SET occurred_at_ms = ?, salience = MAX(salience, ?), vec_b1 = ?, vec_i8 = ?, vec_scale = ?, vec_kind = ?, vec_dim = ? WHERE episode_id = ?',
+            'UPDATE kg_episodes SET occurred_at_ms = ?, salience = MAX(salience, ?), taint_status = ?, tainted_reason = ?, vec_b1 = ?, vec_i8 = ?, vec_scale = ?, vec_kind = ?, vec_dim = ? WHERE episode_id = ?',
             ep.occurredAtMs,
             ep.salience,
+            nextTaintStatus,
+            nextTaintedReason,
             ep.vecB1,
             ep.vecI8,
             ep.vecScale,
@@ -1432,7 +1673,14 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
             existing.episode_id
           );
         } else {
-          sql.run('UPDATE kg_episodes SET occurred_at_ms = ?, salience = MAX(salience, ?) WHERE episode_id = ?', ep.occurredAtMs, ep.salience, existing.episode_id);
+          sql.run(
+            'UPDATE kg_episodes SET occurred_at_ms = ?, salience = MAX(salience, ?), taint_status = ?, tainted_reason = ? WHERE episode_id = ?',
+            ep.occurredAtMs,
+            ep.salience,
+            nextTaintStatus,
+            nextTaintedReason,
+            existing.episode_id
+          );
         }
         touchedEpisodeIds.push(existing.episode_id);
         continue;
@@ -1442,8 +1690,10 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
         `INSERT INTO kg_episodes (
           episode_id, content_hash, source_kind, source_ref, title, summary,
           entity_keys_json, salience, taint_status, tainted_reason, occurred_at_ms,
+          authored_by_run_id, authored_by_step_seq, author_role, trust_role, max_trust_role,
+          self_authored, provenance_hash, evidence_hash, endorsed_by, endorsed_at, provenance_json,
           vec_b1, vec_i8, vec_scale, vec_kind, vec_dim
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         ep.contentHash,
         ep.sourceKind,
@@ -1455,6 +1705,17 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
         ep.taintStatus,
         ep.taintedReason,
         ep.occurredAtMs,
+        ep.authoredByRunId,
+        ep.authoredByStepSeq,
+        ep.authorRole,
+        ep.trustRole,
+        ep.maxTrustRole,
+        ep.selfAuthored ? 1 : 0,
+        ep.provenanceHash,
+        ep.evidenceHash,
+        ep.endorsedBy,
+        ep.endorsedAt,
+        JSON.stringify(ep.provenanceRecord || {}),
         ep.vecB1,
         ep.vecI8,
         ep.vecScale,
@@ -1481,7 +1742,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
         ? bumpSnapshotSeq(nowMs)
         : getSnapshotSeq();
 
-      return { entityUpserts, edgeUpserts, episodeUpserts, quarantinedAdded, snapshotSeq };
+      return { entityUpserts, edgeUpserts, episodeUpserts, quarantinedAdded, escalationBlockedCount, snapshotSeq };
     });
   };
 
@@ -1843,6 +2104,8 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
 
       scoredEpisodes = rawEpisodes
         .map(r => {
+          const provCheck = verifyKgEpisodeRowProvenance(r);
+          if (!provCheck.ok && !includeQuarantined) return null;
           let entityKeys = [];
           try { entityKeys = JSON.parse(r.entity_keys_json || '[]'); } catch {}
           const hay = `${r.title} ${r.summary} ${entityKeys.join(' ')}`.toLowerCase();
@@ -1889,15 +2152,27 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
             summary: r.summary,
             entityKeys,
             salience: Number(r.salience),
-            taintStatus: r.taint_status,
-            taintedReason: r.tainted_reason,
+            taintStatus: !provCheck.ok ? 'quarantined' : r.taint_status,
+            taintedReason: !provCheck.ok
+              ? [r.tainted_reason, provCheck.reason].filter(Boolean).join('; ')
+              : r.tainted_reason,
             occurredAtMs: Number(r.occurred_at_ms),
+            authoredByRunId: r.authored_by_run_id || '',
+            authoredByStepSeq: Number(r.authored_by_step_seq || 0),
+            authorRole: r.author_role || 'worker',
+            trustRole: r.trust_role || 'standard_memory',
+            maxTrustRole: r.max_trust_role || 'standard_memory',
+            selfAuthored: Number(r.self_authored ?? 1) !== 0,
+            provenanceHash: r.provenance_hash || '',
+            evidenceHash: r.evidence_hash || '',
+            provenanceVerified: Boolean(provCheck.ok),
             vecKind: rowKind,
             b1Score: Number(b1Score.toFixed(4)),
             vecScore: Number(vecScore.toFixed(4)),
             score,
           };
         })
+        .filter(Boolean)
         .sort((a, b) => b.score - a.score || b.occurredAtMs - a.occurredAtMs)
         .slice(0, limitEpisodes);
 
@@ -2235,6 +2510,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
       .map(ep => {
         let entityKeys = [];
         try { entityKeys = JSON.parse(ep.entity_keys_json || '[]'); } catch {}
+        const provCheck = verifyKgEpisodeRowProvenance(ep);
         return {
           id: ep.episode_id,
           sourceKind: ep.source_kind,
@@ -2243,9 +2519,22 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
           summary: ep.summary,
           entityKeys,
           salience: Number(ep.salience),
-          taintStatus: ep.taint_status,
-          taintedReason: ep.tainted_reason,
+          taintStatus: !provCheck.ok ? 'quarantined' : ep.taint_status,
+          taintedReason: !provCheck.ok
+            ? [ep.tainted_reason, provCheck.reason].filter(Boolean).join('; ')
+            : ep.tainted_reason,
           occurredAtMs: Number(ep.occurred_at_ms),
+          authoredByRunId: ep.authored_by_run_id || '',
+          authoredByStepSeq: Number(ep.authored_by_step_seq || 0),
+          authorRole: ep.author_role || 'worker',
+          trustRole: ep.trust_role || 'standard_memory',
+          maxTrustRole: ep.max_trust_role || 'standard_memory',
+          selfAuthored: Number(ep.self_authored ?? 1) !== 0,
+          provenanceHash: ep.provenance_hash || '',
+          evidenceHash: ep.evidence_hash || '',
+          endorsedBy: ep.endorsed_by || '',
+          endorsedAt: ep.endorsed_at || '',
+          provenanceVerified: Boolean(provCheck.ok),
           vecKind: ep.vec_kind || 'local',
         };
       });
@@ -2328,7 +2617,12 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
     };
   };
 
-  const resolveQuarantinedEpisode = ({ episodeId = '', action = 'approve' } = {}) => {
+  const resolveQuarantinedEpisode = ({
+    episodeId = '',
+    action = 'approve',
+    endorsedBy = '',
+    endorsementId = '',
+  } = {}) => {
     ensureSchema();
     const id = String(episodeId || '').trim();
     if (!id) return { ok: false, error: 'episodeId is required' };
@@ -2345,7 +2639,62 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
         const snapshotSeq = bumpSnapshotSeq();
         return { ok: true, action: 'discard', episodeId: id, snapshotSeq };
       }
-      sql.run("UPDATE kg_episodes SET taint_status = 'approved', tainted_reason = '' WHERE episode_id = ?", id);
+
+      const preCheck = verifyKgEpisodeRowProvenance(existing);
+      if (preCheck.tampered) {
+        return {
+          ok: false,
+          tampered: true,
+          error: preCheck.reason || 'Episode content or provenance hash was tampered; refusing endorsement.',
+        };
+      }
+
+      let baseRecord = null;
+      try {
+        baseRecord = existing.provenance_json && existing.provenance_json !== '{}'
+          ? normalizeArtifactProvenanceRecord(JSON.parse(existing.provenance_json))
+          : null;
+      } catch {
+        baseRecord = null;
+      }
+      if (!baseRecord) {
+        baseRecord = bindMemoryProvenanceSync({
+          memoryKind: 'kg_episode',
+          memoryKey: existing.episode_id,
+          summary: existing.summary || '',
+          runId: existing.authored_by_run_id || '',
+          stepSeq: Number(existing.authored_by_step_seq || 0),
+          authorRole: existing.author_role || 'worker',
+          selfAuthored: Number(existing.self_authored ?? 1) !== 0,
+          tainted: existing.taint_status === 'quarantined',
+          stepEvidenceHash: existing.evidence_hash || '',
+        });
+      }
+
+      const { provenance: endorsedRec } = endorseLibOsArtifact(baseRecord, {
+        endorsementId: endorsementId || `kg_endorse_${id}_${Date.now().toString(36)}`,
+        endorsedBy: endorsedBy || 'workspace_member',
+      });
+
+      sql.run(
+        `UPDATE kg_episodes
+         SET taint_status = 'approved',
+             tainted_reason = '',
+             trust_role = ?,
+             max_trust_role = ?,
+             endorsed_by = ?,
+             endorsed_at = ?,
+             provenance_hash = ?,
+             provenance_json = ?
+         WHERE episode_id = ?`,
+        endorsedRec.trustRole,
+        endorsedRec.maxTrustRole,
+        endorsedRec.endorsedBy,
+        endorsedRec.endorsedAt,
+        endorsedRec.provenanceHash,
+        JSON.stringify(endorsedRec),
+        id
+      );
       if (tigerReady) {
         const updated = sql.get('SELECT * FROM kg_episodes WHERE episode_id = ?', id);
         if (updated) {
@@ -2358,9 +2707,25 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
         ok: true,
         action: 'approve',
         episodeId: id,
+        taintStatus: 'approved',
         summary: existing.summary,
         sourceKind: existing.source_kind,
+        trustRole: endorsedRec.trustRole,
+        provenanceHash: endorsedRec.provenanceHash,
+        endorsed: true,
+        endorsedBy: endorsedRec.endorsedBy,
+        endorsedAt: endorsedRec.endorsedAt,
         snapshotSeq,
+        episode: {
+          id,
+          episodeId: id,
+          taintStatus: 'approved',
+          trustRole: endorsedRec.trustRole,
+          provenanceHash: endorsedRec.provenanceHash,
+          endorsed: true,
+          endorsedBy: endorsedRec.endorsedBy,
+          endorsedAt: endorsedRec.endorsedAt,
+        },
       };
     });
   };
@@ -2375,10 +2740,11 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid } = {})
         .filter(l => l.trim().length > 0);
       const seen = new Set(manualLines.map(l => l.replace(/^[-*•]\s*/, '').trim().toLowerCase()));
       const approvedEpisodes = sql.all(
-        "SELECT source_kind, summary FROM kg_episodes WHERE taint_status = 'approved' ORDER BY salience DESC, occurred_at_ms DESC LIMIT 25"
+        "SELECT * FROM kg_episodes WHERE taint_status = 'approved' ORDER BY salience DESC, occurred_at_ms DESC LIMIT 40"
       );
       const out = [...manualLines];
       for (const ep of approvedEpisodes) {
+        if (!verifyKgEpisodeRowProvenance(ep).ok) continue;
         const line = `[${ep.source_kind}] ${ep.summary}`.replace(/\s+/g, ' ').trim();
         const norm = line.toLowerCase();
         if (!line || seen.has(norm)) continue;

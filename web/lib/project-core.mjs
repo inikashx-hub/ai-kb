@@ -22,6 +22,14 @@ import {
   hydrateRopeFromSnapshot,
   sliceRope,
 } from "./hashrope-core.mjs";
+import {
+  LIBOS_GENESIS_EVIDENCE_HASH,
+  bindMemoryProvenanceSync,
+  endorseLibOsArtifact,
+  isPrivilegedTrustRole,
+  normalizeTrustRole,
+  verifyArtifactProvenanceSync,
+} from "./agent-libos-core.mjs";
 
 export const DEFAULT_MENTOR_FALLBACK = `# Banking Exam Mentor Profile (SBI PO 2027)
 1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
@@ -830,8 +838,17 @@ export function normalizeMemoryEntries(entries = [], maxEntries = 80) {
     const key = `${status}:${text.toLowerCase()}`;
     if (seenKey.has(key)) continue;
     seenKey.add(key);
+    const id = String(raw.id || makeThreadUid("mem")).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48) || makeThreadUid("mem");
+    const authorRole = normalizeTrustRole(raw.authorRole || raw.sourceRole || "worker", "worker");
+    const selfAuthored = raw.selfAuthored !== false;
+    const endorsed = Boolean(raw.endorsed || raw.endorsedBy);
+    const maxTrustRole = normalizeTrustRole(
+      raw.maxTrustRole || (raw.taintedByExternalTool || authorRole === "external_untrusted" ? (endorsed ? "user_endorsed" : "external_untrusted") : (endorsed ? "user_endorsed" : "self_authored")),
+      "self_authored"
+    );
+    const trustRole = normalizeTrustRole(raw.trustRole || maxTrustRole, maxTrustRole);
     out.push({
-      id: String(raw.id || makeThreadUid("mem")).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48) || makeThreadUid("mem"),
+      id,
       text,
       sourceThreadId: String(raw.sourceThreadId || "").slice(0, 80),
       sourceTitle: String(raw.sourceTitle || "").slice(0, 96),
@@ -839,6 +856,18 @@ export function normalizeMemoryEntries(entries = [], maxEntries = 80) {
       taintedByExternalTool: Boolean(raw.taintedByExternalTool),
       taintedReason: String(raw.taintedReason || "").replace(/[<>]/g, "").slice(0, 180),
       status,
+      runId: String(raw.runId || "").slice(0, 64),
+      stepSeq: Math.max(0, Number.parseInt(String(raw.stepSeq ?? 0), 10) || 0),
+      authorRole,
+      trustRole,
+      maxTrustRole,
+      selfAuthored,
+      parentEvidenceHash: String(raw.parentEvidenceHash || LIBOS_GENESIS_EVIDENCE_HASH).slice(0, 64),
+      evidenceHash: String(raw.evidenceHash || "").slice(0, 64),
+      provenanceHash: String(raw.provenanceHash || "").slice(0, 64),
+      endorsed,
+      endorsedBy: String(raw.endorsedBy || "").slice(0, 64),
+      endorsedAt: String(raw.endorsedAt || "").slice(0, 48),
       createdAt: String(raw.createdAt || new Date().toISOString()),
     });
     if (out.length >= maxEntries) break;
@@ -855,6 +884,13 @@ export function recordMemoryNotesWithProvenance({
   sourceRole = "worker",
   tainted = false,
   taintedReason = "",
+  runId = "",
+  stepSeq = 0,
+  round = 0,
+  claimedTrustRole = "",
+  parentEvidenceHash = LIBOS_GENESIS_EVIDENCE_HASH,
+  stepEvidenceHash = "",
+  endorsedBy = "",
   nowIso = new Date().toISOString(),
 } = {}) {
   const entries = normalizeMemoryEntries(existingEntries, 80);
@@ -877,25 +913,62 @@ export function recordMemoryNotesWithProvenance({
     const norm = clean.toLowerCase();
     if (approvedSet.has(norm) || pendingSet.has(norm)) continue;
     const memGuard = assessMemoryPoisoningRisk(clean, { existingMemory, tainted });
-    if (memGuard.quarantine) {
+    const entryId = makeThreadUid("mem");
+    const preEscalation = Boolean(claimedTrustRole && isPrivilegedTrustRole(claimedTrustRole) && !endorsedBy);
+    const computedTaintReason = preEscalation
+      ? `Agent libOS: self-authored memory attempted privileged role "${claimedTrustRole}" without endorsement`
+      : (taintedReason || memGuard.reasons.join("; ") || (tainted ? "Turn ingested external web/connector data" : ""));
+    const isEntryTainted = Boolean(tainted || memGuard.riskScore >= 2);
+    const prov = bindMemoryProvenanceSync({
+      memoryKind: "memory_note",
+      memoryKey: entryId,
+      summary: clean,
+      runId,
+      stepSeq,
+      round,
+      toolName: "update_project_memory",
+      authorRole: sourceRole || "worker",
+      claimedTrustRole,
+      selfAuthored: true,
+      tainted: isEntryTainted,
+      taintReason: computedTaintReason,
+      parentEvidenceHash,
+      stepEvidenceHash,
+      endorsed: Boolean(endorsedBy),
+      endorsedBy,
+      createdAt: nowIso,
+    });
+    const escalationBlocked = Boolean(prov.escalationAttempted || preEscalation);
+    if (memGuard.quarantine || escalationBlocked) {
       pendingSet.add(norm);
-      const reasonStr = memGuard.reasons.length
-        ? memGuard.reasons.join("; ")
-        : (taintedReason || "Turn ingested external web/connector data");
       quarantinedNew.push({
-        id: makeThreadUid("mem"),
+        id: entryId,
         text: clean,
         sourceThreadId: String(sourceThreadId || "").slice(0, 80),
         sourceTitle: String(sourceTitle || "").slice(0, 96),
         sourceRole: String(sourceRole || "worker").slice(0, 24),
-        taintedByExternalTool: Boolean(tainted || memGuard.riskScore >= 2),
-        taintedReason: String(taintedReason || reasonStr).replace(/[<>]/g, "").slice(0, 180),
+        taintedByExternalTool: isEntryTainted,
+        taintedReason: prov.taintReason,
         status: "quarantined",
+        runId: prov.runId,
+        stepSeq: prov.stepSeq,
+        round: prov.round,
+        toolName: prov.toolName,
+        authorRole: prov.authorRole,
+        trustRole: prov.trustRole,
+        maxTrustRole: prov.maxTrustRole,
+        selfAuthored: prov.selfAuthored,
+        parentEvidenceHash: prov.parentEvidenceHash,
+        evidenceHash: prov.stepEvidenceHash,
+        provenanceHash: prov.provenanceHash,
+        endorsed: false,
+        endorsedBy: "",
+        endorsedAt: "",
         createdAt: nowIso,
       });
     } else {
       approvedSet.add(norm);
-      acceptedClean.push(clean);
+      acceptedClean.push({ entryId, clean, prov });
     }
   }
 
@@ -908,16 +981,28 @@ export function recordMemoryNotesWithProvenance({
     };
   }
 
-  const nextMemory = acceptedClean.length ? mergeProjectMemory(String(existingMemory || ""), acceptedClean) : String(existingMemory || "");
-  const approvedNew = acceptedClean.map(text => ({
-    id: makeThreadUid("mem"),
-    text,
+  const nextMemory = acceptedClean.length ? mergeProjectMemory(String(existingMemory || ""), acceptedClean.map(a => a.clean)) : String(existingMemory || "");
+  const approvedNew = acceptedClean.map(({ entryId, clean, prov }) => ({
+    id: entryId,
+    text: clean,
     sourceThreadId: String(sourceThreadId || "").slice(0, 80),
     sourceTitle: String(sourceTitle || "").slice(0, 96),
     sourceRole: String(sourceRole || "worker").slice(0, 24),
     taintedByExternalTool: false,
     taintedReason: "",
     status: "approved",
+    runId: prov.runId,
+    stepSeq: prov.stepSeq,
+    authorRole: prov.authorRole,
+    trustRole: prov.trustRole,
+    maxTrustRole: prov.maxTrustRole,
+    selfAuthored: prov.selfAuthored,
+    parentEvidenceHash: prov.parentEvidenceHash,
+    evidenceHash: prov.stepEvidenceHash,
+    provenanceHash: prov.provenanceHash,
+    endorsed: prov.endorsed,
+    endorsedBy: prov.endorsedBy,
+    endorsedAt: prov.endorsedAt,
     createdAt: nowIso,
   }));
 
@@ -935,6 +1020,9 @@ export function resolveQuarantinedMemoryEntry({
   existingEntries = [],
   entryId = "",
   action = "approve",
+  endorsedBy = "user_hitl",
+  endorsementId = "",
+  nowIso = new Date().toISOString(),
 } = {}) {
   const entries = normalizeMemoryEntries(existingEntries, 80);
   const idx = entries.findIndex(e => e.id === String(entryId || ""));
@@ -951,8 +1039,62 @@ export function resolveQuarantinedMemoryEntry({
   let nextEntries;
   let resolvedEntry;
   if (action === "approve") {
+    let endorsedFields = {};
+    if (target.provenanceHash) {
+      const baseRec = bindMemoryProvenanceSync({
+        memoryKind: "memory_note",
+        memoryKey: target.id,
+        summary: target.text,
+        runId: target.runId,
+        stepSeq: target.stepSeq,
+        round: Number(target.round || 0),
+        toolName: String(target.toolName || "update_project_memory"),
+        authorRole: target.authorRole,
+        selfAuthored: target.selfAuthored,
+        tainted: target.taintedByExternalTool,
+        taintReason: target.taintedReason,
+        parentEvidenceHash: target.parentEvidenceHash,
+        stepEvidenceHash: target.evidenceHash,
+        createdAt: target.createdAt,
+      });
+      const ver = verifyArtifactProvenanceSync({ ...baseRec, provenanceHash: target.provenanceHash }, { actualContent: target.text });
+      if (!ver.valid && ver.tampered) {
+        return {
+          ok: false,
+          tampered: true,
+          error: ver.reason,
+          projectMemory: String(existingMemory || ""),
+          memoryEntries: entries,
+          resolvedEntry: null,
+        };
+      }
+      const endRes = endorseLibOsArtifact({ ...baseRec, provenanceHash: target.provenanceHash }, {
+        endorsementId,
+        endorsedBy,
+        nowIso,
+        actualContent: target.text,
+      });
+      if (endRes.ok && endRes.provenance) {
+        endorsedFields = {
+          trustRole: endRes.provenance.trustRole,
+          maxTrustRole: endRes.provenance.maxTrustRole,
+          provenanceHash: endRes.provenance.provenanceHash,
+          endorsed: true,
+          endorsedBy: endRes.provenance.endorsedBy,
+          endorsedAt: endRes.provenance.endorsedAt,
+        };
+      }
+    } else {
+      endorsedFields = {
+        trustRole: "user_endorsed",
+        maxTrustRole: "user_endorsed",
+        endorsed: true,
+        endorsedBy: String(endorsedBy || "user_hitl").slice(0, 64),
+        endorsedAt: String(nowIso || new Date().toISOString()).slice(0, 48),
+      };
+    }
     nextMemory = mergeProjectMemory(nextMemory, [target.text]);
-    resolvedEntry = { ...target, status: "approved" };
+    resolvedEntry = { ...target, status: "approved", ...endorsedFields };
     nextEntries = entries.map((e, i) => (i === idx ? resolvedEntry : e));
   } else {
     resolvedEntry = { ...target, status: "discarded" };

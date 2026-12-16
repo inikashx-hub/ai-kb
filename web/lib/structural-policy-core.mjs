@@ -16,6 +16,7 @@ import {
 } from './security-core.mjs';
 import { evaluateIfcToolFlow } from './fides-ifc-core.mjs';
 import { evaluateProgentToolCall, normalizeProgentPolicy } from './progent-policy-core.mjs';
+import { evaluateLibOsOperationAdmission } from './agent-libos-core.mjs';
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -500,6 +501,14 @@ export function evaluateWorkspaceScriptAndExecGate({
   turnTainted = false,
   turnTaintReasons = [],
   targetFileContent = '',
+  workspaceProvenance = null,
+  targetArtifactProvenance = null,
+  targetContentsByPath = null,
+  currentRunId = '',
+  authorRole = 'worker',
+  claimedTrustRole = '',
+  evidenceChainEntries = null,
+  confirmed = false,
 } = {}) {
   const cleanTool = String(toolName || '').trim();
   const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
@@ -620,6 +629,56 @@ export function evaluateWorkspaceScriptAndExecGate({
     };
   }
 
+  // Agent libOS Plane 1: Provenance, Evidence Chain & Self-Authored Replay Anti-Escalation Gate
+  if (workspaceProvenance || targetArtifactProvenance || claimedTrustRole || (Array.isArray(evidenceChainEntries) && evidenceChainEntries.length > 0)) {
+    const contentsMap = targetContentsByPath && typeof targetContentsByPath === 'object'
+      ? { ...targetContentsByPath }
+      : {};
+    if (execTargetPaths.length === 1 && targetFileContent && contentsMap[execTargetPaths[0]] === undefined) {
+      contentsMap[execTargetPaths[0]] = targetFileContent;
+    }
+    const libosGate = evaluateLibOsOperationAdmission({
+      toolName: cleanTool,
+      args: safeArgs,
+      currentRunId,
+      authorRole,
+      claimedTrustRole,
+      workspaceProvenance,
+      targetArtifactProvenance,
+      targetContentsByPath: contentsMap,
+      evidenceChainEntries,
+      confirmed: Boolean(confirmed),
+    });
+    if (libosGate.decision === 'block') {
+      return {
+        decision: 'block',
+        requireHitl: false,
+        requiresPasskey: false,
+        requiresEndorsement: Boolean(libosGate.requiresEndorsement),
+        tampered: Boolean(libosGate.tampered),
+        privilegeEscalationDetected: Boolean(libosGate.privilegeEscalationDetected),
+        tainted: effectiveTainted,
+        forceOffline: true,
+        policy: libosGate.policy,
+        reason: libosGate.reason,
+        libosAdmission: libosGate,
+      };
+    }
+    if (libosGate.decision === 'require_hitl') {
+      return {
+        decision: 'require_hitl',
+        requireHitl: true,
+        requiresPasskey: Boolean(libosGate.requiresPasskey),
+        requiresEndorsement: Boolean(libosGate.requiresEndorsement),
+        tainted: effectiveTainted,
+        forceOffline: true,
+        policy: libosGate.policy,
+        reason: libosGate.reason,
+        libosAdmission: libosGate,
+      };
+    }
+  }
+
   if (cleanTool === 'vm_exec' || cleanTool === 'bash' || cleanTool === 'sandbox_run_python' || cleanTool === 'wasm_run_python' || cleanTool === 'wasm_run_js') {
     const cmd = String(safeArgs.command || '').trim().toLowerCase();
     const isCodeExec = cleanTool !== 'vm_exec' || cmd === 'python3' || cmd === 'node';
@@ -718,6 +777,25 @@ export async function evaluateStructuralApprovalPolicy({
   const progentViolation = progentVerdict?.policyViolated ? String(progentVerdict.violationKind || '') : '';
   const progentReauth = Boolean(progentVerdict?.policyViolated && progentVerdict?.requiresReauth);
 
+  const libosAdmission = (meta?.workspaceProvenance || meta?.targetArtifactProvenance || meta?.claimedTrustRole || meta?.evidenceChainEntries)
+    ? evaluateLibOsOperationAdmission({
+        toolName,
+        args,
+        currentRunId: String(meta?.runId || meta?.currentRunId || ''),
+        authorRole: String(meta?.authorRole || 'worker'),
+        claimedTrustRole: String(meta?.claimedTrustRole || ''),
+        workspaceProvenance: meta?.workspaceProvenance || null,
+        targetArtifactProvenance: meta?.targetArtifactProvenance || null,
+        targetContentsByPath: meta?.targetContentsByPath || null,
+        evidenceChainEntries: meta?.evidenceChainEntries || null,
+        confirmed: Boolean(meta?.confirmed),
+        ifcState: meta?.ifcState || null,
+        effectClasses: cap.effectClasses || [],
+        meta,
+      })
+    : null;
+  const libosRequiresEndorsement = Boolean(libosAdmission && !libosAdmission.allowed);
+
   const argDigestSha256 = await computeArgDigestSha256Async(toolName, args);
   const workspaceTaintDigest = getWorkspaceTaintDigest(workspaceTaint);
   const approvalBindingDigestSha256 = await computeApprovalBindingDigestAsync({
@@ -732,19 +810,22 @@ export async function evaluateStructuralApprovalPolicy({
     varDigests: cap.varDigests || [],
     ifcLabel: cap.ifcLabel,
     ifcDecision: cap.ifcDecision,
-    requiresEndorsement: cap.requiresEndorsement,
+    requiresEndorsement: Boolean(cap.requiresEndorsement || libosRequiresEndorsement),
     requiresDeclassification: cap.requiresDeclassification,
     progentPolicyDigest,
     progentViolation,
     progentReauth,
+    libosPolicy: libosAdmission?.policy || '',
   });
   return {
     ...cap,
-    requiresPasskey: Boolean(cap.requiresPasskey || progentReauth),
+    requiresEndorsement: Boolean(cap.requiresEndorsement || libosRequiresEndorsement),
+    requiresPasskey: Boolean(cap.requiresPasskey || progentReauth || libosAdmission?.requiresPasskey),
     progentVerdict,
     progentPolicyDigest,
     progentViolation,
     progentReauth,
+    libosAdmission,
     argDigestSha256,
     workspaceTaintDigest,
     approvalBindingDigestSha256,

@@ -225,6 +225,20 @@ import {
   evaluateDeterministicFinancialGuardrail,
 } from "../../web/lib/financial-policy-core.mjs";
 import {
+  LIBOS_GENESIS_EVIDENCE_HASH,
+  classifyWorkspaceArtifactKind,
+  createArtifactProvenanceRecord,
+  createEvidenceEntrySync,
+  endorseLibOsArtifact,
+  evaluateLibOsOperationAdmission,
+  normalizeArtifactProvenanceRecord,
+  normalizeWorkspaceProvenanceManifest,
+  sha256HexSync,
+  upsertWorkspaceArtifactProvenance,
+  verifyArtifactProvenanceSync,
+  verifyEvidenceChainSync,
+} from "../../web/lib/agent-libos-core.mjs";
+import {
   MCP_DISCOVER_TOOL_NAME,
   auditMcpConnectorSecurity,
   buildMcpGeminiToolDeclarations,
@@ -1544,6 +1558,9 @@ export class WorkspaceDO {
         status TEXT NOT NULL DEFAULT 'done',
         summary TEXT NOT NULL DEFAULT '',
         duration_ms INTEGER NOT NULL DEFAULT 0,
+        evidence_hash TEXT NOT NULL DEFAULT '',
+        prev_evidence_hash TEXT NOT NULL DEFAULT '',
+        libos_meta_json TEXT NOT NULL DEFAULT '{}',
         created_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS browser_takeover_sessions (
@@ -1675,6 +1692,25 @@ export class WorkspaceDO {
         state_json TEXT NOT NULL DEFAULT '{}',
         updated_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS workspace_provenance (
+        path TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL DEFAULT '',
+        step_seq INTEGER NOT NULL DEFAULT 0,
+        artifact_kind TEXT NOT NULL DEFAULT 'workspace_file',
+        author_role TEXT NOT NULL DEFAULT 'worker',
+        trust_role TEXT NOT NULL DEFAULT 'self_authored',
+        max_trust_role TEXT NOT NULL DEFAULT 'self_authored',
+        self_authored INTEGER NOT NULL DEFAULT 1,
+        tainted INTEGER NOT NULL DEFAULT 0,
+        content_digest_sha256 TEXT NOT NULL DEFAULT '',
+        evidence_hash TEXT NOT NULL DEFAULT '',
+        provenance_hash TEXT NOT NULL DEFAULT '',
+        endorsed INTEGER NOT NULL DEFAULT 0,
+        endorsed_by TEXT NOT NULL DEFAULT '',
+        endorsed_at TEXT NOT NULL DEFAULT '',
+        record_json TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS idx_worker_agent_run_steps ON agent_run_steps(run_id, seq);
       CREATE INDEX IF NOT EXISTS idx_worker_agent_run_events ON agent_run_events(run_id, seq);
       CREATE INDEX IF NOT EXISTS idx_worker_run_artifacts ON run_artifacts(run_id, created_at);
@@ -1758,6 +1794,15 @@ export class WorkspaceDO {
       ["ifc_meta_json", "TEXT NOT NULL DEFAULT '{}'"],
     ]) {
       safeAddColumn("run_artifacts", artCols, colName, colDef);
+    }
+
+    const stepCols = new Set(this.sql.exec("PRAGMA table_info(agent_run_steps)").toArray().map((c) => c.name));
+    for (const [colName, colDef] of [
+      ["evidence_hash", "TEXT NOT NULL DEFAULT ''"],
+      ["prev_evidence_hash", "TEXT NOT NULL DEFAULT ''"],
+      ["libos_meta_json", "TEXT NOT NULL DEFAULT '{}'"],
+    ]) {
+      safeAddColumn("agent_run_steps", stepCols, colName, colDef);
     }
 
     try {
@@ -2313,6 +2358,162 @@ export class WorkspaceDO {
     return { ok: true, workspaceId: cleanWs, ...next };
   }
 
+  getWorkspaceProvenanceManifestSync() {
+    const rows = this.sql.exec("SELECT * FROM workspace_provenance ORDER BY updated_at DESC").toArray();
+    const artifacts = {};
+    let latestUpdatedAt = "";
+    for (const row of rows) {
+      let rec = null;
+      if (row.record_json) {
+        try { rec = normalizeArtifactProvenanceRecord(JSON.parse(row.record_json)); } catch {}
+      }
+      if (!rec) {
+        rec = normalizeArtifactProvenanceRecord({
+          artifactKey: row.path,
+          runId: row.run_id,
+          stepSeq: row.step_seq,
+          artifactKind: row.artifact_kind,
+          authorRole: row.author_role,
+          trustRole: row.trust_role,
+          maxTrustRole: row.max_trust_role,
+          selfAuthored: Boolean(row.self_authored),
+          tainted: Boolean(row.tainted),
+          contentDigestSha256: row.content_digest_sha256,
+          stepEvidenceHash: row.evidence_hash,
+          provenanceHash: row.provenance_hash,
+          endorsed: Boolean(row.endorsed),
+          endorsedBy: row.endorsed_by,
+          endorsedAt: row.endorsed_at,
+          createdAt: row.updated_at,
+        });
+      }
+      if (rec) {
+        artifacts[rec.artifactKey] = rec;
+        if (!latestUpdatedAt || rec.createdAt > latestUpdatedAt) latestUpdatedAt = rec.createdAt;
+      }
+    }
+    return {
+      ok: true,
+      workspaceId: "default",
+      ...normalizeWorkspaceProvenanceManifest({ artifacts, updatedAt: latestUpdatedAt }),
+    };
+  }
+
+  getWorkspaceArtifactProvenanceSync(relPath = "") {
+    const clean = String(relPath || "").trim().replace(/\\/g, "/").replace(/^\/+/, "").replace(/^\.\//, "");
+    if (!clean) return null;
+    const rows = this.sql.exec("SELECT * FROM workspace_provenance WHERE path = ?", clean).toArray();
+    if (!rows.length) return null;
+    const row = rows[0];
+    if (row.record_json) {
+      try {
+        const parsed = normalizeArtifactProvenanceRecord(JSON.parse(row.record_json));
+        if (parsed) return parsed;
+      } catch {}
+    }
+    return normalizeArtifactProvenanceRecord({
+      artifactKey: row.path,
+      runId: row.run_id,
+      stepSeq: row.step_seq,
+      artifactKind: row.artifact_kind,
+      authorRole: row.author_role,
+      trustRole: row.trust_role,
+      maxTrustRole: row.max_trust_role,
+      selfAuthored: Boolean(row.self_authored),
+      tainted: Boolean(row.tainted),
+      contentDigestSha256: row.content_digest_sha256,
+      stepEvidenceHash: row.evidence_hash,
+      provenanceHash: row.provenance_hash,
+      endorsed: Boolean(row.endorsed),
+      endorsedBy: row.endorsed_by,
+      endorsedAt: row.endorsed_at,
+      createdAt: row.updated_at,
+    });
+  }
+
+  recordWorkspaceArtifactProvenanceSync(recordInput = {}) {
+    const currentManifest = this.getWorkspaceProvenanceManifestSync();
+    const { record: rec } = upsertWorkspaceArtifactProvenance(currentManifest, recordInput);
+    const nowIso = rec.createdAt || new Date().toISOString();
+    this.sql.exec(
+      `INSERT INTO workspace_provenance (
+        path, run_id, step_seq, artifact_kind, author_role, trust_role, max_trust_role,
+        self_authored, tainted, content_digest_sha256, evidence_hash, provenance_hash,
+        endorsed, endorsed_by, endorsed_at, record_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(path) DO UPDATE SET
+        run_id = excluded.run_id,
+        step_seq = excluded.step_seq,
+        artifact_kind = excluded.artifact_kind,
+        author_role = excluded.author_role,
+        trust_role = excluded.trust_role,
+        max_trust_role = excluded.max_trust_role,
+        self_authored = excluded.self_authored,
+        tainted = excluded.tainted,
+        content_digest_sha256 = excluded.content_digest_sha256,
+        evidence_hash = excluded.evidence_hash,
+        provenance_hash = excluded.provenance_hash,
+        endorsed = excluded.endorsed,
+        endorsed_by = excluded.endorsed_by,
+        endorsed_at = excluded.endorsed_at,
+        record_json = excluded.record_json,
+        updated_at = excluded.updated_at`,
+      rec.artifactKey,
+      rec.runId,
+      rec.stepSeq,
+      rec.artifactKind,
+      rec.authorRole,
+      rec.trustRole,
+      rec.maxTrustRole,
+      rec.selfAuthored ? 1 : 0,
+      rec.tainted ? 1 : 0,
+      rec.contentDigestSha256,
+      rec.stepEvidenceHash,
+      rec.provenanceHash,
+      rec.endorsed ? 1 : 0,
+      rec.endorsedBy || "",
+      rec.endorsedAt || "",
+      JSON.stringify(rec),
+      nowIso
+    );
+    return { ok: true, record: rec, escalationAttempted: Boolean(rec.escalationAttempted) };
+  }
+
+  endorseWorkspaceArtifactSync(relPath = "", { endorsementId = "", endorsedBy = "passkey_hitl", actualContent = undefined } = {}) {
+    const clean = String(relPath || "").trim().replace(/\\/g, "/").replace(/^\/+/, "").replace(/^\.\//, "");
+    if (!clean) return { ok: false, error: "Artifact path required for endorsement." };
+    const existing = this.getWorkspaceArtifactProvenanceSync(clean);
+    if (!existing) return { ok: false, error: `No provenance record found for "${clean}".` };
+    let contentToCheck = actualContent;
+    if (contentToCheck === undefined) {
+      const fRows = this.sql.exec("SELECT content FROM workspace_files WHERE path = ?", clean).toArray();
+      if (fRows.length) contentToCheck = String(fRows[0].content ?? "");
+    }
+    const res = endorseLibOsArtifact(existing, {
+      endorsementId,
+      endorsedBy,
+      nowIso: new Date().toISOString(),
+      actualContent: contentToCheck,
+    });
+    if (!res.ok) return res;
+    const rec = res.provenance;
+    this.sql.exec(
+      `UPDATE workspace_provenance SET
+        trust_role = ?, max_trust_role = ?, endorsed = 1, endorsed_by = ?, endorsed_at = ?,
+        provenance_hash = ?, record_json = ?, updated_at = ?
+       WHERE path = ?`,
+      rec.trustRole,
+      rec.maxTrustRole,
+      rec.endorsedBy,
+      rec.endorsedAt,
+      rec.provenanceHash,
+      JSON.stringify(rec),
+      rec.endorsedAt || new Date().toISOString(),
+      clean
+    );
+    return { ok: true, provenance: rec };
+  }
+
   collectLiveThreadsForCav() {
     return this.sql
       .exec("SELECT id, role, status, pinned, updated_at, data_json FROM threads ORDER BY pinned DESC, sort_order ASC, updated_at DESC")
@@ -2412,11 +2613,17 @@ export class WorkspaceDO {
     if (!approval) return approval;
     const pa = approval.pendingToolAction || {};
     const workspaceTaint = this.getWorkspaceTaintStatusSync("default");
+    const workspaceProvenance = this.getWorkspaceProvenanceManifestSync();
     const capabilityFlow = meta?.capabilityFlow && typeof meta.capabilityFlow === "object" ? meta.capabilityFlow : null;
     const mergedMeta = {
       ...meta,
       jobId: toolCtx?.jobId || pa.jobId || "",
       approvalId: pa.approvalId || "",
+      currentRunId: String(meta?.currentRunId || toolCtx?.runId || pa.runId || ""),
+      authorRole: String(meta?.authorRole || toolCtx?.authorRole || "worker"),
+      claimedTrustRole: String(meta?.claimedTrustRole || args?.claimedTrustRole || args?.trustRole || ""),
+      workspaceProvenance,
+      targetContentsByPath: meta?.targetContentsByPath || null,
       capabilityFlow,
       ifcState: toolCtx?.ifcState || meta?.ifcState || null,
       progentPolicy: meta?.progentPolicy || toolCtx?.progentPolicy || null,
@@ -2506,10 +2713,12 @@ export class WorkspaceDO {
         ifcInputLabel: pol.ifcInputLabel || null,
         ifcSinkPolicy: pol.ifcSinkPolicy || null,
         ifcDecision: pol.ifcDecision || "allow",
-        requiresEndorsement: Boolean(pol.requiresEndorsement),
+        requiresEndorsement: Boolean(pol.requiresEndorsement || pol.libosAdmission?.requiresEndorsement),
         requiresDeclassification: Boolean(pol.requiresDeclassification),
         endorsementReason: pol.endorsementReason || "",
         declassificationReason: pol.declassificationReason || "",
+        libosAdmission: pol.libosAdmission || null,
+        libosArtifactPath: pol.libosAdmission?.provenance?.artifactKey || pa.libosArtifactPath || "",
         referencedArtifactIds: Array.isArray(pol.referencedArtifactIds) ? pol.referencedArtifactIds : [],
         ...(capabilityFlow?.hasCapabilityVars
           ? {
@@ -5824,7 +6033,7 @@ export class WorkspaceDO {
     if (!resp || resp.status === 404 || !resp.ok) {
       return { ok: true, restoredCount: 0 };
     }
-    const data = await resp.json().catch(() => null);
+      const data = await resp.json().catch(() => null);
     const filesMap = data?.files && typeof data.files === "object" ? data.files : {};
     let restoredCount = 0;
     const nowIso = new Date().toISOString();
@@ -5843,6 +6052,14 @@ export class WorkspaceDO {
         updatedAt
       );
       restoredCount += 1;
+    }
+    if (data?.provenanceManifest && typeof data.provenanceManifest === "object") {
+      const normManifest = normalizeWorkspaceProvenanceManifest(data.provenanceManifest);
+      for (const rec of Object.values(normManifest.artifacts || {})) {
+        try {
+          this.recordWorkspaceArtifactProvenanceSync(rec);
+        } catch {}
+      }
     }
     if (restoredCount > 0) this.setMeta("vmLastHydratedAt", nowIso, nowIso);
     return { ok: true, format: "json_legacy", restoredCount };
@@ -5875,11 +6092,12 @@ export class WorkspaceDO {
       files[r.path] = { content: String(r.content || ""), bytes: Number(r.bytes || 0), updatedAt: r.updated_at };
     }
     const payload = {
-      version: 2,
+      version: 3,
       format: gzBytes ? "tar.gz" : "json",
       workspaceId: wsIdLabel,
       snapshotAt,
       binaryCount: blobRows.length,
+      provenanceManifest: this.getWorkspaceProvenanceManifestSync(),
       files,
     };
     const resp = await callB2Vault(this.env, snapshotKey, {
@@ -5936,13 +6154,37 @@ export class WorkspaceDO {
     };
   }
 
-  async readWorkspaceFile(relPath, maxChars = 32000) {
+  async readWorkspaceFile(relPath, maxChars = 32000, opts = {}) {
     await this.hydrateWorkspaceFromVault();
     const check = this.resolveSafeWorkerPath(relPath);
     if (!check.ok) return { ok: false, error: check.error };
     const rows = this.sql.exec("SELECT path, content, bytes, updated_at FROM workspace_files WHERE path = ?", check.relPath).toArray();
     if (!rows.length) return { ok: false, error: `File not found in /workspace: ${check.relPath}` };
     const raw = String(rows[0].content || "");
+    const existingProv = this.getWorkspaceArtifactProvenanceSync(check.relPath);
+    if (existingProv && (opts.enforceAdmission || opts.claimedTrustRole || existingProv.artifactKind === "workspace_skill")) {
+      const adm = evaluateLibOsOperationAdmission({
+        toolName: "vm_read_file",
+        args: { path: check.relPath },
+        currentRunId: String(opts.currentRunId || opts.runId || ""),
+        authorRole: String(opts.authorRole || "worker"),
+        claimedTrustRole: String(opts.claimedTrustRole || ""),
+        workspaceProvenance: this.getWorkspaceProvenanceManifestSync(),
+        targetArtifactProvenance: existingProv,
+        targetContentsByPath: { [check.relPath]: raw },
+        confirmed: Boolean(opts.confirmed),
+      });
+      if (adm.tampered || adm.privilegeEscalationDetected || (opts.claimedTrustRole && !adm.allowed)) {
+        return {
+          ok: false,
+          error: adm.reason,
+          tampered: Boolean(adm.tampered),
+          privilegeEscalationDetected: Boolean(adm.privilegeEscalationDetected),
+          requiresEndorsement: Boolean(adm.requiresEndorsement),
+          policy: adm.policy,
+        };
+      }
+    }
     const cap = Math.min(64000, Math.max(200, Number(maxChars) || 32000));
     const truncated = raw.length > cap;
     return {
@@ -5953,13 +6195,45 @@ export class WorkspaceDO {
       truncated,
       bytes: Number(rows[0].bytes || 0),
       updatedAt: rows[0].updated_at,
+      ...(existingProv ? { provenance: existingProv } : {}),
     };
   }
 
-  async writeWorkspaceFile(relPath, content) {
+  async writeWorkspaceFile(relPath, content, opts = {}) {
     await this.hydrateWorkspaceFromVault();
     const check = this.resolveSafeWorkerPath(relPath);
     if (!check.ok) return { ok: false, error: check.error };
+    if (check.relPath === ".aikb-provenance.json" || check.relPath === ".aikb-taint.json" || check.relPath.startsWith(".aikb-net/")) {
+      return { ok: false, error: `Access denied: reserved security metadata file "${check.relPath}".` };
+    }
+    const claimedRole = String(opts.claimedTrustRole || opts.trustRole || "").trim();
+    if (claimedRole && !opts.confirmed) {
+      const preAdm = evaluateLibOsOperationAdmission({
+        toolName: "vm_write_file",
+        args: { path: check.relPath, content },
+        currentRunId: String(opts.currentRunId || opts.runId || ""),
+        authorRole: String(opts.authorRole || "worker"),
+        claimedTrustRole: claimedRole,
+        workspaceProvenance: this.getWorkspaceProvenanceManifestSync(),
+        targetArtifactProvenance: this.getWorkspaceArtifactProvenanceSync(check.relPath) || {
+          artifactKey: check.relPath,
+          artifactKind: classifyWorkspaceArtifactKind(check.relPath),
+          selfAuthored: true,
+          endorsed: false,
+          authorRole: String(opts.authorRole || "worker"),
+        },
+        confirmed: false,
+      });
+      if (!preAdm.allowed) {
+        return {
+          ok: false,
+          error: preAdm.reason,
+          policy: preAdm.policy,
+          privilegeEscalationDetected: Boolean(preAdm.privilegeEscalationDetected),
+          requiresEndorsement: Boolean(preAdm.requiresEndorsement),
+        };
+      }
+    }
     const text = String(content ?? "");
     const bytes = enc.encode(text).byteLength;
     if (bytes > MAX_WORKER_VM_FILE_BYTES) {
@@ -5973,6 +6247,26 @@ export class WorkspaceDO {
       bytes,
       nowIso
     );
+    let provenance = null;
+    try {
+      const provRes = this.recordWorkspaceArtifactProvenanceSync({
+        artifactKey: check.relPath,
+        artifactKind: classifyWorkspaceArtifactKind(check.relPath),
+        content: text,
+        runId: String(opts.runId || opts.currentRunId || ""),
+        jobId: String(opts.jobId || ""),
+        stepSeq: Number(opts.stepSeq || 0),
+        round: Number(opts.round || 0),
+        toolName: String(opts.toolName || "vm_write_file"),
+        authorRole: String(opts.authorRole || "worker"),
+        claimedTrustRole: claimedRole,
+        stepEvidenceHash: String(opts.stepEvidenceHash || ""),
+        tainted: Boolean(opts.tainted),
+        taintReason: String(opts.taintReason || ""),
+        createdAt: nowIso,
+      });
+      provenance = provRes?.record || null;
+    } catch {}
     let feavl = null;
     try {
       const committed = this.docHistory.commitDoc({
@@ -5990,10 +6284,18 @@ export class WorkspaceDO {
         deduplicated: committed.deduplicated,
       };
     } catch {}
-    return { ok: true, workspaceId: "default", path: check.relPath, bytes, updatedAt: nowIso, ...(feavl ? { feavl } : {}) };
+    return {
+      ok: true,
+      workspaceId: "default",
+      path: check.relPath,
+      bytes,
+      updatedAt: nowIso,
+      ...(provenance ? { provenance } : {}),
+      ...(feavl ? { feavl } : {}),
+    };
   }
 
-  async editWorkspaceFile(relPath, oldText, newText) {
+  async editWorkspaceFile(relPath, oldText, newText, opts = {}) {
     await this.hydrateWorkspaceFromVault();
     const check = this.resolveSafeWorkerPath(relPath);
     if (!check.ok) return { ok: false, error: check.error };
@@ -6004,7 +6306,7 @@ export class WorkspaceDO {
       return { ok: false, error: "oldText snippet not found in target file." };
     }
     const updated = raw.replace(oldText, String(newText ?? ""));
-    return this.writeWorkspaceFile(check.relPath, updated);
+    return this.writeWorkspaceFile(check.relPath, updated, { ...opts, toolName: opts.toolName || "vm_edit_file" });
   }
 
   hasRemoteSandboxBinding() {
@@ -6088,7 +6390,7 @@ export class WorkspaceDO {
     return null;
   }
 
-  async execWorkspaceCommand(args = {}) {
+  async execWorkspaceCommand(args = {}, opts = {}) {
     await this.hydrateWorkspaceFromVault();
     const normArgs = args && typeof args === "object"
       ? { ...args, command: args.command || args.cmd || "" }
@@ -6096,6 +6398,41 @@ export class WorkspaceDO {
     const v = validateVmToolArgs("vm_exec", normArgs);
     if (!v.ok) return { ok: false, error: v.error };
     const { command: cmd, args: subArgs } = v;
+    const manifest = this.getWorkspaceProvenanceManifestSync();
+    const targetContentsByPath = {};
+    for (const a of subArgs.slice(0, 4)) {
+      const rawA = String(a || "").trim();
+      if (!rawA || rawA.startsWith("-")) continue;
+      const chk = this.resolveSafeWorkerPath(rawA);
+      if (chk.ok && chk.relPath) {
+        const rows = this.sql.exec("SELECT content FROM workspace_files WHERE path = ?", chk.relPath).toArray();
+        if (rows.length) targetContentsByPath[chk.relPath] = String(rows[0].content ?? "");
+      }
+    }
+    const libosAdm = evaluateLibOsOperationAdmission({
+      toolName: "vm_exec",
+      args: { command: cmd, args: subArgs },
+      currentRunId: String(opts.currentRunId || opts.runId || args?.currentRunId || ""),
+      authorRole: String(opts.authorRole || args?.authorRole || "worker"),
+      claimedTrustRole: String(opts.claimedTrustRole || args?.claimedTrustRole || ""),
+      workspaceProvenance: manifest,
+      targetContentsByPath,
+      confirmed: Boolean(opts.confirmed || args?.confirmed),
+    });
+    if (!libosAdm.allowed) {
+      return {
+        ok: false,
+        cmd,
+        exitCode: 126,
+        error: libosAdm.reason,
+        policy: libosAdm.policy,
+        requireHitl: Boolean(libosAdm.requireHitl),
+        requiresPasskey: Boolean(libosAdm.requiresPasskey),
+        requiresEndorsement: Boolean(libosAdm.requiresEndorsement),
+        tampered: Boolean(libosAdm.tampered),
+        privilegeEscalationDetected: Boolean(libosAdm.privilegeEscalationDetected),
+      };
+    }
     if (cmd === "pwd") return { ok: true, cmd, exitCode: 0, stdout: "/workspace", stderr: "" };
     if (cmd === "echo") return { ok: true, cmd, exitCode: 0, stdout: subArgs.join(" "), stderr: "" };
     if (cmd === "ls" || cmd === "find") {
@@ -6107,7 +6444,7 @@ export class WorkspaceDO {
     if (cmd === "cat" || cmd === "head" || cmd === "tail" || cmd === "wc" || cmd === "stat") {
       const target = subArgs.find((a) => !a.startsWith("-")) || "";
       if (!target) return { ok: false, error: `${cmd} requires a file path.` };
-      const rd = await this.readWorkspaceFile(target, 64000);
+      const rd = await this.readWorkspaceFile(target, 64000, opts);
       if (!rd.ok) return rd;
       const lines = rd.content.split(/\r?\n/);
       let stdout = rd.content;
@@ -6142,15 +6479,15 @@ export class WorkspaceDO {
       const check = this.resolveSafeWorkerPath(target);
       if (!check.ok) return { ok: false, error: check.error };
       const exists = this.sql.exec("SELECT path FROM workspace_files WHERE path = ?", check.relPath).toArray();
-      if (!exists.length) await this.writeWorkspaceFile(check.relPath, "");
+      if (!exists.length) await this.writeWorkspaceFile(check.relPath, "", opts);
       return { ok: true, cmd, exitCode: 0, stdout: "", stderr: "" };
     }
     if (cmd === "cp" || cmd === "mv") {
       const nonFlags = subArgs.filter((a) => !a.startsWith("-"));
       if (nonFlags.length < 2) return { ok: false, error: `${cmd} requires source and destination paths.` };
-      const rd = await this.readWorkspaceFile(nonFlags[0], 64000);
+      const rd = await this.readWorkspaceFile(nonFlags[0], 64000, opts);
       if (!rd.ok) return rd;
-      const wr = await this.writeWorkspaceFile(nonFlags[1], rd.content);
+      const wr = await this.writeWorkspaceFile(nonFlags[1], rd.content, opts);
       if (!wr.ok) return wr;
       if (cmd === "mv") {
         const srcNorm = this.resolveSafeWorkerPath(nonFlags[0]);
@@ -6218,8 +6555,8 @@ export class WorkspaceDO {
     const containerOrWorkerAdapter = {
       type: decision.adapter === "cloudflare_container" ? "cloudflare_container" : "worker_local",
       isAvailable: () => true,
-      runCode: async (_workspaceId, lang, args) => this.executeRemoteWorkerSandboxDirect(lang, args),
-      executeVmTool: async (toolName, args) => this.execWorkerSqlVmTool(toolName, args),
+      runCode: async (_workspaceId, lang, args, runOpts) => this.executeRemoteWorkerSandboxDirect(lang, args, runOpts),
+      executeVmTool: async (toolName, args, vmOpts) => this.execWorkerSqlVmTool(toolName, args, vmOpts),
     };
     const adapter = decision.adapter === "companion_node"
       ? this.companionManager
@@ -6227,7 +6564,7 @@ export class WorkspaceDO {
     return { decision, adapter };
   }
 
-  async execWorkerSqlVmTool(toolName, args = {}) {
+  async execWorkerSqlVmTool(toolName, args = {}, opts = {}) {
     const t0 = Date.now();
     const normArgs = toolName === "vm_exec"
       ? { ...args, command: args?.command || args?.cmd || "" }
@@ -6237,10 +6574,10 @@ export class WorkspaceDO {
     const v = validateVmToolArgs(toolName, normArgs);
     if (!v.ok) return { ok: false, error: v.error, durationMs: Date.now() - t0 };
     if (toolName === "vm_list_files") return await this.listWorkspaceFiles(v.dirPath || ".");
-    if (toolName === "vm_read_file") return await this.readWorkspaceFile(v.path, v.maxChars);
-    if (toolName === "vm_write_file") return await this.writeWorkspaceFile(v.path, v.content);
-    if (toolName === "vm_edit_file") return await this.editWorkspaceFile(v.path, v.oldText, v.newText);
-    if (toolName === "vm_exec") return await this.execWorkspaceCommand(v);
+    if (toolName === "vm_read_file") return await this.readWorkspaceFile(v.path, v.maxChars, opts);
+    if (toolName === "vm_write_file") return await this.writeWorkspaceFile(v.path, v.content, opts);
+    if (toolName === "vm_edit_file") return await this.editWorkspaceFile(v.path, v.oldText, v.newText, opts);
+    if (toolName === "vm_exec") return await this.execWorkspaceCommand(v, opts);
     return { ok: false, error: `Unknown VM tool: ${toolName}`, durationMs: Date.now() - t0 };
   }
 
@@ -6264,7 +6601,7 @@ export class WorkspaceDO {
       isAutonomous: Boolean(opts.isAutonomous),
       preferredRuntime: opts.preferredRuntime || "",
     });
-    const res = await adapter.executeVmTool(toolName, normArgs, { workspaceId: "default" });
+    const res = await adapter.executeVmTool(toolName, normArgs, { workspaceId: "default", ...opts });
     const runtimeBadge = decision.adapter === "companion_node"
       ? "Companion Node"
       : decision.adapter === "cloudflare_container"
@@ -6291,7 +6628,7 @@ export class WorkspaceDO {
     };
   }
 
-  async executeRemoteWorkerSandboxDirect(lang, args = {}) {
+  async executeRemoteWorkerSandboxDirect(lang, args = {}, opts = {}) {
     const t0 = Date.now();
     await this.hydrateWorkspaceFromVault();
     let workspaceSnapshotB64 = "";
@@ -6322,7 +6659,31 @@ export class WorkspaceDO {
         await this.restoreWorkspaceFromTarGz(this.base64ToBytes(remote.archiveB64)).catch(() => {});
       } else if (Array.isArray(remote.createdFilesContent)) {
         for (const f of remote.createdFilesContent) {
-          if (f?.path) await this.writeWorkspaceFile(f.path, String(f.content ?? "")).catch(() => {});
+          if (f?.path) await this.writeWorkspaceFile(f.path, String(f.content ?? ""), opts).catch(() => {});
+        }
+      }
+      if (Array.isArray(sanitized.filesCreated)) {
+        for (const createdPath of sanitized.filesCreated) {
+          const chk = this.resolveSafeWorkerPath(String(createdPath || ""));
+          if (!chk.ok || !chk.relPath) continue;
+          const rows = this.sql.exec("SELECT content FROM workspace_files WHERE path = ?", chk.relPath).toArray();
+          const content = rows.length ? String(rows[0].content ?? "") : undefined;
+          try {
+            this.recordWorkspaceArtifactProvenanceSync({
+              artifactKey: chk.relPath,
+              artifactKind: classifyWorkspaceArtifactKind(chk.relPath),
+              content: content !== undefined ? content : chk.relPath,
+              runId: String(opts.runId || opts.currentRunId || ""),
+              jobId: String(opts.jobId || ""),
+              stepSeq: Number(opts.stepSeq || 0),
+              round: Number(opts.round || 0),
+              toolName: lang === "javascript" ? "wasm_run_js" : "wasm_run_python",
+              authorRole: String(opts.authorRole || "worker"),
+              stepEvidenceHash: String(opts.stepEvidenceHash || ""),
+              tainted: Boolean(opts.tainted),
+              taintReason: String(opts.taintReason || ""),
+            });
+          } catch {}
         }
       }
       return { ...sanitized, runtime: remote.runtime || "cloudflare_container" };
@@ -6345,7 +6706,7 @@ export class WorkspaceDO {
       isAutonomous: Boolean(opts.isAutonomous),
       preferredRuntime: opts.preferredRuntime || "",
     });
-    const out = await adapter.runCode("default", lang, args || {});
+    const out = await adapter.runCode("default", lang, args || {}, opts);
     const sanitized = sanitizeSandboxResult(out || {}, { toolName, language: lang });
     return {
       sanitized: { ...sanitized, runtime: out?.runtime || decision.adapter },
@@ -6673,14 +7034,55 @@ export class WorkspaceDO {
     return runId;
   }
 
-  appendDurableRunStep(runId, { round = 0, kind = "tool", toolName = "", status = "done", summary = "", durationMs = 0, eventType = "" } = {}) {
+  appendDurableRunStep(runId, {
+    round = 0,
+    kind = "tool",
+    toolName = "",
+    status = "done",
+    summary = "",
+    durationMs = 0,
+    eventType = "",
+    authorRole = "worker",
+    artifactKey = "",
+    artifactKind = "",
+    contentDigestSha256 = "",
+    libosMeta = null,
+  } = {}) {
     if (!runId) return null;
-    const seqRow = this.sql.exec("SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM agent_run_steps WHERE run_id = ?", runId).toArray();
-    const seq = Number(seqRow?.[0]?.next_seq || 1);
+    const prevRows = this.sql.exec("SELECT seq, evidence_hash FROM agent_run_steps WHERE run_id = ? ORDER BY seq DESC LIMIT 1", runId).toArray();
+    const prevRow = prevRows[0] || null;
+    const seq = prevRow ? Number(prevRow.seq || 0) + 1 : 1;
+    const prevEvidenceHash = String(prevRow?.evidence_hash || "").trim() || LIBOS_GENESIS_EVIDENCE_HASH;
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
+    const cleanDuration = Math.max(0, Math.round(Number(durationMs) || 0));
+    const ev = createEvidenceEntrySync({
+      runId,
+      seq,
+      round: Number(round || 0),
+      kind,
+      toolName,
+      status,
+      summary,
+      durationMs: cleanDuration,
+      authorRole,
+      trustRole: 'self_authored',
+      artifactKey,
+      artifactKind,
+      contentDigestSha256,
+      prevEvidenceHash,
+      createdAt: nowIso,
+    }, prevEvidenceHash);
+    const libosObj = {
+      ...(libosMeta && typeof libosMeta === "object" ? libosMeta : {}),
+      authorRole: ev.authorRole,
+      trustRole: ev.trustRole,
+      ...(artifactKey ? { artifactKey } : {}),
+      ...(artifactKind ? { artifactKind } : {}),
+      ...(contentDigestSha256 ? { contentDigestSha256 } : {}),
+    };
     this.sql.exec(
-      "INSERT INTO agent_run_steps (run_id, seq, round, kind, tool_name, status, summary, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO agent_run_steps (run_id, seq, round, kind, tool_name, status, summary, duration_ms, evidence_hash, prev_evidence_hash, libos_meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       runId,
       seq,
       Number(round || 0),
@@ -6688,7 +7090,10 @@ export class WorkspaceDO {
       String(toolName || "").slice(0, 80),
       String(status || "done").slice(0, 32),
       String(summary || "").slice(0, 240),
-      Math.max(0, Math.round(Number(durationMs) || 0)),
+      cleanDuration,
+      ev.evidenceHash,
+      ev.prevEvidenceHash,
+      JSON.stringify(libosObj),
       nowIso
     );
     this.sql.exec(
@@ -6699,7 +7104,20 @@ export class WorkspaceDO {
       nowMs,
       runId
     );
-    const step = { runId, seq, round: Number(round || 0), kind, toolName, status, summary, durationMs: Math.max(0, Math.round(Number(durationMs) || 0)), createdAt: nowIso };
+    const step = {
+      runId,
+      seq,
+      round: Number(round || 0),
+      kind,
+      toolName,
+      status,
+      summary,
+      durationMs: cleanDuration,
+      evidenceHash: ev.evidenceHash,
+      prevEvidenceHash: ev.prevEvidenceHash,
+      libos: libosObj,
+      createdAt: nowIso,
+    };
     this.broadcast({ type: "run_step", runId, step });
     this.appendDurableRunEvent(runId, eventType || RUN_EVENT_TYPES.STEP, { step });
     return step;
@@ -6906,20 +7324,73 @@ export class WorkspaceDO {
     if (includeSteps) {
       const cap = Math.max(1, Math.min(500, Number(limit) || 500));
       const steps = this.sql
-        .exec("SELECT seq, round, kind, tool_name, status, summary, duration_ms, created_at FROM agent_run_steps WHERE run_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?", r.run_id, Math.max(0, Number(afterSeq) || 0), cap)
+        .exec("SELECT seq, round, kind, tool_name, status, summary, duration_ms, evidence_hash, prev_evidence_hash, libos_meta_json, created_at FROM agent_run_steps WHERE run_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?", r.run_id, Math.max(0, Number(afterSeq) || 0), cap)
         .toArray();
-      out.steps = steps.map((s) => ({
+      out.steps = steps.map((s) => {
+        let libos = null;
+        try { libos = s.libos_meta_json ? JSON.parse(s.libos_meta_json) : null; } catch {}
+        return {
+          seq: Number(s.seq),
+          round: Number(s.round),
+          kind: s.kind,
+          toolName: s.tool_name,
+          status: s.status,
+          summary: s.summary,
+          durationMs: Number(s.duration_ms || 0),
+          evidenceHash: s.evidence_hash || "",
+          prevEvidenceHash: s.prev_evidence_hash || "",
+          ...(libos ? { libos } : {}),
+          createdAt: s.created_at,
+        };
+      });
+      const lastStep = out.steps[out.steps.length - 1];
+      out.lastEvidenceHash = lastStep?.evidenceHash || LIBOS_GENESIS_EVIDENCE_HASH;
+    }
+    return out;
+  }
+
+  getDurableRunEvidenceChain(runId) {
+    const rows = this.sql.exec(
+      "SELECT seq, round, kind, tool_name, status, summary, duration_ms, evidence_hash, prev_evidence_hash, libos_meta_json, created_at FROM agent_run_steps WHERE run_id = ? ORDER BY seq ASC",
+      String(runId || "")
+    ).toArray();
+    const steps = rows.map((s) => {
+      let libos = {};
+      try { libos = s.libos_meta_json ? JSON.parse(s.libos_meta_json) : {}; } catch {}
+      return {
+        runId: String(runId || ""),
         seq: Number(s.seq),
-        round: Number(s.round),
+        round: Number(s.round || 0),
         kind: s.kind,
         toolName: s.tool_name,
         status: s.status,
         summary: s.summary,
         durationMs: Number(s.duration_ms || 0),
+        evidenceHash: s.evidence_hash || "",
+        prevEvidenceHash: s.prev_evidence_hash || "",
+        authorRole: libos?.authorRole || "worker",
+        trustRole: libos?.trustRole || "self_authored",
+        artifactKey: libos?.artifactKey || "",
+        artifactKind: libos?.artifactKind || "",
+        contentDigestSha256: libos?.contentDigestSha256 || "",
         createdAt: s.created_at,
-      }));
-    }
-    return out;
+      };
+    });
+    const verification = verifyEvidenceChainSync(steps);
+    const provRows = this.sql.exec("SELECT * FROM workspace_provenance WHERE run_id = ? ORDER BY updated_at DESC", String(runId || "")).toArray();
+    const artifacts = provRows.map((p) => {
+      if (p.record_json) {
+        try { return normalizeArtifactProvenanceRecord(JSON.parse(p.record_json)); } catch {}
+      }
+      return null;
+    }).filter(Boolean);
+    return {
+      ok: true,
+      runId: String(runId || ""),
+      ...verification,
+      steps,
+      artifacts,
+    };
   }
 
   listDurableRuns({ limit = 24, status = "" } = {}) {
@@ -9122,6 +9593,17 @@ export class WorkspaceDO {
       } catch {}
     }
 
+    const settlementRunRow = this.sql.exec("SELECT run_id, current_step FROM agent_runs WHERE job_id = ? ORDER BY updated_at_ms DESC LIMIT 1", jobId).toArray()[0] || null;
+    const settlementRunId = String(settlementRunRow?.run_id || "");
+    const settlementLastStep = settlementRunId
+      ? (this.sql.exec("SELECT seq, evidence_hash FROM agent_run_steps WHERE run_id = ? ORDER BY seq DESC LIMIT 1", settlementRunId).toArray()[0] || null)
+      : null;
+    const settlementEvidenceHash = String(settlementLastStep?.evidence_hash || "");
+    const settlementStepSeq = Number(settlementLastStep?.seq || settlementRunRow?.current_step || 0);
+    const settlementAuthorRole = meta?.triggerSource === "schedule" || meta?.triggerSource === "webhook"
+      ? "autonomous_routine"
+      : (threadMetaRole || "worker");
+
     const memParsed = parseMemoryNotes(fullText);
     if (memParsed.notes.length) {
       const gov = recordMemoryNotesWithProvenance({
@@ -9133,6 +9615,10 @@ export class WorkspaceDO {
         sourceThreadId: threadId || jobId,
         sourceTitle: threadMetaTitle,
         sourceRole: threadMetaRole,
+        runId: settlementRunId,
+        stepSeq: settlementStepSeq,
+        authorRole: settlementAuthorRole,
+        stepEvidenceHash: settlementEvidenceHash,
         nowIso,
       });
       this.setMeta("projectMemory", gov.projectMemory, nowIso);
@@ -9220,6 +9706,12 @@ export class WorkspaceDO {
           thread: { id: threadId || jobId, title: threadMetaTitle, topicScope: threadTopicScope },
           userText: lastUserTurnText,
           assistantText: fullText,
+          runId: settlementRunId,
+          stepSeq: settlementStepSeq,
+          authorRole: routineId ? "autonomous_routine" : settlementAuthorRole,
+          stepEvidenceHash: settlementEvidenceHash,
+          tainted: isTainted,
+          taintReason,
           nowMs: now,
         });
         this.kgStore.upsertGraphUpdates({ ...kgChat, nowMs: now });
@@ -10941,6 +11433,7 @@ export class WorkspaceDO {
           continue;
         }
         let vmTargetFileContent = "";
+        const vmTargetContentsByPath = {};
         if (isVm && fc.name === "vm_exec" && Array.isArray(fc.args?.args)) {
           const chunks = [];
           for (const a of fc.args.args.slice(0, 3)) {
@@ -10948,11 +11441,23 @@ export class WorkspaceDO {
             if (!argStr || argStr.startsWith("-")) continue;
             try {
               const rd = await this.readWorkspaceFile(argStr, 12000);
-              if (rd?.ok && rd.content) chunks.push(String(rd.content));
+              if (rd?.ok && rd.content) {
+                chunks.push(String(rd.content));
+                vmTargetContentsByPath[rd.path || argStr] = String(rd.content);
+              }
             } catch {}
           }
           vmTargetFileContent = chunks.join("\n");
+        } else if (isVm && fc.name === "vm_read_file" && fc.args?.path) {
+          try {
+            const rdRaw = await this.readWorkspaceFile(String(fc.args.path), 12000);
+            if (rdRaw?.ok && rdRaw.content !== undefined) {
+              vmTargetContentsByPath[rdRaw.path || String(fc.args.path)] = String(rdRaw.content);
+            }
+          } catch {}
         }
+        const workspaceProvenance = (isVm || isSandbox) ? this.getWorkspaceProvenanceManifestSync() : null;
+        const workerAuthorRole = isAutonomous ? "autonomous_routine" : (threadRole || "worker");
         const vmOrSandboxGate = (isVm || isSandbox)
           ? evaluateWorkspaceScriptAndExecGate({
               toolName: fc.name,
@@ -10961,6 +11466,12 @@ export class WorkspaceDO {
               turnTainted: turnTaintedReasons.length > 0 || capabilityFlow.tainted,
               turnTaintReasons: [...turnTaintedReasons, ...(capabilityFlow.provenanceList || [])],
               targetFileContent: vmTargetFileContent,
+              workspaceProvenance,
+              targetContentsByPath: vmTargetContentsByPath,
+              currentRunId: activeRunId,
+              authorRole: workerAuthorRole,
+              claimedTrustRole: String(fc.args?.claimedTrustRole || fc.args?.trustRole || ""),
+              confirmed: Boolean(isFirstResumed && firstDecision?.approved),
             })
           : null;
         if (!isFirstResumed && vmOrSandboxGate?.decision === "block") {
@@ -10971,7 +11482,11 @@ export class WorkspaceDO {
             args: fc.args,
             status: "error",
             summary: vmOrSandboxGate.reason.slice(0, 120),
-            layerLabel: "Structural Gate · Script/Exec Block",
+            layerLabel: vmOrSandboxGate.libosAdmission?.tampered
+              ? "Agent libOS · Integrity Violation"
+              : vmOrSandboxGate.libosAdmission?.privilegeEscalationDetected
+                ? "Agent libOS · Anti-Escalation Block"
+                : "Structural Gate · Script/Exec Block",
             durationMs: 0,
             addedCiteKeys: [],
           });
@@ -10979,7 +11494,15 @@ export class WorkspaceDO {
             functionResponse: {
               ...(fc.id ? { id: fc.id } : {}),
               name: fc.name,
-              response: { result: { error: vmOrSandboxGate.reason, blockedByDlp: true, policy: vmOrSandboxGate.policy } },
+              response: {
+                result: {
+                  error: vmOrSandboxGate.reason,
+                  blockedByDlp: true,
+                  policy: vmOrSandboxGate.policy,
+                  tampered: Boolean(vmOrSandboxGate.libosAdmission?.tampered),
+                  privilegeEscalationDetected: Boolean(vmOrSandboxGate.libosAdmission?.privilegeEscalationDetected),
+                },
+              },
             },
           });
           continue;
@@ -11237,12 +11760,16 @@ export class WorkspaceDO {
               args: fc.args || {},
               summary: reasonText.slice(0, 220),
               requiresInput: true,
+              requiresEndorsement: Boolean(vmOrSandboxGate?.libosAdmission?.requiresEndorsement),
+              libosArtifactPath: vmOrSandboxGate?.libosAdmission?.provenance?.artifactKey || "",
               jobId,
               runtime: "worker",
             };
-            waitLayer = capabilityFlow.hasCapabilityVars
-              ? "CaMeL · Control Sink Passkey"
-              : (vmOrSandboxGate?.tainted ? "Cloud VM · Tainted Execution Passkey" : "Cloud VM · Script Gate HITL");
+            waitLayer = vmOrSandboxGate?.libosAdmission?.requiresEndorsement
+              ? "Agent libOS · Passkey Endorsement"
+              : capabilityFlow.hasCapabilityVars
+                ? "CaMeL · Control Sink Passkey"
+                : (vmOrSandboxGate?.tainted ? "Cloud VM · Tainted Execution Passkey" : "Cloud VM · Script Gate HITL");
             waitSummary = reasonText.slice(0, 120);
           } else if (isIfcExtraGate) {
             const ifcReasonText = preIfcCap.declassificationReason || preIfcCap.endorsementReason || `Fides IFC gate triggered for ${fc.name}`;
@@ -11417,8 +11944,12 @@ export class WorkspaceDO {
                 connectorUrl: entry?.connectorRow?.endpoint || "",
                 taintedFileExecution: Boolean(vmOrSandboxGate?.taintedFileExecution),
                 capabilityFlow,
+                currentRunId: activeRunId,
+                authorRole: workerAuthorRole,
+                claimedTrustRole: String(fc.args?.claimedTrustRole || fc.args?.trustRole || ""),
+                targetContentsByPath: vmTargetContentsByPath,
               },
-              toolCtx
+              { ...toolCtx, runId: activeRunId, authorRole: workerAuthorRole }
             );
             pendingAction = enrichedApproval.pendingToolAction;
             if (preFinGuard?.decision === "require_scoped_passkey_hitl" && pendingAction) {
@@ -11596,17 +12127,42 @@ export class WorkspaceDO {
                 durationMs: 0,
                 addedCiteKeys: [],
               });
-              const vmExec = await this.executeWorkerVmTool(fc.name, finalVmArgs, { isAutonomous, preferredRuntime });
+              const targetRel = String(finalVmArgs?.path || (Array.isArray(finalVmArgs?.args) ? finalVmArgs.args[0] : "") || "").trim();
+              const isVmFileTainted = Boolean(
+                (fc.name === "vm_write_file" || fc.name === "vm_edit_file") &&
+                (vmExecCapFlow.markWrittenFileTainted || effectiveTurnTainted || vmOrSandboxGate?.tainted)
+              );
+              const preStep = this.appendDurableRunStep(activeRunId, {
+                round: curRound,
+                kind: "vm",
+                toolName: fc.name,
+                status: "running",
+                summary: `${fc.name}${targetRel ? `: ${targetRel}` : ""}`.slice(0, 200),
+                authorRole: workerAuthorRole,
+                artifactKey: targetRel,
+                artifactKind: targetRel ? classifyWorkspaceArtifactKind(targetRel) : "",
+              });
+              const vmExec = await this.executeWorkerVmTool(fc.name, finalVmArgs, {
+                isAutonomous,
+                preferredRuntime,
+                runId: activeRunId,
+                currentRunId: activeRunId,
+                jobId,
+                stepSeq: Number(preStep?.seq || 0),
+                round: curRound,
+                authorRole: workerAuthorRole,
+                stepEvidenceHash: preStep?.evidenceHash || "",
+                tainted: isVmFileTainted,
+                taintReason: isVmFileTainted ? (vmExecCapFlow.provenanceList?.[0] || turnTaintedReasons[0] || "Written during a tainted turn") : "",
+                confirmed: Boolean(isFirstResumed && firstDecision?.approved),
+              });
               const vmStatus = vmExec.toolResult?.ok === false ? "error" : "done";
-              if ((fc.name === "vm_write_file" || fc.name === "vm_edit_file") && vmStatus === "done" && (vmExecCapFlow.markWrittenFileTainted || effectiveTurnTainted || vmOrSandboxGate?.tainted)) {
-                const targetRel = String(finalVmArgs?.path || "").trim();
-                if (targetRel) {
-                  this.markWorkspaceTaintedSync("default", {
-                    path: targetRel,
-                    source: vmExecCapFlow.provenanceList?.[0] || "tainted_turn",
-                    reason: vmExecCapFlow.provenanceList?.[0] || turnTaintedReasons[0] || "Written during a tainted turn",
-                  });
-                }
+              if ((fc.name === "vm_write_file" || fc.name === "vm_edit_file") && vmStatus === "done" && isVmFileTainted && targetRel) {
+                this.markWorkspaceTaintedSync("default", {
+                  path: targetRel,
+                  source: vmExecCapFlow.provenanceList?.[0] || "tainted_turn",
+                  reason: vmExecCapFlow.provenanceList?.[0] || turnTaintedReasons[0] || "Written during a tainted turn",
+                });
               }
               const knownSecrets = this.collectKnownWorkerSecrets();
               if (vmExec.toolResult && typeof vmExec.toolResult === "object") {
@@ -11631,6 +12187,10 @@ export class WorkspaceDO {
                 status: vmStatus,
                 summary: vmExec.summary,
                 durationMs: vmExec.durationMs,
+                authorRole: workerAuthorRole,
+                artifactKey: vmExec.toolResult?.path || targetRel,
+                artifactKind: (vmExec.toolResult?.path || targetRel) ? classifyWorkspaceArtifactKind(vmExec.toolResult?.path || targetRel) : "",
+                contentDigestSha256: vmExec.toolResult?.provenance?.contentDigestSha256 || "",
               });
               outPart = {
                 functionResponse: {
@@ -11706,12 +12266,33 @@ export class WorkspaceDO {
               };
             } else {
               const finalSandboxArgs = resolvedSb.resolvedArgs;
+              const sbPreStep = this.appendDurableRunStep(activeRunId, {
+                round: curRound,
+                kind: "sandbox",
+                toolName: fc.name,
+                status: "running",
+                summary: `Running ${lang} sandbox`,
+                authorRole: workerAuthorRole,
+              });
               const sanitized = (inlineClientDecision && inlineClientDecision.sandboxResult)
                 ? sanitizeSandboxResult(inlineClientDecision.sandboxResult || {}, {
                     toolName: fc.name,
                     language: lang,
                   })
-                : (await this.executeWorkerSandboxTool(fc.name, finalSandboxArgs, { isAutonomous, preferredRuntime })).sanitized;
+                : (await this.executeWorkerSandboxTool(fc.name, finalSandboxArgs, {
+                    isAutonomous,
+                    preferredRuntime,
+                    runId: activeRunId,
+                    currentRunId: activeRunId,
+                    jobId,
+                    stepSeq: Number(sbPreStep?.seq || 0),
+                    round: curRound,
+                    authorRole: workerAuthorRole,
+                    stepEvidenceHash: sbPreStep?.evidenceHash || "",
+                    tainted: Boolean(effectiveTurnTainted || workspaceTaint?.workspaceTainted),
+                    taintReason: turnTaintedReasons[0] || "",
+                    confirmed: Boolean(inlineClientDecision?.approved),
+                  })).sanitized;
               const knownSecrets = this.collectKnownWorkerSecrets();
               if (typeof sanitized.sanitizedStdout === "string") sanitized.sanitizedStdout = scrubSecretsFromText(sanitized.sanitizedStdout, knownSecrets);
               if (typeof sanitized.stdout === "string") sanitized.stdout = scrubSecretsFromText(sanitized.stdout, knownSecrets);
@@ -11742,6 +12323,7 @@ export class WorkspaceDO {
                 status: sanitized.ok ? "done" : "error",
                 summary: sanitized.ok ? `${lang} (${sanitized.durationMs}ms)` : (sanitized.error || "Sandbox error").slice(0, 120),
                 durationMs: sanitized.durationMs,
+                authorRole: workerAuthorRole,
               });
               outPart = {
                 functionResponse: {
@@ -14245,6 +14827,20 @@ export class WorkspaceDO {
           pausedState.progentPolicy = wRes.policy;
         }
       }
+      if (approved && (pendingToolObj?.libosArtifactPath || pendingToolObj?.requiresEndorsement)) {
+        const targetEndorsePath = String(
+          pendingToolObj?.libosArtifactPath ||
+          pausedState.pendingCall?.args?.path ||
+          (Array.isArray(pausedState.pendingCall?.args?.args) ? pausedState.pendingCall.args.args.find((a) => !String(a || "").startsWith("-")) : "") ||
+          ""
+        ).trim();
+        if (targetEndorsePath) {
+          this.endorseWorkspaceArtifactSync(targetEndorsePath, {
+            endorsementId: expectedApprovalId || `hitl_${Date.now()}`,
+            endorsedBy: pushToken ? "push_hitl" : "passkey_hitl",
+          });
+        }
+      }
       if (this.getDurableRun(resumeRunId, { includeSteps: false })) {
         this.appendDurableRunStep(resumeRunId, {
           round: Number(pausedState.round || 0),
@@ -14873,8 +15469,10 @@ export class WorkspaceDO {
       const out = this.kgStore.resolveQuarantinedEpisode({
         episodeId: String(body?.episodeId || ""),
         action,
+        endorsedBy: String(body?.endorsedBy || "passkey_hitl"),
+        endorsementId: String(body?.endorsementId || ""),
       });
-      if (!out.ok) return jsonRes(out, 404);
+      if (!out.ok) return jsonRes(out, out.tampered ? 409 : 404);
       if (action === "approve" && out.summary) {
         const nextMem = this.kgStore.projectMemorySummary({
           existingMemory: this.getMeta("projectMemory", ""),
@@ -16123,6 +16721,16 @@ export class WorkspaceDO {
       });
     }
 
+    const runEvidenceMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})\/evidence$/);
+    if (runEvidenceMatch && request.method === "GET") {
+      const runId = runEvidenceMatch[1];
+      if (!VALID_RUN_ID_RE.test(runId)) return jsonRes({ error: "Invalid runId" }, 400);
+      const run = this.getDurableRun(runId, { includeSteps: false });
+      if (!run) return jsonRes({ error: "Run not found" }, 404);
+      const chain = this.getDurableRunEvidenceChain(runId);
+      return jsonRes(chain);
+    }
+
     const runGetMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})$/);
     if (runGetMatch && request.method === "GET") {
       const run = this.getDurableRun(runGetMatch[1], { includeSteps: true });
@@ -16164,6 +16772,23 @@ export class WorkspaceDO {
       const wsId = String(body?.workspaceId || "default").trim() || "default";
       const targetPath = String(body?.path || "").trim();
       return jsonRes(this.clearWorkspaceTaintSync(wsId, targetPath));
+    }
+
+    if (pathname === "/api/edge/workspace/provenance" && request.method === "GET") {
+      const manifest = this.getWorkspaceProvenanceManifestSync();
+      return jsonRes(manifest);
+    }
+
+    if (pathname === "/api/edge/workspace/endorse" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const targetPath = String(body?.path || "").trim();
+      if (!targetPath) return jsonRes({ error: "path is required" }, 400);
+      const out = this.endorseWorkspaceArtifactSync(targetPath, {
+        endorsementId: String(body?.endorsementId || `manual_${Date.now()}`),
+        endorsedBy: String(body?.endorsedBy || "passkey_hitl"),
+      });
+      if (!out.ok) return jsonRes(out, out.tampered ? 409 : 404);
+      return jsonRes(out);
     }
 
     if (pathname === "/api/edge/workspace/run" && request.method === "POST") {

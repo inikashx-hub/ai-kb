@@ -37,6 +37,15 @@ import {
   normalizeProgentPolicy,
   widenProgentPolicyWithAuthorization,
 } from './web/lib/progent-policy-core.mjs';
+import {
+  LIBOS_GENESIS_EVIDENCE_HASH,
+  createArtifactProvenanceRecord,
+  createEvidenceEntrySync,
+  endorseLibOsArtifact,
+  normalizeArtifactProvenanceRecord,
+  sha256HexSync,
+  verifyEvidenceChainSync,
+} from './web/lib/agent-libos-core.mjs';
 import { convertQuestionPlaceholdersToDollar } from './server-postgres.mjs';
 
 const VALID_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
@@ -134,9 +143,35 @@ export function createAgentRunStore({
       summary TEXT NOT NULL DEFAULT '',
       duration_ms INTEGER NOT NULL DEFAULT 0,
       checkpoint_json TEXT NOT NULL DEFAULT '',
+      evidence_hash TEXT NOT NULL DEFAULT '',
+      prev_evidence_hash TEXT NOT NULL DEFAULT '',
+      libos_meta_json TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_agent_run_steps_run_seq ON agent_run_steps (run_id, seq);
+
+    CREATE TABLE IF NOT EXISTS agent_artifact_provenance (
+      workspace_id TEXT NOT NULL DEFAULT 'default',
+      artifact_key TEXT NOT NULL,
+      run_id TEXT NOT NULL DEFAULT '',
+      step_seq INTEGER NOT NULL DEFAULT 0,
+      artifact_kind TEXT NOT NULL DEFAULT 'workspace_file',
+      author_role TEXT NOT NULL DEFAULT 'worker',
+      trust_role TEXT NOT NULL DEFAULT 'self_authored_untrusted',
+      max_trust_role TEXT NOT NULL DEFAULT 'self_authored_untrusted',
+      self_authored INTEGER NOT NULL DEFAULT 1,
+      tainted INTEGER NOT NULL DEFAULT 0,
+      content_digest_sha256 TEXT NOT NULL DEFAULT '',
+      evidence_hash TEXT NOT NULL DEFAULT '',
+      provenance_hash TEXT NOT NULL DEFAULT '',
+      endorsed INTEGER NOT NULL DEFAULT 0,
+      endorsed_by TEXT NOT NULL DEFAULT '',
+      endorsed_at TEXT NOT NULL DEFAULT '',
+      record_json TEXT NOT NULL DEFAULT '{}',
+      updated_at_ms INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (workspace_id, artifact_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_art_prov_run ON agent_artifact_provenance (run_id, updated_at_ms DESC);
 
     CREATE TABLE IF NOT EXISTS agent_run_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -213,6 +248,19 @@ export function createAgentRunStore({
   ]) {
     if (!artCols.has(col)) {
       sqliteDb.exec(`ALTER TABLE run_artifacts ADD COLUMN ${col} ${def}`);
+    }
+  }
+
+  const stepCols = new Set(
+    sqliteDb.prepare('PRAGMA table_info(agent_run_steps)').all().map(c => c.name)
+  );
+  for (const [col, def] of [
+    ['evidence_hash', "TEXT NOT NULL DEFAULT ''"],
+    ['prev_evidence_hash', "TEXT NOT NULL DEFAULT ''"],
+    ['libos_meta_json', "TEXT NOT NULL DEFAULT '{}'"],
+  ]) {
+    if (!stepCols.has(col)) {
+      sqliteDb.exec(`ALTER TABLE agent_run_steps ADD COLUMN ${col} ${def}`);
     }
   }
 
@@ -515,8 +563,8 @@ export function createAgentRunStore({
 
   const serializeRunRowFromRows = (row, stepRows = [], artifactCount = 0) => {
     if (!row) return null;
-    const steps = (stepRows || []).map(s =>
-      normalizeRunStepRecord(
+    const steps = (stepRows || []).map(s => {
+      const base = normalizeRunStepRecord(
         {
           seq: Number(s.seq),
           round: Number(s.round || 0),
@@ -528,8 +576,16 @@ export function createAgentRunStore({
           createdAt: s.created_at,
         },
         Number(s.seq)
-      )
-    );
+      );
+      const libosMeta = safeParseJson(s.libos_meta_json, null);
+      return {
+        ...base,
+        ...(s.evidence_hash ? { evidenceHash: String(s.evidence_hash) } : {}),
+        ...(s.prev_evidence_hash ? { prevEvidenceHash: String(s.prev_evidence_hash) } : {}),
+        ...(libosMeta && typeof libosMeta === 'object' ? { libos: libosMeta } : {}),
+      };
+    });
+    const lastEvidenceStep = [...steps].reverse().find(s => Boolean(s.evidenceHash));
     return {
       runId: row.run_id,
       jobId: row.job_id || '',
@@ -553,6 +609,7 @@ export function createAgentRunStore({
       checkpoint: safeParseJson(row.checkpoint_json, null),
       queuedPayload: safeParseJson(row.queued_payload_json, null),
       progentPolicy: safeParseJson(row.progent_policy_json, null),
+      lastEvidenceHash: lastEvidenceStep?.evidenceHash || LIBOS_GENESIS_EVIDENCE_HASH,
       queueSeq: Number(row.queue_seq || 0),
       heartbeatMs: Number(row.heartbeat_ms || row.updated_at_ms || 0),
       artifactCount: Number(artifactCount || 0),
@@ -566,7 +623,7 @@ export function createAgentRunStore({
   const serializeRunRow = row => {
     if (!row) return null;
     const steps = sqliteDb
-      .prepare('SELECT seq, round, kind, tool_name, status, summary, duration_ms, created_at FROM agent_run_steps WHERE run_id = ? ORDER BY seq ASC LIMIT 500')
+      .prepare('SELECT seq, round, kind, tool_name, status, summary, duration_ms, evidence_hash, prev_evidence_hash, libos_meta_json, created_at FROM agent_run_steps WHERE run_id = ? ORDER BY seq ASC LIMIT 500')
       .all(row.run_id);
     const artifactCount = Number(
       sqliteDb.prepare('SELECT COUNT(*) AS cnt FROM run_artifacts WHERE run_id = ?').get(row.run_id)?.cnt || 0
@@ -1006,7 +1063,7 @@ export function createAgentRunStore({
       return hasPendingOutboxForEntity(id) ? getRun(id) : null;
     }
     const stepRows = await pgQuery(
-      'SELECT seq, round, kind, tool_name, status, summary, duration_ms, created_at FROM agent_run_steps WHERE run_id = ? ORDER BY seq ASC LIMIT 500',
+      'SELECT seq, round, kind, tool_name, status, summary, duration_ms, evidence_hash, prev_evidence_hash, libos_meta_json, created_at FROM agent_run_steps WHERE run_id = ? ORDER BY seq ASC LIMIT 500',
       [id]
     );
     const artCntRows = await pgQuery(
@@ -1108,9 +1165,45 @@ export function createAgentRunStore({
     return out;
   };
 
-  const INSERT_STEP_PG_SQL = `INSERT INTO agent_run_steps (run_id, workspace_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const INSERT_STEP_PG_SQL = `INSERT INTO agent_run_steps (
+       run_id, workspace_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json,
+       evidence_hash, prev_evidence_hash, libos_meta_json, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(run_id, seq) DO NOTHING`;
+
+  const buildStepEvidenceFields = (runRow, seq, stepNorm, stepData = {}, prevEvidenceHash = '') => {
+    const cleanPrev = String(prevEvidenceHash || '').trim() || LIBOS_GENESIS_EVIDENCE_HASH;
+    const argsDigestSha256 = stepData.argsDigestSha256 || (stepData.args ? sha256HexSync(JSON.stringify(stepData.args)) : '');
+    const outputDigestSha256 = stepData.outputDigestSha256 || (stepNorm.summary ? sha256HexSync(stepNorm.summary) : '');
+    const entry = createEvidenceEntrySync({
+      runId: runRow.run_id,
+      workspaceId: String(runRow.workspace_id || 'default'),
+      seq,
+      round: stepNorm.round,
+      kind: stepNorm.kind,
+      toolName: stepNorm.toolName,
+      status: stepNorm.status,
+      summary: stepNorm.summary,
+      authorRole: stepData.authorRole || (stepData.isAutonomous ? 'autonomous_routine' : 'worker'),
+      trustRole: stepData.trustRole || 'self_authored',
+      artifactKind: stepData.artifactKind || '',
+      artifactKey: stepData.artifactKey || '',
+      contentDigestSha256: stepData.contentDigestSha256 || '',
+      argsDigestSha256,
+      outputDigestSha256,
+      ifcLabel: stepData.ifcLabel || null,
+      effectClasses: Array.isArray(stepData.effectClasses) ? stepData.effectClasses : [],
+      progentRuleHash: stepData.progentRuleHash || '',
+      prevEvidenceHash: cleanPrev,
+      createdAt: stepNorm.createdAt,
+    }, cleanPrev);
+    return {
+      evidenceHash: entry.evidenceHash,
+      prevEvidenceHash: entry.prevEvidenceHash,
+      libosMetaJson: JSON.stringify(entry),
+      entry,
+    };
+  };
 
   const appendStep = (runId, stepData = {}) => {
     const id = String(runId || '').trim();
@@ -1121,18 +1214,40 @@ export function createAgentRunStore({
         .prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM agent_run_steps WHERE run_id = ?')
         .get(id);
       const nextSeq = Number(maxRow?.max_seq || 0) + 1;
+      const prevRow = nextSeq > 1
+        ? sqliteDb
+          .prepare('SELECT evidence_hash FROM agent_run_steps WHERE run_id = ? AND seq < ? ORDER BY seq DESC LIMIT 1')
+          .get(id, nextSeq)
+        : null;
       const nowMs = nowFn();
       const iso = new Date(nowMs).toISOString();
       const stepNorm = normalizeRunStepRecord({ ...stepData, seq: nextSeq, createdAt: iso }, nextSeq);
       const cpStr = stepData.checkpoint ? JSON.stringify(sanitizeCheckpointTokens(stepData.checkpoint)).slice(0, 120_000) : '';
       const nextRound = Math.max(Number(row.current_round || 0), stepNorm.round);
+      const evFields = buildStepEvidenceFields(row, stepNorm.seq, stepNorm, stepData, prevRow?.evidence_hash || '');
 
       sqliteDb
         .prepare(
-          `INSERT INTO agent_run_steps (run_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO agent_run_steps (
+             run_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json,
+             evidence_hash, prev_evidence_hash, libos_meta_json, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .run(id, stepNorm.seq, stepNorm.round, stepNorm.kind, stepNorm.toolName, stepNorm.status, stepNorm.summary, stepNorm.durationMs, cpStr, stepNorm.createdAt);
+        .run(
+          id,
+          stepNorm.seq,
+          stepNorm.round,
+          stepNorm.kind,
+          stepNorm.toolName,
+          stepNorm.status,
+          stepNorm.summary,
+          stepNorm.durationMs,
+          cpStr,
+          evFields.evidenceHash,
+          evFields.prevEvidenceHash,
+          evFields.libosMetaJson,
+          stepNorm.createdAt
+        );
       sqliteDb
         .prepare('UPDATE agent_runs SET current_step = ?, current_round = ?, heartbeat_ms = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?')
         .run(stepNorm.seq, nextRound, nowMs, iso, nowMs, id);
@@ -1140,7 +1255,22 @@ export function createAgentRunStore({
       if (hasPg) {
         enqueueSyncOutbox('run_step_insert', id, {
           sql: INSERT_STEP_PG_SQL,
-          params: [id, String(row.workspace_id || 'default'), stepNorm.seq, stepNorm.round, stepNorm.kind, stepNorm.toolName, stepNorm.status, stepNorm.summary, stepNorm.durationMs, cpStr, stepNorm.createdAt],
+          params: [
+            id,
+            String(row.workspace_id || 'default'),
+            stepNorm.seq,
+            stepNorm.round,
+            stepNorm.kind,
+            stepNorm.toolName,
+            stepNorm.status,
+            stepNorm.summary,
+            stepNorm.durationMs,
+            cpStr,
+            evFields.evidenceHash,
+            evFields.prevEvidenceHash,
+            evFields.libosMetaJson,
+            stepNorm.createdAt,
+          ],
         });
         enqueueSyncOutbox('run_step_progress', id, {
           sql: 'UPDATE agent_runs SET current_step = ?, current_round = ?, heartbeat_ms = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?',
@@ -1148,9 +1278,15 @@ export function createAgentRunStore({
         });
       }
 
+      const stepWithEv = {
+        ...stepNorm,
+        evidenceHash: evFields.evidenceHash,
+        prevEvidenceHash: evFields.prevEvidenceHash,
+        libos: evFields.entry,
+      };
       const eventType = String(stepData.eventType || RUN_EVENT_TYPES.STEP);
-      appendRunEvent(id, eventType, { seq: stepNorm.seq, step: stepNorm, runId: id });
-      return stepNorm;
+      appendRunEvent(id, eventType, { seq: stepNorm.seq, step: stepWithEv, runId: id });
+      return stepWithEv;
     });
     if (norm) onAfterCommit(() => scheduleOutboxDrain());
     return norm;
@@ -1171,14 +1307,34 @@ export function createAgentRunStore({
       [id]
     );
     const nextSeq = Number(maxRows?.[0]?.max_seq || 0) + 1;
+    const prevRows = nextSeq > 1
+      ? await pgQuery(
+        'SELECT evidence_hash FROM agent_run_steps WHERE run_id = ? AND seq < ? ORDER BY seq DESC LIMIT 1',
+        [id, nextSeq]
+      )
+      : [];
     const nowMs = nowFn();
     const iso = new Date(nowMs).toISOString();
     const norm = normalizeRunStepRecord({ ...stepData, seq: nextSeq, createdAt: iso }, nextSeq);
     const cpStr = stepData.checkpoint ? JSON.stringify(sanitizeCheckpointTokens(stepData.checkpoint)).slice(0, 120_000) : '';
     const nextRound = Math.max(Number(row.current_round || 0), norm.round);
+    const evFields = buildStepEvidenceFields(row, norm.seq, norm, stepData, prevRows?.[0]?.evidence_hash || '');
 
     await pgExec(INSERT_STEP_PG_SQL, [
-      id, String(row.workspace_id || 'default'), norm.seq, norm.round, norm.kind, norm.toolName, norm.status, norm.summary, norm.durationMs, cpStr, norm.createdAt,
+      id,
+      String(row.workspace_id || 'default'),
+      norm.seq,
+      norm.round,
+      norm.kind,
+      norm.toolName,
+      norm.status,
+      norm.summary,
+      norm.durationMs,
+      cpStr,
+      evFields.evidenceHash,
+      evFields.prevEvidenceHash,
+      evFields.libosMetaJson,
+      norm.createdAt,
     ]);
     await pgExec(
       'UPDATE agent_runs SET current_step = ?, current_round = ?, heartbeat_ms = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?',
@@ -1189,15 +1345,37 @@ export function createAgentRunStore({
         mirrorRunRowToSqlite({ ...row, current_step: norm.seq, current_round: nextRound, heartbeat_ms: nowMs, updated_at: iso, updated_at_ms: nowMs });
         sqliteDb
           .prepare(
-            `INSERT INTO agent_run_steps (run_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO agent_run_steps (
+               run_id, seq, round, kind, tool_name, status, summary, duration_ms, checkpoint_json,
+               evidence_hash, prev_evidence_hash, libos_meta_json, created_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
-          .run(id, norm.seq, norm.round, norm.kind, norm.toolName, norm.status, norm.summary, norm.durationMs, cpStr, norm.createdAt);
+          .run(
+            id,
+            norm.seq,
+            norm.round,
+            norm.kind,
+            norm.toolName,
+            norm.status,
+            norm.summary,
+            norm.durationMs,
+            cpStr,
+            evFields.evidenceHash,
+            evFields.prevEvidenceHash,
+            evFields.libosMetaJson,
+            norm.createdAt
+          );
       }
     } catch {}
+    const stepWithEv = {
+      ...norm,
+      evidenceHash: evFields.evidenceHash,
+      prevEvidenceHash: evFields.prevEvidenceHash,
+      libos: evFields.entry,
+    };
     const eventType = String(stepData.eventType || RUN_EVENT_TYPES.STEP);
-    await appendRunEventAsync(id, eventType, { seq: norm.seq, step: norm, runId: id });
-    return norm;
+    await appendRunEventAsync(id, eventType, { seq: norm.seq, step: stepWithEv, runId: id });
+    return stepWithEv;
   };
 
   const applyRunStateUpdateFields = (row, nextState, patch = {}) => {
@@ -2256,6 +2434,260 @@ export function createAgentRunStore({
     return res;
   };
 
+  const formatEvidenceEntriesFromStepRows = (runId, workspaceId, stepRows = []) => {
+    return (stepRows || []).map(r => {
+      const parsed = safeParseJson(r.libos_meta_json, null);
+      if (parsed && typeof parsed === 'object' && parsed.seq) {
+        return {
+          ...parsed,
+          runId: parsed.runId || runId,
+          workspaceId: parsed.workspaceId || workspaceId,
+          seq: Number(r.seq),
+          round: Number(r.round || 0),
+          kind: r.kind || parsed.kind || 'step',
+          toolName: r.tool_name || parsed.toolName || '',
+          status: r.status || parsed.status || 'done',
+          summaryDigestSha256: r.summary !== undefined ? sha256HexSync(String(r.summary || '')) : (parsed.summaryDigestSha256 || ''),
+          evidenceHash: r.evidence_hash || parsed.evidenceHash || '',
+          prevEvidenceHash: r.prev_evidence_hash || parsed.prevEvidenceHash || '',
+          createdAt: r.created_at || parsed.createdAt || '',
+        };
+      }
+      return {
+        runId,
+        workspaceId,
+        seq: Number(r.seq),
+        round: Number(r.round || 0),
+        kind: r.kind || 'step',
+        toolName: r.tool_name || '',
+        status: r.status || 'done',
+        summaryDigestSha256: r.summary !== undefined ? sha256HexSync(String(r.summary || '')) : '',
+        authorRole: 'worker',
+        trustRole: 'self_authored',
+        argsDigestSha256: '',
+        outputDigestSha256: '',
+        ifcLabel: null,
+        effectClasses: [],
+        progentRuleHash: '',
+        prevEvidenceHash: r.prev_evidence_hash || '',
+        evidenceHash: r.evidence_hash || '',
+        createdAt: r.created_at || '',
+      };
+    });
+  };
+
+  const getRunEvidenceChain = (runId) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return null;
+    const runRow = sqliteDb.prepare('SELECT run_id, workspace_id FROM agent_runs WHERE run_id = ?').get(id);
+    if (!runRow) return null;
+    const wsId = String(runRow.workspace_id || 'default');
+    const stepRows = sqliteDb
+      .prepare(
+        `SELECT seq, round, kind, tool_name, status, summary, evidence_hash, prev_evidence_hash, libos_meta_json, created_at
+         FROM agent_run_steps WHERE run_id = ? ORDER BY seq ASC LIMIT 1000`
+      )
+      .all(id);
+    const rawEntries = formatEvidenceEntriesFromStepRows(id, wsId, stepRows);
+    const hasHashes = rawEntries.some(e => Boolean(e.evidenceHash));
+    const check = hasHashes
+      ? verifyEvidenceChainSync(rawEntries.filter(e => Boolean(e.evidenceHash)))
+      : { ok: true, valid: true, brokenAtSeq: 0, reason: '', entryCount: rawEntries.length, headEvidenceHash: LIBOS_GENESIS_EVIDENCE_HASH };
+    const authoredArtifacts = sqliteDb
+      .prepare('SELECT * FROM agent_artifact_provenance WHERE run_id = ? ORDER BY updated_at_ms ASC LIMIT 200')
+      .all(id)
+      .map(r => safeParseJson(r.record_json, null))
+      .filter(Boolean);
+    return {
+      ok: true,
+      runId: id,
+      workspaceId: wsId,
+      valid: Boolean(check.valid),
+      tampered: Boolean(!check.valid),
+      brokenAtSeq: Number(check.brokenAtSeq || 0),
+      reason: check.reason || '',
+      stepCount: rawEntries.length,
+      lastEvidenceHash: check.headEvidenceHash || LIBOS_GENESIS_EVIDENCE_HASH,
+      entries: rawEntries,
+      authoredArtifacts,
+    };
+  };
+
+  const getRunEvidenceChainAsync = async (runId) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return null;
+    if (!hasPg) return getRunEvidenceChain(id);
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
+    if (hasPendingOutboxForEntity(id)) return getRunEvidenceChain(id);
+    const runRows = await pgQuery('SELECT run_id, workspace_id FROM agent_runs WHERE run_id = ?', [id]);
+    const runRow = runRows?.[0];
+    if (!runRow) return getRunEvidenceChain(id);
+    const wsId = String(runRow.workspace_id || 'default');
+    const stepRows = await pgQuery(
+      `SELECT seq, round, kind, tool_name, status, summary, evidence_hash, prev_evidence_hash, libos_meta_json, created_at
+       FROM agent_run_steps WHERE run_id = ? ORDER BY seq ASC LIMIT 1000`,
+      [id]
+    );
+    const rawEntries = formatEvidenceEntriesFromStepRows(id, wsId, stepRows);
+    const hasHashes = rawEntries.some(e => Boolean(e.evidenceHash));
+    const check = hasHashes
+      ? verifyEvidenceChainSync(rawEntries.filter(e => Boolean(e.evidenceHash)))
+      : { ok: true, valid: true, brokenAtSeq: 0, reason: '', entryCount: rawEntries.length, headEvidenceHash: LIBOS_GENESIS_EVIDENCE_HASH };
+    const artRows = await pgQuery(
+      'SELECT record_json FROM agent_artifact_provenance WHERE run_id = ? ORDER BY updated_at_ms ASC LIMIT 200',
+      [id]
+    );
+    const authoredArtifacts = artRows.map(r => safeParseJson(r.record_json, null)).filter(Boolean);
+    return {
+      ok: true,
+      runId: id,
+      workspaceId: wsId,
+      valid: Boolean(check.valid),
+      tampered: Boolean(!check.valid),
+      brokenAtSeq: Number(check.brokenAtSeq || 0),
+      reason: check.reason || '',
+      stepCount: rawEntries.length,
+      lastEvidenceHash: check.headEvidenceHash || LIBOS_GENESIS_EVIDENCE_HASH,
+      entries: rawEntries,
+      authoredArtifacts,
+    };
+  };
+
+  const recordArtifactProvenance = (recordInput = {}, wsOpt = { workspaceId: 'default' }) => {
+    const optWs = typeof wsOpt === 'string' ? wsOpt : wsOpt?.workspaceId;
+    const wsId = String(optWs || recordInput?.workspaceId || 'default').trim().slice(0, 48) || 'default';
+    const rec = (recordInput?.provenanceHash && normalizeArtifactProvenanceRecord(recordInput))
+      || createArtifactProvenanceRecord(recordInput);
+    const nowMs = nowFn();
+    const recJson = JSON.stringify(rec);
+    runSqliteTx(() => {
+      sqliteDb
+        .prepare(
+          `INSERT INTO agent_artifact_provenance (
+             workspace_id, artifact_key, run_id, step_seq, artifact_kind, author_role,
+             trust_role, max_trust_role, self_authored, tainted, content_digest_sha256,
+             evidence_hash, provenance_hash, endorsed, endorsed_by, endorsed_at, record_json, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(workspace_id, artifact_key) DO UPDATE SET
+             run_id = excluded.run_id,
+             step_seq = excluded.step_seq,
+             artifact_kind = excluded.artifact_kind,
+             author_role = excluded.author_role,
+             trust_role = excluded.trust_role,
+             max_trust_role = excluded.max_trust_role,
+             self_authored = excluded.self_authored,
+             tainted = excluded.tainted,
+             content_digest_sha256 = excluded.content_digest_sha256,
+             evidence_hash = excluded.evidence_hash,
+             provenance_hash = excluded.provenance_hash,
+             endorsed = excluded.endorsed,
+             endorsed_by = excluded.endorsed_by,
+             endorsed_at = excluded.endorsed_at,
+             record_json = excluded.record_json,
+             updated_at_ms = excluded.updated_at_ms`
+        )
+        .run(
+          wsId,
+          rec.artifactKey,
+          rec.runId,
+          rec.stepSeq,
+          rec.artifactKind,
+          rec.authorRole,
+          rec.trustRole,
+          rec.maxTrustRole,
+          rec.selfAuthored ? 1 : 0,
+          rec.tainted ? 1 : 0,
+          rec.contentDigestSha256,
+          rec.stepEvidenceHash,
+          rec.provenanceHash,
+          rec.endorsed ? 1 : 0,
+          rec.endorsedBy,
+          rec.endorsedAt,
+          recJson,
+          nowMs
+        );
+      if (hasPg) {
+        enqueueSyncOutbox('pg_sql', `prov:${wsId}:${rec.artifactKey}`, {
+          sql: `INSERT INTO agent_artifact_provenance (
+                  workspace_id, artifact_key, run_id, step_seq, artifact_kind, author_role,
+                  trust_role, max_trust_role, self_authored, tainted, content_digest_sha256,
+                  evidence_hash, provenance_hash, endorsed, endorsed_by, endorsed_at, record_json, updated_at_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(workspace_id, artifact_key) DO UPDATE SET
+                  run_id = excluded.run_id,
+                  step_seq = excluded.step_seq,
+                  artifact_kind = excluded.artifact_kind,
+                  author_role = excluded.author_role,
+                  trust_role = excluded.trust_role,
+                  max_trust_role = excluded.max_trust_role,
+                  self_authored = excluded.self_authored,
+                  tainted = excluded.tainted,
+                  content_digest_sha256 = excluded.content_digest_sha256,
+                  evidence_hash = excluded.evidence_hash,
+                  provenance_hash = excluded.provenance_hash,
+                  endorsed = excluded.endorsed,
+                  endorsed_by = excluded.endorsed_by,
+                  endorsed_at = excluded.endorsed_at,
+                  record_json = excluded.record_json,
+                  updated_at_ms = excluded.updated_at_ms`,
+          params: [
+            wsId,
+            rec.artifactKey,
+            rec.runId,
+            rec.stepSeq,
+            rec.artifactKind,
+            rec.authorRole,
+            rec.trustRole,
+            rec.maxTrustRole,
+            rec.selfAuthored ? 1 : 0,
+            rec.tainted ? 1 : 0,
+            rec.contentDigestSha256,
+            rec.stepEvidenceHash,
+            rec.provenanceHash,
+            rec.endorsed ? 1 : 0,
+            rec.endorsedBy,
+            rec.endorsedAt,
+            recJson,
+            nowMs,
+          ],
+        });
+      }
+    });
+    onAfterCommit(() => scheduleOutboxDrain());
+    return rec;
+  };
+
+  const getWorkspaceArtifactProvenance = (workspaceId = 'default', artifactKey = '') => {
+    const wsId = String(workspaceId || 'default').trim().slice(0, 48) || 'default';
+    if (artifactKey) {
+      const row = sqliteDb
+        .prepare('SELECT record_json FROM agent_artifact_provenance WHERE workspace_id = ? AND artifact_key = ?')
+        .get(wsId, String(artifactKey).trim());
+      return row?.record_json ? safeParseJson(row.record_json, null) : null;
+    }
+    const rows = sqliteDb
+      .prepare('SELECT record_json FROM agent_artifact_provenance WHERE workspace_id = ? ORDER BY updated_at_ms DESC LIMIT 300')
+      .all(wsId);
+    const artifacts = {};
+    for (const r of rows) {
+      const parsed = safeParseJson(r.record_json, null);
+      if (parsed?.artifactKey) artifacts[parsed.artifactKey] = parsed;
+    }
+    return { artifacts };
+  };
+
+  const endorseArtifactProvenance = (workspaceId = 'default', artifactKey = '', { endorsementId = '', endorsedBy = 'passkey_hitl', actualContent = undefined } = {}) => {
+    const wsId = String(workspaceId || 'default').trim().slice(0, 48) || 'default';
+    const key = String(artifactKey || '').trim();
+    if (!key) return { ok: false, error: 'artifactKey is required' };
+    const existing = getWorkspaceArtifactProvenance(wsId, key);
+    if (!existing) return { ok: false, error: `Provenance record "${key}" not found` };
+    const endRes = endorseLibOsArtifact(existing, { endorsementId, endorsedBy, actualContent });
+    if (!endRes.ok) return { ok: false, tampered: Boolean(endRes.tampered), error: endRes.error || 'Endorsement failed' };
+    const saved = recordArtifactProvenance(endRes.provenance, { workspaceId: wsId });
+    return { ok: true, provenance: saved };
+  };
+
   const getRuntimeKv = kvKey => {
     const key = String(kvKey || '').trim();
     if (!key) return null;
@@ -2593,6 +3025,11 @@ export function createAgentRunStore({
     listArtifactsAsync,
     updateArtifactIfcLabel,
     updateArtifactIfcLabelAsync,
+    getRunEvidenceChain,
+    getRunEvidenceChainAsync,
+    recordArtifactProvenance,
+    getWorkspaceArtifactProvenance,
+    endorseArtifactProvenance,
     getRuntimeKv,
     getRuntimeKvAsync,
     setRuntimeKv,

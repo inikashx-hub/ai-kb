@@ -63,6 +63,7 @@ export function createOrchestrationService({
   formatGeminiError,
   getCredentialBroker = () => null,
   getEgressProxy = () => null,
+  getServerSandbox = () => null,
 } = {}) {
   const activeExecutionJobs = new Set();
   let reaperTimer = null;
@@ -111,14 +112,29 @@ export function createOrchestrationService({
         jobStore?.upsertToolEvent?.(jobId, evt);
         maybeTouchHeartbeat();
         if (isValidAgentRunId(runId) && evt) {
-          runStore?.appendStep?.(runId, {
+          const stepRes = runStore?.appendStep?.(runId, {
             round: Number(evt.round || 0),
             kind: 'tool',
             toolName: String(evt.name || ''),
             status: String(evt.status || 'done'),
             summary: String(evt.summary || evt.name || ''),
             durationMs: Number(evt.durationMs || 0),
+            args: evt.args || undefined,
+            authorRole: evt.authorRole || (payload?.isAutonomous ? 'autonomous_routine' : 'worker'),
+            ifcLabel: evt.ifcLabel || null,
+            effectClasses: Array.isArray(evt.effectClasses) ? evt.effectClasses : [],
           });
+          if (evt.provenance && typeof runStore?.recordArtifactProvenance === 'function') {
+            runStore.recordArtifactProvenance(
+              {
+                ...evt.provenance,
+                runId: evt.provenance.runId || runId,
+                stepSeq: evt.provenance.stepSeq || Number(stepRes?.seq || 0),
+                stepEvidenceHash: evt.provenance.stepEvidenceHash || String(stepRes?.evidenceHash || ''),
+              },
+              { workspaceId: wsId }
+            );
+          }
         }
       },
       onSourcesAppend: addedSources => {
@@ -1002,6 +1018,27 @@ export function createOrchestrationService({
           finalPaused.ifcState = nextIfc;
         }
       }
+      const libosArtKey = String(
+        pendingAct?.libosArtifactKey ||
+        pendingAct?.libosAdmission?.provenance?.artifactKey ||
+        ''
+      ).trim();
+      if (approved && libosArtKey) {
+        const endBy = actorUserId || (pushToken ? 'push_hitl' : 'passkey_hitl');
+        const endId = ifcEndorsement?.endorsementId || expectedApprovalId;
+        try {
+          getServerSandbox?.()?.endorseWorkspaceArtifact?.(wsId, libosArtKey, {
+            endorsementId: endId,
+            endorsedBy: endBy,
+          });
+        } catch {}
+        try {
+          runStore?.endorseArtifactProvenance?.(wsId, libosArtKey, {
+            endorsementId: endId,
+            endorsedBy: endBy,
+          });
+        } catch {}
+      }
       let widenedProgentPolicy = null;
       if (approved && requiresProgentReauth) {
         const targetTool = String(
@@ -1358,6 +1395,22 @@ export function createOrchestrationService({
         policy: out.policy,
         run: out.run,
       });
+    });
+
+    app.get('/api/runs/:runId/evidence', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const runId = String(req.params.runId || '').trim();
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const evidence = await (runStore.getRunEvidenceChainAsync
+        ? runStore.getRunEvidenceChainAsync(runId)
+        : runStore.getRunEvidenceChain(runId));
+      if (!evidence) return res.status(404).json({ error: 'Run not found' });
+      if (sanitizeTenantId(evidence.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
+      }
+      return res.json(evidence);
     });
   };
 
