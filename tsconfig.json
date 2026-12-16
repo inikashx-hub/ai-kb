@@ -1,6 +1,7 @@
 {
   "files": [],
   "references": [
+    { "path": "./tsconfig.research.json" },
     { "path": "./tsconfig.server.json" },
     { "path": "./tsconfig.web.json" }
   ]

@@ -1,0 +1,1354 @@
+/**
+ * REMem: Reasoning with Episodic Memory in Language Agents (arXiv:2602.13530, ICLR 2026).
+ *
+ * Two-phase episodic memory engine:
+ *   Phase 1 (Offline): Time-aware episodic gist generation, atomic temporal-causal
+ *     fact indexing, and directed temporal/causal link construction.
+ *   Phase 2 (Online): Iterative multi-hop agentic graph retriever over temporal order,
+ *     duration, and causality across study/mistake timelines.
+ */
+
+import {
+  SEARCH_STOPWORDS,
+  dotFloat,
+  splitLexWords,
+} from './search/index.js';
+
+export const REMEM_VERSION = 1;
+export const REMEM_TOOL_NAME = 'query_episodic_timeline';
+
+export const REMEM_CAUSAL_RELATIONS = Object.freeze({
+  PRECEDES: 'PRECEDES',
+  CAUSES: 'CAUSES',
+  REMEDIATES: 'REMEDIATES',
+  RECURS_AS: 'RECURS_AS',
+  EVOLVES_INTO: 'EVOLVES_INTO',
+} as const);
+
+export const REMEM_OUTCOME_TAGS = Object.freeze([
+  'BOTTLENECK',
+  'SPEED_DRILL',
+  'REGRESSED',
+  'RECURRED',
+  'IMPROVED',
+  'RESOLVED',
+  'CRUSHED',
+  'NEUTRAL',
+] as const);
+
+const DAY_MS = 86_400_000;
+
+export const REMEM_TIMELINE_TOOL_DECLARATION = {
+  name: REMEM_TOOL_NAME,
+  description:
+    'Iterative multi-hop temporal-causal traversal over episodic memory (REMem). Traces how a weak area, mistake pattern, or study topic evolved across mock dates—reasoning over chronological order, duration/persistence, root causes, and which drills remediated or resolved errors.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      query: {
+        type: 'STRING',
+        description:
+          'Temporal, duration, or causal question (e.g. "How did my Alligation inversion mistakes evolve across mock dates and what fixed them?").',
+      },
+      topicScope: {
+        type: 'STRING',
+        description: 'Optional subject or topic scope filter (e.g. "Quant", "Ratio & Mixture", "Syllogism").',
+      },
+      entityKey: {
+        type: 'STRING',
+        description: 'Optional exact entity key (e.g. "mistake_pattern:alligation_inversion" or "topic:quant_ratio_mixture").',
+      },
+      dateFrom: {
+        type: 'STRING',
+        description: 'Optional inclusive start date (YYYY-MM-DD).',
+      },
+      dateTo: {
+        type: 'STRING',
+        description: 'Optional inclusive end date (YYYY-MM-DD).',
+      },
+      recencyDays: {
+        type: 'INTEGER',
+        description: 'Optional lookback window in days (e.g. 30, 90).',
+      },
+      maxHops: {
+        type: 'INTEGER',
+        description: 'Iterative multi-hop expansion depth (1 to 6, default 4).',
+      },
+      limitEpisodes: {
+        type: 'INTEGER',
+        description: 'Maximum chronological episodes to return in the timeline (1 to 25, default 12).',
+      },
+      direction: {
+        type: 'STRING',
+        description: 'Traversal direction: "both" (default), "forward" (chronological effects), or "backward" (root causes).',
+      },
+    },
+    required: ['query'],
+  },
+};
+
+function clampClean(raw: any = '', maxLen = 280): string {
+  return String(raw ?? '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function stableHash32(str = ''): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+function tokenizeSemantic(text = '', maxTokens = 28): string[] {
+  const words = splitLexWords(clampClean(text, 800).toLowerCase());
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const w of words) {
+    if (SEARCH_STOPWORDS.has(w)) continue;
+    if (w.length < 2 && !/\d/.test(w)) continue;
+    if (seen.has(w)) continue;
+    seen.add(w);
+    out.push(w);
+    if (out.length >= maxTokens) break;
+  }
+  return out;
+}
+
+export function formatIsoDateUtc(ms = 0): string {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  try {
+    return new Date(n).toISOString().slice(0, 10);
+  } catch {
+    return '';
+  }
+}
+
+export function parseDurationMsFromText(text = '', explicitDurationMs = 0): number {
+  const explicit = Number(explicitDurationMs);
+  if (Number.isFinite(explicit) && explicit > 0) {
+    return Math.trunc(explicit);
+  }
+  const s = String(text || '');
+  if (!s) return 0;
+  let totalMs = 0;
+  const hourMatches = s.matchAll(/\b(\d{1,2}(?:\.\d+)?)\s*(?:hr|hrs|hour|hours|h)\b/gi);
+  for (const m of hourMatches) {
+    const v = Number(m[1]);
+    if (Number.isFinite(v) && v > 0 && v <= 24) totalMs += Math.round(v * 3_600_000);
+  }
+  const minMatches = s.matchAll(/\b(\d{1,3}(?:\.\d+)?)\s*(?:mins?|minutes?|m)\b/gi);
+  for (const m of minMatches) {
+    const v = Number(m[1]);
+    if (Number.isFinite(v) && v > 0 && v <= 600) totalMs += Math.round(v * 60_000);
+  }
+  const secMatches = s.matchAll(/\b(\d{1,4})\s*(?:secs?|seconds?|s)\b/gi);
+  for (const m of secMatches) {
+    const v = Number(m[1]);
+    if (Number.isFinite(v) && v > 0 && v <= 3600) totalMs += Math.round(v * 1000);
+  }
+  return totalMs;
+}
+
+function formatCompactDuration(ms = 0): string {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n < 60_000) return `${Math.max(1, Math.round(n / 1000))}s`;
+  const mins = Math.round(n / 60_000);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
+}
+
+export function extractOutcomeAndMetric(text = '', rawMeta: Record<string, any> = {}) {
+  const s = String(text || '');
+  const meta = rawMeta && typeof rawMeta === 'object' ? rawMeta : {};
+
+  let metricValue: number | null = null;
+  let metricUnit = '';
+  const explicitMetric = Number(meta.metricValue ?? meta.accuracyPct ?? meta.accuracy ?? meta.scorePct);
+  if (Number.isFinite(explicitMetric) && explicitMetric >= 0) {
+    metricValue = Number(explicitMetric.toFixed(1));
+    metricUnit = String(meta.metricUnit || '%');
+  } else {
+    const pctMatch =
+      s.match(/\b(?:accuracy|score|scored|pct|accuracyPct)\s*[:=]?\s*(\d{1,3}(?:\.\d+)?)\s*%/i) ||
+      s.match(/\b(\d{1,3}(?:\.\d+)?)\s*%/);
+    if (pctMatch) {
+      const val = Number(pctMatch[1]);
+      if (Number.isFinite(val) && val >= 0 && val <= 100) {
+        metricValue = Number(val.toFixed(1));
+        metricUnit = '%';
+      }
+    } else {
+      const fracMatch = s.match(/\b(?:score|scored|marks|correct|solved|got)\s*[:=]?\s*(\d{1,3})\s*\/\s*(\d{1,3})\b/i);
+      if (fracMatch) {
+        const num = Number(fracMatch[1]);
+        const den = Number(fracMatch[2]);
+        if (den > 0 && num <= den && den >= 5) {
+          metricValue = Number(((num / den) * 100).toFixed(1));
+          metricUnit = '%';
+        }
+      }
+    }
+  }
+
+  const explicitTag = String(meta.outcomeTag || meta.outcome || '').trim().toUpperCase();
+  if ((REMEM_OUTCOME_TAGS as readonly string[]).includes(explicitTag)) {
+    return { outcomeTag: explicitTag, metricValue, metricUnit };
+  }
+
+  const low = s.toLowerCase();
+  let outcomeTag = 'NEUTRAL';
+  if (/\b(?:resolved|eliminated|fixed|mastered|crushed|zero\s+errors?|cleared\s+trap)\b/i.test(low)) {
+    outcomeTag = /\bcrushed\b/i.test(low) ? 'CRUSHED' : 'RESOLVED';
+  } else if (/\b(?:improved|rebounded|recovered|gain(?:ed)?|rose|jumped|better\s+accuracy)\b/i.test(low)) {
+    outcomeTag = 'IMPROVED';
+  } else if (/\b(?:recurred|reappeared|persisted|repeated|again\s+missed|still\s+failing)\b/i.test(low)) {
+    outcomeTag = 'RECURRED';
+  } else if (/\b(?:dip(?:ped)?|dropped|regressed|declined|fell|slipped|spiked|bottleneck)\b/i.test(low)) {
+    outcomeTag = /\bdip(?:ped)?|dropped|regressed|declined\b/i.test(low) ? 'REGRESSED' : 'BOTTLENECK';
+  } else if (/\b(?:error:|trap|mistake|miscalculation|inversion|wrong)\b/i.test(low)) {
+    outcomeTag = 'BOTTLENECK';
+  } else if (/\b(?:action:|drill|remediat|practice|speed)\b/i.test(low)) {
+    outcomeTag = 'SPEED_DRILL';
+  } else if (metricValue !== null && metricUnit === '%') {
+    if (metricValue >= 85) outcomeTag = 'CRUSHED';
+    else if (metricValue >= 70) outcomeTag = 'SPEED_DRILL';
+    else outcomeTag = 'BOTTLENECK';
+  }
+
+  return { outcomeTag, metricValue, metricUnit };
+}
+
+export function buildTimeAwareEpisodeGist(episode: Record<string, any> = {}) {
+  const ep = episode && typeof episode === 'object' ? episode : {};
+  const occurredAtMs = Math.max(0, Number(ep.occurredAtMs ?? ep.occurred_at_ms) || 0);
+  const eventDateIso = String(ep.eventDateIso || ep.event_date_iso || formatIsoDateUtc(occurredAtMs) || 'undated');
+  const title = clampClean(ep.title || '', 100);
+  const summary = clampClean(ep.summary || '', 300);
+  const durationMs = parseDurationMsFromText(`${title} ${summary}`, ep.durationMs ?? ep.duration_ms);
+  const { outcomeTag, metricValue, metricUnit } = extractOutcomeAndMetric(`${title} ${summary}`, {
+    outcomeTag: ep.outcomeTag ?? ep.outcome_tag,
+    metricValue: ep.metricValue ?? ep.metric_value,
+  });
+
+  const badges: string[] = [];
+  if (outcomeTag && outcomeTag !== 'NEUTRAL') badges.push(outcomeTag);
+  if (metricValue !== null) badges.push(`${metricValue}${metricUnit || '%'}`);
+  const durLabel = formatCompactDuration(durationMs);
+  if (durLabel) badges.push(durLabel);
+
+  const badgeTxt = badges.length ? ` (${badges.join(' · ')})` : '';
+  const body = title && !summary.toLowerCase().includes(title.toLowerCase())
+    ? `${title}: ${summary}`
+    : (summary || title || 'Episodic event');
+  const gistText = clampClean(`[${eventDateIso}]${badgeTxt} ${body}`, 320);
+
+  return {
+    episodeId: String(ep.id || ep.episodeId || ep.episode_id || ''),
+    eventDateIso,
+    occurredAtMs,
+    durationMs,
+    outcomeTag,
+    metricValue,
+    metricUnit,
+    gistText,
+  };
+}
+
+function makeFactId(episodeId: string, subjectKey: string, predicate: string, objectKey: string): string {
+  return `fact-${stableHash32(`${episodeId}|${subjectKey}|${predicate}|${objectKey}`)}`;
+}
+
+export function extractAtomicFactsFromEpisode(
+  episode: Record<string, any> = {},
+  { entities = [], edges = [] }: { entities?: any[]; edges?: any[] } = {}
+) {
+  const ep = episode && typeof episode === 'object' ? episode : {};
+  const episodeId = String(ep.id || ep.episodeId || ep.episode_id || '').trim();
+  const summary = clampClean(ep.summary || '', 360);
+  if (!episodeId || !summary) return [];
+
+  const gist = buildTimeAwareEpisodeGist(ep);
+  const occurredAtMs = gist.occurredAtMs;
+  const taintStatus = String(ep.taintStatus || ep.taint_status || 'approved') === 'quarantined' ? 'quarantined' : 'approved';
+  const entityKeys: string[] = Array.isArray(ep.entityKeys) ? ep.entityKeys.filter(Boolean) : [];
+  const entByKey = new Map<string, any>();
+  for (const ent of Array.isArray(entities) ? entities : []) {
+    if (ent?.key) entByKey.set(ent.key, ent);
+  }
+  const labelFor = (key = '') => {
+    const found = entByKey.get(key);
+    if (found?.label) return found.label;
+    const colon = String(key).indexOf(':');
+    return (colon >= 0 ? key.slice(colon + 1) : key).replace(/_/g, ' ');
+  };
+
+  const facts: any[] = [];
+  const seen = new Set<string>();
+  const pushFact = ({
+    subjectKey = '',
+    subjectLabel = '',
+    predicate = 'observed_in',
+    objectKey = '',
+    objectLabel = '',
+    factText = '',
+    confidence = 0.85,
+  }: {
+    subjectKey?: string;
+    subjectLabel?: string;
+    predicate?: string;
+    objectKey?: string;
+    objectLabel?: string;
+    factText?: string;
+    confidence?: number;
+  }) => {
+    const sKey = clampClean(subjectKey || `episode:${episodeId}`, 96);
+    const oKey = clampClean(objectKey || `state:${gist.outcomeTag.toLowerCase()}`, 96);
+    const pred = clampClean(predicate, 48).toLowerCase().replace(/[^a-z0-9_]+/g, '_') || 'observed_in';
+    const id = makeFactId(episodeId, sKey, pred, oKey);
+    if (seen.has(id)) return;
+    seen.add(id);
+    facts.push({
+      id,
+      episodeId,
+      subjectKey: sKey,
+      subjectLabel: clampClean(subjectLabel || labelFor(sKey), 96),
+      predicate: pred,
+      objectKey: oKey,
+      objectLabel: clampClean(objectLabel || labelFor(oKey), 120),
+      factText: clampClean(
+        factText || `[${gist.eventDateIso}] ${subjectLabel || labelFor(sKey)} ${pred.replace(/_/g, ' ')} ${objectLabel || labelFor(oKey)}`,
+        260
+      ),
+      occurredAtMs,
+      validFromMs: occurredAtMs,
+      validToMs: null,
+      durationMs: gist.durationMs,
+      outcomeTag: gist.outcomeTag,
+      metricValue: gist.metricValue,
+      confidence: Number(Math.max(0.1, Math.min(1.0, confidence)).toFixed(3)),
+      taintStatus,
+    });
+  };
+
+  const epKeySet = new Set(entityKeys);
+  for (const ed of Array.isArray(edges) ? edges : []) {
+    if (!ed?.fromKey || !ed?.toKey) continue;
+    if (epKeySet.has(ed.fromKey) || epKeySet.has(ed.toKey)) {
+      pushFact({
+        subjectKey: ed.fromKey,
+        subjectLabel: labelFor(ed.fromKey),
+        predicate: ed.relation || 'relates_to',
+        objectKey: ed.toKey,
+        objectLabel: labelFor(ed.toKey),
+        confidence: 0.92,
+      });
+    }
+  }
+
+  const topics = entityKeys.filter((k) => k.startsWith('topic:'));
+  const mistakes = entityKeys.filter((k) => k.startsWith('mistake_pattern:'));
+  const exams = entityKeys.filter((k) => k.startsWith('exam_event:'));
+  const routines = entityKeys.filter((k) => k.startsWith('routine:') || k.startsWith('document:'));
+
+  for (const t of topics) {
+    for (const m of mistakes) {
+      pushFact({
+        subjectKey: t,
+        subjectLabel: labelFor(t),
+        predicate: 'exhibits_error',
+        objectKey: m,
+        objectLabel: labelFor(m),
+        confidence: 0.9,
+      });
+    }
+    for (const ex of exams) {
+      pushFact({
+        subjectKey: ex,
+        subjectLabel: labelFor(ex),
+        predicate: gist.outcomeTag === 'IMPROVED' || gist.outcomeTag === 'RESOLVED' || gist.outcomeTag === 'CRUSHED'
+          ? 'improved_on_topic'
+          : 'tested_topic',
+        objectKey: t,
+        objectLabel: labelFor(t),
+        confidence: 0.88,
+      });
+    }
+  }
+
+  const errMatch = summary.match(/\bError\s*:\s*([^.(;\n]+)/i);
+  if (errMatch) {
+    const errTxt = clampClean(errMatch[1], 100);
+    const subj = topics[0] || exams[0] || `episode:${episodeId}`;
+    pushFact({
+      subjectKey: subj,
+      predicate: 'exhibited_error',
+      objectKey: `mistake_pattern:${errTxt.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
+      objectLabel: errTxt,
+      factText: `[${gist.eventDateIso}] ${labelFor(subj)} exhibited error: ${errTxt}`,
+      confidence: 0.91,
+    });
+  }
+
+  const actMatch = summary.match(/\b(?:Action|Drill|Remediation|Fix)\s*:\s*([^)\n]+)/i);
+  if (actMatch) {
+    const actTxt = clampClean(actMatch[1], 110);
+    const target = mistakes[0] || topics[0] || `episode:${episodeId}`;
+    pushFact({
+      subjectKey: routines[0] || `episode:${episodeId}`,
+      subjectLabel: routines[0] ? labelFor(routines[0]) : (clampClean(ep.title || 'Remediation', 64)),
+      predicate: 'remediated',
+      objectKey: target,
+      objectLabel: labelFor(target),
+      factText: `[${gist.eventDateIso}] Applied action "${actTxt}" targeting ${labelFor(target)}`,
+      confidence: 0.89,
+    });
+  }
+
+  const weakMatch = summary.match(/\bweakest\s*:\s*([^)\n]+)/i);
+  if (weakMatch) {
+    const wk = clampClean(weakMatch[1], 80);
+    pushFact({
+      subjectKey: exams[0] || `episode:${episodeId}`,
+      predicate: 'weakest_area',
+      objectKey: `topic:${wk.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
+      objectLabel: wk,
+      factText: `[${gist.eventDateIso}] ${clampClean(ep.title || 'Mock', 60)} weakest area: ${wk}`,
+      confidence: 0.88,
+    });
+  }
+
+  const causalMatch = summary.match(/(.{4,80}?)\s+\b(?:caused\s+by|due\s+to|because\s+of|triggered\s+by)\b\s+(.{4,90})/i);
+  if (causalMatch) {
+    const effect = clampClean(causalMatch[1], 80);
+    const cause = clampClean(causalMatch[2], 80);
+    pushFact({
+      subjectKey: `cause:${stableHash32(cause).slice(0, 8)}`,
+      subjectLabel: cause,
+      predicate: 'caused',
+      objectKey: `effect:${stableHash32(effect).slice(0, 8)}`,
+      objectLabel: effect,
+      factText: `[${gist.eventDateIso}] "${cause}" caused "${effect}"`,
+      confidence: 0.84,
+    });
+  }
+
+  if (gist.metricValue !== null) {
+    const subj = exams[0] || topics[0] || `episode:${episodeId}`;
+    pushFact({
+      subjectKey: subj,
+      subjectLabel: labelFor(subj),
+      predicate: 'recorded_metric',
+      objectKey: `metric:${gist.metricValue}`,
+      objectLabel: `${gist.metricValue}${gist.metricUnit || '%'} (${gist.outcomeTag})`,
+      factText: `[${gist.eventDateIso}] ${labelFor(subj)} recorded ${gist.metricValue}${gist.metricUnit || '%'} [${gist.outcomeTag}]`,
+      confidence: 0.9,
+    });
+  }
+
+  if (facts.length === 0) {
+    const anchor = entityKeys[0] || `episode:${episodeId}`;
+    pushFact({
+      subjectKey: anchor,
+      subjectLabel: labelFor(anchor),
+      predicate: `state_${gist.outcomeTag.toLowerCase()}`,
+      objectKey: `episode:${episodeId}`,
+      objectLabel: clampClean(ep.title || summary, 96),
+      factText: gist.gistText,
+      confidence: 0.78,
+    });
+  }
+
+  return facts;
+}
+
+function getEpisodeTopicAndMistakeTokens(ep: Record<string, any> = {}) {
+  const keys = Array.isArray(ep.entityKeys) ? ep.entityKeys : [];
+  const textTokens = tokenizeSemantic(`${ep.title || ''} ${ep.summary || ''}`, 16);
+  return {
+    entitySet: new Set<string>(keys.filter(Boolean)),
+    tokenSet: new Set<string>(textTokens),
+  };
+}
+
+function isErrorOrDipOutcome(tag = ''): boolean {
+  return tag === 'BOTTLENECK' || tag === 'REGRESSED' || tag === 'RECURRED';
+}
+
+function isImprovementOutcome(tag = ''): boolean {
+  return tag === 'IMPROVED' || tag === 'RESOLVED' || tag === 'CRUSHED' || tag === 'SPEED_DRILL';
+}
+
+export function buildTemporalCausalLinksForEpisodes(episodes: any[] = [], { maxSpanDays = 180 }: { maxSpanDays?: number } = {}) {
+  const approved = (Array.isArray(episodes) ? episodes : [])
+    .filter((ep) => ep && (ep.id || ep.episodeId) && String(ep.taintStatus || 'approved') !== 'quarantined')
+    .map((ep) => {
+      const id = String(ep.id || ep.episodeId);
+      const gist = buildTimeAwareEpisodeGist(ep);
+      const { entitySet, tokenSet } = getEpisodeTopicAndMistakeTokens(ep);
+      return {
+        id,
+        occurredAtMs: gist.occurredAtMs,
+        outcomeTag: gist.outcomeTag,
+        metricValue: gist.metricValue,
+        title: clampClean(ep.title || '', 100),
+        summary: clampClean(ep.summary || '', 300),
+        sourceKind: String(ep.sourceKind || 'chat'),
+        entitySet,
+        tokenSet,
+      };
+    })
+    .sort((a, b) => a.occurredAtMs - b.occurredAtMs || a.id.localeCompare(b.id));
+
+  if (approved.length < 2) return [];
+
+  const links: any[] = [];
+  const seen = new Set<string>();
+  const maxSpanMs = Math.max(DAY_MS, Number(maxSpanDays) * DAY_MS);
+
+  const addLink = ({
+    fromEpisodeId,
+    toEpisodeId,
+    relation,
+    weight = 1.0,
+    deltaMs = 0,
+    sharedEntities = [],
+    rationale = '',
+  }: {
+    fromEpisodeId: string;
+    toEpisodeId: string;
+    relation: string;
+    weight?: number;
+    deltaMs?: number;
+    sharedEntities?: string[];
+    rationale?: string;
+  }) => {
+    if (!fromEpisodeId || !toEpisodeId || fromEpisodeId === toEpisodeId) return;
+    const key = `${fromEpisodeId}|${relation}|${toEpisodeId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    links.push({
+      linkId: `lnk-${stableHash32(key)}`,
+      fromEpisodeId,
+      toEpisodeId,
+      relation,
+      weight: Number(Math.max(0.1, Math.min(5.0, weight)).toFixed(3)),
+      deltaMs: Math.max(0, Math.trunc(deltaMs)),
+      deltaDays: Number((Math.max(0, deltaMs) / DAY_MS).toFixed(2)),
+      sharedEntities: sharedEntities.slice(0, 8),
+      rationale: clampClean(rationale, 180),
+    });
+  };
+
+  const byEntity = new Map<string, typeof approved>();
+  for (const ep of approved) {
+    for (const ek of ep.entitySet) {
+      if (!byEntity.has(ek)) byEntity.set(ek, []);
+      byEntity.get(ek)!.push(ep);
+    }
+  }
+
+  for (const [ek, chain] of byEntity.entries()) {
+    for (let i = 0; i + 1 < chain.length; i += 1) {
+      const a = chain[i];
+      const b = chain[i + 1];
+      const deltaMs = Math.max(0, b.occurredAtMs - a.occurredAtMs);
+      if (deltaMs > maxSpanMs) continue;
+      const shared = Array.from(a.entitySet).filter((x) => b.entitySet.has(x));
+      const sharedMistake = shared.some((x) => x.startsWith('mistake_pattern:'));
+      const deltaDays = (deltaMs / DAY_MS).toFixed(1);
+
+      addLink({
+        fromEpisodeId: a.id,
+        toEpisodeId: b.id,
+        relation: REMEM_CAUSAL_RELATIONS.PRECEDES,
+        weight: 1.0 + Math.min(1.0, shared.length * 0.35),
+        deltaMs,
+        sharedEntities: shared,
+        rationale: `Chronological successor on ${ek} (+${deltaDays}d)`,
+      });
+
+      if (sharedMistake && isErrorOrDipOutcome(a.outcomeTag) && isErrorOrDipOutcome(b.outcomeTag)) {
+        addLink({
+          fromEpisodeId: a.id,
+          toEpisodeId: b.id,
+          relation: REMEM_CAUSAL_RELATIONS.RECURS_AS,
+          weight: 1.6,
+          deltaMs,
+          sharedEntities: shared,
+          rationale: `Mistake pattern "${ek}" recurred after ${deltaDays}d`,
+        });
+      }
+
+      if (
+        isErrorOrDipOutcome(a.outcomeTag) &&
+        (b.sourceKind === 'tracker' || /mock|exam/i.test(b.title)) &&
+        isErrorOrDipOutcome(b.outcomeTag)
+      ) {
+        addLink({
+          fromEpisodeId: a.id,
+          toEpisodeId: b.id,
+          relation: REMEM_CAUSAL_RELATIONS.CAUSES,
+          weight: 1.5,
+          deltaMs,
+          sharedEntities: shared,
+          rationale: `Unresolved weakness on ${ek} contributed to subsequent dip`,
+        });
+      }
+
+      const metricImproved =
+        a.metricValue !== null && b.metricValue !== null && b.metricValue >= a.metricValue + 5;
+      if (isErrorOrDipOutcome(a.outcomeTag) && (isImprovementOutcome(b.outcomeTag) || metricImproved)) {
+        addLink({
+          fromEpisodeId: b.id,
+          toEpisodeId: a.id,
+          relation: REMEM_CAUSAL_RELATIONS.REMEDIATES,
+          weight: metricImproved ? 2.1 : 1.7,
+          deltaMs,
+          sharedEntities: shared,
+          rationale: metricImproved
+            ? `Improved ${ek} from ${a.metricValue}% to ${b.metricValue}% (+${deltaDays}d)`
+            : `Addressed/mitigated ${ek} (${a.outcomeTag} -> ${b.outcomeTag})`,
+        });
+      }
+
+      if (
+        a.outcomeTag !== b.outcomeTag ||
+        (a.metricValue !== null && b.metricValue !== null && Math.abs(b.metricValue - a.metricValue) >= 3)
+      ) {
+        addLink({
+          fromEpisodeId: a.id,
+          toEpisodeId: b.id,
+          relation: REMEM_CAUSAL_RELATIONS.EVOLVES_INTO,
+          weight: 1.4,
+          deltaMs,
+          sharedEntities: shared,
+          rationale: `${ek} state transitioned ${a.outcomeTag} -> ${b.outcomeTag}`,
+        });
+      }
+    }
+  }
+
+  for (let i = 0; i < approved.length; i += 1) {
+    const a = approved[i];
+    let bridgesAdded = 0;
+    for (let j = i + 1; j < approved.length && bridgesAdded < 2; j += 1) {
+      const b = approved[j];
+      const deltaMs = Math.max(0, b.occurredAtMs - a.occurredAtMs);
+      if (deltaMs > maxSpanMs) break;
+      const sharedEnts = Array.from(a.entitySet).filter((x) => b.entitySet.has(x));
+      if (sharedEnts.length > 0) continue;
+      let tokOverlap = 0;
+      for (const tok of a.tokenSet) {
+        if (b.tokenSet.has(tok)) tokOverlap += 1;
+      }
+      if (tokOverlap < 3) continue;
+      bridgesAdded += 1;
+      const metricImproved =
+        a.metricValue !== null && b.metricValue !== null && b.metricValue >= a.metricValue + 5;
+      if (isErrorOrDipOutcome(a.outcomeTag) && (isImprovementOutcome(b.outcomeTag) || metricImproved)) {
+        addLink({
+          fromEpisodeId: b.id,
+          toEpisodeId: a.id,
+          relation: REMEM_CAUSAL_RELATIONS.REMEDIATES,
+          weight: 1.35,
+          deltaMs,
+          rationale: `Remediated related pattern (${tokOverlap} shared concepts)`,
+        });
+      } else {
+        addLink({
+          fromEpisodeId: a.id,
+          toEpisodeId: b.id,
+          relation: REMEM_CAUSAL_RELATIONS.PRECEDES,
+          weight: 0.85,
+          deltaMs,
+          rationale: `Thematic temporal progression (${tokOverlap} shared concepts)`,
+        });
+      }
+    }
+  }
+
+  return links;
+}
+
+export function analyzeRememQuery(query = '', opts: Record<string, any> = {}) {
+  const q = clampClean(query, 500);
+  const low = q.toLowerCase();
+  const needsTemporalOrder =
+    /\b(?:timeline|chronolog\w*|sequence|order|before|after|first|latest|initially|then|across\s+mocks?|over\s+time|evolv\w*|progression|history|trajector\w*|dates?)\b/i.test(low);
+  const needsDuration =
+    /\b(?:how\s+long|duration|persist\w*|lasted|span|days?|weeks?|months?|between\s+.+\s+and)\b/i.test(low);
+  const needsCausality =
+    /\b(?:why|caus\w*|led\s+to|trigger\w*|reason|root\s+cause|fix(?:ed)?|resolv\w*|remediat\w*|what\s+helped|improv\w*|regress\w*|effect|impact)\b/i.test(low);
+
+  let direction = String(opts?.direction || '').toLowerCase();
+  if (!['forward', 'backward', 'both'].includes(direction)) {
+    if (/\b(?:why|cause|root\s+cause|triggered|before)\b/i.test(low) && !/\b(?:after|fixed|resolved|evolv\w*)\b/i.test(low)) {
+      direction = 'backward';
+    } else if (/\b(?:after|next|led\s+to|evolv\w*|resolved)\b/i.test(low) && !/\b(?:why|before)\b/i.test(low)) {
+      direction = 'forward';
+    } else {
+      direction = 'both';
+    }
+  }
+
+  const explicitMultiHop = opts?.multiHop === true;
+  const shouldActivateMultiHop = explicitMultiHop || needsTemporalOrder || needsDuration || needsCausality;
+
+  return {
+    query: q,
+    tokens: tokenizeSemantic(`${q} ${opts?.topicScope || ''}`, 24),
+    needsTemporalOrder,
+    needsDuration,
+    needsCausality,
+    shouldActivateMultiHop,
+    direction,
+  };
+}
+
+function initRememRetrievalState(opts: Record<string, any> = {}): any {
+  const {
+    query = '',
+    topicScope = '',
+    entityKey = '',
+    episodes = [],
+    entities = [],
+    facts = [],
+    causalLinks = [],
+    queryVec = null,
+    startMs = 0,
+    endMs = null,
+    maxHops = 4,
+    limitEpisodes = 12,
+    direction = 'both',
+    includeQuarantined = false,
+    nowMs = Date.now(),
+  } = opts || {};
+
+  const queryProfile = analyzeRememQuery(query, { topicScope, direction, multiHop: true });
+  const hopCap = Math.max(1, Math.min(6, Number(maxHops) || 4));
+  const epLimit = Math.max(1, Math.min(25, Number(limitEpisodes) || 12));
+  const cleanEntityKey = String(entityKey || '').trim().toLowerCase();
+  const cleanTopic = clampClean(topicScope, 100).toLowerCase();
+
+  const eligibleEpisodes: any[] = [];
+  const epById = new Map<string, any>();
+  for (const raw of Array.isArray(episodes) ? episodes : []) {
+    if (!raw) continue;
+    const id = String(raw.id || raw.episodeId || raw.episode_id || '');
+    if (!id) continue;
+    const taint = String(raw.taintStatus || raw.taint_status || 'approved');
+    if (!includeQuarantined && (taint === 'quarantined' || raw.provenanceVerified === false)) {
+      continue;
+    }
+    const occ = Number(raw.occurredAtMs ?? raw.occurred_at_ms ?? 0);
+    if (Number(startMs) > 0 && occ < Number(startMs)) continue;
+    if (endMs !== null && endMs !== undefined && Number(endMs) > 0 && occ > Number(endMs)) continue;
+
+    const gist = buildTimeAwareEpisodeGist(raw);
+    const norm = {
+      ...raw,
+      id,
+      occurredAtMs: occ,
+      eventDateIso: gist.eventDateIso,
+      durationMs: gist.durationMs,
+      outcomeTag: gist.outcomeTag,
+      metricValue: gist.metricValue,
+      metricUnit: gist.metricUnit,
+      gistText: String(raw.gistText || raw.gist_text || gist.gistText),
+      entityKeys: Array.isArray(raw.entityKeys) ? raw.entityKeys : [],
+      taintStatus: taint,
+    };
+    eligibleEpisodes.push(norm);
+    epById.set(id, norm);
+  }
+
+  if (!eligibleEpisodes.length) {
+    return {
+      emptyResult: {
+        queryProfile,
+        stopReason: 'no_eligible_episodes',
+        hopsExecuted: 0,
+        timeline: [],
+        causalChains: [],
+        facts: [],
+        entities: [],
+        durationMetrics: {
+          firstSeenMs: 0,
+          lastSeenMs: 0,
+          firstDateIso: '',
+          lastDateIso: '',
+          totalSpanMs: 0,
+          totalSpanDays: 0,
+          activeStudyDurationMs: 0,
+          activeStudyDurationLabel: '',
+          episodeCount: 0,
+          recurrenceCount: 0,
+          resolutionGapDays: null,
+        },
+        trajectory: {
+          status: 'empty',
+          outcomeSequence: [],
+          metricProgression: [],
+          metricDelta: null,
+          summary: 'No matching episodic timeline events found.',
+        },
+        reasoningTrace: [],
+        contextText: '',
+        nowMs,
+      },
+    };
+  }
+
+  const eligibleFacts = (Array.isArray(facts) ? facts : []).filter(
+    (f) => f && epById.has(String(f.episodeId || f.episode_id || '')) && (includeQuarantined || f.taintStatus !== 'quarantined')
+  );
+  const factsByEp = new Map<string, any[]>();
+  const epsByFactEntity = new Map<string, Set<string>>();
+  for (const f of eligibleFacts) {
+    const eid = String(f.episodeId || f.episode_id);
+    if (!factsByEp.has(eid)) factsByEp.set(eid, []);
+    factsByEp.get(eid)!.push(f);
+    for (const k of [f.subjectKey, f.objectKey]) {
+      if (!k) continue;
+      if (!epsByFactEntity.has(k)) epsByFactEntity.set(k, new Set());
+      epsByFactEntity.get(k)!.add(eid);
+    }
+  }
+
+  const rawLinks = Array.isArray(causalLinks) && causalLinks.length > 0
+    ? causalLinks
+    : buildTemporalCausalLinksForEpisodes(eligibleEpisodes);
+  const activeLinks = rawLinks.filter(
+    (l) => l && epById.has(l.fromEpisodeId) && epById.has(l.toEpisodeId)
+  );
+
+  const outLinks = new Map<string, any[]>();
+  const inLinks = new Map<string, any[]>();
+  for (const lnk of activeLinks) {
+    if (!outLinks.has(lnk.fromEpisodeId)) outLinks.set(lnk.fromEpisodeId, []);
+    outLinks.get(lnk.fromEpisodeId)!.push(lnk);
+    if (!inLinks.has(lnk.toEpisodeId)) inLinks.set(lnk.toEpisodeId, []);
+    inLinks.get(lnk.toEpisodeId)!.push(lnk);
+  }
+
+  const epsByEntity = new Map<string, Set<string>>();
+  for (const ep of eligibleEpisodes) {
+    for (const ek of ep.entityKeys) {
+      if (!epsByEntity.has(ek)) epsByEntity.set(ek, new Set());
+      epsByEntity.get(ek)!.add(ep.id);
+    }
+  }
+
+  const scoreEpisodeSeed = (ep: any) => {
+    const epFacts = factsByEp.get(ep.id) || [];
+    const hay = `${ep.title || ''} ${ep.summary || ''} ${ep.gistText || ''} ${ep.entityKeys.join(' ')} ${epFacts.map((f) => f.factText).join(' ')}`.toLowerCase();
+    let lexHits = 0;
+    for (const tok of queryProfile.tokens) {
+      if (hay.includes(tok)) lexHits += 1;
+    }
+    const entityMatch = cleanEntityKey && ep.entityKeys.some((k: string) => k.toLowerCase() === cleanEntityKey) ? 2.4 : 0;
+    const topicMatch = cleanTopic && hay.includes(cleanTopic) ? 0.55 : 0;
+    let vecSim = 0;
+    if (queryVec && ep.floatVec) {
+      vecSim = Math.max(0, dotFloat(queryVec, ep.floatVec));
+    } else if (Number(ep.vecScore) > 0) {
+      vecSim = Number(ep.vecScore);
+    }
+    const sal = Number(ep.salience || 0.65);
+    const total = lexHits * 0.48 + entityMatch + topicMatch + vecSim * 1.1 + sal * 0.35;
+    return {
+      lexHits,
+      entityMatch,
+      topicMatch,
+      vecSim,
+      score: Number(total.toFixed(4)),
+    };
+  };
+
+  const rankedSeeds = eligibleEpisodes
+    .map((ep) => ({ ep, ...scoreEpisodeSeed(ep) }))
+    .filter((x) => x.lexHits > 0 || x.entityMatch > 0 || x.topicMatch > 0 || x.vecSim > 0.25 || !queryProfile.tokens.length)
+    .sort((a, b) => b.score - a.score || b.ep.occurredAtMs - a.ep.occurredAtMs);
+
+  const seedPool = (
+    rankedSeeds.length
+      ? rankedSeeds
+      : eligibleEpisodes.map((ep) => ({ ep, ...scoreEpisodeSeed(ep) })).sort((a, b) => b.score - a.score)
+  ).slice(0, Math.min(2, epLimit));
+
+  const visited = new Map<string, any>();
+  for (const s of seedPool) {
+    visited.set(s.ep.id, {
+      ep: s.ep,
+      hopFound: 1,
+      discoveryRelation: 'SEED_MATCH',
+      viaEpisodeId: '',
+      score: s.score,
+    });
+  }
+
+  return {
+    emptyResult: null,
+    queryProfile,
+    hopCap,
+    epLimit,
+    cleanTopic,
+    epById,
+    entities,
+    factsByEp,
+    epsByFactEntity,
+    epsByEntity,
+    activeLinks,
+    outLinks,
+    inLinks,
+    scoreEpisodeSeed,
+    visited,
+    discoveredEdges: [] as any[],
+    seenEdgeIds: new Set<string>(),
+    reasoningTrace: [
+      {
+        hop: 1,
+        action: 'seed_retrieval',
+        discoveredEpisodeIds: seedPool.map((s) => s.ep.id),
+        rationale: `Anchored on ${seedPool.length} initial episode(s) matching query/entity cues.`,
+      },
+    ],
+    nowMs,
+  };
+}
+
+function collectFrontierForHop(state: any) {
+  const {
+    queryProfile,
+    cleanTopic,
+    epById,
+    factsByEp,
+    epsByFactEntity,
+    epsByEntity,
+    outLinks,
+    inLinks,
+    scoreEpisodeSeed,
+    visited,
+  } = state;
+
+  const candidates = new Map<string, any>();
+  const considerCandidate = (targetId: string, relation: string, viaId: string, baseWeight: number, linkObj: any = null) => {
+    if (!targetId || visited.has(targetId)) return;
+    const targetEp = epById.get(targetId);
+    if (!targetEp) return;
+    const seedInfo = scoreEpisodeSeed(targetEp);
+    const viaObj = visited.get(viaId)?.ep;
+    const sharedEntCount = viaObj
+      ? viaObj.entityKeys.filter((k: string) => targetEp.entityKeys.includes(k)).length
+      : 0;
+    const causalBonus =
+      relation === REMEM_CAUSAL_RELATIONS.REMEDIATES ||
+      relation === REMEM_CAUSAL_RELATIONS.CAUSES ||
+      relation === REMEM_CAUSAL_RELATIONS.RECURS_AS ||
+      relation === REMEM_CAUSAL_RELATIONS.EVOLVES_INTO
+        ? 0.55
+        : 0.25;
+    const axisBonus =
+      (queryProfile.needsCausality && (relation === 'REMEDIATES' || relation === 'CAUSES')) ||
+      (queryProfile.needsTemporalOrder && (relation === 'PRECEDES' || relation === 'EVOLVES_INTO'))
+        ? 0.35
+        : 0;
+    const utility = Number(
+      (baseWeight * 0.45 + seedInfo.score * 0.65 + Math.min(0.8, sharedEntCount * 0.35) + causalBonus + axisBonus).toFixed(4)
+    );
+
+    const prev = candidates.get(targetId);
+    if (!prev || utility > prev.utility) {
+      candidates.set(targetId, {
+        ep: targetEp,
+        relation,
+        viaEpisodeId: viaId,
+        link: linkObj,
+        utility,
+      });
+    }
+  };
+
+  for (const [vid, vEntry] of visited.entries()) {
+    if (queryProfile.direction !== 'backward') {
+      for (const lnk of outLinks.get(vid) || []) {
+        considerCandidate(lnk.toEpisodeId, lnk.relation, vid, lnk.weight, lnk);
+      }
+      for (const lnk of inLinks.get(vid) || []) {
+        if (lnk.relation === REMEM_CAUSAL_RELATIONS.REMEDIATES) {
+          considerCandidate(lnk.fromEpisodeId, lnk.relation, vid, lnk.weight, lnk);
+        }
+      }
+    }
+    if (queryProfile.direction !== 'forward') {
+      for (const lnk of inLinks.get(vid) || []) {
+        if (lnk.relation !== REMEM_CAUSAL_RELATIONS.REMEDIATES) {
+          considerCandidate(lnk.fromEpisodeId, lnk.relation, vid, lnk.weight, lnk);
+        }
+      }
+      for (const lnk of outLinks.get(vid) || []) {
+        if (lnk.relation === REMEM_CAUSAL_RELATIONS.REMEDIATES) {
+          considerCandidate(lnk.toEpisodeId, lnk.relation, vid, lnk.weight, lnk);
+        }
+      }
+    }
+
+    for (const ek of vEntry.ep.entityKeys) {
+      if (cleanTopic && !ek.toLowerCase().includes(cleanTopic) && !ek.startsWith('mistake_pattern:')) continue;
+      for (const peerId of epsByEntity.get(ek) || []) {
+        considerCandidate(peerId, 'SHARED_ENTITY', vid, 0.9, null);
+      }
+    }
+    for (const f of factsByEp.get(vid) || []) {
+      for (const k of [f.subjectKey, f.objectKey]) {
+        if (!k || k.startsWith('metric:') || k.startsWith('episode:')) continue;
+        for (const peerId of epsByFactEntity.get(k) || []) {
+          considerCandidate(peerId, `FACT_BRIDGE:${f.predicate}`, vid, 0.95, null);
+        }
+      }
+    }
+  }
+
+  return Array.from(candidates.values()).sort(
+    (a, b) => b.utility - a.utility || a.ep.occurredAtMs - b.ep.occurredAtMs
+  );
+}
+
+function commitFrontierHop(state: any, hop: number, rankedFrontier: any[], agenticRationale = ''): boolean {
+  const remainingSlots = Math.max(1, state.epLimit - state.visited.size);
+  const picked = rankedFrontier.slice(0, Math.min(remainingSlots, 4));
+  if (!picked.length) return false;
+
+  for (const p of picked) {
+    state.visited.set(p.ep.id, {
+      ep: p.ep,
+      hopFound: hop,
+      discoveryRelation: p.relation,
+      viaEpisodeId: p.viaEpisodeId,
+      score: p.utility,
+    });
+    if (p.link && !state.seenEdgeIds.has(p.link.linkId)) {
+      state.seenEdgeIds.add(p.link.linkId);
+      state.discoveredEdges.push(p.link);
+    }
+  }
+
+  state.reasoningTrace.push({
+    hop,
+    action: picked.some((p) => p.relation === 'REMEDIATES' || p.relation === 'CAUSES')
+      ? 'causal_temporal_expand'
+      : 'temporal_entity_expand',
+    discoveredEpisodeIds: picked.map((p) => p.ep.id),
+    relations: Array.from(new Set(picked.map((p) => p.relation))),
+    rationale:
+      agenticRationale ||
+      `Expanded ${picked.length} connected episode(s) via ${Array.from(new Set(picked.map((p) => p.relation))).join(', ')}.`,
+  });
+  return true;
+}
+
+function finalizeRememResult(state: any, stopReason: string) {
+  const {
+    queryProfile,
+    epById,
+    entities,
+    factsByEp,
+    activeLinks,
+    visited,
+    discoveredEdges,
+    seenEdgeIds,
+    reasoningTrace,
+    nowMs,
+  } = state;
+
+  const orderedVisited = Array.from<any>(visited.values()).sort(
+    (a, b) => a.ep.occurredAtMs - b.ep.occurredAtMs || a.ep.id.localeCompare(b.ep.id)
+  );
+
+  const timelineIds = new Set(orderedVisited.map((v) => v.ep.id));
+  for (const lnk of activeLinks) {
+    if (timelineIds.has(lnk.fromEpisodeId) && timelineIds.has(lnk.toEpisodeId) && !seenEdgeIds.has(lnk.linkId)) {
+      seenEdgeIds.add(lnk.linkId);
+      discoveredEdges.push(lnk);
+    }
+  }
+  discoveredEdges.sort((a: any, b: any) => {
+    const ta = epById.get(a.fromEpisodeId)?.occurredAtMs || 0;
+    const tb = epById.get(b.fromEpisodeId)?.occurredAtMs || 0;
+    return ta - tb;
+  });
+
+  const timeline = orderedVisited.map((v, idx) => {
+    const prev = idx > 0 ? orderedVisited[idx - 1].ep : null;
+    const gapFromPrevMs = prev ? Math.max(0, v.ep.occurredAtMs - prev.occurredAtMs) : 0;
+    return {
+      stepIndex: idx + 1,
+      id: v.ep.id,
+      occurredAtMs: v.ep.occurredAtMs,
+      dateIso: v.ep.eventDateIso,
+      sourceKind: v.ep.sourceKind,
+      title: v.ep.title || '',
+      summary: v.ep.summary || '',
+      gistText: v.ep.gistText,
+      outcomeTag: v.ep.outcomeTag,
+      metricValue: v.ep.metricValue,
+      metricUnit: v.ep.metricUnit || '',
+      durationMs: v.ep.durationMs || 0,
+      gapFromPrevDays: prev ? Number((gapFromPrevMs / DAY_MS).toFixed(2)) : 0,
+      entityKeys: v.ep.entityKeys,
+      hopFound: v.hopFound,
+      discoveryRelation: v.discoveryRelation,
+      viaEpisodeId: v.viaEpisodeId,
+      score: v.score,
+    };
+  });
+
+  const firstItem = timeline[0];
+  const lastItem = timeline[timeline.length - 1];
+  const totalSpanMs = firstItem && lastItem ? Math.max(0, lastItem.occurredAtMs - firstItem.occurredAtMs) : 0;
+  const totalSpanDays = Number((totalSpanMs / DAY_MS).toFixed(2));
+  const activeStudyDurationMs = timeline.reduce((acc, item) => acc + Number(item.durationMs || 0), 0);
+  const recurrenceCount = timeline.filter((it) => isErrorOrDipOutcome(it.outcomeTag)).length;
+
+  const firstIssue = timeline.find((it) => isErrorOrDipOutcome(it.outcomeTag));
+  const resolvedStep = firstIssue
+    ? timeline.find(
+        (it) =>
+          it.occurredAtMs > firstIssue.occurredAtMs &&
+          (it.outcomeTag === 'RESOLVED' || it.outcomeTag === 'CRUSHED' || it.outcomeTag === 'IMPROVED')
+      )
+    : null;
+  const fullResolvedStep = firstIssue
+    ? timeline.find(
+        (it) =>
+          it.occurredAtMs > firstIssue.occurredAtMs &&
+          (it.outcomeTag === 'RESOLVED' || it.outcomeTag === 'CRUSHED')
+      )
+    : null;
+  const resolutionGapDays =
+    firstIssue && resolvedStep
+      ? Number(((resolvedStep.occurredAtMs - firstIssue.occurredAtMs) / DAY_MS).toFixed(2))
+      : null;
+
+  const durationMetrics = {
+    firstSeenMs: firstItem?.occurredAtMs || 0,
+    lastSeenMs: lastItem?.occurredAtMs || 0,
+    firstDateIso: firstItem?.dateIso || '',
+    lastDateIso: lastItem?.dateIso || '',
+    totalSpanMs,
+    totalSpanDays,
+    activeStudyDurationMs,
+    activeStudyDurationLabel: formatCompactDuration(activeStudyDurationMs),
+    episodeCount: timeline.length,
+    recurrenceCount,
+    resolutionGapDays,
+  };
+
+  const outcomeSequence = timeline.map((t) => ({
+    dateIso: t.dateIso,
+    outcomeTag: t.outcomeTag,
+    metricValue: t.metricValue,
+    title: t.title,
+  }));
+  const metricPoints = timeline.filter((t) => t.metricValue !== null);
+  const metricProgression = metricPoints.map((t) => `${t.dateIso}: ${t.metricValue}${t.metricUnit || '%'}`);
+  const metricDelta =
+    metricPoints.length >= 2
+      ? Number((metricPoints[metricPoints.length - 1].metricValue - metricPoints[0].metricValue).toFixed(1))
+      : null;
+
+  let trajStatus = 'observed';
+  if (fullResolvedStep) {
+    trajStatus = 'resolved';
+  } else if (metricDelta !== null && metricDelta >= 5) {
+    trajStatus = 'improving';
+  } else if (metricDelta !== null && metricDelta <= -5) {
+    trajStatus = 'regressing';
+  } else if (recurrenceCount >= 2) {
+    trajStatus = 'persisting';
+  }
+
+  const trajParts: string[] = [];
+  if (metricPoints.length >= 2) {
+    const pctStr = metricPoints.map((p) => `${p.metricValue}${p.metricUnit || '%'}`).join(' -> ');
+    const sign = metricDelta! > 0 ? '+' : '';
+    trajParts.push(`Metric trajectory: ${pctStr} (${sign}${metricDelta}pp over ${totalSpanDays}d)`);
+  }
+  if (timeline.length >= 2) {
+    trajParts.push(
+      `Stage progression (${firstItem.dateIso}..${lastItem.dateIso}): ${timeline.map((t) => t.outcomeTag).join(' -> ')}`
+    );
+  }
+  if (resolutionGapDays !== null) {
+    trajParts.push(`Time to improvement/resolution: ${resolutionGapDays} days`);
+  }
+
+  const trajectory = {
+    status: trajStatus,
+    outcomeSequence,
+    metricProgression,
+    metricDelta,
+    summary: trajParts.join(' · ') || `${timeline.length} timeline episode(s) across ${totalSpanDays}d`,
+  };
+
+  const supportingFacts: any[] = [];
+  const seenFactIds = new Set<string>();
+  for (const t of timeline) {
+    for (const f of factsByEp.get(t.id) || []) {
+      if (seenFactIds.has(f.id)) continue;
+      seenFactIds.add(f.id);
+      supportingFacts.push(f);
+    }
+  }
+
+  const entMap = new Map<string, any>();
+  for (const ent of Array.isArray(entities) ? entities : []) {
+    if (ent?.key) entMap.set(ent.key, ent);
+  }
+  const touchedEntityKeys = new Set<string>();
+  for (const t of timeline) {
+    for (const k of t.entityKeys) touchedEntityKeys.add(k);
+  }
+  const relatedEntities = Array.from(touchedEntityKeys)
+    .map((k) => entMap.get(k))
+    .filter(Boolean);
+
+  const lines = [
+    `[REMem Episodic Timeline: ${timeline.length} events · ${firstItem.dateIso}..${lastItem.dateIso} (${totalSpanDays}d span, ${reasoningTrace.length} hops, status=${trajStatus})]`,
+  ];
+  if (trajectory.summary) lines.push(trajectory.summary);
+  for (const t of timeline) {
+    const gapTxt = t.stepIndex > 1 ? ` [+${t.gapFromPrevDays}d]` : '';
+    lines.push(`${t.stepIndex}.${gapTxt} ${t.gistText}`);
+  }
+  if (discoveredEdges.length) {
+    lines.push(
+      'Causal & Temporal Links: ' +
+        discoveredEdges
+          .slice(0, 8)
+          .map((e: any) => `${e.fromEpisodeId} -[${e.relation}]-> ${e.toEpisodeId}${e.rationale ? ` (${e.rationale})` : ''}`)
+          .join(' | ')
+    );
+  }
+
+  return {
+    queryProfile,
+    stopReason,
+    hopsExecuted: reasoningTrace.length,
+    timeline,
+    causalChains: discoveredEdges,
+    facts: supportingFacts.slice(0, 40),
+    entities: relatedEntities,
+    durationMetrics,
+    trajectory,
+    reasoningTrace,
+    contextText: lines.join('\n').slice(0, 3600),
+    nowMs,
+  };
+}
+
+export function traverseRememGraphSync(opts: Record<string, any> = {}) {
+  const state = initRememRetrievalState(opts);
+  if (state.emptyResult) return state.emptyResult;
+
+  let stopReason = 'max_hops_reached';
+  for (let hop = 2; hop <= state.hopCap && state.visited.size < state.epLimit; hop += 1) {
+    const rankedFrontier = collectFrontierForHop(state);
+    if (!rankedFrontier.length) {
+      stopReason = 'frontier_exhausted';
+      break;
+    }
+    if (!commitFrontierHop(state, hop, rankedFrontier)) {
+      stopReason = 'frontier_exhausted';
+      break;
+    }
+  }
+  if (state.visited.size >= state.epLimit) {
+    stopReason = 'episode_limit_reached';
+  }
+  return finalizeRememResult(state, stopReason);
+}
+
+export async function runRememAgenticRetriever(opts: Record<string, any> = {}) {
+  const agenticStepFn = typeof opts?.agenticStepFn === 'function' ? opts.agenticStepFn : null;
+  if (!agenticStepFn) {
+    return traverseRememGraphSync(opts);
+  }
+
+  const state = initRememRetrievalState(opts);
+  if (state.emptyResult) return state.emptyResult;
+
+  let stopReason = 'max_hops_reached';
+  for (let hop = 2; hop <= state.hopCap && state.visited.size < state.epLimit; hop += 1) {
+    let rankedFrontier = collectFrontierForHop(state);
+    if (!rankedFrontier.length) {
+      stopReason = 'frontier_exhausted';
+      break;
+    }
+
+    let agenticRationale = '';
+    try {
+      const decision = await agenticStepFn({
+        hop,
+        query: state.queryProfile.query,
+        queryProfile: state.queryProfile,
+        visited: Array.from<any>(state.visited.values()).map((v) => ({
+          id: v.ep.id,
+          dateIso: v.ep.eventDateIso,
+          gistText: v.ep.gistText,
+          outcomeTag: v.ep.outcomeTag,
+          metricValue: v.ep.metricValue,
+        })),
+        frontier: rankedFrontier.slice(0, 8).map((c) => ({
+          id: c.ep.id,
+          dateIso: c.ep.eventDateIso,
+          gistText: c.ep.gistText,
+          relation: c.relation,
+          viaEpisodeId: c.viaEpisodeId,
+          utility: c.utility,
+        })),
+      });
+      if (decision?.stop === true || decision?.action === 'STOP') {
+        stopReason = 'agentic_stop';
+        state.reasoningTrace.push({
+          hop,
+          action: 'agentic_stop',
+          discoveredEpisodeIds: [],
+          rationale: clampClean(decision.rationale || 'Agentic controller concluded sufficient timeline coverage.', 180),
+        });
+        break;
+      }
+      if (Array.isArray(decision?.selectedIds) && decision.selectedIds.length > 0) {
+        const selSet = new Set(decision.selectedIds.map(String));
+        const chosen = rankedFrontier.filter((c) => selSet.has(c.ep.id));
+        if (chosen.length) rankedFrontier = chosen;
+      }
+      if (decision?.rationale) {
+        agenticRationale = clampClean(decision.rationale, 180);
+      }
+    } catch {}
+
+    if (!commitFrontierHop(state, hop, rankedFrontier, agenticRationale)) {
+      stopReason = 'frontier_exhausted';
+      break;
+    }
+  }
+  if (state.visited.size >= state.epLimit) {
+    stopReason = 'episode_limit_reached';
+  }
+  return finalizeRememResult(state, stopReason);
+}
