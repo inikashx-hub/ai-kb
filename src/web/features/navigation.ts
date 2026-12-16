@@ -183,6 +183,13 @@ export function initNavigationBindings(): void {
     moreBtn.addEventListener("click", (e: Event) => {
       e.stopPropagation();
       const willOpen = moreMenu.classList.contains("hidden");
+      if (willOpen) {
+        const rect = moreBtn.getBoundingClientRect();
+        moreMenu.style.top = `${rect.bottom + 4}px`;
+        moreMenu.style.left = `${Math.max(10, Math.min(window.innerWidth - 190, rect.left - 40))}px`;
+        moreMenu.style.bottom = "auto";
+        moreMenu.style.right = "auto";
+      }
       moreMenu.classList.toggle("hidden", !willOpen);
       moreBtn.setAttribute("aria-expanded", String(willOpen));
     });
@@ -203,6 +210,13 @@ export function initNavigationBindings(): void {
     mobMoreBtn.addEventListener("click", (e: Event) => {
       e.stopPropagation();
       const willOpen = moreMenu.classList.contains("hidden");
+      if (willOpen) {
+        const rect = mobMoreBtn.getBoundingClientRect();
+        moreMenu.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+        moreMenu.style.right = "12px";
+        moreMenu.style.top = "auto";
+        moreMenu.style.left = "auto";
+      }
       moreMenu.classList.toggle("hidden", !willOpen);
       mobMoreBtn.setAttribute("aria-expanded", String(willOpen));
     });

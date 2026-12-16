@@ -1,8 +1,64 @@
+import {
+  LIBOS_GENESIS_EVIDENCE_HASH,
+  normalizeTrustRole,
+} from '../security/agent-libos.js';
+
 let localUidSeq = 0;
 
 export function makeThreadUid(prefix = 'id'): string {
   localUidSeq += 1;
   return `${prefix}-${Date.now().toString(36)}-${localUidSeq.toString(36)}`;
+}
+
+export function normalizeMemoryEntries(entries: any[] = [], maxEntries = 80): any[] {
+  const arr = Array.isArray(entries) ? entries : [];
+  const out: any[] = [];
+  const seenKey = new Set<string>();
+  for (const raw of arr) {
+    if (!raw || typeof raw !== 'object') continue;
+    const text = String(raw.text || '').replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 320);
+    if (text.length < 4) continue;
+    const status = ['approved', 'quarantined'].includes(String(raw.status || ''))
+      ? String(raw.status)
+      : 'approved';
+    const key = `${status}:${text.toLowerCase()}`;
+    if (seenKey.has(key)) continue;
+    seenKey.add(key);
+    const id = String(raw.id || makeThreadUid('mem')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || makeThreadUid('mem');
+    const authorRole = normalizeTrustRole(raw.authorRole || raw.sourceRole || 'worker', 'worker');
+    const selfAuthored = raw.selfAuthored !== false;
+    const endorsed = Boolean(raw.endorsed || raw.endorsedBy);
+    const maxTrustRole = normalizeTrustRole(
+      raw.maxTrustRole || (raw.taintedByExternalTool || authorRole === 'external_untrusted' ? (endorsed ? 'user_endorsed' : 'external_untrusted') : (endorsed ? 'user_endorsed' : 'self_authored')),
+      'self_authored'
+    );
+    const trustRole = normalizeTrustRole(raw.trustRole || maxTrustRole, maxTrustRole);
+    out.push({
+      id,
+      text,
+      sourceThreadId: String(raw.sourceThreadId || '').slice(0, 80),
+      sourceTitle: String(raw.sourceTitle || '').slice(0, 96),
+      sourceRole: String(raw.sourceRole || 'worker').slice(0, 24),
+      taintedByExternalTool: Boolean(raw.taintedByExternalTool),
+      taintedReason: String(raw.taintedReason || '').replace(/[<>]/g, '').slice(0, 180),
+      status,
+      runId: String(raw.runId || '').slice(0, 64),
+      stepSeq: Math.max(0, Number.parseInt(String(raw.stepSeq ?? 0), 10) || 0),
+      authorRole,
+      trustRole,
+      maxTrustRole,
+      selfAuthored,
+      parentEvidenceHash: String(raw.parentEvidenceHash || LIBOS_GENESIS_EVIDENCE_HASH).slice(0, 64),
+      evidenceHash: String(raw.evidenceHash || '').slice(0, 64),
+      provenanceHash: String(raw.provenanceHash || '').slice(0, 64),
+      endorsed,
+      endorsedBy: String(raw.endorsedBy || '').slice(0, 64),
+      endorsedAt: String(raw.endorsedAt || '').slice(0, 48),
+      createdAt: String(raw.createdAt || new Date().toISOString()),
+    });
+    if (out.length >= maxEntries) break;
+  }
+  return out;
 }
 
 function getSourceIdentityKey(src: any): string {

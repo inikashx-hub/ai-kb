@@ -5544,6 +5544,8 @@ input:checked + .slider:before {
 
 .nav-more-menu {
   position: fixed;
+  top: 52px;
+  right: 180px;
   z-index: 70;
   min-width: 176px;
   background: var(--surface);

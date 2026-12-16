@@ -417,7 +417,11 @@ export function hydrateRopeFromSnapshot(arg1: any = {}, arg2: any = null): any {
 export function computeRopeStats(
   store: RopeStore,
   rootHash = '',
-  { parentRootHash = '', mode = 'dual_write' }: { parentRootHash?: string; mode?: string } = {}
+  {
+    parentRootHash = '',
+    parentStore = null,
+    mode = 'dual_write',
+  }: { parentRootHash?: string; parentStore?: RopeStore | null; mode?: string } = {}
 ) {
   const root = rootHash ? store.get(rootHash) : null;
   if (!root) {
@@ -448,14 +452,15 @@ export function computeRopeStats(
       uniqueBytes += n.byteLength || 0;
     }
   }
-  const parentReachable = parentRootHash ? collectReachableHashes(store, parentRootHash) : new Set<string>();
+  const effectiveParentStore = parentStore || store;
+  const parentReachable = parentRootHash ? collectReachableHashes(effectiveParentStore, parentRootHash) : new Set<string>();
   let sharedNodes = 0;
   if (parentReachable.size > 0) {
     for (const h of reachable) {
       if (parentReachable.has(h)) sharedNodes += 1;
     }
   }
-  const sharedPrefixTurns = parentRootHash ? commonPrefixLength(store, parentRootHash, store, rootHash) : 0;
+  const sharedPrefixTurns = parentRootHash ? commonPrefixLength(effectiveParentStore, parentRootHash, store, rootHash) : 0;
   const dedupedBytes = Math.max(0, (root.byteLength || 0) - uniqueBytes);
   return {
     prefixHash: root.prefixHash || root.hash,

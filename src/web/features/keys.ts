@@ -1,0 +1,271 @@
+import {
+  BROWSER_KEYS_STORAGE_KEY,
+  buildBrowserAttemptSequence,
+  maskApiKey,
+  parseBrowserApiKeys,
+} from "../../lib/browser-keys.mjs";
+import { escapeHtml } from "../../lib/studio-core.mjs";
+import {
+  appState,
+  browserDisabledKeyCooldowns,
+  browserOverloadedFallbacks,
+  browserPairCooldowns,
+  browserUnavailableModels,
+  safeDel,
+  safeGet,
+  safeSet,
+} from "../core/state.js";
+import { domEl, resolveSiteUrl } from "../core/helpers.js";
+import { backNavState, switchMode } from "./navigation.js";
+import { edgeAuthHeaders } from "./tutor-storage.js";
+
+export function loadBrowserKeyPool(): string[] {
+  const raw = safeGet(BROWSER_KEYS_STORAGE_KEY, "");
+  return parseBrowserApiKeys(raw);
+}
+
+export function saveBrowserKeyPool(keys: string[]): string[] {
+  const clean = Array.isArray(keys) ? parseBrowserApiKeys(keys.join("\n")) : [];
+  if (!clean.length) {
+    safeDel(BROWSER_KEYS_STORAGE_KEY);
+    return [];
+  }
+  safeSet(BROWSER_KEYS_STORAGE_KEY, clean.join("\n"));
+  return clean;
+}
+
+export function getBrowserCooldownState(keys: string[] = loadBrowserKeyPool()): {
+  skippedModels: Set<string>;
+  cooldownPairs: Set<string>;
+  disabledKeys: Set<number>;
+} {
+  const now = Date.now();
+  const skippedModels = new Set<string>();
+  for (const [m, exp] of browserUnavailableModels.entries()) {
+    if (exp > now) skippedModels.add(m);
+    else browserUnavailableModels.delete(m);
+  }
+  for (const [m, exp] of browserOverloadedFallbacks.entries()) {
+    const expMs = typeof exp === "number" ? exp : Number(exp?.untilMs || 0);
+    if (expMs > now) skippedModels.add(m);
+    else browserOverloadedFallbacks.delete(m);
+  }
+  const cooldownPairs = new Set<string>();
+  for (const [pair, exp] of browserPairCooldowns.entries()) {
+    if (exp > now) cooldownPairs.add(pair);
+    else browserPairCooldowns.delete(pair);
+  }
+  const disabledKeys = new Set<number>();
+  const sig = keys.join("|");
+  if (appState.browserDisabledPoolSig && appState.browserDisabledPoolSig !== sig) {
+    browserDisabledKeyCooldowns.clear();
+  }
+  appState.browserDisabledPoolSig = sig;
+  for (const [idxStr, info] of browserDisabledKeyCooldowns.entries()) {
+    const idx = Number(idxStr);
+    const exp = typeof info === "number" ? info : Number(info?.untilMs || 0);
+    if (exp > now && idx >= 0 && idx < keys.length) disabledKeys.add(idx);
+    else browserDisabledKeyCooldowns.delete(idxStr);
+  }
+  return { skippedModels, cooldownPairs, disabledKeys };
+}
+
+export function getOrderedBrowserKeyEntries(
+  keys: string[] = loadBrowserKeyPool()
+): Array<{ idx: number; apiKey: string; model: string }> {
+  const list = Array.isArray(keys) ? keys.filter(Boolean) : [];
+  if (!list.length) return [];
+  const { skippedModels, cooldownPairs, disabledKeys } = getBrowserCooldownState(list);
+  const seq = buildBrowserAttemptSequence({
+    keys: list,
+    preferredKeyIndex: appState.browserPreferredKeyIndex || 0,
+    skippedModels,
+    cooldownPairs,
+    disabledKeys,
+  });
+  const seenIdx = new Set<number>();
+  const ordered: Array<{ idx: number; apiKey: string; model: string }> = [];
+  for (const step of seq) {
+    if (!seenIdx.has(step.idx)) {
+      seenIdx.add(step.idx);
+      ordered.push({ idx: step.idx, apiKey: step.apiKey, model: step.model });
+    }
+  }
+  if (!ordered.length) {
+    return list.map((apiKey, idx) => ({ idx, apiKey, model: "gemini-4-hydrogen" }));
+  }
+  return ordered;
+}
+
+export function resetBrowserKeyRotation(): void {
+  appState.browserPreferredKeyIndex = 0;
+  browserUnavailableModels.clear();
+  browserOverloadedFallbacks.clear();
+  browserPairCooldowns.clear();
+  browserDisabledKeyCooldowns.clear();
+}
+
+export function renderKeysTab(): void {
+  const keys = loadBrowserKeyPool();
+  const countTag = domEl("keysPoolCountTag");
+  const nextTag = domEl("keysActiveNextTag");
+  const listEl = domEl("browserKeysList");
+  const input = domEl("browserKeysInput") as HTMLTextAreaElement | null;
+  const { disabledKeys } = getBrowserCooldownState(keys);
+
+  if (countTag) countTag.textContent = `${keys.length} saved`;
+  if (input && document.activeElement !== input) {
+    input.value = keys.join("\n");
+  }
+  const ordered = getOrderedBrowserKeyEntries(keys);
+  if (nextTag) {
+    nextTag.textContent = ordered.length
+      ? `Next key: #${ordered[0].idx + 1} (${maskApiKey(ordered[0].apiKey)})`
+      : "Next key: —";
+  }
+  if (listEl) {
+    if (!keys.length) {
+      listEl.innerHTML = `<div class="meta">No browser Gemini API keys saved. Server AI fallback is used when available.</div>`;
+      return;
+    }
+    const pref = Number(appState.browserPreferredKeyIndex || 0) % keys.length;
+    listEl.innerHTML = keys
+      .map((k, idx) => {
+        const disabled = disabledKeys.has(idx);
+        const isPref = idx === pref && !disabled;
+        const badge = disabled ? "Cooldown" : isPref ? "Primary" : "Standby";
+        const tone = disabled ? "warn" : isPref ? "ok" : "";
+        return `
+          <div class="key-vault-item">
+            <div class="key-vault-item-main">
+              <strong>Key #${idx + 1}</strong>
+              <code class="inline-code tabular">${escapeHtml(maskApiKey(k))}</code>
+              <span class="meta-tag ${tone}">${badge}</span>
+            </div>
+            <div class="btns">
+              <button type="button" class="batch-btn" data-key-primary="${idx}">Use Next</button>
+              <button type="button" class="rec-btn" data-key-del="${idx}">Remove</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    listEl.querySelectorAll("button[data-key-primary]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        appState.browserPreferredKeyIndex = Number(btn.dataset.keyPrimary || 0);
+        renderKeysTab();
+      });
+    });
+    listEl.querySelectorAll("button[data-key-del]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.keyDel);
+        const next = keys.filter((_, i) => i !== idx);
+        saveBrowserKeyPool(next);
+        if ((appState.browserPreferredKeyIndex || 0) >= next.length) {
+          appState.browserPreferredKeyIndex = 0;
+        }
+        renderKeysTab();
+      });
+    });
+  }
+}
+
+export async function checkServerProjectHealth(): Promise<any> {
+  const statusEl = domEl("tutorStatusSummary");
+  try {
+    const resp = await fetch(resolveSiteUrl("api/project/health"), {
+      headers: edgeAuthHeaders(),
+      credentials: "same-origin",
+    });
+    if (resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      appState.serverProjectHealth = {
+        ...appState.serverProjectHealth,
+        ...data,
+        checked: true,
+      };
+      if (statusEl) {
+        const modeParts: string[] = [];
+        modeParts.push(data.serverAiAvailable ? `Server AI (${data.keyCount || 1} key)` : "Browser Key Pool Mode");
+        if (data.postgresEnabled) modeParts.push("Postgres");
+        if (data.sandboxReady) modeParts.push(`Sandbox: ${data.isolationTier || data.sandboxMode || "ready"}`);
+        statusEl.textContent = modeParts.join(" · ");
+      }
+      return appState.serverProjectHealth;
+    }
+  } catch {}
+  appState.serverProjectHealth = {
+    ...appState.serverProjectHealth,
+    checked: true,
+    serverAiAvailable: false,
+  };
+  if (statusEl) {
+    const bCount = loadBrowserKeyPool().length;
+    statusEl.textContent = bCount
+      ? `Browser Key Pool (${bCount} key${bCount === 1 ? "" : "s"}) · Offline-first`
+      : "No server key · Add Gemini API key in Keys";
+  }
+  return appState.serverProjectHealth;
+}
+
+export function initKeysUI(): void {
+  if (typeof document === "undefined") return;
+  const saveBtn = domEl("saveBrowserKeysBtn");
+  const resetBtn = domEl("resetKeyRotationBtn");
+  const clearBtn = domEl("clearBrowserKeysBtn");
+  const maskBtn = domEl("toggleKeysMaskBtn");
+  const backBtn = domEl("keysBackNavBtn");
+  const statusEl = domEl("keysStatusMsg");
+  const input = domEl("browserKeysInput") as HTMLTextAreaElement | null;
+
+  const setMsg = (msg: string) => {
+    if (statusEl) statusEl.textContent = msg;
+  };
+
+  if (saveBtn && !saveBtn.dataset.bound) {
+    saveBtn.dataset.bound = "1";
+    saveBtn.addEventListener("click", () => {
+      const parsed = parseBrowserApiKeys(input?.value || "");
+      saveBrowserKeyPool(parsed);
+      resetBrowserKeyRotation();
+      renderKeysTab();
+      setMsg(parsed.length ? `Saved ${parsed.length} key(s) in browser localStorage.` : "Cleared key list.");
+    });
+  }
+  if (resetBtn && !resetBtn.dataset.bound) {
+    resetBtn.dataset.bound = "1";
+    resetBtn.addEventListener("click", () => {
+      resetBrowserKeyRotation();
+      renderKeysTab();
+      setMsg("Reset key rotation pointer and model cooldowns.");
+    });
+  }
+  if (clearBtn && !clearBtn.dataset.bound) {
+    clearBtn.dataset.bound = "1";
+    clearBtn.addEventListener("click", () => {
+      saveBrowserKeyPool([]);
+      if (input) input.value = "";
+      resetBrowserKeyRotation();
+      renderKeysTab();
+      setMsg("Cleared all browser Gemini API keys.");
+    });
+  }
+  if (maskBtn && input && !maskBtn.dataset.bound) {
+    maskBtn.dataset.bound = "1";
+    maskBtn.addEventListener("click", () => {
+      const masked = input.classList.toggle("masked");
+      maskBtn.textContent = masked ? "Show Keys" : "Hide Keys";
+      maskBtn.setAttribute("aria-pressed", String(masked));
+    });
+  }
+  if (backBtn && !backBtn.dataset.bound) {
+    backBtn.dataset.bound = "1";
+    backBtn.addEventListener("click", () => {
+      const target = backNavState.keysBackTo || "audio";
+      backNavState.keysBackTo = "";
+      switchMode(target);
+    });
+  }
+  renderKeysTab();
+}

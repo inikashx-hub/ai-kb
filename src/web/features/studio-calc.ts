@@ -30,8 +30,8 @@ function advanceCalcQuestion(): void {
   const ses = appState.calcSession;
   if (ses.qIndex >= ses.totalQ) {
     const summary = summarizeCalcSession(ses.results, {
-      presetId: appState.calcStore?.activePreset || "sbi-po-chain",
-      settings: appState.calcStore?.settings,
+      presetId: appState.calcStore?.settings?.presetId || "flash-anzan",
+      mode: appState.calcStore?.settings?.mode || "flash",
     });
     ses.phase = "summary";
     ses.summary = summary;
@@ -52,15 +52,18 @@ function submitCalcResponse(rawVal: string): void {
   if (ses.phase !== "running" || !ses.currentQ) return;
   const elapsedMs = Math.max(100, Math.round(performance.now() - (ses.questionStartMs || performance.now())));
   const evalOut = evaluateCalcAnswer(rawVal, ses.currentQ.answer);
-  const ok = Boolean(evalOut?.ok);
+  const ok = Boolean(evalOut?.isCorrect);
   ses.streak = ok ? ses.streak + 1 : 0;
   ses.bestStreak = Math.max(ses.bestStreak || 0, ses.streak);
   const rec = {
     question: ses.currentQ.prompt || ses.currentQ.display || "",
     expected: ses.currentQ.answer,
     entered: rawVal,
+    isCorrect: ok,
     ok,
+    opsUsed: ses.currentQ.opsUsed || ["+"],
     elapsedMs,
+    elapsedSec: Number((elapsedMs / 1000).toFixed(2)),
     steps: ses.currentQ.steps || [],
   };
   ses.results.push(rec);
@@ -89,13 +92,14 @@ export function renderCalcPane(): void {
   appState.calcStore = store;
   const settings = clampCalcSettings(store.settings || {});
   const ses = appState.calcSession || createIdleCalcSession(store);
+  const activePresetId = settings.presetId || "flash-anzan";
 
   const presetBar = domEl("calcPresetBar");
   if (presetBar) {
     presetBar.innerHTML = (CALC_PRESETS || [])
       .map(
         (p: any) =>
-          `<button type="button" class="calc-preset-btn ${store.activePreset === p.id ? "active" : ""}" data-calc-preset="${escapeHtml(p.id)}">${escapeHtml(p.label)}</button>`
+          `<button type="button" class="calc-preset-btn ${activePresetId === p.id ? "active" : ""}" data-calc-preset="${escapeHtml(p.id)}">${escapeHtml(p.label)}</button>`
       )
       .join("");
     presetBar.querySelectorAll("button[data-calc-preset]").forEach((btn: any) => {
@@ -104,7 +108,6 @@ export function renderCalcPane(): void {
         if (!pid) return;
         appState.calcStore = {
           ...store,
-          activePreset: pid,
           settings: applyCalcPreset(settings, pid),
         };
         saveCalcStore();
@@ -116,15 +119,15 @@ export function renderCalcPane(): void {
 
   const statsGrid = domEl("calcStatsGrid");
   if (statsGrid) {
-    const history = Array.isArray(store.history) ? store.history : [];
+    const history = Array.isArray(store.recentSessions) ? store.recentSessions : [];
     const last = history[0] || null;
-    const totalDone = history.length;
-    const bestStreak = history.reduce((m: number, h: any) => Math.max(m, Number(h?.bestStreak || 0)), Number(ses.bestStreak || 0));
+    const totalDone = Number(store.stats?.sessions ?? history.length);
+    const bestStreak = Math.max(Number(store.stats?.bestStreak || 0), Number(ses.bestStreak || 0));
     statsGrid.innerHTML = `
       <div class="stat-card"><div class="stat-label">Sprints Done</div><div class="stat-num tabular">${totalDone}</div></div>
       <div class="stat-card"><div class="stat-label">Best Streak</div><div class="stat-num tabular">${bestStreak}</div></div>
       <div class="stat-card"><div class="stat-label">Last Accuracy</div><div class="stat-num tabular">${last ? `${Math.round(last.accuracyPct || 0)}%` : "—"}</div></div>
-      <div class="stat-card"><div class="stat-label">Last Speed</div><div class="stat-num tabular">${last?.avgMs ? `${(last.avgMs / 1000).toFixed(1)}s` : "—"}</div></div>
+      <div class="stat-card"><div class="stat-label">Last Speed</div><div class="stat-num tabular">${last?.avgSec ? `${Number(last.avgSec).toFixed(1)}s` : "—"}</div></div>
     `;
   }
 
@@ -173,7 +176,7 @@ export function renderCalcPane(): void {
       stage.innerHTML = `
         <div class="stage-head">
           <span class="meta-tag ok">Sprint Complete</span>
-          <span class="meta tabular">${sum.correct || 0}/${sum.total || 0} correct · ${Math.round(sum.accuracyPct || 0)}% · Avg ${((sum.avgMs || 0) / 1000).toFixed(2)}s</span>
+          <span class="meta tabular">${sum.correct || 0}/${sum.total || 0} correct · ${Math.round(sum.accuracyPct || 0)}% · Avg ${Number(sum.avgSec || 0).toFixed(1)}s/Q</span>
         </div>
         <div class="calc-recent-list">
           ${(ses.results || [])
@@ -193,11 +196,11 @@ export function renderCalcPane(): void {
         void copyText(trackLine, e.currentTarget);
       });
     } else {
-      const preset = (CALC_PRESETS || []).find((p: any) => p.id === store.activePreset) || CALC_PRESETS[0];
+      const preset = (CALC_PRESETS || []).find((p: any) => p.id === activePresetId) || CALC_PRESETS[0];
       stage.innerHTML = `
         <div class="stage-head">
           <span class="meta-tag accent">${escapeHtml(preset?.label || "Speed Arithmetic")}</span>
-          <span class="meta tabular">${settings.questionsPerSession || 15} questions · ${settings.chainLength || 4} steps</span>
+          <span class="meta tabular">${settings.questionsPerSession || 15} questions · ${settings.numbersPerQuestion || 12} steps</span>
         </div>
         <div class="calc-display-box">
           <div class="calc-main-number" style="font-size:1.35rem;">${escapeHtml(preset?.subtitle || "Left-to-right mental calculation sprint")}</div>
@@ -213,6 +216,7 @@ export function renderCalcPane(): void {
   const configPanel = domEl("calcConfigPanel");
   if (configPanel) {
     const qCounts = [10, 15, 25];
+    const recentRuns = Array.isArray(store.recentSessions) ? store.recentSessions : [];
     configPanel.innerHTML = `
       <div class="section-title" style="margin-top:0;">Sprint Config</div>
       <div class="calc-section-group">
@@ -230,12 +234,12 @@ export function renderCalcPane(): void {
         <div class="meta">Recent Runs</div>
         <div class="calc-recent-list">
           ${
-            (store.history || []).slice(0, 4).length
-              ? (store.history || [])
+            recentRuns.slice(0, 4).length
+              ? recentRuns
                   .slice(0, 4)
                   .map(
                     (h: any) =>
-                      `<div class="calc-recent-row"><span>${escapeHtml(h.presetId || "sprint")}</span><span class="tabular">${Math.round(h.accuracyPct || 0)}% · ${((h.avgMs || 0) / 1000).toFixed(1)}s</span></div>`
+                      `<div class="calc-recent-row"><span>${escapeHtml(h.presetLabel || h.presetId || "sprint")}</span><span class="tabular">${Math.round(h.accuracyPct || 0)}% · ${Number(h.avgSec || 0).toFixed(1)}s</span></div>`
                   )
                   .join("")
               : `<div class="meta">No sprints completed yet.</div>`
