@@ -24,6 +24,7 @@ import {
 } from './agent-loop-core.mjs';
 import {
   appendRopeItem,
+  commonPrefixLength,
   computeRopeStats,
   createRopeStore,
   fromArrayToRope,
@@ -42,6 +43,26 @@ import {
   findNextCascadeIndex,
   resolveThinkingLevelForModel,
 } from './gemini-cascade-core.mjs';
+import {
+  buildOrUpdateContextGraph,
+  normalizeContextGraph,
+} from './recap-context-graph-core.mjs';
+import {
+  CHECKPOINT_FOCUS_DECLARATION,
+  COMPLETE_FOCUS_DECLARATION,
+  START_FOCUS_DECLARATION,
+  consolidateFocusPhase,
+  isFocusMemoryTool,
+  normalizeFocusState,
+  startFocusPhase,
+} from './focus-compression-core.mjs';
+import {
+  canonicalizeToolDeclarations,
+  computePrefixHash61,
+  deduplicateConversationContextTurns,
+  normalizeContextPilotIndex,
+  trackPrefixCacheTelemetry,
+} from './contextpilot-core.mjs';
 
 function normalizeInputTurns(contents = []) {
   if (isPersistentSequence(contents) || isTransientSequence(contents)) {
@@ -84,6 +105,15 @@ export async function runManagedToolLoop({
   compactionTurnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD,
   compactionByteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD,
   compactionRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS,
+  compactionMode = 'recap_hybrid',
+  compactionTimeoutMs = 8000,
+  recapGraph = null,
+  focusState = null,
+  contextIndex = null,
+  enableFocusTools = 'auto',
+  enableContextPilot = true,
+  runSteps = [],
+  taskQuery = '',
   saveArtifact = null,
   summarizeHistory = null,
   generateRound,
@@ -94,6 +124,7 @@ export async function runManagedToolLoop({
   onChunk = null,
   onModelFallback = null,
   onContextCompacted = null,
+  onFocusConsolidated = null,
   onRoundCheckpoint = null,
   onSlicePause = null,
   onLoopGuardStop = null,
@@ -121,7 +152,152 @@ export async function runManagedToolLoop({
   const ropeStore = createRopeStore();
   let activeRopeRoot = fromArrayToRope(ropeStore, contentsSeq.toArray());
   let activeSummary = String(compactionSummary || '');
+  let activeRecapGraph = recapGraph
+    ? normalizeContextGraph(recapGraph, runId)
+    : buildOrUpdateContextGraph(contentsSeq.toArray(), {
+        runId,
+        ropeRootHash: activeRopeRoot,
+        runSteps: Array.isArray(runSteps) && runSteps.length ? runSteps : traceSeq.toArray(),
+      });
+  let activeFocusState = normalizeFocusState(focusState);
+  let activeContextIndex = normalizeContextPilotIndex(contextIndex);
+  const systemPrefixHash = computePrefixHash61(String(systemInstruction || ''));
+  if (systemPrefixHash && !activeContextIndex.systemPrefixHash) {
+    activeContextIndex.systemPrefixHash = systemPrefixHash;
+  }
+  let prevRoundRopeRoot = '';
   let currentRound = Math.max(0, Math.round(Number(round) || 0));
+
+  const FOCUS_TRIGGER_TOOL_RE = /^(?:vm_|code_|wasm_|search_kb|grep_kb|read_pack|read_topic_mastery|get_weak_radar|web_browse|web_interactive|ws_)/i;
+  const mergeFocusDeclarations = (decls = []) => {
+    const base = Array.isArray(decls) ? decls : [];
+    if (enableFocusTools === false) return base;
+    if (!base.length && enableFocusTools !== 'always') return base;
+    const explicitOn = enableFocusTools === true || enableFocusTools === 'always';
+    if (!explicitOn) {
+      const hasFocusState = Boolean(activeFocusState.activePhase || activeFocusState.knowledgeBlocks.length > 0);
+      const hasCodingOrResearchTool = base.some(d => FOCUS_TRIGGER_TOOL_RE.test(String(d?.name || '')));
+      if (!hasFocusState && !hasCodingOrResearchTool) return base;
+    }
+    const seen = new Set(base.map(d => d?.name).filter(Boolean));
+    const additions = [];
+    for (const fd of [START_FOCUS_DECLARATION, COMPLETE_FOCUS_DECLARATION, CHECKPOINT_FOCUS_DECLARATION]) {
+      if (!seen.has(fd.name)) {
+        seen.add(fd.name);
+        additions.push(fd);
+      }
+    }
+    return additions.length ? [...base, ...additions] : base;
+  };
+
+  const executeFocusCalls = async ({ focusCalls = [], roundNum = 0, protectedTailCount = 0 } = {}) => {
+    const focusResponseParts = new Map();
+    let prunedThisBatch = false;
+    for (const fc of focusCalls) {
+      const fnName = String(fc?.name || '').trim();
+      const args = fc?.args && typeof fc.args === 'object' ? fc.args : {};
+      if (fnName === 'start_focus') {
+        const startOut = startFocusPhase({
+          focusState: activeFocusState,
+          args,
+          contents: contentsSeq.toArray(),
+          round: roundNum,
+          protectedTailCount,
+        });
+        activeFocusState = startOut.focusState;
+        traceSeq.push({
+          round: roundNum,
+          kind: 'focus_start',
+          toolName: fnName,
+          status: 'done',
+          summary: `Start focus phase "${startOut.phase.phaseLabel}" (${startOut.phase.phaseId})`,
+        });
+        focusResponseParts.set(fc, {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fnName,
+            response: { result: startOut.result },
+          },
+        });
+      } else {
+        const consOut = consolidateFocusPhase({
+          focusState: activeFocusState,
+          toolName: fnName,
+          args,
+          contents: contentsSeq.toArray(),
+          currentRound: roundNum,
+          protectedTailCount,
+        });
+        activeFocusState = consOut.focusState;
+        if (consOut.contents.length > 0 && (consOut.compacted || consOut.prunedTurnCount > 0)) {
+          contentsSeq = createTransientSequence(consOut.contents);
+          activeRopeRoot = fromArrayToRope(ropeStore, consOut.contents);
+          prunedThisBatch = true;
+        }
+        traceSeq.push({
+          round: roundNum,
+          kind: 'focus_consolidate',
+          toolName: fnName,
+          status: 'done',
+          summary: `Consolidated focus "${consOut.knowledgeBlock.phaseLabel}" (pruned ${consOut.prunedTurnCount} turns, saved ${consOut.savedBytes}B)`,
+        });
+        const focusEvt = {
+          round: roundNum,
+          toolName: fnName,
+          knowledgeBlock: consOut.knowledgeBlock,
+          prunedTurns: consOut.prunedTurnCount,
+          prunedBytes: consOut.prunedBytes,
+          savedBytes: consOut.savedBytes,
+          focusState: activeFocusState,
+          ropeRootHash: activeRopeRoot,
+          transientStats: contentsSeq.getStats(),
+        };
+        await onFocusConsolidated?.(focusEvt);
+        if (consOut.prunedTurnCount > 0) {
+          await onContextCompacted?.({
+            stage: 'focus_phase',
+            round: roundNum,
+            offloadedCount: 0,
+            offloadDeduplicatedCount: 0,
+            savedBytes: consOut.savedBytes,
+            compacted: true,
+            foldedTurnCount: consOut.prunedTurnCount,
+            compactorModel: 'focus-active-compression',
+            compactionSummary: activeSummary,
+            artifacts: [],
+            ropeRootHash: activeRopeRoot,
+            transientStats: contentsSeq.getStats(),
+            recapGraph: activeRecapGraph,
+            focusState: activeFocusState,
+            knowledgeBlock: consOut.knowledgeBlock,
+          });
+        }
+        focusResponseParts.set(fc, {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fnName,
+            response: { result: consOut.result },
+          },
+        });
+      }
+    }
+    return { focusResponseParts, prunedThisBatch };
+  };
+
+  const getEffectiveRunSteps = () => {
+    const tArr = traceSeq.toArray();
+    return tArr.length ? tArr : (Array.isArray(runSteps) ? runSteps : []);
+  };
+
+  const refreshRecapGraph = () => {
+    activeRecapGraph = buildOrUpdateContextGraph(contentsSeq.toArray(), {
+      existingGraph: activeRecapGraph,
+      runId,
+      ropeRootHash: activeRopeRoot,
+      runSteps: getEffectiveRunSteps(),
+    });
+    return activeRecapGraph;
+  };
 
   const runCompaction = async (stage = 'pre_round') => {
     const frozenBefore = contentsSeq.snapshot();
@@ -141,6 +317,11 @@ export async function runManagedToolLoop({
       ropeRootHash: activeRopeRoot,
       thunkPool: activeThunkPool,
       onQuotaCharge,
+      recapGraph: activeRecapGraph,
+      runSteps: getEffectiveRunSteps(),
+      taskQuery,
+      compactionMode,
+      compactionTimeoutMs,
     });
     if (res.offloadedCount > 0 || res.compacted) {
       contentsSeq = res.contentsSeq ? res.contentsSeq.thaw() : createTransientSequence(res.contents);
@@ -148,6 +329,9 @@ export async function runManagedToolLoop({
     activeSummary = res.compactionSummary;
     if (res.ropeRootHash) {
       activeRopeRoot = res.ropeRootHash;
+    }
+    if (res.recapGraph) {
+      activeRecapGraph = res.recapGraph;
     }
     if (res.offloadedCount > 0 || res.compacted) {
       await onContextCompacted?.({
@@ -168,6 +352,13 @@ export async function runManagedToolLoop({
         hashropeStats: res.hashropeStats,
         transientStats: contentsSeq.getStats(),
         thunkStats: res.thunkStats || activeThunkPool.getStats(),
+        recapGraph: activeRecapGraph,
+        focusState: activeFocusState,
+        recapStats: res.recapStats || null,
+        recapUsed: Boolean(res.recapUsed),
+        llmCompactionSkipped: Boolean(res.llmCompactionSkipped),
+        llmFallbackToRecap: Boolean(res.llmFallbackToRecap),
+        preservedErrorChainIds: Array.isArray(res.preservedErrorChainIds) ? res.preservedErrorChainIds : [],
       });
     }
     return res;
@@ -216,6 +407,7 @@ export async function runManagedToolLoop({
     }
     activeRopeRoot = appendRopeItem(ropeStore, activeRopeRoot, resumedTurn);
     await runCompaction('post_resume_batch');
+    refreshRecapGraph();
     currentRound += 1;
     const checkpointSnap = contentsSeq.checkpoint();
     const traceSnap = traceSeq.checkpoint();
@@ -233,6 +425,9 @@ export async function runManagedToolLoop({
       ropeStore,
       ropeRootHash: activeRopeRoot,
       hashropeStats: checkpointStats,
+      recapGraph: activeRecapGraph,
+      focusState: activeFocusState,
+      contextIndex: activeContextIndex,
       compactionSummary: activeSummary,
       recentCallSignatures: repeatDetector.getHistory(),
       toolCount: batchCalls.length,
@@ -261,6 +456,9 @@ export async function runManagedToolLoop({
           ropeStore,
           ropeRootHash: activeRopeRoot,
           hashropeStats: checkpointStats,
+          recapGraph: activeRecapGraph,
+          focusState: activeFocusState,
+          contextIndex: activeContextIndex,
           thunkStats: activeThunkPool.getStats(),
           compactionSummary: activeSummary,
           recentCallSignatures: repeatDetector.getHistory(),
@@ -277,6 +475,10 @@ export async function runManagedToolLoop({
             compactionSummary: activeSummary,
             ropeRootHash: activeRopeRoot,
             hashropeStats: checkpointStats,
+            recapGraph: activeRecapGraph,
+            focusState: activeFocusState,
+            contextIndex: activeContextIndex,
+            contextPilotStats: activeContextIndex.stats,
             contentsSnapshot: checkpointSnap,
             traceStepsSnapshot: traceSnap,
             transientStats,
@@ -348,11 +550,36 @@ export async function runManagedToolLoop({
         await runCompaction('pre_round');
 
         const preRoundSnap = contentsSeq.snapshot();
-        const activeContentsArr = preRoundSnap.toArray();
-        const activeToolDecls =
+        let activeContentsArr = preRoundSnap.toArray();
+        if (enableContextPilot !== false && activeContentsArr.length > 2) {
+          const dedupedRound = deduplicateConversationContextTurns(activeContentsArr, activeContextIndex);
+          activeContextIndex = dedupedRound.contextIndex;
+          if (dedupedRound.deduplicatedBlocks > 0) {
+            contentsSeq = createTransientSequence(dedupedRound.contents);
+            activeRopeRoot = fromArrayToRope(ropeStore, dedupedRound.contents);
+            activeContentsArr = dedupedRound.contents;
+          }
+        }
+
+        const rawToolDecls =
           typeof resolveToolDeclarations === 'function'
             ? await resolveToolDeclarations({ round: r, activeContents: activeContentsArr, currentDeclarations: toolDeclarations })
             : toolDeclarations;
+        const mergedDecls = mergeFocusDeclarations(Array.isArray(rawToolDecls) ? rawToolDecls : toolDeclarations);
+        let activeToolDecls = mergedDecls;
+        let toolPrefixHash = '';
+        if (enableContextPilot !== false && mergedDecls.length > 0) {
+          const toolLayout = canonicalizeToolDeclarations(mergedDecls, activeContextIndex.toolOrder);
+          activeToolDecls = toolLayout.declarations;
+          activeContextIndex.toolOrder = toolLayout.order;
+          toolPrefixHash = toolLayout.prefixHash;
+        }
+
+        const roundRopeRoot = activeRopeRoot || fromArrayToRope(ropeStore, activeContentsArr);
+        const sharedPrefixTurns = prevRoundRopeRoot
+          ? commonPrefixLength(ropeStore, prevRoundRopeRoot, ropeStore, roundRopeRoot)
+          : activeContentsArr.length;
+        const msgPrefixHash = computePrefixHash61(activeContentsArr.slice(0, Math.max(1, activeContentsArr.length - 1)));
 
         const gen = await generateRound({
           step,
@@ -362,9 +589,22 @@ export async function runManagedToolLoop({
           effectiveLevel,
           contents: activeContentsArr,
           systemInstruction,
-          toolDeclarations: Array.isArray(activeToolDecls) ? activeToolDecls : toolDeclarations,
+          toolDeclarations: activeToolDecls,
           round: r,
         });
+
+        if (enableContextPilot !== false) {
+          const tracked = trackPrefixCacheTelemetry(activeContextIndex, {
+            systemPrefixHash,
+            toolPrefixHash,
+            messagePrefixHash: msgPrefixHash,
+            sharedPrefixTurns,
+            usageMetadata: gen?.usageMetadata || null,
+            round: r,
+          });
+          activeContextIndex = tracked.contextIndex;
+          prevRoundRopeRoot = roundRopeRoot;
+        }
 
         const calls = Array.isArray(gen?.functionCalls) ? gen.functionCalls : [];
         const answerText = String(gen?.text || '');
@@ -410,18 +650,32 @@ export async function runManagedToolLoop({
           }
           const roundSnap = contentsSeq.snapshot();
 
-          const batchRes = await executeCallBatch({
-            calls,
-            round: r,
-            isFirstResumed: false,
-            completedResponseParts: [],
-            forceDecision: null,
-            activeContents: roundSnap.toArray(),
-            contentsSnapshot: roundSnap,
-            compactionSummary: activeSummary,
-            modelMeta: stepMeta,
-            repeatDetector,
-          });
+          const focusCalls = [];
+          const workerCalls = [];
+          for (const c of calls) {
+            if (enableFocusTools !== false && isFocusMemoryTool(c?.name)) {
+              focusCalls.push(c);
+            } else {
+              workerCalls.push(c);
+            }
+          }
+
+          let batchRes = { paused: false, responseParts: [], traceSteps: [] };
+          if (workerCalls.length > 0 && typeof executeCallBatch === 'function') {
+            batchRes = await executeCallBatch({
+              calls: workerCalls,
+              round: r,
+              isFirstResumed: false,
+              completedResponseParts: [],
+              forceDecision: null,
+              activeContents: roundSnap.toArray(),
+              contentsSnapshot: roundSnap,
+              compactionSummary: activeSummary,
+              focusState: activeFocusState,
+              modelMeta: stepMeta,
+              repeatDetector,
+            });
+          }
           if (batchRes?.paused) {
             const pausedSnap = contentsSeq.freeze();
             return {
@@ -434,12 +688,48 @@ export async function runManagedToolLoop({
               compactionSummary: activeSummary,
               ropeRootHash: roundRopeRoot,
               hashropeStats: computeRopeStats(ropeStore, roundRopeRoot, { mode: 'dual_write' }),
+              recapGraph: activeRecapGraph,
+              focusState: activeFocusState,
+              contextIndex: activeContextIndex,
+              contextPilotStats: activeContextIndex.stats,
               contentsSnapshot: pausedSnap,
               transientStats: pausedSnap.getStats(),
             };
           }
 
-          const responseTurn = { role: 'user', parts: batchRes?.responseParts || [] };
+          const workerResponseParts = Array.isArray(batchRes?.responseParts) ? [...batchRes.responseParts] : [];
+          let focusExecOut = { focusResponseParts: new Map(), prunedThisBatch: false };
+          if (focusCalls.length > 0) {
+            focusExecOut = await executeFocusCalls({
+              focusCalls,
+              roundNum: r,
+              protectedTailCount: gen.content ? 1 : 0,
+            });
+            if (focusExecOut.prunedThisBatch) {
+              roundRopeRoot = activeRopeRoot;
+            }
+          }
+
+          let finalResponseParts = workerResponseParts;
+          if (focusCalls.length > 0) {
+            let wIdx = 0;
+            finalResponseParts = [];
+            for (const c of calls) {
+              if (enableFocusTools !== false && isFocusMemoryTool(c?.name)) {
+                const fp = focusExecOut.focusResponseParts.get(c);
+                if (fp) finalResponseParts.push(fp);
+              } else {
+                const wp = workerResponseParts[wIdx];
+                wIdx += 1;
+                if (wp) finalResponseParts.push(wp);
+              }
+            }
+            while (wIdx < workerResponseParts.length) {
+              finalResponseParts.push(workerResponseParts[wIdx++]);
+            }
+          }
+
+          const responseTurn = { role: 'user', parts: finalResponseParts };
           contentsSeq.push(responseTurn);
           roundRollbackSnap = null;
           if (Array.isArray(batchRes?.traceSteps) && batchRes.traceSteps.length > 0) {
@@ -447,6 +737,7 @@ export async function runManagedToolLoop({
           }
           activeRopeRoot = appendRopeItem(ropeStore, roundRopeRoot, responseTurn);
           await runCompaction('post_round');
+          refreshRecapGraph();
           currentRound = r + 1;
           roundsExecutedInSlice += 1;
           const checkpointStats = computeRopeStats(ropeStore, activeRopeRoot, { mode: 'dual_write' });
@@ -466,6 +757,9 @@ export async function runManagedToolLoop({
             ropeStore,
             ropeRootHash: activeRopeRoot,
             hashropeStats: checkpointStats,
+            recapGraph: activeRecapGraph,
+            focusState: activeFocusState,
+            contextIndex: activeContextIndex,
             compactionSummary: activeSummary,
             recentCallSignatures: repeatDetector.getHistory(),
             toolCount: calls.length,
@@ -494,6 +788,9 @@ export async function runManagedToolLoop({
                 ropeStore,
                 ropeRootHash: activeRopeRoot,
                 hashropeStats: checkpointStats,
+                recapGraph: activeRecapGraph,
+                focusState: activeFocusState,
+                contextIndex: activeContextIndex,
                 thunkStats: activeThunkPool.getStats(),
                 compactionSummary: activeSummary,
                 recentCallSignatures: repeatDetector.getHistory(),
@@ -510,6 +807,10 @@ export async function runManagedToolLoop({
                   compactionSummary: activeSummary,
                   ropeRootHash: activeRopeRoot,
                   hashropeStats: checkpointStats,
+                  recapGraph: activeRecapGraph,
+                  focusState: activeFocusState,
+                  contextIndex: activeContextIndex,
+                  contextPilotStats: activeContextIndex.stats,
                   contentsSnapshot: checkpointSnap,
                   traceStepsSnapshot: traceSnap,
                   transientStats,
@@ -525,6 +826,7 @@ export async function runManagedToolLoop({
           tracker.markSuccess(step.idx);
           streamedAnswerStarted = true;
           onChunk?.(answerText);
+          refreshRecapGraph();
           const finalSnap = contentsSeq.freeze();
           return {
             completed: true,
@@ -534,6 +836,10 @@ export async function runManagedToolLoop({
             text: answerText,
             meta: stepMeta,
             compactionSummary: activeSummary,
+            recapGraph: activeRecapGraph,
+            focusState: activeFocusState,
+            contextIndex: activeContextIndex,
+            contextPilotStats: activeContextIndex.stats,
             contentsSnapshot: finalSnap,
             transientStats: finalSnap.getStats(),
             thunkStats: activeThunkPool.getStats(),
@@ -562,6 +868,7 @@ export async function runManagedToolLoop({
         });
       }
       tracker.markSuccess(step.idx);
+      refreshRecapGraph();
       const finalSnap = contentsSeq.freeze();
       return {
         completed: true,
@@ -571,6 +878,10 @@ export async function runManagedToolLoop({
         text: String(streamedText || ''),
         meta: stepMeta,
         compactionSummary: activeSummary,
+        recapGraph: activeRecapGraph,
+        focusState: activeFocusState,
+        contextIndex: activeContextIndex,
+        contextPilotStats: activeContextIndex.stats,
         contentsSnapshot: finalSnap,
         transientStats: finalSnap.getStats(),
         thunkStats: activeThunkPool.getStats(),
@@ -621,5 +932,8 @@ export async function runManagedToolLoop({
     lastErr,
     meta: lastMeta,
     compactionSummary: activeSummary,
+    focusState: activeFocusState,
+    contextIndex: activeContextIndex,
+    contextPilotStats: activeContextIndex.stats,
   };
 }

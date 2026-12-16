@@ -18,6 +18,7 @@ import { inspectOutboundPayloadDlp } from "./security-core.mjs";
 import { computeArgDigestSha256Async } from "./structural-policy-core.mjs";
 import { extractTransientWorkspaceTokens } from "./workspace-core.mjs";
 import { mergeWorkspaceTokenMaps } from "./workspace-vault-core.mjs";
+import { canonicalizeSystemPromptSections } from "./contextpilot-core.mjs";
 
 export { extractTrackTags };
 
@@ -110,7 +111,7 @@ export async function resolveMergedWorkspaceTokensCore({
 /**
  * Shared system prompt builder across Express and Cloudflare Worker tutors.
  */
-export function buildTutorSystemPromptCore({
+export function buildTutorSystemPromptLayoutCore({
   instructions = "",
   sources = [],
   conflicts = [],
@@ -124,6 +125,7 @@ export function buildTutorSystemPromptCore({
   maxSources = 14,
   maxSourceChars = 12000,
   readDiskSource = null,
+  priorSourceOrder = [],
 } = {}) {
   const pack = activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
   const packName = String(pack?.name || "Workspace").trim() || "Workspace";
@@ -142,7 +144,7 @@ export function buildTutorSystemPromptCore({
   const customCoordPersona = String(pack?.persona?.coordinatorPrompt || "").trim();
   const customWorkerPersona = String(pack?.persona?.workerPrompt || "").trim();
 
-  const parts = [
+  const staticParts = [
     `You are the dedicated ${packName} ${roleLabel} working inside the user's curated workspace.`,
     "Follow the Project Instructions below strictly while grounding every factual claim in the numbered Project Knowledge Sources.",
     "",
@@ -155,18 +157,19 @@ export function buildTutorSystemPromptCore({
   ];
 
   if (customCoordPersona && threadRole === "coordinator") {
-    parts.push("", `### Domain Pack Persona (${packName})`, customCoordPersona);
+    staticParts.push("", `### Domain Pack Persona (${packName})`, customCoordPersona);
   } else if (customWorkerPersona && threadRole !== "coordinator" && threadRole !== "side") {
-    parts.push("", `### Domain Pack Worker Directive (${packName})`, customWorkerPersona);
+    staticParts.push("", `### Domain Pack Worker Directive (${packName})`, customWorkerPersona);
   }
 
   if (toolsEnabled && threadRole !== "side") {
-    parts.push("", buildToolInstructionsSection(threadRole, { activePack: pack }));
-    const activeMcp = (Array.isArray(mcpConnectors) ? mcpConnectors : []).filter(
-      c => c && c.enabled !== false && Array.isArray(c.tools) && c.tools.length > 0
-    );
+    staticParts.push("", buildToolInstructionsSection(threadRole, { activePack: pack }));
+    const activeMcp = (Array.isArray(mcpConnectors) ? mcpConnectors : [])
+      .filter(c => c && c.enabled !== false && Array.isArray(c.tools) && c.tools.length > 0)
+      .slice()
+      .sort((a, b) => String(a.id || a.name || "").localeCompare(String(b.id || b.name || "")));
     if (activeMcp.length) {
-      parts.push(
+      staticParts.push(
         "",
         "### Connected External MCP Tools",
         "- Read-only MCP tools execute automatically and cite returned data cleanly.",
@@ -177,26 +180,26 @@ export function buildTutorSystemPromptCore({
   }
 
   if (threadRole === "side") {
-    parts.push(
+    staticParts.push(
       "",
       "### Side-Thread (/btw) Mode",
       "- Answer this quick side question crisply and directly in 3-6 lines so the user can stay focused on their main thread."
     );
   } else if (threadRole === "coordinator") {
-    parts.push(
+    staticParts.push(
       "",
       `### ${pack.persona?.coordinatorRoleLabel || "Project Coordinator Mode"}`,
       "- Act as the chief-of-staff coordinator across the user's parallel threads, synthesizing takeaways from Shared Project Memory and guiding priorities."
     );
   } else if (threadRole === "critic") {
-    parts.push(
+    staticParts.push(
       "",
       "### Adversarial Review Critic Mode",
       "- Critically audit calculations, edge cases, hidden assumptions, and trap options before signing off on recommendations.",
       "- Verify conflicting numbers or claims across [S#] sources and flag unresolved gaps explicitly."
     );
   } else if (threadRole === "synthesizer") {
-    parts.push(
+    staticParts.push(
       "",
       "### Cross-Source Briefing Synthesizer Mode",
       "- Merge schedule deltas, tracker signals, email/calendar alerts, and active workspace priorities into one cohesive action plan."
@@ -205,7 +208,7 @@ export function buildTutorSystemPromptCore({
     const roleLabel = threadRole && threadRole !== "worker"
       ? `${threadRole.charAt(0).toUpperCase()}${threadRole.slice(1)} Specialist Worker`
       : "Parallel Worker";
-    parts.push(
+    staticParts.push(
       "",
       `### ${roleLabel} Clarification Protocol (<kb-wait>)`,
       "- Execute focused tasks directly with exact [S1]/[S2] source citations whenever the prompt is clear.",
@@ -215,7 +218,7 @@ export function buildTutorSystemPromptCore({
     );
   }
 
-  parts.push(
+  staticParts.push(
     "",
     "### Interactive Artifacts Protocol",
     preferArtifact
@@ -225,44 +228,49 @@ export function buildTutorSystemPromptCore({
     `- For type="quiz", output valid JSON matching {"questions":[{"id":"q1","question":"...","options":["...","...","...","..."],"correctIndex":0,"explanation":"...","subject":"${quizTopicHint}","topic":"..."}],"timeLimitSec":300,"negativeMark":0.25}.`
   );
 
-  const cleanInst = String(instructions || "").trim().slice(0, 8000);
-  if (cleanInst) {
-    parts.push("", "### Project Instructions", cleanInst);
-  }
-
+  // Zone 2 (Dynamic Tail Delta): Shared Project Memory, Unified KG Context, Cross-Source Divergences
+  // Placing dynamic turn-varying sections AFTER pinned Project Knowledge Sources keeps the heavy
+  // static + source prefix immutable for Gemini implicit/explicit KV-cache reuse (ContextPilot).
+  const dynamicSections = [];
   const cleanMem = String(projectMemory || "").trim().slice(0, 6000);
   if (cleanMem) {
-    parts.push("", "### Shared Project Memory (Cross-Thread Insights)", cleanMem);
+    dynamicSections.push({ heading: "Shared Project Memory (Cross-Thread Insights)", body: cleanMem });
   }
-
   const cleanKg = String(knowledgeGraphContext || "").trim().slice(0, 3200);
   if (cleanKg) {
-    parts.push("", "### Unified Cross-Session Knowledge Graph", cleanKg);
+    dynamicSections.push({ heading: "Unified Cross-Session Knowledge Graph", body: cleanKg });
+  }
+  if (Array.isArray(conflicts) && conflicts.length) {
+    dynamicSections.push({
+      heading: "Evidence Divergence Advisory",
+      body: [
+        ...conflicts.map(c => `- ${c.recencyNote}`),
+        "Reconcile differing figures by date, institution, or scope and cite both [Sx].",
+      ].join("\n"),
+    });
   }
 
-  if (Array.isArray(sources) && sources.length) {
-    parts.push("", "### Loaded Project Knowledge Sources");
-    for (const s of sources.slice(0, maxSources)) {
+  const slicedSources = Array.isArray(sources) ? sources.slice(0, maxSources) : [];
+  return canonicalizeSystemPromptSections({
+    staticParts,
+    instructions,
+    sources: slicedSources,
+    priorSourceOrder,
+    dynamicSections,
+    formatSourceBlock: s => {
       const key = String(s.citeKey || "S?").slice(0, 8);
       const title = String(s.title || "Source").slice(0, 140);
       const diskText = typeof readDiskSource === "function" && s.relPath ? readDiskSource(s.relPath) : "";
       const body = String(diskText || s.text || "").trim().slice(0, maxSourceChars);
-      if (!body) continue;
+      if (!body) return "";
       const header = formatProjectSourcePromptHeader({ ...s, citeKey: key, title }, { includeCategory: true });
-      parts.push(`\n${header}\n${body}`);
-    }
-  }
+      return `\n${header}\n${body}`;
+    },
+  });
+}
 
-  if (Array.isArray(conflicts) && conflicts.length) {
-    parts.push(
-      "",
-      "### Evidence Divergence Advisory",
-      ...conflicts.map(c => `- ${c.recencyNote}`),
-      "Reconcile differing figures by date, institution, or scope and cite both [Sx]."
-    );
-  }
-
-  return parts.join("\n");
+export function buildTutorSystemPromptCore(opts = {}) {
+  return buildTutorSystemPromptLayoutCore(opts).systemInstruction;
 }
 
 const SENSITIVE_FIELD_NAME_RE = /^(?:access_?token|refresh_?token|auth_?token|api_?key|secret|password|passwd|private_?key|authorization|x-api-key|totpSecret|workspaceTokens|authHeaders)$/i;

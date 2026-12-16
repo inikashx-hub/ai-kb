@@ -24,6 +24,10 @@ export const PROGENT_INTRINSIC_TOOLS = new Set([
   'read_run_artifact',
   'declassify_run_artifact',
   'narrow_run_policy',
+  'start_focus',
+  'complete_focus',
+  'checkpoint_focus',
+  'consolidate_phase',
 ]);
 
 export const PROGENT_NARROW_POLICY_DECLARATION = {

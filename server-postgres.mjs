@@ -268,6 +268,9 @@ const PG_SCHEMA_STATEMENTS = [
     checkpoint_json TEXT NOT NULL DEFAULT '',
     queued_payload_json TEXT NOT NULL DEFAULT '',
     progent_policy_json TEXT NOT NULL DEFAULT '',
+    recap_graph_json TEXT NOT NULL DEFAULT '',
+    focus_state_json TEXT NOT NULL DEFAULT '',
+    context_pilot_json TEXT NOT NULL DEFAULT '',
     queue_seq BIGINT NOT NULL DEFAULT 0,
     heartbeat_ms BIGINT NOT NULL DEFAULT 0,
     error TEXT NOT NULL DEFAULT '',
@@ -276,6 +279,9 @@ const PG_SCHEMA_STATEMENTS = [
     updated_at_ms BIGINT NOT NULL
   )`,
   `ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS progent_policy_json TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS recap_graph_json TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS focus_state_json TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS context_pilot_json TEXT NOT NULL DEFAULT ''`,
   `CREATE TABLE IF NOT EXISTS agent_run_steps (
     id BIGSERIAL PRIMARY KEY,
     run_id TEXT NOT NULL,

@@ -182,6 +182,7 @@ import {
   hydrateCheckpointLoopContents,
 } from './web/lib/agent-loop-core.mjs';
 import { runManagedToolLoop } from './web/lib/managed-agent-harness.mjs';
+import { normalizeContextPilotIndex } from './web/lib/contextpilot-core.mjs';
 import { createPersistentThunkPool } from './web/lib/persistent-thunk-core.mjs';
 import {
   buildTutorSystemPromptCore,
@@ -2821,9 +2822,17 @@ function parseChatRequestParams(body = {}, extra = {}) {
     return { error: 'messages array is required' };
   }
 
+  const rawTaskQuery = [...rawMessages]
+    .reverse()
+    .find(m => m && (m.role === 'user' || (!m.role && m.text)))
+    ?.text
+    || [...rawMessages].reverse().find(m => m?.role === 'user')?.parts?.[0]?.text
+    || '';
   const budgeted = assembleTokenBudgetedMessages(rawMessages, {
     maxTokens: Number(body.maxContextTokens) || undefined,
     summaryText: String(body.compactionSummary || extra?.compactionSummary || ''),
+    taskQuery: String(rawTaskQuery || ''),
+    contextIndex: body.contextIndex || extra?.contextIndex || extra?.checkpoint?.contextIndex || body.checkpoint?.contextIndex || null,
   });
   const contents = budgeted.contents;
   const contextBudget = budgeted.stats;
@@ -2939,6 +2948,7 @@ function parseChatRequestParams(body = {}, extra = {}) {
     workspaceTokens,
     systemInstruction,
     contextBudget,
+    contextIndex: budgeted.contextIndex || null,
   };
 }
 
@@ -3178,6 +3188,10 @@ async function runExpressManagedLoop({
     requestedThinkingLevel: requestedLevel,
   };
   let latestCompactionSummary = initialCompactionSummary;
+  let latestRecapGraph = src.recapGraph || hydratedInitial?.recapGraph || null;
+  let latestFocusState = src.focusState || hydratedInitial?.focusState || null;
+  let latestContextIndex = normalizeContextPilotIndex(src.contextIndex || hydratedInitial?.contextIndex || null);
+  const compactionMode = String(src.compactionMode || 'recap_hybrid');
   let pausedResult = null;
 
   const invokeWithClientFallback = async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, fn }) => {
@@ -3263,6 +3277,12 @@ async function runExpressManagedLoop({
       contents: initialContents,
       systemInstruction,
       compactionSummary: initialCompactionSummary,
+      compactionMode,
+      recapGraph: latestRecapGraph,
+      focusState: latestFocusState,
+      contextIndex: latestContextIndex,
+      enableFocusTools: false,
+      taskQuery: userIntentText,
       toolDeclarations: [],
       round: startRound,
       maxRounds: 1,
@@ -3325,6 +3345,7 @@ async function runExpressManagedLoop({
       },
       onContextCompacted: info => {
         latestCompactionSummary = String(info.compactionSummary || '');
+        if (info.recapGraph) latestRecapGraph = info.recapGraph;
         callbacks.onContextCompacted?.(info);
       },
     });
@@ -3335,6 +3356,8 @@ async function runExpressManagedLoop({
       approval: null,
       lastErr: loopRes.lastErr,
       compactionSummary: latestCompactionSummary,
+      contextIndex: loopRes.contextIndex || latestContextIndex,
+      contextPilotStats: loopRes.contextPilotStats || latestContextIndex?.stats || null,
       meta: {
         ...(loopRes.meta || lastMeta),
         ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
@@ -3354,6 +3377,11 @@ async function runExpressManagedLoop({
     contents: initialContents,
     systemInstruction,
     compactionSummary: initialCompactionSummary,
+    compactionMode,
+    recapGraph: latestRecapGraph,
+    focusState: latestFocusState,
+    contextIndex: latestContextIndex,
+    taskQuery: userIntentText,
     toolDeclarations: toolDecls,
     resolveToolDeclarations: () => [...toolDecls],
     round: startRound,
@@ -3395,6 +3423,7 @@ async function runExpressManagedLoop({
             functionCalls: extracted.functionCalls,
             text,
             content: extracted.content,
+            usageMetadata: response?.usageMetadata || null,
           };
         },
       }),
@@ -3445,7 +3474,7 @@ async function runExpressManagedLoop({
           const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
           const isFirstResumedCall = Boolean(isFirstResumed && callIdx === 0 && batchDecision);
 
-          if (fc.name !== 'read_run_artifact' && fc.name !== 'declassify_run_artifact' && fc.name !== 'narrow_run_policy' && !isToolAllowedByConnectors(fc.name, toolCtx.allowedConnectors, mcpBundle)) {
+          if (fc.name !== 'read_run_artifact' && fc.name !== 'declassify_run_artifact' && fc.name !== 'narrow_run_policy' && fc.name !== 'start_focus' && fc.name !== 'complete_focus' && fc.name !== 'checkpoint_focus' && fc.name !== 'consolidate_phase' && !isToolAllowedByConnectors(fc.name, toolCtx.allowedConnectors, mcpBundle)) {
             const cid = fc.id || makeThreadUid('tc');
             const postEditProgent = (!forceMcpDecision?.progentAuthorized && toolCtx?.progentPolicy)
       ? evaluateProgentToolCall(toolCtx.progentPolicy, fc.name, finalArgs, {
@@ -3912,6 +3941,9 @@ async function runExpressManagedLoop({
                 systemInstruction,
                 loopContents: [...batchContents, { role: 'user', parts: responseParts }],
                 compactionSummary: latestCompactionSummary,
+                recapGraph: latestRecapGraph,
+                focusState: latestFocusState,
+                contextIndex: latestContextIndex,
                 citedSources: toolCtx.citedSources,
                 taintedReasons: turnTaintedReasons,
                 capabilityVars: toolCtx.capabilityVars,
@@ -4032,6 +4064,9 @@ async function runExpressManagedLoop({
                 systemInstruction,
                 loopContents: batchContents,
                 compactionSummary: latestCompactionSummary,
+                recapGraph: latestRecapGraph,
+                focusState: latestFocusState,
+                contextIndex: latestContextIndex,
                 workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
                 pendingToolAction: approvalGate.approval?.pendingToolAction || null,
                 pendingCall: approvalGate.pendingCallMeta,
@@ -4098,6 +4133,9 @@ async function runExpressManagedLoop({
                 systemInstruction,
                 loopContents: batchContents,
                 compactionSummary: latestCompactionSummary,
+                recapGraph: latestRecapGraph,
+                focusState: latestFocusState,
+                contextIndex: latestContextIndex,
                 workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
                 pendingToolAction: fbApproval?.pendingToolAction || null,
                 pendingCall: execOut.pendingCallMeta,
@@ -4149,6 +4187,9 @@ async function runExpressManagedLoop({
               systemInstruction,
               loopContents: [...batchContents, { role: 'user', parts: responseParts }],
               compactionSummary: latestCompactionSummary,
+              recapGraph: latestRecapGraph,
+              focusState: latestFocusState,
+              contextIndex: latestContextIndex,
               citedSources: toolCtx.citedSources,
               taintedReasons: turnTaintedReasons,
               capabilityVars: toolCtx.capabilityVars,
@@ -4200,17 +4241,54 @@ async function runExpressManagedLoop({
         });
       }
     },
+    onFocusConsolidated: info => {
+      if (info?.focusState) latestFocusState = info.focusState;
+      callbacks.onToolEvent?.({
+        id: makeThreadUid('focus'),
+        name: info?.toolName || 'checkpoint_focus',
+        args: { phaseLabel: info?.knowledgeBlock?.phaseLabel || '' },
+        status: 'done',
+        summary: `Focus "${info?.knowledgeBlock?.phaseLabel || 'phase'}" consolidated (pruned ${Number(info?.prunedTurns || 0)} turns, saved ${Number(info?.savedBytes || 0)}B)`,
+        layerLabel: 'Focus · Active Context Memory',
+        durationMs: 1,
+        addedCiteKeys: [],
+      });
+      if (isValidAgentRunId(toolCtx.runId)) {
+        serverRunStore.appendStep(toolCtx.runId, {
+          round: Number(info?.round || 0),
+          kind: 'focus_consolidate',
+          toolName: String(info?.toolName || 'checkpoint_focus'),
+          status: 'done',
+          summary: `Focus "${info?.knowledgeBlock?.phaseLabel || 'phase'}" pruned ${Number(info?.prunedTurns || 0)} turns`,
+        });
+        serverRunStore.updateRunState?.(toolCtx.runId, 'running', {
+          focusState: latestFocusState,
+        });
+      }
+    },
     onContextCompacted: info => {
       latestCompactionSummary = String(info.compactionSummary || '');
+      if (info.recapGraph) latestRecapGraph = info.recapGraph;
+      if (info.focusState) latestFocusState = info.focusState;
+      if (info.contextIndex) latestContextIndex = info.contextIndex;
       callbacks.onContextCompacted?.(info);
       if (isValidAgentRunId(toolCtx.runId)) {
+        const recapTag = info.stage === 'focus_phase'
+          ? 'Focus active phase pruning'
+          : info.llmFallbackToRecap
+          ? 'ReCAP graph fallback after LLM timeout'
+          : info.llmCompactionSkipped
+          ? 'ReCAP graph zero-LLM'
+          : info.recapUsed
+          ? 'ReCAP + summary'
+          : (info.compactorModel || 'fallback');
         const msg = info.compacted
-          ? `Compacted ${info.foldedTurnCount} turns (${info.compactorModel || 'fallback'})`
+          ? `Compacted ${info.foldedTurnCount} turns (${recapTag})`
           : `Offloaded ${info.offloadedCount} large tool outputs (${info.savedBytes}B saved)`;
         serverRunStore.appendStep(toolCtx.runId, {
           round: Number(info.round || 0),
           kind: 'compaction',
-          toolName: info.compacted ? (info.compactorModel || 'compactor') : 'offload',
+          toolName: info.compacted ? (info.compactorModel || 'recap-context-graph') : 'offload',
           status: 'done',
           summary: msg,
           eventType: RUN_EVENT_TYPES.CONTEXT_COMPACTED,
@@ -4220,6 +4298,9 @@ async function runExpressManagedLoop({
     onRoundCheckpoint: info => {
       const meta = info.meta || lastMeta;
       latestCompactionSummary = String(info.compactionSummary || latestCompactionSummary);
+      if (info.recapGraph) latestRecapGraph = info.recapGraph;
+      if (info.focusState) latestFocusState = info.focusState;
+      if (info.contextIndex) latestContextIndex = info.contextIndex;
       const cp = buildLoopCheckpoint({
         jobId: toolCtx.jobId,
         runId: toolCtx.runId,
@@ -4240,6 +4321,9 @@ async function runExpressManagedLoop({
         ropeRootHash: info.ropeRootHash || '',
         hashropeStats: info.hashropeStats || null,
         transientStats: info.transientStats || null,
+        recapGraph: latestRecapGraph,
+        focusState: latestFocusState,
+        contextIndex: latestContextIndex,
         traceSteps: Array.isArray(info.traceSteps) ? info.traceSteps : [],
         compactionSummary: latestCompactionSummary,
         citedSources: toolCtx.citedSources,
@@ -4290,6 +4374,9 @@ async function runExpressManagedLoop({
     approval: loopRes.approval || pausedResult?.approval || null,
     lastErr: loopRes.lastErr,
     compactionSummary: latestCompactionSummary,
+    focusState: latestFocusState,
+    contextIndex: loopRes.contextIndex || latestContextIndex,
+    contextPilotStats: loopRes.contextPilotStats || latestContextIndex?.stats || null,
     meta: {
       ...resolvedMeta,
       ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),

@@ -43,6 +43,17 @@ import {
   normalizeRunIfcState,
 } from './fides-ifc-core.mjs';
 import { normalizeProgentPolicy } from './progent-policy-core.mjs';
+import {
+  buildOrUpdateContextGraph,
+  normalizeContextGraph,
+  selectContextFromGraph,
+} from './recap-context-graph-core.mjs';
+import { normalizeFocusState } from './focus-compression-core.mjs';
+import {
+  computePrefixHash61,
+  deduplicateConversationContextTurns,
+  normalizeContextPilotIndex,
+} from './contextpilot-core.mjs';
 
 export const DEFAULT_REPEAT_WINDOW_ROUNDS = 3;
 export const DEFAULT_REPEAT_THRESHOLD = 3;
@@ -304,11 +315,17 @@ export function assembleTokenBudgetedMessages(
     summaryText = '',
     ropeStore = null,
     ropeRootHash = '',
+    recapGraph = null,
+    runSteps = [],
+    taskQuery = '',
+    useRecapGraph = true,
+    contextIndex = null,
+    useContextPilot = true,
   } = {}
 ) {
   const budgetCap = Math.max(4096, Math.min(240_000, Number(maxTokens) || DEFAULT_MAX_CONTEXT_INPUT_TOKENS));
   const store = ropeStore || createRopeStore();
-  const normalized = (Array.isArray(rawMessages) ? rawMessages : [])
+  let normalized = (Array.isArray(rawMessages) ? rawMessages : [])
     .map(m => normalizeRawChatMessage(m, maxPartChars))
     .filter(Boolean);
 
@@ -323,6 +340,8 @@ export function assembleTokenBudgetedMessages(
       ropeStore: store,
       ropeRootHash: '',
       hashropeStats: emptyStats,
+      recapGraph: normalizeContextGraph(recapGraph),
+      contextIndex: normalizeContextPilotIndex(contextIndex),
       stats: {
         inputMessages: 0,
         keptMessages: 0,
@@ -334,8 +353,23 @@ export function assembleTokenBudgetedMessages(
         hasSummaryAnchor: false,
         prefixHash: emptyStats.prefixHash,
         sharedPrefixTurns: 0,
+        recapPreservedErrorChains: 0,
+        contextPilotDeduplicatedBlocks: 0,
+        contextPilotSavedBytes: 0,
+        contextPilotPrefixHash: '',
       },
     };
+  }
+
+  let activeContextIndex = normalizeContextPilotIndex(contextIndex);
+  let contextPilotDeduplicatedBlocks = 0;
+  let contextPilotSavedBytes = 0;
+  if (useContextPilot !== false && normalized.length > 2) {
+    const deduped = deduplicateConversationContextTurns(normalized, activeContextIndex);
+    normalized = deduped.contents;
+    activeContextIndex = deduped.contextIndex;
+    contextPilotDeduplicatedBlocks = deduped.deduplicatedBlocks;
+    contextPilotSavedBytes = deduped.savedBytes;
   }
 
   const inputRootHash = ropeRootHash && store.get(ropeRootHash)
@@ -343,18 +377,29 @@ export function assembleTokenBudgetedMessages(
     : fromArrayToRope(store, normalized);
   const perTurnTokens = normalized.map(estimateTurnTokens);
   const totalTokensEst = perTurnTokens.reduce((sum, t) => sum + t, 0);
+  const builtGraph = useRecapGraph
+    ? buildOrUpdateContextGraph(normalized, {
+        existingGraph: recapGraph,
+        ropeRootHash: inputRootHash,
+        runSteps,
+      })
+    : null;
 
   if (totalTokensEst <= budgetCap && !summaryText) {
     const keptStats = computeRopeStats(store, inputRootHash, {
       parentRootHash: inputRootHash,
       mode: 'dual_write',
     });
+    const cpPrefixHash = computePrefixHash61(normalized.slice(0, Math.max(1, normalized.length - 1)));
+    activeContextIndex.messagePrefixHash = cpPrefixHash;
     return {
       contents: normalized,
       droppedMessages: [],
       ropeStore: store,
       ropeRootHash: inputRootHash,
       hashropeStats: keptStats,
+      recapGraph: builtGraph,
+      contextIndex: activeContextIndex,
       stats: {
         inputMessages: normalized.length,
         keptMessages: normalized.length,
@@ -366,8 +411,68 @@ export function assembleTokenBudgetedMessages(
         hasSummaryAnchor: false,
         prefixHash: keptStats.prefixHash,
         sharedPrefixTurns: normalized.length,
+        recapPreservedErrorChains: builtGraph ? builtGraph.errorChains.length : 0,
+        contextPilotDeduplicatedBlocks,
+        contextPilotSavedBytes,
+        contextPilotPrefixHash: cpPrefixHash,
       },
     };
+  }
+
+  if (useRecapGraph && builtGraph && normalized.length > 4 && !summaryText) {
+    const recapSel = selectContextFromGraph({
+      graph: builtGraph,
+      contents: normalized,
+      maxTokens: budgetCap,
+      byteThreshold: budgetCap * 4,
+      keepRecentTurns: 8,
+      taskQuery,
+      preserveErrorChains: true,
+      includeSummaryAnchor: true,
+      previousSummary: summaryText,
+    });
+    const recapContents = [...recapSel.contents];
+    while (recapContents.length && recapContents[recapContents.length - 1].role === 'model') {
+      recapContents.pop();
+    }
+    if (recapContents.length > 0) {
+      const usedTokensEst = recapContents.reduce((sum, t) => sum + estimateTurnTokens(t), 0);
+      const outRootHash = fromArrayToRope(store, recapContents);
+      const sharedPrefixTurns = commonPrefixLength(store, inputRootHash, store, outRootHash);
+      const outRopeStats = computeRopeStats(store, outRootHash, {
+        parentRootHash: inputRootHash,
+        mode: 'dual_write',
+      });
+      const cpPrefixHash = computePrefixHash61(recapContents.slice(0, Math.max(1, recapContents.length - 1)));
+      activeContextIndex.messagePrefixHash = cpPrefixHash;
+      const droppedMessages = recapSel.droppedIndices.map(idx => normalized[idx]).filter(Boolean);
+      return {
+        contents: recapContents,
+        droppedMessages,
+        ropeStore: store,
+        ropeRootHash: outRootHash,
+        hashropeStats: outRopeStats,
+        recapGraph: builtGraph,
+        contextIndex: activeContextIndex,
+        recapStats: recapSel.stats,
+        stats: {
+          inputMessages: normalized.length,
+          keptMessages: recapContents.length,
+          droppedMessages: droppedMessages.length,
+          totalTokensEst,
+          usedTokensEst,
+          maxTokens: budgetCap,
+          utilizationPct: Math.min(100, Math.round((usedTokensEst / budgetCap) * 100)),
+          hasSummaryAnchor: droppedMessages.length > 0,
+          prefixHash: outRopeStats.prefixHash,
+          sharedPrefixTurns,
+          recapPreservedErrorChains: recapSel.preservedErrorChainIds.length,
+          contextPilotDeduplicatedBlocks,
+          contextPilotSavedBytes,
+          contextPilotPrefixHash: cpPrefixHash,
+        },
+      };
+    }
   }
 
   const firstTurn = normalized[0];
@@ -467,12 +572,16 @@ export function assembleTokenBudgetedMessages(
     mode: 'dual_write',
   });
 
+  const cpPrefixHash = computePrefixHash61(contents.slice(0, Math.max(1, contents.length - 1)));
+  activeContextIndex.messagePrefixHash = cpPrefixHash;
+
   return {
     contents,
     droppedMessages,
     ropeStore: store,
     ropeRootHash: outRootHash,
     hashropeStats: outRopeStats,
+    contextIndex: activeContextIndex,
     stats: {
       inputMessages: normalized.length,
       keptMessages: contents.length,
@@ -484,6 +593,9 @@ export function assembleTokenBudgetedMessages(
       hasSummaryAnchor: droppedMessages.length > 0 || Boolean(summaryTurn),
       prefixHash: outRopeStats.prefixHash,
       sharedPrefixTurns,
+      contextPilotDeduplicatedBlocks,
+      contextPilotSavedBytes,
+      contextPilotPrefixHash: cpPrefixHash,
     },
   };
 }
@@ -923,10 +1035,34 @@ export function applyRollingCompaction({
   };
 }
 
+async function runBoundedSummarize(fn, timeoutMs) {
+  const capMs = Math.max(50, Math.min(DEFAULT_COMPACTION_TIMEOUT_MS, Number(timeoutMs) || 8000));
+  let timer = null;
+  try {
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`ReCAP bounded compaction timeout after ${capMs}ms`);
+        err.name = 'CompactionTimeoutError';
+        reject(err);
+      }, capMs);
+    });
+    return await Promise.race([Promise.resolve().then(fn), timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * Full two-stage pre-round / pre-checkpoint compactor:
  * Stage 1: Offload >8KB tool outputs into artifacts (`[[OFFLOAD:...]]`).
- * Stage 2: If turn count or bytes exceed threshold, fold middle history via LLM rolling summary.
+ * Stage 2: ReCAP persistent context graph selection + optional bounded rolling LLM summary.
+ *   - `compactionMode`:
+ *       - `'recap_graph'`: Pure deterministic ReCAP dependency-graph selection (0 LLM calls).
+ *       - `'recap_hybrid'`: ReCAP dependency-graph selection preserves error-repair chains & relevant
+ *         turns first; calls `summarizeFn` only for large dropped middle spans within `compactionTimeoutMs`
+ *         and falls back immediately to deterministic ReCAP summary on timeout/error.
+ *       - `'auto'` (default): Uses `recap_graph` when `summarizeFn` is omitted; otherwise runs rolling
+ *         LLM summary with ReCAP fallback on failure/timeout.
  */
 export async function prepareCompactedLoopContext({
   contents = [],
@@ -945,6 +1081,12 @@ export async function prepareCompactedLoopContext({
   ropeRootHash = '',
   thunkPool = null,
   onQuotaCharge = null,
+  recapGraph = null,
+  runSteps = [],
+  taskQuery = '',
+  compactionMode = 'auto',
+  compactionTimeoutMs = 8000,
+  maxTokens = DEFAULT_MAX_CONTEXT_INPUT_TOKENS,
 } = {}) {
   const store = ropeStore || createRopeStore();
   const pool =
@@ -974,13 +1116,21 @@ export async function prepareCompactedLoopContext({
   }
 
   let activeContents = offloadRes.contents;
-  const { messages: offloadedMsgs } = unwrapMessagesContainer(activeContents);
+  const { isWrapped, container, messages: offloadedMsgs } = unwrapMessagesContainer(activeContents);
   let activeSeq = (!offloadRes.offloadedCount && contentsSeq)
     ? (isTransientSequence(contentsSeq) ? contentsSeq.snapshot() : contentsSeq)
     : createPersistentSequence(offloadedMsgs);
   let activeRopeRoot = (!offloadRes.offloadedCount && ropeRootHash && store.get(ropeRootHash))
     ? ropeRootHash
     : fromArrayToRope(store, offloadedMsgs);
+
+  const activeRecapGraph = buildOrUpdateContextGraph(offloadedMsgs, {
+    existingGraph: recapGraph,
+    runId,
+    ropeRootHash: activeRopeRoot,
+    runSteps,
+  });
+
   let activeSummary = String(compactionSummary || '');
   let compacted = false;
   let compactorModel = '';
@@ -988,67 +1138,212 @@ export async function prepareCompactedLoopContext({
   let summaryThunkKey = '';
   let summaryThunkHit = false;
   let compactionCreditCharged = 0;
+  let recapUsed = false;
+  let llmCompactionSkipped = false;
+  let llmFallbackToRecap = false;
+  let preservedErrorChainIds = [];
+  let recapStats = null;
 
+  const mode = String(compactionMode || 'auto').trim().toLowerCase();
   const check = shouldCompactLoopHistory(activeContents, { turnThreshold, byteThreshold });
   if (check.shouldCompact) {
     const keepCount = Math.max(4, Math.min(24, Number(keepRecentTurns) || DEFAULT_COMPACTION_RECENT_TURNS));
-    const middleTurns = offloadedMsgs.slice(1, Math.max(1, offloadedMsgs.length - keepCount));
-    summaryThunkKey = computeSummaryThunkKey({
-      workspaceId,
-      previousSummary: activeSummary,
-      middleTurns,
-      keepRecentTurns: keepCount,
-    });
-    let summaryText = '';
-    if (typeof summarizeFn === 'function' && middleTurns.length > 0) {
-      const prompt = buildRollingSummaryPrompt({ previousSummary: activeSummary, middleTurns });
-      try {
-        const sumOut = await pool.resolveSummary({
-          summaryKey: summaryThunkKey,
-          creditCost: 1,
-          byteWeight: check.totalBytes,
-          quotaSpec: { kind: 'compaction', model: DEFAULT_COMPACTION_MODEL },
-          computeFn: async () => {
-            const res = await summarizeFn({
-              prompt,
-              models: FREE_COMPACTION_MODELS,
-              summaryKey: summaryThunkKey,
-              creditKey: `compaction:${summaryThunkKey}`,
-            });
-            if (typeof res === 'string') {
-              const txt = res.trim();
-              return txt ? { text: txt, model: DEFAULT_COMPACTION_MODEL } : null;
-            }
-            if (res && (typeof res.text === 'string' || typeof res.summary === 'string')) {
-              const txt = String(res.text ?? res.summary ?? '').trim();
-              return txt ? { text: txt, model: String(res.model || DEFAULT_COMPACTION_MODEL) } : null;
-            }
-            return null;
-          },
+    const usePureRecap = mode === 'recap_graph' || mode === 'recap' || (mode === 'auto' && typeof summarizeFn !== 'function');
+
+    if (usePureRecap || mode === 'recap_hybrid') {
+      const recapSel = selectContextFromGraph({
+        graph: activeRecapGraph,
+        contents: offloadedMsgs,
+        maxTokens,
+        byteThreshold,
+        keepRecentTurns: keepCount,
+        taskQuery,
+        preserveErrorChains: true,
+        preserveArtifacts: true,
+        includeSummaryAnchor: true,
+        previousSummary: activeSummary,
+      });
+      recapUsed = true;
+      preservedErrorChainIds = recapSel.preservedErrorChainIds;
+      recapStats = recapSel.stats;
+
+      const droppedTurns = recapSel.droppedIndices.map(idx => offloadedMsgs[idx]).filter(Boolean);
+      const droppedBytes = droppedTurns.reduce((sum, t) => {
+        try { return sum + JSON.stringify(t).length; } catch { return sum + 256; }
+      }, 0);
+
+      let llmAnchorText = '';
+      const shouldTryHybridLlm =
+        !usePureRecap &&
+        mode === 'recap_hybrid' &&
+        typeof summarizeFn === 'function' &&
+        droppedTurns.length > 3 &&
+        droppedBytes > 2400;
+
+      if (!shouldTryHybridLlm) {
+        llmCompactionSkipped = true;
+        compactorModel = 'recap-context-graph';
+      } else {
+        summaryThunkKey = computeSummaryThunkKey({
+          workspaceId,
+          previousSummary: activeSummary,
+          middleTurns: droppedTurns,
+          keepRecentTurns: keepCount,
         });
-        summaryThunkHit = Boolean(sumOut.hit);
-        compactionCreditCharged = Number(sumOut.creditCharged || 0);
-        if (sumOut.value && typeof sumOut.value.text === 'string') {
-          summaryText = sumOut.value.text.trim();
-          compactorModel = String(sumOut.value.model || DEFAULT_COMPACTION_MODEL);
+        const prompt = buildRollingSummaryPrompt({ previousSummary: activeSummary, middleTurns: droppedTurns });
+        try {
+          const sumOut = await pool.resolveSummary({
+            summaryKey: summaryThunkKey,
+            creditCost: 1,
+            byteWeight: droppedBytes,
+            quotaSpec: { kind: 'compaction', model: DEFAULT_COMPACTION_MODEL },
+            computeFn: () =>
+              runBoundedSummarize(async () => {
+                const res = await summarizeFn({
+                  prompt,
+                  models: FREE_COMPACTION_MODELS,
+                  summaryKey: summaryThunkKey,
+                  creditKey: `compaction:${summaryThunkKey}`,
+                });
+                if (typeof res === 'string') {
+                  const txt = res.trim();
+                  return txt ? { text: txt, model: DEFAULT_COMPACTION_MODEL } : null;
+                }
+                if (res && (typeof res.text === 'string' || typeof res.summary === 'string')) {
+                  const txt = String(res.text ?? res.summary ?? '').trim();
+                  return txt ? { text: txt, model: String(res.model || DEFAULT_COMPACTION_MODEL) } : null;
+                }
+                return null;
+              }, compactionTimeoutMs),
+          });
+          summaryThunkHit = Boolean(sumOut.hit);
+          compactionCreditCharged = Number(sumOut.creditCharged || 0);
+          if (sumOut.value && typeof sumOut.value.text === 'string' && sumOut.value.text.trim()) {
+            llmAnchorText = sumOut.value.text.trim();
+            compactorModel = String(sumOut.value.model || DEFAULT_COMPACTION_MODEL);
+          } else {
+            llmFallbackToRecap = true;
+            compactorModel = 'recap-context-graph';
+          }
+        } catch {
+          llmFallbackToRecap = true;
+          compactorModel = 'recap-context-graph';
         }
-      } catch {}
+      }
+
+      if (recapSel.compacted) {
+        let finalSelectedContents = recapSel.contents;
+        let finalSummary = recapSel.anchorSummary;
+        if (llmAnchorText) {
+          const normalizedLlm = llmAnchorText.includes('<session-summary>')
+            ? llmAnchorText
+            : `<session-summary>\n${llmAnchorText}\n</session-summary>`;
+          finalSummary = normalizedLlm;
+          finalSelectedContents = recapSel.contents.map(t => {
+            if (Array.isArray(t?.parts) && typeof t.parts[0]?.text === 'string' && t.parts[0].text.includes('<session-summary>')) {
+              return { ...t, parts: [{ text: normalizedLlm }] };
+            }
+            return t;
+          });
+        }
+        activeContents = wrapMessagesContainer(finalSelectedContents, { isWrapped, container });
+        activeSeq = createPersistentSequence(finalSelectedContents);
+        activeRopeRoot = fromArrayToRope(store, finalSelectedContents);
+        activeSummary = finalSummary;
+        compacted = true;
+        foldedTurnCount = recapSel.droppedIndices.length;
+      }
+    } else {
+      // Legacy `auto` / `rolling_llm` mode when `summarizeFn` is explicitly provided
+      const middleTurns = offloadedMsgs.slice(1, Math.max(1, offloadedMsgs.length - keepCount));
+      summaryThunkKey = computeSummaryThunkKey({
+        workspaceId,
+        previousSummary: activeSummary,
+        middleTurns,
+        keepRecentTurns: keepCount,
+      });
+      let summaryText = '';
+      if (typeof summarizeFn === 'function' && middleTurns.length > 0) {
+        const prompt = buildRollingSummaryPrompt({ previousSummary: activeSummary, middleTurns });
+        try {
+          const sumOut = await pool.resolveSummary({
+            summaryKey: summaryThunkKey,
+            creditCost: 1,
+            byteWeight: check.totalBytes,
+            quotaSpec: { kind: 'compaction', model: DEFAULT_COMPACTION_MODEL },
+            computeFn: () =>
+              runBoundedSummarize(async () => {
+                const res = await summarizeFn({
+                  prompt,
+                  models: FREE_COMPACTION_MODELS,
+                  summaryKey: summaryThunkKey,
+                  creditKey: `compaction:${summaryThunkKey}`,
+                });
+                if (typeof res === 'string') {
+                  const txt = res.trim();
+                  return txt ? { text: txt, model: DEFAULT_COMPACTION_MODEL } : null;
+                }
+                if (res && (typeof res.text === 'string' || typeof res.summary === 'string')) {
+                  const txt = String(res.text ?? res.summary ?? '').trim();
+                  return txt ? { text: txt, model: String(res.model || DEFAULT_COMPACTION_MODEL) } : null;
+                }
+                return null;
+              }, Math.max(compactionTimeoutMs || 0, DEFAULT_COMPACTION_TIMEOUT_MS)),
+          });
+          summaryThunkHit = Boolean(sumOut.hit);
+          compactionCreditCharged = Number(sumOut.creditCharged || 0);
+          if (sumOut.value && typeof sumOut.value.text === 'string') {
+            summaryText = sumOut.value.text.trim();
+            compactorModel = String(sumOut.value.model || DEFAULT_COMPACTION_MODEL);
+          }
+        } catch {
+          llmFallbackToRecap = true;
+        }
+      }
+      if (!summaryText && llmFallbackToRecap) {
+        const recapSel = selectContextFromGraph({
+          graph: activeRecapGraph,
+          contents: offloadedMsgs,
+          maxTokens,
+          byteThreshold,
+          keepRecentTurns: keepCount,
+          taskQuery,
+          preserveErrorChains: true,
+          preserveArtifacts: true,
+          includeSummaryAnchor: true,
+          previousSummary: activeSummary,
+        });
+        recapUsed = true;
+        compactorModel = 'recap-context-graph';
+        preservedErrorChainIds = recapSel.preservedErrorChainIds;
+        recapStats = recapSel.stats;
+        if (recapSel.compacted) {
+          activeContents = wrapMessagesContainer(recapSel.contents, { isWrapped, container });
+          activeSeq = createPersistentSequence(recapSel.contents);
+          activeRopeRoot = fromArrayToRope(store, recapSel.contents);
+          activeSummary = recapSel.anchorSummary;
+          compacted = true;
+          foldedTurnCount = recapSel.droppedIndices.length;
+        }
+      } else {
+        const rolled = applyRollingCompaction({
+          contents: activeContents,
+          contentsSeq: activeSeq,
+          previousSummary: activeSummary,
+          summaryText,
+          keepRecentTurns: keepCount,
+          ropeStore: store,
+          ropeRootHash: activeRopeRoot,
+        });
+        activeContents = rolled.contents;
+        activeSummary = rolled.compactionSummary;
+        compacted = rolled.compacted;
+        foldedTurnCount = rolled.foldedTurnCount;
+        activeRopeRoot = rolled.ropeRootHash;
+        if (rolled.contentsSeq) activeSeq = rolled.contentsSeq;
+        if (!compactorModel) compactorModel = 'recap-context-graph';
+      }
     }
-    const rolled = applyRollingCompaction({
-      contents: activeContents,
-      contentsSeq: activeSeq,
-      previousSummary: activeSummary,
-      summaryText,
-      keepRecentTurns: keepCount,
-      ropeStore: store,
-      ropeRootHash: activeRopeRoot,
-    });
-    activeContents = rolled.contents;
-    activeSummary = rolled.compactionSummary;
-    compacted = rolled.compacted;
-    foldedTurnCount = rolled.foldedTurnCount;
-    activeRopeRoot = rolled.ropeRootHash;
-    if (rolled.contentsSeq) activeSeq = rolled.contentsSeq;
   }
 
   return {
@@ -1071,6 +1366,19 @@ export async function prepareCompactedLoopContext({
     ropeStore: store,
     ropeRootHash: activeRopeRoot,
     hashropeStats: computeRopeStats(store, activeRopeRoot, { mode: 'dual_write' }),
+    recapGraph: activeRecapGraph,
+    recapStats: recapStats || {
+      totalNodes: activeRecapGraph.nodes.length,
+      keptNodes: activeRecapGraph.nodes.length,
+      droppedNodes: 0,
+      preservedErrorChains: activeRecapGraph.errorChains.length,
+      edgeCount: activeRecapGraph.edges.length,
+      llmCalls: compactorModel && compactorModel !== 'recap-context-graph' ? 1 : 0,
+    },
+    recapUsed,
+    llmCompactionSkipped,
+    llmFallbackToRecap,
+    preservedErrorChainIds,
   };
 }
 
@@ -1101,6 +1409,9 @@ export function hydrateCheckpointLoopContents(checkpoint = {}, store = null) {
     ropeStore: res.store,
     source: res.source,
     hashropeStats: cp.hashropeStats || res.stats,
+    recapGraph: cp.recapGraph ? normalizeContextGraph(cp.recapGraph, cp.runId || '') : null,
+    focusState: cp.focusState ? normalizeFocusState(cp.focusState) : null,
+    contextIndex: cp.contextIndex ? normalizeContextPilotIndex(cp.contextIndex) : null,
     capabilityVars:
       cp.capabilityVars && typeof cp.capabilityVars === 'object' && !Array.isArray(cp.capabilityVars)
         ? cp.capabilityVars
@@ -1160,6 +1471,9 @@ export function buildLoopCheckpoint({
   knownRopeHashes = null,
   hashropeStats = null,
   transientStats = null,
+  recapGraph = null,
+  focusState = null,
+  contextIndex = null,
 } = {}) {
   const rawTraceSteps = (isPersistentSequence(traceSteps) || isTransientSequence(traceSteps))
     ? traceSteps.toArray()
@@ -1181,6 +1495,9 @@ export function buildLoopCheckpoint({
     ? exportRopeDelta(store, activeRoot, { knownHashes: knownRopeHashes, includeLeafPayloads: true })
     : { rootHash: '', nodes: {} };
   const stats = hashropeStats || computeRopeStats(store, activeRoot, { mode: 'dual_write' });
+  const normalizedRecap = recapGraph ? normalizeContextGraph(recapGraph, runId) : null;
+  const normalizedFocus = focusState ? normalizeFocusState(focusState) : null;
+  const normalizedCtxIndex = contextIndex ? normalizeContextPilotIndex(contextIndex) : null;
 
   return {
     version: 2,
@@ -1204,6 +1521,9 @@ export function buildLoopCheckpoint({
     ropeRootHash: exported.rootHash,
     ropeNodesDelta: exported.nodes,
     hashropeStats: stats,
+    ...(normalizedRecap ? { recapGraph: normalizedRecap } : {}),
+    ...(normalizedFocus ? { focusState: normalizedFocus } : {}),
+    ...(normalizedCtxIndex ? { contextIndex: normalizedCtxIndex } : {}),
     ...(transientStats ? { transientStats: { ...transientStats } } : {}),
     compactionSummary: String(compactionSummary || '').slice(0, 8000),
     citedSources: Array.isArray(citedSources) ? citedSources.slice(0, 32).map(s => ({ ...s })) : [],

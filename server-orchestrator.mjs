@@ -150,6 +150,9 @@ export function createOrchestrationService({
             compactionSummary: String(cp.compactionSummary || ''),
             checkpoint: cp,
             ...(cp.progentPolicy ? { progentPolicy: cp.progentPolicy } : {}),
+            ...(cp.recapGraph ? { recapGraph: cp.recapGraph } : {}),
+            ...(cp.focusState ? { focusState: cp.focusState } : {}),
+            ...(cp.contextIndex ? { contextIndex: cp.contextIndex } : {}),
             text: lastChunkText,
           });
         }
@@ -178,6 +181,9 @@ export function createOrchestrationService({
             pendingToolAction: approval?.pendingToolAction || null,
             checkpoint: sanitizedLoop,
             ...(loopState?.progentPolicy ? { progentPolicy: loopState.progentPolicy } : {}),
+            ...(loopState?.recapGraph ? { recapGraph: loopState.recapGraph } : {}),
+            ...(loopState?.focusState ? { focusState: loopState.focusState } : {}),
+            ...(loopState?.contextIndex ? { contextIndex: loopState.contextIndex } : {}),
             currentRound: Number(loopState?.round || 0),
           }).catch(() => {});
         }
@@ -1411,6 +1417,54 @@ export function createOrchestrationService({
         return res.status(403).json({ error: 'Run belongs to another workspace.' });
       }
       return res.json(evidence);
+    });
+
+    app.get('/api/runs/:runId/context-graph', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const runId = String(req.params.runId || '').trim();
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const ctxGraph = await (runStore.getRunContextGraphAsync
+        ? runStore.getRunContextGraphAsync(runId)
+        : runStore.getRunContextGraph?.(runId));
+      if (!ctxGraph) return res.status(404).json({ error: 'Run not found' });
+      if (sanitizeTenantId(ctxGraph.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
+      }
+      return res.json(ctxGraph);
+    });
+
+    app.get('/api/runs/:runId/focus-memory', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const runId = String(req.params.runId || '').trim();
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const focusMem = await (runStore.getRunFocusMemoryAsync
+        ? runStore.getRunFocusMemoryAsync(runId)
+        : runStore.getRunFocusMemory?.(runId));
+      if (!focusMem) return res.status(404).json({ error: 'Run not found' });
+      if (sanitizeTenantId(focusMem.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
+      }
+      return res.json(focusMem);
+    });
+
+    app.get('/api/runs/:runId/context-pilot', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const runId = String(req.params.runId || '').trim();
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const cpData = await (runStore.getRunContextPilotAsync
+        ? runStore.getRunContextPilotAsync(runId)
+        : runStore.getRunContextPilot?.(runId));
+      if (!cpData) return res.status(404).json({ error: 'Run not found' });
+      if (sanitizeTenantId(cpData.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
+      }
+      return res.json(cpData);
     });
   };
 

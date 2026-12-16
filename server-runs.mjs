@@ -46,6 +46,17 @@ import {
   sha256HexSync,
   verifyEvidenceChainSync,
 } from './web/lib/agent-libos-core.mjs';
+import {
+  buildOrUpdateContextGraph,
+  normalizeContextGraph,
+} from './web/lib/recap-context-graph-core.mjs';
+import {
+  normalizeFocusState,
+  renderFocusKnowledgeBlockMarkdown,
+} from './web/lib/focus-compression-core.mjs';
+import {
+  normalizeContextPilotIndex,
+} from './web/lib/contextpilot-core.mjs';
 import { convertQuestionPlaceholdersToDollar } from './server-postgres.mjs';
 
 const VALID_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
@@ -125,6 +136,9 @@ export function createAgentRunStore({
       checkpoint_json TEXT NOT NULL DEFAULT '',
       queued_payload_json TEXT NOT NULL DEFAULT '',
       progent_policy_json TEXT NOT NULL DEFAULT '',
+      recap_graph_json TEXT NOT NULL DEFAULT '',
+      focus_state_json TEXT NOT NULL DEFAULT '',
+      context_pilot_json TEXT NOT NULL DEFAULT '',
       queue_seq INTEGER NOT NULL DEFAULT 0,
       heartbeat_ms INTEGER NOT NULL DEFAULT 0,
       error TEXT NOT NULL DEFAULT '',
@@ -227,6 +241,9 @@ export function createAgentRunStore({
     ['checkpoint_json', "TEXT NOT NULL DEFAULT ''"],
     ['queued_payload_json', "TEXT NOT NULL DEFAULT ''"],
     ['progent_policy_json', "TEXT NOT NULL DEFAULT ''"],
+    ['recap_graph_json', "TEXT NOT NULL DEFAULT ''"],
+    ['focus_state_json', "TEXT NOT NULL DEFAULT ''"],
+    ['context_pilot_json', "TEXT NOT NULL DEFAULT ''"],
     ['queue_seq', 'INTEGER NOT NULL DEFAULT 0'],
     ['heartbeat_ms', 'INTEGER NOT NULL DEFAULT 0'],
     ['actor_user_id', "TEXT NOT NULL DEFAULT ''"],
@@ -609,6 +626,9 @@ export function createAgentRunStore({
       checkpoint: safeParseJson(row.checkpoint_json, null),
       queuedPayload: safeParseJson(row.queued_payload_json, null),
       progentPolicy: safeParseJson(row.progent_policy_json, null),
+      recapGraph: safeParseJson(row.recap_graph_json, null),
+      focusState: safeParseJson(row.focus_state_json, null),
+      contextIndex: safeParseJson(row.context_pilot_json, null),
       lastEvidenceHash: lastEvidenceStep?.evidenceHash || LIBOS_GENESIS_EVIDENCE_HASH,
       queueSeq: Number(row.queue_seq || 0),
       heartbeatMs: Number(row.heartbeat_ms || row.updated_at_ms || 0),
@@ -640,9 +660,9 @@ export function createAgentRunStore({
             run_id, job_id, thread_id, workspace_id, actor_user_id, kind, status, sandbox_mode,
             model_used, fallback_from, current_step, max_steps, slice_rounds, current_round,
             text, tool_calls_json, added_sources_json, pending_tool_json,
-            compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, queue_seq, heartbeat_ms,
+            compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, recap_graph_json, focus_state_json, context_pilot_json, queue_seq, heartbeat_ms,
             error, created_at, updated_at, updated_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(run_id) DO UPDATE SET
             job_id = excluded.job_id,
             status = excluded.status,
@@ -658,6 +678,9 @@ export function createAgentRunStore({
             checkpoint_json = excluded.checkpoint_json,
             queued_payload_json = excluded.queued_payload_json,
             progent_policy_json = excluded.progent_policy_json,
+            recap_graph_json = excluded.recap_graph_json,
+            focus_state_json = excluded.focus_state_json,
+            context_pilot_json = excluded.context_pilot_json,
             queue_seq = excluded.queue_seq,
             heartbeat_ms = excluded.heartbeat_ms,
             error = excluded.error,
@@ -687,6 +710,9 @@ export function createAgentRunStore({
           typeof row.checkpoint_json === 'string' ? row.checkpoint_json : JSON.stringify(row.checkpoint_json || ''),
           typeof row.queued_payload_json === 'string' ? row.queued_payload_json : JSON.stringify(row.queued_payload_json || ''),
           typeof row.progent_policy_json === 'string' ? row.progent_policy_json : JSON.stringify(row.progent_policy_json || ''),
+          typeof row.recap_graph_json === 'string' ? row.recap_graph_json : JSON.stringify(row.recap_graph_json || ''),
+          typeof row.focus_state_json === 'string' ? row.focus_state_json : JSON.stringify(row.focus_state_json || ''),
+          typeof row.context_pilot_json === 'string' ? row.context_pilot_json : JSON.stringify(row.context_pilot_json || ''),
           Number(row.queue_seq || 0),
           Number(row.heartbeat_ms || 0),
           row.error || '',
@@ -855,6 +881,9 @@ export function createAgentRunStore({
     cpJson = '',
     queuedJson = '',
     progentJson = '',
+    recapGraphJson = '',
+    focusStateJson = '',
+    contextPilotJson = '',
     assignedQueueSeq,
     nowMs,
     iso,
@@ -875,6 +904,9 @@ export function createAgentRunStore({
     cpJson,
     queuedJson,
     progentJson,
+    recapGraphJson,
+    focusStateJson,
+    contextPilotJson,
     assignedQueueSeq,
     nowMs,
     iso,
@@ -888,12 +920,15 @@ export function createAgentRunStore({
         run_id, job_id, thread_id, workspace_id, actor_user_id, kind, status, sandbox_mode,
         model_used, fallback_from, current_step, max_steps, slice_rounds, current_round,
         text, tool_calls_json, added_sources_json, pending_tool_json,
-        compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, queue_seq, heartbeat_ms,
+        compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, recap_graph_json, focus_state_json, context_pilot_json, queue_seq, heartbeat_ms,
         error, created_at, updated_at, updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
       ON CONFLICT(run_id) DO UPDATE SET
         status = excluded.status,
         progent_policy_json = excluded.progent_policy_json,
+        recap_graph_json = excluded.recap_graph_json,
+        focus_state_json = excluded.focus_state_json,
+        context_pilot_json = excluded.context_pilot_json,
         heartbeat_ms = excluded.heartbeat_ms,
         updated_at = excluded.updated_at,
         updated_at_ms = excluded.updated_at_ms`,
@@ -918,6 +953,9 @@ export function createAgentRunStore({
     checkpoint = null,
     queuedPayload = null,
     progentPolicy = null,
+    recapGraph = null,
+    focusState = null,
+    contextIndex = null,
   } = {}) => {
     pruneOldRuns();
     const id = isValidAgentRunId(runId)
@@ -936,6 +974,18 @@ export function createAgentRunStore({
       ? normalizeProgentPolicy(progentPolicy, id)
       : (checkpoint?.progentPolicy ? normalizeProgentPolicy(checkpoint.progentPolicy, id) : null);
     const progentJson = effectiveProgent ? JSON.stringify(effectiveProgent) : '';
+    const effectiveRecap = recapGraph && typeof recapGraph === 'object'
+      ? normalizeContextGraph(recapGraph, id)
+      : (checkpoint?.recapGraph ? normalizeContextGraph(checkpoint.recapGraph, id) : null);
+    const recapGraphJson = effectiveRecap ? JSON.stringify(effectiveRecap) : '';
+    const effectiveFocus = focusState && typeof focusState === 'object'
+      ? normalizeFocusState(focusState)
+      : (checkpoint?.focusState ? normalizeFocusState(checkpoint.focusState) : null);
+    const focusStateJson = effectiveFocus ? JSON.stringify(effectiveFocus) : '';
+    const effectiveContextPilot = contextIndex && typeof contextIndex === 'object'
+      ? normalizeContextPilotIndex(contextIndex)
+      : (checkpoint?.contextIndex ? normalizeContextPilotIndex(checkpoint.contextIndex) : null);
+    const contextPilotJson = effectiveContextPilot ? JSON.stringify(effectiveContextPilot) : '';
 
     const tuple = buildRunInsertTuple({
       id,
@@ -954,6 +1004,9 @@ export function createAgentRunStore({
       cpJson,
       queuedJson,
       progentJson,
+      recapGraphJson,
+      focusStateJson,
+      contextPilotJson,
       assignedQueueSeq,
       nowMs,
       iso,
@@ -963,12 +1016,15 @@ export function createAgentRunStore({
         run_id, job_id, thread_id, workspace_id, actor_user_id, kind, status, sandbox_mode,
         model_used, fallback_from, current_step, max_steps, slice_rounds, current_round,
         text, tool_calls_json, added_sources_json, pending_tool_json,
-        compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, queue_seq, heartbeat_ms,
+        compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, recap_graph_json, focus_state_json, context_pilot_json, queue_seq, heartbeat_ms,
         error, created_at, updated_at, updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
       ON CONFLICT(run_id) DO UPDATE SET
         status = excluded.status,
         progent_policy_json = excluded.progent_policy_json,
+        recap_graph_json = excluded.recap_graph_json,
+        focus_state_json = excluded.focus_state_json,
+        context_pilot_json = excluded.context_pilot_json,
         heartbeat_ms = excluded.heartbeat_ms,
         updated_at = excluded.updated_at,
         updated_at_ms = excluded.updated_at_ms`;
@@ -1011,6 +1067,18 @@ export function createAgentRunStore({
       ? normalizeProgentPolicy(opts.progentPolicy, id)
       : (opts.checkpoint?.progentPolicy ? normalizeProgentPolicy(opts.checkpoint.progentPolicy, id) : null);
     const progentJson = effectiveProgent ? JSON.stringify(effectiveProgent) : '';
+    const effectiveRecap = opts.recapGraph && typeof opts.recapGraph === 'object'
+      ? normalizeContextGraph(opts.recapGraph, id)
+      : (opts.checkpoint?.recapGraph ? normalizeContextGraph(opts.checkpoint.recapGraph, id) : null);
+    const recapGraphJson = effectiveRecap ? JSON.stringify(effectiveRecap) : '';
+    const effectiveFocus = opts.focusState && typeof opts.focusState === 'object'
+      ? normalizeFocusState(opts.focusState)
+      : (opts.checkpoint?.focusState ? normalizeFocusState(opts.checkpoint.focusState) : null);
+    const focusStateJson = effectiveFocus ? JSON.stringify(effectiveFocus) : '';
+    const effectiveContextPilot = opts.contextIndex && typeof opts.contextIndex === 'object'
+      ? normalizeContextPilotIndex(opts.contextIndex)
+      : (opts.checkpoint?.contextIndex ? normalizeContextPilotIndex(opts.checkpoint.contextIndex) : null);
+    const contextPilotJson = effectiveContextPilot ? JSON.stringify(effectiveContextPilot) : '';
 
     const tuple = buildRunInsertTuple({
       id,
@@ -1029,6 +1097,9 @@ export function createAgentRunStore({
       cpJson,
       queuedJson,
       progentJson,
+      recapGraphJson,
+      focusStateJson,
+      contextPilotJson,
       assignedQueueSeq,
       nowMs,
       iso,
@@ -1410,6 +1481,24 @@ export function createAgentRunStore({
     const progentPolicyJson = patch.progentPolicy !== undefined
       ? (patch.progentPolicy ? JSON.stringify(normalizeProgentPolicy(patch.progentPolicy, row.run_id)) : '')
       : (typeof row.progent_policy_json === 'string' ? row.progent_policy_json : JSON.stringify(row.progent_policy_json || ''));
+    const resolvedRecapSource = patch.recapGraph !== undefined
+      ? patch.recapGraph
+      : (patch.checkpoint?.recapGraph || undefined);
+    const recapGraphJson = resolvedRecapSource !== undefined
+      ? (resolvedRecapSource ? JSON.stringify(normalizeContextGraph(resolvedRecapSource, row.run_id)) : '')
+      : (typeof row.recap_graph_json === 'string' ? row.recap_graph_json : JSON.stringify(row.recap_graph_json || ''));
+    const resolvedFocusSource = patch.focusState !== undefined
+      ? patch.focusState
+      : (patch.checkpoint?.focusState || undefined);
+    const focusStateJson = resolvedFocusSource !== undefined
+      ? (resolvedFocusSource ? JSON.stringify(normalizeFocusState(resolvedFocusSource)) : '')
+      : (typeof row.focus_state_json === 'string' ? row.focus_state_json : JSON.stringify(row.focus_state_json || ''));
+    const resolvedContextPilotSource = patch.contextIndex !== undefined
+      ? patch.contextIndex
+      : (patch.checkpoint?.contextIndex || undefined);
+    const contextPilotJson = resolvedContextPilotSource !== undefined
+      ? (resolvedContextPilotSource ? JSON.stringify(normalizeContextPilotIndex(resolvedContextPilotSource)) : '')
+      : (typeof row.context_pilot_json === 'string' ? row.context_pilot_json : JSON.stringify(row.context_pilot_json || ''));
     const heartbeatMs = targetState === 'running' ? nowMs : Number(row.heartbeat_ms || nowMs);
     const error = patch.error !== undefined ? String(patch.error || '').slice(0, 1200) : (row.error || '');
     return {
@@ -1428,6 +1517,9 @@ export function createAgentRunStore({
         checkpointJson,
         queuedPayloadJson,
         progentPolicyJson,
+        recapGraphJson,
+        focusStateJson,
+        contextPilotJson,
         heartbeatMs,
         error,
         iso,
@@ -1439,7 +1531,7 @@ export function createAgentRunStore({
   const UPDATE_RUN_SQL = `UPDATE agent_runs
     SET status = ?, model_used = ?, fallback_from = ?, current_round = ?, text = ?, tool_calls_json = ?,
         added_sources_json = ?, pending_tool_json = ?, compaction_summary = ?, checkpoint_json = ?,
-        queued_payload_json = ?, progent_policy_json = ?, heartbeat_ms = ?, error = ?, updated_at = ?, updated_at_ms = ?
+        queued_payload_json = ?, progent_policy_json = ?, recap_graph_json = ?, focus_state_json = ?, context_pilot_json = ?, heartbeat_ms = ?, error = ?, updated_at = ?, updated_at_ms = ?
     WHERE run_id = ?`;
 
   const updateRunState = (runId, nextState, patch = {}) => {
@@ -2553,6 +2645,145 @@ export function createAgentRunStore({
     };
   };
 
+  const getRunContextGraph = (runId) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return null;
+    const run = getRun(id);
+    if (!run) return null;
+    const stored = run.recapGraph || run.checkpoint?.recapGraph || null;
+    if (stored && Array.isArray(stored.nodes) && stored.nodes.length > 0) {
+      return {
+        ok: true,
+        runId: id,
+        workspaceId: run.workspaceId || 'default',
+        source: run.recapGraph ? 'persisted' : 'checkpoint',
+        graph: normalizeContextGraph(stored, id),
+      };
+    }
+    const loopMsgs = Array.isArray(run.checkpoint?.loopContents?.messages)
+      ? run.checkpoint.loopContents.messages
+      : Array.isArray(run.checkpoint?.loopContents)
+      ? run.checkpoint.loopContents
+      : [];
+    const built = buildOrUpdateContextGraph(loopMsgs, {
+      runId: id,
+      ropeRootHash: String(run.checkpoint?.ropeRootHash || ''),
+      runSteps: run.steps || [],
+    });
+    return {
+      ok: true,
+      runId: id,
+      workspaceId: run.workspaceId || 'default',
+      source: 'reconstructed',
+      graph: built,
+    };
+  };
+
+  const getRunContextGraphAsync = async (runId) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return null;
+    if (!hasPg) return getRunContextGraph(id);
+    const run = await getRunAsync(id);
+    if (!run) return null;
+    const stored = run.recapGraph || run.checkpoint?.recapGraph || null;
+    if (stored && Array.isArray(stored.nodes) && stored.nodes.length > 0) {
+      return {
+        ok: true,
+        runId: id,
+        workspaceId: run.workspaceId || 'default',
+        source: run.recapGraph ? 'persisted' : 'checkpoint',
+        graph: normalizeContextGraph(stored, id),
+      };
+    }
+    const loopMsgs = Array.isArray(run.checkpoint?.loopContents?.messages)
+      ? run.checkpoint.loopContents.messages
+      : Array.isArray(run.checkpoint?.loopContents)
+      ? run.checkpoint.loopContents
+      : [];
+    const built = buildOrUpdateContextGraph(loopMsgs, {
+      runId: id,
+      ropeRootHash: String(run.checkpoint?.ropeRootHash || ''),
+      runSteps: run.steps || [],
+    });
+    return {
+      ok: true,
+      runId: id,
+      workspaceId: run.workspaceId || 'default',
+      source: 'reconstructed',
+      graph: built,
+    };
+  };
+
+  const getRunFocusMemory = (runId) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return null;
+    const run = getRun(id);
+    if (!run) return null;
+    const stored = run.focusState || run.checkpoint?.focusState || null;
+    const focusState = normalizeFocusState(stored);
+    return {
+      ok: true,
+      runId: id,
+      workspaceId: run.workspaceId || 'default',
+      source: run.focusState ? 'persisted' : (run.checkpoint?.focusState ? 'checkpoint' : 'empty'),
+      focusState,
+      knowledgeMarkdown: renderFocusKnowledgeBlockMarkdown(focusState.knowledgeBlocks, focusState.activePhase),
+    };
+  };
+
+  const getRunFocusMemoryAsync = async (runId) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return null;
+    if (!hasPg) return getRunFocusMemory(id);
+    const run = await getRunAsync(id);
+    if (!run) return null;
+    const stored = run.focusState || run.checkpoint?.focusState || null;
+    const focusState = normalizeFocusState(stored);
+    return {
+      ok: true,
+      runId: id,
+      workspaceId: run.workspaceId || 'default',
+      source: run.focusState ? 'persisted' : (run.checkpoint?.focusState ? 'checkpoint' : 'empty'),
+      focusState,
+      knowledgeMarkdown: renderFocusKnowledgeBlockMarkdown(focusState.knowledgeBlocks, focusState.activePhase),
+    };
+  };
+
+  const getRunContextPilot = (runId) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return null;
+    const run = getRun(id);
+    if (!run) return null;
+    const stored = run.contextIndex || run.checkpoint?.contextIndex || null;
+    const contextIndex = normalizeContextPilotIndex(stored);
+    return {
+      ok: true,
+      runId: id,
+      workspaceId: run.workspaceId || 'default',
+      source: run.contextIndex ? 'persisted' : (run.checkpoint?.contextIndex ? 'checkpoint' : 'empty'),
+      contextIndex,
+      stats: contextIndex.stats,
+    };
+  };
+
+  const getRunContextPilotAsync = async (runId) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return null;
+    if (!hasPg) return getRunContextPilot(id);
+    const run = await getRunAsync(id);
+    if (!run) return null;
+    const stored = run.contextIndex || run.checkpoint?.contextIndex || null;
+    const contextIndex = normalizeContextPilotIndex(stored);
+    return {
+      ok: true,
+      runId: id,
+      workspaceId: run.workspaceId || 'default',
+      source: run.contextIndex ? 'persisted' : (run.checkpoint?.contextIndex ? 'checkpoint' : 'empty'),
+      contextIndex,
+      stats: contextIndex.stats,
+    };
+  };
+
   const recordArtifactProvenance = (recordInput = {}, wsOpt = { workspaceId: 'default' }) => {
     const optWs = typeof wsOpt === 'string' ? wsOpt : wsOpt?.workspaceId;
     const wsId = String(optWs || recordInput?.workspaceId || 'default').trim().slice(0, 48) || 'default';
@@ -3027,6 +3258,12 @@ export function createAgentRunStore({
     updateArtifactIfcLabelAsync,
     getRunEvidenceChain,
     getRunEvidenceChainAsync,
+    getRunContextGraph,
+    getRunContextGraphAsync,
+    getRunFocusMemory,
+    getRunFocusMemoryAsync,
+    getRunContextPilot,
+    getRunContextPilotAsync,
     recordArtifactProvenance,
     getWorkspaceArtifactProvenance,
     endorseArtifactProvenance,
