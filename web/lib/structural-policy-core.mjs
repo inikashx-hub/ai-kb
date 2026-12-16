@@ -14,6 +14,8 @@ import {
   inspectOutboundPayloadDlp,
   inspectToolArgumentSecurity,
 } from './security-core.mjs';
+import { evaluateIfcToolFlow } from './fides-ifc-core.mjs';
+import { evaluateProgentToolCall, normalizeProgentPolicy } from './progent-policy-core.mjs';
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -91,6 +93,13 @@ export async function computeApprovalBindingDigestAsync({
   hardBlockCategory = '',
   tainted = false,
   varDigests = [],
+  ifcLabel = null,
+  ifcDecision = '',
+  requiresEndorsement = false,
+  requiresDeclassification = false,
+  progentPolicyDigest = '',
+  progentViolation = '',
+  progentReauth = false,
 } = {}) {
   const cleanVarDigests = Array.isArray(varDigests)
     ? Array.from(new Set(varDigests.map(d => String(d || '').trim().toLowerCase()).filter(Boolean))).sort()
@@ -105,6 +114,13 @@ export async function computeApprovalBindingDigestAsync({
     hardBlockCategory: String(hardBlockCategory || '').trim(),
     tainted: Boolean(tainted),
     ...(cleanVarDigests.length > 0 ? { varDigests: cleanVarDigests } : {}),
+    ...(ifcLabel && typeof ifcLabel === 'object' ? { ifcLabel } : {}),
+    ...(ifcDecision ? { ifcDecision: String(ifcDecision).trim() } : {}),
+    ...(requiresEndorsement ? { requiresEndorsement: true } : {}),
+    ...(requiresDeclassification ? { requiresDeclassification: true } : {}),
+    ...(progentPolicyDigest ? { progentPolicyDigest: String(progentPolicyDigest).trim() } : {}),
+    ...(progentViolation ? { progentViolation: String(progentViolation).trim() } : {}),
+    ...(progentReauth ? { progentReauth: true } : {}),
   });
   return sha256HexAsync(canonical);
 }
@@ -216,6 +232,18 @@ export function classifyToolCapabilities(toolName = '', args = {}, meta = {}) {
   const capabilityTainted = Boolean(capabilityFlow?.tainted || resolvedVarTags.some(v => v?.flagged || v?.integrity === 'untrusted_raw'));
 
   const effectClasses = Array.from(effects);
+  const ifcFlow = evaluateIfcToolFlow({
+    toolName: cleanTool,
+    args: safeArgs,
+    effectClasses,
+    meta: {
+      ...meta,
+      tainted: Boolean(isTainted || capabilityTainted),
+    },
+    resolvedVarTags,
+    ifcState: meta?.ifcState || null,
+  });
+
   const hasMutationOrExec =
     effectClasses.some(e => e !== 'read_only');
   const requiresPasskey = Boolean(
@@ -224,13 +252,15 @@ export function classifyToolCapabilities(toolName = '', args = {}, meta = {}) {
     capabilityRequiresPasskey ||
     capabilityTainted ||
     meta?.dlpWarning ||
-    meta?.taintedFileExecution
+    meta?.taintedFileExecution ||
+    ifcFlow.requiresEndorsement ||
+    ifcFlow.requiresDeclassification
   );
-  const networkPolicy = isTainted || capabilityTainted ? 'offline' : 'proxy_enforced';
+  const networkPolicy = isTainted || capabilityTainted || ifcFlow.requiresEndorsement ? 'offline' : 'proxy_enforced';
 
   let primaryRisk = 'low';
   if (hardBlock.hardBlocked) primaryRisk = 'critical';
-  else if ((isTainted && hasMutationOrExec) || capabilityRequiresPasskey) primaryRisk = 'high';
+  else if ((isTainted && hasMutationOrExec) || capabilityRequiresPasskey || ifcFlow.requiresEndorsement || ifcFlow.requiresDeclassification) primaryRisk = 'high';
   else if (effects.has('process_exec') || effects.has('external_mutation') || resolvedVarTags.length > 0) primaryRisk = 'medium';
 
   return {
@@ -252,11 +282,27 @@ export function classifyToolCapabilities(toolName = '', args = {}, meta = {}) {
       resolvedVarTags.length > 0 ||
       effects.has('credential_use') ||
       effects.has('financial') ||
-      effects.has('destructive')
+      effects.has('destructive') ||
+      ifcFlow.requiresEndorsement ||
+      ifcFlow.requiresDeclassification
     ),
     networkPolicy,
     resolvedVarTags,
     varDigests,
+    ifcLabel: ifcFlow.ifcLabel,
+    ifcInputLabel: ifcFlow.ifcInputLabel,
+    ifcOutputLabel: ifcFlow.ifcOutputLabel,
+    ifcSinkPolicy: ifcFlow.ifcSinkPolicy,
+    ifcDecision: ifcFlow.ifcDecision,
+    requiresEndorsement: ifcFlow.requiresEndorsement,
+    requiresDeclassification: ifcFlow.requiresDeclassification,
+    endorsementReason: ifcFlow.endorsementReason,
+    declassificationReason: ifcFlow.declassificationReason,
+    ifcEndorsed: ifcFlow.ifcEndorsed,
+    ifcDeclassified: ifcFlow.ifcDeclassified,
+    matchedEndorsementId: ifcFlow.matchedEndorsementId,
+    matchedDeclassificationId: ifcFlow.matchedDeclassificationId,
+    referencedArtifactIds: ifcFlow.referencedArtifactIds,
   };
 }
 
@@ -657,11 +703,21 @@ export async function evaluateStructuralApprovalPolicy({
   args = {},
   meta = {},
   workspaceTaint = null,
+  progentPolicy = null,
 } = {}) {
   const cap = classifyToolCapabilities(toolName, args, {
     ...meta,
     workspaceTainted: Boolean(workspaceTaint && normalizeWorkspaceTaintMap(workspaceTaint).workspaceTainted),
   });
+  const activeProgentPolicy = progentPolicy || meta?.progentPolicy || null;
+  const normalizedProgent = activeProgentPolicy ? normalizeProgentPolicy(activeProgentPolicy) : null;
+  const progentVerdict = normalizedProgent
+    ? evaluateProgentToolCall(normalizedProgent, toolName, args, meta)
+    : null;
+  const progentPolicyDigest = normalizedProgent?.policyDigestSha256 || '';
+  const progentViolation = progentVerdict?.policyViolated ? String(progentVerdict.violationKind || '') : '';
+  const progentReauth = Boolean(progentVerdict?.policyViolated && progentVerdict?.requiresReauth);
+
   const argDigestSha256 = await computeArgDigestSha256Async(toolName, args);
   const workspaceTaintDigest = getWorkspaceTaintDigest(workspaceTaint);
   const approvalBindingDigestSha256 = await computeApprovalBindingDigestAsync({
@@ -674,9 +730,21 @@ export async function evaluateStructuralApprovalPolicy({
     hardBlockCategory: cap.hardBlockCategory,
     tainted: cap.tainted,
     varDigests: cap.varDigests || [],
+    ifcLabel: cap.ifcLabel,
+    ifcDecision: cap.ifcDecision,
+    requiresEndorsement: cap.requiresEndorsement,
+    requiresDeclassification: cap.requiresDeclassification,
+    progentPolicyDigest,
+    progentViolation,
+    progentReauth,
   });
   return {
     ...cap,
+    requiresPasskey: Boolean(cap.requiresPasskey || progentReauth),
+    progentVerdict,
+    progentPolicyDigest,
+    progentViolation,
+    progentReauth,
     argDigestSha256,
     workspaceTaintDigest,
     approvalBindingDigestSha256,

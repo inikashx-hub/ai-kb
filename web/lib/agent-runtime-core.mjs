@@ -315,6 +315,8 @@ export async function validateAndAuthorizeToolApprovalCore({
   pendingToolName = "",
   pendingArgDigestSha256 = "",
   requiresPasskey = false,
+  requiresEndorsement = false,
+  requiresDeclassification = false,
   passkeyCount = 0,
   verifyPasskey = null,
   pushToken = "",
@@ -323,6 +325,7 @@ export async function validateAndAuthorizeToolApprovalCore({
   verifySameOrigin = null,
   hasOriginOrReferer = false,
 } = {}) {
+  const effectiveRequiresPasskey = Boolean(requiresPasskey || requiresEndorsement || requiresDeclassification);
   const incomingApprovalId = String(body?.approvalId || "").trim();
   const cleanExpectedId = String(expectedApprovalId || "").trim();
   if (incomingApprovalId && cleanExpectedId && incomingApprovalId !== cleanExpectedId) {
@@ -421,15 +424,17 @@ export async function validateAndAuthorizeToolApprovalCore({
       };
     }
 
-    if (requiresPasskey) {
+    if (effectiveRequiresPasskey) {
       if (Number(passkeyCount || 0) <= 0) {
         return {
           ok: false,
           status: 428,
           body: {
-            error: "Passkey enrollment required: register a WebAuthn Passkey before authorizing high-risk, credential, or tainted actions.",
+            error: "Passkey enrollment required: register a WebAuthn Passkey before authorizing high-risk, credential, IFC-restricted, or tainted actions.",
             requiresPasskey: true,
             passkeyRequired: true,
+            requiresEndorsement: Boolean(requiresEndorsement),
+            requiresDeclassification: Boolean(requiresDeclassification),
             enrollmentRequired: true,
             code: "passkey_enrollment_required",
             argDigestSha256: submittedArgDigestSha256,
@@ -440,7 +445,13 @@ export async function validateAndAuthorizeToolApprovalCore({
         return {
           ok: false,
           status: 401,
-          body: { error: "Passkey verification required for high-risk or tainted action.", requiresPasskey: true, passkeyRequired: true },
+          body: {
+            error: "Passkey verification required for high-risk, IFC-restricted, or tainted action.",
+            requiresPasskey: true,
+            passkeyRequired: true,
+            requiresEndorsement: Boolean(requiresEndorsement),
+            requiresDeclassification: Boolean(requiresDeclassification),
+          },
         };
       }
       const pk = await verifyPasskey(body?.passkeyAssertion, {
@@ -456,6 +467,8 @@ export async function validateAndAuthorizeToolApprovalCore({
             error: pk?.error || "Valid Passkey biometric signature bound to these arguments is required.",
             requiresPasskey: true,
             passkeyRequired: true,
+            requiresEndorsement: Boolean(requiresEndorsement),
+            requiresDeclassification: Boolean(requiresDeclassification),
             code: pk?.code || "passkey_required",
             argDigestSha256: submittedArgDigestSha256,
           },
@@ -470,6 +483,8 @@ export async function validateAndAuthorizeToolApprovalCore({
     approved: Boolean(body?.approved),
     verifiedByPushToken: Boolean(cleanToken),
     submittedArgDigestSha256,
+    requiresEndorsement: Boolean(requiresEndorsement),
+    requiresDeclassification: Boolean(requiresDeclassification),
   };
 }
 

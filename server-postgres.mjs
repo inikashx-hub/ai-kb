@@ -267,6 +267,7 @@ const PG_SCHEMA_STATEMENTS = [
     compaction_summary TEXT NOT NULL DEFAULT '',
     checkpoint_json TEXT NOT NULL DEFAULT '',
     queued_payload_json TEXT NOT NULL DEFAULT '',
+    progent_policy_json TEXT NOT NULL DEFAULT '',
     queue_seq BIGINT NOT NULL DEFAULT 0,
     heartbeat_ms BIGINT NOT NULL DEFAULT 0,
     error TEXT NOT NULL DEFAULT '',
@@ -274,6 +275,7 @@ const PG_SCHEMA_STATEMENTS = [
     updated_at TEXT NOT NULL,
     updated_at_ms BIGINT NOT NULL
   )`,
+  `ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS progent_policy_json TEXT NOT NULL DEFAULT ''`,
   `CREATE TABLE IF NOT EXISTS agent_run_steps (
     id BIGSERIAL PRIMARY KEY,
     run_id TEXT NOT NULL,
@@ -306,9 +308,15 @@ const PG_SCHEMA_STATEMENTS = [
     content TEXT NOT NULL,
     object_key TEXT NOT NULL DEFAULT '',
     byte_length INTEGER NOT NULL DEFAULT 0,
+    confidentiality TEXT NOT NULL DEFAULT 'internal',
+    integrity TEXT NOT NULL DEFAULT 'trusted_internal',
+    ifc_meta_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
     updated_at_ms BIGINT NOT NULL
   )`,
+  `ALTER TABLE run_artifacts ADD COLUMN IF NOT EXISTS confidentiality TEXT NOT NULL DEFAULT 'internal'`,
+  `ALTER TABLE run_artifacts ADD COLUMN IF NOT EXISTS integrity TEXT NOT NULL DEFAULT 'trusted_internal'`,
+  `ALTER TABLE run_artifacts ADD COLUMN IF NOT EXISTS ifc_meta_json TEXT NOT NULL DEFAULT '{}'`,
   `CREATE INDEX IF NOT EXISTS idx_pg_run_artifacts_run ON run_artifacts (run_id)`,
   `CREATE TABLE IF NOT EXISTS mcp_connectors (
     workspace_id TEXT NOT NULL,

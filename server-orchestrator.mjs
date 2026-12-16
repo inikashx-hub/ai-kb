@@ -24,6 +24,17 @@ import {
   DEFAULT_PERSONAL_WORKSPACE_ID,
   sanitizeTenantId,
 } from './web/lib/tenancy-core.mjs';
+import {
+  addIfcDeclassificationToState,
+  addIfcEndorsementToState,
+  buildIfcDeclassificationRecord,
+  buildIfcEndorsementRecord,
+  normalizeRunIfcState,
+} from './web/lib/fides-ifc-core.mjs';
+import {
+  deriveInitialProgentPolicy,
+  normalizeProgentPolicy,
+} from './web/lib/progent-policy-core.mjs';
 import { isValidAgentRunId, isValidRunArtifactId } from './server-runs.mjs';
 import { normalizeBackgroundJobId } from './server-jobs.mjs';
 
@@ -50,6 +61,8 @@ export function createOrchestrationService({
   runServerSynthesizeCascade,
   resumeServerChatAfterApproval,
   formatGeminiError,
+  getCredentialBroker = () => null,
+  getEgressProxy = () => null,
 } = {}) {
   const activeExecutionJobs = new Set();
   let reaperTimer = null;
@@ -120,6 +133,7 @@ export function createOrchestrationService({
             currentRound: Number(cp.round || 0),
             compactionSummary: String(cp.compactionSummary || ''),
             checkpoint: cp,
+            ...(cp.progentPolicy ? { progentPolicy: cp.progentPolicy } : {}),
             text: lastChunkText,
           });
         }
@@ -147,6 +161,7 @@ export function createOrchestrationService({
           await runStore?.updateRunStateAsync?.(runId, 'paused_approval', {
             pendingToolAction: approval?.pendingToolAction || null,
             checkpoint: sanitizedLoop,
+            ...(loopState?.progentPolicy ? { progentPolicy: loopState.progentPolicy } : {}),
             currentRound: Number(loopState?.round || 0),
           }).catch(() => {});
         }
@@ -358,6 +373,7 @@ export function createOrchestrationService({
             isBackground: true,
             isAutonomous: Boolean(payload?.isAutonomous),
             routineId: payload?.routineId || '',
+            progentPolicy: payload?.progentPolicy || null,
           }
         );
         if (chatParams.error) {
@@ -477,6 +493,26 @@ export function createOrchestrationService({
       status: initialStatus,
     });
     const runId = `run-${job.jobId}`.slice(0, 64);
+    const rawUserMsgs = Array.isArray(payload.messages)
+      ? payload.messages
+      : Array.isArray(payload.contents)
+      ? payload.contents
+      : [];
+    const lastPromptUser = [...rawUserMsgs].reverse().find(m => m?.role === 'user');
+    const userIntentText = payload.promptText
+      ? String(payload.promptText).slice(0, 1200)
+      : (Array.isArray(lastPromptUser?.parts)
+          ? lastPromptUser.parts.map(p => (typeof p?.text === 'string' ? p.text : '')).join(' ')
+          : String(lastPromptUser?.content || '')).slice(0, 1200);
+    const initialProgent = deriveInitialProgentPolicy({
+      runId,
+      userIntentText,
+      initialPolicy: payload.progentPolicy || opts.progentPolicy || null,
+      allowedConnectors: payload.allowedConnectors || [],
+      onViolation: payload.progentOnViolation || '',
+    });
+    const payloadWithProgent = { ...payload, progentPolicy: initialProgent };
+
     const run = runStore
       ? await (runStore.createRunAsync
           ? runStore.createRunAsync({
@@ -491,7 +527,8 @@ export function createOrchestrationService({
               status: initialStatus,
               maxSteps: clampMaxRunSteps(payload.maxRounds ?? opts.maxRounds ?? DEFAULT_MAX_RUN_STEPS),
               sliceRounds: clampSliceRounds(payload.sliceRounds ?? opts.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS),
-              queuedPayload: shouldQueue ? sanitizeCheckpointTokens(payload) : null,
+              progentPolicy: initialProgent,
+              queuedPayload: shouldQueue ? sanitizeCheckpointTokens(payloadWithProgent) : null,
             })
           : runStore.createRun({
               runId,
@@ -501,7 +538,8 @@ export function createOrchestrationService({
               actorUserId,
               kind,
               status: initialStatus,
-              queuedPayload: shouldQueue ? sanitizeCheckpointTokens(payload) : null,
+              progentPolicy: initialProgent,
+              queuedPayload: shouldQueue ? sanitizeCheckpointTokens(payloadWithProgent) : null,
             }))
       : null;
 
@@ -518,14 +556,14 @@ export function createOrchestrationService({
         runId: run?.runId || runId,
         wsId,
         actorUserId,
-        payload,
+        payload: payloadWithProgent,
         keys: resolvedKeys,
         workspaceTokens: opts.workspaceTokens || {},
         onSettled: opts.onSettled || null,
       });
     }
 
-    return { ok: true, queued: shouldQueue, jobId: job.jobId, runId: run?.runId || runId, job, run };
+    return { ok: true, queued: shouldQueue, jobId: job.jobId, runId: run?.runId || runId, job, run, progentPolicy: initialProgent };
   };
 
   const launchResumedBackgroundJob = async (jobId, { appendUserPrompt = '', workspaceTokens = {}, keys = null } = {}) => {
@@ -810,10 +848,16 @@ export function createOrchestrationService({
         pendingAct?.category === 'credential_injection' ||
         pausedState?.pendingCall?.fc?.name === 'browser_request_credential_fill'
       );
+      const requiresEndorsement = Boolean(pendingAct?.requiresEndorsement);
+      const requiresDeclassification = Boolean(pendingAct?.requiresDeclassification);
+      const requiresProgentReauth = Boolean(pendingAct?.progentReauth);
       const requiresPasskey = Boolean(
         pendingAct?.requiresPasskey ||
         pendingAct?.hardBlocked ||
         pendingAct?.tainted ||
+        requiresEndorsement ||
+        requiresDeclassification ||
+        requiresProgentReauth ||
         pendingAct?.paymentIntent ||
         isCredentialPause
       );
@@ -882,19 +926,138 @@ export function createOrchestrationService({
       const workspaceTokens = await resolveMergedWorkspaceTokens(req, resumePack, null, wsId);
 
       const finalPaused = pausedState || (resumed?.pausedLoopState ? { ...resumed.pausedLoopState, workspaceId: wsId } : null);
+      let ifcEndorsement = null;
+      let ifcDeclassification = null;
+      if (approved && (requiresEndorsement || requiresDeclassification)) {
+        const broker = typeof getCredentialBroker === 'function' ? getCredentialBroker() : null;
+        const targetTool = String(
+          finalPaused?.pendingCall?.fc?.name || pendingAct?.toolName || pendingAct?.rawToolName || ''
+        );
+        const refArtifacts = Array.isArray(pendingAct?.referencedArtifactIds) ? pendingAct.referencedArtifactIds : [];
+        const refVars = Array.isArray(pendingAct?.varHandles) ? pendingAct.varHandles : [];
+        const refDigests = Array.isArray(pendingAct?.varDigests) ? pendingAct.varDigests : [];
+        const argDigest = String(pendingAct?.argDigestSha256 || '').toLowerCase();
+        const inputLbl = pendingAct?.ifcInputLabel || pendingAct?.ifcLabel || {};
+        const sinkPol = pendingAct?.ifcSinkPolicy || {};
+        if (requiresEndorsement) {
+          const basePayload = {
+            targetKind: refArtifacts.length ? 'artifact' : refVars.length ? 'capability_var' : 'tool_scope',
+            artifactId: refArtifacts[0] || '',
+            varId: refVars[0] || '',
+            sourceDigestSha256: refDigests[0] || '',
+            fromIntegrity: inputLbl.integrity || 'untrusted_raw',
+            toIntegrity: sinkPol.requiredIntegrity || 'endorsed_verified',
+            toolName: targetTool,
+            argDigestSha256: argDigest,
+            authorizedBy: pushToken ? 'push_hitl' : 'passkey_hitl',
+            approvalId: expectedApprovalId,
+            jobId,
+            runId,
+            reason: pendingAct?.endorsementReason || `Endorsed flow for ${targetTool}`,
+          };
+          if (broker?.isReady?.() && typeof broker.endorseIfcFlow === 'function') {
+            const brokerRes = await broker.endorseIfcFlow(basePayload).catch(() => null);
+            ifcEndorsement = brokerRes?.endorsement || buildIfcEndorsementRecord(basePayload);
+          } else {
+            ifcEndorsement = buildIfcEndorsementRecord(basePayload);
+          }
+          if (refArtifacts[0] && runStore?.updateArtifactIfcLabelAsync) {
+            await runStore.updateArtifactIfcLabelAsync(refArtifacts[0], {
+              integrity: ifcEndorsement.toIntegrity,
+              ifcMetaPatch: { endorsementId: ifcEndorsement.endorsementId },
+            }).catch(() => {});
+          }
+        }
+        if (requiresDeclassification) {
+          const argSummaryText = JSON.stringify(finalPaused?.pendingCall?.fc?.args || pendingAct?.args || {}).slice(0, 2400);
+          const baseDecl = {
+            sourceArtifactId: refArtifacts[0] || '',
+            sourceDigestSha256: refDigests[0] || '',
+            fromConfidentiality: inputLbl.confidentiality || 'private_workspace',
+            toConfidentiality: sinkPol.maxConfidentiality || 'external_connector',
+            preservedIntegrity: inputLbl.integrity || 'trusted_internal',
+            toolName: targetTool,
+            argDigestSha256: argDigest,
+            scope: 'flow_or_summary',
+            authorizedBy: pushToken ? 'push_hitl' : 'passkey_hitl',
+            approvalId: expectedApprovalId,
+            jobId,
+            runId,
+            reason: pendingAct?.declassificationReason || `Declassified flow for ${targetTool}`,
+          };
+          if (broker?.isReady?.() && typeof broker.declassifyIfcSummary === 'function') {
+            const declRes = await broker.declassifyIfcSummary({ ...baseDecl, text: argSummaryText }).catch(() => null);
+            if (declRes?.ok && declRes.declassification) {
+              ifcDeclassification = declRes.declassification;
+            }
+          }
+          if (!ifcDeclassification) {
+            ifcDeclassification = buildIfcDeclassificationRecord(baseDecl);
+          }
+        }
+        if (finalPaused) {
+          let nextIfc = normalizeRunIfcState(finalPaused.ifcState);
+          if (ifcEndorsement) nextIfc = addIfcEndorsementToState(nextIfc, ifcEndorsement);
+          if (ifcDeclassification) nextIfc = addIfcDeclassificationToState(nextIfc, ifcDeclassification);
+          finalPaused.ifcState = nextIfc;
+        }
+      }
+      let widenedProgentPolicy = null;
+      if (approved && requiresProgentReauth) {
+        const targetTool = String(
+          finalPaused?.pendingCall?.fc?.name || pendingAct?.toolName || pendingAct?.rawToolName || ''
+        );
+        const targetArgs =
+          body.args && typeof body.args === 'object' && !Array.isArray(body.args)
+            ? body.args
+            : (finalPaused?.pendingCall?.fc?.args || pendingAct?.args || {});
+        const widenPayload = {
+          toolName: targetTool,
+          args: targetArgs,
+          violationKind: String(pendingAct?.progentViolation || ''),
+          authorization: {
+            approvalId: expectedApprovalId,
+            authorizedBy: pushToken ? 'push_hitl' : 'passkey_hitl',
+          },
+          reason: `Passkey re-authorization for ${targetTool}`,
+          argDigestSha256: String(pendingAct?.argDigestSha256 || ''),
+          round: Number(finalPaused?.round || 0),
+        };
+        const widenRes = runStore?.widenRunProgentPolicyWithAuthAsync
+          ? await runStore.widenRunProgentPolicyWithAuthAsync(runId, widenPayload).catch(() => null)
+          : (runStore?.widenRunProgentPolicyWithAuth
+              ? runStore.widenRunProgentPolicyWithAuth(runId, widenPayload)
+              : null);
+        if (widenRes?.ok && widenRes.policy) {
+          widenedProgentPolicy = widenRes.policy;
+          if (finalPaused) {
+            finalPaused.progentPolicy = widenRes.policy;
+          }
+          const proxy = typeof getEgressProxy === 'function' ? getEgressProxy() : null;
+          if (Array.isArray(widenRes.policy.allowedDomains)) {
+            proxy?.widenRunAllowedDomains?.(runId, widenRes.policy.allowedDomains);
+          }
+        }
+      }
+
       if (finalPaused && keys.length) {
         void executeJobAsync({
           jobId,
           runId,
           wsId,
           actorUserId,
-          payload: { threadId: finalPaused.threadId || '' },
+          payload: { threadId: finalPaused.threadId || '', progentPolicy: widenedProgentPolicy || finalPaused.progentPolicy || null },
           keys,
           workspaceTokens,
           isResuming: true,
           pausedState: finalPaused,
           decision: {
             approved,
+            approvalId: expectedApprovalId,
+            ifcEndorsement,
+            ifcDeclassification,
+            progentAuthorized: Boolean(approved && requiresProgentReauth),
+            progentPolicy: widenedProgentPolicy || finalPaused.progentPolicy || null,
             credentialAuthorized: Boolean(isCredentialPause && approved),
             entryId: String(body.entryId || body.args?.entryId || finalPaused?.pendingCall?.fc?.args?.entryId || ''),
             args: body.args,
@@ -910,6 +1073,7 @@ export function createOrchestrationService({
         approvalId: expectedApprovalId,
         approved,
         status: 'running',
+        ...(widenedProgentPolicy ? { progentPolicy: widenedProgentPolicy } : {}),
       });
     });
 
@@ -1121,6 +1285,79 @@ export function createOrchestrationService({
             maxChars: Number(req.query.maxChars || 12_000) || 12_000,
           }));
       return res.status(art?.ok ? 200 : 404).json(art);
+    });
+
+    app.get('/api/runs/:runId/policy', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const runId = String(req.params.runId || '').trim();
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const run = await (runStore.getRunAsync ? runStore.getRunAsync(runId) : runStore.getRun(runId));
+      if (!run) return res.status(404).json({ error: 'Run not found' });
+      if (sanitizeTenantId(run.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
+      }
+      return res.json({
+        ok: true,
+        runId,
+        policy: run.progentPolicy || normalizeProgentPolicy({ runId }, runId),
+      });
+    });
+
+    app.post('/api/runs/:runId/policy/narrow', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const originCheck = verifyExpressSameOrigin(req);
+      if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site policy mutation rejected.' });
+      const runId = String(req.params.runId || '').trim();
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const existing = await (runStore.getRunAsync ? runStore.getRunAsync(runId) : runStore.getRun(runId));
+      if (!existing) return res.status(404).json({ error: 'Run not found' });
+      if (sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
+      }
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      if (body.widen === true || body.approveWiden === true || body.allowWiden === true) {
+        return res.status(409).json({
+          ok: false,
+          widenedAttempted: true,
+          error: 'Progent policies can only be monotonically narrowed via /policy/narrow. Widening requires Passkey re-authorization.',
+        });
+      }
+      const delta = body.delta && typeof body.delta === 'object' ? body.delta : body;
+      const reason = String(body.reason || 'HTTP API monotonic confinement').slice(0, 220);
+      const out = await (runStore.narrowRunProgentPolicyAsync
+        ? runStore.narrowRunProgentPolicyAsync(runId, delta, {
+            actor: tenant.userId || 'user_api',
+            reason,
+            round: existing.currentRound || 0,
+          })
+        : runStore.narrowRunProgentPolicy(runId, delta, {
+            actor: tenant.userId || 'user_api',
+            reason,
+            round: existing.currentRound || 0,
+          }));
+      if (!out?.ok) {
+        return res.status(out?.widenedAttempted ? 409 : 400).json({
+          ok: false,
+          widenedAttempted: Boolean(out?.widenedAttempted),
+          rejectedWidenings: out?.rejectedWidenings || [],
+          error: out?.error || 'Unable to narrow Progent policy.',
+          policy: out?.policy || existing.progentPolicy || null,
+        });
+      }
+      const proxy = typeof getEgressProxy === 'function' ? getEgressProxy() : null;
+      if (Array.isArray(out.policy?.allowedDomains)) {
+        proxy?.narrowRunAllowedDomains?.(runId, out.policy.allowedDomains);
+      }
+      return res.json({
+        ok: true,
+        runId,
+        policy: out.policy,
+        run: out.run,
+      });
     });
   };
 

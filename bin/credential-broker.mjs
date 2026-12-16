@@ -35,6 +35,15 @@ import {
 } from '../web/lib/credential-vault-core.mjs';
 import { normalizeScopedPaymentIntent } from '../web/lib/financial-policy-core.mjs';
 import { decryptSecretPayloadAsync, scrubSecretsFromText } from '../web/lib/security-core.mjs';
+import {
+  buildIfcDeclassificationRecord,
+  buildIfcEndorsementRecord,
+  computeIfcAttestationHmacAsync,
+  normalizeIfcDeclassificationRecord,
+  normalizeIfcEndorsementRecord,
+  redactTextForSafeDeclassification,
+  verifyIfcAttestationHmacAsync,
+} from '../web/lib/fides-ifc-core.mjs';
 import { resolveOnePasswordCredential } from '../server-onepassword.mjs';
 
 const args = process.argv.slice(2);
@@ -111,6 +120,9 @@ async function main() {
   const mcpServerToHandle = new Map(); // serverId -> handle
   const usedCdpTickets = new Set(); // single-use CDP injection ticket IDs
   const paymentIntentTokens = new Map(); // cap_pay_... -> { intent, issuedAtMs, expiresAtMs, status, last4 }
+  const ifcAttestationKey = crypto.randomBytes(32).toString('hex');
+  const ifcEndorsements = new Map();
+  const ifcDeclassifications = new Map();
 
   const registerSecret = val => {
     const s = String(val || '').trim();
@@ -727,6 +739,91 @@ async function main() {
           custodyMode: process.env.STRIPE_ISSUING_KEY ? 'stripe_issuing_enclave' : 'virtual_card_enclave',
           activeIntentTokens: activeCount,
         };
+      }
+
+      case 'ifc.endorse': {
+        const rec = buildIfcEndorsementRecord({
+          ...(params && typeof params === 'object' ? params : {}),
+          authorizedBy: String(params?.authorizedBy || 'broker_hitl').slice(0, 48),
+          brokerSignature: '',
+        });
+        const signPayload = { ...rec, brokerSignature: '' };
+        rec.brokerSignature = await computeIfcAttestationHmacAsync(ifcAttestationKey, signPayload);
+        ifcEndorsements.set(rec.endorsementId, rec);
+        if (ifcEndorsements.size > 400) {
+          const oldest = ifcEndorsements.keys().next().value;
+          if (oldest) ifcEndorsements.delete(oldest);
+        }
+        return {
+          ok: true,
+          endorsement: rec,
+        };
+      }
+
+      case 'ifc.declassifySummary': {
+        const rawText = String(params?.text ?? params?.summary ?? '');
+        const redacted = redactTextForSafeDeclassification(rawText, {
+          knownSecrets: Array.from(knownSecrets),
+          redactPii: params?.redactPii !== false,
+          maxSummaryChars: params?.maxSummaryChars || 2400,
+        });
+        if (!redacted.ok) {
+          return {
+            ok: false,
+            blocked: true,
+            error: redacted.dlpReason || 'Declassification blocked: residual Tier 1 secret present in summary.',
+            redactionsCount: redacted.redactionsCount,
+            redactedCategories: redacted.redactedCategories,
+          };
+        }
+        const sourceDigestSha256 =
+          String(params?.sourceDigestSha256 || '').trim().toLowerCase() ||
+          crypto.createHash('sha256').update(rawText, 'utf8').digest('hex');
+        const summaryDigestSha256 = crypto.createHash('sha256').update(redacted.safeSummary, 'utf8').digest('hex');
+        const rec = buildIfcDeclassificationRecord({
+          ...(params && typeof params === 'object' ? params : {}),
+          sourceDigestSha256,
+          summaryDigestSha256,
+          redactionsCount: redacted.redactionsCount,
+          authorizedBy: String(params?.authorizedBy || 'broker_dlp_redactor').slice(0, 48),
+          brokerSignature: '',
+        });
+        const signPayload = { ...rec, brokerSignature: '' };
+        rec.brokerSignature = await computeIfcAttestationHmacAsync(ifcAttestationKey, signPayload);
+        ifcDeclassifications.set(rec.declassificationId, rec);
+        if (ifcDeclassifications.size > 400) {
+          const oldest = ifcDeclassifications.keys().next().value;
+          if (oldest) ifcDeclassifications.delete(oldest);
+        }
+        return {
+          ok: true,
+          blocked: false,
+          safeSummary: redacted.safeSummary,
+          redactionsCount: redacted.redactionsCount,
+          redactedCategories: redacted.redactedCategories,
+          originalBytes: Buffer.byteLength(rawText, 'utf8'),
+          summaryBytes: Buffer.byteLength(redacted.safeSummary, 'utf8'),
+          declassification: rec,
+        };
+      }
+
+      case 'ifc.verifyAttestation': {
+        const rawRec = params?.record && typeof params.record === 'object' ? params.record : null;
+        if (!rawRec) return { ok: true, valid: false, reason: 'Missing attestation record.' };
+        const kind = rawRec.kind === 'declassification' || rawRec.declassificationId ? 'declassification' : 'endorsement';
+        const norm =
+          kind === 'declassification'
+            ? normalizeIfcDeclassificationRecord(rawRec)
+            : normalizeIfcEndorsementRecord(rawRec);
+        if (!norm || !norm.brokerSignature) {
+          return { ok: true, valid: false, kind, reason: 'Missing brokerSignature.' };
+        }
+        if (norm.expiresAtMs <= Date.now()) {
+          return { ok: true, valid: false, kind, reason: 'Attestation expired.' };
+        }
+        const sig = norm.brokerSignature;
+        const valid = await verifyIfcAttestationHmacAsync(ifcAttestationKey, { ...norm, brokerSignature: '' }, sig);
+        return { ok: true, valid, kind, expired: false };
       }
 
       default:

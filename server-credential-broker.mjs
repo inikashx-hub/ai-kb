@@ -333,6 +333,9 @@ export async function startCredentialBroker({
     issuePaymentIntentToken: params => rpc('payment.issueIntentToken', params),
     revokePaymentIntentToken: params => rpc('payment.revokeIntentToken', params),
     getPaymentCustodyStatus: () => rpc('payment.status'),
+    endorseIfcFlow: params => rpc('ifc.endorse', params),
+    declassifyIfcSummary: params => rpc('ifc.declassifySummary', params),
+    verifyIfcAttestation: record => rpc('ifc.verifyAttestation', { record }),
     close,
   };
 }

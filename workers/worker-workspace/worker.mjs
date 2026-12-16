@@ -139,6 +139,7 @@ import {
 import {
   DEFAULT_COMPACTION_MODEL,
   COMPACTION_FALLBACK_MODEL,
+  DECLASSIFY_RUN_ARTIFACT_DECLARATION,
   READ_RUN_ARTIFACT_DECLARATION,
   assembleTokenBudgetedMessages,
   buildLoopCheckpoint,
@@ -198,6 +199,28 @@ import {
   markWorkspaceFileTainted,
   normalizeWorkspaceTaintMap,
 } from "../../web/lib/structural-policy-core.mjs";
+import {
+  addIfcDeclassificationToState,
+  addIfcEndorsementToState,
+  buildIfcDeclassificationRecord,
+  buildIfcEndorsementRecord,
+  classifySourceIfcLabel,
+  evaluateIfcToolFlow,
+  normalizeConfidentiality,
+  normalizeIntegrity,
+  normalizeRunIfcState,
+  recordRunIfcEvent,
+  redactTextForSafeDeclassification,
+} from "../../web/lib/fides-ifc-core.mjs";
+import {
+  PROGENT_INTRINSIC_TOOLS,
+  PROGENT_NARROW_POLICY_DECLARATION,
+  deriveInitialProgentPolicy,
+  evaluateProgentToolCall,
+  narrowProgentPolicy,
+  normalizeProgentPolicy,
+  widenProgentPolicyWithAuthorization,
+} from "../../web/lib/progent-policy-core.mjs";
 import {
   evaluateDeterministicFinancialGuardrail,
 } from "../../web/lib/financial-policy-core.mjs";
@@ -1505,6 +1528,7 @@ export class WorkspaceDO {
         slice_rounds INTEGER NOT NULL DEFAULT 3,
         current_round INTEGER NOT NULL DEFAULT 0,
         paused_slice_json TEXT NOT NULL DEFAULT '',
+        progent_policy_json TEXT NOT NULL DEFAULT '',
         error TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -1560,6 +1584,9 @@ export class WorkspaceDO {
         content TEXT NOT NULL,
         bytes INTEGER NOT NULL DEFAULT 0,
         summary_preview TEXT NOT NULL DEFAULT '',
+        confidentiality TEXT NOT NULL DEFAULT 'internal',
+        integrity TEXT NOT NULL DEFAULT 'trusted_internal',
+        ifc_meta_json TEXT NOT NULL DEFAULT '{}',
         created_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS runtime_kv_state (
@@ -1706,6 +1733,7 @@ export class WorkspaceDO {
       ["compaction_summary", "TEXT NOT NULL DEFAULT ''"],
       ["checkpoint_json", "TEXT NOT NULL DEFAULT ''"],
       ["queued_payload_json", "TEXT NOT NULL DEFAULT ''"],
+      ["progent_policy_json", "TEXT NOT NULL DEFAULT ''"],
       ["tainted_reasons_json", "TEXT NOT NULL DEFAULT '[]'"],
     ]) {
       safeAddColumn("agent_runs", runCols, colName, colDef);
@@ -1721,6 +1749,15 @@ export class WorkspaceDO {
       ["diff_status", "TEXT NOT NULL DEFAULT ''"],
     ]) {
       safeAddColumn("ingested_events", ingestCols, colName, colDef);
+    }
+
+    const artCols = new Set(this.sql.exec("PRAGMA table_info(run_artifacts)").toArray().map((c) => c.name));
+    for (const [colName, colDef] of [
+      ["confidentiality", "TEXT NOT NULL DEFAULT 'internal'"],
+      ["integrity", "TEXT NOT NULL DEFAULT 'trusted_internal'"],
+      ["ifc_meta_json", "TEXT NOT NULL DEFAULT '{}'"],
+    ]) {
+      safeAddColumn("run_artifacts", artCols, colName, colDef);
     }
 
     try {
@@ -2381,6 +2418,9 @@ export class WorkspaceDO {
       jobId: toolCtx?.jobId || pa.jobId || "",
       approvalId: pa.approvalId || "",
       capabilityFlow,
+      ifcState: toolCtx?.ifcState || meta?.ifcState || null,
+      progentPolicy: meta?.progentPolicy || toolCtx?.progentPolicy || null,
+      connectorUrl: meta?.connectorUrl || "",
       varDigests: capabilityFlow?.varDigests || [],
       resolvedVarTags: capabilityFlow?.resolvedVarTags || [],
       tainted: Boolean(
@@ -2408,17 +2448,29 @@ export class WorkspaceDO {
       }).catch(() => null);
       if (prev?.ok) resolvedPreviewArgs = prev.previewArgs;
     }
+    const requiresIfcGate = Boolean(pol.requiresEndorsement || pol.requiresDeclassification);
+    const requiresProgentReauth = Boolean(pa.progentReauth || pol.progentReauth);
     const requiresInput = Boolean(
       approval.requiresInput ||
       pa.requiresInput ||
       pol.hardBlocked ||
       pol.tainted ||
       pol.requiresPasskey ||
+      requiresIfcGate ||
+      requiresProgentReauth ||
       capabilityFlow?.requireHitl ||
       pa.dlpWarning ||
       pa.kind === "credential_injection"
     );
     let detail = approval.detail || "";
+    if (requiresProgentReauth) {
+      const pReason = pol.progentVerdict?.reason || pa.progentReason || pol.progentViolation || "";
+      detail = `[Progent Privilege Re-Auth Required${pReason ? `: ${pReason}` : ""}] · ${detail}`.slice(0, 360);
+    }
+    if (requiresIfcGate) {
+      const ifcReasonText = pol.declassificationReason || pol.endorsementReason || "";
+      detail = `[Fides IFC · ${pol.requiresDeclassification ? "Declassification" : "Endorsement"} Required${ifcReasonText ? `: ${ifcReasonText}` : ""}] · ${detail}`.slice(0, 360);
+    }
     if (capabilityFlow?.hasCapabilityVars && capabilityFlow.provenanceList.length) {
       detail = `[CaMeL Provenance: ${capabilityFlow.provenanceList.join("; ")}] · ${detail}`.slice(0, 360);
     }
@@ -2434,18 +2486,31 @@ export class WorkspaceDO {
         effectClasses: pol.effectClasses,
         capabilityScope: pol.capabilityScope,
         primaryRisk: pol.primaryRisk,
-        promotionEligible: Boolean(pa.promotionEligible !== false && !pol.hardBlocked && !pol.tainted && !pol.requiresPasskey && !capabilityFlow?.hasCapabilityVars),
+        promotionEligible: Boolean(pa.promotionEligible !== false && !pol.hardBlocked && !pol.tainted && !pol.requiresPasskey && !requiresIfcGate && !requiresProgentReauth && !capabilityFlow?.hasCapabilityVars),
         hardBlocked: Boolean(pa.hardBlocked || pol.hardBlocked),
         hardBlockCategory: pa.hardBlockCategory || pol.hardBlockCategory || "",
         hardBlockCategoryLabel: pa.hardBlockCategoryLabel || pol.hardBlockCategoryLabel || "",
         hardBlockReason: pa.hardBlockReason || pol.hardBlockReason || "",
         tainted: Boolean(pol.tainted),
-        requiresPasskey: Boolean(pol.requiresPasskey),
+        requiresPasskey: Boolean(pol.requiresPasskey || requiresProgentReauth),
+        progentReauth: requiresProgentReauth,
+        progentViolation: pa.progentViolation || pol.progentViolation || "",
+        progentPolicyDigest: pa.progentPolicyDigest || pol.progentPolicyDigest || "",
+        progentMatchedRule: pa.progentMatchedRule || pol.progentVerdict?.matchedRule || "",
         requiresStrictReview: Boolean(pol.requiresStrictReview),
         networkPolicy: pol.networkPolicy,
         argDigestSha256: pol.argDigestSha256,
         approvalBindingDigestSha256: pol.approvalBindingDigestSha256,
         workspaceTaintDigest: pol.workspaceTaintDigest,
+        ifcLabel: pol.ifcLabel || null,
+        ifcInputLabel: pol.ifcInputLabel || null,
+        ifcSinkPolicy: pol.ifcSinkPolicy || null,
+        ifcDecision: pol.ifcDecision || "allow",
+        requiresEndorsement: Boolean(pol.requiresEndorsement),
+        requiresDeclassification: Boolean(pol.requiresDeclassification),
+        endorsementReason: pol.endorsementReason || "",
+        declassificationReason: pol.declassificationReason || "",
+        referencedArtifactIds: Array.isArray(pol.referencedArtifactIds) ? pol.referencedArtifactIds : [],
         ...(capabilityFlow?.hasCapabilityVars
           ? {
               varHandles: capabilityFlow.handles,
@@ -2774,7 +2839,21 @@ export class WorkspaceDO {
           suspiciousReason: (cached.injectionSignal?.reasons || []).join("; "),
           citeKey: citeKey || cached.citeKey,
         });
-        if (toolCtx) toolCtx.capabilityVars = registerCapabilityVar(registry, env.capabilityVar);
+        if (toolCtx) {
+          toolCtx.capabilityVars = registerCapabilityVar(registry, env.capabilityVar);
+          const cachedInitIfc = classifySourceIfcLabel(sourceTool || sourceKind, { sourceKind, sourceOrigin });
+          toolCtx.ifcState = recordRunIfcEvent(toolCtx.ifcState, {
+            round: toolCtx.currentRound ?? 0,
+            role: "tool",
+            toolName: sourceTool || sourceKind,
+            artifactId: cached.rawArtifactId,
+            varId: cached.varId,
+            label: {
+              confidentiality: cached.confidentiality || cachedInitIfc.confidentiality,
+              integrity: cached.integrity || env.capabilityVar.integrity || "quarantined_structured",
+            },
+          });
+        }
         return { ...env, scan, cached: true };
       }
     }
@@ -2790,12 +2869,16 @@ export class WorkspaceDO {
     if (toolCtx?.ephemeralArtifacts instanceof Map) {
       toolCtx.ephemeralArtifacts.set(rawArtifactId, blobToStore);
     }
+    const initSourceIfc = classifySourceIfcLabel(sourceTool || sourceKind, { sourceKind, sourceOrigin });
     try {
       await this.saveRunArtifact({
         artifactId: rawArtifactId,
         runId: effectiveRunId,
         toolName: sourceTool || sourceKind,
         content: blobToStore,
+        confidentiality: initSourceIfc.confidentiality,
+        integrity: "untrusted_raw",
+        ifcMeta: { sourceKind, sourceOrigin, varId, contentDigestSha256 },
       });
     } catch {}
 
@@ -2874,8 +2957,34 @@ export class WorkspaceDO {
       extractorModel: QUARANTINED_EXTRACTOR_MODEL,
     });
 
+    if (rawArtifactId) {
+      this.updateRunArtifactIfcLabel(rawArtifactId, {
+        confidentiality: envelope.capabilityVar.confidentiality,
+        integrity: envelope.capabilityVar.integrity,
+        ifcMetaPatch: {
+          varId,
+          sourceKind,
+          sourceOrigin: sourceOrigin || sourceTool,
+          contentDigestSha256,
+          extractorStatus,
+          flagged: Boolean(envelope.capabilityVar.injectionSignal.flagged),
+        },
+      });
+    }
+
     if (toolCtx) {
       toolCtx.capabilityVars = registerCapabilityVar(registry, envelope.capabilityVar);
+      toolCtx.ifcState = recordRunIfcEvent(toolCtx.ifcState, {
+        round: toolCtx.currentRound ?? 0,
+        role: "tool",
+        toolName: sourceTool || sourceKind,
+        artifactId: rawArtifactId,
+        varId,
+        label: {
+          confidentiality: envelope.capabilityVar.confidentiality,
+          integrity: envelope.capabilityVar.integrity,
+        },
+      });
       if (envelope.capabilityVar.injectionSignal.flagged || envelope.capabilityVar.integrity === "untrusted_raw") {
         const tReason = `${sourceKind.toUpperCase()} (${sourceOrigin || sourceTool}): ${envelope.capabilityVar.injectionSignal.reasons.join(", ") || envelope.capabilityVar.integrity}`;
         toolCtx.taintedReasons?.push(tReason);
@@ -5493,6 +5602,7 @@ export class WorkspaceDO {
         await this.continueWorkerToolLoop({
           ...slice,
           capabilityVars: slice.capabilityVars || {},
+          ifcState: slice.ifcState || null,
           runId: sRow.run_id,
           signal: ctrl.signal,
           workspaceTokens: sliceTokens,
@@ -6274,16 +6384,37 @@ export class WorkspaceDO {
     const content = String(art.content || "");
     const bytes = Number(art.bytes || content.length);
     const summaryPreview = String(art.summaryPreview || content.slice(0, 280).replace(/\s+/g, " "));
+    const cleanTool = String(art.toolName || "").slice(0, 80);
+    const cleanMeta = art.ifcMeta && typeof art.ifcMeta === "object" && !Array.isArray(art.ifcMeta) ? art.ifcMeta : {};
+    const inferred = cleanTool ? classifySourceIfcLabel(cleanTool, cleanMeta) : { confidentiality: "internal", integrity: "trusted_internal" };
+    const confidentiality = normalizeConfidentiality(
+      art.ifcLabel?.confidentiality ?? art.confidentiality ?? inferred.confidentiality,
+      inferred.confidentiality
+    );
+    const integrity = normalizeIntegrity(
+      art.ifcLabel?.integrity ?? art.integrity ?? inferred.integrity,
+      inferred.integrity
+    );
+    const ifcMetaJson = JSON.stringify(cleanMeta);
     this.sql.exec(
-      `INSERT INTO run_artifacts (artifact_id, run_id, tool_name, content, bytes, summary_preview, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(artifact_id) DO UPDATE SET content = excluded.content, bytes = excluded.bytes, summary_preview = excluded.summary_preview`,
+      `INSERT INTO run_artifacts (artifact_id, run_id, tool_name, content, bytes, summary_preview, confidentiality, integrity, ifc_meta_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(artifact_id) DO UPDATE SET
+         content = excluded.content,
+         bytes = excluded.bytes,
+         summary_preview = excluded.summary_preview,
+         confidentiality = excluded.confidentiality,
+         integrity = excluded.integrity,
+         ifc_meta_json = excluded.ifc_meta_json`,
       String(art.artifactId),
       String(art.runId),
-      String(art.toolName || "").slice(0, 80),
+      cleanTool,
       content,
       bytes,
       summaryPreview.slice(0, 320),
+      confidentiality,
+      integrity,
+      ifcMetaJson,
       nowIso
     );
     if (bytes > 65536 && (this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT)) {
@@ -6299,10 +6430,48 @@ export class WorkspaceDO {
     return {
       artifactId: String(art.artifactId),
       runId: String(art.runId),
-      toolName: String(art.toolName || ""),
+      toolName: cleanTool,
       bytes,
       summaryPreview,
+      confidentiality,
+      integrity,
+      ifcLabel: { confidentiality, integrity },
+      ifcMeta: cleanMeta,
       createdAt: nowIso,
+    };
+  }
+
+  updateRunArtifactIfcLabel(artifactId, { confidentiality = "", integrity = "", ifcMetaPatch = null } = {}) {
+    const cleanId = String(artifactId || "").trim();
+    if (!cleanId) return { ok: false, error: "artifactId is required" };
+    const rows = this.sql.exec("SELECT * FROM run_artifacts WHERE artifact_id = ?", cleanId).toArray();
+    if (!rows.length) return { ok: false, error: `Artifact "${cleanId}" not found` };
+    const existing = rows[0];
+    const nextConf = confidentiality
+      ? normalizeConfidentiality(confidentiality, existing.confidentiality || "internal")
+      : normalizeConfidentiality(existing.confidentiality, "internal");
+    const nextInteg = integrity
+      ? normalizeIntegrity(integrity, existing.integrity || "trusted_internal")
+      : normalizeIntegrity(existing.integrity, "trusted_internal");
+    let prevMeta = {};
+    try {
+      prevMeta = existing.ifc_meta_json ? JSON.parse(existing.ifc_meta_json) : {};
+    } catch {}
+    const mergedMeta = ifcMetaPatch && typeof ifcMetaPatch === "object" ? { ...prevMeta, ...ifcMetaPatch } : prevMeta;
+    this.sql.exec(
+      "UPDATE run_artifacts SET confidentiality = ?, integrity = ?, ifc_meta_json = ? WHERE artifact_id = ?",
+      nextConf,
+      nextInteg,
+      JSON.stringify(mergedMeta),
+      cleanId
+    );
+    return {
+      ok: true,
+      artifactId: cleanId,
+      confidentiality: nextConf,
+      integrity: nextInteg,
+      ifcLabel: { confidentiality: nextConf, integrity: nextInteg },
+      ifcMeta: mergedMeta,
     };
   }
 
@@ -6323,6 +6492,12 @@ export class WorkspaceDO {
     const offset = Math.max(0, Math.round(Number(offsetChars) || 0));
     const cap = Math.max(500, Math.min(20_000, Math.round(Number(maxChars) || 8000)));
     const slice = full.slice(offset, offset + cap);
+    const confidentiality = normalizeConfidentiality(r.confidentiality, "internal");
+    const integrity = normalizeIntegrity(r.integrity, "trusted_internal");
+    let ifcMeta = {};
+    try {
+      ifcMeta = r.ifc_meta_json ? JSON.parse(r.ifc_meta_json) : {};
+    } catch {}
     return {
       ok: true,
       artifactId: r.artifact_id,
@@ -6334,21 +6509,37 @@ export class WorkspaceDO {
       hasMore: offset + slice.length < full.length,
       nextOffsetChars: offset + slice.length,
       content: slice,
+      confidentiality,
+      integrity,
+      ifcLabel: { confidentiality, integrity },
+      ifcMeta,
     };
   }
 
   listRunArtifacts(runId) {
     return this.sql
-      .exec("SELECT artifact_id, run_id, tool_name, bytes, summary_preview, created_at FROM run_artifacts WHERE run_id = ? ORDER BY created_at ASC", String(runId || ""))
+      .exec("SELECT artifact_id, run_id, tool_name, bytes, summary_preview, confidentiality, integrity, ifc_meta_json, created_at FROM run_artifacts WHERE run_id = ? ORDER BY created_at ASC", String(runId || ""))
       .toArray()
-      .map((r) => ({
-        artifactId: r.artifact_id,
-        runId: r.run_id,
-        toolName: r.tool_name,
-        bytes: Number(r.bytes || 0),
-        summaryPreview: r.summary_preview || "",
-        createdAt: r.created_at,
-      }));
+      .map((r) => {
+        const confidentiality = normalizeConfidentiality(r.confidentiality, "internal");
+        const integrity = normalizeIntegrity(r.integrity, "trusted_internal");
+        let ifcMeta = {};
+        try {
+          ifcMeta = r.ifc_meta_json ? JSON.parse(r.ifc_meta_json) : {};
+        } catch {}
+        return {
+          artifactId: r.artifact_id,
+          runId: r.run_id,
+          toolName: r.tool_name,
+          bytes: Number(r.bytes || 0),
+          summaryPreview: r.summary_preview || "",
+          confidentiality,
+          integrity,
+          ifcLabel: { confidentiality, integrity },
+          ifcMeta,
+          createdAt: r.created_at,
+        };
+      });
   }
 
   appendDurableRunEvent(runId, eventType, payload = {}) {
@@ -6423,25 +6614,29 @@ export class WorkspaceDO {
     status = "running",
     queueSeq = 0,
     queuedPayload = null,
+    progentPolicy = null,
   }) {
     const runId = `run-${jobId}`;
-    const existing = this.sql.exec("SELECT run_id FROM agent_runs WHERE run_id = ?", runId).toArray();
+    const existing = this.sql.exec("SELECT run_id, progent_policy_json FROM agent_runs WHERE run_id = ?", runId).toArray();
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const normStatus = ["queued", "running", "paused_resumable"].includes(status) ? status : "running";
     const resolvedQueueSeq = queueSeq || (this.queueSeqCounter += 1);
     const hb = normStatus === "running" ? nowMs : 0;
     const qpJson = queuedPayload ? JSON.stringify(sanitizeCheckpointTokens(queuedPayload)) : "";
+    const ppJson = progentPolicy && typeof progentPolicy === "object"
+      ? JSON.stringify(normalizeProgentPolicy(progentPolicy, runId))
+      : "";
     if (!existing.length) {
       this.sql.exec(
         `INSERT INTO agent_runs (
           run_id, job_id, thread_id, workspace_id, kind, status, sandbox_mode, model_used,
-          current_step, max_steps, slice_rounds, current_round, paused_slice_json, error,
+          current_step, max_steps, slice_rounds, current_round, paused_slice_json, progent_policy_json, error,
           queue_seq, heartbeat_ms, partial_text, fallback_from, requested_thinking_level,
           effective_thinking_level, tool_calls_json, added_sources_json, pending_tool_json,
           compaction_summary, checkpoint_json, queued_payload_json, tainted_reasons_json,
           created_at, updated_at, updated_at_ms
-        ) VALUES (?, ?, ?, 'default', ?, ?, ?, ?, 0, ?, ?, 0, '', '', ?, ?, '', '', ?, ?, '[]', '[]', '', '', '', ?, '[]', ?, ?, ?)`,
+        ) VALUES (?, ?, ?, 'default', ?, ?, ?, ?, 0, ?, ?, 0, '', ?, '', ?, ?, '', '', ?, ?, '[]', '[]', '', '', '', ?, '[]', ?, ?, ?)`,
         runId,
         jobId,
         String(threadId || ""),
@@ -6451,6 +6646,7 @@ export class WorkspaceDO {
         String(primaryModel || ""),
         clampMaxRunSteps(maxSteps),
         clampSliceRounds(sliceRounds),
+        ppJson,
         resolvedQueueSeq,
         hb,
         String(requestedLevel || "HIGH"),
@@ -6466,8 +6662,13 @@ export class WorkspaceDO {
         jobId,
         threadId,
       });
-    } else if (qpJson) {
-      this.sql.exec("UPDATE agent_runs SET queued_payload_json = ? WHERE run_id = ?", qpJson, runId);
+    } else {
+      if (qpJson) {
+        this.sql.exec("UPDATE agent_runs SET queued_payload_json = ? WHERE run_id = ?", qpJson, runId);
+      }
+      if (ppJson && !existing[0].progent_policy_json) {
+        this.sql.exec("UPDATE agent_runs SET progent_policy_json = ? WHERE run_id = ?", ppJson, runId);
+      }
     }
     return runId;
   }
@@ -6517,6 +6718,7 @@ export class WorkspaceDO {
     compactionSummary = undefined,
     checkpoint = undefined,
     taintedReasons = undefined,
+    progentPolicy = undefined,
     error = undefined,
   } = {}) {
     if (!runId) return null;
@@ -6530,12 +6732,15 @@ export class WorkspaceDO {
     const nextHeartbeat = status === "running" ? nowMs : 0;
     const safeCheckpointStr = checkpoint !== undefined ? (checkpoint ? JSON.stringify(sanitizeCheckpointTokens(checkpoint)) : "") : (cur.checkpoint_json || "");
     const safePendingStr = pendingToolAction !== undefined ? (pendingToolAction ? JSON.stringify(sanitizeCheckpointTokens(pendingToolAction)) : "") : (cur.pending_tool_json || "");
+    const safeProgentStr = progentPolicy !== undefined
+      ? (progentPolicy ? JSON.stringify(normalizeProgentPolicy(progentPolicy, runId)) : "")
+      : (cur.progent_policy_json || "");
     this.sql.exec(
       `UPDATE agent_runs SET
         status = ?, model_used = ?, fallback_from = ?, effective_thinking_level = ?,
         current_round = ?, paused_slice_json = ?, partial_text = ?, tool_calls_json = ?,
         added_sources_json = ?, pending_tool_json = ?, compaction_summary = ?, checkpoint_json = ?,
-        tainted_reasons_json = ?, heartbeat_ms = ?, error = ?, updated_at = ?, updated_at_ms = ?
+        progent_policy_json = ?, tainted_reasons_json = ?, heartbeat_ms = ?, error = ?, updated_at = ?, updated_at_ms = ?
        WHERE run_id = ?`,
       status,
       modelUsed !== undefined ? String(modelUsed || "") : cur.model_used,
@@ -6549,6 +6754,7 @@ export class WorkspaceDO {
       safePendingStr,
       compactionSummary !== undefined ? String(compactionSummary || "").slice(0, 8000) : (cur.compaction_summary || ""),
       safeCheckpointStr,
+      safeProgentStr,
       taintedReasons !== undefined ? JSON.stringify(taintedReasons || []) : (cur.tainted_reasons_json || "[]"),
       nextHeartbeat,
       error !== undefined ? String(error || "").slice(0, 1200) : cur.error,
@@ -6568,13 +6774,106 @@ export class WorkspaceDO {
     return updated;
   }
 
+  narrowDurableRunProgentPolicy(runId, delta = {}, { actor = "system", reason = "Monotonic confinement update", round = 0 } = {}) {
+    if (!runId) return { ok: false, error: "runId required." };
+    const rows = this.sql.exec("SELECT * FROM agent_runs WHERE run_id = ?", runId).toArray();
+    if (!rows.length) return { ok: false, error: "Run not found." };
+    const row = rows[0];
+    let existing = null;
+    try { existing = row.progent_policy_json ? JSON.parse(row.progent_policy_json) : null; } catch {}
+    const curPolicy = existing ? normalizeProgentPolicy(existing, runId) : normalizeProgentPolicy({ runId }, runId);
+    const narrowRes = narrowProgentPolicy(curPolicy, delta, {
+      actor,
+      reason,
+      strictRejectWidening: true,
+    });
+    if (!narrowRes.ok) {
+      return {
+        ok: false,
+        widenedAttempted: true,
+        rejectedWidenings: narrowRes.rejectedWidenings || [],
+        policy: curPolicy,
+        error: narrowRes.error,
+      };
+    }
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    this.sql.exec(
+      "UPDATE agent_runs SET progent_policy_json = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?",
+      JSON.stringify(narrowRes.policy),
+      nowIso,
+      nowMs,
+      runId
+    );
+    this.appendDurableRunStep(runId, {
+      round: Number(round || row.current_round || 0),
+      kind: "progent_narrow",
+      toolName: "narrow_run_policy",
+      status: "done",
+      summary: `Progent policy narrowed to rev ${narrowRes.policy.revision}: ${String(reason || "").slice(0, 120)}`,
+    });
+    this.appendDurableRunEvent(runId, "progent_policy", {
+      op: "narrow",
+      revision: narrowRes.policy.revision,
+      policyDigestSha256: narrowRes.policy.policyDigestSha256,
+      actor,
+      reason,
+      runId,
+    });
+    return { ok: true, policy: narrowRes.policy, run: this.getDurableRun(runId, { includeSteps: false }) };
+  }
+
+  widenDurableRunProgentPolicyWithAuth(runId, opts = {}) {
+    if (!runId) return { ok: false, error: "runId required." };
+    const rows = this.sql.exec("SELECT * FROM agent_runs WHERE run_id = ?", runId).toArray();
+    if (!rows.length) return { ok: false, error: "Run not found." };
+    const row = rows[0];
+    let existing = null;
+    try { existing = row.progent_policy_json ? JSON.parse(row.progent_policy_json) : null; } catch {}
+    const curPolicy = existing ? normalizeProgentPolicy(existing, runId) : normalizeProgentPolicy({ runId }, runId);
+    const widenRes = widenProgentPolicyWithAuthorization(curPolicy, opts);
+    if (!widenRes.ok) return widenRes;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    this.sql.exec(
+      "UPDATE agent_runs SET progent_policy_json = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?",
+      JSON.stringify(widenRes.policy),
+      nowIso,
+      nowMs,
+      runId
+    );
+    this.appendDurableRunStep(runId, {
+      round: Number(opts.round || row.current_round || 0),
+      kind: "progent_widen",
+      toolName: String(opts.toolName || "reauth"),
+      status: "done",
+      summary: `Progent Passkey re-auth widened policy to rev ${widenRes.policy.revision} (${widenRes.wideningApplied.join(", ") || opts.toolName || "grant"})`,
+    });
+    this.appendDurableRunEvent(runId, "progent_policy", {
+      op: "widen_authorized",
+      revision: widenRes.policy.revision,
+      policyDigestSha256: widenRes.policy.policyDigestSha256,
+      grant: widenRes.grant,
+      runId,
+    });
+    return {
+      ok: true,
+      grant: widenRes.grant,
+      wideningApplied: widenRes.wideningApplied,
+      policy: widenRes.policy,
+      run: this.getDurableRun(runId, { includeSteps: false }),
+    };
+  }
+
   serializeDurableRunRow(r, { includeSteps = false, afterSeq = 0, limit = 500 } = {}) {
     let toolCalls = [];
     let addedSources = [];
     let pendingToolAction = null;
+    let progentPolicy = null;
     try { toolCalls = JSON.parse(r.tool_calls_json || "[]"); } catch {}
     try { addedSources = JSON.parse(r.added_sources_json || "[]"); } catch {}
     try { pendingToolAction = r.pending_tool_json ? JSON.parse(r.pending_tool_json) : null; } catch {}
+    try { progentPolicy = r.progent_policy_json ? JSON.parse(r.progent_policy_json) : null; } catch {}
     const out = {
       runId: r.run_id,
       jobId: r.job_id || "",
@@ -6594,6 +6893,7 @@ export class WorkspaceDO {
       currentRound: Number(r.current_round || 0),
       text: r.partial_text || "",
       compactionSummary: r.compaction_summary || "",
+      progentPolicy,
       hasCheckpoint: Boolean(r.checkpoint_json || r.paused_slice_json),
       toolCalls,
       addedSources,
@@ -6869,6 +7169,26 @@ export class WorkspaceDO {
     );
 
     const resolvedPackId = domainPackId || body.domainPackId || "";
+    const preRunId = `run-${cleanJobId}`;
+    const rawUserMsgsPre = Array.isArray(body.messages)
+      ? body.messages
+      : Array.isArray(body.contents)
+      ? body.contents
+      : [];
+    const lastPromptUserPre = [...rawUserMsgsPre].reverse().find((m) => m?.role === "user");
+    const userIntentPre = body.promptText
+      ? String(body.promptText).slice(0, 1200)
+      : (Array.isArray(lastPromptUserPre?.parts)
+          ? lastPromptUserPre.parts.map((p) => (typeof p?.text === "string" ? p.text : "")).join(" ")
+          : String(lastPromptUserPre?.content || "")).slice(0, 1200);
+    const initialProgentPolicy = deriveInitialProgentPolicy({
+      runId: preRunId,
+      userIntentText: userIntentPre,
+      initialPolicy: body.progentPolicy || null,
+      allowedConnectors: normalizeAllowedConnectors(body.allowedConnectors),
+      onViolation: body.progentOnViolation || "",
+    });
+    const bodyWithProgent = { ...body, progentPolicy: initialProgentPolicy };
     const runId = this.ensureDurableRunForJob({
       jobId: cleanJobId,
       threadId: cleanThreadId,
@@ -6880,8 +7200,9 @@ export class WorkspaceDO {
       sliceRounds,
       status: initialStatus,
       queueSeq: qSeq,
+      progentPolicy: initialProgentPolicy,
       queuedPayload: {
-        body,
+        body: bodyWithProgent,
         domainPackId: resolvedPackId,
         routineId,
         triggerSource,
@@ -9309,12 +9630,14 @@ export class WorkspaceDO {
     let loopMessages = [];
     let mergedWorkspaceTokens = workspaceTokens;
     let hydratedCapabilityVars = normalizeCapabilityVarMap(state.capabilityVars || {});
+    let hydratedIfcState = normalizeRunIfcState(state.ifcState || null);
     try {
       const hydratedLoop = (state.ropeRootHash || state.loopContents)
         ? hydrateCheckpointLoopContents(state)
-        : { messages: [], capabilityVars: hydratedCapabilityVars };
+        : { messages: [], capabilityVars: hydratedCapabilityVars, ifcState: hydratedIfcState };
       loopMessages = hydratedLoop.messages;
       hydratedCapabilityVars = hydratedLoop.capabilityVars || hydratedCapabilityVars;
+      hydratedIfcState = normalizeRunIfcState(state.ifcState || hydratedLoop.ifcState || null);
       mergedWorkspaceTokens = await this.resolveMergedWorkspaceTokens(
         null,
         this.getActiveDomainPack(state.domainPackId || ""),
@@ -9356,6 +9679,8 @@ export class WorkspaceDO {
       allowedConnectors: state.allowedConnectors || [],
       taintedReasons: state.taintedReasons || [],
       capabilityVars: hydratedCapabilityVars,
+      ifcState: hydratedIfcState,
+      progentPolicy: state.progentPolicy || existingRun?.progentPolicy || null,
       citedSources: state.citedSources || null,
       recentCallSignatures: Array.isArray(state.recentCallSignatures) ? state.recentCallSignatures : [],
       domainPackId: state.domainPackId || "",
@@ -9377,9 +9702,10 @@ export class WorkspaceDO {
     return { ok: true, job: this.getJob(jobId) };
   }
 
-  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], capabilityVars = {}, citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
+  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], capabilityVars = {}, ifcState = null, progentPolicy = null, citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
     const activePack = this.getActiveDomainPack(domainPackId || "");
-    const activeRunId = runId || this.ensureDurableRunForJob({ jobId, threadId, kind, sandboxMode, primaryModel, maxSteps: maxRounds });
+    const activeRunId = runId || this.ensureDurableRunForJob({ jobId, threadId, kind, sandboxMode, primaryModel, maxSteps: maxRounds, progentPolicy });
+    const existingWorkerRun = this.getDurableRun(activeRunId, { includeSteps: false });
     const effectiveSliceRounds = clampSliceRounds(sliceRounds);
     const normalizedSandboxMode = isAutonomous ? "cloud_vm" : normalizeSandboxMode(sandboxMode);
     const threadRole = loopContents?.threadRole || "worker";
@@ -9415,7 +9741,7 @@ export class WorkspaceDO {
     let lastUsedMcpTool = usedMcpTools.length ? usedMcpTools[usedMcpTools.length - 1] : "";
     const kbToolSet = new Set(KB_TOOL_NAMES);
     const allToolDeclarations = enableTools !== false && threadRole !== "side"
-      ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION]
+      ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION, DECLASSIFY_RUN_ARTIFACT_DECLARATION, PROGENT_NARROW_POLICY_DECLARATION]
       : [...scopedTools.allDeclarations];
     const records = Array.isArray(toolCalls) ? [...toolCalls] : [];
     const traceSeq = createTransientSequence(
@@ -9423,6 +9749,27 @@ export class WorkspaceDO {
     );
     const sources = Array.isArray(addedSources) ? [...addedSources] : [];
     const turnTaintedReasons = Array.isArray(taintedReasons) ? [...taintedReasons] : [];
+    let hydratedRunIfc = normalizeRunIfcState(ifcState);
+    if (forceDecision?.approved) {
+      if (forceDecision.ifcEndorsement) {
+        hydratedRunIfc = addIfcEndorsementToState(hydratedRunIfc, forceDecision.ifcEndorsement);
+      }
+      if (forceDecision.ifcDeclassification) {
+        hydratedRunIfc = addIfcDeclassificationToState(hydratedRunIfc, forceDecision.ifcDeclassification);
+      }
+    }
+    const activeProgentPolicy = normalizeProgentPolicy(
+      (forceDecision?.approved && forceDecision?.progentPolicy)
+        ? forceDecision.progentPolicy
+        : (progentPolicy ||
+            existingWorkerRun?.progentPolicy ||
+            deriveInitialProgentPolicy({
+              runId: activeRunId,
+              userIntentText: workerIntentText,
+              allowedConnectors: scopedTools.scope,
+            })),
+      activeRunId
+    );
     let latestCompactionSummary = String(compactionSummary || "");
     let gatheredText = String(partialText || "");
     const toolCtx = {
@@ -9437,6 +9784,8 @@ export class WorkspaceDO {
       allowedConnectors: scopedTools.scope,
       taintedReasons: turnTaintedReasons,
       capabilityVars: normalizeCapabilityVarMap(capabilityVars),
+      ifcState: hydratedRunIfc,
+      progentPolicy: activeProgentPolicy,
       ephemeralArtifacts: new Map(),
       workspaceTokens: workspaceTokens && typeof workspaceTokens === "object" ? workspaceTokens : {},
       abortSignal: signal || null,
@@ -9495,6 +9844,15 @@ export class WorkspaceDO {
           durationMs: Number(exec.durationMs || 0),
           addedCiteKeys: (exec.addedSources || []).map((s) => s.citeKey).filter(Boolean),
         });
+        if (!exec.toolResult?.error) {
+          toolCtx.ifcState = recordRunIfcEvent(toolCtx.ifcState, {
+            round: toolCtx.currentRound ?? 0,
+            role: "tool",
+            toolName: fc.name,
+            callId,
+            label: classifySourceIfcLabel(fc.name, { accessLevel: "read", builtIn: true }),
+          });
+        }
         return {
           functionResponse: {
             ...(fc.id ? { id: fc.id } : {}),
@@ -9560,8 +9918,9 @@ export class WorkspaceDO {
         args: rawArgs,
         capabilityVars: toolCtx?.capabilityVars || {},
         accessLevel: entry.accessLevel || "read",
+        ifcState: toolCtx?.ifcState || null,
       });
-      if (mcpCapFlow.decision === "block" || (mcpCapFlow.decision === "require_hitl" && !decisionOverride?.approved)) {
+      if (mcpCapFlow.decision === "block" || ((mcpCapFlow.decision === "require_hitl" || mcpCapFlow.requiresEndorsement || mcpCapFlow.requiresDeclassification) && !decisionOverride?.approved)) {
         const capErr = mcpCapFlow.reason || `Blocked "${fc.name}" by CaMeL capability gate.`;
         upsertToolRecord({
           id: callId,
@@ -9689,6 +10048,18 @@ export class WorkspaceDO {
           durationMs: Date.now() - t0,
           addedCiteKeys: [citeKey],
         });
+        if (!rawRes?.isError && !qHandleTag) {
+          toolCtx.ifcState = recordRunIfcEvent(toolCtx.ifcState, {
+            round: toolCtx.currentRound ?? 0,
+            role: "tool",
+            toolName: fc.name,
+            callId,
+            label: classifySourceIfcLabel(fc.name, {
+              accessLevel: entry.accessLevel || "read",
+              builtIn: connectorRow.transport === "builtin",
+            }),
+          });
+        }
         return {
           functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: mcpPlannerResult } },
         };
@@ -9738,8 +10109,9 @@ export class WorkspaceDO {
         args: rawArgs,
         capabilityVars: toolCtx?.capabilityVars || {},
         accessLevel: (isWorkspaceWriteTool(fc.name) || isWebInteractiveTool(fc.name) || isWebCredentialTool(fc.name)) ? "write" : "read",
+        ifcState: toolCtx?.ifcState || null,
       });
-      if (wsWebCapFlow.decision === "block" || (wsWebCapFlow.decision === "require_hitl" && !decisionOverride?.approved)) {
+      if (wsWebCapFlow.decision === "block" || ((wsWebCapFlow.decision === "require_hitl" || wsWebCapFlow.requiresEndorsement || wsWebCapFlow.requiresDeclassification) && !decisionOverride?.approved)) {
         const capErr = wsWebCapFlow.reason || `Blocked "${fc.name}" by CaMeL capability gate.`;
         upsertToolRecord({
           id: callId,
@@ -9893,6 +10265,15 @@ export class WorkspaceDO {
           durationMs: exec.durationMs || (Date.now() - t0),
           addedCiteKeys: (exec.addedSources || []).map((s) => s.citeKey).filter(Boolean),
         });
+        if (!exec?.toolResult?.error && !exec?.toolResult?.varHandle) {
+          toolCtx.ifcState = recordRunIfcEvent(toolCtx.ifcState, {
+            round: toolCtx.currentRound ?? 0,
+            role: "tool",
+            toolName: fc.name,
+            callId,
+            label: classifySourceIfcLabel(fc.name, { accessLevel: isWorkspaceWriteTool(fc.name) ? "write" : "read" }),
+          });
+        }
         return {
           responsePart: {
             functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: exec.toolResult } },
@@ -10416,7 +10797,7 @@ export class WorkspaceDO {
       const responseParts = [...initialParts];
       for (let i = 0; i < callsList.length; i++) {
         const fc = callsList[i];
-        if (fc.name !== "read_run_artifact" && !isToolAllowedByConnectors(fc.name, scopedTools.scope, mcpBundle)) {
+        if (fc.name !== "read_run_artifact" && fc.name !== "declassify_run_artifact" && fc.name !== "narrow_run_policy" && !isToolAllowedByConnectors(fc.name, scopedTools.scope, mcpBundle)) {
           const callId = fc.id || makeUid("tc");
           upsertToolRecord({
             id: callId,
@@ -10433,6 +10814,75 @@ export class WorkspaceDO {
               ...(fc.id ? { id: fc.id } : {}),
               name: fc.name,
               response: { result: { error: `Tool "${fc.name}" is outside this routine's allowedConnectors scope.` } },
+            },
+          });
+          continue;
+        }
+        if (fc.name === "narrow_run_policy") {
+          const callId = fc.id || makeUid("tc");
+          const deltaArgs = fc.args && typeof fc.args === "object" ? fc.args : {};
+          const reasonText = String(deltaArgs.reason || "Agent-requested Progent monotonic narrowing").slice(0, 220);
+          const narrowOut = this.getDurableRun(activeRunId, { includeSteps: false })
+            ? this.narrowDurableRunProgentPolicy(activeRunId, deltaArgs, {
+                actor: "agent",
+                reason: reasonText,
+                round: curRound,
+              })
+            : narrowProgentPolicy(toolCtx.progentPolicy, deltaArgs, {
+                actor: "agent",
+                reason: reasonText,
+                strictRejectWidening: true,
+              });
+          if (!narrowOut?.ok) {
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: deltaArgs,
+              status: "error",
+              summary: String(narrowOut?.error || "Widening rejected").slice(0, 140),
+              layerLabel: "Progent Guard · Widening Rejected",
+              durationMs: 1,
+              addedCiteKeys: [],
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: {
+                  result: {
+                    ok: false,
+                    widenedAttempted: Boolean(narrowOut?.widenedAttempted),
+                    rejectedWidenings: narrowOut?.rejectedWidenings || [],
+                    error: narrowOut?.error || "Progent rejected policy widening attempt.",
+                  },
+                },
+              },
+            });
+            continue;
+          }
+          toolCtx.progentPolicy = narrowOut.policy;
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: deltaArgs,
+            status: "done",
+            summary: `Narrowed Progent policy (rev ${narrowOut.policy.revision}): ${reasonText.slice(0, 90)}`,
+            layerLabel: "Progent Guard · Narrowed",
+            durationMs: 1,
+            addedCiteKeys: [],
+          });
+          responseParts.push({
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: {
+                result: {
+                  ok: true,
+                  revision: narrowOut.policy.revision,
+                  policyDigestSha256: narrowOut.policy.policyDigestSha256,
+                  policy: narrowOut.policy,
+                },
+              },
             },
           });
           continue;
@@ -10455,8 +10905,6 @@ export class WorkspaceDO {
             })
           : { escalate: false, reason: "" };
         const sandboxTier0Eligible = isSandbox && !escalation.escalate && normalizedSandboxMode === "browser_tier0";
-        const canInlineClientSandbox = !isFirstResumed && sandboxTier0Eligible && Boolean(sandboxAutoRun) && this.hasOpenBrowserClient();
-        const sandboxRequiresBrowserHitl = sandboxTier0Eligible && !canInlineClientSandbox;
 
         toolCtx.currentRound = curRound;
         let autoApproveDecision = null;
@@ -10469,6 +10917,7 @@ export class WorkspaceDO {
           capabilityVars: toolCtx?.capabilityVars || {},
           accessLevel: capAccessLevel,
           targetPath: String(fc.args?.path || ""),
+          ifcState: toolCtx?.ifcState || null,
         });
         if (!isFirstResumed && capabilityFlow.decision === "block") {
           const callId = fc.id || makeUid("tc");
@@ -10535,13 +10984,61 @@ export class WorkspaceDO {
           });
           continue;
         }
+        const preIfcCap = classifyToolCapabilities(fc.name, fc.args || {}, {
+          accessLevel: capAccessLevel,
+          rawToolName: entry?.tool?.name || fc.name,
+          description: entry?.tool?.description || "",
+          tainted: effectiveTurnTainted,
+          taintedReasons: turnTaintedReasons,
+          workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+          taintedFileExecution: Boolean(vmOrSandboxGate?.taintedFileExecution),
+          capabilityFlow,
+          ifcState: toolCtx?.ifcState || null,
+        });
+        const requiresIfcApprovalGate = Boolean(
+          fc.name !== "read_run_artifact" &&
+          fc.name !== "declassify_run_artifact" &&
+          (preIfcCap.requiresEndorsement || preIfcCap.requiresDeclassification)
+        );
+        const progentVerdict = (!isFirstResumed && toolCtx?.progentPolicy)
+          ? evaluateProgentToolCall(toolCtx.progentPolicy, fc.name, fc.args || {}, {
+              connectorUrl: entry?.connectorRow?.endpoint || "",
+            })
+          : { allowed: true, decision: "allow", requiresReauth: false, policyViolated: false };
+        if (!isFirstResumed && !progentVerdict.allowed && progentVerdict.decision === "deny") {
+          const callId = fc.id || makeUid("tc");
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: fc.args,
+            status: "error",
+            summary: String(progentVerdict.reason || "Progent policy block").slice(0, 120),
+            layerLabel: "Progent Guard · Policy Block",
+            durationMs: 0,
+            addedCiteKeys: [],
+          });
+          responseParts.push({
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: progentVerdict.reason, progentBlocked: true, violationKind: progentVerdict.violationKind } },
+            },
+          });
+          continue;
+        }
+        const progentRequiresReauth = Boolean(!isFirstResumed && !progentVerdict.allowed && progentVerdict.decision === "require_reauth");
+        const canInlineClientSandbox = !isFirstResumed && !progentRequiresReauth && sandboxTier0Eligible && Boolean(sandboxAutoRun) && !requiresIfcApprovalGate && this.hasOpenBrowserClient();
+        const sandboxRequiresBrowserHitl = sandboxTier0Eligible && !canInlineClientSandbox;
         const requiresVmGateHitl = Boolean(
-          isVm && (vmOrSandboxGate?.requireHitl || capabilityFlow.requireHitl || (vmOrSandboxGate?.tainted && fc.name === "vm_exec"))
+          isVm && (progentRequiresReauth || vmOrSandboxGate?.requireHitl || capabilityFlow.requireHitl || requiresIfcApprovalGate || (vmOrSandboxGate?.tainted && fc.name === "vm_exec"))
         );
         const requiresSandboxGateHitl = Boolean(
-          isSandbox && (vmOrSandboxGate?.requireHitl || capabilityFlow.requireHitl || sandboxRequiresBrowserHitl)
+          isSandbox && (progentRequiresReauth || vmOrSandboxGate?.requireHitl || capabilityFlow.requireHitl || requiresIfcApprovalGate || sandboxRequiresBrowserHitl)
         );
-        if (!isFirstResumed && capabilityFlow.requireHitl && !(isMcpWrite || isWsWrite || isWebWrite || isWebCredential || isVm || isSandbox)) {
+        const isIfcExtraGate = Boolean(
+          requiresIfcApprovalGate && !(isMcpWrite || isWsWrite || isWebWrite || isWebCredential || isVm || isSandbox)
+        );
+        if (!isFirstResumed && capabilityFlow.requireHitl && !requiresIfcApprovalGate && !progentRequiresReauth && !(isMcpWrite || isWsWrite || isWebWrite || isWebCredential || isVm || isSandbox)) {
           const callId = fc.id || makeUid("tc");
           const capErr = capabilityFlow.reason || `Blocked "${fc.name}": capability handle requires explicit confirmation before entering a control argument.`;
           upsertToolRecord({
@@ -10563,7 +11060,7 @@ export class WorkspaceDO {
           });
           continue;
         }
-        if (!isFirstResumed && (isMcpWrite || isWsWrite || isWebWrite || isWebCredential || requiresVmGateHitl || requiresSandboxGateHitl)) {
+        if (!isFirstResumed && (isMcpWrite || isWsWrite || isWebWrite || isWebCredential || requiresVmGateHitl || requiresSandboxGateHitl || isIfcExtraGate || progentRequiresReauth)) {
           const callId = fc.id || makeUid("tc");
           const preFinGuard = await evaluateDeterministicFinancialGuardrail({
             toolName: fc.name,
@@ -10747,7 +11244,26 @@ export class WorkspaceDO {
               ? "CaMeL · Control Sink Passkey"
               : (vmOrSandboxGate?.tainted ? "Cloud VM · Tainted Execution Passkey" : "Cloud VM · Script Gate HITL");
             waitSummary = reasonText.slice(0, 120);
-          } else {
+          } else if (isIfcExtraGate) {
+            const ifcReasonText = preIfcCap.declassificationReason || preIfcCap.endorsementReason || `Fides IFC gate triggered for ${fc.name}`;
+            pendingAction = {
+              approvalId,
+              callId,
+              kind: "fides_ifc_gate",
+              category: "ifc_gate",
+              serverId: entry?.connectorRow?.id || "fides-ifc-gate",
+              serverName: entry?.connectorRow?.name || "Fides Information-Flow Gate",
+              toolName: fc.name,
+              rawToolName: entry?.tool?.name || fc.name,
+              args: fc.args || {},
+              requiresInput: true,
+              summary: ifcReasonText.slice(0, 220),
+              jobId,
+              runtime: "worker",
+            };
+            waitLayer = preIfcCap.requiresDeclassification ? "Fides IFC · Declassification Required" : "Fides IFC · Endorsement Required";
+            waitSummary = ifcReasonText.slice(0, 120);
+          } else if (isSandbox) {
             const lang = getSandboxLanguageForTool(fc.name) || "python";
             const reqObj = buildSandboxClientToolRequest({
               approvalId,
@@ -10758,18 +11274,59 @@ export class WorkspaceDO {
               runtime: "worker",
             });
             pendingAction = reqObj.pendingToolAction;
-            if (capabilityFlow.reason || vmOrSandboxGate?.reason) {
-              pendingAction.summary = (capabilityFlow.reason || vmOrSandboxGate.reason).slice(0, 220);
+            if (progentRequiresReauth || preIfcCap.declassificationReason || preIfcCap.endorsementReason || capabilityFlow.reason || vmOrSandboxGate?.reason) {
+              pendingAction.summary = (progentRequiresReauth ? progentVerdict.reason : (preIfcCap.declassificationReason || preIfcCap.endorsementReason || capabilityFlow.reason || vmOrSandboxGate.reason)).slice(0, 220);
             }
-            waitLayer = capabilityFlow.hasCapabilityVars
-              ? "CaMeL · Sandbox Passkey"
-              : (vmOrSandboxGate?.tainted ? "Cloud VM · Tainted Code Gate" : (lang === "python" ? "WASM · Python" : "Worker · JavaScript"));
-            waitSummary = (capabilityFlow.reason || vmOrSandboxGate?.reason)
-              ? (capabilityFlow.reason || vmOrSandboxGate.reason).slice(0, 120)
+            waitLayer = progentRequiresReauth
+              ? "Progent Guard · Passkey Re-Auth"
+              : preIfcCap.requiresEndorsement
+              ? "Fides IFC · Endorsement Required"
+              : capabilityFlow.hasCapabilityVars
+                ? "CaMeL · Sandbox Passkey"
+                : (vmOrSandboxGate?.tainted ? "Cloud VM · Tainted Code Gate" : (lang === "python" ? "WASM · Python" : "Worker · JavaScript"));
+            waitSummary = (progentRequiresReauth ? progentVerdict.reason : (preIfcCap.declassificationReason || preIfcCap.endorsementReason || capabilityFlow.reason || vmOrSandboxGate?.reason))
+              ? (progentRequiresReauth ? progentVerdict.reason : (preIfcCap.declassificationReason || preIfcCap.endorsementReason || capabilityFlow.reason || vmOrSandboxGate.reason)).slice(0, 120)
               : `Running ${lang === "python" ? "Python (WASM)" : "JS (Worker)"} in browser sandbox...`;
+          } else {
+            const pReasonText = String(progentVerdict.reason || `Progent Privilege Re-Auth: "${fc.name}" is outside initial scope.`);
+            pendingAction = {
+              approvalId,
+              callId,
+              kind: "progent_reauth",
+              category: "progent_reauth",
+              serverId: entry?.connectorRow?.id || "progent-guard",
+              serverName: entry?.connectorRow?.name || "Progent Privilege Control",
+              toolName: fc.name,
+              rawToolName: entry?.tool?.name || fc.name,
+              args: fc.args || {},
+              requiresInput: true,
+              requiresPasskey: true,
+              progentReauth: true,
+              progentViolation: progentVerdict.violationKind || "",
+              progentMatchedRule: progentVerdict.matchedRule || "",
+              progentPolicyDigest: toolCtx?.progentPolicy?.policyDigestSha256 || "",
+              progentReason: pReasonText,
+              summary: pReasonText.slice(0, 220),
+              jobId,
+              runtime: "worker",
+            };
+            waitLayer = "Progent Guard · Passkey Re-Auth";
+            waitSummary = pReasonText.slice(0, 120);
           }
 
-          const standing = !isVm
+          if (progentRequiresReauth && pendingAction) {
+            pendingAction.progentReauth = true;
+            pendingAction.progentViolation = progentVerdict.violationKind || "";
+            pendingAction.progentMatchedRule = progentVerdict.matchedRule || "";
+            pendingAction.progentPolicyDigest = toolCtx?.progentPolicy?.policyDigestSha256 || "";
+            pendingAction.progentReason = progentVerdict.reason || pendingAction.summary || "";
+            pendingAction.requiresPasskey = true;
+            pendingAction.requiresInput = true;
+            waitLayer = "Progent Guard · Passkey Re-Auth";
+            waitSummary = String(progentVerdict.reason || waitSummary || "").slice(0, 120);
+          }
+
+          const standing = (!isVm && !isIfcExtraGate && !progentRequiresReauth)
             ? this.evaluateStandingRuleForTool({
                 toolName: fc.name,
                 args: fc.args || {},
@@ -10792,16 +11349,21 @@ export class WorkspaceDO {
           }
           const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
             accessLevel: (isMcpWrite || isWsWrite || isWebWrite || isWebCredential) ? "write" : "read",
+            rawToolName: ruleMeta.rawToolName,
+            description: ruleMeta.description || "",
             tainted: effectiveTurnTainted,
             taintedReasons: turnTaintedReasons,
             workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
             dlpWarning: Boolean(preDlp.requiresConsent),
             taintedFileExecution: Boolean(vmOrSandboxGate?.taintedFileExecution),
             capabilityFlow,
+            ifcState: toolCtx?.ifcState || null,
           });
           if (
             !isWebCredential &&
             !isVm &&
+            !isIfcExtraGate &&
+            !progentRequiresReauth &&
             standing.decision === "auto_approve" &&
             !capabilityFlow.bypassStandingRule &&
             !preDlp.requiresConsent &&
@@ -10809,6 +11371,8 @@ export class WorkspaceDO {
             !vmOrSandboxGate?.requireHitl &&
             !capCheck.requiresStrictReview &&
             !capCheck.requiresPasskey &&
+            !capCheck.requiresEndorsement &&
+            !capCheck.requiresDeclassification &&
             !preFinGuard?.requiresPasskey &&
             preFinGuard?.decision !== "require_scoped_passkey_hitl"
           ) {
@@ -10831,7 +11395,7 @@ export class WorkspaceDO {
                 dlpFindings: preDlp.findings,
               };
             }
-            const canPromote = Boolean(standing?.promotionEligible !== false) && !standing?.hardBlocked && !preDlp.requiresConsent && !capCheck.requiresStrictReview && !capabilityFlow.hasCapabilityVars;
+            const canPromote = Boolean(standing?.promotionEligible !== false) && !standing?.hardBlocked && !preDlp.requiresConsent && !capCheck.requiresStrictReview && !progentRequiresReauth && !capabilityFlow.hasCapabilityVars;
             pendingAction = {
               ...pendingAction,
               promotionEligible: canPromote,
@@ -10847,9 +11411,10 @@ export class WorkspaceDO {
               fc.name,
               fc.args || {},
               {
-                accessLevel: isMcpWrite ? "write" : "write",
+                accessLevel: (isMcpWrite || isWsWrite || isWebWrite || isWebCredential || isVm || isSandbox) ? "write" : "read",
                 rawToolName: ruleMeta.rawToolName,
                 description: ruleMeta.description || "",
+                connectorUrl: entry?.connectorRow?.endpoint || "",
                 taintedFileExecution: Boolean(vmOrSandboxGate?.taintedFileExecution),
                 capabilityFlow,
               },
@@ -10899,6 +11464,8 @@ export class WorkspaceDO {
                 allowedConnectors: scopedTools.scope,
                 taintedReasons: turnTaintedReasons,
                 capabilityVars: toolCtx.capabilityVars,
+                ifcState: toolCtx.ifcState,
+                progentPolicy: toolCtx.progentPolicy,
                 citedSources: toolCtx.citedSources,
                 recentCallSignatures: (batchRepeatDetector || repeatDetector).getHistory(),
                 loopContents: batchContents,
@@ -10988,8 +11555,9 @@ export class WorkspaceDO {
               capabilityVars: toolCtx?.capabilityVars || {},
               accessLevel: "write",
               targetPath: String(rawVmArgs?.path || ""),
+              ifcState: toolCtx?.ifcState || null,
             });
-            const resolvedVm = (vmExecCapFlow.decision === "block" || (vmExecCapFlow.decision === "require_hitl" && !(isFirstResumed && firstDecision?.approved)))
+            const resolvedVm = (vmExecCapFlow.decision === "block" || ((vmExecCapFlow.decision === "require_hitl" || vmExecCapFlow.requiresEndorsement || vmExecCapFlow.requiresDeclassification) && !(isFirstResumed && firstDecision?.approved)))
               ? { ok: false, error: vmExecCapFlow.reason || `Blocked "${fc.name}" by CaMeL capability gate.`, dlpBlocked: true }
               : await resolveCapabilityHandlesInArgs({
                   toolName: fc.name,
@@ -11104,10 +11672,11 @@ export class WorkspaceDO {
               args: rawSandboxArgs,
               capabilityVars: toolCtx?.capabilityVars || {},
               accessLevel: "write",
+              ifcState: toolCtx?.ifcState || null,
             });
             const resolvedSb = (inlineClientDecision && inlineClientDecision.sandboxResult)
               ? { ok: true, resolvedArgs: rawSandboxArgs }
-              : (sbCapFlow.decision === "block" || (sbCapFlow.decision === "require_hitl" && !inlineClientDecision?.approved))
+              : (sbCapFlow.decision === "block" || ((sbCapFlow.decision === "require_hitl" || sbCapFlow.requiresEndorsement || sbCapFlow.requiresDeclassification) && !inlineClientDecision?.approved))
               ? { ok: false, error: sbCapFlow.reason || `Blocked "${fc.name}" by CaMeL script sink gate.`, dlpBlocked: true }
               : await resolveCapabilityHandlesInArgs({
                   toolName: fc.name,
@@ -11260,6 +11829,154 @@ export class WorkspaceDO {
               },
             };
           }
+        } else if (fc.name === "declassify_run_artifact") {
+          const callId = fc.id || makeUid("tc");
+          const sourceArtifactId = String(fc.args?.artifactId || "").trim();
+          const requestedSummary = String(fc.args?.summary || "").trim();
+          const targetConf = String(fc.args?.targetConfidentiality || "external_connector").trim();
+          const reasonText = String(fc.args?.reason || "Redacted safe summary declassification").trim().slice(0, 220);
+
+          let sourceText = "";
+          let sourceConf = toolCtx.ifcState?.ambientLabel?.confidentiality || "private_workspace";
+          let sourceInteg = toolCtx.ifcState?.ambientLabel?.integrity || "trusted_internal";
+          if (sourceArtifactId) {
+            const ephText = await this.resolveWorkerCapabilityArtifactText(sourceArtifactId, toolCtx);
+            if (ephText) sourceText = ephText;
+            const artRes = this.getRunArtifact(sourceArtifactId, {
+              runId: activeRunId,
+              offsetChars: 0,
+              maxChars: 24_000,
+            });
+            if (artRes?.ok) {
+              if (!sourceText && artRes.content) sourceText = artRes.content;
+              sourceConf = artRes.confidentiality || sourceConf;
+              sourceInteg = artRes.integrity || sourceInteg;
+            }
+          }
+          const textToRedact = requestedSummary || sourceText;
+          if (!textToRedact) {
+            const errRes = { ok: false, error: "Provide summary text or a valid artifactId to declassify." };
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: fc.args || {},
+              status: "error",
+              summary: errRes.error,
+              layerLabel: "Fides IFC · Declassify",
+              durationMs: 1,
+              addedCiteKeys: [],
+            });
+            outPart = {
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: errRes },
+              },
+            };
+          } else {
+            const knownSecrets = this.collectKnownWorkerSecrets();
+            const redacted = redactTextForSafeDeclassification(textToRedact, {
+              knownSecrets,
+              redactPii: true,
+              maxSummaryChars: 2400,
+            });
+            if (!redacted.ok) {
+              const blockErr = {
+                ok: false,
+                blocked: true,
+                error: redacted.dlpReason || "Declassification blocked due to residual sensitive credentials.",
+                redactedCategories: redacted.redactedCategories || [],
+              };
+              upsertToolRecord({
+                id: callId,
+                name: fc.name,
+                args: fc.args || {},
+                status: "error",
+                summary: blockErr.error.slice(0, 120),
+                layerLabel: "Fides IFC · Declassify Blocked",
+                durationMs: 1,
+                addedCiteKeys: [],
+              });
+              outPart = {
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { result: blockErr },
+                },
+              };
+            } else {
+              const derivedId = `artdecl_${makeUid("d").replace(/[^a-zA-Z0-9_-]/g, "")}`.slice(0, 64);
+              const declRec = buildIfcDeclassificationRecord({
+                sourceArtifactId,
+                derivedArtifactId: derivedId,
+                fromConfidentiality: sourceConf,
+                toConfidentiality: targetConf,
+                preservedIntegrity: sourceInteg,
+                scope: "safe_summary_context",
+                authorizedBy: "dlp_redactor",
+                jobId,
+                runId: activeRunId,
+                reason: reasonText,
+                redactionsCount: redacted.redactionsCount || 0,
+              });
+              if (toolCtx.ephemeralArtifacts instanceof Map) {
+                toolCtx.ephemeralArtifacts.set(derivedId, redacted.safeSummary);
+              }
+              try {
+                await this.saveRunArtifact({
+                  artifactId: derivedId,
+                  runId: activeRunId,
+                  toolName: "declassify_run_artifact",
+                  content: redacted.safeSummary,
+                  confidentiality: declRec.toConfidentiality,
+                  integrity: declRec.preservedIntegrity,
+                  ifcMeta: {
+                    declassificationId: declRec.declassificationId,
+                    sourceArtifactId,
+                    declassifiedFrom: sourceConf,
+                    redactionsCount: redacted.redactionsCount || 0,
+                    redactedCategories: redacted.redactedCategories || [],
+                  },
+                });
+              } catch {}
+              toolCtx.ifcState = addIfcDeclassificationToState(toolCtx.ifcState, declRec);
+              this.appendDurableRunStep(activeRunId, {
+                round: curRound,
+                kind: "ifc_declassify",
+                toolName: fc.name,
+                status: "done",
+                summary: `Declassified ${derivedId} -> ${declRec.toConfidentiality} (${redacted.redactionsCount || 0} redaction(s))`,
+              });
+              upsertToolRecord({
+                id: callId,
+                name: fc.name,
+                args: fc.args || {},
+                status: "done",
+                summary: `Declassified ${derivedId} (${redacted.redactionsCount || 0} redacted) -> ${declRec.toConfidentiality}`,
+                layerLabel: "Fides IFC · Declassified",
+                durationMs: 2,
+                addedCiteKeys: [],
+              });
+              outPart = {
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: {
+                    result: {
+                      ok: true,
+                      derivedArtifactId: derivedId,
+                      declassificationId: declRec.declassificationId,
+                      confidentiality: declRec.toConfidentiality,
+                      integrity: declRec.preservedIntegrity,
+                      redactionsCount: redacted.redactionsCount || 0,
+                      redactedCategories: redacted.redactedCategories || [],
+                      safeSummary: redacted.safeSummary,
+                    },
+                  },
+                },
+              };
+            }
+          }
         } else if (fc.name === MCP_DISCOVER_TOOL_NAME && enableTools !== false && threadRole !== "side") {
           const callId = fc.id || makeUid("tc");
           const dt0 = Date.now();
@@ -11384,6 +12101,8 @@ export class WorkspaceDO {
             citedSources: toolCtx.citedSources,
             taintedReasons: turnTaintedReasons,
             capabilityVars: toolCtx.capabilityVars,
+            ifcState: toolCtx.ifcState,
+            progentPolicy: toolCtx.progentPolicy,
             recentCallSignatures: (batchRepeatDetector || repeatDetector).getHistory(),
             sandboxMode: normalizedSandboxMode,
             sandboxAutoRun: Boolean(sandboxAutoRun),
@@ -11631,6 +12350,8 @@ export class WorkspaceDO {
           citedSources: toolCtx.citedSources,
           taintedReasons: turnTaintedReasons,
           capabilityVars: toolCtx.capabilityVars,
+          ifcState: toolCtx.ifcState,
+          progentPolicy: toolCtx.progentPolicy,
           toolCalls: [...records],
           traceSteps: traceSeq.checkpoint().toArray(),
           addedSources: [...sources],
@@ -11652,6 +12373,7 @@ export class WorkspaceDO {
             partialText: gatheredText,
             compactionSummary: latestCompactionSummary,
             checkpoint: cp,
+            progentPolicy: toolCtx.progentPolicy,
             toolCalls: records,
             addedSources: sources,
             taintedReasons: turnTaintedReasons,
@@ -11689,6 +12411,8 @@ export class WorkspaceDO {
           citedSources: toolCtx.citedSources,
           taintedReasons: turnTaintedReasons,
           capabilityVars: toolCtx.capabilityVars,
+          ifcState: toolCtx.ifcState,
+          progentPolicy: toolCtx.progentPolicy,
           toolCalls: [...records],
           traceSteps: traceSeq.checkpoint().toArray(),
           addedSources: [...sources],
@@ -11731,6 +12455,8 @@ export class WorkspaceDO {
           allowedConnectors: scopedTools.scope,
           taintedReasons: turnTaintedReasons,
           capabilityVars: toolCtx.capabilityVars,
+          ifcState: toolCtx.ifcState,
+          progentPolicy: toolCtx.progentPolicy,
           citedSources: toolCtx.citedSources,
           recentCallSignatures: info.recentCallSignatures,
         };
@@ -11742,6 +12468,7 @@ export class WorkspaceDO {
             fallbackFrom: meta.fallbackFrom || "",
             compactionSummary: latestCompactionSummary,
             checkpoint: cp,
+            progentPolicy: toolCtx.progentPolicy,
             pausedSlice: nextSliceState,
           });
         });
@@ -11908,6 +12635,15 @@ export class WorkspaceDO {
     const maxRounds = clampMaxRunSteps(body.maxRounds ?? (isAutonomous ? 16 : 12));
     const sliceRounds = clampSliceRounds(body.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS);
     const sandboxMode = isAutonomous ? "cloud_vm" : normalizeSandboxMode(body.sandboxMode);
+    const initialBgProgent = body.progentPolicy && typeof body.progentPolicy === "object"
+      ? normalizeProgentPolicy(body.progentPolicy, `run-${jobId}`)
+      : deriveInitialProgentPolicy({
+          runId: `run-${jobId}`,
+          userIntentText: lastUserIntent,
+          initialPolicy: body.progentPolicy || null,
+          allowedConnectors,
+          onViolation: body.progentOnViolation || "",
+        });
     const runId = this.ensureDurableRunForJob({
       jobId,
       threadId,
@@ -11917,6 +12653,7 @@ export class WorkspaceDO {
       requestedLevel,
       maxSteps: maxRounds,
       sliceRounds,
+      progentPolicy: initialBgProgent,
     });
 
     if (enableTools || scopedInit.allDeclarations.length > 0) {
@@ -11950,6 +12687,7 @@ export class WorkspaceDO {
           enableTools,
           allowedConnectors: scopedInit.scope,
           taintedReasons: [],
+          progentPolicy: initialBgProgent,
           citedSources: initialSources.map((s) => ({ ...s })),
           recentCallSignatures: [],
           domainPackId: activePack.id,
@@ -13360,11 +14098,17 @@ export class WorkspaceDO {
         pendingToolObj?.category === "credential_injection" ||
         pausedState.pendingCall?.name === "browser_request_credential_fill"
       );
+      const requiresEndorsement = Boolean(pendingToolObj?.requiresEndorsement);
+      const requiresDeclassification = Boolean(pendingToolObj?.requiresDeclassification);
+      const requiresProgentReauth = Boolean(pendingToolObj?.progentReauth);
       const workspaceTaintNow = this.getWorkspaceTaintStatusSync("default");
       const requiresPasskey = Boolean(
         pendingToolObj?.requiresPasskey ||
         pendingToolObj?.hardBlocked ||
         pendingToolObj?.tainted ||
+        requiresEndorsement ||
+        requiresDeclassification ||
+        requiresProgentReauth ||
         pendingToolObj?.paymentIntent ||
         isCredentialPause ||
         workspaceTaintNow?.workspaceTainted
@@ -13421,13 +14165,93 @@ export class WorkspaceDO {
       const ctrl = new AbortController();
       this.activeJobControllers.set(jobId, ctrl);
       const resumeRunId = pausedState.runId || `run-${jobId}`;
+      const approved = Boolean(body.approved);
+      let ifcEndorsement = null;
+      let ifcDeclassification = null;
+      let nextWorkerIfc = normalizeRunIfcState(pausedState.ifcState || null);
+      if (approved && (requiresEndorsement || requiresDeclassification)) {
+        const targetTool = String(pausedState.pendingCall?.name || pendingToolObj?.toolName || pendingToolObj?.rawToolName || "");
+        const refArtifacts = Array.isArray(pendingToolObj?.referencedArtifactIds) ? pendingToolObj.referencedArtifactIds : [];
+        const refVars = Array.isArray(pendingToolObj?.varHandles) ? pendingToolObj.varHandles : [];
+        const refDigests = Array.isArray(pendingToolObj?.varDigests) ? pendingToolObj.varDigests : [];
+        const argDigest = String(pendingToolObj?.argDigestSha256 || "").toLowerCase();
+        const inputLbl = pendingToolObj?.ifcInputLabel || pendingToolObj?.ifcLabel || {};
+        const sinkPol = pendingToolObj?.ifcSinkPolicy || {};
+        if (requiresEndorsement) {
+          ifcEndorsement = buildIfcEndorsementRecord({
+            targetKind: refArtifacts.length ? "artifact" : refVars.length ? "capability_var" : "tool_scope",
+            artifactId: refArtifacts[0] || "",
+            varId: refVars[0] || "",
+            sourceDigestSha256: refDigests[0] || "",
+            fromIntegrity: inputLbl.integrity || "untrusted_raw",
+            toIntegrity: sinkPol.requiredIntegrity || "endorsed_verified",
+            toolName: targetTool,
+            argDigestSha256: argDigest,
+            authorizedBy: pushToken ? "push_hitl" : "passkey_hitl",
+            approvalId: expectedApprovalId,
+            jobId,
+            runId: resumeRunId,
+            reason: pendingToolObj?.endorsementReason || `Endorsed flow for ${targetTool}`,
+          });
+          nextWorkerIfc = addIfcEndorsementToState(nextWorkerIfc, ifcEndorsement);
+          if (refArtifacts[0]) {
+            try {
+              this.updateRunArtifactIfcLabel(refArtifacts[0], {
+                integrity: ifcEndorsement.toIntegrity,
+                ifcMetaPatch: { endorsementId: ifcEndorsement.endorsementId },
+              });
+            } catch {}
+          }
+        }
+        if (requiresDeclassification) {
+          ifcDeclassification = buildIfcDeclassificationRecord({
+            sourceArtifactId: refArtifacts[0] || "",
+            sourceDigestSha256: refDigests[0] || "",
+            fromConfidentiality: inputLbl.confidentiality || "private_workspace",
+            toConfidentiality: sinkPol.maxConfidentiality || "external_connector",
+            preservedIntegrity: inputLbl.integrity || "trusted_internal",
+            toolName: targetTool,
+            argDigestSha256: argDigest,
+            scope: "flow_or_summary",
+            authorizedBy: pushToken ? "push_hitl" : "passkey_hitl",
+            approvalId: expectedApprovalId,
+            jobId,
+            runId: resumeRunId,
+            reason: pendingToolObj?.declassificationReason || `Declassified flow for ${targetTool}`,
+          });
+          nextWorkerIfc = addIfcDeclassificationToState(nextWorkerIfc, ifcDeclassification);
+        }
+      }
+      let widenedWorkerProgent = pausedState.progentPolicy || null;
+      if (approved && requiresProgentReauth) {
+        const targetTool = String(pausedState.pendingCall?.name || pendingToolObj?.toolName || pendingToolObj?.rawToolName || "");
+        const targetArgs = (body.args && typeof body.args === "object" && !Array.isArray(body.args))
+          ? body.args
+          : (pausedState.pendingCall?.args || pendingToolObj?.args || {});
+        const wRes = this.widenDurableRunProgentPolicyWithAuth(resumeRunId, {
+          toolName: targetTool,
+          args: targetArgs,
+          violationKind: String(pendingToolObj?.progentViolation || ""),
+          authorization: {
+            approvalId: expectedApprovalId,
+            authorizedBy: pushToken ? "push_hitl" : "passkey_hitl",
+          },
+          reason: `Passkey re-authorization for ${targetTool}`,
+          argDigestSha256: String(pendingToolObj?.argDigestSha256 || ""),
+          round: Number(pausedState.round || 0),
+        });
+        if (wRes?.ok && wRes.policy) {
+          widenedWorkerProgent = wRes.policy;
+          pausedState.progentPolicy = wRes.policy;
+        }
+      }
       if (this.getDurableRun(resumeRunId, { includeSteps: false })) {
         this.appendDurableRunStep(resumeRunId, {
           round: Number(pausedState.round || 0),
           kind: "approval",
           toolName: pausedState.pendingCall?.name || "approval",
-          status: body.approved ? "done" : "denied",
-          summary: body.approved ? "Approved by user; resuming run" : "Denied by user; resuming run",
+          status: approved ? "done" : "denied",
+          summary: approved ? "Approved by user; resuming run" : "Denied by user; resuming run",
         });
         this.updateDurableRun(resumeRunId, "running", { pausedSlice: "" });
       }
@@ -13458,8 +14282,13 @@ export class WorkspaceDO {
         pendingCall: pausedState.pendingCall,
         completedResponseParts: pausedState.completedResponseParts || [],
         forceDecision: {
-          approved: Boolean(body.approved),
-          credentialAuthorized: Boolean(isCredentialPause && body.approved),
+          approved,
+          approvalId: expectedApprovalId,
+          ifcEndorsement,
+          ifcDeclassification,
+          progentAuthorized: Boolean(approved && requiresProgentReauth),
+          progentPolicy: widenedWorkerProgent,
+          credentialAuthorized: Boolean(isCredentialPause && approved),
           entryId: String(body.entryId || body.args?.entryId || pausedState.pendingCall?.args?.entryId || ""),
           args: body.args,
           sandboxResult: body.sandboxResult,
@@ -13470,6 +14299,8 @@ export class WorkspaceDO {
         allowedConnectors: pausedState.allowedConnectors || [],
         taintedReasons: pausedState.taintedReasons || [],
         capabilityVars: pausedState.capabilityVars || {},
+        ifcState: nextWorkerIfc,
+        progentPolicy: widenedWorkerProgent,
         citedSources: pausedState.citedSources || null,
         recentCallSignatures: Array.isArray(pausedState.recentCallSignatures) ? pausedState.recentCallSignatures : [],
         domainPackId: pausedState.domainPackId || "",
@@ -15239,6 +16070,57 @@ export class WorkspaceDO {
       await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
       await this.scheduleNextAlarm().catch(() => {});
       return jsonRes({ ok: true, run: cancelled });
+    }
+
+    const runPolicyNarrowMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})\/policy\/narrow$/);
+    if (runPolicyNarrowMatch && request.method === "POST") {
+      const runId = runPolicyNarrowMatch[1];
+      if (!VALID_RUN_ID_RE.test(runId)) return jsonRes({ error: "Invalid runId" }, 400);
+      const run = this.getDurableRun(runId, { includeSteps: false });
+      if (!run) return jsonRes({ error: "Run not found" }, 404);
+      const body = await request.json().catch(() => ({}));
+      if (body.widen === true || body.approveWiden === true || body.allowWiden === true) {
+        return jsonRes({
+          ok: false,
+          widenedAttempted: true,
+          error: "Progent policies can only be monotonically narrowed via /policy/narrow. Widening requires Passkey re-authorization.",
+        }, 409);
+      }
+      const delta = body.delta && typeof body.delta === "object" ? body.delta : body;
+      const reason = String(body.reason || "Edge HTTP API monotonic confinement").slice(0, 220);
+      const out = this.narrowDurableRunProgentPolicy(runId, delta, {
+        actor: "user_api",
+        reason,
+        round: run.currentRound || 0,
+      });
+      if (!out?.ok) {
+        return jsonRes({
+          ok: false,
+          widenedAttempted: Boolean(out?.widenedAttempted),
+          rejectedWidenings: out?.rejectedWidenings || [],
+          error: out?.error || "Unable to narrow Progent policy.",
+          policy: out?.policy || run.progentPolicy || null,
+        }, out?.widenedAttempted ? 409 : 400);
+      }
+      return jsonRes({
+        ok: true,
+        runId,
+        policy: out.policy,
+        run: out.run,
+      });
+    }
+
+    const runPolicyGetMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})\/policy$/);
+    if (runPolicyGetMatch && request.method === "GET") {
+      const runId = runPolicyGetMatch[1];
+      if (!VALID_RUN_ID_RE.test(runId)) return jsonRes({ error: "Invalid runId" }, 400);
+      const run = this.getDurableRun(runId, { includeSteps: false });
+      if (!run) return jsonRes({ error: "Run not found" }, 404);
+      return jsonRes({
+        ok: true,
+        runId,
+        policy: run.progentPolicy || normalizeProgentPolicy({ runId }, runId),
+      });
     }
 
     const runGetMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})$/);

@@ -12,6 +12,12 @@
 
 import { canonicalizeJson, sha256HexAsync } from './structural-policy-core.mjs';
 import { inspectOutboundPayloadDlp, scanAndSanitizeInboundContent, scrubSecretsFromText } from './security-core.mjs';
+import {
+  evaluateIfcToolFlow,
+  IFC_CONFIDENTIALITY_LEVELS,
+  IFC_INTEGRITY_LEVELS,
+  normalizeConfidentiality,
+} from './fides-ifc-core.mjs';
 
 export const QUARANTINED_EXTRACTOR_MODEL = 'gemini-3.5-flash-lite';
 export const PRIVILEGED_PLANNER_MODEL = 'gemini-4-hydrogen';
@@ -153,14 +159,18 @@ export function normalizeCapabilityVarRecord(rec = null) {
   const sourceKind = CAPABILITY_SOURCE_KINDS.includes(String(rec.sourceKind || ''))
     ? String(rec.sourceKind)
     : 'web';
-  const integrity =
-    rec.integrity === CAPABILITY_INTEGRITY_LEVELS.STRUCTURED
-      ? CAPABILITY_INTEGRITY_LEVELS.STRUCTURED
-      : CAPABILITY_INTEGRITY_LEVELS.UNTRUSTED_RAW;
+  const rawIntegrity = String(rec.integrity || '').trim().toLowerCase();
+  const integrity = IFC_INTEGRITY_LEVELS.includes(rawIntegrity)
+    ? rawIntegrity
+    : CAPABILITY_INTEGRITY_LEVELS.UNTRUSTED_RAW;
   const sig = rec.injectionSignal && typeof rec.injectionSignal === 'object' ? rec.injectionSignal : {};
   const reasons = Array.isArray(sig.reasons)
     ? Array.from(new Set(sig.reasons.map(r => clampStr(r, 160)).filter(Boolean))).slice(0, 12)
     : [];
+  const defaultConf = sourceKind === 'web' ? 'public' : sourceKind === 'mcp' ? 'external_connector' : 'private_workspace';
+  const confidentiality = IFC_CONFIDENTIALITY_LEVELS.includes(String(rec.confidentiality || '').trim().toLowerCase())
+    ? normalizeConfidentiality(rec.confidentiality, defaultConf)
+    : defaultConf;
 
   return {
     varId,
@@ -168,7 +178,7 @@ export function normalizeCapabilityVarRecord(rec = null) {
     sourceTool: clampStr(rec.sourceTool, 120),
     sourceOrigin: clampStr(rec.sourceOrigin, 280),
     integrity,
-    confidentiality: clampStr(rec.confidentiality || (sourceKind === 'web' ? 'public' : sourceKind === 'mcp' ? 'external_connector' : 'private_workspace'), 40),
+    confidentiality,
     allowedSinks: Array.isArray(rec.allowedSinks) ? rec.allowedSinks.slice(0, 12).map(s => clampStr(s, 48)).filter(Boolean) : [],
     restrictedSinks: Array.isArray(rec.restrictedSinks) ? rec.restrictedSinks.slice(0, 12).map(s => clampStr(s, 48)).filter(Boolean) : [],
     injectionSignal: {
@@ -637,6 +647,10 @@ export function buildQuarantinedVariableEnvelope({
     varHandle: cleanVar.varId,
     integrity: cleanVar.integrity,
     confidentiality: cleanVar.confidentiality,
+    ifcLabel: {
+      confidentiality: cleanVar.confidentiality,
+      integrity: cleanVar.integrity,
+    },
     sourceKind: cleanVar.sourceKind,
     sourceOrigin: cleanVar.sourceOrigin,
     quarantined: true,
@@ -761,6 +775,7 @@ export function evaluateCapabilityDataFlow({
   capabilityVars = {},
   accessLevel = '',
   targetPath = '',
+  ifcState = null,
 } = {}) {
   const cleanTool = String(toolName || '').trim();
   const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
@@ -962,27 +977,65 @@ export function evaluateCapabilityDataFlow({
     };
   }
 
+  const isTrueExternalMutation =
+    cleanTool === 'ws_gmail_send_draft' ||
+    cleanTool === 'ws_gmail_create_draft' ||
+    cleanTool === 'web_interactive_step' ||
+    cleanTool === 'browser_request_credential_fill' ||
+    (cleanTool.startsWith('mcp__') && String(accessLevel || '').toLowerCase() === 'write');
+  const ifcEffects = [];
+  if (cleanTool === 'vm_exec' || cleanTool === 'bash' || cleanTool.startsWith('wasm_') || cleanTool === 'sandbox_run_python') ifcEffects.push('process_exec');
+  if (isTrueExternalMutation) ifcEffects.push('external_mutation');
+  if (cleanTool === 'ws_gmail_send_draft' || cleanTool === 'ws_gmail_create_draft' || cleanTool === 'web_interactive_step' || cleanTool === 'web_browse_extract' || cleanTool.startsWith('mcp__')) {
+    ifcEffects.push('net_egress');
+  }
+  if (cleanTool === 'ws_drive_save_note' || cleanTool === 'ws_calendar_create_event' || cleanTool === 'ws_tasks_upsert') {
+    ifcEffects.push('workspace_write', 'net_egress');
+  }
+  const fidesCheck = evaluateIfcToolFlow({
+    toolName: cleanTool,
+    args: safeArgs,
+    effectClasses: ifcEffects,
+    resolvedVarTags,
+    ifcState,
+  });
+
   // Safe external data sinks (e.g., ws_drive_save_note content, ws_gmail body, web_interactive_step value)
-  // Flow proceeds under HITL card (standing rules bypassed) with provenance attached
+  // Flow proceeds under HITL card (standing rules bypassed) with provenance + Fides IFC labels attached
+  const needsHitl = Boolean(isExternalMutation || fidesCheck.requiresEndorsement || fidesCheck.requiresDeclassification);
+  const needsPasskey = Boolean(anyMaliciousSignal || anyUntrustedRaw || fidesCheck.requiresEndorsement || fidesCheck.requiresDeclassification);
+  const reasons = [];
+  if (fidesCheck.requiresDeclassification) reasons.push(fidesCheck.declassificationReason);
+  if (fidesCheck.requiresEndorsement) reasons.push(fidesCheck.endorsementReason);
+  if (reasons.length === 0 && isExternalMutation) {
+    reasons.push(`Explicit approval required for ${cleanTool} carrying untrusted data handle ${handles.join(', ')}.`);
+  }
+
   return {
     hasCapabilityVars: true,
-    decision: isExternalMutation ? 'require_hitl' : 'allow',
-    requireHitl: isExternalMutation,
-    requiresPasskey: Boolean(anyMaliciousSignal || anyUntrustedRaw),
+    decision: needsHitl ? 'require_hitl' : 'allow',
+    requireHitl: needsHitl,
+    requiresPasskey: needsPasskey,
     bypassStandingRule: true,
-    tainted: Boolean(anyMaliciousSignal || anyUntrustedRaw),
+    tainted: Boolean(anyMaliciousSignal || anyUntrustedRaw || fidesCheck.requiresEndorsement),
     forceOffline: true,
     markWrittenFileTainted: false,
-    policy: 'camel_data_sink_provenance',
-    reason: isExternalMutation
-      ? `Explicit approval required for ${cleanTool} carrying untrusted data handle ${handles.join(', ')}.`
-      : '',
+    policy: fidesCheck.requiresDeclassification
+      ? 'fides_declassification_required'
+      : fidesCheck.requiresEndorsement
+      ? 'fides_endorsement_required'
+      : 'camel_data_sink_provenance',
+    reason: reasons.join(' '),
     handles,
     unknownHandles: [],
     resolvedVarTags,
     varDigests,
     provenanceList,
     sinkClassifications,
+    ifcLabel: fidesCheck.ifcLabel,
+    ifcDecision: fidesCheck.ifcDecision,
+    requiresEndorsement: fidesCheck.requiresEndorsement,
+    requiresDeclassification: fidesCheck.requiresDeclassification,
   };
 }
 

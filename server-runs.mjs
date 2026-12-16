@@ -27,6 +27,16 @@ import {
   selectRunnableQueueCandidates,
 } from './web/lib/run-state-core.mjs';
 import { sanitizeCheckpointTokens } from './web/lib/agent-runtime-core.mjs';
+import {
+  classifySourceIfcLabel,
+  normalizeConfidentiality,
+  normalizeIntegrity,
+} from './web/lib/fides-ifc-core.mjs';
+import {
+  narrowProgentPolicy,
+  normalizeProgentPolicy,
+  widenProgentPolicyWithAuthorization,
+} from './web/lib/progent-policy-core.mjs';
 import { convertQuestionPlaceholdersToDollar } from './server-postgres.mjs';
 
 const VALID_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
@@ -105,6 +115,7 @@ export function createAgentRunStore({
       compaction_summary TEXT NOT NULL DEFAULT '',
       checkpoint_json TEXT NOT NULL DEFAULT '',
       queued_payload_json TEXT NOT NULL DEFAULT '',
+      progent_policy_json TEXT NOT NULL DEFAULT '',
       queue_seq INTEGER NOT NULL DEFAULT 0,
       heartbeat_ms INTEGER NOT NULL DEFAULT 0,
       error TEXT NOT NULL DEFAULT '',
@@ -146,6 +157,9 @@ export function createAgentRunStore({
       content TEXT NOT NULL,
       object_key TEXT NOT NULL DEFAULT '',
       byte_length INTEGER NOT NULL DEFAULT 0,
+      confidentiality TEXT NOT NULL DEFAULT 'internal',
+      integrity TEXT NOT NULL DEFAULT 'trusted_internal',
+      ifc_meta_json TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL,
       updated_at_ms INTEGER NOT NULL
     );
@@ -177,6 +191,7 @@ export function createAgentRunStore({
     ['compaction_summary', "TEXT NOT NULL DEFAULT ''"],
     ['checkpoint_json', "TEXT NOT NULL DEFAULT ''"],
     ['queued_payload_json', "TEXT NOT NULL DEFAULT ''"],
+    ['progent_policy_json', "TEXT NOT NULL DEFAULT ''"],
     ['queue_seq', 'INTEGER NOT NULL DEFAULT 0'],
     ['heartbeat_ms', 'INTEGER NOT NULL DEFAULT 0'],
     ['actor_user_id', "TEXT NOT NULL DEFAULT ''"],
@@ -192,6 +207,9 @@ export function createAgentRunStore({
   for (const [col, def] of [
     ['workspace_id', "TEXT NOT NULL DEFAULT 'default'"],
     ['object_key', "TEXT NOT NULL DEFAULT ''"],
+    ['confidentiality', "TEXT NOT NULL DEFAULT 'internal'"],
+    ['integrity', "TEXT NOT NULL DEFAULT 'trusted_internal'"],
+    ['ifc_meta_json', "TEXT NOT NULL DEFAULT '{}'"],
   ]) {
     if (!artCols.has(col)) {
       sqliteDb.exec(`ALTER TABLE run_artifacts ADD COLUMN ${col} ${def}`);
@@ -304,6 +322,9 @@ export function createAgentRunStore({
         body = '',
         objectKey = '',
         byteLen = 0,
+        confidentiality = 'internal',
+        integrity = 'trusted_internal',
+        ifcMetaJson = '{}',
         iso = '',
         updatedAtMs = 0,
       } = payload;
@@ -318,15 +339,20 @@ export function createAgentRunStore({
       }
       if (hasPg) {
         const pgBody = objectKey ? '' : String(body ?? '');
+        const normConf = normalizeConfidentiality(confidentiality, 'internal');
+        const normInteg = normalizeIntegrity(integrity, 'trusted_internal');
         await pgExec(
-          `INSERT INTO run_artifacts (artifact_id, run_id, workspace_id, tool_name, round, content, object_key, byte_length, created_at, updated_at_ms)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO run_artifacts (artifact_id, run_id, workspace_id, tool_name, round, content, object_key, byte_length, confidentiality, integrity, ifc_meta_json, created_at, updated_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(artifact_id) DO UPDATE SET
              content = excluded.content,
              object_key = excluded.object_key,
              byte_length = excluded.byte_length,
+             confidentiality = excluded.confidentiality,
+             integrity = excluded.integrity,
+             ifc_meta_json = excluded.ifc_meta_json,
              updated_at_ms = excluded.updated_at_ms`,
-          [artifactId, runId, workspaceId, toolName, round, pgBody, objectKey, byteLen, iso, updatedAtMs]
+          [artifactId, runId, workspaceId, toolName, round, pgBody, objectKey, byteLen, normConf, normInteg, String(ifcMetaJson || '{}'), iso, updatedAtMs]
         );
       }
       return;
@@ -526,6 +552,7 @@ export function createAgentRunStore({
       compactionSummary: row.compaction_summary || '',
       checkpoint: safeParseJson(row.checkpoint_json, null),
       queuedPayload: safeParseJson(row.queued_payload_json, null),
+      progentPolicy: safeParseJson(row.progent_policy_json, null),
       queueSeq: Number(row.queue_seq || 0),
       heartbeatMs: Number(row.heartbeat_ms || row.updated_at_ms || 0),
       artifactCount: Number(artifactCount || 0),
@@ -556,9 +583,9 @@ export function createAgentRunStore({
             run_id, job_id, thread_id, workspace_id, actor_user_id, kind, status, sandbox_mode,
             model_used, fallback_from, current_step, max_steps, slice_rounds, current_round,
             text, tool_calls_json, added_sources_json, pending_tool_json,
-            compaction_summary, checkpoint_json, queued_payload_json, queue_seq, heartbeat_ms,
+            compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, queue_seq, heartbeat_ms,
             error, created_at, updated_at, updated_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(run_id) DO UPDATE SET
             job_id = excluded.job_id,
             status = excluded.status,
@@ -573,6 +600,7 @@ export function createAgentRunStore({
             compaction_summary = excluded.compaction_summary,
             checkpoint_json = excluded.checkpoint_json,
             queued_payload_json = excluded.queued_payload_json,
+            progent_policy_json = excluded.progent_policy_json,
             queue_seq = excluded.queue_seq,
             heartbeat_ms = excluded.heartbeat_ms,
             error = excluded.error,
@@ -601,6 +629,7 @@ export function createAgentRunStore({
           row.compaction_summary || '',
           typeof row.checkpoint_json === 'string' ? row.checkpoint_json : JSON.stringify(row.checkpoint_json || ''),
           typeof row.queued_payload_json === 'string' ? row.queued_payload_json : JSON.stringify(row.queued_payload_json || ''),
+          typeof row.progent_policy_json === 'string' ? row.progent_policy_json : JSON.stringify(row.progent_policy_json || ''),
           Number(row.queue_seq || 0),
           Number(row.heartbeat_ms || 0),
           row.error || '',
@@ -768,6 +797,7 @@ export function createAgentRunStore({
     compactionSummary = '',
     cpJson = '',
     queuedJson = '',
+    progentJson = '',
     assignedQueueSeq,
     nowMs,
     iso,
@@ -787,6 +817,7 @@ export function createAgentRunStore({
     String(compactionSummary || '').slice(0, 32_000),
     cpJson,
     queuedJson,
+    progentJson,
     assignedQueueSeq,
     nowMs,
     iso,
@@ -800,11 +831,12 @@ export function createAgentRunStore({
         run_id, job_id, thread_id, workspace_id, actor_user_id, kind, status, sandbox_mode,
         model_used, fallback_from, current_step, max_steps, slice_rounds, current_round,
         text, tool_calls_json, added_sources_json, pending_tool_json,
-        compaction_summary, checkpoint_json, queued_payload_json, queue_seq, heartbeat_ms,
+        compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, queue_seq, heartbeat_ms,
         error, created_at, updated_at, updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, '', ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
       ON CONFLICT(run_id) DO UPDATE SET
         status = excluded.status,
+        progent_policy_json = excluded.progent_policy_json,
         heartbeat_ms = excluded.heartbeat_ms,
         updated_at = excluded.updated_at,
         updated_at_ms = excluded.updated_at_ms`,
@@ -828,6 +860,7 @@ export function createAgentRunStore({
     compactionSummary = '',
     checkpoint = null,
     queuedPayload = null,
+    progentPolicy = null,
   } = {}) => {
     pruneOldRuns();
     const id = isValidAgentRunId(runId)
@@ -842,6 +875,10 @@ export function createAgentRunStore({
     const assignedQueueSeq = cleanStatus === 'queued' ? ++queueSeqCounter : 0;
     const cpJson = checkpoint && typeof checkpoint === 'object' ? JSON.stringify(sanitizeCheckpointTokens(checkpoint)) : '';
     const queuedJson = queuedPayload && typeof queuedPayload === 'object' ? JSON.stringify(sanitizeCheckpointTokens(queuedPayload)) : '';
+    const effectiveProgent = progentPolicy && typeof progentPolicy === 'object'
+      ? normalizeProgentPolicy(progentPolicy, id)
+      : (checkpoint?.progentPolicy ? normalizeProgentPolicy(checkpoint.progentPolicy, id) : null);
+    const progentJson = effectiveProgent ? JSON.stringify(effectiveProgent) : '';
 
     const tuple = buildRunInsertTuple({
       id,
@@ -859,6 +896,7 @@ export function createAgentRunStore({
       compactionSummary,
       cpJson,
       queuedJson,
+      progentJson,
       assignedQueueSeq,
       nowMs,
       iso,
@@ -868,11 +906,12 @@ export function createAgentRunStore({
         run_id, job_id, thread_id, workspace_id, actor_user_id, kind, status, sandbox_mode,
         model_used, fallback_from, current_step, max_steps, slice_rounds, current_round,
         text, tool_calls_json, added_sources_json, pending_tool_json,
-        compaction_summary, checkpoint_json, queued_payload_json, queue_seq, heartbeat_ms,
+        compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, queue_seq, heartbeat_ms,
         error, created_at, updated_at, updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, '', ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
       ON CONFLICT(run_id) DO UPDATE SET
         status = excluded.status,
+        progent_policy_json = excluded.progent_policy_json,
         heartbeat_ms = excluded.heartbeat_ms,
         updated_at = excluded.updated_at,
         updated_at_ms = excluded.updated_at_ms`;
@@ -911,6 +950,10 @@ export function createAgentRunStore({
     }
     const cpJson = opts.checkpoint && typeof opts.checkpoint === 'object' ? JSON.stringify(sanitizeCheckpointTokens(opts.checkpoint)) : '';
     const queuedJson = opts.queuedPayload && typeof opts.queuedPayload === 'object' ? JSON.stringify(sanitizeCheckpointTokens(opts.queuedPayload)) : '';
+    const effectiveProgent = opts.progentPolicy && typeof opts.progentPolicy === 'object'
+      ? normalizeProgentPolicy(opts.progentPolicy, id)
+      : (opts.checkpoint?.progentPolicy ? normalizeProgentPolicy(opts.checkpoint.progentPolicy, id) : null);
+    const progentJson = effectiveProgent ? JSON.stringify(effectiveProgent) : '';
 
     const tuple = buildRunInsertTuple({
       id,
@@ -928,6 +971,7 @@ export function createAgentRunStore({
       compactionSummary: opts.compactionSummary,
       cpJson,
       queuedJson,
+      progentJson,
       assignedQueueSeq,
       nowMs,
       iso,
@@ -1185,6 +1229,9 @@ export function createAgentRunStore({
     const queuedPayloadJson = patch.queuedPayload !== undefined
       ? (patch.queuedPayload ? JSON.stringify(sanitizeCheckpointTokens(patch.queuedPayload)) : '')
       : (typeof row.queued_payload_json === 'string' ? row.queued_payload_json : JSON.stringify(row.queued_payload_json || ''));
+    const progentPolicyJson = patch.progentPolicy !== undefined
+      ? (patch.progentPolicy ? JSON.stringify(normalizeProgentPolicy(patch.progentPolicy, row.run_id)) : '')
+      : (typeof row.progent_policy_json === 'string' ? row.progent_policy_json : JSON.stringify(row.progent_policy_json || ''));
     const heartbeatMs = targetState === 'running' ? nowMs : Number(row.heartbeat_ms || nowMs);
     const error = patch.error !== undefined ? String(patch.error || '').slice(0, 1200) : (row.error || '');
     return {
@@ -1202,6 +1249,7 @@ export function createAgentRunStore({
         compactionSummary,
         checkpointJson,
         queuedPayloadJson,
+        progentPolicyJson,
         heartbeatMs,
         error,
         iso,
@@ -1213,7 +1261,7 @@ export function createAgentRunStore({
   const UPDATE_RUN_SQL = `UPDATE agent_runs
     SET status = ?, model_used = ?, fallback_from = ?, current_round = ?, text = ?, tool_calls_json = ?,
         added_sources_json = ?, pending_tool_json = ?, compaction_summary = ?, checkpoint_json = ?,
-        queued_payload_json = ?, heartbeat_ms = ?, error = ?, updated_at = ?, updated_at_ms = ?
+        queued_payload_json = ?, progent_policy_json = ?, heartbeat_ms = ?, error = ?, updated_at = ?, updated_at_ms = ?
     WHERE run_id = ?`;
 
   const updateRunState = (runId, nextState, patch = {}) => {
@@ -1278,6 +1326,221 @@ export function createAgentRunStore({
       }
     );
     return updated;
+  };
+
+  const UPDATE_PROGENT_POLICY_SQL = 'UPDATE agent_runs SET progent_policy_json = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?';
+
+  const narrowRunProgentPolicy = (runId, delta = {}, { actor = 'system', reason = 'Monotonic confinement update', round = 0 } = {}) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return { ok: false, error: 'Invalid runId.' };
+    let result = null;
+    runSqliteTx(() => {
+      const row = sqliteDb.prepare('SELECT * FROM agent_runs WHERE run_id = ?').get(id);
+      if (!row) {
+        result = { ok: false, error: 'Run not found.' };
+        return;
+      }
+      const existing = safeParseJson(row.progent_policy_json, null);
+      const curPolicy = existing ? normalizeProgentPolicy(existing, id) : normalizeProgentPolicy({ runId: id }, id);
+      const narrowRes = narrowProgentPolicy(curPolicy, delta, {
+        actor,
+        reason,
+        strictRejectWidening: true,
+      });
+      if (!narrowRes.ok) {
+        result = {
+          ok: false,
+          widenedAttempted: true,
+          rejectedWidenings: narrowRes.rejectedWidenings || [],
+          policy: curPolicy,
+          error: narrowRes.error,
+        };
+        return;
+      }
+      const nowMs = nowFn();
+      const iso = new Date(nowMs).toISOString();
+      const json = JSON.stringify(narrowRes.policy);
+      sqliteDb.prepare(UPDATE_PROGENT_POLICY_SQL).run(json, iso, nowMs, id);
+      if (hasPg) {
+        enqueueSyncOutbox('run_progent_update', id, {
+          sql: UPDATE_PROGENT_POLICY_SQL,
+          params: [json, iso, nowMs, id],
+        });
+      }
+      appendStep(id, {
+        round: Number(round || row.current_round || 0),
+        kind: 'progent_narrow',
+        toolName: 'narrow_run_policy',
+        status: 'done',
+        summary: `Progent policy narrowed to rev ${narrowRes.policy.revision}: ${String(reason || '').slice(0, 120)}`,
+        eventType: RUN_EVENT_TYPES.STEP,
+      });
+      appendRunEvent(id, 'progent_policy', {
+        op: 'narrow',
+        revision: narrowRes.policy.revision,
+        policyDigestSha256: narrowRes.policy.policyDigestSha256,
+        actor,
+        reason,
+        runId: id,
+      });
+      result = {
+        ok: true,
+        policy: narrowRes.policy,
+        run: getRun(id),
+      };
+    });
+    if (result?.ok) onAfterCommit(() => scheduleOutboxDrain());
+    return result || { ok: false, error: 'Unable to narrow run policy.' };
+  };
+
+  const narrowRunProgentPolicyAsync = async (runId, delta = {}, opts = {}) => {
+    if (!hasPg) return narrowRunProgentPolicy(runId, delta, opts);
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return { ok: false, error: 'Invalid runId.' };
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
+    if (hasPendingOutboxForEntity(id)) return narrowRunProgentPolicy(id, delta, opts);
+    const rows = await pgQuery('SELECT * FROM agent_runs WHERE run_id = ?', [id]);
+    const row = rows?.[0];
+    if (!row) return { ok: false, error: 'Run not found.' };
+    const existing = safeParseJson(row.progent_policy_json, null);
+    const curPolicy = existing ? normalizeProgentPolicy(existing, id) : normalizeProgentPolicy({ runId: id }, id);
+    const narrowRes = narrowProgentPolicy(curPolicy, delta, {
+      actor: opts.actor || 'system',
+      reason: opts.reason || 'Monotonic confinement update',
+      strictRejectWidening: true,
+    });
+    if (!narrowRes.ok) {
+      return {
+        ok: false,
+        widenedAttempted: true,
+        rejectedWidenings: narrowRes.rejectedWidenings || [],
+        policy: curPolicy,
+        error: narrowRes.error,
+      };
+    }
+    const nowMs = nowFn();
+    const iso = new Date(nowMs).toISOString();
+    const json = JSON.stringify(narrowRes.policy);
+    await pgExec(UPDATE_PROGENT_POLICY_SQL, [json, iso, nowMs, id]);
+    try {
+      if (!hasPendingOutboxForEntity(id)) {
+        sqliteDb.prepare(UPDATE_PROGENT_POLICY_SQL).run(json, iso, nowMs, id);
+      }
+    } catch {}
+    await appendStepAsync(id, {
+      round: Number(opts.round || row.current_round || 0),
+      kind: 'progent_narrow',
+      toolName: 'narrow_run_policy',
+      status: 'done',
+      summary: `Progent policy narrowed to rev ${narrowRes.policy.revision}: ${String(opts.reason || '').slice(0, 120)}`,
+    });
+    await appendRunEventAsync(id, 'progent_policy', {
+      op: 'narrow',
+      revision: narrowRes.policy.revision,
+      policyDigestSha256: narrowRes.policy.policyDigestSha256,
+      actor: opts.actor || 'system',
+      reason: opts.reason || '',
+      runId: id,
+    });
+    return { ok: true, policy: narrowRes.policy, run: await getRunAsync(id) };
+  };
+
+  const widenRunProgentPolicyWithAuth = (runId, opts = {}) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return { ok: false, error: 'Invalid runId.' };
+    let result = null;
+    runSqliteTx(() => {
+      const row = sqliteDb.prepare('SELECT * FROM agent_runs WHERE run_id = ?').get(id);
+      if (!row) {
+        result = { ok: false, error: 'Run not found.' };
+        return;
+      }
+      const existing = safeParseJson(row.progent_policy_json, null);
+      const curPolicy = existing ? normalizeProgentPolicy(existing, id) : normalizeProgentPolicy({ runId: id }, id);
+      const widenRes = widenProgentPolicyWithAuthorization(curPolicy, opts);
+      if (!widenRes.ok) {
+        result = widenRes;
+        return;
+      }
+      const nowMs = nowFn();
+      const iso = new Date(nowMs).toISOString();
+      const json = JSON.stringify(widenRes.policy);
+      sqliteDb.prepare(UPDATE_PROGENT_POLICY_SQL).run(json, iso, nowMs, id);
+      if (hasPg) {
+        enqueueSyncOutbox('run_progent_update', id, {
+          sql: UPDATE_PROGENT_POLICY_SQL,
+          params: [json, iso, nowMs, id],
+        });
+      }
+      appendStep(id, {
+        round: Number(opts.round || row.current_round || 0),
+        kind: 'progent_widen',
+        toolName: String(opts.toolName || 'reauth'),
+        status: 'done',
+        summary: `Progent Passkey re-auth widened policy to rev ${widenRes.policy.revision} (${widenRes.wideningApplied.join(', ') || opts.toolName || 'grant'})`,
+      });
+      appendRunEvent(id, 'progent_policy', {
+        op: 'widen_authorized',
+        revision: widenRes.policy.revision,
+        policyDigestSha256: widenRes.policy.policyDigestSha256,
+        grant: widenRes.grant,
+        runId: id,
+      });
+      result = {
+        ok: true,
+        grant: widenRes.grant,
+        wideningApplied: widenRes.wideningApplied,
+        policy: widenRes.policy,
+        run: getRun(id),
+      };
+    });
+    if (result?.ok) onAfterCommit(() => scheduleOutboxDrain());
+    return result || { ok: false, error: 'Unable to authorize run policy widening.' };
+  };
+
+  const widenRunProgentPolicyWithAuthAsync = async (runId, opts = {}) => {
+    if (!hasPg) return widenRunProgentPolicyWithAuth(runId, opts);
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return { ok: false, error: 'Invalid runId.' };
+    await ensureOutboxDrainedForAsync({ retryFailed: false });
+    if (hasPendingOutboxForEntity(id)) return widenRunProgentPolicyWithAuth(id, opts);
+    const rows = await pgQuery('SELECT * FROM agent_runs WHERE run_id = ?', [id]);
+    const row = rows?.[0];
+    if (!row) return { ok: false, error: 'Run not found.' };
+    const existing = safeParseJson(row.progent_policy_json, null);
+    const curPolicy = existing ? normalizeProgentPolicy(existing, id) : normalizeProgentPolicy({ runId: id }, id);
+    const widenRes = widenProgentPolicyWithAuthorization(curPolicy, opts);
+    if (!widenRes.ok) return widenRes;
+    const nowMs = nowFn();
+    const iso = new Date(nowMs).toISOString();
+    const json = JSON.stringify(widenRes.policy);
+    await pgExec(UPDATE_PROGENT_POLICY_SQL, [json, iso, nowMs, id]);
+    try {
+      if (!hasPendingOutboxForEntity(id)) {
+        sqliteDb.prepare(UPDATE_PROGENT_POLICY_SQL).run(json, iso, nowMs, id);
+      }
+    } catch {}
+    await appendStepAsync(id, {
+      round: Number(opts.round || row.current_round || 0),
+      kind: 'progent_widen',
+      toolName: String(opts.toolName || 'reauth'),
+      status: 'done',
+      summary: `Progent Passkey re-auth widened policy to rev ${widenRes.policy.revision}`,
+    });
+    await appendRunEventAsync(id, 'progent_policy', {
+      op: 'widen_authorized',
+      revision: widenRes.policy.revision,
+      policyDigestSha256: widenRes.policy.policyDigestSha256,
+      grant: widenRes.grant,
+      runId: id,
+    });
+    return {
+      ok: true,
+      grant: widenRes.grant,
+      wideningApplied: widenRes.wideningApplied,
+      policy: widenRes.policy,
+      run: await getRunAsync(id),
+    };
   };
 
   const HEARTBEAT_SQL = "UPDATE agent_runs SET heartbeat_ms = ?, updated_at_ms = ?, updated_at = ? WHERE run_id = ? AND status = 'running'";
@@ -1555,6 +1818,21 @@ export function createAgentRunStore({
     return getRunAsync(id);
   };
 
+  const resolveArtifactIfcInputs = (cleanTool, { confidentiality, integrity, ifcLabel, ifcMeta } = {}) => {
+    const cleanMeta = ifcMeta && typeof ifcMeta === 'object' && !Array.isArray(ifcMeta) ? ifcMeta : {};
+    const inferred = cleanTool ? classifySourceIfcLabel(cleanTool, cleanMeta) : { confidentiality: 'internal', integrity: 'trusted_internal' };
+    const normConf = normalizeConfidentiality(
+      ifcLabel?.confidentiality ?? confidentiality ?? inferred.confidentiality,
+      inferred.confidentiality
+    );
+    const normInteg = normalizeIntegrity(
+      ifcLabel?.integrity ?? integrity ?? inferred.integrity,
+      inferred.integrity
+    );
+    const ifcMetaJson = JSON.stringify(cleanMeta);
+    return { confidentiality: normConf, integrity: normInteg, ifcLabel: { confidentiality: normConf, integrity: normInteg }, ifcMeta: cleanMeta, ifcMetaJson };
+  };
+
   const saveArtifact = ({
     artifactId = '',
     runId = '',
@@ -1562,6 +1840,10 @@ export function createAgentRunStore({
     toolName = '',
     round = 0,
     content = '',
+    confidentiality = '',
+    integrity = '',
+    ifcLabel = null,
+    ifcMeta = null,
   } = {}) => {
     const id = isValidRunArtifactId(artifactId)
       ? String(artifactId).trim()
@@ -1574,6 +1856,7 @@ export function createAgentRunStore({
     const cleanRound = Math.max(0, Number(round) || 0);
     const byteLen = Buffer.byteLength(body, 'utf8');
     const remoteObj = shouldUseRemoteObjectStore();
+    const ifcResolved = resolveArtifactIfcInputs(cleanTool, { confidentiality, integrity, ifcLabel, ifcMeta });
 
     const outObj = runSqliteTx(() => {
       const runRow = cleanRunId ? sqliteDb.prepare('SELECT workspace_id FROM agent_runs WHERE run_id = ?').get(cleanRunId) : null;
@@ -1584,15 +1867,32 @@ export function createAgentRunStore({
 
       sqliteDb
         .prepare(
-          `INSERT INTO run_artifacts (artifact_id, run_id, workspace_id, tool_name, round, content, object_key, byte_length, created_at, updated_at_ms)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO run_artifacts (artifact_id, run_id, workspace_id, tool_name, round, content, object_key, byte_length, confidentiality, integrity, ifc_meta_json, created_at, updated_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(artifact_id) DO UPDATE SET
              content = excluded.content,
              object_key = excluded.object_key,
              byte_length = excluded.byte_length,
+             confidentiality = excluded.confidentiality,
+             integrity = excluded.integrity,
+             ifc_meta_json = excluded.ifc_meta_json,
              updated_at_ms = excluded.updated_at_ms`
         )
-        .run(id, cleanRunId, cleanWs, cleanTool, cleanRound, body, objectKey, byteLen, iso, nowMs);
+        .run(
+          id,
+          cleanRunId,
+          cleanWs,
+          cleanTool,
+          cleanRound,
+          body,
+          objectKey,
+          byteLen,
+          ifcResolved.confidentiality,
+          ifcResolved.integrity,
+          ifcResolved.ifcMetaJson,
+          iso,
+          nowMs
+        );
 
       if (hasPg || remoteObj) {
         enqueueSyncOutbox(
@@ -1607,6 +1907,9 @@ export function createAgentRunStore({
             body,
             objectKey,
             byteLen,
+            confidentiality: ifcResolved.confidentiality,
+            integrity: ifcResolved.integrity,
+            ifcMetaJson: ifcResolved.ifcMetaJson,
             iso,
             updatedAtMs: nowMs,
           },
@@ -1622,6 +1925,10 @@ export function createAgentRunStore({
         round: cleanRound,
         byteLength: byteLen,
         objectKey,
+        confidentiality: ifcResolved.confidentiality,
+        integrity: ifcResolved.integrity,
+        ifcLabel: ifcResolved.ifcLabel,
+        ifcMeta: ifcResolved.ifcMeta,
         createdAt: iso,
       };
     });
@@ -1637,6 +1944,10 @@ export function createAgentRunStore({
     toolName = '',
     round = 0,
     content = '',
+    confidentiality = '',
+    integrity = '',
+    ifcLabel = null,
+    ifcMeta = null,
   } = {}) => {
     const id = isValidRunArtifactId(artifactId)
       ? String(artifactId).trim()
@@ -1654,6 +1965,7 @@ export function createAgentRunStore({
     const cleanTool = String(toolName || '').slice(0, 120);
     const cleanRound = Math.max(0, Number(round) || 0);
     const byteLen = Buffer.byteLength(body, 'utf8');
+    const ifcResolved = resolveArtifactIfcInputs(cleanTool, { confidentiality, integrity, ifcLabel, ifcMeta });
     let objectKey = '';
     if (shouldUseRemoteObjectStore()) {
       const putRes = await objectStore.putObject(cleanWs, 'run-artifacts', `${cleanRunId || 'orphan'}/${id}.txt`, Buffer.from(body, 'utf8'), 'text/plain; charset=utf-8');
@@ -1662,28 +1974,62 @@ export function createAgentRunStore({
     if (hasPg) {
       const pgBody = objectKey ? '' : body;
       await pgExec(
-        `INSERT INTO run_artifacts (artifact_id, run_id, workspace_id, tool_name, round, content, object_key, byte_length, created_at, updated_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO run_artifacts (artifact_id, run_id, workspace_id, tool_name, round, content, object_key, byte_length, confidentiality, integrity, ifc_meta_json, created_at, updated_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(artifact_id) DO UPDATE SET
            content = excluded.content,
            object_key = excluded.object_key,
            byte_length = excluded.byte_length,
+           confidentiality = excluded.confidentiality,
+           integrity = excluded.integrity,
+           ifc_meta_json = excluded.ifc_meta_json,
            updated_at_ms = excluded.updated_at_ms`,
-        [id, cleanRunId, cleanWs, cleanTool, cleanRound, pgBody, objectKey, byteLen, iso, nowMs]
+        [
+          id,
+          cleanRunId,
+          cleanWs,
+          cleanTool,
+          cleanRound,
+          pgBody,
+          objectKey,
+          byteLen,
+          ifcResolved.confidentiality,
+          ifcResolved.integrity,
+          ifcResolved.ifcMetaJson,
+          iso,
+          nowMs,
+        ]
       );
     }
     try {
       sqliteDb
         .prepare(
-          `INSERT INTO run_artifacts (artifact_id, run_id, workspace_id, tool_name, round, content, object_key, byte_length, created_at, updated_at_ms)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO run_artifacts (artifact_id, run_id, workspace_id, tool_name, round, content, object_key, byte_length, confidentiality, integrity, ifc_meta_json, created_at, updated_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(artifact_id) DO UPDATE SET
              content = excluded.content,
              object_key = excluded.object_key,
              byte_length = excluded.byte_length,
+             confidentiality = excluded.confidentiality,
+             integrity = excluded.integrity,
+             ifc_meta_json = excluded.ifc_meta_json,
              updated_at_ms = excluded.updated_at_ms`
         )
-        .run(id, cleanRunId, cleanWs, cleanTool, cleanRound, body, objectKey, byteLen, iso, nowMs);
+        .run(
+          id,
+          cleanRunId,
+          cleanWs,
+          cleanTool,
+          cleanRound,
+          body,
+          objectKey,
+          byteLen,
+          ifcResolved.confidentiality,
+          ifcResolved.integrity,
+          ifcResolved.ifcMetaJson,
+          iso,
+          nowMs
+        );
     } catch {}
     return {
       ok: true,
@@ -1693,6 +2039,10 @@ export function createAgentRunStore({
       round: cleanRound,
       byteLength: byteLen,
       objectKey,
+      confidentiality: ifcResolved.confidentiality,
+      integrity: ifcResolved.integrity,
+      ifcLabel: ifcResolved.ifcLabel,
+      ifcMeta: ifcResolved.ifcMeta,
       createdAt: iso,
     };
   };
@@ -1702,6 +2052,9 @@ export function createAgentRunStore({
     const limit = Math.max(256, Math.min(32_000, Number(maxChars) || 12_000));
     const slice = full.slice(start, start + limit);
     const nextOffsetChars = start + slice.length;
+    const confidentiality = normalizeConfidentiality(row.confidentiality, 'internal');
+    const integrity = normalizeIntegrity(row.integrity, 'trusted_internal');
+    const ifcMeta = safeParseJson(row.ifc_meta_json, {});
     return {
       ok: true,
       artifactId: row.artifact_id,
@@ -1715,6 +2068,10 @@ export function createAgentRunStore({
       hasMore: nextOffsetChars < full.length,
       nextOffsetChars: nextOffsetChars < full.length ? nextOffsetChars : null,
       content: slice,
+      confidentiality,
+      integrity,
+      ifcLabel: { confidentiality, integrity },
+      ifcMeta,
       createdAt: row.created_at,
     };
   };
@@ -1801,20 +2158,31 @@ export function createAgentRunStore({
     return sliceArtifactRow(row, full, { offsetChars, maxChars });
   };
 
-  const listArtifacts = runId => {
-    const id = String(runId || '').trim();
-    if (!isValidAgentRunId(id)) return [];
-    const rows = sqliteDb
-      .prepare('SELECT artifact_id, run_id, tool_name, round, byte_length, created_at FROM run_artifacts WHERE run_id = ? ORDER BY updated_at_ms ASC')
-      .all(id);
-    return rows.map(r => ({
+  const formatArtifactListRow = r => {
+    const confidentiality = normalizeConfidentiality(r.confidentiality, 'internal');
+    const integrity = normalizeIntegrity(r.integrity, 'trusted_internal');
+    const ifcMeta = safeParseJson(r.ifc_meta_json, {});
+    return {
       artifactId: r.artifact_id,
       runId: r.run_id,
       toolName: r.tool_name || '',
       round: Number(r.round || 0),
       byteLength: Number(r.byte_length || 0),
+      confidentiality,
+      integrity,
+      ifcLabel: { confidentiality, integrity },
+      ifcMeta,
       createdAt: r.created_at,
-    }));
+    };
+  };
+
+  const listArtifacts = runId => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return [];
+    const rows = sqliteDb
+      .prepare('SELECT artifact_id, run_id, tool_name, round, byte_length, confidentiality, integrity, ifc_meta_json, created_at FROM run_artifacts WHERE run_id = ? ORDER BY updated_at_ms ASC')
+      .all(id);
+    return rows.map(formatArtifactListRow);
   };
 
   const listArtifactsAsync = async runId => {
@@ -1823,17 +2191,10 @@ export function createAgentRunStore({
     if (!hasPg) return listArtifacts(id);
     await ensureOutboxDrainedForAsync({ retryFailed: false });
     const rows = await pgQuery(
-      'SELECT artifact_id, run_id, tool_name, round, byte_length, created_at FROM run_artifacts WHERE run_id = ? ORDER BY updated_at_ms ASC',
+      'SELECT artifact_id, run_id, tool_name, round, byte_length, confidentiality, integrity, ifc_meta_json, created_at FROM run_artifacts WHERE run_id = ? ORDER BY updated_at_ms ASC',
       [id]
     );
-    const out = rows.map(r => ({
-      artifactId: r.artifact_id,
-      runId: r.run_id,
-      toolName: r.tool_name || '',
-      round: Number(r.round || 0),
-      byteLength: Number(r.byte_length || 0),
-      createdAt: r.created_at,
-    }));
+    const out = rows.map(formatArtifactListRow);
     if (hasAnyPendingOutbox()) {
       const seen = new Set(out.map(a => a.artifactId));
       for (const localArt of listArtifacts(id)) {
@@ -1843,6 +2204,56 @@ export function createAgentRunStore({
       }
     }
     return out;
+  };
+
+  const updateArtifactIfcLabel = (artifactId, { confidentiality = '', integrity = '', ifcMetaPatch = null } = {}) => {
+    const id = String(artifactId || '').trim();
+    if (!isValidRunArtifactId(id)) return { ok: false, error: 'Invalid artifactId format.' };
+    const existing = sqliteDb.prepare('SELECT * FROM run_artifacts WHERE artifact_id = ?').get(id);
+    if (!existing) return { ok: false, error: `Artifact "${id}" not found.` };
+    const nextConf = confidentiality
+      ? normalizeConfidentiality(confidentiality, existing.confidentiality || 'internal')
+      : normalizeConfidentiality(existing.confidentiality, 'internal');
+    const nextInteg = integrity
+      ? normalizeIntegrity(integrity, existing.integrity || 'trusted_internal')
+      : normalizeIntegrity(existing.integrity, 'trusted_internal');
+    const prevMeta = safeParseJson(existing.ifc_meta_json, {});
+    const mergedMeta = ifcMetaPatch && typeof ifcMetaPatch === 'object' ? { ...prevMeta, ...ifcMetaPatch } : prevMeta;
+    const mergedJson = JSON.stringify(mergedMeta);
+    const nowMs = nowFn();
+    runSqliteTx(() => {
+      sqliteDb
+        .prepare(
+          `UPDATE run_artifacts
+           SET confidentiality = ?, integrity = ?, ifc_meta_json = ?, updated_at_ms = ?
+           WHERE artifact_id = ?`
+        )
+        .run(nextConf, nextInteg, mergedJson, nowMs, id);
+      if (hasPg) {
+        enqueueSyncOutbox('pg_sql', `art_ifc:${id}`, {
+          sql: `UPDATE run_artifacts SET confidentiality = ?, integrity = ?, ifc_meta_json = ?, updated_at_ms = ? WHERE artifact_id = ?`,
+          params: [nextConf, nextInteg, mergedJson, nowMs, id],
+        });
+      }
+    });
+    onAfterCommit(() => scheduleOutboxDrain());
+    return {
+      ok: true,
+      artifactId: id,
+      confidentiality: nextConf,
+      integrity: nextInteg,
+      ifcLabel: { confidentiality: nextConf, integrity: nextInteg },
+      ifcMeta: mergedMeta,
+    };
+  };
+
+  const updateArtifactIfcLabelAsync = async (artifactId, opts = {}) => {
+    const res = updateArtifactIfcLabel(artifactId, opts);
+    if (!res.ok || !hasPg) return res;
+    try {
+      await ensureOutboxDrainedForAsync({ retryFailed: false });
+    } catch {}
+    return res;
   };
 
   const getRuntimeKv = kvKey => {
@@ -2162,6 +2573,10 @@ export function createAgentRunStore({
     appendRunEventAsync,
     updateRunState,
     updateRunStateAsync,
+    narrowRunProgentPolicy,
+    narrowRunProgentPolicyAsync,
+    widenRunProgentPolicyWithAuth,
+    widenRunProgentPolicyWithAuthAsync,
     touchHeartbeat,
     countActiveRunningRuns,
     countActiveRunningRunsAsync,
@@ -2176,6 +2591,8 @@ export function createAgentRunStore({
     getArtifactAsync,
     listArtifacts,
     listArtifactsAsync,
+    updateArtifactIfcLabel,
+    updateArtifactIfcLabelAsync,
     getRuntimeKv,
     getRuntimeKvAsync,
     setRuntimeKv,

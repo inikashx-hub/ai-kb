@@ -17,6 +17,13 @@ import tls from 'node:tls';
 import dns from 'node:dns/promises';
 import { validatePublicWebUrl } from './web/lib/web-runner-core.mjs';
 import { inspectStreamingPayloadDlp } from './web/lib/security-core.mjs';
+import {
+  isDomainCoveredByList,
+  narrowProgentPolicy,
+  normalizeDomainToken,
+  normalizeProgentPolicy,
+  widenProgentPolicyWithAuthorization,
+} from './web/lib/progent-policy-core.mjs';
 
 export function isPrivateOrBlockedIpAddress(rawIp = '', { allowLoopbackForTest = false } = {}) {
   const ip = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -415,6 +422,7 @@ function buildSsrfProxyHttpServer({
   connectTimeoutMs = 12_000,
   maxBodyInspectBytes = 2 * 1024 * 1024,
   getAllowedDomains = () => [],
+  isDomainPermitted = null,
   enableTlsMitm = true,
   tlsMitmBypassDomains = [],
   caAuthority = null,
@@ -423,6 +431,12 @@ function buildSsrfProxyHttpServer({
   recordBlock,
 }) {
   const socketContextMap = new WeakMap();
+  const checkHostPermitted = (cleanHost, allowedDomains) => {
+    if (typeof isDomainPermitted === 'function') {
+      return isDomainPermitted(cleanHost);
+    }
+    return isDomainAllowed(cleanHost, allowedDomains);
+  };
 
   const tlsMitmHttpServer = http.createServer(async (req, res) => {
     const ctx = socketContextMap.get(req.socket);
@@ -460,7 +474,7 @@ function buildSsrfProxyHttpServer({
     }
 
     const allowedDomains = getAllowedDomains();
-    if (!isDomainAllowed(cleanHost, allowedDomains)) {
+    if (!checkHostPermitted(cleanHost, allowedDomains)) {
       stats.domainBlockedRequests += 1;
       const reason = `Domain "${cleanHost}" is not in allowed egress domains.`;
       recordBlock(reason);
@@ -553,7 +567,7 @@ function buildSsrfProxyHttpServer({
 
     const parsed = new URL(check.url);
     const allowedDomains = getAllowedDomains();
-    if (!isDomainAllowed(parsed.hostname, allowedDomains)) {
+    if (!checkHostPermitted(parsed.hostname, allowedDomains)) {
       stats.domainBlockedRequests += 1;
       const reason = `Domain "${parsed.hostname}" is not in allowed egress domains.`;
       recordBlock(reason);
@@ -655,7 +669,7 @@ function buildSsrfProxyHttpServer({
     }
 
     const allowedDomains = getAllowedDomains();
-    if (!isDomainAllowed(cleanHost, allowedDomains)) {
+    if (!checkHostPermitted(cleanHost, allowedDomains)) {
       stats.domainBlockedRequests += 1;
       const reason = `CONNECT domain "${cleanHost}" is not in allowed egress domains.`;
       recordBlock(reason);
@@ -810,11 +824,12 @@ export async function createOutboundEgressProxy({
   const port = typeof addr === 'object' && addr ? addr.port : 0;
   const proxyUrl = `http://127.0.0.1:${port}`;
   const unixBridges = new Map();
+  const runScopes = new Map();
 
-  const createUnixBridge = async socketPath => {
+  const buildUnixBridgeWithPolicy = async (socketPath, { getAllowedFn, isPermittedFn, bridgeRegistry }) => {
     const absSock = path.resolve(String(socketPath || ''));
     if (!absSock) throw new Error('Unix socket path is required');
-    const existing = unixBridges.get(absSock);
+    const existing = bridgeRegistry.get(absSock);
     if (existing) return existing;
 
     fs.mkdirSync(path.dirname(absSock), { recursive: true });
@@ -827,7 +842,8 @@ export async function createOutboundEgressProxy({
       lookupFn,
       connectTimeoutMs,
       maxBodyInspectBytes,
-      getAllowedDomains: () => domainAllowlist,
+      getAllowedDomains: getAllowedFn,
+      isDomainPermitted: isPermittedFn,
       enableTlsMitm: Boolean(enableTlsMitm),
       tlsMitmBypassDomains,
       caAuthority,
@@ -850,7 +866,7 @@ export async function createOutboundEgressProxy({
       socketPath: absSock,
       close: () =>
         new Promise(resolve => {
-          unixBridges.delete(absSock);
+          bridgeRegistry.delete(absSock);
           try {
             bridgeServer.close(() => {
               try {
@@ -863,7 +879,219 @@ export async function createOutboundEgressProxy({
           }
         }),
     };
-    unixBridges.set(absSock, handle);
+    bridgeRegistry.set(absSock, handle);
+    return handle;
+  };
+
+  const createUnixBridge = async socketPath =>
+    buildUnixBridgeWithPolicy(socketPath, {
+      getAllowedFn: () => domainAllowlist,
+      isPermittedFn: null,
+      bridgeRegistry: unixBridges,
+    });
+
+  const isHostPermittedForRunPolicy = policy => host => {
+    if (!policy) return isDomainAllowed(host, domainAllowlist);
+    if (policy.allowExternalNetwork === false) return false;
+    if (Array.isArray(policy.allowedDomains)) {
+      if (policy.allowedDomains.length === 0) return false;
+      if (!isDomainCoveredByList(host, policy.allowedDomains)) return false;
+      if (domainAllowlist.length > 0 && !isDomainCoveredByList(host, domainAllowlist)) return false;
+      return true;
+    }
+    return isDomainAllowed(host, domainAllowlist);
+  };
+
+  const getEffectiveDomainsArrayForRunPolicy = policy => {
+    if (!policy || policy.allowExternalNetwork === false) return [];
+    if (!Array.isArray(policy.allowedDomains)) return [...domainAllowlist];
+    if (domainAllowlist.length === 0) return [...policy.allowedDomains];
+    return policy.allowedDomains.filter(d => isDomainCoveredByList(d, domainAllowlist));
+  };
+
+  const narrowGlobalAllowedDomains = (domains = [], { strictRejectWidening = true } = {}) => {
+    const clean = Array.isArray(domains)
+      ? Array.from(new Set(domains.map(normalizeDomainToken).filter(Boolean)))
+      : [];
+    if (domainAllowlist.length === 0) {
+      domainAllowlist = clean;
+      return { ok: true, allowedDomains: [...domainAllowlist], rejectedWidenings: [] };
+    }
+    const rejectedWidenings = [];
+    const next = [];
+    for (const d of clean) {
+      if (isDomainCoveredByList(d, domainAllowlist)) {
+        if (!next.includes(d)) next.push(d);
+      } else {
+        rejectedWidenings.push(`allowedDomains:+${d}`);
+      }
+    }
+    if (strictRejectWidening && rejectedWidenings.length > 0) {
+      return {
+        ok: false,
+        widenedAttempted: true,
+        rejectedWidenings,
+        allowedDomains: [...domainAllowlist],
+        error: `Egress allowlist monotonic confinement rejected widening attempt (${rejectedWidenings.join(', ')}).`,
+      };
+    }
+    domainAllowlist = next;
+    return { ok: true, allowedDomains: [...domainAllowlist], rejectedWidenings };
+  };
+
+  const openRunEgressScope = async (
+    runId = '',
+    { initialAllowedDomains = null, allowExternalNetwork = true, progentPolicy = null } = {}
+  ) => {
+    const cleanRunId = String(runId || '').trim();
+    if (!cleanRunId) throw new Error('runId is required for openRunEgressScope');
+    const existing = runScopes.get(cleanRunId);
+    if (existing) {
+      if (progentPolicy || initialAllowedDomains !== null || allowExternalNetwork === false) {
+        const delta = progentPolicy
+          ? {
+              allowedDomains: progentPolicy.allowedDomains,
+              allowExternalNetwork: progentPolicy.allowExternalNetwork,
+            }
+          : {
+              ...(initialAllowedDomains !== null ? { allowedDomains: initialAllowedDomains } : {}),
+              allowExternalNetwork,
+            };
+        existing.narrowAllowedDomains(delta.allowedDomains ?? undefined, {
+          allowExternalNetwork: delta.allowExternalNetwork,
+          strictRejectWidening: false,
+        });
+      }
+      return existing.handle;
+    }
+
+    let scopePolicy = progentPolicy
+      ? normalizeProgentPolicy(progentPolicy, cleanRunId)
+      : normalizeProgentPolicy(
+          {
+            runId: cleanRunId,
+            allowedDomains: initialAllowedDomains,
+            allowExternalNetwork,
+          },
+          cleanRunId
+        );
+    const scopeUnixBridges = new Map();
+
+    const scopeServer = buildSsrfProxyHttpServer({
+      allowLoopbackForTest,
+      lookupFn,
+      connectTimeoutMs,
+      maxBodyInspectBytes,
+      getAllowedDomains: () => getEffectiveDomainsArrayForRunPolicy(scopePolicy),
+      isDomainPermitted: host => isHostPermittedForRunPolicy(scopePolicy)(host),
+      enableTlsMitm: Boolean(enableTlsMitm),
+      tlsMitmBypassDomains,
+      caAuthority,
+      upstreamRejectUnauthorized,
+      stats,
+      recordBlock,
+    });
+
+    await new Promise((resolve, reject) => {
+      scopeServer.once('error', reject);
+      scopeServer.listen(0, '127.0.0.1', () => {
+        scopeServer.removeListener('error', reject);
+        scopeServer.unref?.();
+        resolve();
+      });
+    });
+
+    const scopeAddr = scopeServer.address();
+    const scopePort = typeof scopeAddr === 'object' && scopeAddr ? scopeAddr.port : 0;
+    const scopeProxyUrl = `http://127.0.0.1:${scopePort}`;
+
+    const handle = {
+      runId: cleanRunId,
+      port: scopePort,
+      proxyUrl: scopeProxyUrl,
+      getPolicy: () => scopePolicy,
+      getAllowedDomains: () => ({
+        allowedDomains: scopePolicy.allowedDomains ? [...scopePolicy.allowedDomains] : null,
+        effectiveDomains: getEffectiveDomainsArrayForRunPolicy(scopePolicy),
+        allowExternalNetwork: scopePolicy.allowExternalNetwork,
+        revision: scopePolicy.revision,
+      }),
+      getProxyEnv: () => ({
+        HTTP_PROXY: scopeProxyUrl,
+        HTTPS_PROXY: scopeProxyUrl,
+        http_proxy: scopeProxyUrl,
+        https_proxy: scopeProxyUrl,
+        NO_PROXY: '',
+        no_proxy: '',
+      }),
+      createUnixBridge: socketPath =>
+        buildUnixBridgeWithPolicy(socketPath, {
+          getAllowedFn: () => getEffectiveDomainsArrayForRunPolicy(scopePolicy),
+          isPermittedFn: host => isHostPermittedForRunPolicy(scopePolicy)(host),
+          bridgeRegistry: scopeUnixBridges,
+        }),
+      narrowAllowedDomains: (domains, opts = {}) => {
+        const delta = {};
+        if (domains !== undefined && domains !== null) delta.allowedDomains = domains;
+        if (opts.allowExternalNetwork === false) delta.allowExternalNetwork = false;
+        if (opts.allowExternalNetwork === true) delta.allowExternalNetwork = true;
+        if (domains === null) delta.allowedDomains = null;
+        const res = narrowProgentPolicy(scopePolicy, delta, {
+          actor: opts.actor || 'proxy_scope',
+          reason: opts.reason || 'Run egress domain narrowing',
+          strictRejectWidening: opts.strictRejectWidening !== false,
+        });
+        if (!res.ok) return res;
+        scopePolicy = res.policy;
+        return {
+          ok: true,
+          policy: scopePolicy,
+          allowedDomains: scopePolicy.allowedDomains ? [...scopePolicy.allowedDomains] : null,
+          effectiveDomains: getEffectiveDomainsArrayForRunPolicy(scopePolicy),
+          allowExternalNetwork: scopePolicy.allowExternalNetwork,
+        };
+      },
+      widenAllowedDomains: (domains = [], authorization = null) => {
+        const clean = Array.isArray(domains)
+          ? domains.map(normalizeDomainToken).filter(Boolean)
+          : domains
+            ? [normalizeDomainToken(domains)].filter(Boolean)
+            : [];
+        const widenRes = widenProgentPolicyWithAuthorization(scopePolicy, {
+          toolName: 'web_browse_extract',
+          args: { urls: clean.map(d => `https://${d}/`) },
+          violationKind: 'domain_outside_scope',
+          authorization,
+          reason: authorization?.reason || 'Authorized egress domain widening',
+        });
+        if (!widenRes.ok) return widenRes;
+        scopePolicy = widenRes.policy;
+        return {
+          ok: true,
+          policy: scopePolicy,
+          allowedDomains: scopePolicy.allowedDomains ? [...scopePolicy.allowedDomains] : null,
+          effectiveDomains: getEffectiveDomainsArrayForRunPolicy(scopePolicy),
+          allowExternalNetwork: scopePolicy.allowExternalNetwork,
+          grant: widenRes.grant,
+        };
+      },
+      close: async () => {
+        runScopes.delete(cleanRunId);
+        for (const b of Array.from(scopeUnixBridges.values())) {
+          await b.close();
+        }
+        try { scopeServer.closeAllConnections?.(); } catch {}
+        await new Promise(resolve => {
+          try {
+            scopeServer.close(() => resolve());
+          } catch {
+            resolve();
+          }
+        });
+      },
+    };
+
+    runScopes.set(cleanRunId, { handle });
     return handle;
   };
 
@@ -874,11 +1102,41 @@ export async function createOutboundEgressProxy({
     caCertPem: caAuthority?.caCertPem || '',
     caSpkiSha256: caAuthority?.caSpkiSha256 || '',
     getCaCertPem: () => caAuthority?.caCertPem || '',
+    getAllowedDomains: () => [...domainAllowlist],
     setAllowedDomains(domains = []) {
       domainAllowlist = Array.isArray(domains)
         ? domains.map(d => String(d || '').trim().toLowerCase()).filter(Boolean)
         : [];
       return [...domainAllowlist];
+    },
+    narrowAllowedDomains: narrowGlobalAllowedDomains,
+    openRunEgressScope,
+    narrowRunAllowedDomains(runId, domains = [], opts = {}) {
+      const entry = runScopes.get(String(runId || '').trim());
+      if (!entry) return { ok: false, error: `No active egress scope for run "${runId}".` };
+      return entry.handle.narrowAllowedDomains(domains, opts);
+    },
+    widenRunAllowedDomains(runId, domains = [], authorization = null) {
+      const entry = runScopes.get(String(runId || '').trim());
+      if (!entry) return { ok: false, error: `No active egress scope for run "${runId}".` };
+      return entry.handle.widenAllowedDomains(domains, authorization);
+    },
+    getRunAllowedDomains(runId) {
+      const entry = runScopes.get(String(runId || '').trim());
+      return entry ? entry.handle.getAllowedDomains() : null;
+    },
+    getRunProxyEnv(runId) {
+      const entry = runScopes.get(String(runId || '').trim());
+      return entry ? entry.handle.getProxyEnv() : null;
+    },
+    createRunUnixBridge(runId, socketPath) {
+      const entry = runScopes.get(String(runId || '').trim());
+      if (!entry) return createUnixBridge(socketPath);
+      return entry.handle.createUnixBridge(socketPath);
+    },
+    async closeRunEgressScope(runId) {
+      const entry = runScopes.get(String(runId || '').trim());
+      if (entry) await entry.handle.close();
     },
     getProxyEnv() {
       return {
@@ -893,6 +1151,9 @@ export async function createOutboundEgressProxy({
     createUnixBridge,
     getStats: () => ({ ...stats }),
     close: async () => {
+      for (const entry of Array.from(runScopes.values())) {
+        await entry.handle.close();
+      }
       for (const b of Array.from(unixBridges.values())) {
         await b.close();
       }

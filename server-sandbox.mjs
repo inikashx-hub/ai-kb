@@ -38,6 +38,7 @@ import {
   markWorkspaceFileTainted,
   normalizeWorkspaceTaintMap,
 } from './web/lib/structural-policy-core.mjs';
+import { evaluateProgentToolCall } from './web/lib/progent-policy-core.mjs';
 import { createFeavlDocHistoryStore } from './web/lib/feavl-core.mjs';
 
 const TABLE_SENTINEL = '__AIKB_TABLE_JSON__:';
@@ -794,10 +795,17 @@ export function createExpressSandboxRuntime({
     }
   };
 
-  const ensureWorkspaceUnixEgressBridge = async (id, rootReal) => {
+  const ensureWorkspaceUnixEgressBridge = async (id, rootReal, runId = '') => {
     ensureWorkspaceCaCertFile(rootReal);
-    if (!egressProxy || typeof egressProxy.createUnixBridge !== 'function') return null;
+    if (!egressProxy) return null;
+    const cleanRunId = String(runId || '').trim();
     const sockPath = path.join(rootReal, '.aikb-net', 'proxy.sock');
+    if (cleanRunId && typeof egressProxy.createRunUnixBridge === 'function' && egressProxy.getRunAllowedDomains?.(cleanRunId)) {
+      const bridge = await egressProxy.createRunUnixBridge(cleanRunId, sockPath);
+      unixBridges.set(id, bridge);
+      return bridge;
+    }
+    if (typeof egressProxy.createUnixBridge !== 'function') return null;
     const bridge = await egressProxy.createUnixBridge(sockPath);
     unixBridges.set(id, bridge);
     return bridge;
@@ -811,6 +819,24 @@ export function createExpressSandboxRuntime({
     }
   };
 
+  const enforceSandboxProgentPolicy = (toolName, args, opts = {}) => {
+    if (!opts?.progentPolicy || opts?.progentAuthorized) return null;
+    const verdict = evaluateProgentToolCall(opts.progentPolicy, toolName, args, opts);
+    if (!verdict.ok && verdict.policyViolated) {
+      return {
+        ok: false,
+        blocked: verdict.decision === 'deny',
+        requiresApproval: verdict.requiresReauth,
+        requiresPasskey: verdict.requiresReauth,
+        progentReauth: verdict.requiresReauth,
+        progentViolation: verdict.violationKind,
+        policy: `progent:${verdict.violationKind}`,
+        error: verdict.reason,
+      };
+    }
+    return null;
+  };
+
   const ensureWorkspace = async (workspaceId = DEFAULT_WORKSPACE_ID) => {
     const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
     const existingFiles = listFilesRecursive(rootReal);
@@ -822,7 +848,9 @@ export function createExpressSandboxRuntime({
     return { workspaceId: id, rootDir: rootReal, lease };
   };
 
-  const listFiles = async (workspaceId = DEFAULT_WORKSPACE_ID, dirPath = '') => {
+  const listFiles = async (workspaceId = DEFAULT_WORKSPACE_ID, dirPath = '', opts = {}) => {
+    const progentBlock = enforceSandboxProgentPolicy('vm_list_files', { dirPath }, opts);
+    if (progentBlock) return progentBlock;
     const { workspaceId: id, rootDir: rootReal } = await ensureWorkspace(workspaceId);
     const { absPath, relPath } = resolveSafeTarget(rootReal, dirPath === '.' ? '' : dirPath, { allowEmpty: true });
     touchLease(id, 'warm');
@@ -837,7 +865,9 @@ export function createExpressSandboxRuntime({
     return { ok: true, workspaceId: id, dirPath: relPath, files };
   };
 
-  const readFile = async (workspaceId = DEFAULT_WORKSPACE_ID, relPath, maxChars = 16_000) => {
+  const readFile = async (workspaceId = DEFAULT_WORKSPACE_ID, relPath, maxChars = 16_000, opts = {}) => {
+    const progentBlock = enforceSandboxProgentPolicy('vm_read_file', { path: relPath, maxChars }, opts);
+    if (progentBlock) return progentBlock;
     const { workspaceId: id, rootDir: rootReal } = await ensureWorkspace(workspaceId);
     let safeTarget;
     try {
@@ -881,6 +911,8 @@ export function createExpressSandboxRuntime({
   };
 
   const writeFile = async (workspaceId = DEFAULT_WORKSPACE_ID, relPath, content = '', opts = {}) => {
+    const progentBlock = enforceSandboxProgentPolicy('vm_write_file', { path: relPath, content }, opts);
+    if (progentBlock) return progentBlock;
     const { workspaceId: id, rootDir: rootReal } = await ensureWorkspace(workspaceId);
     let safeTarget;
     try {
@@ -951,6 +983,8 @@ export function createExpressSandboxRuntime({
   };
 
   const editFile = async (workspaceId = DEFAULT_WORKSPACE_ID, relPath, oldText, newText, opts = {}) => {
+    const progentBlock = enforceSandboxProgentPolicy('vm_edit_file', { path: relPath, oldText, newText }, opts);
+    if (progentBlock) return progentBlock;
     const existing = await readFile(workspaceId, relPath, 400_000);
     if (!existing.ok) return existing;
     if (!existing.content.includes(oldText)) {
@@ -996,13 +1030,19 @@ export function createExpressSandboxRuntime({
     args,
     cwdRel = '',
     allowNetwork = false,
+    runId = '',
     extraEnv = null,
   }) => {
-    const useEgress = Boolean(allowNetwork || getWorkspaceNetworkPolicy(id) === 'egress_proxy');
+    const cleanRunId = String(runId || '').trim();
+    const runScopeInfo = cleanRunId && egressProxy?.getRunAllowedDomains?.(cleanRunId)
+      ? egressProxy.getRunAllowedDomains(cleanRunId)
+      : null;
+    const netAllowedByScope = runScopeInfo ? runScopeInfo.allowExternalNetwork !== false : true;
+    const useEgress = Boolean(netAllowedByScope && (allowNetwork || getWorkspaceNetworkPolicy(id) === 'egress_proxy'));
     if (bwrapCheck.available) {
       let hostCaPath = '';
       if (useEgress) {
-        await ensureWorkspaceUnixEgressBridge(id, rootReal);
+        await ensureWorkspaceUnixEgressBridge(id, rootReal, cleanRunId);
         hostCaPath = ensureWorkspaceCaCertFile(rootReal);
       }
       const inSandboxCwd = cwdRel ? `/workspace/${cwdRel}` : '/workspace';
@@ -1051,7 +1091,10 @@ export function createExpressSandboxRuntime({
     const cmdCwd = fs.existsSync(cwdInfo.absPath) && fs.statSync(cwdInfo.absPath).isDirectory()
       ? cwdInfo.absPath
       : rootReal;
-    const proxyEnv = useEgress && typeof getProxyEnv === 'function' ? getProxyEnv() : null;
+    const runProxyEnv = useEgress && runScopeInfo && typeof egressProxy?.getRunProxyEnv === 'function'
+      ? egressProxy.getRunProxyEnv(cleanRunId)
+      : null;
+    const proxyEnv = runProxyEnv || (useEgress && typeof getProxyEnv === 'function' ? getProxyEnv() : null);
     const hostCaPath = useEgress ? ensureWorkspaceCaCertFile(rootReal) : '';
     const tlsCaEnv = useEgress && hostCaPath
       ? {
@@ -1076,7 +1119,7 @@ export function createExpressSandboxRuntime({
     };
   };
 
-  const prepareCommandExecutionSpec = async (workspaceId = DEFAULT_WORKSPACE_ID, { command, args = [], cwdRel = '', allowNetwork = false, extraEnv = null } = {}) => {
+  const prepareCommandExecutionSpec = async (workspaceId = DEFAULT_WORKSPACE_ID, { command, args = [], cwdRel = '', allowNetwork = false, runId = '', extraEnv = null } = {}) => {
     const { workspaceId: id, rootDir: rootReal } = await ensureWorkspace(workspaceId);
     return buildCommandExecutionSpec({
       id,
@@ -1085,6 +1128,7 @@ export function createExpressSandboxRuntime({
       args,
       cwdRel,
       allowNetwork,
+      runId,
       extraEnv,
     });
   };
@@ -1103,6 +1147,8 @@ export function createExpressSandboxRuntime({
           };
     const checked = validateVmToolArgs('vm_exec', normalizedOpts);
     if (!checked.ok) return { ok: false, error: checked.error };
+    const progentBlock = enforceSandboxProgentPolicy('vm_exec', checked, normalizedOpts);
+    if (progentBlock) return progentBlock;
     const { workspaceId: id, rootDir: rootReal } = await ensureWorkspace(workspaceId);
 
     for (const arg of checked.args) {
@@ -1184,6 +1230,7 @@ export function createExpressSandboxRuntime({
         args: checked.args,
         cwdRel: checked.cwd || '',
         allowNetwork: allowNetEffective,
+        runId: String(normalizedOpts.runId || ''),
       });
     } catch (err) {
       return { ok: false, workspaceId: id, error: String(err?.message || 'Sandbox isolation unavailable') };
@@ -1220,6 +1267,18 @@ export function createExpressSandboxRuntime({
     const checked = validateSandboxArgs(toolName, { ...rawArgs, language: normalizedLang });
     if (!checked.ok) {
       return sanitizeSandboxResult({ ok: false, error: checked.error, durationMs: 0 }, { toolName, language: normalizedLang });
+    }
+    const progentBlock = enforceSandboxProgentPolicy(toolName, checked, rawArgs);
+    if (progentBlock) {
+      return {
+        ...sanitizeSandboxResult({ ok: false, error: progentBlock.error, durationMs: 0 }, { toolName, language: normalizedLang }),
+        blocked: progentBlock.blocked,
+        requiresApproval: progentBlock.requiresApproval,
+        requiresPasskey: progentBlock.requiresPasskey,
+        progentReauth: progentBlock.progentReauth,
+        progentViolation: progentBlock.progentViolation,
+        policy: progentBlock.policy,
+      };
     }
 
     const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
@@ -1296,6 +1355,7 @@ export function createExpressSandboxRuntime({
           command: bin,
           args: innerArgs,
           allowNetwork: useEgress,
+          runId: String(rawArgs?.runId || ''),
         });
       } catch (err) {
         return sanitizeSandboxResult({ ok: false, error: String(err?.message || 'Sandbox isolation unavailable'), durationMs: 0 }, { toolName, language: normalizedLang });
@@ -1612,22 +1672,42 @@ export function createExpressSandboxRuntime({
     return hibernated;
   };
 
-  const executeVmTool = async (toolName, args = {}, { workspaceId = DEFAULT_WORKSPACE_ID, confirmed = false, turnTainted = false, turnTaintReasons = [] } = {}) => {
+  const executeVmTool = async (
+    toolName,
+    args = {},
+    {
+      workspaceId = DEFAULT_WORKSPACE_ID,
+      runId = '',
+      progentPolicy = null,
+      progentAuthorized = false,
+      confirmed = false,
+      turnTainted = false,
+      turnTaintReasons = [],
+    } = {}
+  ) => {
     const name = String(toolName || '').trim();
     const checked = validateVmToolArgs(name, args);
     if (!checked.ok) return { ok: false, error: checked.error };
-    if (name === 'vm_list_files') return listFiles(workspaceId, checked.dirPath);
-    if (name === 'vm_read_file') return readFile(workspaceId, checked.path, checked.maxChars);
+    const progentBlock = enforceSandboxProgentPolicy(name, checked, { progentPolicy, progentAuthorized, runId });
+    if (progentBlock) return progentBlock;
+    if (name === 'vm_list_files') return listFiles(workspaceId, checked.dirPath, { progentPolicy, progentAuthorized, runId });
+    if (name === 'vm_read_file') return readFile(workspaceId, checked.path, checked.maxChars, { progentPolicy, progentAuthorized, runId });
     if (name === 'vm_write_file') {
       return writeFile(workspaceId, checked.path, checked.content, {
         tainted: Boolean(turnTainted),
         taintReason: Array.isArray(turnTaintReasons) && turnTaintReasons[0] ? turnTaintReasons[0] : '',
+        progentPolicy,
+        progentAuthorized,
+        runId,
       });
     }
     if (name === 'vm_edit_file') {
       return editFile(workspaceId, checked.path, checked.oldText, checked.newText, {
         tainted: Boolean(turnTainted),
         taintReason: Array.isArray(turnTaintReasons) && turnTaintReasons[0] ? turnTaintReasons[0] : '',
+        progentPolicy,
+        progentAuthorized,
+        runId,
       });
     }
     if (name === 'vm_exec') {
@@ -1636,6 +1716,9 @@ export function createExpressSandboxRuntime({
         confirmed,
         turnTainted,
         turnTaintReasons,
+        progentPolicy,
+        progentAuthorized,
+        runId,
       });
     }
     return { ok: false, error: `Unsupported VM tool: ${name}` };

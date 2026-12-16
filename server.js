@@ -172,6 +172,7 @@ import {
   normalizeSandboxMode,
 } from './web/lib/run-state-core.mjs';
 import {
+  DECLASSIFY_RUN_ARTIFACT_DECLARATION,
   DEFAULT_COMPACTION_TIMEOUT_MS,
   FREE_COMPACTION_MODELS,
   READ_RUN_ARTIFACT_DECLARATION,
@@ -229,6 +230,24 @@ import {
   evaluateStructuralApprovalPolicy,
   evaluateWorkspaceScriptAndExecGate,
 } from './web/lib/structural-policy-core.mjs';
+import {
+  PROGENT_NARROW_POLICY_DECLARATION,
+  deriveInitialProgentPolicy,
+  evaluateProgentToolCall,
+  narrowProgentPolicy,
+  normalizeProgentPolicy,
+  widenProgentPolicyWithAuthorization,
+} from './web/lib/progent-policy-core.mjs';
+import {
+  addIfcDeclassificationToState,
+  addIfcEndorsementToState,
+  buildIfcDeclassificationRecord,
+  buildIfcEndorsementRecord,
+  classifySourceIfcLabel,
+  normalizeRunIfcState,
+  recordRunIfcEvent,
+  redactTextForSafeDeclassification,
+} from './web/lib/fides-ifc-core.mjs';
 import {
   QUARANTINED_EXTRACTOR_MODEL,
   buildQuarantinedExtractionRequest,
@@ -930,6 +949,7 @@ async function quarantineAndExtractExpressToolOutput({
   const wsId = normalizeWorkspaceId(toolCtx?.workspaceId || 'default');
   const registry = normalizeCapabilityVarMap(toolCtx?.capabilityVars || {});
 
+  const initSourceIfc = classifySourceIfcLabel(sourceTool || sourceKind, { sourceKind, sourceOrigin });
   const cached = findCachedCapabilityVarByDigest(registry, sourceTool, contentDigestSha256);
   if (cached) {
     const cachedBlob = await resolveExpressCapabilityArtifactText(cached.rawArtifactId, toolCtx);
@@ -950,7 +970,20 @@ async function quarantineAndExtractExpressToolOutput({
         suspiciousReason: (cached.injectionSignal?.reasons || []).join('; '),
         citeKey: citeKey || cached.citeKey,
       });
-      if (toolCtx) toolCtx.capabilityVars = registerCapabilityVar(registry, env.capabilityVar);
+      if (toolCtx) {
+        toolCtx.capabilityVars = registerCapabilityVar(registry, env.capabilityVar);
+        toolCtx.ifcState = recordRunIfcEvent(toolCtx.ifcState, {
+          round: toolCtx?.currentRound || 0,
+          role: 'tool',
+          toolName: sourceTool || sourceKind,
+          artifactId: cached.rawArtifactId,
+          varId: cached.varId,
+          label: {
+            confidentiality: cached.confidentiality || initSourceIfc.confidentiality,
+            integrity: cached.integrity || env.capabilityVar.integrity || 'quarantined_structured',
+          },
+        });
+      }
       return { ...env, scan, cached: true };
     }
   }
@@ -975,6 +1008,9 @@ async function quarantineAndExtractExpressToolOutput({
         toolName: sourceTool || sourceKind,
         round: Number(toolCtx?.currentRound || 0),
         content: blobToStore,
+        confidentiality: initSourceIfc.confidentiality,
+        integrity: 'untrusted_raw',
+        ifcMeta: { sourceKind, sourceOrigin, varId, contentDigestSha256 },
       });
     } catch {}
   }
@@ -1104,8 +1140,36 @@ async function quarantineAndExtractExpressToolOutput({
     extractorModel: QUARANTINED_EXTRACTOR_MODEL,
   });
 
+  if (rawArtifactId && typeof serverRunStore?.updateArtifactIfcLabel === 'function') {
+    try {
+      serverRunStore.updateArtifactIfcLabel(rawArtifactId, {
+        confidentiality: envelope.capabilityVar.confidentiality,
+        integrity: envelope.capabilityVar.integrity,
+        ifcMetaPatch: {
+          varId,
+          sourceKind,
+          sourceOrigin: sourceOrigin || sourceTool,
+          contentDigestSha256,
+          extractorStatus,
+          injectionFlagged: Boolean(envelope.capabilityVar.injectionSignal.flagged),
+        },
+      });
+    } catch {}
+  }
+
   if (toolCtx) {
     toolCtx.capabilityVars = registerCapabilityVar(registry, envelope.capabilityVar);
+    toolCtx.ifcState = recordRunIfcEvent(toolCtx.ifcState, {
+      round: toolCtx?.currentRound || 0,
+      role: 'tool',
+      toolName: sourceTool || sourceKind,
+      artifactId: rawArtifactId,
+      varId,
+      label: {
+        confidentiality: envelope.capabilityVar.confidentiality,
+        integrity: envelope.capabilityVar.integrity,
+      },
+    });
     if (envelope.capabilityVar.injectionSignal.flagged || envelope.capabilityVar.integrity === 'untrusted_raw') {
       const tReason = `${sourceKind.toUpperCase()} (${sourceOrigin || sourceTool}): ${envelope.capabilityVar.injectionSignal.reasons.join(', ') || envelope.capabilityVar.integrity}`;
       toolCtx.taintedReasons?.push(tReason);
@@ -1186,6 +1250,9 @@ async function enrichApprovalWithStructuralPolicy(approval, toolName, args = {},
     jobId: toolCtx?.jobId || pa.jobId || '',
     approvalId: pa.approvalId || '',
     capabilityFlow,
+    ifcState: toolCtx?.ifcState || meta?.ifcState || null,
+    progentPolicy: meta?.progentPolicy || toolCtx?.progentPolicy || null,
+    connectorUrl: meta?.connectorUrl || '',
     varDigests: capabilityFlow?.varDigests || [],
     resolvedVarTags: capabilityFlow?.resolvedVarTags || [],
     tainted: Boolean(
@@ -1213,17 +1280,29 @@ async function enrichApprovalWithStructuralPolicy(approval, toolName, args = {},
     }).catch(() => null);
     if (prev?.ok) resolvedPreviewArgs = prev.previewArgs;
   }
+  const requiresIfcGate = Boolean(pol.requiresEndorsement || pol.requiresDeclassification);
+  const requiresProgentReauth = Boolean(pa.progentReauth || pol.progentReauth);
   const requiresInput = Boolean(
     approval.requiresInput ||
     pa.requiresInput ||
     pol.hardBlocked ||
     pol.tainted ||
     pol.requiresPasskey ||
+    requiresIfcGate ||
+    requiresProgentReauth ||
     capabilityFlow?.requireHitl ||
     pa.dlpWarning ||
     pa.kind === 'credential_injection'
   );
   let detail = approval.detail || '';
+  if (requiresProgentReauth) {
+    const pReason = pol.progentVerdict?.reason || pa.progentReason || pol.progentViolation || '';
+    detail = `[Progent Privilege Re-Auth Required${pReason ? `: ${pReason}` : ''}] · ${detail}`.slice(0, 360);
+  }
+  if (requiresIfcGate) {
+    const ifcReasonText = pol.declassificationReason || pol.endorsementReason || '';
+    detail = `[Fides IFC · ${pol.requiresDeclassification ? 'Declassification' : 'Endorsement'} Required${ifcReasonText ? `: ${ifcReasonText}` : ''}] · ${detail}`.slice(0, 360);
+  }
   if (capabilityFlow?.hasCapabilityVars && capabilityFlow.provenanceList.length) {
     detail = `[CaMeL Provenance: ${capabilityFlow.provenanceList.join('; ')}] · ${detail}`.slice(0, 360);
   }
@@ -1239,18 +1318,31 @@ async function enrichApprovalWithStructuralPolicy(approval, toolName, args = {},
       effectClasses: pol.effectClasses,
       capabilityScope: pol.capabilityScope,
       primaryRisk: pol.primaryRisk,
-      promotionEligible: Boolean(pa.promotionEligible !== false && !pol.hardBlocked && !pol.tainted && !pol.requiresPasskey && !capabilityFlow?.hasCapabilityVars),
+      promotionEligible: Boolean(pa.promotionEligible !== false && !pol.hardBlocked && !pol.tainted && !pol.requiresPasskey && !requiresIfcGate && !requiresProgentReauth && !capabilityFlow?.hasCapabilityVars),
       hardBlocked: Boolean(pa.hardBlocked || pol.hardBlocked),
       hardBlockCategory: pa.hardBlockCategory || pol.hardBlockCategory || '',
       hardBlockCategoryLabel: pa.hardBlockCategoryLabel || pol.hardBlockCategoryLabel || '',
       hardBlockReason: pa.hardBlockReason || pol.hardBlockReason || '',
       tainted: Boolean(pol.tainted),
-      requiresPasskey: Boolean(pol.requiresPasskey),
+      requiresPasskey: Boolean(pol.requiresPasskey || requiresProgentReauth),
+      progentReauth: requiresProgentReauth,
+      progentViolation: pa.progentViolation || pol.progentViolation || '',
+      progentPolicyDigest: pa.progentPolicyDigest || pol.progentPolicyDigest || '',
+      progentMatchedRule: pa.progentMatchedRule || pol.progentVerdict?.matchedRule || '',
       requiresStrictReview: Boolean(pol.requiresStrictReview),
       networkPolicy: pol.networkPolicy,
       argDigestSha256: pol.argDigestSha256,
       approvalBindingDigestSha256: pol.approvalBindingDigestSha256,
       workspaceTaintDigest: pol.workspaceTaintDigest,
+      ifcLabel: pol.ifcLabel || null,
+      ifcInputLabel: pol.ifcInputLabel || null,
+      ifcSinkPolicy: pol.ifcSinkPolicy || null,
+      ifcDecision: pol.ifcDecision || 'allow',
+      requiresEndorsement: Boolean(pol.requiresEndorsement),
+      requiresDeclassification: Boolean(pol.requiresDeclassification),
+      endorsementReason: pol.endorsementReason || '',
+      declassificationReason: pol.declassificationReason || '',
+      referencedArtifactIds: Array.isArray(pol.referencedArtifactIds) ? pol.referencedArtifactIds : [],
       ...(capabilityFlow?.hasCapabilityVars
         ? {
             varHandles: capabilityFlow.handles,
@@ -1318,6 +1410,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
     args: fc?.args || {},
     capabilityVars: toolCtx?.capabilityVars || {},
     accessLevel: accessLevelForFlow,
+    ifcState: toolCtx?.ifcState || null,
   });
   if (capabilityFlow.forceOffline) {
     dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
@@ -1330,6 +1423,22 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       callId,
       eventSummary: capabilityFlow.reason.slice(0, 120),
       layerLabel: 'CaMeL Guard · Data-Flow Block',
+    };
+  }
+  const progentVerdict = toolCtx?.progentPolicy
+    ? evaluateProgentToolCall(toolCtx.progentPolicy, fc?.name || '', fc?.args || {}, {
+        connectorUrl: mcpEntry?.connector?.url || '',
+      })
+    : { allowed: true, decision: 'allow', requiresReauth: false, policyViolated: false };
+  if (!progentVerdict.allowed && progentVerdict.decision === 'deny') {
+    return {
+      requiresApproval: false,
+      blockedByDlp: true,
+      dlp: { ...dlp, blocked: true, blockReason: progentVerdict.reason },
+      callId,
+      eventSummary: progentVerdict.reason.slice(0, 120),
+      layerLabel: 'Progent Guard · Policy Block',
+      progentVerdict,
     };
   }
   const finGuard = await evaluateDeterministicFinancialGuardrail({
@@ -1380,6 +1489,73 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       layerLabel: safeMcp.policy === 'attest_mcp_drift' ? 'AttestMCP · Drift Block' : 'ShieldMCP Look-Ahead · Block',
     };
   }
+  if (!progentVerdict.allowed && progentVerdict.decision === 'require_reauth') {
+    const rawApproval = buildMcpWriteApprovalRequest({
+      callId,
+      serverId: mcpEntry?.connector?.id || 'progent-guard',
+      serverName: mcpEntry?.connector?.name || 'Progent Privilege Control',
+      toolName: fc?.name || '',
+      rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+      args: fc?.args || {},
+      inputSchema: mcpEntry?.tool?.inputSchema || null,
+      runtime: 'express',
+    });
+    rawApproval.question = `Progent Privilege Re-Auth: Allow "${fc?.name || ''}" outside initial scope?`;
+    rawApproval.detail = progentVerdict.reason.slice(0, 360);
+    rawApproval.requiresInput = true;
+    rawApproval.pendingToolAction = {
+      ...rawApproval.pendingToolAction,
+      kind: 'progent_reauth',
+      summary: progentVerdict.reason.slice(0, 220),
+      progentReauth: true,
+      progentViolation: progentVerdict.violationKind || '',
+      progentMatchedRule: progentVerdict.matchedRule || '',
+      progentPolicyDigest: toolCtx?.progentPolicy?.policyDigestSha256 || '',
+      progentReason: progentVerdict.reason || '',
+      requiresPasskey: true,
+      promotionEligible: false,
+      requiresInput: true,
+    };
+    const approval = await enrichApprovalWithStructuralPolicy(
+      attachDlpConsentToApproval(rawApproval, dlp),
+      fc?.name || '',
+      fc?.args || {},
+      {
+        accessLevel: accessLevelForFlow,
+        rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+        connectorUrl: mcpEntry?.connector?.url || '',
+        capabilityFlow,
+      },
+      toolCtx
+    );
+    const pendingCat = mcpEntry
+      ? 'mcp'
+      : isVmWorkspaceTool(fc?.name)
+      ? 'vm_workspace'
+      : isSandboxTool(fc?.name)
+      ? 'sandbox'
+      : isWorkspaceTool(fc?.name)
+      ? 'workspace'
+      : isWebInteractiveTool(fc?.name)
+      ? 'browser'
+      : 'progent_reauth';
+    return {
+      requiresApproval: true,
+      callId,
+      approval,
+      eventSummary: progentVerdict.reason.slice(0, 120),
+      layerLabel: 'Progent Guard · Passkey Re-Auth',
+      progentVerdict,
+      pendingCallMeta: {
+        callId,
+        fc,
+        category: pendingCat,
+        serverId: mcpEntry?.connector?.id || 'progent-guard',
+        serverName: mcpEntry?.connector?.name || 'Progent Privilege Control',
+        rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+      },
+    };
+  }
   if (
     safeMcp.requireHitl &&
     !mcpEntry &&
@@ -1413,8 +1589,9 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       taintedReasons: toolCtx?.taintedReasons || [],
       workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
       capabilityFlow,
+      ifcState: toolCtx?.ifcState || null,
     });
-    if (standing.decision === 'auto_approve' && !capabilityFlow.bypassStandingRule && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey && !finGuard?.requiresPasskey) {
+    if (standing.decision === 'auto_approve' && !capabilityFlow.bypassStandingRule && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey && !capCheck.requiresEndorsement && !capCheck.requiresDeclassification && !finGuard?.requiresPasskey) {
       await wsCtx?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
@@ -1502,8 +1679,9 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       taintedReasons: toolCtx?.taintedReasons || [],
       workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
       capabilityFlow,
+      ifcState: toolCtx?.ifcState || null,
     });
-    if (standing.decision === 'auto_approve' && !capabilityFlow.bypassStandingRule && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey) {
+    if (standing.decision === 'auto_approve' && !capabilityFlow.bypassStandingRule && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey && !capCheck.requiresEndorsement && !capCheck.requiresDeclassification) {
       await wsCtx?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
@@ -1618,8 +1796,9 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       taintedReasons: toolCtx?.taintedReasons || [],
       workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
       capabilityFlow,
+      ifcState: toolCtx?.ifcState || null,
     });
-    if (standing.decision === 'auto_approve' && !capabilityFlow.bypassStandingRule && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey) {
+    if (standing.decision === 'auto_approve' && !capabilityFlow.bypassStandingRule && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey && !capCheck.requiresEndorsement && !capCheck.requiresDeclassification) {
       await wsCtx?.recordStandingRuleDecision?.({
         decision: 'auto_approved',
         ruleId: standing.matchedRule.id,
@@ -1762,9 +1941,31 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
         layerLabel: 'Structural Gate · Script/Exec Block',
       };
     }
-    const requiresTaintedExecHitl = Boolean(gate.requireHitl || safeMcp.requireHitl || capabilityFlow.requireHitl || (gate.tainted && fc.name === 'vm_exec'));
+    const vmIfcCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
+      accessLevel: 'write',
+      tainted: effectiveTurnTainted,
+      taintedReasons: toolCtx?.taintedReasons || [],
+      workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+      taintedFileExecution: Boolean(gate.taintedFileExecution),
+      capabilityFlow,
+      ifcState: toolCtx?.ifcState || null,
+    });
+    const requiresTaintedExecHitl = Boolean(
+      gate.requireHitl ||
+      safeMcp.requireHitl ||
+      capabilityFlow.requireHitl ||
+      vmIfcCheck.requiresEndorsement ||
+      vmIfcCheck.requiresDeclassification ||
+      (gate.tainted && fc.name === 'vm_exec')
+    );
     if (requiresTaintedExecHitl) {
-      const reasonText = capabilityFlow.reason || gate.reason || safeMcp.reason || `Passkey approval required: executing "${fc.name}" in a tainted workspace.`;
+      const reasonText =
+        vmIfcCheck.declassificationReason ||
+        vmIfcCheck.endorsementReason ||
+        capabilityFlow.reason ||
+        gate.reason ||
+        safeMcp.reason ||
+        `Passkey approval required: executing "${fc.name}" in a tainted workspace.`;
       const rawApproval = buildMcpWriteApprovalRequest({
         callId,
         serverId: 'cloud-vm-workspace',
@@ -1886,7 +2087,14 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
         layerLabel: 'Structural Gate · Sandbox Block',
       };
     }
-    if (escalation.escalate && !gate.requireHitl && !gate.tainted && !safeMcp.requireHitl && !capabilityFlow.requireHitl) {
+    const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
+      tainted: effectiveTurnTainted,
+      taintedReasons: toolCtx?.taintedReasons || [],
+      workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+      capabilityFlow,
+      ifcState: toolCtx?.ifcState || null,
+    });
+    if (escalation.escalate && !gate.requireHitl && !gate.tainted && !safeMcp.requireHitl && !capabilityFlow.requireHitl && !capCheck.requiresEndorsement && !capCheck.requiresDeclassification) {
       return { requiresApproval: false, escalateReason: escalation.reason, mcpEntry, dlp };
     }
     const lang = getSandboxLanguageForTool(fc.name) || 'python';
@@ -1896,18 +2104,12 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       args: fc.args || {},
       runtime: 'express',
     });
-    if (capabilityFlow.reason || gate.reason) {
-      rawApproval.detail = (capabilityFlow.reason || gate.reason).slice(0, 360);
+    if (capCheck.declassificationReason || capCheck.endorsementReason || capabilityFlow.reason || gate.reason) {
+      rawApproval.detail = (capCheck.declassificationReason || capCheck.endorsementReason || capabilityFlow.reason || gate.reason).slice(0, 360);
     }
     const standing = !toolCtx?.sandboxAutoRun && !escalation.escalate
       ? await evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, { meta: { rawToolName: fc.name } })
       : null;
-    const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
-      tainted: effectiveTurnTainted,
-      taintedReasons: toolCtx?.taintedReasons || [],
-      workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
-      capabilityFlow,
-    });
     const standingAuto = Boolean(
       standing &&
       standing.decision === 'auto_approve' &&
@@ -1917,7 +2119,9 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       !gate.requireHitl &&
       !capabilityFlow.requireHitl &&
       !capCheck.requiresStrictReview &&
-      !capCheck.requiresPasskey
+      !capCheck.requiresPasskey &&
+      !capCheck.requiresEndorsement &&
+      !capCheck.requiresDeclassification
     );
     if (standingAuto) {
       await wsCtx?.recordStandingRuleDecision?.({
@@ -1943,7 +2147,7 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       toolCtx
     );
     const pa = approval.pendingToolAction;
-    if (!gate.requireHitl && !capabilityFlow.requireHitl && !capCheck.tainted && (toolCtx?.sandboxAutoRun || standingAuto) && typeof toolCtx?.dispatchClientTool === 'function') {
+    if (!gate.requireHitl && !capabilityFlow.requireHitl && !capCheck.tainted && !capCheck.requiresEndorsement && !capCheck.requiresDeclassification && (toolCtx?.sandboxAutoRun || standingAuto) && typeof toolCtx?.dispatchClientTool === 'function') {
       return {
         requiresApproval: false,
         inlineClientDispatch: true,
@@ -1986,6 +2190,65 @@ async function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
         serverId: pa.serverId,
         serverName: pa.serverName,
         rawToolName: fc.name,
+      },
+    };
+  }
+  const tailIfc = classifyToolCapabilities(fc?.name || '', fc?.args || {}, {
+    accessLevel: mcpEntry ? mcpEntry.accessLevel : 'read',
+    rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+    description: mcpEntry?.tool?.description || '',
+    tainted: effectiveTurnTainted,
+    taintedReasons: toolCtx?.taintedReasons || [],
+    workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+    capabilityFlow,
+    ifcState: toolCtx?.ifcState || null,
+  });
+  if (tailIfc.requiresEndorsement || tailIfc.requiresDeclassification) {
+    const ifcReason = tailIfc.declassificationReason || tailIfc.endorsementReason || `Fides IFC gate triggered for ${fc?.name || ''}`;
+    const rawApproval = buildMcpWriteApprovalRequest({
+      callId,
+      serverId: mcpEntry?.connector?.id || 'fides-ifc-gate',
+      serverName: mcpEntry?.connector?.name || 'Fides Information-Flow Gate',
+      toolName: fc?.name || '',
+      rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+      args: fc?.args || {},
+      runtime: 'express',
+    });
+    rawApproval.question = tailIfc.requiresDeclassification
+      ? `Declassify confidential flow to "${fc?.name || ''}"?`
+      : `Endorse untrusted flow to "${fc?.name || ''}"?`;
+    rawApproval.detail = ifcReason.slice(0, 360);
+    rawApproval.requiresInput = true;
+    rawApproval.pendingToolAction = {
+      ...rawApproval.pendingToolAction,
+      kind: 'fides_ifc_gate',
+      summary: ifcReason.slice(0, 220),
+      requiresInput: true,
+    };
+    const approval = await enrichApprovalWithStructuralPolicy(
+      attachDlpConsentToApproval(rawApproval, dlp),
+      fc?.name || '',
+      fc?.args || {},
+      {
+        accessLevel: mcpEntry ? mcpEntry.accessLevel : 'read',
+        rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+        capabilityFlow,
+      },
+      toolCtx
+    );
+    return {
+      requiresApproval: true,
+      callId,
+      approval,
+      eventSummary: ifcReason.slice(0, 120),
+      layerLabel: tailIfc.requiresDeclassification ? 'Fides IFC · Declassification Required' : 'Fides IFC · Endorsement Required',
+      pendingCallMeta: {
+        callId,
+        fc,
+        category: 'ifc_gate',
+        serverId: mcpEntry?.connector?.id || 'fides-ifc-gate',
+        serverName: mcpEntry?.connector?.name || 'Fides Information-Flow Gate',
+        rawToolName: mcpEntry?.tool?.name || fc?.name || '',
       },
     };
   }
@@ -2393,6 +2656,9 @@ const serverSandbox = createExpressSandboxRuntime({
   getProxyEnv: () => serverEgressProxy?.getProxyEnv?.() || null,
   egressProxy: {
     createUnixBridge: sock => serverEgressProxy?.createUnixBridge?.(sock),
+    createRunUnixBridge: (runId, sock) => serverEgressProxy?.createRunUnixBridge?.(runId, sock),
+    getRunAllowedDomains: runId => serverEgressProxy?.getRunAllowedDomains?.(runId) || null,
+    getRunProxyEnv: runId => serverEgressProxy?.getRunProxyEnv?.(runId) || null,
     getCaCertPem: () => serverEgressProxy?.getCaCertPem?.() || '',
   },
   onBeforeHibernate: id => (microVmWorkerAdapter?.isAvailable?.() ? microVmWorkerAdapter.hibernate(id) : dockerSandboxAdapter?.stopContainer?.(id)),
@@ -2632,6 +2898,8 @@ function parseChatRequestParams(body = {}, extra = {}) {
     startRound: Number(checkpoint?.round || extra?.startRound || 0),
     recentCallSignatures: Array.isArray(checkpoint?.recentCallSignatures) ? checkpoint.recentCallSignatures : [],
     initialTaintedReasons: Array.isArray(checkpoint?.taintedReasons) ? checkpoint.taintedReasons : [],
+    progentPolicy: body.progentPolicy || extra?.progentPolicy || checkpoint?.progentPolicy || null,
+    progentOnViolation: String(body.progentOnViolation || extra?.progentOnViolation || ''),
     allowedConnectors,
     roleFallbackModels,
     toolsEnabled,
@@ -2800,8 +3068,37 @@ async function runExpressManagedLoop({
   let lastUsedMcpTool = '';
   const toolsEnabled = src.toolsEnabled !== false;
   const toolDecls = toolsEnabled
-    ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION]
+    ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION, DECLASSIFY_RUN_ARTIFACT_DECLARATION, PROGENT_NARROW_POLICY_DECLARATION]
     : [];
+
+  let hydratedIfcState = normalizeRunIfcState(src.ifcState || hydratedInitial?.ifcState || null);
+  if (isResume && decision?.approved) {
+    if (decision.ifcEndorsement) {
+      hydratedIfcState = addIfcEndorsementToState(hydratedIfcState, decision.ifcEndorsement);
+    }
+    if (decision.ifcDeclassification) {
+      hydratedIfcState = addIfcDeclassificationToState(hydratedIfcState, decision.ifcDeclassification);
+    }
+  }
+
+  const resolvedRunId = String(src.runId || '');
+  let activeProgentPolicy = normalizeProgentPolicy(
+    (isResume && decision?.approved && decision?.progentPolicy)
+      ? decision.progentPolicy
+      : (src.progentPolicy ||
+          hydratedInitial?.progentPolicy ||
+          deriveInitialProgentPolicy({
+            runId: resolvedRunId,
+            userIntentText,
+            allowedConnectors: src.allowedConnectors || [],
+            enabledMcpConnectors: src.enabledMcpConnectors || [],
+            onViolation: src.progentOnViolation || '',
+          })),
+    resolvedRunId
+  );
+  if (resolvedRunId && serverEgressProxy?.openRunEgressScope) {
+    serverEgressProxy.openRunEgressScope(resolvedRunId, { progentPolicy: activeProgentPolicy });
+  }
 
   let activeAbortCtrl = null;
   const toolCtx = {
@@ -2821,7 +3118,7 @@ async function runExpressManagedLoop({
     isAutonomous: Boolean(src.isAutonomous),
     isBackground: Boolean(src.isBackground),
     jobId: String(src.jobId || ''),
-    runId: String(src.runId || ''),
+    runId: resolvedRunId,
     threadId: String(src.threadId || ''),
     dispatchClientTool: connectedBrowserClientWs.size > 0
       ? (approval, timeoutMs) => dispatchBrowserClientToolOverWs(approval, timeoutMs, wsId)
@@ -2829,6 +3126,8 @@ async function runExpressManagedLoop({
     allowedConnectors: scopedTools.scope,
     taintedReasons: turnTaintedReasons,
     capabilityVars: normalizeCapabilityVarMap(src.capabilityVars || {}),
+    ifcState: hydratedIfcState,
+    progentPolicy: activeProgentPolicy,
     ephemeralArtifacts: new Map(),
     geminiKeys: keys,
     currentRound: startRound,
@@ -3118,9 +3417,36 @@ async function runExpressManagedLoop({
           const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
           const isFirstResumedCall = Boolean(isFirstResumed && callIdx === 0 && batchDecision);
 
-          if (fc.name !== 'read_run_artifact' && !isToolAllowedByConnectors(fc.name, toolCtx.allowedConnectors, mcpBundle)) {
+          if (fc.name !== 'read_run_artifact' && fc.name !== 'declassify_run_artifact' && fc.name !== 'narrow_run_policy' && !isToolAllowedByConnectors(fc.name, toolCtx.allowedConnectors, mcpBundle)) {
             const cid = fc.id || makeThreadUid('tc');
-            callbacks.onToolEvent?.({
+            const postEditProgent = (!forceMcpDecision?.progentAuthorized && toolCtx?.progentPolicy)
+      ? evaluateProgentToolCall(toolCtx.progentPolicy, fc.name, finalArgs, {
+          connectorUrl: mcpEntry?.connector?.url || '',
+        })
+      : { allowed: true };
+    if (!postEditProgent.allowed) {
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: finalArgs,
+        status: 'error',
+        summary: String(postEditProgent.reason || 'Blocked by Progent policy').slice(0, 120),
+        layerLabel: 'Progent Guard · Policy Block',
+        durationMs: Date.now() - t0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: { error: postEditProgent.reason, progentBlocked: true } },
+          },
+        },
+      };
+    }
+
+    callbacks.onToolEvent?.({
               id: cid,
               name: fc.name,
               args: fc.args,
@@ -3135,6 +3461,80 @@ async function runExpressManagedLoop({
                 ...(fc.id ? { id: fc.id } : {}),
                 name: fc.name,
                 response: { result: { error: `Tool "${fc.name}" is outside this routine's allowedConnectors scope.` } },
+              },
+            });
+            continue;
+          }
+
+          if (fc.name === 'narrow_run_policy') {
+            const cid = fc.id || makeThreadUid('tc');
+            const deltaArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
+            const reasonText = String(deltaArgs.reason || 'Agent-requested Progent monotonic narrowing').slice(0, 220);
+            const runValid = isValidAgentRunId(toolCtx.runId);
+            const narrowOut = runValid && serverRunStore?.narrowRunProgentPolicy
+              ? serverRunStore.narrowRunProgentPolicy(toolCtx.runId, deltaArgs, {
+                  actor: 'agent',
+                  reason: reasonText,
+                  round: curRound,
+                })
+              : narrowProgentPolicy(toolCtx.progentPolicy, deltaArgs, {
+                  actor: 'agent',
+                  reason: reasonText,
+                  strictRejectWidening: true,
+                });
+            if (!narrowOut?.ok) {
+              callbacks.onToolEvent?.({
+                id: cid,
+                name: fc.name,
+                args: deltaArgs,
+                status: 'error',
+                summary: String(narrowOut?.error || 'Widening rejected').slice(0, 140),
+                layerLabel: 'Progent Guard · Widening Rejected',
+                durationMs: 1,
+                addedCiteKeys: [],
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: {
+                    result: {
+                      ok: false,
+                      widenedAttempted: Boolean(narrowOut?.widenedAttempted),
+                      rejectedWidenings: narrowOut?.rejectedWidenings || [],
+                      error: narrowOut?.error || 'Progent rejected policy widening attempt.',
+                    },
+                  },
+                },
+              });
+              continue;
+            }
+            toolCtx.progentPolicy = narrowOut.policy;
+            if (toolCtx.runId && serverEgressProxy?.narrowRunAllowedDomains && Array.isArray(narrowOut.policy?.allowedDomains)) {
+              serverEgressProxy.narrowRunAllowedDomains(toolCtx.runId, narrowOut.policy.allowedDomains);
+            }
+            callbacks.onToolEvent?.({
+              id: cid,
+              name: fc.name,
+              args: deltaArgs,
+              status: 'done',
+              summary: `Narrowed Progent policy (rev ${narrowOut.policy.revision}): ${reasonText.slice(0, 90)}`,
+              layerLabel: 'Progent Guard · Narrowed',
+              durationMs: 1,
+              addedCiteKeys: [],
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: {
+                  result: {
+                    ok: true,
+                    revision: narrowOut.policy.revision,
+                    policyDigestSha256: narrowOut.policy.policyDigestSha256,
+                    policy: narrowOut.policy,
+                  },
+                },
               },
             });
             continue;
@@ -3188,6 +3588,176 @@ async function runExpressManagedLoop({
                 ...(fc.id ? { id: fc.id } : {}),
                 name: fc.name,
                 response: { result: artRes },
+              },
+            });
+            continue;
+          }
+
+          if (fc.name === 'declassify_run_artifact') {
+            const cid = fc.id || makeThreadUid('tc');
+            const sourceArtifactId = String(fc.args?.artifactId || '').trim();
+            const requestedSummary = String(fc.args?.summary || '').trim();
+            const targetConf = String(fc.args?.targetConfidentiality || 'external_connector').trim();
+            const reasonText = String(fc.args?.reason || 'Redacted safe summary declassification').trim().slice(0, 220);
+
+            let sourceText = '';
+            let sourceConf = toolCtx.ifcState?.ambientLabel?.confidentiality || 'private_workspace';
+            let sourceInteg = toolCtx.ifcState?.ambientLabel?.integrity || 'trusted_internal';
+            if (sourceArtifactId) {
+              const ephText = await resolveExpressCapabilityArtifactText(sourceArtifactId, toolCtx);
+              if (ephText) sourceText = ephText;
+              const artMetaRes = serverRunStore?.getArtifact?.(sourceArtifactId, {
+                runId: toolCtx.runId,
+                offsetChars: 0,
+                maxChars: 24_000,
+              });
+              if (artMetaRes?.ok) {
+                if (!sourceText && artMetaRes.content) sourceText = artMetaRes.content;
+                sourceConf = artMetaRes.confidentiality || sourceConf;
+                sourceInteg = artMetaRes.integrity || sourceInteg;
+              }
+            }
+            const textToRedact = requestedSummary || sourceText;
+            if (!textToRedact) {
+              const errRes = { ok: false, error: 'Provide summary text or a valid artifactId to declassify.' };
+              callbacks.onToolEvent?.({
+                id: cid,
+                name: fc.name,
+                args: fc.args || {},
+                status: 'error',
+                summary: errRes.error,
+                layerLabel: 'Fides IFC · Declassify',
+                durationMs: 1,
+                addedCiteKeys: [],
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { result: errRes },
+                },
+              });
+              continue;
+            }
+
+            let brokerDecl = null;
+            if (serverCredentialBroker?.isReady?.() && typeof serverCredentialBroker.declassifyIfcSummary === 'function') {
+              brokerDecl = await serverCredentialBroker.declassifyIfcSummary({
+                text: textToRedact,
+                sourceArtifactId,
+                fromConfidentiality: sourceConf,
+                toConfidentiality: targetConf,
+                preservedIntegrity: sourceInteg,
+                reason: reasonText,
+                scope: 'safe_summary_context',
+                jobId: toolCtx.jobId,
+                runId: toolCtx.runId,
+              }).catch(() => null);
+            }
+            const localDecl = brokerDecl || redactTextForSafeDeclassification(textToRedact, { redactPii: true });
+            if (!localDecl.ok) {
+              const blockErr = {
+                ok: false,
+                blocked: true,
+                error: localDecl.error || localDecl.dlpReason || 'Declassification blocked due to residual sensitive credentials.',
+                redactedCategories: localDecl.redactedCategories || [],
+              };
+              callbacks.onToolEvent?.({
+                id: cid,
+                name: fc.name,
+                args: fc.args || {},
+                status: 'error',
+                summary: blockErr.error.slice(0, 120),
+                layerLabel: 'Fides IFC · Declassify Blocked',
+                durationMs: 1,
+                addedCiteKeys: [],
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { result: blockErr },
+                },
+              });
+              continue;
+            }
+
+            const derivedId = `artdecl_${makeThreadUid('d').replace(/[^a-zA-Z0-9_-]/g, '')}`.slice(0, 64);
+            const declRec = brokerDecl?.declassification
+              ? { ...brokerDecl.declassification, derivedArtifactId: derivedId, scope: 'safe_summary_context' }
+              : buildIfcDeclassificationRecord({
+                  sourceArtifactId,
+                  derivedArtifactId: derivedId,
+                  fromConfidentiality: sourceConf,
+                  toConfidentiality: targetConf,
+                  preservedIntegrity: sourceInteg,
+                  scope: 'safe_summary_context',
+                  authorizedBy: 'dlp_redactor',
+                  jobId: toolCtx.jobId,
+                  runId: toolCtx.runId,
+                  reason: reasonText,
+                  redactionsCount: localDecl.redactionsCount || 0,
+                });
+            if (toolCtx.ephemeralArtifacts instanceof Map) {
+              toolCtx.ephemeralArtifacts.set(derivedId, localDecl.safeSummary);
+            }
+            if (typeof serverRunStore?.saveArtifact === 'function') {
+              try {
+                serverRunStore.saveArtifact({
+                  artifactId: derivedId,
+                  runId: toolCtx.runId || toolCtx.jobId || 'express-ephemeral',
+                  workspaceId: wsId,
+                  toolName: 'declassify_run_artifact',
+                  round: curRound,
+                  content: localDecl.safeSummary,
+                  confidentiality: declRec.toConfidentiality,
+                  integrity: declRec.preservedIntegrity,
+                  ifcMeta: {
+                    declassificationId: declRec.declassificationId,
+                    sourceArtifactId,
+                    declassifiedFrom: sourceConf,
+                    redactionsCount: localDecl.redactionsCount || 0,
+                    redactedCategories: localDecl.redactedCategories || [],
+                  },
+                });
+              } catch {}
+            }
+            toolCtx.ifcState = addIfcDeclassificationToState(toolCtx.ifcState, declRec);
+            if (isValidAgentRunId(toolCtx.runId)) {
+              serverRunStore.appendStep(toolCtx.runId, {
+                round: curRound,
+                kind: 'ifc_declassify',
+                toolName: fc.name,
+                status: 'done',
+                summary: `Declassified ${derivedId} -> ${declRec.toConfidentiality} (${localDecl.redactionsCount || 0} redaction(s))`,
+              });
+            }
+            callbacks.onToolEvent?.({
+              id: cid,
+              name: fc.name,
+              args: fc.args || {},
+              status: 'done',
+              summary: `Declassified ${derivedId} (${localDecl.redactionsCount || 0} redacted) -> ${declRec.toConfidentiality}`,
+              layerLabel: 'Fides IFC · Declassified',
+              durationMs: 2,
+              addedCiteKeys: [],
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: {
+                  result: {
+                    ok: true,
+                    derivedArtifactId: derivedId,
+                    declassificationId: declRec.declassificationId,
+                    confidentiality: declRec.toConfidentiality,
+                    integrity: declRec.preservedIntegrity,
+                    redactionsCount: localDecl.redactionsCount || 0,
+                    redactedCategories: localDecl.redactedCategories || [],
+                    safeSummary: localDecl.safeSummary,
+                  },
+                },
               },
             });
             continue;
@@ -3286,7 +3856,9 @@ async function runExpressManagedLoop({
               callbacks,
               forceMcpDecision: {
                 approved: Boolean(batchDecision.approved),
+                approvalId: String(batchDecision.approvalId || ''),
                 allowHttpFallback: Boolean(batchDecision.approved && pendingCategory === 'browser_http_fallback'),
+                progentAuthorized: Boolean(batchDecision.approved && batchDecision.progentAuthorized),
                 credentialAuthorized: Boolean(batchDecision.credentialAuthorized),
                 entryId: String(batchDecision.entryId || ''),
                 args: batchDecision.args,
@@ -3315,6 +3887,8 @@ async function runExpressManagedLoop({
                 citedSources: toolCtx.citedSources,
                 taintedReasons: turnTaintedReasons,
                 capabilityVars: toolCtx.capabilityVars,
+                ifcState: toolCtx.ifcState,
+                progentPolicy: toolCtx.progentPolicy,
                 recentCallSignatures: repeatDetector.getHistory(),
                 workspaceId: toolCtx.workspaceId,
                 domainPackId: activePack.id,
@@ -3437,6 +4011,8 @@ async function runExpressManagedLoop({
                 completedResponseParts: responseParts,
                 citedSources: toolCtx.citedSources,
                 capabilityVars: toolCtx.capabilityVars,
+                ifcState: toolCtx.ifcState,
+                progentPolicy: toolCtx.progentPolicy,
                 recentCallSignatures: repeatDetector.getHistory(),
                 round: curRound,
                 maxRounds,
@@ -3501,6 +4077,8 @@ async function runExpressManagedLoop({
                 completedResponseParts: responseParts,
                 citedSources: toolCtx.citedSources,
                 capabilityVars: toolCtx.capabilityVars,
+                ifcState: toolCtx.ifcState,
+                progentPolicy: toolCtx.progentPolicy,
                 recentCallSignatures: repeatDetector.getHistory(),
                 round: curRound,
                 maxRounds,
@@ -3546,6 +4124,8 @@ async function runExpressManagedLoop({
               citedSources: toolCtx.citedSources,
               taintedReasons: turnTaintedReasons,
               capabilityVars: toolCtx.capabilityVars,
+              ifcState: toolCtx.ifcState,
+              progentPolicy: toolCtx.progentPolicy,
               recentCallSignatures: repeatDetector.getHistory(),
               workspaceId: toolCtx.workspaceId,
               domainPackId: activePack.id,
@@ -3637,6 +4217,8 @@ async function runExpressManagedLoop({
         citedSources: toolCtx.citedSources,
         taintedReasons: turnTaintedReasons,
         capabilityVars: toolCtx.capabilityVars,
+        ifcState: toolCtx.ifcState,
+        progentPolicy: toolCtx.progentPolicy,
         recentCallSignatures: info.recentCallSignatures,
         workspaceId: toolCtx.workspaceId,
         domainPackId: activePack.id,
@@ -3668,6 +4250,10 @@ async function runExpressManagedLoop({
     },
   });
 
+  if (resolvedRunId && !loopRes.pausedForApproval && !loopRes.pausedForTakeover && !pausedResult?.paused) {
+    serverEgressProxy?.closeRunEgressScope?.(resolvedRunId);
+  }
+
   const resolvedMeta = loopRes.meta || lastMeta;
   return {
     completed: loopRes.completed,
@@ -3681,6 +4267,7 @@ async function runExpressManagedLoop({
       ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
       memoryTainted: turnTaintedReasons.length > 0,
       taintReason: Array.from(new Set(turnTaintedReasons)).join('; ').slice(0, 180),
+      ...(toolCtx.progentPolicy ? { progentPolicy: toolCtx.progentPolicy } : {}),
     },
   };
 }
@@ -3753,8 +4340,9 @@ async function runExpressSingleToolCall({
       capabilityVars: toolCtx?.capabilityVars || {},
       accessLevel: 'write',
       targetPath: String(rawVmArgs?.path || ''),
+      ifcState: toolCtx?.ifcState || null,
     });
-    if (vmCapFlow.decision === 'block' || (vmCapFlow.decision === 'require_hitl' && !forceMcpDecision?.approved)) {
+    if (vmCapFlow.decision === 'block' || ((vmCapFlow.decision === 'require_hitl' || vmCapFlow.requiresEndorsement || vmCapFlow.requiresDeclassification) && !forceMcpDecision?.approved)) {
       const capErr = vmCapFlow.reason || `Blocked "${fc.name}" by CaMeL capability gate.`;
       callbacks.onToolEvent?.({
         id: callId,
@@ -3855,6 +4443,9 @@ async function runExpressSingleToolCall({
     const { decision, adapter } = resolveExpressRuntimeAdapter(toolCtx);
     const vmRes = await adapter.executeVmTool(fc.name, vmArgs, {
       workspaceId: wsId,
+      runId: toolCtx.runId || '',
+      progentPolicy: toolCtx.progentPolicy || null,
+      progentAuthorized: Boolean(forceMcpDecision?.progentAuthorized),
       taintedReasons: toolCtx.taintedReasons || [],
     });
     const runtimeBadge = decision.adapter === 'companion_node' ? 'Companion Node' : 'Cloud VM';
@@ -3946,8 +4537,9 @@ async function runExpressSingleToolCall({
         args: rawSandboxArgs,
         capabilityVars: toolCtx?.capabilityVars || {},
         accessLevel: 'write',
+        ifcState: toolCtx?.ifcState || null,
       });
-      if (sbCapFlow.decision === 'block' || (sbCapFlow.decision === 'require_hitl' && !forceMcpDecision?.approved)) {
+      if (sbCapFlow.decision === 'block' || ((sbCapFlow.decision === 'require_hitl' || sbCapFlow.requiresEndorsement || sbCapFlow.requiresDeclassification) && !forceMcpDecision?.approved)) {
         const sbErr = sbCapFlow.reason || `Blocked "${fc.name}" by CaMeL script sink policy.`;
         callbacks.onToolEvent?.({
           id: callId,
@@ -4013,6 +4605,9 @@ async function runExpressSingleToolCall({
         addedCiteKeys: [],
       });
       sanitized = await adapter.runCode(wsId, lang, sandboxArgs, {
+        runId: toolCtx.runId || '',
+        progentPolicy: toolCtx.progentPolicy || null,
+        progentAuthorized: Boolean(forceMcpDecision?.progentAuthorized),
         taintedReasons: toolCtx.taintedReasons || [],
       });
     }
@@ -4106,6 +4701,7 @@ async function runExpressSingleToolCall({
       args: finalArgs,
       capabilityVars: toolCtx?.capabilityVars || {},
       accessLevel: mcpEntry ? mcpEntry.accessLevel : 'write',
+      ifcState: toolCtx?.ifcState || null,
     });
     if (postEditCapFlow.decision === 'block') {
       callbacks.onToolEvent?.({
@@ -4580,13 +5176,37 @@ async function runExpressSingleToolCall({
     }
   }
 
+  if (forceMcpDecision && !forceMcpDecision.approved) {
+    const deniedRes = { denied: true, reason: 'Denied by user in Fides IFC approval gate' };
+    callbacks.onToolEvent?.({
+      id: callId,
+      name: fc.name,
+      args: fc.args,
+      status: 'error',
+      summary: `Denied: ${fc.name}`,
+      layerLabel: 'Fides IFC · Denied',
+      durationMs: 0,
+      addedCiteKeys: [],
+    });
+    return {
+      responsePart: {
+        functionResponse: {
+          ...(fc.id ? { id: fc.id } : {}),
+          name: fc.name,
+          response: { result: deniedRes },
+        },
+      },
+    };
+  }
+
   const readCapFlow = evaluateCapabilityDataFlow({
     toolName: fc.name,
     args: fc.args || {},
     capabilityVars: toolCtx?.capabilityVars || {},
     accessLevel: mcpEntry ? mcpEntry.accessLevel : 'read',
+    ifcState: toolCtx?.ifcState || null,
   });
-  if (readCapFlow.decision === 'block' || readCapFlow.requireHitl) {
+  if (readCapFlow.decision === 'block' || ((readCapFlow.requireHitl || readCapFlow.requiresEndorsement || readCapFlow.requiresDeclassification) && !forceMcpDecision?.approved)) {
     const capErr = readCapFlow.reason || `Blocked "${fc.name}" by CaMeL capability data-flow gate.`;
     callbacks.onToolEvent?.({
       id: callId,
@@ -5071,6 +5691,26 @@ async function runExpressSingleToolCall({
     exec = await executeServerKbTool(fc.name, fc.args, toolCtx);
   }
 
+  if (
+    toolCtx &&
+    !exec?.toolResult?.error &&
+    !exec?.toolResult?.denied &&
+    !exec?.toolResult?.varHandle &&
+    fc.name !== 'read_run_artifact' &&
+    fc.name !== 'declassify_run_artifact'
+  ) {
+    toolCtx.ifcState = recordRunIfcEvent(toolCtx.ifcState, {
+      round: toolCtx?.currentRound || 0,
+      role: 'tool',
+      toolName: fc.name,
+      callId,
+      label: classifySourceIfcLabel(fc.name, {
+        accessLevel: mcpEntry?.accessLevel,
+        builtIn: mcpEntry?.connector?.builtIn,
+      }),
+    });
+  }
+
   if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
     callbacks.onSourcesAppend?.(exec.addedSources);
   }
@@ -5500,6 +6140,8 @@ const orchestrator = createOrchestrationService({
   runServerSynthesizeCascade,
   resumeServerChatAfterApproval,
   formatGeminiError,
+  getCredentialBroker: () => serverCredentialBroker,
+  getEgressProxy: () => serverEgressProxy,
 });
 orchestrator.mountOrchestrationRoutes(app);
 
@@ -6258,11 +6900,17 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
     pendingFc?.name === 'browser_request_credential_fill' ||
     pendingAct?.kind === 'credential_injection'
   );
+  const requiresEndorsement = Boolean(pendingAct?.requiresEndorsement);
+  const requiresDeclassification = Boolean(pendingAct?.requiresDeclassification);
+  const requiresProgentReauth = Boolean(pendingAct?.progentReauth);
   const requiresPasskey = Boolean(
     isCredentialPause ||
     pendingAct?.requiresPasskey ||
     pendingAct?.hardBlocked ||
     pendingAct?.tainted ||
+    requiresEndorsement ||
+    requiresDeclassification ||
+    requiresProgentReauth ||
     pendingAct?.paymentIntent
   );
   const passkeyCount = (await (localEdge?.getPasskeyCountAsync?.(tenant.userId) ?? localEdge?.getPasskeyCount?.(tenant.userId))) || 0;
@@ -6309,12 +6957,125 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
   try {
     const resumePack = await resolveActiveDomainPackAsync(pausedState?.domainPackId || '', wsId);
     const workspaceTokens = await resolveMergedWorkspaceTokens(req, resumePack, null, wsId);
+    const approved = Boolean(body.approved);
+    let ifcEndorsement = null;
+    let ifcDeclassification = null;
+    const patchedPausedState = { ...pausedState, workspaceId: wsId, actorUserId: tenant.userId };
+    if (approved && (requiresEndorsement || requiresDeclassification)) {
+      const targetTool = String(pendingFc?.name || pendingAct?.toolName || pendingAct?.rawToolName || '');
+      const refArtifacts = Array.isArray(pendingAct?.referencedArtifactIds) ? pendingAct.referencedArtifactIds : [];
+      const refVars = Array.isArray(pendingAct?.varHandles) ? pendingAct.varHandles : [];
+      const refDigests = Array.isArray(pendingAct?.varDigests) ? pendingAct.varDigests : [];
+      const argDigest = String(pendingAct?.argDigestSha256 || '').toLowerCase();
+      const inputLbl = pendingAct?.ifcInputLabel || pendingAct?.ifcLabel || {};
+      const sinkPol = pendingAct?.ifcSinkPolicy || {};
+      if (requiresEndorsement) {
+        const basePayload = {
+          targetKind: refArtifacts.length ? 'artifact' : refVars.length ? 'capability_var' : 'tool_scope',
+          artifactId: refArtifacts[0] || '',
+          varId: refVars[0] || '',
+          sourceDigestSha256: refDigests[0] || '',
+          fromIntegrity: inputLbl.integrity || 'untrusted_raw',
+          toIntegrity: sinkPol.requiredIntegrity || 'endorsed_verified',
+          toolName: targetTool,
+          argDigestSha256: argDigest,
+          authorizedBy: 'passkey_hitl',
+          approvalId,
+          jobId: String(pausedState?.jobId || ''),
+          runId: String(pausedState?.runId || ''),
+          reason: pendingAct?.endorsementReason || `Endorsed flow for ${targetTool}`,
+        };
+        if (serverCredentialBroker?.isReady?.() && typeof serverCredentialBroker.endorseIfcFlow === 'function') {
+          const bRes = await serverCredentialBroker.endorseIfcFlow(basePayload).catch(() => null);
+          ifcEndorsement = bRes?.endorsement || buildIfcEndorsementRecord(basePayload);
+        } else {
+          ifcEndorsement = buildIfcEndorsementRecord(basePayload);
+        }
+        if (refArtifacts[0] && serverRunStore?.updateArtifactIfcLabelAsync) {
+          await serverRunStore.updateArtifactIfcLabelAsync(refArtifacts[0], {
+            integrity: ifcEndorsement.toIntegrity,
+            ifcMetaPatch: { endorsementId: ifcEndorsement.endorsementId },
+          }).catch(() => {});
+        }
+      }
+      if (requiresDeclassification) {
+        const argSummaryText = JSON.stringify(pendingFc?.args || pendingAct?.args || {}).slice(0, 2400);
+        const baseDecl = {
+          sourceArtifactId: refArtifacts[0] || '',
+          sourceDigestSha256: refDigests[0] || '',
+          fromConfidentiality: inputLbl.confidentiality || 'private_workspace',
+          toConfidentiality: sinkPol.maxConfidentiality || 'external_connector',
+          preservedIntegrity: inputLbl.integrity || 'trusted_internal',
+          toolName: targetTool,
+          argDigestSha256: argDigest,
+          scope: 'flow_or_summary',
+          authorizedBy: 'passkey_hitl',
+          approvalId,
+          jobId: String(pausedState?.jobId || ''),
+          runId: String(pausedState?.runId || ''),
+          reason: pendingAct?.declassificationReason || `Declassified flow for ${targetTool}`,
+        };
+        if (serverCredentialBroker?.isReady?.() && typeof serverCredentialBroker.declassifyIfcSummary === 'function') {
+          const dRes = await serverCredentialBroker.declassifyIfcSummary({ ...baseDecl, text: argSummaryText }).catch(() => null);
+          if (dRes?.ok && dRes.declassification) ifcDeclassification = dRes.declassification;
+        }
+        if (!ifcDeclassification) {
+          ifcDeclassification = buildIfcDeclassificationRecord(baseDecl);
+        }
+      }
+      let nextIfc = normalizeRunIfcState(patchedPausedState.ifcState);
+      if (ifcEndorsement) nextIfc = addIfcEndorsementToState(nextIfc, ifcEndorsement);
+      if (ifcDeclassification) nextIfc = addIfcDeclassificationToState(nextIfc, ifcDeclassification);
+      patchedPausedState.ifcState = nextIfc;
+    }
+    let widenedProgentPolicy = null;
+    if (approved && requiresProgentReauth) {
+      const targetTool = String(pendingFc?.name || pendingAct?.toolName || pendingAct?.rawToolName || '');
+      const targetArgs =
+        body.args && typeof body.args === 'object' && !Array.isArray(body.args)
+          ? body.args
+          : (pendingFc?.args || pendingAct?.args || {});
+      const chatRunId = String(pausedState?.runId || '');
+      if (isValidAgentRunId(chatRunId) && serverRunStore?.widenRunProgentPolicyWithAuthAsync) {
+        const wRes = await serverRunStore.widenRunProgentPolicyWithAuthAsync(chatRunId, {
+          toolName: targetTool,
+          args: targetArgs,
+          violationKind: String(pendingAct?.progentViolation || ''),
+          authorization: { approvalId, authorizedBy: 'passkey_hitl' },
+          reason: `Passkey re-authorization for ${targetTool}`,
+          argDigestSha256: String(pendingAct?.argDigestSha256 || ''),
+          round: Number(pausedState?.round || 0),
+        }).catch(() => null);
+        if (wRes?.ok && wRes.policy) widenedProgentPolicy = wRes.policy;
+      } else if (patchedPausedState.progentPolicy) {
+        const wRes = widenProgentPolicyWithAuthorization(patchedPausedState.progentPolicy, {
+          toolName: targetTool,
+          args: targetArgs,
+          violationKind: String(pendingAct?.progentViolation || ''),
+          authorization: { approvalId, authorizedBy: 'passkey_hitl' },
+          reason: `Passkey re-authorization for ${targetTool}`,
+          argDigestSha256: String(pendingAct?.argDigestSha256 || ''),
+        });
+        if (wRes?.ok && wRes.policy) widenedProgentPolicy = wRes.policy;
+      }
+      if (widenedProgentPolicy) {
+        patchedPausedState.progentPolicy = widenedProgentPolicy;
+        if (chatRunId && Array.isArray(widenedProgentPolicy.allowedDomains)) {
+          serverEgressProxy?.widenRunAllowedDomains?.(chatRunId, widenedProgentPolicy.allowedDomains);
+        }
+      }
+    }
     result = await resumeServerChatAfterApproval({
       keys,
-      pausedState: { ...pausedState, workspaceId: wsId, actorUserId: tenant.userId },
+      pausedState: patchedPausedState,
       decision: {
-        approved: Boolean(body.approved),
-        credentialAuthorized: Boolean(isCredentialPause && body.approved),
+        approved,
+        approvalId,
+        ifcEndorsement,
+        ifcDeclassification,
+        progentAuthorized: Boolean(approved && requiresProgentReauth),
+        progentPolicy: widenedProgentPolicy || patchedPausedState.progentPolicy || null,
+        credentialAuthorized: Boolean(isCredentialPause && approved),
         entryId: String(body.entryId || body.args?.entryId || pausedState?.pendingCall?.fc?.args?.entryId || ''),
         args: body.args,
         sandboxResult: body.sandboxResult,

@@ -38,6 +38,11 @@ import {
   computeSummaryThunkKey,
   createPersistentThunkPool,
 } from './persistent-thunk-core.mjs';
+import {
+  classifySourceIfcLabel,
+  normalizeRunIfcState,
+} from './fides-ifc-core.mjs';
+import { normalizeProgentPolicy } from './progent-policy-core.mjs';
 
 export const DEFAULT_REPEAT_WINDOW_ROUNDS = 3;
 export const DEFAULT_REPEAT_THRESHOLD = 3;
@@ -498,6 +503,22 @@ export const READ_RUN_ARTIFACT_DECLARATION = {
   },
 };
 
+export const DECLASSIFY_RUN_ARTIFACT_DECLARATION = {
+  name: 'declassify_run_artifact',
+  description:
+    'Create a redacted, safe-to-egress summary artifact (`artdecl_*`) from a confidential run artifact or text snippet before passing summaries into external network or messaging sinks.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      artifactId: { type: 'STRING', description: 'Optional confidential source artifactId (or omit when providing summary text directly)' },
+      summary: { type: 'STRING', description: 'Concise factual summary text to redact and declassify for safe external egress' },
+      targetConfidentiality: { type: 'STRING', description: 'Target confidentiality level: external_connector or public (default external_connector)' },
+      reason: { type: 'STRING', description: 'Short justification explaining why this redacted summary is safe to release' },
+    },
+    required: ['reason'],
+  },
+};
+
 function unwrapMessagesContainer(loopContents = []) {
   if (isPersistentSequence(loopContents) || isTransientSequence(loopContents)) {
     return {
@@ -625,6 +646,7 @@ export function offloadLargeToolOutputs(
             if (existingResult[k] !== undefined) compactMeta[k] = existingResult[k];
           }
         }
+        const ifcLbl = classifySourceIfcLabel(toolName);
         artifacts.push({
           artifactId,
           contentHash,
@@ -634,6 +656,9 @@ export function offloadLargeToolOutputs(
           content: serialized,
           bytes: serialized.length,
           summaryPreview: serialized.slice(0, 280).replace(/\s+/g, ' '),
+          confidentiality: ifcLbl.confidentiality,
+          integrity: ifcLbl.integrity,
+          ifcLabel: ifcLbl,
         });
         savedBytes += Math.max(0, serialized.length - preview.length);
         turnMutated = true;
@@ -667,6 +692,7 @@ export function offloadLargeToolOutputs(
             : defaultArtifactIdGen('art');
         const marker = makeOffloadMarker(artifactId, serialized.length);
         const stub = `${serialized.slice(0, 1200)}\n... ${marker} ...\n${serialized.slice(-400)}`;
+        const ifcLbl = { confidentiality: 'internal', integrity: 'trusted_internal' };
         artifacts.push({
           artifactId,
           contentHash,
@@ -676,6 +702,9 @@ export function offloadLargeToolOutputs(
           content: serialized,
           bytes: serialized.length,
           summaryPreview: serialized.slice(0, 280).replace(/\s+/g, ' '),
+          confidentiality: ifcLbl.confidentiality,
+          integrity: ifcLbl.integrity,
+          ifcLabel: ifcLbl,
         });
         savedBytes += Math.max(0, serialized.length - stub.length);
         turnMutated = true;
@@ -1076,6 +1105,8 @@ export function hydrateCheckpointLoopContents(checkpoint = {}, store = null) {
       cp.capabilityVars && typeof cp.capabilityVars === 'object' && !Array.isArray(cp.capabilityVars)
         ? cp.capabilityVars
         : {},
+    ifcState: cp.ifcState ? normalizeRunIfcState(cp.ifcState) : normalizeRunIfcState(null),
+    progentPolicy: cp.progentPolicy ? normalizeProgentPolicy(cp.progentPolicy) : null,
   };
 }
 
@@ -1108,6 +1139,8 @@ export function buildLoopCheckpoint({
   citedSources = [],
   taintedReasons = [],
   capabilityVars = null,
+  ifcState = null,
+  progentPolicy = null,
   toolCalls = [],
   traceSteps = [],
   addedSources = [],
@@ -1185,6 +1218,8 @@ export function buildLoopCheckpoint({
           ),
         }
       : {}),
+    ...(ifcState ? { ifcState: normalizeRunIfcState(ifcState) } : {}),
+    ...(progentPolicy ? { progentPolicy: normalizeProgentPolicy(progentPolicy) } : {}),
     toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(0, 48).map(t => ({ ...t })) : [],
     traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(0, 60).map(s => ({ ...s })) : [],
     addedSources: Array.isArray(addedSources) ? addedSources.slice(0, 32).map(s => ({ ...s })) : [],
