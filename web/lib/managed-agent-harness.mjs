@@ -40,7 +40,9 @@ import {
   DEFAULT_PRIMARY_TEXT_MODEL,
   buildTextModelAttemptSequence,
   createCooldownTracker,
+  extractRoutingContextVector,
   findNextCascadeIndex,
+  planProactiveModelCascade,
   resolveThinkingLevelForModel,
 } from './gemini-cascade-core.mjs';
 import {
@@ -114,6 +116,14 @@ export async function runManagedToolLoop({
   enableContextPilot = true,
   runSteps = [],
   taskQuery = '',
+  banditRouter = null,
+  cscrRouter = null,
+  enableStepRoleRouting = false,
+  quotaSummary = null,
+  quotaToday = null,
+  qbatFeatures = null,
+  resolveRoutingContext = null,
+  threadRole = 'worker',
   saveArtifact = null,
   summarizeHistory = null,
   generateRound,
@@ -121,6 +131,7 @@ export async function runManagedToolLoop({
   executeCallBatch,
   isAborted = () => false,
   onMeta = null,
+  onModelRouted = null,
   onChunk = null,
   onModelFallback = null,
   onContextCompacted = null,
@@ -489,8 +500,107 @@ export async function runManagedToolLoop({
     }
   }
 
-  // Phase B: Cascade across healthy/non-cooled keys and fallback models cleanly
-  const attempts = buildTextModelAttemptSequence({
+  // Phase B: Cascade across healthy/non-cooled keys and fallback models cleanly,
+  // with optional PILOT/ParetoBandit + Router-R1/CSCR proactive per-round tier routing.
+  const hasBanditRouter = Boolean(banditRouter && typeof banditRouter.selectModelCascade === 'function');
+  const hasCscrRouter = Boolean(cscrRouter && typeof cscrRouter.routeStep === 'function');
+  const hasAdaptiveRouter = hasBanditRouter || hasCscrRouter || enableStepRoleRouting === true;
+  const estimatePromptChars = (arr = []) => {
+    let total = String(systemInstruction || '').length;
+    if (Array.isArray(arr)) {
+      for (const turn of arr) {
+        for (const p of turn?.parts || []) {
+          if (typeof p?.text === 'string') total += p.text.length;
+          else if (p?.functionResponse) total += 240;
+        }
+      }
+    }
+    return total;
+  };
+
+  const resolveDynamicRoute = async ({
+    roundNum = 0,
+    isFinalSynthesis = false,
+    activeContents = [],
+    toolCount = 0,
+    toolDeclarations: roundToolDecls = [],
+    traceSteps: roundTraceSteps = [],
+  } = {}) => {
+    let dynExtra = null;
+    if (typeof resolveRoutingContext === 'function') {
+      try {
+        dynExtra = await resolveRoutingContext({
+          round: roundNum,
+          isFinalSynthesis,
+          activeContents,
+          taskQuery,
+          qbatFeatures,
+          quotaSummary,
+          quotaToday,
+        });
+      } catch {}
+    }
+    const effQbat = dynExtra?.qbatFeatures !== undefined ? dynExtra.qbatFeatures : qbatFeatures;
+    const effQuotaSummary = dynExtra?.quotaSummary !== undefined ? dynExtra.quotaSummary : quotaSummary;
+    const effQuotaToday = dynExtra?.quotaToday !== undefined ? dynExtra.quotaToday : quotaToday;
+    const effTaskQuery = dynExtra?.taskQuery !== undefined ? dynExtra.taskQuery : taskQuery;
+    const effThreadRole = dynExtra?.threadRole || threadRole;
+    const promptChars = estimatePromptChars(activeContents);
+    const hasToolResults = roundNum > 0 || (Array.isArray(activeContents) && activeContents.some(t => Array.isArray(t?.parts) && t.parts.some(p => Boolean(p?.functionResponse))));
+
+    const routingCtx = extractRoutingContextVector({
+      qbatFeatures: effQbat,
+      taskQuery: effTaskQuery,
+      round: roundNum,
+      isFinalSynthesis,
+      hasToolResults,
+      promptChars,
+      toolCount,
+      threadRole: effThreadRole,
+      quotaSummary: effQuotaSummary,
+      quotaToday: effQuotaToday,
+    });
+    const plan = planProactiveModelCascade({
+      keys: keyList,
+      workerOffset,
+      preferredKeyIndex: tracker.getPreferredKeyIndex(),
+      primaryModel,
+      fallbackModels,
+      skippedModels: tracker.getSkippedModels(),
+      cooldownPairs: tracker.getCooldownPairs(),
+      disabledKeys: tracker.getDisabledKeySet(keyList),
+      banditRouter,
+      cscrRouter,
+      enableStepRoleRouting: enableStepRoleRouting === true || hasCscrRouter,
+      routingContext: routingCtx,
+      qbatFeatures: effQbat,
+      taskQuery: effTaskQuery,
+      round: roundNum,
+      isFinalSynthesis,
+      hasToolResults,
+      promptChars,
+      toolCount,
+      threadRole: effThreadRole,
+      quotaSummary: effQuotaSummary,
+      quotaToday: effQuotaToday,
+      activeContents,
+      traceSteps: roundTraceSteps,
+      toolDeclarations: roundToolDecls,
+    });
+    return {
+      plan,
+      routingCtx,
+      decision: plan.routingDecision || null,
+      stepRoleInfo: plan.stepRoleInfo || null,
+      cscrDecision: plan.cscrDecision || null,
+      qbatFeatures: effQbat,
+      quotaSummary: effQuotaSummary,
+      quotaToday: effQuotaToday,
+      promptChars,
+    };
+  };
+
+  let attempts = buildTextModelAttemptSequence({
     keys: keyList,
     workerOffset,
     preferredKeyIndex: tracker.getPreferredKeyIndex(),
@@ -506,21 +616,49 @@ export async function runManagedToolLoop({
   let lastErr = null;
   let streamedAnswerStarted = false;
   let roundsExecutedInSlice = 0;
+  let pinnedAttemptPos = -1;
+  let lastRoutedModel = '';
+
+  const buildStepMeta = (targetStep, decision = null, extraPlan = null) => {
+    const levelForModel = resolveThinkingLevelForModel(requestedLevel, targetStep.model);
+    return {
+      model: targetStep.model,
+      fallbackFrom: targetStep.model !== primaryModel ? primaryModel : '',
+      thinkingLevel: levelForModel,
+      requestedThinkingLevel: requestedLevel,
+      ...(decision
+        ? {
+            proactiveRouted: Boolean(decision.switchedFromPrimary),
+            routingReason: decision.decisionReason || '',
+            routingHardness: decision.hardnessScore,
+            routingQuotaPressure: decision.quotaPressure,
+            routingDualLambda: decision.effectiveDual,
+          }
+        : {}),
+      ...(extraPlan?.stepRole
+        ? {
+            stepRole: extraPlan.stepRole,
+            stepRoleReason: extraPlan.stepRoleInfo?.reason || '',
+            cscrMargin: extraPlan.cscrDecision?.margin ?? null,
+          }
+        : {}),
+    };
+  };
 
   let pos = 0;
   while (pos >= 0 && pos < attempts.length) {
     if (isAborted()) break;
-    const step = attempts[pos];
-    if (requestDisabledKeys.has(step.idx)) {
+    let activeStep = attempts[pos];
+    if (requestDisabledKeys.has(activeStep.idx)) {
       pos += 1;
       continue;
     }
-    if (step.delayMs > 0) {
+    if (activeStep.delayMs > 0 && !(hasAdaptiveRouter && pinnedAttemptPos === -1)) {
       if (typeof sleepFn === 'function') {
-        await sleepFn(step.delayMs, isAborted);
+        await sleepFn(activeStep.delayMs, isAborted);
       } else {
         await new Promise(resolve => {
-          const timer = setTimeout(resolve, step.delayMs);
+          const timer = setTimeout(resolve, activeStep.delayMs);
           if (isAborted()) {
             clearTimeout(timer);
             resolve();
@@ -530,23 +668,26 @@ export async function runManagedToolLoop({
       if (isAborted()) break;
     }
 
-    const effectiveLevel = resolveThinkingLevelForModel(requestedLevel, step.model);
-    const hasMoreModels = attempts
+    let effectiveLevel = resolveThinkingLevelForModel(requestedLevel, activeStep.model);
+    let hasMoreModels = attempts
       .slice(pos + 1)
-      .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
-    const stepMeta = {
-      model: step.model,
-      fallbackFrom: step.model !== primaryModel ? primaryModel : '',
-      thinkingLevel: effectiveLevel,
-      requestedThinkingLevel: requestedLevel,
-    };
-    lastMeta = stepMeta;
-    onMeta?.(stepMeta);
+      .some(a => a.model !== activeStep.model && !requestDisabledKeys.has(a.idx));
+    let stepMeta = buildStepMeta(activeStep);
+    if (!hasAdaptiveRouter) {
+      lastMeta = stepMeta;
+      onMeta?.(stepMeta);
+    }
 
     let roundRollbackSnap = null;
+    let activeCallStartMs = Date.now();
+    let inFinalSynthesisPhase = false;
+    let lastRoutingCtx = null;
+    let lastStepRoleInfo = null;
+    let lastCscrDecision = null;
     try {
       for (let r = currentRound; r < clampedMaxRounds; r++) {
         if (isAborted()) break;
+        inFinalSynthesisPhase = false;
         await runCompaction('pre_round');
 
         const preRoundSnap = contentsSeq.snapshot();
@@ -575,14 +716,62 @@ export async function runManagedToolLoop({
           toolPrefixHash = toolLayout.prefixHash;
         }
 
+        let roundDyn = null;
+        if (hasAdaptiveRouter && pinnedAttemptPos === -1) {
+          roundDyn = await resolveDynamicRoute({
+            roundNum: r,
+            isFinalSynthesis: false,
+            activeContents: activeContentsArr,
+            toolCount: activeToolDecls.length,
+            toolDeclarations: activeToolDecls,
+            traceSteps: traceSeq.toArray(),
+          });
+          lastRoutingCtx = roundDyn.routingCtx;
+          lastStepRoleInfo = roundDyn.stepRoleInfo;
+          lastCscrDecision = roundDyn.cscrDecision;
+          const dynAttempts = roundDyn.plan.attempts;
+          let pickedIdx = dynAttempts.findIndex(a => !requestDisabledKeys.has(a.idx));
+          if (pickedIdx === -1 && dynAttempts.length > 0) pickedIdx = 0;
+          if (pickedIdx >= 0) {
+            attempts = dynAttempts;
+            pos = pickedIdx;
+            const prevModel = lastRoutedModel || activeStep.model;
+            activeStep = attempts[pos];
+            effectiveLevel = resolveThinkingLevelForModel(requestedLevel, activeStep.model);
+            hasMoreModels = attempts
+              .slice(pos + 1)
+              .some(a => a.model !== activeStep.model && !requestDisabledKeys.has(a.idx));
+            stepMeta = buildStepMeta(activeStep, roundDyn.decision, roundDyn.plan);
+            lastMeta = stepMeta;
+            onMeta?.(stepMeta);
+            if (prevModel !== activeStep.model || roundDyn.decision?.switchedFromPrimary) {
+              if (lastRoutedModel !== activeStep.model) {
+                await onModelRouted?.({
+                  round: r,
+                  isFinalSynthesis: false,
+                  fromModel: prevModel,
+                  toModel: activeStep.model,
+                  decision: roundDyn.decision,
+                  routingContext: roundDyn.routingCtx,
+                  stepRole: roundDyn.plan?.stepRole || '',
+                  stepRoleInfo: roundDyn.stepRoleInfo,
+                  cscrDecision: roundDyn.cscrDecision,
+                });
+              }
+            }
+            lastRoutedModel = activeStep.model;
+          }
+        }
+
         const roundRopeRoot = activeRopeRoot || fromArrayToRope(ropeStore, activeContentsArr);
         const sharedPrefixTurns = prevRoundRopeRoot
           ? commonPrefixLength(ropeStore, prevRoundRopeRoot, ropeStore, roundRopeRoot)
           : activeContentsArr.length;
         const msgPrefixHash = computePrefixHash61(activeContentsArr.slice(0, Math.max(1, activeContentsArr.length - 1)));
 
+        activeCallStartMs = Date.now();
         const gen = await generateRound({
-          step,
+          step: activeStep,
           attemptIdx: pos,
           hasMoreModels,
           primaryTimeoutCount,
@@ -592,6 +781,33 @@ export async function runManagedToolLoop({
           toolDeclarations: activeToolDecls,
           round: r,
         });
+        pinnedAttemptPos = -1;
+        const roundElapsedMs = Date.now() - activeCallStartMs;
+        if (hasBanditRouter) {
+          banditRouter.recordOutcome({
+            model: activeStep.model,
+            keyIdx: activeStep.idx,
+            ok: true,
+            latencyMs: roundElapsedMs,
+            round: r,
+            isFinalSynthesis: false,
+            routingContext: roundDyn?.routingCtx || lastRoutingCtx,
+            qbatFeatures: roundDyn?.qbatFeatures ?? qbatFeatures,
+            quotaSummary: roundDyn?.quotaSummary ?? quotaSummary,
+            quotaToday: roundDyn?.quotaToday ?? quotaToday,
+            promptChars: roundDyn?.promptChars || 0,
+            taskQuery,
+          });
+        }
+        if (hasCscrRouter) {
+          cscrRouter.recordContrastiveOutcome({
+            model: activeStep.model,
+            zPrompt: roundDyn?.cscrDecision?.zPrompt || lastCscrDecision?.zPrompt || null,
+            stepRole: roundDyn?.plan?.stepRole || lastStepRoleInfo?.stepRole || 'general_reasoning',
+            ok: true,
+            latencyMs: roundElapsedMs,
+          });
+        }
 
         if (enableContextPilot !== false) {
           const tracked = trackPrefixCacheTelemetry(activeContextIndex, {
@@ -626,7 +842,7 @@ export async function runManagedToolLoop({
             } else {
               onChunk?.(loopMsg);
             }
-            tracker.markSuccess(step.idx);
+            tracker.markSuccess(activeStep.idx);
             const finalSnap = contentsSeq.freeze();
             return {
               completed: true,
@@ -823,7 +1039,7 @@ export async function runManagedToolLoop({
         }
 
         if (answerText) {
-          tracker.markSuccess(step.idx);
+          tracker.markSuccess(activeStep.idx);
           streamedAnswerStarted = true;
           onChunk?.(answerText);
           refreshRecapGraph();
@@ -852,13 +1068,60 @@ export async function runManagedToolLoop({
       let streamedText = '';
       if (typeof streamFinalAnswer === 'function') {
         const streamSnap = contentsSeq.snapshot();
+        const streamArr = streamSnap.toArray();
+        inFinalSynthesisPhase = true;
+        let synthDyn = null;
+        if (hasAdaptiveRouter && pinnedAttemptPos === -1) {
+          synthDyn = await resolveDynamicRoute({
+            roundNum: currentRound,
+            isFinalSynthesis: true,
+            activeContents: streamArr,
+            toolCount: 0,
+            toolDeclarations: [],
+            traceSteps: traceSeq.toArray(),
+          });
+          lastRoutingCtx = synthDyn.routingCtx;
+          lastStepRoleInfo = synthDyn.stepRoleInfo;
+          lastCscrDecision = synthDyn.cscrDecision;
+          const dynAttempts = synthDyn.plan.attempts;
+          let pickedIdx = dynAttempts.findIndex(a => !requestDisabledKeys.has(a.idx));
+          if (pickedIdx === -1 && dynAttempts.length > 0) pickedIdx = 0;
+          if (pickedIdx >= 0) {
+            attempts = dynAttempts;
+            pos = pickedIdx;
+            const prevModel = lastRoutedModel || activeStep.model;
+            activeStep = attempts[pos];
+            effectiveLevel = resolveThinkingLevelForModel(requestedLevel, activeStep.model);
+            hasMoreModels = attempts
+              .slice(pos + 1)
+              .some(a => a.model !== activeStep.model && !requestDisabledKeys.has(a.idx));
+            stepMeta = buildStepMeta(activeStep, synthDyn.decision, synthDyn.plan);
+            lastMeta = stepMeta;
+            onMeta?.(stepMeta);
+            if (prevModel !== activeStep.model) {
+              await onModelRouted?.({
+                round: currentRound,
+                isFinalSynthesis: true,
+                fromModel: prevModel,
+                toModel: activeStep.model,
+                decision: synthDyn.decision,
+                routingContext: synthDyn.routingCtx,
+                stepRole: synthDyn.plan?.stepRole || '',
+                stepRoleInfo: synthDyn.stepRoleInfo,
+                cscrDecision: synthDyn.cscrDecision,
+              });
+            }
+            lastRoutedModel = activeStep.model;
+          }
+        }
+        activeCallStartMs = Date.now();
         streamedText = await streamFinalAnswer({
-          step,
+          step: activeStep,
           attemptIdx: pos,
           hasMoreModels,
           primaryTimeoutCount,
           effectiveLevel,
-          contents: streamSnap.toArray(),
+          contents: streamArr,
           systemInstruction,
           onChunk: txt => {
             if (!txt) return;
@@ -866,8 +1129,35 @@ export async function runManagedToolLoop({
             onChunk?.(txt);
           },
         });
+        pinnedAttemptPos = -1;
+        const synthElapsedMs = Date.now() - activeCallStartMs;
+        if (hasBanditRouter) {
+          banditRouter.recordOutcome({
+            model: activeStep.model,
+            keyIdx: activeStep.idx,
+            ok: true,
+            latencyMs: synthElapsedMs,
+            round: currentRound,
+            isFinalSynthesis: true,
+            routingContext: synthDyn?.routingCtx || lastRoutingCtx,
+            qbatFeatures: synthDyn?.qbatFeatures ?? qbatFeatures,
+            quotaSummary: synthDyn?.quotaSummary ?? quotaSummary,
+            quotaToday: synthDyn?.quotaToday ?? quotaToday,
+            promptChars: synthDyn?.promptChars || 0,
+            taskQuery,
+          });
+        }
+        if (hasCscrRouter) {
+          cscrRouter.recordContrastiveOutcome({
+            model: activeStep.model,
+            zPrompt: synthDyn?.cscrDecision?.zPrompt || lastCscrDecision?.zPrompt || null,
+            stepRole: synthDyn?.plan?.stepRole || lastStepRoleInfo?.stepRole || 'aggregation_synthesis',
+            ok: true,
+            latencyMs: synthElapsedMs,
+          });
+        }
       }
-      tracker.markSuccess(step.idx);
+      tracker.markSuccess(activeStep.idx);
       refreshRecapGraph();
       const finalSnap = contentsSeq.freeze();
       return {
@@ -892,18 +1182,45 @@ export async function runManagedToolLoop({
         roundRollbackSnap = null;
       }
       lastErr = err;
+      const errElapsedMs = Date.now() - activeCallStartMs;
+      if (hasBanditRouter && activeStep) {
+        banditRouter.recordOutcome({
+          model: activeStep.model,
+          keyIdx: activeStep.idx,
+          ok: false,
+          err,
+          status: err?.status || err?.statusCode,
+          latencyMs: errElapsedMs,
+          round: currentRound,
+          isFinalSynthesis: inFinalSynthesisPhase,
+          routingContext: lastRoutingCtx,
+          qbatFeatures,
+          quotaSummary,
+          quotaToday,
+          taskQuery,
+        });
+      }
+      if (hasCscrRouter && activeStep) {
+        cscrRouter.recordContrastiveOutcome({
+          model: activeStep.model,
+          zPrompt: lastCscrDecision?.zPrompt || null,
+          stepRole: lastStepRoleInfo?.stepRole || (inFinalSynthesisPhase ? 'aggregation_synthesis' : 'general_reasoning'),
+          ok: false,
+          latencyMs: errElapsedMs,
+        });
+      }
       if (isAborted() || streamedAnswerStarted) break;
 
-      if (!step.isFallbackModel && (err?.name === 'TimeoutError' || Number(err?.status) === 504)) {
+      if (!activeStep.isFallbackModel && (err?.name === 'TimeoutError' || Number(err?.status) === 504)) {
         primaryTimeoutCount += 1;
       }
 
-      tracker.recordFailure(step, err, attempts.slice(pos + 1), requestDisabledKeys);
+      tracker.recordFailure(activeStep, err, attempts.slice(pos + 1), requestDisabledKeys);
 
       let nextPos = -1;
-      if (!step.isFallbackModel && (err?.name === 'TimeoutError' || Number(err?.status) === 504) && primaryTimeoutCount >= 2 && hasMoreModels) {
+      if (!activeStep.isFallbackModel && (err?.name === 'TimeoutError' || Number(err?.status) === 504) && primaryTimeoutCount >= 2 && hasMoreModels) {
         nextPos = attempts.findIndex(
-          (a, idx) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
+          (a, idx) => idx > pos && a.model !== activeStep.model && !requestDisabledKeys.has(a.idx)
         );
       }
       if (nextPos === -1) {
@@ -914,12 +1231,13 @@ export async function runManagedToolLoop({
       const nextStep = attempts[nextPos];
       await onModelFallback?.({
         round: currentRound,
-        fromModel: step.model,
+        fromModel: activeStep.model,
         toModel: nextStep.model,
-        fromKeyIdx: step.idx,
+        fromKeyIdx: activeStep.idx,
         toKeyIdx: nextStep.idx,
         reason: String(err?.message || 'transient_error').slice(0, 200),
       });
+      pinnedAttemptPos = nextPos;
       pos = nextPos;
     }
   }

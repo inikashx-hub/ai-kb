@@ -58,6 +58,7 @@ export const RESERVED_WORKSPACE_TOOL_NAMES = new Set([
   "vm_exec",
   "run_python_sandbox",
   "run_js_sandbox",
+  "query_episodic_timeline",
 ]);
 
 const PREFERENCE_MANIPULATION_RE =

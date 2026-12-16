@@ -159,7 +159,10 @@ import {
   DEFAULT_PRIMARY_TEXT_MODEL,
   buildTextModelAttemptSequence,
   collectGeminiApiKeys,
+  computeQuotaPressureSnapshot,
   createCooldownTracker,
+  createCscrRouter,
+  createPilotBanditRouter,
   findNextCascadeIndex,
   formatGeminiError,
   isKeyAuthOrDisabledError,
@@ -380,6 +383,7 @@ import {
   normalizeWebhookSourceRecord,
 } from "../../web/lib/event-ingestion-core.mjs";
 import {
+  REMEM_TIMELINE_TOOL_DECLARATION,
   createKnowledgeGraphStore,
   extractGraphUpdatesFromBrowserSession,
   extractGraphUpdatesFromChatTurn,
@@ -1293,6 +1297,12 @@ export class WorkspaceDO {
     this.triageCooldownTracker = createCooldownTracker({
       persistFn: (state) => this.setRuntimeKv("tier1_triage_cooldowns", state),
     });
+    this.pilotRouter = createPilotBanditRouter({
+      persistFn: (state) => this.setRuntimeKv("pilot_bandit_router", state),
+    });
+    this.cscrRouter = createCscrRouter({
+      persistFn: (state) => this.setRuntimeKv("cscr_router", state),
+    });
     this.thunkPool = createPersistentThunkPool();
     const wrappedSql = wrapDoSqlite(this.sql, this.ctx?.storage || null);
     this.sqlTx = wrappedSql;
@@ -1840,6 +1850,14 @@ export class WorkspaceDO {
       const savedTriageCooldowns = this.getRuntimeKv("tier1_triage_cooldowns", null);
       if (savedTriageCooldowns) {
         this.triageCooldownTracker.loadState(savedTriageCooldowns);
+      }
+      const savedPilotRouter = this.getRuntimeKv("pilot_bandit_router", null);
+      if (savedPilotRouter) {
+        this.pilotRouter.loadState(savedPilotRouter);
+      }
+      const savedCscrRouter = this.getRuntimeKv("cscr_router", null);
+      if (savedCscrRouter) {
+        this.cscrRouter.loadState(savedCscrRouter);
       }
     } catch {}
 
@@ -10399,7 +10417,7 @@ export class WorkspaceDO {
     let lastUsedMcpTool = usedMcpTools.length ? usedMcpTools[usedMcpTools.length - 1] : "";
     const kbToolSet = new Set(KB_TOOL_NAMES);
     const allToolDeclarations = enableTools !== false && threadRole !== "side"
-      ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION, DECLASSIFY_RUN_ARTIFACT_DECLARATION, PROGENT_NARROW_POLICY_DECLARATION]
+      ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION, DECLASSIFY_RUN_ARTIFACT_DECLARATION, PROGENT_NARROW_POLICY_DECLARATION, REMEM_TIMELINE_TOOL_DECLARATION]
       : [...scopedTools.allDeclarations];
     const records = Array.isArray(toolCalls) ? [...toolCalls] : [];
     const traceSeq = createTransientSequence(
@@ -11458,7 +11476,7 @@ export class WorkspaceDO {
       const responseParts = [...initialParts];
       for (let i = 0; i < callsList.length; i++) {
         const fc = callsList[i];
-        if (fc.name !== "read_run_artifact" && fc.name !== "declassify_run_artifact" && fc.name !== "narrow_run_policy" && fc.name !== "start_focus" && fc.name !== "complete_focus" && fc.name !== "checkpoint_focus" && fc.name !== "consolidate_phase" && !isToolAllowedByConnectors(fc.name, scopedTools.scope, mcpBundle)) {
+        if (fc.name !== "read_run_artifact" && fc.name !== "declassify_run_artifact" && fc.name !== "narrow_run_policy" && fc.name !== "start_focus" && fc.name !== "complete_focus" && fc.name !== "checkpoint_focus" && fc.name !== "consolidate_phase" && fc.name !== "query_episodic_timeline" && !isToolAllowedByConnectors(fc.name, scopedTools.scope, mcpBundle)) {
           const callId = fc.id || makeUid("tc");
           upsertToolRecord({
             id: callId,
@@ -12519,6 +12537,48 @@ export class WorkspaceDO {
               };
             }
           }
+        } else if (fc.name === "query_episodic_timeline") {
+          const callId = fc.id || makeUid("tc");
+          const t0 = Date.now();
+          const args = fc.args && typeof fc.args === "object" ? fc.args : {};
+          const resObj = await this.kgStore.queryEpisodicTimeline({
+            query: String(args.query || ""),
+            topicScope: String(args.topicScope || ""),
+            entityKey: String(args.entityKey || ""),
+            dateFrom: args.dateFrom,
+            dateTo: args.dateTo,
+            recencyDays: args.recencyDays,
+            maxHops: Math.max(1, Math.min(6, Number(args.maxHops) || 4)),
+            limitEpisodes: Math.max(1, Math.min(25, Number(args.limitEpisodes) || 12)),
+            direction: String(args.direction || "both"),
+          });
+          const timelineRes = { ok: true, ...resObj };
+          const epCount = timelineRes?.timeline?.length || 0;
+          const hops = timelineRes?.hopsExecuted || 0;
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args,
+            status: "done",
+            summary: `REMem ${hops}-hop traversal: ${epCount} event(s), status=${timelineRes.trajectory?.status || "observed"}`,
+            layerLabel: "REMem · Episodic Timeline",
+            durationMs: Date.now() - t0,
+            addedCiteKeys: [],
+          });
+          this.appendDurableRunStep(activeRunId, {
+            round: curRound,
+            kind: "kg_timeline",
+            toolName: fc.name,
+            status: "done",
+            summary: `REMem ${hops}-hop traversal (${epCount} events)`,
+          });
+          outPart = {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: timelineRes },
+            },
+          };
         } else if (fc.name === "read_run_artifact") {
           const callId = fc.id || makeUid("tc");
           const capGuard = guardQuarantinedArtifactRead({
@@ -12910,6 +12970,16 @@ export class WorkspaceDO {
       focusState: latestFocusState,
       contextIndex: latestContextIndex,
       taskQuery: workerIntentText,
+      banditRouter: this.pilotRouter,
+      cscrRouter: this.cscrRouter,
+      enableStepRoleRouting: true,
+      threadRole,
+      quotaSummary: this.getQuotaSummary(),
+      qbatFeatures: toolCtx?.qbatInfo?.features || null,
+      resolveRoutingContext: () => ({
+        qbatFeatures: toolCtx?.qbatInfo?.features || null,
+        quotaSummary: this.getQuotaSummary(),
+      }),
       toolDeclarations: allToolDeclarations,
       resolveToolDeclarations: () => [...allToolDeclarations],
       round,
@@ -15580,7 +15650,14 @@ export class WorkspaceDO {
 
     // Duet Unified Rolling Quota Summary
     if (pathname === "/api/edge/quota" && request.method === "GET") {
-      return jsonRes({ ok: true, quota: this.getQuotaSummary() });
+      const quota = this.getQuotaSummary();
+      return jsonRes({
+        ok: true,
+        quota,
+        quotaPressure: computeQuotaPressureSnapshot({ quotaSummary: quota }),
+        pilotRouting: this.pilotRouter?.getTelemetry?.() || null,
+        cscrRouting: this.cscrRouter?.getTelemetry?.() || null,
+      });
     }
 
     // Duet Autonomous Routines & Templates
@@ -15713,6 +15790,37 @@ export class WorkspaceDO {
       return jsonRes({ ok: true, ...out });
     }
 
+    if (pathname === "/api/edge/knowledge-graph/timeline" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const out = await this.kgStore.queryEpisodicTimeline({
+        query: String(body?.query || ""),
+        topicScope: String(body?.topicScope || ""),
+        entityKey: String(body?.entityKey || ""),
+        sourceKind: String(body?.sourceKind || "all"),
+        startMs: body?.startMs,
+        endMs: body?.endMs,
+        asOfMs: body?.asOfMs,
+        dateFrom: body?.dateFrom,
+        dateTo: body?.dateTo,
+        recencyDays: body?.recencyDays,
+        timeRange: body?.timeRange,
+        maxHops: Math.max(1, Math.min(6, Number(body?.maxHops) || 4)),
+        limitEpisodes: Math.max(1, Math.min(25, Number(body?.limitEpisodes) || 12)),
+        direction: String(body?.direction || "both"),
+        includeQuarantined: Boolean(body?.includeQuarantined),
+      });
+      return jsonRes({ ok: true, ...out });
+    }
+
+    if (pathname === "/api/edge/knowledge-graph/facts" && request.method === "GET") {
+      const episodeId = String(url.searchParams.get("episodeId") || "").trim();
+      const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit")) || 50));
+      const includeQuarantined = url.searchParams.get("includeQuarantined") === "1";
+      const out = this.kgStore.getEpisodeFactsAndLinks({ episodeId, includeQuarantined, limit });
+      if (!out.ok) return jsonRes(out, out.quarantined ? 403 : 404);
+      return jsonRes(out);
+    }
+
     if (pathname === "/api/edge/knowledge-graph/history" && request.method === "GET") {
       const entityKey = String(url.searchParams.get("entityKey") || "").trim();
       const edgeId = String(url.searchParams.get("edgeId") || "").trim();
@@ -15766,6 +15874,7 @@ export class WorkspaceDO {
         const nextMemory = this.kgStore.projectMemorySummary({ existingMemory: this.getMeta("projectMemory", "") });
         this.setMeta("projectMemory", nextMemory, nowIso);
         this.kgStore.pruneOldRecords();
+        this.kgStore.indexEpisodicGistsAndFacts({ nowMs });
         this.bumpRevision(nowIso);
         this.broadcast({ type: "proactive_updated" });
         return jsonRes({

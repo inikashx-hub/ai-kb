@@ -140,6 +140,7 @@ const READ_ONLY_EXACT_TOOLS = new Set([
   'browser_get_takeover_status',
   'get_project_memory',
   'get_tracker_summary',
+  'query_episodic_timeline',
 ]);
 
 const WORKSPACE_WRITE_TOOLS = new Set([

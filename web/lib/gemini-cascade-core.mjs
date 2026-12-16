@@ -1,7 +1,26 @@
 /**
- * Pure-ESM Gemini Key Cascade, Error Classifier, and Persisted Cooldown Tracker.
+ * Pure-ESM Gemini Key Cascade, Error Classifier, Persisted Cooldown Tracker,
+ * and PILOT/ParetoBandit Proactive Quota-Paced Cascade Planner.
  * Shared across Cloudflare Worker Durable Objects and Express server without Node-only imports.
  */
+
+import {
+  DEFAULT_PILOT_ARMS,
+  DEFAULT_PILOT_CONFIG,
+  computeQuotaPressureSnapshot,
+  createPilotBanditRouter,
+  extractRoutingContextVector,
+} from './pilot-bandit-router-core.mjs';
+import {
+  CSCR_DIM,
+  CSCR_ROUTER_VERSION,
+  DEFAULT_CSCR_CONFIG,
+  STEP_ROLES,
+  classifyRoundStepRole,
+  createCscrRouter,
+  encodeStepPromptContrastive,
+  inspectLastTurnToolSignals,
+} from './router-r1-cscr-core.mjs';
 
 export const DEFAULT_PRIMARY_TEXT_MODEL = 'gemini-4-hydrogen';
 
@@ -593,3 +612,190 @@ export function createCooldownTracker({
     recordFailure,
   };
 }
+
+/**
+ * Proactive PILOT + ParetoBandit Cascade Planner:
+ * Uses query hardness features (QBAT D_1(q)/sigma(q) or lexical fallback), round phase,
+ * and rolling/daily quota pressure to proactively order model tiers before building key attempts,
+ * while preserving the complete candidate pool for reactive 429/5xx fallback.
+ */
+export function planProactiveModelCascade({
+  keys = [],
+  workerOffset = 0,
+  preferredKeyIndex = 0,
+  primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
+  fallbackModels,
+  fallbackModel,
+  skippedModels,
+  cooldownPairs,
+  disabledKeys,
+  banditRouter = null,
+  cscrRouter = null,
+  enableStepRoleRouting = false,
+  routingContext = null,
+  qbatFeatures = null,
+  taskQuery = '',
+  round = 0,
+  isFinalSynthesis = false,
+  hasToolResults = false,
+  promptChars = 0,
+  toolCount = 0,
+  threadRole = 'worker',
+  quotaSummary = null,
+  quotaToday = null,
+  activeContents = [],
+  traceSteps = [],
+  toolDeclarations = [],
+} = {}) {
+  let resolvedFallbacks;
+  if (Array.isArray(fallbackModels)) {
+    resolvedFallbacks = fallbackModels;
+  } else if (typeof fallbackModel === 'string' && fallbackModel.trim()) {
+    resolvedFallbacks = [fallbackModel.trim()];
+  } else {
+    resolvedFallbacks = DEFAULT_FALLBACK_TEXT_MODELS;
+  }
+
+  let selectedPrimary = primaryModel;
+  let orderedFallbacks = resolvedFallbacks;
+  let routingDecision = null;
+  let stepRoleInfo = null;
+  let cscrDecision = null;
+
+  const useStepRole = Boolean(
+    enableStepRoleRouting ||
+      (cscrRouter && typeof cscrRouter.routeStep === 'function')
+  );
+
+  if (useStepRole) {
+    stepRoleInfo = classifyRoundStepRole({
+      round,
+      activeContents,
+      traceSteps,
+      taskQuery,
+      qbatFeatures,
+      isFinalSynthesis,
+      toolDeclarations,
+      threadRole,
+    });
+    const quotaSnap =
+      routingContext?.quotaSnapshot ||
+      computeQuotaPressureSnapshot({ quotaSummary, quotaToday });
+    const cscrInst =
+      cscrRouter && typeof cscrRouter.routeStep === 'function'
+        ? cscrRouter
+        : createCscrRouter();
+    cscrDecision = cscrInst.routeStep({
+      primaryModel,
+      fallbackModels: resolvedFallbacks,
+      skippedModels,
+      stepRoleInfo,
+      round,
+      activeContents,
+      taskQuery,
+      qbatFeatures,
+      isFinalSynthesis,
+      promptChars,
+      toolCount: toolCount || (Array.isArray(toolDeclarations) ? toolDeclarations.length : 0),
+      quotaPressure: quotaSnap.pressure,
+      threadRole,
+      toolDeclarations,
+    });
+  }
+
+  if (banditRouter && typeof banditRouter.selectModelCascade === 'function') {
+    routingDecision = banditRouter.selectModelCascade({
+      primaryModel,
+      fallbackModels: resolvedFallbacks,
+      skippedModels,
+      routingContext,
+      qbatFeatures,
+      taskQuery,
+      round,
+      isFinalSynthesis,
+      hasToolResults,
+      promptChars,
+      toolCount,
+      threadRole,
+      quotaSummary,
+      quotaToday,
+      stepRoleInfo,
+      cscrDecision,
+    });
+    if (Array.isArray(routingDecision?.orderedModels) && routingDecision.orderedModels.length > 0) {
+      selectedPrimary = routingDecision.orderedModels[0];
+      orderedFallbacks = routingDecision.orderedModels.slice(1);
+    }
+  } else if (cscrDecision && Array.isArray(cscrDecision.orderedModels) && cscrDecision.orderedModels.length > 0) {
+    // Pure Router-R1 + CSCR routing when PILOT bandit is omitted
+    const preferFrontier = Boolean(stepRoleInfo?.forceEscalate || stepRoleInfo?.recommendedTier === 'frontier');
+    if (preferFrontier && cscrDecision.orderedModels.includes(primaryModel)) {
+      selectedPrimary = primaryModel;
+      orderedFallbacks = cscrDecision.orderedModels.filter(m => m !== primaryModel);
+    } else if (stepRoleInfo?.allowDowngrade) {
+      selectedPrimary = cscrDecision.orderedModels[0];
+      orderedFallbacks = cscrDecision.orderedModels.slice(1);
+    }
+    const orderedModels = [selectedPrimary, ...orderedFallbacks];
+    const switchedFromPrimary = selectedPrimary !== primaryModel;
+    routingDecision = {
+      selectedModel: selectedPrimary,
+      orderedModels,
+      switchedFromPrimary,
+      decisionReason: preferFrontier
+        ? (stepRoleInfo?.forceEscalate ? 'router_r1_error_escalation' : `router_r1_${stepRoleInfo.stepRole}`)
+        : `router_r1_cscr_${stepRoleInfo?.stepRole || 'adaptive'}`,
+      hardnessScore: routingContext?.hardnessScore ?? 0.4,
+      quotaPressure: routingContext?.quotaPressure ?? 0,
+      effectiveDual: 0,
+      stepRole: stepRoleInfo?.stepRole || null,
+      cscrMargin: cscrDecision.margin,
+    };
+  }
+
+  const attempts = buildTextModelAttemptSequence({
+    keys,
+    workerOffset,
+    preferredKeyIndex,
+    primaryModel: selectedPrimary,
+    fallbackModels: orderedFallbacks,
+    skippedModels,
+    cooldownPairs,
+    disabledKeys,
+  });
+
+  // Preserve original primaryModel distinction on attempts when proactively routed
+  if ((routingDecision?.switchedFromPrimary || selectedPrimary !== primaryModel) && attempts.length > 0) {
+    for (const a of attempts) {
+      a.proactiveRouted = a.model === selectedPrimary;
+      a.requestedPrimaryModel = primaryModel;
+    }
+  }
+
+  return {
+    selectedModel: selectedPrimary,
+    requestedPrimaryModel: primaryModel,
+    orderedModels: routingDecision?.orderedModels || [primaryModel, ...resolvedFallbacks],
+    attempts,
+    routingDecision,
+    stepRole: stepRoleInfo?.stepRole || null,
+    stepRoleInfo,
+    cscrDecision,
+  };
+}
+
+export {
+  DEFAULT_PILOT_ARMS,
+  DEFAULT_PILOT_CONFIG,
+  computeQuotaPressureSnapshot,
+  createPilotBanditRouter,
+  extractRoutingContextVector,
+  CSCR_DIM,
+  CSCR_ROUTER_VERSION,
+  DEFAULT_CSCR_CONFIG,
+  STEP_ROLES,
+  classifyRoundStepRole,
+  createCscrRouter,
+  encodeStepPromptContrastive,
+  inspectLastTurnToolSignals,
+};

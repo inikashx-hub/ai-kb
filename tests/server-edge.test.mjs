@@ -1571,6 +1571,83 @@ test("server-edge: append-only routine_runs, specialist targetRole, knowledge-gr
   }
 });
 
+test("server-edge: REMem /knowledge-graph/timeline, /facts & /consolidate routes", async () => {
+  const ctx = await startTestApp();
+  try {
+    const boot = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({ passcode: "remem-route-secret-123" }),
+    });
+    assert.equal(boot.status, 201);
+    const cookieHeader = extractCookieValue(boot.headers.get("set-cookie") || "");
+
+    const dayMs = 86_400_000;
+    const t0 = Date.UTC(2026, 2, 2, 8, 0, 0);
+    const wsCtx = ctx.edge.getWorkspaceContext("default");
+    wsCtx.kgStore.upsertGraphUpdates({
+      entities: [
+        { type: "topic", label: "Reasoning: Syllogism", salience: 0.84, sourceKind: "tracker" },
+        { type: "mistake_pattern", label: "Only-a-few Venn trap", salience: 0.86, sourceKind: "tracker" },
+      ],
+      episodes: [
+        {
+          id: "ep-edge-1",
+          sourceKind: "tracker",
+          title: "Mock 1 Reasoning",
+          summary: "Reasoning · Syllogism — Error: Only-a-few Venn trap dipped accuracy to 55% (30m)",
+          entityKeys: ["topic:reasoning_syllogism", "mistake_pattern:only_a_few_venn_trap"],
+          occurredAtMs: t0,
+        },
+        {
+          id: "ep-edge-2",
+          sourceKind: "chat",
+          title: "Venn Reverse Check Drill",
+          summary: "Action: Drilled 25 possibility cases for 40m; improved Syllogism accuracy to 90%",
+          entityKeys: ["topic:reasoning_syllogism", "mistake_pattern:only_a_few_venn_trap"],
+          occurredAtMs: t0 + 7 * dayMs,
+        },
+      ],
+      nowMs: t0 + 8 * dayMs,
+    });
+
+    const tlRes = await fetch(`${ctx.baseUrl}/knowledge-graph/timeline`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({
+        query: "How did Only-a-few Venn trap evolve across mocks and what improved it?",
+        maxHops: 4,
+      }),
+    });
+    assert.equal(tlRes.status, 200);
+    const tlJson = await tlRes.json();
+    assert.equal(tlJson.ok, true);
+    assert.deepEqual(tlJson.timeline.map(e => e.id), ["ep-edge-1", "ep-edge-2"]);
+    assert.equal(tlJson.trajectory.metricDelta, 35);
+
+    const factsRes = await fetch(`${ctx.baseUrl}/knowledge-graph/facts?episodeId=ep-edge-2`, {
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(factsRes.status, 200);
+    const factsJson = await factsRes.json();
+    assert.equal(factsJson.ok, true);
+    assert.ok(factsJson.facts.some(f => f.predicate === "remediated"));
+
+    const consRes = await fetch(`${ctx.baseUrl}/knowledge-graph/consolidate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({}),
+    });
+    assert.equal(consRes.status, 200);
+    const consJson = await consRes.json();
+    assert.equal(consJson.ok, true);
+    assert.equal(consJson.rememIndexed?.ok, true);
+  } finally {
+    await ctx.close();
+  }
+});
+
+
 
 
 

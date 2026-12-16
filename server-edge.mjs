@@ -128,6 +128,7 @@ import {
 } from './server-kb-tools.mjs';
 import {
   collectGeminiApiKeys,
+  computeQuotaPressureSnapshot,
   createCooldownTracker,
   isVertexExpressKey,
   resolveThinkingLevelForModel,
@@ -158,6 +159,8 @@ export function createLocalEdgeRouter({
   dockerSandboxAdapter = null,
   mcpRegistry = null,
   getMcpRegistryForWorkspace = null,
+  getPilotRouterForWorkspace = null,
+  getCscrRouterForWorkspace = null,
   dispatchBackgroundTurn = null,
   getWeakRadar = null,
   hasGeminiKeys = () => false,
@@ -4226,7 +4229,60 @@ export function createLocalEdgeRouter({
   });
 
   router.get('/quota', requireAuth, (req, res) => {
-    res.json({ ok: true, workspaceId: req.edgeAuth.workspaceId, quota: req.wsCtx.getQuotaSummary() });
+    const quota = req.wsCtx.getQuotaSummary();
+    let quotaToday = null;
+    try {
+      const trackerQuotaPath = path.resolve(realRoot, 'tracker', 'quota_today.json');
+      if (fs.existsSync(trackerQuotaPath)) {
+        quotaToday = JSON.parse(fs.readFileSync(trackerQuotaPath, 'utf8'));
+      }
+    } catch {}
+    const quotaPressure = computeQuotaPressureSnapshot({ quotaSummary: quota, quotaToday });
+    const pilotRouter = typeof getPilotRouterForWorkspace === 'function' ? getPilotRouterForWorkspace(req.edgeAuth.workspaceId) : null;
+    const cscrRouter = typeof getCscrRouterForWorkspace === 'function' ? getCscrRouterForWorkspace(req.edgeAuth.workspaceId) : null;
+    res.json({
+      ok: true,
+      workspaceId: req.edgeAuth.workspaceId,
+      quota,
+      quotaToday,
+      quotaPressure,
+      pilotRouting: pilotRouter?.getTelemetry?.() || null,
+      cscrRouting: cscrRouter?.getTelemetry?.() || null,
+    });
+  });
+
+  router.get('/routing/pilot', requireAuth, (req, res) => {
+    const quota = req.wsCtx.getQuotaSummary();
+    let quotaToday = null;
+    try {
+      const trackerQuotaPath = path.resolve(realRoot, 'tracker', 'quota_today.json');
+      if (fs.existsSync(trackerQuotaPath)) {
+        quotaToday = JSON.parse(fs.readFileSync(trackerQuotaPath, 'utf8'));
+      }
+    } catch {}
+    const quotaPressure = computeQuotaPressureSnapshot({ quotaSummary: quota, quotaToday });
+    const pilotRouter = typeof getPilotRouterForWorkspace === 'function' ? getPilotRouterForWorkspace(req.edgeAuth.workspaceId) : null;
+    const cscrRouter = typeof getCscrRouterForWorkspace === 'function' ? getCscrRouterForWorkspace(req.edgeAuth.workspaceId) : null;
+    res.json({
+      ok: true,
+      workspaceId: req.edgeAuth.workspaceId,
+      quotaPressure,
+      telemetry: pilotRouter?.getTelemetry?.() || null,
+      cscrTelemetry: cscrRouter?.getTelemetry?.() || null,
+    });
+  });
+
+  router.post('/routing/pilot/reset', requireAuth, requireRole('member'), (req, res) => {
+    const pilotRouter = typeof getPilotRouterForWorkspace === 'function' ? getPilotRouterForWorkspace(req.edgeAuth.workspaceId) : null;
+    const cscrRouter = typeof getCscrRouterForWorkspace === 'function' ? getCscrRouterForWorkspace(req.edgeAuth.workspaceId) : null;
+    pilotRouter?.reset?.();
+    cscrRouter?.reset?.();
+    res.json({
+      ok: true,
+      workspaceId: req.edgeAuth.workspaceId,
+      telemetry: pilotRouter?.getTelemetry?.() || null,
+      cscrTelemetry: cscrRouter?.getTelemetry?.() || null,
+    });
   });
 
   router.get('/push/vapid-public-key', requireAuth, async (req, res) => {
@@ -5001,6 +5057,41 @@ export function createLocalEdgeRouter({
     res.json({ ok: true, ...out });
   });
 
+  router.post('/knowledge-graph/timeline', requireAuth, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+      const out = await req.wsCtx.kgStore.queryEpisodicTimeline({
+        query: String(body.query || ''),
+        topicScope: String(body.topicScope || ''),
+        entityKey: String(body.entityKey || ''),
+        sourceKind: String(body.sourceKind || 'all'),
+        startMs: body.startMs,
+        endMs: body.endMs,
+        asOfMs: body.asOfMs,
+        dateFrom: body.dateFrom,
+        dateTo: body.dateTo,
+        recencyDays: body.recencyDays,
+        timeRange: body.timeRange,
+        maxHops: Math.max(1, Math.min(6, Number(body.maxHops) || 4)),
+        limitEpisodes: Math.max(1, Math.min(25, Number(body.limitEpisodes) || 12)),
+        direction: String(body.direction || 'both'),
+        includeQuarantined: Boolean(body.includeQuarantined),
+      });
+      return res.json({ ok: true, ...out });
+    } catch (err) {
+      return res.status(500).json({ error: String(err?.message || 'Episodic timeline query failed') });
+    }
+  });
+
+  router.get('/knowledge-graph/facts', requireAuth, (req, res) => {
+    const episodeId = String(req.query.episodeId || '').trim();
+    const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 50));
+    const includeQuarantined = String(req.query.includeQuarantined || '') === '1';
+    const out = req.wsCtx.kgStore.getEpisodeFactsAndLinks({ episodeId, includeQuarantined, limit });
+    if (!out.ok) return res.status(out.quarantined ? 403 : 404).json(out);
+    return res.json(out);
+  });
+
   router.get('/knowledge-graph/history', requireAuth, (req, res) => {
     const entityKey = String(req.query.entityKey || '').trim();
     const edgeId = String(req.query.edgeId || '').trim();
@@ -5056,11 +5147,13 @@ export function createLocalEdgeRouter({
       const nextMemory = ctx.kgStore.projectMemorySummary({ existingMemory: ctx.getMeta('projectMemory', '') });
       ctx.setMeta('projectMemory', nextMemory, nowIso);
       ctx.kgStore.pruneOldRecords();
+      const rememIndexed = ctx.kgStore.indexEpisodicGistsAndFacts({ nowMs });
       ctx.bumpRevision(nowIso);
       emitBroadcast({ type: 'proactive_updated', workspaceId: ctx.workspaceId });
       return res.json({
         ok: true,
         projectMemoryLength: nextMemory.length,
+        rememIndexed,
         ...ctx.kgStore.listGraphSnapshot({ limit: 25 }),
       });
     } catch (err) {

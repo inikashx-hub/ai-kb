@@ -28,6 +28,7 @@ export const PROGENT_INTRINSIC_TOOLS = new Set([
   'complete_focus',
   'checkpoint_focus',
   'consolidate_phase',
+  'query_episodic_timeline',
 ]);
 
 export const PROGENT_NARROW_POLICY_DECLARATION = {

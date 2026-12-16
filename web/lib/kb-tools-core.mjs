@@ -326,6 +326,7 @@ export function getKbToolLayerHint(name = "") {
   if (name === "read_topic_mastery") return "L1 Precache";
   if (name === "read_pack_section") return "CDU + Pack";
   if (name === "get_weak_radar_and_clusters") return "Semantic + Radar";
+  if (name === "query_episodic_timeline") return "REMem · Episodic Timeline";
   return "KB Tool";
 }
 

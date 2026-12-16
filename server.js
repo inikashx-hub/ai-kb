@@ -25,6 +25,10 @@ import {
   buildTextModelAttemptSequence,
   findNextCascadeIndex,
   createCooldownTracker,
+  planProactiveModelCascade,
+  createPilotBanditRouter,
+  computeQuotaPressureSnapshot,
+  createCscrRouter,
 } from './server-keys.mjs';
 import {
   buildAudioRubricRequest,
@@ -67,6 +71,7 @@ import {
   verifyCookieRequestOrigin,
 } from './web/lib/duet-core.mjs';
 import {
+  REMEM_TIMELINE_TOOL_DECLARATION,
   extractGraphUpdatesFromChatTurn,
 } from './web/lib/knowledge-graph-core.mjs';
 import {
@@ -774,6 +779,7 @@ function getKbToolLayerHint(name) {
   if (name === 'read_topic_mastery') return 'L1 Precache';
   if (name === 'read_pack_section') return 'Local + B2 Pack';
   if (name === 'get_weak_radar_and_clusters') return 'Semantic + Radar';
+  if (name === 'query_episodic_timeline') return 'REMem · Episodic Timeline';
   if (isWorkspaceTool(name)) return 'Google Workspace';
   if (isWebRunnerTool(name)) return 'Web Browser';
   if (isSandboxTool(name)) {
@@ -2460,6 +2466,70 @@ function getCooldownTrackerForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE
   return tracker;
 }
 
+const workspacePilotRouters = new Map();
+function getPilotRouterForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+  const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+  if (workspacePilotRouters.has(cleanWs)) return workspacePilotRouters.get(cleanWs);
+  const router = createPilotBanditRouter({
+    persistFn: state => {
+      serverRunStore?.setRuntimeKv?.(`pilot_bandit_router:${cleanWs}`, state);
+      void coordinator.setEx?.(`pilot_bandit_router:${cleanWs}`, JSON.stringify(state), 3600).catch(() => {});
+      void coordinator.publish?.('pilot_bandit:update', { workspaceId: cleanWs, state, originReplicaId: coordinator.replicaId }).catch(() => {});
+    },
+  });
+  const saved = serverRunStore?.getRuntimeKv?.(`pilot_bandit_router:${cleanWs}`);
+  if (saved) router.loadState(saved);
+  workspacePilotRouters.set(cleanWs, router);
+  return router;
+}
+
+void coordinator.subscribe?.('pilot_bandit:update', evt => {
+  if (!evt?.state || !evt?.workspaceId) return;
+  if (evt.originReplicaId && evt.originReplicaId === coordinator.replicaId) return;
+  const r = getPilotRouterForWorkspace(evt.workspaceId);
+  r.loadState(evt.state);
+});
+
+const workspaceCscrRouters = new Map();
+function getCscrRouterForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+  const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+  if (workspaceCscrRouters.has(cleanWs)) return workspaceCscrRouters.get(cleanWs);
+  const router = createCscrRouter({
+    persistFn: state => {
+      serverRunStore?.setRuntimeKv?.(`cscr_router:${cleanWs}`, state);
+      void coordinator.setEx?.(`cscr_router:${cleanWs}`, JSON.stringify(state), 3600).catch(() => {});
+      void coordinator.publish?.('cscr_router:update', { workspaceId: cleanWs, state, originReplicaId: coordinator.replicaId }).catch(() => {});
+    },
+  });
+  const saved = serverRunStore?.getRuntimeKv?.(`cscr_router:${cleanWs}`);
+  if (saved) router.loadState(saved);
+  workspaceCscrRouters.set(cleanWs, router);
+  return router;
+}
+
+void coordinator.subscribe?.('cscr_router:update', evt => {
+  if (!evt?.state || !evt?.workspaceId) return;
+  if (evt.originReplicaId && evt.originReplicaId === coordinator.replicaId) return;
+  const r = getCscrRouterForWorkspace(evt.workspaceId);
+  r.loadState(evt.state);
+});
+
+let cachedQuotaToday = { tsMs: 0, data: null };
+function readQuotaTodaySnapshot() {
+  const now = Date.now();
+  if (now - cachedQuotaToday.tsMs < 2000) return cachedQuotaToday.data;
+  try {
+    const p = path.resolve(ROOT_REAL, 'tracker', 'quota_today.json');
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      cachedQuotaToday = { tsMs: now, data: parsed && typeof parsed === 'object' ? parsed : null };
+      return cachedQuotaToday.data;
+    }
+  } catch {}
+  cachedQuotaToday = { tsMs: now, data: null };
+  return null;
+}
+
 void coordinator.subscribe?.('gemini_cooldowns:update', evt => {
   if (!evt?.state || !evt?.workspaceId) return;
   if (evt.originReplicaId && evt.originReplicaId === coordinator.replicaId) return;
@@ -3042,6 +3112,8 @@ async function runExpressManagedLoop({
   const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(wsId)) || localEdge?.getWorkspaceContext?.(wsId) || null;
   const wsMcpRegistry = await getMcpRegistryForWorkspaceAsync(wsId);
   const wsCooldownTracker = getCooldownTrackerForWorkspace(wsId);
+  const wsPilotRouter = getPilotRouterForWorkspace(wsId);
+  const wsCscrRouter = getCscrRouterForWorkspace(wsId);
   const wsThunkPool = getThunkPoolForWorkspace(wsId);
   const chargeCompactionQuotaOnce = ({ creditKey, model }) => {
     try {
@@ -3106,7 +3178,7 @@ async function runExpressManagedLoop({
   let lastUsedMcpTool = '';
   const toolsEnabled = src.toolsEnabled !== false;
   const toolDecls = toolsEnabled
-    ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION, DECLASSIFY_RUN_ARTIFACT_DECLARATION, PROGENT_NARROW_POLICY_DECLARATION]
+    ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION, DECLASSIFY_RUN_ARTIFACT_DECLARATION, PROGENT_NARROW_POLICY_DECLARATION, REMEM_TIMELINE_TOOL_DECLARATION]
     : [];
 
   let hydratedIfcState = normalizeRunIfcState(src.ifcState || hydratedInitial?.ifcState || null);
@@ -3283,6 +3355,18 @@ async function runExpressManagedLoop({
       contextIndex: latestContextIndex,
       enableFocusTools: false,
       taskQuery: userIntentText,
+      banditRouter: wsPilotRouter,
+      cscrRouter: wsCscrRouter,
+      enableStepRoleRouting: true,
+      threadRole,
+      quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+      quotaToday: readQuotaTodaySnapshot(),
+      qbatFeatures: src.qbatFeatures || toolCtx?.qbatInfo?.features || null,
+      resolveRoutingContext: () => ({
+        qbatFeatures: toolCtx?.qbatInfo?.features || src.qbatFeatures || null,
+        quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+        quotaToday: readQuotaTodaySnapshot(),
+      }),
       toolDeclarations: [],
       round: startRound,
       maxRounds: 1,
@@ -3382,6 +3466,18 @@ async function runExpressManagedLoop({
     focusState: latestFocusState,
     contextIndex: latestContextIndex,
     taskQuery: userIntentText,
+    banditRouter: wsPilotRouter,
+    cscrRouter: wsCscrRouter,
+    enableStepRoleRouting: true,
+    threadRole,
+    quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+    quotaToday: readQuotaTodaySnapshot(),
+    qbatFeatures: src.qbatFeatures || toolCtx?.qbatInfo?.features || null,
+    resolveRoutingContext: () => ({
+      qbatFeatures: toolCtx?.qbatInfo?.features || src.qbatFeatures || null,
+      quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+      quotaToday: readQuotaTodaySnapshot(),
+    }),
     toolDeclarations: toolDecls,
     resolveToolDeclarations: () => [...toolDecls],
     round: startRound,
@@ -3474,7 +3570,7 @@ async function runExpressManagedLoop({
           const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
           const isFirstResumedCall = Boolean(isFirstResumed && callIdx === 0 && batchDecision);
 
-          if (fc.name !== 'read_run_artifact' && fc.name !== 'declassify_run_artifact' && fc.name !== 'narrow_run_policy' && fc.name !== 'start_focus' && fc.name !== 'complete_focus' && fc.name !== 'checkpoint_focus' && fc.name !== 'consolidate_phase' && !isToolAllowedByConnectors(fc.name, toolCtx.allowedConnectors, mcpBundle)) {
+          if (fc.name !== 'read_run_artifact' && fc.name !== 'declassify_run_artifact' && fc.name !== 'narrow_run_policy' && fc.name !== 'start_focus' && fc.name !== 'complete_focus' && fc.name !== 'checkpoint_focus' && fc.name !== 'consolidate_phase' && fc.name !== 'query_episodic_timeline' && !isToolAllowedByConnectors(fc.name, toolCtx.allowedConnectors, mcpBundle)) {
             const cid = fc.id || makeThreadUid('tc');
             const postEditProgent = (!forceMcpDecision?.progentAuthorized && toolCtx?.progentPolicy)
       ? evaluateProgentToolCall(toolCtx.progentPolicy, fc.name, finalArgs, {
@@ -3592,6 +3688,63 @@ async function runExpressManagedLoop({
                     policy: narrowOut.policy,
                   },
                 },
+              },
+            });
+            continue;
+          }
+
+          if (fc.name === 'query_episodic_timeline') {
+            const cid = fc.id || makeThreadUid('tc');
+            const t0 = Date.now();
+            const args = fc.args && typeof fc.args === 'object' ? fc.args : {};
+            const kgStore = wsCtx?.kgStore || localEdge?.kgStore || null;
+            let timelineRes;
+            if (!kgStore || typeof kgStore.queryEpisodicTimeline !== 'function') {
+              timelineRes = { ok: false, error: 'Episodic knowledge graph store is not initialized.' };
+            } else {
+              const resObj = await kgStore.queryEpisodicTimeline({
+                query: String(args.query || ''),
+                topicScope: String(args.topicScope || topicScope || ''),
+                entityKey: String(args.entityKey || ''),
+                dateFrom: args.dateFrom,
+                dateTo: args.dateTo,
+                recencyDays: args.recencyDays,
+                maxHops: Math.max(1, Math.min(6, Number(args.maxHops) || 4)),
+                limitEpisodes: Math.max(1, Math.min(25, Number(args.limitEpisodes) || 12)),
+                direction: String(args.direction || 'both'),
+              });
+              timelineRes = { ok: true, ...resObj };
+            }
+            const epCount = timelineRes?.timeline?.length || 0;
+            const hops = timelineRes?.hopsExecuted || 0;
+            callbacks.onToolEvent?.({
+              id: cid,
+              name: fc.name,
+              args,
+              status: timelineRes.ok ? 'done' : 'error',
+              summary: timelineRes.ok
+                ? `REMem ${hops}-hop traversal: ${epCount} event(s), status=${timelineRes.trajectory?.status || 'observed'}`
+                : String(timelineRes.error || 'Timeline query failed'),
+              layerLabel: 'REMem · Episodic Timeline',
+              durationMs: Date.now() - t0,
+              addedCiteKeys: [],
+            });
+            if (isValidAgentRunId(toolCtx.runId)) {
+              serverRunStore.appendStep(toolCtx.runId, {
+                round: curRound,
+                kind: 'kg_timeline',
+                toolName: fc.name,
+                status: timelineRes.ok ? 'done' : 'error',
+                summary: timelineRes.ok
+                  ? `REMem ${hops}-hop traversal (${epCount} events)`
+                  : String(timelineRes.error || 'Timeline query failed'),
+              });
+            }
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: timelineRes },
               },
             });
             continue;
@@ -4226,6 +4379,18 @@ async function runExpressManagedLoop({
     onMeta: m => {
       lastMeta = m;
       callbacks.onMeta?.(m);
+    },
+    onModelRouted: info => {
+      if (isValidAgentRunId(toolCtx.runId) && (info?.decision?.switchedFromPrimary || info?.fromModel !== info?.toModel)) {
+        const roleTag = info?.stepRole ? ` [${info.stepRole}]` : '';
+        serverRunStore.appendStep(toolCtx.runId, {
+          round: Number(info.round || 0),
+          kind: 'model_routed',
+          toolName: String(info.toModel || ''),
+          status: 'done',
+          summary: `Routed ${info.fromModel} -> ${info.toModel}${roleTag} (${info?.decision?.decisionReason || 'router_r1_cscr'})`,
+        });
+      }
     },
     onChunk: callbacks.onChunk,
     onModelFallback: info => {
@@ -5964,6 +6129,8 @@ async function runServerSynthesizeCascade({
   const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
   const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs) || null;
   const wsCooldownTracker = getCooldownTrackerForWorkspace(cleanWs);
+  const wsPilotRouter = getPilotRouterForWorkspace(cleanWs);
+  const wsCscrRouter = getCscrRouterForWorkspace(cleanWs);
   try {
     (wsCtx?.recordQuotaUsage || localEdge?.recordQuotaUsage)?.({
       kind: 'interactive',
@@ -5972,7 +6139,7 @@ async function runServerSynthesizeCascade({
     });
   } catch {}
 
-  const attempts = buildTextModelAttemptSequence({
+  const synthPlan = planProactiveModelCascade({
     keys,
     workerOffset: 0,
     preferredKeyIndex: wsCooldownTracker.getPreferredKeyIndex(),
@@ -5981,7 +6148,17 @@ async function runServerSynthesizeCascade({
     skippedModels: wsCooldownTracker.getSkippedModels(),
     cooldownPairs: wsCooldownTracker.getCooldownPairs(),
     disabledKeys: wsCooldownTracker.getDisabledKeySet(keys),
+    banditRouter: wsPilotRouter,
+    cscrRouter: wsCscrRouter,
+    enableStepRoleRouting: true,
+    taskQuery: String(promptText || '').slice(0, 1000),
+    isFinalSynthesis: true,
+    promptChars: String(promptText || '').length + String(systemInstruction || '').length,
+    threadRole: 'coordinator',
+    quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+    quotaToday: readQuotaTodaySnapshot(),
   });
+  const attempts = synthPlan.attempts;
   const requestDisabledKeys = new Set();
   let primaryTimeoutCount = 0;
   let lastErr = null;
@@ -6176,6 +6353,7 @@ async function runServerSynthesizeCascade({
     };
 
     try {
+      const synthAttemptStartedMs = Date.now();
       try {
         await runStreamWithClient(ai);
       } catch (primaryErr) {
@@ -6198,6 +6376,24 @@ async function runServerSynthesizeCascade({
       clearTimeout(attemptTimer);
       wsCooldownTracker.clearKeyDisabled(step.idx);
       wsCooldownTracker.setPreferredKeyIndex(step.idx);
+      const synthLatencyMs = Date.now() - synthAttemptStartedMs;
+      wsPilotRouter.recordOutcome({
+        model: step.model,
+        keyIdx: step.idx,
+        ok: true,
+        latencyMs: synthLatencyMs,
+        isFinalSynthesis: true,
+        taskQuery: String(promptText || '').slice(0, 1000),
+        quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+        quotaToday: readQuotaTodaySnapshot(),
+      });
+      wsCscrRouter.recordContrastiveOutcome({
+        model: step.model,
+        zPrompt: synthPlan?.cscrDecision?.zPrompt || null,
+        stepRole: synthPlan?.stepRole || 'aggregation_synthesis',
+        ok: true,
+        latencyMs: synthLatencyMs,
+      });
       usedModel = step.model;
       usedThinkingLevel = effectiveLevelKey;
       completed = true;
@@ -6208,6 +6404,24 @@ async function runServerSynthesizeCascade({
         ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
         : err;
       lastErr = finalErr;
+      wsPilotRouter.recordOutcome({
+        model: step.model,
+        keyIdx: step.idx,
+        ok: false,
+        err: finalErr,
+        status: finalErr?.status,
+        isFinalSynthesis: true,
+        taskQuery: String(promptText || '').slice(0, 1000),
+        quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+        quotaToday: readQuotaTodaySnapshot(),
+      });
+      wsCscrRouter.recordContrastiveOutcome({
+        model: step.model,
+        zPrompt: synthPlan?.cscrDecision?.zPrompt || null,
+        stepRole: synthPlan?.stepRole || 'aggregation_synthesis',
+        ok: false,
+        latencyMs: Date.now() - synthAttemptStartedMs,
+      });
       if (isAborted() || sentAnyChunk) break;
       if (!step.isFallbackModel && timedOut) primaryTimeoutCount += 1;
 
@@ -7389,7 +7603,9 @@ app.post('/api/project/dispatch', async (req, res) => {
     ? body.fallbackModels.map(m => normalizeRoutableModelId(m, '')).filter(Boolean)
     : buildRoleFallbackModels(requestedPrimaryModel, 'coordinator');
 
-  const attempts = buildTextModelAttemptSequence({
+  const dispatchPilotRouter = getPilotRouterForWorkspace(workspaceId);
+  const dispatchCscrRouter = getCscrRouterForWorkspace(workspaceId);
+  const dispatchPlan = planProactiveModelCascade({
     keys,
     workerOffset: 0,
     preferredKeyIndex: wsCooldownTracker.getPreferredKeyIndex(),
@@ -7398,7 +7614,16 @@ app.post('/api/project/dispatch', async (req, res) => {
     skippedModels: wsCooldownTracker.getSkippedModels(),
     cooldownPairs: wsCooldownTracker.getCooldownPairs(),
     disabledKeys: wsCooldownTracker.getDisabledKeySet(keys),
+    banditRouter: dispatchPilotRouter,
+    cscrRouter: dispatchCscrRouter,
+    enableStepRoleRouting: true,
+    taskQuery: goal,
+    isFinalSynthesis: true,
+    threadRole: 'coordinator',
+    quotaSummary: localEdge?.getWorkspaceContext?.(workspaceId)?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+    quotaToday: readQuotaTodaySnapshot(),
   });
+  const attempts = dispatchPlan.attempts;
   const requestDisabledKeys = new Set();
   let primaryTimeoutCount = 0;
   let lastErr = null;
@@ -7481,6 +7706,7 @@ app.post('/api/project/dispatch', async (req, res) => {
         'Gemini dispatch request aborted or timed out'
       );
 
+    const dispatchStartedMs = Date.now();
     try {
       let resp;
       try {
@@ -7507,6 +7733,23 @@ app.post('/api/project/dispatch', async (req, res) => {
       }
       clearTimeout(attemptTimer);
       wsCooldownTracker.markSuccess(step.idx);
+      const dispatchLatencyMs = Date.now() - dispatchStartedMs;
+      dispatchPilotRouter.recordOutcome({
+        model: step.model,
+        keyIdx: step.idx,
+        ok: true,
+        latencyMs: dispatchLatencyMs,
+        isFinalSynthesis: true,
+        taskQuery: goal,
+        quotaToday: readQuotaTodaySnapshot(),
+      });
+      dispatchCscrRouter.recordContrastiveOutcome({
+        model: step.model,
+        zPrompt: dispatchPlan?.cscrDecision?.zPrompt || null,
+        stepRole: dispatchPlan?.stepRole || 'planning',
+        ok: true,
+        latencyMs: dispatchLatencyMs,
+      });
       const parsed = JSON.parse((resp.text || '{}').trim());
       const rawTasks = Array.isArray(parsed.tasks) ? parsed.tasks : [];
       const tasks = rawTasks
@@ -7531,6 +7774,23 @@ app.post('/api/project/dispatch', async (req, res) => {
         ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
         : err;
       lastErr = finalErr;
+      dispatchPilotRouter.recordOutcome({
+        model: step.model,
+        keyIdx: step.idx,
+        ok: false,
+        err: finalErr,
+        status: finalErr?.status,
+        isFinalSynthesis: true,
+        taskQuery: goal,
+        quotaToday: readQuotaTodaySnapshot(),
+      });
+      dispatchCscrRouter.recordContrastiveOutcome({
+        model: step.model,
+        zPrompt: dispatchPlan?.cscrDecision?.zPrompt || null,
+        stepRole: dispatchPlan?.stepRole || 'planning',
+        ok: false,
+        latencyMs: Date.now() - dispatchStartedMs,
+      });
       if (aborted) break;
 
       if (!step.isFallbackModel && timedOut) {
@@ -9623,6 +9883,16 @@ async function bootstrapDistributedServer() {
     ? await serverRunStore.getRuntimeKvAsync('gemini_cooldowns')
     : serverRunStore.getRuntimeKv('gemini_cooldowns');
   if (savedExpressCooldowns) serverCooldownTracker.loadState(savedExpressCooldowns);
+  const defaultPilotKvKey = `pilot_bandit_router:${DEFAULT_PERSONAL_WORKSPACE_ID}`;
+  const savedDefaultPilot = serverRunStore.getRuntimeKvAsync
+    ? await serverRunStore.getRuntimeKvAsync(defaultPilotKvKey)
+    : serverRunStore.getRuntimeKv(defaultPilotKvKey);
+  if (savedDefaultPilot) getPilotRouterForWorkspace(DEFAULT_PERSONAL_WORKSPACE_ID).loadState(savedDefaultPilot);
+  const defaultCscrKvKey = `cscr_router:${DEFAULT_PERSONAL_WORKSPACE_ID}`;
+  const savedDefaultCscr = serverRunStore.getRuntimeKvAsync
+    ? await serverRunStore.getRuntimeKvAsync(defaultCscrKvKey)
+    : serverRunStore.getRuntimeKv(defaultCscrKvKey);
+  if (savedDefaultCscr) getCscrRouterForWorkspace(DEFAULT_PERSONAL_WORKSPACE_ID).loadState(savedDefaultCscr);
 
   localEdge = createLocalEdgeRouter({
     rootDir: ROOT_REAL,
@@ -9634,6 +9904,8 @@ async function bootstrapDistributedServer() {
     mcpRegistry: null,
     getMcpRegistryForWorkspace,
     getMcpRegistryForWorkspaceAsync,
+    getPilotRouterForWorkspace,
+    getCscrRouterForWorkspace,
     coordinator,
     pgPool,
     tenantDb,
@@ -10337,8 +10609,12 @@ bootstrapDistributedServer()
 
 const shutdownBrowserPools = () => {
   orchestrator.stopReaper();
+  const forceExitTimer = setTimeout(() => process.exit(0), 2500);
+  forceExitTimer.unref?.();
   void (async () => {
     try { wsGateway?.close?.(); } catch {}
+    try { server.closeAllConnections?.(); } catch {}
+    try { server.close(); } catch {}
     try { await serverJobStore?.flushPendingWrites?.(); } catch {}
     try { await serverRunStore?.flushPendingWrites?.(); } catch {}
     try { await localEdge?.flushPendingWrites?.(); } catch {}
@@ -10346,14 +10622,18 @@ const shutdownBrowserPools = () => {
       try { await reg?.flushPendingWrites?.(); } catch {}
       try { reg?.close?.(); } catch {}
     }
-    void codingManager?.dispose?.();
-    void serverCredentialBroker?.close?.().catch(() => {});
-    void serverEgressProxy?.close?.().catch(() => {});
-    void browserSessionRuntime?.dispose?.().catch(() => {});
-    void disposeAllWarmBrowsers?.().catch(() => {});
-    void localEdge?.close?.().catch(() => {});
-    void coordinator?.close?.().catch(() => {});
-    void pgPool?.end?.().catch(() => {});
+    await Promise.allSettled([
+      Promise.resolve(codingManager?.dispose?.()),
+      Promise.resolve(serverCredentialBroker?.close?.()),
+      Promise.resolve(serverEgressProxy?.close?.()),
+      Promise.resolve(browserSessionRuntime?.dispose?.()),
+      Promise.resolve(disposeAllWarmBrowsers?.()),
+      Promise.resolve(localEdge?.close?.()),
+      Promise.resolve(coordinator?.close?.()),
+      Promise.resolve(pgPool?.end?.()),
+    ]);
+    clearTimeout(forceExitTimer);
+    process.exit(0);
   })();
 };
 process.once('SIGTERM', shutdownBrowserPools);

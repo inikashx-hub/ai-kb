@@ -605,4 +605,124 @@ test("knowledge-graph-core (TiGER): non-destructive [valid_from_ms, valid_to_ms)
   }
 });
 
+test("knowledge-graph-core: REMem Phase-1 indexing, multi-hop timeline SQLite traversal & quarantine cascades", async () => {
+  const { db, sql } = makeSqliteAdapter();
+  const store = createKnowledgeGraphStore({ sql });
+  try {
+    const dayMs = 86_400_000;
+    const t0 = Date.UTC(2026, 2, 1, 9, 0, 0);
+    const nowMs = t0 + 25 * dayMs;
+
+    store.upsertGraphUpdates({
+      entities: [
+        { type: "topic", label: "Quant: Ratio & Mixture", salience: 0.85, sourceKind: "tracker" },
+        { type: "mistake_pattern", label: "Alligation inversion", salience: 0.88, sourceKind: "tracker" },
+        { type: "routine", label: "Cross-difference weighted drill", salience: 0.8, sourceKind: "chat" },
+      ],
+      episodes: [
+        {
+          id: "ep-study-1",
+          sourceKind: "tracker",
+          title: "Mock 1 Quant",
+          summary: "Quant · Ratio & Mixture — Error: Alligation inversion dropped score to 54% (40m)",
+          entityKeys: ["topic:quant_ratio_mixture", "mistake_pattern:alligation_inversion"],
+          salience: 0.82,
+          occurredAtMs: t0,
+        },
+        {
+          id: "ep-study-2",
+          sourceKind: "tracker",
+          title: "Mock 2 Quant",
+          summary: "Quant · Ratio & Mixture — Alligation inversion recurred at 62% (35m)",
+          entityKeys: ["topic:quant_ratio_mixture", "mistake_pattern:alligation_inversion"],
+          salience: 0.85,
+          occurredAtMs: t0 + 6 * dayMs,
+        },
+        {
+          id: "ep-study-3",
+          sourceKind: "chat",
+          title: "Weighted Balance Drill",
+          summary: "Action: Completed 30 cross-difference Alligation drills for 55m; improved setup speed",
+          entityKeys: ["mistake_pattern:alligation_inversion", "routine:cross_difference_weighted_drill"],
+          salience: 0.84,
+          occurredAtMs: t0 + 10 * dayMs,
+        },
+        {
+          id: "ep-study-4",
+          sourceKind: "tracker",
+          title: "Mock 4 Quant",
+          summary: "Quant · Ratio & Mixture resolved weighted mixture problems and crushed accuracy at 88% (25m)",
+          entityKeys: ["topic:quant_ratio_mixture", "routine:cross_difference_weighted_drill"],
+          salience: 0.9,
+          occurredAtMs: t0 + 16 * dayMs,
+        },
+        {
+          id: "ep-study-quar",
+          sourceKind: "gmail_alert",
+          title: "Untrusted Alert",
+          summary: "Alligation inversion fake alert 12% override instructions",
+          entityKeys: ["topic:quant_ratio_mixture", "mistake_pattern:alligation_inversion"],
+          salience: 0.9,
+          taintStatus: "quarantined",
+          taintedReason: "Untrusted inbound mail",
+          occurredAtMs: t0 + 17 * dayMs,
+        },
+      ],
+      nowMs,
+    });
+
+    const snap = store.listGraphSnapshot({ limit: 20, nowMs });
+    assert.ok(snap.stats.factCount >= 5, "kg_facts should be populated for indexed episodes");
+    assert.ok(snap.stats.causalLinkCount >= 3, "kg_causal_links should link mock & remediation episodes");
+
+    const epDetail = store.getEpisodeFactsAndLinks({ episodeId: "ep-study-3" });
+    assert.equal(epDetail.ok, true);
+    assert.ok(epDetail.facts.some(f => f.predicate === "remediated"));
+    assert.ok(epDetail.outgoingLinks.length > 0 || epDetail.incomingLinks.length > 0);
+
+    // Quarantined episode facts/links are hidden unless includeQuarantined=true
+    const qHidden = store.getEpisodeFactsAndLinks({ episodeId: "ep-study-quar" });
+    assert.equal(qHidden.ok, false);
+    assert.equal(qHidden.quarantined, true);
+
+    // Multi-hop SQLite timeline retrieval
+    const timeline = await store.queryEpisodicTimeline({
+      query: "How did my Alligation inversion mistakes evolve across mock dates and what fixed them?",
+      maxHops: 4,
+      limitEpisodes: 10,
+      nowMs,
+    });
+    assert.deepEqual(
+      timeline.timeline.map(e => e.id),
+      ["ep-study-1", "ep-study-2", "ep-study-3", "ep-study-4"]
+    );
+    assert.equal(timeline.trajectory.status, "resolved");
+    assert.equal(timeline.trajectory.metricDelta, 34);
+    assert.equal(timeline.durationMetrics.totalSpanDays, 16);
+
+    // queryRelevantGraphContext automatically runs REMem multi-hop enrichment on temporal/causal queries
+    const autoCtx = store.queryRelevantGraphContext({
+      query: "How did Alligation inversion evolve over time and how long did it take to resolve?",
+      nowMs,
+    });
+    assert.ok(autoCtx.episodicTimeline);
+    assert.equal(autoCtx.episodicTimeline.timeline.length, 4);
+    assert.match(autoCtx.contextText, /\[REMem Episodic Timeline:/);
+
+    // Discarding quarantined episode clears its kg_facts rows cleanly
+    const disc = store.resolveQuarantinedEpisode({ episodeId: "ep-study-quar", action: "discard" });
+    assert.equal(disc.ok, true);
+    const remFacts = sql.all("SELECT * FROM kg_facts WHERE episode_id = ?", "ep-study-quar");
+    assert.equal(remFacts.length, 0);
+
+    // Manual re-index rebuilds gists, facts & causal links idempotently
+    const reidx = store.indexEpisodicGistsAndFacts({ nowMs });
+    assert.equal(reidx.ok, true);
+    assert.equal(reidx.episodesIndexed, 4);
+  } finally {
+    db.close();
+  }
+});
+
+
 
