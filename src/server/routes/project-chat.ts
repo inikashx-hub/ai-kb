@@ -16,7 +16,10 @@ import {
 import { executeServerKbTool } from '../../../server-kb-tools.mjs';
 import { isValidAgentRunId } from '../../../server-runs.mjs';
 import { extractGraphUpdatesFromChatTurn } from '../../../web/lib/knowledge-graph-core.mjs';
-import { validateAndAuthorizeToolApprovalCore } from '../../../web/lib/agent-runtime-core.mjs';
+import {
+  computeExternalStateEpoch,
+  validateAndAuthorizeToolApprovalCore,
+} from '../../../web/lib/agent-runtime-core.mjs';
 import {
   addIfcDeclassificationToState,
   addIfcEndorsementToState,
@@ -230,13 +233,42 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
     const passkeyCount =
       (await (ctx.localEdge?.getPasskeyCountAsync?.(tenant.userId) ??
         ctx.localEdge?.getPasskeyCount?.(tenant.userId))) || 0;
+    const chatWsCtx = ctx.localEdge?.getWorkspaceContext?.(wsId) || ctx.localEdge || null;
+    const chatTaint = ctx.serverSandbox?.getWorkspaceTaintStatus?.(wsId) || null;
+    const chatTaintDigest = chatTaint?.workspaceTainted
+      ? String(chatTaint?.digest || chatTaint?.taintDigest || (chatTaint?.reasons || []).join('|') || 'tainted')
+      : 'clean';
+    let chatScheduleUpdatedAt = '';
+    try {
+      chatScheduleUpdatedAt =
+        chatWsCtx?.getMeta?.('updatedAt', '') || chatWsCtx?.getMeta?.('scheduleDigestUpdatedAt', '') || '';
+    } catch {}
+    const currentExternalStateEpoch = computeExternalStateEpoch({
+      wsRevision: chatWsCtx?.getRevision?.() ?? 0,
+      kgSnapshotSeq: chatWsCtx?.kgStore?.getSnapshotSeq?.() ?? 0,
+      taintDigest: chatTaintDigest,
+      scheduleUpdatedAt: chatScheduleUpdatedAt,
+      ifcEventCount: Array.isArray(pausedState?.ifcState?.events) ? pausedState.ifcState.events.length : 0,
+    });
+    const isReadOnlyAction = Boolean(
+      pendingAct?.kind === 'browser_http_fallback' ||
+        (Array.isArray(pendingAct?.effectClasses) &&
+          pendingAct.effectClasses.length > 0 &&
+          pendingAct.effectClasses.every((ec: string) => ec === 'read_only'))
+    );
     const authVal = await validateAndAuthorizeToolApprovalCore({
       jobId: String(pausedState?.jobId || body.jobId || ''),
+      runId: String(pausedState?.runId || body.runId || ''),
       expectedApprovalId: approvalId,
       body,
+      pendingAction: pendingAct,
       pendingArgs: pendingFc?.args || pendingAct?.args || {},
       pendingToolName: pendingFc?.name || pendingAct?.toolName || pendingAct?.rawToolName || '',
       pendingArgDigestSha256: String(pendingAct?.argDigestSha256 || ''),
+      pendingPreviewReceipt: pendingAct?.previewReceipt || null,
+      pendingExternalStateEpoch: String(pendingAct?.externalStateEpoch || ''),
+      currentExternalStateEpoch,
+      isReadOnlyAction,
       requiresPasskey,
       passkeyCount,
       verifyPasskey: (assertion: any, meta: any) => ctx.localEdge.verifyActionApprovalPasskey(req, assertion, meta),
@@ -247,6 +279,9 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       await saveApprovalFn(approvalId, pausedState);
       return res.status(authVal.status).json(authVal.body);
     }
+    const effectiveResolvedArgs = authVal.choiceApplied
+      ? authVal.resolvedArgs
+      : (body.confirmEditedArgs === true && body.args && typeof body.args === 'object' ? body.args : authVal.resolvedArgs);
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -420,8 +455,15 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
           progentAuthorized: Boolean(approved && requiresProgentReauth),
           progentPolicy: widenedProgentPolicy || patchedPausedState.progentPolicy || null,
           credentialAuthorized: Boolean(isCredentialPause && approved),
-          entryId: String(body.entryId || body.args?.entryId || pausedState?.pendingCall?.fc?.args?.entryId || ''),
-          args: body.args,
+          entryId: String(
+            body.entryId || effectiveResolvedArgs?.entryId || pausedState?.pendingCall?.fc?.args?.entryId || ''
+          ),
+          args: effectiveResolvedArgs,
+          choiceApplied: Boolean(authVal.choiceApplied),
+          selectedChoice: authVal.selectedChoice || null,
+          previewReceipt: authVal.committedPreviewReceipt || pendingAct?.previewReceipt || null,
+          commitDigestSha256: authVal.committedDigestSha256 || String(body.commitDigestSha256 || ''),
+          confirmEditedArgs: Boolean(body.confirmEditedArgs === true),
           sandboxResult: body.sandboxResult,
         },
         workspaceTokens,

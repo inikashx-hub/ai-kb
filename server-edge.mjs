@@ -5541,15 +5541,27 @@ export function createLocalEdgeRouter({
         });
         ctx.kgStore.upsertGraphUpdates({ ...upDoc, nowMs });
       }
-      const nextMemory = ctx.kgStore.projectMemorySummary({ existingMemory: ctx.getMeta('projectMemory', '') });
-      ctx.setMeta('projectMemory', nextMemory, nowIso);
-      ctx.kgStore.pruneOldRecords();
+      const sleepRes = ctx.runMemorySleepConsolidation
+        ? ctx.runMemorySleepConsolidation({ nowMs })
+        : (() => {
+            const nextMemory = ctx.kgStore.projectMemorySummary({ existingMemory: ctx.getMeta('projectMemory', '') });
+            ctx.setMeta('projectMemory', nextMemory, nowIso);
+            ctx.kgStore.pruneOldRecords();
+            return {
+              ok: true,
+              projectMemoryLength: nextMemory.length,
+              forgottenEpisodesCount: 0,
+              prunedMemoryEntriesCount: 0,
+              lightMem: null,
+            };
+          })();
       const rememIndexed = ctx.kgStore.indexEpisodicGistsAndFacts({ nowMs });
       ctx.bumpRevision(nowIso);
       emitBroadcast({ type: 'proactive_updated', workspaceId: ctx.workspaceId });
       return res.json({
         ok: true,
-        projectMemoryLength: nextMemory.length,
+        projectMemoryLength: Number(sleepRes.projectMemoryLength || 0),
+        sleepMaintenance: sleepRes,
         rememIndexed,
         ...ctx.kgStore.listGraphSnapshot({ limit: 25 }),
       });
@@ -6097,11 +6109,15 @@ export function createLocalEdgeRouter({
         lastConsolidateMs = now;
         for (const ctx of activeContexts) {
           try {
-            const nextMem = ctx.kgStore.projectMemorySummary({ existingMemory: ctx.getMeta('projectMemory', '') });
-            if (nextMem !== ctx.getMeta('projectMemory', '')) {
-              ctx.setMeta('projectMemory', nextMem, new Date(now).toISOString());
+            if (typeof ctx.runMemorySleepConsolidation === 'function') {
+              ctx.runMemorySleepConsolidation({ nowMs: now });
+            } else {
+              const nextMem = ctx.kgStore.projectMemorySummary({ existingMemory: ctx.getMeta('projectMemory', '') });
+              if (nextMem !== ctx.getMeta('projectMemory', '')) {
+                ctx.setMeta('projectMemory', nextMem, new Date(now).toISOString());
+              }
+              ctx.kgStore.pruneOldRecords();
             }
-            ctx.kgStore.pruneOldRecords();
           } catch {}
         }
       }

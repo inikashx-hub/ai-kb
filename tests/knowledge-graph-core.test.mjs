@@ -560,6 +560,7 @@ test("knowledge-graph-core (TiGER): non-destructive [valid_from_ms, valid_to_ms)
         { type: "mistake_pattern", label: "Alligation inversion", summary: "Re-opened active pattern", sourceKind: "tracker", salience: 0.9, lastSeenMs: nowMs - dayMs },
       ],
       episodes: episodesBatch,
+      bypassPredictCalibrate: true,
       nowMs,
     });
 

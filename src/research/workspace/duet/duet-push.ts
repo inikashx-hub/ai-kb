@@ -530,7 +530,12 @@ export function buildApprovalPushPayload({
   resolveUrl = '',
   defaultUrl = '',
 }: any = {}) {
-  const act = pendingToolAction && typeof pendingToolAction === 'object' ? pendingToolAction : {};
+  const act =
+    pendingToolAction && typeof pendingToolAction === 'object'
+      ? pendingToolAction
+      : approval?.pendingToolAction && typeof approval.pendingToolAction === 'object'
+        ? approval.pendingToolAction
+        : {};
   const cleanJobId = String(jobId || act.jobId || '').trim().slice(0, 80);
   const cleanApprovalId = String(approvalId || act.approvalId || '').trim().slice(0, 80);
   const cleanThreadId = String(threadId || '').trim().slice(0, 80);
@@ -544,10 +549,35 @@ export function buildApprovalPushPayload({
       ? `/?mode=home&focusApproval=${encodeURIComponent(focusKey)}${cleanThreadId ? `&thread=${encodeURIComponent(cleanThreadId)}` : ''}`
       : '/?mode=home');
 
+  const choiceOptions = Array.isArray(act?.choiceOptions)
+    ? act.choiceOptions
+    : Array.isArray(approval?.choiceOptions)
+      ? approval.choiceOptions
+      : [];
+  const isPreference = (act.kind === 'preference_choice' || choiceOptions.length >= 2) && !requiresInput;
+  const actions = cleanJobId
+    ? isPreference && choiceOptions.length > 0
+      ? [
+          ...choiceOptions.slice(0, 3).map((opt: any, idx: number) => ({
+            action: `choice:${String(opt?.id || `choice_${idx + 1}`)}`,
+            title: String(opt?.label || `Option ${idx + 1}`).slice(0, 32),
+          })),
+          { action: 'deny', title: 'Deny' },
+        ]
+      : [
+          { action: 'approve', title: requiresInput ? 'Review & Approve' : 'Approve' },
+          { action: 'deny', title: 'Deny' },
+        ]
+    : [];
+
+  const argDigestSha256 = String(act?.previewReceipt?.argDigestSha256 || act?.argDigestSha256 || approval?.argDigestSha256 || '').trim();
+  const commitDigestSha256 = String(act?.previewReceipt?.commitDigestSha256 || approval?.previewReceipt?.commitDigestSha256 || '').trim();
+  const previewDiffSummary = String(act?.previewReceipt?.diffSummary || approval?.previewReceipt?.diffSummary || '').slice(0, 220);
+
   return {
     title: String(title || 'Approval Needed').slice(0, 140),
-    body: String(body || summary || act.summary || 'Review pending write action.').slice(0, 400),
-    kind: 'worker_waiting',
+    body: String(body || previewDiffSummary || summary || act.summary || 'Review pending write action.').slice(0, 400),
+    kind: act.kind === 'preference_choice' || choiceOptions.length >= 2 ? 'preference_choice' : 'worker_waiting',
     threadId: cleanThreadId,
     jobId: cleanJobId,
     approvalId: cleanApprovalId,
@@ -556,12 +586,11 @@ export function buildApprovalPushPayload({
     requiresInput,
     url: fallbackUrl,
     resolveUrl: resolveUrl || (cleanJobId ? `/api/project/jobs/${encodeURIComponent(cleanJobId)}/resolve-tool` : ''),
+    ...(choiceOptions.length > 0 ? { choiceOptions } : {}),
+    ...(previewDiffSummary ? { previewDiffSummary } : {}),
+    ...(argDigestSha256 ? { argDigestSha256 } : {}),
+    ...(commitDigestSha256 ? { commitDigestSha256 } : {}),
     ...(actionToken ? { actionToken: String(actionToken) } : {}),
-    actions: cleanJobId
-      ? [
-          { action: 'approve', title: requiresInput ? 'Review & Approve' : 'Approve' },
-          { action: 'deny', title: 'Deny' },
-        ]
-      : [],
+    actions,
   };
 }

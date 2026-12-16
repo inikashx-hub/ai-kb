@@ -396,8 +396,6 @@ export declare function evaluateCapabilityDataFlow({ toolName, args, capabilityV
     targetPath?: string;
     ifcState?: any;
 }): {
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
     hasCapabilityVars: boolean;
     decision: string;
     requireHitl: boolean;
@@ -416,9 +414,9 @@ export declare function evaluateCapabilityDataFlow({ toolName, args, capabilityV
     sinkClassifications: any[];
     ifcLabel?: undefined;
     ifcDecision?: undefined;
-} | {
     requiresEndorsement?: undefined;
     requiresDeclassification?: undefined;
+} | {
     hasCapabilityVars: boolean;
     decision: string;
     requireHitl: boolean;
@@ -452,6 +450,8 @@ export declare function evaluateCapabilityDataFlow({ toolName, args, capabilityV
     }[];
     ifcLabel?: undefined;
     ifcDecision?: undefined;
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
 } | {
     hasCapabilityVars: boolean;
     decision: string;
@@ -523,8 +523,8 @@ export declare function resolveCapabilityHandlesInArgs({ toolName, args, capabil
     dlpReason: string;
     error: string;
 } | {
-    missingHandles?: undefined;
     error?: undefined;
+    missingHandles?: undefined;
     ok: boolean;
     hadHandles: boolean;
     resolvedArgs: any;

@@ -125,12 +125,13 @@ export declare function createKnowledgeGraphStore({ sql, makeUid }: {
         prevDigest: string;
         nextDigest: string;
     };
-    upsertGraphUpdates: ({ entities, edges, episodes, runId, stepSeq, authorRole, stepEvidenceHash, selfAuthored, nowMs, }?: Record<string, any>) => {
+    upsertGraphUpdates: ({ entities, edges, episodes, runId, stepSeq, authorRole, stepEvidenceHash, selfAuthored, predictCalibrate, bypassPredictCalibrate, minNoveltyThreshold, existingMemoryText, nowMs, }?: Record<string, any>) => {
         entityUpserts: number;
         edgeUpserts: number;
         episodeUpserts: number;
         quarantinedAdded: number;
         escalationBlockedCount: number;
+        predictCalibrateSkippedCount: number;
         snapshotSeq: number;
     };
     retireGraphFact: ({ entityKey, edgeId, validToMs }?: {
@@ -427,6 +428,30 @@ export declare function createKnowledgeGraphStore({ sql, makeUid }: {
         maxEntities?: number;
     }) => {
         ok: boolean;
+        snapshotSeq: number;
+    };
+    runSleepMaintenance: ({ nowMs, existingMemory, maxActiveEpisodes, minUtility, halfLifeDays, gracePeriodDays, maxChars, }?: {
+        nowMs?: number;
+        existingMemory?: string;
+        maxActiveEpisodes?: number;
+        minUtility?: number;
+        halfLifeDays?: number;
+        gracePeriodDays?: number;
+        maxChars?: number;
+    }) => {
+        ok: boolean;
+        consolidatedMemory: string;
+        lightMem: {
+            summaryText: string;
+            recentEvents: string[];
+            temporalTrajectory: string[];
+            behavioralRegularity: string[];
+            includedCount: number;
+            excludedQuarantinedCount: number;
+        };
+        forgottenCount: number;
+        retainedCount: number;
+        forgetIds: string[];
         snapshotSeq: number;
     };
 };

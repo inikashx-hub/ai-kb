@@ -1352,3 +1352,451 @@ export async function runRememAgenticRetriever(opts: Record<string, any> = {}) {
   }
   return finalizeRememResult(state, stopReason);
 }
+
+function tokenizeMemoryWords(text = ''): string[] {
+  const cleaned = String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_.\s-]/g, ' ');
+  const out: string[] = [];
+  for (const tok of cleaned.split(/\s+/)) {
+    const t = tok.trim();
+    if (t.length >= 2) out.push(t);
+  }
+  return out;
+}
+
+export function evaluateNemoriPredictionError({
+  candidateEpisode = null,
+  candidateText = '',
+  existingEpisodes = [],
+  existingMemoryText = '',
+  minNoveltyThreshold = 0.28,
+}: {
+  candidateEpisode?: any;
+  candidateText?: string;
+  existingEpisodes?: any[];
+  existingMemoryText?: string;
+  minNoveltyThreshold?: number;
+} = {}) {
+  const ep = candidateEpisode && typeof candidateEpisode === 'object' ? candidateEpisode : {};
+  const taintStatus = String(ep.taintStatus || ep.taint_status || 'approved').toLowerCase();
+  if (taintStatus === 'quarantined' || ep.pinned === true || ep.forcePersist === true) {
+    return {
+      shouldPersist: true,
+      predictionError: 1,
+      predictabilityScore: 0,
+      matchedEpisodeId: '',
+      reason: 'audit_or_pinned_preserve',
+    };
+  }
+
+  const combinedText = [
+    candidateText,
+    ep.title || '',
+    ep.summary || '',
+    ep.gistText || ep.gist_text || '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+
+  const candTokens = new Set(tokenizeMemoryWords(combinedText));
+  const candEntities = new Set<string>(
+    (Array.isArray(ep.entityKeys) ? ep.entityKeys : Array.isArray(ep.entity_keys) ? ep.entity_keys : [])
+      .map((x: any) => String(x || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const candSourceKind = String(ep.sourceKind || ep.source_kind || '').trim().toLowerCase();
+  const candOutcome = String(ep.outcomeTag || ep.outcome_tag || '').trim().toLowerCase();
+  const candMetric =
+    ep.metricValue !== undefined && ep.metricValue !== null && ep.metricValue !== ''
+      ? Number(ep.metricValue)
+      : ep.metric_value !== undefined && ep.metric_value !== null && ep.metric_value !== ''
+        ? Number(ep.metric_value)
+        : null;
+
+  if (!candTokens.size) {
+    return {
+      shouldPersist: false,
+      predictionError: 0,
+      predictabilityScore: 1,
+      matchedEpisodeId: '',
+      reason: 'empty_candidate',
+    };
+  }
+
+  let bestPredictability = 0;
+  let matchedEpisodeId = '';
+  let shiftDetected = false;
+
+  const memTokens = new Set(tokenizeMemoryWords(existingMemoryText));
+  if (memTokens.size > 0) {
+    let overlap = 0;
+    for (const t of candTokens) {
+      if (memTokens.has(t)) overlap += 1;
+    }
+    const containment = overlap / Math.max(1, candTokens.size);
+    if (containment > bestPredictability) {
+      bestPredictability = containment;
+    }
+  }
+
+  for (const prev of Array.isArray(existingEpisodes) ? existingEpisodes : []) {
+    if (!prev || typeof prev !== 'object') continue;
+    const prevTaint = String(prev.taintStatus || prev.taint_status || 'approved').toLowerCase();
+    if (prevTaint === 'quarantined') continue;
+
+    const prevText = [prev.title || '', prev.summary || '', prev.gistText || prev.gist_text || '']
+      .filter(Boolean)
+      .join(' ');
+    const prevTokens = new Set(tokenizeMemoryWords(prevText));
+    if (!prevTokens.size) continue;
+
+    let inter = 0;
+    for (const t of candTokens) {
+      if (prevTokens.has(t)) inter += 1;
+    }
+    const union = candTokens.size + prevTokens.size - inter;
+    const jaccard = union > 0 ? inter / union : 0;
+    const containment = inter / Math.max(1, candTokens.size);
+    let sim = Math.max(jaccard, containment * 0.92);
+
+    const prevSource = String(prev.sourceKind || prev.source_kind || '').trim().toLowerCase();
+    if (candSourceKind && prevSource && candSourceKind !== prevSource) {
+      sim *= 0.82;
+    }
+
+    if (sim > bestPredictability) {
+      bestPredictability = sim;
+      matchedEpisodeId = String(prev.episodeId || prev.episode_id || prev.id || '');
+      const prevOutcome = String(prev.outcomeTag || prev.outcome_tag || '').trim().toLowerCase();
+      const prevMetric =
+        prev.metricValue !== undefined && prev.metricValue !== null && prev.metricValue !== ''
+          ? Number(prev.metricValue)
+          : prev.metric_value !== undefined && prev.metric_value !== null && prev.metric_value !== ''
+            ? Number(prev.metric_value)
+            : null;
+      const outcomeChanged = Boolean(candOutcome && prevOutcome && candOutcome !== prevOutcome);
+      const metricChanged =
+        candMetric !== null &&
+        Number.isFinite(candMetric) &&
+        (prevMetric === null || !Number.isFinite(prevMetric) || Math.abs(candMetric - prevMetric) > Math.max(2, Math.abs(prevMetric) * 0.05));
+      shiftDetected = outcomeChanged || metricChanged;
+    }
+  }
+
+  // Novel entity keys increase prediction error
+  if (candEntities.size > 0 && Array.isArray(existingEpisodes) && existingEpisodes.length > 0) {
+    const knownEnts = new Set<string>();
+    for (const prev of existingEpisodes) {
+      let ents = prev?.entityKeys || prev?.entity_keys || [];
+      if (typeof prev?.entity_keys_json === 'string') {
+        try {
+          ents = JSON.parse(prev.entity_keys_json);
+        } catch {}
+      }
+      for (const e of Array.isArray(ents) ? ents : []) {
+        if (e) knownEnts.add(String(e).toLowerCase());
+      }
+    }
+    let unseen = 0;
+    for (const ce of candEntities) {
+      if (!knownEnts.has(ce)) unseen += 1;
+    }
+    if (unseen > 0 && bestPredictability > 0.4) {
+      bestPredictability *= 1 - Math.min(0.45, (unseen / candEntities.size) * 0.45);
+    }
+  }
+
+  let predictionError = Number(Math.max(0, Math.min(1, 1 - bestPredictability)).toFixed(4));
+  if (shiftDetected) {
+    predictionError = Math.max(predictionError, Math.max(minNoveltyThreshold + 0.15, 0.55));
+    bestPredictability = Number((1 - predictionError).toFixed(4));
+  }
+
+  const threshold = Math.max(0.05, Math.min(0.95, Number(minNoveltyThreshold) || 0.28));
+  const shouldPersist = predictionError >= threshold;
+  return {
+    shouldPersist,
+    predictionError,
+    predictabilityScore: Number(bestPredictability.toFixed(4)),
+    matchedEpisodeId,
+    reason: shiftDetected
+      ? 'metric_or_outcome_shift'
+      : shouldPersist
+        ? 'novel_information'
+        : 'redundant_predicted_by_memory',
+  };
+}
+
+export function consolidateLightMemSleepCycle({
+  episodes = [],
+  existingMemory = '',
+  nowMs = Date.now(),
+  maxRecentEvents = 8,
+  maxRegularities = 6,
+  maxChars = 6000,
+}: {
+  episodes?: any[];
+  existingMemory?: string;
+  nowMs?: number;
+  maxRecentEvents?: number;
+  maxRegularities?: number;
+  maxChars?: number;
+} = {}) {
+  const approved: any[] = [];
+  let excludedQuarantinedCount = 0;
+
+  for (const raw of Array.isArray(episodes) ? episodes : []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const taint = String(raw.taintStatus || raw.taint_status || 'approved').toLowerCase();
+    if (taint === 'quarantined') {
+      excludedQuarantinedCount += 1;
+      continue;
+    }
+    let entityKeys: string[] = [];
+    if (Array.isArray(raw.entityKeys)) entityKeys = raw.entityKeys.map(String);
+    else if (typeof raw.entity_keys_json === 'string' && raw.entity_keys_json) {
+      try {
+        const parsed = JSON.parse(raw.entity_keys_json);
+        if (Array.isArray(parsed)) entityKeys = parsed.map(String);
+      } catch {}
+    }
+    approved.push({
+      id: String(raw.episodeId || raw.episode_id || raw.id || ''),
+      sourceKind: String(raw.sourceKind || raw.source_kind || 'chat'),
+      title: clampClean(raw.title || '', 120),
+      summary: clampClean(raw.summary || raw.gistText || raw.gist_text || '', 200),
+      gistText: clampClean(raw.gistText || raw.gist_text || raw.summary || '', 200),
+      salience: Math.max(0, Math.min(1, Number(raw.salience ?? 0.5))),
+      occurredAtMs: Number(raw.occurredAtMs || raw.occurred_at_ms || nowMs),
+      eventDateIso: String(raw.eventDateIso || raw.event_date_iso || new Date(Number(raw.occurredAtMs || raw.occurred_at_ms || nowMs)).toISOString().slice(0, 10)),
+      outcomeTag: String(raw.outcomeTag || raw.outcome_tag || ''),
+      metricValue: raw.metricValue ?? raw.metric_value ?? null,
+      entityKeys: entityKeys.map((k) => k.trim()).filter(Boolean),
+    });
+  }
+
+  const byNewest = [...approved].sort((a, b) => b.occurredAtMs - a.occurredAtMs || b.salience - a.salience);
+  const recentEvents: string[] = [];
+  const seenRecent = new Set<string>();
+  for (const ep of byNewest) {
+    const txt = `[${ep.eventDateIso} · ${ep.sourceKind}] ${ep.summary || ep.gistText}`.trim();
+    const norm = txt.toLowerCase();
+    if (!ep.summary || seenRecent.has(norm)) continue;
+    seenRecent.add(norm);
+    recentEvents.push(txt);
+    if (recentEvents.length >= maxRecentEvents) break;
+  }
+
+  // Group by entity key to derive temporal trajectory & behavioral regularity
+  const byEntity = new Map<string, any[]>();
+  const sourceCounts = new Map<string, number>();
+  for (const ep of approved) {
+    sourceCounts.set(ep.sourceKind, (sourceCounts.get(ep.sourceKind) || 0) + 1);
+    const keys = ep.entityKeys.length ? ep.entityKeys : [ep.sourceKind];
+    for (const k of keys) {
+      const list = byEntity.get(k) || [];
+      list.push(ep);
+      byEntity.set(k, list);
+    }
+  }
+
+  const temporalTrajectory: string[] = [];
+  const behavioralRegularity: Array<{ key: string; count: number; summary: string }> = [];
+
+  for (const [key, list] of byEntity.entries()) {
+    const chronological = [...list].sort((a, b) => a.occurredAtMs - b.occurredAtMs);
+    if (chronological.length >= 2) {
+      const first = chronological[0];
+      const last = chronological[chronological.length - 1];
+      const m0 = first.metricValue !== null && Number.isFinite(Number(first.metricValue)) ? Number(first.metricValue) : null;
+      const m1 = last.metricValue !== null && Number.isFinite(Number(last.metricValue)) ? Number(last.metricValue) : null;
+      const spanDays = Math.max(0, Math.round((last.occurredAtMs - first.occurredAtMs) / 86_400_000));
+      let trajDesc = `${key}: ${chronological.length} events over ${spanDays}d`;
+      if (m0 !== null && m1 !== null && m0 !== m1) {
+        const delta = Number((m1 - m0).toFixed(2));
+        trajDesc += ` (${m0} -> ${m1}, ${delta >= 0 ? '+' : ''}${delta})`;
+      } else if (last.outcomeTag) {
+        trajDesc += ` (latest: ${last.outcomeTag})`;
+      }
+      temporalTrajectory.push(trajDesc);
+
+      const distinctDays = new Set(chronological.map((x) => x.eventDateIso)).size;
+      behavioralRegularity.push({
+        key,
+        count: chronological.length,
+        summary: `${key}: recurring across ${distinctDays} day(s) (${chronological.length} observations, avg salience ${Number((chronological.reduce((s, x) => s + x.salience, 0) / chronological.length).toFixed(2))})`,
+      });
+    }
+  }
+
+  behavioralRegularity.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+  const topRegularities = behavioralRegularity.slice(0, maxRegularities).map((r) => r.summary);
+  const topTrajectories = temporalTrajectory.slice(0, maxRegularities);
+
+  // Preserve manual notes outside LightMem block
+  const marker = '### LightMem Consolidated Memory';
+  const rawExisting = String(existingMemory || '').replace(/\r\n/g, '\n');
+  const markerIdx = rawExisting.indexOf(marker);
+  const manualPrefix = (markerIdx >= 0 ? rawExisting.slice(0, markerIdx) : rawExisting).trim();
+
+  const sections: string[] = [];
+  if (recentEvents.length || topTrajectories.length || topRegularities.length) {
+    sections.push(marker);
+    if (recentEvents.length) {
+      sections.push('Recent Events:\n' + recentEvents.map((e) => `- ${e}`).join('\n'));
+    }
+    if (topTrajectories.length) {
+      sections.push('Temporal Trajectory:\n' + topTrajectories.map((t) => `- ${t}`).join('\n'));
+    }
+    if (topRegularities.length) {
+      sections.push('Behavioral Regularity:\n' + topRegularities.map((r) => `- ${r}`).join('\n'));
+    }
+  }
+
+  const combined = [manualPrefix, sections.join('\n\n')].filter(Boolean).join('\n\n').trim();
+  const summaryText = combined.slice(0, Math.max(200, maxChars));
+
+  return {
+    summaryText,
+    recentEvents,
+    temporalTrajectory: topTrajectories,
+    behavioralRegularity: topRegularities,
+    includedCount: approved.length,
+    excludedQuarantinedCount,
+  };
+}
+
+export function planProactMemForgetting({
+  episodes = [],
+  nowMs = Date.now(),
+  maxActiveEpisodes = 400,
+  minUtility = 0.22,
+  halfLifeDays = 21,
+  gracePeriodDays = 7,
+}: {
+  episodes?: any[];
+  nowMs?: number;
+  maxActiveEpisodes?: number;
+  minUtility?: number;
+  halfLifeDays?: number;
+  gracePeriodDays?: number;
+} = {}) {
+  const halfLife = Math.max(1, Number(halfLifeDays) || 21);
+  const cap = Math.max(1, Math.round(Number(maxActiveEpisodes) || 400));
+  const utilThreshold = Math.max(0.05, Math.min(0.95, Number(minUtility) || 0.22));
+  const graceMs = Math.max(0, Number(gracePeriodDays) || 7) * 86_400_000;
+
+  // Compute entity reinforcement frequencies
+  const entFreq = new Map<string, number>();
+  const normalized: any[] = [];
+  for (const raw of Array.isArray(episodes) ? episodes : []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const episodeId = String(raw.episodeId || raw.episode_id || raw.id || '').trim();
+    if (!episodeId) continue;
+    let entityKeys: string[] = [];
+    if (Array.isArray(raw.entityKeys)) entityKeys = raw.entityKeys.map(String);
+    else if (typeof raw.entity_keys_json === 'string' && raw.entity_keys_json) {
+      try {
+        const parsed = JSON.parse(raw.entity_keys_json);
+        if (Array.isArray(parsed)) entityKeys = parsed.map(String);
+      } catch {}
+    }
+    for (const k of entityKeys) {
+      const clean = k.trim().toLowerCase();
+      if (clean) entFreq.set(clean, (entFreq.get(clean) || 0) + 1);
+    }
+    normalized.push({
+      episodeId,
+      taintStatus: String(raw.taintStatus || raw.taint_status || 'approved').toLowerCase(),
+      salience: Math.max(0, Math.min(1, Number(raw.salience ?? 0.45))),
+      occurredAtMs: Number(raw.occurredAtMs || raw.occurred_at_ms || nowMs),
+      outcomeTag: String(raw.outcomeTag || raw.outcome_tag || '').toLowerCase(),
+      metricValue: raw.metricValue ?? raw.metric_value ?? null,
+      pinned: Boolean(raw.pinned),
+      entityKeys,
+    });
+  }
+
+  const scored = normalized.map((ep) => {
+    const ageMs = Math.max(0, nowMs - ep.occurredAtMs);
+    const ageDays = Number((ageMs / 86_400_000).toFixed(2));
+    const recency = Math.exp(-ageDays / halfLife);
+    const maxEntFreq = ep.entityKeys.reduce(
+      (best: number, k: string) => Math.max(best, entFreq.get(String(k).toLowerCase()) || 1),
+      1
+    );
+    const regularityBoost = Math.min(0.2, Math.max(0, maxEntFreq - 1) * 0.05);
+    const outcomeBoost =
+      ep.outcomeTag === 'error' || ep.outcomeTag === 'mistake' || ep.outcomeTag === 'improved' || ep.metricValue !== null
+        ? 0.12
+        : 0;
+    const utility = Number(
+      Math.max(0, Math.min(1, ep.salience * 0.45 + recency * 0.45 + regularityBoost + outcomeBoost)).toFixed(4)
+    );
+    const isProtected = ep.taintStatus === 'quarantined' || ep.pinned === true;
+    const inGrace = ageMs < graceMs;
+    return {
+      episodeId: ep.episodeId,
+      taintStatus: ep.taintStatus,
+      utility,
+      ageDays,
+      isProtected,
+      inGrace,
+      occurredAtMs: ep.occurredAtMs,
+    };
+  });
+
+  // Sort high-utility & newest first
+  const ranked = [...scored].sort((a, b) => {
+    if (a.isProtected !== b.isProtected) return a.isProtected ? -1 : 1;
+    return b.utility - a.utility || b.occurredAtMs - a.occurredAtMs;
+  });
+
+  const keepIds: string[] = [];
+  const forgetIds: string[] = [];
+  const outScored: Array<{ episodeId: string; utility: number; ageDays: number; retain: boolean; reason: string }> = [];
+
+  for (const item of ranked) {
+    if (item.isProtected) {
+      keepIds.push(item.episodeId);
+      outScored.push({
+        episodeId: item.episodeId,
+        utility: item.utility,
+        ageDays: item.ageDays,
+        retain: true,
+        reason: 'protected_quarantine_or_pinned',
+      });
+      continue;
+    }
+    const belowThreshold = !item.inGrace && item.utility < utilThreshold;
+    const overCap = keepIds.length >= cap;
+    if (belowThreshold || overCap) {
+      forgetIds.push(item.episodeId);
+      outScored.push({
+        episodeId: item.episodeId,
+        utility: item.utility,
+        ageDays: item.ageDays,
+        retain: false,
+        reason: overCap ? 'capacity_cap_pruned' : 'low_utility_forgetting',
+      });
+    } else {
+      keepIds.push(item.episodeId);
+      outScored.push({
+        episodeId: item.episodeId,
+        utility: item.utility,
+        ageDays: item.ageDays,
+        retain: true,
+        reason: item.inGrace ? 'grace_window' : 'high_utility',
+      });
+    }
+  }
+
+  return {
+    keepIds,
+    forgetIds,
+    scored: outScored,
+  };
+}
+

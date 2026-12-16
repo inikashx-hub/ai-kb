@@ -17,6 +17,8 @@ import {
   narrowProgentPolicy,
   sanitizeTenantId,
   scanAndSanitizeInboundContent,
+  buildMutatingToolPreviewReceipt,
+  verifyMutatingToolCommitReceipt,
   verifyArtifactProvenanceSync,
 } from './index.js';
 
@@ -120,3 +122,62 @@ test('Security domain: Agent LibOS provenance, CaMeL control-sink gate, and AST 
   assert.ok(cap.effectClasses.includes('process_exec'));
   assert.ok(cap.effectClasses.includes('net_egress'));
 });
+
+test('Security domain: SecureClaw unified PREVIEW -> COMMIT receipts bind args, resolve handles, and reject tampering', async () => {
+  const receipt = await buildMutatingToolPreviewReceipt({
+    jobId: 'job-sc-1',
+    runId: 'run-sc-1',
+    approvalId: 'ap-sc-1',
+    toolName: 'ws_gmail_send_draft',
+    args: { to: 'mentor@example.com', body: '$cap_var_0_abcd1234' },
+    capabilityVars: {
+      $cap_var_0_abcd1234: {
+        varId: '$cap_var_0_abcd1234',
+        previewValue: 'Draft body summary for review',
+      },
+    },
+    externalStateEpoch: 'epoch-v1',
+  });
+  assert.ok(receipt.commitDigestSha256);
+  assert.equal(receipt.previewArgs.body, 'Draft body summary for review');
+  assert.deepEqual(receipt.recipients, ['mentor@example.com']);
+
+  const okVerify = await verifyMutatingToolCommitReceipt({
+    receipt,
+    jobId: 'job-sc-1',
+    runId: 'run-sc-1',
+    approvalId: 'ap-sc-1',
+    toolName: 'ws_gmail_send_draft',
+    args: { to: 'mentor@example.com', body: '$cap_var_0_abcd1234' },
+    submittedCommitDigest: receipt.commitDigestSha256,
+    externalStateEpoch: 'epoch-v1',
+  });
+  assert.equal(okVerify.ok, true);
+
+  const badCommit = await verifyMutatingToolCommitReceipt({
+    receipt,
+    jobId: 'job-sc-1',
+    runId: 'run-sc-1',
+    approvalId: 'ap-sc-1',
+    toolName: 'ws_gmail_send_draft',
+    args: { to: 'mentor@example.com', body: '$cap_var_0_abcd1234' },
+    submittedCommitDigest: 'tampered_digest',
+    externalStateEpoch: 'epoch-v1',
+  });
+  assert.equal(badCommit.ok, false);
+  assert.equal(badCommit.code, 'commit_digest_mismatch');
+
+  const badEpoch = await verifyMutatingToolCommitReceipt({
+    receipt,
+    jobId: 'job-sc-1',
+    runId: 'run-sc-1',
+    approvalId: 'ap-sc-1',
+    toolName: 'ws_gmail_send_draft',
+    args: { to: 'mentor@example.com', body: '$cap_var_0_abcd1234' },
+    submittedCommitDigest: receipt.commitDigestSha256,
+    externalStateEpoch: 'epoch-v2',
+  });
+  assert.equal(badEpoch.ok, false);
+  assert.equal(badEpoch.code, 'stale_external_state');
+});
+

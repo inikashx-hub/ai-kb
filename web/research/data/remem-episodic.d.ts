@@ -98,4 +98,50 @@ export declare function analyzeRememQuery(query?: string, opts?: Record<string, 
 };
 export declare function traverseRememGraphSync(opts?: Record<string, any>): any;
 export declare function runRememAgenticRetriever(opts?: Record<string, any>): Promise<any>;
+export declare function evaluateNemoriPredictionError({ candidateEpisode, candidateText, existingEpisodes, existingMemoryText, minNoveltyThreshold, }?: {
+    candidateEpisode?: any;
+    candidateText?: string;
+    existingEpisodes?: any[];
+    existingMemoryText?: string;
+    minNoveltyThreshold?: number;
+}): {
+    shouldPersist: boolean;
+    predictionError: number;
+    predictabilityScore: number;
+    matchedEpisodeId: string;
+    reason: string;
+};
+export declare function consolidateLightMemSleepCycle({ episodes, existingMemory, nowMs, maxRecentEvents, maxRegularities, maxChars, }?: {
+    episodes?: any[];
+    existingMemory?: string;
+    nowMs?: number;
+    maxRecentEvents?: number;
+    maxRegularities?: number;
+    maxChars?: number;
+}): {
+    summaryText: string;
+    recentEvents: string[];
+    temporalTrajectory: string[];
+    behavioralRegularity: string[];
+    includedCount: number;
+    excludedQuarantinedCount: number;
+};
+export declare function planProactMemForgetting({ episodes, nowMs, maxActiveEpisodes, minUtility, halfLifeDays, gracePeriodDays, }?: {
+    episodes?: any[];
+    nowMs?: number;
+    maxActiveEpisodes?: number;
+    minUtility?: number;
+    halfLifeDays?: number;
+    gracePeriodDays?: number;
+}): {
+    keepIds: string[];
+    forgetIds: string[];
+    scored: {
+        episodeId: string;
+        utility: number;
+        ageDays: number;
+        retain: boolean;
+        reason: string;
+    }[];
+};
 //# sourceMappingURL=remem-episodic.d.ts.map

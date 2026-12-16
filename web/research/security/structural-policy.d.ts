@@ -598,4 +598,92 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
     workspaceTaintDigest: string;
     approvalBindingDigestSha256: string;
 }>;
+export interface MutatingToolPreviewReceipt {
+    version: number;
+    receiptId: string;
+    jobId?: string;
+    runId?: string;
+    approvalId?: string;
+    toolName: string;
+    rawToolName: string;
+    target: string;
+    recipients: string[];
+    diffSummary: string;
+    previewArgs: Record<string, any>;
+    effectClasses: string[];
+    primaryRisk: string;
+    argDigestSha256: string;
+    approvalBindingDigestSha256: string;
+    externalStateEpoch: string;
+    commitDigestSha256: string;
+    verdicts: {
+        camel: {
+            hasHandles: boolean;
+            tainted: boolean;
+            handles: string[];
+        };
+        fides: {
+            decision: string;
+            requiresEndorsement: boolean;
+            requiresDeclassification: boolean;
+        };
+        progent: {
+            allowed: boolean;
+            decision: string;
+            violationKind: string;
+            policyDigest: string;
+        };
+        financial: {
+            decision: string;
+            amountCents: number;
+            currency: string;
+            merchantOrigin: string;
+        };
+        dlp: {
+            blocked: boolean;
+            requiresConsent: boolean;
+            tier: number;
+        };
+        libos: {
+            allowed: boolean;
+            policy: string;
+            requiresEndorsement: boolean;
+        };
+        standing: {
+            eligible: boolean;
+        };
+    };
+    requiresPasskey: boolean;
+    hardBlocked: boolean;
+    createdAt: string;
+}
+export declare function buildMutatingToolPreviewReceipt({ receiptId, jobId, runId, approvalId, toolName, rawToolName, args, resolvedPreviewArgs, capabilityVars, policy, capabilityFlow, dlp, finGuard, libosAdmission, standingEligible, externalStateEpoch, nowMs, }?: Record<string, any>): Promise<MutatingToolPreviewReceipt>;
+export declare function verifyMutatingToolCommitReceipt({ receipt, jobId, runId, approvalId, toolName, args, submittedArgDigestSha256, submittedCommitDigest, externalStateEpoch, allowEditedArgs, }?: {
+    receipt?: MutatingToolPreviewReceipt | any;
+    jobId?: string;
+    runId?: string;
+    approvalId?: string;
+    toolName?: string;
+    args?: any;
+    submittedArgDigestSha256?: string;
+    submittedCommitDigest?: string;
+    externalStateEpoch?: string;
+    allowEditedArgs?: boolean;
+}): Promise<{
+    ok: boolean;
+    status: number;
+    code: string;
+    reason: string;
+    receiptId?: undefined;
+    commitDigestSha256?: undefined;
+    argDigestSha256?: undefined;
+} | {
+    code?: undefined;
+    reason?: undefined;
+    ok: boolean;
+    receiptId: string;
+    commitDigestSha256: string;
+    argDigestSha256: string;
+    status?: undefined;
+}>;
 //# sourceMappingURL=structural-policy.d.ts.map

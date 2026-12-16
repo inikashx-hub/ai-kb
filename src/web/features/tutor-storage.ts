@@ -143,6 +143,13 @@ export function getUnifiedEdgeEndpoints(baseOverride = ""): any {
       isLocalExpress
         ? `${origin}/api/project/jobs/${encodeURIComponent(String(jobId || ""))}/resume`
         : `${authBase}/jobs/${encodeURIComponent(String(jobId || ""))}/resume`,
+    jobResolveToolUrl: (jobId: string) =>
+      isLocalExpress
+        ? `${origin}/api/project/jobs/${encodeURIComponent(String(jobId || ""))}/resolve-tool`
+        : `${authBase}/jobs/${encodeURIComponent(String(jobId || ""))}/resolve-tool`,
+    chatResumeToolUrl: `${origin}/api/project/chat/resume-tool`,
+    approvalsChallengeUrl: `${authBase}/approvals/challenge`,
+    credApprovalChallengeUrl: `${authBase}/credentials/approval-challenge`,
     standingRulesUrl: `${authBase}/standing-rules`,
     standingRuleItemUrl: (id: string) => `${authBase}/standing-rules/${encodeURIComponent(String(id || ""))}`,
     standingRulesEvaluateUrl: `${authBase}/standing-rules/evaluate`,

@@ -145,23 +145,65 @@ export function ensureThreadSchema(rawThread: any, opts: any = {}): any {
     }
   }
 
-  const rawClar = th.clarification && typeof th.clarification === 'object' ? th.clarification : null;
-  let pendingToolAction: Record<string, any> | null = null;
-  if (rawClar?.pendingToolAction && typeof rawClar.pendingToolAction === 'object' && (rawClar.pendingToolAction.toolName || rawClar.pendingToolAction.rawToolName)) {
-    const pta = rawClar.pendingToolAction;
+  const sanitizePendingToolAction = (pta: any): Record<string, any> | null => {
+    if (!pta || typeof pta !== 'object' || (!pta.toolName && !pta.rawToolName && !pta.approvalId)) {
+      return null;
+    }
     const cat = String(pta.category || '').trim().toLowerCase();
     const safePreview = isSafePreviewImageDataUrl(pta.previewImage || '') ? String(pta.previewImage).trim() : '';
     const browserSessionId = String(pta.browserSessionId || '').trim().slice(0, 120);
-    pendingToolAction = {
+    const choiceOptions = Array.isArray(pta.choiceOptions)
+      ? pta.choiceOptions
+          .filter((o: any) => o && (o.id || o.label))
+          .slice(0, 6)
+          .map((o: any) => ({
+            id: String(o.id || o.label || '').trim().slice(0, 80),
+            label: String(o.label || o.id || '').trim().slice(0, 120),
+            ...(o.description ? { description: String(o.description).trim().slice(0, 240) } : {}),
+            ...(o.argsPatch && typeof o.argsPatch === 'object' && !Array.isArray(o.argsPatch) ? { argsPatch: o.argsPatch } : {}),
+            ...(o.isDefault ? { isDefault: true } : {}),
+          }))
+      : null;
+    const rawPr = pta.previewReceipt && typeof pta.previewReceipt === 'object' && !Array.isArray(pta.previewReceipt)
+      ? pta.previewReceipt
+      : null;
+    const previewReceipt = rawPr
+      ? {
+          receiptVersion: String(rawPr.receiptVersion || 'secureclaw.preview.v1').slice(0, 48),
+          toolName: String(rawPr.toolName || pta.toolName || '').slice(0, 64),
+          category: String(rawPr.category || cat || 'mcp').slice(0, 40),
+          diffSummary: String(rawPr.diffSummary || '').slice(0, 500),
+          ...(rawPr.target ? { target: String(rawPr.target).slice(0, 200) } : {}),
+          ...(Array.isArray(rawPr.recipients) ? { recipients: rawPr.recipients.slice(0, 10).map((r: any) => String(r || '').slice(0, 140)) } : {}),
+          ...(rawPr.previewArgs && typeof rawPr.previewArgs === 'object' ? { previewArgs: rawPr.previewArgs } : {}),
+          ...(rawPr.argDigestSha256
+            ? { argDigestSha256: String(rawPr.argDigestSha256).replace(/[^a-f0-9]/gi, '').toLowerCase().slice(0, 64) }
+            : {}),
+          ...(rawPr.commitDigestSha256
+            ? { commitDigestSha256: String(rawPr.commitDigestSha256).replace(/[^a-f0-9]/gi, '').toLowerCase().slice(0, 64) }
+            : {}),
+          ...(rawPr.externalStateEpoch ? { externalStateEpoch: String(rawPr.externalStateEpoch).slice(0, 128) } : {}),
+          ...(typeof rawPr.requiresPasskey === 'boolean' ? { requiresPasskey: rawPr.requiresPasskey } : {}),
+          ...(rawPr.verdicts && typeof rawPr.verdicts === 'object' ? { verdicts: rawPr.verdicts } : {}),
+          ...(rawPr.generatedAt ? { generatedAt: String(rawPr.generatedAt).slice(0, 64) } : {}),
+        }
+      : null;
+    return {
       approvalId: String(pta.approvalId || '').slice(0, 80),
       callId: String(pta.callId || '').slice(0, 80),
       ...(cat === 'browser' || cat === 'workspace' || cat === 'mcp' || cat === 'sandbox' || cat === 'credential_injection' || cat === 'browser_http_fallback'
         ? { category: cat }
         : {}),
       ...(pta.kind ? { kind: String(pta.kind).slice(0, 48) } : {}),
+      ...(pta.approvalCategory ? { approvalCategory: String(pta.approvalCategory).slice(0, 40) } : {}),
+      ...(pta.title ? { title: String(pta.title).slice(0, 160) } : {}),
+      ...(pta.detail ? { detail: String(pta.detail).slice(0, 400) } : {}),
+      ...(pta.question ? { question: String(pta.question).slice(0, 240) } : {}),
       ...(pta.isClientSandbox ? { isClientSandbox: true } : {}),
       ...(pta.language ? { language: String(pta.language).slice(0, 24) } : {}),
       ...(browserSessionId ? { browserSessionId } : {}),
+      ...(pta.sessionId ? { sessionId: String(pta.sessionId).slice(0, 120) } : {}),
+      ...(pta.url ? { url: String(pta.url).slice(0, 500) } : {}),
       serverId: String(pta.serverId || '').slice(0, 48),
       serverName: String(pta.serverName || pta.serverId || 'MCP Server').slice(0, 80),
       ...(pta.slot ? { slot: String(pta.slot).slice(0, 40) } : {}),
@@ -174,6 +216,7 @@ export function ensureThreadSchema(rawThread: any, opts: any = {}): any {
         : {}),
       summary: String(pta.summary || '').slice(0, 320),
       jobId: String(pta.jobId || '').slice(0, 64),
+      ...(pta.runId ? { runId: String(pta.runId).slice(0, 80) } : {}),
       runtime: String(pta.runtime || 'express').slice(0, 24),
       ...(pta.mode ? { mode: String(pta.mode).slice(0, 24) } : {}),
       ...(pta.riskLevel ? { riskLevel: String(pta.riskLevel).slice(0, 24) } : {}),
@@ -187,6 +230,10 @@ export function ensureThreadSchema(rawThread: any, opts: any = {}): any {
       ...(pta.argDigestSha256
         ? { argDigestSha256: String(pta.argDigestSha256).replace(/[^a-f0-9]/gi, '').toLowerCase().slice(0, 64) }
         : {}),
+      ...(pta.commitDigestSha256
+        ? { commitDigestSha256: String(pta.commitDigestSha256).replace(/[^a-f0-9]/gi, '').toLowerCase().slice(0, 64) }
+        : {}),
+      ...(pta.externalStateEpoch ? { externalStateEpoch: String(pta.externalStateEpoch).slice(0, 128) } : {}),
       ...(Array.isArray(pta.effectClasses)
         ? { effectClasses: pta.effectClasses.map((x: any) => String(x || '').trim().slice(0, 48)).filter(Boolean).slice(0, 12) }
         : {}),
@@ -200,6 +247,10 @@ export function ensureThreadSchema(rawThread: any, opts: any = {}): any {
         : {}),
       ...(pta.requiresPasskey ? { requiresPasskey: true } : {}),
       ...(pta.passkeyEnrollmentRequired ? { passkeyEnrollmentRequired: true } : {}),
+      ...(pta.requiresEndorsement ? { requiresEndorsement: true } : {}),
+      ...(pta.requiresDeclassification ? { requiresDeclassification: true } : {}),
+      ...(pta.progentReauth ? { progentReauth: true } : {}),
+      ...(pta.progentViolation ? { progentViolation: String(pta.progentViolation).slice(0, 64) } : {}),
       ...(pta.unconditionalBlock ? { unconditionalBlock: true } : {}),
       ...(pta.prohibitedFinancialRail ? { prohibitedFinancialRail: String(pta.prohibitedFinancialRail).slice(0, 64) } : {}),
       ...(pta.prohibitedRailReason ? { prohibitedRailReason: String(pta.prohibitedRailReason).slice(0, 320) } : {}),
@@ -219,28 +270,57 @@ export function ensureThreadSchema(rawThread: any, opts: any = {}): any {
           }
         : {}),
       ...(pta.taintSuspendedReason ? { taintSuspendedReason: String(pta.taintSuspendedReason).slice(0, 320) } : {}),
+      ...(pta.verdicts && typeof pta.verdicts === 'object' ? { verdicts: pta.verdicts } : {}),
+      ...(choiceOptions && choiceOptions.length ? { choiceOptions } : {}),
+      ...(previewReceipt ? { previewReceipt } : {}),
       ...(safePreview ? { previewImage: safePreview } : {}),
     };
-  }
+  };
+
+  const rawClar = th.clarification && typeof th.clarification === 'object' ? th.clarification : null;
+  const pendingToolAction = sanitizePendingToolAction(rawClar?.pendingToolAction);
+  const directPendingApproval = sanitizePendingToolAction(th.pendingApproval);
+  const rawClarChoiceOptions = Array.isArray(rawClar?.choiceOptions)
+    ? rawClar.choiceOptions
+        .filter((o: any) => o && (o.id || o.label))
+        .slice(0, 6)
+        .map((o: any) => ({
+          id: String(o.id || o.label || '').trim().slice(0, 80),
+          label: String(o.label || o.id || '').trim().slice(0, 120),
+          ...(o.description ? { description: String(o.description).trim().slice(0, 240) } : {}),
+          ...(o.argsPatch && typeof o.argsPatch === 'object' && !Array.isArray(o.argsPatch) ? { argsPatch: o.argsPatch } : {}),
+          ...(o.isDefault ? { isDefault: true } : {}),
+        }))
+    : null;
   const clarKind =
-    rawClar?.kind === 'mcp_write_approval' || rawClar?.kind === 'client_tool_request'
+    rawClar?.kind === 'preference_choice' ||
+    rawClar?.kind === 'mcp_write_approval' ||
+    rawClar?.kind === 'client_tool_request' ||
+    rawClar?.kind === 'browser_takeover' ||
+    rawClar?.kind === 'paused_resumable'
       ? rawClar.kind
       : 'clarification';
   const clarification =
-    rawClar && rawClar.question
+    rawClar && (rawClar.question || pendingToolAction || clarKind !== 'clarification')
       ? {
           kind: clarKind,
-          ...(rawClar.approvalCategory ? { approvalCategory: String(rawClar.approvalCategory).slice(0, 32) } : {}),
-          question: String(rawClar.question || '').slice(0, 240),
+          ...(rawClar.approvalCategory ? { approvalCategory: String(rawClar.approvalCategory).slice(0, 40) } : {}),
+          ...(rawClar.jobId ? { jobId: String(rawClar.jobId).slice(0, 64) } : {}),
+          ...(rawClar.sessionId ? { sessionId: String(rawClar.sessionId).slice(0, 120) } : {}),
+          ...(rawClar.runId ? { runId: String(rawClar.runId).slice(0, 80) } : {}),
+          ...(rawClar.url ? { url: String(rawClar.url).slice(0, 500) } : {}),
+          question: String(rawClar.question || pendingToolAction?.question || '').slice(0, 240),
           options: Array.isArray(rawClar.options)
-            ? rawClar.options.map((x: any) => String(x || '').trim().slice(0, 64)).filter(Boolean).slice(0, 4)
+            ? rawClar.options.map((x: any) => String(x || '').trim().slice(0, 80)).filter(Boolean).slice(0, 6)
             : [],
-          detail: String(rawClar.detail || '').slice(0, 320),
+          ...(rawClarChoiceOptions && rawClarChoiceOptions.length ? { choiceOptions: rawClarChoiceOptions } : {}),
+          detail: String(rawClar.detail || pendingToolAction?.detail || '').slice(0, 400),
           modelNodeId: String(rawClar.modelNodeId || ''),
           resolvedAnswer: String(rawClar.resolvedAnswer || '').slice(0, 600),
           ...(pendingToolAction ? { pendingToolAction } : {}),
         }
       : null;
+  const pendingApproval = directPendingApproval || (pendingToolAction ? { ...pendingToolAction } : null);
 
   const rawRopeRoot = typeof th.ropeRootHash === 'string' ? String(th.ropeRootHash).trim().slice(0, 128) : '';
   const rawRopeParentRoot = typeof th.ropeParentRootHash === 'string' ? String(th.ropeParentRootHash).trim().slice(0, 128) : '';
@@ -295,6 +375,7 @@ export function ensureThreadSchema(rawThread: any, opts: any = {}): any {
     bgJobEndpoint,
     bgJobStatus,
     clarification,
+    ...(pendingApproval ? { pendingApproval } : {}),
     topicScope: String(th.topicScope || ''),
     pinned: Boolean(th.pinned),
     unread: Boolean(th.unread),
@@ -1303,19 +1384,28 @@ export function applyBackgroundJobToThread(rawThread: any, targetNodeId: string,
     if (opts.endpointBase) thread.bgJobEndpoint = opts.endpointBase;
     thread.status = 'waiting';
     const pendingTool = snap.pendingToolAction || snap.clarification?.pendingToolAction || null;
+    const isPrefChoice = Boolean(
+      snap.clarification?.kind === 'preference_choice' ||
+        pendingTool?.kind === 'preference_choice' ||
+        (Array.isArray(pendingTool?.choiceOptions) && pendingTool.choiceOptions.length >= 2)
+    );
     thread.clarification = snap.clarification || {
-      kind: 'mcp_write_approval',
+      kind: isPrefChoice ? 'preference_choice' : 'mcp_write_approval',
       question: pendingTool
-        ? `Allow external connector action "${pendingTool.toolName}" on ${pendingTool.serverName || pendingTool.serverId}?`
+        ? pendingTool.question || `Allow external connector action "${pendingTool.toolName}" on ${pendingTool.serverName || pendingTool.serverId}?`
         : 'Approve external MCP write action before continuing.',
       detail: pendingTool
-        ? `Review or edit JSON arguments before executing on ${pendingTool.runtime === 'worker' ? 'Cloudflare Worker' : 'Express server'}.`
+        ? pendingTool.detail || `Review or edit JSON arguments before executing on ${pendingTool.runtime === 'worker' ? 'Cloudflare Worker' : 'Express server'}.`
         : 'Review arguments below.',
-      options: [],
+      options: isPrefChoice
+        ? (pendingTool?.choiceOptions || []).map((o: any) => String(o?.label || o?.id || '').trim()).filter(Boolean).slice(0, 6)
+        : [],
+      ...(isPrefChoice && Array.isArray(pendingTool?.choiceOptions) ? { choiceOptions: pendingTool.choiceOptions } : {}),
       modelNodeId: modelNode.id,
       resolvedAnswer: '',
       ...(pendingTool ? { pendingToolAction: pendingTool } : {}),
     };
+    thread.pendingApproval = pendingTool || thread.pendingApproval || null;
     if (!opts.isThreadActive) {
       thread.unread = true;
     }

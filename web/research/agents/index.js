@@ -13,5 +13,6 @@ export * from './proactivity.js';
 export * from './agent-runtime.js';
 export * from './agent-loop.js';
 export { DEFAULT_WORKER_ALARM_DELAY_MS } from './run-state.js';
+export * from './speculative-tool-cache.js';
 export * from './managed-agent-harness.js';
 //# sourceMappingURL=index.js.map

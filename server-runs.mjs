@@ -139,6 +139,7 @@ export function createAgentRunStore({
       recap_graph_json TEXT NOT NULL DEFAULT '',
       focus_state_json TEXT NOT NULL DEFAULT '',
       context_pilot_json TEXT NOT NULL DEFAULT '',
+      external_read_epoch TEXT NOT NULL DEFAULT '',
       queue_seq INTEGER NOT NULL DEFAULT 0,
       heartbeat_ms INTEGER NOT NULL DEFAULT 0,
       error TEXT NOT NULL DEFAULT '',
@@ -146,6 +147,23 @@ export function createAgentRunStore({
       updated_at TEXT NOT NULL,
       updated_at_ms INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS agent_side_effect_ledger (
+      run_id TEXT NOT NULL,
+      step_seq INTEGER NOT NULL,
+      arg_digest_sha256 TEXT NOT NULL,
+      workspace_id TEXT NOT NULL DEFAULT 'default',
+      tool_name TEXT NOT NULL DEFAULT '',
+      call_id TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'committed',
+      external_epoch TEXT NOT NULL DEFAULT '',
+      result_json TEXT NOT NULL DEFAULT '{}',
+      result_digest_sha256 TEXT NOT NULL DEFAULT '',
+      committed_at_ms INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (run_id, step_seq, arg_digest_sha256)
+    );
+    CREATE INDEX IF NOT EXISTS idx_side_effect_ws ON agent_side_effect_ledger (workspace_id, committed_at_ms DESC);
+
     CREATE TABLE IF NOT EXISTS agent_run_steps (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       run_id TEXT NOT NULL,
@@ -244,6 +262,7 @@ export function createAgentRunStore({
     ['recap_graph_json', "TEXT NOT NULL DEFAULT ''"],
     ['focus_state_json', "TEXT NOT NULL DEFAULT ''"],
     ['context_pilot_json', "TEXT NOT NULL DEFAULT ''"],
+    ['external_read_epoch', "TEXT NOT NULL DEFAULT ''"],
     ['queue_seq', 'INTEGER NOT NULL DEFAULT 0'],
     ['heartbeat_ms', 'INTEGER NOT NULL DEFAULT 0'],
     ['actor_user_id', "TEXT NOT NULL DEFAULT ''"],
@@ -629,6 +648,7 @@ export function createAgentRunStore({
       recapGraph: safeParseJson(row.recap_graph_json, null),
       focusState: safeParseJson(row.focus_state_json, null),
       contextIndex: safeParseJson(row.context_pilot_json, null),
+      externalReadEpoch: row.external_read_epoch || '',
       lastEvidenceHash: lastEvidenceStep?.evidenceHash || LIBOS_GENESIS_EVIDENCE_HASH,
       queueSeq: Number(row.queue_seq || 0),
       heartbeatMs: Number(row.heartbeat_ms || row.updated_at_ms || 0),
@@ -845,14 +865,20 @@ export function createAgentRunStore({
             const delSteps = sqliteDb.prepare('DELETE FROM agent_run_steps WHERE run_id = ?');
             const delEvents = sqliteDb.prepare('DELETE FROM agent_run_events WHERE run_id = ?');
             const delArts = sqliteDb.prepare('DELETE FROM run_artifacts WHERE run_id = ?');
+            const delLedger = sqliteDb.prepare('DELETE FROM agent_side_effect_ledger WHERE run_id = ?');
             for (const v of victims) {
               delSteps.run(v.run_id);
               delEvents.run(v.run_id);
               delArts.run(v.run_id);
+              delLedger.run(v.run_id);
               delRun.run(v.run_id);
               if (hasPg) {
                 enqueueSyncOutbox('run_delete', v.run_id, {
                   sql: 'DELETE FROM agent_runs WHERE run_id = ?',
+                  params: [v.run_id],
+                });
+                enqueueSyncOutbox('run_ledger_delete', v.run_id, {
+                  sql: 'DELETE FROM agent_side_effect_ledger WHERE run_id = ?',
                   params: [v.run_id],
                 });
               }
@@ -3211,6 +3237,195 @@ export function createAgentRunStore({
     } catch {}
   };
 
+  const normalizeSideEffectRow = r => {
+    if (!r) return null;
+    return {
+      runId: r.run_id,
+      stepSeq: Number(r.step_seq || 0),
+      argDigestSha256: String(r.arg_digest_sha256 || ''),
+      workspaceId: r.workspace_id || 'default',
+      toolName: r.tool_name || '',
+      callId: r.call_id || '',
+      status: r.status || 'committed',
+      externalEpoch: r.external_epoch || '',
+      result: safeParseJson(r.result_json, {}),
+      resultDigestSha256: r.result_digest_sha256 || '',
+      committedAtMs: Number(r.committed_at_ms || 0),
+      createdAt: r.created_at || '',
+    };
+  };
+
+  const getCommittedSideEffect = (runId, stepSeq, argDigestSha256) => {
+    const id = String(runId || '').trim();
+    const digest = String(argDigestSha256 || '').trim().toLowerCase();
+    const seq = Math.max(0, Math.trunc(Number(stepSeq) || 0));
+    if (!isValidAgentRunId(id) || !digest) return null;
+    try {
+      const row = sqliteDb
+        .prepare(
+          `SELECT * FROM agent_side_effect_ledger
+           WHERE run_id = ? AND step_seq = ? AND arg_digest_sha256 = ? AND status = 'committed'`
+        )
+        .get(id, seq, digest);
+      return normalizeSideEffectRow(row);
+    } catch {
+      return null;
+    }
+  };
+
+  const getCommittedSideEffectAsync = async (runId, stepSeq, argDigestSha256) => {
+    const local = getCommittedSideEffect(runId, stepSeq, argDigestSha256);
+    if (local || !hasPg) return local;
+    const id = String(runId || '').trim();
+    const digest = String(argDigestSha256 || '').trim().toLowerCase();
+    const seq = Math.max(0, Math.trunc(Number(stepSeq) || 0));
+    if (!isValidAgentRunId(id) || !digest) return null;
+    try {
+      const rows = await pgQuery(
+        `SELECT * FROM agent_side_effect_ledger
+         WHERE run_id = ? AND step_seq = ? AND arg_digest_sha256 = ? AND status = 'committed'`,
+        [id, seq, digest]
+      );
+      if (rows?.[0]) {
+        try {
+          sqliteDb
+            .prepare(
+              `INSERT INTO agent_side_effect_ledger (
+                run_id, step_seq, arg_digest_sha256, workspace_id, tool_name, call_id, status, external_epoch, result_json, result_digest_sha256, committed_at_ms, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(run_id, step_seq, arg_digest_sha256) DO NOTHING`
+            )
+            .run(
+              rows[0].run_id,
+              Number(rows[0].step_seq || 0),
+              rows[0].arg_digest_sha256,
+              rows[0].workspace_id || 'default',
+              rows[0].tool_name || '',
+              rows[0].call_id || '',
+              rows[0].status || 'committed',
+              rows[0].external_epoch || '',
+              rows[0].result_json || '{}',
+              rows[0].result_digest_sha256 || '',
+              Number(rows[0].committed_at_ms || 0),
+              rows[0].created_at || new Date().toISOString()
+            );
+        } catch {}
+        return normalizeSideEffectRow(rows[0]);
+      }
+    } catch {}
+    return null;
+  };
+
+  const UPSERT_SIDE_EFFECT_SQL = `INSERT INTO agent_side_effect_ledger (
+      run_id, step_seq, arg_digest_sha256, workspace_id, tool_name, call_id, status, external_epoch, result_json, result_digest_sha256, committed_at_ms, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(run_id, step_seq, arg_digest_sha256) DO UPDATE SET
+      status = excluded.status,
+      external_epoch = excluded.external_epoch,
+      result_json = excluded.result_json,
+      result_digest_sha256 = excluded.result_digest_sha256,
+      committed_at_ms = excluded.committed_at_ms`;
+
+  const recordCommittedSideEffect = ({
+    runId = '',
+    stepSeq = 0,
+    argDigestSha256 = '',
+    workspaceId = 'default',
+    toolName = '',
+    callId = '',
+    status = 'committed',
+    externalEpoch = '',
+    result = {},
+    resultDigestSha256 = '',
+  } = {}) => {
+    const id = String(runId || '').trim();
+    const digest = String(argDigestSha256 || '').trim().toLowerCase();
+    const seq = Math.max(0, Math.trunc(Number(stepSeq) || 0));
+    if (!isValidAgentRunId(id) || !digest) return null;
+    const nowMs = nowFn();
+    const iso = new Date(nowMs).toISOString();
+    const wsId = String(workspaceId || 'default').slice(0, 48);
+    const cleanTool = String(toolName || '').slice(0, 120);
+    const cleanCall = String(callId || '').slice(0, 80);
+    const cleanStatus = String(status || 'committed').slice(0, 32);
+    const cleanEpoch = String(externalEpoch || '').slice(0, 120);
+    const resJson = JSON.stringify(result ?? {}).slice(0, 64_000);
+    const resDigest = String(resultDigestSha256 || sha256HexSync(resJson)).slice(0, 64);
+    const params = [id, seq, digest, wsId, cleanTool, cleanCall, cleanStatus, cleanEpoch, resJson, resDigest, nowMs, iso];
+    runSqliteTx(() => {
+      sqliteDb.prepare(UPSERT_SIDE_EFFECT_SQL).run(...params);
+      if (hasPg) {
+        enqueueSyncOutbox('side_effect_upsert', `se:${id}:${seq}:${digest.slice(0, 16)}`, {
+          sql: UPSERT_SIDE_EFFECT_SQL,
+          params,
+        });
+      }
+    });
+    onAfterCommit(() => scheduleOutboxDrain());
+    return normalizeSideEffectRow({
+      run_id: id,
+      step_seq: seq,
+      arg_digest_sha256: digest,
+      workspace_id: wsId,
+      tool_name: cleanTool,
+      call_id: cleanCall,
+      status: cleanStatus,
+      external_epoch: cleanEpoch,
+      result_json: resJson,
+      result_digest_sha256: resDigest,
+      committed_at_ms: nowMs,
+      created_at: iso,
+    });
+  };
+
+  const recordCommittedSideEffectAsync = async (entry = {}) => {
+    const local = recordCommittedSideEffect(entry);
+    if (!local || !hasPg) return local;
+    try {
+      await ensureOutboxDrainedForAsync({ retryFailed: false });
+    } catch {}
+    return local;
+  };
+
+  const listRunSideEffects = (runId, { limit = 100 } = {}) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return [];
+    const cap = Math.max(1, Math.min(500, Number(limit) || 100));
+    const rows = sqliteDb
+      .prepare('SELECT * FROM agent_side_effect_ledger WHERE run_id = ? ORDER BY step_seq ASC LIMIT ?')
+      .all(id, cap);
+    return rows.map(normalizeSideEffectRow);
+  };
+
+  const updateRunExternalEpoch = (runId, externalEpoch = '') => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return false;
+    const epoch = String(externalEpoch || '').slice(0, 120);
+    const nowMs = nowFn();
+    const iso = new Date(nowMs).toISOString();
+    runSqliteTx(() => {
+      sqliteDb
+        .prepare('UPDATE agent_runs SET external_read_epoch = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?')
+        .run(epoch, iso, nowMs, id);
+      if (hasPg) {
+        enqueueSyncOutbox('run_epoch_update', id, {
+          sql: 'UPDATE agent_runs SET external_read_epoch = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?',
+          params: [epoch, iso, nowMs, id],
+        });
+      }
+    });
+    onAfterCommit(() => scheduleOutboxDrain());
+    return true;
+  };
+
+  const updateRunExternalEpochAsync = async (runId, externalEpoch = '') => {
+    const ok = updateRunExternalEpoch(runId, externalEpoch);
+    if (ok && hasPg) {
+      await ensureOutboxDrainedForAsync({ retryFailed: false }).catch(() => {});
+    }
+    return ok;
+  };
+
   const close = () => {
     storeClosed = true;
     if (!db && sqliteDb) {
@@ -3267,6 +3482,13 @@ export function createAgentRunStore({
     recordArtifactProvenance,
     getWorkspaceArtifactProvenance,
     endorseArtifactProvenance,
+    getCommittedSideEffect,
+    getCommittedSideEffectAsync,
+    recordCommittedSideEffect,
+    recordCommittedSideEffectAsync,
+    listRunSideEffects,
+    updateRunExternalEpoch,
+    updateRunExternalEpochAsync,
     getRuntimeKv,
     getRuntimeKvAsync,
     setRuntimeKv,

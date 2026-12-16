@@ -158,6 +158,8 @@ import {
   buildApprovalNotificationPayload,
   buildApprovalResolvedEvent,
   buildWorkerWaitClarification,
+  computeExternalStateEpoch,
+  detectPreferenceAmbiguityFork,
   sanitizeCheckpointTokens,
   validateAndAuthorizeToolApprovalCore,
 } from "../../web/lib/agent-runtime-core.mjs";
@@ -214,12 +216,14 @@ import {
   shouldRunOutOfBandAudit,
 } from "../../web/lib/security-core.mjs";
 import {
+  buildMutatingToolPreviewReceipt,
   classifyToolCapabilities,
   computeArgDigestSha256Async,
   evaluateStructuralApprovalPolicy,
   evaluateWorkspaceScriptAndExecGate,
   markWorkspaceFileTainted,
   normalizeWorkspaceTaintMap,
+  verifyMutatingToolCommitReceipt,
 } from "../../web/lib/structural-policy-core.mjs";
 import {
   addIfcDeclassificationToState,
@@ -2693,7 +2697,7 @@ export class WorkspaceDO {
         workspaceTaint?.workspaceTainted
       ),
       taintedReasons: toolCtx?.taintedReasons || [],
-      dlpWarning: Boolean(pa.dlpWarning || meta?.dlpWarning),
+      dlpWarning: Boolean(pa.dlpWarning || meta?.dlpWarning || meta?.dlp?.requiresConsent),
     };
     const pol = await evaluateStructuralApprovalPolicy({
       toolName,
@@ -2711,27 +2715,78 @@ export class WorkspaceDO {
       }).catch(() => null);
       if (prev?.ok) resolvedPreviewArgs = prev.previewArgs;
     }
-    const requiresIfcGate = Boolean(pol.requiresEndorsement || pol.requiresDeclassification);
-    const requiresProgentReauth = Boolean(pa.progentReauth || pol.progentReauth);
+    const libosAdmission = meta?.libosAdmission || pol.libosAdmission || null;
+    const dlpMeta = meta?.dlp || null;
+    const finGuard = meta?.finGuard || null;
+    const isFinPasskeyHitl = finGuard?.decision === "require_scoped_passkey_hitl";
+    const requiresIfcGate = Boolean(pol.requiresEndorsement || pol.requiresDeclassification || libosAdmission?.requiresEndorsement);
+    const requiresProgentReauth = Boolean(pa.progentReauth || pol.progentReauth || (meta?.progentVerdict && !meta.progentVerdict.allowed && meta.progentVerdict.decision === "require_reauth"));
+    const requiresPasskey = Boolean(
+      pol.requiresPasskey ||
+      pa.requiresPasskey ||
+      requiresProgentReauth ||
+      libosAdmission?.requiresPasskey ||
+      isFinPasskeyHitl
+    );
+    const effectivePolicyForReceipt = {
+      ...pol,
+      requiresPasskey,
+      ...(meta?.progentVerdict && !pol.progentVerdict ? { progentVerdict: meta.progentVerdict } : {}),
+    };
     const requiresInput = Boolean(
       approval.requiresInput ||
       pa.requiresInput ||
       pol.hardBlocked ||
       pol.tainted ||
-      pol.requiresPasskey ||
+      requiresPasskey ||
       requiresIfcGate ||
       requiresProgentReauth ||
       capabilityFlow?.requireHitl ||
+      dlpMeta?.requiresConsent ||
       pa.dlpWarning ||
-      pa.kind === "credential_injection"
+      pa.kind === "credential_injection" ||
+      isFinPasskeyHitl
     );
+    const standingEligible = Boolean(
+      pa.promotionEligible !== false &&
+      meta?.standing?.promotionEligible !== false &&
+      !meta?.standing?.hardBlocked &&
+      !pol.hardBlocked &&
+      !pol.tainted &&
+      !requiresPasskey &&
+      !requiresIfcGate &&
+      !requiresProgentReauth &&
+      !capabilityFlow?.hasCapabilityVars &&
+      !dlpMeta?.requiresConsent &&
+      !meta?.safeMcp?.requireHitl
+    );
+    const externalStateEpoch = String(meta?.externalStateEpoch || this.computeWorkerLiveExternalEpoch(toolCtx));
+    const previewReceipt = await buildMutatingToolPreviewReceipt({
+      jobId: mergedMeta.jobId,
+      runId: mergedMeta.currentRunId,
+      approvalId: mergedMeta.approvalId,
+      toolName,
+      rawToolName: meta?.rawToolName || pa.rawToolName || toolName,
+      args: args && typeof args === "object" ? args : {},
+      resolvedPreviewArgs,
+      policy: effectivePolicyForReceipt,
+      capabilityFlow,
+      dlp: dlpMeta,
+      finGuard,
+      libosAdmission,
+      standingEligible,
+      externalStateEpoch,
+    });
     let detail = approval.detail || "";
+    if (isFinPasskeyHitl && finGuard?.paymentIntent && !/Scoped Payment Intent/i.test(detail)) {
+      detail = `[Scoped Payment Intent · ${finGuard.paymentIntent.currency} ${(finGuard.paymentIntent.amountCents / 100).toFixed(2)} @ ${finGuard.paymentIntent.merchantOrigin}] · ${detail}`.slice(0, 360);
+    }
     if (requiresProgentReauth) {
-      const pReason = pol.progentVerdict?.reason || pa.progentReason || pol.progentViolation || "";
+      const pReason = pol.progentVerdict?.reason || meta?.progentVerdict?.reason || pa.progentReason || pol.progentViolation || "";
       detail = `[Progent Privilege Re-Auth Required${pReason ? `: ${pReason}` : ""}] · ${detail}`.slice(0, 360);
     }
     if (requiresIfcGate) {
-      const ifcReasonText = pol.declassificationReason || pol.endorsementReason || "";
+      const ifcReasonText = pol.declassificationReason || pol.endorsementReason || libosAdmission?.reason || "";
       detail = `[Fides IFC · ${pol.requiresDeclassification ? "Declassification" : "Endorsement"} Required${ifcReasonText ? `: ${ifcReasonText}` : ""}] · ${detail}`.slice(0, 360);
     }
     if (capabilityFlow?.hasCapabilityVars && capabilityFlow.provenanceList.length) {
@@ -2744,37 +2799,46 @@ export class WorkspaceDO {
       ...approval,
       detail,
       requiresInput,
+      previewReceipt,
       pendingToolAction: {
         ...pa,
         effectClasses: pol.effectClasses,
         capabilityScope: pol.capabilityScope,
         primaryRisk: pol.primaryRisk,
-        promotionEligible: Boolean(pa.promotionEligible !== false && !pol.hardBlocked && !pol.tainted && !pol.requiresPasskey && !requiresIfcGate && !requiresProgentReauth && !capabilityFlow?.hasCapabilityVars),
+        promotionEligible: standingEligible,
         hardBlocked: Boolean(pa.hardBlocked || pol.hardBlocked),
         hardBlockCategory: pa.hardBlockCategory || pol.hardBlockCategory || "",
         hardBlockCategoryLabel: pa.hardBlockCategoryLabel || pol.hardBlockCategoryLabel || "",
         hardBlockReason: pa.hardBlockReason || pol.hardBlockReason || "",
         tainted: Boolean(pol.tainted),
-        requiresPasskey: Boolean(pol.requiresPasskey || requiresProgentReauth),
+        requiresPasskey,
+        ...(isFinPasskeyHitl && finGuard?.paymentIntent
+          ? {
+              paymentIntent: finGuard.paymentIntent,
+              paymentIntentDigestSha256: finGuard.paymentIntentDigestSha256 || "",
+            }
+          : {}),
         progentReauth: requiresProgentReauth,
-        progentViolation: pa.progentViolation || pol.progentViolation || "",
+        progentViolation: pa.progentViolation || pol.progentViolation || meta?.progentVerdict?.violationKind || "",
         progentPolicyDigest: pa.progentPolicyDigest || pol.progentPolicyDigest || "",
-        progentMatchedRule: pa.progentMatchedRule || pol.progentVerdict?.matchedRule || "",
+        progentMatchedRule: pa.progentMatchedRule || pol.progentVerdict?.matchedRule || meta?.progentVerdict?.matchedRule || "",
         requiresStrictReview: Boolean(pol.requiresStrictReview),
         networkPolicy: pol.networkPolicy,
         argDigestSha256: pol.argDigestSha256,
         approvalBindingDigestSha256: pol.approvalBindingDigestSha256,
         workspaceTaintDigest: pol.workspaceTaintDigest,
+        externalStateEpoch,
+        previewReceipt,
         ifcLabel: pol.ifcLabel || null,
         ifcInputLabel: pol.ifcInputLabel || null,
         ifcSinkPolicy: pol.ifcSinkPolicy || null,
         ifcDecision: pol.ifcDecision || "allow",
-        requiresEndorsement: Boolean(pol.requiresEndorsement || pol.libosAdmission?.requiresEndorsement),
+        requiresEndorsement: Boolean(pol.requiresEndorsement || libosAdmission?.requiresEndorsement),
         requiresDeclassification: Boolean(pol.requiresDeclassification),
-        endorsementReason: pol.endorsementReason || "",
+        endorsementReason: pol.endorsementReason || libosAdmission?.reason || "",
         declassificationReason: pol.declassificationReason || "",
-        libosAdmission: pol.libosAdmission || null,
-        libosArtifactPath: pol.libosAdmission?.provenance?.artifactKey || pa.libosArtifactPath || "",
+        libosAdmission,
+        libosArtifactPath: libosAdmission?.provenance?.artifactKey || pa.libosArtifactPath || "",
         referencedArtifactIds: Array.isArray(pol.referencedArtifactIds) ? pol.referencedArtifactIds : [],
         ...(capabilityFlow?.hasCapabilityVars
           ? {
@@ -3739,6 +3803,20 @@ export class WorkspaceDO {
     this.setMeta("revision", String(next), nowIso);
     this.setMeta("updatedAt", nowIso, nowIso);
     return next;
+  }
+
+  computeWorkerLiveExternalEpoch(toolCtx = {}) {
+    const wsTaint = this.getWorkspaceTaintStatusSync("default");
+    const taintDigest = wsTaint?.workspaceTainted
+      ? String(wsTaint?.digest || wsTaint?.taintDigest || (wsTaint?.reasons || []).join("|") || "tainted")
+      : "clean";
+    return computeExternalStateEpoch({
+      wsRevision: this.getRevision(),
+      kgSnapshotSeq: this.kgStore?.getSnapshotSeq?.() ?? 0,
+      taintDigest,
+      scheduleUpdatedAt: this.getMeta("updatedAt", ""),
+      ifcEventCount: Array.isArray(toolCtx?.ifcState?.events) ? toolCtx.ifcState.events.length : 0,
+    });
   }
 
   getQuotaLog() {
@@ -10651,11 +10729,22 @@ export class WorkspaceDO {
       safePendingAction?.dlpWarning ||
       safePendingAction?.kind === "credential_injection"
     );
+    const isPreferenceChoice = safePendingAction?.kind === "preference_choice" || (Array.isArray(safePendingAction?.choiceOptions) && safePendingAction.choiceOptions.length >= 2);
     const clarification = {
-      kind: safePendingAction?.kind === "credential_injection" ? "credential_injection" : "mcp_write_approval",
-      question: `Approve external action "${safePendingAction.rawToolName}" on ${safePendingAction.serverName}?`,
+      kind: isPreferenceChoice
+        ? "preference_choice"
+        : safePendingAction?.kind === "credential_injection"
+          ? "credential_injection"
+          : "mcp_write_approval",
+      question: isPreferenceChoice
+        ? String(safePendingAction.choiceQuestion || safePendingAction.summary || `Choose an option for "${safePendingAction.rawToolName}"`)
+        : `Approve external action "${safePendingAction.rawToolName}" on ${safePendingAction.serverName}?`,
       detail: safePendingAction.summary || "Review arguments before running this action.",
-      options: ["Approve & Run", "Deny"],
+      options: isPreferenceChoice && Array.isArray(safePendingAction.choiceOptions)
+        ? [...safePendingAction.choiceOptions.map((o) => String(o?.label || "Choose")), "Deny"]
+        : ["Approve & Run", "Deny"],
+      ...(isPreferenceChoice && Array.isArray(safePendingAction.choiceOptions) ? { choiceOptions: safePendingAction.choiceOptions } : {}),
+      ...(safePendingAction.previewReceipt ? { previewReceipt: safePendingAction.previewReceipt } : {}),
       requiresInput: clarRequiresInput,
       modelNodeId: targetNodeId || "",
       resolvedAnswer: "",
@@ -10682,7 +10771,7 @@ export class WorkspaceDO {
       }
     }
 
-    const revision = this.bumpRevision(nowIso);
+    const revision = this.getRevision();
     this.broadcast({
       type: "job_waiting_approval",
       jobId,
@@ -10695,10 +10784,12 @@ export class WorkspaceDO {
     const originPrefix = String(this.lastPublicOrigin || this.getMeta("lastPublicOrigin", "") || "").replace(/\/+$/, "");
     const resolvePath = `/api/edge/jobs/${encodeURIComponent(jobId)}/resolve-tool`;
     this.addNotification({
-      kind: "worker_waiting",
+      kind: isPreferenceChoice ? "preference_choice" : "worker_waiting",
       threadId,
-      title: `Approval Required: ${safePendingAction.rawToolName}`,
-      body: safePendingAction.summary || "Action waiting for confirmation.",
+      title: isPreferenceChoice
+        ? String(clarification.question).slice(0, 120)
+        : `Approval Required: ${safePendingAction.rawToolName}`,
+      body: safePendingAction?.previewReceipt?.diffSummary || safePendingAction.summary || "Action waiting for confirmation.",
       extraPush: {
         jobId,
         approvalId: safePendingAction.approvalId || "",
@@ -10777,7 +10868,6 @@ export class WorkspaceDO {
         } catch {}
       }
     }
-    this.bumpRevision(nowIso);
     const sessId = takeover?.session?.sessionId || "";
     if (sessId) {
       await this.triggerBrowserTakeoverAlert({
@@ -12452,7 +12542,38 @@ export class WorkspaceDO {
           let wsSlotForRule = "";
           let ruleMeta = { rawToolName: fc.name };
           let connectorIdForRule = "";
-          if (isMcpWrite) {
+          const prefFork = (!isWebCredential && !isVm && !isIfcExtraGate && !progentRequiresReauth && !isSandbox)
+            ? detectPreferenceAmbiguityFork({
+                toolName: fc.name,
+                args: fc.args || {},
+                meta: { rawToolName: entry?.tool?.name || fc.name },
+              })
+            : { ambiguous: false };
+          if (prefFork.ambiguous) {
+            connectorIdForRule = entry?.connectorRow?.id || (isWsWrite ? "workspace" : "preference-clarification");
+            const baseServerName = entry?.connectorRow?.name || (isWsWrite ? "Google Workspace" : "Preference Clarification");
+            ruleMeta = { rawToolName: entry?.tool?.name || fc.name, description: entry?.tool?.description || "" };
+            pendingAction = {
+              approvalId,
+              callId,
+              kind: "preference_choice",
+              preferenceKind: prefFork.kind,
+              serverId: connectorIdForRule,
+              serverName: baseServerName,
+              toolName: fc.name,
+              rawToolName: entry?.tool?.name || fc.name,
+              args: fc.args || {},
+              inputSchema: entry?.tool?.inputSchema || { type: "object", properties: {} },
+              choiceQuestion: prefFork.question,
+              choiceOptions: prefFork.options,
+              summary: prefFork.detail.slice(0, 220),
+              requiresInput: false,
+              jobId,
+              runtime: "worker",
+            };
+            waitLayer = "Morae · Preference Choice";
+            waitSummary = prefFork.question.slice(0, 120);
+          } else if (isMcpWrite) {
             connectorIdForRule = entry.connectorRow.id;
             ruleMeta = { rawToolName: entry.tool.name, description: entry.tool.description || "" };
             pendingAction = {
@@ -12619,7 +12740,7 @@ export class WorkspaceDO {
             waitSummary = String(progentVerdict.reason || waitSummary || "").slice(0, 120);
           }
 
-          const standing = (!isVm && !isIfcExtraGate && !progentRequiresReauth)
+          const standing = (!prefFork.ambiguous && !isVm && !isIfcExtraGate && !progentRequiresReauth)
             ? this.evaluateStandingRuleForTool({
                 toolName: fc.name,
                 args: fc.args || {},
@@ -12653,6 +12774,7 @@ export class WorkspaceDO {
             ifcState: toolCtx?.ifcState || null,
           });
           if (
+            !prefFork.ambiguous &&
             !isWebCredential &&
             !isVm &&
             !isIfcExtraGate &&
@@ -12710,6 +12832,11 @@ export class WorkspaceDO {
                 connectorUrl: entry?.connectorRow?.endpoint || "",
                 taintedFileExecution: Boolean(vmOrSandboxGate?.taintedFileExecution),
                 capabilityFlow,
+                dlp: preDlp,
+                finGuard: preFinGuard,
+                standing,
+                safeMcp,
+                progentVerdict,
                 currentRunId: activeRunId,
                 authorRole: workerAuthorRole,
                 claimedTrustRole: String(fc.args?.claimedTrustRole || fc.args?.trustRole || ""),
@@ -12718,13 +12845,6 @@ export class WorkspaceDO {
               { ...toolCtx, runId: activeRunId, authorRole: workerAuthorRole }
             );
             pendingAction = enrichedApproval.pendingToolAction;
-            if (preFinGuard?.decision === "require_scoped_passkey_hitl" && pendingAction) {
-              pendingAction.paymentIntent = preFinGuard.paymentIntent;
-              pendingAction.paymentIntentDigestSha256 = preFinGuard.paymentIntentDigestSha256;
-              pendingAction.requiresPasskey = true;
-              pendingAction.requiresInput = true;
-              pendingAction.promotionEligible = false;
-            }
 
             upsertToolRecord({
               id: callId,
@@ -12789,6 +12909,46 @@ export class WorkspaceDO {
               },
             });
             return { paused: true };
+          }
+        }
+
+        if (isFirstResumed && firstDecision?.approved && firstDecision?.previewReceipt) {
+          const boundaryArgs = (firstDecision.args && typeof firstDecision.args === "object")
+            ? firstDecision.args
+            : (fc.args || {});
+          const receiptCheck = await verifyMutatingToolCommitReceipt({
+            receipt: firstDecision.previewReceipt,
+            jobId,
+            runId: activeRunId,
+            approvalId: String(firstDecision.approvalId || firstDecision.previewReceipt?.approvalId || ""),
+            toolName: fc.name,
+            args: boundaryArgs,
+            submittedArgDigestSha256: String(firstDecision.previewReceipt?.argDigestSha256 || ""),
+            submittedCommitDigest: String(firstDecision.commitDigestSha256 || firstDecision.previewReceipt?.commitDigestSha256 || ""),
+            externalStateEpoch: firstDecision.confirmStaleState ? "" : this.computeWorkerLiveExternalEpoch(toolCtx),
+            allowEditedArgs: Boolean(firstDecision.confirmEditedArgs),
+          });
+          if (!receiptCheck.ok) {
+            const callId = fc.id || makeUid("tc");
+            const errMsg = receiptCheck.reason || "Commit receipt verification failed.";
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: boundaryArgs,
+              status: "error",
+              summary: errMsg.slice(0, 120),
+              layerLabel: "Commit Receipt · Verification Block",
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: { error: errMsg, code: receiptCheck.code } },
+              },
+            });
+            continue;
           }
         }
 
@@ -15631,13 +15791,21 @@ export class WorkspaceDO {
         isCredentialPause ||
         workspaceTaintNow?.workspaceTainted
       );
+      const currentExternalStateEpoch = this.computeWorkerLiveExternalEpoch(pausedState);
+      const pendingExternalStateEpoch = String(pendingToolObj?.externalStateEpoch || pendingToolObj?.previewReceipt?.externalStateEpoch || "");
       const authGate = await validateAndAuthorizeToolApprovalCore({
         jobId,
+        runId: pausedState.runId || pendingToolObj?.runId || `run-${jobId}`,
         expectedApprovalId,
         body,
+        pendingAction: pendingToolObj,
         pendingArgs: pausedState.pendingCall?.args || pendingToolObj?.args || {},
         pendingToolName: pausedState.pendingCall?.name || pendingToolObj?.toolName || "",
         pendingArgDigestSha256: String(pendingToolObj?.argDigestSha256 || ""),
+        pendingPreviewReceipt: pendingToolObj?.previewReceipt || null,
+        pendingExternalStateEpoch,
+        currentExternalStateEpoch,
+        isReadOnlyAction: Boolean(pendingToolObj?.isReadOnlyAction),
         requiresPasskey,
         passkeyCount: this.getPasskeyCount(),
         verifyPasskey: (assertion, expectedMeta) =>
@@ -15651,6 +15819,9 @@ export class WorkspaceDO {
       if (!authGate.ok) {
         return jsonRes(authGate.body, authGate.status);
       }
+      const effectiveResolvedArgs = (authGate.resolvedArgs && typeof authGate.resolvedArgs === "object")
+        ? authGate.resolvedArgs
+        : body.args;
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
       this.sql.exec(
@@ -15677,6 +15848,7 @@ export class WorkspaceDO {
         approvalId: expectedApprovalId || String(body.approvalId || ""),
         threadId: pausedState.threadId || "",
         approved: Boolean(body.approved),
+        ...(authGate.selectedChoice?.id ? { selectedChoiceId: authGate.selectedChoice.id } : {}),
         status: "running",
       });
 
@@ -15692,7 +15864,7 @@ export class WorkspaceDO {
         const refArtifacts = Array.isArray(pendingToolObj?.referencedArtifactIds) ? pendingToolObj.referencedArtifactIds : [];
         const refVars = Array.isArray(pendingToolObj?.varHandles) ? pendingToolObj.varHandles : [];
         const refDigests = Array.isArray(pendingToolObj?.varDigests) ? pendingToolObj.varDigests : [];
-        const argDigest = String(pendingToolObj?.argDigestSha256 || "").toLowerCase();
+        const argDigest = String(authGate.committedPreviewReceipt?.argDigestSha256 || pendingToolObj?.argDigestSha256 || "").toLowerCase();
         const inputLbl = pendingToolObj?.ifcInputLabel || pendingToolObj?.ifcLabel || {};
         const sinkPol = pendingToolObj?.ifcSinkPolicy || {};
         if (requiresEndorsement) {
@@ -15743,8 +15915,8 @@ export class WorkspaceDO {
       let widenedWorkerProgent = pausedState.progentPolicy || null;
       if (approved && requiresProgentReauth) {
         const targetTool = String(pausedState.pendingCall?.name || pendingToolObj?.toolName || pendingToolObj?.rawToolName || "");
-        const targetArgs = (body.args && typeof body.args === "object" && !Array.isArray(body.args))
-          ? body.args
+        const targetArgs = (effectiveResolvedArgs && typeof effectiveResolvedArgs === "object" && !Array.isArray(effectiveResolvedArgs))
+          ? effectiveResolvedArgs
           : (pausedState.pendingCall?.args || pendingToolObj?.args || {});
         const wRes = this.widenDurableRunProgentPolicyWithAuth(resumeRunId, {
           toolName: targetTool,
@@ -15755,7 +15927,7 @@ export class WorkspaceDO {
             authorizedBy: pushToken ? "push_hitl" : "passkey_hitl",
           },
           reason: `Passkey re-authorization for ${targetTool}`,
-          argDigestSha256: String(pendingToolObj?.argDigestSha256 || ""),
+          argDigestSha256: String(authGate.committedPreviewReceipt?.argDigestSha256 || pendingToolObj?.argDigestSha256 || ""),
           round: Number(pausedState.round || 0),
         });
         if (wRes?.ok && wRes.policy) {
@@ -15783,7 +15955,9 @@ export class WorkspaceDO {
           kind: "approval",
           toolName: pausedState.pendingCall?.name || "approval",
           status: approved ? "done" : "denied",
-          summary: approved ? "Approved by user; resuming run" : "Denied by user; resuming run",
+          summary: authGate.choiceApplied
+            ? `Choice "${authGate.selectedChoice?.label || authGate.selectedChoice?.id}" selected; resuming run`
+            : (approved ? "Approved by user; resuming run" : "Denied by user; resuming run"),
         });
         this.updateDurableRun(resumeRunId, "running", { pausedSlice: "" });
       }
@@ -15824,8 +15998,14 @@ export class WorkspaceDO {
           progentAuthorized: Boolean(approved && requiresProgentReauth),
           progentPolicy: widenedWorkerProgent,
           credentialAuthorized: Boolean(isCredentialPause && approved),
-          entryId: String(body.entryId || body.args?.entryId || pausedState.pendingCall?.args?.entryId || ""),
-          args: body.args,
+          entryId: String(body.entryId || effectiveResolvedArgs?.entryId || pausedState.pendingCall?.args?.entryId || ""),
+          args: effectiveResolvedArgs,
+          confirmEditedArgs: Boolean(body.confirmEditedArgs === true),
+          confirmStaleState: Boolean(body.confirmStaleState === true),
+          choiceApplied: Boolean(authGate.choiceApplied),
+          selectedChoice: authGate.selectedChoice || null,
+          previewReceipt: authGate.committedPreviewReceipt || pendingToolObj?.previewReceipt || null,
+          commitDigestSha256: authGate.committedDigestSha256 || String(body.commitDigestSha256 || pendingToolObj?.previewReceipt?.commitDigestSha256 || ""),
           sandboxResult: body.sandboxResult,
         },
         topicScope: pausedState.topicScope || "",

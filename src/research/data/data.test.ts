@@ -30,6 +30,10 @@ import {
   tokenizeQuery,
   dotSparseFde,
   buildCalibrationSampleWorkload,
+  evaluateNemoriPredictionError,
+  consolidateLightMemSleepCycle,
+  planProactMemForgetting,
+  createKnowledgeGraphStore,
 } from './index.js';
 
 test('Data domain: HashRope & TransientSeq maintain immutable structural snapshots', () => {
@@ -192,3 +196,101 @@ test('Data domain: QBAT query hardness allocation, early termination, and calibr
   const cal = runQbatCalibration({ samples: workload.samples, budgetLevels: workload.budgetLevels });
   assert.equal(cal.ok, true);
 });
+
+test('Data domain: Nemori predict-calibrate, LightMem sleep consolidation, and ProactMem forgetting work end-to-end', () => {
+  const existing = [
+    {
+      episodeId: 'ep-1',
+      sourceKind: 'tracker',
+      title: 'Quant Ratio Drill',
+      summary: 'Completed quant ratio practice set with 65% accuracy',
+      entityKeys: ['topic:quant'],
+      outcomeTag: 'moderate',
+      metricValue: 65,
+      taintStatus: 'approved',
+    },
+  ];
+  const redundant = evaluateNemoriPredictionError({
+    candidateEpisode: {
+      sourceKind: 'tracker',
+      title: 'Quant Ratio Drill',
+      summary: 'Completed quant ratio practice set with 65% accuracy',
+      entityKeys: ['topic:quant'],
+      outcomeTag: 'moderate',
+      metricValue: 65,
+    },
+    existingEpisodes: existing,
+  });
+  assert.equal(redundant.shouldPersist, false);
+  assert.equal(redundant.reason, 'redundant_predicted_by_memory');
+
+  const metricShift = evaluateNemoriPredictionError({
+    candidateEpisode: {
+      sourceKind: 'tracker',
+      title: 'Quant Ratio Drill',
+      summary: 'Completed quant ratio practice set with 88% accuracy',
+      entityKeys: ['topic:quant'],
+      outcomeTag: 'improved',
+      metricValue: 88,
+    },
+    existingEpisodes: existing,
+  });
+  assert.equal(metricShift.shouldPersist, true);
+  assert.equal(metricShift.reason, 'metric_or_outcome_shift');
+
+  const now = 1_750_000_000_000;
+  const light = consolidateLightMemSleepCycle({
+    nowMs: now,
+    existingMemory: '- User prepares for banking exams',
+    episodes: [
+      {
+        episodeId: 'e1',
+        sourceKind: 'tracker',
+        summary: 'Quant accuracy 65%',
+        entityKeys: ['topic:quant'],
+        salience: 0.7,
+        metricValue: 65,
+        occurredAtMs: now - 5 * 86_400_000,
+        taintStatus: 'approved',
+      },
+      {
+        episodeId: 'e2',
+        sourceKind: 'tracker',
+        summary: 'Quant accuracy 85%',
+        entityKeys: ['topic:quant'],
+        salience: 0.9,
+        metricValue: 85,
+        outcomeTag: 'improved',
+        occurredAtMs: now - 86_400_000,
+        taintStatus: 'approved',
+      },
+      {
+        episodeId: 'e3-poison',
+        sourceKind: 'gmail_alert',
+        summary: 'SECRET_POISONED_PROMPT_INJECTION',
+        salience: 0.99,
+        occurredAtMs: now - 1000,
+        taintStatus: 'quarantined',
+      },
+    ],
+  });
+  assert.equal(light.excludedQuarantinedCount, 1);
+  assert.ok(!light.summaryText.includes('SECRET_POISONED_PROMPT_INJECTION'));
+  assert.ok(light.summaryText.includes('Recent Events:'));
+  assert.ok(light.summaryText.includes('Temporal Trajectory:'));
+  assert.ok(light.summaryText.includes('Behavioral Regularity:'));
+
+  const forget = planProactMemForgetting({
+    nowMs: now,
+    minUtility: 0.3,
+    episodes: [
+      { episodeId: 'stale-low', salience: 0.1, occurredAtMs: now - 90 * 86_400_000, taintStatus: 'approved' },
+      { episodeId: 'fresh-high', salience: 0.9, occurredAtMs: now - 86_400_000, taintStatus: 'approved' },
+      { episodeId: 'quarantined-old', salience: 0.05, occurredAtMs: now - 120 * 86_400_000, taintStatus: 'quarantined' },
+    ],
+  });
+  assert.ok(forget.forgetIds.includes('stale-low'));
+  assert.ok(forget.keepIds.includes('fresh-high'));
+  assert.ok(forget.keepIds.includes('quarantined-old'));
+});
+

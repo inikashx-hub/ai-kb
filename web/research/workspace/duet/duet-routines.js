@@ -1437,9 +1437,10 @@ export function scorePrewarmCandidate(candidate, { nowMs = Date.now(), existingE
     const cfg = { ...DEFAULT_PREWARM_POLICY, ...(policy || {}) };
     const isBrief = candidate.action === 'morning_brief';
     const ttlMs = isBrief ? cfg.briefCacheTtlMs : cfg.evidenceTtlMs;
+    const candKey = String(candidate.candidateKey || candidate.key || '');
     const existing = isBrief
         ? briefCache
-        : existingEvidenceByKey?.[candidate.candidateKey] || null;
+        : existingEvidenceByKey?.[candKey] || null;
     const warmedAtMs = Number(existing?.warmedAtMs || 0);
     const verified = Boolean(existing?.verified !== false && warmedAtMs > 0);
     const ageMs = warmedAtMs > 0 ? Math.max(0, Number(nowMs) - warmedAtMs) : Infinity;

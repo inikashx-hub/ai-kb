@@ -17,6 +17,7 @@ import {
 import {
   buildApprovalNotificationPayload,
   buildApprovalResolvedEvent,
+  computeExternalStateEpoch,
   sanitizeCheckpointTokens,
   validateAndAuthorizeToolApprovalCore,
 } from './web/lib/agent-runtime-core.mjs';
@@ -70,6 +71,27 @@ export function createOrchestrationService({
 
   const getMaxConcurrentRuns = () =>
     Math.max(1, Math.min(16, Number(process.env.AIKB_MAX_CONCURRENT_RUNS || DEFAULT_MAX_CONCURRENT_RUNS) || DEFAULT_MAX_CONCURRENT_RUNS));
+
+  const computeWorkspaceEpoch = (wsId, ifcState = null) => {
+    const edge = getLocalEdge?.();
+    const wsCtx = edge?.getWorkspaceContext?.(wsId) || edge || null;
+    const sandbox = typeof getServerSandbox === 'function' ? getServerSandbox() : null;
+    const taint = sandbox?.getWorkspaceTaintStatus?.(wsId) || null;
+    const taintDigest = taint?.workspaceTainted
+      ? String(taint?.digest || taint?.taintDigest || (taint?.reasons || []).join('|') || 'tainted')
+      : 'clean';
+    let scheduleUpdatedAt = '';
+    try {
+      scheduleUpdatedAt = wsCtx?.getMeta?.('updatedAt', '') || wsCtx?.getMeta?.('scheduleDigestUpdatedAt', '') || '';
+    } catch {}
+    return computeExternalStateEpoch({
+      wsRevision: wsCtx?.getRevision?.() ?? 0,
+      kgSnapshotSeq: wsCtx?.kgStore?.getSnapshotSeq?.() ?? 0,
+      taintDigest,
+      scheduleUpdatedAt,
+      ifcEventCount: Array.isArray(ifcState?.events) ? ifcState.events.length : 0,
+    });
+  };
 
   const buildJobCallbacks = ({ jobId, runId, threadId, wsId, wsMcp, actorUserId, payload }) => {
     const jobStore = getServerJobStore();
@@ -177,6 +199,7 @@ export function createOrchestrationService({
           },
         });
         if (isValidAgentRunId(runId)) {
+          const pausedEpoch = String(approval?.pendingToolAction?.externalStateEpoch || computeWorkspaceEpoch(wsId, loopState?.ifcState) || '');
           await runStore?.updateRunStateAsync?.(runId, 'paused_approval', {
             pendingToolAction: approval?.pendingToolAction || null,
             checkpoint: sanitizedLoop,
@@ -186,6 +209,9 @@ export function createOrchestrationService({
             ...(loopState?.contextIndex ? { contextIndex: loopState.contextIndex } : {}),
             currentRound: Number(loopState?.round || 0),
           }).catch(() => {});
+          if (pausedEpoch) {
+            await runStore?.updateRunExternalEpochAsync?.(runId, pausedEpoch).catch(() => {});
+          }
         }
         const resolveUrl = `/api/project/jobs/${encodeURIComponent(jobId)}/resolve-tool`;
         const notif = buildApprovalNotificationPayload({
@@ -222,6 +248,7 @@ export function createOrchestrationService({
         });
       },
       onBrowserTakeoverPaused: async takeover => {
+        const externalStateEpoch = computeWorkspaceEpoch(wsId, takeover?.checkpoint?.ifcState || null);
         const pendingAction = {
           approvalId: `takeover_${takeover?.session?.sessionId || jobId}`,
           kind: 'browser_takeover',
@@ -229,6 +256,7 @@ export function createOrchestrationService({
           url: takeover?.url || '',
           title: takeover?.title || '',
           reason: takeover?.loginWall?.reason || 'login_or_2fa_wall',
+          externalStateEpoch,
         };
         const cp = sanitizeCheckpointTokens(takeover?.checkpoint || {});
         jobStore?.pauseJobForBrowserTakeover?.(jobId, {
@@ -245,6 +273,9 @@ export function createOrchestrationService({
             checkpoint: cp,
             currentRound: Number(takeover?.round || 0),
           }).catch(() => {});
+          if (externalStateEpoch) {
+            await runStore?.updateRunExternalEpochAsync?.(runId, externalStateEpoch).catch(() => {});
+          }
         }
         emitEdge({
           type: 'browser_takeover_paused',
@@ -887,13 +918,27 @@ export function createOrchestrationService({
         ? ((await (edge?.getPasskeyCountAsync?.(actorUserId) ?? edge?.getPasskeyCount?.(actorUserId))) || 0)
         : 0;
 
+      const runIdForGate = `run-${jobId}`.slice(0, 64);
+      const currentExternalStateEpoch = computeWorkspaceEpoch(wsId, pausedState?.ifcState || null);
+      const isReadOnlyAction = Boolean(
+        pendingAct?.kind === 'browser_http_fallback' ||
+        (Array.isArray(pendingAct?.effectClasses) &&
+          pendingAct.effectClasses.length > 0 &&
+          pendingAct.effectClasses.every(ec => ec === 'read_only'))
+      );
       const authGate = await validateAndAuthorizeToolApprovalCore({
         jobId,
+        runId: runIdForGate,
         expectedApprovalId,
         body,
+        pendingAction: pendingAct,
         pendingArgs: pausedState?.pendingCall?.fc?.args || pendingAct?.args || {},
         pendingToolName: pausedState?.pendingCall?.fc?.name || pendingAct?.toolName || pendingAct?.rawToolName || '',
         pendingArgDigestSha256: String(pendingAct?.argDigestSha256 || ''),
+        pendingPreviewReceipt: pendingAct?.previewReceipt || null,
+        pendingExternalStateEpoch: String(pendingAct?.externalStateEpoch || ''),
+        currentExternalStateEpoch,
+        isReadOnlyAction,
         requiresPasskey,
         passkeyCount,
         verifyPasskey: (assertion, meta) => edge?.verifyActionApprovalPasskey?.(req, assertion, meta),
@@ -912,6 +957,11 @@ export function createOrchestrationService({
           await saveApprovalFn(expectedApprovalId, pausedState).catch(() => {});
         }
         return res.status(authGate.status).json(authGate.body);
+      }
+
+      const effectiveResolvedArgs = authGate.choiceApplied ? authGate.resolvedArgs : (body.args || authGate.resolvedArgs);
+      if (effectiveResolvedArgs && typeof effectiveResolvedArgs === 'object') {
+        body.args = effectiveResolvedArgs;
       }
 
       const resumed = await (jobStore.resumeJobFromPauseAsync
@@ -1105,6 +1155,11 @@ export function createOrchestrationService({
             entryId: String(body.entryId || body.args?.entryId || finalPaused?.pendingCall?.fc?.args?.entryId || ''),
             args: body.args,
             sandboxResult: body.sandboxResult,
+            choiceApplied: Boolean(authGate.choiceApplied),
+            selectedChoice: authGate.selectedChoice || null,
+            previewReceipt: authGate.committedPreviewReceipt || pendingAct?.previewReceipt || null,
+            commitDigestSha256: authGate.committedDigestSha256 || String(body.commitDigestSha256 || pendingAct?.previewReceipt?.commitDigestSha256 || ''),
+            confirmEditedArgs: Boolean(body.confirmEditedArgs === true),
           },
         });
       }
@@ -1116,6 +1171,7 @@ export function createOrchestrationService({
         approvalId: expectedApprovalId,
         approved,
         status: 'running',
+        ...(authGate.choiceApplied ? { choiceApplied: true, selectedChoice: authGate.selectedChoice } : {}),
         ...(widenedProgentPolicy ? { progentPolicy: widenedProgentPolicy } : {}),
       });
     });

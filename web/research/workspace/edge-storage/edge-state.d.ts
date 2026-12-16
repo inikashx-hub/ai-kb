@@ -80,6 +80,28 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
     };
     getMemoryEntries: () => any[];
     saveMemoryEntries: (entries: any[], nowIso?: string) => any[];
+    runMemorySleepConsolidation: ({ nowMs, maxActiveEpisodes, minUtility, minNoveltyThreshold, }?: {
+        nowMs?: number;
+        maxActiveEpisodes?: number;
+        minUtility?: number;
+        minNoveltyThreshold?: number;
+    }) => {
+        ok: boolean;
+        projectMemory: string;
+        projectMemoryLength: number;
+        forgottenEpisodesCount: number;
+        retainedEpisodesCount: number;
+        prunedMemoryEntriesCount: number;
+        lightMem: {
+            summaryText: string;
+            recentEvents: string[];
+            temporalTrajectory: string[];
+            behavioralRegularity: string[];
+            includedCount: number;
+            excludedQuarantinedCount: number;
+        };
+        snapshotSeq: number;
+    };
     listStandingRules: () => import("../../security/standing-rules.js").StandingRule[];
     saveStandingRules: (rules?: any[], nowIso?: string) => import("../../security/standing-rules.js").StandingRule[];
     getStandingRuleAuditLog: () => import("../../security/standing-rules.js").StandingRuleAuditEntry[];
@@ -709,12 +731,13 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             prevDigest: string;
             nextDigest: string;
         };
-        upsertGraphUpdates: ({ entities, edges, episodes, runId, stepSeq, authorRole, stepEvidenceHash, selfAuthored, nowMs, }?: Record<string, any>) => {
+        upsertGraphUpdates: ({ entities, edges, episodes, runId, stepSeq, authorRole, stepEvidenceHash, selfAuthored, predictCalibrate, bypassPredictCalibrate, minNoveltyThreshold, existingMemoryText, nowMs, }?: Record<string, any>) => {
             entityUpserts: number;
             edgeUpserts: number;
             episodeUpserts: number;
             quarantinedAdded: number;
             escalationBlockedCount: number;
+            predictCalibrateSkippedCount: number;
             snapshotSeq: number;
         };
         retireGraphFact: ({ entityKey, edgeId, validToMs }?: {
@@ -1011,6 +1034,30 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             maxEntities?: number;
         }) => {
             ok: boolean;
+            snapshotSeq: number;
+        };
+        runSleepMaintenance: ({ nowMs, existingMemory, maxActiveEpisodes, minUtility, halfLifeDays, gracePeriodDays, maxChars, }?: {
+            nowMs?: number;
+            existingMemory?: string;
+            maxActiveEpisodes?: number;
+            minUtility?: number;
+            halfLifeDays?: number;
+            gracePeriodDays?: number;
+            maxChars?: number;
+        }) => {
+            ok: boolean;
+            consolidatedMemory: string;
+            lightMem: {
+                summaryText: string;
+                recentEvents: string[];
+                temporalTrajectory: string[];
+                behavioralRegularity: string[];
+                includedCount: number;
+                excludedQuarantinedCount: number;
+            };
+            forgottenCount: number;
+            retainedCount: number;
+            forgetIds: string[];
             snapshotSeq: number;
         };
     };

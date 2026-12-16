@@ -39,6 +39,9 @@ import {
   saveProjectThreads,
 } from "./tutor-storage.js";
 import { renderMorningBriefCard } from "./google-workspace.js";
+import { openAuthWorkspaceModal, openBrowserTakeoverModal } from "./takeover-nodes.js";
+import { renderHomePriorityDeck } from "./tasks.js";
+import type { NormalizedApprovalDescriptor } from "./tool-approval-ui.js";
 import {
   getTutorThreadsState,
   initCodingWorkbenchBindings,
@@ -198,6 +201,91 @@ export function ingestModelOutputs(
   }
 }
 
+export function applyToolApprovalToThread(
+  thread: any,
+  modelNodeId: string,
+  incoming: any,
+  opts: { clarification?: any; jobId?: string } = {}
+): void {
+  if (!thread || !incoming) return;
+  const pta = incoming?.pendingToolAction || incoming;
+  const isPref = Boolean(
+    opts.clarification?.kind === "preference_choice" ||
+      pta?.kind === "preference_choice" ||
+      incoming?.kind === "preference_choice" ||
+      (Array.isArray(pta?.choiceOptions) && pta.choiceOptions.length >= 2)
+  );
+  const clar = opts.clarification || incoming?.clarification || {
+    kind: isPref ? "preference_choice" : incoming?.kind === "client_tool_request" ? "client_tool_request" : "mcp_write_approval",
+    question: pta?.question || incoming?.question || `Approve action "${pta?.toolName || "tool"}"?`,
+    detail: pta?.detail || incoming?.detail || pta?.summary || "",
+    options: isPref
+      ? (pta?.choiceOptions || []).map((o: any) => String(o?.label || o?.id || "").trim()).filter(Boolean).slice(0, 6)
+      : [],
+    ...(Array.isArray(pta?.choiceOptions) ? { choiceOptions: pta.choiceOptions } : {}),
+    modelNodeId: String(modelNodeId || ""),
+    pendingToolAction: pta,
+  };
+  thread.pendingApproval = pta;
+  thread.clarification = clar;
+  thread.status = "waiting";
+  if (opts.jobId || pta?.jobId) {
+    thread.bgJobId = String(opts.jobId || pta.jobId || "");
+    thread.bgJobStatus = "waiting_approval";
+  }
+}
+
+export async function consumeChatSseStream(
+  resp: Response,
+  thread: any,
+  modelNode: any,
+  opts: { initialText?: string } = {}
+): Promise<{ paused: boolean }> {
+  if (!resp.body) return { paused: false };
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let fullText = String(opts.initialText || modelNode.text || "");
+  let paused = false;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    const lines = buf.split("\n");
+    buf = lines.pop() || "";
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === "[DONE]") continue;
+      try {
+        const evt = JSON.parse(jsonStr);
+        if (evt.meta?.model) modelNode.model = evt.meta.model;
+        if (evt.chunk) {
+          fullText += String(evt.chunk);
+          modelNode.text = fullText;
+          if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
+        }
+        const incomingApproval = evt.toolApproval || evt.client_tool_request;
+        if (incomingApproval) {
+          applyToolApprovalToThread(thread, modelNode.id, incomingApproval);
+          paused = true;
+          replaceThreadInCache(thread);
+          renderTutorAll();
+        }
+        if (evt.done && evt.paused) {
+          paused = true;
+        }
+        if (evt.error) {
+          fullText += `\n\nError: ${evt.error}`;
+          modelNode.text = fullText;
+        }
+      } catch {}
+    }
+  }
+  return { paused };
+}
+
 export function renderTutorAll(): void {
   renderTutorSidebar();
   renderTutorConversation();
@@ -207,6 +295,7 @@ export function renderTutorAll(): void {
   renderTutorHashropeMeta();
   renderTutorRoutingPopover();
   renderTutorSplitPane();
+  renderHomePriorityDeck();
 }
 
 export async function pollBackgroundJob(
@@ -228,16 +317,27 @@ export async function pollBackgroundJob(
     if (!th) return;
     const node = (th.nodes || []).find((n: any) => n.id === nodeId) || th.nodes?.[th.nodes.length - 1];
     if (node && job?.text) node.text = job.text;
-    if (job?.pendingApproval) {
-      th.pendingApproval = job.pendingApproval;
-      handleApprovalResolvedEvent({ threadId, jobId, pendingApproval: job.pendingApproval });
+    const isWaiting =
+      job?.status === "waiting_approval" ||
+      job?.status === "paused_browser_takeover" ||
+      job?.status === "paused_resumable";
+    if (isWaiting || job?.pendingApproval || job?.pendingToolAction || job?.clarification) {
+      applyToolApprovalToThread(th, node?.id || "", job?.pendingApproval || job?.pendingToolAction || job?.clarification, {
+        clarification: job?.clarification,
+        jobId: job?.id || jobId,
+      });
+      handleApprovalResolvedEvent({ threadId, jobId, pendingApproval: th.pendingApproval });
+    } else if (job?.status === "running" || job?.status === "completed" || job?.status === "failed" || job?.status === "cancelled") {
+      th.pendingApproval = null;
+      th.clarification = null;
+      th.bgJobStatus = job.status;
     }
     if (job?.status === "completed" || job?.status === "failed" || job?.status === "cancelled") {
+      th.bgJobId = "";
       if (node) ingestModelOutputs(th, node, { finalizeStatus: true });
     }
     replaceThreadInCache(th);
-    renderTutorSidebar();
-    if (getTutorThreadsState().activeId === th.id) renderTutorConversation();
+    renderTutorAll();
   } catch {}
 }
 
@@ -361,37 +461,14 @@ export async function executeThreadTurn(
       return;
     }
 
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    let fullText = "";
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const lines = buf.split("\n");
-      buf = lines.pop() || "";
-      for (const line of lines) {
-        if (!line.startsWith("data:")) continue;
-        const jsonStr = line.slice(5).trim();
-        if (!jsonStr || jsonStr === "[DONE]") continue;
-        try {
-          const evt = JSON.parse(jsonStr);
-          if (evt.meta?.model) modelNode.model = evt.meta.model;
-          if (evt.chunk) {
-            fullText += String(evt.chunk);
-            modelNode.text = fullText;
-            if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
-          }
-          if (evt.error) {
-            fullText += `\n\nError: ${evt.error}`;
-            modelNode.text = fullText;
-          }
-        } catch {}
-      }
+    const { paused } = await consumeChatSseStream(resp, thread, modelNode, { initialText: "" });
+    if (!paused) {
+      ingestModelOutputs(thread, modelNode, { finalizeStatus: true });
+    } else {
+      modelNode.isStreaming = false;
+      thread.isStreaming = false;
+      thread.updatedAt = new Date().toISOString();
     }
-    ingestModelOutputs(thread, modelNode, { finalizeStatus: true });
     replaceThreadInCache(thread);
     renderTutorAll();
   } catch (err: any) {
@@ -412,6 +489,70 @@ export async function executeThreadTurn(
 export function initTutorBindings(): void {
   if (typeof document === "undefined") return;
   initCodingWorkbenchBindings();
+
+  appState.approvalHandlers = {
+    onOpenTakeover: (sessionId: string) => openBrowserTakeoverModal(sessionId),
+    onOpenAuthModal: () => openAuthWorkspaceModal(),
+    onSubmitClarification: async (tid: string, answer: string) => {
+      const th = loadProjectThreads().find((t: any) => t.id === tid);
+      if (th) {
+        th.clarification = null;
+        th.status = "idle";
+        replaceThreadInCache(th);
+      }
+      await executeThreadTurn(tid, { prompt: answer });
+    },
+    onResumeJob: async (tid: string, jobId: string) => {
+      if (!jobId) return;
+      const endpoints = getUnifiedEdgeEndpoints();
+      const resp = await edgeRelayAwareFetch(endpoints.jobResumeUrl(jobId), {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({}),
+      }).catch(() => null);
+      if (resp?.ok) {
+        const th = loadProjectThreads().find((t: any) => t.id === tid);
+        if (th) {
+          th.clarification = null;
+          th.pendingApproval = null;
+          th.status = "running";
+          th.bgJobStatus = "running";
+          replaceThreadInCache(th);
+        }
+        renderTutorAll();
+        await pollBackgroundJob(tid, "", jobId);
+      }
+    },
+    onChatResumeStream: async (resp: Response, desc: NormalizedApprovalDescriptor) => {
+      const threads = loadProjectThreads();
+      const th = threads.find((t: any) => t.id === desc.threadId);
+      if (!th) return;
+      const activeNodes = getActiveThreadNodes(th);
+      const modelNode = activeNodes[activeNodes.length - 1] || th.nodes?.[th.nodes?.length - 1];
+      if (!modelNode) return;
+      modelNode.isStreaming = true;
+      th.isStreaming = true;
+      const { paused } = await consumeChatSseStream(resp, th, modelNode, { initialText: modelNode.text || "" });
+      if (!paused) {
+        ingestModelOutputs(th, modelNode, { finalizeStatus: true });
+      } else {
+        modelNode.isStreaming = false;
+        th.isStreaming = false;
+      }
+      replaceThreadInCache(th);
+      renderTutorAll();
+    },
+  };
+
+  window.addEventListener("ai-kb-approval-resolved", (e: any) => {
+    const detail = e?.detail || {};
+    const tid = detail?.desc?.threadId || detail?.threadId;
+    const jid = detail?.desc?.jobId || detail?.jobId;
+    renderHomePriorityDeck();
+    if (tid && jid && detail?.status === "running") {
+      setTimeout(() => void pollBackgroundJob(tid, "", jid), 900);
+    }
+  });
 
   const sendBtn = domEl("tutorSendBtn");
   const stopBtn = domEl("tutorStopBtn");

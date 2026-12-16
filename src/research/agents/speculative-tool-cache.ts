@@ -1,0 +1,459 @@
+/**
+ * Speculative Read-Only Tool Prefetch & Asteria Staticity TTL Cache
+ *
+ * Implements:
+ * - Nichols et al. (2025) Speculative Tool Calls (arXiv:2512.15834)
+ * - Ruan et al. (2025) Asteria Staticity-Aware Tool Caching (arXiv:2509.17360)
+ */
+
+export type AsteriaStaticityTier =
+  | 'static_immutable'
+  | 'semi_static'
+  | 'volatile'
+  | 'non_cacheable';
+
+export interface ToolCachePolicy {
+  cacheable: boolean;
+  tier: AsteriaStaticityTier;
+  ttlMs: number;
+  namespace: string;
+}
+
+export interface SpeculativePrefetchStep {
+  toolName: string;
+  args: Record<string, any>;
+  reason: string;
+}
+
+const STATIC_IMMUTABLE_TOOLS: Record<string, { ttlMs: number; namespace: string }> = {
+  read_pack: { ttlMs: 600_000, namespace: 'kb' },
+  search_kb: { ttlMs: 600_000, namespace: 'kb' },
+  search_kb_hybrid: { ttlMs: 600_000, namespace: 'kb' },
+  grep_kb: { ttlMs: 600_000, namespace: 'kb' },
+  get_source: { ttlMs: 600_000, namespace: 'kb' },
+  vm_read_file: { ttlMs: 600_000, namespace: 'vm' },
+};
+
+const SEMI_STATIC_TOOLS: Record<string, { ttlMs: number; namespace: string }> = {
+  ws_drive_search: { ttlMs: 120_000, namespace: 'ws_drive' },
+  ws_drive_read_file: { ttlMs: 120_000, namespace: 'ws_drive' },
+  get_project_memory: { ttlMs: 120_000, namespace: 'memory' },
+  query_episodic_timeline: { ttlMs: 120_000, namespace: 'memory' },
+};
+
+const VOLATILE_TOOLS: Record<string, { ttlMs: number; namespace: string }> = {
+  ws_gmail_search_messages: { ttlMs: 25_000, namespace: 'ws_gmail' },
+  ws_gmail_read_message: { ttlMs: 25_000, namespace: 'ws_gmail' },
+  ws_calendar_list: { ttlMs: 25_000, namespace: 'ws_calendar' },
+  ws_tasks_list: { ttlMs: 25_000, namespace: 'ws_tasks' },
+  vm_list_files: { ttlMs: 25_000, namespace: 'vm' },
+  get_tracker_summary: { ttlMs: 25_000, namespace: 'kb' },
+};
+
+export function classifyToolCachePolicy(toolName = ''): ToolCachePolicy {
+  const clean = String(toolName || '').trim();
+  if (!clean) {
+    return { cacheable: false, tier: 'non_cacheable', ttlMs: 0, namespace: '' };
+  }
+  if (STATIC_IMMUTABLE_TOOLS[clean]) {
+    const cfg = STATIC_IMMUTABLE_TOOLS[clean];
+    return { cacheable: true, tier: 'static_immutable', ttlMs: cfg.ttlMs, namespace: cfg.namespace };
+  }
+  if (SEMI_STATIC_TOOLS[clean]) {
+    const cfg = SEMI_STATIC_TOOLS[clean];
+    return { cacheable: true, tier: 'semi_static', ttlMs: cfg.ttlMs, namespace: cfg.namespace };
+  }
+  if (VOLATILE_TOOLS[clean]) {
+    const cfg = VOLATILE_TOOLS[clean];
+    return { cacheable: true, tier: 'volatile', ttlMs: cfg.ttlMs, namespace: cfg.namespace };
+  }
+  return { cacheable: false, tier: 'non_cacheable', ttlMs: 0, namespace: '' };
+}
+
+export function resolveMutationInvalidationNamespaces(toolName = ''): string[] {
+  const clean = String(toolName || '').trim().toLowerCase();
+  if (!clean) return [];
+  if (clean === 'vm_write_file' || clean === 'vm_edit_file' || clean === 'vm_exec' || clean === 'code_exec' || clean === 'code_git_pr') {
+    return ['vm'];
+  }
+  if (clean.startsWith('ws_gmail_')) return ['ws_gmail'];
+  if (clean.startsWith('ws_drive_')) return ['ws_drive'];
+  if (clean.startsWith('ws_calendar_')) return ['ws_calendar'];
+  if (clean.startsWith('ws_tasks_')) return ['ws_tasks'];
+  if (clean.startsWith('ws_')) return ['ws_gmail', 'ws_drive', 'ws_calendar', 'ws_tasks'];
+  if (
+    clean.includes('memory') ||
+    clean.includes('kb') ||
+    clean.includes('pack') ||
+    clean.includes('source') ||
+    clean.includes('consolidate')
+  ) {
+    return ['kb', 'memory'];
+  }
+  return [];
+}
+
+function stableNormalize(value: any): any {
+  if (value === null || value === undefined) return null;
+  if (Array.isArray(value)) return value.map(stableNormalize);
+  if (typeof value === 'object') {
+    const out: Record<string, any> = {};
+    for (const k of Object.keys(value).sort()) {
+      const v = value[k];
+      if (v === undefined) continue;
+      out[k] = stableNormalize(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function canonicalizeToolCacheKey(workspaceId = 'default', toolName = '', args: any = {}) {
+  const cleanWs = String(workspaceId || 'default').trim() || 'default';
+  const cleanTool = String(toolName || '').trim();
+  const canonicalArgsJson = JSON.stringify(stableNormalize(args && typeof args === 'object' ? args : {}));
+  return {
+    key: `${cleanWs}::${cleanTool}::${canonicalArgsJson}`,
+    canonicalArgsJson,
+  };
+}
+
+export interface SpeculativeToolCacheEntry {
+  key: string;
+  workspaceId: string;
+  toolName: string;
+  namespace: string;
+  tier: AsteriaStaticityTier;
+  ttlMs: number;
+  cachedAtMs: number;
+  expiresAtMs: number;
+  speculative: boolean;
+  value: any;
+}
+
+export function createSpeculativeToolCache({
+  maxEntries = 200,
+  nowFn = () => Date.now(),
+}: {
+  maxEntries?: number;
+  nowFn?: () => number;
+} = {}) {
+  const limit = Math.max(8, Math.min(2000, Math.round(Number(maxEntries) || 200)));
+  const store = new Map<string, SpeculativeToolCacheEntry>();
+  const inflight = new Map<string, Promise<any>>();
+  let hits = 0;
+  let misses = 0;
+  let expired = 0;
+  let speculativeHits = 0;
+  let prefetchesScheduled = 0;
+  let invalidations = 0;
+
+  const isValidCacheableValue = (val: any): boolean => {
+    if (!val || typeof val !== 'object') return false;
+    if (val.error || val.denied || val.authExpired || val.dlpBlocked || val.progentBlocked || val.takeoverRequired) {
+      return false;
+    }
+    const inner = val.toolResult;
+    if (inner && typeof inner === 'object') {
+      if (inner.error || inner.denied || inner.authExpired || inner.dlpBlocked || inner.progentBlocked || inner.takeoverRequired) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const get = (workspaceId = 'default', toolName = '', args: any = {}) => {
+    const policy = classifyToolCachePolicy(toolName);
+    if (!policy.cacheable) return null;
+    const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
+    const entry = store.get(key);
+    if (!entry) {
+      misses += 1;
+      return null;
+    }
+    const nowMs = nowFn();
+    if (nowMs >= entry.expiresAtMs) {
+      store.delete(key);
+      expired += 1;
+      misses += 1;
+      return null;
+    }
+    // LRU touch
+    store.delete(key);
+    store.set(key, entry);
+    hits += 1;
+    if (entry.speculative) speculativeHits += 1;
+    return {
+      hit: true,
+      entry,
+      ageMs: Math.max(0, nowMs - entry.cachedAtMs),
+      ttlRemainingMs: Math.max(0, entry.expiresAtMs - nowMs),
+    };
+  };
+
+  const set = (
+    workspaceId = 'default',
+    toolName = '',
+    args: any = {},
+    value: any,
+    { speculative = false }: { speculative?: boolean } = {}
+  ) => {
+    const policy = classifyToolCachePolicy(toolName);
+    if (!policy.cacheable || !isValidCacheableValue(value)) return null;
+    const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
+    const nowMs = nowFn();
+    if (store.has(key)) {
+      store.delete(key);
+    } else if (store.size >= limit) {
+      const oldestKey = store.keys().next().value;
+      if (oldestKey !== undefined) store.delete(oldestKey);
+    }
+    const entry: SpeculativeToolCacheEntry = {
+      key,
+      workspaceId: String(workspaceId || 'default').trim() || 'default',
+      toolName: String(toolName || '').trim(),
+      namespace: policy.namespace,
+      tier: policy.tier,
+      ttlMs: policy.ttlMs,
+      cachedAtMs: nowMs,
+      expiresAtMs: nowMs + policy.ttlMs,
+      speculative: Boolean(speculative),
+      value,
+    };
+    store.set(key, entry);
+    return entry;
+  };
+
+  const registerPrefetchPromise = (
+    workspaceId = 'default',
+    toolName = '',
+    args: any = {},
+    factory: () => Promise<any>
+  ) => {
+    const policy = classifyToolCachePolicy(toolName);
+    if (!policy.cacheable || typeof factory !== 'function') return null;
+    const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
+
+    const existing = store.get(key);
+    if (existing && nowFn() < existing.expiresAtMs) {
+      return Promise.resolve(existing.value);
+    }
+    const pending = inflight.get(key);
+    if (pending) return pending;
+
+    prefetchesScheduled += 1;
+    const runPromise = Promise.resolve()
+      .then(() => factory())
+      .then(val => {
+        if (isValidCacheableValue(val)) {
+          set(workspaceId, toolName, args, val, { speculative: true });
+        }
+        return val;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (inflight.get(key) === runPromise) {
+          inflight.delete(key);
+        }
+      });
+
+    inflight.set(key, runPromise);
+    return runPromise;
+  };
+
+  const awaitOrGet = async (workspaceId = 'default', toolName = '', args: any = {}) => {
+    const policy = classifyToolCachePolicy(toolName);
+    if (!policy.cacheable) return null;
+    const immediate = get(workspaceId, toolName, args);
+    if (immediate) return immediate;
+
+    const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
+    const pending = inflight.get(key);
+    if (!pending) return null;
+    await pending.catch(() => null);
+    return get(workspaceId, toolName, args);
+  };
+
+  const invalidateWorkspaceNamespace = (
+    workspaceId = 'default',
+    toolNameOrNamespaces: string | string[]
+  ): number => {
+    const cleanWs = String(workspaceId || 'default').trim() || 'default';
+    const namespaces = Array.isArray(toolNameOrNamespaces)
+      ? toolNameOrNamespaces.filter(Boolean)
+      : resolveMutationInvalidationNamespaces(toolNameOrNamespaces);
+    if (!namespaces.length) return 0;
+    const nsSet = new Set(namespaces);
+    let removed = 0;
+    for (const [key, entry] of store.entries()) {
+      if (entry.workspaceId === cleanWs && nsSet.has(entry.namespace)) {
+        store.delete(key);
+        removed += 1;
+      }
+    }
+    for (const k of Array.from(inflight.keys())) {
+      if (!k.startsWith(`${cleanWs}::`)) continue;
+      const toolPart = k.split('::')[1] || '';
+      const p = classifyToolCachePolicy(toolPart);
+      if (p.namespace && nsSet.has(p.namespace)) {
+        inflight.delete(k);
+      }
+    }
+    if (removed > 0) invalidations += removed;
+    return removed;
+  };
+
+  const invalidateWorkspace = (workspaceId = 'default'): number => {
+    const cleanWs = String(workspaceId || 'default').trim() || 'default';
+    let removed = 0;
+    for (const [key, entry] of store.entries()) {
+      if (entry.workspaceId === cleanWs) {
+        store.delete(key);
+        removed += 1;
+      }
+    }
+    for (const k of Array.from(inflight.keys())) {
+      if (k.startsWith(`${cleanWs}::`)) inflight.delete(k);
+    }
+    if (removed > 0) invalidations += removed;
+    return removed;
+  };
+
+  const getStats = () => ({
+    size: store.size,
+    inflight: inflight.size,
+    maxEntries: limit,
+    hits,
+    misses,
+    expired,
+    speculativeHits,
+    prefetchesScheduled,
+    invalidations,
+  });
+
+  return {
+    get,
+    set,
+    registerPrefetchPromise,
+    awaitOrGet,
+    invalidateWorkspaceNamespace,
+    invalidateWorkspace,
+    getStats,
+  };
+}
+
+function tryParseJsonPayload(candidate: any): any {
+  if (!candidate) return null;
+  if (typeof candidate === 'object') return candidate;
+  if (typeof candidate !== 'string') return null;
+  const trimmed = candidate.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+}
+
+function collectResultItems(result: any): any[] {
+  const payload = result?.toolResult && typeof result.toolResult === 'object' ? result.toolResult : result;
+  if (!payload || typeof payload !== 'object') return [];
+  const candidates = [
+    payload.messages,
+    payload.files,
+    payload.packs,
+    payload.hits,
+    payload.results,
+    payload.items,
+    payload.sources,
+    payload.typedPayload?.messages,
+    payload.typedPayload?.files,
+    payload.typedPayload?.items,
+    payload.typedPayload?.results,
+  ];
+  for (const c of candidates) {
+    if (Array.isArray(c) && c.length > 0) return c;
+  }
+  const parsedContent = tryParseJsonPayload(payload.content);
+  if (Array.isArray(parsedContent)) return parsedContent;
+  if (parsedContent && typeof parsedContent === 'object') {
+    for (const key of ['messages', 'files', 'packs', 'hits', 'results', 'items', 'sources']) {
+      if (Array.isArray(parsedContent[key]) && parsedContent[key].length > 0) {
+        return parsedContent[key];
+      }
+    }
+  }
+  return [];
+}
+
+export function planSpeculativePrefetchFollowups(
+  toolName = '',
+  _args: any = {},
+  result: any = null
+): SpeculativePrefetchStep[] {
+  const clean = String(toolName || '').trim();
+  const payload = result?.toolResult && typeof result.toolResult === 'object' ? result.toolResult : result;
+  if (!payload || payload.error || payload.denied || payload.authExpired || payload.dlpBlocked) {
+    return [];
+  }
+
+  const items = collectResultItems(payload);
+  const steps: SpeculativePrefetchStep[] = [];
+  const seen = new Set<string>();
+
+  if (clean === 'ws_gmail_search_messages') {
+    for (const item of items) {
+      const msgId = String(item?.id || item?.messageId || '').trim();
+      if (!msgId || seen.has(msgId)) continue;
+      seen.add(msgId);
+      steps.push({
+        toolName: 'ws_gmail_read_message',
+        args: { messageId: msgId },
+        reason: 'speculative_gmail_top_hit',
+      });
+      if (steps.length >= 2) break;
+    }
+    return steps;
+  }
+
+  if (clean === 'search_kb' || clean === 'search_kb_hybrid') {
+    for (const item of items) {
+      const packId = String(item?.packId || item?.pack_id || '').trim();
+      const sourceId = String(item?.sourceId || item?.source_id || '').trim();
+      if (packId && !seen.has(`pack:${packId}`)) {
+        seen.add(`pack:${packId}`);
+        steps.push({
+          toolName: 'read_pack',
+          args: { packId },
+          reason: 'speculative_kb_top_pack',
+        });
+      } else if (sourceId && !seen.has(`source:${sourceId}`)) {
+        seen.add(`source:${sourceId}`);
+        steps.push({
+          toolName: 'get_source',
+          args: { sourceId },
+          reason: 'speculative_kb_top_source',
+        });
+      }
+      if (steps.length >= 2) break;
+    }
+    return steps;
+  }
+
+  if (clean === 'ws_drive_search') {
+    for (const item of items) {
+      const fileId = String(item?.id || item?.fileId || '').trim();
+      if (!fileId || seen.has(fileId)) continue;
+      seen.add(fileId);
+      steps.push({
+        toolName: 'ws_drive_read_file',
+        args: { fileId },
+        reason: 'speculative_drive_top_file',
+      });
+      if (steps.length >= 2) break;
+    }
+    return steps;
+  }
+
+  return [];
+}

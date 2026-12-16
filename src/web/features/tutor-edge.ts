@@ -8,6 +8,7 @@ import {
   loadProjectInstructions,
   loadProjectMemory,
   loadProjectThreads,
+  replaceThreadInCache,
   saveProjectInstructions,
   saveProjectMemory,
   saveProjectThreads,
@@ -15,6 +16,7 @@ import {
   updateTopbarAuthBadge,
   refreshWorkspaceVaultStatuses,
 } from "./tutor-storage.js";
+import { handleApprovalResolvedEvent } from "./navigation.js";
 import { refreshWorkspaceOauthStatus } from "./google-workspace.js";
 import { loadMcpConnectors } from "./tutor-mcp.js";
 
@@ -60,6 +62,45 @@ export function connectEdgeWs(): void {
           if (msg?.revision && Number(msg.revision) > Number(appState.edgeRevision || 0)) {
             appState.edgeRevision = Number(msg.revision);
             updateTopbarAuthBadge();
+          }
+          if (msg?.type === "job_waiting_approval") {
+            const threads = loadProjectThreads();
+            const target = threads.find(
+              (t: any) =>
+                (msg.threadId && t.id === msg.threadId) ||
+                (msg.jobId && t.bgJobId === msg.jobId)
+            );
+            const pending = msg.pendingApproval || msg.pendingToolAction || null;
+            if (target && pending) {
+              target.pendingApproval = pending;
+              target.clarification = msg.clarification || {
+                kind: pending.kind === "preference_choice" || (pending.choiceOptions?.length >= 2) ? "preference_choice" : "mcp_write_approval",
+                question: pending.question || `Approve action "${pending.toolName || "tool"}"?`,
+                detail: pending.detail || pending.summary || "",
+                ...(Array.isArray(pending.choiceOptions) ? { choiceOptions: pending.choiceOptions } : {}),
+                pendingToolAction: pending,
+              };
+              target.status = "waiting";
+              if (msg.jobId) target.bgJobId = String(msg.jobId);
+              replaceThreadInCache(target);
+              window.renderAllModes?.();
+            }
+          } else if (msg?.type === "approval_resolved") {
+            const threads = loadProjectThreads();
+            const target = threads.find(
+              (t: any) =>
+                (msg.threadId && t.id === msg.threadId) ||
+                (msg.jobId && t.bgJobId === msg.jobId) ||
+                (msg.approvalId && t.pendingApproval?.approvalId === msg.approvalId)
+            );
+            if (target) {
+              target.pendingApproval = null;
+              target.clarification = null;
+              target.status = msg.status === "running" ? "running" : "idle";
+              replaceThreadInCache(target);
+            }
+            handleApprovalResolvedEvent(msg);
+            window.renderAllModes?.();
           }
         } catch {}
       });

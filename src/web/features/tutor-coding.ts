@@ -35,9 +35,11 @@ import {
   loadPinnedSourceIds,
   loadProjectThreads,
   renderTutorHashropeMeta,
+  replaceThreadInCache,
   savePinnedSourceIds,
   saveProjectThreads,
 } from "./tutor-storage.js";
+import { bindApprovalContainerEvents, buildToolApprovalCardHtml } from "./tool-approval-ui.js";
 
 export function stopArtifactQuizTimer(): void {
   if (appState.artifactQuizTimerHandle) {
@@ -371,6 +373,63 @@ export function renderTutorConversation(): void {
   const resolveBtn = domEl("tutorResolveBtn");
   if (resolveBtn) {
     resolveBtn.textContent = active.resolved ? "Reopen" : "Resolve";
+  }
+
+  const waitBanner = domEl("tutorWaitSteerBanner");
+  if (waitBanner) {
+    const approvalHtml = buildToolApprovalCardHtml(active, {
+      focusedApprovalId: String(appState.focusedApprovalId || ""),
+    });
+    if (approvalHtml) {
+      waitBanner.innerHTML = approvalHtml;
+      waitBanner.classList.remove("hidden");
+      waitBanner.classList.add("waiting");
+      bindApprovalContainerEvents(waitBanner, {
+        getThread: tid => loadProjectThreads().find((t: any) => t.id === tid) || active,
+        onRender: () => {
+          renderTutorSidebar();
+          renderTutorConversation();
+        },
+        onResolved: info => {
+          const targetId = info?.desc?.threadId || active.id;
+          const all = loadProjectThreads();
+          const target = all.find((t: any) => t.id === targetId);
+          if (target) {
+            target.pendingApproval = null;
+            target.clarification = null;
+            target.status = target.bgJobId ? "running" : "idle";
+            replaceThreadInCache(target);
+          }
+          appState.focusedApprovalId = "";
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("ai-kb-approval-resolved", { detail: info }));
+          }
+          renderTutorSidebar();
+          renderTutorConversation();
+        },
+        onOpenTakeover: sessionId => {
+          void appState.approvalHandlers?.onOpenTakeover?.(sessionId);
+        },
+        onOpenAuthModal: () => {
+          void appState.approvalHandlers?.onOpenAuthModal?.();
+        },
+        onSubmitClarification: (tid, answer) => {
+          void appState.approvalHandlers?.onSubmitClarification?.(tid, answer);
+        },
+        onResumeJob: (tid, jid) => {
+          void appState.approvalHandlers?.onResumeJob?.(tid, jid);
+        },
+        onChatResumeStream: async (resp, desc) => {
+          if (appState.approvalHandlers?.onChatResumeStream) {
+            await appState.approvalHandlers.onChatResumeStream(resp, desc);
+          }
+        },
+      });
+    } else {
+      waitBanner.innerHTML = "";
+      waitBanner.classList.add("hidden");
+      waitBanner.classList.remove("waiting");
+    }
   }
 
   const nodes = getActiveThreadNodes(active);

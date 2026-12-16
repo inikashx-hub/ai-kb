@@ -4,6 +4,7 @@
  */
 import { DEFAULT_OUTBOX_LIMIT, DEFAULT_PREWARM_POLICY, DEFAULT_QUOTA_POLICY, LOCAL_NODE_DEFAULT_LEASE_MS, buildApprovalPushPayload, buildVapidAuthHeader, computeNextRoutineRunMs, createLocalNodeLease, createPushActionToken, encryptWebPushPayload, evaluateLocalNodeLease, generateVapidKeyPair, mergePrewarmCacheEntries, normalizeAllowedConnectors, normalizeFollowupItem, normalizeOutboxItem, normalizePrewarmCacheEntries, normalizeQuotaLog, normalizeRoutineEventSource, normalizeRoutineRecord, normalizeRoutineRunRecord, randomTokenBase64Url, recordQuotaEventToLog, resolveRoutineTargetRole, selectPrewarmedEvidenceForQuery, summarizeQuotaUsage, verifyPushActionToken, } from '../duet-core.js';
 import { createKnowledgeGraphStore, extractGraphUpdatesFromWorkspaceDoc, } from '../../data/knowledge-graph.js';
+import { evaluateNemoriPredictionError } from '../../data/remem-episodic.js';
 import { createSqlFeavlDocRevisionStore } from '../../data/feavl.js';
 import { createSqlAeroSketchStore } from '../../data/aerosketch.js';
 import { createSqlCavSkipListStore } from '../../data/cav-skiplist.js';
@@ -263,6 +264,62 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
         const normalized = normalizeMemoryEntries(entries, 80);
         setMeta('memoryEntriesJson', JSON.stringify(normalized), nowIso);
         return normalized;
+    };
+    const runMemorySleepConsolidation = ({ nowMs = Date.now(), maxActiveEpisodes = 400, minUtility = 0.22, minNoveltyThreshold = 0.22, } = {}) => {
+        const nowIso = new Date(nowMs).toISOString();
+        const existingMem = getMeta('projectMemory', '');
+        const kgSleep = kgStore.runSleepMaintenance({
+            nowMs,
+            existingMemory: existingMem,
+            maxActiveEpisodes,
+            minUtility,
+        });
+        if (kgSleep?.consolidatedMemory && kgSleep.consolidatedMemory !== existingMem) {
+            setMeta('projectMemory', kgSleep.consolidatedMemory, nowIso);
+        }
+        // Also run Nemori prediction-error dedupe across stored freeform memory entries
+        const curEntries = getMemoryEntries();
+        const keptEntries = [];
+        let prunedEntriesCount = 0;
+        for (const entry of curEntries) {
+            const text = String(entry?.text || entry?.summary || '').trim();
+            if (!text)
+                continue;
+            if (keptEntries.length === 0 || entry?.pinned) {
+                keptEntries.push(entry);
+                continue;
+            }
+            const pe = evaluateNemoriPredictionError({
+                candidateText: text,
+                existingEpisodes: keptEntries.map((k, idx) => ({
+                    id: String(k?.id || idx),
+                    title: String(k?.title || ''),
+                    summary: String(k?.text || k?.summary || ''),
+                    sourceKind: 'memory_entry',
+                    taintStatus: 'approved',
+                })),
+                minNoveltyThreshold,
+            });
+            if (pe.shouldPersist) {
+                keptEntries.push(entry);
+            }
+            else {
+                prunedEntriesCount += 1;
+            }
+        }
+        if (prunedEntriesCount > 0) {
+            saveMemoryEntries(keptEntries, nowIso);
+        }
+        return {
+            ok: true,
+            projectMemory: getMeta('projectMemory', ''),
+            projectMemoryLength: getMeta('projectMemory', '').length,
+            forgottenEpisodesCount: Number(kgSleep?.forgottenCount || 0),
+            retainedEpisodesCount: Number(kgSleep?.retainedCount || 0),
+            prunedMemoryEntriesCount: prunedEntriesCount,
+            lightMem: kgSleep?.lightMem || null,
+            snapshotSeq: kgSleep?.snapshotSeq || kgStore.getSnapshotSeq(),
+        };
     };
     const listStandingRules = () => {
         try {
@@ -624,6 +681,7 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
     const PUSH_NOTIFICATION_KINDS = new Set([
         'worker_ready',
         'worker_waiting',
+        'preference_choice',
         'cron_brief',
         'routine',
         'reminder',
@@ -641,7 +699,7 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
         emitBroadcast({ type: 'notification', notification: notif });
         if (PUSH_NOTIFICATION_KINDS.has(kind)) {
             const targetUrl = url ||
-                (kind === 'worker_waiting'
+                (kind === 'worker_waiting' || kind === 'preference_choice'
                     ? '/?mode=home'
                     : (kind === 'workspace_auth_expired' || kind === 'workspace_token_expiring')
                         ? '/?mode=home&openWorkspaceAuth=1'
@@ -649,7 +707,7 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
                             ? `/?mode=home&thread=${encodeURIComponent(threadId)}`
                             : '/?mode=home');
             const pushPromise = (async () => {
-                if (kind === 'worker_waiting' && extraPush && typeof extraPush === 'object' && extraPush.jobId) {
+                if ((kind === 'worker_waiting' || kind === 'preference_choice') && extraPush && typeof extraPush === 'object' && extraPush.jobId) {
                     const actionToken = extraPush.actionToken || await issuePushActionToken({
                         jobId: extraPush.jobId,
                         approvalId: extraPush.approvalId || extraPush.pendingToolAction?.approvalId || '',
@@ -1856,6 +1914,7 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
         recordQuotaUsage,
         getMemoryEntries,
         saveMemoryEntries,
+        runMemorySleepConsolidation,
         listStandingRules,
         saveStandingRules,
         getStandingRuleAuditLog,

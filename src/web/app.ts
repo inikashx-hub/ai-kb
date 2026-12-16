@@ -13,10 +13,42 @@ import {
   initAuthWorkspaceModalListeners,
   initBrowserTakeoverModalListeners,
 } from "./features/takeover-nodes.js";
-import { initTutorBindings } from "./features/tutor-chat.js";
+import { initTutorBindings, renderTutorAll } from "./features/tutor-chat.js";
 import { refreshEdgeAuthStatus } from "./features/tutor-edge.js";
 import { loadMcpConnectors } from "./features/tutor-mcp.js";
-import { refreshSeedArtifactsFromData, updateTopbarAuthBadge } from "./features/tutor-storage.js";
+import {
+  loadProjectThreads,
+  refreshSeedArtifactsFromData,
+  replaceThreadInCache,
+  saveProjectThreads,
+  updateTopbarAuthBadge,
+} from "./features/tutor-storage.js";
+import { renderHomePriorityDeck } from "./features/tasks.js";
+
+function focusThreadAndApproval(threadId = "", approvalId = ""): void {
+  const threads = loadProjectThreads();
+  let targetId = threadId;
+  if (!targetId && approvalId) {
+    const match = threads.find(
+      (t: any) =>
+        t.pendingApproval?.approvalId === approvalId ||
+        t.clarification?.pendingToolAction?.approvalId === approvalId
+    );
+    if (match) targetId = match.id;
+  }
+  if (targetId && threads.some((t: any) => t.id === targetId)) {
+    saveProjectThreads(threads, targetId);
+  }
+  if (approvalId) appState.focusedApprovalId = approvalId;
+  switchMode("home", "", false);
+  renderTutorAll();
+  setTimeout(() => {
+    const el = domEl("tutorWaitSteerBanner");
+    if (el && !el.classList.contains("hidden")) {
+      el.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+  }, 60);
+}
 
 function wirePwaControls(): void {
   if (typeof window === "undefined") return;
@@ -27,6 +59,33 @@ function wirePwaControls(): void {
   window.addEventListener("online", syncOnlineState);
   window.addEventListener("offline", syncOnlineState);
   syncOnlineState();
+
+  if ("serviceWorker" in navigator && !(window as any).__aiKbSwListenerBound) {
+    (window as any).__aiKbSwListenerBound = true;
+    navigator.serviceWorker.addEventListener("message", (evt: MessageEvent) => {
+      const msg: any = evt?.data || {};
+      if (msg.type === "duet_navigate") {
+        focusThreadAndApproval(String(msg.threadId || ""), String(msg.focusApproval || ""));
+      } else if (msg.type === "approval_resolved") {
+        const threads = loadProjectThreads();
+        const target = threads.find(
+          (t: any) =>
+            (msg.threadId && t.id === msg.threadId) ||
+            (msg.jobId && t.bgJobId === msg.jobId) ||
+            (msg.approvalId && t.pendingApproval?.approvalId === msg.approvalId)
+        );
+        if (target) {
+          target.pendingApproval = null;
+          target.clarification = null;
+          target.status = msg.status === "running" ? "running" : "idle";
+          replaceThreadInCache(target);
+        }
+        appState.focusedApprovalId = "";
+        renderTutorAll();
+        renderHomePriorityDeck();
+      }
+    });
+  }
 }
 
 export function bootstrapApp(): void {
@@ -65,9 +124,18 @@ export function bootstrapApp(): void {
     }
   });
 
+  const qs = new URLSearchParams(window.location.search || "");
+  const queryMode = String(qs.get("mode") || "").trim().toLowerCase();
+  const queryThread = String(qs.get("thread") || "").trim();
+  const queryFocusApproval = String(qs.get("focusApproval") || "").trim();
   const hash = window.location.hash.replace(/^#/, "");
-  const initialMode = hash || "home";
-  switchMode(initialMode, "", false);
+  const initialMode = queryMode || hash || "home";
+  if (queryThread || queryFocusApproval) {
+    focusThreadAndApproval(queryThread, queryFocusApproval);
+    if (initialMode !== "home") switchMode(initialMode, "", false);
+  } else {
+    switchMode(initialMode, "", false);
+  }
 
   void checkServerProjectHealth();
   void refreshEdgeAuthStatus();

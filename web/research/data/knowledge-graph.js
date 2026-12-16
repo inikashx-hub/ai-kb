@@ -10,7 +10,7 @@ import { RABITQ_ROT_SEED, SEARCH_STOPWORDS, SYNONYMS, binarySignCosEstimate, dec
 import { TIGER_GRAPH_ACTIVATE_THRESHOLD, TigerTemporalGraphIndex, detectTemporalComparisonCue, intervalOverlapsWindow, normalizeTemporalInterval, resolveTemporalQuerySpec, } from './tiger-graph.js';
 import { executeSqlBatchTx, executeSqlReadSnapshot, } from './kdb-flintkv.js';
 import { createSnapshotIterator } from './transient-seq.js';
-import { REMEM_CAUSAL_RELATIONS, REMEM_TIMELINE_TOOL_DECLARATION, REMEM_TOOL_NAME, analyzeRememQuery, buildTemporalCausalLinksForEpisodes, buildTimeAwareEpisodeGist, extractAtomicFactsFromEpisode, runRememAgenticRetriever, traverseRememGraphSync, } from './remem-episodic.js';
+import { REMEM_CAUSAL_RELATIONS, REMEM_TIMELINE_TOOL_DECLARATION, REMEM_TOOL_NAME, analyzeRememQuery, buildTemporalCausalLinksForEpisodes, buildTimeAwareEpisodeGist, consolidateLightMemSleepCycle, evaluateNemoriPredictionError, extractAtomicFactsFromEpisode, planProactMemForgetting, runRememAgenticRetriever, traverseRememGraphSync, } from './remem-episodic.js';
 export { REMEM_CAUSAL_RELATIONS, REMEM_TIMELINE_TOOL_DECLARATION, REMEM_TOOL_NAME };
 export const KG_EPISODE_VEC_DIM = 256;
 const KG_SEMANTIC_SYNONYMS = {
@@ -1397,7 +1397,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid }) {
         }
         return { changed, isNew, changedFields, prevDigest, nextDigest };
     };
-    const upsertGraphUpdates = ({ entities = [], edges = [], episodes = [], runId = '', stepSeq = 0, authorRole = '', stepEvidenceHash = '', selfAuthored = undefined, nowMs = Date.now(), } = {}) => {
+    const upsertGraphUpdates = ({ entities = [], edges = [], episodes = [], runId = '', stepSeq = 0, authorRole = '', stepEvidenceHash = '', selfAuthored = undefined, predictCalibrate = true, bypassPredictCalibrate = false, minNoveltyThreshold = 0.28, existingMemoryText = '', nowMs = Date.now(), } = {}) => {
         ensureSchema();
         return runKgMutationTx(() => {
             let entityUpserts = 0;
@@ -1405,6 +1405,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid }) {
             let episodeUpserts = 0;
             let quarantinedAdded = 0;
             let escalationBlockedCount = 0;
+            let predictCalibrateSkippedCount = 0;
             const touchedEpisodeIds = [];
             for (const rawEnt of Array.isArray(entities) ? entities : []) {
                 const ent = normalizeKgEntity(rawEnt, nowMs);
@@ -1531,6 +1532,13 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid }) {
                 }
                 edgeUpserts += 1;
             }
+            const useNemoriFilter = predictCalibrate !== false &&
+                !bypassPredictCalibrate &&
+                Array.isArray(episodes) &&
+                episodes.length > 0;
+            const nemoriBaselineEpisodes = useNemoriFilter
+                ? sql.all("SELECT episode_id, source_kind, title, summary, gist_text, entity_keys_json, taint_status, outcome_tag, metric_value FROM kg_episodes WHERE taint_status = 'approved' ORDER BY occurred_at_ms DESC LIMIT 40")
+                : [];
             for (const rawEp of Array.isArray(episodes) ? episodes : []) {
                 const mergedEpInput = rawEp && typeof rawEp === 'object'
                     ? {
@@ -1573,7 +1581,32 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid }) {
                     touchedEpisodeIds.push(existing.episode_id);
                     continue;
                 }
+                if (useNemoriFilter && nemoriBaselineEpisodes.length > 0 && rawEp?.pinned !== true && rawEp?.forcePersist !== true) {
+                    const nemoriVerdict = evaluateNemoriPredictionError({
+                        candidateEpisode: ep,
+                        existingEpisodes: nemoriBaselineEpisodes,
+                        existingMemoryText: String(existingMemoryText || ''),
+                        minNoveltyThreshold: Number(minNoveltyThreshold) || 0.28,
+                    });
+                    if (!nemoriVerdict.shouldPersist) {
+                        predictCalibrateSkippedCount += 1;
+                        continue;
+                    }
+                }
                 const id = ep.id || makeUid('ep');
+                if (useNemoriFilter) {
+                    nemoriBaselineEpisodes.unshift({
+                        episode_id: id,
+                        source_kind: ep.sourceKind,
+                        title: ep.title,
+                        summary: ep.summary,
+                        gist_text: ep.gistText,
+                        entity_keys_json: JSON.stringify(ep.entityKeys),
+                        taint_status: ep.taintStatus,
+                        outcome_tag: ep.outcomeTag,
+                        metric_value: ep.metricValue,
+                    });
+                }
                 sql.run(`INSERT INTO kg_episodes (
             episode_id, content_hash, source_kind, source_ref, title, summary,
             entity_keys_json, salience, taint_status, tainted_reason, occurred_at_ms,
@@ -1612,7 +1645,15 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid }) {
             const snapshotSeq = (entityUpserts > 0 || edgeUpserts > 0 || touchedEpisodeIds.length > 0)
                 ? bumpSnapshotSeq(nowMs)
                 : getSnapshotSeq();
-            return { entityUpserts, edgeUpserts, episodeUpserts, quarantinedAdded, escalationBlockedCount, snapshotSeq };
+            return {
+                entityUpserts,
+                edgeUpserts,
+                episodeUpserts,
+                quarantinedAdded,
+                escalationBlockedCount,
+                predictCalibrateSkippedCount,
+                snapshotSeq,
+            };
         });
     };
     const retireGraphFact = ({ entityKey = '', edgeId = '', validToMs = Date.now() } = {}) => {
@@ -2716,6 +2757,56 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid }) {
             return { ok: true, snapshotSeq };
         });
     };
+    const runSleepMaintenance = ({ nowMs = Date.now(), existingMemory = '', maxActiveEpisodes = 400, minUtility = 0.22, halfLifeDays = 21, gracePeriodDays = 7, maxChars = 6000, } = {}) => {
+        ensureSchema();
+        return runKgMutationTx(() => {
+            const allRows = sql.all('SELECT * FROM kg_episodes ORDER BY occurred_at_ms DESC');
+            const forgetPlan = planProactMemForgetting({
+                episodes: allRows,
+                nowMs,
+                maxActiveEpisodes,
+                minUtility,
+                halfLifeDays,
+                gracePeriodDays,
+            });
+            const forgetSet = new Set(forgetPlan.forgetIds);
+            for (const fid of forgetPlan.forgetIds) {
+                sql.run('DELETE FROM kg_episodes WHERE episode_id = ?', fid);
+            }
+            if (forgetPlan.forgetIds.length > 0) {
+                sql.run('DELETE FROM kg_facts WHERE episode_id NOT IN (SELECT episode_id FROM kg_episodes)');
+                sql.run('DELETE FROM kg_causal_links WHERE from_episode_id NOT IN (SELECT episode_id FROM kg_episodes) OR to_episode_id NOT IN (SELECT episode_id FROM kg_episodes)');
+                sql.run('DELETE FROM kg_tiger_edges WHERE source_id NOT IN (SELECT episode_id FROM kg_episodes) OR target_id NOT IN (SELECT episode_id FROM kg_episodes)');
+                if (tigerReady) {
+                    tigerReady = false;
+                    tigerIndex.clear();
+                }
+            }
+            const remainingForLightMem = allRows.filter((ep) => {
+                if (forgetSet.has(ep.episode_id))
+                    return false;
+                if (String(ep.taint_status || '').toLowerCase() === 'quarantined')
+                    return true; // passed into consolidateLightMemSleepCycle so excludedQuarantinedCount tracks it accurately, strictly omitted from text
+                return verifyKgEpisodeRowProvenance(ep).ok;
+            });
+            const lightMem = consolidateLightMemSleepCycle({
+                episodes: remainingForLightMem,
+                existingMemory,
+                nowMs,
+                maxChars,
+            });
+            const snapshotSeq = bumpSnapshotSeq(nowMs);
+            return {
+                ok: true,
+                consolidatedMemory: lightMem.summaryText,
+                lightMem,
+                forgottenCount: forgetPlan.forgetIds.length,
+                retainedCount: forgetPlan.keepIds.length,
+                forgetIds: forgetPlan.forgetIds,
+                snapshotSeq,
+            };
+        });
+    };
     return {
         ensureSchema,
         ensureTigerIndex,
@@ -2736,6 +2827,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid }) {
         resolveQuarantinedEpisode,
         projectMemorySummary,
         pruneOldRecords,
+        runSleepMaintenance,
     };
 }
 //# sourceMappingURL=knowledge-graph.js.map

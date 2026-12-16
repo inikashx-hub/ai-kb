@@ -151,10 +151,11 @@ self.addEventListener("push", event => {
       } catch {}
     }
   }
+  const maxPushActions = Math.min(4, Math.max(2, Number(self.Notification?.maxActions || 2)));
   const cleanActions = Array.isArray(payload.actions)
     ? payload.actions
         .filter(a => a && typeof a === "object" && a.action && a.title)
-        .slice(0, 2)
+        .slice(0, maxPushActions)
         .map(a => ({ action: String(a.action), title: String(a.title) }))
     : [];
   const mustRequireInput = Boolean(
@@ -165,11 +166,11 @@ self.addEventListener("push", event => {
     payload.dlpWarning
   );
   const notifOptions = {
-    body: payload.body || "Open workspace to review.",
+    body: payload.previewDiffSummary || payload.body || "Open workspace to review.",
     icon: "/web/icons/icon-192.png",
     badge: "/web/icons/icon-192.png",
     requireInteraction:
-      mustRequireInput || payload.kind === "worker_waiting" || payload.kind === "browser_takeover",
+      mustRequireInput || payload.kind === "worker_waiting" || payload.kind === "preference_choice" || payload.kind === "browser_takeover",
     tag: payload.sessionId
       ? `aikb-takeover-${payload.sessionId}`
       : payload.approvalId
@@ -191,6 +192,9 @@ self.addEventListener("push", event => {
       requiresPasskey: Boolean(payload.requiresPasskey),
       dlpWarning: String(payload.dlpWarning || ""),
       argDigestSha256: String(payload.argDigestSha256 || ""),
+      commitDigestSha256: String(payload.commitDigestSha256 || ""),
+      previewDiffSummary: String(payload.previewDiffSummary || ""),
+      choiceOptions: Array.isArray(payload.choiceOptions) ? payload.choiceOptions : [],
       resolveUrl: payload.resolveUrl || "",
       actionToken: payload.actionToken || "",
       kind: payload.kind || "info",
@@ -210,10 +214,13 @@ self.addEventListener("notificationclick", event => {
   const focusKey = data.approvalId || data.jobId || "";
   const defaultPath = data.url || (focusKey ? `/?mode=home&focusApproval=${encodeURIComponent(focusKey)}` : "/?mode=home");
   const targetUrl = new URL(defaultPath, self.location.origin).toString();
-  const action = String(event.action || "").toLowerCase();
+  const rawAction = String(event.action || "");
+  const action = rawAction.toLowerCase();
+  const isChoiceAction = action.startsWith("choice:");
+  const selectedChoiceId = isChoiceAction ? rawAction.slice(7) : "";
 
-  if (action === "approve" || action === "deny") {
-    const approved = action === "approve";
+  if (action === "approve" || action === "deny" || isChoiceAction) {
+    const approved = action === "approve" || isChoiceAction;
     const blockOneTap = Boolean(
       data.requiresInput ||
       data.hardBlocked ||
@@ -231,6 +238,7 @@ self.addEventListener("notificationclick", event => {
           jobId: data.jobId || "",
           approvalId: data.approvalId || "",
           focusApproval: focusKey,
+          selectedChoiceId,
           kind: data.kind || "",
         })
       );
@@ -256,6 +264,9 @@ self.addEventListener("notificationclick", event => {
             body: JSON.stringify({
               approvalId: data.approvalId || "",
               approved,
+              ...(isChoiceAction ? { pushAction: rawAction, selectedChoiceId } : {}),
+              ...(data.argDigestSha256 ? { argDigestSha256: data.argDigestSha256 } : {}),
+              ...(data.commitDigestSha256 ? { commitDigestSha256: data.commitDigestSha256 } : {}),
               ...(data.actionToken ? { actionToken: data.actionToken } : {}),
             }),
           });
@@ -269,16 +280,27 @@ self.addEventListener("notificationclick", event => {
                   approvalId: data.approvalId || "",
                   threadId: data.threadId || "",
                   approved,
+                  ...(selectedChoiceId ? { selectedChoiceId } : {}),
                 });
               }
             }
             const toolLabel = data.toolName ? ` (${data.toolName})` : "";
+            const chosenOpt = isChoiceAction && Array.isArray(data.choiceOptions)
+              ? data.choiceOptions.find(o => String(o?.id || "") === selectedChoiceId)
+              : null;
+            const choiceTitle = chosenOpt?.label || selectedChoiceId;
             await self.registration.showNotification(
-              approved ? "Approved · Worker Resuming" : "Action Denied · Worker Notified",
+              isChoiceAction
+                ? "Choice Confirmed · Worker Resuming"
+                : approved
+                  ? "Approved · Worker Resuming"
+                  : "Action Denied · Worker Notified",
               {
-                body: approved
-                  ? `Confirmed background tool execution${toolLabel}.`
-                  : `Denied background tool execution${toolLabel}.`,
+                body: isChoiceAction
+                  ? `Selected "${choiceTitle}"${toolLabel}.`
+                  : approved
+                    ? `Confirmed background tool execution${toolLabel}.`
+                    : `Denied background tool execution${toolLabel}.`,
                 icon: "/web/icons/icon-192.png",
                 badge: "/web/icons/icon-192.png",
                 tag: data.threadId ? `aikb-${data.threadId}` : "aikb-approval-resolved",
@@ -302,6 +324,7 @@ self.addEventListener("notificationclick", event => {
           jobId: data.jobId || "",
           approvalId: data.approvalId || "",
           focusApproval: focusKey,
+          selectedChoiceId,
           kind: data.kind || "",
         });
       })()

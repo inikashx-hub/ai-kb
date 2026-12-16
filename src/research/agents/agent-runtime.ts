@@ -15,7 +15,12 @@ import {
 } from '../studio/project-helpers.js';
 import { DEFAULT_DOMAIN_PACK_ID, getBuiltInDomainPack } from '../studio/domain-packs.js';
 import { inspectOutboundPayloadDlp } from '../security/security-core.js';
-import { computeArgDigestSha256Async } from '../security/structural-policy.js';
+import {
+  buildMutatingToolPreviewReceipt,
+  canonicalizeJson,
+  computeArgDigestSha256Async,
+  verifyMutatingToolCommitReceipt,
+} from '../security/structural-policy.js';
 import { extractTransientWorkspaceTokens, mergeWorkspaceTokenMaps } from '../workspace/workspace-token-helpers.js';
 import { canonicalizeSystemPromptSections } from './contextpilot.js';
 
@@ -317,16 +322,313 @@ export function sanitizeCheckpointTokens(value: any, depth = 0): any {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// ACRFence Epoch / Freshness Invalidation & Morae Preference Pausing
+// ---------------------------------------------------------------------------
+
+function fnv1a32Hex(input = '', seed = 0x811c9dc5): string {
+  let hash = seed >>> 0;
+  const str = String(input || '');
+  for (let i = 0; i < str.length; i += 1) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+export function computeExternalStateEpoch({
+  wsRevision = '',
+  kgSnapshotSeq = 0,
+  taintDigest = '',
+  scheduleUpdatedAt = '',
+  ifcEventCount = 0,
+  extraDigest = '',
+}: {
+  wsRevision?: string | number;
+  kgSnapshotSeq?: number;
+  taintDigest?: string;
+  scheduleUpdatedAt?: string | number;
+  ifcEventCount?: number;
+  extraDigest?: string;
+} = {}): string {
+  const canonical = canonicalizeJson({
+    wsRevision: String(wsRevision ?? '').trim(),
+    kgSnapshotSeq: Number(kgSnapshotSeq || 0),
+    taintDigest: String(taintDigest || 'clean').trim(),
+    scheduleUpdatedAt: String(scheduleUpdatedAt ?? '').trim(),
+    ifcEventCount: Number(ifcEventCount || 0),
+    extraDigest: String(extraDigest || '').trim(),
+  });
+  return `ep_${fnv1a32Hex(canonical, 0x811c9dc5)}${fnv1a32Hex(canonical, 0x9e3779b1)}`;
+}
+
+export function verifyApprovalStateFreshness({
+  pendingEpoch = '',
+  currentEpoch = '',
+  isReadOnly = false,
+  confirmStaleState = false,
+}: {
+  pendingEpoch?: string;
+  currentEpoch?: string;
+  isReadOnly?: boolean;
+  confirmStaleState?: boolean;
+} = {}) {
+  const cleanPending = String(pendingEpoch || '').trim();
+  const cleanCurrent = String(currentEpoch || '').trim();
+  if (isReadOnly || !cleanPending || !cleanCurrent || confirmStaleState) {
+    return {
+      fresh: true,
+      stale: false,
+      status: 200,
+      code: '',
+      reason: '',
+      pendingEpoch: cleanPending,
+      currentEpoch: cleanCurrent,
+    };
+  }
+  if (cleanPending !== cleanCurrent) {
+    return {
+      fresh: false,
+      stale: true,
+      status: 409,
+      code: 'stale_external_state',
+      reason: 'External workspace state changed since this action paused for approval. Review changes and confirm or re-run.',
+      pendingEpoch: cleanPending,
+      currentEpoch: cleanCurrent,
+    };
+  }
+  return {
+    fresh: true,
+    stale: false,
+    status: 200,
+    code: '',
+    reason: '',
+    pendingEpoch: cleanPending,
+    currentEpoch: cleanCurrent,
+  };
+}
+
+export interface PreferenceChoiceOption {
+  id: string;
+  label: string;
+  description: string;
+  argsPatch: Record<string, any>;
+}
+
+export function detectPreferenceAmbiguityFork({
+  toolName = '',
+  args = {},
+  meta = {},
+}: {
+  toolName?: string;
+  args?: any;
+  meta?: any;
+} = {}): {
+  ambiguous: boolean;
+  kind: string;
+  question: string;
+  detail: string;
+  options: PreferenceChoiceOption[];
+} {
+  const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+  if (safeArgs.preferenceResolved === true || safeArgs.selectedChoiceId || meta?.preferenceResolved === true) {
+    return { ambiguous: false, kind: '', question: '', detail: '', options: [] };
+  }
+
+  const cleanTool = String(toolName || '').trim();
+
+  // 1. Explicit agent-provided choiceOptions / preferenceOptions / candidateChoices
+  const explicitRaw = safeArgs.choiceOptions || safeArgs.preferenceOptions || safeArgs.candidateChoices || meta?.choiceOptions;
+  if (Array.isArray(explicitRaw) && explicitRaw.length >= 2) {
+    const options: PreferenceChoiceOption[] = explicitRaw.slice(0, 4).map((opt: any, idx: number) => {
+      if (typeof opt === 'string') {
+        return {
+          id: `choice_${idx + 1}`,
+          label: opt.trim().slice(0, 48),
+          description: '',
+          argsPatch: { selectedChoice: opt.trim(), preferenceResolved: true },
+        };
+      }
+      const id = String(opt?.id || `choice_${idx + 1}`).trim().slice(0, 48);
+      const label = String(opt?.label || opt?.title || opt?.value || id).trim().slice(0, 48);
+      const description = String(opt?.description || opt?.detail || '').trim().slice(0, 140);
+      const argsPatch = opt?.argsPatch && typeof opt.argsPatch === 'object' && !Array.isArray(opt.argsPatch)
+        ? { ...opt.argsPatch, preferenceResolved: true }
+        : { selectedChoice: label, preferenceResolved: true };
+      return { id, label, description, argsPatch };
+    }).filter(o => Boolean(o.label));
+    if (options.length >= 2) {
+      return {
+        ambiguous: true,
+        kind: String(safeArgs.preferenceKind || 'explicit_choice'),
+        question: String(safeArgs.choiceQuestion || meta?.choiceQuestion || `Choose preferred option for "${cleanTool}":`).slice(0, 180),
+        detail: String(safeArgs.choiceDetail || 'Multiple valid options exist—pick one to continue.').slice(0, 260),
+        options,
+      };
+    }
+  }
+
+  // 2. Plausible recipient fork (e.g., two contacts matched "Alex")
+  const candidateRecipients = safeArgs.candidateRecipients || safeArgs.ambiguousRecipients;
+  if (Array.isArray(candidateRecipients) && candidateRecipients.length >= 2) {
+    const options: PreferenceChoiceOption[] = candidateRecipients.slice(0, 4).map((rec: any, idx: number) => {
+      const email = typeof rec === 'string' ? rec.trim() : String(rec?.email || rec?.address || '').trim();
+      const name = typeof rec === 'string' ? email : String(rec?.name || rec?.label || email).trim();
+      return {
+        id: `rcpt_${idx + 1}`,
+        label: (name || email).slice(0, 48),
+        description: email && name && email !== name ? email.slice(0, 120) : '',
+        argsPatch: {
+          to: email || name,
+          candidateRecipients: undefined,
+          ambiguousRecipients: undefined,
+          preferenceResolved: true,
+        },
+      };
+    }).filter(o => Boolean(o.argsPatch.to));
+    if (options.length >= 2) {
+      return {
+        ambiguous: true,
+        kind: 'recipient_fork',
+        question: `Select recipient for "${cleanTool}" (${String(safeArgs.subject || 'message').slice(0, 48)}):`,
+        detail: `Multiple matching recipients found: ${options.map(o => o.description || o.label).join(', ')}`.slice(0, 260),
+        options,
+      };
+    }
+  }
+
+  // 3. Conflicting calendar slot choices
+  const candidateSlots = safeArgs.candidateSlots || safeArgs.conflictingSlots;
+  if (Array.isArray(candidateSlots) && candidateSlots.length >= 2) {
+    const options: PreferenceChoiceOption[] = candidateSlots.slice(0, 4).map((slot: any, idx: number) => {
+      const start = String(slot?.start || slot?.startTime || '').trim();
+      const end = String(slot?.end || slot?.endTime || '').trim();
+      const label = String(slot?.label || (start ? `${start}${end ? ` - ${end}` : ''}` : `Slot ${idx + 1}`)).trim().slice(0, 48);
+      return {
+        id: `slot_${idx + 1}`,
+        label,
+        description: String(slot?.note || slot?.conflictNote || '').trim().slice(0, 120),
+        argsPatch: {
+          ...(start ? { start } : {}),
+          ...(end ? { end } : {}),
+          candidateSlots: undefined,
+          conflictingSlots: undefined,
+          preferenceResolved: true,
+        },
+      };
+    });
+    return {
+      ambiguous: true,
+      kind: 'calendar_slot_fork',
+      question: `Choose time slot for "${String(safeArgs.summary || safeArgs.title || 'event').slice(0, 56)}":`,
+      detail: 'Calendar conflict or multiple open slots detected—tap a slot to schedule.',
+      options,
+    };
+  }
+
+  // 4. Tone or format choices
+  const styleChoices = safeArgs.toneOptions || safeArgs.formatOptions;
+  const isFormat = Array.isArray(safeArgs.formatOptions);
+  if (Array.isArray(styleChoices) && styleChoices.length >= 2) {
+    const options: PreferenceChoiceOption[] = styleChoices.slice(0, 4).map((val: any, idx: number) => {
+      const text = typeof val === 'string' ? val.trim() : String(val?.label || val?.value || `Option ${idx + 1}`).trim();
+      return {
+        id: `${isFormat ? 'fmt' : 'tone'}_${idx + 1}`,
+        label: text.slice(0, 48),
+        description: typeof val === 'object' ? String(val?.description || '').slice(0, 120) : '',
+        argsPatch: {
+          [isFormat ? 'format' : 'tone']: text,
+          toneOptions: undefined,
+          formatOptions: undefined,
+          preferenceResolved: true,
+        },
+      };
+    });
+    return {
+      ambiguous: true,
+      kind: isFormat ? 'format_choice' : 'tone_choice',
+      question: `Select preferred ${isFormat ? 'format' : 'tone'} for "${cleanTool}":`,
+      detail: 'Pick your preferred style before committing.',
+      options,
+    };
+  }
+
+  return { ambiguous: false, kind: '', question: '', detail: '', options: [] };
+}
+
+export function resolvePreferenceChoiceSelection({
+  body = {},
+  pendingAction = {},
+  pendingArgs = {},
+}: {
+  body?: any;
+  pendingAction?: any;
+  pendingArgs?: any;
+} = {}) {
+  const options: PreferenceChoiceOption[] = Array.isArray(pendingAction?.choiceOptions)
+    ? pendingAction.choiceOptions
+    : [];
+  const rawAction = String(body?.pushAction || body?.action || '').trim();
+  const actionChoiceId = rawAction.startsWith('choice:') ? rawAction.slice('choice:'.length).trim() : '';
+  const selectedId = String(body?.selectedChoiceId || actionChoiceId || '').trim();
+  const choiceIdx = Number.isInteger(body?.choiceIndex) ? Number(body.choiceIndex) : -1;
+
+  let selectedOption: PreferenceChoiceOption | null = null;
+  if (selectedId && options.length > 0) {
+    selectedOption = options.find(o => o.id === selectedId || o.label === selectedId) || null;
+  } else if (choiceIdx >= 0 && choiceIdx < options.length) {
+    selectedOption = options[choiceIdx] || null;
+  }
+
+  const baseArgs = pendingArgs && typeof pendingArgs === 'object' && !Array.isArray(pendingArgs)
+    ? { ...pendingArgs }
+    : {};
+  const bodyArgs = body?.args && typeof body.args === 'object' && !Array.isArray(body.args)
+    ? { ...body.args }
+    : null;
+
+  if (!selectedOption) {
+    return {
+      choiceApplied: false,
+      selectedOption: null,
+      resolvedArgs: bodyArgs || baseArgs,
+    };
+  }
+
+  const allowEditedBase = Boolean(body?.confirmEditedArgs === true && bodyArgs);
+  const merged: Record<string, any> = {
+    ...(allowEditedBase ? bodyArgs : baseArgs),
+    ...(selectedOption.argsPatch || {}),
+    selectedChoiceId: selectedOption.id,
+    preferenceResolved: true,
+  };
+  for (const [k, v] of Object.entries(merged)) {
+    if (v === undefined) delete merged[k];
+  }
+
+  return {
+    choiceApplied: true,
+    selectedOption,
+    resolvedArgs: merged,
+  };
+}
+
 /**
  * Shared verification gate for POST /jobs/:jobId/resolve-tool across Express & Worker.
  */
 export async function validateAndAuthorizeToolApprovalCore({
   jobId = '',
+  runId = '',
   expectedApprovalId = '',
   body = {},
+  pendingAction = null,
   pendingArgs = {},
   pendingToolName = '',
   pendingArgDigestSha256 = '',
+  pendingPreviewReceipt = null,
+  pendingExternalStateEpoch = '',
+  currentExternalStateEpoch = '',
+  isReadOnlyAction = false,
   requiresPasskey = false,
   requiresEndorsement = false,
   requiresDeclassification = false,
@@ -388,53 +690,18 @@ export async function validateAndAuthorizeToolApprovalCore({
     }
   }
 
-  let submittedArgDigestSha256 = '';
-  if (body?.approved) {
-    const editedArgs =
-      body.args && typeof body.args === 'object' && !Array.isArray(body.args)
-        ? body.args
-        : (pendingArgs || {});
+  const choiceRes = resolvePreferenceChoiceSelection({
+    body,
+    pendingAction: pendingAction || {},
+    pendingArgs,
+  });
 
+  let submittedArgDigestSha256 = '';
+  let resolvedEditedArgs = choiceRes.resolvedArgs;
+  if (body?.approved) {
+    const editedArgs = resolvedEditedArgs;
     if (pendingToolName) {
       submittedArgDigestSha256 = await computeArgDigestSha256Async(pendingToolName, editedArgs);
-      const lockedDigest =
-        String(pendingArgDigestSha256 || '').trim() ||
-        (await computeArgDigestSha256Async(pendingToolName, pendingArgs || {}));
-      const claimedDigest = String(body?.argDigestSha256 || '').trim();
-
-      if (claimedDigest && claimedDigest !== submittedArgDigestSha256) {
-        return {
-          ok: false,
-          status: 409,
-          body: {
-            error: 'Argument integrity check failed: submitted arguments do not match claimed SHA-256 digest.',
-            code: 'arg_digest_mismatch',
-            expectedArgDigestSha256: submittedArgDigestSha256,
-          },
-        };
-      }
-
-      if (lockedDigest && submittedArgDigestSha256 !== lockedDigest && !claimedDigest && body?.confirmEditedArgs !== true) {
-        return {
-          ok: false,
-          status: 409,
-          body: {
-            error: 'Argument tamper detected: modified arguments must be reviewed and re-hashed before approval.',
-            code: 'arg_tamper_detected',
-            lockedArgDigestSha256: lockedDigest,
-            submittedArgDigestSha256,
-          },
-        };
-      }
-    }
-
-    const resumeDlp = inspectOutboundPayloadDlp(pendingToolName, editedArgs);
-    if (resumeDlp.blocked) {
-      return {
-        ok: false,
-        status: 400,
-        body: { error: resumeDlp.blockReason, blockedByDlp: true, dlpTier: resumeDlp.tier },
-      };
     }
 
     if (effectiveRequiresPasskey) {
@@ -488,6 +755,173 @@ export async function validateAndAuthorizeToolApprovalCore({
         };
       }
     }
+
+    // ACRFence: verify workspace/external read epoch has not drifted across pause boundary
+    const effectivePendingEpoch = String(
+      pendingExternalStateEpoch || pendingAction?.externalStateEpoch || pendingPreviewReceipt?.externalStateEpoch || ''
+    ).trim();
+    const freshness = verifyApprovalStateFreshness({
+      pendingEpoch: effectivePendingEpoch,
+      currentEpoch: currentExternalStateEpoch,
+      isReadOnly: Boolean(isReadOnlyAction),
+      confirmStaleState: Boolean(body?.confirmStaleState === true),
+    });
+    if (!freshness.fresh) {
+      return {
+        ok: false,
+        status: freshness.status,
+        body: {
+          error: freshness.reason,
+          code: freshness.code,
+          pendingExternalStateEpoch: freshness.pendingEpoch,
+          currentExternalStateEpoch: freshness.currentEpoch,
+        },
+      };
+    }
+
+    if (pendingToolName) {
+      const lockedDigest =
+        String(pendingArgDigestSha256 || '').trim() ||
+        (await computeArgDigestSha256Async(pendingToolName, pendingArgs || {}));
+      const claimedDigest = String(body?.argDigestSha256 || '').trim();
+
+      if (claimedDigest && claimedDigest !== submittedArgDigestSha256) {
+        return {
+          ok: false,
+          status: 409,
+          body: {
+            error: 'Argument integrity check failed: submitted arguments do not match claimed SHA-256 digest.',
+            code: 'arg_digest_mismatch',
+            expectedArgDigestSha256: submittedArgDigestSha256,
+          },
+        };
+      }
+
+      if (
+        lockedDigest &&
+        submittedArgDigestSha256 !== lockedDigest &&
+        !claimedDigest &&
+        body?.confirmEditedArgs !== true &&
+        !choiceRes.choiceApplied
+      ) {
+        return {
+          ok: false,
+          status: 409,
+          body: {
+            error: 'Argument tamper detected: modified arguments must be reviewed and re-hashed before approval.',
+            code: 'arg_tamper_detected',
+            lockedArgDigestSha256: lockedDigest,
+            submittedArgDigestSha256,
+          },
+        };
+      }
+    }
+
+    // SecureClaw unified PREVIEW -> COMMIT receipt check when a preview receipt is attached
+    const effectiveReceipt = pendingPreviewReceipt || pendingAction?.previewReceipt || null;
+    let committedPreviewReceipt: any = effectiveReceipt;
+    if (effectiveReceipt) {
+      const rcptCheck = await verifyMutatingToolCommitReceipt({
+        receipt: effectiveReceipt,
+        jobId,
+        runId: String(runId || pendingAction?.runId || effectiveReceipt?.runId || ''),
+        approvalId: cleanExpectedId || incomingApprovalId,
+        toolName: pendingToolName,
+        args: choiceRes.choiceApplied ? pendingArgs : editedArgs,
+        submittedArgDigestSha256: choiceRes.choiceApplied ? '' : submittedArgDigestSha256,
+        submittedCommitDigest: String(body?.commitDigestSha256 || ''),
+        externalStateEpoch: Boolean(body?.confirmStaleState) ? '' : String(currentExternalStateEpoch || ''),
+        allowEditedArgs: Boolean(body?.confirmEditedArgs === true),
+      });
+      if (!rcptCheck.ok) {
+        return {
+          ok: false,
+          status: rcptCheck.status || 409,
+          body: {
+            error: rcptCheck.reason || 'Preview-to-commit receipt verification failed.',
+            code: rcptCheck.code || 'receipt_verification_failed',
+            receiptId: effectiveReceipt.receiptId || '',
+          },
+        };
+      }
+      if (
+        choiceRes.choiceApplied ||
+        (body?.confirmEditedArgs === true &&
+          submittedArgDigestSha256 &&
+          submittedArgDigestSha256 !== effectiveReceipt.argDigestSha256)
+      ) {
+        committedPreviewReceipt = await buildMutatingToolPreviewReceipt({
+          receiptId: effectiveReceipt.receiptId ? `${effectiveReceipt.receiptId}_resolved` : '',
+          jobId,
+          runId: String(runId || pendingAction?.runId || effectiveReceipt?.runId || ''),
+          approvalId: cleanExpectedId || incomingApprovalId,
+          toolName: pendingToolName,
+          rawToolName: pendingAction?.rawToolName || pendingToolName,
+          args: editedArgs,
+          policy: {
+            argDigestSha256: submittedArgDigestSha256,
+            approvalBindingDigestSha256: effectiveReceipt.approvalBindingDigestSha256 || '',
+            effectClasses: effectiveReceipt.effectClasses || ['external_mutation'],
+            primaryRisk: effectiveReceipt.primaryRisk || 'medium',
+            requiresPasskey: effectiveRequiresPasskey || Boolean(effectiveReceipt.requiresPasskey),
+            hardBlocked: Boolean(effectiveReceipt.hardBlocked),
+            tainted: Boolean(effectiveReceipt.verdicts?.camel?.tainted),
+            ifcDecision: effectiveReceipt.verdicts?.fides?.decision || 'allow',
+            requiresEndorsement: Boolean(effectiveReceipt.verdicts?.fides?.requiresEndorsement),
+            requiresDeclassification: Boolean(effectiveReceipt.verdicts?.fides?.requiresDeclassification),
+            progentVerdict: effectiveReceipt.verdicts?.progent,
+            progentReauth: Boolean(pendingAction?.progentReauth),
+            progentViolation: effectiveReceipt.verdicts?.progent?.violationKind || '',
+            progentPolicyDigest: effectiveReceipt.verdicts?.progent?.policyDigest || '',
+          },
+          capabilityFlow: effectiveReceipt.verdicts?.camel
+            ? {
+                hasCapabilityVars: Boolean(effectiveReceipt.verdicts.camel.hasHandles),
+                tainted: Boolean(effectiveReceipt.verdicts.camel.tainted),
+                handles: effectiveReceipt.verdicts.camel.handles || [],
+              }
+            : null,
+          dlp: effectiveReceipt.verdicts?.dlp || null,
+          finGuard: effectiveReceipt.verdicts?.financial
+            ? {
+                decision: effectiveReceipt.verdicts.financial.decision,
+                paymentIntent: {
+                  amountCents: effectiveReceipt.verdicts.financial.amountCents,
+                  currency: effectiveReceipt.verdicts.financial.currency,
+                  merchantOrigin: effectiveReceipt.verdicts.financial.merchantOrigin,
+                },
+              }
+            : null,
+          libosAdmission: effectiveReceipt.verdicts?.libos || null,
+          standingEligible: Boolean(effectiveReceipt.verdicts?.standing?.eligible),
+          externalStateEpoch: String(currentExternalStateEpoch || effectiveReceipt.externalStateEpoch || ''),
+        });
+      }
+    }
+
+    const resumeDlp = inspectOutboundPayloadDlp(pendingToolName, editedArgs);
+    if (resumeDlp.blocked) {
+      return {
+        ok: false,
+        status: 400,
+        body: { error: resumeDlp.blockReason, blockedByDlp: true, dlpTier: resumeDlp.tier },
+      };
+    }
+
+    return {
+      ok: true,
+      approvalId: cleanExpectedId || incomingApprovalId,
+      approved: true,
+      verifiedByPushToken: Boolean(cleanToken),
+      submittedArgDigestSha256,
+      resolvedArgs: resolvedEditedArgs,
+      selectedChoice: choiceRes.selectedOption,
+      choiceApplied: choiceRes.choiceApplied,
+      committedPreviewReceipt: committedPreviewReceipt || null,
+      committedDigestSha256: String(committedPreviewReceipt?.commitDigestSha256 || body?.commitDigestSha256 || ''),
+      requiresEndorsement: Boolean(requiresEndorsement),
+      requiresDeclassification: Boolean(requiresDeclassification),
+    };
   }
 
   return {
@@ -496,6 +930,11 @@ export async function validateAndAuthorizeToolApprovalCore({
     approved: Boolean(body?.approved),
     verifiedByPushToken: Boolean(cleanToken),
     submittedArgDigestSha256,
+    resolvedArgs: resolvedEditedArgs,
+    selectedChoice: choiceRes.selectedOption,
+    choiceApplied: choiceRes.choiceApplied,
+    committedPreviewReceipt: null,
+    committedDigestSha256: '',
     requiresEndorsement: Boolean(requiresEndorsement),
     requiresDeclassification: Boolean(requiresDeclassification),
   };
@@ -519,11 +958,21 @@ export function buildApprovalResolvedEvent({
 }
 
 export function buildWorkerWaitClarification({ pendingAction = {}, targetNodeId = '' }: any = {}) {
+  const choiceOptions: PreferenceChoiceOption[] = Array.isArray(pendingAction?.choiceOptions)
+    ? pendingAction.choiceOptions
+    : [];
+  const isPreference = pendingAction?.kind === 'preference_choice' || choiceOptions.length >= 2;
+  const options = isPreference
+    ? [...choiceOptions.map(o => o.label), 'Deny']
+    : ['Approve & Run', 'Deny'];
   return {
-    kind: 'mcp_write_approval',
-    question: `Approve external write action "${pendingAction.rawToolName}" on ${pendingAction.serverName}?`,
+    kind: isPreference ? 'preference_choice' : 'mcp_write_approval',
+    question: isPreference && (pendingAction?.choiceQuestion || pendingAction?.question)
+      ? String(pendingAction.choiceQuestion || pendingAction.question)
+      : `Approve external write action "${pendingAction.rawToolName}" on ${pendingAction.serverName}?`,
     detail: pendingAction.summary || 'Review arguments before running this external write tool.',
-    options: ['Approve & Run', 'Deny'],
+    options,
+    ...(choiceOptions.length > 0 ? { choiceOptions } : {}),
     modelNodeId: targetNodeId || '',
     resolvedAnswer: '',
     pendingToolAction: pendingAction,
@@ -539,17 +988,22 @@ export function buildApprovalNotificationPayload({
   resolveUrl = '',
 }: any = {}) {
   const toolLabel = pendingAction.rawToolName || pendingAction.toolName || '';
+  const choiceOptions = Array.isArray(pendingAction?.choiceOptions) ? pendingAction.choiceOptions : [];
+  const isPreference = pendingAction?.kind === 'preference_choice' || choiceOptions.length >= 2;
   return {
-    kind: 'worker_waiting',
+    kind: isPreference ? 'preference_choice' : 'worker_waiting',
     threadId,
-    title: toolLabel ? `Approval Required: ${toolLabel}` : 'Approval Needed',
-    body: pendingAction.summary || approval?.question || 'External write tool waiting for confirmation.',
+    title: isPreference
+      ? (pendingAction.choiceQuestion || `Choice Needed: ${toolLabel || 'Action'}`).slice(0, 140)
+      : (toolLabel ? `Approval Required: ${toolLabel}` : 'Approval Needed'),
+    body: pendingAction.previewReceipt?.diffSummary || pendingAction.summary || approval?.question || 'External write tool waiting for confirmation.',
     extraPush: {
       jobId,
       approvalId: pendingAction.approvalId || '',
       runId,
       toolName: toolLabel,
-      summary: pendingAction.summary || approval?.question || '',
+      summary: pendingAction.previewReceipt?.diffSummary || pendingAction.summary || approval?.question || '',
+      ...(choiceOptions.length > 0 ? { choiceOptions } : {}),
       pendingToolAction: pendingAction,
       approval,
       resolveUrl,

@@ -49,7 +49,12 @@ import {
   classifyToolCapabilities,
   evaluateStructuralApprovalPolicy,
   evaluateWorkspaceScriptAndExecGate,
+  buildMutatingToolPreviewReceipt,
 } from '../../../web/lib/structural-policy-core.mjs';
+import {
+  computeExternalStateEpoch,
+  detectPreferenceAmbiguityFork,
+} from '../../../web/lib/agent-runtime-core.mjs';
 import { buildHttpFallbackApprovalRequest } from '../../../web/lib/browser-stream-core.mjs';
 import {
   buildWebCredentialApprovalRequest,
@@ -524,6 +529,27 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
     };
   };
 
+  const computeLiveExternalEpoch = (wsId: string, toolCtx: any = {}) => {
+    const localEdge = deps.getLocalEdge();
+    const serverSandbox = deps.getServerSandbox();
+    const wsCtx = localEdge?.getWorkspaceContext?.(wsId) || localEdge || null;
+    const workspaceTaint = serverSandbox?.getWorkspaceTaintStatus?.(wsId) || null;
+    const taintDigest = workspaceTaint?.workspaceTainted
+      ? String(workspaceTaint?.digest || workspaceTaint?.taintDigest || (workspaceTaint?.reasons || []).join('|') || 'tainted')
+      : 'clean';
+    let scheduleUpdatedAt = '';
+    try {
+      scheduleUpdatedAt = wsCtx?.getMeta?.('updatedAt', '') || wsCtx?.getMeta?.('scheduleDigestUpdatedAt', '') || '';
+    } catch {}
+    return computeExternalStateEpoch({
+      wsRevision: wsCtx?.getRevision?.() ?? 0,
+      kgSnapshotSeq: wsCtx?.kgStore?.getSnapshotSeq?.() ?? 0,
+      taintDigest,
+      scheduleUpdatedAt,
+      ifcEventCount: Array.isArray(toolCtx?.ifcState?.events) ? toolCtx.ifcState.events.length : 0,
+    });
+  };
+
   const enrichApprovalWithStructuralPolicy = async (
     approval: any,
     toolName: string,
@@ -577,27 +603,77 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
       if (prev?.ok) resolvedPreviewArgs = prev.previewArgs;
     }
     const libosAdmission = meta?.libosAdmission || pol.libosAdmission || null;
+    const dlpMeta = meta?.dlp || null;
+    const finGuard = meta?.finGuard || null;
+    const isFinPasskeyHitl = finGuard?.decision === 'require_scoped_passkey_hitl';
     const requiresLibosEndorsement = Boolean(pol.requiresEndorsement || libosAdmission?.requiresEndorsement);
     const requiresIfcGate = Boolean(pol.requiresEndorsement || pol.requiresDeclassification || requiresLibosEndorsement);
-    const requiresProgentReauth = Boolean(pa.progentReauth || pol.progentReauth);
+    const requiresProgentReauth = Boolean(pa.progentReauth || pol.progentReauth || (meta?.progentVerdict && !meta.progentVerdict.allowed && meta.progentVerdict.decision === 'require_reauth'));
+    const requiresPasskey = Boolean(
+      pol.requiresPasskey ||
+      pa.requiresPasskey ||
+      requiresProgentReauth ||
+      libosAdmission?.requiresPasskey ||
+      isFinPasskeyHitl
+    );
+    const effectivePolicyForReceipt = {
+      ...pol,
+      requiresPasskey,
+      ...(meta?.progentVerdict && !pol.progentVerdict ? { progentVerdict: meta.progentVerdict } : {}),
+    };
     const requiresInput = Boolean(
       approval.requiresInput ||
       pa.requiresInput ||
       pol.hardBlocked ||
       pol.tainted ||
-      pol.requiresPasskey ||
+      requiresPasskey ||
       requiresIfcGate ||
       requiresProgentReauth ||
       capabilityFlow?.requireHitl ||
+      dlpMeta?.requiresConsent ||
       pa.dlpWarning ||
-      pa.kind === 'credential_injection'
+      pa.kind === 'credential_injection' ||
+      isFinPasskeyHitl
     );
+    const standingEligible = Boolean(
+      pa.promotionEligible !== false &&
+      meta?.standing?.promotionEligible !== false &&
+      !meta?.standing?.hardBlocked &&
+      !pol.hardBlocked &&
+      !pol.tainted &&
+      !requiresPasskey &&
+      !requiresIfcGate &&
+      !requiresProgentReauth &&
+      !capabilityFlow?.hasCapabilityVars &&
+      !dlpMeta?.requiresConsent &&
+      !meta?.safeMcp?.requireHitl
+    );
+    const externalStateEpoch = String(meta?.externalStateEpoch || computeLiveExternalEpoch(wsId, toolCtx));
+    const previewReceipt = await buildMutatingToolPreviewReceipt({
+      jobId: mergedMeta.jobId,
+      runId: mergedMeta.runId,
+      approvalId: mergedMeta.approvalId,
+      toolName,
+      rawToolName: meta?.rawToolName || pa.rawToolName || toolName,
+      args: args && typeof args === 'object' ? args : {},
+      resolvedPreviewArgs,
+      policy: effectivePolicyForReceipt,
+      capabilityFlow,
+      dlp: dlpMeta,
+      finGuard,
+      libosAdmission,
+      standingEligible,
+      externalStateEpoch,
+    });
     let detail = approval.detail || '';
+    if (isFinPasskeyHitl && finGuard?.paymentIntent && !/Scoped Payment Intent/i.test(detail)) {
+      detail = `[Scoped Payment Intent · ${finGuard.paymentIntent.currency} ${(finGuard.paymentIntent.amountCents / 100).toFixed(2)} @ ${finGuard.paymentIntent.merchantOrigin}] · ${detail}`.slice(0, 360);
+    }
     if (libosAdmission && !libosAdmission.allowed && libosAdmission.reason) {
       detail = `[Agent libOS · ${libosAdmission.reason}] · ${detail}`.slice(0, 360);
     }
     if (requiresProgentReauth) {
-      const pReason = pol.progentVerdict?.reason || pa.progentReason || pol.progentViolation || '';
+      const pReason = pol.progentVerdict?.reason || meta?.progentVerdict?.reason || pa.progentReason || pol.progentViolation || '';
       detail = `[Progent Privilege Re-Auth Required${pReason ? `: ${pReason}` : ''}] · ${detail}`.slice(0, 360);
     }
     if (requiresIfcGate) {
@@ -614,27 +690,36 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
       ...approval,
       detail,
       requiresInput,
+      previewReceipt,
       pendingToolAction: {
         ...pa,
         effectClasses: pol.effectClasses,
         capabilityScope: pol.capabilityScope,
         primaryRisk: pol.primaryRisk,
-        promotionEligible: Boolean(pa.promotionEligible !== false && !pol.hardBlocked && !pol.tainted && !pol.requiresPasskey && !requiresIfcGate && !requiresProgentReauth && !capabilityFlow?.hasCapabilityVars),
+        promotionEligible: standingEligible,
         hardBlocked: Boolean(pa.hardBlocked || pol.hardBlocked),
         hardBlockCategory: pa.hardBlockCategory || pol.hardBlockCategory || '',
         hardBlockCategoryLabel: pa.hardBlockCategoryLabel || pol.hardBlockCategoryLabel || '',
         hardBlockReason: pa.hardBlockReason || pol.hardBlockReason || '',
         tainted: Boolean(pol.tainted),
-        requiresPasskey: Boolean(pol.requiresPasskey || requiresProgentReauth || libosAdmission?.requiresPasskey),
+        requiresPasskey,
+        ...(isFinPasskeyHitl && finGuard?.paymentIntent
+          ? {
+              paymentIntent: finGuard.paymentIntent,
+              paymentIntentDigestSha256: finGuard.paymentIntentDigestSha256 || '',
+            }
+          : {}),
         progentReauth: requiresProgentReauth,
-        progentViolation: pa.progentViolation || pol.progentViolation || '',
+        progentViolation: pa.progentViolation || pol.progentViolation || meta?.progentVerdict?.violationKind || '',
         progentPolicyDigest: pa.progentPolicyDigest || pol.progentPolicyDigest || '',
-        progentMatchedRule: pa.progentMatchedRule || pol.progentVerdict?.matchedRule || '',
+        progentMatchedRule: pa.progentMatchedRule || pol.progentVerdict?.matchedRule || meta?.progentVerdict?.matchedRule || '',
         requiresStrictReview: Boolean(pol.requiresStrictReview),
         networkPolicy: pol.networkPolicy,
         argDigestSha256: pol.argDigestSha256,
         approvalBindingDigestSha256: pol.approvalBindingDigestSha256,
         workspaceTaintDigest: pol.workspaceTaintDigest,
+        externalStateEpoch,
+        previewReceipt,
         ifcLabel: pol.ifcLabel || null,
         ifcInputLabel: pol.ifcInputLabel || null,
         ifcSinkPolicy: pol.ifcSinkPolicy || null,
@@ -689,6 +774,60 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
       });
     }
     return standing;
+  };
+
+  const evaluateUnifiedStandingAndCapGate = async ({
+    toolName = '',
+    args = {},
+    toolCtx = {} as any,
+    accessLevel = 'write',
+    rawToolName = '',
+    description = '',
+    connectorId = '',
+    workspaceSlot = '',
+    capabilityFlow = null as any,
+    dlp = null as any,
+    safeMcp = null as any,
+    finGuard = null as any,
+    gate = null as any,
+    effectiveTurnTainted = false,
+    workspaceTainted = false,
+    skipStandingEval = false,
+  }: any = {}) => {
+    const standing = skipStandingEval
+      ? null
+      : await evaluateToolStandingRule(toolName, args, toolCtx, {
+          connectorId,
+          workspaceSlot,
+          meta: { rawToolName: rawToolName || toolName, description },
+        });
+    const capCheck = classifyToolCapabilities(toolName, args, {
+      accessLevel,
+      rawToolName: rawToolName || toolName,
+      description,
+      tainted: effectiveTurnTainted,
+      taintedReasons: toolCtx?.taintedReasons || [],
+      workspaceTainted,
+      taintedFileExecution: Boolean(gate?.taintedFileExecution),
+      capabilityFlow,
+      ifcState: toolCtx?.ifcState || null,
+    });
+    const autoApproveAllowed = Boolean(
+      standing &&
+      standing.decision === 'auto_approve' &&
+      !capabilityFlow?.bypassStandingRule &&
+      !dlp?.requiresConsent &&
+      !safeMcp?.requireHitl &&
+      !gate?.requireHitl &&
+      !capabilityFlow?.requireHitl &&
+      !capCheck.requiresStrictReview &&
+      !capCheck.requiresPasskey &&
+      !capCheck.requiresEndorsement &&
+      !capCheck.requiresDeclassification &&
+      !finGuard?.requiresPasskey &&
+      finGuard?.decision !== 'require_scoped_passkey_hitl'
+    );
+    return { standing, capCheck, autoApproveAllowed };
   };
 
   const checkToolRequiresApproval = async (fc: any, mcpBundle: any, toolCtx: any) => {
@@ -839,6 +978,10 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           rawToolName: mcpEntry?.tool?.name || fc?.name || '',
           connectorUrl: mcpEntry?.connector?.url || '',
           capabilityFlow,
+          dlp,
+          finGuard,
+          progentVerdict,
+          safeMcp,
         },
         toolCtx
       );
@@ -888,23 +1031,97 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         layerLabel: label,
       };
     }
+    const prefFork = detectPreferenceAmbiguityFork({
+      toolName: fc?.name || '',
+      args: fc?.args || {},
+      meta: { rawToolName: mcpEntry?.tool?.name || fc?.name || '' },
+    });
+    if (prefFork.ambiguous) {
+      const baseServerId = mcpEntry?.connector?.id || (isWorkspaceWriteTool(fc?.name) ? 'workspace' : 'preference-clarification');
+      const baseServerName = mcpEntry?.connector?.name || (isWorkspaceWriteTool(fc?.name) ? 'Google Workspace' : 'Preference Clarification');
+      const rawPrefApproval: any = buildMcpWriteApprovalRequest({
+        callId,
+        serverId: baseServerId,
+        serverName: baseServerName,
+        toolName: fc?.name || '',
+        rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+        args: fc?.args || {},
+        inputSchema: mcpEntry?.tool?.inputSchema || null,
+        runtime: 'express',
+      });
+      rawPrefApproval.kind = 'preference_choice';
+      rawPrefApproval.question = prefFork.question;
+      rawPrefApproval.detail = prefFork.detail;
+      rawPrefApproval.options = [...prefFork.options.map((o: any) => o.label), 'Deny'];
+      rawPrefApproval.choiceOptions = prefFork.options;
+      rawPrefApproval.requiresInput = false;
+      rawPrefApproval.pendingToolAction = {
+        ...rawPrefApproval.pendingToolAction,
+        kind: 'preference_choice',
+        preferenceKind: prefFork.kind,
+        choiceQuestion: prefFork.question,
+        choiceOptions: prefFork.options,
+        summary: prefFork.detail.slice(0, 220),
+        requiresInput: false,
+      };
+      const approval = await enrichApprovalWithStructuralPolicy(
+        attachDlpConsentToApproval(rawPrefApproval, dlp),
+        fc?.name || '',
+        fc?.args || {},
+        {
+          accessLevel: accessLevelForFlow,
+          rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+          description: mcpEntry?.tool?.description || '',
+          connectorUrl: mcpEntry?.connector?.url || '',
+          capabilityFlow,
+          dlp,
+          finGuard,
+          progentVerdict,
+          safeMcp,
+        },
+        toolCtx
+      );
+      const prefCategory = mcpEntry
+        ? 'mcp'
+        : isWorkspaceWriteTool(fc?.name)
+        ? 'workspace'
+        : isWebInteractiveTool(fc?.name)
+        ? 'browser'
+        : 'preference_choice';
+      return {
+        requiresApproval: true,
+        callId,
+        approval,
+        eventSummary: prefFork.question.slice(0, 120),
+        layerLabel: 'Morae · Preference Choice',
+        pendingCallMeta: {
+          callId,
+          fc,
+          category: prefCategory,
+          serverId: baseServerId,
+          serverName: baseServerName,
+          rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+        },
+      };
+    }
     const wsCtx = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
     if (mcpEntry && mcpEntry.accessLevel === 'write') {
-      const standing = await evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
-        connectorId: mcpEntry.connector.id,
-        meta: { rawToolName: mcpEntry.tool.name, description: mcpEntry.tool.description || '' },
-      });
-      const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
+      const { standing, autoApproveAllowed } = await evaluateUnifiedStandingAndCapGate({
+        toolName: fc.name,
+        args: fc.args || {},
+        toolCtx,
         accessLevel: 'write',
         rawToolName: mcpEntry.tool.name,
         description: mcpEntry.tool.description || '',
-        tainted: effectiveTurnTainted,
-        taintedReasons: toolCtx?.taintedReasons || [],
-        workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+        connectorId: mcpEntry.connector.id,
         capabilityFlow,
-        ifcState: toolCtx?.ifcState || null,
+        dlp,
+        safeMcp,
+        finGuard,
+        effectiveTurnTainted,
+        workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
       });
-      if (standing.decision === 'auto_approve' && !capabilityFlow.bypassStandingRule && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey && !capCheck.requiresEndorsement && !capCheck.requiresDeclassification && !finGuard?.requiresPasskey) {
+      if (autoApproveAllowed) {
         await wsCtx?.recordStandingRuleDecision?.({
           decision: 'auto_approved',
           ruleId: standing.matchedRule.id,
@@ -945,18 +1162,20 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         ),
         fc.name,
         fc.args || {},
-        { accessLevel: 'write', rawToolName: mcpEntry.tool.name, description: mcpEntry.tool.description || '', capabilityFlow },
+        {
+          accessLevel: 'write',
+          rawToolName: mcpEntry.tool.name,
+          description: mcpEntry.tool.description || '',
+          connectorUrl: mcpEntry.connector.url || '',
+          capabilityFlow,
+          dlp,
+          finGuard,
+          standing,
+          safeMcp,
+          progentVerdict,
+        },
         toolCtx
       );
-      if (finGuard?.decision === 'require_scoped_passkey_hitl' && approval?.pendingToolAction) {
-        approval.requiresInput = true;
-        approval.detail = `[Scoped Payment Intent · ${finGuard.paymentIntent.currency} ${(finGuard.paymentIntent.amountCents / 100).toFixed(2)} @ ${finGuard.paymentIntent.merchantOrigin}] · ${approval.detail || ''}`.slice(0, 360);
-        approval.pendingToolAction.paymentIntent = finGuard.paymentIntent;
-        approval.pendingToolAction.paymentIntentDigestSha256 = finGuard.paymentIntentDigestSha256;
-        approval.pendingToolAction.requiresPasskey = true;
-        approval.pendingToolAction.requiresInput = true;
-        approval.pendingToolAction.promotionEligible = false;
-      }
       return {
         requiresApproval: true,
         callId,
@@ -982,19 +1201,21 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         runtime: 'express',
         slotDefs: toolCtx?.activePack?.workspaceSlots || null,
       });
-      const standing = await evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
-        workspaceSlot: rawApproval?.pendingToolAction?.slot || '',
-        meta: { rawToolName: fc.name },
-      });
-      const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
+      const { standing, autoApproveAllowed } = await evaluateUnifiedStandingAndCapGate({
+        toolName: fc.name,
+        args: fc.args || {},
+        toolCtx,
         accessLevel: 'write',
-        tainted: effectiveTurnTainted,
-        taintedReasons: toolCtx?.taintedReasons || [],
-        workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+        rawToolName: fc.name,
+        workspaceSlot: rawApproval?.pendingToolAction?.slot || '',
         capabilityFlow,
-        ifcState: toolCtx?.ifcState || null,
+        dlp,
+        safeMcp,
+        finGuard,
+        effectiveTurnTainted,
+        workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
       });
-      if (standing.decision === 'auto_approve' && !capabilityFlow.bypassStandingRule && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey && !capCheck.requiresEndorsement && !capCheck.requiresDeclassification) {
+      if (autoApproveAllowed) {
         await wsCtx?.recordStandingRuleDecision?.({
           decision: 'auto_approved',
           ruleId: standing.matchedRule.id,
@@ -1023,7 +1244,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         ),
         fc.name,
         fc.args || {},
-        { accessLevel: 'write', capabilityFlow },
+        { accessLevel: 'write', capabilityFlow, dlp, finGuard, standing, safeMcp, progentVerdict },
         toolCtx
       );
       const pa = approval.pendingToolAction;
@@ -1079,7 +1300,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         ),
         fc.name,
         fc.args || {},
-        { accessLevel: 'write', capabilityFlow },
+        { accessLevel: 'write', capabilityFlow, dlp, finGuard, standing, safeMcp, progentVerdict },
         toolCtx
       );
       const pa = approval.pendingToolAction;
@@ -1100,18 +1321,20 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
       };
     }
     if (isWebInteractiveTool(fc?.name)) {
-      const standing = await evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
-        meta: { rawToolName: fc.name },
-      });
-      const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
+      const { standing, autoApproveAllowed } = await evaluateUnifiedStandingAndCapGate({
+        toolName: fc.name,
+        args: fc.args || {},
+        toolCtx,
         accessLevel: 'write',
-        tainted: effectiveTurnTainted,
-        taintedReasons: toolCtx?.taintedReasons || [],
-        workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+        rawToolName: fc.name,
         capabilityFlow,
-        ifcState: toolCtx?.ifcState || null,
+        dlp,
+        safeMcp,
+        finGuard,
+        effectiveTurnTainted,
+        workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
       });
-      if (standing.decision === 'auto_approve' && !capabilityFlow.bypassStandingRule && !dlp.requiresConsent && !safeMcp.requireHitl && !capCheck.requiresStrictReview && !capCheck.requiresPasskey && !capCheck.requiresEndorsement && !capCheck.requiresDeclassification) {
+      if (autoApproveAllowed) {
         await wsCtx?.recordStandingRuleDecision?.({
           decision: 'auto_approved',
           ruleId: standing.matchedRule.id,
@@ -1148,18 +1371,9 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         ),
         fc.name,
         fc.args || {},
-        { accessLevel: 'write', capabilityFlow },
+        { accessLevel: 'write', capabilityFlow, dlp, finGuard, standing, safeMcp, progentVerdict },
         toolCtx
       );
-      if (finGuard?.decision === 'require_scoped_passkey_hitl' && approval?.pendingToolAction) {
-        approval.requiresInput = true;
-        approval.detail = `[Scoped Payment Intent · ${finGuard.paymentIntent.currency} ${(finGuard.paymentIntent.amountCents / 100).toFixed(2)} @ ${finGuard.paymentIntent.merchantOrigin}] · ${approval.detail || ''}`.slice(0, 360);
-        approval.pendingToolAction.paymentIntent = finGuard.paymentIntent;
-        approval.pendingToolAction.paymentIntentDigestSha256 = finGuard.paymentIntentDigestSha256;
-        approval.pendingToolAction.requiresPasskey = true;
-        approval.pendingToolAction.requiresInput = true;
-        approval.pendingToolAction.promotionEligible = false;
-      }
       const pa = approval.pendingToolAction;
       return {
         requiresApproval: true,
@@ -1316,7 +1530,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           attachDlpConsentToApproval(rawApproval, dlp),
           fc.name,
           fc.args || {},
-          { taintedFileExecution: Boolean(gate.taintedFileExecution), capabilityFlow, libosAdmission: gate.libosAdmission || null },
+          { taintedFileExecution: Boolean(gate.taintedFileExecution), capabilityFlow, libosAdmission: gate.libosAdmission || null, dlp, finGuard, safeMcp, progentVerdict },
           toolCtx
         );
         return {
@@ -1367,7 +1581,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         attachDlpConsentToApproval(rawApproval, dlp),
         fc.name,
         cleanArgs,
-        { accessLevel: 'write' },
+        { accessLevel: 'write', dlp, finGuard, safeMcp, progentVerdict },
         toolCtx
       );
       return {
@@ -1417,12 +1631,20 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           layerLabel: 'Structural Gate · Sandbox Block',
         };
       }
-      const capCheck = classifyToolCapabilities(fc.name, fc.args || {}, {
-        tainted: effectiveTurnTainted,
-        taintedReasons: toolCtx?.taintedReasons || [],
-        workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+      const { standing, capCheck, autoApproveAllowed: standingAuto } = await evaluateUnifiedStandingAndCapGate({
+        toolName: fc.name,
+        args: fc.args || {},
+        toolCtx,
+        accessLevel: 'write',
+        rawToolName: fc.name,
         capabilityFlow,
-        ifcState: toolCtx?.ifcState || null,
+        dlp,
+        safeMcp,
+        finGuard,
+        gate,
+        effectiveTurnTainted,
+        workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+        skipStandingEval: Boolean(toolCtx?.sandboxAutoRun || escalation.escalate),
       });
       if (escalation.escalate && !gate.requireHitl && !gate.tainted && !safeMcp.requireHitl && !capabilityFlow.requireHitl && !capCheck.requiresEndorsement && !capCheck.requiresDeclassification) {
         return { requiresApproval: false, escalateReason: escalation.reason, mcpEntry, dlp };
@@ -1437,23 +1659,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
       if (capCheck.declassificationReason || capCheck.endorsementReason || capabilityFlow.reason || gate.reason) {
         rawApproval.detail = (capCheck.declassificationReason || capCheck.endorsementReason || capabilityFlow.reason || gate.reason).slice(0, 360);
       }
-      const standing = !toolCtx?.sandboxAutoRun && !escalation.escalate
-        ? await evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, { meta: { rawToolName: fc.name } })
-        : null;
-      const standingAuto = Boolean(
-        standing &&
-        standing.decision === 'auto_approve' &&
-        !capabilityFlow.bypassStandingRule &&
-        !dlp.requiresConsent &&
-        !safeMcp.requireHitl &&
-        !gate.requireHitl &&
-        !capabilityFlow.requireHitl &&
-        !capCheck.requiresStrictReview &&
-        !capCheck.requiresPasskey &&
-        !capCheck.requiresEndorsement &&
-        !capCheck.requiresDeclassification
-      );
-      if (standingAuto) {
+      if (standingAuto && standing) {
         await wsCtx?.recordStandingRuleDecision?.({
           decision: 'auto_approved',
           ruleId: standing.matchedRule.id,
@@ -1473,7 +1679,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         ),
         fc.name,
         fc.args || {},
-        { capabilityFlow },
+        { capabilityFlow, dlp, finGuard, standing, safeMcp, progentVerdict },
         toolCtx
       );
       const pa = approval.pendingToolAction;
@@ -1563,6 +1769,10 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           accessLevel: mcpEntry ? mcpEntry.accessLevel : 'read',
           rawToolName: mcpEntry?.tool?.name || fc?.name || '',
           capabilityFlow,
+          dlp,
+          finGuard,
+          safeMcp,
+          progentVerdict,
         },
         toolCtx
       );
@@ -1607,6 +1817,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
     attachStandingRuleMetaToApproval,
     enrichApprovalWithStructuralPolicy,
     evaluateToolStandingRule,
+    computeLiveExternalEpoch,
     checkToolRequiresApproval,
   };
 }

@@ -142,10 +142,11 @@ export declare function buildApprovalPushPayload({ title, body, jobId, approvalI
     requiresInput: boolean;
     url: any;
     resolveUrl: any;
+    choiceOptions?: any;
+    previewDiffSummary?: string;
+    argDigestSha256?: string;
+    commitDigestSha256?: string;
     actionToken?: string;
-    actions: {
-        action: string;
-        title: string;
-    }[];
+    actions: any[];
 };
 //# sourceMappingURL=duet-push.d.ts.map

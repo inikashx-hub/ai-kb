@@ -23,9 +23,11 @@ import {
   getRunningThreadIdSet,
   getUnifiedEdgeEndpoints,
   loadProjectThreads,
+  replaceThreadInCache,
   saveProjectThreads,
 } from "./tutor-storage.js";
 import { getTutorThreadsState, renderTutorConversation, renderTutorSidebar } from "./tutor-coding.js";
+import { bindApprovalContainerEvents, buildCompactApprovalFeedCardHtml } from "./tool-approval-ui.js";
 
 const STANDING_RULES_KEY = "ai_kb_standing_rules_v1";
 const STANDING_AUDIT_KEY = "ai_kb_standing_rules_audit_v1";
@@ -417,6 +419,54 @@ export async function refreshTasksFollowups(): Promise<void> {
   renderTasksView();
 }
 
+function isThreadAwaitingApproval(th: any): boolean {
+  if (!th) return false;
+  if (th.pendingApproval) return true;
+  if (th.clarification?.pendingToolAction) return true;
+  const k = th.clarification?.kind;
+  return k === "preference_choice" || k === "mcp_write_approval" || k === "client_tool_request" || k === "browser_takeover" || k === "paused_resumable";
+}
+
+function bindFeedApprovalList(container: HTMLElement | null): void {
+  bindApprovalContainerEvents(container, {
+    getThread: tid => loadProjectThreads().find((t: any) => t.id === tid),
+    onRender: () => {
+      renderHomePriorityDeck();
+      renderTutorSidebar();
+      renderTutorConversation();
+      if (appState.activeMode === "tasks") renderTasksView();
+    },
+    onResolved: info => {
+      const targetId = info?.desc?.threadId;
+      if (targetId) {
+        const th = loadProjectThreads().find((t: any) => t.id === targetId);
+        if (th) {
+          th.pendingApproval = null;
+          th.clarification = null;
+          th.status = th.bgJobId ? "running" : "idle";
+          replaceThreadInCache(th);
+        }
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("ai-kb-approval-resolved", { detail: info }));
+      }
+      renderHomePriorityDeck();
+      renderTutorSidebar();
+      renderTutorConversation();
+      if (appState.activeMode === "tasks") renderTasksView();
+    },
+    onOpenThread: tid => openThreadInProjectMode(tid),
+    onOpenTakeover: sid => void appState.approvalHandlers?.onOpenTakeover?.(sid),
+    onOpenAuthModal: () => void appState.approvalHandlers?.onOpenAuthModal?.(),
+    onResumeJob: (tid, jid) => void appState.approvalHandlers?.onResumeJob?.(tid, jid),
+    onChatResumeStream: async (resp, desc) => {
+      if (appState.approvalHandlers?.onChatResumeStream) {
+        await appState.approvalHandlers.onChatResumeStream(resp, desc);
+      }
+    },
+  });
+}
+
 export function renderHomePriorityDeck(): void {
   const deck = domEl("homePriorityDeck");
   const feed = domEl("homeApprovalsFeed");
@@ -425,32 +475,18 @@ export function renderHomePriorityDeck(): void {
   if (!deck) return;
 
   const threads = loadProjectThreads();
-  const pending: Array<{ thread: any; approval: any }> = [];
-  for (const th of threads) {
-    if (th.pendingApproval) pending.push({ thread: th, approval: th.pendingApproval });
-  }
+  const pending = threads.filter(isThreadAwaitingApproval).map(th => ({
+    thread: th,
+    approval: th.pendingApproval || th.clarification?.pendingToolAction || null,
+  }));
   if (feed && countEl && listEl) {
     countEl.textContent = `${pending.length} pending`;
     feed.classList.toggle("hidden", pending.length === 0);
     listEl.innerHTML = pending
       .slice(0, 4)
-      .map(
-        ({ thread, approval }) => `
-          <div class="card">
-            <div class="row">
-              <div>
-                <strong>${escapeHtml(approval.title || approval.toolName || "Tool Approval")}</strong>
-                <div class="meta">${escapeHtml(thread.title || "Worker")} · ${escapeHtml(approval.detail || "")}</div>
-              </div>
-              <button type="button" class="primary-btn" data-home-open-thr="${escapeHtml(thread.id)}">Review</button>
-            </div>
-          </div>
-        `
-      )
+      .map(({ thread, approval }) => buildCompactApprovalFeedCardHtml(thread, approval))
       .join("");
-    listEl.querySelectorAll("button[data-home-open-thr]").forEach((btn: any) => {
-      btn.addEventListener("click", () => openThreadInProjectMode(btn.dataset.homeOpenThr || ""));
-    });
+    bindFeedApprovalList(listEl);
   }
   const allTasksBtn = domEl("homeViewAllTasksBtn");
   if (allTasksBtn && !allTasksBtn.dataset.bound) {
@@ -462,7 +498,7 @@ export function renderHomePriorityDeck(): void {
 export function renderTasksView(): void {
   const threads = loadProjectThreads();
   const runningIds = getRunningThreadIdSet(threads);
-  const pending = threads.filter((t: any) => Boolean(t.pendingApproval));
+  const pending = threads.filter(isThreadAwaitingApproval);
   const outbox = Array.isArray(appState.edgeOutboxItems) ? appState.edgeOutboxItems : [];
   const jobs = Array.isArray(appState.tasksServerJobs) ? appState.tasksServerJobs : [];
   const followups = Array.isArray(appState.edgeFollowups) ? appState.edgeFollowups : [];
@@ -477,25 +513,9 @@ export function renderTasksView(): void {
   const appList = domEl("tasksApprovalList");
   if (appList) {
     appList.innerHTML = pending.length
-      ? pending
-          .map(
-            (th: any) => `
-              <div class="card">
-                <div class="row">
-                  <div>
-                    <strong>${escapeHtml(th.pendingApproval?.title || "Pending Action")}</strong>
-                    <div class="meta">${escapeHtml(th.title || th.id)} · ${escapeHtml(th.pendingApproval?.detail || "")}</div>
-                  </div>
-                  <button type="button" class="primary-btn" data-task-open-thr="${escapeHtml(th.id)}">Open Thread</button>
-                </div>
-              </div>
-            `
-          )
-          .join("")
+      ? pending.map((th: any) => buildCompactApprovalFeedCardHtml(th, th.pendingApproval || th.clarification?.pendingToolAction || null)).join("")
       : `<div class="card"><div class="meta">No pending approvals.</div></div>`;
-    appList.querySelectorAll("button[data-task-open-thr]").forEach((btn: any) => {
-      btn.addEventListener("click", () => openThreadInProjectMode(btn.dataset.taskOpenThr || ""));
-    });
+    bindFeedApprovalList(appList);
   }
 
   const obCount = domEl("tasksOutboxCountLabel");

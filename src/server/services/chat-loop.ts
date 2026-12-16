@@ -65,7 +65,7 @@ import {
   isVmWorkspaceTool,
   sanitizeSandboxResult,
 } from '../../../web/lib/sandbox-core.mjs';
-import { getCodingToolDeclarations, isCodingTool } from '../../../web/lib/coding-session-core.mjs';
+import { CODING_WRITE_TOOL_NAMES, getCodingToolDeclarations, isCodingTool } from '../../../web/lib/coding-session-core.mjs';
 import {
   DEFAULT_MAX_RUN_STEPS,
   DEFAULT_RUN_SLICE_ROUNDS,
@@ -83,12 +83,21 @@ import {
   buildLoopCheckpoint,
   hydrateCheckpointLoopContents,
 } from '../../../web/lib/agent-loop-core.mjs';
-import { runManagedToolLoop } from '../../../web/lib/managed-agent-harness.mjs';
+import {
+  classifyToolCachePolicy,
+  createSpeculativeToolCache,
+  planSpeculativePrefetchFollowups,
+  runManagedToolLoop,
+} from '../../../web/lib/managed-agent-harness.mjs';
 import { normalizeContextPilotIndex } from '../../../web/lib/contextpilot-core.mjs';
 import { sanitizeCheckpointTokens } from '../../../web/lib/agent-runtime-core.mjs';
 import { buildHttpFallbackApprovalRequest } from '../../../web/lib/browser-stream-core.mjs';
 import { inspectOutboundPayloadDlp } from '../../../web/lib/security-core.mjs';
-import { evaluateWorkspaceScriptAndExecGate } from '../../../web/lib/structural-policy-core.mjs';
+import {
+  computeArgDigestSha256Async,
+  evaluateWorkspaceScriptAndExecGate,
+  verifyMutatingToolCommitReceipt,
+} from '../../../web/lib/structural-policy-core.mjs';
 import {
   PROGENT_NARROW_POLICY_DECLARATION,
   deriveInitialProgentPolicy,
@@ -375,18 +384,110 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     return null;
   }
 
+  async function executeCacheableReadForPrefetch(
+    toolName: string,
+    args: any,
+    prefetchCtx: any,
+    wsId: string
+  ) {
+    try {
+      if (toolName === 'read_pack' || toolName === 'get_source') {
+        return await executeServerKbTool(toolName, args || {}, prefetchCtx);
+      }
+      if (toolName === 'ws_gmail_read_message' || toolName === 'ws_drive_read_file') {
+        const wsToks = prefetchCtx.workspaceTokens || {};
+        const packId = prefetchCtx.activePack?.id || '';
+        const usesBrokerHandles = Object.values(wsToks).some(v => typeof v === 'string' && v.startsWith('cap_ws_'));
+        const broker = deps.getCredentialBroker();
+        const exec: any =
+          usesBrokerHandles && broker?.isReady?.()
+            ? await raceWithAbort(
+                broker.executeWorkspaceTool({
+                  packId,
+                  toolName,
+                  args: args || {},
+                  tokenHandles: wsToks,
+                  topicScope: prefetchCtx.topicScope || '',
+                  citedSources: prefetchCtx.citedSources,
+                  slotDefs: prefetchCtx.activePack?.workspaceSlots || null,
+                  pack: prefetchCtx.activePack || null,
+                  confirmed: false,
+                }),
+                prefetchCtx.abortSignal,
+                'Prefetch broker workspace tool aborted'
+              )
+            : await executeWorkspaceTool({
+                toolName,
+                args: args || {},
+                tokensMap: wsToks,
+                topicScope: prefetchCtx.topicScope || '',
+                citedSources: prefetchCtx.citedSources,
+                slotDefs: prefetchCtx.activePack?.workspaceSlots || null,
+                pack: prefetchCtx.activePack || null,
+                confirmed: false,
+                signal: prefetchCtx.abortSignal,
+              });
+        if (!exec?.toolResult || exec.toolResult.error || exec.toolResult.authExpired) return null;
+        const srcClass = classifyUntrustedReadSource(toolName);
+        if (srcClass.untrusted) {
+          const qRes = await deps.toolApproval.quarantineAndExtractExpressToolOutput({
+            text: JSON.stringify(exec.toolResult || {}),
+            sourceKind: srcClass.sourceKind,
+            sourceTool: toolName,
+            sourceOrigin: args?.fileId || args?.messageId || toolName,
+            toolCtx: prefetchCtx,
+            citeKey: exec.toolResult?.citeKey || '',
+            keys: prefetchCtx.geminiKeys,
+            signal: prefetchCtx.abortSignal,
+          });
+          exec.toolResult = {
+            ok: true,
+            slot: exec.toolResult?.slot || '',
+            slotLabel: exec.toolResult?.slotLabel || '',
+            ...(exec.toolResult?.fileId ? { fileId: exec.toolResult.fileId } : {}),
+            ...qRes.plannerResult,
+            content: qRes.plannerResult.securityNotice,
+          };
+        }
+        return exec;
+      }
+      if (toolName === 'vm_read_file') {
+        const { decision, adapter } = deps.resolveExpressRuntimeAdapter(prefetchCtx);
+        const vmRes = await adapter.executeVmTool(toolName, args || {}, {
+          workspaceId: wsId,
+          runId: prefetchCtx.runId || '',
+          jobId: prefetchCtx.jobId || '',
+          round: Number(prefetchCtx.round || 0),
+          authorRole: prefetchCtx?.isAutonomous ? 'autonomous_routine' : 'worker',
+          confirmed: false,
+        });
+        if (!vmRes?.ok) return null;
+        return {
+          toolResult: { ...vmRes, runtime: decision.adapter },
+          addedSources: [],
+          summary: `${toolName} (${args?.path || 'workspace'})`,
+          layerLabel: `${decision.adapter === 'companion_node' ? 'Companion Node' : 'Cloud VM'} · read_file`,
+          durationMs: Number(vmRes.durationMs || 0),
+        };
+      }
+    } catch {}
+    return null;
+  }
+
   async function runExpressSingleToolCall({
     fc,
     mcpLookup,
     toolCtx,
     callbacks,
     forceMcpDecision = null,
+    stepSeq = 0,
   }: {
     fc: any;
     mcpLookup: Map<string, any>;
     toolCtx: any;
     callbacks: any;
     forceMcpDecision?: any;
+    stepSeq?: number;
   }) {
     const callId = fc.id || makeThreadUid('tc');
     const mcpEntry = mcpLookup.get(fc.name);
@@ -398,6 +499,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const t0 = Date.now();
 
     const localEdge = deps.getLocalEdge();
+    const serverRunStore = deps.getServerRunStore();
     const serverSandbox = deps.getServerSandbox();
     const dockerSandboxAdapter = deps.getDockerSandboxAdapter();
     const browserSessionRuntime = deps.getBrowserSessionRuntime();
@@ -405,6 +507,205 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const serverCredentialBroker = deps.getCredentialBroker();
 
     const wsId = normalizeWorkspaceId(toolCtx.workspaceId || 'default');
+    const isMutatingVmTool = fc.name === 'vm_write_file' || fc.name === 'vm_edit_file' || fc.name === 'vm_exec';
+    const isMutatingCodingTool = CODING_WRITE_TOOL_NAMES.has(fc.name);
+    const isMutatingTool = Boolean(
+      isMutatingVmTool ||
+        isWsWrite ||
+        isWebWrite ||
+        isWebCredential ||
+        isMutatingCodingTool ||
+        (mcpEntry && mcpEntry.accessLevel === 'write')
+    );
+
+    if (
+      forceMcpDecision?.approved &&
+      forceMcpDecision?.previewReceipt
+    ) {
+      const effectivePreviewArgs =
+        forceMcpDecision.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)
+          ? forceMcpDecision.args
+          : fc.args || {};
+      const rcptCheck = await verifyMutatingToolCommitReceipt({
+        receipt: forceMcpDecision.previewReceipt,
+        jobId: String(toolCtx?.jobId || ''),
+        runId: String(toolCtx?.runId || ''),
+        approvalId: String(forceMcpDecision.approvalId || ''),
+        toolName: fc.name,
+        args: effectivePreviewArgs,
+        submittedCommitDigest: String(forceMcpDecision.commitDigestSha256 || ''),
+        allowEditedArgs: Boolean(forceMcpDecision.confirmEditedArgs === true),
+      });
+      if (!rcptCheck.ok) {
+        const errMsg = rcptCheck.reason || 'Preview-to-commit receipt verification failed.';
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: effectivePreviewArgs,
+          status: 'error',
+          summary: errMsg.slice(0, 120),
+          layerLabel: 'SecureClaw · Commit Verification Failed',
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: errMsg, code: rcptCheck.code || 'receipt_verification_failed' } },
+            },
+          },
+        };
+      }
+    }
+
+    const effectiveCommitArgs =
+      forceMcpDecision?.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)
+        ? forceMcpDecision.args
+        : fc.args || {};
+    let mutatingArgDigestSha256 = '';
+    const canUseSideEffectLedger = Boolean(
+      isMutatingTool &&
+        (!forceMcpDecision || forceMcpDecision.approved !== false) &&
+        isValidAgentRunId(toolCtx?.runId) &&
+        serverRunStore?.getCommittedSideEffectAsync
+    );
+    if (canUseSideEffectLedger) {
+      mutatingArgDigestSha256 = await computeArgDigestSha256Async(fc.name, effectiveCommitArgs);
+      const existingEffect = await serverRunStore.getCommittedSideEffectAsync(
+        toolCtx.runId,
+        stepSeq,
+        mutatingArgDigestSha256
+      );
+      if (existingEffect && existingEffect.status === 'committed') {
+        const cachedResult =
+          existingEffect.result && typeof existingEffect.result === 'object'
+            ? { ...existingEffect.result, replayedFromLedger: true, stepSeq }
+            : { ok: true, result: existingEffect.result, replayedFromLedger: true, stepSeq };
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: effectiveCommitArgs,
+          status: 'done',
+          summary: `ACRFence idempotent guard: skipped replay of committed ${fc.name} (step ${stepSeq})`,
+          layerLabel: 'ACRFence · Idempotent Replay Guard',
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: cachedResult },
+            },
+          },
+        };
+      }
+    }
+
+    const specCache = toolCtx?.speculativeCache || null;
+    const recordCommittedSideEffectIfNeeded = async (resultObj: any) => {
+      if (!isMutatingTool) return;
+      if (resultObj?.error || resultObj?.denied || resultObj?.authExpired || resultObj?.dlpBlocked || resultObj?.progentBlocked) {
+        return;
+      }
+      if (specCache) {
+        try {
+          specCache.invalidateWorkspaceNamespace(wsId, fc.name);
+        } catch {}
+      }
+      if (canUseSideEffectLedger && mutatingArgDigestSha256 && serverRunStore?.recordCommittedSideEffectAsync) {
+        await serverRunStore
+          .recordCommittedSideEffectAsync({
+            runId: toolCtx.runId,
+            stepSeq,
+            argDigestSha256: mutatingArgDigestSha256,
+            workspaceId: wsId,
+            toolName: fc.name,
+            callId,
+            externalEpoch: String(forceMcpDecision?.previewReceipt?.externalStateEpoch || ''),
+            result: resultObj,
+          })
+          .catch(() => {});
+      }
+    };
+
+    const cachePolicy = !isMutatingTool
+      ? classifyToolCachePolicy(fc.name)
+      : { cacheable: false, tier: 'non_cacheable', ttlMs: 0, namespace: '' };
+    const argsStrForCache = cachePolicy.cacheable ? JSON.stringify(fc.args || {}) : '';
+    const hasCapHandleInArgs = cachePolicy.cacheable && argsStrForCache.includes('$cap_var_');
+    const triggerSpeculativePrefetch = (execResult: any) => {
+      if (!specCache || toolCtx?.isPrefetchExecution || toolCtx?.abortSignal?.aborted) return;
+      const followups = planSpeculativePrefetchFollowups(fc.name, fc.args || {}, execResult);
+      if (!followups.length) return;
+      for (const step of followups) {
+        if (!isToolAllowedByConnectors(step.toolName, toolCtx.allowedConnectors, { toolLookup: mcpLookup })) continue;
+        void specCache.registerPrefetchPromise(wsId, step.toolName, step.args, () =>
+          executeCacheableReadForPrefetch(
+            step.toolName,
+            step.args,
+            {
+              ...toolCtx,
+              isPrefetchExecution: true,
+              citedSources: Array.isArray(toolCtx?.citedSources) ? [...toolCtx.citedSources] : [],
+            },
+            wsId
+          )
+        );
+      }
+    };
+
+    if (
+      specCache &&
+      cachePolicy.cacheable &&
+      !hasCapHandleInArgs &&
+      (!forceMcpDecision || forceMcpDecision.approved)
+    ) {
+      const cachedHit = await specCache.awaitOrGet(wsId, fc.name, fc.args || {});
+      if (cachedHit?.hit && cachedHit.entry?.value) {
+        const cachedExec = cachedHit.entry.value;
+        const cachedAdded = Array.isArray(cachedExec.addedSources) ? cachedExec.addedSources : [];
+        if (cachedAdded.length > 0) {
+          const existingKeys = new Set((toolCtx.citedSources || []).map((s: any) => s?.citeKey).filter(Boolean));
+          const freshAdded = cachedAdded.filter((s: any) => s?.citeKey && !existingKeys.has(s.citeKey));
+          if (freshAdded.length > 0) {
+            toolCtx.citedSources = [...(toolCtx.citedSources || []), ...freshAdded];
+            callbacks.onSourcesAppend?.(freshAdded);
+          }
+        }
+        const hitBadge = cachedHit.entry.speculative ? 'Speculative Hit' : `Cache · ${cachePolicy.tier}`;
+        const hitResult = {
+          ...(cachedExec.toolResult || {}),
+          cacheHit: true,
+          speculativeHit: Boolean(cachedHit.entry.speculative),
+          cacheTier: cachePolicy.tier,
+        };
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: 'done',
+          summary: `${cachedExec.summary || fc.name} (${hitBadge})`,
+          layerLabel: `${cachedExec.layerLabel || layerHint} (${hitBadge})`,
+          durationMs: 0,
+          addedCiteKeys: cachedAdded.map((s: any) => s.citeKey),
+        });
+        triggerSpeculativePrefetch({ ...cachedExec, toolResult: hitResult });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: hitResult },
+            },
+          },
+        };
+      }
+    }
+
     if (isVmWorkspaceTool(fc.name)) {
       if (forceMcpDecision && !forceMcpDecision.approved) {
         const deniedRes = { denied: true, reason: 'Denied by user in Cloud VM approval gate' };
@@ -567,6 +868,18 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       const summaryText = vmRes.ok
         ? `${fc.name} (${vmArgs?.path || vmArgs?.command || vmArgs?.dirPath || 'workspace'})`
         : (vmRes.error || 'Workspace VM error').slice(0, 120);
+      const vmOutResult = { ...vmRes, runtime: decision.adapter };
+      if (isMutatingVmTool) {
+        await recordCommittedSideEffectIfNeeded(vmOutResult);
+      } else if (specCache && cachePolicy.cacheable && !hasCapHandleInArgs && vmRes.ok) {
+        specCache.set(wsId, fc.name, fc.args || {}, {
+          toolResult: vmOutResult,
+          addedSources: [],
+          summary: summaryText,
+          layerLabel: vmLayer,
+          durationMs: Number(vmRes.durationMs || Date.now() - t0),
+        });
+      }
       callbacks.onToolEvent?.({
         id: callId,
         name: fc.name,
@@ -583,7 +896,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           functionResponse: {
             ...(fc.id ? { id: fc.id } : {}),
             name: fc.name,
-            response: { result: { ...vmRes, runtime: decision.adapter } },
+            response: { result: vmOutResult },
           },
         },
       };
@@ -1315,6 +1628,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           }
         }
 
+        await recordCommittedSideEffectIfNeeded(exec.toolResult);
         if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
           callbacks.onSourcesAppend?.(exec.addedSources);
         }
@@ -1960,6 +2274,22 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       });
     }
 
+    if (isMutatingTool) {
+      await recordCommittedSideEffectIfNeeded(exec?.toolResult);
+    } else if (
+      specCache &&
+      cachePolicy.cacheable &&
+      !hasCapHandleInArgs &&
+      exec &&
+      !exec?.takeoverPaused &&
+      !exec?.toolResult?.error &&
+      !exec?.toolResult?.denied &&
+      !exec?.toolResult?.authExpired
+    ) {
+      specCache.set(wsId, fc.name, fc.args || {}, exec);
+      triggerSpeculativePrefetch(exec);
+    }
+
     if (Array.isArray(exec?.addedSources) && exec.addedSources.length > 0) {
       callbacks.onSourcesAppend?.(exec.addedSources);
     }
@@ -2188,6 +2518,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       ifcState: hydratedIfcState,
       progentPolicy: activeProgentPolicy,
       ephemeralArtifacts: new Map(),
+      speculativeCache: createSpeculativeToolCache({ maxEntries: 160 }),
       geminiKeys: keys,
       currentRound: startRound,
       get abortSignal() {
@@ -2451,6 +2782,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       remainingCalls: src.remainingCalls || [],
       completedResponseParts: src.completedResponseParts || [],
       forceDecision: isResume ? decision : null,
+      speculativeCache: toolCtx.speculativeCache,
       saveArtifact: toolCtx.runId ? (art: any) => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
       summarizeHistory: ({ prompt, models }: any) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
       isAborted,
@@ -2544,6 +2876,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         if (modelMeta) lastMeta = modelMeta;
         if (typeof batchSummary === 'string') latestCompactionSummary = batchSummary;
         const responseParts = Array.isArray(compParts) ? [...compParts] : [];
+        const baseStepOffset = Array.isArray(compParts) ? compParts.length : 0;
         const pauseCtrl = new AbortController();
         activeAbortCtrl = pauseCtrl;
         registerController(pauseCtrl);
@@ -2555,6 +2888,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             }
             const rawEntry = calls[callIdx];
             const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
+            const callStepSeq = Math.max(0, Number(curRound || 0) * 1000 + baseStepOffset + callIdx);
             const isFirstResumedCall = Boolean(isFirstResumed && callIdx === 0 && batchDecision);
 
             if (
@@ -3041,6 +3375,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 mcpLookup: mcpBundle.toolLookup,
                 toolCtx,
                 callbacks,
+                stepSeq: callStepSeq,
                 forceMcpDecision: {
                   approved: Boolean(batchDecision.approved),
                   approvalId: String(batchDecision.approvalId || ''),
@@ -3049,6 +3384,12 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   credentialAuthorized: Boolean(batchDecision.credentialAuthorized),
                   entryId: String(batchDecision.entryId || ''),
                   args: batchDecision.args,
+                  choiceApplied: Boolean(batchDecision.choiceApplied),
+                  selectedChoice: batchDecision.selectedChoice || null,
+                  previewReceipt:
+                    batchDecision.previewReceipt || rawEntry?.pendingToolAction?.previewReceipt || null,
+                  commitDigestSha256: String(batchDecision.commitDigestSha256 || ''),
+                  confirmEditedArgs: Boolean(batchDecision.confirmEditedArgs),
                   sandboxResult: batchDecision.sandboxResult,
                 },
               });
@@ -3145,6 +3486,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   mcpLookup: mcpBundle.toolLookup,
                   toolCtx,
                   callbacks,
+                  stepSeq: callStepSeq,
                   forceMcpDecision: {
                     approved: wsRes.approved !== false,
                     sandboxResult: wsRes.sandboxResult || { ok: false, error: wsRes.error || 'WASM error' },
@@ -3220,6 +3562,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
               mcpLookup: mcpBundle.toolLookup,
               toolCtx,
               callbacks,
+              stepSeq: callStepSeq,
               forceMcpDecision: approvalGate.autoApprovedByRule
                 ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
                 : null,

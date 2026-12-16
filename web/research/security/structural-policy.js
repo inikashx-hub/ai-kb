@@ -718,4 +718,259 @@ export async function evaluateStructuralApprovalPolicy({ toolName = '', args = {
         approvalBindingDigestSha256,
     };
 }
+function summarizeMutationTargetAndDiff(toolName = '', rawArgs = {}, resolvedPreviewArgs = null) {
+    const args = resolvedPreviewArgs && typeof resolvedPreviewArgs === 'object' && !Array.isArray(resolvedPreviewArgs)
+        ? resolvedPreviewArgs
+        : (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {});
+    const recipientSet = new Set();
+    for (const field of ['to', 'cc', 'bcc', 'recipient', 'email', 'recipients', 'attendees']) {
+        const val = args[field];
+        if (typeof val === 'string' && val.trim()) {
+            for (const piece of val.split(/[;,]/)) {
+                const clean = piece.trim();
+                if (clean)
+                    recipientSet.add(clean.slice(0, 120));
+            }
+        }
+        else if (Array.isArray(val)) {
+            for (const item of val) {
+                const clean = typeof item === 'string'
+                    ? item.trim()
+                    : String(item?.email || item?.address || item?.id || '').trim();
+                if (clean)
+                    recipientSet.add(clean.slice(0, 120));
+            }
+        }
+    }
+    const recipients = Array.from(recipientSet).slice(0, 12);
+    const target = String(args.path ||
+        args.url ||
+        recipients[0] ||
+        args.summary ||
+        args.title ||
+        args.command ||
+        args.sessionId ||
+        args.slot ||
+        toolName).trim().slice(0, 180);
+    let diffSummary = '';
+    if (toolName === 'vm_edit_file' && (args.oldText !== undefined || args.newText !== undefined)) {
+        const oldLen = String(args.oldText || '').length;
+        const newLen = String(args.newText || '').length;
+        diffSummary = `Edit ${args.path || 'file'} (-${oldLen}B / +${newLen}B)`;
+    }
+    else if (toolName === 'vm_write_file') {
+        diffSummary = `Write ${args.path || 'file'} (${String(args.content || '').length} chars)`;
+    }
+    else if (toolName === 'ws_gmail_create_draft' || toolName === 'ws_gmail_send_draft') {
+        diffSummary = `${toolName === 'ws_gmail_send_draft' ? 'Send' : 'Draft'} email -> ${recipients.join(', ') || 'recipient'} | Subject: "${String(args.subject || '').slice(0, 64)}"`;
+    }
+    else if (toolName === 'ws_calendar_create_event') {
+        diffSummary = `Calendar event "${String(args.summary || args.title || '').slice(0, 64)}" (${String(args.start || '')} -> ${String(args.end || '')})`;
+    }
+    else if (args.command) {
+        diffSummary = `Exec "${String(args.command).slice(0, 60)}" ${Array.isArray(args.args) ? args.args.slice(0, 3).join(' ') : ''}`.trim();
+    }
+    else {
+        const previewKeys = Object.keys(args).slice(0, 5).map(k => `${k}=${JSON.stringify(args[k])?.slice(0, 40) || ''}`);
+        diffSummary = `${toolName}${target ? ` @ ${target}` : ''}${previewKeys.length ? ` (${previewKeys.join(', ')})` : ''}`;
+    }
+    return {
+        target,
+        recipients,
+        diffSummary: diffSummary.slice(0, 260),
+        previewArgs: args,
+    };
+}
+export async function buildMutatingToolPreviewReceipt({ receiptId = '', jobId = '', runId = '', approvalId = '', toolName = '', rawToolName = '', args = {}, resolvedPreviewArgs = null, capabilityVars = null, policy = null, capabilityFlow = null, dlp = null, finGuard = null, libosAdmission = null, standingEligible = false, externalStateEpoch = '', nowMs = Date.now(), } = {}) {
+    const cleanTool = String(toolName || '').trim();
+    const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+    let effectivePreviewArgs = resolvedPreviewArgs && typeof resolvedPreviewArgs === 'object' ? resolvedPreviewArgs : null;
+    if (!effectivePreviewArgs && capabilityVars && typeof capabilityVars === 'object') {
+        const resolveCapPreview = (val, depth = 0) => {
+            if (depth > 4 || val === null || val === undefined)
+                return val;
+            if (typeof val === 'string') {
+                const trimmed = val.trim();
+                const varEntry = capabilityVars[trimmed];
+                if (trimmed.startsWith('$cap_var_') && varEntry && typeof varEntry === 'object') {
+                    if (typeof varEntry.previewValue === 'string')
+                        return varEntry.previewValue;
+                    if (typeof varEntry.summary === 'string')
+                        return varEntry.summary;
+                }
+                return val;
+            }
+            if (Array.isArray(val))
+                return val.map(item => resolveCapPreview(item, depth + 1));
+            if (typeof val === 'object') {
+                const out = {};
+                for (const [k, v] of Object.entries(val))
+                    out[k] = resolveCapPreview(v, depth + 1);
+                return out;
+            }
+            return val;
+        };
+        effectivePreviewArgs = resolveCapPreview(safeArgs);
+    }
+    const pol = policy && typeof policy === 'object' ? policy : {};
+    const argDigestSha256 = String(pol.argDigestSha256 || (await computeArgDigestSha256Async(cleanTool, safeArgs))).toLowerCase();
+    const approvalBindingDigestSha256 = String(pol.approvalBindingDigestSha256 || '').toLowerCase();
+    const cleanEpoch = String(externalStateEpoch || '').trim();
+    const effectClasses = Array.isArray(pol.effectClasses) ? pol.effectClasses.map((e) => String(e)) : ['external_mutation'];
+    const primaryRisk = String(pol.primaryRisk || 'medium');
+    const requiresPasskey = Boolean(pol.requiresPasskey);
+    const hardBlocked = Boolean(pol.hardBlocked);
+    const summary = summarizeMutationTargetAndDiff(cleanTool, safeArgs, effectivePreviewArgs);
+    const commitCanonical = canonicalizeJson({
+        jobId: String(jobId || ''),
+        runId: String(runId || ''),
+        approvalId: String(approvalId || ''),
+        toolName: cleanTool,
+        argDigestSha256,
+        approvalBindingDigestSha256,
+        externalStateEpoch: cleanEpoch,
+        effectClasses,
+        primaryRisk,
+        target: summary.target,
+        recipients: summary.recipients,
+        requiresPasskey,
+        hardBlocked,
+    });
+    const commitDigestSha256 = await sha256HexAsync(commitCanonical);
+    const cleanReceiptId = String(receiptId || '').trim() || `rcpt_${commitDigestSha256.slice(0, 16)}`;
+    return {
+        version: 1,
+        receiptId: cleanReceiptId,
+        jobId: String(jobId || ''),
+        runId: String(runId || ''),
+        approvalId: String(approvalId || ''),
+        toolName: cleanTool,
+        rawToolName: String(rawToolName || cleanTool),
+        target: summary.target,
+        recipients: summary.recipients,
+        diffSummary: summary.diffSummary,
+        previewArgs: summary.previewArgs,
+        effectClasses,
+        primaryRisk,
+        argDigestSha256,
+        approvalBindingDigestSha256,
+        externalStateEpoch: cleanEpoch,
+        commitDigestSha256,
+        verdicts: {
+            camel: {
+                hasHandles: Boolean(capabilityFlow?.hasCapabilityVars),
+                tainted: Boolean(pol.tainted || capabilityFlow?.tainted),
+                handles: Array.isArray(capabilityFlow?.handles) ? capabilityFlow.handles.slice(0, 12) : [],
+            },
+            fides: {
+                decision: String(pol.ifcDecision || 'allow'),
+                requiresEndorsement: Boolean(pol.requiresEndorsement),
+                requiresDeclassification: Boolean(pol.requiresDeclassification),
+            },
+            progent: {
+                allowed: pol.progentVerdict ? Boolean(pol.progentVerdict.allowed) : !pol.progentReauth,
+                decision: String(pol.progentVerdict?.decision || (pol.progentReauth ? 'require_reauth' : 'allow')),
+                violationKind: String(pol.progentViolation || ''),
+                policyDigest: String(pol.progentPolicyDigest || ''),
+            },
+            financial: {
+                decision: String(finGuard?.decision || 'allow'),
+                amountCents: Number(finGuard?.paymentIntent?.amountCents || 0),
+                currency: String(finGuard?.paymentIntent?.currency || ''),
+                merchantOrigin: String(finGuard?.paymentIntent?.merchantOrigin || ''),
+            },
+            dlp: {
+                blocked: Boolean(dlp?.blocked),
+                requiresConsent: Boolean(dlp?.requiresConsent),
+                tier: Number(dlp?.tier || 0),
+            },
+            libos: {
+                allowed: libosAdmission ? Boolean(libosAdmission.allowed) : true,
+                policy: String(libosAdmission?.policy || ''),
+                requiresEndorsement: Boolean(libosAdmission?.requiresEndorsement),
+            },
+            standing: {
+                eligible: Boolean(standingEligible),
+            },
+        },
+        requiresPasskey,
+        hardBlocked,
+        createdAt: new Date(Number(nowMs) || Date.now()).toISOString(),
+    };
+}
+export async function verifyMutatingToolCommitReceipt({ receipt = null, jobId = '', runId = '', approvalId = '', toolName = '', args = null, submittedArgDigestSha256 = '', submittedCommitDigest = '', externalStateEpoch = '', allowEditedArgs = false, } = {}) {
+    if (!receipt || typeof receipt !== 'object' || !receipt.commitDigestSha256) {
+        return { ok: false, status: 400, code: 'missing_preview_receipt', reason: 'Missing PREVIEW -> COMMIT receipt.' };
+    }
+    const cleanTool = String(toolName || receipt.toolName || '').trim();
+    if (cleanTool && receipt.toolName && cleanTool !== receipt.toolName) {
+        return {
+            ok: false,
+            status: 409,
+            code: 'receipt_tool_mismatch',
+            reason: `Commit receipt bound to "${receipt.toolName}", not "${cleanTool}".`,
+        };
+    }
+    const effectiveJobId = String(jobId || receipt.jobId || '');
+    const effectiveRunId = String(runId || receipt.runId || '');
+    const effectiveApprovalId = String(approvalId || receipt.approvalId || '');
+    const recomputedCommit = await sha256HexAsync(canonicalizeJson({
+        jobId: effectiveJobId,
+        runId: effectiveRunId,
+        approvalId: effectiveApprovalId,
+        toolName: String(receipt.toolName || cleanTool),
+        argDigestSha256: String(receipt.argDigestSha256 || '').toLowerCase(),
+        approvalBindingDigestSha256: String(receipt.approvalBindingDigestSha256 || '').toLowerCase(),
+        externalStateEpoch: String(receipt.externalStateEpoch || ''),
+        effectClasses: Array.isArray(receipt.effectClasses) ? receipt.effectClasses : ['external_mutation'],
+        primaryRisk: String(receipt.primaryRisk || 'medium'),
+        target: String(receipt.target || ''),
+        recipients: Array.isArray(receipt.recipients) ? receipt.recipients : [],
+        requiresPasskey: Boolean(receipt.requiresPasskey),
+        hardBlocked: Boolean(receipt.hardBlocked),
+    }));
+    if (recomputedCommit !== String(receipt.commitDigestSha256 || '').toLowerCase()) {
+        return {
+            ok: false,
+            status: 409,
+            code: 'receipt_tampered',
+            reason: 'Preview-to-commit receipt integrity check failed.',
+        };
+    }
+    const cleanSubmittedCommit = String(submittedCommitDigest || '').trim().toLowerCase();
+    if (cleanSubmittedCommit && cleanSubmittedCommit !== String(receipt.commitDigestSha256).toLowerCase()) {
+        return {
+            ok: false,
+            status: 409,
+            code: 'commit_digest_mismatch',
+            reason: 'Submitted commit digest does not match preview receipt.',
+        };
+    }
+    const actualArgDigest = submittedArgDigestSha256
+        ? String(submittedArgDigestSha256).trim().toLowerCase()
+        : (args && typeof args === 'object' ? await computeArgDigestSha256Async(cleanTool, args) : '');
+    if (!allowEditedArgs && actualArgDigest && receipt.argDigestSha256 && actualArgDigest !== String(receipt.argDigestSha256).toLowerCase()) {
+        return {
+            ok: false,
+            status: 409,
+            code: 'receipt_arg_mismatch',
+            reason: 'Committed arguments diverge from the previewed receipt digest.',
+        };
+    }
+    const cleanEpoch = String(externalStateEpoch || '').trim();
+    if (cleanEpoch && receipt.externalStateEpoch && cleanEpoch !== String(receipt.externalStateEpoch).trim()) {
+        return {
+            ok: false,
+            status: 409,
+            code: 'stale_external_state',
+            reason: 'External workspace state changed since this preview receipt was issued.',
+        };
+    }
+    return {
+        ok: true,
+        receiptId: String(receipt.receiptId || ''),
+        commitDigestSha256: String(receipt.commitDigestSha256),
+        argDigestSha256: actualArgDigest || String(receipt.argDigestSha256 || ''),
+    };
+}
 //# sourceMappingURL=structural-policy.js.map

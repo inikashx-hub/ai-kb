@@ -58,145 +58,133 @@ export declare function buildTutorSystemPromptCore(opts?: any): string;
  * replacing them with opaque enclave handle markers when present.
  */
 export declare function sanitizeCheckpointTokens(value: any, depth?: number): any;
+export declare function computeExternalStateEpoch({ wsRevision, kgSnapshotSeq, taintDigest, scheduleUpdatedAt, ifcEventCount, extraDigest, }?: {
+    wsRevision?: string | number;
+    kgSnapshotSeq?: number;
+    taintDigest?: string;
+    scheduleUpdatedAt?: string | number;
+    ifcEventCount?: number;
+    extraDigest?: string;
+}): string;
+export declare function verifyApprovalStateFreshness({ pendingEpoch, currentEpoch, isReadOnly, confirmStaleState, }?: {
+    pendingEpoch?: string;
+    currentEpoch?: string;
+    isReadOnly?: boolean;
+    confirmStaleState?: boolean;
+}): {
+    fresh: boolean;
+    stale: boolean;
+    status: number;
+    code: string;
+    reason: string;
+    pendingEpoch: string;
+    currentEpoch: string;
+};
+export interface PreferenceChoiceOption {
+    id: string;
+    label: string;
+    description: string;
+    argsPatch: Record<string, any>;
+}
+export declare function detectPreferenceAmbiguityFork({ toolName, args, meta, }?: {
+    toolName?: string;
+    args?: any;
+    meta?: any;
+}): {
+    ambiguous: boolean;
+    kind: string;
+    question: string;
+    detail: string;
+    options: PreferenceChoiceOption[];
+};
+export declare function resolvePreferenceChoiceSelection({ body, pendingAction, pendingArgs, }?: {
+    body?: any;
+    pendingAction?: any;
+    pendingArgs?: any;
+}): {
+    choiceApplied: boolean;
+    selectedOption: any;
+    resolvedArgs: any;
+} | {
+    choiceApplied: boolean;
+    selectedOption: PreferenceChoiceOption;
+    resolvedArgs: Record<string, any>;
+};
 /**
  * Shared verification gate for POST /jobs/:jobId/resolve-tool across Express & Worker.
  */
-export declare function validateAndAuthorizeToolApprovalCore({ jobId, expectedApprovalId, body, pendingArgs, pendingToolName, pendingArgDigestSha256, requiresPasskey, requiresEndorsement, requiresDeclassification, passkeyCount, verifyPasskey, pushToken, pushAuthMode, verifyAndConsumePushActionToken, verifySameOrigin, hasOriginOrReferer, }?: any): Promise<{
+export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, expectedApprovalId, body, pendingAction, pendingArgs, pendingToolName, pendingArgDigestSha256, pendingPreviewReceipt, pendingExternalStateEpoch, currentExternalStateEpoch, isReadOnlyAction, requiresPasskey, requiresEndorsement, requiresDeclassification, passkeyCount, verifyPasskey, pushToken, pushAuthMode, verifyAndConsumePushActionToken, verifySameOrigin, hasOriginOrReferer, }?: any): Promise<{
     ok: boolean;
     status: number;
     body: {
-        error: string;
+        code?: undefined;
         reason?: undefined;
-        expectedArgDigestSha256?: undefined;
-        lockedArgDigestSha256?: undefined;
-        submittedArgDigestSha256?: undefined;
-        blockedByDlp?: undefined;
-        dlpTier?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
+        error: string;
         enrollmentRequired?: undefined;
         requiresPasskey?: undefined;
         passkeyRequired?: undefined;
         requiresEndorsement?: undefined;
         requiresDeclassification?: undefined;
-        code?: undefined;
-        argDigestSha256?: undefined;
+        pendingExternalStateEpoch?: undefined;
+        currentExternalStateEpoch?: undefined;
+        expectedArgDigestSha256?: undefined;
+        lockedArgDigestSha256?: undefined;
+        submittedArgDigestSha256?: undefined;
+        blockedByDlp?: undefined;
+        dlpTier?: undefined;
     };
-    submittedArgDigestSha256?: undefined;
     requiresEndorsement?: undefined;
     requiresDeclassification?: undefined;
+    submittedArgDigestSha256?: undefined;
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
+    resolvedArgs?: undefined;
+    selectedChoice?: undefined;
+    choiceApplied?: undefined;
+    committedPreviewReceipt?: undefined;
+    committedDigestSha256?: undefined;
 } | {
     ok: boolean;
     status: number;
     body: {
+        code?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
         error: string;
         reason: any;
-        expectedArgDigestSha256?: undefined;
-        lockedArgDigestSha256?: undefined;
-        submittedArgDigestSha256?: undefined;
-        blockedByDlp?: undefined;
-        dlpTier?: undefined;
         enrollmentRequired?: undefined;
         requiresPasskey?: undefined;
         passkeyRequired?: undefined;
         requiresEndorsement?: undefined;
         requiresDeclassification?: undefined;
-        code?: undefined;
-        argDigestSha256?: undefined;
-    };
-    submittedArgDigestSha256?: undefined;
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
-    approvalId?: undefined;
-    approved?: undefined;
-    verifiedByPushToken?: undefined;
-} | {
-    ok: boolean;
-    status: number;
-    body: {
-        reason?: undefined;
-        error: string;
-        code: string;
-        expectedArgDigestSha256: string;
-        lockedArgDigestSha256?: undefined;
-        submittedArgDigestSha256?: undefined;
-        blockedByDlp?: undefined;
-        dlpTier?: undefined;
-        enrollmentRequired?: undefined;
-        requiresPasskey?: undefined;
-        passkeyRequired?: undefined;
-        requiresEndorsement?: undefined;
-        requiresDeclassification?: undefined;
-        argDigestSha256?: undefined;
-    };
-    submittedArgDigestSha256?: undefined;
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
-    approvalId?: undefined;
-    approved?: undefined;
-    verifiedByPushToken?: undefined;
-} | {
-    ok: boolean;
-    status: number;
-    body: {
-        reason?: undefined;
-        expectedArgDigestSha256?: undefined;
-        error: string;
-        code: string;
-        lockedArgDigestSha256: string;
-        submittedArgDigestSha256: string;
-        blockedByDlp?: undefined;
-        dlpTier?: undefined;
-        enrollmentRequired?: undefined;
-        requiresPasskey?: undefined;
-        passkeyRequired?: undefined;
-        requiresEndorsement?: undefined;
-        requiresDeclassification?: undefined;
-        argDigestSha256?: undefined;
-    };
-    submittedArgDigestSha256?: undefined;
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
-    approvalId?: undefined;
-    approved?: undefined;
-    verifiedByPushToken?: undefined;
-} | {
-    submittedArgDigestSha256?: undefined;
-    ok: boolean;
-    status: number;
-    body: {
-        reason?: undefined;
-        expectedArgDigestSha256?: undefined;
-        lockedArgDigestSha256?: undefined;
-        submittedArgDigestSha256?: undefined;
-        error: string;
-        blockedByDlp: boolean;
-        dlpTier: "clean" | "tier1_block" | "tier2_consent";
-        enrollmentRequired?: undefined;
-        requiresPasskey?: undefined;
-        passkeyRequired?: undefined;
-        requiresEndorsement?: undefined;
-        requiresDeclassification?: undefined;
-        code?: undefined;
-        argDigestSha256?: undefined;
-    };
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
-    approvalId?: undefined;
-    approved?: undefined;
-    verifiedByPushToken?: undefined;
-} | {
-    submittedArgDigestSha256?: undefined;
-    ok: boolean;
-    status: number;
-    body: {
-        reason?: undefined;
+        pendingExternalStateEpoch?: undefined;
+        currentExternalStateEpoch?: undefined;
         expectedArgDigestSha256?: undefined;
         lockedArgDigestSha256?: undefined;
         submittedArgDigestSha256?: undefined;
         blockedByDlp?: undefined;
         dlpTier?: undefined;
+    };
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
+    submittedArgDigestSha256?: undefined;
+    approvalId?: undefined;
+    approved?: undefined;
+    verifiedByPushToken?: undefined;
+    resolvedArgs?: undefined;
+    selectedChoice?: undefined;
+    choiceApplied?: undefined;
+    committedPreviewReceipt?: undefined;
+    committedDigestSha256?: undefined;
+} | {
+    ok: boolean;
+    status: number;
+    body: {
+        reason?: undefined;
+        receiptId?: undefined;
         error: string;
         requiresPasskey: boolean;
         passkeyRequired: boolean;
@@ -205,48 +193,64 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, expectedAp
         enrollmentRequired: boolean;
         code: string;
         argDigestSha256: string;
-    };
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
-    approvalId?: undefined;
-    approved?: undefined;
-    verifiedByPushToken?: undefined;
-} | {
-    submittedArgDigestSha256?: undefined;
-    ok: boolean;
-    status: number;
-    body: {
-        reason?: undefined;
+        pendingExternalStateEpoch?: undefined;
+        currentExternalStateEpoch?: undefined;
         expectedArgDigestSha256?: undefined;
         lockedArgDigestSha256?: undefined;
         submittedArgDigestSha256?: undefined;
         blockedByDlp?: undefined;
         dlpTier?: undefined;
+    };
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
+    submittedArgDigestSha256?: undefined;
+    approvalId?: undefined;
+    approved?: undefined;
+    verifiedByPushToken?: undefined;
+    resolvedArgs?: undefined;
+    selectedChoice?: undefined;
+    choiceApplied?: undefined;
+    committedPreviewReceipt?: undefined;
+    committedDigestSha256?: undefined;
+} | {
+    ok: boolean;
+    status: number;
+    body: {
+        code?: undefined;
+        reason?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
         enrollmentRequired?: undefined;
         error: string;
         requiresPasskey: boolean;
         passkeyRequired: boolean;
         requiresEndorsement: boolean;
         requiresDeclassification: boolean;
-        code?: undefined;
-        argDigestSha256?: undefined;
-    };
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
-    approvalId?: undefined;
-    approved?: undefined;
-    verifiedByPushToken?: undefined;
-} | {
-    submittedArgDigestSha256?: undefined;
-    ok: boolean;
-    status: any;
-    body: {
-        reason?: undefined;
+        pendingExternalStateEpoch?: undefined;
+        currentExternalStateEpoch?: undefined;
         expectedArgDigestSha256?: undefined;
         lockedArgDigestSha256?: undefined;
         submittedArgDigestSha256?: undefined;
         blockedByDlp?: undefined;
         dlpTier?: undefined;
+    };
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
+    submittedArgDigestSha256?: undefined;
+    approvalId?: undefined;
+    approved?: undefined;
+    verifiedByPushToken?: undefined;
+    resolvedArgs?: undefined;
+    selectedChoice?: undefined;
+    choiceApplied?: undefined;
+    committedPreviewReceipt?: undefined;
+    committedDigestSha256?: undefined;
+} | {
+    ok: boolean;
+    status: any;
+    body: {
+        reason?: undefined;
+        receiptId?: undefined;
         enrollmentRequired?: undefined;
         error: any;
         requiresPasskey: boolean;
@@ -255,12 +259,190 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, expectedAp
         requiresDeclassification: boolean;
         code: any;
         argDigestSha256: string;
+        pendingExternalStateEpoch?: undefined;
+        currentExternalStateEpoch?: undefined;
+        expectedArgDigestSha256?: undefined;
+        lockedArgDigestSha256?: undefined;
+        submittedArgDigestSha256?: undefined;
+        blockedByDlp?: undefined;
+        dlpTier?: undefined;
     };
     requiresEndorsement?: undefined;
     requiresDeclassification?: undefined;
+    submittedArgDigestSha256?: undefined;
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
+    resolvedArgs?: undefined;
+    selectedChoice?: undefined;
+    choiceApplied?: undefined;
+    committedPreviewReceipt?: undefined;
+    committedDigestSha256?: undefined;
+} | {
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
+    ok: boolean;
+    status: number;
+    body: {
+        reason?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
+        enrollmentRequired?: undefined;
+        requiresPasskey?: undefined;
+        passkeyRequired?: undefined;
+        requiresEndorsement?: undefined;
+        requiresDeclassification?: undefined;
+        error: string;
+        code: string;
+        pendingExternalStateEpoch: string;
+        currentExternalStateEpoch: string;
+        expectedArgDigestSha256?: undefined;
+        lockedArgDigestSha256?: undefined;
+        submittedArgDigestSha256?: undefined;
+        blockedByDlp?: undefined;
+        dlpTier?: undefined;
+    };
+    submittedArgDigestSha256?: undefined;
+    approvalId?: undefined;
+    approved?: undefined;
+    verifiedByPushToken?: undefined;
+    resolvedArgs?: undefined;
+    selectedChoice?: undefined;
+    choiceApplied?: undefined;
+    committedPreviewReceipt?: undefined;
+    committedDigestSha256?: undefined;
+} | {
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
+    ok: boolean;
+    status: number;
+    body: {
+        reason?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
+        enrollmentRequired?: undefined;
+        requiresPasskey?: undefined;
+        passkeyRequired?: undefined;
+        requiresEndorsement?: undefined;
+        requiresDeclassification?: undefined;
+        pendingExternalStateEpoch?: undefined;
+        currentExternalStateEpoch?: undefined;
+        error: string;
+        code: string;
+        expectedArgDigestSha256: string;
+        lockedArgDigestSha256?: undefined;
+        submittedArgDigestSha256?: undefined;
+        blockedByDlp?: undefined;
+        dlpTier?: undefined;
+    };
+    submittedArgDigestSha256?: undefined;
+    approvalId?: undefined;
+    approved?: undefined;
+    verifiedByPushToken?: undefined;
+    resolvedArgs?: undefined;
+    selectedChoice?: undefined;
+    choiceApplied?: undefined;
+    committedPreviewReceipt?: undefined;
+    committedDigestSha256?: undefined;
+} | {
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
+    ok: boolean;
+    status: number;
+    body: {
+        reason?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
+        enrollmentRequired?: undefined;
+        requiresPasskey?: undefined;
+        passkeyRequired?: undefined;
+        requiresEndorsement?: undefined;
+        requiresDeclassification?: undefined;
+        pendingExternalStateEpoch?: undefined;
+        currentExternalStateEpoch?: undefined;
+        expectedArgDigestSha256?: undefined;
+        error: string;
+        code: string;
+        lockedArgDigestSha256: string;
+        submittedArgDigestSha256: string;
+        blockedByDlp?: undefined;
+        dlpTier?: undefined;
+    };
+    submittedArgDigestSha256?: undefined;
+    approvalId?: undefined;
+    approved?: undefined;
+    verifiedByPushToken?: undefined;
+    resolvedArgs?: undefined;
+    selectedChoice?: undefined;
+    choiceApplied?: undefined;
+    committedPreviewReceipt?: undefined;
+    committedDigestSha256?: undefined;
+} | {
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
+    submittedArgDigestSha256?: undefined;
+    ok: boolean;
+    status: number;
+    body: {
+        reason?: undefined;
+        argDigestSha256?: undefined;
+        enrollmentRequired?: undefined;
+        requiresPasskey?: undefined;
+        passkeyRequired?: undefined;
+        requiresEndorsement?: undefined;
+        requiresDeclassification?: undefined;
+        pendingExternalStateEpoch?: undefined;
+        currentExternalStateEpoch?: undefined;
+        expectedArgDigestSha256?: undefined;
+        lockedArgDigestSha256?: undefined;
+        submittedArgDigestSha256?: undefined;
+        error: string;
+        code: string;
+        receiptId: any;
+        blockedByDlp?: undefined;
+        dlpTier?: undefined;
+    };
+    approvalId?: undefined;
+    approved?: undefined;
+    verifiedByPushToken?: undefined;
+    resolvedArgs?: undefined;
+    selectedChoice?: undefined;
+    choiceApplied?: undefined;
+    committedPreviewReceipt?: undefined;
+    committedDigestSha256?: undefined;
+} | {
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
+    submittedArgDigestSha256?: undefined;
+    ok: boolean;
+    status: number;
+    body: {
+        code?: undefined;
+        reason?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
+        enrollmentRequired?: undefined;
+        requiresPasskey?: undefined;
+        passkeyRequired?: undefined;
+        requiresEndorsement?: undefined;
+        requiresDeclassification?: undefined;
+        pendingExternalStateEpoch?: undefined;
+        currentExternalStateEpoch?: undefined;
+        expectedArgDigestSha256?: undefined;
+        lockedArgDigestSha256?: undefined;
+        submittedArgDigestSha256?: undefined;
+        error: string;
+        blockedByDlp: boolean;
+        dlpTier: "clean" | "tier1_block" | "tier2_consent";
+    };
+    approvalId?: undefined;
+    approved?: undefined;
+    verifiedByPushToken?: undefined;
+    resolvedArgs?: undefined;
+    selectedChoice?: undefined;
+    choiceApplied?: undefined;
+    committedPreviewReceipt?: undefined;
+    committedDigestSha256?: undefined;
 } | {
     status?: undefined;
     body?: undefined;
@@ -269,6 +451,11 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, expectedAp
     approved: boolean;
     verifiedByPushToken: boolean;
     submittedArgDigestSha256: string;
+    resolvedArgs: any;
+    selectedChoice: any;
+    choiceApplied: boolean;
+    committedPreviewReceipt: any;
+    committedDigestSha256: string;
     requiresEndorsement: boolean;
     requiresDeclassification: boolean;
 }>;
@@ -285,6 +472,7 @@ export declare function buildWorkerWaitClarification({ pendingAction, targetNode
     question: string;
     detail: any;
     options: string[];
+    choiceOptions?: PreferenceChoiceOption[];
     modelNodeId: any;
     resolvedAnswer: string;
     pendingToolAction: any;
@@ -292,7 +480,7 @@ export declare function buildWorkerWaitClarification({ pendingAction, targetNode
 export declare function buildApprovalNotificationPayload({ threadId, jobId, runId, pendingAction, approval, resolveUrl, }?: any): {
     kind: string;
     threadId: any;
-    title: string;
+    title: any;
     body: any;
     extraPush: {
         jobId: any;
@@ -300,6 +488,7 @@ export declare function buildApprovalNotificationPayload({ threadId, jobId, runI
         runId: any;
         toolName: any;
         summary: any;
+        choiceOptions?: any;
         pendingToolAction: any;
         approval: any;
         resolveUrl: any;

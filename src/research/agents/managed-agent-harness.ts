@@ -60,6 +60,19 @@ import {
   normalizeContextPilotIndex,
   trackPrefixCacheTelemetry,
 } from './contextpilot.js';
+import {
+  classifyToolCachePolicy,
+  createSpeculativeToolCache,
+  planSpeculativePrefetchFollowups,
+  resolveMutationInvalidationNamespaces,
+} from './speculative-tool-cache.js';
+
+export {
+  classifyToolCachePolicy,
+  createSpeculativeToolCache,
+  planSpeculativePrefetchFollowups,
+  resolveMutationInvalidationNamespaces,
+};
 
 function normalizeInputTurns(contents: any = []) {
   if (isPersistentSequence(contents) || isTransientSequence(contents)) {
@@ -124,6 +137,7 @@ export async function runManagedToolLoop({
   generateRound,
   streamFinalAnswer = null,
   executeCallBatch,
+  speculativeCache = null,
   isAborted = () => false,
   onMeta = null,
   onModelRouted = null,
@@ -389,6 +403,7 @@ export async function runManagedToolLoop({
       compactionSummary: activeSummary,
       modelMeta: lastMeta,
       repeatDetector,
+      speculativeCache,
     });
     if (batchRes?.paused) {
       return {
@@ -880,6 +895,7 @@ export async function runManagedToolLoop({
               focusState: activeFocusState,
               modelMeta: stepMeta,
               repeatDetector,
+              speculativeCache,
             });
           }
           if (batchRes?.paused) {

@@ -29,11 +29,23 @@ import {
   parseArtifacts,
   sanitizeCheckpointTokens,
   validateAndAuthorizeToolApprovalCore,
+  computeExternalStateEpoch,
+  detectPreferenceAmbiguityFork,
+  resolvePreferenceChoiceSelection,
+  buildApprovalNotificationPayload,
+  encodeEventSignalAtom,
+  evaluateZeroLlmWakeGate,
+  buildZeroLlmGateVerdict,
+  classifyToolCachePolicy,
+  createSpeculativeToolCache,
+  planSpeculativePrefetchFollowups,
   evaluateRepeatToolCalls,
   offloadLargeToolOutputs,
   prepareCompactedLoopContext,
   runManagedToolLoop,
 } from './index.js';
+import { planIdlePrewarmBatch, computeIdlePrewarmBudget } from '../workspace/duet/duet-routines.js';
+import { buildApprovalPushPayload } from '../workspace/duet/duet-push.js';
 
 test('run-state transitions, queue admission, and slice planner work deterministically', () => {
   assert.equal(canTransitionRunState('queued', 'running'), true);
@@ -255,3 +267,203 @@ test('Agent loop compaction and managed harness complete multi-turn tool loop', 
   assert.equal(loopRes.text, 'Final Answer');
   assert.equal(stepCount, 2);
 });
+
+test('Zero-LLM Wake Gating filters noisy webhooks while waking Tier-1 on anchored alerts', () => {
+  const noisyAtom = encodeEventSignalAtom({
+    sourceKind: 'gmail_alert',
+    title: 'Weekly Newsletter Unsubscribe Promotion Sale',
+    summary: 'Click here to claim 20% off promotional coupon',
+    payloadMeta: { from: 'promo@shop.example.com' },
+  });
+  assert.equal(noisyAtom.isNoiseLike, true);
+
+  const skipGate = evaluateZeroLlmWakeGate({
+    event: { sourceKind: 'gmail_alert', title: 'Weekly Newsletter Promotion', summary: 'Save 20% today' },
+    signalAtom: noisyAtom,
+    intentions: [{ id: 'i1', triggerType: 'gmail_alert', topicPattern: 'admit card', enabled: true }],
+  });
+  assert.equal(skipGate.wakeLlm, false);
+  const skipVerdict = buildZeroLlmGateVerdict(skipGate, { sourceKind: 'gmail_alert', title: 'Promo' });
+  assert.equal(skipVerdict.wakeDecision, 'SKIP_LLM');
+
+  const urgentGate = evaluateZeroLlmWakeGate({
+    event: {
+      sourceKind: 'gmail_alert',
+      title: 'SBI PO Mains Admit Card Released',
+      summary: 'Download hall ticket before Friday deadline',
+      urgency: 'urgent',
+    },
+    intentions: [{ id: 'i1', triggerType: 'gmail_alert', topicPattern: 'admit card', enabled: true }],
+  });
+  assert.equal(urgentGate.wakeLlm, true);
+});
+
+test('ProAct Idle Pre-Warming scores stale candidates under idle budget and skips fresh entries', () => {
+  const now = 1_750_000_000_000;
+  const budget = computeIdlePrewarmBudget({
+    lastUserActivityMs: now - 10 * 60_000,
+    nowMs: now,
+    quotaSummary: { pct24hTotal: 0.1 },
+  });
+  assert.equal(budget.allowed, true);
+  assert.ok(budget.maxAcquisitions >= 1);
+
+  const batch = planIdlePrewarmBatch({
+    nowMs: now,
+    budget,
+    existingEvidenceByKey: {
+      'topic:fresh': { warmedAtMs: now - 30_000, verified: true },
+    },
+    candidates: [
+      {
+        candidateKey: 'topic:fresh',
+        kind: 'weak_topic',
+        action: 'topic_evidence',
+        title: 'Fresh Topic',
+        topicKey: 'fresh',
+        queryText: 'fresh topic',
+        dueAtMs: 0,
+        urgency: 'high',
+        recurrenceCount: 2,
+        cost: 1,
+        requiresRemoteFetch: false,
+        source: 'weak_radar',
+      },
+      {
+        candidateKey: 'brief:morning',
+        kind: 'morning_brief',
+        action: 'morning_brief',
+        title: 'Morning Brief',
+        topicKey: 'morning_brief',
+        queryText: 'morning brief',
+        dueAtMs: now + 3600_000,
+        urgency: 'high',
+        recurrenceCount: 3,
+        cost: 1,
+        requiresRemoteFetch: false,
+        source: 'schedule_brief',
+      },
+    ],
+  });
+  assert.equal(batch.skippedFresh.length, 1);
+  assert.ok(batch.selected.some((s: any) => s.candidateKey === 'brief:morning'));
+});
+
+test('ACRFence epoch freshness rejects stale external state unless confirmed or read-only', async () => {
+  const epochA = computeExternalStateEpoch({ wsRevision: 10, kgSnapshotSeq: 4, taintDigest: 'clean', ifcEventCount: 1 });
+  const epochB = computeExternalStateEpoch({ wsRevision: 11, kgSnapshotSeq: 4, taintDigest: 'clean', ifcEventCount: 1 });
+  assert.notEqual(epochA, epochB);
+
+  const staleFail = await validateAndAuthorizeToolApprovalCore({
+    jobId: 'job-stale-1',
+    runId: 'run-stale-1',
+    expectedApprovalId: 'ap-stale',
+    body: { approvalId: 'ap-stale', approved: true },
+    pendingToolName: 'ws_gmail_send_draft',
+    pendingArgs: { to: 'a@b.com', body: 'hi' },
+    pendingExternalStateEpoch: epochA,
+    currentExternalStateEpoch: epochB,
+    isReadOnlyAction: false,
+  });
+  assert.equal(staleFail.ok, false);
+  assert.equal(staleFail.status, 409);
+  assert.equal(staleFail.body.code, 'stale_external_state');
+
+  const confirmedPass = await validateAndAuthorizeToolApprovalCore({
+    jobId: 'job-stale-1',
+    runId: 'run-stale-1',
+    expectedApprovalId: 'ap-stale',
+    body: { approvalId: 'ap-stale', approved: true, confirmStaleState: true },
+    pendingToolName: 'ws_gmail_send_draft',
+    pendingArgs: { to: 'a@b.com', body: 'hi' },
+    pendingExternalStateEpoch: epochA,
+    currentExternalStateEpoch: epochB,
+    isReadOnlyAction: false,
+  });
+  assert.equal(confirmedPass.ok, true);
+});
+
+test('Morae preference-aware pausing detects ambiguity forks and builds 1-tap choice push payloads', async () => {
+  const fork = detectPreferenceAmbiguityFork({
+    toolName: 'ws_gmail_send_draft',
+    args: {
+      candidateRecipients: ['alex@example.com', 'alex.work@company.com'],
+      subject: 'Project Sync',
+    },
+  });
+  assert.equal(fork.ambiguous, true);
+  assert.equal(fork.options.length, 2);
+
+  const push = buildApprovalPushPayload({
+    jobId: 'job-morae-1',
+    approval: {
+      question: fork.question,
+      pendingToolAction: {
+        approvalId: 'ap-morae-1',
+        kind: 'preference_choice',
+        toolName: 'ws_gmail_send_draft',
+        choiceQuestion: fork.question,
+        choiceOptions: fork.options,
+      },
+    },
+  });
+  assert.ok(push.actions.some((a: any) => a.action === `choice:${fork.options[0].id}`));
+
+  const notif = buildApprovalNotificationPayload({
+    jobId: 'job-morae-1',
+    runId: 'run-morae-1',
+    pendingAction: {
+      approvalId: 'ap-morae-1',
+      kind: 'preference_choice',
+      toolName: 'ws_gmail_send_draft',
+      choiceQuestion: fork.question,
+      choiceOptions: fork.options,
+    },
+  });
+  assert.equal(notif.kind, 'preference_choice');
+
+  const resolved = resolvePreferenceChoiceSelection({
+    body: { approved: true, selectedChoiceId: fork.options[1].id },
+    pendingAction: { choiceOptions: fork.options },
+    pendingArgs: { subject: 'Project Sync' },
+  });
+  assert.equal(resolved.choiceApplied, true);
+  assert.equal(resolved.resolvedArgs.to, 'alex.work@company.com');
+});
+
+test('Speculative tool cache enforces Asteria TTL tiers, mutation invalidation, and two-step prefetch', async () => {
+  assert.equal(classifyToolCachePolicy('read_pack').tier, 'static_immutable');
+  assert.equal(classifyToolCachePolicy('ws_drive_read_file').tier, 'semi_static');
+  assert.equal(classifyToolCachePolicy('ws_gmail_read_message').tier, 'volatile');
+  assert.equal(classifyToolCachePolicy('ws_gmail_send_draft').cacheable, false);
+
+  let fakeNow = 10_000;
+  const cache = createSpeculativeToolCache({ maxEntries: 16, nowFn: () => fakeNow });
+  cache.set('ws1', 'ws_gmail_read_message', { messageId: 'm1' }, { toolResult: { ok: true, subject: 'Hi' } });
+  assert.ok(cache.get('ws1', 'ws_gmail_read_message', { messageId: 'm1' })?.hit);
+
+  // Volatile TTL expires after 25s
+  fakeNow += 30_000;
+  assert.equal(cache.get('ws1', 'ws_gmail_read_message', { messageId: 'm1' }), null);
+
+  // Two-step speculative prefetch plans ws_gmail_read_message -> awaitOrGet resolves it
+  const followups = planSpeculativePrefetchFollowups('ws_gmail_search_messages', { q: 'invoice' }, {
+    toolResult: { ok: true, messages: [{ id: 'msg-99' }, { id: 'msg-100' }, { id: 'msg-101' }] },
+  });
+  assert.equal(followups.length, 2);
+  assert.equal(followups[0].toolName, 'ws_gmail_read_message');
+  assert.equal(followups[0].args.messageId, 'msg-99');
+
+  void cache.registerPrefetchPromise('ws1', followups[0].toolName, followups[0].args, async () => ({
+    toolResult: { ok: true, id: 'msg-99', content: 'Invoice #99' },
+  }));
+  const specHit = await cache.awaitOrGet('ws1', 'ws_gmail_read_message', { messageId: 'msg-99' });
+  assert.equal(specHit?.hit, true);
+  assert.equal(specHit?.entry?.speculative, true);
+
+  // Mutation invalidates ws_gmail namespace
+  const cleared = cache.invalidateWorkspaceNamespace('ws1', 'ws_gmail_send_draft');
+  assert.equal(cleared, 1);
+  assert.equal(cache.get('ws1', 'ws_gmail_read_message', { messageId: 'msg-99' }), null);
+});
+
