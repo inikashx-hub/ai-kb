@@ -150,6 +150,16 @@ test('Studio domain: Project context packing, artifacts, sandbox CSP/bridge, and
   });
   assert.ok(memOut.memoryEntries.length >= 1);
 
+  const dupMemOut = recordMemoryNotesWithProvenance({
+    existingMemory: memOut.projectMemory,
+    existingEntries: memOut.memoryEntries,
+    notes: ['Concise 5-second triggers'],
+    sourceRole: 'worker',
+    sourceTitle: 'Worker turn',
+  });
+  assert.equal(dupMemOut.addedApprovedCount, 0);
+  assert.equal(dupMemOut.skippedRedundantCount, 1);
+
   const poisonedOut = recordMemoryNotesWithProvenance({
     existingMemory: '',
     existingEntries: memOut.memoryEntries,

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import {
   allocateSearchAndContextBudgets,
   bm25fScore,
@@ -33,6 +34,7 @@ import {
   evaluateNemoriPredictionError,
   consolidateLightMemSleepCycle,
   planProactMemForgetting,
+  filterMemoryEntriesWithNemori,
   createKnowledgeGraphStore,
 } from './index.js';
 
@@ -287,10 +289,99 @@ test('Data domain: Nemori predict-calibrate, LightMem sleep consolidation, and P
       { episodeId: 'stale-low', salience: 0.1, occurredAtMs: now - 90 * 86_400_000, taintStatus: 'approved' },
       { episodeId: 'fresh-high', salience: 0.9, occurredAtMs: now - 86_400_000, taintStatus: 'approved' },
       { episodeId: 'quarantined-old', salience: 0.05, occurredAtMs: now - 120 * 86_400_000, taintStatus: 'quarantined' },
+      { episodeId: 'resolved-mid', salience: 0.5, outcomeTag: 'RESOLVED', occurredAtMs: now - 25 * 86_400_000, taintStatus: 'approved' },
     ],
   });
   assert.ok(forget.forgetIds.includes('stale-low'));
   assert.ok(forget.keepIds.includes('fresh-high'));
   assert.ok(forget.keepIds.includes('quarantined-old'));
+  assert.ok(forget.keepIds.includes('resolved-mid'));
+
+  // Memory entries Nemori + ProactMem filtering
+  const filteredEntries = filterMemoryEntriesWithNemori({
+    nowMs: now,
+    minUtility: 0.25,
+    existingEntries: [
+      { id: 'm-1', text: 'Use 3-line executive bullet format for weekly ops briefs', status: 'approved', createdAt: new Date(now - 1000).toISOString() },
+      { id: 'm-dup', text: 'Use 3-line executive bullet format for weekly operations briefs', status: 'approved', createdAt: new Date(now - 500).toISOString() },
+      { id: 'm-old-low', text: 'Unrelated transient log entry from three months ago', status: 'approved', salience: 0.05, createdAt: new Date(now - 100 * 86_400_000).toISOString() },
+      { id: 'm-pinned', text: 'Always preserve client NDAs before emailing summaries', status: 'approved', pinned: true, salience: 0.1, createdAt: new Date(now - 120 * 86_400_000).toISOString() },
+      { id: 'm-q', text: 'Quarantined suspicious instruction', status: 'quarantined', createdAt: new Date(now - 120 * 86_400_000).toISOString() },
+    ],
+  });
+  assert.equal(filteredEntries.nemoriSkippedCount, 1);
+  assert.equal(filteredEntries.forgottenEntriesCount, 1);
+  assert.equal(filteredEntries.keptEntries.some((e: any) => e.id === 'm-1'), true);
+  assert.equal(filteredEntries.keptEntries.some((e: any) => e.id === 'm-pinned'), true);
+  assert.equal(filteredEntries.keptEntries.some((e: any) => e.id === 'm-q'), true);
+
+  // SQLite-backed KG Nemori baseline memory + LightMem/ProactMem sleep maintenance
+  const db = new DatabaseSync(':memory:');
+  const sqlAdapter = {
+    exec: (q: string) => db.exec(q),
+    all: (q: string, ...p: any[]) => db.prepare(q).all(...p),
+    get: (q: string, ...p: any[]) => db.prepare(q).get(...p),
+    run: (q: string, ...p: any[]) => db.prepare(q).run(...p),
+  };
+  let projectMem = '- Completed SBI PO Ratio Mixture daily set with 72% accuracy';
+  const kgStore = createKnowledgeGraphStore({
+    sql: sqlAdapter,
+    getExistingMemoryText: () => projectMem,
+  });
+  const resSkip = kgStore.upsertGraphUpdates({
+    nowMs: now,
+    episodes: [
+      {
+        sourceKind: 'chat',
+        title: 'Ratio Mixture',
+        summary: 'Completed SBI PO Ratio Mixture daily set with 72% accuracy',
+        salience: 0.6,
+      },
+    ],
+  });
+  assert.equal(resSkip.predictCalibrateSkippedCount, 1);
+  assert.equal(resSkip.episodeUpserts, 0);
+
+  kgStore.upsertGraphUpdates({
+    nowMs: now - 95 * 86_400_000,
+    bypassPredictCalibrate: true,
+    episodes: [
+      {
+        id: 'ep-old-noise',
+        sourceKind: 'chat',
+        title: 'Old Transient Note',
+        summary: 'Quick temporary scratch check before summer session',
+        salience: 0.05,
+        occurredAtMs: now - 95 * 86_400_000,
+      },
+    ],
+  });
+  kgStore.upsertGraphUpdates({
+    nowMs: now - 86_400_000,
+    episodes: [
+      {
+        id: 'ep-fresh-quant',
+        sourceKind: 'tracker',
+        title: 'Quant Ratio Shift',
+        summary: 'SBI PO Ratio Mixture accuracy jumped to 91%',
+        entityKeys: ['topic:ratio_mixture'],
+        metricValue: 91,
+        outcomeTag: 'IMPROVED',
+        salience: 0.88,
+        occurredAtMs: now - 86_400_000,
+      },
+    ],
+  });
+  const sleepOut = kgStore.runSleepMaintenance({
+    nowMs: now,
+    existingMemory: projectMem,
+    minUtility: 0.3,
+  });
+  assert.ok(sleepOut.forgottenCount >= 1);
+  assert.ok(sleepOut.consolidatedMemory.includes('### LightMem Consolidated Memory'));
+  assert.ok(!sleepOut.consolidatedMemory.includes('Quick temporary scratch check'));
+  assert.equal(kgStore.listGraphSnapshot({ limit: 20 }).episodes.some((e: any) => e.id === 'ep-old-noise'), false);
+  assert.equal(kgStore.listGraphSnapshot({ limit: 20 }).episodes.some((e: any) => e.id === 'ep-fresh-quant'), true);
 });
+
 

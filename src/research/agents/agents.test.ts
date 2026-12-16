@@ -433,8 +433,14 @@ test('Morae preference-aware pausing detects ambiguity forks and builds 1-tap ch
 
 test('Speculative tool cache enforces Asteria TTL tiers, mutation invalidation, and two-step prefetch', async () => {
   assert.equal(classifyToolCachePolicy('read_pack').tier, 'static_immutable');
+  assert.equal(classifyToolCachePolicy('read_pack_section').tier, 'static_immutable');
+  assert.equal(classifyToolCachePolicy('grep_kb_corpus').tier, 'static_immutable');
   assert.equal(classifyToolCachePolicy('ws_drive_read_file').tier, 'semi_static');
+  assert.equal(classifyToolCachePolicy('ws_drive_search_files').tier, 'semi_static');
   assert.equal(classifyToolCachePolicy('ws_gmail_read_message').tier, 'volatile');
+  assert.equal(classifyToolCachePolicy('ws_calendar_list_events').tier, 'volatile');
+  assert.equal(classifyToolCachePolicy('vm_list_files').tier, 'volatile');
+  assert.equal(classifyToolCachePolicy('vm_read_file').tier, 'static_immutable');
   assert.equal(classifyToolCachePolicy('ws_gmail_send_draft').cacheable, false);
 
   let fakeNow = 10_000;
@@ -454,6 +460,28 @@ test('Speculative tool cache enforces Asteria TTL tiers, mutation invalidation, 
   assert.equal(followups[0].toolName, 'ws_gmail_read_message');
   assert.equal(followups[0].args.messageId, 'msg-99');
 
+  // VM two-step prefetch plans vm_read_file prioritizing entry/config files and skipping binaries/dirs
+  const vmFollowups = planSpeculativePrefetchFollowups('vm_list_files', {}, {
+    ok: true,
+    files: [
+      { path: 'logo.png', sizeBytes: 1200, binary: true },
+      { path: 'notes.txt', sizeBytes: 120, binary: false },
+      { path: 'package.json', sizeBytes: 512, binary: false },
+      { path: 'huge.json', sizeBytes: 500_000, binary: false },
+    ],
+  });
+  assert.equal(vmFollowups.length, 2);
+  assert.equal(vmFollowups[0].toolName, 'vm_read_file');
+  assert.equal(vmFollowups[0].args.path, 'package.json');
+  assert.equal(vmFollowups[1].args.path, 'notes.txt');
+
+  // Drive & grep_kb_corpus followups
+  const driveFollowups = planSpeculativePrefetchFollowups('ws_drive_search_files', { q: 'notes' }, {
+    files: [{ id: 'drv-1' }],
+  });
+  assert.equal(driveFollowups[0]?.toolName, 'ws_drive_read_file');
+  assert.equal(driveFollowups[0]?.args?.fileId, 'drv-1');
+
   void cache.registerPrefetchPromise('ws1', followups[0].toolName, followups[0].args, async () => ({
     toolResult: { ok: true, id: 'msg-99', content: 'Invoice #99' },
   }));
@@ -466,4 +494,110 @@ test('Speculative tool cache enforces Asteria TTL tiers, mutation invalidation, 
   assert.equal(cleared, 1);
   assert.equal(cache.get('ws1', 'ws_gmail_read_message', { messageId: 'msg-99' }), null);
 });
+
+test('runManagedToolLoop wraps executeCallBatch with speculative VM prefetch, TTL cache hits, and mutation invalidation', async () => {
+  let fileVersion = 1;
+  const batchExecutions: string[] = [];
+  const prefetchExecutions: string[] = [];
+  const hitEvents: any[] = [];
+  let roundCounter = 0;
+  const sharedCache = createSpeculativeToolCache({ maxEntries: 32 });
+
+  const loopRes = await runManagedToolLoop({
+    keys: ['test-key'],
+    workspaceId: 'ws-vm-spec',
+    speculativeCache: sharedCache,
+    contents: [{ role: 'user', parts: [{ text: 'Inspect and update package.json' }] }],
+    toolDeclarations: [
+      { name: 'vm_list_files', description: 'List files' },
+      { name: 'vm_read_file', description: 'Read file' },
+      { name: 'vm_write_file', description: 'Write file' },
+    ],
+    generateRound: async () => {
+      roundCounter += 1;
+      if (roundCounter === 1) {
+        const fc = { id: 'c1', name: 'vm_list_files', args: {} };
+        return { functionCalls: [fc], content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      if (roundCounter === 2) {
+        const fc = { id: 'c2', name: 'vm_read_file', args: { path: 'package.json' } };
+        return { functionCalls: [fc], content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      if (roundCounter === 3) {
+        const fc = { id: 'c3', name: 'vm_write_file', args: { path: 'package.json', content: '{"v":2}' } };
+        return { functionCalls: [fc], content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      if (roundCounter === 4) {
+        const fc = { id: 'c4', name: 'vm_read_file', args: { path: 'package.json' } };
+        return { functionCalls: [fc], content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      return { text: `Done at v${fileVersion}` };
+    },
+    executePrefetchRead: async ({ toolName, args }: any) => {
+      prefetchExecutions.push(`${toolName}:${args?.path || ''}`);
+      if (toolName === 'vm_read_file' && args?.path === 'package.json') {
+        return { toolResult: { ok: true, path: 'package.json', content: `{"v":${fileVersion}}` } };
+      }
+      return null;
+    },
+    onSpeculativeCacheHit: (evt: any) => {
+      hitEvents.push(evt);
+    },
+    executeCallBatch: async ({ calls }: any) => {
+      const responseParts: any[] = [];
+      for (const c of calls) {
+        batchExecutions.push(`${c.name}:${c.args?.path || ''}`);
+        if (c.name === 'vm_list_files') {
+          responseParts.push({
+            functionResponse: {
+              id: c.id,
+              name: c.name,
+              response: {
+                result: {
+                  ok: true,
+                  files: [{ path: 'package.json', sizeBytes: 24, binary: false }],
+                },
+              },
+            },
+          });
+        } else if (c.name === 'vm_write_file') {
+          fileVersion = 2;
+          responseParts.push({
+            functionResponse: {
+              id: c.id,
+              name: c.name,
+              response: { result: { ok: true, path: c.args.path } },
+            },
+          });
+        } else if (c.name === 'vm_read_file') {
+          responseParts.push({
+            functionResponse: {
+              id: c.id,
+              name: c.name,
+              response: { result: { ok: true, path: c.args.path, content: `{"v":${fileVersion}}` } },
+            },
+          });
+        }
+      }
+      return { paused: false, responseParts };
+    },
+  });
+
+  assert.equal(loopRes.completed, true);
+  assert.equal(loopRes.text, 'Done at v2');
+  // Round 2 vm_read_file was served from speculative prefetch (not executeCallBatch);
+  // Round 3 vm_write_file invalidated 'vm', so Round 4 vm_read_file missed cache and re-fetched v2!
+  assert.deepEqual(prefetchExecutions, ['vm_read_file:package.json']);
+  assert.deepEqual(batchExecutions, [
+    'vm_list_files:',
+    'vm_write_file:package.json',
+    'vm_read_file:package.json',
+  ]);
+  assert.equal(hitEvents.length, 1);
+  assert.equal(hitEvents[0].result.speculativeHit, true);
+  assert.equal(hitEvents[0].result.cacheTier, 'static_immutable');
+  assert.equal(loopRes.speculativeCacheStats?.speculativeHits, 1);
+  assert.equal(loopRes.speculativeCacheStats?.invalidations >= 1, true);
+});
+
 

@@ -1708,6 +1708,7 @@ input:checked + .slider:before {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .tutor-mcp-dir-icon {
@@ -1728,6 +1729,8 @@ input:checked + .slider:before {
   font-weight: 600;
   color: var(--text);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tutor-mcp-dir-status {

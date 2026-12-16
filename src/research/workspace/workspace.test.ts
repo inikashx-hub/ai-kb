@@ -106,6 +106,28 @@ test('duet crypto, routines, passkeys, and edge-storage scheduler helpers work d
 
   const tick = planSchedulerTick({ nextWakeMs: 2000, nowMs: 1000 });
   assert.equal(typeof tick, 'object');
+  const busyTick = planSchedulerTick({
+    nowMs: 1_000_000,
+    lastConsolidateMs: 500_000,
+    lastUserActivityMs: 990_000,
+    activeRunsCount: 0,
+  });
+  assert.equal(busyTick.runKgConsolidation, false);
+  const activeRunTick = planSchedulerTick({
+    nowMs: 1_000_000,
+    lastConsolidateMs: 500_000,
+    lastUserActivityMs: 100_000,
+    activeRunsCount: 1,
+  });
+  assert.equal(activeRunTick.runKgConsolidation, false);
+  const offPeakTick = planSchedulerTick({
+    nowMs: 1_000_000,
+    lastConsolidateMs: 500_000,
+    lastUserActivityMs: 700_000,
+    activeRunsCount: 0,
+  });
+  assert.equal(offPeakTick.runKgConsolidation, true);
+  assert.equal(offPeakTick.isOffPeakIdle, true);
   assert.equal(typeof createEdgeStateCore, 'function');
 });
 

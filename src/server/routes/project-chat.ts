@@ -171,7 +171,12 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
               authorRole: 'worker',
               nowMs: Date.now(),
             });
-            wsCtx.kgStore.upsertGraphUpdates({ ...kgUp, authorRole: 'worker', nowMs: Date.now() });
+            wsCtx.kgStore.upsertGraphUpdates({
+              ...kgUp,
+              authorRole: 'worker',
+              existingMemoryText: wsCtx.getMeta?.('projectMemory', '') || '',
+              nowMs: Date.now(),
+            });
           } catch {}
         }
         res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);

@@ -4,6 +4,7 @@
  */
 
 import { escapeHtml, formatStudyRichText, stripHtmlComments } from '../studio-core.js';
+import { evaluateNemoriPredictionError } from '../../data/remem-episodic.js';
 import { detectCrossSourceContradictions, sliceAnchorBlock } from '../../data/search/index.js';
 import { assessMemoryPoisoningRisk } from '../../security/security-core.js';
 import {
@@ -648,6 +649,8 @@ export function recordMemoryNotesWithProvenance({
   parentEvidenceHash = LIBOS_GENESIS_EVIDENCE_HASH,
   stepEvidenceHash = '',
   endorsedBy = '',
+  bypassPredictCalibrate = false,
+  minNoveltyThreshold = 0.24,
   nowIso = new Date().toISOString(),
 }: {
   existingMemory?: string;
@@ -665,6 +668,8 @@ export function recordMemoryNotesWithProvenance({
   parentEvidenceHash?: string;
   stepEvidenceHash?: string;
   endorsedBy?: string;
+  bypassPredictCalibrate?: boolean;
+  minNoveltyThreshold?: number;
   nowIso?: string;
 } = {}) {
   const entries = normalizeMemoryEntries(existingEntries, 80);
@@ -681,11 +686,25 @@ export function recordMemoryNotesWithProvenance({
 
   const acceptedClean: Array<{ entryId: string; clean: string; prov: any }> = [];
   const quarantinedNew: any[] = [];
+  let skippedRedundantCount = 0;
+  const approvedExistingEpisodes = entries
+    .filter((e) => String(e?.status || 'approved').toLowerCase() !== 'quarantined')
+    .map((e, idx) => ({
+      id: String(e?.id || idx),
+      title: String(e?.sourceTitle || ''),
+      summary: String(e?.text || ''),
+      sourceKind: 'memory_entry',
+      taintStatus: 'approved',
+    }));
+
   for (const rawNote of Array.isArray(notes) ? notes : []) {
     const clean = String(rawNote || '').replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 320);
     if (clean.length < 4) continue;
     const norm = clean.toLowerCase();
-    if (approvedSet.has(norm) || pendingSet.has(norm)) continue;
+    if (approvedSet.has(norm) || pendingSet.has(norm)) {
+      skippedRedundantCount += 1;
+      continue;
+    }
     const memGuard = assessMemoryPoisoningRisk(clean, { existingMemory, tainted });
     const entryId = makeThreadUid('mem');
     const preEscalation = Boolean(claimedTrustRole && isPrivilegedTrustRole(claimedTrustRole) && !endorsedBy);
@@ -741,7 +760,26 @@ export function recordMemoryNotesWithProvenance({
         createdAt: nowIso,
       });
     } else {
+      if (!bypassPredictCalibrate && (approvedExistingEpisodes.length > 0 || String(existingMemory || '').trim().length > 0)) {
+        const nemori = evaluateNemoriPredictionError({
+          candidateText: clean,
+          existingEpisodes: approvedExistingEpisodes,
+          existingMemoryText: String(existingMemory || ''),
+          minNoveltyThreshold,
+        });
+        if (!nemori.shouldPersist) {
+          skippedRedundantCount += 1;
+          continue;
+        }
+      }
       approvedSet.add(norm);
+      approvedExistingEpisodes.unshift({
+        id: entryId,
+        title: String(sourceTitle || ''),
+        summary: clean,
+        sourceKind: 'memory_entry',
+        taintStatus: 'approved',
+      });
       acceptedClean.push({ entryId, clean, prov });
     }
   }
@@ -752,6 +790,7 @@ export function recordMemoryNotesWithProvenance({
       memoryEntries: entries,
       addedApprovedCount: 0,
       addedQuarantinedCount: 0,
+      skippedRedundantCount,
     };
   }
 
@@ -788,6 +827,7 @@ export function recordMemoryNotesWithProvenance({
     memoryEntries: combinedEntries,
     addedApprovedCount: approvedNew.length,
     addedQuarantinedCount: quarantinedNew.length,
+    skippedRedundantCount,
   };
 }
 

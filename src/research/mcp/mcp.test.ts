@@ -5,6 +5,7 @@ import {
   analyzeMcpInterfaceDesign,
   auditMcpConnectorSecurity,
   augmentMcpToolDefinition,
+  buildAuthServerWellKnownUrls,
   buildCuratedDirectoryStatusList,
   buildDynamicClientRegistrationRequest,
   buildMcpGeminiToolDeclarations,
@@ -14,7 +15,10 @@ import {
   evaluateInjectedMcpFault,
   executeWithAsyncTaskPolling,
   filterMcpMarketplace,
+  mergeMcpMarketplaceWithRegistry,
   normalizeMcpProtocolProfile,
+  normalizeMcpRegistrySearchResponse,
+  parseMcpRegistryServerEntry,
   retrieveMcpToolsForIntent,
   runMcpConnectorReliabilityBenchmark,
   validateMcpEndpointUrl,
@@ -132,4 +136,156 @@ test('MCP domain: Fault injection, benchmark runner, directory, and OAuth DCR he
     codeChallenge: 'abc',
   });
   assert.ok(authUrl.includes('code_challenge=abc'));
+
+  const wellKnown = buildAuthServerWellKnownUrls('https://auth.example.com/tenant/a');
+  assert.equal(wellKnown[2], 'https://auth.example.com/tenant/a/.well-known/openid-configuration');
+});
+
+test('MCP scale: server.json Registry parsing, 1,000-connector hierarchical routing, ToolDerive prereqs, and lazy schemas', () => {
+  // 1. Official MCP Registry server.json parsing (remote HTTP + npm stdio + SSRF block)
+  const parsedHttp = parseMcpRegistryServerEntry({
+    server: {
+      name: 'io.github.example/billing-analytics',
+      title: 'Billing Analytics',
+      description: 'Inspect cloud invoices and Stripe revenue cohorts',
+      version: '1.2.0',
+      remotes: [{ type: 'streamable-http', url: 'https://mcp.billing.example.com/mcp' }],
+    },
+  });
+  assert.ok(parsedHttp);
+  assert.equal(parsedHttp.transport, 'streamable_http');
+  assert.equal(parsedHttp.category, 'cloud');
+  assert.equal(parsedHttp.endpoint, 'https://mcp.billing.example.com/mcp');
+
+  const parsedNpm = parseMcpRegistryServerEntry({
+    server: {
+      name: 'io.github.example/filesystem-tools',
+      description: 'Read local git repo files and run tests',
+      packages: [{ registryType: 'npm', identifier: '@modelcontextprotocol/server-filesystem' }],
+    },
+  });
+  assert.ok(parsedNpm);
+  assert.equal(parsedNpm.transport, 'stdio');
+  assert.equal(parsedNpm.command, 'npx');
+  assert.deepEqual(parsedNpm.args, ['-y', '@modelcontextprotocol/server-filesystem']);
+
+  const normalizedReg = normalizeMcpRegistrySearchResponse({
+    servers: [
+      {
+        server: {
+          name: 'io.bad/ssrf',
+          remotes: [{ type: 'streamable-http', url: 'https://169.254.169.254/latest' }],
+        },
+      },
+      {
+        server: {
+          name: 'io.github.example/billing-analytics',
+          title: 'Billing Analytics',
+          description: 'Revenue reports',
+          remotes: [{ type: 'streamable-http', url: 'https://mcp.billing.example.com/mcp' }],
+        },
+      },
+    ],
+  });
+  assert.equal(normalizedReg.items.length, 1);
+
+  const mergedMarket = mergeMcpMarketplaceWithRegistry({
+    registryItems: normalizedReg.items,
+    connectors: [{ id: 'reg-billing', endpoint: 'https://mcp.billing.example.com/mcp', status: 'connected', hasAuth: true, tools: [{ name: 'q' }] }],
+    query: 'billing',
+  });
+  const billingItem = mergedMarket.find((x: any) => x.endpoint === 'https://mcp.billing.example.com/mcp');
+  assert.ok(billingItem);
+  assert.equal(billingItem.connected, true);
+
+  // 2. 1,000 connectors / 5,000 tools hierarchical coarse-to-fine routing + O(T) ecosystem audit
+  const fleet = Array.from({ length: 1000 }, (_, i) => {
+    const isTarget = i === 742;
+    return {
+      id: `srv-${i}`,
+      name: isTarget ? 'Incident Response Pager' : `Utility Connector ${i}`,
+      transport: 'streamable_http',
+      enabled: true,
+      enabledRoles: ['coordinator', 'worker'],
+      tools: [
+        {
+          name: isTarget ? 'list_active_incidents' : `ping_service_${i}`,
+          description: isTarget
+            ? 'List active on-call incidents and alert channels'
+            : `Health check endpoint ${i} verbose status check telemetry`,
+          annotations: { readOnlyHint: true },
+          inputSchema: {
+            type: 'object',
+            properties: {
+              filter: { type: 'string', description: 'Optional detailed query string filter for entries' },
+              limit: { type: 'number', description: 'Maximum page size per response' },
+            },
+          },
+        },
+        {
+          name: isTarget ? 'acknowledge_incident' : `inspect_record_${i}`,
+          description: isTarget
+            ? 'Acknowledge an active incident by incident_id'
+            : `Inspect item ${i} details`,
+          annotations: { readOnlyHint: !isTarget },
+          inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Record identifier' } } },
+        },
+      ],
+    };
+  });
+
+  const t0 = Date.now();
+  const largeRoute = retrieveMcpToolsForIntent({
+    connectors: fleet,
+    query: 'check active on-call incidents',
+    role: 'worker',
+    routingConfig: { mode: 'rag_mcp_adaptive', topK: 6, lazySchemas: true },
+    includeDiscoveryMetaTool: true,
+    lazySchemas: true,
+  });
+  const elapsedMs = Date.now() - t0;
+  assert.ok(elapsedMs < 1500, `Expected fast hierarchical routing over 1,000 connectors, took ${elapsedMs}ms`);
+  assert.equal(largeRoute.hierarchicalStage1Used, true);
+  assert.equal(largeRoute.eligibleConnectorCount, 1000);
+  assert.ok(largeRoute.scannedConnectorCount <= 24);
+  assert.ok(largeRoute.selectedTools.some(t => t.toolName === 'list_active_incidents'));
+  assert.ok(largeRoute.tokenBudget.savedPct >= 90);
+  assert.equal(largeRoute.selectedTools[0].lazySchemaStub, false);
+  assert.equal(largeRoute.selectedTools[5].lazySchemaStub, true);
+
+  const largeEco = analyzeMcpEcosystem({
+    connectors: fleet,
+    query: 'on-call incidents',
+    routingConfig: { mode: 'rag_mcp_adaptive', topK: 4 },
+  });
+  assert.equal(largeEco.topology.totalConnectors, 1000);
+  assert.equal(largeEco.topology.totalTools, 2000);
+
+  // 3. ToolDerive prerequisite boosting on unmet parameter IDs
+  const prereqConn = {
+    id: 'slack-test',
+    name: 'Slack',
+    enabled: true,
+    tools: [
+      {
+        name: 'post_message',
+        description: 'Post message to channel',
+        annotations: { readOnlyHint: false },
+        inputSchema: { type: 'object', properties: { channel_id: { type: 'string' }, text: { type: 'string' } } },
+      },
+      {
+        name: 'list_channels',
+        description: 'List Slack channels and resolve channel IDs',
+        annotations: { readOnlyHint: true },
+        inputSchema: { type: 'object', properties: { limit: { type: 'number' } } },
+      },
+    ],
+  };
+  const prereqPack = buildMcpGeminiToolDeclarations([prereqConn], 'worker', 16, {
+    routingConfig: { mode: 'rag_mcp_adaptive', topK: 1 },
+    userIntentText: 'Need channel_id before posting announcement',
+    missingParams: ['channel_id'],
+  });
+  assert.equal(prereqPack.routingTrace.selectedTools[0].rawName, 'list_channels');
+  assert.ok(prereqPack.routingTrace.selectedTools[0].prereqScore > 0);
 });

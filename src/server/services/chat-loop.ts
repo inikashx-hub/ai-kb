@@ -84,6 +84,7 @@ import {
   hydrateCheckpointLoopContents,
 } from '../../../web/lib/agent-loop-core.mjs';
 import {
+  annotateCachedToolResult,
   classifyToolCachePolicy,
   createSpeculativeToolCache,
   planSpeculativePrefetchFollowups,
@@ -147,6 +148,7 @@ export interface ChatLoopDeps {
   getPilotRouterForWorkspace: (workspaceId?: string) => any;
   getCscrRouterForWorkspace: (workspaceId?: string) => any;
   getThunkPoolForWorkspace: (workspaceId?: string) => any;
+  getSpeculativeCacheForWorkspace?: (workspaceId?: string) => any;
   getOrderedKeyEntries: (keys: string[], offset?: number, cooldownTracker?: any) => any[];
   getServerAiClient: (opts?: any) => Promise<any>;
   ensureCredentialBrokerStarted: () => Promise<any>;
@@ -391,7 +393,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     wsId: string
   ) {
     try {
-      if (toolName === 'read_pack' || toolName === 'get_source') {
+      if (toolName === 'read_pack' || toolName === 'read_pack_section' || toolName === 'get_source') {
         return await executeServerKbTool(toolName, args || {}, prefetchCtx);
       }
       if (toolName === 'ws_gmail_read_message' || toolName === 'ws_drive_read_file') {
@@ -677,12 +679,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           }
         }
         const hitBadge = cachedHit.entry.speculative ? 'Speculative Hit' : `Cache · ${cachePolicy.tier}`;
-        const hitResult = {
-          ...(cachedExec.toolResult || {}),
-          cacheHit: true,
-          speculativeHit: Boolean(cachedHit.entry.speculative),
-          cacheTier: cachePolicy.tier,
-        };
+        const hitResult = annotateCachedToolResult(cachedExec.toolResult || {}, cachedHit.entry);
         callbacks.onToolEvent?.({
           id: callId,
           name: fc.name,
@@ -2518,7 +2515,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       ifcState: hydratedIfcState,
       progentPolicy: activeProgentPolicy,
       ephemeralArtifacts: new Map(),
-      speculativeCache: createSpeculativeToolCache({ maxEntries: 160 }),
+      speculativeCache: deps.getSpeculativeCacheForWorkspace?.(wsId) || createSpeculativeToolCache({ maxEntries: 160 }),
       geminiKeys: keys,
       currentRound: startRound,
       get abortSignal() {
@@ -2783,6 +2780,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       completedResponseParts: src.completedResponseParts || [],
       forceDecision: isResume ? decision : null,
       speculativeCache: toolCtx.speculativeCache,
+      manageSpeculativeCacheInBatch: false,
       saveArtifact: toolCtx.runId ? (art: any) => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
       summarizeHistory: ({ prompt, models }: any) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
       isAborted,

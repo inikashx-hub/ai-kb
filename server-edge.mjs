@@ -5529,7 +5529,8 @@ export function createLocalEdgeRouter({
 
   router.post('/knowledge-graph/consolidate', requireAuth, requireRole('member'), async (req, res) => {
     const ctx = req.wsCtx;
-    const nowMs = Date.now();
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const nowMs = Number(body.nowMs) > 0 ? Number(body.nowMs) : Date.now();
     const nowIso = new Date(nowMs).toISOString();
     try {
       const digestRow = ctx.wsDb.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
@@ -5542,7 +5543,12 @@ export function createLocalEdgeRouter({
         ctx.kgStore.upsertGraphUpdates({ ...upDoc, nowMs });
       }
       const sleepRes = ctx.runMemorySleepConsolidation
-        ? ctx.runMemorySleepConsolidation({ nowMs })
+        ? ctx.runMemorySleepConsolidation({
+            nowMs,
+            ...(Number(body.maxActiveEpisodes) > 0 ? { maxActiveEpisodes: Number(body.maxActiveEpisodes) } : {}),
+            ...(body.minUtility !== undefined ? { minUtility: Number(body.minUtility) } : {}),
+            ...(body.minNoveltyThreshold !== undefined ? { minNoveltyThreshold: Number(body.minNoveltyThreshold) } : {}),
+          })
         : (() => {
             const nextMemory = ctx.kgStore.projectMemorySummary({ existingMemory: ctx.getMeta('projectMemory', '') });
             ctx.setMeta('projectMemory', nextMemory, nowIso);
@@ -6036,12 +6042,24 @@ export function createLocalEdgeRouter({
         (deadlines.minReminderMs > 0 && deadlines.minReminderMs <= now) ||
         (deadlines.minRoutineMs > 0 && deadlines.minRoutineMs <= now) ||
         (deadlines.minFollowupMs > 0 && deadlines.minFollowupMs <= now);
+      const loadedContexts = Array.from(contextsByWorkspace.values());
+      const latestActivityMs = loadedContexts.reduce((mx, c) => Math.max(mx, Number(c.getLastUserActivityMs?.() || 0)), 0);
+      const activeJobsTotal = loadedContexts.reduce((acc, c) => {
+        try {
+          const row = c.wsDb.prepare("SELECT COUNT(*) AS cnt FROM jobs WHERE status = 'running'").get();
+          return acc + Number(row?.cnt || 0);
+        } catch {
+          return acc;
+        }
+      }, 0);
       const plan = planSchedulerTick({
         nowMs: now,
         lastDueCheckMs,
         lastIngestMs: lastIngestTickMs,
         lastConsolidateMs,
         lastPrewarmMs,
+        lastUserActivityMs: latestActivityMs,
+        activeRunsCount: activeJobsTotal,
         dueCheckIntervalMs: resolvedSchedulerMs,
         ingestIntervalMs: resolvedIngestMs,
         consolidateIntervalMs: 300_000,

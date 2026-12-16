@@ -25,13 +25,55 @@ import {
 import {
   MCP_MARKETPLACE_CATALOG,
   MCP_MARKETPLACE_CATEGORIES,
+  MCP_REGISTRY_DEFAULT_URL,
   buildClientMetadataDocument,
-  filterMcpMarketplace,
+  mergeMcpMarketplaceWithRegistry,
+  normalizeMcpRegistrySearchResponse,
+  parseMcpRegistryServerEntry,
+  validateRemoteOAuthUrl,
 } from '../../../web/lib/mcp-oauth-dcr-core.mjs';
 import { evaluateIntentBoundToolAuth, evaluateSafeMcpLookahead } from '../../../web/lib/security-core.mjs';
 import { inspectOutboundPayloadDlp, scanAndSanitizeInboundContent } from '../../../web/lib/security-core.mjs';
 import { validateEditedToolArgs } from '../../../web/lib/duet-core.mjs';
 import type { ServerRuntimeContext } from '../types.js';
+
+const REGISTRY_CACHE = new Map<string, { ts: number; items: any[] }>();
+const REGISTRY_CACHE_TTL_MS = 5 * 60 * 1000;
+
+async function fetchOfficialMcpRegistryItems(query = '', allowLocalhost = false): Promise<any[]> {
+  const cleanQ = String(query || '').trim().slice(0, 120);
+  const cacheKey = cleanQ.toLowerCase();
+  const cached = REGISTRY_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.ts < REGISTRY_CACHE_TTL_MS) {
+    return cached.items;
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3200);
+  try {
+    const url = new URL(MCP_REGISTRY_DEFAULT_URL);
+    url.searchParams.set('limit', '36');
+    if (cleanQ) url.searchParams.set('search', cleanQ);
+    const resp = await fetch(url.toString(), {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: ctrl.signal,
+    });
+    if (!resp.ok) return cached?.items || [];
+    const json = await resp.json().catch(() => null);
+    if (!json) return cached?.items || [];
+    const parsed = normalizeMcpRegistrySearchResponse(json, { allowLocalhost });
+    if (REGISTRY_CACHE.size >= 40) {
+      const oldestKey = REGISTRY_CACHE.keys().next().value;
+      if (oldestKey !== undefined) REGISTRY_CACHE.delete(oldestKey);
+    }
+    REGISTRY_CACHE.set(cacheKey, { ts: Date.now(), items: parsed.items });
+    return parsed.items;
+  } catch {
+    return cached?.items || [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void {
   app.get('/api/mcp/directory', async (req: Request, res: Response) => {
@@ -94,34 +136,179 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
     const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
     const connectors = wsMcp.listPublic();
-    const byProviderOrEndpoint = new Map<string, any>();
-    for (const c of connectors) {
-      if (c.providerId) byProviderOrEndpoint.set(String(c.providerId).toLowerCase(), c);
-      if (c.endpoint) byProviderOrEndpoint.set(String(c.endpoint).replace(/\/+$/, '').toLowerCase(), c);
-      if (c.id) byProviderOrEndpoint.set(String(c.id).toLowerCase(), c);
-    }
     const query = typeof req.query.q === 'string' ? req.query.q : '';
     const category = typeof req.query.category === 'string' ? req.query.category : 'all';
-    const filtered = filterMcpMarketplace(MCP_MARKETPLACE_CATALOG, { query, category }).map((item: any) => {
-      const conn =
-        byProviderOrEndpoint.get(String(item.id || '').toLowerCase()) ||
-        byProviderOrEndpoint.get(String(item.providerId || '').toLowerCase()) ||
-        (item.endpoint ? byProviderOrEndpoint.get(String(item.endpoint).replace(/\/+$/, '').toLowerCase()) : null) ||
-        null;
-      return {
-        ...item,
-        connected: Boolean(conn && (conn.hasAuth || conn.status === 'connected' || conn.transport === 'builtin')),
-        connectorStatus: conn ? conn.status : 'available',
-        connectorId: conn ? conn.id : item.id,
-        activeToolCount: conn ? (conn.tools || []).length : (item.toolCount || 0),
-      };
+    const wantRegistry = req.query.includeRegistry !== '0' && process.env.DISABLE_REMOTE_MCP_REGISTRY !== '1';
+    const registryItems = wantRegistry
+      ? await fetchOfficialMcpRegistryItems(query, process.env.NODE_ENV !== 'production')
+      : [];
+    const items = mergeMcpMarketplaceWithRegistry({
+      catalog: MCP_MARKETPLACE_CATALOG,
+      registryItems,
+      connectors,
+      query,
+      category,
     });
     return res.json({
       ok: true,
       workspaceId: tenant.workspaceId,
       categories: MCP_MARKETPLACE_CATEGORIES,
-      items: filtered,
+      registryCount: registryItems.length,
+      items,
     });
+  });
+
+  app.post('/api/mcp/registry/connect', async (req: Request, res: Response) => {
+    const originCheck = isAllowedOAuthMutationOrigin(req, process.env);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site MCP registry connect rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const body = req.body || {};
+    const allowLocalhost = process.env.NODE_ENV !== 'production';
+    const parsedEntry = body.serverJson ? parseMcpRegistryServerEntry(body.serverJson, { allowLocalhost }) : null;
+
+    const name = String(parsedEntry?.name || body.name || body.providerId || '').trim().slice(0, 80);
+    const providerId = String(parsedEntry?.providerId || body.providerId || '').trim();
+    const transport = (parsedEntry?.transport || body.transport) === 'stdio' ? 'stdio' : 'streamable_http';
+    const endpoint = String(parsedEntry?.endpoint || body.endpoint || '').trim();
+    const command = String(parsedEntry?.command || body.command || '').trim();
+    const args = Array.isArray(parsedEntry?.args) ? parsedEntry.args : Array.isArray(body.args) ? body.args : [];
+    const authToken = String(body.authToken || '').trim();
+    const writePolicy = body.writePolicy === 'deny' ? 'deny' : 'ask';
+    const connectorId = String(parsedEntry?.connectorId || body.connectorId || '').trim();
+
+    if (!name) {
+      return res.status(400).json({ error: 'Connector name or server.json manifest is required.' });
+    }
+
+    if (transport === 'stdio') {
+      try {
+        const out = await wsMcp.upsertConnector({
+          id: connectorId || undefined,
+          providerId,
+          name,
+          transport: 'stdio',
+          command,
+          args,
+          writePolicy,
+        });
+        return res.status(201).json({
+          ok: true,
+          action: out.discoveryError ? 'error' : 'connected',
+          discoveryError: out.discoveryError || '',
+          connector: out.connector,
+          connectors: wsMcp.listPublic(),
+        });
+      } catch (err: any) {
+        return res.status(400).json({ error: String(err?.message || 'Failed to launch local stdio MCP server.') });
+      }
+    }
+
+    if (!endpoint) {
+      return res.json({
+        ok: true,
+        action: 'needs_token',
+        providerId: providerId || name.toLowerCase(),
+        name,
+        message: 'Provide an access token or OAuth connection to activate this connector.',
+      });
+    }
+
+    const urlCheck = validateRemoteOAuthUrl(endpoint, { allowLocalhost });
+    if (!urlCheck.ok) {
+      return res.status(400).json({ error: urlCheck.error });
+    }
+
+    if (!authToken && body.oauthMode === 'oauth21_dcr') {
+      try {
+        const started = await buildRemoteMcpOAuthStartAsync({
+          resourceUrl: urlCheck.url,
+          serverName: name,
+          scopes: Array.isArray(body.scopes) ? body.scopes : [],
+          workspaceId: tenant.workspaceId,
+          env: process.env,
+          coordinator: ctx.coordinator,
+          tenantDb: ctx.tenantDb,
+          allowLocalhost,
+        });
+        res.cookie(OAUTH_STATE_COOKIE_NAME, started.nonce, buildOAuthStateCookieOptions() as any);
+        return res.json({
+          ok: true,
+          action: 'oauth_redirect',
+          url: started.url,
+          registrationMode: started.registrationMode,
+          serverName: started.serverName,
+        });
+      } catch {
+        // Fall through to direct streamable HTTP probe / token drawer fallback
+      }
+    }
+
+    try {
+      const out = await wsMcp.upsertConnector({
+        id: connectorId || undefined,
+        providerId,
+        name,
+        transport: 'streamable_http',
+        endpoint: urlCheck.url,
+        authToken,
+        writePolicy,
+      });
+      if (!out.discoveryError) {
+        return res.status(201).json({
+          ok: true,
+          action: 'connected',
+          connector: out.connector,
+          connectors: wsMcp.listPublic(),
+        });
+      }
+      const errText = String(out.discoveryError || '');
+      if (!authToken && /401|403|unauthoriz|auth|token|bearer|forbidden/i.test(errText)) {
+        if (out.connector?.id) wsMcp.removeConnector(out.connector.id);
+        try {
+          const started = await buildRemoteMcpOAuthStartAsync({
+            resourceUrl: urlCheck.url,
+            serverName: name,
+            scopes: Array.isArray(body.scopes) ? body.scopes : [],
+            workspaceId: tenant.workspaceId,
+            env: process.env,
+            coordinator: ctx.coordinator,
+            tenantDb: ctx.tenantDb,
+            allowLocalhost,
+          });
+          res.cookie(OAUTH_STATE_COOKIE_NAME, started.nonce, buildOAuthStateCookieOptions() as any);
+          return res.json({
+            ok: true,
+            action: 'oauth_redirect',
+            url: started.url,
+            registrationMode: started.registrationMode,
+            serverName: started.serverName,
+          });
+        } catch {
+          return res.json({
+            ok: true,
+            action: 'needs_token',
+            providerId: providerId || out.connector?.id || '',
+            name,
+            endpoint: urlCheck.url,
+            message: 'This MCP server requires a Bearer token or API key.',
+          });
+        }
+      }
+      return res.json({
+        ok: true,
+        action: 'needs_token',
+        providerId: providerId || out.connector?.id || '',
+        name,
+        endpoint: urlCheck.url,
+        message: errText || 'Could not auto-connect; provide a token or verify endpoint.',
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to connect MCP server.') });
+    }
   });
 
   app.post('/api/mcp/oauth/discover', async (req: Request, res: Response) => {

@@ -16,6 +16,7 @@ import { createLocalEdgeRouter } from '../../../server-edge.mjs';
 import { configureOAuthStateStore } from '../../../server-oauth-mcp.mjs';
 import { createCodingSessionManager } from '../../../server-coding.mjs';
 import { createPersistentThunkPool } from '../../../web/lib/persistent-thunk-core.mjs';
+import { createSpeculativeToolCache } from '../../../web/lib/managed-agent-harness.mjs';
 import {
   buildTutorSystemPromptCore,
   resolveMergedWorkspaceTokensCore,
@@ -208,6 +209,15 @@ export function createWorkspaceRuntime(deps: {
     const pool = createPersistentThunkPool();
     workspaceThunkPools.set(cleanWs, pool);
     return pool;
+  }
+
+  const workspaceSpeculativeCaches = new Map<string, any>();
+  function getSpeculativeCacheForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+    const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+    if (workspaceSpeculativeCaches.has(cleanWs)) return workspaceSpeculativeCaches.get(cleanWs);
+    const cache = createSpeculativeToolCache({ maxEntries: 200 });
+    workspaceSpeculativeCaches.set(cleanWs, cache);
+    return cache;
   }
 
   const remoteRpcFn = async (targetReplicaId: string, msg: any, timeoutMs = 15000) => {
@@ -993,6 +1003,7 @@ export function createWorkspaceRuntime(deps: {
     getPilotRouterForWorkspace,
     getCscrRouterForWorkspace,
     getThunkPoolForWorkspace,
+    getSpeculativeCacheForWorkspace,
     getMcpRegistryForWorkspaceAsync,
     getMcpRegistryForWorkspace,
     resolveEffectiveGeminiKeysForWorkspace,

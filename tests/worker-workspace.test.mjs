@@ -3937,4 +3937,268 @@ test("Worker 1 DO: ProAct idle-time pre-warming warms morning brief & evidence v
   }
 });
 
+test("Worker 1 DO: speculative tool prefetch (vm_list_files -> vm_read_file) and Asteria TTL cache hit & invalidation", async () => {
+  let geminiTurn = 0;
+  let capturedReadResult = null;
+  let capturedRefetchedResult = null;
+  let doRef = null;
+
+  const { env, doInstance, flush } = createTestHarness({
+    pagesHandler: async () => new Response("OK", { status: 200 }),
+    geminiHandler: async (_url, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      geminiTurn += 1;
+      if (geminiTurn === 1) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [{ functionCall: { id: "vm-list-1", name: "vm_list_files", args: {} } }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (geminiTurn === 2) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [{ functionCall: { id: "vm-read-1", name: "vm_read_file", args: { path: "package.json" } } }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (geminiTurn === 3) {
+        capturedReadResult = body.contents?.at(-1)?.parts?.[0]?.functionResponse?.response?.result;
+        // Mutate file outside tool call -> invalidates vm namespace
+        await doRef.writeWorkspaceFile("package.json", JSON.stringify({ name: "demo-app", version: "2.0.0" }));
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [{ functionCall: { id: "vm-read-2", name: "vm_read_file", args: { path: "package.json" } } }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      capturedRefetchedResult = body.contents?.at(-1)?.parts?.[0]?.functionResponse?.response?.result;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [{ text: "Verified package.json versions across cache hit and invalidation." }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    },
+  });
+  doRef = doInstance;
+
+  await doInstance.writeWorkspaceFile("package.json", JSON.stringify({ name: "demo-app", version: "1.0.0" }));
+  await doInstance.writeWorkspaceFile("notes.txt", "hello world");
+
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+  const jobRes = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/jobs", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({
+          kind: "chat",
+          threadId: "thread-spec-vm",
+          messages: [{ role: "user", text: "List workspace files and read package.json" }],
+          allowedConnectors: ["vm"],
+          sliceRounds: 8,
+        }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(jobRes.ok, true);
+
+  await flush();
+  let finalJob = await (
+    await worker.fetch(new Request(`https://ai-kb.inikashx.workers.dev/api/edge/jobs/${jobRes.jobId}`, { headers: authHdr }), env)
+  ).json();
+  for (let i = 0; i < 6 && finalJob?.status === "running"; i += 1) {
+    await doInstance.alarm();
+    await flush();
+    finalJob = await (
+      await worker.fetch(new Request(`https://ai-kb.inikashx.workers.dev/api/edge/jobs/${jobRes.jobId}`, { headers: authHdr }), env)
+    ).json();
+  }
+  assert.equal(finalJob?.status, "done", `Expected job done, got ${finalJob?.status}: ${finalJob?.error || ""}`);
+  assert.equal(capturedReadResult?.cacheHit, true);
+  assert.equal(capturedReadResult?.speculativeHit, true);
+  assert.equal(capturedReadResult?.cacheTier, "static_immutable");
+  assert.match(String(capturedReadResult?.content || ""), /1\.0\.0/);
+  // After writeWorkspaceFile invalidation, next read re-fetches v2.0.0 cleanly
+  assert.match(String(capturedRefetchedResult?.content || ""), /2\.0\.0/);
+  assert.equal(Boolean(capturedRefetchedResult?.cacheHit), false);
+});
+
+test("Worker 1 DO: Nemori prediction-error distillation, LightMem sleep consolidation, and ProactMem forgetting", async () => {
+  const { env, doInstance } = createTestHarness({
+    pagesHandler: async () => new Response("OK", { status: 200 }),
+  });
+
+  const now = 1_750_000_000_000;
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  // Seed existing manual projectMemory & near-duplicate memoryEntries
+  const syncResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        force: true,
+        projectMemory: "- Completed SBI PO Alligation drill with 72% accuracy",
+        memoryEntries: [
+          {
+            id: "mem-1",
+            text: "Use 3-line executive bullet format for morning brief outputs",
+            status: "approved",
+            createdAt: new Date(now - 2000).toISOString(),
+          },
+          {
+            id: "mem-dup",
+            text: "Use 3-line executive bullet format for morning brief output",
+            status: "approved",
+            createdAt: new Date(now - 1000).toISOString(),
+          },
+          {
+            id: "mem-stale-low",
+            text: "Temporary scratch check from ninety days ago",
+            status: "approved",
+            salience: 0.05,
+            createdAt: new Date(now - 95 * 86_400_000).toISOString(),
+          },
+        ],
+      }),
+    }),
+    env
+  );
+  assert.equal(syncResp.status, 200);
+
+  // Nemori rejects redundant episode already predicted by projectMemory
+  const redundantUp = doInstance.kgStore.upsertGraphUpdates({
+    nowMs: now - 1000,
+    episodes: [
+      {
+        sourceKind: "chat",
+        title: "Alligation drill",
+        summary: "Completed SBI PO Alligation drill with 72% accuracy",
+        salience: 0.6,
+      },
+    ],
+  });
+  assert.equal(redundantUp.predictCalibrateSkippedCount, 1);
+  assert.equal(redundantUp.episodeUpserts, 0);
+
+  // Seed stale low-utility episode and fresh high-utility trajectory episodes
+  doInstance.kgStore.upsertGraphUpdates({
+    nowMs: now - 95 * 86_400_000,
+    bypassPredictCalibrate: true,
+    episodes: [
+      {
+        id: "ep-do-stale",
+        sourceKind: "chat",
+        title: "Old ephemeral remark",
+        summary: "Temporary weather chit-chat before study block",
+        salience: 0.05,
+        occurredAtMs: now - 95 * 86_400_000,
+      },
+    ],
+  });
+  doInstance.kgStore.upsertGraphUpdates({
+    nowMs: now - 5 * 86_400_000,
+    bypassPredictCalibrate: true,
+    episodes: [
+      {
+        id: "ep-do-q1",
+        sourceKind: "tracker",
+        title: "Alligation Baseline",
+        summary: "SBI PO Alligation accuracy 65%",
+        entityKeys: ["topic:alligation"],
+        metricValue: 65,
+        salience: 0.72,
+        occurredAtMs: now - 5 * 86_400_000,
+      },
+    ],
+  });
+  doInstance.kgStore.upsertGraphUpdates({
+    nowMs: now - 86_400_000,
+    episodes: [
+      {
+        id: "ep-do-q2",
+        sourceKind: "tracker",
+        title: "Alligation Rebound",
+        summary: "SBI PO Alligation accuracy jumped to 90%",
+        entityKeys: ["topic:alligation"],
+        metricValue: 90,
+        outcomeTag: "IMPROVED",
+        salience: 0.9,
+        occurredAtMs: now - 86_400_000,
+      },
+    ],
+  });
+
+  // Trigger Sleep-Cycle Consolidation + Algorithmic Forgetting via API
+  const consResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/knowledge-graph/consolidate", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ nowMs: now, minUtility: 0.3 }),
+    }),
+    env
+  );
+  assert.equal(consResp.status, 200);
+  const consJson = await consResp.json();
+  assert.equal(consJson.ok, true);
+  assert.ok(consJson.sleepMaintenance.forgottenEpisodesCount >= 1);
+  assert.ok(consJson.sleepMaintenance.prunedMemoryEntriesCount >= 2);
+  assert.ok(consJson.sleepMaintenance.projectMemory.includes("### LightMem Consolidated Memory"));
+  assert.ok(consJson.sleepMaintenance.projectMemory.includes("Temporal Trajectory:"));
+  assert.ok(consJson.sleepMaintenance.projectMemory.includes("Behavioral Regularity:"));
+  assert.ok(!consJson.sleepMaintenance.projectMemory.includes("Temporary weather chit-chat"));
+
+  const stateAfter = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }), env)
+  ).json();
+  assert.equal(stateAfter.memoryEntries.some((e) => e.id === "mem-1"), true);
+  assert.equal(stateAfter.memoryEntries.some((e) => e.id === "mem-dup"), false);
+  assert.equal(stateAfter.memoryEntries.some((e) => e.id === "mem-stale-low"), false);
+  assert.equal(consJson.episodes.some((e) => e.id === "ep-do-stale"), false);
+  assert.equal(consJson.episodes.some((e) => e.id === "ep-do-q2"), true);
+});
+
+
+
+
 

@@ -181,7 +181,10 @@ import {
   shouldRotateGeminiKey,
   unwrapGeminiError,
 } from "../../web/lib/gemini-cascade-core.mjs";
-import { runManagedToolLoop } from "../../web/lib/managed-agent-harness.mjs";
+import {
+  createSpeculativeToolCache,
+  runManagedToolLoop,
+} from "../../web/lib/managed-agent-harness.mjs";
 import {
   buildOrUpdateContextGraph,
   normalizeContextGraph,
@@ -406,6 +409,7 @@ import {
   extractGraphUpdatesFromTrackerState,
   extractGraphUpdatesFromWorkspaceDoc,
 } from "../../web/lib/knowledge-graph-core.mjs";
+import { filterMemoryEntriesWithNemori } from "../../web/lib/remem-episodic-core.mjs";
 import {
   deriveWorkspaceSealKeyHex,
   resolveCloudflareWorkspaceId,
@@ -1319,10 +1323,15 @@ export class WorkspaceDO {
       persistFn: (state) => this.setRuntimeKv("cscr_router", state),
     });
     this.thunkPool = createPersistentThunkPool();
+    this.speculativeCache = createSpeculativeToolCache({ maxEntries: 160 });
     const wrappedSql = wrapDoSqlite(this.sql, this.ctx?.storage || null);
     this.sqlTx = wrappedSql;
     this.studyChats = createStudyChatSqlStore({ sql: wrappedSql, supportsFts5: true });
-    this.kgStore = createKnowledgeGraphStore({ sql: wrappedSql, makeUid });
+    this.kgStore = createKnowledgeGraphStore({
+      sql: wrappedSql,
+      makeUid,
+      getExistingMemoryText: () => this.getMeta("projectMemory", ""),
+    });
     this.docHistory = createSqlFeavlDocRevisionStore({ sql: wrappedSql });
     this.aeroSketch = createSqlAeroSketchStore({ sql: wrappedSql });
     this.cavIndex = createSqlCavSkipListStore({ sql: wrappedSql });
@@ -3862,6 +3871,66 @@ export class WorkspaceDO {
     const normalized = normalizeMemoryEntries(entries, 80);
     this.setMeta("memoryEntriesJson", JSON.stringify(normalized), nowIso);
     return normalized;
+  }
+
+  runMemorySleepConsolidation({
+    nowMs = Date.now(),
+    maxActiveEpisodes = 400,
+    minUtility = 0.22,
+    minNoveltyThreshold = 0.22,
+  } = {}) {
+    const nowIso = new Date(nowMs).toISOString();
+    const existingMem = this.getMeta("projectMemory", "");
+    const kgSleep = this.kgStore.runSleepMaintenance({
+      nowMs,
+      existingMemory: existingMem,
+      maxActiveEpisodes,
+      minUtility,
+    });
+    if (kgSleep?.consolidatedMemory && kgSleep.consolidatedMemory !== existingMem) {
+      this.setMeta("projectMemory", kgSleep.consolidatedMemory, nowIso);
+    }
+
+    const curEntries = this.getMemoryEntries();
+    const entryFilter = filterMemoryEntriesWithNemori({
+      existingEntries: curEntries,
+      minNoveltyThreshold,
+      maxActiveEntries: 80,
+      minUtility: Math.min(0.2, Number(minUtility) || 0.2),
+      nowMs,
+    });
+    if (entryFilter.prunedEntriesCount > 0) {
+      this.saveMemoryEntries(entryFilter.keptEntries, nowIso);
+    }
+
+    let prunedEventsCount = 0;
+    try {
+      const cutoffMs = nowMs - 14 * 86_400_000;
+      const beforeRow = this.sql.exec("SELECT COUNT(*) AS cnt FROM ingested_events").toArray()[0];
+      this.sql.exec(
+        `DELETE FROM ingested_events
+         WHERE created_at_ms < ?
+           AND decision IN ('ignore', 'outbox_only', 'completed', 'abstained', 'silent')
+           AND id NOT IN (SELECT id FROM ingested_events ORDER BY created_at_ms DESC LIMIT 200)`,
+        cutoffMs
+      );
+      const afterRow = this.sql.exec("SELECT COUNT(*) AS cnt FROM ingested_events").toArray()[0];
+      prunedEventsCount = Math.max(0, Number(beforeRow?.cnt || 0) - Number(afterRow?.cnt || 0));
+    } catch {}
+
+    return {
+      ok: true,
+      projectMemory: this.getMeta("projectMemory", ""),
+      projectMemoryLength: this.getMeta("projectMemory", "").length,
+      forgottenEpisodesCount: Number(kgSleep?.forgottenCount || 0),
+      retainedEpisodesCount: Number(kgSleep?.retainedCount || 0),
+      prunedMemoryEntriesCount: entryFilter.prunedEntriesCount,
+      nemoriSkippedEntriesCount: entryFilter.nemoriSkippedCount,
+      forgottenMemoryEntriesCount: entryFilter.forgottenEntriesCount,
+      prunedIngestedEventsCount: prunedEventsCount,
+      lightMem: kgSleep?.lightMem || null,
+      snapshotSeq: kgSleep?.snapshotSeq || this.kgStore.getSnapshotSeq(),
+    };
   }
 
   listStandingRules() {
@@ -6498,12 +6567,19 @@ export class WorkspaceDO {
     }
     await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
 
+    let activeRunsCount = 0;
+    try {
+      const rRow = this.sql.exec("SELECT COUNT(*) AS cnt FROM jobs WHERE status = 'running'").toArray()[0];
+      activeRunsCount = Number(rRow?.cnt || 0);
+    } catch {}
     const plan = planSchedulerTick({
       nowMs: now,
       lastDueCheckMs: this.lastDueCheckMs,
       lastIngestMs: this.lastIngestMs,
       lastConsolidateMs: this.lastConsolidateMs,
       lastPrewarmMs: this.lastPrewarmMs,
+      lastUserActivityMs: this.getLastUserActivityMs(),
+      activeRunsCount,
       dueCheckIntervalMs: 15_000,
       ingestIntervalMs: Math.max(30_000, Number(this.env?.INGEST_POLL_INTERVAL_MS) || DEFAULT_INGEST_POLL_INTERVAL_MS),
       consolidateIntervalMs: 300_000,
@@ -6554,11 +6630,7 @@ export class WorkspaceDO {
     if (plan.runKgConsolidation) {
       this.lastConsolidateMs = now;
       try {
-        const nextMem = this.kgStore.projectMemorySummary({ existingMemory: this.getMeta("projectMemory", "") });
-        if (nextMem !== this.getMeta("projectMemory", "")) {
-          this.setMeta("projectMemory", nextMem, new Date(now).toISOString());
-        }
-        this.kgStore.pruneOldRecords();
+        this.runMemorySleepConsolidation({ nowMs: now });
       } catch {}
     }
 
@@ -6961,6 +7033,9 @@ export class WorkspaceDO {
         hash61: committed.hash61,
         deduplicated: committed.deduplicated,
       };
+    } catch {}
+    try {
+      this.speculativeCache?.invalidateWorkspaceNamespace?.("default", "vm_write_file");
     } catch {}
     return {
       ok: true,
@@ -13728,6 +13803,96 @@ export class WorkspaceDO {
       recentCallSignatures,
       runId: activeRunId,
       thunkPool: this.thunkPool,
+      speculativeCache: this.speculativeCache,
+      executePrefetchRead: async ({ toolName, args }) => {
+        if (signal?.aborted) return null;
+        if (!isToolAllowedByConnectors(toolName, scopedTools.scope, mcpBundle)) return null;
+        try {
+          if (toolName === "vm_read_file") {
+            const vmExec = await this.executeWorkerVmTool("vm_read_file", args || {}, {
+              isAutonomous,
+              preferredRuntime,
+              runId: activeRunId,
+              currentRunId: activeRunId,
+              jobId,
+              authorRole: isAutonomous ? "autonomous_routine" : (threadRole || "worker"),
+              confirmed: false,
+            });
+            if (!vmExec?.toolResult || vmExec.toolResult.ok === false || vmExec.toolResult.error) return null;
+            const knownSecrets = this.collectKnownWorkerSecrets();
+            if (typeof vmExec.toolResult.content === "string") {
+              vmExec.toolResult.content = scrubSecretsFromText(vmExec.toolResult.content, knownSecrets);
+            }
+            return vmExec;
+          }
+          if (toolName === "read_pack" || toolName === "read_pack_section" || toolName === "get_source") {
+            const kbExec = await this.executeWorkerKbTool(toolName, args || {}, toolCtx);
+            if (!kbExec?.toolResult || kbExec.toolResult.error) return null;
+            return kbExec;
+          }
+          if (toolName === "ws_drive_read_file") {
+            const enclaveTokens = this.resolveEnclaveWorkspaceTokens(toolCtx.workspaceTokens || {});
+            const exec = await executeWorkspaceTool({
+              toolName,
+              args: args || {},
+              tokensMap: enclaveTokens,
+              topicScope: toolCtx.topicScope || "",
+              citedSources: toolCtx.citedSources,
+              slotDefs: toolCtx.activePack?.workspaceSlots || null,
+              pack: toolCtx.activePack || null,
+              confirmed: false,
+              signal,
+            });
+            if (!exec?.toolResult || exec.toolResult.error || exec.toolResult.authExpired) return null;
+            const knownSecrets = this.collectKnownWorkerSecrets(Object.values(enclaveTokens || {}));
+            const scrubbedJson = scrubSecretsFromText(JSON.stringify(exec.toolResult || {}), knownSecrets);
+            const srcClass = classifyUntrustedReadSource(toolName);
+            if (srcClass.untrusted) {
+              const qRes = await this.quarantineAndExtractWorkerToolOutput({
+                text: scrubbedJson,
+                sourceKind: srcClass.sourceKind,
+                sourceTool: toolName,
+                sourceOrigin: args?.fileId || toolName,
+                toolCtx,
+                citeKey: exec.toolResult?.citeKey || "",
+                maxChars: 12000,
+                signal,
+              });
+              exec.toolResult = {
+                ok: true,
+                slot: exec.toolResult?.slot || "",
+                slotLabel: exec.toolResult?.slotLabel || "",
+                ...(exec.toolResult?.fileId ? { fileId: exec.toolResult.fileId } : {}),
+                ...qRes.plannerResult,
+                content: qRes.plannerResult.securityNotice,
+              };
+            }
+            return exec;
+          }
+        } catch {}
+        return null;
+      },
+      onSpeculativeCacheHit: ({ call, round: hitRound, entry }) => {
+        const hitBadge = entry?.speculative ? "Speculative Hit" : `Cache · ${entry?.tier || "ttl"}`;
+        const hitSummary = `${call?.name || "read"} (${hitBadge})`;
+        upsertToolRecord({
+          id: call?.id || makeUid("tc"),
+          name: String(call?.name || ""),
+          args: call?.args || {},
+          status: "done",
+          summary: hitSummary,
+          layerLabel: `Asteria Cache · ${entry?.tier || "ttl"}`,
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        this.appendDurableRunStep(activeRunId, {
+          round: Number(hitRound || 0),
+          kind: "cache_hit",
+          toolName: String(call?.name || ""),
+          status: "done",
+          summary: hitSummary,
+        });
+      },
       onQuotaCharge: ({ creditKey, model }) => {
         try {
           this.recordQuotaUsage({
@@ -16650,7 +16815,8 @@ export class WorkspaceDO {
     }
 
     if (pathname === "/api/edge/knowledge-graph/consolidate" && request.method === "POST") {
-      const nowMs = Date.now();
+      const body = await request.json().catch(() => ({}));
+      const nowMs = Number(body?.nowMs) > 0 ? Number(body.nowMs) : Date.now();
       const nowIso = new Date(nowMs).toISOString();
       try {
         const digestRaw = this.getMeta("scheduleDigestJson", "");
@@ -16662,15 +16828,20 @@ export class WorkspaceDO {
           });
           this.kgStore.upsertGraphUpdates({ ...upDoc, nowMs });
         }
-        const nextMemory = this.kgStore.projectMemorySummary({ existingMemory: this.getMeta("projectMemory", "") });
-        this.setMeta("projectMemory", nextMemory, nowIso);
-        this.kgStore.pruneOldRecords();
-        this.kgStore.indexEpisodicGistsAndFacts({ nowMs });
+        const sleepRes = this.runMemorySleepConsolidation({
+          nowMs,
+          ...(Number(body?.maxActiveEpisodes) > 0 ? { maxActiveEpisodes: Number(body.maxActiveEpisodes) } : {}),
+          ...(body?.minUtility !== undefined ? { minUtility: Number(body.minUtility) } : {}),
+          ...(body?.minNoveltyThreshold !== undefined ? { minNoveltyThreshold: Number(body.minNoveltyThreshold) } : {}),
+        });
+        const rememIndexed = this.kgStore.indexEpisodicGistsAndFacts({ nowMs });
         this.bumpRevision(nowIso);
         this.broadcast({ type: "proactive_updated" });
         return jsonRes({
           ok: true,
-          projectMemoryLength: nextMemory.length,
+          projectMemoryLength: Number(sleepRes.projectMemoryLength || 0),
+          sleepMaintenance: sleepRes,
+          rememIndexed,
           ...this.kgStore.listGraphSnapshot({ limit: 25 }),
         });
       } catch (err) {

@@ -61,6 +61,7 @@ import {
   trackPrefixCacheTelemetry,
 } from './contextpilot.js';
 import {
+  annotateCachedToolResult,
   classifyToolCachePolicy,
   createSpeculativeToolCache,
   planSpeculativePrefetchFollowups,
@@ -68,11 +69,259 @@ import {
 } from './speculative-tool-cache.js';
 
 export {
+  annotateCachedToolResult,
   classifyToolCachePolicy,
   createSpeculativeToolCache,
   planSpeculativePrefetchFollowups,
   resolveMutationInvalidationNamespaces,
 };
+
+function hasCapabilityVarHandleInArgs(args: any): boolean {
+  if (!args || typeof args !== 'object') return false;
+  try {
+    return JSON.stringify(args).includes('$cap_var_');
+  } catch {
+    return true;
+  }
+}
+
+function isCacheableToolResultObject(resultObj: any): boolean {
+  if (!resultObj || typeof resultObj !== 'object') return false;
+  if (
+    resultObj.error ||
+    resultObj.denied ||
+    resultObj.authExpired ||
+    resultObj.dlpBlocked ||
+    resultObj.progentBlocked ||
+    resultObj.takeoverRequired
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function wrapExecuteCallBatchWithSpeculativeCache({
+  executeCallBatch,
+  speculativeCache = null,
+  workspaceId = 'default',
+  executePrefetchRead = null,
+  isAborted = () => false,
+  onSpeculativeCacheHit = null,
+  onSpeculativePrefetch = null,
+}: {
+  executeCallBatch: any;
+  speculativeCache?: any;
+  workspaceId?: string;
+  executePrefetchRead?: any;
+  isAborted?: () => boolean;
+  onSpeculativeCacheHit?: any;
+  onSpeculativePrefetch?: any;
+}) {
+  if (typeof executeCallBatch !== 'function' || !speculativeCache) {
+    return executeCallBatch;
+  }
+  const cleanWs = String(workspaceId || 'default').trim() || 'default';
+
+  const schedulePrefetches = (toolName: string, args: any, resultObj: any, round: number) => {
+    if (typeof executePrefetchRead !== 'function' || isAborted()) return;
+    const followups = planSpeculativePrefetchFollowups(toolName, args || {}, resultObj);
+    if (!followups.length) return;
+    for (const step of followups) {
+      if (isAborted()) break;
+      const p = speculativeCache.registerPrefetchPromise(cleanWs, step.toolName, step.args, async () => {
+        const fetched = await executePrefetchRead({
+          toolName: step.toolName,
+          args: step.args,
+          workspaceId: cleanWs,
+          parentToolName: toolName,
+          reason: step.reason,
+          round,
+        });
+        if (!fetched || typeof fetched !== 'object') return null;
+        return fetched.toolResult && typeof fetched.toolResult === 'object' ? fetched : { toolResult: fetched };
+      });
+      if (p) {
+        try {
+          onSpeculativePrefetch?.({ ...step, workspaceId: cleanWs, round, parentToolName: toolName });
+        } catch {}
+      }
+    }
+  };
+
+  return async function wrappedExecuteCallBatch(batchParams: any = {}) {
+    const calls = Array.isArray(batchParams?.calls) ? batchParams.calls : [];
+    const round = Number(batchParams?.round || 0);
+    const isFirstResumed = Boolean(batchParams?.isFirstResumed);
+    const forceDecision = batchParams?.forceDecision || null;
+    const initialCompleted = Array.isArray(batchParams?.completedResponseParts)
+      ? [...batchParams.completedResponseParts]
+      : [];
+
+    if (!calls.length) {
+      return await executeCallBatch({ ...batchParams, speculativeCache });
+    }
+
+    const hitByIdx = new Map<number, { part: any; entry: any; result: any; fc: any }>();
+    for (let i = 0; i < calls.length; i++) {
+      const rawEntry = calls[i];
+      const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
+      const toolName = String(fc?.name || '').trim();
+      const args = fc?.args && typeof fc.args === 'object' ? fc.args : {};
+      if (!toolName) continue;
+      if (isFirstResumed && forceDecision && i === 0) continue;
+      const policy = classifyToolCachePolicy(toolName);
+      if (!policy.cacheable || hasCapabilityVarHandleInArgs(args)) continue;
+      const hit = await speculativeCache.awaitOrGet(cleanWs, toolName, args);
+      if (!hit?.hit || !hit.entry?.value) continue;
+      const cachedVal = hit.entry.value;
+      const rawResult =
+        cachedVal?.toolResult !== undefined
+          ? cachedVal.toolResult
+          : cachedVal?.functionResponse?.response?.result !== undefined
+            ? cachedVal.functionResponse.response.result
+            : cachedVal;
+      const annotatedResult = annotateCachedToolResult(rawResult, hit.entry);
+      const part = {
+        functionResponse: {
+          ...(fc?.id ? { id: fc.id } : {}),
+          name: toolName,
+          response: { result: annotatedResult },
+        },
+      };
+      hitByIdx.set(i, { part, entry: hit.entry, result: annotatedResult, fc });
+    }
+
+    if (hitByIdx.size === calls.length) {
+      const responseParts = [...initialCompleted];
+      for (let i = 0; i < calls.length; i++) {
+        const h = hitByIdx.get(i)!;
+        responseParts.push(h.part);
+        await onSpeculativeCacheHit?.({
+          call: h.fc,
+          round,
+          entry: h.entry,
+          result: h.result,
+          cachedValue: h.entry.value,
+        });
+        schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
+      }
+      return { paused: false, responseParts, traceSteps: [] };
+    }
+
+    let leadingIdx = 0;
+    const leadingParts: any[] = [];
+    while (leadingIdx < calls.length && hitByIdx.has(leadingIdx)) {
+      const h = hitByIdx.get(leadingIdx)!;
+      leadingParts.push(h.part);
+      await onSpeculativeCacheHit?.({
+        call: h.fc,
+        round,
+        entry: h.entry,
+        result: h.result,
+        cachedValue: h.entry.value,
+      });
+      schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
+      leadingIdx += 1;
+    }
+
+    const tailCalls = calls.slice(leadingIdx);
+    const tailAllCacheable = tailCalls.every((raw: any, offset: number) => {
+      const absIdx = leadingIdx + offset;
+      if (isFirstResumed && forceDecision && absIdx === 0) return false;
+      const fc = raw?.fc ? raw.fc : raw;
+      return classifyToolCachePolicy(String(fc?.name || '').trim()).cacheable;
+    });
+
+    const missingCalls: any[] = [];
+    const missingOrigIndices: number[] = [];
+    for (let offset = 0; offset < tailCalls.length; offset++) {
+      const absIdx = leadingIdx + offset;
+      if (tailAllCacheable && hitByIdx.has(absIdx)) continue;
+      missingCalls.push(tailCalls[offset]);
+      missingOrigIndices.push(absIdx);
+    }
+
+    const innerRes = await executeCallBatch({
+      ...batchParams,
+      calls: missingCalls,
+      completedResponseParts: [...initialCompleted, ...leadingParts],
+      isFirstResumed: leadingIdx === 0 ? isFirstResumed : false,
+      forceDecision: leadingIdx === 0 ? forceDecision : null,
+      speculativeCache,
+    });
+
+    if (innerRes?.paused) {
+      return innerRes;
+    }
+
+    const innerParts = Array.isArray(innerRes?.responseParts) ? innerRes.responseParts : [];
+    const prefixLen = initialCompleted.length + leadingParts.length;
+    const executedTailParts = innerParts.slice(prefixLen);
+
+    const finalTailPartsByIdx = new Map<number, any>();
+    for (let m = 0; m < missingCalls.length; m++) {
+      const absIdx = missingOrigIndices[m];
+      const part = executedTailParts[m];
+      if (part) finalTailPartsByIdx.set(absIdx, part);
+
+      const rawEntry = missingCalls[m];
+      const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
+      const toolName = String(fc?.name || '').trim();
+      const args = fc?.args && typeof fc.args === 'object' ? fc.args : {};
+      const resultObj = part?.functionResponse?.response?.result;
+      const policy = classifyToolCachePolicy(toolName);
+
+      if (policy.cacheable) {
+        if (!hasCapabilityVarHandleInArgs(args) && isCacheableToolResultObject(resultObj)) {
+          speculativeCache.set(cleanWs, toolName, args, { toolResult: resultObj });
+          schedulePrefetches(toolName, args, resultObj, round);
+        }
+      } else if (
+        resultObj &&
+        !resultObj.error &&
+        !resultObj.denied &&
+        !resultObj.authExpired &&
+        !resultObj.dlpBlocked &&
+        !resultObj.progentBlocked
+      ) {
+        speculativeCache.invalidateWorkspaceNamespace(cleanWs, toolName);
+      }
+    }
+
+    if (tailAllCacheable) {
+      for (let offset = 0; offset < tailCalls.length; offset++) {
+        const absIdx = leadingIdx + offset;
+        if (hitByIdx.has(absIdx) && !finalTailPartsByIdx.has(absIdx)) {
+          const h = hitByIdx.get(absIdx)!;
+          finalTailPartsByIdx.set(absIdx, h.part);
+          await onSpeculativeCacheHit?.({
+            call: h.fc,
+            round,
+            entry: h.entry,
+            result: h.result,
+            cachedValue: h.entry.value,
+          });
+          schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
+        }
+      }
+    }
+
+    const assembledParts = [...initialCompleted, ...leadingParts];
+    for (let absIdx = leadingIdx; absIdx < calls.length; absIdx++) {
+      const p = finalTailPartsByIdx.get(absIdx);
+      if (p) assembledParts.push(p);
+    }
+    if (executedTailParts.length > missingCalls.length) {
+      assembledParts.push(...executedTailParts.slice(missingCalls.length));
+    }
+
+    return {
+      ...innerRes,
+      paused: false,
+      responseParts: assembledParts,
+    };
+  };
+}
 
 function normalizeInputTurns(contents: any = []) {
   if (isPersistentSequence(contents) || isTransientSequence(contents)) {
@@ -137,7 +386,12 @@ export async function runManagedToolLoop({
   generateRound,
   streamFinalAnswer = null,
   executeCallBatch,
+  executePrefetchRead = null,
   speculativeCache = null,
+  enableSpeculativeCache = true,
+  manageSpeculativeCacheInBatch = true,
+  onSpeculativeCacheHit = null,
+  onSpeculativePrefetch = null,
   isAborted = () => false,
   onMeta = null,
   onModelRouted = null,
@@ -164,6 +418,20 @@ export async function runManagedToolLoop({
     thunkPool && typeof thunkPool.resolveSummary === 'function'
       ? thunkPool
       : createPersistentThunkPool({ onQuotaCharge });
+  const activeSpeculativeCache =
+    speculativeCache || (enableSpeculativeCache !== false ? createSpeculativeToolCache({ maxEntries: 160 }) : null);
+  const effectiveExecuteCallBatch =
+    typeof executeCallBatch === 'function' && activeSpeculativeCache && manageSpeculativeCacheInBatch !== false
+      ? wrapExecuteCallBatchWithSpeculativeCache({
+          executeCallBatch,
+          speculativeCache: activeSpeculativeCache,
+          workspaceId,
+          executePrefetchRead,
+          isAborted,
+          onSpeculativeCacheHit,
+          onSpeculativePrefetch,
+        })
+      : executeCallBatch;
 
   let contentsSeq = createTransientSequence(normalizeInputTurns(contents));
   const traceSeq = createTransientSequence(Array.isArray(traceSteps) ? traceSteps : []);
@@ -392,7 +660,7 @@ export async function runManagedToolLoop({
   if (pendingCall) {
     const batchCalls = [pendingCall, ...(Array.isArray(remainingCalls) ? remainingCalls : [])];
     const preResumeSnap = contentsSeq.snapshot();
-    const batchRes = await executeCallBatch({
+    const batchRes = await effectiveExecuteCallBatch({
       calls: batchCalls,
       round: currentRound,
       isFirstResumed: true,
@@ -403,7 +671,7 @@ export async function runManagedToolLoop({
       compactionSummary: activeSummary,
       modelMeta: lastMeta,
       repeatDetector,
-      speculativeCache,
+      speculativeCache: activeSpeculativeCache,
     });
     if (batchRes?.paused) {
       return {
@@ -416,6 +684,7 @@ export async function runManagedToolLoop({
         compactionSummary: activeSummary,
         contentsSnapshot: preResumeSnap,
         transientStats: preResumeSnap.getStats(),
+        speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
       };
     }
     const resumedTurn = { role: 'user', parts: batchRes?.responseParts || [] };
@@ -882,8 +1151,8 @@ export async function runManagedToolLoop({
           }
 
           let batchRes: any = { paused: false, responseParts: [], traceSteps: [] };
-          if (workerCalls.length > 0 && typeof executeCallBatch === 'function') {
-            batchRes = await executeCallBatch({
+          if (workerCalls.length > 0 && typeof effectiveExecuteCallBatch === 'function') {
+            batchRes = await effectiveExecuteCallBatch({
               calls: workerCalls,
               round: r,
               isFirstResumed: false,
@@ -895,7 +1164,7 @@ export async function runManagedToolLoop({
               focusState: activeFocusState,
               modelMeta: stepMeta,
               repeatDetector,
-              speculativeCache,
+              speculativeCache: activeSpeculativeCache,
             });
           }
           if (batchRes?.paused) {
@@ -916,6 +1185,7 @@ export async function runManagedToolLoop({
               contextPilotStats: activeContextIndex.stats,
               contentsSnapshot: pausedSnap,
               transientStats: pausedSnap.getStats(),
+              speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
             };
           }
 
@@ -1065,6 +1335,7 @@ export async function runManagedToolLoop({
             contentsSnapshot: finalSnap,
             transientStats: finalSnap.getStats(),
             thunkStats: activeThunkPool.getStats(),
+            speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
           };
         }
         break;
@@ -1181,6 +1452,7 @@ export async function runManagedToolLoop({
         contentsSnapshot: finalSnap,
         transientStats: finalSnap.getStats(),
         thunkStats: activeThunkPool.getStats(),
+        speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
       };
     } catch (err: any) {
       if (roundRollbackSnap) {
@@ -1259,5 +1531,6 @@ export async function runManagedToolLoop({
     focusState: activeFocusState,
     contextIndex: activeContextIndex,
     contextPilotStats: activeContextIndex.stats,
+    speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
   };
 }

@@ -36,7 +36,7 @@ import {
   createKnowledgeGraphStore,
   extractGraphUpdatesFromWorkspaceDoc,
 } from '../../data/knowledge-graph.js';
-import { evaluateNemoriPredictionError } from '../../data/remem-episodic.js';
+import { filterMemoryEntriesWithNemori } from '../../data/remem-episodic.js';
 import { createSqlFeavlDocRevisionStore } from '../../data/feavl.js';
 import { createSqlAeroSketchStore } from '../../data/aerosketch.js';
 import { createSqlCavSkipListStore } from '../../data/cav-skiplist.js';
@@ -145,7 +145,11 @@ export function createEdgeStateCore({
     throw new Error('createEdgeStateCore requires a valid sql adapter');
   }
 
-  const kgStore = createKnowledgeGraphStore({ sql, makeUid });
+  const kgStore = createKnowledgeGraphStore({
+    sql,
+    makeUid,
+    getExistingMemoryText: () => getMeta('projectMemory', ''),
+  });
   const docHistory = createSqlFeavlDocRevisionStore({ sql });
   const aeroSketch = createSqlAeroSketchStore({ sql });
   const cavIndex = createSqlCavSkipListStore({ sql });
@@ -446,37 +450,32 @@ export function createEdgeStateCore({
       setMeta('projectMemory', kgSleep.consolidatedMemory, nowIso);
     }
 
-    // Also run Nemori prediction-error dedupe across stored freeform memory entries
+    // Run Nemori prediction-error dedupe + ProactMem utility forgetting across stored memory entries
     const curEntries = getMemoryEntries();
-    const keptEntries: any[] = [];
-    let prunedEntriesCount = 0;
-    for (const entry of curEntries) {
-      const text = String(entry?.text || entry?.summary || '').trim();
-      if (!text) continue;
-      if (keptEntries.length === 0 || entry?.pinned) {
-        keptEntries.push(entry);
-        continue;
-      }
-      const pe = evaluateNemoriPredictionError({
-        candidateText: text,
-        existingEpisodes: keptEntries.map((k: any, idx: number) => ({
-          id: String(k?.id || idx),
-          title: String(k?.title || ''),
-          summary: String(k?.text || k?.summary || ''),
-          sourceKind: 'memory_entry',
-          taintStatus: 'approved',
-        })),
-        minNoveltyThreshold,
-      });
-      if (pe.shouldPersist) {
-        keptEntries.push(entry);
-      } else {
-        prunedEntriesCount += 1;
-      }
+    const entryFilter = filterMemoryEntriesWithNemori({
+      existingEntries: curEntries,
+      minNoveltyThreshold,
+      maxActiveEntries: 80,
+      minUtility: Math.min(0.2, Number(minUtility) || 0.2),
+      nowMs,
+    });
+    if (entryFilter.prunedEntriesCount > 0) {
+      saveMemoryEntries(entryFilter.keptEntries, nowIso);
     }
-    if (prunedEntriesCount > 0) {
-      saveMemoryEntries(keptEntries, nowIso);
-    }
+
+    // Compact old processed/ignored ingested event logs beyond retention window
+    let prunedEventsCount = 0;
+    try {
+      const cutoffMs = nowMs - 14 * 86_400_000;
+      const evDel = sql.run(
+        `DELETE FROM ingested_events
+         WHERE created_at_ms < ?
+           AND decision IN ('ignore', 'outbox_only', 'completed', 'abstained', 'silent')
+           AND id NOT IN (SELECT id FROM ingested_events ORDER BY created_at_ms DESC LIMIT 200)`,
+        cutoffMs
+      );
+      prunedEventsCount = Number(evDel?.changes || 0);
+    } catch {}
 
     return {
       ok: true,
@@ -484,7 +483,10 @@ export function createEdgeStateCore({
       projectMemoryLength: getMeta('projectMemory', '').length,
       forgottenEpisodesCount: Number(kgSleep?.forgottenCount || 0),
       retainedEpisodesCount: Number(kgSleep?.retainedCount || 0),
-      prunedMemoryEntriesCount: prunedEntriesCount,
+      prunedMemoryEntriesCount: entryFilter.prunedEntriesCount,
+      nemoriSkippedEntriesCount: entryFilter.nemoriSkippedCount,
+      forgottenMemoryEntriesCount: entryFilter.forgottenEntriesCount,
+      prunedIngestedEventsCount: prunedEventsCount,
       lightMem: kgSleep?.lightMem || null,
       snapshotSeq: kgSleep?.snapshotSeq || kgStore.getSnapshotSeq(),
     };

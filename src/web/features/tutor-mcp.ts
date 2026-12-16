@@ -2,7 +2,14 @@ import { appState } from "../core/state.js";
 import { copyText, domEl, setBannerNotice } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
 import { buildCuratedDirectoryStatusList } from "../../lib/mcp-directory-core.mjs";
+import {
+  MCP_MARKETPLACE_CATALOG,
+  mergeMcpMarketplaceWithRegistry,
+} from "../../lib/mcp-oauth-dcr-core.mjs";
 import { edgeAuthHeaders, edgeRelayAwareFetch, getUnifiedEdgeEndpoints } from "./tutor-storage.js";
+
+let marketplaceSearchTimer: any = null;
+let activeTokenTarget: { providerId: string; name: string; endpoint: string; oauthMode: string } | null = null;
 
 function setMcpDirectoryNotice(msg: string, tone = "info"): void {
   setBannerNotice("tutorMcpDirectoryNotice", msg, tone);
@@ -19,6 +26,151 @@ function getMcpBaseUrl(): string {
     : `${endpoints.origin}/api/mcp`;
 }
 
+function authModeLabel(item: any): string {
+  if (item?.connected) return "Connected";
+  if (item?.transport === "stdio" || item?.oauthMode === "local_stdio") return "Local package";
+  if (item?.oauthMode === "public") return "1-Click HTTP";
+  if (item?.oauthMode === "oauth21_dcr" || item?.oauth21Ready) return "OAuth 2.1";
+  if (item?.oauthConfigured) return "OAuth Ready";
+  return "Token / OAuth";
+}
+
+function buildUnifiedMarketplaceItems(connectors: any[]): any[] {
+  const q = String(appState.mcpMarketplaceQuery || "").trim();
+  const cat = String(appState.mcpMarketplaceCategory || "all");
+  const serverItems = Array.isArray(appState.mcpMarketplaceServerItems) && appState.mcpMarketplaceServerItems.length
+    ? appState.mcpMarketplaceServerItems
+    : [];
+  const curatedProviders =
+    Array.isArray(appState.mcpDirectoryProviders) && appState.mcpDirectoryProviders.length
+      ? appState.mcpDirectoryProviders
+      : buildCuratedDirectoryStatusList({ connectors, env: {}, appUrl: window.location.origin });
+
+  const curatedById = new Map<string, any>();
+  for (const p of curatedProviders) {
+    curatedById.set(String(p.providerId || p.id || "").toLowerCase(), p);
+  }
+
+  const baseItems = mergeMcpMarketplaceWithRegistry({
+    catalog: MCP_MARKETPLACE_CATALOG,
+    registryItems: serverItems,
+    connectors,
+    query: q,
+    category: cat,
+  });
+
+  return baseItems.map((item: any) => {
+    const curated = curatedById.get(String(item.providerId || item.id || "").toLowerCase());
+    if (!curated) return item;
+    return {
+      ...item,
+      connected: Boolean(curated.connected || item.connected),
+      oauthConfigured: Boolean(curated.oauthConfigured),
+      connectorId: curated.connectorId || item.connectorId,
+    };
+  });
+}
+
+async function handleOneClickConnect(item: any, btn?: HTMLButtonElement | null): Promise<void> {
+  if (!item) return;
+  const origText = btn?.textContent || "Connect";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Connecting...";
+  }
+  const base = getMcpBaseUrl();
+  try {
+    // Curated providers with server-side OAuth configured go straight to OAuth redirect
+    if (item.curated && item.oauthConfigured && !item.endpoint) {
+      const resp = await edgeRelayAwareFetch(`${base}/oauth/${encodeURIComponent(item.providerId || item.id)}/url`, {
+        headers: edgeAuthHeaders(),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data?.url) {
+        window.location.href = data.url;
+        return;
+      }
+    }
+
+    // Curated Slack without server OAuth client opens token drawer cleanly
+    if (item.curated && !item.endpoint && !item.oauthConfigured) {
+      openTokenDrawerForItem(item);
+      return;
+    }
+
+    const resp = await edgeRelayAwareFetch(`${base}/registry/connect`, {
+      method: "POST",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        name: item.name,
+        providerId: item.providerId || item.id,
+        connectorId: item.connectorId,
+        transport: item.transport || "streamable_http",
+        endpoint: item.endpoint || "",
+        command: item.command || "",
+        args: Array.isArray(item.args) ? item.args : [],
+        oauthMode: item.oauthMode || "",
+        registryName: item.registryName || "",
+      }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (data?.action === "oauth_redirect" && data?.url) {
+      window.location.href = data.url;
+      return;
+    }
+    if (data?.action === "needs_token") {
+      openTokenDrawerForItem(item, data?.message || "");
+      return;
+    }
+    if (resp.ok && data?.action === "connected") {
+      setMcpDirectoryNotice(`Connected ${item.name}.`, "ok");
+      await loadMcpConnectors({ quiet: true });
+      return;
+    }
+    setMcpDirectoryNotice(data?.error || data?.discoveryError || `Unable to connect ${item.name}.`, "err");
+  } catch (err: any) {
+    setMcpDirectoryNotice(err?.message || `Unable to connect ${item.name}.`, "err");
+  } finally {
+    if (btn && btn.isConnected) {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  }
+}
+
+function openTokenDrawerForItem(item: any, hint = ""): void {
+  const pid = String(item?.providerId || item?.id || "").trim();
+  activeTokenTarget = {
+    providerId: pid,
+    name: String(item?.name || pid),
+    endpoint: String(item?.endpoint || ""),
+    oauthMode: String(item?.oauthMode || ""),
+  };
+  appState.mcpTokenDrawerProviderId = pid;
+  const titleEl = domEl("tutorMcpTokenDrawerTitle");
+  const hintEl = domEl("tutorMcpTokenDrawerHint");
+  if (titleEl) titleEl.textContent = `Connect ${activeTokenTarget.name} via Access Token`;
+  if (hintEl) hintEl.textContent = hint || (activeTokenTarget.endpoint ? activeTokenTarget.endpoint : "");
+  renderMcpSection();
+}
+
+export async function refreshMarketplaceCatalog(): Promise<void> {
+  const q = encodeURIComponent(String(appState.mcpMarketplaceQuery || "").trim());
+  const cat = encodeURIComponent(String(appState.mcpMarketplaceCategory || "all"));
+  try {
+    const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/marketplace?q=${q}&category=${cat}`, {
+      headers: edgeAuthHeaders(),
+    }).catch(() => null);
+    if (resp?.ok) {
+      const data = await resp.json().catch(() => ({}));
+      if (Array.isArray(data?.items)) {
+        appState.mcpMarketplaceServerItems = data.items;
+      }
+      renderMcpSection();
+    }
+  } catch {}
+}
+
 export function renderMcpSection(): void {
   const sumEl = domEl("tutorMcpSummary");
   const listEl = domEl("tutorMcpList");
@@ -33,7 +185,7 @@ export function renderMcpSection(): void {
   if (sumEl) {
     sumEl.textContent = appState.mcpLoadError
       ? appState.mcpLoadError
-      : `${connectors.length} configured · ${enabledCount} enabled · ${appState.mcpResources?.length || 0} resource(s)`;
+      : `${connectors.length} active · ${enabledCount} enabled · ${appState.mcpResources?.length || 0} resource(s)`;
   }
 
   if (cbText) cbText.textContent = appState.mcpDirectoryCallbackUrl || `${window.location.origin}/auth/callback`;
@@ -42,37 +194,37 @@ export function renderMcpSection(): void {
   if (tokenDrawer) tokenDrawer.classList.toggle("hidden", !appState.mcpTokenDrawerProviderId);
 
   if (dirGrid) {
-    const q = String(appState.mcpMarketplaceQuery || "").trim().toLowerCase();
-    const cat = String(appState.mcpMarketplaceCategory || "all");
-    const providers = (
-      Array.isArray(appState.mcpDirectoryProviders) && appState.mcpDirectoryProviders.length
-        ? appState.mcpDirectoryProviders
-        : buildCuratedDirectoryStatusList({ connectors, env: {}, appUrl: window.location.origin })
-    ).filter((p: any) => {
-      if (cat !== "all" && p.category !== cat) return false;
-      if (!q) return true;
-      return `${p.name || ""} ${p.tagline || ""} ${p.id || ""}`.toLowerCase().includes(q);
-    });
+    const items = buildUnifiedMarketplaceItems(connectors);
+    const itemsById = new Map<string, any>();
+    const visible = items.slice(0, 12);
+    for (const item of visible) {
+      itemsById.set(String(item.id || item.providerId || item.connectorId), item);
+    }
 
-    dirGrid.innerHTML = providers.length
-      ? providers
-          .slice(0, 12)
-          .map((p: any) => {
-            const connected = Boolean(p.connected);
+    dirGrid.innerHTML = visible.length
+      ? visible
+          .map((item: any) => {
+            const key = String(item.id || item.providerId || item.connectorId);
+            const connected = Boolean(item.connected);
+            const statusLabel = authModeLabel(item);
             return `
-              <div class="tutor-mcp-dir-card">
+              <div class="tutor-mcp-dir-card ${connected ? "connected" : ""}">
                 <div class="tutor-mcp-dir-top">
                   <div class="tutor-mcp-dir-brand">
-                    <span class="tutor-mcp-dir-name">${escapeHtml(p.name || p.id)}</span>
+                    <span class="tutor-mcp-dir-name">${escapeHtml(item.name || key)}</span>
                   </div>
-                  <span class="tutor-mcp-dir-status ${connected ? "connected" : ""}">${connected ? "Connected" : escapeHtml(p.authKind || "OAuth / Token")}</span>
+                  <span class="tutor-mcp-dir-status ${connected ? "connected" : item.oauth21Ready ? "oauth" : ""}">${escapeHtml(statusLabel)}</span>
                 </div>
-                <div class="tutor-mcp-dir-tagline">${escapeHtml(p.tagline || p.description || "")}</div>
+                <div class="tutor-mcp-dir-tagline">${escapeHtml(item.tagline || item.description || "")}</div>
                 <div class="tutor-mcp-dir-actions">
-                  <button type="button" class="batch-btn" data-mcp-dir-token="${escapeHtml(p.id)}">${connected ? "Update Token" : "Token"}</button>
                   ${
                     connected
-                      ? `<button type="button" class="rec-btn" data-mcp-dir-disconnect="${escapeHtml(p.id)}">Disconnect</button>`
+                      ? `<button type="button" class="rec-btn" data-mcp-dir-disconnect="${escapeHtml(item.connectorId || key)}" data-mcp-curated="${item.curated ? "1" : "0"}" data-mcp-pid="${escapeHtml(item.providerId || key)}">Disconnect</button>`
+                      : `<button type="button" class="primary-btn" data-mcp-dir-connect="${escapeHtml(key)}">Connect</button>`
+                  }
+                  ${
+                    !connected && (item.curated || item.endpoint)
+                      ? `<button type="button" class="batch-btn" data-mcp-dir-token="${escapeHtml(key)}">Token</button>`
                       : ""
                   }
                 </div>
@@ -80,25 +232,40 @@ export function renderMcpSection(): void {
             `;
           })
           .join("")
-      : `<div class="meta">No curated connectors match your filter.</div>`;
+      : `<div class="meta">No connectors match your search. Try another term or add one manually.</div>`;
+
+    dirGrid.querySelectorAll("button[data-mcp-dir-connect]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.mcpDirConnect || "";
+        const item = itemsById.get(key);
+        if (item) void handleOneClickConnect(item, btn);
+      });
+    });
 
     dirGrid.querySelectorAll("button[data-mcp-dir-token]").forEach((btn: any) => {
       btn.addEventListener("click", () => {
-        appState.mcpTokenDrawerProviderId = btn.dataset.mcpDirToken || "";
-        const titleEl = domEl("tutorMcpTokenDrawerTitle");
-        if (titleEl) titleEl.textContent = `Connect ${appState.mcpTokenDrawerProviderId} via Access Token`;
-        renderMcpSection();
+        const key = btn.dataset.mcpDirToken || "";
+        const item = itemsById.get(key) || { providerId: key, name: key, endpoint: "" };
+        openTokenDrawerForItem(item);
       });
     });
 
     dirGrid.querySelectorAll("button[data-mcp-dir-disconnect]").forEach((btn: any) => {
       btn.addEventListener("click", async () => {
-        const pid = btn.dataset.mcpDirDisconnect;
-        if (!pid) return;
-        await edgeRelayAwareFetch(`${getMcpBaseUrl()}/oauth/${encodeURIComponent(pid)}/disconnect`, {
-          method: "POST",
-          headers: edgeAuthHeaders(),
-        }).catch(() => {});
+        const connId = btn.dataset.mcpDirDisconnect;
+        const pid = btn.dataset.mcpPid;
+        const isCurated = btn.dataset.mcpCurated === "1";
+        if (isCurated && pid) {
+          await edgeRelayAwareFetch(`${getMcpBaseUrl()}/oauth/${encodeURIComponent(pid)}/disconnect`, {
+            method: "POST",
+            headers: edgeAuthHeaders(),
+          }).catch(() => {});
+        } else if (connId) {
+          await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(connId)}`, {
+            method: "DELETE",
+            headers: edgeAuthHeaders(),
+          }).catch(() => {});
+        }
         await loadMcpConnectors({ quiet: true });
       });
     });
@@ -106,14 +273,14 @@ export function renderMcpSection(): void {
 
   if (listEl) {
     if (!connectors.length) {
-      listEl.innerHTML = `<div class="meta">No custom MCP servers added yet. Use Marketplace or + Add Connector above.</div>`;
+      listEl.innerHTML = `<div class="meta">No custom MCP servers added yet. Connect from Marketplace or + Add Connector above.</div>`;
     } else {
       listEl.innerHTML = connectors
         .map((c: any) => {
           const toolCount = Array.isArray(c.tools) ? c.tools.length : 0;
           const isOn = c.enabled !== false;
           return `
-            <div class="tutor-mcp-card">
+            <div class="tutor-mcp-card ${isOn ? "" : "disabled"}">
               <div class="tutor-mcp-card-head">
                 <div>
                   <div class="tutor-mcp-card-title">${escapeHtml(c.name || c.id)}</div>
@@ -176,6 +343,7 @@ export function bindMcpUiEvents(): void {
     toggleBtn.dataset.bound = "1";
     toggleBtn.addEventListener("click", () => {
       appState.mcpAddOpen = !appState.mcpAddOpen;
+      toggleBtn.setAttribute("aria-expanded", String(appState.mcpAddOpen));
       renderMcpSection();
     });
   }
@@ -189,6 +357,7 @@ export function bindMcpUiEvents(): void {
     cbBtn.dataset.bound = "1";
     cbBtn.addEventListener("click", () => {
       appState.mcpCallbackHelpOpen = !appState.mcpCallbackHelpOpen;
+      cbBtn.setAttribute("aria-expanded", String(appState.mcpCallbackHelpOpen));
       renderMcpSection();
     });
   }
@@ -205,6 +374,8 @@ export function bindMcpUiEvents(): void {
     searchInp.addEventListener("input", () => {
       appState.mcpMarketplaceQuery = searchInp.value || "";
       renderMcpSection();
+      clearTimeout(marketplaceSearchTimer);
+      marketplaceSearchTimer = setTimeout(() => void refreshMarketplaceCatalog(), 280);
     });
   }
   const cats = domEl("tutorMcpMarketplaceCats");
@@ -218,6 +389,7 @@ export function bindMcpUiEvents(): void {
           x.setAttribute("aria-selected", String(x === b));
         });
         renderMcpSection();
+        void refreshMarketplaceCatalog();
       });
     });
   }
@@ -226,6 +398,7 @@ export function bindMcpUiEvents(): void {
     cancelTokenBtn.dataset.bound = "1";
     cancelTokenBtn.addEventListener("click", () => {
       appState.mcpTokenDrawerProviderId = "";
+      activeTokenTarget = null;
       renderMcpSection();
     });
   }
@@ -239,18 +412,93 @@ export function bindMcpUiEvents(): void {
       const executionMode = String((domEl("tutorMcpTokenExecSelect") as HTMLSelectElement | null)?.value || "hybrid");
       const writePolicy = String((domEl("tutorMcpTokenPolicySelect") as HTMLSelectElement | null)?.value || "ask");
       if (!pid || !token) return;
-      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/oauth/${encodeURIComponent(pid)}/token`, {
-        method: "POST",
-        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ token, executionMode, writePolicy }),
-      }).catch(() => null);
+      const isCurated = ["slack", "notion", "github", "linear"].includes(pid.toLowerCase());
+      const resp = isCurated
+        ? await edgeRelayAwareFetch(`${getMcpBaseUrl()}/oauth/${encodeURIComponent(pid)}/token`, {
+            method: "POST",
+            headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ token, executionMode, writePolicy }),
+          }).catch(() => null)
+        : await edgeRelayAwareFetch(`${getMcpBaseUrl()}/registry/connect`, {
+            method: "POST",
+            headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({
+              name: activeTokenTarget?.name || pid,
+              providerId: pid,
+              endpoint: activeTokenTarget?.endpoint || "",
+              authToken: token,
+              writePolicy,
+            }),
+          }).catch(() => null);
       if (resp?.ok) {
+        const connectedLabel = activeTokenTarget?.name || pid;
         appState.mcpTokenDrawerProviderId = "";
-        (domEl("tutorMcpTokenInput") as HTMLInputElement | null)!.value = "";
-        setMcpDirectoryNotice(`Connected ${pid}.`, "ok");
+        activeTokenTarget = null;
+        const inp = domEl("tutorMcpTokenInput") as HTMLInputElement | null;
+        if (inp) inp.value = "";
+        setMcpDirectoryNotice(`Connected ${connectedLabel}.`, "ok");
         await loadMcpConnectors({ quiet: true });
       } else {
-        setMcpDirectoryNotice("Failed to save provider token.", "err");
+        setMcpDirectoryNotice("Failed to connect with that token.", "err");
+      }
+    });
+  }
+  const transportSel = domEl("tutorMcpTransportSelect") as HTMLSelectElement | null;
+  if (transportSel && !transportSel.dataset.bound) {
+    transportSel.dataset.bound = "1";
+    transportSel.addEventListener("change", () => {
+      const isStdio = transportSel.value === "stdio";
+      domEl("tutorMcpHttpFields")?.classList.toggle("hidden", isStdio);
+      domEl("tutorMcpOAuthBar")?.classList.toggle("hidden", isStdio);
+      domEl("tutorMcpStdioFields")?.classList.toggle("hidden", !isStdio);
+    });
+  }
+  const discoverBtn = domEl("tutorMcpDiscoverBtn");
+  if (discoverBtn && !discoverBtn.dataset.bound) {
+    discoverBtn.dataset.bound = "1";
+    discoverBtn.addEventListener("click", async () => {
+      const endpoint = String((domEl("tutorMcpEndpointInput") as HTMLInputElement | null)?.value || "").trim();
+      const statusEl = domEl("tutorMcpDiscoverStatus");
+      const authBtn = domEl("tutorMcpRemoteOAuthBtn");
+      if (!endpoint) {
+        setMcpFormNotice("Enter an https:// MCP endpoint first.", "err");
+        return;
+      }
+      if (statusEl) statusEl.textContent = "Checking OAuth 2.1 metadata...";
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/oauth/discover`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ endpoint }),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (resp?.ok && data?.supportsOAuth) {
+        if (statusEl) statusEl.textContent = data.supportsDcr ? "OAuth 2.1 DCR ready" : "OAuth 2.1 ready";
+        authBtn?.classList.remove("hidden");
+        setMcpFormNotice("OAuth 2.1 supported — click Authorize via OAuth 2.1 PKCE.", "ok");
+      } else {
+        authBtn?.classList.add("hidden");
+        if (statusEl) statusEl.textContent = "No OAuth challenge; direct or Bearer token";
+        setMcpFormNotice(data?.error || "Ready for direct connect or Bearer token.", "info");
+      }
+    });
+  }
+  const remoteOAuthBtn = domEl("tutorMcpRemoteOAuthBtn");
+  if (remoteOAuthBtn && !remoteOAuthBtn.dataset.bound) {
+    remoteOAuthBtn.dataset.bound = "1";
+    remoteOAuthBtn.addEventListener("click", async () => {
+      const name = String((domEl("tutorMcpNameInput") as HTMLInputElement | null)?.value || "").trim();
+      const endpoint = String((domEl("tutorMcpEndpointInput") as HTMLInputElement | null)?.value || "").trim();
+      if (!endpoint) return;
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/oauth/remote/start`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ name, endpoint }),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (resp?.ok && data?.url) {
+        window.location.href = data.url;
+      } else {
+        setMcpFormNotice(data?.error || "Could not start OAuth flow.", "err");
       }
     });
   }
@@ -265,6 +513,9 @@ export function bindMcpUiEvents(): void {
       const authToken = String((domEl("tutorMcpAuthInput") as HTMLInputElement | null)?.value || "").trim();
       const command = String((domEl("tutorMcpCommandInput") as HTMLInputElement | null)?.value || "").trim();
       const argsRaw = String((domEl("tutorMcpArgsInput") as HTMLInputElement | null)?.value || "").trim();
+      const coordOn = Boolean((domEl("tutorMcpCoordCheck") as HTMLInputElement | null)?.checked ?? true);
+      const workerOn = Boolean((domEl("tutorMcpWorkerCheck") as HTMLInputElement | null)?.checked ?? true);
+      const enabledRoles = [coordOn ? "coordinator" : "", workerOn ? "worker" : ""].filter(Boolean);
       if (!name) {
         setMcpFormNotice("Enter a connector name.", "err");
         return;
@@ -279,7 +530,8 @@ export function bindMcpUiEvents(): void {
           authToken,
           command,
           args: argsRaw ? argsRaw.split(/\s+/) : [],
-          writePolicy,
+          writePolicy: writePolicy === "read_only" ? "deny" : "ask",
+          enabledRoles: enabledRoles.length ? enabledRoles : ["coordinator", "worker"],
         }),
       }).catch(() => null);
       const data = await resp?.json().catch(() => ({}));
@@ -292,19 +544,26 @@ export function bindMcpUiEvents(): void {
       }
     });
   }
-  domEl("tutorMcpCancelAddBtn")?.addEventListener("click", () => {
-    appState.mcpAddOpen = false;
-    renderMcpSection();
-  });
+  const cancelAddBtn = domEl("tutorMcpCancelAddBtn");
+  if (cancelAddBtn && !cancelAddBtn.dataset.bound) {
+    cancelAddBtn.dataset.bound = "1";
+    cancelAddBtn.addEventListener("click", () => {
+      appState.mcpAddOpen = false;
+      renderMcpSection();
+    });
+  }
 }
 
 export async function loadMcpConnectors(opts: { quiet?: boolean } = {}): Promise<any[]> {
   bindMcpUiEvents();
   const base = getMcpBaseUrl();
+  const q = encodeURIComponent(String(appState.mcpMarketplaceQuery || "").trim());
+  const cat = encodeURIComponent(String(appState.mcpMarketplaceCategory || "all"));
   try {
-    const [connResp, dirResp] = await Promise.all([
+    const [connResp, dirResp, mktResp] = await Promise.all([
       edgeRelayAwareFetch(`${base}/connectors`, { headers: edgeAuthHeaders() }).catch(() => null),
       edgeRelayAwareFetch(`${base}/directory`, { headers: edgeAuthHeaders() }).catch(() => null),
+      edgeRelayAwareFetch(`${base}/marketplace?q=${q}&category=${cat}`, { headers: edgeAuthHeaders() }).catch(() => null),
     ]);
     if (connResp?.ok) {
       const data = await connResp.json().catch(() => ({}));
@@ -317,6 +576,10 @@ export async function loadMcpConnectors(opts: { quiet?: boolean } = {}): Promise
       const dData = await dirResp.json().catch(() => ({}));
       if (Array.isArray(dData?.providers)) appState.mcpDirectoryProviders = dData.providers;
       if (dData?.callbackUrl) appState.mcpDirectoryCallbackUrl = dData.callbackUrl;
+    }
+    if (mktResp?.ok) {
+      const mData = await mktResp.json().catch(() => ({}));
+      if (Array.isArray(mData?.items)) appState.mcpMarketplaceServerItems = mData.items;
     }
   } catch (err: any) {
     if (!opts.quiet) appState.mcpLoadError = err?.message || "Failed to load MCP connectors";
