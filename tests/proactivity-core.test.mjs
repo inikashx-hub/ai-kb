@@ -5,12 +5,16 @@ import {
   DEFAULT_PROSPECTIVE_INTENTIONS,
   TIER1_TRIAGE_MODEL,
   TIER1_TRIAGE_THINKING_LEVEL,
+  ZERO_LLM_WAKE_GATE_TIER,
   buildTier1EventTriagePayload,
+  buildZeroLlmGateVerdict,
   createDecisionHash,
+  encodeEventSignalAtom,
   evaluateClarificationNeed,
   evaluateIngestedEventCandidate,
   evaluateProactiveIntervention,
   evaluateProspectiveIntentions,
+  evaluateZeroLlmWakeGate,
   normalizeProactivityCalibration,
   normalizeProspectiveIntention,
   parseTier1EventTriageResult,
@@ -255,3 +259,208 @@ test('Tier-1 Flash-Lite triage payload, parser, key-rotated cascade, and heurist
   assert.equal(escalateEval.posdp.decision, 'INTERVENE_NOW');
 });
 
+test('Zero-LLM Wake Gating encodes (actor, verb, object, timestamp) atoms and gates noise/unanchored deltas without LLM calls', () => {
+  const nowMs = 1_765_100_000_000;
+
+  // 1. Signal atom encoding extracts clean actor, verb, object, timestamp & noise flag
+  const noiseAtom = encodeEventSignalAtom(
+    {
+      sourceKind: 'gmail_alert',
+      sourceId: 'gmail:misc',
+      subject: 'General',
+      title: 'Weekly Newsletter: Top 5 Productivity Podcasts',
+      summary: 'Click unsubscribe to manage marketing preferences.',
+      urgency: 'normal',
+      payloadMeta: { from: 'Digest Team <newsletter@promo.example.com>' },
+      ingestedAtMs: nowMs,
+    },
+    { nowMs }
+  );
+  assert.equal(noiseAtom.actor, 'newsletter@promo.example.com');
+  assert.equal(noiseAtom.verb, 'notified');
+  assert.equal(noiseAtom.timestamp, nowMs);
+  assert.equal(noiseAtom.isNoiseLike, true);
+
+  const calCancelAtom = encodeEventSignalAtom(
+    {
+      sourceKind: 'calendar_change',
+      sourceId: 'calendar:maths',
+      subject: 'Quant',
+      title: 'Calendar Event Cancelled: Quant Live Mock',
+      summary: 'Removed or cancelled on primary calendar.',
+      urgency: 'urgent',
+      payloadMeta: { status: 'cancelled' },
+      ingestedAtMs: nowMs,
+    },
+    { nowMs }
+  );
+  assert.equal(calCancelAtom.verb, 'cancelled');
+  assert.equal(calCancelAtom.object, 'Quant Live Mock');
+  assert.equal(calCancelAtom.isNoiseLike, false);
+
+  // 2. Unchanged diffStatus -> SKIP_LLM without waking LLM
+  const unchangedGate = evaluateZeroLlmWakeGate({
+    event: {
+      sourceKind: 'webhook_event',
+      sourceId: 'wh-1',
+      subject: 'Quant',
+      title: 'Quant Daily Poll',
+      urgency: 'high',
+    },
+    diffStatus: 'unchanged',
+    intentions: DEFAULT_PROSPECTIVE_INTENTIONS,
+    nowMs,
+  });
+  assert.equal(unchangedGate.wakeLlm, false);
+  assert.equal(unchangedGate.gateDecision, 'SKIP_LLM');
+  assert.equal(unchangedGate.gateReason, 'unchanged_source_delta');
+
+  // 3. Promotional / newsletter noise -> SKIP_LLM & ABSTAIN (no outbox clutter)
+  const noiseEvent = {
+    sourceKind: 'gmail_alert',
+    sourceId: 'gmail:misc',
+    subject: 'General',
+    title: 'Weekly Newsletter: Discount Sale Ends Soon',
+    summary: 'Unsubscribe anytime from promotional digest emails.',
+    urgency: 'normal',
+    payloadMeta: { from: 'noreply@shop.example.com' },
+  };
+  const noiseGate = evaluateZeroLlmWakeGate({
+    event: noiseEvent,
+    diffStatus: 'new',
+    intentions: DEFAULT_PROSPECTIVE_INTENTIONS,
+    nowMs,
+  });
+  assert.equal(noiseGate.wakeLlm, false);
+  assert.equal(noiseGate.gateReason, 'low_signal_noise');
+  const noiseVerdict = buildZeroLlmGateVerdict(noiseGate, noiseEvent);
+  assert.equal(noiseVerdict.triageTier, ZERO_LLM_WAKE_GATE_TIER);
+  const noiseEval = evaluateIngestedEventCandidate({
+    event: noiseEvent,
+    intentions: DEFAULT_PROSPECTIVE_INTENTIONS,
+    tier1Verdict: noiseVerdict,
+    nowMs,
+  });
+  assert.equal(noiseEval.posdp.decision, 'ABSTAIN');
+  assert.equal(noiseEval.posdp.staleReason, 'low_signal_noise');
+  assert.equal(noiseEval.candidate.deliverableToOutbox, false);
+
+  // 4. High-urgency event WITHOUT any context anchor (no intention, KG, telemetry, or routine) -> SKIP_LLM
+  const unanchoredHighGate = evaluateZeroLlmWakeGate({
+    event: {
+      sourceKind: 'webhook_event',
+      sourceId: 'wh-vendor',
+      subject: 'Billing',
+      title: 'Cloud Storage Quota Tier Published',
+      summary: 'New enterprise billing tier announced.',
+      urgency: 'high',
+    },
+    diffStatus: 'new',
+    intentions: DEFAULT_PROSPECTIVE_INTENTIONS,
+    kgAnchors: { entities: [] },
+    telemetry: { mistakes: [], topTopics: [] },
+    nowMs,
+  });
+  assert.equal(unanchoredHighGate.wakeLlm, false);
+  assert.equal(unanchoredHighGate.triggerCleared, true);
+  assert.equal(unanchoredHighGate.contextAnchorCleared, false);
+  assert.equal(unanchoredHighGate.gateReason, 'no_context_anchor');
+
+  // 5. Same triggered event WITH a Knowledge Graph entity anchor -> WAKE_LLM
+  const kgAnchoredGate = evaluateZeroLlmWakeGate({
+    event: {
+      sourceKind: 'webhook_event',
+      sourceId: 'wh-study',
+      subject: 'Economics',
+      title: 'RBI Monetary Policy Repo Rate Cut Announced',
+      summary: 'Central bank updated repo stance.',
+      urgency: 'high',
+    },
+    diffStatus: 'new',
+    intentions: DEFAULT_PROSPECTIVE_INTENTIONS,
+    kgAnchors: {
+      entities: [{ key: 'topic:monetary_policy', label: 'Monetary Policy', salience: 0.88 }],
+    },
+    nowMs,
+  });
+  assert.equal(kgAnchoredGate.wakeLlm, true);
+  assert.equal(kgAnchoredGate.gateDecision, 'WAKE_LLM');
+  assert.equal(kgAnchoredGate.gateReason, 'trigger_and_anchor_cleared');
+  assert.ok(kgAnchoredGate.matchedAnchors.includes('kg:topic:monetary_policy'));
+
+  // 6. Anchored low/normal event below trigger threshold -> SKIP_LLM, LOG_ONLY, no outbox spam, keeps KG projection
+  const belowTriggerGate = evaluateZeroLlmWakeGate({
+    event: {
+      sourceKind: 'gmail_alert',
+      sourceId: 'gmail:quant',
+      subject: 'Quant',
+      title: 'Study group notes shared',
+      summary: 'Shared notes on Quant percentages.',
+      urgency: 'low',
+      expectedUtility: 0.4,
+    },
+    diffStatus: 'new',
+    intentions: DEFAULT_PROSPECTIVE_INTENTIONS,
+    kgAnchors: { entities: [{ key: 'topic:quant', label: 'Quant', salience: 0.8 }] },
+    nowMs,
+  });
+  assert.equal(belowTriggerGate.wakeLlm, false);
+  assert.equal(belowTriggerGate.verdict, 'LOG_ONLY');
+  assert.equal(belowTriggerGate.gateReason, 'anchored_below_trigger_threshold');
+  assert.equal(belowTriggerGate.skipKgProjection, false);
+  const belowEval = evaluateIngestedEventCandidate({
+    event: { sourceKind: 'gmail_alert', sourceId: 'gmail:quant', subject: 'Quant', title: 'Study group notes shared', urgency: 'low' },
+    tier1Verdict: buildZeroLlmGateVerdict(belowTriggerGate, { urgency: 'low', subject: 'Quant' }),
+    nowMs,
+  });
+  assert.equal(belowEval.posdp.decision, 'ABSTAIN');
+
+  // 7. DND active on triggered + anchored non-urgent event -> SKIP_LLM, silent Outbox routing
+  const dndGate = evaluateZeroLlmWakeGate({
+    event: {
+      sourceKind: 'webhook_event',
+      sourceId: 'wh-quant',
+      subject: 'Quant',
+      title: 'Quant DI Accuracy Dropped in Practice',
+      urgency: 'high',
+    },
+    diffStatus: 'new',
+    intentions: DEFAULT_PROSPECTIVE_INTENTIONS,
+    calibration: { dndEnabled: true },
+    nowMs,
+  });
+  assert.equal(dndGate.wakeLlm, false);
+  assert.equal(dndGate.verdict, 'LOG_ONLY');
+  assert.equal(dndGate.deliverableToOutbox, true);
+  assert.equal(dndGate.gateReason, 'dnd_wake_suppressed');
+
+  // 8. Cooldown burst suppression skips repeated non-urgent events from same source burst
+  const burstGate = evaluateZeroLlmWakeGate({
+    event: {
+      sourceKind: 'webhook_event',
+      sourceId: 'wh-quant',
+      subject: 'Quant',
+      title: 'Another Quant DI Practice Update',
+      urgency: 'high',
+    },
+    diffStatus: 'new',
+    intentions: DEFAULT_PROSPECTIVE_INTENTIONS,
+    recentDecisions: [
+      {
+        candidateId: 'ing:webhook_event:wh-quant',
+        title: 'Quant DI Update #1',
+        decision: 'INTERVENE_NOW',
+        createdAtMs: nowMs - 5 * 60_000,
+      },
+      {
+        candidateId: 'ing:webhook_event:wh-quant',
+        title: 'Quant DI Update #2',
+        decision: 'QUEUE_OUTBOX_SILENT',
+        createdAtMs: nowMs - 2 * 60_000,
+      },
+    ],
+    nowMs,
+  });
+  assert.equal(burstGate.wakeLlm, false);
+  assert.equal(burstGate.gateReason, 'cooldown_burst_suppressed');
+});

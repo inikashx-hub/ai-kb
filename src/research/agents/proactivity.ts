@@ -11,6 +11,7 @@ import {
 export const TIER1_TRIAGE_MODEL = 'gemini-3.5-flash-lite';
 export const TIER1_TRIAGE_THINKING_LEVEL = 'LOW';
 export const TIER1_TRIAGE_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash'];
+export const ZERO_LLM_WAKE_GATE_TIER = 'zero_llm_wake_gate';
 
 export const DEFAULT_PROACTIVITY_CALIBRATION = {
   posture: 'balanced',
@@ -170,6 +171,8 @@ export function normalizeAuditDecisionEntry(raw: any = {}) {
   const triageVerdict = ['ESCALATE', 'LOG_ONLY', 'IGNORE', ''].includes(rawVerdict) ? rawVerdict : '';
   const targetRole = String(src.targetRole || '').trim().toLowerCase().slice(0, 32);
   const diffStatus = String(src.diffStatus || '').trim().slice(0, 32);
+  const gateReason = String(src.gateReason || '').trim().slice(0, 64);
+  const wakeDecision = String(src.wakeDecision || '').trim().toUpperCase().slice(0, 16);
   return {
     id: String(src.id || `aud-${createdAtMs.toString(36)}`).slice(0, 64),
     candidateId: String(src.candidateId || '').slice(0, 80),
@@ -189,6 +192,8 @@ export function normalizeAuditDecisionEntry(raw: any = {}) {
     ...(triageVerdict ? { triageVerdict } : {}),
     ...(targetRole ? { targetRole } : {}),
     ...(diffStatus ? { diffStatus } : {}),
+    ...(gateReason ? { gateReason } : {}),
+    ...(wakeDecision ? { wakeDecision } : {}),
     createdAt: String(src.createdAt || new Date(createdAtMs).toISOString()),
     createdAtMs,
   };
@@ -906,6 +911,416 @@ export async function runTier1TriageWithCascade({
   return buildHeuristicFallbackTriage(event);
 }
 
+const WAKE_GATE_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'your', 'you', 'are', 'was', 'were', 'this', 'that',
+  'have', 'has', 'had', 'into', 'about', 'new', 'update', 'updated', 'event', 'alert',
+  'notice', 'email', 'message', 'calendar', 'webhook', 'workspace', 'general', 'misc',
+  'triggered', 'inbound', 'external', 'source', 'scheduled', 'confirmed', 'soon', 'today',
+]);
+
+const NOISE_SIGNAL_RE = /\b(newsletter|unsubscribe|weekly\s+digest|daily\s+digest|promo(?:tion|tional)?|marketing|discount|coupon|sale\s+ends|webinar\s+invite|receipt\s+for|invoice\s+paid|no-?reply|noreply|social\s+update|liked\s+your|recommended\s+for\s+you|marketing\s+blast)\b/i;
+const EXAM_OR_CRITICAL_SIGNAL_RE = /\b(admit\s+card|exam\s+date|cutoff|result|scorecard|interview|reschedul\w*|cancell?ed|canceled|deadline|urgent|syllabus|pattern\s+shift|mock|prelims|mains)\b/i;
+
+function extractGateTokens(raw = '', maxTokens = 24): string[] {
+  const words = String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !WAKE_GATE_STOPWORDS.has(w));
+  return Array.from(new Set(words)).slice(0, maxTokens);
+}
+
+function cleanGateActor(raw = '', fallback = 'workspace'): string {
+  const s = String(raw || '').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return String(fallback || 'workspace').slice(0, 80);
+  const emailMatch = s.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+  if (emailMatch) return emailMatch[0].toLowerCase().slice(0, 80);
+  return s.slice(0, 80);
+}
+
+/**
+ * Zero-LLM Wake Gating (arXiv:2605.30152):
+ * Encode an incoming signal as a compact (actor, verb, object, timestamp) tuple
+ * with deterministic keyword tokens and noise flags before any LLM triage.
+ */
+export function encodeEventSignalAtom(event: any = {}, { nowMs = Date.now() }: any = {}) {
+  const ev = event && typeof event === 'object' ? event : {};
+  const meta = ev.payloadMeta && typeof ev.payloadMeta === 'object' ? ev.payloadMeta : {};
+  const sourceKind = String(ev.sourceKind || 'webhook_event').trim().toLowerCase() || 'webhook_event';
+  const actor = cleanGateActor(meta.from || ev.from || ev.actor || '', ev.sourceId || ev.slotId || sourceKind);
+
+  const rawTitle = String(ev.title || 'Workspace Event').trim();
+  const rawSummary = String(ev.summary || '').trim();
+  const fullText = `${ev.subject || ''} ${rawTitle} ${rawSummary} ${(Array.isArray(ev.topicTags) ? ev.topicTags.join(' ') : '')}`.trim();
+  const status = String(meta.status || '').trim().toLowerCase();
+
+  let verb = 'observed';
+  if (status === 'cancelled' || /\b(cancell?ed|canceled|removed|deleted|revoked)\b/i.test(fullText)) {
+    verb = 'cancelled';
+  } else if (/\b(reschedul\w*|postpon\w*|shifted|delayed)\b/i.test(fullText)) {
+    verb = 'rescheduled';
+  } else if (ev.urgency === 'urgent' || /\b(admit\s+card|exam\s+date|cutoff|result|scorecard|interview|deadline|urgent|warning)\b/i.test(fullText)) {
+    verb = 'alerted';
+  } else if (/\b(drop(?:ped)?|dip(?:ped)?|declin\w*|fail(?:ed)?|error|regression|missed|expir\w*)\b/i.test(fullText)) {
+    verb = 'dropped';
+  } else if (/\b(released|published|announced|live|posted|available|added|spotted|new\s+pattern)\b/i.test(fullText)) {
+    verb = 'published';
+  } else if (sourceKind === 'calendar_change' || /\b(updat\w*|chang\w*|modified|edited)\b/i.test(fullText)) {
+    verb = 'updated';
+  } else if (sourceKind === 'gmail_alert' || sourceKind === 'webhook_event') {
+    verb = 'notified';
+  }
+
+  const strippedTitle = rawTitle
+    .replace(/^(?:Calendar\s+Event\s+Cancelled|Calendar\s+Update|Gmail|Calendar|Webhook|Update|Alert)\s*:\s*/i, '')
+    .replace(/[<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const object = (strippedTitle || String(ev.subject || sourceKind)).slice(0, 120);
+  const parsedTs = Number(ev.ingestedAtMs) || Date.parse(String(ev.occurredAt || '')) || nowMs;
+  const timestamp = Math.trunc(Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : nowMs);
+
+  const tokens = extractGateTokens(`${ev.subject || ''} ${object} ${rawSummary} ${(Array.isArray(ev.topicTags) ? ev.topicTags.join(' ') : '')}`);
+  const isNoiseLike = NOISE_SIGNAL_RE.test(`${actor} ${fullText}`) && !EXAM_OR_CRITICAL_SIGNAL_RE.test(fullText) && ev.urgency !== 'urgent';
+
+  return {
+    actor,
+    verb,
+    object,
+    timestamp,
+    sourceKind,
+    tokens,
+    isNoiseLike,
+  };
+}
+
+function normalizeEventRoutineFilter(raw: any = {}) {
+  let src = raw;
+  if (typeof raw === 'string') {
+    try { src = JSON.parse(raw); } catch { src = {}; }
+  }
+  const obj = src && typeof src === 'object' ? src : {};
+  const providerRaw = String(obj.provider || 'all').trim().toLowerCase();
+  const provider = ['all', 'gmail', 'calendar', 'webhook'].includes(providerRaw) ? providerRaw : 'all';
+  return {
+    provider,
+    slot: String(obj.slot || '').trim().toLowerCase(),
+    sourceId: String(obj.sourceId || '').trim(),
+    query: String(obj.query || '').trim().toLowerCase(),
+  };
+}
+
+function inferGateRole(event: any = {}): string {
+  const subj = String(event?.subject || event?.slotId || '').toLowerCase();
+  if (/quant|math/.test(subj)) return 'quant';
+  if (/reason/.test(subj)) return 'reasoning';
+  if (/english/.test(subj)) return 'english';
+  if (event?.sourceKind === 'gmail_alert' || event?.sourceKind === 'calendar_change') return 'synthesizer';
+  return 'coordinator';
+}
+
+export function buildZeroLlmGateVerdict(gateResult: any = {}, event: any = {}) {
+  const ev = event && typeof event === 'object' ? event : {};
+  const gate = gateResult && typeof gateResult === 'object' ? gateResult : {};
+  const atom = gate.signalAtom || encodeEventSignalAtom(ev);
+  const verdict = gate.verdict === 'LOG_ONLY' ? 'LOG_ONLY' : 'IGNORE';
+  const skipKg = Boolean(gate.skipKgProjection);
+  const entities: any[] = [];
+  if (!skipKg) {
+    const subj = String(ev.subject || '').trim();
+    if (subj && subj.toLowerCase() !== 'general') {
+      entities.push({ kind: 'topic', name: subj.slice(0, 80), relation: 'tagged_with' });
+    }
+    if (atom.actor && !atom.actor.includes(':')) {
+      entities.push({ kind: 'person', name: atom.actor.slice(0, 80), relation: 'sent_by' });
+    }
+  }
+  const expectedUtility =
+    verdict === 'IGNORE'
+      ? 0.2
+      : gate.deliverableToOutbox
+        ? Number(Math.max(0.55, Math.min(0.84, Number(ev.expectedUtility) || 0.72)).toFixed(3))
+        : 0.42;
+
+  return {
+    verdict,
+    urgency: String(ev.urgency || 'normal').toLowerCase(),
+    suggestedRole: inferGateRole(ev),
+    expectedUtility,
+    confidence: 0.9,
+    reason: String(gate.reason || `Zero-LLM wake gate skipped Tier-1 model (${gate.gateReason || 'filtered'}).`).slice(0, 220),
+    entities,
+    triageTier: ZERO_LLM_WAKE_GATE_TIER,
+    triageModel: '',
+    wakeGated: true,
+    wakeDecision: 'SKIP_LLM',
+    gateReason: String(gate.gateReason || 'wake_gate_filtered'),
+    deliverableToOutbox: Boolean(gate.deliverableToOutbox),
+    skipKgProjection: skipKg,
+    signalAtom: atom,
+    matchedAnchors: Array.isArray(gate.matchedAnchors) ? gate.matchedAnchors : [],
+  };
+}
+
+/**
+ * Zero-LLM Wake Gate (arXiv:2605.30152):
+ * Runs a fast deterministic trigger + context-anchor graph pass on (actor, verb, object, timestamp)
+ * atoms so noisy or unanchored Gmail/Calendar/webhook deltas never wake the Tier-1 LLM.
+ */
+export function evaluateZeroLlmWakeGate({
+  event = {},
+  signalAtom = null,
+  diffStatus = 'new',
+  intentions = [],
+  eventRoutines = [],
+  telemetry = null,
+  kgAnchors = null,
+  recentDecisions = [],
+  calibration = {},
+  targetRoutineId = '',
+  autoTriage = false,
+  nowMs = Date.now(),
+}: any = {}) {
+  const ev = event && typeof event === 'object' ? event : {};
+  const atom = signalAtom || encodeEventSignalAtom(ev, { nowMs });
+  const cal = normalizeProactivityCalibration(calibration);
+  const hay = `${ev.title || ''} ${ev.summary || ''} ${ev.subject || ''} ${ev.sourceId || ''} ${ev.slotId || ''} ${(Array.isArray(ev.topicTags) ? ev.topicTags.join(' ') : '')}`.trim();
+  const hayLower = hay.toLowerCase();
+  const tokenSet = new Set<string>(atom.tokens || []);
+
+  const activeIntentions = (Array.isArray(intentions) ? intentions : [])
+    .map((i: any) => normalizeProspectiveIntention(i))
+    .filter((i) => i.enabled);
+
+  const matchedAnchors: string[] = [];
+  const triggerReasons: string[] = [];
+
+  // 1. Prospective Intention triggers & topic anchors
+  let directIntentionMatch: any = null;
+  for (const int of activeIntentions) {
+    const re = buildTopicRegex(int);
+    const patternMatches = !re || re.test(hay);
+    const subjWords = extractGateTokens(`${int.subject || ''} ${int.topicPattern || ''}`, 12);
+    const tokenMatches = subjWords.some((w) => tokenSet.has(w));
+    if (int.triggerType === ev.sourceKind && patternMatches) {
+      if (!directIntentionMatch) directIntentionMatch = int;
+      matchedAnchors.push(`intention:${int.id}`);
+      triggerReasons.push(`intention:${int.id}`);
+    } else if ((re && re.test(hay)) || tokenMatches) {
+      matchedAnchors.push(`intention_topic:${int.id}`);
+    }
+  }
+
+  // 2. Event-driven Routine triggers & anchors
+  const srcKind = String(ev.sourceKind || '').toLowerCase();
+  const matchedEventRoutines: string[] = [];
+  for (const er of Array.isArray(eventRoutines) ? eventRoutines : []) {
+    if (!er) continue;
+    if (er.enabled === 0 || er.enabled === false) continue;
+    const src = normalizeEventRoutineFilter(er.eventSource || er.event_source_json || er);
+    const providerOk =
+      src.provider === 'all' ||
+      (src.provider === 'gmail' && srcKind === 'gmail_alert') ||
+      (src.provider === 'calendar' && srcKind === 'calendar_change') ||
+      (src.provider === 'webhook' && (srcKind === 'webhook' || srcKind === 'webhook_event'));
+    if (!providerOk) continue;
+    if (src.slot && String(ev.slotId || '').toLowerCase() !== src.slot) continue;
+    if (src.sourceId && String(ev.sourceId || '') !== src.sourceId) continue;
+    if (src.query && !hayLower.includes(src.query)) continue;
+    const rid = String(er.id || 'routine');
+    matchedEventRoutines.push(rid);
+    matchedAnchors.push(`routine:${rid}`);
+  }
+  if (matchedEventRoutines.length > 0) {
+    triggerReasons.push(`event_routine:${matchedEventRoutines[0]}`);
+  }
+
+  // 3. Lightweight Knowledge Graph context-anchor pass
+  const kgEntityList = Array.isArray(kgAnchors?.entities)
+    ? kgAnchors.entities
+    : Array.isArray(kgAnchors)
+      ? kgAnchors
+      : [];
+  for (const ent of kgEntityList.slice(0, 24)) {
+    const label = String(typeof ent === 'string' ? ent : (ent?.label || ent?.name || '')).trim();
+    const key = String(typeof ent === 'string' ? ent : (ent?.key || ent?.entity_key || label)).trim();
+    const salience = Number(ent?.salience ?? 0.7);
+    if (!label || salience < 0.45) continue;
+    const labelLower = label.toLowerCase();
+    const entTokens = extractGateTokens(label, 8);
+    const directSubstr = labelLower.length >= 4 && hayLower.includes(labelLower);
+    const overlap = entTokens.some((t) => tokenSet.has(t));
+    if (directSubstr || overlap) {
+      matchedAnchors.push(`kg:${key || label}`);
+    }
+  }
+
+  // 4. Workspace Telemetry & Schedule Digest anchors
+  if (telemetry && typeof telemetry === 'object') {
+    const telPieces: string[] = [];
+    for (const m of (Array.isArray(telemetry.mistakes) ? telemetry.mistakes : []).slice(0, 15)) {
+      telPieces.push(typeof m === 'string' ? m : `${m?.subject || ''} ${m?.topic || ''} ${m?.tag || ''}`);
+    }
+    for (const t of (Array.isArray(telemetry.topTopics) ? telemetry.topTopics : []).slice(0, 10)) {
+      telPieces.push(typeof t === 'string' ? t : Array.isArray(t) ? String(t[0] || '') : `${t?.subject || ''} ${t?.topic || ''}`);
+    }
+    if (telemetry.milestoneLabel) telPieces.push(String(telemetry.milestoneLabel));
+    for (const evItem of (Array.isArray(telemetry.scheduleDigestEvents) ? telemetry.scheduleDigestEvents : []).slice(0, 8)) {
+      telPieces.push(String(evItem?.summary || evItem?.slot || ''));
+    }
+    const telTokens = new Set(extractGateTokens(telPieces.join(' '), 48));
+    for (const tok of tokenSet) {
+      if (telTokens.has(tok)) {
+        matchedAnchors.push(`telemetry:${tok}`);
+        break;
+      }
+    }
+  }
+
+  // 5. Explicit target routine / autoTriage / urgent exam override
+  const hasExplicitTarget = Boolean(String(targetRoutineId || '').trim() || autoTriage);
+  if (hasExplicitTarget) {
+    matchedAnchors.push('explicit_target');
+    triggerReasons.push('explicit_auto_triage');
+  }
+
+  const isUrgentOrExam =
+    ev.urgency === 'urgent' ||
+    Boolean(ev.payloadMeta?.isExamAlert) ||
+    EXAM_OR_CRITICAL_SIGNAL_RE.test(hay);
+  if (isUrgentOrExam) {
+    if (ev.urgency === 'urgent' || Boolean(ev.payloadMeta?.isExamAlert)) {
+      matchedAnchors.push('urgent_signal');
+    }
+    triggerReasons.push('urgent_or_exam_signal');
+  }
+
+  if (ev.urgency === 'high' || Number(ev.expectedUtility) >= 0.78) {
+    triggerReasons.push('high_urgency');
+  }
+  if (['cancelled', 'rescheduled', 'alerted', 'dropped'].includes(atom.verb)) {
+    triggerReasons.push(`verb:${atom.verb}`);
+  } else if (atom.verb === 'published' && Number(ev.expectedUtility) >= 0.68) {
+    triggerReasons.push(`verb:${atom.verb}`);
+  }
+
+  const uniqueAnchors = Array.from(new Set(matchedAnchors));
+  const uniqueTriggers = Array.from(new Set(triggerReasons));
+  const triggerCleared = uniqueTriggers.length > 0;
+  const contextAnchorCleared = uniqueAnchors.length > 0;
+
+  // Fast Gate Decisions (Zero LLM)
+  const makeSkip = ({ verdict = 'IGNORE', gateReason = 'filtered', deliverableToOutbox = false, skipKgProjection = true, reason = '' }: any) => ({
+    wakeLlm: false,
+    gateDecision: 'SKIP_LLM',
+    verdict,
+    gateReason,
+    deliverableToOutbox,
+    skipKgProjection,
+    triggerCleared,
+    contextAnchorCleared,
+    triggerReasons: uniqueTriggers,
+    matchedAnchors: uniqueAnchors,
+    matchedEventRoutines,
+    signalAtom: atom,
+    reason: reason || `Zero-LLM wake gate skipped Tier-1 model (${gateReason}).`,
+  });
+
+  if (diffStatus === 'unchanged' && ev.urgency !== 'urgent' && !hasExplicitTarget && matchedEventRoutines.length === 0) {
+    return makeSkip({
+      verdict: 'IGNORE',
+      gateReason: 'unchanged_source_delta',
+      deliverableToOutbox: false,
+      skipKgProjection: true,
+      reason: `Skipped Tier-1 LLM: unchanged source delta for (${atom.actor}, ${atom.verb}, ${atom.object}).`,
+    });
+  }
+
+  if (atom.isNoiseLike && !hasExplicitTarget && !directIntentionMatch && matchedEventRoutines.length === 0) {
+    return makeSkip({
+      verdict: 'IGNORE',
+      gateReason: 'low_signal_noise',
+      deliverableToOutbox: false,
+      skipKgProjection: true,
+      reason: `Skipped Tier-1 LLM: promotional/digest noise pattern (${atom.actor}, ${atom.verb}).`,
+    });
+  }
+
+  const contentHash = String(ev.dedupHash || createDecisionHash(`${ev.sourceKind}:${ev.sourceId}:${ev.title}`)).slice(0, 80);
+  const candidateId = `ing:${ev.sourceKind}:${ev.sourceId || ev.slotId || 'default'}`;
+  const burstWindowMs = 15 * 60_000;
+  const recentActive = (Array.isArray(recentDecisions) ? recentDecisions : []).filter((d: any) => {
+    if (!d || d.decision === 'ABSTAIN') return false;
+    const ageMs = nowMs - (Number(d.createdAtMs) || Date.parse(d.createdAt || '') || 0);
+    return ageMs >= 0 && ageMs <= burstWindowMs;
+  });
+  const normTitle = String(ev.title || '').trim().toLowerCase();
+  const sameContentOrTitleHit = recentActive.some(
+    (d: any) =>
+      (d.contentHash && d.contentHash === contentHash) ||
+      (d.candidateId === candidateId && String(d.title || '').trim().toLowerCase() === normTitle && normTitle.length > 0)
+  );
+  const sameSourceBurstCount = recentActive.filter((d: any) => d.candidateId === candidateId).length;
+  const isBurstSuppressed = sameContentOrTitleHit || sameSourceBurstCount >= 2;
+  if (isBurstSuppressed && ev.urgency !== 'urgent' && atom.verb !== 'cancelled' && !hasExplicitTarget && matchedEventRoutines.length === 0) {
+    return makeSkip({
+      verdict: 'IGNORE',
+      gateReason: 'cooldown_burst_suppressed',
+      deliverableToOutbox: false,
+      skipKgProjection: true,
+      reason: `Skipped Tier-1 LLM: recent cooldown burst active for ${atom.actor}.`,
+    });
+  }
+
+  if (!triggerCleared) {
+    return makeSkip({
+      verdict: contextAnchorCleared ? 'LOG_ONLY' : 'IGNORE',
+      gateReason: contextAnchorCleared ? 'anchored_below_trigger_threshold' : 'no_trigger_match',
+      deliverableToOutbox: false,
+      skipKgProjection: !contextAnchorCleared,
+      reason: contextAnchorCleared
+        ? `Skipped Tier-1 LLM: anchored (${uniqueAnchors[0]}) but below wake trigger threshold.`
+        : `Skipped Tier-1 LLM: no wake trigger matched (${atom.actor}, ${atom.verb}, ${atom.object}).`,
+    });
+  }
+
+  if (!contextAnchorCleared) {
+    return makeSkip({
+      verdict: 'IGNORE',
+      gateReason: 'no_context_anchor',
+      deliverableToOutbox: false,
+      skipKgProjection: true,
+      reason: `Skipped Tier-1 LLM: trigger (${uniqueTriggers[0]}) lacked any active workspace context anchor.`,
+    });
+  }
+
+  if (cal.dndEnabled && ev.urgency !== 'urgent' && !hasExplicitTarget && matchedEventRoutines.length === 0) {
+    return makeSkip({
+      verdict: 'LOG_ONLY',
+      gateReason: 'dnd_wake_suppressed',
+      deliverableToOutbox: true,
+      skipKgProjection: false,
+      reason: `Skipped Tier-1 LLM during Deep Focus (DND); routed silently to Outbox.`,
+    });
+  }
+
+  return {
+    wakeLlm: true,
+    gateDecision: 'WAKE_LLM',
+    verdict: 'WAKE',
+    gateReason: 'trigger_and_anchor_cleared',
+    deliverableToOutbox: true,
+    skipKgProjection: false,
+    triggerCleared: true,
+    contextAnchorCleared: true,
+    triggerReasons: uniqueTriggers,
+    matchedAnchors: uniqueAnchors,
+    matchedEventRoutines,
+    signalAtom: atom,
+    reason: `Wake gate cleared: trigger=[${uniqueTriggers.join(', ')}], anchors=[${uniqueAnchors.slice(0, 3).join(', ')}].`,
+  };
+}
+
 export function evaluateIngestedEventCandidate({
   event = {},
   intentions = [],
@@ -931,8 +1346,15 @@ export function evaluateIngestedEventCandidate({
   const contentHash = String(ev.dedupHash || createDecisionHash(`${ev.sourceKind}:${ev.sourceId}:${ev.title}`)).slice(0, 80);
 
   if (verdict && (verdict.verdict === 'IGNORE' || verdict.verdict === 'LOG_ONLY') && ev.urgency !== 'urgent') {
-    const decision = verdict.verdict === 'IGNORE' ? 'ABSTAIN' : 'QUEUE_OUTBOX_SILENT';
+    const isWakeGate = verdict.triageTier === ZERO_LLM_WAKE_GATE_TIER;
+    const deliverable =
+      verdict.verdict === 'LOG_ONLY' &&
+      (typeof verdict.deliverableToOutbox === 'boolean' ? verdict.deliverableToOutbox : true);
+    const decision = verdict.verdict === 'IGNORE' || !deliverable ? 'ABSTAIN' : 'QUEUE_OUTBOX_SILENT';
     const baseUtil = Number(verdict.expectedUtility ?? ev.expectedUtility ?? 0.35);
+    const staleReason = isWakeGate
+      ? String(verdict.gateReason || (verdict.verdict === 'IGNORE' ? 'wake_gate_ignored' : 'wake_gate_log_only'))
+      : (verdict.verdict === 'IGNORE' ? 'tier1_ignored' : 'tier1_log_only');
     return {
       event: ev,
       matchingIntention,
@@ -944,7 +1366,7 @@ export function evaluateIngestedEventCandidate({
         expectedUtility: baseUtil,
         confidence: Number(verdict.confidence ?? 0.82),
         cooldownHours: matchingIntention ? matchingIntention.cooldownHours : 4,
-        deliverableToOutbox: verdict.verdict === 'LOG_ONLY',
+        deliverableToOutbox: deliverable,
         contentHash,
       },
       posdp: {
@@ -953,7 +1375,7 @@ export function evaluateIngestedEventCandidate({
         expectedUtility: baseUtil,
         interruptionCost: 0.25,
         optionValueOfWaiting: 0.1,
-        staleReason: verdict.verdict === 'IGNORE' ? 'tier1_ignored' : 'tier1_log_only',
+        staleReason,
         rationale: verdict.reason || `Tier-1 ${verdict.triageModel || TIER1_TRIAGE_MODEL} classified as ${verdict.verdict}.`,
       },
     };

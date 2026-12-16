@@ -1647,6 +1647,282 @@ test("server-edge: REMem /knowledge-graph/timeline, /facts & /consolidate routes
   }
 });
 
+test("server-edge: Zero-LLM Wake Gating skips Tier-1 LLM on noisy/unanchored events and wakes on KG-anchored triggers", async () => {
+  const triagedTitles = [];
+  const ctx = await startTestApp({
+    hasGeminiKeys: () => true,
+    getGeminiKeys: () => ["AIzaTestWakeGateKey"],
+    runTier1Triage: async ({ event }) => {
+      triagedTitles.push(event.title);
+      return {
+        verdict: "ESCALATE",
+        urgency: event.urgency || "high",
+        suggestedRole: "synthesizer",
+        expectedUtility: 0.89,
+        confidence: 0.94,
+        reason: "Anchored policy event cleared wake gate",
+        entities: [{ kind: "topic", name: "Repo Rate", relation: "updates" }],
+        triageTier: "tier1_flash_lite",
+        triageModel: "gemini-3.5-flash-lite",
+      };
+    },
+  });
+
+  try {
+    const boot = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({ passcode: "wake-gate-test-2026" }),
+    });
+    assert.equal(boot.status, 201);
+    const cookieHeader = extractCookieValue(boot.headers.get("set-cookie") || "");
+    const headers = { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin };
+
+    const srcRes = await (await fetch(`${ctx.baseUrl}/ingest/sources`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        label: "Mixed Feed",
+        subject: "General",
+        defaultPriority: "normal",
+        autoTriage: false,
+      }),
+    })).json();
+    assert.equal(srcRes.ok, true);
+
+    // 1. Promotional/digest noise -> skipped by Zero-LLM wake gate (0 LLM calls, ABSTAIN, 0 outbox)
+    const noiseRes = await (await fetch(`${ctx.baseUrl}/ingest/webhooks/${srcRes.source.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srcRes.webhookSecret}` },
+      body: JSON.stringify({
+        eventId: "wg-noise-1",
+        title: "Weekly Newsletter: Cloud Tips & Unsubscribe",
+        summary: "Unsubscribe from promotional digest updates anytime.",
+        urgency: "normal",
+      }),
+    })).json();
+    assert.equal(noiseRes.ok, true);
+    assert.equal(noiseRes.decision, "ABSTAIN");
+    assert.equal(noiseRes.triageTier, "zero_llm_wake_gate");
+    assert.equal(noiseRes.wakeGated, true);
+    assert.equal(noiseRes.gateReason, "low_signal_noise");
+    assert.equal(noiseRes.outboxId, "");
+    assert.equal(triagedTitles.length, 0);
+
+    // 2. High-urgency event with NO matching intention or KG/telemetry anchor -> skipped by Context-Anchor gate
+    const unanchoredRes = await (await fetch(`${ctx.baseUrl}/ingest/webhooks/${srcRes.source.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srcRes.webhookSecret}` },
+      body: JSON.stringify({
+        eventId: "wg-unanchored-1",
+        subject: "Billing",
+        title: "Enterprise Storage Tier Announced",
+        summary: "New invoice billing plan available.",
+        urgency: "high",
+      }),
+    })).json();
+    assert.equal(unanchoredRes.ok, true);
+    assert.equal(unanchoredRes.decision, "ABSTAIN");
+    assert.equal(unanchoredRes.triageTier, "zero_llm_wake_gate");
+    assert.equal(unanchoredRes.gateReason, "no_context_anchor");
+    assert.equal(triagedTitles.length, 0);
+
+    // 3. Seed a Knowledge Graph entity ("Monetary Policy"), then send a matching high-urgency event -> WAKES Tier-1 LLM!
+    const wsCtx = ctx.edge.getWorkspaceContext("default");
+    wsCtx.kgStore.upsertGraphUpdates({
+      entities: [{ type: "topic", label: "Monetary Policy", salience: 0.9, sourceKind: "tracker" }],
+      nowMs: Date.now(),
+    });
+
+    const anchoredRes = await (await fetch(`${ctx.baseUrl}/ingest/webhooks/${srcRes.source.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srcRes.webhookSecret}` },
+      body: JSON.stringify({
+        eventId: "wg-anchored-1",
+        subject: "Economics",
+        title: "RBI Monetary Policy Repo Rate Cut Announced",
+        summary: "MPC reduced policy repo rate by 25 bps.",
+        urgency: "high",
+      }),
+    })).json();
+    assert.equal(anchoredRes.ok, true);
+    assert.equal(anchoredRes.decision, "INTERVENE_NOW");
+    assert.equal(anchoredRes.triageTier, "tier1_flash_lite");
+    assert.equal(anchoredRes.wakeGated, false);
+    assert.equal(anchoredRes.gateReason, "trigger_and_anchor_cleared");
+    assert.deepEqual(triagedTitles, ["RBI Monetary Policy Repo Rate Cut Announced"]);
+
+    // 4. Verify wakeGateStats reported accurately on /ingest/status and /proactive
+    const statusJson = await (await fetch(`${ctx.baseUrl}/ingest/status`, { headers })).json();
+    assert.equal(statusJson.wakeGateStats.totalProcessed, 3);
+    assert.equal(statusJson.wakeGateStats.llmSkipped, 2);
+    assert.equal(statusJson.wakeGateStats.llmWoken, 1);
+    assert.equal(statusJson.wakeGateStats.avoidanceRatePct, 67);
+
+    const proJson = await (await fetch(`${ctx.baseUrl}/proactive`, { headers })).json();
+    assert.equal(proJson.ingestion.wakeGateStats.llmSkipped, 2);
+    assert.equal(proJson.ingestion.wakeGateStats.llmWoken, 1);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("server-edge: ProAct Idle-Time Pre-Warming gates on user activity & quota, warms KB/KG + brief, and injects into routines", async () => {
+  let quotaSnapshot = { ok: true, peakRatio: 0.1, status: "ok", quotaExhausted: false };
+  const dispatched = [];
+  const kbSearches = [];
+  const ctx = await startTestApp({
+    hasGeminiKeys: () => true,
+    prewarmIntervalMs: 30_000,
+    getQuotaToday: () => quotaSnapshot,
+    getWeakRadar: async () => ({
+      topTopics: [{ topic: "Data Interpretation", subject: "Quant", count: 6 }],
+      mistakes: [{ subject: "Quant", topic: "Data Interpretation", tag: "ratio" }],
+    }),
+    searchKb: async ({ query }) => {
+      kbSearches.push(query);
+      return {
+        results: [
+          {
+            title: "SBI PO Quant DI Ratio Trap Sheet",
+            relPath: "pack1/quant-di.md",
+            snippet: "Always verify base denominator before percentage change comparisons.",
+          },
+        ],
+      };
+    },
+    dispatchBackgroundTurn: payload => {
+      dispatched.push(payload);
+      return { jobId: `job-pw-${dispatched.length}` };
+    },
+  });
+
+  try {
+    const boot = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({ passcode: "proact-prewarm-2027" }),
+    });
+    assert.equal(boot.status, 201);
+    const cookieHeader = extractCookieValue(boot.headers.get("set-cookie") || "");
+    const headers = { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin };
+
+    const wsCtx = ctx.edge.getWorkspaceContext("default");
+    wsCtx.kgStore.upsertGraphUpdates({
+      entities: [{ type: "topic", label: "Data Interpretation", salience: 0.92, sourceKind: "tracker" }],
+      episodes: [
+        {
+          episodeId: "ep-di-pw-1",
+          sourceKind: "study_chat",
+          title: "DI Ratio Trap Recap",
+          summary: "Missed pie-chart denominator comparison under time pressure.",
+          taintStatus: "clean",
+        },
+      ],
+      nowMs: Date.now() - 600_000,
+    });
+
+    // 1. Recent interactive user activity pauses idle pre-warming cleanly
+    const now = Date.now();
+    wsCtx.recordUserActivity(now - 20_000, "chat");
+    const activePass = await (
+      await fetch(`${ctx.baseUrl}/proactive/prewarm`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ nowMs: now, reason: "test_active_check" }),
+      })
+    ).json();
+    assert.equal(activePass.skipped, "user_active");
+    assert.equal(activePass.acquired.length, 0);
+
+    // 2. Exhausted quota skips pre-warming cleanly
+    quotaSnapshot = { ok: true, peakRatio: 1.0, status: "exhausted", quotaExhausted: true };
+    const idleNow = now + 600_000;
+    const quotaSkip = await (
+      await fetch(`${ctx.baseUrl}/proactive/prewarm`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ nowMs: idleNow, reason: "test_quota_exhausted" }),
+      })
+    ).json();
+    assert.equal(quotaSkip.skipped, "quota_exhausted");
+
+    // 3. Nominal idle gap pre-warms morning brief + verified KB/KG evidence under budget
+    quotaSnapshot = { ok: true, peakRatio: 0.12, status: "ok", quotaExhausted: false };
+    const idleRes = await (
+      await fetch(`${ctx.baseUrl}/proactive/prewarm`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ nowMs: idleNow, reason: "test_idle_gap" }),
+      })
+    ).json();
+    assert.equal(idleRes.ok, true);
+    assert.ok(idleRes.acquired.length >= 2);
+    assert.equal(idleRes.prewarm.briefCached, true);
+    assert.ok(idleRes.prewarm.cachedEvidenceCount >= 1);
+    assert.ok(kbSearches.length >= 1);
+
+    // 4. Repeat pass in same window skips still-fresh entries and drains remaining backlog
+    const repeatRes = await (
+      await fetch(`${ctx.baseUrl}/proactive/prewarm`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ nowMs: idleNow + 30_000, reason: "test_repeat_fresh" }),
+      })
+    ).json();
+    assert.ok(repeatRes.skippedFreshCount >= 2);
+
+    const kbCountAfter = kbSearches.length;
+    const thirdRes = await (
+      await fetch(`${ctx.baseUrl}/proactive/prewarm`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ nowMs: idleNow + 60_000, reason: "test_all_fresh" }),
+      })
+    ).json();
+    assert.equal(thirdRes.acquired.length, 0);
+    assert.ok(thirdRes.skippedFreshCount >= 3);
+    assert.equal(kbSearches.length, kbCountAfter);
+
+    // 5. GET /proactive exposes prewarm telemetry & getPrewarmedMorningBrief serves cached brief
+    const proState = await (await fetch(`${ctx.baseUrl}/proactive`, { headers })).json();
+    assert.equal(proState.prewarm.briefCached, true);
+    const cachedBrief = wsCtx.getPrewarmedMorningBrief("all", { nowMs: idleNow + 45_000 });
+    assert.ok(cachedBrief?.brief);
+    assert.equal(cachedBrief.prewarmed, true);
+
+    // 6. Triggering a routine injects the Pre-Warmed & Verified Evidence block and increments cacheHits
+    const rtnRes = await (
+      await fetch(`${ctx.baseUrl}/routines`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          title: "Data Interpretation Drill",
+          scheduleKind: "daily",
+          scheduleValue: "07:00",
+          targetRole: "quant",
+          topicScope: "Data Interpretation",
+          goalPrompt: "Run a quick Data Interpretation warm-up based on my recent traps.",
+        }),
+      })
+    ).json();
+    const trigRes = await fetch(`${ctx.baseUrl}/routines/${rtnRes.routine.id}/run`, {
+      method: "POST",
+      headers,
+    });
+    assert.equal(trigRes.status, 202);
+    assert.equal(dispatched.length, 1);
+    assert.match(dispatched[0].goalPrompt, /Pre-Warmed & Verified Evidence \(ProAct\)/);
+    assert.match(dispatched[0].goalPrompt, /denominator comparison/i);
+
+    const proAfterHit = await (await fetch(`${ctx.baseUrl}/proactive`, { headers })).json();
+    assert.ok(proAfterHit.prewarm.stats.cacheHits >= 1);
+  } finally {
+    await ctx.close();
+  }
+});
+
+
 
 
 

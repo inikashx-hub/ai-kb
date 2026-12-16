@@ -1,0 +1,60 @@
+export declare const FINAL_FILTER_MODEL = "gemini-3.5-flash-lite";
+export declare const FINAL_FILTER_LEVEL = "HIGH";
+export declare const SYNONYMS: Record<string, string[]>;
+export declare const SEARCH_STOPWORDS: Set<string>;
+export interface QueryTokenization {
+    origTokens: string[];
+    synTokens: string[];
+    allTokens: string[];
+}
+export interface QuestionMatch {
+    q: string;
+    sc: number;
+    matched: number;
+    idx: number;
+}
+export interface Bm25ItemPrep {
+    titleStr: string;
+    qStr: string;
+    titleWords: Set<string>;
+    qWords: Set<string>;
+    metaWords: Set<string>;
+    bodyWords: Set<string>;
+    allWordArr: string[];
+    docLen: number;
+}
+export interface Bm25ScoreResult {
+    score: number;
+    hits: string[];
+    matchedQs: QuestionMatch[];
+    lexClauseRisk: number;
+    lexMinCov: number;
+}
+export interface DetailedQueryClauses {
+    clauses: string[];
+    weights: number[];
+    isLongNarrative: boolean;
+    rawClauseCount: number;
+    droppedPreamble: boolean;
+    hasTrapSignal: boolean;
+}
+export declare function normalizeCommaNumsJs(str: unknown): string;
+export declare function splitLexWords(str: unknown): string[];
+export declare function simpleStem(w: string): string;
+export declare function tokenizeQuery(q: unknown): QueryTokenization;
+export declare function editDistLE(a: string, b: string, maxD: number): boolean;
+export declare function scoreItemQuestions(item: any, qTokObj: QueryTokenization, rawQ: string, idfMap: Record<string, number>): QuestionMatch[];
+export declare function sortedHasPrefixMatch(sortedWords: string[], t: string, tRoot?: string): boolean;
+export declare function prepItemBm25(it: any): Bm25ItemPrep;
+export declare function extractLexicalSubClauses(rawQ: string): QueryTokenization[];
+export declare function bm25fScore(item: any, qTokObj: QueryTokenization, rawQ: string, idfMap: Record<string, number>, avgDocLen?: number): Bm25ScoreResult;
+/**
+ * Long-query-resilient Multi-Vector Query Decomposition (ConstBERT/ColBERT-v2 2026 fix):
+ * Prevents MaxSim dilution and tail-constraint truncation on multi-sentence / narrative prompts
+ * via preamble stripping, sentence + discourse segmentation, content distillation, and clause weighting.
+ */
+export declare function decomposeQueryClausesDetailed(qText: unknown, { maxClauses }?: {
+    maxClauses?: number;
+}): DetailedQueryClauses;
+export declare function decomposeQueryClauses(qText: unknown, maxClauses?: number): string[];
+//# sourceMappingURL=lexical.d.ts.map

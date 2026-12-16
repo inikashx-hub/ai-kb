@@ -89,11 +89,41 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
     const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
     if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
     const activePack = ctx.resolveRequestDomainPack(req, body, tenant.workspaceId);
+    const focusSlot = String(req.query?.slot || body.focusSlot || 'all');
+    const forceRefresh =
+      req.query?.refresh === '1' ||
+      req.query?.refresh === 'true' ||
+      req.query?.force === '1' ||
+      req.query?.force === 'true' ||
+      body.refresh === true ||
+      body.force === true ||
+      body.syncDigest === true;
+    const hasTransientHeaderOverride = Boolean(
+      typeof req.headers['x-google-workspace-tokens'] === 'string' &&
+        req.headers['x-google-workspace-tokens'].trim()
+    );
+    const wsCtx = ctx.localEdge?.getWorkspaceContext?.(tenant.workspaceId) || ctx.localEdge;
+
+    if (!forceRefresh && !hasTransientHeaderOverride && wsCtx?.getPrewarmedMorningBrief) {
+      const cached = wsCtx.getPrewarmedMorningBrief(focusSlot, { packId: activePack?.id || '' });
+      if (cached?.brief) {
+        wsCtx.recordPrewarmCacheHit?.(['morning_brief:digest'], 'morning_brief_route');
+        return res.json({
+          ok: true,
+          runtime: 'express',
+          workspaceId: tenant.workspaceId,
+          brief: cached.brief,
+          prewarmed: true,
+          warmedAt: cached.warmedAtMs ? new Date(cached.warmedAtMs).toISOString() : undefined,
+          ageMs: cached.ageMs,
+        });
+      }
+    }
+
     const tokensMap = await ctx.resolveMergedWorkspaceTokens(req, activePack, null, tenant.workspaceId);
     const usesBrokerHandles = Object.values(tokensMap || {}).some(
       v => typeof v === 'string' && v.startsWith('cap_ws_')
     );
-    const wsCtx = ctx.localEdge?.getWorkspaceContext?.(tenant.workspaceId) || ctx.localEdge;
     const broker = ctx.getCredentialBroker();
     let weakTopics: any[] = [];
     let recentMistakes: any[] = [];
@@ -112,7 +142,7 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
           ? await broker.executeMorningBrief({
               packId: activePack?.id || '',
               tokenHandles: tokensMap,
-              focusSlot: String(req.query?.slot || body.focusSlot || 'all'),
+              focusSlot,
               weakTopics,
               recentMistakes,
               connectedSlotProfiles: body.connectedSlotProfiles || {},
@@ -121,7 +151,7 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
             })
           : await executeMorningBriefSync({
               tokensMap,
-              focusSlot: String(req.query?.slot || body.focusSlot || 'all'),
+              focusSlot,
               weakTopics,
               recentMistakes,
               connectedSlotProfiles: body.connectedSlotProfiles || {},
@@ -138,8 +168,22 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
             })
             .catch(() => {});
         }
+      } else if (!hasTransientHeaderOverride && wsCtx?.savePrewarmedMorningBrief) {
+        wsCtx.savePrewarmedMorningBrief({
+          brief,
+          focusSlot,
+          packId: activePack?.id || '',
+          source: 'live_route',
+        });
+        wsCtx.recordPrewarmCacheHit?.([], 'morning_brief_miss');
       }
-      return res.json({ ok: true, runtime: 'express', workspaceId: tenant.workspaceId, brief });
+      return res.json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        brief,
+        prewarmed: false,
+      });
     } catch (err: any) {
       return res.status(500).json({ error: String(err?.message || 'Morning brief failed') });
     }

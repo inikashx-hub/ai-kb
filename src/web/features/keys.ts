@@ -187,9 +187,12 @@ export async function checkServerProjectHealth(): Promise<any> {
       };
       if (statusEl) {
         const modeParts: string[] = [];
-        modeParts.push(data.serverAiAvailable ? `Server AI (${data.keyCount || 1} key)` : "Browser Key Pool Mode");
-        if (data.postgresEnabled) modeParts.push("Postgres");
-        if (data.sandboxReady) modeParts.push(`Sandbox: ${data.isolationTier || data.sandboxMode || "ready"}`);
+        modeParts.push(
+          data.serverAiAvailable
+            ? `Server AI ready (${data.keyCount || 1} ${(data.keyCount || 1) === 1 ? "key" : "keys"})`
+            : "Local study mode · Ready"
+        );
+        if (data.postgresEnabled) modeParts.push("Postgres synced");
         statusEl.textContent = modeParts.join(" · ");
       }
       return appState.serverProjectHealth;
@@ -203,8 +206,8 @@ export async function checkServerProjectHealth(): Promise<any> {
   if (statusEl) {
     const bCount = loadBrowserKeyPool().length;
     statusEl.textContent = bCount
-      ? `Browser Key Pool (${bCount} key${bCount === 1 ? "" : "s"}) · Offline-first`
-      : "No server key · Add Gemini API key in Keys";
+      ? `Local study mode · ${bCount} key${bCount === 1 ? "" : "s"} saved`
+      : "Local study mode · Offline-ready";
   }
   return appState.serverProjectHealth;
 }

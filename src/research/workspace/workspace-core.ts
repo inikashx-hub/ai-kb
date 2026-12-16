@@ -1302,6 +1302,8 @@ export async function executeWorkspaceTool({
   citedSources = [],
   confirmed = false,
   getWeakRadar = null,
+  getCachedMorningBrief = null,
+  onMorningBriefSynced = null,
   slotDefs = null,
   pack = null,
   fetchFn = globalThis.fetch,
@@ -1313,23 +1315,46 @@ export async function executeWorkspaceTool({
   const fallbackSlot = getDefaultFallbackSlot(slots);
 
   if (name === 'ws_morning_brief_sync') {
-    const radar = typeof getWeakRadar === 'function' ? await getWeakRadar() : { topTopics: [], mistakes: [] };
-    const brief = await executeMorningBriefSync({
-      tokensMap,
-      focusSlot: args?.focusSlot || 'all',
-      weakTopics: radar?.topTopics || [],
-      recentMistakes: radar?.mistakes || [],
-      slotDefs: slots,
-      pack,
-      fetchFn,
-      signal,
-    });
+    const focusSlot = String(args?.focusSlot || 'all').trim() || 'all';
+    const forceRefresh = args?.force === true || args?.refresh === true;
+    let cachedHit: any = null;
+    if (!forceRefresh && typeof getCachedMorningBrief === 'function') {
+      try {
+        cachedHit = await getCachedMorningBrief(focusSlot);
+      } catch {
+        cachedHit = null;
+      }
+    }
+    let brief: any = cachedHit?.brief || null;
+    const prewarmed = Boolean(brief);
+    if (!brief) {
+      const radar = typeof getWeakRadar === 'function' ? await getWeakRadar() : { topTopics: [], mistakes: [] };
+      brief = await executeMorningBriefSync({
+        tokensMap,
+        focusSlot,
+        weakTopics: radar?.topTopics || [],
+        recentMistakes: radar?.mistakes || [],
+        slotDefs: slots,
+        pack,
+        fetchFn,
+        signal,
+      });
+      if (typeof onMorningBriefSynced === 'function') {
+        try {
+          await onMorningBriefSynced({ brief, focusSlot });
+        } catch {}
+      }
+    }
+    const calList = Array.isArray(brief?.calendarEvents) ? brief.calendarEvents : [];
+    const taskList = Array.isArray(brief?.tasksDue) ? brief.tasksDue : [];
+    const alertList = Array.isArray(brief?.alerts) ? brief.alerts : [];
+    const weakList = Array.isArray(brief?.weakTopics) ? brief.weakTopics : [];
     const textSummary = [
-      `Morning Brief (${brief.generatedAt})`,
-      `Calendar Events: ${brief.calendarEvents.map((e: any) => `[${e.slotLabel}] ${e.summary} (${e.start})`).join('; ') || 'None'}`,
-      `Gmail Alerts: ${brief.alerts.map((a: any) => `[${a.slotLabel}] ${a.subject}`).join('; ') || 'None'}`,
-      `Due Tasks: ${brief.tasksDue.map((t: any) => `[${t.slotLabel}] ${t.title}`).join('; ') || 'None'}`,
-      `Weak Radar: ${brief.weakTopics.map((w: any) => `${w.topic} (${w.count})`).join(', ') || 'None'}`,
+      `Morning Brief (${brief.generatedAt || ''})${prewarmed ? ' [pre-warmed]' : ''}`,
+      `Calendar Events: ${calList.map((e: any) => `[${e.slotLabel}] ${e.summary} (${e.start})`).join('; ') || 'None'}`,
+      `Gmail Alerts: ${alertList.map((a: any) => `[${a.slotLabel}] ${a.subject}`).join('; ') || 'None'}`,
+      `Due Tasks: ${taskList.map((t: any) => `[${t.slotLabel}] ${t.title}`).join('; ') || 'None'}`,
+      `Weak Radar: ${weakList.map((w: any) => `${w.topic} (${w.count})`).join(', ') || 'None'}`,
     ].join('\n');
     const cited = formatWorkspaceToolResultAsCitation({
       slot: fallbackSlot.id,
@@ -1340,10 +1365,15 @@ export async function executeWorkspaceTool({
       slotDefs: slots,
     });
     return {
-      toolResult: { ok: true, citeKey: cited.citeKey, brief },
+      toolResult: {
+        ok: true,
+        citeKey: cited.citeKey,
+        brief,
+        ...(prewarmed ? { prewarmed: true, ageMs: Number(cachedHit?.ageMs || 0) } : {}),
+      },
       addedSources: cited.addedSources,
       allSources: cited.allSources,
-      summary: `Morning Brief: ${brief.calendarEvents.length} events, ${brief.tasksDue.length} tasks, ${brief.alerts.length} alerts${cited.citeKey ? ` [${cited.citeKey}]` : ''}`,
+      summary: `Morning Brief${prewarmed ? ' (pre-warmed)' : ''}: ${calList.length} events, ${taskList.length} tasks, ${alertList.length} alerts${cited.citeKey ? ` [${cited.citeKey}]` : ''}`,
       layerLabel: 'Workspace · Morning Brief',
       durationMs: Date.now() - t0,
     };

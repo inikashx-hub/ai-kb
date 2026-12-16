@@ -1,0 +1,17 @@
+/**
+ * Agents & Routing domain package barrel.
+ * Re-exports all agent run state, context optimization, routing, loop, harness, and proactivity cores.
+ */
+export * from './run-state.js';
+export * from './focus-compression.js';
+export * from './contextpilot.js';
+export * from './recap-context-graph.js';
+export * from './pilot-bandit-router.js';
+export * from './router-r1-cscr.js';
+export { DEFAULT_PRIMARY_TEXT_MODEL, DEFAULT_FALLBACK_TEXT_MODELS, FREE_TEXT_MODELS, isFreeTierGeminiModel, isVertexExpressKey, resolveThinkingLevelForModel, collectGeminiApiKeys, unwrapGeminiError, formatGeminiError, isModelUnavailableError, isTransientModelError, isModelWideOverloadError, isKeyAuthOrDisabledError, shouldRotateGeminiKey, type CascadeAttemptStep, buildTextModelAttemptSequence, findNextCascadeIndex, createCooldownTracker, planProactiveModelCascade, } from './gemini-cascade.js';
+export * from './proactivity.js';
+export * from './agent-runtime.js';
+export * from './agent-loop.js';
+export { DEFAULT_WORKER_ALARM_DELAY_MS } from './run-state.js';
+export * from './managed-agent-harness.js';
+//# sourceMappingURL=index.d.ts.map

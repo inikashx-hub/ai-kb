@@ -19,7 +19,7 @@ import {
   safeSet,
   todayIso,
 } from "../core/state.js";
-import { domEl, resolveSiteUrl } from "../core/helpers.js";
+import { domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
 import {
   buildRoleFallbackModels,
@@ -239,18 +239,7 @@ export async function edgeRelayAwareFetch(urlOrPath: string, init: RequestInit =
 }
 
 export function setEdgeAuthNotice(notice: string, tone = "info"): void {
-  const el = domEl("tutorEdgeAuthNotice");
-  if (!el) return;
-  const clean = String(notice || "").trim();
-  if (!clean) {
-    el.textContent = "";
-    el.classList.add("hidden");
-    return;
-  }
-  el.textContent = clean;
-  el.classList.remove("hidden", "err-txt", "ok-txt");
-  if (tone === "err") el.classList.add("err-txt");
-  else if (tone === "ok") el.classList.add("ok-txt");
+  setBannerNotice("tutorEdgeAuthNotice", notice, tone);
 }
 
 export function updateTopbarAuthBadge(): void {

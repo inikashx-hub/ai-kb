@@ -1061,3 +1061,825 @@ export function resolveQuotaAdaptiveThinking(
   }
   return { effectiveRequestedLevel: cleanReq, throttled: false, reason: '' };
 }
+
+export const DEFAULT_PREWARM_POLICY = {
+  idleGapMs: 120_000,
+  prewarmIntervalMs: 180_000,
+  briefCacheTtlMs: 15 * 60_000,
+  evidenceTtlMs: 30 * 60_000,
+  upcomingWindowMs: 24 * 60 * 60 * 1000,
+  maxAcquisitionsNominal: 4,
+  nominalMaxAcquire: 4,
+  maxAcquisitionsConserving: 2,
+  maxAcquisitionsThrottled: 1,
+  maxCacheEntries: 32,
+};
+
+export interface PrewarmCandidate {
+  candidateKey: string;
+  kind: 'morning_brief' | 'calendar_block' | 'routine' | 'followup' | 'reminder' | 'weak_topic' | 'alert';
+  action: 'morning_brief' | 'topic_evidence';
+  title: string;
+  topicKey: string;
+  queryText: string;
+  dueAtMs: number;
+  urgency: 'urgent' | 'high' | 'normal' | 'low';
+  recurrenceCount: number;
+  cost: number;
+  requiresRemoteFetch: boolean;
+  source: string;
+}
+
+export interface PrewarmEvidenceEntry {
+  candidateKey: string;
+  kind: string;
+  title: string;
+  topicKey: string;
+  queryText: string;
+  summary: string;
+  snippets: string[];
+  sources: string[];
+  verified: boolean;
+  verifiedAtMs: number;
+  warmedAtMs: number;
+  valueScore: number;
+  netValue: number;
+  digest: string;
+  hitCount?: number;
+  lastHitAtMs?: number;
+}
+
+const PREWARM_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'your', 'about', 'what', 'when',
+  'where', 'which', 'will', 'have', 'been', 'into', 'over', 'some', 'more', 'most',
+  'today', 'please', 'check', 'show', 'give', 'tell', 'make', 'help', 'need', 'notes',
+]);
+
+function slugPrewarmKey(raw = ''): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64) || 'general';
+}
+
+export function tokenizePrewarmText(text = ''): string[] {
+  const raw = String(text || '').toLowerCase();
+  const matches = raw.match(/[a-z0-9]{3,}/g) || [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const tok of matches) {
+    if (PREWARM_STOP_WORDS.has(tok) || seen.has(tok)) continue;
+    seen.add(tok);
+    out.push(tok);
+    if (out.length >= 32) break;
+  }
+  return out;
+}
+
+export function computeIdlePrewarmBudget({
+  quotaSummary = null,
+  quotaPressure = null,
+  quotaToday = null,
+  lastUserActivityMs = 0,
+  focusState = 'idle',
+  nowMs = Date.now(),
+  force = false,
+  policy = null,
+}: {
+  quotaSummary?: any;
+  quotaPressure?: any;
+  quotaToday?: any;
+  lastUserActivityMs?: number;
+  focusState?: string;
+  nowMs?: number;
+  force?: boolean;
+  policy?: Partial<typeof DEFAULT_PREWARM_POLICY> | null;
+} = {}) {
+  const cfg = { ...DEFAULT_PREWARM_POLICY, ...(policy || {}) };
+  const lastAct = Number(lastUserActivityMs || 0);
+  const idleMs = lastAct > 0 ? Math.max(0, Number(nowMs) - lastAct) : cfg.idleGapMs;
+
+  let tier: 'nominal' | 'conserving' | 'throttled' | 'exhausted' = 'nominal';
+  const rawTier = String(
+    quotaPressure?.tier ||
+    quotaSummary?.tier ||
+    quotaSummary?.status ||
+    'nominal'
+  ).toLowerCase();
+  if (rawTier === 'exhausted' || rawTier === 'throttled' || rawTier === 'conserving') {
+    tier = rawTier;
+  }
+  if (
+    quotaSummary?.allowAutonomous === false ||
+    quotaPressure?.allowAutonomous === false ||
+    quotaToday?.exhausted === true ||
+    quotaToday?.quotaExhausted === true ||
+    quotaToday?.allowAutonomous === false ||
+    quotaToday?.status === 'exhausted' ||
+    quotaSummary?.status === 'exhausted' ||
+    Number(quotaToday?.peakRatio ?? 0) >= 1.0
+  ) {
+    tier = 'exhausted';
+  } else if (
+    tier === 'nominal' &&
+    (quotaToday?.conserving === true ||
+      quotaToday?.status === 'throttled' ||
+      quotaSummary?.status === 'throttled' ||
+      Number(quotaToday?.peakRatio ?? 0) >= 0.8)
+  ) {
+    tier = 'throttled';
+  }
+
+  const cleanFocus = String(focusState || 'idle').trim().toLowerCase();
+  if (!force && lastAct > 0 && idleMs < cfg.idleGapMs) {
+    return {
+      allowed: false,
+      reason: 'user_active',
+      maxAcquisitions: 0,
+      maxAcquireCount: 0,
+      allowRemoteFetch: false,
+      allowKbVerify: false,
+      idleMs,
+      idleGapMs: cfg.idleGapMs,
+      focusState: cleanFocus,
+      tier,
+    };
+  }
+
+  if (!force && cleanFocus === 'dnd') {
+    return {
+      allowed: false,
+      reason: 'focus_dnd',
+      maxAcquisitions: 0,
+      maxAcquireCount: 0,
+      allowRemoteFetch: false,
+      allowKbVerify: false,
+      idleMs,
+      idleGapMs: cfg.idleGapMs,
+      focusState: cleanFocus,
+      tier,
+    };
+  }
+
+  if (tier === 'exhausted') {
+    return {
+      allowed: false,
+      reason: 'quota_exhausted',
+      maxAcquisitions: 0,
+      maxAcquireCount: 0,
+      allowRemoteFetch: false,
+      allowKbVerify: false,
+      idleMs,
+      idleGapMs: cfg.idleGapMs,
+      focusState: cleanFocus,
+      tier,
+    };
+  }
+
+  if (tier === 'throttled') {
+    const maxAcq = Math.max(0, Number(cfg.maxAcquisitionsThrottled) || 1);
+    return {
+      allowed: true,
+      reason: 'throttled_local_only',
+      maxAcquisitions: maxAcq,
+      maxAcquireCount: maxAcq,
+      allowRemoteFetch: false,
+      allowKbVerify: true,
+      idleMs,
+      idleGapMs: cfg.idleGapMs,
+      focusState: cleanFocus,
+      tier,
+    };
+  }
+
+  if (tier === 'conserving') {
+    const maxAcq = Math.max(1, Number(cfg.maxAcquisitionsConserving) || 2);
+    return {
+      allowed: true,
+      reason: 'conserving_budget',
+      maxAcquisitions: maxAcq,
+      maxAcquireCount: maxAcq,
+      allowRemoteFetch: true,
+      allowKbVerify: true,
+      idleMs,
+      idleGapMs: cfg.idleGapMs,
+      focusState: cleanFocus,
+      tier,
+    };
+  }
+
+  const maxAcq = Math.max(1, Number(cfg.maxAcquisitionsNominal ?? cfg.nominalMaxAcquire) || 4);
+  return {
+    allowed: true,
+    reason: 'nominal_idle',
+    maxAcquisitions: maxAcq,
+    maxAcquireCount: maxAcq,
+    allowRemoteFetch: true,
+    allowKbVerify: true,
+    idleMs,
+    idleGapMs: cfg.idleGapMs,
+    focusState: cleanFocus,
+    tier,
+  };
+}
+
+export function extractPrewarmCandidates({
+  scheduleDigest = null,
+  routines = [],
+  followups = [],
+  reminders = [],
+  telemetry = null,
+  weakRadar = null,
+  intentions = [],
+  recentIngestedEvents = [],
+  hasVaultTokens = false,
+  nowMs = Date.now(),
+  policy = null,
+}: {
+  scheduleDigest?: any;
+  routines?: any[];
+  followups?: any[];
+  reminders?: any[];
+  telemetry?: any;
+  weakRadar?: any;
+  intentions?: any[];
+  recentIngestedEvents?: any[];
+  hasVaultTokens?: boolean;
+  nowMs?: number;
+  policy?: Partial<typeof DEFAULT_PREWARM_POLICY> | null;
+} = {}): PrewarmCandidate[] {
+  const cfg = { ...DEFAULT_PREWARM_POLICY, ...(policy || {}) };
+  const horizonMs = Number(nowMs) + cfg.upcomingWindowMs;
+  const byKey = new Map<string, PrewarmCandidate>();
+
+  const addCandidate = (cand: PrewarmCandidate) => {
+    const existing = byKey.get(cand.candidateKey);
+    if (!existing) {
+      byKey.set(cand.candidateKey, cand);
+      return;
+    }
+    const rank: Record<string, number> = { urgent: 4, high: 3, normal: 2, low: 1 };
+    const nextUrgency = (rank[cand.urgency] || 0) > (rank[existing.urgency] || 0) ? cand.urgency : existing.urgency;
+    const nextDue =
+      existing.dueAtMs > 0 && cand.dueAtMs > 0
+        ? Math.min(existing.dueAtMs, cand.dueAtMs)
+        : existing.dueAtMs || cand.dueAtMs;
+    byKey.set(cand.candidateKey, {
+      ...existing,
+      urgency: nextUrgency,
+      dueAtMs: nextDue,
+      recurrenceCount: Math.max(existing.recurrenceCount, cand.recurrenceCount),
+      requiresRemoteFetch: existing.requiresRemoteFetch || cand.requiresRemoteFetch,
+    });
+  };
+
+  const upcomingEvents = Array.isArray(scheduleDigest?.upcomingEvents) ? scheduleDigest.upcomingEvents : [];
+  const dueTasks = Array.isArray(scheduleDigest?.dueTasks) ? scheduleDigest.dueTasks : [];
+  const examAlerts = Array.isArray(scheduleDigest?.examAlerts) ? scheduleDigest.examAlerts : [];
+  const weakTop = Array.isArray(weakRadar?.topTopics)
+    ? weakRadar.topTopics
+    : Array.isArray(weakRadar?.recurringWeakTopics)
+      ? weakRadar.recurringWeakTopics
+      : [];
+  const radarMistakes = Array.isArray(weakRadar?.mistakes)
+    ? weakRadar.mistakes
+    : Array.isArray(weakRadar?.recentMistakes)
+      ? weakRadar.recentMistakes
+      : [];
+  const telMistakes = Array.isArray(telemetry?.mistakes) ? telemetry.mistakes : [];
+
+  const hasBriefSignals =
+    Boolean(hasVaultTokens) ||
+    upcomingEvents.length > 0 ||
+    dueTasks.length > 0 ||
+    examAlerts.length > 0 ||
+    weakTop.length > 0 ||
+    radarMistakes.length > 0 ||
+    telMistakes.length > 0 ||
+    (Array.isArray(routines) && routines.some(r => r?.enabled));
+
+  if (hasBriefSignals) {
+    const hourUtc = new Date(nowMs).getUTCHours();
+    const isMorningWindow = hourUtc >= 0 && hourUtc <= 7; // matches IST early-morning/morning window
+    addCandidate({
+      candidateKey: 'morning_brief:all',
+      kind: 'morning_brief',
+      action: 'morning_brief',
+      title: 'Workspace Morning Brief & Schedule Sync',
+      topicKey: 'morning_brief',
+      queryText: 'morning brief calendar events due tasks weak radar alerts',
+      dueAtMs: nowMs + (isMorningWindow ? 30 * 60_000 : 2 * 3_600_000),
+      urgency: 'high',
+      recurrenceCount: 3,
+      cost: hasVaultTokens ? 0.9 : 0.5,
+      requiresRemoteFetch: Boolean(hasVaultTokens),
+      source: 'schedule_brief',
+    });
+  }
+
+  for (const ev of upcomingEvents.slice(0, 10)) {
+    const summary = String(ev?.summary || ev?.title || '').trim();
+    if (!summary) continue;
+    const parsedMs = ev?.start ? Date.parse(String(ev.start)) : NaN;
+    const dueAtMs = Number.isFinite(parsedMs) ? parsedMs : nowMs + 2 * 3_600_000;
+    if (dueAtMs < nowMs - 30 * 60_000 || dueAtMs > horizonMs) continue;
+    const soon = dueAtMs - nowMs <= 2 * 3_600_000;
+    addCandidate({
+      candidateKey: `calendar:${slugPrewarmKey(summary)}`,
+      kind: 'calendar_block',
+      action: 'topic_evidence',
+      title: `Upcoming block: ${summary}`,
+      topicKey: String(ev?.topicScope || summary).slice(0, 80),
+      queryText: summary,
+      dueAtMs,
+      urgency: soon ? 'urgent' : 'high',
+      recurrenceCount: 1,
+      cost: 0.6,
+      requiresRemoteFetch: false,
+      source: 'calendar',
+    });
+  }
+
+  for (const tk of dueTasks.slice(0, 10)) {
+    const title = String(tk?.title || tk?.summary || '').trim();
+    if (!title) continue;
+    addCandidate({
+      candidateKey: `task:${slugPrewarmKey(title)}`,
+      kind: 'due_task' as any,
+      action: 'topic_evidence',
+      title: `Due task: ${title}`,
+      topicKey: String(tk?.topicScope || title).slice(0, 80),
+      queryText: title,
+      dueAtMs: nowMs + 3 * 3_600_000,
+      urgency: 'high',
+      recurrenceCount: 1,
+      cost: 0.55,
+      requiresRemoteFetch: false,
+      source: 'due_task',
+    });
+  }
+
+  for (const al of examAlerts.slice(0, 8)) {
+    const subj = String(al?.subject || al?.title || '').trim();
+    if (!subj) continue;
+    addCandidate({
+      candidateKey: `alert:${slugPrewarmKey(subj)}`,
+      kind: 'alert',
+      action: 'topic_evidence',
+      title: `Exam alert: ${subj}`,
+      topicKey: String(al?.slot || subj).slice(0, 80),
+      queryText: subj,
+      dueAtMs: nowMs + 60 * 60_000,
+      urgency: 'high',
+      recurrenceCount: 1,
+      cost: 0.6,
+      requiresRemoteFetch: false,
+      source: 'exam_alert',
+    });
+  }
+
+  for (const rtn of Array.isArray(routines) ? routines : []) {
+    if (!rtn?.enabled) continue;
+    const nextRun = Number(rtn.nextRunMs ?? rtn.next_run_ms ?? 0);
+    if (nextRun > 0 && (nextRun < nowMs - 60_000 || nextRun > horizonMs)) continue;
+    const title = String(rtn.title || 'Routine').trim();
+    const goal = String(rtn.goalPrompt ?? rtn.goal_prompt ?? title).trim();
+    const topic = String(rtn.topicScope ?? rtn.topic_scope ?? title).trim();
+    addCandidate({
+      candidateKey: `routine:${slugPrewarmKey(rtn.id || title)}`,
+      kind: 'routine',
+      action: 'topic_evidence',
+      title: `Routine prep: ${title}`,
+      topicKey: topic.slice(0, 80),
+      queryText: `${topic} ${goal}`.trim().slice(0, 220),
+      dueAtMs: nextRun > 0 ? nextRun : nowMs + 4 * 3_600_000,
+      urgency: nextRun > 0 && nextRun - nowMs <= 2 * 3_600_000 ? 'high' : 'normal',
+      recurrenceCount: 2,
+      cost: 0.65,
+      requiresRemoteFetch: false,
+      source: 'routine',
+    });
+  }
+
+  for (const fu of Array.isArray(followups) ? followups : []) {
+    if (fu?.status && fu.status !== 'pending') continue;
+    const dueAtMs = Number(fu?.dueAtMs ?? fu?.due_at_ms ?? 0);
+    if (dueAtMs > horizonMs) continue;
+    const label = String(fu?.reason || fu?.prompt || 'Follow-up').trim();
+    addCandidate({
+      candidateKey: `followup:${slugPrewarmKey(fu?.id || label)}`,
+      kind: 'followup',
+      action: 'topic_evidence',
+      title: `Follow-up prep: ${label.slice(0, 80)}`,
+      topicKey: String(fu?.reason || '').slice(0, 80),
+      queryText: `${fu?.reason || ''} ${fu?.prompt || ''}`.trim().slice(0, 220),
+      dueAtMs: dueAtMs > 0 ? dueAtMs : nowMs + 3_600_000,
+      urgency: dueAtMs > 0 && dueAtMs - nowMs <= 2 * 3_600_000 ? 'high' : 'normal',
+      recurrenceCount: 1,
+      cost: 0.6,
+      requiresRemoteFetch: false,
+      source: 'followup',
+    });
+  }
+
+  for (const rem of Array.isArray(reminders) ? reminders : []) {
+    if (rem?.status && rem.status !== 'pending') continue;
+    const fireAtMs = Number(rem?.fireAtMs ?? rem?.fire_at_ms ?? 0);
+    if (fireAtMs > horizonMs) continue;
+    const msg = String(rem?.message || '').trim();
+    if (!msg) continue;
+    addCandidate({
+      candidateKey: `reminder:${slugPrewarmKey(rem?.id || msg)}`,
+      kind: 'reminder',
+      action: 'topic_evidence',
+      title: `Reminder context: ${msg.slice(0, 80)}`,
+      topicKey: msg.slice(0, 64),
+      queryText: msg.slice(0, 200),
+      dueAtMs: fireAtMs > 0 ? fireAtMs : nowMs + 3_600_000,
+      urgency: fireAtMs > 0 && fireAtMs - nowMs <= 2 * 3_600_000 ? 'high' : 'normal',
+      recurrenceCount: 1,
+      cost: 0.55,
+      requiresRemoteFetch: false,
+      source: 'reminder',
+    });
+  }
+
+  for (const wt of weakTop.slice(0, 8)) {
+    const topic = String(wt?.topic || wt?.subject || wt?.tag || wt || '').trim();
+    if (!topic) continue;
+    const cnt = Math.max(1, Number(wt?.count ?? wt?.recurrence ?? 1));
+    addCandidate({
+      candidateKey: `weak:${slugPrewarmKey(topic)}`,
+      kind: 'weak_topic',
+      action: 'topic_evidence',
+      title: `Recurring weak area: ${topic}`,
+      topicKey: topic.slice(0, 80),
+      queryText: topic.slice(0, 180),
+      dueAtMs: 0,
+      urgency: cnt >= 3 ? 'high' : 'normal',
+      recurrenceCount: cnt,
+      cost: 0.55,
+      requiresRemoteFetch: false,
+      source: 'weak_radar',
+    });
+  }
+
+  for (const mk of [...radarMistakes, ...telMistakes].slice(0, 12)) {
+    const label = String(mk?.topic || mk?.errorTag || mk?.tag || mk?.subject || mk?.title || '').trim();
+    if (!label) continue;
+    const cnt = Math.max(1, Number(mk?.count ?? mk?.frequency ?? 1));
+    addCandidate({
+      candidateKey: `weak:${slugPrewarmKey(label)}`,
+      kind: 'weak_topic',
+      action: 'topic_evidence',
+      title: `Recurring error tag: ${label}`,
+      topicKey: String(mk?.subject || mk?.topic || label).slice(0, 80),
+      queryText: `${mk?.subject || ''} ${label} ${mk?.note || mk?.detail || ''}`.trim().slice(0, 200),
+      dueAtMs: 0,
+      urgency: cnt >= 2 ? 'high' : 'normal',
+      recurrenceCount: cnt,
+      cost: 0.55,
+      requiresRemoteFetch: false,
+      source: 'error_tag',
+    });
+  }
+
+  for (const ev of Array.isArray(recentIngestedEvents) ? recentIngestedEvents.slice(0, 8) : []) {
+    const urg = String(ev?.urgency || 'normal').toLowerCase();
+    if (urg !== 'urgent' && urg !== 'high') continue;
+    const title = String(ev?.title || '').trim();
+    if (!title) continue;
+    addCandidate({
+      candidateKey: `alert:${slugPrewarmKey(ev?.subject || title)}`,
+      kind: 'alert',
+      action: 'topic_evidence',
+      title: `Recent alert: ${title.slice(0, 80)}`,
+      topicKey: String(ev?.subject || title).slice(0, 80),
+      queryText: `${ev?.subject || ''} ${title} ${ev?.summary || ''}`.trim().slice(0, 200),
+      dueAtMs: nowMs + 60 * 60_000,
+      urgency: urg === 'urgent' ? 'urgent' : 'high',
+      recurrenceCount: 1,
+      cost: 0.65,
+      requiresRemoteFetch: false,
+      source: 'ingested_event',
+    });
+  }
+
+  for (const intent of Array.isArray(intentions) ? intentions.slice(0, 6) : []) {
+    if (intent?.enabled === false) continue;
+    const title = String(intent?.title || intent?.triggerTopic || '').trim();
+    if (!title) continue;
+    addCandidate({
+      candidateKey: `weak:${slugPrewarmKey(intent?.triggerTopic || title)}`,
+      kind: 'weak_topic',
+      action: 'topic_evidence',
+      title: `Watched topic: ${title}`,
+      topicKey: String(intent?.triggerTopic || title).slice(0, 80),
+      queryText: `${intent?.triggerTopic || ''} ${intent?.actionPrompt || title}`.trim().slice(0, 200),
+      dueAtMs: 0,
+      urgency: 'normal',
+      recurrenceCount: 2,
+      cost: 0.6,
+      requiresRemoteFetch: false,
+      source: 'intention',
+    });
+  }
+
+  return Array.from(byKey.values());
+}
+
+export function scorePrewarmCandidate(
+  candidate: PrewarmCandidate,
+  {
+    nowMs = Date.now(),
+    existingEvidenceByKey = {},
+    briefCache = null,
+    policy = null,
+  }: {
+    nowMs?: number;
+    existingEvidenceByKey?: Record<string, Partial<PrewarmEvidenceEntry>>;
+    briefCache?: { warmedAtMs?: number; verified?: boolean } | null;
+    policy?: Partial<typeof DEFAULT_PREWARM_POLICY> | null;
+  } = {}
+) {
+  const cfg = { ...DEFAULT_PREWARM_POLICY, ...(policy || {}) };
+  const isBrief = candidate.action === 'morning_brief';
+  const ttlMs = isBrief ? cfg.briefCacheTtlMs : cfg.evidenceTtlMs;
+
+  const existing = isBrief
+    ? briefCache
+    : existingEvidenceByKey?.[candidate.candidateKey] || null;
+  const warmedAtMs = Number(existing?.warmedAtMs || 0);
+  const verified = Boolean(existing?.verified !== false && warmedAtMs > 0);
+  const ageMs = warmedAtMs > 0 ? Math.max(0, Number(nowMs) - warmedAtMs) : Infinity;
+  const alreadyFresh = Boolean(verified && ageMs < ttlMs * 0.6);
+
+  const stalenessBonus = alreadyFresh
+    ? 0
+    : !Number.isFinite(ageMs)
+      ? 1.0
+      : Math.min(1.0, 0.35 + 0.65 * Math.min(1.5, ageMs / Math.max(1, ttlMs)));
+
+  const baseUrgency =
+    candidate.urgency === 'urgent'
+      ? 0.92
+      : candidate.urgency === 'high'
+        ? 0.72
+        : candidate.urgency === 'normal'
+          ? 0.45
+          : 0.25;
+
+  let proximityBoost = 0;
+  if (candidate.dueAtMs > 0) {
+    const deltaMs = candidate.dueAtMs - Number(nowMs);
+    if (deltaMs <= 2 * 3_600_000) proximityBoost = 0.25;
+    else if (deltaMs <= 6 * 3_600_000) proximityBoost = 0.15;
+    else if (deltaMs <= cfg.upcomingWindowMs) proximityBoost = 0.06;
+  }
+  const urgencyScore = Math.min(1.0, baseUrgency + proximityBoost);
+
+  const recCount = Math.max(1, Number(candidate.recurrenceCount || 1));
+  const kindPrior =
+    candidate.kind === 'morning_brief' || candidate.kind === 'calendar_block'
+      ? 0.35
+      : candidate.kind === 'weak_topic'
+        ? 0.3
+        : 0.2;
+  const recurrenceScore = Math.min(1.0, kindPrior + (recCount - 1) * 0.22);
+
+  const valueScore = Number((urgencyScore * 0.42 + recurrenceScore * 0.28 + stalenessBonus * 0.3).toFixed(4));
+  const netValue = alreadyFresh
+    ? 0
+    : Number((valueScore / Math.max(0.35, Number(candidate.cost || 1))).toFixed(4));
+
+  return {
+    ...candidate,
+    alreadyFresh,
+    ageMs: Number.isFinite(ageMs) ? ageMs : null,
+    stalenessBonus: Number(stalenessBonus.toFixed(4)),
+    valueScore,
+    netValue,
+  };
+}
+
+export function planIdlePrewarmBatch({
+  candidates = [],
+  budget = null,
+  existingEvidenceByKey = {},
+  briefCache = null,
+  nowMs = Date.now(),
+  policy = null,
+}: {
+  candidates?: PrewarmCandidate[];
+  budget?: any;
+  existingEvidenceByKey?: Record<string, Partial<PrewarmEvidenceEntry>>;
+  briefCache?: { warmedAtMs?: number; verified?: boolean } | null;
+  nowMs?: number;
+  policy?: Partial<typeof DEFAULT_PREWARM_POLICY> | null;
+} = {}) {
+  const scored = (Array.isArray(candidates) ? candidates : []).map(c =>
+    scorePrewarmCandidate(c, { nowMs, existingEvidenceByKey, briefCache, policy })
+  );
+  const skippedFresh = scored.filter(c => c.alreadyFresh);
+  const stale = scored.filter(c => !c.alreadyFresh);
+
+  if (!budget || !budget.allowed || Number(budget.maxAcquisitions || 0) <= 0) {
+    return {
+      selected: [],
+      skippedFresh,
+      skippedOverBudget: stale,
+      reason: String(budget?.reason || 'blocked'),
+    };
+  }
+
+  const eligible: typeof stale = [];
+  const blockedByBudgetType: typeof stale = [];
+  for (const item of stale) {
+    if (item.requiresRemoteFetch && budget.allowRemoteFetch === false) {
+      blockedByBudgetType.push(item);
+      continue;
+    }
+    if (item.action === 'topic_evidence' && budget.allowKbVerify === false) {
+      blockedByBudgetType.push(item);
+      continue;
+    }
+    eligible.push(item);
+  }
+
+  eligible.sort((a, b) => {
+    if (b.netValue !== a.netValue) return b.netValue - a.netValue;
+    return (a.dueAtMs || Number.MAX_SAFE_INTEGER) - (b.dueAtMs || Number.MAX_SAFE_INTEGER);
+  });
+
+  const limit = Math.max(0, Number(budget.maxAcquisitions || 0));
+  const selected = eligible.slice(0, limit);
+  const skippedOverBudget = [...eligible.slice(limit), ...blockedByBudgetType];
+
+  return {
+    selected,
+    skippedFresh,
+    skippedOverBudget,
+    reason: selected.length > 0 ? String(budget.reason || 'selected') : stale.length === 0 ? 'all_fresh' : 'none_eligible',
+  };
+}
+
+export function normalizePrewarmCacheEntries(
+  rawEntries: any[] = [],
+  nowMs = Date.now(),
+  maxEntries = DEFAULT_PREWARM_POLICY.maxCacheEntries,
+  evidenceTtlMs = DEFAULT_PREWARM_POLICY.evidenceTtlMs
+): PrewarmEvidenceEntry[] {
+  const arr = Array.isArray(rawEntries) ? rawEntries : [];
+  const cutoff = Number(nowMs) - Math.max(60_000, Number(evidenceTtlMs) || DEFAULT_PREWARM_POLICY.evidenceTtlMs) * 2;
+  const byKey = new Map<string, PrewarmEvidenceEntry>();
+
+  for (const raw of arr) {
+    if (!raw || typeof raw !== 'object') continue;
+    const candidateKey = String(raw.candidateKey || '').trim().slice(0, 96);
+    if (!candidateKey) continue;
+    const warmedAtMs = Number(raw.warmedAtMs || raw.verifiedAtMs || 0);
+    if (!Number.isFinite(warmedAtMs) || warmedAtMs < cutoff) continue;
+    const summary = String(raw.summary || '').trim().slice(0, 1200);
+    const snippets = Array.isArray(raw.snippets)
+      ? raw.snippets.map((s: any) => String(s || '').trim().slice(0, 480)).filter(Boolean).slice(0, 4)
+      : [];
+    if (!summary && snippets.length === 0) continue;
+
+    const entry: PrewarmEvidenceEntry = {
+      candidateKey,
+      kind: String(raw.kind || 'topic_evidence').slice(0, 32),
+      title: String(raw.title || candidateKey).slice(0, 140),
+      topicKey: String(raw.topicKey || '').slice(0, 80),
+      queryText: String(raw.queryText || '').slice(0, 220),
+      summary,
+      snippets,
+      sources: Array.isArray(raw.sources)
+        ? raw.sources.map((s: any) => String(s || '').trim().slice(0, 120)).filter(Boolean).slice(0, 6)
+        : [],
+      verified: raw.verified !== false,
+      verifiedAtMs: Number(raw.verifiedAtMs || warmedAtMs),
+      warmedAtMs,
+      valueScore: Number(raw.valueScore || 0),
+      netValue: Number(raw.netValue || 0),
+      digest: String(raw.digest || '').slice(0, 64),
+      hitCount: Number(raw.hitCount || 0),
+      lastHitAtMs: Number(raw.lastHitAtMs || 0) || undefined,
+    };
+    const prev = byKey.get(candidateKey);
+    if (!prev || entry.warmedAtMs >= prev.warmedAtMs) {
+      byKey.set(candidateKey, entry);
+    }
+  }
+
+  return Array.from(byKey.values())
+    .sort((a, b) => b.warmedAtMs - a.warmedAtMs || b.netValue - a.netValue)
+    .slice(0, Math.max(1, Number(maxEntries) || DEFAULT_PREWARM_POLICY.maxCacheEntries));
+}
+
+export function mergePrewarmCacheEntries(
+  existing: any[] = [],
+  updates: any[] = [],
+  nowMs = Date.now(),
+  maxEntries = DEFAULT_PREWARM_POLICY.maxCacheEntries,
+  evidenceTtlMs = DEFAULT_PREWARM_POLICY.evidenceTtlMs
+): PrewarmEvidenceEntry[] {
+  return normalizePrewarmCacheEntries([...(Array.isArray(existing) ? existing : []), ...(Array.isArray(updates) ? updates : [])], nowMs, maxEntries, evidenceTtlMs);
+}
+
+export function selectPrewarmedEvidenceForQuery({
+  queryText = '',
+  topicScope = '',
+  cacheEntries = [],
+  entries = [],
+  briefCache = null,
+  nowMs = Date.now(),
+  maxItems = 3,
+  evidenceTtlMs = DEFAULT_PREWARM_POLICY.evidenceTtlMs,
+  briefCacheTtlMs = DEFAULT_PREWARM_POLICY.briefCacheTtlMs,
+}: {
+  queryText?: string;
+  topicScope?: string;
+  cacheEntries?: any[];
+  entries?: any[];
+  briefCache?: any;
+  nowMs?: number;
+  maxItems?: number;
+  evidenceTtlMs?: number;
+  briefCacheTtlMs?: number;
+} = {}) {
+  const cleanQuery = `${String(topicScope || '').trim()} ${String(queryText || '').trim()}`.trim();
+  const queryLow = cleanQuery.toLowerCase();
+  const qTokens = tokenizePrewarmText(cleanQuery);
+  const rawList = Array.isArray(entries) && entries.length ? entries : cacheEntries;
+  const normEntries = normalizePrewarmCacheEntries(rawList, nowMs, DEFAULT_PREWARM_POLICY.maxCacheEntries, evidenceTtlMs);
+  const scored: Array<{ entry: PrewarmEvidenceEntry; overlap: number; ageMs: number }> = [];
+
+  for (const entry of normEntries) {
+    if (!entry.verified) continue;
+    const ageMs = Math.max(0, Number(nowMs) - entry.warmedAtMs);
+    if (ageMs > evidenceTtlMs) continue;
+
+    const entryHay = `${entry.topicKey} ${entry.title} ${entry.queryText}`.toLowerCase();
+    const entryTokens = tokenizePrewarmText(entryHay);
+    let hits = 0;
+    for (const qt of qTokens) {
+      if (entryTokens.includes(qt) || entryHay.includes(qt)) hits += 1;
+    }
+    const topicExact =
+      Boolean(topicScope && entry.topicKey) &&
+      (entry.topicKey.toLowerCase().includes(String(topicScope).toLowerCase()) ||
+        String(topicScope).toLowerCase().includes(entry.topicKey.toLowerCase()));
+    const phraseMatch = entry.topicKey && entry.topicKey.length >= 4 && queryLow.includes(entry.topicKey.toLowerCase());
+    const score = hits + (topicExact ? 2.5 : 0) + (phraseMatch ? 2.0 : 0);
+    if (score >= 1) {
+      scored.push({ entry, overlap: Number(score.toFixed(2)), ageMs });
+    }
+  }
+
+  scored.sort((a, b) => b.overlap - a.overlap || a.ageMs - b.ageMs);
+  const matched = scored.slice(0, Math.max(1, maxItems));
+
+  const briefWarmedAtMs = Number(briefCache?.warmedAtMs || 0);
+  const briefAgeMs = briefWarmedAtMs > 0 ? Math.max(0, Number(nowMs) - briefWarmedAtMs) : Infinity;
+  const briefFresh = Boolean(briefCache?.brief && briefWarmedAtMs > 0 && briefAgeMs <= briefCacheTtlMs);
+  const asksScheduleOrBrief =
+    /\b(morning|brief|schedule|calendar|event|meeting|task|today|upcoming|weak|radar|mistake|alert|plan|routine)\b/i.test(
+      queryLow
+    );
+  const briefMatch = Boolean(briefFresh && (asksScheduleOrBrief || matched.length > 0));
+
+  const sections: string[] = [];
+  for (const m of matched) {
+    const srcTag = m.entry.sources.length ? ` [Sources: ${m.entry.sources.slice(0, 3).join(', ')}]` : '';
+    const snippetBlock = m.entry.snippets.length ? ` ${m.entry.snippets.slice(0, 2).join(' | ')}` : '';
+    sections.push(`- [Verified · ${m.entry.title}] ${m.entry.summary}${snippetBlock}${srcTag}`.trim());
+  }
+  if (briefMatch && briefCache?.brief) {
+    const b = briefCache.brief;
+    const evCount = Array.isArray(b.calendarEvents) ? b.calendarEvents.length : Array.isArray(b.events) ? b.events.length : 0;
+    const tkCount = Array.isArray(b.tasksDue) ? b.tasksDue.length : Array.isArray(b.tasks) ? b.tasks.length : 0;
+    const alCount = Array.isArray(b.alerts) ? b.alerts.length : Array.isArray(b.emails) ? b.emails.length : 0;
+    const wkList = Array.isArray(b.weakTopics) ? b.weakTopics.slice(0, 4).map((w: any) => w.topic || w).filter(Boolean) : [];
+    const hlBlock = Array.isArray(b.highlights) && b.highlights.length ? ` (${b.highlights.slice(0, 2).join('; ')})` : '';
+    const summaryLine = b.summaryLine ? ` - ${b.summaryLine}` : '';
+    sections.push(
+      `- [Verified Morning Brief · ${Math.round(briefAgeMs / 1000)}s old] ${evCount} calendar events, ${tkCount} due tasks, ${alCount} priority alerts${wkList.length ? `; weak topics: ${wkList.join(', ')}` : ''}${summaryLine}${hlBlock}`
+    );
+  }
+
+  const matchedKeys = matched.map(m => m.entry.candidateKey);
+  if (briefMatch && !matchedKeys.includes('morning_brief:digest')) {
+    matchedKeys.push('morning_brief:digest');
+  }
+
+  return {
+    matched: matched.map(m => m.entry),
+    matchedKeys,
+    briefMatch,
+    briefAgeMs: Number.isFinite(briefAgeMs) ? briefAgeMs : null,
+    summaryText: sections.join('\n'),
+  };
+}
+

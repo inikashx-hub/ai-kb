@@ -76,6 +76,13 @@ import {
   createPushActionToken,
   verifyPushActionToken,
   buildApprovalPushPayload,
+  DEFAULT_PREWARM_POLICY,
+  computeIdlePrewarmBudget,
+  extractPrewarmCandidates,
+  mergePrewarmCacheEntries,
+  normalizePrewarmCacheEntries,
+  planIdlePrewarmBatch,
+  selectPrewarmedEvidenceForQuery,
 } from "../../web/lib/duet-core.mjs";
 import {
   WORKSPACE_OAUTH_SCOPES,
@@ -351,10 +358,14 @@ import {
   DEFAULT_PROACTIVITY_CALIBRATION,
   DEFAULT_PROSPECTIVE_INTENTIONS,
   TIER1_TRIAGE_MODEL,
+  ZERO_LLM_WAKE_GATE_TIER,
+  buildZeroLlmGateVerdict,
   createDecisionHash,
+  encodeEventSignalAtom,
   evaluateIngestedEventCandidate,
   evaluateProactiveIntervention,
   evaluateProspectiveIntentions,
+  evaluateZeroLlmWakeGate,
   mergeServerStudyState,
   normalizeAuditDecisionEntry,
   normalizeProactivityCalibration,
@@ -1315,6 +1326,8 @@ export class WorkspaceDO {
     this.lastIngestMs = 0;
     this.lastConsolidateMs = 0;
     this.lastPeriodicCueEvalMs = 0;
+    this.lastPrewarmMs = 0;
+    this.idlePrewarmInFlight = null;
     this.eventIngestionInFlight = null;
     this.schemaReady = false;
     if (typeof this.ctx.blockConcurrencyWhile === "function") {
@@ -2054,6 +2067,7 @@ export class WorkspaceDO {
     if (up.updatedSlots.length > 0) {
       const nowIso = new Date(nowMs).toISOString();
       await this.saveWorkspaceVaultAsync(up.vault, nowIso);
+      this.invalidatePrewarmCaches({ clearBrief: true, clearEvidence: false }, nowMs);
       this.bumpRevision(nowIso);
       const statuses = this.emitWorkspaceVaultBroadcast(pack.id);
       return { ok: true, updatedSlots: up.updatedSlots, packId: pack.id, statuses };
@@ -2083,6 +2097,7 @@ export class WorkspaceDO {
     if (res.changed) {
       const nowIso = new Date(nowMs).toISOString();
       await this.saveWorkspaceVaultAsync(res.vault, nowIso);
+      this.invalidatePrewarmCaches({ clearBrief: true, clearEvidence: false }, nowMs);
       this.bumpRevision(nowIso);
       this.emitWorkspaceVaultBroadcast(pack.id);
     }
@@ -2112,6 +2127,7 @@ export class WorkspaceDO {
     if (rem.removed) {
       const nowIso = new Date(nowMs).toISOString();
       await this.saveWorkspaceVaultAsync(rem.vault, nowIso);
+      this.invalidatePrewarmCaches({ clearBrief: true, clearEvidence: false }, nowMs);
       this.bumpRevision(nowIso);
     }
     const statuses = this.emitWorkspaceVaultBroadcast(pack.id);
@@ -2990,11 +3006,462 @@ export class WorkspaceDO {
         nowIso,
       });
       const saved = await this.saveScheduleDigestPayload(digest, nowIso);
+      this.savePrewarmedMorningBrief({
+        brief,
+        focusSlot: "all",
+        packId: pack.id,
+        warmedAtMs: nowMs,
+        source: "idle_vault_refresh",
+      });
       return { ok: true, refreshed: true, updatedAt: saved.updatedAt, brief, digest: saved };
     })().finally(() => {
       this.autoDigestRefreshPromise = null;
     });
     return this.autoDigestRefreshPromise;
+  }
+
+  // -------------------------------------------------------------------------
+  // ProAct Idle-Time Pre-Warming & Verified Cache (arXiv:2605.25971)
+  // -------------------------------------------------------------------------
+  getLastUserActivityMs() {
+    try {
+      const raw = this.getMeta("proact_last_user_activity_json", "null");
+      const parsed = JSON.parse(raw);
+      const ts = Number(parsed?.tsMs || 0);
+      return Number.isFinite(ts) && ts > 0 ? ts : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  recordUserActivity(nowMs = Date.now(), source = "interactive") {
+    const cleanTs = Number.isFinite(Number(nowMs)) && Number(nowMs) > 0 ? Math.floor(Number(nowMs)) : Date.now();
+    this.setMeta(
+      "proact_last_user_activity_json",
+      JSON.stringify({ tsMs: cleanTs, source: String(source || "interactive").slice(0, 48) }),
+      new Date(cleanTs).toISOString()
+    );
+    return cleanTs;
+  }
+
+  getPrewarmBriefRecord() {
+    try {
+      const parsed = JSON.parse(this.getMeta("proact_prewarm_brief_json", "null"));
+      if (!parsed || typeof parsed !== "object" || !parsed.brief) return null;
+      return {
+        brief: parsed.brief,
+        focusSlot: String(parsed.focusSlot || "all").trim() || "all",
+        packId: String(parsed.packId || "").trim(),
+        warmedAtMs: Number(parsed.warmedAtMs || 0),
+        source: String(parsed.source || "idle_prewarm"),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  getPrewarmedMorningBrief(focusSlot = "all", { packId = "", maxAgeMs = DEFAULT_PREWARM_POLICY.briefTtlMs, nowMs = Date.now() } = {}) {
+    const rec = this.getPrewarmBriefRecord();
+    if (!rec?.brief) return null;
+    const reqSlot = String(focusSlot || "all").trim().toLowerCase() || "all";
+    const cachedSlot = String(rec.focusSlot || "all").trim().toLowerCase() || "all";
+    if (reqSlot !== cachedSlot) return null;
+    const cleanPack = String(packId || "").trim();
+    if (cleanPack && rec.packId && cleanPack !== rec.packId) return null;
+    const ageMs = nowMs - Number(rec.warmedAtMs || 0);
+    if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > Math.max(30_000, Number(maxAgeMs) || DEFAULT_PREWARM_POLICY.briefTtlMs)) {
+      return null;
+    }
+    return {
+      ...rec,
+      ageMs,
+      prewarmed: true,
+    };
+  }
+
+  savePrewarmedMorningBrief({ brief, focusSlot = "all", packId = "", warmedAtMs = Date.now(), source = "idle_prewarm" } = {}) {
+    if (!brief || typeof brief !== "object") return null;
+    const cleanMs = Number.isFinite(Number(warmedAtMs)) && Number(warmedAtMs) > 0 ? Math.floor(Number(warmedAtMs)) : Date.now();
+    const record = {
+      brief,
+      focusSlot: String(focusSlot || "all").trim() || "all",
+      packId: String(packId || "").trim(),
+      warmedAtMs: cleanMs,
+      source: String(source || "idle_prewarm").slice(0, 48),
+    };
+    this.setMeta("proact_prewarm_brief_json", JSON.stringify(record), new Date(cleanMs).toISOString());
+    return record;
+  }
+
+  getPrewarmState(nowMs = Date.now()) {
+    let entries = [];
+    let stats = {};
+    try {
+      const parsedEntries = JSON.parse(this.getMeta("proact_prewarm_evidence_json", "[]"));
+      entries = normalizePrewarmCacheEntries(parsedEntries, nowMs);
+    } catch {
+      entries = [];
+    }
+    try {
+      const parsedStats = JSON.parse(this.getMeta("proact_prewarm_stats_json", "{}"));
+      stats = parsedStats && typeof parsedStats === "object" ? parsedStats : {};
+    } catch {
+      stats = {};
+    }
+    const entriesByKey = Object.fromEntries(entries.map((e) => [e.candidateKey, e]));
+    return {
+      entries,
+      entriesByKey,
+      stats: {
+        lastRunAtMs: Number(stats.lastRunAtMs || 0),
+        lastDecision: String(stats.lastDecision || "never"),
+        lastReason: String(stats.lastReason || ""),
+        budgetTier: String(stats.budgetTier || "nominal"),
+        warmedCount: Number(stats.warmedCount || 0),
+        cacheHits: Number(stats.cacheHits || 0),
+        cacheMisses: Number(stats.cacheMisses || 0),
+        budgetSkipped: Number(stats.budgetSkipped || 0),
+        lastAcquiredKeys: Array.isArray(stats.lastAcquiredKeys) ? stats.lastAcquiredKeys : [],
+      },
+    };
+  }
+
+  savePrewarmState({ entries = null, statsPatch = null } = {}, nowMs = Date.now()) {
+    const cur = this.getPrewarmState(nowMs);
+    const nowIso = new Date(nowMs).toISOString();
+    const nextEntries = entries !== null ? normalizePrewarmCacheEntries(entries, nowMs) : cur.entries;
+    const nextStats = statsPatch ? { ...cur.stats, ...statsPatch } : cur.stats;
+    if (entries !== null) {
+      this.setMeta("proact_prewarm_evidence_json", JSON.stringify(nextEntries), nowIso);
+    }
+    if (statsPatch) {
+      this.setMeta("proact_prewarm_stats_json", JSON.stringify(nextStats), nowIso);
+    }
+    return { entries: nextEntries, stats: nextStats };
+  }
+
+  recordPrewarmCacheHit(matchedKeys = [], source = "query", nowMs = Date.now()) {
+    const cur = this.getPrewarmState(nowMs);
+    const keySet = new Set((Array.isArray(matchedKeys) ? matchedKeys : []).map((k) => String(k || "")).filter(Boolean));
+    const isHit = keySet.size > 0;
+    const updatedEntries = isHit
+      ? cur.entries.map((e) =>
+          keySet.has(e.candidateKey)
+            ? { ...e, hitCount: Number(e.hitCount || 0) + 1, lastHitAtMs: nowMs }
+            : e
+        )
+      : null;
+    this.savePrewarmState(
+      {
+        entries: updatedEntries,
+        statsPatch: {
+          cacheHits: Number(cur.stats.cacheHits || 0) + (isHit ? 1 : 0),
+          cacheMisses: Number(cur.stats.cacheMisses || 0) + (isHit ? 0 : 1),
+          lastHitSource: String(source || "query").slice(0, 48),
+          lastHitAtMs: isHit ? nowMs : Number(cur.stats.lastHitAtMs || 0),
+        },
+      },
+      nowMs
+    );
+  }
+
+  invalidatePrewarmCaches({ clearBrief = true, clearEvidence = false } = {}, nowMs = Date.now()) {
+    const nowIso = new Date(nowMs).toISOString();
+    if (clearBrief) {
+      this.setMeta("proact_prewarm_brief_json", "null", nowIso);
+    }
+    if (clearEvidence) {
+      this.setMeta("proact_prewarm_evidence_json", "[]", nowIso);
+    }
+  }
+
+  selectPrewarmedEvidence({ queryText = "", topicScope = "", maxItems = 4, nowMs = Date.now() } = {}) {
+    const cur = this.getPrewarmState(nowMs);
+    const briefRec = this.getPrewarmBriefRecord();
+    return selectPrewarmedEvidenceForQuery({
+      entries: cur.entries,
+      briefCache: briefRec,
+      queryText,
+      topicScope,
+      maxItems,
+      nowMs,
+    });
+  }
+
+  async runWorkerIdlePrewarmPassAsync({ force = false, reason = "alarm_idle", nowMs = Date.now(), policy = {} } = {}) {
+    if (this.idlePrewarmInFlight && !force) return this.idlePrewarmInFlight;
+    const job = (async () => {
+      const quotaSummary = this.getQuotaSummary(nowMs);
+      const lastUserActivityMs = this.getLastUserActivityMs();
+      const cal = this.getProactiveCalibration();
+      const focusState = cal?.dndEnabled ? "dnd" : "idle";
+      const budget = computeIdlePrewarmBudget({
+        quotaSummary,
+        quotaToday: null,
+        lastUserActivityMs,
+        focusState,
+        nowMs,
+        force,
+        policy,
+      });
+
+      const curState = this.getPrewarmState(nowMs);
+      if (!budget.allowed) {
+        const statsPatch = {
+          lastRunAtMs: nowMs,
+          lastDecision: "skipped",
+          lastReason: budget.reason,
+          budgetTier: budget.tier,
+          budgetSkipped: Number(curState.stats.budgetSkipped || 0) + 1,
+        };
+        const saved = this.savePrewarmState({ statsPatch }, nowMs);
+        return {
+          ok: true,
+          skipped: budget.reason,
+          budget,
+          acquired: [],
+          stats: saved.stats,
+        };
+      }
+
+      const activePack = this.getActiveDomainPack("");
+      const vaultedTokens = await this.resolveVaultedTokensAsync({
+        packId: activePack.id,
+        slotDefs: activePack.workspaceSlots,
+        nowMs,
+      }).catch(() => ({}));
+      const hasVaultTokens = Object.keys(vaultedTokens || {}).length > 0;
+
+      let weakRadar = { topTopics: [], mistakes: [] };
+      try {
+        const rOut = await this.executeWorkerKbTool("get_weak_radar_and_clusters", {}, {});
+        weakRadar = {
+          topTopics: rOut?.toolResult?.recurringWeakTopics || [],
+          mistakes: rOut?.toolResult?.recentMistakes || [],
+        };
+      } catch {}
+
+      let scheduleDigest = null;
+      try {
+        const raw = this.getMeta("scheduleDigestJson", "");
+        if (raw) scheduleDigest = JSON.parse(raw);
+      } catch {}
+
+      const routines = this.listRoutines();
+      const followups = this.listFollowups({ status: "pending", limit: 25 });
+      let reminders = [];
+      try {
+        reminders = this.sql
+          .exec("SELECT id, thread_id AS threadId, fire_at_ms AS fireAtMs, message, status FROM reminders WHERE status = 'pending' LIMIT 25")
+          .toArray();
+      } catch {}
+      const telemetry = this.getStudyTelemetrySnapshot();
+      const intentions = this.getProspectiveIntentions();
+      const recentIngestedEvents = this.listRecentIngestedEvents({ limit: 15, maxAgeMs: 24 * 3_600_000 });
+
+      const candidates = extractPrewarmCandidates({
+        scheduleDigest,
+        routines,
+        followups,
+        reminders,
+        telemetry,
+        weakRadar,
+        intentions,
+        recentIngestedEvents,
+        hasVaultTokens,
+        nowMs,
+        policy,
+      });
+
+      const briefRec = this.getPrewarmBriefRecord();
+      const plan = planIdlePrewarmBatch({
+        candidates,
+        budget,
+        existingEvidenceByKey: curState.entriesByKey,
+        briefCache: briefRec,
+        nowMs,
+        policy,
+      });
+
+      const acquired = [];
+      const newEntries = [];
+
+      for (const item of plan.selected) {
+        if (item.action === "morning_brief") {
+          try {
+            if (hasVaultTokens && budget.allowRemoteFetch) {
+              const refRes = await this.refreshScheduleDigestFromVaultAsync({ force: true, packId: activePack.id });
+              if (refRes?.brief) {
+                acquired.push({
+                  candidateKey: item.candidateKey,
+                  kind: item.kind,
+                  action: item.action,
+                  remoteFetched: true,
+                  netValue: item.netValue,
+                });
+              }
+            } else {
+              const statuses = this.getWorkspaceVaultStatusesSync({ packId: activePack.id, slotDefs: activePack.workspaceSlots, nowMs });
+              const connectedSlotProfiles = Object.fromEntries(
+                statuses.map((s) => [s.slot, { email: s.email, displayName: s.displayName, connected: s.connected }])
+              );
+              const localBrief = await executeMorningBriefSync({
+                tokensMap: {},
+                focusSlot: "all",
+                weakTopics: weakRadar.topTopics || [],
+                recentMistakes: weakRadar.mistakes || [],
+                connectedSlotProfiles,
+                slotDefs: activePack.workspaceSlots,
+                pack: activePack,
+              });
+              this.savePrewarmedMorningBrief({
+                brief: localBrief,
+                focusSlot: "all",
+                packId: activePack.id,
+                warmedAtMs: nowMs,
+                source: "idle_prewarm_local",
+              });
+              acquired.push({
+                candidateKey: item.candidateKey,
+                kind: item.kind,
+                action: item.action,
+                remoteFetched: false,
+                netValue: item.netValue,
+              });
+            }
+          } catch {}
+          continue;
+        }
+
+        const snippets = [];
+        const sources = [];
+        try {
+          const kgCtx = this.kgStore.queryRelevantGraphContext({
+            query: item.queryText || item.title,
+            topicScope: item.topicKey || "",
+            limitEntities: 5,
+            limitEpisodes: 3,
+          });
+          if (kgCtx?.contextText) {
+            snippets.push(String(kgCtx.contextText).replace(/\s+/g, " ").trim().slice(0, 320));
+            sources.push("knowledge_graph");
+          }
+        } catch {}
+
+        try {
+          const kbOut = await this.executeWorkerKbTool(
+            "search_kb_hybrid",
+            { query: item.queryText || item.topicKey || item.title, topK: 3 },
+            { filterEnabled: true }
+          );
+          const kbHits = kbOut?.toolResult?.results || kbOut?.toolResult?.hits || kbOut?.results || [];
+          if (Array.isArray(kbHits) && kbHits.length > 0) {
+            for (const h of kbHits.slice(0, 2)) {
+              const title = String(h?.title || h?.relPath || h?.id || "KB Note").trim();
+              const text = String(h?.snippet || h?.excerpt || h?.text || "").replace(/\s+/g, " ").trim().slice(0, 240);
+              if (text || title) snippets.push(`${title}${text ? `: ${text}` : ""}`);
+              if (h?.relPath || title) sources.push(String(h?.relPath || title));
+            }
+          }
+        } catch {}
+
+        try {
+          const sc = this.studyChats.getCandidateChunksForSearch({
+            query: item.queryText || item.topicKey || item.title,
+            ftsLimit: 2,
+            fallbackLimit: 0,
+          });
+          const scChunks = Array.isArray(sc?.chunks) ? sc.chunks.slice(0, 2) : [];
+          for (const ch of scChunks) {
+            const snippet = String(ch?.text || ch?.content || "").replace(/\s+/g, " ").trim().slice(0, 200);
+            if (snippet) {
+              snippets.push(`Prior session: ${snippet}`);
+              sources.push(`study_chat:${ch?.threadId || ch?.id || "chunk"}`);
+            }
+          }
+        } catch {}
+
+        if (snippets.length > 0 || item.topicKey || item.title) {
+          const summary = snippets.length > 0
+            ? `${item.title} (${snippets.length} verified signals)`
+            : `${item.title} (queued candidate ready)`;
+          const entry = {
+            candidateKey: item.candidateKey,
+            kind: item.kind,
+            title: item.title,
+            topicKey: item.topicKey,
+            queryText: item.queryText,
+            summary,
+            snippets: snippets.slice(0, 4),
+            sources: Array.from(new Set(sources)).slice(0, 5),
+            verified: true,
+            verifiedAtMs: nowMs,
+            warmedAtMs: nowMs,
+            valueScore: item.valueScore,
+            netValue: item.netValue,
+            digest: sha256HexSync(`${item.candidateKey}|${summary}|${snippets.join("|")}`).slice(0, 24),
+          };
+          newEntries.push(entry);
+          acquired.push({
+            candidateKey: item.candidateKey,
+            kind: item.kind,
+            action: item.action,
+            netValue: item.netValue,
+            snippetCount: entry.snippets.length,
+          });
+        }
+      }
+
+      const mergedEntries = mergePrewarmCacheEntries(curState.entries, newEntries, nowMs);
+      const statsPatch = {
+        lastRunAtMs: nowMs,
+        lastDecision: acquired.length > 0 ? "acquired" : plan.reason,
+        lastReason: String(reason || plan.reason).slice(0, 48),
+        budgetTier: budget.tier,
+        warmedCount: Number(curState.stats.warmedCount || 0) + acquired.length,
+        lastAcquiredKeys: acquired.map((a) => a.candidateKey),
+      };
+      const saved = this.savePrewarmState({ entries: mergedEntries, statsPatch }, nowMs);
+      if (acquired.length > 0) {
+        this.broadcast({ type: "proactive_prewarm_updated", acquiredCount: acquired.length, reason });
+      }
+      return {
+        ok: true,
+        budget,
+        candidateCount: candidates.length,
+        selectedCount: plan.selected.length,
+        skippedFreshCount: plan.skippedFresh.length,
+        skippedOverBudgetCount: plan.skippedOverBudget.length,
+        acquired,
+        stats: saved.stats,
+      };
+    })().finally(() => {
+      this.idlePrewarmInFlight = null;
+    });
+    if (!force) this.idlePrewarmInFlight = job;
+    return job;
+  }
+
+  getPrewarmStatus(nowMs = Date.now()) {
+    const st = this.getPrewarmState(nowMs);
+    const briefRec = this.getPrewarmBriefRecord();
+    const quota = this.getQuotaSummary(nowMs);
+    const budget = computeIdlePrewarmBudget({
+      quotaSummary: quota,
+      quotaToday: null,
+      lastUserActivityMs: this.getLastUserActivityMs(),
+      focusState: this.getProactiveCalibration().dndEnabled ? "dnd" : "idle",
+      nowMs,
+    });
+    return {
+      budget,
+      stats: st.stats,
+      cachedEvidenceCount: st.entries.length,
+      cachedKeys: st.entries.map((e) => e.candidateKey),
+      briefCached: Boolean(briefRec?.brief && Number(briefRec?.warmedAtMs)),
+      briefWarmedAtMs: Number(briefRec?.warmedAtMs || 0),
+      briefAgeMs: briefRec?.warmedAtMs ? Math.max(0, nowMs - Number(briefRec.warmedAtMs)) : null,
+    };
   }
 
   async sanitizeWorkerInboundText(rawText, { sourceKind = "external", sourceName = "", maxChars = 12000, signal = null } = {}) {
@@ -4045,6 +4512,29 @@ export class WorkspaceDO {
     });
   }
 
+  getWakeGateStats() {
+    const rows = this.sql
+      .exec(
+        `SELECT
+          COUNT(*) AS total,
+          SUM(CASE WHEN triage_tier = ? THEN 1 ELSE 0 END) AS skipped_llm,
+          SUM(CASE WHEN triage_tier = 'tier1_flash_lite' THEN 1 ELSE 0 END) AS woken_llm
+         FROM ingested_events`,
+        ZERO_LLM_WAKE_GATE_TIER
+      )
+      .toArray();
+    const row = rows[0] || {};
+    const totalProcessed = Number(row.total || 0);
+    const llmSkipped = Number(row.skipped_llm || 0);
+    const llmWoken = Number(row.woken_llm || 0);
+    return {
+      totalProcessed,
+      llmSkipped,
+      llmWoken,
+      avoidanceRatePct: totalProcessed > 0 ? Math.round((llmSkipped / totalProcessed) * 100) : 0,
+    };
+  }
+
   listWebhookSources() {
     return this.sql
       .exec("SELECT id, label, subject, topic_tags_json, default_priority, target_routine_id, auto_triage, enabled, last_event_at_ms, event_count, created_at, updated_at FROM webhook_sources ORDER BY created_at DESC")
@@ -4282,20 +4772,55 @@ export class WorkspaceDO {
       "DELETE FROM ingested_events WHERE id NOT IN (SELECT id FROM ingested_events ORDER BY ingested_at_ms DESC LIMIT 1500)"
     );
 
-    let tier1Verdict = null;
+    let evRoutines = [];
     try {
-      const fetcher = typeof this.env.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
-      const keys = collectGeminiKeys(this.env);
-      tier1Verdict = await runTier1TriageWithCascade({
-        event: norm,
-        intentions,
-        keys,
-        cooldownTracker: this.triageCooldownTracker,
-        fetchImpl: fetcher,
-        nowMs,
+      evRoutines = this.sql.exec("SELECT id, event_source_json FROM routines WHERE enabled = 1 AND schedule_kind = 'event'").toArray();
+    } catch {}
+
+    let kgAnchors = null;
+    try {
+      kgAnchors = this.kgStore.queryRelevantGraphContext({
+        query: `${norm.subject || ""} ${norm.title || ""} ${(norm.topicTags || []).join(" ")}`.trim(),
+        topicScope: norm.subject || "",
+        limitEntities: 10,
+        limitEpisodes: 4,
       });
-    } catch {
-      tier1Verdict = null;
+    } catch {}
+
+    const signalAtom = encodeEventSignalAtom(norm, { nowMs });
+    const wakeGate = evaluateZeroLlmWakeGate({
+      event: norm,
+      signalAtom,
+      diffStatus,
+      intentions,
+      eventRoutines: evRoutines,
+      telemetry,
+      kgAnchors,
+      recentDecisions,
+      calibration,
+      targetRoutineId,
+      autoTriage,
+      nowMs,
+    });
+
+    let tier1Verdict = null;
+    if (wakeGate.wakeLlm) {
+      try {
+        const fetcher = typeof this.env.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
+        const keys = collectGeminiKeys(this.env);
+        tier1Verdict = await runTier1TriageWithCascade({
+          event: norm,
+          intentions,
+          keys,
+          cooldownTracker: this.triageCooldownTracker,
+          fetchImpl: fetcher,
+          nowMs,
+        });
+      } catch {
+        tier1Verdict = null;
+      }
+    } else {
+      tier1Verdict = buildZeroLlmGateVerdict(wakeGate, norm);
     }
 
     const evalRes = evaluateIngestedEventCandidate({
@@ -4325,7 +4850,6 @@ export class WorkspaceDO {
 
     try {
       if (evalRes.posdp.decision !== "ABSTAIN") {
-        const evRoutines = this.sql.exec("SELECT id, event_source_json FROM routines WHERE enabled = 1 AND schedule_kind = 'event'").toArray();
         const srcKind = String(norm.sourceKind || "").toLowerCase();
         for (const er of evRoutines) {
           if (resolvedRoutineId && er.id === resolvedRoutineId && shouldAutoTriage) continue;
@@ -4350,21 +4874,23 @@ export class WorkspaceDO {
       }
     } catch {}
 
-    try {
-      const kgUp = extractGraphUpdatesFromIngestedEvent({
-        event: norm,
-        tier1Entities: tier1Verdict?.entities || [],
-        nowMs,
-      });
-      const kgRes = this.kgStore.upsertGraphUpdates({ ...kgUp, nowMs });
-      if (kgRes.quarantinedAdded > 0) {
-        this.addNotification({
-          kind: "memory_quarantine",
-          title: `Knowledge Graph Quarantine · ${kgRes.quarantinedAdded} episode`,
-          body: `External ${norm.sourceKind} episode quarantined pending review before permanent memory projection.`,
+    if (!tier1Verdict?.skipKgProjection) {
+      try {
+        const kgUp = extractGraphUpdatesFromIngestedEvent({
+          event: norm,
+          tier1Entities: tier1Verdict?.entities || [],
+          nowMs,
         });
-      }
-    } catch {}
+        const kgRes = this.kgStore.upsertGraphUpdates({ ...kgUp, nowMs });
+        if (kgRes.quarantinedAdded > 0) {
+          this.addNotification({
+            kind: "memory_quarantine",
+            title: `Knowledge Graph Quarantine · ${kgRes.quarantinedAdded} episode`,
+            body: `External ${norm.sourceKind} episode quarantined pending review before permanent memory projection.`,
+          });
+        }
+      } catch {}
+    }
 
     this.sql.exec(
       `UPDATE ingested_events SET
@@ -4403,6 +4929,8 @@ export class WorkspaceDO {
         triageVerdict: tier1Verdict?.verdict || "",
         targetRole: delivered.routineRun?.targetRole || resolvedTargetRole,
         diffStatus,
+        gateReason: wakeGate.gateReason,
+        wakeDecision: wakeGate.gateDecision,
         createdAt: nowIso,
         createdAtMs: nowMs,
       },
@@ -4424,6 +4952,13 @@ export class WorkspaceDO {
       event: norm,
       decision: evalRes.posdp.decision,
       tier1Verdict,
+      wakeGate: {
+        wakeLlm: wakeGate.wakeLlm,
+        gateDecision: wakeGate.gateDecision,
+        gateReason: wakeGate.gateReason,
+        signalAtom: wakeGate.signalAtom,
+        matchedAnchors: wakeGate.matchedAnchors,
+      },
       diffStatus,
       posdp: evalRes.posdp,
       outboxItem: delivered.outboxItem,
@@ -4855,6 +5390,20 @@ export class WorkspaceDO {
         enrichedPrompt += `\n\n### Unified Cross-Session Knowledge Graph\n${kgCtx.contextText}`;
       }
     } catch {}
+    try {
+      const prewarmSel = this.selectPrewarmedEvidence({
+        queryText: `${r.title || ""} ${r.goal_prompt || ""}`,
+        topicScope: r.topic_scope || "",
+        maxItems: 4,
+        nowMs,
+      });
+      if (prewarmSel?.summaryText) {
+        enrichedPrompt += `\n\n### Pre-Warmed & Verified Evidence (ProAct)\n${prewarmSel.summaryText}`;
+        this.recordPrewarmCacheHit(prewarmSel.matchedKeys || [], `routine:${r.id}`, nowMs);
+      } else {
+        this.recordPrewarmCacheHit([], `routine:${r.id}`, nowMs);
+      }
+    } catch {}
 
     this.createRoutineRunEntry({
       runId: routineRunId,
@@ -5010,6 +5559,7 @@ export class WorkspaceDO {
         telemetrySyncedAtMs: this.getStudyTelemetrySnapshot().syncedAtMs,
         recentIngestedCount: this.listRecentIngestedEvents({ limit: 25 }).length,
         knowledgeGraphStats: this.kgStore.listGraphSnapshot({ limit: 1 }).stats,
+        prewarm: this.getPrewarmStatus(),
       },
       ingestion: {
         cursors: this.listIngestionCursors(),
@@ -5875,9 +6425,11 @@ export class WorkspaceDO {
       lastDueCheckMs: this.lastDueCheckMs,
       lastIngestMs: this.lastIngestMs,
       lastConsolidateMs: this.lastConsolidateMs,
+      lastPrewarmMs: this.lastPrewarmMs,
       dueCheckIntervalMs: 15_000,
       ingestIntervalMs: Math.max(30_000, Number(this.env?.INGEST_POLL_INTERVAL_MS) || DEFAULT_INGEST_POLL_INTERVAL_MS),
       consolidateIntervalMs: 300_000,
+      prewarmIntervalMs: Math.max(30_000, Number(this.env?.PREWARM_INTERVAL_MS) || DEFAULT_PREWARM_POLICY.prewarmIntervalMs),
     });
 
     if (plan.runDueTimers) {
@@ -5930,6 +6482,11 @@ export class WorkspaceDO {
         }
         this.kgStore.pruneOldRecords();
       } catch {}
+    }
+
+    if (plan.runIdlePrewarm) {
+      this.lastPrewarmMs = now;
+      await this.runWorkerIdlePrewarmPassAsync({ reason: "alarm_idle", nowMs: now }).catch(() => {});
     }
 
     await this.embedPendingStudyChatChunks({ limit: 4 }).catch(() => {});
@@ -7781,6 +8338,11 @@ export class WorkspaceDO {
     const primaryModel = String(body.primaryModel || body.model || DEFAULT_PRIMARY_TEXT_MODEL).slice(0, 80);
     const reqLevel = String(body.thinkingLevel || "HIGH").slice(0, 24);
     const cleanThreadId = String(threadId || body.threadId || "").slice(0, 80);
+    if (!body.isAutonomous && !routineId && triggerSource === "manual") {
+      try {
+        this.recordUserActivity(nowMs, "worker_job");
+      } catch {}
+    }
     const maxRounds = clampMaxRunSteps(body.maxRounds ?? (body.isAutonomous || routineId ? 16 : 12));
     const sliceRounds = clampSliceRounds(body.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS);
     const sandboxMode = body.isAutonomous || routineId ? "cloud_vm" : normalizeSandboxMode(body.sandboxMode);
@@ -10859,6 +11421,7 @@ export class WorkspaceDO {
 
       if (isWorkspaceTool(fc.name)) {
         const enclaveTokens = this.resolveEnclaveWorkspaceTokens(toolCtx.workspaceTokens || {});
+        const packId = toolCtx.activePack?.id || "";
         const exec = await executeWorkspaceTool({
           toolName: fc.name,
           args: finalArgs,
@@ -10869,6 +11432,16 @@ export class WorkspaceDO {
           pack: toolCtx.activePack || null,
           confirmed: Boolean(decisionOverride?.approved && isWorkspaceWriteTool(fc.name)),
           signal,
+          getCachedMorningBrief: (slotArg, opts) =>
+            this.getPrewarmedMorningBrief(slotArg, { packId: opts?.packId || packId }),
+          onMorningBriefSynced: (brief, opts) => {
+            this.savePrewarmedMorningBrief({
+              brief,
+              focusSlot: opts?.focusSlot || "all",
+              packId: opts?.packId || packId,
+              source: "worker_ws_tool",
+            });
+          },
           getWeakRadar: async () => {
             const rOut = await this.executeWorkerKbTool("get_weak_radar_and_clusters", {}, toolCtx);
             return {
@@ -10877,6 +11450,12 @@ export class WorkspaceDO {
             };
           },
         });
+        if (fc.name === "ws_morning_brief_sync" && exec?.toolResult && !exec.toolResult.error) {
+          this.recordPrewarmCacheHit(
+            exec.toolResult.prewarmed ? ["morning_brief:digest"] : [],
+            exec.toolResult.prewarmed ? "worker_ws_tool" : "worker_ws_tool_miss"
+          );
+        }
         if (exec?.toolResult?.authExpired && exec?.toolResult?.slot) {
           await this.markVaultedSlotExpiredAsync({
             packId: toolCtx.activePack?.id || "",
@@ -13473,6 +14052,15 @@ export class WorkspaceDO {
         const kgCtx = this.kgStore.queryRelevantGraphContext({ query: promptText.slice(0, 300), topicScope, limitEntities: 8, limitEpisodes: 5 });
         knowledgeGraphContext = kgCtx?.contextText || "";
       } catch {}
+      try {
+        const pw = this.selectPrewarmedEvidence({ queryText: promptText.slice(0, 300), topicScope, maxItems: 4 });
+        if (pw?.summaryText) {
+          knowledgeGraphContext = [knowledgeGraphContext, `### ProAct Pre-Warmed & Verified Evidence\n${pw.summaryText}`]
+            .filter(Boolean)
+            .join("\n\n");
+          this.recordPrewarmCacheHit(pw.matchedKeys || [], "worker_synth_job");
+        }
+      } catch {}
       systemInstruction = [
         `You are the ${activePack.persona?.coordinatorRoleLabel || "Chief-of-Staff Project Coordinator"} for a ${activePack.name || "curated knowledge"} workspace.`,
         "Synthesize worker outputs into one structured executive brief with prioritized next actions.",
@@ -13501,6 +14089,15 @@ export class WorkspaceDO {
       try {
         const kgCtx = this.kgStore.queryRelevantGraphContext({ query: lastUserText || topicScope, topicScope, limitEntities: 6, limitEpisodes: 5 });
         knowledgeGraphContext = kgCtx?.contextText || "";
+      } catch {}
+      try {
+        const pw = this.selectPrewarmedEvidence({ queryText: lastUserText || topicScope, topicScope, maxItems: 4 });
+        if (pw?.summaryText) {
+          knowledgeGraphContext = [knowledgeGraphContext, `### ProAct Pre-Warmed & Verified Evidence\n${pw.summaryText}`]
+            .filter(Boolean)
+            .join("\n\n");
+          this.recordPrewarmCacheHit(pw.matchedKeys || [], "worker_chat_job");
+        }
       } catch {}
       const conflicts = initialSources.length
         ? detectCrossSourceContradictions(initialSources, lastUserText, { ignoreQueryFilter: !lastUserText, maxConflicts: 4 })
@@ -13789,7 +14386,12 @@ export class WorkspaceDO {
       }
     } catch {}
 
-    await this.refreshScheduleDigestFromVaultAsync().catch(() => null);
+    const warmCronBrief = this.getPrewarmedMorningBrief("all");
+    if (!warmCronBrief?.brief) {
+      await this.refreshScheduleDigestFromVaultAsync().catch(() => null);
+    } else {
+      this.recordPrewarmCacheHit(["morning_brief:digest"], "cron_daily_brief");
+    }
     let scheduleDigestSummary = "";
     try {
       const sdResp = await callB2Vault(this.env, this.getTenantB2Key("workspace/schedule_digest.json"), { method: "GET" });
@@ -13804,6 +14406,14 @@ export class WorkspaceDO {
       const metaDigest = this.getMeta("scheduleDigestJson", "");
       if (metaDigest) scheduleDigestSummary = metaDigest.slice(0, 2400);
     }
+    let prewarmEvidenceBlock = "";
+    try {
+      const pwSel = this.selectPrewarmedEvidence({ queryText: `morning brief schedule ${today}`, maxItems: 5 });
+      if (pwSel?.summaryText) {
+        prewarmEvidenceBlock = pwSel.summaryText;
+        this.recordPrewarmCacheHit(pwSel.matchedKeys || [], "cron_daily_brief");
+      }
+    } catch {}
 
     const pagesBase = String(this.env.PAGES_ORIGIN || DEFAULT_PAGES_ORIGIN).replace(/\/+$/, "");
     const fetcher = typeof this.env.__FETCH_PAGES === "function" ? this.env.__FETCH_PAGES : fetch;
@@ -13820,6 +14430,7 @@ export class WorkspaceDO {
       tracksSummary ? `\n### Recent [TRACK] Mistake Logs\n${tracksSummary}` : "",
       notesSummary ? `\n### Custom Notes\n${notesSummary}` : "",
       scheduleDigestSummary ? `\n### Study Schedule Digest (Google Calendar & Tasks)\n${scheduleDigestSummary}` : "",
+      prewarmEvidenceBlock ? `\n### Pre-Warmed & Verified Evidence (ProAct)\n${prewarmEvidenceBlock}` : "",
       hotCoreExcerpt ? `\n### Hot Core Study Context\n${hotCoreExcerpt}` : "",
     ].filter(Boolean).join("\n");
 
@@ -15981,6 +16592,23 @@ export class WorkspaceDO {
       });
     }
 
+    if (pathname === "/api/edge/proactive/prewarm" && request.method === "GET") {
+      return jsonRes({ ok: true, prewarm: this.getPrewarmStatus() });
+    }
+
+    if (pathname === "/api/edge/proactive/prewarm" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const out = await this.runWorkerIdlePrewarmPassAsync({
+        force: body?.force === true,
+        reason: String(body?.reason || "api_prewarm").slice(0, 48),
+        nowMs: Number.isFinite(Number(body?.nowMs)) ? Number(body.nowMs) : Date.now(),
+      });
+      return jsonRes({
+        ...out,
+        prewarm: this.getPrewarmStatus(),
+      });
+    }
+
     if (pathname === "/api/edge/ingest/status" && request.method === "GET") {
       const telemetry = this.getStudyTelemetrySnapshot();
       return jsonRes({
@@ -15988,6 +16616,7 @@ export class WorkspaceDO {
         cursors: this.listIngestionCursors(),
         webhookSources: this.listWebhookSources(),
         recentEvents: this.listRecentIngestedEvents({ limit: 25 }),
+        wakeGateStats: this.getWakeGateStats(),
         telemetrySummary: {
           syncedAtMs: telemetry.syncedAtMs,
           dueCards: telemetry.dueCards,
@@ -16163,6 +16792,9 @@ export class WorkspaceDO {
           duplicate: Boolean(out.duplicate),
           eventId: out.event.id,
           decision: out.decision,
+          triageTier: out.tier1Verdict?.triageTier || "",
+          wakeGated: Boolean(out.tier1Verdict?.wakeGated),
+          gateReason: out.wakeGate?.gateReason || "",
           tier1Verdict: out.tier1Verdict,
           diffStatus: out.diffStatus,
           outboxId: out.outboxItem?.id || "",
@@ -16708,6 +17340,32 @@ export class WorkspaceDO {
       const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
       const reqPackId = request.headers.get("x-domain-pack-id") || body?.domainPackId || url.searchParams.get("domainPackId") || "";
       const activePack = this.getActiveDomainPack(reqPackId);
+      const focusSlot = String(url.searchParams.get("slot") || body?.focusSlot || "all");
+      const forceRefresh =
+        url.searchParams.get("refresh") === "1" ||
+        url.searchParams.get("refresh") === "true" ||
+        url.searchParams.get("force") === "1" ||
+        url.searchParams.get("force") === "true" ||
+        body?.refresh === true ||
+        body?.force === true ||
+        body?.syncDigest === true;
+      const transientTokens = extractTransientWorkspaceTokens(request);
+      const hasTransientOverride = Object.keys(transientTokens || {}).length > 0;
+      if (!forceRefresh && !hasTransientOverride) {
+        const cached = this.getPrewarmedMorningBrief(focusSlot, { packId: activePack?.id || "" });
+        if (cached?.brief) {
+          this.recordPrewarmCacheHit(["morning_brief:digest"], "worker_morning_brief_route");
+          return jsonRes({
+            ok: true,
+            runtime: "worker",
+            brief: cached.brief,
+            prewarmed: true,
+            warmedAt: cached.warmedAtMs ? new Date(cached.warmedAtMs).toISOString() : undefined,
+            ageMs: cached.ageMs,
+            workspaceVault: this.getWorkspaceVaultStatusesSync({ packId: activePack?.id }),
+          });
+        }
+      }
       const tokenHandles = await this.resolveMergedWorkspaceTokens(request, activePack);
       const tokensMap = this.resolveEnclaveWorkspaceTokens(tokenHandles);
       let weakTopics = [];
@@ -16723,7 +17381,7 @@ export class WorkspaceDO {
       );
       const brief = await executeMorningBriefSync({
         tokensMap,
-        focusSlot: String(url.searchParams.get("slot") || body?.focusSlot || "all"),
+        focusSlot,
         weakTopics,
         recentMistakes,
         connectedSlotProfiles: { ...vaultProfileMap, ...(body?.connectedSlotProfiles || {}) },
@@ -16738,8 +17396,22 @@ export class WorkspaceDO {
             reason: brief?.slotSummaries?.[expSlot]?.error || "Google Workspace access token expired (401)",
           }).catch(() => {});
         }
+      } else if (!hasTransientOverride) {
+        this.savePrewarmedMorningBrief({
+          brief,
+          focusSlot,
+          packId: activePack?.id || "",
+          source: "worker_live_route",
+        });
+        this.recordPrewarmCacheHit([], "worker_morning_brief_miss");
       }
-      return jsonRes({ ok: true, runtime: "worker", brief, workspaceVault: this.getWorkspaceVaultStatusesSync({ packId: activePack?.id }) });
+      return jsonRes({
+        ok: true,
+        runtime: "worker",
+        brief,
+        prewarmed: false,
+        workspaceVault: this.getWorkspaceVaultStatusesSync({ packId: activePack?.id }),
+      });
     }
 
     if ((pathname === "/api/edge/web/extract" || pathname === "/api/browser/run") && request.method === "POST") {

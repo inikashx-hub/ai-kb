@@ -1,12 +1,16 @@
 import {
   appState,
   DATA,
+  DEFAULT_PROJECT_INST,
+  HOME_BRIEF_EXPANDED_KEY,
   getActiveDomainPack,
+  safeSet,
   tutorThreadAbortMap,
 } from "../core/state.js";
-import { domEl, resolveSiteUrl } from "../core/helpers.js";
+import { copyText, domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
 import {
   appendTurnPairToThread,
+  getActiveThreadNodes,
   makeThreadUid,
   parseArtifactsFromResponse,
   parseSlashCommand,
@@ -30,8 +34,11 @@ import {
   renderTutorRoutingPopover,
   resolveBackgroundJobEndpointBase,
   saveCustomArtifacts,
+  saveProjectInstructions,
+  saveProjectMemory,
   saveProjectThreads,
 } from "./tutor-storage.js";
+import { renderMorningBriefCard } from "./google-workspace.js";
 import {
   getTutorThreadsState,
   initCodingWorkbenchBindings,
@@ -532,10 +539,120 @@ export function initTutorBindings(): void {
     renderTutorSplitPane();
   });
 
+  const closeActionsMenu = () => {
+    appState.tutorActionsMoreOpen = false;
+    domEl("tutorActionsMoreMenu")?.classList.add("hidden");
+    domEl("tutorActionsMoreBtn")?.setAttribute("aria-expanded", "false");
+  };
+
   domEl("tutorActionsMoreBtn")?.addEventListener("click", (e: Event) => {
     e.stopPropagation();
     appState.tutorActionsMoreOpen = !appState.tutorActionsMoreOpen;
     domEl("tutorActionsMoreMenu")?.classList.toggle("hidden", !appState.tutorActionsMoreOpen);
+    domEl("tutorActionsMoreBtn")?.setAttribute("aria-expanded", String(appState.tutorActionsMoreOpen));
+  });
+  document.addEventListener("click", (e: any) => {
+    const wrap = domEl("tutorActionsMoreWrap");
+    if (appState.tutorActionsMoreOpen && wrap && !wrap.contains(e.target)) {
+      closeActionsMenu();
+    }
+  });
+
+  domEl("tutorBriefBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    appState.homeBriefExpanded = !appState.homeBriefExpanded;
+    safeSet(HOME_BRIEF_EXPANDED_KEY, appState.homeBriefExpanded ? "1" : "0");
+    renderMorningBriefCard("home");
+    domEl("homeBriefStrip")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+  domEl("tutorPinThreadBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    const { threads, activeId } = getTutorThreadsState();
+    const active = threads.find((t: any) => t.id === activeId);
+    if (!active) return;
+    active.pinned = !active.pinned;
+    saveProjectThreads(threads, active.id);
+    renderTutorAll();
+  });
+  domEl("tutorOrganizeThreadBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    domEl("tutorChatOrganizeBox")?.classList.toggle("hidden");
+  });
+  domEl("tutorRemindBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    appState.tutorRemindOpen = !appState.tutorRemindOpen;
+    renderTutorRemindPopover();
+  });
+  domEl("tutorShareBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    appState.tutorShareOpen = !appState.tutorShareOpen;
+    renderTutorSharePopover();
+  });
+  domEl("tutorToggleSideBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    appState.tutorSideOpen = !appState.tutorSideOpen;
+    domEl("tutorSideDrawer")?.classList.toggle("hidden", !appState.tutorSideOpen);
+  });
+  domEl("tutorForkThreadBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    const { threads, activeId } = getTutorThreadsState();
+    const active = threads.find((t: any) => t.id === activeId);
+    if (!active) return;
+    const forkId = makeThreadUid("fork");
+    const clonedNodes = getActiveThreadNodes(active).map((n: any) => ({ ...n }));
+    threads.push({
+      ...active,
+      id: forkId,
+      role: "worker",
+      isCoordinator: false,
+      title: `${active.title || "Thread"} (Fork)`,
+      nodes: clonedNodes,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    saveProjectThreads(threads, forkId);
+    renderTutorAll();
+  });
+  domEl("tutorResolveBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    const { threads, activeId } = getTutorThreadsState();
+    const active = threads.find((t: any) => t.id === activeId);
+    if (!active || active.isCoordinator || active.role === "coordinator") return;
+    active.resolved = !active.resolved;
+    saveProjectThreads(threads, active.id);
+    renderTutorAll();
+  });
+  const triggerSynthesize = () => {
+    closeActionsMenu();
+    const { threads } = getTutorThreadsState();
+    const coord = threads.find((t: any) => t.role === "coordinator" || t.isCoordinator) || threads[0];
+    if (!coord) return;
+    saveProjectThreads(threads, coord.id);
+    renderTutorAll();
+    const workers = threads.filter((t: any) => t.id !== coord.id && getActiveThreadNodes(t).length > 0);
+    const summaryPrompt = workers.length
+      ? `Synthesize key takeaways and action drills from my ${workers.length} worker thread(s): ${workers.map((w: any) => w.title).join(", ")}.`
+      : "Synthesize my active study notes and recent mistakes into a concise revision brief.";
+    void executeThreadTurn(coord.id, { prompt: summaryPrompt });
+  };
+  domEl("tutorSynthesizeBtn")?.addEventListener("click", triggerSynthesize);
+  domEl("tutorSlashSynthBtn")?.addEventListener("click", triggerSynthesize);
+  domEl("tutorExportThreadBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    const { threads, activeId } = getTutorThreadsState();
+    const active = threads.find((t: any) => t.id === activeId) || threads[0];
+    if (!active) return;
+    const md = [
+      `# ${active.title || active.id}`,
+      "",
+      ...getActiveThreadNodes(active).map((n: any) => `### ${n.role === "user" ? "You" : "AI Tutor"}\n\n${n.text || ""}\n`),
+    ].join("\n");
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${String(active.title || "thread").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   });
 
   ["Preview", "Source", "Runner", "Code"].forEach(label => {
@@ -553,11 +670,112 @@ export function initTutorBindings(): void {
       renderTutorAll();
     }
   });
-
-  domEl("tutorOpenBatchBtn")?.addEventListener("click", () => {
-    appState.tutorBatchOpen = true;
-    domEl("tutorBatchPanel")?.classList.remove("hidden");
+  domEl("tutorRemoveWorkerBtn")?.addEventListener("click", () => {
+    const { threads, activeId } = getTutorThreadsState();
+    const active = threads.find((t: any) => t.id === activeId);
+    if (!active || active.isCoordinator || active.role === "coordinator") return;
+    const next = threads.filter((t: any) => t.id !== active.id);
+    const coord = next.find((t: any) => t.role === "coordinator" || t.isCoordinator) || next[0];
+    saveProjectThreads(next, coord?.id || "");
+    renderTutorAll();
   });
+
+  domEl("tutorOverviewFilter")?.addEventListener("click", (e: any) => {
+    const btn = e.target?.closest?.("button[data-filter]");
+    if (!btn?.dataset?.filter) return;
+    appState.tutorOverviewFilter = btn.dataset.filter;
+    domEl("tutorOverviewFilter")?.querySelectorAll("button[data-filter]").forEach((b: any) => {
+      const active = b.dataset.filter === appState.tutorOverviewFilter;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", String(active));
+    });
+    renderTutorSidebar();
+  });
+
+  domEl("tutorSidebarOpenLibBtn")?.addEventListener("click", () => {
+    appState.tutorLibraryOpen = true;
+    renderTutorLibraryHub();
+  });
+
+  domEl("tutorToggleMemBtn")?.addEventListener("click", () => {
+    const wrap = domEl("tutorMemEditorWrap");
+    const ta = domEl("tutorMemTextarea") as HTMLTextAreaElement | null;
+    if (!wrap) return;
+    const willOpen = wrap.classList.contains("hidden");
+    wrap.classList.toggle("hidden", !willOpen);
+    domEl("tutorToggleMemBtn")?.setAttribute("aria-expanded", String(willOpen));
+    if (willOpen && ta) ta.value = loadProjectMemory();
+  });
+  domEl("tutorSaveMemBtn")?.addEventListener("click", () => {
+    const ta = domEl("tutorMemTextarea") as HTMLTextAreaElement | null;
+    saveProjectMemory(ta?.value || "");
+    domEl("tutorMemEditorWrap")?.classList.add("hidden");
+    domEl("tutorToggleMemBtn")?.setAttribute("aria-expanded", "false");
+    renderTutorSidebar();
+  });
+  domEl("tutorClearMemBtn")?.addEventListener("click", () => {
+    const ta = domEl("tutorMemTextarea") as HTMLTextAreaElement | null;
+    if (ta) ta.value = "";
+    saveProjectMemory("");
+    renderTutorSidebar();
+  });
+
+  domEl("tutorToggleInstBtn")?.addEventListener("click", () => {
+    const wrap = domEl("tutorInstEditorWrap");
+    const ta = domEl("tutorInstTextarea") as HTMLTextAreaElement | null;
+    if (!wrap) return;
+    const willOpen = wrap.classList.contains("hidden");
+    wrap.classList.toggle("hidden", !willOpen);
+    if (willOpen && ta) ta.value = loadProjectInstructions();
+  });
+  domEl("tutorSaveInstBtn")?.addEventListener("click", () => {
+    const ta = domEl("tutorInstTextarea") as HTMLTextAreaElement | null;
+    saveProjectInstructions(ta?.value || "");
+    domEl("tutorInstEditorWrap")?.classList.add("hidden");
+    renderTutorSidebar();
+  });
+  domEl("tutorResetInstBtn")?.addEventListener("click", () => {
+    saveProjectInstructions("");
+    const ta = domEl("tutorInstTextarea") as HTMLTextAreaElement | null;
+    if (ta) ta.value = DEFAULT_PROJECT_INST;
+    renderTutorSidebar();
+  });
+
+  domEl("tutorExportJsonBtn")?.addEventListener("click", () => {
+    const backup = {
+      exportedAt: new Date().toISOString(),
+      threads: loadProjectThreads(),
+      memory: loadProjectMemory(),
+      instructions: loadProjectInstructions(),
+      artifacts: loadCustomArtifacts(),
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `ai-kb-workspace-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    setBannerNotice("tutorBackupNotice", "Workspace JSON exported.", "ok");
+  });
+  domEl("tutorImportJsonBtn")?.addEventListener("click", () => {
+    (domEl("tutorImportJsonInput") as HTMLInputElement | null)?.click();
+  });
+  domEl("tutorImportJsonInput")?.addEventListener("change", async (e: any) => {
+    const file = e.target?.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (Array.isArray(parsed?.threads)) saveProjectThreads(parsed.threads);
+      if (typeof parsed?.memory === "string") saveProjectMemory(parsed.memory);
+      if (typeof parsed?.instructions === "string") saveProjectInstructions(parsed.instructions);
+      if (Array.isArray(parsed?.artifacts)) saveCustomArtifacts(parsed.artifacts);
+      renderTutorAll();
+      setBannerNotice("tutorBackupNotice", "Workspace JSON imported.", "ok");
+    } catch {
+      setBannerNotice("tutorBackupNotice", "Invalid workspace JSON file.", "err");
+    }
+  });
+
   domEl("tutorCloseBatchBtn")?.addEventListener("click", () => {
     appState.tutorBatchOpen = false;
     domEl("tutorBatchPanel")?.classList.add("hidden");
@@ -571,8 +789,25 @@ export function initTutorBindings(): void {
     domEl("tutorSideDrawer")?.classList.add("hidden");
   });
   domEl("tutorSlashDispatchBtn")?.addEventListener("click", () => {
-    appState.tutorBatchOpen = true;
-    domEl("tutorBatchPanel")?.classList.remove("hidden");
+    appState.tutorBatchOpen = !appState.tutorBatchOpen;
+    domEl("tutorBatchPanel")?.classList.toggle("hidden", !appState.tutorBatchOpen);
+  });
+  domEl("tutorSlashWebBtn")?.addEventListener("click", () => {
+    if (inputBox) {
+      inputBox.value = inputBox.value.startsWith("/web ") ? inputBox.value : `/web ${inputBox.value}`.trimEnd() + " ";
+      inputBox.focus();
+    }
+  });
+  domEl("tutorCopyPromptBtn")?.addEventListener("click", () => {
+    const promptVal = String(inputBox?.value || "").trim() || "Summarize my weak study areas and give me 3 practice drills.";
+    const grounded = [
+      `Instructions:\n${loadProjectInstructions()}`,
+      loadProjectMemory() ? `Memory:\n${loadProjectMemory()}` : "",
+      `Question:\n${promptVal}`,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    void copyText(grounded, domEl("tutorCopyPromptBtn"));
   });
 
   const scopeSel = domEl("tutorTopicScope") as HTMLSelectElement | null;

@@ -71,8 +71,8 @@ export declare function buildHttpFallbackApprovalRequest({ approvalId, callId, a
         toolName: string;
         rawToolName: string;
         args: {
-            allowHttpFallback: boolean;
             url?: undefined;
+            allowHttpFallback: boolean;
         } | {
             url: string;
             allowHttpFallback: boolean;

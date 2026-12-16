@@ -20,7 +20,6 @@
     <div class="topbar-inner">
       <div class="brand">
         <span class="brand-mark" id="brandMarkTitle">AI KB · SBI PO 2027</span>
-        <span class="brand-sub" id="subInfo"></span>
       </div>
 
       <nav class="mode-nav" aria-label="Workspace navigation">
@@ -35,9 +34,6 @@
       </nav>
 
       <div class="topbar-cta">
-        <span class="offline-flag hidden" id="pwaOfflineFlag">Offline</span>
-        <button type="button" class="batch-btn hidden" id="pwaInstallBtn" title="Install app for offline study &amp; push alerts">Install</button>
-        <button type="button" class="batch-btn" id="topbarAuthBtn" aria-expanded="false" aria-controls="authWorkspaceModal">Sign In</button>
         <button type="button" class="primary-btn" id="quickStudioBtn">Daily Practice</button>
       </div>
     </div>
@@ -56,8 +52,12 @@
           <div class="domain-pack-popover hidden" id="domainPackPopover" role="menu" aria-label="Switch active Domain Pack"></div>
         </div>
         <div class="domain-pack-bar-actions">
+          <span class="brand-sub" id="subInfo"></span>
           <span class="meta domain-pack-tagline" id="domainPackActiveTagline">Banking Exam Prep · 5 Subject Slots · Prelims &amp; Mains Depth</span>
+          <span class="offline-flag hidden" id="pwaOfflineFlag">Offline</span>
+          <button type="button" class="batch-btn hidden" id="pwaInstallBtn" title="Install app for offline study &amp; push alerts">Install</button>
           <button type="button" class="batch-btn" id="openDomainPackBuilderBtn">Manage Packs</button>
+          <button type="button" class="batch-btn" id="topbarAuthBtn" aria-expanded="false" aria-controls="authWorkspaceModal">Sign In</button>
         </div>
       </div>
       <div class="quick hidden" id="quickBar"></div>
@@ -764,26 +764,6 @@
         </div>
       </div>
 
-      <section id="tutorMorningBriefPanel" class="tutor-edge-popover hidden" role="region" aria-label="Morning Brief and Study Triage">
-        <div class="tutor-routing-head">
-          <div>
-            <strong>Morning Brief &amp; Study Triage</strong>
-            <div class="meta tabular" id="tutorBriefSubtitle">Connect Google Workspace accounts in Sign In for live Calendar, Gmail &amp; Tasks triage.</div>
-          </div>
-          <div class="btns">
-            <button type="button" class="batch-btn" id="tutorBriefAccountsBtn">Workspace Accounts</button>
-            <button type="button" class="batch-btn" id="tutorBriefRefreshBtn">Refresh Brief</button>
-            <button type="button" class="batch-btn" id="tutorBriefCloseBtn">Done</button>
-          </div>
-        </div>
-        <div id="tutorBriefBody"></div>
-        <div class="btns" style="margin-top:10px;" id="tutorBriefActions">
-          <button type="button" class="primary-btn" id="tutorBriefPracticeBtn">Start Practice Worker</button>
-          <button type="button" class="good-btn" id="tutorBriefAddTaskBtn">Add to Google Tasks</button>
-          <button type="button" class="batch-btn" id="tutorBriefScheduleBtn">Schedule Study Block</button>
-        </div>
-      </section>
-
       <div class="tutor-mobile-tabs segmented" id="tutorMobileTabs" role="tablist" aria-label="Project workspace panes">
         <button type="button" class="seg-btn active" data-pane="chat" role="tab" aria-selected="true">Chat</button>
         <button type="button" class="seg-btn" data-pane="knowledge" role="tab" aria-selected="false">Overview &amp; Files</button>
@@ -799,7 +779,6 @@
               <div class="btns">
                 <span class="meta-tag tabular" id="tutorThreadCount">1</span>
                 <button type="button" class="batch-btn hidden" id="tutorReduceWorkerBtn" title="Remove 1 worker thread (Undo available)">&minus; Reduce</button>
-                <button type="button" class="batch-btn" id="tutorOpenBatchBtn" aria-expanded="false">+ Parallel</button>
               </div>
             </div>
             <div class="segmented tutor-overview-filter" id="tutorOverviewFilter" role="tablist" aria-label="Filter threads by status">
@@ -1118,25 +1097,6 @@
       </div>
 
       <div id="tasksQuotaBanner" class="card duet-quota-bar hidden" aria-live="polite"></div>
-
-      <div id="tasksMorningBriefBlock" class="tasks-brief-card card">
-        <div class="tutor-panel-head" style="margin-bottom:8px;">
-          <div>
-            <strong>Morning Brief &amp; Study Triage</strong>
-            <div class="meta tabular" id="tasksBriefSubtitle">Connect Google Workspace accounts in Sign In for live Calendar, Gmail &amp; Tasks triage.</div>
-          </div>
-          <div class="btns">
-            <button type="button" class="batch-btn" id="tasksBriefAccountsBtn">Workspace Accounts</button>
-            <button type="button" class="batch-btn" id="tasksBriefRefreshBtn">Refresh Brief</button>
-          </div>
-        </div>
-        <div id="tasksBriefBody"></div>
-        <div class="btns" style="margin-top:10px;" id="tasksBriefActions">
-          <button type="button" class="primary-btn" id="tasksBriefPracticeBtn">Start Practice Worker</button>
-          <button type="button" class="good-btn" id="tasksBriefAddTaskBtn">Add to Google Tasks</button>
-          <button type="button" class="batch-btn" id="tasksBriefScheduleBtn">Schedule Study Block</button>
-        </div>
-      </div>
 
       <div id="tasksApprovalBlock">
         <div class="section-title">Pending Tool &amp; Worker Approvals</div>
@@ -2822,9 +2782,9 @@
 
   <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Primary mobile navigation">
     <button type="button" class="mobile-nav-btn active" data-mode="home">Home</button>
-    <button type="button" class="mobile-nav-btn" data-mode="make" id="mobileNavMakeBtn">Make</button>
     <button type="button" class="mobile-nav-btn" data-mode="packs">Packs</button>
     <button type="button" class="mobile-nav-btn" data-mode="studio">Studio</button>
+    <button type="button" class="mobile-nav-btn" data-mode="make" id="mobileNavMakeBtn">Make</button>
     <button type="button" class="mobile-nav-btn" id="mobileNavMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="navMoreMenu">More &#9662;</button>
   </nav>
 

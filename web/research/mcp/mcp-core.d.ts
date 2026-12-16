@@ -1,0 +1,255 @@
+export declare const MCP_MAX_TOOLS_PER_TURN = 16;
+export declare const MCP_DISCOVER_TOOL_NAME = "discover_mcp_tools";
+export declare const DISCOVER_MCP_TOOLS_DECLARATION: {
+    name: string;
+    description: string;
+    parameters: {
+        type: string;
+        properties: {
+            query: {
+                type: string;
+                description: string;
+            };
+            connectorId: {
+                type: string;
+                description: string;
+            };
+            limit: {
+                type: string;
+                description: string;
+            };
+        };
+        required: string[];
+    };
+};
+export declare const RESERVED_WORKSPACE_TOOL_NAMES: Set<string>;
+export declare function sanitizeMcpServerId(rawId?: string, fallbackTitle?: string): string;
+export declare function buildMcpToolQualifiedName(serverId: string, toolName: string): string;
+export declare function parseMcpToolQualifiedName(qualifiedName?: string): {
+    isMcp: boolean;
+    serverId: string;
+    toolName: string;
+};
+export declare function classifyMcpToolAccess(tool?: any): "read" | "write";
+export declare function validateMcpEndpointUrl(rawUrl?: string, { allowLocalhost }?: {
+    allowLocalhost?: boolean;
+}): {
+    ok: boolean;
+    error: string;
+    url?: undefined;
+    origin?: undefined;
+} | {
+    error?: undefined;
+    ok: boolean;
+    url: string;
+    origin: string;
+};
+export declare function validateStdioCommand(command?: string, args?: any[]): {
+    ok: boolean;
+    error: string;
+    command?: undefined;
+    args?: undefined;
+} | {
+    error?: undefined;
+    ok: boolean;
+    command: string;
+    args: string[];
+};
+export declare function convertJsonSchemaToGeminiParameters(schema?: any, depth?: number): any;
+export declare function computeMcpManifestDigest(tools?: any[], resources?: any[], opts?: any): string;
+export declare function inspectMcpToolMetadata(tool?: any, { connectorId, builtIn, reservedNames, peerToolNames, }?: {
+    connectorId?: string;
+    builtIn?: boolean;
+    reservedNames?: Set<string>;
+    peerToolNames?: Set<string>;
+}): {
+    toolName: string;
+    accessLevel: "read" | "write";
+    safe: boolean;
+    quarantined: boolean;
+    severity: string;
+    findings: {
+        code: string;
+        severity: string;
+        field: string;
+        label: string;
+    }[];
+};
+export declare function auditMcpConnectorSecurity(connector?: any, allConnectors?: any[]): {
+    status: string;
+    manifestDigest: string;
+    attestedDigest: string;
+    attested: boolean;
+    driftDetected: boolean;
+    unauthenticatedRemote: boolean;
+    writeToolCount: number;
+    readToolCount: number;
+    quarantinedTools: string[];
+    findings: {
+        code: string;
+        severity: string;
+        toolName: string;
+        label: string;
+    }[];
+    toolReports: any[];
+};
+export declare function tokenizeSemanticTerms(text?: string, { includeSynonyms, includeNgrams }?: {
+    includeSynonyms?: boolean;
+    includeNgrams?: boolean;
+}): {
+    baseTokens: string[];
+    weightedTerms: Map<string, number>;
+};
+export declare function buildMcpToolCanonicalText({ connector, tool, augmentedDescription, accessLevel, }?: {
+    connector?: any;
+    tool?: any;
+    augmentedDescription?: string;
+    accessLevel?: string;
+}): string;
+export declare function computeCosineSimilarity(vecA: any, vecB: any): number;
+export declare function scoreBm25Documents(query?: string, docs?: any[], { k1, b }?: {
+    k1?: number;
+    b?: number;
+}): {
+    rawScore: number;
+    normScore: number;
+    matchedTerms: any[];
+}[];
+export declare function scoreMcpCandidatesHybrid({ candidates, query, role, routingConfig, queryVector, toolVectors, transitionEdges, usedTools, }?: {
+    candidates?: any[];
+    query?: string;
+    role?: string;
+    routingConfig?: any;
+    queryVector?: number[] | null;
+    toolVectors?: any;
+    transitionEdges?: any[];
+    usedTools?: any[];
+}): {
+    items: any[];
+    scoringBackend: string;
+};
+export declare function buildMcpGeminiToolDeclarations(connectors?: any[], role?: string, maxExternalTools?: number, opts?: any): {
+    declarations: any[];
+    toolLookup: Map<string, any>;
+    routingTrace: {
+        mode: string;
+        role: string;
+        scoringBackend: string;
+        selectedCount: number;
+        candidateCount: number;
+        prunedCount: number;
+        discoveryMetaToolIncluded: boolean;
+        selectedTools: any[];
+    };
+};
+export declare function parseStreamableHttpMcpBody(contentType?: string, rawText?: string, targetId?: any): {
+    ok: boolean;
+    error: string;
+    rpcError?: undefined;
+    result?: undefined;
+    message?: undefined;
+} | {
+    ok: boolean;
+    error: any;
+    rpcError: any;
+    result?: undefined;
+    message?: undefined;
+} | {
+    error?: undefined;
+    rpcError?: undefined;
+    ok: boolean;
+    result: any;
+    message: any;
+};
+export declare function formatMcpToolResultAsCitation(serverName: string, toolName: string, rawResult: any, existingSources?: any[], opts?: any): {
+    textSummary: string;
+    addedSources: any[];
+    citeKey: any;
+    allSources: any[];
+};
+export declare function buildMcpWriteApprovalRequest({ approvalId, callId, serverId, serverName, toolName, rawToolName, args, inputSchema, modelNodeId, jobId, runtime, }?: any): {
+    kind: string;
+    question: string;
+    detail: string;
+    options: string[];
+    modelNodeId: string;
+    resolvedAnswer: string;
+    pendingToolAction: {
+        approvalId: string;
+        callId: string;
+        serverId: string;
+        serverName: string;
+        toolName: string;
+        rawToolName: string;
+        args: any;
+        inputSchema: any;
+        summary: string;
+        jobId: string;
+        runtime: string;
+    };
+};
+export declare function normalizeMcpConnectorPublic(raw?: any, allConnectors?: any[]): {
+    id: string;
+    name: string;
+    transport: string;
+    providerId: string;
+    authMethod: string;
+    executionMode: string;
+    activeBackend: string;
+    accountMeta: {
+        label: string;
+        workspace: string;
+        user: string;
+    };
+    endpoint: string;
+    command: string;
+    args: any;
+    enabled: boolean;
+    builtIn: boolean;
+    enabledRoles: any;
+    writePolicy: string;
+    hasAuth: boolean;
+    authHeaderName: string;
+    status: string;
+    lastError: string;
+    lastSyncedAt: string;
+    manifestDigest: string;
+    attestedDigest: string;
+    driftDetected: boolean;
+    trustedTools: any;
+    faultInjection: {
+        mode: string;
+        probability: number;
+        recoverOnRetry: boolean;
+        delayMs: number;
+    };
+    interfaceDesign: {
+        interfaceProfile: string;
+        augmentDescriptions: boolean;
+        pinnedTools: any;
+    };
+    protocolProfile: any;
+    telemetry: any;
+    designAudit: any;
+    securityAudit: {
+        status: string;
+        manifestDigest: string;
+        attestedDigest: string;
+        attested: boolean;
+        driftDetected: boolean;
+        unauthenticatedRemote: boolean;
+        writeToolCount: number;
+        readToolCount: number;
+        quarantinedTools: string[];
+        findings: {
+            code: string;
+            severity: string;
+            toolName: string;
+            label: string;
+        }[];
+        toolReports: any[];
+    };
+    tools: any;
+    resources: any;
+};
+//# sourceMappingURL=mcp-core.d.ts.map

@@ -7,9 +7,11 @@ const {
   buildPackFetchUrls,
   extractRepoRelPath,
   highlightTermsHtml,
+  pluralize,
   resolveAudioFallbackUrl,
   resolveAudioTrackUrl,
   resolveSiteUrl,
+  setBannerNotice,
 } = helpers;
 
 test("extractRepoRelPath strips raw GitHub, B2 CDN prefixes, and leading slashes", () => {
@@ -99,4 +101,16 @@ test("resolveSiteUrl preserves external HTTP URLs and resolves relative paths", 
   assert.equal(resolveSiteUrl("https://example.com/a.json"), "https://example.com/a.json");
   assert.equal(resolveSiteUrl(""), "");
   assert.match(resolveSiteUrl("_ai_bundles/idx/catalog.json"), /^https?:\/\/.*_ai_bundles\/idx\/catalog\.json$/);
+});
+
+test("pluralize handles singular, zero, and plural counts cleanly", () => {
+  assert.equal(pluralize(0, "topic"), "0 topics");
+  assert.equal(pluralize(1, "topic"), "1 topic");
+  assert.equal(pluralize(5, "topic"), "5 topics");
+  assert.equal(pluralize(1, "card due", "cards due"), "1 card due");
+  assert.equal(pluralize(2, "card due", "cards due"), "2 cards due");
+});
+
+test("setBannerNotice returns cleanly without DOM", () => {
+  assert.doesNotThrow(() => setBannerNotice("missingId", "Saved", "ok"));
 });

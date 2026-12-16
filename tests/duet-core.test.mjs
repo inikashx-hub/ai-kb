@@ -51,6 +51,13 @@ import {
   verifyPasskeyAssertionResponse,
   verifyPasskeyRegistrationResponse,
   verifySignedSessionToken,
+  DEFAULT_PREWARM_POLICY,
+  computeIdlePrewarmBudget,
+  extractPrewarmCandidates,
+  scorePrewarmCandidate,
+  planIdlePrewarmBatch,
+  mergePrewarmCacheEntries,
+  selectPrewarmedEvidenceForQuery,
 } from '../web/lib/duet-core.mjs';
 
 function encodeCborSimple(val) {
@@ -692,5 +699,132 @@ test('duet-core: getPackRoutineRoles returns domain-neutral roles for non-SBI pa
   assert.equal(ob.artifacts[0].version, 2);
   assert.match(ob.artifacts[0].content, /Market Deck/);
 });
+
+test('ProAct: computeIdlePrewarmBudget enforces idle gap, DND, and quota tiers', () => {
+  const now = 1_750_000_000_000;
+  const activeSkip = computeIdlePrewarmBudget({
+    lastUserActivityMs: now - 30_000,
+    quotaSummary: { status: 'ok', peakRatio: 0.1 },
+    nowMs: now,
+  });
+  assert.equal(activeSkip.allowed, false);
+  assert.equal(activeSkip.reason, 'user_active');
+
+  const dndSkip = computeIdlePrewarmBudget({
+    lastUserActivityMs: now - 600_000,
+    focusState: 'dnd',
+    quotaSummary: { status: 'ok', peakRatio: 0.1 },
+    nowMs: now,
+  });
+  assert.equal(dndSkip.allowed, false);
+  assert.equal(dndSkip.reason, 'focus_dnd');
+
+  const quotaExhausted = computeIdlePrewarmBudget({
+    lastUserActivityMs: now - 600_000,
+    quotaSummary: { status: 'exhausted', peakRatio: 1.0 },
+    nowMs: now,
+  });
+  assert.equal(quotaExhausted.allowed, false);
+  assert.equal(quotaExhausted.reason, 'quota_exhausted');
+
+  const throttled = computeIdlePrewarmBudget({
+    lastUserActivityMs: now - 600_000,
+    quotaSummary: { status: 'throttled', peakRatio: 0.86 },
+    nowMs: now,
+  });
+  assert.equal(throttled.allowed, true);
+  assert.equal(throttled.tier, 'throttled');
+  assert.equal(throttled.maxAcquireCount, 1);
+  assert.equal(throttled.allowRemoteFetch, false);
+
+  const nominal = computeIdlePrewarmBudget({
+    lastUserActivityMs: now - 600_000,
+    quotaSummary: { status: 'ok', peakRatio: 0.15 },
+    nowMs: now,
+  });
+  assert.equal(nominal.allowed, true);
+  assert.equal(nominal.tier, 'nominal');
+  assert.equal(nominal.maxAcquireCount, DEFAULT_PREWARM_POLICY.nominalMaxAcquire);
+  assert.equal(nominal.allowRemoteFetch, true);
+});
+
+test('ProAct: candidate scoring, budget planning, freshness dedup, and query evidence selection', () => {
+  const now = 1_750_000_000_000;
+  const candidates = extractPrewarmCandidates({
+    scheduleDigest: {
+      upcomingEvents: [
+        {
+          id: 'evt-1',
+          summary: 'Mock Interview & Monetary Policy Review',
+          slot: 'ga',
+          start: new Date(now + 45 * 60_000).toISOString(),
+        },
+      ],
+      dueTasks: [{ id: 't-1', title: 'Revise Data Interpretation ratios', slot: 'maths' }],
+      examAlerts: [{ subject: 'Monetary Policy Repo Circular', slot: 'ga' }],
+    },
+    weakRadar: {
+      topTopics: [{ topic: 'Data Interpretation', subject: 'Quant', count: 5 }],
+    },
+    hasVaultTokens: false,
+    nowMs: now,
+  });
+  assert.ok(candidates.some(c => c.kind === 'morning_brief'));
+  assert.ok(candidates.some(c => c.topicKey.toLowerCase() === 'data interpretation'));
+
+  const calEvt = candidates.find(c => c.kind === 'calendar_block' || c.kind === 'calendar_event');
+  assert.ok(calEvt, 'Expected upcoming calendar block candidate');
+  const scoredCal = scorePrewarmCandidate(calEvt, { nowMs: now });
+  assert.ok(scoredCal.valueScore > 0.5 && scoredCal.netValue > 0.4);
+
+  const nominalBudget = computeIdlePrewarmBudget({
+    lastUserActivityMs: now - 600_000,
+    quotaSummary: { status: 'ok', peakRatio: 0.1 },
+    nowMs: now,
+  });
+  const plan1 = planIdlePrewarmBatch({ candidates, budget: nominalBudget, nowMs: now });
+  assert.equal(plan1.selected.length, nominalBudget.maxAcquireCount);
+  assert.ok(plan1.selected.some(s => s.kind === 'morning_brief'));
+
+  // Freshly warmed entries must be skipped on the next pass
+  const warmedEntries = mergePrewarmCacheEntries(
+    [],
+    plan1.selected
+      .filter(s => s.action === 'topic_evidence')
+      .map(s => ({
+        candidateKey: s.candidateKey,
+        kind: s.kind,
+        title: s.title,
+        topicKey: s.topicKey,
+        queryText: s.queryText,
+        summary: `${s.title} verified`,
+        snippets: ['RBI MPC kept repo rate anchor in KG + KB Pack 2.'],
+        sources: ['knowledge_graph'],
+        verified: true,
+        warmedAtMs: now,
+        verifiedAtMs: now,
+      })),
+    now
+  );
+  const plan2 = planIdlePrewarmBatch({
+    candidates,
+    budget: nominalBudget,
+    existingEvidenceByKey: Object.fromEntries(warmedEntries.map(e => [e.candidateKey, e])),
+    briefCache: { warmedAtMs: now, brief: { summary: 'Ready' } },
+    nowMs: now + 60_000,
+  });
+  assert.ok(plan2.skippedFresh.length >= 2);
+
+  // Query-time evidence lookup selects relevant warmed entries + warm brief
+  const sel = selectPrewarmedEvidenceForQuery({
+    entries: warmedEntries,
+    briefCache: { warmedAtMs: now, brief: { summaryLine: '3 events today', highlights: ['Monetary Policy Review'] } },
+    queryText: 'Help me prepare for Monetary Policy interview',
+    nowMs: now + 120_000,
+  });
+  assert.ok(sel.matchedKeys.length >= 1);
+  assert.match(sel.summaryText, /RBI MPC|Monetary Policy/i);
+});
+
 
 

@@ -4,7 +4,7 @@ import {
   getActiveDomainPack,
   safeSet,
 } from "../core/state.js";
-import { copyText, domEl, resolveSiteUrl } from "../core/helpers.js";
+import { copyText, domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
 import {
   MAKE_DELIVERABLE_CATEGORIES,
   MAKE_FORMAT_STARTERS,
@@ -70,18 +70,7 @@ let makeShareToken = "";
 let makeAbortController: AbortController | null = null;
 
 function setMakeNotice(msg: string, tone = "info"): void {
-  const el = domEl("makeGlobalNotice");
-  if (!el) return;
-  const clean = String(msg || "").trim();
-  if (!clean) {
-    el.textContent = "";
-    el.classList.add("hidden");
-    return;
-  }
-  el.textContent = clean;
-  el.classList.remove("hidden", "err-txt", "ok-txt");
-  if (tone === "err") el.classList.add("err-txt");
-  else if (tone === "ok") el.classList.add("ok-txt");
+  setBannerNotice("makeGlobalNotice", msg, tone);
 }
 
 function getAllDeliverablesCatalog(): any {

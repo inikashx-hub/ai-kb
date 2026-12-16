@@ -10,7 +10,7 @@ import {
   safeSet,
   todayIso,
 } from "../core/state.js";
-import { copyText, domEl } from "../core/helpers.js";
+import { copyText, domEl, pluralize } from "../core/helpers.js";
 import {
   computeDeckStats,
   escapeHtml,
@@ -68,7 +68,7 @@ export function renderSubInfo(): void {
   const topics = Array.isArray(DATA.topics) ? DATA.topics.length : 0;
   const packs = Array.isArray(DATA.packs) ? DATA.packs.length : 0;
   const stats = computeDeckStats(getCombinedFlashcardDeck(), loadSm2Progress(), todayIso());
-  el.textContent = `${topics} topics · ${packs} packs · ${stats.due} cards due`;
+  el.textContent = `${pluralize(topics, "topic")} · ${pluralize(packs, "pack")} · ${pluralize(stats.due, "card due", "cards due")}`;
 }
 
 export function renderStudioStats(): void {

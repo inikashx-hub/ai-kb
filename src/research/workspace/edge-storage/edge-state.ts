@@ -5,6 +5,7 @@
 
 import {
   DEFAULT_OUTBOX_LIMIT,
+  DEFAULT_PREWARM_POLICY,
   DEFAULT_QUOTA_POLICY,
   LOCAL_NODE_DEFAULT_LEASE_MS,
   buildApprovalPushPayload,
@@ -15,9 +16,11 @@ import {
   encryptWebPushPayload,
   evaluateLocalNodeLease,
   generateVapidKeyPair,
+  mergePrewarmCacheEntries,
   normalizeAllowedConnectors,
   normalizeFollowupItem,
   normalizeOutboxItem,
+  normalizePrewarmCacheEntries,
   normalizeQuotaLog,
   normalizeRoutineEventSource,
   normalizeRoutineRecord,
@@ -25,6 +28,7 @@ import {
   randomTokenBase64Url,
   recordQuotaEventToLog,
   resolveRoutineTargetRole,
+  selectPrewarmedEvidenceForQuery,
   summarizeQuotaUsage,
   verifyPushActionToken,
 } from '../duet-core.js';
@@ -179,6 +183,191 @@ export function createEdgeStateCore({
     setMeta('revision', String(next), nowIso);
     setMeta('updatedAt', nowIso, nowIso);
     return next;
+  };
+
+  let lastUserActivityMemMs = 0;
+  let lastUserActivityPersistMs = 0;
+
+  const getLastUserActivityMs = () => {
+    if (lastUserActivityMemMs > 0) return lastUserActivityMemMs;
+    const stored = Number(getMeta('lastUserActivityMs', '0')) || 0;
+    if (stored > 0) lastUserActivityMemMs = stored;
+    return lastUserActivityMemMs;
+  };
+
+  const recordUserActivity = (nowMs = Date.now(), _source = 'interactive') => {
+    const ts = Math.max(0, Math.trunc(Number(nowMs) || Date.now()));
+    if (ts > lastUserActivityMemMs) {
+      lastUserActivityMemMs = ts;
+    }
+    if (ts - lastUserActivityPersistMs >= 5_000) {
+      lastUserActivityPersistMs = ts;
+      try {
+        setMeta('lastUserActivityMs', String(lastUserActivityMemMs), new Date(ts).toISOString());
+      } catch {}
+    }
+    return lastUserActivityMemMs;
+  };
+
+  const getPrewarmBriefRecord = () => {
+    try {
+      const raw = getMeta('prewarmedMorningBriefJson', '');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const getPrewarmedMorningBrief = (
+    focusSlot = 'all',
+    { maxAgeMs = DEFAULT_PREWARM_POLICY.briefCacheTtlMs, nowMs = Date.now(), packId = '' }: any = {}
+  ) => {
+    const rec = getPrewarmBriefRecord();
+    if (!rec?.brief || !Number(rec.warmedAtMs)) return null;
+    const cleanFocus = String(focusSlot || 'all').trim().toLowerCase() || 'all';
+    const recFocus = String(rec.focusSlot || 'all').trim().toLowerCase() || 'all';
+    if (recFocus !== 'all' && recFocus !== cleanFocus) return null;
+    if (cleanFocus !== 'all' && recFocus !== cleanFocus) return null;
+    if (packId && rec.packId && String(rec.packId) !== String(packId)) return null;
+    const ageMs = Math.max(0, Number(nowMs) - Number(rec.warmedAtMs));
+    if (ageMs > Math.max(1000, Number(maxAgeMs) || DEFAULT_PREWARM_POLICY.briefCacheTtlMs)) {
+      return null;
+    }
+    return {
+      brief: rec.brief,
+      warmedAtMs: Number(rec.warmedAtMs),
+      ageMs,
+      prewarmed: true,
+      source: String(rec.source || 'idle_prewarm'),
+      packId: String(rec.packId || ''),
+      focusSlot: recFocus,
+      verified: rec.verified !== false,
+    };
+  };
+
+  const savePrewarmedMorningBrief = ({
+    brief,
+    focusSlot = 'all',
+    packId = '',
+    warmedAtMs = Date.now(),
+    source = 'idle_prewarm',
+  }: any = {}) => {
+    if (!brief || typeof brief !== 'object') return null;
+    const ts = Math.trunc(Number(warmedAtMs) || Date.now());
+    const record = {
+      focusSlot: String(focusSlot || 'all').trim().toLowerCase() || 'all',
+      packId: String(packId || '').trim(),
+      warmedAtMs: ts,
+      source: String(source || 'idle_prewarm').slice(0, 48),
+      verified: true,
+      brief,
+    };
+    setMeta('prewarmedMorningBriefJson', JSON.stringify(record), new Date(ts).toISOString());
+    return record;
+  };
+
+  const getPrewarmState = (nowMs = Date.now()) => {
+    let raw: any = {};
+    try {
+      raw = JSON.parse(getMeta('prewarmEvidenceStateJson', '{}') || '{}') || {};
+    } catch {
+      raw = {};
+    }
+    const entries = normalizePrewarmCacheEntries(
+      Array.isArray(raw.entries) ? raw.entries : [],
+      nowMs,
+      DEFAULT_PREWARM_POLICY.maxCacheEntries,
+      DEFAULT_PREWARM_POLICY.evidenceTtlMs
+    );
+    const hits = Number(raw?.stats?.cacheHits ?? raw?.stats?.hits ?? 0);
+    const misses = Number(raw?.stats?.cacheMisses ?? raw?.stats?.misses ?? 0);
+    return {
+      entries,
+      entriesByKey: Object.fromEntries(entries.map(e => [e.candidateKey, e])),
+      stats: {
+        lastRunAtMs: Number(raw?.stats?.lastRunAtMs || 0),
+        lastDecision: String(raw?.stats?.lastDecision || 'idle'),
+        lastReason: String(raw?.stats?.lastReason || ''),
+        budgetTier: String(raw?.stats?.budgetTier || 'nominal'),
+        warmedCount: Number(raw?.stats?.warmedCount || 0),
+        lastAcquiredKeys: Array.isArray(raw?.stats?.lastAcquiredKeys) ? raw.stats.lastAcquiredKeys : [],
+        hits,
+        cacheHits: hits,
+        misses,
+        cacheMisses: misses,
+        briefHits: Number(raw?.stats?.briefHits || 0),
+        briefMisses: Number(raw?.stats?.briefMisses || 0),
+        budgetSkipped: Number(raw?.stats?.budgetSkipped || 0),
+      },
+    };
+  };
+
+  const savePrewarmState = (
+    { entries, statsPatch }: { entries?: any[]; statsPatch?: Record<string, any> } = {},
+    nowMs = Date.now()
+  ) => {
+    const cur = getPrewarmState(nowMs);
+    const nextEntries = Array.isArray(entries)
+      ? mergePrewarmCacheEntries([], entries, nowMs, DEFAULT_PREWARM_POLICY.maxCacheEntries, DEFAULT_PREWARM_POLICY.evidenceTtlMs)
+      : cur.entries;
+    const nextState = {
+      entries: nextEntries,
+      stats: {
+        ...cur.stats,
+        ...(statsPatch || {}),
+      },
+    };
+    setMeta('prewarmEvidenceStateJson', JSON.stringify(nextState), new Date(nowMs).toISOString());
+    return nextState;
+  };
+
+  const recordPrewarmCacheHit = (matchedKeys: string[] = [], kind = 'query', nowMs = Date.now()) => {
+    const cur = getPrewarmState(nowMs);
+    const keySet = new Set((Array.isArray(matchedKeys) ? matchedKeys : []).map(k => String(k || '')).filter(Boolean));
+    const s = { ...cur.stats };
+    if (kind === 'morning_brief') {
+      s.briefHits = Number(s.briefHits || 0) + 1;
+      s.hits = Number(s.hits || 0) + 1;
+      s.cacheHits = Number(s.cacheHits || 0) + 1;
+    } else if (kind === 'morning_brief_miss') {
+      s.briefMisses = Number(s.briefMisses || 0) + 1;
+      s.misses = Number(s.misses || 0) + 1;
+      s.cacheMisses = Number(s.cacheMisses || 0) + 1;
+    } else if (keySet.size > 0) {
+      s.hits = Number(s.hits || 0) + 1;
+      s.cacheHits = Number(s.cacheHits || 0) + 1;
+    } else {
+      s.misses = Number(s.misses || 0) + 1;
+      s.cacheMisses = Number(s.cacheMisses || 0) + 1;
+    }
+    const updatedEntries = keySet.size > 0
+      ? cur.entries.map(e =>
+          keySet.has(e.candidateKey)
+            ? { ...e, hitCount: Number(e.hitCount || 0) + 1, lastHitAtMs: nowMs }
+            : e
+        )
+      : cur.entries;
+    return savePrewarmState({ entries: updatedEntries, statsPatch: s }, nowMs);
+  };
+
+  const invalidatePrewarmCaches = (_reason = 'mutation', nowMs = Date.now()) => {
+    const nowIso = new Date(nowMs).toISOString();
+    setMeta('prewarmedMorningBriefJson', '', nowIso);
+  };
+
+  const selectPrewarmedEvidence = ({ queryText = '', topicScope = '', nowMs = Date.now(), maxItems = 3 }: any = {}) => {
+    const st = getPrewarmState(nowMs);
+    const briefRec = getPrewarmBriefRecord();
+    return selectPrewarmedEvidenceForQuery({
+      queryText,
+      topicScope,
+      cacheEntries: st.entries,
+      briefCache: briefRec,
+      nowMs,
+      maxItems,
+    });
   };
 
   const resolveQuotaPolicy = () => {
@@ -966,6 +1155,7 @@ export function createEdgeStateCore({
     if (up.updatedSlots.length > 0) {
       const nowIso = new Date(nowMs).toISOString();
       await saveWorkspaceVaultAsync(up.vault, nowIso);
+      invalidatePrewarmCaches('vault_tokens_upserted', nowMs);
       bumpRevision(nowIso);
       const statuses = emitWorkspaceVaultBroadcast(pack.id);
       return { ok: true, updatedSlots: up.updatedSlots, packId: pack.id, statuses };
@@ -995,6 +1185,7 @@ export function createEdgeStateCore({
     if (res.changed) {
       const nowIso = new Date(nowMs).toISOString();
       await saveWorkspaceVaultAsync(res.vault, nowIso);
+      invalidatePrewarmCaches('vault_slot_expired', nowMs);
       bumpRevision(nowIso);
       emitWorkspaceVaultBroadcast(pack.id);
     }
@@ -1024,6 +1215,7 @@ export function createEdgeStateCore({
     if (rem.removed) {
       const nowIso = new Date(nowMs).toISOString();
       await saveWorkspaceVaultAsync(rem.vault, nowIso);
+      invalidatePrewarmCaches('vault_slot_deleted', nowMs);
       bumpRevision(nowIso);
     }
     const statuses = emitWorkspaceVaultBroadcast(pack.id);
@@ -1413,6 +1605,13 @@ export function createEdgeStateCore({
         nowIso,
       });
       const saved = await saveScheduleDigestPayload(digest, nowIso);
+      savePrewarmedMorningBrief({
+        brief,
+        focusSlot: 'all',
+        packId: pack.id,
+        warmedAtMs: nowMs,
+        source: 'digest_sync',
+      });
       return { ok: true, refreshed: true, updatedAt: saved.updatedAt, brief, digest: saved };
     })().finally(() => {
       autoDigestRefreshPromise = null;
@@ -2092,5 +2291,15 @@ export function createEdgeStateCore({
     recordLocalNodeHeartbeat,
     buildRoutineScheduleEnrichment,
     computeNextRoutineRunMs,
+    getLastUserActivityMs,
+    recordUserActivity,
+    getPrewarmBriefRecord,
+    getPrewarmedMorningBrief,
+    savePrewarmedMorningBrief,
+    getPrewarmState,
+    savePrewarmState,
+    recordPrewarmCacheHit,
+    invalidatePrewarmCaches,
+    selectPrewarmedEvidence,
   };
 }

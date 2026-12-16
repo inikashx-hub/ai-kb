@@ -98,6 +98,15 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
     domEl(id)?.classList.toggle("hidden", k !== m);
   }
 
+  if (typeof window !== "undefined" && typeof history !== "undefined") {
+    const targetHash = m === "home" ? "" : `#${m}`;
+    if (window.location.hash !== targetHash) {
+      try {
+        history.replaceState(null, "", targetHash || `${window.location.pathname}${window.location.search}`);
+      } catch {}
+    }
+  }
+
   domEl("navMoreMenu")?.classList.add("hidden");
   domEl("navMoreBtn")?.setAttribute("aria-expanded", "false");
   syncContextBackButtons();

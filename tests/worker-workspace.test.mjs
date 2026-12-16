@@ -2896,6 +2896,44 @@ test("Worker DO parity: append-only routine_runs, specialist targetRole, knowled
   ).json();
   assert.equal(kgCons.ok, true);
 
+  // 3b. Zero-LLM Wake Gate skips Tier-1 Flash-Lite on noisy/unanchored webhook & reports wakeGateStats
+  const callsBeforeNoise = seenGeminiCalls.length;
+  const noiseIngRes = await (
+    await worker.fetch(
+      new Request(`https://ai-kb.inikashx.workers.dev/api/edge/proactive/ingest/webhook/${srcRes.source.id}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${srcRes.webhookSecret}`,
+        },
+        body: JSON.stringify({
+          eventId: "wk-noise-1",
+          title: "Weekly Newsletter: Marketing Digest",
+          summary: "Unsubscribe anytime from promotional blasts.",
+          urgency: "normal",
+        }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(noiseIngRes.ok, true);
+  assert.equal(noiseIngRes.decision, "ABSTAIN");
+  assert.equal(noiseIngRes.triageTier, "zero_llm_wake_gate");
+  assert.equal(noiseIngRes.wakeGated, true);
+  assert.equal(noiseIngRes.gateReason, "low_signal_noise");
+  assert.equal(seenGeminiCalls.length, callsBeforeNoise);
+
+  const ingestStatusRes = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/ingest/status", { headers: authHdr }),
+      env
+    )
+  ).json();
+  assert.equal(ingestStatusRes.ok, true);
+  assert.equal(ingestStatusRes.wakeGateStats.llmSkipped, 1);
+  assert.equal(ingestStatusRes.wakeGateStats.llmWoken, 1);
+  assert.equal(ingestStatusRes.wakeGateStats.avoidanceRatePct, 50);
+
   // 4. Filter endpoint uses shouldRunDualOrderFilter: 2 low-risk candidates -> single-pass LOW thinking
   const beforeFilterCalls = seenGeminiCalls.length;
   const filtRes = await (
@@ -3758,4 +3796,145 @@ test("Worker 1 Durable Object maintains CAV-SkipList Merkle index for authentica
   );
   assert.ok(doB.cavIndex.getMerkleState().rootHash === merkleA.rootHash);
 });
+
+test("Worker 1 DO: ProAct idle-time pre-warming warms morning brief & evidence via alarm/API and serves cached briefs without redundant fetches", async () => {
+  const { env, doInstance } = createTestHarness({
+    pagesHandler: async () => new Response("OK", { status: 200 }),
+  });
+
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  let googleFetchCount = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("googleapis.com/calendar/v3")) {
+      googleFetchCount += 1;
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: "cal-pw-1",
+              summary: "Quant DI Speed Drill",
+              start: { dateTime: new Date(Date.now() + 40 * 60_000).toISOString() },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (u.includes("googleapis.com/tasks/v1")) {
+      googleFetchCount += 1;
+      return new Response(
+        JSON.stringify({
+          items: [{ id: "task-pw-1", title: "Review Monetary Policy MPC circular", status: "needsAction" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (u.includes("gmail.googleapis.com")) {
+      googleFetchCount += 1;
+      return new Response(JSON.stringify({ messages: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return originalFetch(url, init);
+  };
+
+  try {
+    // 1. Seed a vaulted workspace slot + KG context
+    const tokRes = await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/workspace/tokens", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({
+          slots: [
+            {
+              slot: "maths",
+              accessToken: "ya29.proact-test-token-001",
+              expiresInSec: 3600,
+              email: "proact.maths@gmail.com",
+              displayName: "Maths ProAct",
+            },
+          ],
+        }),
+      }),
+      env
+    );
+    assert.equal(tokRes.status, 200);
+
+    doInstance.kgStore.upsertGraphUpdates({
+      entities: [{ type: "topic", label: "Quant DI Speed Drill", salience: 0.9, sourceKind: "tracker" }],
+      episodes: [
+        {
+          episodeId: "ep-worker-pw-1",
+          sourceKind: "study_chat",
+          title: "DI Ratio Speed Drill",
+          summary: "Verify denominator before computing percentage ratio.",
+          taintStatus: "clean",
+        },
+      ],
+      nowMs: Date.now() - 600_000,
+    });
+
+    // 2. Run alarm idle pre-warming pass -> fetches Google Workspace & caches brief + KG evidence
+    googleFetchCount = 0;
+    await doInstance.alarm();
+    const fetchesDuringPrewarm = googleFetchCount;
+    assert.ok(fetchesDuringPrewarm >= 1, "Idle pre-warming should hydrate morning brief once in background");
+
+    const pwStatusRes = await (
+      await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/proactive/prewarm", { headers: authHdr }), env)
+    ).json();
+    assert.equal(pwStatusRes.ok, true);
+    assert.equal(pwStatusRes.prewarm.briefCached, true);
+
+    // 3. Subsequent GET /api/edge/workspace/morning-brief serves pre-warmed brief with ZERO upstream Google API calls
+    const countBeforeWarmHit = googleFetchCount;
+    const warmBriefRes = await (
+      await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/workspace/morning-brief", { headers: authHdr }), env)
+    ).json();
+    assert.equal(warmBriefRes.ok, true);
+    assert.equal(warmBriefRes.prewarmed, true);
+    assert.equal(googleFetchCount, countBeforeWarmHit);
+
+    // 4. ?refresh=1 bypasses warm cache cleanly and hits live upstream APIs
+    const refreshBriefRes = await (
+      await worker.fetch(
+        new Request("https://ai-kb.inikashx.workers.dev/api/edge/workspace/morning-brief?refresh=1", { headers: authHdr }),
+        env
+      )
+    ).json();
+    assert.equal(refreshBriefRes.ok, true);
+    assert.equal(refreshBriefRes.prewarmed, false);
+    assert.ok(googleFetchCount > countBeforeWarmHit);
+
+    // 5. Explicit POST /api/edge/proactive/prewarm builds topic evidence cache & exposes metrics in /api/edge/state
+    const postPw = await (
+      await worker.fetch(
+        new Request("https://ai-kb.inikashx.workers.dev/api/edge/proactive/prewarm", {
+          method: "POST",
+          headers: authHdr,
+          body: JSON.stringify({ nowMs: Date.now() + 900_000, reason: "manual_test_prewarm" }),
+        }),
+        env
+      )
+    ).json();
+    assert.equal(postPw.ok, true);
+    assert.ok(postPw.prewarm.cachedEvidenceCount >= 1);
+
+    const stateRes = await (
+      await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }), env)
+    ).json();
+    assert.equal(stateRes.proactivity.prewarm.briefCached, true);
+    assert.ok(stateRes.proactivity.prewarm.stats.cacheHits >= 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 

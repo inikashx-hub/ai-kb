@@ -25,6 +25,26 @@ export function qsa(selector: string, root: ParentNode | null = typeof document 
   return root ? Array.from(root.querySelectorAll(selector)) : [];
 }
 
+export function setBannerNotice(id: string, msg: string, tone: "info" | "ok" | "err" | string = "info"): void {
+  const el = domEl(id);
+  if (!el) return;
+  const clean = String(msg || "").trim();
+  if (!clean) {
+    el.textContent = "";
+    el.classList.add("hidden");
+    return;
+  }
+  el.textContent = clean;
+  el.classList.remove("hidden", "err-txt", "ok-txt");
+  if (tone === "err") el.classList.add("err-txt");
+  else if (tone === "ok") el.classList.add("ok-txt");
+}
+
+export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
+  const n = Number(count) || 0;
+  return `${n} ${n === 1 ? singular : plural}`;
+}
+
 export function resolveSiteUrl(relPath: string): string {
   if (!relPath) return "";
   if (/^https?:\/\//i.test(relPath)) return relPath;

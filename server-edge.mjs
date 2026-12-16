@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  DEFAULT_PREWARM_POLICY,
   DEFAULT_QUOTA_POLICY,
   SESSION_COOKIE_NAME,
   DEFAULT_SESSION_TTL_MS,
@@ -17,13 +18,17 @@ import {
   LOCAL_NODE_ALLOWED_PLATFORMS,
   LOCAL_NODE_COMMAND_ALLOWLIST,
   validateLocalNodeCommand,
+  computeIdlePrewarmBudget,
   computeNextRoutineRunMs,
   constantTimeEqual,
+  extractPrewarmCandidates,
   formatSessionCookieHeader,
   hashPasscode,
+  mergePrewarmCacheEntries,
   normalizeAllowedConnectors,
   normalizeRoutineEventSource,
   parseCookieHeader,
+  planIdlePrewarmBatch,
   randomTokenBase64Url,
   resolveRoutineTargetRole,
   shouldDeliverRoutineResult,
@@ -39,10 +44,14 @@ import {
   DEFAULT_PROACTIVITY_CALIBRATION,
   DEFAULT_PROSPECTIVE_INTENTIONS,
   TIER1_TRIAGE_MODEL,
+  ZERO_LLM_WAKE_GATE_TIER,
+  buildZeroLlmGateVerdict,
   createDecisionHash,
+  encodeEventSignalAtom,
   evaluateIngestedEventCandidate,
   evaluateProactiveIntervention,
   evaluateProspectiveIntentions,
+  evaluateZeroLlmWakeGate,
   mergeServerStudyState,
   normalizeAuditDecisionEntry,
   normalizeProactivityCalibration,
@@ -66,6 +75,7 @@ import {
 } from './web/lib/domain-packs-core.mjs';
 import {
   buildGmailMessageRequest,
+  executeMorningBriefSync,
   googleFetchJsonOrText,
   normalizeGmailMessageSummary,
 } from './web/lib/workspace-core.mjs';
@@ -124,6 +134,7 @@ import {
 import {
   applyServerKbShardDelta,
   consolidateServerKbDeltas,
+  executeServerKbTool,
   getServerKbMvccStats,
 } from './server-kb-tools.mjs';
 import {
@@ -163,6 +174,8 @@ export function createLocalEdgeRouter({
   getCscrRouterForWorkspace = null,
   dispatchBackgroundTurn = null,
   getWeakRadar = null,
+  searchKb = null,
+  getQuotaToday = null,
   hasGeminiKeys = () => false,
   getGeminiKeys = () => collectGeminiApiKeys(process.env),
   runTier1Triage = null,
@@ -170,6 +183,7 @@ export function createLocalEdgeRouter({
   startScheduler = true,
   schedulerIntervalMs = 15_000,
   ingestPollIntervalMs = DEFAULT_INGEST_POLL_INTERVAL_MS,
+  prewarmIntervalMs = DEFAULT_PREWARM_POLICY.prewarmIntervalMs,
   gmailPubSubTopic = process.env.GMAIL_PUBSUB_TOPIC || '',
   gmailPushVerificationToken = process.env.GMAIL_PUSH_VERIFICATION_TOKEN || '',
   watchPublicBaseUrl = process.env.WORKSPACE_WATCH_BASE_URL || '',
@@ -1060,6 +1074,28 @@ export function createLocalEdgeRouter({
       });
     };
 
+    const getWakeGateStats = () => {
+      const row =
+        wsDb
+          .prepare(
+            `SELECT
+              COUNT(*) AS total,
+              SUM(CASE WHEN triage_tier = ? THEN 1 ELSE 0 END) AS skipped_llm,
+              SUM(CASE WHEN triage_tier = 'tier1_flash_lite' THEN 1 ELSE 0 END) AS woken_llm
+             FROM ingested_events`
+          )
+          .get(ZERO_LLM_WAKE_GATE_TIER) || {};
+      const totalProcessed = Number(row.total || 0);
+      const llmSkipped = Number(row.skipped_llm || 0);
+      const llmWoken = Number(row.woken_llm || 0);
+      return {
+        totalProcessed,
+        llmSkipped,
+        llmWoken,
+        avoidanceRatePct: totalProcessed > 0 ? Math.round((llmSkipped / totalProcessed) * 100) : 0,
+      };
+    };
+
     const listWebhookSources = () =>
       wsDb
         .prepare('SELECT id, label, subject, topic_tags_json, default_priority, target_routine_id, auto_triage, enabled, last_event_at_ms, event_count, created_at, updated_at FROM webhook_sources ORDER BY created_at DESC')
@@ -1207,6 +1243,17 @@ export function createLocalEdgeRouter({
     } catch {}
 
     let enrichedGoalPrompt = String(r.goal_prompt || '') + buildRoutineScheduleEnrichment() + kgContextBlock;
+    try {
+      const prewarmSel = edgeCore.selectPrewarmedEvidence({
+        queryText: r.goal_prompt || r.title,
+        topicScope: r.topic_scope || '',
+        nowMs,
+      });
+      edgeCore.recordPrewarmCacheHit(prewarmSel.matchedKeys, 'routine', nowMs);
+      if (prewarmSel?.summaryText) {
+        enrichedGoalPrompt += `\n\n### Pre-Warmed & Verified Evidence (ProAct)\n${prewarmSel.summaryText}`;
+      }
+    } catch {}
 
     const wsByokKey = await authService.getWorkspaceByokKey(cleanWs).catch(() => '');
     const poolKeys = Array.isArray(getGeminiKeys?.()) ? getGeminiKeys() : [];
@@ -1547,25 +1594,60 @@ export function createLocalEdgeRouter({
       'DELETE FROM ingested_events WHERE id NOT IN (SELECT id FROM ingested_events ORDER BY ingested_at_ms DESC LIMIT 1500)'
     ).run();
 
-    let tier1Verdict = null;
+    let evRoutines = [];
     try {
-      if (typeof runTier1Triage === 'function') {
-        tier1Verdict = await runTier1Triage({ event: norm, intentions, nowMs, workspaceId: cleanWs });
-      } else {
-        const byokKey = await authService.getWorkspaceByokKey(cleanWs).catch(() => '');
-        const baseKeys = typeof getGeminiKeys === 'function' ? getGeminiKeys() : [];
-        const keys = [...(byokKey ? [byokKey] : []), ...(Array.isArray(baseKeys) ? baseKeys : [])];
-        tier1Verdict = await runTier1TriageWithCascade({
-          event: norm,
-          intentions,
-          keys,
-          cooldownTracker: edgeTriageCooldownTracker,
-          fetchImpl,
-          nowMs,
-        });
+      evRoutines = wsDb.prepare("SELECT id, event_source_json FROM routines WHERE enabled = 1 AND schedule_kind = 'event'").all();
+    } catch {}
+
+    let kgAnchors = null;
+    try {
+      kgAnchors = kgStore.queryRelevantGraphContext({
+        query: `${norm.subject || ''} ${norm.title || ''} ${(norm.topicTags || []).join(' ')}`.trim(),
+        topicScope: norm.subject || '',
+        limitEntities: 10,
+        limitEpisodes: 4,
+      });
+    } catch {}
+
+    const signalAtom = encodeEventSignalAtom(norm, { nowMs });
+    const wakeGate = evaluateZeroLlmWakeGate({
+      event: norm,
+      signalAtom,
+      diffStatus,
+      intentions,
+      eventRoutines: evRoutines,
+      telemetry,
+      kgAnchors,
+      recentDecisions,
+      calibration,
+      targetRoutineId,
+      autoTriage,
+      nowMs,
+    });
+
+    let tier1Verdict = null;
+    if (wakeGate.wakeLlm) {
+      try {
+        if (typeof runTier1Triage === 'function') {
+          tier1Verdict = await runTier1Triage({ event: norm, intentions, wakeGate, nowMs, workspaceId: cleanWs });
+        } else {
+          const byokKey = await authService.getWorkspaceByokKey(cleanWs).catch(() => '');
+          const baseKeys = typeof getGeminiKeys === 'function' ? getGeminiKeys() : [];
+          const keys = [...(byokKey ? [byokKey] : []), ...(Array.isArray(baseKeys) ? baseKeys : [])];
+          tier1Verdict = await runTier1TriageWithCascade({
+            event: norm,
+            intentions,
+            keys,
+            cooldownTracker: edgeTriageCooldownTracker,
+            fetchImpl,
+            nowMs,
+          });
+        }
+      } catch {
+        tier1Verdict = null;
       }
-    } catch {
-      tier1Verdict = null;
+    } else {
+      tier1Verdict = buildZeroLlmGateVerdict(wakeGate, norm);
     }
 
     const evalRes = evaluateIngestedEventCandidate({
@@ -1596,7 +1678,6 @@ export function createLocalEdgeRouter({
     // Also evaluate explicit event-driven Make/Tasks routines bound to Gmail, Calendar, or Webhook rules
     try {
       if (evalRes.posdp.decision !== 'ABSTAIN') {
-        const evRoutines = wsDb.prepare("SELECT id, event_source_json FROM routines WHERE enabled = 1 AND schedule_kind = 'event'").all();
         const srcKind = String(norm.sourceKind || '').toLowerCase();
         for (const er of evRoutines) {
           if (resolvedRoutineId && er.id === resolvedRoutineId && shouldAutoTriage) continue;
@@ -1621,21 +1702,23 @@ export function createLocalEdgeRouter({
       }
     } catch {}
 
-    try {
-      const kgUp = extractGraphUpdatesFromIngestedEvent({
-        event: norm,
-        tier1Entities: tier1Verdict?.entities || [],
-        nowMs,
-      });
-      const kgRes = kgStore.upsertGraphUpdates({ ...kgUp, nowMs });
-      if (kgRes.quarantinedAdded > 0) {
-        addNotification({
-          kind: 'memory_quarantine',
-          title: `Knowledge Graph Quarantine · ${kgRes.quarantinedAdded} episode`,
-          body: `External ${norm.sourceKind} episode quarantined pending review before permanent memory projection.`,
+    if (!tier1Verdict?.skipKgProjection) {
+      try {
+        const kgUp = extractGraphUpdatesFromIngestedEvent({
+          event: norm,
+          tier1Entities: tier1Verdict?.entities || [],
+          nowMs,
         });
-      }
-    } catch {}
+        const kgRes = kgStore.upsertGraphUpdates({ ...kgUp, nowMs });
+        if (kgRes.quarantinedAdded > 0) {
+          addNotification({
+            kind: 'memory_quarantine',
+            title: `Knowledge Graph Quarantine · ${kgRes.quarantinedAdded} episode`,
+            body: `External ${norm.sourceKind} episode quarantined pending review before permanent memory projection.`,
+          });
+        }
+      } catch {}
+    }
 
     wsDb.prepare(
       `UPDATE ingested_events SET
@@ -1675,6 +1758,8 @@ export function createLocalEdgeRouter({
         triageVerdict: tier1Verdict?.verdict || '',
         targetRole: delivered.routineRun?.targetRole || resolvedTargetRole,
         diffStatus,
+        gateReason: wakeGate.gateReason,
+        wakeDecision: wakeGate.gateDecision,
         createdAt: nowIso,
         createdAtMs: nowMs,
       },
@@ -1696,6 +1781,13 @@ export function createLocalEdgeRouter({
       event: norm,
       decision: evalRes.posdp.decision,
       tier1Verdict,
+      wakeGate: {
+        wakeLlm: wakeGate.wakeLlm,
+        gateDecision: wakeGate.gateDecision,
+        gateReason: wakeGate.gateReason,
+        signalAtom: wakeGate.signalAtom,
+        matchedAnchors: wakeGate.matchedAnchors,
+      },
       diffStatus,
       posdp: evalRes.posdp,
       outboxItem: delivered.outboxItem,
@@ -2112,6 +2204,289 @@ export function createLocalEdgeRouter({
     return job;
   };
 
+  let idlePrewarmInFlight = null;
+  const runIdlePrewarmPassAsync = async ({
+    force = false,
+    reason = 'scheduler',
+    nowMs = Date.now(),
+    policy = null,
+  } = {}) => {
+    if (idlePrewarmInFlight && !force) return idlePrewarmInFlight;
+    const job = (async () => {
+      const quotaSummary = edgeCore.getQuotaSummary(nowMs);
+      const quotaToday = typeof getQuotaToday === 'function' ? getQuotaToday() : null;
+      const calibration = getProactiveCalibration();
+      const focusState = calibration.dndEnabled ? 'dnd' : 'idle';
+      const lastUserActivityMs = edgeCore.getLastUserActivityMs();
+      const budget = computeIdlePrewarmBudget({
+        quotaSummary,
+        quotaToday,
+        lastUserActivityMs,
+        focusState,
+        nowMs,
+        force,
+        policy,
+      });
+
+      const curState = edgeCore.getPrewarmState(nowMs);
+      if (!budget.allowed) {
+        const statsPatch = {
+          lastRunAtMs: nowMs,
+          lastDecision: 'skipped',
+          lastReason: budget.reason,
+          budgetTier: budget.tier,
+          budgetSkipped: Number(curState.stats.budgetSkipped || 0) + 1,
+        };
+        const saved = edgeCore.savePrewarmState({ statsPatch }, nowMs);
+        return {
+          ok: true,
+          skipped: budget.reason,
+          budget,
+          acquired: [],
+          stats: saved.stats,
+        };
+      }
+
+      const activePack = edgeCore.getActiveDomainPack();
+      const vaultedTokens = await edgeCore
+        .resolveVaultedTokensAsync({
+          packId: activePack.id,
+          slotDefs: activePack.workspaceSlots,
+          nowMs,
+        })
+        .catch(() => ({}));
+      const hasVaultTokens = Object.keys(vaultedTokens || {}).length > 0;
+
+      let weakRadar = { topTopics: [], mistakes: [] };
+      if (typeof getWeakRadar === 'function') {
+        try {
+          weakRadar = (await getWeakRadar()) || { topTopics: [], mistakes: [] };
+        } catch {}
+      }
+
+      let scheduleDigest = null;
+      try {
+        const dRow = wsDb.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
+        if (dRow?.content) scheduleDigest = JSON.parse(dRow.content);
+      } catch {}
+
+      const routines = edgeCore.listRoutines();
+      const followups = edgeCore.listFollowups({ status: 'pending', limit: 25 });
+      const reminders = edgeCore.listReminders(25).filter(r => r.status === 'pending');
+      const telemetry = getStudyTelemetrySnapshot();
+      const intentions = getProspectiveIntentions();
+      const recentIngestedEvents = listRecentIngestedEvents({ limit: 15, maxAgeMs: 24 * 3_600_000 });
+
+      const candidates = extractPrewarmCandidates({
+        scheduleDigest,
+        routines,
+        followups,
+        reminders,
+        telemetry,
+        weakRadar,
+        intentions,
+        recentIngestedEvents,
+        hasVaultTokens,
+        nowMs,
+        policy,
+      });
+
+      const briefRec = edgeCore.getPrewarmBriefRecord();
+      const plan = planIdlePrewarmBatch({
+        candidates,
+        budget,
+        existingEvidenceByKey: curState.entriesByKey,
+        briefCache: briefRec,
+        nowMs,
+        policy,
+      });
+
+      const acquired = [];
+      const newEntries = [];
+
+      for (const item of plan.selected) {
+        if (item.action === 'morning_brief') {
+          try {
+            if (hasVaultTokens && budget.allowRemoteFetch) {
+              const refRes = await refreshScheduleDigestFromVaultAsync({ force: true, packId: activePack.id });
+              if (refRes?.brief) {
+                acquired.push({
+                  candidateKey: item.candidateKey,
+                  kind: item.kind,
+                  action: item.action,
+                  remoteFetched: true,
+                  netValue: item.netValue,
+                });
+              }
+            } else {
+              const localBrief = await executeMorningBriefSync({
+                tokensMap: {},
+                focusSlot: 'all',
+                weakTopics: weakRadar?.topTopics || weakRadar?.recurringWeakTopics || [],
+                recentMistakes: weakRadar?.mistakes || weakRadar?.recentMistakes || [],
+                slotDefs: activePack.workspaceSlots,
+                pack: activePack,
+                fetchFn: fetchImpl,
+              });
+              edgeCore.savePrewarmedMorningBrief({
+                brief: localBrief,
+                focusSlot: 'all',
+                packId: activePack.id,
+                warmedAtMs: nowMs,
+                source: 'idle_prewarm_local',
+              });
+              acquired.push({
+                candidateKey: item.candidateKey,
+                kind: item.kind,
+                action: item.action,
+                remoteFetched: false,
+                netValue: item.netValue,
+              });
+            }
+          } catch {}
+          continue;
+        }
+
+        // action === 'topic_evidence': verify supporting evidence locally without LLM cost
+        const snippets = [];
+        const sources = [];
+        try {
+          const kgCtx = kgStore.queryRelevantGraphContext({
+            query: item.queryText || item.title,
+            topicScope: item.topicKey || '',
+            limitEntities: 5,
+            limitEpisodes: 3,
+          });
+          if (kgCtx?.contextText) {
+            snippets.push(String(kgCtx.contextText).replace(/\s+/g, ' ').trim().slice(0, 320));
+            sources.push('knowledge_graph');
+          }
+        } catch {}
+
+        try {
+          const kbOut =
+            typeof searchKb === 'function'
+              ? await searchKb({ query: item.queryText || item.topicKey || item.title, subject: item.topicKey || '', topK: 3 })
+              : await executeServerKbTool(
+                  'search_kb_hybrid',
+                  { query: item.queryText || item.topicKey || item.title, topK: 3 },
+                  { rootDir: realRoot, citedSources: [] }
+                );
+          const kbHits = kbOut?.toolResult?.results || kbOut?.toolResult?.hits || kbOut?.results || [];
+          if (Array.isArray(kbHits) && kbHits.length > 0) {
+            for (const h of kbHits.slice(0, 2)) {
+              const title = String(h?.title || h?.relPath || h?.id || 'KB Note').trim();
+              const text = String(h?.snippet || h?.excerpt || h?.text || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+              if (text || title) snippets.push(`${title}${text ? `: ${text}` : ''}`);
+              if (h?.relPath || title) sources.push(String(h?.relPath || title));
+            }
+          }
+        } catch {}
+
+        try {
+          const sc = studyChats.getCandidateChunksForSearch({
+            query: item.queryText || item.topicKey || item.title,
+            ftsLimit: 2,
+            fallbackLimit: 0,
+          });
+          const scChunks = Array.isArray(sc?.chunks) ? sc.chunks.slice(0, 2) : [];
+          for (const ch of scChunks) {
+            const snippet = String(ch?.text || ch?.content || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+            if (snippet) {
+              snippets.push(`Prior session: ${snippet}`);
+              sources.push(`study_chat:${ch?.threadId || ch?.id || 'chunk'}`);
+            }
+          }
+        } catch {}
+
+        if (snippets.length > 0 || item.topicKey || item.title) {
+          const summary = snippets.length > 0
+            ? `${item.title} (${snippets.length} verified signals)`
+            : `${item.title} (queued candidate ready)`;
+          const entry = {
+            candidateKey: item.candidateKey,
+            kind: item.kind,
+            title: item.title,
+            topicKey: item.topicKey,
+            queryText: item.queryText,
+            summary,
+            snippets: snippets.slice(0, 4),
+            sources: Array.from(new Set(sources)).slice(0, 5),
+            verified: true,
+            verifiedAtMs: nowMs,
+            warmedAtMs: nowMs,
+            valueScore: item.valueScore,
+            netValue: item.netValue,
+            digest: sha256Hex(`${item.candidateKey}|${summary}|${snippets.join('|')}`).slice(0, 24),
+          };
+          newEntries.push(entry);
+          acquired.push({
+            candidateKey: item.candidateKey,
+            kind: item.kind,
+            action: item.action,
+            netValue: item.netValue,
+            snippetCount: entry.snippets.length,
+          });
+        }
+      }
+
+      const mergedEntries = mergePrewarmCacheEntries(curState.entries, newEntries, nowMs);
+      const statsPatch = {
+        lastRunAtMs: nowMs,
+        lastDecision: acquired.length > 0 ? 'acquired' : plan.reason,
+        lastReason: String(reason || plan.reason).slice(0, 48),
+        budgetTier: budget.tier,
+        warmedCount: Number(curState.stats.warmedCount || 0) + acquired.length,
+        lastAcquiredKeys: acquired.map(a => a.candidateKey),
+      };
+      const saved = edgeCore.savePrewarmState({ entries: mergedEntries, statsPatch }, nowMs);
+      if (acquired.length > 0) {
+        emitBroadcast({
+          type: 'proactive_prewarm_updated',
+          workspaceId: cleanWs,
+          acquiredCount: acquired.length,
+          reason,
+        });
+      }
+      return {
+        ok: true,
+        budget,
+        candidateCount: candidates.length,
+        selectedCount: plan.selected.length,
+        skippedFreshCount: plan.skippedFresh.length,
+        skippedOverBudgetCount: plan.skippedOverBudget.length,
+        acquired,
+        stats: saved.stats,
+      };
+    })().finally(() => {
+      idlePrewarmInFlight = null;
+    });
+    if (!force) idlePrewarmInFlight = job;
+    return job;
+  };
+
+  const getPrewarmStatus = (nowMs = Date.now()) => {
+    const st = edgeCore.getPrewarmState(nowMs);
+    const briefRec = edgeCore.getPrewarmBriefRecord();
+    const quota = edgeCore.getQuotaSummary(nowMs);
+    const budget = computeIdlePrewarmBudget({
+      quotaSummary: quota,
+      quotaToday: typeof getQuotaToday === 'function' ? getQuotaToday() : null,
+      lastUserActivityMs: edgeCore.getLastUserActivityMs(),
+      focusState: getProactiveCalibration().dndEnabled ? 'dnd' : 'idle',
+      nowMs,
+    });
+    return {
+      budget,
+      stats: st.stats,
+      cachedEvidenceCount: st.entries.length,
+      cachedKeys: st.entries.map(e => e.candidateKey),
+      briefCached: Boolean(briefRec?.brief && Number(briefRec?.warmedAtMs)),
+      briefWarmedAtMs: Number(briefRec?.warmedAtMs || 0),
+      briefAgeMs: briefRec?.warmedAtMs ? Math.max(0, nowMs - Number(briefRec.warmedAtMs)) : null,
+    };
+  };
+
   const getFullState = () => {
     const threadRows = wsDb
       .prepare('SELECT id, pinned, data_json FROM threads ORDER BY pinned DESC, sort_order ASC, updated_at DESC')
@@ -2443,6 +2818,7 @@ export function createLocalEdgeRouter({
       saveStudyTelemetrySnapshot,
       saveDomainTelemetrySnapshot: saveStudyTelemetrySnapshot,
       listRecentIngestedEvents,
+      getWakeGateStats,
       listWebhookSources,
       listIngestionCursors,
       buildServerStudyStateAsync,
@@ -2454,6 +2830,8 @@ export function createLocalEdgeRouter({
       pollGmailSlotAsync,
       pollCalendarSlotAsync,
       runEventIngestionPassAsync,
+      runIdlePrewarmPassAsync,
+      getPrewarmStatus,
       getFullState,
       embedPendingStudyChatChunks,
       searchStudyChatsWithPipeline,
@@ -2964,6 +3342,9 @@ export function createLocalEdgeRouter({
       duplicate: Boolean(out.duplicate),
       eventId: out.event.id,
       decision: out.decision,
+      triageTier: out.tier1Verdict?.triageTier || '',
+      wakeGated: Boolean(out.tier1Verdict?.wakeGated),
+      gateReason: out.wakeGate?.gateReason || '',
       outboxId: out.outboxItem?.id || '',
       routineJobId: out.routineRun?.jobId || '',
     });
@@ -4989,11 +5370,27 @@ export function createLocalEdgeRouter({
         prelimsDays: telemetry.prelimsDays,
       },
       knowledgeGraphStats: ctx.kgStore.listGraphSnapshot({ limit: 1 }).stats,
+      prewarm: ctx.getPrewarmStatus(),
       ingestion: {
         cursors: ctx.listIngestionCursors(),
         webhookSources: ctx.listWebhookSources(),
         recentEvents: ctx.listRecentIngestedEvents({ limit: 25 }),
+        wakeGateStats: ctx.getWakeGateStats(),
       },
+    });
+  });
+
+  router.post('/proactive/prewarm', requireAuth, requireRole('member'), async (req, res) => {
+    const ctx = req.wsCtx;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const out = await ctx.runIdlePrewarmPassAsync({
+      force: body.force === true,
+      reason: String(body.reason || 'api_prewarm').slice(0, 48),
+      nowMs: Number.isFinite(Number(body.nowMs)) ? Number(body.nowMs) : Date.now(),
+    });
+    res.json({
+      ...out,
+      prewarm: ctx.getPrewarmStatus(),
     });
   });
 
@@ -5279,6 +5676,7 @@ export function createLocalEdgeRouter({
       cursors: ctx.listIngestionCursors(),
       webhookSources: ctx.listWebhookSources(),
       recentEvents: ctx.listRecentIngestedEvents({ limit: 25 }),
+      wakeGateStats: ctx.getWakeGateStats(),
       domainTelemetry: {
         syncedAtMs: telemetry.syncedAtMs,
         pendingReviews: telemetry.pendingReviews ?? telemetry.dueCards,
@@ -5500,6 +5898,7 @@ export function createLocalEdgeRouter({
   let lastDueCheckMs = 0;
   let lastIngestTickMs = 0;
   let lastConsolidateMs = 0;
+  let lastPrewarmMs = 0;
   let lastTickAtMs = 0;
   let lastWakeReason = 'boot';
   let nextWakeAtMs = 0;
@@ -5510,6 +5909,7 @@ export function createLocalEdgeRouter({
     ? Math.max(5000, Math.min(300_000, Math.trunc(Number(schedulerIntervalMs))))
     : 15_000;
   const resolvedIngestMs = Math.max(30_000, Number(ingestPollIntervalMs) || DEFAULT_INGEST_POLL_INTERVAL_MS);
+  const resolvedPrewarmMs = Math.max(30_000, Number(prewarmIntervalMs) || DEFAULT_PREWARM_POLICY.prewarmIntervalMs);
 
   const inspectPendingWorkflowDeadlines = () => {
     let minReminderMs = 0;
@@ -5629,9 +6029,11 @@ export function createLocalEdgeRouter({
         lastDueCheckMs,
         lastIngestMs: lastIngestTickMs,
         lastConsolidateMs,
+        lastPrewarmMs,
         dueCheckIntervalMs: resolvedSchedulerMs,
         ingestIntervalMs: resolvedIngestMs,
         consolidateIntervalMs: 300_000,
+        prewarmIntervalMs: resolvedPrewarmMs,
       });
       if (pgSync.enabled) {
         const remoteWsIds = await pgSync.listAllWorkspaceIdsForScheduler(now).catch(() => []);
@@ -5685,6 +6087,12 @@ export function createLocalEdgeRouter({
           await ctx.runEventIngestionPassAsync().catch(() => {});
         }
       }
+      if (plan.runIdlePrewarm) {
+        lastPrewarmMs = now;
+        for (const ctx of activeContexts) {
+          await ctx.runIdlePrewarmPassAsync({ reason: 'scheduler_idle', nowMs: now }).catch(() => {});
+        }
+      }
       if (plan.runKgConsolidation) {
         lastConsolidateMs = now;
         for (const ctx of activeContexts) {
@@ -5702,7 +6110,12 @@ export function createLocalEdgeRouter({
           await ctx.flushPgSync().catch(() => {});
         }
       }
-      return { ok: true, now, ranDueTimers: plan.runDueTimers || hasImmediateDue };
+      return {
+        ok: true,
+        now,
+        ranDueTimers: plan.runDueTimers || hasImmediateDue,
+        ranIdlePrewarm: Boolean(plan.runIdlePrewarm),
+      };
     } catch {
       return { ok: false };
     } finally {
@@ -5938,6 +6351,13 @@ export function createLocalEdgeRouter({
     refreshScheduleDigestFromVaultAsync: (...args) => defaultCtx.refreshScheduleDigestFromVaultAsync(...args),
     ingestCanonicalEventAsync: (...args) => defaultCtx.ingestCanonicalEventAsync(...args),
     runEventIngestionPassAsync: (...args) => defaultCtx.runEventIngestionPassAsync(...args),
+    runIdlePrewarmPassAsync: (...args) => defaultCtx.runIdlePrewarmPassAsync(...args),
+    getPrewarmStatus: (...args) => defaultCtx.getPrewarmStatus(...args),
+    getPrewarmedMorningBrief: (...args) => defaultCtx.getPrewarmedMorningBrief(...args),
+    savePrewarmedMorningBrief: (...args) => defaultCtx.savePrewarmedMorningBrief(...args),
+    recordUserActivity: (...args) => defaultCtx.recordUserActivity(...args),
+    selectPrewarmedEvidence: (...args) => defaultCtx.selectPrewarmedEvidence(...args),
+    recordPrewarmCacheHit: (...args) => defaultCtx.recordPrewarmCacheHit(...args),
     evaluateServerProactiveCuesAsync: (...args) => defaultCtx.evaluateServerProactiveCuesAsync(...args),
     buildServerStudyStateAsync: (...args) => defaultCtx.buildServerStudyStateAsync(...args),
     buildServerDomainStateAsync: (...args) => defaultCtx.buildServerStudyStateAsync(...args),

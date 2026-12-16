@@ -240,6 +240,12 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       wsCtx?.getActiveDomainPackSync?.(body.domainPackId || extra?.domainPackId || '') ||
       deps.resolveActiveDomainPack(body.domainPackId || extra?.domainPackId || '', workspaceId);
     const latestUserText = [...contents].reverse().find((m: any) => m.role === 'user')?.parts?.[0]?.text || '';
+    const prewarmTarget = wsCtx || localEdge;
+    if (!isAutonomous && !isBackground) {
+      try {
+        prewarmTarget?.recordUserActivity?.(Date.now(), threadRole || 'chat');
+      } catch {}
+    }
     let knowledgeGraphContext = '';
     try {
       knowledgeGraphContext =
@@ -249,6 +255,22 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           limitEntities: 8,
           limitEpisodes: 6,
         })?.contextText || '';
+    } catch {}
+    try {
+      const prewarmSel = prewarmTarget?.selectPrewarmedEvidence?.({
+        queryText: latestUserText,
+        topicScope,
+        maxItems: 4,
+      });
+      if (prewarmSel?.summaryText) {
+        knowledgeGraphContext = [
+          knowledgeGraphContext,
+          `### ProAct Pre-Warmed & Verified Evidence\n${prewarmSel.summaryText}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+        prewarmTarget?.recordPrewarmCacheHit?.(prewarmSel.matchedKeys || [], 'chat_query');
+      }
     } catch {}
 
     const systemInstruction = deps.buildTutorSystemPrompt({
@@ -1512,42 +1534,85 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       }
     } else if (isWorkspaceTool(fc.name)) {
       const wsToks = toolCtx.workspaceTokens || {};
+      const wsPrewarmTarget = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
+      const packId = toolCtx.activePack?.id || '';
       const usesBrokerHandles = Object.values(wsToks).some(v => typeof v === 'string' && v.startsWith('cap_ws_'));
-      exec =
-        usesBrokerHandles && serverCredentialBroker?.isReady?.()
-          ? await raceWithAbort(
-              serverCredentialBroker.executeWorkspaceTool({
-                packId: toolCtx.activePack?.id || '',
+      const warmBriefHit =
+        fc.name === 'ws_morning_brief_sync' && !effectiveArgs?.force && !effectiveArgs?.refresh
+          ? wsPrewarmTarget?.getPrewarmedMorningBrief?.(String(effectiveArgs?.focusSlot || 'all'), { packId })
+          : null;
+      if (warmBriefHit?.brief) {
+        wsPrewarmTarget?.recordPrewarmCacheHit?.(['morning_brief:digest'], 'ws_tool');
+        exec = {
+          toolResult: {
+            ...warmBriefHit.brief,
+            prewarmed: true,
+            warmedAtMs: warmBriefHit.warmedAtMs,
+            ageMs: warmBriefHit.ageMs,
+          },
+          addedSources: [],
+          summary: `Morning brief (${warmBriefHit.brief?.connectedSlots ?? 0} slot(s), pre-warmed)`,
+          layerLabel: 'Google Workspace · Pre-Warmed Brief',
+          durationMs: 0,
+        };
+      } else {
+        exec =
+          usesBrokerHandles && serverCredentialBroker?.isReady?.()
+            ? await raceWithAbort(
+                serverCredentialBroker.executeWorkspaceTool({
+                  packId,
+                  toolName: fc.name,
+                  args: effectiveArgs || {},
+                  tokenHandles: wsToks,
+                  topicScope: toolCtx.topicScope || '',
+                  citedSources: toolCtx.citedSources,
+                  slotDefs: toolCtx.activePack?.workspaceSlots || null,
+                  pack: toolCtx.activePack || null,
+                  confirmed: false,
+                }),
+                toolCtx.abortSignal,
+                'Brokered workspace tool execution aborted'
+              )
+            : await executeWorkspaceTool({
                 toolName: fc.name,
                 args: effectiveArgs || {},
-                tokenHandles: wsToks,
+                tokensMap: wsToks,
                 topicScope: toolCtx.topicScope || '',
                 citedSources: toolCtx.citedSources,
                 slotDefs: toolCtx.activePack?.workspaceSlots || null,
                 pack: toolCtx.activePack || null,
                 confirmed: false,
-              }),
-              toolCtx.abortSignal,
-              'Brokered workspace tool execution aborted'
-            )
-          : await executeWorkspaceTool({
-              toolName: fc.name,
-              args: effectiveArgs || {},
-              tokensMap: wsToks,
-              topicScope: toolCtx.topicScope || '',
-              citedSources: toolCtx.citedSources,
-              slotDefs: toolCtx.activePack?.workspaceSlots || null,
-              pack: toolCtx.activePack || null,
-              confirmed: false,
-              signal: toolCtx.abortSignal,
-              getWeakRadar: async () => {
-                const rOut = await executeServerKbTool('get_weak_radar_and_clusters', {}, toolCtx);
-                return {
-                  topTopics: rOut?.toolResult?.recurringWeakTopics || [],
-                  mistakes: rOut?.toolResult?.recentMistakes || [],
-                };
-              },
+                signal: toolCtx.abortSignal,
+                getCachedMorningBrief: (slotArg, opts) =>
+                  wsPrewarmTarget?.getPrewarmedMorningBrief?.(slotArg, { packId: opts?.packId || packId }),
+                onMorningBriefSynced: (brief, opts) => {
+                  wsPrewarmTarget?.savePrewarmedMorningBrief?.({
+                    brief,
+                    focusSlot: opts?.focusSlot || 'all',
+                    packId: opts?.packId || packId,
+                    source: 'ws_tool',
+                  });
+                },
+                getWeakRadar: async () => {
+                  const rOut = await executeServerKbTool('get_weak_radar_and_clusters', {}, toolCtx);
+                  return {
+                    topTopics: rOut?.toolResult?.recurringWeakTopics || [],
+                    mistakes: rOut?.toolResult?.recentMistakes || [],
+                  };
+                },
+              });
+        if (fc.name === 'ws_morning_brief_sync' && exec?.toolResult && !exec.toolResult.error && !exec.toolResult.prewarmed) {
+          if (usesBrokerHandles) {
+            wsPrewarmTarget?.savePrewarmedMorningBrief?.({
+              brief: exec.toolResult,
+              focusSlot: String(effectiveArgs?.focusSlot || 'all'),
+              packId,
+              source: 'ws_tool_broker',
             });
+          }
+          wsPrewarmTarget?.recordPrewarmCacheHit?.([], 'ws_tool_miss');
+        }
+      }
       if (exec?.toolResult?.authExpired && exec?.toolResult?.slot) {
         const wsVaultTarget = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
         void wsVaultTarget

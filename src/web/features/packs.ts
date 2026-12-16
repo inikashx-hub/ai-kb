@@ -5,7 +5,7 @@ import {
   selectedExtraUrls,
   selectedPacks,
 } from "../core/state.js";
-import { copyText, domEl } from "../core/helpers.js";
+import { copyText, domEl, pluralize } from "../core/helpers.js";
 import { escapeHtml, subjectLabel } from "../../lib/studio-core.mjs";
 
 export function getSelectedUrls(): string[] {
@@ -87,7 +87,7 @@ export function renderPacksList(): void {
               <div class="row">
                 <div>
                   <div class="title">${escapeHtml(t.title || t.topic_key)}</div>
-                  <div class="meta">${escapeHtml(t.subject_label || subjectLabel(t.subject || ""))} · ${t.sessions_count || 1} session(s) · ~${t.est_tokens_k || 5}k tok</div>
+                  <div class="meta">${escapeHtml(t.subject_label || subjectLabel(t.subject || ""))} · ${pluralize(t.sessions_count || 1, "session")} · ~${t.est_tokens_k || 5}k tok</div>
                 </div>
                 <div class="btns">
                   <button type="button" class="batch-btn ${allSelected ? "copied" : ""}" data-topic-toggle="${escapeHtml(t.topic_key)}">${allSelected ? "Selected ✓" : "+ Add to Mix"}</button>
@@ -113,7 +113,7 @@ export function renderPacksList(): void {
               <div class="row">
                 <div>
                   <div class="title">${escapeHtml(p.title || p.name)}</div>
-                  <div class="meta">${escapeHtml(p.subject_label || subjectLabel(p.subject || ""))} · ${escapeHtml(p.kind || "pack")} · ${count} part URLs</div>
+                  <div class="meta">${escapeHtml(p.subject_label || subjectLabel(p.subject || ""))} · ${escapeHtml(p.kind || "pack")} · ${pluralize(count, "part URL", "part URLs")}</div>
                 </div>
                 <div class="btns">
                   <button type="button" class="batch-btn ${isSel ? "copied" : ""}" data-pack-toggle="${escapeHtml(p.name)}">${isSel ? "In Mix ✓" : "+ Select Pack"}</button>

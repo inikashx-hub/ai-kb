@@ -362,6 +362,16 @@ export function renderTutorConversation(): void {
   if (statusEl) {
     statusEl.textContent = `${isCoordActive ? "Coordinator" : "Worker"} · ${isRun ? "Streaming" : "Idle"}`;
   }
+  const pinBtn = domEl("tutorPinThreadBtn");
+  if (pinBtn) {
+    const pinned = Boolean(active.pinned);
+    pinBtn.setAttribute("aria-pressed", pinned ? "true" : "false");
+    pinBtn.textContent = pinned ? "Unpin Thread" : "Pin Thread";
+  }
+  const resolveBtn = domEl("tutorResolveBtn");
+  if (resolveBtn) {
+    resolveBtn.textContent = active.resolved ? "Reopen" : "Resolve";
+  }
 
   const nodes = getActiveThreadNodes(active);
   if (!msgBox) return;
@@ -370,7 +380,7 @@ export function renderTutorConversation(): void {
       ? `${pack?.shortLabel || pack?.name || "AI KB"} Coordinator`
       : active.title || "Focused Study Worker";
     msgBox.innerHTML = `
-      <div class="tutor-empty card">
+      <div class="tutor-empty">
         <div class="title">${escapeHtml(starterTitle)}</div>
         <div class="meta" style="margin-top:6px;">Grounded in your 5-Layer MUVERA KB, Mastery Docs, and Semantic Clusters. Pick a quick starter or type below:</div>
         <div class="tutor-starters" style="margin-top:12px;">

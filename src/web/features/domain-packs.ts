@@ -90,7 +90,7 @@ export function renderActiveDomainPackChrome(): void {
           const badge = days >= 0 ? `${days}d left` : `${Math.abs(days)}d ago`;
           return `<span class="meta-tag accent tabular">${escapeHtml(m.label)}: ${escapeHtml(badge)}</span>`;
         })
-        .join("");
+        .join(`<span class="meta-sep" aria-hidden="true">·</span>`);
     }
   }
 }

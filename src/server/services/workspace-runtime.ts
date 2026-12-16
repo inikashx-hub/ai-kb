@@ -906,6 +906,7 @@ export function createWorkspaceRuntime(deps: {
           mistakes: rOut?.toolResult?.recentMistakes || [],
         };
       },
+      getQuotaToday: () => readQuotaTodaySnapshot(),
       dispatchBackgroundTurn: async ({
         workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
         actorUserId = DEFAULT_OWNER_USER_ID,

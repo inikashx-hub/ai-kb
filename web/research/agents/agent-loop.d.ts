@@ -1,0 +1,468 @@
+/**
+ * Shared Agent Tool-Loop State Machine for Express and Cloudflare Worker Durable Objects.
+ */
+import { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, FREE_COMPACTION_MODELS, READ_RUN_ARTIFACT_DECLARATION, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, compactLoopContents, createRepeatCallDetector, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, normalizeRepeatHistory, offloadLargeToolOutputs, shouldCompactLoopHistory, stableJsonArgs } from './agent-loop-compaction.js';
+export { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, FREE_COMPACTION_MODELS, READ_RUN_ARTIFACT_DECLARATION, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, compactLoopContents, createRepeatCallDetector, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, normalizeRepeatHistory, offloadLargeToolOutputs, shouldCompactLoopHistory, stableJsonArgs, };
+/**
+ * Dynamically assemble conversation history by token budget instead of a fixed `.slice(-16)` clip.
+ */
+export declare function assembleTokenBudgetedMessages(rawMessages?: any[], { maxTokens, maxPartChars, summaryText, ropeStore, ropeRootHash, recapGraph, runSteps, taskQuery, useRecapGraph, contextIndex, useContextPilot, }?: any): {
+    contents: any[];
+    droppedMessages: any[];
+    ropeStore: any;
+    ropeRootHash: string;
+    hashropeStats: {
+        prefixHash: string;
+        subtreeHash: string;
+        parentPrefixHash: string;
+        totalTurns: number;
+        byteLength: number;
+        tokenEst: number;
+        height: number;
+        uniqueNodes: number;
+        uniqueLeaves: number;
+        totalLogicalNodes: number;
+        sharedNodes: number;
+        sharedPrefixTurns: number;
+        dedupedBytes: number;
+        mode: string;
+    };
+    recapGraph: import("./recap-context-graph.js").RecapContextGraph;
+    contextIndex: {
+        version: number;
+        nextCidSeq: number;
+        systemPrefixHash: string;
+        toolPrefixHash: string;
+        messagePrefixHash: string;
+        combinedPrefixHash: string;
+        toolOrder: string[];
+        sourceOrder: string[];
+        blocks: any[];
+        stats: {
+            totalLookups: number;
+            prefixHits: number;
+            prefixMisses: number;
+            deduplicatedBlocks: number;
+            savedBytes: number;
+            sharedPrefixTurns: number;
+            lastRound: number;
+            promptTokensTotal: number;
+            cachedTokensTotal: number;
+            lastCachedTokens: number;
+            lastPromptTokens: number;
+            kvCacheHitRatio: number;
+        };
+    };
+    stats: {
+        inputMessages: number;
+        keptMessages: number;
+        droppedMessages: number;
+        totalTokensEst: number;
+        usedTokensEst: number;
+        maxTokens: number;
+        utilizationPct: number;
+        hasSummaryAnchor: boolean;
+        prefixHash: string;
+        sharedPrefixTurns: number;
+        recapPreservedErrorChains: number;
+        contextPilotDeduplicatedBlocks: number;
+        contextPilotSavedBytes: number;
+        contextPilotPrefixHash: string;
+    };
+    recapStats?: undefined;
+} | {
+    contents: any[];
+    droppedMessages: any[];
+    ropeStore: any;
+    ropeRootHash: string;
+    hashropeStats: {
+        prefixHash: string;
+        subtreeHash: string;
+        parentPrefixHash: string;
+        totalTurns: number;
+        byteLength: number;
+        tokenEst: number;
+        height: number;
+        uniqueNodes: number;
+        uniqueLeaves: number;
+        totalLogicalNodes: number;
+        sharedNodes: number;
+        sharedPrefixTurns: number;
+        dedupedBytes: number;
+        mode: string;
+    };
+    recapGraph: import("./recap-context-graph.js").RecapContextGraph;
+    contextIndex: {
+        version: number;
+        nextCidSeq: number;
+        systemPrefixHash: string;
+        toolPrefixHash: string;
+        messagePrefixHash: string;
+        combinedPrefixHash: string;
+        toolOrder: string[];
+        sourceOrder: string[];
+        blocks: any[];
+        stats: {
+            totalLookups: number;
+            prefixHits: number;
+            prefixMisses: number;
+            deduplicatedBlocks: number;
+            savedBytes: number;
+            sharedPrefixTurns: number;
+            lastRound: number;
+            promptTokensTotal: number;
+            cachedTokensTotal: number;
+            lastCachedTokens: number;
+            lastPromptTokens: number;
+            kvCacheHitRatio: number;
+        };
+    };
+    recapStats: {
+        totalNodes: number;
+        keptNodes: number;
+        droppedNodes: number;
+        preservedErrorChains: number;
+        edgeCount: number;
+        usedTokensEst: number;
+        usedBytes: number;
+        llmCalls: number;
+        assembledTurns?: undefined;
+    } | {
+        totalNodes: number;
+        keptNodes: number;
+        assembledTurns: number;
+        droppedNodes: number;
+        preservedErrorChains: number;
+        edgeCount: number;
+        usedTokensEst: any;
+        usedBytes: any;
+        llmCalls: number;
+    };
+    stats: {
+        inputMessages: number;
+        keptMessages: number;
+        droppedMessages: number;
+        totalTokensEst: number;
+        usedTokensEst: any;
+        maxTokens: number;
+        utilizationPct: number;
+        hasSummaryAnchor: boolean;
+        prefixHash: string;
+        sharedPrefixTurns: number;
+        recapPreservedErrorChains: number;
+        contextPilotDeduplicatedBlocks: number;
+        contextPilotSavedBytes: number;
+        contextPilotPrefixHash: string;
+    };
+} | {
+    recapGraph?: undefined;
+    recapStats?: undefined;
+    contents: any[];
+    droppedMessages: any[];
+    ropeStore: any;
+    ropeRootHash: string;
+    hashropeStats: {
+        prefixHash: string;
+        subtreeHash: string;
+        parentPrefixHash: string;
+        totalTurns: number;
+        byteLength: number;
+        tokenEst: number;
+        height: number;
+        uniqueNodes: number;
+        uniqueLeaves: number;
+        totalLogicalNodes: number;
+        sharedNodes: number;
+        sharedPrefixTurns: number;
+        dedupedBytes: number;
+        mode: string;
+    };
+    contextIndex: {
+        version: number;
+        nextCidSeq: number;
+        systemPrefixHash: string;
+        toolPrefixHash: string;
+        messagePrefixHash: string;
+        combinedPrefixHash: string;
+        toolOrder: string[];
+        sourceOrder: string[];
+        blocks: any[];
+        stats: {
+            totalLookups: number;
+            prefixHits: number;
+            prefixMisses: number;
+            deduplicatedBlocks: number;
+            savedBytes: number;
+            sharedPrefixTurns: number;
+            lastRound: number;
+            promptTokensTotal: number;
+            cachedTokensTotal: number;
+            lastCachedTokens: number;
+            lastPromptTokens: number;
+            kvCacheHitRatio: number;
+        };
+    };
+    stats: {
+        recapPreservedErrorChains?: undefined;
+        inputMessages: number;
+        keptMessages: number;
+        droppedMessages: number;
+        totalTokensEst: number;
+        usedTokensEst: any;
+        maxTokens: number;
+        utilizationPct: number;
+        hasSummaryAnchor: boolean;
+        prefixHash: string;
+        sharedPrefixTurns: number;
+        contextPilotDeduplicatedBlocks: number;
+        contextPilotSavedBytes: number;
+        contextPilotPrefixHash: string;
+    };
+};
+/**
+ * Full two-stage pre-round / pre-checkpoint compactor:
+ * Stage 1: Offload >8KB tool outputs into artifacts (`[[OFFLOAD:...]]`).
+ * Stage 2: ReCAP persistent context graph selection + optional bounded rolling LLM summary.
+ */
+export declare function prepareCompactedLoopContext({ contents, contentsSeq, compactionSummary, runId, workspaceId, thresholdBytes, turnThreshold, byteThreshold, keepRecentTurns, nextIdFn, saveArtifactFn, summarizeFn, ropeStore, ropeRootHash, thunkPool, onQuotaCharge, recapGraph, runSteps, taskQuery, compactionMode, compactionTimeoutMs, maxTokens, }?: any): Promise<{
+    contents: any;
+    contentsSeq: any;
+    transientStats: any;
+    compactionSummary: string;
+    offloadedArtifacts: any[];
+    offloadedCount: number;
+    offloadDeduplicatedCount: number;
+    savedBytes: number;
+    compacted: boolean;
+    foldedTurnCount: number;
+    compactorModel: string;
+    summaryThunkKey: string;
+    summaryThunkHit: boolean;
+    compactionCreditCharged: number;
+    creditsCharged: number;
+    thunkStats: any;
+    ropeStore: any;
+    ropeRootHash: any;
+    hashropeStats: {
+        prefixHash: string;
+        subtreeHash: string;
+        parentPrefixHash: string;
+        totalTurns: number;
+        byteLength: number;
+        tokenEst: number;
+        height: number;
+        uniqueNodes: number;
+        uniqueLeaves: number;
+        totalLogicalNodes: number;
+        sharedNodes: number;
+        sharedPrefixTurns: number;
+        dedupedBytes: number;
+        mode: string;
+    };
+    recapGraph: import("./recap-context-graph.js").RecapContextGraph;
+    recapStats: any;
+    recapUsed: boolean;
+    llmCompactionSkipped: boolean;
+    llmFallbackToRecap: boolean;
+    preservedErrorChainIds: string[];
+}>;
+/**
+ * Hydrate loop contents from a checkpoint envelope.
+ */
+export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: any): {
+    messages: any;
+    loopContents: any;
+    ropeRootHash: any;
+    ropeStore: any;
+    source: any;
+    hashropeStats: any;
+    recapGraph: import("./recap-context-graph.js").RecapContextGraph;
+    focusState: {
+        version: number;
+        activePhase: {
+            phaseId: string;
+            phaseLabel: string;
+            objective: string;
+            targetScope: string[];
+            startTurnIdx: number;
+            startTurnHash: string;
+            startedRound: number;
+            startBytes: number;
+            startedAt: string;
+        };
+        knowledgeBlocks: any[];
+        stats: {
+            phasesStarted: number;
+            phasesCompleted: number;
+            totalPrunedTurns: number;
+            totalPrunedBytes: number;
+            knowledgeChars: number;
+        };
+    };
+    contextIndex: {
+        version: number;
+        nextCidSeq: number;
+        systemPrefixHash: string;
+        toolPrefixHash: string;
+        messagePrefixHash: string;
+        combinedPrefixHash: string;
+        toolOrder: string[];
+        sourceOrder: string[];
+        blocks: any[];
+        stats: {
+            totalLookups: number;
+            prefixHits: number;
+            prefixMisses: number;
+            deduplicatedBlocks: number;
+            savedBytes: number;
+            sharedPrefixTurns: number;
+            lastRound: number;
+            promptTokensTotal: number;
+            cachedTokensTotal: number;
+            lastCachedTokens: number;
+            lastPromptTokens: number;
+            kvCacheHitRatio: number;
+        };
+    };
+    capabilityVars: any;
+    ifcState: {
+        version: number;
+        ambientLabel: import("../security/fides-ifc.js").IfcLabel;
+        messageLabels: any;
+        artifactLabels: Record<string, import("../security/fides-ifc.js").IfcLabel>;
+        endorsements: any;
+        declassifications: any;
+    };
+    progentPolicy: import("../security/progent-policy.js").ProgentPolicy;
+};
+/**
+ * Build a portable per-round checkpoint object stored on `jobs` & `agent_runs`.
+ */
+export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targetNodeId, model, requestedPrimaryModel, thinkingLevel, requestedLevel, workerOffset, threadRole, topicScope, filterEnabled, enableTools, allowedConnectors, systemInstruction, loopContents, compactionSummary, citedSources, taintedReasons, capabilityVars, ifcState, progentPolicy, toolCalls, traceSteps, addedSources, recentCallSignatures, workspaceId, sandboxMode, isAutonomous, isBackground, round, maxRounds, sliceRounds, fallbackModels, partialText, updatedAt, ropeStore, ropeRootHash, knownRopeHashes, hashropeStats, transientStats, recapGraph, focusState, contextIndex, }?: any): {
+    version: number;
+    jobId: string;
+    runId: string;
+    kind: string;
+    threadId: string;
+    targetNodeId: string;
+    model: string;
+    requestedPrimaryModel: string;
+    thinkingLevel: string;
+    requestedLevel: string;
+    workerOffset: number;
+    threadRole: string;
+    topicScope: string;
+    filterEnabled: boolean;
+    enableTools: boolean;
+    allowedConnectors: any[];
+    systemInstruction: string;
+    loopContents: any;
+    ropeRootHash: string;
+    ropeNodesDelta: any[] | {};
+    hashropeStats: any;
+    recapGraph?: import("./recap-context-graph.js").RecapContextGraph;
+    focusState?: {
+        version: number;
+        activePhase: {
+            phaseId: string;
+            phaseLabel: string;
+            objective: string;
+            targetScope: string[];
+            startTurnIdx: number;
+            startTurnHash: string;
+            startedRound: number;
+            startBytes: number;
+            startedAt: string;
+        };
+        knowledgeBlocks: any[];
+        stats: {
+            phasesStarted: number;
+            phasesCompleted: number;
+            totalPrunedTurns: number;
+            totalPrunedBytes: number;
+            knowledgeChars: number;
+        };
+    };
+    contextIndex?: {
+        version: number;
+        nextCidSeq: number;
+        systemPrefixHash: string;
+        toolPrefixHash: string;
+        messagePrefixHash: string;
+        combinedPrefixHash: string;
+        toolOrder: string[];
+        sourceOrder: string[];
+        blocks: any[];
+        stats: {
+            totalLookups: number;
+            prefixHits: number;
+            prefixMisses: number;
+            deduplicatedBlocks: number;
+            savedBytes: number;
+            sharedPrefixTurns: number;
+            lastRound: number;
+            promptTokensTotal: number;
+            cachedTokensTotal: number;
+            lastCachedTokens: number;
+            lastPromptTokens: number;
+            kvCacheHitRatio: number;
+        };
+    };
+    transientStats?: any;
+    compactionSummary: string;
+    citedSources: any[];
+    taintedReasons: any[];
+    capabilityVars?: {
+        [k: string]: {
+            [x: string]: any;
+        };
+    };
+    ifcState?: {
+        version: number;
+        ambientLabel: import("../security/fides-ifc.js").IfcLabel;
+        messageLabels: any;
+        artifactLabels: Record<string, import("../security/fides-ifc.js").IfcLabel>;
+        endorsements: any;
+        declassifications: any;
+    };
+    progentPolicy?: import("../security/progent-policy.js").ProgentPolicy;
+    toolCalls: any[];
+    traceSteps: any[];
+    addedSources: any[];
+    recentCallSignatures: string[][];
+    workspaceId: string;
+    sandboxMode: string;
+    isAutonomous: boolean;
+    isBackground: boolean;
+    round: number;
+    maxRounds: number;
+    sliceRounds: number;
+    fallbackModels: any[];
+    partialText: string;
+    checkpointedAt: any;
+};
+/**
+ * Plan Worker slice execution (defaults to 1-2 rounds per waitUntil slice + 50ms alarm).
+ */
+export declare function planWorkerSliceExecution({ round, maxRounds, roundsExecutedInSlice, sliceRounds, alarmDelayMs, nowMs, }?: any): {
+    shouldContinue: boolean;
+    reason: string;
+    nextRound: number;
+    maxSteps: number;
+    pauseForSlice?: undefined;
+    roundsInNextSlice?: undefined;
+    sliceRounds: number;
+    alarmDelayMs: number;
+    nextAlarmAtMs: any;
+} | {
+    shouldContinue: boolean;
+    pauseForSlice: boolean;
+    reason: string;
+    nextRound: number;
+    maxSteps: number;
+    roundsInNextSlice: number;
+    sliceRounds: number;
+    alarmDelayMs: number;
+    nextAlarmAtMs: any;
+};
+//# sourceMappingURL=agent-loop.d.ts.map

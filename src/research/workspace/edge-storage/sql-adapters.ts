@@ -181,17 +181,21 @@ export function planSchedulerTick({
   lastDueCheckMs = 0,
   lastIngestMs = 0,
   lastConsolidateMs = 0,
+  lastPrewarmMs = 0,
   dueCheckIntervalMs = 15_000,
   ingestIntervalMs = 120_000,
   consolidateIntervalMs = 300_000,
+  prewarmIntervalMs = 180_000,
 } = {}) {
   const runDueTimers = nowMs - lastDueCheckMs >= Math.max(5_000, Number(dueCheckIntervalMs) || 15_000);
   const runEventIngestion = nowMs - lastIngestMs >= Math.max(30_000, Number(ingestIntervalMs) || 120_000);
   const runKgConsolidation = nowMs - lastConsolidateMs >= Math.max(60_000, Number(consolidateIntervalMs) || 300_000);
+  const runIdlePrewarm = nowMs - lastPrewarmMs >= Math.max(30_000, Number(prewarmIntervalMs) || 180_000);
   return {
     runDueTimers,
     runEventIngestion,
     runKgConsolidation,
+    runIdlePrewarm,
     nextIntervalMs: Math.min(dueCheckIntervalMs, ingestIntervalMs),
   };
 }

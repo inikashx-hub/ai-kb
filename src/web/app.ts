@@ -48,8 +48,6 @@ export function bootstrapApp(): void {
   initTutorBindings();
 
   bindMorningBriefPanelEvents("home");
-  bindMorningBriefPanelEvents("tutor");
-  bindMorningBriefPanelEvents("tasks");
   wirePwaControls();
   renderSubInfo();
   updateTopbarAuthBadge();
@@ -59,6 +57,13 @@ export function bootstrapApp(): void {
   };
 
   domEl("quickStudioBtn")?.addEventListener("click", () => switchMode("studio"));
+
+  window.addEventListener("hashchange", () => {
+    const nextHash = window.location.hash.replace(/^#/, "") || "home";
+    if (nextHash !== appState.activeMode) {
+      switchMode(nextHash, "", false);
+    }
+  });
 
   const hash = window.location.hash.replace(/^#/, "");
   const initialMode = hash || "home";

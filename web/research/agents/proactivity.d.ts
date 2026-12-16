@@ -1,0 +1,338 @@
+export declare const TIER1_TRIAGE_MODEL = "gemini-3.5-flash-lite";
+export declare const TIER1_TRIAGE_THINKING_LEVEL = "LOW";
+export declare const TIER1_TRIAGE_FALLBACK_MODELS: string[];
+export declare const ZERO_LLM_WAKE_GATE_TIER = "zero_llm_wake_gate";
+export declare const DEFAULT_PROACTIVITY_CALIBRATION: {
+    posture: string;
+    dndEnabled: boolean;
+    trustScore: number;
+    interruptionSensitivity: number;
+    acceptedCount: number;
+    deferredCount: number;
+    dismissedCount: number;
+    lastFeedbackAtMs: number;
+};
+export declare const DEFAULT_PROSPECTIVE_INTENTIONS: {
+    id: string;
+    title: string;
+    triggerType: string;
+    subject: string;
+    topicPattern: string;
+    threshold: number;
+    cooldownHours: number;
+    suggestedAction: string;
+    actionPrompt: string;
+    enabled: boolean;
+}[];
+export declare function getPackProspectiveIntentions(pack?: any): any[];
+export declare function createDecisionHash(text?: string): string;
+export declare function normalizeProactivityCalibration(raw?: any): {
+    posture: string;
+    dndEnabled: boolean;
+    trustScore: number;
+    interruptionSensitivity: number;
+    acceptedCount: number;
+    deferredCount: number;
+    dismissedCount: number;
+    consecutiveDismissals: number;
+    lastFeedbackAtMs: number;
+};
+export declare function normalizeProspectiveIntention(raw?: any, opts?: any): {
+    id: string;
+    title: string;
+    triggerType: string;
+    subject: string;
+    topicPattern: string;
+    threshold: number;
+    cooldownHours: number;
+    suggestedAction: string;
+    actionPrompt: string;
+    targetRoutineId: string;
+    enabled: boolean;
+    createdAt: string;
+};
+export declare function normalizeAuditDecisionEntry(raw?: any): {
+    id: string;
+    candidateId: string;
+    title: string;
+    source: string;
+    focusState: string;
+    decision: string;
+    netValue: number;
+    expectedUtility: number;
+    interruptionCost: number;
+    optionValueOfWaiting: number;
+    staleReason: string;
+    rationale: string;
+    contentHash: string;
+    triageTier?: string;
+    triageModel?: string;
+    triageVerdict?: string;
+    targetRole?: string;
+    diffStatus?: string;
+    gateReason?: string;
+    wakeDecision?: string;
+    createdAt: string;
+    createdAtMs: number;
+};
+export declare function resolveCurrentFocusState({ activeMode, studioSubMode, calcPhase, quizActive, voiceActive, dndEnabled, }?: any): string;
+export declare function recordInterventionFeedback(cal?: any, outcome?: string, nowMs?: number): {
+    posture: string;
+    dndEnabled: boolean;
+    trustScore: number;
+    interruptionSensitivity: number;
+    acceptedCount: number;
+    deferredCount: number;
+    dismissedCount: number;
+    consecutiveDismissals: number;
+    lastFeedbackAtMs: number;
+};
+export declare function evaluateProactiveIntervention({ candidate, focusState, calibration, recentDecisions, historySignals, nowMs, }?: any): {
+    decision: string;
+    netValue: number;
+    expectedUtility: number;
+    interruptionCost: number;
+    optionValueOfWaiting: number;
+    staleReason: string;
+    rationale: string;
+};
+export declare function normalizeStudyTelemetrySnapshot(raw?: any, nowMs?: number): {
+    mistakes: any;
+    mocks: any;
+    topTopics: any;
+    calcHistory: any;
+    dueCards: number;
+    pendingReviews: number;
+    prelimsDays: number;
+    nextMilestoneDays: number;
+    milestoneLabel: string;
+    historySignals: {
+        recentPracticedTopics: Record<string, number>;
+    };
+    focusStateHint: string;
+    syncedAtMs: number;
+};
+export declare const normalizeDomainTelemetrySnapshot: typeof normalizeStudyTelemetrySnapshot;
+export declare function mergeServerStudyState({ telemetry, trackerRadar, scheduleDigest, ingestedEvents, nowMs, }?: any): {
+    mocks: any;
+    calcHistory: any;
+    dueCards: number;
+    pendingReviews: number;
+    prelimsDays: number;
+    nextMilestoneDays: number;
+    milestoneLabel: string;
+    historySignals: {
+        recentPracticedTopics: Record<string, number>;
+    };
+    focusStateHint: string;
+    syncedAtMs: number;
+    mistakes: any[];
+    topTopics: any[];
+    ingestedEvents: any;
+    scheduleDigestEvents: any;
+    mergedAtMs: any;
+};
+export declare const mergeServerDomainState: typeof mergeServerStudyState;
+export declare function buildTier1EventTriagePayload(event?: any, intentions?: any[], _opts?: any): {
+    prompt: string;
+    responseSchema: {
+        type: string;
+        properties: {
+            verdict: {
+                type: string;
+            };
+            urgency: {
+                type: string;
+            };
+            suggestedRole: {
+                type: string;
+            };
+            expectedUtility: {
+                type: string;
+            };
+            confidence: {
+                type: string;
+            };
+            reason: {
+                type: string;
+            };
+            entities: {
+                type: string;
+                items: {
+                    type: string;
+                    properties: {
+                        kind: {
+                            type: string;
+                        };
+                        name: {
+                            type: string;
+                        };
+                        relation: {
+                            type: string;
+                        };
+                    };
+                    required: string[];
+                };
+            };
+        };
+        required: string[];
+    };
+    model: string;
+    thinkingLevel: string;
+};
+export declare function parseTier1EventTriageResult(raw?: any): {
+    verdict: string;
+    urgency: string;
+    suggestedRole: string;
+    expectedUtility: number;
+    confidence: number;
+    reason: string;
+    entities: any;
+};
+export declare function runTier1TriageWithCascade({ event, intentions, keys, cooldownTracker, callGeminiFn, fetchImpl, nowMs, }?: any): Promise<{
+    verdict: string;
+    urgency: string;
+    suggestedRole: string;
+    expectedUtility: number;
+    confidence: number;
+    reason: string;
+    entities: any[];
+    triageTier: string;
+    triageModel: string;
+} | {
+    verdict: string;
+    urgency: string;
+    suggestedRole: string;
+    expectedUtility: number;
+    confidence: number;
+    reason: string;
+    entities: any;
+    triageTier: string;
+    triageModel: string;
+    keyIndex: number;
+}>;
+/**
+ * Zero-LLM Wake Gating (arXiv:2605.30152):
+ * Encode an incoming signal as a compact (actor, verb, object, timestamp) tuple
+ * with deterministic keyword tokens and noise flags before any LLM triage.
+ */
+export declare function encodeEventSignalAtom(event?: any, { nowMs }?: any): {
+    actor: string;
+    verb: string;
+    object: string;
+    timestamp: number;
+    sourceKind: string;
+    tokens: string[];
+    isNoiseLike: boolean;
+};
+export declare function buildZeroLlmGateVerdict(gateResult?: any, event?: any): {
+    verdict: string;
+    urgency: string;
+    suggestedRole: string;
+    expectedUtility: number;
+    confidence: number;
+    reason: string;
+    entities: any[];
+    triageTier: string;
+    triageModel: string;
+    wakeGated: boolean;
+    wakeDecision: string;
+    gateReason: string;
+    deliverableToOutbox: boolean;
+    skipKgProjection: boolean;
+    signalAtom: any;
+    matchedAnchors: any;
+};
+/**
+ * Zero-LLM Wake Gate (arXiv:2605.30152):
+ * Runs a fast deterministic trigger + context-anchor graph pass on (actor, verb, object, timestamp)
+ * atoms so noisy or unanchored Gmail/Calendar/webhook deltas never wake the Tier-1 LLM.
+ */
+export declare function evaluateZeroLlmWakeGate({ event, signalAtom, diffStatus, intentions, eventRoutines, telemetry, kgAnchors, recentDecisions, calibration, targetRoutineId, autoTriage, nowMs, }?: any): {
+    wakeLlm: boolean;
+    gateDecision: string;
+    verdict: any;
+    gateReason: any;
+    deliverableToOutbox: any;
+    skipKgProjection: any;
+    triggerCleared: boolean;
+    contextAnchorCleared: boolean;
+    triggerReasons: string[];
+    matchedAnchors: string[];
+    matchedEventRoutines: string[];
+    signalAtom: any;
+    reason: any;
+};
+export declare function evaluateIngestedEventCandidate({ event, intentions, focusState, calibration, recentDecisions, tier1Verdict, nowMs, }?: any): {
+    event: any;
+    matchingIntention: {
+        id: string;
+        title: string;
+        triggerType: string;
+        subject: string;
+        topicPattern: string;
+        threshold: number;
+        cooldownHours: number;
+        suggestedAction: string;
+        actionPrompt: string;
+        targetRoutineId: string;
+        enabled: boolean;
+        createdAt: string;
+    };
+    tier1Verdict: any;
+    candidate: {
+        id: string;
+        title: string;
+        topicKey: string;
+        expectedUtility: number;
+        confidence: number;
+        cooldownHours: number;
+        deliverableToOutbox: any;
+        contentHash: string;
+    };
+    posdp: {
+        decision: string;
+        netValue: number;
+        expectedUtility: number;
+        interruptionCost: number;
+        optionValueOfWaiting: number;
+        staleReason: string;
+        rationale: any;
+    };
+};
+export declare function evaluateProspectiveIntentions({ intentions, studyState, focusState, calibration, recentDecisions, nowMs, }?: any): {
+    evaluatedCount: number;
+    matchedCount: number;
+    results: any[];
+    topIntervene: any;
+};
+export declare function runHistoricalReplayCheck(intention?: any, studyState?: any): {
+    intentionId: string;
+    totalHistoricalEvents: number;
+    matchedEvents: number;
+    wouldTriggerCount: number;
+    wouldAbstainCount: number;
+    estimatedPrecisionPct: number;
+    sampleMatches: any[];
+};
+export declare function evaluateClarificationNeed({ ambiguityScore, reversibility, infoAsymmetry: _infoAsymmetry, }?: any): {
+    action: string;
+    reason: string;
+    score: number;
+};
+/**
+ * Derive an AeroSketch longitudinal observation vector from workspace study telemetry
+ * and current quota summary.
+ */
+export declare function summarizeTelemetryForAeroSketch({ telemetry, quotaSummary, queryHardness, retrievalLatencyMs, tsMs, }?: any): {
+    tsMs: number;
+    mistakeRate: number;
+    queryHardness: number;
+    retrievalLatencyMs: number;
+    budgetUtil: number;
+    quotaPressure: number;
+    selectivityInv: number;
+    topic: string;
+    source: string;
+};
+//# sourceMappingURL=proactivity.d.ts.map

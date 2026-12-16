@@ -310,10 +310,9 @@ textarea:focus {
 
 /* Section Headers & Cards (1px hairline borders, zero border-l-4 accents) */
 .section-title {
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  letter-spacing: 0.01em;
   color: #93c5fd;
   margin: 18px 2px 10px;
   font-weight: 600;
@@ -417,11 +416,10 @@ textarea:focus {
 /* Zero-pill typographic metadata tags */
 .meta-tag {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.74rem;
   font-weight: 500;
   color: #cbd5e1;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.01em;
 }
 
 .meta-tag.accent {
@@ -3492,10 +3490,10 @@ input:checked + .slider:before {
 }
 
 .tutor-empty {
-  padding: 16px;
-  background: var(--surface-inset);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  padding: 12px 4px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
 }
 
 .tutor-starter-grid {
@@ -5972,9 +5970,6 @@ input:checked + .slider:before {
 
   .topbar-cta {
     margin-left: auto;
-    min-height: 34px;
-    padding: 5px 10px;
-    font-size: 0.78rem;
   }
 
   .nav-more-mobile-only {
@@ -7122,12 +7117,19 @@ input:checked + .slider:before {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px 10px;
   margin-left: auto;
 }
 
+.domain-pack-bar-actions .brand-sub {
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  max-width: 240px;
+}
+
 .domain-pack-tagline {
-  max-width: 440px;
+  max-width: 340px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -7731,11 +7733,10 @@ input:checked + .slider:before {
 }
 
 .home-brief-kicker {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.01em;
   color: #93c5fd;
   white-space: nowrap;
 }
@@ -7875,10 +7876,10 @@ input:checked + .slider:before {
 
   .workspace-bar.ws-bar-compact .domain-pack-bar {
     flex-direction: row;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px 8px;
   }
 
   .workspace-bar.ws-bar-compact .domain-pack-switcher-shell {
@@ -7897,6 +7898,7 @@ input:checked + .slider:before {
     width: auto;
     flex: 0 0 auto;
     margin-left: 0;
+    gap: 6px;
   }
 
   .workspace-bar.ws-bar-compact .domain-pack-bar-actions .batch-btn {

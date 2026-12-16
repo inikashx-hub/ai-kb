@@ -1,6 +1,6 @@
 import { escapeHtml } from "../../lib/studio-core.mjs";
 import { appState } from "../core/state.js";
-import { domEl, resolveSiteUrl } from "../core/helpers.js";
+import { domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
 import {
   edgeAuthHeaders,
   edgeRelayAwareFetch,
@@ -26,33 +26,11 @@ import {
 } from "./google-workspace.js";
 
 function setAuthModalNotice(msg: string, tone = "info"): void {
-  const el = domEl("authModalNotice");
-  if (!el) return;
-  const clean = String(msg || "").trim();
-  if (!clean) {
-    el.textContent = "";
-    el.classList.add("hidden");
-    return;
-  }
-  el.textContent = clean;
-  el.classList.remove("hidden", "err-txt", "ok-txt");
-  if (tone === "err") el.classList.add("err-txt");
-  else if (tone === "ok") el.classList.add("ok-txt");
+  setBannerNotice("authModalNotice", msg, tone);
 }
 
 function setTakeoverStatus(msg: string, tone = "info"): void {
-  const el = domEl("takeoverModalStatus");
-  if (!el) return;
-  const clean = String(msg || "").trim();
-  if (!clean) {
-    el.textContent = "";
-    el.classList.add("hidden");
-    return;
-  }
-  el.textContent = clean;
-  el.classList.remove("hidden", "err-txt", "ok-txt");
-  if (tone === "err") el.classList.add("err-txt");
-  else if (tone === "ok") el.classList.add("ok-txt");
+  setBannerNotice("takeoverModalStatus", msg, tone);
 }
 
 export function renderAuthModalSections(): void {

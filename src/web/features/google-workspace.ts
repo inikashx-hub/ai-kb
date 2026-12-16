@@ -5,7 +5,7 @@ import {
   safeGet,
   safeSet,
 } from "../core/state.js";
-import { domEl, resolveSiteUrl } from "../core/helpers.js";
+import { domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
 import { resolveWorkspaceSlots } from "../../lib/workspace-core.mjs";
 import {
@@ -17,33 +17,11 @@ import {
 } from "./tutor-storage.js";
 
 function setCredNotice(msg: string, tone = "info"): void {
-  const el = domEl("credVaultNotice");
-  if (!el) return;
-  const clean = String(msg || "").trim();
-  if (!clean) {
-    el.textContent = "";
-    el.classList.add("hidden");
-    return;
-  }
-  el.textContent = clean;
-  el.classList.remove("hidden", "err-txt", "ok-txt");
-  if (tone === "err") el.classList.add("err-txt");
-  else if (tone === "ok") el.classList.add("ok-txt");
+  setBannerNotice("credVaultNotice", msg, tone);
 }
 
 function setWsNotice(msg: string, tone = "info"): void {
-  const el = domEl("wsAccountsNotice");
-  if (!el) return;
-  const clean = String(msg || "").trim();
-  if (!clean) {
-    el.textContent = "";
-    el.classList.add("hidden");
-    return;
-  }
-  el.textContent = clean;
-  el.classList.remove("hidden", "err-txt", "ok-txt");
-  if (tone === "err") el.classList.add("err-txt");
-  else if (tone === "ok") el.classList.add("ok-txt");
+  setBannerNotice("wsAccountsNotice", msg, tone);
 }
 
 export function clearCredentialFormInputs(): void {
@@ -354,8 +332,6 @@ export async function refreshWorkspaceMorningBrief(opts: { syncDigest?: boolean;
     error: "",
   };
   renderMorningBriefCard("home");
-  renderMorningBriefCard("tutor");
-  renderMorningBriefCard("tasks");
   try {
     const pack = getActiveDomainPack();
     const resp = await fetch(resolveSiteUrl("api/workspace/morning-brief"), {
@@ -386,8 +362,6 @@ export async function refreshWorkspaceMorningBrief(opts: { syncDigest?: boolean;
     };
   }
   renderMorningBriefCard("home");
-  renderMorningBriefCard("tutor");
-  renderMorningBriefCard("tasks");
   return appState.workspaceMorningBriefState;
 }
 
@@ -449,40 +423,29 @@ export function renderMorningBriefCard(surface = "home"): void {
   }
 }
 
-export function bindMorningBriefPanelEvents(surface = "home"): void {
+export function bindMorningBriefPanelEvents(_surface = "home"): void {
   if (typeof document === "undefined") return;
-  if (surface === "home") {
-    appState.homeBriefExpanded = safeGet(HOME_BRIEF_EXPANDED_KEY, "0") === "1";
-    const toggleBtn = domEl("homeBriefToggleBtn");
-    if (toggleBtn && !toggleBtn.dataset.bound) {
-      toggleBtn.dataset.bound = "1";
-      toggleBtn.addEventListener("click", () => {
-        appState.homeBriefExpanded = !appState.homeBriefExpanded;
-        safeSet(HOME_BRIEF_EXPANDED_KEY, appState.homeBriefExpanded ? "1" : "0");
-        renderMorningBriefCard("home");
-      });
-    }
+  appState.homeBriefExpanded = safeGet(HOME_BRIEF_EXPANDED_KEY, "0") === "1";
+  const toggleBtn = domEl("homeBriefToggleBtn");
+  if (toggleBtn && !toggleBtn.dataset.bound) {
+    toggleBtn.dataset.bound = "1";
+    toggleBtn.addEventListener("click", () => {
+      appState.homeBriefExpanded = !appState.homeBriefExpanded;
+      safeSet(HOME_BRIEF_EXPANDED_KEY, appState.homeBriefExpanded ? "1" : "0");
+      renderMorningBriefCard("home");
+    });
   }
-  const prefix = surface === "tutor" ? "tutorBrief" : surface === "tasks" ? "tasksBrief" : "homeBrief";
-  const refreshBtn = domEl(`${prefix}RefreshBtn`);
+  const refreshBtn = domEl("homeBriefRefreshBtn");
   if (refreshBtn && !refreshBtn.dataset.bound) {
     refreshBtn.dataset.bound = "1";
     refreshBtn.addEventListener("click", () => void refreshWorkspaceMorningBrief({ syncDigest: true }));
   }
-  const acctsBtn = domEl(`${prefix}AccountsBtn`);
+  const acctsBtn = domEl("homeBriefAccountsBtn");
   if (acctsBtn && !acctsBtn.dataset.bound) {
     acctsBtn.dataset.bound = "1";
     acctsBtn.addEventListener("click", () => domEl("topbarAuthBtn")?.click());
   }
-  const closeBtn = domEl("tutorBriefCloseBtn");
-  if (closeBtn && !closeBtn.dataset.bound) {
-    closeBtn.dataset.bound = "1";
-    closeBtn.addEventListener("click", () => {
-      appState.tutorBriefOpen = false;
-      domEl("tutorMorningBriefPanel")?.classList.add("hidden");
-    });
-  }
-  const practiceBtn = domEl(`${prefix}PracticeBtn`);
+  const practiceBtn = domEl("homeBriefPracticeBtn");
   if (practiceBtn && !practiceBtn.dataset.bound) {
     practiceBtn.dataset.bound = "1";
     practiceBtn.addEventListener("click", () => {

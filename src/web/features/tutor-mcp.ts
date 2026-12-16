@@ -1,37 +1,15 @@
 import { appState } from "../core/state.js";
-import { copyText, domEl } from "../core/helpers.js";
+import { copyText, domEl, setBannerNotice } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
 import { buildCuratedDirectoryStatusList } from "../../lib/mcp-directory-core.mjs";
 import { edgeAuthHeaders, edgeRelayAwareFetch, getUnifiedEdgeEndpoints } from "./tutor-storage.js";
 
 function setMcpDirectoryNotice(msg: string, tone = "info"): void {
-  const el = domEl("tutorMcpDirectoryNotice");
-  if (!el) return;
-  const clean = String(msg || "").trim();
-  if (!clean) {
-    el.textContent = "";
-    el.classList.add("hidden");
-    return;
-  }
-  el.textContent = clean;
-  el.classList.remove("hidden", "err-txt", "ok-txt");
-  if (tone === "err") el.classList.add("err-txt");
-  else if (tone === "ok") el.classList.add("ok-txt");
+  setBannerNotice("tutorMcpDirectoryNotice", msg, tone);
 }
 
 function setMcpFormNotice(msg: string, tone = "info"): void {
-  const el = domEl("tutorMcpFormNotice");
-  if (!el) return;
-  const clean = String(msg || "").trim();
-  if (!clean) {
-    el.textContent = "";
-    el.classList.add("hidden");
-    return;
-  }
-  el.textContent = clean;
-  el.classList.remove("hidden", "err-txt", "ok-txt");
-  if (tone === "err") el.classList.add("err-txt");
-  else if (tone === "ok") el.classList.add("ok-txt");
+  setBannerNotice("tutorMcpFormNotice", msg, tone);
 }
 
 function getMcpBaseUrl(): string {
