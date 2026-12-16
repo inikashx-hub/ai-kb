@@ -244,6 +244,15 @@ export function startServer() {
     res.sendFile(path.join(ROOT_REAL, 'index.html'));
   });
 
+  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('[express] Unhandled route error:', err?.stack || err?.message || err);
+    if (res.headersSent) return;
+    const status = Number(err?.status || err?.statusCode || 500);
+    res.status(status >= 400 && status < 600 ? status : 500).json({
+      error: String(err?.message || 'Internal server error'),
+    });
+  });
+
   const server = http.createServer(app);
   wsGateway = attachWebSocketGateway({
     server,
@@ -267,6 +276,10 @@ export function startServer() {
     connectedBrowserClientWs: wsRuntime.connectedBrowserClientWs,
     pendingBrowserClientRpcs: wsRuntime.pendingBrowserClientRpcs,
   } as any);
+
+  process.on('unhandledRejection', (reason: any) => {
+    console.error('[server] Unhandled promise rejection:', reason?.stack || reason?.message || reason);
+  });
 
   wsRuntime
     .bootstrapDistributedServer()

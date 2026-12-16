@@ -678,12 +678,12 @@ export declare function verifyMutatingToolCommitReceipt({ receipt, jobId, runId,
     commitDigestSha256?: undefined;
     argDigestSha256?: undefined;
 } | {
+    status?: undefined;
     code?: undefined;
     reason?: undefined;
     ok: boolean;
     receiptId: string;
     commitDigestSha256: string;
     argDigestSha256: string;
-    status?: undefined;
 }>;
 //# sourceMappingURL=structural-policy.d.ts.map

@@ -792,7 +792,130 @@ function computeGraphPriorScore({ qualifiedName = "", rawName = "", serverId = "
     }
     return Number(Math.min(4.0, boost).toFixed(3));
 }
-export function scoreMcpCandidatesHybrid({ candidates = [], query = "", role = "worker", routingConfig = {}, queryVector = null, toolVectors = null, transitionEdges = [], usedTools = [], } = {}) {
+const PREREQ_PARAM_HINTS = [
+    "repo",
+    "repository",
+    "owner",
+    "channel",
+    "thread",
+    "workspace",
+    "team",
+    "project",
+    "issue",
+    "pull",
+    "pr",
+    "page",
+    "database",
+    "table",
+    "schema",
+    "branch",
+    "commit",
+    "customer",
+    "invoice",
+    "user",
+    "file",
+    "folder",
+    "deck",
+    "board",
+    "doc",
+    "note",
+];
+function extractPrerequisiteNouns(query = "", missingParams = []) {
+    const nouns = new Set();
+    const addFromText = (raw) => {
+        const clean = String(raw || "")
+            .toLowerCase()
+            .replace(/_id$|_key$|_slug$|_name$|_url$/g, "");
+        const parts = clean.split(/[^a-z0-9]+/).filter(Boolean);
+        for (const p of parts) {
+            if (PREREQ_PARAM_HINTS.includes(p))
+                nouns.add(p);
+            if (p.endsWith("s") && PREREQ_PARAM_HINTS.includes(p.slice(0, -1))) {
+                nouns.add(p.slice(0, -1));
+            }
+        }
+    };
+    for (const mp of Array.isArray(missingParams) ? missingParams : []) {
+        addFromText(String(mp || ""));
+    }
+    const qLower = String(query || "").toLowerCase();
+    if (/\b(?:find|which|what|lookup|look up|resolve|need|missing|before|unknown|list|get)\b|[a-z]+_id\b/.test(qLower)) {
+        addFromText(qLower);
+    }
+    return nouns;
+}
+function compactDeclarationParameters(params) {
+    if (!params || typeof params !== "object")
+        return { type: "OBJECT", properties: {} };
+    const props = params.properties && typeof params.properties === "object" ? params.properties : {};
+    const compactProps = {};
+    for (const [k, v] of Object.entries(props)) {
+        if (!v || typeof v !== "object")
+            continue;
+        const entry = { type: v.type || "STRING" };
+        if (Array.isArray(v.enum) && v.enum.length) {
+            entry.enum = v.enum.slice(0, 6);
+        }
+        compactProps[k] = entry;
+    }
+    const out = { type: params.type || "OBJECT", properties: compactProps };
+    if (Array.isArray(params.required) && params.required.length) {
+        out.required = params.required.slice(0, 8);
+    }
+    return out;
+}
+/**
+ * MCP-Zero + MCPacific Stage 1 Coarse Connector Filter:
+ * When dozens or thousands of MCP connectors are registered, score compact connector summaries
+ * first and expand tool candidates only from the top relevant servers (always keeping built-in,
+ * recently used, or explicitly filtered connectors).
+ */
+export function selectCoarseMcpConnectors(connectors = [], { query = "", role = "worker", maxConnectors = 24, usedTools = [], connectorFilter = "", } = {}) {
+    const cleanRole = role === "coordinator" ? "coordinator" : "worker";
+    const cleanFilter = String(connectorFilter || "").trim().toLowerCase();
+    const eligible = (Array.isArray(connectors) ? connectors : []).filter(conn => {
+        if (!conn || conn.enabled === false)
+            return false;
+        if (cleanFilter && String(conn.id || "").toLowerCase() !== cleanFilter)
+            return false;
+        const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
+        return roles.includes(cleanRole);
+    });
+    const cap = Math.max(4, Math.min(64, Number(maxConnectors) || 24));
+    if (eligible.length <= cap || !String(query || "").trim()) {
+        return eligible.slice(0, Math.max(cap, eligible.length <= cap ? eligible.length : cap));
+    }
+    const usedServerIds = new Set();
+    for (const u of Array.isArray(usedTools) ? usedTools : []) {
+        const parsed = parseMcpToolQualifiedName(String(u || ""));
+        if (parsed.isMcp && parsed.serverId)
+            usedServerIds.add(parsed.serverId);
+    }
+    const docs = eligible.map(conn => {
+        const toolNames = (Array.isArray(conn.tools) ? conn.tools : [])
+            .slice(0, 24)
+            .map((t) => String(t?.name || ""))
+            .join(" ");
+        const resNames = (Array.isArray(conn.resources) ? conn.resources : [])
+            .slice(0, 8)
+            .map((r) => `${r?.name || ""} ${r?.uri || ""}`)
+            .join(" ");
+        return {
+            title: `${conn.name || conn.id} ${conn.providerId || ""} ${conn.category || ""}`,
+            paramsText: toolNames,
+            text: `${conn.name || ""} ${conn.description || conn.tagline || ""} ${conn.category || ""} ${toolNames} ${resNames}`,
+        };
+    });
+    const bm = scoreBm25Documents(query, docs);
+    const scored = eligible.map((conn, idx) => {
+        const base = bm[idx]?.rawScore || 0;
+        const pinnedBonus = conn.builtIn ? 2.5 : usedServerIds.has(String(conn.id || "")) ? 2.0 : 0;
+        return { conn, score: base + pinnedBonus, idx };
+    });
+    scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+    return scored.slice(0, cap).map(s => s.conn);
+}
+export function scoreMcpCandidatesHybrid({ candidates = [], query = "", role = "worker", routingConfig = {}, queryVector = null, toolVectors = null, transitionEdges = [], usedTools = [], missingParams = [], } = {}) {
     const list = Array.isArray(candidates) ? candidates : [];
     if (!list.length) {
         return { items: [], scoringBackend: "bm25_fallback" };
@@ -802,6 +925,7 @@ export function scoreMcpCandidatesHybrid({ candidates = [], query = "", role = "
     const routingMode = String(routingConfig?.mode || "static_all").toLowerCase();
     const hasQuery = String(query || "").trim().length > 0;
     const hasQueryVector = Array.isArray(queryVector) && queryVector.length > 0 && semanticMode !== "bm25_only";
+    const prereqNouns = extractPrerequisiteNouns(query, missingParams);
     const bm25Docs = list.map(c => ({
         title: `${c.rawName || ""} ${c.connectorName || ""}`,
         paramsText: c.paramsText || "",
@@ -854,22 +978,38 @@ export function scoreMcpCandidatesHybrid({ candidates = [], query = "", role = "
                     roleScore += 1.5;
             }
         }
+        // ToolDerive (arXiv:2612.22756): boost on-frontier read/list/search producer tools
+        // when unmet parameter nouns appear in query or missingParams.
+        let prereqScore = 0;
+        if (prereqNouns.size > 0 && c.accessLevel === "read") {
+            const nameLow = String(c.rawName || "").toLowerCase();
+            const descLow = String(c.descriptionText || "").toLowerCase();
+            const isProducer = /^(?:list|search|find|get|query|fetch)_/.test(nameLow);
+            let hitCount = 0;
+            for (const noun of prereqNouns) {
+                if (nameLow.includes(noun) || descLow.includes(noun))
+                    hitCount += 1;
+            }
+            if (hitCount > 0) {
+                prereqScore = Math.min(3.0, (isProducer ? 1.8 : 0.9) + hitCount * 0.6);
+            }
+        }
         const pinnedScore = c.isPinned ? 2.8 : 0;
         const emptyQueryDefault = !hasQuery ? (c.accessLevel === "read" ? 1.4 : 0.9) : 0;
         let combined = 0;
         if (!hasQuery) {
-            combined = emptyQueryDefault + roleScore + pinnedScore + graphScore;
+            combined = emptyQueryDefault + roleScore + pinnedScore + graphScore + prereqScore;
         }
         else if (hasVecForItem) {
             if (semanticMode === "embeddings_only") {
-                combined = semanticScore * 0.88 + graphScore * 0.55 + roleScore + pinnedScore;
+                combined = semanticScore * 0.88 + graphScore * 0.55 + roleScore + pinnedScore + prereqScore;
             }
             else {
-                combined = semanticScore * 0.58 + bm25Score * 0.32 + graphScore * 0.5 + roleScore + pinnedScore;
+                combined = semanticScore * 0.58 + bm25Score * 0.32 + graphScore * 0.5 + roleScore + pinnedScore + prereqScore;
             }
         }
         else {
-            combined = bm25Score * 0.85 + graphScore * 0.5 + roleScore + pinnedScore;
+            combined = bm25Score * 0.85 + graphScore * 0.5 + roleScore + pinnedScore + prereqScore;
         }
         return {
             ...c,
@@ -877,6 +1017,7 @@ export function scoreMcpCandidatesHybrid({ candidates = [], query = "", role = "
             semanticScore: Number(semanticScore.toFixed(2)),
             bm25Score: Number(bm25Score.toFixed(2)),
             graphScore: Number(graphScore.toFixed(2)),
+            prereqScore: Number(prereqScore.toFixed(2)),
             roleScore: Number(roleScore.toFixed(2)),
             matchedTerms: bm.matchedTerms,
             scoringBackend,
@@ -897,6 +1038,9 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
                 candidateCount: 0,
                 prunedCount: 0,
                 discoveryMetaToolIncluded: false,
+                hierarchicalStage1Used: false,
+                eligibleConnectorCount: 0,
+                scannedConnectorCount: 0,
                 selectedTools: [],
             },
         };
@@ -905,32 +1049,55 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
     const allowDrifted = Boolean(opts?.allowDrifted);
     const allowQuarantined = Boolean(opts?.allowQuarantined);
     const rawRouting = opts?.routingConfig && typeof opts.routingConfig === "object" ? opts.routingConfig : {};
-    const routingMode = ["rag_mcp_adaptive", "delegate_specialized"].includes(String(rawRouting.mode || "").toLowerCase())
+    const explicitMode = ["rag_mcp_adaptive", "delegate_specialized"].includes(String(rawRouting.mode || "").toLowerCase())
         ? String(rawRouting.mode).toLowerCase()
         : "static_all";
     const topKRaw = Number.parseInt(String(rawRouting.topK ?? maxExternalTools), 10);
-    const effectiveCap = routingMode === "static_all"
-        ? maxExternalTools
-        : Math.max(1, Math.min(maxExternalTools, Number.isFinite(topKRaw) ? topKRaw : maxExternalTools));
     const crossServerDedupe = Boolean(rawRouting.crossServerDedupe);
     const excludeSet = new Set((Array.isArray(opts?.excludeTools) ? opts.excludeTools : []).map((x) => String(x || "").trim()).filter(Boolean));
     const connectorFilter = String(opts?.connectorFilter || "").trim().toLowerCase();
+    const lazySchemas = Boolean(opts?.lazySchemas ?? rawRouting.lazySchemas);
+    const fullSchemaRankCount = Math.max(1, Number(opts?.fullSchemaRankCount ?? 4));
     const list = Array.isArray(connectors) ? connectors : [];
+    const roleEligible = list.filter(conn => {
+        if (!conn || conn.enabled === false)
+            return false;
+        if (connectorFilter && String(conn.id || "").toLowerCase() !== connectorFilter)
+            return false;
+        const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
+        return roles.includes(cleanRole);
+    });
+    let totalRoleToolCount = 0;
+    for (const conn of roleEligible) {
+        totalRoleToolCount += Array.isArray(conn?.tools) ? conn.tools.length : 0;
+    }
+    const autoScaleEngaged = explicitMode === "static_all" &&
+        opts?.autoScaleLargeFleet !== false &&
+        String(opts?.userIntentText || "").trim().length > 0 &&
+        (roleEligible.length > 16 || totalRoleToolCount > 32);
+    const routingMode = autoScaleEngaged ? "rag_mcp_adaptive" : explicitMode;
+    const effectiveCap = routingMode === "static_all"
+        ? maxExternalTools
+        : Math.max(1, Math.min(maxExternalTools, Number.isFinite(topKRaw) ? topKRaw : maxExternalTools));
+    const coarseCap = Math.max(8, Number(opts?.coarseConnectorLimit ?? 24));
+    const hierarchicalStage1Used = routingMode !== "static_all" && !connectorFilter && roleEligible.length > coarseCap;
+    const scannedConnectors = hierarchicalStage1Used
+        ? selectCoarseMcpConnectors(roleEligible, {
+            query: opts?.userIntentText || "",
+            role: cleanRole,
+            maxConnectors: coarseCap,
+            usedTools: opts?.usedTools || [],
+            connectorFilter,
+        })
+        : roleEligible;
     const rawCandidates = [];
     const seenQualified = new Set();
-    for (const conn of list) {
-        if (!conn || conn.enabled === false)
-            continue;
-        if (connectorFilter && String(conn.id || "").toLowerCase() !== connectorFilter)
-            continue;
-        const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
-        if (!roles.includes(cleanRole))
-            continue;
+    for (const conn of scannedConnectors) {
         const designCfg = conn.interfaceDesign && typeof conn.interfaceDesign === "object" ? conn.interfaceDesign : {};
         const profile = String(designCfg.interfaceProfile || "full").toLowerCase();
         const augmentOn = Boolean(designCfg.augmentDescriptions);
         const writePolicy = conn.writePolicy === "deny" || profile === "read_only" ? "deny" : "ask";
-        const audit = auditMcpConnectorSecurity(conn, list);
+        const audit = auditMcpConnectorSecurity(conn, scannedConnectors);
         if (audit.driftDetected && !allowDrifted) {
             continue;
         }
@@ -1000,6 +1167,7 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
         toolVectors: opts?.toolVectors || null,
         transitionEdges: opts?.transitionEdges || [],
         usedTools: opts?.usedTools || [],
+        missingParams: opts?.missingParams || [],
     });
     let ordered = scoredPack.items;
     if (routingMode !== "static_all") {
@@ -1018,7 +1186,16 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
                 continue;
             seenBaseNames.add(baseKey);
         }
-        declarations.push(item.declaration);
+        const useCompactSchema = lazySchemas && declarations.length >= fullSchemaRankCount;
+        const decl = useCompactSchema
+            ? {
+                name: item.declaration.name,
+                description: String(item.declaration.description || "").slice(0, 140),
+                parameters: compactDeclarationParameters(item.declaration.parameters),
+                lazySchemaStub: true,
+            }
+            : item.declaration;
+        declarations.push(decl);
         toolLookup.set(item.lookupEntry.qualifiedName, item.lookupEntry);
         selectedTools.push({
             qualifiedName: item.lookupEntry.qualifiedName,
@@ -1030,11 +1207,14 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
             semanticScore: item.semanticScore,
             bm25Score: item.bm25Score,
             graphScore: item.graphScore,
+            prereqScore: item.prereqScore || 0,
+            lazySchemaStub: useCompactSchema,
             matchedTerms: item.matchedTerms,
             scoringBackend: item.scoringBackend,
         });
     }
-    const prunedCount = Math.max(0, ordered.length - selectedTools.length);
+    const candidateCount = hierarchicalStage1Used ? Math.max(ordered.length, totalRoleToolCount) : ordered.length;
+    const prunedCount = Math.max(0, candidateCount - selectedTools.length);
     const wantMetaTool = Boolean(opts?.forceDiscoveryMetaTool) ||
         (Boolean(opts?.includeDiscoveryMetaTool) && prunedCount > 0);
     let discoveryMetaToolIncluded = false;
@@ -1049,10 +1229,13 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
             mode: routingMode,
             role: cleanRole,
             scoringBackend: scoredPack.scoringBackend,
-            candidateCount: ordered.length,
+            candidateCount,
             selectedCount: selectedTools.length,
             prunedCount,
             discoveryMetaToolIncluded,
+            hierarchicalStage1Used,
+            eligibleConnectorCount: roleEligible.length,
+            scannedConnectorCount: scannedConnectors.length,
             selectedTools,
         },
     };

@@ -6,11 +6,10 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import http from "node:http";
-import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import express from "express";
 
-import { RespParser, createDistributedCoordinator } from "../server-redis.mjs";
+import { createDistributedCoordinator } from "../server-redis.mjs";
 import { POSTGRES_TENANT_DDL, createTenantDatabase } from "../server-postgres.mjs";
 import { createTenantObjectStore } from "../server-object-store.mjs";
 import {
@@ -33,128 +32,158 @@ function encodeRespValue(val) {
   return Buffer.concat([Buffer.from(`$${buf.length}\r\n`), buf, Buffer.from("\r\n")]);
 }
 
+function createRespFrameParser() {
+  let buf = Buffer.alloc(0);
+  const push = chunk => {
+    buf = Buffer.concat([buf, chunk]);
+    const frames = [];
+    while (buf.length > 0) {
+      if (buf[0] === 42) {
+        const firstCrlf = buf.indexOf("\r\n");
+        if (firstCrlf < 0) break;
+        const count = parseInt(buf.slice(1, firstCrlf).toString("utf8"), 10);
+        let pos = firstCrlf + 2;
+        const args = [];
+        let incomplete = false;
+        for (let i = 0; i < count; i++) {
+          if (pos >= buf.length) { incomplete = true; break; }
+          if (buf[pos] !== 36) { incomplete = true; break; }
+          const lenEnd = buf.indexOf("\r\n", pos);
+          if (lenEnd < 0) { incomplete = true; break; }
+          const byteLen = parseInt(buf.slice(pos + 1, lenEnd).toString("utf8"), 10);
+          const dataStart = lenEnd + 2;
+          if (dataStart + byteLen + 2 > buf.length) { incomplete = true; break; }
+          args.push(buf.slice(dataStart, dataStart + byteLen).toString("utf8"));
+          pos = dataStart + byteLen + 2;
+        }
+        if (incomplete) break;
+        frames.push(args);
+        buf = buf.slice(pos);
+      } else {
+        const crlf = buf.indexOf("\r\n");
+        if (crlf < 0) break;
+        const line = buf.slice(0, crlf).toString("utf8").trim();
+        buf = buf.slice(crlf + 2);
+        if (line) frames.push(line.split(/\s+/));
+      }
+    }
+    return frames;
+  };
+  return { push };
+}
+
 function startMockRespServer() {
   const kv = new Map();
-  const hashes = new Map();
   const subscribers = new Map();
 
+  const execCmd = (socket, args, inMulti = false) => {
+    const cmd = String(args[0] || "").toUpperCase();
+    if (cmd === "HELLO") return Buffer.from("-ERR unknown command 'HELLO'\r\n");
+    if (cmd === "INFO") return encodeRespValue("");
+    if (cmd === "PING") return Buffer.from("+PONG\r\n");
+    if (cmd === "CLIENT" || cmd === "SELECT") return Buffer.from("+OK\r\n");
+    if (cmd === "QUIT") return Buffer.from("+OK\r\n");
+    if (cmd === "SET") {
+      const [, key, val, ...opts] = args;
+      const upperOpts = opts.map(o => String(o).toUpperCase());
+      const hasNx = upperOpts.includes("NX");
+      const pxIdx = upperOpts.indexOf("PX");
+      const exIdx = upperOpts.indexOf("EX");
+      const ttlMs = pxIdx >= 0 ? Number(opts[pxIdx + 1]) : exIdx >= 0 ? Number(opts[exIdx + 1]) * 1000 : 0;
+      const existing = kv.get(key);
+      if (hasNx && existing && (!existing.exp || existing.exp > Date.now())) {
+        return Buffer.from("$-1\r\n");
+      }
+      kv.set(key, { val, exp: ttlMs > 0 ? Date.now() + ttlMs : 0 });
+      return Buffer.from("+OK\r\n");
+    }
+    if (cmd === "GET") {
+      const entry = kv.get(args[1]);
+      if (!entry || (entry.exp && entry.exp <= Date.now())) {
+        kv.delete(args[1]);
+        return Buffer.from("$-1\r\n");
+      }
+      return encodeRespValue(entry.val);
+    }
+    if (cmd === "GETDEL") {
+      const entry = kv.get(args[1]);
+      kv.delete(args[1]);
+      if (!entry || (entry.exp && entry.exp <= Date.now())) {
+        return Buffer.from("$-1\r\n");
+      }
+      return encodeRespValue(entry.val);
+    }
+    if (cmd === "DEL") {
+      const existed = kv.delete(args[1]) ? 1 : 0;
+      return Buffer.from(`:${existed}\r\n`);
+    }
+    if (cmd === "SUBSCRIBE" && !inMulti) {
+      const chunks = [];
+      for (const ch of args.slice(1)) {
+        let set = subscribers.get(ch);
+        if (!set) {
+          set = new Set();
+          subscribers.set(ch, set);
+        }
+        set.add(socket);
+        chunks.push(encodeRespValue(["subscribe", ch, set.size]));
+      }
+      return Buffer.concat(chunks);
+    }
+    if (cmd === "UNSUBSCRIBE" && !inMulti) {
+      const chunks = [];
+      for (const ch of args.slice(1)) {
+        const set = subscribers.get(ch);
+        if (set) set.delete(socket);
+        chunks.push(encodeRespValue(["unsubscribe", ch, set ? set.size : 0]));
+      }
+      return Buffer.concat(chunks);
+    }
+    if (cmd === "PUBLISH") {
+      const ch = args[1];
+      const msg = args[2];
+      const set = subscribers.get(ch);
+      let count = 0;
+      if (set) {
+        for (const subSock of [...set]) {
+          if (!subSock.destroyed) {
+            subSock.write(encodeRespValue(["message", ch, msg]));
+            count++;
+          }
+        }
+      }
+      return Buffer.from(`:${count}\r\n`);
+    }
+    return Buffer.from("+OK\r\n");
+  };
+
   const server = net.createServer(socket => {
-    const parser = new RespParser();
+    const parser = createRespFrameParser();
+    let multiQueue = null;
     socket.on("data", chunk => {
       const frames = parser.push(chunk);
       for (const args of frames) {
         if (!Array.isArray(args) || args.length === 0) continue;
         const cmd = String(args[0]).toUpperCase();
-        if (cmd === "PING") {
-          socket.write("+PONG\r\n");
-        } else if (cmd === "SET") {
-          const [, key, val, ...opts] = args;
-          const hasNx = opts.includes("NX");
-          const pxIdx = opts.indexOf("PX");
-          const pxMs = pxIdx >= 0 ? Number(opts[pxIdx + 1]) : 0;
-          const existing = kv.get(key);
-          if (hasNx && existing && (!existing.exp || existing.exp > Date.now())) {
-            socket.write("$-1\r\n");
-          } else {
-            kv.set(key, { val, exp: pxMs > 0 ? Date.now() + pxMs : 0 });
-            socket.write("+OK\r\n");
-          }
-        } else if (cmd === "GET") {
-          const entry = kv.get(args[1]);
-          if (!entry || (entry.exp && entry.exp <= Date.now())) {
-            kv.delete(args[1]);
-            socket.write("$-1\r\n");
-          } else {
-            socket.write(encodeRespValue(entry.val));
-          }
-        } else if (cmd === "DEL") {
-          const existed = kv.delete(args[1]) ? 1 : 0;
-          socket.write(`:${existed}\r\n`);
-        } else if (cmd === "EVAL") {
-          const script = String(args[1] || "");
-          const key = args[3];
-          const arg = args[4];
-          const entry = kv.get(key);
-          if (script.includes("redis.call('get', KEYS[1])") && script.includes("redis.call('del', KEYS[1])") && Number(args[2]) === 1 && arg === undefined) {
-            if (!entry || (entry.exp && entry.exp <= Date.now())) {
-              kv.delete(key);
-              socket.write("$-1\r\n");
-            } else {
-              kv.delete(key);
-              socket.write(encodeRespValue(entry.val));
-            }
-          } else if (script.includes("pexpire")) {
-            if (entry && entry.val === arg) {
-              entry.exp = Date.now() + Number(args[5] || 1000);
-              socket.write(":1\r\n");
-            } else {
-              socket.write(":0\r\n");
-            }
-          } else {
-            if (entry && entry.val === arg) {
-              kv.delete(key);
-              socket.write(":1\r\n");
-            } else {
-              socket.write(":0\r\n");
-            }
-          }
-        } else if (cmd === "HSET") {
-          let h = hashes.get(args[1]);
-          if (!h) {
-            h = new Map();
-            hashes.set(args[1], h);
-          }
-          h.set(args[2], args[3]);
-          socket.write(":1\r\n");
-        } else if (cmd === "HGETALL") {
-          const h = hashes.get(args[1]);
-          const out = [];
-          if (h) {
-            for (const [k, v] of h.entries()) out.push(k, v);
-          }
-          socket.write(encodeRespValue(out));
-        } else if (cmd === "HDEL") {
-          const h = hashes.get(args[1]);
-          socket.write(`:${h && h.delete(args[2]) ? 1 : 0}\r\n`);
-        } else if (cmd === "INCR") {
-          const cur = Number(kv.get(args[1])?.val || 0) + 1;
-          kv.set(args[1], { val: String(cur), exp: kv.get(args[1])?.exp || 0 });
-          socket.write(`:${cur}\r\n`);
-        } else if (cmd === "PEXPIRE") {
-          const entry = kv.get(args[1]);
-          if (entry) entry.exp = Date.now() + Number(args[2]);
-          socket.write(`:${entry ? 1 : 0}\r\n`);
-        } else if (cmd === "SUBSCRIBE") {
-          const ch = args[1];
-          let set = subscribers.get(ch);
-          if (!set) {
-            set = new Set();
-            subscribers.set(ch, set);
-          }
-          set.add(socket);
-          socket.write(encodeRespValue(["subscribe", ch, set.size]));
-        } else if (cmd === "UNSUBSCRIBE") {
-          const ch = args[1];
-          const set = subscribers.get(ch);
-          if (set) set.delete(socket);
-          socket.write(encodeRespValue(["unsubscribe", ch, set ? set.size : 0]));
-        } else if (cmd === "PUBLISH") {
-          const ch = args[1];
-          const msg = args[2];
-          const set = subscribers.get(ch);
-          let count = 0;
-          if (set) {
-            for (const subSock of [...set]) {
-              if (!subSock.destroyed) {
-                subSock.write(encodeRespValue(["message", ch, msg]));
-                count++;
-              }
-            }
-          }
-          socket.write(`:${count}\r\n`);
-        } else {
+        if (cmd === "MULTI") {
+          multiQueue = [];
           socket.write("+OK\r\n");
+          continue;
         }
+        if (cmd === "EXEC") {
+          const q = multiQueue || [];
+          multiQueue = null;
+          const results = q.map(qArgs => execCmd(socket, qArgs, true));
+          socket.write(Buffer.concat([Buffer.from(`*${results.length}\r\n`), ...results]));
+          continue;
+        }
+        if (multiQueue) {
+          multiQueue.push(args);
+          socket.write("+QUEUED\r\n");
+          continue;
+        }
+        socket.write(execCmd(socket, args, false));
+        if (cmd === "QUIT") socket.end();
       }
     });
   });
@@ -286,15 +315,18 @@ function listenExpressApp(routerApp) {
   });
 }
 
-test("multi-replica Redis coordinator: isRemoteEnabled, atomic consumeKey, lock release/renew, and RPC bridge", async () => {
+test("multi-replica Redis coordinator: isRemoteEnabled, atomic consumeKey, lock release, and RPC bridge", async () => {
   const { server, port } = await startMockRespServer();
-  const coordA = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}`, namespace: "mr" });
-  const coordB = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}`, namespace: "mr" });
+  const coordA = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}` });
+  const coordB = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}` });
   try {
     assert.equal(coordA.isRemoteEnabled(), true);
     assert.equal(coordB.isRemoteEnabled(), true);
     assert.equal(coordA.isClustered, true);
     assert.notEqual(coordA.replicaId, coordB.replicaId);
+
+    // Wait briefly for initial Redis subscriptions (RPC channels) to be active
+    await new Promise(r => setTimeout(r, 40));
 
     // Atomic single-use consumeKey across replicas
     await coordA.setEx("ticket:t1", { userId: "u1", workspaceId: "ws_1" }, 30_000);
@@ -303,23 +335,22 @@ test("multi-replica Redis coordinator: isRemoteEnabled, atomic consumeKey, lock 
     const replay = await coordA.consumeKey("ticket:t1");
     assert.equal(replay, null);
 
-    // Distributed lock with release() and renew()
-    const lockA = await coordA.acquireLock("scheduler", 5000, coordA.replicaId);
+    // Distributed lock with mutual exclusion and release()
+    const lockA = await coordA.acquireLock("scheduler", 5000);
     assert.equal(lockA.acquired, true);
-    assert.equal(await lockA.renew(8000), true);
-    const lockB = await coordB.acquireLock("scheduler", 5000, coordB.replicaId);
+    const lockB = await coordB.acquireLock("scheduler", 5000);
     assert.equal(lockB.acquired, false);
-    assert.equal(await lockA.release(), true);
-    const lockB2 = await coordB.acquireLock("scheduler", 5000, coordB.replicaId);
+    await lockA.release();
+    const lockB2 = await coordB.acquireLock("scheduler", 5000);
     assert.equal(lockB2.acquired, true);
     await lockB2.release();
 
     // Cluster RPC from Replica A to Replica B
-    await coordB.registerReplicaRpcHandler(async msg => ({
+    coordB.registerReplicaRpcHandler(async msg => ({
       handledBy: coordB.replicaId,
       echoed: msg.payload,
     }));
-    await new Promise(r => setTimeout(r, 30));
+    await new Promise(r => setTimeout(r, 40));
     const rpcRes = await coordA.requestReplicaRpc(coordB.replicaId, { payload: "hello-b" }, 2000);
     assert.equal(rpcRes.handledBy, coordB.replicaId);
     assert.equal(rpcRes.echoed, "hello-b");
@@ -334,8 +365,8 @@ test("multi-replica OAuth state: created on Replica A and consumed once on Repli
   const { server, port } = await startMockRespServer();
   const pgPool = createSharedMockPgPool();
   const tenantDb = createTenantDatabase({ pgPool });
-  const coordA = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}`, namespace: "oauth" });
-  const coordB = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}`, namespace: "oauth" });
+  const coordA = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}` });
+  const coordB = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}` });
 
   try {
     await tenantDb.ensureSchema();
@@ -379,8 +410,8 @@ test("multi-replica Runs, Jobs & S3 Artifact offload: shared PG/ObjectStore stat
   const objDir = path.join(tmpDir, "s3-shared");
   const pgPool = createSharedMockPgPool();
   const tenantDb = createTenantDatabase({ pgPool });
-  const coordA = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}`, namespace: "runs" });
-  const coordB = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}`, namespace: "runs" });
+  const coordA = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}` });
+  const coordB = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}` });
   const objectStoreA = createTenantObjectStore({ dataDir: objDir, env: {} });
   const objectStoreB = createTenantObjectStore({ dataDir: objDir, env: {} });
 
@@ -395,6 +426,7 @@ test("multi-replica Runs, Jobs & S3 Artifact offload: shared PG/ObjectStore stat
     await jobStoreB.init();
     await runStoreA.init();
     await runStoreB.init();
+    await new Promise(r => setTimeout(r, 40));
 
     const ctrlA = new AbortController();
     const job = jobStoreA.createJob({ jobId: "job-mr-1", workspaceId: "ws_team", kind: "chat", abortController: ctrlA });
@@ -435,7 +467,7 @@ test("multi-replica Runs, Jobs & S3 Artifact offload: shared PG/ObjectStore stat
 
     // Cancelling job from Replica B aborts Replica A's AbortController over Redis jobs:control
     await jobStoreB.cancelJobAsync("job-mr-1");
-    await new Promise(r => setTimeout(r, 40));
+    await new Promise(r => setTimeout(r, 60));
     assert.equal(ctrlA.signal.aborted, true);
   } finally {
     jobStoreA.close();
@@ -455,8 +487,8 @@ test("multi-replica MCP Registry: PG-only persistence, zero disk files, and cros
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "aikb-mr-mcp-"));
   const pgPool = createSharedMockPgPool();
   const tenantDb = createTenantDatabase({ pgPool });
-  const coordA = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}`, namespace: "mcp" });
-  const coordB = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}`, namespace: "mcp" });
+  const coordA = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}` });
+  const coordB = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}` });
 
   // Stub remote MCP HTTP server for discovery
   const mcpSrv = http.createServer((req, res) => {
@@ -555,8 +587,8 @@ test("multi-replica Local Edge: PG workspace sync (no tenants/*.sqlite), cross-r
   const { server, port } = await startMockRespServer();
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "aikb-mr-edge-"));
   const pgPool = createSharedMockPgPool();
-  const coordA = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}`, namespace: "edge" });
-  const coordB = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}`, namespace: "edge" });
+  const coordA = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}` });
+  const coordB = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}` });
 
   let edgeA = null;
   let edgeB = null;
@@ -601,6 +633,7 @@ test("multi-replica Local Edge: PG workspace sync (no tenants/*.sqlite), cross-r
     });
     const bootJson = await bootRes.json();
     assert.equal(bootRes.status, 201);
+    assert.equal(bootJson.ok, true);
     const setCookie = bootRes.headers.get("set-cookie") || "";
     const cookieMatch = setCookie.match(/ai_kb_session=[^;]+/);
     assert.ok(cookieMatch);
@@ -703,14 +736,16 @@ test("multi-replica Local Edge: PG workspace sync (no tenants/*.sqlite), cross-r
   }
 });
 
-test("server.js startup wiring: awaits pgPool before store init & listen, deduplicates originReplicaId", async () => {
-  const serverCode = await fs.readFile(path.join(process.cwd(), "server.js"), "utf8");
-  assert.match(serverCode, /async function bootstrapDistributedServer\(\)/);
-  assert.match(serverCode, /pgPool = await createPostgresPool\(process\.env\)/);
-  assert.match(serverCode, /await serverJobStore\.init\(\)/);
-  assert.match(serverCode, /await serverRunStore\.init\(\)/);
-  assert.match(serverCode, /await localEdge\.init\(\)/);
-  assert.match(serverCode, /bootstrapDistributedServer\(\)\s*\.then\(\(\) => \{\s*server\.listen/);
-  assert.match(serverCode, /originReplicaId:\s*coordinator\.replicaId/);
-  assert.match(serverCode, /evt\.originReplicaId\s*===\s*coordinator\.replicaId/);
+test("server startup wiring: awaits pgPool before store init & listen, deduplicates originReplicaId", async () => {
+  const indexCode = await fs.readFile(path.join(process.cwd(), "src", "server", "index.ts"), "utf8");
+  const runtimeCode = await fs.readFile(path.join(process.cwd(), "src", "server", "services", "workspace-runtime.ts"), "utf8");
+
+  assert.match(runtimeCode, /async function bootstrapDistributedServer\(\)/);
+  assert.match(runtimeCode, /pgPool = await createPostgresPool\(process\.env\)/);
+  assert.match(runtimeCode, /await serverJobStore\.init\(\)/);
+  assert.match(runtimeCode, /await serverRunStore\.init\(\)/);
+  assert.match(runtimeCode, /await localEdge\.init\(\)/);
+  assert.match(indexCode, /\.bootstrapDistributedServer\(\)[\s\S]*?\.then\(\(\) => \{\s*server\.listen/);
+  assert.match(runtimeCode, /originReplicaId:\s*coordinator\.replicaId/);
+  assert.match(runtimeCode, /evt\.originReplicaId\s*&&\s*evt\.originReplicaId\s*===\s*coordinator\.replicaId/);
 });

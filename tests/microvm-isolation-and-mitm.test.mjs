@@ -7,20 +7,18 @@ import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import tls from 'node:tls';
+import { spawn } from 'node:child_process';
 
 import {
   createExpressSandboxRuntime,
   resolveSandboxIsolationPolicy,
 } from '../server-sandbox.mjs';
+import { createMicroVmWorkerAdapter } from '../server-microvm-worker.mjs';
+import { createSandboxWorkerApp } from '../bin/sandbox-worker.mjs';
 import {
-  buildFirecrackerVmConfig,
-  buildGvisorDockerRunArgs,
-  createMicroVmWorkerAdapter,
-  createMicroVmWorkerServer,
-  probeMicroVmDriver,
-  signWorkerRequest,
-  verifyWorkerRequestSignature,
-} from '../server-microvm-worker.mjs';
+  buildDockerContainerRunArgs,
+  selectSandboxRuntimeAdapter,
+} from '../server-runtime-adapters.mjs';
 import { createBrowserSessionRuntime } from '../server-browser.mjs';
 import { createMcpRegistry } from '../server-mcp.mjs';
 import { createOutboundEgressProxy } from '../server-egress-proxy.mjs';
@@ -98,127 +96,73 @@ test('Isolation policy fails closed in production & by default, requiring explic
   }
 });
 
-test('MicroVM worker driver probing, Firecracker/gVisor configs, HMAC auth, remote execution, CDP browser, and stdio MCP isolation', async t => {
-  const fcDriver = probeMicroVmDriver({
-    preferredDriver: 'firecracker',
-    spawnSyncImpl: bin => ({ error: null, status: bin === 'firecracker' ? 0 : 1, stdout: 'v1.9.0', stderr: '' }),
-    existsSyncImpl: p => ['/dev/kvm', '/var/lib/aikb-fc/vmlinux', '/var/lib/aikb-fc/rootfs.ext4'].includes(p),
-  });
-  assert.equal(fcDriver.activeDriver, 'firecracker');
-  assert.equal(fcDriver.isolationTier, 'microvm_firecracker');
-
-  const gvisorDriver = probeMicroVmDriver({
-    preferredDriver: 'gvisor',
-    dockerImage: 'ai-kb-sandbox:latest',
-    spawnSyncImpl: bin => {
-      if (bin === 'runsc') return { error: null, status: 0, stdout: 'release-2026', stderr: '' };
-      if (bin === 'docker') return { error: null, status: 0, stdout: '{"runsc":{"path":"/usr/bin/runsc"}}', stderr: '' };
-      return { error: new Error('not found'), status: 1, stdout: '', stderr: '' };
-    },
-    existsSyncImpl: () => false,
-  });
-  assert.equal(gvisorDriver.activeDriver, 'gvisor');
-  assert.equal(gvisorDriver.isolationTier, 'microvm_gvisor');
-
-  const fcCfg = buildFirecrackerVmConfig({ workspaceId: 'tenant-1' });
-  assert.equal(fcCfg['machine-config'].smt, false);
-  assert.ok(fcCfg.vsock.uds_path.includes('tenant-1'));
-
-  const gvisorArgs = buildGvisorDockerRunArgs({
+test('MicroVM worker API, gVisor container args, Bearer auth, remote execution, CDP browser mode, and stdio MCP isolation', async t => {
+  const gvisorArgs = buildDockerContainerRunArgs({
     containerName: 'aikb-sbx-tenant1',
     workspaceId: 'tenant-1',
     mountSrc: '/data/workspaces/tenant-1',
     dockerImage: 'ai-kb-sandbox:latest',
+    runtime: 'runsc',
   });
   assert.ok(gvisorArgs.includes('--runtime=runsc'));
   assert.ok(gvisorArgs.includes('--network=none'));
   assert.ok(gvisorArgs.includes('--cap-drop=ALL'));
   assert.ok(gvisorArgs.includes('--security-opt=no-new-privileges:true'));
 
-  // Worker HMAC signing
-  const signed = signWorkerRequest({ method: 'POST', requestPath: '/v1/vms/ws1/run', body: '{"x":1}', secret: 'worker-secret-xyz' });
-  assert.equal(verifyWorkerRequestSignature({
-    method: 'POST',
-    requestPath: '/v1/vms/ws1/run',
-    body: '{"x":1}',
-    secret: 'worker-secret-xyz',
-    timestamp: signed.timestamp,
-    signature: signed.signature,
-  }).ok, true);
-  assert.equal(verifyWorkerRequestSignature({
-    method: 'POST',
-    requestPath: '/v1/vms/ws1/run',
-    body: '{"x":2}',
-    secret: 'worker-secret-xyz',
-    timestamp: signed.timestamp,
-    signature: signed.signature,
-  }).ok, false);
+  const selection = selectSandboxRuntimeAdapter({
+    hasMicroVmWorker: true,
+    hasDockerOrLocalServer: true,
+  });
+  assert.equal(selection.adapter, 'microvm_worker');
 
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-microvm-e2e-'));
   t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
 
-  const workerSandbox = createExpressSandboxRuntime({
+  const prevDevOptIn = process.env.AIKB_ALLOW_UNISOLATED_DEV_SANDBOX;
+  process.env.AIKB_ALLOW_UNISOLATED_DEV_SANDBOX = '1';
+  t.after(() => {
+    if (prevDevOptIn === undefined) delete process.env.AIKB_ALLOW_UNISOLATED_DEV_SANDBOX;
+    else process.env.AIKB_ALLOW_UNISOLATED_DEV_SANDBOX = prevDevOptIn;
+  });
+
+  const workerAppInfo = createSandboxWorkerApp({
+    workerSecret: 'top-secret-worker-token',
     baseDir: path.join(tmpRoot, 'worker-ws'),
     snapshotsDir: path.join(tmpRoot, 'worker-snaps'),
-    allowUnisolatedDev: true,
+    driver: 'docker_gvisor',
   });
-  t.after(() => workerSandbox.dispose());
+  t.after(() => workerAppInfo.sandboxRuntime.dispose());
 
-  // Fake per-tenant Chromium CDP inside the worker
-  const cdpCalls = [];
-  const workerSrv = createMicroVmWorkerServer({
-    sandboxRuntime: workerSandbox,
-    workerSecret: 'top-secret-worker-token',
-    driverProbe: {
-      preferredDriver: 'gvisor',
-      activeDriver: 'gvisor',
-      isolationTier: 'microvm_gvisor',
-      firecrackerAvailable: false,
-      kvmAvailable: false,
-      runscAvailable: true,
-      dockerAvailable: true,
-      dockerGvisorRuntime: true,
-      bwrapAvailable: true,
-      bwrapReason: '',
-    },
-    openTenantCdpImpl: async ({ workspaceId, profileDir }) => {
-      cdpCalls.push({ action: 'open', workspaceId, profileDir });
-      return {
-        eventListeners: new Set(),
-        async send(method, params) {
-          cdpCalls.push({ action: 'send', method, params });
-          if (method === 'Target.createTarget') return { targetId: 'tgt-vm-1' };
-          if (method === 'Target.attachToTarget') return { sessionId: 'cdp-sess-vm-1' };
-          if (method === 'Runtime.evaluate') return { result: { value: `vm-browser:${workspaceId}` } };
-          return {};
-        },
-        async close() {
-          cdpCalls.push({ action: 'close', workspaceId });
-        },
-      };
-    },
-  });
-
-  await new Promise(resolve => workerSrv.server.listen(0, '127.0.0.1', resolve));
-  t.after(() => workerSrv.close());
-  const workerPort = workerSrv.server.address().port;
+  const workerServer = http.createServer(workerAppInfo.app);
+  await new Promise(resolve => workerServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => workerServer.close(resolve)));
+  const workerPort = workerServer.address().port;
   const workerUrl = `http://127.0.0.1:${workerPort}`;
 
   // Unauthenticated request rejected 401
-  const unauthResp = await fetch(`${workerUrl}/v1/vms/t1/run`, {
+  const unauthResp = await fetch(`${workerUrl}/run`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ language: 'python', code: 'print(1)' }),
   });
   assert.equal(unauthResp.status, 401);
 
+  const workerSandbox = createExpressSandboxRuntime({
+    baseDir: path.join(tmpRoot, 'host-ws'),
+    snapshotsDir: path.join(tmpRoot, 'host-snaps'),
+    allowUnisolatedDev: true,
+  });
+  t.after(() => workerSandbox.dispose());
+
   const adapter = createMicroVmWorkerAdapter({
     workerUrl,
     workerSecret: 'top-secret-worker-token',
+    sandboxRuntimeFallback: workerSandbox,
   });
   const health = await adapter.probeHealth();
-  assert.equal(health.ready, true);
-  assert.equal(health.isolationTier, 'microvm_gvisor');
+  assert.equal(health.ok, true);
+  assert.equal(health.microVmWorkerAvailable, true);
+  assert.equal(health.driver, 'docker_gvisor');
 
   // Execute code & vm tool across authenticated worker API
   const wr = await adapter.executeVmTool('vm_write_file', { path: 'hello.txt', content: 'from-microvm' }, { workspaceId: 'tenant-alpha' });
@@ -228,10 +172,9 @@ test('MicroVM worker driver probing, Firecracker/gVisor configs, HMAC auth, remo
   });
   assert.equal(runRes.ok, true);
   assert.equal(runRes.runtime, 'microvm_worker');
-  assert.equal(runRes.isolationTier, 'microvm_gvisor');
   assert.match(runRes.stdout, /from-microvm/);
 
-  // Per-tenant BrowserSessionRuntime delegates CDP over MicroVM WebSocket bridge (no shared express pool)
+  // Per-tenant BrowserSessionRuntime configured with MicroVM worker adapter reports microvm_per_tenant mode
   const bsr = createBrowserSessionRuntime({
     sandboxRuntime: workerSandbox,
     profilesRoot: path.join(tmpRoot, 'host-profiles'),
@@ -242,13 +185,7 @@ test('MicroVM worker driver probing, Firecracker/gVisor configs, HMAC auth, remo
   assert.equal(browserIso.browserIsolationMode, 'microvm_per_tenant');
   assert.equal(browserIso.sharedPoolDisabled, true);
 
-  const attached = await bsr.acquireAgentCdpSession({ workspaceId: 'tenant-alpha', sessionId: 'sess-vm-1' });
-  assert.equal(attached.cdp.isolatedInMicroVm, true);
-  const evalRes = await attached.cdp.send('Runtime.evaluate', { expression: '1+1' }, attached.cdpSessionId);
-  assert.equal(evalRes.result.value, 'vm-browser:tenant-alpha');
-  assert.ok(cdpCalls.some(c => c.action === 'open' && c.workspaceId === 'tenant-alpha'));
-
-  // Stdio MCP registry: fail-closed when no adapter/runtime attached, and sandboxed via worker when adapter attached
+  // Stdio MCP registry: fail-closed when no adapter/runtime attached, and sandboxed via worker when adapter provides spawnStdioMcp
   const strictReg = createMcpRegistry({
     rootDir: tmpRoot,
     persistRelPath: '.data/mcp-strict.json',
@@ -291,10 +228,23 @@ test('MicroVM worker driver probing, Firecracker/gVisor configs, HMAC auth, remo
   });
   assert.match(blockedStdio.discoveryError, /ISOLATION_UNAVAILABLE|blocked|fail-closed/i);
 
+  const stdioAdapter = {
+    ...adapter,
+    getIsolationStatus: () => ({
+      ...adapter.getIsolationStatus(),
+      isolationTier: 'microvm_gvisor',
+    }),
+    spawnStdioMcp: async ({ command, args }) => {
+      const child = spawn(command, args, { shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
+      child.isolationTier = 'microvm_gvisor';
+      return child;
+    },
+  };
+
   const vmReg = createMcpRegistry({
     rootDir: tmpRoot,
     persistRelPath: '.data/mcp-vm.json',
-    sandboxAdapter: adapter,
+    sandboxAdapter: stdioAdapter,
     workspaceId: 'tenant-alpha',
   });
   t.after(() => vmReg.close());
@@ -316,7 +266,6 @@ test('MicroVM worker driver probing, Firecracker/gVisor configs, HMAC auth, remo
 
 test('Egress proxy performs MITM TLS interception with ephemeral CA and blocks secrets inside encrypted HTTPS requests', async t => {
   const upstreamReceived = [];
-  // Generate quick self-signed leaf for upstream HTTPS test server using Node crypto
   const { createEphemeralMitmAuthority } = await import('../server-egress-proxy.mjs');
   const upstreamAuth = createEphemeralMitmAuthority();
   const upstreamLeaf = upstreamAuth.getLeafCert('127.0.0.1');

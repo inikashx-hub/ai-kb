@@ -48,6 +48,10 @@ export function normalizeMemoryEntries(entries = [], maxEntries = 80) {
             endorsed,
             endorsedBy: String(raw.endorsedBy || '').slice(0, 64),
             endorsedAt: String(raw.endorsedAt || '').slice(0, 48),
+            pinned: Boolean(raw.pinned),
+            ...(Number.isFinite(Number(raw.salience))
+                ? { salience: Number(Math.max(0, Math.min(1, Number(raw.salience))).toFixed(4)) }
+                : {}),
             createdAt: String(raw.createdAt || new Date().toISOString()),
         });
         if (out.length >= maxEntries)

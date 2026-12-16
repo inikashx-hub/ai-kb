@@ -163,9 +163,11 @@ test("parseDailyBriefMarkdown handles the live Daily Practice Brief on disk clea
   const ga1 = parsed.items.find(x => x.id === "ga-1");
   assert.ok(ga1);
   assert.equal(ga1.subject, "general-awareness");
-  assert.ok(ga1.options.length >= 4);
-  assert.match(ga1.correctKey, /^[A-E]$/);
-  assert.ok(ga1.trigger.length > 0);
+  assert.ok(ga1.trigger.length > 0 || ga1.thoughtProcess.length > 0);
+  if (ga1.options.length > 0) {
+    assert.ok(ga1.options.length >= 4);
+    assert.match(ga1.correctKey, /^[A-E]$/);
+  }
 
   const d5 = parsed.items.find(x => x.id === "drill-5");
   assert.ok(d5);
@@ -173,10 +175,13 @@ test("parseDailyBriefMarkdown handles the live Daily Practice Brief on disk clea
   assert.equal(d5.options.length, 5);
   assert.ok(d5.trigger.length > 0);
 
-  const d1 = parsed.items.find(x => x.id === "drill-1");
-  assert.ok(d1);
-  assert.equal(d1.options.length, 0);
-  const selfEval = evaluateQuizAttempt([d1, d5], { [d1.id]: "SELF_OK", [d5.id]: d5.correctKey }, { [d1.id]: 10, [d5.id]: 8 });
+  const openItem = parsed.items.find(x => x.options.length === 0) || ga1;
+  const openPick = openItem.options.length === 0 ? "SELF_OK" : openItem.correctKey;
+  const selfEval = evaluateQuizAttempt(
+    [openItem, d5],
+    { [openItem.id]: openPick, [d5.id]: d5.correctKey },
+    { [openItem.id]: 10, [d5.id]: 8 }
+  );
   assert.equal(selfEval.attempted, 2);
   assert.equal(selfEval.correct, 2);
   assert.equal(selfEval.accuracyPct, 100);

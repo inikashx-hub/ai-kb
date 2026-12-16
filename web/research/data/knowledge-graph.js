@@ -801,7 +801,7 @@ export function extractGraphUpdatesFromTrackerState({ mistakes = [], mocks = [],
     }
     return { entities, edges, episodes };
 }
-export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid }) {
+export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid, getExistingMemoryText = null, }) {
     if (!sql || typeof sql.all !== 'function' || typeof sql.get !== 'function' || typeof sql.run !== 'function') {
         throw new Error('createKnowledgeGraphStore requires a valid sql adapter');
     }
@@ -1532,6 +1532,11 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid }) {
                 }
                 edgeUpserts += 1;
             }
+            const resolvedExistingMemoryText = typeof existingMemoryText === 'string' && existingMemoryText.trim()
+                ? existingMemoryText
+                : typeof getExistingMemoryText === 'function'
+                    ? String(getExistingMemoryText() || '')
+                    : '';
             const useNemoriFilter = predictCalibrate !== false &&
                 !bypassPredictCalibrate &&
                 Array.isArray(episodes) &&
@@ -1581,11 +1586,14 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid }) {
                     touchedEpisodeIds.push(existing.episode_id);
                     continue;
                 }
-                if (useNemoriFilter && nemoriBaselineEpisodes.length > 0 && rawEp?.pinned !== true && rawEp?.forcePersist !== true) {
+                if (useNemoriFilter &&
+                    (nemoriBaselineEpisodes.length > 0 || resolvedExistingMemoryText.trim().length > 0) &&
+                    rawEp?.pinned !== true &&
+                    rawEp?.forcePersist !== true) {
                     const nemoriVerdict = evaluateNemoriPredictionError({
                         candidateEpisode: ep,
                         existingEpisodes: nemoriBaselineEpisodes,
-                        existingMemoryText: String(existingMemoryText || ''),
+                        existingMemoryText: resolvedExistingMemoryText,
                         minNoveltyThreshold: Number(minNoveltyThreshold) || 0.28,
                     });
                     if (!nemoriVerdict.shouldPersist) {
@@ -2757,7 +2765,7 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid }) {
             return { ok: true, snapshotSeq };
         });
     };
-    const runSleepMaintenance = ({ nowMs = Date.now(), existingMemory = '', maxActiveEpisodes = 400, minUtility = 0.22, halfLifeDays = 21, gracePeriodDays = 7, maxChars = 6000, } = {}) => {
+    const runSleepMaintenance = ({ nowMs = Date.now(), existingMemory = '', maxActiveEpisodes = 400, maxSnapshots = 600, maxEntities = 400, minUtility = 0.22, halfLifeDays = 21, gracePeriodDays = 7, maxChars = 6000, } = {}) => {
         ensureSchema();
         return runKgMutationTx(() => {
             const allRows = sql.all('SELECT * FROM kg_episodes ORDER BY occurred_at_ms DESC');
@@ -2782,6 +2790,10 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid }) {
                     tigerIndex.clear();
                 }
             }
+            sql.run('DELETE FROM source_state_snapshots WHERE source_key NOT IN (SELECT source_key FROM source_state_snapshots ORDER BY last_seen_ms DESC LIMIT ?)', Math.max(50, Number(maxSnapshots) || 600));
+            sql.run('DELETE FROM kg_entities WHERE entity_key NOT IN (SELECT entity_key FROM kg_entities ORDER BY salience DESC, last_seen_ms DESC LIMIT ?)', Math.max(50, Number(maxEntities) || 400));
+            sql.run('DELETE FROM kg_entity_versions WHERE entity_key NOT IN (SELECT entity_key FROM kg_entities)');
+            sql.run('DELETE FROM kg_edge_versions WHERE edge_id NOT IN (SELECT edge_id FROM kg_edges)');
             const remainingForLightMem = allRows.filter((ep) => {
                 if (forgetSet.has(ep.episode_id))
                     return false;

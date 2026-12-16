@@ -74,7 +74,7 @@ export function attachWebSocketGateway({
       const tCtx = edge.consumeWsTicketWithContextAsync
         ? await edge.consumeWsTicketWithContextAsync(ticket)
         : (edge.consumeWsTicketWithContext ? edge.consumeWsTicketWithContext(ticket) : null);
-      if (tCtx?.ok) {
+      if (tCtx && (tCtx.ok === true || (tCtx.ok !== false && (tCtx.workspaceId || tCtx.userId)))) {
         const wsId = sanitizeTenantId(tCtx.workspaceId || parsedUrl.searchParams.get('workspaceId') || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
         return {
           ok: true,
@@ -97,7 +97,7 @@ export function attachWebSocketGateway({
       return { ok: false, status: ctx?.status || 401, error: ctx?.error || 'Unauthorized' };
     }
     if (typeof edge.resolveUpgradeAuthContext === 'function') {
-      const ctx = edge.resolveUpgradeAuthContext(req);
+      const ctx = await edge.resolveUpgradeAuthContext(req);
       if (ctx?.ok) {
         const role = String(ctx.role || 'member');
         if (!hasMinimumRole(role, minRole)) {
@@ -141,12 +141,13 @@ export function attachWebSocketGateway({
   let unsubCoordinatorBroadcast = null;
   const coordinator = getCoordinator?.();
   if (coordinator?.isDistributed && typeof coordinator.subscribe === 'function') {
-    void coordinator
-      .subscribe('edge:broadcast', evt => {
+    void Promise.resolve(
+      coordinator.subscribe('edge:broadcast', evt => {
         if (!evt || typeof evt !== 'object') return;
         if (evt.originReplicaId && coordinator.replicaId && evt.originReplicaId === coordinator.replicaId) return;
         broadcastEdgeEventLocal(evt);
       })
+    )
       .then(unsub => { unsubCoordinatorBroadcast = unsub; })
       .catch(() => {});
   }
@@ -423,13 +424,12 @@ export function attachWebSocketGateway({
     });
   };
 
-  const onUpgrade = async (req, socket, head) => {
+  const resolveUpgradeRoute = async req => {
     let parsedUrl;
     try {
-      parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
+      parsedUrl = new URL(req?.url || '/', 'http://127.0.0.1');
     } catch {
-      rejectUpgrade(socket, 400, 'Bad Request');
-      return;
+      return { action: 'reject', status: 400, error: 'Bad Request' };
     }
 
     const pathname = parsedUrl.pathname;
@@ -440,31 +440,62 @@ export function attachWebSocketGateway({
     const isLiveWs = pathname === '/api/live';
 
     if (!isEdgeWs && !isNodeWs && !isCodingWs && !takeoverMatch && !isLiveWs) {
-      return;
+      return { action: 'ignore' };
     }
 
     const minRole = isNodeWs || takeoverMatch || isLiveWs || isCodingWs ? 'member' : 'viewer';
     const auth = await authenticateUpgrade(req, parsedUrl, { allowTicket: true, minRole });
     if (!auth.ok) {
-      rejectUpgrade(socket, auth.status || 401, auth.error || 'Unauthorized');
-      return;
+      return { action: 'reject', status: auth.status || 401, error: auth.error || 'Unauthorized' };
     }
 
     if (!isNodeWs && !parsedUrl.searchParams.has('ticket') && typeof verifyExpressSameOrigin === 'function') {
       const originChk = verifyExpressSameOrigin(req);
-      if (!originChk.ok && (req.headers.origin || req.headers.referer)) {
-        rejectUpgrade(socket, 403, 'Cross-site WebSocket rejected');
-        return;
+      if (!originChk.ok && (req?.headers?.origin || req?.headers?.referer)) {
+        return { action: 'reject', status: 403, error: 'Cross-site WebSocket rejected' };
       }
     }
 
+    if (takeoverMatch && browserSessionRuntime) {
+      const sessionId = takeoverMatch[1];
+      const pub = browserSessionRuntime.getSessionPublicStateAsync
+        ? await browserSessionRuntime.getSessionPublicStateAsync(sessionId)
+        : browserSessionRuntime.getSessionPublicState(sessionId);
+      if (pub && sanitizeTenantId(pub.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== auth.workspaceId) {
+        return { action: 'reject', status: 403, error: 'Session belongs to another workspace.' };
+      }
+    }
+
+    return {
+      action: 'accept',
+      parsedUrl,
+      auth,
+      isEdgeWs,
+      isNodeWs,
+      isCodingWs,
+      takeoverSessionId: takeoverMatch ? takeoverMatch[1] : '',
+      isLiveWs,
+    };
+  };
+
+  const onUpgrade = async (req, socket, head) => {
+    const decision = await resolveUpgradeRoute(req);
+    if (decision.action === 'ignore') {
+      return;
+    }
+    if (decision.action === 'reject') {
+      rejectUpgrade(socket, decision.status || 401, decision.error || 'Unauthorized');
+      return;
+    }
+
+    const { parsedUrl, auth, isEdgeWs, isNodeWs, isCodingWs, takeoverSessionId, isLiveWs } = decision;
     wss.handleUpgrade(req, socket, head, ws => {
       if (isEdgeWs || isNodeWs) {
         handleEdgeOrNodeWs(ws, req, parsedUrl, auth, isNodeWs);
       } else if (isCodingWs) {
         handleCodingWs(ws, parsedUrl, auth);
-      } else if (takeoverMatch) {
-        void handleTakeoverWs(ws, takeoverMatch[1], auth);
+      } else if (takeoverSessionId) {
+        void handleTakeoverWs(ws, takeoverSessionId, auth);
       } else if (isLiveWs) {
         void handleLiveVoiceWs(ws, auth);
       }
@@ -487,6 +518,7 @@ export function attachWebSocketGateway({
 
   return {
     broadcastEdgeEvent,
+    resolveUpgradeRoute,
     close,
   };
 }

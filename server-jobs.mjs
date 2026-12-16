@@ -653,8 +653,8 @@ export function createBackgroundJobStore({
   let unsubControl = null;
   let controlSubPromise = null;
   if (coordinator && (coordinator.isDistributed || coordinator.isRemoteEnabled?.()) && typeof coordinator.subscribe === "function") {
-    controlSubPromise = coordinator
-      .subscribe("jobs:control", msg => {
+    controlSubPromise = Promise.resolve(
+      coordinator.subscribe("jobs:control", msg => {
         if (!msg || typeof msg !== "object") return;
         if (msg.originReplicaId && coordinator.replicaId && msg.originReplicaId === coordinator.replicaId) return;
         if (msg.action === "cancel") {
@@ -671,6 +671,7 @@ export function createBackgroundJobStore({
           }
         }
       })
+    )
       .then(fn => { unsubControl = fn; })
       .catch(() => {});
   }

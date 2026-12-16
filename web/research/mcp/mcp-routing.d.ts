@@ -11,7 +11,7 @@ export declare function normalizeEcosystemRoutingConfig(cfg?: any): {
     useTransitionPriors: boolean;
     discoverMetaTool: boolean;
 };
-export declare function retrieveMcpToolsForIntent({ connectors, query, role, routingConfig, queryVector, toolVectors, transitionEdges, usedTools, excludeTools, includeDiscoveryMetaTool, }?: {
+export declare function retrieveMcpToolsForIntent({ connectors, query, role, routingConfig, queryVector, toolVectors, transitionEdges, usedTools, excludeTools, missingParams, includeDiscoveryMetaTool, lazySchemas, }?: {
     connectors?: any[];
     query?: string;
     role?: string;
@@ -21,13 +21,18 @@ export declare function retrieveMcpToolsForIntent({ connectors, query, role, rou
     transitionEdges?: any[];
     usedTools?: any[];
     excludeTools?: any[];
+    missingParams?: any[];
     includeDiscoveryMetaTool?: boolean;
+    lazySchemas?: boolean;
 }): {
     mode: string;
     role: string;
     scoringBackend: string;
     discoveryMetaToolActive: boolean;
     transitionPriorsApplied: boolean;
+    hierarchicalStage1Used: boolean;
+    eligibleConnectorCount: number;
+    scannedConnectorCount: number;
     routingConfig: {
         mode: string;
         topK: number;
@@ -46,6 +51,8 @@ export declare function retrieveMcpToolsForIntent({ connectors, query, role, rou
         semanticScore: number;
         bm25Score: number;
         graphScore: number;
+        prereqScore: number;
+        lazySchemaStub: boolean;
         scoringBackend: any;
         matchedTerms: any;
         tokensEstimate: number;
@@ -114,6 +121,9 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
         scoringBackend: string;
         discoveryMetaToolActive: boolean;
         transitionPriorsApplied: boolean;
+        hierarchicalStage1Used: boolean;
+        eligibleConnectorCount: number;
+        scannedConnectorCount: number;
         routingConfig: {
             mode: string;
             topK: number;
@@ -132,6 +142,8 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
             semanticScore: number;
             bm25Score: number;
             graphScore: number;
+            prereqScore: number;
+            lazySchemaStub: boolean;
             scoringBackend: any;
             matchedTerms: any;
             tokensEstimate: number;

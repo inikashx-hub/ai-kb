@@ -190,7 +190,7 @@ export function parseDailyBriefMarkdown(mdText?: string): { date: string; items:
 
     const cleanHeader = String(solHeader || '').replace(/\*\*/g, '').trim();
     const hdrKeyM = cleanHeader.match(/\(([A-E])\)/);
-    const bodyAnsM = solBody.match(/(?:^|\n)\s*[-*]\s*\*\*Answer:\*\*\s*\*{0,2}\(([A-E])\)/i);
+    const bodyAnsM = solBody.match(/(?:^|\n)\s*[-*]\s*\*\*Answer:(?:\*\*)?\s*\*{0,2}\(([A-E])\)/i);
     const headingKey = (hdrKeyM ? hdrKeyM[1] : bodyAnsM ? bodyAnsM[1] : '').toUpperCase();
     item.headingAnswer = cleanHeader || (bodyAnsM ? `(${bodyAnsM[1].toUpperCase()})` : '');
 
@@ -201,7 +201,7 @@ export function parseDailyBriefMarkdown(mdText?: string): { date: string; items:
     item.correctKey = overrideKey || headingKey;
 
     const trigM = solBody.match(
-      /(?:^|\n)\s*[-*]\s+\*{1,2}(?:(?:5-Second\s+)?Trigger|Fact Check):\*{1,2}\s*([\s\S]*?)(?=\n(?:\s*[-*]\s+\*{1,2}|####|###|---)|\s*$)/i
+      /(?:^|\n)\s*(?:[-*]|>)\s+\*{1,2}(?:(?:5-Second\s+)?Trigger|Fact Check):\*{1,2}\s*([\s\S]*?)(?=\n(?:\s*(?:[-*]|>)\s+\*{1,2}|####|###|---)|\s*$)/i
     );
     if (trigM) {
       item.trigger = trigM[1].trim().replace(/^\*|\*$/g, '').trim();
@@ -211,8 +211,8 @@ export function parseDailyBriefMarkdown(mdText?: string): { date: string; items:
     for (const ln of solBody.split('\n')) {
       const t = ln.trim();
       if (!t || t === '---') continue;
-      if (/^[-*]\s*\*\*Answer:\*\*/i.test(t)) continue;
-      if (/^[-*]\s*\*{1,2}(?:5-Second\s+)?Trigger:\*{1,2}/i.test(t)) continue;
+      if (/^[-*]\s*\*\*Answer:/i.test(t)) continue;
+      if (/^(?:[-*]|>)\s*\*{1,2}(?:5-Second\s+)?Trigger:\*{1,2}/i.test(t)) continue;
       if (/^[-*]\s*\*\*Thought Process:\*\*\s*$/i.test(t)) continue;
       tpLines.push(ln.replace(/^\s*[-*]\s+/, '• '));
     }
@@ -221,11 +221,11 @@ export function parseDailyBriefMarkdown(mdText?: string): { date: string; items:
 
   if (solutionsPart.trim()) {
     const legacySolRegex =
-      /(?:^|\n)####\s+(Drill|Question|Q|GA)\s*[-–—]?\s*(\d+)(?:\s*[:-–—]\s*([^\n]+))?\s*\n([\s\S]*?)(?=\n####\s+(?:Drill|Question|Q|GA)\s*[-–—]?\s*\d+|\n###\s+|\n---+\s*\n>\s*Generated|\s*$)/g;
+      /(?:^|\n)###(#?)\s+(Drill|Question|Q|GA)\s*[-–—]?\s*(\d+)(?:\s*[:-–—]\s*([^\n]+))?\s*\n([\s\S]*?)(?=\n###(#?)\s+(?:Drill|Question|Q|GA)\s*[-–—]?\s*\d+|\n###\s+|\n---+\s*\n>\s*Generated|\s*$)/g;
     let sm: RegExpExecArray | null;
     while ((sm = legacySolRegex.exec(solutionsPart)) !== null) {
-      const kind = sm[1].toLowerCase() === 'drill' ? 'drill' : 'ga';
-      applySolution(`${kind}-${Number(sm[2])}`, (sm[3] || '').trim(), (sm[4] || '').trim());
+      const kind = sm[2].toLowerCase() === 'drill' ? 'drill' : 'ga';
+      applySolution(`${kind}-${Number(sm[3])}`, (sm[4] || '').trim(), (sm[5] || '').trim());
     }
 
     const numberedSolRegex =

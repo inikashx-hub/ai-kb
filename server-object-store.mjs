@@ -11,12 +11,13 @@ function sanitizeSegment(raw = '', fallback = 'item') {
   return clean || fallback;
 }
 
-export function createTenantObjectStore({ env = process.env, dataDir = '' } = {}) {
+export function createTenantObjectStore({ env = process.env, dataDir = '', fetchImpl = globalThis.fetch } = {}) {
   const s3Endpoint = String(env?.AIKB_OBJECT_STORE_ENDPOINT || env?.B2_S3_ENDPOINT || env?.S3_ENDPOINT || '').trim();
   const s3Bucket = String(env?.AIKB_OBJECT_STORE_BUCKET || env?.B2_BUCKET_NAME || env?.S3_BUCKET || '').trim();
-  const accessKeyId = String(env?.AIKB_OBJECT_STORE_KEY_ID || env?.B2_KEY_ID || env?.AWS_ACCESS_KEY_ID || '').trim();
-  const secretAccessKey = String(env?.AIKB_OBJECT_STORE_SECRET || env?.B2_APP_KEY || env?.AWS_SECRET_ACCESS_KEY || '').trim();
-  const s3Region = String(env?.AIKB_OBJECT_STORE_REGION || env?.AWS_REGION || 'us-east-1').trim();
+  const accessKeyId = String(env?.AIKB_OBJECT_STORE_KEY_ID || env?.B2_KEY_ID || env?.AWS_ACCESS_KEY_ID || env?.S3_ACCESS_KEY_ID || '').trim();
+  const secretAccessKey = String(env?.AIKB_OBJECT_STORE_SECRET || env?.B2_APP_KEY || env?.AWS_SECRET_ACCESS_KEY || env?.S3_SECRET_ACCESS_KEY || '').trim();
+  const s3Region = String(env?.AIKB_OBJECT_STORE_REGION || env?.AWS_REGION || env?.S3_REGION || 'us-east-1').trim();
+  const fetchFn = typeof fetchImpl === 'function' ? fetchImpl : globalThis.fetch;
 
   const useS3 = Boolean(s3Endpoint && s3Bucket && accessKeyId && secretAccessKey);
   const rootDir = path.resolve(String(dataDir || path.join(process.cwd(), '.data')), 'object-store');
@@ -104,7 +105,7 @@ export function createTenantObjectStore({ env = process.env, dataDir = '' } = {}
     if (useS3) {
       const payloadHash = sha256Hex(buf);
       const signed = signS3Request({ method: 'PUT', objectKey, payloadHash, contentType });
-      const res = await fetch(signed.url, { method: 'PUT', headers: signed.headers, body: buf });
+      const res = await fetchFn(signed.url, { method: 'PUT', headers: signed.headers, body: buf });
       if (!res.ok) {
         throw new Error(`Object store PUT failed (${res.status})`);
       }
@@ -127,7 +128,7 @@ export function createTenantObjectStore({ env = process.env, dataDir = '' } = {}
     if (useS3) {
       const payloadHash = sha256Hex('');
       const signed = signS3Request({ method: 'GET', objectKey, payloadHash });
-      const res = await fetch(signed.url, { method: 'GET', headers: signed.headers });
+      const res = await fetchFn(signed.url, { method: 'GET', headers: signed.headers });
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`Object store GET failed (${res.status})`);
       const bytes = Buffer.from(await res.arrayBuffer());
@@ -155,7 +156,7 @@ export function createTenantObjectStore({ env = process.env, dataDir = '' } = {}
     if (useS3) {
       const payloadHash = sha256Hex('');
       const signed = signS3Request({ method: 'DELETE', objectKey, payloadHash });
-      await fetch(signed.url, { method: 'DELETE', headers: signed.headers }).catch(() => {});
+      await fetchFn(signed.url, { method: 'DELETE', headers: signed.headers }).catch(() => {});
       return { ok: true, key: objectKey };
     }
 

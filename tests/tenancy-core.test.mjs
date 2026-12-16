@@ -1,113 +1,109 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildTenantObjectKey,
-  canAssignRole,
-  deriveTenantObjectPrefix,
+  DEFAULT_OWNER_USER_ID,
+  DEFAULT_PERSONAL_WORKSPACE_ID,
   deriveWorkspaceSealKeyHex,
   evaluateTenantQuota,
   hasMinimumRole,
-  normalizeTenantQuotaPolicy,
-  normalizeUserRecord,
-  normalizeWorkspaceInviteRecord,
-  normalizeWorkspaceMemberRecord,
-  normalizeWorkspaceRecord,
-  normalizeWorkspaceRole,
   resolveCloudflareWorkspaceId,
   sanitizeTenantId,
 } from '../web/lib/tenancy-core.mjs';
 
-test('tenancy-core: role hierarchy and assignment boundaries', () => {
-  assert.equal(normalizeWorkspaceRole('ADMIN'), 'admin');
-  assert.equal(normalizeWorkspaceRole('unknown', 'viewer'), 'viewer');
+test('tenancy-core: defaults and role hierarchy boundaries', () => {
+  assert.equal(DEFAULT_OWNER_USER_ID, 'owner');
+  assert.equal(DEFAULT_PERSONAL_WORKSPACE_ID, 'default');
 
   assert.equal(hasMinimumRole('owner', 'admin'), true);
-  assert.equal(hasMinimumRole('admin', 'member'), true);
+  assert.equal(hasMinimumRole('ADMIN', 'member'), true);
   assert.equal(hasMinimumRole('member', 'member'), true);
   assert.equal(hasMinimumRole('viewer', 'member'), false);
   assert.equal(hasMinimumRole('member', 'admin'), false);
-
-  assert.equal(canAssignRole('owner', 'owner'), true);
-  assert.equal(canAssignRole('admin', 'owner'), false);
-  assert.equal(canAssignRole('admin', 'member'), true);
-  assert.equal(canAssignRole('member', 'viewer'), false);
+  assert.equal(hasMinimumRole('unknown', 'viewer'), false);
 });
 
-test('tenancy-core: workspace, user, member, and invite normalization', () => {
-  const u = normalizeUserRecord({ userId: 'usr 1', email: 'Alice@Example.COM', displayName: 'Alice' });
-  assert.equal(u.userId, 'usr_1');
-  assert.equal(u.email, 'alice@example.com');
-
-  const ws = normalizeWorkspaceRecord({ workspaceId: 'team alpha!', name: 'Quant Lab', kind: 'team', ownerUserId: 'usr_1' });
-  assert.equal(ws.workspaceId, 'team_alpha_');
-  assert.equal(ws.slug, 'quant-lab');
-  assert.equal(ws.kind, 'team');
-
-  const m = normalizeWorkspaceMemberRecord({ workspaceId: ws.workspaceId, userId: 'usr_2', role: 'editor' });
-  assert.equal(m.role, 'member');
-
-  const pastInvite = normalizeWorkspaceInviteRecord({ inviteId: 'inv_1', email: 'bob@x.com', expiresAtMs: 1000 }, 2000);
-  assert.equal(pastInvite.status, 'expired');
-});
-
-test('tenancy-core: quota evaluation respects limits and BYOK override', () => {
-  const policy = normalizeTenantQuotaPolicy({ maxRequestsPerHour: 10, maxRequestsPerDay: 50, maxTokensPerDay: 100_000, maxConcurrentRuns: 2 });
+test('tenancy-core: quota evaluation respects 5h/24h limits, concurrency, and BYOK override', () => {
+  const policy = { max5hTotal: 10, max24hTotal: 50, maxConcurrentRuns: 2 };
 
   const okRes = evaluateTenantQuota({
-    usageSummary: { requestsLastHour: 4, requestsToday: 20, tokensToday: 10_000 },
+    usageSummary: { used5hTotal: 4, used24hTotal: 20 },
     quotaPolicy: policy,
     hasByok: false,
     activeRunsCount: 1,
   });
   assert.equal(okRes.allowed, true);
+  assert.equal(okRes.reason, 'within_quota');
 
-  const blockedHour = evaluateTenantQuota({
-    usageSummary: { requestsLastHour: 10, requestsToday: 20, tokensToday: 10_000 },
+  const blocked5h = evaluateTenantQuota({
+    usageSummary: { used5hTotal: 10, used24hTotal: 20 },
     quotaPolicy: policy,
     hasByok: false,
     activeRunsCount: 0,
   });
-  assert.equal(blockedHour.allowed, false);
-  assert.equal(blockedHour.reason, 'hourly_request_quota');
+  assert.equal(blocked5h.allowed, false);
+  assert.equal(blocked5h.reason, 'quota_5h_exhausted');
 
-  const byokRes = evaluateTenantQuota({
-    usageSummary: { requestsLastHour: 99, requestsToday: 999, tokensToday: 9_000_000 },
+  const blocked24h = evaluateTenantQuota({
+    usageSummary: { used5hTotal: 2, used24hTotal: 50 },
     quotaPolicy: policy,
-    hasByok: true,
-    activeRunsCount: 1,
+    hasByok: false,
+    activeRunsCount: 0,
   });
-  assert.equal(byokRes.allowed, true);
-  assert.equal(byokRes.bypassedByByok, true);
+  assert.equal(blocked24h.allowed, false);
+  assert.equal(blocked24h.reason, 'quota_24h_exhausted');
 
   const concBlocked = evaluateTenantQuota({
-    usageSummary: { requestsLastHour: 0, requestsToday: 0, tokensToday: 0 },
+    usageSummary: { used5hTotal: 0, used24hTotal: 0 },
     quotaPolicy: policy,
-    hasByok: true,
+    hasByok: false,
     activeRunsCount: 2,
   });
   assert.equal(concBlocked.allowed, false);
   assert.equal(concBlocked.reason, 'concurrent_runs_limit');
+
+  const byokRes = evaluateTenantQuota({
+    usageSummary: { used5hTotal: 99, used24hTotal: 999 },
+    quotaPolicy: policy,
+    hasByok: true,
+    activeRunsCount: 5,
+  });
+  assert.equal(byokRes.allowed, true);
+  assert.equal(byokRes.reason, 'byok_bypass');
 });
 
-test('tenancy-core: tenant object paths, HKDF key isolation, and Worker DO routing', async () => {
-  assert.equal(sanitizeTenantId('../evil/ws'), '___evil_ws');
-  assert.equal(deriveTenantObjectPrefix('team-42'), 'tenants/team-42');
-  assert.equal(
-    buildTenantObjectKey('team-42', 'vm-snapshots', '../latest.tar.gz.enc'),
-    'tenants/team-42/vm-snapshots/latest.tar.gz.enc'
-  );
+test('tenancy-core: tenant sanitization, workspace seal key isolation, and Cloudflare request routing', () => {
+  assert.equal(sanitizeTenantId('../evil/ws'), 'evil_ws');
+  assert.equal(sanitizeTenantId('  Team Alpha!  '), 'team_alpha');
+  assert.equal(sanitizeTenantId('', 'fallback_ws'), 'fallback_ws');
 
-  const keyA = await deriveWorkspaceSealKeyHex('master-secret', 'ws-a');
-  const keyB = await deriveWorkspaceSealKeyHex('master-secret', 'ws-b');
+  const keyA = deriveWorkspaceSealKeyHex('master-secret', 'ws-a');
+  const keyA2 = deriveWorkspaceSealKeyHex('master-secret', 'ws-a');
+  const keyB = deriveWorkspaceSealKeyHex('master-secret', 'ws-b');
   assert.equal(keyA.length, 64);
+  assert.match(keyA, /^[0-9a-f]{64}$/);
+  assert.equal(keyA, keyA2);
   assert.notEqual(keyA, keyB);
 
   assert.equal(
-    resolveCloudflareWorkspaceId({ headerWorkspaceId: 'team-9', sessionWorkspaceId: 'team-1', envWorkspaceId: 'default-workspace' }),
+    resolveCloudflareWorkspaceId({
+      headers: { 'x-workspace-id': 'team-9' },
+      url: 'https://worker.internal/chat?workspaceId=team-1',
+    }),
     'team-9'
   );
   assert.equal(
-    resolveCloudflareWorkspaceId({ sessionWorkspaceId: 'team-1', envWorkspaceId: 'default-workspace' }),
+    resolveCloudflareWorkspaceId({
+      headers: new Map([['x-workspace-id', 'Team Alpha']]),
+      url: 'https://worker.internal/chat',
+    }),
+    'team_alpha'
+  );
+  assert.equal(
+    resolveCloudflareWorkspaceId({
+      headers: {},
+      url: 'https://worker.internal/chat?workspaceId=team-1',
+    }),
     'team-1'
   );
+  assert.equal(resolveCloudflareWorkspaceId(null), DEFAULT_PERSONAL_WORKSPACE_ID);
 });

@@ -2,7 +2,7 @@ import { appState } from "./core/state.js";
 import { domEl } from "./core/helpers.js";
 import { initAudioAndSpeakingUI } from "./features/audio-companion.js";
 import { initDomainPackUi } from "./features/domain-packs.js";
-import { bindMorningBriefPanelEvents, refreshWorkspaceMorningBrief } from "./features/google-workspace.js";
+import { bindMorningBriefPanelEvents, refreshWorkspaceMorningBrief, renderMorningBriefCard } from "./features/google-workspace.js";
 import { checkServerProjectHealth, initKeysUI } from "./features/keys.js";
 import { initRoutineControls } from "./features/make-studio.js";
 import { initNavigationBindings, switchMode } from "./features/navigation.js";
@@ -138,9 +138,16 @@ export function bootstrapApp(): void {
   }
 
   void checkServerProjectHealth();
-  void refreshEdgeAuthStatus();
-  void loadMcpConnectors({ quiet: true });
-  void refreshWorkspaceMorningBrief({ syncDigest: false });
+  void refreshEdgeAuthStatus().then(authState => {
+    if (authState?.authenticated || authState?.needsBootstrap) {
+      if (!authState?.authenticated) {
+        void loadMcpConnectors({ quiet: true });
+      }
+      void refreshWorkspaceMorningBrief({ syncDigest: false });
+    } else {
+      renderMorningBriefCard("home");
+    }
+  });
 }
 
 if (typeof document !== "undefined") {

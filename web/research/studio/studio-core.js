@@ -156,14 +156,14 @@ export function parseDailyBriefMarkdown(mdText) {
             return;
         const cleanHeader = String(solHeader || '').replace(/\*\*/g, '').trim();
         const hdrKeyM = cleanHeader.match(/\(([A-E])\)/);
-        const bodyAnsM = solBody.match(/(?:^|\n)\s*[-*]\s*\*\*Answer:\*\*\s*\*{0,2}\(([A-E])\)/i);
+        const bodyAnsM = solBody.match(/(?:^|\n)\s*[-*]\s*\*\*Answer:(?:\*\*)?\s*\*{0,2}\(([A-E])\)/i);
         const headingKey = (hdrKeyM ? hdrKeyM[1] : bodyAnsM ? bodyAnsM[1] : '').toUpperCase();
         item.headingAnswer = cleanHeader || (bodyAnsM ? `(${bodyAnsM[1].toUpperCase()})` : '');
         const overrideM = solBody.match(/\*\*Correct Answer:\*\*\s*\*{0,2}\(([A-E])\)/i) ||
             solBody.match(/Option\s*\*{0,2}\(([A-E])\)\*{0,2}[^.\n]*|(?:\*{0,2}\(([A-E])\)\*{0,2}\s+is the true answer)/i);
         const overrideKey = overrideM ? (overrideM[1] || overrideM[2] || '').toUpperCase() : '';
         item.correctKey = overrideKey || headingKey;
-        const trigM = solBody.match(/(?:^|\n)\s*[-*]\s+\*{1,2}(?:(?:5-Second\s+)?Trigger|Fact Check):\*{1,2}\s*([\s\S]*?)(?=\n(?:\s*[-*]\s+\*{1,2}|####|###|---)|\s*$)/i);
+        const trigM = solBody.match(/(?:^|\n)\s*(?:[-*]|>)\s+\*{1,2}(?:(?:5-Second\s+)?Trigger|Fact Check):\*{1,2}\s*([\s\S]*?)(?=\n(?:\s*(?:[-*]|>)\s+\*{1,2}|####|###|---)|\s*$)/i);
         if (trigM) {
             item.trigger = trigM[1].trim().replace(/^\*|\*$/g, '').trim();
         }
@@ -172,9 +172,9 @@ export function parseDailyBriefMarkdown(mdText) {
             const t = ln.trim();
             if (!t || t === '---')
                 continue;
-            if (/^[-*]\s*\*\*Answer:\*\*/i.test(t))
+            if (/^[-*]\s*\*\*Answer:/i.test(t))
                 continue;
-            if (/^[-*]\s*\*{1,2}(?:5-Second\s+)?Trigger:\*{1,2}/i.test(t))
+            if (/^(?:[-*]|>)\s*\*{1,2}(?:5-Second\s+)?Trigger:\*{1,2}/i.test(t))
                 continue;
             if (/^[-*]\s*\*\*Thought Process:\*\*\s*$/i.test(t))
                 continue;
@@ -183,11 +183,11 @@ export function parseDailyBriefMarkdown(mdText) {
         item.thoughtProcess = tpLines.join('\n').trim();
     };
     if (solutionsPart.trim()) {
-        const legacySolRegex = /(?:^|\n)####\s+(Drill|Question|Q|GA)\s*[-–—]?\s*(\d+)(?:\s*[:-–—]\s*([^\n]+))?\s*\n([\s\S]*?)(?=\n####\s+(?:Drill|Question|Q|GA)\s*[-–—]?\s*\d+|\n###\s+|\n---+\s*\n>\s*Generated|\s*$)/g;
+        const legacySolRegex = /(?:^|\n)###(#?)\s+(Drill|Question|Q|GA)\s*[-–—]?\s*(\d+)(?:\s*[:-–—]\s*([^\n]+))?\s*\n([\s\S]*?)(?=\n###(#?)\s+(?:Drill|Question|Q|GA)\s*[-–—]?\s*\d+|\n###\s+|\n---+\s*\n>\s*Generated|\s*$)/g;
         let sm;
         while ((sm = legacySolRegex.exec(solutionsPart)) !== null) {
-            const kind = sm[1].toLowerCase() === 'drill' ? 'drill' : 'ga';
-            applySolution(`${kind}-${Number(sm[2])}`, (sm[3] || '').trim(), (sm[4] || '').trim());
+            const kind = sm[2].toLowerCase() === 'drill' ? 'drill' : 'ga';
+            applySolution(`${kind}-${Number(sm[3])}`, (sm[4] || '').trim(), (sm[5] || '').trim());
         }
         const numberedSolRegex = /(?:^|\n)\d+\.\s+\*\*(Drill|Question|Q|GA)\s*[-–—]?\s*(\d+)\s*(?:[\u2014\u2013:-]\s*)?(?:Answer:\s*)?([^\n]+?)(?:\*\*)?\s*\n([\s\S]*?)(?=\n\d+\.\s+\*\*(?:Drill|Question|Q|GA)\s*[-–—]?\s*\d+|\n###\s+|\n---+\s*(?:\n|$)|\s*$)/g;
         let nm;

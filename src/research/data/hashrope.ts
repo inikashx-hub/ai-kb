@@ -101,22 +101,38 @@ export interface RopeStore {
 
 export function createRopeStore(initialNodes: any = null): RopeStore {
   const nodes = new Map<string, HashRopeNode>();
+  const normalizeNode = (n: any): HashRopeNode | null => {
+    if (!n || typeof n !== 'object') return null;
+    if (n.hashBig === undefined && n.hash) {
+      return { ...n, hashBig: BigInt('0x' + String(n.hash)) };
+    }
+    return n;
+  };
   if (initialNodes) {
     if (Array.isArray(initialNodes)) {
       for (const n of initialNodes) {
-        if (n && n.hash) nodes.set(String(n.hash), n);
+        if (n && n.hash) {
+          const norm = normalizeNode(n);
+          if (norm) nodes.set(String(n.hash), norm);
+        }
       }
     } else if (typeof initialNodes === 'object') {
       const iter = initialNodes instanceof Map ? initialNodes.entries() : Object.entries(initialNodes);
       for (const [k, v] of iter as Iterable<[any, any]>) {
-        if (k && v) nodes.set(String(k), v);
+        if (k && v) {
+          const norm = normalizeNode(v);
+          if (norm) nodes.set(String(k), norm);
+        }
       }
     }
   }
   return {
     get: (h: string) => nodes.get(String(h || '')),
     set: (h: string, node: HashRopeNode) => {
-      if (h && node) nodes.set(String(h), node);
+      if (h && node) {
+        const norm = normalizeNode(node);
+        if (norm) nodes.set(String(h), norm);
+      }
       return nodes;
     },
     has: (h: string) => nodes.has(String(h || '')),

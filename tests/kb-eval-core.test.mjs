@@ -1,15 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  candidateMatchesGroundTruth,
-  computeHitAtK,
-  computeReciprocalRank,
-  computeNdcgAtK,
-  computeDiversityBucketCount,
-  evaluateRetrievalQuery,
-  aggregateEvalMetrics,
-  deriveQbatCalibrationFromEval,
-  DEFAULT_SBI_PO_GOLD_BENCHMARK,
+  evaluateRetrievalHitRate,
+  scoreGroundedAnswerCoverage,
 } from '../web/lib/kb-eval-core.mjs';
 import {
   normalizeKbPolicyContext,
@@ -114,96 +107,57 @@ test('probeMarkdownCorpusMatches extracts bounded snippets with correct line num
   assert.ok(hits[0].snippet.includes('Section 42(1)'));
 });
 
-test('candidateMatchesGroundTruth identifies needles and keyword clusters', () => {
-  const gold = DEFAULT_SBI_PO_GOLD_BENCHMARK[0]; // CRR Section 42
-  const candidate = {
-    title: 'RBI Act 1934 and Monetary Policy Guidelines',
-    excerpt: 'CRR is governed under Section 42 of the RBI Act.',
-    url: 'https://cdn.example.com/L1_Banking_CRR.md',
-  };
+test('kb-eval-core computes recall@K and MRR accurately across ranked candidates', () => {
+  const rank1 = evaluateRetrievalHitRate(['doc-crr'], ['doc-crr', 'doc-quant', 'doc-eng'], 5);
+  assert.equal(rank1.recallAtK, 1);
+  assert.equal(rank1.mrr, 1);
+  assert.equal(rank1.matchedCount, 1);
 
-  assert.equal(candidateMatchesGroundTruth(candidate, gold), true);
+  const rank3 = evaluateRetrievalHitRate(['doc-crr', 'doc-slr'], ['doc-quant', 'doc-eng', 'doc-crr'], 2);
+  assert.equal(rank3.recallAtK, 0);
+  assert.equal(rank3.mrr, 0);
 
-  const wrongCandidate = {
-    title: 'Syllogism Rules',
-    excerpt: 'Only a few A are B implies some A are not B.',
-    url: 'https://cdn.example.com/L1_Reasoning.md',
-  };
-  assert.equal(candidateMatchesGroundTruth(wrongCandidate, gold), false);
+  const rank3At3 = evaluateRetrievalHitRate(['doc-crr', 'doc-slr'], ['doc-quant', 'doc-eng', 'doc-crr'], 3);
+  assert.equal(rank3At3.recallAtK, 0.5);
+  assert.equal(rank3At3.mrr, Number((1 / 3).toFixed(4)));
+  assert.equal(rank3At3.expectedCount, 2);
+
+  const emptyExpected = evaluateRetrievalHitRate([], ['doc-a'], 5);
+  assert.equal(emptyExpected.recallAtK, 1);
+  assert.equal(emptyExpected.mrr, 1);
 });
 
-test('Evaluation metrics calculate correct Hit@K, MRR, NDCG, and Diversity', () => {
-  const gold = DEFAULT_SBI_PO_GOLD_BENCHMARK[0];
-  const matching = { title: 'Section 42 CRR', doc_type: 'L1', outcome: 'BOTTLENECK', archetype: 'TRAP' };
-  const other1 = { title: 'General Quant', doc_type: 'L3', outcome: 'CRUSHED', archetype: 'SPEED' };
-  const other2 = { title: 'English Vocab', doc_type: 'L2', outcome: 'NEUTRAL', archetype: 'STANDARD' };
-
-  // Rank 1 match
-  assert.equal(computeHitAtK([matching, other1, other2], gold, 1), 1);
-  assert.equal(computeReciprocalRank([matching, other1, other2], gold, 5), 1.0);
-  assert.equal(computeNdcgAtK([matching, other1, other2], gold, 5), 1.0);
-
-  // Rank 3 match
-  assert.equal(computeHitAtK([other1, other2, matching], gold, 1), 0);
-  assert.equal(computeHitAtK([other1, other2, matching], gold, 3), 1);
-  assert.equal(computeReciprocalRank([other1, other2, matching], gold, 5), 1 / 3);
-
-  // Diversity bucket count
-  const div = computeDiversityBucketCount([matching, other1, other2]);
-  assert.equal(div, 3);
-});
-
-test('evaluateRetrievalQuery and aggregateEvalMetrics enforce zero policy leakage', () => {
-  const gold = DEFAULT_SBI_PO_GOLD_BENCHMARK[0];
-  const policy = normalizeKbPolicyContext({ tenantId: 'tenant-abc' });
-
-  // Compliant candidate
-  const cleanCand = {
-    title: 'Section 42 CRR',
-    excerpt: 'Section 42',
-    tenant_id: 'tenant-abc',
-  };
-  const evalClean = evaluateRetrievalQuery({
-    benchmarkQuery: gold,
-    candidates: [cleanCand],
-    grepMatches: [{ matchedText: 'Section 42', lineNumber: 4 }],
-    policyContext: policy,
+test('kb-eval-core scores grounded answer term coverage against source snippets', () => {
+  const grounded = scoreGroundedAnswerCoverage({
+    answerText: 'Under Section 42 of the RBI Act banks maintain Cash Reserve Ratio without interest.',
+    sourceSnippets: [
+      'Section 42(1) of RBI Act 1934 governs Cash Reserve Ratio balances.',
+      'Scheduled commercial banks earn zero interest on CRR balances.',
+    ],
   });
-  assert.equal(evalClean.hitAt1, 1);
-  assert.equal(evalClean.policyLeaks, 0);
-  assert.equal(evalClean.symbolicHitAt5, 1);
+  assert.equal(grounded.grounded, true);
+  assert.ok(grounded.overlapRatio >= 0.5);
+  assert.ok(grounded.matchedTerms >= 5);
 
-  // Leaky candidate (unauthorized tenant)
-  const leakyCand = {
-    title: 'Section 42 CRR',
-    excerpt: 'Section 42',
-    tenant_id: 'tenant-xyz',
-  };
-  const evalLeaky = evaluateRetrievalQuery({
-    benchmarkQuery: gold,
-    candidates: [leakyCand],
-    policyContext: policy,
+  const ungrounded = scoreGroundedAnswerCoverage({
+    answerText: 'Quantum chromodynamics predicts asymptotic freedom at high energy scales.',
+    sourceSnippets: [
+      'Section 42(1) of RBI Act 1934 governs Cash Reserve Ratio balances.',
+    ],
   });
-  assert.equal(evalLeaky.policyLeaks, 1);
-
-  const agg = aggregateEvalMetrics([evalClean, evalLeaky]);
-  assert.equal(agg.totalQueries, 2);
-  assert.equal(agg.totalPolicyLeaks, 1);
-  assert.equal(agg.policyLeakageRate, 0.5);
+  assert.equal(ungrounded.grounded, false);
+  assert.equal(ungrounded.matchedTerms, 0);
 });
 
-test('deriveQbatCalibrationFromEval derives empirical curves from evaluation results', () => {
-  const queryResults = [
-    { hitAt1: 1, reciprocalRank: 1.0, hitAt5: 1 },
-    { hitAt1: 1, reciprocalRank: 1.0, hitAt5: 1 },
-    { hitAt1: 0, reciprocalRank: 0.5, hitAt5: 1 },
-    { hitAt1: 0, reciprocalRank: 0.0, hitAt5: 0 },
+test('SeQureDB filterKbItemsByPolicy filters out restricted/tainted/other-tenant records cleanly', () => {
+  const policy = normalizeKbPolicyContext({ tenantId: 'workspace-a', userClearance: 'internal' });
+  const items = [
+    { id: 'ok-1', title: 'Allowed Internal Note', tenant_id: 'workspace-a', sensitivity: 'internal' },
+    { id: 'bad-taint', title: 'Poisoned Note', tenant_id: 'workspace-a', taint_status: 'tainted' },
+    { id: 'bad-tenant', title: 'Other Tenant', tenant_id: 'workspace-b', sensitivity: 'public' },
+    { id: 'bad-secret', title: 'Top Secret', tenant_id: 'workspace-a', sensitivity: 'confidential' },
   ];
-
-  const calib = deriveQbatCalibrationFromEval(queryResults);
-  assert.equal(calib.source, 'real_corpus_empirical_eval');
-  assert.ok(calib.budgetCurve.a > 0);
-  assert.ok(calib.budgetCurve.b > 0);
-  assert.ok(calib.budgetCurve.c > 0);
-  assert.ok(calib.selectivityBudgets.highSelectivity.maxRefinements < calib.selectivityBudgets.lowSelectivity.maxRefinements);
+  const filtered = filterKbItemsByPolicy(items, policy);
+  assert.deepEqual(filtered.allowedItems.map(x => x.id), ['ok-1']);
+  assert.equal(filtered.blockedCount, 3);
 });

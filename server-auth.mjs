@@ -190,6 +190,81 @@ export function createTenantAuthService({
           created_at TEXT NOT NULL
         );
       `);
+      const tableCols = table => {
+        try {
+          return new Set(sqliteDb.prepare(`PRAGMA table_info(${table})`).all().map(r => String(r.name || '')));
+        } catch {
+          return new Set();
+        }
+      };
+      const ensureSqliteCol = (table, col, colDef) => {
+        const cols = tableCols(table);
+        if (cols.size > 0 && !cols.has(col)) {
+          sqliteDb.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${colDef}`);
+        }
+      };
+      ensureSqliteCol('users', 'email', "TEXT NOT NULL DEFAULT ''");
+      ensureSqliteCol('users', 'display_name', "TEXT NOT NULL DEFAULT ''");
+      ensureSqliteCol('users', 'password_hash', "TEXT NOT NULL DEFAULT ''");
+      ensureSqliteCol('users', 'role', "TEXT NOT NULL DEFAULT 'owner'");
+      ensureSqliteCol('users', 'created_at', "TEXT NOT NULL DEFAULT ''");
+      ensureSqliteCol('users', 'updated_at', "TEXT NOT NULL DEFAULT ''");
+
+      ensureSqliteCol('user_identities', 'email', "TEXT NOT NULL DEFAULT ''");
+      ensureSqliteCol('user_identities', 'credential_json', "TEXT NOT NULL DEFAULT '{}'");
+
+      ensureSqliteCol('workspaces', 'kind', "TEXT NOT NULL DEFAULT 'personal'");
+      ensureSqliteCol('workspaces', 'owner_user_id', "TEXT NOT NULL DEFAULT 'owner'");
+      ensureSqliteCol('workspaces', 'active_domain_pack_id', "TEXT NOT NULL DEFAULT 'sbi-po'");
+      ensureSqliteCol('workspaces', 'seal_secret', "TEXT NOT NULL DEFAULT ''");
+      ensureSqliteCol('workspaces', 'encrypted_byok_key', "TEXT NOT NULL DEFAULT ''");
+      ensureSqliteCol('workspaces', 'quota_policy_json', "TEXT NOT NULL DEFAULT '{}'");
+      ensureSqliteCol('workspaces', 'sync_revision', 'INTEGER NOT NULL DEFAULT 0');
+      ensureSqliteCol('workspaces', 'updated_at_ms', 'INTEGER NOT NULL DEFAULT 0');
+      ensureSqliteCol('workspaces', 'created_at', "TEXT NOT NULL DEFAULT ''");
+      ensureSqliteCol('workspaces', 'updated_at', "TEXT NOT NULL DEFAULT ''");
+
+      ensureSqliteCol('workspace_members', 'role', "TEXT NOT NULL DEFAULT 'member'");
+      ensureSqliteCol('workspace_members', 'joined_at', "TEXT NOT NULL DEFAULT ''");
+
+      ensureSqliteCol('workspace_invites', 'email', "TEXT NOT NULL DEFAULT ''");
+      ensureSqliteCol('workspace_invites', 'role', "TEXT NOT NULL DEFAULT 'member'");
+      ensureSqliteCol('workspace_invites', 'created_by', "TEXT NOT NULL DEFAULT ''");
+      ensureSqliteCol('workspace_invites', 'status', "TEXT NOT NULL DEFAULT 'pending'");
+      ensureSqliteCol('workspace_invites', 'expires_at_ms', 'INTEGER NOT NULL DEFAULT 0');
+      ensureSqliteCol('workspace_invites', 'created_at', "TEXT NOT NULL DEFAULT ''");
+
+      ensureSqliteCol('workspace_sessions', 'active_workspace_id', "TEXT NOT NULL DEFAULT 'default'");
+      ensureSqliteCol('workspace_sessions', 'method', "TEXT NOT NULL DEFAULT 'passcode'");
+      ensureSqliteCol('workspace_sessions', 'label', "TEXT NOT NULL DEFAULT ''");
+      ensureSqliteCol('workspace_sessions', 'expires_at_ms', 'INTEGER NOT NULL DEFAULT 0');
+      ensureSqliteCol('workspace_sessions', 'created_at', "TEXT NOT NULL DEFAULT ''");
+
+      try {
+        const uiCols = tableCols('user_identities');
+        if (uiCols.has('secret_hash')) {
+          const legacyPasscodes = sqliteDb
+            .prepare("SELECT user_id, secret_hash FROM user_identities WHERE provider = 'passcode' AND COALESCE(secret_hash, '') <> ''")
+            .all();
+          for (const lp of legacyPasscodes) {
+            sqliteDb
+              .prepare("UPDATE users SET password_hash = ? WHERE user_id = ? AND COALESCE(password_hash, '') = ''")
+              .run(lp.secret_hash, lp.user_id);
+          }
+        }
+        const wsCols = tableCols('workspaces');
+        if (wsCols.has('byok_key_enc')) {
+          sqliteDb.exec(
+            "UPDATE workspaces SET encrypted_byok_key = byok_key_enc WHERE COALESCE(encrypted_byok_key, '') = '' AND COALESCE(byok_key_enc, '') <> ''"
+          );
+        }
+        const invCols = tableCols('workspace_invites');
+        if (invCols.has('invited_by')) {
+          sqliteDb.exec(
+            "UPDATE workspace_invites SET created_by = invited_by WHERE COALESCE(created_by, '') = '' AND COALESCE(invited_by, '') <> ''"
+          );
+        }
+      } catch {}
     }
     schemaReady = true;
 
@@ -205,11 +280,20 @@ export function createTenantAuthService({
     }
     const defWs = await qOne('SELECT workspace_id FROM workspaces WHERE workspace_id = ?', [DEFAULT_PERSONAL_WORKSPACE_ID]);
     if (!defWs) {
-      await qExec(
-        `INSERT INTO workspaces (workspace_id, name, kind, owner_user_id, active_domain_pack_id, seal_secret, encrypted_byok_key, quota_policy_json, sync_revision, updated_at_ms, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id) DO NOTHING`,
-        [DEFAULT_PERSONAL_WORKSPACE_ID, 'Personal Workspace', 'personal', DEFAULT_OWNER_USER_ID, 'sbi-po', '', '', '{}', 0, Date.now(), nowIso, nowIso]
-      );
+      const hasSlugCol = !isPg && sqliteDb && sqliteDb.prepare('PRAGMA table_info(workspaces)').all().some(r => r.name === 'slug');
+      if (hasSlugCol) {
+        await qExec(
+          `INSERT INTO workspaces (workspace_id, slug, name, kind, owner_user_id, active_domain_pack_id, seal_secret, encrypted_byok_key, quota_policy_json, sync_revision, updated_at_ms, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id) DO NOTHING`,
+          [DEFAULT_PERSONAL_WORKSPACE_ID, 'personal', 'Personal Workspace', 'personal', DEFAULT_OWNER_USER_ID, 'sbi-po', '', '', '{}', 0, Date.now(), nowIso, nowIso]
+        );
+      } else {
+        await qExec(
+          `INSERT INTO workspaces (workspace_id, name, kind, owner_user_id, active_domain_pack_id, seal_secret, encrypted_byok_key, quota_policy_json, sync_revision, updated_at_ms, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id) DO NOTHING`,
+          [DEFAULT_PERSONAL_WORKSPACE_ID, 'Personal Workspace', 'personal', DEFAULT_OWNER_USER_ID, 'sbi-po', '', '', '{}', 0, Date.now(), nowIso, nowIso]
+        );
+      }
     }
     await qExec(
       `INSERT INTO workspace_members (workspace_id, user_id, role, joined_at)
@@ -444,9 +528,12 @@ export function createTenantAuthService({
     }
     const cleanPass = String(passcode || '');
     const cleanEmail = String(email || '').trim().toLowerCase();
-    const userRow = cleanEmail
+    let userRow = cleanEmail
       ? await qOne('SELECT * FROM users WHERE LOWER(email) = ?', [cleanEmail])
       : await qOne('SELECT * FROM users WHERE user_id = ?', [DEFAULT_OWNER_USER_ID]);
+    if (!cleanEmail && (!userRow || !userRow.password_hash)) {
+      userRow = await qOne("SELECT * FROM users WHERE COALESCE(password_hash, '') <> '' ORDER BY created_at ASC LIMIT 1");
+    }
     if (!userRow || !userRow.password_hash) {
       return { ok: false, status: 401, error: 'Invalid passcode or account credentials.' };
     }
@@ -798,11 +885,20 @@ export function createTenantAuthService({
     const baseSlug = sanitizeTenantId(cleanName, 'ws');
     const wsId = `${baseSlug.slice(0, 32)}_${randomTokenBase64Url(4).replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}`;
     const nowIso = new Date().toISOString();
-    await qExec(
-      `INSERT INTO workspaces (workspace_id, name, kind, owner_user_id, active_domain_pack_id, seal_secret, encrypted_byok_key, quota_policy_json, sync_revision, updated_at_ms, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, '', '', '{}', 0, ?, ?, ?)`,
-      [wsId, cleanName, kind === 'personal' ? 'personal' : 'team', String(userId), String(activeDomainPackId || 'sbi-po'), Date.now(), nowIso, nowIso]
-    );
+    const hasSlugCol = !isPg && sqliteDb && sqliteDb.prepare('PRAGMA table_info(workspaces)').all().some(r => r.name === 'slug');
+    if (hasSlugCol) {
+      await qExec(
+        `INSERT INTO workspaces (workspace_id, slug, name, kind, owner_user_id, active_domain_pack_id, seal_secret, encrypted_byok_key, quota_policy_json, sync_revision, updated_at_ms, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', '', '{}', 0, ?, ?, ?)`,
+        [wsId, wsId, cleanName, kind === 'personal' ? 'personal' : 'team', String(userId), String(activeDomainPackId || 'sbi-po'), Date.now(), nowIso, nowIso]
+      );
+    } else {
+      await qExec(
+        `INSERT INTO workspaces (workspace_id, name, kind, owner_user_id, active_domain_pack_id, seal_secret, encrypted_byok_key, quota_policy_json, sync_revision, updated_at_ms, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, '', '', '{}', 0, ?, ?, ?)`,
+        [wsId, cleanName, kind === 'personal' ? 'personal' : 'team', String(userId), String(activeDomainPackId || 'sbi-po'), Date.now(), nowIso, nowIso]
+      );
+    }
     await qExec(
       'INSERT INTO workspace_members (workspace_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)',
       [wsId, String(userId), 'owner', nowIso]
@@ -876,11 +972,20 @@ export function createTenantAuthService({
     const expiresAtMs = nowMs + Math.max(1, Math.min(30, Number(ttlDays) || 7)) * 86_400_000;
     const nowIso = new Date(nowMs).toISOString();
 
-    await qExec(
-      `INSERT INTO workspace_invites (invite_id, workspace_id, email, role, token_hash, created_by, status, expires_at_ms, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-      [inviteId, sanitizeTenantId(workspaceId), String(email || '').trim().toLowerCase(), targetRole, tokenHash, String(actorUserId), expiresAtMs, nowIso]
-    );
+    const hasInvitedByCol = !isPg && sqliteDb && sqliteDb.prepare('PRAGMA table_info(workspace_invites)').all().some(r => r.name === 'invited_by');
+    if (hasInvitedByCol) {
+      await qExec(
+        `INSERT INTO workspace_invites (invite_id, workspace_id, email, role, invited_by, token_hash, created_by, status, expires_at_ms, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+        [inviteId, sanitizeTenantId(workspaceId), String(email || '').trim().toLowerCase(), targetRole, String(actorUserId), tokenHash, String(actorUserId), expiresAtMs, nowIso]
+      );
+    } else {
+      await qExec(
+        `INSERT INTO workspace_invites (invite_id, workspace_id, email, role, token_hash, created_by, status, expires_at_ms, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+        [inviteId, sanitizeTenantId(workspaceId), String(email || '').trim().toLowerCase(), targetRole, tokenHash, String(actorUserId), expiresAtMs, nowIso]
+      );
+    }
     return {
       ok: true,
       invite: { inviteId, workspaceId: sanitizeTenantId(workspaceId), email: String(email || '').trim().toLowerCase(), role: targetRole, expiresAtMs, createdAt: nowIso },

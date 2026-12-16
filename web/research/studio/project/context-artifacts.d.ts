@@ -94,7 +94,7 @@ export declare function parseArtifactsFromResponse(rawMarkdown: string, idPrefix
     };
 };
 export declare function mergeProjectMemory(existingMemory: string, newNotes: string | string[], maxChars?: number): string;
-export declare function recordMemoryNotesWithProvenance({ existingMemory, existingEntries, notes, sourceThreadId, sourceTitle, sourceRole, tainted, taintedReason, runId, stepSeq, round, claimedTrustRole, parentEvidenceHash, stepEvidenceHash, endorsedBy, nowIso, }?: {
+export declare function recordMemoryNotesWithProvenance({ existingMemory, existingEntries, notes, sourceThreadId, sourceTitle, sourceRole, tainted, taintedReason, runId, stepSeq, round, claimedTrustRole, parentEvidenceHash, stepEvidenceHash, endorsedBy, bypassPredictCalibrate, minNoveltyThreshold, nowIso, }?: {
     existingMemory?: string;
     existingEntries?: any[];
     notes?: string[];
@@ -110,12 +110,15 @@ export declare function recordMemoryNotesWithProvenance({ existingMemory, existi
     parentEvidenceHash?: string;
     stepEvidenceHash?: string;
     endorsedBy?: string;
+    bypassPredictCalibrate?: boolean;
+    minNoveltyThreshold?: number;
     nowIso?: string;
 }): {
     projectMemory: string;
     memoryEntries: any[];
     addedApprovedCount: number;
     addedQuarantinedCount: number;
+    skippedRedundantCount: number;
 };
 export declare function resolveQuarantinedMemoryEntry({ existingMemory, existingEntries, entryId, action, endorsedBy, endorsementId, nowIso, }?: {
     existingMemory?: string;

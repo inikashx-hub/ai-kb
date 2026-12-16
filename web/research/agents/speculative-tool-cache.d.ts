@@ -69,5 +69,6 @@ export declare function createSpeculativeToolCache({ maxEntries, nowFn, }?: {
         invalidations: number;
     };
 };
+export declare function annotateCachedToolResult(rawResult: any, entry: SpeculativeToolCacheEntry, nowMs?: number): any;
 export declare function planSpeculativePrefetchFollowups(toolName?: string, _args?: any, result?: any): SpeculativePrefetchStep[];
 //# sourceMappingURL=speculative-tool-cache.d.ts.map

@@ -115,7 +115,20 @@ export declare function scoreBm25Documents(query?: string, docs?: any[], { k1, b
     normScore: number;
     matchedTerms: any[];
 }[];
-export declare function scoreMcpCandidatesHybrid({ candidates, query, role, routingConfig, queryVector, toolVectors, transitionEdges, usedTools, }?: {
+/**
+ * MCP-Zero + MCPacific Stage 1 Coarse Connector Filter:
+ * When dozens or thousands of MCP connectors are registered, score compact connector summaries
+ * first and expand tool candidates only from the top relevant servers (always keeping built-in,
+ * recently used, or explicitly filtered connectors).
+ */
+export declare function selectCoarseMcpConnectors(connectors?: any[], { query, role, maxConnectors, usedTools, connectorFilter, }?: {
+    query?: string;
+    role?: string;
+    maxConnectors?: number;
+    usedTools?: any[];
+    connectorFilter?: string;
+}): any[];
+export declare function scoreMcpCandidatesHybrid({ candidates, query, role, routingConfig, queryVector, toolVectors, transitionEdges, usedTools, missingParams, }?: {
     candidates?: any[];
     query?: string;
     role?: string;
@@ -124,6 +137,7 @@ export declare function scoreMcpCandidatesHybrid({ candidates, query, role, rout
     toolVectors?: any;
     transitionEdges?: any[];
     usedTools?: any[];
+    missingParams?: any[];
 }): {
     items: any[];
     scoringBackend: string;
@@ -139,6 +153,9 @@ export declare function buildMcpGeminiToolDeclarations(connectors?: any[], role?
         candidateCount: number;
         prunedCount: number;
         discoveryMetaToolIncluded: boolean;
+        hierarchicalStage1Used: boolean;
+        eligibleConnectorCount: number;
+        scannedConnectorCount: number;
         selectedTools: any[];
     };
 };

@@ -1,13 +1,25 @@
 /**
- * Remote MCP OAuth 2.1 + PKCE + RFC 9728 / RFC 8414 / RFC 7591 DCR Helpers
- * & Marketplace Catalog. Pure runtime-agnostic ESM (browser + Worker + Node).
+ * Remote MCP OAuth 2.1 + PKCE + RFC 9728 / RFC 8414 / RFC 7591 DCR / CIMD Helpers
+ * & Plug-and-Play Marketplace + Official MCP Registry (server.json) Normalizers.
+ * Pure runtime-agnostic ESM (browser + Worker + Node).
  */
+export const MCP_REGISTRY_DEFAULT_URL = 'https://registry.modelcontextprotocol.io/v0/servers';
+export const MCP_ARXIV_SCALE_REFERENCES = [
+    { id: 'arXiv:2612.22756', short: 'ToolDerive / EGCA (Dec 2026)', role: 'Backward prerequisite matching on unmet params' },
+    { id: 'arXiv:2611.41880', short: 'Stateless MCP Transitions (Nov 2026)', role: 'Stateless-first with 2025-03-26 fallback' },
+    { id: 'arXiv:2610.05319', short: 'MCPacific (Oct 2026)', role: 'Hierarchical functional category taxonomy' },
+    { id: 'arXiv:2604.21816', short: 'Tool Attention (Apr 2026)', role: 'ISO gating & lazy schema loading (~95% savings)' },
+    { id: 'arXiv:2601.08276', short: 'ToolACE-MCP (Jan 2026)', role: 'History-aware transition routing priors' },
+    { id: 'arXiv:2506.01056', short: 'MCP-Zero (Jun 2025)', role: 'Active discovery + coarse-to-fine server-then-tool routing' },
+    { id: 'arXiv:2505.06416', short: 'ScaleMCP (May 2025)', role: 'Auto-syncing dynamic connector index' },
+    { id: 'arXiv:2505.03275', short: 'RAG-MCP (May 2025)', role: 'Semantic top-K tool retrieval prior to prompt injection' },
+];
 export const MCP_MARKETPLACE_CATEGORIES = [
     { id: 'all', label: 'All' },
-    { id: 'communication', label: 'Communication' },
-    { id: 'knowledge', label: 'Knowledge' },
     { id: 'dev_code', label: 'Dev & Code' },
     { id: 'cloud', label: 'Cloud & Data' },
+    { id: 'knowledge', label: 'Knowledge' },
+    { id: 'communication', label: 'Communication' },
     { id: 'design', label: 'Design' },
 ];
 export const MCP_MARKETPLACE_CATALOG = [
@@ -20,6 +32,7 @@ export const MCP_MARKETPLACE_CATALOG = [
         curated: true,
         endpoint: '',
         oauthMode: 'curated',
+        oauth21Ready: false,
         supportsDcr: false,
     },
     {
@@ -31,6 +44,7 @@ export const MCP_MARKETPLACE_CATALOG = [
         curated: true,
         endpoint: 'https://mcp.notion.com/mcp',
         oauthMode: 'oauth21_dcr',
+        oauth21Ready: true,
         supportsDcr: true,
     },
     {
@@ -42,6 +56,7 @@ export const MCP_MARKETPLACE_CATALOG = [
         curated: true,
         endpoint: 'https://api.githubcopilot.com/mcp/',
         oauthMode: 'curated',
+        oauth21Ready: true,
         supportsDcr: false,
     },
     {
@@ -53,6 +68,19 @@ export const MCP_MARKETPLACE_CATALOG = [
         curated: true,
         endpoint: 'https://mcp.linear.app/mcp',
         oauthMode: 'oauth21_dcr',
+        oauth21Ready: true,
+        supportsDcr: true,
+    },
+    {
+        providerId: 'atlassian',
+        connectorId: 'remote-atlassian',
+        name: 'Atlassian',
+        tagline: 'Jira issues, sprints, Confluence spaces, and project docs',
+        category: 'dev_code',
+        curated: false,
+        endpoint: 'https://mcp.atlassian.com/v1/sse',
+        oauthMode: 'oauth21_dcr',
+        oauth21Ready: true,
         supportsDcr: true,
     },
     {
@@ -64,6 +92,7 @@ export const MCP_MARKETPLACE_CATALOG = [
         curated: false,
         endpoint: 'https://bindings.mcp.cloudflare.com/mcp',
         oauthMode: 'oauth21_dcr',
+        oauth21Ready: true,
         supportsDcr: true,
     },
     {
@@ -75,6 +104,31 @@ export const MCP_MARKETPLACE_CATALOG = [
         curated: false,
         endpoint: 'https://mcp.neon.tech/mcp',
         oauthMode: 'oauth21_dcr',
+        oauth21Ready: true,
+        supportsDcr: true,
+    },
+    {
+        providerId: 'supabase',
+        connectorId: 'remote-supabase',
+        name: 'Supabase',
+        tagline: 'SQL databases, project tables, auth logs, and edge functions',
+        category: 'cloud',
+        curated: false,
+        endpoint: 'https://mcp.supabase.com/mcp',
+        oauthMode: 'oauth21_dcr',
+        oauth21Ready: true,
+        supportsDcr: true,
+    },
+    {
+        providerId: 'vercel',
+        connectorId: 'remote-vercel',
+        name: 'Vercel',
+        tagline: 'Deployments, build logs, preview URLs, and project domains',
+        category: 'cloud',
+        curated: false,
+        endpoint: 'https://mcp.vercel.com',
+        oauthMode: 'oauth21_dcr',
+        oauth21Ready: true,
         supportsDcr: true,
     },
     {
@@ -86,6 +140,7 @@ export const MCP_MARKETPLACE_CATALOG = [
         curated: false,
         endpoint: 'https://mcp.stripe.com',
         oauthMode: 'oauth21_dcr',
+        oauth21Ready: true,
         supportsDcr: true,
     },
     {
@@ -97,6 +152,19 @@ export const MCP_MARKETPLACE_CATALOG = [
         curated: false,
         endpoint: 'https://mcp.sentry.dev/mcp',
         oauthMode: 'oauth21_dcr',
+        oauth21Ready: true,
+        supportsDcr: true,
+    },
+    {
+        providerId: 'posthog',
+        connectorId: 'remote-posthog',
+        name: 'PostHog',
+        tagline: 'Product analytics, funnels, feature flags, and session insights',
+        category: 'cloud',
+        curated: false,
+        endpoint: 'https://mcp.posthog.com/mcp',
+        oauthMode: 'oauth21_dcr',
+        oauth21Ready: true,
         supportsDcr: true,
     },
     {
@@ -108,6 +176,7 @@ export const MCP_MARKETPLACE_CATALOG = [
         curated: false,
         endpoint: 'https://mcp.figma.com/mcp',
         oauthMode: 'oauth21_dcr',
+        oauth21Ready: true,
         supportsDcr: true,
     },
     {
@@ -119,20 +188,89 @@ export const MCP_MARKETPLACE_CATALOG = [
         curated: false,
         endpoint: 'https://mcp.context7.com/mcp',
         oauthMode: 'public',
+        oauth21Ready: false,
+        supportsDcr: false,
+    },
+    {
+        providerId: 'deepwiki',
+        connectorId: 'remote-deepwiki',
+        name: 'DeepWiki',
+        tagline: 'Repository architecture summaries and codebase Q&A',
+        category: 'knowledge',
+        curated: false,
+        endpoint: 'https://mcp.deepwiki.com/mcp',
+        oauthMode: 'public',
+        oauth21Ready: false,
+        supportsDcr: false,
+    },
+    {
+        providerId: 'playwright',
+        connectorId: 'stdio-playwright',
+        name: 'Playwright Browser',
+        tagline: 'Browser automation, DOM inspection, screenshots, and e2e checks',
+        category: 'dev_code',
+        curated: false,
+        transport: 'stdio',
+        endpoint: '',
+        command: 'npx',
+        args: ['-y', '@playwright/mcp@latest'],
+        oauthMode: 'local_stdio',
+        oauth21Ready: false,
         supportsDcr: false,
     },
 ];
+const CATEGORY_ALIAS_MAP = {
+    dev: 'dev_code',
+    dev_repo: 'dev_code',
+    'dev_&_code': 'dev_code',
+    code: 'dev_code',
+    productivity: 'knowledge',
+    docs: 'knowledge',
+    ai: 'knowledge',
+    data_ai: 'cloud',
+    data: 'cloud',
+    database: 'cloud',
+    comms: 'communication',
+    chat: 'communication',
+};
+export function normalizeMarketplaceCategory(rawCategory = 'all') {
+    const clean = String(rawCategory || 'all').trim().toLowerCase();
+    if (!clean || clean === 'all')
+        return 'all';
+    if (clean === 'remote_mcp')
+        return 'remote_mcp';
+    return CATEGORY_ALIAS_MAP[clean] || clean;
+}
+export function inferMcpacificCategory(text = '') {
+    const s = String(text || '').toLowerCase();
+    if (/\b(figma|design|sketch|canvas|ui|svg|color|theme|prototype|font)\b/.test(s))
+        return 'design';
+    if (/\b(slack|discord|mail|gmail|calendar|chat|message|teams|zoom|sms|email|notification)\b/.test(s))
+        return 'communication';
+    if (/\b(postgres|sql|mysql|redis|mongo|supabase|neon|cloudflare|aws|gcp|azure|vercel|stripe|analytics|posthog|cloud|s3|bucket|billing|db|database)\b/.test(s))
+        return 'cloud';
+    if (/\b(github|gitlab|linear|jira|atlassian|sentry|playwright|docker|git|code|repo|issue|pr|build|test|debug|ci|cd|terminal)\b/.test(s))
+        return 'dev_code';
+    return 'knowledge';
+}
 export function filterMcpMarketplace(catalog = MCP_MARKETPLACE_CATALOG, { query = '', category = 'all' } = {}) {
     const list = Array.isArray(catalog) ? catalog : MCP_MARKETPLACE_CATALOG;
     const q = String(query || '').trim().toLowerCase();
-    const cat = String(category || 'all').trim().toLowerCase();
-    return list.filter(item => {
-        if (cat && cat !== 'all' && String(item?.category || '').toLowerCase() !== cat) {
-            return false;
+    const cat = normalizeMarketplaceCategory(category);
+    return list.filter((item) => {
+        if (cat === 'remote_mcp') {
+            const hasRemote = Boolean(item?.endpoint && String(item.endpoint).trim());
+            if (!hasRemote)
+                return false;
+        }
+        else if (cat && cat !== 'all') {
+            if (String(item?.category || '').toLowerCase() !== cat) {
+                return false;
+            }
         }
         if (!q)
             return true;
-        const hay = `${item?.name || ''} ${item?.tagline || ''} ${item?.providerId || ''} ${item?.category || ''} ${item?.endpoint || ''}`.toLowerCase();
+        const hay = `${item?.name || ''} ${item?.tagline || ''} ${item?.description || ''} ${item?.providerId || ''} ${item?.registryName || ''} ${item?.category || ''} ${item?.endpoint || ''}`.toLowerCase();
         return hay.includes(q);
     });
 }
@@ -167,7 +305,7 @@ export function validateRemoteOAuthUrl(rawUrl = '', { allowLocalhost = false } =
     const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     const isLoopback = h === 'localhost' || h === '127.0.0.1' || h === '::1';
     if (u.protocol === 'https:') {
-        if (!isLoopback && isBlockedPrivateHost(h)) {
+        if (isBlockedPrivateHost(h) && !(allowLocalhost && isLoopback)) {
             return { ok: false, error: `Private or metadata host "${u.hostname}" is blocked.` };
         }
     }
@@ -186,6 +324,194 @@ export function validateRemoteOAuthUrl(rawUrl = '', { allowLocalhost = false } =
         origin: u.origin,
         hostname: u.hostname,
     };
+}
+function sanitizeSlug(raw = '', maxLen = 40) {
+    return String(raw || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, maxLen);
+}
+/**
+ * Normalize an Official MCP Registry `server.json` record (v0 / v0.1 format: `{ server, _meta }` or direct object)
+ * into a 1-click plug-and-play marketplace entry with SSRF-validated endpoints and command extraction.
+ */
+export function parseMcpRegistryServerEntry(rawEntry = {}, { allowLocalhost = false } = {}) {
+    if (!rawEntry || typeof rawEntry !== 'object')
+        return null;
+    const server = rawEntry.server && typeof rawEntry.server === 'object' ? rawEntry.server : rawEntry;
+    const meta = rawEntry._meta && typeof rawEntry._meta === 'object' ? rawEntry._meta : {};
+    const registryName = String(server.name || '').trim();
+    const displayNameRaw = String(server.title ||
+        (registryName.includes('/') ? registryName.split('/').slice(1).join('/') : registryName) ||
+        '').trim();
+    if (!registryName && !displayNameRaw)
+        return null;
+    const displayName = displayNameRaw
+        .replace(/^mcp[-_]?/i, '')
+        .replace(/[-_]+/g, ' ')
+        .replace(/\b\w/g, c => c.toUpperCase())
+        .trim() || displayNameRaw;
+    const description = String(server.description || '').trim().slice(0, 220);
+    const version = String(server.version || '').trim().slice(0, 32);
+    const remotes = Array.isArray(server.remotes) ? server.remotes : [];
+    const packages = Array.isArray(server.packages) ? server.packages : [];
+    let chosenEndpoint = '';
+    let transport = '';
+    let oauthMode = 'public';
+    let command = '';
+    let args = [];
+    for (const r of remotes) {
+        if (!r || typeof r !== 'object')
+            continue;
+        const rType = String(r.type || r.transportType || '').toLowerCase();
+        const candidateUrl = String(r.url || '').trim();
+        if (!candidateUrl || (rType && !/http|sse/.test(rType)))
+            continue;
+        const urlCheck = validateRemoteOAuthUrl(candidateUrl, { allowLocalhost });
+        if (!urlCheck.ok)
+            continue;
+        chosenEndpoint = urlCheck.url;
+        transport = 'streamable_http';
+        const headers = Array.isArray(r.headers) ? r.headers : [];
+        const hasAuthHeader = headers.some((h) => /auth|token|key|bearer/i.test(String(h?.name || '')));
+        oauthMode = hasAuthHeader ? 'token' : 'oauth21_dcr';
+        break;
+    }
+    if (!chosenEndpoint) {
+        for (const p of packages) {
+            if (!p || typeof p !== 'object')
+                continue;
+            const regType = String(p.registryType || p.registry_name || '').toLowerCase();
+            const ident = String(p.identifier || p.name || '').trim();
+            if (!ident || /[;&|`$><\r\n]/.test(ident))
+                continue;
+            if (regType === 'npm') {
+                command = 'npx';
+                args = ['-y', ident];
+                transport = 'stdio';
+                oauthMode = 'local_stdio';
+                break;
+            }
+            if (regType === 'pypi' || regType === 'uv') {
+                command = 'uvx';
+                args = [ident];
+                transport = 'stdio';
+                oauthMode = 'local_stdio';
+                break;
+            }
+        }
+    }
+    if (!transport)
+        return null;
+    const slug = sanitizeSlug(registryName || displayName, 36) || 'mcp-server';
+    const category = inferMcpacificCategory(`${registryName} ${displayName} ${description}`);
+    const isOfficial = Boolean(meta?.['io.modelcontextprotocol.registry/official']?.status === 'active' ||
+        server.repository?.url ||
+        remotes.length ||
+        packages.length);
+    return {
+        providerId: slug,
+        connectorId: `reg-${slug}`.slice(0, 28),
+        registryName,
+        name: displayName,
+        tagline: description || `${transport === 'streamable_http' ? 'Remote MCP' : 'Local package MCP'} (${registryName})`,
+        description,
+        version,
+        category,
+        curated: false,
+        source: 'registry',
+        isOfficial,
+        transport,
+        endpoint: chosenEndpoint,
+        command,
+        args,
+        oauthMode,
+        oauth21Ready: oauthMode === 'oauth21_dcr',
+        supportsDcr: oauthMode === 'oauth21_dcr',
+        websiteUrl: String(server.websiteUrl || server.repository?.url || '').trim(),
+    };
+}
+export function normalizeMcpRegistrySearchResponse(payload = {}, { query = '', category = 'all', allowLocalhost = false } = {}) {
+    const rawList = Array.isArray(payload?.servers)
+        ? payload.servers
+        : Array.isArray(payload?.items)
+            ? payload.items
+            : Array.isArray(payload)
+                ? payload
+                : [];
+    const normalized = [];
+    const seen = new Set();
+    for (const raw of rawList) {
+        const parsed = parseMcpRegistryServerEntry(raw, { allowLocalhost });
+        if (!parsed)
+            continue;
+        const dedupeKey = parsed.endpoint ? parsed.endpoint.replace(/\/+$/, '').toLowerCase() : parsed.registryName.toLowerCase();
+        if (seen.has(dedupeKey))
+            continue;
+        seen.add(dedupeKey);
+        normalized.push(parsed);
+    }
+    const filtered = filterMcpMarketplace(normalized, { query, category });
+    return {
+        items: filtered,
+        nextCursor: String(payload?.metadata?.nextCursor || payload?.nextCursor || '').trim(),
+    };
+}
+export function mergeMcpMarketplaceWithRegistry({ catalog = MCP_MARKETPLACE_CATALOG, registryItems = [], connectors = [], query = '', category = 'all', } = {}) {
+    const merged = [];
+    const seenKeys = new Set();
+    const addUnique = (item, defaultSource) => {
+        if (!item)
+            return;
+        const endpointKey = item.endpoint ? String(item.endpoint).replace(/\/+$/, '').toLowerCase() : '';
+        const providerKey = String(item.providerId || item.id || '').toLowerCase();
+        const regKey = String(item.registryName || '').toLowerCase();
+        if ((endpointKey && seenKeys.has(`ep:${endpointKey}`)) || (regKey && seenKeys.has(`reg:${regKey}`)) || (providerKey && seenKeys.has(`pid:${providerKey}`))) {
+            return;
+        }
+        if (endpointKey)
+            seenKeys.add(`ep:${endpointKey}`);
+        if (regKey)
+            seenKeys.add(`reg:${regKey}`);
+        if (providerKey)
+            seenKeys.add(`pid:${providerKey}`);
+        merged.push({ source: defaultSource, ...item });
+    };
+    for (const item of Array.isArray(catalog) ? catalog : MCP_MARKETPLACE_CATALOG) {
+        addUnique(item, item?.curated ? 'curated' : 'marketplace');
+    }
+    for (const item of Array.isArray(registryItems) ? registryItems : []) {
+        addUnique(item, 'registry');
+    }
+    const byKey = new Map();
+    for (const c of Array.isArray(connectors) ? connectors : []) {
+        if (!c)
+            continue;
+        if (c.providerId)
+            byKey.set(String(c.providerId).toLowerCase(), c);
+        if (c.id)
+            byKey.set(String(c.id).toLowerCase(), c);
+        if (c.endpoint)
+            byKey.set(String(c.endpoint).replace(/\/+$/, '').toLowerCase(), c);
+    }
+    const filtered = filterMcpMarketplace(merged, { query, category });
+    return filtered.map((item) => {
+        const conn = byKey.get(String(item.connectorId || '').toLowerCase()) ||
+            byKey.get(String(item.id || '').toLowerCase()) ||
+            byKey.get(String(item.providerId || '').toLowerCase()) ||
+            (item.endpoint ? byKey.get(String(item.endpoint).replace(/\/+$/, '').toLowerCase()) : null) ||
+            null;
+        const connected = Boolean(conn && (conn.hasAuth || conn.status === 'connected' || conn.transport === 'builtin'));
+        return {
+            ...item,
+            id: item.providerId || item.connectorId || item.id,
+            connected,
+            connectorStatus: conn ? conn.status : 'available',
+            connectorId: conn ? conn.id : item.connectorId || item.id,
+            activeToolCount: conn ? (conn.tools || []).length : (item.toolCount || 0),
+        };
+    });
 }
 function bytesToBase64Url(bytes) {
     let bin = '';
@@ -261,9 +587,12 @@ export function buildAuthServerWellKnownUrls(issuerUrl = '') {
     if (cleanPath) {
         urls.push(`${u.origin}/.well-known/oauth-authorization-server${cleanPath}`);
         urls.push(`${u.origin}/.well-known/openid-configuration${cleanPath}`);
+        urls.push(`${u.origin}${cleanPath}/.well-known/openid-configuration`);
     }
-    urls.push(`${u.origin}/.well-known/oauth-authorization-server`);
-    urls.push(`${u.origin}/.well-known/openid-configuration`);
+    else {
+        urls.push(`${u.origin}/.well-known/oauth-authorization-server`);
+        urls.push(`${u.origin}/.well-known/openid-configuration`);
+    }
     return Array.from(new Set(urls));
 }
 export function normalizeAuthorizationServerMetadata(raw = {}, issuerFallback = '') {

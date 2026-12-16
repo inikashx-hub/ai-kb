@@ -14,20 +14,25 @@ export interface SqlAdapter {
 }
 export declare function wrapNodeSqlite(db: any): SqlAdapter;
 export declare function wrapDoSqlite(sqlStorage: any, storageCtx?: any): SqlAdapter;
-export declare function planSchedulerTick({ nowMs, lastDueCheckMs, lastIngestMs, lastConsolidateMs, lastPrewarmMs, dueCheckIntervalMs, ingestIntervalMs, consolidateIntervalMs, prewarmIntervalMs, }?: {
+export declare function planSchedulerTick({ nowMs, lastDueCheckMs, lastIngestMs, lastConsolidateMs, lastPrewarmMs, lastUserActivityMs, activeRunsCount, dueCheckIntervalMs, ingestIntervalMs, consolidateIntervalMs, consolidateIdleGapMs, consolidateMaxDelayMs, prewarmIntervalMs, }?: {
+    activeRunsCount?: number;
+    consolidateIdleGapMs?: number;
     consolidateIntervalMs?: number;
+    consolidateMaxDelayMs?: number;
     dueCheckIntervalMs?: number;
     ingestIntervalMs?: number;
     lastConsolidateMs?: number;
     lastDueCheckMs?: number;
     lastIngestMs?: number;
     lastPrewarmMs?: number;
+    lastUserActivityMs?: number;
     nowMs?: number;
     prewarmIntervalMs?: number;
 }): {
     runDueTimers: boolean;
     runEventIngestion: boolean;
     runKgConsolidation: boolean;
+    isOffPeakIdle: boolean;
     runIdlePrewarm: boolean;
     nextIntervalMs: number;
 };

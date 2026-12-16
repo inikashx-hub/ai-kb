@@ -42,7 +42,7 @@ function estimateDeclarationTokens(decl) {
         return 40;
     }
 }
-export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = "worker", routingConfig = {}, queryVector = null, toolVectors = null, transitionEdges = [], usedTools = [], excludeTools = [], includeDiscoveryMetaTool = false, } = {}) {
+export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = "worker", routingConfig = {}, queryVector = null, toolVectors = null, transitionEdges = [], usedTools = [], excludeTools = [], missingParams = [], includeDiscoveryMetaTool = false, lazySchemas = false, } = {}) {
     const normCfg = normalizeEcosystemRoutingConfig(routingConfig);
     const cleanRole = role === "side" ? "side" : role === "coordinator" ? "coordinator" : "worker";
     const list = Array.isArray(connectors) ? connectors : [];
@@ -53,6 +53,9 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
             scoringBackend: "isolated_side",
             discoveryMetaToolActive: false,
             transitionPriorsApplied: false,
+            hierarchicalStage1Used: false,
+            eligibleConnectorCount: 0,
+            scannedConnectorCount: 0,
             routingConfig: normCfg,
             selectedTools: [],
             prunedTools: [],
@@ -60,11 +63,15 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
             tokenBudget: { flatTokens: 0, routedTokens: 0, savedTokens: 0, savedPct: 0 },
         };
     }
-    const flatBundle = buildMcpGeminiToolDeclarations(list, cleanRole, 64, {
-        routingConfig: { mode: "static_all", topK: 64, crossServerDedupe: false },
-        userIntentText: query,
-        excludeTools,
-    });
+    let totalRoleTools = 0;
+    for (const conn of list) {
+        if (!conn || conn.enabled === false)
+            continue;
+        const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
+        if (!roles.includes(cleanRole))
+            continue;
+        totalRoleTools += Array.isArray(conn.tools) ? conn.tools.length : 0;
+    }
     const routedBundle = buildMcpGeminiToolDeclarations(list, cleanRole, 16, {
         routingConfig: normCfg,
         userIntentText: query,
@@ -73,19 +80,99 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
         transitionEdges,
         usedTools,
         excludeTools,
+        missingParams,
+        lazySchemas: Boolean(lazySchemas || normCfg.lazySchemas),
         includeDiscoveryMetaTool: Boolean(includeDiscoveryMetaTool && normCfg.discoverMetaTool),
     });
     const declTokensByName = new Map();
-    let flatTokens = 0;
-    for (const decl of flatBundle.declarations) {
-        const tok = estimateDeclarationTokens(decl);
-        declTokensByName.set(decl.name, tok);
-        flatTokens += tok;
+    for (const decl of routedBundle.declarations) {
+        declTokensByName.set(decl.name, estimateDeclarationTokens(decl));
     }
-    const selectedSet = new Set(routedBundle.routingTrace.selectedTools.map((s) => s.qualifiedName));
+    let flatTokens = 0;
+    let prunedRawCandidates = [];
+    if (totalRoleTools <= 64) {
+        const flatBundle = buildMcpGeminiToolDeclarations(list, cleanRole, 64, {
+            routingConfig: { mode: "static_all", topK: 64, crossServerDedupe: false },
+            userIntentText: query,
+            excludeTools,
+        });
+        for (const decl of flatBundle.declarations) {
+            const tok = estimateDeclarationTokens(decl);
+            declTokensByName.set(decl.name, tok);
+            flatTokens += tok;
+        }
+        const selectedSet = new Set(routedBundle.routingTrace.selectedTools.map((s) => s.qualifiedName));
+        for (const decl of flatBundle.declarations) {
+            if (selectedSet.has(decl.name))
+                continue;
+            const entry = flatBundle.toolLookup.get(decl.name);
+            const conn = entry?.connector || {};
+            const tool = entry?.tool || {};
+            const accessLevel = entry?.accessLevel || classifyMcpToolAccess(tool);
+            prunedRawCandidates.push({
+                qualifiedName: decl.name,
+                rawName: String(tool.name || decl.name),
+                serverId: String(conn.id || ""),
+                connectorName: String(conn.name || conn.id || ""),
+                accessLevel,
+                descriptionText: String(tool.description || ""),
+                paramsText: Object.keys(tool?.inputSchema?.properties || {}).join(" "),
+                canonicalText: `${conn.name || conn.id || ""} ${tool.name || ""} ${tool.description || ""}`,
+                tokensEstimate: declTokensByName.get(decl.name) || 36,
+            });
+        }
+    }
+    else {
+        // Large-fleet fast path: avoid converting 1,000+ connector schemas just to estimate flat baseline.
+        let avgTok = 0;
+        let avgCount = 0;
+        for (const decl of routedBundle.declarations) {
+            if (decl?.name === "discover_mcp_tools")
+                continue;
+            avgTok += declTokensByName.get(decl.name) || 44;
+            avgCount += 1;
+        }
+        const perToolEst = avgCount > 0 ? Math.max(36, Math.round(avgTok / avgCount)) : 44;
+        flatTokens = totalRoleTools * perToolEst;
+        const selectedSet = new Set(routedBundle.routingTrace.selectedTools.map((s) => s.qualifiedName));
+        for (const conn of list) {
+            if (!conn || conn.enabled === false)
+                continue;
+            const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
+            if (!roles.includes(cleanRole))
+                continue;
+            for (const tool of Array.isArray(conn.tools) ? conn.tools : []) {
+                if (!tool?.name)
+                    continue;
+                const qn = buildMcpToolQualifiedName(conn.id, tool.name);
+                if (selectedSet.has(qn))
+                    continue;
+                prunedRawCandidates.push({
+                    qualifiedName: qn,
+                    rawName: String(tool.name),
+                    serverId: String(conn.id || ""),
+                    connectorName: String(conn.name || conn.id || ""),
+                    accessLevel: classifyMcpToolAccess(tool),
+                    descriptionText: String(tool.description || ""),
+                    paramsText: Object.keys(tool?.inputSchema?.properties || {}).join(" "),
+                    canonicalText: `${conn.name || conn.id || ""} ${tool.name || ""} ${tool.description || ""}`,
+                    tokensEstimate: perToolEst,
+                });
+                if (prunedRawCandidates.length >= 48)
+                    break;
+            }
+            if (prunedRawCandidates.length >= 48)
+                break;
+        }
+    }
+    const connById = new Map();
+    for (const c of list) {
+        if (c?.id)
+            connById.set(c.id, c);
+    }
     const selectedTools = routedBundle.routingTrace.selectedTools.map((st) => {
         const entry = routedBundle.toolLookup.get(st.qualifiedName);
-        const conn = entry?.connector || list.find(c => c.id === st.serverId) || {};
+        const conn = entry?.connector || connById.get(st.serverId) || {};
         const tool = entry?.tool || {};
         return {
             qualifiedName: st.qualifiedName,
@@ -97,31 +184,13 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
             semanticScore: Number(st.semanticScore || 0),
             bm25Score: Number(st.bm25Score || 0),
             graphScore: Number(st.graphScore || 0),
+            prereqScore: Number(st.prereqScore || 0),
+            lazySchemaStub: Boolean(st.lazySchemaStub),
             scoringBackend: st.scoringBackend || routedBundle.routingTrace.scoringBackend || "bm25_fallback",
             matchedTerms: st.matchedTerms || [],
             tokensEstimate: declTokensByName.get(st.qualifiedName) || 36,
         };
     });
-    const prunedRawCandidates = [];
-    for (const decl of flatBundle.declarations) {
-        if (selectedSet.has(decl.name))
-            continue;
-        const entry = flatBundle.toolLookup.get(decl.name);
-        const conn = entry?.connector || {};
-        const tool = entry?.tool || {};
-        const accessLevel = entry?.accessLevel || classifyMcpToolAccess(tool);
-        prunedRawCandidates.push({
-            qualifiedName: decl.name,
-            rawName: String(tool.name || decl.name),
-            serverId: String(conn.id || ""),
-            connectorName: String(conn.name || conn.id || ""),
-            accessLevel,
-            descriptionText: String(tool.description || ""),
-            paramsText: Object.keys(tool?.inputSchema?.properties || {}).join(" "),
-            canonicalText: `${conn.name || conn.id || ""} ${tool.name || ""} ${tool.description || ""}`,
-            tokensEstimate: declTokensByName.get(decl.name) || 36,
-        });
-    }
     const scoredPrunedPack = scoreMcpCandidatesHybrid({
         candidates: prunedRawCandidates,
         query,
@@ -131,6 +200,7 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
         toolVectors,
         transitionEdges,
         usedTools,
+        missingParams,
     });
     const prunedTools = scoredPrunedPack.items
         .map((p) => ({
@@ -146,7 +216,8 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
         matchedTerms: p.matchedTerms,
         tokensEstimate: p.tokensEstimate,
     }))
-        .sort((a, b) => b.score - a.score || a.qualifiedName.localeCompare(b.qualifiedName));
+        .sort((a, b) => b.score - a.score || a.qualifiedName.localeCompare(b.qualifiedName))
+        .slice(0, 32);
     let routedTokens = 0;
     for (const item of selectedTools) {
         routedTokens += item.tokensEstimate;
@@ -169,7 +240,11 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
                 serverId: String(conn.id || ""),
                 serverName: String(conn.name || conn.id || ""),
             });
+            if (resourceItems.length >= 256)
+                break;
         }
+        if (resourceItems.length >= 256)
+            break;
     }
     const resScores = scoreBm25Documents(query, resourceItems.map(r => ({
         title: `${r.name} ${r.uri}`,
@@ -198,6 +273,9 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
         scoringBackend: routedBundle.routingTrace.scoringBackend || "bm25_fallback",
         discoveryMetaToolActive: Boolean(routedBundle.routingTrace.discoveryMetaToolIncluded),
         transitionPriorsApplied: Boolean(normCfg.useTransitionPriors && (transitionEdges?.length > 0 || usedTools?.length > 0)),
+        hierarchicalStage1Used: Boolean(routedBundle.routingTrace.hierarchicalStage1Used),
+        eligibleConnectorCount: Number(routedBundle.routingTrace.eligibleConnectorCount || 0),
+        scannedConnectorCount: Number(routedBundle.routingTrace.scannedConnectorCount || 0),
         routingConfig: normCfg,
         selectedTools,
         prunedTools,
@@ -225,60 +303,99 @@ export function analyzeMcpEcosystem({ connectors = [], routingConfig = {}, query
         return toolVectors[qn] || toolVectors[`${connId}:${toolName}`] || null;
     };
     const crossServerOverlaps = [];
-    for (let i = 0; i < list.length; i += 1) {
-        for (let j = i + 1; j < list.length; j += 1) {
-            const aTools = Array.isArray(list[i].tools) ? list[i].tools : [];
-            const bTools = Array.isArray(list[j].tools) ? list[j].tools : [];
-            for (const ta of aTools) {
-                const aName = String(ta?.name || "").toLowerCase();
-                const aToks = new Set(tokenizeSemanticTerms(`${ta?.name || ""} ${ta?.description || ""}`, { includeNgrams: false }).baseTokens);
-                const aVec = getVec(list[i].id, ta?.name);
-                for (const tb of bTools) {
-                    const bName = String(tb?.name || "").toLowerCase();
-                    if (aName && aName === bName) {
-                        crossServerOverlaps.push({
-                            left: `${list[i].name || list[i].id}:${ta.name}`,
-                            right: `${list[j].name || list[j].id}:${tb.name}`,
-                            exactCollision: true,
-                            similarityPct: 100,
-                            crossServer: true,
-                            basis: "exact_name",
-                        });
-                        continue;
-                    }
-                    const bVec = getVec(list[j].id, tb?.name);
-                    if (Array.isArray(aVec) && Array.isArray(bVec) && aVec.length === bVec.length && aVec.length > 0) {
-                        const vecPct = Math.round(computeCosineSimilarity(aVec, bVec) * 100);
-                        if (vecPct >= 78) {
+    if (totalTools <= 80) {
+        for (let i = 0; i < list.length; i += 1) {
+            for (let j = i + 1; j < list.length; j += 1) {
+                const aTools = Array.isArray(list[i].tools) ? list[i].tools : [];
+                const bTools = Array.isArray(list[j].tools) ? list[j].tools : [];
+                for (const ta of aTools) {
+                    const aName = String(ta?.name || "").toLowerCase();
+                    const aToks = new Set(tokenizeSemanticTerms(`${ta?.name || ""} ${ta?.description || ""}`, { includeNgrams: false }).baseTokens);
+                    const aVec = getVec(list[i].id, ta?.name);
+                    for (const tb of bTools) {
+                        const bName = String(tb?.name || "").toLowerCase();
+                        if (aName && aName === bName) {
+                            crossServerOverlaps.push({
+                                left: `${list[i].name || list[i].id}:${ta.name}`,
+                                right: `${list[j].name || list[j].id}:${tb.name}`,
+                                exactCollision: true,
+                                similarityPct: 100,
+                                crossServer: true,
+                                basis: "exact_name",
+                            });
+                            continue;
+                        }
+                        const bVec = getVec(list[j].id, tb?.name);
+                        if (Array.isArray(aVec) && Array.isArray(bVec) && aVec.length === bVec.length && aVec.length > 0) {
+                            const vecPct = Math.round(computeCosineSimilarity(aVec, bVec) * 100);
+                            if (vecPct >= 78) {
+                                crossServerOverlaps.push({
+                                    left: `${list[i].name || list[i].id}:${ta.name}`,
+                                    right: `${list[j].name || list[j].id}:${tb.name}`,
+                                    exactCollision: false,
+                                    similarityPct: vecPct,
+                                    crossServer: true,
+                                    basis: "semantic_vector",
+                                });
+                                continue;
+                            }
+                        }
+                        const bToks = tokenizeSemanticTerms(`${tb?.name || ""} ${tb?.description || ""}`, { includeNgrams: false }).baseTokens;
+                        if (!aToks.size || !bToks.length)
+                            continue;
+                        const inter = bToks.filter((t) => aToks.has(t)).length;
+                        const union = new Set([...aToks, ...bToks]).size;
+                        const simPct = union > 0 ? Math.round((inter / union) * 100) : 0;
+                        if (simPct >= 55) {
                             crossServerOverlaps.push({
                                 left: `${list[i].name || list[i].id}:${ta.name}`,
                                 right: `${list[j].name || list[j].id}:${tb.name}`,
                                 exactCollision: false,
-                                similarityPct: vecPct,
+                                similarityPct: simPct,
                                 crossServer: true,
-                                basis: "semantic_vector",
+                                basis: "lexical_synonym",
                             });
-                            continue;
                         }
-                    }
-                    const bToks = tokenizeSemanticTerms(`${tb?.name || ""} ${tb?.description || ""}`, { includeNgrams: false }).baseTokens;
-                    if (!aToks.size || !bToks.length)
-                        continue;
-                    const inter = bToks.filter((t) => aToks.has(t)).length;
-                    const union = new Set([...aToks, ...bToks]).size;
-                    const simPct = union > 0 ? Math.round((inter / union) * 100) : 0;
-                    if (simPct >= 55) {
-                        crossServerOverlaps.push({
-                            left: `${list[i].name || list[i].id}:${ta.name}`,
-                            right: `${list[j].name || list[j].id}:${tb.name}`,
-                            exactCollision: false,
-                            similarityPct: simPct,
-                            crossServer: true,
-                            basis: "lexical_synonym",
-                        });
                     }
                 }
             }
+        }
+    }
+    else {
+        // O(T) bucketed overlap detection for large 1,000+ connector fleets
+        const byExactName = new Map();
+        for (const conn of list) {
+            const serverLabel = String(conn.name || conn.id || "");
+            for (const t of Array.isArray(conn.tools) ? conn.tools : []) {
+                const key = String(t?.name || "").trim().toLowerCase();
+                if (!key)
+                    continue;
+                const arr = byExactName.get(key) || [];
+                if (arr.length < 6) {
+                    arr.push({ serverLabel, toolName: String(t.name) });
+                    byExactName.set(key, arr);
+                }
+            }
+        }
+        for (const entries of byExactName.values()) {
+            if (entries.length < 2)
+                continue;
+            for (let i = 0; i < entries.length && crossServerOverlaps.length < 40; i += 1) {
+                for (let j = i + 1; j < entries.length && crossServerOverlaps.length < 40; j += 1) {
+                    if (entries[i].serverLabel === entries[j].serverLabel)
+                        continue;
+                    crossServerOverlaps.push({
+                        left: `${entries[i].serverLabel}:${entries[i].toolName}`,
+                        right: `${entries[j].serverLabel}:${entries[j].toolName}`,
+                        exactCollision: true,
+                        similarityPct: 100,
+                        crossServer: true,
+                        basis: "exact_name",
+                    });
+                }
+            }
+            if (crossServerOverlaps.length >= 40)
+                break;
         }
     }
     const crossServerCollisionCount = crossServerOverlaps.filter(o => o.exactCollision).length;

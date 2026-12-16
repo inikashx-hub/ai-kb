@@ -1454,11 +1454,19 @@ export function consolidateLightMemSleepCycle({ episodes = [], existingMemory = 
     const rawExisting = String(existingMemory || '').replace(/\r\n/g, '\n');
     const markerIdx = rawExisting.indexOf(marker);
     const manualPrefix = (markerIdx >= 0 ? rawExisting.slice(0, markerIdx) : rawExisting).trim();
+    const manualLineSet = new Set(manualPrefix
+        .split('\n')
+        .map((l) => l.replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim().toLowerCase())
+        .filter(Boolean));
+    const filteredRecentEvents = recentEvents.filter((evt) => {
+        const cleanBody = evt.replace(/^\[[^\]]+\]\s*/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+        return !manualLineSet.has(evt.toLowerCase()) && !manualLineSet.has(cleanBody);
+    });
     const sections = [];
-    if (recentEvents.length || topTrajectories.length || topRegularities.length) {
+    if (filteredRecentEvents.length || topTrajectories.length || topRegularities.length) {
         sections.push(marker);
-        if (recentEvents.length) {
-            sections.push('Recent Events:\n' + recentEvents.map((e) => `- ${e}`).join('\n'));
+        if (filteredRecentEvents.length) {
+            sections.push('Recent Events:\n' + filteredRecentEvents.map((e) => `- ${e}`).join('\n'));
         }
         if (topTrajectories.length) {
             sections.push('Temporal Trajectory:\n' + topTrajectories.map((t) => `- ${t}`).join('\n'));
@@ -1471,13 +1479,24 @@ export function consolidateLightMemSleepCycle({ episodes = [], existingMemory = 
     const summaryText = combined.slice(0, Math.max(200, maxChars));
     return {
         summaryText,
-        recentEvents,
+        recentEvents: filteredRecentEvents,
         temporalTrajectory: topTrajectories,
         behavioralRegularity: topRegularities,
         includedCount: approved.length,
         excludedQuarantinedCount,
     };
 }
+const SIGNIFICANT_OUTCOME_TAGS = new Set([
+    'error',
+    'mistake',
+    'bottleneck',
+    'regressed',
+    'recurred',
+    'improved',
+    'resolved',
+    'crushed',
+    'speed_drill',
+]);
 export function planProactMemForgetting({ episodes = [], nowMs = Date.now(), maxActiveEpisodes = 400, minUtility = 0.22, halfLifeDays = 21, gracePeriodDays = 7, } = {}) {
     const halfLife = Math.max(1, Number(halfLifeDays) || 21);
     const cap = Math.max(1, Math.round(Number(maxActiveEpisodes) || 400));
@@ -1525,7 +1544,7 @@ export function planProactMemForgetting({ episodes = [], nowMs = Date.now(), max
         const recency = Math.exp(-ageDays / halfLife);
         const maxEntFreq = ep.entityKeys.reduce((best, k) => Math.max(best, entFreq.get(String(k).toLowerCase()) || 1), 1);
         const regularityBoost = Math.min(0.2, Math.max(0, maxEntFreq - 1) * 0.05);
-        const outcomeBoost = ep.outcomeTag === 'error' || ep.outcomeTag === 'mistake' || ep.outcomeTag === 'improved' || ep.metricValue !== null
+        const outcomeBoost = SIGNIFICANT_OUTCOME_TAGS.has(ep.outcomeTag) || (ep.metricValue !== null && ep.metricValue !== '')
             ? 0.12
             : 0;
         const utility = Number(Math.max(0, Math.min(1, ep.salience * 0.45 + recency * 0.45 + regularityBoost + outcomeBoost)).toFixed(4));
@@ -1589,6 +1608,76 @@ export function planProactMemForgetting({ episodes = [], nowMs = Date.now(), max
         keepIds,
         forgetIds,
         scored: outScored,
+    };
+}
+export function filterMemoryEntriesWithNemori({ existingEntries = [], minNoveltyThreshold = 0.22, maxActiveEntries = 80, minUtility = 0.2, halfLifeDays = 21, gracePeriodDays = 7, nowMs = Date.now(), } = {}) {
+    const input = Array.isArray(existingEntries) ? existingEntries : [];
+    const dedupedApproved = [];
+    const quarantinedEntries = [];
+    let nemoriSkippedCount = 0;
+    for (let i = 0; i < input.length; i += 1) {
+        const entry = input[i];
+        if (!entry || typeof entry !== 'object')
+            continue;
+        const text = String(entry.text || entry.summary || '').trim();
+        if (!text)
+            continue;
+        const status = String(entry.status || 'approved').toLowerCase();
+        if (status === 'quarantined') {
+            quarantinedEntries.push(entry);
+            continue;
+        }
+        if (entry.pinned === true || entry.forcePersist === true || dedupedApproved.length === 0) {
+            dedupedApproved.push(entry);
+            continue;
+        }
+        const verdict = evaluateNemoriPredictionError({
+            candidateText: text,
+            existingEpisodes: dedupedApproved.map((k, idx) => ({
+                id: String(k?.id || idx),
+                title: String(k?.title || ''),
+                summary: String(k?.text || k?.summary || ''),
+                sourceKind: 'memory_entry',
+                taintStatus: 'approved',
+            })),
+            minNoveltyThreshold,
+        });
+        if (verdict.shouldPersist) {
+            dedupedApproved.push(entry);
+        }
+        else {
+            nemoriSkippedCount += 1;
+        }
+    }
+    const proactCandidates = dedupedApproved.map((entry, idx) => {
+        const createdMs = Date.parse(String(entry.createdAt || '')) || nowMs;
+        return {
+            episodeId: String(entry.id || `mem-idx-${idx}`),
+            salience: entry.pinned ? 0.95 : Number(entry.salience ?? 0.55),
+            occurredAtMs: createdMs,
+            taintStatus: 'approved',
+            pinned: Boolean(entry.pinned),
+            _rawEntry: entry,
+        };
+    });
+    const forgetPlan = planProactMemForgetting({
+        episodes: proactCandidates,
+        nowMs,
+        maxActiveEpisodes: Math.max(1, maxActiveEntries - quarantinedEntries.length),
+        minUtility,
+        halfLifeDays,
+        gracePeriodDays,
+    });
+    const keepSet = new Set(forgetPlan.keepIds);
+    const keptApproved = proactCandidates
+        .filter((c) => keepSet.has(c.episodeId))
+        .map((c) => c._rawEntry);
+    const forgottenEntriesCount = proactCandidates.length - keptApproved.length;
+    return {
+        keptEntries: [...keptApproved, ...quarantinedEntries],
+        prunedEntriesCount: nemoriSkippedCount + forgottenEntriesCount,
+        nemoriSkippedCount,
+        forgottenEntriesCount,
     };
 }
 //# sourceMappingURL=remem-episodic.js.map

@@ -471,15 +471,20 @@ export function getActiveThreadNodes(rawThread: any) {
   return path;
 }
 
-function stripOversizedLeafPayloads(deltaNodes: Record<string, any> = {}, maxPayloadBytes = 16_384) {
+function stripOversizedLeafPayloads(deltaNodes: any = {}, maxPayloadBytes = 16_384) {
   const out: Record<string, any> = {};
-  for (const [h, node] of Object.entries(deltaNodes || {})) {
+  const entries: Array<readonly [string, any]> = Array.isArray(deltaNodes)
+    ? deltaNodes.map(n => [String(n?.hash || ''), n] as const)
+    : Object.entries(deltaNodes || {});
+  for (const [h, node] of entries) {
     if (!node || typeof node !== 'object') continue;
+    const key = String(node.hash || h || '').trim();
+    if (!key) continue;
     if (node.kind === 'leaf' && Number(node.byteLength || 0) > maxPayloadBytes) {
-      const { payload: _drop, ...compact } = node;
-      out[h] = compact;
+      const { item: _dropItem, payload: _drop, ...compact } = node;
+      out[key] = compact;
     } else {
-      out[h] = node;
+      out[key] = node;
     }
   }
   return out;

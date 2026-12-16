@@ -10,8 +10,231 @@ import { DEFAULT_FALLBACK_TEXT_MODELS, DEFAULT_PRIMARY_TEXT_MODEL, buildTextMode
 import { buildOrUpdateContextGraph, normalizeContextGraph, } from './recap-context-graph.js';
 import { CHECKPOINT_FOCUS_DECLARATION, COMPLETE_FOCUS_DECLARATION, START_FOCUS_DECLARATION, consolidateFocusPhase, isFocusMemoryTool, normalizeFocusState, startFocusPhase, } from './focus-compression.js';
 import { canonicalizeToolDeclarations, computePrefixHash61, deduplicateConversationContextTurns, normalizeContextPilotIndex, trackPrefixCacheTelemetry, } from './contextpilot.js';
-import { classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, } from './speculative-tool-cache.js';
-export { classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, };
+import { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, } from './speculative-tool-cache.js';
+export { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, };
+function hasCapabilityVarHandleInArgs(args) {
+    if (!args || typeof args !== 'object')
+        return false;
+    try {
+        return JSON.stringify(args).includes('$cap_var_');
+    }
+    catch {
+        return true;
+    }
+}
+function isCacheableToolResultObject(resultObj) {
+    if (!resultObj || typeof resultObj !== 'object')
+        return false;
+    if (resultObj.error ||
+        resultObj.denied ||
+        resultObj.authExpired ||
+        resultObj.dlpBlocked ||
+        resultObj.progentBlocked ||
+        resultObj.takeoverRequired) {
+        return false;
+    }
+    return true;
+}
+export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, speculativeCache = null, workspaceId = 'default', executePrefetchRead = null, isAborted = () => false, onSpeculativeCacheHit = null, onSpeculativePrefetch = null, }) {
+    if (typeof executeCallBatch !== 'function' || !speculativeCache) {
+        return executeCallBatch;
+    }
+    const cleanWs = String(workspaceId || 'default').trim() || 'default';
+    const schedulePrefetches = (toolName, args, resultObj, round) => {
+        if (typeof executePrefetchRead !== 'function' || isAborted())
+            return;
+        const followups = planSpeculativePrefetchFollowups(toolName, args || {}, resultObj);
+        if (!followups.length)
+            return;
+        for (const step of followups) {
+            if (isAborted())
+                break;
+            const p = speculativeCache.registerPrefetchPromise(cleanWs, step.toolName, step.args, async () => {
+                const fetched = await executePrefetchRead({
+                    toolName: step.toolName,
+                    args: step.args,
+                    workspaceId: cleanWs,
+                    parentToolName: toolName,
+                    reason: step.reason,
+                    round,
+                });
+                if (!fetched || typeof fetched !== 'object')
+                    return null;
+                return fetched.toolResult && typeof fetched.toolResult === 'object' ? fetched : { toolResult: fetched };
+            });
+            if (p) {
+                try {
+                    onSpeculativePrefetch?.({ ...step, workspaceId: cleanWs, round, parentToolName: toolName });
+                }
+                catch { }
+            }
+        }
+    };
+    return async function wrappedExecuteCallBatch(batchParams = {}) {
+        const calls = Array.isArray(batchParams?.calls) ? batchParams.calls : [];
+        const round = Number(batchParams?.round || 0);
+        const isFirstResumed = Boolean(batchParams?.isFirstResumed);
+        const forceDecision = batchParams?.forceDecision || null;
+        const initialCompleted = Array.isArray(batchParams?.completedResponseParts)
+            ? [...batchParams.completedResponseParts]
+            : [];
+        if (!calls.length) {
+            return await executeCallBatch({ ...batchParams, speculativeCache });
+        }
+        const hitByIdx = new Map();
+        for (let i = 0; i < calls.length; i++) {
+            const rawEntry = calls[i];
+            const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
+            const toolName = String(fc?.name || '').trim();
+            const args = fc?.args && typeof fc.args === 'object' ? fc.args : {};
+            if (!toolName)
+                continue;
+            if (isFirstResumed && forceDecision && i === 0)
+                continue;
+            const policy = classifyToolCachePolicy(toolName);
+            if (!policy.cacheable || hasCapabilityVarHandleInArgs(args))
+                continue;
+            const hit = await speculativeCache.awaitOrGet(cleanWs, toolName, args);
+            if (!hit?.hit || !hit.entry?.value)
+                continue;
+            const cachedVal = hit.entry.value;
+            const rawResult = cachedVal?.toolResult !== undefined
+                ? cachedVal.toolResult
+                : cachedVal?.functionResponse?.response?.result !== undefined
+                    ? cachedVal.functionResponse.response.result
+                    : cachedVal;
+            const annotatedResult = annotateCachedToolResult(rawResult, hit.entry);
+            const part = {
+                functionResponse: {
+                    ...(fc?.id ? { id: fc.id } : {}),
+                    name: toolName,
+                    response: { result: annotatedResult },
+                },
+            };
+            hitByIdx.set(i, { part, entry: hit.entry, result: annotatedResult, fc });
+        }
+        if (hitByIdx.size === calls.length) {
+            const responseParts = [...initialCompleted];
+            for (let i = 0; i < calls.length; i++) {
+                const h = hitByIdx.get(i);
+                responseParts.push(h.part);
+                await onSpeculativeCacheHit?.({
+                    call: h.fc,
+                    round,
+                    entry: h.entry,
+                    result: h.result,
+                    cachedValue: h.entry.value,
+                });
+                schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
+            }
+            return { paused: false, responseParts, traceSteps: [] };
+        }
+        let leadingIdx = 0;
+        const leadingParts = [];
+        while (leadingIdx < calls.length && hitByIdx.has(leadingIdx)) {
+            const h = hitByIdx.get(leadingIdx);
+            leadingParts.push(h.part);
+            await onSpeculativeCacheHit?.({
+                call: h.fc,
+                round,
+                entry: h.entry,
+                result: h.result,
+                cachedValue: h.entry.value,
+            });
+            schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
+            leadingIdx += 1;
+        }
+        const tailCalls = calls.slice(leadingIdx);
+        const tailAllCacheable = tailCalls.every((raw, offset) => {
+            const absIdx = leadingIdx + offset;
+            if (isFirstResumed && forceDecision && absIdx === 0)
+                return false;
+            const fc = raw?.fc ? raw.fc : raw;
+            return classifyToolCachePolicy(String(fc?.name || '').trim()).cacheable;
+        });
+        const missingCalls = [];
+        const missingOrigIndices = [];
+        for (let offset = 0; offset < tailCalls.length; offset++) {
+            const absIdx = leadingIdx + offset;
+            if (tailAllCacheable && hitByIdx.has(absIdx))
+                continue;
+            missingCalls.push(tailCalls[offset]);
+            missingOrigIndices.push(absIdx);
+        }
+        const innerRes = await executeCallBatch({
+            ...batchParams,
+            calls: missingCalls,
+            completedResponseParts: [...initialCompleted, ...leadingParts],
+            isFirstResumed: leadingIdx === 0 ? isFirstResumed : false,
+            forceDecision: leadingIdx === 0 ? forceDecision : null,
+            speculativeCache,
+        });
+        if (innerRes?.paused) {
+            return innerRes;
+        }
+        const innerParts = Array.isArray(innerRes?.responseParts) ? innerRes.responseParts : [];
+        const prefixLen = initialCompleted.length + leadingParts.length;
+        const executedTailParts = innerParts.slice(prefixLen);
+        const finalTailPartsByIdx = new Map();
+        for (let m = 0; m < missingCalls.length; m++) {
+            const absIdx = missingOrigIndices[m];
+            const part = executedTailParts[m];
+            if (part)
+                finalTailPartsByIdx.set(absIdx, part);
+            const rawEntry = missingCalls[m];
+            const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
+            const toolName = String(fc?.name || '').trim();
+            const args = fc?.args && typeof fc.args === 'object' ? fc.args : {};
+            const resultObj = part?.functionResponse?.response?.result;
+            const policy = classifyToolCachePolicy(toolName);
+            if (policy.cacheable) {
+                if (!hasCapabilityVarHandleInArgs(args) && isCacheableToolResultObject(resultObj)) {
+                    speculativeCache.set(cleanWs, toolName, args, { toolResult: resultObj });
+                    schedulePrefetches(toolName, args, resultObj, round);
+                }
+            }
+            else if (resultObj &&
+                !resultObj.error &&
+                !resultObj.denied &&
+                !resultObj.authExpired &&
+                !resultObj.dlpBlocked &&
+                !resultObj.progentBlocked) {
+                speculativeCache.invalidateWorkspaceNamespace(cleanWs, toolName);
+            }
+        }
+        if (tailAllCacheable) {
+            for (let offset = 0; offset < tailCalls.length; offset++) {
+                const absIdx = leadingIdx + offset;
+                if (hitByIdx.has(absIdx) && !finalTailPartsByIdx.has(absIdx)) {
+                    const h = hitByIdx.get(absIdx);
+                    finalTailPartsByIdx.set(absIdx, h.part);
+                    await onSpeculativeCacheHit?.({
+                        call: h.fc,
+                        round,
+                        entry: h.entry,
+                        result: h.result,
+                        cachedValue: h.entry.value,
+                    });
+                    schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
+                }
+            }
+        }
+        const assembledParts = [...initialCompleted, ...leadingParts];
+        for (let absIdx = leadingIdx; absIdx < calls.length; absIdx++) {
+            const p = finalTailPartsByIdx.get(absIdx);
+            if (p)
+                assembledParts.push(p);
+        }
+        if (executedTailParts.length > missingCalls.length) {
+            assembledParts.push(...executedTailParts.slice(missingCalls.length));
+        }
+        return {
+            ...innerRes,
+            paused: false,
+            responseParts: assembledParts,
+        };
+    };
+}
 function normalizeInputTurns(contents = []) {
     if (isPersistentSequence(contents) || isTransientSequence(contents)) {
         return contents;
@@ -23,7 +246,7 @@ function normalizeInputTurns(contents = []) {
         parts: Array.isArray(c?.parts) ? c.parts : [],
     }));
 }
-export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS, requestedLevel = 'HIGH', workerOffset = 0, cooldownTracker = null, contents = [], systemInstruction = '', compactionSummary = '', toolDeclarations = [], resolveToolDeclarations = null, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = 0, alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS, recentCallSignatures = [], runId = '', workspaceId = 'default', thunkPool = null, onQuotaCharge = null, pendingCall = null, remainingCalls = [], completedResponseParts = [], forceDecision = null, traceSteps = [], offloadThresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES, compactionTurnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD, compactionByteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD, compactionRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS, compactionMode = 'recap_hybrid', compactionTimeoutMs = 8000, recapGraph = null, focusState = null, contextIndex = null, enableFocusTools = 'auto', enableContextPilot = true, runSteps = [], taskQuery = '', banditRouter = null, cscrRouter = null, enableStepRoleRouting = false, quotaSummary = null, quotaToday = null, qbatFeatures = null, resolveRoutingContext = null, threadRole = 'worker', saveArtifact = null, summarizeHistory = null, generateRound, streamFinalAnswer = null, executeCallBatch, speculativeCache = null, isAborted = () => false, onMeta = null, onModelRouted = null, onChunk = null, onModelFallback = null, onContextCompacted = null, onFocusConsolidated = null, onRoundCheckpoint = null, onSlicePause = null, onLoopGuardStop = null, sleepFn = null, } = {}) {
+export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS, requestedLevel = 'HIGH', workerOffset = 0, cooldownTracker = null, contents = [], systemInstruction = '', compactionSummary = '', toolDeclarations = [], resolveToolDeclarations = null, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = 0, alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS, recentCallSignatures = [], runId = '', workspaceId = 'default', thunkPool = null, onQuotaCharge = null, pendingCall = null, remainingCalls = [], completedResponseParts = [], forceDecision = null, traceSteps = [], offloadThresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES, compactionTurnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD, compactionByteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD, compactionRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS, compactionMode = 'recap_hybrid', compactionTimeoutMs = 8000, recapGraph = null, focusState = null, contextIndex = null, enableFocusTools = 'auto', enableContextPilot = true, runSteps = [], taskQuery = '', banditRouter = null, cscrRouter = null, enableStepRoleRouting = false, quotaSummary = null, quotaToday = null, qbatFeatures = null, resolveRoutingContext = null, threadRole = 'worker', saveArtifact = null, summarizeHistory = null, generateRound, streamFinalAnswer = null, executeCallBatch, executePrefetchRead = null, speculativeCache = null, enableSpeculativeCache = true, manageSpeculativeCacheInBatch = true, onSpeculativeCacheHit = null, onSpeculativePrefetch = null, isAborted = () => false, onMeta = null, onModelRouted = null, onChunk = null, onModelFallback = null, onContextCompacted = null, onFocusConsolidated = null, onRoundCheckpoint = null, onSlicePause = null, onLoopGuardStop = null, sleepFn = null, } = {}) {
     const tracker = cooldownTracker || createCooldownTracker();
     const keyList = Array.isArray(keys) ? keys.filter(Boolean) : [];
     if (!keyList.length) {
@@ -36,6 +259,18 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
     const activeThunkPool = thunkPool && typeof thunkPool.resolveSummary === 'function'
         ? thunkPool
         : createPersistentThunkPool({ onQuotaCharge });
+    const activeSpeculativeCache = speculativeCache || (enableSpeculativeCache !== false ? createSpeculativeToolCache({ maxEntries: 160 }) : null);
+    const effectiveExecuteCallBatch = typeof executeCallBatch === 'function' && activeSpeculativeCache && manageSpeculativeCacheInBatch !== false
+        ? wrapExecuteCallBatchWithSpeculativeCache({
+            executeCallBatch,
+            speculativeCache: activeSpeculativeCache,
+            workspaceId,
+            executePrefetchRead,
+            isAborted,
+            onSpeculativeCacheHit,
+            onSpeculativePrefetch,
+        })
+        : executeCallBatch;
     let contentsSeq = createTransientSequence(normalizeInputTurns(contents));
     const traceSeq = createTransientSequence(Array.isArray(traceSteps) ? traceSteps : []);
     const ropeStore = createRopeStore();
@@ -260,7 +495,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
     if (pendingCall) {
         const batchCalls = [pendingCall, ...(Array.isArray(remainingCalls) ? remainingCalls : [])];
         const preResumeSnap = contentsSeq.snapshot();
-        const batchRes = await executeCallBatch({
+        const batchRes = await effectiveExecuteCallBatch({
             calls: batchCalls,
             round: currentRound,
             isFirstResumed: true,
@@ -271,7 +506,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
             compactionSummary: activeSummary,
             modelMeta: lastMeta,
             repeatDetector,
-            speculativeCache,
+            speculativeCache: activeSpeculativeCache,
         });
         if (batchRes?.paused) {
             return {
@@ -284,6 +519,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 compactionSummary: activeSummary,
                 contentsSnapshot: preResumeSnap,
                 transientStats: preResumeSnap.getStats(),
+                speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
             };
         }
         const resumedTurn = { role: 'user', parts: batchRes?.responseParts || [] };
@@ -731,8 +967,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         }
                     }
                     let batchRes = { paused: false, responseParts: [], traceSteps: [] };
-                    if (workerCalls.length > 0 && typeof executeCallBatch === 'function') {
-                        batchRes = await executeCallBatch({
+                    if (workerCalls.length > 0 && typeof effectiveExecuteCallBatch === 'function') {
+                        batchRes = await effectiveExecuteCallBatch({
                             calls: workerCalls,
                             round: r,
                             isFirstResumed: false,
@@ -744,7 +980,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                             focusState: activeFocusState,
                             modelMeta: stepMeta,
                             repeatDetector,
-                            speculativeCache,
+                            speculativeCache: activeSpeculativeCache,
                         });
                     }
                     if (batchRes?.paused) {
@@ -765,6 +1001,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                             contextPilotStats: activeContextIndex.stats,
                             contentsSnapshot: pausedSnap,
                             transientStats: pausedSnap.getStats(),
+                            speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
                         };
                     }
                     const workerResponseParts = Array.isArray(batchRes?.responseParts) ? [...batchRes.responseParts] : [];
@@ -911,6 +1148,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         contentsSnapshot: finalSnap,
                         transientStats: finalSnap.getStats(),
                         thunkStats: activeThunkPool.getStats(),
+                        speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
                     };
                 }
                 break;
@@ -1029,6 +1267,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 contentsSnapshot: finalSnap,
                 transientStats: finalSnap.getStats(),
                 thunkStats: activeThunkPool.getStats(),
+                speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
             };
         }
         catch (err) {
@@ -1103,6 +1342,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
         focusState: activeFocusState,
         contextIndex: activeContextIndex,
         contextPilotStats: activeContextIndex.stats,
+        speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
     };
 }
 //# sourceMappingURL=managed-agent-harness.js.map

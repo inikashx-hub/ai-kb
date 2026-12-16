@@ -92,6 +92,9 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         forgottenEpisodesCount: number;
         retainedEpisodesCount: number;
         prunedMemoryEntriesCount: number;
+        nemoriSkippedEntriesCount: number;
+        forgottenMemoryEntriesCount: number;
+        prunedIngestedEventsCount: number;
         lightMem: {
             summaryText: string;
             recentEvents: string[];
@@ -125,8 +128,8 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         category: any;
         error: any;
     } | {
-        category?: undefined;
         error?: undefined;
+        category?: undefined;
         rules: import("../../security/standing-rules.js").StandingRule[];
         auditLog: import("../../security/standing-rules.js").StandingRuleAuditEntry[];
         metrics: {
@@ -149,6 +152,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         error: any;
     } | {
         error?: undefined;
+        status?: undefined;
         rules: import("../../security/standing-rules.js").StandingRule[];
         auditLog: import("../../security/standing-rules.js").StandingRuleAuditEntry[];
         metrics: {
@@ -161,7 +165,6 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         };
         hardBlockCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
         hardBlockedCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
-        status?: undefined;
         ok: boolean;
         rule: import("../../security/standing-rules.js").StandingRule;
     };
@@ -171,6 +174,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         error: string;
     } | {
         error?: undefined;
+        status?: undefined;
         rules: import("../../security/standing-rules.js").StandingRule[];
         auditLog: import("../../security/standing-rules.js").StandingRuleAuditEntry[];
         metrics: {
@@ -183,7 +187,6 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         };
         hardBlockCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
         hardBlockedCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
-        status?: undefined;
         ok: boolean;
         deleted: boolean;
     };
@@ -957,7 +960,6 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             episode?: undefined;
             ok: boolean;
             error: string;
-            action?: undefined;
             taintStatus?: undefined;
             summary?: undefined;
             sourceKind?: undefined;
@@ -966,6 +968,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             endorsed?: undefined;
             endorsedBy?: undefined;
             endorsedAt?: undefined;
+            action?: undefined;
         } | {
             tampered?: undefined;
             error?: undefined;
@@ -989,7 +992,6 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             ok: boolean;
             tampered: boolean;
             error: string;
-            action?: undefined;
             taintStatus?: undefined;
             summary?: undefined;
             sourceKind?: undefined;
@@ -998,6 +1000,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             endorsed?: undefined;
             endorsedBy?: undefined;
             endorsedAt?: undefined;
+            action?: undefined;
         } | {
             tampered?: undefined;
             error?: undefined;
@@ -1036,10 +1039,12 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             ok: boolean;
             snapshotSeq: number;
         };
-        runSleepMaintenance: ({ nowMs, existingMemory, maxActiveEpisodes, minUtility, halfLifeDays, gracePeriodDays, maxChars, }?: {
+        runSleepMaintenance: ({ nowMs, existingMemory, maxActiveEpisodes, maxSnapshots, maxEntities, minUtility, halfLifeDays, gracePeriodDays, maxChars, }?: {
             nowMs?: number;
             existingMemory?: string;
             maxActiveEpisodes?: number;
+            maxSnapshots?: number;
+            maxEntities?: number;
             minUtility?: number;
             halfLifeDays?: number;
             gracePeriodDays?: number;
@@ -1293,11 +1298,11 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             updatedAtMs: number;
         };
         getProof: (namespace: string, key: string) => {
+            namespace?: undefined;
+            key?: undefined;
             ok: boolean;
             error: string;
             rootHash: string;
-            namespace?: undefined;
-            key?: undefined;
             version?: undefined;
             entryHash?: undefined;
             payload?: undefined;

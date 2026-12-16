@@ -232,10 +232,12 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
     name: string;
     description: string;
     parameters: {
+        required?: undefined;
         type: string;
         properties: {
             status?: undefined;
             body?: undefined;
+            summary?: undefined;
             slot: {
                 type: string;
                 enum: string[];
@@ -261,7 +263,6 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
                 type: string;
                 description: string;
             };
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
@@ -280,12 +281,12 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             dueIso?: undefined;
             focusSlot?: undefined;
         };
-        required?: undefined;
     } | {
         type: string;
         properties: {
             status?: undefined;
             body?: undefined;
+            subject?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
             slot: {
@@ -315,7 +316,6 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             };
             unreadOnly?: undefined;
             to?: undefined;
-            subject?: undefined;
             q?: undefined;
             pageSize?: undefined;
             fileId?: undefined;
@@ -332,13 +332,15 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
         };
         required: string[];
     } | {
+        required?: undefined;
         type: string;
         properties: {
             status?: undefined;
             body?: undefined;
+            subject?: undefined;
+            summary?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
@@ -361,7 +363,6 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
                 description: string;
             };
             to?: undefined;
-            subject?: undefined;
             pageSize?: undefined;
             fileId?: undefined;
             mimeType?: undefined;
@@ -374,14 +375,13 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             dueIso?: undefined;
             focusSlot?: undefined;
         };
-        required?: undefined;
     } | {
         type: string;
         properties: {
             status?: undefined;
+            summary?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
@@ -420,20 +420,21 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
         };
         required: string[];
     } | {
+        required?: undefined;
         type: string;
         properties: {
             status?: undefined;
             body?: undefined;
+            subject?: undefined;
+            summary?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
             location?: undefined;
             unreadOnly?: undefined;
             to?: undefined;
-            subject?: undefined;
             slot: {
                 type: string;
                 enum: string[];
@@ -459,22 +460,21 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             dueIso?: undefined;
             focusSlot?: undefined;
         };
-        required?: undefined;
     } | {
         type: string;
         properties: {
             status?: undefined;
             body?: undefined;
+            subject?: undefined;
+            summary?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
             location?: undefined;
             unreadOnly?: undefined;
             to?: undefined;
-            subject?: undefined;
             q?: undefined;
             pageSize?: undefined;
             slot: {
@@ -506,16 +506,16 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
         properties: {
             status?: undefined;
             body?: undefined;
+            subject?: undefined;
+            summary?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
             location?: undefined;
             unreadOnly?: undefined;
             to?: undefined;
-            subject?: undefined;
             q?: undefined;
             pageSize?: undefined;
             fileId?: undefined;
@@ -543,20 +543,21 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
         };
         required: string[];
     } | {
+        required?: undefined;
         type: string;
         properties: {
             status?: undefined;
             body?: undefined;
+            subject?: undefined;
+            summary?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
             location?: undefined;
             unreadOnly?: undefined;
             to?: undefined;
-            subject?: undefined;
             q?: undefined;
             pageSize?: undefined;
             fileId?: undefined;
@@ -582,21 +583,20 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             dueIso?: undefined;
             focusSlot?: undefined;
         };
-        required?: undefined;
     } | {
         type: string;
         properties: {
             body?: undefined;
+            subject?: undefined;
+            summary?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
             location?: undefined;
             unreadOnly?: undefined;
             to?: undefined;
-            subject?: undefined;
             q?: undefined;
             pageSize?: undefined;
             fileId?: undefined;
@@ -640,16 +640,16 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
         properties: {
             status?: undefined;
             body?: undefined;
+            subject?: undefined;
+            summary?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
             location?: undefined;
             unreadOnly?: undefined;
             to?: undefined;
-            subject?: undefined;
             q?: undefined;
             pageSize?: undefined;
             fileId?: undefined;

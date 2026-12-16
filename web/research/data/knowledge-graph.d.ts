@@ -111,9 +111,10 @@ export declare function extractGraphUpdatesFromTrackerState({ mistakes, mocks, t
     edges: any[];
     episodes: any[];
 };
-export declare function createKnowledgeGraphStore({ sql, makeUid }: {
+export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMemoryText, }: {
     sql: any;
     makeUid?: (p?: string) => string;
+    getExistingMemoryText?: (() => string) | null;
 }): {
     ensureSchema: () => void;
     ensureTigerIndex: () => TigerTemporalGraphIndex;
@@ -430,10 +431,12 @@ export declare function createKnowledgeGraphStore({ sql, makeUid }: {
         ok: boolean;
         snapshotSeq: number;
     };
-    runSleepMaintenance: ({ nowMs, existingMemory, maxActiveEpisodes, minUtility, halfLifeDays, gracePeriodDays, maxChars, }?: {
+    runSleepMaintenance: ({ nowMs, existingMemory, maxActiveEpisodes, maxSnapshots, maxEntities, minUtility, halfLifeDays, gracePeriodDays, maxChars, }?: {
         nowMs?: number;
         existingMemory?: string;
         maxActiveEpisodes?: number;
+        maxSnapshots?: number;
+        maxEntities?: number;
         minUtility?: number;
         halfLifeDays?: number;
         gracePeriodDays?: number;

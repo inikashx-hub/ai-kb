@@ -353,7 +353,7 @@ const PG_SCHEMA_STATEMENTS = [
     payload_json TEXT NOT NULL,
     created_at TEXT NOT NULL
   )`,
-  `CREATE INDEX IF NOT EXISTS idx_pg_agent_run_events_run_seq ON agent_run_events (run_id, seq)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_agent_run_events_run_seq ON agent_run_events (run_id, seq)`,
   `CREATE TABLE IF NOT EXISTS run_artifacts (
     artifact_id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL,
@@ -373,13 +373,58 @@ const PG_SCHEMA_STATEMENTS = [
   `ALTER TABLE run_artifacts ADD COLUMN IF NOT EXISTS integrity TEXT NOT NULL DEFAULT 'trusted_internal'`,
   `ALTER TABLE run_artifacts ADD COLUMN IF NOT EXISTS ifc_meta_json TEXT NOT NULL DEFAULT '{}'`,
   `CREATE INDEX IF NOT EXISTS idx_pg_run_artifacts_run ON run_artifacts (run_id)`,
+  `CREATE TABLE IF NOT EXISTS mcp_registry_state (
+    workspace_id TEXT PRIMARY KEY,
+    routing_config_json TEXT NOT NULL DEFAULT '{}',
+    builtin_overrides_json TEXT NOT NULL DEFAULT '{}',
+    eval_history_json TEXT NOT NULL DEFAULT '[]',
+    updated_at_ms BIGINT NOT NULL DEFAULT 0
+  )`,
   `CREATE TABLE IF NOT EXISTS mcp_connectors (
     workspace_id TEXT NOT NULL,
-    connector_id TEXT NOT NULL,
-    encrypted_json TEXT NOT NULL DEFAULT '',
+    id TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    transport TEXT NOT NULL DEFAULT 'streamable_http',
+    enabled INTEGER NOT NULL DEFAULT 1,
     data_json TEXT NOT NULL DEFAULT '{}',
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (workspace_id, connector_id)
+    secrets_enc TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (workspace_id, id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS mcp_telemetry (
+    workspace_id TEXT NOT NULL,
+    server_id TEXT NOT NULL,
+    entries_json TEXT NOT NULL DEFAULT '[]',
+    updated_at_ms BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (workspace_id, server_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS mcp_tool_vectors (
+    workspace_id TEXT NOT NULL,
+    tool_key TEXT NOT NULL,
+    server_id TEXT NOT NULL DEFAULT '',
+    manifest_digest TEXT NOT NULL DEFAULT '',
+    model_id TEXT NOT NULL DEFAULT 'gemini-embedding-2',
+    dims INTEGER NOT NULL DEFAULT 0,
+    vector_json TEXT NOT NULL DEFAULT '[]',
+    updated_at_ms BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (workspace_id, tool_key)
+  )`,
+  `CREATE TABLE IF NOT EXISTS mcp_tool_transitions (
+    workspace_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    prev_tool TEXT NOT NULL,
+    next_tool TEXT NOT NULL,
+    transition_count INTEGER NOT NULL DEFAULT 0,
+    success_count INTEGER NOT NULL DEFAULT 0,
+    last_used_at_ms BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (workspace_id, role, prev_tool, next_tool)
+  )`,
+  `CREATE TABLE IF NOT EXISTS mcp_pending_approvals (
+    workspace_id TEXT NOT NULL,
+    approval_id TEXT NOT NULL,
+    state_json TEXT NOT NULL DEFAULT '{}',
+    created_at_ms BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (workspace_id, approval_id)
   )`,
   `CREATE TABLE IF NOT EXISTS workspace_pg_sync_tables (
     workspace_id TEXT NOT NULL,
@@ -390,6 +435,8 @@ const PG_SCHEMA_STATEMENTS = [
     PRIMARY KEY (workspace_id, table_name)
   )`,
 ];
+
+export const POSTGRES_TENANT_DDL = PG_SCHEMA_STATEMENTS.join(';\n');
 
 export function createTenantDatabase({ sqliteDb = null, pgPool = null } = {}) {
   const isPg = Boolean(pgPool && typeof pgPool.query === 'function');

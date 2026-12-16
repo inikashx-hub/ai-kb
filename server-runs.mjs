@@ -2380,7 +2380,7 @@ export function createAgentRunStore({
     let row = runId
       ? sqliteDb.prepare('SELECT * FROM run_artifacts WHERE artifact_id = ? AND run_id = ?').get(id, String(runId).trim())
       : sqliteDb.prepare('SELECT * FROM run_artifacts WHERE artifact_id = ?').get(id);
-    if (!row && runId && id.startsWith('artca_')) {
+    if (!row && runId && (id.startsWith('artca_') || id.startsWith('art_ch-'))) {
       const reqRun = sqliteDb.prepare('SELECT workspace_id FROM agent_runs WHERE run_id = ?').get(String(runId).trim());
       const reqWs = String(reqRun?.workspace_id || '').trim();
       if (reqWs) {
@@ -2412,7 +2412,7 @@ export function createAgentRunStore({
         ? await pgQuery('SELECT * FROM run_artifacts WHERE artifact_id = ? AND run_id = ?', [id, String(runId).trim()])
         : await pgQuery('SELECT * FROM run_artifacts WHERE artifact_id = ?', [id]);
       row = rows?.[0] || null;
-      if (!row && runId && id.startsWith('artca_')) {
+      if (!row && runId && (id.startsWith('artca_') || id.startsWith('art_ch-'))) {
         const reqRows = await pgQuery('SELECT workspace_id FROM agent_runs WHERE run_id = ?', [String(runId).trim()]);
         const reqWs = String(reqRows?.[0]?.workspace_id || '').trim();
         if (reqWs) {
@@ -2424,7 +2424,7 @@ export function createAgentRunStore({
       row = runId
         ? sqliteDb.prepare('SELECT * FROM run_artifacts WHERE artifact_id = ? AND run_id = ?').get(id, String(runId).trim())
         : sqliteDb.prepare('SELECT * FROM run_artifacts WHERE artifact_id = ?').get(id);
-      if (!row && runId && id.startsWith('artca_')) {
+      if (!row && runId && (id.startsWith('artca_') || id.startsWith('art_ch-'))) {
         const reqRun = sqliteDb.prepare('SELECT workspace_id FROM agent_runs WHERE run_id = ?').get(String(runId).trim());
         const reqWs = String(reqRun?.workspace_id || '').trim();
         if (reqWs) {
@@ -3173,15 +3173,17 @@ export function createAgentRunStore({
     let remoteUnsub = null;
     let disposed = false;
     if (coordinator && (coordinator.isDistributed || coordinator.isRemoteEnabled?.()) && typeof coordinator.subscribe === 'function') {
-      coordinator
-        .subscribe(`run:${id}:events`, evt => {
+      Promise.resolve(
+        coordinator.subscribe(`run:${id}:events`, evt => {
           if (disposed || !evt || typeof evt !== 'object') return;
           if (evt.originReplicaId && coordinator.replicaId && evt.originReplicaId === coordinator.replicaId) return;
           try { listener(evt); } catch {}
         })
+      )
         .then(fn => {
+          if (typeof fn !== 'function') return;
           if (disposed) {
-            fn().catch(() => {});
+            Promise.resolve(fn()).catch(() => {});
           } else {
             remoteUnsub = fn;
           }
@@ -3195,7 +3197,9 @@ export function createAgentRunStore({
         set.delete(listener);
         if (set.size === 0) listeners.delete(id);
       }
-      if (remoteUnsub) remoteUnsub().catch(() => {});
+      if (typeof remoteUnsub === 'function') {
+        Promise.resolve(remoteUnsub()).catch(() => {});
+      }
     };
   };
 

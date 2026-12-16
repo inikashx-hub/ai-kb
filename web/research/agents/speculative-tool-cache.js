@@ -7,14 +7,17 @@
  */
 const STATIC_IMMUTABLE_TOOLS = {
     read_pack: { ttlMs: 600_000, namespace: 'kb' },
+    read_pack_section: { ttlMs: 600_000, namespace: 'kb' },
     search_kb: { ttlMs: 600_000, namespace: 'kb' },
     search_kb_hybrid: { ttlMs: 600_000, namespace: 'kb' },
     grep_kb: { ttlMs: 600_000, namespace: 'kb' },
+    grep_kb_corpus: { ttlMs: 600_000, namespace: 'kb' },
     get_source: { ttlMs: 600_000, namespace: 'kb' },
     vm_read_file: { ttlMs: 600_000, namespace: 'vm' },
 };
 const SEMI_STATIC_TOOLS = {
     ws_drive_search: { ttlMs: 120_000, namespace: 'ws_drive' },
+    ws_drive_search_files: { ttlMs: 120_000, namespace: 'ws_drive' },
     ws_drive_read_file: { ttlMs: 120_000, namespace: 'ws_drive' },
     get_project_memory: { ttlMs: 120_000, namespace: 'memory' },
     query_episodic_timeline: { ttlMs: 120_000, namespace: 'memory' },
@@ -23,6 +26,7 @@ const VOLATILE_TOOLS = {
     ws_gmail_search_messages: { ttlMs: 25_000, namespace: 'ws_gmail' },
     ws_gmail_read_message: { ttlMs: 25_000, namespace: 'ws_gmail' },
     ws_calendar_list: { ttlMs: 25_000, namespace: 'ws_calendar' },
+    ws_calendar_list_events: { ttlMs: 25_000, namespace: 'ws_calendar' },
     ws_tasks_list: { ttlMs: 25_000, namespace: 'ws_tasks' },
     vm_list_files: { ttlMs: 25_000, namespace: 'vm' },
     get_tracker_summary: { ttlMs: 25_000, namespace: 'kb' },
@@ -50,7 +54,8 @@ export function resolveMutationInvalidationNamespaces(toolName = '') {
     const clean = String(toolName || '').trim().toLowerCase();
     if (!clean)
         return [];
-    if (clean === 'vm_write_file' || clean === 'vm_edit_file' || clean === 'vm_exec' || clean === 'code_exec' || clean === 'code_git_pr') {
+    if ((clean.startsWith('vm_') && clean !== 'vm_read_file' && clean !== 'vm_list_files') ||
+        clean.startsWith('code_')) {
         return ['vm'];
     }
     if (clean.startsWith('ws_gmail_'))
@@ -341,6 +346,19 @@ function collectResultItems(result) {
     }
     return [];
 }
+export function annotateCachedToolResult(rawResult, entry, nowMs = Date.now()) {
+    const base = rawResult && typeof rawResult === 'object' && !Array.isArray(rawResult) ? rawResult : { value: rawResult };
+    return {
+        ...base,
+        cacheHit: true,
+        speculativeHit: Boolean(entry?.speculative),
+        cacheTier: entry?.tier || 'volatile',
+        cacheTtlMs: Number(entry?.ttlMs || 0),
+        cacheAgeMs: Math.max(0, Number(nowMs || Date.now()) - Number(entry?.cachedAtMs || 0)),
+        cacheTtlRemainingMs: Math.max(0, Number(entry?.expiresAtMs || 0) - Number(nowMs || Date.now())),
+    };
+}
+const HIGH_SIGNAL_VM_ENTRY_RE = /(?:^|\/)(?:package\.json|README\.md|tsconfig\.json|index\.[tj]sx?|main\.[a-z0-9]+|app\.[a-z0-9]+|server\.[a-z0-9]+)$/i;
 export function planSpeculativePrefetchFollowups(toolName = '', _args = {}, result = null) {
     const clean = String(toolName || '').trim();
     const payload = result?.toolResult && typeof result.toolResult === 'object' ? result.toolResult : result;
@@ -366,7 +384,7 @@ export function planSpeculativePrefetchFollowups(toolName = '', _args = {}, resu
         }
         return steps;
     }
-    if (clean === 'search_kb' || clean === 'search_kb_hybrid') {
+    if (clean === 'search_kb' || clean === 'search_kb_hybrid' || clean === 'grep_kb' || clean === 'grep_kb_corpus') {
         for (const item of items) {
             const packId = String(item?.packId || item?.pack_id || '').trim();
             const sourceId = String(item?.sourceId || item?.source_id || '').trim();
@@ -391,7 +409,7 @@ export function planSpeculativePrefetchFollowups(toolName = '', _args = {}, resu
         }
         return steps;
     }
-    if (clean === 'ws_drive_search') {
+    if (clean === 'ws_drive_search' || clean === 'ws_drive_search_files') {
         for (const item of items) {
             const fileId = String(item?.id || item?.fileId || '').trim();
             if (!fileId || seen.has(fileId))
@@ -404,6 +422,35 @@ export function planSpeculativePrefetchFollowups(toolName = '', _args = {}, resu
             });
             if (steps.length >= 2)
                 break;
+        }
+        return steps;
+    }
+    if (clean === 'vm_list_files') {
+        const candidates = [];
+        for (let idx = 0; idx < items.length; idx++) {
+            const item = items[idx];
+            const filePath = String(typeof item === 'string' ? item : item?.path || item?.name || '').trim();
+            if (!filePath || filePath.endsWith('/') || seen.has(filePath))
+                continue;
+            if (item && typeof item === 'object') {
+                if (item.binary === true || item.isDir === true || item.type === 'dir' || item.kind === 'dir')
+                    continue;
+                if (Number(item.sizeBytes || 0) > 200_000)
+                    continue;
+            }
+            if (/\.(?:png|jpe?g|gif|webp|pdf|zip|tar|gz|bin|wasm|exe|so|dylib)$/i.test(filePath))
+                continue;
+            seen.add(filePath);
+            const priority = HIGH_SIGNAL_VM_ENTRY_RE.test(filePath) ? 0 : 1;
+            candidates.push({ path: filePath, priority: priority * 1000 + idx });
+        }
+        candidates.sort((a, b) => a.priority - b.priority);
+        for (const c of candidates.slice(0, 2)) {
+            steps.push({
+                toolName: 'vm_read_file',
+                args: { path: c.path },
+                reason: 'speculative_vm_top_file',
+            });
         }
         return steps;
     }

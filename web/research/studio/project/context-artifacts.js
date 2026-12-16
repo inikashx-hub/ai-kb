@@ -3,6 +3,7 @@
  * markdown rendering, quiz evaluation, and LibOS-verified memory provenance.
  */
 import { escapeHtml, formatStudyRichText, stripHtmlComments } from '../studio-core.js';
+import { evaluateNemoriPredictionError } from '../../data/remem-episodic.js';
 import { detectCrossSourceContradictions, sliceAnchorBlock } from '../../data/search/index.js';
 import { assessMemoryPoisoningRisk } from '../../security/security-core.js';
 import { LIBOS_GENESIS_EVIDENCE_HASH, bindMemoryProvenanceSync, endorseLibOsArtifact, isPrivilegedTrustRole, verifyArtifactProvenanceSync, } from '../../security/agent-libos.js';
@@ -598,7 +599,7 @@ export function mergeProjectMemory(existingMemory, newNotes, maxChars = 6000) {
     }
     return joined.slice(0, maxChars);
 }
-export function recordMemoryNotesWithProvenance({ existingMemory = '', existingEntries = [], notes = [], sourceThreadId = '', sourceTitle = '', sourceRole = 'worker', tainted = false, taintedReason = '', runId = '', stepSeq = 0, round = 0, claimedTrustRole = '', parentEvidenceHash = LIBOS_GENESIS_EVIDENCE_HASH, stepEvidenceHash = '', endorsedBy = '', nowIso = new Date().toISOString(), } = {}) {
+export function recordMemoryNotesWithProvenance({ existingMemory = '', existingEntries = [], notes = [], sourceThreadId = '', sourceTitle = '', sourceRole = 'worker', tainted = false, taintedReason = '', runId = '', stepSeq = 0, round = 0, claimedTrustRole = '', parentEvidenceHash = LIBOS_GENESIS_EVIDENCE_HASH, stepEvidenceHash = '', endorsedBy = '', bypassPredictCalibrate = false, minNoveltyThreshold = 0.24, nowIso = new Date().toISOString(), } = {}) {
     const entries = normalizeMemoryEntries(existingEntries, 80);
     const approvedSet = new Set(String(existingMemory || '')
         .replace(/\r\n/g, '\n')
@@ -608,13 +609,25 @@ export function recordMemoryNotesWithProvenance({ existingMemory = '', existingE
     const pendingSet = new Set(entries.filter(e => e.status === 'quarantined').map(e => String(e.text).toLowerCase()));
     const acceptedClean = [];
     const quarantinedNew = [];
+    let skippedRedundantCount = 0;
+    const approvedExistingEpisodes = entries
+        .filter((e) => String(e?.status || 'approved').toLowerCase() !== 'quarantined')
+        .map((e, idx) => ({
+        id: String(e?.id || idx),
+        title: String(e?.sourceTitle || ''),
+        summary: String(e?.text || ''),
+        sourceKind: 'memory_entry',
+        taintStatus: 'approved',
+    }));
     for (const rawNote of Array.isArray(notes) ? notes : []) {
         const clean = String(rawNote || '').replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 320);
         if (clean.length < 4)
             continue;
         const norm = clean.toLowerCase();
-        if (approvedSet.has(norm) || pendingSet.has(norm))
+        if (approvedSet.has(norm) || pendingSet.has(norm)) {
+            skippedRedundantCount += 1;
             continue;
+        }
         const memGuard = assessMemoryPoisoningRisk(clean, { existingMemory, tainted });
         const entryId = makeThreadUid('mem');
         const preEscalation = Boolean(claimedTrustRole && isPrivilegedTrustRole(claimedTrustRole) && !endorsedBy);
@@ -671,7 +684,26 @@ export function recordMemoryNotesWithProvenance({ existingMemory = '', existingE
             });
         }
         else {
+            if (!bypassPredictCalibrate && (approvedExistingEpisodes.length > 0 || String(existingMemory || '').trim().length > 0)) {
+                const nemori = evaluateNemoriPredictionError({
+                    candidateText: clean,
+                    existingEpisodes: approvedExistingEpisodes,
+                    existingMemoryText: String(existingMemory || ''),
+                    minNoveltyThreshold,
+                });
+                if (!nemori.shouldPersist) {
+                    skippedRedundantCount += 1;
+                    continue;
+                }
+            }
             approvedSet.add(norm);
+            approvedExistingEpisodes.unshift({
+                id: entryId,
+                title: String(sourceTitle || ''),
+                summary: clean,
+                sourceKind: 'memory_entry',
+                taintStatus: 'approved',
+            });
             acceptedClean.push({ entryId, clean, prov });
         }
     }
@@ -681,6 +713,7 @@ export function recordMemoryNotesWithProvenance({ existingMemory = '', existingE
             memoryEntries: entries,
             addedApprovedCount: 0,
             addedQuarantinedCount: 0,
+            skippedRedundantCount,
         };
     }
     const nextMemory = acceptedClean.length
@@ -715,6 +748,7 @@ export function recordMemoryNotesWithProvenance({ existingMemory = '', existingE
         memoryEntries: combinedEntries,
         addedApprovedCount: approvedNew.length,
         addedQuarantinedCount: quarantinedNew.length,
+        skippedRedundantCount,
     };
 }
 export function resolveQuarantinedMemoryEntry({ existingMemory = '', existingEntries = [], entryId = '', action = 'approve', endorsedBy = 'user_hitl', endorsementId = '', nowIso = new Date().toISOString(), } = {}) {

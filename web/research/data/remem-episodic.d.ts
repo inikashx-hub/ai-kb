@@ -144,4 +144,18 @@ export declare function planProactMemForgetting({ episodes, nowMs, maxActiveEpis
         reason: string;
     }[];
 };
+export declare function filterMemoryEntriesWithNemori({ existingEntries, minNoveltyThreshold, maxActiveEntries, minUtility, halfLifeDays, gracePeriodDays, nowMs, }?: {
+    existingEntries?: any[];
+    minNoveltyThreshold?: number;
+    maxActiveEntries?: number;
+    minUtility?: number;
+    halfLifeDays?: number;
+    gracePeriodDays?: number;
+    nowMs?: number;
+}): {
+    keptEntries: any[];
+    prunedEntriesCount: number;
+    nemoriSkippedCount: number;
+    forgottenEntriesCount: number;
+};
 //# sourceMappingURL=remem-episodic.d.ts.map

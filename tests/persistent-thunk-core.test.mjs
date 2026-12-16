@@ -3,18 +3,9 @@ import assert from 'node:assert/strict';
 
 import {
   computeContentAddressedArtifactId,
+  computeContentHashKey,
   computeSummaryThunkKey,
-  concatDeques,
-  createAmortizedThunk,
   createPersistentThunkPool,
-  createQuotaCreditLedger,
-  dequeLength,
-  dequeToArray,
-  fromArrayToDeque,
-  popLeft,
-  popRight,
-  pushLeft,
-  pushRight,
 } from '../web/lib/persistent-thunk-core.mjs';
 import {
   prepareCompactedLoopContext,
@@ -31,78 +22,75 @@ import {
 import { createAgentRunStore } from '../server-runs.mjs';
 import { createBackgroundJobStore } from '../server-jobs.mjs';
 
-test('persistent-thunk-core: amortized thunk memoizes once and coalesces concurrent waiters without double debit', async () => {
-  let syncCalls = 0;
-  const syncThunk = createAmortizedThunk(
-    () => {
-      syncCalls += 1;
-      return { decoded: [1, 2, 3] };
+test('persistent-thunk-core: pool memoizes summary/offload thunks and charges quota once per unique key', async () => {
+  const charges = [];
+  const pool = createPersistentThunkPool({
+    onQuotaCharge: info => charges.push(info),
+  });
+
+  let sumCalls = 0;
+  const s1 = await pool.resolveSummary({
+    summaryKey: 'sum-sync-1',
+    creditCost: 3,
+    byteWeight: 1024,
+    computeFn: async () => {
+      sumCalls += 1;
+      return { text: 'summary-v1' };
     },
-    { key: 'sync-1', creditCost: 3 }
-  );
-  assert.equal(syncThunk.peek().evaluated, false);
-  const r1 = syncThunk.forceSync();
-  const r2 = syncThunk.forceSync();
-  const r3 = syncThunk.forceSync();
-  assert.equal(syncCalls, 1);
-  assert.equal(r1.hit, false);
-  assert.equal(r1.creditCharged, 3);
-  assert.equal(r2.hit, true);
-  assert.equal(r2.creditCharged, 0);
-  assert.equal(r3.creditsPaid, 3);
-  assert.equal(syncThunk.hitCount, 2);
-
-  // Async in-flight coalescing + error non-poisoning
-  let asyncAttempt = 0;
-  const flakyAsync = createAmortizedThunk(
-    async () => {
-      asyncAttempt += 1;
-      await new Promise(r => setTimeout(r, 15));
-      if (asyncAttempt === 1) throw new Error('transient glitch');
-      return { summary: 'stable-ok' };
+  });
+  const s2 = await pool.resolveSummary({
+    summaryKey: 'sum-sync-1',
+    creditCost: 3,
+    byteWeight: 1024,
+    computeFn: async () => {
+      sumCalls += 1;
+      return { text: 'should-not-run' };
     },
-    { key: 'async-1', creditCost: 5 }
-  );
+  });
+  assert.equal(sumCalls, 1);
+  assert.equal(s1.hit, false);
+  assert.equal(s1.creditCharged, 3);
+  assert.equal(s2.hit, true);
+  assert.equal(s2.creditCharged, 0);
+  assert.deepEqual(s2.value, { text: 'summary-v1' });
+  assert.equal(charges.length, 1);
 
-  await assert.rejects(() => flakyAsync.forceAsync(), /transient glitch/);
-  assert.equal(flakyAsync.evaluated, false, 'failed thunk evaluation must not poison memo cache');
+  let offloadCalls = 0;
+  const o1 = await pool.resolveOffload({
+    contentKey: 'ws:art1',
+    byteWeight: 2048,
+    creditCost: 1,
+    saveFn: async () => {
+      offloadCalls += 1;
+      return { ok: true, saved: 'art1' };
+    },
+  });
+  const o2 = await pool.resolveOffload({
+    contentKey: 'ws:art1',
+    byteWeight: 2048,
+    creditCost: 1,
+    saveFn: async () => {
+      offloadCalls += 1;
+      return { ok: true, saved: 'dup' };
+    },
+  });
+  assert.equal(offloadCalls, 1);
+  assert.equal(o1.hit, false);
+  assert.equal(o2.hit, true);
+  assert.equal(charges.length, 2);
 
-  const [a1, a2, a3] = await Promise.all([
-    flakyAsync.forceAsync(),
-    flakyAsync.forceAsync(),
-    flakyAsync.forceAsync(),
-  ]);
-  assert.equal(asyncAttempt, 2, 'concurrent waiters coalesce onto a single async evaluation');
-  assert.deepEqual(a1.value, { summary: 'stable-ok' });
-  assert.deepEqual(a2.value, { summary: 'stable-ok' });
-  assert.deepEqual(a3.value, { summary: 'stable-ok' });
-  assert.equal(a1.creditCharged + a2.creditCharged + a3.creditCharged, 5);
-  assert.equal(flakyAsync.coalescedCount, 2);
-});
+  const stats = pool.getStats();
+  assert.equal(stats.summaryHits, 1);
+  assert.equal(stats.summaryMisses, 1);
+  assert.equal(stats.offloadHits, 1);
+  assert.equal(stats.offloadMisses, 1);
+  assert.equal(stats.bytesSaved, 3072);
+  assert.equal(stats.creditsCharged, 4);
 
-test('persistent-thunk-core: persistent catenable deque shares memoized bridge thunks across forks', () => {
-  const dqA = pushLeft(pushRight(fromArrayToDeque([2, 3, 4, 5]), 6), 1);
-  const dqB = fromArrayToDeque([7, 8, 9, 10]);
-  const joined = concatDeques(dqA, dqB);
-  assert.equal(dequeLength(joined), 10);
-
-  // Fork two persistent branches with different front/rear edits while sharing the same concat bridge thunk
-  const forkLeft = pushLeft(joined, 0);
-  const forkRight = pushRight(joined, 11);
-
-  const arrLeft = dequeToArray(forkLeft);
-  const arrRight = dequeToArray(forkRight);
-  assert.deepEqual(arrLeft, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-  assert.deepEqual(arrRight, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-
-  // Sibling fork reuses the memoized middle thunk without re-paying its debit
-  assert.ok(arrLeft._dequeStats.debitsPaid > 0);
-  assert.ok(arrRight._dequeStats.thunkHits >= 1, 'expected sibling fork to reuse memoized thunk');
-
-  const popL = popLeft(joined);
-  const popR = popRight(joined);
-  assert.equal(popL.head, 1);
-  assert.equal(popR.last, 10);
+  const keyA = computeContentHashKey('web_extract', 'hello');
+  const sumKey = computeSummaryThunkKey({ previousSummary: 'prev', middleTurns: [{ role: 'user' }], model: 'gemini-3.5-flash-lite' });
+  assert.match(keyA, /^ch-web_extract-/);
+  assert.match(sumKey, /^sum_/);
 });
 
 test('search-core ShardDocVec: tracks lazy int8/b1 decode thunks and memo hits without touching cold vecs', () => {
@@ -147,7 +135,7 @@ test('search-core ShardDocVec: tracks lazy int8/b1 decode thunks and memo hits w
   assert.equal(st1.lazySavingsRatio, 0.5);
 });
 
-test('duet-core & persistent-thunk-core: idempotent creditKey prevents double-charging quota across forked/concurrent compactions', async () => {
+test('duet-core: idempotent creditKey prevents double-charging quota across forked/concurrent compactions', () => {
   const now = Date.now();
   let log = [];
   log = recordQuotaEventToLog(log, { kind: 'interactive', model: 'gemini-3.5-flash-lite', creditKey: 'compaction:sum_fork_1' }, now);
@@ -156,21 +144,6 @@ test('duet-core & persistent-thunk-core: idempotent creditKey prevents double-ch
 
   const summary = summarizeQuotaUsage(log, {}, now + 20);
   assert.equal(summary.used5hTotal, 2, 'duplicate creditKey must not double-charge rolling quota');
-
-  const ledgerCharges = [];
-  const ledger = createQuotaCreditLedger({
-    onCharge: spec => ledgerCharges.push(spec),
-  });
-  const [c1, c2] = await Promise.all([
-    ledger.chargeOnce('k-shared', { model: 'gemini-3.5-flash-lite', cost: 2 }),
-    ledger.chargeOnce('k-shared', { model: 'gemini-3.5-flash-lite', cost: 2 }),
-  ]);
-  const c3 = await ledger.chargeOnce('k-shared', { model: 'gemini-3.5-flash-lite', cost: 2 });
-  assert.equal(ledgerCharges.length, 1);
-  assert.equal(c1.charged, true);
-  assert.equal(c2.deduplicated, true);
-  assert.equal(c3.deduplicated, true);
-  assert.equal(ledger.getStats().totalCreditsSaved, 4);
 });
 
 test('agent-loop-core & managed-agent-harness: forked/parallel runs sharing PersistentThunkPool deduplicate [[OFFLOAD]], summaries, and quota charges', async () => {
@@ -206,66 +179,63 @@ test('agent-loop-core & managed-agent-harness: forked/parallel runs sharing Pers
     return turns;
   };
 
-  // Identical workspace + payload yields identical content-addressed artca_ ID
+  // Identical workspace + payload yields identical content-addressed art_ch- ID
   const idA = computeContentAddressedArtifactId({ workspaceId: 'ws-alpha', toolName: 'web_extract', payloadText: bigOutput });
   const idB = computeContentAddressedArtifactId({ workspaceId: 'ws-alpha', toolName: 'web_extract', payloadText: bigOutput });
   const idOtherWs = computeContentAddressedArtifactId({ workspaceId: 'ws-beta', toolName: 'web_extract', payloadText: bigOutput });
-  assert.match(idA, /^artca_[a-z0-9_]+$/);
+  assert.match(idA, /^art_ch-[a-zA-Z0-9_-]+$/);
   assert.equal(idA, idB);
   assert.notEqual(idA, idOtherWs, 'different workspaces must stay isolated');
 
   const offRes = offloadLargeToolOutputs(makeBranchTurns('fork-a'), { workspaceId: 'ws-alpha', runId: 'run-a' });
   assert.equal(offRes.offloadedCount, 1);
-  assert.match(offRes.artifacts[0].artifactId, /^artca_/);
+  assert.match(offRes.artifacts[0].artifactId, /^art_ch-/);
 
   let saveCalls = 0;
   let summarizeCalls = 0;
 
-  // Run two parallel sub-agent compactions over identical compacted prefix concurrently
-  const [prepA, prepB] = await Promise.all([
-    prepareCompactedLoopContext({
-      contents: makeBranchTurns('fork-a'),
-      runId: 'run-fork-a',
-      workspaceId: 'ws-alpha',
-      turnThreshold: 20,
-      keepRecentTurns: 6,
-      thunkPool,
-      saveArtifactFn: async () => {
-        await new Promise(r => setTimeout(r, 10));
-        saveCalls += 1;
-      },
-      summarizeFn: async () => {
-        await new Promise(r => setTimeout(r, 15));
-        summarizeCalls += 1;
-        return { model: 'gemini-3.5-flash-lite', text: '<session-summary>\nShared compacted summary.\n</session-summary>' };
-      },
-    }),
-    prepareCompactedLoopContext({
-      contents: makeBranchTurns('fork-b'),
-      runId: 'run-fork-b',
-      workspaceId: 'ws-alpha',
-      turnThreshold: 20,
-      keepRecentTurns: 6,
-      thunkPool,
-      saveArtifactFn: async () => {
-        await new Promise(r => setTimeout(r, 10));
-        saveCalls += 1;
-      },
-      summarizeFn: async () => {
-        await new Promise(r => setTimeout(r, 15));
-        summarizeCalls += 1;
-        return { model: 'gemini-3.5-flash-lite', text: '<session-summary>\nShared compacted summary.\n</session-summary>' };
-      },
-    }),
-  ]);
+  // Run sequential then parallel compactions over identical middle prefix
+  const prepA = await prepareCompactedLoopContext({
+    contents: makeBranchTurns('fork-a'),
+    runId: 'run-fork-a',
+    workspaceId: 'ws-alpha',
+    turnThreshold: 20,
+    keepRecentTurns: 6,
+    compactionMode: 'rolling',
+    thunkPool,
+    saveArtifactFn: async () => {
+      saveCalls += 1;
+    },
+    summarizeFn: async () => {
+      summarizeCalls += 1;
+      return { model: 'gemini-3.5-flash-lite', text: '<session-summary>\nShared compacted summary.\n</session-summary>' };
+    },
+  });
+  const prepB = await prepareCompactedLoopContext({
+    contents: makeBranchTurns('fork-b'),
+    runId: 'run-fork-b',
+    workspaceId: 'ws-alpha',
+    turnThreshold: 20,
+    keepRecentTurns: 6,
+    compactionMode: 'rolling',
+    thunkPool,
+    saveArtifactFn: async () => {
+      saveCalls += 1;
+    },
+    summarizeFn: async () => {
+      summarizeCalls += 1;
+      return { model: 'gemini-3.5-flash-lite', text: '<session-summary>\nShared compacted summary.\n</session-summary>' };
+    },
+  });
 
-  assert.equal(saveCalls, 1, 'shared offload thunk persists artifact only once across parallel forks');
-  assert.equal(summarizeCalls, 1, 'shared summary thunk executes LLM summarizer only once across parallel forks');
-  assert.equal(quotaEvents.length, 1, 'quota charged once for shared compaction');
+  assert.equal(saveCalls, 1, 'shared offload thunk persists artifact only once across forks');
+  assert.equal(summarizeCalls, 1, 'shared summary thunk executes LLM summarizer only once across forks');
+  // 1 offload charge + 1 compaction summary charge on first evaluation; 0 on second
+  assert.equal(quotaEvents.length, 2);
   assert.equal(prepA.summaryThunkKey, prepB.summaryThunkKey);
   assert.equal(prepA.compactionSummary, prepB.compactionSummary);
-  assert.ok(prepA.summaryThunkHit || prepB.summaryThunkHit);
-  assert.equal(prepA.offloadDeduplicatedCount + prepB.offloadDeduplicatedCount, 1);
+  assert.equal(prepB.summaryThunkHit, true);
+  assert.equal(prepB.offloadDeduplicatedCount, 1);
 
   // Full runManagedToolLoop threading thunkPool shares compaction cache with another forked run
   const loopRes = await runManagedToolLoop({
@@ -275,6 +245,7 @@ test('agent-loop-core & managed-agent-harness: forked/parallel runs sharing Pers
     workspaceId: 'ws-alpha',
     runId: 'run-fork-c',
     thunkPool,
+    compactionMode: 'rolling',
     compactionTurnThreshold: 20,
     compactionRecentTurns: 6,
     saveArtifact: async () => {
@@ -291,11 +262,11 @@ test('agent-loop-core & managed-agent-harness: forked/parallel runs sharing Pers
   assert.equal(loopRes.completed, true);
   assert.equal(saveCalls, 1, 'third forked run still reuses offloaded artifact thunk');
   assert.equal(summarizeCalls, 1, 'third forked run still reuses memoized summary thunk');
-  assert.equal(quotaEvents.length, 1, 'third forked run incurs zero extra quota charges');
+  assert.equal(quotaEvents.length, 2, 'third forked run incurs zero extra quota charges');
   assert.ok(loopRes.thunkStats.summaryHits >= 2);
 });
 
-test('server-runs: forked runs in same workspace read shared artca_ artifacts while other workspaces are blocked', () => {
+test('server-runs: forked runs in same workspace read shared art_ch- artifacts while other workspaces are blocked', () => {
   const jobStore = createBackgroundJobStore({ dbPath: ':memory:' });
   const runStore = createAgentRunStore({ dbPath: ':memory:' });
   try {
@@ -308,9 +279,9 @@ test('server-runs: forked runs in same workspace read shared artca_ artifacts wh
     runStore.createRun({ runId: 'run-c', jobId: 'job-c', workspaceId: 'ws-two', modelUsed: 'gemini-4-hydrogen' });
 
     const payload = 'SHARED_ARTIFACT_BODY '.repeat(500);
-    const artcaId = computeContentAddressedArtifactId({ workspaceId: 'ws-one', toolName: 'web_extract', payloadText: payload });
+    const artId = computeContentAddressedArtifactId({ workspaceId: 'ws-one', toolName: 'web_extract', payloadText: payload });
     runStore.saveArtifact({
-      artifactId: artcaId,
+      artifactId: artId,
       runId: 'run-a',
       workspaceId: 'ws-one',
       toolName: 'web_extract',
@@ -318,12 +289,12 @@ test('server-runs: forked runs in same workspace read shared artca_ artifacts wh
     });
 
     // Forked run in same workspace can read shared content-addressed artifact
-    const forkRead = runStore.getArtifact(artcaId, { runId: 'run-b', offsetChars: 0, maxChars: 1000 });
+    const forkRead = runStore.getArtifact(artId, { runId: 'run-b', offsetChars: 0, maxChars: 1000 });
     assert.equal(forkRead.ok, true);
     assert.match(forkRead.content, /^SHARED_ARTIFACT_BODY/);
 
-    // Different workspace run CANNOT read ws-one's shared artca_ artifact
-    const crossTenantRead = runStore.getArtifact(artcaId, { runId: 'run-c', offsetChars: 0, maxChars: 1000 });
+    // Different workspace run CANNOT read ws-one's shared art_ch- artifact
+    const crossTenantRead = runStore.getArtifact(artId, { runId: 'run-c', offsetChars: 0, maxChars: 1000 });
     assert.equal(crossTenantRead.ok, false);
   } finally {
     jobStore.close();

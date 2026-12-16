@@ -596,15 +596,21 @@ export async function refreshTasksData(): Promise<void> {
     });
   }
 
-  try {
-    const endpoints = getUnifiedEdgeEndpoints();
-    const jobsUrl = endpoints.isLocalExpress ? `${endpoints.origin}/api/project/jobs` : `${endpoints.origin}/api/edge/jobs`;
-    const resp = await edgeRelayAwareFetch(jobsUrl, { headers: edgeAuthHeaders() }).catch(() => null);
-    if (resp?.ok) {
-      const data = await resp.json().catch(() => ({}));
-      if (Array.isArray(data?.jobs)) appState.tasksServerJobs = data.jobs;
-    }
-  } catch {}
+  const canQueryRemoteJobs =
+    !appState.edgeAuthState?.checked ||
+    Boolean(appState.edgeWorkspaceUnlocked) ||
+    Boolean(appState.edgeAuthState?.needsBootstrap);
+  if (canQueryRemoteJobs) {
+    try {
+      const endpoints = getUnifiedEdgeEndpoints();
+      const jobsUrl = endpoints.isLocalExpress ? `${endpoints.origin}/api/project/jobs` : `${endpoints.origin}/api/edge/jobs`;
+      const resp = await edgeRelayAwareFetch(jobsUrl, { headers: edgeAuthHeaders() }).catch(() => null);
+      if (resp?.ok) {
+        const data = await resp.json().catch(() => ({}));
+        if (Array.isArray(data?.jobs)) appState.tasksServerJobs = data.jobs;
+      }
+    } catch {}
+  }
   renderTasksView();
   void getTutorThreadsState;
 }

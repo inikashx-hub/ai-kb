@@ -702,6 +702,41 @@ export async function validateAndAuthorizeToolApprovalCore({
     const editedArgs = resolvedEditedArgs;
     if (pendingToolName) {
       submittedArgDigestSha256 = await computeArgDigestSha256Async(pendingToolName, editedArgs);
+      const lockedDigest =
+        String(pendingArgDigestSha256 || '').trim() ||
+        (await computeArgDigestSha256Async(pendingToolName, pendingArgs || {}));
+      const claimedDigest = String(body?.argDigestSha256 || '').trim();
+
+      if (claimedDigest && claimedDigest !== submittedArgDigestSha256) {
+        return {
+          ok: false,
+          status: 409,
+          body: {
+            error: 'Argument integrity check failed: submitted arguments do not match claimed SHA-256 digest.',
+            code: 'arg_digest_mismatch',
+            expectedArgDigestSha256: submittedArgDigestSha256,
+          },
+        };
+      }
+
+      if (
+        lockedDigest &&
+        submittedArgDigestSha256 !== lockedDigest &&
+        !claimedDigest &&
+        body?.confirmEditedArgs !== true &&
+        !choiceRes.choiceApplied
+      ) {
+        return {
+          ok: false,
+          status: 409,
+          body: {
+            error: 'Argument tamper detected: modified arguments must be reviewed and re-hashed before approval.',
+            code: 'arg_tamper_detected',
+            lockedArgDigestSha256: lockedDigest,
+            submittedArgDigestSha256,
+          },
+        };
+      }
     }
 
     if (effectiveRequiresPasskey) {
@@ -777,44 +812,6 @@ export async function validateAndAuthorizeToolApprovalCore({
           currentExternalStateEpoch: freshness.currentEpoch,
         },
       };
-    }
-
-    if (pendingToolName) {
-      const lockedDigest =
-        String(pendingArgDigestSha256 || '').trim() ||
-        (await computeArgDigestSha256Async(pendingToolName, pendingArgs || {}));
-      const claimedDigest = String(body?.argDigestSha256 || '').trim();
-
-      if (claimedDigest && claimedDigest !== submittedArgDigestSha256) {
-        return {
-          ok: false,
-          status: 409,
-          body: {
-            error: 'Argument integrity check failed: submitted arguments do not match claimed SHA-256 digest.',
-            code: 'arg_digest_mismatch',
-            expectedArgDigestSha256: submittedArgDigestSha256,
-          },
-        };
-      }
-
-      if (
-        lockedDigest &&
-        submittedArgDigestSha256 !== lockedDigest &&
-        !claimedDigest &&
-        body?.confirmEditedArgs !== true &&
-        !choiceRes.choiceApplied
-      ) {
-        return {
-          ok: false,
-          status: 409,
-          body: {
-            error: 'Argument tamper detected: modified arguments must be reviewed and re-hashed before approval.',
-            code: 'arg_tamper_detected',
-            lockedArgDigestSha256: lockedDigest,
-            submittedArgDigestSha256,
-          },
-        };
-      }
     }
 
     // SecureClaw unified PREVIEW -> COMMIT receipt check when a preview receipt is attached

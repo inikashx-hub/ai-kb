@@ -5,17 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import {
-  RespParser,
-  encodeRespCommand,
-  createMemoryCoordinator,
-  createRedisCoordinator,
-  createDistributedCoordinator,
-} from "../server-redis.mjs";
+import { createDistributedCoordinator } from "../server-redis.mjs";
 import {
   POSTGRES_TENANT_DDL,
-  resolvePostgresConfig,
   convertQuestionPlaceholdersToDollar,
+  extractMutatedTableNames,
   createTenantDatabase,
 } from "../server-postgres.mjs";
 import { createTenantObjectStore } from "../server-object-store.mjs";
@@ -31,121 +25,159 @@ function encodeRespValue(val) {
   return Buffer.concat([Buffer.from(`$${buf.length}\r\n`), buf, Buffer.from("\r\n")]);
 }
 
+function createRespFrameParser() {
+  let buf = Buffer.alloc(0);
+  const push = chunk => {
+    buf = Buffer.concat([buf, chunk]);
+    const frames = [];
+    while (buf.length > 0) {
+      if (buf[0] === 42) {
+        // '*' Array
+        const firstCrlf = buf.indexOf("\r\n");
+        if (firstCrlf < 0) break;
+        const count = parseInt(buf.slice(1, firstCrlf).toString("utf8"), 10);
+        let pos = firstCrlf + 2;
+        const args = [];
+        let incomplete = false;
+        for (let i = 0; i < count; i++) {
+          if (pos >= buf.length) { incomplete = true; break; }
+          if (buf[pos] !== 36) { incomplete = true; break; }
+          const lenEnd = buf.indexOf("\r\n", pos);
+          if (lenEnd < 0) { incomplete = true; break; }
+          const byteLen = parseInt(buf.slice(pos + 1, lenEnd).toString("utf8"), 10);
+          const dataStart = lenEnd + 2;
+          if (dataStart + byteLen + 2 > buf.length) { incomplete = true; break; }
+          args.push(buf.slice(dataStart, dataStart + byteLen).toString("utf8"));
+          pos = dataStart + byteLen + 2;
+        }
+        if (incomplete) break;
+        frames.push(args);
+        buf = buf.slice(pos);
+      } else {
+        const crlf = buf.indexOf("\r\n");
+        if (crlf < 0) break;
+        const line = buf.slice(0, crlf).toString("utf8").trim();
+        buf = buf.slice(crlf + 2);
+        if (line) frames.push(line.split(/\s+/));
+      }
+    }
+    return frames;
+  };
+  return { push };
+}
+
 function startMockRespServer() {
   const kv = new Map();
-  const hashes = new Map();
   const subscribers = new Map();
 
+  const execCmd = (socket, args, inMulti = false) => {
+    const cmd = String(args[0] || "").toUpperCase();
+    if (cmd === "HELLO") return Buffer.from("-ERR unknown command 'HELLO'\r\n");
+    if (cmd === "INFO") return encodeRespValue("");
+    if (cmd === "PING") return Buffer.from("+PONG\r\n");
+    if (cmd === "CLIENT" || cmd === "SELECT") return Buffer.from("+OK\r\n");
+    if (cmd === "QUIT") return Buffer.from("+OK\r\n");
+    if (cmd === "SET") {
+      const [, key, val, ...opts] = args;
+      const upperOpts = opts.map(o => String(o).toUpperCase());
+      const hasNx = upperOpts.includes("NX");
+      const pxIdx = upperOpts.indexOf("PX");
+      const exIdx = upperOpts.indexOf("EX");
+      const ttlMs = pxIdx >= 0 ? Number(opts[pxIdx + 1]) : exIdx >= 0 ? Number(opts[exIdx + 1]) * 1000 : 0;
+      const existing = kv.get(key);
+      if (hasNx && existing && (!existing.exp || existing.exp > Date.now())) {
+        return Buffer.from("$-1\r\n");
+      }
+      kv.set(key, { val, exp: ttlMs > 0 ? Date.now() + ttlMs : 0 });
+      return Buffer.from("+OK\r\n");
+    }
+    if (cmd === "GET") {
+      const entry = kv.get(args[1]);
+      if (!entry || (entry.exp && entry.exp <= Date.now())) {
+        kv.delete(args[1]);
+        return Buffer.from("$-1\r\n");
+      }
+      return encodeRespValue(entry.val);
+    }
+    if (cmd === "GETDEL") {
+      const entry = kv.get(args[1]);
+      kv.delete(args[1]);
+      if (!entry || (entry.exp && entry.exp <= Date.now())) {
+        return Buffer.from("$-1\r\n");
+      }
+      return encodeRespValue(entry.val);
+    }
+    if (cmd === "DEL") {
+      const existed = kv.delete(args[1]) ? 1 : 0;
+      return Buffer.from(`:${existed}\r\n`);
+    }
+    if (cmd === "SUBSCRIBE" && !inMulti) {
+      const chunks = [];
+      for (const ch of args.slice(1)) {
+        let set = subscribers.get(ch);
+        if (!set) {
+          set = new Set();
+          subscribers.set(ch, set);
+        }
+        set.add(socket);
+        chunks.push(encodeRespValue(["subscribe", ch, set.size]));
+      }
+      return Buffer.concat(chunks);
+    }
+    if (cmd === "UNSUBSCRIBE" && !inMulti) {
+      const chunks = [];
+      for (const ch of args.slice(1)) {
+        const set = subscribers.get(ch);
+        if (set) set.delete(socket);
+        chunks.push(encodeRespValue(["unsubscribe", ch, set ? set.size : 0]));
+      }
+      return Buffer.concat(chunks);
+    }
+    if (cmd === "PUBLISH") {
+      const ch = args[1];
+      const msg = args[2];
+      const set = subscribers.get(ch);
+      let count = 0;
+      if (set) {
+        for (const subSock of [...set]) {
+          if (!subSock.destroyed) {
+            subSock.write(encodeRespValue(["message", ch, msg]));
+            count++;
+          }
+        }
+      }
+      return Buffer.from(`:${count}\r\n`);
+    }
+    return Buffer.from("+OK\r\n");
+  };
+
   const server = net.createServer(socket => {
-    const parser = new RespParser();
+    const parser = createRespFrameParser();
+    let multiQueue = null;
     socket.on("data", chunk => {
       const frames = parser.push(chunk);
       for (const args of frames) {
         if (!Array.isArray(args) || args.length === 0) continue;
         const cmd = String(args[0]).toUpperCase();
-        if (cmd === "PING") {
-          socket.write("+PONG\r\n");
-        } else if (cmd === "SET") {
-          const [, key, val, ...opts] = args;
-          const hasNx = opts.includes("NX");
-          const pxIdx = opts.indexOf("PX");
-          const pxMs = pxIdx >= 0 ? Number(opts[pxIdx + 1]) : 0;
-          const existing = kv.get(key);
-          if (hasNx && existing && (!existing.exp || existing.exp > Date.now())) {
-            socket.write("$-1\r\n");
-          } else {
-            kv.set(key, { val, exp: pxMs > 0 ? Date.now() + pxMs : 0 });
-            socket.write("+OK\r\n");
-          }
-        } else if (cmd === "GET") {
-          const entry = kv.get(args[1]);
-          if (!entry || (entry.exp && entry.exp <= Date.now())) {
-            kv.delete(args[1]);
-            socket.write("$-1\r\n");
-          } else {
-            socket.write(encodeRespValue(entry.val));
-          }
-        } else if (cmd === "DEL") {
-          const existed = kv.delete(args[1]) ? 1 : 0;
-          socket.write(`:${existed}\r\n`);
-        } else if (cmd === "EVAL") {
-          const key = args[3];
-          const arg = args[4];
-          const entry = kv.get(key);
-          if (String(args[1]).includes("pexpire")) {
-            if (entry && entry.val === arg) {
-              entry.exp = Date.now() + Number(args[5] || 1000);
-              socket.write(":1\r\n");
-            } else {
-              socket.write(":0\r\n");
-            }
-          } else {
-            if (entry && entry.val === arg) {
-              kv.delete(key);
-              socket.write(":1\r\n");
-            } else {
-              socket.write(":0\r\n");
-            }
-          }
-        } else if (cmd === "HSET") {
-          let h = hashes.get(args[1]);
-          if (!h) {
-            h = new Map();
-            hashes.set(args[1], h);
-          }
-          h.set(args[2], args[3]);
-          socket.write(":1\r\n");
-        } else if (cmd === "HGETALL") {
-          const h = hashes.get(args[1]);
-          const out = [];
-          if (h) {
-            for (const [k, v] of h.entries()) {
-              out.push(k, v);
-            }
-          }
-          socket.write(encodeRespValue(out));
-        } else if (cmd === "HDEL") {
-          const h = hashes.get(args[1]);
-          socket.write(`:${h && h.delete(args[2]) ? 1 : 0}\r\n`);
-        } else if (cmd === "INCR") {
-          const cur = Number(kv.get(args[1])?.val || 0) + 1;
-          kv.set(args[1], { val: String(cur), exp: kv.get(args[1])?.exp || 0 });
-          socket.write(`:${cur}\r\n`);
-        } else if (cmd === "PEXPIRE") {
-          const entry = kv.get(args[1]);
-          if (entry) entry.exp = Date.now() + Number(args[2]);
-          socket.write(`:${entry ? 1 : 0}\r\n`);
-        } else if (cmd === "SUBSCRIBE") {
-          const ch = args[1];
-          let set = subscribers.get(ch);
-          if (!set) {
-            set = new Set();
-            subscribers.set(ch, set);
-          }
-          set.add(socket);
-          socket.write(encodeRespValue(["subscribe", ch, set.size]));
-        } else if (cmd === "UNSUBSCRIBE") {
-          const ch = args[1];
-          const set = subscribers.get(ch);
-          if (set) set.delete(socket);
-          socket.write(encodeRespValue(["unsubscribe", ch, set ? set.size : 0]));
-        } else if (cmd === "PUBLISH") {
-          const ch = args[1];
-          const msg = args[2];
-          const set = subscribers.get(ch);
-          let count = 0;
-          if (set) {
-            for (const subSock of [...set]) {
-              if (!subSock.destroyed) {
-                subSock.write(encodeRespValue(["message", ch, msg]));
-                count++;
-              }
-            }
-          }
-          socket.write(`:${count}\r\n`);
-        } else {
+        if (cmd === "MULTI") {
+          multiQueue = [];
           socket.write("+OK\r\n");
+          continue;
         }
+        if (cmd === "EXEC") {
+          const q = multiQueue || [];
+          multiQueue = null;
+          const results = q.map(qArgs => execCmd(socket, qArgs, true));
+          socket.write(Buffer.concat([Buffer.from(`*${results.length}\r\n`), ...results]));
+          continue;
+        }
+        if (multiQueue) {
+          multiQueue.push(args);
+          socket.write("+QUEUED\r\n");
+          continue;
+        }
+        socket.write(execCmd(socket, args, false));
+        if (cmd === "QUIT") socket.end();
       }
     });
   });
@@ -158,75 +190,80 @@ function startMockRespServer() {
   });
 }
 
-test("distributed-infra: memory coordinator locks, hashes, counters, pub/sub, and requestReply", async () => {
+test("distributed-infra: memory coordinator locks, setEx/get/consumeKey, pub/sub, and local replica RPC", async () => {
   const coord = createDistributedCoordinator({ redisUrl: "" });
   assert.equal(coord.mode, "memory");
   assert.equal(coord.isDistributed, false);
+  assert.equal(coord.isRemoteEnabled(), false);
 
-  const l1 = await coord.acquireLock("sched", 5000, "node-a");
+  const l1 = await coord.acquireLock("sched", 5000);
   assert.equal(l1.acquired, true);
-  const l2 = await coord.acquireLock("sched", 5000, "node-b");
+  const l2 = await coord.acquireLock("sched", 5000);
   assert.equal(l2.acquired, false);
-  await coord.releaseLock("sched", "node-a");
-  const l3 = await coord.acquireLock("sched", 5000, "node-b");
+  await l1.release();
+  const l3 = await coord.acquireLock("sched", 5000);
   assert.equal(l3.acquired, true);
+  await l3.release();
 
-  await coord.setHashField("cooldowns", "k1:modelA", JSON.stringify({ until: 12345 }));
-  const hash = await coord.getHash("cooldowns");
-  assert.ok(hash["k1:modelA"].includes("12345"));
-  assert.equal(await coord.incrWindow("rate:ws_1", 10_000), 1);
-  assert.equal(await coord.incrWindow("rate:ws_1", 10_000), 2);
+  await coord.setEx("rate:ws_1", { count: 1 }, 60);
+  assert.deepEqual(JSON.parse(await coord.get("rate:ws_1")), { count: 1 });
+  assert.deepEqual(JSON.parse(await coord.consumeKey("rate:ws_1")), { count: 1 });
+  assert.equal(await coord.get("rate:ws_1"), null);
 
-  await coord.subscribe("rpc:echo", async msg => {
-    await coord.publish(msg.replyTo, { ok: true, echoed: msg.hello });
-  });
-  const reply = await coord.requestReply("rpc:echo", { hello: "world" }, 2000);
-  assert.equal(reply.ok, true);
-  assert.equal(reply.echoed, "world");
+  const events = [];
+  const unsub = coord.subscribe("rpc:echo", msg => events.push(msg));
+  await coord.publish("rpc:echo", { hello: "world" });
+  assert.deepEqual(events, [{ hello: "world" }]);
+  unsub();
+
+  coord.registerReplicaRpcHandler(async msg => ({ ok: true, echoed: msg.hello }));
+  const rpcReply = await coord.requestReplicaRpc(coord.replicaId, { hello: "world" });
+  assert.deepEqual(rpcReply, { ok: true, echoed: "world" });
+
   await coord.close();
 });
 
-test("distributed-infra: real TCP RESP Redis coordinator handles commands, Lua locks, hashes, and pub/sub", async () => {
+test("distributed-infra: real TCP RESP Redis coordinator handles setEx/consumeKey, NX locks, and pub/sub", async () => {
   const { server, port } = await startMockRespServer();
-  const coord = createRedisCoordinator({ redisUrl: `redis://127.0.0.1:${port}`, namespace: "testns" });
+  const coord = createDistributedCoordinator({ redisUrl: `redis://127.0.0.1:${port}` });
   try {
     assert.equal(coord.mode, "redis");
     assert.equal(coord.isDistributed, true);
-    assert.equal(await coord.ping(), "PONG");
+    assert.equal(coord.isRemoteEnabled(), true);
 
-    await coord.setEx("k1", { a: 1 }, 5000);
+    await coord.setEx("k1", { a: 1 }, 60);
     assert.deepEqual(JSON.parse(await coord.get("k1")), { a: 1 });
+    assert.deepEqual(JSON.parse(await coord.consumeKey("k1")), { a: 1 });
+    assert.equal(await coord.get("k1"), null);
 
-    const lockA = await coord.acquireLock("leader", 5000, "replica-a");
-    const lockB = await coord.acquireLock("leader", 5000, "replica-b");
+    const lockA = await coord.acquireLock("leader", 5000);
+    const lockB = await coord.acquireLock("leader", 5000);
     assert.equal(lockA.acquired, true);
     assert.equal(lockB.acquired, false);
-    assert.equal(await coord.releaseLock("leader", "replica-b"), false);
-    assert.equal(await coord.releaseLock("leader", "replica-a"), true);
-
-    await coord.setHashField("cd", "idx0", "999");
-    assert.equal((await coord.getHash("cd")).idx0, "999");
-    await coord.delHashField("cd", "idx0");
-    assert.deepEqual(await coord.getHash("cd"), {});
+    await lockA.release();
+    const lockB2 = await coord.acquireLock("leader", 5000);
+    assert.equal(lockB2.acquired, true);
+    await lockB2.release();
 
     const received = [];
-    const unsub = await coord.subscribe("ws:team_alpha:events", msg => {
+    const unsub = coord.subscribe("ws:team_alpha:events", msg => {
       received.push(msg);
     });
+    await new Promise(r => setTimeout(r, 40));
     const delivered = await coord.publish("ws:team_alpha:events", { type: "run_step", seq: 4 });
     assert.equal(delivered, 1);
-    await new Promise(r => setTimeout(r, 30));
+    await new Promise(r => setTimeout(r, 40));
     assert.equal(received.length, 1);
     assert.equal(received[0].type, "run_step");
     assert.equal(received[0].seq, 4);
-    await unsub();
+    unsub();
   } finally {
     await coord.close();
     await new Promise(r => server.close(r));
   }
 });
 
-test("distributed-infra: PostgreSQL DDL, SQL placeholder conversion, and dual Postgres/SQLite facade", async () => {
+test("distributed-infra: PostgreSQL DDL, SQL placeholder conversion, mutated table parsing, and dual Postgres/SQLite facade", async () => {
   assert.ok(POSTGRES_TENANT_DDL.includes("CREATE TABLE IF NOT EXISTS workspaces"));
   assert.ok(POSTGRES_TENANT_DDL.includes("CREATE TABLE IF NOT EXISTS workspace_members"));
   assert.ok(POSTGRES_TENANT_DDL.includes("workspace_id TEXT NOT NULL"));
@@ -235,18 +272,10 @@ test("distributed-infra: PostgreSQL DDL, SQL placeholder conversion, and dual Po
     "SELECT * FROM threads WHERE workspace_id = ? AND role = '?' AND deleted = ?"
   );
   assert.equal(pgSql, "SELECT * FROM threads WHERE workspace_id = $1 AND role = '?' AND deleted = $2");
-
-  const cfg = resolvePostgresConfig({
-    SQL_HOST: "10.0.0.5",
-    SQL_PORT: "5432",
-    SQL_USER: "postgres",
-    SQL_PASSWORD: "pw",
-    SQL_DB_NAME: "aikb",
-    PGSSLMODE: "require",
-  });
-  assert.equal(cfg.configured, true);
-  assert.equal(cfg.host, "10.0.0.5");
-  assert.equal(cfg.ssl.rejectUnauthorized, false);
+  assert.deepEqual(
+    extractMutatedTableNames("INSERT INTO notes VALUES ('a'); UPDATE folders SET x = 1;"),
+    ["notes", "folders"]
+  );
 
   const recordedQueries = [];
   const fakePool = {
@@ -260,16 +289,16 @@ test("distributed-infra: PostgreSQL DDL, SQL placeholder conversion, and dual Po
   await pgDb.ensureSchema();
   const row = await pgDb.queryOne("SELECT * FROM users WHERE user_id = ?", ["u1"]);
   assert.equal(row.ok, 1);
-  assert.equal(recordedQueries[1].sql, "SELECT * FROM users WHERE user_id = $1");
-  assert.deepEqual(recordedQueries[1].params, ["u1"]);
+  const selectQuery = recordedQueries.find(q => q.sql.startsWith("SELECT * FROM users"));
+  assert.ok(selectQuery);
+  assert.equal(selectQuery.sql, "SELECT * FROM users WHERE user_id = $1");
+  assert.deepEqual(selectQuery.params, ["u1"]);
 
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("CREATE TABLE items (id TEXT PRIMARY KEY, val TEXT)");
   const sqDb = createTenantDatabase({ sqliteDb: sqlite });
   assert.equal(sqDb.mode, "sqlite");
-  await sqDb.transaction(async tx => {
-    await tx.exec("INSERT INTO items (id, val) VALUES (?, ?)", ["a", "1"]);
-  });
+  await sqDb.exec("INSERT INTO items (id, val) VALUES (?, ?)", ["a", "1"]);
   const got = await sqDb.queryOne("SELECT val FROM items WHERE id = ?", ["a"]);
   assert.equal(got.val, "1");
   sqlite.close();
@@ -280,10 +309,17 @@ test("distributed-infra: tenant object store enforces tenants/<workspaceId>/... 
   try {
     const localStore = createTenantObjectStore({ env: {}, dataDir: tmpDir });
     assert.equal(localStore.mode, "local_disk");
-    await localStore.putJson("team-alpha", "artifacts", "brief.json", { title: "Alpha" });
-    const fetched = await localStore.getJson("team-alpha", "artifacts", "brief.json");
-    assert.deepEqual(fetched, { title: "Alpha" });
-    const crossTenant = await localStore.getJson("team-beta", "artifacts", "brief.json");
+    const putLocal = await localStore.putObject(
+      "team-alpha",
+      "artifacts",
+      "brief.json",
+      JSON.stringify({ title: "Alpha" }),
+      "application/json"
+    );
+    assert.equal(putLocal.key, "tenants/team-alpha/artifacts/brief.json");
+    const fetched = await localStore.getObject("team-alpha", "artifacts", "brief.json");
+    assert.deepEqual(JSON.parse(fetched.bytes.toString("utf8")), { title: "Alpha" });
+    const crossTenant = await localStore.getObject("team-beta", "artifacts", "brief.json");
     assert.equal(crossTenant, null);
 
     const reqs = [];

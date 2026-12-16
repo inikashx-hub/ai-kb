@@ -1,9 +1,18 @@
 /**
  * Shared Pure-ESM Managed Agent Harness Engine (`runManagedToolLoop`).
  */
-import { classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces } from './speculative-tool-cache.js';
-export { classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, };
-export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, speculativeCache, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, sleepFn, }?: any): Promise<{
+import { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces } from './speculative-tool-cache.js';
+export { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, };
+export declare function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, speculativeCache, workspaceId, executePrefetchRead, isAborted, onSpeculativeCacheHit, onSpeculativePrefetch, }: {
+    executeCallBatch: any;
+    speculativeCache?: any;
+    workspaceId?: string;
+    executePrefetchRead?: any;
+    isAborted?: () => boolean;
+    onSpeculativeCacheHit?: any;
+    onSpeculativePrefetch?: any;
+}): any;
+export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, sleepFn, }?: any): Promise<{
     completed: boolean;
     pausedForApproval: boolean;
     pausedForTakeover: boolean;
@@ -13,6 +22,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     compactionSummary: string;
     contentsSnapshot: any;
     transientStats: any;
+    speculativeCacheStats: any;
     sliced?: undefined;
     traceStepsSnapshot?: undefined;
     loopStopped?: undefined;
@@ -120,6 +130,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     approval?: undefined;
     text?: undefined;
     lastErr?: undefined;
+    speculativeCacheStats?: undefined;
 } | {
     sliced?: undefined;
     traceStepsSnapshot?: undefined;
@@ -155,6 +166,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     focusState?: undefined;
     contextIndex?: undefined;
     contextPilotStats?: undefined;
+    speculativeCacheStats?: undefined;
 } | {
     sliced?: undefined;
     traceStepsSnapshot?: undefined;
@@ -260,6 +272,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     };
     contentsSnapshot: any;
     transientStats: any;
+    speculativeCacheStats: any;
     text?: undefined;
     thunkStats?: undefined;
     lastErr?: undefined;
@@ -355,6 +368,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     contentsSnapshot: any;
     transientStats: any;
     thunkStats: any;
+    speculativeCacheStats: any;
     lastErr?: undefined;
 } | {
     sliced?: undefined;
@@ -436,5 +450,6 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         lastPromptTokens: number;
         kvCacheHitRatio: number;
     };
+    speculativeCacheStats: any;
 }>;
 //# sourceMappingURL=managed-agent-harness.d.ts.map

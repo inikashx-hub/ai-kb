@@ -7,7 +7,7 @@
     "outDir": "web/research",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node"],
-    "composite": true,
+    "incremental": false,
     "declaration": true,
     "declarationMap": true,
     "sourceMap": true,
