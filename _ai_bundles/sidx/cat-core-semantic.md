@@ -11,7 +11,7 @@ U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semant
 U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
 
 [CATALOG]
-- U1 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 243, 279 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
+- U1 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 242, 278 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
 - U2 | [core-semantic] Cluster: English · Unclustered (1 part(s), 2KB) | Sec: english • KW: english, unclustered, adjective, adverb, copular, verbs, adjectives, compound
 - U3 | [core-semantic] Cluster: General Awareness · Unclustered (1 part(s), 1KB) | Sec: general-awareness • Num: 224 • KW: general, awareness, unclustered, document, rbi, monetary, policy, 224
-- U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s), 13KB) | Sec: Target Profile; Coaching & Tracking Protocol (Paste into AI Studio System Instructions); Daily Think-First Practice Brief (2026-12-15) • Num: 2027, 243, 279, 120, 12 • KW: mentor, profile, daily…
+- U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s), 14KB) | Sec: Target Profile; Coaching & Tracking Protocol (Paste into AI Studio System Instructions); Daily Think-First Practice Brief (2026-12-16) • Num: 2027, 120, $49, 15, 45 • KW: mentor, profile, daily…

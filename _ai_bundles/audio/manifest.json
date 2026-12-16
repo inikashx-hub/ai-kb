@@ -1,6 +1,72 @@
 {
-  "last_generated_date": "2026-12-15",
+  "last_generated_date": "2026-12-16",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-16",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Interview and Group Exercise Communication Drill",
+      "date": "2026-12-16",
+      "topics": [
+        "Group Exercise Initiation",
+        "PREP and OBQ Frameworks",
+        "Bad Bank and Stressed Assets",
+        "Regulatory Sandboxes and Digital Lending"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-16.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-16.mp3",
+      "transcript": [
+        "Panelist: Welcome to today's SBI PO interview and Group Exercise audio drill. Coach, let us set up the first rapid-fire prompt for candidate initiation.",
+        "Coach: Right. Listeners, when you hear the topic, pause the audio and practice opening first. Here is Prompt One: Should public sector banks fully privatize digital banking operations to reduce operational risk?",
+        "Panelist: Time is up. Coach, demonstrate how a candidate can craft a sharp two-sentence response using the Point Reason Example Point framework.",
+        "Coach: Here is a PREP model opener. Public sector banks should partner with FinTechs rather than privatize entirely, because core compliance and security must stay within public oversight. For instance, co-lending frameworks retain risk controls while leveraging digital innovation.",
+        "Panelist: Excellent. Let us move to our first banking current-affairs talking point regarding non-performing asset management and bad bank resolutions.",
+        "Coach: National Asset Reconstruction Company Limited plays a key role here by transferring stressed assets off balance sheets, which frees up capital for credit growth in priority sectors.",
+        "Panelist: Now for Prompt Two for Group Exercise initiation. Listeners, prepare to pause. Topic: Is financial literacy more critical than expanding physical branch networks in rural India?",
+        "Coach: For this prompt, let us use the Observation Benefit Question framework. I observe that digital banking access has expanded rapidly, yet active usage remains low without consumer awareness. Building digital literacy ensures rural customers safely access formal credit, so should we prioritize digital handholding kiosks over full branch setups?",
+        "Panelist: Spot on. Let us finish with our second current-affairs topic on Reserve Bank of India regulatory sandboxes for digital lending.",
+        "Coach: Regulatory sandboxes allow banks to test innovative credit delivery algorithms safely under live supervision, ensuring consumer protection while driving financial inclusion. Keep practicing these quick openers to lead group discussions confidently."
+      ],
+      "size_kb": 750.3,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-16.mp3"
+    },
+    {
+      "id": "daily-briefing-2026-12-16",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Daily Strategy and Trap Drill Breakdown",
+      "date": "2026-12-16",
+      "topics": [
+        "Data Sufficiency Inequality Sign Traps",
+        "Mixture Replacement Total Volume Ratio Trap",
+        "English Comparative Grammar Rules",
+        "Only A Few Syllogism Scope"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-16.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-16.mp3",
+      "transcript": [
+        "Host: Welcome back to SBI PO Daily Prep! We are two hundred forty-two days out from Prelims, building deep foundation habits. Mentor, today's practice brief had some real mind-benders. What is our core focus today?",
+        "Mentor: Today is all about moving from slow calculation habits to five-second cognitive triggers. We are tackling critical traps in Data Sufficiency, mixture ratios, and English comparative logic.",
+        "Host: Let us start with English! I noticed a quick semantic rule about comparisons like comparing climate of town A to town B, or metals. What is the classic trap here?",
+        "Mentor: Always compare like with like. You cannot compare the climate of city A to city B directly; you must say climate of city A is better than that of city B. And when comparing one item to a group, write gold is more precious than any other metal, not just any metal.",
+        "Host: Ah, including that of and other prevents self-comparison errors! Now, what about the Data Sufficiency algebraic inequality drill? Why do candidates fall for statement one?",
+        "Mentor: The trap is variable cancellation without knowing the sign! In a squared b greater than a b squared, dividing by a b assumes a b is positive. If both variables are negative, the inequality flips completely, making it insufficient on its own.",
+        "Host: That is a classic five-second check! What about the mixture replacement problem? It gave a final ratio of chemical to water as forty-nine to fifteen. Where is the hidden pitfall?",
+        "Mentor: The denominator trap! Candidates use forty-nine over fifteen instead of forty-nine over sixty-four. Remember, remaining reagent must be compared to the total mixture volume, which is forty-nine plus fifteen, giving sixty-four. Taking the square root of forty-nine over sixty-four saves forty-five seconds.",
+        "Host: That total volume denominator shift is huge! And finally, how do we handle Syllogisms with the only a few condition today?",
+        "Mentor: Remember that only a few means both some are and some are not. Never allow all FinTechs to become Unicorns under that restriction. Keep triggering these exact micro-rules every single day, and you will stay ahead!"
+      ],
+      "size_kb": 793.4,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-16.mp3"
+    },
     {
       "id": "interview-drill-2026-12-15",
       "kind": "interview",
@@ -301,5 +367,5 @@
       "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-10.mp3"
     }
   ],
-  "updated_at": "2026-12-15T10:17:54Z"
+  "updated_at": "2026-12-16T17:55:13Z"
 }

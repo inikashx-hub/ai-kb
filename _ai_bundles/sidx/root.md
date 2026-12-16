@@ -34,7 +34,7 @@
 
 [SUBJECT_CATALOGS]
 - Core Semantic (4 topic(s), 2.0KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-core-semantic.md
-- Distilled (6 topic(s), 2.8KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-distilled.md
+- Distilled (7 topic(s), 3.1KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-distilled.md
 - General Awareness (36 topic(s), 20.8KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-general-awareness.md
 - English (3 topic(s), 1.9KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-english.md
 - Miscellaneous (1 topic(s), 1.4KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-miscellaneous.md
@@ -84,15 +84,16 @@ U41: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 U42: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p42.md
 
 [CATALOG]
-- U1 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 243, 279 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
+- U1 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 242, 278 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
 - U2 | [core-semantic] Cluster: English · Unclustered (1 part(s), 2KB) | Sec: english • KW: english, unclustered, adjective, adverb, copular, verbs, adjectives, compound
 - U3 | [core-semantic] Cluster: General Awareness · Unclustered (1 part(s), 1KB) | Sec: general-awareness • Num: 224 • KW: general, awareness, unclustered, document, rbi, monetary, policy, 224
 - U4 | [distilled] Adjectives (Distilled) (1 part(s), 3KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas; Problems Solved • Q: Problems Solved
 - U5§banking-insur-5e31 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (1 part(s), 5KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • Num: 40%, 18%, 4%, 2%, 6% • Q: Monetary Policy & Liquidity Norms | Capital Requirements & Net…
 - U6 | [distilled] Examiner Pattern Index: document (18/18 Chapters Ready) (1 part(s), 3KB) | Sec: Examiner Pattern Index: document (18/18 Chapters Ready) • Num: 18/18, 224, 10, 11, 12 • KW: examiner, document, pattern, index, 18/18, chapters, ready, rbi
-- U7§fixing-github-c29f | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (1 part(s), 12KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • Num: 26.04, 668, 75%, 90%, 98% • Q: 1. `.github/workflows/build-pdfs.yml | 2. `render.py` (Tokenization…
-- U7§knowledge-bas-988c | [distilled] Knowledge Base (Distilled) (1 part(s), 12KB) | Sec: Knowledge Base (Distilled); Knowledge Base • KW: knowledge, base, miscellaneous
-- U7§optimizing-tw-e19f | [distilled] Optimizing Two-Step LLM Routing (Distilled) (1 part(s), 12KB) | Sec: Optimizing Two-Step LLM Routing (Distilled); TL;DR; Key Concepts, Rules & Formulas • Num: $0, 35, 20, 34, 45 • KW: kb, min, url, urls, ai, config, context, google
+- U7§fixing-github-c29f | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (1 part(s), 22KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • Num: 26.04, 668, 75%, 90%, 98% • Q: 1. `.github/workflows/build-pdfs.yml | 2. `render.py` (Tokenization…
+- U7§knowledge-bas-988c | [distilled] Knowledge Base (Distilled) (1 part(s), 22KB) | Sec: Knowledge Base (Distilled); Knowledge Base • KW: knowledge, base, miscellaneous
+- U7§mcp-scaling-p-9b71 | [distilled] MCP Scaling & Plug-and-Play Connectors — arXiv 2025–2026 Synthesis (Distilled) (1 part(s), 22KB) | Sec: MCP Scaling & Plug-and-Play Connectors — arXiv 2025–2026 Synthesis (Distilled); TL;DR; Extracted arXiv Papers (Through December 16, 2026) • Num: 2.1, 95%, 16, 2026, 2604.21816 • Q: 1. Standardized…
+- U7§optimizing-tw-e19f | [distilled] Optimizing Two-Step LLM Routing (Distilled) (1 part(s), 22KB) | Sec: Optimizing Two-Step LLM Routing (Distilled); TL;DR; Key Concepts, Rules & Formulas • Num: $0, 35, 20, 34, 45 • KW: kb, min, url, urls, ai, config, context, google
 - U8[P1:document/1],U9[P2:document/1],U10[P3:document/1] | [general-awareness] Banking & Insurance General Awareness Compendium -> Ch01. RBI & Monetary Policy 224 Q (3 part(s), 64KB) | Sec: Banking & Insurance General Awareness Compendium; AffairsCloud Self Evaluation Archive · Topic-Wise Previous Year Questions (2019 - 2026); Included Topic Chapters • Num: 2019, 2026, 224, 02, 642 •…
 - U5§banking-insur-6384,U11,U12[P6:document/1] | [general-awareness] Banking & Insurance General Awareness Compendium -> Ch02. Banking & Financial Awarene (6 part(s), 146KB · Distilled+Index+Tail) | Sec: 2. Banking & Financial Awareness; [Chapter Context: 2. Banking & Financial Awareness] • Num: 642, Rs.1000, 10, 12, 11 • Q: 2. Banking & Financial Awareness 642 Qs | 1. Which of the following public…
 - U13[P1:document/1],U14[P2:document/1] | [general-awareness] Banking & Insurance General Awareness Compendium -> Ch03. Indian Economy & Union Budg (2 part(s), 36KB) | Sec: 3. Indian Economy & Union Budget; [Chapter Context: 3. Indian Economy & Union Budget] • Num: 156, 40%, 2026, 18%, 1986 • Q: 3. Indian Economy & Union Budget 156 Qs | 1. Which category of products…
