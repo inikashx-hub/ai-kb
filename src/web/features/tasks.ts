@@ -1,0 +1,590 @@
+import { appState, getActiveDomainPack, safeGet, safeSet } from "../core/state.js";
+import { domEl } from "../core/helpers.js";
+import { escapeHtml } from "../../lib/studio-core.mjs";
+import {
+  HARD_BLOCK_CATEGORIES,
+  getPackStandingRulePresets,
+  normalizeStandingRule,
+  normalizeStandingRuleAuditLog,
+  summarizeStandingRulesMetrics,
+} from "../../lib/standing-rules-core.mjs";
+import {
+  getPackProspectiveIntentions,
+  normalizeAuditDecisionEntry,
+  normalizeProactivityCalibration,
+  normalizeProspectiveIntention,
+} from "../../lib/proactivity-core.mjs";
+import { switchMode } from "./navigation.js";
+import { renderTasksRoutinesList } from "./make-studio.js";
+import { renderMorningBriefCard } from "./google-workspace.js";
+import {
+  edgeAuthHeaders,
+  edgeRelayAwareFetch,
+  getRunningThreadIdSet,
+  getUnifiedEdgeEndpoints,
+  loadProjectThreads,
+  saveProjectThreads,
+} from "./tutor-storage.js";
+import { getTutorThreadsState, renderTutorConversation, renderTutorSidebar } from "./tutor-coding.js";
+
+const STANDING_RULES_KEY = "ai_kb_standing_rules_v1";
+const STANDING_AUDIT_KEY = "ai_kb_standing_rules_audit_v1";
+const PROACTIVE_CAL_KEY = "ai_kb_proactive_calibration_v1";
+const PROACTIVE_INTENTIONS_KEY = "ai_kb_prospective_intentions_v1";
+const PROACTIVE_AUDIT_KEY = "ai_kb_proactive_audit_v1";
+const TOPIC_PRACTICED_KEY = "ai_kb_topic_practiced_v1";
+
+export const tutorRoutineRunsCache = new Map<string, any[]>();
+let telemetrySyncTimer: any = null;
+
+export function formatSpecialistRoleLabel(role: string, fallback = "Coordinator"): string {
+  const clean = String(role || "").trim().toLowerCase();
+  const map: Record<string, string> = {
+    coordinator: "Coordinator",
+    worker: "Worker",
+    quant: "Quant Specialist",
+    reasoning: "Reasoning Specialist",
+    english: "English Specialist",
+    synthesizer: "Briefing Synthesizer",
+    critic: "Review Critic",
+    coder: "Coding Agent",
+  };
+  return map[clean] || (clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : fallback);
+}
+
+export function getRoutineIdForThread(thread: any): string {
+  return String(thread?.routineId || thread?.id || "");
+}
+
+export async function fetchRoutineRunsForThread(
+  routineId: string,
+  opts: { force?: boolean } = {}
+): Promise<any[]> {
+  const clean = String(routineId || "").trim();
+  if (!clean) return [];
+  if (!opts.force && tutorRoutineRunsCache.has(clean)) return tutorRoutineRunsCache.get(clean)!;
+  try {
+    const endpoints = getUnifiedEdgeEndpoints();
+    const url = endpoints.routineRunsUrl
+      ? endpoints.routineRunsUrl(clean)
+      : `${endpoints.origin}/api/edge/routines/${encodeURIComponent(clean)}/runs`;
+    const resp = await edgeRelayAwareFetch(url, { headers: edgeAuthHeaders() });
+    if (resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      const runs = Array.isArray(data?.runs) ? data.runs : [];
+      tutorRoutineRunsCache.set(clean, runs);
+      return runs;
+    }
+  } catch {}
+  return [];
+}
+
+export function loadLocalStandingRules(): any[] {
+  try {
+    const raw = JSON.parse(safeGet(STANDING_RULES_KEY, "[]"));
+    return (Array.isArray(raw) ? raw : []).map((r: any) => normalizeStandingRule(r)).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalStandingRules(rules: any[]): any[] {
+  const clean = (Array.isArray(rules) ? rules : []).map((r: any) => normalizeStandingRule(r)).filter(Boolean);
+  safeSet(STANDING_RULES_KEY, JSON.stringify(clean));
+  return clean;
+}
+
+export function loadLocalStandingRuleAudit(): any[] {
+  try {
+    return normalizeStandingRuleAuditLog(JSON.parse(safeGet(STANDING_AUDIT_KEY, "[]")));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalStandingRuleAudit(entries: any[]): any[] {
+  const clean = normalizeStandingRuleAuditLog(entries);
+  safeSet(STANDING_AUDIT_KEY, JSON.stringify(clean));
+  return clean;
+}
+
+export function loadLocalProactiveAudit(): any[] {
+  try {
+    const raw = JSON.parse(safeGet(PROACTIVE_AUDIT_KEY, "[]"));
+    return (Array.isArray(raw) ? raw : []).map((e: any) => normalizeAuditDecisionEntry(e)).slice(0, 60);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalProactiveAudit(entriesOrEntry: any): any[] {
+  const list = Array.isArray(entriesOrEntry) ? entriesOrEntry : [entriesOrEntry, ...loadLocalProactiveAudit()];
+  const clean = list.map((e: any) => normalizeAuditDecisionEntry(e)).slice(0, 60);
+  safeSet(PROACTIVE_AUDIT_KEY, JSON.stringify(clean));
+  return clean;
+}
+
+export function loadLocalProactiveCalibration(): any {
+  try {
+    return normalizeProactivityCalibration(JSON.parse(safeGet(PROACTIVE_CAL_KEY, "{}")));
+  } catch {
+    return normalizeProactivityCalibration({});
+  }
+}
+
+export function saveLocalProactiveCalibration(cal: any): any {
+  const clean = normalizeProactivityCalibration(cal || {});
+  safeSet(PROACTIVE_CAL_KEY, JSON.stringify(clean));
+  return clean;
+}
+
+export function loadLocalProspectiveIntentions(): any[] {
+  try {
+    const raw = JSON.parse(safeGet(PROACTIVE_INTENTIONS_KEY, "[]"));
+    if (Array.isArray(raw) && raw.length) {
+      return raw.map((i: any) => normalizeProspectiveIntention(i)).filter(Boolean);
+    }
+  } catch {}
+  return getPackProspectiveIntentions(getActiveDomainPack());
+}
+
+export function saveLocalProspectiveIntentions(list: any[]): any[] {
+  const clean = (Array.isArray(list) ? list : []).map((i: any) => normalizeProspectiveIntention(i)).filter(Boolean);
+  safeSet(PROACTIVE_INTENTIONS_KEY, JSON.stringify(clean));
+  return clean;
+}
+
+export function markTopicPracticedNow(topicKey: string): void {
+  const clean = String(topicKey || "").trim();
+  if (!clean) return;
+  try {
+    const map = JSON.parse(safeGet(TOPIC_PRACTICED_KEY, "{}"));
+    map[clean] = Date.now();
+    safeSet(TOPIC_PRACTICED_KEY, JSON.stringify(map));
+  } catch {}
+  scheduleProactiveTelemetrySync();
+}
+
+export function openThreadInProjectMode(threadId: string): void {
+  const threads = loadProjectThreads();
+  const target = threads.find((t: any) => t.id === threadId) || threads[0];
+  if (target) {
+    saveProjectThreads(threads, target.id);
+    switchMode("home");
+    renderTutorSidebar();
+    renderTutorConversation();
+  } else {
+    switchMode("home");
+  }
+}
+
+export function scheduleProactiveTelemetrySync(): void {
+  if (telemetrySyncTimer) clearTimeout(telemetrySyncTimer);
+  telemetrySyncTimer = setTimeout(() => {
+    void syncProactiveTelemetryToEdge();
+  }, 1600);
+}
+
+export async function syncProactiveTelemetryToEdge(): Promise<void> {
+  if (!appState.edgeWorkspaceUnlocked) return;
+  try {
+    const endpoints = getUnifiedEdgeEndpoints();
+    await edgeRelayAwareFetch(`${endpoints.origin}/api/edge/proactive/telemetry`, {
+      method: "POST",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        calibration: loadLocalProactiveCalibration(),
+        packId: getActiveDomainPack()?.id || "",
+      }),
+    });
+  } catch {}
+}
+
+export async function refreshIngestStatus(): Promise<void> {
+  try {
+    const endpoints = getUnifiedEdgeEndpoints();
+    const resp = await edgeRelayAwareFetch(endpoints.ingestStatusUrl, { headers: edgeAuthHeaders() });
+    if (resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      appState.edgeIngestState = {
+        ...appState.edgeIngestState,
+        cursors: Array.isArray(data?.cursors) ? data.cursors : [],
+        webhookSources: Array.isArray(data?.sources) ? data.sources : [],
+        recentEvents: Array.isArray(data?.events) ? data.events : [],
+        telemetrySummary: data?.telemetry || null,
+      };
+      const meta = domEl("tasksIngestSummaryMeta");
+      if (meta) {
+        meta.textContent = `Sources: ${appState.edgeIngestState.webhookSources.length} · Events: ${appState.edgeIngestState.recentEvents.length}`;
+      }
+    }
+  } catch {}
+}
+
+export async function refreshKnowledgeGraphState(_opts: { quiet?: boolean } = {}): Promise<void> {
+  try {
+    const endpoints = getUnifiedEdgeEndpoints();
+    const resp = await edgeRelayAwareFetch(endpoints.knowledgeGraphUrl, { headers: edgeAuthHeaders() });
+    if (resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      const meta = domEl("tasksKgSummaryMeta");
+      if (meta) {
+        const entities = Array.isArray(data?.entities) ? data.entities.length : 0;
+        const relations = Array.isArray(data?.edges) ? data.edges.length : 0;
+        const episodes = Array.isArray(data?.episodes) ? data.episodes.length : 0;
+        meta.textContent = `Entities: ${entities} · Relations: ${relations} · Episodes: ${episodes}`;
+      }
+    }
+  } catch {}
+}
+
+export function renderProactivePolicySection(): void {
+  const cal = loadLocalProactiveCalibration();
+  const intentions = loadLocalProspectiveIntentions();
+  const audits = loadLocalProactiveAudit();
+  const sumEl = domEl("tasksProactiveSummaryMeta");
+  const listEl = domEl("tasksProactiveIntentionsList");
+  const auditEl = domEl("tasksProactiveAuditList");
+  if (sumEl) {
+    sumEl.textContent = `Posture: ${cal.posture || "balanced"} · Trust: ${Math.round((cal.trustScore ?? 0.78) * 100)}% · Intentions: ${intentions.length}`;
+  }
+  if (listEl) {
+    listEl.innerHTML = intentions.length
+      ? intentions
+          .map(
+            (i: any) => `
+              <div class="card">
+                <div class="proactive-card-row">
+                  <div class="proactive-card-main">
+                    <strong>${escapeHtml(i.title || i.id)}</strong>
+                    <div class="proactive-card-sub">${escapeHtml(i.triggerType || "cue")} · ${escapeHtml(i.subject || "Mixed")}</div>
+                  </div>
+                  <span class="meta-tag ${i.enabled !== false ? "ok" : ""}">${i.enabled !== false ? "Active" : "Paused"}</span>
+                </div>
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="meta">No prospective intentions configured.</div>`;
+  }
+  if (auditEl) {
+    auditEl.innerHTML = audits.length
+      ? audits
+          .slice(0, 8)
+          .map((a: any) => `<div class="card"><div class="meta">${escapeHtml(a.decision || "abstain")} · ${escapeHtml(a.reason || "")}</div></div>`)
+          .join("")
+      : `<div class="meta">No POSDP interventions logged yet.</div>`;
+  }
+}
+
+export async function refreshProactiveState(): Promise<void> {
+  if (appState.edgeWorkspaceUnlocked) {
+    try {
+      const endpoints = getUnifiedEdgeEndpoints();
+      const resp = await edgeRelayAwareFetch(endpoints.proactiveUrl, { headers: edgeAuthHeaders() });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        if (data?.calibration) saveLocalProactiveCalibration(data.calibration);
+        if (Array.isArray(data?.intentions)) saveLocalProspectiveIntentions(data.intentions);
+        if (Array.isArray(data?.audits)) saveLocalProactiveAudit(data.audits);
+      }
+    } catch {}
+  }
+  renderProactivePolicySection();
+}
+
+export function renderStandingRulesSection(): void {
+  const rules = loadLocalStandingRules();
+  const audit = loadLocalStandingRuleAudit();
+  const metrics = summarizeStandingRulesMetrics(rules, audit);
+
+  const summaryEl = domEl("tasksStandingSummaryMeta");
+  const mActive = domEl("tasksStandingMetricActive");
+  const mAuto = domEl("tasksStandingMetricAutoToday");
+  const mTaint = domEl("tasksStandingMetricTaint");
+  const mLocked = domEl("tasksStandingMetricLocked");
+  const listEl = domEl("tasksStandingRulesList");
+  const lockedEl = domEl("tasksStandingLockedList");
+  const auditEl = domEl("tasksStandingAuditList");
+  const presetsEl = domEl("tasksStandingPresets");
+
+  const lockedCount = Object.keys(HARD_BLOCK_CATEGORIES || {}).length || 4;
+  if (summaryEl) {
+    summaryEl.textContent = `${metrics.activeCount || 0} active · Auto-approve suspended automatically on tainted turns · ${lockedCount} locked categories`;
+  }
+  if (mActive) mActive.textContent = String(metrics.activeCount || 0);
+  if (mAuto) mAuto.textContent = String(metrics.autoApprovedToday || 0);
+  if (mTaint) mTaint.textContent = String(metrics.taintedSuspendedCount || 0);
+  if (mLocked) mLocked.textContent = String(lockedCount);
+
+  if (presetsEl) {
+    const presets = getPackStandingRulePresets(getActiveDomainPack());
+    presetsEl.innerHTML = presets
+      .map((p: any) => `<button type="button" class="batch-btn" data-standing-preset="${escapeHtml(p.id)}">+ ${escapeHtml(p.label)}</button>`)
+      .join("");
+  }
+
+  if (listEl) {
+    listEl.innerHTML = rules.length
+      ? rules
+          .map(
+            (r: any) => `
+              <div class="standing-rule-card">
+                <div class="standing-rule-row">
+                  <div class="standing-rule-main">
+                    <strong>${escapeHtml(r.label || r.toolName)}</strong>
+                    <div class="standing-rule-meta">${escapeHtml(r.toolName)} · ${r.enabled !== false ? "Active" : "Paused"}</div>
+                  </div>
+                  <div class="btns">
+                    <button type="button" class="rec-btn" data-standing-del="${escapeHtml(r.id)}">Revoke</button>
+                  </div>
+                </div>
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="card"><div class="meta">No standing auto-approval rules active. Tools with side effects ask for approval.</div></div>`;
+
+    listEl.querySelectorAll("button[data-standing-del]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        const next = loadLocalStandingRules().filter((x: any) => x.id !== btn.dataset.standingDel);
+        saveLocalStandingRules(next);
+        renderStandingRulesSection();
+      });
+    });
+  }
+
+  if (lockedEl) {
+    lockedEl.innerHTML = Object.entries(HARD_BLOCK_CATEGORIES || {})
+      .map(
+        ([k, v]: [string, any]) => `
+          <div class="standing-locked-card">
+            <div class="standing-locked-head"><strong>${escapeHtml(v?.label || k)}</strong><span class="meta-tag warn">LOCKED</span></div>
+            <div class="standing-locked-desc">${escapeHtml(v?.description || "Always requires explicit approval or hard-blocked.")}</div>
+          </div>
+        `
+      )
+      .join("");
+  }
+
+  if (auditEl) {
+    auditEl.innerHTML = audit.length
+      ? audit.slice(0, 8).map((a: any) => `<div class="card"><div class="meta">${escapeHtml(a.decision)} · ${escapeHtml(a.toolName)} · ${escapeHtml(a.summary || "")}</div></div>`).join("")
+      : `<div class="meta">No standing rule decisions recorded yet.</div>`;
+  }
+}
+
+export async function refreshStandingRulesState(): Promise<void> {
+  if (appState.edgeWorkspaceUnlocked) {
+    try {
+      const endpoints = getUnifiedEdgeEndpoints();
+      const resp = await edgeRelayAwareFetch(endpoints.standingRulesUrl, { headers: edgeAuthHeaders() });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        if (Array.isArray(data?.rules)) saveLocalStandingRules(data.rules);
+        if (Array.isArray(data?.audit)) saveLocalStandingRuleAudit(data.audit);
+      }
+    } catch {}
+  }
+  renderStandingRulesSection();
+}
+
+export async function refreshTasksOutbox(): Promise<void> {
+  if (appState.edgeWorkspaceUnlocked) {
+    try {
+      const endpoints = getUnifiedEdgeEndpoints();
+      const resp = await edgeRelayAwareFetch(endpoints.outboxUrl, { headers: edgeAuthHeaders() });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        appState.edgeOutboxItems = Array.isArray(data?.items) ? data.items : [];
+      }
+    } catch {}
+  }
+  renderTasksView();
+}
+
+export async function refreshTasksFollowups(): Promise<void> {
+  if (appState.edgeWorkspaceUnlocked) {
+    try {
+      const endpoints = getUnifiedEdgeEndpoints();
+      const resp = await edgeRelayAwareFetch(endpoints.followupsUrl, { headers: edgeAuthHeaders() });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        appState.edgeFollowups = Array.isArray(data?.items) ? data.items : [];
+      }
+    } catch {}
+  }
+  renderTasksView();
+}
+
+export function renderHomePriorityDeck(): void {
+  const deck = domEl("homePriorityDeck");
+  const feed = domEl("homeApprovalsFeed");
+  const countEl = domEl("homeApprovalsCount");
+  const listEl = domEl("homeApprovalsList");
+  if (!deck) return;
+
+  const threads = loadProjectThreads();
+  const pending: Array<{ thread: any; approval: any }> = [];
+  for (const th of threads) {
+    if (th.pendingApproval) pending.push({ thread: th, approval: th.pendingApproval });
+  }
+  if (feed && countEl && listEl) {
+    countEl.textContent = `${pending.length} pending`;
+    feed.classList.toggle("hidden", pending.length === 0);
+    listEl.innerHTML = pending
+      .slice(0, 4)
+      .map(
+        ({ thread, approval }) => `
+          <div class="card">
+            <div class="row">
+              <div>
+                <strong>${escapeHtml(approval.title || approval.toolName || "Tool Approval")}</strong>
+                <div class="meta">${escapeHtml(thread.title || "Worker")} · ${escapeHtml(approval.detail || "")}</div>
+              </div>
+              <button type="button" class="primary-btn" data-home-open-thr="${escapeHtml(thread.id)}">Review</button>
+            </div>
+          </div>
+        `
+      )
+      .join("");
+    listEl.querySelectorAll("button[data-home-open-thr]").forEach((btn: any) => {
+      btn.addEventListener("click", () => openThreadInProjectMode(btn.dataset.homeOpenThr || ""));
+    });
+  }
+  const allTasksBtn = domEl("homeViewAllTasksBtn");
+  if (allTasksBtn && !allTasksBtn.dataset.bound) {
+    allTasksBtn.dataset.bound = "1";
+    allTasksBtn.addEventListener("click", () => switchMode("tasks"));
+  }
+}
+
+export function renderTasksView(): void {
+  const threads = loadProjectThreads();
+  const runningIds = getRunningThreadIdSet(threads);
+  const pending = threads.filter((t: any) => Boolean(t.pendingApproval));
+  const outbox = Array.isArray(appState.edgeOutboxItems) ? appState.edgeOutboxItems : [];
+  const jobs = Array.isArray(appState.tasksServerJobs) ? appState.tasksServerJobs : [];
+  const followups = Array.isArray(appState.edgeFollowups) ? appState.edgeFollowups : [];
+  const reminders = Array.isArray(appState.edgeReminders) ? appState.edgeReminders : [];
+  const notifs = Array.isArray(appState.edgeNotifications) ? appState.edgeNotifications : [];
+
+  if (domEl("tasksCountApproval")) domEl("tasksCountApproval").textContent = String(pending.length);
+  if (domEl("tasksCountRunning")) domEl("tasksCountRunning").textContent = String(runningIds.size);
+  if (domEl("tasksCountScheduled")) domEl("tasksCountScheduled").textContent = String(reminders.length + (appState.edgeRoutines?.length || 0));
+  if (domEl("tasksCountCompleted")) domEl("tasksCountCompleted").textContent = String(jobs.filter((j: any) => j.status === "completed").length + outbox.length);
+
+  const appList = domEl("tasksApprovalList");
+  if (appList) {
+    appList.innerHTML = pending.length
+      ? pending
+          .map(
+            (th: any) => `
+              <div class="card">
+                <div class="row">
+                  <div>
+                    <strong>${escapeHtml(th.pendingApproval?.title || "Pending Action")}</strong>
+                    <div class="meta">${escapeHtml(th.title || th.id)} · ${escapeHtml(th.pendingApproval?.detail || "")}</div>
+                  </div>
+                  <button type="button" class="primary-btn" data-task-open-thr="${escapeHtml(th.id)}">Open Thread</button>
+                </div>
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="card"><div class="meta">No pending approvals.</div></div>`;
+    appList.querySelectorAll("button[data-task-open-thr]").forEach((btn: any) => {
+      btn.addEventListener("click", () => openThreadInProjectMode(btn.dataset.taskOpenThr || ""));
+    });
+  }
+
+  const obCount = domEl("tasksOutboxCountLabel");
+  const obList = domEl("tasksOutboxList");
+  if (obCount) obCount.textContent = `(${outbox.length})`;
+  if (obList) {
+    obList.innerHTML = outbox.length
+      ? outbox.map((item: any) => `<div class="card duet-outbox-card"><strong>${escapeHtml(item.title || "Deliverable")}</strong><div class="meta">${escapeHtml(item.summary || "")}</div></div>`).join("")
+      : `<div class="card"><div class="meta">Outbox is empty.</div></div>`;
+  }
+
+  const jobsList = domEl("tasksJobsList");
+  if (jobsList) {
+    jobsList.innerHTML = jobs.length
+      ? jobs
+          .slice(0, 12)
+          .map(
+            (j: any) => `
+              <div class="card">
+                <div class="row">
+                  <div><strong>${escapeHtml(j.title || j.id)}</strong><div class="meta">${escapeHtml(j.status || "idle")}</div></div>
+                  ${j.threadId ? `<button type="button" class="batch-btn" data-job-thr="${escapeHtml(j.threadId)}">View Thread</button>` : ""}
+                </div>
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="card"><div class="meta">No active background jobs.</div></div>`;
+    jobsList.querySelectorAll("button[data-job-thr]").forEach((btn: any) => {
+      btn.addEventListener("click", () => openThreadInProjectMode(btn.dataset.jobThr || ""));
+    });
+  }
+
+  const schedList = domEl("tasksScheduledList");
+  if (schedList) {
+    schedList.innerHTML = reminders.length
+      ? reminders.map((r: any) => `<div class="card"><strong>${escapeHtml(r.message || "Reminder")}</strong><div class="meta">${escapeHtml(r.dueAt || "")}</div></div>`).join("")
+      : `<div class="card"><div class="meta">No upcoming reminders scheduled.</div></div>`;
+  }
+
+  const fuList = domEl("tasksFollowupsList");
+  if (fuList) {
+    fuList.innerHTML = followups.length
+      ? followups.map((f: any) => `<div class="card"><strong>${escapeHtml(f.reason || "Follow-up")}</strong><div class="meta">${escapeHtml(f.status || "scheduled")}</div></div>`).join("")
+      : `<div class="card"><div class="meta">No proactive follow-ups queued.</div></div>`;
+  }
+
+  const alList = domEl("tasksAlertsList");
+  if (alList) {
+    alList.innerHTML = notifs.length
+      ? notifs.slice(0, 10).map((n: any) => `<div class="card"><strong>${escapeHtml(n.title || "Alert")}</strong><div class="meta">${escapeHtml(n.body || "")}</div></div>`).join("")
+      : `<div class="card"><div class="meta">No alerts.</div></div>`;
+  }
+
+  renderTasksRoutinesList();
+  renderMorningBriefCard("tasks");
+  renderStandingRulesSection();
+}
+
+export async function refreshTasksData(): Promise<void> {
+  const refreshBtn = domEl("tasksRefreshBtn");
+  if (refreshBtn && !refreshBtn.dataset.bound) {
+    refreshBtn.dataset.bound = "1";
+    refreshBtn.addEventListener("click", () => void refreshTasksData());
+  }
+  const filterTabs = domEl("tasksFilterTabs");
+  if (filterTabs && !filterTabs.dataset.bound) {
+    filterTabs.dataset.bound = "1";
+    filterTabs.querySelectorAll("button[data-tasks-filter]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        appState.tasksFilterMode = btn.dataset.tasksFilter || "all";
+        filterTabs.querySelectorAll("button[data-tasks-filter]").forEach((x: any) => {
+          x.classList.toggle("active", x === btn);
+          x.setAttribute("aria-selected", String(x === btn));
+        });
+        renderTasksView();
+      });
+    });
+  }
+
+  try {
+    const endpoints = getUnifiedEdgeEndpoints();
+    const jobsUrl = endpoints.isLocalExpress ? `${endpoints.origin}/api/project/jobs` : `${endpoints.origin}/api/edge/jobs`;
+    const resp = await edgeRelayAwareFetch(jobsUrl, { headers: edgeAuthHeaders() }).catch(() => null);
+    if (resp?.ok) {
+      const data = await resp.json().catch(() => ({}));
+      if (Array.isArray(data?.jobs)) appState.tasksServerJobs = data.jobs;
+    }
+  } catch {}
+  renderTasksView();
+  void getTutorThreadsState;
+}

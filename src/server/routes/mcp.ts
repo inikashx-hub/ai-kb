@@ -1,0 +1,717 @@
+import type { Express, Request, Response } from 'express';
+import {
+  OAUTH_STATE_COOKIE_NAME,
+  buildOAuthStateCookieOptions,
+  buildProviderOAuthStartAsync,
+  buildRemoteMcpOAuthStartAsync,
+  discoverRemoteMcpOAuth,
+  getOAuthAppUrl,
+  getOAuthRedirectUri,
+  isAllowedOAuthMutationOrigin,
+  probeProviderAccountMeta,
+} from '../../../server-oauth-mcp.mjs';
+import {
+  auditMcpConnectorSecurity,
+  classifyMcpToolAccess,
+  formatMcpToolResultAsCitation,
+  inspectMcpToolMetadata,
+} from '../../../web/lib/mcp-core.mjs';
+import {
+  buildCuratedConnectorId,
+  buildCuratedDirectoryStatusList,
+  getCuratedDirectorySpec,
+  normalizeCuratedTokenInput,
+} from '../../../web/lib/mcp-directory-core.mjs';
+import {
+  MCP_MARKETPLACE_CATALOG,
+  MCP_MARKETPLACE_CATEGORIES,
+  buildClientMetadataDocument,
+  filterMcpMarketplace,
+} from '../../../web/lib/mcp-oauth-dcr-core.mjs';
+import { evaluateIntentBoundToolAuth, evaluateSafeMcpLookahead } from '../../../web/lib/security-core.mjs';
+import { inspectOutboundPayloadDlp, scanAndSanitizeInboundContent } from '../../../web/lib/security-core.mjs';
+import { validateEditedToolArgs } from '../../../web/lib/duet-core.mjs';
+import type { ServerRuntimeContext } from '../types.js';
+
+export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void {
+  app.get('/api/mcp/directory', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const connectors = wsMcp.listPublic();
+    const appUrl = getOAuthAppUrl(process.env);
+    return res.json({
+      ok: true,
+      runtime: 'express',
+      workspaceId: tenant.workspaceId,
+      callbackUrl: getOAuthRedirectUri(process.env, '/auth/callback'),
+      providers: buildCuratedDirectoryStatusList({
+        connectors,
+        env: process.env,
+        appUrl,
+      }),
+    });
+  });
+
+  app.get('/api/mcp/oauth/:providerId/url', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const providerId = String(req.params.providerId || '');
+    try {
+      const started = await buildProviderOAuthStartAsync(providerId, {
+        env: process.env,
+        workspaceId: tenant.workspaceId,
+        coordinator: ctx.coordinator,
+        tenantDb: ctx.tenantDb,
+      });
+      res.cookie(OAUTH_STATE_COOKIE_NAME, started.nonce, buildOAuthStateCookieOptions() as any);
+      return res.json({
+        ok: true,
+        workspaceId: tenant.workspaceId,
+        providerId: started.providerId,
+        providerName: started.providerName,
+        url: started.url,
+        redirectUri: started.redirectUri,
+      });
+    } catch (err: any) {
+      const msg = String(err?.message || 'OAuth URL generation failed');
+      const status = /not configured/i.test(msg) ? 503 : 400;
+      return res.status(status).json({
+        error: msg,
+        code: /not configured/i.test(msg) ? 'OAUTH_NOT_CONFIGURED' : 'OAUTH_START_ERROR',
+      });
+    }
+  });
+
+  app.get('/.well-known/oauth-client.json', (_req: Request, res: Response) => {
+    const appUrl = getOAuthAppUrl(process.env);
+    const redirectUri = getOAuthRedirectUri(process.env, '/auth/callback');
+    return res.json(buildClientMetadataDocument({ appUrl, redirectUri }));
+  });
+
+  app.get('/api/mcp/marketplace', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const connectors = wsMcp.listPublic();
+    const byProviderOrEndpoint = new Map<string, any>();
+    for (const c of connectors) {
+      if (c.providerId) byProviderOrEndpoint.set(String(c.providerId).toLowerCase(), c);
+      if (c.endpoint) byProviderOrEndpoint.set(String(c.endpoint).replace(/\/+$/, '').toLowerCase(), c);
+      if (c.id) byProviderOrEndpoint.set(String(c.id).toLowerCase(), c);
+    }
+    const query = typeof req.query.q === 'string' ? req.query.q : '';
+    const category = typeof req.query.category === 'string' ? req.query.category : 'all';
+    const filtered = filterMcpMarketplace(MCP_MARKETPLACE_CATALOG, { query, category }).map((item: any) => {
+      const conn =
+        byProviderOrEndpoint.get(String(item.id || '').toLowerCase()) ||
+        byProviderOrEndpoint.get(String(item.providerId || '').toLowerCase()) ||
+        (item.endpoint ? byProviderOrEndpoint.get(String(item.endpoint).replace(/\/+$/, '').toLowerCase()) : null) ||
+        null;
+      return {
+        ...item,
+        connected: Boolean(conn && (conn.hasAuth || conn.status === 'connected' || conn.transport === 'builtin')),
+        connectorStatus: conn ? conn.status : 'available',
+        connectorId: conn ? conn.id : item.id,
+        activeToolCount: conn ? (conn.tools || []).length : (item.toolCount || 0),
+      };
+    });
+    return res.json({
+      ok: true,
+      workspaceId: tenant.workspaceId,
+      categories: MCP_MARKETPLACE_CATEGORIES,
+      items: filtered,
+    });
+  });
+
+  app.post('/api/mcp/oauth/discover', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const endpoint = String(req.body?.endpoint || req.body?.url || '').trim();
+    if (!endpoint) return res.status(400).json({ error: 'Remote MCP endpoint URL is required.' });
+    try {
+      const discovery = await discoverRemoteMcpOAuth(endpoint, {
+        allowLocalhost: process.env.NODE_ENV !== 'production',
+      });
+      return res.json({
+        ok: true,
+        workspaceId: tenant.workspaceId,
+        ...discovery,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to discover OAuth 2.1 metadata.') });
+    }
+  });
+
+  app.post('/api/mcp/oauth/remote/start', async (req: Request, res: Response) => {
+    const originCheck = isAllowedOAuthMutationOrigin(req, process.env);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site remote OAuth initiation rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const body = req.body || {};
+    const endpoint = String(body.endpoint || body.url || '').trim();
+    if (!endpoint) return res.status(400).json({ error: 'Remote MCP endpoint URL is required.' });
+    try {
+      const started = await buildRemoteMcpOAuthStartAsync({
+        resourceUrl: endpoint,
+        serverName: String(body.name || '').trim(),
+        scopes: Array.isArray(body.scopes) ? body.scopes : [],
+        clientId: String(body.clientId || '').trim(),
+        clientSecret: String(body.clientSecret || '').trim(),
+        workspaceId: tenant.workspaceId,
+        env: process.env,
+        coordinator: ctx.coordinator,
+        tenantDb: ctx.tenantDb,
+        allowLocalhost: process.env.NODE_ENV !== 'production',
+      });
+      res.cookie(OAUTH_STATE_COOKIE_NAME, started.nonce, buildOAuthStateCookieOptions() as any);
+      return res.json({
+        ok: true,
+        workspaceId: tenant.workspaceId,
+        url: started.url,
+        redirectUri: started.redirectUri,
+        clientId: started.clientId,
+        registrationMode: started.registrationMode,
+        serverName: started.serverName,
+        discovery: started.discovery,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to initiate remote OAuth 2.1 DCR flow.') });
+    }
+  });
+
+  app.post('/api/mcp/oauth/:providerId/token', async (req: Request, res: Response) => {
+    const originCheck = isAllowedOAuthMutationOrigin(req, process.env);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site curated connector update rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const providerId = String(req.params.providerId || '');
+    const parsed = normalizeCuratedTokenInput(providerId, req.body || {});
+    if (!parsed.ok) {
+      return res.status(400).json({ error: parsed.error });
+    }
+    const spec = getCuratedDirectorySpec(parsed.providerId);
+    let accountMeta: any = { label: `${spec?.name || parsed.providerId} (Token)`, workspace: '', user: '' };
+    if (req.body?.skipProbe !== true) {
+      try {
+        accountMeta = await probeProviderAccountMeta(parsed.providerId, parsed.token);
+      } catch (err: any) {
+        const msg = String(err?.message || '');
+        if (/authentication failed|invalid_auth|token_revoked|not_authed|401|403/i.test(msg)) {
+          return res.status(401).json({ error: msg });
+        }
+        if (req.body?.requireLiveProbe === true) {
+          return res.status(400).json({ error: msg || 'Failed to verify token with provider.' });
+        }
+      }
+    }
+    try {
+      const out = await wsMcp.upsertCuratedConnector({
+        providerId: parsed.providerId,
+        authToken: parsed.token,
+        authMethod: 'token',
+        executionMode: parsed.executionMode,
+        customEndpoint: parsed.customEndpoint,
+        accountMeta,
+        writePolicy: parsed.writePolicy,
+        enabledRoles: parsed.enabledRoles,
+      });
+      const connectors = wsMcp.listPublic();
+      return res.status(201).json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        ...out,
+        connectors,
+        providers: buildCuratedDirectoryStatusList({
+          connectors,
+          env: process.env,
+          appUrl: getOAuthAppUrl(process.env),
+        }),
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to save curated connector token.') });
+    }
+  });
+
+  app.post('/api/mcp/oauth/:providerId/disconnect', async (req: Request, res: Response) => {
+    const originCheck = isAllowedOAuthMutationOrigin(req, process.env);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site curated connector disconnect rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const providerId = String(req.params.providerId || '');
+    const connectorId = buildCuratedConnectorId(providerId);
+    if (!connectorId) {
+      return res.status(400).json({ error: `Unknown curated provider "${providerId}".` });
+    }
+    const deleted = wsMcp.removeConnector(connectorId);
+    const connectors = wsMcp.listPublic();
+    return res.json({
+      ok: true,
+      workspaceId: tenant.workspaceId,
+      disconnected: Boolean(deleted),
+      connectors,
+      providers: buildCuratedDirectoryStatusList({
+        connectors,
+        env: process.env,
+        appUrl: getOAuthAppUrl(process.env),
+      }),
+    });
+  });
+
+  app.get('/api/mcp/connectors', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    return res.json({
+      ok: true,
+      runtime: 'express',
+      workspaceId: tenant.workspaceId,
+      connectors: wsMcp.listPublic(),
+      routingConfig: wsMcp.getRoutingConfig(),
+      pool: wsMcp.getPoolStatus(),
+      asyncTasks: wsMcp.listAsyncTasks(),
+    });
+  });
+
+  app.post('/api/mcp/connectors', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const out = await wsMcp.upsertConnector(req.body || {});
+      return res.status(201).json({ ok: true, runtime: 'express', workspaceId: tenant.workspaceId, ...out });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to add MCP connector') });
+    }
+  });
+
+  app.post('/api/mcp/connectors/:id/refresh', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const connector = await wsMcp.refreshConnector(String(req.params.id || ''));
+      return res.json({ ok: true, runtime: 'express', connector });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to refresh MCP connector') });
+    }
+  });
+
+  app.post('/api/mcp/connectors/:id/attest', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const connector = wsMcp.attestConnector(String(req.params.id || ''), {
+        trustFlaggedTools: Boolean(req.body?.trustFlaggedTools),
+      });
+      return res.json({ ok: true, runtime: 'express', connector });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to attest MCP connector manifest') });
+    }
+  });
+
+  app.post('/api/mcp/connectors/:id/extension-policy', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const connector = wsMcp.setExtensionPolicy(String(req.params.id || ''), {
+        mcpAppsOptIn: Boolean(req.body?.mcpAppsOptIn),
+      });
+      return res.json({ ok: true, runtime: 'express', connector });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to update MCP extension policy') });
+    }
+  });
+
+  app.get('/api/mcp/tasks', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const serverId = typeof req.query.serverId === 'string' ? req.query.serverId : '';
+    return res.json({
+      ok: true,
+      runtime: 'express',
+      tasks: wsMcp.listAsyncTasks(serverId),
+    });
+  });
+
+  app.post('/api/mcp/tasks/:taskId/cancel', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const task = await wsMcp.cancelAsyncTask(String(req.params.taskId || ''));
+      return res.json({ ok: true, runtime: 'express', task });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to cancel async MCP task') });
+    }
+  });
+
+  app.post('/api/mcp/security/evaluate', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const wsCtx = ctx.localEdge?.getWorkspaceContext?.(tenant.workspaceId) || ctx.localEdge;
+    const {
+      serverId = '',
+      toolName = '',
+      args = {},
+      userIntentText = '',
+      taintedReasons = [],
+      isAutonomous = false,
+    } = req.body || {};
+    if (!serverId || !toolName) {
+      return res.status(400).json({ error: 'serverId and toolName are required.' });
+    }
+    const conn = wsMcp.getConnector(serverId);
+    if (!conn) {
+      return res.status(404).json({ error: `MCP connector "${serverId}" not found.` });
+    }
+    const all = wsMcp.listPublic();
+    const audit = auditMcpConnectorSecurity(conn, all);
+    const toolMeta = (conn.tools || []).find((t: any) => t.name === toolName) || { name: toolName };
+    const toolReport =
+      (audit.toolReports || []).find((r: any) => r.toolName === toolName) ||
+      inspectMcpToolMetadata(toolMeta, { connectorId: conn.id, builtIn: Boolean(conn.builtIn) });
+    const accessLevel = classifyMcpToolAccess(toolMeta);
+    const qualifiedName = `mcp__${conn.id}__${toolName}`;
+
+    if (audit.driftDetected) {
+      return res.json({
+        ok: true,
+        decision: 'block',
+        riskLevel: 'critical',
+        policy: 'attest_mcp_drift',
+        reason: `AttestMCP blocked "${toolName}": connector "${conn.name}" has unverified manifest drift since last attestation.`,
+        accessLevel,
+        toolReport,
+        auditStatus: audit.status,
+      });
+    }
+    if ((audit.quarantinedTools || []).includes(toolName)) {
+      return res.json({
+        ok: true,
+        decision: 'block',
+        riskLevel: 'critical',
+        policy: 'mcp_inspect_quarantine',
+        reason: `MCPInspect quarantined "${toolName}": ${(toolReport.findings || []).map((f: any) => f.label).join('; ') || 'suspicious metadata'}`,
+        accessLevel,
+        toolReport,
+        auditStatus: audit.status,
+      });
+    }
+
+    const guard = evaluateSafeMcpLookahead({
+      toolName: qualifiedName,
+      args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+      isAutonomous: Boolean(isAutonomous),
+      taintedReasons: Array.isArray(taintedReasons) ? taintedReasons : [],
+      accessLevel,
+      userIntentText: String(userIntentText || ''),
+      connector: conn,
+    });
+
+    const intentVerdict = evaluateIntentBoundToolAuth({
+      toolName: qualifiedName,
+      args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+      userIntentText: String(userIntentText || ''),
+      taintedReasons: Array.isArray(taintedReasons) ? taintedReasons : [],
+      accessLevel,
+      connector: conn,
+    });
+
+    let finalDecision = guard.decision;
+    let finalReason = guard.reason;
+    let finalPolicy = guard.policy || 'allow';
+    let standingEvaluation: any = null;
+    if (finalDecision === 'allow' && accessLevel === 'write' && conn.writePolicy === 'deny') {
+      finalDecision = 'block';
+      finalPolicy = 'connector_read_only_policy';
+      finalReason = `Blocked by connector read-only policy ("${toolName}" is a write tool).`;
+    } else if (finalDecision === 'allow' && accessLevel === 'write') {
+      standingEvaluation =
+        wsCtx?.evaluateStandingRuleForTool?.({
+          toolName: qualifiedName,
+          args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+          connectorId: conn.id,
+          taintedReasons: Array.isArray(taintedReasons) ? taintedReasons : [],
+          meta: { rawToolName: toolName, description: toolMeta?.description || '' },
+        }) || null;
+      if (standingEvaluation?.decision === 'auto_approve') {
+        finalDecision = 'allow';
+        finalPolicy = standingEvaluation.policy;
+        finalReason = standingEvaluation.reason;
+      } else if (standingEvaluation?.hardBlocked) {
+        finalDecision = 'require_hitl';
+        finalPolicy = standingEvaluation.policy;
+        finalReason = standingEvaluation.reason;
+      } else if (standingEvaluation?.taintedSuspended) {
+        finalDecision = 'require_hitl';
+        finalPolicy = standingEvaluation.policy;
+        finalReason = standingEvaluation.reason;
+      } else {
+        finalDecision = 'require_hitl';
+        finalPolicy = 'mcp_write_hitl';
+        finalReason = `Write tool "${toolName}" requires explicit user approval before execution.`;
+      }
+    }
+
+    return res.json({
+      ok: true,
+      decision: finalDecision,
+      riskLevel: guard.riskLevel || 'normal',
+      policy: finalPolicy,
+      reason: finalReason || 'Clean: passed MCPInspect, AttestMCP, DLP, and ShieldMCP/SEMFW checks.',
+      intentDecision: intentVerdict.decision,
+      standingEvaluation,
+      accessLevel,
+      toolReport,
+      auditStatus: audit.status,
+    });
+  });
+
+  app.get('/api/mcp/eval/metrics', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const serverId = String(req.query?.serverId || '').trim();
+    const connectors = wsMcp.listPublic();
+    const telemetry = serverId
+      ? { [serverId]: wsMcp.getTelemetry(serverId) }
+      : Object.fromEntries(connectors.map((c: any) => [c.id, c.telemetry || wsMcp.getTelemetry(c.id)]));
+    return res.json({
+      ok: true,
+      runtime: 'express',
+      telemetry,
+      history: wsMcp.listEvalHistory(serverId),
+    });
+  });
+
+  app.post('/api/mcp/eval/run', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const { serverId = 'study-actions', suites = ['all'] } = req.body || {};
+    try {
+      const out = await wsMcp.runReliabilityBenchmark(serverId, {
+        suites: Array.isArray(suites) ? suites : [String(suites || 'all')],
+      });
+      return res.json({ ok: true, runtime: 'express', ...out });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to run MCP reliability benchmark') });
+    }
+  });
+
+  app.post('/api/mcp/connectors/:id/fault-mode', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const connector = wsMcp.setFaultInjection(String(req.params.id || ''), req.body || {});
+      return res.json({ ok: true, runtime: 'express', connector });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to set MCP fault-injection profile') });
+    }
+  });
+
+  app.get('/api/mcp/design/audit', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const serverId = String(req.query?.serverId || '').trim();
+      const report = wsMcp.getDesignReport(serverId);
+      return res.json({ ok: true, runtime: 'express', report });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to compute MCP tool design audit') });
+    }
+  });
+
+  app.post('/api/mcp/connectors/:id/interface-design', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const connector = wsMcp.setInterfaceDesign(String(req.params.id || ''), req.body || {});
+      return res.json({ ok: true, runtime: 'express', connector });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to set MCP interface design profile') });
+    }
+  });
+
+  app.get('/api/mcp/ecosystem', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const query = String(req.query?.query || '').trim().slice(0, 400);
+      const role = String(req.query?.role || 'worker').trim();
+      const report = await wsMcp.getEcosystemReportAsync({ query, role });
+      return res.json({ ok: true, runtime: 'express', report });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to compute MCP ecosystem report') });
+    }
+  });
+
+  app.post('/api/mcp/routing-config', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const routingConfig = wsMcp.setRoutingConfig(req.body || {});
+      const report = await wsMcp.getEcosystemReportAsync({});
+      return res.json({ ok: true, runtime: 'express', routingConfig, report });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to update MCP routing policy') });
+    }
+  });
+
+  app.post('/api/mcp/routing/simulate', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const query = String(req.body?.query || '').trim().slice(0, 400);
+      const role = String(req.body?.role || 'worker').trim();
+      const trace = await wsMcp.simulateRoutingAsync({ query, role });
+      return res.json({ ok: true, runtime: 'express', trace });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to simulate MCP intent routing') });
+    }
+  });
+
+  app.get('/api/mcp/pool', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const serverId = String(req.query?.serverId || '').trim();
+      const pool = wsMcp.getPoolStatus(serverId);
+      return res.json({ ok: true, runtime: 'express', pool });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to inspect MCP connection pool') });
+    }
+  });
+
+  app.post('/api/mcp/connectors/:id/reconnect', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const pool = await wsMcp.reconnectPool(String(req.params.id || ''));
+      return res.json({ ok: true, runtime: 'express', pool });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to reconnect MCP connector') });
+    }
+  });
+
+  app.post('/api/mcp/pool/reset', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const pool = await wsMcp.reconnectPool('');
+      return res.json({ ok: true, runtime: 'express', pool });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to reset MCP connection pool') });
+    }
+  });
+
+  app.post('/api/mcp/connectors/:id/toggle', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const connector = wsMcp.toggleConnector(String(req.params.id || ''), req.body || {});
+      return res.json({ ok: true, runtime: 'express', connector });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to update MCP connector') });
+    }
+  });
+
+  app.delete('/api/mcp/connectors/:id', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const deleted = wsMcp.removeConnector(String(req.params.id || ''));
+      if (!deleted) return res.status(404).json({ error: 'Connector not found' });
+      return res.json({ ok: true, deleted: true });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Cannot delete connector') });
+    }
+  });
+
+  app.post('/api/mcp/resources/read', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const { serverId, uri } = req.body || {};
+    try {
+      const data = await wsMcp.readResource(serverId, uri);
+      return res.json({ ok: true, runtime: 'express', ...data });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to read MCP resource') });
+    }
+  });
+
+  app.post('/api/mcp/tools/execute', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site MCP execution rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const { serverId, toolName, args = {} } = req.body || {};
+    if (!serverId || !toolName) {
+      return res.status(400).json({ error: 'serverId and toolName are required.' });
+    }
+    try {
+      const conn = wsMcp.getConnector(serverId);
+      const toolMeta = conn?.tools?.find((t: any) => t.name === toolName);
+      let cleanArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+      if (toolMeta?.inputSchema) {
+        const checked = validateEditedToolArgs(toolMeta.inputSchema, cleanArgs);
+        if (!checked.ok) {
+          return res.status(400).json({ error: checked.error || 'Invalid tool arguments.' });
+        }
+        cleanArgs = checked.args;
+      }
+      const dlp = inspectOutboundPayloadDlp(`mcp__${serverId}__${toolName}`, cleanArgs);
+      if (dlp.blocked) {
+        return res.status(403).json({ error: dlp.blockReason, dlpBlocked: true });
+      }
+      const rawRes = await wsMcp.executeTool(serverId, toolName, cleanArgs);
+      const cited = formatMcpToolResultAsCitation(conn?.name || serverId, toolName, rawRes, []);
+      const scan = conn?.builtIn
+        ? { wrappedText: cited.textSummary, flagged: false, risk: 'none', reasons: [] }
+        : scanAndSanitizeInboundContent(cited.textSummary, {
+            sourceKind: 'mcp',
+            sourceName: `${conn?.name || serverId}:${toolName}`,
+          });
+      return res.json({
+        ok: !rawRes?.isError,
+        runtime: 'express',
+        result: rawRes,
+        content: scan.wrappedText || cited.textSummary,
+        addedSources: cited.addedSources,
+        citeKey: cited.citeKey,
+        security: { flagged: scan.flagged, risk: scan.risk, reasons: scan.reasons },
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'MCP execution failed') });
+    }
+  });
+}

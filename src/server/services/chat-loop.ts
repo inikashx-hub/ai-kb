@@ -1,0 +1,3966 @@
+import { ThinkingLevel } from '@google/genai';
+import {
+  findNextCascadeIndex,
+  isKeyAuthOrDisabledError,
+  isModelUnavailableError,
+  isModelWideOverloadError,
+  isVertexExpressKey,
+  planProactiveModelCascade,
+  shouldRotateGeminiKey,
+  unwrapGeminiError,
+} from '../../../server-keys.mjs';
+import { executeServerKbTool } from '../../../server-kb-tools.mjs';
+import { isValidAgentRunId } from '../../../server-runs.mjs';
+import { normalizeWorkspaceId } from '../../../server-sandbox.mjs';
+import {
+  ChromiumUnavailableError,
+  runWebBrowseExtract,
+  runWebInteractiveStep,
+} from '../../../server-browser.mjs';
+import {
+  DEFAULT_PRIMARY_TEXT_MODEL,
+  resolveThinkingLevelForModel,
+} from '../../../server-keys.mjs';
+import {
+  buildRoleFallbackModels,
+  buildToolInstructionsSection,
+  extractGeminiFunctionCalls,
+  getKbToolDeclarations,
+  makeThreadUid,
+  normalizeRoleThinkingLevel,
+  normalizeRoutableModelId,
+} from '../../../web/lib/project-core.mjs';
+import {
+  buildMcpGeminiToolDeclarations,
+  formatMcpToolResultAsCitation,
+  MCP_DISCOVER_TOOL_NAME,
+} from '../../../web/lib/mcp-core.mjs';
+import {
+  filterToolDeclarationsByScope,
+  isToolAllowedByConnectors,
+  normalizeAllowedConnectors,
+  resolveQuotaAdaptiveThinking,
+  resolveRoutineTargetRole,
+  validateEditedToolArgs,
+} from '../../../web/lib/duet-core.mjs';
+import { REMEM_TIMELINE_TOOL_DECLARATION } from '../../../web/lib/knowledge-graph-core.mjs';
+import {
+  executeWorkspaceTool,
+  getWorkspaceToolDeclarations,
+  isWorkspaceTool,
+  isWorkspaceWriteTool,
+} from '../../../web/lib/workspace-core.mjs';
+import {
+  detectLoginOr2faWall,
+  formatWebCitationSource,
+  getWebRunnerToolDeclarations,
+  isWebCredentialTool,
+  isWebInteractiveTool,
+} from '../../../web/lib/web-runner-core.mjs';
+import { buildCredentialFillToolResult } from '../../../web/lib/credential-vault-core.mjs';
+import {
+  getSandboxLanguageForTool,
+  getSandboxToolDeclarations,
+  isSandboxTool,
+  isVmWorkspaceTool,
+  sanitizeSandboxResult,
+} from '../../../web/lib/sandbox-core.mjs';
+import { getCodingToolDeclarations, isCodingTool } from '../../../web/lib/coding-session-core.mjs';
+import {
+  DEFAULT_MAX_RUN_STEPS,
+  DEFAULT_RUN_SLICE_ROUNDS,
+  RUN_EVENT_TYPES,
+  clampMaxRunSteps,
+  clampSliceRounds,
+  normalizeSandboxMode,
+} from '../../../web/lib/run-state-core.mjs';
+import {
+  DECLASSIFY_RUN_ARTIFACT_DECLARATION,
+  DEFAULT_COMPACTION_TIMEOUT_MS,
+  FREE_COMPACTION_MODELS,
+  READ_RUN_ARTIFACT_DECLARATION,
+  assembleTokenBudgetedMessages,
+  buildLoopCheckpoint,
+  hydrateCheckpointLoopContents,
+} from '../../../web/lib/agent-loop-core.mjs';
+import { runManagedToolLoop } from '../../../web/lib/managed-agent-harness.mjs';
+import { normalizeContextPilotIndex } from '../../../web/lib/contextpilot-core.mjs';
+import { sanitizeCheckpointTokens } from '../../../web/lib/agent-runtime-core.mjs';
+import { buildHttpFallbackApprovalRequest } from '../../../web/lib/browser-stream-core.mjs';
+import { inspectOutboundPayloadDlp } from '../../../web/lib/security-core.mjs';
+import { evaluateWorkspaceScriptAndExecGate } from '../../../web/lib/structural-policy-core.mjs';
+import {
+  PROGENT_NARROW_POLICY_DECLARATION,
+  deriveInitialProgentPolicy,
+  evaluateProgentToolCall,
+  narrowProgentPolicy,
+  normalizeProgentPolicy,
+} from '../../../web/lib/progent-policy-core.mjs';
+import {
+  addIfcDeclassificationToState,
+  addIfcEndorsementToState,
+  buildIfcDeclassificationRecord,
+  classifySourceIfcLabel,
+  normalizeRunIfcState,
+  recordRunIfcEvent,
+  redactTextForSafeDeclassification,
+} from '../../../web/lib/fides-ifc-core.mjs';
+import {
+  classifyUntrustedReadSource,
+  evaluateCapabilityDataFlow,
+  guardQuarantinedArtifactRead,
+  normalizeCapabilityVarMap,
+  resolveCapabilityHandlesInArgs,
+} from '../../../web/lib/capability-isolation-core.mjs';
+import { evaluateDeterministicFinancialGuardrail } from '../../../web/lib/financial-policy-core.mjs';
+import { DEFAULT_PERSONAL_WORKSPACE_ID, sanitizeTenantId } from '../../../web/lib/tenancy-core.mjs';
+import { ROOT_REAL, getKbToolLayerHint } from '../config/env.js';
+import {
+  THINKING_LEVEL_MAP,
+  iterateStreamWithAbort,
+  raceWithAbort,
+  sleepWithAbort,
+} from './ai-runtime.js';
+
+export interface ChatLoopDeps {
+  getLocalEdge: () => any;
+  getServerJobStore: () => any;
+  getServerRunStore: () => any;
+  getServerEgressProxy: () => any;
+  getServerSandbox: () => any;
+  getDockerSandboxAdapter: () => any;
+  getBrowserSessionRuntime: () => any;
+  getCodingManager: () => any;
+  getConnectedBrowserClientWs: () => Set<any>;
+  getMcpRegistryForWorkspace: (workspaceId?: string) => any;
+  getMcpRegistryForWorkspaceAsync: (workspaceId?: string) => Promise<any>;
+  getCooldownTrackerForWorkspace: (workspaceId?: string) => any;
+  getPilotRouterForWorkspace: (workspaceId?: string) => any;
+  getCscrRouterForWorkspace: (workspaceId?: string) => any;
+  getThunkPoolForWorkspace: (workspaceId?: string) => any;
+  getOrderedKeyEntries: (keys: string[], offset?: number, cooldownTracker?: any) => any[];
+  getServerAiClient: (opts?: any) => Promise<any>;
+  ensureCredentialBrokerStarted: () => Promise<any>;
+  getCredentialBroker: () => any;
+  embedClausesServer: (clauses: string[], opts?: any) => Promise<number[][]>;
+  filterCandidatesServer: (opts?: any) => Promise<any>;
+  resolveActiveDomainPack: (requestedId?: string, workspaceId?: string) => any;
+  buildTutorSystemPrompt: (opts?: any) => string;
+  readQuotaTodaySnapshot: () => any;
+  resolveExpressRuntimeAdapter: (toolCtx?: any) => any;
+  dispatchBrowserClientToolOverWs: (approval: any, timeoutMs?: number, workspaceId?: string) => Promise<any>;
+  cacheBrowserPreview: (url?: string, dataUrl?: string) => void;
+  toolApproval: {
+    sanitizeExpressInboundToolText: (opts?: any) => Promise<any>;
+    resolveExpressCapabilityArtifactText: (artifactId?: string, toolCtx?: any) => Promise<string>;
+    quarantineAndExtractExpressToolOutput: (opts?: any) => Promise<any>;
+    enrichApprovalWithStructuralPolicy: (approval: any, toolName: string, args: any, opts?: any, toolCtx?: any) => Promise<any>;
+    checkToolRequiresApproval: (fc: any, mcpBundle: any, toolCtx: any) => Promise<any>;
+  };
+}
+
+export function createChatLoopService(deps: ChatLoopDeps) {
+  function parseChatRequestParams(body: any = {}, extra: any = {}) {
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    if (!rawMessages.length) {
+      return { error: 'messages array is required' };
+    }
+
+    const rawTaskQuery =
+      [...rawMessages].reverse().find(m => m && (m.role === 'user' || (!m.role && m.text)))?.text ||
+      [...rawMessages].reverse().find(m => m?.role === 'user')?.parts?.[0]?.text ||
+      '';
+    const budgeted = assembleTokenBudgetedMessages(rawMessages, {
+      maxTokens: Number(body.maxContextTokens) || undefined,
+      summaryText: String(body.compactionSummary || extra?.compactionSummary || ''),
+      taskQuery: String(rawTaskQuery || ''),
+      contextIndex:
+        body.contextIndex || extra?.contextIndex || extra?.checkpoint?.contextIndex || body.checkpoint?.contextIndex || null,
+    });
+    const contents = budgeted.contents;
+    const contextBudget = budgeted.stats;
+
+    if (!contents.length) {
+      return { error: 'At least one non-empty user message is required' };
+    }
+
+    const localEdge = deps.getLocalEdge();
+    const workspaceId = sanitizeTenantId(
+      body.workspaceId || extra?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
+      DEFAULT_PERSONAL_WORKSPACE_ID
+    );
+    const wsCtx = extra?.wsCtx || localEdge?.getWorkspaceContext?.(workspaceId) || null;
+    const wsMcpRegistry = extra?.wsMcpRegistry || deps.getMcpRegistryForWorkspace(workspaceId);
+    const threadRole = resolveRoutineTargetRole(body.threadRole, { defaultRole: 'worker', allowSide: true });
+    const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
+    const rawRequestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
+    const isAutonomous = Boolean(body.isAutonomous || extra?.isAutonomous || extra?.routineId);
+    const adaptive = resolveQuotaAdaptiveThinking(
+      rawRequestedLevel,
+      wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+      { isAutonomous }
+    );
+    const requestedLevel = adaptive.effectiveRequestedLevel;
+    const roleFallbackModels = Array.isArray(body.fallbackModels)
+      ? body.fallbackModels.map((m: any) => normalizeRoutableModelId(m, '')).filter(Boolean)
+      : buildRoleFallbackModels(requestedPrimaryModel, threadRole);
+    const allowedConnectors = normalizeAllowedConnectors(body.allowedConnectors ?? extra?.allowedConnectors);
+    const rawEnabledMcp = threadRole !== 'side' ? wsMcpRegistry.listEnabledForRole(threadRole) : [];
+    const enabledMcpConnectors =
+      !allowedConnectors.length ||
+      allowedConnectors.includes('*') ||
+      allowedConnectors.includes('mcp') ||
+      allowedConnectors.includes('mcp:*')
+        ? rawEnabledMcp
+        : rawEnabledMcp.filter((c: any) => {
+            const idLow = String(c?.id || '').toLowerCase();
+            return allowedConnectors.includes(`mcp:${idLow}`) || allowedConnectors.includes(idLow);
+          });
+    const toolsEnabled = threadRole !== 'side' && body.enableTools !== false;
+    const workerOffset = Number.isInteger(body.workerIndex) ? body.workerIndex : 0;
+    const initialSources = Array.isArray(body.sources) ? body.sources : [];
+    const topicScope = String(body.topicScope || '').trim().slice(0, 120);
+    const filterEnabled = body.filterEnabled !== false;
+    const workspaceTokens =
+      extra?.workspaceTokens && typeof extra.workspaceTokens === 'object' ? extra.workspaceTokens : {};
+    const isBackground = Boolean(extra?.isBackground || body.isBackground);
+    const sandboxMode =
+      isAutonomous || isBackground
+        ? 'cloud_vm'
+        : normalizeSandboxMode(body.sandboxMode ?? extra?.sandboxMode ?? 'cloud_vm');
+    const sandboxAutoRun = Boolean(body.sandboxAutoRun ?? extra?.sandboxAutoRun ?? false);
+    const sandboxHasOpenTab = body.sandboxHasOpenTab !== false;
+    const preferredRuntime = String(body.preferredRuntime || extra?.preferredRuntime || '').trim().slice(0, 32);
+    const maxRounds = clampMaxRunSteps(
+      body.maxRounds ?? extra?.maxRounds ?? (isAutonomous || isBackground ? DEFAULT_MAX_RUN_STEPS : 12)
+    );
+    const sliceRounds = clampSliceRounds(body.sliceRounds ?? extra?.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS);
+
+    const activePack =
+      wsCtx?.getActiveDomainPackSync?.(body.domainPackId || extra?.domainPackId || '') ||
+      deps.resolveActiveDomainPack(body.domainPackId || extra?.domainPackId || '', workspaceId);
+    const latestUserText = [...contents].reverse().find((m: any) => m.role === 'user')?.parts?.[0]?.text || '';
+    let knowledgeGraphContext = '';
+    try {
+      knowledgeGraphContext =
+        (wsCtx?.kgStore || localEdge?.kgStore)?.queryRelevantGraphContext?.({
+          query: latestUserText,
+          topicScope,
+          limitEntities: 8,
+          limitEpisodes: 6,
+        })?.contextText || '';
+    } catch {}
+
+    const systemInstruction = deps.buildTutorSystemPrompt({
+      instructions: body.instructions,
+      sources: initialSources,
+      preferArtifact: Boolean(body.preferArtifact),
+      projectMemory: body.projectMemory,
+      knowledgeGraphContext,
+      threadRole,
+      toolsEnabled,
+      mcpConnectors: enabledMcpConnectors,
+      activePack,
+    });
+
+    const checkpoint =
+      body.checkpoint && typeof body.checkpoint === 'object' ? body.checkpoint : extra?.checkpoint || null;
+    return {
+      contents,
+      threadRole,
+      requestedPrimaryModel,
+      requestedLevel,
+      rawRequestedLevel,
+      quotaThrottledReason: adaptive.reason || '',
+      isAutonomous,
+      isBackground,
+      sandboxMode,
+      sandboxAutoRun,
+      sandboxHasOpenTab,
+      preferredRuntime,
+      workspaceId,
+      actorUserId: String(body.actorUserId || extra?.actorUserId || '').slice(0, 80),
+      activePack,
+      domainPackId: activePack.id,
+      maxRounds,
+      sliceRounds,
+      routineId: String(body.routineId || extra?.routineId || '').slice(0, 48),
+      threadId: String(body.threadId || extra?.threadId || '').slice(0, 80),
+      jobId: String(extra?.jobId || body.jobId || '').slice(0, 64),
+      runId: String(extra?.runId || body.runId || '').slice(0, 64),
+      startRound: Number(checkpoint?.round || extra?.startRound || 0),
+      recentCallSignatures: Array.isArray(checkpoint?.recentCallSignatures) ? checkpoint.recentCallSignatures : [],
+      initialTaintedReasons: Array.isArray(checkpoint?.taintedReasons) ? checkpoint.taintedReasons : [],
+      progentPolicy: body.progentPolicy || extra?.progentPolicy || checkpoint?.progentPolicy || null,
+      progentOnViolation: String(body.progentOnViolation || extra?.progentOnViolation || ''),
+      allowedConnectors,
+      roleFallbackModels,
+      toolsEnabled,
+      enabledMcpConnectors,
+      workerOffset,
+      initialSources:
+        Array.isArray(checkpoint?.citedSources) && checkpoint.citedSources.length ? checkpoint.citedSources : initialSources,
+      topicScope,
+      filterEnabled,
+      workspaceTokens,
+      systemInstruction,
+      contextBudget,
+      contextIndex: budgeted.contextIndex || null,
+    };
+  }
+
+  async function summarizeExpressLoopHistory({
+    prompt,
+    models = FREE_COMPACTION_MODELS,
+    keys = [] as string[],
+    isAborted = () => false,
+  }: {
+    prompt?: string;
+    models?: string[];
+    keys?: string[];
+    isAborted?: () => boolean;
+  } = {}) {
+    const ordered = deps.getOrderedKeyEntries(keys);
+    if (!ordered.length || !prompt) return null;
+    for (const modelName of models) {
+      for (const { idx, apiKey } of ordered) {
+        if (isAborted()) return null;
+        const ai = await deps.getServerAiClient({ slotIndex: idx, apiKey });
+        if (!ai) continue;
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(new Error('Compaction timeout')), DEFAULT_COMPACTION_TIMEOUT_MS);
+        try {
+          const resp: any = await raceWithAbort(
+            ai.models.generateContent({
+              model: modelName,
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                abortSignal: ctrl.signal,
+              },
+            }),
+            ctrl.signal,
+            'Compaction timeout'
+          );
+          clearTimeout(t);
+          const txt = String(resp?.text || '').trim();
+          if (txt) return { summary: txt, model: modelName };
+        } catch {
+          clearTimeout(t);
+        }
+      }
+    }
+    return null;
+  }
+
+  async function runExpressSingleToolCall({
+    fc,
+    mcpLookup,
+    toolCtx,
+    callbacks,
+    forceMcpDecision = null,
+  }: {
+    fc: any;
+    mcpLookup: Map<string, any>;
+    toolCtx: any;
+    callbacks: any;
+    forceMcpDecision?: any;
+  }) {
+    const callId = fc.id || makeThreadUid('tc');
+    const mcpEntry = mcpLookup.get(fc.name);
+    const isWsWrite = isWorkspaceWriteTool(fc.name);
+    const isWebCredential = isWebCredentialTool(fc.name);
+    const isWebWrite = !isWebCredential && isWebInteractiveTool(fc.name);
+    const isSandbox = isSandboxTool(fc.name);
+    const layerHint = mcpEntry ? `MCP · ${mcpEntry.connector.name}` : getKbToolLayerHint(fc.name);
+    const t0 = Date.now();
+
+    const localEdge = deps.getLocalEdge();
+    const serverSandbox = deps.getServerSandbox();
+    const dockerSandboxAdapter = deps.getDockerSandboxAdapter();
+    const browserSessionRuntime = deps.getBrowserSessionRuntime();
+    const codingManager = deps.getCodingManager();
+    const serverCredentialBroker = deps.getCredentialBroker();
+
+    const wsId = normalizeWorkspaceId(toolCtx.workspaceId || 'default');
+    if (isVmWorkspaceTool(fc.name)) {
+      if (forceMcpDecision && !forceMcpDecision.approved) {
+        const deniedRes = { denied: true, reason: 'Denied by user in Cloud VM approval gate' };
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: 'error',
+          summary: `Denied: ${fc.name}`,
+          layerLabel: 'Cloud VM · Denied',
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: deniedRes },
+            },
+          },
+        };
+      }
+      const rawVmArgs =
+        forceMcpDecision?.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)
+          ? forceMcpDecision.args
+          : fc.args || {};
+      const vmCapFlow = evaluateCapabilityDataFlow({
+        toolName: fc.name,
+        args: rawVmArgs,
+        capabilityVars: toolCtx?.capabilityVars || {},
+        accessLevel: 'write',
+        targetPath: String(rawVmArgs?.path || ''),
+        ifcState: toolCtx?.ifcState || null,
+      });
+      if (
+        vmCapFlow.decision === 'block' ||
+        ((vmCapFlow.decision === 'require_hitl' ||
+          vmCapFlow.requiresEndorsement ||
+          vmCapFlow.requiresDeclassification) &&
+          !forceMcpDecision?.approved)
+      ) {
+        const capErr = vmCapFlow.reason || `Blocked "${fc.name}" by CaMeL capability gate.`;
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: rawVmArgs,
+          status: 'error',
+          summary: capErr.slice(0, 120),
+          layerLabel: 'CaMeL Guard · Control Sink',
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: capErr, dlpBlocked: true } },
+            },
+          },
+        };
+      }
+      const resolvedVm = await resolveCapabilityHandlesInArgs({
+        toolName: fc.name,
+        args: rawVmArgs,
+        capabilityVars: toolCtx?.capabilityVars || {},
+        resolveArtifactTextAsync: (id: string) => deps.toolApproval.resolveExpressCapabilityArtifactText(id, toolCtx),
+      });
+      if (!resolvedVm.ok) {
+        const capErr = resolvedVm.error || `Failed to resolve capability handles for ${fc.name}.`;
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: rawVmArgs,
+          status: 'error',
+          summary: capErr.slice(0, 120),
+          layerLabel: resolvedVm.dlpBlocked ? 'DLP Guard · Resolved Payload' : 'CaMeL Guard · Handle Error',
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: capErr, ...(resolvedVm.dlpBlocked ? { dlpBlocked: true } : {}) } },
+            },
+          },
+        };
+      }
+      const vmArgs = resolvedVm.resolvedArgs;
+      const vmGate = evaluateWorkspaceScriptAndExecGate({
+        toolName: fc.name,
+        args: vmArgs,
+        workspaceTaint: serverSandbox?.getWorkspaceTaintStatus?.(wsId) || null,
+        workspaceProvenance: serverSandbox?.getWorkspaceProvenanceStatus?.(wsId) || null,
+        currentRunId: toolCtx?.runId || '',
+        authorRole: toolCtx?.isAutonomous ? 'autonomous_routine' : 'worker',
+        claimedTrustRole: String(vmArgs?.claimedTrustRole || ''),
+        confirmed: Boolean(forceMcpDecision?.approved),
+        turnTainted: Boolean(toolCtx?.taintedReasons?.length || vmCapFlow.tainted),
+        turnTaintReasons: [...(toolCtx?.taintedReasons || []), ...(vmCapFlow.provenanceList || [])],
+      });
+      if (vmGate.decision === 'block') {
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: rawVmArgs,
+          status: 'error',
+          summary: vmGate.reason.slice(0, 120),
+          layerLabel: vmGate.tampered ? 'Agent libOS · Tamper Block' : 'Structural Gate · Block',
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: vmGate.reason, dlpBlocked: true } },
+            },
+          },
+        };
+      }
+      if (vmGate.forceOffline || vmCapFlow.forceOffline) {
+        dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
+      }
+      if (
+        (fc.name === 'vm_write_file' || fc.name === 'vm_edit_file') &&
+        vmArgs.path &&
+        (vmCapFlow.markWrittenFileTainted ||
+          (Array.isArray(toolCtx.taintedReasons) && toolCtx.taintedReasons.length > 0))
+      ) {
+        serverSandbox?.markWorkspaceTainted?.(wsId, {
+          path: vmArgs.path,
+          source: vmCapFlow.provenanceList?.[0] || 'tainted_turn',
+          reason: vmCapFlow.provenanceList?.[0] || toolCtx.taintedReasons?.[0] || 'Untrusted capability write',
+          contentDigest: vmCapFlow.varDigests?.[0] || '',
+        });
+        dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
+      }
+      const { decision, adapter } = deps.resolveExpressRuntimeAdapter(toolCtx);
+      const vmRes = await adapter.executeVmTool(fc.name, vmArgs, {
+        workspaceId: wsId,
+        runId: toolCtx.runId || '',
+        jobId: toolCtx.jobId || '',
+        round: Number(toolCtx.round || 0),
+        authorRole: toolCtx?.isAutonomous ? 'autonomous_routine' : 'worker',
+        claimedTrustRole: String(vmArgs?.claimedTrustRole || ''),
+        stepEvidenceHash: String(toolCtx.lastEvidenceHash || ''),
+        progentPolicy: toolCtx.progentPolicy || null,
+        progentAuthorized: Boolean(forceMcpDecision?.progentAuthorized),
+        confirmed: Boolean(forceMcpDecision?.approved),
+        turnTainted: Boolean(toolCtx?.taintedReasons?.length || vmCapFlow.tainted),
+        taintedReasons: toolCtx.taintedReasons || [],
+      });
+      const runtimeBadge = decision.adapter === 'companion_node' ? 'Companion Node' : 'Cloud VM';
+      const vmLayer = `${runtimeBadge} · ${fc.name.replace(/^vm_/, '')}`;
+      const summaryText = vmRes.ok
+        ? `${fc.name} (${vmArgs?.path || vmArgs?.command || vmArgs?.dirPath || 'workspace'})`
+        : (vmRes.error || 'Workspace VM error').slice(0, 120);
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: rawVmArgs,
+        status: vmRes.ok ? 'done' : 'error',
+        summary: summaryText,
+        layerLabel: vmLayer,
+        durationMs: Number(vmRes.durationMs || Date.now() - t0),
+        provenance: vmRes.provenance || null,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: { ...vmRes, runtime: decision.adapter } },
+          },
+        },
+      };
+    }
+
+    if (isSandbox) {
+      const lang = getSandboxLanguageForTool(fc.name) || 'python';
+      let sanitized: any;
+      let execLayerLabel = layerHint;
+      let usedAdapter = 'browser_tier0';
+      if (forceMcpDecision && forceMcpDecision.sandboxResult) {
+        if (!forceMcpDecision.approved) {
+          const deniedRes = { denied: true, reason: 'Denied by student in browser sandbox.' };
+          callbacks.onToolEvent?.({
+            id: callId,
+            name: fc.name,
+            args: fc.args,
+            status: 'error',
+            summary: `Denied: Browser WASM Sandbox (${lang})`,
+            layerLabel: layerHint,
+            durationMs: 0,
+            addedCiteKeys: [],
+          });
+          return {
+            responsePart: {
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: deniedRes },
+              },
+            },
+          };
+        }
+        sanitized = sanitizeSandboxResult(forceMcpDecision.sandboxResult || {}, {
+          toolName: fc.name,
+          language: lang,
+        });
+      } else if (forceMcpDecision && !forceMcpDecision.approved) {
+        const deniedRes = { denied: true, reason: 'Denied by user in sandbox approval gate.' };
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: 'error',
+          summary: `Denied: Sandbox (${lang})`,
+          layerLabel: layerHint,
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: deniedRes },
+            },
+          },
+        };
+      } else {
+        const rawSandboxArgs =
+          forceMcpDecision?.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)
+            ? forceMcpDecision.args
+            : fc.args || {};
+        const sbCapFlow = evaluateCapabilityDataFlow({
+          toolName: fc.name,
+          args: rawSandboxArgs,
+          capabilityVars: toolCtx?.capabilityVars || {},
+          accessLevel: 'write',
+          ifcState: toolCtx?.ifcState || null,
+        });
+        if (
+          sbCapFlow.decision === 'block' ||
+          ((sbCapFlow.decision === 'require_hitl' ||
+            sbCapFlow.requiresEndorsement ||
+            sbCapFlow.requiresDeclassification) &&
+            !forceMcpDecision?.approved)
+        ) {
+          const sbErr = sbCapFlow.reason || `Blocked "${fc.name}" by CaMeL script sink policy.`;
+          callbacks.onToolEvent?.({
+            id: callId,
+            name: fc.name,
+            args: rawSandboxArgs,
+            status: 'error',
+            summary: sbErr.slice(0, 120),
+            layerLabel: 'CaMeL Guard · Script Sink',
+            durationMs: Date.now() - t0,
+            addedCiteKeys: [],
+          });
+          return {
+            responsePart: {
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: { error: sbErr, dlpBlocked: true } },
+              },
+            },
+          };
+        }
+        const resolvedSb = await resolveCapabilityHandlesInArgs({
+          toolName: fc.name,
+          args: rawSandboxArgs,
+          capabilityVars: toolCtx?.capabilityVars || {},
+          resolveArtifactTextAsync: (id: string) => deps.toolApproval.resolveExpressCapabilityArtifactText(id, toolCtx),
+        });
+        if (!resolvedSb.ok) {
+          const sbErr = resolvedSb.error || `Failed to resolve capability handles for ${fc.name}.`;
+          callbacks.onToolEvent?.({
+            id: callId,
+            name: fc.name,
+            args: rawSandboxArgs,
+            status: 'error',
+            summary: sbErr.slice(0, 120),
+            layerLabel: resolvedSb.dlpBlocked ? 'DLP Guard · Resolved Payload' : 'CaMeL Guard · Handle Error',
+            durationMs: Date.now() - t0,
+            addedCiteKeys: [],
+          });
+          return {
+            responsePart: {
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: { error: sbErr, ...(resolvedSb.dlpBlocked ? { dlpBlocked: true } : {}) } },
+              },
+            },
+          };
+        }
+        const sandboxArgs = resolvedSb.resolvedArgs;
+        const { decision, adapter } = deps.resolveExpressRuntimeAdapter(toolCtx);
+        usedAdapter = decision.adapter;
+        const runtimeBadge = usedAdapter === 'companion_node' ? 'Companion Node' : 'Cloud VM';
+        execLayerLabel = lang === 'python' ? `${runtimeBadge} · Python` : `${runtimeBadge} · JS`;
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: rawSandboxArgs,
+          status: 'running',
+          summary: `Running ${lang === 'python' ? 'Python 3' : 'Node.js'} via ${runtimeBadge}...`,
+          layerLabel: execLayerLabel,
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        sanitized = await adapter.runCode(wsId, lang, sandboxArgs, {
+          runId: toolCtx.runId || '',
+          jobId: toolCtx.jobId || '',
+          round: Number(toolCtx.round || 0),
+          authorRole: toolCtx?.isAutonomous ? 'autonomous_routine' : 'worker',
+          stepEvidenceHash: String(toolCtx.lastEvidenceHash || ''),
+          confirmed: Boolean(forceMcpDecision?.approved),
+          progentPolicy: toolCtx.progentPolicy || null,
+          progentAuthorized: Boolean(forceMcpDecision?.progentAuthorized),
+          turnTainted: Boolean(toolCtx?.taintedReasons?.length || sbCapFlow.tainted),
+          taintedReasons: toolCtx.taintedReasons || [],
+        });
+      }
+      if (sanitized.flagged) {
+        const reason = `Sandbox (${lang}): sanitized output`;
+        toolCtx.taintedReasons?.push(reason);
+        serverSandbox?.markWorkspaceTainted?.(wsId, { source: 'sandbox', reason });
+        dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
+      }
+      const toolResult: any = {
+        ok: sanitized.ok,
+        language: sanitized.language,
+        runtime: sanitized.runtime || (forceMcpDecision?.sandboxResult ? 'browser_tier0' : usedAdapter),
+        stdout: sanitized.sanitizedStdout || sanitized.stdout,
+        stderr: sanitized.stderr,
+        returnValue: sanitized.returnValue,
+        ...(sanitized.tableData ? { tableData: sanitized.tableData } : {}),
+        filesCreated: sanitized.filesCreated,
+        durationMs: sanitized.durationMs,
+        ...(sanitized.error ? { error: sanitized.error } : {}),
+      };
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: sanitized.ok ? 'done' : 'error',
+        summary: sanitized.ok
+          ? `${lang === 'python' ? 'Python' : 'JS'} (${
+              toolResult.runtime === 'companion_node'
+                ? 'Companion'
+                : toolResult.runtime === 'browser_tier0'
+                  ? 'WASM'
+                  : 'Cloud VM'
+            }) ran in ${sanitized.durationMs}ms`
+          : (sanitized.error || 'Sandbox error').slice(0, 120),
+        layerLabel: execLayerLabel,
+        durationMs: sanitized.durationMs,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: toolResult },
+          },
+        },
+      };
+    }
+
+    if (forceMcpDecision && (mcpEntry || isWsWrite || isWebWrite || isWebCredential)) {
+      const labelName = mcpEntry ? `${mcpEntry.connector.name} · ${mcpEntry.tool.name}` : fc.name;
+      const ruleBadge = forceMcpDecision.standingRule ? `Standing Rule · Auto-Approved` : '';
+      const writeLayer =
+        ruleBadge ||
+        (mcpEntry
+          ? `MCP Write · ${mcpEntry.connector.name}`
+          : isWsWrite
+            ? 'Workspace Write'
+            : isWebCredential
+              ? 'Credential Vault'
+              : 'Browser Action');
+
+      if (!forceMcpDecision.approved) {
+        const deniedRes = { denied: true, reason: 'Denied by student in approval gate' };
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: 'error',
+          summary: `Denied: ${labelName}`,
+          layerLabel: writeLayer,
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: deniedRes },
+            },
+          },
+        };
+      }
+
+      let finalArgs = fc.args && typeof fc.args === 'object' ? { ...fc.args } : {};
+      if (forceMcpDecision.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)) {
+        if (mcpEntry) {
+          const argCheck = validateEditedToolArgs(mcpEntry.tool.inputSchema || {}, forceMcpDecision.args);
+          finalArgs = argCheck.ok ? argCheck.args : forceMcpDecision.args;
+        } else {
+          finalArgs = forceMcpDecision.args;
+        }
+      }
+
+      const postEditCapFlow = evaluateCapabilityDataFlow({
+        toolName: fc.name,
+        args: finalArgs,
+        capabilityVars: toolCtx?.capabilityVars || {},
+        accessLevel: mcpEntry ? mcpEntry.accessLevel : 'write',
+        ifcState: toolCtx?.ifcState || null,
+      });
+      if (postEditCapFlow.decision === 'block') {
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: finalArgs,
+          status: 'error',
+          summary: postEditCapFlow.reason.slice(0, 120),
+          layerLabel: 'CaMeL Guard · Data-Flow Block',
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: postEditCapFlow.reason, dlpBlocked: true } },
+            },
+          },
+        };
+      }
+
+      const resolvedBoundary = await resolveCapabilityHandlesInArgs({
+        toolName: fc.name,
+        args: finalArgs,
+        capabilityVars: toolCtx?.capabilityVars || {},
+        resolveArtifactTextAsync: (id: string) => deps.toolApproval.resolveExpressCapabilityArtifactText(id, toolCtx),
+      });
+      if (!resolvedBoundary.ok) {
+        const capErr = resolvedBoundary.error || 'Unable to resolve CaMeL capability handles.';
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: finalArgs,
+          status: 'error',
+          summary: capErr.slice(0, 120),
+          layerLabel: resolvedBoundary.dlpBlocked ? 'DLP Guard · Resolved Payload' : 'CaMeL Guard · Handle Error',
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: capErr, ...(resolvedBoundary.dlpBlocked ? { dlpBlocked: true } : {}) } },
+            },
+          },
+        };
+      }
+      finalArgs = resolvedBoundary.resolvedArgs;
+
+      const postEditDlp = inspectOutboundPayloadDlp(fc.name, finalArgs);
+      if (postEditDlp.blocked) {
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: finalArgs,
+          status: 'error',
+          summary: postEditDlp.blockReason.slice(0, 120),
+          layerLabel: 'DLP Guard · Tier 1 Block',
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: postEditDlp.blockReason, dlpBlocked: true } },
+            },
+          },
+        };
+      }
+
+      const postEditProgent: any =
+        !forceMcpDecision?.progentAuthorized && toolCtx?.progentPolicy
+          ? evaluateProgentToolCall(toolCtx.progentPolicy, fc.name, finalArgs, {
+              connectorUrl: mcpEntry?.connector?.url || '',
+            })
+          : { allowed: true };
+      if (!postEditProgent.allowed) {
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: finalArgs,
+          status: 'error',
+          summary: String(postEditProgent.reason || 'Blocked by Progent policy').slice(0, 120),
+          layerLabel: 'Progent Guard · Policy Block',
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: postEditProgent.reason, progentBlocked: true } },
+            },
+          },
+        };
+      }
+
+      const postEditFin: any = await evaluateDeterministicFinancialGuardrail({
+        toolName: fc.name,
+        args: finalArgs,
+        meta: {
+          rawToolName: mcpEntry?.tool?.name || fc.name,
+          description: mcpEntry?.tool?.description || '',
+        },
+        approvalId: forceMcpDecision.approvalId || callId,
+        jobId: toolCtx?.jobId || '',
+      } as any);
+      if (postEditFin.decision === 'unconditional_block' || postEditFin.decision === 'block') {
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: finalArgs,
+          status: 'error',
+          summary: postEditFin.reason.slice(0, 120),
+          layerLabel:
+            postEditFin.decision === 'unconditional_block'
+              ? `Financial Custody · Prohibited (${postEditFin.railLabel || 'Rail'})`
+              : 'Financial Custody · Blocked',
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: {
+                result: {
+                  error: postEditFin.reason,
+                  financialCustodyBlocked: true,
+                  unconditionalBlock: postEditFin.decision === 'unconditional_block',
+                  prohibitedRailId: postEditFin.railId || '',
+                },
+              },
+            },
+          },
+        };
+      }
+
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: finalArgs,
+        status: 'running',
+        layerLabel: writeLayer,
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+
+      try {
+        let exec: any;
+        if (mcpEntry) {
+          let issuedPaymentCustody: any = null;
+          if (postEditFin.decision === 'require_scoped_passkey_hitl') {
+            const broker = await deps.ensureCredentialBrokerStarted();
+            if (broker?.isReady?.()) {
+              const tokenRes = await broker.issuePaymentIntentToken({
+                paymentIntent: postEditFin.paymentIntent,
+                paymentIntentDigestSha256: postEditFin.paymentIntentDigestSha256,
+                approvalId: forceMcpDecision.approvalId || callId,
+                jobId: toolCtx?.jobId || '',
+              });
+              if (!tokenRes?.ok || !tokenRes.paymentTokenHandle) {
+                throw new Error(tokenRes?.error || 'Could not issue single-use scoped payment intent handle.');
+              }
+              issuedPaymentCustody = {
+                paymentTokenHandle: tokenRes.paymentTokenHandle,
+                maskedCardHint: tokenRes.maskedCardHint,
+                last4: tokenRes.last4,
+                merchantOrigin: tokenRes.merchantOrigin,
+                amountCents: tokenRes.amountCents,
+                currency: tokenRes.currency,
+                expiresAtIso: tokenRes.expiresAtIso,
+              };
+            }
+          }
+          const wsMcp = await deps.getMcpRegistryForWorkspaceAsync(wsId);
+          let rawRes: any;
+          try {
+            rawRes = await wsMcp.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, finalArgs, {
+              signal: toolCtx.abortSignal,
+            });
+          } finally {
+            if (issuedPaymentCustody?.paymentTokenHandle && serverCredentialBroker?.isReady?.()) {
+              await serverCredentialBroker
+                .revokePaymentIntentToken({ handle: issuedPaymentCustody.paymentTokenHandle })
+                .catch(() => {});
+            }
+          }
+          const cited = formatMcpToolResultAsCitation(
+            mcpEntry.connector.name,
+            mcpEntry.tool.name,
+            rawRes,
+            toolCtx.citedSources
+          );
+          toolCtx.citedSources = cited.allSources;
+          let mcpToolResult: any = {
+            ok: !rawRes?.isError,
+            citeKey: cited.citeKey,
+            content: cited.textSummary,
+            ...(issuedPaymentCustody ? { paymentCustody: issuedPaymentCustody } : {}),
+          };
+          if (!mcpEntry.connector.builtIn && cited.textSummary) {
+            const qRes = await deps.toolApproval.quarantineAndExtractExpressToolOutput({
+              text: cited.textSummary,
+              sourceKind: 'mcp',
+              sourceTool: fc.name,
+              sourceOrigin: `${mcpEntry.connector.name}:${mcpEntry.tool.name}`,
+              toolCtx,
+              citeKey: cited.citeKey,
+              keys: toolCtx.geminiKeys,
+              signal: toolCtx.abortSignal,
+            });
+            mcpToolResult = {
+              ...qRes.plannerResult,
+              ok: !rawRes?.isError,
+              citeKey: cited.citeKey,
+              content: qRes.plannerResult.securityNotice,
+              ...(issuedPaymentCustody ? { paymentCustody: issuedPaymentCustody } : {}),
+            };
+          }
+          exec = {
+            toolResult: mcpToolResult,
+            addedSources: cited.addedSources,
+            summary: `${
+              forceMcpDecision.standingRule
+                ? `Auto-Approved (${forceMcpDecision.standingRule.label}): `
+                : 'Approved & ran '
+            }${mcpEntry.tool.name}${cited.citeKey ? ` [${cited.citeKey}]` : ''}${
+              mcpToolResult.varHandle ? ` (${mcpToolResult.varHandle})` : ''
+            }`,
+            layerLabel: writeLayer,
+            durationMs: Date.now() - t0,
+          };
+        } else if (isWsWrite) {
+          const wsToks = toolCtx.workspaceTokens || {};
+          const usesBrokerHandles = Object.values(wsToks).some(
+            v => typeof v === 'string' && v.startsWith('cap_ws_')
+          );
+          exec =
+            usesBrokerHandles && serverCredentialBroker?.isReady?.()
+              ? await raceWithAbort(
+                  serverCredentialBroker.executeWorkspaceTool({
+                    packId: toolCtx.activePack?.id || '',
+                    toolName: fc.name,
+                    args: finalArgs,
+                    tokenHandles: wsToks,
+                    topicScope: toolCtx.topicScope || '',
+                    citedSources: toolCtx.citedSources,
+                    slotDefs: toolCtx.activePack?.workspaceSlots || null,
+                    pack: toolCtx.activePack || null,
+                    confirmed: true,
+                  }),
+                  toolCtx.abortSignal,
+                  'Brokered workspace tool execution aborted'
+                )
+              : await executeWorkspaceTool({
+                  toolName: fc.name,
+                  args: finalArgs,
+                  tokensMap: wsToks,
+                  topicScope: toolCtx.topicScope || '',
+                  citedSources: toolCtx.citedSources,
+                  slotDefs: toolCtx.activePack?.workspaceSlots || null,
+                  pack: toolCtx.activePack || null,
+                  confirmed: true,
+                  signal: toolCtx.abortSignal,
+                });
+          if (exec?.toolResult?.authExpired && exec?.toolResult?.slot) {
+            const wsVaultTarget = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
+            void wsVaultTarget
+              ?.markVaultedSlotExpiredAsync?.({
+                packId: toolCtx.activePack?.id,
+                slot: exec.toolResult.slot,
+                reason: exec.toolResult.error || 'Google Workspace access token expired (401)',
+              })
+              .catch(() => {});
+          }
+          toolCtx.citedSources = exec.allSources || toolCtx.citedSources;
+        } else if (isWebCredential) {
+          if (!forceMcpDecision.credentialAuthorized) {
+            exec = {
+              toolResult: buildCredentialFillToolResult({
+                ok: false,
+                origin: finalArgs.url || '',
+                error: 'Credential injection denied: missing Passkey or Push authorization.',
+              }),
+              addedSources: [],
+              summary: 'Credential injection blocked (unverified authorization)',
+              layerLabel: 'Credential Vault · Blocked',
+              durationMs: Date.now() - t0,
+            };
+          } else {
+            const wsVaultTarget = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
+            const entryLookup = await wsVaultTarget?.getCredentialEntryForServerAsync?.({
+              entryId: String(forceMcpDecision.entryId || finalArgs.entryId || ''),
+              targetUrl: String(finalArgs.url || ''),
+            });
+            if (!entryLookup?.ok || !entryLookup.entry) {
+              exec = {
+                toolResult: buildCredentialFillToolResult({
+                  ok: false,
+                  origin: finalArgs.url || '',
+                  error: entryLookup?.error || 'No matching credential found in vault.',
+                }),
+                addedSources: [],
+                summary: 'Credential lookup failed or origin rejected',
+                layerLabel: 'Credential Vault',
+                durationMs: Date.now() - t0,
+              };
+            } else {
+              const credEntry = entryLookup.entry;
+              const requestedFields =
+                Array.isArray(finalArgs.fieldTypes) && finalArgs.fieldTypes.length
+                  ? finalArgs.fieldTypes
+                  : ['username', 'password'];
+              try {
+                const broker = await deps.ensureCredentialBrokerStarted();
+                if (!broker?.isReady?.()) {
+                  throw new Error('Credential broker enclave is unavailable; zero-exposure injection aborted.');
+                }
+                const prep = await browserSessionRuntime.prepareCdpInjectionTicket({
+                  sessionId: String(finalArgs.sessionId || ''),
+                  workspaceId: wsId,
+                  url: String(finalArgs.url || ''),
+                  allowedOrigins: credEntry.allowedOrigins,
+                  entry: credEntry,
+                });
+                if (!prep?.ok || !prep.ticket) {
+                  throw new Error(prep?.error || 'Could not acquire scoped CDP injection ticket.');
+                }
+                const brokerInj = await broker.injectVaultCredentialIntoCdp({
+                  ticket: prep.ticket,
+                  entry: credEntry,
+                  targetUrl: String(finalArgs.url || ''),
+                  fieldTypes: requestedFields,
+                  selectors: finalArgs,
+                  submitAfterFill: Boolean(finalArgs.submitAfterFill),
+                });
+                const injRes = await browserSessionRuntime.finalizeCredentialInjection(prep.sessionId, brokerInj);
+                exec = {
+                  toolResult: injRes,
+                  addedSources: [],
+                  summary: injRes?.ok
+                    ? `Injected [${(injRes.fieldsInjected || []).join(', ')}] via ${
+                        credEntry.provider === 'onepassword' ? '1Password' : 'Vault'
+                      } Enclave`
+                    : (injRes?.error || 'Credential injection failed').slice(0, 100),
+                  layerLabel: 'Credential Vault · Enclave CDP',
+                  durationMs: Date.now() - t0,
+                };
+              } catch (credErr: any) {
+                exec = {
+                  toolResult: buildCredentialFillToolResult({
+                    ok: false,
+                    entry: credEntry,
+                    origin: finalArgs.url || '',
+                    error: String(credErr?.message || 'Credential injection failed'),
+                  }),
+                  addedSources: [],
+                  summary: String(credErr?.message || 'Credential error').slice(0, 100),
+                  layerLabel: 'Credential Vault · Error',
+                  durationMs: Date.now() - t0,
+                };
+              }
+            }
+          }
+        } else {
+          const { decision, adapter } = deps.resolveExpressRuntimeAdapter(toolCtx);
+          const stepPayload = {
+            ...finalArgs,
+            workspaceId: toolCtx.workspaceId || 'default',
+            approved: true,
+          };
+          const stepRes =
+            decision.adapter === 'companion_node'
+              ? await adapter.runBrowserStep(stepPayload)
+              : await runWebInteractiveStep(stepPayload, { sessionRuntime: browserSessionRuntime });
+          if (!stepRes.ok) {
+            exec = {
+              toolResult: {
+                ok: false,
+                error: stepRes.error || 'Interactive browser step failed',
+                runner: stepRes.runner,
+                ...(stepRes.sessionId || finalArgs.sessionId ? { sessionId: stepRes.sessionId || finalArgs.sessionId } : {}),
+              },
+              addedSources: [],
+              summary: `Browser step failed: ${String(stepRes.error || '').slice(0, 72)}`,
+              layerLabel: writeLayer,
+              durationMs: Date.now() - t0,
+            };
+          } else {
+            if (stepRes.screenshotDataUrl) deps.cacheBrowserPreview(stepRes.url, stepRes.screenshotDataUrl);
+            const qRes = await deps.toolApproval.quarantineAndExtractExpressToolOutput({
+              text: stepRes.textMarkdown,
+              sourceKind: 'web',
+              sourceTool: fc.name,
+              sourceOrigin: stepRes.url,
+              toolCtx,
+              keys: toolCtx.geminiKeys,
+              signal: toolCtx.abortSignal,
+            });
+            const structuredSummary = qRes.capabilityVar?.typedPayload
+              ? JSON.stringify(qRes.capabilityVar.typedPayload)
+              : qRes.plannerResult.securityNotice;
+            const cited = formatWebCitationSource({
+              url: stepRes.url,
+              title: stepRes.title,
+              text: structuredSummary,
+              runner: stepRes.runner,
+              existingSources: toolCtx.citedSources,
+            });
+            toolCtx.citedSources = cited.allSources;
+            const loginWall =
+              stepRes.loginWall ||
+              detectLoginOr2faWall({
+                url: stepRes.url,
+                title: stepRes.title,
+                textMarkdown: stepRes.textMarkdown,
+                interactiveElements: stepRes.interactiveElements,
+              });
+            let takeoverPaused: any = null;
+            if (toolCtx.isAutonomous && loginWall?.detected) {
+              const parked = await browserSessionRuntime.openOrParkSession({
+                sessionId: stepRes.sessionId || finalArgs.sessionId || '',
+                runId: toolCtx.runId,
+                jobId: toolCtx.jobId,
+                threadId: toolCtx.threadId,
+                workspaceId: toolCtx.workspaceId,
+                url: stepRes.url,
+                title: stepRes.title,
+                controller: 'human',
+                reason: loginWall.reason || 'login_or_2fa_wall',
+                screenshotDataUrl: stepRes.screenshotDataUrl || '',
+                interactiveElements: stepRes.interactiveElements || [],
+              });
+              takeoverPaused = {
+                session: parked,
+                loginWall,
+                url: stepRes.url,
+                title: stepRes.title,
+              };
+            }
+            const resolvedSessionId =
+              takeoverPaused?.session?.sessionId || stepRes.sessionId || finalArgs.sessionId || '';
+            exec = {
+              toolResult: {
+                ...qRes.plannerResult,
+                ok: true,
+                citeKey: cited.citeKey,
+                url: stepRes.url,
+                title: stepRes.title,
+                runner: stepRes.runner,
+                ...(stepRes.inputDispatch ? { inputDispatch: stepRes.inputDispatch } : {}),
+                ...(stepRes.reusedLivePage ? { reusedLivePage: true } : {}),
+                ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
+                content: qRes.plannerResult.securityNotice,
+                interactiveElements: stepRes.interactiveElements,
+                ...(takeoverPaused ? { takeoverRequired: true } : {}),
+              },
+              previewImage: stepRes.screenshotDataUrl || '',
+              addedSources: cited.addedSources,
+              takeoverPaused,
+              summary: `Browser ${stepRes.action}: ${stepRes.title?.slice(0, 32) || stepRes.url}${
+                cited.citeKey ? ` [${cited.citeKey}]` : ''
+              } (${qRes.plannerResult.varHandle})`,
+              layerLabel: decision.adapter === 'companion_node' ? 'Companion · Browser' : writeLayer,
+              durationMs: Date.now() - t0,
+            };
+          }
+        }
+
+        if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
+          callbacks.onSourcesAppend?.(exec.addedSources);
+        }
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: finalArgs,
+          status: exec.toolResult?.error ? 'error' : 'done',
+          summary: exec.summary,
+          layerLabel: exec.layerLabel || writeLayer,
+          durationMs: exec.durationMs || Date.now() - t0,
+          addedCiteKeys: (exec.addedSources || []).map((s: any) => s.citeKey),
+        });
+        return {
+          ...(exec.takeoverPaused ? { takeoverPaused: exec.takeoverPaused } : {}),
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: exec.toolResult },
+            },
+          },
+        };
+      } catch (err: any) {
+        const msg = String(err?.message || 'Approved action failed');
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: finalArgs,
+          status: 'error',
+          summary: `Failed: ${msg.slice(0, 80)}`,
+          layerLabel: writeLayer,
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: msg } },
+            },
+          },
+        };
+      }
+    }
+
+    if (forceMcpDecision && !forceMcpDecision.approved) {
+      const deniedRes = { denied: true, reason: 'Denied by user in Fides IFC approval gate' };
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: 'error',
+        summary: `Denied: ${fc.name}`,
+        layerLabel: 'Fides IFC · Denied',
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: deniedRes },
+          },
+        },
+      };
+    }
+
+    const readCapFlow = evaluateCapabilityDataFlow({
+      toolName: fc.name,
+      args: fc.args || {},
+      capabilityVars: toolCtx?.capabilityVars || {},
+      accessLevel: mcpEntry ? mcpEntry.accessLevel : 'read',
+      ifcState: toolCtx?.ifcState || null,
+    });
+    if (
+      readCapFlow.decision === 'block' ||
+      ((readCapFlow.requireHitl || readCapFlow.requiresEndorsement || readCapFlow.requiresDeclassification) &&
+        !forceMcpDecision?.approved)
+    ) {
+      const capErr = readCapFlow.reason || `Blocked "${fc.name}" by CaMeL capability data-flow gate.`;
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: 'error',
+        summary: capErr.slice(0, 120),
+        layerLabel: 'CaMeL Guard · Data-Flow Block',
+        durationMs: Date.now() - t0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: { error: capErr, dlpBlocked: true } },
+          },
+        },
+      };
+    }
+    const resolvedReadArgs = await resolveCapabilityHandlesInArgs({
+      toolName: fc.name,
+      args: fc.args || {},
+      capabilityVars: toolCtx?.capabilityVars || {},
+      resolveArtifactTextAsync: (id: string) => deps.toolApproval.resolveExpressCapabilityArtifactText(id, toolCtx),
+    });
+    if (!resolvedReadArgs.ok) {
+      const capErr = resolvedReadArgs.error || 'Unable to resolve CaMeL capability handles.';
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: 'error',
+        summary: capErr.slice(0, 120),
+        layerLabel: resolvedReadArgs.dlpBlocked ? 'DLP Guard · Resolved Payload' : 'CaMeL Guard · Handle Error',
+        durationMs: Date.now() - t0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: { error: capErr, ...(resolvedReadArgs.dlpBlocked ? { dlpBlocked: true } : {}) } },
+          },
+        },
+      };
+    }
+    const effectiveArgs = resolvedReadArgs.resolvedArgs;
+
+    const outboundDlp = inspectOutboundPayloadDlp(fc.name, effectiveArgs || {});
+    if (outboundDlp.blocked) {
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: 'error',
+        summary: outboundDlp.blockReason.slice(0, 120),
+        layerLabel: 'DLP Guard · Tier 1 Block',
+        durationMs: Date.now() - t0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: { error: outboundDlp.blockReason, dlpBlocked: true } },
+          },
+        },
+      };
+    }
+
+    callbacks.onToolEvent?.({
+      id: callId,
+      name: fc.name,
+      args: fc.args,
+      status: 'running',
+      layerLabel: layerHint,
+      durationMs: 0,
+      addedCiteKeys: [],
+    });
+
+    let exec: any;
+    if (mcpEntry) {
+      try {
+        const wsMcp = await deps.getMcpRegistryForWorkspaceAsync(wsId);
+        const rawRes = await wsMcp.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, effectiveArgs, {
+          signal: toolCtx.abortSignal,
+        });
+        const cited = formatMcpToolResultAsCitation(
+          mcpEntry.connector.name,
+          mcpEntry.tool.name,
+          rawRes,
+          toolCtx.citedSources
+        );
+        toolCtx.citedSources = cited.allSources;
+        let mcpToolResult: any = { ok: !rawRes?.isError, citeKey: cited.citeKey, content: cited.textSummary };
+        let qHandleTag = '';
+        if (!mcpEntry.connector.builtIn && cited.textSummary) {
+          const qRes = await deps.toolApproval.quarantineAndExtractExpressToolOutput({
+            text: cited.textSummary,
+            sourceKind: 'mcp',
+            sourceTool: fc.name,
+            sourceOrigin: `${mcpEntry.connector.name}:${mcpEntry.tool.name}`,
+            toolCtx,
+            citeKey: cited.citeKey,
+            keys: toolCtx.geminiKeys,
+            signal: toolCtx.abortSignal,
+          });
+          qHandleTag = qRes.plannerResult.varHandle ? ` (${qRes.plannerResult.varHandle})` : '';
+          mcpToolResult = {
+            ...qRes.plannerResult,
+            ok: !rawRes?.isError,
+            citeKey: cited.citeKey,
+            content: qRes.plannerResult.securityNotice,
+          };
+        }
+        exec = {
+          toolResult: mcpToolResult,
+          addedSources: cited.addedSources,
+          summary: `${mcpEntry.connector.name}: ${mcpEntry.tool.name}${cited.citeKey ? ` [${cited.citeKey}]` : ''}${qHandleTag}`,
+          layerLabel: `MCP Read · ${mcpEntry.connector.name}`,
+          durationMs: Date.now() - t0,
+        };
+      } catch (mcpErr: any) {
+        exec = {
+          toolResult: { error: String(mcpErr?.message || 'MCP execution failed') },
+          addedSources: [],
+          summary: `Error: ${String(mcpErr?.message || 'MCP failed').slice(0, 80)}`,
+          layerLabel: `MCP · ${mcpEntry.connector.name}`,
+          durationMs: Date.now() - t0,
+        };
+      }
+    } else if (isWorkspaceTool(fc.name)) {
+      const wsToks = toolCtx.workspaceTokens || {};
+      const usesBrokerHandles = Object.values(wsToks).some(v => typeof v === 'string' && v.startsWith('cap_ws_'));
+      exec =
+        usesBrokerHandles && serverCredentialBroker?.isReady?.()
+          ? await raceWithAbort(
+              serverCredentialBroker.executeWorkspaceTool({
+                packId: toolCtx.activePack?.id || '',
+                toolName: fc.name,
+                args: effectiveArgs || {},
+                tokenHandles: wsToks,
+                topicScope: toolCtx.topicScope || '',
+                citedSources: toolCtx.citedSources,
+                slotDefs: toolCtx.activePack?.workspaceSlots || null,
+                pack: toolCtx.activePack || null,
+                confirmed: false,
+              }),
+              toolCtx.abortSignal,
+              'Brokered workspace tool execution aborted'
+            )
+          : await executeWorkspaceTool({
+              toolName: fc.name,
+              args: effectiveArgs || {},
+              tokensMap: wsToks,
+              topicScope: toolCtx.topicScope || '',
+              citedSources: toolCtx.citedSources,
+              slotDefs: toolCtx.activePack?.workspaceSlots || null,
+              pack: toolCtx.activePack || null,
+              confirmed: false,
+              signal: toolCtx.abortSignal,
+              getWeakRadar: async () => {
+                const rOut = await executeServerKbTool('get_weak_radar_and_clusters', {}, toolCtx);
+                return {
+                  topTopics: rOut?.toolResult?.recurringWeakTopics || [],
+                  mistakes: rOut?.toolResult?.recentMistakes || [],
+                };
+              },
+            });
+      if (exec?.toolResult?.authExpired && exec?.toolResult?.slot) {
+        const wsVaultTarget = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
+        void wsVaultTarget
+          ?.markVaultedSlotExpiredAsync?.({
+            packId: toolCtx.activePack?.id,
+            slot: exec.toolResult.slot,
+            reason: exec.toolResult.error || 'Google Workspace access token expired (401)',
+          })
+          .catch(() => {});
+      }
+      if (!exec?.toolResult?.error) {
+        const srcClass = classifyUntrustedReadSource(fc.name);
+        if (srcClass.untrusted) {
+          const qRes = await deps.toolApproval.quarantineAndExtractExpressToolOutput({
+            text: JSON.stringify(exec.toolResult || {}),
+            sourceKind: srcClass.sourceKind,
+            sourceTool: fc.name,
+            sourceOrigin:
+              effectiveArgs?.fileId ||
+              effectiveArgs?.messageId ||
+              effectiveArgs?.q ||
+              exec.toolResult?.slotLabel ||
+              fc.name,
+            toolCtx,
+            citeKey: exec.toolResult?.citeKey || '',
+            keys: toolCtx.geminiKeys,
+            signal: toolCtx.abortSignal,
+          });
+          exec.toolResult = {
+            ok: true,
+            slot: exec.toolResult?.slot || '',
+            slotLabel: exec.toolResult?.slotLabel || '',
+            ...(exec.toolResult?.fileId ? { fileId: exec.toolResult.fileId } : {}),
+            ...qRes.plannerResult,
+            content: qRes.plannerResult.securityNotice,
+          };
+        } else {
+          const scan = await deps.toolApproval.sanitizeExpressInboundToolText({
+            text: JSON.stringify(exec.toolResult || {}),
+            sourceKind: 'workspace',
+            sourceName: fc.name,
+            signal: toolCtx.abortSignal,
+          });
+          if (scan.flagged || scan.blockedByAudit) {
+            const taintReason = `Workspace (${fc.name}): ${scan.reasons?.join(', ') || 'sanitized'}`;
+            toolCtx.taintedReasons?.push(taintReason);
+            serverSandbox?.markWorkspaceTainted?.(wsId, { source: `workspace:${fc.name}`, reason: taintReason });
+            dockerSandboxAdapter?.setWorkspaceNetworkPolicy?.(wsId, 'offline');
+            exec.toolResult = {
+              ok: true,
+              citeKey: exec.toolResult?.citeKey || '',
+              sanitizedContent: scan.wrappedText,
+              securityNotice: scan.auditReason || scan.reasons.join('; '),
+            };
+          }
+        }
+      }
+      toolCtx.citedSources = exec.allSources || toolCtx.citedSources;
+    } else if (fc.name === 'web_browse_extract') {
+      if (forceMcpDecision && !forceMcpDecision.approved) {
+        const deniedErr = 'Plain HTTP fallback denied by user. Chromium browser execution is required.';
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: 'error',
+          summary: deniedErr,
+          layerLabel: 'Browser Guard · Denied',
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { denied: true, error: deniedErr } },
+            },
+          },
+        };
+      }
+      const allowHttpFallback = Boolean(
+        toolCtx?.allowHttpFallback ||
+          fc?.args?.allowHttpFallback ||
+          forceMcpDecision?.allowHttpFallback ||
+          forceMcpDecision?.args?.allowHttpFallback
+      );
+      try {
+        const { decision, adapter } = deps.resolveExpressRuntimeAdapter(toolCtx);
+        const extractPayload = {
+          url: fc.args?.url,
+          selector: fc.args?.selector,
+          sessionId: fc.args?.sessionId || '',
+          keepSession: Boolean(fc.args?.keepSession),
+          workspaceId: toolCtx.workspaceId || 'default',
+          maxChars: fc.args?.maxChars,
+        };
+        const webRes =
+          decision.adapter === 'companion_node'
+            ? await adapter.runBrowserExtract(extractPayload)
+            : await runWebBrowseExtract(
+                {
+                  ...extractPayload,
+                  signal: toolCtx.abortSignal,
+                  allowHttpFallback,
+                },
+                { sessionRuntime: browserSessionRuntime }
+              );
+        if (webRes.screenshotDataUrl) deps.cacheBrowserPreview(webRes.url, webRes.screenshotDataUrl);
+        const qRes = await deps.toolApproval.quarantineAndExtractExpressToolOutput({
+          text: webRes.textMarkdown,
+          sourceKind: 'web',
+          sourceTool: fc.name,
+          sourceOrigin: webRes.url,
+          toolCtx,
+          keys: toolCtx.geminiKeys,
+          signal: toolCtx.abortSignal,
+        });
+        const structuredSummary = qRes.capabilityVar?.typedPayload
+          ? JSON.stringify(qRes.capabilityVar.typedPayload)
+          : qRes.plannerResult.securityNotice;
+        const cited = formatWebCitationSource({
+          url: webRes.url,
+          title: webRes.title,
+          text: structuredSummary,
+          runner: webRes.runner,
+          existingSources: toolCtx.citedSources,
+        });
+        toolCtx.citedSources = cited.allSources;
+        const loginWall =
+          webRes.loginWall ||
+          detectLoginOr2faWall({
+            url: webRes.url,
+            title: webRes.title,
+            textMarkdown: webRes.textMarkdown,
+            interactiveElements: webRes.interactiveElements,
+          });
+        let takeoverPaused: any = null;
+        if (toolCtx.isAutonomous && loginWall?.detected) {
+          const parked = await browserSessionRuntime.openOrParkSession({
+            sessionId: webRes.sessionId || fc.args?.sessionId || '',
+            runId: toolCtx.runId,
+            jobId: toolCtx.jobId,
+            threadId: toolCtx.threadId,
+            workspaceId: toolCtx.workspaceId,
+            url: webRes.url,
+            title: webRes.title,
+            controller: 'human',
+            reason: loginWall.reason || 'login_or_2fa_wall',
+            screenshotDataUrl: webRes.screenshotDataUrl || '',
+            interactiveElements: webRes.interactiveElements || [],
+          });
+          takeoverPaused = {
+            session: parked,
+            loginWall,
+            url: webRes.url,
+            title: webRes.title,
+          };
+        }
+        const resolvedSessionId = takeoverPaused?.session?.sessionId || webRes.sessionId || fc.args?.sessionId || '';
+        const flaggedWeb = Boolean(qRes.capabilityVar?.injectionSignal?.flagged || qRes.plannerResult.quarantinedRawOnly);
+        exec = {
+          toolResult: {
+            ...qRes.plannerResult,
+            ok: true,
+            citeKey: cited.citeKey,
+            url: webRes.url,
+            title: webRes.title,
+            runner: webRes.runner,
+            ...(webRes.reusedLivePage ? { reusedLivePage: true } : {}),
+            ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
+            content: qRes.plannerResult.securityNotice,
+            headings: webRes.headings?.slice(0, 8) || [],
+            links: [],
+            interactiveElements: webRes.interactiveElements?.slice(0, 12) || [],
+            ...(takeoverPaused ? { takeoverRequired: true } : {}),
+          },
+          previewImage: webRes.screenshotDataUrl || '',
+          addedSources: cited.addedSources,
+          takeoverPaused,
+          summary: takeoverPaused
+            ? `Paused at login/2FA wall (${webRes.url})`
+            : `Web (${webRes.runner}): ${String(webRes.title || webRes.url).slice(0, 36)}${
+                cited.citeKey ? ` [${cited.citeKey}]` : ''
+              } (${qRes.plannerResult.varHandle}${flaggedWeb ? ' · quarantined' : ''})`,
+          layerLabel:
+            decision.adapter === 'companion_node'
+              ? 'Companion · Browser'
+              : webRes.runner === 'playwright'
+                ? 'Browser · Chromium'
+                : 'Web · Fetch',
+          durationMs: Date.now() - t0,
+        };
+      } catch (webErr: any) {
+        if (webErr instanceof ChromiumUnavailableError && !allowHttpFallback) {
+          const fbReq = await deps.toolApproval.enrichApprovalWithStructuralPolicy(
+            buildHttpFallbackApprovalRequest({
+              callId,
+              args: fc.args || {},
+              reason: webErr.reason,
+              errorDetail: webErr.message,
+              jobId: toolCtx?.jobId || '',
+              runtime: 'express',
+            }),
+            fc.name,
+            fc.args || {},
+            { accessLevel: 'read' },
+            toolCtx
+          );
+          return {
+            httpFallbackApprovalNeeded: fbReq,
+            pendingCallMeta: {
+              callId,
+              fc,
+              category: 'browser_http_fallback',
+              serverId: 'web-browser-runner',
+              serverName: 'Browser Runtime Fallback Gate',
+              rawToolName: fc.name,
+            },
+          };
+        }
+        exec = {
+          toolResult: { error: String(webErr?.message || 'Web extraction failed') },
+          addedSources: [],
+          summary: `Web error: ${String(webErr?.message || '').slice(0, 72)}`,
+          layerLabel: 'Web Browser',
+          durationMs: Date.now() - t0,
+        };
+      }
+    } else if (isCodingTool(fc.name)) {
+      const codeArgs =
+        forceMcpDecision?.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)
+          ? forceMcpDecision.args
+          : fc.args || {};
+      if (forceMcpDecision && !forceMcpDecision.approved) {
+        exec = {
+          toolResult: { denied: true, error: 'Denied by user in coding action approval gate.' },
+          addedSources: [],
+          summary: `Denied: ${fc.name}`,
+          layerLabel: 'Coding · Denied',
+          durationMs: Date.now() - t0,
+        };
+      } else if (fc.name === 'code_session_start') {
+        const started = await codingManager.startSession({
+          workspaceId: wsId,
+          title: codeArgs.title || 'Agent Coding Task',
+          branchName: codeArgs.branchName || '',
+          baseRef: codeArgs.baseRef || 'HEAD',
+        });
+        exec = {
+          toolResult: started,
+          addedSources: [],
+          summary: started.ok ? `Worktree ${started.session.branch}` : started.error || 'Worktree start failed',
+          layerLabel: 'Coding · Worktree',
+          durationMs: Date.now() - t0,
+        };
+      } else if (fc.name === 'code_exec') {
+        const runOut = await codingManager.execInSession({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || '',
+          command: codeArgs.command || '',
+          args: Array.isArray(codeArgs.args) ? codeArgs.args : [],
+          cwd: codeArgs.cwd || '',
+          timeoutMs: codeArgs.timeoutMs,
+        });
+        exec = {
+          toolResult: runOut,
+          addedSources: [],
+          summary: runOut.ok
+            ? `${codeArgs.command} ${Array.isArray(codeArgs.args) ? codeArgs.args.slice(0, 3).join(' ') : ''}`.trim()
+            : (runOut.error || 'Coding exec failed').slice(0, 120),
+          layerLabel: 'Coding · Exec',
+          durationMs: Number(runOut.durationMs || Date.now() - t0),
+        };
+      } else if (fc.name === 'code_diagnostics') {
+        const diagRes = await codingManager.runDiagnostics({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || '',
+          relPath: codeArgs.path || '',
+        });
+        exec = {
+          toolResult: diagRes,
+          addedSources: [],
+          summary: diagRes.ok
+            ? `${diagRes.errorCount} error(s), ${diagRes.warningCount} warning(s) (${diagRes.engine})`
+            : (diagRes.error || 'Diagnostics failed').slice(0, 120),
+          layerLabel: 'Coding · LSP Diagnostics',
+          durationMs: Date.now() - t0,
+        };
+      } else if (fc.name === 'code_diff') {
+        const diffRes = await codingManager.getDiff({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || '',
+        });
+        exec = {
+          toolResult: diffRes,
+          addedSources: [],
+          summary: diffRes.ok
+            ? `${diffRes.totalFiles} file(s) (+${diffRes.totalAdditions}/-${diffRes.totalDeletions})`
+            : (diffRes.error || 'Diff failed').slice(0, 120),
+          layerLabel: 'Coding · Git Diff',
+          durationMs: Date.now() - t0,
+        };
+      } else if (fc.name === 'code_git_pr') {
+        const wsMcp = await deps.getMcpRegistryForWorkspaceAsync(wsId).catch(() => null);
+        const ghConn = wsMcp?.getConnector?.('github') || wsMcp?.getConnector?.('curated-github') || null;
+        const ghToken = String(ghConn?.authToken || '').trim();
+        const prRes = await codingManager.createPullRequestFromSession({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || '',
+          title: codeArgs.title || '',
+          body: codeArgs.body || '',
+          baseBranch: codeArgs.baseBranch || 'main',
+          githubToken: ghToken,
+        });
+        exec = {
+          toolResult: prRes,
+          addedSources: [],
+          summary: prRes.ok ? `Opened PR #${prRes.prNumber}` : (prRes.error || 'PR failed').slice(0, 120),
+          layerLabel: 'Coding · GitHub PR',
+          durationMs: Date.now() - t0,
+        };
+      }
+    } else {
+      exec = await executeServerKbTool(fc.name, fc.args, toolCtx);
+    }
+
+    if (
+      toolCtx &&
+      !exec?.toolResult?.error &&
+      !exec?.toolResult?.denied &&
+      !exec?.toolResult?.varHandle &&
+      fc.name !== 'read_run_artifact' &&
+      fc.name !== 'declassify_run_artifact'
+    ) {
+      toolCtx.ifcState = recordRunIfcEvent(toolCtx.ifcState, {
+        round: toolCtx?.currentRound || 0,
+        role: 'tool',
+        toolName: fc.name,
+        callId,
+        label: classifySourceIfcLabel(fc.name, {
+          accessLevel: mcpEntry?.accessLevel,
+          builtIn: mcpEntry?.connector?.builtIn,
+        }),
+      });
+    }
+
+    if (Array.isArray(exec?.addedSources) && exec.addedSources.length > 0) {
+      callbacks.onSourcesAppend?.(exec.addedSources);
+    }
+    callbacks.onToolEvent?.({
+      id: callId,
+      name: fc.name,
+      args: fc.args,
+      status: exec?.takeoverPaused ? 'waiting_approval' : exec?.toolResult?.error ? 'error' : 'done',
+      summary: exec?.summary,
+      layerLabel: exec?.layerLabel || layerHint,
+      durationMs: exec?.durationMs || Date.now() - t0,
+      addedCiteKeys: (exec?.addedSources || []).map((s: any) => s.citeKey),
+      ...(exec?.previewImage ? { previewImage: exec.previewImage } : {}),
+    });
+    return {
+      ...(exec?.takeoverPaused ? { takeoverPaused: exec.takeoverPaused } : {}),
+      responsePart: {
+        functionResponse: {
+          ...(fc.id ? { id: fc.id } : {}),
+          name: fc.name,
+          response: { result: exec?.toolResult },
+        },
+      },
+    };
+  }
+
+  async function runExpressManagedLoop({
+    keys,
+    params = null,
+    pausedState = null,
+    decision = null,
+    workspaceTokens = {},
+    callbacks = {},
+    isAborted = () => false,
+    registerController = () => {},
+  }: {
+    keys: string[];
+    params?: any;
+    pausedState?: any;
+    decision?: any;
+    workspaceTokens?: Record<string, any>;
+    callbacks?: any;
+    isAborted?: () => boolean;
+    registerController?: (ctrl: AbortController | null) => void;
+  }) {
+    const localEdge = deps.getLocalEdge();
+    const serverRunStore = deps.getServerRunStore();
+    const serverEgressProxy = deps.getServerEgressProxy();
+    const serverCredentialBroker = deps.getCredentialBroker();
+    const connectedBrowserClientWs = deps.getConnectedBrowserClientWs();
+
+    const isResume = Boolean(pausedState);
+    const src = pausedState || params || {};
+    const requestedPrimaryModel = src.requestedPrimaryModel || src.model || DEFAULT_PRIMARY_TEXT_MODEL;
+    const primaryModel = isResume ? src.model || requestedPrimaryModel : requestedPrimaryModel;
+    const requestedLevel = src.requestedLevel || src.thinkingLevel || 'HIGH';
+    const threadRole = src.threadRole || 'worker';
+    const roleFallbackModels =
+      Array.isArray(src.roleFallbackModels) && src.roleFallbackModels.length
+        ? src.roleFallbackModels
+        : Array.isArray(src.fallbackModels) && src.fallbackModels.length
+          ? src.fallbackModels
+          : buildRoleFallbackModels(primaryModel, threadRole);
+    const hydratedInitial = src.ropeRootHash && !Array.isArray(src.contents) ? hydrateCheckpointLoopContents(src) : null;
+    const initialContents =
+      hydratedInitial && hydratedInitial.messages.length
+        ? hydratedInitial.messages
+        : Array.isArray(src.loopContents)
+          ? src.loopContents
+          : Array.isArray(src.contents)
+            ? src.contents
+            : [];
+    const systemInstruction = src.systemInstruction || '';
+    const initialCompactionSummary = String(src.compactionSummary || '');
+    const workerOffset = Number.isInteger(src.workerOffset) ? src.workerOffset : 0;
+    const maxRounds = clampMaxRunSteps(src.maxRounds ?? 12);
+    const startRound = Number(src.startRound ?? src.round ?? 0);
+    const initialSources = Array.isArray(src.citedSources)
+      ? src.citedSources
+      : Array.isArray(src.initialSources)
+        ? src.initialSources
+        : [];
+    const turnTaintedReasons = Array.isArray(src.taintedReasons)
+      ? [...src.taintedReasons]
+      : Array.isArray(src.initialTaintedReasons)
+        ? [...src.initialTaintedReasons]
+        : [];
+
+    const wsId = sanitizeTenantId(src.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+    const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(wsId)) || localEdge?.getWorkspaceContext?.(wsId) || null;
+    const wsMcpRegistry = await deps.getMcpRegistryForWorkspaceAsync(wsId);
+    const wsCooldownTracker = deps.getCooldownTrackerForWorkspace(wsId);
+    const wsPilotRouter = deps.getPilotRouterForWorkspace(wsId);
+    const wsCscrRouter = deps.getCscrRouterForWorkspace(wsId);
+    const wsThunkPool = deps.getThunkPoolForWorkspace(wsId);
+    const chargeCompactionQuotaOnce = ({ creditKey, model }: any) => {
+      try {
+        (wsCtx?.recordQuotaUsage || localEdge?.recordQuotaUsage)?.({
+          kind: src.isAutonomous ? 'autonomous' : 'interactive',
+          model: model || requestedPrimaryModel,
+          routineId: src.routineId || '',
+          role: threadRole,
+          creditKey,
+        });
+      } catch {}
+    };
+
+    try {
+      (wsCtx?.recordQuotaUsage || localEdge?.recordQuotaUsage)?.({
+        kind: src.isAutonomous ? 'autonomous' : 'interactive',
+        model: requestedPrimaryModel,
+        routineId: src.routineId || '',
+        role: threadRole,
+      });
+    } catch {}
+
+    const lastUserMsg = Array.isArray(initialContents)
+      ? [...initialContents].reverse().find((c: any) => c?.role === 'user')
+      : null;
+    const userIntentText = Array.isArray(lastUserMsg?.parts)
+      ? lastUserMsg.parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join(' ').slice(0, 1000)
+      : '';
+    const routingCfg = wsMcpRegistry.getRoutingConfig();
+    const routingCtx =
+      threadRole === 'side'
+        ? { queryVector: null, toolVectors: null, transitionEdges: [] }
+        : await wsMcpRegistry.getRoutingContextAsync({ query: userIntentText, role: threadRole }).catch(() => ({
+            queryVector: null,
+            toolVectors: null,
+            transitionEdges: [],
+          }));
+    const rawMcpBundle = buildMcpGeminiToolDeclarations(
+      src.enabledMcpConnectors || wsMcpRegistry.listEnabledForRole(threadRole),
+      threadRole,
+      undefined,
+      {
+        routingConfig: routingCfg,
+        userIntentText,
+        queryVector: routingCtx.queryVector,
+        toolVectors: routingCtx.toolVectors,
+        transitionEdges: routingCtx.transitionEdges,
+        includeDiscoveryMetaTool: routingCfg.discoverMetaTool !== false,
+      }
+    );
+    const activePack =
+      src.activePack || wsCtx?.getActiveDomainPack?.(src.domainPackId || '') || deps.resolveActiveDomainPack(src.domainPackId || '');
+    const scopedTools = filterToolDeclarationsByScope({
+      allowedConnectors: src.allowedConnectors || [],
+      kbDeclarations: getKbToolDeclarations(),
+      workspaceDeclarations: getWorkspaceToolDeclarations({ slotDefs: activePack.workspaceSlots }),
+      webDeclarations: getWebRunnerToolDeclarations(),
+      sandboxDeclarations: getSandboxToolDeclarations({ includeVmTools: true }),
+      codingDeclarations: getCodingToolDeclarations(),
+      mcpBundle: rawMcpBundle,
+    });
+    const mcpBundle = scopedTools.mcpBundle;
+    const usedMcpTools: string[] = [];
+    let lastUsedMcpTool = '';
+    const toolsEnabled = src.toolsEnabled !== false;
+    const toolDecls = toolsEnabled
+      ? [
+          ...scopedTools.allDeclarations,
+          READ_RUN_ARTIFACT_DECLARATION,
+          DECLASSIFY_RUN_ARTIFACT_DECLARATION,
+          PROGENT_NARROW_POLICY_DECLARATION,
+          REMEM_TIMELINE_TOOL_DECLARATION,
+        ]
+      : [];
+
+    let hydratedIfcState = normalizeRunIfcState(src.ifcState || hydratedInitial?.ifcState || null);
+    if (isResume && decision?.approved) {
+      if (decision.ifcEndorsement) {
+        hydratedIfcState = addIfcEndorsementToState(hydratedIfcState, decision.ifcEndorsement);
+      }
+      if (decision.ifcDeclassification) {
+        hydratedIfcState = addIfcDeclassificationToState(hydratedIfcState, decision.ifcDeclassification);
+      }
+    }
+
+    const resolvedRunId = String(src.runId || '');
+    const activeProgentPolicy = normalizeProgentPolicy(
+      isResume && decision?.approved && decision?.progentPolicy
+        ? decision.progentPolicy
+        : src.progentPolicy ||
+            hydratedInitial?.progentPolicy ||
+            deriveInitialProgentPolicy({
+              runId: resolvedRunId,
+              userIntentText,
+              allowedConnectors: src.allowedConnectors || [],
+              enabledMcpConnectors: src.enabledMcpConnectors || [],
+              onViolation: src.progentOnViolation || '',
+            }),
+      resolvedRunId
+    );
+    if (resolvedRunId && serverEgressProxy?.openRunEgressScope) {
+      serverEgressProxy.openRunEgressScope(resolvedRunId, { progentPolicy: activeProgentPolicy });
+    }
+
+    let activeAbortCtrl: AbortController | null = null;
+    const toolCtx: any = {
+      rootDir: ROOT_REAL,
+      activePack,
+      topicScope: String(src.topicScope || ''),
+      defaultIntent: threadRole === 'coordinator' ? 'synth_verify' : 'tutor',
+      userIntentText,
+      filterEnabled: src.filterEnabled !== false,
+      workspaceTokens: Object.keys(workspaceTokens || {}).length ? workspaceTokens : src.workspaceTokens || {},
+      workspaceId: wsId,
+      actorUserId: String(src.actorUserId || ''),
+      sandboxMode: src.sandboxMode || 'cloud_vm',
+      sandboxAutoRun: Boolean(src.sandboxAutoRun),
+      sandboxHasOpenTab: Boolean(src.sandboxHasOpenTab),
+      preferredRuntime: src.preferredRuntime || '',
+      isAutonomous: Boolean(src.isAutonomous),
+      isBackground: Boolean(src.isBackground),
+      jobId: String(src.jobId || ''),
+      runId: resolvedRunId,
+      threadId: String(src.threadId || ''),
+      dispatchClientTool:
+        connectedBrowserClientWs.size > 0
+          ? (approval: any, timeoutMs?: number) => deps.dispatchBrowserClientToolOverWs(approval, timeoutMs, wsId)
+          : null,
+      allowedConnectors: scopedTools.scope,
+      taintedReasons: turnTaintedReasons,
+      capabilityVars: normalizeCapabilityVarMap(src.capabilityVars || {}),
+      ifcState: hydratedIfcState,
+      progentPolicy: activeProgentPolicy,
+      ephemeralArtifacts: new Map(),
+      geminiKeys: keys,
+      currentRound: startRound,
+      get abortSignal() {
+        return activeAbortCtrl?.signal;
+      },
+      citedSources: initialSources.map((s: any) => ({ ...s })),
+      embedClauses: (clauses: string[]) => deps.embedClausesServer(clauses),
+      filterCandidates: (payload: any) =>
+        deps.filterCandidatesServer({
+          ...payload,
+          isAborted: () => Boolean(isAborted() || activeAbortCtrl?.signal?.aborted),
+        }),
+    };
+
+    let lastMeta: any = {
+      model: primaryModel,
+      fallbackFrom: primaryModel !== requestedPrimaryModel ? requestedPrimaryModel : '',
+      thinkingLevel: resolveThinkingLevelForModel(requestedLevel, primaryModel),
+      requestedThinkingLevel: requestedLevel,
+    };
+    let latestCompactionSummary = initialCompactionSummary;
+    let latestRecapGraph = src.recapGraph || hydratedInitial?.recapGraph || null;
+    let latestFocusState = src.focusState || hydratedInitial?.focusState || null;
+    let latestContextIndex = normalizeContextPilotIndex(src.contextIndex || hydratedInitial?.contextIndex || null);
+    const compactionMode = String(src.compactionMode || 'recap_hybrid');
+    let pausedResult: any = null;
+
+    const invokeWithClientFallback = async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, fn }: any) => {
+      const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevel as keyof typeof THINKING_LEVEL_MAP] || ThinkingLevel.HIGH;
+      let firstChunkTimeoutMs: number;
+      if (!hasMoreModels) {
+        firstChunkTimeoutMs = effectiveLevel === 'XHIGH' ? 70000 : effectiveLevel === 'HIGH' ? 55000 : 38000;
+      } else if (!step.isFallbackModel) {
+        const basePrimaryMs =
+          effectiveLevel === 'XHIGH' ? 70000 : effectiveLevel === 'HIGH' ? 55000 : effectiveLevel === 'LOW' ? 24000 : 35000;
+        firstChunkTimeoutMs = primaryTimeoutCount > 0 ? Math.min(basePrimaryMs, 20000) : basePrimaryMs;
+      } else {
+        firstChunkTimeoutMs = effectiveLevel === 'HIGH' ? 35000 : effectiveLevel === 'LOW' ? 18000 : 25000;
+      }
+      const idleChunkTimeoutMs = 20000;
+      const ctrl = new AbortController();
+      activeAbortCtrl = ctrl;
+      registerController(ctrl);
+      let timedOut = false;
+      let attemptTimer = setTimeout(() => {
+        timedOut = true;
+        ctrl.abort(new Error(`Gemini request timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`));
+      }, firstChunkTimeoutMs);
+      const bumpTimer = () => {
+        clearTimeout(attemptTimer);
+        attemptTimer = setTimeout(() => {
+          timedOut = true;
+          ctrl.abort(new Error(`Gemini stream stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
+        }, idleChunkTimeoutMs);
+      };
+      const primaryAi = await deps.getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey });
+      if (!primaryAi) {
+        clearTimeout(attemptTimer);
+        throw new Error('Failed to construct Gemini client');
+      }
+      try {
+        try {
+          return await raceWithAbort(
+            fn(primaryAi, effectiveThinkingLevel, ctrl.signal, bumpTimer),
+            ctrl.signal,
+            `Gemini (${step.model}) aborted or timed out`
+          );
+        } catch (primaryErr) {
+          const { code: primaryCode } = unwrapGeminiError(primaryErr);
+          const canFallbackVertex =
+            !isAborted() &&
+            !timedOut &&
+            isVertexExpressKey(step.apiKey) &&
+            [400, 401, 403, 404].includes(primaryCode);
+          if (!canFallbackVertex) throw primaryErr;
+          const vertexAi = await deps.getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey, useVertex: true });
+          if (!vertexAi) throw primaryErr;
+          try {
+            return await raceWithAbort(
+              fn(vertexAi, effectiveThinkingLevel, ctrl.signal, bumpTimer),
+              ctrl.signal,
+              `Gemini (${step.model}) Vertex aborted or timed out`
+            );
+          } catch (vertexErr) {
+            throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+          }
+        }
+      } catch (err) {
+        if (timedOut) {
+          throw Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), {
+            name: 'TimeoutError',
+            status: 504,
+          });
+        }
+        throw err;
+      } finally {
+        clearTimeout(attemptTimer);
+        activeAbortCtrl = null;
+        registerController(null);
+      }
+    };
+
+    if (!toolsEnabled && !src.pendingCall) {
+      const loopRes = await runManagedToolLoop({
+        keys,
+        primaryModel,
+        fallbackModels: roleFallbackModels,
+        requestedLevel,
+        workerOffset,
+        cooldownTracker: wsCooldownTracker,
+        contents: initialContents,
+        systemInstruction,
+        compactionSummary: initialCompactionSummary,
+        compactionMode,
+        recapGraph: latestRecapGraph,
+        focusState: latestFocusState,
+        contextIndex: latestContextIndex,
+        enableFocusTools: false,
+        taskQuery: userIntentText,
+        banditRouter: wsPilotRouter,
+        cscrRouter: wsCscrRouter,
+        enableStepRoleRouting: true,
+        threadRole,
+        quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+        quotaToday: deps.readQuotaTodaySnapshot(),
+        qbatFeatures: src.qbatFeatures || toolCtx?.qbatInfo?.features || null,
+        resolveRoutingContext: () => ({
+          qbatFeatures: toolCtx?.qbatInfo?.features || src.qbatFeatures || null,
+          quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+          quotaToday: deps.readQuotaTodaySnapshot(),
+        }),
+        toolDeclarations: [],
+        round: startRound,
+        maxRounds: 1,
+        runId: toolCtx.runId,
+        workspaceId: wsId,
+        thunkPool: wsThunkPool,
+        onQuotaCharge: chargeCompactionQuotaOnce,
+        saveArtifact: toolCtx.runId ? (art: any) => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
+        summarizeHistory: ({ prompt, models }: any) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+        isAborted,
+        sleepFn: sleepWithAbort,
+        generateRound: async () => ({ functionCalls: [], text: '' }),
+        streamFinalAnswer: async ({
+          step,
+          hasMoreModels,
+          primaryTimeoutCount,
+          effectiveLevel,
+          contents: activeContents,
+          systemInstruction: sysInst,
+          onChunk,
+        }: any) =>
+          invokeWithClientFallback({
+            step,
+            hasMoreModels,
+            primaryTimeoutCount,
+            effectiveLevel,
+            fn: async (client: any, thinkingLevelEnum: any, sig: AbortSignal, bumpTimer: () => void) => {
+              const stream = await client.models.generateContentStream({
+                model: step.model,
+                contents: activeContents,
+                config: {
+                  systemInstruction: sysInst,
+                  thinkingConfig: { thinkingLevel: thinkingLevelEnum },
+                  abortSignal: sig,
+                },
+              });
+              let full = '';
+              for await (const chunk of iterateStreamWithAbort(stream, sig)) {
+                if (isAborted()) break;
+                bumpTimer();
+                const text = chunk?.text;
+                if (text) {
+                  full += text;
+                  onChunk?.(text);
+                }
+              }
+              return full;
+            },
+          }),
+        executeCallBatch: async () => ({ paused: false, responseParts: [] }),
+        onMeta: (m: any) => {
+          lastMeta = m;
+          callbacks.onMeta?.(m);
+        },
+        onChunk: callbacks.onChunk,
+        onModelFallback: (info: any) => {
+          callbacks.onModelFallback?.(info);
+          if (isValidAgentRunId(toolCtx.runId)) {
+            serverRunStore.appendStep(toolCtx.runId, {
+              round: Number(info.round || 0),
+              kind: 'model_fallback',
+              toolName: String(info.toModel || ''),
+              status: 'done',
+              summary: `Fallback ${info.fromModel} -> ${info.toModel}: ${info.reason || 'transient error'}`,
+              eventType: RUN_EVENT_TYPES.MODEL_FALLBACK,
+            });
+          }
+        },
+        onContextCompacted: (info: any) => {
+          latestCompactionSummary = String(info.compactionSummary || '');
+          if (info.recapGraph) latestRecapGraph = info.recapGraph;
+          callbacks.onContextCompacted?.(info);
+        },
+      });
+      return {
+        completed: loopRes.completed,
+        pausedForApproval: false,
+        pausedForTakeover: false,
+        approval: null,
+        lastErr: loopRes.lastErr,
+        compactionSummary: latestCompactionSummary,
+        contextIndex: loopRes.contextIndex || latestContextIndex,
+        contextPilotStats: loopRes.contextPilotStats || latestContextIndex?.stats || null,
+        meta: {
+          ...(loopRes.meta || lastMeta),
+          ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
+          memoryTainted: turnTaintedReasons.length > 0,
+          taintReason: Array.from(new Set(turnTaintedReasons)).join('; ').slice(0, 180),
+        },
+      };
+    }
+
+    const loopRes = await runManagedToolLoop({
+      keys,
+      primaryModel,
+      fallbackModels: roleFallbackModels,
+      requestedLevel,
+      workerOffset,
+      cooldownTracker: wsCooldownTracker,
+      contents: initialContents,
+      systemInstruction,
+      compactionSummary: initialCompactionSummary,
+      compactionMode,
+      recapGraph: latestRecapGraph,
+      focusState: latestFocusState,
+      contextIndex: latestContextIndex,
+      taskQuery: userIntentText,
+      banditRouter: wsPilotRouter,
+      cscrRouter: wsCscrRouter,
+      enableStepRoleRouting: true,
+      threadRole,
+      quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+      quotaToday: deps.readQuotaTodaySnapshot(),
+      qbatFeatures: src.qbatFeatures || toolCtx?.qbatInfo?.features || null,
+      resolveRoutingContext: () => ({
+        qbatFeatures: toolCtx?.qbatInfo?.features || src.qbatFeatures || null,
+        quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+        quotaToday: deps.readQuotaTodaySnapshot(),
+      }),
+      toolDeclarations: toolDecls,
+      resolveToolDeclarations: () => [...toolDecls],
+      round: startRound,
+      maxRounds,
+      recentCallSignatures: src.recentCallSignatures || [],
+      runId: toolCtx.runId,
+      workspaceId: wsId,
+      thunkPool: wsThunkPool,
+      onQuotaCharge: chargeCompactionQuotaOnce,
+      pendingCall: src.pendingCall || null,
+      remainingCalls: src.remainingCalls || [],
+      completedResponseParts: src.completedResponseParts || [],
+      forceDecision: isResume ? decision : null,
+      saveArtifact: toolCtx.runId ? (art: any) => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
+      summarizeHistory: ({ prompt, models }: any) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+      isAborted,
+      sleepFn: sleepWithAbort,
+      generateRound: async ({
+        step,
+        hasMoreModels,
+        primaryTimeoutCount,
+        effectiveLevel,
+        contents: activeContents,
+        systemInstruction: sysInst,
+        toolDeclarations: decls,
+      }: any) =>
+        invokeWithClientFallback({
+          step,
+          hasMoreModels,
+          primaryTimeoutCount,
+          effectiveLevel,
+          fn: async (client: any, thinkingLevelEnum: any, sig: AbortSignal, bumpTimer: () => void) => {
+            const response = await client.models.generateContent({
+              model: step.model,
+              contents: activeContents,
+              config: {
+                systemInstruction: sysInst,
+                thinkingConfig: { thinkingLevel: thinkingLevelEnum },
+                ...(decls.length ? { tools: [{ functionDeclarations: decls }] } : {}),
+                abortSignal: sig,
+              },
+            });
+            bumpTimer();
+            const extracted = extractGeminiFunctionCalls(response);
+            const text =
+              extracted.text || (!extracted.functionCalls.length && typeof response?.text === 'string' ? response.text : '');
+            return {
+              functionCalls: extracted.functionCalls,
+              text,
+              content: extracted.content,
+              usageMetadata: response?.usageMetadata || null,
+            };
+          },
+        }),
+      streamFinalAnswer: async ({
+        step,
+        hasMoreModels,
+        primaryTimeoutCount,
+        effectiveLevel,
+        contents: activeContents,
+        systemInstruction: sysInst,
+        onChunk,
+      }: any) =>
+        invokeWithClientFallback({
+          step,
+          hasMoreModels,
+          primaryTimeoutCount,
+          effectiveLevel,
+          fn: async (client: any, thinkingLevelEnum: any, sig: AbortSignal, bumpTimer: () => void) => {
+            const finalStream = await client.models.generateContentStream({
+              model: step.model,
+              contents: activeContents,
+              config: {
+                systemInstruction: sysInst,
+                thinkingConfig: { thinkingLevel: thinkingLevelEnum },
+                abortSignal: sig,
+              },
+            });
+            let full = '';
+            for await (const chunk of iterateStreamWithAbort(finalStream, sig)) {
+              if (isAborted()) break;
+              bumpTimer();
+              const text = chunk?.text;
+              if (text) {
+                full += text;
+                onChunk?.(text);
+              }
+            }
+            return full;
+          },
+        }),
+      executeCallBatch: async ({
+        calls,
+        round: curRound,
+        isFirstResumed,
+        completedResponseParts: compParts,
+        forceDecision: batchDecision,
+        activeContents: batchContents,
+        compactionSummary: batchSummary,
+        modelMeta,
+        repeatDetector,
+      }: any) => {
+        toolCtx.currentRound = curRound;
+        if (modelMeta) lastMeta = modelMeta;
+        if (typeof batchSummary === 'string') latestCompactionSummary = batchSummary;
+        const responseParts = Array.isArray(compParts) ? [...compParts] : [];
+        const pauseCtrl = new AbortController();
+        activeAbortCtrl = pauseCtrl;
+        registerController(pauseCtrl);
+
+        try {
+          for (let callIdx = 0; callIdx < calls.length; callIdx++) {
+            if (isAborted()) {
+              return { paused: false, responseParts };
+            }
+            const rawEntry = calls[callIdx];
+            const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
+            const isFirstResumedCall = Boolean(isFirstResumed && callIdx === 0 && batchDecision);
+
+            if (
+              fc.name !== 'read_run_artifact' &&
+              fc.name !== 'declassify_run_artifact' &&
+              fc.name !== 'narrow_run_policy' &&
+              fc.name !== 'start_focus' &&
+              fc.name !== 'complete_focus' &&
+              fc.name !== 'checkpoint_focus' &&
+              fc.name !== 'consolidate_phase' &&
+              fc.name !== 'query_episodic_timeline' &&
+              !isToolAllowedByConnectors(fc.name, toolCtx.allowedConnectors, mcpBundle)
+            ) {
+              const cid = fc.id || makeThreadUid('tc');
+              callbacks.onToolEvent?.({
+                id: cid,
+                name: fc.name,
+                args: fc.args,
+                status: 'error',
+                summary: `Blocked by routine connector scope (${toolCtx.allowedConnectors.join(', ')})`,
+                layerLabel: 'Scope Guard',
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { result: { error: `Tool "${fc.name}" is outside this routine's allowedConnectors scope.` } },
+                },
+              });
+              continue;
+            }
+
+            if (fc.name === 'narrow_run_policy') {
+              const cid = fc.id || makeThreadUid('tc');
+              const deltaArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
+              const reasonText = String(deltaArgs.reason || 'Agent-requested Progent monotonic narrowing').slice(0, 220);
+              const runValid = isValidAgentRunId(toolCtx.runId);
+              const narrowOut =
+                runValid && serverRunStore?.narrowRunProgentPolicy
+                  ? serverRunStore.narrowRunProgentPolicy(toolCtx.runId, deltaArgs, {
+                      actor: 'agent',
+                      reason: reasonText,
+                      round: curRound,
+                    })
+                  : narrowProgentPolicy(toolCtx.progentPolicy, deltaArgs, {
+                      actor: 'agent',
+                      reason: reasonText,
+                      strictRejectWidening: true,
+                    });
+              if (!narrowOut?.ok) {
+                callbacks.onToolEvent?.({
+                  id: cid,
+                  name: fc.name,
+                  args: deltaArgs,
+                  status: 'error',
+                  summary: String(narrowOut?.error || 'Widening rejected').slice(0, 140),
+                  layerLabel: 'Progent Guard · Widening Rejected',
+                  durationMs: 1,
+                  addedCiteKeys: [],
+                });
+                responseParts.push({
+                  functionResponse: {
+                    ...(fc.id ? { id: fc.id } : {}),
+                    name: fc.name,
+                    response: {
+                      result: {
+                        ok: false,
+                        widenedAttempted: Boolean(narrowOut?.widenedAttempted),
+                        rejectedWidenings: narrowOut?.rejectedWidenings || [],
+                        error: narrowOut?.error || 'Progent rejected policy widening attempt.',
+                      },
+                    },
+                  },
+                });
+                continue;
+              }
+              toolCtx.progentPolicy = narrowOut.policy;
+              if (
+                toolCtx.runId &&
+                serverEgressProxy?.narrowRunAllowedDomains &&
+                Array.isArray(narrowOut.policy?.allowedDomains)
+              ) {
+                serverEgressProxy.narrowRunAllowedDomains(toolCtx.runId, narrowOut.policy.allowedDomains);
+              }
+              callbacks.onToolEvent?.({
+                id: cid,
+                name: fc.name,
+                args: deltaArgs,
+                status: 'done',
+                summary: `Narrowed Progent policy (rev ${narrowOut.policy.revision}): ${reasonText.slice(0, 90)}`,
+                layerLabel: 'Progent Guard · Narrowed',
+                durationMs: 1,
+                addedCiteKeys: [],
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: {
+                    result: {
+                      ok: true,
+                      revision: narrowOut.policy.revision,
+                      policyDigestSha256: narrowOut.policy.policyDigestSha256,
+                      policy: narrowOut.policy,
+                    },
+                  },
+                },
+              });
+              continue;
+            }
+
+            if (fc.name === 'query_episodic_timeline') {
+              const cid = fc.id || makeThreadUid('tc');
+              const t0 = Date.now();
+              const args = fc.args && typeof fc.args === 'object' ? fc.args : {};
+              const kgStore = wsCtx?.kgStore || localEdge?.kgStore || null;
+              let timelineRes: any;
+              if (!kgStore || typeof kgStore.queryEpisodicTimeline !== 'function') {
+                timelineRes = { ok: false, error: 'Episodic knowledge graph store is not initialized.' };
+              } else {
+                const resObj = await kgStore.queryEpisodicTimeline({
+                  query: String(args.query || ''),
+                  topicScope: String(args.topicScope || toolCtx.topicScope || ''),
+                  entityKey: String(args.entityKey || ''),
+                  dateFrom: args.dateFrom,
+                  dateTo: args.dateTo,
+                  recencyDays: args.recencyDays,
+                  maxHops: Math.max(1, Math.min(6, Number(args.maxHops) || 4)),
+                  limitEpisodes: Math.max(1, Math.min(25, Number(args.limitEpisodes) || 12)),
+                  direction: String(args.direction || 'both'),
+                });
+                timelineRes = { ok: true, ...resObj };
+              }
+              const epCount = timelineRes?.timeline?.length || 0;
+              const hops = timelineRes?.hopsExecuted || 0;
+              callbacks.onToolEvent?.({
+                id: cid,
+                name: fc.name,
+                args,
+                status: timelineRes.ok ? 'done' : 'error',
+                summary: timelineRes.ok
+                  ? `REMem ${hops}-hop traversal: ${epCount} event(s), status=${timelineRes.trajectory?.status || 'observed'}`
+                  : String(timelineRes.error || 'Timeline query failed'),
+                layerLabel: 'REMem · Episodic Timeline',
+                durationMs: Date.now() - t0,
+                addedCiteKeys: [],
+              });
+              if (isValidAgentRunId(toolCtx.runId)) {
+                serverRunStore.appendStep(toolCtx.runId, {
+                  round: curRound,
+                  kind: 'kg_timeline',
+                  toolName: fc.name,
+                  status: timelineRes.ok ? 'done' : 'error',
+                  summary: timelineRes.ok
+                    ? `REMem ${hops}-hop traversal (${epCount} events)`
+                    : String(timelineRes.error || 'Timeline query failed'),
+                });
+              }
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { result: timelineRes },
+                },
+              });
+              continue;
+            }
+
+            if (fc.name === 'read_run_artifact') {
+              const cid = fc.id || makeThreadUid('tc');
+              const capGuard = guardQuarantinedArtifactRead({
+                artifactId: fc.args?.artifactId,
+                capabilityVars: toolCtx.capabilityVars,
+              });
+              if (capGuard.blocked) {
+                callbacks.onToolEvent?.({
+                  id: cid,
+                  name: fc.name,
+                  args: fc.args || {},
+                  status: 'error',
+                  summary: `Blocked quarantined read (${capGuard.varId || fc.args?.artifactId || 'capart'})`,
+                  layerLabel: 'CaMeL Guard · Quarantined Artifact',
+                  durationMs: 0,
+                  addedCiteKeys: [],
+                });
+                responseParts.push({
+                  functionResponse: {
+                    ...(fc.id ? { id: fc.id } : {}),
+                    name: fc.name,
+                    response: { result: capGuard.result },
+                  },
+                });
+                continue;
+              }
+              const artRes = serverRunStore.getArtifact(fc.args?.artifactId, {
+                runId: toolCtx.runId,
+                offsetChars: fc.args?.offsetChars,
+                maxChars: fc.args?.maxChars,
+              });
+              callbacks.onToolEvent?.({
+                id: cid,
+                name: fc.name,
+                args: fc.args || {},
+                status: artRes.ok ? 'done' : 'error',
+                summary: artRes.ok
+                  ? `Read artifact ${artRes.artifactId} (${artRes.returnedChars}/${artRes.totalBytes} chars)`
+                  : String(artRes.error || 'Artifact not found'),
+                layerLabel: 'Context · Run Artifact',
+                durationMs: 1,
+                addedCiteKeys: [],
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { result: artRes },
+                },
+              });
+              continue;
+            }
+
+            if (fc.name === 'declassify_run_artifact') {
+              const cid = fc.id || makeThreadUid('tc');
+              const sourceArtifactId = String(fc.args?.artifactId || '').trim();
+              const requestedSummary = String(fc.args?.summary || '').trim();
+              const targetConf = String(fc.args?.targetConfidentiality || 'external_connector').trim();
+              const reasonText = String(fc.args?.reason || 'Redacted safe summary declassification').trim().slice(0, 220);
+
+              let sourceText = '';
+              let sourceConf = toolCtx.ifcState?.ambientLabel?.confidentiality || 'private_workspace';
+              let sourceInteg = toolCtx.ifcState?.ambientLabel?.integrity || 'trusted_internal';
+              if (sourceArtifactId) {
+                const ephText = await deps.toolApproval.resolveExpressCapabilityArtifactText(sourceArtifactId, toolCtx);
+                if (ephText) sourceText = ephText;
+                const artMetaRes = serverRunStore?.getArtifact?.(sourceArtifactId, {
+                  runId: toolCtx.runId,
+                  offsetChars: 0,
+                  maxChars: 24_000,
+                });
+                if (artMetaRes?.ok) {
+                  if (!sourceText && artMetaRes.content) sourceText = artMetaRes.content;
+                  sourceConf = artMetaRes.confidentiality || sourceConf;
+                  sourceInteg = artMetaRes.integrity || sourceInteg;
+                }
+              }
+              const textToRedact = requestedSummary || sourceText;
+              if (!textToRedact) {
+                const errRes = { ok: false, error: 'Provide summary text or a valid artifactId to declassify.' };
+                callbacks.onToolEvent?.({
+                  id: cid,
+                  name: fc.name,
+                  args: fc.args || {},
+                  status: 'error',
+                  summary: errRes.error,
+                  layerLabel: 'Fides IFC · Declassify',
+                  durationMs: 1,
+                  addedCiteKeys: [],
+                });
+                responseParts.push({
+                  functionResponse: {
+                    ...(fc.id ? { id: fc.id } : {}),
+                    name: fc.name,
+                    response: { result: errRes },
+                  },
+                });
+                continue;
+              }
+
+              let brokerDecl: any = null;
+              if (serverCredentialBroker?.isReady?.() && typeof serverCredentialBroker.declassifyIfcSummary === 'function') {
+                brokerDecl = await serverCredentialBroker
+                  .declassifyIfcSummary({
+                    text: textToRedact,
+                    sourceArtifactId,
+                    fromConfidentiality: sourceConf,
+                    toConfidentiality: targetConf,
+                    preservedIntegrity: sourceInteg,
+                    reason: reasonText,
+                    scope: 'safe_summary_context',
+                    jobId: toolCtx.jobId,
+                    runId: toolCtx.runId,
+                  })
+                  .catch(() => null);
+              }
+              const localDecl = brokerDecl || redactTextForSafeDeclassification(textToRedact, { redactPii: true });
+              if (!localDecl.ok) {
+                const blockErr = {
+                  ok: false,
+                  blocked: true,
+                  error: localDecl.error || localDecl.dlpReason || 'Declassification blocked due to residual sensitive credentials.',
+                  redactedCategories: localDecl.redactedCategories || [],
+                };
+                callbacks.onToolEvent?.({
+                  id: cid,
+                  name: fc.name,
+                  args: fc.args || {},
+                  status: 'error',
+                  summary: blockErr.error.slice(0, 120),
+                  layerLabel: 'Fides IFC · Declassify Blocked',
+                  durationMs: 1,
+                  addedCiteKeys: [],
+                });
+                responseParts.push({
+                  functionResponse: {
+                    ...(fc.id ? { id: fc.id } : {}),
+                    name: fc.name,
+                    response: { result: blockErr },
+                  },
+                });
+                continue;
+              }
+
+              const derivedId = `artdecl_${makeThreadUid('d').replace(/[^a-zA-Z0-9_-]/g, '')}`.slice(0, 64);
+              const declRec = brokerDecl?.declassification
+                ? { ...brokerDecl.declassification, derivedArtifactId: derivedId, scope: 'safe_summary_context' }
+                : buildIfcDeclassificationRecord({
+                    sourceArtifactId,
+                    derivedArtifactId: derivedId,
+                    fromConfidentiality: sourceConf,
+                    toConfidentiality: targetConf,
+                    preservedIntegrity: sourceInteg,
+                    scope: 'safe_summary_context',
+                    authorizedBy: 'dlp_redactor',
+                    jobId: toolCtx.jobId,
+                    runId: toolCtx.runId,
+                    reason: reasonText,
+                    redactionsCount: localDecl.redactionsCount || 0,
+                  });
+              if (toolCtx.ephemeralArtifacts instanceof Map) {
+                toolCtx.ephemeralArtifacts.set(derivedId, localDecl.safeSummary);
+              }
+              if (typeof serverRunStore?.saveArtifact === 'function') {
+                try {
+                  serverRunStore.saveArtifact({
+                    artifactId: derivedId,
+                    runId: toolCtx.runId || toolCtx.jobId || 'express-ephemeral',
+                    workspaceId: wsId,
+                    toolName: 'declassify_run_artifact',
+                    round: curRound,
+                    content: localDecl.safeSummary,
+                    confidentiality: declRec.toConfidentiality,
+                    integrity: declRec.preservedIntegrity,
+                    ifcMeta: {
+                      declassificationId: declRec.declassificationId,
+                      sourceArtifactId,
+                      declassifiedFrom: sourceConf,
+                      redactionsCount: localDecl.redactionsCount || 0,
+                      redactedCategories: localDecl.redactedCategories || [],
+                    },
+                  });
+                } catch {}
+              }
+              toolCtx.ifcState = addIfcDeclassificationToState(toolCtx.ifcState, declRec);
+              if (isValidAgentRunId(toolCtx.runId)) {
+                serverRunStore.appendStep(toolCtx.runId, {
+                  round: curRound,
+                  kind: 'ifc_declassify',
+                  toolName: fc.name,
+                  status: 'done',
+                  summary: `Declassified ${derivedId} -> ${declRec.toConfidentiality} (${localDecl.redactionsCount || 0} redaction(s))`,
+                });
+              }
+              callbacks.onToolEvent?.({
+                id: cid,
+                name: fc.name,
+                args: fc.args || {},
+                status: 'done',
+                summary: `Declassified ${derivedId} (${localDecl.redactionsCount || 0} redacted) -> ${declRec.toConfidentiality}`,
+                layerLabel: 'Fides IFC · Declassified',
+                durationMs: 2,
+                addedCiteKeys: [],
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: {
+                    result: {
+                      ok: true,
+                      derivedArtifactId: derivedId,
+                      declassificationId: declRec.declassificationId,
+                      confidentiality: declRec.toConfidentiality,
+                      integrity: declRec.preservedIntegrity,
+                      redactionsCount: localDecl.redactionsCount || 0,
+                      redactedCategories: localDecl.redactedCategories || [],
+                      safeSummary: localDecl.safeSummary,
+                    },
+                  },
+                },
+              });
+              continue;
+            }
+
+            if (fc.name === MCP_DISCOVER_TOOL_NAME) {
+              const cid = fc.id || makeThreadUid('tc');
+              const dt0 = Date.now();
+              if (threadRole === 'side' || !isToolAllowedByConnectors(MCP_DISCOVER_TOOL_NAME, toolCtx.allowedConnectors, mcpBundle)) {
+                callbacks.onToolEvent?.({
+                  id: cid,
+                  name: fc.name,
+                  args: fc.args || {},
+                  status: 'error',
+                  summary: 'Blocked by thread/connector scope',
+                  layerLabel: 'MCP · Semantic Discovery',
+                  durationMs: 0,
+                  addedCiteKeys: [],
+                });
+                responseParts.push({
+                  functionResponse: {
+                    ...(fc.id ? { id: fc.id } : {}),
+                    name: fc.name,
+                    response: { result: { ok: false, error: 'MCP tool discovery is disabled for this thread scope.' } },
+                  },
+                });
+                continue;
+              }
+              const excludeTools = Array.from(mcpBundle.toolLookup.keys());
+              const disc = await wsMcpRegistry.discoverToolsForRun({
+                query: String(fc.args?.query || userIntentText),
+                connectorId: String(fc.args?.connectorId || ''),
+                role: threadRole,
+                excludeTools,
+                usedTools: usedMcpTools,
+                limit: fc.args?.limit,
+              });
+              const existingNames = new Set(toolDecls.map(d => d?.name).filter(Boolean));
+              const newlyActivated: any[] = [];
+              for (const decl of disc.declarations) {
+                if (!decl?.name || decl.name === MCP_DISCOVER_TOOL_NAME) continue;
+                const lookupCandidate = disc.toolLookup.get(decl.name);
+                const candidateBundle = { toolLookup: new Map([[decl.name, lookupCandidate]]) };
+                if (!isToolAllowedByConnectors(decl.name, toolCtx.allowedConnectors, candidateBundle)) continue;
+                if (lookupCandidate) mcpBundle.toolLookup.set(decl.name, lookupCandidate);
+                if (!existingNames.has(decl.name)) {
+                  existingNames.add(decl.name);
+                  toolDecls.push(decl);
+                }
+                const meta = disc.activatedTools.find((a: any) => a.qualifiedName === decl.name);
+                newlyActivated.push({
+                  qualifiedName: decl.name,
+                  toolName: meta?.rawName || decl.name,
+                  serverId: meta?.serverId || lookupCandidate?.connector?.id || '',
+                  accessLevel: meta?.accessLevel || lookupCandidate?.accessLevel || 'read',
+                  score: meta?.score || 0,
+                });
+              }
+              const discSummary = newlyActivated.length
+                ? `Activated ${newlyActivated.length} tool(s): ${newlyActivated.map(a => a.toolName).join(', ')}`
+                : 'No additional unactivated MCP tools matched this query.';
+              callbacks.onToolEvent?.({
+                id: cid,
+                name: fc.name,
+                args: fc.args || {},
+                status: 'done',
+                summary: discSummary.slice(0, 140),
+                layerLabel: `MCP · ${disc.scoringBackend === 'hybrid_embeddings' ? 'Hybrid Discovery' : 'BM25 Discovery'}`,
+                durationMs: Date.now() - dt0,
+                addedCiteKeys: [],
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: {
+                    result: {
+                      ok: true,
+                      scoringBackend: disc.scoringBackend,
+                      activatedCount: newlyActivated.length,
+                      activatedTools: newlyActivated,
+                      matchedResources: disc.matchedResources.slice(0, 5),
+                    },
+                  },
+                },
+              });
+              continue;
+            }
+
+            if (isFirstResumedCall) {
+              const pendingCategory = rawEntry?.category || '';
+              const firstOut: any = await runExpressSingleToolCall({
+                fc,
+                mcpLookup: mcpBundle.toolLookup,
+                toolCtx,
+                callbacks,
+                forceMcpDecision: {
+                  approved: Boolean(batchDecision.approved),
+                  approvalId: String(batchDecision.approvalId || ''),
+                  allowHttpFallback: Boolean(batchDecision.approved && pendingCategory === 'browser_http_fallback'),
+                  progentAuthorized: Boolean(batchDecision.approved && batchDecision.progentAuthorized),
+                  credentialAuthorized: Boolean(batchDecision.credentialAuthorized),
+                  entryId: String(batchDecision.entryId || ''),
+                  args: batchDecision.args,
+                  sandboxResult: batchDecision.sandboxResult,
+                },
+              });
+              if (firstOut?.responsePart) responseParts.push(firstOut.responsePart);
+              if (firstOut?.takeoverPaused) {
+                const takeoverCp = buildLoopCheckpoint({
+                  jobId: toolCtx.jobId,
+                  runId: toolCtx.runId,
+                  kind: 'chat',
+                  threadId: toolCtx.threadId,
+                  model: lastMeta.model,
+                  requestedPrimaryModel,
+                  thinkingLevel: lastMeta.thinkingLevel,
+                  requestedLevel,
+                  workerOffset,
+                  threadRole,
+                  topicScope: src.topicScope || '',
+                  filterEnabled: src.filterEnabled !== false,
+                  allowedConnectors: scopedTools.scope,
+                  systemInstruction,
+                  loopContents: [...batchContents, { role: 'user', parts: responseParts }],
+                  compactionSummary: latestCompactionSummary,
+                  recapGraph: latestRecapGraph,
+                  focusState: latestFocusState,
+                  contextIndex: latestContextIndex,
+                  citedSources: toolCtx.citedSources,
+                  taintedReasons: turnTaintedReasons,
+                  capabilityVars: toolCtx.capabilityVars,
+                  ifcState: toolCtx.ifcState,
+                  progentPolicy: toolCtx.progentPolicy,
+                  recentCallSignatures: repeatDetector.getHistory(),
+                  workspaceId: toolCtx.workspaceId,
+                  domainPackId: activePack.id,
+                  sandboxMode: toolCtx.sandboxMode,
+                  isAutonomous: toolCtx.isAutonomous,
+                  isBackground: toolCtx.isBackground,
+                  round: curRound + 1,
+                  maxRounds,
+                  sliceRounds: src.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
+                  fallbackModels: roleFallbackModels,
+                });
+                await callbacks.onBrowserTakeoverPaused?.({
+                  ...firstOut.takeoverPaused,
+                  checkpoint: takeoverCp,
+                  model: lastMeta.model,
+                  thinkingLevel: lastMeta.thinkingLevel,
+                  round: curRound + 1,
+                });
+                pausedResult = { paused: true, pausedForTakeover: true };
+                return pausedResult;
+              }
+              continue;
+            }
+
+            const approvalGate = await deps.toolApproval.checkToolRequiresApproval(fc, mcpBundle, toolCtx);
+            const callId = approvalGate.callId || fc.id || makeThreadUid('tc');
+
+            if (approvalGate.blockedByDlp) {
+              callbacks.onToolEvent?.({
+                id: callId,
+                name: fc.name,
+                args: fc.args,
+                status: 'error',
+                summary: approvalGate.eventSummary,
+                layerLabel: approvalGate.layerLabel,
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { result: { error: approvalGate.dlp.blockReason, dlpBlocked: true } },
+                },
+              });
+              continue;
+            }
+
+            if (approvalGate.inlineClientDispatch && typeof toolCtx.dispatchClientTool === 'function') {
+              callbacks.onToolEvent?.({
+                id: callId,
+                name: fc.name,
+                args: fc.args,
+                status: 'running',
+                summary: approvalGate.eventSummary,
+                layerLabel: approvalGate.layerLabel,
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              const wsRes = await toolCtx.dispatchClientTool(approvalGate.approval);
+              if (wsRes && (wsRes.sandboxResult || wsRes.approved !== undefined)) {
+                const execOut: any = await runExpressSingleToolCall({
+                  fc,
+                  mcpLookup: mcpBundle.toolLookup,
+                  toolCtx,
+                  callbacks,
+                  forceMcpDecision: {
+                    approved: wsRes.approved !== false,
+                    sandboxResult: wsRes.sandboxResult || { ok: false, error: wsRes.error || 'WASM error' },
+                  },
+                });
+                if (execOut?.responsePart) responseParts.push(execOut.responsePart);
+                continue;
+              }
+            }
+
+            const remaining = calls.slice(callIdx + 1).map((c: any) => (c?.fc ? c.fc : c));
+            if (approvalGate.requiresApproval) {
+              callbacks.onToolEvent?.({
+                id: callId,
+                name: fc.name,
+                args: fc.args,
+                status: 'waiting_approval',
+                summary: approvalGate.eventSummary,
+                layerLabel: approvalGate.layerLabel,
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              await callbacks.onToolApproval?.({
+                approval: approvalGate.approval,
+                loopState: {
+                  model: lastMeta.model,
+                  thinkingLevel: lastMeta.thinkingLevel,
+                  requestedLevel,
+                  requestedPrimaryModel,
+                  fallbackModels: roleFallbackModels,
+                  threadRole,
+                  topicScope: src.topicScope || '',
+                  filterEnabled: src.filterEnabled !== false,
+                  allowedConnectors: scopedTools.scope,
+                  taintedReasons: turnTaintedReasons,
+                  workspaceId: toolCtx.workspaceId,
+                  domainPackId: activePack.id,
+                  sandboxMode: toolCtx.sandboxMode,
+                  sandboxAutoRun: toolCtx.sandboxAutoRun,
+                  sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
+                  preferredRuntime: toolCtx.preferredRuntime,
+                  isAutonomous: toolCtx.isAutonomous,
+                  isBackground: toolCtx.isBackground,
+                  jobId: toolCtx.jobId,
+                  runId: toolCtx.runId,
+                  threadId: toolCtx.threadId,
+                  systemInstruction,
+                  loopContents: batchContents,
+                  compactionSummary: latestCompactionSummary,
+                  recapGraph: latestRecapGraph,
+                  focusState: latestFocusState,
+                  contextIndex: latestContextIndex,
+                  workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
+                  pendingToolAction: approvalGate.approval?.pendingToolAction || null,
+                  pendingCall: approvalGate.pendingCallMeta,
+                  remainingCalls: remaining,
+                  completedResponseParts: responseParts,
+                  citedSources: toolCtx.citedSources,
+                  capabilityVars: toolCtx.capabilityVars,
+                  ifcState: toolCtx.ifcState,
+                  progentPolicy: toolCtx.progentPolicy,
+                  recentCallSignatures: repeatDetector.getHistory(),
+                  round: curRound,
+                  maxRounds,
+                },
+              });
+              pausedResult = { paused: true, pausedForApproval: true, approval: approvalGate.approval };
+              return pausedResult;
+            }
+
+            const execOut: any = await runExpressSingleToolCall({
+              fc,
+              mcpLookup: mcpBundle.toolLookup,
+              toolCtx,
+              callbacks,
+              forceMcpDecision: approvalGate.autoApprovedByRule
+                ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
+                : null,
+            });
+            if (execOut?.httpFallbackApprovalNeeded) {
+              const fbApproval = execOut.httpFallbackApprovalNeeded;
+              callbacks.onToolEvent?.({
+                id: fbApproval.pendingToolAction?.callId || callId,
+                name: fc.name,
+                args: fc.args,
+                status: 'waiting_approval',
+                summary: `Chromium unavailable · Approve HTTP fallback for ${String(fc.args?.url || '').slice(0, 64)}`,
+                layerLabel: 'Browser Guard · HTTP Fallback Gate',
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              callbacks.onToolApproval?.({
+                approval: fbApproval,
+                loopState: {
+                  model: lastMeta.model,
+                  thinkingLevel: lastMeta.thinkingLevel,
+                  requestedLevel,
+                  requestedPrimaryModel,
+                  fallbackModels: roleFallbackModels,
+                  threadRole,
+                  topicScope: src.topicScope || '',
+                  filterEnabled: src.filterEnabled !== false,
+                  allowedConnectors: scopedTools.scope,
+                  taintedReasons: turnTaintedReasons,
+                  workspaceId: toolCtx.workspaceId,
+                  domainPackId: activePack.id,
+                  sandboxMode: toolCtx.sandboxMode,
+                  sandboxAutoRun: toolCtx.sandboxAutoRun,
+                  sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
+                  preferredRuntime: toolCtx.preferredRuntime,
+                  isAutonomous: toolCtx.isAutonomous,
+                  isBackground: toolCtx.isBackground,
+                  jobId: toolCtx.jobId,
+                  runId: toolCtx.runId,
+                  threadId: toolCtx.threadId,
+                  systemInstruction,
+                  loopContents: batchContents,
+                  compactionSummary: latestCompactionSummary,
+                  recapGraph: latestRecapGraph,
+                  focusState: latestFocusState,
+                  contextIndex: latestContextIndex,
+                  workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
+                  pendingToolAction: fbApproval?.pendingToolAction || null,
+                  pendingCall: execOut.pendingCallMeta,
+                  remainingCalls: remaining,
+                  completedResponseParts: responseParts,
+                  citedSources: toolCtx.citedSources,
+                  capabilityVars: toolCtx.capabilityVars,
+                  ifcState: toolCtx.ifcState,
+                  progentPolicy: toolCtx.progentPolicy,
+                  recentCallSignatures: repeatDetector.getHistory(),
+                  round: curRound,
+                  maxRounds,
+                },
+              });
+              pausedResult = { paused: true, pausedForApproval: true, approval: fbApproval };
+              return pausedResult;
+            }
+            if (execOut?.responsePart) {
+              responseParts.push(execOut.responsePart);
+              if (String(fc.name || '').startsWith('mcp__')) {
+                const callOk = !execOut.responsePart?.functionResponse?.response?.result?.error;
+                usedMcpTools.push(fc.name);
+                if (lastUsedMcpTool && lastUsedMcpTool !== fc.name) {
+                  wsMcpRegistry.recordToolTransition({
+                    role: threadRole,
+                    prevTool: lastUsedMcpTool,
+                    nextTool: fc.name,
+                    ok: callOk,
+                  });
+                }
+                lastUsedMcpTool = fc.name;
+              }
+            }
+            if (execOut?.takeoverPaused) {
+              const takeoverCp = buildLoopCheckpoint({
+                jobId: toolCtx.jobId,
+                runId: toolCtx.runId,
+                kind: 'chat',
+                threadId: toolCtx.threadId,
+                model: lastMeta.model,
+                requestedPrimaryModel,
+                thinkingLevel: lastMeta.thinkingLevel,
+                requestedLevel,
+                workerOffset,
+                threadRole,
+                topicScope: src.topicScope || '',
+                filterEnabled: src.filterEnabled !== false,
+                allowedConnectors: scopedTools.scope,
+                systemInstruction,
+                loopContents: [...batchContents, { role: 'user', parts: responseParts }],
+                compactionSummary: latestCompactionSummary,
+                recapGraph: latestRecapGraph,
+                focusState: latestFocusState,
+                contextIndex: latestContextIndex,
+                citedSources: toolCtx.citedSources,
+                taintedReasons: turnTaintedReasons,
+                capabilityVars: toolCtx.capabilityVars,
+                ifcState: toolCtx.ifcState,
+                progentPolicy: toolCtx.progentPolicy,
+                recentCallSignatures: repeatDetector.getHistory(),
+                workspaceId: toolCtx.workspaceId,
+                domainPackId: activePack.id,
+                sandboxMode: toolCtx.sandboxMode,
+                isAutonomous: toolCtx.isAutonomous,
+                isBackground: toolCtx.isBackground,
+                round: curRound + 1,
+                maxRounds,
+                sliceRounds: src.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
+                fallbackModels: roleFallbackModels,
+              });
+              callbacks.onBrowserTakeoverPaused?.({
+                ...execOut.takeoverPaused,
+                checkpoint: takeoverCp,
+                model: lastMeta.model,
+                thinkingLevel: lastMeta.thinkingLevel,
+                round: curRound + 1,
+              });
+              pausedResult = { paused: true, pausedForTakeover: true };
+              return pausedResult;
+            }
+          }
+          return { paused: false, responseParts };
+        } finally {
+          activeAbortCtrl = null;
+          registerController(null);
+        }
+      },
+      onMeta: (m: any) => {
+        lastMeta = m;
+        callbacks.onMeta?.(m);
+      },
+      onModelRouted: (info: any) => {
+        if (isValidAgentRunId(toolCtx.runId) && (info?.decision?.switchedFromPrimary || info?.fromModel !== info?.toModel)) {
+          const roleTag = info?.stepRole ? ` [${info.stepRole}]` : '';
+          serverRunStore.appendStep(toolCtx.runId, {
+            round: Number(info.round || 0),
+            kind: 'model_routed',
+            toolName: String(info.toModel || ''),
+            status: 'done',
+            summary: `Routed ${info.fromModel} -> ${info.toModel}${roleTag} (${info?.decision?.decisionReason || 'router_r1_cscr'})`,
+          });
+        }
+      },
+      onChunk: callbacks.onChunk,
+      onModelFallback: (info: any) => {
+        callbacks.onModelFallback?.(info);
+        if (isValidAgentRunId(toolCtx.runId)) {
+          serverRunStore.appendStep(toolCtx.runId, {
+            round: Number(info.round || 0),
+            kind: 'model_fallback',
+            toolName: String(info.toModel || ''),
+            status: 'done',
+            summary: `Fallback ${info.fromModel} -> ${info.toModel}: ${info.reason || 'transient error'}`,
+            eventType: RUN_EVENT_TYPES.MODEL_FALLBACK,
+          });
+        }
+      },
+      onFocusConsolidated: (info: any) => {
+        if (info?.focusState) latestFocusState = info.focusState;
+        callbacks.onToolEvent?.({
+          id: makeThreadUid('focus'),
+          name: info?.toolName || 'checkpoint_focus',
+          args: { phaseLabel: info?.knowledgeBlock?.phaseLabel || '' },
+          status: 'done',
+          summary: `Focus "${info?.knowledgeBlock?.phaseLabel || 'phase'}" consolidated (pruned ${Number(
+            info?.prunedTurns || 0
+          )} turns, saved ${Number(info?.savedBytes || 0)}B)`,
+          layerLabel: 'Focus · Active Context Memory',
+          durationMs: 1,
+          addedCiteKeys: [],
+        });
+        if (isValidAgentRunId(toolCtx.runId)) {
+          serverRunStore.appendStep(toolCtx.runId, {
+            round: Number(info?.round || 0),
+            kind: 'focus_consolidate',
+            toolName: String(info?.toolName || 'checkpoint_focus'),
+            status: 'done',
+            summary: `Focus "${info?.knowledgeBlock?.phaseLabel || 'phase'}" pruned ${Number(info?.prunedTurns || 0)} turns`,
+          });
+          serverRunStore.updateRunState?.(toolCtx.runId, 'running', {
+            focusState: latestFocusState,
+          });
+        }
+      },
+      onContextCompacted: (info: any) => {
+        latestCompactionSummary = String(info.compactionSummary || '');
+        if (info.recapGraph) latestRecapGraph = info.recapGraph;
+        if (info.focusState) latestFocusState = info.focusState;
+        if (info.contextIndex) latestContextIndex = info.contextIndex;
+        callbacks.onContextCompacted?.(info);
+        if (isValidAgentRunId(toolCtx.runId)) {
+          const recapTag =
+            info.stage === 'focus_phase'
+              ? 'Focus active phase pruning'
+              : info.llmFallbackToRecap
+                ? 'ReCAP graph fallback after LLM timeout'
+                : info.llmCompactionSkipped
+                  ? 'ReCAP graph zero-LLM'
+                  : info.recapUsed
+                    ? 'ReCAP + summary'
+                    : info.compactorModel || 'fallback';
+          const msg = info.compacted
+            ? `Compacted ${info.foldedTurnCount} turns (${recapTag})`
+            : `Offloaded ${info.offloadedCount} large tool outputs (${info.savedBytes}B saved)`;
+          serverRunStore.appendStep(toolCtx.runId, {
+            round: Number(info.round || 0),
+            kind: 'compaction',
+            toolName: info.compacted ? info.compactorModel || 'recap-context-graph' : 'offload',
+            status: 'done',
+            summary: msg,
+            eventType: RUN_EVENT_TYPES.CONTEXT_COMPACTED,
+          });
+        }
+      },
+      onRoundCheckpoint: (info: any) => {
+        const meta = info.meta || lastMeta;
+        latestCompactionSummary = String(info.compactionSummary || latestCompactionSummary);
+        if (info.recapGraph) latestRecapGraph = info.recapGraph;
+        if (info.focusState) latestFocusState = info.focusState;
+        if (info.contextIndex) latestContextIndex = info.contextIndex;
+        const cp = buildLoopCheckpoint({
+          jobId: toolCtx.jobId,
+          runId: toolCtx.runId,
+          kind: 'chat',
+          threadId: toolCtx.threadId,
+          model: meta.model,
+          requestedPrimaryModel,
+          thinkingLevel: meta.thinkingLevel,
+          requestedLevel,
+          workerOffset,
+          threadRole,
+          topicScope: src.topicScope || '',
+          filterEnabled: src.filterEnabled !== false,
+          allowedConnectors: scopedTools.scope,
+          systemInstruction,
+          loopContents: info.activeContents,
+          ropeStore: info.ropeStore || null,
+          ropeRootHash: info.ropeRootHash || '',
+          hashropeStats: info.hashropeStats || null,
+          transientStats: info.transientStats || null,
+          recapGraph: latestRecapGraph,
+          focusState: latestFocusState,
+          contextIndex: latestContextIndex,
+          traceSteps: Array.isArray(info.traceSteps) ? info.traceSteps : [],
+          compactionSummary: latestCompactionSummary,
+          citedSources: toolCtx.citedSources,
+          taintedReasons: turnTaintedReasons,
+          capabilityVars: toolCtx.capabilityVars,
+          ifcState: toolCtx.ifcState,
+          progentPolicy: toolCtx.progentPolicy,
+          recentCallSignatures: info.recentCallSignatures,
+          workspaceId: toolCtx.workspaceId,
+          domainPackId: activePack.id,
+          sandboxMode: toolCtx.sandboxMode,
+          isAutonomous: toolCtx.isAutonomous,
+          isBackground: toolCtx.isBackground,
+          round: info.round,
+          maxRounds,
+          sliceRounds: src.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
+          fallbackModels: roleFallbackModels,
+        });
+        callbacks.onRoundCheckpoint?.({
+          ...cp,
+          toolCount: Number(info.toolCount || 0),
+        });
+      },
+      onLoopGuardStop: ({ verdict, loopMsg }: any) => {
+        callbacks.onToolEvent?.({
+          id: makeThreadUid('loop'),
+          name: verdict.toolName,
+          args: {},
+          status: 'error',
+          summary: verdict.promptMessage.slice(0, 140),
+          layerLabel: 'Loop Guard',
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        callbacks.onChunk?.(loopMsg);
+      },
+    });
+
+    if (resolvedRunId && !loopRes.pausedForApproval && !loopRes.pausedForTakeover && !pausedResult?.paused) {
+      serverEgressProxy?.closeRunEgressScope?.(resolvedRunId);
+    }
+
+    const resolvedMeta = loopRes.meta || lastMeta;
+    return {
+      completed: loopRes.completed,
+      pausedForApproval: Boolean(loopRes.pausedForApproval || pausedResult?.pausedForApproval),
+      pausedForTakeover: Boolean(loopRes.pausedForTakeover || pausedResult?.pausedForTakeover),
+      approval: loopRes.approval || pausedResult?.approval || null,
+      lastErr: loopRes.lastErr,
+      compactionSummary: latestCompactionSummary,
+      focusState: latestFocusState,
+      contextIndex: loopRes.contextIndex || latestContextIndex,
+      contextPilotStats: loopRes.contextPilotStats || latestContextIndex?.stats || null,
+      meta: {
+        ...resolvedMeta,
+        ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
+        memoryTainted: turnTaintedReasons.length > 0,
+        taintReason: Array.from(new Set(turnTaintedReasons)).join('; ').slice(0, 180),
+        ...(toolCtx.progentPolicy ? { progentPolicy: toolCtx.progentPolicy } : {}),
+      },
+    };
+  }
+
+  async function runServerChatCascade({
+    keys,
+    params,
+    callbacks = {},
+    isAborted = () => false,
+    registerController = () => {},
+  }: {
+    keys: string[];
+    params: any;
+    callbacks?: any;
+    isAborted?: () => boolean;
+    registerController?: (ctrl: AbortController | null) => void;
+  }) {
+    return runExpressManagedLoop({
+      keys,
+      params,
+      callbacks,
+      isAborted,
+      registerController,
+    });
+  }
+
+  async function resumeServerChatAfterApproval({
+    keys,
+    pausedState,
+    decision = {},
+    workspaceTokens = {},
+    callbacks = {},
+    isAborted = () => false,
+    registerController = () => {},
+  }: {
+    keys: string[];
+    pausedState: any;
+    decision?: any;
+    workspaceTokens?: Record<string, any>;
+    callbacks?: any;
+    isAborted?: () => boolean;
+    registerController?: (ctrl: AbortController | null) => void;
+  }) {
+    return runExpressManagedLoop({
+      keys,
+      pausedState,
+      decision,
+      workspaceTokens,
+      callbacks,
+      isAborted,
+      registerController,
+    });
+  }
+
+  function parseSynthesizeRequestParams(body: any = {}, extra: any = {}) {
+    const promptText = String(body.promptText || '').trim().slice(0, 40000);
+    if (!promptText) {
+      return { error: 'promptText is required' };
+    }
+
+    const workspaceId = sanitizeTenantId(
+      body.workspaceId || extra?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
+      DEFAULT_PERSONAL_WORKSPACE_ID
+    );
+    const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
+    const requestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
+    const roleFallbackModels = Array.isArray(body.fallbackModels)
+      ? body.fallbackModels.map((m: any) => normalizeRoutableModelId(m, '')).filter(Boolean)
+      : buildRoleFallbackModels(requestedPrimaryModel, 'coordinator');
+    const cleanInst = String(body.instructions || '').trim().slice(0, 8000);
+    const cleanMem = String(body.projectMemory || '').trim().slice(0, 6000);
+    const preferArtifact = Boolean(body.preferArtifact);
+    const enableTools = Boolean(body.enableTools);
+    const filterEnabled = body.filterEnabled !== false;
+    const initialSources = Array.isArray(body.sources) ? body.sources : [];
+    const activePack = deps.resolveActiveDomainPack(body.domainPackId || extra?.domainPackId || '', workspaceId);
+
+    const systemInstruction = [
+      `You are the ${activePack.persona?.coordinatorRoleLabel || 'Chief-of-Staff Project Coordinator'} for a ${
+        activePack.name || 'curated knowledge'
+      } workspace.`,
+      'Multiple parallel worker threads have finished executing sub-tasks. Your job is Two-Way Coordinator Synthesis:',
+      '1. Synthesize the combined findings across all workers into one clear, structured executive brief (avoid repeating raw fluff).',
+      '2. Cross-reference worker outputs against any Weak Areas & Mistake Radar, Semantic Cluster Links, L1 Topic Mastery anchors, and Retrieved KB Evidence ([S#]) provided.',
+      '3. Call out any gaps, cross-source contradictions, or workers that failed/stalled so the user knows what still needs attention.',
+      '4. End with a prioritized 1-2-3 Next Action Plan.',
+      '5. Optionally emit <kb-memory>- 1-line cross-thread insight</kb-memory> for reusable takeaways, and preserve/summarize key [TRACK | ...] items if issues were flagged.',
+      preferArtifact
+        ? '6. When a combined comparison table or consolidated reference sheet adds clear value, wrap it in <kb-artifact title="Consolidated Study Brief" type="markdown|table">...</kb-artifact>.'
+        : '6. Keep the synthesis crisp in conversational markdown unless a consolidated <kb-artifact> table clearly improves clarity.',
+      enableTools ? `\n${buildToolInstructionsSection('coordinator', { activePack })}` : '',
+      cleanInst ? `\n### Project Instructions\n${cleanInst}` : '',
+      cleanMem ? `\n### Shared Project Memory\n${cleanMem}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return {
+      workspaceId,
+      promptText,
+      requestedPrimaryModel,
+      requestedLevel,
+      roleFallbackModels,
+      enableTools,
+      filterEnabled,
+      initialSources,
+      systemInstruction,
+    };
+  }
+
+  async function runServerSynthesizeCascade({
+    keys,
+    params,
+    callbacks = {},
+    isAborted = () => false,
+    registerController = () => {},
+  }: {
+    keys: string[];
+    params: any;
+    callbacks?: any;
+    isAborted?: () => boolean;
+    registerController?: (ctrl: AbortController | null) => void;
+  }) {
+    const localEdge = deps.getLocalEdge();
+    const {
+      workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
+      promptText,
+      requestedPrimaryModel,
+      requestedLevel,
+      roleFallbackModels,
+      enableTools = false,
+      filterEnabled = true,
+      initialSources = [],
+      systemInstruction,
+    } = params;
+
+    const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+    const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs) || null;
+    const wsCooldownTracker = deps.getCooldownTrackerForWorkspace(cleanWs);
+    const wsPilotRouter = deps.getPilotRouterForWorkspace(cleanWs);
+    const wsCscrRouter = deps.getCscrRouterForWorkspace(cleanWs);
+    try {
+      (wsCtx?.recordQuotaUsage || localEdge?.recordQuotaUsage)?.({
+        kind: 'interactive',
+        model: requestedPrimaryModel,
+        role: 'coordinator',
+      });
+    } catch {}
+
+    const synthPlan = planProactiveModelCascade({
+      keys,
+      workerOffset: 0,
+      preferredKeyIndex: wsCooldownTracker.getPreferredKeyIndex(),
+      primaryModel: requestedPrimaryModel,
+      fallbackModels: roleFallbackModels,
+      skippedModels: wsCooldownTracker.getSkippedModels(),
+      cooldownPairs: wsCooldownTracker.getCooldownPairs(),
+      disabledKeys: wsCooldownTracker.getDisabledKeySet(keys),
+      banditRouter: wsPilotRouter,
+      cscrRouter: wsCscrRouter,
+      enableStepRoleRouting: true,
+      taskQuery: String(promptText || '').slice(0, 1000),
+      isFinalSynthesis: true,
+      promptChars: String(promptText || '').length + String(systemInstruction || '').length,
+      threadRole: 'coordinator',
+      quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+      quotaToday: deps.readQuotaTodaySnapshot(),
+    } as any);
+    const attempts = synthPlan.attempts;
+    const requestDisabledKeys = new Set<number>();
+    let primaryTimeoutCount = 0;
+    let lastErr: any = null;
+    let completed = false;
+    let usedModel = requestedPrimaryModel;
+    let usedThinkingLevel = resolveThinkingLevelForModel(requestedLevel, requestedPrimaryModel);
+
+    for (let pos = 0; pos < attempts.length; pos++) {
+      if (isAborted()) break;
+      const step = attempts[pos];
+      if (requestDisabledKeys.has(step.idx)) continue;
+      if (step.delayMs > 0) {
+        await sleepWithAbort(step.delayMs, isAborted);
+        if (isAborted()) break;
+      }
+      const ai = await deps.getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey });
+      if (!ai) continue;
+
+      const hasMoreModels = attempts
+        .slice(pos + 1)
+        .some((a: any) => a.model !== step.model && !requestDisabledKeys.has(a.idx));
+      const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model) as keyof typeof THINKING_LEVEL_MAP;
+      const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
+      const firstChunkTimeoutMs = !hasMoreModels
+        ? effectiveLevelKey === 'XHIGH'
+          ? 70000
+          : 50000
+        : !step.isFallbackModel
+          ? primaryTimeoutCount > 0
+            ? 22000
+            : 48000
+          : 30000;
+      const idleChunkTimeoutMs = 20000;
+
+      const attemptController = new AbortController();
+      registerController(attemptController);
+      let timedOut = false;
+      let attemptTimer = setTimeout(() => {
+        timedOut = true;
+        attemptController.abort(new Error(`Gemini synthesis timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`));
+      }, firstChunkTimeoutMs);
+
+      const bumpStreamTimer = () => {
+        clearTimeout(attemptTimer);
+        attemptTimer = setTimeout(() => {
+          timedOut = true;
+          attemptController.abort(new Error(`Gemini synthesis stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
+        }, idleChunkTimeoutMs);
+      };
+
+      let sentAnyChunk = false;
+      const runStreamWithClient = async (client: any) => {
+        callbacks.onMeta?.({
+          model: step.model,
+          fallbackFrom: step.model !== requestedPrimaryModel ? requestedPrimaryModel : '',
+          thinkingLevel: effectiveLevelKey,
+          requestedThinkingLevel: requestedLevel,
+        });
+
+        const baseContents: any[] = [{ role: 'user', parts: [{ text: promptText }] }];
+        if (!enableTools) {
+          const stream = await client.models.generateContentStream({
+            model: step.model,
+            contents: baseContents,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+              abortSignal: attemptController.signal,
+            },
+          });
+          for await (const chunk of iterateStreamWithAbort(stream, attemptController.signal)) {
+            if (isAborted()) break;
+            bumpStreamTimer();
+            const text = chunk?.text;
+            if (text) {
+              sentAnyChunk = true;
+              callbacks.onChunk?.(text);
+            }
+          }
+          return;
+        }
+
+        const MAX_TOOL_ROUNDS = clampMaxRunSteps(params.maxRounds ?? 12);
+        const toolDecls = getKbToolDeclarations();
+        const toolCtx = {
+          rootDir: ROOT_REAL,
+          topicScope: '',
+          defaultIntent: 'synth_verify',
+          filterEnabled: filterEnabled !== false,
+          abortSignal: attemptController.signal,
+          citedSources: initialSources.map((s: any) => ({ ...s })),
+          embedClauses: (clauses: string[]) => deps.embedClausesServer(clauses),
+          filterCandidates: (payload: any) =>
+            deps.filterCandidatesServer({
+              ...payload,
+              isAborted: () => Boolean(isAborted() || attemptController.signal.aborted),
+            }),
+        };
+        const loopContents = baseContents;
+
+        for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+          if (isAborted()) break;
+          const response: any = await raceWithAbort(
+            client.models.generateContent({
+              model: step.model,
+              contents: loopContents,
+              config: {
+                systemInstruction,
+                thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+                tools: [{ functionDeclarations: toolDecls }],
+                abortSignal: attemptController.signal,
+              },
+            }),
+            attemptController.signal,
+            'Gemini synthesis request aborted or timed out'
+          );
+          bumpStreamTimer();
+
+          const extracted = extractGeminiFunctionCalls(response);
+          const calls = extracted.functionCalls;
+          const answerText =
+            extracted.text || (!calls.length && typeof response?.text === 'string' ? response.text : '');
+
+          if (calls.length > 0 && round < MAX_TOOL_ROUNDS - 1) {
+            if (extracted.content) {
+              loopContents.push(extracted.content);
+            }
+            const responseParts: any[] = [];
+            for (const fc of calls) {
+              if (isAborted()) break;
+              const callId = fc.id || makeThreadUid('tc');
+              const layerHint = getKbToolLayerHint(fc.name);
+              callbacks.onToolEvent?.({
+                id: callId,
+                name: fc.name,
+                args: fc.args,
+                status: 'running',
+                layerLabel: layerHint,
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              const exec = await executeServerKbTool(fc.name, fc.args, toolCtx);
+              bumpStreamTimer();
+              if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
+                callbacks.onSourcesAppend?.(exec.addedSources);
+              }
+              callbacks.onToolEvent?.({
+                id: callId,
+                name: fc.name,
+                args: fc.args,
+                status: exec.toolResult?.error ? 'error' : 'done',
+                summary: exec.summary,
+                layerLabel: exec.layerLabel || layerHint,
+                durationMs: exec.durationMs || 0,
+                addedCiteKeys: (exec.addedSources || []).map((s: any) => s.citeKey),
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { result: exec.toolResult },
+                },
+              });
+            }
+            loopContents.push({ role: 'user', parts: responseParts });
+            continue;
+          }
+
+          if (answerText) {
+            sentAnyChunk = true;
+            callbacks.onChunk?.(answerText);
+            return;
+          }
+          break;
+        }
+
+        if (!isAborted()) {
+          const finalStream = await client.models.generateContentStream({
+            model: step.model,
+            contents: loopContents,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+              abortSignal: attemptController.signal,
+            },
+          });
+          for await (const chunk of iterateStreamWithAbort(finalStream, attemptController.signal)) {
+            if (isAborted()) break;
+            bumpStreamTimer();
+            const text = chunk?.text;
+            if (text) {
+              sentAnyChunk = true;
+              callbacks.onChunk?.(text);
+            }
+          }
+        }
+      };
+
+      const synthAttemptStartedMs = Date.now();
+      try {
+        try {
+          await runStreamWithClient(ai);
+        } catch (primaryErr) {
+          const { code: primaryCode } = unwrapGeminiError(primaryErr);
+          const canFallbackVertex =
+            !isAborted() &&
+            !sentAnyChunk &&
+            !timedOut &&
+            isVertexExpressKey(step.apiKey) &&
+            [400, 401, 403, 404].includes(primaryCode);
+          if (!canFallbackVertex) throw primaryErr;
+          const vertexAi = await deps.getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey, useVertex: true });
+          if (!vertexAi) throw primaryErr;
+          try {
+            await runStreamWithClient(vertexAi);
+          } catch (vertexErr) {
+            throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+          }
+        }
+        clearTimeout(attemptTimer);
+        wsCooldownTracker.clearKeyDisabled(step.idx);
+        wsCooldownTracker.setPreferredKeyIndex(step.idx);
+        const synthLatencyMs = Date.now() - synthAttemptStartedMs;
+        wsPilotRouter.recordOutcome({
+          model: step.model,
+          keyIdx: step.idx,
+          ok: true,
+          latencyMs: synthLatencyMs,
+          isFinalSynthesis: true,
+          taskQuery: String(promptText || '').slice(0, 1000),
+          quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+          quotaToday: deps.readQuotaTodaySnapshot(),
+        });
+        wsCscrRouter.recordContrastiveOutcome({
+          model: step.model,
+          zPrompt: synthPlan?.cscrDecision?.zPrompt || null,
+          stepRole: synthPlan?.stepRole || 'aggregation_synthesis',
+          ok: true,
+          latencyMs: synthLatencyMs,
+        });
+        usedModel = step.model;
+        usedThinkingLevel = effectiveLevelKey;
+        completed = true;
+        break;
+      } catch (err: any) {
+        clearTimeout(attemptTimer);
+        const finalErr = timedOut
+          ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), {
+              name: 'TimeoutError',
+              status: 504,
+            })
+          : err;
+        lastErr = finalErr;
+        wsPilotRouter.recordOutcome({
+          model: step.model,
+          keyIdx: step.idx,
+          ok: false,
+          err: finalErr,
+          status: finalErr?.status,
+          isFinalSynthesis: true,
+          taskQuery: String(promptText || '').slice(0, 1000),
+          quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+          quotaToday: deps.readQuotaTodaySnapshot(),
+        });
+        wsCscrRouter.recordContrastiveOutcome({
+          model: step.model,
+          zPrompt: synthPlan?.cscrDecision?.zPrompt || null,
+          stepRole: synthPlan?.stepRole || 'aggregation_synthesis',
+          ok: false,
+          latencyMs: Date.now() - synthAttemptStartedMs,
+        });
+        if (isAborted() || sentAnyChunk) break;
+        if (!step.isFallbackModel && timedOut) primaryTimeoutCount += 1;
+
+        if (isModelUnavailableError(finalErr)) {
+          const hasNonVertexSameModel = attempts
+            .slice(pos + 1)
+            .some(
+              (a: any) =>
+                a.model === step.model && !isVertexExpressKey(a.apiKey) && !requestDisabledKeys.has(a.idx)
+            );
+          if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
+            wsCooldownTracker.markModelUnavailable(step.model);
+          }
+        } else if (isKeyAuthOrDisabledError(finalErr)) {
+          wsCooldownTracker.markKeyDisabled(step.idx);
+          requestDisabledKeys.add(step.idx);
+        } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
+          wsCooldownTracker.markFallbackOverloaded(step.model);
+        } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
+          wsCooldownTracker.markPairCooldown(step.model, step.idx);
+        }
+
+        let nextPos = -1;
+        if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
+          nextPos = attempts.findIndex(
+            (a: any, idx: number) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
+          );
+        }
+        if (nextPos === -1) nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+        if (nextPos === -1) break;
+        wsCooldownTracker.setPreferredKeyIndex(attempts[nextPos].idx);
+        pos = nextPos - 1;
+      } finally {
+        clearTimeout(attemptTimer);
+        registerController(null);
+      }
+    }
+
+    return {
+      completed,
+      lastErr,
+      meta: {
+        model: usedModel,
+        fallbackFrom: usedModel !== requestedPrimaryModel ? requestedPrimaryModel : '',
+        thinkingLevel: usedThinkingLevel,
+        requestedThinkingLevel: requestedLevel,
+      },
+    };
+  }
+
+  return {
+    parseChatRequestParams,
+    summarizeExpressLoopHistory,
+    runExpressManagedLoop,
+    runServerChatCascade,
+    runExpressSingleToolCall,
+    resumeServerChatAfterApproval,
+    parseSynthesizeRequestParams,
+    runServerSynthesizeCascade,
+  };
+}

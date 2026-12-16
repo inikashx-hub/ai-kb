@@ -1,0 +1,259 @@
+import {
+  CALC_PRESETS,
+  applyCalcPreset,
+  clampCalcSettings,
+  evaluateCalcAnswer,
+  formatCalcTrackLog,
+  generateCalcQuestion,
+  normalizeCalcStore,
+  summarizeCalcSession,
+  updateCalcStoreAfterSession,
+} from "../../lib/calc-core.mjs";
+import { escapeHtml } from "../../lib/studio-core.mjs";
+import { appState, createIdleCalcSession } from "../core/state.js";
+import { copyText, domEl } from "../core/helpers.js";
+import { saveCalcStore } from "./studio-flashcards.js";
+
+function clearCalcTimers(): void {
+  if (appState.calcFlashTimer) {
+    clearTimeout(appState.calcFlashTimer);
+    appState.calcFlashTimer = null;
+  }
+  if (appState.calcTickTimer) {
+    clearInterval(appState.calcTickTimer);
+    appState.calcTickTimer = null;
+  }
+}
+
+function advanceCalcQuestion(): void {
+  clearCalcTimers();
+  const ses = appState.calcSession;
+  if (ses.qIndex >= ses.totalQ) {
+    const summary = summarizeCalcSession(ses.results, {
+      presetId: appState.calcStore?.activePreset || "sbi-po-chain",
+      settings: appState.calcStore?.settings,
+    });
+    ses.phase = "summary";
+    ses.summary = summary;
+    appState.calcStore = updateCalcStoreAfterSession(appState.calcStore, summary);
+    saveCalcStore();
+    renderCalcPane();
+    return;
+  }
+
+  ses.currentQ = generateCalcQuestion(appState.calcStore?.settings || {});
+  ses.flashStepIdx = 0;
+  ses.questionStartMs = performance.now();
+  renderCalcPane();
+}
+
+function submitCalcResponse(rawVal: string): void {
+  const ses = appState.calcSession;
+  if (ses.phase !== "running" || !ses.currentQ) return;
+  const elapsedMs = Math.max(100, Math.round(performance.now() - (ses.questionStartMs || performance.now())));
+  const evalOut = evaluateCalcAnswer(rawVal, ses.currentQ.answer);
+  const ok = Boolean(evalOut?.ok);
+  ses.streak = ok ? ses.streak + 1 : 0;
+  ses.bestStreak = Math.max(ses.bestStreak || 0, ses.streak);
+  const rec = {
+    question: ses.currentQ.prompt || ses.currentQ.display || "",
+    expected: ses.currentQ.answer,
+    entered: rawVal,
+    ok,
+    elapsedMs,
+    steps: ses.currentQ.steps || [],
+  };
+  ses.results.push(rec);
+  ses.lastFeedback = {
+    ok,
+    expected: ses.currentQ.answer,
+    entered: rawVal,
+    elapsedMs,
+  };
+  ses.qIndex += 1;
+  advanceCalcQuestion();
+}
+
+function startCalcSprint(): void {
+  clearCalcTimers();
+  const nextSes = createIdleCalcSession(appState.calcStore);
+  nextSes.phase = "running";
+  appState.calcSession = nextSes;
+  advanceCalcQuestion();
+}
+
+export function renderCalcPane(): void {
+  const pane = domEl("studioCalcPane");
+  if (!pane) return;
+  const store = normalizeCalcStore(appState.calcStore || {});
+  appState.calcStore = store;
+  const settings = clampCalcSettings(store.settings || {});
+  const ses = appState.calcSession || createIdleCalcSession(store);
+
+  const presetBar = domEl("calcPresetBar");
+  if (presetBar) {
+    presetBar.innerHTML = (CALC_PRESETS || [])
+      .map(
+        (p: any) =>
+          `<button type="button" class="calc-preset-btn ${store.activePreset === p.id ? "active" : ""}" data-calc-preset="${escapeHtml(p.id)}">${escapeHtml(p.label)}</button>`
+      )
+      .join("");
+    presetBar.querySelectorAll("button[data-calc-preset]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        const pid = btn.dataset.calcPreset;
+        if (!pid) return;
+        appState.calcStore = {
+          ...store,
+          activePreset: pid,
+          settings: applyCalcPreset(settings, pid),
+        };
+        saveCalcStore();
+        appState.calcSession = createIdleCalcSession(appState.calcStore);
+        renderCalcPane();
+      });
+    });
+  }
+
+  const statsGrid = domEl("calcStatsGrid");
+  if (statsGrid) {
+    const history = Array.isArray(store.history) ? store.history : [];
+    const last = history[0] || null;
+    const totalDone = history.length;
+    const bestStreak = history.reduce((m: number, h: any) => Math.max(m, Number(h?.bestStreak || 0)), Number(ses.bestStreak || 0));
+    statsGrid.innerHTML = `
+      <div class="stat-card"><div class="stat-label">Sprints Done</div><div class="stat-num tabular">${totalDone}</div></div>
+      <div class="stat-card"><div class="stat-label">Best Streak</div><div class="stat-num tabular">${bestStreak}</div></div>
+      <div class="stat-card"><div class="stat-label">Last Accuracy</div><div class="stat-num tabular">${last ? `${Math.round(last.accuracyPct || 0)}%` : "—"}</div></div>
+      <div class="stat-card"><div class="stat-label">Last Speed</div><div class="stat-num tabular">${last?.avgMs ? `${(last.avgMs / 1000).toFixed(1)}s` : "—"}</div></div>
+    `;
+  }
+
+  const stage = domEl("calcStageCard");
+  if (stage) {
+    if (ses.phase === "running" && ses.currentQ) {
+      const fbHtml = ses.lastFeedback
+        ? `<div class="calc-feedback-pill ${ses.lastFeedback.ok ? "ok" : "bad"}">${
+            ses.lastFeedback.ok
+              ? `✓ ${(ses.lastFeedback.elapsedMs / 1000).toFixed(1)}s`
+              : `✗ Expected ${escapeHtml(ses.lastFeedback.expected)}`
+          }</div>`
+        : "";
+      stage.innerHTML = `
+        <div class="stage-head">
+          <span class="meta-tag accent">Question ${ses.qIndex + 1} / ${ses.totalQ} · Streak ${ses.streak}</span>
+          ${fbHtml}
+        </div>
+        <div class="calc-display-box">
+          <div class="calc-main-number tabular">${escapeHtml(ses.currentQ.prompt || ses.currentQ.display || "")}</div>
+        </div>
+        <form class="calc-answer-form" id="calcAnswerForm">
+          <input type="text" inputmode="decimal" id="calcAnswerInput" class="calc-answer-input" placeholder="Type answer..." autocomplete="off" />
+          <button type="submit" class="primary-btn calc-primary-cta">Check</button>
+          <button type="button" class="batch-btn" id="calcAbortBtn">End</button>
+        </form>
+      `;
+      const form = domEl("calcAnswerForm");
+      const input = domEl("calcAnswerInput") as HTMLInputElement | null;
+      if (input) setTimeout(() => input.focus(), 10);
+      if (form) {
+        form.addEventListener("submit", (e: Event) => {
+          e.preventDefault();
+          const val = String(input?.value || "").trim();
+          if (val) submitCalcResponse(val);
+        });
+      }
+      domEl("calcAbortBtn")?.addEventListener("click", () => {
+        clearCalcTimers();
+        appState.calcSession = createIdleCalcSession(appState.calcStore);
+        renderCalcPane();
+      });
+    } else if (ses.phase === "summary" && ses.summary) {
+      const sum = ses.summary;
+      const trackLine = formatCalcTrackLog(sum);
+      stage.innerHTML = `
+        <div class="stage-head">
+          <span class="meta-tag ok">Sprint Complete</span>
+          <span class="meta tabular">${sum.correct || 0}/${sum.total || 0} correct · ${Math.round(sum.accuracyPct || 0)}% · Avg ${((sum.avgMs || 0) / 1000).toFixed(2)}s</span>
+        </div>
+        <div class="calc-recent-list">
+          ${(ses.results || [])
+            .map(
+              (r: any) =>
+                `<div class="calc-recent-row ${r.ok ? "ok" : "bad"}"><span>${escapeHtml(r.question)}</span><span class="tabular">${escapeHtml(r.entered)} ${r.ok ? "✓" : `→ ${escapeHtml(r.expected)}`} (${(r.elapsedMs / 1000).toFixed(1)}s)</span></div>`
+            )
+            .join("")}
+        </div>
+        <div class="btns" style="margin-top:12px;">
+          <button type="button" class="primary-btn" id="calcRestartBtn">Start Another Sprint</button>
+          <button type="button" class="batch-btn" id="calcCopyTrackBtn">Copy [TRACK] Summary</button>
+        </div>
+      `;
+      domEl("calcRestartBtn")?.addEventListener("click", () => startCalcSprint());
+      domEl("calcCopyTrackBtn")?.addEventListener("click", (e: any) => {
+        void copyText(trackLine, e.currentTarget);
+      });
+    } else {
+      const preset = (CALC_PRESETS || []).find((p: any) => p.id === store.activePreset) || CALC_PRESETS[0];
+      stage.innerHTML = `
+        <div class="stage-head">
+          <span class="meta-tag accent">${escapeHtml(preset?.label || "Speed Arithmetic")}</span>
+          <span class="meta tabular">${settings.questionsPerSession || 15} questions · ${settings.chainLength || 4} steps</span>
+        </div>
+        <div class="calc-display-box">
+          <div class="calc-main-number" style="font-size:1.35rem;">${escapeHtml(preset?.subtitle || "Left-to-right mental calculation sprint")}</div>
+        </div>
+        <div class="btns" style="justify-content:center;margin-top:14px;">
+          <button type="button" class="primary-btn calc-primary-cta" id="calcStartBtn">Start ${settings.questionsPerSession || 15}-Q Sprint</button>
+        </div>
+      `;
+      domEl("calcStartBtn")?.addEventListener("click", () => startCalcSprint());
+    }
+  }
+
+  const configPanel = domEl("calcConfigPanel");
+  if (configPanel) {
+    const qCounts = [10, 15, 25];
+    configPanel.innerHTML = `
+      <div class="section-title" style="margin-top:0;">Sprint Config</div>
+      <div class="calc-section-group">
+        <div class="meta">Questions per session</div>
+        <div class="calc-ops-row">
+          ${qCounts
+            .map(
+              n =>
+                `<button type="button" class="calc-op-btn ${settings.questionsPerSession === n ? "active" : ""}" data-calc-qcount="${n}">${n}</button>`
+            )
+            .join("")}
+        </div>
+      </div>
+      <div class="calc-section-group" style="margin-top:10px;">
+        <div class="meta">Recent Runs</div>
+        <div class="calc-recent-list">
+          ${
+            (store.history || []).slice(0, 4).length
+              ? (store.history || [])
+                  .slice(0, 4)
+                  .map(
+                    (h: any) =>
+                      `<div class="calc-recent-row"><span>${escapeHtml(h.presetId || "sprint")}</span><span class="tabular">${Math.round(h.accuracyPct || 0)}% · ${((h.avgMs || 0) / 1000).toFixed(1)}s</span></div>`
+                  )
+                  .join("")
+              : `<div class="meta">No sprints completed yet.</div>`
+          }
+        </div>
+      </div>
+    `;
+    configPanel.querySelectorAll("button[data-calc-qcount]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        const count = Number(btn.dataset.calcQcount || 15);
+        appState.calcStore = {
+          ...store,
+          settings: clampCalcSettings({ ...settings, questionsPerSession: count }),
+        };
+        saveCalcStore();
+        appState.calcSession = createIdleCalcSession(appState.calcStore);
+        renderCalcPane();
+      });
+    });
+  }
+}
