@@ -79,9 +79,12 @@ import {
   DEFAULT_COMPACTION_TIMEOUT_MS,
   FREE_COMPACTION_MODELS,
   READ_RUN_ARTIFACT_DECLARATION,
+  RESTORE_TOOL_OUTPUT_DECLARATION,
   assembleTokenBudgetedMessages,
   buildLoopCheckpoint,
   hydrateCheckpointLoopContents,
+  normalizeDtocState,
+  resolveDtocRestoration,
 } from '../../../web/lib/agent-loop-core.mjs';
 import {
   annotateCachedToolResult,
@@ -106,6 +109,12 @@ import {
   narrowProgentPolicy,
   normalizeProgentPolicy,
 } from '../../../web/lib/progent-policy-core.mjs';
+import {
+  commitRacStepOutcome,
+  evaluateRacStepAuthorization,
+  normalizeRacState,
+  reanchorRacLineage,
+} from '../../../web/lib/rac-lineage-core.mjs';
 import {
   addIfcDeclassificationToState,
   addIfcEndorsementToState,
@@ -650,6 +659,90 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       }
     }
 
+    const racCheckPreExecution = (argsForCheck: any = fc.args || {}) => {
+      if (!toolCtx?.racState || fc.name === 'ptc_exec') return null;
+      const verdict = evaluateRacStepAuthorization(toolCtx.racState, {
+        toolName: fc.name,
+        rawToolName: mcpEntry?.tool?.name || fc.name,
+        args: argsForCheck || {},
+        connectorId: mcpEntry?.connector?.id || '',
+        accessLevel: mcpEntry ? mcpEntry.accessLevel : (isMutatingTool ? 'write' : 'read'),
+        builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
+        transport: mcpEntry?.connector?.transport || '',
+        sessionId: String(toolCtx?.threadId || ''),
+        runId: String(toolCtx?.runId || ''),
+        workspaceId: wsId,
+        round: Number(toolCtx?.currentRound || 0),
+        singleCallApproved: Boolean(forceMcpDecision?.approved),
+        racReanchor: Boolean(forceMcpDecision?.racReanchor),
+        isAutonomous: Boolean(toolCtx?.isAutonomous),
+        taintedReasons: toolCtx?.taintedReasons || [],
+      });
+      if (!verdict.allowed) {
+        toolCtx.racState = commitRacStepOutcome(toolCtx.racState, {
+          toolName: fc.name,
+          rawToolName: mcpEntry?.tool?.name || fc.name,
+          args: argsForCheck || {},
+          connectorId: mcpEntry?.connector?.id || '',
+          accessLevel: mcpEntry ? mcpEntry.accessLevel : (isMutatingTool ? 'write' : 'read'),
+          builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
+          transport: mcpEntry?.connector?.transport || '',
+          round: Number(toolCtx?.currentRound || 0),
+          ok: false,
+          blocked: true,
+          violationKind: verdict.violationKind,
+          reason: verdict.reason,
+        });
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: argsForCheck,
+          status: 'error',
+          summary: verdict.reason.slice(0, 120),
+          layerLabel: verdict.layerLabel || 'RAC Lineage · Drift Block',
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: {
+                result: {
+                  error: verdict.reason,
+                  racBlocked: true,
+                  racViolationKind: verdict.violationKind,
+                  racRuleId: verdict.ruleId,
+                },
+              },
+            },
+          },
+        };
+      }
+      return null;
+    };
+
+    const racCommitExecuted = (okFlag: boolean, argsUsed: any = fc.args || {}, extra: any = {}) => {
+      if (!toolCtx?.racState || fc.name === 'ptc_exec') return;
+      toolCtx.racState = commitRacStepOutcome(toolCtx.racState, {
+        toolName: fc.name,
+        rawToolName: mcpEntry?.tool?.name || fc.name,
+        args: argsUsed || {},
+        connectorId: mcpEntry?.connector?.id || '',
+        accessLevel: mcpEntry ? mcpEntry.accessLevel : (isMutatingTool ? 'write' : 'read'),
+        builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
+        transport: mcpEntry?.connector?.transport || '',
+        round: Number(toolCtx?.currentRound || 0),
+        ok: okFlag,
+        singleCallGrant: Boolean(extra.singleCallGrant ?? (forceMcpDecision?.approved && !forceMcpDecision?.racReanchor)),
+        tainted: Boolean(extra.tainted),
+      });
+    };
+
+    const earlyRacBlock = racCheckPreExecution(effectiveCommitArgs);
+    if (earlyRacBlock) return earlyRacBlock;
+
     const specCache = toolCtx?.speculativeCache || null;
     const recordCommittedSideEffectIfNeeded = async (resultObj: any) => {
       if (!isMutatingTool) return;
@@ -909,6 +1002,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         ? `${fc.name} (${vmArgs?.path || vmArgs?.command || vmArgs?.dirPath || 'workspace'})`
         : (vmRes.error || 'Workspace VM error').slice(0, 120);
       const vmOutResult = { ...vmRes, runtime: decision.adapter };
+      racCommitExecuted(Boolean(vmRes.ok), vmArgs);
       if (isMutatingVmTool) {
         await recordCommittedSideEffectIfNeeded(vmOutResult);
       } else if (specCache && cachePolicy.cacheable && !hasCapHandleInArgs && vmRes.ok) {
@@ -1378,6 +1472,14 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           try {
             rawRes = await wsMcp.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, finalArgs, {
               signal: toolCtx.abortSignal,
+              racState: toolCtx.racState,
+              sessionId: String(toolCtx?.threadId || ''),
+              runId: String(toolCtx?.runId || ''),
+              round: Number(toolCtx?.currentRound || 0),
+              singleCallApproved: Boolean(forceMcpDecision?.approved),
+              racReanchor: Boolean(forceMcpDecision?.racReanchor),
+              approvalId: String(forceMcpDecision?.approvalId || ''),
+              skipRacCommit: true,
             });
           } finally {
             if (issuedPaymentCustody?.paymentTokenHandle && serverCredentialBroker?.isReady?.()) {
@@ -1669,6 +1771,14 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         }
 
         await recordCommittedSideEffectIfNeeded(exec.toolResult);
+        racCommitExecuted(
+          !exec.toolResult?.error && !exec.toolResult?.denied && exec.toolResult?.ok !== false,
+          finalArgs,
+          {
+            singleCallGrant: Boolean(forceMcpDecision?.approved && !forceMcpDecision?.racReanchor),
+            tainted: Boolean(exec.toolResult?.varHandle),
+          }
+        );
         if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
           callbacks.onSourcesAppend?.(exec.addedSources);
         }
@@ -1841,6 +1951,13 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         const wsMcp = await deps.getMcpRegistryForWorkspaceAsync(wsId);
         const rawRes = await wsMcp.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, effectiveArgs, {
           signal: toolCtx.abortSignal,
+          racState: toolCtx.racState,
+          sessionId: String(toolCtx?.threadId || ''),
+          runId: String(toolCtx?.runId || ''),
+          round: Number(toolCtx?.currentRound || 0),
+          singleCallApproved: Boolean(forceMcpDecision?.approved),
+          racReanchor: Boolean(forceMcpDecision?.racReanchor),
+          skipRacCommit: true,
         });
         const cited = formatMcpToolResultAsCitation(
           mcpEntry.connector.name,
@@ -2302,7 +2419,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       }
     } else if (fc.name === 'ptc_exec') {
       const ptcArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
-      const ptcOut = await executeIptcProgram({
+      const ptcOut: any = await executeIptcProgram({
         code: typeof ptcArgs.code === 'string' ? ptcArgs.code : '',
         state: toolCtx.ptcState || {},
         resetState: Boolean(ptcArgs.resetState),
@@ -2312,6 +2429,11 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         allowedConnectors: toolCtx.allowedConnectors || [],
         progentPolicy: toolCtx.progentPolicy || null,
         ifcState: toolCtx.ifcState || null,
+        racState: toolCtx.racState || null,
+        sessionId: String(toolCtx?.threadId || ''),
+        runId: String(toolCtx?.runId || ''),
+        workspaceId: wsId,
+        round: Number(toolCtx?.currentRound || 0),
         capabilityVars: toolCtx.capabilityVars || {},
         signal: toolCtx.abortSignal || null,
         invokeNestedTool: async ({ toolName, args, seq }) => {
@@ -2367,6 +2489,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         },
       });
       toolCtx.ptcState = ptcOut.normalizedState;
+      if (ptcOut.racState) {
+        toolCtx.racState = ptcOut.racState;
+      }
       if (ptcOut.flagged) {
         toolCtx.taintedReasons?.push('I-PTC output contained neutralized injection directives');
       }
@@ -2404,6 +2529,15 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         }),
       });
     }
+
+    racCommitExecuted(
+      !exec?.toolResult?.error && !exec?.toolResult?.denied && exec?.toolResult?.ok !== false,
+      effectiveArgs,
+      {
+        singleCallGrant: Boolean(forceMcpDecision?.approved && !forceMcpDecision?.racReanchor),
+        tainted: Boolean(exec?.toolResult?.varHandle),
+      }
+    );
 
     if (isMutatingTool) {
       await recordCommittedSideEffectIfNeeded(exec?.toolResult);
@@ -2586,6 +2720,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       ? [
           ...scopedTools.allDeclarations,
           READ_RUN_ARTIFACT_DECLARATION,
+          RESTORE_TOOL_OUTPUT_DECLARATION,
           DECLASSIFY_RUN_ARTIFACT_DECLARATION,
           PROGENT_NARROW_POLICY_DECLARATION,
           REMEM_TIMELINE_TOOL_DECLARATION,
@@ -2622,6 +2757,21 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       serverEgressProxy.openRunEgressScope(resolvedRunId, { progentPolicy: activeProgentPolicy });
     }
 
+    let hydratedRacState = normalizeRacState(src.racState || hydratedInitial?.racState || null, {
+      runId: resolvedRunId,
+      sessionId: String(src.threadId || ''),
+      workspaceId: wsId,
+      isAutonomous: Boolean(src.isAutonomous),
+    });
+    if (isResume && decision?.approved && decision?.racReanchor) {
+      hydratedRacState = reanchorRacLineage(hydratedRacState, {
+        approvalId: String(decision?.approvalId || ''),
+        authorizedBy: 'interactive_hitl',
+        reason: 'User HITL root re-anchor',
+        round: startRound,
+      });
+    }
+
     let activeAbortCtrl: AbortController | null = null;
     const toolCtx: any = {
       rootDir: ROOT_REAL,
@@ -2650,8 +2800,10 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       taintedReasons: turnTaintedReasons,
       capabilityVars: normalizeCapabilityVarMap(src.capabilityVars || {}),
       ptcState: normalizePtcState(src.ptcState || hydratedInitial?.ptcState || {}).state,
+      dtocState: normalizeDtocState(src.dtocState || hydratedInitial?.dtocState || null),
       ifcState: hydratedIfcState,
       progentPolicy: activeProgentPolicy,
+      racState: hydratedRacState,
       ephemeralArtifacts: new Map(),
       speculativeCache: deps.getSpeculativeCacheForWorkspace?.(wsId) || createSpeculativeToolCache({ maxEntries: 160 }),
       geminiKeys: keys,
@@ -2677,6 +2829,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     let latestCompactionSummary = initialCompactionSummary;
     let latestRecapGraph = src.recapGraph || hydratedInitial?.recapGraph || null;
     let latestFocusState = src.focusState || hydratedInitial?.focusState || null;
+    let latestDtocState = toolCtx.dtocState;
     let latestContextIndex = normalizeContextPilotIndex(src.contextIndex || hydratedInitial?.contextIndex || null);
     const compactionMode = String(src.compactionMode || 'recap_hybrid');
     let pausedResult: any = null;
@@ -2795,6 +2948,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         lastErr: null,
         compactionSummary: latestCompactionSummary,
         focusState: latestFocusState,
+        dtocState: latestDtocState,
         contextIndex: latestContextIndex,
         meta: directMeta,
       };
@@ -2814,6 +2968,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         compactionMode,
         recapGraph: latestRecapGraph,
         focusState: latestFocusState,
+        dtocState: latestDtocState,
         contextIndex: latestContextIndex,
         enableFocusTools: false,
         taskQuery: userIntentText,
@@ -2943,6 +3098,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       compactionMode,
       recapGraph: latestRecapGraph,
       focusState: latestFocusState,
+      dtocState: latestDtocState,
       contextIndex: latestContextIndex,
       taskQuery: userIntentText,
       banditRouter: wsPilotRouter,
@@ -3158,6 +3314,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
 
             if (
               fc.name !== 'read_run_artifact' &&
+              fc.name !== 'restore_tool_output' &&
               fc.name !== 'declassify_run_artifact' &&
               fc.name !== 'narrow_run_policy' &&
               fc.name !== 'start_focus' &&
@@ -3373,6 +3530,67 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   ...(fc.id ? { id: fc.id } : {}),
                   name: fc.name,
                   response: { result: artRes },
+                },
+              });
+              continue;
+            }
+
+            if (fc.name === 'restore_tool_output') {
+              const cid = fc.id || makeThreadUid('dtoc');
+              const t0 = Date.now();
+              const res = await resolveDtocRestoration({
+                dtocState: latestDtocState,
+                args: fc.args || {},
+                fetchArtifactFn: (artId: string, opts: any) =>
+                  serverRunStore?.getArtifactAsync
+                    ? serverRunStore.getArtifactAsync(artId, opts)
+                    : serverRunStore?.getArtifact?.(artId, opts),
+                capabilityVars: toolCtx.capabilityVars,
+                runId: toolCtx.runId,
+                currentRound: curRound,
+              });
+              latestDtocState = normalizeDtocState(res.dtocState || latestDtocState);
+              toolCtx.dtocState = latestDtocState;
+              const { dtocState: _omitDtocState, ...pubRes } = res;
+              if (pubRes.ok && toolCtx.ifcState && pubRes.ifcLabel) {
+                toolCtx.ifcState = recordRunIfcEvent(toolCtx.ifcState, {
+                  round: curRound,
+                  role: 'tool',
+                  toolName: fc.name,
+                  callId: cid,
+                  label: pubRes.ifcLabel,
+                });
+              }
+              const summaryText = pubRes.ok
+                ? `Restored ${pubRes.placeholderId || pubRes.artifactId} (${pubRes.mode}, ${pubRes.returnedChars} chars)`
+                : String(pubRes.error || 'DTOC restoration blocked');
+              callbacks.onToolEvent?.({
+                id: cid,
+                name: fc.name,
+                args: fc.args || {},
+                status: pubRes.ok ? 'done' : 'error',
+                summary: summaryText,
+                layerLabel: pubRes.blocked ? 'CaMeL Guard · Quarantined Artifact' : 'DTOC · Restore Placeholder',
+                durationMs: Date.now() - t0,
+                addedCiteKeys: [],
+              });
+              if (isValidAgentRunId(toolCtx.runId)) {
+                serverRunStore.appendStep?.(toolCtx.runId, {
+                  round: curRound,
+                  kind: 'dtoc_restore',
+                  toolName: fc.name,
+                  status: pubRes.ok ? 'done' : (pubRes.blocked ? 'blocked' : 'error'),
+                  summary: summaryText.slice(0, 200),
+                });
+                serverRunStore.updateRunState?.(toolCtx.runId, 'running', {
+                  dtocState: latestDtocState,
+                });
+              }
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { result: pubRes },
                 },
               });
               continue;
@@ -3680,6 +3898,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   compactionSummary: latestCompactionSummary,
                   recapGraph: latestRecapGraph,
                   focusState: latestFocusState,
+                  dtocState: latestDtocState,
                   contextIndex: latestContextIndex,
                   citedSources: toolCtx.citedSources,
                   taintedReasons: turnTaintedReasons,
@@ -3687,6 +3906,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   ptcState: toolCtx.ptcState,
                   ifcState: toolCtx.ifcState,
                   progentPolicy: toolCtx.progentPolicy,
+                  racState: toolCtx.racState,
+                  racState: toolCtx.racState,
+                  racState: toolCtx.racState,
                   recentCallSignatures: repeatDetector.getHistory(),
                   workspaceId: toolCtx.workspaceId,
                   domainPackId: activePack.id,
@@ -3805,6 +4027,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   compactionSummary: latestCompactionSummary,
                   recapGraph: latestRecapGraph,
                   focusState: latestFocusState,
+                  dtocState: latestDtocState,
                   contextIndex: latestContextIndex,
                   workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
                   pendingToolAction: approvalGate.approval?.pendingToolAction || null,
@@ -3876,6 +4099,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   compactionSummary: latestCompactionSummary,
                   recapGraph: latestRecapGraph,
                   focusState: latestFocusState,
+                  dtocState: latestDtocState,
                   contextIndex: latestContextIndex,
                   workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
                   pendingToolAction: fbApproval?.pendingToolAction || null,
@@ -3931,6 +4155,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 compactionSummary: latestCompactionSummary,
                 recapGraph: latestRecapGraph,
                 focusState: latestFocusState,
+                dtocState: latestDtocState,
                 contextIndex: latestContextIndex,
                 citedSources: toolCtx.citedSources,
                 taintedReasons: turnTaintedReasons,
@@ -3938,6 +4163,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 ptcState: toolCtx.ptcState,
                 ifcState: toolCtx.ifcState,
                 progentPolicy: toolCtx.progentPolicy,
+                racState: toolCtx.racState,
                 recentCallSignatures: repeatDetector.getHistory(),
                 workspaceId: toolCtx.workspaceId,
                 domainPackId: activePack.id,
@@ -3960,7 +4186,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
               return pausedResult;
             }
           }
-          return { paused: false, responseParts };
+          return { paused: false, responseParts, dtocState: latestDtocState };
         } finally {
           activeAbortCtrl = null;
           registerController(null);
@@ -4027,6 +4253,10 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         latestCompactionSummary = String(info.compactionSummary || '');
         if (info.recapGraph) latestRecapGraph = info.recapGraph;
         if (info.focusState) latestFocusState = info.focusState;
+        if (info.dtocState) {
+          latestDtocState = normalizeDtocState(info.dtocState);
+          toolCtx.dtocState = latestDtocState;
+        }
         if (info.contextIndex) latestContextIndex = info.contextIndex;
         callbacks.onContextCompacted?.(info);
         if (isValidAgentRunId(toolCtx.runId)) {
@@ -4051,6 +4281,11 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             summary: msg,
             eventType: RUN_EVENT_TYPES.CONTEXT_COMPACTED,
           });
+          if (info.dtocState) {
+            serverRunStore.updateRunState?.(toolCtx.runId, 'running', {
+              dtocState: latestDtocState,
+            });
+          }
         }
       },
       onRoundCheckpoint: (info: any) => {
@@ -4058,6 +4293,10 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         latestCompactionSummary = String(info.compactionSummary || latestCompactionSummary);
         if (info.recapGraph) latestRecapGraph = info.recapGraph;
         if (info.focusState) latestFocusState = info.focusState;
+        if (info.dtocState) {
+          latestDtocState = normalizeDtocState(info.dtocState);
+          toolCtx.dtocState = latestDtocState;
+        }
         if (info.contextIndex) latestContextIndex = info.contextIndex;
         const cp = buildLoopCheckpoint({
           jobId: toolCtx.jobId,
@@ -4081,6 +4320,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           transientStats: info.transientStats || null,
           recapGraph: latestRecapGraph,
           focusState: latestFocusState,
+          dtocState: latestDtocState,
           contextIndex: latestContextIndex,
           traceSteps: Array.isArray(info.traceSteps) ? info.traceSteps : [],
           compactionSummary: latestCompactionSummary,
@@ -4090,6 +4330,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           ptcState: toolCtx.ptcState,
           ifcState: toolCtx.ifcState,
           progentPolicy: toolCtx.progentPolicy,
+          racState: toolCtx.racState,
           recentCallSignatures: info.recentCallSignatures,
           workspaceId: toolCtx.workspaceId,
           domainPackId: activePack.id,
@@ -4136,17 +4377,22 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       lastErr: loopRes.lastErr,
       compactionSummary: latestCompactionSummary,
       focusState: latestFocusState,
+      dtocState: loopRes.dtocState || latestDtocState,
+      dtocStats: (loopRes.dtocState || latestDtocState)?.stats || null,
       contextIndex: loopRes.contextIndex || latestContextIndex,
       contextPilotStats: loopRes.contextPilotStats || latestContextIndex?.stats || null,
       checkpointElisionStats: loopRes.checkpointElisionStats || null,
       apcStats: loopRes.apcStats || null,
       apcResult: loopRes.apcResult || null,
+      racState: toolCtx.racState || null,
+      racStats: toolCtx.racState?.stats || null,
       meta: {
         ...resolvedMeta,
         ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
         memoryTainted: turnTaintedReasons.length > 0,
         taintReason: Array.from(new Set(turnTaintedReasons)).join('; ').slice(0, 180),
         ...(toolCtx.progentPolicy ? { progentPolicy: toolCtx.progentPolicy } : {}),
+        ...(toolCtx.racState ? { racState: toolCtx.racState } : {}),
         ...(loopRes.checkpointElisionStats ? { checkpointElisionStats: loopRes.checkpointElisionStats } : {}),
         ...(loopRes.apcResult ? { apcResult: loopRes.apcResult } : {}),
         ...(src.sleepComputeMatch?.hit

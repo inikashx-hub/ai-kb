@@ -270,6 +270,7 @@ const PG_SCHEMA_STATEMENTS = [
     progent_policy_json TEXT NOT NULL DEFAULT '',
     recap_graph_json TEXT NOT NULL DEFAULT '',
     focus_state_json TEXT NOT NULL DEFAULT '',
+    dtoc_state_json TEXT NOT NULL DEFAULT '',
     context_pilot_json TEXT NOT NULL DEFAULT '',
     external_read_epoch TEXT NOT NULL DEFAULT '',
     queue_seq BIGINT NOT NULL DEFAULT 0,
@@ -282,6 +283,7 @@ const PG_SCHEMA_STATEMENTS = [
   `ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS progent_policy_json TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS recap_graph_json TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS focus_state_json TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS dtoc_state_json TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS context_pilot_json TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS external_read_epoch TEXT NOT NULL DEFAULT ''`,
   `CREATE TABLE IF NOT EXISTS agent_side_effect_ledger (

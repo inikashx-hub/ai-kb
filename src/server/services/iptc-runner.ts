@@ -11,6 +11,9 @@ import {
   sanitizePtcExecutionResult,
   validatePtcExecArgs,
 } from '../../../web/lib/iptc-core.mjs';
+import {
+  commitRacStepOutcome,
+} from '../../../web/lib/rac-lineage-core.mjs';
 
 interface PtcCallTraceEntry {
   seq: number;
@@ -36,6 +39,11 @@ export interface ExecuteIptcOptions {
   allowedConnectors?: any[];
   progentPolicy?: any;
   ifcState?: any;
+  racState?: any;
+  sessionId?: string;
+  runId?: string;
+  workspaceId?: string;
+  round?: number;
   capabilityVars?: Record<string, any>;
   signal?: AbortSignal | null;
   invokeNestedTool: (req: {
@@ -105,6 +113,7 @@ export async function executeIptcProgram(opts: ExecuteIptcOptions) {
     const waitQueue: Array<() => void> = [];
     const toolCallTrace: PtcCallTraceEntry[] = [];
     let latestState = baseState;
+    let activeRacState = opts.racState || null;
 
     const child = spawn(
       process.execPath,
@@ -134,16 +143,19 @@ export async function executeIptcProgram(opts: ExecuteIptcOptions) {
         if (!child.killed) child.kill('SIGKILL');
       } catch {}
       resolve(
-        sanitizePtcExecutionResult({
-          ok: payload.ok,
-          result: payload.result ?? null,
-          stdout: payload.stdout ?? '',
-          error: payload.error ?? '',
-          nextState: payload.state ?? latestState,
-          toolCallTrace,
-          durationMs: Date.now() - t0,
-          resetState: validation.resetState,
-        })
+        Object.assign(
+          sanitizePtcExecutionResult({
+            ok: payload.ok,
+            result: payload.result ?? null,
+            stdout: payload.stdout ?? '',
+            error: payload.error ?? '',
+            nextState: payload.state ?? latestState,
+            toolCallTrace,
+            durationMs: Date.now() - t0,
+            resetState: validation.resetState,
+          }),
+          activeRacState ? { racState: activeRacState } : {}
+        )
       );
     };
 
@@ -205,15 +217,37 @@ export async function executeIptcProgram(opts: ExecuteIptcOptions) {
         return;
       }
 
-      const admission = classifyPtcNestedToolAdmission(toolName, args, {
+      const admission: any = classifyPtcNestedToolAdmission(toolName, args, {
         mcpLookup: opts.mcpLookup || null,
         allowedConnectors: opts.allowedConnectors || [],
         progentPolicy: opts.progentPolicy || null,
         ifcState: opts.ifcState || null,
         capabilityVars: opts.capabilityVars || {},
+        racState: activeRacState,
+        sessionId: opts.sessionId || '',
+        runId: opts.runId || '',
+        workspaceId: opts.workspaceId || '',
+        round: Number(opts.round || 0),
       });
 
       if (!admission.allowed) {
+        if (activeRacState && admission.racViolationKind) {
+          const mcpEntry = opts.mcpLookup instanceof Map ? opts.mcpLookup.get(toolName) : null;
+          activeRacState = commitRacStepOutcome(activeRacState, {
+            toolName,
+            rawToolName: mcpEntry?.tool?.name || toolName,
+            args,
+            connectorId: mcpEntry?.connector?.id || '',
+            accessLevel: mcpEntry?.accessLevel || 'read',
+            builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
+            transport: mcpEntry?.connector?.transport || '',
+            round: Number(opts.round || 0),
+            ok: false,
+            blocked: true,
+            violationKind: admission.racViolationKind,
+            reason: admission.reason || 'Blocked by RAC policy',
+          });
+        }
         toolCallTrace.push({
           seq,
           toolName,
@@ -246,6 +280,20 @@ export async function executeIptcProgram(opts: ExecuteIptcOptions) {
         const dur = Date.now() - callT0;
         const resultObj = out?.result && typeof out.result === 'object' ? out.result : { ok: Boolean(out?.ok), value: out?.result };
         const isOk = out?.ok !== undefined ? Boolean(out.ok) : !resultObj?.error && !resultObj?.denied && resultObj?.ok !== false;
+        if (activeRacState && isOk) {
+          const mcpEntry = opts.mcpLookup instanceof Map ? opts.mcpLookup.get(toolName) : null;
+          activeRacState = commitRacStepOutcome(activeRacState, {
+            toolName,
+            rawToolName: mcpEntry?.tool?.name || toolName,
+            args,
+            connectorId: mcpEntry?.connector?.id || '',
+            accessLevel: mcpEntry?.accessLevel || 'read',
+            builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
+            transport: mcpEntry?.connector?.transport || '',
+            round: Number(opts.round || 0),
+            ok: true,
+          });
+        }
         toolCallTrace.push({
           seq,
           toolName,

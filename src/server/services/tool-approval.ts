@@ -28,6 +28,7 @@ import { classifySourceIfcLabel, recordRunIfcEvent } from '../../../web/lib/fide
 import { evaluateDeterministicFinancialGuardrail } from '../../../web/lib/financial-policy-core.mjs';
 import { buildMcpWriteApprovalRequest } from '../../../web/lib/mcp-core.mjs';
 import { evaluateProgentToolCall } from '../../../web/lib/progent-policy-core.mjs';
+import { evaluateRacStepAuthorization } from '../../../web/lib/rac-lineage-core.mjs';
 import { makeThreadUid } from '../../../web/lib/project-core.mjs';
 import {
   buildSandboxClientToolRequest,
@@ -941,6 +942,36 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         eventSummary: safeMcp.reason.slice(0, 120),
         layerLabel: safeMcp.policy === 'attest_mcp_drift' ? 'AttestMCP · Drift Block' : 'ShieldMCP Look-Ahead · Block',
       };
+    }
+    if (toolCtx?.racState) {
+      const racVerdict = evaluateRacStepAuthorization(toolCtx.racState, {
+        toolName: fc?.name || '',
+        rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+        args: fc?.args || {},
+        connectorId: mcpEntry?.connector?.id || '',
+        accessLevel: accessLevelForFlow,
+        builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
+        transport: mcpEntry?.connector?.transport || '',
+        sessionId: String(toolCtx?.threadId || ''),
+        runId: String(toolCtx?.runId || ''),
+        workspaceId: wsId,
+        round: Number(toolCtx?.currentRound || 0),
+        isAutonomous: Boolean(toolCtx?.isAutonomous),
+        taintedReasons: toolCtx?.taintedReasons || [],
+      });
+      if (!racVerdict.allowed) {
+        return {
+          requiresApproval: false,
+          blockedByDlp: true,
+          racBlocked: true,
+          racViolationKind: racVerdict.violationKind,
+          racRuleId: racVerdict.ruleId,
+          dlp: { ...dlp, blocked: true, blockReason: racVerdict.reason },
+          callId,
+          eventSummary: racVerdict.reason.slice(0, 120),
+          layerLabel: racVerdict.layerLabel || 'RAC Lineage · Drift Block',
+        };
+      }
     }
     if (!progentVerdict.allowed && progentVerdict.decision === 'require_reauth') {
       const rawApproval: any = buildMcpWriteApprovalRequest({

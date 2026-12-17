@@ -24,6 +24,18 @@ import {
   computeContentHashKey,
 } from '../data/persistent-thunk.js';
 import { classifySourceIfcLabel } from '../security/fides-ifc.js';
+import {
+  DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES,
+  DTOC_TOOL_NAME,
+  RESTORE_TOOL_OUTPUT_DECLARATION,
+  captureFoldedToolOutputsAsPlaceholders,
+  compressToolOutputsToPlaceholders,
+  compressToolOutputsToPlaceholdersSync,
+  isDtocTool,
+  normalizeDtocState,
+  renderDtocCompactionManifest,
+  resolveDtocRestoration,
+} from './dtoc-placeholders.js';
 
 export const DEFAULT_REPEAT_WINDOW_ROUNDS = 3;
 export const DEFAULT_REPEAT_THRESHOLD = 3;
@@ -76,7 +88,19 @@ export const DECLASSIFY_RUN_ARTIFACT_DECLARATION = {
   },
 };
 
-export { DEFAULT_MAX_RUN_STEPS };
+export {
+  DEFAULT_MAX_RUN_STEPS,
+  DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES,
+  DTOC_TOOL_NAME,
+  RESTORE_TOOL_OUTPUT_DECLARATION,
+  captureFoldedToolOutputsAsPlaceholders,
+  compressToolOutputsToPlaceholders,
+  compressToolOutputsToPlaceholdersSync,
+  isDtocTool,
+  normalizeDtocState,
+  renderDtocCompactionManifest,
+  resolveDtocRestoration,
+};
 
 /**
  * Recursively produce canonical JSON with sorted object keys so semantically
@@ -373,7 +397,7 @@ function defaultArtifactIdGen(prefix = 'art'): string {
 
 /**
  * Offload tool outputs / large turn parts exceeding `thresholdBytes` into externalizable
- * artifact records and replace inline payloads with head+tail digests + `[[OFFLOAD:...]]`.
+ * artifact records and replace inline payloads with DTOC schema-aware placeholders (`[[DTOC:...]]` + `[[OFFLOAD:...]]`).
  */
 export function offloadLargeToolOutputs(
   loopContents: any = [],
@@ -383,125 +407,29 @@ export function offloadLargeToolOutputs(
     workspaceId = 'default',
     nextIdFn = null,
     contentAddressed = true,
+    dtocState = null,
+    round = 0,
   }: any = {}
 ) {
-  const capBytes = Math.max(1024, Number(thresholdBytes) || DEFAULT_OFFLOAD_THRESHOLD_BYTES);
   const { isWrapped, container, messages } = unwrapMessagesContainer(loopContents);
-  const artifacts: any[] = [];
-  let savedBytes = 0;
-
-  const updatedMessages = messages.map((turn, turnIdx) => {
-    if (!turn || typeof turn !== 'object') return turn;
-    const parts = Array.isArray(turn.parts) ? turn.parts : [];
-    let turnMutated = false;
-    const nextParts = parts.map((part: any, partIdx: number) => {
-      if (!part || typeof part !== 'object') return part;
-
-      if (part.functionResponse && typeof part.functionResponse === 'object') {
-        const resp = part.functionResponse.response;
-        let serialized = '';
-        try {
-          serialized = typeof resp === 'string' ? resp : JSON.stringify(resp ?? {});
-        } catch {
-          serialized = String(resp || '');
-        }
-        if (serialized.includes('[[OFFLOAD:')) return part;
-        if (serialized.length <= capBytes) return part;
-
-        const toolName = String(part.functionResponse.name || 'tool');
-        const contentHash = computeContentHashKey(toolName, serialized);
-        const artifactId =
-          typeof nextIdFn === 'function'
-            ? nextIdFn('art', turnIdx, partIdx, { contentHash, toolName, bytes: serialized.length })
-            : contentAddressed !== false
-              ? computeContentAddressedArtifactId({ workspaceId, toolName, payloadText: serialized })
-              : defaultArtifactIdGen('art');
-        const head = serialized.slice(0, 800);
-        const tail = serialized.slice(-400);
-        const marker = makeOffloadMarker(artifactId, serialized.length);
-        const preview = `${head}\n... ${marker} ...\n${tail}`;
-        const existingResult = resp && typeof resp === 'object' && resp.result && typeof resp.result === 'object' ? resp.result : null;
-        const compactMeta: Record<string, any> = {};
-        if (existingResult) {
-          for (const k of ['ok', 'error', 'url', 'title', 'language', 'durationMs', 'path', 'runtime', 'denied']) {
-            if (existingResult[k] !== undefined) compactMeta[k] = existingResult[k];
-          }
-        }
-        const ifcLbl = classifySourceIfcLabel(toolName);
-        artifacts.push({
-          artifactId,
-          contentHash,
-          workspaceId: String(workspaceId || 'default'),
-          runId: String(runId || ''),
-          toolName,
-          content: serialized,
-          bytes: serialized.length,
-          summaryPreview: serialized.slice(0, 280).replace(/\s+/g, ' '),
-          confidentiality: ifcLbl.confidentiality,
-          integrity: ifcLbl.integrity,
-          ifcLabel: ifcLbl,
-        });
-        savedBytes += Math.max(0, serialized.length - preview.length);
-        turnMutated = true;
-        return {
-          ...part,
-          functionResponse: {
-            ...part.functionResponse,
-            response: {
-              result: {
-                ...compactMeta,
-                offloaded: true,
-                artifactId,
-                contentHash,
-                bytes: serialized.length,
-                preview,
-              },
-            },
-          },
-        };
-      }
-
-      if (typeof part.text === 'string' && !part.text.includes('[[OFFLOAD:') && part.text.length > capBytes * 2) {
-        const serialized = part.text;
-        const toolName = String(turn.role || 'message');
-        const contentHash = computeContentHashKey(toolName, serialized);
-        const artifactId =
-          typeof nextIdFn === 'function'
-            ? nextIdFn('art', turnIdx, partIdx, { contentHash, toolName, bytes: serialized.length })
-            : contentAddressed !== false
-              ? computeContentAddressedArtifactId({ workspaceId, toolName, payloadText: serialized })
-              : defaultArtifactIdGen('art');
-        const marker = makeOffloadMarker(artifactId, serialized.length);
-        const stub = `${serialized.slice(0, 1200)}\n... ${marker} ...\n${serialized.slice(-400)}`;
-        const ifcLbl = { confidentiality: 'internal', integrity: 'trusted_internal' };
-        artifacts.push({
-          artifactId,
-          contentHash,
-          workspaceId: String(workspaceId || 'default'),
-          runId: String(runId || ''),
-          toolName,
-          content: serialized,
-          bytes: serialized.length,
-          summaryPreview: serialized.slice(0, 280).replace(/\s+/g, ' '),
-          confidentiality: ifcLbl.confidentiality,
-          integrity: ifcLbl.integrity,
-          ifcLabel: ifcLbl,
-        });
-        savedBytes += Math.max(0, serialized.length - stub.length);
-        turnMutated = true;
-        return { ...part, text: stub };
-      }
-
-      return part;
-    });
-    return turnMutated ? { ...turn, parts: nextParts } : turn;
+  const res = compressToolOutputsToPlaceholdersSync(messages, {
+    thresholdBytes,
+    runId,
+    workspaceId,
+    nextIdFn,
+    contentAddressed,
+    dtocState,
+    round,
   });
 
   return {
-    contents: wrapMessagesContainer(updatedMessages, { isWrapped, container }),
-    artifacts,
-    offloadedCount: artifacts.length,
-    savedBytes,
+    contents: wrapMessagesContainer(res.contents, { isWrapped, container }),
+    artifacts: res.artifacts,
+    placeholderIds: res.placeholderIds,
+    dtocState: res.dtocState,
+    offloadedCount: res.offloadedCount,
+    deduplicatedCount: res.deduplicatedCount,
+    savedBytes: res.savedBytes,
   };
 }
 

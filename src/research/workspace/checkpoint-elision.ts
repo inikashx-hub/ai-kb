@@ -113,12 +113,13 @@ const MUTATING_AGENT_TOOLS = new Set([
   'coding_session_rollback',
 ]);
 
-const READ_ONLY_AGENT_TOOLS = new Set([
+export const READ_ONLY_AGENT_TOOLS = new Set([
   'vm_list_files',
   'vm_read_file',
   'search_kb',
   'search_kb_hybrid',
   'read_run_artifact',
+  'restore_tool_output',
   'remem_timeline',
   'recall_memories',
   'web_browse_extract',

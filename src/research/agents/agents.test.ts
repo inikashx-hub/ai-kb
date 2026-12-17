@@ -70,6 +70,15 @@ import {
   runSleepComputePassWithCascade,
   selectSleepPrecomputationForQuery,
   createSleepTimeComputeManager,
+  RESTORE_TOOL_OUTPUT_DECLARATION,
+  compressToolOutputsToPlaceholders,
+  captureFoldedToolOutputsAsPlaceholders,
+  renderDtocCompactionManifest,
+  resolveDtocRestoration,
+  extractJsonPathValue,
+  sliceLinesWithRange,
+  filterLinesByPattern,
+  normalizeDtocState,
 } from './index.js';
 import { planIdlePrewarmBatch, computeIdlePrewarmBudget } from '../workspace/duet/duet-routines.js';
 import { buildApprovalPushPayload } from '../workspace/duet/duet-push.js';
@@ -1372,6 +1381,284 @@ test('Sleep-time Compute: Flash-Lite cascade fallback, manager skip on unchanged
   });
   assert.equal(afterInv.draftHit, false);
 });
+
+test('DTOC reversible tool-output placeholders compress, capture folded turns, restore targeted slices, and fail closed on quarantined artifacts', async () => {
+  const artifactStore = new Map<string, any>();
+  const saveArtifactFn = async (art: any) => {
+    artifactStore.set(art.artifactId, art);
+    return { ok: true, artifactId: art.artifactId };
+  };
+  const fetchArtifactFn = async (artifactId: string, opts: any = {}) => {
+    const art = artifactStore.get(artifactId);
+    if (!art) return { ok: false, error: 'not found' };
+    const full = String(art.content || '');
+    const off = Math.max(0, Number(opts.offsetChars) || 0);
+    const max = Math.max(256, Number(opts.maxChars) || 12_000);
+    const slice = full.slice(off, off + max);
+    return {
+      ok: true,
+      artifactId,
+      runId: art.runId || 'run-dtoc-unit',
+      toolName: art.toolName || 'search_kb_hybrid',
+      totalBytes: full.length,
+      offsetChars: off,
+      returnedChars: slice.length,
+      hasMore: off + slice.length < full.length,
+      nextOffsetChars: off + slice.length < full.length ? off + slice.length : null,
+      content: slice,
+      confidentiality: art.confidentiality || 'internal',
+      integrity: art.integrity || 'trusted_internal',
+      ifcLabel: {
+        confidentiality: art.confidentiality || 'internal',
+        integrity: art.integrity || 'trusted_internal',
+      },
+    };
+  };
+
+  // 1. Compress large (>8KB) JSON tool output into reversible [[DTOC:...]] + [[OFFLOAD:...]] placeholder
+  const largePayload = {
+    ok: true,
+    items: Array.from({ length: 140 }, (_, i) => ({
+      id: `item-${i}`,
+      metric: `val-${i * 7}`,
+      note: 'x'.repeat(80),
+    })),
+  };
+  const dupCall = { id: 'c_dup', name: 'search_kb_hybrid', args: { query: 'telemetry' } };
+  const rawContents = [
+    { role: 'user', parts: [{ text: 'Fetch telemetry items and inspect item-42.' }] },
+    { role: 'model', parts: [{ functionCall: dupCall }] },
+    { role: 'user', parts: [{ functionResponse: { id: 'c_dup', name: 'search_kb_hybrid', response: { result: largePayload } } }] },
+    { role: 'model', parts: [{ functionCall: dupCall }] },
+    { role: 'user', parts: [{ functionResponse: { id: 'c_dup', name: 'search_kb_hybrid', response: { result: largePayload } } }] },
+  ];
+
+  const compRes = await compressToolOutputsToPlaceholders(rawContents, {
+    runId: 'run-dtoc-unit',
+    workspaceId: 'ws-dtoc',
+    thresholdBytes: 8192,
+    saveArtifactFn,
+    round: 1,
+  });
+
+  assert.equal(compRes.offloadedCount, 2);
+  assert.equal(compRes.deduplicatedCount, 1);
+  assert.ok(compRes.savedBytes > 10_000);
+  assert.equal(artifactStore.size, 1);
+
+  const placeholderIds = Object.keys(compRes.dtocState.entries);
+  assert.equal(placeholderIds.length, 1);
+  const pid = placeholderIds[0];
+  const rec = compRes.dtocState.entries[pid];
+  assert.equal(rec.format, 'json');
+  assert.ok(rec.shapeSummary.includes('items'));
+
+  const replacedStr = JSON.stringify(compRes.contents[2]);
+  assert.ok(replacedStr.includes(`[[DTOC:${pid}`));
+  assert.ok(replacedStr.includes(`[[OFFLOAD:${rec.artifactId}`));
+
+  // 2. Targeted restoration via jsonPath
+  const jsonRestored = await resolveDtocRestoration({
+    dtocState: compRes.dtocState,
+    args: { placeholderId: pid, jsonPath: 'items[42].metric' },
+    fetchArtifactFn,
+    runId: 'run-dtoc-unit',
+    currentRound: 2,
+  });
+  assert.equal(jsonRestored.ok, true);
+  assert.equal(jsonRestored.mode, 'json_path');
+  assert.ok(jsonRestored.content.includes('val-294'));
+  assert.equal(jsonRestored.dtocState.entries[pid].status, 'restored');
+  assert.equal(jsonRestored.dtocState.stats.totalRestorations, 1);
+
+  // 3. Line range & pattern helpers
+  const logText = Array.from({ length: 30 }, (_, i) => `line-${i + 1}: ${i === 17 ? 'CRITICAL_NEEDLE_42' : 'ok'}`).join('\n');
+  const sliced = sliceLinesWithRange(logText, 16, 20);
+  assert.equal(sliced.startLine, 16);
+  assert.equal(sliced.endLine, 20);
+  assert.ok(sliced.content.includes('CRITICAL_NEEDLE_42'));
+  const filtered = filterLinesByPattern(logText, 'CRITICAL_NEEDLE_42', { contextLines: 1 });
+  assert.equal(filtered.matchCount, 1);
+  assert.ok(filtered.content.includes('18: line-18: CRITICAL_NEEDLE_42'));
+  assert.equal(extractJsonPathValue({ a: { list: [10, 20, 30] } }, 'a.list[1]').value, 20);
+
+  // 4. Folded-turn capture during prepareCompactedLoopContext (>= 512B tool outputs in middle turns)
+  const mediumTurns: any[] = [{ role: 'user', parts: [{ text: 'Long run goal' }] }];
+  for (let i = 0; i < 10; i++) {
+    mediumTurns.push(
+      { role: 'model', parts: [{ functionCall: { id: `m_${i}`, name: 'vm_read_file', args: { path: `file_${i}.ts` } } }] },
+      {
+        role: 'user',
+        parts: [{
+          functionResponse: {
+            id: `m_${i}`,
+            name: 'vm_read_file',
+            response: { result: { ok: true, content: `FILE_${i}_DATA_${'L'.repeat(1200)}` } },
+          },
+        }],
+      }
+    );
+  }
+  const prep = await prepareCompactedLoopContext({
+    contents: mediumTurns,
+    runId: 'run-dtoc-unit',
+    workspaceId: 'ws-dtoc',
+    thresholdBytes: 8192,
+    dtocCompactMinBytes: 512,
+    turnThreshold: 6,
+    byteThreshold: 4000,
+    keepRecentTurns: 4,
+    compactionMode: 'recap_hybrid',
+    dtocState: jsonRestored.dtocState,
+    saveArtifactFn,
+    round: 5,
+  });
+  assert.equal(prep.compacted, true);
+  assert.ok(prep.dtocCompactedPlaceholdersCount > 0);
+  assert.ok(prep.dtocManifest.includes('<dtoc-placeholders'));
+  assert.ok(prep.dtocManifest.includes('</dtoc-placeholders>'));
+  const summaryText = prep.contents.map(t => JSON.stringify(t)).join('\n');
+  assert.ok(summaryText.includes('<dtoc-placeholders'));
+  assert.ok(summaryText.includes('dtoc_'));
+  assert.ok(summaryText.includes('restore_tool_output'));
+
+  // 5. CaMeL quarantine enforcement (fail-closed)
+  const quarantinedRes = await resolveDtocRestoration({
+    dtocState: prep.dtocState,
+    args: { artifactId: 'capart_secret_blocked' },
+    fetchArtifactFn,
+    capabilityVars: {
+      cap_1: {
+        varId: 'cap_1',
+        artifactId: 'capart_secret_blocked',
+        sourceTool: 'mcp__gmail__get_message',
+        tainted: true,
+      },
+    },
+    runId: 'run-dtoc-unit',
+    currentRound: 6,
+  });
+  assert.equal(quarantinedRes.ok, false);
+  assert.equal(quarantinedRes.blocked, true);
+
+  // 6. Checkpoint round-trip preserves dtocState
+  const cp = buildLoopCheckpoint({
+    runId: 'run-dtoc-unit',
+    loopContents: prep.contents,
+    dtocState: prep.dtocState,
+  });
+  const hydrated = hydrateCheckpointLoopContents(cp);
+  assert.equal(
+    Object.keys(hydrated.dtocState.entries).length,
+    Object.keys(normalizeDtocState(prep.dtocState).entries).length
+  );
+  assert.ok(renderDtocCompactionManifest(hydrated.dtocState).includes('<dtoc-placeholders'));
+});
+
+test('runManagedToolLoop integrates DTOC: offloads oversized payload into placeholder and restores via restore_tool_output', async () => {
+  const artifacts = new Map<string, any>();
+  const seenToolNames: string[][] = [];
+  const promptsSeen: any[] = [];
+  let roundNo = 0;
+  let capturedPid = '';
+
+  const loopRes = await runManagedToolLoop({
+    keys: ['AIzaFakeTestKey1234567890'],
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: [],
+    contents: [{ role: 'user', parts: [{ text: 'Fetch huge report and retrieve record #19 metric.' }] }],
+    toolDeclarations: [
+      {
+        name: 'fetch_report',
+        description: 'Fetch JSON report',
+        parameters: { type: 'OBJECT', properties: { reportId: { type: 'STRING' } }, required: ['reportId'] },
+      },
+      RESTORE_TOOL_OUTPUT_DECLARATION,
+    ],
+    saveArtifact: async (art: any) => {
+      artifacts.set(art.artifactId, art);
+      return { ok: true, artifactId: art.artifactId };
+    },
+    fetchArtifact: async (artifactId: string, opts: any = {}) => {
+      const art = artifacts.get(artifactId);
+      if (!art) return { ok: false, error: 'missing' };
+      const full = String(art.content || '');
+      const off = Math.max(0, Number(opts.offsetChars) || 0);
+      const max = Math.max(256, Number(opts.maxChars) || 12_000);
+      return {
+        ok: true,
+        artifactId,
+        runId: art.runId || '',
+        toolName: art.toolName || 'fetch_report',
+        totalBytes: full.length,
+        content: full.slice(off, off + max),
+        confidentiality: art.confidentiality || 'internal',
+        integrity: art.integrity || 'trusted_internal',
+      };
+    },
+    generateRound: async ({ contents, toolDeclarations }) => {
+      promptsSeen.push(contents);
+      seenToolNames.push(toolDeclarations.map((d: any) => d.name));
+      roundNo += 1;
+
+      if (roundNo === 1) {
+        return {
+          functionCalls: [{ id: 'c1', name: 'fetch_report', args: { reportId: 'q4' } }],
+          text: '',
+          content: { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'fetch_report', args: { reportId: 'q4' } } }] },
+        };
+      }
+      if (roundNo === 2) {
+        const promptText = JSON.stringify(contents);
+        const match = promptText.match(/\[\[DTOC:(dtoc_[a-zA-Z0-9_-]+)/);
+        assert.ok(match, 'Round 2 prompt should expose [[DTOC:...]] placeholder instead of huge raw JSON');
+        capturedPid = match[1];
+        assert.ok(!promptText.includes('exact-metric-19'), 'Middle row metric should have been elided by DTOC placeholder');
+        assert.ok(promptText.length < 4000, 'Active prompt should stay compact after DTOC offloading');
+        return {
+          functionCalls: [{ id: 'c2', name: 'restore_tool_output', args: { placeholderId: capturedPid, jsonPath: 'rows[19].value' } }],
+          text: '',
+          content: { role: 'model', parts: [{ functionCall: { id: 'c2', name: 'restore_tool_output', args: { placeholderId: capturedPid, jsonPath: 'rows[19].value' } } }] },
+        };
+      }
+      const promptR3 = JSON.stringify(contents);
+      assert.ok(promptR3.includes('exact-metric-19'), 'Round 3 prompt should contain the restored exact slice');
+      return {
+        functionCalls: [],
+        text: 'Record #19 value is exact-metric-19.',
+        content: null,
+      };
+    },
+    executeCallBatch: async ({ calls }) => {
+      const responseParts = calls.map((c: any) => ({
+        functionResponse: {
+          id: c.id,
+          name: c.name,
+          response: {
+            result: {
+              ok: true,
+              rows: Array.from({ length: 120 }, (_, i) => ({
+                idx: i,
+                value: `exact-metric-${i}`,
+                pad: 'record_padding_z'.repeat(8),
+              })),
+            },
+          },
+        },
+      }));
+      return { paused: false, responseParts };
+    },
+  });
+
+  assert.equal(loopRes.completed, true);
+  assert.match(loopRes.text || '', /exact-metric-19/);
+  assert.ok(seenToolNames[0].includes('restore_tool_output'));
+  assert.ok(loopRes.dtocState?.entries[capturedPid]);
+  assert.equal(loopRes.dtocState.entries[capturedPid].status, 'restored');
+  assert.equal(loopRes.dtocStats?.totalRestorations, 1);
+  assert.ok((loopRes.dtocStats?.bytesSaved || 0) > 8000);
+});
+
 
 
 

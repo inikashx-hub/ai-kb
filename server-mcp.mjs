@@ -20,6 +20,13 @@ import {
 } from "./web/lib/mcp-core.mjs";
 import { evaluateSafeMcpLookahead, scrubSecretsFromText } from "./web/lib/security-core.mjs";
 import {
+  buildRacInspectionReport,
+  commitRacStepOutcome,
+  createInitialRacState,
+  evaluateRacStepAuthorization,
+  reanchorRacLineage,
+} from "./web/lib/rac-lineage-core.mjs";
+import {
   evaluateInjectedMcpFault,
   normalizeFaultInjectionConfig,
   runMcpConnectorReliabilityBenchmark,
@@ -705,6 +712,40 @@ export function createMcpRegistry({
   const toolVectorsCache = new Map();
   const transitionGraphCache = new Map();
   const queryVectorLru = new Map();
+  const sessionRacStates = new Map();
+  const MAX_RAC_SESSION_STATES = 200;
+  const resolveRacSessionKey = (execOpts = {}) => {
+    const sid = String(execOpts?.sessionId || execOpts?.runId || "").trim();
+    return sid ? sid.slice(0, 80) : "";
+  };
+  const setSessionRacState = (sessionKey, nextState) => {
+    if (!sessionKey) return;
+    if (sessionRacStates.has(sessionKey)) {
+      sessionRacStates.delete(sessionKey);
+    } else if (sessionRacStates.size >= MAX_RAC_SESSION_STATES) {
+      const oldest = sessionRacStates.keys().next().value;
+      if (oldest !== undefined) sessionRacStates.delete(oldest);
+    }
+    sessionRacStates.set(sessionKey, nextState);
+  };
+  const getMcpLineageState = sessionId => {
+    const key = resolveRacSessionKey({ sessionId });
+    if (!key) return null;
+    return sessionRacStates.get(key) || createInitialRacState({ sessionId: key, workspaceId: cleanWs });
+  };
+  const resetMcpLineageState = sessionId => {
+    const key = resolveRacSessionKey({ sessionId });
+    if (!key) return false;
+    return sessionRacStates.delete(key);
+  };
+  const reanchorMcpLineageState = (sessionId, opts = {}) => {
+    const key = resolveRacSessionKey({ sessionId });
+    if (!key) return null;
+    const cur = getMcpLineageState(key);
+    const next = reanchorRacLineage(cur, opts);
+    setSessionRacState(key, next);
+    return next;
+  };
   const effectiveStdioIdleTtlMs = Math.max(50, Number(stdioIdleTtlMs) || 10 * 60 * 1000);
   const effectiveHttpSessionTtlMs = Math.max(50, Number(httpSessionTtlMs) || 10 * 60 * 1000);
   let activeEmbedTextsFn = typeof embedTextsFn === "function" ? embedTextsFn : null;
@@ -2514,6 +2555,95 @@ export function createMcpRegistry({
       throw new Error(guard.reason || `Tool "${rawToolName}" blocked by ShieldMCP argument guard.`);
     }
 
+    const qualifiedToolName = `mcp__${conn.id}__${rawToolName}`;
+    const racSessionKey = resolveRacSessionKey(execOpts);
+    const hasExternalRacState = Boolean(execOpts && execOpts.racState !== undefined && execOpts.racState !== null);
+    let currentRacState = hasExternalRacState
+      ? execOpts.racState
+      : (racSessionKey
+          ? getMcpLineageState(racSessionKey)
+          : createInitialRacState({ workspaceId: cleanWs }));
+
+    const racVerdict = evaluateRacStepAuthorization(currentRacState, {
+      toolName: qualifiedToolName,
+      rawToolName,
+      args,
+      connectorId: conn.id,
+      accessLevel,
+      builtIn: Boolean(conn.builtIn || conn.transport === "builtin"),
+      transport: conn.transport,
+      sessionId: String(execOpts?.sessionId || ""),
+      runId: String(execOpts?.runId || ""),
+      workspaceId: cleanWs,
+      parentNodeId: String(execOpts?.parentNodeId || ""),
+      round: Number(execOpts?.round || 0),
+      singleCallApproved: Boolean(execOpts?.singleCallApproved),
+      racReanchor: Boolean(execOpts?.racReanchor),
+      inheritable: execOpts?.inheritable,
+      originKind: execOpts?.originKind,
+      allowCrossConnectorReads: execOpts?.allowCrossConnectorReads,
+      allowSameConnectorReadsAfterUntrusted: execOpts?.allowSameConnectorReadsAfterUntrusted,
+    });
+    if (!racVerdict.allowed) {
+      if (!hasExternalRacState && racSessionKey) {
+        const blockedState = commitRacStepOutcome(currentRacState, {
+          toolName: qualifiedToolName,
+          rawToolName,
+          args,
+          connectorId: conn.id,
+          accessLevel,
+          builtIn: Boolean(conn.builtIn || conn.transport === "builtin"),
+          transport: conn.transport,
+          round: Number(execOpts?.round || 0),
+          ok: false,
+          blocked: true,
+          violationKind: racVerdict.violationKind,
+          reason: racVerdict.reason,
+        });
+        setSessionRacState(racSessionKey, blockedState);
+      }
+      throw Object.assign(
+        new Error(racVerdict.reason || `Tool "${rawToolName}" blocked by Workflow-Lineage Authorization Consistency (RAC).`),
+        {
+          racBlocked: true,
+          violationKind: racVerdict.violationKind,
+          ruleId: racVerdict.ruleId,
+        }
+      );
+    }
+
+    const commitRacAfterOutcome = okFlag => {
+      if (execOpts?.skipRacCommit) return;
+      if (hasExternalRacState && typeof execOpts?.onRacStateUpdate !== "function") return;
+      let baseState = currentRacState;
+      if (execOpts?.racReanchor) {
+        baseState = reanchorRacLineage(baseState, {
+          approvalId: String(execOpts?.approvalId || ""),
+          round: Number(execOpts?.round || 0),
+        });
+      }
+      const committed = commitRacStepOutcome(baseState, {
+        toolName: qualifiedToolName,
+        rawToolName,
+        args,
+        connectorId: conn.id,
+        accessLevel,
+        builtIn: Boolean(conn.builtIn || conn.transport === "builtin"),
+        transport: conn.transport,
+        round: Number(execOpts?.round || 0),
+        ok: okFlag,
+        singleCallGrant: Boolean(execOpts?.singleCallApproved && !execOpts?.racReanchor),
+        inheritable: execOpts?.inheritable,
+        originKind: execOpts?.originKind,
+      });
+      if (!hasExternalRacState && racSessionKey) {
+        setSessionRacState(racSessionKey, committed);
+      }
+      if (typeof execOpts?.onRacStateUpdate === "function") {
+        execOpts.onRacStateUpdate(committed);
+      }
+    };
+
     const faultCfg = normalizeFaultInjectionConfig(
       execOpts && execOpts.faultInjection ? execOpts.faultInjection : conn.faultInjection
     );
@@ -2561,6 +2691,7 @@ export function createMcpRegistry({
         if (!contract.ok) {
           throw new Error(`MCP schema contract error: ${contract.error}`);
         }
+        commitRacAfterOutcome(!result?.isError);
         if (!skipTelemetry) {
           recordToolTelemetry(conn.id, {
             timestamp: new Date().toISOString(),
@@ -3246,6 +3377,10 @@ export function createMcpRegistry({
     toggleConnector,
     removeConnector,
     executeTool,
+    getMcpLineageState,
+    getMcpLineageReport: sessionId => buildRacInspectionReport(getMcpLineageState(sessionId)),
+    resetMcpLineageState,
+    reanchorMcpLineageState,
     readResource,
     listAsyncTasks,
     cancelAsyncTask,

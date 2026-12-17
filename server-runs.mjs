@@ -55,6 +55,10 @@ import {
   renderFocusKnowledgeBlockMarkdown,
 } from './web/lib/focus-compression-core.mjs';
 import {
+  normalizeDtocState,
+  renderDtocCompactionManifest,
+} from './web/lib/dtoc-placeholders-core.mjs';
+import {
   normalizeContextPilotIndex,
 } from './web/lib/contextpilot-core.mjs';
 import { convertQuestionPlaceholdersToDollar } from './server-postgres.mjs';
@@ -138,6 +142,7 @@ export function createAgentRunStore({
       progent_policy_json TEXT NOT NULL DEFAULT '',
       recap_graph_json TEXT NOT NULL DEFAULT '',
       focus_state_json TEXT NOT NULL DEFAULT '',
+      dtoc_state_json TEXT NOT NULL DEFAULT '',
       context_pilot_json TEXT NOT NULL DEFAULT '',
       external_read_epoch TEXT NOT NULL DEFAULT '',
       queue_seq INTEGER NOT NULL DEFAULT 0,
@@ -261,6 +266,7 @@ export function createAgentRunStore({
     ['progent_policy_json', "TEXT NOT NULL DEFAULT ''"],
     ['recap_graph_json', "TEXT NOT NULL DEFAULT ''"],
     ['focus_state_json', "TEXT NOT NULL DEFAULT ''"],
+    ['dtoc_state_json', "TEXT NOT NULL DEFAULT ''"],
     ['context_pilot_json', "TEXT NOT NULL DEFAULT ''"],
     ['external_read_epoch', "TEXT NOT NULL DEFAULT ''"],
     ['queue_seq', 'INTEGER NOT NULL DEFAULT 0'],
@@ -647,6 +653,7 @@ export function createAgentRunStore({
       progentPolicy: safeParseJson(row.progent_policy_json, null),
       recapGraph: safeParseJson(row.recap_graph_json, null),
       focusState: safeParseJson(row.focus_state_json, null),
+      dtocState: safeParseJson(row.dtoc_state_json, null),
       contextIndex: safeParseJson(row.context_pilot_json, null),
       externalReadEpoch: row.external_read_epoch || '',
       lastEvidenceHash: lastEvidenceStep?.evidenceHash || LIBOS_GENESIS_EVIDENCE_HASH,
@@ -680,9 +687,9 @@ export function createAgentRunStore({
             run_id, job_id, thread_id, workspace_id, actor_user_id, kind, status, sandbox_mode,
             model_used, fallback_from, current_step, max_steps, slice_rounds, current_round,
             text, tool_calls_json, added_sources_json, pending_tool_json,
-            compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, recap_graph_json, focus_state_json, context_pilot_json, queue_seq, heartbeat_ms,
+            compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, recap_graph_json, focus_state_json, dtoc_state_json, context_pilot_json, queue_seq, heartbeat_ms,
             error, created_at, updated_at, updated_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(run_id) DO UPDATE SET
             job_id = excluded.job_id,
             status = excluded.status,
@@ -700,6 +707,7 @@ export function createAgentRunStore({
             progent_policy_json = excluded.progent_policy_json,
             recap_graph_json = excluded.recap_graph_json,
             focus_state_json = excluded.focus_state_json,
+            dtoc_state_json = excluded.dtoc_state_json,
             context_pilot_json = excluded.context_pilot_json,
             queue_seq = excluded.queue_seq,
             heartbeat_ms = excluded.heartbeat_ms,
@@ -732,6 +740,7 @@ export function createAgentRunStore({
           typeof row.progent_policy_json === 'string' ? row.progent_policy_json : JSON.stringify(row.progent_policy_json || ''),
           typeof row.recap_graph_json === 'string' ? row.recap_graph_json : JSON.stringify(row.recap_graph_json || ''),
           typeof row.focus_state_json === 'string' ? row.focus_state_json : JSON.stringify(row.focus_state_json || ''),
+          typeof row.dtoc_state_json === 'string' ? row.dtoc_state_json : JSON.stringify(row.dtoc_state_json || ''),
           typeof row.context_pilot_json === 'string' ? row.context_pilot_json : JSON.stringify(row.context_pilot_json || ''),
           Number(row.queue_seq || 0),
           Number(row.heartbeat_ms || 0),
@@ -909,6 +918,7 @@ export function createAgentRunStore({
     progentJson = '',
     recapGraphJson = '',
     focusStateJson = '',
+    dtocStateJson = '',
     contextPilotJson = '',
     assignedQueueSeq,
     nowMs,
@@ -932,6 +942,7 @@ export function createAgentRunStore({
     progentJson,
     recapGraphJson,
     focusStateJson,
+    dtocStateJson,
     contextPilotJson,
     assignedQueueSeq,
     nowMs,
@@ -946,14 +957,15 @@ export function createAgentRunStore({
         run_id, job_id, thread_id, workspace_id, actor_user_id, kind, status, sandbox_mode,
         model_used, fallback_from, current_step, max_steps, slice_rounds, current_round,
         text, tool_calls_json, added_sources_json, pending_tool_json,
-        compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, recap_graph_json, focus_state_json, context_pilot_json, queue_seq, heartbeat_ms,
+        compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, recap_graph_json, focus_state_json, dtoc_state_json, context_pilot_json, queue_seq, heartbeat_ms,
         error, created_at, updated_at, updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
       ON CONFLICT(run_id) DO UPDATE SET
         status = excluded.status,
         progent_policy_json = excluded.progent_policy_json,
         recap_graph_json = excluded.recap_graph_json,
         focus_state_json = excluded.focus_state_json,
+        dtoc_state_json = excluded.dtoc_state_json,
         context_pilot_json = excluded.context_pilot_json,
         heartbeat_ms = excluded.heartbeat_ms,
         updated_at = excluded.updated_at,
@@ -981,6 +993,7 @@ export function createAgentRunStore({
     progentPolicy = null,
     recapGraph = null,
     focusState = null,
+    dtocState = null,
     contextIndex = null,
   } = {}) => {
     pruneOldRuns();
@@ -1008,6 +1021,10 @@ export function createAgentRunStore({
       ? normalizeFocusState(focusState)
       : (checkpoint?.focusState ? normalizeFocusState(checkpoint.focusState) : null);
     const focusStateJson = effectiveFocus ? JSON.stringify(effectiveFocus) : '';
+    const effectiveDtoc = dtocState && typeof dtocState === 'object'
+      ? normalizeDtocState(dtocState)
+      : (checkpoint?.dtocState ? normalizeDtocState(checkpoint.dtocState) : null);
+    const dtocStateJson = effectiveDtoc ? JSON.stringify(effectiveDtoc) : '';
     const effectiveContextPilot = contextIndex && typeof contextIndex === 'object'
       ? normalizeContextPilotIndex(contextIndex)
       : (checkpoint?.contextIndex ? normalizeContextPilotIndex(checkpoint.contextIndex) : null);
@@ -1032,6 +1049,7 @@ export function createAgentRunStore({
       progentJson,
       recapGraphJson,
       focusStateJson,
+      dtocStateJson,
       contextPilotJson,
       assignedQueueSeq,
       nowMs,
@@ -1042,14 +1060,15 @@ export function createAgentRunStore({
         run_id, job_id, thread_id, workspace_id, actor_user_id, kind, status, sandbox_mode,
         model_used, fallback_from, current_step, max_steps, slice_rounds, current_round,
         text, tool_calls_json, added_sources_json, pending_tool_json,
-        compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, recap_graph_json, focus_state_json, context_pilot_json, queue_seq, heartbeat_ms,
+        compaction_summary, checkpoint_json, queued_payload_json, progent_policy_json, recap_graph_json, focus_state_json, dtoc_state_json, context_pilot_json, queue_seq, heartbeat_ms,
         error, created_at, updated_at, updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', '[]', '[]', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
       ON CONFLICT(run_id) DO UPDATE SET
         status = excluded.status,
         progent_policy_json = excluded.progent_policy_json,
         recap_graph_json = excluded.recap_graph_json,
         focus_state_json = excluded.focus_state_json,
+        dtoc_state_json = excluded.dtoc_state_json,
         context_pilot_json = excluded.context_pilot_json,
         heartbeat_ms = excluded.heartbeat_ms,
         updated_at = excluded.updated_at,
@@ -1101,6 +1120,10 @@ export function createAgentRunStore({
       ? normalizeFocusState(opts.focusState)
       : (opts.checkpoint?.focusState ? normalizeFocusState(opts.checkpoint.focusState) : null);
     const focusStateJson = effectiveFocus ? JSON.stringify(effectiveFocus) : '';
+    const effectiveDtoc = opts.dtocState && typeof opts.dtocState === 'object'
+      ? normalizeDtocState(opts.dtocState)
+      : (opts.checkpoint?.dtocState ? normalizeDtocState(opts.checkpoint.dtocState) : null);
+    const dtocStateJson = effectiveDtoc ? JSON.stringify(effectiveDtoc) : '';
     const effectiveContextPilot = opts.contextIndex && typeof opts.contextIndex === 'object'
       ? normalizeContextPilotIndex(opts.contextIndex)
       : (opts.checkpoint?.contextIndex ? normalizeContextPilotIndex(opts.checkpoint.contextIndex) : null);
@@ -1125,6 +1148,7 @@ export function createAgentRunStore({
       progentJson,
       recapGraphJson,
       focusStateJson,
+      dtocStateJson,
       contextPilotJson,
       assignedQueueSeq,
       nowMs,
@@ -1519,6 +1543,12 @@ export function createAgentRunStore({
     const focusStateJson = resolvedFocusSource !== undefined
       ? (resolvedFocusSource ? JSON.stringify(normalizeFocusState(resolvedFocusSource)) : '')
       : (typeof row.focus_state_json === 'string' ? row.focus_state_json : JSON.stringify(row.focus_state_json || ''));
+    const resolvedDtocSource = patch.dtocState !== undefined
+      ? patch.dtocState
+      : (patch.checkpoint?.dtocState || undefined);
+    const dtocStateJson = resolvedDtocSource !== undefined
+      ? (resolvedDtocSource ? JSON.stringify(normalizeDtocState(resolvedDtocSource)) : '')
+      : (typeof row.dtoc_state_json === 'string' ? row.dtoc_state_json : JSON.stringify(row.dtoc_state_json || ''));
     const resolvedContextPilotSource = patch.contextIndex !== undefined
       ? patch.contextIndex
       : (patch.checkpoint?.contextIndex || undefined);
@@ -1545,6 +1575,7 @@ export function createAgentRunStore({
         progentPolicyJson,
         recapGraphJson,
         focusStateJson,
+        dtocStateJson,
         contextPilotJson,
         heartbeatMs,
         error,
@@ -1557,7 +1588,7 @@ export function createAgentRunStore({
   const UPDATE_RUN_SQL = `UPDATE agent_runs
     SET status = ?, model_used = ?, fallback_from = ?, current_round = ?, text = ?, tool_calls_json = ?,
         added_sources_json = ?, pending_tool_json = ?, compaction_summary = ?, checkpoint_json = ?,
-        queued_payload_json = ?, progent_policy_json = ?, recap_graph_json = ?, focus_state_json = ?, context_pilot_json = ?, heartbeat_ms = ?, error = ?, updated_at = ?, updated_at_ms = ?
+        queued_payload_json = ?, progent_policy_json = ?, recap_graph_json = ?, focus_state_json = ?, dtoc_state_json = ?, context_pilot_json = ?, heartbeat_ms = ?, error = ?, updated_at = ?, updated_at_ms = ?
     WHERE run_id = ?`;
 
   const updateRunState = (runId, nextState, patch = {}) => {
@@ -2343,9 +2374,10 @@ export function createAgentRunStore({
     };
   };
 
-  const sliceArtifactRow = (row, full, { offsetChars = 0, maxChars = 12_000 } = {}) => {
+  const sliceArtifactRow = (row, full, { offsetChars = 0, maxChars = 12_000, allowLargeSlice = false } = {}) => {
     const start = Math.max(0, Number(offsetChars) || 0);
-    const limit = Math.max(256, Math.min(32_000, Number(maxChars) || 12_000));
+    const capLimit = allowLargeSlice ? 256_000 : 32_000;
+    const limit = Math.max(256, Math.min(capLimit, Number(maxChars) || 12_000));
     const slice = full.slice(start, start + limit);
     const nextOffsetChars = start + slice.length;
     const confidentiality = normalizeConfidentiality(row.confidentiality, 'internal');
@@ -2372,7 +2404,7 @@ export function createAgentRunStore({
     };
   };
 
-  const getArtifact = (artifactId, { runId = '', offsetChars = 0, maxChars = 12_000 } = {}) => {
+  const getArtifact = (artifactId, { runId = '', offsetChars = 0, maxChars = 12_000, allowLargeSlice = false } = {}) => {
     const id = String(artifactId || '').trim();
     if (!isValidRunArtifactId(id)) {
       return { ok: false, error: 'Invalid artifactId format.' };
@@ -2390,20 +2422,20 @@ export function createAgentRunStore({
     if (!row) {
       return { ok: false, error: `Artifact "${id}" not found.` };
     }
-    return sliceArtifactRow(row, String(row.content || ''), { offsetChars, maxChars });
+    return sliceArtifactRow(row, String(row.content || ''), { offsetChars, maxChars, allowLargeSlice });
   };
 
-  const getArtifactAsync = async (artifactId, { runId = '', offsetChars = 0, maxChars = 12_000 } = {}) => {
+  const getArtifactAsync = async (artifactId, { runId = '', offsetChars = 0, maxChars = 12_000, allowLargeSlice = false } = {}) => {
     const id = String(artifactId || '').trim();
     if (!isValidRunArtifactId(id)) {
       return { ok: false, error: 'Invalid artifactId format.' };
     }
     if (!hasPg && !shouldUseRemoteObjectStore()) {
-      return getArtifact(id, { runId, offsetChars, maxChars });
+      return getArtifact(id, { runId, offsetChars, maxChars, allowLargeSlice });
     }
     await ensureOutboxDrainedForAsync({ retryFailed: true });
     if (hasPendingOutboxForEntity(`art:${id}`)) {
-      const localArt = getArtifact(id, { runId, offsetChars, maxChars });
+      const localArt = getArtifact(id, { runId, offsetChars, maxChars, allowLargeSlice });
       if (localArt?.ok) return localArt;
     }
     let row = null;
@@ -2434,7 +2466,7 @@ export function createAgentRunStore({
     }
     if (!row) {
       if (hasPendingOutboxForEntity(`art:${id}`)) {
-        return getArtifact(id, { runId, offsetChars, maxChars });
+        return getArtifact(id, { runId, offsetChars, maxChars, allowLargeSlice });
       }
       return { ok: false, error: `Artifact "${id}" not found.` };
     }
@@ -2448,10 +2480,10 @@ export function createAgentRunStore({
       }
     }
     if (!full && hasPendingOutboxForEntity(`art:${id}`)) {
-      const localArt = getArtifact(id, { runId, offsetChars, maxChars });
+      const localArt = getArtifact(id, { runId, offsetChars, maxChars, allowLargeSlice });
       if (localArt?.ok) return localArt;
     }
-    return sliceArtifactRow(row, full, { offsetChars, maxChars });
+    return sliceArtifactRow(row, full, { offsetChars, maxChars, allowLargeSlice });
   };
 
   const formatArtifactListRow = r => {
@@ -2772,6 +2804,43 @@ export function createAgentRunStore({
       source: run.focusState ? 'persisted' : (run.checkpoint?.focusState ? 'checkpoint' : 'empty'),
       focusState,
       knowledgeMarkdown: renderFocusKnowledgeBlockMarkdown(focusState.knowledgeBlocks, focusState.activePhase),
+    };
+  };
+
+  const getRunDtocPlaceholders = (runId) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return null;
+    const run = getRun(id);
+    if (!run) return null;
+    const stored = run.dtocState || run.checkpoint?.dtocState || null;
+    const dtocState = normalizeDtocState(stored);
+    return {
+      ok: true,
+      runId: id,
+      workspaceId: run.workspaceId || 'default',
+      source: run.dtocState ? 'persisted' : (run.checkpoint?.dtocState ? 'checkpoint' : 'empty'),
+      dtocState,
+      stats: dtocState.stats,
+      manifestMarkdown: renderDtocCompactionManifest(dtocState),
+    };
+  };
+
+  const getRunDtocPlaceholdersAsync = async (runId) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return null;
+    if (!hasPg) return getRunDtocPlaceholders(id);
+    const run = await getRunAsync(id);
+    if (!run) return null;
+    const stored = run.dtocState || run.checkpoint?.dtocState || null;
+    const dtocState = normalizeDtocState(stored);
+    return {
+      ok: true,
+      runId: id,
+      workspaceId: run.workspaceId || 'default',
+      source: run.dtocState ? 'persisted' : (run.checkpoint?.dtocState ? 'checkpoint' : 'empty'),
+      dtocState,
+      stats: dtocState.stats,
+      manifestMarkdown: renderDtocCompactionManifest(dtocState),
     };
   };
 
@@ -3481,6 +3550,8 @@ export function createAgentRunStore({
     getRunContextGraphAsync,
     getRunFocusMemory,
     getRunFocusMemoryAsync,
+    getRunDtocPlaceholders,
+    getRunDtocPlaceholdersAsync,
     getRunContextPilot,
     getRunContextPilotAsync,
     recordArtifactProvenance,

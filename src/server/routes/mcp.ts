@@ -861,7 +861,7 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
     if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
     const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
-    const { serverId, toolName, args = {} } = req.body || {};
+    const { serverId, toolName, args = {}, sessionId = '', runId = '', racReanchor = false } = req.body || {};
     if (!serverId || !toolName) {
       return res.status(400).json({ error: 'serverId and toolName are required.' });
     }
@@ -880,7 +880,11 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
       if (dlp.blocked) {
         return res.status(403).json({ error: dlp.blockReason, dlpBlocked: true });
       }
-      const rawRes = await wsMcp.executeTool(serverId, toolName, cleanArgs);
+      const rawRes = await wsMcp.executeTool(serverId, toolName, cleanArgs, {
+        ...(sessionId ? { sessionId: String(sessionId).slice(0, 80) } : {}),
+        ...(runId ? { runId: String(runId).slice(0, 80) } : {}),
+        ...(racReanchor === true ? { racReanchor: true } : {}),
+      });
       const cited = formatMcpToolResultAsCitation(conn?.name || serverId, toolName, rawRes, []);
       const scan = conn?.builtIn
         ? { wrappedText: cited.textSummary, flagged: false, risk: 'none', reasons: [] }
@@ -898,6 +902,14 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
         security: { flagged: scan.flagged, risk: scan.risk, reasons: scan.reasons },
       });
     } catch (err: any) {
+      if (err?.racBlocked) {
+        return res.status(403).json({
+          error: String(err?.message || 'Blocked by RAC workflow-lineage guard.'),
+          racBlocked: true,
+          violationKind: err.violationKind || '',
+          ruleId: err.ruleId || '',
+        });
+      }
       return res.status(400).json({ error: String(err?.message || 'MCP execution failed') });
     }
   });

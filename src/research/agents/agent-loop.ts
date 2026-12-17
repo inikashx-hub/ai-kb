@@ -27,6 +27,7 @@ import {
 } from '../data/persistent-thunk.js';
 import { normalizeRunIfcState } from '../security/fides-ifc.js';
 import { normalizeProgentPolicy } from '../security/progent-policy.js';
+import { normalizeRacState } from '../security/rac-lineage.js';
 import {
   buildOrUpdateContextGraph,
   normalizeContextGraph,
@@ -46,26 +47,35 @@ import {
   DEFAULT_COMPACTION_RECENT_TURNS,
   DEFAULT_COMPACTION_TIMEOUT_MS,
   DEFAULT_COMPACTION_TURN_THRESHOLD,
+  DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES,
   DEFAULT_MAX_CONTEXT_INPUT_TOKENS,
   DEFAULT_OFFLOAD_THRESHOLD_BYTES,
   DEFAULT_REPEAT_THRESHOLD,
   DEFAULT_REPEAT_WINDOW_ROUNDS,
   DEFAULT_WORKER_ALARM_DELAY_MS,
   DEFAULT_WORKER_SLICE_ROUNDS,
+  DTOC_TOOL_NAME,
   FREE_COMPACTION_MODELS,
   READ_RUN_ARTIFACT_DECLARATION,
+  RESTORE_TOOL_OUTPUT_DECLARATION,
   applyRollingCompaction,
   buildDeterministicFallbackSummary,
   buildRollingSummaryPrompt,
   buildToolCallSignature,
+  captureFoldedToolOutputsAsPlaceholders,
   compactLoopContents,
+  compressToolOutputsToPlaceholders,
   createRepeatCallDetector,
   estimateLoopContentsBytes,
   estimateTextTokens,
   estimateTurnTokens,
   evaluateRepeatToolCalls,
+  isDtocTool,
+  normalizeDtocState,
   normalizeRepeatHistory,
   offloadLargeToolOutputs,
+  renderDtocCompactionManifest,
+  resolveDtocRestoration,
   shouldCompactLoopHistory,
   stableJsonArgs,
   unwrapMessagesContainer,
@@ -80,26 +90,35 @@ export {
   DEFAULT_COMPACTION_RECENT_TURNS,
   DEFAULT_COMPACTION_TIMEOUT_MS,
   DEFAULT_COMPACTION_TURN_THRESHOLD,
+  DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES,
   DEFAULT_MAX_CONTEXT_INPUT_TOKENS,
   DEFAULT_OFFLOAD_THRESHOLD_BYTES,
   DEFAULT_REPEAT_THRESHOLD,
   DEFAULT_REPEAT_WINDOW_ROUNDS,
   DEFAULT_WORKER_ALARM_DELAY_MS,
   DEFAULT_WORKER_SLICE_ROUNDS,
+  DTOC_TOOL_NAME,
   FREE_COMPACTION_MODELS,
   READ_RUN_ARTIFACT_DECLARATION,
+  RESTORE_TOOL_OUTPUT_DECLARATION,
   applyRollingCompaction,
   buildDeterministicFallbackSummary,
   buildRollingSummaryPrompt,
   buildToolCallSignature,
+  captureFoldedToolOutputsAsPlaceholders,
   compactLoopContents,
+  compressToolOutputsToPlaceholders,
   createRepeatCallDetector,
   estimateLoopContentsBytes,
   estimateTextTokens,
   estimateTurnTokens,
   evaluateRepeatToolCalls,
+  isDtocTool,
+  normalizeDtocState,
   normalizeRepeatHistory,
   offloadLargeToolOutputs,
+  renderDtocCompactionManifest,
+  resolveDtocRestoration,
   shouldCompactLoopHistory,
   stableJsonArgs,
 };
@@ -439,10 +458,38 @@ async function runBoundedSummarize<T>(fn: () => Promise<T> | T, timeoutMs: numbe
   }
 }
 
+function appendDtocManifestToSummary(summaryStr = '', manifestMarkdown = ''): string {
+  const manifest = String(manifestMarkdown || '').trim();
+  const base = String(summaryStr || '').trim();
+  if (!manifest) return base;
+  if (base.includes('<dtoc-placeholders')) {
+    return base.replace(/<dtoc-placeholders\b[\s\S]*?<\/dtoc-placeholders>/i, manifest);
+  }
+  if (/<\/session-summary>/i.test(base)) {
+    return base.replace(/<\/session-summary>/i, `\n\n${manifest}\n</session-summary>`);
+  }
+  if (!base) {
+    return `<session-summary>\n${manifest}\n</session-summary>`;
+  }
+  return `<session-summary>\n${base}\n\n${manifest}\n</session-summary>`;
+}
+
+function replaceSummaryAnchorInTurns(turns: any[] = [], summaryText = ''): any[] {
+  if (!Array.isArray(turns) || !summaryText) return turns;
+  let replaced = false;
+  return turns.map((t: any) => {
+    if (!replaced && Array.isArray(t?.parts) && typeof t.parts[0]?.text === 'string' && t.parts[0].text.includes('<session-summary>')) {
+      replaced = true;
+      return { ...t, parts: [{ text: summaryText }] };
+    }
+    return t;
+  });
+}
+
 /**
  * Full two-stage pre-round / pre-checkpoint compactor:
- * Stage 1: Offload >8KB tool outputs into artifacts (`[[OFFLOAD:...]]`).
- * Stage 2: ReCAP persistent context graph selection + optional bounded rolling LLM summary.
+ * Stage 1: Replace >8KB tool outputs with reversible DTOC placeholders (`[[DTOC:...]]` + `[[OFFLOAD:...]]`).
+ * Stage 2: ReCAP persistent context graph selection + optional bounded rolling LLM summary + DTOC capture of folded turns.
  */
 export async function prepareCompactedLoopContext({
   contents = [],
@@ -467,22 +514,31 @@ export async function prepareCompactedLoopContext({
   compactionMode = 'auto',
   compactionTimeoutMs = 8000,
   maxTokens = DEFAULT_MAX_CONTEXT_INPUT_TOKENS,
+  dtocState = null,
+  dtocCompactMinBytes = DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES,
+  round = 0,
 }: any = {}) {
   const store = ropeStore || createRopeStore();
   const pool =
     thunkPool && typeof thunkPool.resolveSummary === 'function'
       ? thunkPool
       : createPersistentThunkPool({ onQuotaCharge });
+  let activeDtocState = normalizeDtocState(dtocState);
   const offloadRes = offloadLargeToolOutputs(contents, {
     thresholdBytes,
     runId,
     workspaceId,
     nextIdFn,
+    dtocState: activeDtocState,
+    round,
   });
-  let offloadDeduplicatedCount = 0;
+  activeDtocState = normalizeDtocState(offloadRes.dtocState);
+
+  let offloadDeduplicatedCount = Number(offloadRes.deduplicatedCount || 0);
   let offloadCreditsCharged = 0;
-  if (offloadRes.artifacts.length > 0 && typeof saveArtifactFn === 'function') {
-    for (const art of offloadRes.artifacts) {
+  const persistArtifactBatch = async (arts: any[] = []) => {
+    if (!arts.length || typeof saveArtifactFn !== 'function') return;
+    for (const art of arts) {
       const contentKey = `${String(workspaceId || 'default')}:${art.contentHash || art.artifactId}`;
       const offRes = await pool.resolveOffload({
         contentKey,
@@ -493,7 +549,8 @@ export async function prepareCompactedLoopContext({
       if (offRes.hit) offloadDeduplicatedCount += 1;
       else offloadCreditsCharged += Number(offRes.creditCharged || 0);
     }
-  }
+  };
+  await persistArtifactBatch(offloadRes.artifacts);
 
   let activeContents = offloadRes.contents;
   const { isWrapped, container, messages: offloadedMsgs } = unwrapMessagesContainer(activeContents);
@@ -523,6 +580,38 @@ export async function prepareCompactedLoopContext({
   let llmFallbackToRecap = false;
   let preservedErrorChainIds: string[] = [];
   let recapStats: any = null;
+  const dtocFoldedArtifacts: any[] = [];
+  let dtocCompactedPlaceholdersCount = 0;
+  let dtocManifest = '';
+
+  const applyDtocFoldCapture = async (foldedTurns: any[] = [], baseSummary = '', targetTurns: any[] = []) => {
+    if (!Array.isArray(foldedTurns) || !foldedTurns.length) {
+      return { summary: baseSummary, turns: targetTurns };
+    }
+    const foldedCap = captureFoldedToolOutputsAsPlaceholders({
+      foldedTurns,
+      allTurns: offloadedMsgs,
+      dtocState: activeDtocState,
+      workspaceId,
+      runId,
+      round,
+      minBytes: dtocCompactMinBytes,
+      nextIdFn,
+    });
+    activeDtocState = normalizeDtocState(foldedCap.dtocState);
+    if (foldedCap.artifacts.length > 0) {
+      await persistArtifactBatch(foldedCap.artifacts);
+      dtocFoldedArtifacts.push(...foldedCap.artifacts);
+    }
+    dtocCompactedPlaceholdersCount += foldedCap.placeholderIds.length;
+    if (foldedCap.manifestMarkdown) {
+      dtocManifest = foldedCap.manifestMarkdown;
+      const mergedSummary = appendDtocManifestToSummary(baseSummary, foldedCap.manifestMarkdown);
+      const mergedTurns = replaceSummaryAnchorInTurns(targetTurns, mergedSummary);
+      return { summary: mergedSummary, turns: mergedTurns };
+    }
+    return { summary: baseSummary, turns: targetTurns };
+  };
 
   const mode = String(compactionMode || 'auto').trim().toLowerCase();
   const check = shouldCompactLoopHistory(activeContents, { turnThreshold, byteThreshold });
@@ -617,13 +706,12 @@ export async function prepareCompactedLoopContext({
             ? llmAnchorText
             : `<session-summary>\n${llmAnchorText}\n</session-summary>`;
           finalSummary = normalizedLlm;
-          finalSelectedContents = recapSel.contents.map((t: any) => {
-            if (Array.isArray(t?.parts) && typeof t.parts[0]?.text === 'string' && t.parts[0].text.includes('<session-summary>')) {
-              return { ...t, parts: [{ text: normalizedLlm }] };
-            }
-            return t;
-          });
+          finalSelectedContents = replaceSummaryAnchorInTurns(recapSel.contents, normalizedLlm);
         }
+        const dtocApplied = await applyDtocFoldCapture(droppedTurns, finalSummary, finalSelectedContents);
+        finalSummary = dtocApplied.summary;
+        finalSelectedContents = dtocApplied.turns;
+
         activeContents = wrapMessagesContainer(finalSelectedContents, { isWrapped, container });
         activeSeq = createPersistentSequence(finalSelectedContents);
         activeRopeRoot = fromArrayToRope(store, finalSelectedContents);
@@ -693,10 +781,12 @@ export async function prepareCompactedLoopContext({
         preservedErrorChainIds = recapSel.preservedErrorChainIds;
         recapStats = recapSel.stats;
         if (recapSel.compacted) {
-          activeContents = wrapMessagesContainer(recapSel.contents, { isWrapped, container });
-          activeSeq = createPersistentSequence(recapSel.contents);
-          activeRopeRoot = fromArrayToRope(store, recapSel.contents);
-          activeSummary = recapSel.anchorSummary;
+          const droppedTurns = recapSel.droppedIndices.map((idx: number) => offloadedMsgs[idx]).filter(Boolean);
+          const dtocApplied = await applyDtocFoldCapture(droppedTurns, recapSel.anchorSummary, recapSel.contents);
+          activeContents = wrapMessagesContainer(dtocApplied.turns, { isWrapped, container });
+          activeSeq = createPersistentSequence(dtocApplied.turns);
+          activeRopeRoot = fromArrayToRope(store, dtocApplied.turns);
+          activeSummary = dtocApplied.summary;
           compacted = true;
           foldedTurnCount = recapSel.droppedIndices.length;
         }
@@ -710,12 +800,23 @@ export async function prepareCompactedLoopContext({
           ropeStore: store,
           ropeRootHash: activeRopeRoot,
         });
-        activeContents = rolled.contents;
-        activeSummary = rolled.compactionSummary;
-        compacted = rolled.compacted;
-        foldedTurnCount = rolled.foldedTurnCount;
-        activeRopeRoot = rolled.ropeRootHash;
-        if (rolled.contentsSeq) activeSeq = rolled.contentsSeq;
+        if (rolled.compacted) {
+          const { messages: rolledMsgs } = unwrapMessagesContainer(rolled.contents);
+          const dtocApplied = await applyDtocFoldCapture(middleTurns, rolled.compactionSummary, rolledMsgs);
+          activeContents = wrapMessagesContainer(dtocApplied.turns, { isWrapped, container });
+          activeSummary = dtocApplied.summary;
+          compacted = true;
+          foldedTurnCount = rolled.foldedTurnCount;
+          activeSeq = createPersistentSequence(dtocApplied.turns);
+          activeRopeRoot = fromArrayToRope(store, dtocApplied.turns);
+        } else {
+          activeContents = rolled.contents;
+          activeSummary = rolled.compactionSummary;
+          compacted = rolled.compacted;
+          foldedTurnCount = rolled.foldedTurnCount;
+          activeRopeRoot = rolled.ropeRootHash;
+          if (rolled.contentsSeq) activeSeq = rolled.contentsSeq;
+        }
         if (!compactorModel) compactorModel = 'recap-context-graph';
       }
     }
@@ -727,6 +828,10 @@ export async function prepareCompactedLoopContext({
     transientStats: activeSeq.getStats(),
     compactionSummary: activeSummary,
     offloadedArtifacts: offloadRes.artifacts,
+    dtocFoldedArtifacts,
+    dtocState: activeDtocState,
+    dtocCompactedPlaceholdersCount,
+    dtocManifest,
     offloadedCount: offloadRes.offloadedCount,
     offloadDeduplicatedCount,
     savedBytes: offloadRes.savedBytes,
@@ -784,6 +889,7 @@ export function hydrateCheckpointLoopContents(checkpoint: any = {}, store: any =
     hashropeStats: cp.hashropeStats || res.stats,
     recapGraph: cp.recapGraph ? normalizeContextGraph(cp.recapGraph, cp.runId || '') : null,
     focusState: cp.focusState ? normalizeFocusState(cp.focusState) : null,
+    dtocState: cp.dtocState ? normalizeDtocState(cp.dtocState) : null,
     contextIndex: cp.contextIndex ? normalizeContextPilotIndex(cp.contextIndex) : null,
     capabilityVars:
       cp.capabilityVars && typeof cp.capabilityVars === 'object' && !Array.isArray(cp.capabilityVars)
@@ -795,6 +901,14 @@ export function hydrateCheckpointLoopContents(checkpoint: any = {}, store: any =
         : {},
     ifcState: cp.ifcState ? normalizeRunIfcState(cp.ifcState) : normalizeRunIfcState(null),
     progentPolicy: cp.progentPolicy ? normalizeProgentPolicy(cp.progentPolicy) : null,
+    racState: cp.racState
+      ? normalizeRacState(cp.racState, {
+          runId: cp.runId || '',
+          sessionId: cp.threadId || '',
+          workspaceId: cp.workspaceId || 'default',
+          isAutonomous: Boolean(cp.isAutonomous),
+        })
+      : null,
   };
 }
 
@@ -826,6 +940,7 @@ export function buildLoopCheckpoint({
   ptcState = null,
   ifcState = null,
   progentPolicy = null,
+  racState = null,
   toolCalls = [],
   traceSteps = [],
   addedSources = [],
@@ -847,6 +962,7 @@ export function buildLoopCheckpoint({
   transientStats = null,
   recapGraph = null,
   focusState = null,
+  dtocState = null,
   contextIndex = null,
   checkpointElision = null,
 }: any = {}) {
@@ -872,6 +988,7 @@ export function buildLoopCheckpoint({
   const stats = hashropeStats || computeRopeStats(store, activeRoot, { mode: 'dual_write' });
   const normalizedRecap = recapGraph ? normalizeContextGraph(recapGraph, runId) : null;
   const normalizedFocus = focusState ? normalizeFocusState(focusState) : null;
+  const normalizedDtoc = dtocState ? normalizeDtocState(dtocState) : null;
   const normalizedCtxIndex = contextIndex ? normalizeContextPilotIndex(contextIndex) : null;
 
   return {
@@ -898,6 +1015,7 @@ export function buildLoopCheckpoint({
     hashropeStats: stats,
     ...(normalizedRecap ? { recapGraph: normalizedRecap } : {}),
     ...(normalizedFocus ? { focusState: normalizedFocus } : {}),
+    ...(normalizedDtoc && normalizedDtoc.order.length > 0 ? { dtocState: normalizedDtoc } : {}),
     ...(normalizedCtxIndex ? { contextIndex: normalizedCtxIndex } : {}),
     ...(transientStats ? { transientStats: { ...transientStats } } : {}),
     compactionSummary: String(compactionSummary || '').slice(0, 8000),
@@ -918,6 +1036,7 @@ export function buildLoopCheckpoint({
       : {}),
     ...(ifcState ? { ifcState: normalizeRunIfcState(ifcState) } : {}),
     ...(progentPolicy ? { progentPolicy: normalizeProgentPolicy(progentPolicy) } : {}),
+    ...(racState ? { racState: normalizeRacState(racState, { runId, sessionId: threadId, workspaceId, isAutonomous }) } : {}),
     toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(0, 48).map((t: any) => ({ ...t })) : [],
     traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(0, 60).map((s: any) => ({ ...s })) : [],
     addedSources: Array.isArray(addedSources) ? addedSources.slice(0, 32).map((s: any) => ({ ...s })) : [],

@@ -148,11 +148,15 @@ import {
   COMPACTION_FALLBACK_MODEL,
   DECLASSIFY_RUN_ARTIFACT_DECLARATION,
   READ_RUN_ARTIFACT_DECLARATION,
+  RESTORE_TOOL_OUTPUT_DECLARATION,
   assembleTokenBudgetedMessages,
   buildLoopCheckpoint,
   createRepeatCallDetector,
   hydrateCheckpointLoopContents,
+  normalizeDtocState,
   planWorkerSliceExecution,
+  renderDtocCompactionManifest,
+  resolveDtocRestoration,
 } from "../../web/lib/agent-loop-core.mjs";
 import {
   buildApprovalNotificationPayload,
@@ -260,6 +264,14 @@ import {
 import {
   evaluateDeterministicFinancialGuardrail,
 } from "../../web/lib/financial-policy-core.mjs";
+import {
+  buildRacInspectionReport,
+  commitRacStepOutcome,
+  createInitialRacState,
+  evaluateRacStepAuthorization,
+  normalizeRacState,
+  reanchorRacLineage,
+} from "../../web/lib/rac-lineage-core.mjs";
 import {
   LIBOS_GENESIS_EVIDENCE_HASH,
   classifyWorkspaceArtifactKind,
@@ -1316,6 +1328,7 @@ export class WorkspaceDO {
     this.reapDrainInFlight = null;
     this.reapDrainRequested = null;
     this.runEventListeners = new Map();
+    this.mcpRacSessionStates = new Map();
     this.queueSeqCounter = 0;
     this.cooldownTracker = createCooldownTracker({
       persistFn: (state) => this.setRuntimeKv("gemini_cooldowns", state),
@@ -1612,7 +1625,9 @@ export class WorkspaceDO {
         progent_policy_json TEXT NOT NULL DEFAULT '',
         recap_graph_json TEXT NOT NULL DEFAULT '',
         focus_state_json TEXT NOT NULL DEFAULT '',
+        dtoc_state_json TEXT NOT NULL DEFAULT '',
         context_pilot_json TEXT NOT NULL DEFAULT '',
+        rac_state_json TEXT NOT NULL DEFAULT '',
         error TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -1842,7 +1857,9 @@ export class WorkspaceDO {
       ["progent_policy_json", "TEXT NOT NULL DEFAULT ''"],
       ["recap_graph_json", "TEXT NOT NULL DEFAULT ''"],
       ["focus_state_json", "TEXT NOT NULL DEFAULT ''"],
+      ["dtoc_state_json", "TEXT NOT NULL DEFAULT ''"],
       ["context_pilot_json", "TEXT NOT NULL DEFAULT ''"],
+      ["rac_state_json", "TEXT NOT NULL DEFAULT ''"],
       ["tainted_reasons_json", "TEXT NOT NULL DEFAULT '[]'"],
     ]) {
       safeAddColumn("agent_runs", runCols, colName, colDef);
@@ -6699,7 +6716,9 @@ export class WorkspaceDO {
           ifcState: slice.ifcState || null,
           recapGraph: slice.recapGraph || null,
           focusState: slice.focusState || null,
+          dtocState: slice.dtocState || null,
           contextIndex: slice.contextIndex || null,
+          racState: slice.racState || null,
           runId: sRow.run_id,
           signal: ctrl.signal,
           workspaceTokens: sliceTokens,
@@ -7738,7 +7757,7 @@ export class WorkspaceDO {
     };
   }
 
-  getRunArtifact(artifactId, { runId = "", offsetChars = 0, maxChars = 8000 } = {}) {
+  getRunArtifact(artifactId, { runId = "", offsetChars = 0, maxChars = 8000, allowLargeSlice = false } = {}) {
     const cleanId = String(artifactId || "").trim();
     if (!cleanId) return { ok: false, error: "artifactId is required" };
     let rows = runId
@@ -7753,7 +7772,8 @@ export class WorkspaceDO {
     const r = rows[0];
     const full = String(r.content || "");
     const offset = Math.max(0, Math.round(Number(offsetChars) || 0));
-    const cap = Math.max(500, Math.min(20_000, Math.round(Number(maxChars) || 8000)));
+    const capLimit = allowLargeSlice ? 256_000 : 20_000;
+    const cap = Math.max(500, Math.min(capLimit, Math.round(Number(maxChars) || 8000)));
     const slice = full.slice(offset, offset + cap);
     const confidentiality = normalizeConfidentiality(r.confidentiality, "internal");
     const integrity = normalizeIntegrity(r.integrity, "trusted_internal");
@@ -7879,9 +7899,10 @@ export class WorkspaceDO {
     queuedPayload = null,
     progentPolicy = null,
     contextIndex = null,
+    racState = null,
   }) {
     const runId = `run-${jobId}`;
-    const existing = this.sql.exec("SELECT run_id, progent_policy_json, context_pilot_json FROM agent_runs WHERE run_id = ?", runId).toArray();
+    const existing = this.sql.exec("SELECT run_id, progent_policy_json, context_pilot_json, rac_state_json FROM agent_runs WHERE run_id = ?", runId).toArray();
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const normStatus = ["queued", "running", "paused_resumable"].includes(status) ? status : "running";
@@ -7894,16 +7915,19 @@ export class WorkspaceDO {
     const cpJson = contextIndex && typeof contextIndex === "object"
       ? JSON.stringify(normalizeContextPilotIndex(contextIndex))
       : "";
+    const racJson = racState && typeof racState === "object"
+      ? JSON.stringify(normalizeRacState(racState, { runId, sessionId: String(threadId || "") }))
+      : "";
     if (!existing.length) {
       this.sql.exec(
         `INSERT INTO agent_runs (
           run_id, job_id, thread_id, workspace_id, kind, status, sandbox_mode, model_used,
-          current_step, max_steps, slice_rounds, current_round, paused_slice_json, progent_policy_json, context_pilot_json, error,
+          current_step, max_steps, slice_rounds, current_round, paused_slice_json, progent_policy_json, context_pilot_json, rac_state_json, error,
           queue_seq, heartbeat_ms, partial_text, fallback_from, requested_thinking_level,
           effective_thinking_level, tool_calls_json, added_sources_json, pending_tool_json,
           compaction_summary, checkpoint_json, queued_payload_json, tainted_reasons_json,
           created_at, updated_at, updated_at_ms
-        ) VALUES (?, ?, ?, 'default', ?, ?, ?, ?, 0, ?, ?, 0, '', ?, ?, '', ?, ?, '', '', ?, ?, '[]', '[]', '', '', '', ?, '[]', ?, ?, ?)`,
+        ) VALUES (?, ?, ?, 'default', ?, ?, ?, ?, 0, ?, ?, 0, '', ?, ?, ?, '', ?, ?, '', '', ?, ?, '[]', '[]', '', '', '', ?, '[]', ?, ?, ?)`,
         runId,
         jobId,
         String(threadId || ""),
@@ -7915,6 +7939,7 @@ export class WorkspaceDO {
         clampSliceRounds(sliceRounds),
         ppJson,
         cpJson,
+        racJson,
         resolvedQueueSeq,
         hb,
         String(requestedLevel || "HIGH"),
@@ -7939,6 +7964,9 @@ export class WorkspaceDO {
       }
       if (cpJson && !existing[0].context_pilot_json) {
         this.sql.exec("UPDATE agent_runs SET context_pilot_json = ? WHERE run_id = ?", cpJson, runId);
+      }
+      if (racJson && !existing[0].rac_state_json) {
+        this.sql.exec("UPDATE agent_runs SET rac_state_json = ? WHERE run_id = ?", racJson, runId);
       }
     }
     return runId;
@@ -8049,7 +8077,9 @@ export class WorkspaceDO {
     progentPolicy = undefined,
     recapGraph = undefined,
     focusState = undefined,
+    dtocState = undefined,
     contextIndex = undefined,
+    racState = undefined,
     error = undefined,
   } = {}) {
     if (!runId) return null;
@@ -8078,18 +8108,30 @@ export class WorkspaceDO {
     const safeFocusStr = resolvedFocus !== undefined
       ? (resolvedFocus ? JSON.stringify(normalizeFocusState(resolvedFocus)) : "")
       : (cur.focus_state_json || "");
+    const resolvedDtoc = dtocState !== undefined
+      ? dtocState
+      : (checkpoint?.dtocState || undefined);
+    const safeDtocStr = resolvedDtoc !== undefined
+      ? (resolvedDtoc ? JSON.stringify(normalizeDtocState(resolvedDtoc)) : "")
+      : (cur.dtoc_state_json || "");
     const resolvedContextPilot = contextIndex !== undefined
       ? contextIndex
       : (checkpoint?.contextIndex || undefined);
     const safeContextPilotStr = resolvedContextPilot !== undefined
       ? (resolvedContextPilot ? JSON.stringify(normalizeContextPilotIndex(resolvedContextPilot)) : "")
       : (cur.context_pilot_json || "");
+    const resolvedRac = racState !== undefined
+      ? racState
+      : (checkpoint?.racState || undefined);
+    const safeRacStr = resolvedRac !== undefined
+      ? (resolvedRac ? JSON.stringify(normalizeRacState(resolvedRac, { runId })) : "")
+      : (cur.rac_state_json || "");
     this.sql.exec(
       `UPDATE agent_runs SET
         status = ?, model_used = ?, fallback_from = ?, effective_thinking_level = ?,
         current_round = ?, paused_slice_json = ?, partial_text = ?, tool_calls_json = ?,
         added_sources_json = ?, pending_tool_json = ?, compaction_summary = ?, checkpoint_json = ?,
-        progent_policy_json = ?, recap_graph_json = ?, focus_state_json = ?, context_pilot_json = ?, tainted_reasons_json = ?, heartbeat_ms = ?, error = ?, updated_at = ?, updated_at_ms = ?
+        progent_policy_json = ?, recap_graph_json = ?, focus_state_json = ?, dtoc_state_json = ?, context_pilot_json = ?, rac_state_json = ?, tainted_reasons_json = ?, heartbeat_ms = ?, error = ?, updated_at = ?, updated_at_ms = ?
        WHERE run_id = ?`,
       status,
       modelUsed !== undefined ? String(modelUsed || "") : cur.model_used,
@@ -8106,7 +8148,9 @@ export class WorkspaceDO {
       safeProgentStr,
       safeRecapStr,
       safeFocusStr,
+      safeDtocStr,
       safeContextPilotStr,
+      safeRacStr,
       taintedReasons !== undefined ? JSON.stringify(taintedReasons || []) : (cur.tainted_reasons_json || "[]"),
       nextHeartbeat,
       error !== undefined ? String(error || "").slice(0, 1200) : cur.error,
@@ -8224,14 +8268,18 @@ export class WorkspaceDO {
     let progentPolicy = null;
     let recapGraph = null;
     let focusState = null;
+    let dtocState = null;
     let contextIndex = null;
+    let racState = null;
     try { toolCalls = JSON.parse(r.tool_calls_json || "[]"); } catch {}
     try { addedSources = JSON.parse(r.added_sources_json || "[]"); } catch {}
     try { pendingToolAction = r.pending_tool_json ? JSON.parse(r.pending_tool_json) : null; } catch {}
     try { progentPolicy = r.progent_policy_json ? JSON.parse(r.progent_policy_json) : null; } catch {}
     try { recapGraph = r.recap_graph_json ? JSON.parse(r.recap_graph_json) : null; } catch {}
     try { focusState = r.focus_state_json ? JSON.parse(r.focus_state_json) : null; } catch {}
+    try { dtocState = r.dtoc_state_json ? JSON.parse(r.dtoc_state_json) : null; } catch {}
     try { contextIndex = r.context_pilot_json ? JSON.parse(r.context_pilot_json) : null; } catch {}
+    try { racState = r.rac_state_json ? JSON.parse(r.rac_state_json) : null; } catch {}
     const out = {
       runId: r.run_id,
       jobId: r.job_id || "",
@@ -8254,7 +8302,9 @@ export class WorkspaceDO {
       progentPolicy,
       recapGraph,
       focusState,
+      dtocState,
       contextIndex,
+      racState,
       hasCheckpoint: Boolean(r.checkpoint_json || r.paused_slice_json),
       toolCalls,
       addedSources,
@@ -8357,6 +8407,31 @@ export class WorkspaceDO {
     };
   }
 
+  getDurableRunDtocPlaceholders(runId) {
+    const id = String(runId || "").trim();
+    if (!id) return null;
+    const rows = this.sql.exec("SELECT * FROM agent_runs WHERE run_id = ?", id).toArray();
+    if (!rows.length) return null;
+    const row = rows[0];
+    const run = this.serializeDurableRunRow(row, { includeSteps: false });
+    let cp = null;
+    try { cp = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null; } catch {}
+    if (!cp && row.paused_slice_json) {
+      try { cp = JSON.parse(row.paused_slice_json); } catch {}
+    }
+    const stored = run.dtocState || cp?.dtocState || null;
+    const dtocState = normalizeDtocState(stored);
+    return {
+      ok: true,
+      runId: id,
+      workspaceId: run.workspaceId || "default",
+      source: run.dtocState ? "persisted" : (cp?.dtocState ? "checkpoint" : "empty"),
+      dtocState,
+      stats: dtocState.stats,
+      manifestMarkdown: renderDtocCompactionManifest(dtocState),
+    };
+  }
+
   getDurableRunContextPilot(runId) {
     const id = String(runId || "").trim();
     if (!id) return null;
@@ -8378,6 +8453,30 @@ export class WorkspaceDO {
       source: run.contextIndex ? "persisted" : (cp?.contextIndex ? "checkpoint" : "empty"),
       contextIndex,
       stats: contextIndex.stats,
+    };
+  }
+
+  getDurableRunRacLineage(runId) {
+    const id = String(runId || "").trim();
+    if (!id) return null;
+    const rows = this.sql.exec("SELECT * FROM agent_runs WHERE run_id = ?", id).toArray();
+    if (!rows.length) return null;
+    const row = rows[0];
+    const run = this.serializeDurableRunRow(row, { includeSteps: false });
+    let cp = null;
+    try { cp = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null; } catch {}
+    if (!cp && row.paused_slice_json) {
+      try { cp = JSON.parse(row.paused_slice_json); } catch {}
+    }
+    const stored = run.racState || cp?.racState || null;
+    const report = buildRacInspectionReport(
+      stored || createInitialRacState({ runId: id, sessionId: run.threadId || "", workspaceId: run.workspaceId || "default" })
+    );
+    return {
+      ...report,
+      runId: id,
+      workspaceId: run.workspaceId || "default",
+      source: run.racState ? "persisted" : (cp?.racState ? "checkpoint" : "empty"),
     };
   }
 
@@ -10589,7 +10688,7 @@ export class WorkspaceDO {
     throw lastErr || new Error("Gemini generateContent failed");
   }
 
-  async settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText, meta, addedSources, taintedReasons = [] }) {
+  async settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText, meta, addedSources, taintedReasons = [], racState = undefined }) {
     const now = Date.now();
     const nowIso = new Date(now).toISOString();
     const isTainted = (Array.isArray(taintedReasons) && taintedReasons.length > 0) || Boolean(meta?.memoryTainted);
@@ -10622,6 +10721,7 @@ export class WorkspaceDO {
         addedSources,
         pausedSlice: "",
         pendingToolAction: null,
+        ...(racState !== undefined ? { racState } : {}),
       });
     }
 
@@ -11254,7 +11354,9 @@ export class WorkspaceDO {
       progentPolicy: state.progentPolicy || existingRun?.progentPolicy || null,
       recapGraph: state.recapGraph || existingRun?.recapGraph || null,
       focusState: state.focusState || existingRun?.focusState || null,
+      dtocState: state.dtocState || existingRun?.dtocState || null,
       contextIndex: state.contextIndex || existingRun?.contextIndex || null,
+      racState: state.racState || existingRun?.racState || null,
       citedSources: state.citedSources || null,
       recentCallSignatures: Array.isArray(state.recentCallSignatures) ? state.recentCallSignatures : [],
       domainPackId: state.domainPackId || "",
@@ -11276,7 +11378,7 @@ export class WorkspaceDO {
     return { ok: true, job: this.getJob(jobId) };
   }
 
-  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", compactionMode = "recap_hybrid", recapGraph = null, focusState = null, contextIndex = null, partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", routineId = "", enablePlanCache = true, filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], capabilityVars = {}, ifcState = null, progentPolicy = null, citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
+  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", compactionMode = "recap_hybrid", recapGraph = null, focusState = null, dtocState = null, contextIndex = null, racState = null, partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", routineId = "", enablePlanCache = true, filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], capabilityVars = {}, ifcState = null, progentPolicy = null, citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
     const activePack = this.getActiveDomainPack(domainPackId || "");
     const activeRunId = runId || this.ensureDurableRunForJob({ jobId, threadId, kind, sandboxMode, primaryModel, maxSteps: maxRounds, progentPolicy });
     const existingWorkerRun = this.getDurableRun(activeRunId, { includeSteps: false });
@@ -11315,7 +11417,7 @@ export class WorkspaceDO {
     let lastUsedMcpTool = usedMcpTools.length ? usedMcpTools[usedMcpTools.length - 1] : "";
     const kbToolSet = new Set(KB_TOOL_NAMES);
     const allToolDeclarations = enableTools !== false && threadRole !== "side"
-      ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION, DECLASSIFY_RUN_ARTIFACT_DECLARATION, PROGENT_NARROW_POLICY_DECLARATION, REMEM_TIMELINE_TOOL_DECLARATION]
+      ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION, RESTORE_TOOL_OUTPUT_DECLARATION, DECLASSIFY_RUN_ARTIFACT_DECLARATION, PROGENT_NARROW_POLICY_DECLARATION, REMEM_TIMELINE_TOOL_DECLARATION]
       : [...scopedTools.allDeclarations];
     const records = Array.isArray(toolCalls) ? [...toolCalls] : [];
     const traceSeq = createTransientSequence(
@@ -11347,7 +11449,22 @@ export class WorkspaceDO {
     let latestCompactionSummary = String(compactionSummary || "");
     let latestRecapGraph = recapGraph || existingWorkerRun?.recapGraph || null;
     let latestFocusState = focusState || existingWorkerRun?.focusState || null;
+    let latestDtocState = normalizeDtocState(dtocState || existingWorkerRun?.dtocState || null);
     let latestContextIndex = normalizeContextPilotIndex(contextIndex || existingWorkerRun?.contextIndex || null);
+    let hydratedRacState = normalizeRacState(racState || existingWorkerRun?.racState || null, {
+      runId: activeRunId,
+      sessionId: String(threadId || ""),
+      workspaceId: "default",
+      isAutonomous,
+    });
+    if (forceDecision?.approved && forceDecision?.racReanchor) {
+      hydratedRacState = reanchorRacLineage(hydratedRacState, {
+        approvalId: String(forceDecision.approvalId || ""),
+        authorizedBy: "human_hitl",
+        reason: "Interactive Action Card human root re-anchor",
+        round: Number(round || 0),
+      });
+    }
     let gatheredText = String(partialText || "");
     const toolCtx = {
       jobId,
@@ -11361,14 +11478,48 @@ export class WorkspaceDO {
       allowedConnectors: scopedTools.scope,
       taintedReasons: turnTaintedReasons,
       capabilityVars: normalizeCapabilityVarMap(capabilityVars),
+      dtocState: latestDtocState,
       ifcState: hydratedRunIfc,
       progentPolicy: activeProgentPolicy,
+      racState: hydratedRacState,
       ephemeralArtifacts: new Map(),
       workspaceTokens: workspaceTokens && typeof workspaceTokens === "object" ? workspaceTokens : {},
       abortSignal: signal || null,
       citedSources: Array.isArray(citedSources) ? citedSources.map((s) => ({ ...s })) : [...sources],
     };
     let lastMeta = { model: primaryModel, fallbackFrom: "", thinkingLevel: requestedLevel };
+
+    const racCommitExecutedStep = (fc, {
+      entry = null,
+      argsUsed = null,
+      okFlag = true,
+      singleCallGrant = false,
+      tainted = false,
+      accessLevel = "",
+      builtIn = undefined,
+      connectorId = "",
+      transport = "",
+    } = {}) => {
+      if (!toolCtx?.racState || !fc?.name) return;
+      const isReadTool = kbToolSet.has(fc.name) || fc.name === "web_browse_extract" || (isWorkspaceTool(fc.name) && !isWorkspaceWriteTool(fc.name));
+      const resolvedAccess = accessLevel || (entry ? entry.accessLevel : (isReadTool ? "read" : "write"));
+      const resolvedConnId = connectorId || entry?.connectorRow?.id || (kbToolSet.has(fc.name) ? "builtin_kb" : "");
+      const resolvedTransport = transport || entry?.connectorRow?.transport || "";
+      const isBuiltIn = builtIn !== undefined ? Boolean(builtIn) : Boolean(kbToolSet.has(fc.name) || resolvedTransport === "builtin");
+      toolCtx.racState = commitRacStepOutcome(toolCtx.racState, {
+        toolName: fc.name,
+        rawToolName: entry?.tool?.name || fc.name,
+        args: argsUsed || fc.args || {},
+        connectorId: resolvedConnId,
+        accessLevel: resolvedAccess,
+        builtIn: isBuiltIn,
+        transport: resolvedTransport,
+        round: Number(toolCtx.currentRound || 0),
+        ok: Boolean(okFlag),
+        singleCallGrant: Boolean(singleCallGrant),
+        tainted: Boolean(tainted),
+      });
+    };
 
     const upsertToolRecord = (rec) => {
       const idx = records.findIndex((t) => t.id === rec.id);
@@ -12391,7 +12542,7 @@ export class WorkspaceDO {
       const responseParts = [...initialParts];
       for (let i = 0; i < callsList.length; i++) {
         const fc = callsList[i];
-        if (fc.name !== "read_run_artifact" && fc.name !== "declassify_run_artifact" && fc.name !== "narrow_run_policy" && fc.name !== "start_focus" && fc.name !== "complete_focus" && fc.name !== "checkpoint_focus" && fc.name !== "consolidate_phase" && fc.name !== "query_episodic_timeline" && !isToolAllowedByConnectors(fc.name, scopedTools.scope, mcpBundle)) {
+        if (fc.name !== "read_run_artifact" && fc.name !== "restore_tool_output" && fc.name !== "declassify_run_artifact" && fc.name !== "narrow_run_policy" && fc.name !== "start_focus" && fc.name !== "complete_focus" && fc.name !== "checkpoint_focus" && fc.name !== "consolidate_phase" && fc.name !== "query_episodic_timeline" && !isToolAllowedByConnectors(fc.name, scopedTools.scope, mcpBundle)) {
           const callId = fc.id || makeUid("tc");
           upsertToolRecord({
             id: callId,
@@ -12622,6 +12773,7 @@ export class WorkspaceDO {
         });
         const requiresIfcApprovalGate = Boolean(
           fc.name !== "read_run_artifact" &&
+          fc.name !== "restore_tool_output" &&
           fc.name !== "declassify_run_artifact" &&
           (preIfcCap.requiresEndorsement || preIfcCap.requiresDeclassification)
         );
@@ -12650,6 +12802,83 @@ export class WorkspaceDO {
             },
           });
           continue;
+        }
+        const skipRacForDeniedResume = Boolean(isFirstResumed && firstDecision && !firstDecision.approved);
+        if (!skipRacForDeniedResume && toolCtx?.racState) {
+          const racArgsForCheck = (isFirstResumed && firstDecision?.args && typeof firstDecision.args === "object")
+            ? firstDecision.args
+            : (fc.args || {});
+          const isReadOnlyBuiltin = kbToolSet.has(fc.name) || fc.name === "web_browse_extract" || (isWorkspaceTool(fc.name) && !isWorkspaceWriteTool(fc.name));
+          const racAccess = entry ? (entry.accessLevel || "read") : (isReadOnlyBuiltin ? "read" : capAccessLevel);
+          const racConnId = entry?.connectorRow?.id || (kbToolSet.has(fc.name) ? "builtin_kb" : "");
+          const racTransport = entry?.connectorRow?.transport || "";
+          const racBuiltIn = Boolean(kbToolSet.has(fc.name) || racTransport === "builtin");
+          const racVerdict = evaluateRacStepAuthorization(toolCtx.racState, {
+            toolName: fc.name,
+            rawToolName: entry?.tool?.name || fc.name,
+            args: racArgsForCheck,
+            connectorId: racConnId,
+            accessLevel: racAccess,
+            builtIn: racBuiltIn,
+            transport: racTransport,
+            sessionId: String(threadId || ""),
+            runId: activeRunId,
+            workspaceId: "default",
+            round: curRound,
+            singleCallApproved: Boolean(isFirstResumed && firstDecision?.approved),
+            racReanchor: Boolean(isFirstResumed && firstDecision?.racReanchor),
+            isAutonomous,
+            taintedReasons: turnTaintedReasons,
+          });
+          if (!racVerdict.allowed) {
+            const callId = fc.id || makeUid("tc");
+            toolCtx.racState = commitRacStepOutcome(toolCtx.racState, {
+              toolName: fc.name,
+              rawToolName: entry?.tool?.name || fc.name,
+              args: racArgsForCheck,
+              connectorId: racConnId,
+              accessLevel: racAccess,
+              builtIn: racBuiltIn,
+              transport: racTransport,
+              round: curRound,
+              ok: false,
+              blocked: true,
+              violationKind: racVerdict.violationKind,
+              reason: racVerdict.reason,
+            });
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: racArgsForCheck,
+              status: "error",
+              summary: racVerdict.reason.slice(0, 120),
+              layerLabel: racVerdict.layerLabel || "RAC Lineage · Drift Block",
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            this.appendDurableRunStep(activeRunId, {
+              round: curRound,
+              kind: "rac_block",
+              toolName: fc.name,
+              status: "blocked",
+              summary: racVerdict.reason.slice(0, 200),
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: {
+                  result: {
+                    error: racVerdict.reason,
+                    racBlocked: true,
+                    racViolationKind: racVerdict.violationKind,
+                    racRuleId: racVerdict.ruleId,
+                  },
+                },
+              },
+            });
+            continue;
+          }
         }
         const progentRequiresReauth = Boolean(!isFirstResumed && !progentVerdict.allowed && progentVerdict.decision === "require_reauth");
         const canInlineClientSandbox = !isFirstResumed && !progentRequiresReauth && sandboxTier0Eligible && Boolean(sandboxAutoRun) && !requiresIfcApprovalGate && this.hasOpenBrowserClient();
@@ -13129,13 +13358,16 @@ export class WorkspaceDO {
                 capabilityVars: toolCtx.capabilityVars,
                 ifcState: toolCtx.ifcState,
                 progentPolicy: toolCtx.progentPolicy,
+                racState: toolCtx.racState,
                 citedSources: toolCtx.citedSources,
                 recentCallSignatures: (batchRepeatDetector || repeatDetector).getHistory(),
                 loopContents: batchContents,
                 compactionSummary: batchCompactionSummary || latestCompactionSummary,
                 recapGraph: latestRecapGraph,
                 focusState: latestFocusState,
+                dtocState: latestDtocState,
                 contextIndex: latestContextIndex,
+                racState: toolCtx.racState,
                 partialText: gatheredText,
                 pendingCall: fc,
                 remainingCalls: callsList.slice(i + 1),
@@ -13628,6 +13860,59 @@ export class WorkspaceDO {
               },
             };
           }
+        } else if (fc.name === "restore_tool_output") {
+          const callId = fc.id || makeUid("dtoc");
+          const t0 = Date.now();
+          const res = await resolveDtocRestoration({
+            dtocState: latestDtocState,
+            args: fc.args || {},
+            fetchArtifactFn: (artId, opts) => this.getRunArtifact(artId, opts),
+            capabilityVars: toolCtx.capabilityVars,
+            runId: activeRunId,
+            currentRound: curRound,
+          });
+          latestDtocState = normalizeDtocState(res.dtocState || latestDtocState);
+          toolCtx.dtocState = latestDtocState;
+          const { dtocState: _omitDtocState, ...pubRes } = res;
+          if (pubRes.ok && toolCtx.ifcState && pubRes.ifcLabel) {
+            toolCtx.ifcState = recordRunIfcEvent(toolCtx.ifcState, {
+              round: curRound,
+              role: "tool",
+              toolName: fc.name,
+              callId,
+              label: pubRes.ifcLabel,
+            });
+          }
+          const summaryText = pubRes.ok
+            ? `Restored ${pubRes.placeholderId || pubRes.artifactId} (${pubRes.mode}, ${pubRes.returnedChars} chars)`
+            : String(pubRes.error || "DTOC restoration blocked");
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: fc.args || {},
+            status: pubRes.ok ? "done" : "error",
+            summary: summaryText.slice(0, 160),
+            layerLabel: pubRes.blocked ? "CaMeL Guard · Quarantined Artifact" : "DTOC · Restore Placeholder",
+            durationMs: Date.now() - t0,
+            addedCiteKeys: [],
+          });
+          this.appendDurableRunStep(activeRunId, {
+            round: curRound,
+            kind: "dtoc_restore",
+            toolName: fc.name,
+            status: pubRes.ok ? "done" : (pubRes.blocked ? "blocked" : "error"),
+            summary: summaryText.slice(0, 200),
+          });
+          this.updateDurableRun(activeRunId, "running", {
+            dtocState: latestDtocState,
+          });
+          outPart = {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: pubRes },
+            },
+          };
         } else if (fc.name === "declassify_run_artifact") {
           const callId = fc.id || makeUid("tc");
           const sourceArtifactId = String(fc.args?.artifactId || "").trim();
@@ -13847,11 +14132,28 @@ export class WorkspaceDO {
           };
         } else if (kbToolSet.has(fc.name)) {
           outPart = await runSingleKbCall(fc);
+          const kbRes = outPart?.functionResponse?.response?.result;
+          racCommitExecutedStep(fc, {
+            okFlag: !kbRes?.error,
+            builtIn: true,
+            connectorId: "builtin_kb",
+            accessLevel: "read",
+          });
           this.appendDurableRunStep(activeRunId, { round: curRound, kind: "kb", toolName: fc.name, status: "done", summary: fc.name });
         } else if (isWorkspaceTool(fc.name) || fc.name === "web_browse_extract" || isWebInteractiveTool(fc.name)) {
-          const webOut = await runSingleWorkspaceOrWebCall(fc, isFirstResumed ? firstDecision : autoApproveDecision);
+          const appliedDec = isFirstResumed ? firstDecision : autoApproveDecision;
+          const webOut = await runSingleWorkspaceOrWebCall(fc, appliedDec);
           outPart = webOut.responsePart;
           takeoverPaused = webOut.takeoverPaused || null;
+          const webResObj = outPart?.functionResponse?.response?.result;
+          if (!webResObj?.denied && !webResObj?.blockedByDlp) {
+            racCommitExecutedStep(fc, {
+              okFlag: !webResObj?.error,
+              singleCallGrant: Boolean(appliedDec?.approved && !appliedDec?.racReanchor),
+              tainted: Boolean(fc.name.startsWith("web_") || webResObj?.quarantinedRawOnly),
+              accessLevel: (isWsWrite || isWebWrite || isWebCredential) ? "write" : "read",
+            });
+          }
           this.appendDurableRunStep(activeRunId, {
             round: curRound,
             kind: isWorkspaceTool(fc.name) ? "workspace" : "browser",
@@ -13860,8 +14162,18 @@ export class WorkspaceDO {
             summary: fc.name,
           });
         } else {
-          outPart = await runSingleMcpCall(fc, isFirstResumed ? firstDecision : autoApproveDecision);
-          const callOk = !outPart?.functionResponse?.response?.result?.error;
+          const appliedDec = isFirstResumed ? firstDecision : autoApproveDecision;
+          outPart = await runSingleMcpCall(fc, appliedDec);
+          const callResObj = outPart?.functionResponse?.response?.result;
+          const callOk = !callResObj?.error;
+          if (!callResObj?.denied && !callResObj?.blockedByDlp) {
+            racCommitExecutedStep(fc, {
+              entry,
+              okFlag: callOk,
+              singleCallGrant: Boolean(appliedDec?.approved && !appliedDec?.racReanchor),
+              tainted: Boolean(callResObj?.quarantinedRawOnly),
+            });
+          }
           if (String(fc.name || "").startsWith("mcp__")) {
             usedMcpTools.push(fc.name);
             if (lastUsedMcpTool && lastUsedMcpTool !== fc.name) {
@@ -13875,6 +14187,17 @@ export class WorkspaceDO {
             lastUsedMcpTool = fc.name;
           }
           this.appendDurableRunStep(activeRunId, { round: curRound, kind: "mcp", toolName: fc.name, status: callOk ? "done" : "error", summary: fc.name });
+        }
+        if ((isVm || isSandbox) && outPart) {
+          const execResObj = outPart?.functionResponse?.response?.result;
+          if (!execResObj?.denied && !execResObj?.blockedByDlp) {
+            racCommitExecutedStep(fc, {
+              okFlag: execResObj?.ok !== false && !execResObj?.error,
+              singleCallGrant: Boolean((inlineClientDecision?.approved || (isFirstResumed && firstDecision?.approved)) && !firstDecision?.racReanchor),
+              tainted: Boolean(effectiveTurnTainted),
+              accessLevel: "write",
+            });
+          }
         }
         responseParts.push(outPart);
         if (takeoverPaused) {
@@ -13898,6 +14221,7 @@ export class WorkspaceDO {
             compactionSummary: batchCompactionSummary || latestCompactionSummary,
             recapGraph: latestRecapGraph,
             focusState: latestFocusState,
+            dtocState: latestDtocState,
             contextIndex: latestContextIndex,
             partialText: gatheredText,
             citedSources: toolCtx.citedSources,
@@ -13905,6 +14229,7 @@ export class WorkspaceDO {
             capabilityVars: toolCtx.capabilityVars,
             ifcState: toolCtx.ifcState,
             progentPolicy: toolCtx.progentPolicy,
+            racState: toolCtx.racState,
             recentCallSignatures: (batchRepeatDetector || repeatDetector).getHistory(),
             sandboxMode: normalizedSandboxMode,
             sandboxAutoRun: Boolean(sandboxAutoRun),
@@ -13936,7 +14261,7 @@ export class WorkspaceDO {
           return { paused: true, pausedForTakeover: true, takeoverPaused: true };
         }
       }
-      return { paused: false, responseParts };
+      return { paused: false, responseParts, dtocState: latestDtocState };
     };
 
     const fetcher = typeof this.env.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
@@ -13953,6 +14278,7 @@ export class WorkspaceDO {
       compactionMode,
       recapGraph: latestRecapGraph,
       focusState: latestFocusState,
+      dtocState: latestDtocState,
       contextIndex: latestContextIndex,
       taskQuery: workerIntentText,
       banditRouter: this.pilotRouter,
@@ -14209,7 +14535,7 @@ export class WorkspaceDO {
             pausedForTakeover: Boolean(batchOut.pausedForTakeover),
           };
         }
-        return { paused: false, responseParts: batchOut.responseParts || [] };
+        return { paused: false, responseParts: batchOut.responseParts || [], dtocState: batchOut.dtocState || latestDtocState };
       },
       onMeta: (m) => {
         lastMeta = m;
@@ -14276,6 +14602,10 @@ export class WorkspaceDO {
         latestCompactionSummary = String(info.compactionSummary || "");
         if (info.recapGraph) latestRecapGraph = info.recapGraph;
         if (info.focusState) latestFocusState = info.focusState;
+        if (info.dtocState) {
+          latestDtocState = normalizeDtocState(info.dtocState);
+          toolCtx.dtocState = latestDtocState;
+        }
         if (info.contextIndex) latestContextIndex = info.contextIndex;
         const recapTag = info.stage === "focus_phase"
           ? "Focus active phase pruning"
@@ -14301,6 +14631,7 @@ export class WorkspaceDO {
           compactionSummary: latestCompactionSummary,
           ...(latestRecapGraph ? { recapGraph: latestRecapGraph } : {}),
           ...(latestFocusState ? { focusState: latestFocusState } : {}),
+          ...(info.dtocState ? { dtocState: latestDtocState } : {}),
           ...(latestContextIndex ? { contextIndex: latestContextIndex } : {}),
         });
         this.broadcast({ type: "run_context_compacted", jobId, runId: activeRunId, threadId, ...info });
@@ -14310,6 +14641,10 @@ export class WorkspaceDO {
         latestCompactionSummary = String(info.compactionSummary || latestCompactionSummary);
         if (info.recapGraph) latestRecapGraph = info.recapGraph;
         if (info.focusState) latestFocusState = info.focusState;
+        if (info.dtocState) {
+          latestDtocState = normalizeDtocState(info.dtocState);
+          toolCtx.dtocState = latestDtocState;
+        }
         if (info.contextIndex) latestContextIndex = info.contextIndex;
         const cp = buildLoopCheckpoint({
           jobId,
@@ -14335,6 +14670,7 @@ export class WorkspaceDO {
           transientStats: info.transientStats || null,
           recapGraph: latestRecapGraph,
           focusState: latestFocusState,
+          dtocState: latestDtocState,
           contextIndex: latestContextIndex,
           compactionSummary: latestCompactionSummary,
           partialText: gatheredText,
@@ -14343,6 +14679,7 @@ export class WorkspaceDO {
           capabilityVars: toolCtx.capabilityVars,
           ifcState: toolCtx.ifcState,
           progentPolicy: toolCtx.progentPolicy,
+          racState: toolCtx.racState,
           toolCalls: [...records],
           traceSteps: traceSeq.checkpoint().toArray(),
           addedSources: [...sources],
@@ -14367,7 +14704,9 @@ export class WorkspaceDO {
             progentPolicy: toolCtx.progentPolicy,
             recapGraph: latestRecapGraph,
             focusState: latestFocusState,
+            dtocState: latestDtocState,
             contextIndex: latestContextIndex,
+            racState: toolCtx.racState,
             toolCalls: records,
             addedSources: sources,
             taintedReasons: turnTaintedReasons,
@@ -14380,6 +14719,10 @@ export class WorkspaceDO {
         latestCompactionSummary = String(info.compactionSummary || latestCompactionSummary);
         if (info.recapGraph) latestRecapGraph = info.recapGraph;
         if (info.focusState) latestFocusState = info.focusState;
+        if (info.dtocState) {
+          latestDtocState = normalizeDtocState(info.dtocState);
+          toolCtx.dtocState = latestDtocState;
+        }
         if (info.contextIndex) latestContextIndex = info.contextIndex;
         const cp = buildLoopCheckpoint({
           jobId,
@@ -14405,6 +14748,7 @@ export class WorkspaceDO {
           transientStats: info.transientStats || null,
           recapGraph: latestRecapGraph,
           focusState: latestFocusState,
+          dtocState: latestDtocState,
           contextIndex: latestContextIndex,
           compactionSummary: latestCompactionSummary,
           partialText: gatheredText,
@@ -14413,6 +14757,7 @@ export class WorkspaceDO {
           capabilityVars: toolCtx.capabilityVars,
           ifcState: toolCtx.ifcState,
           progentPolicy: toolCtx.progentPolicy,
+          racState: toolCtx.racState,
           toolCalls: [...records],
           traceSteps: traceSeq.checkpoint().toArray(),
           addedSources: [...sources],
@@ -14439,6 +14784,7 @@ export class WorkspaceDO {
           compactionSummary: latestCompactionSummary,
           recapGraph: latestRecapGraph,
           focusState: latestFocusState,
+          dtocState: latestDtocState,
           contextIndex: latestContextIndex,
           partialText: gatheredText,
           toolCalls: [...records],
@@ -14462,6 +14808,7 @@ export class WorkspaceDO {
           capabilityVars: toolCtx.capabilityVars,
           ifcState: toolCtx.ifcState,
           progentPolicy: toolCtx.progentPolicy,
+          racState: toolCtx.racState,
           citedSources: toolCtx.citedSources,
           recentCallSignatures: info.recentCallSignatures,
         };
@@ -14476,7 +14823,9 @@ export class WorkspaceDO {
             progentPolicy: toolCtx.progentPolicy,
             recapGraph: latestRecapGraph,
             focusState: latestFocusState,
+            dtocState: latestDtocState,
             contextIndex: latestContextIndex,
+            racState: toolCtx.racState,
             pausedSlice: nextSliceState,
           });
         });
@@ -14522,6 +14871,7 @@ export class WorkspaceDO {
         meta: loopRes.meta || lastMeta,
         addedSources: sources,
         taintedReasons: turnTaintedReasons,
+        racState: toolCtx.racState,
       });
       return { paused: false, loopStopped: true };
     }
@@ -14539,6 +14889,7 @@ export class WorkspaceDO {
       meta: loopRes.meta || lastMeta,
       addedSources: sources,
       taintedReasons: turnTaintedReasons,
+      racState: toolCtx.racState,
     });
     return { paused: false };
   }
@@ -14751,6 +15102,12 @@ export class WorkspaceDO {
           allowedConnectors,
           onViolation: body.progentOnViolation || "",
         });
+    const initialBgRac = createInitialRacState({
+      runId: `run-${jobId}`,
+      sessionId: threadId,
+      workspaceId: "default",
+      isAutonomous,
+    });
     const runId = this.ensureDurableRunForJob({
       jobId,
       threadId,
@@ -14762,6 +15119,7 @@ export class WorkspaceDO {
       sliceRounds,
       progentPolicy: initialBgProgent,
       contextIndex: initialContextIndex,
+      racState: initialBgRac,
     });
 
     if (enableTools || scopedInit.allDeclarations.length > 0) {
@@ -14799,6 +15157,7 @@ export class WorkspaceDO {
           taintedReasons: [],
           progentPolicy: initialBgProgent,
           contextIndex: initialContextIndex,
+          racState: initialBgRac,
           compactionMode: String(body.compactionMode || "recap_hybrid"),
           citedSources: initialSources.map((s) => ({ ...s })),
           recentCallSignatures: [],
@@ -16424,6 +16783,7 @@ export class WorkspaceDO {
         compactionSummary: pausedState.compactionSummary || "",
         recapGraph: pausedState.recapGraph || null,
         focusState: pausedState.focusState || null,
+        dtocState: pausedState.dtocState || null,
         contextIndex: pausedState.contextIndex || null,
         partialText: pausedState.partialText || r.text || "",
         toolCalls: pausedState.toolCalls || [],
@@ -16445,6 +16805,7 @@ export class WorkspaceDO {
           ifcDeclassification,
           progentAuthorized: Boolean(approved && requiresProgentReauth),
           progentPolicy: widenedWorkerProgent,
+          racReanchor: Boolean(approved && body.racReanchor === true),
           credentialAuthorized: Boolean(isCredentialPause && approved),
           entryId: String(body.entryId || effectiveResolvedArgs?.entryId || pausedState.pendingCall?.args?.entryId || ""),
           args: effectiveResolvedArgs,
@@ -16762,8 +17123,84 @@ export class WorkspaceDO {
       if (dlp.blocked) {
         return jsonRes({ error: dlp.blockReason, dlpBlocked: true }, 403);
       }
+      const racSessionId = String(body?.sessionId || "").trim().slice(0, 80);
+      const racRunId = String(body?.runId || "").trim().slice(0, 80);
+      const racReanchor = Boolean(body?.racReanchor === true);
+      const racKey = racSessionId || (racRunId ? `run:${racRunId}` : "");
+      let activeRacState = null;
+      if (racKey) {
+        if (!this.mcpRacSessionStates.has(racKey) && racRunId) {
+          const existingRun = this.getDurableRun(racRunId, { includeSteps: false });
+          if (existingRun?.racState) {
+            this.mcpRacSessionStates.set(racKey, normalizeRacState(existingRun.racState, { runId: racRunId, sessionId: racSessionId }));
+          }
+        }
+        activeRacState = this.mcpRacSessionStates.get(racKey) || createInitialRacState({
+          sessionId: racSessionId,
+          runId: racRunId,
+          workspaceId: "default",
+        });
+        if (racReanchor) {
+          activeRacState = reanchorRacLineage(activeRacState, {
+            approvalId: `edge_mcp_reanchor_${Date.now()}`,
+            authorizedBy: "edge_api_reanchor",
+          });
+        }
+        const qualified = `mcp__${row.id}__${toolName}`;
+        const racAccess = classifyMcpToolAccess(toolMeta);
+        const racVerdict = evaluateRacStepAuthorization(activeRacState, {
+          toolName: qualified,
+          rawToolName: toolName,
+          args: cleanArgs,
+          connectorId: row.id,
+          accessLevel: racAccess,
+          builtIn: row.transport === "builtin",
+          transport: row.transport || "",
+          sessionId: racSessionId,
+          runId: racRunId,
+          workspaceId: "default",
+          racReanchor,
+        });
+        if (!racVerdict.allowed) {
+          const nextBlocked = commitRacStepOutcome(activeRacState, {
+            toolName: qualified,
+            rawToolName: toolName,
+            args: cleanArgs,
+            connectorId: row.id,
+            accessLevel: racAccess,
+            builtIn: row.transport === "builtin",
+            transport: row.transport || "",
+            ok: false,
+            blocked: true,
+            violationKind: racVerdict.violationKind,
+            reason: racVerdict.reason,
+          });
+          this.mcpRacSessionStates.set(racKey, nextBlocked);
+          return jsonRes({
+            error: racVerdict.reason,
+            racBlocked: true,
+            racViolationKind: racVerdict.violationKind,
+            racRuleId: racVerdict.ruleId,
+          }, 403);
+        }
+      }
       try {
         const result = await this.executeWorkerMcpTool(row, toolName, cleanArgs);
+        if (racKey && activeRacState) {
+          const qualified = `mcp__${row.id}__${toolName}`;
+          const racAccess = classifyMcpToolAccess(toolMeta);
+          const committed = commitRacStepOutcome(activeRacState, {
+            toolName: qualified,
+            rawToolName: toolName,
+            args: cleanArgs,
+            connectorId: row.id,
+            accessLevel: racAccess,
+            builtIn: row.transport === "builtin",
+            transport: row.transport || "",
+            ok: !result?.isError,
+          });
+          this.mcpRacSessionStates.set(racKey, committed);
+        }
         return jsonRes({ ok: true, runtime: "worker", result });
       } catch (err) {
         return jsonRes({ error: String(err?.message || "MCP tool execution failed") }, 400);
@@ -18469,6 +18906,15 @@ export class WorkspaceDO {
       return jsonRes(focusMem);
     }
 
+    const runDtocMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})\/dtoc-placeholders$/);
+    if (runDtocMatch && request.method === "GET") {
+      const runId = runDtocMatch[1];
+      if (!VALID_RUN_ID_RE.test(runId)) return jsonRes({ error: "Invalid runId" }, 400);
+      const dtocData = this.getDurableRunDtocPlaceholders(runId);
+      if (!dtocData) return jsonRes({ error: "Run not found" }, 404);
+      return jsonRes(dtocData);
+    }
+
     const runContextPilotMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})\/context-pilot$/);
     if (runContextPilotMatch && request.method === "GET") {
       const runId = runContextPilotMatch[1];
@@ -18476,6 +18922,15 @@ export class WorkspaceDO {
       const ctxPilot = this.getDurableRunContextPilot(runId);
       if (!ctxPilot) return jsonRes({ error: "Run not found" }, 404);
       return jsonRes(ctxPilot);
+    }
+
+    const runRacLineageMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})\/rac-lineage$/);
+    if (runRacLineageMatch && request.method === "GET") {
+      const runId = runRacLineageMatch[1];
+      if (!VALID_RUN_ID_RE.test(runId)) return jsonRes({ error: "Invalid runId" }, 400);
+      const racData = this.getDurableRunRacLineage(runId);
+      if (!racData) return jsonRes({ error: "Run not found" }, 404);
+      return jsonRes(racData);
     }
 
     const runGetMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})$/);

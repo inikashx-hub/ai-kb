@@ -1508,6 +1508,22 @@ export function createOrchestrationService({
       return res.json(focusMem);
     });
 
+    app.get('/api/runs/:runId/dtoc-placeholders', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const runId = String(req.params.runId || '').trim();
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const dtocData = await (runStore.getRunDtocPlaceholdersAsync
+        ? runStore.getRunDtocPlaceholdersAsync(runId)
+        : runStore.getRunDtocPlaceholders?.(runId));
+      if (!dtocData) return res.status(404).json({ error: 'Run not found' });
+      if (sanitizeTenantId(dtocData.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
+      }
+      return res.json(dtocData);
+    });
+
     app.get('/api/runs/:runId/context-pilot', async (req, res) => {
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
       if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
