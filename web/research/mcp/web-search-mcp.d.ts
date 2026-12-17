@@ -4,6 +4,7 @@ export declare const BUILTIN_WEB_SEARCH_ENDPOINT_PATH = "/api/mcp/web-search";
 export declare const WEB_SEARCH_STATUS_RESOURCE_URI = "websearch://status";
 export type WebSearchMode = "fast" | "balanced" | "deep";
 export type WebSearchProvider = "gemini_grounding" | "tavily" | "brave" | "direct_fetch" | "none";
+export type WebStaticityTier = "volatile" | "semi_static" | "static_immutable";
 export interface SearchHit {
     id: string;
     index: number;
@@ -15,6 +16,12 @@ export interface SearchHit {
     publishedAt?: string;
     provider: WebSearchProvider;
     score?: number;
+    quoteSpan?: string;
+    subQueryMatches?: number;
+    recencyScore?: number;
+    prefetched?: boolean;
+    rrfScore?: number;
+    riskScore?: number;
 }
 export declare const REALTIME_WEB_SEARCH_TOOLS: ({
     name: string;
@@ -249,7 +256,94 @@ export declare function normalizeSerpSearchHits(provider: "tavily" | "brave", ra
 export declare function filterHitsByDomains(hits?: SearchHit[], domains?: string[]): SearchHit[];
 export declare function assignWebCiteKeys(rawHits?: Array<Partial<SearchHit>>): SearchHit[];
 export declare function computeContentFingerprint(text?: string): string;
-export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays, domains, backend, answerSummary, hits, warnings, }: {
+export interface TemporalWebSearchPolicy {
+    hasTemporalCue: boolean;
+    explicitRecencyDays: number;
+    effectiveRecencyDays: number;
+    recencyBoost: number;
+    recencyHalfLifeDays: number;
+    staticityTier: WebStaticityTier;
+    ttlMs: number;
+    cueReason: string;
+}
+export declare function inferTemporalWebSearchPolicy({ query, recencyDays, nowMs, }?: {
+    query?: string;
+    recencyDays?: number;
+    nowMs?: number;
+}): TemporalWebSearchPolicy;
+export declare function classifyWebUrlStaticityTier(rawUrl?: string): {
+    tier: WebStaticityTier;
+    ttlMs: number;
+};
+export declare function canonicalizeWebSearchUrl(rawUrl?: string): string;
+export interface ParallelSearchPlan {
+    subQueries: string[];
+    isMultiFacet: boolean;
+    hardnessScore: number;
+    clauses: string[];
+    prefetchTargetCount: number;
+}
+export declare function planParallelWebSearchQueries({ query, mode, domains, }?: {
+    query?: string;
+    mode?: WebSearchMode;
+    domains?: string[];
+}): ParallelSearchPlan;
+export declare function mergeParallelSearchResults(subResults?: Array<{
+    subQuery?: string;
+    ok?: boolean;
+    backend?: WebSearchProvider;
+    answerSummary?: string;
+    hits?: SearchHit[];
+    searchQueries?: string[];
+    warnings?: string[];
+    error?: string;
+}>, { domains, limit }?: {
+    domains?: string[];
+    limit?: number;
+}): {
+    ok: boolean;
+    backend: WebSearchProvider;
+    answerSummary: string;
+    hits: SearchHit[];
+    searchQueries: string[];
+    warnings: string[];
+};
+export declare function isLikelyEmptySpaHtml(rawHtml?: string, extractedMarkdown?: string): boolean;
+export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesByUrl, temporalPolicy, maxHits, nowMs, }?: {
+    query?: string;
+    hits?: SearchHit[];
+    prefetchedPassagesByUrl?: Map<string, {
+        title?: string;
+        passageText?: string;
+        publishedAt?: string;
+    }> | Record<string, any>;
+    temporalPolicy?: TemporalWebSearchPolicy | null;
+    maxHits?: number;
+    nowMs?: number;
+}): {
+    hits: SearchHit[];
+    candidates: any[];
+    temporalPolicy: TemporalWebSearchPolicy;
+};
+export declare function assessWebSearchSaturation(rerankedCandidates?: any[], { query }?: {
+    query?: string;
+}): {
+    saturationStatus: "sufficient" | "refine_needed";
+    reason: string;
+    filterDecision: {
+        required: boolean;
+        dualOrder: boolean;
+        thinkingLevel: string;
+        reason: string;
+    };
+    borderlineIds: string[];
+};
+export declare function detectWebSourceContradictions(hits?: SearchHit[], prefetchedPassagesByUrl?: Map<string, {
+    title?: string;
+    passageText?: string;
+    publishedAt?: string;
+}> | Record<string, any>, query?: string): any[];
+export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays, domains, backend, answerSummary, hits, warnings, subQueries, prefetchedUrls, conflicts, saturationStatus, temporalPolicy, }: {
     query: string;
     mode: WebSearchMode;
     recencyDays?: number;
@@ -258,6 +352,11 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays
     answerSummary?: string;
     hits?: SearchHit[];
     warnings?: string[];
+    subQueries?: string[];
+    prefetchedUrls?: string[];
+    conflicts?: any[];
+    saturationStatus?: "sufficient" | "refine_needed";
+    temporalPolicy?: TemporalWebSearchPolicy;
 }): {
     content: {
         type: string;
@@ -272,6 +371,11 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays
         answerSummary: string;
         hits: SearchHit[];
         warnings: string[];
+        subQueries?: string[];
+        prefetchedUrls?: string[];
+        conflicts?: any[];
+        saturationStatus?: "refine_needed" | "sufficient";
+        temporalPolicy?: TemporalWebSearchPolicy;
     };
 };
 export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuery, maxChars, passageText, fullLength, mode, viaShadowApi, }: {

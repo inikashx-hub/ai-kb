@@ -533,6 +533,7 @@ export function createWorkspaceRuntime(deps: {
         aiRuntime.getOrderedKeyEntries(keys, offset, tracker || getCooldownTrackerForWorkspace(cleanWs)),
       getServerAiClient: (opts: any) => aiRuntime.getServerAiClient(opts),
       getCooldownTracker: () => getCooldownTrackerForWorkspace(cleanWs),
+      embedTextsImpl: (texts: string[]) => aiRuntime.embedClausesServer(texts),
       env: process.env,
       workspaceId: cleanWs,
     });

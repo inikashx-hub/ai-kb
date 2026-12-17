@@ -1461,6 +1461,101 @@ export function formatMcpToolResultAsCitation(
     };
   }
 
+  const sc = rawResult?.structuredContent && typeof rawResult.structuredContent === "object"
+    ? rawResult.structuredContent
+    : null;
+  let maxW = 0;
+  for (const s of Array.isArray(existingSources) ? existingSources : []) {
+    const m = String(s?.citeKey || "").match(/^W(\d+)$/i);
+    if (m) maxW = Math.max(maxW, Number(m[1]));
+  }
+  const existingByUrl = new Map<string, any>();
+  for (const s of Array.isArray(existingSources) ? existingSources : []) {
+    const u = String(s?.url || "").trim();
+    if (u && !existingByUrl.has(u)) existingByUrl.set(u, s);
+  }
+
+  if (sc && Array.isArray(sc.hits) && sc.hits.length > 0) {
+    const webHits = sc.hits.filter((h: any) => h && /^https?:\/\//i.test(String(h.url || "").trim())).slice(0, 12);
+    if (webHits.length > 0) {
+      const category =
+        fnLabel === "web_verify_claims"
+          ? "Web · Verify"
+          : fnLabel === "web_watch_delta"
+            ? "Web · Watch"
+            : "Web · Search";
+      let nextW = maxW + 1;
+      const toMerge = webHits.map((h: any, idx: number) => {
+        const hitUrl = String(h.url || "").trim();
+        const existingHit = existingByUrl.get(hitUrl);
+        const preferredCite = existingHit?.citeKey || `W${nextW++}`;
+        const hitText = [
+          String(h.quoteSpan || h.snippet || "").trim(),
+          h.publishedAt ? `Published: ${String(h.publishedAt)}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n")
+          .slice(0, 2000) || String(h.title || hitUrl);
+        return {
+          citeKey: preferredCite,
+          id: `web-${sanitizeMcpServerId(fnLabel)}-${idx + 1}-${hitUrl.slice(0, 64)}`,
+          title: String(h.title || h.domain || hitUrl).slice(0, 160),
+          category,
+          url: hitUrl,
+          relPath: "",
+          text: hitText,
+          ...(h.publishedAt ? { publishedAt: String(h.publishedAt) } : {}),
+          ...(h.provider ? { provider: String(h.provider) } : {}),
+        };
+      });
+      const merged = mergeToolSources(existingSources, toMerge);
+      const firstUrl = String(webHits[0].url || "").trim();
+      const firstAssigned =
+        merged.addedSources[0] ||
+        merged.allSources.find(s => String(s?.url || "").trim() === firstUrl) ||
+        null;
+      return {
+        textSummary: combinedText,
+        addedSources: merged.addedSources,
+        citeKey: firstAssigned?.citeKey || toMerge[0]?.citeKey || "",
+        allSources: merged.allSources,
+      };
+    }
+  }
+
+  const passageUrl = sc ? String(sc.finalUrl || sc.url || "").trim() : "";
+  if (sc && /^https?:\/\//i.test(passageUrl) && (typeof sc.passageText === "string" || typeof sc.mode === "string")) {
+    const existingHit = existingByUrl.get(passageUrl);
+    const desiredCite = existingHit?.citeKey || `W${maxW + 1}`;
+    const passageCategory = sc.viaShadowApi
+      ? "Web · Shadow API"
+      : String(sc.mode || "").startsWith("chromium")
+        ? "Web · Chromium"
+        : "Web · Fetch";
+    const sourceId = `web-${sanitizeMcpServerId(fnLabel)}-${passageUrl.slice(0, 64)}-${combinedText.length}`;
+    const merged = mergeToolSources(existingSources, [
+      {
+        citeKey: desiredCite,
+        id: sourceId,
+        title: String(opts.title || sc.title || passageUrl).slice(0, 160),
+        category: passageCategory,
+        url: passageUrl,
+        relPath: "",
+        text: String(sc.passageText || combinedText).slice(0, 12000),
+      },
+    ]);
+    const assigned =
+      merged.addedSources[0] ||
+      merged.allSources.find(s => String(s?.url || "").trim() === passageUrl || s.id === sourceId) ||
+      null;
+    return {
+      textSummary: combinedText,
+      addedSources: merged.addedSources,
+      citeKey: assigned?.citeKey || desiredCite,
+      allSources: merged.allSources,
+    };
+  }
+
   const sourceId = opts.sourceId || `mcp-${sanitizeMcpServerId(srvLabel)}-${sanitizeMcpServerId(fnLabel)}-${combinedText.length}`;
   const merged = mergeToolSources(existingSources, [
     {

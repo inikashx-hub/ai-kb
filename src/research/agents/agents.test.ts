@@ -550,6 +550,62 @@ test('Speculative tool cache enforces Asteria TTL tiers, mutation invalidation, 
   const cleared = cache.invalidateWorkspaceNamespace('ws1', 'ws_gmail_send_draft');
   assert.equal(cleared, 1);
   assert.equal(cache.get('ws1', 'ws_gmail_read_message', { messageId: 'msg-99' }), null);
+
+  // Real-time web search MCP tools & speculative passage prefetch
+  assert.equal(classifyToolCachePolicy('mcp__realtime-web-search__web_search_realtime').tier, 'volatile');
+  assert.equal(classifyToolCachePolicy('mcp__realtime-web-search__web_read_passage').tier, 'semi_static');
+
+  // Step 4: Arg-aware Asteria staticity classification for web search & passage tools
+  assert.equal(
+    classifyToolCachePolicy('mcp__realtime-web-search__web_search_realtime', { query: 'RFC 9110 HTTP theorem specification' }).tier,
+    'static_immutable'
+  );
+  assert.equal(
+    classifyToolCachePolicy('mcp__realtime-web-search__web_search_realtime', { query: 'TypeScript v2 release notes Dec 2026' }).tier,
+    'semi_static'
+  );
+  assert.equal(
+    classifyToolCachePolicy('mcp__realtime-web-search__web_search_realtime', { query: 'Nvidia stock price today live' }).tier,
+    'volatile'
+  );
+  assert.equal(
+    classifyToolCachePolicy('mcp__realtime-web-search__web_search_realtime', { query: 'AI benchmarks', recencyDays: 3 }).tier,
+    'volatile'
+  );
+  assert.equal(
+    classifyToolCachePolicy('mcp__realtime-web-search__web_read_passage', { url: 'https://arxiv.org/pdf/2509.17360' }).tier,
+    'static_immutable'
+  );
+  assert.equal(
+    classifyToolCachePolicy('mcp__realtime-web-search__web_read_passage', { url: 'https://docs.example.com/guide', focusQuery: 'live outage today' }).tier,
+    'volatile'
+  );
+
+  // Verify volatile entry expires at +50s while static_immutable arXiv search stays cached past +20m
+  cache.set('ws1', 'mcp__realtime-web-search__web_search_realtime', { query: 'Nvidia price today' }, { toolResult: { ok: true, v: 1 } });
+  cache.set('ws1', 'mcp__realtime-web-search__web_search_realtime', { query: 'RFC 9110 specification paper' }, { toolResult: { ok: true, v: 2 } });
+  fakeNow += 50_000;
+  assert.equal(cache.get('ws1', 'mcp__realtime-web-search__web_search_realtime', { query: 'Nvidia price today' }), null);
+  assert.equal(cache.get('ws1', 'mcp__realtime-web-search__web_search_realtime', { query: 'RFC 9110 specification paper' })?.hit, true);
+  fakeNow += 20 * 60_000;
+  assert.equal(cache.get('ws1', 'mcp__realtime-web-search__web_search_realtime', { query: 'RFC 9110 specification paper' })?.hit, true);
+
+  const webFollowups = planSpeculativePrefetchFollowups(
+    'mcp__realtime-web-search__web_search_realtime',
+    { query: 'arXiv MCP 2026' },
+    {
+      structuredContent: {
+        hits: [
+          { url: 'https://arxiv.org/abs/2604.00694', prefetched: false },
+          { url: 'https://modelcontextprotocol.io/spec', prefetched: false },
+          { url: 'https://example.org/third', prefetched: false },
+        ],
+      },
+    }
+  );
+  assert.equal(webFollowups.length, 2);
+  assert.equal(webFollowups[0].toolName, 'mcp__realtime-web-search__web_read_passage');
+  assert.equal(webFollowups[0].args.url, 'https://arxiv.org/abs/2604.00694');
 });
 
 test('runManagedToolLoop wraps executeCallBatch with speculative VM prefetch, TTL cache hits, and mutation invalidation', async () => {

@@ -21,6 +21,8 @@ const SEMI_STATIC_TOOLS = {
     ws_drive_read_file: { ttlMs: 120_000, namespace: 'ws_drive' },
     get_project_memory: { ttlMs: 120_000, namespace: 'memory' },
     query_episodic_timeline: { ttlMs: 120_000, namespace: 'memory' },
+    web_read_passage: { ttlMs: 120_000, namespace: 'web_search' },
+    'mcp__realtime-web-search__web_read_passage': { ttlMs: 120_000, namespace: 'web_search' },
 };
 const VOLATILE_TOOLS = {
     ws_gmail_search_messages: { ttlMs: 25_000, namespace: 'ws_gmail' },
@@ -30,6 +32,12 @@ const VOLATILE_TOOLS = {
     ws_tasks_list: { ttlMs: 25_000, namespace: 'ws_tasks' },
     vm_list_files: { ttlMs: 25_000, namespace: 'vm' },
     get_tracker_summary: { ttlMs: 25_000, namespace: 'kb' },
+    web_search_realtime: { ttlMs: 45_000, namespace: 'web_search' },
+    'mcp__realtime-web-search__web_search_realtime': { ttlMs: 45_000, namespace: 'web_search' },
+    web_verify_claims: { ttlMs: 45_000, namespace: 'web_search' },
+    'mcp__realtime-web-search__web_verify_claims': { ttlMs: 45_000, namespace: 'web_search' },
+    web_watch_delta: { ttlMs: 30_000, namespace: 'web_search' },
+    'mcp__realtime-web-search__web_watch_delta': { ttlMs: 30_000, namespace: 'web_search' },
 };
 export function classifyToolCachePolicy(toolName = '') {
     const clean = String(toolName || '').trim();
@@ -322,6 +330,7 @@ function collectResultItems(result) {
         payload.files,
         payload.packs,
         payload.hits,
+        payload.structuredContent?.hits,
         payload.results,
         payload.items,
         payload.sources,
@@ -329,6 +338,7 @@ function collectResultItems(result) {
         payload.typedPayload?.files,
         payload.typedPayload?.items,
         payload.typedPayload?.results,
+        payload.typedPayload?.hits,
     ];
     for (const c of candidates) {
         if (Array.isArray(c) && c.length > 0)
@@ -451,6 +461,28 @@ export function planSpeculativePrefetchFollowups(toolName = '', _args = {}, resu
                 args: { path: c.path },
                 reason: 'speculative_vm_top_file',
             });
+        }
+        return steps;
+    }
+    if (clean === 'web_search_realtime' || clean === 'mcp__realtime-web-search__web_search_realtime') {
+        const targetTool = clean === 'mcp__realtime-web-search__web_search_realtime'
+            ? 'mcp__realtime-web-search__web_read_passage'
+            : 'web_read_passage';
+        const focusQuery = String(_args?.query || '').trim().slice(0, 240);
+        for (const item of items) {
+            if (item?.prefetched)
+                continue;
+            const url = String(item?.url || '').trim();
+            if (!url || !/^https?:\/\//i.test(url) || seen.has(url))
+                continue;
+            seen.add(url);
+            steps.push({
+                toolName: targetTool,
+                args: focusQuery ? { url, focusQuery } : { url },
+                reason: 'speculative_web_top_hit',
+            });
+            if (steps.length >= 2)
+                break;
         }
         return steps;
     }

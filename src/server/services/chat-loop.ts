@@ -130,8 +130,10 @@ import {
   evaluateCapabilityDataFlow,
   guardQuarantinedArtifactRead,
   normalizeCapabilityVarMap,
+  registerCapabilityVar,
   resolveCapabilityHandlesInArgs,
 } from '../../../web/lib/capability-isolation-core.mjs';
+import { sanitizeRankerText } from '../../../web/lib/search-core.mjs';
 import { evaluateDeterministicFinancialGuardrail } from '../../../web/lib/financial-policy-core.mjs';
 import { DEFAULT_PERSONAL_WORKSPACE_ID, sanitizeTenantId } from '../../../web/lib/tenancy-core.mjs';
 import { ROOT_REAL, getKbToolLayerHint } from '../config/env.js';
@@ -439,11 +441,132 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     return null;
   }
 
+  async function finalizeMcpToolExecution({
+    mcpEntry,
+    rawToolCallName,
+    rawRes,
+    toolCtx,
+    extraMeta = null,
+    suppressSourcesUpdate = false,
+  }: {
+    mcpEntry: { connector: any; tool: any; accessLevel?: string };
+    rawToolCallName: string;
+    rawRes: any;
+    toolCtx: any;
+    extraMeta?: Record<string, any> | null;
+    suppressSourcesUpdate?: boolean;
+  }) {
+    const cited = formatMcpToolResultAsCitation(
+      mcpEntry.connector.name,
+      mcpEntry.tool.name,
+      rawRes,
+      toolCtx?.citedSources
+    );
+    if (toolCtx && !suppressSourcesUpdate) {
+      toolCtx.citedSources = cited.allSources;
+    }
+    const sc =
+      rawRes?.structuredContent && typeof rawRes.structuredContent === 'object'
+        ? rawRes.structuredContent
+        : null;
+    const isRealtimeWebSearch = mcpEntry.connector.id === 'realtime-web-search';
+    const webMeta =
+      isRealtimeWebSearch && sc
+        ? {
+            ...(sc.backend ? { backend: String(sc.backend) } : {}),
+            ...(sc.mode ? { mode: String(sc.mode) } : {}),
+            ...(sc.saturationStatus ? { saturationStatus: String(sc.saturationStatus) } : {}),
+            ...(Array.isArray(sc.subQueries) && sc.subQueries.length ? { subQueries: sc.subQueries.slice(0, 6) } : {}),
+            ...(Array.isArray(sc.prefetchedUrls) && sc.prefetchedUrls.length
+              ? { prefetchedUrls: sc.prefetchedUrls.slice(0, 6) }
+              : {}),
+            ...(Array.isArray(sc.hits) && sc.hits.length
+              ? {
+                  hits: sc.hits.slice(0, 12).map((h: any) => ({
+                    citeKey: String(h?.citeKey || ''),
+                    url: String(h?.url || ''),
+                    domain: String(h?.domain || ''),
+                    title: sanitizeRankerText(h?.title || '', 160),
+                    ...(h?.publishedAt ? { publishedAt: String(h.publishedAt) } : {}),
+                    ...(h?.prefetched ? { prefetched: true } : {}),
+                    ...(h?.chamferScore !== undefined ? { chamferScore: Number(h.chamferScore) } : {}),
+                    ...(h?.provider ? { provider: String(h.provider) } : {}),
+                  })),
+                }
+              : {}),
+            ...(Array.isArray(sc.conflicts) && sc.conflicts.length
+              ? {
+                  conflictsCount: sc.conflicts.length,
+                  conflicts: sc.conflicts.slice(0, 4).map((c: any) => ({
+                    topicLabel: sanitizeRankerText(c?.topicLabel || '', 80),
+                    recencyNote: sanitizeRankerText(c?.recencyNote || '', 180),
+                  })),
+                }
+              : {}),
+            ...(sc.evidencePruning ? { evidencePruning: sc.evidencePruning } : {}),
+            ...(Number.isFinite(Number(sc.tokenReductionPct)) ? { tokenReductionPct: Number(sc.tokenReductionPct) } : {}),
+            ...(sc.url ? { url: String(sc.url) } : {}),
+            ...(sc.finalUrl ? { finalUrl: String(sc.finalUrl) } : {}),
+            ...(typeof sc.viaShadowApi === 'boolean' ? { viaShadowApi: sc.viaShadowApi } : {}),
+            ...(sc.shadowRouteId ? { shadowRouteId: String(sc.shadowRouteId) } : {}),
+            ...(Array.isArray(sc.learnedShadowRoutes) && sc.learnedShadowRoutes.length
+              ? { learnedShadowRoutes: sc.learnedShadowRoutes.slice(0, 8) }
+              : {}),
+            ...(sc.staticityTier ? { staticityTier: String(sc.staticityTier) } : {}),
+            ...(Number.isFinite(Number(sc.ttlMs)) ? { ttlMs: Number(sc.ttlMs) } : {}),
+            ...(sc.temporalPolicy ? { temporalPolicy: sc.temporalPolicy } : {}),
+            ...(sc.fingerprint ? { fingerprint: String(sc.fingerprint) } : {}),
+          }
+        : null;
+
+    let mcpToolResult: any = {
+      ok: !rawRes?.isError,
+      citeKey: cited.citeKey,
+      content: cited.textSummary,
+      ...(webMeta || {}),
+      ...(extraMeta || {}),
+    };
+    let qHandleTag = '';
+    let capabilityVar: any = null;
+    if (
+      (!mcpEntry.connector.builtIn || mcpEntry.connector.untrustedExternalReads || isRealtimeWebSearch) &&
+      cited.textSummary
+    ) {
+      const qRes = await deps.toolApproval.quarantineAndExtractExpressToolOutput({
+        text: cited.textSummary,
+        sourceKind: mcpEntry.connector.untrustedExternalReads || isRealtimeWebSearch ? 'web' : 'mcp',
+        sourceTool: rawToolCallName,
+        sourceOrigin: `${mcpEntry.connector.name}:${mcpEntry.tool.name}`,
+        toolCtx,
+        citeKey: cited.citeKey,
+        keys: toolCtx?.geminiKeys,
+        signal: toolCtx?.abortSignal,
+      });
+      capabilityVar = qRes.capabilityVar || null;
+      qHandleTag = qRes.plannerResult.varHandle ? ` (${qRes.plannerResult.varHandle})` : '';
+      mcpToolResult = {
+        ...qRes.plannerResult,
+        ok: !rawRes?.isError,
+        citeKey: cited.citeKey,
+        content: qRes.plannerResult.securityNotice,
+        ...(webMeta || {}),
+        ...(extraMeta || {}),
+      };
+    }
+    return {
+      cited,
+      mcpToolResult,
+      qHandleTag,
+      capabilityVar,
+    };
+  }
+
   async function executeCacheableReadForPrefetch(
     toolName: string,
     args: any,
     prefetchCtx: any,
-    wsId: string
+    wsId: string,
+    mcpLookup: Map<string, any> | null = null
   ) {
     try {
       if (toolName === 'read_pack' || toolName === 'read_pack_section' || toolName === 'get_source') {
@@ -495,6 +618,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             keys: prefetchCtx.geminiKeys,
             signal: prefetchCtx.abortSignal,
           });
+          exec.capabilityVar = qRes.capabilityVar || null;
           exec.toolResult = {
             ok: true,
             slot: exec.toolResult?.slot || '',
@@ -523,6 +647,51 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           summary: `${toolName} (${args?.path || 'workspace'})`,
           layerLabel: `${decision.adapter === 'companion_node' ? 'Companion Node' : 'Cloud VM'} · read_file`,
           durationMs: Number(vmRes.durationMs || 0),
+        };
+      }
+      const resolvedMcpEntry =
+        mcpLookup?.get?.(toolName) ||
+        (toolName === 'mcp__realtime-web-search__web_read_passage' || toolName === 'web_read_passage'
+          ? {
+              connector: {
+                id: 'realtime-web-search',
+                name: 'Real-Time Web Search MCP',
+                builtIn: true,
+                untrustedExternalReads: true,
+              },
+              tool: { name: 'web_read_passage' },
+              accessLevel: 'read',
+            }
+          : null);
+      if (resolvedMcpEntry && (resolvedMcpEntry.accessLevel || 'read') === 'read') {
+        const wsMcp = await deps.getMcpRegistryForWorkspaceAsync(wsId);
+        const rawRes = await wsMcp.executeTool(
+          resolvedMcpEntry.connector.id,
+          resolvedMcpEntry.tool.name,
+          args || {},
+          {
+            signal: prefetchCtx?.abortSignal,
+            sessionId: String(prefetchCtx?.threadId || ''),
+            runId: String(prefetchCtx?.runId || ''),
+            round: Number(prefetchCtx?.currentRound || 0),
+            skipRacCommit: true,
+          }
+        );
+        if (!rawRes || rawRes.isError) return null;
+        const { cited, mcpToolResult, qHandleTag, capabilityVar } = await finalizeMcpToolExecution({
+          mcpEntry: resolvedMcpEntry,
+          rawToolCallName: toolName,
+          rawRes,
+          toolCtx: prefetchCtx,
+          suppressSourcesUpdate: true,
+        });
+        return {
+          toolResult: mcpToolResult,
+          addedSources: cited.addedSources,
+          ...(capabilityVar ? { capabilityVar } : {}),
+          summary: `${resolvedMcpEntry.connector.name}: ${resolvedMcpEntry.tool.name}${cited.citeKey ? ` [${cited.citeKey}]` : ''}${qHandleTag}`,
+          layerLabel: `MCP Read · ${resolvedMcpEntry.connector.name}`,
+          durationMs: 0,
         };
       }
     } catch {}
@@ -788,7 +957,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     };
 
     const cachePolicy = !isMutatingTool
-      ? classifyToolCachePolicy(fc.name)
+      ? classifyToolCachePolicy(fc.name, fc.args || {})
       : { cacheable: false, tier: 'non_cacheable', ttlMs: 0, namespace: '' };
     const argsStrForCache = cachePolicy.cacheable ? JSON.stringify(fc.args || {}) : '';
     const hasCapHandleInArgs = cachePolicy.cacheable && argsStrForCache.includes('$cap_var_');
@@ -807,7 +976,8 @@ export function createChatLoopService(deps: ChatLoopDeps) {
               isPrefetchExecution: true,
               citedSources: Array.isArray(toolCtx?.citedSources) ? [...toolCtx.citedSources] : [],
             },
-            wsId
+            wsId,
+            mcpLookup
           )
         );
       }
@@ -822,6 +992,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       const cachedHit = await specCache.awaitOrGet(wsId, fc.name, fc.args || {});
       if (cachedHit?.hit && cachedHit.entry?.value) {
         const cachedExec = cachedHit.entry.value;
+        if (cachedExec.capabilityVar && toolCtx) {
+          toolCtx.capabilityVars = registerCapabilityVar(toolCtx.capabilityVars || {}, cachedExec.capabilityVar);
+        }
         const cachedAdded = Array.isArray(cachedExec.addedSources) ? cachedExec.addedSources : [];
         if (cachedAdded.length > 0) {
           const existingKeys = new Set((toolCtx.citedSources || []).map((s: any) => s?.citeKey).filter(Boolean));
@@ -1505,38 +1678,13 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 .catch(() => {});
             }
           }
-          const cited = formatMcpToolResultAsCitation(
-            mcpEntry.connector.name,
-            mcpEntry.tool.name,
+          const { cited, mcpToolResult } = await finalizeMcpToolExecution({
+            mcpEntry,
+            rawToolCallName: fc.name,
             rawRes,
-            toolCtx.citedSources
-          );
-          toolCtx.citedSources = cited.allSources;
-          let mcpToolResult: any = {
-            ok: !rawRes?.isError,
-            citeKey: cited.citeKey,
-            content: cited.textSummary,
-            ...(issuedPaymentCustody ? { paymentCustody: issuedPaymentCustody } : {}),
-          };
-          if ((!mcpEntry.connector.builtIn || mcpEntry.connector.untrustedExternalReads || mcpEntry.connector.id === 'realtime-web-search') && cited.textSummary) {
-            const qRes = await deps.toolApproval.quarantineAndExtractExpressToolOutput({
-              text: cited.textSummary,
-              sourceKind: (mcpEntry.connector.untrustedExternalReads || mcpEntry.connector.id === 'realtime-web-search') ? 'web' : 'mcp',
-              sourceTool: fc.name,
-              sourceOrigin: `${mcpEntry.connector.name}:${mcpEntry.tool.name}`,
-              toolCtx,
-              citeKey: cited.citeKey,
-              keys: toolCtx.geminiKeys,
-              signal: toolCtx.abortSignal,
-            });
-            mcpToolResult = {
-              ...qRes.plannerResult,
-              ok: !rawRes?.isError,
-              citeKey: cited.citeKey,
-              content: qRes.plannerResult.securityNotice,
-              ...(issuedPaymentCustody ? { paymentCustody: issuedPaymentCustody } : {}),
-            };
-          }
+            toolCtx,
+            extraMeta: issuedPaymentCustody ? { paymentCustody: issuedPaymentCustody } : null,
+          });
           exec = {
             toolResult: mcpToolResult,
             addedSources: cited.addedSources,
@@ -1976,34 +2124,12 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           racReanchor: Boolean(forceMcpDecision?.racReanchor),
           skipRacCommit: true,
         });
-        const cited = formatMcpToolResultAsCitation(
-          mcpEntry.connector.name,
-          mcpEntry.tool.name,
+        const { cited, mcpToolResult, qHandleTag } = await finalizeMcpToolExecution({
+          mcpEntry,
+          rawToolCallName: fc.name,
           rawRes,
-          toolCtx.citedSources
-        );
-        toolCtx.citedSources = cited.allSources;
-        let mcpToolResult: any = { ok: !rawRes?.isError, citeKey: cited.citeKey, content: cited.textSummary };
-        let qHandleTag = '';
-        if ((!mcpEntry.connector.builtIn || mcpEntry.connector.untrustedExternalReads || mcpEntry.connector.id === 'realtime-web-search') && cited.textSummary) {
-          const qRes = await deps.toolApproval.quarantineAndExtractExpressToolOutput({
-            text: cited.textSummary,
-            sourceKind: (mcpEntry.connector.untrustedExternalReads || mcpEntry.connector.id === 'realtime-web-search') ? 'web' : 'mcp',
-            sourceTool: fc.name,
-            sourceOrigin: `${mcpEntry.connector.name}:${mcpEntry.tool.name}`,
-            toolCtx,
-            citeKey: cited.citeKey,
-            keys: toolCtx.geminiKeys,
-            signal: toolCtx.abortSignal,
-          });
-          qHandleTag = qRes.plannerResult.varHandle ? ` (${qRes.plannerResult.varHandle})` : '';
-          mcpToolResult = {
-            ...qRes.plannerResult,
-            ok: !rawRes?.isError,
-            citeKey: cited.citeKey,
-            content: qRes.plannerResult.securityNotice,
-          };
-        }
+          toolCtx,
+        });
         exec = {
           toolResult: mcpToolResult,
           addedSources: cited.addedSources,

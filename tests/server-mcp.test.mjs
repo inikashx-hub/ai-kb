@@ -1280,5 +1280,462 @@ test("Express route /api/mcp/web-search: enforces auth and handles Streamable HT
   assert.equal(pausedJson.error.code, -32002);
 });
 
+test("server-web-search-mcp Step 2-8: parallel clause fan-out, speculative prefetch, Asteria TTL caching, and contradiction radar", async (t) => {
+  const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  let reqCount = 0;
+  const srv = http.createServer((req, res) => {
+    reqCount += 1;
+    if (req.url === "/policy-2026") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end("<html><head><title>RBI Policy 2026</title></head><body><main><h1>RBI Policy Dec 2026</h1><p>In December 2026 the RBI policy repo rate is 6.25% for commercial banks.</p></main></body></html>");
+      return;
+    }
+    if (req.url === "/policy-2024") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end("<html><head><title>RBI Policy 2024</title></head><body><main><h1>RBI Policy 2024</h1><p>In June 2024 the RBI policy repo rate was 6.50% for commercial banks.</p></main></body></html>");
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+  await new Promise(resolve => srv.listen(0, "127.0.0.1", resolve));
+  t.after(() => srv.close());
+  const port = srv.address().port;
+
+  let geminiPrompts = [];
+  let fakeNow = Date.parse("2026-12-17T12:00:00Z");
+  const exec = createRealtimeWebSearchExecutor({
+    getGeminiApiKeys: () => ["AIzaFakeKey0002"],
+    getServerAiClient: async () => ({
+      interactions: {
+        create: async ({ input }) => {
+          geminiPrompts.push(String(input || ""));
+          return {
+            outputs: [
+              {
+                type: "google_search_result",
+                result: [
+                  {
+                    title: "RBI Policy 2026",
+                    url: `http://127.0.0.1:${port}/policy-2026`,
+                    snippet: "RBI policy repo rate is 6.25% in 2026.",
+                  },
+                  {
+                    title: "RBI Policy 2024",
+                    url: `http://127.0.0.1:${port}/policy-2024`,
+                    snippet: "RBI policy repo rate was 6.50% in 2024.",
+                  },
+                ],
+              },
+              {
+                type: "text",
+                text: "RBI repo rate is 6.25% in December 2026 (down from 6.50% in 2024).",
+              },
+            ],
+          };
+        },
+      },
+    }),
+    allowLoopbackForTest: true,
+    enableAmbiguityFilter: false,
+    nowFn: () => fakeNow,
+  });
+
+  // Multi-clause deep query fans out multiple sub-queries, speculatively prefetches local pages, and surfaces conflicts
+  const searchRes = await exec.executeTool("web_search_realtime", {
+    query: "compare RBI policy repo rate 2026 vs 2024 and check December 2026 update",
+    mode: "deep",
+  });
+  assert.equal(searchRes.isError, undefined);
+  const sc = searchRes.structuredContent;
+  assert.ok(geminiPrompts.length >= 2, `Expected parallel fan-out, got ${geminiPrompts.length}`);
+  assert.ok(sc.subQueries.length >= 2);
+  assert.equal(sc.prefetchedUrls.length, 2);
+  assert.equal(sc.saturationStatus, "sufficient");
+  assert.ok(Array.isArray(sc.conflicts) && sc.conflicts.length >= 1);
+  assert.match(searchRes.content[0].text, /Cross-Source Conflicts/);
+
+  // Subsequent web_read_passage hits Asteria passage cache without making another HTTP request
+  const hitsBefore = reqCount;
+  const cachedPassage = await exec.executeTool("web_read_passage", {
+    url: `http://127.0.0.1:${port}/policy-2026`,
+    focusQuery: "repo rate",
+  });
+  assert.equal(reqCount, hitsBefore);
+  assert.match(cachedPassage.structuredContent.mode, /_cache$/);
+
+  // web_watch_delta bypasses passage cache to check live changes
+  await exec.executeTool("web_watch_delta", { target: `http://127.0.0.1:${port}/policy-2026` });
+  assert.ok(reqCount > hitsBefore);
+
+  // Status resource reports pipeline capabilities & cache stats without secrets
+  const statusRes = exec.readResource("websearch://status");
+  const statusJson = JSON.parse(statusRes.contents[0].text);
+  assert.equal(statusJson.pipelineCapabilities.parallelClauseFanOut, true);
+  assert.equal(statusJson.pipelineCapabilities.crossSourceContradictionRadar, true);
+  assert.ok(statusJson.cacheStats.passages.hits >= 1);
+});
+
+test("server-web-search-mcp Step 3: Path 2 SPA shell -> Path 3 Chromium fallback learns Shadow route -> Path 1 Shadow API replays in 1 hop", async () => {
+  const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const { createShadowApiRouteGraph, extractShadowApiCandidate } = await import("../web/lib/shadow-api-core.mjs");
+  const { planSpeculativePrefetchFollowups } = await import("../web/lib/managed-agent-harness.mjs");
+
+  const shadowGraph = createShadowApiRouteGraph();
+  const spaUrl = "https://spa.example.com/releases/2026";
+  const apiUrl = "https://spa.example.com/api/v1/releases";
+
+  let httpCalls = 0;
+  let browserCalls = 0;
+  let shadowReplayCalls = 0;
+
+  const exec = createRealtimeWebSearchExecutor({
+    shadowRouteGraph: shadowGraph,
+    workspaceId: "ws-spa-step3",
+    detectBrowserCapabilityImpl: () => ({ browserRunner: "playwright", executablePath: "/mock/chrome" }),
+    fetchPublicHtmlImpl: async targetUrl => {
+      httpCalls += 1;
+      return {
+        finalUrl: targetUrl,
+        contentType: "text/html; charset=utf-8",
+        body: '<html><head><title>Releases App</title></head><body><div id="root"><!--ssr-empty--></div><script src="/app.js"></script></body></html>',
+      };
+    },
+    browseExtractImpl: async ({ url }, { shadowRouteGraph: g }) => {
+      browserCalls += 1;
+      const candidate = extractShadowApiCandidate({
+        pageUrl: url,
+        requestUrl: apiUrl,
+        method: "GET",
+        status: 200,
+        contentType: "application/json",
+        resourceType: "fetch",
+        responseBody: JSON.stringify({
+          title: "Live Releases Feed",
+          items: [{ version: "v4.2", date: "2026-12-17", notes: "Adaptive Shadow API extraction live." }],
+        }),
+        workspaceId: "ws-spa-step3",
+      });
+      if (candidate && g) {
+        g.recordDiscovery(candidate);
+      }
+      return {
+        ok: true,
+        runner: "playwright",
+        url,
+        title: "Releases App 2026",
+        textMarkdown: "# Releases 2026\n\nVersion v4.2 shipped on 2026-12-17 with adaptive Shadow API extraction and fast passage isolation.",
+        learnedShadowRoutes: candidate
+          ? [{ routeId: candidate.routeId, endpointUrl: candidate.endpointUrl, method: candidate.method, schemaKeys: candidate.schemaKeys }]
+          : [],
+      };
+    },
+    fetchShadowApiImpl: async route => {
+      shadowReplayCalls += 1;
+      return {
+        finalUrl: route.endpointUrl,
+        latencyMs: 14,
+        payload: {
+          title: "Live Releases Feed",
+          items: [{ version: "v4.2", date: "2026-12-17", notes: "Shadow API replayed in 14ms without browser." }],
+        },
+      };
+    },
+  });
+
+  // 1st call: Path 1 misses -> Path 2 sees empty SPA shell -> Path 3 Chromium extracts + learns Shadow API route
+  const firstRead = await exec.executeTool("web_read_passage", {
+    url: spaUrl,
+    focusQuery: "Shadow API extraction",
+    maxChars: 1200,
+  });
+  assert.equal(firstRead.isError, undefined);
+  assert.equal(httpCalls, 1);
+  assert.equal(browserCalls, 1);
+  assert.equal(shadowReplayCalls, 0);
+  assert.equal(firstRead.structuredContent.mode, "chromium_spa");
+  assert.equal(firstRead.structuredContent.viaShadowApi, false);
+  assert.equal(firstRead.structuredContent.learnedShadowRoutesCount, 1);
+  const learnedId = firstRead.structuredContent.learnedShadowRoutes[0].routeId;
+  assert.ok(learnedId);
+
+  // 2nd call bypassing passage cache: Path 1 Shadow API replays learned JSON directly (0 HTTP, 0 Chromium calls)
+  const secondRead = await exec.executeTool("web_read_passage", {
+    url: spaUrl,
+    focusQuery: "14ms",
+    maxChars: 1200,
+    bypassCache: true,
+  });
+  assert.equal(secondRead.isError, undefined);
+  assert.equal(httpCalls, 1);
+  assert.equal(browserCalls, 1);
+  assert.equal(shadowReplayCalls, 1);
+  assert.equal(secondRead.structuredContent.mode, "shadow_api");
+  assert.equal(secondRead.structuredContent.viaShadowApi, true);
+  assert.equal(secondRead.structuredContent.shadowRouteId, learnedId);
+  assert.match(secondRead.structuredContent.passageText, /14ms without browser/);
+
+  // Status resource reports chromiumSpaFallback and 1 learned Shadow API route
+  const statusJson = JSON.parse(exec.readResource("websearch://status").contents[0].text);
+  assert.equal(statusJson.pipelineCapabilities.shadowApiFirst, true);
+  assert.equal(statusJson.pipelineCapabilities.chromiumSpaFallback, true);
+  assert.equal(statusJson.shadowApiRoutesCached, 1);
+
+  // Verify sanitized chat-loop webMeta hits shape schedules speculative web_read_passage followups
+  const followups = planSpeculativePrefetchFollowups(
+    "mcp__realtime-web-search__web_search_realtime",
+    { query: "Releases 2026" },
+    {
+      toolResult: {
+        ok: true,
+        quarantined: true,
+        varHandle: "$cap_var_abc",
+        hits: [
+          { citeKey: "W1", url: "https://prefetched.example.com/1", domain: "prefetched.example.com", title: "Already Prefetched", prefetched: true },
+          { citeKey: "W2", url: spaUrl, domain: "spa.example.com", title: "Releases App 2026" },
+        ],
+      },
+    }
+  );
+  assert.equal(followups.length, 1);
+  assert.equal(followups[0].toolName, "mcp__realtime-web-search__web_read_passage");
+  assert.equal(followups[0].args.url, spaUrl);
+});
+
+test("server-web-search-mcp Step 4: temporal freshness routing and Asteria staticity-aware TTL caching", async () => {
+  const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  let fakeNow = Date.parse("2026-12-17T12:00:00Z");
+  let searchBackendCalls = 0;
+  let fetchCalls = 0;
+
+  const exec = createRealtimeWebSearchExecutor({
+    nowFn: () => fakeNow,
+    enableSpeculativePrefetch: false,
+    allowLoopbackForTest: false,
+    getGeminiApiKeys: () => ["AIzaFakeKeyStep4"],
+    getServerAiClient: async () => ({
+      interactions: {
+        create: async req => {
+          searchBackendCalls += 1;
+          const input = String(req.input || "");
+          if (input.includes("v2 release notes")) {
+            return {
+              outputs: [
+                {
+                  type: "google_search_result",
+                  result: [
+                    {
+                      title: "Runtime v2 Guide",
+                      url: "https://old.example.org/runtime-v2",
+                      snippet: "Runtime v2 release notes benchmark overview.",
+                      publishedAt: "2024-03-01",
+                    },
+                    {
+                      title: "Runtime v2 Guide",
+                      url: "https://fresh.example.org/runtime-v2",
+                      snippet: "Runtime v2 release notes benchmark overview.",
+                      publishedAt: "2026-12-16",
+                    },
+                  ],
+                },
+                { type: "text", text: "Runtime v2 release notes updated Dec 2026." },
+              ],
+            };
+          }
+          return {
+            outputs: [
+              {
+                type: "google_search_result",
+                result: [
+                  {
+                    title: "RFC 9110 Theorem",
+                    url: "https://arxiv.org/pdf/2509.17360",
+                    snippet: "Asteria staticity-aware caching specification.",
+                    publishedAt: "2025-09-21",
+                  },
+                ],
+              },
+              { type: "text", text: "Grounded summary." },
+            ],
+          };
+        },
+      },
+    }),
+    fetchPublicHtmlImpl: async url => {
+      fetchCalls += 1;
+      return {
+        finalUrl: url,
+        contentType: "text/html; charset=utf-8",
+        body: `<html><head><title>Doc</title></head><body><main><p>Content for ${url}</p></main></body></html>`,
+      };
+    },
+  });
+
+  // 1. Volatile live query -> cached for 45s; misses after +50s
+  const live1 = await exec.executeTool("web_search_realtime", { query: "TSLA price today live", mode: "fast" });
+  assert.equal(live1.structuredContent.temporalPolicy.staticityTier, "volatile");
+  assert.equal(live1.structuredContent.temporalPolicy.ttlMs, 45_000);
+  assert.equal(searchBackendCalls, 1);
+
+  const liveHit = await exec.executeTool("web_search_realtime", { query: "TSLA price today live", mode: "fast" });
+  assert.equal(liveHit.structuredContent.temporalPolicy.staticityTier, "volatile");
+  assert.equal(searchBackendCalls, 1);
+
+  fakeNow += 50_000;
+  await exec.executeTool("web_search_realtime", { query: "TSLA price today live", mode: "fast" });
+  assert.equal(searchBackendCalls, 2);
+
+  // 2. Archival static_immutable query -> stays cached past +50s and +20m
+  const spec1 = await exec.executeTool("web_search_realtime", { query: "RFC 9110 specification paper", mode: "fast" });
+  assert.equal(spec1.structuredContent.temporalPolicy.staticityTier, "static_immutable");
+  assert.equal(spec1.structuredContent.temporalPolicy.ttlMs, 24 * 60 * 60 * 1000);
+  assert.equal(searchBackendCalls, 3);
+
+  fakeNow += 20 * 60 * 1000;
+  await exec.executeTool("web_search_realtime", { query: "RFC 9110 specification paper", mode: "fast" });
+  assert.equal(searchBackendCalls, 3);
+
+  // 3. Release notes + v2 + 2026 cue boosts fresh 2026-12-16 result ahead of 2024-03-01 tie
+  const relRes = await exec.executeTool("web_search_realtime", { query: "Runtime v2 release notes Dec 2026", mode: "fast" });
+  assert.equal(relRes.structuredContent.temporalPolicy.hasTemporalCue, true);
+  assert.equal(relRes.structuredContent.temporalPolicy.staticityTier, "semi_static");
+  assert.equal(relRes.structuredContent.hits[0].url, "https://fresh.example.org/runtime-v2");
+  assert.ok(relRes.structuredContent.hits[0].recencyScore > relRes.structuredContent.hits[1].recencyScore);
+
+  // 4. Passage extraction exposes URL/focusQuery Asteria staticity tiers & honors TTLs
+  const pdfRead = await exec.executeTool("web_read_passage", { url: "https://arxiv.org/pdf/2509.17360" });
+  assert.equal(pdfRead.structuredContent.staticityTier, "static_immutable");
+  assert.equal(pdfRead.structuredContent.ttlMs, 24 * 60 * 60 * 1000);
+  assert.equal(fetchCalls, 1);
+
+  const docsVolatile = await exec.executeTool("web_read_passage", {
+    url: "https://example.org/pricing",
+    focusQuery: "price today live",
+  });
+  assert.equal(docsVolatile.structuredContent.staticityTier, "volatile");
+  assert.equal(docsVolatile.structuredContent.ttlMs, 45_000);
+  assert.equal(fetchCalls, 2);
+
+  fakeNow += 50_000;
+  await exec.executeTool("web_read_passage", { url: "https://arxiv.org/pdf/2509.17360" });
+  assert.equal(fetchCalls, 2); // arXiv PDF still cached
+
+  await exec.executeTool("web_read_passage", {
+    url: "https://example.org/pricing",
+    focusQuery: "price today live",
+  });
+  assert.equal(fetchCalls, 3); // volatile passage expired and re-fetched
+});
+
+test("server-web-search-mcp Step 5: ephemeral chunking, boilerplate pruning, and batched BM25F+Chamfer late-interaction reranking", async () => {
+  const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const batchSizes = [];
+  const semanticUrl = "https://research.example.org/hybrid-rerank";
+  const decoyUrl = "https://seo.example.com/generic-guide";
+
+  const longNoise = Array.from(
+    { length: 8 },
+    (_, i) => `Background paragraph ${i}: general introductory notes on search engines and legacy crawler templates without latency benchmarks.`
+  ).join(" ");
+
+  const exec = createRealtimeWebSearchExecutor({
+    enableAmbiguityFilter: false,
+    getGeminiApiKeys: () => ["AIzaFakeKeyStep5"],
+    embedTextsImpl: async batch => {
+      batchSizes.push(batch.length);
+      assert.ok(batch.length <= 6, `Batch size must be <= 6, got ${batch.length}`);
+      return batch.map(t => {
+        const low = String(t || "").toLowerCase();
+        if (low.includes("chamfer") || low.includes("pruning") || low.includes("sub-millisecond") || low.includes("neural rerank")) {
+          return [1, 0, 0, 0];
+        }
+        return [0, 1, 0, 0];
+      });
+    },
+    getServerAiClient: async () => ({
+      interactions: {
+        create: async () => ({
+          outputs: [
+            {
+              type: "google_search_result",
+              result: [
+                {
+                  title: "Generic SEO Search Guide",
+                  url: decoyUrl,
+                  snippet: "Top SEO search tips for websites in general.",
+                },
+                {
+                  title: "Ephemeral Hybrid Rerank Benchmarks",
+                  url: semanticUrl,
+                  snippet: "Paper measurements on document pruning.",
+                },
+              ],
+            },
+            { type: "text", text: "Hybrid chunk reranking outperforms snippet order." },
+          ],
+        }),
+      },
+    }),
+    fetchPublicHtmlImpl: async url => {
+      if (url === semanticUrl) {
+        return {
+          finalUrl: url,
+          contentType: "text/html; charset=utf-8",
+          body: [
+            "<html><head><title>Ephemeral Hybrid Rerank Benchmarks</title></head><body>",
+            "<nav><a href='/'>Home</a> | <a href='/docs'>Docs</a> | <a href='/login'>Sign In</a></nav>",
+            "<p>Accept all cookies. Privacy Policy. Subscribe to our newsletter.</p>",
+            "<main>",
+            `<h2>Background</h2><p>${longNoise}</p>`,
+            "<h2>Neural Rerank Results</h2><p>Sub-millisecond Chamfer late-interaction fusion with block pruning achieves 69% token reduction and higher accuracy without full-page bloat.</p>",
+            "</main></body></html>",
+          ].join(""),
+        };
+      }
+      return {
+        finalUrl: url,
+        contentType: "text/html; charset=utf-8",
+        body: "<html><head><title>Generic SEO Guide</title></head><body><main><p>Accept all cookies.</p><p>General SEO tips with zero neural benchmarks.</p></main></body></html>",
+      };
+    },
+  });
+
+  // 1. web_search_realtime chunks prefetched HTML in memory, embeds in batches <= 6, promotes semantic winner to [W1], and exposes evidencePruning
+  const searchRes = await exec.executeTool("web_search_realtime", {
+    query: "neural rerank chamfer pruning benchmarks",
+    mode: "balanced",
+  });
+  assert.equal(searchRes.isError, undefined);
+  const sc = searchRes.structuredContent;
+  assert.ok(batchSizes.length >= 1);
+  assert.ok(batchSizes.every(sz => sz <= 6));
+  assert.equal(sc.hits[0].url, semanticUrl);
+  assert.ok((sc.hits[0].chamferScore || 0) > 0.8);
+  assert.equal(sc.evidencePruning.lateInteractionUsed, true);
+  assert.ok(sc.evidencePruning.chunksEvaluated >= 2);
+  assert.ok(sc.evidencePruning.tokenReductionPct > 0);
+  assert.match(searchRes.content[0].text, /Evidence Rerank:.*BM25F\+Chamfer/);
+
+  // 2. web_read_passage with focusQuery prunes navbar/cookie noise and trims to tight budget with >50% token reduction
+  const readRes = await exec.executeTool("web_read_passage", {
+    url: semanticUrl,
+    focusQuery: "chamfer pruning token reduction",
+    maxChars: 480,
+    bypassCache: true,
+  });
+  assert.equal(readRes.isError, undefined);
+  assert.ok(readRes.structuredContent.tokenReductionPct >= 50);
+  assert.equal(readRes.structuredContent.usedLateInteraction, true);
+  assert.match(readRes.structuredContent.passageText, /69% token reduction/);
+  assert.doesNotMatch(readRes.structuredContent.passageText, /Accept all cookies|Subscribe to our newsletter/i);
+
+  // 3. Status resource advertises Step 5 ephemeral chunking and Chamfer late-interaction capability
+  const statusJson = JSON.parse(exec.readResource("websearch://status").contents[0].text);
+  assert.equal(statusJson.pipelineCapabilities.ephemeralHybridChunkRerank, true);
+  assert.equal(statusJson.pipelineCapabilities.lateInteractionChamfer, true);
+});
+
+
+
 
 

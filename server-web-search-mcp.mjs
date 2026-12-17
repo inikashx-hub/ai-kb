@@ -7,18 +7,27 @@ import {
   unwrapGeminiError,
 } from "./server-keys.mjs";
 import {
+  detectBrowserCapability,
   fetchPublicHtmlWithRedirectGuard,
   fetchShadowApiWithRedirectGuard,
+  runWebBrowseExtract,
   sharedShadowRouteGraph,
 } from "./server-browser.mjs";
 import {
   extractReadableHtmlDocument,
+  validatePublicWebUrl,
 } from "./web/lib/web-runner-core.mjs";
 import {
   formatShadowJsonToMarkdown,
   planShadowApiExecution,
 } from "./web/lib/shadow-api-core.mjs";
-import { sliceAnchorBlock } from "./web/lib/search-core.mjs";
+import {
+  FINAL_FILTER_MODEL,
+  buildDualOrderFilterPayloads,
+  decomposeQueryClausesDetailed,
+  fuseDualOrderFilterVerdicts,
+  sanitizeRankerText,
+} from "./web/lib/search-core.mjs";
 import {
   BUILTIN_WEB_SEARCH_CONNECTOR_ID,
   BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
@@ -26,20 +35,32 @@ import {
   REALTIME_WEB_SEARCH_RESOURCES,
   REALTIME_WEB_SEARCH_TOOLS,
   WEB_SEARCH_STATUS_RESOURCE_URI,
+  assessWebSearchSaturation,
   assignWebCiteKeys,
   buildGroundedSearchPrompt,
+  canonicalizeWebSearchUrl,
+  chunkWebMarkdownBlocks,
+  classifyWebUrlStaticityTier,
   computeContentFingerprint,
+  detectWebSourceContradictions,
   extractDomainFromUrl,
   extractGeminiInteractionSearchResult,
   formatPassageMcpResult,
   formatRealtimeSearchMcpResult,
   formatVerifyClaimsMcpResult,
   formatWatchDeltaMcpResult,
+  inferTemporalWebSearchPolicy,
+  isLikelyEmptySpaHtml,
+  mergeParallelSearchResults,
   normalizePassageArgs,
   normalizeSearchArgs,
   normalizeSerpSearchHits,
   normalizeVerifyArgs,
   normalizeWatchDeltaArgs,
+  planParallelWebSearchQueries,
+  prunePassageWithHybridEvidence,
+  rerankAndPruneWebHits,
+  resolvePassageStaticityPolicy,
 } from "./web/lib/web-search-mcp-core.mjs";
 
 const SEARCH_MODEL = "gemini-4-hydrogen";
@@ -78,36 +99,95 @@ function parseJsonObjectFromText(raw = "") {
   }
 }
 
-function buildHeuristicClaimVerdicts(claims = [], hits = [], passageTexts = []) {
+function buildHeuristicClaimVerdicts(claims = [], hits = [], passageTexts = [], conflicts = []) {
   const corpus = [
     ...passageTexts.map(p => String(p?.passageText || "").toLowerCase()),
-    ...hits.map(h => `${h.title || ""} ${h.snippet || ""}`.toLowerCase()),
+    ...hits.map(h => `${h.title || ""} ${h.quoteSpan || ""} ${h.snippet || ""}`.toLowerCase()),
   ].join("\n");
 
   return claims.map(claim => {
-    const tokens = String(claim || "")
+    const cleanClaim = String(claim || "");
+    const tokens = cleanClaim
       .toLowerCase()
       .split(/[^a-z0-9]+/)
       .filter(t => t.length >= 3);
     const matched = tokens.filter(tok => corpus.includes(tok));
     const ratio = tokens.length ? matched.length / tokens.length : 0;
+
+    const matchingConflict = (Array.isArray(conflicts) ? conflicts : []).find(c => {
+      const labelToks = String(c?.topicLabel || "")
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(t => t.length >= 3);
+      return labelToks.some(lt => tokens.includes(lt));
+    });
+
     const verdict =
-      ratio >= 0.65 && (hits.length > 0 || passageTexts.length > 0)
-        ? "supported"
-        : ratio >= 0.35 && (hits.length > 0 || passageTexts.length > 0)
-          ? "partially_supported"
-          : "unverified";
+      matchingConflict && ratio >= 0.45
+        ? "contradicted"
+        : ratio >= 0.65 && (hits.length > 0 || passageTexts.length > 0)
+          ? "supported"
+          : ratio >= 0.35 && (hits.length > 0 || passageTexts.length > 0)
+            ? "partially_supported"
+            : "unverified";
+
+    const rationale = matchingConflict
+      ? `${matchingConflict.recencyNote || "Conflicting values found across retrieved sources."} (Matched ${matched.length}/${Math.max(1, tokens.length)} terms.)`
+      : hits.length || passageTexts.length
+        ? `Lexical overlap matched ${matched.length}/${Math.max(1, tokens.length)} claim terms across ${hits.length + passageTexts.length} source(s).`
+        : "No live web evidence could be retrieved to verify this claim.";
+
     return {
-      claim,
+      claim: cleanClaim,
       verdict,
       confidence: Number(Math.max(0.15, Math.min(0.88, ratio)).toFixed(2)),
-      rationale:
-        hits.length || passageTexts.length
-          ? `Lexical overlap matched ${matched.length}/${Math.max(1, tokens.length)} claim terms across ${hits.length + passageTexts.length} source(s).`
-          : "No live web evidence could be retrieved to verify this claim.",
+      rationale,
       citeKeys: hits.slice(0, 3).map(h => h.citeKey),
     };
   });
+}
+
+function createTimedLruCache({ maxEntries = 120, nowFn = () => Date.now() } = {}) {
+  const store = new Map();
+  let hits = 0;
+  let misses = 0;
+
+  const get = key => {
+    const entry = store.get(key);
+    if (!entry) {
+      misses += 1;
+      return null;
+    }
+    if (nowFn() >= entry.expiresAtMs) {
+      store.delete(key);
+      misses += 1;
+      return null;
+    }
+    store.delete(key);
+    store.set(key, entry);
+    hits += 1;
+    return entry.value;
+  };
+
+  const set = (key, value, ttlMs) => {
+    const ttl = Math.max(1000, Number(ttlMs) || 60_000);
+    if (store.has(key)) {
+      store.delete(key);
+    } else if (store.size >= maxEntries) {
+      const oldest = store.keys().next().value;
+      if (oldest !== undefined) store.delete(oldest);
+    }
+    const nowMs = nowFn();
+    store.set(key, {
+      value,
+      cachedAtMs: nowMs,
+      expiresAtMs: nowMs + ttl,
+    });
+  };
+
+  const getStats = () => ({ size: store.size, hits, misses });
+
+  return { get, set, getStats };
 }
 
 export function createRealtimeWebSearchExecutor({
@@ -115,12 +195,76 @@ export function createRealtimeWebSearchExecutor({
   getOrderedKeyEntries = null,
   getServerAiClient = null,
   getCooldownTracker = null,
+  embedTextsImpl = null,
   env = process.env,
   fetchImpl = globalThis.fetch,
+  fetchPublicHtmlImpl = fetchPublicHtmlWithRedirectGuard,
+  fetchShadowApiImpl = fetchShadowApiWithRedirectGuard,
+  browseExtractImpl = runWebBrowseExtract,
+  detectBrowserCapabilityImpl = detectBrowserCapability,
   allowLoopbackForTest = false,
   shadowRouteGraph = sharedShadowRouteGraph,
   workspaceId = "default",
+  enableCache = true,
+  enableSpeculativePrefetch = true,
+  enableBrowserFallback = true,
+  enableAmbiguityFilter = true,
+  nowFn = () => Date.now(),
 } = {}) {
+  const passageCache = createTimedLruCache({ maxEntries: 120, nowFn });
+  const searchCache = createTimedLruCache({ maxEntries: 80, nowFn });
+
+  async function batchEmbedTexts(texts = [], { maxPerBatch = 6, timeoutMs = 1500, signal = null } = {}) {
+    if (typeof embedTextsImpl !== "function" || !Array.isArray(texts) || !texts.length || signal?.aborted) {
+      return Array.isArray(texts) ? texts.map(() => null) : [];
+    }
+    const clean = texts.map(t => String(t || "").replace(/\s+/g, " ").trim().slice(0, 1200));
+    const uniqueTexts = [];
+    const indexByText = new Map();
+    clean.forEach(txt => {
+      if (!txt || indexByText.has(txt)) return;
+      indexByText.set(txt, uniqueTexts.length);
+      uniqueTexts.push(txt);
+    });
+    if (!uniqueTexts.length) return clean.map(() => null);
+
+    const step = Math.max(1, Math.min(6, Number(maxPerBatch) || 6));
+    const batches = [];
+    for (let i = 0; i < uniqueTexts.length; i += step) {
+      batches.push(uniqueTexts.slice(i, i + step));
+    }
+    const uniqueVecs = new Array(uniqueTexts.length).fill(null);
+
+    let timer = null;
+    try {
+      const embedPromise = (async () => {
+        for (let bIdx = 0; bIdx < batches.length; bIdx += 3) {
+          const slice = batches.slice(bIdx, bIdx + 3);
+          const settled = await Promise.allSettled(slice.map(batch => embedTextsImpl(batch)));
+          settled.forEach((res, offset) => {
+            if (res.status !== "fulfilled" || !Array.isArray(res.value)) return;
+            const base = (bIdx + offset) * step;
+            res.value.forEach((vec, itemIdx) => {
+              if (Array.isArray(vec) && vec.length > 0 && base + itemIdx < uniqueVecs.length) {
+                uniqueVecs[base + itemIdx] = vec;
+              }
+            });
+          });
+        }
+      })();
+      const timeoutPromise = new Promise(resolve => {
+        timer = setTimeout(resolve, Math.max(100, Number(timeoutMs) || 1500));
+      });
+      await Promise.race([embedPromise, timeoutPromise]);
+    } catch {
+      // Silently fall back to BM25F-only if embedding service fails
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+
+    return clean.map(txt => (txt ? uniqueVecs[indexByText.get(txt)] || null : null));
+  }
+
   const resolveKeys = () => {
     const raw = typeof getGeminiApiKeys === "function" ? getGeminiApiKeys() : collectGeminiApiKeys(env);
     return Array.isArray(raw) ? raw.map(k => String(k || "").trim()).filter(Boolean) : [];
@@ -204,6 +348,33 @@ export function createRealtimeWebSearchExecutor({
     };
   }
 
+  async function runGeminiFilterPass({ prompt, signal = null }) {
+    const keys = resolveKeys();
+    if (!keys.length) return null;
+    const entries = resolveOrderedEntries(keys);
+    for (const entry of entries.slice(0, 2)) {
+      if (signal?.aborted) return null;
+      const vertexModes = isVertexExpressKey(entry.apiKey) ? [true, false] : [false];
+      for (const useVertex of vertexModes) {
+        try {
+          const ai = await resolveAiClient({ idx: entry.idx, apiKey: entry.apiKey, useVertex });
+          if (!ai?.interactions?.create) continue;
+          const interaction = await ai.interactions.create({
+            model: FINAL_FILTER_MODEL,
+            input: prompt,
+            store: false,
+          });
+          const extracted = extractGeminiInteractionSearchResult(interaction);
+          const parsed = parseJsonObjectFromText(extracted.answerSummary);
+          if (parsed) return parsed;
+        } catch {
+          if (!useVertex) break;
+        }
+      }
+    }
+    return null;
+  }
+
   async function runSerpFallback({ query, recencyDays = 0, domains = [], limit = 8, signal = null }) {
     const tavilyKey = String(env?.TAVILY_API_KEY || "").trim();
     const braveKey = String(env?.BRAVE_SEARCH_API_KEY || "").trim();
@@ -275,71 +446,188 @@ export function createRealtimeWebSearchExecutor({
     };
   }
 
-  async function executeRealtimeSearch(rawArgs = {}, { signal = null } = {}) {
-    const parsed = normalizeSearchArgs(rawArgs);
-    if (!parsed.ok) {
-      return { isError: true, content: [{ type: "text", text: parsed.error }] };
-    }
-    const { query, recencyDays, mode, domains } = parsed.args;
-    const warnings = [];
-
-    const prompt = buildGroundedSearchPrompt({ query, recencyDays, mode, domains });
+  async function runSingleSubQuery({ subQuery, recencyDays, mode, domains, signal }) {
+    const prompt = buildGroundedSearchPrompt({
+      query: subQuery,
+      recencyDays,
+      mode,
+      domains,
+      todayIso: new Date(nowFn()).toISOString().slice(0, 10),
+    });
     const geminiRes = await runGeminiGroundedSearch({ prompt, domains, signal });
     if (geminiRes.ok && (geminiRes.hits.length > 0 || geminiRes.answerSummary)) {
-      return formatRealtimeSearchMcpResult({
-        query,
-        mode,
-        recencyDays,
-        domains,
+      return {
+        subQuery,
+        ok: true,
         backend: "gemini_grounding",
         answerSummary: geminiRes.answerSummary,
         hits: geminiRes.hits,
-        warnings,
-      });
+        searchQueries: geminiRes.searchQueries,
+        warnings: [],
+      };
     }
 
+    const warnings = [];
     if (geminiRes.error) {
       warnings.push(`Primary Gemini grounding skipped/failed: ${geminiRes.error}`);
     }
 
     const serpRes = await runSerpFallback({
-      query,
+      query: subQuery,
       recencyDays,
       domains,
       limit: mode === "deep" ? 12 : mode === "fast" ? 5 : 8,
       signal,
     });
     if (serpRes.ok) {
-      return formatRealtimeSearchMcpResult({
-        query,
-        mode,
-        recencyDays,
-        domains,
+      return {
+        subQuery,
+        ok: true,
         backend: serpRes.backend,
         answerSummary: serpRes.answerSummary,
         hits: serpRes.hits,
+        searchQueries: [subQuery],
         warnings: [...warnings, ...(serpRes.warnings || [])],
-      });
+      };
     }
 
     return {
-      isError: true,
-      content: [
-        {
-          type: "text",
-          text: `Real-time search failed: ${geminiRes.error || serpRes.error || "No live web search backend available."}`,
-        },
-      ],
+      subQuery,
+      ok: false,
+      backend: "none",
+      answerSummary: "",
+      hits: [],
+      searchQueries: [subQuery],
+      warnings: [...warnings, ...(serpRes.warnings || [])],
+      error: geminiRes.error || serpRes.error || "No live web search backend available.",
     };
   }
 
-  async function executeReadPassage(rawArgs = {}, { signal = null } = {}) {
+  async function buildPrunedPassageResponse({
+    fullMarkdown = "",
+    url,
+    finalUrl = "",
+    title = "",
+    focusQuery = "",
+    maxChars = 4800,
+    mode = "http_html",
+    viaShadowApi = false,
+    shadowRouteId = "",
+    learnedShadowRoutes = [],
+    staticity,
+    signal = null,
+    skipLateInteraction = false,
+    internalFullCapture = false,
+  }) {
+    const rawMd = String(fullMarkdown || "").trim();
+    const resolvedUrl = finalUrl || url;
+    let queryVecs = [];
+    let clauseWeights;
+    const chunkVecsById = new Map();
+
+    if (
+      !skipLateInteraction &&
+      focusQuery &&
+      rawMd.length > 360 &&
+      typeof embedTextsImpl === "function" &&
+      !signal?.aborted
+    ) {
+      const blocks = chunkWebMarkdownBlocks(rawMd, {
+        title,
+        url: resolvedUrl,
+        maxBlocks: 12,
+        targetChunkChars: 560,
+      });
+      if (blocks.length >= 2) {
+        const decomp = decomposeQueryClausesDetailed(focusQuery, { maxClauses: 3 });
+        const qClauses = decomp.clauses?.length ? decomp.clauses : [focusQuery];
+        clauseWeights = decomp.weights;
+        const embedTargets = [...qClauses, ...blocks.slice(0, 6).map(b => b.text)];
+        const vecs = await batchEmbedTexts(embedTargets, { maxPerBatch: 6, timeoutMs: 1200, signal });
+        const qVecs = vecs.slice(0, qClauses.length);
+        if (qVecs.every(v => Array.isArray(v) && v.length > 0)) {
+          queryVecs = qVecs;
+          blocks.slice(0, 6).forEach((blk, idx) => {
+            const vec = vecs[qClauses.length + idx];
+            if (Array.isArray(vec) && vec.length > 0) {
+              chunkVecsById.set(blk.chunkId, vec);
+            }
+          });
+        }
+      }
+    }
+
+    const pruned = prunePassageWithHybridEvidence({
+      fullMarkdown: rawMd,
+      url: resolvedUrl,
+      title,
+      focusQuery,
+      maxChars,
+      queryVecs,
+      clauseWeights,
+      chunkVecsById,
+      nowMs: nowFn(),
+    });
+
+    const formatted = formatPassageMcpResult({
+      url,
+      finalUrl: resolvedUrl,
+      title,
+      focusQuery,
+      maxChars,
+      passageText: pruned.prunedText,
+      fullLength: rawMd.length,
+      mode,
+      viaShadowApi,
+      shadowRouteId,
+      learnedShadowRoutes,
+      staticityTier: staticity.tier,
+      ttlMs: staticity.ttlMs,
+      chunksEvaluated: pruned.chunksEvaluated,
+      tokenReductionPct: pruned.tokenReductionPct,
+      usedLateInteraction: pruned.usedLateInteraction,
+    });
+    if (internalFullCapture) {
+      return { ...formatted, _fullMarkdown: rawMd };
+    }
+    return formatted;
+  }
+
+  async function executeReadPassage(
+    rawArgs = {},
+    { signal = null, bypassCache = false, skipLateInteraction = false, internalFullCapture = false } = {}
+  ) {
     const parsed = normalizePassageArgs(rawArgs, { allowLoopbackForTest });
     if (!parsed.ok) {
       return { isError: true, content: [{ type: "text", text: parsed.error }] };
     }
     const { url, focusQuery, maxChars } = parsed.args;
+    const canonUrl = canonicalizeWebSearchUrl(url) || url;
 
+    if (enableCache && !bypassCache) {
+      const cached = passageCache.get(canonUrl);
+      if (cached) {
+        const cachedStaticity = resolvePassageStaticityPolicy(cached.finalUrl || url, focusQuery, nowFn());
+        return await buildPrunedPassageResponse({
+          fullMarkdown: cached.fullMarkdown,
+          url,
+          finalUrl: cached.finalUrl,
+          title: cached.title,
+          focusQuery,
+          maxChars,
+          mode: `${cached.mode}_cache`,
+          viaShadowApi: cached.viaShadowApi,
+          shadowRouteId: cached.shadowRouteId || "",
+          learnedShadowRoutes: cached.learnedShadowRoutes || [],
+          staticity: cachedStaticity,
+          signal,
+          skipLateInteraction,
+          internalFullCapture,
+        });
+      }
+    }
+
+    // Path 1: Unbrowse Shadow API direct replay (~50ms)
     if (shadowRouteGraph) {
       try {
         const plan = planShadowApiExecution({
@@ -349,7 +637,7 @@ export function createRealtimeWebSearchExecutor({
           routeGraph: shadowRouteGraph,
         });
         if (plan?.path === "shadow_cache" && plan.route) {
-          const replay = await fetchShadowApiWithRedirectGuard(plan.route, {
+          const replay = await fetchShadowApiImpl(plan.route, {
             timeoutMs: 8000,
             signal,
             allowLoopbackForTest,
@@ -358,24 +646,44 @@ export function createRealtimeWebSearchExecutor({
             pageUrl: url,
             endpointUrl: replay.finalUrl,
             payload: replay.payload,
-            maxChars: Math.max(maxChars * 2, 12_000),
+            maxChars: Math.max(maxChars * 2, 16_000),
           });
           const rawText = String(formatted.textMarkdown || "").trim();
           if (rawText) {
             shadowRouteGraph.recordHit?.(plan.route.routeId, { latencyMs: replay.latencyMs });
-            const passage = focusQuery
-              ? sliceAnchorBlock(rawText, focusQuery, maxChars)
-              : rawText.slice(0, maxChars).trim();
-            return formatPassageMcpResult({
+            const title = formatted.title || "";
+            const shadowRouteId = String(plan.route.routeId || "");
+            const shadowStaticity = resolvePassageStaticityPolicy(replay.finalUrl || url, focusQuery, nowFn());
+            if (enableCache) {
+              passageCache.set(
+                canonUrl,
+                {
+                  url,
+                  finalUrl: replay.finalUrl,
+                  title,
+                  fullMarkdown: rawText,
+                  mode: "shadow_api",
+                  viaShadowApi: true,
+                  shadowRouteId,
+                  learnedShadowRoutes: [],
+                },
+                shadowStaticity.ttlMs
+              );
+            }
+            return await buildPrunedPassageResponse({
+              fullMarkdown: rawText,
               url,
               finalUrl: replay.finalUrl,
-              title: formatted.title || "",
+              title,
               focusQuery,
               maxChars,
-              passageText: passage,
-              fullLength: rawText.length,
               mode: "shadow_api",
               viaShadowApi: true,
+              shadowRouteId,
+              staticity: shadowStaticity,
+              signal,
+              skipLateInteraction,
+              internalFullCapture,
             });
           }
           shadowRouteGraph.recordDrift?.(plan.route.routeId);
@@ -383,7 +691,8 @@ export function createRealtimeWebSearchExecutor({
       } catch {}
     }
 
-    const fetched = await fetchPublicHtmlWithRedirectGuard(url, {
+    // Path 2: SSRF-guarded HTTP fetch + readable HTML/JSON extraction
+    const fetched = await fetchPublicHtmlImpl(url, {
       timeoutMs: 12_000,
       signal,
       allowLoopbackForTest,
@@ -392,6 +701,8 @@ export function createRealtimeWebSearchExecutor({
     let title = "";
     let fullMarkdown = "";
     let mode = "http_html";
+    let finalUrl = fetched.finalUrl;
+    let learnedShadowRoutes = [];
 
     if (ct.includes("application/json") || ct.includes("+json")) {
       mode = "http_json";
@@ -416,23 +727,329 @@ export function createRealtimeWebSearchExecutor({
       const extracted = extractReadableHtmlDocument(fetched.body, fetched.finalUrl, 24_000);
       title = extracted.title || extractDomainFromUrl(fetched.finalUrl);
       fullMarkdown = extracted.textMarkdown || "";
+
+      // Path 3: Warm Chromium + passive Shadow API route learning on SPA / JS-gated empty shells
+      if (
+        enableBrowserFallback &&
+        isLikelyEmptySpaHtml(fetched.body, fullMarkdown) &&
+        detectBrowserCapabilityImpl().browserRunner === "playwright"
+      ) {
+        try {
+          const browserRes = await browseExtractImpl(
+            {
+              url,
+              workspaceId,
+              maxChars: 24_000,
+              timeoutMs: 12_000,
+              signal,
+              includeScreenshot: false,
+              allowShadowReplay: false,
+              allowHttpFallback: false,
+            },
+            { allowLoopbackForTest, shadowRouteGraph }
+          );
+          if (browserRes?.ok && String(browserRes.textMarkdown || "").trim().length > fullMarkdown.length) {
+            mode = "chromium_spa";
+            title = browserRes.title || title;
+            fullMarkdown = String(browserRes.textMarkdown || "").trim();
+            finalUrl = browserRes.url || finalUrl;
+            learnedShadowRoutes = Array.isArray(browserRes.learnedShadowRoutes)
+              ? browserRes.learnedShadowRoutes
+              : [];
+          }
+        } catch {}
+      }
     }
 
-    const passageText = focusQuery
-      ? sliceAnchorBlock(fullMarkdown, focusQuery, maxChars)
-      : fullMarkdown.slice(0, maxChars).trim();
+    const staticity = resolvePassageStaticityPolicy(finalUrl || url, focusQuery, nowFn());
+    if (enableCache && fullMarkdown) {
+      passageCache.set(
+        canonUrl,
+        {
+          url,
+          finalUrl,
+          title,
+          fullMarkdown,
+          mode,
+          viaShadowApi: false,
+          shadowRouteId: "",
+          learnedShadowRoutes,
+        },
+        staticity.ttlMs
+      );
+    }
 
-    return formatPassageMcpResult({
+    return await buildPrunedPassageResponse({
+      fullMarkdown,
       url,
-      finalUrl: fetched.finalUrl,
+      finalUrl,
       title,
       focusQuery,
       maxChars,
-      passageText,
-      fullLength: fullMarkdown.length,
       mode,
       viaShadowApi: false,
+      learnedShadowRoutes,
+      staticity,
+      signal,
+      skipLateInteraction,
+      internalFullCapture,
     });
+  }
+
+  async function executeRealtimeSearch(rawArgs = {}, { signal = null, bypassCache = false } = {}) {
+    const parsed = normalizeSearchArgs(rawArgs);
+    if (!parsed.ok) {
+      return { isError: true, content: [{ type: "text", text: parsed.error }] };
+    }
+    const { query, recencyDays, mode, domains } = parsed.args;
+    const temporalPolicy = inferTemporalWebSearchPolicy({ query, recencyDays, nowMs: nowFn() });
+    const effectiveRecencyDays = recencyDays > 0 ? recencyDays : temporalPolicy.effectiveRecencyDays;
+
+    const searchCacheKey = JSON.stringify({
+      q: query.toLowerCase(),
+      mode,
+      recencyDays: effectiveRecencyDays,
+      domains,
+    });
+    if (enableCache && !bypassCache && !rawArgs?.bypassCache) {
+      const cached = searchCache.get(searchCacheKey);
+      if (cached) return cached;
+    }
+
+    // Step 2: Parallel Clause Fan-Out
+    const plan = planParallelWebSearchQueries({ query, mode, domains });
+    const subQueries = plan.subQueries.length ? plan.subQueries : [query];
+    const settledSub = await Promise.allSettled(
+      subQueries.map(subQ =>
+        runSingleSubQuery({
+          subQuery: subQ,
+          recencyDays: effectiveRecencyDays,
+          mode,
+          domains,
+          signal,
+        })
+      )
+    );
+    const subResults = settledSub.map((item, idx) =>
+      item.status === "fulfilled"
+        ? item.value
+        : {
+            subQuery: subQueries[idx],
+            ok: false,
+            backend: "none",
+            answerSummary: "",
+            hits: [],
+            error: String(item.reason?.message || item.reason || "Sub-query failed"),
+          }
+    );
+
+    const merged = mergeParallelSearchResults(subResults, {
+      domains,
+      limit: mode === "deep" ? 14 : mode === "fast" ? 6 : 10,
+    });
+    if (!merged.ok) {
+      const firstErr = subResults.find(r => r.error)?.error || "No live web search backend available.";
+      return {
+        isError: true,
+        content: [{ type: "text", text: `Real-time search failed: ${firstErr}` }],
+      };
+    }
+
+    // Step 2: Speculative Domain Prefetch of top unique URLs in parallel
+    const prefetchedPassagesByUrl = new Map();
+    const prefetchedUrls = [];
+    if (enableSpeculativePrefetch && plan.prefetchTargetCount > 0 && merged.hits.length > 0 && !signal?.aborted) {
+      const targets = [];
+      for (const h of merged.hits) {
+        const check = validatePublicWebUrl(h.url, { allowLoopbackForTest });
+        if (!check.ok) continue;
+        targets.push(h);
+        if (targets.length >= plan.prefetchTargetCount) break;
+      }
+
+      if (targets.length > 0) {
+        const prefetchCtrl = new AbortController();
+        const timer = setTimeout(() => prefetchCtrl.abort(new Error("Prefetch budget timeout")), 4500);
+        const onParentAbort = () => prefetchCtrl.abort(signal?.reason || new Error("Aborted"));
+        if (signal) signal.addEventListener("abort", onParentAbort, { once: true });
+
+        try {
+          const settledPref = await Promise.allSettled(
+            targets.map(t =>
+              executeReadPassage(
+                { url: t.url, focusQuery: query, maxChars: 12_000 },
+                { signal: prefetchCtrl.signal, skipLateInteraction: true, internalFullCapture: true }
+              )
+            )
+          );
+          settledPref.forEach((pRes, idx) => {
+            if (pRes.status !== "fulfilled" || pRes.value?.isError) return;
+            const sc = pRes.value?.structuredContent;
+            const rawFull = String(pRes.value?._fullMarkdown || sc?.passageText || "").trim();
+            if (!rawFull) return;
+            const targetHit = targets[idx];
+            const entry = {
+              title: sc?.title || targetHit.title,
+              passageText: rawFull,
+              publishedAt: targetHit.publishedAt || "",
+            };
+            prefetchedPassagesByUrl.set(targetHit.url, entry);
+            prefetchedPassagesByUrl.set(canonicalizeWebSearchUrl(targetHit.url) || targetHit.url, entry);
+            prefetchedUrls.push(targetHit.url);
+          });
+        } finally {
+          clearTimeout(timer);
+          if (signal) signal.removeEventListener("abort", onParentAbort);
+        }
+      }
+    }
+
+    // Step 5: Ephemeral In-Memory Hybrid Reranking & Evidence Pruning (BM25F + optional Chamfer Multi-Vec)
+    let queryVecs = [];
+    let clauseWeights;
+    const docVecsByUrl = new Map();
+    const chunkVecsByUrl = new Map();
+
+    if (mode !== "fast" && typeof embedTextsImpl === "function" && merged.hits.length > 0 && !signal?.aborted) {
+      const decomp = decomposeQueryClausesDetailed(query, { maxClauses: 3 });
+      const qClauses = decomp.clauses?.length ? decomp.clauses : [query];
+      clauseWeights = decomp.weights;
+
+      const textTargets = [...qClauses];
+      const chunkMappings = [];
+      const snippetMappings = [];
+
+      const maxEmbedDocs = mode === "deep" ? 10 : 8;
+      for (const h of merged.hits.slice(0, maxEmbedDocs)) {
+        const canon = canonicalizeWebSearchUrl(h.url) || h.url;
+        const pref = prefetchedPassagesByUrl.get(h.url) || prefetchedPassagesByUrl.get(canon) || null;
+        const rawPassage = String(pref?.passageText || "").trim();
+        if (rawPassage) {
+          const blocks = chunkWebMarkdownBlocks(rawPassage, {
+            title: pref?.title || h.title,
+            url: h.url,
+            maxBlocks: 12,
+            targetChunkChars: 560,
+          });
+          for (const blk of blocks.slice(0, 4)) {
+            if (textTargets.length >= 18) break;
+            chunkMappings.push({ url: h.url, canon, chunkId: blk.chunkId, idx: textTargets.length });
+            textTargets.push(blk.text);
+          }
+        } else if (textTargets.length < 18) {
+          const snipText = `${h.title || ""}\n${h.snippet || ""}`.trim();
+          if (snipText) {
+            snippetMappings.push({ url: h.url, canon, idx: textTargets.length });
+            textTargets.push(snipText);
+          }
+        }
+      }
+
+      if (textTargets.length > qClauses.length) {
+        const vecs = await batchEmbedTexts(textTargets, { maxPerBatch: 6, timeoutMs: 1500, signal });
+        const qVecs = vecs.slice(0, qClauses.length);
+        if (qVecs.every(v => Array.isArray(v) && v.length > 0)) {
+          queryVecs = qVecs;
+          for (const cm of chunkMappings) {
+            const vec = vecs[cm.idx];
+            if (!Array.isArray(vec) || !vec.length) continue;
+            let m = chunkVecsByUrl.get(cm.url);
+            if (!m) {
+              m = new Map();
+              chunkVecsByUrl.set(cm.url, m);
+              chunkVecsByUrl.set(cm.canon, m);
+            }
+            m.set(cm.chunkId, vec);
+          }
+          for (const sm of snippetMappings) {
+            const vec = vecs[sm.idx];
+            if (!Array.isArray(vec) || !vec.length) continue;
+            docVecsByUrl.set(sm.url, [vec]);
+            docVecsByUrl.set(sm.canon, [vec]);
+          }
+        }
+      }
+    }
+
+    const reranked = rerankAndPruneWebHits({
+      query,
+      hits: merged.hits,
+      prefetchedPassagesByUrl,
+      temporalPolicy,
+      queryVecs,
+      clauseWeights,
+      docVecsByUrl,
+      chunkVecsByUrl,
+      maxHits: mode === "deep" ? 12 : mode === "fast" ? 6 : 8,
+      nowMs: nowFn(),
+    });
+
+    // Step 6: Ambiguity-Gated Noise Filtering & Evidence-Saturation Stopping
+    const saturation = assessWebSearchSaturation(reranked.candidates, { query });
+    let finalHits = reranked.hits;
+
+    if (
+      enableAmbiguityFilter &&
+      mode === "deep" &&
+      saturation.filterDecision.required &&
+      reranked.candidates.length >= 3 &&
+      resolveKeys().length > 0 &&
+      !signal?.aborted
+    ) {
+      try {
+        const pool = reranked.candidates.slice(0, 6).map(c => ({
+          ...c,
+          id: c.it?.url || c.hit?.url,
+          it: {
+            ...c.it,
+            title: sanitizeRankerText(c.it?.title || "", 130),
+            summary: sanitizeRankerText(c.focusedPassage || c.safeSnippet || "", 170),
+          },
+        }));
+        const dualPayloads = buildDualOrderFilterPayloads(query, pool, { intent: "web_search" });
+        const [fwdVerdict, revVerdict] = saturation.filterDecision.dualOrder
+          ? await Promise.all([
+              runGeminiFilterPass({ prompt: dualPayloads.forward.prompt, signal }),
+              runGeminiFilterPass({ prompt: dualPayloads.reverse.prompt, signal }),
+            ])
+          : [await runGeminiFilterPass({ prompt: dualPayloads.forward.prompt, signal }), null];
+        if (fwdVerdict || revVerdict) {
+          const filteredCands = fuseDualOrderFilterVerdicts(pool, fwdVerdict, revVerdict, { maxPool: 6 });
+          const keptOrder = filteredCands
+            .map(fc => finalHits.find(h => h.url === (fc.id || fc.it?.url)))
+            .filter(Boolean);
+          const remaining = finalHits.filter(h => !keptOrder.some(k => k.url === h.url));
+          if (keptOrder.length > 0) {
+            finalHits = assignWebCiteKeys([...keptOrder, ...remaining]);
+          }
+        }
+      } catch {}
+    }
+
+    // Step 7: Cross-Source Contradiction Detection
+    const conflicts = detectWebSourceContradictions(finalHits, prefetchedPassagesByUrl, query);
+
+    const out = formatRealtimeSearchMcpResult({
+      query,
+      mode,
+      recencyDays: effectiveRecencyDays,
+      domains,
+      backend: merged.backend,
+      answerSummary: merged.answerSummary,
+      hits: finalHits,
+      warnings: merged.warnings,
+      subQueries,
+      prefetchedUrls,
+      conflicts,
+      saturationStatus: saturation.saturationStatus,
+      temporalPolicy,
+      evidencePruning: reranked.evidencePruning,
+    });
+
+    if (enableCache) {
+      searchCache.set(searchCacheKey, out, temporalPolicy.ttlMs);
+    }
+    return out;
   }
 
   async function executeVerifyClaims(rawArgs = {}, { signal = null } = {}) {
@@ -445,15 +1062,25 @@ export function createRealtimeWebSearchExecutor({
     const refPassages = [];
     const refHits = [];
 
-    for (const refUrl of referenceUrls) {
-      try {
-        const res = await executeReadPassage(
-          { url: refUrl, focusQuery: claims.join(" "), maxChars: 3600 },
-          { signal }
-        );
+    if (referenceUrls.length > 0) {
+      const refResults = await Promise.allSettled(
+        referenceUrls.map(refUrl =>
+          executeReadPassage(
+            { url: refUrl, focusQuery: claims.join(" "), maxChars: 3600 },
+            { signal }
+          )
+        )
+      );
+      refResults.forEach((item, idx) => {
+        const refUrl = referenceUrls[idx];
+        if (item.status === "rejected") {
+          referenceReadErrors.push({ url: refUrl, reason: String(item.reason?.message || item.reason).slice(0, 160) });
+          return;
+        }
+        const res = item.value;
         if (res?.isError) {
           referenceReadErrors.push({ url: refUrl, reason: res.content?.[0]?.text || "Read failed" });
-          continue;
+          return;
         }
         const sc = res.structuredContent || {};
         refPassages.push(sc);
@@ -462,15 +1089,14 @@ export function createRealtimeWebSearchExecutor({
           url: sc.finalUrl || refUrl,
           domain: extractDomainFromUrl(sc.finalUrl || refUrl),
           snippet: String(sc.passageText || "").slice(0, 260),
+          quoteSpan: String(sc.passageText || "").slice(0, 260),
           provider: "direct_fetch",
         });
-      } catch (err) {
-        referenceReadErrors.push({ url: refUrl, reason: String(err?.message || err).slice(0, 160) });
-      }
+      });
     }
 
     const verifyPrompt = [
-      `Today's date: ${new Date().toISOString().slice(0, 10)}.`,
+      `Today's date: ${new Date(nowFn()).toISOString().slice(0, 10)}.`,
       "Fact-check each atomic claim below using Google Search and any provided reference excerpts.",
       "Return ONLY valid JSON matching: {\"verdicts\":[{\"claim\":\"...\",\"verdict\":\"supported|partially_supported|contradicted|unverified\",\"confidence\":0.0,\"rationale\":\"...\",\"sourceIndices\":[1]}]}",
       refPassages.length
@@ -484,6 +1110,11 @@ export function createRealtimeWebSearchExecutor({
     const geminiRes = await runGeminiGroundedSearch({ prompt: verifyPrompt, signal });
     let combinedHits = assignWebCiteKeys([...refHits, ...(geminiRes.ok ? geminiRes.hits : [])]);
     let backend = geminiRes.ok ? "gemini_grounding" : refHits.length ? "direct_fetch" : "none";
+
+    const passageMap = new Map(
+      refPassages.map(p => [String(p.finalUrl || p.url || ""), { title: p.title, passageText: p.passageText }])
+    );
+    const conflicts = detectWebSourceContradictions(combinedHits, passageMap, claims.join(" "));
 
     if (geminiRes.ok) {
       const jsonOut = parseJsonObjectFromText(geminiRes.answerSummary);
@@ -511,10 +1142,12 @@ export function createRealtimeWebSearchExecutor({
           referenceReadErrors,
         });
       }
-      const heuristicFromSummary = buildHeuristicClaimVerdicts(claims, combinedHits, [
-        ...refPassages,
-        { passageText: geminiRes.answerSummary },
-      ]);
+      const heuristicFromSummary = buildHeuristicClaimVerdicts(
+        claims,
+        combinedHits,
+        [...refPassages, { passageText: geminiRes.answerSummary }],
+        conflicts
+      );
       return formatVerifyClaimsMcpResult({
         verdicts: heuristicFromSummary,
         hits: combinedHits,
@@ -541,7 +1174,8 @@ export function createRealtimeWebSearchExecutor({
       };
     }
 
-    const verdicts = buildHeuristicClaimVerdicts(claims, combinedHits, refPassages);
+    const postSerpConflicts = detectWebSourceContradictions(combinedHits, passageMap, claims.join(" "));
+    const verdicts = buildHeuristicClaimVerdicts(claims, combinedHits, refPassages, postSerpConflicts);
     return formatVerifyClaimsMcpResult({
       verdicts,
       hits: combinedHits,
@@ -551,7 +1185,7 @@ export function createRealtimeWebSearchExecutor({
   }
 
   async function executeWatchDelta(rawArgs = {}, { signal = null } = {}) {
-    const parsed = normalizeWatchDeltaArgs(rawArgs, { allowLoopbackForTest });
+    const parsed = normalizeWatchDeltaArgs(rawArgs, { allowLoopbackForTest, nowMs: nowFn() });
     if (!parsed.ok) {
       return { isError: true, content: [{ type: "text", text: parsed.error }] };
     }
@@ -561,7 +1195,7 @@ export function createRealtimeWebSearchExecutor({
     if (isUrl) {
       const passageRes = await executeReadPassage(
         { url: target, focusQuery: "changelog release update latest 2026", maxChars: 4800 },
-        { signal }
+        { signal, bypassCache: true }
       );
       if (passageRes.isError) return passageRes;
       const sc = passageRes.structuredContent || {};
@@ -582,6 +1216,7 @@ export function createRealtimeWebSearchExecutor({
         recencyDays,
         mode: "fast",
         domains: domain ? [domain] : [],
+        todayIso: new Date(nowFn()).toISOString().slice(0, 10),
       });
       const geminiRes = await runGeminiGroundedSearch({ prompt: searchPrompt, domains: domain ? [domain] : [], signal });
       if (geminiRes.ok && (geminiRes.answerSummary || geminiRes.hits.length)) {
@@ -608,7 +1243,7 @@ export function createRealtimeWebSearchExecutor({
     }
 
     const searchRes = await executeRealtimeSearch(
-      { query: target, recencyDays, mode: "balanced" },
+      { query: target, recencyDays, mode: "balanced", bypassCache: true },
       { signal }
     );
     if (searchRes.isError) return searchRes;
@@ -628,11 +1263,12 @@ export function createRealtimeWebSearchExecutor({
 
   async function executeTool(toolName, rawArgs = {}, execOpts = {}) {
     const signal = execOpts?.signal || null;
+    const bypassCache = Boolean(execOpts?.bypassCache || rawArgs?.bypassCache);
     if (toolName === "web_search_realtime") {
-      return await executeRealtimeSearch(rawArgs, { signal });
+      return await executeRealtimeSearch(rawArgs, { signal, bypassCache });
     }
     if (toolName === "web_read_passage") {
-      return await executeReadPassage(rawArgs, { signal });
+      return await executeReadPassage(rawArgs, { signal, bypassCache });
     }
     if (toolName === "web_verify_claims") {
       return await executeVerifyClaims(rawArgs, { signal });
@@ -650,7 +1286,8 @@ export function createRealtimeWebSearchExecutor({
     const geminiConfigured = resolveKeys().length > 0;
     const tavilyConfigured = Boolean(String(env?.TAVILY_API_KEY || "").trim());
     const braveConfigured = Boolean(String(env?.BRAVE_SEARCH_API_KEY || "").trim());
-    const shadowStats = shadowRouteGraph?.getStats?.(workspaceId) || { totalRoutes: 0 };
+    const shadowStats = shadowRouteGraph?.getStats?.(workspaceId) || { total: 0 };
+    const browserReady = detectBrowserCapabilityImpl().browserRunner === "playwright";
     const statusObj = {
       connectorId: BUILTIN_WEB_SEARCH_CONNECTOR_ID,
       connectorName: BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
@@ -661,11 +1298,28 @@ export function createRealtimeWebSearchExecutor({
         tavilyFallback: tavilyConfigured,
         braveFallback: braveConfigured,
       },
+      pipelineCapabilities: {
+        parallelClauseFanOut: true,
+        speculativeDomainPrefetch: enableSpeculativePrefetch,
+        shadowApiFirst: true,
+        chromiumSpaFallback: enableBrowserFallback && browserReady,
+        temporalFreshnessRouting: true,
+        asteriaStaticityCache: enableCache,
+        hybridBm25fRrfRerank: true,
+        ephemeralHybridChunkRerank: true,
+        lateInteractionChamfer: typeof embedTextsImpl === "function",
+        ambiguityDualOrderFilter: enableAmbiguityFilter,
+        crossSourceContradictionRadar: true,
+      },
+      cacheStats: {
+        search: searchCache.getStats(),
+        passages: passageCache.getStats(),
+      },
       ssrfProtection: "strict_public_ipv4_ipv6_dns_rebinding_guard",
       untrustedExternalQuarantine: true,
-      shadowApiRoutesCached: Number(shadowStats.totalRoutes || 0),
+      shadowApiRoutesCached: Number(shadowStats.total ?? shadowStats.totalRoutes ?? 0),
       tools: REALTIME_WEB_SEARCH_TOOLS.map(t => t.name),
-      checkedAt: new Date().toISOString(),
+      checkedAt: new Date(nowFn()).toISOString(),
     };
     return {
       contents: [

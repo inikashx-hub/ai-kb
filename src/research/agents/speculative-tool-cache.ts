@@ -6,6 +6,11 @@
  * - Ruan et al. (2025) Asteria Staticity-Aware Tool Caching (arXiv:2509.17360)
  */
 
+import {
+  inferTemporalWebSearchPolicy,
+  resolvePassageStaticityPolicy,
+} from '../mcp/web-search-mcp.js';
+
 export type AsteriaStaticityTier =
   | 'static_immutable'
   | 'semi_static'
@@ -42,6 +47,8 @@ const SEMI_STATIC_TOOLS: Record<string, { ttlMs: number; namespace: string }> = 
   ws_drive_read_file: { ttlMs: 120_000, namespace: 'ws_drive' },
   get_project_memory: { ttlMs: 120_000, namespace: 'memory' },
   query_episodic_timeline: { ttlMs: 120_000, namespace: 'memory' },
+  web_read_passage: { ttlMs: 120_000, namespace: 'web_search' },
+  'mcp__realtime-web-search__web_read_passage': { ttlMs: 120_000, namespace: 'web_search' },
 };
 
 const VOLATILE_TOOLS: Record<string, { ttlMs: number; namespace: string }> = {
@@ -52,12 +59,36 @@ const VOLATILE_TOOLS: Record<string, { ttlMs: number; namespace: string }> = {
   ws_tasks_list: { ttlMs: 25_000, namespace: 'ws_tasks' },
   vm_list_files: { ttlMs: 25_000, namespace: 'vm' },
   get_tracker_summary: { ttlMs: 25_000, namespace: 'kb' },
+  web_search_realtime: { ttlMs: 45_000, namespace: 'web_search' },
+  'mcp__realtime-web-search__web_search_realtime': { ttlMs: 45_000, namespace: 'web_search' },
+  web_verify_claims: { ttlMs: 45_000, namespace: 'web_search' },
+  'mcp__realtime-web-search__web_verify_claims': { ttlMs: 45_000, namespace: 'web_search' },
+  web_watch_delta: { ttlMs: 30_000, namespace: 'web_search' },
+  'mcp__realtime-web-search__web_watch_delta': { ttlMs: 30_000, namespace: 'web_search' },
 };
 
-export function classifyToolCachePolicy(toolName = ''): ToolCachePolicy {
+export function classifyToolCachePolicy(toolName = '', args: any = null): ToolCachePolicy {
   const clean = String(toolName || '').trim();
   if (!clean) {
     return { cacheable: false, tier: 'non_cacheable', ttlMs: 0, namespace: '' };
+  }
+  if (clean === 'web_search_realtime' || clean === 'mcp__realtime-web-search__web_search_realtime') {
+    const query = String(args?.query || '').trim();
+    const recencyDays = Number(args?.recencyDays || 0);
+    if (query || recencyDays > 0) {
+      const tp = inferTemporalWebSearchPolicy({ query, recencyDays });
+      return { cacheable: true, tier: tp.staticityTier, ttlMs: tp.ttlMs, namespace: 'web_search' };
+    }
+    return { cacheable: true, tier: 'volatile', ttlMs: 45_000, namespace: 'web_search' };
+  }
+  if (clean === 'web_read_passage' || clean === 'mcp__realtime-web-search__web_read_passage') {
+    const url = String(args?.url || '').trim();
+    const focusQuery = String(args?.focusQuery || '').trim();
+    if (url || focusQuery) {
+      const sp = resolvePassageStaticityPolicy(url, focusQuery);
+      return { cacheable: true, tier: sp.tier, ttlMs: sp.ttlMs, namespace: 'web_search' };
+    }
+    return { cacheable: true, tier: 'semi_static', ttlMs: 120_000, namespace: 'web_search' };
   }
   if (STATIC_IMMUTABLE_TOOLS[clean]) {
     const cfg = STATIC_IMMUTABLE_TOOLS[clean];
@@ -170,7 +201,7 @@ export function createSpeculativeToolCache({
   };
 
   const get = (workspaceId = 'default', toolName = '', args: any = {}) => {
-    const policy = classifyToolCachePolicy(toolName);
+    const policy = classifyToolCachePolicy(toolName, args);
     if (!policy.cacheable) return null;
     const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
     const entry = store.get(key);
@@ -198,15 +229,48 @@ export function createSpeculativeToolCache({
     };
   };
 
+  const resolveEffectiveEntryPolicy = (
+    basePolicy: ToolCachePolicy,
+    value: any,
+    opts?: { ttlMs?: number; tier?: AsteriaStaticityTier }
+  ): { tier: AsteriaStaticityTier; ttlMs: number } => {
+    const tr = value?.toolResult && typeof value.toolResult === 'object' ? value.toolResult : value;
+    const sc = tr?.structuredContent && typeof tr.structuredContent === 'object' ? tr.structuredContent : null;
+    const rawTier =
+      opts?.tier ||
+      tr?.staticityTier ||
+      tr?.temporalPolicy?.staticityTier ||
+      sc?.staticityTier ||
+      sc?.temporalPolicy?.staticityTier ||
+      basePolicy.tier;
+    const tier: AsteriaStaticityTier =
+      rawTier === 'static_immutable' || rawTier === 'semi_static' || rawTier === 'volatile'
+        ? rawTier
+        : basePolicy.tier;
+    const rawTtl = Number(
+      opts?.ttlMs ??
+        tr?.ttlMs ??
+        tr?.temporalPolicy?.ttlMs ??
+        sc?.ttlMs ??
+        sc?.temporalPolicy?.ttlMs ??
+        basePolicy.ttlMs
+    );
+    const ttlMs = Number.isFinite(rawTtl) && rawTtl > 0
+      ? Math.max(5_000, Math.min(7 * 86_400_000, Math.round(rawTtl)))
+      : basePolicy.ttlMs;
+    return { tier, ttlMs };
+  };
+
   const set = (
     workspaceId = 'default',
     toolName = '',
     args: any = {},
     value: any,
-    { speculative = false }: { speculative?: boolean } = {}
+    opts: { speculative?: boolean; ttlMs?: number; tier?: AsteriaStaticityTier } = {}
   ) => {
-    const policy = classifyToolCachePolicy(toolName);
+    const policy = classifyToolCachePolicy(toolName, args);
     if (!policy.cacheable || !isValidCacheableValue(value)) return null;
+    const effective = resolveEffectiveEntryPolicy(policy, value, opts);
     const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
     const nowMs = nowFn();
     if (store.has(key)) {
@@ -220,11 +284,11 @@ export function createSpeculativeToolCache({
       workspaceId: String(workspaceId || 'default').trim() || 'default',
       toolName: String(toolName || '').trim(),
       namespace: policy.namespace,
-      tier: policy.tier,
-      ttlMs: policy.ttlMs,
+      tier: effective.tier,
+      ttlMs: effective.ttlMs,
       cachedAtMs: nowMs,
-      expiresAtMs: nowMs + policy.ttlMs,
-      speculative: Boolean(speculative),
+      expiresAtMs: nowMs + effective.ttlMs,
+      speculative: Boolean(opts?.speculative),
       value,
     };
     store.set(key, entry);
@@ -237,7 +301,7 @@ export function createSpeculativeToolCache({
     args: any = {},
     factory: () => Promise<any>
   ) => {
-    const policy = classifyToolCachePolicy(toolName);
+    const policy = classifyToolCachePolicy(toolName, args);
     if (!policy.cacheable || typeof factory !== 'function') return null;
     const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
 
@@ -269,7 +333,7 @@ export function createSpeculativeToolCache({
   };
 
   const awaitOrGet = async (workspaceId = 'default', toolName = '', args: any = {}) => {
-    const policy = classifyToolCachePolicy(toolName);
+    const policy = classifyToolCachePolicy(toolName, args);
     if (!policy.cacheable) return null;
     const immediate = get(workspaceId, toolName, args);
     if (immediate) return immediate;
@@ -370,6 +434,7 @@ function collectResultItems(result: any): any[] {
     payload.files,
     payload.packs,
     payload.hits,
+    payload.structuredContent?.hits,
     payload.results,
     payload.items,
     payload.sources,
@@ -377,6 +442,7 @@ function collectResultItems(result: any): any[] {
     payload.typedPayload?.files,
     payload.typedPayload?.items,
     payload.typedPayload?.results,
+    payload.typedPayload?.hits,
   ];
   for (const c of candidates) {
     if (Array.isArray(c) && c.length > 0) return c;
@@ -503,6 +569,27 @@ export function planSpeculativePrefetchFollowups(
         args: { path: c.path },
         reason: 'speculative_vm_top_file',
       });
+    }
+    return steps;
+  }
+
+  if (clean === 'web_search_realtime' || clean === 'mcp__realtime-web-search__web_search_realtime') {
+    const targetTool =
+      clean === 'mcp__realtime-web-search__web_search_realtime'
+        ? 'mcp__realtime-web-search__web_read_passage'
+        : 'web_read_passage';
+    const focusQuery = String(_args?.query || '').trim().slice(0, 240);
+    for (const item of items) {
+      if (item?.prefetched) continue;
+      const url = String(item?.url || '').trim();
+      if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+      seen.add(url);
+      steps.push({
+        toolName: targetTool,
+        args: focusQuery ? { url, focusQuery } : { url },
+        reason: 'speculative_web_top_hit',
+      });
+      if (steps.length >= 2) break;
     }
     return steps;
   }

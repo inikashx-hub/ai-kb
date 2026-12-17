@@ -891,7 +891,7 @@ export function wrapExecuteCallBatchWithSpeculativeCache({
       const args = fc?.args && typeof fc.args === 'object' ? fc.args : {};
       if (!toolName) continue;
       if (isFirstResumed && forceDecision && i === 0) continue;
-      const policy = classifyToolCachePolicy(toolName);
+      const policy = classifyToolCachePolicy(toolName, args);
       if (!policy.cacheable || hasCapabilityVarHandleInArgs(args)) continue;
       const hit = await speculativeCache.awaitOrGet(cleanWs, toolName, args);
       if (!hit?.hit || !hit.entry?.value) continue;
@@ -951,7 +951,8 @@ export function wrapExecuteCallBatchWithSpeculativeCache({
       const absIdx = leadingIdx + offset;
       if (isFirstResumed && forceDecision && absIdx === 0) return false;
       const fc = raw?.fc ? raw.fc : raw;
-      return classifyToolCachePolicy(String(fc?.name || '').trim()).cacheable;
+      const fcArgs = fc?.args && typeof fc.args === 'object' ? fc.args : {};
+      return classifyToolCachePolicy(String(fc?.name || '').trim(), fcArgs).cacheable;
     });
 
     const missingCalls: any[] = [];
@@ -991,7 +992,7 @@ export function wrapExecuteCallBatchWithSpeculativeCache({
       const toolName = String(fc?.name || '').trim();
       const args = fc?.args && typeof fc.args === 'object' ? fc.args : {};
       const resultObj = part?.functionResponse?.response?.result;
-      const policy = classifyToolCachePolicy(toolName);
+      const policy = classifyToolCachePolicy(toolName, args);
 
       if (policy.cacheable) {
         if (!hasCapabilityVarHandleInArgs(args) && isCacheableToolResultObject(resultObj)) {

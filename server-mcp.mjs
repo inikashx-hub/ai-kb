@@ -767,7 +767,10 @@ export function createMcpRegistry({
   let activeWebSearchExecutor = webSearchExecutor || null;
   const getWebSearchExecutor = () => {
     if (!activeWebSearchExecutor) {
-      activeWebSearchExecutor = createRealtimeWebSearchExecutor({ workspaceId: cleanWs });
+      activeWebSearchExecutor = createRealtimeWebSearchExecutor({
+        workspaceId: cleanWs,
+        embedTextsImpl: activeEmbedTextsFn,
+      });
     }
     return activeWebSearchExecutor;
   };
