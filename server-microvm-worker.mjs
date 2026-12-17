@@ -1,5 +1,10 @@
 import WebSocket from 'ws';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
+import {
+  classifySandboxOperationSemantics,
+  createOverlappedSyncScheduler,
+  selectMicroVmSyncMode,
+} from './web/lib/checkpoint-elision-core.mjs';
 
 export function createMicroVmWorkerAdapter({
   workerUrl = '',
@@ -12,6 +17,19 @@ export function createMicroVmWorkerAdapter({
   let lastHealth = null;
   let lastProbeError = '';
   let healthy = Boolean(cleanUrl);
+  const workerSyncEpochs = new Map(); // workspaceId -> { lastSyncedHostEpoch, lastSyncedHostHash, lastSyncedWorkerEpoch, lastSyncedWorkerHash }
+  const syncScheduler = createOverlappedSyncScheduler();
+  const syncStats = {
+    totalCalls: 0,
+    outboundElided: 0,
+    outboundDeltas: 0,
+    outboundFullSnapshots: 0,
+    inboundElided: 0,
+    inboundDeltas: 0,
+    inboundFullSnapshots: 0,
+    bytesSent: 0,
+    bytesReceived: 0,
+  };
 
   const isAvailable = () => Boolean(cleanUrl && healthy);
 
@@ -79,67 +97,203 @@ export function createMicroVmWorkerAdapter({
       isolationTier: avail ? String(lastHealth?.isolationTier || 'microvm_gvisor') : 'none',
       defaultNetworkPolicy: 'offline',
       snapshotFormat: 'tar.gz',
+      deltaSyncProtocol: 'crab_delta_v1',
       workerUrl: cleanUrl || '',
       ...(lastProbeError ? { probeError: lastProbeError } : {}),
     };
   };
 
-  const hydrateArchiveIfNeeded = async (workspaceId, out) => {
-    if (out?.archiveB64 && sandboxRuntimeFallback?.restoreFromArchiveBuffer) {
+  const buildOutboundSyncPayload = async workspaceId => {
+    if (!sandboxRuntimeFallback) return { mode: 'none', payload: {} };
+    await syncScheduler.flush(workspaceId);
+    const known = workerSyncEpochs.get(workspaceId) || null;
+    const hostState = sandboxRuntimeFallback.getWorkspaceStateEpoch?.(workspaceId);
+    if (!hostState) {
+      // Fallback if runtime lacks epoch API
       try {
-        await sandboxRuntimeFallback.restoreFromArchiveBuffer(
-          workspaceId,
-          Buffer.from(String(out.archiveB64), 'base64')
-        );
+        await sandboxRuntimeFallback.snapshot(workspaceId);
+        const bytes = sandboxRuntimeFallback.getSnapshotArchiveBytes(workspaceId);
+        const b64 = bytes ? bytes.toString('base64') : '';
+        if (b64) {
+          syncStats.outboundFullSnapshots += 1;
+          syncStats.bytesSent += b64.length;
+          return { mode: 'full', payload: { workspaceSnapshotB64: b64 } };
+        }
       } catch {}
+      syncStats.outboundElided += 1;
+      return { mode: 'none', payload: {} };
     }
-  };
 
-  const buildArchiveIfAvailable = async workspaceId => {
-    if (!sandboxRuntimeFallback) return '';
+    // Empty brand-new workspace with no taint needs zero archive bytes on initial sync
+    const taintInfo = sandboxRuntimeFallback.getWorkspaceTaintStatus?.(workspaceId);
+    if (!known && hostState.fileCount === 0 && !taintInfo?.workspaceTainted) {
+      syncStats.outboundElided += 1;
+      return { mode: 'none', hostEpoch: hostState.stateEpoch, hostHash: hostState.manifestHash, payload: {} };
+    }
+
+    const deltaAttempt =
+      known && typeof sandboxRuntimeFallback.computeWorkspaceDelta === 'function'
+        ? sandboxRuntimeFallback.computeWorkspaceDelta(workspaceId, {
+            sinceEpoch: known.lastSyncedHostEpoch,
+            sinceHash: known.lastSyncedHostHash,
+          })
+        : null;
+
+    const chosenMode = selectMicroVmSyncMode({
+      hostEpoch: hostState.stateEpoch,
+      workerKnownEpoch: known ? known.lastSyncedHostEpoch : -1,
+      hostManifestHash: hostState.manifestHash,
+      workerKnownHash: known ? known.lastSyncedHostHash : '',
+      deltaAvailable: deltaAttempt?.mode === 'delta',
+      deltaBytes: deltaAttempt?.totalDeltaBytes || 0,
+    });
+
+    if (chosenMode === 'none') {
+      syncStats.outboundElided += 1;
+      return {
+        mode: 'none',
+        hostEpoch: hostState.stateEpoch,
+        hostHash: hostState.manifestHash,
+        payload: {},
+      };
+    }
+
+    if (chosenMode === 'delta' && deltaAttempt?.mode === 'delta') {
+      syncStats.outboundDeltas += 1;
+      const serializedSize = JSON.stringify(deltaAttempt).length;
+      syncStats.bytesSent += serializedSize;
+      return {
+        mode: 'delta',
+        hostEpoch: hostState.stateEpoch,
+        hostHash: hostState.manifestHash,
+        payload: { workspaceDelta: deltaAttempt },
+      };
+    }
+
     try {
       await sandboxRuntimeFallback.snapshot(workspaceId);
       const bytes = sandboxRuntimeFallback.getSnapshotArchiveBytes(workspaceId);
-      return bytes ? bytes.toString('base64') : '';
-    } catch {
-      return '';
-    }
+      const b64 = bytes ? bytes.toString('base64') : '';
+      if (b64) {
+        syncStats.outboundFullSnapshots += 1;
+        syncStats.bytesSent += b64.length;
+        return {
+          mode: 'full',
+          hostEpoch: hostState.stateEpoch,
+          hostHash: hostState.manifestHash,
+          payload: { workspaceSnapshotB64: b64 },
+        };
+      }
+    } catch {}
+    syncStats.outboundElided += 1;
+    return { mode: 'none', hostEpoch: hostState.stateEpoch, hostHash: hostState.manifestHash, payload: {} };
   };
 
-  const runCode = async (workspaceId = 'default', language = 'python', payload = {}) => {
+  const applyInboundSyncFromWorker = async (workspaceId, out, { overlapHostSync = false } = {}) => {
+    const applyTask = async () => {
+      if (out?.delta && sandboxRuntimeFallback?.applyWorkspaceDelta) {
+        syncStats.inboundDeltas += 1;
+        syncStats.bytesReceived += JSON.stringify(out.delta).length;
+        await sandboxRuntimeFallback.applyWorkspaceDelta(workspaceId, out.delta).catch(() => {});
+      } else if (out?.archiveB64 && sandboxRuntimeFallback?.restoreFromArchiveBuffer) {
+        syncStats.inboundFullSnapshots += 1;
+        syncStats.bytesReceived += String(out.archiveB64).length;
+        try {
+          await sandboxRuntimeFallback.restoreFromArchiveBuffer(
+            workspaceId,
+            Buffer.from(String(out.archiveB64), 'base64')
+          );
+        } catch {}
+      } else {
+        syncStats.inboundElided += 1;
+      }
+
+      const postHostState = sandboxRuntimeFallback?.getWorkspaceStateEpoch?.(workspaceId, { refresh: true });
+      workerSyncEpochs.set(workspaceId, {
+        lastSyncedHostEpoch: postHostState?.stateEpoch ?? out?.stateEpoch ?? 0,
+        lastSyncedHostHash: postHostState?.manifestHash ?? out?.manifestHash ?? '',
+        lastSyncedWorkerEpoch: Number.isFinite(out?.stateEpoch) ? Number(out.stateEpoch) : 0,
+        lastSyncedWorkerHash: String(out?.manifestHash || ''),
+      });
+    };
+
+    if (overlapHostSync && (out?.delta || out?.archiveB64)) {
+      const p = syncScheduler.schedule(workspaceId, applyTask);
+      return { overlapped: true, syncPromise: p };
+    }
+    await applyTask();
+    return { overlapped: false };
+  };
+
+  const runCode = async (workspaceId = 'default', language = 'python', payload = {}, opts = {}) => {
     const cleanWs = normalizeWorkspaceId(workspaceId);
-    const workspaceSnapshotB64 = await buildArchiveIfAvailable(cleanWs);
+    syncStats.totalCalls += 1;
+    const outbound = await buildOutboundSyncPayload(cleanWs);
     const out = await postWorkerJson('/run', {
       workspaceId: cleanWs,
       language,
       ...payload,
-      ...(workspaceSnapshotB64 ? { workspaceSnapshotB64 } : {}),
-      includeArchiveB64: true,
+      ...outbound.payload,
+      includeDelta: true,
+      elideCleanSnapshot: true,
+      includeArchiveB64: Boolean(payload?.forceArchiveB64),
     });
-    await hydrateArchiveIfNeeded(cleanWs, out);
-    return { ...out, runtime: 'microvm_worker' };
+    const syncInfo = await applyInboundSyncFromWorker(cleanWs, out, {
+      overlapHostSync: Boolean(opts?.overlapHostSync ?? payload?.overlapHostSync),
+    });
+    return {
+      ...out,
+      runtime: 'microvm_worker',
+      outboundSyncMode: outbound.mode,
+      inboundSyncMode: out?.syncMode || (out?.delta ? 'delta' : out?.archiveB64 ? 'full' : 'none'),
+      overlappedHostSync: syncInfo.overlapped,
+    };
   };
 
-  const executeVmTool = async (toolName, args = {}, { workspaceId = 'default' } = {}) => {
+  const executeVmTool = async (toolName, args = {}, { workspaceId = 'default', overlapHostSync = false } = {}) => {
     const cleanWs = normalizeWorkspaceId(workspaceId);
-    const workspaceSnapshotB64 = await buildArchiveIfAvailable(cleanWs);
+    syncStats.totalCalls += 1;
+    const opSem = classifySandboxOperationSemantics(toolName, args);
+    const outbound = await buildOutboundSyncPayload(cleanWs);
     const out = await postWorkerJson('/vm-tool', {
       workspaceId: cleanWs,
       toolName,
       args,
-      ...(workspaceSnapshotB64 ? { workspaceSnapshotB64 } : {}),
-      includeArchiveB64: true,
+      ...outbound.payload,
+      includeDelta: true,
+      elideCleanSnapshot: true,
+      opSemantics: opSem.semantics,
+      includeArchiveB64: false,
     });
-    await hydrateArchiveIfNeeded(cleanWs, out);
-    return { ...out, runtime: 'microvm_worker' };
+    const syncInfo = await applyInboundSyncFromWorker(cleanWs, out, { overlapHostSync });
+    return {
+      ...out,
+      runtime: 'microvm_worker',
+      outboundSyncMode: outbound.mode,
+      inboundSyncMode: out?.syncMode || (out?.delta ? 'delta' : out?.archiveB64 ? 'full' : 'none'),
+      overlappedHostSync: syncInfo.overlapped,
+    };
   };
 
   const hibernate = async (workspaceId = 'default') => {
     const cleanWs = normalizeWorkspaceId(workspaceId);
+    await syncScheduler.flush(cleanWs);
     const out = await postWorkerJson('/hibernate', { workspaceId: cleanWs });
-    await hydrateArchiveIfNeeded(cleanWs, out);
+    if (out?.archiveB64 && sandboxRuntimeFallback?.restoreFromArchiveBuffer) {
+      await applyInboundSyncFromWorker(cleanWs, out, { overlapHostSync: false });
+    }
+    workerSyncEpochs.delete(cleanWs);
     return out;
   };
+
+  const flushPendingSync = async (workspaceId = '') => {
+    return syncScheduler.flush(workspaceId ? normalizeWorkspaceId(workspaceId) : undefined);
+  };
+
+  const getSyncStats = () => ({
+    ...syncStats,
+    scheduler: syncScheduler.getStats(),
+  });
 
   const setWorkspaceNetworkPolicy = async (workspaceId = 'default', networkPolicy = 'offline') => {
     const cleanWs = normalizeWorkspaceId(workspaceId);
@@ -222,6 +376,8 @@ export function createMicroVmWorkerAdapter({
     runCode,
     executeVmTool,
     hibernate,
+    flushPendingSync,
+    getSyncStats,
     setWorkspaceNetworkPolicy,
     openTenantBrowserCdp,
   };

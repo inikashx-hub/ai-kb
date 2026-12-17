@@ -1,0 +1,710 @@
+/**
+ * Interactive Stateful Programmatic Tool Calling (I-PTC, arXiv:2611.01446).
+ *
+ * Allows an agent to compose read-only tool calls in compact JavaScript loops,
+ * filter/aggregate intermediate payloads before returning to the model context,
+ * self-correct from errors inline, and persist JSON state across turns in a run.
+ *
+ * Pure, runtime-agnostic definitions & admission policies (zero Node/DOM globals).
+ */
+
+import { scanAndSanitizeInboundContent } from '../security/security-core.js';
+import { inspectOutboundPayloadDlp } from '../security/security-core.js';
+import { evaluateCapabilityDataFlow } from '../security/capability-isolation.js';
+import { evaluateProgentToolCall } from '../security/progent-policy.js';
+import { CODING_WRITE_TOOL_NAMES, isCodingTool } from '../workspace/coding-session.js';
+import { isToolAllowedByConnectors } from '../workspace/duet/duet-routines.js';
+import { isSandboxTool, isVmWorkspaceTool } from '../workspace/sandbox-core.js';
+import { isWebCredentialTool, isWebInteractiveTool } from '../workspace/web-runner.js';
+import { isWorkspaceWriteTool } from '../workspace/workspace-core.js';
+
+export const PTC_TOOL_NAME = 'ptc_exec';
+
+export const PTC_DEFAULT_TIMEOUT_MS = 8000;
+export const PTC_MIN_TIMEOUT_MS = 1000;
+export const PTC_MAX_TIMEOUT_MS = 15000;
+export const PTC_MAX_CODE_CHARS = 24_000;
+export const PTC_DEFAULT_MAX_CALLS = 16;
+export const PTC_MAX_CALLS_CAP = 24;
+export const PTC_MAX_BATCH_SIZE = 6;
+export const PTC_MAX_STATE_BYTES = 64 * 1024;
+export const PTC_MAX_STDOUT_CHARS = 6000;
+export const PTC_MAX_RESULT_CHARS = 12_000;
+export const PTC_MAX_VAR_VALUE_CHARS = 16_000;
+
+export const PTC_FORBIDDEN_NESTED_TOOLS = new Set([
+  'ptc_exec',
+  'read_run_artifact',
+  'declassify_run_artifact',
+  'narrow_run_policy',
+  'discover_mcp_tools',
+  'start_focus',
+  'complete_focus',
+  'checkpoint_focus',
+  'consolidate_phase',
+  'wasm_run_python',
+  'wasm_run_js',
+  'vm_write_file',
+  'vm_edit_file',
+  'vm_exec',
+  'code_session_start',
+  'code_exec',
+  'code_git_pr',
+]);
+
+export const PTC_BUILTIN_READ_TOOLS = new Set([
+  'search_kb_hybrid',
+  'grep_kb_corpus',
+  'read_topic_mastery',
+  'read_pack_section',
+  'get_weak_radar_and_clusters',
+  'query_episodic_timeline',
+  'ws_calendar_list_events',
+  'ws_gmail_search_messages',
+  'ws_drive_search_files',
+  'ws_drive_read_file',
+  'ws_tasks_list',
+  'ws_morning_brief_sync',
+  'web_browse_extract',
+  'vm_list_files',
+  'vm_read_file',
+  'code_diagnostics',
+  'code_diff',
+]);
+
+export const PTC_EXEC_DECLARATION = {
+  name: PTC_TOOL_NAME,
+  description:
+    'Interactive Stateful Programmatic Tool Calling (I-PTC). Execute compact async JavaScript inside an isolated sandbox with `await callTool(name, args)`, `await callBatch([{ name, args }])`, persistent JSON `state` across turns in this run, `vars` inputs, and `console.log`. Use this to batch, loop, filter, and aggregate read-only KB/Workspace/Web/MCP tool outputs and handle errors via try/catch before returning a concise result. Write/mutating tools are blocked inside `ptc_exec` and must be called directly so human approval gates can run.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      code: {
+        type: 'STRING',
+        description:
+          'Async JavaScript body (supports top-level `await` and `return`). Available bindings: `callTool(name, args)`, `callToolStrict(name, args)`, `callBatch(calls)`, mutable persistent `state` object, `vars` object, and `console`.',
+      },
+      resetState: {
+        type: 'BOOLEAN',
+        description: 'If true, clears the persistent `state` object before executing `code` (default false).',
+      },
+      timeoutMs: {
+        type: 'INTEGER',
+        description: 'Execution timeout in milliseconds (default 8000, range 1000..15000).',
+      },
+      initialVars: {
+        type: 'OBJECT',
+        description: 'Optional read-only JSON variables exposed as `vars` inside the script.',
+      },
+    },
+    required: ['code'],
+  },
+};
+
+export interface PtcValidatedArgs {
+  ok: boolean;
+  error?: string;
+  code: string;
+  resetState: boolean;
+  timeoutMs: number;
+  initialVars: Record<string, any>;
+}
+
+export interface PtcNestedAdmissionResult {
+  allowed: boolean;
+  policyBlocked?: boolean;
+  requiresApproval?: boolean;
+  reason?: string;
+  layerLabel?: string;
+}
+
+export interface PtcCallTraceEntry {
+  seq: number;
+  toolName: string;
+  ok: boolean;
+  policyBlocked?: boolean;
+  durationMs: number;
+  error?: string;
+}
+
+function isPlainObject(val: unknown): val is Record<string, any> {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+/**
+ * Normalize & size-bound a persistent JSON-serializable I-PTC state map.
+ */
+export function normalizePtcState(
+  rawState: unknown,
+  { maxBytes = PTC_MAX_STATE_BYTES }: { maxBytes?: number } = {}
+): { state: Record<string, any>; bytes: number; truncated: boolean } {
+  const cap = Math.max(1024, Math.min(256 * 1024, Number(maxBytes) || PTC_MAX_STATE_BYTES));
+  if (!isPlainObject(rawState)) {
+    return { state: {}, bytes: 2, truncated: false };
+  }
+
+  let parsed: Record<string, any>;
+  try {
+    const serialized = JSON.stringify(rawState);
+    if (!serialized) return { state: {}, bytes: 2, truncated: false };
+    const candidate = JSON.parse(serialized);
+    if (!isPlainObject(candidate)) return { state: {}, bytes: 2, truncated: false };
+    parsed = candidate;
+    if (serialized.length <= cap) {
+      return { state: parsed, bytes: serialized.length, truncated: false };
+    }
+  } catch {
+    return { state: {}, bytes: 2, truncated: true };
+  }
+
+  // Fit as many top-level keys (newest/last keys prioritized after oldest keys fit) as possible within byte budget
+  const out: Record<string, any> = {};
+  let truncated = true;
+  const entries = Object.entries(parsed);
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const [k, v] = entries[i];
+    if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const trial = { ...out, [k]: v };
+    try {
+      const size = JSON.stringify(trial).length;
+      if (size <= cap) {
+        out[k] = v;
+      }
+    } catch {
+      truncated = true;
+    }
+  }
+  const finalBytes = JSON.stringify(out).length;
+  return { state: out, bytes: finalBytes, truncated };
+}
+
+export function validatePtcExecArgs(rawArgs: any = {}): PtcValidatedArgs {
+  if (!isPlainObject(rawArgs)) {
+    return {
+      ok: false,
+      error: 'ptc_exec arguments must be an object containing `code`.',
+      code: '',
+      resetState: false,
+      timeoutMs: PTC_DEFAULT_TIMEOUT_MS,
+      initialVars: {},
+    };
+  }
+  const code = typeof rawArgs.code === 'string' ? rawArgs.code : '';
+  if (!code.trim()) {
+    return {
+      ok: false,
+      error: 'ptc_exec requires a non-empty JavaScript `code` string.',
+      code: '',
+      resetState: false,
+      timeoutMs: PTC_DEFAULT_TIMEOUT_MS,
+      initialVars: {},
+    };
+  }
+  if (code.length > PTC_MAX_CODE_CHARS) {
+    return {
+      ok: false,
+      error: `ptc_exec code exceeds maximum length of ${PTC_MAX_CODE_CHARS} characters.`,
+      code: '',
+      resetState: false,
+      timeoutMs: PTC_DEFAULT_TIMEOUT_MS,
+      initialVars: {},
+    };
+  }
+
+  const resetState = Boolean(rawArgs.resetState);
+  const rawTimeout = Number(rawArgs.timeoutMs);
+  const timeoutMs = Number.isFinite(rawTimeout)
+    ? Math.max(PTC_MIN_TIMEOUT_MS, Math.min(PTC_MAX_TIMEOUT_MS, Math.round(rawTimeout)))
+    : PTC_DEFAULT_TIMEOUT_MS;
+
+  let initialVars: Record<string, any> = {};
+  if (isPlainObject(rawArgs.initialVars)) {
+    try {
+      const varsJson = JSON.stringify(rawArgs.initialVars);
+      if (varsJson && varsJson.length <= PTC_MAX_VAR_VALUE_CHARS) {
+        const parsed = JSON.parse(varsJson);
+        if (isPlainObject(parsed)) initialVars = parsed;
+      } else {
+        return {
+          ok: false,
+          error: `ptc_exec initialVars exceeds ${PTC_MAX_VAR_VALUE_CHARS} bytes.`,
+          code: '',
+          resetState,
+          timeoutMs,
+          initialVars: {},
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        error: 'ptc_exec initialVars must be JSON-serializable.',
+        code: '',
+        resetState,
+        timeoutMs,
+        initialVars: {},
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    code,
+    resetState,
+    timeoutMs,
+    initialVars,
+  };
+}
+
+/**
+ * Fail-closed gate for every nested `callTool(name, args)` inside `ptc_exec`.
+ * Guarantees write/mutating, credential, VM-exec, recursive, and out-of-scope tools
+ * cannot bypass human-in-the-loop approval or Progent/CaMeL/DLP policies.
+ */
+export function classifyPtcNestedToolAdmission(
+  rawToolName = '',
+  rawArgs: any = {},
+  {
+    mcpLookup = null as Map<string, any> | null,
+    allowedConnectors = [] as any[],
+    progentPolicy = null as any,
+    ifcState = null as any,
+    capabilityVars = {} as Record<string, any>,
+  }: {
+    mcpLookup?: Map<string, any> | null;
+    allowedConnectors?: any[];
+    progentPolicy?: any;
+    ifcState?: any;
+    capabilityVars?: Record<string, any>;
+  } = {}
+): PtcNestedAdmissionResult {
+  const toolName = String(rawToolName || '').trim();
+  if (!toolName) {
+    return {
+      allowed: false,
+      policyBlocked: true,
+      reason: 'Nested tool name must be a non-empty string.',
+      layerLabel: 'I-PTC Guard · Invalid Tool',
+    };
+  }
+  if (!isPlainObject(rawArgs) && rawArgs !== undefined && rawArgs !== null) {
+    return {
+      allowed: false,
+      policyBlocked: true,
+      reason: `Nested call "${toolName}" arguments must be a JSON object.`,
+      layerLabel: 'I-PTC Guard · Invalid Args',
+    };
+  }
+  const args = isPlainObject(rawArgs) ? rawArgs : {};
+
+  if (PTC_FORBIDDEN_NESTED_TOOLS.has(toolName)) {
+    const isMutatingExec = toolName.startsWith('vm_') || toolName.startsWith('code_') || toolName.startsWith('wasm_');
+    return {
+      allowed: false,
+      policyBlocked: true,
+      requiresApproval: isMutatingExec,
+      reason: `Tool "${toolName}" cannot run inside ptc_exec; invoke it directly outside ptc_exec.`,
+      layerLabel: 'I-PTC Guard · Blocked Meta/Exec Tool',
+    };
+  }
+
+  if (
+    isWorkspaceWriteTool(toolName) ||
+    isWebCredentialTool(toolName) ||
+    isWebInteractiveTool(toolName) ||
+    isSandboxTool(toolName) ||
+    CODING_WRITE_TOOL_NAMES.has(toolName)
+  ) {
+    return {
+      allowed: false,
+      policyBlocked: true,
+      requiresApproval: true,
+      reason: `Write or interactive tool "${toolName}" requires direct execution with human approval outside ptc_exec.`,
+      layerLabel: 'I-PTC Guard · HITL Write Required',
+    };
+  }
+
+  if (isVmWorkspaceTool(toolName) && toolName !== 'vm_list_files' && toolName !== 'vm_read_file') {
+    return {
+      allowed: false,
+      policyBlocked: true,
+      requiresApproval: true,
+      reason: `Mutating VM tool "${toolName}" must be called directly outside ptc_exec.`,
+      layerLabel: 'I-PTC Guard · HITL VM Write Required',
+    };
+  }
+
+  if (isCodingTool(toolName) && toolName !== 'code_diagnostics' && toolName !== 'code_diff') {
+    return {
+      allowed: false,
+      policyBlocked: true,
+      requiresApproval: true,
+      reason: `Mutating coding tool "${toolName}" must be called directly outside ptc_exec.`,
+      layerLabel: 'I-PTC Guard · Coding Tool Restricted',
+    };
+  }
+
+  const mcpEntry = mcpLookup instanceof Map ? mcpLookup.get(toolName) : null;
+  if (toolName.startsWith('mcp__')) {
+    if (!mcpEntry) {
+      return {
+        allowed: false,
+        policyBlocked: true,
+        reason: `MCP tool "${toolName}" is not active or registered in this workspace.`,
+        layerLabel: 'I-PTC Guard · Unknown MCP Tool',
+      };
+    }
+    if (mcpEntry.accessLevel !== 'read') {
+      return {
+        allowed: false,
+        policyBlocked: true,
+        requiresApproval: true,
+        reason: `MCP write tool "${toolName}" requires direct human approval outside ptc_exec.`,
+        layerLabel: 'I-PTC Guard · MCP Write Requires HITL',
+      };
+    }
+  } else if (!PTC_BUILTIN_READ_TOOLS.has(toolName) && !mcpEntry) {
+    return {
+      allowed: false,
+      policyBlocked: true,
+      reason: `Tool "${toolName}" is not an allowed read-only tool inside ptc_exec.`,
+      layerLabel: 'I-PTC Guard · Unknown Read Tool',
+    };
+  }
+
+  const mcpBundle = mcpLookup instanceof Map ? { toolLookup: mcpLookup } : { toolLookup: new Map() };
+  if (!isToolAllowedByConnectors(toolName, allowedConnectors, mcpBundle)) {
+    return {
+      allowed: false,
+      policyBlocked: true,
+      reason: `Tool "${toolName}" is outside this thread or routine's allowedConnectors scope.`,
+      layerLabel: 'Scope Guard · Blocked',
+    };
+  }
+
+  const dlp = inspectOutboundPayloadDlp(toolName, args);
+  if (dlp.blocked) {
+    return {
+      allowed: false,
+      policyBlocked: true,
+      reason: dlp.blockReason || `Blocked "${toolName}" by outbound DLP guard.`,
+      layerLabel: 'DLP Guard · Tier 1 Block',
+    };
+  }
+
+  const capFlow = evaluateCapabilityDataFlow({
+    toolName,
+    args,
+    capabilityVars: capabilityVars || {},
+    accessLevel: 'read',
+    ifcState: ifcState || null,
+  });
+  if (
+    capFlow.decision === 'block' ||
+    capFlow.requireHitl ||
+    capFlow.requiresEndorsement ||
+    capFlow.requiresDeclassification
+  ) {
+    return {
+      allowed: false,
+      policyBlocked: true,
+      requiresApproval: Boolean(capFlow.requireHitl || capFlow.requiresEndorsement || capFlow.requiresDeclassification),
+      reason: capFlow.reason || `Blocked "${toolName}" by CaMeL capability data-flow gate.`,
+      layerLabel: 'CaMeL Guard · Data-Flow Block',
+    };
+  }
+
+  if (progentPolicy) {
+    const progentVerdict: any = evaluateProgentToolCall(progentPolicy, toolName, args, {
+      connectorUrl: mcpEntry?.connector?.url || '',
+    });
+    if (!progentVerdict.allowed) {
+      return {
+        allowed: false,
+        policyBlocked: true,
+        requiresApproval: progentVerdict.decision === 'require_reauth',
+        reason: progentVerdict.reason || `Blocked "${toolName}" by Progent policy.`,
+        layerLabel: 'Progent Guard · Policy Block',
+      };
+    }
+  }
+
+  return { allowed: true };
+}
+
+/**
+ * Self-contained ESM script executed inside an isolated `node --permission` subprocess
+ * (zero fs, zero child_process, zero worker_threads, empty env).
+ * Protocol: parent writes one init NDJSON message on stdin containing { nonce, code, state, vars, maxCalls, maxBatch },
+ * and replies to { nonce, type: 'tool_call', id, name, args } frames emitted on stdout.
+ */
+export function buildPtcSandboxWorkerSource(): string {
+  return `
+let stdinBuf = '';
+let nonce = '';
+let started = false;
+let callSeq = 0;
+let callsUsed = 0;
+let maxCallsLimit = ${PTC_DEFAULT_MAX_CALLS};
+let maxBatchLimit = ${PTC_MAX_BATCH_SIZE};
+const pending = new Map();
+const logs = [];
+let logChars = 0;
+const stdoutWrite = process.stdout.write.bind(process.stdout);
+
+function sendFrame(obj) {
+  stdoutWrite('__IPTC_' + nonce + '__' + JSON.stringify(obj) + '\\n');
+}
+
+function formatLogArg(v) {
+  if (typeof v === 'string') return v;
+  try { return JSON.stringify(v); } catch { return String(v); }
+}
+
+const sandboxConsole = Object.freeze({
+  log: (...args) => {
+    if (logChars >= ${PTC_MAX_STDOUT_CHARS}) return;
+    const line = args.map(formatLogArg).join(' ');
+    const room = ${PTC_MAX_STDOUT_CHARS} - logChars;
+    const slice = line.slice(0, room);
+    logs.push(slice);
+    logChars += slice.length + 1;
+  },
+  info: (...args) => sandboxConsole.log(...args),
+  warn: (...args) => sandboxConsole.log('[warn]', ...args),
+  error: (...args) => sandboxConsole.log('[error]', ...args),
+});
+
+function serializeSafe(val, fallback) {
+  if (val === undefined) return fallback;
+  try {
+    const s = JSON.stringify(val);
+    if (s === undefined) return fallback;
+    return JSON.parse(s);
+  } catch {
+    return String(val);
+  }
+}
+
+async function runUserScript(initMsg) {
+  nonce = String(initMsg.nonce || '');
+  maxCallsLimit = Math.max(1, Math.min(${PTC_MAX_CALLS_CAP}, Number(initMsg.maxCalls) || ${PTC_DEFAULT_MAX_CALLS}));
+  maxBatchLimit = Math.max(1, Math.min(${PTC_MAX_BATCH_SIZE}, Number(initMsg.maxBatch) || ${PTC_MAX_BATCH_SIZE}));
+  const state = initMsg.state && typeof initMsg.state === 'object' && !Array.isArray(initMsg.state)
+    ? initMsg.state
+    : {};
+  const vars = Object.freeze(
+    initMsg.vars && typeof initMsg.vars === 'object' && !Array.isArray(initMsg.vars)
+      ? initMsg.vars
+      : {}
+  );
+
+  const invokeSingle = (name, args = {}, strict = false) => {
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    if (!cleanName) {
+      const errObj = { ok: false, error: 'Tool name must be a non-empty string.' };
+      if (strict) return Promise.reject(new Error(errObj.error));
+      return Promise.resolve(errObj);
+    }
+    if (callsUsed >= maxCallsLimit) {
+      const errObj = {
+        ok: false,
+        budgetExceeded: true,
+        error: 'I-PTC nested tool call budget exceeded (' + maxCallsLimit + ' calls).',
+      };
+      if (strict) return Promise.reject(new Error(errObj.error));
+      return Promise.resolve(errObj);
+    }
+    callsUsed += 1;
+    const id = 'ptc_' + (++callSeq);
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject, strict });
+      sendFrame({
+        type: 'tool_call',
+        id,
+        name: cleanName,
+        args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+      });
+    });
+  };
+
+  const callTool = (name, args) => invokeSingle(name, args, false);
+  const callToolStrict = (name, args) => invokeSingle(name, args, true);
+  const callBatch = async (calls) => {
+    if (!Array.isArray(calls)) throw new Error('callBatch expects an array of { name, args }.');
+    const bounded = calls.slice(0, maxBatchLimit);
+    return Promise.all(
+      bounded.map((item) => {
+        if (!item || typeof item !== 'object') {
+          return Promise.resolve({ ok: false, error: 'Invalid batch call entry.' });
+        }
+        return invokeSingle(item.name, item.args || {}, false);
+      })
+    );
+  };
+
+  try {
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+    const fn = new AsyncFunction(
+      'callTool',
+      'callToolStrict',
+      'callBatch',
+      'state',
+      'vars',
+      'console',
+      'process',
+      'require',
+      'globalThis',
+      '"use strict";\\n' + String(initMsg.code || '')
+    );
+    const rawRet = await fn(callTool, callToolStrict, callBatch, state, vars, sandboxConsole, undefined, undefined, undefined);
+    sendFrame({
+      type: 'done',
+      ok: true,
+      result: serializeSafe(rawRet, null),
+      state: serializeSafe(state, {}),
+      stdout: logs.join('\\n'),
+      callsUsed,
+    });
+  } catch (err) {
+    sendFrame({
+      type: 'done',
+      ok: false,
+      error: String(err && err.message ? err.message : err || 'I-PTC execution error').slice(0, 1000),
+      state: serializeSafe(state, {}),
+      stdout: logs.join('\\n'),
+      callsUsed,
+    });
+  }
+}
+
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  stdinBuf += chunk;
+  let nl;
+  while ((nl = stdinBuf.indexOf('\\n')) !== -1) {
+    const line = stdinBuf.slice(0, nl).trim();
+    stdinBuf = stdinBuf.slice(nl + 1);
+    if (!line) continue;
+    let msg;
+    try { msg = JSON.parse(line); } catch { continue; }
+    if (!started && msg && msg.type === 'init') {
+      started = true;
+      void runUserScript(msg);
+      continue;
+    }
+    if (msg && msg.type === 'tool_result' && msg.id && pending.has(msg.id)) {
+      const entry = pending.get(msg.id);
+      pending.delete(msg.id);
+      const resPayload = msg.result !== undefined ? msg.result : { ok: false, error: msg.error || 'Tool call failed' };
+      if (entry.strict && (!resPayload || resPayload.ok === false || resPayload.error)) {
+        entry.reject(new Error(String((resPayload && resPayload.error) || msg.error || 'Tool call failed')));
+      } else {
+        entry.resolve(resPayload);
+      }
+    }
+  }
+});
+`.trim();
+}
+
+/**
+ * Bound & sanitize all outputs returned from `ptc_exec` back to the LLM context.
+ */
+export function sanitizePtcExecutionResult({
+  ok = false,
+  result = null as any,
+  stdout = '',
+  error = '',
+  nextState = {} as Record<string, any>,
+  toolCallTrace = [] as PtcCallTraceEntry[],
+  durationMs = 0,
+  resetState = false,
+}: {
+  ok?: boolean;
+  result?: any;
+  stdout?: string;
+  error?: string;
+  nextState?: Record<string, any>;
+  toolCallTrace?: PtcCallTraceEntry[];
+  durationMs?: number;
+  resetState?: boolean;
+} = {}) {
+  const normState = normalizePtcState(nextState);
+  const cleanStdoutScan = scanAndSanitizeInboundContent(String(stdout || ''), {
+    sourceKind: 'iptc_stdout',
+    sourceName: 'ptc_exec',
+    maxChars: PTC_MAX_STDOUT_CHARS,
+  });
+
+  let safeResult: any = null;
+  let resultTruncated = false;
+  if (result !== undefined && result !== null) {
+    let serialized = '';
+    try {
+      serialized = typeof result === 'string' ? result : JSON.stringify(result);
+    } catch {
+      serialized = String(result);
+    }
+    if (serialized.length > PTC_MAX_RESULT_CHARS) {
+      resultTruncated = true;
+      const scannedSlice = scanAndSanitizeInboundContent(serialized, {
+        sourceKind: 'iptc_result',
+        sourceName: 'ptc_exec',
+        maxChars: PTC_MAX_RESULT_CHARS,
+      });
+      safeResult = {
+        truncated: true,
+        totalChars: serialized.length,
+        preview: scannedSlice.flagged ? scannedSlice.wrappedText : scannedSlice.text,
+      };
+    } else {
+      const scanRes = scanAndSanitizeInboundContent(serialized, {
+        sourceKind: 'iptc_result',
+        sourceName: 'ptc_exec',
+        maxChars: PTC_MAX_RESULT_CHARS,
+      });
+      if (scanRes.flagged) {
+        safeResult = { quarantinedText: scanRes.wrappedText, flagged: true, reasons: scanRes.reasons };
+      } else if (typeof result === 'string') {
+        safeResult = scanRes.text;
+      } else {
+        try {
+          safeResult = JSON.parse(serialized);
+        } catch {
+          safeResult = scanRes.text;
+        }
+      }
+    }
+  }
+
+  const stateKeys = Object.keys(normState.state);
+  const compactTrace = (Array.isArray(toolCallTrace) ? toolCallTrace : []).slice(0, PTC_MAX_CALLS_CAP).map(t => ({
+    seq: Number(t.seq || 0),
+    toolName: String(t.toolName || ''),
+    ok: Boolean(t.ok),
+    ...(t.policyBlocked ? { policyBlocked: true } : {}),
+    durationMs: Math.max(0, Number(t.durationMs || 0)),
+    ...(t.error ? { error: String(t.error).slice(0, 160) } : {}),
+  }));
+
+  return {
+    normalizedState: normState.state,
+    stateBytes: normState.bytes,
+    stateTruncated: normState.truncated,
+    flagged: Boolean(cleanStdoutScan.flagged),
+    plannerResult: {
+      ok: Boolean(ok),
+      result: safeResult,
+      ...(resultTruncated ? { resultTruncated: true } : {}),
+      stdout: cleanStdoutScan.flagged ? cleanStdoutScan.wrappedText : cleanStdoutScan.text,
+      ...(error ? { error: String(error).slice(0, 600) } : {}),
+      resetState: Boolean(resetState),
+      stateKeys,
+      stateBytes: normState.bytes,
+      ...(normState.truncated ? { stateTruncated: true } : {}),
+      toolCallsExecuted: compactTrace.length,
+      toolCallTrace: compactTrace,
+      durationMs: Math.max(0, Math.round(Number(durationMs) || 0)),
+    },
+  };
+}

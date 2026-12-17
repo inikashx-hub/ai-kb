@@ -1,7 +1,10 @@
 import type { Express, Request, Response } from 'express';
 import {
   ChromiumUnavailableError,
+  clearShadowApiRoutes,
   getBrowserPoolStatus,
+  getShadowRouteGraphStatus,
+  listShadowApiRoutes,
   runWebBrowseExtract,
   runWebInteractiveStep,
   runWebVisualPreview,
@@ -64,6 +67,7 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
           navigate: body.navigate,
           maxChars: Number(body.maxChars) || 12000,
           allowHttpFallback: Boolean(body.allowHttpFallback),
+          bypassShadowCache: Boolean(body.bypassShadowCache),
         },
         { sessionRuntime: ctx.browserSessionRuntime }
       );
@@ -298,6 +302,23 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
     } catch (err: any) {
       return res.status(400).json({ ok: false, error: String(err?.message || 'Browser handback failed') });
     }
+  });
+
+  app.get('/api/browser/shadow-routes', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const routes = listShadowApiRoutes(tenant.workspaceId);
+    const stats = getShadowRouteGraphStatus(tenant.workspaceId);
+    return res.json({ ok: true, workspaceId: tenant.workspaceId, stats, routes });
+  });
+
+  app.delete('/api/browser/shadow-routes', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site shadow route reset rejected.' });
+    const removed = clearShadowApiRoutes(tenant.workspaceId);
+    return res.json({ ok: true, workspaceId: tenant.workspaceId, removed });
   });
 
   app.delete('/api/browser/takeover/:sessionId', async (req: Request, res: Response) => {

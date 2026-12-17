@@ -89,8 +89,6 @@ export declare function getWebRunnerToolDeclarations({ includeInteractive }?: {
     parameters: {
         type: string;
         properties: {
-            key?: undefined;
-            entryId?: undefined;
             url: {
                 type: string;
                 description: string;
@@ -111,15 +109,21 @@ export declare function getWebRunnerToolDeclarations({ includeInteractive }?: {
                 type: string;
                 description: string;
             };
+            bypassShadowCache: {
+                type: string;
+                description: string;
+            };
             action?: undefined;
             somId?: undefined;
             backendNodeId?: undefined;
             x?: undefined;
             y?: undefined;
+            key?: undefined;
             deltaX?: undefined;
             deltaY?: undefined;
             value?: undefined;
             submitConfirm?: undefined;
+            entryId?: undefined;
             fieldTypes?: undefined;
             usernameSelector?: undefined;
             passwordSelector?: undefined;
@@ -130,9 +134,9 @@ export declare function getWebRunnerToolDeclarations({ includeInteractive }?: {
     } | {
         type: string;
         properties: {
-            entryId?: undefined;
             maxChars?: undefined;
             keepSession?: undefined;
+            bypassShadowCache?: undefined;
             url: {
                 type: string;
                 description: string;
@@ -186,6 +190,7 @@ export declare function getWebRunnerToolDeclarations({ includeInteractive }?: {
                 type: string;
                 description: string;
             };
+            entryId?: undefined;
             fieldTypes?: undefined;
             usernameSelector?: undefined;
             passwordSelector?: undefined;
@@ -196,15 +201,16 @@ export declare function getWebRunnerToolDeclarations({ includeInteractive }?: {
     } | {
         type: string;
         properties: {
-            key?: undefined;
             maxChars?: undefined;
             keepSession?: undefined;
+            bypassShadowCache?: undefined;
             action?: undefined;
             selector?: undefined;
             somId?: undefined;
             backendNodeId?: undefined;
             x?: undefined;
             y?: undefined;
+            key?: undefined;
             deltaX?: undefined;
             deltaY?: undefined;
             value?: undefined;
@@ -250,9 +256,9 @@ export declare function getWebRunnerToolDeclarations({ includeInteractive }?: {
     };
 }[];
 export declare function getWebRunnerToolSchema(toolName?: string): {
-    required?: undefined;
     type: string;
     properties: {};
+    required?: undefined;
 } | {
     type: string;
     properties: Record<string, any>;
@@ -287,9 +293,9 @@ export declare function buildWebInteractiveApprovalRequest({ approvalId, callId,
             [x: string]: any;
         };
         inputSchema: {
-            required?: undefined;
             type: string;
             properties: {};
+            required?: undefined;
         } | {
             type: string;
             properties: Record<string, any>;
@@ -340,9 +346,9 @@ export declare function buildWebCredentialApprovalRequest({ approvalId, callId, 
             [x: string]: any;
         };
         inputSchema: {
-            required?: undefined;
             type: string;
             properties: {};
+            required?: undefined;
         } | {
             type: string;
             properties: Record<string, any>;

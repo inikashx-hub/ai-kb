@@ -80,17 +80,84 @@ export function createSandboxWorkerApp({
 
   app.use(requireWorkerAuth);
 
-  const maybeHydrateSnapshot = async (workspaceId, b64) => {
-    if (!b64) return;
-    await sandboxRuntime.restoreFromArchiveBuffer(workspaceId, Buffer.from(String(b64), 'base64'));
+  const maybeHydrateInboundState = async (workspaceId, body = {}) => {
+    if (body?.workspaceDelta && typeof sandboxRuntime.applyWorkspaceDelta === 'function') {
+      await sandboxRuntime.applyWorkspaceDelta(workspaceId, body.workspaceDelta);
+      return 'delta';
+    }
+    if (body?.workspaceSnapshotB64) {
+      await sandboxRuntime.restoreFromArchiveBuffer(workspaceId, Buffer.from(String(body.workspaceSnapshotB64), 'base64'));
+      return 'full';
+    }
+    return 'none';
   };
 
-  const maybeAttachSnapshot = async (workspaceId, includeArchiveB64) => {
-    if (!includeArchiveB64) return {};
+  const maybeAttachOutboundSync = async (workspaceId, body = {}, preState = null, execOut = null) => {
+    const postState = sandboxRuntime.getWorkspaceStateEpoch?.(workspaceId) || null;
+    const preEpoch = Number(preState?.stateEpoch ?? -1);
+    const postEpoch = Number(postState?.stateEpoch ?? -1);
+    const mutated =
+      Boolean(execOut?.mutated) ||
+      (preState && postState ? (postEpoch !== preEpoch || postState.manifestHash !== preState.manifestHash) : true);
+
+    if (!execOut?.ok) {
+      return {
+        checkpointElided: true,
+        syncMode: 'none',
+        ...(postState ? { stateEpoch: postState.stateEpoch, manifestHash: postState.manifestHash } : {}),
+      };
+    }
+
+    if (body?.elideCleanSnapshot && !mutated) {
+      return {
+        checkpointElided: true,
+        syncMode: 'none',
+        stateEpoch: postEpoch >= 0 ? postEpoch : 0,
+        manifestHash: postState?.manifestHash || '',
+      };
+    }
+
+    if (body?.includeDelta && typeof sandboxRuntime.computeWorkspaceDelta === 'function' && preEpoch >= 0) {
+      const delta = sandboxRuntime.computeWorkspaceDelta(workspaceId, {
+        sinceEpoch: preEpoch,
+        sinceHash: preState?.manifestHash || '',
+      });
+      if (delta?.mode === 'none') {
+        return {
+          checkpointElided: true,
+          syncMode: 'none',
+          stateEpoch: delta.targetEpoch,
+          manifestHash: delta.targetManifestHash,
+        };
+      }
+      if (delta?.mode === 'delta') {
+        return {
+          checkpointElided: false,
+          syncMode: 'delta',
+          delta,
+          stateEpoch: delta.targetEpoch,
+          manifestHash: delta.targetManifestHash,
+        };
+      }
+    }
+
+    if (!body?.includeArchiveB64 && !body?.includeDelta) {
+      return {
+        checkpointElided: !mutated,
+        syncMode: 'none',
+        ...(postState ? { stateEpoch: postState.stateEpoch, manifestHash: postState.manifestHash } : {}),
+      };
+    }
+
     try {
       await sandboxRuntime.snapshot(workspaceId);
       const bytes = sandboxRuntime.getSnapshotArchiveBytes(workspaceId);
-      return bytes ? { archiveB64: bytes.toString('base64') } : {};
+      return {
+        checkpointElided: false,
+        syncMode: 'full',
+        ...(postState ? { stateEpoch: postState.stateEpoch, manifestHash: postState.manifestHash } : {}),
+        ...(bytes ? { archiveB64: bytes.toString('base64') } : {}),
+      };
     } catch {
       return {};
     }
@@ -100,9 +167,10 @@ export function createSandboxWorkerApp({
     const body = req.body || {};
     const wsId = normalizeWorkspaceId(body.workspaceId || 'default');
     try {
-      await maybeHydrateSnapshot(wsId, body.workspaceSnapshotB64);
+      await maybeHydrateInboundState(wsId, body);
+      const preState = sandboxRuntime.getWorkspaceStateEpoch?.(wsId) || null;
       const out = await dockerAdapter.runCode(wsId, body.language || 'python', body);
-      const arch = await maybeAttachSnapshot(wsId, body.includeArchiveB64);
+      const arch = await maybeAttachOutboundSync(wsId, body, preState, out);
       return res.json({ ...out, ...arch });
     } catch (err) {
       return res.status(400).json({ ok: false, error: String(err?.message || 'Worker run failed') });
@@ -113,9 +181,10 @@ export function createSandboxWorkerApp({
     const body = req.body || {};
     const wsId = normalizeWorkspaceId(body.workspaceId || 'default');
     try {
-      await maybeHydrateSnapshot(wsId, body.workspaceSnapshotB64);
+      await maybeHydrateInboundState(wsId, body);
+      const preState = sandboxRuntime.getWorkspaceStateEpoch?.(wsId) || null;
       const out = await dockerAdapter.executeVmTool(body.toolName, body.args || {}, { workspaceId: wsId });
-      const arch = await maybeAttachSnapshot(wsId, body.includeArchiveB64);
+      const arch = await maybeAttachOutboundSync(wsId, body, preState, out);
       return res.json({ ...out, ...arch });
     } catch (err) {
       return res.status(400).json({ ok: false, error: String(err?.message || 'Worker vm-tool failed') });

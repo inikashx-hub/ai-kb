@@ -175,6 +175,7 @@ export function createOrchestrationService({
             ...(cp.recapGraph ? { recapGraph: cp.recapGraph } : {}),
             ...(cp.focusState ? { focusState: cp.focusState } : {}),
             ...(cp.contextIndex ? { contextIndex: cp.contextIndex } : {}),
+            ...(cp.checkpointElision ? { checkpointElision: cp.checkpointElision } : {}),
             text: lastChunkText,
           });
         }

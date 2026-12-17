@@ -789,6 +789,10 @@ export function hydrateCheckpointLoopContents(checkpoint: any = {}, store: any =
       cp.capabilityVars && typeof cp.capabilityVars === 'object' && !Array.isArray(cp.capabilityVars)
         ? cp.capabilityVars
         : {},
+    ptcState:
+      cp.ptcState && typeof cp.ptcState === 'object' && !Array.isArray(cp.ptcState)
+        ? cp.ptcState
+        : {},
     ifcState: cp.ifcState ? normalizeRunIfcState(cp.ifcState) : normalizeRunIfcState(null),
     progentPolicy: cp.progentPolicy ? normalizeProgentPolicy(cp.progentPolicy) : null,
   };
@@ -819,6 +823,7 @@ export function buildLoopCheckpoint({
   citedSources = [],
   taintedReasons = [],
   capabilityVars = null,
+  ptcState = null,
   ifcState = null,
   progentPolicy = null,
   toolCalls = [],
@@ -843,6 +848,7 @@ export function buildLoopCheckpoint({
   recapGraph = null,
   focusState = null,
   contextIndex = null,
+  checkpointElision = null,
 }: any = {}) {
   const rawTraceSteps = (isPersistentSequence(traceSteps) || isTransientSequence(traceSteps))
     ? traceSteps.toArray()
@@ -907,6 +913,9 @@ export function buildLoopCheckpoint({
           ),
         }
       : {}),
+    ...(ptcState && typeof ptcState === 'object' && !Array.isArray(ptcState) && Object.keys(ptcState).length > 0
+      ? { ptcState }
+      : {}),
     ...(ifcState ? { ifcState: normalizeRunIfcState(ifcState) } : {}),
     ...(progentPolicy ? { progentPolicy: normalizeProgentPolicy(progentPolicy) } : {}),
     toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(0, 48).map((t: any) => ({ ...t })) : [],
@@ -920,6 +929,7 @@ export function buildLoopCheckpoint({
     round: Math.max(0, Math.round(Number(round) || 0)),
     maxRounds: clampMaxRunSteps(maxRounds),
     sliceRounds: clampSliceRounds(sliceRounds, DEFAULT_WORKER_SLICE_ROUNDS),
+    ...(checkpointElision && typeof checkpointElision === 'object' ? { checkpointElision } : {}),
     fallbackModels: Array.isArray(fallbackModels) ? [...fallbackModels] : [],
     partialText: String(partialText || '').slice(0, 120_000),
     checkpointedAt: updatedAt || new Date().toISOString(),

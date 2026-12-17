@@ -325,6 +325,7 @@ export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: 
         };
     };
     capabilityVars: any;
+    ptcState: any;
     ifcState: {
         version: number;
         ambientLabel: import("../security/fides-ifc.js").IfcLabel;
@@ -338,7 +339,7 @@ export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: 
 /**
  * Build a portable per-round checkpoint object stored on `jobs` & `agent_runs`.
  */
-export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targetNodeId, model, requestedPrimaryModel, thinkingLevel, requestedLevel, workerOffset, threadRole, topicScope, filterEnabled, enableTools, allowedConnectors, systemInstruction, loopContents, compactionSummary, citedSources, taintedReasons, capabilityVars, ifcState, progentPolicy, toolCalls, traceSteps, addedSources, recentCallSignatures, workspaceId, sandboxMode, isAutonomous, isBackground, round, maxRounds, sliceRounds, fallbackModels, partialText, updatedAt, ropeStore, ropeRootHash, knownRopeHashes, hashropeStats, transientStats, recapGraph, focusState, contextIndex, }?: any): {
+export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targetNodeId, model, requestedPrimaryModel, thinkingLevel, requestedLevel, workerOffset, threadRole, topicScope, filterEnabled, enableTools, allowedConnectors, systemInstruction, loopContents, compactionSummary, citedSources, taintedReasons, capabilityVars, ptcState, ifcState, progentPolicy, toolCalls, traceSteps, addedSources, recentCallSignatures, workspaceId, sandboxMode, isAutonomous, isBackground, round, maxRounds, sliceRounds, fallbackModels, partialText, updatedAt, ropeStore, ropeRootHash, knownRopeHashes, hashropeStats, transientStats, recapGraph, focusState, contextIndex, checkpointElision, }?: any): {
     version: number;
     jobId: string;
     runId: string;
@@ -417,6 +418,7 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
             [x: string]: any;
         };
     };
+    ptcState?: any;
     ifcState?: {
         version: number;
         ambientLabel: import("../security/fides-ifc.js").IfcLabel;
@@ -437,6 +439,7 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
     round: number;
     maxRounds: number;
     sliceRounds: number;
+    checkpointElision?: any;
     fallbackModels: any[];
     partialText: string;
     checkpointedAt: any;

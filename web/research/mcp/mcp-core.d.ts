@@ -160,17 +160,17 @@ export declare function buildMcpGeminiToolDeclarations(connectors?: any[], role?
     };
 };
 export declare function parseStreamableHttpMcpBody(contentType?: string, rawText?: string, targetId?: any): {
+    message?: undefined;
     ok: boolean;
     error: string;
     rpcError?: undefined;
     result?: undefined;
-    message?: undefined;
 } | {
+    message?: undefined;
     ok: boolean;
     error: any;
     rpcError: any;
     result?: undefined;
-    message?: undefined;
 } | {
     error?: undefined;
     rpcError?: undefined;

@@ -653,6 +653,9 @@ export function hydrateCheckpointLoopContents(checkpoint = {}, store = null) {
         capabilityVars: cp.capabilityVars && typeof cp.capabilityVars === 'object' && !Array.isArray(cp.capabilityVars)
             ? cp.capabilityVars
             : {},
+        ptcState: cp.ptcState && typeof cp.ptcState === 'object' && !Array.isArray(cp.ptcState)
+            ? cp.ptcState
+            : {},
         ifcState: cp.ifcState ? normalizeRunIfcState(cp.ifcState) : normalizeRunIfcState(null),
         progentPolicy: cp.progentPolicy ? normalizeProgentPolicy(cp.progentPolicy) : null,
     };
@@ -660,7 +663,7 @@ export function hydrateCheckpointLoopContents(checkpoint = {}, store = null) {
 /**
  * Build a portable per-round checkpoint object stored on `jobs` & `agent_runs`.
  */
-export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', threadId = '', targetNodeId = '', model = '', requestedPrimaryModel = '', thinkingLevel = 'HIGH', requestedLevel = 'HIGH', workerOffset = 0, threadRole = 'worker', topicScope = '', filterEnabled = true, enableTools = true, allowedConnectors = [], systemInstruction = '', loopContents = [], compactionSummary = '', citedSources = [], taintedReasons = [], capabilityVars = null, ifcState = null, progentPolicy = null, toolCalls = [], traceSteps = [], addedSources = [], recentCallSignatures = [], workspaceId = 'default', sandboxMode = 'cloud_vm', isAutonomous = false, isBackground = false, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = DEFAULT_WORKER_SLICE_ROUNDS, fallbackModels = [], partialText = '', updatedAt = '', ropeStore = null, ropeRootHash = '', knownRopeHashes = null, hashropeStats = null, transientStats = null, recapGraph = null, focusState = null, contextIndex = null, } = {}) {
+export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', threadId = '', targetNodeId = '', model = '', requestedPrimaryModel = '', thinkingLevel = 'HIGH', requestedLevel = 'HIGH', workerOffset = 0, threadRole = 'worker', topicScope = '', filterEnabled = true, enableTools = true, allowedConnectors = [], systemInstruction = '', loopContents = [], compactionSummary = '', citedSources = [], taintedReasons = [], capabilityVars = null, ptcState = null, ifcState = null, progentPolicy = null, toolCalls = [], traceSteps = [], addedSources = [], recentCallSignatures = [], workspaceId = 'default', sandboxMode = 'cloud_vm', isAutonomous = false, isBackground = false, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = DEFAULT_WORKER_SLICE_ROUNDS, fallbackModels = [], partialText = '', updatedAt = '', ropeStore = null, ropeRootHash = '', knownRopeHashes = null, hashropeStats = null, transientStats = null, recapGraph = null, focusState = null, contextIndex = null, checkpointElision = null, } = {}) {
     const rawTraceSteps = (isPersistentSequence(traceSteps) || isTransientSequence(traceSteps))
         ? traceSteps.toArray()
         : traceSteps;
@@ -721,6 +724,9 @@ export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', thr
                     .map(([k, v]) => [k, { ...v }])),
             }
             : {}),
+        ...(ptcState && typeof ptcState === 'object' && !Array.isArray(ptcState) && Object.keys(ptcState).length > 0
+            ? { ptcState }
+            : {}),
         ...(ifcState ? { ifcState: normalizeRunIfcState(ifcState) } : {}),
         ...(progentPolicy ? { progentPolicy: normalizeProgentPolicy(progentPolicy) } : {}),
         toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(0, 48).map((t) => ({ ...t })) : [],
@@ -734,6 +740,7 @@ export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', thr
         round: Math.max(0, Math.round(Number(round) || 0)),
         maxRounds: clampMaxRunSteps(maxRounds),
         sliceRounds: clampSliceRounds(sliceRounds, DEFAULT_WORKER_SLICE_ROUNDS),
+        ...(checkpointElision && typeof checkpointElision === 'object' ? { checkpointElision } : {}),
         fallbackModels: Array.isArray(fallbackModels) ? [...fallbackModels] : [],
         partialText: String(partialText || '').slice(0, 120_000),
         checkpointedAt: updatedAt || new Date().toISOString(),

@@ -116,9 +116,9 @@ export declare function decodePubSubPushMessage(body?: any): {
     publishTime: string;
     subscription: string;
 } | {
-    messageId?: undefined;
     emailAddress?: undefined;
     historyId?: undefined;
+    messageId?: undefined;
     publishTime?: undefined;
     subscription?: undefined;
     ok: boolean;

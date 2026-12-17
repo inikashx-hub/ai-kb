@@ -12,7 +12,7 @@ export declare function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBa
     onSpeculativeCacheHit?: any;
     onSpeculativePrefetch?: any;
 }): any;
-export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, sleepFn, }?: any): Promise<{
+export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, }?: any): Promise<{
     completed: boolean;
     pausedForApproval: boolean;
     pausedForTakeover: boolean;
@@ -23,6 +23,19 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     contentsSnapshot: any;
     transientStats: any;
     speculativeCacheStats: any;
+    checkpointElisionStats: {
+        totalTurns: number;
+        elidedWorkspaceCheckpoints: number;
+        committedWorkspaceCheckpoints: number;
+        readOnlyTurns: number;
+        noopTurnsElided: number;
+        elisionRate: number;
+        estimatedBytesSaved: number;
+        overlappedSyncsScheduled: number;
+        overlappedSyncsCompleted: number;
+        overlapWaitSavedMs: number;
+        scheduler: any;
+    };
     sliced?: undefined;
     traceStepsSnapshot?: undefined;
     loopStopped?: undefined;
@@ -126,6 +139,19 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     traceStepsSnapshot: any;
     transientStats: any;
     thunkStats: any;
+    checkpointElisionStats: {
+        totalTurns: number;
+        elidedWorkspaceCheckpoints: number;
+        committedWorkspaceCheckpoints: number;
+        readOnlyTurns: number;
+        noopTurnsElided: number;
+        elisionRate: number;
+        estimatedBytesSaved: number;
+        overlappedSyncsScheduled: number;
+        overlappedSyncsCompleted: number;
+        overlapWaitSavedMs: number;
+        scheduler: any;
+    };
     loopStopped?: undefined;
     approval?: undefined;
     text?: undefined;
@@ -157,6 +183,19 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     compactionSummary: string;
     contentsSnapshot: any;
     transientStats: any;
+    checkpointElisionStats: {
+        totalTurns: number;
+        elidedWorkspaceCheckpoints: number;
+        committedWorkspaceCheckpoints: number;
+        readOnlyTurns: number;
+        noopTurnsElided: number;
+        elisionRate: number;
+        estimatedBytesSaved: number;
+        overlappedSyncsScheduled: number;
+        overlappedSyncsCompleted: number;
+        overlapWaitSavedMs: number;
+        scheduler: any;
+    };
     approval?: undefined;
     ropeRootHash?: undefined;
     hashropeStats?: undefined;
@@ -273,6 +312,19 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     contentsSnapshot: any;
     transientStats: any;
     speculativeCacheStats: any;
+    checkpointElisionStats: {
+        totalTurns: number;
+        elidedWorkspaceCheckpoints: number;
+        committedWorkspaceCheckpoints: number;
+        readOnlyTurns: number;
+        noopTurnsElided: number;
+        elisionRate: number;
+        estimatedBytesSaved: number;
+        overlappedSyncsScheduled: number;
+        overlappedSyncsCompleted: number;
+        overlapWaitSavedMs: number;
+        scheduler: any;
+    };
     text?: undefined;
     thunkStats?: undefined;
     lastErr?: undefined;
@@ -369,6 +421,19 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     transientStats: any;
     thunkStats: any;
     speculativeCacheStats: any;
+    checkpointElisionStats: {
+        totalTurns: number;
+        elidedWorkspaceCheckpoints: number;
+        committedWorkspaceCheckpoints: number;
+        readOnlyTurns: number;
+        noopTurnsElided: number;
+        elisionRate: number;
+        estimatedBytesSaved: number;
+        overlappedSyncsScheduled: number;
+        overlappedSyncsCompleted: number;
+        overlapWaitSavedMs: number;
+        scheduler: any;
+    };
     lastErr?: undefined;
 } | {
     sliced?: undefined;
@@ -451,5 +516,18 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         kvCacheHitRatio: number;
     };
     speculativeCacheStats: any;
+    checkpointElisionStats: {
+        totalTurns: number;
+        elidedWorkspaceCheckpoints: number;
+        committedWorkspaceCheckpoints: number;
+        readOnlyTurns: number;
+        noopTurnsElided: number;
+        elisionRate: number;
+        estimatedBytesSaved: number;
+        overlappedSyncsScheduled: number;
+        overlappedSyncsCompleted: number;
+        overlapWaitSavedMs: number;
+        scheduler: any;
+    };
 }>;
 //# sourceMappingURL=managed-agent-harness.d.ts.map

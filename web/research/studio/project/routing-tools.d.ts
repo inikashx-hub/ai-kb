@@ -9,6 +9,8 @@ export declare function getKbToolDeclarations(): ({
     parameters: {
         type: string;
         properties: {
+            pattern?: undefined;
+            urlOrDocId?: undefined;
             query: {
                 type: string;
                 description: string;
@@ -49,11 +51,9 @@ export declare function getKbToolDeclarations(): ({
                 type: string;
                 description: string;
             };
-            pattern?: undefined;
             mode?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
-            urlOrDocId?: undefined;
             maxChars?: undefined;
         };
         required: string[];
@@ -64,10 +64,12 @@ export declare function getKbToolDeclarations(): ({
     parameters: {
         type: string;
         properties: {
+            query?: undefined;
             intent?: undefined;
             dateFrom?: undefined;
             dateTo?: undefined;
             recencyDays?: undefined;
+            urlOrDocId?: undefined;
             recencyBoost?: undefined;
             topK?: undefined;
             pattern: {
@@ -98,8 +100,6 @@ export declare function getKbToolDeclarations(): ({
                 type: string;
                 description: string;
             };
-            urlOrDocId?: undefined;
-            query?: undefined;
             maxChars?: undefined;
         };
         required: string[];
@@ -111,14 +111,16 @@ export declare function getKbToolDeclarations(): ({
         type: string;
         properties: {
             intent?: undefined;
+            outcomeFilter?: undefined;
             dateFrom?: undefined;
             dateTo?: undefined;
             recencyDays?: undefined;
+            pattern?: undefined;
+            urlOrDocId?: undefined;
+            subject?: undefined;
             recencyBoost?: undefined;
             topK?: undefined;
-            pattern?: undefined;
             mode?: undefined;
-            outcomeFilter?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
             topicKey: {
@@ -129,9 +131,7 @@ export declare function getKbToolDeclarations(): ({
                 type: string;
                 description: string;
             };
-            urlOrDocId?: undefined;
             maxChars?: undefined;
-            subject?: undefined;
         };
         required?: undefined;
     };
@@ -142,17 +142,18 @@ export declare function getKbToolDeclarations(): ({
         type: string;
         properties: {
             intent?: undefined;
+            outcomeFilter?: undefined;
             dateFrom?: undefined;
             dateTo?: undefined;
             recencyDays?: undefined;
+            pattern?: undefined;
+            subject?: undefined;
+            topicKey?: undefined;
             recencyBoost?: undefined;
             topK?: undefined;
-            pattern?: undefined;
             mode?: undefined;
-            outcomeFilter?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
-            topicKey?: undefined;
             urlOrDocId: {
                 type: string;
                 description: string;
@@ -165,7 +166,6 @@ export declare function getKbToolDeclarations(): ({
                 type: string;
                 description: string;
             };
-            subject?: undefined;
         };
         required: string[];
     };
@@ -176,20 +176,20 @@ export declare function getKbToolDeclarations(): ({
         required?: undefined;
         type: string;
         properties: {
+            query?: undefined;
             intent?: undefined;
+            outcomeFilter?: undefined;
             dateFrom?: undefined;
             dateTo?: undefined;
             recencyDays?: undefined;
+            pattern?: undefined;
+            urlOrDocId?: undefined;
+            topicKey?: undefined;
             recencyBoost?: undefined;
             topK?: undefined;
-            pattern?: undefined;
             mode?: undefined;
-            outcomeFilter?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
-            topicKey?: undefined;
-            urlOrDocId?: undefined;
-            query?: undefined;
             maxChars?: undefined;
             subject: {
                 type: string;

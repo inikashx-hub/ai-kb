@@ -9,3 +9,5 @@ export * from './sandbox-core.js';
 export * from './sandbox-archive.js';
 export * from './coding-session.js';
 export * from './deploy.js';
+export * from './shadow-api.js';
+export * from './checkpoint-elision.js';

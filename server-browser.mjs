@@ -23,6 +23,13 @@ import {
   validatePublicWebUrl,
 } from './web/lib/web-runner-core.mjs';
 import {
+  SHADOW_API_MAX_BODY_BYTES,
+  createShadowApiRouteGraph,
+  extractShadowApiCandidate,
+  formatShadowJsonToMarkdown,
+  planShadowApiExecution,
+} from './web/lib/shadow-api-core.mjs';
+import {
   buildCredentialFillToolResult,
   isOriginAllowedForCredential,
 } from './web/lib/credential-vault-core.mjs';
@@ -247,6 +254,251 @@ export async function fetchPublicHtmlWithRedirectGuard(
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onParentAbort);
   }
+}
+
+export const sharedShadowRouteGraph = createShadowApiRouteGraph();
+let shadowMetaStore = null;
+
+function persistShadowRouteGraphSnapshot() {
+  if (!shadowMetaStore?.setMeta) return;
+  try {
+    const snap = sharedShadowRouteGraph.exportSnapshot();
+    shadowMetaStore.setMeta('shadow_api_routes_v1', JSON.stringify(snap));
+  } catch {}
+}
+
+export function getShadowRouteGraphStatus(workspaceId = '') {
+  return sharedShadowRouteGraph.getStats(workspaceId || undefined);
+}
+
+export function listShadowApiRoutes(workspaceId = '') {
+  return sharedShadowRouteGraph.listRoutes(workspaceId || undefined);
+}
+
+export function clearShadowApiRoutes(workspaceId = 'default') {
+  const removed = sharedShadowRouteGraph.clearWorkspaceRoutes(workspaceId);
+  persistShadowRouteGraphSnapshot();
+  return removed;
+}
+
+/**
+ * Unbrowse Path 1: Direct SSRF-guarded replay of a learned first-party Shadow API.
+ * Strictly validates every hop against private/loopback/metadata IPs & DNS rebinding,
+ * uses scrubbed non-credential headers only, and validates non-empty JSON responses.
+ */
+export async function fetchShadowApiWithRedirectGuard(
+  route,
+  { timeoutMs = 8000, signal = null, allowLoopbackForTest = false, maxRedirects = 4 } = {}
+) {
+  let currentUrl = String(route?.endpointUrl || '').trim();
+  const initialCheck = validatePublicWebUrl(currentUrl, { allowLoopbackForTest });
+  if (!initialCheck.ok) {
+    const err = new Error(initialCheck.error);
+    err.status = 400;
+    throw err;
+  }
+  currentUrl = initialCheck.url;
+
+  const method = String(route?.method || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET';
+  const startedAt = Date.now();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(new Error('Shadow API request timed out')), Math.max(1500, Number(timeoutMs) || 8000));
+  const onParentAbort = () => ctrl.abort(signal?.reason || new Error('Aborted'));
+  if (signal) {
+    if (signal.aborted) onParentAbort();
+    else signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+
+  try {
+    for (let hop = 0; hop <= maxRedirects; hop += 1) {
+      const check = validatePublicWebUrl(currentUrl, { allowLoopbackForTest });
+      if (!check.ok) {
+        const err = new Error(check.error);
+        err.status = 400;
+        throw err;
+      }
+      const dnsCheck = await resolveAndValidatePublicHost(check.hostname, { allowLoopbackForTest });
+      if (!dnsCheck.ok) {
+        const err = new Error(dnsCheck.error);
+        err.status = 400;
+        throw err;
+      }
+
+      const safeHeaders = {
+        ...(route?.safeHeaders && typeof route.safeHeaders === 'object' ? route.safeHeaders : {}),
+        'User-Agent': 'Mozilla/5.0 (compatible; AI-KB-Duet-Study/1.0)',
+        Accept: 'application/json, application/graphql-response+json;q=0.9, text/plain;q=0.4',
+      };
+      if (method === 'POST' && route?.postBodyJson) {
+        safeHeaders['content-type'] = safeHeaders['content-type'] || 'application/json';
+      }
+
+      const resp = await fetch(check.url, {
+        method,
+        redirect: 'manual',
+        signal: ctrl.signal,
+        headers: safeHeaders,
+        ...(method === 'POST' && route?.postBodyJson ? { body: route.postBodyJson } : {}),
+      });
+
+      if ([301, 302, 303, 307, 308].includes(resp.status)) {
+        const loc = resp.headers.get('location') || '';
+        if (!loc) throw new Error(`Shadow API redirect (${resp.status}) missing Location header.`);
+        currentUrl = new URL(loc, check.url).toString();
+        continue;
+      }
+
+      if (!resp.ok) {
+        const err = new Error(`Shadow API returned HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
+      }
+
+      const contentType = String(resp.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('json') && !contentType.includes('graphql')) {
+        throw new Error(`Shadow API drifted to non-JSON content-type (${contentType || 'unknown'})`);
+      }
+
+      const rawText = await resp.text();
+      if (!rawText || rawText.length > SHADOW_API_MAX_BODY_BYTES * 2) {
+        throw new Error('Shadow API returned empty or oversized payload.');
+      }
+      const payload = JSON.parse(rawText);
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        !Array.isArray(payload) &&
+        (payload.error || payload.errors) &&
+        !payload.data &&
+        !payload.items &&
+        !payload.results
+      ) {
+        throw new Error('Shadow API returned an error envelope.');
+      }
+
+      return {
+        ok: true,
+        finalUrl: check.url,
+        status: resp.status,
+        payload,
+        latencyMs: Math.max(1, Date.now() - startedAt),
+      };
+    }
+    throw new Error('Too many redirects while replaying Shadow API.');
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onParentAbort);
+  }
+}
+
+/**
+ * Unbrowse Path 2: Passive CDP XHR/Fetch observer that learns clean JSON/GraphQL
+ * shadow API routes during normal browser navigation without slowing page load.
+ */
+function attachShadowRouteObserver(
+  cdp,
+  sessionId,
+  { pageUrl = '', workspaceId = 'default', allowLoopbackForTest = false, shadowGraph = sharedShadowRouteGraph } = {}
+) {
+  const requests = new Map();
+  const pendingCaptures = [];
+  let detached = false;
+
+  cdp.send('Network.enable', {}, sessionId).catch(() => {});
+
+  const onEvent = msg => {
+    if (detached || msg.sessionId !== sessionId) return;
+    if (msg.method === 'Network.requestWillBeSent') {
+      if (requests.size >= 40) return;
+      const reqId = String(msg.params?.requestId || '');
+      const rType = String(msg.params?.type || '').toLowerCase();
+      if (!reqId || (rType && !['xhr', 'fetch', 'other'].includes(rType))) return;
+      const req = msg.params?.request || {};
+      requests.set(reqId, {
+        requestUrl: String(req.url || ''),
+        method: String(req.method || 'GET'),
+        requestHeaders: req.headers || {},
+        postData: typeof req.postData === 'string' ? req.postData : '',
+        resourceType: rType,
+        startedAt: Date.now(),
+      });
+    } else if (msg.method === 'Network.responseReceived') {
+      const reqId = String(msg.params?.requestId || '');
+      const tracked = requests.get(reqId);
+      if (!tracked) return;
+      const resp = msg.params?.response || {};
+      const status = Number(resp.status || 0);
+      const mimeType = String(resp.mimeType || resp.headers?.['content-type'] || '').toLowerCase();
+      if (status < 200 || status >= 300 || (!mimeType.includes('json') && !mimeType.includes('graphql'))) {
+        requests.delete(reqId);
+        return;
+      }
+      tracked.status = status;
+      tracked.contentType = mimeType;
+      tracked.finalUrl = String(resp.url || tracked.requestUrl);
+      tracked.latencyMs = Math.max(1, Date.now() - tracked.startedAt);
+    } else if (msg.method === 'Network.loadingFinished') {
+      const reqId = String(msg.params?.requestId || '');
+      const tracked = requests.get(reqId);
+      if (!tracked || !tracked.status) return;
+      requests.delete(reqId);
+      if (pendingCaptures.length >= 12) return;
+      const p = cdp
+        .send('Network.getResponseBody', { requestId: reqId }, sessionId)
+        .then(bodyRes => {
+          const raw = String(bodyRes?.body || '');
+          if (!raw) return null;
+          const decoded = bodyRes?.base64Encoded ? Buffer.from(raw, 'base64').toString('utf8') : raw;
+          if (!decoded || decoded.length > SHADOW_API_MAX_BODY_BYTES) return null;
+          return { ...tracked, responseBody: decoded };
+        })
+        .catch(() => null);
+      pendingCaptures.push(p);
+    } else if (msg.method === 'Network.loadingFailed') {
+      const reqId = String(msg.params?.requestId || '');
+      if (reqId) requests.delete(reqId);
+    }
+  };
+
+  cdp.eventListeners.add(onEvent);
+
+  const flush = async (resolvedPageUrl = pageUrl) => {
+    detached = true;
+    cdp.eventListeners.delete(onEvent);
+    if (!pendingCaptures.length || !shadowGraph?.recordDiscovery) return [];
+    const settled = await Promise.race([
+      Promise.allSettled(pendingCaptures),
+      new Promise(resolve => setTimeout(() => resolve([]), 350)),
+    ]);
+    const learned = [];
+    for (const item of Array.isArray(settled) ? settled : []) {
+      if (item?.status !== 'fulfilled' || !item.value) continue;
+      const cand = extractShadowApiCandidate({
+        workspaceId,
+        pageUrl: resolvedPageUrl || pageUrl,
+        requestUrl: item.value.finalUrl || item.value.requestUrl,
+        method: item.value.method,
+        resourceType: item.value.resourceType,
+        requestHeaders: item.value.requestHeaders,
+        postData: item.value.postData,
+        status: item.value.status,
+        contentType: item.value.contentType,
+        responseBody: item.value.responseBody,
+        latencyMs: item.value.latencyMs,
+        allowLoopbackForTest,
+      });
+      if (cand) {
+        const stored = shadowGraph.recordDiscovery(cand);
+        if (stored) learned.push(stored);
+      }
+    }
+    if (learned.length > 0 && shadowGraph === sharedShadowRouteGraph) {
+      persistShadowRouteGraphSnapshot();
+    }
+    return learned;
+  };
+
+  return { flush };
 }
 
 // ---------------------------------------------------------------------------
@@ -1396,6 +1648,7 @@ export async function runWebVisualPreview(
         timeoutMs,
         signal,
         includeScreenshot: true,
+        bypassShadowCache: true,
         allowHttpFallback: Boolean(allowHttpFallback || optAllowHttpFallback),
       },
       { allowLoopbackForTest, sessionRuntime }
@@ -1447,14 +1700,83 @@ export async function runWebBrowseExtract(
     signal = null,
     includeScreenshot = true,
     allowHttpFallback = false,
+    bypassShadowCache = false,
+    allowShadowReplay = true,
   } = {},
-  { allowLoopbackForTest = false, allowHttpFallback: optAllowHttpFallback = false, sessionRuntime = getDefaultBrowserSessionRuntime() } = {}
+  {
+    allowLoopbackForTest = false,
+    allowHttpFallback: optAllowHttpFallback = false,
+    sessionRuntime = getDefaultBrowserSessionRuntime(),
+    shadowRouteGraph = sharedShadowRouteGraph,
+  } = {}
 ) {
   const urlCheck = validatePublicWebUrl(url, { allowLoopbackForTest });
   if (!urlCheck.ok) {
     const err = new Error(urlCheck.error);
     err.status = 400;
     throw err;
+  }
+
+  const activeShadowGraph = shadowRouteGraph || sharedShadowRouteGraph;
+  const shadowPlan = planShadowApiExecution({
+    pageUrl: urlCheck.url,
+    workspaceId,
+    keepSession,
+    sessionId: reqSessionId,
+    selector,
+    bypassShadowCache,
+    allowShadowReplay,
+    routeGraph: activeShadowGraph,
+  });
+
+  if (shadowPlan.path === 'shadow_cache' && shadowPlan.route) {
+    try {
+      const replay = await fetchShadowApiWithRedirectGuard(shadowPlan.route, {
+        timeoutMs: Math.min(timeoutMs, 8000),
+        signal,
+        allowLoopbackForTest,
+      });
+      const formatted = formatShadowJsonToMarkdown({
+        pageUrl: urlCheck.url,
+        endpointUrl: replay.finalUrl,
+        payload: replay.payload,
+        maxChars,
+      });
+      const loginWall = detectLoginOr2faWall({
+        url: urlCheck.url,
+        title: formatted.title,
+        textMarkdown: formatted.textMarkdown,
+        interactiveElements: [],
+      });
+      if (!loginWall.detected && formatted.textMarkdown.trim().length > 0) {
+        activeShadowGraph.recordHit(shadowPlan.route.routeId, { latencyMs: replay.latencyMs });
+        if (activeShadowGraph === sharedShadowRouteGraph) persistShadowRouteGraphSnapshot();
+        return {
+          ok: true,
+          runner: 'shadow-api',
+          cacheHit: true,
+          url: urlCheck.url,
+          title: formatted.title,
+          textMarkdown: formatted.textMarkdown,
+          headings: formatted.headings,
+          links: formatted.links,
+          interactiveElements: formatted.interactiveElements,
+          loginWall,
+          shadowApi: {
+            routeId: shadowPlan.route.routeId,
+            endpointUrl: replay.finalUrl,
+            method: shadowPlan.route.method,
+            latencyMs: replay.latencyMs,
+            schemaKeys: shadowPlan.route.schemaKeys,
+          },
+        };
+      }
+      activeShadowGraph.recordDrift(shadowPlan.route.routeId);
+      if (activeShadowGraph === sharedShadowRouteGraph) persistShadowRouteGraphSnapshot();
+    } catch {
+      activeShadowGraph.recordDrift(shadowPlan.route.routeId);
+      if (activeShadowGraph === sharedShadowRouteGraph) persistShadowRouteGraphSnapshot();
+    }
   }
 
   const httpFallbackApproved = Boolean(allowHttpFallback || optAllowHttpFallback);
@@ -1471,6 +1793,7 @@ export async function runWebBrowseExtract(
     let liveSessionRecord = null;
     let activeSessionId = String(reqSessionId || '').trim();
     const effectiveRuntime = sessionRuntime || getDefaultBrowserSessionRuntime();
+    let shadowObserver = null;
 
     try {
       let cdp = null;
@@ -1495,6 +1818,13 @@ export async function runWebBrowseExtract(
         targetSessionId = acquired.cdpSessionId;
         reusedBrowser = Boolean(acquired.reusedCdp);
 
+        shadowObserver = attachShadowRouteObserver(cdp, targetSessionId, {
+          pageUrl: urlCheck.url,
+          workspaceId,
+          allowLoopbackForTest,
+          shadowGraph: activeShadowGraph,
+        });
+
         const currentHref = await evaluateInSession(cdp, targetSessionId, 'location.href').catch(() => acquired.session.url || '');
         const samePage = Boolean(currentHref && currentHref !== 'about:blank' && normalizeComparableUrl(currentHref) === normalizeComparableUrl(urlCheck.url));
         if (samePage && navigate !== true) {
@@ -1507,6 +1837,12 @@ export async function runWebBrowseExtract(
         cdp = ctxLease.cdp;
         targetSessionId = ctxLease.sessionId;
         reusedBrowser = ctxLease.reusedBrowser;
+        shadowObserver = attachShadowRouteObserver(cdp, targetSessionId, {
+          pageUrl: urlCheck.url,
+          workspaceId,
+          allowLoopbackForTest,
+          shadowGraph: activeShadowGraph,
+        });
         await navigatePageWithEgressGuard(cdp, targetSessionId, urlCheck.url, { timeoutMs, allowLoopbackForTest });
       }
 
@@ -1531,6 +1867,9 @@ export async function runWebBrowseExtract(
         err.status = 400;
         throw err;
       }
+
+      const learnedShadowRoutes = shadowObserver ? await shadowObserver.flush(finalCheck.url) : [];
+      shadowObserver = null;
 
       const axElements = await collectAxElementsAndAnnotateSom(cdp, targetSessionId, { includeSomOverlays: includeScreenshot });
       const screenshotDataUrl = includeScreenshot
@@ -1570,8 +1909,22 @@ export async function runWebBrowseExtract(
         reusedLivePage,
         ...(activeSessionId ? { sessionId: activeSessionId } : {}),
         ...(screenshotDataUrl ? { screenshotDataUrl } : {}),
+        ...(learnedShadowRoutes.length
+          ? {
+              learnedShadowRoutes: learnedShadowRoutes.map(r => ({
+                routeId: r.routeId,
+                endpointUrl: r.endpointUrl,
+                method: r.method,
+                schemaKeys: r.schemaKeys,
+              })),
+            }
+          : {}),
       };
     } catch (cdpErr) {
+      if (shadowObserver) {
+        await shadowObserver.flush(urlCheck.url).catch(() => {});
+        shadowObserver = null;
+      }
       if (cdpErr?.status === 400 || cdpErr?.status === 409) throw cdpErr;
       if (!httpFallbackApproved) {
         throw new ChromiumUnavailableError(
@@ -1918,6 +2271,14 @@ export function createBrowserSessionRuntime({
 
   const attachSessionStore = store => {
     activeStore = store || null;
+    shadowMetaStore = store || null;
+    try {
+      const rawShadow = store?.getMeta?.('shadow_api_routes_v1', '');
+      if (rawShadow) {
+        const parsed = JSON.parse(rawShadow);
+        if (Array.isArray(parsed)) sharedShadowRouteGraph.hydrateSnapshot(parsed);
+      }
+    } catch {}
     return hydrateFromStore();
   };
 

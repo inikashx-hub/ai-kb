@@ -84,9 +84,6 @@ export declare function getSandboxToolDeclarations({ includeVmTools }?: {
     parameters: {
         type: string;
         properties: {
-            content?: undefined;
-            command?: undefined;
-            args?: undefined;
             code: {
                 type: string;
                 description: string;
@@ -101,18 +98,18 @@ export declare function getSandboxToolDeclarations({ includeVmTools }?: {
             };
             dirPath?: undefined;
             maxChars?: undefined;
+            content?: undefined;
             path?: undefined;
             oldText?: undefined;
             newText?: undefined;
+            command?: undefined;
+            args?: undefined;
             cwd?: undefined;
         };
         required: string[];
     } | {
         type: string;
         properties: {
-            content?: undefined;
-            command?: undefined;
-            args?: undefined;
             code?: undefined;
             inputFiles?: undefined;
             dirPath: {
@@ -120,9 +117,12 @@ export declare function getSandboxToolDeclarations({ includeVmTools }?: {
                 description: string;
             };
             maxChars?: undefined;
+            content?: undefined;
             path?: undefined;
             oldText?: undefined;
             newText?: undefined;
+            command?: undefined;
+            args?: undefined;
             cwd?: undefined;
             timeoutMs?: undefined;
         };
@@ -130,9 +130,6 @@ export declare function getSandboxToolDeclarations({ includeVmTools }?: {
     } | {
         type: string;
         properties: {
-            content?: undefined;
-            command?: undefined;
-            args?: undefined;
             code?: undefined;
             inputFiles?: undefined;
             dirPath?: undefined;
@@ -144,8 +141,11 @@ export declare function getSandboxToolDeclarations({ includeVmTools }?: {
                 type: string;
                 description: string;
             };
+            content?: undefined;
             oldText?: undefined;
             newText?: undefined;
+            command?: undefined;
+            args?: undefined;
             cwd?: undefined;
             timeoutMs?: undefined;
         };
@@ -153,8 +153,6 @@ export declare function getSandboxToolDeclarations({ includeVmTools }?: {
     } | {
         type: string;
         properties: {
-            command?: undefined;
-            args?: undefined;
             code?: undefined;
             inputFiles?: undefined;
             dirPath?: undefined;
@@ -169,6 +167,8 @@ export declare function getSandboxToolDeclarations({ includeVmTools }?: {
             };
             oldText?: undefined;
             newText?: undefined;
+            command?: undefined;
+            args?: undefined;
             cwd?: undefined;
             timeoutMs?: undefined;
         };
@@ -176,13 +176,11 @@ export declare function getSandboxToolDeclarations({ includeVmTools }?: {
     } | {
         type: string;
         properties: {
-            content?: undefined;
-            command?: undefined;
-            args?: undefined;
             code?: undefined;
             inputFiles?: undefined;
             dirPath?: undefined;
             maxChars?: undefined;
+            content?: undefined;
             path: {
                 type: string;
                 description: string;
@@ -195,6 +193,8 @@ export declare function getSandboxToolDeclarations({ includeVmTools }?: {
                 type: string;
                 description: string;
             };
+            command?: undefined;
+            args?: undefined;
             cwd?: undefined;
             timeoutMs?: undefined;
         };
@@ -202,11 +202,11 @@ export declare function getSandboxToolDeclarations({ includeVmTools }?: {
     } | {
         type: string;
         properties: {
-            content?: undefined;
             code?: undefined;
             inputFiles?: undefined;
             dirPath?: undefined;
             maxChars?: undefined;
+            content?: undefined;
             path?: undefined;
             oldText?: undefined;
             newText?: undefined;

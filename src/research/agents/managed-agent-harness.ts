@@ -67,6 +67,10 @@ import {
   planSpeculativePrefetchFollowups,
   resolveMutationInvalidationNamespaces,
 } from './speculative-tool-cache.js';
+import {
+  createOverlappedSyncScheduler,
+  createTurnCheckpointElisionTracker,
+} from '../workspace/checkpoint-elision.js';
 
 export {
   annotateCachedToolResult,
@@ -402,6 +406,11 @@ export async function runManagedToolLoop({
   onRoundCheckpoint = null,
   onSlicePause = null,
   onLoopGuardStop = null,
+  resolveWorkspaceStateEpoch = null,
+  onWorkspaceDeltaSync = null,
+  syncScheduler = null,
+  enableCheckpointElision = true,
+  estimatedSnapshotBytes = 64 * 1024,
   sleepFn = null,
 }: any = {}) {
   const tracker = cooldownTracker || createCooldownTracker();
@@ -432,6 +441,62 @@ export async function runManagedToolLoop({
           onSpeculativePrefetch,
         })
       : executeCallBatch;
+
+  const activeSyncScheduler =
+    syncScheduler && typeof syncScheduler.schedule === 'function' && typeof syncScheduler.flush === 'function'
+      ? syncScheduler
+      : createOverlappedSyncScheduler();
+  const readWorkspaceEpochSnapshot = async (refresh = true) => {
+    if (enableCheckpointElision === false || typeof resolveWorkspaceStateEpoch !== 'function') {
+      return null;
+    }
+    try {
+      return (await resolveWorkspaceStateEpoch({ workspaceId, refresh })) || null;
+    } catch {
+      return null;
+    }
+  };
+  const initialWsState = await readWorkspaceEpochSnapshot(true);
+  const elisionTracker =
+    enableCheckpointElision !== false
+      ? createTurnCheckpointElisionTracker({
+          estimatedSnapshotBytes,
+          initialWorkspaceEpoch: Number(initialWsState?.stateEpoch ?? 0),
+          initialWorkspaceHash: String(initialWsState?.manifestHash || ''),
+        })
+      : null;
+  const scheduleOverlappedWorkspaceSync = ({ roundNum, decision, preState, postState, calls }: any) => {
+    if (!elisionTracker || decision?.elideWorkspaceSnapshot || typeof onWorkspaceDeltaSync !== 'function') {
+      return;
+    }
+    elisionTracker.recordOverlappedSyncScheduled();
+    activeSyncScheduler
+      .schedule(String(workspaceId || 'default'), () =>
+        onWorkspaceDeltaSync({
+          workspaceId,
+          runId,
+          round: roundNum,
+          decision,
+          preState,
+          postState,
+          calls,
+        })
+      )
+      .then((taskRes: any) => {
+        if (taskRes?.ok) {
+          elisionTracker.recordOverlappedSyncCompleted(taskRes.durationMs, { waitedMs: taskRes.waitedMs });
+        }
+      })
+      .catch(() => {});
+  };
+  const finalizeCheckpointElision = async () => {
+    await activeSyncScheduler.flush().catch(() => {});
+    if (!elisionTracker) return null;
+    return {
+      ...elisionTracker.getStats(),
+      scheduler: activeSyncScheduler.getStats(),
+    };
+  };
 
   let contentsSeq = createTransientSequence(normalizeInputTurns(contents));
   const traceSeq = createTransientSequence(Array.isArray(traceSteps) ? traceSteps : []);
@@ -660,6 +725,7 @@ export async function runManagedToolLoop({
   if (pendingCall) {
     const batchCalls = [pendingCall, ...(Array.isArray(remainingCalls) ? remainingCalls : [])];
     const preResumeSnap = contentsSeq.snapshot();
+    const preResumeWsState = elisionTracker ? await readWorkspaceEpochSnapshot(true) : null;
     const batchRes = await effectiveExecuteCallBatch({
       calls: batchCalls,
       round: currentRound,
@@ -674,6 +740,7 @@ export async function runManagedToolLoop({
       speculativeCache: activeSpeculativeCache,
     });
     if (batchRes?.paused) {
+      const checkpointElisionStats = await finalizeCheckpointElision();
       return {
         completed: true,
         pausedForApproval: Boolean(batchRes.pausedForApproval),
@@ -685,6 +752,7 @@ export async function runManagedToolLoop({
         contentsSnapshot: preResumeSnap,
         transientStats: preResumeSnap.getStats(),
         speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
+        checkpointElisionStats,
       };
     }
     const resumedTurn = { role: 'user', parts: batchRes?.responseParts || [] };
@@ -696,6 +764,25 @@ export async function runManagedToolLoop({
     await runCompaction('post_resume_batch');
     refreshRecapGraph();
     currentRound += 1;
+    const postResumeWsState = elisionTracker ? await readWorkspaceEpochSnapshot(true) : null;
+    const resumeElisionDecision = elisionTracker
+      ? elisionTracker.evaluateRound({
+          round: currentRound,
+          calls: batchCalls,
+          ...(preResumeWsState ? { preWorkspaceEpoch: preResumeWsState.stateEpoch, preWorkspaceHash: preResumeWsState.manifestHash } : {}),
+          ...(postResumeWsState ? { postWorkspaceEpoch: postResumeWsState.stateEpoch, postWorkspaceHash: postResumeWsState.manifestHash } : {}),
+          ropeRootHash: activeRopeRoot,
+          compactionSummary: activeSummary,
+          focusState: activeFocusState,
+        })
+      : null;
+    scheduleOverlappedWorkspaceSync({
+      roundNum: currentRound,
+      decision: resumeElisionDecision,
+      preState: preResumeWsState,
+      postState: postResumeWsState,
+      calls: batchCalls,
+    });
     const checkpointSnap = contentsSeq.checkpoint();
     const traceSnap = traceSeq.checkpoint();
     const checkpointStats = computeRopeStats(ropeStore, activeRopeRoot, { mode: 'dual_write' });
@@ -720,6 +807,7 @@ export async function runManagedToolLoop({
       toolCount: batchCalls.length,
       thunkStats: activeThunkPool.getStats(),
       meta: lastMeta,
+      ...(resumeElisionDecision ? { checkpointElision: resumeElisionDecision } : {}),
     });
 
     if (effectiveSliceRounds > 0) {
@@ -731,6 +819,7 @@ export async function runManagedToolLoop({
         alarmDelayMs,
       });
       if (slicePlan.pauseForSlice && typeof onSlicePause === 'function') {
+        const checkpointElisionStats = await finalizeCheckpointElision();
         const sliced = await onSlicePause({
           round: currentRound,
           maxRounds: clampedMaxRounds,
@@ -750,6 +839,8 @@ export async function runManagedToolLoop({
           compactionSummary: activeSummary,
           recentCallSignatures: repeatDetector.getHistory(),
           meta: lastMeta,
+          ...(resumeElisionDecision ? { checkpointElision: resumeElisionDecision } : {}),
+          checkpointElisionStats,
         });
         if (sliced !== false) {
           return {
@@ -770,6 +861,7 @@ export async function runManagedToolLoop({
             traceStepsSnapshot: traceSnap,
             transientStats,
             thunkStats: activeThunkPool.getStats(),
+            checkpointElisionStats,
           };
         }
       }
@@ -1117,6 +1209,7 @@ export async function runManagedToolLoop({
               onChunk?.(loopMsg);
             }
             tracker.markSuccess(activeStep.idx);
+            const checkpointElisionStats = await finalizeCheckpointElision();
             const finalSnap = contentsSeq.freeze();
             return {
               completed: true,
@@ -1129,6 +1222,7 @@ export async function runManagedToolLoop({
               compactionSummary: activeSummary,
               contentsSnapshot: finalSnap,
               transientStats: finalSnap.getStats(),
+              checkpointElisionStats,
             };
           }
 
@@ -1150,6 +1244,7 @@ export async function runManagedToolLoop({
             }
           }
 
+          const preWsState = elisionTracker ? await readWorkspaceEpochSnapshot(true) : null;
           let batchRes: any = { paused: false, responseParts: [], traceSteps: [] };
           if (workerCalls.length > 0 && typeof effectiveExecuteCallBatch === 'function') {
             batchRes = await effectiveExecuteCallBatch({
@@ -1168,6 +1263,7 @@ export async function runManagedToolLoop({
             });
           }
           if (batchRes?.paused) {
+            const checkpointElisionStats = await finalizeCheckpointElision();
             const pausedSnap = contentsSeq.freeze();
             return {
               completed: true,
@@ -1186,6 +1282,7 @@ export async function runManagedToolLoop({
               contentsSnapshot: pausedSnap,
               transientStats: pausedSnap.getStats(),
               speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
+              checkpointElisionStats,
             };
           }
 
@@ -1232,6 +1329,26 @@ export async function runManagedToolLoop({
           refreshRecapGraph();
           currentRound = r + 1;
           roundsExecutedInSlice += 1;
+          const postWsState =
+            elisionTracker && workerCalls.length > 0 ? await readWorkspaceEpochSnapshot(true) : preWsState;
+          const elisionDecision = elisionTracker
+            ? elisionTracker.evaluateRound({
+                round: currentRound,
+                calls,
+                ...(preWsState ? { preWorkspaceEpoch: preWsState.stateEpoch, preWorkspaceHash: preWsState.manifestHash } : {}),
+                ...(postWsState ? { postWorkspaceEpoch: postWsState.stateEpoch, postWorkspaceHash: postWsState.manifestHash } : {}),
+                ropeRootHash: activeRopeRoot,
+                compactionSummary: activeSummary,
+                focusState: activeFocusState,
+              })
+            : null;
+          scheduleOverlappedWorkspaceSync({
+            roundNum: currentRound,
+            decision: elisionDecision,
+            preState: preWsState,
+            postState: postWsState,
+            calls,
+          });
           const checkpointStats = computeRopeStats(ropeStore, activeRopeRoot, { mode: 'dual_write' });
           const checkpointSnap = contentsSeq.checkpoint();
           const traceSnap = traceSeq.checkpoint();
@@ -1257,6 +1374,7 @@ export async function runManagedToolLoop({
             toolCount: calls.length,
             thunkStats: activeThunkPool.getStats(),
             meta: stepMeta,
+            ...(elisionDecision ? { checkpointElision: elisionDecision } : {}),
           });
 
           if (effectiveSliceRounds > 0) {
@@ -1268,6 +1386,7 @@ export async function runManagedToolLoop({
               alarmDelayMs,
             });
             if (slicePlan.pauseForSlice && typeof onSlicePause === 'function') {
+              const checkpointElisionStats = await finalizeCheckpointElision();
               const sliced = await onSlicePause({
                 round: currentRound,
                 maxRounds: clampedMaxRounds,
@@ -1287,6 +1406,8 @@ export async function runManagedToolLoop({
                 compactionSummary: activeSummary,
                 recentCallSignatures: repeatDetector.getHistory(),
                 meta: stepMeta,
+                ...(elisionDecision ? { checkpointElision: elisionDecision } : {}),
+                checkpointElisionStats,
               });
               if (sliced !== false) {
                 return {
@@ -1307,6 +1428,7 @@ export async function runManagedToolLoop({
                   traceStepsSnapshot: traceSnap,
                   transientStats,
                   thunkStats: activeThunkPool.getStats(),
+                  checkpointElisionStats,
                 };
               }
             }
@@ -1319,6 +1441,7 @@ export async function runManagedToolLoop({
           streamedAnswerStarted = true;
           onChunk?.(answerText);
           refreshRecapGraph();
+          const checkpointElisionStats = await finalizeCheckpointElision();
           const finalSnap = contentsSeq.freeze();
           return {
             completed: true,
@@ -1336,6 +1459,7 @@ export async function runManagedToolLoop({
             transientStats: finalSnap.getStats(),
             thunkStats: activeThunkPool.getStats(),
             speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
+            checkpointElisionStats,
           };
         }
         break;
@@ -1436,6 +1560,7 @@ export async function runManagedToolLoop({
       }
       tracker.markSuccess(activeStep.idx);
       refreshRecapGraph();
+      const checkpointElisionStats = await finalizeCheckpointElision();
       const finalSnap = contentsSeq.freeze();
       return {
         completed: true,
@@ -1453,6 +1578,7 @@ export async function runManagedToolLoop({
         transientStats: finalSnap.getStats(),
         thunkStats: activeThunkPool.getStats(),
         speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
+        checkpointElisionStats,
       };
     } catch (err: any) {
       if (roundRollbackSnap) {
@@ -1520,6 +1646,7 @@ export async function runManagedToolLoop({
     }
   }
 
+  const checkpointElisionStats = await finalizeCheckpointElision();
   return {
     completed: false,
     pausedForApproval: false,
@@ -1532,5 +1659,6 @@ export async function runManagedToolLoop({
     contextIndex: activeContextIndex,
     contextPilotStats: activeContextIndex.stats,
     speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
+    checkpointElisionStats,
   };
 }

@@ -955,30 +955,30 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             endorsementId?: string;
         }) => {
             tampered?: undefined;
+            action?: undefined;
+            summary?: undefined;
             episodeId?: undefined;
             snapshotSeq?: undefined;
             episode?: undefined;
             ok: boolean;
             error: string;
             taintStatus?: undefined;
-            summary?: undefined;
             sourceKind?: undefined;
             trustRole?: undefined;
             provenanceHash?: undefined;
             endorsed?: undefined;
             endorsedBy?: undefined;
             endorsedAt?: undefined;
-            action?: undefined;
         } | {
             tampered?: undefined;
             error?: undefined;
+            summary?: undefined;
             episode?: undefined;
             ok: boolean;
             action: string;
             episodeId: string;
             snapshotSeq: number;
             taintStatus?: undefined;
-            summary?: undefined;
             sourceKind?: undefined;
             trustRole?: undefined;
             provenanceHash?: undefined;
@@ -986,6 +986,8 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             endorsedBy?: undefined;
             endorsedAt?: undefined;
         } | {
+            action?: undefined;
+            summary?: undefined;
             episodeId?: undefined;
             snapshotSeq?: undefined;
             episode?: undefined;
@@ -993,14 +995,12 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             tampered: boolean;
             error: string;
             taintStatus?: undefined;
-            summary?: undefined;
             sourceKind?: undefined;
             trustRole?: undefined;
             provenanceHash?: undefined;
             endorsed?: undefined;
             endorsedBy?: undefined;
             endorsedAt?: undefined;
-            action?: undefined;
         } | {
             tampered?: undefined;
             error?: undefined;
@@ -1298,8 +1298,8 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             updatedAtMs: number;
         };
         getProof: (namespace: string, key: string) => {
-            namespace?: undefined;
             key?: undefined;
+            namespace?: undefined;
             ok: boolean;
             error: string;
             rootHash: string;

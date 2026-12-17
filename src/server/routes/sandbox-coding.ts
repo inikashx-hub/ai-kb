@@ -50,16 +50,51 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
     try {
       const workspaceId = auth.workspaceId;
-      if (typeof req.body?.workspaceSnapshotB64 === 'string' && req.body.workspaceSnapshotB64.trim()) {
+      if (req.body?.workspaceDelta && typeof ctx.serverSandbox.applyWorkspaceDelta === 'function') {
+        await ctx.serverSandbox.applyWorkspaceDelta(workspaceId, req.body.workspaceDelta);
+      } else if (typeof req.body?.workspaceSnapshotB64 === 'string' && req.body.workspaceSnapshotB64.trim()) {
         const buf = Buffer.from(req.body.workspaceSnapshotB64.trim(), 'base64');
         await ctx.serverSandbox.restoreFromArchiveBuffer(workspaceId, buf);
       }
+      const preEpoch = ctx.serverSandbox.getWorkspaceStateEpoch?.(workspaceId)?.stateEpoch ?? -1;
       const lang = String(req.body?.language || 'python');
       const out = await ctx.getActiveServerSandboxAdapter().runCode(workspaceId, lang, req.body || {});
-      if (req.body?.includeArchiveB64 && out?.ok) {
-        await ctx.serverSandbox.snapshot(workspaceId);
-        const bytes = ctx.serverSandbox.getSnapshotArchiveBytes(workspaceId);
-        if (bytes) out.archiveB64 = bytes.toString('base64');
+      if (out?.ok) {
+        const postState = ctx.serverSandbox.getWorkspaceStateEpoch?.(workspaceId);
+        const mutated = Boolean(out?.mutated) || (postState ? postState.stateEpoch !== preEpoch : true);
+        if (req.body?.includeDelta && typeof ctx.serverSandbox.computeWorkspaceDelta === 'function') {
+          if (!mutated && req.body?.elideCleanSnapshot !== false) {
+            out.checkpointElided = true;
+            out.syncMode = 'none';
+            out.stateEpoch = postState?.stateEpoch ?? preEpoch;
+            out.manifestHash = postState?.manifestHash || '';
+          } else {
+            const delta = ctx.serverSandbox.computeWorkspaceDelta(workspaceId, { sinceEpoch: preEpoch });
+            if (delta?.mode === 'delta') {
+              out.delta = delta;
+              out.syncMode = 'delta';
+              out.checkpointElided = false;
+              out.stateEpoch = delta.targetEpoch;
+              out.manifestHash = delta.targetManifestHash;
+            } else if (delta?.mode === 'full' || req.body?.includeArchiveB64) {
+              await ctx.serverSandbox.snapshot(workspaceId);
+              const bytes = ctx.serverSandbox.getSnapshotArchiveBytes(workspaceId);
+              if (bytes) out.archiveB64 = bytes.toString('base64');
+              out.syncMode = 'full';
+              out.checkpointElided = false;
+            }
+          }
+        } else if (req.body?.includeArchiveB64) {
+          if (req.body?.elideCleanSnapshot && !mutated) {
+            out.checkpointElided = true;
+            out.syncMode = 'none';
+          } else {
+            await ctx.serverSandbox.snapshot(workspaceId);
+            const bytes = ctx.serverSandbox.getSnapshotArchiveBytes(workspaceId);
+            if (bytes) out.archiveB64 = bytes.toString('base64');
+            out.syncMode = 'full';
+          }
+        }
       }
       return res.json(out);
     } catch (err: any) {
@@ -72,17 +107,52 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
     try {
       const workspaceId = auth.workspaceId;
-      if (typeof req.body?.workspaceSnapshotB64 === 'string' && req.body.workspaceSnapshotB64.trim()) {
+      if (req.body?.workspaceDelta && typeof ctx.serverSandbox.applyWorkspaceDelta === 'function') {
+        await ctx.serverSandbox.applyWorkspaceDelta(workspaceId, req.body.workspaceDelta);
+      } else if (typeof req.body?.workspaceSnapshotB64 === 'string' && req.body.workspaceSnapshotB64.trim()) {
         const buf = Buffer.from(req.body.workspaceSnapshotB64.trim(), 'base64');
         await ctx.serverSandbox.restoreFromArchiveBuffer(workspaceId, buf);
       }
+      const preEpoch = ctx.serverSandbox.getWorkspaceStateEpoch?.(workspaceId)?.stateEpoch ?? -1;
       const toolName = String(req.body?.toolName || '').trim();
       const args = req.body?.args && typeof req.body.args === 'object' ? req.body.args : {};
       const out = await ctx.getActiveServerSandboxAdapter().executeVmTool(toolName, args, { workspaceId });
-      if (req.body?.includeArchiveB64 && out?.ok) {
-        await ctx.serverSandbox.snapshot(workspaceId);
-        const bytes = ctx.serverSandbox.getSnapshotArchiveBytes(workspaceId);
-        if (bytes) out.archiveB64 = bytes.toString('base64');
+      if (out?.ok) {
+        const postState = ctx.serverSandbox.getWorkspaceStateEpoch?.(workspaceId);
+        const mutated = Boolean(out?.mutated) || (postState ? postState.stateEpoch !== preEpoch : true);
+        if (req.body?.includeDelta && typeof ctx.serverSandbox.computeWorkspaceDelta === 'function') {
+          if (!mutated && req.body?.elideCleanSnapshot !== false) {
+            out.checkpointElided = true;
+            out.syncMode = 'none';
+            out.stateEpoch = postState?.stateEpoch ?? preEpoch;
+            out.manifestHash = postState?.manifestHash || '';
+          } else {
+            const delta = ctx.serverSandbox.computeWorkspaceDelta(workspaceId, { sinceEpoch: preEpoch });
+            if (delta?.mode === 'delta') {
+              out.delta = delta;
+              out.syncMode = 'delta';
+              out.checkpointElided = false;
+              out.stateEpoch = delta.targetEpoch;
+              out.manifestHash = delta.targetManifestHash;
+            } else if (delta?.mode === 'full' || req.body?.includeArchiveB64) {
+              await ctx.serverSandbox.snapshot(workspaceId);
+              const bytes = ctx.serverSandbox.getSnapshotArchiveBytes(workspaceId);
+              if (bytes) out.archiveB64 = bytes.toString('base64');
+              out.syncMode = 'full';
+              out.checkpointElided = false;
+            }
+          }
+        } else if (req.body?.includeArchiveB64) {
+          if (req.body?.elideCleanSnapshot && !mutated) {
+            out.checkpointElided = true;
+            out.syncMode = 'none';
+          } else {
+            await ctx.serverSandbox.snapshot(workspaceId);
+            const bytes = ctx.serverSandbox.getSnapshotArchiveBytes(workspaceId);
+            if (bytes) out.archiveB64 = bytes.toString('base64');
+            out.syncMode = 'full';
+          }
+        }
       }
       return res.status(out?.ok ? 200 : 400).json(out);
     } catch (err: any) {

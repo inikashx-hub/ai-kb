@@ -47,6 +47,16 @@ import {
 } from './web/lib/agent-libos-core.mjs';
 import { evaluateProgentToolCall } from './web/lib/progent-policy-core.mjs';
 import { createFeavlDocHistoryStore } from './web/lib/feavl-core.mjs';
+import {
+  CRAB_DELTA_FORMAT,
+  DEFAULT_EPOCH_HISTORY_LIMIT,
+  DEFAULT_MAX_DELTA_BYTES,
+  classifySandboxOperationSemantics,
+  computeManifestFingerprint,
+  diffWorkspaceManifests,
+  isEphemeralWorkspacePath,
+  normalizeManifestPath,
+} from './web/lib/checkpoint-elision-core.mjs';
 
 const TABLE_SENTINEL = '__AIKB_TABLE_JSON__:';
 const DEFAULT_WORKSPACE_ID = 'default';
@@ -697,6 +707,17 @@ export function createExpressSandboxRuntime({
 
   const taintStates = new Map();
   const feavlByWorkspace = new Map();
+  const workspaceManifestStates = new Map();
+  const elisionStats = {
+    elidedSnapshots: 0,
+    committedSnapshots: 0,
+    estimatedBytesSaved: 0,
+    noopWritesElided: 0,
+    readOnlyOps: 0,
+    deltasComputed: 0,
+    deltasApplied: 0,
+  };
+
   const getWorkspaceFeavlHistory = id => {
     let hist = feavlByWorkspace.get(id);
     if (!hist) {
@@ -903,6 +924,312 @@ export function createExpressSandboxRuntime({
     return null;
   };
 
+  const scanWorkspaceManifest = (id, rootReal) => {
+    const listed = listFilesRecursive(rootReal, rootReal, '', [], MAX_TAR_ARCHIVE_FILES);
+    const prev = workspaceManifestStates.get(id) || null;
+    const prevFiles = prev?.files || {};
+    const nextFiles = {};
+    for (const f of listed) {
+      if (isEphemeralWorkspacePath(f.path)) continue;
+      const old = prevFiles[f.path];
+      if (
+        old &&
+        old.size === f.bytes &&
+        old.mtimeMs === f.mtimeMs &&
+        old.mode === f.mode &&
+        old.sha256
+      ) {
+        nextFiles[f.path] = old;
+        continue;
+      }
+      const abs = path.join(rootReal, f.path);
+      try {
+        const lstat = fs.lstatSync(abs);
+        if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
+        if (lstat.size > MAX_TAR_SINGLE_FILE_BYTES) continue;
+        const data = fs.readFileSync(abs);
+        const sha256 = crypto.createHash('sha256').update(data).digest('hex');
+        nextFiles[f.path] = {
+          path: f.path,
+          size: f.bytes,
+          mtimeMs: f.mtimeMs,
+          mode: f.mode,
+          sha256,
+          binary: !isLikelyUtf8TextBytes(data),
+        };
+      } catch {}
+    }
+
+    const taintDigest = getWorkspaceTaintDigest(readWorkspaceTaintFile(id, rootReal));
+    const manifestHash = computeManifestFingerprint(nextFiles, { taintDigest });
+
+    if (!prev) {
+      const initEpoch = Object.keys(nextFiles).length > 0 ? 1 : 0;
+      const created = {
+        workspaceId: id,
+        stateEpoch: initEpoch,
+        manifestHash,
+        files: nextFiles,
+        lastSnapshotEpoch: -1,
+        lastSnapshotManifestHash: '',
+        lastSnapshotMeta: null,
+        epochHistory: new Map([[initEpoch, { files: nextFiles, manifestHash, at: Date.now() }]]),
+      };
+      workspaceManifestStates.set(id, created);
+      const emptyDiff = diffWorkspaceManifests({}, nextFiles);
+      return { state: created, diff: emptyDiff, initialized: true };
+    }
+
+    const diff = diffWorkspaceManifests(prev.files, nextFiles);
+    const metaChanged = manifestHash !== prev.manifestHash;
+    if (diff.changed || metaChanged) {
+      prev.stateEpoch += 1;
+      prev.files = nextFiles;
+      prev.manifestHash = manifestHash;
+      prev.epochHistory.set(prev.stateEpoch, {
+        files: nextFiles,
+        manifestHash,
+        at: Date.now(),
+      });
+      if (prev.epochHistory.size > DEFAULT_EPOCH_HISTORY_LIMIT) {
+        const oldestKey = prev.epochHistory.keys().next().value;
+        if (oldestKey !== undefined) prev.epochHistory.delete(oldestKey);
+      }
+    } else {
+      // Same byte contents & mode: refresh stat mtimeMs cache without bumping recovery epoch
+      prev.files = nextFiles;
+    }
+    return { state: prev, diff, initialized: false };
+  };
+
+  const getWorkspaceStateEpoch = (workspaceId = DEFAULT_WORKSPACE_ID, { refresh = true } = {}) => {
+    const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
+    const state = refresh || !workspaceManifestStates.has(id)
+      ? scanWorkspaceManifest(id, rootReal).state
+      : workspaceManifestStates.get(id);
+    return {
+      ok: true,
+      workspaceId: id,
+      stateEpoch: state.stateEpoch,
+      manifestHash: state.manifestHash,
+      fileCount: Object.keys(state.files || {}).length,
+      lastSnapshotEpoch: state.lastSnapshotEpoch,
+      dirty: state.stateEpoch !== state.lastSnapshotEpoch || state.manifestHash !== state.lastSnapshotManifestHash,
+    };
+  };
+
+  const computeWorkspaceDelta = (
+    workspaceId = DEFAULT_WORKSPACE_ID,
+    { sinceEpoch = -1, sinceHash = '', maxDeltaBytes = DEFAULT_MAX_DELTA_BYTES } = {}
+  ) => {
+    const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
+    const { state } = scanWorkspaceManifest(id, rootReal);
+    const parsedEpoch = Number(sinceEpoch);
+    if (
+      Number.isFinite(parsedEpoch) &&
+      parsedEpoch >= 0 &&
+      parsedEpoch === state.stateEpoch &&
+      (!sinceHash || sinceHash === state.manifestHash)
+    ) {
+      return {
+        ok: true,
+        mode: 'none',
+        format: CRAB_DELTA_FORMAT,
+        workspaceId: id,
+        baseEpoch: parsedEpoch,
+        targetEpoch: state.stateEpoch,
+        targetManifestHash: state.manifestHash,
+        upserts: [],
+        deletes: [],
+        totalDeltaBytes: 0,
+        fallbackToFull: false,
+      };
+    }
+
+    const baseSnap = Number.isFinite(parsedEpoch) ? state.epochHistory.get(parsedEpoch) : null;
+    if (!baseSnap) {
+      return {
+        ok: true,
+        mode: 'full',
+        format: CRAB_DELTA_FORMAT,
+        workspaceId: id,
+        baseEpoch: Number.isFinite(parsedEpoch) ? parsedEpoch : -1,
+        targetEpoch: state.stateEpoch,
+        targetManifestHash: state.manifestHash,
+        upserts: [],
+        deletes: [],
+        totalDeltaBytes: 0,
+        fallbackToFull: true,
+      };
+    }
+
+    const diff = diffWorkspaceManifests(baseSnap.files, state.files);
+    if (!diff.changed && state.manifestHash === baseSnap.manifestHash) {
+      return {
+        ok: true,
+        mode: 'none',
+        format: CRAB_DELTA_FORMAT,
+        workspaceId: id,
+        baseEpoch: parsedEpoch,
+        targetEpoch: state.stateEpoch,
+        targetManifestHash: state.manifestHash,
+        upserts: [],
+        deletes: [],
+        totalDeltaBytes: 0,
+        fallbackToFull: false,
+      };
+    }
+
+    const upserts = [];
+    let totalDeltaBytes = 0;
+    let fallbackToFull = false;
+    for (const relPath of [...diff.added, ...diff.modified]) {
+      const abs = path.join(rootReal, relPath);
+      try {
+        const lstat = fs.lstatSync(abs);
+        if (lstat.isSymbolicLink() || !lstat.isFile()) continue;
+        const buf = fs.readFileSync(abs);
+        totalDeltaBytes += buf.byteLength;
+        if (totalDeltaBytes > maxDeltaBytes) {
+          fallbackToFull = true;
+          break;
+        }
+        const entry = state.files[relPath];
+        upserts.push({
+          path: relPath,
+          contentB64: buf.toString('base64'),
+          sha256: entry?.sha256 || crypto.createHash('sha256').update(buf).digest('hex'),
+          size: buf.byteLength,
+          mode: lstat.mode & 0o777,
+          mtimeMs: Math.round(lstat.mtimeMs),
+          binary: entry?.binary ?? !isLikelyUtf8TextBytes(buf),
+        });
+      } catch {
+        fallbackToFull = true;
+        break;
+      }
+    }
+
+    if (fallbackToFull) {
+      return {
+        ok: true,
+        mode: 'full',
+        format: CRAB_DELTA_FORMAT,
+        workspaceId: id,
+        baseEpoch: parsedEpoch,
+        targetEpoch: state.stateEpoch,
+        targetManifestHash: state.manifestHash,
+        upserts: [],
+        deletes: [],
+        totalDeltaBytes,
+        fallbackToFull: true,
+      };
+    }
+
+    elisionStats.deltasComputed += 1;
+    return {
+      ok: true,
+      mode: 'delta',
+      format: CRAB_DELTA_FORMAT,
+      workspaceId: id,
+      baseEpoch: parsedEpoch,
+      targetEpoch: state.stateEpoch,
+      targetManifestHash: state.manifestHash,
+      upserts,
+      deletes: [...diff.deleted],
+      totalDeltaBytes,
+      fallbackToFull: false,
+      taintState: readWorkspaceTaintFile(id, rootReal),
+      provenanceManifest: readWorkspaceProvenanceFile(id, rootReal),
+    };
+  };
+
+  const applyWorkspaceDelta = async (workspaceId = DEFAULT_WORKSPACE_ID, delta = {}) => {
+    const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
+    const upserts = Array.isArray(delta?.upserts) ? delta.upserts : [];
+    const deletes = Array.isArray(delta?.deletes) ? delta.deletes : [];
+    let appliedUpserts = 0;
+    let appliedDeletes = 0;
+
+    for (const delPathRaw of deletes) {
+      const norm = normalizeManifestPath(delPathRaw);
+      if (!norm) {
+        return { ok: false, blocked: true, error: 'Rejected unsafe delete path in workspace delta.' };
+      }
+      if (norm === '.aikb-provenance.json' || norm === '.aikb-taint.json' || norm.startsWith('.aikb-net/')) continue;
+      try {
+        const { absPath } = resolveSafeTarget(rootReal, norm, { mustExistParent: true });
+        if (fs.existsSync(absPath)) {
+          const lstat = fs.lstatSync(absPath);
+          if (!lstat.isSymbolicLink() && lstat.isFile()) {
+            fs.unlinkSync(absPath);
+            appliedDeletes += 1;
+          }
+        }
+      } catch {}
+    }
+
+    for (const item of upserts) {
+      const norm = normalizeManifestPath(item?.path || '');
+      if (!norm) {
+        return { ok: false, blocked: true, error: 'Rejected unsafe upsert path in workspace delta.' };
+      }
+      if (norm === '.aikb-provenance.json' || norm === '.aikb-taint.json' || norm.startsWith('.aikb-net/')) continue;
+      if (typeof item?.contentB64 !== 'string') continue;
+      try {
+        const data = Buffer.from(item.contentB64, 'base64');
+        if (data.byteLength > MAX_TAR_SINGLE_FILE_BYTES) continue;
+        const { absPath } = resolveSafeTarget(rootReal, norm, { mustExistParent: true });
+        fs.mkdirSync(path.dirname(absPath), { recursive: true });
+        const parentReal = fs.realpathSync(path.dirname(absPath));
+        if (parentReal !== rootReal && !parentReal.startsWith(rootReal + path.sep)) continue;
+        fs.writeFileSync(absPath, data);
+        if (item.mode && (item.mode & 0o111)) {
+          try { fs.chmodSync(absPath, item.mode); } catch {}
+        }
+        appliedUpserts += 1;
+      } catch {}
+    }
+
+    if (delta?.taintState?.workspaceTainted) {
+      writeWorkspaceTaintFile(id, rootReal, delta.taintState);
+    }
+    if (delta?.provenanceManifest && typeof delta.provenanceManifest === 'object') {
+      writeWorkspaceProvenanceFile(id, rootReal, delta.provenanceManifest);
+    }
+
+    const scanRes = scanWorkspaceManifest(id, rootReal);
+    elisionStats.deltasApplied += 1;
+    touchLease(id, 'warm');
+    return {
+      ok: true,
+      applied: true,
+      format: CRAB_DELTA_FORMAT,
+      workspaceId: id,
+      upsertsCount: appliedUpserts,
+      deletesCount: appliedDeletes,
+      stateEpoch: scanRes.state.stateEpoch,
+      manifestHash: scanRes.state.manifestHash,
+    };
+  };
+
+  const getCheckpointElisionStats = (workspaceId = '') => {
+    const id = workspaceId ? normalizeWorkspaceId(workspaceId) : '';
+    const wsState = id ? workspaceManifestStates.get(id) || null : null;
+    return {
+      ...elisionStats,
+      ...(wsState
+        ? {
+            workspaceId: id,
+            stateEpoch: wsState.stateEpoch,
+            manifestHash: wsState.manifestHash,
+            lastSnapshotEpoch: wsState.lastSnapshotEpoch,
+            dirty: wsState.stateEpoch !== wsState.lastSnapshotEpoch,
+          }
+        : {}),
+    };
+  };
+
   const ensureWorkspace = async (workspaceId = DEFAULT_WORKSPACE_ID) => {
     const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
     const existingFiles = listFilesRecursive(rootReal);
@@ -910,6 +1237,9 @@ export function createExpressSandboxRuntime({
       await hydrate(id).catch(() => {});
     }
     readWorkspaceTaintFile(id, rootReal);
+    if (!workspaceManifestStates.has(id)) {
+      scanWorkspaceManifest(id, rootReal);
+    }
     const lease = touchLease(id, 'warm');
     return { workspaceId: id, rootDir: rootReal, lease };
   };
@@ -920,6 +1250,7 @@ export function createExpressSandboxRuntime({
     const { workspaceId: id, rootDir: rootReal } = await ensureWorkspace(workspaceId);
     const { absPath, relPath } = resolveSafeTarget(rootReal, dirPath === '.' ? '' : dirPath, { allowEmpty: true });
     touchLease(id, 'warm');
+    elisionStats.readOnlyOps += 1;
     if (!fs.existsSync(absPath)) {
       return { ok: true, workspaceId: id, dirPath: relPath, files: [] };
     }
@@ -1061,15 +1392,19 @@ export function createExpressSandboxRuntime({
     }
     const hist = getWorkspaceFeavlHistory(id);
     const isTextWrite = typeof content === 'string' || isLikelyUtf8TextBytes(dataBuf);
-    if (isTextWrite && !hist.hasDoc(norm) && fs.existsSync(absPath)) {
+    let unchangedBytes = false;
+    if (fs.existsSync(absPath)) {
       try {
         const prevBuf = fs.readFileSync(absPath);
-        if (isLikelyUtf8TextBytes(prevBuf)) {
+        unchangedBytes = prevBuf.equals(dataBuf);
+        if (isTextWrite && !hist.hasDoc(norm) && isLikelyUtf8TextBytes(prevBuf)) {
           hist.commitVersion(norm, prevBuf.toString('utf8'), { source: 'sandbox_base' });
         }
       } catch {}
     }
-    fs.writeFileSync(absPath, dataBuf);
+    if (!unchangedBytes) {
+      fs.writeFileSync(absPath, dataBuf);
+    }
     const st = fs.statSync(absPath);
     let feavlMeta = null;
     if (isTextWrite) {
@@ -1118,6 +1453,10 @@ export function createExpressSandboxRuntime({
       endorsementId: String(opts?.endorsementId || ''),
     });
     writeWorkspaceProvenanceFile(id, rootReal, provUpsert.manifest);
+    const scanRes = scanWorkspaceManifest(id, rootReal);
+    if (unchangedBytes && !scanRes.diff?.changed) {
+      elisionStats.noopWritesElided += 1;
+    }
     touchLease(id, 'warm');
     return {
       ok: true,
@@ -1127,6 +1466,10 @@ export function createExpressSandboxRuntime({
       tainted: Boolean(opts?.tainted),
       provenance: provUpsert.record,
       updatedAt: new Date(st.mtimeMs).toISOString(),
+      mutated: Boolean(scanRes.diff?.changed),
+      noopWrite: Boolean(unchangedBytes && !scanRes.diff?.changed),
+      stateEpoch: scanRes.state.stateEpoch,
+      manifestHash: scanRes.state.manifestHash,
       ...(feavlMeta ? { feavl: feavlMeta } : {}),
     };
   };
@@ -1409,6 +1752,7 @@ export function createExpressSandboxRuntime({
     }
 
     touchLease(id, 'warm');
+    const opSem = classifySandboxOperationSemantics('vm_exec', checked);
     const out = await runSubprocess({
       command: execSpec.spawnCommand,
       args: execSpec.spawnArgs,
@@ -1417,6 +1761,16 @@ export function createExpressSandboxRuntime({
       timeoutMs: checked.timeoutMs,
       spawnImpl,
     });
+    let execMutated = false;
+    let execEpochState = workspaceManifestStates.get(id);
+    if (opSem.canMutateFs) {
+      const scanRes = scanWorkspaceManifest(id, rootReal);
+      execMutated = Boolean(scanRes.diff?.changed);
+      execEpochState = scanRes.state;
+    } else {
+      elisionStats.readOnlyOps += 1;
+      if (!execEpochState) execEpochState = scanWorkspaceManifest(id, rootReal).state;
+    }
     return {
       ok: out.ok,
       workspaceId: id,
@@ -1429,6 +1783,10 @@ export function createExpressSandboxRuntime({
       stderr: out.stderr.slice(0, 6_000),
       durationMs: out.durationMs,
       timedOut: out.timedOut,
+      mutated: execMutated,
+      opSemantics: opSem.semantics,
+      stateEpoch: execEpochState?.stateEpoch ?? 0,
+      manifestHash: execEpochState?.manifestHash || '',
       ...(out.ok ? {} : { error: out.stderr || `Command exited with code ${out.exitCode}` }),
     };
   };
@@ -1609,6 +1967,12 @@ export function createExpressSandboxRuntime({
         writeWorkspaceProvenanceFile(id, rootReal, updatedManifest);
       }
 
+      const scanRes = scanWorkspaceManifest(id, rootReal);
+      const runMutated = Boolean(scanRes.diff?.changed);
+      if (!runMutated) {
+        elisionStats.readOnlyOps += 1;
+      }
+
       touchLease(id, 'warm');
       const sanitized = sanitizeSandboxResult(
         {
@@ -1631,6 +1995,9 @@ export function createExpressSandboxRuntime({
         isolationTier: execSpec.isolationTier,
         networkPolicy: execSpec.networkPolicy,
         workspaceId: id,
+        mutated: runMutated,
+        stateEpoch: scanRes.state.stateEpoch,
+        manifestHash: scanRes.state.manifestHash,
       };
     } finally {
       try {
@@ -1683,23 +2050,52 @@ export function createExpressSandboxRuntime({
     };
   };
 
-  const snapshot = async (workspaceId = DEFAULT_WORKSPACE_ID, { encryptSecret = '' } = {}) => {
-    const built = buildWorkspaceArchiveBuffer(workspaceId);
-    const id = built.workspaceId;
+  const snapshot = async (workspaceId = DEFAULT_WORKSPACE_ID, { encryptSecret = '', force = false } = {}) => {
+    const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
+    const { state } = scanWorkspaceManifest(id, rootReal);
     const safeId = sanitizeScratchThreadId(id);
     const snapTarPath = path.join(snapshotsDir, `${safeId}.tar.gz`);
     const snapMetaPath = path.join(snapshotsDir, `${safeId}.meta.json`);
+    const effEncryptSecret = String(encryptSecret || sealSecret || '').trim();
+    const encPath = path.join(snapshotsDir, `${safeId}.tar.gz.enc`);
+    const artifactExists = fs.existsSync(snapTarPath) && (!effEncryptSecret || fs.existsSync(encPath));
+
+    if (
+      !force &&
+      artifactExists &&
+      state.lastSnapshotEpoch >= 0 &&
+      state.lastSnapshotEpoch === state.stateEpoch &&
+      state.lastSnapshotManifestHash === state.manifestHash &&
+      state.lastSnapshotMeta
+    ) {
+      elisionStats.elidedSnapshots += 1;
+      elisionStats.estimatedBytesSaved += Number(state.lastSnapshotMeta.compressedBytes || 0);
+      return {
+        ok: true,
+        elided: true,
+        elisionReason: 'unchanged_manifest',
+        format: 'tar.gz',
+        workspaceId: id,
+        snapshotPath: snapTarPath,
+        stateEpoch: state.stateEpoch,
+        manifestHash: state.manifestHash,
+        ...state.lastSnapshotMeta,
+      };
+    }
+
+    const built = buildWorkspaceArchiveBuffer(id);
     const snapshotAt = new Date().toISOString();
 
     fs.writeFileSync(snapTarPath, built.gzBytes);
-    const snapRoot = resolveWorkspaceRoot(id).rootReal;
-    const currentTaint = readWorkspaceTaintFile(id, snapRoot);
-    const currentProvenance = readWorkspaceProvenanceFile(id, snapRoot);
+    const currentTaint = readWorkspaceTaintFile(id, rootReal);
+    const currentProvenance = readWorkspaceProvenanceFile(id, rootReal);
     const meta = {
       version: 3,
       format: 'tar.gz',
       workspaceId: id,
       snapshotAt,
+      stateEpoch: state.stateEpoch,
+      manifestHash: state.manifestHash,
       fileCount: built.fileCount,
       binaryFileCount: built.binaryFileCount,
       totalBytes: built.totalBytes,
@@ -1710,9 +2106,7 @@ export function createExpressSandboxRuntime({
     };
     fs.writeFileSync(snapMetaPath, JSON.stringify(meta, null, 2), 'utf8');
 
-    const effEncryptSecret = String(encryptSecret || sealSecret || '').trim();
     if (effEncryptSecret) {
-      const encPath = path.join(snapshotsDir, `${safeId}.tar.gz.enc`);
       const encBytes = encryptWorkspaceArchiveBuffer(built.gzBytes, effEncryptSecret);
       fs.writeFileSync(encPath, encBytes);
       if (objectStore && typeof objectStore.putObject === 'function') {
@@ -1730,6 +2124,18 @@ export function createExpressSandboxRuntime({
         .catch(() => {});
     }
 
+    state.lastSnapshotEpoch = state.stateEpoch;
+    state.lastSnapshotManifestHash = state.manifestHash;
+    state.lastSnapshotMeta = {
+      snapshotAt,
+      fileCount: built.fileCount,
+      binaryFileCount: built.binaryFileCount,
+      totalBytes: built.totalBytes,
+      compressedBytes: built.compressedBytes,
+      sha256: built.sha256,
+    };
+    elisionStats.committedSnapshots += 1;
+
     const prev = leases.get(id) || touchLease(id, 'warm');
     prev.lastSnapshotAt = snapshotAt;
     prev.lastSnapshotFormat = 'tar.gz';
@@ -1737,10 +2143,13 @@ export function createExpressSandboxRuntime({
 
     return {
       ok: true,
+      elided: false,
       format: 'tar.gz',
       workspaceId: id,
       snapshotPath: snapTarPath,
       snapshotAt,
+      stateEpoch: state.stateEpoch,
+      manifestHash: state.manifestHash,
       fileCount: built.fileCount,
       binaryFileCount: built.binaryFileCount,
       totalBytes: built.totalBytes,
@@ -1775,8 +2184,18 @@ export function createExpressSandboxRuntime({
       restored += 1;
     }
 
+    const scanRes = scanWorkspaceManifest(id, rootReal);
     touchLease(id, 'warm');
-    return { ok: true, hydrated: true, format: 'tar.gz', workspaceId: id, fileCount: restored, binaryFileCount };
+    return {
+      ok: true,
+      hydrated: true,
+      format: 'tar.gz',
+      workspaceId: id,
+      fileCount: restored,
+      binaryFileCount,
+      stateEpoch: scanRes.state.stateEpoch,
+      manifestHash: scanRes.state.manifestHash,
+    };
   };
 
   const getSnapshotArchiveBytes = (workspaceId = DEFAULT_WORKSPACE_ID, { encryptSecret = '' } = {}) => {
@@ -1855,6 +2274,7 @@ export function createExpressSandboxRuntime({
     try {
       fs.rmSync(rootReal, { recursive: true, force: true });
     } catch {}
+    workspaceManifestStates.delete(id);
     const prev = leases.get(id) || touchLease(id, 'hibernated');
     prev.status = 'hibernated';
     prev.lastSnapshotAt = snapRes.snapshotAt;
@@ -2031,6 +2451,10 @@ export function createExpressSandboxRuntime({
     getLeaseStatus,
     reapIdleWorkspaces,
     executeVmTool,
+    getWorkspaceStateEpoch,
+    computeWorkspaceDelta,
+    applyWorkspaceDelta,
+    getCheckpointElisionStats,
     dispose,
   };
 }

@@ -81,6 +81,7 @@ export function getKbToolLayerHint(name: string): string {
   if (name === 'read_pack_section') return 'Local + B2 Pack';
   if (name === 'get_weak_radar_and_clusters') return 'Semantic + Radar';
   if (name === 'query_episodic_timeline') return 'REMem · Episodic Timeline';
+  if (name === 'ptc_exec') return 'I-PTC · Programmatic Batch';
   if (isWorkspaceTool(name)) return 'Google Workspace';
   if (isWebRunnerTool(name)) return 'Web Browser';
   if (isSandboxTool(name)) {

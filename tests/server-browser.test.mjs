@@ -6,11 +6,15 @@ import os from "node:os";
 import path from "node:path";
 import {
   ChromiumUnavailableError,
+  clearShadowApiRoutes,
   createBrowserSessionRuntime,
   detectBrowserCapability,
   disposeAllWarmBrowsers,
   fetchPublicHtmlWithRedirectGuard,
+  fetchShadowApiWithRedirectGuard,
   getBrowserPoolStatus,
+  getShadowRouteGraphStatus,
+  listShadowApiRoutes,
   pruneStaleBrowserProfiles,
   runWebBrowseExtract,
   runWebInteractiveStep,
@@ -368,5 +372,98 @@ test("server-browser Section 3: warm Chromium pool reuses browser contexts, pres
   assert.equal(scrollRes.ok, true);
   assert.equal(scrollRes.inputDispatch, "native_cdp");
   assert.doesNotMatch(scrollRes.textMarkdown, /^0$/m);
+});
+
+test("server-browser: Unbrowse Shadow API enforces SSRF guards, replays cached routes, and falls back on drift", async t => {
+  let apiMode = "ok";
+  let htmlHits = 0;
+  let apiHits = 0;
+  const srv = http.createServer((req, res) => {
+    if (req.url === "/api/ssrf-hop") {
+      res.writeHead(302, { Location: "http://169.254.169.254/latest/meta-data" });
+      res.end();
+      return;
+    }
+    if (req.url === "/api/v1/portal-feed") {
+      apiHits += 1;
+      if (apiMode === "drift-500") {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "backend drifted" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ notices: [{ id: 10, title: "IBPS PO Mains Scorecard Live" }] }));
+      return;
+    }
+    htmlHits += 1;
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html>
+      <html><head><title>Portal Feed</title></head><body>
+        <h1>Portal Feed</h1>
+        <div id="feed">Loading...</div>
+        <script>
+          fetch('/api/v1/portal-feed', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(r => r.json())
+            .then(d => { document.getElementById('feed').textContent = d.notices[0].title; });
+        </script>
+      </body></html>`);
+  });
+  await new Promise(resolve => srv.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => srv.close(resolve)));
+  const port = srv.address().port;
+
+  const wsId = `ws-shadow-${Date.now()}`;
+  t.after(() => {
+    clearShadowApiRoutes(wsId);
+  });
+
+  // 1. Direct shadow replay helper blocks SSRF redirects
+  await assert.rejects(
+    () =>
+      fetchShadowApiWithRedirectGuard(
+        { endpointUrl: `http://127.0.0.1:${port}/api/ssrf-hop`, method: "GET", safeHeaders: {} },
+        { allowLoopbackForTest: true }
+      ),
+    /Blocked link-local|metadata/i
+  );
+
+  const cap = detectBrowserCapability();
+  if (cap.browserRunner !== "playwright" || !cap.executablePath) return;
+  t.after(() => disposeAllWarmBrowsers());
+
+  // 2. Pass 1 (Discovery): Playwright navigates and passively learns /api/v1/portal-feed
+  const firstRes = await runWebBrowseExtract(
+    { url: `http://127.0.0.1:${port}/portal`, workspaceId: wsId, allowHttpFallback: true },
+    { allowLoopbackForTest: true }
+  );
+  assert.equal(firstRes.ok, true);
+  assert.equal(firstRes.runner, "playwright");
+  assert.ok(Array.isArray(firstRes.learnedShadowRoutes) && firstRes.learnedShadowRoutes.length >= 1);
+  assert.equal(listShadowApiRoutes(wsId).length >= 1, true);
+  assert.equal(getShadowRouteGraphStatus(wsId).active >= 1, true);
+  const htmlHitsAfterFirst = htmlHits;
+
+  // 3. Pass 2 (Path 1 Fast Replay): Replays shadow API directly without requesting HTML page
+  const secondRes = await runWebBrowseExtract(
+    { url: `http://127.0.0.1:${port}/portal`, workspaceId: wsId, allowHttpFallback: true },
+    { allowLoopbackForTest: true }
+  );
+  assert.equal(secondRes.ok, true);
+  assert.equal(secondRes.runner, "shadow-api");
+  assert.equal(secondRes.cacheHit, true);
+  assert.match(secondRes.textMarkdown, /IBPS PO Mains Scorecard Live/);
+  assert.equal(htmlHits, htmlHitsAfterFirst);
+  assert.ok(apiHits >= 2);
+
+  // 4. Pass 3 (Path 3 Drift Circuit-Breaker): When API drifts (500), auto-marks drifted & falls back to Chromium
+  apiMode = "drift-500";
+  const thirdRes = await runWebBrowseExtract(
+    { url: `http://127.0.0.1:${port}/portal`, workspaceId: wsId, allowHttpFallback: true },
+    { allowLoopbackForTest: true }
+  );
+  assert.equal(thirdRes.ok, true);
+  assert.equal(thirdRes.runner, "playwright");
+  assert.ok(htmlHits > htmlHitsAfterFirst);
+  assert.equal(getShadowRouteGraphStatus(wsId).drifted >= 1, true);
 });
 
