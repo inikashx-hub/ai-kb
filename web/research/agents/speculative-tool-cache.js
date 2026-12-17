@@ -5,6 +5,7 @@
  * - Nichols et al. (2025) Speculative Tool Calls (arXiv:2512.15834)
  * - Ruan et al. (2025) Asteria Staticity-Aware Tool Caching (arXiv:2509.17360)
  */
+import { inferTemporalWebSearchPolicy, resolvePassageStaticityPolicy, } from '../mcp/web-search-mcp.js';
 const STATIC_IMMUTABLE_TOOLS = {
     read_pack: { ttlMs: 600_000, namespace: 'kb' },
     read_pack_section: { ttlMs: 600_000, namespace: 'kb' },
@@ -39,10 +40,28 @@ const VOLATILE_TOOLS = {
     web_watch_delta: { ttlMs: 30_000, namespace: 'web_search' },
     'mcp__realtime-web-search__web_watch_delta': { ttlMs: 30_000, namespace: 'web_search' },
 };
-export function classifyToolCachePolicy(toolName = '') {
+export function classifyToolCachePolicy(toolName = '', args = null) {
     const clean = String(toolName || '').trim();
     if (!clean) {
         return { cacheable: false, tier: 'non_cacheable', ttlMs: 0, namespace: '' };
+    }
+    if (clean === 'web_search_realtime' || clean === 'mcp__realtime-web-search__web_search_realtime') {
+        const query = String(args?.query || '').trim();
+        const recencyDays = Number(args?.recencyDays || 0);
+        if (query || recencyDays > 0) {
+            const tp = inferTemporalWebSearchPolicy({ query, recencyDays });
+            return { cacheable: true, tier: tp.staticityTier, ttlMs: tp.ttlMs, namespace: 'web_search' };
+        }
+        return { cacheable: true, tier: 'volatile', ttlMs: 45_000, namespace: 'web_search' };
+    }
+    if (clean === 'web_read_passage' || clean === 'mcp__realtime-web-search__web_read_passage') {
+        const url = String(args?.url || '').trim();
+        const focusQuery = String(args?.focusQuery || '').trim();
+        if (url || focusQuery) {
+            const sp = resolvePassageStaticityPolicy(url, focusQuery);
+            return { cacheable: true, tier: sp.tier, ttlMs: sp.ttlMs, namespace: 'web_search' };
+        }
+        return { cacheable: true, tier: 'semi_static', ttlMs: 120_000, namespace: 'web_search' };
     }
     if (STATIC_IMMUTABLE_TOOLS[clean]) {
         const cfg = STATIC_IMMUTABLE_TOOLS[clean];
@@ -136,7 +155,7 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
         return true;
     };
     const get = (workspaceId = 'default', toolName = '', args = {}) => {
-        const policy = classifyToolCachePolicy(toolName);
+        const policy = classifyToolCachePolicy(toolName, args);
         if (!policy.cacheable)
             return null;
         const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
@@ -165,10 +184,34 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
             ttlRemainingMs: Math.max(0, entry.expiresAtMs - nowMs),
         };
     };
-    const set = (workspaceId = 'default', toolName = '', args = {}, value, { speculative = false } = {}) => {
-        const policy = classifyToolCachePolicy(toolName);
+    const resolveEffectiveEntryPolicy = (basePolicy, value, opts) => {
+        const tr = value?.toolResult && typeof value.toolResult === 'object' ? value.toolResult : value;
+        const sc = tr?.structuredContent && typeof tr.structuredContent === 'object' ? tr.structuredContent : null;
+        const rawTier = opts?.tier ||
+            tr?.staticityTier ||
+            tr?.temporalPolicy?.staticityTier ||
+            sc?.staticityTier ||
+            sc?.temporalPolicy?.staticityTier ||
+            basePolicy.tier;
+        const tier = rawTier === 'static_immutable' || rawTier === 'semi_static' || rawTier === 'volatile'
+            ? rawTier
+            : basePolicy.tier;
+        const rawTtl = Number(opts?.ttlMs ??
+            tr?.ttlMs ??
+            tr?.temporalPolicy?.ttlMs ??
+            sc?.ttlMs ??
+            sc?.temporalPolicy?.ttlMs ??
+            basePolicy.ttlMs);
+        const ttlMs = Number.isFinite(rawTtl) && rawTtl > 0
+            ? Math.max(5_000, Math.min(7 * 86_400_000, Math.round(rawTtl)))
+            : basePolicy.ttlMs;
+        return { tier, ttlMs };
+    };
+    const set = (workspaceId = 'default', toolName = '', args = {}, value, opts = {}) => {
+        const policy = classifyToolCachePolicy(toolName, args);
         if (!policy.cacheable || !isValidCacheableValue(value))
             return null;
+        const effective = resolveEffectiveEntryPolicy(policy, value, opts);
         const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
         const nowMs = nowFn();
         if (store.has(key)) {
@@ -184,18 +227,18 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
             workspaceId: String(workspaceId || 'default').trim() || 'default',
             toolName: String(toolName || '').trim(),
             namespace: policy.namespace,
-            tier: policy.tier,
-            ttlMs: policy.ttlMs,
+            tier: effective.tier,
+            ttlMs: effective.ttlMs,
             cachedAtMs: nowMs,
-            expiresAtMs: nowMs + policy.ttlMs,
-            speculative: Boolean(speculative),
+            expiresAtMs: nowMs + effective.ttlMs,
+            speculative: Boolean(opts?.speculative),
             value,
         };
         store.set(key, entry);
         return entry;
     };
     const registerPrefetchPromise = (workspaceId = 'default', toolName = '', args = {}, factory) => {
-        const policy = classifyToolCachePolicy(toolName);
+        const policy = classifyToolCachePolicy(toolName, args);
         if (!policy.cacheable || typeof factory !== 'function')
             return null;
         const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
@@ -225,7 +268,7 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
         return runPromise;
     };
     const awaitOrGet = async (workspaceId = 'default', toolName = '', args = {}) => {
-        const policy = classifyToolCachePolicy(toolName);
+        const policy = classifyToolCachePolicy(toolName, args);
         if (!policy.cacheable)
             return null;
         const immediate = get(workspaceId, toolName, args);

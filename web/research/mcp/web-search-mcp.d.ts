@@ -20,6 +20,7 @@ export interface SearchHit {
     subQueryMatches?: number;
     recencyScore?: number;
     prefetched?: boolean;
+    chamferScore?: number;
     rrfScore?: number;
     riskScore?: number;
 }
@@ -275,6 +276,10 @@ export declare function classifyWebUrlStaticityTier(rawUrl?: string): {
     tier: WebStaticityTier;
     ttlMs: number;
 };
+export declare function resolvePassageStaticityPolicy(rawUrl?: string, focusQuery?: string, nowMs?: number): {
+    tier: WebStaticityTier;
+    ttlMs: number;
+};
 export declare function canonicalizeWebSearchUrl(rawUrl?: string): string;
 export interface ParallelSearchPlan {
     subQueries: string[];
@@ -309,7 +314,56 @@ export declare function mergeParallelSearchResults(subResults?: Array<{
     warnings: string[];
 };
 export declare function isLikelyEmptySpaHtml(rawHtml?: string, extractedMarkdown?: string): boolean;
-export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesByUrl, temporalPolicy, maxHits, nowMs, }?: {
+export interface WebMarkdownChunk {
+    chunkId: string;
+    idx: number;
+    heading: string;
+    title: string;
+    url: string;
+    text: string;
+    rawChars: number;
+}
+export interface EvidencePruningStats {
+    chunksEvaluated: number;
+    rawChars: number;
+    prunedChars: number;
+    tokenReductionPct: number;
+    lateInteractionUsed: boolean;
+}
+export declare function normalizeUnitVec(vec: unknown): number[];
+export declare function isBoilerplateWebBlock(blockText?: string): boolean;
+export declare function chunkWebMarkdownBlocks(mdText?: string, { title, url, maxBlocks, targetChunkChars, }?: {
+    title?: string;
+    url?: string;
+    maxBlocks?: number;
+    targetChunkChars?: number;
+}): WebMarkdownChunk[];
+export declare function prunePassageWithHybridEvidence({ fullMarkdown, url, title, focusQuery, maxChars, queryVecs, clauseWeights, chunkVecsById, nowMs, publishedAt, recencyHalfLifeDays, recencyBoost, }?: {
+    fullMarkdown?: string;
+    url?: string;
+    title?: string;
+    focusQuery?: string;
+    maxChars?: number;
+    queryVecs?: number[][];
+    clauseWeights?: number[];
+    chunkVecsById?: Map<string, number[]> | Record<string, number[]>;
+    nowMs?: number;
+    publishedAt?: string;
+    recencyHalfLifeDays?: number;
+    recencyBoost?: number;
+}): {
+    prunedText: string;
+    selectedChunks: WebMarkdownChunk[];
+    chunksEvaluated: number;
+    rawChars: number;
+    prunedChars: number;
+    tokenReductionPct: number;
+    usedLateInteraction: boolean;
+    bestBm25: number;
+    bestChamfer: number;
+    chunkDocVecs: number[][];
+};
+export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesByUrl, temporalPolicy, queryVecs, clauseWeights, docVecsByUrl, chunkVecsByUrl, maxHits, nowMs, }?: {
     query?: string;
     hits?: SearchHit[];
     prefetchedPassagesByUrl?: Map<string, {
@@ -318,12 +372,17 @@ export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesB
         publishedAt?: string;
     }> | Record<string, any>;
     temporalPolicy?: TemporalWebSearchPolicy | null;
+    queryVecs?: number[][];
+    clauseWeights?: number[];
+    docVecsByUrl?: Map<string, number[][]> | Record<string, number[][]>;
+    chunkVecsByUrl?: Map<string, Record<string, number[]> | Map<string, number[]>> | Record<string, any>;
     maxHits?: number;
     nowMs?: number;
 }): {
     hits: SearchHit[];
     candidates: any[];
     temporalPolicy: TemporalWebSearchPolicy;
+    evidencePruning: EvidencePruningStats;
 };
 export declare function assessWebSearchSaturation(rerankedCandidates?: any[], { query }?: {
     query?: string;
@@ -343,7 +402,7 @@ export declare function detectWebSourceContradictions(hits?: SearchHit[], prefet
     passageText?: string;
     publishedAt?: string;
 }> | Record<string, any>, query?: string): any[];
-export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays, domains, backend, answerSummary, hits, warnings, subQueries, prefetchedUrls, conflicts, saturationStatus, temporalPolicy, }: {
+export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays, domains, backend, answerSummary, hits, warnings, subQueries, prefetchedUrls, conflicts, saturationStatus, temporalPolicy, evidencePruning, }: {
     query: string;
     mode: WebSearchMode;
     recencyDays?: number;
@@ -357,6 +416,7 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays
     conflicts?: any[];
     saturationStatus?: "sufficient" | "refine_needed";
     temporalPolicy?: TemporalWebSearchPolicy;
+    evidencePruning?: EvidencePruningStats;
 }): {
     content: {
         type: string;
@@ -376,9 +436,10 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays
         conflicts?: any[];
         saturationStatus?: "refine_needed" | "sufficient";
         temporalPolicy?: TemporalWebSearchPolicy;
+        evidencePruning?: EvidencePruningStats;
     };
 };
-export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuery, maxChars, passageText, fullLength, mode, viaShadowApi, }: {
+export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuery, maxChars, passageText, fullLength, mode, viaShadowApi, shadowRouteId, learnedShadowRoutes, staticityTier, ttlMs, chunksEvaluated, tokenReductionPct, usedLateInteraction, }: {
     url: string;
     finalUrl?: string;
     title?: string;
@@ -388,6 +449,18 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
     fullLength?: number;
     mode?: string;
     viaShadowApi?: boolean;
+    shadowRouteId?: string;
+    learnedShadowRoutes?: Array<{
+        routeId?: string;
+        endpointUrl?: string;
+        method?: string;
+        schemaKeys?: string[];
+    }>;
+    staticityTier?: WebStaticityTier;
+    ttlMs?: number;
+    chunksEvaluated?: number;
+    tokenReductionPct?: number;
+    usedLateInteraction?: boolean;
 }): {
     content: {
         type: string;
@@ -402,6 +475,19 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
         maxChars: number;
         mode: string;
         viaShadowApi: boolean;
+        staticityTier: WebStaticityTier;
+        ttlMs: number;
+        chunksEvaluated?: number;
+        tokenReductionPct?: number;
+        usedLateInteraction?: true;
+        shadowRouteId?: string;
+        learnedShadowRoutes?: {
+            routeId?: string;
+            endpointUrl?: string;
+            method?: string;
+            schemaKeys?: string[];
+        }[];
+        learnedShadowRoutesCount?: number;
         fullLength: number;
         excerptLength: number;
         fingerprint: string;

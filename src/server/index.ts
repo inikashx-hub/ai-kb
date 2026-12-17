@@ -287,6 +287,11 @@ export function startServer() {
     console.error('[server] Unhandled promise rejection:', reason?.stack || reason?.message || reason);
   });
 
+  server.on('error', (err: any) => {
+    console.error(`[startup] HTTP server error on ${SERVER_HOST}:${SERVER_PORT}:`, err?.stack || err?.message || err);
+    process.exitCode = 1;
+  });
+
   wsRuntime
     .bootstrapDistributedServer()
     .then(() => {

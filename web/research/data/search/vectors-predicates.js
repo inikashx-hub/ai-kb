@@ -1018,13 +1018,77 @@ export function normalizeSubjectFilter(subjectFilter = null, activeSearchSubj = 
         return { mode: "all-study", subjects: null };
     return { mode: "exact", subjects: new Set([active]) };
 }
-export function detectTemporalRecencyQuery(query = "") {
+const TEMPORAL_VOLATILE_CUE_RE = /\b(today|tonight|right\s+now|live|breaking|stock\s+price|share\s+price|exchange\s+rate|weather|score|standings|outage|incident|status\s+page|ticker)\b/i;
+const TEMPORAL_SHORT_FRESHNESS_RE = /\b(latest|recent|recently|newest|yesterday|this\s+week|release\s+notes?|changelog|price|pricing|v\d+(?:\.\d+)*|patch|announcement|announced)\b/i;
+const TEMPORAL_EXPLICIT_ISO_DATE_RE = /\b20\d{2}[-/](?:0?[1-9]|1[0-2])(?:[-/](?:0?[1-9]|[12]\d|3[01]))?\b/;
+const TEMPORAL_MONTH_YEAR_DATE_RE = /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(?:\d{1,2},?\s+)?20\d{2}\b/i;
+const TEMPORAL_MEDIUM_FRESHNESS_RE = /\b(this\s+month|current|currently|current\s+affairs|roadmap|deprecated|migration|update|updated)\b/i;
+const TEMPORAL_ARCHIVAL_SPEC_RE = /\b(rfc|arxiv|specification|paper|theorem|algorithm|historical|standard)\b/i;
+export function detectTemporalRecencyQuery(query = "", nowMs = Date.now()) {
     const q = String(query || "").trim();
-    if (!q)
-        return { hasRecencyCue: false, inferredHalfLifeDays: 30 };
-    const hasRecencyCue = /\b(latest|recent|recently|newest|today|yesterday|this\s+week|this\s+month|current\s+affairs)\b/i.test(q);
-    const inferredHalfLifeDays = /\b(today|yesterday|this\s+week)\b/i.test(q) ? 14 : 30;
-    return { hasRecencyCue, inferredHalfLifeDays };
+    if (!q) {
+        return {
+            hasRecencyCue: false,
+            inferredHalfLifeDays: 30,
+            volatilityTier: "semi_static",
+            inferredRecencyDays: 0,
+            cueReason: "empty_query",
+        };
+    }
+    const refYear = new Date(Number.isFinite(nowMs) && nowMs > 0 ? nowMs : Date.now()).getUTCFullYear();
+    const currentYearRe = new RegExp(`\\b(?:${refYear}|${refYear + 1})\\b`);
+    const prevYearRe = new RegExp(`\\b${refYear - 1}\\b`);
+    if (TEMPORAL_VOLATILE_CUE_RE.test(q)) {
+        return {
+            hasRecencyCue: true,
+            inferredHalfLifeDays: 3,
+            volatilityTier: "volatile",
+            inferredRecencyDays: 1,
+            cueReason: "volatile_live_cue",
+        };
+    }
+    const isExplicitDate = TEMPORAL_EXPLICIT_ISO_DATE_RE.test(q) || TEMPORAL_MONTH_YEAR_DATE_RE.test(q);
+    const isCurrentYear = currentYearRe.test(q);
+    const isShortFresh = TEMPORAL_SHORT_FRESHNESS_RE.test(q);
+    if (isShortFresh || isCurrentYear || isExplicitDate) {
+        return {
+            hasRecencyCue: true,
+            inferredHalfLifeDays: /\b(yesterday|this\s+week)\b/i.test(q) ? 14 : 10,
+            volatilityTier: "semi_static",
+            inferredRecencyDays: 14,
+            cueReason: isExplicitDate
+                ? "explicit_date_cue"
+                : isCurrentYear
+                    ? "current_year_cue"
+                    : "short_freshness_cue",
+        };
+    }
+    const isMedFresh = TEMPORAL_MEDIUM_FRESHNESS_RE.test(q) || prevYearRe.test(q);
+    if (isMedFresh) {
+        return {
+            hasRecencyCue: true,
+            inferredHalfLifeDays: /\b(this\s+month|current\s+affairs)\b/i.test(q) ? 30 : 21,
+            volatilityTier: "semi_static",
+            inferredRecencyDays: 30,
+            cueReason: "medium_freshness_cue",
+        };
+    }
+    if (TEMPORAL_ARCHIVAL_SPEC_RE.test(q)) {
+        return {
+            hasRecencyCue: false,
+            inferredHalfLifeDays: 30,
+            volatilityTier: "static_immutable",
+            inferredRecencyDays: 0,
+            cueReason: "archival_spec_query",
+        };
+    }
+    return {
+        hasRecencyCue: false,
+        inferredHalfLifeDays: 30,
+        volatilityTier: "semi_static",
+        inferredRecencyDays: 0,
+        cueReason: "evergreen_semi_static",
+    };
 }
 export function computeTemporalRecencyScore(dateVal, { referenceDateMs = 0, halfLifeDays = 30 } = {}) {
     const dMs = parseIsoDateMs(dateVal);
@@ -1053,7 +1117,7 @@ export function normalizeSearchPredicates(params = {}) {
     }
     const maxDateMs = parseMaxDateRangeEndMs(params.dateTo ?? params.beforeDate);
     const hasTemporalFilter = Boolean(minDateMs > 0 || maxDateMs > 0);
-    const cue = detectTemporalRecencyQuery(params.query || "");
+    const cue = detectTemporalRecencyQuery(params.query || "", referenceDateMs);
     let recencyBoost = 0;
     if (params.recencyBoost === false) {
         recencyBoost = 0;
@@ -1065,7 +1129,7 @@ export function normalizeSearchPredicates(params = {}) {
         recencyBoost = Math.max(0, Math.min(0.8, Number(params.recencyBoost)));
     }
     else if (cue.hasRecencyCue || String(params.intent || "").trim().toLowerCase() === "studio_verify_ga") {
-        recencyBoost = 0.15;
+        recencyBoost = cue.volatilityTier === "volatile" ? 0.25 : 0.15;
     }
     const recencyHalfLifeDays = Math.max(1, Number(params.recencyHalfLifeDays) || (cue.hasRecencyCue ? cue.inferredHalfLifeDays : 30));
     const policy = normalizeKbPolicyContext(params.policy);
@@ -1085,6 +1149,9 @@ export function normalizeSearchPredicates(params = {}) {
         includeMisc,
         referenceDateMs,
         recencyDays,
+        inferredRecencyDays: recencyDays > 0 ? recencyDays : cue.inferredRecencyDays,
+        temporalVolatilityTier: cue.volatilityTier,
+        temporalCueReason: cue.cueReason,
         minDateMs,
         maxDateMs,
         hasTemporalFilter,

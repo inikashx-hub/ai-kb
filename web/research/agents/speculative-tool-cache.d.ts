@@ -17,7 +17,7 @@ export interface SpeculativePrefetchStep {
     args: Record<string, any>;
     reason: string;
 }
-export declare function classifyToolCachePolicy(toolName?: string): ToolCachePolicy;
+export declare function classifyToolCachePolicy(toolName?: string, args?: any): ToolCachePolicy;
 export declare function resolveMutationInvalidationNamespaces(toolName?: string): string[];
 export declare function canonicalizeToolCacheKey(workspaceId?: string, toolName?: string, args?: any): {
     key: string;
@@ -45,8 +45,10 @@ export declare function createSpeculativeToolCache({ maxEntries, nowFn, }?: {
         ageMs: number;
         ttlRemainingMs: number;
     };
-    set: (workspaceId: string, toolName: string, args: any, value: any, { speculative }?: {
+    set: (workspaceId: string, toolName: string, args: any, value: any, opts?: {
         speculative?: boolean;
+        ttlMs?: number;
+        tier?: AsteriaStaticityTier;
     }) => SpeculativeToolCacheEntry;
     registerPrefetchPromise: (workspaceId: string, toolName: string, args: any, factory: () => Promise<any>) => Promise<any>;
     awaitOrGet: (workspaceId?: string, toolName?: string, args?: any) => Promise<{

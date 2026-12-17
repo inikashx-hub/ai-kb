@@ -88,9 +88,12 @@ export declare function normalizeSubjectFilter(subjectFilter?: unknown, activeSe
     mode: string;
     subjects: Set<string> | null;
 };
-export declare function detectTemporalRecencyQuery(query?: string): {
+export declare function detectTemporalRecencyQuery(query?: string, nowMs?: number): {
     hasRecencyCue: boolean;
     inferredHalfLifeDays: number;
+    volatilityTier: "volatile" | "semi_static" | "static_immutable";
+    inferredRecencyDays: number;
+    cueReason: string;
 };
 export declare function computeTemporalRecencyScore(dateVal: unknown, { referenceDateMs, halfLifeDays }?: {
     referenceDateMs?: number;
@@ -106,6 +109,9 @@ export declare function normalizeSearchPredicates(params?: any): {
     includeMisc: boolean;
     referenceDateMs: number;
     recencyDays: number;
+    inferredRecencyDays: number;
+    temporalVolatilityTier: "semi_static" | "static_immutable" | "volatile";
+    temporalCueReason: string;
     minDateMs: number;
     maxDateMs: number;
     hasTemporalFilter: boolean;

@@ -145,6 +145,11 @@ export function mergeToolSources(existingSources: any[] = [], newSources: any[] 
       ...(Array.isArray(raw.hooks) && raw.hooks.length ? { hooks: raw.hooks.slice(0, 6) } : {}),
       ...(Array.isArray(raw.archetypes) && raw.archetypes.length ? { archetypes: raw.archetypes.slice(0, 6) } : {}),
       ...(Array.isArray(raw.matchedQuestions) && raw.matchedQuestions.length ? { matchedQuestions: raw.matchedQuestions.slice(0, 6) } : {}),
+      ...(raw.canonicalUrl ? { canonicalUrl: String(raw.canonicalUrl) } : {}),
+      ...(raw.publishedAt ? { publishedAt: String(raw.publishedAt) } : {}),
+      ...(raw.publishedDate ? { publishedDate: String(raw.publishedDate) } : {}),
+      ...(raw.quoteSpan ? { quoteSpan: String(raw.quoteSpan).slice(0, 360) } : {}),
+      ...(raw.provider ? { provider: String(raw.provider) } : {}),
       ...(raw.cduId ? { cduId: String(raw.cduId) } : {}),
       ...(raw.isCoherentUnit
         ? {

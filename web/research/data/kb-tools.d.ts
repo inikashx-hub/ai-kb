@@ -51,9 +51,6 @@ export declare function extractWeakRadarFromHotCore(hotCoreMd?: string, vaultTra
 export declare function executeKbToolCore(name: string, args?: Record<string, any>, ctx?: Record<string, any>, adapters?: Record<string, any>): Promise<{
     toolResult: {
         error?: undefined;
-        title?: undefined;
-        category?: undefined;
-        content?: undefined;
         query: string;
         topicKey: string;
         intent: any;
@@ -89,10 +86,13 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         matches?: undefined;
         requestedTopicKey?: undefined;
         availableTopics?: undefined;
+        content?: undefined;
         policyBlocked?: undefined;
         policyCode?: undefined;
         urlOrDocId?: undefined;
         found?: undefined;
+        title?: undefined;
+        category?: undefined;
         outcome?: undefined;
         hooks?: undefined;
         archetypes?: undefined;
@@ -119,9 +119,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
     durationMs: number;
 } | {
     toolResult: {
-        title?: undefined;
-        category?: undefined;
-        content?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -152,9 +149,12 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         error: string;
         requestedTopicKey?: undefined;
         availableTopics?: undefined;
+        content?: undefined;
         policyBlocked?: undefined;
         policyCode?: undefined;
         urlOrDocId?: undefined;
+        title?: undefined;
+        category?: undefined;
         subject?: undefined;
         topicKey?: undefined;
         outcome?: undefined;
@@ -184,9 +184,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
 } | {
     toolResult: {
         error?: undefined;
-        title?: undefined;
-        category?: undefined;
-        content?: undefined;
         query?: undefined;
         intent?: undefined;
         dateFrom?: undefined;
@@ -230,9 +227,12 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         matches: any[];
         requestedTopicKey?: undefined;
         availableTopics?: undefined;
+        content?: undefined;
         policyBlocked?: undefined;
         policyCode?: undefined;
         urlOrDocId?: undefined;
+        title?: undefined;
+        category?: undefined;
         outcome?: undefined;
         hooks?: undefined;
         archetypes?: undefined;
@@ -260,9 +260,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
 } | {
     toolResult: {
         error?: undefined;
-        title?: undefined;
-        category?: undefined;
-        content?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -292,9 +289,12 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         found: boolean;
         requestedTopicKey: string;
         availableTopics: any;
+        content?: undefined;
         policyBlocked?: undefined;
         policyCode?: undefined;
         urlOrDocId?: undefined;
+        title?: undefined;
+        category?: undefined;
         subject?: undefined;
         topicKey?: undefined;
         outcome?: undefined;
@@ -323,9 +323,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
     durationMs: number;
 } | {
     toolResult: {
-        title?: undefined;
-        category?: undefined;
-        content?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -359,7 +356,10 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         policyCode: string;
         topicKey: any;
         error: string;
+        content?: undefined;
         urlOrDocId?: undefined;
+        title?: undefined;
+        category?: undefined;
         subject?: undefined;
         outcome?: undefined;
         hooks?: undefined;
@@ -387,9 +387,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
     durationMs: number;
 } | {
     toolResult: {
-        title?: undefined;
-        category?: undefined;
-        content?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -421,9 +418,12 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         found: boolean;
         topicKey: any;
         error: string;
+        content?: undefined;
         policyBlocked?: undefined;
         policyCode?: undefined;
         urlOrDocId?: undefined;
+        title?: undefined;
+        category?: undefined;
         subject?: undefined;
         outcome?: undefined;
         hooks?: undefined;
@@ -452,7 +452,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
 } | {
     toolResult: {
         error?: undefined;
-        category?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -493,6 +492,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         policyBlocked?: undefined;
         policyCode?: undefined;
         urlOrDocId?: undefined;
+        category?: undefined;
         subject?: undefined;
         outcome?: undefined;
         hooks?: undefined;
@@ -515,9 +515,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
     durationMs: number;
 } | {
     toolResult: {
-        title?: undefined;
-        category?: undefined;
-        content?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -546,11 +543,14 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         matches?: undefined;
         requestedTopicKey?: undefined;
         availableTopics?: undefined;
+        content?: undefined;
         found: boolean;
         error: string;
         policyBlocked?: undefined;
         policyCode?: undefined;
         urlOrDocId?: undefined;
+        title?: undefined;
+        category?: undefined;
         subject?: undefined;
         topicKey?: undefined;
         outcome?: undefined;
@@ -579,9 +579,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
     durationMs: number;
 } | {
     toolResult: {
-        title?: undefined;
-        category?: undefined;
-        content?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -610,11 +607,14 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         matches?: undefined;
         requestedTopicKey?: undefined;
         availableTopics?: undefined;
+        content?: undefined;
         found: boolean;
         policyBlocked: boolean;
         policyCode: string;
         urlOrDocId: string;
         error: string;
+        title?: undefined;
+        category?: undefined;
         subject?: undefined;
         topicKey?: undefined;
         outcome?: undefined;
@@ -643,9 +643,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
     durationMs: number;
 } | {
     toolResult: {
-        title?: undefined;
-        category?: undefined;
-        content?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -674,11 +671,14 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         matches?: undefined;
         requestedTopicKey?: undefined;
         availableTopics?: undefined;
+        content?: undefined;
         policyBlocked?: undefined;
         policyCode?: undefined;
         found: boolean;
         urlOrDocId: string;
         error: string;
+        title?: undefined;
+        category?: undefined;
         subject?: undefined;
         topicKey?: undefined;
         outcome?: undefined;
@@ -708,7 +708,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
 } | {
     toolResult: {
         error?: undefined;
-        content?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -737,6 +736,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         matches?: undefined;
         requestedTopicKey?: undefined;
         availableTopics?: undefined;
+        content?: undefined;
         policyBlocked?: undefined;
         policyCode?: undefined;
         urlOrDocId?: undefined;
@@ -772,9 +772,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
 } | {
     toolResult: {
         error?: undefined;
-        title?: undefined;
-        category?: undefined;
-        content?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -803,10 +800,13 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         matches?: undefined;
         requestedTopicKey?: undefined;
         availableTopics?: undefined;
+        content?: undefined;
         policyBlocked?: undefined;
         policyCode?: undefined;
         urlOrDocId?: undefined;
         found?: undefined;
+        title?: undefined;
+        category?: undefined;
         subject?: undefined;
         topicKey?: undefined;
         outcome?: undefined;
@@ -835,9 +835,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
     durationMs: number;
 } | {
     toolResult: {
-        title?: undefined;
-        category?: undefined;
-        content?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -866,10 +863,13 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         matches?: undefined;
         requestedTopicKey?: undefined;
         availableTopics?: undefined;
+        content?: undefined;
         policyBlocked?: undefined;
         policyCode?: undefined;
         urlOrDocId?: undefined;
         found?: undefined;
+        title?: undefined;
+        category?: undefined;
         subject?: undefined;
         topicKey?: undefined;
         outcome?: undefined;

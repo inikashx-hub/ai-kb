@@ -476,6 +476,8 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             ...(sc.backend ? { backend: String(sc.backend) } : {}),
             ...(sc.mode ? { mode: String(sc.mode) } : {}),
             ...(sc.saturationStatus ? { saturationStatus: String(sc.saturationStatus) } : {}),
+            ...(sc.saturationReason ? { saturationReason: String(sc.saturationReason) } : {}),
+            ...(sc.ambiguityFilter ? { ambiguityFilter: sc.ambiguityFilter } : {}),
             ...(Array.isArray(sc.subQueries) && sc.subQueries.length ? { subQueries: sc.subQueries.slice(0, 6) } : {}),
             ...(Array.isArray(sc.prefetchedUrls) && sc.prefetchedUrls.length
               ? { prefetchedUrls: sc.prefetchedUrls.slice(0, 6) }
@@ -485,11 +487,20 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   hits: sc.hits.slice(0, 12).map((h: any) => ({
                     citeKey: String(h?.citeKey || ''),
                     url: String(h?.url || ''),
+                    ...(h?.canonicalUrl ? { canonicalUrl: String(h.canonicalUrl) } : {}),
                     domain: String(h?.domain || ''),
                     title: sanitizeRankerText(h?.title || '', 160),
-                    ...(h?.publishedAt ? { publishedAt: String(h.publishedAt) } : {}),
+                    ...(h?.publishedDate || h?.publishedAt
+                      ? {
+                          publishedAt: String(h.publishedDate || h.publishedAt),
+                          publishedDate: String(h.publishedDate || h.publishedAt),
+                        }
+                      : {}),
+                    ...(h?.quoteSpan ? { quoteSpan: sanitizeRankerText(h.quoteSpan, 240) } : {}),
                     ...(h?.prefetched ? { prefetched: true } : {}),
                     ...(h?.chamferScore !== undefined ? { chamferScore: Number(h.chamferScore) } : {}),
+                    ...(typeof h?.llmVerified === 'boolean' ? { llmVerified: h.llmVerified } : {}),
+                    ...(typeof h?.debiasedConsensus === 'boolean' ? { debiasedConsensus: h.debiasedConsensus } : {}),
                     ...(h?.provider ? { provider: String(h.provider) } : {}),
                   })),
                 }
@@ -499,8 +510,16 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   conflictsCount: sc.conflicts.length,
                   conflicts: sc.conflicts.slice(0, 4).map((c: any) => ({
                     topicLabel: sanitizeRankerText(c?.topicLabel || '', 80),
-                    recencyNote: sanitizeRankerText(c?.recencyNote || '', 180),
+                    recencyNote: sanitizeRankerText(c?.recencyNote || '', 220),
+                    ...(c?.newerCiteKey ? { newerCiteKey: String(c.newerCiteKey) } : {}),
+                    ...(c?.newerYear ? { newerYear: Number(c.newerYear) } : {}),
                   })),
+                }
+              : {}),
+            ...(Array.isArray(sc.verdicts) && sc.verdicts.length
+              ? {
+                  verdicts: sc.verdicts.slice(0, 5),
+                  ...(sc.summaryStats ? { verdictSummary: sc.summaryStats } : {}),
                 }
               : {}),
             ...(sc.evidencePruning ? { evidencePruning: sc.evidencePruning } : {}),
@@ -541,15 +560,43 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         citeKey: cited.citeKey,
         keys: toolCtx?.geminiKeys,
         signal: toolCtx?.abortSignal,
+        ...(isRealtimeWebSearch && sc?.typedPayload ? { preStructuredPayload: sc.typedPayload } : {}),
       });
       capabilityVar = qRes.capabilityVar || null;
       qHandleTag = qRes.plannerResult.varHandle ? ` (${qRes.plannerResult.varHandle})` : '';
+      const quarantinedOnly = Boolean(
+        qRes.plannerResult.quarantinedRawOnly || (sc?.injectionGuard?.flagged && sc?.injectionGuard?.risk === 'high')
+      );
+      const safeWebMeta =
+        webMeta && quarantinedOnly
+          ? {
+              ...webMeta,
+              injectionQuarantined: true,
+              ...(Array.isArray(webMeta.hits)
+                ? {
+                    hits: webMeta.hits.map((h: any) => ({
+                      ...h,
+                      ...(h?.quoteSpan ? { quoteSpan: '[Quarantined by CaMeL/Fides]' } : {}),
+                    })),
+                  }
+                : {}),
+              ...(Array.isArray(webMeta.conflicts)
+                ? {
+                    conflicts: webMeta.conflicts.map((c: any) => ({
+                      ...c,
+                      recencyNote: '[Quarantined by CaMeL/Fides]',
+                    })),
+                  }
+                : {}),
+            }
+          : webMeta;
       mcpToolResult = {
         ...qRes.plannerResult,
         ok: !rawRes?.isError,
         citeKey: cited.citeKey,
         content: qRes.plannerResult.securityNotice,
-        ...(webMeta || {}),
+        ...(safeWebMeta || {}),
+        ...(sc?.injectionGuard ? { injectionGuard: sc.injectionGuard } : {}),
         ...(extraMeta || {}),
       };
     }

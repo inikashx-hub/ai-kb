@@ -225,6 +225,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
     keys = null as string[] | null,
     maxChars = 12000,
     signal = null as AbortSignal | null,
+    preStructuredPayload = null as any,
   } = {}) => {
     const rawString = String(text ?? '');
     const scan = scanAndSanitizeInboundContent(rawString, {
@@ -323,8 +324,18 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
     let extractorStatus = 'error';
     let extractorReason = keyList.length ? 'Quarantined extractor unavailable' : 'No Gemini API keys configured';
     let rawModelJsonText = '';
+    let preValidated: any = null;
 
-    if (keyList.length) {
+    if (preStructuredPayload && typeof preStructuredPayload === 'object' && !Array.isArray(preStructuredPayload)) {
+      const checkPre = validateAndSanitizeExtractedPayload(preStructuredPayload, sourceKind, { scanResult: scan });
+      if (checkPre.ok) {
+        preValidated = checkPre;
+        extractorStatus = 'ok';
+        extractorReason = checkPre.suspiciousDirectivesDetected ? checkPre.suspiciousReason : '';
+      }
+    }
+
+    if (!preValidated && keyList.length) {
       const orderedKeys = deps.getOrderedKeyEntries(keyList);
       for (let pos = 0; pos < orderedKeys.length; pos += 1) {
         if (signal?.aborted) {
@@ -404,8 +415,14 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
       }
     }
 
-    let validated: any = { ok: false, reason: extractorReason, typedPayload: null, suspiciousDirectivesDetected: false, suspiciousReason: '' };
-    if (extractorStatus === 'ok') {
+    let validated: any = preValidated || {
+      ok: false,
+      reason: extractorReason,
+      typedPayload: null,
+      suspiciousDirectivesDetected: false,
+      suspiciousReason: '',
+    };
+    if (!preValidated && extractorStatus === 'ok') {
       validated = validateAndSanitizeExtractedPayload(rawModelJsonText, sourceKind, { scanResult: scan });
       if (!validated.ok) {
         extractorStatus = validated.reason === 'invalid_json' ? 'invalid_json' : 'error';

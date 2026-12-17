@@ -13,6 +13,7 @@ import {
   runWebBrowseExtract,
   sharedShadowRouteGraph,
 } from "./server-browser.mjs";
+import { resolveAndValidatePublicHost } from "./server-egress-proxy.mjs";
 import {
   extractReadableHtmlDocument,
   validatePublicWebUrl,
@@ -25,8 +26,6 @@ import {
   FINAL_FILTER_MODEL,
   buildDualOrderFilterPayloads,
   decomposeQueryClausesDetailed,
-  fuseDualOrderFilterVerdicts,
-  sanitizeRankerText,
 } from "./web/lib/search-core.mjs";
 import {
   BUILTIN_WEB_SEARCH_CONNECTOR_ID,
@@ -34,10 +33,15 @@ import {
   BUILTIN_WEB_SEARCH_ENDPOINT_PATH,
   REALTIME_WEB_SEARCH_RESOURCES,
   REALTIME_WEB_SEARCH_TOOLS,
+  WEB_CLAIM_VERIFICATION_RESPONSE_SCHEMA,
   WEB_SEARCH_STATUS_RESOURCE_URI,
+  applyWebAmbiguityFilterResults,
   assessWebSearchSaturation,
   assignWebCiteKeys,
+  auditClaimsAgainstEvidence,
   buildGroundedSearchPrompt,
+  buildWebClaimVerificationPrompt,
+  buildWebFilterCandidatePool,
   canonicalizeWebSearchUrl,
   chunkWebMarkdownBlocks,
   classifyWebUrlStaticityTier,
@@ -45,6 +49,7 @@ import {
   detectWebSourceContradictions,
   extractDomainFromUrl,
   extractGeminiInteractionSearchResult,
+  filterSafePublicWebHits,
   formatPassageMcpResult,
   formatRealtimeSearchMcpResult,
   formatVerifyClaimsMcpResult,
@@ -61,6 +66,8 @@ import {
   prunePassageWithHybridEvidence,
   rerankAndPruneWebHits,
   resolvePassageStaticityPolicy,
+  sanitizeWebEvidenceField,
+  selectRelevantCachedPassagesForClaims,
 } from "./web/lib/web-search-mcp-core.mjs";
 
 const SEARCH_MODEL = "gemini-4-hydrogen";
@@ -97,54 +104,6 @@ function parseJsonObjectFromText(raw = "") {
   } catch {
     return null;
   }
-}
-
-function buildHeuristicClaimVerdicts(claims = [], hits = [], passageTexts = [], conflicts = []) {
-  const corpus = [
-    ...passageTexts.map(p => String(p?.passageText || "").toLowerCase()),
-    ...hits.map(h => `${h.title || ""} ${h.quoteSpan || ""} ${h.snippet || ""}`.toLowerCase()),
-  ].join("\n");
-
-  return claims.map(claim => {
-    const cleanClaim = String(claim || "");
-    const tokens = cleanClaim
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter(t => t.length >= 3);
-    const matched = tokens.filter(tok => corpus.includes(tok));
-    const ratio = tokens.length ? matched.length / tokens.length : 0;
-
-    const matchingConflict = (Array.isArray(conflicts) ? conflicts : []).find(c => {
-      const labelToks = String(c?.topicLabel || "")
-        .toLowerCase()
-        .split(/[^a-z0-9]+/)
-        .filter(t => t.length >= 3);
-      return labelToks.some(lt => tokens.includes(lt));
-    });
-
-    const verdict =
-      matchingConflict && ratio >= 0.45
-        ? "contradicted"
-        : ratio >= 0.65 && (hits.length > 0 || passageTexts.length > 0)
-          ? "supported"
-          : ratio >= 0.35 && (hits.length > 0 || passageTexts.length > 0)
-            ? "partially_supported"
-            : "unverified";
-
-    const rationale = matchingConflict
-      ? `${matchingConflict.recencyNote || "Conflicting values found across retrieved sources."} (Matched ${matched.length}/${Math.max(1, tokens.length)} terms.)`
-      : hits.length || passageTexts.length
-        ? `Lexical overlap matched ${matched.length}/${Math.max(1, tokens.length)} claim terms across ${hits.length + passageTexts.length} source(s).`
-        : "No live web evidence could be retrieved to verify this claim.";
-
-    return {
-      claim: cleanClaim,
-      verdict,
-      confidence: Number(Math.max(0.15, Math.min(0.88, ratio)).toFixed(2)),
-      rationale,
-      citeKeys: hits.slice(0, 3).map(h => h.citeKey),
-    };
-  });
 }
 
 function createTimedLruCache({ maxEntries = 120, nowFn = () => Date.now() } = {}) {
@@ -185,9 +144,22 @@ function createTimedLruCache({ maxEntries = 120, nowFn = () => Date.now() } = {}
     });
   };
 
+  const listValues = () => {
+    const nowMs = nowFn();
+    const out = [];
+    for (const [key, entry] of store.entries()) {
+      if (nowMs >= entry.expiresAtMs) {
+        store.delete(key);
+        continue;
+      }
+      out.push(entry.value);
+    }
+    return out;
+  };
+
   const getStats = () => ({ size: store.size, hits, misses });
 
-  return { get, set, getStats };
+  return { get, set, listValues, getStats };
 }
 
 export function createRealtimeWebSearchExecutor({
@@ -200,6 +172,7 @@ export function createRealtimeWebSearchExecutor({
   fetchImpl = globalThis.fetch,
   fetchPublicHtmlImpl = fetchPublicHtmlWithRedirectGuard,
   fetchShadowApiImpl = fetchShadowApiWithRedirectGuard,
+  resolvePublicHostImpl = null,
   browseExtractImpl = runWebBrowseExtract,
   detectBrowserCapabilityImpl = detectBrowserCapability,
   allowLoopbackForTest = false,
@@ -211,6 +184,12 @@ export function createRealtimeWebSearchExecutor({
   enableAmbiguityFilter = true,
   nowFn = () => Date.now(),
 } = {}) {
+  const effectiveResolvePublicHost =
+    typeof resolvePublicHostImpl === "function"
+      ? resolvePublicHostImpl
+      : fetchPublicHtmlImpl === fetchPublicHtmlWithRedirectGuard
+        ? resolveAndValidatePublicHost
+        : null;
   const passageCache = createTimedLruCache({ maxEntries: 120, nowFn });
   const searchCache = createTimedLruCache({ maxEntries: 80, nowFn });
 
@@ -348,26 +327,54 @@ export function createRealtimeWebSearchExecutor({
     };
   }
 
-  async function runGeminiFilterPass({ prompt, signal = null }) {
+  async function runGeminiFilterPass({
+    prompt,
+    responseSchema = null,
+    thinkingLevel = "LOW",
+    signal = null,
+  }) {
     const keys = resolveKeys();
     if (!keys.length) return null;
     const entries = resolveOrderedEntries(keys);
+    const tracker = typeof getCooldownTracker === "function" ? getCooldownTracker() : null;
     for (const entry of entries.slice(0, 2)) {
       if (signal?.aborted) return null;
       const vertexModes = isVertexExpressKey(entry.apiKey) ? [true, false] : [false];
       for (const useVertex of vertexModes) {
         try {
           const ai = await resolveAiClient({ idx: entry.idx, apiKey: entry.apiKey, useVertex });
-          if (!ai?.interactions?.create) continue;
-          const interaction = await ai.interactions.create({
-            model: FINAL_FILTER_MODEL,
-            input: prompt,
-            store: false,
-          });
-          const extracted = extractGeminiInteractionSearchResult(interaction);
-          const parsed = parseJsonObjectFromText(extracted.answerSummary);
-          if (parsed) return parsed;
-        } catch {
+          if (!ai) continue;
+          if (ai?.models?.generateContent) {
+            const resp = await ai.models.generateContent({
+              model: FINAL_FILTER_MODEL,
+              contents: [{ role: "user", parts: [{ text: prompt }] }],
+              config: {
+                responseMimeType: "application/json",
+                thinkingConfig: { thinkingLevel: thinkingLevel === "HIGH" ? "HIGH" : "LOW" },
+                ...(responseSchema ? { responseSchema } : {}),
+                ...(signal ? { abortSignal: signal } : {}),
+              },
+            });
+            const parsed = parseJsonObjectFromText(String(resp?.text || ""));
+            if (parsed) return parsed;
+          }
+          if (ai?.interactions?.create) {
+            const interaction = await ai.interactions.create({
+              model: FINAL_FILTER_MODEL,
+              input: prompt,
+              store: false,
+            });
+            const extracted = extractGeminiInteractionSearchResult(interaction);
+            const parsed = parseJsonObjectFromText(extracted.answerSummary);
+            if (parsed) return parsed;
+          }
+        } catch (err) {
+          const cleanErr = unwrapGeminiError ? unwrapGeminiError(err) : err;
+          if (tracker && isKeyAuthOrDisabledError?.(cleanErr)) {
+            tracker.markKeyDisabled?.(entry.idx);
+          } else if (tracker && shouldRotateGeminiKey?.(cleanErr)) {
+            tracker.markPairCooldown?.(FINAL_FILTER_MODEL, entry.idx);
+          }
           if (!useVertex) break;
         }
       }
@@ -586,6 +593,7 @@ export function createRealtimeWebSearchExecutor({
       chunksEvaluated: pruned.chunksEvaluated,
       tokenReductionPct: pruned.tokenReductionPct,
       usedLateInteraction: pruned.usedLateInteraction,
+      allowLoopbackForTest,
     });
     if (internalFullCapture) {
       return { ...formatted, _fullMarkdown: rawMd };
@@ -602,6 +610,23 @@ export function createRealtimeWebSearchExecutor({
       return { isError: true, content: [{ type: "text", text: parsed.error }] };
     }
     const { url, focusQuery, maxChars } = parsed.args;
+    if (typeof effectiveResolvePublicHost === "function") {
+      try {
+        const hostName = new URL(url).hostname;
+        const dnsCheck = await effectiveResolvePublicHost(hostName, { allowLoopbackForTest });
+        if (!dnsCheck?.ok) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: dnsCheck?.error || `DNS rebinding / non-public host blocked: ${hostName}` }],
+          };
+        }
+      } catch (dnsErr) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: String(dnsErr?.message || dnsErr || "DNS validation failed") }],
+        };
+      }
+    }
     const canonUrl = canonicalizeWebSearchUrl(url) || url;
 
     if (enableCache && !bypassCache) {
@@ -843,10 +868,21 @@ export function createRealtimeWebSearchExecutor({
           }
     );
 
-    const merged = mergeParallelSearchResults(subResults, {
+    const mergedRaw = mergeParallelSearchResults(subResults, {
       domains,
       limit: mode === "deep" ? 14 : mode === "fast" ? 6 : 10,
     });
+    const safeMerged = filterSafePublicWebHits(mergedRaw.hits, { allowLoopbackForTest });
+    const merged = {
+      ...mergedRaw,
+      hits: safeMerged.hits,
+      warnings: [
+        ...(mergedRaw.warnings || []),
+        ...(safeMerged.blockedUrls.length
+          ? [`Blocked ${safeMerged.blockedUrls.length} non-public/unsafe URL candidate(s) by SSRF guard.`]
+          : []),
+      ],
+    };
     if (!merged.ok) {
       const firstErr = subResults.find(r => r.error)?.error || "No live web search backend available.";
       return {
@@ -985,43 +1021,79 @@ export function createRealtimeWebSearchExecutor({
     });
 
     // Step 6: Ambiguity-Gated Noise Filtering & Evidence-Saturation Stopping
-    const saturation = assessWebSearchSaturation(reranked.candidates, { query });
+    let saturation = assessWebSearchSaturation(reranked.candidates, { query });
     let finalHits = reranked.hits;
+    let ambiguityFilterSummary = {
+      executed: false,
+      dualOrder: false,
+      thinkingLevel: saturation.filterDecision.thinkingLevel,
+      poolSize: Math.min(6, reranked.candidates.length),
+      keptCount: Math.min(6, reranked.candidates.length),
+      droppedCount: 0,
+      reason: saturation.filterDecision.reason || "skipped",
+    };
 
     if (
       enableAmbiguityFilter &&
-      mode === "deep" &&
+      mode !== "fast" &&
       saturation.filterDecision.required &&
-      reranked.candidates.length >= 3 &&
+      reranked.candidates.length >= 2 &&
       resolveKeys().length > 0 &&
       !signal?.aborted
     ) {
       try {
-        const pool = reranked.candidates.slice(0, 6).map(c => ({
-          ...c,
-          id: c.it?.url || c.hit?.url,
-          it: {
-            ...c.it,
-            title: sanitizeRankerText(c.it?.title || "", 130),
-            summary: sanitizeRankerText(c.focusedPassage || c.safeSnippet || "", 170),
-          },
-        }));
+        const pool = buildWebFilterCandidatePool(reranked.candidates, 6);
         const dualPayloads = buildDualOrderFilterPayloads(query, pool, { intent: "web_search" });
+        const thinkingLevel = saturation.filterDecision.thinkingLevel || "LOW";
         const [fwdVerdict, revVerdict] = saturation.filterDecision.dualOrder
           ? await Promise.all([
-              runGeminiFilterPass({ prompt: dualPayloads.forward.prompt, signal }),
-              runGeminiFilterPass({ prompt: dualPayloads.reverse.prompt, signal }),
+              runGeminiFilterPass({
+                prompt: dualPayloads.forward.prompt,
+                responseSchema: dualPayloads.forward.responseSchema,
+                thinkingLevel,
+                signal,
+              }),
+              runGeminiFilterPass({
+                prompt: dualPayloads.reverse.prompt,
+                responseSchema: dualPayloads.reverse.responseSchema,
+                thinkingLevel,
+                signal,
+              }),
             ])
-          : [await runGeminiFilterPass({ prompt: dualPayloads.forward.prompt, signal }), null];
+          : [
+              await runGeminiFilterPass({
+                prompt: dualPayloads.forward.prompt,
+                responseSchema: dualPayloads.forward.responseSchema,
+                thinkingLevel,
+                signal,
+              }),
+              null,
+            ];
         if (fwdVerdict || revVerdict) {
-          const filteredCands = fuseDualOrderFilterVerdicts(pool, fwdVerdict, revVerdict, { maxPool: 6 });
-          const keptOrder = filteredCands
-            .map(fc => finalHits.find(h => h.url === (fc.id || fc.it?.url)))
-            .filter(Boolean);
-          const remaining = finalHits.filter(h => !keptOrder.some(k => k.url === h.url));
-          if (keptOrder.length > 0) {
-            finalHits = assignWebCiteKeys([...keptOrder, ...remaining]);
-          }
+          const applied = applyWebAmbiguityFilterResults({
+            rerankedCandidates: reranked.candidates,
+            rerankedHits: finalHits,
+            parsedVerdict: saturation.filterDecision.dualOrder
+              ? { forward: fwdVerdict, reverse: revVerdict }
+              : fwdVerdict || revVerdict,
+            query,
+            maxPool: 6,
+          });
+          finalHits = applied.hits;
+          saturation = assessWebSearchSaturation(applied.candidates, {
+            query,
+            filterApplied: true,
+            droppedCount: applied.droppedCount,
+          });
+          ambiguityFilterSummary = {
+            executed: true,
+            dualOrder: Boolean(fwdVerdict && revVerdict),
+            thinkingLevel,
+            poolSize: pool.length,
+            keptCount: applied.keptCount,
+            droppedCount: applied.droppedCount,
+            reason: applied.reason,
+          };
         }
       } catch {}
     }
@@ -1042,8 +1114,12 @@ export function createRealtimeWebSearchExecutor({
       prefetchedUrls,
       conflicts,
       saturationStatus: saturation.saturationStatus,
+      saturationReason: saturation.reason,
+      ambiguityFilter: ambiguityFilterSummary,
       temporalPolicy,
       evidencePruning: reranked.evidencePruning,
+      allowLoopbackForTest,
+      blockedUrlsCount: safeMerged.blockedUrls.length,
     });
 
     if (enableCache) {
@@ -1061,13 +1137,15 @@ export function createRealtimeWebSearchExecutor({
     const referenceReadErrors = [...rejectedUrls];
     const refPassages = [];
     const refHits = [];
+    const seenUrls = new Set();
+    const passageMap = new Map();
 
     if (referenceUrls.length > 0) {
       const refResults = await Promise.allSettled(
         referenceUrls.map(refUrl =>
           executeReadPassage(
             { url: refUrl, focusQuery: claims.join(" "), maxChars: 3600 },
-            { signal }
+            { signal, internalFullCapture: true }
           )
         )
       );
@@ -1083,22 +1161,118 @@ export function createRealtimeWebSearchExecutor({
           return;
         }
         const sc = res.structuredContent || {};
-        refPassages.push(sc);
+        const finalUrl = sc.finalUrl || refUrl;
+        const canon = canonicalizeWebSearchUrl(finalUrl) || finalUrl;
+        const fullText = String(res?._fullMarkdown || sc.passageText || "");
+        seenUrls.add(canon);
+        refPassages.push({ ...sc, finalUrl, passageText: fullText });
+        passageMap.set(finalUrl, { title: sc.title, passageText: fullText, publishedAt: sc.publishedDate || "" });
+        passageMap.set(canon, { title: sc.title, passageText: fullText, publishedAt: sc.publishedDate || "" });
         refHits.push({
           title: sc.title || extractDomainFromUrl(refUrl),
-          url: sc.finalUrl || refUrl,
-          domain: extractDomainFromUrl(sc.finalUrl || refUrl),
+          url: finalUrl,
+          canonicalUrl: canon,
+          domain: extractDomainFromUrl(finalUrl),
           snippet: String(sc.passageText || "").slice(0, 260),
-          quoteSpan: String(sc.passageText || "").slice(0, 260),
+          quoteSpan: String(sc.quoteSpan || sc.passageText || "").slice(0, 260),
+          ...(sc.publishedDate ? { publishedAt: sc.publishedDate, publishedDate: sc.publishedDate } : {}),
+          prefetched: true,
           provider: "direct_fetch",
         });
       });
     }
 
+    // Check cached full-text chunks from earlier web_search_realtime prefetches / web_read_passage calls
+    const cachedMatched = enableCache
+      ? selectRelevantCachedPassagesForClaims(claims, passageCache.listValues(), { maxPassages: 4 }).filter(
+          e => !seenUrls.has(e.canonicalUrl)
+        )
+      : [];
+    for (const cEntry of cachedMatched) {
+      seenUrls.add(cEntry.canonicalUrl);
+      const u = cEntry.resolvedUrl;
+      if (!filterSafePublicWebHits([{ url: u }], { allowLoopbackForTest }).hits.length) continue;
+      const body = sanitizeWebEvidenceField(String(cEntry.fullMarkdown || ""), {
+        maxChars: 12_000,
+        fieldName: "cached_passage_body",
+        preserveNewlines: true,
+      }).cleanText;
+      const pubDate = String(cEntry.publishedDate || cEntry.publishedAt || "").trim();
+      refPassages.push({ finalUrl: u, title: cEntry.title, passageText: body, publishedDate: pubDate });
+      passageMap.set(u, { title: cEntry.title, passageText: body, publishedAt: pubDate });
+      passageMap.set(cEntry.canonicalUrl, { title: cEntry.title, passageText: body, publishedAt: pubDate });
+      refHits.push({
+        title: cEntry.title || extractDomainFromUrl(u),
+        url: u,
+        canonicalUrl: cEntry.canonicalUrl,
+        domain: extractDomainFromUrl(u),
+        snippet: body.slice(0, 260),
+        ...(pubDate ? { publishedAt: pubDate, publishedDate: pubDate } : {}),
+        prefetched: true,
+        provider: "direct_fetch",
+      });
+    }
+    const usedCachedChunksCount = cachedMatched.length;
+
+    // SemanticCite fast cached-chunk audit path before escalating to slow web grounding
+    const baselineHits = assignWebCiteKeys(refHits);
+    if (baselineHits.length > 0 && !rawArgs?.forceLiveSearch) {
+      const cachedConflicts = detectWebSourceContradictions(baselineHits, passageMap, claims.join(" "));
+      let llmAuditVerdicts = null;
+      if (resolveKeys().length > 0 && !signal?.aborted) {
+        const evidenceEntries = baselineHits.map(h => {
+          const canon = canonicalizeWebSearchUrl(h.url) || h.url;
+          const p = passageMap.get(h.url) || passageMap.get(canon);
+          return {
+            citeKey: h.citeKey,
+            url: h.url,
+            title: h.title,
+            publishedDate: h.publishedDate || h.publishedAt || "",
+            passageText: String(p?.passageText || h.quoteSpan || h.snippet || ""),
+          };
+        });
+        const auditPrompt = buildWebClaimVerificationPrompt({
+          claims,
+          evidenceEntries,
+          todayIso: new Date(nowFn()).toISOString().slice(0, 10),
+        });
+        const filterOut = await runGeminiFilterPass({
+          prompt: auditPrompt,
+          responseSchema: WEB_CLAIM_VERIFICATION_RESPONSE_SCHEMA,
+          thinkingLevel: "HIGH",
+          signal,
+        });
+        if (Array.isArray(filterOut?.verdicts) && filterOut.verdicts.length) {
+          llmAuditVerdicts = filterOut.verdicts;
+        }
+      }
+      const cachedAudit = auditClaimsAgainstEvidence({
+        claims,
+        hits: baselineHits,
+        passageMap,
+        conflicts: cachedConflicts,
+        llmVerdicts: llmAuditVerdicts || [],
+      });
+      const allResolved = cachedAudit.verdicts.every(v => v.verdict !== "unverified");
+      if (allResolved || referenceUrls.length > 0) {
+        return formatVerifyClaimsMcpResult({
+          verdicts: cachedAudit.verdicts,
+          hits: baselineHits,
+          backend: referenceUrls.length > 0 ? "direct_fetch" : "cached_chunks",
+          referenceReadErrors,
+          conflicts: cachedConflicts,
+          summaryStats: cachedAudit.summaryStats,
+          usedCachedChunksCount,
+          allowLoopbackForTest,
+        });
+      }
+    }
+
     const verifyPrompt = [
       `Today's date: ${new Date(nowFn()).toISOString().slice(0, 10)}.`,
       "Fact-check each atomic claim below using Google Search and any provided reference excerpts.",
-      "Return ONLY valid JSON matching: {\"verdicts\":[{\"claim\":\"...\",\"verdict\":\"supported|partially_supported|contradicted|unverified\",\"confidence\":0.0,\"rationale\":\"...\",\"sourceIndices\":[1]}]}",
+      "Classify each claim using SemanticCite 4-tier verdicts: supported, partially_supported, contradicted, unverified.",
+      "Return ONLY valid JSON matching: {\"verdicts\":[{\"claim\":\"...\",\"verdict\":\"supported|partially_supported|contradicted|unverified\",\"confidence\":0.0,\"rationale\":\"...\",\"evidenceQuote\":\"...\",\"sourceIndices\":[1]}]}",
       refPassages.length
         ? `\nReference Excerpts:\n${refPassages.map((p, idx) => `[Ref ${idx + 1}] ${p.finalUrl}\n${String(p.passageText || "").slice(0, 2000)}`).join("\n\n")}`
         : "",
@@ -1108,57 +1282,45 @@ export function createRealtimeWebSearchExecutor({
       .join("\n");
 
     const geminiRes = await runGeminiGroundedSearch({ prompt: verifyPrompt, signal });
-    let combinedHits = assignWebCiteKeys([...refHits, ...(geminiRes.ok ? geminiRes.hits : [])]);
+    const safeGeminiHits = geminiRes.ok
+      ? filterSafePublicWebHits(geminiRes.hits, { allowLoopbackForTest }).hits
+      : [];
+    let combinedHits = assignWebCiteKeys([...refHits, ...safeGeminiHits]);
     let backend = geminiRes.ok ? "gemini_grounding" : refHits.length ? "direct_fetch" : "none";
-
-    const passageMap = new Map(
-      refPassages.map(p => [String(p.finalUrl || p.url || ""), { title: p.title, passageText: p.passageText }])
-    );
-    const conflicts = detectWebSourceContradictions(combinedHits, passageMap, claims.join(" "));
 
     if (geminiRes.ok) {
       const jsonOut = parseJsonObjectFromText(geminiRes.answerSummary);
       const rawVerdicts = Array.isArray(jsonOut?.verdicts) ? jsonOut.verdicts : [];
-      if (rawVerdicts.length) {
-        const mappedVerdicts = claims.map((c, idx) => {
-          const v = rawVerdicts[idx] || {};
-          const rawStatus = String(v.verdict || "unverified").toLowerCase().trim();
-          const status = ["supported", "partially_supported", "contradicted", "unverified"].includes(rawStatus)
-            ? rawStatus
-            : "unverified";
-          const conf = Number.isFinite(Number(v.confidence)) ? Math.max(0, Math.min(1, Number(v.confidence))) : 0.6;
-          return {
-            claim: c,
-            verdict: status,
-            confidence: Number(conf.toFixed(2)),
-            rationale: String(v.rationale || geminiRes.answerSummary.slice(0, 240) || "Checked against live search.").slice(0, 400),
-            citeKeys: combinedHits.slice(0, 3).map(h => h.citeKey),
-          };
-        });
-        return formatVerifyClaimsMcpResult({
-          verdicts: mappedVerdicts,
-          hits: combinedHits,
-          backend,
-          referenceReadErrors,
-        });
+      if (!rawVerdicts.length && geminiRes.answerSummary && combinedHits.length > 0) {
+        const firstUrl = combinedHits[0].url;
+        if (!passageMap.has(firstUrl)) {
+          passageMap.set(firstUrl, { title: combinedHits[0].title, passageText: geminiRes.answerSummary });
+        }
       }
-      const heuristicFromSummary = buildHeuristicClaimVerdicts(
+      const conflicts = detectWebSourceContradictions(combinedHits, passageMap, claims.join(" "));
+      const audited = auditClaimsAgainstEvidence({
         claims,
-        combinedHits,
-        [...refPassages, { passageText: geminiRes.answerSummary }],
-        conflicts
-      );
+        hits: combinedHits,
+        passageMap,
+        conflicts,
+        llmVerdicts: rawVerdicts,
+      });
       return formatVerifyClaimsMcpResult({
-        verdicts: heuristicFromSummary,
+        verdicts: audited.verdicts,
         hits: combinedHits,
         backend,
         referenceReadErrors,
+        conflicts,
+        summaryStats: audited.summaryStats,
+        usedCachedChunksCount,
+        allowLoopbackForTest,
       });
     }
 
     const serpRes = await runSerpFallback({ query: claims.join(" OR "), limit: 6, signal });
     if (serpRes.ok) {
-      combinedHits = assignWebCiteKeys([...refHits, ...serpRes.hits]);
+      const safeSerpHits = filterSafePublicWebHits(serpRes.hits, { allowLoopbackForTest }).hits;
+      combinedHits = assignWebCiteKeys([...refHits, ...safeSerpHits]);
       backend = serpRes.backend;
     }
 
@@ -1175,12 +1337,21 @@ export function createRealtimeWebSearchExecutor({
     }
 
     const postSerpConflicts = detectWebSourceContradictions(combinedHits, passageMap, claims.join(" "));
-    const verdicts = buildHeuristicClaimVerdicts(claims, combinedHits, refPassages, postSerpConflicts);
+    const audited = auditClaimsAgainstEvidence({
+      claims,
+      hits: combinedHits,
+      passageMap,
+      conflicts: postSerpConflicts,
+    });
     return formatVerifyClaimsMcpResult({
-      verdicts,
+      verdicts: audited.verdicts,
       hits: combinedHits,
       backend,
       referenceReadErrors,
+      conflicts: postSerpConflicts,
+      summaryStats: audited.summaryStats,
+      usedCachedChunksCount,
+      allowLoopbackForTest,
     });
   }
 
@@ -1239,6 +1410,7 @@ export function createRealtimeWebSearchExecutor({
         fingerprint: sc.fingerprint || computeContentFingerprint(sc.passageText || ""),
         hits: [urlHit, ...extraHits],
         warnings,
+        allowLoopbackForTest,
       });
     }
 
@@ -1258,6 +1430,7 @@ export function createRealtimeWebSearchExecutor({
       fingerprint: computeContentFingerprint(sc.hits?.map(h => h.url).join("|") || sc.answerSummary || ""),
       hits: sc.hits || [],
       warnings: sc.warnings || [],
+      allowLoopbackForTest,
     });
   }
 
@@ -1310,6 +1483,10 @@ export function createRealtimeWebSearchExecutor({
         lateInteractionChamfer: typeof embedTextsImpl === "function",
         ambiguityDualOrderFilter: enableAmbiguityFilter,
         crossSourceContradictionRadar: true,
+        preAttributedEvidenceSpans: true,
+        semanticCiteClaimAudit: true,
+        mcpshieldPromptInjectionGuard: true,
+        fidesTypedPayloadIsolation: true,
       },
       cacheStats: {
         search: searchCache.getStats(),

@@ -606,6 +606,22 @@ test('Speculative tool cache enforces Asteria TTL tiers, mutation invalidation, 
   assert.equal(webFollowups.length, 2);
   assert.equal(webFollowups[0].toolName, 'mcp__realtime-web-search__web_read_passage');
   assert.equal(webFollowups[0].args.url, 'https://arxiv.org/abs/2604.00694');
+
+  // HALT early-stopping: skip speculative passage followups when web search has converged cleanly
+  const haltedFollowups = planSpeculativePrefetchFollowups(
+    'mcp__realtime-web-search__web_search_realtime',
+    { query: 'arXiv MCP 2026' },
+    {
+      structuredContent: {
+        saturationStatus: 'sufficient',
+        hits: [
+          { url: 'https://arxiv.org/abs/2604.00694', prefetched: true },
+          { url: 'https://modelcontextprotocol.io/spec', prefetched: false },
+        ],
+      },
+    }
+  );
+  assert.deepEqual(haltedFollowups, []);
 });
 
 test('runManagedToolLoop wraps executeCallBatch with speculative VM prefetch, TTL cache hits, and mutation invalidation', async () => {
