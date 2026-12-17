@@ -10,8 +10,6 @@ export declare function getKbToolDeclarations(): ({
         type: string;
         properties: {
             maxChars?: undefined;
-            pattern?: undefined;
-            urlOrDocId?: undefined;
             query: {
                 type: string;
                 description: string;
@@ -52,9 +50,11 @@ export declare function getKbToolDeclarations(): ({
                 type: string;
                 description: string;
             };
+            pattern?: undefined;
             mode?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
+            urlOrDocId?: undefined;
         };
         required: string[];
     };
@@ -65,12 +65,10 @@ export declare function getKbToolDeclarations(): ({
         type: string;
         properties: {
             maxChars?: undefined;
-            query?: undefined;
             intent?: undefined;
             dateFrom?: undefined;
             dateTo?: undefined;
             recencyDays?: undefined;
-            urlOrDocId?: undefined;
             recencyBoost?: undefined;
             topK?: undefined;
             pattern: {
@@ -101,6 +99,8 @@ export declare function getKbToolDeclarations(): ({
                 type: string;
                 description: string;
             };
+            urlOrDocId?: undefined;
+            query?: undefined;
         };
         required: string[];
     };
@@ -112,17 +112,16 @@ export declare function getKbToolDeclarations(): ({
         type: string;
         properties: {
             maxChars?: undefined;
+            subject?: undefined;
             intent?: undefined;
-            outcomeFilter?: undefined;
             dateFrom?: undefined;
             dateTo?: undefined;
             recencyDays?: undefined;
-            pattern?: undefined;
-            urlOrDocId?: undefined;
-            subject?: undefined;
             recencyBoost?: undefined;
             topK?: undefined;
+            pattern?: undefined;
             mode?: undefined;
+            outcomeFilter?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
             topicKey: {
@@ -133,6 +132,7 @@ export declare function getKbToolDeclarations(): ({
                 type: string;
                 description: string;
             };
+            urlOrDocId?: undefined;
         };
     };
 } | {
@@ -141,19 +141,19 @@ export declare function getKbToolDeclarations(): ({
     parameters: {
         type: string;
         properties: {
+            subject?: undefined;
             intent?: undefined;
-            outcomeFilter?: undefined;
             dateFrom?: undefined;
             dateTo?: undefined;
             recencyDays?: undefined;
-            pattern?: undefined;
-            subject?: undefined;
-            topicKey?: undefined;
             recencyBoost?: undefined;
             topK?: undefined;
+            pattern?: undefined;
             mode?: undefined;
+            outcomeFilter?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
+            topicKey?: undefined;
             urlOrDocId: {
                 type: string;
                 description: string;
@@ -177,20 +177,20 @@ export declare function getKbToolDeclarations(): ({
         type: string;
         properties: {
             maxChars?: undefined;
-            query?: undefined;
             intent?: undefined;
-            outcomeFilter?: undefined;
             dateFrom?: undefined;
             dateTo?: undefined;
             recencyDays?: undefined;
-            pattern?: undefined;
-            urlOrDocId?: undefined;
-            topicKey?: undefined;
             recencyBoost?: undefined;
             topK?: undefined;
+            pattern?: undefined;
             mode?: undefined;
+            outcomeFilter?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
+            topicKey?: undefined;
+            urlOrDocId?: undefined;
+            query?: undefined;
             subject: {
                 type: string;
                 description: string;

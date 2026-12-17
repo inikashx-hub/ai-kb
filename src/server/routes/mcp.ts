@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import {
   OAUTH_STATE_COOKIE_NAME,
@@ -16,6 +17,16 @@ import {
   formatMcpToolResultAsCitation,
   inspectMcpToolMetadata,
 } from '../../../web/lib/mcp-core.mjs';
+import {
+  MCP_PROTOCOL_LATEST,
+  normalizeMcpProtocolVersion,
+} from '../../../web/lib/mcp-protocol-core.mjs';
+import {
+  BUILTIN_WEB_SEARCH_CONNECTOR_ID,
+  BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
+  REALTIME_WEB_SEARCH_RESOURCES,
+  REALTIME_WEB_SEARCH_TOOLS,
+} from '../../../web/lib/web-search-mcp-core.mjs';
 import {
   buildCuratedConnectorId,
   buildCuratedDirectoryStatusList,
@@ -886,10 +897,11 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
         ...(racReanchor === true ? { racReanchor: true } : {}),
       });
       const cited = formatMcpToolResultAsCitation(conn?.name || serverId, toolName, rawRes, []);
-      const scan = conn?.builtIn
+      const isUntrustedBuiltin = Boolean(conn?.untrustedExternalReads || conn?.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID);
+      const scan = conn?.builtIn && !isUntrustedBuiltin
         ? { wrappedText: cited.textSummary, flagged: false, risk: 'none', reasons: [] }
         : scanAndSanitizeInboundContent(cited.textSummary, {
-            sourceKind: 'mcp',
+            sourceKind: isUntrustedBuiltin ? 'web' : 'mcp',
             sourceName: `${conn?.name || serverId}:${toolName}`,
           });
       return res.json({
@@ -976,5 +988,224 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     } catch (err: any) {
       return res.status(400).json({ error: String(err?.message || 'Failed to reset MCP workflow lineage') });
     }
+  });
+
+  app.post('/api/mcp/web-search', async (req: Request, res: Response) => {
+    if (req.headers.origin) {
+      const originCheck = ctx.verifyExpressSameOrigin(req);
+      if (!originCheck.ok) {
+        return res.status(403).json({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32001, message: 'Cross-site MCP request rejected.' },
+        });
+      }
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) {
+      return res.status(tenant.status || 401).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32001, message: tenant.error || 'Unauthorized' },
+      });
+    }
+
+    const msg = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
+    if (!msg || typeof msg.method !== 'string' || !msg.method.trim()) {
+      return res.status(400).json({
+        jsonrpc: '2.0',
+        id: msg?.id ?? null,
+        error: { code: -32600, message: 'Invalid JSON-RPC request.' },
+      });
+    }
+
+    const rpcId = msg.id !== undefined ? msg.id : null;
+    const method = msg.method.trim();
+    const params = msg.params && typeof msg.params === 'object' && !Array.isArray(msg.params) ? msg.params : {};
+    const headerVer = String(req.headers['mcp-protocol-version'] || '').trim();
+    const negotiatedVer = normalizeMcpProtocolVersion(
+      String(params.protocolVersion || headerVer || MCP_PROTOCOL_LATEST),
+      MCP_PROTOCOL_LATEST
+    );
+    res.setHeader('MCP-Protocol-Version', negotiatedVer);
+
+    const existingSid = String(req.headers['mcp-session-id'] || '').trim();
+    if (existingSid) {
+      res.setHeader('Mcp-Session-Id', existingSid);
+    }
+
+    if (method === 'notifications/initialized' || (rpcId === null && method.startsWith('notifications/'))) {
+      return res.status(202).end();
+    }
+
+    if (method === 'ping') {
+      return res.json({ jsonrpc: '2.0', id: rpcId, result: {} });
+    }
+
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const conn = wsMcp.getConnector(BUILTIN_WEB_SEARCH_CONNECTOR_ID);
+
+    if (method === 'initialize') {
+      const sessionId = existingSid || `ws_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+      res.setHeader('Mcp-Session-Id', sessionId);
+      return res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: {
+          protocolVersion: negotiatedVer,
+          capabilities: {
+            tools: {},
+            resources: {},
+            ...(negotiatedVer === MCP_PROTOCOL_LATEST ? { stateless: true } : {}),
+          },
+          serverInfo: {
+            name: BUILTIN_WEB_SEARCH_CONNECTOR_ID,
+            title: BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
+            version: '1.0.0',
+          },
+        },
+      });
+    }
+
+    if (method === 'tools/list') {
+      const enabled = conn ? conn.enabled !== false : true;
+      const tools = enabled
+        ? (Array.isArray(conn?.tools) && conn.tools.length ? conn.tools : REALTIME_WEB_SEARCH_TOOLS)
+        : [];
+      return res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: { tools },
+      });
+    }
+
+    if (method === 'resources/list') {
+      const resources = Array.isArray(conn?.resources) && conn.resources.length
+        ? conn.resources
+        : REALTIME_WEB_SEARCH_RESOURCES;
+      return res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: { resources },
+      });
+    }
+
+    if (method === 'resources/read') {
+      try {
+        const uri = String(params.uri || '').trim();
+        const readResult = await wsMcp.readResource(BUILTIN_WEB_SEARCH_CONNECTOR_ID, uri);
+        return res.json({ jsonrpc: '2.0', id: rpcId, result: readResult });
+      } catch (err: any) {
+        return res.status(400).json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32602, message: String(err?.message || 'Failed to read MCP resource.') },
+        });
+      }
+    }
+
+    if (method === 'tools/call') {
+      if (conn && conn.enabled === false) {
+        return res.status(403).json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32002, message: `${BUILTIN_WEB_SEARCH_CONNECTOR_NAME} is currently paused in this workspace.` },
+        });
+      }
+      const toolName = String(params.name || '').trim();
+      const toolMeta = REALTIME_WEB_SEARCH_TOOLS.find(t => t.name === toolName);
+      if (!toolMeta) {
+        return res.status(404).json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32601, message: `Unknown tool: ${toolName}` },
+        });
+      }
+      let cleanArgs = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
+        ? params.arguments
+        : {};
+      if (toolMeta.inputSchema) {
+        const checked = validateEditedToolArgs(toolMeta.inputSchema, cleanArgs);
+        if (!checked.ok) {
+          return res.status(400).json({
+            jsonrpc: '2.0',
+            id: rpcId,
+            error: { code: -32602, message: checked.error || 'Invalid tool arguments.' },
+          });
+        }
+        cleanArgs = checked.args;
+      }
+      const dlp = inspectOutboundPayloadDlp(`mcp__${BUILTIN_WEB_SEARCH_CONNECTOR_ID}__${toolName}`, cleanArgs);
+      if (dlp.blocked) {
+        return res.status(403).json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32003, message: dlp.blockReason || 'Blocked by outbound DLP guard.' },
+        });
+      }
+      try {
+        const rawRes = await wsMcp.executeTool(BUILTIN_WEB_SEARCH_CONNECTOR_ID, toolName, cleanArgs, {
+          ...(existingSid ? { sessionId: existingSid.slice(0, 80) } : {}),
+        });
+        const firstText = Array.isArray(rawRes?.content)
+          ? rawRes.content.map((b: any) => String(b?.text || '')).filter(Boolean).join('\n\n')
+          : '';
+        if (firstText) {
+          const scan = scanAndSanitizeInboundContent(firstText, {
+            sourceKind: 'web',
+            sourceName: `${BUILTIN_WEB_SEARCH_CONNECTOR_ID}:${toolName}`,
+          });
+          if (scan.flagged && scan.wrappedText) {
+            return res.json({
+              jsonrpc: '2.0',
+              id: rpcId,
+              result: {
+                ...rawRes,
+                content: [{ type: 'text', text: scan.wrappedText }],
+                security: { flagged: scan.flagged, risk: scan.risk, reasons: scan.reasons },
+              },
+            });
+          }
+        }
+        return res.json({ jsonrpc: '2.0', id: rpcId, result: rawRes });
+      } catch (err: any) {
+        if (err?.racBlocked) {
+          return res.status(403).json({
+            jsonrpc: '2.0',
+            id: rpcId,
+            error: { code: -32003, message: String(err?.message || 'Blocked by RAC workflow-lineage guard.') },
+          });
+        }
+        return res.status(400).json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32000, message: String(err?.message || 'Real-time web search execution failed.') },
+        });
+      }
+    }
+
+    return res.status(400).json({
+      jsonrpc: '2.0',
+      id: rpcId,
+      error: { code: -32601, message: `Method not found: ${method}` },
+    });
+  });
+
+  app.get('/api/mcp/web-search', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    res.setHeader('Allow', 'POST, DELETE');
+    return res.status(405).json({
+      ok: false,
+      endpoint: '/api/mcp/web-search',
+      protocolVersion: MCP_PROTOCOL_LATEST,
+      message: 'Use POST with application/json JSON-RPC 2.0 payloads for Streamable HTTP MCP.',
+    });
+  });
+
+  app.delete('/api/mcp/web-search', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    return res.json({ ok: true, closed: true });
   });
 }

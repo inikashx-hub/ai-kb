@@ -70,6 +70,32 @@ test('RAC-1..RAC-5 core invariants: step-up attenuation, non-inheritable hops, c
   assert.equal(webStepCls.privilegeTier, RAC_PRIVILEGE_TIERS.EXTERNAL_MUTATE);
   assert.equal(webStepCls.inheritableByDefault, false);
 
+  const webSearchBuiltinCls = classifyRacToolNode('mcp__realtime-web-search__web_search_realtime', {
+    connectorId: 'realtime-web-search',
+    builtIn: true,
+    untrustedExternalReads: true,
+    transport: 'builtin',
+    accessLevel: 'read',
+  });
+  assert.equal(webSearchBuiltinCls.connectorRealm, 'external');
+  assert.equal(webSearchBuiltinCls.trustZone, 'external_untrusted');
+  assert.equal(webSearchBuiltinCls.originKind, 'web_content');
+  assert.equal(webSearchBuiltinCls.privilegeTier, RAC_PRIVILEGE_TIERS.EXTERNAL_READ);
+
+  let webSearchRac = createInitialRacState({ runId: 'run-ws-rac', sessionId: 'sess-ws-rac', workspaceId: 'ws-1' });
+  webSearchRac = commitRacStepOutcome(webSearchRac, {
+    toolName: 'mcp__realtime-web-search__web_search_realtime',
+    connectorId: 'realtime-web-search',
+    builtIn: true,
+    untrustedExternalReads: true,
+    transport: 'builtin',
+    accessLevel: 'read',
+    ok: true,
+  });
+  assert.equal(webSearchRac.trustZone, 'external_untrusted');
+  assert.equal(webSearchRac.effectivePrivilegeCeiling, RAC_PRIVILEGE_TIERS.EXTERNAL_READ);
+  assert.equal(webSearchRac.lockedToConnectorId, 'realtime-web-search');
+
   // 3. Monotonic privilege attenuation after external read (RAC-1) & cross-connector confused-deputy (RAC-3)
   let s = createInitialRacState({
     runId: 'run-user-1',

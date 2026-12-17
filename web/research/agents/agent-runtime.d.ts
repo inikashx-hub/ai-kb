@@ -56,15 +56,12 @@ export declare function buildTutorSystemPromptLayoutCore({ instructions, sources
         policyFloorProtected: boolean;
         truncatedDynamicChars: number;
         budgets: {
+            policyFloorProtected: boolean;
             maxTotalChars: number;
             trustedPolicyChars: number;
             trustedWorkspaceChars: number;
             untrustedDynamicChars: number;
-            untrustedAllowance: number;
-            workspaceAllowance: number;
-            policyFloorProtected: boolean;
-            truncatedUntrustedChars: number;
-            truncatedWorkspaceChars: number;
+            untrustedDynamicMaxChars: number;
         };
     };
 };

@@ -1590,6 +1590,7 @@ export function normalizeMcpConnectorPublic(raw: any = {}, allConnectors: any[] 
     args: transport === "stdio" && Array.isArray(raw.args) ? raw.args.map((a: any) => String(a)).slice(0, 24) : [],
     enabled: raw.enabled !== false,
     builtIn: Boolean(raw.builtIn || transport === "builtin"),
+    ...(raw.untrustedExternalReads || id === "realtime-web-search" ? { untrustedExternalReads: true } : {}),
     enabledRoles: Array.isArray(raw.enabledRoles)
       ? raw.enabledRoles.filter((r: any) => r === "coordinator" || r === "worker")
       : ["coordinator", "worker"],

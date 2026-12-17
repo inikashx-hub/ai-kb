@@ -67,6 +67,15 @@ test('capability-isolation-core: classifyUntrustedReadSource distinguishes untru
   const builtinMcp = classifyUntrustedReadSource('mcp__edge-study-vault__kb_lookup', { builtIn: true, transport: 'builtin' });
   assert.equal(builtinMcp.untrusted, false);
 
+  const webSearchBuiltin = classifyUntrustedReadSource('mcp__realtime-web-search__web_search_realtime', {
+    builtIn: true,
+    transport: 'builtin',
+    untrustedExternalReads: true,
+  });
+  assert.equal(webSearchBuiltin.untrusted, true);
+  assert.equal(webSearchBuiltin.sourceKind, 'web');
+  assert.equal(webSearchBuiltin.confidentiality, 'public');
+
   for (const trusted of ['ws_calendar_list_events', 'ws_tasks_list', 'ws_drive_search_files', 'ws_morning_brief_sync', 'vm_read_file', 'search_kb']) {
     assert.equal(classifyUntrustedReadSource(trusted).untrusted, false, `${trusted} must not be quarantined`);
   }

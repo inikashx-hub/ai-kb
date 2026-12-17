@@ -323,6 +323,26 @@ test('fides-ifc-core: lattice join/meet, flow ordering, and source/sink classifi
   const noteSink = classifySinkIfcPolicy('ws_drive_save_note', ['workspace_write', 'net_egress']);
   assert.equal(noteSink.requiredIntegrity, 'quarantined_structured');
   assert.equal(noteSink.maxConfidentiality, 'private_workspace');
+
+  assert.deepEqual(
+    classifySourceIfcLabel('mcp__realtime-web-search__web_search_realtime', {
+      builtIn: true,
+      transport: 'builtin',
+      untrustedExternalReads: true,
+    }),
+    {
+      confidentiality: 'public',
+      integrity: 'untrusted_raw',
+    }
+  );
+  const wsSink = classifySinkIfcPolicy('mcp__realtime-web-search__web_search_realtime', {
+    builtIn: true,
+    transport: 'builtin',
+    untrustedExternalReads: true,
+    accessLevel: 'read',
+  });
+  assert.equal(wsSink.maxConfidentiality, 'external_connector');
+  assert.equal(wsSink.enforcesConfidentiality, true);
 });
 
 test('fides-ifc-core: classifyToolCapabilities & evaluateStructuralApprovalPolicy enforce endorsement & declassification gates', async () => {

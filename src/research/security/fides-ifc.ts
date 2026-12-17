@@ -250,6 +250,9 @@ export function classifySourceIfcLabel(toolName = '', meta: Record<string, any> 
     return { confidentiality: 'secret', integrity: 'trusted_internal' };
   }
   if (clean.startsWith('mcp__')) {
+    if (clean.startsWith('mcp__realtime-web-search__') || meta?.untrustedExternalReads) {
+      return { confidentiality: 'public', integrity: untrustedInteg };
+    }
     if (meta?.builtIn || meta?.transport === 'builtin') {
       return { confidentiality: 'internal', integrity: 'trusted_internal' };
     }
@@ -292,7 +295,11 @@ export function classifySinkIfcPolicy(toolName = '', effectClasses: string[] = [
 
   let maxConfidentiality: IfcConfidentialityLevel = 'secret';
   if (cleanTool === 'ws_gmail_send_draft' || cleanTool === 'ws_gmail_create_draft' || cleanTool.startsWith('mcp__')) {
-    maxConfidentiality = meta?.builtIn ? 'private_workspace' : 'external_connector';
+    const trustedBuiltIn =
+      Boolean(meta?.builtIn) &&
+      !meta?.untrustedExternalReads &&
+      !cleanTool.startsWith('mcp__realtime-web-search__');
+    maxConfidentiality = trustedBuiltIn ? 'private_workspace' : 'external_connector';
   } else if (WORKSPACE_SCOPED_WRITE_TOOLS.has(cleanTool)) {
     maxConfidentiality = 'private_workspace';
   } else if (isNetEgress) {

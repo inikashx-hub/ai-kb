@@ -182,10 +182,13 @@ export function renderMcpSection(): void {
 
   const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
   const enabledCount = connectors.filter((c: any) => c.enabled !== false).length;
+  const resourceCount = Array.isArray(appState.mcpResources) && appState.mcpResources.length
+    ? appState.mcpResources.length
+    : connectors.reduce((acc: number, c: any) => acc + (Array.isArray(c?.resources) ? c.resources.length : 0), 0);
   if (sumEl) {
     sumEl.textContent = appState.mcpLoadError
       ? appState.mcpLoadError
-      : `${connectors.length} active · ${enabledCount} enabled · ${appState.mcpResources?.length || 0} resource(s)`;
+      : `${connectors.length} active · ${enabledCount} enabled · ${resourceCount} resource(s)`;
   }
 
   if (cbText) cbText.textContent = appState.mcpDirectoryCallbackUrl || `${window.location.origin}/auth/callback`;
@@ -278,18 +281,21 @@ export function renderMcpSection(): void {
       listEl.innerHTML = connectors
         .map((c: any) => {
           const toolCount = Array.isArray(c.tools) ? c.tools.length : 0;
+          const connResources = Array.isArray(c.resources) ? c.resources.length : 0;
           const isOn = c.enabled !== false;
+          const isBuiltIn = Boolean(c.builtIn || c.transport === "builtin");
+          const endpointNote = c.id === "realtime-web-search" ? " · /api/mcp/web-search" : "";
           return `
             <div class="tutor-mcp-card ${isOn ? "" : "disabled"}">
               <div class="tutor-mcp-card-head">
                 <div>
                   <div class="tutor-mcp-card-title">${escapeHtml(c.name || c.id)}</div>
-                  <div class="tutor-mcp-card-meta">${escapeHtml(c.transport || "http")} · ${toolCount} tool(s) · ${isOn ? "Enabled" : "Paused"}</div>
+                  <div class="tutor-mcp-card-meta">${escapeHtml(c.transport || "http")} · ${toolCount} tool(s)${connResources ? ` · ${connResources} resource(s)` : ""}${escapeHtml(endpointNote)} · ${isOn ? "Enabled" : "Paused"}</div>
                 </div>
                 <div class="tutor-mcp-card-actions">
                   <button type="button" class="batch-btn" data-mcp-toggle="${escapeHtml(c.id)}">${isOn ? "Pause" : "Enable"}</button>
                   <button type="button" class="batch-btn" data-mcp-refresh="${escapeHtml(c.id)}">Refresh</button>
-                  <button type="button" class="rec-btn" data-mcp-remove="${escapeHtml(c.id)}">Remove</button>
+                  ${isBuiltIn ? "" : `<button type="button" class="rec-btn" data-mcp-remove="${escapeHtml(c.id)}">Remove</button>`}
                 </div>
               </div>
             </div>

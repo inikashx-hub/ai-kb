@@ -94,6 +94,15 @@ export function classifyUntrustedReadSource(toolName = '', meta = {}) {
         };
     }
     if (clean.startsWith('mcp__')) {
+        const isUntrustedBuiltin = clean.startsWith('mcp__realtime-web-search__') || Boolean(meta?.untrustedExternalReads);
+        if (isUntrustedBuiltin) {
+            return {
+                untrusted: true,
+                sourceKind: 'web',
+                confidentiality: 'public',
+                isRead: meta?.accessLevel !== 'write',
+            };
+        }
         const isBuiltIn = Boolean(meta?.builtIn || meta?.transport === 'builtin');
         if (isBuiltIn) {
             return { untrusted: false, sourceKind: 'trusted', confidentiality: 'internal', isRead: meta?.accessLevel !== 'write' };

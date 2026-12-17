@@ -669,6 +669,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         connectorId: mcpEntry?.connector?.id || '',
         accessLevel: mcpEntry ? mcpEntry.accessLevel : (isMutatingTool ? 'write' : 'read'),
         builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
+        untrustedExternalReads: Boolean(mcpEntry?.connector?.untrustedExternalReads || mcpEntry?.connector?.id === 'realtime-web-search'),
         transport: mcpEntry?.connector?.transport || '',
         sessionId: String(toolCtx?.threadId || ''),
         runId: String(toolCtx?.runId || ''),
@@ -687,6 +688,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           connectorId: mcpEntry?.connector?.id || '',
           accessLevel: mcpEntry ? mcpEntry.accessLevel : (isMutatingTool ? 'write' : 'read'),
           builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
+          untrustedExternalReads: Boolean(mcpEntry?.connector?.untrustedExternalReads || mcpEntry?.connector?.id === 'realtime-web-search'),
           transport: mcpEntry?.connector?.transport || '',
           round: Number(toolCtx?.currentRound || 0),
           ok: false,
@@ -746,6 +748,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         connectorId: mcpEntry?.connector?.id || '',
         accessLevel: mcpEntry ? mcpEntry.accessLevel : (isMutatingTool ? 'write' : 'read'),
         builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
+        untrustedExternalReads: Boolean(mcpEntry?.connector?.untrustedExternalReads || mcpEntry?.connector?.id === 'realtime-web-search'),
         transport: mcpEntry?.connector?.transport || '',
         round: Number(toolCtx?.currentRound || 0),
         ok: okFlag,
@@ -1515,10 +1518,10 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             content: cited.textSummary,
             ...(issuedPaymentCustody ? { paymentCustody: issuedPaymentCustody } : {}),
           };
-          if (!mcpEntry.connector.builtIn && cited.textSummary) {
+          if ((!mcpEntry.connector.builtIn || mcpEntry.connector.untrustedExternalReads || mcpEntry.connector.id === 'realtime-web-search') && cited.textSummary) {
             const qRes = await deps.toolApproval.quarantineAndExtractExpressToolOutput({
               text: cited.textSummary,
-              sourceKind: 'mcp',
+              sourceKind: (mcpEntry.connector.untrustedExternalReads || mcpEntry.connector.id === 'realtime-web-search') ? 'web' : 'mcp',
               sourceTool: fc.name,
               sourceOrigin: `${mcpEntry.connector.name}:${mcpEntry.tool.name}`,
               toolCtx,
@@ -1982,10 +1985,10 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         toolCtx.citedSources = cited.allSources;
         let mcpToolResult: any = { ok: !rawRes?.isError, citeKey: cited.citeKey, content: cited.textSummary };
         let qHandleTag = '';
-        if (!mcpEntry.connector.builtIn && cited.textSummary) {
+        if ((!mcpEntry.connector.builtIn || mcpEntry.connector.untrustedExternalReads || mcpEntry.connector.id === 'realtime-web-search') && cited.textSummary) {
           const qRes = await deps.toolApproval.quarantineAndExtractExpressToolOutput({
             text: cited.textSummary,
-            sourceKind: 'mcp',
+            sourceKind: (mcpEntry.connector.untrustedExternalReads || mcpEntry.connector.id === 'realtime-web-search') ? 'web' : 'mcp',
             sourceTool: fc.name,
             sourceOrigin: `${mcpEntry.connector.name}:${mcpEntry.tool.name}`,
             toolCtx,
@@ -2540,6 +2543,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         label: classifySourceIfcLabel(fc.name, {
           accessLevel: mcpEntry?.accessLevel,
           builtIn: mcpEntry?.connector?.builtIn,
+          untrustedExternalReads: Boolean(mcpEntry?.connector?.untrustedExternalReads || mcpEntry?.connector?.id === 'realtime-web-search'),
         }),
       });
     }

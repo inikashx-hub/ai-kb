@@ -551,7 +551,8 @@ export function classifyRacToolNode(toolNameRaw = '', opts = {}) {
         const inferredConn = cleanStr(opts.connectorId || parts[1] || 'mcp_unknown', 80) || 'mcp_unknown';
         const inferredRaw = cleanStr(opts.rawToolName || parts.slice(2).join('__') || toolName, 120);
         const isWrite = explicitAccess === 'write' || (explicitAccess !== 'read' && WRITE_LIKE_NAME_RE.test(inferredRaw));
-        if (isBuiltInConn) {
+        const isUntrustedExternal = inferredConn === 'realtime-web-search' || opts.untrustedExternalReads === true;
+        if (isBuiltInConn && !isUntrustedExternal) {
             return {
                 toolName,
                 rawToolName: inferredRaw,
@@ -573,7 +574,7 @@ export function classifyRacToolNode(toolNameRaw = '', opts = {}) {
             privilegeTier: isWrite ? RAC_PRIVILEGE_TIERS.EXTERNAL_MUTATE : RAC_PRIVILEGE_TIERS.EXTERNAL_READ,
             privilegeLabel: PRIVILEGE_TIER_LABELS[isWrite ? 3 : 1],
             trustZone: 'external_untrusted',
-            originKind: opts.originKind || 'external_mcp',
+            originKind: opts.originKind || (isUntrustedExternal ? 'web_content' : 'external_mcp'),
             inheritableByDefault: isWrite ? false : opts.inheritable !== false,
             isPureIntrospection: false,
         };
@@ -629,6 +630,7 @@ export function evaluateRacStepAuthorization(rawState, req) {
         connectorId: req?.connectorId,
         accessLevel: req?.accessLevel,
         builtIn: req?.builtIn,
+        untrustedExternalReads: req?.untrustedExternalReads,
         transport: req?.transport,
         originKind: req?.originKind,
         inheritable: req?.inheritable,
@@ -842,6 +844,7 @@ export function commitRacStepOutcome(rawState, commitReq) {
         connectorId: commitReq?.connectorId,
         accessLevel: commitReq?.accessLevel,
         builtIn: commitReq?.builtIn,
+        untrustedExternalReads: commitReq?.untrustedExternalReads,
         transport: commitReq?.transport,
         originKind: commitReq?.originKind,
         inheritable: commitReq?.inheritable,

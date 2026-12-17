@@ -559,8 +559,8 @@ test("server-mcp Division 4: persists routingConfig, computes ecosystem report, 
   assert.equal(reg2.getRoutingConfig().topK, 3);
 
   const eco = reg2.getEcosystemReport({ query: "Schedule daily study routine", role: "coordinator" });
-  assert.equal(eco.topology.totalConnectors, 1);
-  assert.equal(eco.topology.totalTools, 7);
+  assert.equal(eco.topology.totalConnectors, 2);
+  assert.equal(eco.topology.totalTools, 11);
   assert.equal(eco.routingPreview.selectedTools.length, 3);
 });
 
@@ -969,5 +969,316 @@ rl.on("line", (line) => {
   assert.equal(ecoReport.transitionGraph[0].nextTool, "mcp__pool-stdio__quant_flashcards");
   reg2.close();
 });
+
+test("server-mcp & server-web-search-mcp: built-in registration, role enablement, non-deletability, Gemini->SERP fallback, Shadow API passage reading, and SSRF protection", async (t) => {
+  const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  // Local test HTTP server for passage extraction + Shadow API route replay
+  const site = http.createServer((req, res) => {
+    if (req.url === "/article") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end("<html><head><title>Research Digest 2026</title></head><body><main><h1>MCP Benchmarks</h1><p>Intro noise paragraph.</p><p>Anchor marker latency is 12ms using shadow route replay.</p></main></body></html>");
+      return;
+    }
+    if (req.url === "/api/digest.json") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ title: "Shadow Digest", items: [{ topic: "MCP", latencyMs: 8 }] }));
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+  await new Promise(resolve => site.listen(0, "127.0.0.1", resolve));
+  t.after(() => site.close());
+  const port = site.address().port;
+
+  let geminiCalls = 0;
+  let serpCalls = 0;
+  let geminiShouldFail = false;
+
+  const execStrict = createRealtimeWebSearchExecutor({
+    getGeminiApiKeys: () => ["AIzaFakeKey0001"],
+    getServerAiClient: async () => ({
+      interactions: {
+        create: async req => {
+          geminiCalls += 1;
+          assert.equal(req.model, "gemini-4-hydrogen");
+          assert.equal(req.store, false);
+          assert.deepEqual(req.tools, [{ type: "google_search" }]);
+          if (geminiShouldFail) {
+            throw new Error("Simulated Gemini 429 quota");
+          }
+          if (String(req.input || "").includes("Fact-check")) {
+            return {
+              outputs: [
+                {
+                  type: "google_search_result",
+                  result: [{ title: "Official Spec", url: "https://modelcontextprotocol.io/spec", snippet: "Ships in 2026." }],
+                },
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    verdicts: [{ claim: "MCP ships in 2026", verdict: "supported", confidence: 0.95, rationale: "Confirmed by Official Spec.", sourceIndices: [1] }],
+                  }),
+                },
+              ],
+            };
+          }
+          return {
+            outputs: [
+              {
+                type: "google_search_result",
+                result: [{ title: "Live Hit", url: "https://arxiv.org/abs/2601.00001", snippet: "Groundbreaking MCP search" }],
+              },
+              { type: "text", text: "Live grounded answer citing arXiv." },
+            ],
+          };
+        },
+      },
+    }),
+    env: { TAVILY_API_KEY: "tvly-secret-test-key" },
+    fetchImpl: async (url) => {
+      serpCalls += 1;
+      assert.match(String(url), /api\.tavily\.com/);
+      return new Response(
+        JSON.stringify({
+          answer: "Tavily fallback summary",
+          results: [{ title: "Fallback Hit", url: "https://example.org/fallback", content: "Fallback snippet" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    },
+    allowLoopbackForTest: false,
+    workspaceId: "ws-search-test",
+  });
+
+  // Strict SSRF check rejects loopback passage URL when allowLoopbackForTest is false
+  const blockedPassage = await execStrict.executeTool("web_read_passage", { url: `http://127.0.0.1:${port}/article` });
+  assert.equal(blockedPassage.isError, true);
+
+  // Separate executor with allowLoopbackForTest=true + custom shadowRouteGraph tests live local passage & Shadow API
+  const mockGraph = {
+    getStats: () => ({ totalRoutes: 1 }),
+    recordHit: () => {},
+    recordDrift: () => {},
+    matchRoute: pageUrl => {
+      if (String(pageUrl).includes("/shadow-page")) {
+        return {
+          routeId: "sr-1",
+          endpointUrl: `http://127.0.0.1:${port}/api/digest.json`,
+          method: "GET",
+          safeHeaders: {},
+          score: 96,
+        };
+      }
+      return null;
+    },
+  };
+  const execLoopback = createRealtimeWebSearchExecutor({
+    allowLoopbackForTest: true,
+    shadowRouteGraph: mockGraph,
+    env: { TAVILY_API_KEY: "tvly-secret-test-key" },
+    workspaceId: "ws-search-test",
+  });
+
+  const reg1 = createMcpRegistry({
+    rootDir: tmpDir,
+    persistRelPath: ".data/mcp.json",
+    webSearchExecutor: execStrict,
+  });
+
+  const list = reg1.listPublic();
+  const wsConn = list.find(c => c.id === "realtime-web-search");
+  assert.ok(wsConn);
+  assert.equal(wsConn.builtIn, true);
+  assert.equal(wsConn.untrustedExternalReads, true);
+  assert.equal(wsConn.writePolicy, "deny");
+  assert.deepEqual(wsConn.enabledRoles.sort(), ["coordinator", "worker"]);
+  assert.equal(wsConn.tools.length, 4);
+
+  // Non-deletable built-in and reserved ID
+  assert.throws(() => reg1.removeConnector("realtime-web-search"), /cannot be deleted/i);
+  await assert.rejects(
+    () => reg1.upsertConnector({ id: "realtime-web-search", name: "Fake Web Search", transport: "streamable_http", endpoint: "https://evil.example.com" }),
+    /reserved/i
+  );
+
+  // Role enablement for coordinator and worker out of the box
+  const { buildMcpGeminiToolDeclarations } = await import("../web/lib/mcp-core.mjs");
+  const coordList = reg1.listEnabledForRole("coordinator");
+  const workerList = reg1.listEnabledForRole("worker");
+  assert.equal(coordList.some(c => c.id === "realtime-web-search"), true);
+  assert.equal(workerList.some(c => c.id === "realtime-web-search"), true);
+  const coordDecls = buildMcpGeminiToolDeclarations(coordList, "coordinator", 32);
+  const workerDecls = buildMcpGeminiToolDeclarations(workerList, "worker", 32);
+  assert.equal(coordDecls.declarations.some(d => d.name === "mcp__realtime-web-search__web_search_realtime"), true);
+  assert.equal(workerDecls.declarations.some(d => d.name === "mcp__realtime-web-search__web_verify_claims"), true);
+
+  // Gemini Search Grounding execution
+  const sRes = await reg1.executeTool("realtime-web-search", "web_search_realtime", { query: "arXiv MCP 2026" });
+  assert.equal(geminiCalls, 1);
+  assert.equal(serpCalls, 0);
+  assert.equal(sRes.structuredContent.backend, "gemini_grounding");
+  assert.match(sRes.content[0].text, /\[W1\]/);
+
+  // Automatic fallback to Tavily when Gemini fails
+  geminiShouldFail = true;
+  const fRes = await reg1.executeTool("realtime-web-search", "web_search_realtime", { query: "fallback query" });
+  assert.equal(serpCalls, 1);
+  assert.equal(fRes.structuredContent.backend, "tavily");
+  geminiShouldFail = false;
+
+  // Claim verification
+  const vRes = await reg1.executeTool("realtime-web-search", "web_verify_claims", { claims: ["MCP ships in 2026"] });
+  assert.equal(vRes.structuredContent.verdicts[0].verdict, "supported");
+
+  // Status resource exposes readiness booleans only and never leaks API keys
+  const statusRes = await reg1.readResource("realtime-web-search", "websearch://status");
+  const statusText = statusRes.contents[0].text;
+  const statusJson = JSON.parse(statusText);
+  assert.equal(statusJson.backends.geminiGrounding, true);
+  assert.equal(statusJson.backends.tavilyFallback, true);
+  assert.equal(statusText.includes("AIzaFakeKey0001"), false);
+  assert.equal(statusText.includes("tvly-secret-test-key"), false);
+
+  // Toggle persistence across reload
+  reg1.toggleConnector("realtime-web-search", { enabledRoles: ["coordinator"], enabled: true });
+  reg1.close();
+
+  const reg2 = createMcpRegistry({ rootDir: tmpDir, persistRelPath: ".data/mcp.json" });
+  t.after(() => reg2.close());
+  const reloadedWs = reg2.listPublic().find(c => c.id === "realtime-web-search");
+  assert.deepEqual(reloadedWs.enabledRoles, ["coordinator"]);
+
+  // Passage extraction + anchor slicing & Shadow API replay
+  const htmlPassage = await execLoopback.executeTool("web_read_passage", {
+    url: `http://127.0.0.1:${port}/article`,
+    focusQuery: "shadow route replay latency",
+    maxChars: 800,
+  });
+  assert.equal(htmlPassage.structuredContent.viaShadowApi, false);
+  assert.match(htmlPassage.structuredContent.passageText, /12ms using shadow route replay/);
+
+  const shadowPassage = await execLoopback.executeTool("web_read_passage", {
+    url: `http://127.0.0.1:${port}/shadow-page`,
+    maxChars: 1200,
+  });
+  assert.equal(shadowPassage.structuredContent.viaShadowApi, true);
+  assert.equal(shadowPassage.structuredContent.mode, "shadow_api");
+
+  const watchRes = await execLoopback.executeTool("web_watch_delta", {
+    target: `http://127.0.0.1:${port}/article`,
+    sinceIso: "2026-12-10T00:00:00Z",
+  });
+  assert.equal(watchRes.structuredContent.isUrl, true);
+  assert.ok(String(watchRes.structuredContent.fingerprint || "").startsWith("fp-"));
+});
+
+test("Express route /api/mcp/web-search: enforces auth and handles Streamable HTTP JSON-RPC 2.0 handshake, tools/list, resources/read, and tools/call", async (t) => {
+  const expressMod = await import("express");
+  const express = expressMod.default;
+  const { registerMcpRoutes } = await import("../dist/server/routes/mcp.js");
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const reg = createMcpRegistry({ rootDir: tmpDir, persistRelPath: ".data/mcp.json" });
+  t.after(() => reg.close());
+
+  const app = express();
+  app.use(express.json());
+  registerMcpRoutes(app, {
+    resolveExpressTenantAuth: async req => {
+      if (req.headers.authorization !== "Bearer test-token") {
+        return { ok: false, status: 401, error: "Unauthorized" };
+      }
+      return { ok: true, workspaceId: "default", userId: "u-1", role: "admin" };
+    },
+    verifyExpressSameOrigin: () => ({ ok: true }),
+    getMcpRegistryForWorkspaceAsync: async () => reg,
+    mcpRegistry: reg,
+  });
+
+  const srv = http.createServer(app);
+  await new Promise(resolve => srv.listen(0, "127.0.0.1", resolve));
+  t.after(() => srv.close());
+  const baseUrl = `http://127.0.0.1:${srv.address().port}/api/mcp/web-search`;
+
+  // 1. Rejects unauthenticated callers
+  const unauthResp = await fetch(baseUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+  assert.equal(unauthResp.status, 401);
+
+  const authHeaders = {
+    "Content-Type": "application/json",
+    Authorization: "Bearer test-token",
+  };
+
+  // 2. initialize negotiates 2026-07-28 and returns Mcp-Session-Id
+  const initResp = await fetch(baseUrl, {
+    method: "POST",
+    headers: authHeaders,
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2026-07-28" } }),
+  });
+  assert.equal(initResp.status, 200);
+  const sid = initResp.headers.get("mcp-session-id");
+  assert.ok(sid && sid.startsWith("ws_"));
+  assert.equal(initResp.headers.get("mcp-protocol-version"), "2026-07-28");
+  const initJson = await initResp.json();
+  assert.equal(initJson.result.serverInfo.name, "realtime-web-search");
+
+  // 3. tools/list returns the 4 tools
+  const listResp = await fetch(baseUrl, {
+    method: "POST",
+    headers: { ...authHeaders, "Mcp-Session-Id": sid },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+  });
+  const listJson = await listResp.json();
+  assert.equal(listJson.result.tools.length, 4);
+
+  // 4. resources/read returns websearch://status
+  const resResp = await fetch(baseUrl, {
+    method: "POST",
+    headers: { ...authHeaders, "Mcp-Session-Id": sid },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "resources/read", params: { uri: "websearch://status" } }),
+  });
+  const resJson = await resResp.json();
+  assert.match(resJson.result.contents[0].text, /"connectorId": "realtime-web-search"/);
+
+  // 5. tools/call enforces SSRF protection cleanly
+  const callResp = await fetch(baseUrl, {
+    method: "POST",
+    headers: { ...authHeaders, "Mcp-Session-Id": sid },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "web_read_passage", arguments: { url: "http://127.0.0.1/secret" } },
+    }),
+  });
+  const callJson = await callResp.json();
+  assert.equal(callJson.result.isError, true);
+
+  // 6. Toggling connector off blocks subsequent tools/call with -32002
+  reg.toggleConnector("realtime-web-search", { enabled: false });
+  const pausedResp = await fetch(baseUrl, {
+    method: "POST",
+    headers: { ...authHeaders, "Mcp-Session-Id": sid },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: { name: "web_search_realtime", arguments: { query: "test" } },
+    }),
+  });
+  assert.equal(pausedResp.status, 403);
+  const pausedJson = await pausedResp.json();
+  assert.equal(pausedJson.error.code, -32002);
+});
+
 
 

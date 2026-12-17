@@ -180,21 +180,21 @@ export declare function buildSandboxedArtifactSrcdoc(rawHtml: string, { title, b
     initialState?: any;
 }): string;
 export declare function validateArtifactBridgeMessage(data: any, expectedNonce?: string): {
-    payload?: undefined;
+    action?: undefined;
     ok: boolean;
     error: string;
-    action?: undefined;
+    payload?: undefined;
 } | {
     error?: undefined;
     ok: boolean;
     action: string;
     payload: {
-        message?: undefined;
-        state?: undefined;
         height: number;
         tag?: undefined;
         note?: undefined;
         question?: undefined;
+        state?: undefined;
+        message?: undefined;
         line?: undefined;
     };
 } | {
@@ -202,12 +202,12 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
     ok: boolean;
     action: string;
     payload: {
-        message?: undefined;
-        state?: undefined;
         height?: undefined;
         tag: string;
         note?: undefined;
         question?: undefined;
+        state?: undefined;
+        message?: undefined;
         line?: undefined;
     };
 } | {
@@ -215,12 +215,12 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
     ok: boolean;
     action: string;
     payload: {
-        message?: undefined;
-        state?: undefined;
         height?: undefined;
         tag?: undefined;
         note: string;
         question?: undefined;
+        state?: undefined;
+        message?: undefined;
         line?: undefined;
     };
 } | {
@@ -228,12 +228,12 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
     ok: boolean;
     action: string;
     payload: {
-        message?: undefined;
-        state?: undefined;
         height?: undefined;
         tag?: undefined;
         note?: undefined;
         question: string;
+        state?: undefined;
+        message?: undefined;
         line?: undefined;
     };
 } | {
@@ -241,12 +241,12 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
     ok: boolean;
     action: string;
     payload: {
-        message?: undefined;
         height?: undefined;
         tag?: undefined;
         note?: undefined;
         question?: undefined;
         state: any;
+        message?: undefined;
         line?: undefined;
     };
 } | {
@@ -254,11 +254,11 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
     ok: boolean;
     action: string;
     payload: {
-        state?: undefined;
         height?: undefined;
         tag?: undefined;
         note?: undefined;
         question?: undefined;
+        state?: undefined;
         message: string;
         line: number;
     };

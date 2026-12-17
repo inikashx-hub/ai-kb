@@ -12,6 +12,7 @@ import {
 import { executeServerKbTool } from '../../../server-kb-tools.mjs';
 import { createBackgroundJobStore } from '../../../server-jobs.mjs';
 import { createMcpRegistry } from '../../../server-mcp.mjs';
+import { createRealtimeWebSearchExecutor } from '../../../server-web-search-mcp.mjs';
 import { createLocalEdgeRouter } from '../../../server-edge.mjs';
 import { configureOAuthStateStore } from '../../../server-oauth-mcp.mjs';
 import { createCodingSessionManager } from '../../../server-coding.mjs';
@@ -526,6 +527,15 @@ export function createWorkspaceRuntime(deps: {
       ? ':memory:'
       : path.join(DEPLOY_PATHS.dataDir || path.join(ROOT_REAL, '.data'), 'tenants', `${cleanWs}.sqlite`);
     const relJson = path.relative(ROOT_REAL, path.join(wsDir, 'mcp-connectors.json'));
+    const webSearchExecutor = createRealtimeWebSearchExecutor({
+      getGeminiApiKeys: () => aiRuntime.getGeminiApiKeys(),
+      getOrderedKeyEntries: (keys: string[], offset = 0, tracker: any = null) =>
+        aiRuntime.getOrderedKeyEntries(keys, offset, tracker || getCooldownTrackerForWorkspace(cleanWs)),
+      getServerAiClient: (opts: any) => aiRuntime.getServerAiClient(opts),
+      getCooldownTracker: () => getCooldownTrackerForWorkspace(cleanWs),
+      env: process.env,
+      workspaceId: cleanWs,
+    });
     return createMcpRegistry({
       rootDir: ROOT_REAL,
       persistRelPath: relJson,
@@ -540,6 +550,7 @@ export function createWorkspaceRuntime(deps: {
       remoteRpcFn,
       sandboxAdapter: microVmWorkerAdapter?.isAvailable?.() ? microVmWorkerAdapter : null,
       sandboxRuntime: serverSandbox,
+      webSearchExecutor,
     });
   }
 

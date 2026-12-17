@@ -223,6 +223,7 @@ export declare function normalizeMcpConnectorPublic(raw?: any, allConnectors?: a
     args: any;
     enabled: boolean;
     builtIn: boolean;
+    untrustedExternalReads?: boolean;
     enabledRoles: any;
     writePolicy: string;
     hasAuth: boolean;

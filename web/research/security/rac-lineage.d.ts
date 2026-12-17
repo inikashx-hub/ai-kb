@@ -117,6 +117,7 @@ export interface RacEvalRequest {
     connectorId?: string;
     accessLevel?: string;
     builtIn?: boolean;
+    untrustedExternalReads?: boolean;
     transport?: string;
     sessionId?: string;
     runId?: string;
@@ -156,6 +157,7 @@ export interface RacCommitRequest {
     connectorId?: string;
     accessLevel?: string;
     builtIn?: boolean;
+    untrustedExternalReads?: boolean;
     transport?: string;
     round?: number;
     ok?: boolean;
@@ -206,6 +208,7 @@ export declare function classifyRacToolNode(toolNameRaw?: string, opts?: {
     connectorId?: string;
     accessLevel?: string;
     builtIn?: boolean;
+    untrustedExternalReads?: boolean;
     transport?: string;
     originKind?: RacOriginKind;
     inheritable?: boolean;

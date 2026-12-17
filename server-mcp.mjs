@@ -67,6 +67,13 @@ import {
 } from "./server-oauth-mcp.mjs";
 import { convertQuestionPlaceholdersToDollar } from "./server-postgres.mjs";
 import { resolveSandboxIsolationPolicy } from "./server-sandbox.mjs";
+import {
+  BUILTIN_WEB_SEARCH_CONNECTOR_ID,
+  BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
+  REALTIME_WEB_SEARCH_RESOURCES,
+  REALTIME_WEB_SEARCH_TOOLS,
+} from "./web/lib/web-search-mcp-core.mjs";
+import { createRealtimeWebSearchExecutor } from "./server-web-search-mcp.mjs";
 
 export { validateStdioCommand };
 
@@ -690,6 +697,7 @@ export function createMcpRegistry({
   sandboxAdapter = null,
   sandboxRuntime = null,
   allowUnisolatedStdio = undefined,
+  webSearchExecutor = null,
 } = {}) {
   const realRoot = fs.realpathSync(rootDir);
   const persistFile = path.resolve(realRoot, persistRelPath);
@@ -756,6 +764,13 @@ export function createMcpRegistry({
   let activeSandboxRuntime = sandboxRuntime || null;
   const stdioIsolationPolicy = resolveSandboxIsolationPolicy({ allowUnisolatedDev: allowUnisolatedStdio });
   const activeRemoteRpcFn = typeof remoteRpcFn === "function" ? remoteRpcFn : null;
+  let activeWebSearchExecutor = webSearchExecutor || null;
+  const getWebSearchExecutor = () => {
+    if (!activeWebSearchExecutor) {
+      activeWebSearchExecutor = createRealtimeWebSearchExecutor({ workspaceId: cleanWs });
+    }
+    return activeWebSearchExecutor;
+  };
 
   let pgWriteQueue = Promise.resolve();
   const enqueuePgWrite = fn => {
@@ -888,6 +903,28 @@ export function createMcpRegistry({
     resources: BUILTIN_RESOURCES,
   });
 
+  const buildDefaultWebSearchBuiltin = () => ({
+    id: BUILTIN_WEB_SEARCH_CONNECTOR_ID,
+    name: BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
+    transport: "builtin",
+    builtIn: true,
+    untrustedExternalReads: true,
+    enabled: true,
+    enabledRoles: ["coordinator", "worker"],
+    writePolicy: "deny",
+    status: "connected",
+    lastError: "",
+    lastSyncedAt: new Date().toISOString(),
+    attestedDigest: computeMcpManifestDigest(REALTIME_WEB_SEARCH_TOOLS, REALTIME_WEB_SEARCH_RESOURCES),
+    driftDetected: false,
+    trustedTools: [],
+    faultInjection: normalizeFaultInjectionConfig({ mode: "none" }),
+    interfaceDesign: normalizeInterfaceDesignConfig({ interfaceProfile: "compact_4tool", augmentDescriptions: false }),
+    protocolProfile: normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true }),
+    tools: REALTIME_WEB_SEARCH_TOOLS,
+    resources: REALTIME_WEB_SEARCH_RESOURCES,
+  });
+
   const extractConnectorSecrets = conn => {
     if (!conn || typeof conn !== "object") {
       return { authToken: "", refreshToken: "", oauthClientSecret: "", headers: {}, envVars: {} };
@@ -988,8 +1025,9 @@ export function createMcpRegistry({
 
   const buildPersistSnapshot = () => {
     const builtin = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
+    const webSearchBuiltin = connectors.get(BUILTIN_WEB_SEARCH_CONNECTOR_ID);
     const custom = Array.from(connectors.values())
-      .filter(c => c.id !== BUILTIN_STUDY_CONNECTOR_ID)
+      .filter(c => c.id !== BUILTIN_STUDY_CONNECTOR_ID && c.id !== BUILTIN_WEB_SEARCH_CONNECTOR_ID)
       .map(stripSecretsForStorage);
     return {
       updatedAt: new Date().toISOString(),
@@ -1003,6 +1041,15 @@ export function createMcpRegistry({
             interfaceDesign: normalizeInterfaceDesignConfig(builtin.interfaceDesign),
           }
         : null,
+      webSearchBuiltin: webSearchBuiltin
+        ? {
+            enabled: webSearchBuiltin.enabled,
+            enabledRoles: webSearchBuiltin.enabledRoles,
+            writePolicy: "deny",
+            faultInjection: normalizeFaultInjectionConfig(webSearchBuiltin.faultInjection),
+            interfaceDesign: normalizeInterfaceDesignConfig(webSearchBuiltin.interfaceDesign),
+          }
+        : null,
       connectors: custom,
       evalHistory: evalHistory.slice(0, 25),
     };
@@ -1011,6 +1058,11 @@ export function createMcpRegistry({
   const syncSnapshotToPgNow = async snap => {
     if (!hasPg) return;
     const nowMs = Date.now();
+    const builtinOverrides = snap.builtin
+      ? { ...snap.builtin, ...(snap.webSearchBuiltin ? { webSearch: snap.webSearchBuiltin } : {}) }
+      : snap.webSearchBuiltin
+        ? { webSearch: snap.webSearchBuiltin }
+        : {};
     await pgExec(
       `INSERT INTO mcp_registry_state (workspace_id, routing_config_json, builtin_overrides_json, eval_history_json, updated_at_ms)
        VALUES (?, ?, ?, ?, ?)
@@ -1022,7 +1074,7 @@ export function createMcpRegistry({
       [
         cleanWs,
         JSON.stringify(snap.routingConfig || {}),
-        JSON.stringify(snap.builtin || {}),
+        JSON.stringify(builtinOverrides),
         JSON.stringify(snap.evalHistory || []),
         nowMs,
       ]
@@ -1080,6 +1132,7 @@ export function createMcpRegistry({
             updatedAt: snap.updatedAt,
             routingConfig: snap.routingConfig,
             builtin: snap.builtin,
+            webSearchBuiltin: snap.webSearchBuiltin,
             connectors: snap.connectors,
           },
           null,
@@ -1106,6 +1159,7 @@ export function createMcpRegistry({
             updatedAt: snap.updatedAt,
             routingConfig: snap.routingConfig,
             builtin: snap.builtin,
+            webSearchBuiltin: snap.webSearchBuiltin,
             connectors: snap.connectors,
           },
           null,
@@ -1209,7 +1263,7 @@ export function createMcpRegistry({
   };
 
   const hydrateConnectorRecord = (raw, secretsEncOverride = "") => {
-    if (!raw || !raw.id || raw.id === BUILTIN_STUDY_CONNECTOR_ID) return null;
+    if (!raw || !raw.id || raw.id === BUILTIN_STUDY_CONNECTOR_ID || raw.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID) return null;
     const hydrated = { ...raw };
     hydrated.faultInjection = normalizeFaultInjectionConfig(hydrated.faultInjection);
     hydrated.interfaceDesign = normalizeInterfaceDesignConfig(hydrated.interfaceDesign);
@@ -1243,6 +1297,7 @@ export function createMcpRegistry({
 
   const loadFromDisk = () => {
     connectors.set(BUILTIN_STUDY_CONNECTOR_ID, buildDefaultBuiltin());
+    connectors.set(BUILTIN_WEB_SEARCH_CONNECTOR_ID, buildDefaultWebSearchBuiltin());
     if (hasPg || !fs.existsSync(persistFile)) return;
     let migratedPlaintext = false;
     try {
@@ -1262,6 +1317,17 @@ export function createMcpRegistry({
         }
         if (saved.builtin.interfaceDesign) {
           cur.interfaceDesign = normalizeInterfaceDesignConfig(saved.builtin.interfaceDesign);
+        }
+      }
+      if (saved?.webSearchBuiltin && typeof saved.webSearchBuiltin === "object") {
+        const curWs = connectors.get(BUILTIN_WEB_SEARCH_CONNECTOR_ID);
+        if (typeof saved.webSearchBuiltin.enabled === "boolean") curWs.enabled = saved.webSearchBuiltin.enabled;
+        if (Array.isArray(saved.webSearchBuiltin.enabledRoles)) curWs.enabledRoles = saved.webSearchBuiltin.enabledRoles;
+        if (saved.webSearchBuiltin.faultInjection) {
+          curWs.faultInjection = normalizeFaultInjectionConfig(saved.webSearchBuiltin.faultInjection);
+        }
+        if (saved.webSearchBuiltin.interfaceDesign) {
+          curWs.interfaceDesign = normalizeInterfaceDesignConfig(saved.webSearchBuiltin.interfaceDesign);
         }
       }
       for (const raw of Array.isArray(saved?.connectors) ? saved.connectors : []) {
@@ -1310,6 +1376,7 @@ export function createMcpRegistry({
       ]);
 
       const builtin = buildDefaultBuiltin();
+      const webSearchBuiltin = buildDefaultWebSearchBuiltin();
       const st = stateRows[0];
       if (st) {
         try {
@@ -1331,6 +1398,17 @@ export function createMcpRegistry({
             }
             if (parsedBuiltin.interfaceDesign) {
               builtin.interfaceDesign = normalizeInterfaceDesignConfig(parsedBuiltin.interfaceDesign);
+            }
+            if (parsedBuiltin.webSearch && typeof parsedBuiltin.webSearch === "object") {
+              const wsOv = parsedBuiltin.webSearch;
+              if (typeof wsOv.enabled === "boolean") webSearchBuiltin.enabled = wsOv.enabled;
+              if (Array.isArray(wsOv.enabledRoles)) webSearchBuiltin.enabledRoles = wsOv.enabledRoles;
+              if (wsOv.faultInjection) {
+                webSearchBuiltin.faultInjection = normalizeFaultInjectionConfig(wsOv.faultInjection);
+              }
+              if (wsOv.interfaceDesign) {
+                webSearchBuiltin.interfaceDesign = normalizeInterfaceDesignConfig(wsOv.interfaceDesign);
+              }
             }
           }
         } catch {}
@@ -1357,6 +1435,7 @@ export function createMcpRegistry({
 
       connectors.clear();
       connectors.set(BUILTIN_STUDY_CONNECTOR_ID, builtin);
+      connectors.set(BUILTIN_WEB_SEARCH_CONNECTOR_ID, webSearchBuiltin);
       for (const c of nextCustom) {
         connectors.set(c.id, c);
       }
@@ -1874,10 +1953,18 @@ export function createMcpRegistry({
   const discoverConnector = async conn => {
     const nowIso = new Date().toISOString();
     if (conn.transport === "builtin") {
-      conn.tools = BUILTIN_TOOLS;
-      conn.resources = BUILTIN_RESOURCES;
-      conn.protocolProfile = normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true, nowIso });
-      conn.attestedDigest = computeMcpManifestDigest(BUILTIN_TOOLS, BUILTIN_RESOURCES);
+      if (conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID) {
+        conn.tools = REALTIME_WEB_SEARCH_TOOLS;
+        conn.resources = REALTIME_WEB_SEARCH_RESOURCES;
+        conn.untrustedExternalReads = true;
+        conn.protocolProfile = normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true, nowIso });
+        conn.attestedDigest = computeMcpManifestDigest(REALTIME_WEB_SEARCH_TOOLS, REALTIME_WEB_SEARCH_RESOURCES);
+      } else {
+        conn.tools = BUILTIN_TOOLS;
+        conn.resources = BUILTIN_RESOURCES;
+        conn.protocolProfile = normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true, nowIso });
+        conn.attestedDigest = computeMcpManifestDigest(BUILTIN_TOOLS, BUILTIN_RESOURCES);
+      }
       conn.driftDetected = false;
       conn.status = "connected";
       conn.lastError = "";
@@ -2020,6 +2107,9 @@ export function createMcpRegistry({
     const id = sanitizeMcpServerId(raw.id, name);
     if (id === BUILTIN_STUDY_CONNECTOR_ID) {
       throw new Error(`ID "${BUILTIN_STUDY_CONNECTOR_ID}" is reserved for Study Actions MCP.`);
+    }
+    if (id === BUILTIN_WEB_SEARCH_CONNECTOR_ID) {
+      throw new Error(`ID "${BUILTIN_WEB_SEARCH_CONNECTOR_ID}" is reserved for ${BUILTIN_WEB_SEARCH_CONNECTOR_NAME}.`);
     }
 
     let endpoint = "";
@@ -2325,6 +2415,9 @@ export function createMcpRegistry({
     if (cleanId === BUILTIN_STUDY_CONNECTOR_ID) {
       throw new Error("Built-in Study Actions MCP cannot be deleted (toggle it off instead).");
     }
+    if (cleanId === BUILTIN_WEB_SEARCH_CONNECTOR_ID) {
+      throw new Error(`Built-in ${BUILTIN_WEB_SEARCH_CONNECTOR_NAME} cannot be deleted (toggle it off instead).`);
+    }
     closeStdioEntry(cleanId, "connector deleted");
     httpSessionPool.delete(cleanId);
     for (const [k, v] of toolVectorsCache.entries()) {
@@ -2438,6 +2531,9 @@ export function createMcpRegistry({
 
   const invokeConnectorRaw = async (conn, rawToolName, args = {}, execOpts = {}) => {
     if (conn.transport === "builtin") {
+      if (conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID) {
+        return await getWebSearchExecutor().executeTool(rawToolName, args, execOpts);
+      }
       return executeBuiltinStudyTool(realRoot, rawToolName, args, activeDuetHooks);
     }
 
@@ -2571,6 +2667,7 @@ export function createMcpRegistry({
       connectorId: conn.id,
       accessLevel,
       builtIn: Boolean(conn.builtIn || conn.transport === "builtin"),
+      untrustedExternalReads: Boolean(conn.untrustedExternalReads || conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID),
       transport: conn.transport,
       sessionId: String(execOpts?.sessionId || ""),
       runId: String(execOpts?.runId || ""),
@@ -2593,6 +2690,7 @@ export function createMcpRegistry({
           connectorId: conn.id,
           accessLevel,
           builtIn: Boolean(conn.builtIn || conn.transport === "builtin"),
+          untrustedExternalReads: Boolean(conn.untrustedExternalReads || conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID),
           transport: conn.transport,
           round: Number(execOpts?.round || 0),
           ok: false,
@@ -2629,6 +2727,7 @@ export function createMcpRegistry({
         connectorId: conn.id,
         accessLevel,
         builtIn: Boolean(conn.builtIn || conn.transport === "builtin"),
+        untrustedExternalReads: Boolean(conn.untrustedExternalReads || conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID),
         transport: conn.transport,
         round: Number(execOpts?.round || 0),
         ok: okFlag,
@@ -2734,6 +2833,9 @@ export function createMcpRegistry({
     if (!cleanUri) throw new Error("Resource URI is required.");
 
     if (conn.transport === "builtin") {
+      if (conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID) {
+        return getWebSearchExecutor().readResource(cleanUri);
+      }
       return readBuiltinStudyResource(realRoot, cleanUri);
     }
 

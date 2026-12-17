@@ -83,7 +83,8 @@ export declare function buildQuarantinedExtractionRequest({ rawText, sourceKind,
     prompt: string;
     comaBudget: {
         isolated: boolean;
-        trustedInstructionChars: number;
+        policyFloorProtected: boolean;
+        trustedHeaderChars: number;
         untrustedMaxChars: number;
         untrustedActualChars: number;
         untrustedTruncatedChars: number;
@@ -163,7 +164,8 @@ export declare function buildQuarantinedExtractionRequest({ rawText, sourceKind,
     prompt: string;
     comaBudget: {
         isolated: boolean;
-        trustedInstructionChars: number;
+        policyFloorProtected: boolean;
+        trustedHeaderChars: number;
         untrustedMaxChars: number;
         untrustedActualChars: number;
         untrustedTruncatedChars: number;
@@ -245,7 +247,8 @@ export declare function buildQuarantinedExtractionRequest({ rawText, sourceKind,
     prompt: string;
     comaBudget: {
         isolated: boolean;
-        trustedInstructionChars: number;
+        policyFloorProtected: boolean;
+        trustedHeaderChars: number;
         untrustedMaxChars: number;
         untrustedActualChars: number;
         untrustedTruncatedChars: number;
