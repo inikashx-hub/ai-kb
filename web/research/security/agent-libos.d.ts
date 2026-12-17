@@ -150,7 +150,6 @@ export declare function verifyArtifactProvenanceSync(rawRecord?: any, { actualCo
     expectedStepEvidenceHash?: string;
     claimedTrustRole?: string;
 }): {
-    record?: undefined;
     ok: boolean;
     valid: boolean;
     tampered: boolean;
@@ -159,6 +158,7 @@ export declare function verifyArtifactProvenanceSync(rawRecord?: any, { actualCo
     reason: string;
     effectiveTrustRole?: undefined;
     trustCeiling?: undefined;
+    record?: undefined;
 } | {
     ok: boolean;
     valid: boolean;
@@ -252,8 +252,8 @@ export declare function endorseLibOsArtifact(rawRecord?: any, { endorsementId, e
     error: string;
     provenance?: undefined;
 } | {
-    error?: undefined;
     tampered?: undefined;
+    error?: undefined;
     ok: boolean;
     provenance: {
         version: number;

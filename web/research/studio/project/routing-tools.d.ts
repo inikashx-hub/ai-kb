@@ -9,6 +9,7 @@ export declare function getKbToolDeclarations(): ({
     parameters: {
         type: string;
         properties: {
+            maxChars?: undefined;
             pattern?: undefined;
             urlOrDocId?: undefined;
             query: {
@@ -54,7 +55,6 @@ export declare function getKbToolDeclarations(): ({
             mode?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
-            maxChars?: undefined;
         };
         required: string[];
     };
@@ -64,6 +64,7 @@ export declare function getKbToolDeclarations(): ({
     parameters: {
         type: string;
         properties: {
+            maxChars?: undefined;
             query?: undefined;
             intent?: undefined;
             dateFrom?: undefined;
@@ -100,7 +101,6 @@ export declare function getKbToolDeclarations(): ({
                 type: string;
                 description: string;
             };
-            maxChars?: undefined;
         };
         required: string[];
     };
@@ -108,8 +108,10 @@ export declare function getKbToolDeclarations(): ({
     name: string;
     description: string;
     parameters: {
+        required?: undefined;
         type: string;
         properties: {
+            maxChars?: undefined;
             intent?: undefined;
             outcomeFilter?: undefined;
             dateFrom?: undefined;
@@ -131,9 +133,7 @@ export declare function getKbToolDeclarations(): ({
                 type: string;
                 description: string;
             };
-            maxChars?: undefined;
         };
-        required?: undefined;
     };
 } | {
     name: string;
@@ -176,6 +176,7 @@ export declare function getKbToolDeclarations(): ({
         required?: undefined;
         type: string;
         properties: {
+            maxChars?: undefined;
             query?: undefined;
             intent?: undefined;
             outcomeFilter?: undefined;
@@ -190,7 +191,6 @@ export declare function getKbToolDeclarations(): ({
             mode?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
-            maxChars?: undefined;
             subject: {
                 type: string;
                 description: string;

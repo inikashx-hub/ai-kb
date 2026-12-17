@@ -68,6 +68,81 @@ export declare function assembleTokenBudgetedMessages(rawMessages?: any[], { max
         contextPilotDeduplicatedBlocks: number;
         contextPilotSavedBytes: number;
         contextPilotPrefixHash: string;
+        comaStats?: undefined;
+    };
+    recapStats?: undefined;
+} | {
+    contents: any[];
+    droppedMessages: any[];
+    ropeStore: any;
+    ropeRootHash: string;
+    hashropeStats: {
+        prefixHash: string;
+        subtreeHash: string;
+        parentPrefixHash: string;
+        totalTurns: number;
+        byteLength: number;
+        tokenEst: number;
+        height: number;
+        uniqueNodes: number;
+        uniqueLeaves: number;
+        totalLogicalNodes: number;
+        sharedNodes: number;
+        sharedPrefixTurns: number;
+        dedupedBytes: number;
+        mode: string;
+    };
+    recapGraph: import("./recap-context-graph.js").RecapContextGraph;
+    contextIndex: {
+        version: number;
+        nextCidSeq: number;
+        systemPrefixHash: string;
+        toolPrefixHash: string;
+        messagePrefixHash: string;
+        combinedPrefixHash: string;
+        toolOrder: string[];
+        sourceOrder: string[];
+        blocks: any[];
+        stats: {
+            totalLookups: number;
+            prefixHits: number;
+            prefixMisses: number;
+            deduplicatedBlocks: number;
+            savedBytes: number;
+            sharedPrefixTurns: number;
+            lastRound: number;
+            promptTokensTotal: number;
+            cachedTokensTotal: number;
+            lastCachedTokens: number;
+            lastPromptTokens: number;
+            kvCacheHitRatio: number;
+        };
+    };
+    stats: {
+        inputMessages: number;
+        keptMessages: number;
+        droppedMessages: number;
+        totalTokensEst: number;
+        usedTokensEst: number;
+        maxTokens: number;
+        utilizationPct: number;
+        hasSummaryAnchor: boolean;
+        prefixHash: string;
+        sharedPrefixTurns: number;
+        recapPreservedErrorChains: number;
+        contextPilotDeduplicatedBlocks: number;
+        contextPilotSavedBytes: number;
+        contextPilotPrefixHash: string;
+        comaStats: {
+            isolated: boolean;
+            trustedPolicyCount: number;
+            trustedPolicyTokens: number;
+            untrustedExternalCount: number;
+            untrustedTokensBudget: number;
+            spoofAttemptsNeutralized: number;
+            preservedMidPolicyCount?: undefined;
+            untrustedTokensUsed?: undefined;
+        };
     };
     recapStats?: undefined;
 } | {
@@ -126,6 +201,33 @@ export declare function assembleTokenBudgetedMessages(rawMessages?: any[], { max
         usedTokensEst: number;
         usedBytes: number;
         llmCalls: number;
+        comaStats: {
+            isolated: boolean;
+            trustedPolicyCount: number;
+            untrustedExternalCount: number;
+            untrustedTokensBudget: number;
+            untrustedTokensUsed: number;
+        };
+        assembledTurns?: undefined;
+    } | {
+        totalNodes: number;
+        keptNodes: number;
+        droppedNodes: number;
+        preservedErrorChains: number;
+        edgeCount: number;
+        usedTokensEst: number;
+        usedBytes: number;
+        llmCalls: number;
+        comaStats: {
+            isolated: boolean;
+            trustedPolicyCount: number;
+            trustedPolicyTokens: number;
+            untrustedExternalCount: number;
+            untrustedTokensBudget: number;
+            untrustedTokensUsed: number;
+            untrustedBytesBudget: number;
+            untrustedBytesUsed: number;
+        };
         assembledTurns?: undefined;
     } | {
         totalNodes: number;
@@ -137,6 +239,16 @@ export declare function assembleTokenBudgetedMessages(rawMessages?: any[], { max
         usedTokensEst: any;
         usedBytes: any;
         llmCalls: number;
+        comaStats: {
+            isolated: boolean;
+            trustedPolicyCount: number;
+            trustedPolicyTokens: number;
+            untrustedExternalCount: number;
+            untrustedTokensBudget: number;
+            untrustedTokensUsed: number;
+            untrustedBytesBudget: number;
+            untrustedBytesUsed: number;
+        };
     };
     stats: {
         inputMessages: number;
@@ -153,6 +265,22 @@ export declare function assembleTokenBudgetedMessages(rawMessages?: any[], { max
         contextPilotDeduplicatedBlocks: number;
         contextPilotSavedBytes: number;
         contextPilotPrefixHash: string;
+        comaStats: {
+            isolated: boolean;
+            trustedPolicyCount: number;
+            untrustedExternalCount: number;
+            untrustedTokensBudget: number;
+            untrustedTokensUsed: number;
+        } | {
+            isolated: true;
+            trustedPolicyCount: number;
+            trustedPolicyTokens: number;
+            untrustedExternalCount: number;
+            untrustedTokensBudget: number;
+            spoofAttemptsNeutralized: number;
+            preservedMidPolicyCount?: undefined;
+            untrustedTokensUsed?: undefined;
+        };
     };
 } | {
     recapGraph?: undefined;
@@ -217,6 +345,16 @@ export declare function assembleTokenBudgetedMessages(rawMessages?: any[], { max
         contextPilotDeduplicatedBlocks: number;
         contextPilotSavedBytes: number;
         contextPilotPrefixHash: string;
+        comaStats: {
+            isolated: boolean;
+            trustedPolicyCount: number;
+            preservedMidPolicyCount: number;
+            trustedPolicyTokens: number;
+            untrustedExternalCount: number;
+            untrustedTokensBudget: number;
+            untrustedTokensUsed: number;
+            spoofAttemptsNeutralized: number;
+        };
     };
 };
 /**
@@ -269,6 +407,7 @@ export declare function prepareCompactedLoopContext({ contents, contentsSeq, com
     llmCompactionSkipped: boolean;
     llmFallbackToRecap: boolean;
     preservedErrorChainIds: string[];
+    comaStats: any;
 }>;
 /**
  * Hydrate loop contents from a checkpoint envelope.
@@ -341,11 +480,12 @@ export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: 
     };
     progentPolicy: import("../security/progent-policy.js").ProgentPolicy;
     racState: import("../security/rac-lineage.js").RacLineageState;
+    selfHealingState: import("./self-healing.js").SelfHealingPersistedState;
 };
 /**
  * Build a portable per-round checkpoint object stored on `jobs` & `agent_runs`.
  */
-export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targetNodeId, model, requestedPrimaryModel, thinkingLevel, requestedLevel, workerOffset, threadRole, topicScope, filterEnabled, enableTools, allowedConnectors, systemInstruction, loopContents, compactionSummary, citedSources, taintedReasons, capabilityVars, ptcState, ifcState, progentPolicy, racState, toolCalls, traceSteps, addedSources, recentCallSignatures, workspaceId, sandboxMode, isAutonomous, isBackground, round, maxRounds, sliceRounds, fallbackModels, partialText, updatedAt, ropeStore, ropeRootHash, knownRopeHashes, hashropeStats, transientStats, recapGraph, focusState, dtocState, contextIndex, checkpointElision, }?: any): {
+export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targetNodeId, model, requestedPrimaryModel, thinkingLevel, requestedLevel, workerOffset, threadRole, topicScope, filterEnabled, enableTools, allowedConnectors, systemInstruction, loopContents, compactionSummary, citedSources, taintedReasons, capabilityVars, ptcState, ifcState, progentPolicy, racState, toolCalls, traceSteps, addedSources, recentCallSignatures, workspaceId, sandboxMode, isAutonomous, isBackground, round, maxRounds, sliceRounds, fallbackModels, partialText, updatedAt, ropeStore, ropeRootHash, knownRopeHashes, hashropeStats, transientStats, recapGraph, focusState, dtocState, contextIndex, checkpointElision, selfHealingState, }?: any): {
     version: number;
     jobId: string;
     runId: string;
@@ -436,6 +576,7 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
     };
     progentPolicy?: import("../security/progent-policy.js").ProgentPolicy;
     racState?: import("../security/rac-lineage.js").RacLineageState;
+    selfHealingState?: import("./self-healing.js").SelfHealingPersistedState;
     toolCalls: any[];
     traceSteps: any[];
     addedSources: any[];

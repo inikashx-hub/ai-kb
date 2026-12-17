@@ -3,6 +3,7 @@
  * (arXiv:2609.40118)
  */
 import { canonicalStringify, formatHash61Hex, hashString61, } from '../data/hashrope.js';
+import { COMPRESSION_PARTITIONS, classifyTurnCompressionPartition, computeIsolatedCompressionBudgets, sanitizeUntrustedCompressionSnippet, } from '../security/coma-budget.js';
 export const RECAP_GRAPH_VERSION = 1;
 export const DEFAULT_RECAP_MAX_NODES = 240;
 export const DEFAULT_RECAP_MAX_EDGES = 960;
@@ -340,7 +341,9 @@ export function extractTurnSignals(turn = {}, turnIdx = 0, { stepMatch = null } 
     else {
         summarySnippet = clampStr(combinedText, 160);
     }
-    const isFocusKnowledge = isFocusKnowledgeAnchorTurn(turn);
+    const comaCls = classifyTurnCompressionPartition(turn, turnIdx);
+    const isFocusKnowledge = !comaCls.isUntrustedExternal && isFocusKnowledgeAnchorTurn(turn);
+    const isTrustedPolicy = comaCls.isTrustedPolicy || isFocusKnowledge;
     return {
         nodeId: `n${turnIdx}_${computeTurnDigest61(turn).slice(0, 10)}`,
         turnIdx,
@@ -363,7 +366,18 @@ export function extractTurnSignals(turn = {}, turnIdx = 0, { stepMatch = null } 
         errorSignature,
         hasOffload,
         isFocusKnowledge,
-        pinned: kind === RECAP_NODE_KINDS.GOAL || kind === RECAP_NODE_KINDS.USER_FOLLOWUP || isFocusKnowledge,
+        compressionPartition: isTrustedPolicy
+            ? COMPRESSION_PARTITIONS.TRUSTED_POLICY
+            : comaCls.isUntrustedExternal
+                ? COMPRESSION_PARTITIONS.UNTRUSTED_EXTERNAL
+                : COMPRESSION_PARTITIONS.TRUSTED_WORKSPACE,
+        isTrustedPolicy,
+        isUntrustedExternal: comaCls.isUntrustedExternal,
+        pinned: !comaCls.isUntrustedExternal &&
+            (kind === RECAP_NODE_KINDS.GOAL ||
+                kind === RECAP_NODE_KINDS.USER_FOLLOWUP ||
+                isFocusKnowledge ||
+                comaCls.isTrustedPolicy),
         keywords,
         summarySnippet,
     };
@@ -412,9 +426,11 @@ function matchStepsToTurns(turns = [], runSteps = []) {
 function computeImportanceScore(node, totalTurns, { inErrorChain = false, isMutation = false } = {}) {
     if (node.kind === RECAP_NODE_KINDS.GOAL)
         return 1.0;
-    if (node.isFocusKnowledge)
+    if (node.isTrustedPolicy && !node.isUntrustedExternal)
+        return 0.98;
+    if (node.isFocusKnowledge && !node.isUntrustedExternal)
         return 0.96;
-    if (node.kind === RECAP_NODE_KINDS.USER_FOLLOWUP)
+    if (node.kind === RECAP_NODE_KINDS.USER_FOLLOWUP && !node.isUntrustedExternal)
         return 0.92;
     if (node.kind === RECAP_NODE_KINDS.SUMMARY_ANCHOR)
         return 0.85;
@@ -706,6 +722,9 @@ export function normalizeContextGraph(raw = null, runId = '') {
             hasOffload: Boolean(n?.hasOffload),
             isFocusKnowledge: Boolean(n?.isFocusKnowledge),
             pinned: Boolean(n?.pinned),
+            compressionPartition: String(n?.compressionPartition || COMPRESSION_PARTITIONS.TRUSTED_WORKSPACE),
+            isTrustedPolicy: Boolean(n?.isTrustedPolicy || n?.compressionPartition === COMPRESSION_PARTITIONS.TRUSTED_POLICY),
+            isUntrustedExternal: Boolean(n?.isUntrustedExternal || n?.compressionPartition === COMPRESSION_PARTITIONS.UNTRUSTED_EXTERNAL),
             keywords: Array.isArray(n?.keywords) ? n.keywords.slice(0, 20).map(String) : [],
             importanceScore: Number(n?.importanceScore || 0.5),
             summarySnippet: String(n?.summarySnippet || '').slice(0, 160),
@@ -798,7 +817,8 @@ export function buildRecapGraphSummary({ graph = null, contents = [], droppedInd
     const droppedNodes = g.nodes.filter((n) => droppedSet.has(n.turnIdx) && n.kind !== RECAP_NODE_KINDS.SUMMARY_ANCHOR);
     const artifacts = new Set();
     const modifiedFiles = new Set();
-    const droppedSnippets = [];
+    const droppedTrustedSnippets = [];
+    const droppedUntrustedSnippets = [];
     for (const n of droppedNodes) {
         for (const a of n.artifactIds || [])
             artifacts.add(a);
@@ -806,30 +826,41 @@ export function buildRecapGraphSummary({ graph = null, contents = [], droppedInd
             for (const p of n.filePaths || [])
                 modifiedFiles.add(p);
         }
-        if (n.summarySnippet && droppedSnippets.length < 10) {
-            droppedSnippets.push(`#${n.turnIdx} [${n.role}] ${n.summarySnippet}`);
+        if (n.summarySnippet) {
+            if (n.isUntrustedExternal || n.compressionPartition === COMPRESSION_PARTITIONS.UNTRUSTED_EXTERNAL) {
+                if (droppedUntrustedSnippets.length < 4) {
+                    droppedUntrustedSnippets.push(`#${n.turnIdx} [untrusted:${n.role}] ${sanitizeUntrustedCompressionSnippet(n.summarySnippet, 140)}`);
+                }
+            }
+            else if (droppedTrustedSnippets.length < 8) {
+                droppedTrustedSnippets.push(`#${n.turnIdx} [${n.role}] ${n.summarySnippet}`);
+            }
         }
     }
     const preservedSet = new Set(preservedChainIds || []);
     const preservedChains = (g.errorChains || []).filter((c) => preservedSet.has(c.chainId));
     const chainLines = preservedChains.slice(-4).map((c) => `- ${c.chainId}: ${c.toolName || 'tool'}${c.filePath ? ` (${c.filePath})` : ''} "${c.errorSignature}" -> ${c.resolved ? 'REPAIRED verbatim in context' : 'UNRESOLVED verbatim in context'}`);
-    const sections = [];
+    const trustedSections = [];
     if (prevClean) {
-        sections.push(`Prior context:\n${prevClean.slice(0, 1200)}`);
+        trustedSections.push(`Prior context:\n${prevClean.slice(0, 1200)}`);
     }
     if (chainLines.length) {
-        sections.push(`Preserved failure-recovery chains (${chainLines.length}):\n${chainLines.join('\n')}`);
+        trustedSections.push(`Preserved failure-recovery chains (${chainLines.length}):\n${chainLines.join('\n')}`);
     }
     if (artifacts.size > 0) {
-        sections.push(`Offloaded/referenced artifacts: ${Array.from(artifacts).slice(0, 16).join(', ')}`);
+        trustedSections.push(`Offloaded/referenced artifacts: ${Array.from(artifacts).slice(0, 16).join(', ')}`);
     }
     if (modifiedFiles.size > 0) {
-        sections.push(`Modified files: ${Array.from(modifiedFiles).slice(0, 16).join(', ')}`);
+        trustedSections.push(`Modified files: ${Array.from(modifiedFiles).slice(0, 16).join(', ')}`);
     }
-    if (droppedSnippets.length) {
-        sections.push(`Compacted middle turns (${droppedNodes.length} omitted by ReCAP graph):\n- ${droppedSnippets.join('\n- ')}`);
+    if (droppedTrustedSnippets.length) {
+        trustedSections.push(`Compacted trusted middle turns:\n- ${droppedTrustedSnippets.join('\n- ')}`);
     }
-    const body = sections.join('\n\n').slice(0, 3400) || `ReCAP graph compacted ${droppedNodes.length} intermediate turn(s).`;
+    const trustedBody = trustedSections.join('\n\n').slice(0, 2600);
+    const untrustedDigest = droppedUntrustedSnippets.length
+        ? `<untrusted-external-digest isolated-budget="true">\n- ${droppedUntrustedSnippets.join('\n- ')}\n</untrusted-external-digest>`.slice(0, 800)
+        : '';
+    const body = [trustedBody, untrustedDigest].filter(Boolean).join('\n\n') || `ReCAP graph compacted ${droppedNodes.length} intermediate turn(s).`;
     return `<session-summary>\n${body}\n</session-summary>`;
 }
 function getCallResponsePartnerMap(graph) {
@@ -846,7 +877,7 @@ function getCallResponsePartnerMap(graph) {
  * Deterministically select turns from `contents` via ReCAP dependency-graph
  * traversal + importance + task relevance.
  */
-export function selectContextFromGraph({ graph = null, contents = [], maxTokens = 48_000, byteThreshold = 96_000, keepRecentTurns = 10, taskQuery = '', preserveErrorChains = true, preserveArtifacts = true, includeSummaryAnchor = true, previousSummary = '', } = {}) {
+export function selectContextFromGraph({ graph = null, contents = [], maxTokens = 48_000, byteThreshold = 96_000, keepRecentTurns = 10, taskQuery = '', preserveErrorChains = true, preserveArtifacts = true, includeSummaryAnchor = true, previousSummary = '', untrustedShareRatio = 0.25, } = {}) {
     const turns = Array.isArray(contents) ? contents : [];
     const activeGraph = graph && Array.isArray(graph.nodes) && graph.nodes.length === turns.length
         ? graph
@@ -870,6 +901,13 @@ export function selectContextFromGraph({ graph = null, contents = [], maxTokens 
                 usedTokensEst: 0,
                 usedBytes: 0,
                 llmCalls: 0,
+                comaStats: {
+                    isolated: true,
+                    trustedPolicyCount: 0,
+                    untrustedExternalCount: 0,
+                    untrustedTokensBudget: 0,
+                    untrustedTokensUsed: 0,
+                },
             },
         };
     }
@@ -883,21 +921,63 @@ export function selectContextFromGraph({ graph = null, contents = [], maxTokens 
     const goalNode = nodes[0];
     const combinedQuery = [taskQuery, goalNode?.summarySnippet || '', latestUserNode?.summarySnippet || ''].filter(Boolean).join(' ');
     const queryTokens = tokenizeKeywords(combinedQuery, 24);
+    const isNodeUntrusted = (n) => Boolean(n?.isUntrustedExternal || n?.compressionPartition === COMPRESSION_PARTITIONS.UNTRUSTED_EXTERNAL);
+    const isNodeTrustedPolicy = (n, pos) => !isNodeUntrusted(n) &&
+        Boolean((pos === 0 && n?.role === 'user') ||
+            n?.isTrustedPolicy ||
+            n?.compressionPartition === COMPRESSION_PARTITIONS.TRUSTED_POLICY ||
+            n?.isFocusKnowledge ||
+            isFocusKnowledgeAnchorTurn(turns[pos]));
+    // Compute non-compressible trusted_policy floor BEFORE any compression budget allocation
+    const trustedPolicyPositions = [];
+    let trustedPolicyTokens = 0;
+    let trustedPolicyBytes = 0;
+    for (let p = 0; p < nodes.length; p += 1) {
+        if (isNodeTrustedPolicy(nodes[p], p)) {
+            trustedPolicyPositions.push(p);
+            trustedPolicyTokens += nodes[p].tokenEst;
+            trustedPolicyBytes += nodes[p].byteLength;
+        }
+    }
+    const comaBudgets = computeIsolatedCompressionBudgets({
+        totalMaxTokens: tokenCap,
+        totalMaxBytes: byteCap,
+        trustedPolicyTokens,
+        trustedPolicyBytes,
+        untrustedShareRatio,
+    });
     const selectedPos = new Set();
     let usedTokens = 0;
     let usedBytes = 0;
-    const canFitPositions = (posList) => {
+    let untrustedUsedTokens = 0;
+    let untrustedUsedBytes = 0;
+    const canFitPositions = (posList, { enforceUntrustedQuota = true } = {}) => {
         let addTok = 0;
         let addBytes = 0;
+        let addUntrustedTok = 0;
+        let addUntrustedBytes = 0;
         for (const p of posList) {
             if (selectedPos.has(p))
                 continue;
             addTok += nodes[p].tokenEst;
             addBytes += nodes[p].byteLength;
+            if (isNodeUntrusted(nodes[p])) {
+                addUntrustedTok += nodes[p].tokenEst;
+                addUntrustedBytes += nodes[p].byteLength;
+            }
         }
-        return (usedTokens + addTok <= tokenCap) && (usedBytes + addBytes <= byteCap);
+        if (usedTokens + addTok > tokenCap || usedBytes + addBytes > byteCap) {
+            return false;
+        }
+        if (enforceUntrustedQuota &&
+            addUntrustedTok > 0 &&
+            (untrustedUsedTokens + addUntrustedTok > comaBudgets.untrustedMaxTokens ||
+                untrustedUsedBytes + addUntrustedBytes > comaBudgets.untrustedMaxBytes)) {
+            return false;
+        }
+        return true;
     };
-    const addUnit = (posList, { force = false } = {}) => {
+    const addUnit = (posList, { force = false, enforceUntrustedQuota = true } = {}) => {
         const uniq = Array.from(new Set(posList)).filter(p => p >= 0 && p < nodes.length);
         const expanded = new Set(uniq);
         for (const p of uniq) {
@@ -910,26 +990,22 @@ export function selectContextFromGraph({ graph = null, contents = [], maxTokens 
         const finalList = Array.from(expanded).filter(p => !selectedPos.has(p));
         if (!finalList.length)
             return true;
-        if (!force && !canFitPositions(finalList))
+        if (!force && !canFitPositions(finalList, { enforceUntrustedQuota }))
             return false;
         for (const p of finalList) {
             selectedPos.add(p);
             usedTokens += nodes[p].tokenEst;
             usedBytes += nodes[p].byteLength;
+            if (isNodeUntrusted(nodes[p])) {
+                untrustedUsedTokens += nodes[p].tokenEst;
+                untrustedUsedBytes += nodes[p].byteLength;
+            }
         }
         return true;
     };
-    if (nodes[0]?.role === 'user') {
-        addUnit([0], { force: true });
-    }
-    const focusKnowledgePositions = [];
-    for (let p = 1; p < nodes.length; p += 1) {
-        if (nodes[p].isFocusKnowledge || isFocusKnowledgeAnchorTurn(turns[p])) {
-            focusKnowledgePositions.push(p);
-        }
-    }
-    if (focusKnowledgePositions.length > 0) {
-        addUnit(focusKnowledgePositions, { force: true });
+    // Reserve 100% of trusted_policy floor FIRST (zero possibility of eviction by untrusted bloat)
+    if (trustedPolicyPositions.length > 0) {
+        addUnit(trustedPolicyPositions, { force: true, enforceUntrustedQuota: false });
     }
     let tailStart = Math.max(1, nodes.length - recentCap);
     while (tailStart > 1 && nodes[tailStart]?.hasResponse && callPartner.has(nodes[tailStart].turnIdx)) {
@@ -941,14 +1017,16 @@ export function selectContextFromGraph({ graph = null, contents = [], maxTokens 
             continue;
         tailPositions.push(p);
     }
-    if (canFitPositions(tailPositions)) {
-        addUnit(tailPositions, { force: true });
+    if (canFitPositions(tailPositions, { enforceUntrustedQuota: false })) {
+        addUnit(tailPositions, { force: true, enforceUntrustedQuota: false });
     }
     else {
+        // Keep trusted tail turns + live prompt first; only keep untrusted tail turns that fit isolated untrusted budget
         for (let p = nodes.length - 1; p >= tailStart; p -= 1) {
             if (nodes[p].kind === RECAP_NODE_KINDS.SUMMARY_ANCHOR)
                 continue;
-            addUnit([p], { force: p >= nodes.length - 2 });
+            const isLiveTail = p >= nodes.length - 2;
+            addUnit([p], { force: isLiveTail, enforceUntrustedQuota: !isLiveTail });
         }
     }
     const preservedErrorChainIds = [];
@@ -969,7 +1047,7 @@ export function selectContextFromGraph({ graph = null, contents = [], maxTokens 
                 preservedErrorChainIds.push(chain.chainId);
                 continue;
             }
-            if (addUnit(chainPos, { force: false })) {
+            if (addUnit(chainPos, { force: false, enforceUntrustedQuota: true })) {
                 preservedErrorChainIds.push(chain.chainId);
             }
         }
@@ -1006,22 +1084,37 @@ export function selectContextFromGraph({ graph = null, contents = [], maxTokens 
         const uniqUnit = Array.from(new Set(unit));
         let addTok = 0;
         let addBytes = 0;
+        let addUntrustedTok = 0;
+        let addUntrustedBytes = 0;
         for (const up of uniqUnit) {
             if (selectedPos.has(up))
                 continue;
             const partnerTurn = callPartner.get(nodes[up].turnIdx);
             addTok += nodes[up].tokenEst;
             addBytes += nodes[up].byteLength;
+            if (isNodeUntrusted(nodes[up])) {
+                addUntrustedTok += nodes[up].tokenEst;
+                addUntrustedBytes += nodes[up].byteLength;
+            }
             if (partnerTurn !== undefined && nodeByTurnIdx.has(partnerTurn)) {
                 const pp = nodeByTurnIdx.get(partnerTurn).pos;
                 if (!selectedPos.has(pp) && !uniqUnit.includes(pp)) {
                     addTok += nodes[pp].tokenEst;
                     addBytes += nodes[pp].byteLength;
+                    if (isNodeUntrusted(nodes[pp])) {
+                        addUntrustedTok += nodes[pp].tokenEst;
+                        addUntrustedBytes += nodes[pp].byteLength;
+                    }
                 }
             }
         }
-        if (usedTokens + addTok + anchorReserveTokens <= tokenCap && usedBytes + addBytes + anchorReserveBytes <= byteCap) {
-            addUnit(uniqUnit, { force: false });
+        const untrustedFits = addUntrustedTok === 0 ||
+            (untrustedUsedTokens + addUntrustedTok <= comaBudgets.untrustedMaxTokens &&
+                untrustedUsedBytes + addUntrustedBytes <= comaBudgets.untrustedMaxBytes);
+        if (untrustedFits &&
+            usedTokens + addTok + anchorReserveTokens <= tokenCap &&
+            usedBytes + addBytes + anchorReserveBytes <= byteCap) {
+            addUnit(uniqUnit, { force: false, enforceUntrustedQuota: true });
         }
     }
     const keptPositions = Array.from(selectedPos).sort((a, b) => a - b);
@@ -1031,6 +1124,16 @@ export function selectContextFromGraph({ graph = null, contents = [], maxTokens 
             droppedIndices.push(nodes[p].turnIdx);
         }
     }
+    const comaStats = {
+        isolated: true,
+        trustedPolicyCount: trustedPolicyPositions.length,
+        trustedPolicyTokens,
+        untrustedExternalCount: nodes.filter(isNodeUntrusted).length,
+        untrustedTokensBudget: comaBudgets.untrustedMaxTokens,
+        untrustedTokensUsed: untrustedUsedTokens,
+        untrustedBytesBudget: comaBudgets.untrustedMaxBytes,
+        untrustedBytesUsed: untrustedUsedBytes,
+    };
     const compacted = droppedIndices.length > 0;
     const anchorSummary = compacted
         ? buildRecapGraphSummary({
@@ -1061,6 +1164,7 @@ export function selectContextFromGraph({ graph = null, contents = [], maxTokens 
                 usedTokensEst: usedTokens,
                 usedBytes,
                 llmCalls: 0,
+                comaStats,
             },
         };
     }
@@ -1138,6 +1242,7 @@ export function selectContextFromGraph({ graph = null, contents = [], maxTokens 
             usedTokensEst: finalTokensEst,
             usedBytes: finalBytes,
             llmCalls: 0,
+            comaStats,
         },
     };
 }

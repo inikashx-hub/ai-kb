@@ -277,6 +277,8 @@ export declare function consolidateFocusPhase({ focusState, toolName, args, cont
         totalKnowledgeBlocks: number;
         totalPrunedTurns: number;
         knowledgeChars: number;
+        comaProtectedPolicyCount: number;
+        untrustedPrunedCount: number;
     };
 };
 //# sourceMappingURL=focus-compression.d.ts.map

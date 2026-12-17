@@ -15,6 +15,11 @@ import {
   formatHash61Hex,
   hashString61,
 } from '../data/hashrope.js';
+import {
+  boundSystemInstructionPreservingTrustedPolicy,
+  DEFAULT_UNTRUSTED_DYNAMIC_MAX_CHARS,
+  partitionSystemPromptBudgets,
+} from '../security/coma-budget.js';
 
 export const CONTEXTPILOT_VERSION = 1;
 export const DEFAULT_CONTEXTPILOT_INDEX_MAX_ENTRIES = 160;
@@ -288,17 +293,26 @@ export function canonicalizeProjectSources(sources: any[] = [], priorSourceOrder
 }
 
 /**
- * Two-Zone ContextPilot System Prompt Layout.
+ * Two-Zone ContextPilot System Prompt Layout hardened with COMA structural partitioning.
  */
 export function canonicalizeSystemPromptSections({
+  trustedPolicyParts = [],
   staticParts = [],
   instructions = '',
   sources = [],
   formatSourceBlock = null,
   dynamicSections = [],
+  untrustedDynamicSections = [],
   priorSourceOrder = [],
+  maxTotalChars = 60_000,
+  untrustedDynamicMaxChars = DEFAULT_UNTRUSTED_DYNAMIC_MAX_CHARS,
 }: any = {}) {
-  const prefixParts = (Array.isArray(staticParts) ? staticParts : []).filter(p => typeof p === 'string' && p.length > 0);
+  const policyParts = (Array.isArray(trustedPolicyParts) ? trustedPolicyParts : [])
+    .filter((p) => typeof p === 'string' && p.trim().length > 0);
+  const staticList = (Array.isArray(staticParts) ? staticParts : [])
+    .filter((p) => typeof p === 'string' && p.length > 0);
+
+  const prefixParts: string[] = [...policyParts, ...staticList];
 
   const cleanInst = String(instructions || '').trim().slice(0, 8000);
   if (cleanInst) {
@@ -317,17 +331,47 @@ export function canonicalizeSystemPromptSections({
     }
   }
 
-  const prefixText = prefixParts.join('\n');
-  const tailParts: string[] = [];
-  for (const sec of Array.isArray(dynamicSections) ? dynamicSections : []) {
+  const rawPrefixText = prefixParts.join('\n');
+  const trustedTailParts: string[] = [];
+  const untrustedTailParts: string[] = [];
+
+  const pushSection = (sec: any, forceUntrusted = false) => {
     if (typeof sec === 'string' && sec.trim()) {
-      tailParts.push(sec);
+      if (forceUntrusted) untrustedTailParts.push(sec);
+      else trustedTailParts.push(sec);
     } else if (sec && typeof sec === 'object' && sec.body) {
-      tailParts.push('', `### ${sec.heading || 'Dynamic Context'}`, String(sec.body));
+      const block = `\n### ${sec.heading || 'Dynamic Context'}\n${String(sec.body)}`;
+      const isUntrusted = forceUntrusted || sec.untrusted === true || sec.partition === 'untrusted_external';
+      if (isUntrusted) untrustedTailParts.push(block);
+      else trustedTailParts.push(block);
     }
+  };
+
+  for (const sec of Array.isArray(dynamicSections) ? dynamicSections : []) {
+    pushSection(sec, false);
   }
-  const deltaText = tailParts.join('\n');
-  const systemInstruction = deltaText ? `${prefixText}\n${deltaText}` : prefixText;
+  for (const sec of Array.isArray(untrustedDynamicSections) ? untrustedDynamicSections : []) {
+    pushSection(sec, true);
+  }
+
+  const budgeted = partitionSystemPromptBudgets({
+    trustedPolicyText: rawPrefixText,
+    trustedWorkspaceText: trustedTailParts.join('\n'),
+    untrustedDynamicText: untrustedTailParts.join('\n'),
+    maxTotalChars,
+    untrustedDynamicMaxChars,
+  });
+
+  const prefixText = budgeted.trustedPolicyText;
+  const deltaText = [budgeted.trustedWorkspaceText, budgeted.untrustedDynamicText]
+    .filter((s) => typeof s === 'string' && s.length > 0)
+    .join('\n');
+  const bounded = boundSystemInstructionPreservingTrustedPolicy({
+    staticPrefix: prefixText,
+    dynamicTail: deltaText,
+    maxChars: maxTotalChars,
+  });
+  const systemInstruction = bounded.systemInstruction;
 
   return {
     systemInstruction,
@@ -339,6 +383,12 @@ export function canonicalizeSystemPromptSections({
     deduplicatedSourceCount: srcLayout.deduplicatedCount,
     prefixBytes: prefixText.length,
     deltaBytes: deltaText.length,
+    comaPartition: {
+      isolated: true,
+      policyFloorProtected: budgeted.budgets.policyFloorProtected,
+      truncatedDynamicChars: bounded.truncatedDynamicChars,
+      budgets: budgeted.budgets,
+    },
   };
 }
 

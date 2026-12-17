@@ -10,3 +10,4 @@ export * from './progent-policy.js';
 export * from './structural-policy.js';
 export * from './capability-isolation.js';
 export * from './rac-lineage.js';
+export * from './coma-budget.js';

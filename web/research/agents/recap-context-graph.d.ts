@@ -49,6 +49,9 @@ export interface RecapGraphNode {
     hasOffload: boolean;
     isFocusKnowledge: boolean;
     pinned: boolean;
+    compressionPartition?: string;
+    isTrustedPolicy?: boolean;
+    isUntrustedExternal?: boolean;
     keywords: string[];
     summarySnippet: string;
     importanceScore?: number;
@@ -130,7 +133,34 @@ export declare function buildRecapGraphSummary({ graph, contents, droppedIndices
  * Deterministically select turns from `contents` via ReCAP dependency-graph
  * traversal + importance + task relevance.
  */
-export declare function selectContextFromGraph({ graph, contents, maxTokens, byteThreshold, keepRecentTurns, taskQuery, preserveErrorChains, preserveArtifacts, includeSummaryAnchor, previousSummary, }?: any): {
+export declare function selectContextFromGraph({ graph, contents, maxTokens, byteThreshold, keepRecentTurns, taskQuery, preserveErrorChains, preserveArtifacts, includeSummaryAnchor, previousSummary, untrustedShareRatio, }?: any): {
+    graph: RecapContextGraph;
+    contents: any[];
+    selectedIndices: any[];
+    droppedIndices: any[];
+    preservedErrorChainIds: any[];
+    anchorSummary: string;
+    compactionSummary: string;
+    compacted: boolean;
+    stats: {
+        totalNodes: number;
+        keptNodes: number;
+        droppedNodes: number;
+        preservedErrorChains: number;
+        edgeCount: number;
+        usedTokensEst: number;
+        usedBytes: number;
+        llmCalls: number;
+        comaStats: {
+            isolated: boolean;
+            trustedPolicyCount: number;
+            untrustedExternalCount: number;
+            untrustedTokensBudget: number;
+            untrustedTokensUsed: number;
+        };
+        assembledTurns?: undefined;
+    };
+} | {
     graph: RecapContextGraph;
     contents: any[];
     selectedIndices: number[];
@@ -148,6 +178,16 @@ export declare function selectContextFromGraph({ graph, contents, maxTokens, byt
         usedTokensEst: number;
         usedBytes: number;
         llmCalls: number;
+        comaStats: {
+            isolated: boolean;
+            trustedPolicyCount: number;
+            trustedPolicyTokens: number;
+            untrustedExternalCount: number;
+            untrustedTokensBudget: number;
+            untrustedTokensUsed: number;
+            untrustedBytesBudget: number;
+            untrustedBytesUsed: number;
+        };
         assembledTurns?: undefined;
     };
 } | {
@@ -169,6 +209,16 @@ export declare function selectContextFromGraph({ graph, contents, maxTokens, byt
         usedTokensEst: any;
         usedBytes: any;
         llmCalls: number;
+        comaStats: {
+            isolated: boolean;
+            trustedPolicyCount: number;
+            trustedPolicyTokens: number;
+            untrustedExternalCount: number;
+            untrustedTokensBudget: number;
+            untrustedTokensUsed: number;
+            untrustedBytesBudget: number;
+            untrustedBytesUsed: number;
+        };
     };
 };
 //# sourceMappingURL=recap-context-graph.d.ts.map

@@ -143,13 +143,17 @@ export declare function shouldCompactLoopHistory(loopContents?: any, { turnThres
     totalBytes: number;
     reason: string;
 };
-export declare function buildRollingSummaryPrompt({ previousSummary, middleTurns }?: {
+export declare function buildRollingSummaryPrompt({ previousSummary, middleTurns, maxTrustedWorkspaceChars, maxUntrustedChars, }?: {
     previousSummary?: string;
     middleTurns?: any[];
+    maxTrustedWorkspaceChars?: number;
+    maxUntrustedChars?: number;
 }): string;
-export declare function buildDeterministicFallbackSummary({ previousSummary, middleTurns }?: {
+export declare function buildDeterministicFallbackSummary({ previousSummary, middleTurns, maxTrustedWorkspaceChars, maxUntrustedChars, }?: {
     previousSummary?: string;
     middleTurns?: any[];
+    maxTrustedWorkspaceChars?: number;
+    maxUntrustedChars?: number;
 }): string;
 /**
  * Replace middle turns with a single rolling `<session-summary>` anchor while keeping the
@@ -180,6 +184,7 @@ export declare function applyRollingCompaction({ contents, contentsSeq, previous
         dedupedBytes: number;
         mode: string;
     };
+    comaStats?: undefined;
 } | {
     contents: any;
     contentsSeq: any;
@@ -187,6 +192,13 @@ export declare function applyRollingCompaction({ contents, contentsSeq, previous
     compacted: boolean;
     compactionSummary: string;
     foldedTurnCount: any;
+    comaStats: {
+        isolated: boolean;
+        preservedTrustedPolicyCount: number;
+        trustedWorkspaceFoldedCount: number;
+        untrustedExternalFoldedCount: number;
+        spoofAttemptsNeutralized: number;
+    };
     ropeStore: any;
     ropeRootHash: string;
     hashropeStats: {

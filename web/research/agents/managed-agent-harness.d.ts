@@ -3,7 +3,21 @@
  */
 import { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces } from './speculative-tool-cache.js';
 import { createAgenticPlanCache } from './agentic-plan-cache.js';
-export { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, createAgenticPlanCache, };
+import { SELF_HEALING_VERSION, buildSchemaFirstDiagnosticEnvelope, classifyToolFailureDiagnostic, createSelfHealingController, repairToolArgumentsFromSchema } from './self-healing.js';
+export { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, createAgenticPlanCache, SELF_HEALING_VERSION, createSelfHealingController, classifyToolFailureDiagnostic, repairToolArgumentsFromSchema, buildSchemaFirstDiagnosticEnvelope, };
+export declare function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controller, toolDeclarations, resolveToolDeclarations, resolveToolAccessLevel, refreshDriftedSchemaFn, repairArgsWithModelFn, isAborted, sleepFn, onSelfHealingEvent, onSchemaDriftDetected, }: {
+    executeCallBatch: any;
+    controller?: any;
+    toolDeclarations?: any[];
+    resolveToolDeclarations?: any;
+    resolveToolAccessLevel?: any;
+    refreshDriftedSchemaFn?: any;
+    repairArgsWithModelFn?: any;
+    isAborted?: () => boolean;
+    sleepFn?: ((ms: number) => Promise<void>) | null;
+    onSelfHealingEvent?: any;
+    onSchemaDriftDetected?: any;
+}): any;
 export declare function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, speculativeCache, workspaceId, executePrefetchRead, isAborted, onSpeculativeCacheHit, onSpeculativePrefetch, }: {
     executeCallBatch: any;
     speculativeCache?: any;
@@ -13,8 +27,9 @@ export declare function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBa
     onSpeculativeCacheHit?: any;
     onSpeculativePrefetch?: any;
 }): any;
-export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, dtocState, dtocCompactMinBytes, enableDtocTools, fetchArtifact, capabilityVars, onDtocRestored, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, planCache, enablePlanCache, routineId, domainPackId, topicScope, allowedConnectors, memoryTainted, bindPlanSlots, onPlanCacheHit, onPlanTemplateExtracted, }?: any): Promise<{
-    recapGraph?: undefined;
+export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, dtocState, dtocCompactMinBytes, enableDtocTools, fetchArtifact, capabilityVars, onDtocRestored, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, planCache, enablePlanCache, routineId, domainPackId, topicScope, allowedConnectors, memoryTainted, bindPlanSlots, onPlanCacheHit, onPlanTemplateExtracted, enableSelfHealing, selfHealingState, selfHealingController, maxHealAttemptsPerCall, maxHealAttemptsPerRun, maxRepairTokenBudget, repairBackoffMs, resolveToolAccessLevel, refreshDriftedToolSchema, repairToolArgsWithModel, onSelfHealingEvent, onSchemaDriftDetected, }?: any): Promise<{
+    selfHealingState: any;
+    selfHealingStats: any;
     completed: boolean;
     pausedForApproval: boolean;
     pausedForTakeover: boolean;
@@ -62,19 +77,9 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlapWaitSavedMs: number;
         scheduler: any;
     };
-    sliced?: undefined;
-    traceStepsSnapshot?: undefined;
-    loopStopped?: undefined;
-    ropeRootHash?: undefined;
-    hashropeStats?: undefined;
-    text?: undefined;
-    thunkStats?: undefined;
-    apcResult?: undefined;
-    lastErr?: undefined;
-    contextIndex?: undefined;
-    contextPilotStats?: undefined;
-    apcStats?: undefined;
 } | {
+    selfHealingState: any;
+    selfHealingStats: any;
     completed: boolean;
     sliced: boolean;
     pausedForApproval: boolean;
@@ -180,16 +185,9 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlapWaitSavedMs: number;
         scheduler: any;
     };
-    loopStopped?: undefined;
-    approval?: undefined;
-    text?: undefined;
-    apcResult?: undefined;
-    lastErr?: undefined;
-    speculativeCacheStats?: undefined;
-    apcStats?: undefined;
 } | {
-    sliced?: undefined;
-    traceStepsSnapshot?: undefined;
+    selfHealingState: any;
+    selfHealingStats: any;
     completed: boolean;
     pausedForApproval: boolean;
     pausedForTakeover: boolean;
@@ -284,19 +282,9 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         binderSource: any;
         stepCount: number;
     };
-    loopStopped?: undefined;
-    ropeRootHash?: undefined;
-    hashropeStats?: undefined;
-    text?: undefined;
-    thunkStats?: undefined;
-    lastErr?: undefined;
-    dtocState?: undefined;
-    dtocStats?: undefined;
-    contextPilotStats?: undefined;
 } | {
-    recapGraph?: undefined;
-    sliced?: undefined;
-    traceStepsSnapshot?: undefined;
+    selfHealingState: any;
+    selfHealingStats: any;
     completed: boolean;
     loopStopped: boolean;
     pausedForApproval: boolean;
@@ -333,23 +321,9 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlapWaitSavedMs: number;
         scheduler: any;
     };
-    approval?: undefined;
-    ropeRootHash?: undefined;
-    hashropeStats?: undefined;
-    thunkStats?: undefined;
-    apcResult?: undefined;
-    lastErr?: undefined;
-    focusState?: undefined;
-    dtocState?: undefined;
-    dtocStats?: undefined;
-    contextIndex?: undefined;
-    contextPilotStats?: undefined;
-    speculativeCacheStats?: undefined;
-    apcStats?: undefined;
 } | {
-    sliced?: undefined;
-    traceStepsSnapshot?: undefined;
-    loopStopped?: undefined;
+    selfHealingState: any;
+    selfHealingStats: any;
     completed: boolean;
     pausedForApproval: boolean;
     pausedForTakeover: boolean;
@@ -467,18 +441,9 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlapWaitSavedMs: number;
         scheduler: any;
     };
-    text?: undefined;
-    thunkStats?: undefined;
-    apcResult?: undefined;
-    lastErr?: undefined;
-    apcStats?: undefined;
 } | {
-    sliced?: undefined;
-    traceStepsSnapshot?: undefined;
-    loopStopped?: undefined;
-    approval?: undefined;
-    ropeRootHash?: undefined;
-    hashropeStats?: undefined;
+    selfHealingState: any;
+    selfHealingStats: any;
     completed: boolean;
     pausedForApproval: boolean;
     pausedForTakeover: boolean;
@@ -585,20 +550,9 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     };
     apcStats: any;
     apcResult: any;
-    lastErr?: undefined;
 } | {
-    recapGraph?: undefined;
-    sliced?: undefined;
-    traceStepsSnapshot?: undefined;
-    loopStopped?: undefined;
-    approval?: undefined;
-    ropeRootHash?: undefined;
-    hashropeStats?: undefined;
-    text?: undefined;
-    contentsSnapshot?: undefined;
-    transientStats?: undefined;
-    thunkStats?: undefined;
-    apcResult?: undefined;
+    selfHealingState: any;
+    selfHealingStats: any;
     completed: boolean;
     pausedForApproval: boolean;
     pausedForTakeover: boolean;

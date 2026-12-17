@@ -141,6 +141,12 @@ export function buildTutorSystemPromptLayoutCore({
   maxSourceChars = 12000,
   readDiskSource = null,
   priorSourceOrder = [],
+  standingRulesPrompt = '',
+  securityPolicyParts = [],
+  trustedPolicyParts = [],
+  untrustedDynamicSections = [],
+  maxTotalChars = 60_000,
+  untrustedDynamicMaxChars = 12_000,
 }: any = {}) {
   const pack = activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
   const packName = String(pack?.name || 'Workspace').trim() || 'Workspace';
@@ -262,13 +268,28 @@ export function buildTutorSystemPromptLayoutCore({
     });
   }
 
+  const resolvedTrustedPolicyParts: string[] = [];
+  if (typeof standingRulesPrompt === 'string' && standingRulesPrompt.trim()) {
+    resolvedTrustedPolicyParts.push(`<standing-rules>\n${standingRulesPrompt.trim()}\n</standing-rules>`);
+  }
+  for (const part of Array.isArray(securityPolicyParts) ? securityPolicyParts : []) {
+    if (typeof part === 'string' && part.trim()) resolvedTrustedPolicyParts.push(part.trim());
+  }
+  for (const part of Array.isArray(trustedPolicyParts) ? trustedPolicyParts : []) {
+    if (typeof part === 'string' && part.trim()) resolvedTrustedPolicyParts.push(part.trim());
+  }
+
   const slicedSources = Array.isArray(sources) ? sources.slice(0, maxSources) : [];
   return canonicalizeSystemPromptSections({
+    trustedPolicyParts: resolvedTrustedPolicyParts,
     staticParts,
     instructions,
     sources: slicedSources,
     priorSourceOrder,
     dynamicSections,
+    untrustedDynamicSections,
+    maxTotalChars,
+    untrustedDynamicMaxChars,
     formatSourceBlock: (s: any) => {
       const key = String(s.citeKey || 'S?').slice(0, 8);
       const title = String(s.title || 'Source').slice(0, 140);

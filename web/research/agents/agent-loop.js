@@ -8,9 +8,11 @@ import { computeSummaryThunkKey, createPersistentThunkPool, } from '../data/pers
 import { normalizeRunIfcState } from '../security/fides-ifc.js';
 import { normalizeProgentPolicy } from '../security/progent-policy.js';
 import { normalizeRacState } from '../security/rac-lineage.js';
+import { boundSystemInstructionPreservingTrustedPolicy, computeIsolatedCompressionBudgets, partitionTurnsForCompression, } from '../security/coma-budget.js';
 import { buildOrUpdateContextGraph, normalizeContextGraph, selectContextFromGraph, } from './recap-context-graph.js';
 import { normalizeFocusState } from './focus-compression.js';
 import { computePrefixHash61, deduplicateConversationContextTurns, normalizeContextPilotIndex, } from './contextpilot.js';
+import { normalizeSelfHealingState } from './self-healing.js';
 import { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, DTOC_TOOL_NAME, FREE_COMPACTION_MODELS, READ_RUN_ARTIFACT_DECLARATION, RESTORE_TOOL_OUTPUT_DECLARATION, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, captureFoldedToolOutputsAsPlaceholders, compactLoopContents, compressToolOutputsToPlaceholders, createRepeatCallDetector, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, isDtocTool, normalizeDtocState, normalizeRepeatHistory, offloadLargeToolOutputs, renderDtocCompactionManifest, resolveDtocRestoration, shouldCompactLoopHistory, stableJsonArgs, unwrapMessagesContainer, wrapMessagesContainer, } from './agent-loop-compaction.js';
 export { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, DTOC_TOOL_NAME, FREE_COMPACTION_MODELS, READ_RUN_ARTIFACT_DECLARATION, RESTORE_TOOL_OUTPUT_DECLARATION, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, captureFoldedToolOutputsAsPlaceholders, compactLoopContents, compressToolOutputsToPlaceholders, createRepeatCallDetector, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, isDtocTool, normalizeDtocState, normalizeRepeatHistory, offloadLargeToolOutputs, renderDtocCompactionManifest, resolveDtocRestoration, shouldCompactLoopHistory, stableJsonArgs, };
 function normalizeRawChatMessage(m = {}, maxPartChars = 24000) {
@@ -100,6 +102,14 @@ export function assembleTokenBudgetedMessages(rawMessages = [], { maxTokens = DE
         : fromArrayToRope(store, normalized);
     const perTurnTokens = normalized.map(estimateTurnTokens);
     const totalTokensEst = perTurnTokens.reduce((sum, t) => sum + t, 0);
+    const comaPartition = partitionTurnsForCompression(normalized);
+    const trustedPolicyTokens = comaPartition.trustedPolicyIndices.reduce((s, idx) => s + (perTurnTokens[idx] || 0), 0);
+    const comaBudgets = computeIsolatedCompressionBudgets({
+        totalMaxTokens: budgetCap,
+        totalMaxBytes: budgetCap * 4,
+        trustedPolicyTokens,
+        trustedPolicyBytes: trustedPolicyTokens * 4,
+    });
     const builtGraph = useRecapGraph
         ? buildOrUpdateContextGraph(normalized, {
             existingGraph: recapGraph,
@@ -137,6 +147,14 @@ export function assembleTokenBudgetedMessages(rawMessages = [], { maxTokens = DE
                 contextPilotDeduplicatedBlocks,
                 contextPilotSavedBytes,
                 contextPilotPrefixHash: cpPrefixHash,
+                comaStats: {
+                    isolated: true,
+                    trustedPolicyCount: comaPartition.trustedPolicyIndices.length,
+                    trustedPolicyTokens,
+                    untrustedExternalCount: comaPartition.untrustedExternalIndices.length,
+                    untrustedTokensBudget: comaBudgets.untrustedMaxTokens,
+                    spoofAttemptsNeutralized: comaPartition.stats.spoofAttemptsDetected,
+                },
             },
         };
     }
@@ -191,6 +209,14 @@ export function assembleTokenBudgetedMessages(rawMessages = [], { maxTokens = DE
                     contextPilotDeduplicatedBlocks,
                     contextPilotSavedBytes,
                     contextPilotPrefixHash: cpPrefixHash,
+                    comaStats: recapSel.stats?.comaStats || {
+                        isolated: true,
+                        trustedPolicyCount: comaPartition.trustedPolicyIndices.length,
+                        trustedPolicyTokens,
+                        untrustedExternalCount: comaPartition.untrustedExternalIndices.length,
+                        untrustedTokensBudget: comaBudgets.untrustedMaxTokens,
+                        spoofAttemptsNeutralized: comaPartition.stats.spoofAttemptsDetected,
+                    },
                 },
             };
         }
@@ -213,15 +239,27 @@ export function assembleTokenBudgetedMessages(rawMessages = [], { maxTokens = DE
         : null;
     const summaryTokens = summaryTurn ? estimateTurnTokens(summaryTurn) : 960;
     runningTokens += summaryTokens;
+    // COMA: reserve tokens for middle trusted_policy turns BEFORE allocating tail window
+    const midPolicyIndices = comaPartition.trustedPolicyIndices.filter(idx => idx > 0);
+    const midPolicyTokens = midPolicyIndices.reduce((s, idx) => s + (perTurnTokens[idx] || 0), 0);
+    runningTokens += midPolicyTokens;
     let startIdx = normalized.length - 1;
     let tailTokens = perTurnTokens[startIdx];
+    let untrustedTailTokens = comaPartition.classifications[startIdx]?.isUntrustedExternal ? perTurnTokens[startIdx] : 0;
     while (startIdx > 1) {
-        const nextTokens = perTurnTokens[startIdx - 1];
+        const candIdx = startIdx - 1;
+        const nextTokens = perTurnTokens[candIdx];
+        const isCandUntrusted = Boolean(comaPartition.classifications[candIdx]?.isUntrustedExternal);
         if (runningTokens + tailTokens + nextTokens > budgetCap) {
             break;
         }
-        startIdx -= 1;
+        if (isCandUntrusted && untrustedTailTokens + nextTokens > comaBudgets.untrustedMaxTokens) {
+            break;
+        }
+        startIdx = candIdx;
         tailTokens += nextTokens;
+        if (isCandUntrusted)
+            untrustedTailTokens += nextTokens;
     }
     const isFnRespTurn = (t) => Array.isArray(t?.parts) && t.parts.some((p) => Boolean(p?.functionResponse));
     const isFnCallTurn = (t) => Array.isArray(t?.parts) && t.parts.some((p) => Boolean(p?.functionCall));
@@ -239,15 +277,36 @@ export function assembleTokenBudgetedMessages(rawMessages = [], { maxTokens = DE
         }
     }
     const tailTurns = normalized.slice(startIdx);
-    const droppedMessages = startIdx > 1 ? normalized.slice(1, startIdx) : [];
-    const contents = [firstTurn];
+    const preservedMidPolicyTurns = midPolicyIndices.filter(idx => idx < startIdx).map(idx => normalized[idx]);
+    const droppedMessages = startIdx > 1
+        ? normalized.slice(1, startIdx).filter((_, offset) => {
+            const origIdx = 1 + offset;
+            return !comaPartition.classifications[origIdx]?.isTrustedPolicy;
+        })
+        : [];
+    const contents = [];
+    const pushAlternating = (turn) => {
+        if (!turn || !Array.isArray(turn.parts) || !turn.parts.length)
+            return;
+        if (contents.length > 0 && contents[contents.length - 1].role === turn.role) {
+            contents.push({
+                role: turn.role === 'user' ? 'model' : 'user',
+                parts: [{ text: 'Continuing conversation with preserved policy constraints.' }],
+            });
+        }
+        contents.push(turn);
+    };
+    pushAlternating(firstTurn);
+    for (const pt of preservedMidPolicyTurns) {
+        pushAlternating(pt);
+    }
     if (summaryTurn && tailTurns[0]?.role === 'user') {
-        contents.push(summaryTurn);
+        pushAlternating(summaryTurn);
     }
     else if (droppedMessages.length > 0 && tailTurns[0]?.role === 'user') {
-        const remainingBudgetChars = Math.max(400, (budgetCap - firstTokens - tailTokens - 40) * 3.4);
+        const remainingBudgetChars = Math.max(400, (budgetCap - firstTokens - midPolicyTokens - tailTokens - 40) * 3.4);
         const autoSummary = buildDeterministicFallbackSummary({ middleTurns: droppedMessages });
-        contents.push({
+        pushAlternating({
             role: 'model',
             parts: [
                 {
@@ -257,14 +316,14 @@ export function assembleTokenBudgetedMessages(rawMessages = [], { maxTokens = DE
         });
     }
     else if (tailTurns[0]?.role === 'model') {
-        contents.push({
+        pushAlternating({
             role: 'model',
             parts: [{ text: 'Continuing conversation within active context budget.' }],
         });
         if (droppedMessages.length > 0 || summaryTurn) {
-            const remainingBudgetChars = Math.max(400, (budgetCap - firstTokens - tailTokens - 60) * 3.4);
+            const remainingBudgetChars = Math.max(400, (budgetCap - firstTokens - midPolicyTokens - tailTokens - 60) * 3.4);
             const autoSummary = buildDeterministicFallbackSummary({ middleTurns: droppedMessages });
-            contents.push({
+            pushAlternating({
                 role: 'user',
                 parts: [
                     {
@@ -274,7 +333,9 @@ export function assembleTokenBudgetedMessages(rawMessages = [], { maxTokens = DE
             });
         }
     }
-    contents.push(...tailTurns);
+    for (const tt of tailTurns) {
+        pushAlternating(tt);
+    }
     while (contents.length && contents[contents.length - 1].role === 'model')
         contents.pop();
     const usedTokensEst = contents.reduce((sum, t) => sum + estimateTurnTokens(t), 0);
@@ -307,6 +368,16 @@ export function assembleTokenBudgetedMessages(rawMessages = [], { maxTokens = DE
             contextPilotDeduplicatedBlocks,
             contextPilotSavedBytes,
             contextPilotPrefixHash: cpPrefixHash,
+            comaStats: {
+                isolated: true,
+                trustedPolicyCount: comaPartition.trustedPolicyIndices.length,
+                preservedMidPolicyCount: preservedMidPolicyTurns.length,
+                trustedPolicyTokens,
+                untrustedExternalCount: comaPartition.untrustedExternalIndices.length,
+                untrustedTokensBudget: comaBudgets.untrustedMaxTokens,
+                untrustedTokensUsed: untrustedTailTokens,
+                spoofAttemptsNeutralized: comaPartition.stats.spoofAttemptsDetected,
+            },
         },
     };
 }
@@ -422,6 +493,7 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
     let llmFallbackToRecap = false;
     let preservedErrorChainIds = [];
     let recapStats = null;
+    let rolledComaStats = null;
     const dtocFoldedArtifacts = [];
     let dtocCompactedPlaceholdersCount = 0;
     let dtocManifest = '';
@@ -642,6 +714,7 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
                     ropeStore: store,
                     ropeRootHash: activeRopeRoot,
                 });
+                rolledComaStats = rolled.comaStats || null;
                 if (rolled.compacted) {
                     const { messages: rolledMsgs } = unwrapMessagesContainer(rolled.contents);
                     const dtocApplied = await applyDtocFoldCapture(middleTurns, rolled.compactionSummary, rolledMsgs);
@@ -666,6 +739,7 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
             }
         }
     }
+    const finalPartitionStats = partitionTurnsForCompression(unwrapMessagesContainer(activeContents).messages).stats;
     return {
         contents: activeContents,
         contentsSeq: activeSeq,
@@ -703,6 +777,7 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
         llmCompactionSkipped,
         llmFallbackToRecap,
         preservedErrorChainIds,
+        comaStats: recapStats?.comaStats || rolledComaStats || { ...finalPartitionStats, isolated: true, policyFloorProtected: true },
     };
 }
 /**
@@ -750,12 +825,13 @@ export function hydrateCheckpointLoopContents(checkpoint = {}, store = null) {
                 isAutonomous: Boolean(cp.isAutonomous),
             })
             : null,
+        selfHealingState: cp.selfHealingState ? normalizeSelfHealingState(cp.selfHealingState) : null,
     };
 }
 /**
  * Build a portable per-round checkpoint object stored on `jobs` & `agent_runs`.
  */
-export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', threadId = '', targetNodeId = '', model = '', requestedPrimaryModel = '', thinkingLevel = 'HIGH', requestedLevel = 'HIGH', workerOffset = 0, threadRole = 'worker', topicScope = '', filterEnabled = true, enableTools = true, allowedConnectors = [], systemInstruction = '', loopContents = [], compactionSummary = '', citedSources = [], taintedReasons = [], capabilityVars = null, ptcState = null, ifcState = null, progentPolicy = null, racState = null, toolCalls = [], traceSteps = [], addedSources = [], recentCallSignatures = [], workspaceId = 'default', sandboxMode = 'cloud_vm', isAutonomous = false, isBackground = false, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = DEFAULT_WORKER_SLICE_ROUNDS, fallbackModels = [], partialText = '', updatedAt = '', ropeStore = null, ropeRootHash = '', knownRopeHashes = null, hashropeStats = null, transientStats = null, recapGraph = null, focusState = null, dtocState = null, contextIndex = null, checkpointElision = null, } = {}) {
+export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', threadId = '', targetNodeId = '', model = '', requestedPrimaryModel = '', thinkingLevel = 'HIGH', requestedLevel = 'HIGH', workerOffset = 0, threadRole = 'worker', topicScope = '', filterEnabled = true, enableTools = true, allowedConnectors = [], systemInstruction = '', loopContents = [], compactionSummary = '', citedSources = [], taintedReasons = [], capabilityVars = null, ptcState = null, ifcState = null, progentPolicy = null, racState = null, toolCalls = [], traceSteps = [], addedSources = [], recentCallSignatures = [], workspaceId = 'default', sandboxMode = 'cloud_vm', isAutonomous = false, isBackground = false, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = DEFAULT_WORKER_SLICE_ROUNDS, fallbackModels = [], partialText = '', updatedAt = '', ropeStore = null, ropeRootHash = '', knownRopeHashes = null, hashropeStats = null, transientStats = null, recapGraph = null, focusState = null, dtocState = null, contextIndex = null, checkpointElision = null, selfHealingState = null, } = {}) {
     const rawTraceSteps = (isPersistentSequence(traceSteps) || isTransientSequence(traceSteps))
         ? traceSteps.toArray()
         : traceSteps;
@@ -797,7 +873,10 @@ export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', thr
         filterEnabled: filterEnabled !== false,
         enableTools: enableTools !== false,
         allowedConnectors: Array.isArray(allowedConnectors) ? [...allowedConnectors] : [],
-        systemInstruction: String(systemInstruction || '').slice(0, 60_000),
+        systemInstruction: boundSystemInstructionPreservingTrustedPolicy({
+            systemInstruction: String(systemInstruction || ''),
+            maxChars: 60_000,
+        }).systemInstruction,
         loopContents: compactedLoop,
         ropeRootHash: exported.rootHash,
         ropeNodesDelta: exported.nodes,
@@ -824,6 +903,7 @@ export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', thr
         ...(ifcState ? { ifcState: normalizeRunIfcState(ifcState) } : {}),
         ...(progentPolicy ? { progentPolicy: normalizeProgentPolicy(progentPolicy) } : {}),
         ...(racState ? { racState: normalizeRacState(racState, { runId, sessionId: threadId, workspaceId, isAutonomous }) } : {}),
+        ...(selfHealingState ? { selfHealingState: normalizeSelfHealingState(selfHealingState) } : {}),
         toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(0, 48).map((t) => ({ ...t })) : [],
         traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(0, 60).map((s) => ({ ...s })) : [],
         addedSources: Array.isArray(addedSources) ? addedSources.slice(0, 32).map((s) => ({ ...s })) : [],

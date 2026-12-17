@@ -189,6 +189,7 @@ import {
   createSpeculativeToolCache,
   runManagedToolLoop,
 } from "../../web/lib/managed-agent-harness.mjs";
+import { normalizeSelfHealingState } from "../../web/lib/self-healing-core.mjs";
 import {
   bindPlanTemplateSlotsWithCascade,
   createAgenticPlanCache,
@@ -3847,7 +3848,8 @@ export class WorkspaceDO {
         const res = await this.callWorkerGeminiJson({
           model: QUARANTINED_EXTRACTOR_MODEL,
           thinkingLevel: "LOW",
-          prompt: extractReq.prompt,
+          systemInstruction: extractReq.systemInstruction || "",
+          prompt: extractReq.untrustedContent || extractReq.prompt,
           responseSchema: extractReq.responseSchema,
           signal: ctrl.signal,
         });
@@ -10181,7 +10183,7 @@ export class WorkspaceDO {
     return null;
   }
 
-  async callWorkerGeminiJson({ prompt, responseSchema, model = FINAL_FILTER_MODEL, thinkingLevel = FINAL_FILTER_LEVEL, signal = null }) {
+  async callWorkerGeminiJson({ prompt, systemInstruction = "", responseSchema, model = FINAL_FILTER_MODEL, thinkingLevel = FINAL_FILTER_LEVEL, signal = null }) {
     const keys = collectGeminiKeys(this.env);
     if (!keys.length) return null;
     this.cooldownTracker.syncKeys(keys);
@@ -10217,6 +10219,9 @@ export class WorkspaceDO {
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: genConfig,
       };
+      if (typeof systemInstruction === "string" && systemInstruction.trim()) {
+        bodyObj.systemInstruction = { parts: [{ text: systemInstruction }] };
+      }
       const invoke = (useVertex) =>
         fetcher(buildGeminiUrl(step.model, "generateContent", step.apiKey, { useVertex }), {
           method: "POST",
@@ -11357,6 +11362,7 @@ export class WorkspaceDO {
       dtocState: state.dtocState || existingRun?.dtocState || null,
       contextIndex: state.contextIndex || existingRun?.contextIndex || null,
       racState: state.racState || existingRun?.racState || null,
+      selfHealingState: state.selfHealingState || existingRun?.selfHealingState || null,
       citedSources: state.citedSources || null,
       recentCallSignatures: Array.isArray(state.recentCallSignatures) ? state.recentCallSignatures : [],
       domainPackId: state.domainPackId || "",
@@ -11378,7 +11384,7 @@ export class WorkspaceDO {
     return { ok: true, job: this.getJob(jobId) };
   }
 
-  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", compactionMode = "recap_hybrid", recapGraph = null, focusState = null, dtocState = null, contextIndex = null, racState = null, partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", routineId = "", enablePlanCache = true, filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], capabilityVars = {}, ifcState = null, progentPolicy = null, citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
+  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", compactionMode = "recap_hybrid", recapGraph = null, focusState = null, dtocState = null, contextIndex = null, racState = null, selfHealingState = null, partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", routineId = "", enablePlanCache = true, filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], capabilityVars = {}, ifcState = null, progentPolicy = null, citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
     const activePack = this.getActiveDomainPack(domainPackId || "");
     const activeRunId = runId || this.ensureDurableRunForJob({ jobId, threadId, kind, sandboxMode, primaryModel, maxSteps: maxRounds, progentPolicy });
     const existingWorkerRun = this.getDurableRun(activeRunId, { includeSteps: false });
@@ -11451,6 +11457,9 @@ export class WorkspaceDO {
     let latestFocusState = focusState || existingWorkerRun?.focusState || null;
     let latestDtocState = normalizeDtocState(dtocState || existingWorkerRun?.dtocState || null);
     let latestContextIndex = normalizeContextPilotIndex(contextIndex || existingWorkerRun?.contextIndex || null);
+    let latestSelfHealingState = (selfHealingState || existingWorkerRun?.selfHealingState)
+      ? normalizeSelfHealingState(selfHealingState || existingWorkerRun?.selfHealingState)
+      : null;
     let hydratedRacState = normalizeRacState(racState || existingWorkerRun?.racState || null, {
       runId: activeRunId,
       sessionId: String(threadId || ""),
@@ -14338,6 +14347,52 @@ export class WorkspaceDO {
       topicScope: String(topicScope || ""),
       allowedConnectors: scopedTools.scope,
       memoryTainted: turnTaintedReasons.length > 0,
+      enableSelfHealing: true,
+      selfHealingState: latestSelfHealingState,
+      resolveToolAccessLevel: (toolName) => {
+        const entry = mcpBundle.toolLookup.get(toolName);
+        if (entry) return entry.accessLevel === "write" ? "write" : "read";
+        if (
+          isWorkspaceWriteTool(toolName) ||
+          isWebInteractiveTool(toolName) ||
+          isWebCredentialTool(toolName) ||
+          toolName === "vm_write_file" ||
+          toolName === "vm_edit_file" ||
+          toolName === "vm_exec"
+        ) {
+          return "write";
+        }
+        return "read";
+      },
+      onSelfHealingEvent: (evt) => {
+        if (!evt) return;
+        const st = String(evt.state || "");
+        if (st === "healed" || st === "exhausted" || st === "blocked") {
+          const summaryMsg =
+            st === "healed"
+              ? `Self-healed ${evt.toolName} (${evt.category}) in ${evt.attempts || 1} attempt(s)`
+              : st === "blocked"
+                ? `Self-healing halted ${evt.toolName}: ${evt.reason || "security_blocked"}`
+                : `Self-healing exhausted ${evt.toolName} (${evt.category})`;
+          upsertToolRecord({
+            id: makeUid("heal"),
+            name: String(evt.toolName || "self_healing"),
+            args: {},
+            status: st === "healed" ? "done" : "error",
+            summary: summaryMsg.slice(0, 140),
+            layerLabel: `Self-Healing · ${st === "healed" ? "Healed" : st === "blocked" ? "Policy Stop" : "Diagnostics"}`,
+            durationMs: 0,
+            addedCiteKeys: [],
+          });
+          this.appendDurableRunStep(activeRunId, {
+            round: Number(evt.round || 0),
+            kind: "self_healing",
+            toolName: String(evt.toolName || ""),
+            status: st === "healed" ? "done" : (st === "blocked" ? "blocked" : "error"),
+            summary: summaryMsg.slice(0, 200),
+          });
+        }
+      },
       bindPlanSlots: ({ template, taskQuery: tq, topicScope: ts, keys: kList, cooldownTracker: tr, workerOffset: wOff }) =>
         bindPlanTemplateSlotsWithCascade({
           template,
@@ -14676,6 +14731,7 @@ export class WorkspaceDO {
           toolCtx.dtocState = latestDtocState;
         }
         if (info.contextIndex) latestContextIndex = info.contextIndex;
+        if (info.selfHealingState) latestSelfHealingState = normalizeSelfHealingState(info.selfHealingState);
         const cp = buildLoopCheckpoint({
           jobId,
           runId: activeRunId,
@@ -14702,6 +14758,7 @@ export class WorkspaceDO {
           focusState: latestFocusState,
           dtocState: latestDtocState,
           contextIndex: latestContextIndex,
+          selfHealingState: latestSelfHealingState,
           compactionSummary: latestCompactionSummary,
           partialText: gatheredText,
           citedSources: toolCtx.citedSources,
@@ -14736,6 +14793,7 @@ export class WorkspaceDO {
             focusState: latestFocusState,
             dtocState: latestDtocState,
             contextIndex: latestContextIndex,
+            ...(latestSelfHealingState ? { selfHealingState: latestSelfHealingState } : {}),
             racState: toolCtx.racState,
             toolCalls: records,
             addedSources: sources,
@@ -14754,6 +14812,7 @@ export class WorkspaceDO {
           toolCtx.dtocState = latestDtocState;
         }
         if (info.contextIndex) latestContextIndex = info.contextIndex;
+        if (info.selfHealingState) latestSelfHealingState = normalizeSelfHealingState(info.selfHealingState);
         const cp = buildLoopCheckpoint({
           jobId,
           runId: activeRunId,
@@ -14780,6 +14839,7 @@ export class WorkspaceDO {
           focusState: latestFocusState,
           dtocState: latestDtocState,
           contextIndex: latestContextIndex,
+          selfHealingState: latestSelfHealingState,
           compactionSummary: latestCompactionSummary,
           partialText: gatheredText,
           citedSources: toolCtx.citedSources,
@@ -14816,6 +14876,7 @@ export class WorkspaceDO {
           focusState: latestFocusState,
           dtocState: latestDtocState,
           contextIndex: latestContextIndex,
+          ...(latestSelfHealingState ? { selfHealingState: latestSelfHealingState } : {}),
           partialText: gatheredText,
           toolCalls: [...records],
           traceSteps: cp.traceSteps,
@@ -14855,6 +14916,7 @@ export class WorkspaceDO {
             focusState: latestFocusState,
             dtocState: latestDtocState,
             contextIndex: latestContextIndex,
+            ...(latestSelfHealingState ? { selfHealingState: latestSelfHealingState } : {}),
             racState: toolCtx.racState,
             pausedSlice: nextSliceState,
           });

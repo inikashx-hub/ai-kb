@@ -93,6 +93,7 @@ import {
   planSpeculativePrefetchFollowups,
   runManagedToolLoop,
 } from '../../../web/lib/managed-agent-harness.mjs';
+import { normalizeSelfHealingState } from '../../../web/lib/self-healing-core.mjs';
 import { normalizeContextPilotIndex } from '../../../web/lib/contextpilot-core.mjs';
 import { sanitizeCheckpointTokens } from '../../../web/lib/agent-runtime-core.mjs';
 import { buildHttpFallbackApprovalRequest } from '../../../web/lib/browser-stream-core.mjs';
@@ -2844,6 +2845,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     let latestFocusState = src.focusState || hydratedInitial?.focusState || null;
     let latestDtocState = toolCtx.dtocState;
     let latestContextIndex = normalizeContextPilotIndex(src.contextIndex || hydratedInitial?.contextIndex || null);
+    let latestSelfHealingState = src.selfHealingState || hydratedInitial?.selfHealingState
+      ? normalizeSelfHealingState(src.selfHealingState || hydratedInitial?.selfHealingState)
+      : null;
     const compactionMode = String(src.compactionMode || 'recap_hybrid');
     let pausedResult: any = null;
 
@@ -3148,6 +3152,79 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       topicScope: src.topicScope || '',
       allowedConnectors: scopedTools.scope,
       memoryTainted: turnTaintedReasons.length > 0,
+      enableSelfHealing: src.enableSelfHealing !== false,
+      selfHealingState: latestSelfHealingState,
+      resolveToolAccessLevel: (toolName: string) => {
+        const entry = mcpBundle.toolLookup.get(toolName);
+        if (entry) return entry.accessLevel === 'write' ? 'write' : 'read';
+        if (
+          isWorkspaceWriteTool(toolName) ||
+          isWebInteractiveTool(toolName) ||
+          isWebCredentialTool(toolName) ||
+          CODING_WRITE_TOOL_NAMES.has(toolName) ||
+          toolName === 'vm_write_file' ||
+          toolName === 'vm_edit_file' ||
+          toolName === 'vm_exec'
+        ) {
+          return 'write';
+        }
+        return 'read';
+      },
+      refreshDriftedToolSchema: async ({ toolName }: any = {}) => {
+        const entry = mcpBundle.toolLookup.get(toolName);
+        if (!entry?.connector?.id || entry.connector.builtIn) return null;
+        try {
+          const refreshedConn = await wsMcpRegistry.refreshConnector(entry.connector.id);
+          if (refreshedConn && Array.isArray(refreshedConn.tools)) {
+            const updatedBundle = buildMcpGeminiToolDeclarations([refreshedConn], threadRole, undefined, {
+              routingConfig: routingCfg,
+              userIntentText,
+              includeDiscoveryMetaTool: false,
+            });
+            const refreshedEntry = updatedBundle?.toolLookup?.get(toolName);
+            const refreshedDecl = (updatedBundle?.declarations || []).find((d: any) => d?.name === toolName);
+            if (refreshedEntry) mcpBundle.toolLookup.set(toolName, refreshedEntry);
+            if (refreshedDecl) {
+              const idx = toolDecls.findIndex((d: any) => d?.name === toolName);
+              if (idx >= 0) toolDecls[idx] = refreshedDecl;
+              else toolDecls.push(refreshedDecl);
+              return { schema: refreshedDecl.parameters || refreshedDecl, refreshed: true };
+            }
+          }
+        } catch {}
+        return null;
+      },
+      onSelfHealingEvent: (evt: any) => {
+        if (!evt) return;
+        const st = String(evt.state || '');
+        if (st === 'healed' || st === 'exhausted' || st === 'blocked') {
+          const summaryMsg =
+            st === 'healed'
+              ? `Self-healed ${evt.toolName} (${evt.category}) in ${evt.attempts || 1} attempt(s): ${(evt.repairChanges || []).slice(0, 3).join(', ')}`
+              : st === 'blocked'
+                ? `Self-healing halted ${evt.toolName}: ${evt.reason || 'security_blocked'}`
+                : `Self-healing exhausted ${evt.toolName} (${evt.category}): ${evt.reason || 'budget_cap'}`;
+          callbacks.onToolEvent?.({
+            id: makeThreadUid('heal'),
+            name: String(evt.toolName || 'self_healing'),
+            args: {},
+            status: st === 'healed' ? 'done' : 'error',
+            summary: summaryMsg.slice(0, 140),
+            layerLabel: `Self-Healing · ${st === 'healed' ? 'Healed' : st === 'blocked' ? 'Policy Stop' : 'Diagnostics'}`,
+            durationMs: 0,
+            addedCiteKeys: [],
+          });
+          if (isValidAgentRunId(toolCtx.runId)) {
+            serverRunStore.appendStep(toolCtx.runId, {
+              round: Number(evt.round || 0),
+              kind: 'self_healing',
+              toolName: String(evt.toolName || ''),
+              status: st === 'healed' ? 'done' : st === 'blocked' ? 'blocked' : 'error',
+              summary: summaryMsg.slice(0, 200),
+            });
+          }
+        }
+      },
       bindPlanSlots: ({ template, taskQuery: tq, topicScope: ts, keys: kList, cooldownTracker: tr, workerOffset: wOff }: any) =>
         bindPlanTemplateSlotsWithCascade({
           template,
@@ -3913,6 +3990,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   focusState: latestFocusState,
                   dtocState: latestDtocState,
                   contextIndex: latestContextIndex,
+                  ...(latestSelfHealingState ? { selfHealingState: latestSelfHealingState } : {}),
                   citedSources: toolCtx.citedSources,
                   taintedReasons: turnTaintedReasons,
                   capabilityVars: toolCtx.capabilityVars,
@@ -4066,6 +4144,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   focusState: latestFocusState,
                   dtocState: latestDtocState,
                   contextIndex: latestContextIndex,
+                  ...(latestSelfHealingState ? { selfHealingState: latestSelfHealingState } : {}),
                   workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
                   pendingToolAction: approvalGate.approval?.pendingToolAction || null,
                   pendingCall: approvalGate.pendingCallMeta,
@@ -4139,6 +4218,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   focusState: latestFocusState,
                   dtocState: latestDtocState,
                   contextIndex: latestContextIndex,
+                  ...(latestSelfHealingState ? { selfHealingState: latestSelfHealingState } : {}),
                   workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
                   pendingToolAction: fbApproval?.pendingToolAction || null,
                   pendingCall: execOut.pendingCallMeta,
@@ -4196,6 +4276,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 focusState: latestFocusState,
                 dtocState: latestDtocState,
                 contextIndex: latestContextIndex,
+                ...(latestSelfHealingState ? { selfHealingState: latestSelfHealingState } : {}),
                 citedSources: toolCtx.citedSources,
                 taintedReasons: turnTaintedReasons,
                 capabilityVars: toolCtx.capabilityVars,
@@ -4337,6 +4418,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           toolCtx.dtocState = latestDtocState;
         }
         if (info.contextIndex) latestContextIndex = info.contextIndex;
+        if (info.selfHealingState) latestSelfHealingState = normalizeSelfHealingState(info.selfHealingState);
         const cp = buildLoopCheckpoint({
           jobId: toolCtx.jobId,
           runId: toolCtx.runId,
@@ -4361,6 +4443,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           focusState: latestFocusState,
           dtocState: latestDtocState,
           contextIndex: latestContextIndex,
+          selfHealingState: latestSelfHealingState,
           traceSteps: Array.isArray(info.traceSteps) ? info.traceSteps : [],
           compactionSummary: latestCompactionSummary,
           citedSources: toolCtx.citedSources,
@@ -4425,6 +4508,8 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       apcResult: loopRes.apcResult || null,
       racState: toolCtx.racState || null,
       racStats: toolCtx.racState?.stats || null,
+      selfHealingState: loopRes.selfHealingState || latestSelfHealingState || null,
+      selfHealingStats: loopRes.selfHealingStats || latestSelfHealingState?.stats || null,
       meta: {
         ...resolvedMeta,
         ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
@@ -4433,6 +4518,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         ...(toolCtx.progentPolicy ? { progentPolicy: toolCtx.progentPolicy } : {}),
         ...(toolCtx.racState ? { racState: toolCtx.racState } : {}),
         ...(loopRes.checkpointElisionStats ? { checkpointElisionStats: loopRes.checkpointElisionStats } : {}),
+        ...(loopRes.selfHealingStats ? { selfHealingStats: loopRes.selfHealingStats } : {}),
         ...(loopRes.apcResult ? { apcResult: loopRes.apcResult } : {}),
         ...(src.sleepComputeMatch?.hit
           ? {

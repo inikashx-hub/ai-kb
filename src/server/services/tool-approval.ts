@@ -348,8 +348,9 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           raceWithAbort(
             client.models.generateContent({
               model: QUARANTINED_EXTRACTOR_MODEL,
-              contents: [{ role: 'user', parts: [{ text: extractReq.prompt }] }],
+              contents: [{ role: 'user', parts: [{ text: extractReq.untrustedContent || extractReq.prompt }] }],
               config: {
+                ...(extractReq.systemInstruction ? { systemInstruction: extractReq.systemInstruction } : {}),
                 thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                 responseMimeType: 'application/json',
                 responseSchema: extractReq.responseSchema,

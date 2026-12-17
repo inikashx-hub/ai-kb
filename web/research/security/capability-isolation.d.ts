@@ -78,7 +78,16 @@ export declare function buildQuarantinedExtractionRequest({ rawText, sourceKind,
 }): {
     model: string;
     sourceKind: string;
+    systemInstruction: string;
+    untrustedContent: string;
     prompt: string;
+    comaBudget: {
+        isolated: boolean;
+        trustedInstructionChars: number;
+        untrustedMaxChars: number;
+        untrustedActualChars: number;
+        untrustedTruncatedChars: number;
+    };
     responseSchema: {
         type: string;
         properties: {
@@ -149,7 +158,16 @@ export declare function buildQuarantinedExtractionRequest({ rawText, sourceKind,
 } | {
     model: string;
     sourceKind: string;
+    systemInstruction: string;
+    untrustedContent: string;
     prompt: string;
+    comaBudget: {
+        isolated: boolean;
+        trustedInstructionChars: number;
+        untrustedMaxChars: number;
+        untrustedActualChars: number;
+        untrustedTruncatedChars: number;
+    };
     responseSchema: {
         type: string;
         properties: {
@@ -222,7 +240,16 @@ export declare function buildQuarantinedExtractionRequest({ rawText, sourceKind,
 } | {
     model: string;
     sourceKind: string;
+    systemInstruction: string;
+    untrustedContent: string;
     prompt: string;
+    comaBudget: {
+        isolated: boolean;
+        trustedInstructionChars: number;
+        untrustedMaxChars: number;
+        untrustedActualChars: number;
+        untrustedTruncatedChars: number;
+    };
     responseSchema: {
         type: string;
         properties: {

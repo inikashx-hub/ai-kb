@@ -87,9 +87,9 @@ export declare function canonicalizeProjectSources(sources?: any[], priorSourceO
     deduplicatedCount: number;
 };
 /**
- * Two-Zone ContextPilot System Prompt Layout.
+ * Two-Zone ContextPilot System Prompt Layout hardened with COMA structural partitioning.
  */
-export declare function canonicalizeSystemPromptSections({ staticParts, instructions, sources, formatSourceBlock, dynamicSections, priorSourceOrder, }?: any): {
+export declare function canonicalizeSystemPromptSections({ trustedPolicyParts, staticParts, instructions, sources, formatSourceBlock, dynamicSections, untrustedDynamicSections, priorSourceOrder, maxTotalChars, untrustedDynamicMaxChars, }?: any): {
     systemInstruction: string;
     prefixText: string;
     deltaText: string;
@@ -99,6 +99,22 @@ export declare function canonicalizeSystemPromptSections({ staticParts, instruct
     deduplicatedSourceCount: number;
     prefixBytes: number;
     deltaBytes: number;
+    comaPartition: {
+        isolated: boolean;
+        policyFloorProtected: boolean;
+        truncatedDynamicChars: number;
+        budgets: {
+            maxTotalChars: number;
+            trustedPolicyChars: number;
+            trustedWorkspaceChars: number;
+            untrustedDynamicChars: number;
+            untrustedAllowance: number;
+            workspaceAllowance: number;
+            policyFloorProtected: boolean;
+            truncatedUntrustedChars: number;
+            truncatedWorkspaceChars: number;
+        };
+    };
 };
 /**
  * Index and canonically order candidate retrieval/grounding blocks.

@@ -22,10 +22,10 @@ export declare function buildMakeCreationPrompt({ prompt, format, title, topicSc
     topicScope?: string;
     attachments?: any[];
 }): {
-    title?: undefined;
     ok: boolean;
     error: string;
     format?: undefined;
+    title?: undefined;
     attachmentCount?: undefined;
     userText?: undefined;
 } | {
@@ -71,8 +71,8 @@ export declare function buildMakeRefinementPrompt({ deliverable, instruction, ta
     targetFormat?: string;
     currentGroup?: any;
 }): {
-    title?: undefined;
     format?: undefined;
+    title?: undefined;
     userText?: undefined;
     ok: boolean;
     error: string;

@@ -15,6 +15,7 @@ import {
   formatHash61Hex,
   hashString61,
 } from '../data/hashrope.js';
+import { classifyTurnCompressionPartition } from '../security/coma-budget.js';
 
 export const FOCUS_MEMORY_VERSION = 1;
 export const DEFAULT_FOCUS_MAX_BLOCKS = 24;
@@ -197,6 +198,8 @@ function computeTurnHash(turn: any = {}): string {
 }
 
 export function isFocusKnowledgeTurn(turn: any = {}): boolean {
+  const cls = classifyTurnCompressionPartition(turn, -1);
+  if (cls.isUntrustedExternal) return false;
   const parts = Array.isArray(turn?.parts) ? turn.parts : [];
   return parts.some(
     (p: any) =>
@@ -548,11 +551,21 @@ export function consolidateFocusPhase({
 
   const keepSet = new Set<number>();
   if (msgs.length > 0) keepSet.add(0);
+  let protectedPolicyCount = msgs.length > 0 ? 1 : 0;
+  let untrustedPrunedCount = 0;
 
   for (let i = 1; i < msgs.length; i++) {
     const turn = msgs[i];
     if (!turn) continue;
+    const comaCls = classifyTurnCompressionPartition(turn, i);
     if (isFocusKnowledgeTurn(turn)) continue;
+
+    // COMA invariant: never prune trusted_policy turns (standing rules, security/progent/camel/rac policy anchors, system turns)
+    if (comaCls.isTrustedPolicy) {
+      keepSet.add(i);
+      protectedPolicyCount += 1;
+      continue;
+    }
 
     if (i >= tailBoundary) {
       keepSet.add(i);
@@ -567,7 +580,7 @@ export function consolidateFocusPhase({
     const isCall = hasTurnFunctionCall(turn);
     const isResp = hasTurnFunctionResponse(turn);
 
-    if (role === 'user' && !isResp) {
+    if (role === 'user' && !isResp && !comaCls.isUntrustedExternal) {
       keepSet.add(i);
       continue;
     }
@@ -580,7 +593,8 @@ export function consolidateFocusPhase({
       continue;
     }
 
-    if (isCall || isResp) {
+    if (isCall || isResp || comaCls.isUntrustedExternal) {
+      if (comaCls.isUntrustedExternal) untrustedPrunedCount += 1;
       continue;
     }
   }
@@ -693,6 +707,8 @@ export function consolidateFocusPhase({
       totalKnowledgeBlocks: nextBlocks.length,
       totalPrunedTurns: nextState.stats.totalPrunedTurns,
       knowledgeChars: knowledgeMarkdown.length,
+      comaProtectedPolicyCount: protectedPolicyCount,
+      untrustedPrunedCount,
     },
   };
 }

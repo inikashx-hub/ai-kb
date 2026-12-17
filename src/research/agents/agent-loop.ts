@@ -29,6 +29,12 @@ import { normalizeRunIfcState } from '../security/fides-ifc.js';
 import { normalizeProgentPolicy } from '../security/progent-policy.js';
 import { normalizeRacState } from '../security/rac-lineage.js';
 import {
+  boundSystemInstructionPreservingTrustedPolicy,
+  classifyTurnCompressionPartition,
+  computeIsolatedCompressionBudgets,
+  partitionTurnsForCompression,
+} from '../security/coma-budget.js';
+import {
   buildOrUpdateContextGraph,
   normalizeContextGraph,
   selectContextFromGraph,
@@ -39,6 +45,7 @@ import {
   deduplicateConversationContextTurns,
   normalizeContextPilotIndex,
 } from './contextpilot.js';
+import { normalizeSelfHealingState } from './self-healing.js';
 import {
   COMPACTION_FALLBACK_MODEL,
   DECLASSIFY_RUN_ARTIFACT_DECLARATION,
@@ -221,6 +228,14 @@ export function assembleTokenBudgetedMessages(
     : fromArrayToRope(store, normalized);
   const perTurnTokens = normalized.map(estimateTurnTokens);
   const totalTokensEst = perTurnTokens.reduce((sum, t) => sum + t, 0);
+  const comaPartition = partitionTurnsForCompression(normalized);
+  const trustedPolicyTokens = comaPartition.trustedPolicyIndices.reduce((s, idx) => s + (perTurnTokens[idx] || 0), 0);
+  const comaBudgets = computeIsolatedCompressionBudgets({
+    totalMaxTokens: budgetCap,
+    totalMaxBytes: budgetCap * 4,
+    trustedPolicyTokens,
+    trustedPolicyBytes: trustedPolicyTokens * 4,
+  });
   const builtGraph = useRecapGraph
     ? buildOrUpdateContextGraph(normalized, {
         existingGraph: recapGraph,
@@ -259,6 +274,14 @@ export function assembleTokenBudgetedMessages(
         contextPilotDeduplicatedBlocks,
         contextPilotSavedBytes,
         contextPilotPrefixHash: cpPrefixHash,
+        comaStats: {
+          isolated: true,
+          trustedPolicyCount: comaPartition.trustedPolicyIndices.length,
+          trustedPolicyTokens,
+          untrustedExternalCount: comaPartition.untrustedExternalIndices.length,
+          untrustedTokensBudget: comaBudgets.untrustedMaxTokens,
+          spoofAttemptsNeutralized: comaPartition.stats.spoofAttemptsDetected,
+        },
       },
     };
   }
@@ -314,6 +337,14 @@ export function assembleTokenBudgetedMessages(
           contextPilotDeduplicatedBlocks,
           contextPilotSavedBytes,
           contextPilotPrefixHash: cpPrefixHash,
+          comaStats: recapSel.stats?.comaStats || {
+            isolated: true,
+            trustedPolicyCount: comaPartition.trustedPolicyIndices.length,
+            trustedPolicyTokens,
+            untrustedExternalCount: comaPartition.untrustedExternalIndices.length,
+            untrustedTokensBudget: comaBudgets.untrustedMaxTokens,
+            spoofAttemptsNeutralized: comaPartition.stats.spoofAttemptsDetected,
+          },
         },
       };
     }
@@ -339,15 +370,27 @@ export function assembleTokenBudgetedMessages(
   const summaryTokens = summaryTurn ? estimateTurnTokens(summaryTurn) : 960;
   runningTokens += summaryTokens;
 
+  // COMA: reserve tokens for middle trusted_policy turns BEFORE allocating tail window
+  const midPolicyIndices = comaPartition.trustedPolicyIndices.filter(idx => idx > 0);
+  const midPolicyTokens = midPolicyIndices.reduce((s, idx) => s + (perTurnTokens[idx] || 0), 0);
+  runningTokens += midPolicyTokens;
+
   let startIdx = normalized.length - 1;
   let tailTokens = perTurnTokens[startIdx];
+  let untrustedTailTokens = comaPartition.classifications[startIdx]?.isUntrustedExternal ? perTurnTokens[startIdx] : 0;
   while (startIdx > 1) {
-    const nextTokens = perTurnTokens[startIdx - 1];
+    const candIdx = startIdx - 1;
+    const nextTokens = perTurnTokens[candIdx];
+    const isCandUntrusted = Boolean(comaPartition.classifications[candIdx]?.isUntrustedExternal);
     if (runningTokens + tailTokens + nextTokens > budgetCap) {
       break;
     }
-    startIdx -= 1;
+    if (isCandUntrusted && untrustedTailTokens + nextTokens > comaBudgets.untrustedMaxTokens) {
+      break;
+    }
+    startIdx = candIdx;
     tailTokens += nextTokens;
+    if (isCandUntrusted) untrustedTailTokens += nextTokens;
   }
 
   const isFnRespTurn = (t: any) => Array.isArray(t?.parts) && t.parts.some((p: any) => Boolean(p?.functionResponse));
@@ -368,15 +411,35 @@ export function assembleTokenBudgetedMessages(
   }
 
   const tailTurns = normalized.slice(startIdx);
-  const droppedMessages = startIdx > 1 ? normalized.slice(1, startIdx) : [];
+  const preservedMidPolicyTurns = midPolicyIndices.filter(idx => idx < startIdx).map(idx => normalized[idx]);
+  const droppedMessages = startIdx > 1
+    ? normalized.slice(1, startIdx).filter((_, offset) => {
+        const origIdx = 1 + offset;
+        return !comaPartition.classifications[origIdx]?.isTrustedPolicy;
+      })
+    : [];
 
-  const contents = [firstTurn];
+  const contents: any[] = [];
+  const pushAlternating = (turn: any) => {
+    if (!turn || !Array.isArray(turn.parts) || !turn.parts.length) return;
+    if (contents.length > 0 && contents[contents.length - 1].role === turn.role) {
+      contents.push({
+        role: turn.role === 'user' ? 'model' : 'user',
+        parts: [{ text: 'Continuing conversation with preserved policy constraints.' }],
+      });
+    }
+    contents.push(turn);
+  };
+  pushAlternating(firstTurn);
+  for (const pt of preservedMidPolicyTurns) {
+    pushAlternating(pt);
+  }
   if (summaryTurn && tailTurns[0]?.role === 'user') {
-    contents.push(summaryTurn);
+    pushAlternating(summaryTurn);
   } else if (droppedMessages.length > 0 && tailTurns[0]?.role === 'user') {
-    const remainingBudgetChars = Math.max(400, (budgetCap - firstTokens - tailTokens - 40) * 3.4);
+    const remainingBudgetChars = Math.max(400, (budgetCap - firstTokens - midPolicyTokens - tailTokens - 40) * 3.4);
     const autoSummary = buildDeterministicFallbackSummary({ middleTurns: droppedMessages });
-    contents.push({
+    pushAlternating({
       role: 'model',
       parts: [
         {
@@ -385,14 +448,14 @@ export function assembleTokenBudgetedMessages(
       ],
     });
   } else if (tailTurns[0]?.role === 'model') {
-    contents.push({
+    pushAlternating({
       role: 'model',
       parts: [{ text: 'Continuing conversation within active context budget.' }],
     });
     if (droppedMessages.length > 0 || summaryTurn) {
-      const remainingBudgetChars = Math.max(400, (budgetCap - firstTokens - tailTokens - 60) * 3.4);
+      const remainingBudgetChars = Math.max(400, (budgetCap - firstTokens - midPolicyTokens - tailTokens - 60) * 3.4);
       const autoSummary = buildDeterministicFallbackSummary({ middleTurns: droppedMessages });
-      contents.push({
+      pushAlternating({
         role: 'user',
         parts: [
           {
@@ -402,7 +465,9 @@ export function assembleTokenBudgetedMessages(
       });
     }
   }
-  contents.push(...tailTurns);
+  for (const tt of tailTurns) {
+    pushAlternating(tt);
+  }
 
   while (contents.length && contents[contents.length - 1].role === 'model') contents.pop();
   const usedTokensEst = contents.reduce((sum, t) => sum + estimateTurnTokens(t), 0);
@@ -437,6 +502,16 @@ export function assembleTokenBudgetedMessages(
       contextPilotDeduplicatedBlocks,
       contextPilotSavedBytes,
       contextPilotPrefixHash: cpPrefixHash,
+      comaStats: {
+        isolated: true,
+        trustedPolicyCount: comaPartition.trustedPolicyIndices.length,
+        preservedMidPolicyCount: preservedMidPolicyTurns.length,
+        trustedPolicyTokens,
+        untrustedExternalCount: comaPartition.untrustedExternalIndices.length,
+        untrustedTokensBudget: comaBudgets.untrustedMaxTokens,
+        untrustedTokensUsed: untrustedTailTokens,
+        spoofAttemptsNeutralized: comaPartition.stats.spoofAttemptsDetected,
+      },
     },
   };
 }
@@ -580,6 +655,7 @@ export async function prepareCompactedLoopContext({
   let llmFallbackToRecap = false;
   let preservedErrorChainIds: string[] = [];
   let recapStats: any = null;
+  let rolledComaStats: any = null;
   const dtocFoldedArtifacts: any[] = [];
   let dtocCompactedPlaceholdersCount = 0;
   let dtocManifest = '';
@@ -800,6 +876,7 @@ export async function prepareCompactedLoopContext({
           ropeStore: store,
           ropeRootHash: activeRopeRoot,
         });
+        rolledComaStats = rolled.comaStats || null;
         if (rolled.compacted) {
           const { messages: rolledMsgs } = unwrapMessagesContainer(rolled.contents);
           const dtocApplied = await applyDtocFoldCapture(middleTurns, rolled.compactionSummary, rolledMsgs);
@@ -821,6 +898,8 @@ export async function prepareCompactedLoopContext({
       }
     }
   }
+
+  const finalPartitionStats = partitionTurnsForCompression(unwrapMessagesContainer(activeContents).messages).stats;
 
   return {
     contents: activeContents,
@@ -859,6 +938,7 @@ export async function prepareCompactedLoopContext({
     llmCompactionSkipped,
     llmFallbackToRecap,
     preservedErrorChainIds,
+    comaStats: recapStats?.comaStats || rolledComaStats || { ...finalPartitionStats, isolated: true, policyFloorProtected: true },
   };
 }
 
@@ -909,6 +989,7 @@ export function hydrateCheckpointLoopContents(checkpoint: any = {}, store: any =
           isAutonomous: Boolean(cp.isAutonomous),
         })
       : null,
+    selfHealingState: cp.selfHealingState ? normalizeSelfHealingState(cp.selfHealingState) : null,
   };
 }
 
@@ -965,6 +1046,7 @@ export function buildLoopCheckpoint({
   dtocState = null,
   contextIndex = null,
   checkpointElision = null,
+  selfHealingState = null,
 }: any = {}) {
   const rawTraceSteps = (isPersistentSequence(traceSteps) || isTransientSequence(traceSteps))
     ? traceSteps.toArray()
@@ -1008,7 +1090,10 @@ export function buildLoopCheckpoint({
     filterEnabled: filterEnabled !== false,
     enableTools: enableTools !== false,
     allowedConnectors: Array.isArray(allowedConnectors) ? [...allowedConnectors] : [],
-    systemInstruction: String(systemInstruction || '').slice(0, 60_000),
+    systemInstruction: boundSystemInstructionPreservingTrustedPolicy({
+      systemInstruction: String(systemInstruction || ''),
+      maxChars: 60_000,
+    }).systemInstruction,
     loopContents: compactedLoop,
     ropeRootHash: exported.rootHash,
     ropeNodesDelta: exported.nodes,
@@ -1037,6 +1122,7 @@ export function buildLoopCheckpoint({
     ...(ifcState ? { ifcState: normalizeRunIfcState(ifcState) } : {}),
     ...(progentPolicy ? { progentPolicy: normalizeProgentPolicy(progentPolicy) } : {}),
     ...(racState ? { racState: normalizeRacState(racState, { runId, sessionId: threadId, workspaceId, isAutonomous }) } : {}),
+    ...(selfHealingState ? { selfHealingState: normalizeSelfHealingState(selfHealingState) } : {}),
     toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(0, 48).map((t: any) => ({ ...t })) : [],
     traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(0, 60).map((s: any) => ({ ...s })) : [],
     addedSources: Array.isArray(addedSources) ? addedSources.slice(0, 32).map((s: any) => ({ ...s })) : [],

@@ -347,7 +347,6 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         endorsementId?: string;
     }) => {
         tampered?: undefined;
-        summary?: undefined;
         episodeId?: undefined;
         snapshotSeq?: undefined;
         episode?: undefined;
@@ -355,6 +354,7 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         error: string;
         action?: undefined;
         taintStatus?: undefined;
+        summary?: undefined;
         sourceKind?: undefined;
         trustRole?: undefined;
         provenanceHash?: undefined;
@@ -362,15 +362,15 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         endorsedBy?: undefined;
         endorsedAt?: undefined;
     } | {
-        tampered?: undefined;
         error?: undefined;
-        summary?: undefined;
+        tampered?: undefined;
         episode?: undefined;
         ok: boolean;
         action: string;
         episodeId: string;
         snapshotSeq: number;
         taintStatus?: undefined;
+        summary?: undefined;
         sourceKind?: undefined;
         trustRole?: undefined;
         provenanceHash?: undefined;
@@ -378,7 +378,6 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         endorsedBy?: undefined;
         endorsedAt?: undefined;
     } | {
-        summary?: undefined;
         episodeId?: undefined;
         snapshotSeq?: undefined;
         episode?: undefined;
@@ -387,6 +386,7 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         error: string;
         action?: undefined;
         taintStatus?: undefined;
+        summary?: undefined;
         sourceKind?: undefined;
         trustRole?: undefined;
         provenanceHash?: undefined;
@@ -394,8 +394,8 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         endorsedBy?: undefined;
         endorsedAt?: undefined;
     } | {
-        tampered?: undefined;
         error?: undefined;
+        tampered?: undefined;
         ok: boolean;
         action: string;
         episodeId: string;

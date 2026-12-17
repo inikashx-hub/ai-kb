@@ -56,11 +56,11 @@ export declare function parseCronExpression(expr?: string): {
     normalized: string;
 };
 export declare function parseNaturalLanguageSchedule(inputText?: string): {
+    summary?: undefined;
     ok: boolean;
     error: string;
     scheduleKind?: undefined;
     scheduleValue?: undefined;
-    summary?: undefined;
 } | {
     error?: undefined;
     ok: boolean;
