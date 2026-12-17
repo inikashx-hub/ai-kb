@@ -508,6 +508,13 @@ export function planSpeculativePrefetchFollowups(toolName = '', _args = {}, resu
         return steps;
     }
     if (clean === 'web_search_realtime' || clean === 'mcp__realtime-web-search__web_search_realtime') {
+        const sc = payload?.structuredContent && typeof payload.structuredContent === 'object'
+            ? payload.structuredContent
+            : null;
+        const satStatus = String(payload?.saturationStatus || sc?.saturationStatus || '').trim();
+        if (satStatus === 'sufficient' && items.some(item => Boolean(item?.prefetched))) {
+            return [];
+        }
         const targetTool = clean === 'mcp__realtime-web-search__web_search_realtime'
             ? 'mcp__realtime-web-search__web_read_passage'
             : 'web_read_passage';

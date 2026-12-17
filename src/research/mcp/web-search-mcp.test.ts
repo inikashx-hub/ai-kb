@@ -17,6 +17,7 @@ import {
   classifyWebUrlStaticityTier,
   computeContentFingerprint,
   computeWebCandidateRiskSignals,
+  computeWebSourceAuthoritySignal,
   detectWebSourceContradictions,
   extractGeminiInteractionSearchResult,
   filterHitsByDomains,
@@ -36,6 +37,8 @@ import {
   normalizeVerifyArgs,
   normalizeWatchDeltaArgs,
   planParallelWebSearchQueries,
+  planPublicFallbackBackends,
+  pruneChunkContextAwareSentences,
   prunePassageWithHybridEvidence,
   rerankAndPruneWebHits,
   resolvePassageStaticityPolicy,
@@ -1117,6 +1120,208 @@ test('web-search-mcp Step 8: SSRF hit filtering, MCPSHIELD prompt-injection reda
   assert.equal(wFmt.structuredContent.typedPayload.extractedLinks.length, 1);
   assert.doesNotMatch(wFmt.structuredContent.summary, /ws_gmail_send_draft/);
 });
+
+test('web-search-mcp Step 4: EXIT+Provence context-aware sentence pruning, fingerprint dedup, and RAGBoost doc-order stability', () => {
+  // 1. Direct sentence pruner retains preceding context anchor (EXIT) + matched sentence (Provence) and drops filler & duplicates
+  const seen = new Set<string>();
+  const pr1 = pruneChunkContextAwareSentences(
+    [
+      '## Throughput Benchmarks',
+      'Overview of unrelated dashboard widgets and UI themes.',
+      'Project Helios introduced an asynchronous batching queue in Q4 2026.',
+      'It reduces p99 search tail latency from 420ms to 38ms across distributed shards.',
+      'Subscribe to our newsletter for weekly blog updates.',
+    ].join('\n'),
+    {
+      heading: 'Throughput Benchmarks',
+      origTokens: ['p99', 'latency', 'shards'],
+      synTokens: [],
+      rawQLow: 'p99 latency shards',
+      budget: 360,
+      seenSentenceFingerprints: seen,
+    }
+  );
+  assert.ok(pr1.sentencesEvaluated >= 4);
+  assert.ok(pr1.sentencesKept >= 1);
+  assert.match(pr1.prunedBlock, /reduces p99 search tail latency from 420ms to 38ms/i);
+  // Preceding context anchor defines what "It" refers to
+  assert.match(pr1.prunedBlock, /Project Helios introduced/i);
+  assert.doesNotMatch(pr1.prunedBlock, /Subscribe to our newsletter/i);
+
+  // Repeating identical key sentence in another chunk increments dedupedSpans
+  const pr2 = pruneChunkContextAwareSentences(
+    'It reduces p99 search tail latency from 420ms to 38ms across distributed shards. Unique follow-up shard failover completes in 19ms.',
+    {
+      origTokens: ['p99', 'latency', 'shards', 'failover'],
+      synTokens: [],
+      rawQLow: 'p99 latency shards failover',
+      budget: 360,
+      seenSentenceFingerprints: seen,
+    }
+  );
+  assert.ok(pr2.dedupedSpans >= 1);
+  assert.match(pr2.prunedBlock, /failover completes in 19ms/i);
+
+  // 2. Full passage pruning preserves original document order (Section 1 before Section 3 even if Section 3 scores higher)
+  const orderedDoc = [
+    '# Section 1: Architecture',
+    'The MCP gateway streams chunked passages over localhost JSON-RPC with strict prefix caching.',
+    'Filler note about theme colors and marketing slogans that should be ignored.',
+    '',
+    '# Section 2: Unrelated Cookie Notice',
+    'Accept all cookies to browse our site partners and ad preferences.',
+    'View our privacy policy and terms of service links in the footer.',
+    '',
+    '# Section 3: Exact Latency Numbers',
+    'With prefix caching enabled, time to first token drops by 64% on repeated gateway queries (p99 = 38ms).',
+  ].join('\n');
+
+  const passagePruned = prunePassageWithHybridEvidence({
+    fullMarkdown: orderedDoc,
+    url: 'https://docs.example.org/mcp-gateway',
+    title: 'MCP Gateway Docs',
+    focusQuery: 'prefix caching latency p99 gateway',
+    maxChars: 420,
+  });
+  assert.equal(passagePruned.prefixCacheOrder, true);
+  assert.ok(passagePruned.sentencesKept >= 2);
+  assert.ok(passagePruned.tokenReductionPct > 0);
+  const idxArch = passagePruned.prunedText.indexOf('MCP gateway');
+  const idxExact = passagePruned.prunedText.indexOf('64%');
+  assert.ok(idxArch !== -1 && idxExact !== -1 && idxArch < idxExact, 'Selected spans must stay in original document order');
+});
+
+test('web-search-mcp Step 5: AuthGR authority scoring and SearXNG / arXiv / Wikipedia / OpenAlex zero-key normalizers', () => {
+  // 1. AuthGR authority tiers boost primary/official sources over SEO clickbait & boilerplate
+  const authPrimary = computeWebSourceAuthoritySignal({
+    url: 'https://arxiv.org/abs/2501.16214',
+    rawTitle: 'Provence: Efficient Context Pruning',
+    rawSnippet: 'Unified context pruning and reranking.',
+  });
+  assert.equal(authPrimary.tier, 'primary_authority');
+  assert.ok(authPrimary.authorityScore >= 0.9);
+  assert.ok(authPrimary.bmBoost > 1);
+
+  const authSeo = computeWebSourceAuthoritySignal({
+    url: 'https://seo-deals.example.com/top-10',
+    rawTitle: 'Top 10 Best AI Tools 2026 - Click Here Now!',
+    rawSnippet: 'Sponsored post with affiliate disclosure.',
+  });
+  assert.equal(authSeo.tier, 'low_trust_seo');
+  assert.ok(authSeo.authorityScore < 0.3);
+  assert.ok(authSeo.bmBoost < 0);
+
+  const reranked = rerankAndPruneWebHits({
+    query: 'provence context pruning',
+    hits: [
+      {
+        id: 'seo-1',
+        index: 1,
+        citeKey: 'W1',
+        title: 'Best 10 Provence Context Pruning Tools 2026 (Sponsored Post)',
+        url: 'https://seo-deals.example.com/provence-tools',
+        domain: 'seo-deals.example.com',
+        snippet: 'Affiliate disclosure: top 10 provence context pruning tools 2026 deals.',
+        score: 0.92,
+        provider: 'tavily',
+      },
+      {
+        id: 'ax-1',
+        index: 2,
+        citeKey: 'W2',
+        title: 'Provence: Efficient and Robust Context Pruning for RAG',
+        url: 'https://arxiv.org/abs/2501.16214',
+        domain: 'arxiv.org',
+        snippet: 'Provence performs context pruning with unified reranking.',
+        score: 0.65,
+        provider: 'arxiv',
+      },
+    ],
+  });
+  assert.equal(reranked.hits[0].url, 'https://arxiv.org/abs/2501.16214');
+  assert.equal(reranked.hits[0].authorityTier, 'primary_authority');
+  assert.equal(reranked.hits[1].authorityTier, 'low_trust_seo');
+
+  // 2. Public fallback backend planner picks targeted zero-key sources by query/domain hints
+  assert.deepEqual(planPublicFallbackBackends({ query: 'arXiv paper Provence pruning' }), ['arxiv', 'openalex']);
+  assert.deepEqual(planPublicFallbackBackends({ query: 'Reserve Bank of India repo rate' }), ['wikipedia', 'openalex']);
+  assert.deepEqual(planPublicFallbackBackends({ query: 'latest cloud pricing', hasSearxng: true }), ['searxng']);
+
+  // 3. Normalizers parse SearXNG JSON, arXiv Atom XML, Wikipedia JSON, and OpenAlex inverted-index abstracts
+  const sxNorm = normalizeSerpSearchHits('searxng', {
+    results: [
+      {
+        title: 'MCP Spec 2026',
+        url: 'https://modelcontextprotocol.io/spec',
+        content: 'Official MCP specification.',
+        publishedDate: '2026-11-01',
+        score: 4.5,
+      },
+    ],
+  });
+  assert.equal(sxNorm.hits.length, 1);
+  assert.equal(sxNorm.hits[0].provider, 'searxng');
+  assert.equal(sxNorm.hits[0].publishedAt, '2026-11-01');
+
+  const arxivXml = `<?xml version="1.0" encoding="UTF-8"?>
+  <feed xmlns="http://www.w3.org/2005/Atom">
+    <entry>
+      <id>http://arxiv.org/abs/2501.16214v1</id>
+      <updated>2025-01-27T18:00:00Z</updated>
+      <published>2025-01-27T18:00:00Z</published>
+      <title>Provence: Efficient Context Pruning</title>
+      <summary>Prunes retrieved RAG passages at sentence granularity.</summary>
+      <link rel="alternate" type="text/html" href="https://arxiv.org/abs/2501.16214"/>
+    </entry>
+  </feed>`;
+  const axNorm = normalizeSerpSearchHits('arxiv', arxivXml);
+  assert.equal(axNorm.hits.length, 1);
+  assert.equal(axNorm.hits[0].url, 'https://arxiv.org/abs/2501.16214');
+  assert.equal(axNorm.hits[0].publishedAt, '2025-01-27');
+  assert.match(axNorm.hits[0].snippet, /sentence granularity/);
+
+  const wpNorm = normalizeSerpSearchHits('wikipedia', {
+    query: {
+      search: [
+        {
+          pageid: 12345,
+          title: 'Model Context Protocol',
+          snippet: 'The <span class="searchmatch">Model Context Protocol</span> is an open standard.',
+          timestamp: '2026-12-01T10:00:00Z',
+        },
+      ],
+    },
+  });
+  assert.equal(wpNorm.hits.length, 1);
+  assert.equal(wpNorm.hits[0].url, 'https://en.wikipedia.org/wiki/Model_Context_Protocol');
+  assert.doesNotMatch(wpNorm.hits[0].snippet, /<span/);
+  assert.equal(wpNorm.hits[0].publishedAt, '2026-12-01');
+
+  const oaNorm = normalizeSerpSearchHits('openalex', {
+    results: [
+      {
+        id: 'https://openalex.org/W44000001',
+        doi: 'https://doi.org/10.48550/arXiv.2412.12559',
+        title: 'EXIT: Context-Aware Extractive Compression',
+        publication_date: '2024-12-17',
+        cited_by_count: 42,
+        open_access: { oa_url: 'https://arxiv.org/abs/2412.12559' },
+        abstract_inverted_index: {
+          Context: [0],
+          compression: [1],
+          retains: [2],
+          key: [3],
+          evidence: [4],
+        },
+      },
+    ],
+  });
+  assert.equal(oaNorm.hits.length, 1);
+  assert.equal(oaNorm.hits[0].url, 'https://arxiv.org/abs/2412.12559');
+  assert.equal(oaNorm.hits[0].snippet, 'Context compression retains key evidence');
+  assert.equal(oaNorm.hits[0].publishedAt, '2024-12-17');
+});
+
 
 
 

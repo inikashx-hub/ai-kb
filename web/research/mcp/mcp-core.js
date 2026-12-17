@@ -1354,9 +1354,10 @@ export function formatMcpToolResultAsCitation(serverName, toolName, rawResult, e
                 const hitUrl = String(h.url || "").trim();
                 const existingHit = existingByUrl.get(hitUrl);
                 const preferredCite = existingHit?.citeKey || `W${nextW++}`;
+                const pubDate = String(h.publishedDate || h.publishedAt || "").trim();
                 const hitText = [
                     String(h.quoteSpan || h.snippet || "").trim(),
-                    h.publishedAt ? `Published: ${String(h.publishedAt)}` : "",
+                    pubDate ? `Published: ${pubDate}` : "",
                 ]
                     .filter(Boolean)
                     .join("\n")
@@ -1369,7 +1370,9 @@ export function formatMcpToolResultAsCitation(serverName, toolName, rawResult, e
                     url: hitUrl,
                     relPath: "",
                     text: hitText,
-                    ...(h.publishedAt ? { publishedAt: String(h.publishedAt) } : {}),
+                    ...(h.canonicalUrl ? { canonicalUrl: String(h.canonicalUrl) } : {}),
+                    ...(pubDate ? { publishedAt: pubDate, publishedDate: pubDate } : {}),
+                    ...(h.quoteSpan ? { quoteSpan: String(h.quoteSpan).slice(0, 360) } : {}),
                     ...(h.provider ? { provider: String(h.provider) } : {}),
                 };
             });

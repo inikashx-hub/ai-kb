@@ -63,6 +63,7 @@ import {
   normalizeVerifyArgs,
   normalizeWatchDeltaArgs,
   planParallelWebSearchQueries,
+  planPublicFallbackBackends,
   prunePassageWithHybridEvidence,
   rerankAndPruneWebHits,
   resolvePassageStaticityPolicy,
@@ -182,6 +183,7 @@ export function createRealtimeWebSearchExecutor({
   enableSpeculativePrefetch = true,
   enableBrowserFallback = true,
   enableAmbiguityFilter = true,
+  enablePublicFallback = true,
   nowFn = () => Date.now(),
 } = {}) {
   const effectiveResolvePublicHost =
@@ -446,9 +448,156 @@ export function createRealtimeWebSearchExecutor({
       }
     }
 
+    if (enablePublicFallback && typeof fetchImpl === "function") {
+      const searxngRaw = String(env?.SEARXNG_URL || "").trim();
+      if (searxngRaw) {
+        try {
+          const urlCheck = validatePublicWebUrl(searxngRaw, { allowLoopbackForTest });
+          if (!urlCheck.ok) {
+            warnings.push(`SearXNG fallback URL blocked by SSRF guard: ${urlCheck.reason}`);
+          } else {
+            let dnsOk = true;
+            if (typeof effectiveResolvePublicHost === "function") {
+              const hostName = new URL(urlCheck.url).hostname;
+              const dnsCheck = await effectiveResolvePublicHost(hostName, { allowLoopbackForTest });
+              if (!dnsCheck?.ok) {
+                dnsOk = false;
+                warnings.push(`SearXNG fallback host blocked by SSRF DNS guard: ${dnsCheck?.error || hostName}`);
+              }
+            }
+            if (dnsOk) {
+              const sxUrl = new URL(urlCheck.url);
+              if (!sxUrl.pathname || sxUrl.pathname === "/") {
+                sxUrl.pathname = "/search";
+              }
+              const domainQuery = domains.length ? ` (${domains.map(d => `site:${d}`).join(" OR ")})` : "";
+              sxUrl.searchParams.set("q", `${query}${domainQuery}`.slice(0, 400));
+              sxUrl.searchParams.set("format", "json");
+              sxUrl.searchParams.set("safesearch", "1");
+              if (recencyDays > 0) {
+                sxUrl.searchParams.set(
+                  "time_range",
+                  recencyDays <= 1 ? "day" : recencyDays <= 7 ? "week" : recencyDays <= 31 ? "month" : "year"
+                );
+              }
+              const resp = await fetchImpl(sxUrl.toString(), {
+                method: "GET",
+                headers: { Accept: "application/json" },
+                signal: signal || AbortSignal.timeout(5000),
+              });
+              if (resp.ok) {
+                const json = await resp.json();
+                const parsed = normalizeSerpSearchHits("searxng", json, { domains, limit });
+                if (parsed.hits.length > 0) {
+                  return {
+                    ok: true,
+                    backend: "searxng",
+                    answerSummary: parsed.answerSummary,
+                    hits: parsed.hits,
+                    warnings,
+                  };
+                }
+                warnings.push("SearXNG fallback returned 0 hits");
+              } else {
+                warnings.push(`SearXNG fallback returned HTTP ${resp.status}`);
+              }
+            }
+          }
+        } catch (err) {
+          warnings.push(`SearXNG fallback error: ${String(err?.message || err).slice(0, 120)}`);
+        }
+      }
+
+      const plannedBackends = planPublicFallbackBackends({ query, domains, hasSearxng: false });
+      const perSourceLimit = Math.max(2, Math.min(8, Number(limit) || 6));
+      const runZeroKeyBackend = async provider => {
+        try {
+          if (provider === "arxiv") {
+            const axUrl = new URL("https://export.arxiv.org/api/query");
+            axUrl.searchParams.set("search_query", `all:${query}`);
+            axUrl.searchParams.set("start", "0");
+            axUrl.searchParams.set("max_results", String(perSourceLimit));
+            const resp = await fetchImpl(axUrl.toString(), {
+              method: "GET",
+              headers: { Accept: "application/atom+xml, application/xml, text/xml" },
+              signal: signal || AbortSignal.timeout(4500),
+            });
+            if (!resp.ok) {
+              warnings.push(`arXiv fallback returned HTTP ${resp.status}`);
+              return null;
+            }
+            const xml = await resp.text();
+            const parsed = normalizeSerpSearchHits("arxiv", xml, { domains, limit: perSourceLimit });
+            if (!parsed.hits.length) return null;
+            return { subQuery: query, backend: "arxiv", answerSummary: parsed.answerSummary, hits: parsed.hits };
+          }
+          if (provider === "wikipedia") {
+            const wpUrl = new URL("https://en.wikipedia.org/w/api.php");
+            wpUrl.searchParams.set("action", "query");
+            wpUrl.searchParams.set("list", "search");
+            wpUrl.searchParams.set("srsearch", query.slice(0, 300));
+            wpUrl.searchParams.set("format", "json");
+            wpUrl.searchParams.set("utf8", "1");
+            wpUrl.searchParams.set("srlimit", String(perSourceLimit));
+            const resp = await fetchImpl(wpUrl.toString(), {
+              method: "GET",
+              headers: { Accept: "application/json" },
+              signal: signal || AbortSignal.timeout(4500),
+            });
+            if (!resp.ok) {
+              warnings.push(`Wikipedia fallback returned HTTP ${resp.status}`);
+              return null;
+            }
+            const json = await resp.json();
+            const parsed = normalizeSerpSearchHits("wikipedia", json, { domains, limit: perSourceLimit });
+            if (!parsed.hits.length) return null;
+            return { subQuery: query, backend: "wikipedia", answerSummary: parsed.answerSummary, hits: parsed.hits };
+          }
+          if (provider === "openalex") {
+            const oaUrl = new URL("https://api.openalex.org/works");
+            oaUrl.searchParams.set("search", query.slice(0, 300));
+            oaUrl.searchParams.set("per-page", String(perSourceLimit));
+            const resp = await fetchImpl(oaUrl.toString(), {
+              method: "GET",
+              headers: { Accept: "application/json" },
+              signal: signal || AbortSignal.timeout(4500),
+            });
+            if (!resp.ok) {
+              warnings.push(`OpenAlex fallback returned HTTP ${resp.status}`);
+              return null;
+            }
+            const json = await resp.json();
+            const parsed = normalizeSerpSearchHits("openalex", json, { domains, limit: perSourceLimit });
+            if (!parsed.hits.length) return null;
+            return { subQuery: query, backend: "openalex", answerSummary: parsed.answerSummary, hits: parsed.hits };
+          }
+        } catch (err) {
+          warnings.push(`${provider} fallback error: ${String(err?.message || err).slice(0, 120)}`);
+        }
+        return null;
+      };
+
+      const settled = await Promise.allSettled(plannedBackends.map(b => runZeroKeyBackend(b)));
+      const subResults = settled
+        .filter(r => r.status === "fulfilled" && r.value && Array.isArray(r.value.hits) && r.value.hits.length > 0)
+        .map(r => r.value);
+      if (subResults.length > 0) {
+        const merged = mergeParallelSearchResults(subResults, { domains, limit });
+        if (merged.hits.length > 0) {
+          return {
+            ok: true,
+            backend: subResults.length > 1 ? "public_federated" : subResults[0].backend,
+            answerSummary: merged.answerSummary,
+            hits: merged.hits,
+            warnings,
+          };
+        }
+      }
+    }
+
     return {
       ok: false,
-      error: warnings.join("; ") || "No SERP fallback API key configured (TAVILY_API_KEY / BRAVE_SEARCH_API_KEY).",
+      error: warnings.join("; ") || "No SERP fallback API key configured (TAVILY_API_KEY / BRAVE_SEARCH_API_KEY / SEARXNG_URL).",
       warnings,
     };
   }
@@ -527,6 +676,12 @@ export function createRealtimeWebSearchExecutor({
     internalFullCapture = false,
   }) {
     const rawMd = String(fullMarkdown || "").trim();
+    const rawScan = sanitizeWebEvidenceField(rawMd, {
+      maxChars: Math.max(4800, rawMd.length),
+      fieldName: "raw_passage",
+      preserveNewlines: true,
+    });
+    const cleanMd = rawScan.cleanText || rawMd;
     const resolvedUrl = finalUrl || url;
     let queryVecs = [];
     let clauseWeights;
@@ -535,11 +690,11 @@ export function createRealtimeWebSearchExecutor({
     if (
       !skipLateInteraction &&
       focusQuery &&
-      rawMd.length > 360 &&
+      cleanMd.length > 360 &&
       typeof embedTextsImpl === "function" &&
       !signal?.aborted
     ) {
-      const blocks = chunkWebMarkdownBlocks(rawMd, {
+      const blocks = chunkWebMarkdownBlocks(cleanMd, {
         title,
         url: resolvedUrl,
         maxBlocks: 12,
@@ -565,7 +720,7 @@ export function createRealtimeWebSearchExecutor({
     }
 
     const pruned = prunePassageWithHybridEvidence({
-      fullMarkdown: rawMd,
+      fullMarkdown: cleanMd,
       url: resolvedUrl,
       title,
       focusQuery,
@@ -592,6 +747,9 @@ export function createRealtimeWebSearchExecutor({
       ttlMs: staticity.ttlMs,
       chunksEvaluated: pruned.chunksEvaluated,
       tokenReductionPct: pruned.tokenReductionPct,
+      sentencesKept: pruned.sentencesKept,
+      dedupedSpans: pruned.dedupedSpans,
+      rawInjectionScan: rawScan,
       usedLateInteraction: pruned.usedLateInteraction,
       allowLoopbackForTest,
     });
@@ -1459,6 +1617,7 @@ export function createRealtimeWebSearchExecutor({
     const geminiConfigured = resolveKeys().length > 0;
     const tavilyConfigured = Boolean(String(env?.TAVILY_API_KEY || "").trim());
     const braveConfigured = Boolean(String(env?.BRAVE_SEARCH_API_KEY || "").trim());
+    const searxngConfigured = Boolean(String(env?.SEARXNG_URL || "").trim());
     const shadowStats = shadowRouteGraph?.getStats?.(workspaceId) || { total: 0 };
     const browserReady = detectBrowserCapabilityImpl().browserRunner === "playwright";
     const statusObj = {
@@ -1470,6 +1629,8 @@ export function createRealtimeWebSearchExecutor({
         geminiGrounding: geminiConfigured,
         tavilyFallback: tavilyConfigured,
         braveFallback: braveConfigured,
+        searxngFallback: searxngConfigured,
+        publicZeroKeyFallback: Boolean(enablePublicFallback),
       },
       pipelineCapabilities: {
         parallelClauseFanOut: true,
@@ -1480,6 +1641,9 @@ export function createRealtimeWebSearchExecutor({
         asteriaStaticityCache: enableCache,
         hybridBm25fRrfRerank: true,
         ephemeralHybridChunkRerank: true,
+        exitProvenceSentencePruning: true,
+        ragBoostPrefixOrder: true,
+        authGrAuthorityScoring: true,
         lateInteractionChamfer: typeof embedTextsImpl === "function",
         ambiguityDualOrderFilter: enableAmbiguityFilter,
         crossSourceContradictionRadar: true,

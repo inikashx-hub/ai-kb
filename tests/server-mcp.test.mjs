@@ -2187,3 +2187,106 @@ test("server-web-search-mcp Step 8: DNS-rebinding SSRF guard, MCPSHIELD injectio
   assert.equal(statusJson.untrustedExternalQuarantine, true);
 });
 
+test("server-web-search-mcp Step 4+5: zero-key public fallback federation, SearXNG SSRF guard, sentence pruning, and AuthGR authority boost", async () => {
+  const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const calledUrls = [];
+
+  // 1. Zero API keys + blocked loopback SEARXNG_URL -> SSRF guard blocks SearXNG and falls back cleanly to arXiv + OpenAlex
+  const execZeroKey = createRealtimeWebSearchExecutor({
+    enableAmbiguityFilter: false,
+    allowLoopbackForTest: false,
+    env: { SEARXNG_URL: "http://127.0.0.1:8888/search" },
+    getGeminiApiKeys: () => [],
+    fetchImpl: async url => {
+      const u = String(url);
+      calledUrls.push(u);
+      if (u.startsWith("https://export.arxiv.org/api/query")) {
+        const xml = `<?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <id>http://arxiv.org/abs/2511.07117v1</id>
+            <published>2025-11-10T00:00:00Z</published>
+            <title>RAGBoost: Prefix-Cache Ordering for RAG</title>
+            <summary>RAGBoost preserves prefix cache ordering and deduplicates repeated spans.</summary>
+            <link rel="alternate" type="text/html" href="https://arxiv.org/abs/2511.07117"/>
+          </entry>
+        </feed>`;
+        return new Response(xml, { status: 200, headers: { "Content-Type": "application/atom+xml" } });
+      }
+      if (u.startsWith("https://api.openalex.org/works")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                id: "https://openalex.org/W99999",
+                title: "Top 10 Best RAG Tips 2026 (Sponsored Post)",
+                publication_date: "2026-01-01",
+                cited_by_count: 1,
+                primary_location: {
+                  landing_page_url: "https://seo-deals.example.com/rag-tips",
+                },
+                abstract_inverted_index: { Click: [0], here: [1], now: [2] },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      throw new Error(`Unexpected fetch URL: ${u}`);
+    },
+    fetchPublicHtmlImpl: async url => {
+      if (String(url).includes("arxiv.org")) {
+        return {
+          finalUrl: url,
+          contentType: "text/html; charset=utf-8",
+          body: [
+            "<html><head><title>RAGBoost: Prefix-Cache Ordering</title></head><body><main>",
+            "<h2>Introduction</h2><p>RAG systems suffer KV cache misses when chunks reorder between turns.</p>",
+            "<h2>Method</h2><p>RAGBoost sorts retained chunks in canonical document order. It improves TTFT latency by 58% across multi-turn benchmarks.</p>",
+            "</main></body></html>",
+          ].join(""),
+        };
+      }
+      return {
+        finalUrl: url,
+        contentType: "text/html; charset=utf-8",
+        body: "<html><body><p>Accept all cookies. Privacy Policy. Top 10 best tools sponsored post.</p></body></html>",
+      };
+    },
+  });
+
+  const searchRes = await execZeroKey.executeTool("web_search_realtime", {
+    query: "arXiv RAGBoost prefix cache ordering",
+    mode: "balanced",
+  });
+  assert.equal(searchRes.isError, undefined);
+  assert.equal(searchRes.structuredContent.backend, "public_federated");
+  assert.ok(searchRes.structuredContent.warnings.some(w => /SearXNG.*SSRF guard/i.test(w)));
+  assert.equal(calledUrls.some(u => u.includes("127.0.0.1:8888")), false);
+  // arXiv (primary_authority) must rank above SEO clickbait hit
+  assert.equal(searchRes.structuredContent.hits[0].url, "https://arxiv.org/abs/2511.07117");
+  assert.equal(searchRes.structuredContent.hits[0].authorityTier, "primary_authority");
+  assert.ok(searchRes.structuredContent.evidencePruning.sentencesKept >= 1);
+  assert.equal(searchRes.structuredContent.evidencePruning.prefixCacheOrder, true);
+
+  // web_read_passage exposes sentence pruning telemetry
+  const passageRes = await execZeroKey.executeTool("web_read_passage", {
+    url: "https://arxiv.org/abs/2511.07117",
+    focusQuery: "TTFT latency improvement prefix cache",
+    maxChars: 500,
+    bypassCache: true,
+  });
+  assert.equal(passageRes.isError, undefined);
+  assert.ok(passageRes.structuredContent.sentencesKept >= 1);
+  assert.match(passageRes.structuredContent.passageText, /TTFT latency by 58%/);
+
+  // Status advertises zero-key fallback & Step 4+5 capabilities
+  const statusJson = JSON.parse(execZeroKey.readResource("websearch://status").contents[0].text);
+  assert.equal(statusJson.backends.searxngFallback, true);
+  assert.equal(statusJson.backends.publicZeroKeyFallback, true);
+  assert.equal(statusJson.pipelineCapabilities.exitProvenceSentencePruning, true);
+  assert.equal(statusJson.pipelineCapabilities.ragBoostPrefixOrder, true);
+  assert.equal(statusJson.pipelineCapabilities.authGrAuthorityScoring, true);
+});
+
+

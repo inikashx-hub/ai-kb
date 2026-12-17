@@ -3,17 +3,71 @@ export declare const BUILTIN_WEB_SEARCH_CONNECTOR_NAME = "Real-Time Web Search M
 export declare const BUILTIN_WEB_SEARCH_ENDPOINT_PATH = "/api/mcp/web-search";
 export declare const WEB_SEARCH_STATUS_RESOURCE_URI = "websearch://status";
 export type WebSearchMode = "fast" | "balanced" | "deep";
-export type WebSearchProvider = "gemini_grounding" | "tavily" | "brave" | "direct_fetch" | "none";
+export type WebSearchProvider = "gemini_grounding" | "tavily" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "public_federated" | "direct_fetch" | "none";
 export type WebStaticityTier = "volatile" | "semi_static" | "static_immutable";
+export type WebAuthorityTier = "primary_authority" | "official_reference" | "standard" | "low_trust_seo";
+export type WebClaimVerdictStatus = "supported" | "partially_supported" | "contradicted" | "unverified";
+export type SemanticCiteClass = "Supported" | "Partially Supported" | "Unsupported" | "Uncertain";
+export interface WebEvidenceSpan {
+    citeKey: string;
+    url: string;
+    canonicalUrl?: string;
+    publishedDate?: string;
+    quoteSpan: string;
+}
+export interface WebClaimVerdict {
+    claim: string;
+    verdict: WebClaimVerdictStatus;
+    semanticCiteClass: SemanticCiteClass;
+    confidence: number;
+    rationale: string;
+    citeKeys: string[];
+    evidenceSpans?: WebEvidenceSpan[];
+}
+export interface WebVerifySummaryStats {
+    totalClaims: number;
+    supported: number;
+    partiallySupported: number;
+    unsupported: number;
+    uncertain: number;
+    conflictCount: number;
+}
+export interface WebInjectionGuardSummary {
+    flagged: boolean;
+    risk: "none" | "medium" | "high";
+    reasons: string[];
+    neutralizedCount: number;
+    blockedUrlsCount?: number;
+}
+export interface WebFidesTypedPayload {
+    pageTitle: string;
+    canonicalUrl: string;
+    contentType: "article" | "portal" | "form" | "docs" | "other";
+    summaryBullets: string[];
+    keyEntities: Array<{
+        kind: string;
+        value: string;
+    }>;
+    extractedLinks: Array<{
+        label: string;
+        url: string;
+        untrustedCandidate: true;
+    }>;
+    interactiveHint: string;
+    suspiciousDirectivesDetected: boolean;
+    suspiciousReason: string;
+}
 export interface SearchHit {
     id: string;
     index: number;
     citeKey: string;
     title: string;
     url: string;
+    canonicalUrl?: string;
     domain: string;
     snippet: string;
     publishedAt?: string;
+    publishedDate?: string;
     provider: WebSearchProvider;
     score?: number;
     quoteSpan?: string;
@@ -23,6 +77,19 @@ export interface SearchHit {
     chamferScore?: number;
     rrfScore?: number;
     riskScore?: number;
+    authorityScore?: number;
+    authorityTier?: WebAuthorityTier;
+    llmVerified?: boolean;
+    debiasedConsensus?: boolean;
+}
+export interface WebAmbiguityFilterSummary {
+    executed: boolean;
+    dualOrder: boolean;
+    thinkingLevel: string;
+    poolSize: number;
+    keptCount: number;
+    droppedCount: number;
+    reason: string;
 }
 export declare const REALTIME_WEB_SEARCH_TOOLS: ({
     name: string;
@@ -247,7 +314,12 @@ export declare function extractGeminiInteractionSearchResult(interaction?: any, 
     hits: SearchHit[];
     searchQueries: string[];
 };
-export declare function normalizeSerpSearchHits(provider: "tavily" | "brave", rawJson?: any, { domains, limit }?: {
+export declare function planPublicFallbackBackends({ query, domains, hasSearxng, }?: {
+    query?: string;
+    domains?: string[];
+    hasSearxng?: boolean;
+}): Array<"searxng" | "arxiv" | "wikipedia" | "openalex">;
+export declare function normalizeSerpSearchHits(provider: "tavily" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex", rawJson?: any, { domains, limit }?: {
     domains?: string[];
     limit?: number;
 }): {
@@ -255,6 +327,41 @@ export declare function normalizeSerpSearchHits(provider: "tavily" | "brave", ra
     hits: SearchHit[];
 };
 export declare function filterHitsByDomains(hits?: SearchHit[], domains?: string[]): SearchHit[];
+export declare function filterSafePublicWebHits<T extends {
+    url?: string;
+}>(rawHits?: T[], { allowLoopbackForTest }?: {
+    allowLoopbackForTest?: boolean;
+}): {
+    hits: T[];
+    blockedUrls: Array<{
+        url: string;
+        reason: string;
+    }>;
+};
+export declare function sanitizeWebEvidenceField(rawText?: any, { maxChars, fieldName, preserveNewlines, }?: {
+    maxChars?: number;
+    fieldName?: string;
+    preserveNewlines?: boolean;
+}): {
+    cleanText: string;
+    flagged: boolean;
+    risk: "none" | "medium" | "high";
+    reasons: string[];
+    neutralizedCount: number;
+};
+export declare function buildWebConnectorTypedPayload({ pageTitle, canonicalUrl, contentType, summaryBullets, keyEntities, hits, injectionGuard, allowLoopbackForTest, }: {
+    pageTitle?: string;
+    canonicalUrl?: string;
+    contentType?: "article" | "portal" | "form" | "docs" | "other";
+    summaryBullets?: string[];
+    keyEntities?: Array<{
+        kind: string;
+        value: string;
+    }>;
+    hits?: SearchHit[];
+    injectionGuard?: WebInjectionGuardSummary;
+    allowLoopbackForTest?: boolean;
+}): WebFidesTypedPayload;
 export declare function assignWebCiteKeys(rawHits?: Array<Partial<SearchHit>>): SearchHit[];
 export declare function computeContentFingerprint(text?: string): string;
 export interface TemporalWebSearchPolicy {
@@ -329,6 +436,10 @@ export interface EvidencePruningStats {
     prunedChars: number;
     tokenReductionPct: number;
     lateInteractionUsed: boolean;
+    sentencesEvaluated?: number;
+    sentencesKept?: number;
+    dedupedSpans?: number;
+    prefixCacheOrder?: boolean;
 }
 export declare function normalizeUnitVec(vec: unknown): number[];
 export declare function isBoilerplateWebBlock(blockText?: string): boolean;
@@ -338,6 +449,24 @@ export declare function chunkWebMarkdownBlocks(mdText?: string, { title, url, ma
     maxBlocks?: number;
     targetChunkChars?: number;
 }): WebMarkdownChunk[];
+/**
+ * EXIT (arXiv:2412.12559) + Provence (arXiv:2501.16214) + RAGBoost (arXiv:2511.07117)
+ * Context-aware sentence-level extractive pruning with adaptive thresholding,
+ * immediate dependency-anchor retention, and fingerprint deduplication.
+ */
+export declare function pruneChunkContextAwareSentences(chunkText?: string, { heading, origTokens, synTokens, rawQLow, budget, seenSentenceFingerprints, }?: {
+    heading?: string;
+    origTokens?: string[];
+    synTokens?: string[];
+    rawQLow?: string;
+    budget?: number;
+    seenSentenceFingerprints?: Set<string>;
+}): {
+    prunedBlock: string;
+    sentencesEvaluated: number;
+    sentencesKept: number;
+    dedupedSpans: number;
+};
 export declare function prunePassageWithHybridEvidence({ fullMarkdown, url, title, focusQuery, maxChars, queryVecs, clauseWeights, chunkVecsById, nowMs, publishedAt, recencyHalfLifeDays, recencyBoost, }?: {
     fullMarkdown?: string;
     url?: string;
@@ -362,6 +491,48 @@ export declare function prunePassageWithHybridEvidence({ fullMarkdown, url, titl
     bestBm25: number;
     bestChamfer: number;
     chunkDocVecs: number[][];
+    sentencesEvaluated: number;
+    sentencesKept: number;
+    dedupedSpans: number;
+    prefixCacheOrder: boolean;
+};
+/**
+ * AuthGR-inspired (ACL 2026 Industry) heuristic source-authority & anti-SEO-spam scorer.
+ */
+export declare function computeWebSourceAuthoritySignal({ url, domain, rawTitle, rawSnippet, rawPassage, focusedPassage, }?: {
+    url?: string;
+    domain?: string;
+    rawTitle?: string;
+    rawSnippet?: string;
+    rawPassage?: string;
+    focusedPassage?: string;
+}): {
+    authorityScore: number;
+    tier: WebAuthorityTier;
+    bmBoost: number;
+    riskBump: number;
+    reasons: string[];
+};
+export declare function computeWebCandidateRiskSignals({ url, domain, rawTitle, rawSnippet, safeTitle, safeSnippet, rawPassage, focusedPassage, bmScore, query, }?: {
+    url?: string;
+    domain?: string;
+    rawTitle?: string;
+    rawSnippet?: string;
+    safeTitle?: string;
+    safeSnippet?: string;
+    rawPassage?: string;
+    focusedPassage?: string;
+    bmScore?: number;
+    query?: string;
+}): {
+    injectionFlagged: boolean;
+    seoSpamFlagged: boolean;
+    thinContentFlagged: boolean;
+    authorityScore: number;
+    authorityTier: WebAuthorityTier;
+    authorityBoost: number;
+    riskBump: number;
+    reasons: string[];
 };
 export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesByUrl, temporalPolicy, queryVecs, clauseWeights, docVecsByUrl, chunkVecsByUrl, maxHits, nowMs, }?: {
     query?: string;
@@ -384,8 +555,26 @@ export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesB
     temporalPolicy: TemporalWebSearchPolicy;
     evidencePruning: EvidencePruningStats;
 };
-export declare function assessWebSearchSaturation(rerankedCandidates?: any[], { query }?: {
+export declare function buildWebFilterCandidatePool(rerankedCandidates?: any[], maxPool?: number): any[];
+export declare function applyWebAmbiguityFilterResults({ rerankedCandidates, rerankedHits, parsedVerdict, query, maxPool, }: {
+    rerankedCandidates: any[];
+    rerankedHits: SearchHit[];
+    parsedVerdict: any;
     query?: string;
+    maxPool?: number;
+}): {
+    hits: SearchHit[];
+    candidates: any[];
+    keptCount: number;
+    droppedCount: number;
+    droppedUrls: string[];
+    debiasedConsensus: boolean;
+    reason: string;
+};
+export declare function assessWebSearchSaturation(rerankedCandidates?: any[], { query, filterApplied, droppedCount, }?: {
+    query?: string;
+    filterApplied?: boolean;
+    droppedCount?: number;
 }): {
     saturationStatus: "sufficient" | "refine_needed";
     reason: string;
@@ -396,13 +585,96 @@ export declare function assessWebSearchSaturation(rerankedCandidates?: any[], { 
         reason: string;
     };
     borderlineIds: string[];
+    earlyTermination: {
+        shouldTerminate: boolean;
+        reason: string;
+        headroom: number;
+        saturationRatio: number;
+        upperRatio: number;
+    };
 };
 export declare function detectWebSourceContradictions(hits?: SearchHit[], prefetchedPassagesByUrl?: Map<string, {
     title?: string;
     passageText?: string;
     publishedAt?: string;
 }> | Record<string, any>, query?: string): any[];
-export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays, domains, backend, answerSummary, hits, warnings, subQueries, prefetchedUrls, conflicts, saturationStatus, temporalPolicy, evidencePruning, }: {
+export declare function normalizeSemanticCiteVerdict(raw?: string): {
+    verdict: WebClaimVerdictStatus;
+    semanticCiteClass: SemanticCiteClass;
+};
+export declare const WEB_CLAIM_VERIFICATION_RESPONSE_SCHEMA: {
+    type: string;
+    properties: {
+        verdicts: {
+            type: string;
+            items: {
+                type: string;
+                properties: {
+                    claim: {
+                        type: string;
+                    };
+                    verdict: {
+                        type: string;
+                        enum: string[];
+                    };
+                    confidence: {
+                        type: string;
+                    };
+                    rationale: {
+                        type: string;
+                    };
+                    evidenceQuote: {
+                        type: string;
+                    };
+                    sourceIndices: {
+                        type: string;
+                        items: {
+                            type: string;
+                        };
+                    };
+                };
+                required: string[];
+            };
+        };
+    };
+    required: string[];
+};
+export declare function buildWebClaimVerificationPrompt({ claims, evidenceEntries, todayIso, }: {
+    claims: string[];
+    evidenceEntries: Array<{
+        citeKey?: string;
+        url?: string;
+        title?: string;
+        publishedDate?: string;
+        passageText?: string;
+    }>;
+    todayIso?: string;
+}): string;
+export declare function selectRelevantCachedPassagesForClaims(claims?: string[], cachedEntries?: Array<{
+    url?: string;
+    finalUrl?: string;
+    title?: string;
+    fullMarkdown?: string;
+    publishedDate?: string;
+}>, { maxPassages }?: {
+    maxPassages?: number;
+}): any[];
+export declare function auditClaimsAgainstEvidence({ claims, hits, passageMap, conflicts, llmVerdicts, }: {
+    claims: string[];
+    hits?: SearchHit[];
+    passageMap?: Map<string, {
+        title?: string;
+        passageText?: string;
+        publishedAt?: string;
+        publishedDate?: string;
+    }> | Record<string, any>;
+    conflicts?: any[];
+    llmVerdicts?: any[];
+}): {
+    verdicts: WebClaimVerdict[];
+    summaryStats: WebVerifySummaryStats;
+};
+export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays, domains, backend, answerSummary, hits, warnings, subQueries, prefetchedUrls, conflicts, saturationStatus, saturationReason, ambiguityFilter, temporalPolicy, evidencePruning, allowLoopbackForTest, blockedUrlsCount, }: {
     query: string;
     mode: WebSearchMode;
     recencyDays?: number;
@@ -415,8 +687,12 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays
     prefetchedUrls?: string[];
     conflicts?: any[];
     saturationStatus?: "sufficient" | "refine_needed";
+    saturationReason?: string;
+    ambiguityFilter?: WebAmbiguityFilterSummary;
     temporalPolicy?: TemporalWebSearchPolicy;
     evidencePruning?: EvidencePruningStats;
+    allowLoopbackForTest?: boolean;
+    blockedUrlsCount?: number;
 }): {
     content: {
         type: string;
@@ -431,15 +707,19 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays
         answerSummary: string;
         hits: SearchHit[];
         warnings: string[];
+        injectionGuard: WebInjectionGuardSummary;
+        typedPayload: WebFidesTypedPayload;
         subQueries?: string[];
         prefetchedUrls?: string[];
         conflicts?: any[];
         saturationStatus?: "refine_needed" | "sufficient";
+        saturationReason?: string;
+        ambiguityFilter?: WebAmbiguityFilterSummary;
         temporalPolicy?: TemporalWebSearchPolicy;
         evidencePruning?: EvidencePruningStats;
     };
 };
-export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuery, maxChars, passageText, fullLength, mode, viaShadowApi, shadowRouteId, learnedShadowRoutes, staticityTier, ttlMs, chunksEvaluated, tokenReductionPct, usedLateInteraction, }: {
+export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuery, maxChars, passageText, fullLength, mode, viaShadowApi, shadowRouteId, learnedShadowRoutes, staticityTier, ttlMs, chunksEvaluated, tokenReductionPct, sentencesKept, dedupedSpans, rawInjectionScan, usedLateInteraction, publishedDate, allowLoopbackForTest, }: {
     url: string;
     finalUrl?: string;
     title?: string;
@@ -460,7 +740,17 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
     ttlMs?: number;
     chunksEvaluated?: number;
     tokenReductionPct?: number;
+    sentencesKept?: number;
+    dedupedSpans?: number;
+    rawInjectionScan?: {
+        flagged: boolean;
+        risk: "none" | "medium" | "high";
+        reasons: string[];
+        neutralizedCount: number;
+    };
     usedLateInteraction?: boolean;
+    publishedDate?: string;
+    allowLoopbackForTest?: boolean;
 }): {
     content: {
         type: string;
@@ -470,6 +760,8 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
         citeKey: string;
         url: string;
         finalUrl: string;
+        canonicalUrl: string;
+        publishedDate?: string;
         title: string;
         focusQuery: string;
         maxChars: number;
@@ -479,6 +771,8 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
         ttlMs: number;
         chunksEvaluated?: number;
         tokenReductionPct?: number;
+        sentencesKept?: number;
+        dedupedSpans?: number;
         usedLateInteraction?: true;
         shadowRouteId?: string;
         learnedShadowRoutes?: {
@@ -491,45 +785,53 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
         fullLength: number;
         excerptLength: number;
         fingerprint: string;
+        quoteSpan?: string;
         passageText: string;
+        injectionGuard: WebInjectionGuardSummary;
+        typedPayload: WebFidesTypedPayload;
     };
 };
-export declare function formatVerifyClaimsMcpResult({ verdicts, hits, backend, referenceReadErrors, }: {
+export declare function formatVerifyClaimsMcpResult({ verdicts, hits, backend, referenceReadErrors, conflicts, summaryStats, usedCachedChunksCount, allowLoopbackForTest, }: {
     verdicts: Array<{
         claim: string;
-        verdict: "supported" | "partially_supported" | "contradicted" | "unverified";
+        verdict: WebClaimVerdictStatus;
+        semanticCiteClass?: SemanticCiteClass;
         confidence: number;
         rationale: string;
         citeKeys: string[];
+        evidenceSpans?: WebEvidenceSpan[];
     }>;
     hits: SearchHit[];
-    backend: WebSearchProvider;
+    backend: WebSearchProvider | "cached_chunks";
     referenceReadErrors?: Array<{
         url: string;
         reason: string;
     }>;
+    conflicts?: any[];
+    summaryStats?: WebVerifySummaryStats;
+    usedCachedChunksCount?: number;
+    allowLoopbackForTest?: boolean;
 }): {
     content: {
         type: string;
         text: string;
     }[];
     structuredContent: {
-        backend: WebSearchProvider;
-        verdicts: {
-            claim: string;
-            verdict: "supported" | "partially_supported" | "contradicted" | "unverified";
-            confidence: number;
-            rationale: string;
-            citeKeys: string[];
-        }[];
+        backend: "cached_chunks" | WebSearchProvider;
+        verdicts: WebClaimVerdict[];
+        summaryStats: WebVerifySummaryStats;
         hits: SearchHit[];
         referenceReadErrors: {
             url: string;
             reason: string;
         }[];
+        injectionGuard: WebInjectionGuardSummary;
+        typedPayload: WebFidesTypedPayload;
+        conflicts?: any[];
+        usedCachedChunksCount?: number;
     };
 };
-export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDays, isUrl, backend, summary, fingerprint, hits, warnings, }: {
+export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDays, isUrl, backend, summary, fingerprint, hits, warnings, allowLoopbackForTest, }: {
     target: string;
     sinceIso?: string;
     recencyDays?: number;
@@ -539,6 +841,7 @@ export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDay
     fingerprint?: string;
     hits?: SearchHit[];
     warnings?: string[];
+    allowLoopbackForTest?: boolean;
 }): {
     content: {
         type: string;
@@ -554,6 +857,8 @@ export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDay
         summary: string;
         hits: SearchHit[];
         warnings: string[];
+        injectionGuard: WebInjectionGuardSummary;
+        typedPayload: WebFidesTypedPayload;
     };
 };
 //# sourceMappingURL=web-search-mcp.d.ts.map
