@@ -186,6 +186,13 @@ import {
   runManagedToolLoop,
 } from "../../web/lib/managed-agent-harness.mjs";
 import {
+  bindPlanTemplateSlotsWithCascade,
+  createAgenticPlanCache,
+} from "../../web/lib/agentic-plan-cache-core.mjs";
+import {
+  createSleepTimeComputeManager,
+} from "../../web/lib/sleep-time-compute-core.mjs";
+import {
   buildOrUpdateContextGraph,
   normalizeContextGraph,
 } from "../../web/lib/recap-context-graph-core.mjs";
@@ -1324,6 +1331,14 @@ export class WorkspaceDO {
     });
     this.thunkPool = createPersistentThunkPool();
     this.speculativeCache = createSpeculativeToolCache({ maxEntries: 160 });
+    this.planCache = createAgenticPlanCache({
+      persistFn: (state) => this.setRuntimeKv("agentic_plan_cache", state),
+    });
+    this.sleepCompute = createSleepTimeComputeManager({
+      workspaceId: this.workspaceId,
+      persistFn: (state) => this.setRuntimeKv("sleep_time_compute", state),
+    });
+    this.lastSettledSleepContext = { threadId: "", topicScope: "", messages: [] };
     const wrappedSql = wrapDoSqlite(this.sql, this.ctx?.storage || null);
     this.sqlTx = wrappedSql;
     this.studyChats = createStudyChatSqlStore({ sql: wrappedSql, supportsFts5: true });
@@ -1884,6 +1899,14 @@ export class WorkspaceDO {
       const savedCscrRouter = this.getRuntimeKv("cscr_router", null);
       if (savedCscrRouter) {
         this.cscrRouter.loadState(savedCscrRouter);
+      }
+      const savedPlanCache = this.getRuntimeKv("agentic_plan_cache", null);
+      if (savedPlanCache) {
+        this.planCache.loadState(savedPlanCache);
+      }
+      const savedSleepCompute = this.getRuntimeKv("sleep_time_compute", null);
+      if (savedSleepCompute) {
+        this.sleepCompute.loadState(savedSleepCompute);
       }
     } catch {}
 
@@ -3537,6 +3560,117 @@ export class WorkspaceDO {
     };
   }
 
+  async runWorkerSleepComputePassAsync({
+    triggerKind = "idle_gap",
+    force = false,
+    threadId = "",
+    topicScope = "",
+    recentMessages = null,
+    ingestedEvents = null,
+    ignoreIdleGapCheck = false,
+    nowMs = Date.now(),
+  } = {}) {
+    const cleanThread = String(threadId || this.lastSettledSleepContext?.threadId || "").slice(0, 80);
+    const cleanTopic = String(topicScope || this.lastSettledSleepContext?.topicScope || "").slice(0, 120);
+    let turns = Array.isArray(recentMessages) ? recentMessages : [];
+    if (!turns.length && cleanThread) {
+      try {
+        const tRows = this.sql.exec("SELECT data_json FROM threads WHERE id = ?", cleanThread).toArray();
+        if (tRows.length) {
+          const parsed = JSON.parse(tRows[0].data_json || "{}");
+          turns = Array.isArray(parsed.nodes)
+            ? parsed.nodes.slice(-6).map((n) => ({ role: n.role === "model" ? "assistant" : "user", text: n.text || "" }))
+            : [];
+        }
+      } catch {}
+    }
+    if (!turns.length && Array.isArray(this.lastSettledSleepContext?.messages) && this.lastSettledSleepContext.messages.length) {
+      turns = this.lastSettledSleepContext.messages;
+    }
+
+    const recentEvents = Array.isArray(ingestedEvents)
+      ? ingestedEvents
+      : this.listRecentIngestedEvents({ limit: 12, maxAgeMs: 24 * 3_600_000 });
+    let scheduleDigest = null;
+    try {
+      const digestRaw = this.getMeta("scheduleDigestJson", "");
+      if (digestRaw) scheduleDigest = JSON.parse(digestRaw);
+    } catch {}
+    const routines = this.listRoutines();
+    const pendingFollowups = this.listFollowups({ status: "pending", limit: 6 });
+    let pendingReminders = [];
+    try {
+      pendingReminders = this.sql
+        .exec("SELECT id, thread_id, message, fire_at_ms FROM reminders WHERE status = 'pending' ORDER BY fire_at_ms ASC LIMIT 6")
+        .toArray();
+    } catch {}
+    let kgContext = "";
+    try {
+      kgContext =
+        this.kgStore.queryRelevantGraphContext({
+          query: cleanTopic || "workspace schedule recent updates",
+          topicScope: cleanTopic,
+          limitEntities: 8,
+          limitEpisodes: 6,
+        })?.contextText || "";
+    } catch {}
+
+    let weakRadar = null;
+    try {
+      const telemetry = this.getStudyTelemetrySnapshot();
+      weakRadar = {
+        topTopics: telemetry?.weakTopics || [],
+        mistakes: telemetry?.mistakes || [],
+      };
+    } catch {}
+
+    let activeRunsCount = 0;
+    try {
+      const rRow = this.sql.exec("SELECT COUNT(*) AS cnt FROM jobs WHERE status = 'running'").toArray()[0];
+      activeRunsCount = Number(rRow?.cnt || 0);
+    } catch {}
+
+    const cal = this.getProactiveCalibration();
+    const focusState = cal?.dndEnabled ? "dnd" : "idle";
+    const keys = collectGeminiKeys(this.env);
+    const fetcher = typeof this.env?.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
+
+    const out = await this.sleepCompute.runPass({
+      contextInput: {
+        threadId: cleanThread,
+        topicScope: cleanTopic,
+        recentMessages: turns,
+        ingestedEvents: recentEvents,
+        scheduleDigest,
+        kgContext,
+        weakRadar,
+        routines,
+        pendingFollowups,
+        reminders: pendingReminders,
+        projectMemory: this.getMeta("projectMemory", ""),
+      },
+      lastUserActivityMs: ignoreIdleGapCheck ? 0 : this.getLastUserActivityMs(),
+      quotaSummary: this.getQuotaSummary(nowMs),
+      focusState,
+      activeRunsCount,
+      triggerKind,
+      force: force === true,
+      keys,
+      cooldownTracker: this.cooldownTracker,
+      fetcher,
+    });
+
+    if (out && !out.skipped) {
+      this.broadcast({
+        type: "sleep_compute_updated",
+        triggerKind,
+        inferencesCount: out.inferencesCount || 0,
+        draftsCount: out.draftsCount || 0,
+      });
+    }
+    return out;
+  }
+
   async sanitizeWorkerInboundText(rawText, { sourceKind = "external", sourceName = "", maxChars = 12000, signal = null } = {}) {
     const scan = scanAndSanitizeInboundContent(rawText, { sourceKind, sourceName, maxChars });
     let blockedByAudit = false;
@@ -5092,6 +5226,20 @@ export class WorkspaceDO {
       sourceKind: norm.sourceKind,
       decision: evalRes.posdp.decision,
     });
+    if (
+      norm.sourceKind === "webhook" ||
+      norm.sourceKind === "webhook_event" ||
+      norm.sourceKind === "gmail_alert" ||
+      norm.sourceKind === "calendar_change" ||
+      diffStatus !== "unchanged"
+    ) {
+      this.sleepCompute.recordWebhookBurstEvent();
+      await this.runWorkerSleepComputePassAsync({
+        triggerKind: "webhook_burst",
+        topicScope: norm.subject || "",
+        nowMs,
+      }).catch(() => {});
+    }
 
     return {
       ok: true,
@@ -6637,6 +6785,7 @@ export class WorkspaceDO {
     if (plan.runIdlePrewarm) {
       this.lastPrewarmMs = now;
       await this.runWorkerIdlePrewarmPassAsync({ reason: "alarm_idle", nowMs: now }).catch(() => {});
+      await this.runWorkerSleepComputePassAsync({ triggerKind: "idle_gap", nowMs: now }).catch(() => {});
     }
 
     await this.embedPendingStudyChatChunks({ limit: 4 }).catch(() => {});
@@ -10748,6 +10897,28 @@ export class WorkspaceDO {
         : "Background Worker Settled",
       body: waitReq ? waitReq.question : (fullText.slice(0, 120).replace(/\s+/g, " ") || "Output ready for review."),
     });
+    if (!isTainted && fullText && fullText.trim() && meta?.model !== "sleep-time-compute") {
+      const turns = [
+        ...(lastUserTurnText ? [{ role: "user", text: lastUserTurnText }] : []),
+        { role: "assistant", text: fullText },
+      ];
+      this.lastSettledSleepContext = {
+        threadId: String(threadId || ""),
+        topicScope: String(threadTopicScope || ""),
+        messages: turns,
+      };
+      this.sleepCompute.scheduleDebouncedPass({
+        triggerKind: "idle_gap",
+        runner: () =>
+          this.runWorkerSleepComputePassAsync({
+            triggerKind: "idle_gap",
+            ignoreIdleGapCheck: true,
+            threadId: String(threadId || ""),
+            topicScope: String(threadTopicScope || ""),
+            recentMessages: turns,
+          }),
+      });
+    }
     await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
   }
 
@@ -11105,7 +11276,7 @@ export class WorkspaceDO {
     return { ok: true, job: this.getJob(jobId) };
   }
 
-  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", compactionMode = "recap_hybrid", recapGraph = null, focusState = null, contextIndex = null, partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], capabilityVars = {}, ifcState = null, progentPolicy = null, citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
+  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", compactionMode = "recap_hybrid", recapGraph = null, focusState = null, contextIndex = null, partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", routineId = "", enablePlanCache = true, filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], capabilityVars = {}, ifcState = null, progentPolicy = null, citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
     const activePack = this.getActiveDomainPack(domainPackId || "");
     const activeRunId = runId || this.ensureDurableRunForJob({ jobId, threadId, kind, sandboxMode, primaryModel, maxSteps: maxRounds, progentPolicy });
     const existingWorkerRun = this.getDurableRun(activeRunId, { includeSteps: false });
@@ -13804,6 +13975,43 @@ export class WorkspaceDO {
       runId: activeRunId,
       thunkPool: this.thunkPool,
       speculativeCache: this.speculativeCache,
+      planCache: enablePlanCache !== false ? this.planCache : null,
+      enablePlanCache: enablePlanCache !== false,
+      routineId: String(routineId || ""),
+      domainPackId: activePack?.id || "",
+      topicScope: String(topicScope || ""),
+      allowedConnectors: scopedTools.scope,
+      memoryTainted: turnTaintedReasons.length > 0,
+      bindPlanSlots: ({ template, taskQuery: tq, topicScope: ts, keys: kList, cooldownTracker: tr, workerOffset: wOff }) =>
+        bindPlanTemplateSlotsWithCascade({
+          template,
+          taskQuery: tq,
+          topicScope: ts,
+          keys: kList,
+          cooldownTracker: tr,
+          workerOffset: wOff,
+          fetcher,
+          signal,
+        }),
+      onPlanCacheHit: (hitInfo) => {
+        upsertToolRecord({
+          id: makeUid("apc"),
+          name: "agentic_plan_cache",
+          args: { templateId: hitInfo?.templateId || "", stepCount: hitInfo?.stepCount || 0 },
+          status: "done",
+          summary: `APC cache hit (${hitInfo?.stepCount || 0} steps bound via ${hitInfo?.binderModel || "gemini-3.5-flash-lite"})`,
+          layerLabel: "APC · Test-Time Plan Cache",
+          durationMs: 1,
+          addedCiteKeys: [],
+        });
+        this.appendDurableRunStep(activeRunId, {
+          round: 0,
+          kind: "apc_plan_hit",
+          toolName: String(hitInfo?.templateId || "apc"),
+          status: "done",
+          summary: `APC cache hit: ${hitInfo?.stepCount || 0} steps bound via ${hitInfo?.binderModel || "gemini-3.5-flash-lite"}`,
+        });
+      },
       executePrefetchRead: async ({ toolName, args }) => {
         if (signal?.aborted) return null;
         if (!isToolAllowedByConnectors(toolName, scopedTools.scope, mcpBundle)) return null;
@@ -13898,7 +14106,7 @@ export class WorkspaceDO {
           this.recordQuotaUsage({
             kind: isAutonomous ? "autonomous" : "interactive",
             model: model || primaryModel,
-            routineId: String(body.routineId || ""),
+            routineId: String(routineId || ""),
             role: threadRole,
             creditKey,
           });
@@ -14245,6 +14453,8 @@ export class WorkspaceDO {
           preferredRuntime,
           isAutonomous,
           topicScope: toolCtx.topicScope,
+          routineId: String(routineId || ""),
+          enablePlanCache: enablePlanCache !== false,
           filterEnabled: toolCtx.filterEnabled,
           enableTools: enableTools !== false,
           allowedConnectors: scopedTools.scope,
@@ -14370,6 +14580,10 @@ export class WorkspaceDO {
     let contents;
     let systemInstruction = "";
     let initialContextIndex = normalizeContextPilotIndex(body.contextIndex || null);
+    let workerSleepMatch = null;
+    if (body.bypassSleepCache !== true && !isAutonomous && this.sleepCompute?.cancelScheduled) {
+      try { this.sleepCompute.cancelScheduled(); } catch {}
+    }
     if (kind === "synthesize") {
       const promptText = String(body.promptText || "").trim().slice(0, 40000);
       contents = [{ role: "user", parts: [{ text: promptText }] }];
@@ -14384,6 +14598,23 @@ export class WorkspaceDO {
             .filter(Boolean)
             .join("\n\n");
           this.recordPrewarmCacheHit(pw.matchedKeys || [], "worker_synth_job");
+        }
+      } catch {}
+      try {
+        if (body.bypassSleepCache !== true && this.sleepCompute) {
+          workerSleepMatch = this.sleepCompute.lookupForLiveQuery({
+            threadId,
+            topicScope,
+            queryText: promptText.slice(0, 300),
+          });
+          if (workerSleepMatch?.promptContextBlock) {
+            knowledgeGraphContext = [
+              knowledgeGraphContext,
+              `### Sleep-Time Pre-Computed Workspace Synthesis & Drafts (arXiv:2504.13171)\n${workerSleepMatch.promptContextBlock}`,
+            ]
+              .filter(Boolean)
+              .join("\n\n");
+          }
         }
       } catch {}
       systemInstruction = [
@@ -14424,6 +14655,56 @@ export class WorkspaceDO {
           this.recordPrewarmCacheHit(pw.matchedKeys || [], "worker_chat_job");
         }
       } catch {}
+      try {
+        if (body.bypassSleepCache !== true && this.sleepCompute) {
+          workerSleepMatch = this.sleepCompute.lookupForLiveQuery({
+            threadId,
+            topicScope,
+            queryText: lastUserText || topicScope,
+          });
+          if (workerSleepMatch?.promptContextBlock) {
+            knowledgeGraphContext = [
+              knowledgeGraphContext,
+              `### Sleep-Time Pre-Computed Workspace Synthesis & Drafts (arXiv:2504.13171)\n${workerSleepMatch.promptContextBlock}`,
+            ]
+              .filter(Boolean)
+              .join("\n\n");
+          }
+        }
+      } catch {}
+      if (
+        body.bypassSleepCache !== true &&
+        !isAutonomous &&
+        workerSleepMatch?.canDirectServe &&
+        workerSleepMatch?.bestFollowupDraft?.draftAnswer &&
+        (body.allowSleepDirectServe === true || workerSleepMatch.bestFollowupDraft.sourceModel !== "deterministic")
+      ) {
+        try {
+          const draft = workerSleepMatch.bestFollowupDraft;
+          await this.settleCompletedWorkerJob({
+            jobId,
+            kind,
+            threadId,
+            targetNodeId,
+            fullText: draft.draftAnswer,
+            meta: {
+              model: "sleep-time-compute",
+              fallbackFrom: "",
+              thinkingLevel: "MINIMAL",
+              sleepComputeHit: true,
+              sleepComputeDirectServe: true,
+              sleepComputeSourceModel: String(draft.sourceModel || ""),
+              draftId: String(draft.id || ""),
+            },
+            addedSources: initialSources,
+            taintedReasons: [],
+          });
+          return;
+        } finally {
+          this.activeJobControllers.delete(jobId);
+          await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => {});
+        }
+      }
       const conflicts = initialSources.length
         ? detectCrossSourceContradictions(initialSources, lastUserText, { ignoreQueryFilter: !lastUserText, maxConflicts: 4 })
         : [];
@@ -14510,6 +14791,8 @@ export class WorkspaceDO {
           isAutonomous,
           signal,
           topicScope,
+          routineId: String(body.routineId || ""),
+          enablePlanCache: body.enablePlanCache !== false,
           filterEnabled,
           enableTools,
           allowedConnectors: scopedInit.scope,
@@ -16613,6 +16896,8 @@ export class WorkspaceDO {
         quotaPressure: computeQuotaPressureSnapshot({ quotaSummary: quota }),
         pilotRouting: this.pilotRouter?.getTelemetry?.() || null,
         cscrRouting: this.cscrRouter?.getTelemetry?.() || null,
+        planCache: this.planCache?.getTelemetry?.() || null,
+        sleepCompute: this.sleepCompute?.getStats?.() || null,
       });
     }
 
@@ -16957,6 +17242,51 @@ export class WorkspaceDO {
       return jsonRes({
         ...out,
         prewarm: this.getPrewarmStatus(),
+      });
+    }
+
+    if (pathname === "/api/edge/sleep-compute" && request.method === "GET") {
+      const snap = this.sleepCompute?.getSnapshot?.() || { consolidatedState: null, inferences: [], followupDrafts: [] };
+      return jsonRes({
+        ok: true,
+        stats: this.sleepCompute?.getStats?.() || null,
+        consolidatedState: snap.consolidatedState,
+        inferences: snap.inferences,
+        followupDrafts: snap.followupDrafts,
+      });
+    }
+
+    if (pathname === "/api/edge/sleep-compute/run" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const triggerKind = body?.triggerKind === "webhook_burst" || body?.triggerKind === "idle_gap"
+        ? body.triggerKind
+        : "manual";
+      const out = await this.runWorkerSleepComputePassAsync({
+        triggerKind,
+        force: body?.force === true,
+        ignoreIdleGapCheck: body?.ignoreIdleGapCheck === true || triggerKind === "manual",
+        threadId: String(body?.threadId || "").slice(0, 80),
+        topicScope: String(body?.topicScope || "").slice(0, 120),
+        recentMessages: Array.isArray(body?.recentMessages) ? body.recentMessages : null,
+        ingestedEvents: Array.isArray(body?.ingestedEvents) ? body.ingestedEvents : null,
+        nowMs: Number.isFinite(Number(body?.nowMs)) ? Number(body.nowMs) : Date.now(),
+      });
+      const snap = this.sleepCompute?.getSnapshot?.() || { consolidatedState: null, inferences: [], followupDrafts: [] };
+      return jsonRes({
+        ...out,
+        stats: this.sleepCompute?.getStats?.() || null,
+        consolidatedState: snap.consolidatedState,
+        inferences: snap.inferences,
+        followupDrafts: snap.followupDrafts,
+      });
+    }
+
+    if (pathname === "/api/edge/sleep-compute" && request.method === "DELETE") {
+      this.sleepCompute?.clear?.();
+      return jsonRes({
+        ok: true,
+        cleared: true,
+        stats: this.sleepCompute?.getStats?.() || null,
       });
     }
 

@@ -37,4 +37,6 @@ export { DEFAULT_WORKER_ALARM_DELAY_MS } from './run-state.js';
 export * from './speculative-tool-cache.js';
 export * from './managed-agent-harness.js';
 export * from './iptc.js';
+export * from './agentic-plan-cache.js';
+export * from './sleep-time-compute.js';
 

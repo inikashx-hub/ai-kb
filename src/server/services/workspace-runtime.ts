@@ -17,6 +17,8 @@ import { configureOAuthStateStore } from '../../../server-oauth-mcp.mjs';
 import { createCodingSessionManager } from '../../../server-coding.mjs';
 import { createPersistentThunkPool } from '../../../web/lib/persistent-thunk-core.mjs';
 import { createSpeculativeToolCache } from '../../../web/lib/managed-agent-harness.mjs';
+import { createAgenticPlanCache } from '../../../web/lib/agentic-plan-cache-core.mjs';
+import { createSleepTimeComputeManager } from '../../../web/lib/sleep-time-compute-core.mjs';
 import {
   buildTutorSystemPromptCore,
   resolveMergedWorkspaceTokensCore,
@@ -218,6 +220,203 @@ export function createWorkspaceRuntime(deps: {
     const cache = createSpeculativeToolCache({ maxEntries: 200 });
     workspaceSpeculativeCaches.set(cleanWs, cache);
     return cache;
+  }
+
+  const workspacePlanCaches = new Map<string, any>();
+  function getPlanCacheForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+    const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+    if (workspacePlanCaches.has(cleanWs)) return workspacePlanCaches.get(cleanWs);
+    const planCache = createAgenticPlanCache({
+      persistFn: (state: any) => {
+        serverRunStore?.setRuntimeKv?.(`agentic_plan_cache:${cleanWs}`, state);
+        void coordinator.setEx?.(`agentic_plan_cache:${cleanWs}`, JSON.stringify(state), 3600).catch(() => {});
+        void coordinator.publish?.('agentic_plan_cache:update', {
+          workspaceId: cleanWs,
+          state,
+          originReplicaId: coordinator.replicaId,
+        }).catch(() => {});
+      },
+    });
+    const saved = serverRunStore?.getRuntimeKv?.(`agentic_plan_cache:${cleanWs}`);
+    if (saved) planCache.loadState(saved);
+    workspacePlanCaches.set(cleanWs, planCache);
+    return planCache;
+  }
+
+  void coordinator.subscribe?.('agentic_plan_cache:update', (evt: any) => {
+    if (!evt?.state || !evt?.workspaceId) return;
+    if (evt.originReplicaId && evt.originReplicaId === coordinator.replicaId) return;
+    const c = getPlanCacheForWorkspace(evt.workspaceId);
+    c.loadState(evt.state);
+  });
+
+  const workspaceSleepComputes = new Map<string, any>();
+  const recentSleepTurnsByWorkspace = new Map<string, { threadId: string; topicScope: string; messages: any[]; updatedAtMs: number }>();
+
+  function getSleepComputeForWorkspace(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
+    const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+    if (workspaceSleepComputes.has(cleanWs)) return workspaceSleepComputes.get(cleanWs);
+    const manager = createSleepTimeComputeManager({
+      workspaceId: cleanWs,
+      persistFn: (state: any) => {
+        serverRunStore?.setRuntimeKv?.(`sleep_time_compute:${cleanWs}`, state);
+        void coordinator.setEx?.(`sleep_time_compute:${cleanWs}`, JSON.stringify(state), 3600).catch(() => {});
+        void coordinator.publish?.('sleep_time_compute:update', {
+          workspaceId: cleanWs,
+          state,
+          originReplicaId: coordinator.replicaId,
+        }).catch(() => {});
+      },
+    });
+    const saved = serverRunStore?.getRuntimeKv?.(`sleep_time_compute:${cleanWs}`);
+    if (saved) manager.loadState(saved);
+    workspaceSleepComputes.set(cleanWs, manager);
+    return manager;
+  }
+
+  void coordinator.subscribe?.('sleep_time_compute:update', (evt: any) => {
+    if (!evt?.state || !evt?.workspaceId) return;
+    if (evt.originReplicaId && evt.originReplicaId === coordinator.replicaId) return;
+    const m = getSleepComputeForWorkspace(evt.workspaceId);
+    m.loadState(evt.state);
+  });
+
+  async function triggerWorkspaceSleepComputeAsync(
+    workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
+    opts: {
+      triggerKind?: 'idle_gap' | 'webhook_burst' | 'manual' | 'scheduler';
+      force?: boolean;
+      threadId?: string;
+      topicScope?: string;
+      recentMessages?: any[];
+      ingestedEvents?: any[];
+      ignoreIdleGapCheck?: boolean;
+      nowMs?: number;
+    } = {}
+  ) {
+    const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
+    const mgr = getSleepComputeForWorkspace(cleanWs);
+    if (Array.isArray(opts.recentMessages) && opts.recentMessages.length > 0) {
+      recentSleepTurnsByWorkspace.set(cleanWs, {
+        threadId: String(opts.threadId || ''),
+        topicScope: String(opts.topicScope || ''),
+        messages: opts.recentMessages.slice(-6),
+        updatedAtMs: Date.now(),
+      });
+    }
+    const cachedTurn = recentSleepTurnsByWorkspace.get(cleanWs);
+    const wsCtx =
+      (await localEdge?.getWorkspaceContextAsync?.(cleanWs).catch(() => null)) ||
+      localEdge?.getWorkspaceContext?.(cleanWs) ||
+      localEdge;
+    const { keys } = await resolveEffectiveGeminiKeysForWorkspace(cleanWs).catch(() => ({ keys: [] as string[] }));
+    const wsCooldownTracker = getCooldownTrackerForWorkspace(cleanWs);
+    const activeRunsCount = serverRunStore?.countActiveRunningRunsAsync
+      ? await serverRunStore.countActiveRunningRunsAsync({ workspaceId: cleanWs }).catch(() => 0)
+      : serverRunStore?.countActiveRunningRuns?.({ workspaceId: cleanWs }) || 0;
+
+    let weakRadar: any = null;
+    try {
+      const rOut = await executeServerKbTool('get_weak_radar_and_clusters', {}, { rootDir: ROOT_REAL, citedSources: [] });
+      weakRadar = {
+        topTopics: rOut?.toolResult?.recurringWeakTopics || [],
+        mistakes: rOut?.toolResult?.recentMistakes || [],
+      };
+    } catch {}
+
+    let ingestedEvents: any[] = Array.isArray(opts.ingestedEvents) ? opts.ingestedEvents : [];
+    if (!ingestedEvents.length) {
+      try {
+        ingestedEvents = wsCtx?.listRecentIngestedEvents?.({ limit: 12, maxAgeMs: 24 * 3_600_000 }) || [];
+      } catch {}
+    }
+
+    let scheduleDigest: any = null;
+    try {
+      scheduleDigest = wsCtx?.getScheduleDigest?.() || null;
+    } catch {}
+
+    let kgContext = '';
+    const effTopic = String(opts.topicScope || cachedTurn?.topicScope || '').trim();
+    try {
+      kgContext =
+        wsCtx?.kgStore?.queryRelevantGraphContext?.({
+          query: effTopic || 'workspace schedule recent updates',
+          topicScope: effTopic,
+          limitEntities: 8,
+          limitEpisodes: 6,
+        })?.contextText || '';
+    } catch {}
+
+    let routines: any[] = [];
+    let pendingFollowups: any[] = [];
+    let reminders: any[] = [];
+    let projectMemory = '';
+    try {
+      routines = wsCtx?.listRoutines?.() || [];
+      pendingFollowups = wsCtx?.listFollowups?.({ status: 'pending', limit: 6 }) || [];
+      reminders = wsCtx?.listReminders?.({ status: 'pending', limit: 6 }) || [];
+      projectMemory = String(wsCtx?.getMeta?.('projectMemory', '') || '');
+    } catch {}
+
+    const cal = wsCtx?.getProactiveCalibration?.() || {};
+    const focusState = cal?.dndEnabled ? 'dnd' : 'idle';
+    const lastActivity = opts.ignoreIdleGapCheck
+      ? 0
+      : Number(wsCtx?.getLastUserActivityMs?.() || 0);
+
+    const out = await mgr.runPass({
+      contextInput: {
+        threadId: String(opts.threadId || cachedTurn?.threadId || ''),
+        topicScope: effTopic,
+        recentMessages: Array.isArray(opts.recentMessages) ? opts.recentMessages : (cachedTurn?.messages || []),
+        ingestedEvents,
+        scheduleDigest,
+        kgContext,
+        weakRadar,
+        routines,
+        pendingFollowups,
+        reminders,
+        projectMemory,
+      },
+      lastUserActivityMs: lastActivity,
+      quotaSummary: wsCtx?.getQuotaSummary?.() || null,
+      quotaToday: readQuotaTodaySnapshot(),
+      focusState,
+      activeRunsCount,
+      triggerKind: opts.triggerKind || 'idle_gap',
+      force: opts.force === true,
+      keys,
+      cooldownTracker: wsCooldownTracker,
+      callGeminiJson: async ({ model, apiKey, prompt, responseSchema, thinkingLevel, signal }: any) => {
+        const ai = await aiRuntime.getServerAiClient({ apiKey });
+        if (!ai) throw new Error('Gemini client unavailable for sleep-time compute');
+        const resp = await ai.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          config: {
+            temperature: 0.2,
+            maxOutputTokens: 1400,
+            responseMimeType: 'application/json',
+            responseSchema,
+            thinkingConfig: { thinkingLevel: thinkingLevel || 'LOW' },
+            ...(signal ? { abortSignal: signal } : {}),
+          },
+        });
+        return String(resp?.text || '').trim();
+      },
+    });
+
+    if (out && !out.skipped) {
+      deps.getWsGateway()?.broadcastEdgeEvent?.({
+        type: 'sleep_compute_updated',
+        workspaceId: cleanWs,
+        triggerKind: opts.triggerKind || 'idle_gap',
+        inferencesCount: out.inferencesCount || 0,
+        draftsCount: out.draftsCount || 0,
+      });
+    }
+    return out;
   }
 
   const remoteRpcFn = async (targetReplicaId: string, msg: any, timeoutMs = 15000) => {
@@ -886,6 +1085,16 @@ export function createWorkspaceRuntime(deps: {
       ? await serverRunStore.getRuntimeKvAsync(defaultCscrKvKey)
       : serverRunStore.getRuntimeKv(defaultCscrKvKey);
     if (savedDefaultCscr) getCscrRouterForWorkspace(DEFAULT_PERSONAL_WORKSPACE_ID).loadState(savedDefaultCscr);
+    const defaultApcKvKey = `agentic_plan_cache:${DEFAULT_PERSONAL_WORKSPACE_ID}`;
+    const savedDefaultApc = serverRunStore.getRuntimeKvAsync
+      ? await serverRunStore.getRuntimeKvAsync(defaultApcKvKey)
+      : serverRunStore.getRuntimeKv(defaultApcKvKey);
+    if (savedDefaultApc) getPlanCacheForWorkspace(DEFAULT_PERSONAL_WORKSPACE_ID).loadState(savedDefaultApc);
+    const defaultSleepKvKey = `sleep_time_compute:${DEFAULT_PERSONAL_WORKSPACE_ID}`;
+    const savedDefaultSleep = serverRunStore.getRuntimeKvAsync
+      ? await serverRunStore.getRuntimeKvAsync(defaultSleepKvKey)
+      : serverRunStore.getRuntimeKv(defaultSleepKvKey);
+    if (savedDefaultSleep) getSleepComputeForWorkspace(DEFAULT_PERSONAL_WORKSPACE_ID).loadState(savedDefaultSleep);
 
     localEdge = createLocalEdgeRouter({
       rootDir: ROOT_REAL,
@@ -909,6 +1118,23 @@ export function createWorkspaceRuntime(deps: {
       schedulerIntervalMs: SCHEDULER_CONFIG.pollIntervalMs,
       ingestPollIntervalMs: Number(process.env.AIKB_INGEST_POLL_INTERVAL_MS || 0) || undefined,
       onBroadcast: (evt: any) => deps.getWsGateway()?.broadcastEdgeEvent?.(evt),
+      onWebhookBurst: ({ workspaceId, event }: any = {}) => {
+        const wsTarget = sanitizeTenantId(workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+        const mgr = getSleepComputeForWorkspace(wsTarget);
+        mgr.recordWebhookBurstEvent();
+        mgr.scheduleDebouncedPass({
+          triggerKind: 'webhook_burst',
+          runner: () =>
+            triggerWorkspaceSleepComputeAsync(wsTarget, {
+              triggerKind: 'webhook_burst',
+              topicScope: String(event?.subject || ''),
+            }),
+        });
+      },
+      onIdleSleepCompute: ({ workspaceId }: any = {}) => {
+        const wsTarget = sanitizeTenantId(workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+        return triggerWorkspaceSleepComputeAsync(wsTarget, { triggerKind: 'idle_gap' });
+      },
       getWeakRadar: async () => {
         const rOut = await executeServerKbTool('get_weak_radar_and_clusters', {}, { rootDir: ROOT_REAL, citedSources: [] });
         return {
@@ -1004,6 +1230,9 @@ export function createWorkspaceRuntime(deps: {
     getCscrRouterForWorkspace,
     getThunkPoolForWorkspace,
     getSpeculativeCacheForWorkspace,
+    getPlanCacheForWorkspace,
+    getSleepComputeForWorkspace,
+    triggerWorkspaceSleepComputeAsync,
     getMcpRegistryForWorkspaceAsync,
     getMcpRegistryForWorkspace,
     resolveEffectiveGeminiKeysForWorkspace,

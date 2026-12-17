@@ -188,4 +188,101 @@ export function registerHealthDeployRoutes(app: Express, ctx: ServerRuntimeConte
       quota: quotaSummary,
     });
   });
+
+  app.get('/api/project/plan-cache', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const planCache = ctx.getPlanCacheForWorkspace?.(tenant.workspaceId);
+    if (!planCache) {
+      return res.json({ ok: true, workspaceId: tenant.workspaceId, stats: null, templates: [] });
+    }
+    const includeInvalidated = String(req.query?.includeInvalidated || '') === '1';
+    return res.json({
+      ok: true,
+      workspaceId: tenant.workspaceId,
+      stats: planCache.getStats(),
+      templates: planCache.listTemplates({ workspaceId: tenant.workspaceId, includeInvalidated }),
+    });
+  });
+
+  app.delete('/api/project/plan-cache/:templateId?', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const planCache = ctx.getPlanCacheForWorkspace?.(tenant.workspaceId);
+    if (!planCache) {
+      return res.json({ ok: true, cleared: false });
+    }
+    const tplId = String(req.params?.templateId || '').trim();
+    if (tplId) {
+      const ok = planCache.invalidateTemplate(tplId, 'user_requested_invalidation');
+      return res.json({ ok: true, invalidated: ok, templateId: tplId, stats: planCache.getStats() });
+    }
+    planCache.clear();
+    return res.json({ ok: true, cleared: true, stats: planCache.getStats() });
+  });
+
+  app.get('/api/project/sleep-compute', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const mgr = ctx.getSleepComputeForWorkspace?.(tenant.workspaceId);
+    if (!mgr) {
+      return res.json({
+        ok: true,
+        workspaceId: tenant.workspaceId,
+        stats: null,
+        consolidatedState: null,
+        inferences: [],
+        followupDrafts: [],
+      });
+    }
+    const snap = mgr.getSnapshot();
+    return res.json({
+      ok: true,
+      workspaceId: tenant.workspaceId,
+      stats: mgr.getStats(),
+      consolidatedState: snap.consolidatedState,
+      inferences: snap.inferences,
+      followupDrafts: snap.followupDrafts,
+    });
+  });
+
+  app.post('/api/project/sleep-compute/run', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const triggerKind = body.triggerKind === 'webhook_burst' || body.triggerKind === 'idle_gap'
+      ? body.triggerKind
+      : 'manual';
+    const out = await ctx.triggerWorkspaceSleepComputeAsync?.(tenant.workspaceId, {
+      triggerKind,
+      force: body.force === true,
+      ignoreIdleGapCheck: body.ignoreIdleGapCheck === true || triggerKind === 'manual',
+      threadId: String(body.threadId || '').slice(0, 80),
+      topicScope: String(body.topicScope || '').slice(0, 120),
+      recentMessages: Array.isArray(body.recentMessages) ? body.recentMessages : undefined,
+      ingestedEvents: Array.isArray(body.ingestedEvents) ? body.ingestedEvents : undefined,
+    });
+    const mgr = ctx.getSleepComputeForWorkspace?.(tenant.workspaceId);
+    const snap = mgr?.getSnapshot?.() || { consolidatedState: null, inferences: [], followupDrafts: [] };
+    return res.json({
+      ok: Boolean(out?.ok !== false),
+      ...(out || {}),
+      workspaceId: tenant.workspaceId,
+      stats: mgr?.getStats?.() || null,
+      consolidatedState: snap.consolidatedState,
+      inferences: snap.inferences,
+      followupDrafts: snap.followupDrafts,
+    });
+  });
+
+  app.delete('/api/project/sleep-compute', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const mgr = ctx.getSleepComputeForWorkspace?.(tenant.workspaceId);
+    if (!mgr) {
+      return res.json({ ok: true, cleared: false });
+    }
+    mgr.clear();
+    return res.json({ ok: true, cleared: true, stats: mgr.getStats() });
+  });
 }

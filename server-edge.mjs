@@ -189,6 +189,8 @@ export function createLocalEdgeRouter({
   watchPublicBaseUrl = process.env.WORKSPACE_WATCH_BASE_URL || '',
   quotaPolicy = null,
   onBroadcast = null,
+  onWebhookBurst = null,
+  onIdleSleepCompute = null,
   coordinator = null,
   pgPool = null,
   tenantDb: providedTenantDb = null,
@@ -1774,6 +1776,26 @@ export function createLocalEdgeRouter({
       sourceKind: norm.sourceKind,
       decision: evalRes.posdp.decision,
     });
+    if (
+      typeof onWebhookBurst === 'function' &&
+      (norm.sourceKind === 'webhook' ||
+        norm.sourceKind === 'webhook_event' ||
+        norm.sourceKind === 'gmail_alert' ||
+        norm.sourceKind === 'calendar_change' ||
+        diffStatus !== 'unchanged')
+    ) {
+      try {
+        void Promise.resolve(
+          onWebhookBurst({
+            workspaceId: cleanWs,
+            event: norm,
+            diffStatus,
+            tier1Verdict,
+            evalRes,
+          })
+        ).catch(() => {});
+      } catch {}
+    }
 
     return {
       ok: true,
@@ -6121,6 +6143,11 @@ export function createLocalEdgeRouter({
         lastPrewarmMs = now;
         for (const ctx of activeContexts) {
           await ctx.runIdlePrewarmPassAsync({ reason: 'scheduler_idle', nowMs: now }).catch(() => {});
+          if (typeof onIdleSleepCompute === 'function') {
+            await Promise.resolve(
+              onIdleSleepCompute({ workspaceId: ctx.workspaceId, reason: 'scheduler_idle', nowMs: now })
+            ).catch(() => {});
+          }
         }
       }
       if (plan.runKgConsolidation) {

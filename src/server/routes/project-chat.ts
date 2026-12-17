@@ -179,6 +179,28 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
             });
           } catch {}
         }
+        if (!result.pausedForApproval && !result.pausedForTakeover && gatheredText.trim() && result.meta?.sleepComputeDirectServe !== true) {
+          try {
+            const sleepMgr = ctx.getSleepComputeForWorkspace?.(wsId);
+            if (sleepMgr && ctx.triggerWorkspaceSleepComputeAsync) {
+              const turnsForSleep = [
+                ...(Array.isArray(params.contents) ? params.contents.slice(-5) : []),
+                { role: 'model', text: gatheredText },
+              ];
+              sleepMgr.scheduleDebouncedPass({
+                triggerKind: 'idle_gap',
+                runner: () =>
+                  ctx.triggerWorkspaceSleepComputeAsync?.(wsId, {
+                    triggerKind: 'idle_gap',
+                    ignoreIdleGapCheck: true,
+                    threadId: params.threadId || '',
+                    topicScope: params.topicScope || '',
+                    recentMessages: turnsForSleep,
+                  }),
+              });
+            }
+          } catch {}
+        }
         res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
         res.write(`data: ${JSON.stringify({ done: true, paused: Boolean(result.pausedForApproval) })}\n\n`);
       } else {

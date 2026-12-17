@@ -128,8 +128,8 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         category: any;
         error: any;
     } | {
-        error?: undefined;
         category?: undefined;
+        error?: undefined;
         rules: import("../../security/standing-rules.js").StandingRule[];
         auditLog: import("../../security/standing-rules.js").StandingRuleAuditEntry[];
         metrics: {
@@ -151,8 +151,8 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         status: number;
         error: any;
     } | {
-        error?: undefined;
         status?: undefined;
+        error?: undefined;
         rules: import("../../security/standing-rules.js").StandingRule[];
         auditLog: import("../../security/standing-rules.js").StandingRuleAuditEntry[];
         metrics: {
@@ -173,8 +173,8 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         status: number;
         error: string;
     } | {
-        error?: undefined;
         status?: undefined;
+        error?: undefined;
         rules: import("../../security/standing-rules.js").StandingRule[];
         auditLog: import("../../security/standing-rules.js").StandingRuleAuditEntry[];
         metrics: {
@@ -954,40 +954,38 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             endorsedBy?: string;
             endorsementId?: string;
         }) => {
-            tampered?: undefined;
-            action?: undefined;
-            summary?: undefined;
             episodeId?: undefined;
             snapshotSeq?: undefined;
             episode?: undefined;
             ok: boolean;
             error: string;
             taintStatus?: undefined;
+            summary?: undefined;
             sourceKind?: undefined;
             trustRole?: undefined;
             provenanceHash?: undefined;
             endorsed?: undefined;
             endorsedBy?: undefined;
             endorsedAt?: undefined;
-        } | {
             tampered?: undefined;
+            action?: undefined;
+        } | {
             error?: undefined;
-            summary?: undefined;
             episode?: undefined;
             ok: boolean;
             action: string;
             episodeId: string;
             snapshotSeq: number;
             taintStatus?: undefined;
+            summary?: undefined;
             sourceKind?: undefined;
             trustRole?: undefined;
             provenanceHash?: undefined;
             endorsed?: undefined;
             endorsedBy?: undefined;
             endorsedAt?: undefined;
+            tampered?: undefined;
         } | {
-            action?: undefined;
-            summary?: undefined;
             episodeId?: undefined;
             snapshotSeq?: undefined;
             episode?: undefined;
@@ -995,14 +993,15 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             tampered: boolean;
             error: string;
             taintStatus?: undefined;
+            summary?: undefined;
             sourceKind?: undefined;
             trustRole?: undefined;
             provenanceHash?: undefined;
             endorsed?: undefined;
             endorsedBy?: undefined;
             endorsedAt?: undefined;
+            action?: undefined;
         } | {
-            tampered?: undefined;
             error?: undefined;
             ok: boolean;
             action: string;
@@ -1026,6 +1025,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
                 endorsedBy: string;
                 endorsedAt: string;
             };
+            tampered?: undefined;
         };
         projectMemorySummary: ({ existingMemory, maxChars }?: {
             existingMemory?: string;
@@ -1298,8 +1298,8 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             updatedAtMs: number;
         };
         getProof: (namespace: string, key: string) => {
-            key?: undefined;
             namespace?: undefined;
+            key?: undefined;
             ok: boolean;
             error: string;
             rootHash: string;

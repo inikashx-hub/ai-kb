@@ -130,6 +130,9 @@ import {
   normalizePtcState,
 } from '../../../web/lib/iptc-core.mjs';
 import {
+  bindPlanTemplateSlotsWithCascade,
+} from '../../../web/lib/agentic-plan-cache-core.mjs';
+import {
   THINKING_LEVEL_MAP,
   iterateStreamWithAbort,
   raceWithAbort,
@@ -154,6 +157,9 @@ export interface ChatLoopDeps {
   getCscrRouterForWorkspace: (workspaceId?: string) => any;
   getThunkPoolForWorkspace: (workspaceId?: string) => any;
   getSpeculativeCacheForWorkspace?: (workspaceId?: string) => any;
+  getPlanCacheForWorkspace?: (workspaceId?: string) => any;
+  getSleepComputeForWorkspace?: (workspaceId?: string) => any;
+  triggerWorkspaceSleepComputeAsync?: (workspaceId?: string, opts?: any) => Promise<any>;
   getOrderedKeyEntries: (keys: string[], offset?: number, cooldownTracker?: any) => any[];
   getServerAiClient: (opts?: any) => Promise<any>;
   ensureCredentialBrokerStarted: () => Promise<any>;
@@ -288,6 +294,30 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         prewarmTarget?.recordPrewarmCacheHit?.(prewarmSel.matchedKeys || [], 'chat_query');
       }
     } catch {}
+    const sleepMgr = deps.getSleepComputeForWorkspace?.(workspaceId);
+    if (!isAutonomous && !isBackground && sleepMgr?.cancelScheduled) {
+      try {
+        sleepMgr.cancelScheduled();
+      } catch {}
+    }
+    let sleepComputeMatch: any = null;
+    try {
+      if (sleepMgr && body.bypassSleepCache !== true) {
+        sleepComputeMatch = sleepMgr.lookupForLiveQuery({
+          threadId: String(body.threadId || extra?.threadId || '').slice(0, 80),
+          topicScope,
+          queryText: latestUserText,
+        });
+        if (sleepComputeMatch?.promptContextBlock) {
+          knowledgeGraphContext = [
+            knowledgeGraphContext,
+            `### Sleep-Time Pre-Computed Workspace Synthesis & Drafts (arXiv:2504.13171)\n${sleepComputeMatch.promptContextBlock}`,
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+        }
+      }
+    } catch {}
 
     const systemInstruction = deps.buildTutorSystemPrompt({
       instructions: body.instructions,
@@ -344,6 +374,14 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       systemInstruction,
       contextBudget,
       contextIndex: budgeted.contextIndex || null,
+      enablePlanCache: body.enablePlanCache !== false && extra?.enablePlanCache !== false,
+      sleepComputeMatch,
+      allowSleepDirectServe: Boolean(
+        body.bypassSleepCache !== true &&
+          !body.files?.length &&
+          sleepComputeMatch?.canDirectServe &&
+          (body.allowSleepDirectServe === true || sleepComputeMatch?.bestFollowupDraft?.sourceModel !== 'deterministic')
+      ),
     };
   }
 
@@ -2479,6 +2517,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const wsPilotRouter = deps.getPilotRouterForWorkspace(wsId);
     const wsCscrRouter = deps.getCscrRouterForWorkspace(wsId);
     const wsThunkPool = deps.getThunkPoolForWorkspace(wsId);
+    const wsPlanCache = deps.getPlanCacheForWorkspace?.(wsId) || null;
     const chargeCompactionQuotaOnce = ({ creditKey, model }: any) => {
       try {
         (wsCtx?.recordQuotaUsage || localEdge?.recordQuotaUsage)?.({
@@ -2717,6 +2756,50 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       }
     };
 
+    if (
+      !isResume &&
+      !src.isAutonomous &&
+      !src.pendingCall &&
+      src.sleepComputeMatch?.canDirectServe &&
+      src.allowSleepDirectServe &&
+      src.sleepComputeMatch?.bestFollowupDraft?.draftAnswer
+    ) {
+      const draft = src.sleepComputeMatch.bestFollowupDraft;
+      const directMeta = {
+        model: 'sleep-time-compute',
+        thinkingLevel: 'MINIMAL',
+        sleepComputeHit: true,
+        sleepComputeDirectServe: true,
+        sleepComputeSourceModel: String(draft.sourceModel || ''),
+        draftId: String(draft.id || ''),
+        draftMatchScore: Number(draft.matchScore || 0),
+        memoryTainted: false,
+      };
+      callbacks.onMeta?.(directMeta);
+      callbacks.onToolEvent?.({
+        id: makeThreadUid('slp'),
+        name: 'sleep_time_compute',
+        args: { draftId: draft.id, predictedQuestion: draft.predictedQuestion },
+        status: 'done',
+        summary: `Served pre-computed follow-up draft (${Math.round(Number(draft.matchScore || 0) * 100)}% match, source: ${draft.sourceModel || 'gemini-3.5-flash-lite'})`,
+        layerLabel: 'Sleep-Time Compute · O(1) Direct Serve',
+        durationMs: 1,
+        addedCiteKeys: [],
+      });
+      callbacks.onChunk?.(draft.draftAnswer);
+      return {
+        completed: true,
+        pausedForApproval: false,
+        pausedForTakeover: false,
+        approval: null,
+        lastErr: null,
+        compactionSummary: latestCompactionSummary,
+        focusState: latestFocusState,
+        contextIndex: latestContextIndex,
+        meta: directMeta,
+      };
+    }
+
     if (!toolsEnabled && !src.pendingCall) {
       const loopRes = await runManagedToolLoop({
         keys,
@@ -2832,6 +2915,15 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         meta: {
           ...(loopRes.meta || lastMeta),
           ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
+          ...(src.sleepComputeMatch?.hit
+            ? {
+                sleepComputeHit: true,
+                sleepComputeDraftHit: Boolean(src.sleepComputeMatch.draftHit),
+                sleepComputeInferenceCount: Array.isArray(src.sleepComputeMatch.relevantInferences)
+                  ? src.sleepComputeMatch.relevantInferences.length
+                  : 0,
+              }
+            : {}),
           memoryTainted: turnTaintedReasons.length > 0,
           taintReason: Array.from(new Set(turnTaintedReasons)).join('; ').slice(0, 180),
         },
@@ -2880,6 +2972,76 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       forceDecision: isResume ? decision : null,
       speculativeCache: toolCtx.speculativeCache,
       manageSpeculativeCacheInBatch: false,
+      planCache: wsPlanCache,
+      enablePlanCache: src.enablePlanCache !== false,
+      routineId: src.routineId || '',
+      domainPackId: activePack?.id || '',
+      topicScope: src.topicScope || '',
+      allowedConnectors: scopedTools.scope,
+      memoryTainted: turnTaintedReasons.length > 0,
+      bindPlanSlots: ({ template, taskQuery: tq, topicScope: ts, keys: kList, cooldownTracker: tr, workerOffset: wOff }: any) =>
+        bindPlanTemplateSlotsWithCascade({
+          template,
+          taskQuery: tq,
+          topicScope: ts,
+          keys: kList,
+          cooldownTracker: tr,
+          workerOffset: wOff,
+          callGeminiJson: async ({ step, model, thinkingLevel, prompt, responseSchema }: any) =>
+            invokeWithClientFallback({
+              step,
+              hasMoreModels: true,
+              primaryTimeoutCount: 0,
+              effectiveLevel: thinkingLevel,
+              fn: async (client: any, thinkingLevelEnum: any, sig: AbortSignal, bumpTimer: () => void) => {
+                const resp = await client.models.generateContent({
+                  model,
+                  contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                  config: {
+                    thinkingConfig: { thinkingLevel: thinkingLevelEnum },
+                    responseMimeType: 'application/json',
+                    responseSchema,
+                    abortSignal: sig,
+                  },
+                });
+                bumpTimer();
+                const rawText = String(resp?.text || '').trim();
+                return rawText ? JSON.parse(rawText) : null;
+              },
+            }),
+        }),
+      onPlanCacheHit: (hitInfo: any) => {
+        callbacks.onToolEvent?.({
+          id: makeThreadUid('apc'),
+          name: 'agentic_plan_cache',
+          args: { templateId: hitInfo?.templateId || '', stepCount: hitInfo?.stepCount || 0 },
+          status: 'done',
+          summary: `APC cache hit (${hitInfo?.stepCount || 0} steps bound via ${hitInfo?.binderModel || 'gemini-3.5-flash-lite'})`,
+          layerLabel: 'APC · Test-Time Plan Cache',
+          durationMs: 1,
+          addedCiteKeys: [],
+        });
+        if (isValidAgentRunId(toolCtx.runId)) {
+          serverRunStore.appendStep(toolCtx.runId, {
+            round: 0,
+            kind: 'apc_plan_hit',
+            toolName: String(hitInfo?.templateId || 'apc'),
+            status: 'done',
+            summary: `APC cache hit: ${hitInfo?.stepCount || 0} steps bound by ${hitInfo?.binderModel || 'gemini-3.5-flash-lite'} (saved ${hitInfo?.roundsSaved || 1} Plan-Act rounds)`,
+          });
+        }
+      },
+      onPlanTemplateExtracted: (extInfo: any) => {
+        if (isValidAgentRunId(toolCtx.runId) && extInfo?.template) {
+          serverRunStore.appendStep(toolCtx.runId, {
+            round: 0,
+            kind: 'apc_template_extracted',
+            toolName: String(extInfo.template.id || 'apc'),
+            status: 'done',
+            summary: `${extInfo.created ? 'Extracted' : 'Updated'} APC template (${extInfo.template.steps?.length || 0} steps, ${extInfo.template.slots?.length || 0} slots)`,
+          });
+        }
+      },
       resolveWorkspaceStateEpoch: serverSandbox?.getWorkspaceStateEpoch
         ? ({ refresh }: any = {}) => serverSandbox.getWorkspaceStateEpoch(wsId, { refresh: refresh !== false })
         : null,
@@ -3977,6 +4139,8 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       contextIndex: loopRes.contextIndex || latestContextIndex,
       contextPilotStats: loopRes.contextPilotStats || latestContextIndex?.stats || null,
       checkpointElisionStats: loopRes.checkpointElisionStats || null,
+      apcStats: loopRes.apcStats || null,
+      apcResult: loopRes.apcResult || null,
       meta: {
         ...resolvedMeta,
         ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
@@ -3984,6 +4148,16 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         taintReason: Array.from(new Set(turnTaintedReasons)).join('; ').slice(0, 180),
         ...(toolCtx.progentPolicy ? { progentPolicy: toolCtx.progentPolicy } : {}),
         ...(loopRes.checkpointElisionStats ? { checkpointElisionStats: loopRes.checkpointElisionStats } : {}),
+        ...(loopRes.apcResult ? { apcResult: loopRes.apcResult } : {}),
+        ...(src.sleepComputeMatch?.hit
+          ? {
+              sleepComputeHit: true,
+              sleepComputeDraftHit: Boolean(src.sleepComputeMatch.draftHit),
+              sleepComputeInferenceCount: Array.isArray(src.sleepComputeMatch.relevantInferences)
+                ? src.sleepComputeMatch.relevantInferences.length
+                : 0,
+            }
+          : {}),
       },
     };
   }

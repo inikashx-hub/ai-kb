@@ -76,6 +76,9 @@ export interface ServerRuntimeContext {
   getCscrRouterForWorkspace: (workspaceId?: string) => any;
   getThunkPoolForWorkspace: (workspaceId?: string) => any;
   getSpeculativeCacheForWorkspace?: (workspaceId?: string) => any;
+  getPlanCacheForWorkspace?: (workspaceId?: string) => any;
+  getSleepComputeForWorkspace?: (workspaceId?: string) => any;
+  triggerWorkspaceSleepComputeAsync?: (workspaceId?: string, opts?: any) => Promise<any>;
   getMcpRegistryForWorkspaceAsync: (workspaceId?: string) => Promise<any>;
   getMcpRegistryForWorkspace: (workspaceId?: string) => any;
   resolveEffectiveGeminiKeysForWorkspace: (workspaceId?: string) => Promise<{ keys: string[]; hasByok: boolean; byokKey: string }>;

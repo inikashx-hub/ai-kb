@@ -2,7 +2,8 @@
  * Shared Pure-ESM Managed Agent Harness Engine (`runManagedToolLoop`).
  */
 import { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces } from './speculative-tool-cache.js';
-export { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, };
+import { createAgenticPlanCache } from './agentic-plan-cache.js';
+export { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, createAgenticPlanCache, };
 export declare function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, speculativeCache, workspaceId, executePrefetchRead, isAborted, onSpeculativeCacheHit, onSpeculativePrefetch, }: {
     executeCallBatch: any;
     speculativeCache?: any;
@@ -12,7 +13,8 @@ export declare function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBa
     onSpeculativeCacheHit?: any;
     onSpeculativePrefetch?: any;
 }): any;
-export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, }?: any): Promise<{
+export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, planCache, enablePlanCache, routineId, domainPackId, topicScope, allowedConnectors, memoryTainted, bindPlanSlots, onPlanCacheHit, onPlanTemplateExtracted, }?: any): Promise<{
+    recapGraph?: undefined;
     completed: boolean;
     pausedForApproval: boolean;
     pausedForTakeover: boolean;
@@ -42,12 +44,13 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     ropeRootHash?: undefined;
     hashropeStats?: undefined;
     text?: undefined;
-    recapGraph?: undefined;
     thunkStats?: undefined;
+    apcResult?: undefined;
     lastErr?: undefined;
     focusState?: undefined;
     contextIndex?: undefined;
     contextPilotStats?: undefined;
+    apcStats?: undefined;
 } | {
     completed: boolean;
     sliced: boolean;
@@ -155,9 +158,116 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     loopStopped?: undefined;
     approval?: undefined;
     text?: undefined;
+    apcResult?: undefined;
     lastErr?: undefined;
     speculativeCacheStats?: undefined;
+    apcStats?: undefined;
 } | {
+    sliced?: undefined;
+    traceStepsSnapshot?: undefined;
+    completed: boolean;
+    pausedForApproval: boolean;
+    pausedForTakeover: boolean;
+    approval: any;
+    round: number;
+    meta: {
+        model: any;
+        fallbackFrom: any;
+        thinkingLevel: string;
+        requestedThinkingLevel: any;
+        proactiveRouted?: boolean;
+        routingReason?: any;
+        routingHardness?: any;
+        routingQuotaPressure?: any;
+        routingDualLambda?: any;
+        stepRole?: any;
+        stepRoleReason?: any;
+        cscrMargin?: any;
+        apcHit: boolean;
+        planTemplateId: any;
+    };
+    compactionSummary: string;
+    recapGraph: import("./recap-context-graph.js").RecapContextGraph;
+    focusState: {
+        version: number;
+        activePhase: {
+            phaseId: string;
+            phaseLabel: string;
+            objective: string;
+            targetScope: string[];
+            startTurnIdx: number;
+            startTurnHash: string;
+            startedRound: number;
+            startBytes: number;
+            startedAt: string;
+        };
+        knowledgeBlocks: any[];
+        stats: {
+            phasesStarted: number;
+            phasesCompleted: number;
+            totalPrunedTurns: number;
+            totalPrunedBytes: number;
+            knowledgeChars: number;
+        };
+    };
+    contextIndex: {
+        version: number;
+        nextCidSeq: number;
+        systemPrefixHash: string;
+        toolPrefixHash: string;
+        messagePrefixHash: string;
+        combinedPrefixHash: string;
+        toolOrder: string[];
+        sourceOrder: string[];
+        blocks: any[];
+        stats: {
+            totalLookups: number;
+            prefixHits: number;
+            prefixMisses: number;
+            deduplicatedBlocks: number;
+            savedBytes: number;
+            sharedPrefixTurns: number;
+            lastRound: number;
+            promptTokensTotal: number;
+            cachedTokensTotal: number;
+            lastCachedTokens: number;
+            lastPromptTokens: number;
+            kvCacheHitRatio: number;
+        };
+    };
+    contentsSnapshot: any;
+    transientStats: any;
+    speculativeCacheStats: any;
+    checkpointElisionStats: {
+        totalTurns: number;
+        elidedWorkspaceCheckpoints: number;
+        committedWorkspaceCheckpoints: number;
+        readOnlyTurns: number;
+        noopTurnsElided: number;
+        elisionRate: number;
+        estimatedBytesSaved: number;
+        overlappedSyncsScheduled: number;
+        overlappedSyncsCompleted: number;
+        overlapWaitSavedMs: number;
+        scheduler: any;
+    };
+    apcStats: any;
+    apcResult: {
+        hit: boolean;
+        templateId: any;
+        binderModel: any;
+        binderSource: any;
+        stepCount: number;
+    };
+    loopStopped?: undefined;
+    ropeRootHash?: undefined;
+    hashropeStats?: undefined;
+    text?: undefined;
+    thunkStats?: undefined;
+    lastErr?: undefined;
+    contextPilotStats?: undefined;
+} | {
+    recapGraph?: undefined;
     sliced?: undefined;
     traceStepsSnapshot?: undefined;
     completed: boolean;
@@ -199,13 +309,14 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     approval?: undefined;
     ropeRootHash?: undefined;
     hashropeStats?: undefined;
-    recapGraph?: undefined;
     thunkStats?: undefined;
+    apcResult?: undefined;
     lastErr?: undefined;
     focusState?: undefined;
     contextIndex?: undefined;
     contextPilotStats?: undefined;
     speculativeCacheStats?: undefined;
+    apcStats?: undefined;
 } | {
     sliced?: undefined;
     traceStepsSnapshot?: undefined;
@@ -327,7 +438,9 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     };
     text?: undefined;
     thunkStats?: undefined;
+    apcResult?: undefined;
     lastErr?: undefined;
+    apcStats?: undefined;
 } | {
     sliced?: undefined;
     traceStepsSnapshot?: undefined;
@@ -353,6 +466,9 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         stepRole?: any;
         stepRoleReason?: any;
         cscrMargin?: any;
+        apcHit?: boolean;
+        planTemplateId?: any;
+        apcBinderModel?: any;
     };
     compactionSummary: string;
     recapGraph: import("./recap-context-graph.js").RecapContextGraph;
@@ -434,8 +550,11 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlapWaitSavedMs: number;
         scheduler: any;
     };
+    apcStats: any;
+    apcResult: any;
     lastErr?: undefined;
 } | {
+    recapGraph?: undefined;
     sliced?: undefined;
     traceStepsSnapshot?: undefined;
     loopStopped?: undefined;
@@ -443,10 +562,10 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     ropeRootHash?: undefined;
     hashropeStats?: undefined;
     text?: undefined;
-    recapGraph?: undefined;
     contentsSnapshot?: undefined;
     transientStats?: undefined;
     thunkStats?: undefined;
+    apcResult?: undefined;
     completed: boolean;
     pausedForApproval: boolean;
     pausedForTakeover: boolean;
@@ -529,5 +648,6 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlapWaitSavedMs: number;
         scheduler: any;
     };
+    apcStats: any;
 }>;
 //# sourceMappingURL=managed-agent-harness.d.ts.map

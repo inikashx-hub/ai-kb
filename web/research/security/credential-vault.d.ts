@@ -111,13 +111,13 @@ export declare function buildCredentialFillToolResult({ ok, entry, origin, field
     totpGenerated?: boolean;
     error?: string;
 }): {
+    entryId?: undefined;
     ok: boolean;
     injected: boolean;
     privacyMode: boolean;
     origin: string;
     error: string;
     zeroExposure?: undefined;
-    entryId?: undefined;
     label?: undefined;
     provider?: undefined;
     fieldsInjected?: undefined;

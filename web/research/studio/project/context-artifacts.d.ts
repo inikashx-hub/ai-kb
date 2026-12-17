@@ -136,8 +136,8 @@ export declare function resolveQuarantinedMemoryEntry({ existingMemory, existing
     memoryEntries: any[];
     resolvedEntry: any;
 } | {
-    tampered?: undefined;
     error?: undefined;
+    tampered?: undefined;
     ok: boolean;
     projectMemory: string;
     memoryEntries: any[];
@@ -180,10 +180,10 @@ export declare function buildSandboxedArtifactSrcdoc(rawHtml: string, { title, b
     initialState?: any;
 }): string;
 export declare function validateArtifactBridgeMessage(data: any, expectedNonce?: string): {
-    action?: undefined;
     payload?: undefined;
     ok: boolean;
     error: string;
+    action?: undefined;
 } | {
     error?: undefined;
     ok: boolean;

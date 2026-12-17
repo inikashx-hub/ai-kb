@@ -12,28 +12,28 @@ export declare function diffCavMerkleSummaries(localSummary?: any, remoteSummary
     differingNamespaces: string[];
 };
 export declare function verifyCavMembershipProof(proof?: any, expectedRootHash?: string): {
-    key?: undefined;
     valid: boolean;
     reason: string;
     computedNamespaceRoot?: undefined;
     computedGlobal?: undefined;
     namespace?: undefined;
+    key?: undefined;
     rootHash?: undefined;
 } | {
-    key?: undefined;
     valid: boolean;
     reason: string;
     computedNamespaceRoot: any;
     computedGlobal?: undefined;
     namespace?: undefined;
+    key?: undefined;
     rootHash?: undefined;
 } | {
-    key?: undefined;
     computedNamespaceRoot?: undefined;
     valid: boolean;
     reason: string;
     computedGlobal: string;
     namespace?: undefined;
+    key?: undefined;
     rootHash?: undefined;
 } | {
     reason?: undefined;
@@ -88,8 +88,8 @@ export declare function createSqlCavSkipListStore({ sql }: {
         updatedAtMs: number;
     };
     getProof: (namespace: string, key: string) => {
-        key?: undefined;
         namespace?: undefined;
+        key?: undefined;
         ok: boolean;
         error: string;
         rootHash: string;
