@@ -1116,16 +1116,16 @@ test("server-mcp & server-web-search-mcp: built-in registration, role enablement
   assert.equal(coordDecls.declarations.some(d => d.name === "mcp__realtime-web-search__web_search_realtime"), true);
   assert.equal(workerDecls.declarations.some(d => d.name === "mcp__realtime-web-search__web_verify_claims"), true);
 
-  // Gemini Search Grounding execution
-  const sRes = await reg1.executeTool("realtime-web-search", "web_search_realtime", { query: "arXiv MCP 2026" });
+  // Gemini Search Grounding execution (single-round fast routing check)
+  const sRes = await reg1.executeTool("realtime-web-search", "web_search_realtime", { query: "arXiv MCP 2026", mode: "fast" });
   assert.equal(geminiCalls, 1);
   assert.equal(serpCalls, 0);
   assert.equal(sRes.structuredContent.backend, "gemini_grounding");
   assert.match(sRes.content[0].text, /\[W1\]/);
 
-  // Automatic fallback to Tavily when Gemini fails
+  // Automatic fallback to Tavily when Gemini fails (single-round fast routing check)
   geminiShouldFail = true;
-  const fRes = await reg1.executeTool("realtime-web-search", "web_search_realtime", { query: "fallback query" });
+  const fRes = await reg1.executeTool("realtime-web-search", "web_search_realtime", { query: "fallback query", mode: "fast" });
   assert.equal(serpCalls, 1);
   assert.equal(fRes.structuredContent.backend, "tavily");
   geminiShouldFail = false;
@@ -2289,4 +2289,542 @@ test("server-web-search-mcp Step 4+5: zero-key public fallback federation, SearX
   assert.equal(statusJson.pipelineCapabilities.authGrAuthorityScoring, true);
 });
 
+test("server-web-search-mcp Step 2: one-round self-evaluative residual search (Seek + WebFilter) recovers missing clauses and respects fast mode", async () => {
+  const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const seenPrompts = [];
 
+  const exec = createRealtimeWebSearchExecutor({
+    enableCache: false,
+    enableAmbiguityFilter: false,
+    getGeminiApiKeys: () => ["AIzaFakeKeyResidual"],
+    getServerAiClient: async () => ({
+      interactions: {
+        create: async req => {
+          const prompt = String(req?.input || "");
+          seenPrompts.push(prompt);
+          const isRound2Residual =
+            prompt.includes("-site:top-seo-reviews.example.com") ||
+            prompt.includes("site:arxiv.org") ||
+            /HNSW-IQ/i.test(prompt);
+          if (isRound2Residual) {
+            return {
+              outputs: [
+                {
+                  type: "google_search_result",
+                  result: [
+                    {
+                      title: "AcmeStorage v2 Official Pricing & Throughput Docs",
+                      url: "https://docs.acmestorage.io/v2/pricing",
+                      snippet: "AcmeStorage v2 Enterprise tier costs $49 per seat with 120k IOPS throughput.",
+                      publishedAt: "2026-12-14",
+                    },
+                  ],
+                },
+                { type: "text", text: "AcmeStorage v2 pricing starts at $49 per seat." },
+              ],
+            };
+          }
+          // Round-1 returns PhotonDB hits + 1 low-trust SEO hit, missing AcmeStorage
+          return {
+            outputs: [
+              {
+                type: "google_search_result",
+                result: [
+                  {
+                    title: "PhotonDB v4 Release Benchmarks",
+                    url: "https://arxiv.org/abs/2609.28980",
+                    snippet: "PhotonDB v4 latency benchmarks reach 12ms via HNSW-IQ indexing.",
+                    publishedAt: "2026-11-20",
+                  },
+                  {
+                    title: "Top 10 Best Database Reviews 2026 (Sponsored Post)",
+                    url: "https://top-seo-reviews.example.com/best-db",
+                    snippet: "Click here now for affiliate promo codes.",
+                  },
+                ],
+              },
+              { type: "text", text: "PhotonDB v4 achieves 12ms latency benchmarks." },
+            ],
+          };
+        },
+      },
+    }),
+    fetchPublicHtmlImpl: async url => {
+      const u = String(url);
+      if (u.includes("docs.acmestorage.io")) {
+        return {
+          finalUrl: u,
+          contentType: "text/html; charset=utf-8",
+          body: "<html><head><title>AcmeStorage v2 Pricing</title></head><body><main><h2>Pricing</h2><p>AcmeStorage v2 Enterprise tier costs $49 per seat and delivers 120k IOPS throughput.</p></main></body></html>",
+        };
+      }
+      return {
+        finalUrl: u,
+        contentType: "text/html; charset=utf-8",
+        body: "<html><head><title>PhotonDB v4</title></head><body><main><h2>Benchmarks</h2><p>PhotonDB v4 latency benchmarks reach 12ms via HNSW-IQ indexing.</p></main></body></html>",
+      };
+    },
+  });
+
+  // 1. Balanced mode detects missing clause & triggers 1 Round-2 Seek+WebFilter pass
+  const res = await exec.executeTool("web_search_realtime", {
+    query: "compare PhotonDB v4 latency benchmarks and AcmeStorage v2 throughput pricing",
+    mode: "balanced",
+  });
+  assert.equal(res.isError, undefined);
+  assert.equal(res.structuredContent.residualSearch?.executed, true);
+  assert.equal(res.structuredContent.residualSearch?.rounds, 1);
+  assert.equal(res.structuredContent.residualSearch?.beforeSaturation, "refine_needed");
+  assert.ok(res.structuredContent.residualSearch?.newHitsAdded >= 1);
+  assert.ok(res.structuredContent.residualSearch?.excludedDomains.includes("top-seo-reviews.example.com"));
+  assert.ok(
+    res.structuredContent.residualSearch?.residualQueries.some(q => q.includes("-site:top-seo-reviews.example.com"))
+  );
+  assert.equal(res.structuredContent.saturationStatus, "sufficient");
+  assert.ok(
+    res.structuredContent.hits.some(
+      h => h.url === "https://docs.acmestorage.io/v2/pricing" && h.prefetched === true
+    )
+  );
+  assert.match(res.content[0].text, /Residual Round-2 \(Seek\+WebFilter\):/);
+
+  // 2. Fast mode skips Round-2 residual search
+  const promptsBeforeFast = seenPrompts.length;
+  const fastRes = await exec.executeTool("web_search_realtime", {
+    query: "compare PhotonDB v4 latency benchmarks and AcmeStorage v2 throughput pricing",
+    mode: "fast",
+  });
+  assert.equal(fastRes.isError, undefined);
+  assert.equal(fastRes.structuredContent.residualSearch, undefined);
+  assert.equal(seenPrompts.length - promptsBeforeFast, 1);
+
+  // 3. Status resource advertises Step 2 residual search capability
+  const statusJson = JSON.parse(exec.readResource("websearch://status").contents[0].text);
+  assert.equal(statusJson.pipelineCapabilities.residualSearchRound2, true);
+
+  // 4. Zero-key public fallback strips site:/-site: operators from arXiv API query & filters -site: hits
+  const arxivQueriesSeen = [];
+  const execZero = createRealtimeWebSearchExecutor({
+    enableCache: false,
+    enableAmbiguityFilter: false,
+    enableResidualSearch: false,
+    enableSpeculativePrefetch: false,
+    getGeminiApiKeys: () => [],
+    fetchImpl: async url => {
+      const u = new URL(String(url));
+      if (u.hostname === "export.arxiv.org") {
+        arxivQueriesSeen.push(u.searchParams.get("search_query") || "");
+        const xml = `<?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <id>http://arxiv.org/abs/2609.28980v1</id>
+            <published>2026-09-29T00:00:00Z</published>
+            <title>Seek: Self-Evaluative Exploration</title>
+            <summary>Self-evaluative residual web search retrieves missing clauses.</summary>
+            <link rel="alternate" type="text/html" href="https://arxiv.org/abs/2609.28980"/>
+          </entry>
+        </feed>`;
+        return new Response(xml, { status: 200, headers: { "Content-Type": "application/atom+xml" } });
+      }
+      return new Response(JSON.stringify({ results: [], query: { search: [] } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  });
+  const opRes = await execZero.executeTool("web_search_realtime", {
+    query: "arXiv Seek self-evaluative exploration -site:spam-deals.example.com site:arxiv.org",
+    mode: "fast",
+  });
+  assert.equal(opRes.isError, undefined);
+  assert.ok(arxivQueriesSeen.length >= 1);
+  assert.doesNotMatch(arxivQueriesSeen[0], /-?site:/i);
+});
+
+test("server-web-search-mcp Step 3: PromptPRF deterministic cache reuse without LLM overhead and LiR³AG evidence-chain formatting", async () => {
+  const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  let geminiCalls = 0;
+  let httpCalls = 0;
+  const seenPrompts = [];
+
+  const exec = createRealtimeWebSearchExecutor({
+    enableAmbiguityFilter: false,
+    enableResidualSearch: false,
+    getGeminiApiKeys: () => ["AIzaFakeKeyStep3"],
+    fetchPublicHtmlImpl: async url => {
+      httpCalls += 1;
+      return {
+        finalUrl: url,
+        contentType: "text/html; charset=utf-8",
+        body: [
+          "<html><head><title>VectorForge v3 Architecture</title></head><body><main>",
+          "<h2>Indexing Engine</h2>",
+          "<p>VectorForge v3 uses DiskANN-PQ quantization and TurboScan-RPC transport.</p>",
+          "<h2>Release Benchmarks</h2>",
+          "<p>Published 2026-12-11, median query latency drops to 9ms at $39 per node with 99.9% recall.</p>",
+          "</main></body></html>",
+        ].join(""),
+      };
+    },
+    getServerAiClient: async () => ({
+      interactions: {
+        create: async req => {
+          geminiCalls += 1;
+          seenPrompts.push(String(req?.input || ""));
+          return {
+            outputs: [
+              {
+                type: "google_search_result",
+                result: [
+                  {
+                    title: "VectorForge v3 Architecture",
+                    url: "https://docs.vectorforge.io/v3/architecture",
+                    snippet: "VectorForge v3 achieves 9ms median query latency via DiskANN-PQ quantization.",
+                    publishedAt: "2026-12-11",
+                  },
+                ],
+              },
+              { type: "text", text: "VectorForge v3 delivers 9ms median latency using DiskANN-PQ." },
+            ],
+          };
+        },
+      },
+    }),
+  });
+
+  // 1. web_read_passage populates passageCache + extracts PromptPRF header with 0 Gemini calls
+  const read1 = await exec.executeTool("web_read_passage", {
+    url: "https://docs.vectorforge.io/v3/architecture",
+    focusQuery: "VectorForge indexing engine",
+  });
+  assert.equal(read1.isError, undefined);
+  assert.equal(geminiCalls, 0);
+  assert.equal(httpCalls, 1);
+  assert.ok(read1.structuredContent.prfFeatures?.entities?.includes("VectorForge"));
+  assert.ok(read1.structuredContent.prfFeatures?.numericFacts?.includes("9ms"));
+  assert.match(read1.content[0].text, /PromptPRF: Entities: .* \| Dates: 2026-12-11 \| Facts: .* \| Headings: /);
+
+  // Cache hit preserves prfFeatures with zero extra HTTP or LLM calls
+  const read2 = await exec.executeTool("web_read_passage", {
+    url: "https://docs.vectorforge.io/v3/architecture",
+    focusQuery: "latency benchmarks",
+  });
+  assert.equal(httpCalls, 1);
+  assert.equal(geminiCalls, 0);
+  assert.match(read2.structuredContent.mode, /_cache$/);
+  assert.ok(read2.structuredContent.prfFeatures?.headerLine);
+
+  // 2. Follow-up web_search_realtime reuses cached PromptPRF anchors & emits LiR³AG tuples
+  const searchRes = await exec.executeTool("web_search_realtime", {
+    query: "VectorForge query latency",
+    mode: "balanced",
+  });
+  assert.equal(searchRes.isError, undefined);
+  const sSc = searchRes.structuredContent;
+  assert.equal(sSc.promptPrfContext?.matchedCount, 1);
+  assert.ok(sSc.promptPrfContext?.anchorTerms?.some(t => /DiskANN-PQ|TurboScan-RPC|9ms|\$39/.test(t)));
+  assert.ok(seenPrompts.some(p => /DiskANN-PQ|TurboScan-RPC|9ms/.test(p)));
+  assert.ok(Array.isArray(sSc.evidenceChains) && sSc.evidenceChains.length >= 1);
+  assert.equal(sSc.evidenceChains[0].date, "2026-12-11");
+  assert.match(sSc.evidenceChains[0].entityMetric, /VectorForge/);
+  assert.match(searchRes.content[0].text, /PromptPRF Cache Anchors \(1 page\):/);
+  assert.match(searchRes.content[0].text, /- \[W1\] 2026-12-11 \| [^|\n]+ \| /);
+
+  // 3. Status resource advertises Step 3 capabilities
+  const statusJson = JSON.parse(exec.readResource("websearch://status").contents[0].text);
+  assert.equal(statusJson.pipelineCapabilities.promptPrfFeatureCache, true);
+  assert.equal(statusJson.pipelineCapabilities.liragEvidenceChains, true);
+});
+
+test("server-web-search-mcp Step 1: KB-aware P-PRF expansion, auto hybrid/web/local scope routing, and single-pass RRF fusion", async () => {
+  const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const { formatMcpToolResultAsCitation } = await import("../web/lib/mcp-core.mjs");
+
+  const kbCatalogFixture = {
+    topics: [
+      {
+        topic_key: "rbi-banking/monetary/slr",
+        title: "Statutory Liquidity Ratio (SLR) Master Direction",
+        subject_label: "Banking Regulation",
+        topic_slug: "slr",
+        keywords: ["SLR", "NDTL", "RBI", "CRAR"],
+      },
+    ],
+    general_shards: [],
+    entity_bridge: {
+      shards: ["t:rbi-banking/monetary/slr"],
+      entries: {
+        slr: [0],
+        ndtl: [0],
+        crar: [0],
+      },
+    },
+  };
+
+  let kbSearchCalls = 0;
+  let geminiCalls = 0;
+  const geminiPrompts = [];
+  const kbSearchQueries = [];
+
+  const exec = createRealtimeWebSearchExecutor({
+    enableCache: false,
+    enableAmbiguityFilter: false,
+    enableResidualSearch: false,
+    enableSpeculativePrefetch: false,
+    loadKbCatalogImpl: async () => kbCatalogFixture,
+    searchKbHybridImpl: async args => {
+      kbSearchCalls += 1;
+      kbSearchQueries.push(String(args?.query || ""));
+      return {
+        results: [
+          {
+            docId: "kb-slr-master",
+            title: "RBI Master Direction on Statutory Liquidity Ratio (SLR)",
+            relPath: "rbi-banking/monetary/slr/master.md",
+            subject: "Banking Regulation",
+            topicKey: "rbi-banking/monetary/slr",
+            category: "KB · Banking Regulation",
+            date: "2026-09-15",
+            summary: "Scheduled commercial banks maintain SLR at 18.00% of NDTL in unencumbered approved securities.",
+            score: 0.92,
+            viaGraph: true,
+          },
+        ],
+      };
+    },
+    getGeminiApiKeys: () => ["AIzaFakeKeyStep1"],
+    getServerAiClient: async () => ({
+      interactions: {
+        create: async req => {
+          geminiCalls += 1;
+          geminiPrompts.push(String(req?.input || ""));
+          return {
+            outputs: [
+              {
+                type: "google_search_result",
+                result: [
+                  {
+                    title: "RBI Press Release on SLR Ratio 2026",
+                    url: "https://rbi.org.in/press/slr-2026",
+                    snippet: "RBI maintains SLR at 18.00% of NDTL in December 2026.",
+                    publishedAt: "2026-12-05",
+                  },
+                ],
+              },
+              { type: "text", text: "RBI SLR requirement stands at 18.00% of NDTL." },
+            ],
+          };
+        },
+      },
+    }),
+  });
+
+  // 1. Omitted scope on short KB-matching query -> auto-selects "hybrid", injects P-PRF anchors into web query, runs KB+web in parallel, fuses [S#]+[W#]
+  const hybridRes = await exec.executeTool("web_search_realtime", {
+    query: "SLR",
+    mode: "fast",
+  });
+  assert.equal(hybridRes.isError, undefined);
+  const hSc = hybridRes.structuredContent;
+  assert.equal(hSc.scope, "hybrid");
+  assert.equal(hSc.scopeReason, "relevant_local_kb_topics_matched");
+  assert.equal(kbSearchCalls, 1);
+  assert.equal(geminiCalls, 1);
+  assert.ok(hSc.kbPrfContext?.hasRelevantLocalTopics);
+  assert.ok(hSc.kbPrfContext?.anchorTerms?.some(t => /NDTL|RBI|CRAR|Statutory/i.test(t)));
+  assert.match(geminiPrompts[0], /NDTL|RBI|CRAR|Statutory/i);
+  assert.equal(hSc.localHits?.length, 1);
+  assert.equal(hSc.hits.length, 1);
+  assert.equal(hSc.unifiedHits?.length, 2);
+  assert.match(hybridRes.content[0].text, /Unified RRF Fusion: 1 local \[S#\] \+ 1 web \[W#\]/);
+  const hybridCitation = formatMcpToolResultAsCitation("realtime-web-search", "web_search_realtime", hybridRes, []);
+  assert.equal(hybridCitation.allSources.length, 2);
+
+  // 2. Explicit scope: "web" bypasses KB catalog PRF expansion and search_kb_hybrid even when topic matches
+  const webOnlyRes = await exec.executeTool("web_search_realtime", {
+    query: "SLR",
+    scope: "web",
+    mode: "fast",
+  });
+  assert.equal(webOnlyRes.isError, undefined);
+  assert.equal(webOnlyRes.structuredContent.scope, "web");
+  assert.equal(webOnlyRes.structuredContent.scopeReason, "explicit_web_scope");
+  assert.equal(kbSearchCalls, 1);
+  assert.equal(geminiCalls, 2);
+  assert.equal(webOnlyRes.structuredContent.localHits, undefined);
+
+  // 3. Explicit scope: "local" runs ONLY search_kb_hybrid with 0 external Gemini/HTTP calls
+  const localOnlyRes = await exec.executeTool("web_search_realtime", {
+    query: "SLR requirements",
+    scope: "local",
+    mode: "fast",
+  });
+  assert.equal(localOnlyRes.isError, undefined);
+  assert.equal(localOnlyRes.structuredContent.scope, "local");
+  assert.equal(localOnlyRes.structuredContent.backend, "kb_hybrid");
+  assert.equal(kbSearchCalls, 2);
+  assert.equal(geminiCalls, 2);
+  assert.equal(localOnlyRes.structuredContent.localHits?.length, 1);
+  assert.equal(localOnlyRes.structuredContent.hits.length, 0);
+  const localCitation = formatMcpToolResultAsCitation("realtime-web-search", "web_search_realtime", localOnlyRes, []);
+  assert.equal(localCitation.allSources.length, 1);
+  assert.equal(localCitation.allSources[0].citeKey, "S1");
+
+  // 4. Unmatched web query with omitted scope auto-selects "web" and skips search_kb_hybrid
+  const unmatchedRes = await exec.executeTool("web_search_realtime", {
+    query: "TSLA price today live",
+    mode: "fast",
+  });
+  assert.equal(unmatchedRes.isError, undefined);
+  assert.equal(unmatchedRes.structuredContent.scope, "web");
+  assert.equal(unmatchedRes.structuredContent.scopeReason, "no_relevant_local_kb_topics");
+  assert.equal(kbSearchCalls, 2);
+  assert.equal(geminiCalls, 3);
+
+  // 5. Status resource advertises Step 1 capabilities
+  const statusJson = JSON.parse(exec.readResource("websearch://status").contents[0].text);
+  assert.equal(statusJson.pipelineCapabilities.kbAwarePrfExpansion, true);
+  assert.equal(statusJson.pipelineCapabilities.hybridLocalWebRrfFusion, true);
+});
+
+test("server-web-search-mcp Step 6: verbatim quoteSpan offsets + fingerprints on search/read and span-entailment blocking of phantom citations", async (t) => {
+  const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const { formatMcpToolResultAsCitation } = await import("../web/lib/mcp-core.mjs");
+  const { computeContentFingerprint } = await import("../web/lib/web-search-mcp-core.mjs");
+
+  const srv = http.createServer((req, res) => {
+    const u = String(req.url || "");
+    if (u.startsWith("/photondb-v4")) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(
+        [
+          "<html><head><title>PhotonDB v4 Release Notes</title></head><body><main>",
+          "<h1>PhotonDB v4 Release Notes</h1>",
+          "<p>PhotonDB v4 ships on December 14, 2026 with asynchronous log compaction.</p>",
+          "<p>Benchmark telemetry shows 14ms p99 query latency under 8000 concurrent readers.</p>",
+          "</main></body></html>",
+        ].join("")
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+  await new Promise(resolve => srv.listen(0, "127.0.0.1", resolve));
+  t.after(() => srv.close());
+  const port = srv.address().port;
+  const pageUrl = `http://127.0.0.1:${port}/photondb-v4`;
+
+  const exec = createRealtimeWebSearchExecutor({
+    allowLoopbackForTest: true,
+    enableAmbiguityFilter: false,
+    getGeminiApiKeys: () => ["AIzaFakeKeyStep6"],
+    getServerAiClient: async () => ({
+      interactions: {
+        create: async () => ({
+          outputs: [
+            {
+              type: "google_search_result",
+              result: [
+                {
+                  title: "PhotonDB v4 Release Notes",
+                  url: pageUrl,
+                  snippet: "PhotonDB v4 ships in December 2026.",
+                  publishedAt: "2026-12-14",
+                },
+              ],
+            },
+            { type: "text", text: "PhotonDB v4 ships Dec 14, 2026 with 14ms p99 latency." },
+          ],
+        }),
+      },
+      models: {
+        generateContent: async () => ({
+          text: JSON.stringify({
+            verdicts: [
+              {
+                claim: "PhotonDB v4 delivers 14ms p99 query latency under 8000 concurrent readers",
+                verdict: "supported",
+                confidence: 0.96,
+                rationale: "Confirmed directly by benchmark telemetry sentence.",
+                evidenceQuote: "Benchmark telemetry shows 14ms p99 query latency under 8000 concurrent readers.",
+                sourceIndices: [1],
+              },
+              {
+                claim: "PhotonDB v4 includes FIPS-140-3 hardware enclave key signing",
+                verdict: "supported",
+                confidence: 0.91,
+                rationale: "Hallucinated citation on real PhotonDB URL with fabricated quote.",
+                evidenceQuote: "PhotonDB v4 includes FIPS-140-3 hardware enclave key signing.",
+                sourceIndices: [1],
+              },
+            ],
+          }),
+        }),
+      },
+    }),
+  });
+
+  // 1. web_read_passage attaches exact verbatim quoteSpan + offset + quoteFingerprint + contentFingerprint
+  const passageRes = await exec.executeTool("web_read_passage", {
+    url: pageUrl,
+    focusQuery: "14ms p99 query latency concurrent readers",
+  });
+  assert.equal(passageRes.isError, undefined);
+  const pSc = passageRes.structuredContent;
+  assert.ok(pSc.quoteSpan?.includes("14ms p99 query latency"));
+  assert.equal(typeof pSc.quoteOffset, "number");
+  assert.equal(typeof pSc.quoteLength, "number");
+  assert.equal(pSc.passageText.slice(pSc.quoteOffset, pSc.quoteOffset + pSc.quoteLength), pSc.quoteSpan);
+  assert.equal(pSc.quoteFingerprint, computeContentFingerprint(pSc.quoteSpan));
+  assert.equal(pSc.contentFingerprint, pSc.fingerprint);
+
+  const citedPassage = formatMcpToolResultAsCitation("realtime-web-search", "web_read_passage", passageRes, []);
+  assert.equal(citedPassage.addedSources[0].quoteOffset, pSc.quoteOffset);
+  assert.equal(citedPassage.addedSources[0].quoteFingerprint, pSc.quoteFingerprint);
+  assert.equal(citedPassage.addedSources[0].contentFingerprint, pSc.contentFingerprint);
+
+  // 2. web_search_realtime prefetched hit attaches verbatim quoteSpan + offset + fingerprints
+  const searchRes = await exec.executeTool("web_search_realtime", {
+    query: "PhotonDB v4 p99 query latency",
+    mode: "balanced",
+  });
+  assert.equal(searchRes.isError, undefined);
+  const hit1 = searchRes.structuredContent.hits[0];
+  assert.ok(hit1.quoteSpan?.includes("14ms p99 query latency"));
+  assert.equal(typeof hit1.quoteOffset, "number");
+  assert.equal(typeof hit1.quoteLength, "number");
+  assert.equal(hit1.quoteFingerprint, computeContentFingerprint(hit1.quoteSpan));
+  assert.ok(hit1.contentFingerprint?.startsWith("fp-"));
+
+  const citedSearch = formatMcpToolResultAsCitation("realtime-web-search", "web_search_realtime", searchRes, []);
+  assert.equal(citedSearch.addedSources[0].quoteOffset, hit1.quoteOffset);
+  assert.equal(citedSearch.addedSources[0].quoteFingerprint, hit1.quoteFingerprint);
+  assert.equal(citedSearch.addedSources[0].contentFingerprint, hit1.contentFingerprint);
+
+  // 3. web_verify_claims rejects phantom/mismatched [W1] citation while keeping genuinely entailed claim Supported
+  const verifyRes = await exec.executeTool("web_verify_claims", {
+    claims: [
+      "PhotonDB v4 delivers 14ms p99 query latency under 8000 concurrent readers",
+      "PhotonDB v4 includes FIPS-140-3 hardware enclave key signing",
+    ],
+  });
+  assert.equal(verifyRes.isError, undefined);
+  const vSc = verifyRes.structuredContent;
+  assert.equal(vSc.verdicts[0].verdict, "supported");
+  assert.equal(vSc.verdicts[0].spanEntailmentStatus, "entailed");
+  assert.equal(vSc.verdicts[0].evidenceSpans[0].entailmentStatus, "entailed");
+  assert.equal(typeof vSc.verdicts[0].evidenceSpans[0].quoteOffset, "number");
+  assert.equal(
+    vSc.verdicts[0].evidenceSpans[0].quoteFingerprint,
+    computeContentFingerprint(vSc.verdicts[0].evidenceSpans[0].quoteSpan)
+  );
+
+  assert.equal(vSc.verdicts[1].verdict, "unverified");
+  assert.equal(vSc.verdicts[1].phantomCitationBlocked, true);
+  assert.deepEqual(vSc.verdicts[1].citeKeys, []);
+
+  // 4. Status resource advertises verbatimSpanEntailment capability
+  const statusJson = JSON.parse(exec.readResource("websearch://status").contents[0].text);
+  assert.equal(statusJson.pipelineCapabilities.verbatimSpanEntailment, true);
+});

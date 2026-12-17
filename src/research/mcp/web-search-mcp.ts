@@ -36,6 +36,7 @@ export const BUILTIN_WEB_SEARCH_ENDPOINT_PATH = "/api/mcp/web-search";
 export const WEB_SEARCH_STATUS_RESOURCE_URI = "websearch://status";
 
 export type WebSearchMode = "fast" | "balanced" | "deep";
+export type WebSearchScope = "web" | "hybrid" | "local";
 export type WebSearchProvider =
   | "gemini_grounding"
   | "tavily"
@@ -46,12 +47,26 @@ export type WebSearchProvider =
   | "openalex"
   | "public_federated"
   | "direct_fetch"
+  | "kb_hybrid"
   | "none";
 export type WebStaticityTier = "volatile" | "semi_static" | "static_immutable";
 export type WebAuthorityTier = "primary_authority" | "official_reference" | "standard" | "low_trust_seo";
 
 export type WebClaimVerdictStatus = "supported" | "partially_supported" | "contradicted" | "unverified";
 export type SemanticCiteClass = "Supported" | "Partially Supported" | "Unsupported" | "Uncertain";
+export type WebSpanEntailmentStatus =
+  | "entailed"
+  | "partial_topic_match"
+  | "unverified_span"
+  | "contradicted";
+
+export interface LocatedQuoteSpan {
+  quoteSpan: string;
+  quoteOffset: number;
+  quoteLength: number;
+  quoteFingerprint: string;
+  contentFingerprint: string;
+}
 
 export interface WebEvidenceSpan {
   citeKey: string;
@@ -59,6 +74,12 @@ export interface WebEvidenceSpan {
   canonicalUrl?: string;
   publishedDate?: string;
   quoteSpan: string;
+  quoteOffset?: number;
+  quoteLength?: number;
+  quoteFingerprint?: string;
+  contentFingerprint?: string;
+  entailmentStatus?: WebSpanEntailmentStatus;
+  entailmentScore?: number;
 }
 
 export interface WebClaimVerdict {
@@ -69,6 +90,8 @@ export interface WebClaimVerdict {
   rationale: string;
   citeKeys: string[];
   evidenceSpans?: WebEvidenceSpan[];
+  spanEntailmentStatus?: WebSpanEntailmentStatus;
+  phantomCitationBlocked?: boolean;
 }
 
 export interface WebVerifySummaryStats {
@@ -114,6 +137,10 @@ export interface SearchHit {
   provider: WebSearchProvider;
   score?: number;
   quoteSpan?: string;
+  quoteOffset?: number;
+  quoteLength?: number;
+  quoteFingerprint?: string;
+  contentFingerprint?: string;
   subQueryMatches?: number;
   recencyScore?: number;
   prefetched?: boolean;
@@ -136,11 +163,151 @@ export interface WebAmbiguityFilterSummary {
   reason: string;
 }
 
+export interface WebResidualSearchSummary {
+  executed: boolean;
+  rounds: number;
+  triggerReason: string;
+  residualQueries: string[];
+  missingClauses: string[];
+  missingEntities: string[];
+  anchorTerms: string[];
+  excludedDomains: string[];
+  siteHints: string[];
+  newHitsAdded: number;
+  beforeSaturation: "sufficient" | "refine_needed";
+  afterSaturation: "sufficient" | "refine_needed";
+}
+
+export interface WebPromptPrfFeatures {
+  url: string;
+  canonicalUrl?: string;
+  title?: string;
+  entities: string[];
+  dates: string[];
+  numericFacts: string[];
+  headings: string[];
+  headerLine: string;
+}
+
+export interface WebLiragEvidenceTuple {
+  citeKey: string;
+  date: string;
+  entityMetric: string;
+  claimSpan: string;
+  title: string;
+  url: string;
+  canonicalUrl?: string;
+  prefetched?: boolean;
+  authorityTier?: WebAuthorityTier;
+  quoteOffset?: number;
+  quoteLength?: number;
+  quoteFingerprint?: string;
+  contentFingerprint?: string;
+}
+
+export interface WebPromptPrfContextSummary {
+  matchedCount: number;
+  matchedUrls: string[];
+  anchorTerms: string[];
+  headerLines: string[];
+}
+
+export interface ResidualSearchPlan {
+  shouldSearch: boolean;
+  reason: string;
+  subQueries: string[];
+  missingClauses: string[];
+  missingEntities: string[];
+  anchorTerms: string[];
+  excludedDomains: string[];
+  siteHints: string[];
+}
+
+export interface LocalKbSearchHit {
+  id: string;
+  docId?: string;
+  index: number;
+  citeKey: string;
+  sourceKind: "local_kb";
+  title: string;
+  url: string;
+  relPath: string;
+  subject?: string;
+  topicKey?: string;
+  category?: string;
+  date?: string;
+  publishedDate?: string;
+  snippet: string;
+  quoteSpan?: string;
+  provider: "kb_hybrid";
+  score?: number;
+  chamfer?: number;
+  rrfScore?: number;
+  unifiedRrfScore?: number;
+  viaGraph?: boolean;
+  viaBridge?: boolean;
+  hooks?: string[];
+  matchedQuestions?: string[];
+}
+
+export interface UnifiedSearchHit {
+  citeKey: string;
+  sourceKind: "local_kb" | "web";
+  rank: number;
+  unifiedRrfScore: number;
+  webRank?: number;
+  localRank?: number;
+  title: string;
+  url: string;
+  canonicalUrl?: string;
+  relPath?: string;
+  domain?: string;
+  subject?: string;
+  topicKey?: string;
+  category?: string;
+  publishedDate?: string;
+  snippet: string;
+  quoteSpan?: string;
+  quoteOffset?: number;
+  quoteLength?: number;
+  quoteFingerprint?: string;
+  contentFingerprint?: string;
+  provider: WebSearchProvider;
+  score?: number;
+  authorityTier?: WebAuthorityTier;
+  prefetched?: boolean;
+  llmVerified?: boolean;
+}
+
+export interface KbCatalogTopicMatch {
+  key: string;
+  title: string;
+  subject: string;
+  kind: "topic" | "general_shard" | "entity_bridge";
+  score: number;
+}
+
+export interface KbCatalogPrfAnchorResult {
+  matchedTopics: KbCatalogTopicMatch[];
+  anchorTerms: string[];
+  expandedQuery: string;
+  isShortOrUnderspecified: boolean;
+  hasRelevantLocalTopics: boolean;
+  relevanceScore: number;
+}
+
+export interface WebSearchScopeResolution {
+  scope: WebSearchScope;
+  requestedScope?: WebSearchScope;
+  autoSelected: boolean;
+  reason: string;
+}
+
 export const REALTIME_WEB_SEARCH_TOOLS = [
   {
     name: "web_search_realtime",
     description:
-      "Search live web sources with grounded [W#] citations, recency filtering, and adaptive fast or deep modes. Example: {\"query\":\"arXiv MCP 2026\",\"recencyDays\":7}. Read-only; query is required, optional filters default to balanced.",
+      "Search live web sources and the local KB with [W#]/[S#] citations across web, hybrid, or local scope. Example: {\"query\":\"arXiv MCP 2026\",\"scope\":\"hybrid\",\"recencyDays\":7}. Read-only; query is required, optional mode defaults to balanced and scope defaults to hybrid when local KB topics match.",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
@@ -148,6 +315,12 @@ export const REALTIME_WEB_SEARCH_TOOLS = [
         query: {
           type: "string",
           description: "Focused natural-language search query for live web retrieval.",
+        },
+        scope: {
+          type: "string",
+          enum: ["web", "hybrid", "local"],
+          description:
+            "Search scope: hybrid (fuse local KB + live web; default when local KB topics match), web (live external only), or local (KB only).",
         },
         recencyDays: {
           type: "integer",
@@ -282,6 +455,11 @@ export function normalizeSearchArgs(rawArgs: any = {}) {
   }
   const rawMode = String(src.mode || "balanced").trim().toLowerCase();
   const mode: WebSearchMode = rawMode === "fast" || rawMode === "deep" ? rawMode : "balanced";
+  const rawScope = typeof src.scope === "string" ? src.scope.trim().toLowerCase() : "";
+  const scope: WebSearchScope | undefined =
+    rawScope === "web" || rawScope === "hybrid" || rawScope === "local"
+      ? (rawScope as WebSearchScope)
+      : undefined;
   let recencyDays = 0;
   if (src.recencyDays !== undefined && src.recencyDays !== null && String(src.recencyDays).trim() !== "") {
     const parsed = Number.parseInt(String(src.recencyDays), 10);
@@ -292,7 +470,13 @@ export function normalizeSearchArgs(rawArgs: any = {}) {
   const domains = normalizeDomainList(src.domains);
   return {
     ok: true as const,
-    args: { query, recencyDays, mode, domains },
+    args: {
+      query,
+      recencyDays,
+      mode,
+      domains,
+      ...(scope ? { scope } : {}),
+    },
   };
 }
 
@@ -934,6 +1118,14 @@ export function assignWebCiteKeys(rawHits: Array<Partial<SearchHit>> = []): Sear
       provider: (item?.provider || "gemini_grounding") as WebSearchProvider,
       ...(item?.score !== undefined ? { score: item.score } : {}),
       ...(quoteSpan ? { quoteSpan } : {}),
+      ...(Number.isFinite(Number(item?.quoteOffset)) && Number(item?.quoteOffset) >= 0
+        ? { quoteOffset: Math.round(Number(item.quoteOffset)) }
+        : {}),
+      ...(Number.isFinite(Number(item?.quoteLength)) && Number(item?.quoteLength) >= 0
+        ? { quoteLength: Math.round(Number(item.quoteLength)) }
+        : {}),
+      ...(item?.quoteFingerprint ? { quoteFingerprint: String(item.quoteFingerprint) } : {}),
+      ...(item?.contentFingerprint ? { contentFingerprint: String(item.contentFingerprint) } : {}),
       ...(item?.prefetched !== undefined ? { prefetched: Boolean(item.prefetched) } : {}),
       ...(item?.subQueryMatches ? { subQueryMatches: Number(item.subQueryMatches) } : {}),
       ...(item?.recencyScore !== undefined ? { recencyScore: Number(item.recencyScore) } : {}),
@@ -1161,6 +1353,1253 @@ export function planParallelWebSearchQueries({
   };
 }
 
+const RESIDUAL_DIRECTIVE_VERBS = new Set([
+  "compare", "check", "verify", "explain", "summarize", "list", "find",
+  "tell", "give", "show", "describe", "analyze", "analyse", "versus", "vs",
+]);
+
+const SEEK_ANCHOR_NOISE_WORDS = new Set([
+  "http", "https", "www", "com", "org", "net", "html", "htm", "php", "pdf",
+  "article", "post", "page", "blog", "home", "read", "more", "click", "here",
+  "copyright", "privacy", "policy", "cookie", "cookies", "terms", "subscribe",
+  "newsletter", "filtered", "directive", "redacted", "injection", "official",
+  "overview", "guide", "introduction", "summary", "latest", "update", "updates",
+  "january", "february", "march", "april", "may", "june", "july", "august",
+  "september", "october", "november", "december", "today", "yesterday",
+  "the", "and", "for", "with", "that", "this", "from", "have", "has", "had",
+  "are", "was", "were", "been", "being", "will", "would", "could", "should",
+  "their", "there", "these", "those", "into", "about", "using", "based", "also",
+]);
+
+function extractQueryEntities(query = ""): string[] {
+  const clean = String(query || "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  const rawMatches = clean.match(/\b(?:[A-Z][A-Za-z0-9._-]{1,30}|[a-z]+-\d+(?:\.\d+)?|v?\d+\.\d+(?:\.\d+)?|\d{4})\b/g) || [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const m of rawMatches) {
+    const low = m.toLowerCase();
+    if (RESIDUAL_DIRECTIVE_VERBS.has(low) || SEEK_ANCHOR_NOISE_WORDS.has(low)) continue;
+    if (seen.has(low)) continue;
+    seen.add(low);
+    out.push(m);
+  }
+  return out;
+}
+
+function getCandidateHaystack(
+  item: any,
+  passageMap?: Map<string, { title?: string; passageText?: string; publishedAt?: string }>
+): string {
+  const hit = item?.hit || item || {};
+  const url = String(hit?.url || item?.it?.url || "").trim();
+  const canon = canonicalizeWebSearchUrl(url) || url;
+  const pref = passageMap ? (passageMap.get(url) || passageMap.get(canon) || null) : null;
+  return [
+    item?.safeTitle || hit?.title || item?.it?.title || "",
+    item?.safeSnippet || hit?.snippet || "",
+    hit?.quoteSpan || "",
+    item?.focusedPassage || "",
+    item?.it?.summary || "",
+    pref?.passageText ? String(pref.passageText).slice(0, 1800) : "",
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
+export function analyzeRound1QueryCoverage(
+  query = "",
+  candidatesOrHits: any[] = [],
+  prefetchedPassagesByUrl?: Map<string, { title?: string; passageText?: string; publishedAt?: string }> | Record<string, any>
+): {
+  clauses: string[];
+  missingClauses: string[];
+  missingEntities: string[];
+  clauseCoverage: number;
+} {
+  const cleanQ = String(query || "").replace(/\s+/g, " ").trim();
+  if (!cleanQ) {
+    return { clauses: [], missingClauses: [], missingEntities: [], clauseCoverage: 1 };
+  }
+  const passageMap =
+    prefetchedPassagesByUrl instanceof Map
+      ? prefetchedPassagesByUrl
+      : prefetchedPassagesByUrl && typeof prefetchedPassagesByUrl === "object"
+        ? new Map(Object.entries(prefetchedPassagesByUrl))
+        : undefined;
+
+  const decomp = decomposeQueryClausesDetailed(cleanQ, { maxClauses: 4 });
+  const rawClauses = (decomp.clauses || []).filter(c => !/^thought process habit trap/i.test(c));
+  const clauses = rawClauses.length >= 2 ? rawClauses.slice(1) : rawClauses.length ? rawClauses : [cleanQ];
+  const list = Array.isArray(candidatesOrHits) ? candidatesOrHits : [];
+  const cleanItems = list.filter(item => {
+    const tier = item?.authorityTier || item?.hit?.authorityTier;
+    if (tier === "low_trust_seo") return false;
+    const reasons: string[] = Array.isArray(item?.webRiskReasons) ? item.webRiskReasons : [];
+    if (
+      reasons.includes("seo_clickbait_signal") ||
+      reasons.includes("seo_domain_pattern") ||
+      reasons.includes("prompt_injection_signal") ||
+      item?.seoSpamFlagged ||
+      item?.injectionFlagged
+    ) {
+      return false;
+    }
+    const hitRisk = Number(item?.hit?.riskScore ?? 0);
+    return hitRisk < 0.32;
+  });
+  const pool = (cleanItems.length > 0 ? cleanItems : list).slice(0, 6);
+  const haystacks = pool.map(item => getCandidateHaystack(item, passageMap));
+  const combinedHaystack = haystacks.join(" ");
+
+  const missingClauses: string[] = [];
+  let totalRatio = 0;
+  let countedClauses = 0;
+
+  for (const clause of clauses) {
+    const rawToks = tokenizeQuery(clause).origTokens;
+    const contentToks = rawToks.filter(t => !RESIDUAL_DIRECTIVE_VERBS.has(t));
+    const toks = contentToks.length > 0 ? contentToks : rawToks;
+    if (!toks.length) continue;
+    countedClauses += 1;
+    let bestRatio = 0;
+    for (const hay of haystacks) {
+      const matched = toks.filter(t => hay.includes(t)).length;
+      const ratio = matched / toks.length;
+      if (ratio > bestRatio) bestRatio = ratio;
+    }
+    totalRatio += bestRatio;
+    if (bestRatio < 0.4) {
+      missingClauses.push(clause);
+    }
+  }
+
+  const queryEntities = extractQueryEntities(cleanQ);
+  const missingEntities: string[] = [];
+  for (const ent of queryEntities) {
+    const low = ent.toLowerCase();
+    if (!combinedHaystack.includes(low)) {
+      missingEntities.push(ent);
+    }
+  }
+  if (!missingEntities.length && haystacks.length > 0) {
+    const qToks = tokenizeQuery(cleanQ).origTokens.filter(t => !RESIDUAL_DIRECTIVE_VERBS.has(t) && t.length >= 4);
+    for (const t of qToks) {
+      if (!combinedHaystack.includes(t)) {
+        missingEntities.push(t);
+        if (missingEntities.length >= 4) break;
+      }
+    }
+  }
+
+  return {
+    clauses,
+    missingClauses,
+    missingEntities: missingEntities.slice(0, 5),
+    clauseCoverage: countedClauses > 0 ? Number((totalRatio / countedClauses).toFixed(3)) : 1,
+  };
+}
+
+/**
+ * Seek (arXiv:2609.28980): extract salient entity/acronym/technical anchor terms
+ * from top clean Round 1 hits to disambiguate and steer residual Round-2 exploration.
+ */
+export function extractSeekAnchorTerms(
+  hitsOrCandidates: any[] = [],
+  prefetchedPassagesByUrl?: Map<string, { title?: string; passageText?: string; publishedAt?: string }> | Record<string, any>,
+  query = "",
+  { maxTerms = 3 }: { maxTerms?: number } = {}
+): string[] {
+  const list = Array.isArray(hitsOrCandidates) ? hitsOrCandidates : [];
+  if (!list.length) return [];
+  const passageMap =
+    prefetchedPassagesByUrl instanceof Map
+      ? prefetchedPassagesByUrl
+      : prefetchedPassagesByUrl && typeof prefetchedPassagesByUrl === "object"
+        ? new Map(Object.entries(prefetchedPassagesByUrl))
+        : undefined;
+
+  const qLow = String(query || "").toLowerCase();
+  const qTokSet = new Set(tokenizeQuery(query).origTokens);
+  const cleanPool = list
+    .filter(item => {
+      const risk = Number(item?.riskScore ?? item?.hit?.riskScore ?? 0);
+      const tier = item?.authorityTier || item?.hit?.authorityTier;
+      return risk < 0.32 && tier !== "low_trust_seo";
+    })
+    .slice(0, 3);
+
+  const termScores = new Map<string, { term: string; score: number }>();
+  cleanPool.forEach((item, rankIdx) => {
+    const hit = item?.hit || item || {};
+    const url = String(hit?.url || item?.it?.url || "").trim();
+    const canon = canonicalizeWebSearchUrl(url) || url;
+    const pref = passageMap ? (passageMap.get(url) || passageMap.get(canon) || null) : null;
+    const rawText = [
+      sanitizeRankerText(item?.safeTitle || hit?.title || "", 180),
+      sanitizeRankerText(hit?.quoteSpan || item?.focusedPassage || hit?.snippet || "", 500),
+      pref?.passageText ? sanitizeRankerText(String(pref.passageText).slice(0, 900), 900) : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const matches =
+      rawText.match(
+        /\b(?:[A-Z][A-Za-z0-9]{1,24}(?:-[A-Za-z0-9]{1,16})+|[A-Z][A-Za-z0-9]{2,24}|[A-Z]{2,8}|[a-z]{3,16}-[a-z0-9]{2,16})\b/g
+      ) || [];
+    const seenInDoc = new Set<string>();
+    const rankWeight = Math.max(0.5, 1.4 - rankIdx * 0.35);
+
+    for (const rawTok of matches) {
+      const low = rawTok.toLowerCase();
+      if (low.length < 3 || low.length > 28) continue;
+      if (SEEK_ANCHOR_NOISE_WORDS.has(low) || RESIDUAL_DIRECTIVE_VERBS.has(low)) continue;
+      if (qTokSet.has(low) || qLow.includes(low)) continue;
+      if (/^\d+$/.test(low)) continue;
+      if (seenInDoc.has(low)) continue;
+      seenInDoc.add(low);
+
+      let bonus = 1.0;
+      if (/^[A-Z]{2,8}/.test(rawTok)) bonus += 1.2;
+      else if (/^[A-Z][a-z]+[A-Z]/.test(rawTok)) bonus += 1.3;
+      else if (rawTok.includes("-") || /\d/.test(rawTok)) bonus += 0.9;
+      if (hit?.prefetched || item?.prefetched) bonus += 0.4;
+
+      const prev = termScores.get(low);
+      if (prev) {
+        prev.score += bonus * rankWeight;
+      } else {
+        termScores.set(low, { term: rawTok, score: bonus * rankWeight });
+      }
+    }
+  });
+
+  return Array.from(termScores.values())
+    .sort((a, b) => b.score - a.score || a.term.localeCompare(b.term))
+    .slice(0, Math.max(1, Math.min(6, maxTerms)))
+    .map(t => t.term);
+}
+
+/**
+ * Strip site:/-site: search operators when dispatching to public JSON/Atom APIs
+ * (arXiv, Wikipedia, OpenAlex) that treat operators as literal words.
+ */
+export function stripSearchOperatorsForPublicApis(query = ""): string {
+  return String(query || "")
+    .replace(/(?:^|\s)-?site:[^\s]+/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Step 3 — Zero-Training PromptPRF (arXiv:2503.14887) Deterministic Feature Extractor.
+ * Extracts entities, dates, numeric facts, and section headings from cached pages
+ * with zero extra LLM calls so follow-up queries can reuse salient anchors.
+ */
+const PRF_STOP_WORDS = new Set([
+  "this", "that", "these", "those", "when", "where", "which", "while", "what", "who",
+  "note", "notes", "click", "read", "more", "here", "intro", "introduction", "conclusion",
+  "section", "table", "figure", "fig", "chapter", "pricing", "benchmarks", "details",
+  "official", "documentation", "docs", "release", "update", "updates", "http", "https",
+]);
+
+export function extractPromptPrfFeatures(
+  text = "",
+  {
+    url = "",
+    canonicalUrl = "",
+    title = "",
+    publishedDate = "",
+  }: {
+    url?: string;
+    canonicalUrl?: string;
+    title?: string;
+    publishedDate?: string;
+  } = {}
+): WebPromptPrfFeatures {
+  const raw = String(text || "").replace(/\r\n/g, "\n").trim();
+  const safeTitle = sanitizeWebEvidenceField(title, { maxChars: 160, fieldName: "prf_title" }).cleanText;
+  const safeText = sanitizeWebEvidenceField(raw.slice(0, 8000), {
+    maxChars: 8000,
+    fieldName: "prf_body",
+    preserveNewlines: true,
+  }).cleanText;
+
+  // 1. Markdown section headings (excluding boilerplate nav headings)
+  const headings: string[] = [];
+  const headingSeen = new Set<string>();
+  for (const ln of safeText.split("\n")) {
+    const t = ln.trim();
+    const hm = t.match(/^#{1,4}\s+(.+)$/);
+    if (!hm) continue;
+    if (WEB_BOILERPLATE_HEADING_RE.test(t)) continue;
+    const cleanH = sanitizeRankerText(hm[1], 72);
+    const key = cleanH.toLowerCase();
+    if (!cleanH || headingSeen.has(key)) continue;
+    headingSeen.add(key);
+    headings.push(cleanH);
+    if (headings.length >= 6) break;
+  }
+
+  // 2. Dates & temporal anchors (prioritize YYYY-MM-DD / Month YYYY over bare years)
+  const dateSource = [publishedDate, safeTitle, safeText.slice(0, 5000)].filter(Boolean).join(" | ");
+  const dateMatches: Array<{ val: string; prio: number }> = [];
+  const dateSeen = new Set<string>();
+  const pushDate = (rawD: string, prio: number) => {
+    const cleanD = String(rawD || "").replace(/\s+/g, " ").trim();
+    const key = cleanD.toLowerCase();
+    if (!cleanD || dateSeen.has(key)) return;
+    dateSeen.add(key);
+    dateMatches.push({ val: cleanD, prio });
+  };
+  for (const m of dateSource.matchAll(/\b(20\d{2}-\d{2}(?:-\d{2})?)\b/g)) {
+    pushDate(m[1], 3);
+  }
+  for (const m of dateSource.matchAll(
+    /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(?:\d{1,2},?\s+)?20\d{2}\b|\bQ[1-4]\s+20\d{2}\b/gi
+  )) {
+    pushDate(m[0], 2);
+  }
+  for (const m of dateSource.matchAll(/\b(20\d{2})\b/g)) {
+    if (!Array.from(dateSeen).some(existing => existing.includes(m[1]))) {
+      pushDate(m[1], 1);
+    }
+  }
+  const dates = dateMatches
+    .sort((a, b) => b.prio - a.prio)
+    .slice(0, 6)
+    .map(d => d.val);
+
+  // 3. Quantitative numeric facts / metrics / semantic versions
+  const numericFacts: string[] = [];
+  const factSeen = new Set<string>();
+  const factSource = [safeTitle, safeText.slice(0, 6000)].filter(Boolean).join(". ");
+  const factRe =
+    /(?:(?:[$€£₹])\s*\d+(?:[.,]\d+)?(?:\s*(?:billion|million|thousand|bn|mn|cr|crore|lakh|lakhs|k|m|b)\b)?|\b\d+(?:\.\d+)?\s*(?:%|(?:ms|sec|seconds?|gb|mb|tb|kb|tokens\/s|tok\/s|req\/s|rps|iops|watts?|w|x)\b)|\bv\d+\.\d+(?:\.\d+)?\b)/gi;
+  for (const m of factSource.matchAll(factRe)) {
+    const val = sanitizeRankerText(m[0].replace(/\s+/g, " ").trim(), 32);
+    const key = val.toLowerCase();
+    if (!val || factSeen.has(key)) continue;
+    factSeen.add(key);
+    numericFacts.push(val);
+    if (numericFacts.length >= 6) break;
+  }
+
+  // 4. Salient entities / acronyms / hyphenated identifiers (scored across title, headings, body)
+  const entityScores = new Map<string, { term: string; score: number }>();
+  const scoreEntities = (chunk: string, weight: number) => {
+    const cleanChunk = sanitizeRankerText(chunk, 3000);
+    const toks =
+      cleanChunk.match(
+        /\b(?:[A-Z][A-Za-z0-9]{1,24}(?:-[A-Za-z0-9]{1,16})+|[A-Z][A-Za-z0-9]{2,24}|[A-Z]{2,8}|[a-z]{3,16}-[a-z0-9]{2,16})\b/g
+      ) || [];
+    for (const rawTok of toks) {
+      const low = rawTok.toLowerCase();
+      if (low.length < 2 || low.length > 28) continue;
+      if (PRF_STOP_WORDS.has(low) || SEEK_ANCHOR_NOISE_WORDS.has(low) || RESIDUAL_DIRECTIVE_VERBS.has(low)) continue;
+      if (/^\d+$/.test(low)) continue;
+      let bonus = 1.0;
+      if (/^[A-Z]{2,8}$/.test(rawTok)) bonus += 1.8;
+      else if (/^[A-Z][a-z]+[A-Z]/.test(rawTok) || rawTok.includes("-")) bonus += 2.2;
+      const prev = entityScores.get(low);
+      if (prev) prev.score += bonus * weight;
+      else entityScores.set(low, { term: rawTok, score: bonus * weight });
+    }
+  };
+  if (safeTitle) scoreEntities(safeTitle, 1.8);
+  if (headings.length) scoreEntities(headings.join(" "), 1.3);
+  if (safeText) {
+    const bodyOnly = safeText
+      .split("\n")
+      .filter(ln => !/^#{1,6}\s/.test(ln.trim()))
+      .join("\n")
+      .slice(0, 4500);
+    if (bodyOnly) scoreEntities(bodyOnly, 1.0);
+  }
+  const entities = Array.from(entityScores.values())
+    .sort((a, b) => b.score - a.score || a.term.localeCompare(b.term))
+    .slice(0, 8)
+    .map(e => e.term);
+
+  const headerParts = [
+    entities.length ? `Entities: ${entities.slice(0, 5).join(", ")}` : "",
+    dates.length ? `Dates: ${dates.slice(0, 3).join(", ")}` : "",
+    numericFacts.length ? `Facts: ${numericFacts.slice(0, 4).join(", ")}` : "",
+    headings.length ? `Headings: ${headings.slice(0, 3).join(" / ")}` : "",
+  ].filter(Boolean);
+
+  return {
+    url: String(url || "").trim(),
+    ...(canonicalUrl ? { canonicalUrl } : {}),
+    ...(safeTitle ? { title: safeTitle } : {}),
+    entities,
+    dates,
+    numericFacts,
+    headings,
+    headerLine: headerParts.length ? `PromptPRF: ${headerParts.join(" | ")}` : "",
+  };
+}
+
+/**
+ * Reuse cached PromptPRF features from `passageCache` for follow-up queries without LLM overhead.
+ */
+export function collectPromptPrfFeatureContext(
+  cachedPassages: Array<{
+    url?: string;
+    finalUrl?: string;
+    title?: string;
+    fullMarkdown?: string;
+    prfFeatures?: WebPromptPrfFeatures;
+  }> = [],
+  query = "",
+  { maxEntries = 3, maxAnchorTerms = 5 }: { maxEntries?: number; maxAnchorTerms?: number } = {}
+): WebPromptPrfContextSummary {
+  const list = Array.isArray(cachedPassages) ? cachedPassages : [];
+  const qClean = String(query || "").trim();
+  const qLow = qClean.toLowerCase();
+  const qToks = tokenizeQuery(qClean).origTokens.filter(t => !RESIDUAL_DIRECTIVE_VERBS.has(t));
+  if (!list.length || !qToks.length) {
+    return { matchedCount: 0, matchedUrls: [], anchorTerms: [], headerLines: [] };
+  }
+  const qTokSet = new Set(qToks);
+
+  const scored: Array<{ url: string; prf: WebPromptPrfFeatures; score: number }> = [];
+  for (const entry of list) {
+    const u = String(entry?.finalUrl || entry?.url || "").trim();
+    if (!u) continue;
+    const prf =
+      entry?.prfFeatures ||
+      (entry?.fullMarkdown
+        ? extractPromptPrfFeatures(entry.fullMarkdown, {
+            url: u,
+            title: entry.title || "",
+          })
+        : null);
+    if (!prf || (!prf.entities.length && !prf.numericFacts.length && !prf.headings.length)) continue;
+
+    const hay = [
+      entry?.title || "",
+      ...prf.entities,
+      ...prf.headings,
+      ...prf.numericFacts,
+      ...prf.dates,
+      String(entry?.fullMarkdown || "").slice(0, 1200),
+    ]
+      .join(" ")
+      .toLowerCase();
+    const matched = qToks.filter(t => hay.includes(t)).length;
+    const ratio = matched / qToks.length;
+    if (matched >= 2 || (qToks.length === 1 && matched === 1) || ratio >= 0.45) {
+      scored.push({ url: u, prf, score: matched + ratio * 2 });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  const top = scored.slice(0, Math.max(1, maxEntries));
+  const anchorTerms: string[] = [];
+  const seenAnchors = new Set<string>();
+  for (const item of top) {
+    const pool = [...item.prf.entities, ...item.prf.numericFacts, ...item.prf.headings];
+    for (const term of pool) {
+      const cleanT = sanitizeRankerText(term, 36).trim();
+      const low = cleanT.toLowerCase();
+      if (!cleanT || cleanT.length < 2) continue;
+      if (qLow.includes(low) || qTokSet.has(low) || seenAnchors.has(low)) continue;
+      if (PRF_STOP_WORDS.has(low) || SEEK_ANCHOR_NOISE_WORDS.has(low)) continue;
+      seenAnchors.add(low);
+      anchorTerms.push(cleanT);
+      if (anchorTerms.length >= maxAnchorTerms) break;
+    }
+    if (anchorTerms.length >= maxAnchorTerms) break;
+  }
+
+  return {
+    matchedCount: top.length,
+    matchedUrls: top.map(t => t.url),
+    anchorTerms,
+    headerLines: top.map(t => t.prf.headerLine).filter(Boolean),
+  };
+}
+
+/**
+ * Step 3 — LiR³AG (arXiv:2512.18329) Structured Evidence-Chain Tuple Builder.
+ * Emits compact `[W#] Date | Entity/Metric | Verbatim Claim Span` tuples instead of verbose raw blobs.
+ */
+export function buildLiragEvidenceTuple(
+  hit: SearchHit,
+  {
+    passagePrf = null,
+    passageText = "",
+    query = "",
+  }: {
+    passagePrf?: Partial<WebPromptPrfFeatures> | null;
+    passageText?: string;
+    query?: string;
+  } = {}
+): WebLiragEvidenceTuple {
+  const safeTitle = sanitizeWebEvidenceField(hit?.title || "", { maxChars: 160, fieldName: "lirag_title" }).cleanText;
+  const rawSpan =
+    hit?.quoteSpan ||
+    extractBestQuoteSpan(passageText || hit?.snippet || safeTitle || "", query || safeTitle, 240) ||
+    hit?.snippet ||
+    safeTitle ||
+    "";
+  const claimSpan = sanitizeWebEvidenceField(rawSpan, { maxChars: 240, fieldName: "lirag_claim" }).cleanText;
+
+  const explicitDate = String(hit?.publishedDate || hit?.publishedAt || "").trim();
+  const prf =
+    passagePrf && (passagePrf.entities?.length || passagePrf.numericFacts?.length || passagePrf.dates?.length)
+      ? passagePrf
+      : extractPromptPrfFeatures([safeTitle, claimSpan, hit?.snippet || ""].filter(Boolean).join(". "), {
+          url: hit?.url || "",
+          title: safeTitle,
+          publishedDate: explicitDate,
+        });
+
+  const date = explicitDate || (Array.isArray(prf.dates) && prf.dates[0]) || "n.d.";
+  const ent =
+    (Array.isArray(prf.entities) && prf.entities[0]) ||
+    extractDomainFromUrl(hit?.url || "") ||
+    "Source";
+  const metric =
+    (Array.isArray(prf.numericFacts) && prf.numericFacts[0]) ||
+    (Array.isArray(prf.entities) && prf.entities.length > 1 ? prf.entities[1] : "");
+  const entityMetricRaw =
+    metric && metric.toLowerCase() !== ent.toLowerCase() ? `${ent} / ${metric}` : ent;
+  const entityMetric = sanitizeRankerText(entityMetricRaw, 48);
+
+  return {
+    citeKey: hit?.citeKey || "W1",
+    date: sanitizeRankerText(date, 24),
+    entityMetric: entityMetric || extractDomainFromUrl(hit?.url || "") || "Web",
+    claimSpan,
+    title: safeTitle || hit?.domain || hit?.url || "Web Source",
+    url: String(hit?.url || "").trim(),
+    ...(hit?.canonicalUrl ? { canonicalUrl: hit.canonicalUrl } : {}),
+    ...(hit?.prefetched !== undefined ? { prefetched: Boolean(hit.prefetched) } : {}),
+    ...(hit?.authorityTier ? { authorityTier: hit.authorityTier } : {}),
+    ...(Number.isFinite(Number(hit?.quoteOffset)) && Number(hit?.quoteOffset) >= 0
+      ? { quoteOffset: Math.round(Number(hit?.quoteOffset)) }
+      : {}),
+    ...(Number.isFinite(Number(hit?.quoteLength)) && Number(hit?.quoteLength) >= 0
+      ? { quoteLength: Math.round(Number(hit?.quoteLength)) }
+      : {}),
+    ...(hit?.quoteFingerprint
+      ? { quoteFingerprint: String(hit.quoteFingerprint) }
+      : claimSpan
+        ? { quoteFingerprint: computeContentFingerprint(claimSpan) }
+        : {}),
+    ...(hit?.contentFingerprint ? { contentFingerprint: String(hit.contentFingerprint) } : {}),
+  };
+}
+
+/**
+ * Step 1 — P-PRF (arXiv:2510.08935) + Hybrid RAG with KG Expansion + RRF (arXiv:2609.01617).
+ * Pulls matching entity/acronym/topic keywords from `_ai_bundles/idx/catalog.json` and `entity_bridge`
+ * before firing external search so short/underspecified queries are disambiguated and relevant
+ * local topics auto-trigger unified `"hybrid"` search.
+ */
+const KB_CATALOG_GENERIC_TOKENS = new Set([
+  "text", "list", "item", "div", "return", "const", "let", "function", "def", "str", "len", "dict",
+  "join", "strip", "name", "title", "path", "true", "false", "else", "not", "use", "less", "take",
+  "many", "any", "few", "little", "core", "context", "query", "test", "fallback", "live", "today",
+  "price", "paper", "release", "notes", "runtime", "latest", "recent", "update", "updates", "compare",
+  "versus", "search", "guide", "overview", "introduction", "example", "details", "system", "data",
+  "code", "mode", "fast", "deep", "balanced", "s1", "t1", "p1", "needs", "drill", "speed", "check",
+]);
+
+function isGenericKbToken(tok = ""): boolean {
+  const low = String(tok || "").toLowerCase().trim();
+  if (!low || low.length < 2) return true;
+  if (/^\d+$/.test(low)) return true;
+  if (KB_CATALOG_GENERIC_TOKENS.has(low) || PRF_STOP_WORDS.has(low) || SEEK_ANCHOR_NOISE_WORDS.has(low)) {
+    return true;
+  }
+  return false;
+}
+
+export function extractKbCatalogPrfAnchors({
+  query = "",
+  catalog = null,
+  maxAnchorTerms = 4,
+}: {
+  query?: string;
+  catalog?: any;
+  maxAnchorTerms?: number;
+} = {}): KbCatalogPrfAnchorResult {
+  const cleanQuery = String(query || "").replace(/\s+/g, " ").trim();
+  if (!cleanQuery || !catalog || typeof catalog !== "object") {
+    return {
+      matchedTopics: [],
+      anchorTerms: [],
+      expandedQuery: cleanQuery,
+      isShortOrUnderspecified: false,
+      hasRelevantLocalTopics: false,
+      relevanceScore: 0,
+    };
+  }
+
+  const rawWords = cleanQuery
+    .split(/[^A-Za-z0-9._-]+/)
+    .map(w => w.trim())
+    .filter(w => w.length >= 2);
+  const rawAcronyms = new Set<string>(
+    rawWords.filter(w => /^[A-Z]{2,8}$/.test(w) || /^[A-Z][a-z]+[A-Z]/.test(w) || /^[A-Z0-9]+-[A-Za-z0-9]+$/.test(w)).map(w => w.toLowerCase())
+  );
+  const origToks = tokenizeQuery(cleanQuery).origTokens;
+  const substantiveToks = Array.from(
+    new Set([
+      ...origToks.filter(t => !isGenericKbToken(t)),
+      ...rawWords.map(w => w.toLowerCase()).filter(t => t.length >= 2 && !isGenericKbToken(t)),
+    ])
+  );
+  const isShortOrUnderspecified = substantiveToks.length <= 3 || cleanQuery.length <= 36;
+  const qLow = cleanQuery.toLowerCase();
+
+  const topics = Array.isArray(catalog.topics) ? catalog.topics : [];
+  const generalShards = Array.isArray(catalog.general_shards) ? catalog.general_shards : [];
+  const entityBridge = catalog.entity_bridge && typeof catalog.entity_bridge === "object" ? catalog.entity_bridge : null;
+  const ebEntries: Record<string, number[]> = entityBridge?.entries && typeof entityBridge.entries === "object" ? entityBridge.entries : {};
+  const ebShards: string[] = Array.isArray(entityBridge?.shards) ? entityBridge.shards : [];
+
+  const matchedTopics: KbCatalogTopicMatch[] = [];
+  const shardKeySet = new Set<string>();
+  const anchorScores = new Map<string, { term: string; score: number }>();
+
+  const addCandidateAnchor = (rawTerm: string, weight: number) => {
+    const clean = sanitizeRankerText(rawTerm, 40).trim();
+    const low = clean.toLowerCase();
+    if (!clean || isGenericKbToken(low)) return;
+    if (substantiveToks.includes(low) || qLow.includes(low)) return;
+    if (RESIDUAL_DIRECTIVE_VERBS.has(low)) return;
+    let bonus = weight;
+    if (/^[A-Z]{2,10}$/.test(clean)) bonus += 1.6;
+    else if (/[A-Z][a-z]+[A-Z]/.test(clean) || clean.includes("-")) bonus += 1.2;
+    const prev = anchorScores.get(low);
+    if (prev) prev.score += bonus;
+    else anchorScores.set(low, { term: clean, score: bonus });
+  };
+
+  // Reverse index from shard code ("t:..." / "g:...") -> keywords from entity_bridge entries
+  const termsByShardCode = new Map<string, Array<{ term: string; shardCount: number }>>();
+  const matchedBridgeShardScores = new Map<string, number>();
+
+  for (const tok of substantiveToks) {
+    const indices = ebEntries[tok];
+    if (!Array.isArray(indices) || !indices.length) continue;
+    const specificity = 1 / Math.max(1, indices.length);
+    const isSpecificEnough = rawAcronyms.has(tok) || indices.length <= 2 || tok.length >= 5;
+    if (!isSpecificEnough) continue;
+    for (const idx of indices) {
+      const code = ebShards[idx];
+      if (!code || code === "g:misc") continue;
+      const boost = code.startsWith("t:") ? 2.6 * specificity + 1.0 : 1.5 * specificity + 0.4;
+      matchedBridgeShardScores.set(code, (matchedBridgeShardScores.get(code) || 0) + boost);
+    }
+  }
+
+  // Only scan entity_bridge entries to extract co-occurring anchor keywords for already-matched shards
+  const candidateEbTermsLimit = 4500;
+  let scannedEb = 0;
+  if (matchedBridgeShardScores.size > 0 || topics.length > 0) {
+    for (const [entryTerm, idxList] of Object.entries(ebEntries)) {
+      scannedEb += 1;
+      if (scannedEb > candidateEbTermsLimit) break;
+      if (!Array.isArray(idxList) || idxList.length === 0) continue;
+      if (isGenericKbToken(entryTerm) || entryTerm.length < 3) continue;
+      for (const idx of idxList) {
+        const code = ebShards[idx];
+        if (!code || code === "g:misc") continue;
+        let arr = termsByShardCode.get(code);
+        if (!arr) {
+          arr = [];
+          termsByShardCode.set(code, arr);
+        }
+        if (arr.length < 32) {
+          arr.push({ term: entryTerm, shardCount: idxList.length });
+        }
+      }
+    }
+  }
+
+  // 1. Score explicit KB topics (strongest signal of relevant local topics)
+  for (const t of topics) {
+    if (!t || typeof t !== "object") continue;
+    const topicKey = String(t.topic_key || t.key || "").trim();
+    const title = String(t.title || topicKey || "").trim();
+    const subject = String(t.subject_label || t.subject || "").trim();
+    const slug = String(t.topic_slug || "").trim();
+    const kwList: string[] = Array.isArray(t.keywords) ? t.keywords.map((k: any) => String(k || "").trim()).filter(Boolean) : [];
+    const headerToks = new Set(
+      `${topicKey} ${title} ${subject} ${slug}`
+        .toLowerCase()
+        .split(/[^a-z0-9._-]+/)
+        .filter(x => x.length >= 2 && !isGenericKbToken(x))
+    );
+    const kwSet = new Set(kwList.map(k => k.toLowerCase()).filter(k => !isGenericKbToken(k)));
+
+    let score = 0;
+    let kwMatches = 0;
+    let headerMatches = 0;
+    for (const tok of substantiveToks) {
+      if (headerToks.has(tok)) {
+        headerMatches += 1;
+        score += 3.2;
+      } else if (kwSet.has(tok)) {
+        kwMatches += 1;
+        score += 1.9;
+      }
+    }
+    const bridgeBoost = topicKey ? matchedBridgeShardScores.get(`t:${topicKey}`) || 0 : 0;
+    score += bridgeBoost;
+
+    if (headerMatches >= 1 || kwMatches >= 2 || bridgeBoost >= 2.2) {
+      const code = topicKey ? `t:${topicKey}` : "";
+      if (code) shardKeySet.add(code);
+      matchedTopics.push({
+        key: topicKey || title,
+        title,
+        subject,
+        kind: "topic",
+        score: Number(score.toFixed(3)),
+      });
+      if (subject) addCandidateAnchor(subject, 2.2);
+      for (const ht of `${title} ${slug}`.split(/[^A-Za-z0-9-]+/)) {
+        if (ht.length >= 3) addCandidateAnchor(ht, 2.0);
+      }
+      for (const kw of kwList.slice(0, 14)) {
+        addCandidateAnchor(kw, 1.5);
+      }
+      const bridgePeers = code ? termsByShardCode.get(code) || [] : [];
+      for (const bp of bridgePeers) {
+        if (bp.shardCount <= 2) addCandidateAnchor(bp.term, 1.8);
+      }
+    }
+  }
+
+  // 2. Score domain general_shards (require >=2 substantive keyword matches or strong acronym/subject match; exclude misc unless strong)
+  for (const s of generalShards) {
+    if (!s || typeof s !== "object") continue;
+    const shardId = String(s.shard_id || s.shard_key || "").trim();
+    if (!shardId) continue;
+    const isMisc = shardId === "misc" || String(s.shard_key || "").endsWith("::misc");
+    const title = String(s.title || shardId).trim();
+    const subjects = Array.isArray(s.subjects) ? s.subjects.map((x: any) => String(x || "").trim()).filter(Boolean) : [];
+    const kwList: string[] = Array.isArray(s.keywords) ? s.keywords.map((k: any) => String(k || "").trim()).filter(Boolean) : [];
+    const kwSet = new Set(kwList.map(k => k.toLowerCase()).filter(k => !isGenericKbToken(k)));
+    const subjToks = new Set(
+      `${title} ${subjects.join(" ")}`
+        .toLowerCase()
+        .split(/[^a-z0-9._-]+/)
+        .filter(x => x.length >= 3 && !isGenericKbToken(x))
+    );
+
+    let kwMatches = 0;
+    let acronymMatch = 0;
+    let subjMatches = 0;
+    for (const tok of substantiveToks) {
+      if (kwSet.has(tok)) {
+        kwMatches += 1;
+        if (rawAcronyms.has(tok) && tok.length >= 3) acronymMatch += 1;
+      }
+      if (subjToks.has(tok)) {
+        subjMatches += 1;
+      }
+    }
+    const bridgeScore = matchedBridgeShardScores.get(`g:${shardId}`) || 0;
+    const qualifies = isMisc
+      ? kwMatches >= 3
+      : kwMatches >= 2 || (kwMatches >= 1 && (subjMatches >= 1 || (acronymMatch >= 1 && isShortOrUnderspecified)));
+    if (!qualifies) continue;
+
+    const score = kwMatches * 2.0 + subjMatches * 1.8 + acronymMatch * 1.5 + bridgeScore;
+    shardKeySet.add(`g:${shardId}`);
+    matchedTopics.push({
+      key: String(s.shard_key || shardId),
+      title,
+      subject: subjects[0] || shardId,
+      kind: "general_shard",
+      score: Number(score.toFixed(3)),
+    });
+    for (const subj of subjects) {
+      for (const st of subj.split(/[^A-Za-z0-9-]+/)) {
+        if (st.length >= 3) addCandidateAnchor(st, 1.4);
+      }
+    }
+    for (const kw of kwList.slice(0, 14)) {
+      addCandidateAnchor(kw, 1.35);
+    }
+    const bridgePeers = termsByShardCode.get(`g:${shardId}`) || [];
+    for (const bp of bridgePeers) {
+      if (bp.shardCount <= 2) addCandidateAnchor(bp.term, 1.5);
+    }
+  }
+
+  // 3. Entity-bridge direct disambiguation when bridge matched specific non-misc shards strongly
+  if (!matchedTopics.length) {
+    for (const [code, bScore] of matchedBridgeShardScores.entries()) {
+      if (bScore < 2.2) continue;
+      const peers = termsByShardCode.get(code) || [];
+      matchedTopics.push({
+        key: code,
+        title: code.replace(/^[tg]:/, ""),
+        subject: code.startsWith("t:") ? code.slice(2).split("/")[1] || "topic" : code.slice(2),
+        kind: "entity_bridge",
+        score: Number(bScore.toFixed(3)),
+      });
+      for (const bp of peers.slice(0, 8)) {
+        addCandidateAnchor(bp.term, 1.4);
+      }
+    }
+  }
+
+  matchedTopics.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+  const topAnchorTerms = Array.from(anchorScores.values())
+    .sort((a, b) => b.score - a.score || a.term.localeCompare(b.term))
+    .slice(0, Math.max(1, Math.min(8, Number(maxAnchorTerms) || 4)))
+    .map(a => a.term);
+
+  const relevanceScore = Number(
+    matchedTopics.slice(0, 3).reduce((acc, m) => acc + m.score, 0).toFixed(3)
+  );
+  const hasRelevantLocalTopics = matchedTopics.some(m => m.score >= 2.2);
+  const anchorTail = topAnchorTerms.slice(0, 3).join(" ");
+  const expandedQuery =
+    anchorTail && (isShortOrUnderspecified || hasRelevantLocalTopics)
+      ? `${cleanQuery} ${anchorTail}`.replace(/\s+/g, " ").trim().slice(0, 600)
+      : cleanQuery;
+
+  return {
+    matchedTopics: matchedTopics.slice(0, 6),
+    anchorTerms: topAnchorTerms,
+    expandedQuery,
+    isShortOrUnderspecified,
+    hasRelevantLocalTopics,
+    relevanceScore,
+  };
+}
+
+export function resolveWebSearchScope({
+  requestedScope,
+  catalogMatch,
+  enableKbHybrid = true,
+}: {
+  requestedScope?: WebSearchScope;
+  catalogMatch?: KbCatalogPrfAnchorResult | null;
+  enableKbHybrid?: boolean;
+} = {}): WebSearchScopeResolution {
+  if (requestedScope === "web" || requestedScope === "hybrid" || requestedScope === "local") {
+    return {
+      scope: requestedScope,
+      requestedScope,
+      autoSelected: false,
+      reason: `explicit_${requestedScope}_scope`,
+    };
+  }
+  if (enableKbHybrid && catalogMatch?.hasRelevantLocalTopics) {
+    return {
+      scope: "hybrid",
+      autoSelected: true,
+      reason: "relevant_local_kb_topics_matched",
+    };
+  }
+  return {
+    scope: "web",
+    autoSelected: true,
+    reason: enableKbHybrid ? "no_relevant_local_kb_topics" : "kb_hybrid_disabled",
+  };
+}
+
+export function normalizeKbHybridSearchHits(
+  rawKbResult: any = {},
+  { limit = 8 }: { limit?: number } = {}
+): LocalKbSearchHit[] {
+  const payload = rawKbResult?.toolResult && typeof rawKbResult.toolResult === "object" ? rawKbResult.toolResult : rawKbResult;
+  const rows = Array.isArray(payload?.results) ? payload.results : Array.isArray(rawKbResult) ? rawKbResult : [];
+  const cap = Math.max(1, Math.min(16, Number(limit) || 8));
+  const out: LocalKbSearchHit[] = [];
+  const seen = new Set<string>();
+
+  for (const r of rows) {
+    if (!r || typeof r !== "object") continue;
+    const relPath = String(r.relPath || r.rel_path || "").trim();
+    const url = String(r.url || "").trim();
+    const docId = String(r.docId || r.doc_id || r.id || "").trim();
+    const dedupeKey = relPath || url || docId || String(r.title || "");
+    if (!dedupeKey || seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const idx = out.length + 1;
+    const pubDate = String(r.date || r.publishedDate || "").trim();
+    const summaryText = sanitizeWebEvidenceField(String(r.summary || r.snippet || ""), {
+      maxChars: 320,
+      fieldName: "kb_snippet",
+    }).cleanText;
+    const quoteSpan = sanitizeWebEvidenceField(String(r.quoteSpan || r.summary || r.snippet || ""), {
+      maxChars: 300,
+      fieldName: "kb_quote",
+    }).cleanText;
+
+    out.push({
+      id: docId || `kb-${idx}`,
+      ...(docId ? { docId } : {}),
+      index: idx,
+      citeKey: `S${idx}`,
+      sourceKind: "local_kb",
+      title: sanitizeRankerText(String(r.title || r.topicKey || relPath || `KB Source ${idx}`), 180) || `KB Source ${idx}`,
+      url,
+      relPath,
+      ...(r.subject ? { subject: sanitizeRankerText(String(r.subject), 64) } : {}),
+      ...(r.topicKey || r.topic_key ? { topicKey: String(r.topicKey || r.topic_key).trim() } : {}),
+      category: sanitizeRankerText(String(r.category || "KB · Hybrid"), 64) || "KB · Hybrid",
+      ...(pubDate ? { date: pubDate, publishedDate: pubDate } : {}),
+      snippet: summaryText,
+      ...(quoteSpan ? { quoteSpan } : {}),
+      provider: "kb_hybrid",
+      ...(Number.isFinite(Number(r.score)) ? { score: Number(r.score) } : {}),
+      ...(Number.isFinite(Number(r.chamfer)) ? { chamfer: Number(r.chamfer) } : {}),
+      ...(Number.isFinite(Number(r.rrfScore)) ? { rrfScore: Number(r.rrfScore) } : {}),
+      ...(typeof r.viaGraph === "boolean" ? { viaGraph: r.viaGraph } : {}),
+      ...(typeof r.viaBridge === "boolean" ? { viaBridge: r.viaBridge } : {}),
+      ...(Array.isArray(r.hooks) ? { hooks: r.hooks.slice(0, 4).map((x: any) => String(x || "")) } : {}),
+      ...(Array.isArray(r.matchedQuestions)
+        ? { matchedQuestions: r.matchedQuestions.slice(0, 3).map((x: any) => String(x || "")) }
+        : {}),
+    });
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+/**
+ * Single-pass Reciprocal Rank Fusion (RRF) combining local `[S#]` KB hits and live `[W#]` web hits.
+ */
+export function fuseLocalAndWebHitsRrf({
+  webHits = [],
+  localHits = [],
+  query = "",
+  k = 60,
+  limit = 14,
+}: {
+  webHits?: SearchHit[];
+  localHits?: LocalKbSearchHit[];
+  query?: string;
+  k?: number;
+  limit?: number;
+} = {}): {
+  unifiedHits: UnifiedSearchHit[];
+  webHits: SearchHit[];
+  localHits: LocalKbSearchHit[];
+} {
+  const cleanWeb = assignWebCiteKeys(Array.isArray(webHits) ? webHits : []);
+  const webByUrl = new Map((Array.isArray(webHits) ? webHits : []).map(w => [w.url, w]));
+  for (const w of cleanWeb) {
+    const orig = webByUrl.get(w.url);
+    if (orig) {
+      if (orig.quoteSpan) w.quoteSpan = orig.quoteSpan;
+      if (Number.isFinite(Number(orig.quoteOffset)) && Number(orig.quoteOffset) >= 0) w.quoteOffset = Math.round(Number(orig.quoteOffset));
+      if (Number.isFinite(Number(orig.quoteLength)) && Number(orig.quoteLength) >= 0) w.quoteLength = Math.round(Number(orig.quoteLength));
+      if (orig.quoteFingerprint) w.quoteFingerprint = orig.quoteFingerprint;
+      if (orig.contentFingerprint) w.contentFingerprint = orig.contentFingerprint;
+      if (orig.rrfScore !== undefined) w.rrfScore = orig.rrfScore;
+      if (orig.authorityTier) w.authorityTier = orig.authorityTier;
+      if (orig.authorityScore !== undefined) w.authorityScore = orig.authorityScore;
+      if (orig.prefetched !== undefined) w.prefetched = orig.prefetched;
+      if (typeof orig.llmVerified === "boolean") w.llmVerified = orig.llmVerified;
+      if (orig.publishedDate) w.publishedDate = orig.publishedDate;
+      if (orig.publishedAt && !w.publishedDate) w.publishedDate = orig.publishedAt;
+    }
+  }
+
+  const cleanLocal: LocalKbSearchHit[] = (Array.isArray(localHits) ? localHits : []).map((lh, idx) => ({
+    ...lh,
+    index: idx + 1,
+    citeKey: /^S\d+$/i.test(String(lh?.citeKey || "")) ? String(lh.citeKey) : `S${idx + 1}`,
+    sourceKind: "local_kb",
+    provider: "kb_hybrid",
+    url: String(lh?.url || ""),
+    relPath: String(lh?.relPath || ""),
+  }));
+
+  const cleanK = Math.max(1, Number(k) || 60);
+  const qToks = tokenizeQuery(String(query || "")).origTokens.filter(t => !RESIDUAL_DIRECTIVE_VERBS.has(t));
+  const combined: Array<UnifiedSearchHit & { _lexOverlap: number }> = [];
+
+  cleanWeb.forEach((w, idx) => {
+    const webRank = idx + 1;
+    const baseRrf = 1 / (cleanK + webRank);
+    const internalNorm = Math.max(0, Math.min(0.004, Number(w.rrfScore || w.score || 0) * 0.004));
+    const hay = `${w.title} ${w.quoteSpan || w.snippet}`.toLowerCase();
+    const overlap = qToks.length ? qToks.filter(t => hay.includes(t)).length / qToks.length : 0;
+    const unifiedRrfScore = Number((baseRrf + internalNorm + overlap * 0.002).toFixed(6));
+    combined.push({
+      citeKey: w.citeKey,
+      sourceKind: "web",
+      rank: 0,
+      unifiedRrfScore,
+      webRank,
+      title: w.title,
+      url: w.url,
+      canonicalUrl: w.canonicalUrl || canonicalizeWebSearchUrl(w.url) || w.url,
+      domain: w.domain,
+      ...(w.publishedDate || w.publishedAt ? { publishedDate: w.publishedDate || w.publishedAt } : {}),
+      snippet: w.snippet,
+      ...(w.quoteSpan ? { quoteSpan: w.quoteSpan } : {}),
+      ...(Number.isFinite(Number(w.quoteOffset)) && Number(w.quoteOffset) >= 0 ? { quoteOffset: Math.round(Number(w.quoteOffset)) } : {}),
+      ...(Number.isFinite(Number(w.quoteLength)) && Number(w.quoteLength) >= 0 ? { quoteLength: Math.round(Number(w.quoteLength)) } : {}),
+      ...(w.quoteFingerprint ? { quoteFingerprint: w.quoteFingerprint } : {}),
+      ...(w.contentFingerprint ? { contentFingerprint: w.contentFingerprint } : {}),
+      provider: w.provider,
+      ...(w.score !== undefined ? { score: w.score } : {}),
+      ...(w.authorityTier ? { authorityTier: w.authorityTier } : {}),
+      ...(w.prefetched !== undefined ? { prefetched: w.prefetched } : {}),
+      ...(typeof w.llmVerified === "boolean" ? { llmVerified: w.llmVerified } : {}),
+      _lexOverlap: overlap,
+    });
+  });
+
+  cleanLocal.forEach((lh, idx) => {
+    const localRank = idx + 1;
+    const baseRrf = 1 / (cleanK + localRank);
+    const internalNorm = Math.max(0, Math.min(0.004, Number(lh.score || lh.rrfScore || 0) * 0.004));
+    const hay = `${lh.title} ${lh.subject || ""} ${lh.topicKey || ""} ${lh.snippet}`.toLowerCase();
+    const overlap = qToks.length ? qToks.filter(t => hay.includes(t)).length / qToks.length : 0;
+    const bridgeBonus = lh.viaGraph || lh.viaBridge ? 0.0008 : 0;
+    const unifiedRrfScore = Number((baseRrf + internalNorm + overlap * 0.002 + bridgeBonus).toFixed(6));
+    combined.push({
+      citeKey: lh.citeKey,
+      sourceKind: "local_kb",
+      rank: 0,
+      unifiedRrfScore,
+      localRank,
+      title: lh.title,
+      url: lh.url,
+      relPath: lh.relPath,
+      ...(lh.subject ? { subject: lh.subject } : {}),
+      ...(lh.topicKey ? { topicKey: lh.topicKey } : {}),
+      category: lh.category || "KB · Hybrid",
+      ...(lh.publishedDate || lh.date ? { publishedDate: lh.publishedDate || lh.date } : {}),
+      snippet: lh.snippet,
+      ...(lh.quoteSpan ? { quoteSpan: lh.quoteSpan } : {}),
+      provider: "kb_hybrid",
+      ...(lh.score !== undefined ? { score: lh.score } : {}),
+      _lexOverlap: overlap,
+    });
+  });
+
+  combined.sort((a, b) => {
+    const diff = b.unifiedRrfScore - a.unifiedRrfScore;
+    if (Math.abs(diff) > 1e-9) return diff;
+    if (b._lexOverlap !== a._lexOverlap) return b._lexOverlap - a._lexOverlap;
+    const ra = a.webRank || a.localRank || 999;
+    const rb = b.webRank || b.localRank || 999;
+    if (ra !== rb) return ra - rb;
+    return a.sourceKind === "web" ? -1 : 1;
+  });
+
+  const cap = Math.max(1, Math.min(24, Number(limit) || 14));
+  const unifiedHits: UnifiedSearchHit[] = combined.slice(0, cap).map((item, idx) => {
+    const { _lexOverlap: _ignored, ...rest } = item;
+    return {
+      ...rest,
+      rank: idx + 1,
+    };
+  });
+
+  const scoreByLocalKey = new Map<string, number>();
+  for (const u of unifiedHits) {
+    if (u.sourceKind === "local_kb") scoreByLocalKey.set(u.citeKey, u.unifiedRrfScore);
+  }
+  const scoredLocal = cleanLocal.map(lh =>
+    scoreByLocalKey.has(lh.citeKey) ? { ...lh, unifiedRrfScore: scoreByLocalKey.get(lh.citeKey) } : lh
+  );
+
+  return {
+    unifiedHits,
+    webHits: cleanWeb,
+    localHits: scoredLocal,
+  };
+}
+
+/**
+ * Step 2 — One-Round Self-Evaluative Residual Search Planner (Seek + WebFilter).
+ * Emits 1–2 corrective Round-2 sub-queries using missing Round 1 clauses/entities,
+ * Seek anchor terms from top clean hits (+ cached PromptPRF terms), and WebFilter site:/-site: operators.
+ */
+export function planResidualWebSearchQueries({
+  query = "",
+  mode = "balanced",
+  domains = [],
+  hits = [],
+  candidates = [],
+  prefetchedPassagesByUrl,
+  saturation = null,
+  executedSubQueries = [],
+  externalAnchorTerms = [],
+}: {
+  query?: string;
+  mode?: WebSearchMode;
+  domains?: string[];
+  hits?: SearchHit[];
+  candidates?: any[];
+  prefetchedPassagesByUrl?: Map<string, { title?: string; passageText?: string; publishedAt?: string }> | Record<string, any>;
+  saturation?: { saturationStatus?: string; reason?: string; missingClauses?: string[]; missingEntities?: string[] } | null;
+  executedSubQueries?: string[];
+  externalAnchorTerms?: string[];
+} = {}): ResidualSearchPlan {
+  const cleanQuery = String(query || "").replace(/\s+/g, " ").trim().slice(0, 600);
+  if (!cleanQuery || mode === "fast") {
+    return {
+      shouldSearch: false,
+      reason: mode === "fast" ? "fast_mode_single_round" : "empty_query",
+      subQueries: [],
+      missingClauses: [],
+      missingEntities: [],
+      anchorTerms: [],
+      excludedDomains: [],
+      siteHints: [],
+    };
+  }
+
+  const cleanDomains = normalizeDomainList(domains);
+  const allowSet = new Set(cleanDomains);
+  const poolItems = Array.isArray(candidates) && candidates.length ? candidates : Array.isArray(hits) ? hits : [];
+  const cov = analyzeRound1QueryCoverage(cleanQuery, poolItems, prefetchedPassagesByUrl);
+  const missingClauses = Array.isArray(saturation?.missingClauses) && saturation.missingClauses.length
+    ? saturation.missingClauses
+    : cov.missingClauses;
+  const missingEntities = Array.isArray(saturation?.missingEntities) && saturation.missingEntities.length
+    ? saturation.missingEntities
+    : cov.missingEntities;
+
+  const baseAnchors = extractSeekAnchorTerms(poolItems, prefetchedPassagesByUrl, cleanQuery, { maxTerms: 3 });
+  const anchorSeen = new Set(baseAnchors.map(a => a.toLowerCase()));
+  const anchorTerms = [...baseAnchors];
+  for (const ext of Array.isArray(externalAnchorTerms) ? externalAnchorTerms : []) {
+    const cleanExt = sanitizeRankerText(ext, 36).trim();
+    const low = cleanExt.toLowerCase();
+    if (!cleanExt || anchorSeen.has(low) || cleanQuery.toLowerCase().includes(low)) continue;
+    anchorSeen.add(low);
+    anchorTerms.push(cleanExt);
+    if (anchorTerms.length >= 4) break;
+  }
+
+  // WebFilter: exclude tainted/SEO domains discovered in Round 1 (never exclude user allowlist domains)
+  const excludedDomains: string[] = [];
+  const excludedSeen = new Set<string>();
+  const siteHints: string[] = [...cleanDomains];
+  const siteSeen = new Set<string>(cleanDomains);
+
+  for (const item of poolItems) {
+    const hit = item?.hit || item || {};
+    const dom = String(hit?.domain || extractDomainFromUrl(hit?.url || "")).toLowerCase().replace(/^www\./, "");
+    if (!dom) continue;
+    const risk = Number(item?.riskScore ?? hit?.riskScore ?? 0);
+    const tier = item?.authorityTier || hit?.authorityTier;
+    const isTainted = tier === "low_trust_seo" || risk >= 0.32;
+    if (isTainted && !allowSet.has(dom) && !excludedSeen.has(dom)) {
+      excludedSeen.add(dom);
+      excludedDomains.push(dom);
+    } else if (!isTainted && (tier === "primary_authority" || tier === "official_reference") && !siteSeen.has(dom)) {
+      siteSeen.add(dom);
+      siteHints.push(dom);
+    }
+  }
+
+  const executedSig = new Set(
+    (Array.isArray(executedSubQueries) ? executedSubQueries : [])
+      .map(q => String(q || "").replace(/\s+/g, " ").trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (!executedSig.size) {
+    executedSig.add(cleanQuery.toLowerCase());
+  }
+
+  const planned: string[] = [];
+  const pushIfNovel = (candidateQ: string) => {
+    const clean = String(candidateQ || "").replace(/\s+/g, " ").trim().slice(0, 320);
+    if (!clean) return;
+    const low = clean.toLowerCase();
+    if (executedSig.has(low)) return;
+    executedSig.add(low);
+    planned.push(clean);
+  };
+
+  // Corrective Query 1 (Seek: target missing clause or missing entities + top-hit anchor terms)
+  if (missingClauses.length > 0) {
+    const leadEntity = extractQueryEntities(cleanQuery).find(e => !missingClauses[0].toLowerCase().includes(e.toLowerCase()));
+    const clauseBase = missingClauses[0];
+    const clauseTokCount = tokenizeQuery(clauseBase).origTokens.length;
+    const seekParts = [clauseBase];
+    if (clauseTokCount <= 2 && leadEntity) {
+      seekParts.unshift(leadEntity);
+    } else if (anchorTerms.length > 0 && clauseTokCount <= 4) {
+      seekParts.push(anchorTerms[0]);
+    }
+    pushIfNovel(seekParts.join(" "));
+  } else if (missingEntities.length > 0 || anchorTerms.length > 0) {
+    const q1Parts = [cleanQuery];
+    for (const ent of missingEntities.slice(0, 2)) {
+      if (!cleanQuery.toLowerCase().includes(ent.toLowerCase())) q1Parts.push(ent);
+    }
+    for (const anc of anchorTerms.slice(0, 2)) {
+      if (!q1Parts.some(p => p.toLowerCase().includes(anc.toLowerCase()))) q1Parts.push(anc);
+    }
+    if (q1Parts.length > 1) {
+      pushIfNovel(q1Parts.join(" "));
+    } else {
+      const coreTokens = tokenizeQuery(cleanQuery).origTokens.slice(0, 5).join(" ");
+      if (coreTokens && coreTokens.toLowerCase() !== cleanQuery.toLowerCase()) {
+        pushIfNovel(`${coreTokens} official documentation`);
+      }
+    }
+  } else {
+    const coreTokens = tokenizeQuery(cleanQuery).origTokens.slice(0, 5).join(" ");
+    if (coreTokens) {
+      pushIfNovel(`${coreTokens} benchmark specification`);
+    }
+  }
+
+  // Corrective Query 2 (WebFilter: refine with site: / -site: exclusion operators or 2nd missing clause)
+  const shouldEmitWebFilter =
+    excludedDomains.length > 0 ||
+    missingClauses.length >= 2 ||
+    siteHints.length > 0 ||
+    mode === "deep";
+  if (shouldEmitWebFilter && planned.length < 2) {
+    const filterBase =
+      missingClauses.length >= 2
+        ? missingClauses[1]
+        : missingClauses[0] || cleanQuery;
+    const operators: string[] = [];
+    for (const badDom of excludedDomains.slice(0, 2)) {
+      operators.push(`-site:${badDom}`);
+    }
+    if (cleanDomains.length > 0) {
+      operators.push(`site:${cleanDomains[0]}`);
+    } else if (siteHints.length > 0 && excludedDomains.length === 0) {
+      operators.push(`site:${siteHints[0]}`);
+    }
+    if (operators.length > 0) {
+      pushIfNovel(`${filterBase} ${operators.join(" ")}`);
+    } else if (anchorTerms.length > 0) {
+      pushIfNovel(`${filterBase} ${anchorTerms.slice(0, 2).join(" ")}`);
+    }
+  }
+
+  return {
+    shouldSearch: planned.length > 0,
+    reason: String(saturation?.reason || (missingClauses.length ? "uncovered_query_clause" : "refine_needed")),
+    subQueries: planned.slice(0, 2),
+    missingClauses,
+    missingEntities,
+    anchorTerms,
+    excludedDomains: excludedDomains.slice(0, 3),
+    siteHints: siteHints.slice(0, 3),
+  };
+}
+
 export function mergeParallelSearchResults(
   subResults: Array<{
     subQuery?: string;
@@ -1229,12 +2668,15 @@ export function mergeParallelSearchResults(
           ...h,
           url: rawUrl,
           domain: h.domain || extractDomainFromUrl(rawUrl),
-          subQueryMatches: 1,
+          subQueryMatches: Math.max(1, Number(h.subQueryMatches || 1)),
           _subMatchSet: new Set([subIdx]),
         });
       } else {
+        const hadSub = existing._subMatchSet.has(subIdx);
         existing._subMatchSet.add(subIdx);
-        existing.subQueryMatches = existing._subMatchSet.size;
+        if (!hadSub) {
+          existing.subQueryMatches = Math.max(existing._subMatchSet.size, Number(existing.subQueryMatches || 1) + 1);
+        }
         if ((!existing.snippet || existing.snippet.length < 40) && h.snippet) {
           existing.snippet = h.snippet;
         }
@@ -1244,6 +2686,8 @@ export function mergeParallelSearchResults(
         if ((Number(h.score || 0) > Number(existing.score || 0))) {
           existing.score = h.score;
         }
+        if (h.llmVerified) existing.llmVerified = true;
+        if (h.debiasedConsensus) existing.debiasedConsensus = true;
       }
     }
   });
@@ -1320,7 +2764,257 @@ function buildWebIdfMap(items: any[] = []): Record<string, number> {
   return idf;
 }
 
+function collectSentenceSpansWithOffsets(text = ""): Array<{ start: number; end: number; text: string }> {
+  const src = String(text || "");
+  if (!src) return [];
+  const spans: Array<{ start: number; end: number; text: string }> = [];
+  const lineRe = /[^\n]+/g;
+  let lineMatch: RegExpExecArray | null;
+  while ((lineMatch = lineRe.exec(src)) !== null) {
+    const lineStart = lineMatch.index;
+    const lineStr = lineMatch[0];
+    // Trim leading markdown heading markers or bullet markers while preserving exact offset in `src`
+    let innerOffset = 0;
+    const trimmedLeading = lineStr.replace(/^(?:\s+|#+\s+|[-*•]\s+)/, m => {
+      innerOffset = m.length;
+      return "";
+    });
+    const absLineStart = lineStart + innerOffset;
+    if (!trimmedLeading.trim()) continue;
+    let sentStart = 0;
+    for (let i = 0; i < trimmedLeading.length; i += 1) {
+      const ch = trimmedLeading[i];
+      if (ch !== "." && ch !== "!" && ch !== "?") continue;
+      if (ch === ".") {
+        const prev = i > 0 ? trimmedLeading[i - 1] : "";
+        const next = i + 1 < trimmedLeading.length ? trimmedLeading[i + 1] : "";
+        if ((/\d/.test(prev) && /\d/.test(next)) || (/[A-Za-z0-9]/.test(prev) && /[A-Za-z0-9]/.test(next))) {
+          continue;
+        }
+      }
+      let endPos = i + 1;
+      while (endPos < trimmedLeading.length && /["')\]]/.test(trimmedLeading[endPos])) {
+        endPos += 1;
+      }
+      if (endPos < trimmedLeading.length && !/\s/.test(trimmedLeading[endPos])) {
+        continue;
+      }
+      let sStart = absLineStart + sentStart;
+      let sEnd = absLineStart + endPos;
+      while (sStart < sEnd && /\s/.test(src[sStart])) sStart += 1;
+      while (sEnd > sStart && /\s/.test(src[sEnd - 1])) sEnd -= 1;
+      if (sEnd > sStart) {
+        const seg = src.slice(sStart, sEnd);
+        if (!WEB_NAV_BOILERPLATE_LINE_RE.test(seg) && !WEB_MD_LINK_ONLY_LINE_RE.test(seg)) {
+          spans.push({ start: sStart, end: sEnd, text: seg });
+        }
+      }
+      sentStart = endPos;
+      i = endPos - 1;
+    }
+    if (sentStart < trimmedLeading.length) {
+      let sStart = absLineStart + sentStart;
+      let sEnd = absLineStart + trimmedLeading.length;
+      while (sStart < sEnd && /\s/.test(src[sStart])) sStart += 1;
+      while (sEnd > sStart && /\s/.test(src[sEnd - 1])) sEnd -= 1;
+      if (sEnd > sStart) {
+        const seg = src.slice(sStart, sEnd);
+        if (!WEB_NAV_BOILERPLATE_LINE_RE.test(seg) && !WEB_MD_LINK_ONLY_LINE_RE.test(seg)) {
+          spans.push({ start: sStart, end: sEnd, text: seg });
+        }
+      }
+    }
+  }
+  return spans;
+}
+
+function clampVerbatimRange(src: string, start: number, end: number, maxChars: number): { start: number; end: number; text: string } {
+  let s = Math.max(0, start);
+  let e = Math.min(src.length, end);
+  while (s < e && /\s/.test(src[s])) s += 1;
+  while (e > s && /\s/.test(src[e - 1])) e -= 1;
+  if (e - s > maxChars) {
+    let clippedEnd = s + maxChars;
+    const lastSpace = src.lastIndexOf(" ", clippedEnd);
+    if (lastSpace > s + Math.floor(maxChars * 0.55)) {
+      clippedEnd = lastSpace;
+    }
+    e = Math.max(s, clippedEnd);
+    while (e > s && /\s/.test(src[e - 1])) e -= 1;
+  }
+  return { start: s, end: e, text: src.slice(s, e) };
+}
+
+export function verifyQuoteSpanInSource(
+  quoteSpan = "",
+  sourceText = "",
+  { maxChars = 320, expandToSentence = false }: { maxChars?: number; expandToSentence?: boolean } = {}
+): {
+  present: boolean;
+  offset: number;
+  length: number;
+  verbatimSpan: string;
+  expandedSentence: string;
+} {
+  const src = String(sourceText || "");
+  const cleanQuote = String(quoteSpan || "").trim();
+  const cap = Math.max(60, Math.min(600, Number(maxChars) || 320));
+  if (!src || !cleanQuote) {
+    return { present: false, offset: -1, length: 0, verbatimSpan: "", expandedSentence: "" };
+  }
+  let idx = src.indexOf(cleanQuote);
+  if (idx < 0) {
+    idx = src.toLowerCase().indexOf(cleanQuote.toLowerCase());
+  }
+  if (idx < 0) {
+    return { present: false, offset: -1, length: 0, verbatimSpan: "", expandedSentence: "" };
+  }
+  const exactRange = clampVerbatimRange(src, idx, idx + cleanQuote.length, cap);
+  let expandedRange = exactRange;
+  const spans = collectSentenceSpansWithOffsets(src);
+  const containing = spans.find(sp => sp.start <= exactRange.start && sp.end >= exactRange.end);
+  if (containing) {
+    const exp = clampVerbatimRange(src, containing.start, containing.end, cap);
+    if (exp.text.length >= exactRange.text.length && exp.text.includes(exactRange.text)) {
+      expandedRange = exp;
+    }
+  }
+  const chosen = expandToSentence ? expandedRange : exactRange;
+  return {
+    present: true,
+    offset: chosen.start,
+    length: chosen.text.length,
+    verbatimSpan: chosen.text,
+    expandedSentence: expandedRange.text,
+  };
+}
+
+export function locateVerbatimQuoteSpan({
+  sourceText = "",
+  query = "",
+  preferredSpan = "",
+  maxChars = 320,
+  expandToSentence = false,
+}: {
+  sourceText?: string;
+  query?: string;
+  preferredSpan?: string;
+  maxChars?: number;
+  expandToSentence?: boolean;
+} = {}): LocatedQuoteSpan {
+  const src = String(sourceText || "");
+  const contentFingerprint = computeContentFingerprint(src);
+  if (!src.trim()) {
+    return {
+      quoteSpan: "",
+      quoteOffset: 0,
+      quoteLength: 0,
+      quoteFingerprint: computeContentFingerprint(""),
+      contentFingerprint,
+    };
+  }
+  const cap = Math.max(60, Math.min(600, Number(maxChars) || 320));
+  const cleanPref = String(preferredSpan || "").trim();
+  if (cleanPref) {
+    const direct = verifyQuoteSpanInSource(cleanPref, src, { maxChars: cap, expandToSentence });
+    if (direct.present && direct.verbatimSpan) {
+      return {
+        quoteSpan: direct.verbatimSpan,
+        quoteOffset: direct.offset,
+        quoteLength: direct.length,
+        quoteFingerprint: computeContentFingerprint(direct.verbatimSpan),
+        contentFingerprint,
+      };
+    }
+    if (!String(query || "").trim()) {
+      const prefSpans = collectSentenceSpansWithOffsets(cleanPref);
+      for (const ps of prefSpans) {
+        if (ps.text.length < 18) continue;
+        const subMatch = verifyQuoteSpanInSource(ps.text, src, { maxChars: cap, expandToSentence });
+        if (subMatch.present && subMatch.verbatimSpan) {
+          return {
+            quoteSpan: subMatch.verbatimSpan,
+            quoteOffset: subMatch.offset,
+            quoteLength: subMatch.length,
+            quoteFingerprint: computeContentFingerprint(subMatch.verbatimSpan),
+            contentFingerprint,
+          };
+        }
+      }
+    }
+  }
+
+  const spans = collectSentenceSpansWithOffsets(src);
+  const cleanQ = String(query || "").trim();
+  if (spans.length > 0) {
+    const { origTokens, synTokens } = cleanQ ? tokenizeQuery(cleanQ) : { origTokens: [], synTokens: [] };
+    const scalars = cleanQ ? extractClaimScalarTokens(cleanQ) : [];
+    const qLow = cleanQ.toLowerCase();
+
+    const scoreSpanText = (segText: string): number => {
+      if (!cleanQ || !origTokens.length) {
+        return segText.length >= 30 && segText.length <= cap ? 1.5 : 0.8;
+      }
+      const low = segText.toLowerCase();
+      let score = 0;
+      for (const tok of origTokens) {
+        if (low.includes(tok)) score += 3.0;
+      }
+      for (const syn of synTokens) {
+        if (low.includes(syn)) score += 1.2;
+      }
+      for (const sc of scalars) {
+        if (low.includes(sc)) score += 2.6;
+      }
+      if (qLow.length >= 8 && low.includes(qLow)) score += 4.5;
+      if (segText.length >= 32 && segText.length <= cap) score += 0.35;
+      return score;
+    };
+
+    let bestRange = clampVerbatimRange(src, spans[0].start, spans[0].end, cap);
+    let bestScore = -1;
+    for (let i = 0; i < spans.length; i += 1) {
+      const sp = spans[i];
+      const sc1 = scoreSpanText(sp.text);
+      if (sc1 > bestScore) {
+        bestScore = sc1;
+        bestRange = clampVerbatimRange(src, sp.start, sp.end, cap);
+      }
+      if (i + 1 < spans.length) {
+        const next = spans[i + 1];
+        const gap = src.slice(sp.end, next.start);
+        if (!gap.includes("\n\n") && next.end - sp.start <= cap) {
+          const mergedText = src.slice(sp.start, next.end);
+          const sc2 = scoreSpanText(mergedText) - 0.15;
+          if (sc2 > bestScore) {
+            bestScore = sc2;
+            bestRange = clampVerbatimRange(src, sp.start, next.end, cap);
+          }
+        }
+      }
+    }
+    return {
+      quoteSpan: bestRange.text,
+      quoteOffset: bestRange.start,
+      quoteLength: bestRange.text.length,
+      quoteFingerprint: computeContentFingerprint(bestRange.text),
+      contentFingerprint,
+    };
+  }
+
+  const fallback = clampVerbatimRange(src, 0, src.length, cap);
+  return {
+    quoteSpan: fallback.text,
+    quoteOffset: fallback.start,
+    quoteLength: fallback.text.length,
+    quoteFingerprint: computeContentFingerprint(fallback.text),
+    contentFingerprint,
+  };
+}
+
 function extractBestQuoteSpan(text = "", query = "", maxChars = 280): string {
+  const located = locateVerbatimQuoteSpan({ sourceText: String(text || ""), query, maxChars });
+  if (located.quoteSpan) return located.quoteSpan;
   const clean = sanitizeRankerText(String(text || ""), 2400).trim();
   if (!clean) return "";
   const cap = Math.max(80, Math.min(600, Number(maxChars) || 280));
@@ -2194,16 +3888,62 @@ export function computeWebCandidateRiskSignals({
 }
 
 function buildReassignedSearchHits(cappedCandidates: any[] = [], query = ""): SearchHit[] {
+  const resolveSpanForCandidate = (c: any, origHit: any): LocatedQuoteSpan => {
+    if (
+      c?.quoteSpan &&
+      Number.isFinite(Number(c?.quoteOffset)) &&
+      Number(c?.quoteOffset) >= 0 &&
+      c?.quoteFingerprint
+    ) {
+      return {
+        quoteSpan: String(c.quoteSpan),
+        quoteOffset: Math.round(Number(c.quoteOffset)),
+        quoteLength: Number.isFinite(Number(c.quoteLength))
+          ? Math.round(Number(c.quoteLength))
+          : String(c.quoteSpan).length,
+        quoteFingerprint: String(c.quoteFingerprint),
+        contentFingerprint: String(c.contentFingerprint || computeContentFingerprint(c.rawPassage || c.focusedPassage || c.safeSnippet || origHit?.snippet || "")),
+      };
+    }
+    if (
+      origHit?.quoteSpan &&
+      Number.isFinite(Number(origHit?.quoteOffset)) &&
+      Number(origHit?.quoteOffset) >= 0 &&
+      origHit?.quoteFingerprint
+    ) {
+      return {
+        quoteSpan: String(origHit.quoteSpan),
+        quoteOffset: Math.round(Number(origHit.quoteOffset)),
+        quoteLength: Number.isFinite(Number(origHit.quoteLength))
+          ? Math.round(Number(origHit.quoteLength))
+          : String(origHit.quoteSpan).length,
+        quoteFingerprint: String(origHit.quoteFingerprint),
+        contentFingerprint: String(origHit.contentFingerprint || computeContentFingerprint(origHit.snippet || origHit.quoteSpan)),
+      };
+    }
+    const sourceText = String(c?.cleanRawPassage || c?.focusedPassage || c?.safeSnippet || origHit?.snippet || "");
+    const preferred = String(c?.quoteSpan || origHit?.quoteSpan || "");
+    return locateVerbatimQuoteSpan({
+      sourceText,
+      query,
+      preferredSpan: preferred,
+      maxChars: 280,
+    });
+  };
+
   const rerankedHits: SearchHit[] = assignWebCiteKeys(
     cappedCandidates.map(c => {
       const h = c.hit || c;
-      const quoteSource = c.focusedPassage || c.safeSnippet || h.snippet || "";
-      const quoteSpan = c.quoteSpan || extractBestQuoteSpan(quoteSource, query, 280);
+      const loc = resolveSpanForCandidate(c, h);
       return {
         ...h,
         title: c.safeTitle || h.title,
         snippet: c.safeSnippet || h.snippet,
-        quoteSpan,
+        quoteSpan: loc.quoteSpan || c.quoteSpan || h.quoteSpan || "",
+        quoteOffset: loc.quoteOffset,
+        quoteLength: loc.quoteLength,
+        quoteFingerprint: loc.quoteFingerprint,
+        contentFingerprint: loc.contentFingerprint,
         prefetched: Boolean(c.prefetched ?? h.prefetched),
         subQueryMatches: h.subQueryMatches || 1,
         recencyScore: Number(((c.recencyScore ?? h.recencyScore) || 0).toFixed(3)),
@@ -2226,8 +3966,12 @@ function buildReassignedSearchHits(cappedCandidates: any[] = [], query = ""): Se
     const src = cappedCandidates[i];
     if (!src) return;
     const origHit = src.hit || src;
-    const quoteSource = src.focusedPassage || src.safeSnippet || origHit.snippet || "";
-    h.quoteSpan = origHit.quoteSpan || extractBestQuoteSpan(quoteSource, query, 280);
+    const loc = resolveSpanForCandidate(src, origHit);
+    h.quoteSpan = loc.quoteSpan || origHit.quoteSpan || h.quoteSpan || "";
+    h.quoteOffset = loc.quoteOffset;
+    h.quoteLength = loc.quoteLength;
+    h.quoteFingerprint = loc.quoteFingerprint;
+    h.contentFingerprint = loc.contentFingerprint;
     h.prefetched = Boolean(src.prefetched ?? origHit.prefetched);
     h.subQueryMatches = Number(origHit.subQueryMatches || 1);
     h.recencyScore = Number(((src.recencyScore ?? origHit.recencyScore) || 0).toFixed(3));
@@ -2361,6 +4105,27 @@ export function rerankAndPruneWebHits({
       .filter(v => v.length > 0);
     const docVecs = chunkDocVecs.length > 0 ? chunkDocVecs : explicitDocVecs;
 
+    const cleanRawPassage = rawPassage
+      ? sanitizeWebEvidenceField(rawPassage, {
+          maxChars: Math.max(4800, rawPassage.length),
+          fieldName: "raw_passage",
+          preserveNewlines: true,
+        }).cleanText || rawPassage
+      : "";
+    const locatedSpan = cleanRawPassage
+      ? locateVerbatimQuoteSpan({
+          sourceText: cleanRawPassage,
+          query,
+          preferredSpan: h.quoteSpan || "",
+          maxChars: 280,
+        })
+      : locateVerbatimQuoteSpan({
+          sourceText: safeSnippet || h.snippet || safeTitle || "",
+          query,
+          preferredSpan: h.quoteSpan || "",
+          maxChars: 280,
+        });
+
     const combinedBody = focusedPassage ? `${safeSnippet}\n${focusedPassage}` : safeSnippet;
     const it = {
       doc_id: `web-${idx + 1}`,
@@ -2374,7 +4139,9 @@ export function rerankAndPruneWebHits({
       hit: h,
       it,
       rawPassage,
+      cleanRawPassage,
       focusedPassage,
+      locatedSpan,
       bestChunkBm,
       docVecs,
       safeTitle,
@@ -2442,7 +4209,13 @@ export function rerankAndPruneWebHits({
       webRiskReasons: webRisk.reasons,
       authorityScore: webRisk.authorityScore,
       authorityTier: webRisk.authorityTier,
+      cleanRawPassage: entry.cleanRawPassage,
       focusedPassage: entry.focusedPassage,
+      quoteSpan: entry.locatedSpan.quoteSpan,
+      quoteOffset: entry.locatedSpan.quoteOffset,
+      quoteLength: entry.locatedSpan.quoteLength,
+      quoteFingerprint: entry.locatedSpan.quoteFingerprint,
+      contentFingerprint: entry.locatedSpan.contentFingerprint,
       prefetched: entry.prefetched,
       recencyScore: recScore,
       safeTitle: entry.safeTitle,
@@ -2645,8 +4418,12 @@ export function assessWebSearchSaturation(
     saturationRatio: number;
     upperRatio: number;
   };
+  missingClauses: string[];
+  missingEntities: string[];
+  clauseCoverage: number;
 } {
   const list = Array.isArray(rerankedCandidates) ? rerankedCandidates : [];
+  const cov = analyzeRound1QueryCoverage(query, list);
   if (!list.length) {
     return {
       saturationStatus: "refine_needed",
@@ -2660,6 +4437,9 @@ export function assessWebSearchSaturation(
         saturationRatio: 0,
         upperRatio: 0,
       },
+      missingClauses: cov.missingClauses,
+      missingEntities: cov.missingEntities,
+      clauseCoverage: cov.clauseCoverage,
     };
   }
 
@@ -2695,7 +4475,11 @@ export function assessWebSearchSaturation(
   const normMaxRem = Math.min(normKth, (maxRem / rrfScale) * (0.5 + 0.5 * remSignal));
   const tailSpread = Math.max(0, normKth - normMaxRem);
   const plateauWaves = list.length >= 3 && tailSpread <= 0.08 ? 2 : list.length >= 2 && tailSpread <= 0.16 ? 1 : 0;
-  const hasUnresolvedTopRisk = !filterApplied && top1Risk >= 0.32;
+  const top1WebRiskBump = Number(list[0]?.webRiskBump ?? 0);
+  const maxPoolWebRiskBump = Math.max(...topPool.map(c => Number(c?.webRiskBump ?? 0)), 0);
+  const allClausesJointlyCoveredCleanly =
+    cov.clauses.length >= 2 && cov.missingClauses.length === 0 && maxPoolWebRiskBump < 0.2 && top1Risk < 0.48;
+  const hasUnresolvedTopRisk = !filterApplied && top1Risk >= 0.32 && (!allClausesJointlyCoveredCleanly || top1WebRiskBump >= 0.2);
   const dynamicFloor = hasUnresolvedTopRisk ? 0.99 : 0.3;
   const prefetchedCount = list.slice(0, 3).filter(c => c?.prefetched).length;
   const smallPoolCanExhaust =
@@ -2718,7 +4502,10 @@ export function assessWebSearchSaturation(
 
   // Escalate to dual-order filter if any top-6 candidate carries high SEO/injection risk and margin isn't decisive
   const escalatePoolRisk =
-    !filterApplied && poolMaxRisk >= 0.32 && dualGate.reason !== "decisive_top_match";
+    !filterApplied &&
+    poolMaxRisk >= 0.32 &&
+    !allClausesJointlyCoveredCleanly &&
+    dualGate.reason !== "decisive_top_match";
   const filterRequired = Boolean((finalSel.required && dualGate.runFilter) || escalatePoolRisk);
   const filterDualOrder = Boolean(dualGate.dualOrder || escalatePoolRisk);
   const filterThinkingLevel = filterDualOrder ? "HIGH" : String(dualGate.thinkingLevel || "LOW");
@@ -2760,6 +4547,14 @@ export function assessWebSearchSaturation(
           : finalSel.reason || early.reason || "low_evidence_margin";
   }
 
+  const hasMissingClause = cov.clauses.length >= 2 && cov.missingClauses.length > 0;
+  if (hasMissingClause) {
+    isSufficient = false;
+    if (reason !== "unresolved_top_candidate_risk") {
+      reason = "uncovered_query_clause";
+    }
+  }
+
   return {
     saturationStatus: isSufficient ? "sufficient" : "refine_needed",
     reason,
@@ -2777,6 +4572,9 @@ export function assessWebSearchSaturation(
       saturationRatio: Number(early.saturationRatio || 0),
       upperRatio: Number(early.upperRatio || 0),
     },
+    missingClauses: cov.missingClauses,
+    missingEntities: cov.missingEntities,
+    clauseCoverage: cov.clauseCoverage,
   };
 }
 
@@ -3187,6 +4985,183 @@ export function selectRelevantCachedPassagesForClaims(
     .map(s => s.entry);
 }
 
+/**
+ * Step 6 — Verbatim Span-Entailment Evaluator (Beyond Hallucinated References / HalluCitation).
+ * Verifies claim entailment directly against the exact cited `quoteSpan` rather than whole-page topic overlap.
+ */
+export function evaluateSpanEntailment({
+  claim = "",
+  quoteSpan = "",
+  title = "",
+  url = "",
+}: {
+  claim: string;
+  quoteSpan: string;
+  title?: string;
+  url?: string;
+}): {
+  status: WebSpanEntailmentStatus;
+  score: number;
+  spanMatchedCount: number;
+  claimTokenCount: number;
+  predicateMatchedCount: number;
+  predicateTokenCount: number;
+  scalarMatchedCount: number;
+  scalarCount: number;
+  scalarConflict: boolean;
+  topicOnlyMismatch: boolean;
+  reason: string;
+} {
+  const cleanClaim = String(claim || "").trim();
+  const cleanSpan = String(quoteSpan || "").trim();
+  const claimToks = tokenizeQuery(cleanClaim).origTokens;
+  if (!cleanSpan || !claimToks.length) {
+    return {
+      status: "unverified_span",
+      score: 0,
+      spanMatchedCount: 0,
+      claimTokenCount: claimToks.length,
+      predicateMatchedCount: 0,
+      predicateTokenCount: claimToks.length,
+      scalarMatchedCount: 0,
+      scalarCount: 0,
+      scalarConflict: false,
+      topicOnlyMismatch: false,
+      reason: "Empty claim or quoteSpan.",
+    };
+  }
+
+  const spanLow = cleanSpan.toLowerCase();
+  const spanMatchedToks = claimToks.filter(t => spanLow.includes(t));
+  const spanCoverage = spanMatchedToks.length / claimToks.length;
+
+  let urlPath = "";
+  try {
+    urlPath = new URL(String(url || "")).pathname;
+  } catch {
+    urlPath = String(url || "");
+  }
+  const topicMeta = `${title || ""} ${extractDomainFromUrl(url || "")} ${urlPath}`;
+  const topicTokSet = new Set(tokenizeQuery(topicMeta).origTokens);
+  const predicateToks = claimToks.filter(t => !topicTokSet.has(t));
+  const predicateMatched = predicateToks.filter(t => spanLow.includes(t));
+  const predicateCoverage = predicateToks.length ? predicateMatched.length / predicateToks.length : spanCoverage;
+
+  const claimScalars = extractClaimScalarTokens(cleanClaim);
+  const spanScalars = extractClaimScalarTokens(cleanSpan);
+  const claimQuantMetrics = claimScalars.filter(n => !/^20\d{2}$/.test(n));
+  const spanQuantMetrics = spanScalars.filter(n => !/^20\d{2}$/.test(n));
+  const quantMatched = claimQuantMetrics.filter(n => spanQuantMetrics.includes(n)).length;
+  const allScalarMatched = claimScalars.filter(n => spanScalars.includes(n)).length;
+  const scalarMatchedCount = claimQuantMetrics.length > 0 ? quantMatched : allScalarMatched;
+  const scalarCount = claimQuantMetrics.length > 0 ? claimQuantMetrics.length : claimScalars.length;
+
+  const scalarConflict =
+    spanMatchedToks.length > 0 &&
+    ((claimQuantMetrics.length > 0 && quantMatched === 0 && spanQuantMetrics.length > 0) ||
+      (claimQuantMetrics.length === 0 && claimScalars.length > 0 && allScalarMatched === 0 && spanScalars.length > 0));
+
+  const topicOnlyMismatch =
+    spanMatchedToks.length > 0 &&
+    predicateToks.length >= 2 &&
+    predicateMatched.length === 0 &&
+    scalarMatchedCount === 0;
+
+  const scalarFactor = scalarCount > 0 ? scalarMatchedCount / scalarCount : spanCoverage;
+  const rawScore = 0.55 * spanCoverage + 0.30 * predicateCoverage + 0.15 * scalarFactor;
+  const score = Number(Math.max(0, Math.min(1, rawScore)).toFixed(3));
+
+  if (scalarConflict) {
+    return {
+      status: "contradicted",
+      score,
+      spanMatchedCount: spanMatchedToks.length,
+      claimTokenCount: claimToks.length,
+      predicateMatchedCount: predicateMatched.length,
+      predicateTokenCount: predicateToks.length,
+      scalarMatchedCount,
+      scalarCount,
+      scalarConflict: true,
+      topicOnlyMismatch: false,
+      reason: `Scalar/metric mismatch inside quoteSpan (${claimScalars.join(", ")} vs ${spanScalars.join(", ")}).`,
+    };
+  }
+
+  const requiredScalarsMet =
+    scalarCount === 0 || scalarMatchedCount >= Math.max(1, Math.ceil(scalarCount * 0.6));
+  const entailedThresholdMet =
+    requiredScalarsMet &&
+    (spanCoverage >= 0.56 || (scalarCount > 0 && scalarMatchedCount === scalarCount && spanCoverage >= 0.48)) &&
+    (predicateToks.length === 0 || predicateCoverage >= 0.48);
+
+  if (entailedThresholdMet) {
+    return {
+      status: "entailed",
+      score,
+      spanMatchedCount: spanMatchedToks.length,
+      claimTokenCount: claimToks.length,
+      predicateMatchedCount: predicateMatched.length,
+      predicateTokenCount: predicateToks.length,
+      scalarMatchedCount,
+      scalarCount,
+      scalarConflict: false,
+      topicOnlyMismatch: false,
+      reason: `Span entails ${spanMatchedToks.length}/${claimToks.length} claim terms and all required metrics.`,
+    };
+  }
+
+  if (topicOnlyMismatch) {
+    const partialDespiteTopicOnly = spanCoverage >= 0.35 && spanMatchedToks.length >= 3;
+    return {
+      status: partialDespiteTopicOnly ? "partial_topic_match" : "unverified_span",
+      score,
+      spanMatchedCount: spanMatchedToks.length,
+      claimTokenCount: claimToks.length,
+      predicateMatchedCount: 0,
+      predicateTokenCount: predicateToks.length,
+      scalarMatchedCount: 0,
+      scalarCount,
+      scalarConflict: false,
+      topicOnlyMismatch: true,
+      reason: `quoteSpan matches only URL/page topic (${spanMatchedToks.join(", ")}) with zero predicate/metric entailment.`,
+    };
+  }
+
+  if (
+    (spanMatchedToks.length >= 2 && spanCoverage >= 0.25) ||
+    (predicateMatched.length >= 1 && spanCoverage >= 0.20) ||
+    scalarMatchedCount >= 1
+  ) {
+    return {
+      status: "partial_topic_match",
+      score,
+      spanMatchedCount: spanMatchedToks.length,
+      claimTokenCount: claimToks.length,
+      predicateMatchedCount: predicateMatched.length,
+      predicateTokenCount: predicateToks.length,
+      scalarMatchedCount,
+      scalarCount,
+      scalarConflict: false,
+      topicOnlyMismatch: false,
+      reason: `quoteSpan partially supports claim (${spanMatchedToks.length}/${claimToks.length} terms, ${predicateMatched.length}/${predicateToks.length} predicate terms).`,
+    };
+  }
+
+  return {
+    status: "unverified_span",
+    score,
+    spanMatchedCount: spanMatchedToks.length,
+    claimTokenCount: claimToks.length,
+    predicateMatchedCount: predicateMatched.length,
+    predicateTokenCount: predicateToks.length,
+    scalarMatchedCount,
+    scalarCount,
+    scalarConflict: false,
+    topicOnlyMismatch: false,
+    reason: "quoteSpan lacks sufficient claim overlap for entailment.",
+  };
+}
+
 export function auditClaimsAgainstEvidence({
   claims = [],
   hits = [],
@@ -3209,12 +5184,128 @@ export function auditClaimsAgainstEvidence({
   const conflictList = Array.isArray(conflicts) ? conflicts : [];
   const rawLlmList = Array.isArray(llmVerdicts) ? llmVerdicts : [];
 
-  const getSourceBody = (h: SearchHit) => {
+  const getCleanPassageForHit = (h: SearchHit): string => {
     const canon = canonicalizeWebSearchUrl(h.url) || h.url;
     const pref = pMap.get(h.url) || pMap.get(canon) || null;
-    return [h.title || "", h.quoteSpan || "", h.snippet || "", String(pref?.passageText || "").slice(0, 3200)]
+    const rawP = String(pref?.passageText || "").trim();
+    if (!rawP) return "";
+    return (
+      sanitizeWebEvidenceField(rawP, {
+        maxChars: Math.max(4800, rawP.length),
+        fieldName: "audit_passage",
+        preserveNewlines: true,
+      }).cleanText || rawP
+    );
+  };
+
+  const getSourceBody = (h: SearchHit) => {
+    const passageBody = getCleanPassageForHit(h);
+    return [h.title || "", h.quoteSpan || "", h.snippet || "", passageBody.slice(0, 3200)]
       .filter(Boolean)
       .join("\n");
+  };
+
+  const resolveExactClaimSpanForHit = (
+    h: SearchHit,
+    claimText: string,
+    preferredQuote = ""
+  ): {
+    located: LocatedQuoteSpan;
+    entailment: ReturnType<typeof evaluateSpanEntailment>;
+    phantomQuote: boolean;
+    sourceText: string;
+  } => {
+    const passageBody = getCleanPassageForHit(h);
+    const snippetClean = sanitizeWebEvidenceField(String(h.snippet || ""), {
+      maxChars: 360,
+      fieldName: "audit_snippet",
+    }).cleanText;
+    const hasFullPassage = passageBody.length > 0;
+    const sourceText = hasFullPassage ? passageBody : String(h.quoteSpan || snippetClean || h.title || "");
+    const verificationText = [passageBody, h.quoteSpan || "", snippetClean].filter(Boolean).join("\n");
+
+    let phantomQuote = false;
+    let verifiedPreferred = "";
+    if (preferredQuote) {
+      const check = verifyQuoteSpanInSource(preferredQuote, verificationText, {
+        maxChars: 280,
+        expandToSentence: true,
+      });
+      if (check.present && check.verbatimSpan) {
+        verifiedPreferred = check.verbatimSpan;
+      } else {
+        phantomQuote = true;
+      }
+    }
+
+    let located: LocatedQuoteSpan;
+    if (hasFullPassage) {
+      located = locateVerbatimQuoteSpan({
+        sourceText: passageBody,
+        query: claimText,
+        preferredSpan: verifiedPreferred || undefined,
+        maxChars: 280,
+        expandToSentence: true,
+      });
+      // If hit had an explicit pre-attached quoteSpan that scores even higher on entailment than the passage-located span, check it
+      if (h.quoteSpan) {
+        const hitCheck = verifyQuoteSpanInSource(h.quoteSpan, passageBody, { maxChars: 280, expandToSentence: true });
+        if (hitCheck.present) {
+          const curEnt = evaluateSpanEntailment({
+            claim: claimText,
+            quoteSpan: located.quoteSpan,
+            title: h.title,
+            url: h.url,
+          });
+          const hitEnt = evaluateSpanEntailment({
+            claim: claimText,
+            quoteSpan: hitCheck.verbatimSpan,
+            title: h.title,
+            url: h.url,
+          });
+          if (hitEnt.score > curEnt.score + 0.05 && hitEnt.status !== "unverified_span") {
+            located = {
+              quoteSpan: hitCheck.verbatimSpan,
+              quoteOffset: hitCheck.offset,
+              quoteLength: hitCheck.length,
+              quoteFingerprint: computeContentFingerprint(hitCheck.verbatimSpan),
+              contentFingerprint: located.contentFingerprint,
+            };
+          }
+        }
+      }
+    } else {
+      const baseRef = h.quoteSpan ? String(h.quoteSpan) : snippetClean || h.title || "";
+      located = locateVerbatimQuoteSpan({
+        sourceText: baseRef,
+        query: claimText,
+        preferredSpan: verifiedPreferred || undefined,
+        maxChars: 280,
+        expandToSentence: true,
+      });
+      if (
+        Number.isFinite(Number(h.quoteOffset)) &&
+        Number(h.quoteOffset) >= 0 &&
+        h.quoteFingerprint &&
+        h.quoteSpan &&
+        located.quoteSpan === h.quoteSpan
+      ) {
+        located.quoteOffset = Math.round(Number(h.quoteOffset));
+        located.quoteLength = Number.isFinite(Number(h.quoteLength))
+          ? Math.round(Number(h.quoteLength))
+          : located.quoteSpan.length;
+        located.quoteFingerprint = String(h.quoteFingerprint);
+        if (h.contentFingerprint) located.contentFingerprint = String(h.contentFingerprint);
+      }
+    }
+
+    const entailment = evaluateSpanEntailment({
+      claim: claimText,
+      quoteSpan: located.quoteSpan,
+      title: h.title,
+      url: h.url,
+    });
+    return { located, entailment, phantomQuote, sourceText };
   };
 
   const verdicts: WebClaimVerdict[] = claims.map((rawClaim, idx) => {
@@ -3227,12 +5318,14 @@ export function auditClaimsAgainstEvidence({
     const llmHit =
       rawLlmList.find(v => String(v?.claim || "").toLowerCase().replace(/\s+/g, " ").trim() === normClaimKey) ||
       (rawLlmList[idx] && (!rawLlmList[idx]?.claim || rawLlmList.length === claims.length) ? rawLlmList[idx] : null);
+    const llmQuote = llmHit?.evidenceQuote ? sanitizeRankerText(String(llmHit.evidenceQuote), 280) : "";
 
-    // Score each hit's chunks against this atomic claim for deterministic attribution & stat verification
+    // Score each hit's verbatim span + chunk context against this atomic claim
     const rankedSources = cleanHits
       .map((h, hIdx) => {
         const body = getSourceBody(h);
         const lowBody = body.toLowerCase();
+        const spanRes = resolveExactClaimSpanForHit(h, cleanClaim, llmQuote);
         const blocks = chunkWebMarkdownBlocks(body, { title: h.title, url: h.url, maxBlocks: 10, targetChunkChars: 480 });
         const bestChunk =
           blocks.length > 0
@@ -3253,21 +5346,41 @@ export function auditClaimsAgainstEvidence({
         const bodyQuantMetrics = bodyNumbers.filter(n => !/^20\d{2}$/.test(n));
         const quantMatched = claimQuantMetrics.filter(n => bodyQuantMetrics.includes(n)).length;
         const numConflict =
-          ratio >= 0.4 &&
-          ((claimQuantMetrics.length > 0 && quantMatched === 0 && bodyQuantMetrics.length > 0) ||
-            (claimQuantMetrics.length === 0 && claimNumbers.length > 0 && numMatched === 0 && bodyNumbers.length > 0));
+          spanRes.entailment.scalarConflict ||
+          (ratio >= 0.4 &&
+            ((claimQuantMetrics.length > 0 && quantMatched === 0 && bodyQuantMetrics.length > 0) ||
+              (claimQuantMetrics.length === 0 && claimNumbers.length > 0 && numMatched === 0 && bodyNumbers.length > 0)));
+
+        const entailRank =
+          spanRes.entailment.status === "entailed"
+            ? 3
+            : spanRes.entailment.status === "contradicted"
+              ? 2
+              : spanRes.entailment.status === "partial_topic_match"
+                ? 1
+                : 0;
 
         return {
           hIdx,
           hit: h,
-          matchedCount: matchedToks.length,
+          matchedCount: spanRes.entailment.spanMatchedCount,
+          bodyMatchedCount: matchedToks.length,
           ratio,
           numConflict,
           numMatched: claimQuantMetrics.length > 0 ? quantMatched : numMatched,
           bestText: bestChunk?.text || h.quoteSpan || h.snippet || "",
+          spanRes,
+          entailRank,
         };
       })
-      .sort((a, b) => b.ratio - a.ratio || b.numMatched - a.numMatched || a.hIdx - b.hIdx);
+      .sort(
+        (a, b) =>
+          b.entailRank - a.entailRank ||
+          b.spanRes.entailment.score - a.spanRes.entailment.score ||
+          b.ratio - a.ratio ||
+          b.numMatched - a.numMatched ||
+          a.hIdx - b.hIdx
+      );
 
     const matchingConflict = conflictList.find(c => {
       const labelToks = String(c?.topicLabel || "")
@@ -3282,19 +5395,20 @@ export function auditClaimsAgainstEvidence({
       const rawIdxList: number[] = Array.isArray(llmHit.sourceIndices)
         ? llmHit.sourceIndices.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n) && n >= 1 && n <= cleanHits.length)
         : [];
-      const chosenHits: SearchHit[] =
+      let chosenHits: SearchHit[] =
         norm.verdict === "unverified"
           ? []
           : rawIdxList.length > 0
             ? Array.from(new Set(rawIdxList)).map(i1 => cleanHits[i1 - 1]).filter(Boolean)
-            : rankedSources.filter(r => r.ratio >= 0.35).slice(0, 2).map(r => r.hit);
+            : rankedSources.filter(r => r.entailRank >= 1 || r.ratio >= 0.35).slice(0, 2).map(r => r.hit);
 
-      // Guardrail: if claim explicitly cites a number contradicted by matched sources or conflicts, downgrade supported -> contradicted
+      // Guardrail 1: Scalar / numeric contradiction overrides over-optimistic supported/partial verdicts
       let finalVerdict = norm.verdict;
       let finalClass = norm.semanticCiteClass;
       let rationale = String(llmHit.rationale || "").trim();
+      let phantomCitationBlocked = false;
       const chosenKeys = new Set(chosenHits.map(h => h.citeKey));
-      const chosenRanks = rankedSources.filter(r => chosenKeys.has(r.hit.citeKey));
+      let chosenRanks = rankedSources.filter(r => chosenKeys.has(r.hit.citeKey));
       const hasConfirmingSource =
         claimNumbers.length > 0 &&
         rankedSources.some(r => r.ratio >= 0.35 && r.numMatched > 0 && !r.numConflict);
@@ -3311,29 +5425,83 @@ export function auditClaimsAgainstEvidence({
         rationale = `Numeric figure mismatch against [${conflictRank.hit.citeKey}] (${conflictRank.hit.title}). ${rationale}`.trim();
       }
 
-      const llmQuote = llmHit.evidenceQuote ? sanitizeRankerText(String(llmHit.evidenceQuote), 280) : "";
+      // Guardrail 2 (Step 6): Verbatim Span-Entailment Verification against exact quoteSpan (Beyond Hallucinated References)
+      const anyPhantomQuote = chosenRanks.some(r => r.spanRes.phantomQuote);
+      const hasEntailedChosen = chosenRanks.some(r => r.spanRes.entailment.status === "entailed");
+      const hasPartialChosen = chosenRanks.some(r => r.spanRes.entailment.status === "partial_topic_match");
+      const bestChosenRank = [...chosenRanks].sort(
+        (a, b) => b.entailRank - a.entailRank || b.spanRes.entailment.score - a.spanRes.entailment.score
+      )[0];
+      let spanEntailmentStatus: WebSpanEntailmentStatus =
+        finalVerdict === "contradicted"
+          ? "contradicted"
+          : bestChosenRank?.spanRes.entailment.status || "unverified_span";
+
+      if (finalVerdict === "supported" && !hasEntailedChosen) {
+        phantomCitationBlocked = true;
+        if (hasPartialChosen) {
+          finalVerdict = "partially_supported";
+          finalClass = "Partially Supported";
+          spanEntailmentStatus = "partial_topic_match";
+          rationale = `Span-entailment check: cited [${chosenHits.map(h => h.citeKey).join(", ")}] quoteSpan only partially covers claim predicates/metrics.${anyPhantomQuote ? " (Unverified LLM quote rejected.)" : ""} ${rationale}`.trim();
+        } else {
+          finalVerdict = "unverified";
+          finalClass = "Uncertain";
+          spanEntailmentStatus = "unverified_span";
+          rationale = `Span-entailment rejected [${chosenHits.map(h => h.citeKey).join(", ")}]: exact quoteSpan does not entail claim (URL-topic mismatch).${anyPhantomQuote ? " (Phantom quote rejected.)" : ""} ${rationale}`.trim();
+          chosenHits = [];
+          chosenRanks = [];
+        }
+      } else if (
+        finalVerdict === "partially_supported" &&
+        chosenRanks.length > 0 &&
+        !hasEntailedChosen &&
+        !hasPartialChosen &&
+        (anyPhantomQuote || !chosenRanks.some(r => r.bodyMatchedCount >= 1))
+      ) {
+        phantomCitationBlocked = true;
+        finalVerdict = "unverified";
+        finalClass = "Uncertain";
+        spanEntailmentStatus = "unverified_span";
+        rationale = `Span-entailment rejected [${chosenHits.map(h => h.citeKey).join(", ")}]: zero non-topic predicate entailment in exact quoteSpan. ${rationale}`.trim();
+        chosenHits = [];
+        chosenRanks = [];
+      } else if (anyPhantomQuote) {
+        phantomCitationBlocked = true;
+      }
+
       const evidenceSpans: WebEvidenceSpan[] = chosenHits.slice(0, 3).map(ch => {
         const rs = rankedSources.find(r => r.hit.citeKey === ch.citeKey);
-        const span =
-          (llmQuote && rs?.bestText.toLowerCase().includes(llmQuote.slice(0, 32).toLowerCase()) ? llmQuote : "") ||
-          ch.quoteSpan ||
-          extractBestQuoteSpan(rs?.bestText || ch.snippet || "", cleanClaim, 260);
+        const loc = rs?.spanRes.located || locateVerbatimQuoteSpan({ sourceText: ch.quoteSpan || ch.snippet || "", query: cleanClaim, maxChars: 260 });
+        const ent = rs?.spanRes.entailment || evaluateSpanEntailment({ claim: cleanClaim, quoteSpan: loc.quoteSpan, title: ch.title, url: ch.url });
         return {
           citeKey: ch.citeKey,
           url: ch.url,
           ...(ch.canonicalUrl ? { canonicalUrl: ch.canonicalUrl } : {}),
           ...(ch.publishedDate || ch.publishedAt ? { publishedDate: ch.publishedDate || ch.publishedAt } : {}),
-          quoteSpan: span,
+          quoteSpan: loc.quoteSpan,
+          quoteOffset: loc.quoteOffset,
+          quoteLength: loc.quoteLength,
+          quoteFingerprint: loc.quoteFingerprint,
+          ...(loc.contentFingerprint ? { contentFingerprint: loc.contentFingerprint } : {}),
+          entailmentStatus: finalVerdict === "contradicted" ? "contradicted" : ent.status,
+          entailmentScore: ent.score,
         };
       });
 
-      const conf = Number.isFinite(Number(llmHit.confidence))
+      const baseConf = Number.isFinite(Number(llmHit.confidence))
         ? Math.max(0, Math.min(1, Number(llmHit.confidence)))
         : finalVerdict === "supported"
           ? 0.85
           : finalVerdict === "unverified"
             ? 0.3
             : 0.6;
+      const conf =
+        phantomCitationBlocked && finalVerdict === "partially_supported"
+          ? Math.min(baseConf, Math.max(0.45, bestChosenRank?.spanRes.entailment.score || 0.55))
+          : phantomCitationBlocked && finalVerdict === "unverified"
+            ? Math.min(baseConf, 0.28)
+            : baseConf;
 
       return {
         claim: cleanClaim,
@@ -3343,55 +5511,87 @@ export function auditClaimsAgainstEvidence({
         rationale: rationale.slice(0, 400) || "Verified against retrieved web sources.",
         citeKeys: chosenHits.slice(0, 3).map(h => h.citeKey),
         ...(evidenceSpans.length ? { evidenceSpans } : {}),
+        ...(chosenHits.length || phantomCitationBlocked ? { spanEntailmentStatus } : {}),
+        ...(phantomCitationBlocked ? { phantomCitationBlocked: true } : {}),
       };
     }
 
-    // Deterministic SemanticCite + CiteCheck fallback against full-text chunks
+    // Deterministic SemanticCite + Verbatim Span-Entailment fallback against exact quoteSpans
     const top = rankedSources[0];
-    const hasNumericConflict = Boolean(top && top.numConflict) || Boolean(matchingConflict && (top?.ratio || 0) >= 0.45);
+    const hasNumericConflict =
+      Boolean(top && (top.numConflict || top.spanRes.entailment.status === "contradicted")) ||
+      Boolean(matchingConflict && (top?.ratio || 0) >= 0.45);
+    const topEntStatus = top?.spanRes.entailment.status || "unverified_span";
+
     let verdict: WebClaimVerdictStatus = "unverified";
-    if (!cleanHits.length || !top || top.ratio < 0.3) {
+    let spanEntailmentStatus: WebSpanEntailmentStatus = topEntStatus;
+    if (!cleanHits.length || !top) {
       verdict = "unverified";
+      spanEntailmentStatus = "unverified_span";
     } else if (hasNumericConflict) {
       verdict = "contradicted";
-    } else if (top.ratio >= 0.62 && (claimNumbers.length === 0 || top.numMatched > 0)) {
+      spanEntailmentStatus = "contradicted";
+    } else if (topEntStatus === "entailed" && (claimNumbers.length === 0 || top.spanRes.entailment.scalarMatchedCount > 0)) {
       verdict = "supported";
-    } else {
+      spanEntailmentStatus = "entailed";
+    } else if (topEntStatus === "partial_topic_match" || (topEntStatus === "entailed" && top.spanRes.entailment.scalarMatchedCount === 0)) {
       verdict = "partially_supported";
+      spanEntailmentStatus = "partial_topic_match";
+    } else {
+      verdict = "unverified";
+      spanEntailmentStatus = "unverified_span";
     }
 
     const { semanticCiteClass } = normalizeSemanticCiteVerdict(verdict);
-    const supportingHits =
+    const supportingRanks =
       verdict === "unverified"
         ? []
-        : rankedSources.filter(r => r.ratio >= 0.3).slice(0, 3).map(r => r.hit);
+        : rankedSources.filter(r => r.entailRank >= 1 || r.numConflict).slice(0, 3);
+    const supportingHits = supportingRanks.map(r => r.hit);
 
-    const evidenceSpans: WebEvidenceSpan[] = supportingHits.map(ch => {
-      const rs = rankedSources.find(r => r.hit.citeKey === ch.citeKey);
+    const evidenceSpans: WebEvidenceSpan[] = supportingRanks.map(rs => {
+      const ch = rs.hit;
+      const loc = rs.spanRes.located;
+      const ent = rs.spanRes.entailment;
       return {
         citeKey: ch.citeKey,
         url: ch.url,
         ...(ch.canonicalUrl ? { canonicalUrl: ch.canonicalUrl } : {}),
         ...(ch.publishedDate || ch.publishedAt ? { publishedDate: ch.publishedDate || ch.publishedAt } : {}),
-        quoteSpan: ch.quoteSpan || extractBestQuoteSpan(rs?.bestText || ch.snippet || "", cleanClaim, 260),
+        quoteSpan: loc.quoteSpan,
+        quoteOffset: loc.quoteOffset,
+        quoteLength: loc.quoteLength,
+        quoteFingerprint: loc.quoteFingerprint,
+        ...(loc.contentFingerprint ? { contentFingerprint: loc.contentFingerprint } : {}),
+        entailmentStatus: verdict === "contradicted" ? "contradicted" : ent.status,
+        entailmentScore: ent.score,
       };
     });
+
+    const topEnt = top?.spanRes.entailment;
+    const topicMismatchBlocked = Boolean(
+      verdict === "unverified" &&
+        top &&
+        (topEnt?.topicOnlyMismatch || (top.bodyMatchedCount >= 1 && topEnt?.status === "unverified_span"))
+    );
 
     const rationale =
       verdict === "contradicted"
         ? matchingConflict?.recencyNote ||
           `Claim number (${claimNumbers.join(", ")}) conflicts with retrieved evidence in [${top?.hit.citeKey || "W1"}].`
         : verdict === "unverified"
-          ? "No retrieved evidence span sufficiently supports or refutes this claim."
-          : `Matched ${top?.matchedCount || 0}/${Math.max(1, claimToks.length)} claim terms across [${supportingHits.map(h => h.citeKey).join(", ")}].`;
+          ? topicMismatchBlocked
+            ? `Span-entailment rejected [${top?.hit.citeKey || "W1"}]: URL/page topic overlap without verbatim quoteSpan support (${topEnt?.reason || "unverified span"}).`
+            : "No retrieved quoteSpan sufficiently supports or refutes this claim."
+          : `Matched ${topEnt?.spanMatchedCount || 0}/${Math.max(1, claimToks.length)} claim terms in verbatim quoteSpan across [${supportingHits.map(h => h.citeKey).join(", ")}]${verdict === "partially_supported" && topEnt?.topicOnlyMismatch ? " (partial URL-topic match)" : ""}.`;
 
     const rawConf =
       verdict === "supported"
-        ? Math.max(0.7, Math.min(0.92, (top?.ratio || 0.7) * 0.95))
+        ? Math.max(0.7, Math.min(0.94, (topEnt?.score || top?.ratio || 0.7) * 0.96))
         : verdict === "contradicted"
           ? 0.85
           : verdict === "partially_supported"
-            ? Math.max(0.45, Math.min(0.68, top?.ratio || 0.5))
+            ? Math.max(0.42, Math.min(0.68, topEnt?.score || top?.ratio || 0.5))
             : 0.25;
 
     return {
@@ -3402,6 +5602,8 @@ export function auditClaimsAgainstEvidence({
       rationale: rationale.slice(0, 400),
       citeKeys: supportingHits.map(h => h.citeKey),
       ...(evidenceSpans.length ? { evidenceSpans } : {}),
+      spanEntailmentStatus,
+      ...(topicMismatchBlocked ? { phantomCitationBlocked: true } : {}),
     };
   });
 
@@ -3420,11 +5622,14 @@ export function auditClaimsAgainstEvidence({
 export function formatRealtimeSearchMcpResult({
   query,
   mode,
+  scope = "web",
+  scopeReason = "",
   recencyDays = 0,
   domains = [],
   backend,
   answerSummary = "",
   hits = [],
+  localHits = [],
   warnings = [],
   subQueries = [],
   prefetchedUrls = [],
@@ -3432,6 +5637,10 @@ export function formatRealtimeSearchMcpResult({
   saturationStatus,
   saturationReason = "",
   ambiguityFilter,
+  residualSearch,
+  promptPrfContext,
+  kbPrfContext,
+  prfByUrl,
   temporalPolicy,
   evidencePruning,
   allowLoopbackForTest = false,
@@ -3439,11 +5648,14 @@ export function formatRealtimeSearchMcpResult({
 }: {
   query: string;
   mode: WebSearchMode;
+  scope?: WebSearchScope;
+  scopeReason?: string;
   recencyDays?: number;
   domains?: string[];
   backend: WebSearchProvider;
   answerSummary?: string;
   hits?: SearchHit[];
+  localHits?: LocalKbSearchHit[];
   warnings?: string[];
   subQueries?: string[];
   prefetchedUrls?: string[];
@@ -3451,6 +5663,10 @@ export function formatRealtimeSearchMcpResult({
   saturationStatus?: "sufficient" | "refine_needed";
   saturationReason?: string;
   ambiguityFilter?: WebAmbiguityFilterSummary;
+  residualSearch?: WebResidualSearchSummary;
+  promptPrfContext?: WebPromptPrfContextSummary | null;
+  kbPrfContext?: KbCatalogPrfAnchorResult | null;
+  prfByUrl?: Map<string, WebPromptPrfFeatures> | Record<string, WebPromptPrfFeatures>;
   temporalPolicy?: TemporalWebSearchPolicy;
   evidencePruning?: EvidencePruningStats;
   allowLoopbackForTest?: boolean;
@@ -3478,16 +5694,35 @@ export function formatRealtimeSearchMcpResult({
   trackGuard(summaryGuard);
   const safeAnswerSummary = summaryGuard.cleanText;
 
+  const prfLookup =
+    prfByUrl instanceof Map
+      ? prfByUrl
+      : prfByUrl && typeof prfByUrl === "object"
+        ? new Map(Object.entries(prfByUrl))
+        : undefined;
+
   const cleanHits = assignWebCiteKeys(safeUrlHits);
   const srcByUrl = new Map(safeUrlHits.map(h => [h.url, h]));
   for (const ch of cleanHits) {
     const orig = srcByUrl.get(ch.url);
     if (orig) {
       if (orig.quoteSpan) {
-        const qg = sanitizeWebEvidenceField(orig.quoteSpan, { maxChars: 360, fieldName: "hit_quote" });
+        const qg = sanitizeWebEvidenceField(orig.quoteSpan, {
+          maxChars: 360,
+          fieldName: "hit_quote",
+          preserveNewlines: true,
+        });
         trackGuard(qg);
         ch.quoteSpan = qg.cleanText;
       }
+      if (Number.isFinite(Number(orig.quoteOffset)) && Number(orig.quoteOffset) >= 0) {
+        ch.quoteOffset = Math.round(Number(orig.quoteOffset));
+      }
+      if (Number.isFinite(Number(orig.quoteLength)) && Number(orig.quoteLength) >= 0) {
+        ch.quoteLength = Math.round(Number(orig.quoteLength));
+      }
+      if (orig.quoteFingerprint) ch.quoteFingerprint = String(orig.quoteFingerprint);
+      if (orig.contentFingerprint) ch.contentFingerprint = String(orig.contentFingerprint);
       if (orig.subQueryMatches) ch.subQueryMatches = orig.subQueryMatches;
       if (orig.recencyScore !== undefined) ch.recencyScore = orig.recencyScore;
       if (orig.chamferScore !== undefined) ch.chamferScore = orig.chamferScore;
@@ -3499,15 +5734,32 @@ export function formatRealtimeSearchMcpResult({
       if (typeof orig.llmVerified === "boolean") ch.llmVerified = orig.llmVerified;
       if (typeof orig.debiasedConsensus === "boolean") ch.debiasedConsensus = orig.debiasedConsensus;
     }
-    if (!ch.quoteSpan && ch.snippet) {
-      ch.quoteSpan = extractBestQuoteSpan(ch.snippet, query, 280);
-    }
     const tg = sanitizeWebEvidenceField(orig?.title || ch.title, { maxChars: 180, fieldName: "hit_title" });
     trackGuard(tg);
     if (tg.cleanText) ch.title = tg.cleanText;
     const sg = sanitizeWebEvidenceField(orig?.snippet || ch.snippet, { maxChars: 320, fieldName: "hit_snippet" });
     trackGuard(sg);
     ch.snippet = sg.cleanText;
+    if (
+      !ch.quoteSpan ||
+      !Number.isFinite(Number(ch.quoteOffset)) ||
+      Number(ch.quoteOffset) < 0 ||
+      !ch.quoteFingerprint ||
+      !ch.contentFingerprint
+    ) {
+      const refText = ch.snippet || ch.quoteSpan || ch.title || "";
+      const loc = locateVerbatimQuoteSpan({
+        sourceText: refText,
+        query,
+        preferredSpan: ch.quoteSpan || "",
+        maxChars: 280,
+      });
+      ch.quoteSpan = ch.quoteSpan || loc.quoteSpan;
+      ch.quoteOffset = Number.isFinite(Number(ch.quoteOffset)) && Number(ch.quoteOffset) >= 0 ? Math.round(Number(ch.quoteOffset)) : loc.quoteOffset;
+      ch.quoteLength = Number.isFinite(Number(ch.quoteLength)) && Number(ch.quoteLength) >= 0 ? Math.round(Number(ch.quoteLength)) : ch.quoteSpan.length;
+      ch.quoteFingerprint = ch.quoteFingerprint || computeContentFingerprint(ch.quoteSpan);
+      ch.contentFingerprint = ch.contentFingerprint || computeContentFingerprint(refText);
+    }
     if (ch.publishedAt && !ch.publishedDate) {
       ch.publishedDate = ch.publishedAt;
     }
@@ -3515,6 +5767,71 @@ export function formatRealtimeSearchMcpResult({
       ch.canonicalUrl = canonicalizeWebSearchUrl(ch.url) || ch.url;
     }
   }
+
+  const normalizedLocal = Array.isArray(localHits) && localHits.length > 0
+    ? normalizeKbHybridSearchHits({ results: localHits }, { limit: 10 })
+    : [];
+
+  // Single-pass RRF fusion over local [S#] hits and live web [W#] hits
+  const rrfFusion = fuseLocalAndWebHitsRrf({
+    webHits: cleanHits,
+    localHits: normalizedLocal,
+    query,
+    limit: 14,
+  });
+  const unifiedHits = rrfFusion.unifiedHits;
+  const cleanLocalHits = rrfFusion.localHits;
+  const hitByCiteKey = new Map(cleanHits.map(h => [h.citeKey, h]));
+  const localByCiteKey = new Map(cleanLocalHits.map(lh => [lh.citeKey, lh]));
+
+  const evidenceChains: WebLiragEvidenceTuple[] =
+    cleanLocalHits.length > 0
+      ? unifiedHits.map(u => {
+          if (u.sourceKind === "local_kb") {
+            const lh = localByCiteKey.get(u.citeKey);
+            const dateStr = sanitizeRankerText(String(u.publishedDate || lh?.date || "n.d."), 24);
+            const entMetric = sanitizeRankerText(
+              String(lh?.subject || lh?.topicKey || lh?.category || "KB"),
+              48
+            );
+            const claimSpan = sanitizeWebEvidenceField(
+              u.quoteSpan || u.snippet || u.title,
+              { maxChars: 240, fieldName: "kb_lirag_claim" }
+            ).cleanText;
+            return {
+              citeKey: u.citeKey,
+              date: dateStr || "n.d.",
+              entityMetric: entMetric || "KB",
+              claimSpan,
+              title: u.title,
+              url: u.relPath || u.url || "",
+            };
+          }
+          const wh = hitByCiteKey.get(u.citeKey);
+          const canon = u.canonicalUrl || canonicalizeWebSearchUrl(u.url) || u.url;
+          const passagePrf = prfLookup ? (prfLookup.get(u.url) || prfLookup.get(canon) || null) : null;
+          return buildLiragEvidenceTuple(
+            wh || {
+              id: u.citeKey,
+              index: u.rank,
+              citeKey: u.citeKey,
+              title: u.title,
+              url: u.url,
+              canonicalUrl: canon,
+              domain: u.domain || extractDomainFromUrl(u.url),
+              snippet: u.snippet,
+              quoteSpan: u.quoteSpan,
+              publishedDate: u.publishedDate,
+              provider: u.provider,
+            },
+            { passagePrf, query }
+          );
+        })
+      : cleanHits.map(ch => {
+          const canon = ch.canonicalUrl || canonicalizeWebSearchUrl(ch.url) || ch.url;
+          const passagePrf = prfLookup ? (prfLookup.get(ch.url) || prfLookup.get(canon) || null) : null;
+          return buildLiragEvidenceTuple(ch, { passagePrf, query });
+        });
 
   const cleanWarnings = [...(Array.isArray(warnings) ? warnings : [])];
   if (totalBlockedUrls > 0 && !cleanWarnings.some(w => w.includes("SSRF guard"))) {
@@ -3529,6 +5846,25 @@ export function formatRealtimeSearchMcpResult({
     ...(totalBlockedUrls > 0 ? { blockedUrlsCount: totalBlockedUrls } : {}),
   };
 
+  const typedPayload = buildWebConnectorTypedPayload({
+    pageTitle: `Web Search: ${sanitizeRankerText(query, 120)}`,
+    canonicalUrl: cleanHits[0]?.canonicalUrl || cleanHits[0]?.url || "",
+    contentType: "article",
+    summaryBullets: evidenceChains
+      .slice(0, 6)
+      .map(ec => `[${ec.citeKey}] ${ec.date} | ${ec.entityMetric} | ${ec.claimSpan || ec.title}`),
+    keyEntities: [
+      { kind: "scope", value: scope },
+      ...(saturationStatus ? [{ kind: "saturation", value: saturationStatus }] : []),
+      ...(Array.isArray(conflicts) ? conflicts : [])
+        .slice(0, 3)
+        .map(c => ({ kind: "conflict", value: String(c?.topicLabel || c?.recencyNote || "") })),
+    ],
+    hits: cleanHits,
+    injectionGuard,
+    allowLoopbackForTest,
+  });
+
   const safeConflicts = (Array.isArray(conflicts) ? conflicts : []).map(c => ({
     ...c,
     ...(c?.topicLabel ? { topicLabel: sanitizeRankerText(c.topicLabel, 90) } : {}),
@@ -3537,27 +5873,19 @@ export function formatRealtimeSearchMcpResult({
       : {}),
   }));
 
-  const typedPayload = buildWebConnectorTypedPayload({
-    pageTitle: `Web Search: ${sanitizeRankerText(query, 120)}`,
-    canonicalUrl: cleanHits[0]?.canonicalUrl || cleanHits[0]?.url || "",
-    contentType: "article",
-    summaryBullets: cleanHits
-      .slice(0, 6)
-      .map(h => `[${h.citeKey}] ${h.quoteSpan || h.snippet || h.title}`),
-    keyEntities: [
-      ...(saturationStatus ? [{ kind: "saturation", value: saturationStatus }] : []),
-      ...safeConflicts.slice(0, 3).map(c => ({ kind: "conflict", value: String(c.topicLabel || c.recencyNote || "") })),
-    ],
-    hits: cleanHits,
-    injectionGuard,
-    allowLoopbackForTest,
-  });
-
   const lines: string[] = [
-    `[Real-Time Web Search | backend: ${backend} | mode: ${mode}${recencyDays ? ` | recencyDays: ${recencyDays}` : ""}${saturationStatus ? ` | saturation: ${saturationStatus}` : ""}${injectionGuard.flagged ? ` | security: ${injectionGuard.risk}_injection_neutralized` : ""}]`,
+    `[Real-Time Web Search | backend: ${backend} | mode: ${mode}${scope !== "web" ? ` | scope: ${scope}` : ""}${recencyDays ? ` | recencyDays: ${recencyDays}` : ""}${saturationStatus ? ` | saturation: ${saturationStatus}` : ""}${injectionGuard.flagged ? ` | security: ${injectionGuard.risk}_injection_neutralized` : ""}]`,
     `Query: ${sanitizeRankerText(query, 320)}`,
   ];
   if (domains.length) lines.push(`Domains: ${domains.join(", ")}`);
+  if (kbPrfContext?.anchorTerms?.length) {
+    lines.push(
+      `KB P-PRF Anchors (${kbPrfContext.matchedTopics.length || 1} topic): ${kbPrfContext.anchorTerms.join(", ")}`
+    );
+  }
+  if (promptPrfContext?.anchorTerms?.length) {
+    lines.push(`PromptPRF Cache Anchors (${promptPrfContext.matchedCount || 1} page): ${promptPrfContext.anchorTerms.join(", ")}`);
+  }
   if (subQueries.length > 1) lines.push(`Parallel Sub-Queries (${subQueries.length}): ${subQueries.join(" | ")}`);
   if (prefetchedUrls.length) lines.push(`Prefetched Full Passages: ${prefetchedUrls.length}`);
   if (evidencePruning && (evidencePruning.chunksEvaluated > 0 || evidencePruning.lateInteractionUsed)) {
@@ -3574,26 +5902,68 @@ export function formatRealtimeSearchMcpResult({
       `Ambiguity Filter: ${ambiguityFilter.dualOrder ? "dual-order" : "single-pass"} (${ambiguityFilter.thinkingLevel}) | kept ${ambiguityFilter.keptCount}/${ambiguityFilter.poolSize}, dropped ${ambiguityFilter.droppedCount}`
     );
   }
+  if (residualSearch?.executed) {
+    lines.push(
+      `Residual Round-2 (Seek+WebFilter): ${residualSearch.residualQueries.join(" | ")}${residualSearch.newHitsAdded > 0 ? ` (+${residualSearch.newHitsAdded} new hits)` : ""}`
+    );
+  }
+  if (cleanLocalHits.length > 0 && cleanHits.length > 0) {
+    lines.push(`Unified RRF Fusion: ${cleanLocalHits.length} local [S#] + ${cleanHits.length} web [W#]`);
+  }
   if (safeAnswerSummary) {
     lines.push("", "## Grounded Summary", safeAnswerSummary.slice(0, 4200));
   }
   lines.push("", "## Grounded Sources");
-  if (!cleanHits.length) {
-    lines.push("No matching live web sources returned.");
+  if (!cleanHits.length && !cleanLocalHits.length) {
+    lines.push("No matching live web or local KB sources returned.");
+  } else if (cleanLocalHits.length > 0) {
+    for (let i = 0; i < unifiedHits.length; i += 1) {
+      const u = unifiedHits[i];
+      const ec = evidenceChains[i] || {
+        citeKey: u.citeKey,
+        date: u.publishedDate || "n.d.",
+        entityMetric: u.subject || u.domain || "Source",
+        claimSpan: u.quoteSpan || u.snippet || u.title,
+      };
+      if (u.sourceKind === "local_kb") {
+        const lh = localByCiteKey.get(u.citeKey);
+        const loc = u.relPath || u.url || u.topicKey || "local-kb";
+        const tags = ["local-kb", `rrf=${u.unifiedRrfScore.toFixed(4)}`, lh?.viaGraph ? "graph" : "", lh?.viaBridge ? "bridge" : ""]
+          .filter(Boolean)
+          .join(", ");
+        lines.push(
+          `- [${ec.citeKey}] ${ec.date} | ${ec.entityMetric} | ${ec.claimSpan || u.title}\n  ${loc} (${tags})`
+        );
+      } else {
+        const h = hitByCiteKey.get(u.citeKey);
+        const metaTags = [
+          h?.prefetched ? "full-passage" : "",
+          h?.subQueryMatches && h.subQueryMatches > 1 ? `${h.subQueryMatches}x` : "",
+          h?.llmVerified ? "verified" : "",
+          `rrf=${u.unifiedRrfScore.toFixed(4)}`,
+        ]
+          .filter(Boolean)
+          .join(", ");
+        const canonicalNote = h?.canonicalUrl && h.canonicalUrl !== u.url ? ` (canonical: ${h.canonicalUrl})` : "";
+        lines.push(
+          `- [${ec.citeKey}] ${ec.date} | ${ec.entityMetric} | ${ec.claimSpan || u.snippet || u.title}\n  ${u.url}${canonicalNote}${metaTags ? ` (${metaTags})` : ""}`
+        );
+      }
+    }
   } else {
-    for (const h of cleanHits) {
+    for (let i = 0; i < cleanHits.length; i += 1) {
+      const h = cleanHits[i];
+      const ec = evidenceChains[i];
       const metaTags = [
-        h.publishedDate || h.publishedAt || "",
         h.prefetched ? "full-passage" : "",
-        h.subQueryMatches && h.subQueryMatches > 1 ? `${h.subQueryMatches}x sub-query` : "",
+        h.subQueryMatches && h.subQueryMatches > 1 ? `${h.subQueryMatches}x` : "",
         h.llmVerified ? "verified" : "",
       ]
         .filter(Boolean)
         .join(", ");
-      const excerpt = h.quoteSpan || h.snippet;
       const canonicalNote = h.canonicalUrl && h.canonicalUrl !== h.url ? ` (canonical: ${h.canonicalUrl})` : "";
       lines.push(
-        `- [${h.citeKey}] **${h.title}** — ${h.url}${canonicalNote}${metaTags ? ` (${metaTags})` : ""}${excerpt ? `\n  Quote: ${excerpt}` : ""}`
+        `- [${ec.citeKey}] ${ec.date} | ${ec.entityMetric} | ${ec.claimSpan || h.snippet || h.title}\n  ${h.url}${canonicalNote}${metaTags ? ` (${metaTags})` : ""}`
       );
     }
   }
@@ -3613,20 +5983,30 @@ export function formatRealtimeSearchMcpResult({
     structuredContent: {
       query,
       mode,
+      scope,
+      ...(scopeReason ? { scopeReason } : {}),
       recencyDays,
       domains,
       backend,
       answerSummary: safeAnswerSummary.slice(0, 5000),
       hits: cleanHits,
+      ...(cleanLocalHits.length ? { localHits: cleanLocalHits } : {}),
+      ...(cleanLocalHits.length ? { unifiedHits } : {}),
+      evidenceChains,
       warnings: cleanWarnings,
       injectionGuard,
       typedPayload,
+      ...(kbPrfContext && (kbPrfContext.matchedTopics.length || kbPrfContext.anchorTerms.length)
+        ? { kbPrfContext }
+        : {}),
+      ...(promptPrfContext?.matchedCount ? { promptPrfContext } : {}),
       ...(subQueries.length ? { subQueries } : {}),
       ...(prefetchedUrls.length ? { prefetchedUrls } : {}),
       ...(safeConflicts.length ? { conflicts: safeConflicts } : {}),
       ...(saturationStatus ? { saturationStatus } : {}),
       ...(saturationReason ? { saturationReason } : {}),
       ...(ambiguityFilter ? { ambiguityFilter } : {}),
+      ...(residualSearch ? { residualSearch } : {}),
       ...(temporalPolicy ? { temporalPolicy } : {}),
       ...(evidencePruning ? { evidencePruning } : {}),
     },
@@ -3654,6 +6034,7 @@ export function formatPassageMcpResult({
   rawInjectionScan,
   usedLateInteraction = false,
   publishedDate = "",
+  prfFeatures,
   allowLoopbackForTest = false,
 }: {
   url: string;
@@ -3676,6 +6057,7 @@ export function formatPassageMcpResult({
   rawInjectionScan?: { flagged: boolean; risk: "none" | "medium" | "high"; reasons: string[]; neutralizedCount: number };
   usedLateInteraction?: boolean;
   publishedDate?: string;
+  prfFeatures?: WebPromptPrfFeatures | null;
   allowLoopbackForTest?: boolean;
 }) {
   const resolvedUrl = finalUrl || url;
@@ -3702,7 +6084,17 @@ export function formatPassageMcpResult({
       ? ` (Learned ${cleanLearned.length} Shadow route${cleanLearned.length === 1 ? "" : "s"})`
       : "";
   const pruneTag = tokenReductionPct > 0 ? ` (${tokenReductionPct}% pruned)` : "";
-  const quoteSpan = safePassageText ? extractBestQuoteSpan(safePassageText, focusQuery || displayTitle, 320) : "";
+  const locatedQuote = safePassageText
+    ? locateVerbatimQuoteSpan({ sourceText: safePassageText, query: focusQuery || displayTitle, maxChars: 320 })
+    : {
+        quoteSpan: "",
+        quoteOffset: 0,
+        quoteLength: 0,
+        quoteFingerprint: computeContentFingerprint(""),
+        contentFingerprint: computeContentFingerprint(safePassageText),
+      };
+  const quoteSpan = locatedQuote.quoteSpan;
+  const contentFingerprint = locatedQuote.contentFingerprint || computeContentFingerprint(safePassageText);
 
   const guardFlagged = Boolean(titleGuard.flagged || passageGuard.flagged || rawInjectionScan?.flagged);
   const guardRisk: "none" | "medium" | "high" =
@@ -3732,15 +6124,52 @@ export function formatPassageMcpResult({
       { kind: "extraction_mode", value: mode },
       ...(publishedDate ? [{ kind: "published_date", value: publishedDate }] : []),
     ],
-    hits: [{ id: "web-1", index: 1, citeKey: "W1", title: displayTitle, url: resolvedUrl, canonicalUrl, domain: extractDomainFromUrl(resolvedUrl), snippet: quoteSpan || safePassageText.slice(0, 240), provider: "direct_fetch" as WebSearchProvider }],
+    hits: [
+      {
+        id: "web-1",
+        index: 1,
+        citeKey: "W1",
+        title: displayTitle,
+        url: resolvedUrl,
+        canonicalUrl,
+        domain: extractDomainFromUrl(resolvedUrl),
+        snippet: quoteSpan || safePassageText.slice(0, 240),
+        ...(quoteSpan
+          ? {
+              quoteSpan,
+              quoteOffset: locatedQuote.quoteOffset,
+              quoteLength: locatedQuote.quoteLength,
+              quoteFingerprint: locatedQuote.quoteFingerprint,
+            }
+          : {}),
+        contentFingerprint,
+        provider: "direct_fetch" as WebSearchProvider,
+      },
+    ],
     injectionGuard,
     allowLoopbackForTest,
   });
 
-  const header = [
+  const effectivePrf =
+    prfFeatures && prfFeatures.headerLine
+      ? prfFeatures
+      : safePassageText
+        ? extractPromptPrfFeatures(safePassageText, {
+            url: resolvedUrl,
+            canonicalUrl,
+            title: displayTitle,
+            publishedDate,
+          })
+        : null;
+
+  const headerLines = [
     `[W1] **${displayTitle}** — ${resolvedUrl}`,
     `Extraction: ${mode}${shadowTag} | Cache: ${resolvedPolicy.tier} (${Math.round(resolvedPolicy.ttlMs / 1000)}s) | Budget: ${safePassageText.length}/${fullLength || safePassageText.length} chars${pruneTag}${focusQuery ? ` | Focus: ${sanitizeRankerText(focusQuery, 160)}` : ""}${injectionGuard.flagged ? ` | Security: ${injectionGuard.risk}_injection_neutralized` : ""}`,
-  ].join("\n");
+  ];
+  if (effectivePrf?.headerLine) {
+    headerLines.push(effectivePrf.headerLine);
+  }
+  const header = headerLines.join("\n");
   const body = safePassageText ? `${header}\n\n${safePassageText}` : `${header}\n\n(No readable passage text extracted.)`;
   return {
     content: [{ type: "text", text: body.slice(0, 12_000) }],
@@ -3766,8 +6195,13 @@ export function formatPassageMcpResult({
       ...(cleanLearned.length ? { learnedShadowRoutes: cleanLearned, learnedShadowRoutesCount: cleanLearned.length } : {}),
       fullLength,
       excerptLength: safePassageText.length,
-      fingerprint: computeContentFingerprint(safePassageText),
-      ...(quoteSpan ? { quoteSpan } : {}),
+      fingerprint: contentFingerprint,
+      contentFingerprint,
+      quoteSpan,
+      quoteOffset: locatedQuote.quoteOffset,
+      quoteLength: locatedQuote.quoteLength,
+      quoteFingerprint: locatedQuote.quoteFingerprint,
+      ...(effectivePrf?.headerLine ? { prfFeatures: effectivePrf } : {}),
       passageText: safePassageText,
       injectionGuard,
       typedPayload,
@@ -3793,6 +6227,8 @@ export function formatVerifyClaimsMcpResult({
     rationale: string;
     citeKeys: string[];
     evidenceSpans?: WebEvidenceSpan[];
+    spanEntailmentStatus?: WebSpanEntailmentStatus;
+    phantomCitationBlocked?: boolean;
   }>;
   hits: SearchHit[];
   backend: WebSearchProvider | "cached_chunks";
@@ -3821,11 +6257,25 @@ export function formatVerifyClaimsMcpResult({
     const safeSpans = (Array.isArray(v.evidenceSpans) ? v.evidenceSpans : [])
       .filter(sp => sp?.url && validatePublicWebUrl(sp.url, { allowLoopbackForTest }).ok)
       .map(sp => {
-        const sg = sanitizeWebEvidenceField(sp.quoteSpan || "", { maxChars: 300, fieldName: "span_quote" });
+        const sg = sanitizeWebEvidenceField(sp.quoteSpan || "", {
+          maxChars: 300,
+          fieldName: "span_quote",
+          preserveNewlines: true,
+        });
         trackGuard(sg);
+        const quoteSpanClean = sg.cleanText;
         return {
           ...sp,
-          quoteSpan: sg.cleanText,
+          quoteSpan: quoteSpanClean,
+          ...(Number.isFinite(Number(sp.quoteOffset)) && Number(sp.quoteOffset) >= 0
+            ? { quoteOffset: Math.round(Number(sp.quoteOffset)) }
+            : {}),
+          ...(Number.isFinite(Number(sp.quoteLength)) && Number(sp.quoteLength) >= 0
+            ? { quoteLength: Math.round(Number(sp.quoteLength)) }
+            : { quoteLength: quoteSpanClean.length }),
+          ...(sp.quoteFingerprint
+            ? { quoteFingerprint: String(sp.quoteFingerprint) }
+            : { quoteFingerprint: computeContentFingerprint(quoteSpanClean) }),
         };
       });
     return {
@@ -3836,6 +6286,8 @@ export function formatVerifyClaimsMcpResult({
       rationale: rg.cleanText || "Verified against retrieved sources.",
       citeKeys: Array.isArray(v.citeKeys) ? v.citeKeys : [],
       ...(safeSpans.length ? { evidenceSpans: safeSpans } : {}),
+      ...(v.spanEntailmentStatus ? { spanEntailmentStatus: v.spanEntailmentStatus } : {}),
+      ...(v.phantomCitationBlocked ? { phantomCitationBlocked: true } : {}),
     };
   });
 
@@ -3892,7 +6344,11 @@ export function formatVerifyClaimsMcpResult({
     );
     if (Array.isArray(v.evidenceSpans) && v.evidenceSpans.length) {
       for (const sp of v.evidenceSpans.slice(0, 2)) {
-        lines.push(`   Quote [${sp.citeKey}]: ${sp.quoteSpan}`);
+        const proofTag =
+          Number.isFinite(Number(sp.quoteOffset)) && sp.quoteFingerprint
+            ? ` (@${sp.quoteOffset}, ${sp.quoteFingerprint})`
+            : "";
+        lines.push(`   Quote [${sp.citeKey}]: ${sp.quoteSpan}${proofTag}`);
       }
     }
   }

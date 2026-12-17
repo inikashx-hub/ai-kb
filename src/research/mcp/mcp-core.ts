@@ -1465,65 +1465,137 @@ export function formatMcpToolResultAsCitation(
     ? rawResult.structuredContent
     : null;
   let maxW = 0;
+  let maxS = 0;
   for (const s of Array.isArray(existingSources) ? existingSources : []) {
-    const m = String(s?.citeKey || "").match(/^W(\d+)$/i);
-    if (m) maxW = Math.max(maxW, Number(m[1]));
+    const mw = String(s?.citeKey || "").match(/^W(\d+)$/i);
+    if (mw) maxW = Math.max(maxW, Number(mw[1]));
+    const ms = String(s?.citeKey || "").match(/^S(\d+)$/i);
+    if (ms) maxS = Math.max(maxS, Number(ms[1]));
   }
   const existingByUrl = new Map<string, any>();
+  const existingByRel = new Map<string, any>();
   for (const s of Array.isArray(existingSources) ? existingSources : []) {
     const u = String(s?.url || "").trim();
     if (u && !existingByUrl.has(u)) existingByUrl.set(u, s);
+    const rel = String(s?.relPath || s?.id || "").trim();
+    if (rel && !existingByRel.has(rel)) existingByRel.set(rel, s);
   }
 
-  if (sc && Array.isArray(sc.hits) && sc.hits.length > 0) {
-    const webHits = sc.hits.filter((h: any) => h && /^https?:\/\//i.test(String(h.url || "").trim())).slice(0, 12);
-    if (webHits.length > 0) {
-      const category =
-        fnLabel === "web_verify_claims"
-          ? "Web · Verify"
-          : fnLabel === "web_watch_delta"
-            ? "Web · Watch"
-            : "Web · Search";
-      let nextW = maxW + 1;
-      const toMerge = webHits.map((h: any, idx: number) => {
-        const hitUrl = String(h.url || "").trim();
-        const existingHit = existingByUrl.get(hitUrl);
-        const preferredCite = existingHit?.citeKey || `W${nextW++}`;
-        const pubDate = String(h.publishedDate || h.publishedAt || "").trim();
-        const hitText = [
-          String(h.quoteSpan || h.snippet || "").trim(),
-          pubDate ? `Published: ${pubDate}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n")
-          .slice(0, 2000) || String(h.title || hitUrl);
-        return {
-          citeKey: preferredCite,
-          id: `web-${sanitizeMcpServerId(fnLabel)}-${idx + 1}-${hitUrl.slice(0, 64)}`,
-          title: String(h.title || h.domain || hitUrl).slice(0, 160),
-          category,
-          url: hitUrl,
-          relPath: "",
-          text: hitText,
-          ...(h.canonicalUrl ? { canonicalUrl: String(h.canonicalUrl) } : {}),
-          ...(pubDate ? { publishedAt: pubDate, publishedDate: pubDate } : {}),
-          ...(h.quoteSpan ? { quoteSpan: String(h.quoteSpan).slice(0, 360) } : {}),
-          ...(h.provider ? { provider: String(h.provider) } : {}),
-        };
-      });
-      const merged = mergeToolSources(existingSources, toMerge);
-      const firstUrl = String(webHits[0].url || "").trim();
-      const firstAssigned =
-        merged.addedSources[0] ||
-        merged.allSources.find(s => String(s?.url || "").trim() === firstUrl) ||
-        null;
+  const rawWebHits = sc && Array.isArray(sc.hits)
+    ? sc.hits.filter((h: any) => h && /^https?:\/\//i.test(String(h.url || "").trim())).slice(0, 12)
+    : [];
+  const rawLocalHits = sc && Array.isArray(sc.localHits)
+    ? sc.localHits.filter((h: any) => h && (h.relPath || h.url || h.id || h.title)).slice(0, 8)
+    : [];
+
+  if (sc && (rawWebHits.length > 0 || rawLocalHits.length > 0)) {
+    const category =
+      fnLabel === "web_verify_claims"
+        ? "Web · Verify"
+        : fnLabel === "web_watch_delta"
+          ? "Web · Watch"
+          : "Web · Search";
+    let nextW = maxW + 1;
+    let nextS = maxS + 1;
+
+    const mappedWeb = rawWebHits.map((h: any, idx: number) => {
+      const hitUrl = String(h.url || "").trim();
+      const existingHit = existingByUrl.get(hitUrl);
+      const preferredCite = existingHit?.citeKey || `W${nextW++}`;
+      const pubDate = String(h.publishedDate || h.publishedAt || "").trim();
+      const hitText = [
+        String(h.quoteSpan || h.snippet || "").trim(),
+        pubDate ? `Published: ${pubDate}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 2000) || String(h.title || hitUrl);
       return {
-        textSummary: combinedText,
-        addedSources: merged.addedSources,
-        citeKey: firstAssigned?.citeKey || toMerge[0]?.citeKey || "",
-        allSources: merged.allSources,
+        citeKey: preferredCite,
+        id: `web-${sanitizeMcpServerId(fnLabel)}-${idx + 1}-${hitUrl.slice(0, 64)}`,
+        title: String(h.title || h.domain || hitUrl).slice(0, 160),
+        category,
+        url: hitUrl,
+        relPath: "",
+        text: hitText,
+        ...(h.canonicalUrl ? { canonicalUrl: String(h.canonicalUrl) } : {}),
+        ...(pubDate ? { publishedAt: pubDate, publishedDate: pubDate } : {}),
+        ...(h.quoteSpan ? { quoteSpan: String(h.quoteSpan).slice(0, 360) } : {}),
+        ...(typeof h.quoteOffset === "number" && Number.isFinite(h.quoteOffset) ? { quoteOffset: h.quoteOffset } : {}),
+        ...(typeof h.quoteLength === "number" && Number.isFinite(h.quoteLength) ? { quoteLength: h.quoteLength } : {}),
+        ...(h.quoteFingerprint ? { quoteFingerprint: String(h.quoteFingerprint) } : {}),
+        ...(h.contentFingerprint ? { contentFingerprint: String(h.contentFingerprint) } : {}),
+        ...(h.provider ? { provider: String(h.provider) } : {}),
       };
+    });
+
+    const mappedLocal = rawLocalHits.map((lh: any, idx: number) => {
+      const rel = String(lh.relPath || "").trim();
+      const lUrl = String(lh.url || "").trim();
+      const lKey = rel || lUrl || String(lh.id || "").trim();
+      const existingHit = (lKey && existingByRel.get(lKey)) || (lUrl && existingByUrl.get(lUrl)) || null;
+      const preferredCite = existingHit?.citeKey || `S${nextS++}`;
+      const pubDate = String(lh.publishedDate || lh.date || "").trim();
+      const lText = [
+        String(lh.quoteSpan || lh.snippet || lh.summary || "").trim(),
+        lh.subject ? `Subject: ${String(lh.subject)}` : "",
+        pubDate ? `Date: ${pubDate}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 2000) || String(lh.title || lKey || "KB Source");
+      return {
+        citeKey: preferredCite,
+        id: String(lh.id || `kb-${sanitizeMcpServerId(fnLabel)}-${idx + 1}-${lKey.slice(0, 48)}`),
+        title: String(lh.title || lh.topicKey || rel || "KB Source").slice(0, 160),
+        category: String(lh.category || "KB · Hybrid"),
+        url: lUrl,
+        relPath: rel,
+        text: lText,
+        ...(pubDate ? { publishedDate: pubDate } : {}),
+        ...(lh.quoteSpan ? { quoteSpan: String(lh.quoteSpan).slice(0, 360) } : {}),
+        provider: "kb_hybrid",
+      };
+    });
+
+    const webByUrl = new Map(mappedWeb.map((item: any) => [item.url, item]));
+    const localByRel = new Map(mappedLocal.map((item: any) => [item.relPath || item.url || item.id, item]));
+    let orderedToMerge: any[] = [...mappedWeb, ...mappedLocal];
+    if (Array.isArray(sc.unifiedHits) && sc.unifiedHits.length > 0 && mappedLocal.length > 0) {
+      const seenMerged = new Set<any>();
+      const unifiedOrder: any[] = [];
+      for (const u of sc.unifiedHits) {
+        const found =
+          u?.sourceKind === "local_kb"
+            ? localByRel.get(String(u.relPath || u.url || u.id || ""))
+            : webByUrl.get(String(u?.url || ""));
+        if (found && !seenMerged.has(found)) {
+          seenMerged.add(found);
+          unifiedOrder.push(found);
+        }
+      }
+      for (const item of orderedToMerge) {
+        if (!seenMerged.has(item)) unifiedOrder.push(item);
+      }
+      orderedToMerge = unifiedOrder;
     }
+
+    const merged = mergeToolSources(existingSources, orderedToMerge);
+    const primaryItem = orderedToMerge[0] || mappedWeb[0] || mappedLocal[0];
+    const firstAssigned =
+      merged.addedSources[0] ||
+      merged.allSources.find(
+        s =>
+          (primaryItem?.url && String(s?.url || "").trim() === primaryItem.url) ||
+          (primaryItem?.relPath && String(s?.relPath || "").trim() === primaryItem.relPath)
+      ) ||
+      null;
+    return {
+      textSummary: combinedText,
+      addedSources: merged.addedSources,
+      citeKey: firstAssigned?.citeKey || primaryItem?.citeKey || "",
+      allSources: merged.allSources,
+    };
   }
 
   const passageUrl = sc ? String(sc.finalUrl || sc.url || "").trim() : "";
@@ -1545,6 +1617,13 @@ export function formatMcpToolResultAsCitation(
         url: passageUrl,
         relPath: "",
         text: String(sc.passageText || combinedText).slice(0, 12000),
+        ...(sc.quoteSpan ? { quoteSpan: String(sc.quoteSpan).slice(0, 360) } : {}),
+        ...(typeof sc.quoteOffset === "number" && Number.isFinite(sc.quoteOffset) ? { quoteOffset: sc.quoteOffset } : {}),
+        ...(typeof sc.quoteLength === "number" && Number.isFinite(sc.quoteLength) ? { quoteLength: sc.quoteLength } : {}),
+        ...(sc.quoteFingerprint ? { quoteFingerprint: String(sc.quoteFingerprint) } : {}),
+        ...(sc.contentFingerprint || sc.fingerprint
+          ? { contentFingerprint: String(sc.contentFingerprint || sc.fingerprint) }
+          : {}),
       },
     ]);
     const assigned =

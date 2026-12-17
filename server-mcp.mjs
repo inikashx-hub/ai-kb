@@ -768,6 +768,7 @@ export function createMcpRegistry({
   const getWebSearchExecutor = () => {
     if (!activeWebSearchExecutor) {
       activeWebSearchExecutor = createRealtimeWebSearchExecutor({
+        rootDir: realRoot,
         workspaceId: cleanWs,
         embedTextsImpl: activeEmbedTextsFn,
       });

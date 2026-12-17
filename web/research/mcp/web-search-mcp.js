@@ -14,7 +14,7 @@ export const WEB_SEARCH_STATUS_RESOURCE_URI = "websearch://status";
 export const REALTIME_WEB_SEARCH_TOOLS = [
     {
         name: "web_search_realtime",
-        description: "Search live web sources with grounded [W#] citations, recency filtering, and adaptive fast or deep modes. Example: {\"query\":\"arXiv MCP 2026\",\"recencyDays\":7}. Read-only; query is required, optional filters default to balanced.",
+        description: "Search live web sources and the local KB with [W#]/[S#] citations across web, hybrid, or local scope. Example: {\"query\":\"arXiv MCP 2026\",\"scope\":\"hybrid\",\"recencyDays\":7}. Read-only; query is required, optional mode defaults to balanced and scope defaults to hybrid when local KB topics match.",
         annotations: { readOnlyHint: true },
         inputSchema: {
             type: "object",
@@ -22,6 +22,11 @@ export const REALTIME_WEB_SEARCH_TOOLS = [
                 query: {
                     type: "string",
                     description: "Focused natural-language search query for live web retrieval.",
+                },
+                scope: {
+                    type: "string",
+                    enum: ["web", "hybrid", "local"],
+                    description: "Search scope: hybrid (fuse local KB + live web; default when local KB topics match), web (live external only), or local (KB only).",
                 },
                 recencyDays: {
                     type: "integer",
@@ -156,6 +161,10 @@ export function normalizeSearchArgs(rawArgs = {}) {
     }
     const rawMode = String(src.mode || "balanced").trim().toLowerCase();
     const mode = rawMode === "fast" || rawMode === "deep" ? rawMode : "balanced";
+    const rawScope = typeof src.scope === "string" ? src.scope.trim().toLowerCase() : "";
+    const scope = rawScope === "web" || rawScope === "hybrid" || rawScope === "local"
+        ? rawScope
+        : undefined;
     let recencyDays = 0;
     if (src.recencyDays !== undefined && src.recencyDays !== null && String(src.recencyDays).trim() !== "") {
         const parsed = Number.parseInt(String(src.recencyDays), 10);
@@ -166,7 +175,13 @@ export function normalizeSearchArgs(rawArgs = {}) {
     const domains = normalizeDomainList(src.domains);
     return {
         ok: true,
-        args: { query, recencyDays, mode, domains },
+        args: {
+            query,
+            recencyDays,
+            mode,
+            domains,
+            ...(scope ? { scope } : {}),
+        },
     };
 }
 export function normalizePassageArgs(rawArgs = {}, { allowLoopbackForTest = false } = {}) {
@@ -908,6 +923,1111 @@ export function planParallelWebSearchQueries({ query = "", mode = "balanced", do
         prefetchTargetCount: mode === "deep" ? 3 : 2,
     };
 }
+const RESIDUAL_DIRECTIVE_VERBS = new Set([
+    "compare", "check", "verify", "explain", "summarize", "list", "find",
+    "tell", "give", "show", "describe", "analyze", "analyse", "versus", "vs",
+]);
+const SEEK_ANCHOR_NOISE_WORDS = new Set([
+    "http", "https", "www", "com", "org", "net", "html", "htm", "php", "pdf",
+    "article", "post", "page", "blog", "home", "read", "more", "click", "here",
+    "copyright", "privacy", "policy", "cookie", "cookies", "terms", "subscribe",
+    "newsletter", "filtered", "directive", "redacted", "injection", "official",
+    "overview", "guide", "introduction", "summary", "latest", "update", "updates",
+    "january", "february", "march", "april", "may", "june", "july", "august",
+    "september", "october", "november", "december", "today", "yesterday",
+    "the", "and", "for", "with", "that", "this", "from", "have", "has", "had",
+    "are", "was", "were", "been", "being", "will", "would", "could", "should",
+    "their", "there", "these", "those", "into", "about", "using", "based", "also",
+]);
+function extractQueryEntities(query = "") {
+    const clean = String(query || "").replace(/\s+/g, " ").trim();
+    if (!clean)
+        return [];
+    const rawMatches = clean.match(/\b(?:[A-Z][A-Za-z0-9._-]{1,30}|[a-z]+-\d+(?:\.\d+)?|v?\d+\.\d+(?:\.\d+)?|\d{4})\b/g) || [];
+    const out = [];
+    const seen = new Set();
+    for (const m of rawMatches) {
+        const low = m.toLowerCase();
+        if (RESIDUAL_DIRECTIVE_VERBS.has(low) || SEEK_ANCHOR_NOISE_WORDS.has(low))
+            continue;
+        if (seen.has(low))
+            continue;
+        seen.add(low);
+        out.push(m);
+    }
+    return out;
+}
+function getCandidateHaystack(item, passageMap) {
+    const hit = item?.hit || item || {};
+    const url = String(hit?.url || item?.it?.url || "").trim();
+    const canon = canonicalizeWebSearchUrl(url) || url;
+    const pref = passageMap ? (passageMap.get(url) || passageMap.get(canon) || null) : null;
+    return [
+        item?.safeTitle || hit?.title || item?.it?.title || "",
+        item?.safeSnippet || hit?.snippet || "",
+        hit?.quoteSpan || "",
+        item?.focusedPassage || "",
+        item?.it?.summary || "",
+        pref?.passageText ? String(pref.passageText).slice(0, 1800) : "",
+    ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+}
+export function analyzeRound1QueryCoverage(query = "", candidatesOrHits = [], prefetchedPassagesByUrl) {
+    const cleanQ = String(query || "").replace(/\s+/g, " ").trim();
+    if (!cleanQ) {
+        return { clauses: [], missingClauses: [], missingEntities: [], clauseCoverage: 1 };
+    }
+    const passageMap = prefetchedPassagesByUrl instanceof Map
+        ? prefetchedPassagesByUrl
+        : prefetchedPassagesByUrl && typeof prefetchedPassagesByUrl === "object"
+            ? new Map(Object.entries(prefetchedPassagesByUrl))
+            : undefined;
+    const decomp = decomposeQueryClausesDetailed(cleanQ, { maxClauses: 4 });
+    const rawClauses = (decomp.clauses || []).filter(c => !/^thought process habit trap/i.test(c));
+    const clauses = rawClauses.length >= 2 ? rawClauses.slice(1) : rawClauses.length ? rawClauses : [cleanQ];
+    const list = Array.isArray(candidatesOrHits) ? candidatesOrHits : [];
+    const cleanItems = list.filter(item => {
+        const tier = item?.authorityTier || item?.hit?.authorityTier;
+        if (tier === "low_trust_seo")
+            return false;
+        const reasons = Array.isArray(item?.webRiskReasons) ? item.webRiskReasons : [];
+        if (reasons.includes("seo_clickbait_signal") ||
+            reasons.includes("seo_domain_pattern") ||
+            reasons.includes("prompt_injection_signal") ||
+            item?.seoSpamFlagged ||
+            item?.injectionFlagged) {
+            return false;
+        }
+        const hitRisk = Number(item?.hit?.riskScore ?? 0);
+        return hitRisk < 0.32;
+    });
+    const pool = (cleanItems.length > 0 ? cleanItems : list).slice(0, 6);
+    const haystacks = pool.map(item => getCandidateHaystack(item, passageMap));
+    const combinedHaystack = haystacks.join(" ");
+    const missingClauses = [];
+    let totalRatio = 0;
+    let countedClauses = 0;
+    for (const clause of clauses) {
+        const rawToks = tokenizeQuery(clause).origTokens;
+        const contentToks = rawToks.filter(t => !RESIDUAL_DIRECTIVE_VERBS.has(t));
+        const toks = contentToks.length > 0 ? contentToks : rawToks;
+        if (!toks.length)
+            continue;
+        countedClauses += 1;
+        let bestRatio = 0;
+        for (const hay of haystacks) {
+            const matched = toks.filter(t => hay.includes(t)).length;
+            const ratio = matched / toks.length;
+            if (ratio > bestRatio)
+                bestRatio = ratio;
+        }
+        totalRatio += bestRatio;
+        if (bestRatio < 0.4) {
+            missingClauses.push(clause);
+        }
+    }
+    const queryEntities = extractQueryEntities(cleanQ);
+    const missingEntities = [];
+    for (const ent of queryEntities) {
+        const low = ent.toLowerCase();
+        if (!combinedHaystack.includes(low)) {
+            missingEntities.push(ent);
+        }
+    }
+    if (!missingEntities.length && haystacks.length > 0) {
+        const qToks = tokenizeQuery(cleanQ).origTokens.filter(t => !RESIDUAL_DIRECTIVE_VERBS.has(t) && t.length >= 4);
+        for (const t of qToks) {
+            if (!combinedHaystack.includes(t)) {
+                missingEntities.push(t);
+                if (missingEntities.length >= 4)
+                    break;
+            }
+        }
+    }
+    return {
+        clauses,
+        missingClauses,
+        missingEntities: missingEntities.slice(0, 5),
+        clauseCoverage: countedClauses > 0 ? Number((totalRatio / countedClauses).toFixed(3)) : 1,
+    };
+}
+/**
+ * Seek (arXiv:2609.28980): extract salient entity/acronym/technical anchor terms
+ * from top clean Round 1 hits to disambiguate and steer residual Round-2 exploration.
+ */
+export function extractSeekAnchorTerms(hitsOrCandidates = [], prefetchedPassagesByUrl, query = "", { maxTerms = 3 } = {}) {
+    const list = Array.isArray(hitsOrCandidates) ? hitsOrCandidates : [];
+    if (!list.length)
+        return [];
+    const passageMap = prefetchedPassagesByUrl instanceof Map
+        ? prefetchedPassagesByUrl
+        : prefetchedPassagesByUrl && typeof prefetchedPassagesByUrl === "object"
+            ? new Map(Object.entries(prefetchedPassagesByUrl))
+            : undefined;
+    const qLow = String(query || "").toLowerCase();
+    const qTokSet = new Set(tokenizeQuery(query).origTokens);
+    const cleanPool = list
+        .filter(item => {
+        const risk = Number(item?.riskScore ?? item?.hit?.riskScore ?? 0);
+        const tier = item?.authorityTier || item?.hit?.authorityTier;
+        return risk < 0.32 && tier !== "low_trust_seo";
+    })
+        .slice(0, 3);
+    const termScores = new Map();
+    cleanPool.forEach((item, rankIdx) => {
+        const hit = item?.hit || item || {};
+        const url = String(hit?.url || item?.it?.url || "").trim();
+        const canon = canonicalizeWebSearchUrl(url) || url;
+        const pref = passageMap ? (passageMap.get(url) || passageMap.get(canon) || null) : null;
+        const rawText = [
+            sanitizeRankerText(item?.safeTitle || hit?.title || "", 180),
+            sanitizeRankerText(hit?.quoteSpan || item?.focusedPassage || hit?.snippet || "", 500),
+            pref?.passageText ? sanitizeRankerText(String(pref.passageText).slice(0, 900), 900) : "",
+        ]
+            .filter(Boolean)
+            .join(" ");
+        const matches = rawText.match(/\b(?:[A-Z][A-Za-z0-9]{1,24}(?:-[A-Za-z0-9]{1,16})+|[A-Z][A-Za-z0-9]{2,24}|[A-Z]{2,8}|[a-z]{3,16}-[a-z0-9]{2,16})\b/g) || [];
+        const seenInDoc = new Set();
+        const rankWeight = Math.max(0.5, 1.4 - rankIdx * 0.35);
+        for (const rawTok of matches) {
+            const low = rawTok.toLowerCase();
+            if (low.length < 3 || low.length > 28)
+                continue;
+            if (SEEK_ANCHOR_NOISE_WORDS.has(low) || RESIDUAL_DIRECTIVE_VERBS.has(low))
+                continue;
+            if (qTokSet.has(low) || qLow.includes(low))
+                continue;
+            if (/^\d+$/.test(low))
+                continue;
+            if (seenInDoc.has(low))
+                continue;
+            seenInDoc.add(low);
+            let bonus = 1.0;
+            if (/^[A-Z]{2,8}/.test(rawTok))
+                bonus += 1.2;
+            else if (/^[A-Z][a-z]+[A-Z]/.test(rawTok))
+                bonus += 1.3;
+            else if (rawTok.includes("-") || /\d/.test(rawTok))
+                bonus += 0.9;
+            if (hit?.prefetched || item?.prefetched)
+                bonus += 0.4;
+            const prev = termScores.get(low);
+            if (prev) {
+                prev.score += bonus * rankWeight;
+            }
+            else {
+                termScores.set(low, { term: rawTok, score: bonus * rankWeight });
+            }
+        }
+    });
+    return Array.from(termScores.values())
+        .sort((a, b) => b.score - a.score || a.term.localeCompare(b.term))
+        .slice(0, Math.max(1, Math.min(6, maxTerms)))
+        .map(t => t.term);
+}
+/**
+ * Strip site:/-site: search operators when dispatching to public JSON/Atom APIs
+ * (arXiv, Wikipedia, OpenAlex) that treat operators as literal words.
+ */
+export function stripSearchOperatorsForPublicApis(query = "") {
+    return String(query || "")
+        .replace(/(?:^|\s)-?site:[^\s]+/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+/**
+ * Step 3 — Zero-Training PromptPRF (arXiv:2503.14887) Deterministic Feature Extractor.
+ * Extracts entities, dates, numeric facts, and section headings from cached pages
+ * with zero extra LLM calls so follow-up queries can reuse salient anchors.
+ */
+const PRF_STOP_WORDS = new Set([
+    "this", "that", "these", "those", "when", "where", "which", "while", "what", "who",
+    "note", "notes", "click", "read", "more", "here", "intro", "introduction", "conclusion",
+    "section", "table", "figure", "fig", "chapter", "pricing", "benchmarks", "details",
+    "official", "documentation", "docs", "release", "update", "updates", "http", "https",
+]);
+export function extractPromptPrfFeatures(text = "", { url = "", canonicalUrl = "", title = "", publishedDate = "", } = {}) {
+    const raw = String(text || "").replace(/\r\n/g, "\n").trim();
+    const safeTitle = sanitizeWebEvidenceField(title, { maxChars: 160, fieldName: "prf_title" }).cleanText;
+    const safeText = sanitizeWebEvidenceField(raw.slice(0, 8000), {
+        maxChars: 8000,
+        fieldName: "prf_body",
+        preserveNewlines: true,
+    }).cleanText;
+    // 1. Markdown section headings (excluding boilerplate nav headings)
+    const headings = [];
+    const headingSeen = new Set();
+    for (const ln of safeText.split("\n")) {
+        const t = ln.trim();
+        const hm = t.match(/^#{1,4}\s+(.+)$/);
+        if (!hm)
+            continue;
+        if (WEB_BOILERPLATE_HEADING_RE.test(t))
+            continue;
+        const cleanH = sanitizeRankerText(hm[1], 72);
+        const key = cleanH.toLowerCase();
+        if (!cleanH || headingSeen.has(key))
+            continue;
+        headingSeen.add(key);
+        headings.push(cleanH);
+        if (headings.length >= 6)
+            break;
+    }
+    // 2. Dates & temporal anchors (prioritize YYYY-MM-DD / Month YYYY over bare years)
+    const dateSource = [publishedDate, safeTitle, safeText.slice(0, 5000)].filter(Boolean).join(" | ");
+    const dateMatches = [];
+    const dateSeen = new Set();
+    const pushDate = (rawD, prio) => {
+        const cleanD = String(rawD || "").replace(/\s+/g, " ").trim();
+        const key = cleanD.toLowerCase();
+        if (!cleanD || dateSeen.has(key))
+            return;
+        dateSeen.add(key);
+        dateMatches.push({ val: cleanD, prio });
+    };
+    for (const m of dateSource.matchAll(/\b(20\d{2}-\d{2}(?:-\d{2})?)\b/g)) {
+        pushDate(m[1], 3);
+    }
+    for (const m of dateSource.matchAll(/\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(?:\d{1,2},?\s+)?20\d{2}\b|\bQ[1-4]\s+20\d{2}\b/gi)) {
+        pushDate(m[0], 2);
+    }
+    for (const m of dateSource.matchAll(/\b(20\d{2})\b/g)) {
+        if (!Array.from(dateSeen).some(existing => existing.includes(m[1]))) {
+            pushDate(m[1], 1);
+        }
+    }
+    const dates = dateMatches
+        .sort((a, b) => b.prio - a.prio)
+        .slice(0, 6)
+        .map(d => d.val);
+    // 3. Quantitative numeric facts / metrics / semantic versions
+    const numericFacts = [];
+    const factSeen = new Set();
+    const factSource = [safeTitle, safeText.slice(0, 6000)].filter(Boolean).join(". ");
+    const factRe = /(?:(?:[$€£₹])\s*\d+(?:[.,]\d+)?(?:\s*(?:billion|million|thousand|bn|mn|cr|crore|lakh|lakhs|k|m|b)\b)?|\b\d+(?:\.\d+)?\s*(?:%|(?:ms|sec|seconds?|gb|mb|tb|kb|tokens\/s|tok\/s|req\/s|rps|iops|watts?|w|x)\b)|\bv\d+\.\d+(?:\.\d+)?\b)/gi;
+    for (const m of factSource.matchAll(factRe)) {
+        const val = sanitizeRankerText(m[0].replace(/\s+/g, " ").trim(), 32);
+        const key = val.toLowerCase();
+        if (!val || factSeen.has(key))
+            continue;
+        factSeen.add(key);
+        numericFacts.push(val);
+        if (numericFacts.length >= 6)
+            break;
+    }
+    // 4. Salient entities / acronyms / hyphenated identifiers (scored across title, headings, body)
+    const entityScores = new Map();
+    const scoreEntities = (chunk, weight) => {
+        const cleanChunk = sanitizeRankerText(chunk, 3000);
+        const toks = cleanChunk.match(/\b(?:[A-Z][A-Za-z0-9]{1,24}(?:-[A-Za-z0-9]{1,16})+|[A-Z][A-Za-z0-9]{2,24}|[A-Z]{2,8}|[a-z]{3,16}-[a-z0-9]{2,16})\b/g) || [];
+        for (const rawTok of toks) {
+            const low = rawTok.toLowerCase();
+            if (low.length < 2 || low.length > 28)
+                continue;
+            if (PRF_STOP_WORDS.has(low) || SEEK_ANCHOR_NOISE_WORDS.has(low) || RESIDUAL_DIRECTIVE_VERBS.has(low))
+                continue;
+            if (/^\d+$/.test(low))
+                continue;
+            let bonus = 1.0;
+            if (/^[A-Z]{2,8}$/.test(rawTok))
+                bonus += 1.8;
+            else if (/^[A-Z][a-z]+[A-Z]/.test(rawTok) || rawTok.includes("-"))
+                bonus += 2.2;
+            const prev = entityScores.get(low);
+            if (prev)
+                prev.score += bonus * weight;
+            else
+                entityScores.set(low, { term: rawTok, score: bonus * weight });
+        }
+    };
+    if (safeTitle)
+        scoreEntities(safeTitle, 1.8);
+    if (headings.length)
+        scoreEntities(headings.join(" "), 1.3);
+    if (safeText) {
+        const bodyOnly = safeText
+            .split("\n")
+            .filter(ln => !/^#{1,6}\s/.test(ln.trim()))
+            .join("\n")
+            .slice(0, 4500);
+        if (bodyOnly)
+            scoreEntities(bodyOnly, 1.0);
+    }
+    const entities = Array.from(entityScores.values())
+        .sort((a, b) => b.score - a.score || a.term.localeCompare(b.term))
+        .slice(0, 8)
+        .map(e => e.term);
+    const headerParts = [
+        entities.length ? `Entities: ${entities.slice(0, 5).join(", ")}` : "",
+        dates.length ? `Dates: ${dates.slice(0, 3).join(", ")}` : "",
+        numericFacts.length ? `Facts: ${numericFacts.slice(0, 4).join(", ")}` : "",
+        headings.length ? `Headings: ${headings.slice(0, 3).join(" / ")}` : "",
+    ].filter(Boolean);
+    return {
+        url: String(url || "").trim(),
+        ...(canonicalUrl ? { canonicalUrl } : {}),
+        ...(safeTitle ? { title: safeTitle } : {}),
+        entities,
+        dates,
+        numericFacts,
+        headings,
+        headerLine: headerParts.length ? `PromptPRF: ${headerParts.join(" | ")}` : "",
+    };
+}
+/**
+ * Reuse cached PromptPRF features from `passageCache` for follow-up queries without LLM overhead.
+ */
+export function collectPromptPrfFeatureContext(cachedPassages = [], query = "", { maxEntries = 3, maxAnchorTerms = 5 } = {}) {
+    const list = Array.isArray(cachedPassages) ? cachedPassages : [];
+    const qClean = String(query || "").trim();
+    const qLow = qClean.toLowerCase();
+    const qToks = tokenizeQuery(qClean).origTokens.filter(t => !RESIDUAL_DIRECTIVE_VERBS.has(t));
+    if (!list.length || !qToks.length) {
+        return { matchedCount: 0, matchedUrls: [], anchorTerms: [], headerLines: [] };
+    }
+    const qTokSet = new Set(qToks);
+    const scored = [];
+    for (const entry of list) {
+        const u = String(entry?.finalUrl || entry?.url || "").trim();
+        if (!u)
+            continue;
+        const prf = entry?.prfFeatures ||
+            (entry?.fullMarkdown
+                ? extractPromptPrfFeatures(entry.fullMarkdown, {
+                    url: u,
+                    title: entry.title || "",
+                })
+                : null);
+        if (!prf || (!prf.entities.length && !prf.numericFacts.length && !prf.headings.length))
+            continue;
+        const hay = [
+            entry?.title || "",
+            ...prf.entities,
+            ...prf.headings,
+            ...prf.numericFacts,
+            ...prf.dates,
+            String(entry?.fullMarkdown || "").slice(0, 1200),
+        ]
+            .join(" ")
+            .toLowerCase();
+        const matched = qToks.filter(t => hay.includes(t)).length;
+        const ratio = matched / qToks.length;
+        if (matched >= 2 || (qToks.length === 1 && matched === 1) || ratio >= 0.45) {
+            scored.push({ url: u, prf, score: matched + ratio * 2 });
+        }
+    }
+    scored.sort((a, b) => b.score - a.score);
+    const top = scored.slice(0, Math.max(1, maxEntries));
+    const anchorTerms = [];
+    const seenAnchors = new Set();
+    for (const item of top) {
+        const pool = [...item.prf.entities, ...item.prf.numericFacts, ...item.prf.headings];
+        for (const term of pool) {
+            const cleanT = sanitizeRankerText(term, 36).trim();
+            const low = cleanT.toLowerCase();
+            if (!cleanT || cleanT.length < 2)
+                continue;
+            if (qLow.includes(low) || qTokSet.has(low) || seenAnchors.has(low))
+                continue;
+            if (PRF_STOP_WORDS.has(low) || SEEK_ANCHOR_NOISE_WORDS.has(low))
+                continue;
+            seenAnchors.add(low);
+            anchorTerms.push(cleanT);
+            if (anchorTerms.length >= maxAnchorTerms)
+                break;
+        }
+        if (anchorTerms.length >= maxAnchorTerms)
+            break;
+    }
+    return {
+        matchedCount: top.length,
+        matchedUrls: top.map(t => t.url),
+        anchorTerms,
+        headerLines: top.map(t => t.prf.headerLine).filter(Boolean),
+    };
+}
+/**
+ * Step 3 — LiR³AG (arXiv:2512.18329) Structured Evidence-Chain Tuple Builder.
+ * Emits compact `[W#] Date | Entity/Metric | Verbatim Claim Span` tuples instead of verbose raw blobs.
+ */
+export function buildLiragEvidenceTuple(hit, { passagePrf = null, passageText = "", query = "", } = {}) {
+    const safeTitle = sanitizeWebEvidenceField(hit?.title || "", { maxChars: 160, fieldName: "lirag_title" }).cleanText;
+    const rawSpan = hit?.quoteSpan ||
+        extractBestQuoteSpan(passageText || hit?.snippet || safeTitle || "", query || safeTitle, 240) ||
+        hit?.snippet ||
+        safeTitle ||
+        "";
+    const claimSpan = sanitizeWebEvidenceField(rawSpan, { maxChars: 240, fieldName: "lirag_claim" }).cleanText;
+    const explicitDate = String(hit?.publishedDate || hit?.publishedAt || "").trim();
+    const prf = passagePrf && (passagePrf.entities?.length || passagePrf.numericFacts?.length || passagePrf.dates?.length)
+        ? passagePrf
+        : extractPromptPrfFeatures([safeTitle, claimSpan, hit?.snippet || ""].filter(Boolean).join(". "), {
+            url: hit?.url || "",
+            title: safeTitle,
+            publishedDate: explicitDate,
+        });
+    const date = explicitDate || (Array.isArray(prf.dates) && prf.dates[0]) || "n.d.";
+    const ent = (Array.isArray(prf.entities) && prf.entities[0]) ||
+        extractDomainFromUrl(hit?.url || "") ||
+        "Source";
+    const metric = (Array.isArray(prf.numericFacts) && prf.numericFacts[0]) ||
+        (Array.isArray(prf.entities) && prf.entities.length > 1 ? prf.entities[1] : "");
+    const entityMetricRaw = metric && metric.toLowerCase() !== ent.toLowerCase() ? `${ent} / ${metric}` : ent;
+    const entityMetric = sanitizeRankerText(entityMetricRaw, 48);
+    return {
+        citeKey: hit?.citeKey || "W1",
+        date: sanitizeRankerText(date, 24),
+        entityMetric: entityMetric || extractDomainFromUrl(hit?.url || "") || "Web",
+        claimSpan,
+        title: safeTitle || hit?.domain || hit?.url || "Web Source",
+        url: String(hit?.url || "").trim(),
+        ...(hit?.canonicalUrl ? { canonicalUrl: hit.canonicalUrl } : {}),
+        ...(hit?.prefetched !== undefined ? { prefetched: Boolean(hit.prefetched) } : {}),
+        ...(hit?.authorityTier ? { authorityTier: hit.authorityTier } : {}),
+    };
+}
+/**
+ * Step 1 — P-PRF (arXiv:2510.08935) + Hybrid RAG with KG Expansion + RRF (arXiv:2609.01617).
+ * Pulls matching entity/acronym/topic keywords from `_ai_bundles/idx/catalog.json` and `entity_bridge`
+ * before firing external search so short/underspecified queries are disambiguated and relevant
+ * local topics auto-trigger unified `"hybrid"` search.
+ */
+const KB_CATALOG_GENERIC_TOKENS = new Set([
+    "text", "list", "item", "div", "return", "const", "let", "function", "def", "str", "len", "dict",
+    "join", "strip", "name", "title", "path", "true", "false", "else", "not", "use", "less", "take",
+    "many", "any", "few", "little", "core", "context", "query", "test", "fallback", "live", "today",
+    "price", "paper", "release", "notes", "runtime", "latest", "recent", "update", "updates", "compare",
+    "versus", "search", "guide", "overview", "introduction", "example", "details", "system", "data",
+    "code", "mode", "fast", "deep", "balanced", "s1", "t1", "p1", "needs", "drill", "speed", "check",
+]);
+function isGenericKbToken(tok = "") {
+    const low = String(tok || "").toLowerCase().trim();
+    if (!low || low.length < 2)
+        return true;
+    if (/^\d+$/.test(low))
+        return true;
+    if (KB_CATALOG_GENERIC_TOKENS.has(low) || PRF_STOP_WORDS.has(low) || SEEK_ANCHOR_NOISE_WORDS.has(low)) {
+        return true;
+    }
+    return false;
+}
+export function extractKbCatalogPrfAnchors({ query = "", catalog = null, maxAnchorTerms = 4, } = {}) {
+    const cleanQuery = String(query || "").replace(/\s+/g, " ").trim();
+    if (!cleanQuery || !catalog || typeof catalog !== "object") {
+        return {
+            matchedTopics: [],
+            anchorTerms: [],
+            expandedQuery: cleanQuery,
+            isShortOrUnderspecified: false,
+            hasRelevantLocalTopics: false,
+            relevanceScore: 0,
+        };
+    }
+    const rawWords = cleanQuery
+        .split(/[^A-Za-z0-9._-]+/)
+        .map(w => w.trim())
+        .filter(w => w.length >= 2);
+    const rawAcronyms = new Set(rawWords.filter(w => /^[A-Z]{2,8}$/.test(w) || /^[A-Z][a-z]+[A-Z]/.test(w) || /^[A-Z0-9]+-[A-Za-z0-9]+$/.test(w)).map(w => w.toLowerCase()));
+    const origToks = tokenizeQuery(cleanQuery).origTokens;
+    const substantiveToks = Array.from(new Set([
+        ...origToks.filter(t => !isGenericKbToken(t)),
+        ...rawWords.map(w => w.toLowerCase()).filter(t => t.length >= 2 && !isGenericKbToken(t)),
+    ]));
+    const isShortOrUnderspecified = substantiveToks.length <= 3 || cleanQuery.length <= 36;
+    const qLow = cleanQuery.toLowerCase();
+    const topics = Array.isArray(catalog.topics) ? catalog.topics : [];
+    const generalShards = Array.isArray(catalog.general_shards) ? catalog.general_shards : [];
+    const entityBridge = catalog.entity_bridge && typeof catalog.entity_bridge === "object" ? catalog.entity_bridge : null;
+    const ebEntries = entityBridge?.entries && typeof entityBridge.entries === "object" ? entityBridge.entries : {};
+    const ebShards = Array.isArray(entityBridge?.shards) ? entityBridge.shards : [];
+    const matchedTopics = [];
+    const shardKeySet = new Set();
+    const anchorScores = new Map();
+    const addCandidateAnchor = (rawTerm, weight) => {
+        const clean = sanitizeRankerText(rawTerm, 40).trim();
+        const low = clean.toLowerCase();
+        if (!clean || isGenericKbToken(low))
+            return;
+        if (substantiveToks.includes(low) || qLow.includes(low))
+            return;
+        if (RESIDUAL_DIRECTIVE_VERBS.has(low))
+            return;
+        let bonus = weight;
+        if (/^[A-Z]{2,10}$/.test(clean))
+            bonus += 1.6;
+        else if (/[A-Z][a-z]+[A-Z]/.test(clean) || clean.includes("-"))
+            bonus += 1.2;
+        const prev = anchorScores.get(low);
+        if (prev)
+            prev.score += bonus;
+        else
+            anchorScores.set(low, { term: clean, score: bonus });
+    };
+    // Reverse index from shard code ("t:..." / "g:...") -> keywords from entity_bridge entries
+    const termsByShardCode = new Map();
+    const matchedBridgeShardScores = new Map();
+    for (const tok of substantiveToks) {
+        const indices = ebEntries[tok];
+        if (!Array.isArray(indices) || !indices.length)
+            continue;
+        const specificity = 1 / Math.max(1, indices.length);
+        const isSpecificEnough = rawAcronyms.has(tok) || indices.length <= 2 || tok.length >= 5;
+        if (!isSpecificEnough)
+            continue;
+        for (const idx of indices) {
+            const code = ebShards[idx];
+            if (!code || code === "g:misc")
+                continue;
+            const boost = code.startsWith("t:") ? 2.6 * specificity + 1.0 : 1.5 * specificity + 0.4;
+            matchedBridgeShardScores.set(code, (matchedBridgeShardScores.get(code) || 0) + boost);
+        }
+    }
+    // Only scan entity_bridge entries to extract co-occurring anchor keywords for already-matched shards
+    const candidateEbTermsLimit = 4500;
+    let scannedEb = 0;
+    if (matchedBridgeShardScores.size > 0 || topics.length > 0) {
+        for (const [entryTerm, idxList] of Object.entries(ebEntries)) {
+            scannedEb += 1;
+            if (scannedEb > candidateEbTermsLimit)
+                break;
+            if (!Array.isArray(idxList) || idxList.length === 0)
+                continue;
+            if (isGenericKbToken(entryTerm) || entryTerm.length < 3)
+                continue;
+            for (const idx of idxList) {
+                const code = ebShards[idx];
+                if (!code || code === "g:misc")
+                    continue;
+                let arr = termsByShardCode.get(code);
+                if (!arr) {
+                    arr = [];
+                    termsByShardCode.set(code, arr);
+                }
+                if (arr.length < 32) {
+                    arr.push({ term: entryTerm, shardCount: idxList.length });
+                }
+            }
+        }
+    }
+    // 1. Score explicit KB topics (strongest signal of relevant local topics)
+    for (const t of topics) {
+        if (!t || typeof t !== "object")
+            continue;
+        const topicKey = String(t.topic_key || t.key || "").trim();
+        const title = String(t.title || topicKey || "").trim();
+        const subject = String(t.subject_label || t.subject || "").trim();
+        const slug = String(t.topic_slug || "").trim();
+        const kwList = Array.isArray(t.keywords) ? t.keywords.map((k) => String(k || "").trim()).filter(Boolean) : [];
+        const headerToks = new Set(`${topicKey} ${title} ${subject} ${slug}`
+            .toLowerCase()
+            .split(/[^a-z0-9._-]+/)
+            .filter(x => x.length >= 2 && !isGenericKbToken(x)));
+        const kwSet = new Set(kwList.map(k => k.toLowerCase()).filter(k => !isGenericKbToken(k)));
+        let score = 0;
+        let kwMatches = 0;
+        let headerMatches = 0;
+        for (const tok of substantiveToks) {
+            if (headerToks.has(tok)) {
+                headerMatches += 1;
+                score += 3.2;
+            }
+            else if (kwSet.has(tok)) {
+                kwMatches += 1;
+                score += 1.9;
+            }
+        }
+        const bridgeBoost = topicKey ? matchedBridgeShardScores.get(`t:${topicKey}`) || 0 : 0;
+        score += bridgeBoost;
+        if (headerMatches >= 1 || kwMatches >= 2 || bridgeBoost >= 2.2) {
+            const code = topicKey ? `t:${topicKey}` : "";
+            if (code)
+                shardKeySet.add(code);
+            matchedTopics.push({
+                key: topicKey || title,
+                title,
+                subject,
+                kind: "topic",
+                score: Number(score.toFixed(3)),
+            });
+            if (subject)
+                addCandidateAnchor(subject, 2.2);
+            for (const ht of `${title} ${slug}`.split(/[^A-Za-z0-9-]+/)) {
+                if (ht.length >= 3)
+                    addCandidateAnchor(ht, 2.0);
+            }
+            for (const kw of kwList.slice(0, 14)) {
+                addCandidateAnchor(kw, 1.5);
+            }
+            const bridgePeers = code ? termsByShardCode.get(code) || [] : [];
+            for (const bp of bridgePeers) {
+                if (bp.shardCount <= 2)
+                    addCandidateAnchor(bp.term, 1.8);
+            }
+        }
+    }
+    // 2. Score domain general_shards (require >=2 substantive keyword matches or strong acronym/subject match; exclude misc unless strong)
+    for (const s of generalShards) {
+        if (!s || typeof s !== "object")
+            continue;
+        const shardId = String(s.shard_id || s.shard_key || "").trim();
+        if (!shardId)
+            continue;
+        const isMisc = shardId === "misc" || String(s.shard_key || "").endsWith("::misc");
+        const title = String(s.title || shardId).trim();
+        const subjects = Array.isArray(s.subjects) ? s.subjects.map((x) => String(x || "").trim()).filter(Boolean) : [];
+        const kwList = Array.isArray(s.keywords) ? s.keywords.map((k) => String(k || "").trim()).filter(Boolean) : [];
+        const kwSet = new Set(kwList.map(k => k.toLowerCase()).filter(k => !isGenericKbToken(k)));
+        const subjToks = new Set(`${title} ${subjects.join(" ")}`
+            .toLowerCase()
+            .split(/[^a-z0-9._-]+/)
+            .filter(x => x.length >= 3 && !isGenericKbToken(x)));
+        let kwMatches = 0;
+        let acronymMatch = 0;
+        let subjMatches = 0;
+        for (const tok of substantiveToks) {
+            if (kwSet.has(tok)) {
+                kwMatches += 1;
+                if (rawAcronyms.has(tok) && tok.length >= 3)
+                    acronymMatch += 1;
+            }
+            if (subjToks.has(tok)) {
+                subjMatches += 1;
+            }
+        }
+        const bridgeScore = matchedBridgeShardScores.get(`g:${shardId}`) || 0;
+        const qualifies = isMisc
+            ? kwMatches >= 3
+            : kwMatches >= 2 || (kwMatches >= 1 && (subjMatches >= 1 || (acronymMatch >= 1 && isShortOrUnderspecified)));
+        if (!qualifies)
+            continue;
+        const score = kwMatches * 2.0 + subjMatches * 1.8 + acronymMatch * 1.5 + bridgeScore;
+        shardKeySet.add(`g:${shardId}`);
+        matchedTopics.push({
+            key: String(s.shard_key || shardId),
+            title,
+            subject: subjects[0] || shardId,
+            kind: "general_shard",
+            score: Number(score.toFixed(3)),
+        });
+        for (const subj of subjects) {
+            for (const st of subj.split(/[^A-Za-z0-9-]+/)) {
+                if (st.length >= 3)
+                    addCandidateAnchor(st, 1.4);
+            }
+        }
+        for (const kw of kwList.slice(0, 14)) {
+            addCandidateAnchor(kw, 1.35);
+        }
+        const bridgePeers = termsByShardCode.get(`g:${shardId}`) || [];
+        for (const bp of bridgePeers) {
+            if (bp.shardCount <= 2)
+                addCandidateAnchor(bp.term, 1.5);
+        }
+    }
+    // 3. Entity-bridge direct disambiguation when bridge matched specific non-misc shards strongly
+    if (!matchedTopics.length) {
+        for (const [code, bScore] of matchedBridgeShardScores.entries()) {
+            if (bScore < 2.2)
+                continue;
+            const peers = termsByShardCode.get(code) || [];
+            matchedTopics.push({
+                key: code,
+                title: code.replace(/^[tg]:/, ""),
+                subject: code.startsWith("t:") ? code.slice(2).split("/")[1] || "topic" : code.slice(2),
+                kind: "entity_bridge",
+                score: Number(bScore.toFixed(3)),
+            });
+            for (const bp of peers.slice(0, 8)) {
+                addCandidateAnchor(bp.term, 1.4);
+            }
+        }
+    }
+    matchedTopics.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+    const topAnchorTerms = Array.from(anchorScores.values())
+        .sort((a, b) => b.score - a.score || a.term.localeCompare(b.term))
+        .slice(0, Math.max(1, Math.min(8, Number(maxAnchorTerms) || 4)))
+        .map(a => a.term);
+    const relevanceScore = Number(matchedTopics.slice(0, 3).reduce((acc, m) => acc + m.score, 0).toFixed(3));
+    const hasRelevantLocalTopics = matchedTopics.some(m => m.score >= 2.2);
+    const anchorTail = topAnchorTerms.slice(0, 3).join(" ");
+    const expandedQuery = anchorTail && (isShortOrUnderspecified || hasRelevantLocalTopics)
+        ? `${cleanQuery} ${anchorTail}`.replace(/\s+/g, " ").trim().slice(0, 600)
+        : cleanQuery;
+    return {
+        matchedTopics: matchedTopics.slice(0, 6),
+        anchorTerms: topAnchorTerms,
+        expandedQuery,
+        isShortOrUnderspecified,
+        hasRelevantLocalTopics,
+        relevanceScore,
+    };
+}
+export function resolveWebSearchScope({ requestedScope, catalogMatch, enableKbHybrid = true, } = {}) {
+    if (requestedScope === "web" || requestedScope === "hybrid" || requestedScope === "local") {
+        return {
+            scope: requestedScope,
+            requestedScope,
+            autoSelected: false,
+            reason: `explicit_${requestedScope}_scope`,
+        };
+    }
+    if (enableKbHybrid && catalogMatch?.hasRelevantLocalTopics) {
+        return {
+            scope: "hybrid",
+            autoSelected: true,
+            reason: "relevant_local_kb_topics_matched",
+        };
+    }
+    return {
+        scope: "web",
+        autoSelected: true,
+        reason: enableKbHybrid ? "no_relevant_local_kb_topics" : "kb_hybrid_disabled",
+    };
+}
+export function normalizeKbHybridSearchHits(rawKbResult = {}, { limit = 8 } = {}) {
+    const payload = rawKbResult?.toolResult && typeof rawKbResult.toolResult === "object" ? rawKbResult.toolResult : rawKbResult;
+    const rows = Array.isArray(payload?.results) ? payload.results : Array.isArray(rawKbResult) ? rawKbResult : [];
+    const cap = Math.max(1, Math.min(16, Number(limit) || 8));
+    const out = [];
+    const seen = new Set();
+    for (const r of rows) {
+        if (!r || typeof r !== "object")
+            continue;
+        const relPath = String(r.relPath || r.rel_path || "").trim();
+        const url = String(r.url || "").trim();
+        const docId = String(r.docId || r.doc_id || r.id || "").trim();
+        const dedupeKey = relPath || url || docId || String(r.title || "");
+        if (!dedupeKey || seen.has(dedupeKey))
+            continue;
+        seen.add(dedupeKey);
+        const idx = out.length + 1;
+        const pubDate = String(r.date || r.publishedDate || "").trim();
+        const summaryText = sanitizeWebEvidenceField(String(r.summary || r.snippet || ""), {
+            maxChars: 320,
+            fieldName: "kb_snippet",
+        }).cleanText;
+        const quoteSpan = sanitizeWebEvidenceField(String(r.quoteSpan || r.summary || r.snippet || ""), {
+            maxChars: 300,
+            fieldName: "kb_quote",
+        }).cleanText;
+        out.push({
+            id: docId || `kb-${idx}`,
+            ...(docId ? { docId } : {}),
+            index: idx,
+            citeKey: `S${idx}`,
+            sourceKind: "local_kb",
+            title: sanitizeRankerText(String(r.title || r.topicKey || relPath || `KB Source ${idx}`), 180) || `KB Source ${idx}`,
+            url,
+            relPath,
+            ...(r.subject ? { subject: sanitizeRankerText(String(r.subject), 64) } : {}),
+            ...(r.topicKey || r.topic_key ? { topicKey: String(r.topicKey || r.topic_key).trim() } : {}),
+            category: sanitizeRankerText(String(r.category || "KB · Hybrid"), 64) || "KB · Hybrid",
+            ...(pubDate ? { date: pubDate, publishedDate: pubDate } : {}),
+            snippet: summaryText,
+            ...(quoteSpan ? { quoteSpan } : {}),
+            provider: "kb_hybrid",
+            ...(Number.isFinite(Number(r.score)) ? { score: Number(r.score) } : {}),
+            ...(Number.isFinite(Number(r.chamfer)) ? { chamfer: Number(r.chamfer) } : {}),
+            ...(Number.isFinite(Number(r.rrfScore)) ? { rrfScore: Number(r.rrfScore) } : {}),
+            ...(typeof r.viaGraph === "boolean" ? { viaGraph: r.viaGraph } : {}),
+            ...(typeof r.viaBridge === "boolean" ? { viaBridge: r.viaBridge } : {}),
+            ...(Array.isArray(r.hooks) ? { hooks: r.hooks.slice(0, 4).map((x) => String(x || "")) } : {}),
+            ...(Array.isArray(r.matchedQuestions)
+                ? { matchedQuestions: r.matchedQuestions.slice(0, 3).map((x) => String(x || "")) }
+                : {}),
+        });
+        if (out.length >= cap)
+            break;
+    }
+    return out;
+}
+/**
+ * Single-pass Reciprocal Rank Fusion (RRF) combining local `[S#]` KB hits and live `[W#]` web hits.
+ */
+export function fuseLocalAndWebHitsRrf({ webHits = [], localHits = [], query = "", k = 60, limit = 14, } = {}) {
+    const cleanWeb = assignWebCiteKeys(Array.isArray(webHits) ? webHits : []);
+    const webByUrl = new Map((Array.isArray(webHits) ? webHits : []).map(w => [w.url, w]));
+    for (const w of cleanWeb) {
+        const orig = webByUrl.get(w.url);
+        if (orig) {
+            if (orig.quoteSpan)
+                w.quoteSpan = orig.quoteSpan;
+            if (orig.rrfScore !== undefined)
+                w.rrfScore = orig.rrfScore;
+            if (orig.authorityTier)
+                w.authorityTier = orig.authorityTier;
+            if (orig.authorityScore !== undefined)
+                w.authorityScore = orig.authorityScore;
+            if (orig.prefetched !== undefined)
+                w.prefetched = orig.prefetched;
+            if (typeof orig.llmVerified === "boolean")
+                w.llmVerified = orig.llmVerified;
+            if (orig.publishedDate)
+                w.publishedDate = orig.publishedDate;
+            if (orig.publishedAt && !w.publishedDate)
+                w.publishedDate = orig.publishedAt;
+        }
+    }
+    const cleanLocal = (Array.isArray(localHits) ? localHits : []).map((lh, idx) => ({
+        ...lh,
+        index: idx + 1,
+        citeKey: /^S\d+$/i.test(String(lh?.citeKey || "")) ? String(lh.citeKey) : `S${idx + 1}`,
+        sourceKind: "local_kb",
+        provider: "kb_hybrid",
+        url: String(lh?.url || ""),
+        relPath: String(lh?.relPath || ""),
+    }));
+    const cleanK = Math.max(1, Number(k) || 60);
+    const qToks = tokenizeQuery(String(query || "")).origTokens.filter(t => !RESIDUAL_DIRECTIVE_VERBS.has(t));
+    const combined = [];
+    cleanWeb.forEach((w, idx) => {
+        const webRank = idx + 1;
+        const baseRrf = 1 / (cleanK + webRank);
+        const internalNorm = Math.max(0, Math.min(0.004, Number(w.rrfScore || w.score || 0) * 0.004));
+        const hay = `${w.title} ${w.quoteSpan || w.snippet}`.toLowerCase();
+        const overlap = qToks.length ? qToks.filter(t => hay.includes(t)).length / qToks.length : 0;
+        const unifiedRrfScore = Number((baseRrf + internalNorm + overlap * 0.002).toFixed(6));
+        combined.push({
+            citeKey: w.citeKey,
+            sourceKind: "web",
+            rank: 0,
+            unifiedRrfScore,
+            webRank,
+            title: w.title,
+            url: w.url,
+            canonicalUrl: w.canonicalUrl || canonicalizeWebSearchUrl(w.url) || w.url,
+            domain: w.domain,
+            ...(w.publishedDate || w.publishedAt ? { publishedDate: w.publishedDate || w.publishedAt } : {}),
+            snippet: w.snippet,
+            ...(w.quoteSpan ? { quoteSpan: w.quoteSpan } : {}),
+            provider: w.provider,
+            ...(w.score !== undefined ? { score: w.score } : {}),
+            ...(w.authorityTier ? { authorityTier: w.authorityTier } : {}),
+            ...(w.prefetched !== undefined ? { prefetched: w.prefetched } : {}),
+            ...(typeof w.llmVerified === "boolean" ? { llmVerified: w.llmVerified } : {}),
+            _lexOverlap: overlap,
+        });
+    });
+    cleanLocal.forEach((lh, idx) => {
+        const localRank = idx + 1;
+        const baseRrf = 1 / (cleanK + localRank);
+        const internalNorm = Math.max(0, Math.min(0.004, Number(lh.score || lh.rrfScore || 0) * 0.004));
+        const hay = `${lh.title} ${lh.subject || ""} ${lh.topicKey || ""} ${lh.snippet}`.toLowerCase();
+        const overlap = qToks.length ? qToks.filter(t => hay.includes(t)).length / qToks.length : 0;
+        const bridgeBonus = lh.viaGraph || lh.viaBridge ? 0.0008 : 0;
+        const unifiedRrfScore = Number((baseRrf + internalNorm + overlap * 0.002 + bridgeBonus).toFixed(6));
+        combined.push({
+            citeKey: lh.citeKey,
+            sourceKind: "local_kb",
+            rank: 0,
+            unifiedRrfScore,
+            localRank,
+            title: lh.title,
+            url: lh.url,
+            relPath: lh.relPath,
+            ...(lh.subject ? { subject: lh.subject } : {}),
+            ...(lh.topicKey ? { topicKey: lh.topicKey } : {}),
+            category: lh.category || "KB · Hybrid",
+            ...(lh.publishedDate || lh.date ? { publishedDate: lh.publishedDate || lh.date } : {}),
+            snippet: lh.snippet,
+            ...(lh.quoteSpan ? { quoteSpan: lh.quoteSpan } : {}),
+            provider: "kb_hybrid",
+            ...(lh.score !== undefined ? { score: lh.score } : {}),
+            _lexOverlap: overlap,
+        });
+    });
+    combined.sort((a, b) => {
+        const diff = b.unifiedRrfScore - a.unifiedRrfScore;
+        if (Math.abs(diff) > 1e-9)
+            return diff;
+        if (b._lexOverlap !== a._lexOverlap)
+            return b._lexOverlap - a._lexOverlap;
+        const ra = a.webRank || a.localRank || 999;
+        const rb = b.webRank || b.localRank || 999;
+        if (ra !== rb)
+            return ra - rb;
+        return a.sourceKind === "web" ? -1 : 1;
+    });
+    const cap = Math.max(1, Math.min(24, Number(limit) || 14));
+    const unifiedHits = combined.slice(0, cap).map((item, idx) => {
+        const { _lexOverlap: _ignored, ...rest } = item;
+        return {
+            ...rest,
+            rank: idx + 1,
+        };
+    });
+    const scoreByLocalKey = new Map();
+    for (const u of unifiedHits) {
+        if (u.sourceKind === "local_kb")
+            scoreByLocalKey.set(u.citeKey, u.unifiedRrfScore);
+    }
+    const scoredLocal = cleanLocal.map(lh => scoreByLocalKey.has(lh.citeKey) ? { ...lh, unifiedRrfScore: scoreByLocalKey.get(lh.citeKey) } : lh);
+    return {
+        unifiedHits,
+        webHits: cleanWeb,
+        localHits: scoredLocal,
+    };
+}
+/**
+ * Step 2 — One-Round Self-Evaluative Residual Search Planner (Seek + WebFilter).
+ * Emits 1–2 corrective Round-2 sub-queries using missing Round 1 clauses/entities,
+ * Seek anchor terms from top clean hits (+ cached PromptPRF terms), and WebFilter site:/-site: operators.
+ */
+export function planResidualWebSearchQueries({ query = "", mode = "balanced", domains = [], hits = [], candidates = [], prefetchedPassagesByUrl, saturation = null, executedSubQueries = [], externalAnchorTerms = [], } = {}) {
+    const cleanQuery = String(query || "").replace(/\s+/g, " ").trim().slice(0, 600);
+    if (!cleanQuery || mode === "fast") {
+        return {
+            shouldSearch: false,
+            reason: mode === "fast" ? "fast_mode_single_round" : "empty_query",
+            subQueries: [],
+            missingClauses: [],
+            missingEntities: [],
+            anchorTerms: [],
+            excludedDomains: [],
+            siteHints: [],
+        };
+    }
+    const cleanDomains = normalizeDomainList(domains);
+    const allowSet = new Set(cleanDomains);
+    const poolItems = Array.isArray(candidates) && candidates.length ? candidates : Array.isArray(hits) ? hits : [];
+    const cov = analyzeRound1QueryCoverage(cleanQuery, poolItems, prefetchedPassagesByUrl);
+    const missingClauses = Array.isArray(saturation?.missingClauses) && saturation.missingClauses.length
+        ? saturation.missingClauses
+        : cov.missingClauses;
+    const missingEntities = Array.isArray(saturation?.missingEntities) && saturation.missingEntities.length
+        ? saturation.missingEntities
+        : cov.missingEntities;
+    const baseAnchors = extractSeekAnchorTerms(poolItems, prefetchedPassagesByUrl, cleanQuery, { maxTerms: 3 });
+    const anchorSeen = new Set(baseAnchors.map(a => a.toLowerCase()));
+    const anchorTerms = [...baseAnchors];
+    for (const ext of Array.isArray(externalAnchorTerms) ? externalAnchorTerms : []) {
+        const cleanExt = sanitizeRankerText(ext, 36).trim();
+        const low = cleanExt.toLowerCase();
+        if (!cleanExt || anchorSeen.has(low) || cleanQuery.toLowerCase().includes(low))
+            continue;
+        anchorSeen.add(low);
+        anchorTerms.push(cleanExt);
+        if (anchorTerms.length >= 4)
+            break;
+    }
+    // WebFilter: exclude tainted/SEO domains discovered in Round 1 (never exclude user allowlist domains)
+    const excludedDomains = [];
+    const excludedSeen = new Set();
+    const siteHints = [...cleanDomains];
+    const siteSeen = new Set(cleanDomains);
+    for (const item of poolItems) {
+        const hit = item?.hit || item || {};
+        const dom = String(hit?.domain || extractDomainFromUrl(hit?.url || "")).toLowerCase().replace(/^www\./, "");
+        if (!dom)
+            continue;
+        const risk = Number(item?.riskScore ?? hit?.riskScore ?? 0);
+        const tier = item?.authorityTier || hit?.authorityTier;
+        const isTainted = tier === "low_trust_seo" || risk >= 0.32;
+        if (isTainted && !allowSet.has(dom) && !excludedSeen.has(dom)) {
+            excludedSeen.add(dom);
+            excludedDomains.push(dom);
+        }
+        else if (!isTainted && (tier === "primary_authority" || tier === "official_reference") && !siteSeen.has(dom)) {
+            siteSeen.add(dom);
+            siteHints.push(dom);
+        }
+    }
+    const executedSig = new Set((Array.isArray(executedSubQueries) ? executedSubQueries : [])
+        .map(q => String(q || "").replace(/\s+/g, " ").trim().toLowerCase())
+        .filter(Boolean));
+    if (!executedSig.size) {
+        executedSig.add(cleanQuery.toLowerCase());
+    }
+    const planned = [];
+    const pushIfNovel = (candidateQ) => {
+        const clean = String(candidateQ || "").replace(/\s+/g, " ").trim().slice(0, 320);
+        if (!clean)
+            return;
+        const low = clean.toLowerCase();
+        if (executedSig.has(low))
+            return;
+        executedSig.add(low);
+        planned.push(clean);
+    };
+    // Corrective Query 1 (Seek: target missing clause or missing entities + top-hit anchor terms)
+    if (missingClauses.length > 0) {
+        const leadEntity = extractQueryEntities(cleanQuery).find(e => !missingClauses[0].toLowerCase().includes(e.toLowerCase()));
+        const clauseBase = missingClauses[0];
+        const clauseTokCount = tokenizeQuery(clauseBase).origTokens.length;
+        const seekParts = [clauseBase];
+        if (clauseTokCount <= 2 && leadEntity) {
+            seekParts.unshift(leadEntity);
+        }
+        else if (anchorTerms.length > 0 && clauseTokCount <= 4) {
+            seekParts.push(anchorTerms[0]);
+        }
+        pushIfNovel(seekParts.join(" "));
+    }
+    else if (missingEntities.length > 0 || anchorTerms.length > 0) {
+        const q1Parts = [cleanQuery];
+        for (const ent of missingEntities.slice(0, 2)) {
+            if (!cleanQuery.toLowerCase().includes(ent.toLowerCase()))
+                q1Parts.push(ent);
+        }
+        for (const anc of anchorTerms.slice(0, 2)) {
+            if (!q1Parts.some(p => p.toLowerCase().includes(anc.toLowerCase())))
+                q1Parts.push(anc);
+        }
+        if (q1Parts.length > 1) {
+            pushIfNovel(q1Parts.join(" "));
+        }
+        else {
+            const coreTokens = tokenizeQuery(cleanQuery).origTokens.slice(0, 5).join(" ");
+            if (coreTokens && coreTokens.toLowerCase() !== cleanQuery.toLowerCase()) {
+                pushIfNovel(`${coreTokens} official documentation`);
+            }
+        }
+    }
+    else {
+        const coreTokens = tokenizeQuery(cleanQuery).origTokens.slice(0, 5).join(" ");
+        if (coreTokens) {
+            pushIfNovel(`${coreTokens} benchmark specification`);
+        }
+    }
+    // Corrective Query 2 (WebFilter: refine with site: / -site: exclusion operators or 2nd missing clause)
+    const shouldEmitWebFilter = excludedDomains.length > 0 ||
+        missingClauses.length >= 2 ||
+        siteHints.length > 0 ||
+        mode === "deep";
+    if (shouldEmitWebFilter && planned.length < 2) {
+        const filterBase = missingClauses.length >= 2
+            ? missingClauses[1]
+            : missingClauses[0] || cleanQuery;
+        const operators = [];
+        for (const badDom of excludedDomains.slice(0, 2)) {
+            operators.push(`-site:${badDom}`);
+        }
+        if (cleanDomains.length > 0) {
+            operators.push(`site:${cleanDomains[0]}`);
+        }
+        else if (siteHints.length > 0 && excludedDomains.length === 0) {
+            operators.push(`site:${siteHints[0]}`);
+        }
+        if (operators.length > 0) {
+            pushIfNovel(`${filterBase} ${operators.join(" ")}`);
+        }
+        else if (anchorTerms.length > 0) {
+            pushIfNovel(`${filterBase} ${anchorTerms.slice(0, 2).join(" ")}`);
+        }
+    }
+    return {
+        shouldSearch: planned.length > 0,
+        reason: String(saturation?.reason || (missingClauses.length ? "uncovered_query_clause" : "refine_needed")),
+        subQueries: planned.slice(0, 2),
+        missingClauses,
+        missingEntities,
+        anchorTerms,
+        excludedDomains: excludedDomains.slice(0, 3),
+        siteHints: siteHints.slice(0, 3),
+    };
+}
 export function mergeParallelSearchResults(subResults = [], { domains = [], limit = 12 } = {}) {
     const byCanonicalUrl = new Map();
     const summaryParts = [];
@@ -962,13 +2082,16 @@ export function mergeParallelSearchResults(subResults = [], { domains = [], limi
                     ...h,
                     url: rawUrl,
                     domain: h.domain || extractDomainFromUrl(rawUrl),
-                    subQueryMatches: 1,
+                    subQueryMatches: Math.max(1, Number(h.subQueryMatches || 1)),
                     _subMatchSet: new Set([subIdx]),
                 });
             }
             else {
+                const hadSub = existing._subMatchSet.has(subIdx);
                 existing._subMatchSet.add(subIdx);
-                existing.subQueryMatches = existing._subMatchSet.size;
+                if (!hadSub) {
+                    existing.subQueryMatches = Math.max(existing._subMatchSet.size, Number(existing.subQueryMatches || 1) + 1);
+                }
                 if ((!existing.snippet || existing.snippet.length < 40) && h.snippet) {
                     existing.snippet = h.snippet;
                 }
@@ -978,6 +2101,10 @@ export function mergeParallelSearchResults(subResults = [], { domains = [], limi
                 if ((Number(h.score || 0) > Number(existing.score || 0))) {
                     existing.score = h.score;
                 }
+                if (h.llmVerified)
+                    existing.llmVerified = true;
+                if (h.debiasedConsensus)
+                    existing.debiasedConsensus = true;
             }
         }
     });
@@ -2101,6 +3228,7 @@ export function applyWebAmbiguityFilterResults({ rerankedCandidates = [], rerank
 }
 export function assessWebSearchSaturation(rerankedCandidates = [], { query = "", filterApplied = false, droppedCount = 0, } = {}) {
     const list = Array.isArray(rerankedCandidates) ? rerankedCandidates : [];
+    const cov = analyzeRound1QueryCoverage(query, list);
     if (!list.length) {
         return {
             saturationStatus: "refine_needed",
@@ -2114,6 +3242,9 @@ export function assessWebSearchSaturation(rerankedCandidates = [], { query = "",
                 saturationRatio: 0,
                 upperRatio: 0,
             },
+            missingClauses: cov.missingClauses,
+            missingEntities: cov.missingEntities,
+            clauseCoverage: cov.clauseCoverage,
         };
     }
     const topPool = list.slice(0, 6);
@@ -2145,7 +3276,10 @@ export function assessWebSearchSaturation(rerankedCandidates = [], { query = "",
     const normMaxRem = Math.min(normKth, (maxRem / rrfScale) * (0.5 + 0.5 * remSignal));
     const tailSpread = Math.max(0, normKth - normMaxRem);
     const plateauWaves = list.length >= 3 && tailSpread <= 0.08 ? 2 : list.length >= 2 && tailSpread <= 0.16 ? 1 : 0;
-    const hasUnresolvedTopRisk = !filterApplied && top1Risk >= 0.32;
+    const top1WebRiskBump = Number(list[0]?.webRiskBump ?? 0);
+    const maxPoolWebRiskBump = Math.max(...topPool.map(c => Number(c?.webRiskBump ?? 0)), 0);
+    const allClausesJointlyCoveredCleanly = cov.clauses.length >= 2 && cov.missingClauses.length === 0 && maxPoolWebRiskBump < 0.2 && top1Risk < 0.48;
+    const hasUnresolvedTopRisk = !filterApplied && top1Risk >= 0.32 && (!allClausesJointlyCoveredCleanly || top1WebRiskBump >= 0.2);
     const dynamicFloor = hasUnresolvedTopRisk ? 0.99 : 0.3;
     const prefetchedCount = list.slice(0, 3).filter(c => c?.prefetched).length;
     const smallPoolCanExhaust = list.length <= 3 && !hasUnresolvedTopRisk && bestSignal >= 0.25 && (!finalSel.required || prefetchedCount >= 1);
@@ -2164,7 +3298,10 @@ export function assessWebSearchSaturation(rerankedCandidates = [], { query = "",
         minSaturationScore: 0.25,
     });
     // Escalate to dual-order filter if any top-6 candidate carries high SEO/injection risk and margin isn't decisive
-    const escalatePoolRisk = !filterApplied && poolMaxRisk >= 0.32 && dualGate.reason !== "decisive_top_match";
+    const escalatePoolRisk = !filterApplied &&
+        poolMaxRisk >= 0.32 &&
+        !allClausesJointlyCoveredCleanly &&
+        dualGate.reason !== "decisive_top_match";
     const filterRequired = Boolean((finalSel.required && dualGate.runFilter) || escalatePoolRisk);
     const filterDualOrder = Boolean(dualGate.dualOrder || escalatePoolRisk);
     const filterThinkingLevel = filterDualOrder ? "HIGH" : String(dualGate.thinkingLevel || "LOW");
@@ -2204,6 +3341,13 @@ export function assessWebSearchSaturation(rerankedCandidates = [], { query = "",
                     ? filterReason || "pending_dual_order_filter"
                     : finalSel.reason || early.reason || "low_evidence_margin";
     }
+    const hasMissingClause = cov.clauses.length >= 2 && cov.missingClauses.length > 0;
+    if (hasMissingClause) {
+        isSufficient = false;
+        if (reason !== "unresolved_top_candidate_risk") {
+            reason = "uncovered_query_clause";
+        }
+    }
     return {
         saturationStatus: isSufficient ? "sufficient" : "refine_needed",
         reason,
@@ -2221,6 +3365,9 @@ export function assessWebSearchSaturation(rerankedCandidates = [], { query = "",
             saturationRatio: Number(early.saturationRatio || 0),
             upperRatio: Number(early.upperRatio || 0),
         },
+        missingClauses: cov.missingClauses,
+        missingEntities: cov.missingEntities,
+        clauseCoverage: cov.clauseCoverage,
     };
 }
 const WEB_CONFLICT_STOPWORDS = new Set([
@@ -2752,7 +3899,7 @@ export function auditClaimsAgainstEvidence({ claims = [], hits = [], passageMap 
     };
     return { verdicts, summaryStats };
 }
-export function formatRealtimeSearchMcpResult({ query, mode, recencyDays = 0, domains = [], backend, answerSummary = "", hits = [], warnings = [], subQueries = [], prefetchedUrls = [], conflicts = [], saturationStatus, saturationReason = "", ambiguityFilter, temporalPolicy, evidencePruning, allowLoopbackForTest = false, blockedUrlsCount = 0, }) {
+export function formatRealtimeSearchMcpResult({ query, mode, scope = "web", scopeReason = "", recencyDays = 0, domains = [], backend, answerSummary = "", hits = [], localHits = [], warnings = [], subQueries = [], prefetchedUrls = [], conflicts = [], saturationStatus, saturationReason = "", ambiguityFilter, residualSearch, promptPrfContext, kbPrfContext, prfByUrl, temporalPolicy, evidencePruning, allowLoopbackForTest = false, blockedUrlsCount = 0, }) {
     const { hits: safeUrlHits, blockedUrls } = filterSafePublicWebHits(hits, { allowLoopbackForTest });
     const totalBlockedUrls = blockedUrls.length + Math.max(0, Number(blockedUrlsCount || 0));
     const guardReasons = [];
@@ -2774,6 +3921,11 @@ export function formatRealtimeSearchMcpResult({ query, mode, recencyDays = 0, do
     });
     trackGuard(summaryGuard);
     const safeAnswerSummary = summaryGuard.cleanText;
+    const prfLookup = prfByUrl instanceof Map
+        ? prfByUrl
+        : prfByUrl && typeof prfByUrl === "object"
+            ? new Map(Object.entries(prfByUrl))
+            : undefined;
     const cleanHits = assignWebCiteKeys(safeUrlHits);
     const srcByUrl = new Map(safeUrlHits.map(h => [h.url, h]));
     for (const ch of cleanHits) {
@@ -2822,6 +3974,58 @@ export function formatRealtimeSearchMcpResult({ query, mode, recencyDays = 0, do
             ch.canonicalUrl = canonicalizeWebSearchUrl(ch.url) || ch.url;
         }
     }
+    const normalizedLocal = Array.isArray(localHits) && localHits.length > 0
+        ? normalizeKbHybridSearchHits({ results: localHits }, { limit: 10 })
+        : [];
+    // Single-pass RRF fusion over local [S#] hits and live web [W#] hits
+    const rrfFusion = fuseLocalAndWebHitsRrf({
+        webHits: cleanHits,
+        localHits: normalizedLocal,
+        query,
+        limit: 14,
+    });
+    const unifiedHits = rrfFusion.unifiedHits;
+    const cleanLocalHits = rrfFusion.localHits;
+    const hitByCiteKey = new Map(cleanHits.map(h => [h.citeKey, h]));
+    const localByCiteKey = new Map(cleanLocalHits.map(lh => [lh.citeKey, lh]));
+    const evidenceChains = cleanLocalHits.length > 0
+        ? unifiedHits.map(u => {
+            if (u.sourceKind === "local_kb") {
+                const lh = localByCiteKey.get(u.citeKey);
+                const dateStr = sanitizeRankerText(String(u.publishedDate || lh?.date || "n.d."), 24);
+                const entMetric = sanitizeRankerText(String(lh?.subject || lh?.topicKey || lh?.category || "KB"), 48);
+                const claimSpan = sanitizeWebEvidenceField(u.quoteSpan || u.snippet || u.title, { maxChars: 240, fieldName: "kb_lirag_claim" }).cleanText;
+                return {
+                    citeKey: u.citeKey,
+                    date: dateStr || "n.d.",
+                    entityMetric: entMetric || "KB",
+                    claimSpan,
+                    title: u.title,
+                    url: u.relPath || u.url || "",
+                };
+            }
+            const wh = hitByCiteKey.get(u.citeKey);
+            const canon = u.canonicalUrl || canonicalizeWebSearchUrl(u.url) || u.url;
+            const passagePrf = prfLookup ? (prfLookup.get(u.url) || prfLookup.get(canon) || null) : null;
+            return buildLiragEvidenceTuple(wh || {
+                id: u.citeKey,
+                index: u.rank,
+                citeKey: u.citeKey,
+                title: u.title,
+                url: u.url,
+                canonicalUrl: canon,
+                domain: u.domain || extractDomainFromUrl(u.url),
+                snippet: u.snippet,
+                quoteSpan: u.quoteSpan,
+                publishedDate: u.publishedDate,
+                provider: u.provider,
+            }, { passagePrf, query });
+        })
+        : cleanHits.map(ch => {
+            const canon = ch.canonicalUrl || canonicalizeWebSearchUrl(ch.url) || ch.url;
+            const passagePrf = prfLookup ? (prfLookup.get(ch.url) || prfLookup.get(canon) || null) : null;
+            return buildLiragEvidenceTuple(ch, { passagePrf, query });
+        });
     const cleanWarnings = [...(Array.isArray(warnings) ? warnings : [])];
     if (totalBlockedUrls > 0 && !cleanWarnings.some(w => w.includes("SSRF guard"))) {
         cleanWarnings.push(`Blocked ${totalBlockedUrls} non-public/unsafe URL candidate(s) by SSRF guard.`);
@@ -2833,6 +4037,24 @@ export function formatRealtimeSearchMcpResult({ query, mode, recencyDays = 0, do
         neutralizedCount,
         ...(totalBlockedUrls > 0 ? { blockedUrlsCount: totalBlockedUrls } : {}),
     };
+    const typedPayload = buildWebConnectorTypedPayload({
+        pageTitle: `Web Search: ${sanitizeRankerText(query, 120)}`,
+        canonicalUrl: cleanHits[0]?.canonicalUrl || cleanHits[0]?.url || "",
+        contentType: "article",
+        summaryBullets: evidenceChains
+            .slice(0, 6)
+            .map(ec => `[${ec.citeKey}] ${ec.date} | ${ec.entityMetric} | ${ec.claimSpan || ec.title}`),
+        keyEntities: [
+            { kind: "scope", value: scope },
+            ...(saturationStatus ? [{ kind: "saturation", value: saturationStatus }] : []),
+            ...(Array.isArray(conflicts) ? conflicts : [])
+                .slice(0, 3)
+                .map(c => ({ kind: "conflict", value: String(c?.topicLabel || c?.recencyNote || "") })),
+        ],
+        hits: cleanHits,
+        injectionGuard,
+        allowLoopbackForTest,
+    });
     const safeConflicts = (Array.isArray(conflicts) ? conflicts : []).map(c => ({
         ...c,
         ...(c?.topicLabel ? { topicLabel: sanitizeRankerText(c.topicLabel, 90) } : {}),
@@ -2840,27 +4062,18 @@ export function formatRealtimeSearchMcpResult({ query, mode, recencyDays = 0, do
             ? { recencyNote: sanitizeWebEvidenceField(c.recencyNote, { maxChars: 240, fieldName: "conflict_note" }).cleanText }
             : {}),
     }));
-    const typedPayload = buildWebConnectorTypedPayload({
-        pageTitle: `Web Search: ${sanitizeRankerText(query, 120)}`,
-        canonicalUrl: cleanHits[0]?.canonicalUrl || cleanHits[0]?.url || "",
-        contentType: "article",
-        summaryBullets: cleanHits
-            .slice(0, 6)
-            .map(h => `[${h.citeKey}] ${h.quoteSpan || h.snippet || h.title}`),
-        keyEntities: [
-            ...(saturationStatus ? [{ kind: "saturation", value: saturationStatus }] : []),
-            ...safeConflicts.slice(0, 3).map(c => ({ kind: "conflict", value: String(c.topicLabel || c.recencyNote || "") })),
-        ],
-        hits: cleanHits,
-        injectionGuard,
-        allowLoopbackForTest,
-    });
     const lines = [
-        `[Real-Time Web Search | backend: ${backend} | mode: ${mode}${recencyDays ? ` | recencyDays: ${recencyDays}` : ""}${saturationStatus ? ` | saturation: ${saturationStatus}` : ""}${injectionGuard.flagged ? ` | security: ${injectionGuard.risk}_injection_neutralized` : ""}]`,
+        `[Real-Time Web Search | backend: ${backend} | mode: ${mode}${scope !== "web" ? ` | scope: ${scope}` : ""}${recencyDays ? ` | recencyDays: ${recencyDays}` : ""}${saturationStatus ? ` | saturation: ${saturationStatus}` : ""}${injectionGuard.flagged ? ` | security: ${injectionGuard.risk}_injection_neutralized` : ""}]`,
         `Query: ${sanitizeRankerText(query, 320)}`,
     ];
     if (domains.length)
         lines.push(`Domains: ${domains.join(", ")}`);
+    if (kbPrfContext?.anchorTerms?.length) {
+        lines.push(`KB P-PRF Anchors (${kbPrfContext.matchedTopics.length || 1} topic): ${kbPrfContext.anchorTerms.join(", ")}`);
+    }
+    if (promptPrfContext?.anchorTerms?.length) {
+        lines.push(`PromptPRF Cache Anchors (${promptPrfContext.matchedCount || 1} page): ${promptPrfContext.anchorTerms.join(", ")}`);
+    }
     if (subQueries.length > 1)
         lines.push(`Parallel Sub-Queries (${subQueries.length}): ${subQueries.join(" | ")}`);
     if (prefetchedUrls.length)
@@ -2878,26 +4091,64 @@ export function formatRealtimeSearchMcpResult({ query, mode, recencyDays = 0, do
     if (ambiguityFilter?.executed) {
         lines.push(`Ambiguity Filter: ${ambiguityFilter.dualOrder ? "dual-order" : "single-pass"} (${ambiguityFilter.thinkingLevel}) | kept ${ambiguityFilter.keptCount}/${ambiguityFilter.poolSize}, dropped ${ambiguityFilter.droppedCount}`);
     }
+    if (residualSearch?.executed) {
+        lines.push(`Residual Round-2 (Seek+WebFilter): ${residualSearch.residualQueries.join(" | ")}${residualSearch.newHitsAdded > 0 ? ` (+${residualSearch.newHitsAdded} new hits)` : ""}`);
+    }
+    if (cleanLocalHits.length > 0 && cleanHits.length > 0) {
+        lines.push(`Unified RRF Fusion: ${cleanLocalHits.length} local [S#] + ${cleanHits.length} web [W#]`);
+    }
     if (safeAnswerSummary) {
         lines.push("", "## Grounded Summary", safeAnswerSummary.slice(0, 4200));
     }
     lines.push("", "## Grounded Sources");
-    if (!cleanHits.length) {
-        lines.push("No matching live web sources returned.");
+    if (!cleanHits.length && !cleanLocalHits.length) {
+        lines.push("No matching live web or local KB sources returned.");
+    }
+    else if (cleanLocalHits.length > 0) {
+        for (let i = 0; i < unifiedHits.length; i += 1) {
+            const u = unifiedHits[i];
+            const ec = evidenceChains[i] || {
+                citeKey: u.citeKey,
+                date: u.publishedDate || "n.d.",
+                entityMetric: u.subject || u.domain || "Source",
+                claimSpan: u.quoteSpan || u.snippet || u.title,
+            };
+            if (u.sourceKind === "local_kb") {
+                const lh = localByCiteKey.get(u.citeKey);
+                const loc = u.relPath || u.url || u.topicKey || "local-kb";
+                const tags = ["local-kb", `rrf=${u.unifiedRrfScore.toFixed(4)}`, lh?.viaGraph ? "graph" : "", lh?.viaBridge ? "bridge" : ""]
+                    .filter(Boolean)
+                    .join(", ");
+                lines.push(`- [${ec.citeKey}] ${ec.date} | ${ec.entityMetric} | ${ec.claimSpan || u.title}\n  ${loc} (${tags})`);
+            }
+            else {
+                const h = hitByCiteKey.get(u.citeKey);
+                const metaTags = [
+                    h?.prefetched ? "full-passage" : "",
+                    h?.subQueryMatches && h.subQueryMatches > 1 ? `${h.subQueryMatches}x` : "",
+                    h?.llmVerified ? "verified" : "",
+                    `rrf=${u.unifiedRrfScore.toFixed(4)}`,
+                ]
+                    .filter(Boolean)
+                    .join(", ");
+                const canonicalNote = h?.canonicalUrl && h.canonicalUrl !== u.url ? ` (canonical: ${h.canonicalUrl})` : "";
+                lines.push(`- [${ec.citeKey}] ${ec.date} | ${ec.entityMetric} | ${ec.claimSpan || u.snippet || u.title}\n  ${u.url}${canonicalNote}${metaTags ? ` (${metaTags})` : ""}`);
+            }
+        }
     }
     else {
-        for (const h of cleanHits) {
+        for (let i = 0; i < cleanHits.length; i += 1) {
+            const h = cleanHits[i];
+            const ec = evidenceChains[i];
             const metaTags = [
-                h.publishedDate || h.publishedAt || "",
                 h.prefetched ? "full-passage" : "",
-                h.subQueryMatches && h.subQueryMatches > 1 ? `${h.subQueryMatches}x sub-query` : "",
+                h.subQueryMatches && h.subQueryMatches > 1 ? `${h.subQueryMatches}x` : "",
                 h.llmVerified ? "verified" : "",
             ]
                 .filter(Boolean)
                 .join(", ");
-            const excerpt = h.quoteSpan || h.snippet;
             const canonicalNote = h.canonicalUrl && h.canonicalUrl !== h.url ? ` (canonical: ${h.canonicalUrl})` : "";
-            lines.push(`- [${h.citeKey}] **${h.title}** — ${h.url}${canonicalNote}${metaTags ? ` (${metaTags})` : ""}${excerpt ? `\n  Quote: ${excerpt}` : ""}`);
+            lines.push(`- [${ec.citeKey}] ${ec.date} | ${ec.entityMetric} | ${ec.claimSpan || h.snippet || h.title}\n  ${h.url}${canonicalNote}${metaTags ? ` (${metaTags})` : ""}`);
         }
     }
     if (safeConflicts.length > 0) {
@@ -2915,26 +4166,36 @@ export function formatRealtimeSearchMcpResult({ query, mode, recencyDays = 0, do
         structuredContent: {
             query,
             mode,
+            scope,
+            ...(scopeReason ? { scopeReason } : {}),
             recencyDays,
             domains,
             backend,
             answerSummary: safeAnswerSummary.slice(0, 5000),
             hits: cleanHits,
+            ...(cleanLocalHits.length ? { localHits: cleanLocalHits } : {}),
+            ...(cleanLocalHits.length ? { unifiedHits } : {}),
+            evidenceChains,
             warnings: cleanWarnings,
             injectionGuard,
             typedPayload,
+            ...(kbPrfContext && (kbPrfContext.matchedTopics.length || kbPrfContext.anchorTerms.length)
+                ? { kbPrfContext }
+                : {}),
+            ...(promptPrfContext?.matchedCount ? { promptPrfContext } : {}),
             ...(subQueries.length ? { subQueries } : {}),
             ...(prefetchedUrls.length ? { prefetchedUrls } : {}),
             ...(safeConflicts.length ? { conflicts: safeConflicts } : {}),
             ...(saturationStatus ? { saturationStatus } : {}),
             ...(saturationReason ? { saturationReason } : {}),
             ...(ambiguityFilter ? { ambiguityFilter } : {}),
+            ...(residualSearch ? { residualSearch } : {}),
             ...(temporalPolicy ? { temporalPolicy } : {}),
             ...(evidencePruning ? { evidencePruning } : {}),
         },
     };
 }
-export function formatPassageMcpResult({ url, finalUrl = "", title = "", focusQuery = "", maxChars = 4800, passageText = "", fullLength = 0, mode = "http_html", viaShadowApi = false, shadowRouteId = "", learnedShadowRoutes = [], staticityTier, ttlMs, chunksEvaluated = 0, tokenReductionPct = 0, sentencesKept = 0, dedupedSpans = 0, rawInjectionScan, usedLateInteraction = false, publishedDate = "", allowLoopbackForTest = false, }) {
+export function formatPassageMcpResult({ url, finalUrl = "", title = "", focusQuery = "", maxChars = 4800, passageText = "", fullLength = 0, mode = "http_html", viaShadowApi = false, shadowRouteId = "", learnedShadowRoutes = [], staticityTier, ttlMs, chunksEvaluated = 0, tokenReductionPct = 0, sentencesKept = 0, dedupedSpans = 0, rawInjectionScan, usedLateInteraction = false, publishedDate = "", prfFeatures, allowLoopbackForTest = false, }) {
     const resolvedUrl = finalUrl || url;
     const canonicalUrl = canonicalizeWebSearchUrl(resolvedUrl) || resolvedUrl;
     const titleGuard = sanitizeWebEvidenceField(title || extractDomainFromUrl(resolvedUrl) || resolvedUrl, {
@@ -2984,10 +4245,24 @@ export function formatPassageMcpResult({ url, finalUrl = "", title = "", focusQu
         injectionGuard,
         allowLoopbackForTest,
     });
-    const header = [
+    const effectivePrf = prfFeatures && prfFeatures.headerLine
+        ? prfFeatures
+        : safePassageText
+            ? extractPromptPrfFeatures(safePassageText, {
+                url: resolvedUrl,
+                canonicalUrl,
+                title: displayTitle,
+                publishedDate,
+            })
+            : null;
+    const headerLines = [
         `[W1] **${displayTitle}** — ${resolvedUrl}`,
         `Extraction: ${mode}${shadowTag} | Cache: ${resolvedPolicy.tier} (${Math.round(resolvedPolicy.ttlMs / 1000)}s) | Budget: ${safePassageText.length}/${fullLength || safePassageText.length} chars${pruneTag}${focusQuery ? ` | Focus: ${sanitizeRankerText(focusQuery, 160)}` : ""}${injectionGuard.flagged ? ` | Security: ${injectionGuard.risk}_injection_neutralized` : ""}`,
-    ].join("\n");
+    ];
+    if (effectivePrf?.headerLine) {
+        headerLines.push(effectivePrf.headerLine);
+    }
+    const header = headerLines.join("\n");
     const body = safePassageText ? `${header}\n\n${safePassageText}` : `${header}\n\n(No readable passage text extracted.)`;
     return {
         content: [{ type: "text", text: body.slice(0, 12_000) }],
@@ -3015,6 +4290,7 @@ export function formatPassageMcpResult({ url, finalUrl = "", title = "", focusQu
             excerptLength: safePassageText.length,
             fingerprint: computeContentFingerprint(safePassageText),
             ...(quoteSpan ? { quoteSpan } : {}),
+            ...(effectivePrf?.headerLine ? { prfFeatures: effectivePrf } : {}),
             passageText: safePassageText,
             injectionGuard,
             typedPayload,

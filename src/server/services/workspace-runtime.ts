@@ -535,6 +535,7 @@ export function createWorkspaceRuntime(deps: {
       getCooldownTracker: () => getCooldownTrackerForWorkspace(cleanWs),
       embedTextsImpl: (texts: string[]) => aiRuntime.embedClausesServer(texts),
       env: process.env,
+      rootDir: ROOT_REAL,
       workspaceId: cleanWs,
     });
     return createMcpRegistry({

@@ -3,7 +3,8 @@ export declare const BUILTIN_WEB_SEARCH_CONNECTOR_NAME = "Real-Time Web Search M
 export declare const BUILTIN_WEB_SEARCH_ENDPOINT_PATH = "/api/mcp/web-search";
 export declare const WEB_SEARCH_STATUS_RESOURCE_URI = "websearch://status";
 export type WebSearchMode = "fast" | "balanced" | "deep";
-export type WebSearchProvider = "gemini_grounding" | "tavily" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "public_federated" | "direct_fetch" | "none";
+export type WebSearchScope = "web" | "hybrid" | "local";
+export type WebSearchProvider = "gemini_grounding" | "tavily" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "public_federated" | "direct_fetch" | "kb_hybrid" | "none";
 export type WebStaticityTier = "volatile" | "semi_static" | "static_immutable";
 export type WebAuthorityTier = "primary_authority" | "official_reference" | "standard" | "low_trust_seo";
 export type WebClaimVerdictStatus = "supported" | "partially_supported" | "contradicted" | "unverified";
@@ -91,6 +92,128 @@ export interface WebAmbiguityFilterSummary {
     droppedCount: number;
     reason: string;
 }
+export interface WebResidualSearchSummary {
+    executed: boolean;
+    rounds: number;
+    triggerReason: string;
+    residualQueries: string[];
+    missingClauses: string[];
+    missingEntities: string[];
+    anchorTerms: string[];
+    excludedDomains: string[];
+    siteHints: string[];
+    newHitsAdded: number;
+    beforeSaturation: "sufficient" | "refine_needed";
+    afterSaturation: "sufficient" | "refine_needed";
+}
+export interface WebPromptPrfFeatures {
+    url: string;
+    canonicalUrl?: string;
+    title?: string;
+    entities: string[];
+    dates: string[];
+    numericFacts: string[];
+    headings: string[];
+    headerLine: string;
+}
+export interface WebLiragEvidenceTuple {
+    citeKey: string;
+    date: string;
+    entityMetric: string;
+    claimSpan: string;
+    title: string;
+    url: string;
+    canonicalUrl?: string;
+    prefetched?: boolean;
+    authorityTier?: WebAuthorityTier;
+}
+export interface WebPromptPrfContextSummary {
+    matchedCount: number;
+    matchedUrls: string[];
+    anchorTerms: string[];
+    headerLines: string[];
+}
+export interface ResidualSearchPlan {
+    shouldSearch: boolean;
+    reason: string;
+    subQueries: string[];
+    missingClauses: string[];
+    missingEntities: string[];
+    anchorTerms: string[];
+    excludedDomains: string[];
+    siteHints: string[];
+}
+export interface LocalKbSearchHit {
+    id: string;
+    docId?: string;
+    index: number;
+    citeKey: string;
+    sourceKind: "local_kb";
+    title: string;
+    url: string;
+    relPath: string;
+    subject?: string;
+    topicKey?: string;
+    category?: string;
+    date?: string;
+    publishedDate?: string;
+    snippet: string;
+    quoteSpan?: string;
+    provider: "kb_hybrid";
+    score?: number;
+    chamfer?: number;
+    rrfScore?: number;
+    unifiedRrfScore?: number;
+    viaGraph?: boolean;
+    viaBridge?: boolean;
+    hooks?: string[];
+    matchedQuestions?: string[];
+}
+export interface UnifiedSearchHit {
+    citeKey: string;
+    sourceKind: "local_kb" | "web";
+    rank: number;
+    unifiedRrfScore: number;
+    webRank?: number;
+    localRank?: number;
+    title: string;
+    url: string;
+    canonicalUrl?: string;
+    relPath?: string;
+    domain?: string;
+    subject?: string;
+    topicKey?: string;
+    category?: string;
+    publishedDate?: string;
+    snippet: string;
+    quoteSpan?: string;
+    provider: WebSearchProvider;
+    score?: number;
+    authorityTier?: WebAuthorityTier;
+    prefetched?: boolean;
+    llmVerified?: boolean;
+}
+export interface KbCatalogTopicMatch {
+    key: string;
+    title: string;
+    subject: string;
+    kind: "topic" | "general_shard" | "entity_bridge";
+    score: number;
+}
+export interface KbCatalogPrfAnchorResult {
+    matchedTopics: KbCatalogTopicMatch[];
+    anchorTerms: string[];
+    expandedQuery: string;
+    isShortOrUnderspecified: boolean;
+    hasRelevantLocalTopics: boolean;
+    relevanceScore: number;
+}
+export interface WebSearchScopeResolution {
+    scope: WebSearchScope;
+    requestedScope?: WebSearchScope;
+    autoSelected: boolean;
+    reason: string;
+}
 export declare const REALTIME_WEB_SEARCH_TOOLS: ({
     name: string;
     description: string;
@@ -102,6 +225,11 @@ export declare const REALTIME_WEB_SEARCH_TOOLS: ({
         properties: {
             query: {
                 type: string;
+                description: string;
+            };
+            scope: {
+                type: string;
+                enum: string[];
                 description: string;
             };
             recencyDays: {
@@ -140,6 +268,7 @@ export declare const REALTIME_WEB_SEARCH_TOOLS: ({
         type: string;
         properties: {
             query?: undefined;
+            scope?: undefined;
             recencyDays?: undefined;
             mode?: undefined;
             domains?: undefined;
@@ -172,6 +301,7 @@ export declare const REALTIME_WEB_SEARCH_TOOLS: ({
         type: string;
         properties: {
             query?: undefined;
+            scope?: undefined;
             recencyDays?: undefined;
             mode?: undefined;
             domains?: undefined;
@@ -207,6 +337,7 @@ export declare const REALTIME_WEB_SEARCH_TOOLS: ({
         type: string;
         properties: {
             query?: undefined;
+            scope?: undefined;
             recencyDays?: undefined;
             mode?: undefined;
             domains?: undefined;
@@ -247,6 +378,7 @@ export declare function normalizeSearchArgs(rawArgs?: any): {
         recencyDays: number;
         mode: WebSearchMode;
         domains: string[];
+        scope?: WebSearchScope;
     };
 };
 export declare function normalizePassageArgs(rawArgs?: any, { allowLoopbackForTest }?: {
@@ -400,6 +532,112 @@ export declare function planParallelWebSearchQueries({ query, mode, domains, }?:
     mode?: WebSearchMode;
     domains?: string[];
 }): ParallelSearchPlan;
+export declare function analyzeRound1QueryCoverage(query?: string, candidatesOrHits?: any[], prefetchedPassagesByUrl?: Map<string, {
+    title?: string;
+    passageText?: string;
+    publishedAt?: string;
+}> | Record<string, any>): {
+    clauses: string[];
+    missingClauses: string[];
+    missingEntities: string[];
+    clauseCoverage: number;
+};
+/**
+ * Seek (arXiv:2609.28980): extract salient entity/acronym/technical anchor terms
+ * from top clean Round 1 hits to disambiguate and steer residual Round-2 exploration.
+ */
+export declare function extractSeekAnchorTerms(hitsOrCandidates?: any[], prefetchedPassagesByUrl?: Map<string, {
+    title?: string;
+    passageText?: string;
+    publishedAt?: string;
+}> | Record<string, any>, query?: string, { maxTerms }?: {
+    maxTerms?: number;
+}): string[];
+/**
+ * Strip site:/-site: search operators when dispatching to public JSON/Atom APIs
+ * (arXiv, Wikipedia, OpenAlex) that treat operators as literal words.
+ */
+export declare function stripSearchOperatorsForPublicApis(query?: string): string;
+export declare function extractPromptPrfFeatures(text?: string, { url, canonicalUrl, title, publishedDate, }?: {
+    url?: string;
+    canonicalUrl?: string;
+    title?: string;
+    publishedDate?: string;
+}): WebPromptPrfFeatures;
+/**
+ * Reuse cached PromptPRF features from `passageCache` for follow-up queries without LLM overhead.
+ */
+export declare function collectPromptPrfFeatureContext(cachedPassages?: Array<{
+    url?: string;
+    finalUrl?: string;
+    title?: string;
+    fullMarkdown?: string;
+    prfFeatures?: WebPromptPrfFeatures;
+}>, query?: string, { maxEntries, maxAnchorTerms }?: {
+    maxEntries?: number;
+    maxAnchorTerms?: number;
+}): WebPromptPrfContextSummary;
+/**
+ * Step 3 — LiR³AG (arXiv:2512.18329) Structured Evidence-Chain Tuple Builder.
+ * Emits compact `[W#] Date | Entity/Metric | Verbatim Claim Span` tuples instead of verbose raw blobs.
+ */
+export declare function buildLiragEvidenceTuple(hit: SearchHit, { passagePrf, passageText, query, }?: {
+    passagePrf?: Partial<WebPromptPrfFeatures> | null;
+    passageText?: string;
+    query?: string;
+}): WebLiragEvidenceTuple;
+export declare function extractKbCatalogPrfAnchors({ query, catalog, maxAnchorTerms, }?: {
+    query?: string;
+    catalog?: any;
+    maxAnchorTerms?: number;
+}): KbCatalogPrfAnchorResult;
+export declare function resolveWebSearchScope({ requestedScope, catalogMatch, enableKbHybrid, }?: {
+    requestedScope?: WebSearchScope;
+    catalogMatch?: KbCatalogPrfAnchorResult | null;
+    enableKbHybrid?: boolean;
+}): WebSearchScopeResolution;
+export declare function normalizeKbHybridSearchHits(rawKbResult?: any, { limit }?: {
+    limit?: number;
+}): LocalKbSearchHit[];
+/**
+ * Single-pass Reciprocal Rank Fusion (RRF) combining local `[S#]` KB hits and live `[W#]` web hits.
+ */
+export declare function fuseLocalAndWebHitsRrf({ webHits, localHits, query, k, limit, }?: {
+    webHits?: SearchHit[];
+    localHits?: LocalKbSearchHit[];
+    query?: string;
+    k?: number;
+    limit?: number;
+}): {
+    unifiedHits: UnifiedSearchHit[];
+    webHits: SearchHit[];
+    localHits: LocalKbSearchHit[];
+};
+/**
+ * Step 2 — One-Round Self-Evaluative Residual Search Planner (Seek + WebFilter).
+ * Emits 1–2 corrective Round-2 sub-queries using missing Round 1 clauses/entities,
+ * Seek anchor terms from top clean hits (+ cached PromptPRF terms), and WebFilter site:/-site: operators.
+ */
+export declare function planResidualWebSearchQueries({ query, mode, domains, hits, candidates, prefetchedPassagesByUrl, saturation, executedSubQueries, externalAnchorTerms, }?: {
+    query?: string;
+    mode?: WebSearchMode;
+    domains?: string[];
+    hits?: SearchHit[];
+    candidates?: any[];
+    prefetchedPassagesByUrl?: Map<string, {
+        title?: string;
+        passageText?: string;
+        publishedAt?: string;
+    }> | Record<string, any>;
+    saturation?: {
+        saturationStatus?: string;
+        reason?: string;
+        missingClauses?: string[];
+        missingEntities?: string[];
+    } | null;
+    executedSubQueries?: string[];
+    externalAnchorTerms?: string[];
+}): ResidualSearchPlan;
 export declare function mergeParallelSearchResults(subResults?: Array<{
     subQuery?: string;
     ok?: boolean;
@@ -592,6 +830,9 @@ export declare function assessWebSearchSaturation(rerankedCandidates?: any[], { 
         saturationRatio: number;
         upperRatio: number;
     };
+    missingClauses: string[];
+    missingEntities: string[];
+    clauseCoverage: number;
 };
 export declare function detectWebSourceContradictions(hits?: SearchHit[], prefetchedPassagesByUrl?: Map<string, {
     title?: string;
@@ -674,14 +915,17 @@ export declare function auditClaimsAgainstEvidence({ claims, hits, passageMap, c
     verdicts: WebClaimVerdict[];
     summaryStats: WebVerifySummaryStats;
 };
-export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays, domains, backend, answerSummary, hits, warnings, subQueries, prefetchedUrls, conflicts, saturationStatus, saturationReason, ambiguityFilter, temporalPolicy, evidencePruning, allowLoopbackForTest, blockedUrlsCount, }: {
+export declare function formatRealtimeSearchMcpResult({ query, mode, scope, scopeReason, recencyDays, domains, backend, answerSummary, hits, localHits, warnings, subQueries, prefetchedUrls, conflicts, saturationStatus, saturationReason, ambiguityFilter, residualSearch, promptPrfContext, kbPrfContext, prfByUrl, temporalPolicy, evidencePruning, allowLoopbackForTest, blockedUrlsCount, }: {
     query: string;
     mode: WebSearchMode;
+    scope?: WebSearchScope;
+    scopeReason?: string;
     recencyDays?: number;
     domains?: string[];
     backend: WebSearchProvider;
     answerSummary?: string;
     hits?: SearchHit[];
+    localHits?: LocalKbSearchHit[];
     warnings?: string[];
     subQueries?: string[];
     prefetchedUrls?: string[];
@@ -689,6 +933,10 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays
     saturationStatus?: "sufficient" | "refine_needed";
     saturationReason?: string;
     ambiguityFilter?: WebAmbiguityFilterSummary;
+    residualSearch?: WebResidualSearchSummary;
+    promptPrfContext?: WebPromptPrfContextSummary | null;
+    kbPrfContext?: KbCatalogPrfAnchorResult | null;
+    prfByUrl?: Map<string, WebPromptPrfFeatures> | Record<string, WebPromptPrfFeatures>;
     temporalPolicy?: TemporalWebSearchPolicy;
     evidencePruning?: EvidencePruningStats;
     allowLoopbackForTest?: boolean;
@@ -701,25 +949,33 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, recencyDays
     structuredContent: {
         query: string;
         mode: WebSearchMode;
+        scope: WebSearchScope;
+        scopeReason?: string;
         recencyDays: number;
         domains: string[];
         backend: WebSearchProvider;
         answerSummary: string;
         hits: SearchHit[];
+        localHits?: LocalKbSearchHit[];
+        unifiedHits?: UnifiedSearchHit[];
+        evidenceChains: WebLiragEvidenceTuple[];
         warnings: string[];
         injectionGuard: WebInjectionGuardSummary;
         typedPayload: WebFidesTypedPayload;
+        kbPrfContext?: KbCatalogPrfAnchorResult;
+        promptPrfContext?: WebPromptPrfContextSummary;
         subQueries?: string[];
         prefetchedUrls?: string[];
         conflicts?: any[];
         saturationStatus?: "refine_needed" | "sufficient";
         saturationReason?: string;
         ambiguityFilter?: WebAmbiguityFilterSummary;
+        residualSearch?: WebResidualSearchSummary;
         temporalPolicy?: TemporalWebSearchPolicy;
         evidencePruning?: EvidencePruningStats;
     };
 };
-export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuery, maxChars, passageText, fullLength, mode, viaShadowApi, shadowRouteId, learnedShadowRoutes, staticityTier, ttlMs, chunksEvaluated, tokenReductionPct, sentencesKept, dedupedSpans, rawInjectionScan, usedLateInteraction, publishedDate, allowLoopbackForTest, }: {
+export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuery, maxChars, passageText, fullLength, mode, viaShadowApi, shadowRouteId, learnedShadowRoutes, staticityTier, ttlMs, chunksEvaluated, tokenReductionPct, sentencesKept, dedupedSpans, rawInjectionScan, usedLateInteraction, publishedDate, prfFeatures, allowLoopbackForTest, }: {
     url: string;
     finalUrl?: string;
     title?: string;
@@ -750,6 +1006,7 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
     };
     usedLateInteraction?: boolean;
     publishedDate?: string;
+    prfFeatures?: WebPromptPrfFeatures | null;
     allowLoopbackForTest?: boolean;
 }): {
     content: {
@@ -786,6 +1043,7 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
         excerptLength: number;
         fingerprint: string;
         quoteSpan?: string;
+        prfFeatures?: WebPromptPrfFeatures;
         passageText: string;
         injectionGuard: WebInjectionGuardSummary;
         typedPayload: WebFidesTypedPayload;
