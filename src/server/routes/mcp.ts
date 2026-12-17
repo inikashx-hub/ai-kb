@@ -913,4 +913,68 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
       return res.status(400).json({ error: String(err?.message || 'MCP execution failed') });
     }
   });
+
+  app.get('/api/mcp/lineage', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const sessionId = String(req.query?.sessionId || req.query?.runId || '').trim().slice(0, 80);
+    if (!sessionId) {
+      return res.status(400).json({ error: 'sessionId or runId query parameter is required.' });
+    }
+    try {
+      const report = wsMcp.getMcpLineageReport(sessionId);
+      return res.json({ ok: true, runtime: 'express', report });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to inspect MCP workflow lineage') });
+    }
+  });
+
+  app.post('/api/mcp/lineage/reanchor', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site RAC re-anchor rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const { sessionId = '', runId = '', approvalId = '', reason = '', targetCeiling } = req.body || {};
+    const resolvedKey = String(sessionId || runId || '').trim().slice(0, 80);
+    if (!resolvedKey) {
+      return res.status(400).json({ error: 'sessionId or runId is required.' });
+    }
+    try {
+      wsMcp.reanchorMcpLineageState(resolvedKey, {
+        approvalId: String(approvalId || '').slice(0, 80),
+        authorizedBy: tenant.userId || 'human_hitl',
+        reason: String(reason || 'Interactive human root re-anchor').slice(0, 200),
+        ...(targetCeiling !== undefined ? { targetCeiling: Number(targetCeiling) } : {}),
+      });
+      const report = wsMcp.getMcpLineageReport(resolvedKey);
+      return res.json({ ok: true, runtime: 'express', report });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to re-anchor MCP workflow lineage') });
+    }
+  });
+
+  app.post('/api/mcp/lineage/reset', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site RAC reset rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const { sessionId = '', runId = '' } = req.body || {};
+    const resolvedKey = String(sessionId || runId || '').trim().slice(0, 80);
+    if (!resolvedKey) {
+      return res.status(400).json({ error: 'sessionId or runId is required.' });
+    }
+    try {
+      const deleted = wsMcp.resetMcpLineageState(resolvedKey);
+      return res.json({ ok: true, runtime: 'express', reset: Boolean(deleted) });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to reset MCP workflow lineage') });
+    }
+  });
 }

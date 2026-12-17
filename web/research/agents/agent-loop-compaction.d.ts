@@ -2,6 +2,7 @@
  * Loop compaction primitives, repeat-call guard, artifact offloading, and rolling summary helpers.
  */
 import { DEFAULT_MAX_RUN_STEPS } from './run-state.js';
+import { DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DTOC_TOOL_NAME, RESTORE_TOOL_OUTPUT_DECLARATION, captureFoldedToolOutputsAsPlaceholders, compressToolOutputsToPlaceholders, compressToolOutputsToPlaceholdersSync, isDtocTool, normalizeDtocState, renderDtocCompactionManifest, resolveDtocRestoration } from './dtoc-placeholders.js';
 export declare const DEFAULT_REPEAT_WINDOW_ROUNDS = 3;
 export declare const DEFAULT_REPEAT_THRESHOLD = 3;
 export declare const DEFAULT_WORKER_SLICE_ROUNDS = 2;
@@ -63,7 +64,7 @@ export declare const DECLASSIFY_RUN_ARTIFACT_DECLARATION: {
         required: string[];
     };
 };
-export { DEFAULT_MAX_RUN_STEPS };
+export { DEFAULT_MAX_RUN_STEPS, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DTOC_TOOL_NAME, RESTORE_TOOL_OUTPUT_DECLARATION, captureFoldedToolOutputsAsPlaceholders, compressToolOutputsToPlaceholders, compressToolOutputsToPlaceholdersSync, isDtocTool, normalizeDtocState, renderDtocCompactionManifest, resolveDtocRestoration, };
 /**
  * Recursively produce canonical JSON with sorted object keys so semantically
  * identical tool arguments always hash to the exact same signature string.
@@ -122,12 +123,15 @@ export declare function wrapMessagesContainer(messages: any[], { isWrapped, cont
 export declare function estimateLoopContentsBytes(loopContents?: any): number;
 /**
  * Offload tool outputs / large turn parts exceeding `thresholdBytes` into externalizable
- * artifact records and replace inline payloads with head+tail digests + `[[OFFLOAD:...]]`.
+ * artifact records and replace inline payloads with DTOC schema-aware placeholders (`[[DTOC:...]]` + `[[OFFLOAD:...]]`).
  */
-export declare function offloadLargeToolOutputs(loopContents?: any, { thresholdBytes, runId, workspaceId, nextIdFn, contentAddressed, }?: any): {
+export declare function offloadLargeToolOutputs(loopContents?: any, { thresholdBytes, runId, workspaceId, nextIdFn, contentAddressed, dtocState, round, }?: any): {
     contents: any;
     artifacts: any[];
+    placeholderIds: string[];
+    dtocState: import("./dtoc-placeholders.js").DtocState;
     offloadedCount: number;
+    deduplicatedCount: number;
     savedBytes: number;
 };
 export declare function shouldCompactLoopHistory(loopContents?: any, { turnThreshold, byteThreshold, }?: {

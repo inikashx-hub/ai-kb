@@ -2,7 +2,7 @@
  * Shared Pure-ESM Managed Agent Harness Engine (`runManagedToolLoop`).
  */
 import { DEFAULT_MAX_RUN_STEPS, DEFAULT_WORKER_ALARM_DELAY_MS, clampMaxRunSteps, } from './run-state.js';
-import { DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_OFFLOAD_THRESHOLD_BYTES, createRepeatCallDetector, planWorkerSliceExecution, prepareCompactedLoopContext, } from './agent-loop.js';
+import { DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DEFAULT_OFFLOAD_THRESHOLD_BYTES, RESTORE_TOOL_OUTPUT_DECLARATION, createRepeatCallDetector, isDtocTool, normalizeDtocState, planWorkerSliceExecution, prepareCompactedLoopContext, resolveDtocRestoration, } from './agent-loop.js';
 import { appendRopeItem, commonPrefixLength, computeRopeStats, createRopeStore, fromArrayToRope, } from '../data/hashrope.js';
 import { createTransientSequence, isPersistentSequence, isTransientSequence, } from '../data/transient-seq.js';
 import { createPersistentThunkPool } from '../data/persistent-thunk.js';
@@ -248,7 +248,7 @@ function normalizeInputTurns(contents = []) {
         parts: Array.isArray(c?.parts) ? c.parts : [],
     }));
 }
-export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS, requestedLevel = 'HIGH', workerOffset = 0, cooldownTracker = null, contents = [], systemInstruction = '', compactionSummary = '', toolDeclarations = [], resolveToolDeclarations = null, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = 0, alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS, recentCallSignatures = [], runId = '', workspaceId = 'default', thunkPool = null, onQuotaCharge = null, pendingCall = null, remainingCalls = [], completedResponseParts = [], forceDecision = null, traceSteps = [], offloadThresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES, compactionTurnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD, compactionByteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD, compactionRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS, compactionMode = 'recap_hybrid', compactionTimeoutMs = 8000, recapGraph = null, focusState = null, contextIndex = null, enableFocusTools = 'auto', enableContextPilot = true, runSteps = [], taskQuery = '', banditRouter = null, cscrRouter = null, enableStepRoleRouting = false, quotaSummary = null, quotaToday = null, qbatFeatures = null, resolveRoutingContext = null, threadRole = 'worker', saveArtifact = null, summarizeHistory = null, generateRound, streamFinalAnswer = null, executeCallBatch, executePrefetchRead = null, speculativeCache = null, enableSpeculativeCache = true, manageSpeculativeCacheInBatch = true, onSpeculativeCacheHit = null, onSpeculativePrefetch = null, isAborted = () => false, onMeta = null, onModelRouted = null, onChunk = null, onModelFallback = null, onContextCompacted = null, onFocusConsolidated = null, onRoundCheckpoint = null, onSlicePause = null, onLoopGuardStop = null, resolveWorkspaceStateEpoch = null, onWorkspaceDeltaSync = null, syncScheduler = null, enableCheckpointElision = true, estimatedSnapshotBytes = 64 * 1024, sleepFn = null, planCache = null, enablePlanCache = true, routineId = '', domainPackId = '', topicScope = '', allowedConnectors = [], memoryTainted = false, bindPlanSlots = null, onPlanCacheHit = null, onPlanTemplateExtracted = null, } = {}) {
+export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS, requestedLevel = 'HIGH', workerOffset = 0, cooldownTracker = null, contents = [], systemInstruction = '', compactionSummary = '', toolDeclarations = [], resolveToolDeclarations = null, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = 0, alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS, recentCallSignatures = [], runId = '', workspaceId = 'default', thunkPool = null, onQuotaCharge = null, pendingCall = null, remainingCalls = [], completedResponseParts = [], forceDecision = null, traceSteps = [], offloadThresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES, compactionTurnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD, compactionByteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD, compactionRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS, compactionMode = 'recap_hybrid', compactionTimeoutMs = 8000, recapGraph = null, focusState = null, dtocState = null, dtocCompactMinBytes = DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, enableDtocTools = 'auto', fetchArtifact = null, capabilityVars = null, onDtocRestored = null, contextIndex = null, enableFocusTools = 'auto', enableContextPilot = true, runSteps = [], taskQuery = '', banditRouter = null, cscrRouter = null, enableStepRoleRouting = false, quotaSummary = null, quotaToday = null, qbatFeatures = null, resolveRoutingContext = null, threadRole = 'worker', saveArtifact = null, summarizeHistory = null, generateRound, streamFinalAnswer = null, executeCallBatch, executePrefetchRead = null, speculativeCache = null, enableSpeculativeCache = true, manageSpeculativeCacheInBatch = true, onSpeculativeCacheHit = null, onSpeculativePrefetch = null, isAborted = () => false, onMeta = null, onModelRouted = null, onChunk = null, onModelFallback = null, onContextCompacted = null, onFocusConsolidated = null, onRoundCheckpoint = null, onSlicePause = null, onLoopGuardStop = null, resolveWorkspaceStateEpoch = null, onWorkspaceDeltaSync = null, syncScheduler = null, enableCheckpointElision = true, estimatedSnapshotBytes = 64 * 1024, sleepFn = null, planCache = null, enablePlanCache = true, routineId = '', domainPackId = '', topicScope = '', allowedConnectors = [], memoryTainted = false, bindPlanSlots = null, onPlanCacheHit = null, onPlanTemplateExtracted = null, } = {}) {
     const tracker = cooldownTracker || createCooldownTracker();
     const keyList = Array.isArray(keys) ? keys.filter(Boolean) : [];
     if (!keyList.length) {
@@ -339,6 +339,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
             runSteps: Array.isArray(runSteps) && runSteps.length ? runSteps : traceSeq.toArray(),
         });
     let activeFocusState = normalizeFocusState(focusState);
+    let activeDtocState = normalizeDtocState(dtocState);
     let activeContextIndex = normalizeContextPilotIndex(contextIndex);
     const systemPrefixHash = computePrefixHash61(String(systemInstruction || ''));
     if (systemPrefixHash && !activeContextIndex.systemPrefixHash) {
@@ -389,26 +390,81 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
     const FOCUS_TRIGGER_TOOL_RE = /^(?:vm_|code_|wasm_|search_kb|grep_kb|read_pack|read_topic_mastery|get_weak_radar|web_browse|web_interactive|ws_)/i;
     const mergeFocusDeclarations = (decls = []) => {
         const base = Array.isArray(decls) ? decls : [];
-        if (enableFocusTools === false)
-            return base;
-        if (!base.length && enableFocusTools !== 'always')
-            return base;
-        const explicitOn = enableFocusTools === true || enableFocusTools === 'always';
-        if (!explicitOn) {
-            const hasFocusState = Boolean(activeFocusState.activePhase || activeFocusState.knowledgeBlocks.length > 0);
-            const hasCodingOrResearchTool = base.some(d => FOCUS_TRIGGER_TOOL_RE.test(String(d?.name || '')));
-            if (!hasFocusState && !hasCodingOrResearchTool)
-                return base;
-        }
         const seen = new Set(base.map(d => d?.name).filter(Boolean));
         const additions = [];
-        for (const fd of [START_FOCUS_DECLARATION, COMPLETE_FOCUS_DECLARATION, CHECKPOINT_FOCUS_DECLARATION]) {
-            if (!seen.has(fd.name)) {
-                seen.add(fd.name);
-                additions.push(fd);
+        if (enableFocusTools !== false && (base.length > 0 || enableFocusTools === 'always')) {
+            const explicitFocusOn = enableFocusTools === true || enableFocusTools === 'always';
+            const hasFocusState = Boolean(activeFocusState.activePhase || activeFocusState.knowledgeBlocks.length > 0);
+            const hasCodingOrResearchTool = base.some(d => FOCUS_TRIGGER_TOOL_RE.test(String(d?.name || '')));
+            if (explicitFocusOn || hasFocusState || hasCodingOrResearchTool) {
+                for (const fd of [START_FOCUS_DECLARATION, COMPLETE_FOCUS_DECLARATION, CHECKPOINT_FOCUS_DECLARATION]) {
+                    if (!seen.has(fd.name)) {
+                        seen.add(fd.name);
+                        additions.push(fd);
+                    }
+                }
+            }
+        }
+        if (enableDtocTools !== false) {
+            const explicitDtocOn = enableDtocTools === true || enableDtocTools === 'always';
+            const hasDtocEntries = activeDtocState.order.length > 0;
+            const hasArtifactReader = seen.has('read_run_artifact');
+            if (explicitDtocOn || hasDtocEntries || hasArtifactReader || typeof fetchArtifact === 'function') {
+                if (!seen.has(RESTORE_TOOL_OUTPUT_DECLARATION.name)) {
+                    seen.add(RESTORE_TOOL_OUTPUT_DECLARATION.name);
+                    additions.push(RESTORE_TOOL_OUTPUT_DECLARATION);
+                }
             }
         }
         return additions.length ? [...base, ...additions] : base;
+    };
+    const executeDtocCalls = async ({ dtocCalls = [], roundNum = 0 } = {}) => {
+        const dtocResponseParts = new Map();
+        for (const fc of dtocCalls) {
+            const fnName = String(fc?.name || '').trim();
+            const args = fc?.args && typeof fc.args === 'object' ? fc.args : {};
+            const restoreRes = await resolveDtocRestoration({
+                dtocState: activeDtocState,
+                args,
+                fetchArtifactFn: fetchArtifact,
+                capabilityVars: capabilityVars || {},
+                runId,
+                currentRound: roundNum,
+            });
+            activeDtocState = normalizeDtocState(restoreRes.dtocState);
+            const { dtocState: _omitState, ...publicResultRaw } = restoreRes;
+            const publicResult = publicResultRaw;
+            traceSeq.push({
+                round: roundNum,
+                kind: 'dtoc_restore',
+                toolName: fnName,
+                status: publicResult.ok ? 'done' : (publicResult.blocked ? 'blocked' : 'error'),
+                summary: publicResult.ok
+                    ? `Restored DTOC placeholder ${publicResult.placeholderId || publicResult.artifactId} (${publicResult.mode}, ${publicResult.returnedChars} chars)`
+                    : `DTOC restore failed (${publicResult.error || 'blocked'})`,
+            });
+            if (publicResult.ok) {
+                try {
+                    await onDtocRestored?.({
+                        round: roundNum,
+                        placeholderId: publicResult.placeholderId,
+                        artifactId: publicResult.artifactId,
+                        mode: publicResult.mode,
+                        returnedChars: publicResult.returnedChars,
+                        dtocState: activeDtocState,
+                    });
+                }
+                catch { }
+            }
+            dtocResponseParts.set(fc, {
+                functionResponse: {
+                    ...(fc.id ? { id: fc.id } : {}),
+                    name: fnName,
+                    response: { result: publicResult },
+                },
+            });
+        }
+        return { dtocResponseParts };
     };
     const executeFocusCalls = async ({ focusCalls = [], roundNum = 0, protectedTailCount = 0 } = {}) => {
         const focusResponseParts = new Map();
@@ -540,6 +596,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
             taskQuery,
             compactionMode,
             compactionTimeoutMs,
+            dtocState: activeDtocState,
+            dtocCompactMinBytes,
+            round: currentRound,
         });
         if (res.offloadedCount > 0 || res.compacted) {
             contentsSeq = res.contentsSeq ? res.contentsSeq.thaw() : createTransientSequence(res.contents);
@@ -551,7 +610,10 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
         if (res.recapGraph) {
             activeRecapGraph = res.recapGraph;
         }
-        if (res.offloadedCount > 0 || res.compacted) {
+        if (res.dtocState) {
+            activeDtocState = normalizeDtocState(res.dtocState);
+        }
+        if (res.offloadedCount > 0 || res.compacted || (res.dtocCompactedPlaceholdersCount || 0) > 0) {
             await onContextCompacted?.({
                 stage,
                 round: currentRound,
@@ -566,6 +628,10 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 summaryThunkHit: Boolean(res.summaryThunkHit),
                 compactionCreditCharged: Number(res.compactionCreditCharged || 0),
                 artifacts: res.offloadedArtifacts,
+                dtocFoldedArtifacts: res.dtocFoldedArtifacts || [],
+                dtocCompactedPlaceholdersCount: res.dtocCompactedPlaceholdersCount || 0,
+                dtocManifest: res.dtocManifest || '',
+                dtocState: activeDtocState,
                 ropeRootHash: activeRopeRoot,
                 hashropeStats: res.hashropeStats,
                 transientStats: contentsSeq.getStats(),
@@ -600,10 +666,15 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
             activeContents: preResumeSnap.toArray(),
             contentsSnapshot: preResumeSnap,
             compactionSummary: activeSummary,
+            focusState: activeFocusState,
+            dtocState: activeDtocState,
             modelMeta: lastMeta,
             repeatDetector,
             speculativeCache: activeSpeculativeCache,
         });
+        if (batchRes?.dtocState) {
+            activeDtocState = normalizeDtocState(batchRes.dtocState);
+        }
         if (batchRes?.paused) {
             const checkpointElisionStats = await finalizeCheckpointElision();
             return {
@@ -614,6 +685,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 round: currentRound,
                 meta: lastMeta,
                 compactionSummary: activeSummary,
+                focusState: activeFocusState,
+                dtocState: activeDtocState,
+                dtocStats: activeDtocState.stats,
                 contentsSnapshot: preResumeSnap,
                 transientStats: preResumeSnap.getStats(),
                 speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
@@ -666,6 +740,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
             hashropeStats: checkpointStats,
             recapGraph: activeRecapGraph,
             focusState: activeFocusState,
+            dtocState: activeDtocState,
             contextIndex: activeContextIndex,
             compactionSummary: activeSummary,
             recentCallSignatures: repeatDetector.getHistory(),
@@ -698,6 +773,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                     hashropeStats: checkpointStats,
                     recapGraph: activeRecapGraph,
                     focusState: activeFocusState,
+                    dtocState: activeDtocState,
                     contextIndex: activeContextIndex,
                     thunkStats: activeThunkPool.getStats(),
                     compactionSummary: activeSummary,
@@ -719,6 +795,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         hashropeStats: checkpointStats,
                         recapGraph: activeRecapGraph,
                         focusState: activeFocusState,
+                        dtocState: activeDtocState,
+                        dtocStats: activeDtocState.stats,
                         contextIndex: activeContextIndex,
                         contextPilotStats: activeContextIndex.stats,
                         contentsSnapshot: checkpointSnap,
@@ -1364,10 +1442,15 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                     }
                     const roundSnap = contentsSeq.snapshot();
                     const focusCalls = [];
+                    const dtocCalls = [];
                     const workerCalls = [];
+                    const canHandleDtocInline = typeof fetchArtifact === 'function';
                     for (const c of calls) {
                         if (enableFocusTools !== false && isFocusMemoryTool(c?.name)) {
                             focusCalls.push(c);
+                        }
+                        else if (canHandleDtocInline && isDtocTool(c?.name)) {
+                            dtocCalls.push(c);
                         }
                         else {
                             workerCalls.push(c);
@@ -1386,10 +1469,14 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                             contentsSnapshot: roundSnap,
                             compactionSummary: activeSummary,
                             focusState: activeFocusState,
+                            dtocState: activeDtocState,
                             modelMeta: stepMeta,
                             repeatDetector,
                             speculativeCache: activeSpeculativeCache,
                         });
+                    }
+                    if (batchRes?.dtocState) {
+                        activeDtocState = normalizeDtocState(batchRes.dtocState);
                     }
                     if (batchRes?.paused) {
                         const checkpointElisionStats = await finalizeCheckpointElision();
@@ -1406,6 +1493,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                             hashropeStats: computeRopeStats(ropeStore, localRopeRoot, { mode: 'dual_write' }),
                             recapGraph: activeRecapGraph,
                             focusState: activeFocusState,
+                            dtocState: activeDtocState,
+                            dtocStats: activeDtocState.stats,
                             contextIndex: activeContextIndex,
                             contextPilotStats: activeContextIndex.stats,
                             contentsSnapshot: pausedSnap,
@@ -1441,8 +1530,15 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                             localRopeRoot = activeRopeRoot;
                         }
                     }
+                    let dtocExecOut = { dtocResponseParts: new Map() };
+                    if (dtocCalls.length > 0) {
+                        dtocExecOut = await executeDtocCalls({
+                            dtocCalls,
+                            roundNum: r,
+                        });
+                    }
                     let finalResponseParts = workerResponseParts;
-                    if (focusCalls.length > 0) {
+                    if (focusCalls.length > 0 || dtocCalls.length > 0) {
                         let wIdx = 0;
                         finalResponseParts = [];
                         for (const c of calls) {
@@ -1450,6 +1546,11 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                                 const fp = focusExecOut.focusResponseParts.get(c);
                                 if (fp)
                                     finalResponseParts.push(fp);
+                            }
+                            else if (canHandleDtocInline && isDtocTool(c?.name)) {
+                                const dp = dtocExecOut.dtocResponseParts.get(c);
+                                if (dp)
+                                    finalResponseParts.push(dp);
                             }
                             else {
                                 const wp = workerResponseParts[wIdx];
@@ -1510,6 +1611,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         hashropeStats: checkpointStats,
                         recapGraph: activeRecapGraph,
                         focusState: activeFocusState,
+                        dtocState: activeDtocState,
                         contextIndex: activeContextIndex,
                         compactionSummary: activeSummary,
                         recentCallSignatures: repeatDetector.getHistory(),
@@ -1542,6 +1644,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                                 hashropeStats: checkpointStats,
                                 recapGraph: activeRecapGraph,
                                 focusState: activeFocusState,
+                                dtocState: activeDtocState,
                                 contextIndex: activeContextIndex,
                                 thunkStats: activeThunkPool.getStats(),
                                 compactionSummary: activeSummary,
@@ -1563,6 +1666,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                                     hashropeStats: checkpointStats,
                                     recapGraph: activeRecapGraph,
                                     focusState: activeFocusState,
+                                    dtocState: activeDtocState,
+                                    dtocStats: activeDtocState.stats,
                                     contextIndex: activeContextIndex,
                                     contextPilotStats: activeContextIndex.stats,
                                     contentsSnapshot: checkpointSnap,
@@ -1597,6 +1702,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         compactionSummary: activeSummary,
                         recapGraph: activeRecapGraph,
                         focusState: activeFocusState,
+                        dtocState: activeDtocState,
+                        dtocStats: activeDtocState.stats,
                         contextIndex: activeContextIndex,
                         contextPilotStats: activeContextIndex.stats,
                         contentsSnapshot: finalSnap,
@@ -1724,6 +1831,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 compactionSummary: activeSummary,
                 recapGraph: activeRecapGraph,
                 focusState: activeFocusState,
+                dtocState: activeDtocState,
+                dtocStats: activeDtocState.stats,
                 contextIndex: activeContextIndex,
                 contextPilotStats: activeContextIndex.stats,
                 contentsSnapshot: finalSnap,
@@ -1806,6 +1915,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
         meta: lastMeta,
         compactionSummary: activeSummary,
         focusState: activeFocusState,
+        dtocState: activeDtocState,
+        dtocStats: activeDtocState.stats,
         contextIndex: activeContextIndex,
         contextPilotStats: activeContextIndex.stats,
         speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,

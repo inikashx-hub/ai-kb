@@ -373,7 +373,6 @@ export declare const CURATED_MCP_DIRECTORY: ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 title?: undefined;
                 query: {
                     type: string;
@@ -393,6 +392,7 @@ export declare const CURATED_MCP_DIRECTORY: ({
                 ref?: undefined;
                 repo?: undefined;
                 issue_number?: undefined;
+                body?: undefined;
             };
             required: string[];
         };
@@ -406,7 +406,6 @@ export declare const CURATED_MCP_DIRECTORY: ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
                 kind?: undefined;
@@ -426,6 +425,7 @@ export declare const CURATED_MCP_DIRECTORY: ({
                 path?: undefined;
                 ref?: undefined;
                 issue_number?: undefined;
+                body?: undefined;
             };
             required: string[];
         };
@@ -439,7 +439,6 @@ export declare const CURATED_MCP_DIRECTORY: ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
                 kind?: undefined;
@@ -455,6 +454,7 @@ export declare const CURATED_MCP_DIRECTORY: ({
                 };
                 path?: undefined;
                 ref?: undefined;
+                body?: undefined;
             };
             required: string[];
         };
@@ -468,7 +468,6 @@ export declare const CURATED_MCP_DIRECTORY: ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
                 kind?: undefined;
@@ -487,6 +486,7 @@ export declare const CURATED_MCP_DIRECTORY: ({
                     description: string;
                 };
                 issue_number?: undefined;
+                body?: undefined;
             };
             required: string[];
         };
@@ -593,9 +593,9 @@ export declare const CURATED_MCP_DIRECTORY: ({
             required?: undefined;
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
+                body?: undefined;
                 first: {
                     type: string;
                     description: string;
@@ -617,8 +617,8 @@ export declare const CURATED_MCP_DIRECTORY: ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 title?: undefined;
+                body?: undefined;
                 query: {
                     type: string;
                     description: string;
@@ -645,9 +645,9 @@ export declare const CURATED_MCP_DIRECTORY: ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
+                body?: undefined;
                 first?: undefined;
                 issue_id: {
                     type: string;
@@ -670,8 +670,8 @@ export declare const CURATED_MCP_DIRECTORY: ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
+                body?: undefined;
                 first?: undefined;
                 team_id: {
                     type: string;
@@ -704,9 +704,9 @@ export declare const CURATED_MCP_DIRECTORY: ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
+                body?: undefined;
                 first?: undefined;
                 team_id?: undefined;
                 description?: undefined;
@@ -1127,7 +1127,6 @@ export declare function listCuratedDirectorySpecs(): ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 title?: undefined;
                 query: {
                     type: string;
@@ -1147,6 +1146,7 @@ export declare function listCuratedDirectorySpecs(): ({
                 ref?: undefined;
                 repo?: undefined;
                 issue_number?: undefined;
+                body?: undefined;
             };
             required: string[];
         };
@@ -1160,7 +1160,6 @@ export declare function listCuratedDirectorySpecs(): ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
                 kind?: undefined;
@@ -1180,6 +1179,7 @@ export declare function listCuratedDirectorySpecs(): ({
                 path?: undefined;
                 ref?: undefined;
                 issue_number?: undefined;
+                body?: undefined;
             };
             required: string[];
         };
@@ -1193,7 +1193,6 @@ export declare function listCuratedDirectorySpecs(): ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
                 kind?: undefined;
@@ -1209,6 +1208,7 @@ export declare function listCuratedDirectorySpecs(): ({
                 };
                 path?: undefined;
                 ref?: undefined;
+                body?: undefined;
             };
             required: string[];
         };
@@ -1222,7 +1222,6 @@ export declare function listCuratedDirectorySpecs(): ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
                 kind?: undefined;
@@ -1241,6 +1240,7 @@ export declare function listCuratedDirectorySpecs(): ({
                     description: string;
                 };
                 issue_number?: undefined;
+                body?: undefined;
             };
             required: string[];
         };
@@ -1347,9 +1347,9 @@ export declare function listCuratedDirectorySpecs(): ({
             required?: undefined;
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
+                body?: undefined;
                 first: {
                     type: string;
                     description: string;
@@ -1371,8 +1371,8 @@ export declare function listCuratedDirectorySpecs(): ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 title?: undefined;
+                body?: undefined;
                 query: {
                     type: string;
                     description: string;
@@ -1399,9 +1399,9 @@ export declare function listCuratedDirectorySpecs(): ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
+                body?: undefined;
                 first?: undefined;
                 issue_id: {
                     type: string;
@@ -1424,8 +1424,8 @@ export declare function listCuratedDirectorySpecs(): ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
+                body?: undefined;
                 first?: undefined;
                 team_id: {
                     type: string;
@@ -1458,9 +1458,9 @@ export declare function listCuratedDirectorySpecs(): ({
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
+                body?: undefined;
                 first?: undefined;
                 team_id?: undefined;
                 description?: undefined;
@@ -1881,7 +1881,6 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 title?: undefined;
                 query: {
                     type: string;
@@ -1901,6 +1900,7 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
                 ref?: undefined;
                 repo?: undefined;
                 issue_number?: undefined;
+                body?: undefined;
             };
             required: string[];
         };
@@ -1914,7 +1914,6 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
                 kind?: undefined;
@@ -1934,6 +1933,7 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
                 path?: undefined;
                 ref?: undefined;
                 issue_number?: undefined;
+                body?: undefined;
             };
             required: string[];
         };
@@ -1947,7 +1947,6 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
                 kind?: undefined;
@@ -1963,6 +1962,7 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
                 };
                 path?: undefined;
                 ref?: undefined;
+                body?: undefined;
             };
             required: string[];
         };
@@ -1976,7 +1976,6 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
                 kind?: undefined;
@@ -1995,6 +1994,7 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
                     description: string;
                 };
                 issue_number?: undefined;
+                body?: undefined;
             };
             required: string[];
         };
@@ -2101,9 +2101,9 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
             required?: undefined;
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
+                body?: undefined;
                 first: {
                     type: string;
                     description: string;
@@ -2125,8 +2125,8 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 title?: undefined;
+                body?: undefined;
                 query: {
                     type: string;
                     description: string;
@@ -2153,9 +2153,9 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
+                body?: undefined;
                 first?: undefined;
                 issue_id: {
                     type: string;
@@ -2178,8 +2178,8 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
+                body?: undefined;
                 first?: undefined;
                 team_id: {
                     type: string;
@@ -2212,9 +2212,9 @@ export declare function getCuratedDirectorySpec(providerOrConnectorId?: string):
         inputSchema: {
             type: string;
             properties: {
-                body?: undefined;
                 query?: undefined;
                 title?: undefined;
+                body?: undefined;
                 first?: undefined;
                 team_id?: undefined;
                 description?: undefined;

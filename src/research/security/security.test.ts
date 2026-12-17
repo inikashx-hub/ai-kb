@@ -20,6 +20,11 @@ import {
   buildMutatingToolPreviewReceipt,
   verifyMutatingToolCommitReceipt,
   verifyArtifactProvenanceSync,
+  createInitialRacState,
+  evaluateRacStepAuthorization,
+  commitRacStepOutcome,
+  reanchorRacLineage,
+  verifyRacStateIntegrity,
 } from './index.js';
 
 test('Security domain: tenancy & financial policy enforce scoping and hard blocks', async () => {
@@ -180,4 +185,68 @@ test('Security domain: SecureClaw unified PREVIEW -> COMMIT receipts bind args, 
   assert.equal(badEpoch.ok, false);
   assert.equal(badEpoch.code, 'stale_external_state');
 });
+
+test('Security domain: Workflow-Lineage Authorization Consistency (RAC-1..RAC-5)', () => {
+  const s0 = createInitialRacState({
+    runId: 'run-sec-rac-1',
+    sessionId: 'sess-sec-rac-1',
+    workspaceId: 'ws-sec',
+  });
+
+  // External MCP read attenuates privilege ceiling and locks connector
+  const s1 = commitRacStepOutcome(s0, {
+    toolName: 'mcp__notion__search_pages',
+    rawToolName: 'search_pages',
+    connectorId: 'notion',
+    accessLevel: 'read',
+    ok: true,
+  });
+
+  // RAC-1: Same-connector privileged step-up blocked
+  const stepUp = evaluateRacStepAuthorization(s1, {
+    toolName: 'mcp__notion__create_page',
+    rawToolName: 'create_page',
+    connectorId: 'notion',
+    accessLevel: 'write',
+  });
+  assert.equal(stepUp.allowed, false);
+  assert.equal(stepUp.ruleId, 'RAC-1');
+
+  // RAC-3: Cross-connector pivot blocked
+  const crossPivot = evaluateRacStepAuthorization(s1, {
+    toolName: 'mcp__slack__post_message',
+    rawToolName: 'post_message',
+    connectorId: 'slack',
+    accessLevel: 'write',
+  });
+  assert.equal(crossPivot.allowed, false);
+  assert.equal(crossPivot.ruleId, 'RAC-3');
+
+  // RAC-2: Single-call HITL grant cannot propagate downstream
+  const s2 = commitRacStepOutcome(s1, {
+    toolName: 'ws_gmail_send_draft',
+    ok: true,
+    singleCallGrant: true,
+  });
+  const afterSingleGrant = evaluateRacStepAuthorization(s2, {
+    toolName: 'mcp__notion__search_pages',
+    rawToolName: 'search_pages',
+    connectorId: 'notion',
+    accessLevel: 'read',
+  });
+  assert.equal(afterSingleGrant.allowed, false);
+  assert.equal(afterSingleGrant.ruleId, 'RAC-2');
+
+  // Root re-anchor restores capability and RAC-5 rejects tampering or cross-session replay
+  const s3 = reanchorRacLineage(s2, { approvalId: 'appr-sec-1', round: 2 });
+  assert.equal(evaluateRacStepAuthorization(s3, { toolName: 'vm_exec' }).allowed, true);
+  assert.equal(verifyRacStateIntegrity({ ...s3, lineageDigestSha256: '0'.repeat(64) }).ok, false);
+  const crossSession = evaluateRacStepAuthorization(s3, {
+    toolName: 'search_kb_hybrid',
+    sessionId: 'other-session',
+  });
+  assert.equal(crossSession.allowed, false);
+  assert.equal(crossSession.ruleId, 'RAC-5');
+});
+
 

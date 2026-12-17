@@ -12803,6 +12803,24 @@ export class WorkspaceDO {
           });
           continue;
         }
+        const progentRequiresReauth = Boolean(!isFirstResumed && !progentVerdict.allowed && progentVerdict.decision === "require_reauth");
+        const canInlineClientSandbox = !isFirstResumed && !progentRequiresReauth && sandboxTier0Eligible && Boolean(sandboxAutoRun) && !requiresIfcApprovalGate && this.hasOpenBrowserClient();
+        const sandboxRequiresBrowserHitl = sandboxTier0Eligible && !canInlineClientSandbox;
+        const requiresVmGateHitl = Boolean(
+          isVm && (progentRequiresReauth || vmOrSandboxGate?.requireHitl || capabilityFlow.requireHitl || requiresIfcApprovalGate || (vmOrSandboxGate?.tainted && fc.name === "vm_exec"))
+        );
+        const requiresSandboxGateHitl = Boolean(
+          isSandbox && (progentRequiresReauth || vmOrSandboxGate?.requireHitl || capabilityFlow.requireHitl || requiresIfcApprovalGate || sandboxRequiresBrowserHitl)
+        );
+        const isIfcExtraGate = Boolean(
+          requiresIfcApprovalGate && !(isMcpWrite || isWsWrite || isWebWrite || isWebCredential || isVm || isSandbox)
+        );
+        const willPresentHitlCard = Boolean(
+          !isAutonomous &&
+          !isFirstResumed &&
+          (isMcpWrite || isWsWrite || isWebWrite || isWebCredential || requiresVmGateHitl || requiresSandboxGateHitl || isIfcExtraGate || progentRequiresReauth)
+        );
+        let preHitlRacVerdict = null;
         const skipRacForDeniedResume = Boolean(isFirstResumed && firstDecision && !firstDecision.approved);
         if (!skipRacForDeniedResume && toolCtx?.racState) {
           const racArgsForCheck = (isFirstResumed && firstDecision?.args && typeof firstDecision.args === "object")
@@ -12813,6 +12831,13 @@ export class WorkspaceDO {
           const racConnId = entry?.connectorRow?.id || (kbToolSet.has(fc.name) ? "builtin_kb" : "");
           const racTransport = entry?.connectorRow?.transport || "";
           const racBuiltIn = Boolean(kbToolSet.has(fc.name) || racTransport === "builtin");
+          const allowSafeWorkspaceDataSink = Boolean(
+            (fc.name === "vm_write_file" || fc.name === "vm_edit_file") &&
+            !isAutonomous &&
+            vmOrSandboxGate?.decision === "allow" &&
+            !vmOrSandboxGate?.requireHitl &&
+            capabilityFlow?.policy !== "control_sink_block"
+          );
           const racVerdict = evaluateRacStepAuthorization(toolCtx.racState, {
             toolName: fc.name,
             rawToolName: entry?.tool?.name || fc.name,
@@ -12827,71 +12852,68 @@ export class WorkspaceDO {
             round: curRound,
             singleCallApproved: Boolean(isFirstResumed && firstDecision?.approved),
             racReanchor: Boolean(isFirstResumed && firstDecision?.racReanchor),
+            allowSafeWorkspaceDataSink,
             isAutonomous,
             taintedReasons: turnTaintedReasons,
           });
           if (!racVerdict.allowed) {
-            const callId = fc.id || makeUid("tc");
-            toolCtx.racState = commitRacStepOutcome(toolCtx.racState, {
-              toolName: fc.name,
-              rawToolName: entry?.tool?.name || fc.name,
-              args: racArgsForCheck,
-              connectorId: racConnId,
-              accessLevel: racAccess,
-              builtIn: racBuiltIn,
-              transport: racTransport,
-              round: curRound,
-              ok: false,
-              blocked: true,
-              violationKind: racVerdict.violationKind,
-              reason: racVerdict.reason,
-            });
-            upsertToolRecord({
-              id: callId,
-              name: fc.name,
-              args: racArgsForCheck,
-              status: "error",
-              summary: racVerdict.reason.slice(0, 120),
-              layerLabel: racVerdict.layerLabel || "RAC Lineage · Drift Block",
-              durationMs: 0,
-              addedCiteKeys: [],
-            });
-            this.appendDurableRunStep(activeRunId, {
-              round: curRound,
-              kind: "rac_block",
-              toolName: fc.name,
-              status: "blocked",
-              summary: racVerdict.reason.slice(0, 200),
-            });
-            responseParts.push({
-              functionResponse: {
-                ...(fc.id ? { id: fc.id } : {}),
+            const mustBlockBeforeHitl =
+              !willPresentHitlCard ||
+              racVerdict.ruleId === "RAC-5" ||
+              racVerdict.ruleId === "RAC-4" ||
+              racVerdict.ruleId === "RAC-2";
+            if (mustBlockBeforeHitl) {
+              const callId = fc.id || makeUid("tc");
+              toolCtx.racState = commitRacStepOutcome(toolCtx.racState, {
+                toolName: fc.name,
+                rawToolName: entry?.tool?.name || fc.name,
+                args: racArgsForCheck,
+                connectorId: racConnId,
+                accessLevel: racAccess,
+                builtIn: racBuiltIn,
+                transport: racTransport,
+                round: curRound,
+                ok: false,
+                blocked: true,
+                violationKind: racVerdict.violationKind,
+                reason: racVerdict.reason,
+              });
+              upsertToolRecord({
+                id: callId,
                 name: fc.name,
-                response: {
-                  result: {
-                    error: racVerdict.reason,
-                    racBlocked: true,
-                    racViolationKind: racVerdict.violationKind,
-                    racRuleId: racVerdict.ruleId,
+                args: racArgsForCheck,
+                status: "error",
+                summary: racVerdict.reason.slice(0, 120),
+                layerLabel: racVerdict.layerLabel || "RAC Lineage · Drift Block",
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              this.appendDurableRunStep(activeRunId, {
+                round: curRound,
+                kind: "rac_block",
+                toolName: fc.name,
+                status: "blocked",
+                summary: racVerdict.reason.slice(0, 200),
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: {
+                    result: {
+                      error: racVerdict.reason,
+                      racBlocked: true,
+                      racViolationKind: racVerdict.violationKind,
+                      racRuleId: racVerdict.ruleId,
+                    },
                   },
                 },
-              },
-            });
-            continue;
+              });
+              continue;
+            }
+            preHitlRacVerdict = racVerdict;
           }
         }
-        const progentRequiresReauth = Boolean(!isFirstResumed && !progentVerdict.allowed && progentVerdict.decision === "require_reauth");
-        const canInlineClientSandbox = !isFirstResumed && !progentRequiresReauth && sandboxTier0Eligible && Boolean(sandboxAutoRun) && !requiresIfcApprovalGate && this.hasOpenBrowserClient();
-        const sandboxRequiresBrowserHitl = sandboxTier0Eligible && !canInlineClientSandbox;
-        const requiresVmGateHitl = Boolean(
-          isVm && (progentRequiresReauth || vmOrSandboxGate?.requireHitl || capabilityFlow.requireHitl || requiresIfcApprovalGate || (vmOrSandboxGate?.tainted && fc.name === "vm_exec"))
-        );
-        const requiresSandboxGateHitl = Boolean(
-          isSandbox && (progentRequiresReauth || vmOrSandboxGate?.requireHitl || capabilityFlow.requireHitl || requiresIfcApprovalGate || sandboxRequiresBrowserHitl)
-        );
-        const isIfcExtraGate = Boolean(
-          requiresIfcApprovalGate && !(isMcpWrite || isWsWrite || isWebWrite || isWebCredential || isVm || isSandbox)
-        );
         if (!isFirstResumed && capabilityFlow.requireHitl && !requiresIfcApprovalGate && !progentRequiresReauth && !(isMcpWrite || isWsWrite || isWebWrite || isWebCredential || isVm || isSandbox)) {
           const callId = fc.id || makeUid("tc");
           const capErr = capabilityFlow.reason || `Blocked "${fc.name}": capability handle requires explicit confirmation before entering a control argument.`;
@@ -13249,6 +13271,7 @@ export class WorkspaceDO {
             ifcState: toolCtx?.ifcState || null,
           });
           if (
+            !preHitlRacVerdict &&
             !prefFork.ambiguous &&
             !isWebCredential &&
             !isVm &&
@@ -13285,10 +13308,18 @@ export class WorkspaceDO {
                 dlpFindings: preDlp.findings,
               };
             }
-            const canPromote = Boolean(standing?.promotionEligible !== false) && !standing?.hardBlocked && !preDlp.requiresConsent && !capCheck.requiresStrictReview && !progentRequiresReauth && !capabilityFlow.hasCapabilityVars;
+            const canPromote = Boolean(standing?.promotionEligible !== false) && !preHitlRacVerdict && !standing?.hardBlocked && !preDlp.requiresConsent && !capCheck.requiresStrictReview && !progentRequiresReauth && !capabilityFlow.hasCapabilityVars;
             pendingAction = {
               ...pendingAction,
               promotionEligible: canPromote,
+              ...(preHitlRacVerdict
+                ? {
+                    racDriftWarning: preHitlRacVerdict.reason,
+                    racRuleId: preHitlRacVerdict.ruleId,
+                    racViolationKind: preHitlRacVerdict.violationKind,
+                    racSingleCallOnly: true,
+                  }
+                : {}),
               hardBlocked: Boolean(standing?.hardBlocked || capCheck.hardBlocked),
               hardBlockCategory: standing?.hardBlockCategory || capCheck.hardBlockCategory || "",
               hardBlockCategoryLabel: standing?.hardBlockCategoryLabel || capCheck.hardBlockCategoryLabel || "",
@@ -13367,7 +13398,6 @@ export class WorkspaceDO {
                 focusState: latestFocusState,
                 dtocState: latestDtocState,
                 contextIndex: latestContextIndex,
-                racState: toolCtx.racState,
                 partialText: gatheredText,
                 pendingCall: fc,
                 remainingCalls: callsList.slice(i + 1),

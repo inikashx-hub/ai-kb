@@ -725,6 +725,19 @@ export function createChatLoopService(deps: ChatLoopDeps) {
 
     const racCommitExecuted = (okFlag: boolean, argsUsed: any = fc.args || {}, extra: any = {}) => {
       if (!toolCtx?.racState || fc.name === 'ptc_exec') return;
+      if (
+        forceMcpDecision?.racReanchor &&
+        (toolCtx.racState.nonInheritableActive ||
+          toolCtx.racState.trustZone === 'external_untrusted' ||
+          toolCtx.racState.lockedToConnectorId)
+      ) {
+        toolCtx.racState = reanchorRacLineage(toolCtx.racState, {
+          approvalId: String(forceMcpDecision?.approvalId || ''),
+          authorizedBy: 'interactive_hitl',
+          reason: 'Direct HITL root re-anchor',
+          round: Number(toolCtx?.currentRound || 0),
+        });
+      }
       toolCtx.racState = commitRacStepOutcome(toolCtx.racState, {
         toolName: fc.name,
         rawToolName: mcpEntry?.tool?.name || fc.name,
@@ -2459,7 +2472,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           const subOut: any = await runExpressSingleToolCall({
             fc: { id: `${callId}_ptc_${seq}`, name: toolName, args },
             mcpLookup,
-            toolCtx,
+            toolCtx: { ...toolCtx, racState: null },
             callbacks: {
               onSourcesAppend: callbacks.onSourcesAppend,
               onToolEvent: undefined,
@@ -3907,8 +3920,6 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   ifcState: toolCtx.ifcState,
                   progentPolicy: toolCtx.progentPolicy,
                   racState: toolCtx.racState,
-                  racState: toolCtx.racState,
-                  racState: toolCtx.racState,
                   recentCallSignatures: repeatDetector.getHistory(),
                   workspaceId: toolCtx.workspaceId,
                   domainPackId: activePack.id,
@@ -3937,6 +3948,23 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             const callId = approvalGate.callId || fc.id || makeThreadUid('tc');
 
             if (approvalGate.blockedByDlp) {
+              if (approvalGate.racBlocked && toolCtx?.racState) {
+                const blockedEntry = mcpBundle.toolLookup.get(fc.name);
+                toolCtx.racState = commitRacStepOutcome(toolCtx.racState, {
+                  toolName: fc.name,
+                  rawToolName: blockedEntry?.tool?.name || fc.name,
+                  args: fc.args || {},
+                  connectorId: blockedEntry?.connector?.id || '',
+                  accessLevel: blockedEntry ? blockedEntry.accessLevel : 'read',
+                  builtIn: Boolean(blockedEntry?.connector?.builtIn || blockedEntry?.connector?.transport === 'builtin'),
+                  transport: blockedEntry?.connector?.transport || '',
+                  round: curRound,
+                  ok: false,
+                  blocked: true,
+                  violationKind: approvalGate.racViolationKind || 'authorization_drift_step_up',
+                  reason: approvalGate.dlp?.blockReason || approvalGate.eventSummary || 'Blocked by RAC lineage',
+                });
+              }
               callbacks.onToolEvent?.({
                 id: callId,
                 name: fc.name,
@@ -3951,7 +3979,16 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 functionResponse: {
                   ...(fc.id ? { id: fc.id } : {}),
                   name: fc.name,
-                  response: { result: { error: approvalGate.dlp.blockReason, dlpBlocked: true } },
+                  response: {
+                    result: approvalGate.racBlocked
+                      ? {
+                          error: approvalGate.dlp.blockReason,
+                          racBlocked: true,
+                          racViolationKind: approvalGate.racViolationKind || '',
+                          racRuleId: approvalGate.racRuleId || '',
+                        }
+                      : { error: approvalGate.dlp.blockReason, dlpBlocked: true },
+                  },
                 },
               });
               continue;
@@ -4039,6 +4076,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   ptcState: toolCtx.ptcState,
                   ifcState: toolCtx.ifcState,
                   progentPolicy: toolCtx.progentPolicy,
+                  racState: toolCtx.racState,
                   recentCallSignatures: repeatDetector.getHistory(),
                   round: curRound,
                   maxRounds,
@@ -4111,6 +4149,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   ptcState: toolCtx.ptcState,
                   ifcState: toolCtx.ifcState,
                   progentPolicy: toolCtx.progentPolicy,
+                  racState: toolCtx.racState,
                   recentCallSignatures: repeatDetector.getHistory(),
                   round: curRound,
                   maxRounds,

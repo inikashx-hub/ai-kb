@@ -121,8 +121,8 @@ export declare function validateStandingRuleCandidate(input?: any, meta?: any): 
     error: string;
     rule?: undefined;
 } | {
-    category?: undefined;
     error?: undefined;
+    category?: undefined;
     ok: boolean;
     hardBlocked: boolean;
     rule: StandingRule;
@@ -158,9 +158,9 @@ export declare function buildRuleDraftFromPendingAction(pendingAction?: any, { t
     ruleDraft?: undefined;
     scopeSummary?: undefined;
 } | {
+    reason?: undefined;
     category?: undefined;
     categoryLabel?: undefined;
-    reason?: undefined;
     eligible: boolean;
     hardBlocked: boolean;
     ruleDraft: StandingRule;

@@ -11,6 +11,7 @@ import { scanAndSanitizeInboundContent } from '../security/security-core.js';
 import { inspectOutboundPayloadDlp } from '../security/security-core.js';
 import { evaluateCapabilityDataFlow } from '../security/capability-isolation.js';
 import { evaluateProgentToolCall } from '../security/progent-policy.js';
+import { evaluateRacStepAuthorization } from '../security/rac-lineage.js';
 import { CODING_WRITE_TOOL_NAMES, isCodingTool } from '../workspace/coding-session.js';
 import { isToolAllowedByConnectors } from '../workspace/duet/duet-routines.js';
 import { isSandboxTool, isVmWorkspaceTool } from '../workspace/sandbox-core.js';
@@ -31,6 +32,7 @@ export const PTC_MAX_VAR_VALUE_CHARS = 16_000;
 export const PTC_FORBIDDEN_NESTED_TOOLS = new Set([
     'ptc_exec',
     'read_run_artifact',
+    'restore_tool_output',
     'declassify_run_artifact',
     'narrow_run_policy',
     'discover_mcp_tools',
@@ -222,7 +224,7 @@ export function validatePtcExecArgs(rawArgs = {}) {
  * Guarantees write/mutating, credential, VM-exec, recursive, and out-of-scope tools
  * cannot bypass human-in-the-loop approval or Progent/CaMeL/DLP policies.
  */
-export function classifyPtcNestedToolAdmission(rawToolName = '', rawArgs = {}, { mcpLookup = null, allowedConnectors = [], progentPolicy = null, ifcState = null, capabilityVars = {}, } = {}) {
+export function classifyPtcNestedToolAdmission(rawToolName = '', rawArgs = {}, { mcpLookup = null, allowedConnectors = [], progentPolicy = null, ifcState = null, capabilityVars = {}, racState = null, sessionId = '', runId = '', workspaceId = '', round = 0, } = {}) {
     const toolName = String(rawToolName || '').trim();
     if (!toolName) {
         return {
@@ -358,6 +360,32 @@ export function classifyPtcNestedToolAdmission(rawToolName = '', rawArgs = {}, {
                 requiresApproval: progentVerdict.decision === 'require_reauth',
                 reason: progentVerdict.reason || `Blocked "${toolName}" by Progent policy.`,
                 layerLabel: 'Progent Guard · Policy Block',
+            };
+        }
+    }
+    if (racState) {
+        const racVerdict = evaluateRacStepAuthorization(racState, {
+            toolName,
+            rawToolName: mcpEntry?.tool?.name || toolName,
+            args,
+            connectorId: mcpEntry?.connector?.id || '',
+            accessLevel: mcpEntry?.accessLevel || 'read',
+            builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
+            transport: mcpEntry?.connector?.transport || '',
+            sessionId,
+            runId,
+            workspaceId,
+            round,
+        });
+        if (!racVerdict.allowed) {
+            return {
+                allowed: false,
+                policyBlocked: true,
+                requiresApproval: Boolean(racVerdict.requiresReanchor),
+                reason: racVerdict.reason || `Blocked "${toolName}" by Workflow-Lineage Authorization Consistency (RAC).`,
+                layerLabel: racVerdict.layerLabel || 'RAC Lineage · Drift Block',
+                racViolationKind: racVerdict.violationKind,
+                racRuleId: racVerdict.ruleId,
             };
         }
     }

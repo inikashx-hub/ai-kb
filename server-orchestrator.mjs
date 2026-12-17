@@ -912,6 +912,7 @@ export function createOrchestrationService({
         requiresEndorsement ||
         requiresDeclassification ||
         requiresProgentReauth ||
+        Boolean(pendingAct?.racReanchor) ||
         pendingAct?.paymentIntent ||
         isCredentialPause
       );
@@ -1152,6 +1153,7 @@ export function createOrchestrationService({
             ifcDeclassification,
             progentAuthorized: Boolean(approved && requiresProgentReauth),
             progentPolicy: widenedProgentPolicy || finalPaused.progentPolicy || null,
+            racReanchor: Boolean(approved && (body.racReanchor === true || pendingAct?.racReanchor === true)),
             credentialAuthorized: Boolean(isCredentialPause && approved),
             entryId: String(body.entryId || body.args?.entryId || finalPaused?.pendingCall?.fc?.args?.entryId || ''),
             args: body.args,
@@ -1538,6 +1540,22 @@ export function createOrchestrationService({
         return res.status(403).json({ error: 'Run belongs to another workspace.' });
       }
       return res.json(cpData);
+    });
+
+    app.get('/api/runs/:runId/rac-lineage', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const runId = String(req.params.runId || '').trim();
+      if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+      const runStore = getServerRunStore();
+      const racData = await (runStore.getRunRacLineageAsync
+        ? runStore.getRunRacLineageAsync(runId)
+        : runStore.getRunRacLineage?.(runId));
+      if (!racData) return res.status(404).json({ error: 'Run not found' });
+      if (sanitizeTenantId(racData.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+        return res.status(403).json({ error: 'Run belongs to another workspace.' });
+      }
+      return res.json(racData);
     });
   };
 

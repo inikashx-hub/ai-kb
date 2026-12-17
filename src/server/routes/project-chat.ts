@@ -255,6 +255,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
         requiresEndorsement ||
         requiresDeclassification ||
         requiresProgentReauth ||
+        Boolean(pendingAct?.racReanchor) ||
         pendingAct?.paymentIntent
     );
     const passkeyCount =
@@ -481,6 +482,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
           ifcDeclassification,
           progentAuthorized: Boolean(approved && requiresProgentReauth),
           progentPolicy: widenedProgentPolicy || patchedPausedState.progentPolicy || null,
+          racReanchor: Boolean(approved && (body.racReanchor === true || pendingAct?.racReanchor === true)),
           credentialAuthorized: Boolean(isCredentialPause && approved),
           entryId: String(
             body.entryId || effectiveResolvedArgs?.entryId || pausedState?.pendingCall?.fc?.args?.entryId || ''

@@ -13,7 +13,7 @@ export declare function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBa
     onSpeculativeCacheHit?: any;
     onSpeculativePrefetch?: any;
 }): any;
-export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, planCache, enablePlanCache, routineId, domainPackId, topicScope, allowedConnectors, memoryTainted, bindPlanSlots, onPlanCacheHit, onPlanTemplateExtracted, }?: any): Promise<{
+export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, dtocState, dtocCompactMinBytes, enableDtocTools, fetchArtifact, capabilityVars, onDtocRestored, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, planCache, enablePlanCache, routineId, domainPackId, topicScope, allowedConnectors, memoryTainted, bindPlanSlots, onPlanCacheHit, onPlanTemplateExtracted, }?: any): Promise<{
     recapGraph?: undefined;
     completed: boolean;
     pausedForApproval: boolean;
@@ -22,6 +22,30 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     round: number;
     meta: any;
     compactionSummary: string;
+    focusState: {
+        version: number;
+        activePhase: {
+            phaseId: string;
+            phaseLabel: string;
+            objective: string;
+            targetScope: string[];
+            startTurnIdx: number;
+            startTurnHash: string;
+            startedRound: number;
+            startBytes: number;
+            startedAt: string;
+        };
+        knowledgeBlocks: any[];
+        stats: {
+            phasesStarted: number;
+            phasesCompleted: number;
+            totalPrunedTurns: number;
+            totalPrunedBytes: number;
+            knowledgeChars: number;
+        };
+    };
+    dtocState: import("./dtoc-placeholders.js").DtocState;
+    dtocStats: import("./dtoc-placeholders.js").DtocStats;
     contentsSnapshot: any;
     transientStats: any;
     speculativeCacheStats: any;
@@ -47,7 +71,6 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     thunkStats?: undefined;
     apcResult?: undefined;
     lastErr?: undefined;
-    focusState?: undefined;
     contextIndex?: undefined;
     contextPilotStats?: undefined;
     apcStats?: undefined;
@@ -99,6 +122,8 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
             knowledgeChars: number;
         };
     };
+    dtocState: import("./dtoc-placeholders.js").DtocState;
+    dtocStats: import("./dtoc-placeholders.js").DtocStats;
     contextIndex: {
         version: number;
         nextCidSeq: number;
@@ -265,6 +290,8 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     text?: undefined;
     thunkStats?: undefined;
     lastErr?: undefined;
+    dtocState?: undefined;
+    dtocStats?: undefined;
     contextPilotStats?: undefined;
 } | {
     recapGraph?: undefined;
@@ -313,6 +340,8 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     apcResult?: undefined;
     lastErr?: undefined;
     focusState?: undefined;
+    dtocState?: undefined;
+    dtocStats?: undefined;
     contextIndex?: undefined;
     contextPilotStats?: undefined;
     speculativeCacheStats?: undefined;
@@ -381,6 +410,8 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
             knowledgeChars: number;
         };
     };
+    dtocState: import("./dtoc-placeholders.js").DtocState;
+    dtocStats: import("./dtoc-placeholders.js").DtocStats;
     contextIndex: {
         version: number;
         nextCidSeq: number;
@@ -494,6 +525,8 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
             knowledgeChars: number;
         };
     };
+    dtocState: import("./dtoc-placeholders.js").DtocState;
+    dtocStats: import("./dtoc-placeholders.js").DtocStats;
     contextIndex: {
         version: number;
         nextCidSeq: number;
@@ -595,6 +628,8 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
             knowledgeChars: number;
         };
     };
+    dtocState: import("./dtoc-placeholders.js").DtocState;
+    dtocStats: import("./dtoc-placeholders.js").DtocStats;
     contextIndex: {
         version: number;
         nextCidSeq: number;

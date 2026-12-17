@@ -86,13 +86,21 @@ export declare function validatePtcExecArgs(rawArgs?: any): PtcValidatedArgs;
  * Guarantees write/mutating, credential, VM-exec, recursive, and out-of-scope tools
  * cannot bypass human-in-the-loop approval or Progent/CaMeL/DLP policies.
  */
-export declare function classifyPtcNestedToolAdmission(rawToolName?: string, rawArgs?: any, { mcpLookup, allowedConnectors, progentPolicy, ifcState, capabilityVars, }?: {
+export declare function classifyPtcNestedToolAdmission(rawToolName?: string, rawArgs?: any, { mcpLookup, allowedConnectors, progentPolicy, ifcState, capabilityVars, racState, sessionId, runId, workspaceId, round, }?: {
     mcpLookup?: Map<string, any> | null;
     allowedConnectors?: any[];
     progentPolicy?: any;
     ifcState?: any;
     capabilityVars?: Record<string, any>;
-}): PtcNestedAdmissionResult;
+    racState?: any;
+    sessionId?: string;
+    runId?: string;
+    workspaceId?: string;
+    round?: number;
+}): PtcNestedAdmissionResult & {
+    racViolationKind?: string;
+    racRuleId?: string;
+};
 /**
  * Self-contained ESM script executed inside an isolated `node --permission` subprocess
  * (zero fs, zero child_process, zero worker_threads, empty env).

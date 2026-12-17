@@ -151,7 +151,6 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         status: number;
         error: any;
     } | {
-        status?: undefined;
         error?: undefined;
         rules: import("../../security/standing-rules.js").StandingRule[];
         auditLog: import("../../security/standing-rules.js").StandingRuleAuditEntry[];
@@ -165,6 +164,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         };
         hardBlockCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
         hardBlockedCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
+        status?: undefined;
         ok: boolean;
         rule: import("../../security/standing-rules.js").StandingRule;
     };
@@ -173,7 +173,6 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         status: number;
         error: string;
     } | {
-        status?: undefined;
         error?: undefined;
         rules: import("../../security/standing-rules.js").StandingRule[];
         auditLog: import("../../security/standing-rules.js").StandingRuleAuditEntry[];
@@ -187,6 +186,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         };
         hardBlockCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
         hardBlockedCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
+        status?: undefined;
         ok: boolean;
         deleted: boolean;
     };

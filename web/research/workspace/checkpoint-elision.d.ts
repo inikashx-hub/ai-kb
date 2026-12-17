@@ -72,6 +72,7 @@ export interface SandboxOpSemantics {
     canMutateFs: boolean;
     reason: string;
 }
+export declare const READ_ONLY_AGENT_TOOLS: Set<string>;
 /**
  * Normalize a relative workspace path for manifest comparison (rejects traversal/dotfiles/nulls).
  */

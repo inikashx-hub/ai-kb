@@ -36,6 +36,8 @@ const STOPWORDS = new Set([
     'user', 'model', 'tool', 'file', 'path', 'call', 'note',
 ]);
 const OFFLOAD_ARTIFACT_RE = /\[\[OFFLOAD:([a-zA-Z0-9_-]{4,80})/g;
+const DTOC_PLACEHOLDER_ID_RE = /\[\[DTOC:(dtoc_[a-zA-Z0-9_-]{4,64})/g;
+const DTOC_INLINE_ID_RE = /\b(dtoc_[a-zA-Z0-9_-]{4,64})\b/g;
 const ARTIFACT_ID_RE = /\b(art(?:decl)?[-_][a-zA-Z0-9_-]{4,72})\b/g;
 const FILE_PATH_TEXT_RE = /(?:^|[\s'"`(])(\.?\.?\/?(?:[a-zA-Z0-9_.-]+\/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]{1,10})(?=$|[:\s'"`),;])/g;
 function clampStr(val = '', maxLen = 240) {
@@ -129,6 +131,20 @@ function extractArtifactIdsFromText(text = '', outSet) {
         if (outSet.size >= 16)
             return;
     }
+    DTOC_PLACEHOLDER_ID_RE.lastIndex = 0;
+    while ((m = DTOC_PLACEHOLDER_ID_RE.exec(text)) !== null) {
+        if (m[1])
+            outSet.add(m[1]);
+        if (outSet.size >= 16)
+            return;
+    }
+    DTOC_INLINE_ID_RE.lastIndex = 0;
+    while ((m = DTOC_INLINE_ID_RE.exec(text)) !== null) {
+        if (m[1])
+            outSet.add(m[1]);
+        if (outSet.size >= 16)
+            return;
+    }
     ARTIFACT_ID_RE.lastIndex = 0;
     while ((m = ARTIFACT_ID_RE.exec(text)) !== null) {
         if (m[1])
@@ -215,7 +231,7 @@ export function extractTurnSignals(turn = {}, turnIdx = 0, { stepMatch = null } 
             continue;
         if (typeof p.text === 'string' && p.text.trim()) {
             textFragments.push(p.text.slice(0, 3000));
-            if (p.text.includes('[[OFFLOAD:'))
+            if (p.text.includes('[[OFFLOAD:') || p.text.includes('[[DTOC:'))
                 hasOffload = true;
             extractArtifactIdsFromText(p.text, artifactIds);
             extractPathsFromText(p.text, filePaths);
@@ -232,6 +248,9 @@ export function extractTurnSignals(turn = {}, turnIdx = 0, { stepMatch = null } 
             if (typeof args.artifactId === 'string' && args.artifactId.trim()) {
                 artifactIds.add(args.artifactId.trim());
             }
+            if (typeof args.placeholderId === 'string' && args.placeholderId.trim()) {
+                artifactIds.add(args.placeholderId.trim());
+            }
             textFragments.push(`${name} ${safeJsonStr(args, 800)}`);
         }
         if (p.functionResponse && typeof p.functionResponse === 'object') {
@@ -244,11 +263,13 @@ export function extractTurnSignals(turn = {}, turnIdx = 0, { stepMatch = null } 
             const resp = p.functionResponse.response;
             const inner = resp && typeof resp === 'object' && resp.result && typeof resp.result === 'object' ? resp.result : resp;
             if (inner && typeof inner === 'object') {
-                if (inner.offloaded || inner.artifactId || inner.derivedArtifactId) {
-                    if (inner.offloaded)
+                if (inner.offloaded || inner.reversiblePlaceholder || inner.artifactId || inner.placeholderId || inner.derivedArtifactId) {
+                    if (inner.offloaded || inner.reversiblePlaceholder)
                         hasOffload = true;
                     if (typeof inner.artifactId === 'string' && inner.artifactId.trim())
                         artifactIds.add(inner.artifactId.trim());
+                    if (typeof inner.placeholderId === 'string' && inner.placeholderId.trim())
+                        artifactIds.add(inner.placeholderId.trim());
                     if (typeof inner.derivedArtifactId === 'string' && inner.derivedArtifactId.trim())
                         artifactIds.add(inner.derivedArtifactId.trim());
                 }
@@ -261,7 +282,7 @@ export function extractTurnSignals(turn = {}, turnIdx = 0, { stepMatch = null } 
                     errorSignature = errInfo.errorSig;
             }
             const respStr = safeJsonStr(resp, 1500);
-            if (respStr.includes('[[OFFLOAD:'))
+            if (respStr.includes('[[OFFLOAD:') || respStr.includes('[[DTOC:'))
                 hasOffload = true;
             extractArtifactIdsFromText(respStr, artifactIds);
             extractPathsFromText(respStr, filePaths);
@@ -410,7 +431,7 @@ function computeImportanceScore(node, totalTurns, { inErrorChain = false, isMuta
         score += 0.06;
     const recency = totalTurns > 1 ? node.turnIdx / (totalTurns - 1) : 1;
     score += recency * 0.14;
-    const isReadOnlySearch = node.toolNames.some(t => /^(search_kb|kb_get|vm_read_file|vm_list_files|read_run_artifact|web_search)$/i.test(t));
+    const isReadOnlySearch = node.toolNames.some(t => /^(search_kb|kb_get|vm_read_file|vm_list_files|read_run_artifact|restore_tool_output|web_search)$/i.test(t));
     if (isReadOnlySearch && !node.hasError && !inErrorChain && !node.hasOffload) {
         score -= 0.08;
     }
@@ -502,7 +523,7 @@ export function buildOrUpdateContextGraph(contents = [], { existingGraph = null,
         if (!n.artifactIds.length)
             continue;
         for (const artId of n.artifactIds) {
-            const isReader = n.toolNames.includes('read_run_artifact') || n.toolNames.includes('declassify_run_artifact');
+            const isReader = n.toolNames.includes('read_run_artifact') || n.toolNames.includes('restore_tool_output') || n.toolNames.includes('declassify_run_artifact');
             if (!artifactProducer.has(artId) && !isReader) {
                 artifactProducer.set(artId, n.turnIdx);
             }

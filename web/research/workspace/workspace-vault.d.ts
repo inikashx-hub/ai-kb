@@ -56,10 +56,10 @@ export declare function upsertVaultSlotRecords(rawVault?: any, entries?: any, { 
     updatedSlots: string[];
 };
 export declare function markVaultSlotExpired(rawVault?: any, { packId, slot, reason, revoked, nowMs, cooldownMs, }?: any): {
+    record?: undefined;
     vault: WorkspaceVaultStore;
     changed: boolean;
     shouldNotify: boolean;
-    record?: undefined;
 } | {
     vault: WorkspaceVaultStore;
     changed: any;

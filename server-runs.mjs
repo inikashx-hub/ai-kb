@@ -61,6 +61,10 @@ import {
 import {
   normalizeContextPilotIndex,
 } from './web/lib/contextpilot-core.mjs';
+import {
+  buildRacInspectionReport,
+  createInitialRacState,
+} from './web/lib/rac-lineage-core.mjs';
 import { convertQuestionPlaceholdersToDollar } from './server-postgres.mjs';
 
 const VALID_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
@@ -2879,6 +2883,41 @@ export function createAgentRunStore({
     };
   };
 
+  const getRunRacLineage = (runId) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return null;
+    const run = getRun(id);
+    if (!run) return null;
+    const stored = run.checkpoint?.racState || null;
+    const report = buildRacInspectionReport(
+      stored || createInitialRacState({ runId: id, sessionId: run.threadId || '', workspaceId: run.workspaceId || 'default' })
+    );
+    return {
+      ...report,
+      runId: id,
+      workspaceId: run.workspaceId || 'default',
+      source: stored ? 'checkpoint' : 'empty',
+    };
+  };
+
+  const getRunRacLineageAsync = async (runId) => {
+    const id = String(runId || '').trim();
+    if (!isValidAgentRunId(id)) return null;
+    if (!hasPg) return getRunRacLineage(id);
+    const run = await getRunAsync(id);
+    if (!run) return null;
+    const stored = run.checkpoint?.racState || null;
+    const report = buildRacInspectionReport(
+      stored || createInitialRacState({ runId: id, sessionId: run.threadId || '', workspaceId: run.workspaceId || 'default' })
+    );
+    return {
+      ...report,
+      runId: id,
+      workspaceId: run.workspaceId || 'default',
+      source: stored ? 'checkpoint' : 'empty',
+    };
+  };
+
   const recordArtifactProvenance = (recordInput = {}, wsOpt = { workspaceId: 'default' }) => {
     const optWs = typeof wsOpt === 'string' ? wsOpt : wsOpt?.workspaceId;
     const wsId = String(optWs || recordInput?.workspaceId || 'default').trim().slice(0, 48) || 'default';
@@ -3554,6 +3593,8 @@ export function createAgentRunStore({
     getRunDtocPlaceholdersAsync,
     getRunContextPilot,
     getRunContextPilotAsync,
+    getRunRacLineage,
+    getRunRacLineageAsync,
     recordArtifactProvenance,
     getWorkspaceArtifactProvenance,
     endorseArtifactProvenance,

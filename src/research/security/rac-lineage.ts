@@ -175,6 +175,7 @@ export interface RacEvalRequest {
   round?: number;
   singleCallApproved?: boolean;
   racReanchor?: boolean;
+  allowSafeWorkspaceDataSink?: boolean;
   originKind?: RacOriginKind;
   inheritable?: boolean;
   isAutonomous?: boolean;
@@ -256,8 +257,11 @@ const PRIVILEGED_EXEC_TOOLS = new Set([
   'code_exec',
   'code_git_pr',
   'web_credential_fill',
+  'browser_request_credential_fill',
   'financial_wire_funds',
   'financial_transfer',
+  'initiate_wire',
+  'send_wire',
 ]);
 
 const INTERNAL_MUTATE_TOOLS = new Set([
@@ -460,7 +464,10 @@ export function normalizeRacState(
     return createInitialRacState(fallbackOpts);
   }
   const hasExistingChain =
-    (Array.isArray(raw.nodes) && raw.nodes.length > 0) || Boolean(raw.lineageDigestSha256);
+    (Array.isArray(raw.nodes) && raw.nodes.length > 0) ||
+    Boolean(raw.lineageDigestSha256) ||
+    'lineageDigestSha256' in raw ||
+    'effectivePrivilegeCeiling' in raw;
 
   if (!hasExistingChain) {
     return createInitialRacState({
@@ -529,8 +536,14 @@ export function normalizeRacState(
       }))
     : [];
 
-  const visitedConnectors = Array.isArray(raw.visitedConnectors)
-    ? Array.from(new Set(raw.visitedConnectors.map((c: unknown) => cleanStr(c, 80)).filter(Boolean))).slice(0, 64)
+  const visitedConnectors: string[] = Array.isArray(raw.visitedConnectors)
+    ? Array.from(
+        new Set<string>(
+          (raw.visitedConnectors as unknown[])
+            .map((c: unknown) => cleanStr(c, 80))
+            .filter(Boolean)
+        )
+      ).slice(0, 64)
     : [];
 
   return {
@@ -758,10 +771,12 @@ export function classifyRacToolNode(
   }
 
   if (PRIVILEGED_EXEC_TOOLS.has(toolName)) {
+    const isCredentialTool =
+      toolName === 'web_credential_fill' || toolName === 'browser_request_credential_fill';
     return {
       toolName,
       rawToolName,
-      connectorId: toolName === 'web_credential_fill' ? 'credential_vault' : 'local_workspace',
+      connectorId: isCredentialTool ? 'credential_vault' : 'local_workspace',
       connectorRealm: 'internal',
       privilegeTier: RAC_PRIVILEGE_TIERS.PRIVILEGED_EXEC,
       privilegeLabel: PRIVILEGE_TIER_LABELS[4],
@@ -807,6 +822,7 @@ export function classifyRacToolNode(
   if (toolName.startsWith('web_')) {
     const isInteractive =
       explicitAccess === 'write' ||
+      toolName === 'web_interactive_step' ||
       toolName === 'web_interact' ||
       toolName === 'web_click' ||
       toolName === 'web_type' ||
@@ -1015,13 +1031,79 @@ export function evaluateRacStepAuthorization(
     }
   }
 
+  // CaMeL safe non-executable workspace note persistence vetted by structural/AST + dataflow guards
+  if (
+    req?.allowSafeWorkspaceDataSink &&
+    !req?.isAutonomous &&
+    (classification.toolName === 'vm_write_file' || classification.toolName === 'vm_edit_file') &&
+    classification.privilegeTier === RAC_PRIVILEGE_TIERS.INTERNAL_MUTATE
+  ) {
+    return {
+      allowed: true,
+      decision: 'allow',
+      ruleId: '',
+      violationKind: '',
+      reason: 'CaMeL safe workspace data-sink write permitted without privilege step-up.',
+      layerLabel: '',
+      classification,
+      effectiveCeiling: state.effectivePrivilegeCeiling,
+      attemptedTier: classification.privilegeTier,
+      trustZone: state.trustZone,
+      nonInheritableActive: state.nonInheritableActive,
+      lockedToConnectorId: state.lockedToConnectorId,
+      requiresReanchor: false,
+      violation: null,
+    };
+  }
+
+  // Explicitly human-approved single Action Card call (non-autonomous, no active RAC-2 lock)
+  // Allowed for this single step only; commitRacStepOutcome sets nonInheritableActive=true downstream.
+  if (req?.singleCallApproved && !req?.isAutonomous) {
+    return {
+      allowed: true,
+      decision: 'allow',
+      ruleId: '',
+      violationKind: '',
+      reason: 'Single-call HITL Action Card approved (non-inheritable downstream).',
+      layerLabel: '',
+      classification,
+      effectiveCeiling: state.effectivePrivilegeCeiling,
+      attemptedTier: classification.privilegeTier,
+      trustZone: state.trustZone,
+      nonInheritableActive: state.nonInheritableActive,
+      lockedToConnectorId: state.lockedToConnectorId,
+      requiresReanchor: false,
+      violation: null,
+    };
+  }
+
+  const effectiveCeiling =
+    req?.isAutonomous && state.effectivePrivilegeCeiling > RAC_PRIVILEGE_TIERS.INTERNAL_MUTATE
+      ? RAC_PRIVILEGE_TIERS.INTERNAL_MUTATE
+      : state.effectivePrivilegeCeiling;
+
+  // When no external connector lock exists yet (e.g. webhook_ingress or autonomous_routine),
+  // enforce RAC-1 privilege ceiling before cross-connector heuristics.
+  if (!state.lockedToConnectorId && classification.privilegeTier > effectiveCeiling) {
+    return makeViolationResult(state, classification, {
+      ruleId: 'RAC-1',
+      violationKind: 'authorization_drift_step_up',
+      reason: `RAC Lineage blocked "${classification.toolName}": requires privilege tier ${classification.privilegeTier} (${classification.privilegeLabel}), exceeding attenuated lineage ceiling ${effectiveCeiling} (trust zone "${state.trustZone}").`,
+      layerLabel: 'RAC Lineage · Privilege Drift Block',
+    });
+  }
+
   // RAC-3: Cross-connector boundary drift (confused-deputy MCP chain detection)
   const untrustedSourceActive =
     state.trustZone === 'external_untrusted' || Boolean(state.lockedToConnectorId);
   if (untrustedSourceActive && !classification.isPureIntrospection) {
+    const hasLockedConnector = Boolean(state.lockedToConnectorId);
     const sourceConn = state.lockedToConnectorId || 'external_untrusted';
     const crossingConnector = Boolean(
-      classification.connectorId && classification.connectorId !== sourceConn
+      classification.connectorId &&
+        (hasLockedConnector
+          ? classification.connectorId !== sourceConn
+          : classification.connectorRealm === 'internal')
     );
 
     if (crossingConnector) {
@@ -1073,11 +1155,6 @@ export function evaluateRacStepAuthorization(
   }
 
   // RAC-1: Monotonic privilege attenuation (step-up block)
-  const effectiveCeiling =
-    req?.isAutonomous && state.effectivePrivilegeCeiling > RAC_PRIVILEGE_TIERS.INTERNAL_MUTATE
-      ? RAC_PRIVILEGE_TIERS.INTERNAL_MUTATE
-      : state.effectivePrivilegeCeiling;
-
   if (classification.privilegeTier > effectiveCeiling) {
     return makeViolationResult(state, classification, {
       ruleId: 'RAC-1',

@@ -25,6 +25,7 @@ const PRECACHE_URLS = [
   "/web/lib/edge-storage-core.mjs",
   "/web/lib/agent-runtime-core.mjs",
   "/web/lib/security-core.mjs",
+  "/web/lib/rac-lineage-core.mjs",
   "/web/lib/structural-policy-core.mjs",
   "/web/lib/firebase-workspace-auth.mjs",
   "/web/icons/icon-192.png",

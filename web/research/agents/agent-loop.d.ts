@@ -1,8 +1,8 @@
 /**
  * Shared Agent Tool-Loop State Machine for Express and Cloudflare Worker Durable Objects.
  */
-import { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, FREE_COMPACTION_MODELS, READ_RUN_ARTIFACT_DECLARATION, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, compactLoopContents, createRepeatCallDetector, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, normalizeRepeatHistory, offloadLargeToolOutputs, shouldCompactLoopHistory, stableJsonArgs } from './agent-loop-compaction.js';
-export { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, FREE_COMPACTION_MODELS, READ_RUN_ARTIFACT_DECLARATION, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, compactLoopContents, createRepeatCallDetector, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, normalizeRepeatHistory, offloadLargeToolOutputs, shouldCompactLoopHistory, stableJsonArgs, };
+import { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, DTOC_TOOL_NAME, FREE_COMPACTION_MODELS, READ_RUN_ARTIFACT_DECLARATION, RESTORE_TOOL_OUTPUT_DECLARATION, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, captureFoldedToolOutputsAsPlaceholders, compactLoopContents, compressToolOutputsToPlaceholders, createRepeatCallDetector, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, isDtocTool, normalizeDtocState, normalizeRepeatHistory, offloadLargeToolOutputs, renderDtocCompactionManifest, resolveDtocRestoration, shouldCompactLoopHistory, stableJsonArgs } from './agent-loop-compaction.js';
+export { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, DTOC_TOOL_NAME, FREE_COMPACTION_MODELS, READ_RUN_ARTIFACT_DECLARATION, RESTORE_TOOL_OUTPUT_DECLARATION, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, captureFoldedToolOutputsAsPlaceholders, compactLoopContents, compressToolOutputsToPlaceholders, createRepeatCallDetector, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, isDtocTool, normalizeDtocState, normalizeRepeatHistory, offloadLargeToolOutputs, renderDtocCompactionManifest, resolveDtocRestoration, shouldCompactLoopHistory, stableJsonArgs, };
 /**
  * Dynamically assemble conversation history by token budget instead of a fixed `.slice(-16)` clip.
  */
@@ -221,15 +221,19 @@ export declare function assembleTokenBudgetedMessages(rawMessages?: any[], { max
 };
 /**
  * Full two-stage pre-round / pre-checkpoint compactor:
- * Stage 1: Offload >8KB tool outputs into artifacts (`[[OFFLOAD:...]]`).
- * Stage 2: ReCAP persistent context graph selection + optional bounded rolling LLM summary.
+ * Stage 1: Replace >8KB tool outputs with reversible DTOC placeholders (`[[DTOC:...]]` + `[[OFFLOAD:...]]`).
+ * Stage 2: ReCAP persistent context graph selection + optional bounded rolling LLM summary + DTOC capture of folded turns.
  */
-export declare function prepareCompactedLoopContext({ contents, contentsSeq, compactionSummary, runId, workspaceId, thresholdBytes, turnThreshold, byteThreshold, keepRecentTurns, nextIdFn, saveArtifactFn, summarizeFn, ropeStore, ropeRootHash, thunkPool, onQuotaCharge, recapGraph, runSteps, taskQuery, compactionMode, compactionTimeoutMs, maxTokens, }?: any): Promise<{
+export declare function prepareCompactedLoopContext({ contents, contentsSeq, compactionSummary, runId, workspaceId, thresholdBytes, turnThreshold, byteThreshold, keepRecentTurns, nextIdFn, saveArtifactFn, summarizeFn, ropeStore, ropeRootHash, thunkPool, onQuotaCharge, recapGraph, runSteps, taskQuery, compactionMode, compactionTimeoutMs, maxTokens, dtocState, dtocCompactMinBytes, round, }?: any): Promise<{
     contents: any;
     contentsSeq: any;
     transientStats: any;
     compactionSummary: string;
     offloadedArtifacts: any[];
+    dtocFoldedArtifacts: any[];
+    dtocState: import("./dtoc-placeholders.js").DtocState;
+    dtocCompactedPlaceholdersCount: number;
+    dtocManifest: string;
     offloadedCount: number;
     offloadDeduplicatedCount: number;
     savedBytes: number;
@@ -299,6 +303,7 @@ export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: 
             knowledgeChars: number;
         };
     };
+    dtocState: import("./dtoc-placeholders.js").DtocState;
     contextIndex: {
         version: number;
         nextCidSeq: number;
@@ -335,11 +340,12 @@ export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: 
         declassifications: any;
     };
     progentPolicy: import("../security/progent-policy.js").ProgentPolicy;
+    racState: import("../security/rac-lineage.js").RacLineageState;
 };
 /**
  * Build a portable per-round checkpoint object stored on `jobs` & `agent_runs`.
  */
-export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targetNodeId, model, requestedPrimaryModel, thinkingLevel, requestedLevel, workerOffset, threadRole, topicScope, filterEnabled, enableTools, allowedConnectors, systemInstruction, loopContents, compactionSummary, citedSources, taintedReasons, capabilityVars, ptcState, ifcState, progentPolicy, toolCalls, traceSteps, addedSources, recentCallSignatures, workspaceId, sandboxMode, isAutonomous, isBackground, round, maxRounds, sliceRounds, fallbackModels, partialText, updatedAt, ropeStore, ropeRootHash, knownRopeHashes, hashropeStats, transientStats, recapGraph, focusState, contextIndex, checkpointElision, }?: any): {
+export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targetNodeId, model, requestedPrimaryModel, thinkingLevel, requestedLevel, workerOffset, threadRole, topicScope, filterEnabled, enableTools, allowedConnectors, systemInstruction, loopContents, compactionSummary, citedSources, taintedReasons, capabilityVars, ptcState, ifcState, progentPolicy, racState, toolCalls, traceSteps, addedSources, recentCallSignatures, workspaceId, sandboxMode, isAutonomous, isBackground, round, maxRounds, sliceRounds, fallbackModels, partialText, updatedAt, ropeStore, ropeRootHash, knownRopeHashes, hashropeStats, transientStats, recapGraph, focusState, dtocState, contextIndex, checkpointElision, }?: any): {
     version: number;
     jobId: string;
     runId: string;
@@ -384,6 +390,7 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
             knowledgeChars: number;
         };
     };
+    dtocState?: import("./dtoc-placeholders.js").DtocState;
     contextIndex?: {
         version: number;
         nextCidSeq: number;
@@ -428,6 +435,7 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
         declassifications: any;
     };
     progentPolicy?: import("../security/progent-policy.js").ProgentPolicy;
+    racState?: import("../security/rac-lineage.js").RacLineageState;
     toolCalls: any[];
     traceSteps: any[];
     addedSources: any[];

@@ -9,4 +9,5 @@ export * from './standing-rules.js';
 export * from './progent-policy.js';
 export * from './structural-policy.js';
 export * from './capability-isolation.js';
+export * from './rac-lineage.js';
 //# sourceMappingURL=index.d.ts.map

@@ -794,6 +794,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
     effectiveTurnTainted = false,
     workspaceTainted = false,
     skipStandingEval = false,
+    racVerdict = null as any,
   }: any = {}) => {
     const standing = skipStandingEval
       ? null
@@ -816,6 +817,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
     const autoApproveAllowed = Boolean(
       standing &&
       standing.decision === 'auto_approve' &&
+      (!racVerdict || racVerdict.allowed) &&
       !capabilityFlow?.bypassStandingRule &&
       !dlp?.requiresConsent &&
       !safeMcp?.requireHitl &&
@@ -943,36 +945,44 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         layerLabel: safeMcp.policy === 'attest_mcp_drift' ? 'AttestMCP · Drift Block' : 'ShieldMCP Look-Ahead · Block',
       };
     }
-    if (toolCtx?.racState) {
-      const racVerdict = evaluateRacStepAuthorization(toolCtx.racState, {
-        toolName: fc?.name || '',
-        rawToolName: mcpEntry?.tool?.name || fc?.name || '',
-        args: fc?.args || {},
-        connectorId: mcpEntry?.connector?.id || '',
-        accessLevel: accessLevelForFlow,
-        builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
-        transport: mcpEntry?.connector?.transport || '',
-        sessionId: String(toolCtx?.threadId || ''),
-        runId: String(toolCtx?.runId || ''),
-        workspaceId: wsId,
-        round: Number(toolCtx?.currentRound || 0),
-        isAutonomous: Boolean(toolCtx?.isAutonomous),
-        taintedReasons: toolCtx?.taintedReasons || [],
-      });
-      if (!racVerdict.allowed) {
-        return {
-          requiresApproval: false,
-          blockedByDlp: true,
-          racBlocked: true,
-          racViolationKind: racVerdict.violationKind,
-          racRuleId: racVerdict.ruleId,
-          dlp: { ...dlp, blocked: true, blockReason: racVerdict.reason },
-          callId,
-          eventSummary: racVerdict.reason.slice(0, 120),
-          layerLabel: racVerdict.layerLabel || 'RAC Lineage · Drift Block',
-        };
-      }
+    const racVerdict = toolCtx?.racState
+      ? evaluateRacStepAuthorization(toolCtx.racState, {
+          toolName: fc?.name || '',
+          rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+          args: fc?.args || {},
+          connectorId: mcpEntry?.connector?.id || '',
+          accessLevel: accessLevelForFlow,
+          builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
+          transport: mcpEntry?.connector?.transport || '',
+          sessionId: String(toolCtx?.threadId || ''),
+          runId: String(toolCtx?.runId || ''),
+          workspaceId: wsId,
+          round: Number(toolCtx?.currentRound || 0),
+          isAutonomous: Boolean(toolCtx?.isAutonomous),
+          taintedReasons: toolCtx?.taintedReasons || [],
+        })
+      : null;
+    if (
+      racVerdict &&
+      !racVerdict.allowed &&
+      (Boolean(toolCtx?.isAutonomous) ||
+        racVerdict.ruleId === 'RAC-5' ||
+        racVerdict.ruleId === 'RAC-4' ||
+        racVerdict.ruleId === 'RAC-2')
+    ) {
+      return {
+        requiresApproval: false,
+        blockedByDlp: true,
+        racBlocked: true,
+        racViolationKind: racVerdict.violationKind,
+        racRuleId: racVerdict.ruleId,
+        dlp: { ...dlp, blocked: true, blockReason: racVerdict.reason },
+        callId,
+        eventSummary: racVerdict.reason.slice(0, 120),
+        layerLabel: racVerdict.layerLabel || 'RAC Lineage · Drift Block',
+      };
     }
+    const approvalResult: any = await (async () => {
     if (!progentVerdict.allowed && progentVerdict.decision === 'require_reauth') {
       const rawApproval: any = buildMcpWriteApprovalRequest({
         callId,
@@ -1151,6 +1161,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         finGuard,
         effectiveTurnTainted,
         workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+        racVerdict,
       });
       if (autoApproveAllowed) {
         await wsCtx?.recordStandingRuleDecision?.({
@@ -1245,6 +1256,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         finGuard,
         effectiveTurnTainted,
         workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+        racVerdict,
       });
       if (autoApproveAllowed) {
         await wsCtx?.recordStandingRuleDecision?.({
@@ -1364,6 +1376,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         finGuard,
         effectiveTurnTainted,
         workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+        racVerdict,
       });
       if (autoApproveAllowed) {
         await wsCtx?.recordStandingRuleDecision?.({
@@ -1584,7 +1597,14 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           },
         };
       }
-      return { requiresApproval: false, mcpEntry, dlp };
+      const allowSafeWorkspaceDataSink = Boolean(
+        (fc.name === 'vm_write_file' || fc.name === 'vm_edit_file') &&
+        !toolCtx?.isAutonomous &&
+        gate.decision === 'allow' &&
+        !gate.requireHitl &&
+        capabilityFlow.policy !== 'control_sink_block'
+      );
+      return { requiresApproval: false, allowSafeWorkspaceDataSink, mcpEntry, dlp };
     }
     if (CODING_WRITE_TOOL_NAMES.has(fc?.name)) {
       const cleanArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
@@ -1676,6 +1696,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         effectiveTurnTainted,
         workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
         skipStandingEval: Boolean(toolCtx?.sandboxAutoRun || escalation.escalate),
+        racVerdict,
       });
       if (escalation.escalate && !gate.requireHitl && !gate.tainted && !safeMcp.requireHitl && !capabilityFlow.requireHitl && !capCheck.requiresEndorsement && !capCheck.requiresDeclassification) {
         return { requiresApproval: false, escalateReason: escalation.reason, mcpEntry, dlp };
@@ -1838,6 +1859,30 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
       };
     }
     return { requiresApproval: false, mcpEntry, dlp };
+    })();
+
+    if (racVerdict && !racVerdict.allowed) {
+      if (approvalResult?.requiresApproval && approvalResult?.approval?.pendingToolAction) {
+        approvalResult.approval.pendingToolAction.promotionEligible = false;
+        approvalResult.approval.pendingToolAction.racDriftWarning = racVerdict.reason;
+        approvalResult.approval.pendingToolAction.racRuleId = racVerdict.ruleId;
+        approvalResult.approval.pendingToolAction.racViolationKind = racVerdict.violationKind;
+        approvalResult.approval.pendingToolAction.racSingleCallOnly = true;
+      } else if (!approvalResult?.blockedByDlp && !approvalResult?.allowSafeWorkspaceDataSink) {
+        return {
+          requiresApproval: false,
+          blockedByDlp: true,
+          racBlocked: true,
+          racViolationKind: racVerdict.violationKind,
+          racRuleId: racVerdict.ruleId,
+          dlp: { ...dlp, blocked: true, blockReason: racVerdict.reason },
+          callId,
+          eventSummary: racVerdict.reason.slice(0, 120),
+          layerLabel: racVerdict.layerLabel || 'RAC Lineage · Drift Block',
+        };
+      }
+    }
+    return approvalResult;
   };
 
   return {

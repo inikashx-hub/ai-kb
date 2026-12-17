@@ -396,7 +396,6 @@ export declare function evaluateCapabilityDataFlow({ toolName, args, capabilityV
     targetPath?: string;
     ifcState?: any;
 }): {
-    requiresEndorsement?: undefined;
     hasCapabilityVars: boolean;
     decision: string;
     requireHitl: boolean;
@@ -415,9 +414,9 @@ export declare function evaluateCapabilityDataFlow({ toolName, args, capabilityV
     sinkClassifications: any[];
     ifcLabel?: undefined;
     ifcDecision?: undefined;
+    requiresEndorsement?: undefined;
     requiresDeclassification?: undefined;
 } | {
-    requiresEndorsement?: undefined;
     hasCapabilityVars: boolean;
     decision: string;
     requireHitl: boolean;
@@ -451,6 +450,7 @@ export declare function evaluateCapabilityDataFlow({ toolName, args, capabilityV
     }[];
     ifcLabel?: undefined;
     ifcDecision?: undefined;
+    requiresEndorsement?: undefined;
     requiresDeclassification?: undefined;
 } | {
     hasCapabilityVars: boolean;
@@ -523,8 +523,8 @@ export declare function resolveCapabilityHandlesInArgs({ toolName, args, capabil
     dlpReason: string;
     error: string;
 } | {
-    error?: undefined;
     missingHandles?: undefined;
+    error?: undefined;
     ok: boolean;
     hadHandles: boolean;
     resolvedArgs: any;
@@ -542,9 +542,9 @@ export declare function guardQuarantinedArtifactRead({ artifactId, capabilityVar
     artifactId?: string;
     capabilityVars?: any;
 }): {
-    record?: undefined;
     blocked: boolean;
     varId?: undefined;
+    record?: undefined;
     result?: undefined;
 } | {
     blocked: boolean;

@@ -36,8 +36,8 @@ export declare function verifyCavMembershipProof(proof?: any, expectedRootHash?:
     key?: undefined;
     rootHash?: undefined;
 } | {
-    reason?: undefined;
     computedNamespaceRoot?: undefined;
+    reason?: undefined;
     computedGlobal?: undefined;
     valid: boolean;
     namespace: any;

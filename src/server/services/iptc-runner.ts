@@ -12,6 +12,7 @@ import {
   validatePtcExecArgs,
 } from '../../../web/lib/iptc-core.mjs';
 import {
+  classifyRacToolNode,
   commitRacStepOutcome,
 } from '../../../web/lib/rac-lineage-core.mjs';
 
@@ -114,6 +115,7 @@ export async function executeIptcProgram(opts: ExecuteIptcOptions) {
     const toolCallTrace: PtcCallTraceEntry[] = [];
     let latestState = baseState;
     let activeRacState = opts.racState || null;
+    let racSerializeTail = Promise.resolve();
 
     const child = spawn(
       process.execPath,
@@ -200,7 +202,7 @@ export async function executeIptcProgram(opts: ExecuteIptcOptions) {
       } catch {}
     };
 
-    const handleToolCallFrame = async (msg: any) => {
+    const executeToolCallFrame = async (msg: any) => {
       const id = String(msg?.id || '');
       const toolName = String(msg?.name || '').trim();
       const args = msg?.args && typeof msg.args === 'object' && !Array.isArray(msg.args) ? msg.args : {};
@@ -292,6 +294,7 @@ export async function executeIptcProgram(opts: ExecuteIptcOptions) {
             transport: mcpEntry?.connector?.transport || '',
             round: Number(opts.round || 0),
             ok: true,
+            tainted: Boolean(resultObj?.varHandle),
           });
         }
         toolCallTrace.push({
@@ -320,6 +323,33 @@ export async function executeIptcProgram(opts: ExecuteIptcOptions) {
       } finally {
         releaseSlot();
       }
+    };
+
+    const handleToolCallFrame = async (msg: any) => {
+      if (!activeRacState) {
+        return executeToolCallFrame(msg);
+      }
+      const toolName = String(msg?.name || '').trim();
+      const mcpEntry = opts.mcpLookup instanceof Map ? opts.mcpLookup.get(toolName) : null;
+      const cls = classifyRacToolNode(toolName, {
+        rawToolName: mcpEntry?.tool?.name || toolName,
+        connectorId: mcpEntry?.connector?.id || '',
+        accessLevel: mcpEntry?.accessLevel || 'read',
+        builtIn: Boolean(mcpEntry?.connector?.builtIn || mcpEntry?.connector?.transport === 'builtin'),
+        transport: mcpEntry?.connector?.transport || '',
+      });
+      const needsRacOrder =
+        activeRacState.trustZone === 'external_untrusted' ||
+        activeRacState.nonInheritableActive ||
+        Boolean(activeRacState.lockedToConnectorId) ||
+        cls.trustZone === 'external_untrusted' ||
+        cls.connectorRealm !== 'builtin';
+      if (!needsRacOrder) {
+        return executeToolCallFrame(msg);
+      }
+      const runSerialized = racSerializeTail.then(() => executeToolCallFrame(msg));
+      racSerializeTail = runSerialized.catch(() => {});
+      return runSerialized;
     };
 
     if (child.stdout) {

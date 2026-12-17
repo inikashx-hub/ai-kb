@@ -426,7 +426,7 @@ test("multi-replica Runs, Jobs & S3 Artifact offload: shared PG/ObjectStore stat
     await jobStoreB.init();
     await runStoreA.init();
     await runStoreB.init();
-    await new Promise(r => setTimeout(r, 40));
+    await new Promise(r => setTimeout(r, 150));
 
     const ctrlA = new AbortController();
     const job = jobStoreA.createJob({ jobId: "job-mr-1", workspaceId: "ws_team", kind: "chat", abortController: ctrlA });
@@ -467,7 +467,9 @@ test("multi-replica Runs, Jobs & S3 Artifact offload: shared PG/ObjectStore stat
 
     // Cancelling job from Replica B aborts Replica A's AbortController over Redis jobs:control
     await jobStoreB.cancelJobAsync("job-mr-1");
-    await new Promise(r => setTimeout(r, 60));
+    for (let i = 0; i < 20 && !ctrlA.signal.aborted; i += 1) {
+      await new Promise(r => setTimeout(r, 25));
+    }
     assert.equal(ctrlA.signal.aborted, true);
   } finally {
     jobStoreA.close();
