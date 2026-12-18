@@ -295,6 +295,7 @@ import {
   buildMcpToolQualifiedName,
   classifyMcpToolAccess,
   computeMcpManifestDigest,
+  prependSchemaHintsToDeclarations,
   sanitizeMcpServerId,
 } from "../../web/lib/mcp-core.mjs";
 import {
@@ -11423,8 +11424,15 @@ export class WorkspaceDO {
     let lastUsedMcpTool = usedMcpTools.length ? usedMcpTools[usedMcpTools.length - 1] : "";
     const kbToolSet = new Set(KB_TOOL_NAMES);
     const allToolDeclarations = enableTools !== false && threadRole !== "side"
-      ? [...scopedTools.allDeclarations, READ_RUN_ARTIFACT_DECLARATION, RESTORE_TOOL_OUTPUT_DECLARATION, DECLASSIFY_RUN_ARTIFACT_DECLARATION, PROGENT_NARROW_POLICY_DECLARATION, REMEM_TIMELINE_TOOL_DECLARATION]
-      : [...scopedTools.allDeclarations];
+      ? prependSchemaHintsToDeclarations([
+          ...scopedTools.allDeclarations,
+          READ_RUN_ARTIFACT_DECLARATION,
+          RESTORE_TOOL_OUTPUT_DECLARATION,
+          DECLASSIFY_RUN_ARTIFACT_DECLARATION,
+          PROGENT_NARROW_POLICY_DECLARATION,
+          REMEM_TIMELINE_TOOL_DECLARATION,
+        ])
+      : prependSchemaHintsToDeclarations([...scopedTools.allDeclarations]);
     const records = Array.isArray(toolCalls) ? [...toolCalls] : [];
     const traceSeq = createTransientSequence(
       Array.isArray(traceSteps) ? traceSteps.map(normalizeTraceStep) : []

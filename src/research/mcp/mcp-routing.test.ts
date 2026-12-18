@@ -2,11 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   analyzeMcpEcosystem,
+  buildConciseSchemaConstraintHint,
   buildMcpGeminiToolDeclarations,
   buildScaleMcpSyncLedger,
   computeMcpManifestDigest,
+  computeMcpToolLexicalFloor,
   diffScaleMcpConnectorManifest,
   normalizeEcosystemRoutingConfig,
+  prependConciseSchemaConstraintHint,
+  prependSchemaHintsToDeclarations,
   retrieveMcpToolsForIntent,
   selectCoarseMcpConnectorsDetailed,
 } from './index.js';
@@ -224,3 +228,133 @@ test('MCP Routing Step 4: ScaleMCP diffScaleMcpConnectorManifest and buildScaleM
   assert.equal(eco.scaleMcpSync.indexVersion, 7);
   assert.equal(eco.routingPreview.hierarchicalStage1Used, true);
 });
+
+test('MCP Routing Step 7: Upfront concise schema constraint hints prepend safely and preserve invariants', () => {
+  const writeHint = buildConciseSchemaConstraintHint({
+    name: 'mcp__study__create_drill',
+    description: 'Create drill',
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['timed', 'untimed'] },
+        count: { type: 'integer', minimum: 5 },
+      },
+      required: ['mode', 'count'],
+    },
+  });
+  assert.equal(writeHint.includes('\n'), false);
+  assert.match(writeHint, /^Constraints:\s+write\(HITL\); req=\[mode\(timed\|untimed\),count:int\] \| Example:\s+create_drill\(/);
+  assert.equal(writeHint.includes('[WRITE'), false);
+
+  const builtInDecl = {
+    name: 'ws_calendar_create_event',
+    description: '[WRITE — requires user approval] Create a Workspace Calendar event.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        summary: { type: 'STRING' },
+        startIso: { type: 'STRING' },
+      },
+      required: ['summary', 'startIso'],
+    },
+  };
+  const readDecl = {
+    name: 'grep_kb_corpus',
+    description: 'Search exact text across indexed knowledge sources.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        pattern: { type: 'STRING' },
+        limit: { type: 'INTEGER', default: 10 },
+      },
+      required: ['pattern'],
+    },
+  };
+  const hinted = prependSchemaHintsToDeclarations([builtInDecl, readDecl]);
+  assert.match(hinted[0].description, /^\[WRITE — requires user approval\] Constraints:/);
+  assert.match(hinted[1].description, /^Constraints:\s+read-only;/);
+  assert.match(hinted[1].description, /Example:\s+grep_kb_corpus\(/);
+  assert.equal(hinted[1].description.includes('[WRITE'), false);
+
+  // Idempotent on second pass
+  const secondPass = prependConciseSchemaConstraintHint(hinted[1]);
+  assert.equal(secondPass.description, hinted[1].description);
+});
+
+test('MCP Routing Step 7: Deterministic lexical & exact-match floor rescues exact tools ahead of cosine cutoffs & Stage 1 slicing', () => {
+  const exactFloor = computeMcpToolLexicalFloor('Run echo_pid diagnostic check', {
+    rawName: 'echo_pid',
+    qualifiedName: 'mcp__pool-stdio__echo_pid',
+  });
+  assert.equal(exactFloor.exactMatch, true);
+  assert.equal(exactFloor.exactMatchTier, 'exact_id');
+  assert.equal(exactFloor.lexicalFloorApplied, true);
+  assert.ok(exactFloor.lexicalFloorScore >= 10);
+
+  const phraseFloor = computeMcpToolLexicalFloor('echo pid diagnostic', {
+    rawName: 'echo_pid',
+    qualifiedName: 'mcp__pool-stdio__echo_pid',
+  });
+  assert.equal(phraseFloor.exactMatch, true);
+  assert.equal(phraseFloor.exactMatchTier, 'exact_phrase');
+
+  // Construct a large connector (> 24 tools) where echo_pid sits at index 30 and has cos=0 under embeddings_only
+  const fillerTools = Array.from({ length: 30 }, (_, idx) => ({
+    name: `semantic_analytics_report_${idx}`,
+    description: 'High cosine general analytics report and KPI telemetry dashboard summary',
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
+  }));
+  const targetConn = {
+    id: 'pool-stdio',
+    name: 'Local Stdio Pool',
+    transport: 'stdio',
+    enabled: true,
+    enabledRoles: ['coordinator', 'worker'],
+    tools: [
+      ...fillerTools,
+      {
+        name: 'echo_pid',
+        description: 'Return warm child PID',
+        annotations: { readOnlyHint: true },
+        inputSchema: { type: 'object', properties: { tag: { type: 'string' } }, required: ['tag'] },
+      },
+    ],
+    resources: [],
+  };
+
+  const toolVectors = new Map<string, number[]>();
+  for (const t of fillerTools) {
+    toolVectors.set(`mcp__pool-stdio__${t.name}`, [1, 0, 0, 0]);
+  }
+  // Orthogonal vector -> cosine 0 (below 0.18 cutoff)
+  toolVectors.set('mcp__pool-stdio__echo_pid', [0, 1, 0, 0]);
+
+  const fleetWithDecoys = [
+    ...FIVE_SITE_FLEET,
+    targetConn,
+  ];
+  // Even in embeddings_only mode with cos=0 AND coarseToFineSites coarseSiteLimit=1, Stage 1 + Stage 2 keep echo_pid on top
+  const routed = retrieveMcpToolsForIntent({
+    connectors: fleetWithDecoys,
+    query: 'echo pid diagnostic',
+    role: 'worker',
+    routingConfig: {
+      mode: 'rag_mcp_adaptive',
+      topK: 2,
+      semanticMode: 'embeddings_only',
+      coarseToFineSites: true,
+      coarseSiteLimit: 1,
+    },
+    queryVector: [1, 0, 0, 0],
+    toolVectors,
+  });
+
+  assert.equal(routed.stage1MatchedSites[0].serverId, 'pool-stdio');
+  assert.equal(routed.selectedTools[0].rawName, 'echo_pid');
+  assert.equal(routed.selectedTools[0].toolName, 'echo_pid');
+  assert.equal(routed.selectedTools[0].exactMatch, true);
+  assert.equal(routed.selectedTools[0].lexicalFloorApplied, true);
+});
+

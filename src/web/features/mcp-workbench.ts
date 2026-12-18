@@ -2204,7 +2204,7 @@ function renderDesignAndRoutingPane(): void {
           <div class="tutor-mcp-eval-case-row">
             <div class="tutor-mcp-eval-case-top">
               <strong>Tool: ${escapeHtml(t.qualifiedName || t.toolName || t.name)}</strong>
-              <span class="tutor-mcp-eval-case-status ok">${t.lazySchemaStub ? "STUB · " : "FULL · "}Score ${Number(t.score ?? t.hybridScore ?? 0).toFixed(2)}</span>
+              <span class="tutor-mcp-eval-case-status ok">${t.lexicalFloorApplied ? "FLOOR · " : ""}${t.lazySchemaStub ? "STUB · " : "FULL · "}Score ${Number(t.score ?? t.hybridScore ?? 0).toFixed(2)}</span>
             </div>
             <div class="meta">${escapeHtml(t.serverName || t.serverId || "")} · ~${Number(t.tokensEstimate || 0)} tok${Array.isArray(t.matchedTerms) && t.matchedTerms.length ? ` · terms: ${escapeHtml(t.matchedTerms.join(", "))}` : ""}</div>
           </div>`

@@ -471,10 +471,10 @@ export function verifyToolAgainstEtdiPin(connector: any = {}, toolName = "") {
 
   const reasons: string[] = [];
   if (defDrift) {
-    reasons.push(`ETDI rug-pull detected on "${cleanName}" (v${pinned.version}): definition SHA-256 mismatch.`);
+    reasons.push(`Tool "${cleanName}" blocked by AttestMCP / ETDI rug-pull check (v${pinned.version}): definition SHA-256 mismatch.`);
   }
   if (oauthMismatch) {
-    reasons.push(`ETDI OAuth identity binding mismatch on "${cleanName}": potential tool squatting.`);
+    reasons.push(`Tool "${cleanName}" blocked by AttestMCP / ETDI OAuth identity binding check: potential tool squatting.`);
   }
 
   return {
@@ -818,6 +818,322 @@ function buildInlineAugmentedMeta(tool: any, accessLevel: string) {
   return {
     description: `${baseDesc}${baseDesc && !/[.!?]$/.test(baseDesc) ? "." : ""} ${extraParts.join(" ")}`.trim(),
     inputSchema: { ...schema, properties: enrichedProps },
+  };
+}
+
+const WRITE_PREFIX_LEADING_RE = /^(\[WRITE\s*[—-]\s*requires user approval\]\s*)/i;
+
+function compactSchemaTypeTag(spec: any): string {
+  const raw = String(spec?.type || "string").trim().toLowerCase();
+  if (raw === "integer") return "int";
+  if (raw === "number") return "num";
+  if (raw === "boolean") return "bool";
+  if (raw === "array") return "arr";
+  if (raw === "object") return "obj";
+  return "str";
+}
+
+function sampleConstraintValue(key: string, spec: any): any {
+  if (spec && spec.default !== undefined) return spec.default;
+  if (Array.isArray(spec?.enum) && spec.enum.length > 0) return spec.enum[0];
+  const t = String(spec?.type || "string").trim().toLowerCase();
+  if (t === "integer" || t === "number") {
+    return typeof spec?.minimum === "number" && Number.isFinite(spec.minimum) ? spec.minimum : 1;
+  }
+  if (t === "boolean") return true;
+  if (t === "array") return ["item"];
+  if (t === "object") return {};
+  const k = String(key || "").toLowerCase();
+  if (/(?:^|_)(?:url|uri|link|endpoint)$/.test(k)) return "https://example.com";
+  if (/(?:^|_)(?:id|key|uid)$/.test(k)) return "id_1";
+  if (/email/.test(k)) return "user@example.com";
+  if (/path|file/.test(k)) return "notes/readme.md";
+  return "sample";
+}
+
+function formatConstraintParamToken(key: string, spec: any): string {
+  if (Array.isArray(spec?.enum) && spec.enum.length > 0) {
+    const vals = spec.enum
+      .slice(0, 3)
+      .map((v: any) => String(v).replace(/\s+/g, "_").slice(0, 10))
+      .join("|");
+    return `${key}(${vals})`;
+  }
+  const tag = compactSchemaTypeTag(spec);
+  if (spec && spec.default !== undefined) {
+    const defTxt = String(spec.default).replace(/\s+/g, "_").slice(0, 8);
+    return `${key}:${tag}=${defTxt}`;
+  }
+  return `${key}:${tag}`;
+}
+
+export function buildConciseSchemaConstraintHint(
+  toolOrDecl: any = {},
+  {
+    rawName = "",
+    accessLevel = "",
+    compact = false,
+  }: {
+    rawName?: string;
+    accessLevel?: string;
+    compact?: boolean;
+  } = {}
+): string {
+  const declName = String(toolOrDecl?.name || "tool").trim() || "tool";
+  const parsed = parseMcpToolQualifiedName(declName);
+  const cleanName = String(rawName || (parsed.isMcp ? parsed.toolName : declName) || "tool").trim();
+  const level =
+    accessLevel === "write" || accessLevel === "read"
+      ? accessLevel
+      : WRITE_PREFIX_LEADING_RE.test(String(toolOrDecl?.description || ""))
+        ? "write"
+        : classifyMcpToolAccess({
+            name: cleanName,
+            description: toolOrDecl?.description,
+            annotations: toolOrDecl?.annotations,
+          });
+  const modeTag = level === "write" ? "write(HITL)" : "read-only";
+
+  const schema =
+    toolOrDecl?.inputSchema && typeof toolOrDecl.inputSchema === "object"
+      ? toolOrDecl.inputSchema
+      : toolOrDecl?.parameters && typeof toolOrDecl.parameters === "object"
+        ? toolOrDecl.parameters
+        : { type: "object", properties: {} };
+  const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
+  const propKeys = Object.keys(props);
+  const reqRaw = Array.isArray(schema.required) ? schema.required.map(String).filter((k: string) => k in props) : [];
+  const reqSet = new Set(reqRaw);
+  const optKeys = propKeys.filter((k: string) => !reqSet.has(k));
+
+  const maxReq = compact ? 2 : 3;
+  const reqPart = reqRaw.length
+    ? `; req=[${reqRaw.slice(0, maxReq).map((k: string) => formatConstraintParamToken(k, props[k])).join(",")}${reqRaw.length > maxReq ? ",..." : ""}]`
+    : "";
+  const optPart =
+    !compact && optKeys.length
+      ? `; opt=[${optKeys.slice(0, 2).map((k: string) => formatConstraintParamToken(k, props[k])).join(",")}${optKeys.length > 2 ? ",..." : ""}]`
+      : !reqRaw.length && optKeys.length
+        ? `; opt=[${optKeys.slice(0, 1).map((k: string) => formatConstraintParamToken(k, props[k])).join(",")}]`
+        : "";
+
+  const exampleKeys = reqRaw.length ? reqRaw.slice(0, compact ? 1 : 2) : propKeys.slice(0, 1);
+  const exampleObj: Record<string, any> = {};
+  for (const k of exampleKeys) {
+    exampleObj[k] = sampleConstraintValue(k, props[k]);
+  }
+  const exampleJson = JSON.stringify(exampleObj);
+  const fullLine = `Constraints: ${modeTag}${reqPart}${optPart} | Example: ${cleanName}(${exampleJson})`
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const maxLen = compact ? 96 : 138;
+  if (fullLine.length <= maxLen) return fullLine;
+
+  const noOptLine = `Constraints: ${modeTag}${reqPart} | Example: ${cleanName}(${exampleJson})`
+    .replace(/\s+/g, " ")
+    .trim();
+  if (noOptLine.length <= maxLen) return noOptLine;
+
+  return noOptLine.slice(0, maxLen);
+}
+
+export function prependConciseSchemaConstraintHint(
+  declOrTool: any,
+  {
+    rawName = "",
+    accessLevel = "",
+    compact = false,
+    maxDescriptionLen = 420,
+  }: {
+    rawName?: string;
+    accessLevel?: string;
+    compact?: boolean;
+    maxDescriptionLen?: number;
+  } = {}
+) {
+  if (!declOrTool || typeof declOrTool !== "object") return declOrTool;
+  const rawDesc = String(declOrTool.description || declOrTool.name || "").replace(/\s+/g, " ").trim();
+  const writeMatch = rawDesc.match(WRITE_PREFIX_LEADING_RE);
+  const writePrefix = writeMatch ? writeMatch[1] : "";
+  const body = writePrefix ? rawDesc.slice(writePrefix.length).trim() : rawDesc;
+
+  if (/^Constraints:/i.test(body)) {
+    return declOrTool;
+  }
+
+  const hint = buildConciseSchemaConstraintHint(declOrTool, { rawName, accessLevel, compact });
+  const combined = `${writePrefix}${hint}${body ? ` — ${body}` : ""}`.slice(0, Math.max(80, Number(maxDescriptionLen) || 420));
+  return {
+    ...declOrTool,
+    description: combined,
+  };
+}
+
+export function prependSchemaHintsToDeclarations(
+  declarations: any[] = [],
+  opts: { compact?: boolean; maxDescriptionLen?: number } = {}
+): any[] {
+  if (!Array.isArray(declarations)) return [];
+  return declarations.map((decl: any) =>
+    decl && typeof decl === "object" ? prependConciseSchemaConstraintHint(decl, opts) : decl
+  );
+}
+
+function escapeRegExpLiteral(str = ""): string {
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function extractQueryLexicalTokens(text = ""): string[] {
+  return Array.from(
+    new Set(
+      String(text || "")
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .toLowerCase()
+        .split(/[^a-z0-9]+/g)
+        .filter((t: string) => t.length >= 2)
+    )
+  );
+}
+
+export function computeMcpToolLexicalFloor(
+  query = "",
+  candidate: {
+    rawName?: string;
+    qualifiedName?: string;
+    serverId?: string;
+    connectorName?: string;
+  } = {},
+  precomputedQuery?: {
+    qTrim?: string;
+    qSpaced?: string;
+    qTokSet?: Set<string>;
+    qTokenCount?: number;
+  }
+): {
+  exactMatch: boolean;
+  exactMatchTier: "exact_id" | "exact_phrase" | "all_name_tokens" | "lexical_floor" | "none";
+  lexicalFloorApplied: boolean;
+  lexicalFloorScore: number;
+  matchedNameTokens: number;
+} {
+  const qTrim = precomputedQuery?.qTrim ?? String(query || "").trim().toLowerCase();
+  if (!qTrim) {
+    return {
+      exactMatch: false,
+      exactMatchTier: "none",
+      lexicalFloorApplied: false,
+      lexicalFloorScore: 0,
+      matchedNameTokens: 0,
+    };
+  }
+  const rawNameClean = String(candidate?.rawName || "").trim().toLowerCase();
+  const qualNameClean = String(candidate?.qualifiedName || "").trim().toLowerCase();
+  if (!rawNameClean && !qualNameClean) {
+    return {
+      exactMatch: false,
+      exactMatchTier: "none",
+      lexicalFloorApplied: false,
+      lexicalFloorScore: 0,
+      matchedNameTokens: 0,
+    };
+  }
+
+  const qSpaced =
+    precomputedQuery?.qSpaced ??
+    qTrim
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/[_\-]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const qTokSet = precomputedQuery?.qTokSet ?? new Set(extractQueryLexicalTokens(qSpaced));
+  const qTokenCount = precomputedQuery?.qTokenCount ?? qTokSet.size;
+
+  // 1. Exact tool name / qualified identifier match (e.g. "echo_pid" or "mcp__pool-stdio__echo_pid")
+  const hasBoundaryMatch = (haystack: string, needle: string) => {
+    if (!needle || needle.length < 3 || !haystack.includes(needle)) return false;
+    const idx = haystack.indexOf(needle);
+    let pos = idx;
+    while (pos !== -1) {
+      const before = pos === 0 ? "" : haystack[pos - 1];
+      const after = pos + needle.length >= haystack.length ? "" : haystack[pos + needle.length];
+      const beforeOk = !before || !/[a-z0-9_]/.test(before);
+      const afterOk = !after || !/[a-z0-9_]/.test(after);
+      if (beforeOk && afterOk) return true;
+      pos = haystack.indexOf(needle, pos + 1);
+    }
+    return false;
+  };
+
+  if (
+    qTrim === rawNameClean ||
+    (qualNameClean && qTrim === qualNameClean) ||
+    hasBoundaryMatch(qTrim, rawNameClean) ||
+    (qualNameClean && hasBoundaryMatch(qTrim, qualNameClean))
+  ) {
+    return {
+      exactMatch: true,
+      exactMatchTier: "exact_id",
+      lexicalFloorApplied: true,
+      lexicalFloorScore: 10.5,
+      matchedNameTokens: Math.max(1, extractQueryLexicalTokens(rawNameClean).length),
+    };
+  }
+
+  // 2. Exact normalized phrase match (e.g. "echo pid diagnostic" matches "echo_pid")
+  const nameSpaced = rawNameClean
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (nameSpaced.length >= 4 && qSpaced.includes(nameSpaced)) {
+    const phraseRe = new RegExp(`(?:^|[^a-z0-9])${escapeRegExpLiteral(nameSpaced)}(?:$|[^a-z0-9])`);
+    if (phraseRe.test(qSpaced)) {
+      return {
+        exactMatch: true,
+        exactMatchTier: "exact_phrase",
+        lexicalFloorApplied: true,
+        lexicalFloorScore: 9.6,
+        matchedNameTokens: Math.max(1, extractQueryLexicalTokens(nameSpaced).length),
+      };
+    }
+  }
+
+  // 3. All identifier tokens matched (e.g. "pid echo diagnostic" -> echo_pid)
+  const nameTokens = extractQueryLexicalTokens(nameSpaced);
+  let matchedNameTokens = 0;
+  for (const nt of nameTokens) {
+    if (qTokSet.has(nt)) matchedNameTokens += 1;
+  }
+  if (nameTokens.length >= 2 && matchedNameTokens === nameTokens.length) {
+    return {
+      exactMatch: true,
+      exactMatchTier: "all_name_tokens",
+      lexicalFloorApplied: true,
+      lexicalFloorScore: 8.6,
+      matchedNameTokens,
+    };
+  }
+
+  // 4. Strong lexical floor ahead of cosine cutoffs for concise/specific identifier overlaps
+  const isSingleDistinctiveToken = nameTokens.length === 1 && nameTokens[0].length >= 4 && matchedNameTokens === 1;
+  const ratio = nameTokens.length > 0 ? matchedNameTokens / nameTokens.length : 0;
+  if (isSingleDistinctiveToken || (matchedNameTokens >= 2 && ratio >= 0.6 && qTokenCount <= 10)) {
+    return {
+      exactMatch: false,
+      exactMatchTier: "lexical_floor",
+      lexicalFloorApplied: true,
+      lexicalFloorScore: Number((4.5 + ratio * 3.0).toFixed(2)),
+      matchedNameTokens,
+    };
+  }
+
+  return {
+    exactMatch: false,
+    exactMatchTier: "none",
+    lexicalFloorApplied: false,
+    lexicalFloorScore: 0,
+    matchedNameTokens,
   };
 }
 
@@ -1249,9 +1565,60 @@ export function selectCoarseMcpConnectorsDetailed(
     if (parsed.isMcp && parsed.serverId) usedServerIds.add(parsed.serverId);
   }
 
-  const docs = eligible.map(conn => {
-    const toolNames = (Array.isArray(conn.tools) ? conn.tools : [])
-      .slice(0, 24)
+  const qTrim = String(query || "").trim().toLowerCase();
+  const qSpaced = qTrim
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const qLexTokens = extractQueryLexicalTokens(qSpaced);
+  const qLexSet = new Set(qLexTokens);
+
+  const stage1LexFloors = eligible.map(conn => {
+    const toolsArr = Array.isArray(conn.tools) ? conn.tools : [];
+    let bestScore = 0;
+    const exactToolNames: string[] = [];
+    for (const t of toolsArr) {
+      if (!t?.name) continue;
+      const floor = computeMcpToolLexicalFloor(query, { rawName: t.name }, {
+        qTrim,
+        qSpaced,
+        qTokSet: qLexSet,
+        qTokenCount: qLexTokens.length,
+      });
+      if (floor.lexicalFloorApplied) {
+        if (floor.exactMatch) exactToolNames.push(String(t.name));
+        if (floor.lexicalFloorScore > bestScore) {
+          bestScore = floor.lexicalFloorScore;
+        }
+      }
+    }
+    return {
+      bestScore,
+      exactToolNames: exactToolNames.slice(0, 6),
+    };
+  });
+
+  const docs = eligible.map((conn, idx) => {
+    const toolsArr = Array.isArray(conn.tools) ? conn.tools : [];
+    const seenSampled = new Set<string>();
+    const sampledTools: any[] = [];
+    for (const t of toolsArr.slice(0, 48)) {
+      if (t?.name && !seenSampled.has(t.name)) {
+        seenSampled.add(t.name);
+        sampledTools.push(t);
+      }
+    }
+    for (const exactName of stage1LexFloors[idx]?.exactToolNames || []) {
+      if (!seenSampled.has(exactName)) {
+        const found = toolsArr.find((t: any) => t?.name === exactName);
+        if (found) {
+          seenSampled.add(exactName);
+          sampledTools.push(found);
+        }
+      }
+    }
+    const toolNames = sampledTools
       .map((t: any) => `${String(t?.name || "")} ${String(t?.description || "").slice(0, 80)}`)
       .join(" ");
     const resNames = (Array.isArray(conn.resources) ? conn.resources : [])
@@ -1273,6 +1640,10 @@ export function selectCoarseMcpConnectorsDetailed(
   const scored = eligible.map((conn, idx) => {
     const base = bm[idx]?.rawScore || 0;
     const pinnedBonus = conn.builtIn ? builtInBonus : usedServerIds.has(String(conn.id || "")) ? 2.0 : 0;
+    const lexFloor = stage1LexFloors[idx];
+    const lexBonus = lexFloor?.exactToolNames?.length
+      ? lexFloor.bestScore * 1.4
+      : (lexFloor?.bestScore || 0) * 0.6;
     const siteLabelTokens = tokenizeSemanticTerms(
       `${conn.name || ""} ${conn.id || ""} ${conn.twoWayChannel?.origin || ""}`,
       { includeNgrams: false }
@@ -1288,11 +1659,15 @@ export function selectCoarseMcpConnectorsDetailed(
       }
     }
     const mergedTerms = Array.from(
-      new Set([...matchedSiteTerms, ...(Array.isArray(bm[idx]?.matchedTerms) ? bm[idx].matchedTerms : [])])
+      new Set([
+        ...(lexFloor?.exactToolNames || []),
+        ...matchedSiteTerms,
+        ...(Array.isArray(bm[idx]?.matchedTerms) ? bm[idx].matchedTerms : []),
+      ])
     );
     return {
       conn,
-      score: base + pinnedBonus + siteAffinity,
+      score: base + pinnedBonus + siteAffinity + lexBonus,
       matchedTerms: mergedTerms,
       idx,
     };
@@ -1389,6 +1764,20 @@ export function scoreMcpCandidatesHybrid({
   const embeddingsActive = hasQueryVector && matchedVectorCount > 0;
   const scoringBackend = embeddingsActive ? "hybrid_embeddings" : "bm25_fallback";
 
+  const qTrim = String(query || "").trim().toLowerCase();
+  const qSpaced = qTrim
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const qLexTokens = extractQueryLexicalTokens(qSpaced);
+  const precomputedQuery = {
+    qTrim,
+    qSpaced,
+    qTokSet: new Set(qLexTokens),
+    qTokenCount: qLexTokens.length,
+  };
+
   const items = list.map((c, idx) => {
     const bm = bm25Results[idx] || { rawScore: 0, normScore: 0, matchedTerms: [] };
     const vecNorm = vectorScores[idx];
@@ -1434,6 +1823,13 @@ export function scoreMcpCandidatesHybrid({
 
     const pinnedScore = c.isPinned ? 2.8 : 0;
     const emptyQueryDefault = !hasQuery ? (c.accessLevel === "read" ? 1.4 : 0.9) : 0;
+    const lexFloor = hasQuery ? computeMcpToolLexicalFloor(query, c, precomputedQuery) : {
+      exactMatch: false,
+      exactMatchTier: "none" as const,
+      lexicalFloorApplied: false,
+      lexicalFloorScore: 0,
+      matchedNameTokens: 0,
+    };
 
     let combined = 0;
     if (!hasQuery) {
@@ -1448,6 +1844,20 @@ export function scoreMcpCandidatesHybrid({
       combined = bm25Score * 0.85 + graphScore * 0.5 + roleScore + pinnedScore + prereqScore;
     }
 
+    let lexicalFloorApplied = lexFloor.lexicalFloorApplied;
+    if (hasQuery && lexFloor.lexicalFloorApplied) {
+      const floorWithPriors =
+        lexFloor.lexicalFloorScore +
+        Math.min(1.5, graphScore * 0.25 + prereqScore * 0.2 + pinnedScore * 0.15 + bm25Score * 0.08);
+      if (floorWithPriors > combined) {
+        combined = floorWithPriors;
+      }
+    }
+
+    const matchedTerms = lexFloor.exactMatch && c.rawName && !bm.matchedTerms.includes(c.rawName)
+      ? [c.rawName, ...bm.matchedTerms].slice(0, 12)
+      : bm.matchedTerms;
+
     return {
       ...c,
       score: Number(combined.toFixed(2)),
@@ -1456,7 +1866,11 @@ export function scoreMcpCandidatesHybrid({
       graphScore: Number(graphScore.toFixed(2)),
       prereqScore: Number(prereqScore.toFixed(2)),
       roleScore: Number(roleScore.toFixed(2)),
-      matchedTerms: bm.matchedTerms,
+      exactMatch: lexFloor.exactMatch,
+      exactMatchTier: lexFloor.exactMatchTier,
+      lexicalFloorApplied,
+      lexicalFloorScore: Number(lexFloor.lexicalFloorScore.toFixed(2)),
+      matchedTerms,
       scoringBackend,
     };
   });
@@ -1604,8 +2018,29 @@ export function buildMcpGeminiToolDeclarations(
       const safeRawDesc = String(effMeta.description || tool.name)
         .replace(ZERO_WIDTH_OR_BIDI_META_RE, "")
         .replace(/<\s*\/?\s*(?:kb-memory|kb-artifact|kb-wait|system|developer)\b[^>]*>/gi, "")
+        .replace(/\s+/g, " ")
         .trim();
-      const desc = `${prefix}[MCP: ${conn.name || conn.id}] ${safeRawDesc}`.slice(0, 400);
+      const constraintHint = buildConciseSchemaConstraintHint(
+        {
+          name: tool.name,
+          description: safeRawDesc,
+          annotations: tool.annotations,
+          inputSchema: effMeta.inputSchema,
+        },
+        { rawName: String(tool.name), accessLevel }
+      );
+      const compactConstraintHint = buildConciseSchemaConstraintHint(
+        {
+          name: tool.name,
+          description: safeRawDesc,
+          annotations: tool.annotations,
+          inputSchema: effMeta.inputSchema,
+        },
+        { rawName: String(tool.name), accessLevel, compact: true }
+      );
+      const serverTag = `[MCP: ${conn.name || conn.id}]`;
+      const desc = `${prefix}${constraintHint} — ${serverTag} ${safeRawDesc}`.slice(0, 420);
+      const compactDesc = `${prefix}${compactConstraintHint} — ${serverTag} ${safeRawDesc}`.slice(0, 140);
       const parameters = convertJsonSchemaToGeminiParameters(effMeta.inputSchema || { type: "object", properties: {} });
       const propsObj = effMeta.inputSchema?.properties && typeof effMeta.inputSchema.properties === "object"
         ? effMeta.inputSchema.properties
@@ -1616,6 +2051,7 @@ export function buildMcpGeminiToolDeclarations(
 
       rawCandidates.push({
         declaration: { name: qualifiedName, description: desc, parameters },
+        compactDescription: compactDesc,
         lookupEntry: { connector: conn, tool, accessLevel, qualifiedName },
         qualifiedName,
         serverId: String(conn.id || ""),
@@ -1668,7 +2104,7 @@ export function buildMcpGeminiToolDeclarations(
     const decl = useCompactSchema
       ? {
           name: item.declaration.name,
-          description: String(item.declaration.description || "").slice(0, 140),
+          description: item.compactDescription || String(item.declaration.description || "").slice(0, 140),
           parameters: compactDeclarationParameters(item.declaration.parameters),
           lazySchemaStub: true,
         }
@@ -1686,6 +2122,10 @@ export function buildMcpGeminiToolDeclarations(
       bm25Score: item.bm25Score,
       graphScore: item.graphScore,
       prereqScore: item.prereqScore || 0,
+      exactMatch: Boolean(item.exactMatch),
+      exactMatchTier: item.exactMatchTier || "none",
+      lexicalFloorApplied: Boolean(item.lexicalFloorApplied),
+      lexicalFloorScore: Number(item.lexicalFloorScore || 0),
       lazySchemaStub: useCompactSchema,
       matchedTerms: item.matchedTerms,
       scoringBackend: item.scoringBackend,

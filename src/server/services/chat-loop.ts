@@ -34,6 +34,7 @@ import {
   buildMcpGeminiToolDeclarations,
   formatMcpToolResultAsCitation,
   MCP_DISCOVER_TOOL_NAME,
+  prependSchemaHintsToDeclarations,
 } from '../../../web/lib/mcp-core.mjs';
 import {
   DEFAULT_SCS_TOOL_THRESHOLD_BYTES,
@@ -3339,7 +3340,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     let lastUsedMcpTool = '';
     const toolsEnabled = src.toolsEnabled !== false;
     const toolDecls = toolsEnabled
-      ? [
+      ? prependSchemaHintsToDeclarations([
           ...scopedTools.allDeclarations,
           READ_RUN_ARTIFACT_DECLARATION,
           RESTORE_TOOL_OUTPUT_DECLARATION,
@@ -3348,7 +3349,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           PROGENT_NARROW_POLICY_DECLARATION,
           REMEM_TIMELINE_TOOL_DECLARATION,
           PTC_EXEC_DECLARATION,
-        ]
+        ])
       : [];
 
     let hydratedIfcState = normalizeRunIfcState(src.ifcState || hydratedInitial?.ifcState || null);

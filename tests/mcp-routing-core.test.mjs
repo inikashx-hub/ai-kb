@@ -209,3 +209,25 @@ test("mcp-routing-core: hybrid cosine vectors, transition graph priors, and excl
   assert.ok(semEco.crossServerOverlaps.some(o => o.basis === "semantic_vector"));
 });
 
+test("mcp-routing-core Step 7: rawName + deterministic lexical floor rescues zero-cosine exact match in embeddings_only mode", () => {
+  const zeroCosineVectors = new Map([
+    ["mcp__study-actions__list_study_backlog", [1, 0, 0, 0]],
+    ["mcp__study-actions__read_study_log", [0.95, 0.1, 0, 0]],
+    ["mcp__anki-vault__search_flashcard_decks", [0, 0, 1, 0]],
+  ]);
+  const res = retrieveMcpToolsForIntent({
+    connectors: MOCK_CONNECTORS,
+    query: "Run search_flashcard_decks now",
+    role: "worker",
+    routingConfig: { mode: "rag_mcp_adaptive", topK: 1, semanticMode: "embeddings_only" },
+    queryVector: [1, 0, 0, 0],
+    toolVectors: zeroCosineVectors,
+  });
+
+  assert.equal(res.selectedTools.length, 1);
+  assert.equal(res.selectedTools[0].rawName, "search_flashcard_decks");
+  assert.equal(res.selectedTools[0].toolName, "search_flashcard_decks");
+  assert.equal(res.selectedTools[0].exactMatch, true);
+  assert.equal(res.selectedTools[0].lexicalFloorApplied, true);
+});
+
