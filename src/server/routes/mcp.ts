@@ -810,7 +810,8 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
         ...out,
       });
     } catch (err: any) {
-      return res.status(400).json({ error: String(err?.message || 'Failed to resolve Two-Way elicitation request.') });
+      const status = Number(err?.statusCode) || 400;
+      return res.status(status).json({ error: String(err?.message || 'Failed to resolve Two-Way elicitation request.') });
     }
   });
 
@@ -834,6 +835,208 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
       return res.status(400).json({ error: String(err?.message || 'Failed to rotate webhook secret.') });
     }
   });
+
+  app.get('/api/mcp/reverse/overview', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const connectorId = typeof req.query.connectorId === 'string' ? req.query.connectorId : '';
+    const summary = wsMcp.getReversePrimitivesSummary({ connectorId });
+    return res.json({
+      ok: true,
+      runtime: 'express',
+      workspaceId: tenant.workspaceId,
+      summary,
+    });
+  });
+
+  app.get('/api/mcp/reverse/stream', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof (res as any).flushHeaders === 'function') {
+      (res as any).flushHeaders();
+    }
+
+    const sendEvent = (eventName: string, data: any) => {
+      if (res.writableEnded) return;
+      try {
+        res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+      } catch {}
+    };
+
+    const unsub = wsMcp.subscribeReverseEvents((payload: any) => {
+      sendEvent('mcp_reverse', payload);
+    });
+
+    sendEvent('hello', {
+      ok: true,
+      workspaceId: tenant.workspaceId,
+      connectedAt: new Date().toISOString(),
+      summary: wsMcp.getReversePrimitivesSummary(),
+    });
+
+    const heartbeat = setInterval(() => {
+      if (res.writableEnded) return;
+      try {
+        res.write(`: heartbeat ${Date.now()}\n\n`);
+      } catch {}
+    }, 20000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      unsub();
+    });
+  });
+
+  app.post('/api/mcp/reverse/subscriptions', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site resource subscription rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const out = await wsMcp.subscribeReverseResource(req.body || {});
+      return res.json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        ...out,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to register reverse resource subscription.') });
+    }
+  });
+
+  app.delete('/api/mcp/reverse/subscriptions/:subId', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site subscription removal rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const out = await wsMcp.unsubscribeReverseResource(String(req.params.subId || ''));
+      return res.json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        ...out,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to remove subscription.') });
+    }
+  });
+
+  const handleReverseJsonRpcRoute = async (req: Request, res: Response) => {
+    const sigHeader = String(req.headers['x-mcp-signature-256'] || req.headers['x-hub-signature-256'] || '').trim();
+    const authHeader = String(req.headers.authorization || '').trim();
+    const hasCryptoCredential = Boolean(sigHeader || /^Bearer\s+aikb_gw1\./i.test(authHeader));
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const baseOrigin = host ? `${proto}://${host}` : '';
+
+    let workspaceId = String(req.query.workspaceId || 'default').replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 48) || 'default';
+    let operatorVerified = false;
+    let requireSignature = true;
+    let tenantForAuth: any = { workspaceId };
+
+    if (!hasCryptoCredential) {
+      const originCheck = ctx.verifyExpressSameOrigin(req);
+      if (!originCheck.ok) {
+        return res.status(401).json({ error: 'Missing HMAC/Gateway credential and cross-origin operator session.' });
+      }
+      const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+      if (!tenant.ok) {
+        return res.status(tenant.status || 401).json({ error: tenant.error || 'Unauthorized reverse JSON-RPC caller.' });
+      }
+      workspaceId = tenant.workspaceId;
+      tenantForAuth = tenant;
+      if (req.body?.operatorSimulate === true) {
+        operatorVerified = true;
+        requireSignature = false;
+      }
+    }
+
+    const bodyObj = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+    const routeConnectorId = String(req.params.id || bodyObj.connectorId || req.query.connectorId || '').trim();
+    const googleIdentity = await resolveWorkspaceGoogleIdentityAsync(req, tenantForAuth, ctx).catch(() => ({ authenticated: false }));
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(workspaceId);
+
+    const samplingHostFn = async ({ isolated }: any) => {
+      const quota = await ctx.enforceTenantQuotaForRequest(workspaceId);
+      if (!quota?.allowed) {
+        return {
+          ok: false,
+          unconfigured: quota?.code === 'MISSING_API_KEY',
+          error: quota?.message || 'Workspace AI quota reached.',
+        };
+      }
+      const keys = Array.isArray(quota?.keys) ? quota.keys : [];
+      if (keys.length === 0) {
+        return {
+          ok: false,
+          unconfigured: true,
+          error: 'No Gemini API key is configured on this workspace for centralized sampling/createMessage.',
+        };
+      }
+      const outcome = await ctx.runGenerateContentCascade({
+        keys,
+        workspaceId,
+        contents: isolated.contents,
+        systemInstruction: isolated.systemInstruction,
+        requestedLevel: 'LOW',
+        res,
+      });
+      if (!outcome?.ok) {
+        return {
+          ok: false,
+          error: String(outcome?.error?.message || outcome?.error || 'Host LLM completion failed.'),
+        };
+      }
+      return {
+        ok: true,
+        text: String(outcome.text || '').trim(),
+        model: String(outcome.model || ''),
+      };
+    };
+
+    try {
+      const out = await wsMcp.handleReverseJsonRpc(routeConnectorId, bodyObj, {
+        rawBody: String((req as any).rawBody || ''),
+        signatureHeader: sigHeader,
+        authorizationHeader: authHeader,
+        requireSignature,
+        operatorVerified,
+        samplingHostFn,
+        googleIdentity,
+        baseOrigin,
+      });
+      return res.status(out?.httpStatus || 200).json({
+        ok: !out?.rpcResponse?.error,
+        runtime: 'express',
+        workspaceId,
+        ...(out || {}),
+      });
+    } catch (err: any) {
+      const status = Number(err?.statusCode) || 400;
+      return res.status(status).json({
+        ok: false,
+        error: String(err?.message || 'Reverse JSON-RPC request failed.'),
+      });
+    }
+  };
+
+  app.post('/api/mcp/reverse/rpc', handleReverseJsonRpcRoute);
+  app.post('/api/mcp/connectors/:id/reverse/rpc', handleReverseJsonRpcRoute);
 
   app.get('/api/mcp/tasks', async (req: Request, res: Response) => {
     const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
@@ -1089,6 +1292,50 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
       return res.json({ ok: true, runtime: 'express', trace });
     } catch (err: any) {
       return res.status(400).json({ error: String(err?.message || 'Failed to simulate MCP intent routing') });
+    }
+  });
+
+  app.post('/api/mcp/routing/sync', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const connectorId = String(req.body?.connectorId || '').trim();
+      const probeWellKnown = req.body?.probeWellKnown !== false;
+      const syncResult = await wsMcp.syncScaleMcpRegistry({ connectorId, probeWellKnown });
+      const report = await wsMcp.getEcosystemReportAsync({});
+      return res.json({ ok: true, runtime: 'express', syncResult, report });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to synchronize ScaleMCP live tools/list registry') });
+    }
+  });
+
+  app.post('/api/mcp/routing/discover', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const query = String(req.body?.query || '').trim().slice(0, 400);
+      const connectorId = String(req.body?.connectorId || '').trim();
+      const role = String(req.body?.role || 'worker').trim();
+      const limit = Number(req.body?.limit ?? wsMcp.getRoutingConfig().topK ?? 3);
+      const usedTools = Array.isArray(req.body?.usedTools) ? req.body.usedTools : [];
+      const disc = await wsMcp.discoverToolsForRun({ query, connectorId, role, limit, usedTools });
+      return res.json({
+        ok: Boolean(disc?.ok),
+        runtime: 'express',
+        discovery: {
+          scoringBackend: disc?.scoringBackend || 'bm25_fallback',
+          stage1MatchedSites: Array.isArray(disc?.stage1MatchedSites) ? disc.stage1MatchedSites : [],
+          stage1SkippedSites: Array.isArray(disc?.stage1SkippedSites) ? disc.stage1SkippedSites : [],
+          activatedTools: Array.isArray(disc?.activatedTools) ? disc.activatedTools : [],
+          matchedResources: Array.isArray(disc?.matchedResources) ? disc.matchedResources : [],
+          declarations: Array.isArray(disc?.declarations) ? disc.declarations.map((d: any) => ({ name: d.name, lazySchemaStub: Boolean(d.lazySchemaStub) })) : [],
+          tokenBudget: disc?.tokenBudget || { flatTokens: 0, routedTokens: 0, savedTokens: 0, savedPct: 0 },
+        },
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to run active discover_mcp_tools') });
     }
   });
 

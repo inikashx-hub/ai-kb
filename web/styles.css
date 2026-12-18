@@ -2391,7 +2391,7 @@ input:checked + .slider:before {
 
 .tutor-mcp-routing-selects {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -2415,16 +2415,39 @@ input:checked + .slider:before {
   gap: 8px 14px;
 }
 
+.tutor-mcp-routing-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .tutor-mcp-routing-probe-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   gap: 8px;
   align-items: center;
 }
 
-.tutor-mcp-routing-probe-row .primary-btn {
+.tutor-mcp-routing-probe-row .primary-btn,
+.tutor-mcp-routing-probe-row .batch-btn {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+.mcp-routing-stage-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 4px;
+}
+
+.mcp-routing-stage-head strong {
+  font-size: 0.8rem;
+}
+
+#tutorMcpRoutingPane .tutor-mcp-eval-cases {
+  max-height: 280px;
 }
 
 .tutor-mcp-design-preview {
@@ -10570,6 +10593,16 @@ input:checked + .slider:before {
   min-width: 0;
 }
 
+.mcp-two-way-feed-col .tutor-mcp-card-head {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.mcp-two-way-feed-col .tutor-mcp-eval-cases {
+  max-height: 380px;
+}
+
 .mcp-two-way-elicit-fields {
   display: flex;
   flex-direction: column;
@@ -10577,7 +10610,7 @@ input:checked + .slider:before {
   margin-top: 8px;
 }
 
-.mcp-two-way-elicit-fields input {
+.mcp-two-way-elicit-fields input:not([type="checkbox"]) {
   width: 100%;
   min-width: 0;
   min-height: 32px;
@@ -10604,6 +10637,88 @@ input:checked + .slider:before {
 @media (max-width: 980px) {
   .mcp-two-way-form-grid,
   .mcp-two-way-feed-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mcp-reverse-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.mcp-reverse-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.mcp-reverse-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mcp-reverse-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.mcp-reverse-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+  align-items: end;
+}
+
+.mcp-reverse-form-row2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 10px;
+  align-items: end;
+}
+
+.mcp-reverse-sample-grid {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.8fr) minmax(0, 1.2fr);
+  gap: 8px 10px;
+  align-items: end;
+}
+
+.mcp-reverse-box .tutor-mcp-card-head {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.mcp-reverse-box textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  margin-bottom: 0;
+  font-size: 0.78rem;
+}
+
+.mcp-reverse-box .tutor-mcp-play-pre {
+  max-height: 220px;
+  overflow: auto;
+}
+
+@media (max-width: 980px) {
+  .mcp-reverse-grid,
+  .mcp-reverse-form-grid,
+  .mcp-reverse-form-row2,
+  .mcp-reverse-sample-grid {
     grid-template-columns: 1fr;
   }
 }

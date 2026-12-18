@@ -37,6 +37,7 @@ export function normalizeEcosystemRoutingConfig(cfg: any = {}) {
   const rawMode = String(src.mode || "static_all").trim().toLowerCase();
   const rawSemantic = String(src.semanticMode || "hybrid").trim().toLowerCase();
   const topKNum = Number.parseInt(String(src.topK ?? 6), 10);
+  const coarseLimitRaw = Number.parseInt(String(src.coarseSiteLimit ?? 2), 10);
   return {
     mode: VALID_MODES.has(rawMode) ? rawMode : "static_all",
     topK: Number.isFinite(topKNum) ? Math.max(1, Math.min(16, topKNum)) : 6,
@@ -44,6 +45,10 @@ export function normalizeEcosystemRoutingConfig(cfg: any = {}) {
     semanticMode: VALID_SEMANTIC_MODES.has(rawSemantic) ? rawSemantic : "hybrid",
     useTransitionPriors: src.useTransitionPriors !== false,
     discoverMetaTool: src.discoverMetaTool !== false,
+    coarseToFineSites: Boolean(src.coarseToFineSites),
+    coarseSiteLimit: Number.isFinite(coarseLimitRaw) ? Math.max(1, Math.min(24, coarseLimitRaw)) : 2,
+    autoSyncOnConnect: src.autoSyncOnConnect !== false,
+    lazySchemas: Boolean(src.lazySchemas),
   };
 }
 
@@ -96,6 +101,9 @@ export function retrieveMcpToolsForIntent({
       hierarchicalStage1Used: false,
       eligibleConnectorCount: 0,
       scannedConnectorCount: 0,
+      stage1MatchedSites: [],
+      stage1SkippedSites: [],
+      stage1SavingsPct: 0,
       routingConfig: normCfg,
       selectedTools: [],
       prunedTools: [],
@@ -121,7 +129,8 @@ export function retrieveMcpToolsForIntent({
     usedTools,
     excludeTools,
     missingParams,
-    lazySchemas: Boolean(lazySchemas || (normCfg as any).lazySchemas),
+    coarseConnectorLimit: normCfg.coarseToFineSites ? normCfg.coarseSiteLimit : undefined,
+    lazySchemas: Boolean(lazySchemas || normCfg.lazySchemas),
     includeDiscoveryMetaTool: Boolean(includeDiscoveryMetaTool && normCfg.discoverMetaTool),
   });
 
@@ -308,6 +317,19 @@ export function retrieveMcpToolsForIntent({
   const savedTokens = Math.max(0, flatTokens - routedTokens);
   const savedPct = flatTokens > 0 ? Math.round((savedTokens / flatTokens) * 100) : 0;
 
+  const eligibleConnCount = Number(routedBundle.routingTrace.eligibleConnectorCount || 0);
+  const scannedConnCount = Number(routedBundle.routingTrace.scannedConnectorCount || 0);
+  const stage1MatchedSites = Array.isArray(routedBundle.routingTrace.stage1MatchedSites)
+    ? routedBundle.routingTrace.stage1MatchedSites
+    : [];
+  const stage1SkippedSites = Array.isArray(routedBundle.routingTrace.stage1SkippedSites)
+    ? routedBundle.routingTrace.stage1SkippedSites
+    : [];
+  const stage1SavingsPct =
+    eligibleConnCount > 0 && scannedConnCount < eligibleConnCount
+      ? Math.round(((eligibleConnCount - scannedConnCount) / eligibleConnCount) * 100)
+      : 0;
+
   return {
     mode: normCfg.mode,
     role: cleanRole,
@@ -315,8 +337,11 @@ export function retrieveMcpToolsForIntent({
     discoveryMetaToolActive: Boolean(routedBundle.routingTrace.discoveryMetaToolIncluded),
     transitionPriorsApplied: Boolean(normCfg.useTransitionPriors && (transitionEdges?.length > 0 || usedTools?.length > 0)),
     hierarchicalStage1Used: Boolean(routedBundle.routingTrace.hierarchicalStage1Used),
-    eligibleConnectorCount: Number(routedBundle.routingTrace.eligibleConnectorCount || 0),
-    scannedConnectorCount: Number(routedBundle.routingTrace.scannedConnectorCount || 0),
+    eligibleConnectorCount: eligibleConnCount,
+    scannedConnectorCount: scannedConnCount,
+    stage1MatchedSites,
+    stage1SkippedSites,
+    stage1SavingsPct,
     routingConfig: normCfg,
     selectedTools,
     prunedTools,
@@ -330,6 +355,99 @@ export function retrieveMcpToolsForIntent({
   };
 }
 
+export function diffScaleMcpConnectorManifest(previousTools: any[] = [], nextTools: any[] = []) {
+  const prevMap = new Map<string, string>();
+  for (const t of Array.isArray(previousTools) ? previousTools : []) {
+    if (!t?.name) continue;
+    prevMap.set(
+      String(t.name),
+      JSON.stringify({ desc: String(t.description || ""), schema: t.inputSchema || {} })
+    );
+  }
+  const nextMap = new Map<string, string>();
+  for (const t of Array.isArray(nextTools) ? nextTools : []) {
+    if (!t?.name) continue;
+    nextMap.set(
+      String(t.name),
+      JSON.stringify({ desc: String(t.description || ""), schema: t.inputSchema || {} })
+    );
+  }
+  const addedTools: string[] = [];
+  const removedTools: string[] = [];
+  const changedTools: string[] = [];
+  for (const [name, sig] of nextMap.entries()) {
+    if (!prevMap.has(name)) addedTools.push(name);
+    else if (prevMap.get(name) !== sig) changedTools.push(name);
+  }
+  for (const name of prevMap.keys()) {
+    if (!nextMap.has(name)) removedTools.push(name);
+  }
+  return {
+    addedTools,
+    removedTools,
+    changedTools,
+    hasChanges: addedTools.length > 0 || removedTools.length > 0 || changedTools.length > 0,
+  };
+}
+
+export function buildScaleMcpSyncLedger({
+  connectors = [],
+  syncMeta = {},
+}: {
+  connectors?: any[];
+  syncMeta?: any;
+} = {}) {
+  const list = Array.isArray(connectors) ? connectors.filter(Boolean) : [];
+  const entries = list.map(conn => {
+    const manifestSource = String(conn.twoWayChannel?.manifestSource || "");
+    const syncSource = conn.builtIn
+      ? "builtin"
+      : manifestSource === "webmcp_well_known"
+        ? "well_known_webmcp"
+        : conn.transport === "webmcp_bridge"
+          ? "synthesized"
+          : "mcp_tools_list";
+    const syncStatus = conn.driftDetected
+      ? "drift_flagged"
+      : conn.status === "error"
+        ? "error"
+        : conn.lastSyncedAt || conn.builtIn
+          ? "synced"
+          : "stale";
+    return {
+      serverId: String(conn.id || ""),
+      serverName: String(conn.name || conn.id || ""),
+      transport: String(conn.transport || ""),
+      origin: String(conn.twoWayChannel?.origin || conn.endpoint || ""),
+      syncSource,
+      syncStatus,
+      toolCount: Array.isArray(conn.tools) ? conn.tools.length : 0,
+      resourceCount: Array.isArray(conn.resources) ? conn.resources.length : 0,
+      manifestDigest: String(conn.attestedDigest || "").slice(0, 18),
+      lastSyncedAt: String(conn.lastSyncedAt || ""),
+      autoSynced: Boolean(conn.scaleMcpAutoSynced ?? conn.builtIn ?? conn.lastSyncedAt),
+    };
+  });
+
+  const syncedCount = entries.filter(e => e.syncStatus === "synced").length;
+  const driftCount = entries.filter(e => e.syncStatus === "drift_flagged").length;
+  const staleCount = entries.filter(e => e.syncStatus === "stale").length;
+  const errorCount = entries.filter(e => e.syncStatus === "error").length;
+
+  return {
+    totalCount: entries.length,
+    syncedCount,
+    driftCount,
+    staleCount,
+    errorCount,
+    lastFullSyncAt: String(syncMeta?.lastFullSyncAt || ""),
+    syncRunCount: Number(syncMeta?.syncRunCount || 0),
+    indexVersion: Number(syncMeta?.indexVersion || 1),
+    lastSyncSummary: String(syncMeta?.lastSyncSummary || ""),
+    entries,
+  };
+}
+
 export function analyzeMcpEcosystem({
   connectors = [],
   routingConfig = {},
@@ -340,6 +458,7 @@ export function analyzeMcpEcosystem({
   transitionEdges = [],
   usedTools = [],
   poolStatus = null,
+  scaleMcpSync = null,
 }: {
   connectors?: any[];
   routingConfig?: any;
@@ -350,6 +469,7 @@ export function analyzeMcpEcosystem({
   transitionEdges?: any[];
   usedTools?: any[];
   poolStatus?: any;
+  scaleMcpSync?: any;
 } = {}) {
   const list = Array.isArray(connectors) ? connectors.filter(Boolean) : [];
   const enabledConnectors = list.filter(c => c.enabled !== false).length;
@@ -515,6 +635,7 @@ export function analyzeMcpEcosystem({
     },
     crossServerOverlaps,
     transitionGraph: normEdges.slice(0, 12),
+    scaleMcpSync: scaleMcpSync || buildScaleMcpSyncLedger({ connectors: list }),
     ...(poolStatus ? { poolStatus } : {}),
     routingPreview,
   };

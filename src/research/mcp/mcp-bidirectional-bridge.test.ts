@@ -23,9 +23,9 @@ test('synthesizeWebSiteConnectorSpec generates zero-boilerplate Google-SSO conne
   assert.equal(spec.gatewayAuthPolicy.credentialMode, 'google_sso_rfc8693');
   assert.equal(spec.gatewayAuthPolicy.targetAudience, 'https://coursera.example.com');
   assert.equal(spec.tools.length, 2);
-  assert.equal(spec.tools[0].name, 'site_read');
+  assert.equal(spec.tools[0].name, 'coursera_portal_read');
   assert.equal(spec.tools[0].annotations.readOnlyHint, true);
-  assert.equal(spec.tools[1].name, 'site_reply');
+  assert.equal(spec.tools[1].name, 'coursera_portal_reply');
   assert.equal(spec.tools[1].annotations.readOnlyHint, false);
   assert.equal(spec.resources.length, 2);
   assert.equal(spec.resources[0].uri, 'webmcp://site-coursera-portal/state');

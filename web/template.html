@@ -2009,6 +2009,107 @@
                 <div class="tutor-mcp-eval-cases" id="mcpTwoWayEventsList"></div>
               </div>
             </div>
+
+            <div class="mcp-reverse-section" id="mcpReversePrimitivesSection">
+              <div class="tutor-mcp-directory-head">
+                <div>
+                  <strong>Native MCP Reverse Primitives (Streamable SSE · Subscriptions · Host Sampling)</strong>
+                  <span class="meta">One live SSE channel drives cross-site <code>resources/subscribe</code> routing, drift detection, and origin-isolated <code>sampling/createMessage</code>.</span>
+                </div>
+                <div class="mcp-gateway-strip-actions">
+                  <span class="meta tabular" id="mcpReverseSseStatus" role="status" aria-live="polite">SSE Disconnected</span>
+                  <button type="button" class="batch-btn" id="mcpReverseSseToggleBtn">Connect Live SSE</button>
+                </div>
+              </div>
+
+              <div class="tutor-mcp-telemetry-grid tabular" id="mcpReverseKpis"></div>
+
+              <div class="mcp-reverse-grid">
+                <div class="mcp-reverse-col">
+                  <form class="mcp-reverse-box" id="mcpReverseSubForm">
+                    <div class="tutor-mcp-card-head">
+                      <strong>Cross-Site Resource Subscriptions (<code>resources/subscribe</code>)</strong>
+                      <span class="meta">Route Site A resource pushes to Site B with HITL gate</span>
+                    </div>
+                    <div class="mcp-reverse-form-grid">
+                      <div class="mcp-gateway-field">
+                        <label for="mcpReverseSubSourceSelect">Source Site</label>
+                        <select id="mcpReverseSubSourceSelect" aria-label="Subscription source website"></select>
+                      </div>
+                      <div class="mcp-gateway-field">
+                        <label for="mcpReverseSubUriInput">Resource URI Pattern</label>
+                        <input type="text" id="mcpReverseSubUriInput" value="webmcp://*" placeholder="webmcp://site-a/*" />
+                      </div>
+                      <div class="mcp-gateway-field">
+                        <label for="mcpReverseSubTargetSelect">Target Site</label>
+                        <select id="mcpReverseSubTargetSelect" aria-label="Subscription target website"></select>
+                      </div>
+                      <div class="mcp-gateway-field">
+                        <label for="mcpReverseSubActionSelect">Routing Mode</label>
+                        <select id="mcpReverseSubActionSelect" aria-label="Subscription routing mode">
+                          <option value="elicitation_confirm">Queue HITL Elicitation</option>
+                          <option value="sampling_transform_confirm">Host LLM Format + HITL</option>
+                          <option value="read_sync">Read-Only Event Sync</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="mcp-reverse-form-row2">
+                      <div class="mcp-gateway-field">
+                        <label for="mcpReverseSubPromptInput">Optional Host Transform Hint</label>
+                        <input type="text" id="mcpReverseSubPromptInput" maxlength="240" placeholder="e.g. Extract assignment title & due date as checklist item" />
+                      </div>
+                      <button type="submit" class="primary-btn" id="mcpReverseSubAddBtn">Subscribe Resource</button>
+                    </div>
+                    <div class="mcp-two-way-sim-actions">
+                      <button type="button" class="batch-btn" id="mcpReversePushResBtn">Push notifications/resources/updated</button>
+                      <button type="button" class="batch-btn" id="mcpReversePushToolsBtn">Push notifications/tools/list_changed</button>
+                    </div>
+                    <div class="meta tabular" id="mcpReverseSubStatus" role="status" aria-live="polite"></div>
+                  </form>
+
+                  <div class="tutor-mcp-card-head">
+                    <strong>Active Cross-Site Subscriptions</strong>
+                    <span class="meta">Zero-loop bidirectional routing</span>
+                  </div>
+                  <div class="tutor-mcp-eval-cases" id="mcpReverseSubList"></div>
+                </div>
+
+                <div class="mcp-reverse-col">
+                  <form class="mcp-reverse-box" id="mcpReverseSampleForm">
+                    <div class="tutor-mcp-card-head">
+                      <strong>Host Centralized Reasoning (<code>sampling/createMessage</code>)</strong>
+                      <span class="meta">Origin-attested LLM completion inside &lt;untrusted-mcp-sampling&gt; boundary</span>
+                    </div>
+                    <div class="mcp-reverse-sample-grid">
+                      <div class="mcp-gateway-field">
+                        <label for="mcpReverseSampleSiteSelect">Origin Site</label>
+                        <select id="mcpReverseSampleSiteSelect" aria-label="Select connector requesting host sampling"></select>
+                      </div>
+                      <div class="mcp-gateway-field">
+                        <label for="mcpReverseSampleSysInput">Formatting / Task Hint</label>
+                        <input type="text" id="mcpReverseSampleSysInput" maxlength="300" value="Summarize and format external website update cleanly." />
+                      </div>
+                    </div>
+                    <div class="mcp-gateway-field">
+                      <label for="mcpReverseSampleMsgInput">Site Message Payload</label>
+                      <textarea id="mcpReverseSampleMsgInput" rows="2" placeholder="Paste message payload sent by external site for host completion...">Module 4 assignment deadline moved to Friday 23:59 UTC (15% grade weight).</textarea>
+                    </div>
+                    <div class="mcp-two-way-form-foot">
+                      <span class="meta">Workspace quota &amp; key-checked host cascade</span>
+                      <button type="submit" class="primary-btn" id="mcpReverseSampleRunBtn">Run Host sampling/createMessage</button>
+                    </div>
+                    <div class="meta tabular" id="mcpReverseSampleStatus" role="status" aria-live="polite"></div>
+                    <pre class="tutor-mcp-play-pre hidden" id="mcpReverseSamplePre"></pre>
+                  </form>
+
+                  <div class="tutor-mcp-card-head">
+                    <strong>Host Sampling Audit &amp; Live SSE Stream</strong>
+                    <span class="meta">Centralized model trace &amp; real-time push frames</span>
+                  </div>
+                  <div class="tutor-mcp-eval-cases" id="mcpReverseSampleHistoryList"></div>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="card mcp-panel-block" id="tutorMcpDirectoryWrap">
@@ -2370,19 +2471,28 @@
               <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpRoutingKpis"></div>
               <div class="tutor-mcp-design-row">
                 <div class="tutor-mcp-fault-copy">
-                  <strong>Dynamic RAG-MCP &amp; Semantic Routing Policy</strong>
+                  <strong>Dynamic RAG-MCP, MCP-Zero &amp; ScaleMCP Routing Policy</strong>
                   <span class="meta tabular" id="tutorMcpRoutingStatus">Static All — exposing all active connector tools up to the 16-tool turn cap.</span>
                   <span class="meta tabular" id="tutorMcpRoutingBackendMeta">Scoring: Hybrid Embeddings + BM25 Fallback</span>
+                  <span class="meta tabular" id="mcpRoutingScaleSyncMeta">ScaleMCP Index v1 · Auto-syncing live tools/list</span>
                 </div>
                 <div class="tutor-mcp-design-controls tutor-mcp-routing-controls">
                   <div class="tutor-mcp-routing-selects">
                     <select id="tutorMcpRoutingModeSelect" aria-label="Select ecosystem routing mode"></select>
                     <select id="tutorMcpRoutingTopKSelect" aria-label="Select RAG-MCP Top-K tool limit">
+                      <option value="1">Top-1 tool</option>
                       <option value="2">Top-2 tools</option>
+                      <option value="3">Top-3 tools (Step 4)</option>
                       <option value="4">Top-4 tools</option>
                       <option value="6" selected>Top-6 tools</option>
                       <option value="8">Top-8 tools</option>
                       <option value="12">Top-12 tools</option>
+                    </select>
+                    <select id="tutorMcpRoutingCoarseLimitSelect" aria-label="Select Stage 1 coarse website limit">
+                      <option value="1">Stage 1: Top-1 Site</option>
+                      <option value="2" selected>Stage 1: Top-2 Sites</option>
+                      <option value="3">Stage 1: Top-3 Sites</option>
+                      <option value="6">Stage 1: Top-6 Sites</option>
                     </select>
                     <select id="tutorMcpRoutingSemanticSelect" aria-label="Select semantic scoring backend mode">
                       <option value="hybrid">Hybrid (Vec + BM25)</option>
@@ -2392,37 +2502,79 @@
                   </div>
                   <div class="tutor-mcp-routing-actions">
                     <div class="tutor-mcp-routing-toggles">
+                      <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingCoarseCheck" /> Coarse-to-Fine Sites</label>
+                      <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingAutoSyncCheck" checked /> ScaleMCP Auto-Sync</label>
+                      <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingLazyCheck" /> Lazy Schemas</label>
                       <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingDedupeCheck" /> Dedupe Collisions</label>
                       <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingGraphCheck" checked /> Transition Priors</label>
                       <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingDiscoverCheck" checked /> Discovery Meta-Tool</label>
                     </div>
-                    <button type="button" class="primary-btn" id="tutorMcpApplyRoutingBtn">Apply Routing Policy</button>
+                    <div class="tutor-mcp-routing-btns">
+                      <button type="button" class="batch-btn" id="mcpRoutingSyncNowBtn">Sync Live tools/list</button>
+                      <button type="button" class="primary-btn" id="tutorMcpApplyRoutingBtn">Apply Routing Policy</button>
+                    </div>
                   </div>
                 </div>
               </div>
               <div class="tutor-mcp-guard-box">
                 <div class="tutor-mcp-guard-head">
-                  <strong>Live Intent &amp; Resource Discovery Probe</strong>
+                  <strong>Live Coarse-to-Fine &amp; Active Discovery Probe (MCP-Zero)</strong>
                   <div class="btns">
+                    <button type="button" class="batch-btn" data-route-preset="nsite">N-Site Cross Sync</button>
                     <button type="button" class="batch-btn" data-route-preset="mock">Mock Review</button>
                     <button type="button" class="batch-btn" data-route-preset="routine">Study Routine</button>
                     <button type="button" class="batch-btn" data-route-preset="radar">Weak Radar</button>
                   </div>
                 </div>
                 <div class="tutor-mcp-routing-probe-row">
-                  <input type="text" id="tutorMcpRouteProbeInput" placeholder="Enter turn intent (e.g., Review Quant mock scorecards and log marks)" aria-label="Turn intent query for routing simulation" />
+                  <input type="text" id="tutorMcpRouteProbeInput" placeholder="Enter turn intent (e.g., Sync Coursera deadline to Notion Notes)" aria-label="Turn intent query for routing simulation" />
                   <select id="tutorMcpRouteProbeRoleSelect" aria-label="Select target agent role">
                     <option value="worker">Worker Thread</option>
                     <option value="coordinator">Coordinator</option>
                     <option value="side">/btw Side Thread</option>
                   </select>
                   <button type="button" class="primary-btn" id="tutorMcpRouteProbeBtn">Simulate Route</button>
+                  <button type="button" class="batch-btn" id="mcpRoutingActiveDiscoverBtn">Test discover_mcp_tools</button>
                 </div>
-                <div class="meta tabular" id="tutorMcpRouteProbeSummary" role="status" aria-live="polite">Simulate an intent query to inspect cross-server ranking, matched resources, and declaration token savings.</div>
+                <div class="meta tabular" id="tutorMcpRouteProbeSummary" role="status" aria-live="polite">Simulate an intent query or invoke active discover_mcp_tools to inspect Stage 1 website matching, Top-K schemas, and token savings.</div>
               </div>
-              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpRoutingResults"></div>
-              <div class="tutor-mcp-eval-cases tabular" id="mcpRoutingOverlapsList"></div>
-              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpTransitionEdges"></div>
+              <div class="mcp-reverse-grid">
+                <div class="mcp-reverse-col">
+                  <div class="mcp-routing-stage-head">
+                    <strong>Stage 1: Matched Target Websites (Coarse Index)</strong>
+                    <span class="meta">Narrow N websites before loading fine tool JSON schemas</span>
+                  </div>
+                  <div class="tutor-mcp-eval-cases tabular" id="mcpRoutingStage1Sites"></div>
+                </div>
+                <div class="mcp-reverse-col">
+                  <div class="mcp-routing-stage-head">
+                    <strong>Stage 2: On-Demand Top-K Schemas &amp; Resources</strong>
+                    <span class="meta">Relevant declarations loaded for the turn without prompt bloat</span>
+                  </div>
+                  <div class="tutor-mcp-eval-cases tabular" id="tutorMcpRoutingResults"></div>
+                </div>
+              </div>
+              <div class="mcp-routing-stage-head">
+                <strong>ScaleMCP Live Registry Sync Ledger (Single Source of Truth)</strong>
+                <span class="meta">Auto-synchronized live tools/list &amp; .well-known/webmcp.json index across connected sites</span>
+              </div>
+              <div class="tutor-mcp-eval-cases tabular" id="mcpRoutingSyncLedger"></div>
+              <div class="mcp-reverse-grid">
+                <div class="mcp-reverse-col">
+                  <div class="mcp-routing-stage-head">
+                    <strong>Cross-Server Tool Overlaps &amp; Collisions</strong>
+                    <span class="meta">Duplicate capability detection across sites</span>
+                  </div>
+                  <div class="tutor-mcp-eval-cases tabular" id="mcpRoutingOverlapsList"></div>
+                </div>
+                <div class="mcp-reverse-col">
+                  <div class="mcp-routing-stage-head">
+                    <strong>Transition Graph Priors</strong>
+                    <span class="meta">Learned sequential call chains</span>
+                  </div>
+                  <div class="tutor-mcp-eval-cases tabular" id="tutorMcpTransitionEdges"></div>
+                </div>
+              </div>
             </div>
           </div>
         </div>

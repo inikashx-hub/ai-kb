@@ -213,6 +213,7 @@ export interface WebAppState {
   mcpEvalRunning: boolean;
   mcpRoutingConfig: any;
   mcpRouteProbeResult: any;
+  mcpRoutingDiscoverResult: any;
   mcpEcosystemReport: any;
   mcpPoolStatus: any;
   mcpAsyncTasks: any[];
@@ -247,6 +248,8 @@ export interface WebAppState {
   mcpGatewaySummary: any;
   mcpGatewayDelegationResult: any;
   mcpTwoWaySummary: any;
+  mcpReverseSummary: any;
+  mcpReverseSseConnected: boolean;
   tutorLastServerContextBudget: any;
   codingSessions: any[];
   codingActiveSessionId: string;

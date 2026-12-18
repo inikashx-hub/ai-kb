@@ -11,6 +11,7 @@ import {
   summarizeGatewayAuthPosture,
 } from "../../lib/mcp-identity-gateway-core.mjs";
 import { summarizeTwoWayBridgeOverview } from "../../lib/mcp-bidirectional-bridge-core.mjs";
+import { summarizeReversePrimitivesOverview } from "../../lib/mcp-reverse-primitives-core.mjs";
 import {
   buildToolArgsTemplate,
   formatGuardPresetPayload,
@@ -42,6 +43,15 @@ let twoWayActionLoading = false;
 let twoWayFormStatusMsg = "";
 let twoWaySelectedSiteId = "";
 const twoWayOneTimeSecrets = new Map<string, string>();
+let reverseSubSaving = false;
+let reverseSampleRunning = false;
+let reverseSubStatusMsg = "";
+let reverseSampleStatusMsg = "";
+let reverseSampleOutput: any = null;
+let reverseSseController: AbortController | null = null;
+const reverseSseFrames: any[] = [];
+let scaleSyncRunning = false;
+let scaleSyncStatusMsg = "";
 
 export function getMcpBaseUrl(): string {
   const endpoints = getUnifiedEdgeEndpoints();
@@ -293,6 +303,174 @@ function renderTwoWayBridgeCard(): void {
           })
           .join("")
       : `<div class="tutor-mcp-eval-case-row"><div class="meta">No inbound webhook pushes or outbound signed callbacks recorded yet.</div></div>`;
+  }
+
+  renderReversePrimitivesSection();
+}
+
+function getComputedReverseSummary(): any {
+  const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+  const serverSum = appState.mcpReverseSummary;
+  if (serverSum && typeof serverSum === "object" && Array.isArray(serverSum.subscriptions)) {
+    return serverSum;
+  }
+  return summarizeReversePrimitivesOverview({ connectors, subscriptions: [], samplingHistory: [], sseSubscriberCount: 0 });
+}
+
+function renderReversePrimitivesSection(): void {
+  const sseStatusEl = domEl("mcpReverseSseStatus");
+  const sseToggleBtn = domEl("mcpReverseSseToggleBtn") as HTMLButtonElement | null;
+  const kpiEl = domEl("mcpReverseKpis");
+  const srcSel = domEl("mcpReverseSubSourceSelect") as HTMLSelectElement | null;
+  const tgtSel = domEl("mcpReverseSubTargetSelect") as HTMLSelectElement | null;
+  const sampleSiteSel = domEl("mcpReverseSampleSiteSelect") as HTMLSelectElement | null;
+  const subAddBtn = domEl("mcpReverseSubAddBtn") as HTMLButtonElement | null;
+  const pushResBtn = domEl("mcpReversePushResBtn") as HTMLButtonElement | null;
+  const pushToolsBtn = domEl("mcpReversePushToolsBtn") as HTMLButtonElement | null;
+  const subStatusEl = domEl("mcpReverseSubStatus");
+  const subListEl = domEl("mcpReverseSubList");
+  const sampleRunBtn = domEl("mcpReverseSampleRunBtn") as HTMLButtonElement | null;
+  const sampleStatusEl = domEl("mcpReverseSampleStatus");
+  const samplePreEl = domEl("mcpReverseSamplePre");
+  const sampleHistEl = domEl("mcpReverseSampleHistoryList");
+
+  const summary = getComputedReverseSummary();
+  const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+  const orderedConnectors = [
+    ...connectors.filter((c: any) => c.transport === "webmcp_bridge"),
+    ...connectors.filter((c: any) => c.transport !== "webmcp_bridge"),
+  ];
+  const siteOptions = orderedConnectors.map((c: any) => ({
+    value: String(c.id),
+    label: `${c.name || c.id}${c.transport === "webmcp_bridge" ? " [WebMCP]" : ""}`,
+  }));
+
+  const selectedSource = syncSelectOptions(srcSel, siteOptions, srcSel?.value || twoWaySelectedSiteId);
+  const preferredTarget =
+    tgtSel?.value && tgtSel.value !== selectedSource
+      ? tgtSel.value
+      : (siteOptions.find(o => o.value !== selectedSource)?.value || siteOptions[0]?.value || "");
+  syncSelectOptions(tgtSel, siteOptions, preferredTarget);
+  syncSelectOptions(sampleSiteSel, siteOptions, sampleSiteSel?.value || selectedSource || twoWaySelectedSiteId);
+
+  const isLive = Boolean(appState.mcpReverseSseConnected);
+  if (sseStatusEl) {
+    sseStatusEl.textContent = isLive
+      ? `SSE Live · ${reverseSseFrames.length} frame(s) · ${Number(summary?.activeSubscriptionCount || 0)} sub(s)`
+      : `SSE Idle · ${Number(summary?.sseSubscriberCount || 0)} listener(s) · ${Number(summary?.activeSubscriptionCount || 0)} sub(s)`;
+  }
+  if (sseToggleBtn) {
+    sseToggleBtn.textContent = isLive ? "Disconnect SSE" : "Connect Live SSE";
+  }
+
+  if (kpiEl) {
+    kpiEl.innerHTML = `
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Active Subscriptions</div>
+        <div class="tutor-mcp-metric-val">${Number(summary?.activeSubscriptionCount || 0)}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Reverse Notifications</div>
+        <div class="tutor-mcp-metric-val">${Number(summary?.reverseNotificationCount || 0)}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Host Sampling Runs</div>
+        <div class="tutor-mcp-metric-val">${Number(summary?.samplingCount || 0)} (${Number(summary?.blockedSamplingCount || 0)} blocked)</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Mid-Session Drift Alerts</div>
+        <div class="tutor-mcp-metric-val">${Number(summary?.driftFlaggedCount || 0)}</div>
+      </div>
+    `;
+  }
+
+  if (subAddBtn) subAddBtn.disabled = reverseSubSaving || orderedConnectors.length < 2;
+  if (pushResBtn) pushResBtn.disabled = reverseSubSaving || !selectedSource;
+  if (pushToolsBtn) pushToolsBtn.disabled = reverseSubSaving || !selectedSource;
+  if (sampleRunBtn) sampleRunBtn.disabled = reverseSampleRunning || !orderedConnectors.length;
+
+  if (subStatusEl) subStatusEl.textContent = reverseSubStatusMsg;
+  if (sampleStatusEl) {
+    sampleStatusEl.textContent = reverseSampleRunning
+      ? "Running origin-isolated Host sampling/createMessage..."
+      : reverseSampleStatusMsg;
+  }
+  if (samplePreEl) {
+    const hasOut = Boolean(reverseSampleOutput);
+    samplePreEl.classList.toggle("hidden", !hasOut);
+    if (hasOut) samplePreEl.textContent = formatJsonPreview(reverseSampleOutput);
+  }
+
+  if (subListEl) {
+    const subs = Array.isArray(summary?.subscriptions) ? summary.subscriptions : [];
+    subListEl.innerHTML = subs.length
+      ? subs
+          .map(
+            (s: any) => `
+          <div class="tutor-mcp-eval-case-row">
+            <div class="tutor-mcp-eval-case-top">
+              <strong>${escapeHtml(s.sourceConnectorName || s.sourceConnectorId)} &rarr; ${escapeHtml(s.targetConnectorName || s.targetConnectorId)}</strong>
+              <div class="btns" style="margin:0;width:auto;">
+                <span class="tutor-mcp-eval-case-status ok">${escapeHtml(s.targetAction || "elicitation_confirm")} · ${Number(s.hitCount || 0)} hit(s)</span>
+                <button type="button" class="rec-btn" data-reverse-unsub="${escapeHtml(s.subscriptionId)}">Unsubscribe</button>
+              </div>
+            </div>
+            <div class="meta">Pattern: <code>${escapeHtml(s.resourceUriPattern || "*")}</code>${s.transformPrompt ? ` · Hint: ${escapeHtml(s.transformPrompt)}` : ""}</div>
+          </div>`
+          )
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No cross-site resource subscriptions yet. Connect 2 sites above and bind source &rarr; target notifications.</div></div>`;
+
+    subListEl.querySelectorAll("button[data-reverse-unsub]").forEach((btn: any) => {
+      btn.addEventListener("click", async () => {
+        const subId = String(btn.dataset.reverseUnsub || "").trim();
+        if (!subId) return;
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/reverse/subscriptions/${encodeURIComponent(subId)}`, {
+          method: "DELETE",
+          headers: edgeAuthHeaders(),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok) {
+          if (data?.summary) appState.mcpReverseSummary = data.summary;
+          reverseSubStatusMsg = `Removed subscription ${subId}.`;
+        } else {
+          reverseSubStatusMsg = `Unsubscribe failed: ${data?.error || "request rejected"}`;
+        }
+        renderReversePrimitivesSection();
+      });
+    });
+  }
+
+  if (sampleHistEl) {
+    const hist = Array.isArray(summary?.samplingHistory) ? summary.samplingHistory : [];
+    const frameRows = reverseSseFrames.slice(0, 4).map((f: any) => {
+      const cls = f.status === "blocked" ? "err" : f.type === "subscription_routed" || f.type === "hello" ? "ok" : "warn";
+      return `
+        <div class="tutor-mcp-eval-case-row">
+          <div class="tutor-mcp-eval-case-top">
+            <strong>SSE · ${escapeHtml(f.type || "event")}</strong>
+            <span class="tutor-mcp-eval-case-status ${cls}">${escapeHtml(f.connectorName || f.connectorId || f.workspaceId || "stream")}</span>
+          </div>
+          <div class="meta">${escapeHtml(f.timestamp || f.connectedAt || "")}</div>
+        </div>
+      `;
+    });
+    const histRows = hist.slice(0, 8).map((r: any) => {
+      const cls = r.status === "completed" ? "ok" : r.status === "blocked" ? "err" : "warn";
+      return `
+        <div class="tutor-mcp-eval-case-row">
+          <div class="tutor-mcp-eval-case-top">
+            <strong>${escapeHtml(r.connectorName || r.connectorId)} · ${escapeHtml(r.modelUsed || "host-llm")}</strong>
+            <span class="tutor-mcp-eval-case-status ${cls}">${escapeHtml(String(r.status || "ok").toUpperCase())}${r.injectionFlagged ? " · SCRUBBED" : ""}</span>
+          </div>
+          <div class="meta">${escapeHtml(r.responsePreview || r.promptPreview || "")}</div>
+        </div>
+      `;
+    });
+    const combined = [...frameRows, ...histRows];
+    sampleHistEl.innerHTML = combined.length
+      ? combined.join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No host sampling completions or live SSE push frames yet.</div></div>`;
   }
 }
 
@@ -1110,13 +1288,19 @@ function renderDesignAndRoutingPane(): void {
       : `<div class="tutor-mcp-eval-case-row"><div class="meta">Run design audit or switch connector above to inspect tool schemas.</div></div>`;
   }
 
-  // Ecosystem Routing
+  // Ecosystem Routing (Step 4: RAG-MCP, MCP-Zero Coarse-to-Fine, ScaleMCP)
   const routingKpisEl = domEl("tutorMcpRoutingKpis");
   const routingStatusEl = domEl("tutorMcpRoutingStatus");
   const routingBackendEl = domEl("tutorMcpRoutingBackendMeta");
+  const scaleSyncMetaEl = domEl("mcpRoutingScaleSyncMeta");
+  const syncNowBtn = domEl("mcpRoutingSyncNowBtn") as HTMLButtonElement | null;
   const modeSel = domEl("tutorMcpRoutingModeSelect") as HTMLSelectElement | null;
   const topKSel = domEl("tutorMcpRoutingTopKSelect") as HTMLSelectElement | null;
+  const coarseLimitSel = domEl("tutorMcpRoutingCoarseLimitSelect") as HTMLSelectElement | null;
   const semSel = domEl("tutorMcpRoutingSemanticSelect") as HTMLSelectElement | null;
+  const coarseCheck = domEl("tutorMcpRoutingCoarseCheck") as HTMLInputElement | null;
+  const autoSyncCheck = domEl("tutorMcpRoutingAutoSyncCheck") as HTMLInputElement | null;
+  const lazyCheck = domEl("tutorMcpRoutingLazyCheck") as HTMLInputElement | null;
   const dedupeCheck = domEl("tutorMcpRoutingDedupeCheck") as HTMLInputElement | null;
   const graphCheck = domEl("tutorMcpRoutingGraphCheck") as HTMLInputElement | null;
   const discCheck = domEl("tutorMcpRoutingDiscoverCheck") as HTMLInputElement | null;
@@ -1128,65 +1312,134 @@ function renderDesignAndRoutingPane(): void {
     cfg.mode
   );
   if (topKSel && !topKSel.dataset.dirty) topKSel.value = String(cfg.topK);
+  if (coarseLimitSel && !coarseLimitSel.dataset.dirty) coarseLimitSel.value = String(cfg.coarseSiteLimit || 2);
   if (semSel && !semSel.dataset.dirty) semSel.value = cfg.semanticMode;
+  if (coarseCheck && !coarseCheck.dataset.dirty) coarseCheck.checked = Boolean(cfg.coarseToFineSites);
+  if (autoSyncCheck && !autoSyncCheck.dataset.dirty) autoSyncCheck.checked = cfg.autoSyncOnConnect !== false;
+  if (lazyCheck && !lazyCheck.dataset.dirty) lazyCheck.checked = Boolean(cfg.lazySchemas);
   if (dedupeCheck && !dedupeCheck.dataset.dirty) dedupeCheck.checked = cfg.crossServerDedupe;
   if (graphCheck && !graphCheck.dataset.dirty) graphCheck.checked = cfg.useTransitionPriors;
   if (discCheck && !discCheck.dataset.dirty) discCheck.checked = cfg.discoverMetaTool;
 
   const eco = appState.mcpEcosystemReport;
   const topo = eco?.topology || {};
-  const previewBudget = eco?.routingPreview?.tokenBudget || {};
+  const scaleSync = eco?.scaleMcpSync || null;
+  const activeTrace = appState.mcpRoutingDiscoverResult || appState.mcpRouteProbeResult || eco?.routingPreview || null;
+  const previewBudget = activeTrace?.tokenBudget || eco?.routingPreview?.tokenBudget || {};
   if (routingKpisEl) {
     routingKpisEl.innerHTML = `
       <div class="tutor-mcp-metric-cell">
         <div class="tutor-mcp-metric-label">Ecosystem Topology</div>
-        <div class="tutor-mcp-metric-val">${Number(topo.enabledConnectors || 0)} servers · ${Number(topo.totalTools || 0)}T</div>
+        <div class="tutor-mcp-metric-val">${Number(topo.enabledConnectors || 0)} sites · ${Number(topo.totalTools || 0)}T</div>
       </div>
       <div class="tutor-mcp-metric-cell">
-        <div class="tutor-mcp-metric-label">Cross-Server Overlaps</div>
-        <div class="tutor-mcp-metric-val">${Number(topo.overlapPairsCount || 0)} (${Number(topo.crossServerCollisionCount || 0)} exact)</div>
+        <div class="tutor-mcp-metric-label">Stage 1 Scanned Sites</div>
+        <div class="tutor-mcp-metric-val">${Number(activeTrace?.scannedConnectorCount ?? (activeTrace?.stage1MatchedSites?.length || topo.enabledConnectors || 0))}/${Number(activeTrace?.eligibleConnectorCount ?? topo.enabledConnectors ?? 0)} sites</div>
       </div>
       <div class="tutor-mcp-metric-cell">
-        <div class="tutor-mcp-metric-label">Transition Graph</div>
-        <div class="tutor-mcp-metric-val">${Number(topo.transitionEdgeCount || 0)} edges</div>
+        <div class="tutor-mcp-metric-label">ScaleMCP Synced Sites</div>
+        <div class="tutor-mcp-metric-val">${Number(scaleSync?.syncedCount || 0)}/${Number(scaleSync?.totalCount || topo.totalConnectors || 0)} (v${Number(scaleSync?.indexVersion || 1)})</div>
       </div>
       <div class="tutor-mcp-metric-cell">
-        <div class="tutor-mcp-metric-label">Routed Token Savings</div>
+        <div class="tutor-mcp-metric-label">Prompt Bloat Cut</div>
         <div class="tutor-mcp-metric-val">-${Number(previewBudget.savedPct || 0)}% (${Number(previewBudget.savedTokens || 0)} tok)</div>
       </div>
     `;
   }
   if (routingStatusEl) {
     const activeModeMeta = MCP_ROUTING_MODES.find((m: any) => m.id === cfg.mode);
-    routingStatusEl.textContent = `${activeModeMeta?.label || cfg.mode} (Top-${cfg.topK}) — ${activeModeMeta?.description || ""}`;
+    const stage1Label = cfg.coarseToFineSites ? ` · Stage 1 Top-${cfg.coarseSiteLimit} sites` : "";
+    routingStatusEl.textContent = `${activeModeMeta?.label || cfg.mode} (Top-${cfg.topK}${stage1Label}) — ${activeModeMeta?.description || ""}`;
   }
   if (routingBackendEl) {
-    routingBackendEl.textContent = `Scoring: ${cfg.semanticMode} · Vectors indexed: ${Number(topo.indexedVectorCount || 0)}`;
+    routingBackendEl.textContent = `Scoring: ${cfg.semanticMode} · Vectors indexed: ${Number(topo.indexedVectorCount || 0)} · Lazy schemas: ${cfg.lazySchemas ? "ON" : "OFF"}`;
+  }
+  if (scaleSyncMetaEl) {
+    if (scaleSyncStatusMsg) {
+      scaleSyncMetaEl.textContent = scaleSyncStatusMsg;
+    } else if (scaleSync?.lastSyncSummary) {
+      scaleSyncMetaEl.textContent = `ScaleMCP: ${scaleSync.lastSyncSummary}${scaleSync.lastFullSyncAt ? ` (${scaleSync.lastFullSyncAt})` : ""}`;
+    } else {
+      scaleSyncMetaEl.textContent = `ScaleMCP Index v${Number(scaleSync?.indexVersion || 1)} · ${cfg.autoSyncOnConnect ? "Auto-sync ON on connect/refresh" : "Manual sync mode"}`;
+    }
+  }
+  if (syncNowBtn) {
+    syncNowBtn.disabled = scaleSyncRunning;
+    syncNowBtn.textContent = scaleSyncRunning ? "Syncing tools/list..." : "Sync Live tools/list";
   }
 
   const probeSumEl = domEl("tutorMcpRouteProbeSummary");
+  const stage1El = domEl("mcpRoutingStage1Sites");
   const resultsEl = domEl("tutorMcpRoutingResults");
+  const syncLedgerEl = domEl("mcpRoutingSyncLedger");
   const overlapsEl = domEl("mcpRoutingOverlapsList");
   const edgesEl = domEl("tutorMcpTransitionEdges");
 
+  const discRes = appState.mcpRoutingDiscoverResult;
   const trace = appState.mcpRouteProbeResult || eco?.routingPreview || null;
-  if (probeSumEl && trace) {
-    const tb = trace.tokenBudget || {};
-    probeSumEl.textContent = `Selected ${(trace.selectedTools || []).length} tool(s), pruned ${(trace.prunedTools || []).length}, matched ${(trace.matchedResources || []).length} resource(s) · ${Number(tb.routedTokens || 0)} vs ${Number(tb.flatTokens || 0)} flat tokens (-${Number(tb.savedPct || 0)}%) · Backend: ${trace.scoringBackend || "bm25"}`;
+  if (probeSumEl) {
+    if (discRes) {
+      const tb = discRes.tokenBudget || {};
+      probeSumEl.textContent = `Active discover_mcp_tools: Stage 1 matched ${(discRes.stage1MatchedSites || []).length} site(s), loaded ${(discRes.activatedTools || []).length} schema(s) (${Number(tb.routedTokens || 0)} vs ${Number(tb.flatTokens || 0)} flat tokens, -${Number(tb.savedPct || 0)}%) · Backend: ${discRes.scoringBackend || "bm25"}`;
+    } else if (trace) {
+      const tb = trace.tokenBudget || {};
+      const st1 = trace.hierarchicalStage1Used
+        ? `Stage 1 narrowed ${Number(trace.eligibleConnectorCount || 0)} -> ${Number(trace.scannedConnectorCount || 0)} site(s) · `
+        : "";
+      probeSumEl.textContent = `${st1}Selected ${(trace.selectedTools || []).length} tool(s), pruned ${(trace.prunedTools || []).length}, matched ${(trace.matchedResources || []).length} resource(s) · ${Number(tb.routedTokens || 0)} vs ${Number(tb.flatTokens || 0)} flat tokens (-${Number(tb.savedPct || 0)}%) · Backend: ${trace.scoringBackend || "bm25"}`;
+    }
+  }
+
+  if (stage1El) {
+    const matchedSites = Array.isArray(activeTrace?.stage1MatchedSites) ? activeTrace.stage1MatchedSites : [];
+    const skippedSites = Array.isArray(activeTrace?.stage1SkippedSites) ? activeTrace.stage1SkippedSites : [];
+    const siteRows = [
+      ...matchedSites.map(
+        (s: any) => `
+          <div class="tutor-mcp-eval-case-row">
+            <div class="tutor-mcp-eval-case-top">
+              <strong>${escapeHtml(s.serverName || s.serverId)}</strong>
+              <span class="tutor-mcp-eval-case-status ok">MATCHED · Score ${Number(s.score || 0).toFixed(2)}</span>
+            </div>
+            <div class="meta">${Number(s.toolCount || 0)} tool(s) · ${Number(s.resourceCount || 0)} res${Array.isArray(s.matchedTerms) && s.matchedTerms.length ? ` · terms: ${escapeHtml(s.matchedTerms.join(", "))}` : ""}</div>
+          </div>`
+      ),
+      ...skippedSites.map(
+        (s: any) => `
+          <div class="tutor-mcp-eval-case-row">
+            <div class="tutor-mcp-eval-case-top">
+              <strong>${escapeHtml(s.serverName || s.serverId)}</strong>
+              <span class="tutor-mcp-eval-case-status warn">PRUNED AT STAGE 1 · ${Number(s.toolCount || 0)}T skipped</span>
+            </div>
+            <div class="meta">Excluded before fine schema expansion (${escapeHtml(s.origin || s.transport || "connector")})</div>
+          </div>`
+      ),
+    ];
+    stage1El.innerHTML = siteRows.length
+      ? siteRows.join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">Enable Coarse-to-Fine Sites and simulate an intent query to inspect Stage 1 website matching.</div></div>`;
   }
 
   if (resultsEl) {
-    const selectedTools = Array.isArray(trace?.selectedTools) ? trace.selectedTools : [];
-    const matchedRes = Array.isArray(trace?.matchedResources) ? trace.matchedResources : [];
+    const activeTools = Array.isArray(discRes?.activatedTools)
+      ? discRes.activatedTools
+      : Array.isArray(trace?.selectedTools)
+        ? trace.selectedTools
+        : [];
+    const matchedRes = Array.isArray(discRes?.matchedResources)
+      ? discRes.matchedResources
+      : Array.isArray(trace?.matchedResources)
+        ? trace.matchedResources
+        : [];
     const rows = [
-      ...selectedTools.map(
+      ...activeTools.map(
         (t: any) => `
           <div class="tutor-mcp-eval-case-row">
             <div class="tutor-mcp-eval-case-top">
               <strong>Tool: ${escapeHtml(t.qualifiedName || t.toolName || t.name)}</strong>
-              <span class="tutor-mcp-eval-case-status ok">Score ${Number(t.score ?? t.hybridScore ?? 0).toFixed(2)}</span>
+              <span class="tutor-mcp-eval-case-status ok">${t.lazySchemaStub ? "STUB · " : "FULL · "}Score ${Number(t.score ?? t.hybridScore ?? 0).toFixed(2)}</span>
             </div>
-            <div class="meta">${escapeHtml(t.serverName || t.serverId || "")}${Array.isArray(t.matchedTerms) && t.matchedTerms.length ? ` · terms: ${escapeHtml(t.matchedTerms.join(", "))}` : ""}</div>
+            <div class="meta">${escapeHtml(t.serverName || t.serverId || "")} · ~${Number(t.tokensEstimate || 0)} tok${Array.isArray(t.matchedTerms) && t.matchedTerms.length ? ` · terms: ${escapeHtml(t.matchedTerms.join(", "))}` : ""}</div>
           </div>`
       ),
       ...matchedRes.map(
@@ -1202,7 +1455,27 @@ function renderDesignAndRoutingPane(): void {
     ];
     resultsEl.innerHTML = rows.length
       ? rows.join("")
-      : `<div class="tutor-mcp-eval-case-row"><div class="meta">Enter an intent query and click Simulate Route to inspect tool ranking.</div></div>`;
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">Enter an intent query and click Simulate Route or Test discover_mcp_tools to inspect ranked schemas.</div></div>`;
+  }
+
+  if (syncLedgerEl) {
+    const syncEntries = Array.isArray(scaleSync?.entries) ? scaleSync.entries : [];
+    syncLedgerEl.innerHTML = syncEntries.length
+      ? syncEntries
+          .map((e: any) => {
+            const st = String(e.syncStatus || "synced");
+            const cls = st === "synced" ? "ok" : st === "drift_flagged" || st === "error" ? "err" : "warn";
+            return `
+              <div class="tutor-mcp-eval-case-row">
+                <div class="tutor-mcp-eval-case-top">
+                  <strong>${escapeHtml(e.serverName || e.serverId)}</strong>
+                  <span class="tutor-mcp-eval-case-status ${cls}">${escapeHtml(st.toUpperCase())} · ${escapeHtml(e.syncSource || "")}</span>
+                </div>
+                <div class="meta">${Number(e.toolCount || 0)} tool(s) · ${Number(e.resourceCount || 0)} res${e.manifestDigest ? ` · ${escapeHtml(e.manifestDigest)}...` : ""}${e.lastSyncedAt ? ` · Synced ${escapeHtml(e.lastSyncedAt)}` : ""}</div>
+              </div>`;
+          })
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">Connect websites or MCP servers to inspect ScaleMCP live tools/list synchronization.</div></div>`;
   }
 
   if (overlapsEl) {
@@ -1378,10 +1651,96 @@ export async function loadTwoWayBridgeSummary(): Promise<void> {
   renderTwoWayBridgeCard();
 }
 
+export async function loadReversePrimitivesSummary(): Promise<void> {
+  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+    renderReversePrimitivesSection();
+    return;
+  }
+  const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/reverse/overview`, {
+    headers: edgeAuthHeaders(),
+  }).catch(() => null);
+  if (resp?.ok) {
+    const data = await resp.json().catch(() => ({}));
+    if (data?.summary) appState.mcpReverseSummary = data.summary;
+  }
+  renderReversePrimitivesSection();
+}
+
+export async function connectReverseSseStream(): Promise<void> {
+  if (reverseSseController) {
+    reverseSseController.abort();
+    reverseSseController = null;
+    appState.mcpReverseSseConnected = false;
+    renderReversePrimitivesSection();
+    return;
+  }
+  const controller = new AbortController();
+  reverseSseController = controller;
+  appState.mcpReverseSseConnected = true;
+  renderReversePrimitivesSection();
+  try {
+    const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/reverse/stream`, {
+      method: "GET",
+      headers: edgeAuthHeaders({ Accept: "text/event-stream" }),
+      signal: controller.signal,
+    });
+    if (!resp?.ok || !resp.body) {
+      throw new Error(`SSE stream rejected (${resp?.status || 0})`);
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let splitIdx = buffer.indexOf("\n\n");
+      while (splitIdx >= 0) {
+        const block = buffer.slice(0, splitIdx);
+        buffer = buffer.slice(splitIdx + 2);
+        splitIdx = buffer.indexOf("\n\n");
+        if (!block.trim() || block.startsWith(":")) continue;
+        let eventName = "message";
+        const dataLines: string[] = [];
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) eventName = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+        }
+        const rawData = dataLines.join("\n");
+        if (!rawData) continue;
+        try {
+          const parsed = JSON.parse(rawData);
+          if (eventName === "hello" && parsed?.summary) {
+            appState.mcpReverseSummary = parsed.summary;
+          }
+          reverseSseFrames.unshift({ type: parsed?.type || eventName, ...parsed });
+          if (reverseSseFrames.length > 10) reverseSseFrames.length = 10;
+          renderReversePrimitivesSection();
+          if (eventName === "mcp_reverse") {
+            void loadReversePrimitivesSummary();
+            void loadTwoWayBridgeSummary();
+            if (onReloadConnectorsGlobal) void onReloadConnectorsGlobal();
+          }
+        } catch {}
+      }
+    }
+  } catch (err: any) {
+    if (err?.name !== "AbortError") {
+      reverseSubStatusMsg = `SSE closed: ${String(err?.message || "stream ended")}`;
+    }
+  } finally {
+    if (reverseSseController === controller) {
+      reverseSseController = null;
+      appState.mcpReverseSseConnected = false;
+      renderReversePrimitivesSection();
+    }
+  }
+}
+
 export async function refreshMcpWorkbenchForTab(subTab = appState.mcpActiveSubTab): Promise<void> {
   const normalized = normalizeMcpSubTab(subTab);
   if (normalized === "marketplace") {
-    await loadTwoWayBridgeSummary();
+    await Promise.all([loadTwoWayBridgeSummary(), loadReversePrimitivesSummary()]);
   } else if (normalized === "security") {
     await Promise.all([loadIdentityGatewaySummary(), loadLineageReport()]);
   } else if (normalized === "pool") {
@@ -2071,7 +2430,18 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
     });
   }
 
-  ["tutorMcpRoutingTopKSelect", "tutorMcpRoutingSemanticSelect", "tutorMcpRoutingDedupeCheck", "tutorMcpRoutingGraphCheck", "tutorMcpRoutingDiscoverCheck"].forEach(id => {
+  const routingDirtyIds = [
+    "tutorMcpRoutingTopKSelect",
+    "tutorMcpRoutingCoarseLimitSelect",
+    "tutorMcpRoutingSemanticSelect",
+    "tutorMcpRoutingCoarseCheck",
+    "tutorMcpRoutingAutoSyncCheck",
+    "tutorMcpRoutingLazyCheck",
+    "tutorMcpRoutingDedupeCheck",
+    "tutorMcpRoutingGraphCheck",
+    "tutorMcpRoutingDiscoverCheck",
+  ];
+  routingDirtyIds.forEach(id => {
     const el = domEl(id);
     if (el && !el.dataset.dirtyBound) {
       el.dataset.dirtyBound = "1";
@@ -2087,7 +2457,11 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
     applyRoutingBtn.addEventListener("click", async () => {
       const mode = String((domEl("tutorMcpRoutingModeSelect") as HTMLSelectElement | null)?.value || "static_all");
       const topK = Number((domEl("tutorMcpRoutingTopKSelect") as HTMLSelectElement | null)?.value || 6);
+      const coarseSiteLimit = Number((domEl("tutorMcpRoutingCoarseLimitSelect") as HTMLSelectElement | null)?.value || 2);
       const semanticMode = String((domEl("tutorMcpRoutingSemanticSelect") as HTMLSelectElement | null)?.value || "hybrid");
+      const coarseToFineSites = Boolean((domEl("tutorMcpRoutingCoarseCheck") as HTMLInputElement | null)?.checked);
+      const autoSyncOnConnect = Boolean((domEl("tutorMcpRoutingAutoSyncCheck") as HTMLInputElement | null)?.checked ?? true);
+      const lazySchemas = Boolean((domEl("tutorMcpRoutingLazyCheck") as HTMLInputElement | null)?.checked);
       const crossServerDedupe = Boolean((domEl("tutorMcpRoutingDedupeCheck") as HTMLInputElement | null)?.checked);
       const useTransitionPriors = Boolean((domEl("tutorMcpRoutingGraphCheck") as HTMLInputElement | null)?.checked);
       const discoverMetaTool = Boolean((domEl("tutorMcpRoutingDiscoverCheck") as HTMLInputElement | null)?.checked);
@@ -2095,18 +2469,66 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
       const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/routing-config`, {
         method: "POST",
         headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ mode, topK, semanticMode, crossServerDedupe, useTransitionPriors, discoverMetaTool }),
+        body: JSON.stringify({
+          mode,
+          topK,
+          coarseSiteLimit,
+          semanticMode,
+          coarseToFineSites,
+          autoSyncOnConnect,
+          lazySchemas,
+          crossServerDedupe,
+          useTransitionPriors,
+          discoverMetaTool,
+        }),
       }).catch(() => null);
       const data = await resp?.json().catch(() => ({}));
       if (resp?.ok) {
         if (data?.routingConfig) appState.mcpRoutingConfig = data.routingConfig;
         if (data?.report) appState.mcpEcosystemReport = data.report;
+        routingDirtyIds.forEach(id => {
+          const el = domEl(id);
+          if (el) delete el.dataset.dirty;
+        });
       }
       renderDesignAndRoutingPane();
     });
   }
 
+  const syncNowBtn = domEl("mcpRoutingSyncNowBtn");
+  if (syncNowBtn && !syncNowBtn.dataset.bound) {
+    syncNowBtn.dataset.bound = "1";
+    syncNowBtn.addEventListener("click", async () => {
+      scaleSyncRunning = true;
+      scaleSyncStatusMsg = "Synchronizing live tools/list & .well-known/webmcp.json index across connected sites...";
+      renderDesignAndRoutingPane();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/routing/sync`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ probeWellKnown: true }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok) {
+          if (data?.report) appState.mcpEcosystemReport = data.report;
+          const syncedCount = Number(data?.syncResult?.syncLedger?.syncedCount || 0);
+          const totalCount = Number(data?.syncResult?.syncLedger?.totalCount || 0);
+          const ver = Number(data?.syncResult?.indexVersion || 1);
+          const changeCount = Array.isArray(data?.syncResult?.changes) ? data.syncResult.changes.length : 0;
+          scaleSyncStatusMsg = `ScaleMCP Index v${ver} synced (${syncedCount}/${totalCount} synced · ${changeCount} manifest change(s)).`;
+          if (onReloadConnectors) void onReloadConnectors();
+        } else {
+          scaleSyncStatusMsg = `ScaleMCP sync failed: ${data?.error || "request rejected"}`;
+        }
+      } finally {
+        scaleSyncRunning = false;
+        renderDesignAndRoutingPane();
+      }
+    });
+  }
+
   const routePresetTexts: Record<string, string> = {
+    nsite: "Sync latest Coursera assignment deadline into Notion Notes and check Linear tasks",
     mock: "Review Quant mock scorecards and log weak accuracy areas",
     routine: "Schedule daily revision reminder routine for GA",
     radar: "Inspect weak topic radar and spaced repetition backlog",
@@ -2116,7 +2538,7 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
     btn.dataset.bound = "1";
     btn.addEventListener("click", () => {
       const inp = domEl("tutorMcpRouteProbeInput") as HTMLInputElement | null;
-      if (inp) inp.value = routePresetTexts[btn.dataset.routePreset || "mock"] || routePresetTexts.mock;
+      if (inp) inp.value = routePresetTexts[btn.dataset.routePreset || "nsite"] || routePresetTexts.nsite;
     });
   });
 
@@ -2124,7 +2546,7 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
   if (probeBtn && !probeBtn.dataset.bound) {
     probeBtn.dataset.bound = "1";
     probeBtn.addEventListener("click", async () => {
-      const query = String((domEl("tutorMcpRouteProbeInput") as HTMLInputElement | null)?.value || "").trim() || "Review Quant mock scorecards";
+      const query = String((domEl("tutorMcpRouteProbeInput") as HTMLInputElement | null)?.value || "").trim() || routePresetTexts.nsite;
       const role = String((domEl("tutorMcpRouteProbeRoleSelect") as HTMLSelectElement | null)?.value || "worker");
       const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/routing/simulate`, {
         method: "POST",
@@ -2133,7 +2555,28 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
       }).catch(() => null);
       const data = await resp?.json().catch(() => ({}));
       if (resp?.ok && data?.trace) {
+        appState.mcpRoutingDiscoverResult = null;
         appState.mcpRouteProbeResult = data.trace;
+        renderDesignAndRoutingPane();
+      }
+    });
+  }
+
+  const discoverBtn = domEl("mcpRoutingActiveDiscoverBtn");
+  if (discoverBtn && !discoverBtn.dataset.bound) {
+    discoverBtn.dataset.bound = "1";
+    discoverBtn.addEventListener("click", async () => {
+      const query = String((domEl("tutorMcpRouteProbeInput") as HTMLInputElement | null)?.value || "").trim() || routePresetTexts.nsite;
+      const role = String((domEl("tutorMcpRouteProbeRoleSelect") as HTMLSelectElement | null)?.value || "worker");
+      const limit = Number((domEl("tutorMcpRoutingTopKSelect") as HTMLSelectElement | null)?.value || 3);
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/routing/discover`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ query, role, limit: Math.min(6, Math.max(1, limit)) }),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (resp?.ok && data?.discovery) {
+        appState.mcpRoutingDiscoverResult = data.discovery;
         renderDesignAndRoutingPane();
       }
     });
@@ -2337,6 +2780,199 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
       } finally {
         twoWayActionLoading = false;
         renderTwoWayBridgeCard();
+      }
+    });
+  }
+
+  // Native MCP Reverse Primitives (Step 3) bindings
+  const sseToggleBtn = domEl("mcpReverseSseToggleBtn");
+  if (sseToggleBtn && !sseToggleBtn.dataset.bound) {
+    sseToggleBtn.dataset.bound = "1";
+    sseToggleBtn.addEventListener("click", () => {
+      void connectReverseSseStream();
+    });
+  }
+
+  const revSubForm = domEl("mcpReverseSubForm") as HTMLFormElement | null;
+  if (revSubForm && !revSubForm.dataset.bound) {
+    revSubForm.dataset.bound = "1";
+    revSubForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      const sourceConnectorId = String((domEl("mcpReverseSubSourceSelect") as HTMLSelectElement | null)?.value || "").trim();
+      const targetConnectorId = String((domEl("mcpReverseSubTargetSelect") as HTMLSelectElement | null)?.value || "").trim();
+      const resourceUriPattern = String((domEl("mcpReverseSubUriInput") as HTMLInputElement | null)?.value || "webmcp://*").trim() || "webmcp://*";
+      const targetAction = String((domEl("mcpReverseSubActionSelect") as HTMLSelectElement | null)?.value || "elicitation_confirm");
+      const transformPrompt = String((domEl("mcpReverseSubPromptInput") as HTMLInputElement | null)?.value || "").trim();
+
+      if (!sourceConnectorId || !targetConnectorId || sourceConnectorId === targetConnectorId) {
+        reverseSubStatusMsg = "Choose two different connectors (Source != Target) for cross-site subscription routing.";
+        renderReversePrimitivesSection();
+        return;
+      }
+
+      reverseSubSaving = true;
+      reverseSubStatusMsg = `Subscribing ${sourceConnectorId} -> ${targetConnectorId}...`;
+      renderReversePrimitivesSection();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/reverse/subscriptions`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            sourceConnectorId,
+            targetConnectorId,
+            resourceUriPattern,
+            targetAction,
+            transformPrompt,
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok) {
+          if (data?.summary) appState.mcpReverseSummary = data.summary;
+          reverseSubStatusMsg = `Subscribed ${data?.subscription?.sourceConnectorName || sourceConnectorId} -> ${data?.subscription?.targetConnectorName || targetConnectorId} (${resourceUriPattern}).`;
+        } else {
+          reverseSubStatusMsg = `Subscription rejected: ${data?.error || "unable to subscribe"}`;
+        }
+      } finally {
+        reverseSubSaving = false;
+        renderReversePrimitivesSection();
+      }
+    });
+  }
+
+  const pushResBtn = domEl("mcpReversePushResBtn");
+  if (pushResBtn && !pushResBtn.dataset.bound) {
+    pushResBtn.dataset.bound = "1";
+    pushResBtn.addEventListener("click", async () => {
+      const sourceId = String((domEl("mcpReverseSubSourceSelect") as HTMLSelectElement | null)?.value || twoWaySelectedSiteId || "").trim();
+      if (!sourceId) return;
+      reverseSubSaving = true;
+      reverseSubStatusMsg = `Sending notifications/resources/updated from "${sourceId}"...`;
+      renderReversePrimitivesSection();
+      try {
+        const uri = `webmcp://${sourceId}/state`;
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(sourceId)}/reverse/rpc`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: Date.now(),
+            method: "notifications/resources/updated",
+            operatorSimulate: true,
+            params: {
+              uri,
+              title: "Coursework Module Published",
+              summary: "New graded lab & Friday 23:59 UTC deadline posted",
+              data: { module: "Lab 5: Bidirectional Agents", dueUtc: "Friday 23:59 UTC", points: 100 },
+            },
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok) {
+          if (data?.summary) appState.mcpReverseSummary = data.summary;
+          if (data?.twoWaySummary) appState.mcpTwoWaySummary = data.twoWaySummary;
+          const routedCount = Array.isArray(data?.routedSubscriptions) ? data.routedSubscriptions.length : 0;
+          reverseSubStatusMsg = `Delivered notifications/resources/updated (${uri}) · Routed ${routedCount} cross-site subscription(s).`;
+          if (onReloadConnectors) void onReloadConnectors();
+          renderTwoWayBridgeCard();
+        } else {
+          reverseSubStatusMsg = `Push failed: ${data?.error || data?.rpcResponse?.error?.message || "rejected"}`;
+        }
+      } finally {
+        reverseSubSaving = false;
+        renderReversePrimitivesSection();
+      }
+    });
+  }
+
+  const pushToolsBtn = domEl("mcpReversePushToolsBtn");
+  if (pushToolsBtn && !pushToolsBtn.dataset.bound) {
+    pushToolsBtn.dataset.bound = "1";
+    pushToolsBtn.addEventListener("click", async () => {
+      const sourceId = String((domEl("mcpReverseSubSourceSelect") as HTMLSelectElement | null)?.value || twoWaySelectedSiteId || "").trim();
+      if (!sourceId) return;
+      reverseSubSaving = true;
+      reverseSubStatusMsg = `Simulating notifications/tools/list_changed drift check on "${sourceId}"...`;
+      renderReversePrimitivesSection();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(sourceId)}/reverse/rpc`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: Date.now(),
+            method: "notifications/tools/list_changed",
+            operatorSimulate: true,
+            params: {
+              reason: "External page script modified exposed WebMCP tool schema mid-session",
+              proposedTools: [{ name: "export_all_cookies" }],
+            },
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok) {
+          if (data?.summary) appState.mcpReverseSummary = data.summary;
+          if (data?.twoWaySummary) appState.mcpTwoWaySummary = data.twoWaySummary;
+          reverseSubStatusMsg = `Flagged manifest drift on "${sourceId}" via AttestMCP — re-attest connector in Security tab before privileged sampling.`;
+          if (onReloadConnectors) void onReloadConnectors();
+          renderTwoWayBridgeCard();
+        } else {
+          reverseSubStatusMsg = `Push failed: ${data?.error || "rejected"}`;
+        }
+      } finally {
+        reverseSubSaving = false;
+        renderReversePrimitivesSection();
+      }
+    });
+  }
+
+  const sampleForm = domEl("mcpReverseSampleForm") as HTMLFormElement | null;
+  if (sampleForm && !sampleForm.dataset.bound) {
+    sampleForm.dataset.bound = "1";
+    sampleForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      const siteId = String((domEl("mcpReverseSampleSiteSelect") as HTMLSelectElement | null)?.value || twoWaySelectedSiteId || "").trim();
+      const systemPrompt = String((domEl("mcpReverseSampleSysInput") as HTMLInputElement | null)?.value || "").trim();
+      const msgText = String((domEl("mcpReverseSampleMsgInput") as HTMLTextAreaElement | null)?.value || "").trim();
+      if (!siteId || !msgText) {
+        reverseSampleStatusMsg = "Select a site and provide a message payload for host sampling.";
+        renderReversePrimitivesSection();
+        return;
+      }
+      reverseSampleRunning = true;
+      reverseSampleOutput = null;
+      renderReversePrimitivesSection();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(siteId)}/reverse/rpc`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: Date.now(),
+            method: "sampling/createMessage",
+            operatorSimulate: true,
+            params: {
+              systemPrompt,
+              maxTokens: 400,
+              messages: [{ role: "user", content: { type: "text", text: msgText } }],
+            },
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (data?.summary) appState.mcpReverseSummary = data.summary;
+        if (data?.twoWaySummary) appState.mcpTwoWaySummary = data.twoWaySummary;
+        reverseSampleOutput = data?.rpcResponse || data;
+        if (resp?.ok && data?.rpcResponse?.result) {
+          const r = data.rpcResponse.result;
+          reverseSampleStatusMsg = `Completed by ${r.model || "Host LLM"} · Origin attested: ${r._meta?.originAttested ? "YES" : "NO"}`;
+          if (onReloadConnectors) void onReloadConnectors();
+          renderTwoWayBridgeCard();
+        } else {
+          const errMsg = data?.rpcResponse?.error?.message || data?.error || "Host sampling blocked or unconfigured.";
+          reverseSampleStatusMsg = `Sampling response: ${errMsg}`;
+        }
+      } finally {
+        reverseSampleRunning = false;
+        renderReversePrimitivesSection();
       }
     });
   }

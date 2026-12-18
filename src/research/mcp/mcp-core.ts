@@ -947,11 +947,124 @@ function compactDeclarationParameters(params: any): any {
 }
 
 /**
- * MCP-Zero + MCPacific Stage 1 Coarse Connector Filter:
- * When dozens or thousands of MCP connectors are registered, score compact connector summaries
- * first and expand tool candidates only from the top relevant servers (always keeping built-in,
- * recently used, or explicitly filtered connectors).
+ * MCP-Zero + RAG-MCP Stage 1 Coarse Connector Filter:
+ * Score compact website/connector summaries first and expand tool candidates only from
+ * the top relevant target sites before loading 1–3 fine tool schemas on demand.
  */
+export function selectCoarseMcpConnectorsDetailed(
+  connectors: any[] = [],
+  {
+    query = "",
+    role = "worker",
+    maxConnectors = 24,
+    minConnectors = 4,
+    usedTools = [],
+    connectorFilter = "",
+  }: {
+    query?: string;
+    role?: string;
+    maxConnectors?: number;
+    minConnectors?: number;
+    usedTools?: any[];
+    connectorFilter?: string;
+  } = {}
+) {
+  const cleanRole = role === "coordinator" ? "coordinator" : "worker";
+  const cleanFilter = String(connectorFilter || "").trim().toLowerCase();
+  const eligible = (Array.isArray(connectors) ? connectors : []).filter(conn => {
+    if (!conn || conn.enabled === false) return false;
+    if (cleanFilter && String(conn.id || "").toLowerCase() !== cleanFilter) return false;
+    const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
+    return roles.includes(cleanRole);
+  });
+  const minCap = Math.max(1, Math.min(24, Number(minConnectors) || 4));
+  const cap = Math.max(minCap, Math.min(64, Number(maxConnectors) || 24));
+  const toSiteMeta = (conn: any, score: number, matchedTerms: string[], skipped: boolean) => ({
+    serverId: String(conn.id || ""),
+    serverName: String(conn.name || conn.id || ""),
+    transport: String(conn.transport || ""),
+    origin: String(conn.twoWayChannel?.origin || conn.endpoint || ""),
+    score: Number(score.toFixed(2)),
+    matchedTerms,
+    toolCount: Array.isArray(conn.tools) ? conn.tools.length : 0,
+    resourceCount: Array.isArray(conn.resources) ? conn.resources.length : 0,
+    skipped,
+  });
+
+  if (eligible.length <= cap || !String(query || "").trim()) {
+    const selected = eligible.slice(0, cap);
+    const selectedSet = new Set(selected.map(c => c.id));
+    return {
+      selected,
+      matchedSites: selected.map(c => toSiteMeta(c, 0, [], false)),
+      skippedSites: eligible.filter(c => !selectedSet.has(c.id)).map(c => toSiteMeta(c, 0, [], true)),
+    };
+  }
+
+  const usedServerIds = new Set<string>();
+  for (const u of Array.isArray(usedTools) ? usedTools : []) {
+    const parsed = parseMcpToolQualifiedName(String(u || ""));
+    if (parsed.isMcp && parsed.serverId) usedServerIds.add(parsed.serverId);
+  }
+
+  const docs = eligible.map(conn => {
+    const toolNames = (Array.isArray(conn.tools) ? conn.tools : [])
+      .slice(0, 24)
+      .map((t: any) => `${String(t?.name || "")} ${String(t?.description || "").slice(0, 80)}`)
+      .join(" ");
+    const resNames = (Array.isArray(conn.resources) ? conn.resources : [])
+      .slice(0, 8)
+      .map((r: any) => `${r?.name || ""} ${r?.uri || ""}`)
+      .join(" ");
+    return {
+      title: `${conn.name || conn.id} ${conn.providerId || ""} ${conn.category || ""} ${conn.twoWayChannel?.origin || ""}`,
+      paramsText: toolNames,
+      text: `${conn.name || ""} ${conn.description || conn.tagline || ""} ${conn.category || ""} ${toolNames} ${resNames}`,
+    };
+  });
+
+  const qTokens = new Set(
+    tokenizeSemanticTerms(query, { includeNgrams: false }).baseTokens.filter((t: string) => t.length >= 3)
+  );
+  const bm = scoreBm25Documents(query, docs);
+  const builtInBonus = minCap < 4 ? 0 : 2.5;
+  const scored = eligible.map((conn, idx) => {
+    const base = bm[idx]?.rawScore || 0;
+    const pinnedBonus = conn.builtIn ? builtInBonus : usedServerIds.has(String(conn.id || "")) ? 2.0 : 0;
+    const siteLabelTokens = tokenizeSemanticTerms(
+      `${conn.name || ""} ${conn.id || ""} ${conn.twoWayChannel?.origin || ""}`,
+      { includeNgrams: false }
+    ).baseTokens.filter(
+      (t: string) => t.length >= 3 && !["mcp", "site", "com", "org", "net", "https", "http", "example", "portal", "docs", "notes", "issues", "web", "app", "api"].includes(t)
+    );
+    let siteAffinity = 0;
+    const matchedSiteTerms: string[] = [];
+    for (const st of new Set(siteLabelTokens)) {
+      if (qTokens.has(st)) {
+        siteAffinity += 4.5;
+        matchedSiteTerms.push(st);
+      }
+    }
+    const mergedTerms = Array.from(
+      new Set([...matchedSiteTerms, ...(Array.isArray(bm[idx]?.matchedTerms) ? bm[idx].matchedTerms : [])])
+    );
+    return {
+      conn,
+      score: base + pinnedBonus + siteAffinity,
+      matchedTerms: mergedTerms,
+      idx,
+    };
+  });
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  const picked = scored.slice(0, cap);
+  const skipped = scored.slice(cap);
+  return {
+    selected: picked.map(s => s.conn),
+    matchedSites: picked.map(s => toSiteMeta(s.conn, s.score, s.matchedTerms, false)),
+    skippedSites: skipped.slice(0, 24).map(s => toSiteMeta(s.conn, s.score, s.matchedTerms, true)),
+  };
+}
+
 export function selectCoarseMcpConnectors(
   connectors: any[] = [],
   {
@@ -968,49 +1081,14 @@ export function selectCoarseMcpConnectors(
     connectorFilter?: string;
   } = {}
 ): any[] {
-  const cleanRole = role === "coordinator" ? "coordinator" : "worker";
-  const cleanFilter = String(connectorFilter || "").trim().toLowerCase();
-  const eligible = (Array.isArray(connectors) ? connectors : []).filter(conn => {
-    if (!conn || conn.enabled === false) return false;
-    if (cleanFilter && String(conn.id || "").toLowerCase() !== cleanFilter) return false;
-    const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
-    return roles.includes(cleanRole);
-  });
-  const cap = Math.max(4, Math.min(64, Number(maxConnectors) || 24));
-  if (eligible.length <= cap || !String(query || "").trim()) {
-    return eligible.slice(0, Math.max(cap, eligible.length <= cap ? eligible.length : cap));
-  }
-
-  const usedServerIds = new Set<string>();
-  for (const u of Array.isArray(usedTools) ? usedTools : []) {
-    const parsed = parseMcpToolQualifiedName(String(u || ""));
-    if (parsed.isMcp && parsed.serverId) usedServerIds.add(parsed.serverId);
-  }
-
-  const docs = eligible.map(conn => {
-    const toolNames = (Array.isArray(conn.tools) ? conn.tools : [])
-      .slice(0, 24)
-      .map((t: any) => String(t?.name || ""))
-      .join(" ");
-    const resNames = (Array.isArray(conn.resources) ? conn.resources : [])
-      .slice(0, 8)
-      .map((r: any) => `${r?.name || ""} ${r?.uri || ""}`)
-      .join(" ");
-    return {
-      title: `${conn.name || conn.id} ${conn.providerId || ""} ${conn.category || ""}`,
-      paramsText: toolNames,
-      text: `${conn.name || ""} ${conn.description || conn.tagline || ""} ${conn.category || ""} ${toolNames} ${resNames}`,
-    };
-  });
-
-  const bm = scoreBm25Documents(query, docs);
-  const scored = eligible.map((conn, idx) => {
-    const base = bm[idx]?.rawScore || 0;
-    const pinnedBonus = conn.builtIn ? 2.5 : usedServerIds.has(String(conn.id || "")) ? 2.0 : 0;
-    return { conn, score: base + pinnedBonus, idx };
-  });
-  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
-  return scored.slice(0, cap).map(s => s.conn);
+  return selectCoarseMcpConnectorsDetailed(connectors, {
+    query,
+    role,
+    maxConnectors,
+    minConnectors: 4,
+    usedTools,
+    connectorFilter,
+  }).selected;
 }
 
 export function scoreMcpCandidatesHybrid({
@@ -1183,7 +1261,6 @@ export function buildMcpGeminiToolDeclarations(
   );
   const connectorFilter = String(opts?.connectorFilter || "").trim().toLowerCase();
   const lazySchemas = Boolean(opts?.lazySchemas ?? rawRouting.lazySchemas);
-  const fullSchemaRankCount = Math.max(1, Number(opts?.fullSchemaRankCount ?? 4));
 
   const list = Array.isArray(connectors) ? connectors : [];
   const roleEligible = list.filter(conn => {
@@ -1208,19 +1285,42 @@ export function buildMcpGeminiToolDeclarations(
     routingMode === "static_all"
       ? maxExternalTools
       : Math.max(1, Math.min(maxExternalTools, Number.isFinite(topKRaw) ? topKRaw : maxExternalTools));
+  const fullSchemaRankCount =
+    opts?.fullSchemaRankCount !== undefined
+      ? Math.max(1, Number(opts.fullSchemaRankCount) || 1)
+      : Math.min(4, Math.max(1, effectiveCap - 1));
 
-  const coarseCap = Math.max(8, Number(opts?.coarseConnectorLimit ?? 24));
+  const coarseToFineSites = Boolean(rawRouting.coarseToFineSites);
+  const defaultCoarseCap = coarseToFineSites ? Number(rawRouting.coarseSiteLimit ?? 2) : 24;
+  const minCoarseCap = coarseToFineSites || opts?.coarseConnectorLimit !== undefined ? 1 : 4;
+  const coarseCap = Math.max(minCoarseCap, Math.min(64, Number(opts?.coarseConnectorLimit ?? defaultCoarseCap) || defaultCoarseCap));
   const hierarchicalStage1Used =
     routingMode !== "static_all" && !connectorFilter && roleEligible.length > coarseCap;
-  const scannedConnectors = hierarchicalStage1Used
-    ? selectCoarseMcpConnectors(roleEligible, {
+  const stage1Detail = hierarchicalStage1Used
+    ? selectCoarseMcpConnectorsDetailed(roleEligible, {
         query: opts?.userIntentText || "",
         role: cleanRole,
         maxConnectors: coarseCap,
+        minConnectors: minCoarseCap,
         usedTools: opts?.usedTools || [],
         connectorFilter,
       })
-    : roleEligible;
+    : {
+        selected: roleEligible,
+        matchedSites: roleEligible.map(c => ({
+          serverId: String(c.id || ""),
+          serverName: String(c.name || c.id || ""),
+          transport: String(c.transport || ""),
+          origin: String(c.twoWayChannel?.origin || c.endpoint || ""),
+          score: 0,
+          matchedTerms: [],
+          toolCount: Array.isArray(c.tools) ? c.tools.length : 0,
+          resourceCount: Array.isArray(c.resources) ? c.resources.length : 0,
+          skipped: false,
+        })),
+        skippedSites: [] as any[],
+      };
+  const scannedConnectors = stage1Detail.selected;
 
   const rawCandidates: any[] = [];
   const seenQualified = new Set<string>();
@@ -1375,6 +1475,8 @@ export function buildMcpGeminiToolDeclarations(
       hierarchicalStage1Used,
       eligibleConnectorCount: roleEligible.length,
       scannedConnectorCount: scannedConnectors.length,
+      stage1MatchedSites: stage1Detail.matchedSites,
+      stage1SkippedSites: stage1Detail.skippedSites,
       selectedTools,
     },
   };

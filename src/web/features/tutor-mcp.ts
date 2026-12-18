@@ -11,6 +11,7 @@ import {
   bindMcpWorkbenchEvents,
   getMcpBaseUrl,
   loadIdentityGatewaySummary,
+  loadReversePrimitivesSummary,
   loadTwoWayBridgeSummary,
   refreshMcpTelemetryAndPool,
   refreshMcpWorkbenchForTab,
@@ -736,5 +737,6 @@ export async function loadMcpConnectors(opts: { quiet?: boolean } = {}): Promise
   renderMcpSection();
   void loadIdentityGatewaySummary();
   void loadTwoWayBridgeSummary();
+  void loadReversePrimitivesSummary();
   return appState.mcpConnectors || [];
 }

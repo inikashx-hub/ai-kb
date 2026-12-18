@@ -15,6 +15,7 @@ import {
   normalizeMcpConnectorPublic,
   parseStreamableHttpMcpBody,
   sanitizeMcpServerId,
+  selectCoarseMcpConnectorsDetailed,
   validateMcpEndpointUrl,
   validateStdioCommand,
 } from "./web/lib/mcp-core.mjs";
@@ -39,6 +40,8 @@ import {
 } from "./web/lib/mcp-design-core.mjs";
 import {
   analyzeMcpEcosystem,
+  buildScaleMcpSyncLedger,
+  diffScaleMcpConnectorManifest,
   normalizeEcosystemRoutingConfig,
   retrieveMcpToolsForIntent,
 } from "./web/lib/mcp-routing-core.mjs";
@@ -81,6 +84,19 @@ import {
   TWO_WAY_ELICITATION_ACTIONS,
   upsertPendingElicitation,
 } from "./web/lib/mcp-bidirectional-bridge-core.mjs";
+import {
+  buildOriginIsolatedSamplingPrompt,
+  buildSamplingResultPayload,
+  matchReverseSubscriptions,
+  MAX_REVERSE_SUBSCRIPTIONS,
+  MAX_SAMPLING_HISTORY,
+  normalizeReverseElicitationParams,
+  normalizeReverseSamplingRequest,
+  normalizeReverseSubscription,
+  parseReverseJsonRpcEnvelope,
+  summarizeReversePrimitivesOverview,
+  validateElicitationResponseContent,
+} from "./web/lib/mcp-reverse-primitives-core.mjs";
 import {
   exchangeRfc8693DelegatedToken,
   executeCuratedProviderApiTool,
@@ -738,6 +754,29 @@ export function createMcpRegistry({
   const connectors = new Map();
   const telemetryByConnector = new Map();
   const evalHistory = [];
+  const reverseSubscriptions = [];
+  const samplingHistory = [];
+  const reverseSseListeners = new Set();
+  const emitReverseStreamEvent = evt => {
+    const payload = {
+      id: `rev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: new Date().toISOString(),
+      ...(evt && typeof evt === "object" ? evt : {}),
+    };
+    for (const fn of reverseSseListeners) {
+      try {
+        fn(payload);
+      } catch {}
+    }
+    return payload;
+  };
+  const subscribeReverseEvents = listener => {
+    if (typeof listener !== "function") return () => {};
+    reverseSseListeners.add(listener);
+    return () => {
+      reverseSseListeners.delete(listener);
+    };
+  };
   const pendingApprovals = new Map();
   const activeAsyncTasks = new Map();
   const asyncTaskControllers = new Map();
@@ -784,6 +823,12 @@ export function createMcpRegistry({
   const effectiveHttpSessionTtlMs = Math.max(50, Number(httpSessionTtlMs) || 10 * 60 * 1000);
   let activeEmbedTextsFn = typeof embedTextsFn === "function" ? embedTextsFn : null;
   let routingConfig = normalizeEcosystemRoutingConfig();
+  let scaleMcpSyncMeta = {
+    lastFullSyncAt: "",
+    syncRunCount: 0,
+    indexVersion: 1,
+    lastSyncSummary: "",
+  };
   let activeDuetHooks = duetHooks;
   let activeCredentialBroker = credentialBroker || null;
   let activeSandboxAdapter = sandboxAdapter || null;
@@ -1108,17 +1153,22 @@ export function createMcpRegistry({
         : null,
       connectors: custom,
       evalHistory: evalHistory.slice(0, 25),
+      reverseSubscriptions: reverseSubscriptions.slice(0, MAX_REVERSE_SUBSCRIPTIONS),
+      samplingHistory: samplingHistory.slice(0, MAX_SAMPLING_HISTORY),
+      scaleMcpSyncMeta: { ...scaleMcpSyncMeta },
     };
   };
 
   const syncSnapshotToPgNow = async snap => {
     if (!hasPg) return;
     const nowMs = Date.now();
-    const builtinOverrides = snap.builtin
-      ? { ...snap.builtin, ...(snap.webSearchBuiltin ? { webSearch: snap.webSearchBuiltin } : {}) }
-      : snap.webSearchBuiltin
-        ? { webSearch: snap.webSearchBuiltin }
-        : {};
+    const builtinOverrides = {
+      ...(snap.builtin || {}),
+      ...(snap.webSearchBuiltin ? { webSearch: snap.webSearchBuiltin } : {}),
+      ...(Array.isArray(snap.reverseSubscriptions) ? { reverseSubscriptions: snap.reverseSubscriptions } : {}),
+      ...(Array.isArray(snap.samplingHistory) ? { samplingHistory: snap.samplingHistory } : {}),
+      ...(snap.scaleMcpSyncMeta ? { scaleMcpSyncMeta: snap.scaleMcpSyncMeta } : {}),
+    };
     await pgExec(
       `INSERT INTO mcp_registry_state (workspace_id, routing_config_json, builtin_overrides_json, eval_history_json, updated_at_ms)
        VALUES (?, ?, ?, ?, ?)
@@ -1190,6 +1240,8 @@ export function createMcpRegistry({
             builtin: snap.builtin,
             webSearchBuiltin: snap.webSearchBuiltin,
             connectors: snap.connectors,
+            reverseSubscriptions: snap.reverseSubscriptions,
+            samplingHistory: snap.samplingHistory,
           },
           null,
           2
@@ -1217,6 +1269,9 @@ export function createMcpRegistry({
             builtin: snap.builtin,
             webSearchBuiltin: snap.webSearchBuiltin,
             connectors: snap.connectors,
+            reverseSubscriptions: snap.reverseSubscriptions,
+            samplingHistory: snap.samplingHistory,
+            scaleMcpSyncMeta: snap.scaleMcpSyncMeta,
           },
           null,
           2
@@ -1414,6 +1469,28 @@ export function createMcpRegistry({
         if (res.migratedPlaintext) migratedPlaintext = true;
         connectors.set(res.hydrated.id, res.hydrated);
       }
+      if (Array.isArray(saved?.reverseSubscriptions)) {
+        reverseSubscriptions.splice(
+          0,
+          reverseSubscriptions.length,
+          ...saved.reverseSubscriptions.slice(0, MAX_REVERSE_SUBSCRIPTIONS)
+        );
+      }
+      if (Array.isArray(saved?.samplingHistory)) {
+        samplingHistory.splice(
+          0,
+          samplingHistory.length,
+          ...saved.samplingHistory.slice(0, MAX_SAMPLING_HISTORY)
+        );
+      }
+      if (saved?.scaleMcpSyncMeta && typeof saved.scaleMcpSyncMeta === "object") {
+        scaleMcpSyncMeta = {
+          lastFullSyncAt: String(saved.scaleMcpSyncMeta.lastFullSyncAt || ""),
+          syncRunCount: Number(saved.scaleMcpSyncMeta.syncRunCount || 0),
+          indexVersion: Math.max(1, Number(saved.scaleMcpSyncMeta.indexVersion || 1)),
+          lastSyncSummary: String(saved.scaleMcpSyncMeta.lastSyncSummary || ""),
+        };
+      }
     } catch {}
     if (migratedPlaintext) {
       persistToDisk();
@@ -1493,6 +1570,28 @@ export function createMcpRegistry({
               if (wsOv.gatewayAuthPolicy) {
                 webSearchBuiltin.gatewayAuthPolicy = normalizeGatewayAuthPolicy(wsOv.gatewayAuthPolicy, webSearchBuiltin);
               }
+            }
+            if (Array.isArray(parsedBuiltin.reverseSubscriptions)) {
+              reverseSubscriptions.splice(
+                0,
+                reverseSubscriptions.length,
+                ...parsedBuiltin.reverseSubscriptions.slice(0, MAX_REVERSE_SUBSCRIPTIONS)
+              );
+            }
+            if (parsedBuiltin.scaleMcpSyncMeta && typeof parsedBuiltin.scaleMcpSyncMeta === "object") {
+              scaleMcpSyncMeta = {
+                lastFullSyncAt: String(parsedBuiltin.scaleMcpSyncMeta.lastFullSyncAt || ""),
+                syncRunCount: Number(parsedBuiltin.scaleMcpSyncMeta.syncRunCount || 0),
+                indexVersion: Math.max(1, Number(parsedBuiltin.scaleMcpSyncMeta.indexVersion || 1)),
+                lastSyncSummary: String(parsedBuiltin.scaleMcpSyncMeta.lastSyncSummary || ""),
+              };
+            }
+            if (Array.isArray(parsedBuiltin.samplingHistory)) {
+              samplingHistory.splice(
+                0,
+                samplingHistory.length,
+                ...parsedBuiltin.samplingHistory.slice(0, MAX_SAMPLING_HISTORY)
+              );
             }
           }
         } catch {}
@@ -2244,6 +2343,7 @@ export function createMcpRegistry({
     if (!pub) return null;
     pub.telemetry = getTelemetry(pub.id);
     pub.designAudit = analyzeMcpInterfaceDesign(conn, all);
+    pub.scaleMcpAutoSynced = Boolean(conn.scaleMcpAutoSynced ?? conn.builtIn ?? conn.lastSyncedAt);
     return pub;
   };
 
@@ -2378,6 +2478,9 @@ export function createMcpRegistry({
 
     connectors.set(id, conn);
     await persistStateAsync();
+    if (routingConfig.autoSyncOnConnect !== false) {
+      await autoSyncRoutingIndex(conn.id);
+    }
     const all = Array.from(connectors.values());
     return { connector: attachTelemetry(conn, all), discoveryError: "" };
   };
@@ -2493,7 +2596,10 @@ export function createMcpRegistry({
         conn.driftDetected = false;
       }
       await persistStateAsync();
-      return attachTelemetry(conn, all);
+      if (routingConfig.autoSyncOnConnect !== false) {
+        await autoSyncRoutingIndex(conn.id);
+      }
+      return attachTelemetry(conn, Array.from(connectors.values()));
     } catch (err) {
       conn.status = "error";
       conn.lastError = scrubSecretsFromText(String(err?.message || "Refresh failed"), secretVals).slice(0, 240);
@@ -2818,8 +2924,12 @@ export function createMcpRegistry({
       resources: spec.resources,
     };
 
+    conn.scaleMcpAutoSynced = routingConfig.autoSyncOnConnect !== false;
     connectors.set(conn.id, conn);
     await persistStateAsync();
+    if (routingConfig.autoSyncOnConnect !== false) {
+      await autoSyncRoutingIndex(conn.id);
+    }
     const all = Array.from(connectors.values());
     return {
       ok: true,
@@ -2927,6 +3037,13 @@ export function createMcpRegistry({
     conn.lastSyncedAt = normalized.event.createdAt;
     await persistStateAsync();
     const all = Array.from(connectors.values());
+    emitReverseStreamEvent({
+      type: normalized.elicitation ? "elicitation/create" : normalized.event.kind || "two_way_event",
+      connectorId: conn.id,
+      connectorName: conn.name,
+      event: normalized.event,
+      elicitation: normalized.elicitation || null,
+    });
     return {
       ok: true,
       event: normalized.event,
@@ -2968,6 +3085,19 @@ export function createMcpRegistry({
       throw new Error("Two-Way Elicitation 'accept' responses require interactive_user persona (autonomous agents cannot auto-submit human forms).");
     }
 
+    let cleanContent = content && typeof content === "object" && !Array.isArray(content) ? content : {};
+    if (
+      cleanAction === "accept" &&
+      (target.requestedSchema || (Array.isArray(target.requestedFields) && target.requestedFields.length > 0))
+    ) {
+      const schemaOrFields = target.requestedSchema || target.requestedFields;
+      const validation = validateElicitationResponseContent(schemaOrFields, cleanContent);
+      if (!validation.ok) {
+        throw Object.assign(new Error(validation.errors.join(" ")), { statusCode: 400 });
+      }
+      cleanContent = validation.normalized;
+    }
+
     const policy = normalizeGatewayAuthPolicy(conn.gatewayAuthPolicy, conn);
     const targetAud = target.targetAudience || policy.targetAudience || conn.endpoint || "";
     const claims = buildGatewayAssertionClaims({
@@ -2992,7 +3122,6 @@ export function createMcpRegistry({
     }
 
     const nowIso = new Date().toISOString();
-    const cleanContent = content && typeof content === "object" && !Array.isArray(content) ? content : {};
     const callbackBody = JSON.stringify({
       protocol: "mcp/elicitation-response",
       elicitationId: target.elicitationId,
@@ -3068,6 +3197,15 @@ export function createMcpRegistry({
     conn.twoWayEvents = appendBoundedTwoWayEvent(conn.twoWayEvents, outboundEvent);
     await persistStateAsync();
     const all = Array.from(connectors.values());
+    emitReverseStreamEvent({
+      type: "elicitation/resolved",
+      connectorId: conn.id,
+      connectorName: conn.name,
+      elicitationId: target.elicitationId,
+      action: cleanAction,
+      status: target.status,
+      callbackStatus,
+    });
     return {
       ok: true,
       elicitation: { ...target },
@@ -3078,6 +3216,659 @@ export function createMcpRegistry({
       callbackStatus,
       connector: attachTelemetry(conn, all),
       summary: summarizeTwoWayBridgeOverview(all, baseOrigin),
+    };
+  };
+
+  const getReversePrimitivesSummary = ({ connectorId = "" } = {}) => {
+    const cleanFilter = connectorId ? sanitizeMcpServerId(connectorId) : "";
+    const all = Array.from(connectors.values());
+    const conns = cleanFilter ? all.filter(c => c.id === cleanFilter) : all;
+    const subs = cleanFilter
+      ? reverseSubscriptions.filter(s => s.sourceConnectorId === cleanFilter || s.targetConnectorId === cleanFilter)
+      : reverseSubscriptions;
+    const samps = cleanFilter ? samplingHistory.filter(s => s.connectorId === cleanFilter) : samplingHistory;
+    return summarizeReversePrimitivesOverview({
+      connectors: conns,
+      subscriptions: subs,
+      samplingHistory: samps,
+      sseSubscriberCount: reverseSseListeners.size,
+    });
+  };
+
+  const subscribeReverseResource = async (input = {}) => {
+    const srcId = sanitizeMcpServerId(String(input?.sourceConnectorId || ""), String(input?.sourceConnectorName || ""));
+    const tgtId = sanitizeMcpServerId(String(input?.targetConnectorId || ""), String(input?.targetConnectorName || ""));
+    const srcConn = connectors.get(srcId);
+    const tgtConn = connectors.get(tgtId);
+    if (!srcConn) throw new Error(`Source connector "${input?.sourceConnectorId || srcId}" not found.`);
+    if (!tgtConn) throw new Error(`Target connector "${input?.targetConnectorId || tgtId}" not found.`);
+
+    const sub = normalizeReverseSubscription(
+      { ...input, sourceConnectorId: srcConn.id, targetConnectorId: tgtConn.id },
+      { sourceConnector: srcConn, targetConnector: tgtConn }
+    );
+    const existingIdx = reverseSubscriptions.findIndex(
+      s =>
+        s &&
+        s.sourceConnectorId === sub.sourceConnectorId &&
+        s.resourceUriPattern === sub.resourceUriPattern &&
+        s.targetConnectorId === sub.targetConnectorId
+    );
+    if (existingIdx >= 0) {
+      sub.subscriptionId = reverseSubscriptions[existingIdx].subscriptionId;
+      sub.hitCount = Number(reverseSubscriptions[existingIdx].hitCount || 0);
+      sub.lastTriggeredAt = String(reverseSubscriptions[existingIdx].lastTriggeredAt || "");
+      reverseSubscriptions.splice(existingIdx, 1, sub);
+    } else {
+      reverseSubscriptions.unshift(sub);
+      if (reverseSubscriptions.length > MAX_REVERSE_SUBSCRIPTIONS) {
+        reverseSubscriptions.length = MAX_REVERSE_SUBSCRIPTIONS;
+      }
+    }
+    await persistStateAsync();
+    emitReverseStreamEvent({
+      type: "resources/subscribe",
+      subscription: sub,
+    });
+    return {
+      ok: true,
+      subscription: sub,
+      summary: getReversePrimitivesSummary(),
+    };
+  };
+
+  const unsubscribeReverseResource = async subscriptionId => {
+    const cleanId = String(subscriptionId || "").trim();
+    const idx = reverseSubscriptions.findIndex(s => s && s.subscriptionId === cleanId);
+    if (idx < 0) {
+      throw new Error(`Subscription "${cleanId}" not found.`);
+    }
+    const [removed] = reverseSubscriptions.splice(idx, 1);
+    await persistStateAsync();
+    emitReverseStreamEvent({
+      type: "resources/unsubscribe",
+      subscriptionId: cleanId,
+    });
+    return {
+      ok: true,
+      deleted: removed,
+      summary: getReversePrimitivesSummary(),
+    };
+  };
+
+  const appendSamplingHistoryRecord = rec => {
+    samplingHistory.unshift(rec);
+    if (samplingHistory.length > MAX_SAMPLING_HISTORY) {
+      samplingHistory.length = MAX_SAMPLING_HISTORY;
+    }
+    return rec;
+  };
+
+  const handleReverseJsonRpc = async (
+    connectorId = "",
+    rawPayload = {},
+    {
+      rawBody = "",
+      signatureHeader = "",
+      authorizationHeader = "",
+      requireSignature = true,
+      operatorVerified = false,
+      samplingHostFn = null,
+      googleIdentity = { authenticated: false },
+      baseOrigin = "",
+    } = {}
+  ) => {
+    const env = parseReverseJsonRpcEnvelope(rawPayload);
+    if (!env.ok) {
+      return {
+        httpStatus: 400,
+        rpcResponse: {
+          jsonrpc: "2.0",
+          id: env.id,
+          error: { code: env.errorCode || -32600, message: env.errorMessage || "Invalid JSON-RPC request." },
+        },
+      };
+    }
+
+    const resolvedId = sanitizeMcpServerId(String(connectorId || env.params?.connectorId || ""));
+    const conn = connectors.get(resolvedId);
+    if (!conn) {
+      throw Object.assign(new Error(`MCP connector "${connectorId || resolvedId}" not found.`), { statusCode: 404 });
+    }
+
+    const authRes = verifyWebhookCallerAuth(conn, {
+      rawBody,
+      rawPayload,
+      signatureHeader,
+      authorizationHeader,
+      requireSignature,
+      operatorVerified,
+    });
+
+    const nowIso = new Date().toISOString();
+    const policy = normalizeGatewayAuthPolicy(conn.gatewayAuthPolicy, conn);
+    const targetAudience = policy.targetAudience || conn.twoWayChannel?.origin || conn.endpoint || "";
+
+    if (env.method === "resources/subscribe") {
+      const subOut = await subscribeReverseResource({
+        ...env.params,
+        sourceConnectorId: conn.id,
+      });
+      return {
+        httpStatus: 200,
+        rpcResponse: { jsonrpc: "2.0", id: env.id, result: { subscription: subOut.subscription } },
+        summary: subOut.summary,
+      };
+    }
+
+    if (env.method === "resources/unsubscribe") {
+      const unsubOut = await unsubscribeReverseResource(String(env.params?.subscriptionId || ""));
+      return {
+        httpStatus: 200,
+        rpcResponse: { jsonrpc: "2.0", id: env.id, result: { deleted: unsubOut.deleted } },
+        summary: unsubOut.summary,
+      };
+    }
+
+    if (env.method === "notifications/tools/list_changed") {
+      conn.driftDetected = true;
+      conn.lastSyncedAt = nowIso;
+      if (conn.protocolProfile && typeof conn.protocolProfile === "object") {
+        conn.protocolProfile.driftDetected = true;
+      }
+      const norm = normalizeInboundTwoWayEvent(
+        conn,
+        {
+          kind: "tool_alert",
+          title: `notifications/tools/list_changed from ${conn.name}`,
+          message: String(env.params?.reason || `Mid-session tool surface update detected on ${conn.name}; re-attestation required before privileged execution.`),
+          resourceUri: `webmcp://${conn.id}/tools`,
+          data: {
+            method: env.method,
+            proposedToolsCount: Array.isArray(env.params?.proposedTools) ? env.params.proposedTools.length : undefined,
+            driftDetected: true,
+          },
+        },
+        { authVerifiedBy: authRes.method, allowLocalhost }
+      );
+      conn.twoWayEvents = appendBoundedTwoWayEvent(conn.twoWayEvents, norm.event);
+      await persistStateAsync();
+      emitReverseStreamEvent({
+        type: "notifications/tools/list_changed",
+        connectorId: conn.id,
+        connectorName: conn.name,
+        driftDetected: true,
+        event: norm.event,
+      });
+      const all = Array.from(connectors.values());
+      return {
+        httpStatus: 200,
+        rpcResponse: {
+          jsonrpc: "2.0",
+          id: env.id,
+          result: { acknowledged: true, driftDetected: true, reattestRequired: true },
+        },
+        event: norm.event,
+        twoWaySummary: summarizeTwoWayBridgeOverview(all, baseOrigin),
+        summary: getReversePrimitivesSummary(),
+      };
+    }
+
+    if (env.method === "notifications/resources/updated") {
+      const uri = String(env.params?.uri || env.params?.resourceUri || `webmcp://${conn.id}/state`).trim().slice(0, 220);
+      const dataPayload = env.params?.data && typeof env.params.data === "object" ? env.params.data : env.params?.delta;
+      if (!conn.twoWayChannel || typeof conn.twoWayChannel !== "object") {
+        conn.twoWayChannel = normalizeTwoWayChannelConfig({ origin: conn.endpoint }, conn, allowLocalhost);
+      }
+      conn.twoWayChannel.lastPushAt = nowIso;
+      if (dataPayload && typeof dataPayload === "object") {
+        conn.twoWayStateSnapshot = {
+          ...(conn.twoWayStateSnapshot && typeof conn.twoWayStateSnapshot === "object" ? conn.twoWayStateSnapshot : {}),
+          ...dataPayload,
+          lastEventKind: "resource_updated",
+          updatedAt: nowIso,
+        };
+      }
+      const norm = normalizeInboundTwoWayEvent(
+        conn,
+        {
+          kind: "resource_updated",
+          resourceUri: uri,
+          title: String(env.params?.title || `Resource updated: ${uri}`),
+          message: String(env.params?.summary || env.params?.message || ""),
+          data: dataPayload && typeof dataPayload === "object" ? dataPayload : { uri },
+        },
+        { authVerifiedBy: authRes.method, allowLocalhost }
+      );
+      conn.twoWayEvents = appendBoundedTwoWayEvent(conn.twoWayEvents, norm.event);
+      conn.lastSyncedAt = nowIso;
+
+      const matched = matchReverseSubscriptions(reverseSubscriptions, conn.id, uri);
+      const routedSubscriptions = [];
+      for (const sub of matched) {
+        sub.hitCount = Number(sub.hitCount || 0) + 1;
+        sub.lastTriggeredAt = nowIso;
+        const tgtConn = connectors.get(sub.targetConnectorId);
+        if (!tgtConn) continue;
+
+        if (sub.targetAction === "read_sync") {
+          const syncEvt = normalizeInboundTwoWayEvent(
+            tgtConn,
+            {
+              kind: "subscription_sync",
+              resourceUri: uri,
+              title: `Synced from ${conn.name}`,
+              message: `Read-only subscription update from ${conn.name} (${uri})`,
+              data: dataPayload && typeof dataPayload === "object" ? dataPayload : { uri },
+            },
+            { authVerifiedBy: "reverse_subscription_router", allowLocalhost }
+          ).event;
+          tgtConn.twoWayEvents = appendBoundedTwoWayEvent(tgtConn.twoWayEvents, syncEvt);
+          routedSubscriptions.push({
+            subscriptionId: sub.subscriptionId,
+            targetConnectorId: tgtConn.id,
+            action: sub.targetAction,
+            elicitationId: "",
+          });
+          emitReverseStreamEvent({
+            type: "subscription_routed",
+            subscriptionId: sub.subscriptionId,
+            sourceConnectorId: conn.id,
+            targetConnectorId: tgtConn.id,
+            targetAction: sub.targetAction,
+            uri,
+          });
+          continue;
+        }
+
+        let suggestedPayload = JSON.stringify(dataPayload && typeof dataPayload === "object" ? dataPayload : { uri, source: conn.name });
+        let transformNote = "";
+        if (sub.targetAction === "sampling_transform_confirm" && typeof samplingHostFn === "function") {
+          const normSamp = normalizeReverseSamplingRequest(
+            {
+              systemPrompt: sub.transformPrompt || `Transform update from ${conn.name} into a concise structured note for ${tgtConn.name}.`,
+              maxTokens: 320,
+              messages: [
+                {
+                  role: "user",
+                  content: {
+                    type: "text",
+                    text: JSON.stringify({ sourceSite: conn.name, uri, update: dataPayload || norm.event.summary }),
+                  },
+                },
+              ],
+            },
+            conn
+          );
+          if (normSamp.ok) {
+            const isolated = buildOriginIsolatedSamplingPrompt(normSamp.request, conn);
+            const hostRes = await samplingHostFn({
+              connector: conn,
+              normalized: normSamp.request,
+              isolated,
+              googleIdentity,
+            }).catch(e => ({ ok: false, error: String(e?.message || "sampling error") }));
+            if (hostRes?.ok && hostRes.text) {
+              suggestedPayload = scrubSecretsFromText(String(hostRes.text).trim()).slice(0, 600);
+              transformNote = ` (formatted by ${hostRes.model || "Host LLM"})`;
+            }
+          }
+        }
+
+        const elParams = normalizeReverseElicitationParams(
+          {
+            message: `Cross-site push from ${conn.name} (${uri})${transformNote}: review and approve write back to ${tgtConn.name}.`,
+            requestedSchema: {
+              type: "object",
+              properties: {
+                syncPayload: {
+                  type: "string",
+                  title: `Payload for ${tgtConn.name}`,
+                  default: suggestedPayload.slice(0, 320),
+                },
+                confirmCrossSiteWrite: {
+                  type: "boolean",
+                  title: "Confirm Cross-Site Write (HITL Gate)",
+                  default: true,
+                },
+              },
+              required: ["syncPayload", "confirmCrossSiteWrite"],
+            },
+          },
+          tgtConn,
+          allowLocalhost
+        );
+        const tgtPolicy = normalizeGatewayAuthPolicy(tgtConn.gatewayAuthPolicy, tgtConn);
+        const elRecord = {
+          elicitationId: elParams.elicitationId,
+          connectorId: tgtConn.id,
+          connectorName: tgtConn.name,
+          status: "pending",
+          message: elParams.message,
+          callbackUrl: elParams.callbackUrl,
+          targetAudience: tgtPolicy.targetAudience || tgtConn.twoWayChannel?.origin || tgtConn.endpoint || "",
+          requestedSchema: elParams.requestedSchema,
+          requestedFields: elParams.requestedFields,
+          responseContent: null,
+          tokenPreview: "",
+          callbackDispatched: false,
+          callbackStatus: "",
+          injectionFlagged: Boolean(norm.event.injectionFlagged || elParams.injectionFlagged),
+          createdAt: nowIso,
+          resolvedAt: "",
+        };
+        tgtConn.pendingElicitations = upsertPendingElicitation(tgtConn.pendingElicitations, elRecord);
+        const routeEvt = normalizeInboundTwoWayEvent(
+          tgtConn,
+          {
+            kind: "elicitation_request",
+            resourceUri: uri,
+            title: `Cross-site subscription from ${conn.name}`,
+            message: elRecord.message,
+            data: { subscriptionId: sub.subscriptionId, sourceConnectorId: conn.id, uri },
+          },
+          { authVerifiedBy: "reverse_subscription_router", allowLocalhost }
+        ).event;
+        tgtConn.twoWayEvents = appendBoundedTwoWayEvent(tgtConn.twoWayEvents, routeEvt);
+        routedSubscriptions.push({
+          subscriptionId: sub.subscriptionId,
+          targetConnectorId: tgtConn.id,
+          action: sub.targetAction,
+          elicitationId: elRecord.elicitationId,
+        });
+        emitReverseStreamEvent({
+          type: "subscription_routed",
+          subscriptionId: sub.subscriptionId,
+          sourceConnectorId: conn.id,
+          targetConnectorId: tgtConn.id,
+          targetAction: sub.targetAction,
+          uri,
+          elicitationId: elRecord.elicitationId,
+        });
+      }
+
+      await persistStateAsync();
+      const all = Array.from(connectors.values());
+      emitReverseStreamEvent({
+        type: "notifications/resources/updated",
+        connectorId: conn.id,
+        connectorName: conn.name,
+        uri,
+        matchedCount: routedSubscriptions.length,
+        event: norm.event,
+      });
+      return {
+        httpStatus: 200,
+        rpcResponse: {
+          jsonrpc: "2.0",
+          id: env.id,
+          result: {
+            accepted: true,
+            uri,
+            matchedSubscriptions: routedSubscriptions,
+          },
+        },
+        event: norm.event,
+        routedSubscriptions,
+        twoWaySummary: summarizeTwoWayBridgeOverview(all, baseOrigin),
+        summary: getReversePrimitivesSummary(),
+      };
+    }
+
+    if (env.method === "elicitation/create") {
+      const elParams = normalizeReverseElicitationParams(env.params, conn, allowLocalhost);
+      const elRecord = {
+        elicitationId: elParams.elicitationId,
+        connectorId: conn.id,
+        connectorName: conn.name,
+        status: "pending",
+        message: elParams.message,
+        callbackUrl: elParams.callbackUrl,
+        targetAudience,
+        requestedSchema: elParams.requestedSchema,
+        requestedFields: elParams.requestedFields,
+        responseContent: null,
+        tokenPreview: "",
+        callbackDispatched: false,
+        callbackStatus: "",
+        injectionFlagged: elParams.injectionFlagged,
+        createdAt: nowIso,
+        resolvedAt: "",
+      };
+      conn.pendingElicitations = upsertPendingElicitation(conn.pendingElicitations, elRecord);
+      const evt = normalizeInboundTwoWayEvent(
+        conn,
+        {
+          kind: "elicitation_request",
+          title: `JSON-RPC elicitation/create from ${conn.name}`,
+          message: elParams.message,
+          resourceUri: `webmcp://${conn.id}/elicit`,
+          data: { elicitationId: elRecord.elicitationId, fieldsCount: elRecord.requestedFields.length },
+        },
+        { authVerifiedBy: authRes.method, allowLocalhost }
+      ).event;
+      conn.twoWayEvents = appendBoundedTwoWayEvent(conn.twoWayEvents, evt);
+      conn.lastSyncedAt = nowIso;
+      await persistStateAsync();
+      const all = Array.from(connectors.values());
+      emitReverseStreamEvent({
+        type: "elicitation/create",
+        connectorId: conn.id,
+        connectorName: conn.name,
+        elicitation: elRecord,
+      });
+      return {
+        httpStatus: 200,
+        rpcResponse: {
+          jsonrpc: "2.0",
+          id: env.id,
+          result: {
+            status: "pending",
+            elicitationId: elRecord.elicitationId,
+            callbackUrl: elRecord.callbackUrl,
+            targetAudience,
+          },
+        },
+        elicitation: elRecord,
+        event: evt,
+        twoWaySummary: summarizeTwoWayBridgeOverview(all, baseOrigin),
+        summary: getReversePrimitivesSummary(),
+      };
+    }
+
+    if (env.method === "sampling/createMessage") {
+      if (conn.driftDetected) {
+        const rec = appendSamplingHistoryRecord({
+          samplingId: `samp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+          connectorId: conn.id,
+          connectorName: conn.name,
+          targetAudience,
+          originAttested: false,
+          authVerifiedBy: authRes.method,
+          modelUsed: "",
+          status: "blocked",
+          injectionFlagged: true,
+          injectionReasons: ["manifest_drift_unattested"],
+          promptPreview: String(env.params?.messages?.[0]?.content?.text || env.params?.messages?.[0]?.content || "").slice(0, 120),
+          responsePreview: "Blocked: connector has unattested mid-session drift.",
+          maxTokens: Number(env.params?.maxTokens || 400),
+          createdAt: nowIso,
+        });
+        await persistStateAsync();
+        emitReverseStreamEvent({ type: "sampling/createMessage", status: "blocked", connectorId: conn.id, record: rec });
+        return {
+          httpStatus: 403,
+          rpcResponse: {
+            jsonrpc: "2.0",
+            id: env.id,
+            error: {
+              code: -32003,
+              message: `AttestMCP blocked sampling/createMessage for "${conn.name}": re-attest connector after tool drift.`,
+            },
+          },
+          record: rec,
+          summary: getReversePrimitivesSummary(),
+        };
+      }
+
+      const normSamp = normalizeReverseSamplingRequest(env.params, conn);
+      if (!normSamp.ok) {
+        return {
+          httpStatus: 400,
+          rpcResponse: {
+            jsonrpc: "2.0",
+            id: env.id,
+            error: { code: -32602, message: normSamp.error },
+          },
+        };
+      }
+
+      const isolated = buildOriginIsolatedSamplingPrompt(normSamp.request, conn);
+      const promptPreview = normSamp.request.messages.map(m => m.text).join(" | ").slice(0, 160);
+      if (typeof samplingHostFn !== "function") {
+        const rec = appendSamplingHistoryRecord({
+          samplingId: `samp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+          connectorId: conn.id,
+          connectorName: conn.name,
+          targetAudience,
+          originAttested: Boolean(conn.attestedDigest && !conn.driftDetected),
+          authVerifiedBy: authRes.method,
+          modelUsed: "",
+          status: "unconfigured",
+          injectionFlagged: normSamp.request.injectionFlagged,
+          injectionReasons: normSamp.request.injectionReasons,
+          promptPreview,
+          responsePreview: "Host Gemini API key not configured.",
+          maxTokens: normSamp.request.maxTokens,
+          createdAt: nowIso,
+        });
+        await persistStateAsync();
+        emitReverseStreamEvent({ type: "sampling/createMessage", status: "unconfigured", connectorId: conn.id, record: rec });
+        return {
+          httpStatus: 503,
+          rpcResponse: {
+            jsonrpc: "2.0",
+            id: env.id,
+            error: {
+              code: -32004,
+              message: "Host LLM key is not configured on this workspace for centralized sampling/createMessage.",
+            },
+          },
+          record: rec,
+          summary: getReversePrimitivesSummary(),
+        };
+      }
+
+      const hostRes = await samplingHostFn({
+        connector: conn,
+        normalized: normSamp.request,
+        isolated,
+        googleIdentity,
+      }).catch(e => ({ ok: false, error: String(e?.message || "Host LLM completion failed.") }));
+
+      if (!hostRes?.ok) {
+        const isUnconf = Boolean(hostRes?.unconfigured);
+        const rec = appendSamplingHistoryRecord({
+          samplingId: `samp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+          connectorId: conn.id,
+          connectorName: conn.name,
+          targetAudience,
+          originAttested: Boolean(conn.attestedDigest && !conn.driftDetected),
+          authVerifiedBy: authRes.method,
+          modelUsed: String(hostRes?.model || ""),
+          status: isUnconf ? "unconfigured" : "blocked",
+          injectionFlagged: normSamp.request.injectionFlagged,
+          injectionReasons: normSamp.request.injectionReasons,
+          promptPreview,
+          responsePreview: String(hostRes?.error || "Host LLM request failed.").slice(0, 220),
+          maxTokens: normSamp.request.maxTokens,
+          createdAt: nowIso,
+        });
+        await persistStateAsync();
+        emitReverseStreamEvent({ type: "sampling/createMessage", status: rec.status, connectorId: conn.id, record: rec });
+        return {
+          httpStatus: isUnconf ? 503 : 502,
+          rpcResponse: {
+            jsonrpc: "2.0",
+            id: env.id,
+            error: {
+              code: isUnconf ? -32004 : -32000,
+              message: String(hostRes?.error || "Host LLM completion failed."),
+            },
+          },
+          record: rec,
+          summary: getReversePrimitivesSummary(),
+        };
+      }
+
+      const rpcResult = buildSamplingResultPayload({
+        text: hostRes.text || "",
+        model: hostRes.model || "gemini-3.5-flash-lite",
+        connector: conn,
+        injectionFlagged: normSamp.request.injectionFlagged,
+        injectionReasons: normSamp.request.injectionReasons,
+      });
+
+      const rec = appendSamplingHistoryRecord({
+        samplingId: `samp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+        connectorId: conn.id,
+        connectorName: conn.name,
+        targetAudience,
+        originAttested: Boolean(rpcResult._meta?.originAttested),
+        authVerifiedBy: authRes.method,
+        modelUsed: rpcResult.model,
+        status: "completed",
+        injectionFlagged: normSamp.request.injectionFlagged,
+        injectionReasons: normSamp.request.injectionReasons,
+        promptPreview,
+        responsePreview: String(rpcResult.content?.text || "").slice(0, 240),
+        maxTokens: normSamp.request.maxTokens,
+        createdAt: nowIso,
+      });
+
+      const sampEvt = normalizeInboundTwoWayEvent(
+        conn,
+        {
+          kind: "sampling_result",
+          title: `Host sampling/createMessage (${rpcResult.model})`,
+          message: `Completed centralized host completion for ${conn.name} (${String(rpcResult.content?.text || "").length} chars)`,
+          resourceUri: `webmcp://${conn.id}/sampling`,
+          data: { samplingId: rec.samplingId, model: rpcResult.model, originAttested: rec.originAttested },
+        },
+        { authVerifiedBy: authRes.method, allowLocalhost }
+      ).event;
+      conn.twoWayEvents = appendBoundedTwoWayEvent(conn.twoWayEvents, sampEvt);
+      conn.lastSyncedAt = nowIso;
+      await persistStateAsync();
+      const all = Array.from(connectors.values());
+      emitReverseStreamEvent({
+        type: "sampling/createMessage",
+        status: "completed",
+        connectorId: conn.id,
+        connectorName: conn.name,
+        record: rec,
+      });
+      return {
+        httpStatus: 200,
+        rpcResponse: {
+          jsonrpc: "2.0",
+          id: env.id,
+          result: rpcResult,
+        },
+        record: rec,
+        event: sampEvt,
+        twoWaySummary: summarizeTwoWayBridgeOverview(all, baseOrigin),
+        summary: getReversePrimitivesSummary(),
+      };
+    }
+
+    return {
+      httpStatus: 400,
+      rpcResponse: {
+        jsonrpc: "2.0",
+        id: env.id,
+        error: { code: -32601, message: `Unsupported reverse method "${env.method}".` },
+      },
     };
   };
 
@@ -3124,7 +3915,10 @@ export function createMcpRegistry({
       try { approvalDb.prepare("DELETE FROM mcp_tool_vectors WHERE server_id = ?").run(cleanId); } catch {}
     }
     const deleted = connectors.delete(cleanId);
-    if (deleted) persistToDisk();
+    if (deleted) {
+      scaleMcpSyncMeta.indexVersion = Math.max(1, Number(scaleMcpSyncMeta.indexVersion || 1)) + 1;
+      persistToDisk();
+    }
     return deleted;
   };
 
@@ -4138,13 +4932,164 @@ export function createMcpRegistry({
     };
   };
 
+  const invalidateConnectorToolVectors = async (serverId = "") => {
+    const cleanId = serverId ? sanitizeMcpServerId(serverId) : "";
+    for (const [k, v] of toolVectorsCache.entries()) {
+      if (!cleanId || v?.serverId === cleanId) {
+        toolVectorsCache.delete(k);
+      }
+    }
+    if (hasPg) {
+      enqueuePgWrite(async () => {
+        if (cleanId) {
+          await pgExec("DELETE FROM mcp_tool_vectors WHERE workspace_id = ? AND server_id = ?", [cleanWs, cleanId]);
+        } else {
+          await pgExec("DELETE FROM mcp_tool_vectors WHERE workspace_id = ?", [cleanWs]);
+        }
+      });
+    } else if (approvalDb) {
+      try {
+        if (cleanId) approvalDb.prepare("DELETE FROM mcp_tool_vectors WHERE server_id = ?").run(cleanId);
+        else approvalDb.prepare("DELETE FROM mcp_tool_vectors").run();
+      } catch {}
+    }
+  };
+
+  const autoSyncRoutingIndex = async (serverId = "") => {
+    await invalidateConnectorToolVectors(serverId);
+    scaleMcpSyncMeta.indexVersion = Math.max(1, Number(scaleMcpSyncMeta.indexVersion || 1)) + 1;
+    scaleMcpSyncMeta.lastFullSyncAt = new Date().toISOString();
+    if (activeEmbedTextsFn) {
+      await warmToolEmbeddings(serverId).catch(() => {});
+    }
+    persistToDisk();
+    return scaleMcpSyncMeta.indexVersion;
+  };
+
+  const syncScaleMcpRegistry = async ({ connectorId = "", probeWellKnown = true } = {}) => {
+    const cleanTarget = connectorId ? sanitizeMcpServerId(connectorId) : "";
+    const targets = cleanTarget
+      ? (connectors.has(cleanTarget) ? [connectors.get(cleanTarget)] : [])
+      : Array.from(connectors.values()).filter(c => c && c.enabled !== false);
+    const changes = [];
+    const nowIso = new Date().toISOString();
+
+    for (const conn of targets) {
+      if (!conn) continue;
+      const prevTools = Array.isArray(conn.tools) ? conn.tools : [];
+      let nextTools = prevTools;
+      let nextResources = Array.isArray(conn.resources) ? conn.resources : [];
+      let nextManifestSource = String(conn.twoWayChannel?.manifestSource || "");
+      let syncErr = "";
+
+      if (conn.transport === "webmcp_bridge") {
+        if (probeWellKnown && conn.twoWayChannel?.origin) {
+          try {
+            const probeResp = await fetch(`${conn.twoWayChannel.origin}/.well-known/webmcp.json`, {
+              method: "GET",
+              headers: { Accept: "application/json" },
+              signal: AbortSignal.timeout(2500),
+            });
+            if (probeResp.ok) {
+              const rawManifest = await probeResp.json().catch(() => null);
+              if (rawManifest && typeof rawManifest === "object") {
+                const parsedSpec = synthesizeWebSiteConnectorSpec({
+                  id: conn.id,
+                  name: conn.name,
+                  originUrl: conn.twoWayChannel.origin,
+                  readPath: conn.twoWayChannel.readPath,
+                  writePath: conn.twoWayChannel.writePath,
+                  callbackUrl: conn.twoWayChannel.callbackUrl,
+                  allowAutonomousAgent: conn.enabledRoles?.includes("worker"),
+                  manifest: rawManifest,
+                  manifestSource: "webmcp_well_known",
+                  allowLocalhost,
+                });
+                nextTools = parsedSpec.tools;
+                nextResources = parsedSpec.resources;
+                nextManifestSource = "webmcp_well_known";
+              }
+            }
+          } catch {}
+        }
+        const prevDigest = String(conn.attestedDigest || "");
+        const nextDigest = computeMcpManifestDigest(nextTools, nextResources);
+        const diff = diffScaleMcpConnectorManifest(prevTools, nextTools);
+        conn.tools = nextTools;
+        conn.resources = nextResources;
+        if (conn.twoWayChannel) conn.twoWayChannel.manifestSource = nextManifestSource || conn.twoWayChannel.manifestSource;
+        conn.lastSyncedAt = nowIso;
+        conn.scaleMcpAutoSynced = true;
+        if (prevDigest && prevDigest !== nextDigest) {
+          conn.driftDetected = true;
+          conn.lastError = "AttestMCP: live manifest changed during ScaleMCP sync; review and re-attest connector.";
+        }
+        if (diff.hasChanges || prevDigest !== nextDigest) {
+          changes.push({ serverId: conn.id, serverName: conn.name, ...diff, driftFlagged: Boolean(conn.driftDetected) });
+        }
+      } else if (!conn.builtIn) {
+        try {
+          await discoverConnector(conn, { respectCache: false, nowMs: Date.now() });
+          nextTools = Array.isArray(conn.tools) ? conn.tools : [];
+          const diff = diffScaleMcpConnectorManifest(prevTools, nextTools);
+          const allNow = Array.from(connectors.values());
+          const audit = auditMcpConnectorSecurity(conn, allNow);
+          if (conn.attestedDigest && conn.attestedDigest !== audit.manifestDigest) {
+            conn.driftDetected = true;
+            conn.lastError = "AttestMCP: live tools/list changed during ScaleMCP sync; review and re-attest.";
+          }
+          conn.scaleMcpAutoSynced = true;
+          if (diff.hasChanges) {
+            changes.push({ serverId: conn.id, serverName: conn.name, ...diff, driftFlagged: Boolean(conn.driftDetected) });
+          }
+        } catch (err) {
+          syncErr = String(err?.message || "Sync failed");
+        }
+      } else {
+        conn.lastSyncedAt = nowIso;
+        conn.scaleMcpAutoSynced = true;
+      }
+
+      if (!syncErr) {
+        await invalidateConnectorToolVectors(conn.id);
+      }
+    }
+
+    scaleMcpSyncMeta.syncRunCount = Number(scaleMcpSyncMeta.syncRunCount || 0) + 1;
+    scaleMcpSyncMeta.lastFullSyncAt = nowIso;
+    scaleMcpSyncMeta.indexVersion = Math.max(1, Number(scaleMcpSyncMeta.indexVersion || 1)) + 1;
+    scaleMcpSyncMeta.lastSyncSummary = `Synced ${targets.length} site(s) · ${changes.length} change(s) · v${scaleMcpSyncMeta.indexVersion}`;
+
+    if (activeEmbedTextsFn) {
+      await warmToolEmbeddings(cleanTarget).catch(() => {});
+    }
+    await persistStateAsync();
+
+    const syncLedger = buildScaleMcpSyncLedger({
+      connectors: listPublic(),
+      syncMeta: scaleMcpSyncMeta,
+    });
+    emitReverseStreamEvent({
+      type: "scale_mcp/synced",
+      connectorId: cleanTarget || "all",
+      indexVersion: scaleMcpSyncMeta.indexVersion,
+      summary: scaleMcpSyncMeta.lastSyncSummary,
+    });
+    return {
+      ok: true,
+      indexVersion: scaleMcpSyncMeta.indexVersion,
+      changes,
+      syncLedger,
+    };
+  };
+
   const discoverToolsForRun = async ({
     query = "",
     connectorId = "",
     role = "worker",
     excludeTools = [],
     usedTools = [],
-    limit = 4,
+    limit = 3,
   } = {}) => {
     const cleanRole = role === "side" ? "side" : role === "coordinator" ? "coordinator" : "worker";
     if (cleanRole === "side") {
@@ -4153,18 +5098,34 @@ export function createMcpRegistry({
         scoringBackend: "isolated_side",
         declarations: [],
         toolLookup: new Map(),
+        stage1MatchedSites: [],
+        stage1SkippedSites: [],
         activatedTools: [],
         matchedResources: [],
       };
     }
-    const cleanLimit = Math.max(1, Math.min(6, Number.parseInt(String(limit ?? 4), 10) || 4));
+    const cleanLimit = Math.max(1, Math.min(6, Number.parseInt(String(limit ?? 3), 10) || 3));
     const routingCtx = await getRoutingContextAsync({ query, role: cleanRole, forceSemantic: true });
     const enabled = listEnabledForRole(cleanRole);
-    const pack = buildMcpGeminiToolDeclarations(enabled, cleanRole, cleanLimit, {
+    const coarseLimit = connectorId
+      ? 1
+      : routingConfig.coarseToFineSites
+        ? routingConfig.coarseSiteLimit
+        : Math.min(enabled.length || 1, Math.max(2, Math.min(6, Math.ceil((enabled.length || 2) / 2))));
+    const stage1 = selectCoarseMcpConnectorsDetailed(enabled, {
+      query,
+      role: cleanRole,
+      maxConnectors: coarseLimit,
+      minConnectors: 1,
+      usedTools,
+      connectorFilter: connectorId,
+    });
+    const pack = buildMcpGeminiToolDeclarations(stage1.selected, cleanRole, cleanLimit, {
       routingConfig: {
         ...routingConfig,
         mode: "rag_mcp_adaptive",
         topK: cleanLimit,
+        coarseToFineSites: false,
       },
       userIntentText: query,
       connectorFilter: connectorId,
@@ -4179,7 +5140,13 @@ export function createMcpRegistry({
       connectors: enabled,
       query,
       role: cleanRole,
-      routingConfig: { ...routingConfig, mode: "rag_mcp_adaptive", topK: cleanLimit },
+      routingConfig: {
+        ...routingConfig,
+        mode: "rag_mcp_adaptive",
+        topK: cleanLimit,
+        coarseToFineSites: !connectorId,
+        coarseSiteLimit: coarseLimit,
+      },
       excludeTools,
       usedTools,
       queryVector: routingCtx.queryVector,
@@ -4192,8 +5159,11 @@ export function createMcpRegistry({
       scoringBackend: pack.routingTrace.scoringBackend,
       declarations: pack.declarations,
       toolLookup: pack.toolLookup,
-      activatedTools: pack.routingTrace.selectedTools,
+      stage1MatchedSites: stage1.matchedSites,
+      stage1SkippedSites: stage1.skippedSites,
+      activatedTools: trace.selectedTools,
       matchedResources: trace.matchedResources,
+      tokenBudget: trace.tokenBudget,
     };
   };
 
@@ -4208,6 +5178,7 @@ export function createMcpRegistry({
       transitionEdges: getTransitionEdges(role === "coordinator" ? "coordinator" : role === "worker" ? "worker" : ""),
       usedTools,
       poolStatus: getPoolStatus(),
+      scaleMcpSync: buildScaleMcpSyncLedger({ connectors: pub, syncMeta: scaleMcpSyncMeta }),
     });
   };
 
@@ -4224,6 +5195,7 @@ export function createMcpRegistry({
       transitionEdges: getTransitionEdges(role === "coordinator" ? "coordinator" : role === "worker" ? "worker" : ""),
       usedTools,
       poolStatus: getPoolStatus(),
+      scaleMcpSync: buildScaleMcpSyncLedger({ connectors: pub, syncMeta: scaleMcpSyncMeta }),
     });
   };
 
@@ -4310,6 +5282,11 @@ export function createMcpRegistry({
     rotateTwoWayWebhookSecret,
     ingestTwoWayWebhookEvent,
     resolveTwoWayElicitation,
+    getReversePrimitivesSummary,
+    subscribeReverseResource,
+    unsubscribeReverseResource,
+    handleReverseJsonRpc,
+    subscribeReverseEvents,
     getRoutingConfig,
     setRoutingConfig,
     getEcosystemReport,
@@ -4318,6 +5295,7 @@ export function createMcpRegistry({
     simulateRoutingAsync,
     getRoutingContextAsync,
     discoverToolsForRun,
+    syncScaleMcpRegistry,
     warmToolEmbeddings,
     recordToolTransition,
     getTransitionEdges,
@@ -4368,6 +5346,7 @@ export function createMcpRegistry({
     },
     close: () => {
       try { unsubscribeMcpSync?.(); } catch {}
+      reverseSseListeners.clear();
       for (const sid of Array.from(stdioPool.keys())) {
         closeStdioEntry(sid, "registry closed");
       }

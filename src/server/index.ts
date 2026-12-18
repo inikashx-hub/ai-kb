@@ -32,7 +32,7 @@ export function startServer() {
       limit: '28mb',
       verify: (req: any, _res, buf) => {
         const url = String(req?.originalUrl || req?.url || '');
-        if (url.includes('/events/ingest') || url.includes('/two-way/webhook')) {
+        if (url.includes('/events/ingest') || url.includes('/two-way/webhook') || url.includes('/reverse/rpc')) {
           req.rawBody = buf.toString('utf8');
         }
       },
