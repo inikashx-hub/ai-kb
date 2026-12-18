@@ -67,6 +67,7 @@ export {
   appendTurnPairToThread,
   applyBackgroundJobToThread,
   branchFromUserNode,
+  buildConversationMessagesFromNodes,
   buildSynthesisContext,
   buildSynthesisVerificationQuery,
   buildWorkerSteerDirective,

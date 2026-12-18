@@ -141,6 +141,8 @@
           <div id="homeApprovalsList"></div>
         </div>
 
+        <div class="home-proactive-nudge hidden" id="homeProactiveNudge" role="region" aria-label="Suggested next step"></div>
+
         <div class="home-brief-strip" id="homeBriefStrip" role="region" aria-label="Today's Brief">
           <div class="home-brief-summary-bar">
             <div class="home-brief-summary-main">
@@ -674,7 +676,7 @@
       <div class="tutor-mobile-tabs segmented" id="tutorMobileTabs" role="tablist" aria-label="Project workspace panes">
         <button type="button" class="seg-btn active" data-pane="chat" role="tab" aria-selected="true">Chat</button>
         <button type="button" class="seg-btn" data-pane="knowledge" role="tab" aria-selected="false">Overview &amp; Files</button>
-        <button type="button" class="seg-btn" data-pane="artifacts" role="tab" aria-selected="false" id="tutorMobileArtTab">Artifacts</button>
+        <button type="button" class="seg-btn" data-pane="artifacts" role="tab" aria-selected="false" id="tutorMobileArtTab">Artifacts / Code</button>
       </div>
 
       <div class="tutor-grid" id="tutorGrid" data-active-pane="chat">
@@ -828,6 +830,7 @@
               <button type="button" class="batch-btn" id="tutorSlashDispatchBtn" title="Open parallel worker launcher">/dispatch</button>
               <button type="button" class="batch-btn" id="tutorSlashSynthBtn" title="Synthesize worker outputs into Coordinator brief">/synthesize</button>
               <button type="button" class="batch-btn" id="tutorSlashWebBtn" title="Browse &amp; extract a public web page (/web url)">/web</button>
+              <button type="button" class="batch-btn" id="tutorSlashCodeBtn" title="Open Coding Worktree Workbench (/code task)">/code</button>
               <button type="button" class="batch-btn" id="tutorVoiceBtn" aria-pressed="false" title="Start hands-free live voice conversation with this thread tutor">Voice</button>
               <button type="button" class="batch-btn" id="tutorCopyPromptBtn" title="Copy Instructions + Memory + Retrieved Sources + Question">Copy Grounded Prompt</button>
             </div>
@@ -911,16 +914,43 @@
               <button type="button" class="batch-btn" id="codingOpenPrBtn">Review &amp; PR</button>
               <button type="button" class="rec-btn" id="codingCloseSessionBtn">Close</button>
             </div>
+            <div class="coding-notice hidden" id="codingNoticeBanner" role="status" aria-live="polite"></div>
             <div class="coding-subtab-row">
               <div class="segmented" role="tablist" aria-label="Coding workbench views">
-                <button type="button" class="seg-btn active" id="codingSubTabDiff" data-coding-tab="diff" role="tab" aria-selected="true">Diff</button>
+                <button type="button" class="seg-btn active" id="codingSubTabFiles" data-coding-tab="files" role="tab" aria-selected="true">Files</button>
+                <button type="button" class="seg-btn" id="codingSubTabDiff" data-coding-tab="diff" role="tab" aria-selected="false">Diff</button>
                 <button type="button" class="seg-btn" id="codingSubTabDiag" data-coding-tab="diagnostics" role="tab" aria-selected="false">Diagnostics</button>
                 <button type="button" class="seg-btn" id="codingSubTabTerm" data-coding-tab="terminal" role="tab" aria-selected="false">Terminal</button>
               </div>
               <span class="meta tabular" id="codingWsStatus">Worktree idle</span>
             </div>
 
-            <div class="coding-subpanel" id="codingDiffPanel">
+            <div class="coding-subpanel" id="codingFilesPanel">
+              <div class="coding-panel-toolbar">
+                <input type="text" id="codingGlobInput" class="coding-glob-input" placeholder="Filter files (*.ts) or grep pattern..." aria-label="Worktree glob or grep query" />
+                <div class="btns">
+                  <button type="button" class="batch-btn" id="codingFilesRefreshBtn">Glob</button>
+                  <button type="button" class="batch-btn" id="codingGrepBtn">Grep</button>
+                </div>
+              </div>
+              <div class="coding-files-layout">
+                <div class="coding-files-list" id="codingFilesList">
+                  <div class="meta">Create or select a coding worktree to browse files and search code.</div>
+                </div>
+                <div class="coding-file-viewer" id="codingFileViewerWrap">
+                  <div class="coding-file-viewer-head">
+                    <span class="coding-file-path tabular" id="codingFilePathLabel">No file selected</span>
+                    <div class="btns">
+                      <select id="codingRollbackSelect" class="hidden" aria-label="Select file revision for rollback"></select>
+                      <button type="button" class="batch-btn hidden" id="codingRollbackBtn">Rollback</button>
+                    </div>
+                  </div>
+                  <pre class="coding-file-pre tabular" id="codingFileContent">Click any file or grep match to inspect line-numbered source and FeAVL revision history.</pre>
+                </div>
+              </div>
+            </div>
+
+            <div class="coding-subpanel hidden" id="codingDiffPanel">
               <div class="coding-panel-toolbar">
                 <span class="meta tabular" id="codingDiffSummary">No worktree selected</span>
                 <button type="button" class="batch-btn" id="codingRefreshDiffBtn">Refresh Diff</button>
@@ -932,17 +962,23 @@
 
             <div class="coding-subpanel hidden" id="codingDiagPanel">
               <div class="coding-panel-toolbar">
-                <span class="meta tabular" id="codingDiagSummary">LSP &amp; syntax diagnostics ready</span>
+                <span class="meta tabular" id="codingDiagSummary">TypeScript &amp; syntax diagnostics ready</span>
                 <button type="button" class="batch-btn" id="codingRunDiagBtn">Run Checks</button>
               </div>
               <div class="coding-diag-body" id="codingDiagBody">
-                <div class="meta">Run Checks inspects modified source files with LSP JSON-RPC or native syntax verifiers.</div>
+                <div class="meta">Run Checks inspects modified TypeScript, JS, Python, and JSON files inside the worktree.</div>
               </div>
             </div>
 
             <div class="coding-subpanel hidden" id="codingTermPanel">
+              <div class="coding-term-quickbar">
+                <button type="button" class="batch-btn" data-coding-cmd="git status --short">git status</button>
+                <button type="button" class="batch-btn" data-coding-cmd="npm test">npm test</button>
+                <button type="button" class="batch-btn" data-coding-cmd="npx tsc --noEmit">tsc --noEmit</button>
+                <button type="button" class="batch-btn" id="codingTermClearBtn" style="margin-left:auto;">Clear</button>
+              </div>
               <form class="coding-term-form" id="codingTermForm">
-                <input type="text" id="codingCmdInput" placeholder="Command in worktree (e.g. git status, node --version, python3 -m unittest)" aria-label="Coding worktree command" />
+                <input type="text" id="codingCmdInput" placeholder="Command in worktree (e.g. git status, npm test, tsx script.ts)" aria-label="Coding worktree command" />
                 <button type="submit" class="primary-btn" id="codingRunCmdBtn">Run</button>
               </form>
               <pre class="coding-term-output tabular" id="codingTermOutput">Select or create a worktree session, then run allowlisted commands cleanly with shell: false.</pre>
@@ -1537,6 +1573,7 @@
 
     <section id="view-studio" class="hidden">
       <div class="stats-grid" id="studioStats"></div>
+      <div class="home-proactive-nudge studio-proactive-nudge hidden" id="studioProactiveNudge" role="region" aria-label="Suggested next step"></div>
 
       <div class="studio-subnav">
         <div class="segmented" role="tablist" aria-label="Studio modes">

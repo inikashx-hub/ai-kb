@@ -482,9 +482,9 @@ export declare function normalizeSearchArgs(rawArgs?: any): {
 export declare function normalizePassageArgs(rawArgs?: any, { allowLoopbackForTest }?: {
     allowLoopbackForTest?: boolean;
 }): {
-    args?: undefined;
     ok: false;
     error: string;
+    args?: undefined;
 } | {
     error?: undefined;
     ok: true;
@@ -497,9 +497,9 @@ export declare function normalizePassageArgs(rawArgs?: any, { allowLoopbackForTe
 export declare function normalizeVerifyArgs(rawArgs?: any, { allowLoopbackForTest }?: {
     allowLoopbackForTest?: boolean;
 }): {
-    args?: undefined;
     ok: false;
     error: string;
+    args?: undefined;
 } | {
     error?: undefined;
     ok: true;
@@ -517,9 +517,9 @@ export declare function normalizeWatchDeltaArgs(rawArgs?: any, { allowLoopbackFo
     allowLoopbackForTest?: boolean;
     nowMs?: number;
 }): {
-    args?: undefined;
     ok: false;
     error: string;
+    args?: undefined;
 } | {
     error?: undefined;
     ok: true;

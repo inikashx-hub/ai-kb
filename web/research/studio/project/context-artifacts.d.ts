@@ -136,8 +136,8 @@ export declare function resolveQuarantinedMemoryEntry({ existingMemory, existing
     memoryEntries: any[];
     resolvedEntry: any;
 } | {
-    error?: undefined;
     tampered?: undefined;
+    error?: undefined;
     ok: boolean;
     projectMemory: string;
     memoryEntries: any[];
@@ -189,7 +189,6 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
     ok: boolean;
     action: string;
     payload: {
-        args?: undefined;
         height: number;
         tag?: undefined;
         note?: undefined;
@@ -199,13 +198,13 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         line?: undefined;
         surfaceId?: undefined;
         actionName?: undefined;
+        args?: undefined;
     };
 } | {
     error?: undefined;
     ok: boolean;
     action: string;
     payload: {
-        args?: undefined;
         height?: undefined;
         tag: string;
         note?: undefined;
@@ -215,13 +214,13 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         line?: undefined;
         surfaceId?: undefined;
         actionName?: undefined;
+        args?: undefined;
     };
 } | {
     error?: undefined;
     ok: boolean;
     action: string;
     payload: {
-        args?: undefined;
         height?: undefined;
         tag?: undefined;
         note: string;
@@ -231,13 +230,13 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         line?: undefined;
         surfaceId?: undefined;
         actionName?: undefined;
+        args?: undefined;
     };
 } | {
     error?: undefined;
     ok: boolean;
     action: string;
     payload: {
-        args?: undefined;
         height?: undefined;
         tag?: undefined;
         note?: undefined;
@@ -247,13 +246,13 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         line?: undefined;
         surfaceId?: undefined;
         actionName?: undefined;
+        args?: undefined;
     };
 } | {
     error?: undefined;
     ok: boolean;
     action: string;
     payload: {
-        args?: undefined;
         height?: undefined;
         tag?: undefined;
         note?: undefined;
@@ -263,13 +262,13 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         line?: undefined;
         surfaceId?: undefined;
         actionName?: undefined;
+        args?: undefined;
     };
 } | {
     error?: undefined;
     ok: boolean;
     action: string;
     payload: {
-        args?: undefined;
         height?: undefined;
         tag?: undefined;
         note?: undefined;
@@ -279,6 +278,7 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         line: number;
         surfaceId?: undefined;
         actionName?: undefined;
+        args?: undefined;
     };
 } | {
     error?: undefined;

@@ -26,6 +26,10 @@ import {
   evaluateProactiveIntervention,
   evaluateProspectiveIntentions,
   recordInterventionFeedback,
+  resolveCurrentFocusState,
+  computeAdaptiveNudgeDelayMs,
+  detectWorkflowBoundaryTransition,
+  buildLocalStudyStateSnapshot,
   parseArtifacts,
   sanitizeCheckpointTokens,
   validateAndAuthorizeToolApprovalCore,
@@ -2523,6 +2527,114 @@ test('ProCut (arXiv:2508.02053): offline LOO/Shapley attribution, safety-invaria
   assert.ok(prunedConn.standingRuleNote.includes('HITL-gated'));
   assert.equal(verifyProCutManifestIntegrity(suite).ok, true);
 });
+
+test('Workflow-boundary gating & adaptive dwell delay (arXiv:2601.10253 & arXiv:2511.18842)', () => {
+  // resolveCurrentFocusState respects quizSummaryOpen and chatStreaming
+  assert.equal(
+    resolveCurrentFocusState({ activeMode: 'studio', studioSubMode: 'quiz', quizSummaryOpen: false }),
+    'active_quiz'
+  );
+  assert.equal(
+    resolveCurrentFocusState({ activeMode: 'studio', studioSubMode: 'quiz', quizSummaryOpen: true }),
+    'idle'
+  );
+  assert.equal(resolveCurrentFocusState({ activeMode: 'home', chatStreaming: true }), 'chat_streaming');
+
+  // Adaptive delay stays bounded and scales with acceptance vs dismissal feedback
+  const fastProactive = computeAdaptiveNudgeDelayMs({
+    posture: 'proactive',
+    acceptedCount: 6,
+    dismissedCount: 0,
+    consecutiveDismissals: 0,
+    interruptionSensitivity: 0.7,
+  });
+  const slowDismissed = computeAdaptiveNudgeDelayMs({
+    posture: 'conservative',
+    acceptedCount: 0,
+    dismissedCount: 5,
+    consecutiveDismissals: 3,
+    interruptionSensitivity: 1.8,
+  });
+  assert.ok(fastProactive >= 450 && fastProactive < 900, `Expected fast proactive delay <900ms, got ${fastProactive}`);
+  assert.ok(slowDismissed > fastProactive * 2 && slowDismissed <= 5500, `Expected slower bounded delay, got ${slowDismissed}`);
+
+  // Mid-task transitions are suppressed
+  const midCalc = detectWorkflowBoundaryTransition({
+    prevFocusState: 'active_calc',
+    nextFocusState: 'active_calc',
+    eventKind: 'calc_summary',
+  });
+  assert.equal(midCalc.isBoundary, false);
+  assert.equal(midCalc.suppressReason, 'mid_task_active_calc');
+
+  // DND suppresses all boundary triggers
+  const dndSuppressed = detectWorkflowBoundaryTransition({
+    prevFocusState: 'active_quiz',
+    nextFocusState: 'idle',
+    calibration: { dndEnabled: true },
+  });
+  assert.equal(dndSuppressed.isBoundary, false);
+  assert.equal(dndSuppressed.suppressReason, 'dnd_active');
+
+  // Completing an active phase into idle emits a valid boundary
+  const calcDone = detectWorkflowBoundaryTransition({
+    prevFocusState: 'active_calc',
+    nextFocusState: 'idle',
+  });
+  assert.equal(calcDone.isBoundary, true);
+  assert.equal(calcDone.boundaryKind, 'calc_summary');
+
+  const chatDone = detectWorkflowBoundaryTransition({
+    prevFocusState: 'chat_streaming',
+    nextFocusState: 'idle',
+    eventKind: 'chat_turn_complete',
+  });
+  assert.equal(chatDone.isBoundary, true);
+  assert.equal(chatDone.boundaryKind, 'chat_turn_complete');
+
+  // Local studyState snapshot extracts quiz misses, slow solves, calc dips, and due cards
+  const snap = buildLocalStudyStateSnapshot({
+    quizItems: [
+      { id: 'q1', subject: 'quant', title: 'Ratio & DI', correctKey: 'B' },
+      { id: 'q2', subject: 'quant', title: 'Percentages', correctKey: 'A' },
+    ],
+    quizState: {
+      answers: { q1: 'C', q2: 'A' },
+      checked: { q1: true, q2: true },
+      timings: { q1: 18, q2: 60 },
+    },
+    calcStore: {
+      recentSessions: [{ presetId: 'flash-anzan', mode: 'flash', accuracyPct: 55 }],
+    },
+    dueCards: 12,
+  });
+  assert.equal(snap.mistakes.length, 3);
+  assert.equal(snap.mocks.length, 1);
+  assert.equal(snap.dueCards, 12);
+
+  const localEval = evaluateProspectiveIntentions({
+    intentions: [
+      {
+        id: 'int-mock-dip-audit',
+        title: 'Mock Accuracy & Cutoff Gap Alert',
+        triggerType: 'mock_dip',
+        subject: 'Mocks',
+        topicPattern: 'prelims|mains|mock|sectional',
+        threshold: 65,
+        cooldownHours: 24,
+        suggestedAction: 'open_drill',
+        actionPrompt: 'Audit the lowest-accuracy section from my recent mocks.',
+        enabled: true,
+      },
+    ],
+    studyState: snap,
+  });
+  assert.ok(localEval.topIntervene, 'Expected local calc dip / due cards to trigger a boundary intervention');
+  assert.equal(localEval.topIntervene.posdp.decision, 'INTERVENE_NOW');
+  assert.ok(localEval.topIntervene.candidate.evidenceSummary);
+  assert.equal(localEval.topIntervene.candidate.suggestedAction, 'open_drill');
+});
+
 
 
 

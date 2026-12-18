@@ -249,6 +249,84 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
     return res.status(out.ok ? 200 : 400).json(out);
   });
 
+  app.get('/api/coding/sessions/:id/files', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.listFiles({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      dirPath: String(req.query.dirPath || ''),
+      pattern: String(req.query.pattern || '**/*'),
+      maxResults: Number(req.query.maxResults) || 150,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/sessions/:id/file', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.readFile({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      path: String(req.query.path || ''),
+      startLine: Number(req.query.startLine) || 1,
+      endLine: req.query.endLine ? Number(req.query.endLine) : Infinity,
+    });
+    return res.status(out.ok ? 200 : (out.status || 404)).json(out);
+  });
+
+  app.get('/api/coding/sessions/:id/grep', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.grepFiles({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      pattern: String(req.query.pattern || ''),
+      glob: String(req.query.glob || '**/*'),
+      caseInsensitive: req.query.caseInsensitive === '1' || req.query.caseInsensitive === 'true',
+      contextLines: Number(req.query.contextLines) || 0,
+      maxResults: Number(req.query.maxResults) || 60,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/sessions/:id/write', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.writeFile({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      path: req.body?.path || '',
+      content: req.body?.content ?? '',
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/sessions/:id/edit', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.editFile({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      path: req.body?.path || '',
+      oldText: req.body?.oldText ?? '',
+      newText: req.body?.newText ?? '',
+      replaceAll: Boolean(req.body?.replaceAll),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/sessions/:id/apply-patch', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.applyPatch({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      patch: req.body?.patch ?? '',
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
   app.post('/api/coding/sessions/:id/exec', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });

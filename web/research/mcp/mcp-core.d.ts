@@ -138,6 +138,38 @@ export declare function auditMcpConnectorSecurity(connector?: any, allConnectors
         pinnedTools: any;
     };
 };
+export declare function buildConciseSchemaConstraintHint(toolOrDecl?: any, { rawName, accessLevel, compact, }?: {
+    rawName?: string;
+    accessLevel?: string;
+    compact?: boolean;
+}): string;
+export declare function prependConciseSchemaConstraintHint(declOrTool: any, { rawName, accessLevel, compact, maxDescriptionLen, }?: {
+    rawName?: string;
+    accessLevel?: string;
+    compact?: boolean;
+    maxDescriptionLen?: number;
+}): any;
+export declare function prependSchemaHintsToDeclarations(declarations?: any[], opts?: {
+    compact?: boolean;
+    maxDescriptionLen?: number;
+}): any[];
+export declare function computeMcpToolLexicalFloor(query?: string, candidate?: {
+    rawName?: string;
+    qualifiedName?: string;
+    serverId?: string;
+    connectorName?: string;
+}, precomputedQuery?: {
+    qTrim?: string;
+    qSpaced?: string;
+    qTokSet?: Set<string>;
+    qTokenCount?: number;
+}): {
+    exactMatch: boolean;
+    exactMatchTier: "exact_id" | "exact_phrase" | "all_name_tokens" | "lexical_floor" | "none";
+    lexicalFloorApplied: boolean;
+    lexicalFloorScore: number;
+    matchedNameTokens: number;
+};
 export declare function tokenizeSemanticTerms(text?: string, { includeSynonyms, includeNgrams }?: {
     includeSynonyms?: boolean;
     includeNgrams?: boolean;

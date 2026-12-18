@@ -146,6 +146,7 @@ export function buildTutorSystemPromptLayoutCore({
   securityPolicyParts = [],
   trustedPolicyParts = [],
   untrustedDynamicSections = [],
+  codingSessionContext = '',
   maxTotalChars = 60_000,
   untrustedDynamicMaxChars = 12_000,
 }: any = {}) {
@@ -258,6 +259,10 @@ export function buildTutorSystemPromptLayoutCore({
   const cleanKg = String(knowledgeGraphContext || '').trim().slice(0, 3200);
   if (cleanKg) {
     dynamicSections.push({ heading: 'Unified Cross-Session Knowledge Graph', body: cleanKg });
+  }
+  const cleanCodingCtx = String(codingSessionContext || '').trim().slice(0, 1600);
+  if (cleanCodingCtx) {
+    dynamicSections.push({ heading: 'Active Isolated Coding Worktree Session', body: cleanCodingCtx });
   }
   if (Array.isArray(conflicts) && conflicts.length) {
     dynamicSections.push({

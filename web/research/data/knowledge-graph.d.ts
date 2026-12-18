@@ -196,8 +196,8 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         outgoingLinks?: undefined;
         incomingLinks?: undefined;
     } | {
-        error?: undefined;
         quarantined?: undefined;
+        error?: undefined;
         ok: boolean;
         episode: {
             id: any;
@@ -346,13 +346,11 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         endorsedBy?: string;
         endorsementId?: string;
     }) => {
-        tampered?: undefined;
-        episodeId?: undefined;
-        snapshotSeq?: undefined;
-        episode?: undefined;
         ok: boolean;
         error: string;
+        tampered?: undefined;
         action?: undefined;
+        episodeId?: undefined;
         taintStatus?: undefined;
         summary?: undefined;
         sourceKind?: undefined;
@@ -361,14 +359,15 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         endorsed?: undefined;
         endorsedBy?: undefined;
         endorsedAt?: undefined;
-    } | {
-        tampered?: undefined;
-        error?: undefined;
+        snapshotSeq?: undefined;
         episode?: undefined;
+    } | {
         ok: boolean;
         action: string;
         episodeId: string;
         snapshotSeq: number;
+        tampered?: undefined;
+        error?: undefined;
         taintStatus?: undefined;
         summary?: undefined;
         sourceKind?: undefined;
@@ -377,14 +376,13 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         endorsed?: undefined;
         endorsedBy?: undefined;
         endorsedAt?: undefined;
-    } | {
-        episodeId?: undefined;
-        snapshotSeq?: undefined;
         episode?: undefined;
+    } | {
         ok: boolean;
         tampered: boolean;
         error: string;
         action?: undefined;
+        episodeId?: undefined;
         taintStatus?: undefined;
         summary?: undefined;
         sourceKind?: undefined;
@@ -393,6 +391,8 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         endorsed?: undefined;
         endorsedBy?: undefined;
         endorsedAt?: undefined;
+        snapshotSeq?: undefined;
+        episode?: undefined;
     } | {
         tampered?: undefined;
         error?: undefined;

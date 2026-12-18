@@ -181,12 +181,14 @@ export function normalizeAuditDecisionEntry(raw = {}) {
         createdAtMs,
     };
 }
-export function resolveCurrentFocusState({ activeMode = '', studioSubMode = '', calcPhase = 'idle', quizActive = false, voiceActive = false, dndEnabled = false, } = {}) {
+export function resolveCurrentFocusState({ activeMode = '', studioSubMode = '', calcPhase = 'idle', quizActive = false, quizSummaryOpen = false, voiceActive = false, chatStreaming = false, dndEnabled = false, } = {}) {
     if (dndEnabled)
         return 'dnd';
     if (voiceActive)
         return 'active_voice';
-    if (quizActive || (activeMode === 'studio' && studioSubMode === 'quiz'))
+    if (chatStreaming)
+        return 'chat_streaming';
+    if (quizActive || (activeMode === 'studio' && studioSubMode === 'quiz' && !quizSummaryOpen))
         return 'active_quiz';
     if ((activeMode === 'calc' || (activeMode === 'studio' && studioSubMode === 'calc')) &&
         calcPhase &&
@@ -256,14 +258,16 @@ export function evaluateProactiveIntervention({ candidate = {}, focusState = 'id
         ? 1.15
         : cleanFocus === 'active_voice'
             ? 0.95
-            : cleanFocus === 'active_quiz'
-                ? 0.85
-                : cleanFocus === 'active_calc'
-                    ? 0.8
-                    : 0.18;
+            : cleanFocus === 'chat_streaming'
+                ? 0.9
+                : cleanFocus === 'active_quiz'
+                    ? 0.85
+                    : cleanFocus === 'active_calc'
+                        ? 0.8
+                        : 0.18;
     const postureMult = cal.posture === 'conservative' ? 1.35 : cal.posture === 'proactive' ? 0.72 : 1.0;
     const interruptionCost = Number((focusBaseCost * cal.interruptionSensitivity * postureMult).toFixed(3));
-    const optionValueOfWaiting = Number((['dnd', 'active_voice', 'active_quiz', 'active_calc'].includes(cleanFocus) ? 0.38 : 0.05).toFixed(3));
+    const optionValueOfWaiting = Number((['dnd', 'active_voice', 'active_quiz', 'active_calc', 'chat_streaming'].includes(cleanFocus) ? 0.38 : 0.05).toFixed(3));
     const netValue = Number((expectedUtility - interruptionCost - optionValueOfWaiting).toFixed(3));
     if (duplicateHit) {
         return {
@@ -290,7 +294,7 @@ export function evaluateProactiveIntervention({ candidate = {}, focusState = 'id
                 : 'Deep Focus / DND active: abstained due to high interruption cost.',
         };
     }
-    if (['active_quiz', 'active_calc', 'active_voice'].includes(cleanFocus)) {
+    if (['active_quiz', 'active_calc', 'active_voice', 'chat_streaming'].includes(cleanFocus)) {
         const canQueue = cand.deliverableToOutbox === true && expectedUtility >= 0.5;
         return {
             decision: canQueue ? 'QUEUE_OUTBOX_SILENT' : 'DEFER_WAIT',
@@ -1306,6 +1310,9 @@ export function evaluateProspectiveIntentions({ intentions = [], studyState = {}
             confidence: 0.88,
             cooldownHours: intention.cooldownHours,
             deliverableToOutbox: true,
+            suggestedAction: intention.suggestedAction,
+            actionPrompt: intention.actionPrompt,
+            evidenceSummary: cueMatch.evidenceSummary,
             contentHash,
         };
         const posdp = evaluateProactiveIntervention({
@@ -1424,6 +1431,174 @@ export function summarizeTelemetryForAeroSketch({ telemetry = {}, quotaSummary =
         selectivityInv: 0,
         topic: topicLabel,
         source: 'proactive_telemetry',
+    };
+}
+/**
+ * Feedback-Driven Adaptive Timing with Lightweight State Bounds (arXiv:2511.18842):
+ * Computes a bounded dwell delay (ms) before surfacing a boundary nudge using
+ * recent acceptance/dismissal feedback, consecutive dismissals, and posture.
+ */
+export function computeAdaptiveNudgeDelayMs(calibration = {}, { minMs = 450, baseMs = 950, maxMs = 5500 } = {}) {
+    const cal = normalizeProactivityCalibration(calibration);
+    const lo = Math.max(200, Number(minMs) || 450);
+    const hi = Math.max(lo, Number(maxMs) || 5500);
+    const base = Math.max(lo, Math.min(hi, Number(baseMs) || 950));
+    const totalFeedback = cal.acceptedCount + cal.deferredCount + cal.dismissedCount;
+    const smoothedAcceptance = (cal.acceptedCount + 1.5) / (totalFeedback + 3);
+    // Logistic-style bounded adjustment around neutral 0.5 acceptance
+    const feedbackLogit = Math.log(smoothedAcceptance / Math.max(0.01, 1 - smoothedAcceptance));
+    const acceptanceScale = Math.max(0.55, Math.min(1.65, 1 - feedbackLogit * 0.28));
+    const postureMult = cal.posture === 'proactive' ? 0.65 : cal.posture === 'conservative' ? 1.45 : 1.0;
+    const dismissalPenalty = Math.min(2.2, 1 + cal.consecutiveDismissals * 0.32);
+    const rawDelay = base * acceptanceScale * cal.interruptionSensitivity * postureMult * dismissalPenalty;
+    return Math.round(Math.max(lo, Math.min(hi, rawDelay)));
+}
+const ACTIVE_FOCUS_STATES = new Set(['active_quiz', 'active_calc', 'active_voice', 'chat_streaming']);
+const BOUNDARY_EVENT_KINDS = new Set([
+    'chat_turn_complete',
+    'quiz_summary',
+    'quiz_completed',
+    'calc_summary',
+    'flashcards_cleared',
+    'voice_completed',
+    'mode_return_home',
+]);
+/**
+ * Workflow-Boundary Gating (arXiv:2601.10253):
+ * Suppresses mid-task interruptions and only emits boundary triggers when transitioning
+ * out of an active focus state or landing on an explicit completion boundary.
+ */
+export function detectWorkflowBoundaryTransition({ prevFocusState = 'idle', nextFocusState = 'idle', eventKind = '', calibration = {}, } = {}) {
+    const cal = normalizeProactivityCalibration(calibration);
+    const prev = String(prevFocusState || 'idle').trim() || 'idle';
+    const next = cal.dndEnabled ? 'dnd' : (String(nextFocusState || 'idle').trim() || 'idle');
+    const kind = String(eventKind || '').trim().toLowerCase();
+    const dwellDelayMs = computeAdaptiveNudgeDelayMs(cal);
+    if (cal.dndEnabled || next === 'dnd') {
+        return {
+            isBoundary: false,
+            boundaryKind: '',
+            suppressReason: 'dnd_active',
+            dwellDelayMs,
+        };
+    }
+    if (ACTIVE_FOCUS_STATES.has(next)) {
+        return {
+            isBoundary: false,
+            boundaryKind: '',
+            suppressReason: `mid_task_${next}`,
+            dwellDelayMs,
+        };
+    }
+    if (ACTIVE_FOCUS_STATES.has(prev) && next === 'idle') {
+        const resolvedKind = kind ||
+            (prev === 'active_quiz'
+                ? 'quiz_completed'
+                : prev === 'active_calc'
+                    ? 'calc_summary'
+                    : prev === 'active_voice'
+                        ? 'voice_completed'
+                        : 'chat_turn_complete');
+        return {
+            isBoundary: true,
+            boundaryKind: resolvedKind,
+            suppressReason: '',
+            dwellDelayMs,
+        };
+    }
+    if (BOUNDARY_EVENT_KINDS.has(kind)) {
+        return {
+            isBoundary: true,
+            boundaryKind: kind,
+            suppressReason: '',
+            dwellDelayMs,
+        };
+    }
+    return {
+        isBoundary: false,
+        boundaryKind: '',
+        suppressReason: 'no_boundary_transition',
+        dwellDelayMs,
+    };
+}
+/**
+ * Build a normalized local studyState snapshot from client Studio/Quiz/Calc/SM-2 state
+ * so workflow-boundary proactivity works offline without extra server round-trips.
+ */
+export function buildLocalStudyStateSnapshot({ quizItems = [], quizState = {}, calcStore = {}, dueCards = 0, recentPracticedTopics = {}, ingestedEvents = [], domainPack = null, nowMs = Date.now(), } = {}) {
+    const items = Array.isArray(quizItems) ? quizItems : [];
+    const answers = quizState?.answers && typeof quizState.answers === 'object' ? quizState.answers : {};
+    const checked = quizState?.checked && typeof quizState.checked === 'object' ? quizState.checked : {};
+    const timings = quizState?.timings && typeof quizState.timings === 'object' ? quizState.timings : {};
+    const mistakes = [];
+    for (const it of items) {
+        if (!it?.id || !checked[it.id])
+            continue;
+        const ans = answers[it.id];
+        const isWrong = it.correctKey ? ans !== it.correctKey : ans === 'SELF_MISS';
+        const isSlow = Number(timings[it.id] || 0) > 45;
+        if (isWrong || isSlow) {
+            mistakes.push({
+                subject: String(it.subject || 'General').slice(0, 60),
+                topic: String(it.title || it.topic || it.label || 'Brief Item').slice(0, 80),
+                tag: isWrong ? 'quiz_miss' : 'slow_solve',
+                note: isWrong ? 'Missed in timed brief' : `Slow (${timings[it.id]}s)`,
+            });
+        }
+    }
+    const recentCalc = Array.isArray(calcStore?.recentSessions) ? calcStore.recentSessions : [];
+    const mocks = [];
+    const calcHistory = [];
+    for (const ses of recentCalc.slice(0, 8)) {
+        const acc = Number(ses?.accuracyPct ?? 100);
+        const presetLabel = String(ses?.presetId || 'Speed Arithmetic').slice(0, 60);
+        calcHistory.push({
+            mode: String(ses?.mode || 'Calc').slice(0, 40),
+            topic: presetLabel,
+            accuracyPct: acc,
+        });
+        if (Number.isFinite(acc) && acc < 75) {
+            mocks.push({
+                title: `Quant Sectional Mock (${presetLabel})`,
+                section: 'Quant',
+                subject: 'Quant',
+                weakest_area: 'Speed Arithmetic',
+                accuracyPct: acc,
+            });
+            mistakes.push({
+                subject: 'Quant',
+                topic: `Quant Speed Arithmetic (${presetLabel})`,
+                tag: 'calc_accuracy_dip',
+                note: `Rapid Calc accuracy ${Math.round(acc)}%`,
+            });
+        }
+    }
+    let nextMilestoneDays = 0;
+    let milestoneLabel = '';
+    const milestones = Array.isArray(domainPack?.milestones) ? domainPack.milestones : [];
+    for (const m of milestones) {
+        const ms = Date.parse(m?.targetDateIso || '');
+        if (Number.isFinite(ms) && ms > nowMs) {
+            const days = Math.ceil((ms - nowMs) / 86_400_000);
+            if (!nextMilestoneDays || days < nextMilestoneDays) {
+                nextMilestoneDays = days;
+                milestoneLabel = String(m?.label || m?.shortLabel || '').slice(0, 80);
+            }
+        }
+    }
+    return {
+        mistakes,
+        mocks,
+        calcHistory,
+        dueCards: Math.max(0, Number(dueCards) || 0),
+        pendingReviews: Math.max(0, Number(dueCards) || 0),
+        nextMilestoneDays,
+        prelimsDays: nextMilestoneDays,
+        milestoneLabel,
+        historySignals: {
+            recentPracticedTopics: recentPracticedTopics && typeof recentPracticedTopics === 'object' ? recentPracticedTopics : {},
+        },
+        ingestedEvents: Array.isArray(ingestedEvents) ? ingestedEvents : [],
     };
 }
 //# sourceMappingURL=proactivity.js.map

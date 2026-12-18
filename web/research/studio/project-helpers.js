@@ -353,6 +353,7 @@ export function buildToolInstructionsSection(role = 'worker', opts = {}) {
         '- REMem Episodic Timeline Traversal: When asked how a weak area, mistake pattern, or topic evolved over time, across mock dates, how long an issue persisted, or what drills/actions remediated it, call `query_episodic_timeline` for multi-hop temporal-causal graph traversal instead of relying on single-shot similarity.',
         '- Proactive Timing & Strategic Inaction: In background routines or check-ins, if there are no new tracked issues, no overdue reviews, and no fresh actionable updates beyond what was already handled, start your reply with `ABSTAIN:` followed by a 1-line reason so the user is not interrupted unnecessarily.',
         `- Learn-to-Ask Uncertainty Calibration: Only emit \`<kb-wait ...>\` when ambiguity materially changes a high-cost deliverable or requires private user preference (for example: ${clarificationHint}). For reversible lookups or minor defaults, state your assumption briefly and proceed cleanly.`,
+        '- Concise Schema Compliance: Active tool declarations lead with a single-line `Constraints:` + `Example:` contract upfront—supply valid typed required arguments on your first call instead of multi-turn warm-up retries.',
         '- Keep tool reasoning direct and concise during time-sensitive checks so answers arrive while context is fresh.',
     ];
     if (role === 'coordinator') {

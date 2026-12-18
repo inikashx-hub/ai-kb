@@ -1,6 +1,15 @@
-import { appState, getActiveDomainPack, safeGet, safeSet } from "../core/state.js";
+import {
+  PROJECT_QUIZ_FLASHCARDS_KEY,
+  appState,
+  flashcardDeck,
+  getActiveDomainPack,
+  loadSm2Progress,
+  safeGet,
+  safeSet,
+  todayIso,
+} from "../core/state.js";
 import { domEl } from "../core/helpers.js";
-import { escapeHtml } from "../../lib/studio-core.mjs";
+import { computeDeckStats, escapeHtml } from "../../lib/studio-core.mjs";
 import {
   HARD_BLOCK_CATEGORIES,
   getPackStandingRulePresets,
@@ -9,10 +18,15 @@ import {
   summarizeStandingRulesMetrics,
 } from "../../lib/standing-rules-core.mjs";
 import {
+  buildLocalStudyStateSnapshot,
+  detectWorkflowBoundaryTransition,
+  evaluateProspectiveIntentions,
   getPackProspectiveIntentions,
   normalizeAuditDecisionEntry,
   normalizeProactivityCalibration,
   normalizeProspectiveIntention,
+  recordInterventionFeedback,
+  resolveCurrentFocusState,
 } from "../../lib/proactivity-core.mjs";
 import { switchMode } from "./navigation.js";
 import { renderTasksRoutinesList } from "./make-studio.js";
@@ -38,6 +52,7 @@ const TOPIC_PRACTICED_KEY = "ai_kb_topic_practiced_v1";
 
 export const tutorRoutineRunsCache = new Map<string, any[]>();
 let telemetrySyncTimer: any = null;
+let boundaryCheckTimer: any = null;
 
 export function formatSpecialistRoleLabel(role: string, fallback = "Coordinator"): string {
   const clean = String(role || "").trim().toLowerCase();
@@ -248,7 +263,7 @@ export function renderProactivePolicySection(): void {
   const listEl = domEl("tasksProactiveIntentionsList");
   const auditEl = domEl("tasksProactiveAuditList");
   if (sumEl) {
-    sumEl.textContent = `Posture: ${cal.posture || "balanced"} · Trust: ${Math.round((cal.trustScore ?? 0.78) * 100)}% · Intentions: ${intentions.length}`;
+    sumEl.textContent = `Posture: ${cal.posture || "balanced"} · Trust: ${Math.round((cal.trustScore ?? 0.78) * 100)}% · Accepted: ${cal.acceptedCount || 0} · Dismissed: ${cal.dismissedCount || 0} · Intentions: ${intentions.length}`;
   }
   if (listEl) {
     listEl.innerHTML = intentions.length
@@ -273,7 +288,10 @@ export function renderProactivePolicySection(): void {
     auditEl.innerHTML = audits.length
       ? audits
           .slice(0, 8)
-          .map((a: any) => `<div class="card"><div class="meta">${escapeHtml(a.decision || "abstain")} · ${escapeHtml(a.reason || "")}</div></div>`)
+          .map((a: any) => {
+            const msg = a.rationale || a.reason || a.staleReason || "";
+            return `<div class="card"><div class="meta"><strong>${escapeHtml(a.decision || "ABSTAIN")}</strong> · ${escapeHtml(a.title || "Evaluation")}${msg ? ` — ${escapeHtml(msg)}` : ""}</div></div>`;
+          })
           .join("")
       : `<div class="meta">No POSDP interventions logged yet.</div>`;
   }
@@ -467,6 +485,271 @@ function bindFeedApprovalList(container: HTMLElement | null): void {
   });
 }
 
+function loadRecentPracticedTopicsMap(): Record<string, number> {
+  try {
+    const raw = JSON.parse(safeGet(TOPIC_PRACTICED_KEY, "{}"));
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function getCombinedDueCardCount(): number {
+  try {
+    const extraRaw = JSON.parse(safeGet(PROJECT_QUIZ_FLASHCARDS_KEY, "[]"));
+    const extra = Array.isArray(extraRaw) ? extraRaw : [];
+    const seen = new Set<string>();
+    const combined: any[] = [];
+    for (const c of [...extra, ...(Array.isArray(flashcardDeck) ? flashcardDeck : [])]) {
+      if (!c?.id || seen.has(c.id)) continue;
+      seen.add(c.id);
+      combined.push(c);
+    }
+    return computeDeckStats(combined, loadSm2Progress(), todayIso()).due || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function getClientFocusState(overrides: Record<string, any> = {}): string {
+  const cal = loadLocalProactiveCalibration();
+  const threads = loadProjectThreads();
+  const chatStreaming = getRunningThreadIdSet(threads).size > 0;
+  return resolveCurrentFocusState({
+    activeMode: appState.activeMode || "home",
+    studioSubMode: appState.studioSubMode || "",
+    calcPhase: appState.calcSession?.phase || "idle",
+    quizSummaryOpen: Boolean(appState.quizShowSummary),
+    voiceActive: Boolean(appState.tutorVoiceActive),
+    chatStreaming,
+    dndEnabled: Boolean(cal?.dndEnabled),
+    ...overrides,
+  });
+}
+
+async function syncProactiveFeedbackToEdge(outcome: string, auditEntry?: any): Promise<void> {
+  if (!appState.edgeWorkspaceUnlocked) return;
+  try {
+    const endpoints = getUnifiedEdgeEndpoints();
+    await edgeRelayAwareFetch(`${endpoints.origin}/api/edge/proactive/feedback`, {
+      method: "POST",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        outcome,
+        ...(auditEntry ? { auditEntry } : {}),
+      }),
+    });
+  } catch {}
+}
+
+export function clearActiveProactiveNudge({ cancelTimer = true }: { cancelTimer?: boolean } = {}): void {
+  if (cancelTimer && boundaryCheckTimer) {
+    clearTimeout(boundaryCheckTimer);
+    boundaryCheckTimer = null;
+  }
+  appState.activeProactiveNudge = null;
+  renderBoundaryProactiveNudge();
+}
+
+function handleBoundaryNudgeFeedback(outcome: "accepted" | "deferred" | "dismissed"): void {
+  const nudge = appState.activeProactiveNudge;
+  const cal = loadLocalProactiveCalibration();
+  const nextCal = recordInterventionFeedback(cal, outcome, Date.now());
+  saveLocalProactiveCalibration(nextCal);
+
+  const cand = nudge?.candidate || {};
+  const auditEntry = normalizeAuditDecisionEntry({
+    candidateId: cand.id || nudge?.intention?.id || "",
+    title: cand.title || nudge?.intention?.title || "Boundary Suggestion",
+    source: "boundary_feedback",
+    focusState: getClientFocusState(),
+    decision: outcome === "accepted" ? "INTERVENE_NOW" : "ABSTAIN",
+    netValue: nudge?.posdp?.netValue ?? 0,
+    expectedUtility: nudge?.posdp?.expectedUtility ?? 0,
+    interruptionCost: nudge?.posdp?.interruptionCost ?? 0,
+    optionValueOfWaiting: nudge?.posdp?.optionValueOfWaiting ?? 0,
+    staleReason: outcome === "accepted" ? "" : `user_${outcome}`,
+    rationale: `User ${outcome} boundary suggestion (${nudge?.boundaryKind || "boundary"}).`,
+    contentHash: cand.contentHash || "",
+  });
+  saveLocalProactiveAudit(auditEntry);
+  void syncProactiveFeedbackToEdge(outcome, auditEntry);
+
+  appState.activeProactiveNudge = null;
+  renderBoundaryProactiveNudge();
+  renderProactivePolicySection();
+
+  if (outcome === "accepted" && nudge) {
+    const subj = String(nudge?.intention?.subject || "").trim().toLowerCase();
+    if (subj) markTopicPracticedNow(subj);
+    const actionType = cand.suggestedAction || nudge?.intention?.suggestedAction;
+    if (actionType === "open_studio") {
+      if (appState.fcTypeFilter && cand.id === "int-quant-di-recurrence") {
+        appState.fcTypeFilter = "all";
+      }
+      switchMode("studio", "flashcards");
+      return;
+    }
+    const prompt = String(cand.actionPrompt || nudge?.intention?.actionPrompt || "").trim();
+    if (prompt && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("ai-kb-run-proactive-prompt", {
+          detail: {
+            prompt,
+            title: cand.title || nudge?.intention?.title || "Proactive Remediation",
+            subject: nudge?.intention?.subject || "",
+          },
+        })
+      );
+    }
+  }
+}
+
+function buildNudgeCardHtml(nudge: any): string {
+  const cand = nudge?.candidate || {};
+  const intention = nudge?.intention || {};
+  const actionType = cand.suggestedAction || intention.suggestedAction;
+  const ctaLabel = actionType === "open_studio" ? "Open Flashcards" : "Start Remediation";
+  const title = cand.title || intention.title || "Suggested Next Step";
+  const evidence = cand.evidenceSummary || nudge?.cueMatch?.evidenceSummary || nudge?.posdp?.rationale || "";
+  const subject = intention.subject || "Study";
+  return `
+    <div class="proactive-nudge-main">
+      <div class="proactive-nudge-head">
+        <span class="meta-tag accent">Next Step</span>
+        <strong>${escapeHtml(title)}</strong>
+        <span class="meta-tag">${escapeHtml(subject)}</span>
+      </div>
+      <div class="proactive-nudge-evidence">${escapeHtml(evidence)}</div>
+    </div>
+    <div class="btns">
+      <button type="button" class="primary-btn" data-nudge-action="accepted">${escapeHtml(ctaLabel)}</button>
+      <button type="button" class="batch-btn" data-nudge-action="deferred">Later</button>
+      <button type="button" class="rec-btn" data-nudge-action="dismissed" aria-label="Dismiss suggested next step">Dismiss</button>
+    </div>
+  `;
+}
+
+export function renderBoundaryProactiveNudge(): void {
+  const homeEl = domEl("homeProactiveNudge");
+  const studioEl = domEl("studioProactiveNudge");
+  const nudge = appState.activeProactiveNudge || null;
+  const focus = getClientFocusState();
+  const canSurface = Boolean(nudge) && focus === "idle";
+
+  const showOnHome = canSurface && appState.activeMode === "home";
+  const showOnStudio = canSurface && appState.activeMode === "studio";
+
+  const bindTargets: Array<[HTMLElement | null, boolean]> = [
+    [homeEl, showOnHome],
+    [studioEl, showOnStudio],
+  ];
+  for (const [el, visible] of bindTargets) {
+    if (!el) continue;
+    el.classList.toggle("hidden", !visible);
+    if (!visible) {
+      el.innerHTML = "";
+      continue;
+    }
+    el.innerHTML = buildNudgeCardHtml(nudge);
+    el.querySelectorAll("button[data-nudge-action]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        const act = btn.dataset.nudgeAction as "accepted" | "deferred" | "dismissed";
+        if (act) handleBoundaryNudgeFeedback(act);
+      });
+    });
+  }
+}
+
+export function evaluateAndSurfaceBoundaryNudge(boundaryKind = "boundary"): any {
+  const focusState = getClientFocusState();
+  if (focusState !== "idle") return null;
+
+  const cal = loadLocalProactiveCalibration();
+  if (cal.dndEnabled) return null;
+
+  const studyState = buildLocalStudyStateSnapshot({
+    quizItems: appState.parsedBrief?.items || [],
+    quizState: appState.quizState || {},
+    calcStore: appState.calcStore || {},
+    dueCards: getCombinedDueCardCount(),
+    recentPracticedTopics: loadRecentPracticedTopicsMap(),
+    ingestedEvents: appState.edgeIngestState?.recentEvents || [],
+    domainPack: getActiveDomainPack(),
+  });
+
+  const evalOut = evaluateProspectiveIntentions({
+    intentions: loadLocalProspectiveIntentions(),
+    studyState,
+    focusState,
+    calibration: cal,
+    recentDecisions: loadLocalProactiveAudit(),
+  });
+
+  const top = evalOut?.topIntervene || null;
+  if (!top) {
+    if (appState.activeProactiveNudge) {
+      appState.activeProactiveNudge = null;
+      renderBoundaryProactiveNudge();
+    }
+    return null;
+  }
+
+  appState.activeProactiveNudge = {
+    ...top,
+    boundaryKind,
+    surfacedAtMs: Date.now(),
+  };
+  saveLocalProactiveAudit(
+    normalizeAuditDecisionEntry({
+      candidateId: top.candidate?.id || top.intention?.id || "",
+      title: top.candidate?.title || top.intention?.title || "Boundary Intervention",
+      source: `boundary:${boundaryKind}`,
+      focusState,
+      decision: top.posdp?.decision || "INTERVENE_NOW",
+      netValue: top.posdp?.netValue ?? 0,
+      expectedUtility: top.posdp?.expectedUtility ?? 0,
+      interruptionCost: top.posdp?.interruptionCost ?? 0,
+      optionValueOfWaiting: top.posdp?.optionValueOfWaiting ?? 0,
+      rationale: top.posdp?.rationale || top.candidate?.evidenceSummary || "",
+      contentHash: top.candidate?.contentHash || "",
+    })
+  );
+  renderBoundaryProactiveNudge();
+  return appState.activeProactiveNudge;
+}
+
+export function scheduleBoundaryProactiveCheck(
+  opts: { kind?: string; prevFocusState?: string; focusOverrides?: Record<string, any> } = {}
+): { scheduled: boolean; suppressReason: string; dwellDelayMs: number } {
+  const nextFocus = getClientFocusState(opts.focusOverrides || {});
+  const prevFocus = opts.prevFocusState || appState.lastBoundaryFocusState || "idle";
+  appState.lastBoundaryFocusState = nextFocus;
+
+  const cal = loadLocalProactiveCalibration();
+  const gate = detectWorkflowBoundaryTransition({
+    prevFocusState: prevFocus,
+    nextFocusState: nextFocus,
+    eventKind: opts.kind || "",
+    calibration: cal,
+  });
+
+  if (!gate.isBoundary) {
+    if (nextFocus !== "idle") {
+      clearActiveProactiveNudge({ cancelTimer: true });
+    }
+    return { scheduled: false, suppressReason: gate.suppressReason, dwellDelayMs: gate.dwellDelayMs };
+  }
+
+  if (boundaryCheckTimer) clearTimeout(boundaryCheckTimer);
+  boundaryCheckTimer = setTimeout(() => {
+    boundaryCheckTimer = null;
+    evaluateAndSurfaceBoundaryNudge(gate.boundaryKind);
+  }, gate.dwellDelayMs);
+
+  return { scheduled: true, suppressReason: "", dwellDelayMs: gate.dwellDelayMs };
+}
+
 export function renderHomePriorityDeck(): void {
   const deck = domEl("homePriorityDeck");
   const feed = domEl("homeApprovalsFeed");
@@ -488,6 +771,7 @@ export function renderHomePriorityDeck(): void {
       .join("");
     bindFeedApprovalList(listEl);
   }
+  renderBoundaryProactiveNudge();
   const allTasksBtn = domEl("homeViewAllTasksBtn");
   if (allTasksBtn && !allTasksBtn.dataset.bound) {
     allTasksBtn.dataset.bound = "1";
@@ -573,6 +857,7 @@ export function renderTasksView(): void {
   renderTasksRoutinesList();
   renderMorningBriefCard("tasks");
   renderStandingRulesSection();
+  renderProactivePolicySection();
 }
 
 export async function refreshTasksData(): Promise<void> {

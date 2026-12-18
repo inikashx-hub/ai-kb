@@ -141,6 +141,8 @@ function inferDefaultToolAccessLevel(toolName = ''): 'read' | 'write' {
     n === 'web_interactive_step' ||
     n === 'code_exec' ||
     n === 'code_session_start' ||
+    n === 'code_apply_patch' ||
+    n === 'code_rollback' ||
     n === 'code_git_pr' ||
     /^ws_.*_(?:create|send|write|upsert|save|delete|update|remove|sync|append|insert|post|schedule|modify|edit|assign|clear|revoke)(?:_|$)/i.test(n) ||
     /^mcp__.*__(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|save|modify|edit|assign|clear|revoke)/i.test(n) ||

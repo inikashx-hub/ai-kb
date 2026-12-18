@@ -64,6 +64,7 @@ export declare function retrieveMcpToolsForIntent({ connectors, query, role, rou
     };
     selectedTools: {
         qualifiedName: any;
+        rawName: any;
         toolName: any;
         serverId: any;
         serverName: string;
@@ -73,6 +74,10 @@ export declare function retrieveMcpToolsForIntent({ connectors, query, role, rou
         bm25Score: number;
         graphScore: number;
         prereqScore: number;
+        exactMatch: boolean;
+        exactMatchTier: any;
+        lexicalFloorApplied: boolean;
+        lexicalFloorScore: number;
         lazySchemaStub: boolean;
         scoringBackend: any;
         matchedTerms: any;
@@ -80,6 +85,7 @@ export declare function retrieveMcpToolsForIntent({ connectors, query, role, rou
     }[];
     prunedTools: {
         qualifiedName: any;
+        rawName: any;
         toolName: any;
         serverId: any;
         serverName: any;
@@ -88,6 +94,10 @@ export declare function retrieveMcpToolsForIntent({ connectors, query, role, rou
         semanticScore: any;
         bm25Score: any;
         graphScore: any;
+        exactMatch: boolean;
+        exactMatchTier: any;
+        lexicalFloorApplied: boolean;
+        lexicalFloorScore: number;
         matchedTerms: any;
         tokensEstimate: any;
     }[];
@@ -207,6 +217,7 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
         };
         selectedTools: {
             qualifiedName: any;
+            rawName: any;
             toolName: any;
             serverId: any;
             serverName: string;
@@ -216,6 +227,10 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
             bm25Score: number;
             graphScore: number;
             prereqScore: number;
+            exactMatch: boolean;
+            exactMatchTier: any;
+            lexicalFloorApplied: boolean;
+            lexicalFloorScore: number;
             lazySchemaStub: boolean;
             scoringBackend: any;
             matchedTerms: any;
@@ -223,6 +238,7 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
         }[];
         prunedTools: {
             qualifiedName: any;
+            rawName: any;
             toolName: any;
             serverId: any;
             serverName: any;
@@ -231,6 +247,10 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
             semanticScore: any;
             bm25Score: any;
             graphScore: any;
+            exactMatch: boolean;
+            exactMatchTier: any;
+            lexicalFloorApplied: boolean;
+            lexicalFloorScore: number;
             matchedTerms: any;
             tokensEstimate: any;
         }[];

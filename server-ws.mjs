@@ -109,6 +109,26 @@ export function attachWebSocketGateway({
         };
       }
     }
+    const rawExplicitWs = String(parsedUrl.searchParams.get('workspaceId') || '').trim();
+    const resolvedExplicitWs = sanitizeTenantId(rawExplicitWs || '', DEFAULT_PERSONAL_WORKSPACE_ID);
+    const hasExplicitNonDefaultWs = Boolean(rawExplicitWs) && resolvedExplicitWs !== DEFAULT_PERSONAL_WORKSPACE_ID;
+    const needsBootstrap = typeof edge.authService?.needsInitialBootstrap === 'function'
+      ? await edge.authService.needsInitialBootstrap()
+      : false;
+    if (
+      needsBootstrap === true &&
+      !hasExplicitNonDefaultWs &&
+      typeof verifyExpressSameOrigin === 'function' &&
+      verifyExpressSameOrigin(req)?.ok
+    ) {
+      return {
+        ok: true,
+        workspaceId: DEFAULT_PERSONAL_WORKSPACE_ID,
+        userId: 'owner',
+        role: 'owner',
+        via: 'unbootstrapped_same_origin',
+      };
+    }
     return { ok: false, status: 401, error: 'WebSocket authentication required' };
   };
 

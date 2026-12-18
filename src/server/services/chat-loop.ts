@@ -77,7 +77,7 @@ import {
   isVmWorkspaceTool,
   sanitizeSandboxResult,
 } from '../../../web/lib/sandbox-core.mjs';
-import { CODING_WRITE_TOOL_NAMES, getCodingToolDeclarations, isCodingTool } from '../../../web/lib/coding-session-core.mjs';
+import { CODING_WRITE_TOOL_NAMES, getCodingToolDeclarations, isCodingReadTool, isCodingTool } from '../../../web/lib/coding-session-core.mjs';
 import {
   DEFAULT_MAX_RUN_STEPS,
   DEFAULT_RUN_SLICE_ROUNDS,
@@ -209,7 +209,11 @@ export interface ChatLoopDeps {
 
 export function createChatLoopService(deps: ChatLoopDeps) {
   function parseChatRequestParams(body: any = {}, extra: any = {}) {
-    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const rawMessages = Array.isArray(body.messages) && body.messages.length
+      ? body.messages
+      : Array.isArray(body.contents)
+        ? body.contents
+        : [];
     if (!rawMessages.length) {
       return { error: 'messages array is required' };
     }
@@ -280,7 +284,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const sandboxHasOpenTab = body.sandboxHasOpenTab !== false;
     const preferredRuntime = String(body.preferredRuntime || extra?.preferredRuntime || '').trim().slice(0, 32);
     const maxRounds = clampMaxRunSteps(
-      body.maxRounds ?? extra?.maxRounds ?? (isAutonomous || isBackground ? DEFAULT_MAX_RUN_STEPS : 12)
+      body.maxRounds ?? extra?.maxRounds ?? (isAutonomous || isBackground ? DEFAULT_MAX_RUN_STEPS : toolsEnabled ? 24 : 12)
     );
     const sliceRounds = clampSliceRounds(body.sliceRounds ?? extra?.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS);
 
@@ -345,12 +349,33 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       }
     } catch {}
 
+    const codingMgr = deps.getCodingManager?.();
+    const requestedCodingSid = String(body.codingSessionId || extra?.codingSessionId || '').trim().slice(0, 64);
+    let codingSessionContext = '';
+    try {
+      if (codingMgr) {
+        if (requestedCodingSid) {
+          const sum = codingMgr.getSessionSummary?.(workspaceId, requestedCodingSid);
+          if (sum?.ok && sum.session) {
+            codingSessionContext = `Active Coding Worktree Session: sessionId="${sum.session.sessionId}", branch="${sum.session.branch}", title="${sum.session.title}". Pass sessionId="${sum.session.sessionId}" to code_glob, code_grep, code_read_file, code_write_file, code_edit_file, code_apply_patch, code_diagnostics, code_exec, code_diff, code_rollback, or code_git_pr.`;
+          }
+        } else {
+          const existing = codingMgr.listSessions?.(workspaceId) || [];
+          if (existing.length > 0) {
+            const top = existing[0];
+            codingSessionContext = `Existing Coding Worktree Session available: sessionId="${top.sessionId}", branch="${top.branch}", title="${top.title}". Reuse this sessionId or call code_session_start for a fresh worktree.`;
+          }
+        }
+      }
+    } catch {}
+
     const systemInstruction = deps.buildTutorSystemPrompt({
       instructions: body.instructions,
       sources: initialSources,
       preferArtifact: Boolean(body.preferArtifact),
       projectMemory: body.projectMemory,
       knowledgeGraphContext,
+      codingSessionContext,
       threadRole,
       toolsEnabled,
       mcpConnectors: enabledMcpConnectors,
@@ -774,6 +799,24 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           summary: `${toolName} (${args?.path || 'workspace'})`,
           layerLabel: `${decision.adapter === 'companion_node' ? 'Companion Node' : 'Cloud VM'} · read_file`,
           durationMs: Number(vmRes.durationMs || 0),
+        };
+      }
+      if (isCodingReadTool(toolName)) {
+        const codingMgr = deps.getCodingManager?.();
+        if (!codingMgr) return null;
+        let out: any = null;
+        if (toolName === 'code_glob') out = codingMgr.listFiles({ workspaceId: wsId, ...(args || {}) });
+        else if (toolName === 'code_grep') out = codingMgr.grepFiles({ workspaceId: wsId, ...(args || {}) });
+        else if (toolName === 'code_read_file') out = codingMgr.readFile({ workspaceId: wsId, ...(args || {}) });
+        else if (toolName === 'code_diagnostics') out = await codingMgr.runDiagnostics({ workspaceId: wsId, sessionId: args?.sessionId || '', relPath: args?.path || '' });
+        else if (toolName === 'code_diff') out = await codingMgr.getDiff({ workspaceId: wsId, sessionId: args?.sessionId || '' });
+        if (!out?.ok) return null;
+        return {
+          toolResult: out,
+          addedSources: [],
+          summary: `${toolName}${args?.path ? `: ${args.path}` : ''}`,
+          layerLabel: `Coding · ${toolName}`,
+          durationMs: 0,
         };
       }
       const resolvedMcpEntry =
@@ -2972,6 +3015,145 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           layerLabel: 'Coding · Worktree',
           durationMs: Date.now() - t0,
         };
+      } else if (fc.name === 'code_glob') {
+        const globRes = codingManager.listFiles({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || '',
+          dirPath: codeArgs.dirPath || '',
+          pattern: codeArgs.pattern || '**/*',
+          maxResults: codeArgs.maxResults,
+        });
+        exec = {
+          toolResult: globRes,
+          addedSources: [],
+          summary: globRes.ok
+            ? `${globRes.totalMatched} file(s) matching ${globRes.pattern}`
+            : (globRes.error || 'Glob failed').slice(0, 120),
+          layerLabel: 'Coding · Glob',
+          durationMs: Date.now() - t0,
+          outputPreview: globRes.ok ? (globRes.files || []).slice(0, 12).map((f: any) => f.path).join('\n') : '',
+        };
+      } else if (fc.name === 'code_grep') {
+        const grepRes = codingManager.grepFiles({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || '',
+          pattern: codeArgs.pattern || '',
+          glob: codeArgs.glob || '**/*',
+          caseInsensitive: Boolean(codeArgs.caseInsensitive),
+          contextLines: codeArgs.contextLines,
+          maxResults: codeArgs.maxResults,
+        });
+        exec = {
+          toolResult: grepRes,
+          addedSources: [],
+          summary: grepRes.ok
+            ? `${grepRes.totalMatches} match(es) for "${String(codeArgs.pattern || '').slice(0, 40)}"`
+            : (grepRes.error || 'Grep failed').slice(0, 120),
+          layerLabel: 'Coding · Grep',
+          durationMs: Date.now() - t0,
+          outputPreview: grepRes.ok
+            ? (grepRes.matches || []).slice(0, 8).map((m: any) => `${m.path}:${m.line}: ${m.text}`).join('\n')
+            : '',
+        };
+      } else if (fc.name === 'code_read_file') {
+        const readRes = codingManager.readFile({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || '',
+          path: codeArgs.path || '',
+          startLine: codeArgs.startLine,
+          endLine: codeArgs.endLine,
+        });
+        exec = {
+          toolResult: readRes,
+          addedSources: [],
+          summary: readRes.ok
+            ? `Read ${readRes.path} (L${readRes.startLine}-${readRes.endLine} of ${readRes.totalLines})`
+            : (readRes.error || 'Read failed').slice(0, 120),
+          layerLabel: 'Coding · Read File',
+          durationMs: Date.now() - t0,
+          outputPreview: readRes.ok ? String(readRes.numberedContent || '').slice(0, 600) : '',
+        };
+      } else if (fc.name === 'code_write_file') {
+        const writeRes = codingManager.writeFile({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || '',
+          path: codeArgs.path || '',
+          content: codeArgs.content ?? '',
+        });
+        if (writeRes.ok && specCache) {
+          try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+        }
+        exec = {
+          toolResult: writeRes,
+          addedSources: [],
+          summary: writeRes.ok
+            ? `${writeRes.created ? 'Created' : 'Wrote'} ${writeRes.path} (${writeRes.lines} lines)`
+            : (writeRes.error || 'Write failed').slice(0, 120),
+          layerLabel: 'Coding · Write File',
+          durationMs: Date.now() - t0,
+        };
+      } else if (fc.name === 'code_edit_file') {
+        const editRes = codingManager.editFile({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || '',
+          path: codeArgs.path || '',
+          oldText: codeArgs.oldText ?? '',
+          newText: codeArgs.newText ?? '',
+          replaceAll: Boolean(codeArgs.replaceAll),
+        });
+        if (editRes.ok && specCache) {
+          try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+        }
+        exec = {
+          toolResult: editRes,
+          addedSources: [],
+          summary: editRes.ok
+            ? `Edited ${editRes.path} (${editRes.replacements} replacement(s))`
+            : (editRes.error || 'Edit failed').slice(0, 120),
+          layerLabel: 'Coding · Edit File',
+          durationMs: Date.now() - t0,
+          diffPreview: editRes.ok ? String(editRes.diff || '').slice(0, 1200) : '',
+        };
+      } else if (fc.name === 'code_apply_patch') {
+        const patchRes = codingManager.applyPatch({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || '',
+          patch: codeArgs.patch ?? '',
+        });
+        if (patchRes.ok && specCache) {
+          try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+        }
+        exec = {
+          toolResult: patchRes,
+          addedSources: [],
+          summary: patchRes.ok
+            ? `Patched ${(patchRes.appliedFiles || []).length} file(s) (${patchRes.format})`
+            : (patchRes.error || 'Patch failed').slice(0, 120),
+          layerLabel: 'Coding · Apply Patch',
+          durationMs: Date.now() - t0,
+          outputPreview: patchRes.ok
+            ? (patchRes.appliedFiles || []).map((f: any) => `${f.op}: ${f.path}`).join('\n')
+            : '',
+        };
+      } else if (fc.name === 'code_rollback') {
+        const rbRes = codingManager.rollbackSessionFile({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || '',
+          path: codeArgs.path || '',
+          version: codeArgs.version ?? 'base',
+        });
+        if (rbRes.ok && specCache) {
+          try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+        }
+        exec = {
+          toolResult: rbRes,
+          addedSources: [],
+          summary: rbRes.ok
+            ? `Rolled back ${rbRes.path} -> ${rbRes.restoredVersion}`
+            : (rbRes.error || 'Rollback failed').slice(0, 120),
+          layerLabel: 'Coding · FeAVL Rollback',
+          durationMs: Date.now() - t0,
+        };
       } else if (fc.name === 'code_exec') {
         const runOut = await codingManager.execInSession({
           workspaceId: wsId,
@@ -2981,14 +3163,18 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           cwd: codeArgs.cwd || '',
           timeoutMs: codeArgs.timeoutMs,
         });
+        if (specCache) {
+          try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+        }
         exec = {
           toolResult: runOut,
           addedSources: [],
           summary: runOut.ok
             ? `${codeArgs.command} ${Array.isArray(codeArgs.args) ? codeArgs.args.slice(0, 3).join(' ') : ''}`.trim()
-            : (runOut.error || 'Coding exec failed').slice(0, 120),
+            : (runOut.error || `Exit ${runOut.exitCode}: ${String(runOut.stderr || '').slice(0, 80)}`).slice(0, 120),
           layerLabel: 'Coding · Exec',
           durationMs: Number(runOut.durationMs || Date.now() - t0),
+          outputPreview: String(runOut.stdout || runOut.stderr || '').slice(0, 1000),
         };
       } else if (fc.name === 'code_diagnostics') {
         const diagRes = await codingManager.runDiagnostics({
@@ -3002,8 +3188,11 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           summary: diagRes.ok
             ? `${diagRes.errorCount} error(s), ${diagRes.warningCount} warning(s) (${diagRes.engine})`
             : (diagRes.error || 'Diagnostics failed').slice(0, 120),
-          layerLabel: 'Coding · LSP Diagnostics',
+          layerLabel: 'Coding · Diagnostics',
           durationMs: Date.now() - t0,
+          outputPreview: diagRes.ok && Array.isArray(diagRes.diagnostics) && diagRes.diagnostics.length
+            ? diagRes.diagnostics.slice(0, 6).map((d: any) => `${d.path}${d.line ? `:${d.line}` : ''}: ${d.message}`).join('\n')
+            : '',
         };
       } else if (fc.name === 'code_diff') {
         const diffRes = await codingManager.getDiff({
@@ -3018,6 +3207,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             : (diffRes.error || 'Diff failed').slice(0, 120),
           layerLabel: 'Coding · Git Diff',
           durationMs: Date.now() - t0,
+          diffPreview: diffRes.ok ? String(diffRes.patch || '').slice(0, 1200) : '',
         };
       } else if (fc.name === 'code_git_pr') {
         const wsMcp = await deps.getMcpRegistryForWorkspaceAsync(wsId).catch(() => null);
@@ -3190,6 +3380,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       layerLabel: exec?.layerLabel || layerHint,
       durationMs: exec?.durationMs || Date.now() - t0,
       addedCiteKeys: (exec?.addedSources || []).map((s: any) => s.citeKey),
+      ...(exec?.outputPreview ? { outputPreview: exec.outputPreview } : {}),
+      ...(exec?.diffPreview ? { diffPreview: exec.diffPreview } : {}),
+      ...(exec?.toolResult?.session?.sessionId ? { codingSessionId: exec.toolResult.session.sessionId } : {}),
       ...(exec?.previewImage ? { previewImage: exec.previewImage } : {}),
     });
     return {

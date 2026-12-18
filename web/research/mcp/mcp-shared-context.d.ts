@@ -212,10 +212,10 @@ export declare function createSharedContextStore({ workspaceId, maxEntries, maxR
         maxChars?: number;
         allowQuarantined?: boolean;
     }) => {
-        quarantined?: undefined;
         ok: boolean;
         error: string;
         blocked?: undefined;
+        quarantined?: undefined;
         varHandle?: undefined;
         uri?: undefined;
     } | {
@@ -226,17 +226,17 @@ export declare function createSharedContextStore({ workspaceId, maxEntries, maxR
         varHandle: string;
         error: string;
     } | {
-        quarantined?: undefined;
         blocked?: undefined;
+        quarantined?: undefined;
         varHandle?: undefined;
         ok: boolean;
         uri: string;
         error: string;
     } | {
-        error?: undefined;
-        quarantined?: undefined;
         blocked?: undefined;
+        quarantined?: undefined;
         varHandle?: undefined;
+        error?: undefined;
         ok: boolean;
         uri: string;
         versionedUri: string;

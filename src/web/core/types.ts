@@ -281,6 +281,14 @@ export interface WebAppState {
   codingLoading: boolean;
   codingNoticeMsg: string;
   codingNoticeTone: string;
+  codingFilesList: any[];
+  codingSelectedFile: string;
+  codingFileContent: string;
+  codingFileVersions: any[];
+  codingFileQuery: string;
+  codingGrepResults: any;
+  codingGrepQuery: string;
+  codingFilesLoading: boolean;
   deployOpen: boolean;
   deployPlatformId: string;
   deployTemplates: any;

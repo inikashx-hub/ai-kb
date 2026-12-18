@@ -65,10 +65,10 @@ export declare function buildCommentGroundedRefinePrompt({ deliverable, comments
     instruction?: string;
     currentGroup?: any;
 }): {
-    title?: undefined;
     ok: boolean;
     error: string;
     format?: undefined;
+    title?: undefined;
     isFormatConversion?: undefined;
     lineage?: undefined;
     userText?: undefined;

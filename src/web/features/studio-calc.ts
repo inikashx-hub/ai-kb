@@ -13,6 +13,7 @@ import { escapeHtml } from "../../lib/studio-core.mjs";
 import { appState, createIdleCalcSession } from "../core/state.js";
 import { copyText, domEl } from "../core/helpers.js";
 import { saveCalcStore } from "./studio-flashcards.js";
+import { scheduleBoundaryProactiveCheck } from "./tasks.js";
 
 function clearCalcTimers(): void {
   if (appState.calcFlashTimer) {
@@ -38,6 +39,11 @@ function advanceCalcQuestion(): void {
     appState.calcStore = updateCalcStoreAfterSession(appState.calcStore, summary);
     saveCalcStore();
     renderCalcPane();
+    scheduleBoundaryProactiveCheck({
+      kind: "calc_summary",
+      prevFocusState: "active_calc",
+      focusOverrides: { calcPhase: "summary" },
+    });
     return;
   }
 
@@ -82,6 +88,7 @@ function startCalcSprint(): void {
   const nextSes = createIdleCalcSession(appState.calcStore);
   nextSes.phase = "running";
   appState.calcSession = nextSes;
+  scheduleBoundaryProactiveCheck({ focusOverrides: { calcPhase: "running" } });
   advanceCalcQuestion();
 }
 

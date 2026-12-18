@@ -185,6 +185,7 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
         const tool = entry?.tool || {};
         return {
             qualifiedName: st.qualifiedName,
+            rawName: st.rawName,
             toolName: st.rawName,
             serverId: st.serverId,
             serverName: String(conn.name || st.serverId),
@@ -194,6 +195,10 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
             bm25Score: Number(st.bm25Score || 0),
             graphScore: Number(st.graphScore || 0),
             prereqScore: Number(st.prereqScore || 0),
+            exactMatch: Boolean(st.exactMatch),
+            exactMatchTier: st.exactMatchTier || "none",
+            lexicalFloorApplied: Boolean(st.lexicalFloorApplied),
+            lexicalFloorScore: Number(st.lexicalFloorScore || 0),
             lazySchemaStub: Boolean(st.lazySchemaStub),
             scoringBackend: st.scoringBackend || routedBundle.routingTrace.scoringBackend || "bm25_fallback",
             matchedTerms: st.matchedTerms || [],
@@ -214,6 +219,7 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
     const prunedTools = scoredPrunedPack.items
         .map((p) => ({
         qualifiedName: p.qualifiedName,
+        rawName: p.rawName,
         toolName: p.rawName,
         serverId: p.serverId,
         serverName: p.connectorName,
@@ -222,6 +228,10 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
         semanticScore: p.semanticScore,
         bm25Score: p.bm25Score,
         graphScore: p.graphScore,
+        exactMatch: Boolean(p.exactMatch),
+        exactMatchTier: p.exactMatchTier || "none",
+        lexicalFloorApplied: Boolean(p.lexicalFloorApplied),
+        lexicalFloorScore: Number(p.lexicalFloorScore || 0),
         matchedTerms: p.matchedTerms,
         tokensEstimate: p.tokensEstimate,
     }))

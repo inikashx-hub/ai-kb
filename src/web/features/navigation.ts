@@ -9,7 +9,12 @@ import { renderDocSearch } from "./search.js";
 import { renderFlashcardsPane, renderStudioStats } from "./studio-flashcards.js";
 import { renderQuizPane, switchStudioSubMode } from "./studio-quiz.js";
 import { renderCalcPane } from "./studio-calc.js";
-import { refreshTasksData } from "./tasks.js";
+import {
+  getClientFocusState,
+  refreshTasksData,
+  renderBoundaryProactiveNudge,
+  scheduleBoundaryProactiveCheck,
+} from "./tasks.js";
 import { renderTutorAll } from "./tutor-chat.js";
 import { enterMcpTab } from "./tutor-mcp.js";
 
@@ -64,6 +69,8 @@ export const backNavState: BackNavFunction = Object.assign(
 );
 
 export function switchMode(mode: string, sub: any = "", pushHistory = true): void {
+  const prevMode = appState.activeMode || "home";
+  const prevFocus = getClientFocusState({ activeMode: prevMode });
   const m = String(mode || "home").toLowerCase();
   if (sub && typeof sub === "object" && sub.backFrom) {
     if (m === "keys") backNavState.keysBackTo = String(sub.backFrom);
@@ -146,6 +153,12 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
   } else if (m === "keys") {
     renderKeysTab();
   }
+
+  renderBoundaryProactiveNudge();
+  scheduleBoundaryProactiveCheck({
+    kind: m === "home" && ["studio", "audio", "search"].includes(prevMode) ? "mode_return_home" : "",
+    prevFocusState: prevFocus,
+  });
 }
 
 export function handleApprovalResolvedEvent(detail: any): void {

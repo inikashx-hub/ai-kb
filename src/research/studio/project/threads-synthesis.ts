@@ -911,7 +911,7 @@ export function parseSlashCommand(inputText?: string): { cmd: string; arg: strin
   if (!m) return { cmd: 'chat', arg: trimmed };
   const cmd = m[1].toLowerCase();
   const arg = (m[2] || '').trim();
-  if (cmd === 'btw' || cmd === 'fork' || cmd === 'dispatch' || cmd === 'resolve' || cmd === 'steer' || cmd === 'web') {
+  if (cmd === 'btw' || cmd === 'fork' || cmd === 'dispatch' || cmd === 'resolve' || cmd === 'steer' || cmd === 'web' || cmd === 'code' || cmd === 'diff' || cmd === 'test') {
     return { cmd, arg };
   }
   if (cmd === 'synthesize' || cmd === 'synth') {
@@ -1649,4 +1649,36 @@ export function resolveSideMessageSources(sideMsg: any = null, fallbackSources: 
     return sideMsg.sources;
   }
   return Array.isArray(fallbackSources) ? fallbackSources : [];
+}
+
+export function buildConversationMessagesFromNodes(
+  nodes: any[] = [],
+  latestUserText = '',
+  excludeNodeIds: string[] = []
+): Array<{ role: 'user' | 'model'; text: string }> {
+  const skip = new Set((Array.isArray(excludeNodeIds) ? excludeNodeIds : []).map(id => String(id || '')));
+  const out: Array<{ role: 'user' | 'model'; text: string }> = [];
+  for (const n of Array.isArray(nodes) ? nodes : []) {
+    if (!n || skip.has(String(n.id || ''))) continue;
+    const text = String(n.text || '').trim();
+    if (!text) continue;
+    const role: 'user' | 'model' = n.role === 'user' ? 'user' : 'model';
+    if (out.length && out[out.length - 1].role === role) {
+      out[out.length - 1] = { role, text: `${out[out.length - 1].text}\n\n${text}` };
+    } else {
+      out.push({ role, text });
+    }
+  }
+  const latest = String(latestUserText || '').trim();
+  if (latest) {
+    const last = out[out.length - 1];
+    if (!last || last.role !== 'user' || last.text !== latest) {
+      if (last && last.role === 'user') {
+        out[out.length - 1] = { role: 'user', text: `${last.text}\n\n${latest}` };
+      } else {
+        out.push({ role: 'user', text: latest });
+      }
+    }
+  }
+  return out;
 }

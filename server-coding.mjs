@@ -2,14 +2,19 @@
  * server-coding.mjs
  *
  * Isolated Coding Session Manager (Git Worktrees + Sandbox Scratch Workspaces,
- * FeAVL Document Revision History & Rollback, Diagnostics, GitHub PR Creation,
- * and Live WebSocket Event Streaming).
+ * Worktree File Read/Write/Edit/Patch/Glob/Grep Tools, FeAVL Revision History & Rollback,
+ * TypeScript/Syntax Diagnostics, GitHub PR Creation, and Live WebSocket Event Streaming).
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createFeavlDocHistoryStore } from './web/lib/feavl-core.mjs';
+import {
+  applyHunksToText,
+  matchCodingGlob,
+  parseCodexOrUnifiedPatch,
+} from './web/lib/coding-session-core.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
 
 const VALID_SESSION_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
@@ -18,13 +23,19 @@ const ALLOWED_CODING_COMMANDS = new Set([
   'node',
   'npm',
   'npx',
+  'tsx',
+  'bun',
   'python',
   'python3',
   'pytest',
   'tsc',
   'eslint',
   'vitest',
+  'jest',
   'ruff',
+  'cargo',
+  'go',
+  'make',
   'ls',
   'cat',
   'head',
@@ -33,12 +44,27 @@ const ALLOWED_CODING_COMMANDS = new Set([
   'rg',
   'find',
   'wc',
+  'sed',
+  'awk',
+  'sort',
+  'uniq',
+  'diff',
+  'mkdir',
+  'cp',
+  'mv',
+  'touch',
+  'rm',
+  'echo',
+  'pwd',
+  'which',
 ]);
 
 const TEXT_SNAPSHOT_EXTS = new Set([
   '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.json', '.md', '.txt',
   '.py', '.html', '.css', '.scss', '.yml', '.yaml', '.toml', '.sh',
 ]);
+
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', '.playwright-cli', '.next', 'build', 'coverage']);
 
 function sanitizeRelPath(relPath = '') {
   const clean = String(relPath || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
@@ -88,33 +114,73 @@ function runGitSync(cwd, args = [], timeoutMs = 15_000) {
   };
 }
 
-function walkTrackableFiles(dir, rootDir, out = [], depth = 0) {
-  if (depth > 6 || out.length >= 400) return out;
+function walkTrackableFiles(dir, rootDir, out = [], depth = 0, opts = {}) {
+  const maxFiles = opts.maxFiles || 500;
+  const maxDepth = opts.maxDepth || 8;
+  const includeAllText = Boolean(opts.includeAllText);
+  if (depth > maxDepth || out.length >= maxFiles) return out;
   let entries = [];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
     return out;
   }
+  entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const ent of entries) {
-    if (ent.name.startsWith('.') || ent.name === 'node_modules' || ent.name === 'dist' || ent.name === '.git') continue;
+    if (ent.name.startsWith('.') && ent.name !== '.env.example' && ent.name !== '.gitignore') continue;
+    if (SKIP_DIRS.has(ent.name)) continue;
     const full = path.join(dir, ent.name);
     if (ent.isSymbolicLink()) continue;
     if (ent.isDirectory()) {
-      walkTrackableFiles(full, rootDir, out, depth + 1);
+      walkTrackableFiles(full, rootDir, out, depth + 1, opts);
     } else if (ent.isFile()) {
       const ext = path.extname(ent.name).toLowerCase();
-      if (!TEXT_SNAPSHOT_EXTS.has(ext)) continue;
+      if (!includeAllText && !TEXT_SNAPSHOT_EXTS.has(ext)) continue;
       try {
         const st = fs.statSync(full);
-        if (st.size <= 256 * 1024) {
+        if (st.size <= 512 * 1024) {
           out.push(path.relative(rootDir, full).replace(/\\/g, '/'));
         }
       } catch {}
     }
-    if (out.length >= 400) break;
+    if (out.length >= maxFiles) break;
   }
   return out;
+}
+
+function formatLineNumbered(content = '', startLine = 1, endLine = Infinity) {
+  const allLines = String(content || '').replace(/\r\n/g, '\n').split('\n');
+  const totalLines = allLines.length;
+  const s = Math.max(1, Number(startLine) || 1);
+  const e = Number.isFinite(Number(endLine)) && Number(endLine) > 0
+    ? Math.min(totalLines, Number(endLine))
+    : Math.min(totalLines, s + 299);
+  const slice = allLines.slice(s - 1, e);
+  const width = Math.max(3, String(e).length);
+  const numberedContent = slice
+    .map((ln, idx) => `${String(s + idx).padStart(width, ' ')}| ${ln}`)
+    .join('\n');
+  return {
+    totalLines,
+    startLine: s,
+    endLine: Math.max(s - 1, Math.min(totalLines, e)),
+    rawSlice: slice.join('\n'),
+    numberedContent,
+  };
+}
+
+function parseGitStatusMap(worktreeDir) {
+  const map = new Map();
+  const res = runGitSync(worktreeDir, ['status', '--short']);
+  for (const line of String(res.stdout || '').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const code = line.slice(0, 2).trim() || 'M';
+    let filePath = line.slice(3).trim();
+    if (filePath.includes(' -> ')) filePath = filePath.split(' -> ').pop().trim();
+    filePath = filePath.replace(/^"|"$/g, '');
+    if (filePath) map.set(filePath, code);
+  }
+  return map;
 }
 
 function parseNumstatDiff(stdout = '') {
@@ -143,6 +209,44 @@ function parseGithubSlug(remoteUrl = '') {
     s.match(/^https?:\/\/(?:[^@]+@)?github\.com\/([^/]+)\/([^/]+?)(?:\.git)?$/i);
   if (!m) return null;
   return { owner: m[1], repo: m[2] };
+}
+
+function resolveTscBinary(worktreeDir) {
+  const candidates = [
+    path.join(worktreeDir, 'node_modules', '.bin', 'tsc'),
+    path.join(process.cwd(), 'node_modules', '.bin', 'tsc'),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return '';
+}
+
+function parseTscOutputLines(stdout = '', worktreeDir = '') {
+  const out = [];
+  const normRoot = path.resolve(worktreeDir).replace(/\\/g, '/').replace(/\/+$/, '') + '/';
+  for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const m = line.match(/^(.+?)\((\d+),(\d+)\):\s+(error|warning)\s+(TS\d+):\s+(.+)$/);
+    if (!m) continue;
+    let fileRel = m[1].replace(/\\/g, '/');
+    if (fileRel.startsWith(normRoot)) {
+      fileRel = fileRel.slice(normRoot.length);
+    } else if (path.isAbsolute(fileRel)) {
+      fileRel = path.relative(worktreeDir, fileRel).replace(/\\/g, '/');
+    }
+    out.push({
+      path: fileRel,
+      line: Number.parseInt(m[2], 10),
+      column: Number.parseInt(m[3], 10),
+      severity: m[4] === 'warning' ? 'warning' : 'error',
+      code: m[5],
+      engine: 'tsc --noEmit',
+      message: `${m[5]}: ${m[6].trim()}`.slice(0, 600),
+    });
+  }
+  return out;
 }
 
 export function createCodingSessionManager({
@@ -220,6 +324,12 @@ export function createCodingSessionManager({
     return files;
   };
 
+  const getSessionSummary = (workspaceId = 'default', sessionId = '') => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    return { ok: true, session: serializePublicSession(chk.session) };
+  };
+
   const listSessions = (workspaceId = 'default') => {
     const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
     const out = [];
@@ -273,15 +383,25 @@ export function createCodingSessionManager({
       fs.mkdirSync(worktreeDir, { recursive: true });
       if (sandboxRuntime?.listFiles && sandboxRuntime?.readFile) {
         try {
-          const listing = sandboxRuntime.listFiles(cleanWs, '');
-          const entries = Array.isArray(listing?.entries) ? listing.entries : [];
-          for (const ent of entries.slice(0, 60)) {
-            if (ent?.type !== 'file' || !ent.path) continue;
-            const rf = sandboxRuntime.readFile(cleanWs, ent.path, 200_000);
+          const listing = await sandboxRuntime.listFiles(cleanWs, '');
+          const items = Array.isArray(listing?.files)
+            ? listing.files
+            : (Array.isArray(listing?.entries) ? listing.entries : []);
+          let copied = 0;
+          for (const item of items) {
+            if (copied >= 150) break;
+            const rawRel = typeof item === 'string' ? item : String(item?.path || item?.name || '');
+            const relPath = rawRel.replace(/^\/+/, '');
+            if (!relPath) continue;
+            if (typeof item === 'object' && item?.type && item.type !== 'file') continue;
+            const segs = relPath.split('/');
+            if (segs.some(seg => seg.startsWith('.') || seg === 'node_modules')) continue;
+            const rf = await sandboxRuntime.readFile(cleanWs, relPath, 200_000);
             if (rf?.ok && typeof rf.content === 'string') {
-              const target = resolveInsideDir(worktreeDir, ent.path);
+              const target = resolveInsideDir(worktreeDir, relPath);
               fs.mkdirSync(path.dirname(target.absPath), { recursive: true });
               fs.writeFileSync(target.absPath, rf.content, 'utf8');
+              copied += 1;
             }
           }
         } catch {}
@@ -314,6 +434,420 @@ export function createCodingSessionManager({
     const pub = serializePublicSession(session);
     emitSessionEvent(sessionId, { type: 'coding_ready', session: pub });
     return { ok: true, session: pub };
+  };
+
+  const listFiles = ({
+    workspaceId = 'default',
+    sessionId = '',
+    dirPath = '',
+    pattern = '**/*',
+    maxResults = 150,
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    try {
+      const target = dirPath
+        ? resolveInsideDir(s.worktreeDir, dirPath, { allowRoot: true })
+        : { relPath: '', absPath: s.worktreeDir };
+      if (!fs.existsSync(target.absPath)) {
+        return { ok: false, status: 404, error: `Directory "${dirPath}" not found.` };
+      }
+      const rawFiles = walkTrackableFiles(target.absPath, s.worktreeDir, [], 0, {
+        maxFiles: 800,
+        maxDepth: 10,
+        includeAllText: true,
+      });
+      const statusMap = parseGitStatusMap(s.worktreeDir);
+      const cap = Math.max(1, Math.min(400, Number(maxResults) || 150));
+      const matched = [];
+      for (const rel of rawFiles) {
+        if (pattern && pattern !== '**/*' && !matchCodingGlob(rel, pattern)) continue;
+        let size = 0;
+        try {
+          size = fs.statSync(path.join(s.worktreeDir, rel)).size;
+        } catch {}
+        matched.push({
+          path: rel,
+          size,
+          gitStatus: statusMap.get(rel) || '',
+        });
+        if (matched.length >= cap) break;
+      }
+      return {
+        ok: true,
+        sessionId: s.sessionId,
+        pattern: String(pattern || '**/*'),
+        totalMatched: matched.length,
+        files: matched,
+      };
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'Failed to list files') };
+    }
+  };
+
+  const readFile = ({
+    workspaceId = 'default',
+    sessionId = '',
+    path: relPath = '',
+    startLine = 1,
+    endLine = Infinity,
+    maxChars = 48_000,
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    try {
+      const { relPath: cleanRel, absPath } = resolveInsideDir(s.worktreeDir, relPath);
+      if (!fs.existsSync(absPath)) {
+        return { ok: false, status: 404, error: `File "${cleanRel}" not found in worktree.` };
+      }
+      const st = fs.statSync(absPath);
+      if (st.isDirectory()) {
+        return { ok: false, status: 400, error: `"${cleanRel}" is a directory; use code_glob to list files.` };
+      }
+      const raw = fs.readFileSync(absPath, 'utf8');
+      const sliced = formatLineNumbered(raw, startLine, endLine);
+      const versions = s.history.listVersions(cleanRel);
+      return {
+        ok: true,
+        sessionId: s.sessionId,
+        path: cleanRel,
+        size: st.size,
+        totalLines: sliced.totalLines,
+        startLine: sliced.startLine,
+        endLine: sliced.endLine,
+        content: sliced.rawSlice.slice(0, maxChars),
+        numberedContent: sliced.numberedContent.slice(0, maxChars),
+        truncated: sliced.rawSlice.length > maxChars,
+        versions,
+      };
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'Failed to read file') };
+    }
+  };
+
+  const writeFile = ({
+    workspaceId = 'default',
+    sessionId = '',
+    path: relPath = '',
+    content = '',
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    try {
+      const { relPath: cleanRel, absPath } = resolveInsideDir(s.worktreeDir, relPath);
+      const text = String(content ?? '');
+      if (text.length > 512 * 1024) {
+        return { ok: false, status: 400, error: 'File content exceeds 512 KB worktree limit.' };
+      }
+      const existed = fs.existsSync(absPath);
+      if (!existed) {
+        s.history.commitVersion(cleanRel, '', { source: 'base_missing' });
+      }
+      fs.mkdirSync(path.dirname(absPath), { recursive: true });
+      fs.writeFileSync(absPath, text, 'utf8');
+      const rev = s.history.commitVersion(cleanRel, text, { source: 'code_write_file' });
+      s.updatedAt = new Date().toISOString();
+      const lines = text === '' ? 0 : text.split(/\r?\n/).length;
+      emitSessionEvent(s.sessionId, {
+        type: 'file_changed',
+        sessionId: s.sessionId,
+        path: cleanRel,
+        op: existed ? 'write' : 'create',
+        lines,
+      });
+      return {
+        ok: true,
+        sessionId: s.sessionId,
+        path: cleanRel,
+        created: !existed,
+        bytes: Buffer.byteLength(text, 'utf8'),
+        lines,
+        revision: rev,
+      };
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'Failed to write file') };
+    }
+  };
+
+  const editFile = ({
+    workspaceId = 'default',
+    sessionId = '',
+    path: relPath = '',
+    oldText = '',
+    newText = '',
+    replaceAll = false,
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    try {
+      const { relPath: cleanRel, absPath } = resolveInsideDir(s.worktreeDir, relPath);
+      if (!fs.existsSync(absPath)) {
+        return { ok: false, status: 404, error: `File "${cleanRel}" not found in worktree.` };
+      }
+      const search = String(oldText ?? '');
+      const replace = String(newText ?? '');
+      if (!search) {
+        return { ok: false, status: 400, error: 'oldText must be non-empty for code_edit_file.' };
+      }
+      const current = fs.readFileSync(absPath, 'utf8');
+      // Snapshot current version first if not tracked yet
+      if (s.history.listVersions(cleanRel).length === 0) {
+        s.history.commitVersion(cleanRel, current, { source: 'pre_edit' });
+      }
+
+      let count = 0;
+      let idx = current.indexOf(search);
+      while (idx !== -1) {
+        count += 1;
+        idx = current.indexOf(search, idx + search.length);
+      }
+      if (count === 0) {
+        return {
+          ok: false,
+          status: 400,
+          error: `oldText not found in "${cleanRel}". Read the file with code_read_file first to verify exact whitespace and lines.`,
+        };
+      }
+      if (count > 1 && !replaceAll) {
+        return {
+          ok: false,
+          status: 400,
+          error: `oldText matched ${count} occurrences in "${cleanRel}". Provide more surrounding context or pass replaceAll: true.`,
+        };
+      }
+
+      const nextContent = replaceAll
+        ? current.split(search).join(replace)
+        : current.replace(search, () => replace);
+      fs.writeFileSync(absPath, nextContent, 'utf8');
+      const rev = s.history.commitVersion(cleanRel, nextContent, { source: 'code_edit_file' });
+      s.updatedAt = new Date().toISOString();
+
+      const diffRes = runGitSync(s.worktreeDir, ['diff', '--', cleanRel]);
+      let diffText = String(diffRes.stdout || '').trim();
+      if (!diffText && current !== nextContent) {
+        const oldLines = current.replace(/\r\n/g, '\n').split('\n');
+        const newLines = nextContent.replace(/\r\n/g, '\n').split('\n');
+        diffText = [
+          `--- a/${cleanRel}`,
+          `+++ b/${cleanRel}`,
+          `@@ -1,${oldLines.length} +1,${newLines.length} @@`,
+          ...oldLines.map(l => `-${l}`),
+          ...newLines.map(l => `+${l}`),
+        ].join('\n');
+      }
+      emitSessionEvent(s.sessionId, {
+        type: 'file_changed',
+        sessionId: s.sessionId,
+        path: cleanRel,
+        op: 'edit',
+        replacements: count,
+      });
+      return {
+        ok: true,
+        sessionId: s.sessionId,
+        path: cleanRel,
+        replacements: count,
+        revision: rev,
+        diff: diffText.slice(0, 16_000),
+      };
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'Failed to edit file') };
+    }
+  };
+
+  const applyPatch = ({
+    workspaceId = 'default',
+    sessionId = '',
+    patch = '',
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    const parsed = parseCodexOrUnifiedPatch(patch);
+    if (!parsed.ok) {
+      return { ok: false, status: 400, error: parsed.error || 'Invalid patch payload.' };
+    }
+
+    // Phase 1: Validate all paths & dry-run every update before writing any file (atomic apply)
+    const stagedWrites = [];
+    for (const op of parsed.files) {
+      let target;
+      try {
+        target = resolveInsideDir(s.worktreeDir, op.path);
+      } catch (err) {
+        return { ok: false, status: 400, error: String(err?.message || 'Invalid patch path') };
+      }
+
+      if (op.op === 'add') {
+        stagedWrites.push({
+          op: 'add',
+          relPath: target.relPath,
+          absPath: target.absPath,
+          nextContent: String(op.content ?? ''),
+          existed: fs.existsSync(target.absPath),
+        });
+      } else if (op.op === 'delete') {
+        if (!fs.existsSync(target.absPath)) {
+          return { ok: false, status: 404, error: `Cannot delete missing file "${target.relPath}".` };
+        }
+        stagedWrites.push({
+          op: 'delete',
+          relPath: target.relPath,
+          absPath: target.absPath,
+        });
+      } else {
+        if (!fs.existsSync(target.absPath)) {
+          return { ok: false, status: 404, error: `Cannot patch missing file "${target.relPath}".` };
+        }
+        const curText = fs.readFileSync(target.absPath, 'utf8');
+        if (s.history.listVersions(target.relPath).length === 0) {
+          s.history.commitVersion(target.relPath, curText, { source: 'pre_patch' });
+        }
+        const applied = applyHunksToText(curText, op.hunks || []);
+        if (!applied.ok) {
+          return { ok: false, status: 409, error: `${target.relPath}: ${applied.error}` };
+        }
+        let moveTarget = null;
+        if (op.moveTo) {
+          try {
+            moveTarget = resolveInsideDir(s.worktreeDir, op.moveTo);
+          } catch (err) {
+            return { ok: false, status: 400, error: String(err?.message || 'Invalid moveTo path') };
+          }
+        }
+        stagedWrites.push({
+          op: 'update',
+          relPath: target.relPath,
+          absPath: target.absPath,
+          nextContent: applied.text,
+          moveTarget,
+        });
+      }
+    }
+
+    // Phase 2: Commit staged writes to disk + FeAVL history
+    const changedFiles = [];
+    for (const st of stagedWrites) {
+      if (st.op === 'delete') {
+        try {
+          const prev = fs.readFileSync(st.absPath, 'utf8');
+          s.history.commitVersion(st.relPath, prev, { source: 'pre_delete' });
+        } catch {}
+        fs.unlinkSync(st.absPath);
+        changedFiles.push({ path: st.relPath, op: 'delete' });
+      } else if (st.op === 'add') {
+        if (!st.existed) s.history.commitVersion(st.relPath, '', { source: 'base_missing' });
+        fs.mkdirSync(path.dirname(st.absPath), { recursive: true });
+        fs.writeFileSync(st.absPath, st.nextContent, 'utf8');
+        s.history.commitVersion(st.relPath, st.nextContent, { source: 'code_apply_patch' });
+        changedFiles.push({ path: st.relPath, op: st.existed ? 'overwrite' : 'add' });
+      } else if (st.op === 'update') {
+        const destAbs = st.moveTarget ? st.moveTarget.absPath : st.absPath;
+        const destRel = st.moveTarget ? st.moveTarget.relPath : st.relPath;
+        fs.mkdirSync(path.dirname(destAbs), { recursive: true });
+        fs.writeFileSync(destAbs, st.nextContent, 'utf8');
+        if (st.moveTarget && destAbs !== st.absPath && fs.existsSync(st.absPath)) {
+          fs.unlinkSync(st.absPath);
+        }
+        s.history.commitVersion(destRel, st.nextContent, { source: 'code_apply_patch' });
+        changedFiles.push({ path: destRel, op: st.moveTarget ? 'rename' : 'update' });
+      }
+    }
+
+    s.updatedAt = new Date().toISOString();
+    for (const cf of changedFiles) {
+      emitSessionEvent(s.sessionId, { type: 'file_changed', sessionId: s.sessionId, ...cf });
+    }
+    return {
+      ok: true,
+      sessionId: s.sessionId,
+      format: parsed.format,
+      appliedFiles: changedFiles,
+    };
+  };
+
+  const grepFiles = ({
+    workspaceId = 'default',
+    sessionId = '',
+    pattern = '',
+    glob = '**/*',
+    caseInsensitive = false,
+    contextLines = 0,
+    maxResults = 60,
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    const cleanPattern = String(pattern || '');
+    if (!cleanPattern.trim()) {
+      return { ok: false, status: 400, error: 'Search pattern is required.' };
+    }
+    let rx;
+    const flags = caseInsensitive ? 'i' : '';
+    try {
+      rx = new RegExp(cleanPattern, flags);
+    } catch {
+      const escaped = cleanPattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      rx = new RegExp(escaped, flags);
+    }
+
+    const ctxN = Math.max(0, Math.min(3, Number(contextLines) || 0));
+    const cap = Math.max(1, Math.min(150, Number(maxResults) || 60));
+    const files = walkTrackableFiles(s.worktreeDir, s.worktreeDir, [], 0, {
+      maxFiles: 600,
+      maxDepth: 10,
+      includeAllText: true,
+    });
+
+    const matches = [];
+    let truncated = false;
+    for (const rel of files) {
+      if (glob && glob !== '**/*' && !matchCodingGlob(rel, glob)) continue;
+      let raw = '';
+      try {
+        raw = fs.readFileSync(path.join(s.worktreeDir, rel), 'utf8');
+      } catch {
+        continue;
+      }
+      if (raw.includes('\0')) continue;
+      const lines = raw.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const m = rx.exec(lines[i]);
+        if (!m) continue;
+        matches.push({
+          path: rel,
+          line: i + 1,
+          column: (m.index ?? 0) + 1,
+          text: lines[i].slice(0, 320),
+          ...(ctxN > 0
+            ? {
+                before: lines.slice(Math.max(0, i - ctxN), i).map(l => l.slice(0, 220)),
+                after: lines.slice(i + 1, i + 1 + ctxN).map(l => l.slice(0, 220)),
+              }
+            : {}),
+        });
+        if (matches.length >= cap) {
+          truncated = true;
+          break;
+        }
+      }
+      if (truncated) break;
+    }
+
+    return {
+      ok: true,
+      sessionId: s.sessionId,
+      pattern: cleanPattern,
+      glob: String(glob || '**/*'),
+      totalMatches: matches.length,
+      truncated,
+      matches,
+    };
   };
 
   const execInSession = async ({
@@ -428,18 +962,26 @@ export function createCodingSessionManager({
       .filter(l => l.startsWith('?? '))
       .map(l => l.slice(3).trim())
       .filter(Boolean);
+    const untrackedPatches = [];
     for (const uPath of untracked) {
       if (!parsed.files.some(f => f.path === uPath)) {
+        let content = '';
         let lines = 0;
         try {
-          lines = fs.readFileSync(path.join(s.worktreeDir, uPath), 'utf8').split(/\r?\n/).length;
+          content = fs.readFileSync(path.join(s.worktreeDir, uPath), 'utf8');
+          lines = content ? content.split(/\r?\n/).length : 0;
         } catch {}
         parsed.files.push({ path: uPath, additions: lines, deletions: 0, untracked: true });
         parsed.totalFiles += 1;
         parsed.totalAdditions += lines;
+        if (content && untrackedPatches.length < 10) {
+          const addedLines = content.split(/\r?\n/).slice(0, 80).map(l => `+${l}`).join('\n');
+          untrackedPatches.push(`diff --git a/${uPath} b/${uPath}\nnew file\n--- /dev/null\n+++ b/${uPath}\n@@ -0,0 +1,${Math.min(lines, 80)} @@\n${addedLines}`);
+        }
       }
     }
 
+    const fullPatch = [patchRes.stdout, ...untrackedPatches].filter(Boolean).join('\n').slice(0, 120_000);
     const out = {
       ok: true,
       sessionId: s.sessionId,
@@ -448,7 +990,7 @@ export function createCodingSessionManager({
       totalAdditions: parsed.totalAdditions,
       totalDeletions: parsed.totalDeletions,
       files: parsed.files,
-      patch: patchRes.stdout.slice(0, 120_000),
+      patch: fullPatch,
     };
     emitSessionEvent(s.sessionId, { type: 'diff', ...out });
     return out;
@@ -520,6 +1062,12 @@ export function createCodingSessionManager({
         reason: `Rolled back to version ${version}`,
       });
       s.updatedAt = new Date().toISOString();
+      emitSessionEvent(s.sessionId, {
+        type: 'file_changed',
+        sessionId: s.sessionId,
+        path: cleanRel,
+        op: 'rollback',
+      });
       return { ok: true, sessionId: s.sessionId, path: cleanRel, restoredVersion: version, revision: rev };
     } catch (err) {
       return { ok: false, status: 400, error: String(err?.message || 'Rollback failed') };
@@ -546,7 +1094,30 @@ export function createCodingSessionManager({
         .split(/\r?\n/)
         .map(l => l.slice(3).trim())
         .filter(Boolean)
-        .slice(0, 25);
+        .slice(0, 30);
+    }
+
+    let usedTsc = false;
+    const tsTargets = targets.filter(t => /\.(ts|tsx)$/i.test(t));
+    const tscBin = resolveTscBinary(s.worktreeDir);
+    if (tscBin && (tsTargets.length > 0 || (!relPath && fs.existsSync(path.join(s.worktreeDir, 'tsconfig.json'))))) {
+      usedTsc = true;
+      const hasTsconfig = fs.existsSync(path.join(s.worktreeDir, 'tsconfig.json'));
+      const tscArgs = hasTsconfig
+        ? ['--noEmit', '--pretty', 'false']
+        : ['--noEmit', '--pretty', 'false', '--target', 'ES2022', '--moduleResolution', 'bundler', ...tsTargets.slice(0, 10)];
+      const tscRun = spawnSync(tscBin, tscArgs, {
+        cwd: s.worktreeDir,
+        encoding: 'utf8',
+        timeout: 25_000,
+        maxBuffer: 2 * 1024 * 1024,
+      });
+      const parsedTsc = parseTscOutputLines(`${tscRun.stdout || ''}\n${tscRun.stderr || ''}`, s.worktreeDir);
+      for (const item of parsedTsc) {
+        if (relPath && item.path !== relPath && !item.path.endsWith(`/${relPath}`)) continue;
+        diagnostics.push(item);
+        if (diagnostics.length >= 40) break;
+      }
     }
 
     for (const fileRel of targets) {
@@ -591,7 +1162,7 @@ export function createCodingSessionManager({
     const out = {
       ok: true,
       sessionId: s.sessionId,
-      engine: 'node/python/json-syntax',
+      engine: usedTsc ? 'tsc+node/python/json' : 'node/python/json-syntax',
       checkedFiles: targets.length,
       errorCount,
       warningCount,
@@ -712,7 +1283,14 @@ export function createCodingSessionManager({
 
   return {
     listSessions,
+    getSessionSummary,
     startSession,
+    listFiles,
+    readFile,
+    writeFile,
+    editFile,
+    applyPatch,
+    grepFiles,
     execInSession,
     getDiff,
     diffSessionFileVersions,

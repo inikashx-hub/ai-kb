@@ -10,13 +10,14 @@ import {
 import { copyText, domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
 import {
   appendTurnPairToThread,
+  buildConversationMessagesFromNodes,
   getActiveThreadNodes,
   makeThreadUid,
   parseArtifactsFromResponse,
   parseSlashCommand,
 } from "../../lib/project-core.mjs";
 import { getOrderedBrowserKeyEntries, loadBrowserKeyPool } from "./keys.js";
-import { handleApprovalResolvedEvent } from "./navigation.js";
+import { handleApprovalResolvedEvent, switchMode } from "./navigation.js";
 import {
   edgeAuthHeaders,
   edgeRelayAwareFetch,
@@ -40,7 +41,7 @@ import {
 } from "./tutor-storage.js";
 import { renderMorningBriefCard } from "./google-workspace.js";
 import { openAuthWorkspaceModal, openBrowserTakeoverModal } from "./takeover-nodes.js";
-import { renderHomePriorityDeck } from "./tasks.js";
+import { renderHomePriorityDeck, scheduleBoundaryProactiveCheck } from "./tasks.js";
 import type { NormalizedApprovalDescriptor } from "./tool-approval-ui.js";
 import {
   getTutorThreadsState,
@@ -54,6 +55,8 @@ import {
   renderTutorSharePopover,
   renderTutorSidebar,
   renderTutorSplitPane,
+  setCodingSubTab,
+  syncCodingWorkbench,
 } from "./tutor-coding.js";
 
 export async function callBrowserGeminiGenerate(opts: {
@@ -198,6 +201,11 @@ export function ingestModelOutputs(
     modelNode.isStreaming = false;
     thread.isStreaming = false;
     thread.updatedAt = new Date().toISOString();
+    scheduleBoundaryProactiveCheck({
+      kind: "chat_turn_complete",
+      prevFocusState: "chat_streaming",
+      focusOverrides: { chatStreaming: false },
+    });
   }
 }
 
@@ -268,6 +276,14 @@ export async function consumeChatSseStream(
   let buf = "";
   let fullText = String(opts.initialText || modelNode.text || "");
   let paused = false;
+  let lastRenderAt = 0;
+
+  const scheduleRender = (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastRenderAt < 45) return;
+    lastRenderAt = now;
+    if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
+  };
 
   while (true) {
     const { value, done } = await reader.read();
@@ -282,10 +298,53 @@ export async function consumeChatSseStream(
       try {
         const evt = JSON.parse(jsonStr);
         if (evt.meta?.model) modelNode.model = evt.meta.model;
+        if (evt.contextBudget) {
+          appState.tutorLastServerContextBudget = evt.contextBudget;
+          const budgetEl = domEl("tutorContextBudgetMeta");
+          const used = Number(evt.contextBudget.usedTokens ?? evt.contextBudget.totalTokens ?? 0);
+          const cap = Number(evt.contextBudget.maxTokens ?? evt.contextBudget.budgetTokens ?? 48000);
+          if (budgetEl && cap > 0) {
+            budgetEl.textContent = `${used.toLocaleString()} / ${cap.toLocaleString()} tok`;
+          }
+        }
+        if (Array.isArray(evt.sourcesAppend) && evt.sourcesAppend.length) {
+          const curNodeSources = Array.isArray(modelNode.sources) ? [...modelNode.sources] : [];
+          const seen = new Set(curNodeSources.map((s: any) => s?.citeKey || s?.id).filter(Boolean));
+          const curGlobal = Array.isArray(appState.tutorActiveSources) ? [...appState.tutorActiveSources] : [];
+          const seenGlobal = new Set(curGlobal.map((s: any) => s?.citeKey || s?.id).filter(Boolean));
+          for (const src of evt.sourcesAppend) {
+            const k = src?.citeKey || src?.id;
+            if (k && !seen.has(k)) {
+              seen.add(k);
+              curNodeSources.push(src);
+            }
+            if (k && !seenGlobal.has(k)) {
+              seenGlobal.add(k);
+              curGlobal.push(src);
+            }
+          }
+          modelNode.sources = curNodeSources;
+          appState.tutorActiveSources = curGlobal;
+        }
+        if (evt.toolEvent) {
+          const list = Array.isArray(modelNode.toolEvents) ? [...modelNode.toolEvents] : [];
+          const te = evt.toolEvent;
+          const idx = te.id ? list.findIndex((x: any) => x.id === te.id) : -1;
+          if (idx >= 0) list[idx] = { ...list[idx], ...te };
+          else list.push(te);
+          modelNode.toolEvents = list;
+          if (te.codingSessionId) {
+            appState.codingActiveSessionId = String(te.codingSessionId);
+          }
+          if (typeof window !== "undefined" && String(te.name || "").startsWith("code_")) {
+            window.dispatchEvent(new CustomEvent("ai-kb-coding-event", { detail: te }));
+          }
+          scheduleRender(true);
+        }
         if (evt.chunk) {
           fullText += String(evt.chunk);
           modelNode.text = fullText;
-          if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
+          scheduleRender();
         }
         const incomingApproval = evt.toolApproval || evt.client_tool_request;
         if (incomingApproval) {
@@ -407,6 +466,9 @@ export async function executeThreadTurn(
   if (!userText) return;
   if (opts.titleOverride) thread.title = String(opts.titleOverride);
 
+  const priorNodes = getActiveThreadNodes(thread);
+  const conversationMessages = buildConversationMessagesFromNodes(priorNodes, userText);
+
   const pair = appendTurnPairToThread(thread, {
     userText,
     modelText: "",
@@ -425,6 +487,7 @@ export async function executeThreadTurn(
 
   const ctrl = new AbortController();
   tutorThreadAbortMap.set(thread.id, ctrl);
+  scheduleBoundaryProactiveCheck({ focusOverrides: { chatStreaming: true } });
 
   try {
     const pack = getActiveDomainPack();
@@ -447,10 +510,11 @@ export async function executeThreadTurn(
       instructions: loadProjectInstructions(),
       projectMemory: loadProjectMemory(),
       pinnedIds: Array.from(loadPinnedSourceIds()),
+      codingSessionId: appState.codingActiveSessionId || "",
       primaryModel: routeCfg.model || "gemini-4-hydrogen",
       thinkingLevel: routeCfg.thinkingLevel || (domEl("tutorDepthSelect") as HTMLSelectElement | null)?.value || "HIGH",
       domainPackId: pack?.id || "",
-      contents: [{ role: "user", parts: [{ text: userText }] }],
+      messages: conversationMessages,
     };
 
     const resp = await fetch(resolveSiteUrl("api/project/chat"), {
@@ -466,7 +530,7 @@ export async function executeThreadTurn(
       if (browserKeys.length > 0) {
         const gen = await callBrowserGeminiGenerate({
           keys: browserKeys,
-          contents: [{ role: "user", parts: [{ text: userText }] }],
+          contents: conversationMessages.map(m => ({ role: m.role, parts: [{ text: m.text }] })),
           systemInstruction: loadProjectInstructions(),
           primaryModel: "gemini-3.5-flash-lite",
         });
@@ -575,6 +639,16 @@ export function initTutorBindings(): void {
     }
   });
 
+  window.addEventListener("ai-kb-run-proactive-prompt", (e: any) => {
+    const prompt = String(e?.detail?.prompt || "").trim();
+    if (!prompt) return;
+    const { activeId } = getTutorThreadsState();
+    if (appState.activeMode !== "home") {
+      switchMode("home");
+    }
+    void executeThreadTurn(activeId, { prompt });
+  });
+
   const sendBtn = domEl("tutorSendBtn");
   const stopBtn = domEl("tutorStopBtn");
   const inputBox = domEl("tutorInputBox") as HTMLTextAreaElement | null;
@@ -588,7 +662,7 @@ export function initTutorBindings(): void {
       domEl("tutorSideDrawer")?.classList.remove("hidden");
       const sideInp = domEl("tutorSideInput") as HTMLInputElement | null;
       if (sideInp) {
-        sideInp.value = slash.rest || "";
+        sideInp.value = slash.arg || "";
         sideInp.focus();
       }
       if (inputBox) inputBox.value = "";
@@ -598,8 +672,42 @@ export function initTutorBindings(): void {
       appState.tutorBatchOpen = true;
       domEl("tutorBatchPanel")?.classList.remove("hidden");
       const bInp = domEl("tutorBatchInput") as HTMLTextAreaElement | null;
-      if (bInp && slash.rest) bInp.value = slash.rest;
+      if (bInp && slash.arg) bInp.value = slash.arg;
       if (inputBox) inputBox.value = "";
+      return;
+    }
+    if (slash?.cmd === "code") {
+      appState.tutorArtifactMode = "code";
+      renderArtifactWorkspace();
+      void syncCodingWorkbench({ ensureSession: !slash.arg });
+      if (inputBox) inputBox.value = "";
+      if (!slash.arg) return;
+      const { activeId } = getTutorThreadsState();
+      await executeThreadTurn(activeId, {
+        prompt: `Use the isolated git worktree coding tools (code_session_start, code_glob, code_grep, code_read_file, code_edit_file/code_write_file/code_apply_patch, code_diagnostics, code_exec, code_diff) to complete this engineering task and verify checks:\n\n${slash.arg}`,
+      });
+      return;
+    }
+    if (slash?.cmd === "diff") {
+      appState.tutorArtifactMode = "code";
+      renderArtifactWorkspace();
+      setCodingSubTab("diff");
+      void syncCodingWorkbench({ refreshDiff: true });
+      if (inputBox) inputBox.value = "";
+      if (!slash.arg) return;
+    }
+    if (slash?.cmd === "test") {
+      appState.tutorArtifactMode = "code";
+      renderArtifactWorkspace();
+      setCodingSubTab("terminal");
+      void syncCodingWorkbench();
+      if (inputBox) inputBox.value = "";
+      const { activeId } = getTutorThreadsState();
+      await executeThreadTurn(activeId, {
+        prompt: slash.arg
+          ? `Run tests inside the coding worktree and fix any failures: ${slash.arg}`
+          : `Run diagnostics (code_diagnostics) and test suite checks (code_exec) in the coding worktree and report results.`,
+      });
       return;
     }
     if (inputBox) inputBox.value = "";
@@ -957,6 +1065,15 @@ export function initTutorBindings(): void {
   domEl("tutorSlashWebBtn")?.addEventListener("click", () => {
     if (inputBox) {
       inputBox.value = inputBox.value.startsWith("/web ") ? inputBox.value : `/web ${inputBox.value}`.trimEnd() + " ";
+      inputBox.focus();
+    }
+  });
+  domEl("tutorSlashCodeBtn")?.addEventListener("click", () => {
+    appState.tutorArtifactMode = "code";
+    renderArtifactWorkspace();
+    void syncCodingWorkbench();
+    if (inputBox) {
+      if (!inputBox.value.trim()) inputBox.value = "/code ";
       inputBox.focus();
     }
   });

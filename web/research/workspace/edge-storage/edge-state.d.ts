@@ -128,8 +128,6 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         category: any;
         error: any;
     } | {
-        error?: undefined;
-        category?: undefined;
         rules: import("../../security/standing-rules.js").StandingRule[];
         auditLog: import("../../security/standing-rules.js").StandingRuleAuditEntry[];
         metrics: {
@@ -143,6 +141,8 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         hardBlockCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
         hardBlockedCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
         hardBlocked?: undefined;
+        category?: undefined;
+        error?: undefined;
         ok: boolean;
         rule: any;
     };
@@ -151,7 +151,6 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         status: number;
         error: any;
     } | {
-        error?: undefined;
         rules: import("../../security/standing-rules.js").StandingRule[];
         auditLog: import("../../security/standing-rules.js").StandingRuleAuditEntry[];
         metrics: {
@@ -165,6 +164,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         hardBlockCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
         hardBlockedCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
         status?: undefined;
+        error?: undefined;
         ok: boolean;
         rule: import("../../security/standing-rules.js").StandingRule;
     };
@@ -173,7 +173,6 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         status: number;
         error: string;
     } | {
-        error?: undefined;
         rules: import("../../security/standing-rules.js").StandingRule[];
         auditLog: import("../../security/standing-rules.js").StandingRuleAuditEntry[];
         metrics: {
@@ -187,6 +186,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         hardBlockCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
         hardBlockedCategories: import("../../security/standing-rules.js").HardBlockCategoryInfo[];
         status?: undefined;
+        error?: undefined;
         ok: boolean;
         deleted: boolean;
     };
@@ -479,9 +479,9 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
     upsertCredentialEntryAsync: (input?: any, { nowMs }?: {
         nowMs?: number;
     }) => Promise<{
-        entry?: undefined;
         ok: boolean;
         error: string;
+        entry?: undefined;
         entries?: undefined;
     } | {
         error?: undefined;
@@ -500,9 +500,9 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         entryId?: string;
         targetUrl?: string;
     }) => Promise<{
-        entry?: undefined;
         ok: boolean;
         error: string;
+        entry?: undefined;
     } | {
         error?: undefined;
         ok: boolean;
@@ -804,8 +804,8 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             outgoingLinks?: undefined;
             incomingLinks?: undefined;
         } | {
-            error?: undefined;
             quarantined?: undefined;
+            error?: undefined;
             ok: boolean;
             episode: {
                 id: any;
@@ -954,11 +954,11 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             endorsedBy?: string;
             endorsementId?: string;
         }) => {
-            episodeId?: undefined;
-            snapshotSeq?: undefined;
-            episode?: undefined;
             ok: boolean;
             error: string;
+            tampered?: undefined;
+            action?: undefined;
+            episodeId?: undefined;
             taintStatus?: undefined;
             summary?: undefined;
             sourceKind?: undefined;
@@ -967,15 +967,15 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             endorsed?: undefined;
             endorsedBy?: undefined;
             endorsedAt?: undefined;
-            tampered?: undefined;
-            action?: undefined;
-        } | {
-            error?: undefined;
+            snapshotSeq?: undefined;
             episode?: undefined;
+        } | {
             ok: boolean;
             action: string;
             episodeId: string;
             snapshotSeq: number;
+            tampered?: undefined;
+            error?: undefined;
             taintStatus?: undefined;
             summary?: undefined;
             sourceKind?: undefined;
@@ -984,14 +984,13 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             endorsed?: undefined;
             endorsedBy?: undefined;
             endorsedAt?: undefined;
-            tampered?: undefined;
-        } | {
-            episodeId?: undefined;
-            snapshotSeq?: undefined;
             episode?: undefined;
+        } | {
             ok: boolean;
             tampered: boolean;
             error: string;
+            action?: undefined;
+            episodeId?: undefined;
             taintStatus?: undefined;
             summary?: undefined;
             sourceKind?: undefined;
@@ -1000,8 +999,10 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             endorsed?: undefined;
             endorsedBy?: undefined;
             endorsedAt?: undefined;
-            action?: undefined;
+            snapshotSeq?: undefined;
+            episode?: undefined;
         } | {
+            tampered?: undefined;
             error?: undefined;
             ok: boolean;
             action: string;
@@ -1025,7 +1026,6 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
                 endorsedBy: string;
                 endorsedAt: string;
             };
-            tampered?: undefined;
         };
         projectMemorySummary: ({ existingMemory, maxChars }?: {
             existingMemory?: string;
@@ -1111,10 +1111,10 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             ok: boolean;
             error: string;
         } | {
-            error?: undefined;
             additions: number;
             deletions: number;
             rawDiff: string;
+            error?: undefined;
             ok: boolean;
             keyPath: string;
             fromVersion: any;
@@ -1305,10 +1305,10 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             key?: undefined;
             version?: undefined;
             entryHash?: undefined;
+            payload?: undefined;
             siblings?: undefined;
             namespaceRoot?: undefined;
             namespaceRoots?: undefined;
-            payload?: undefined;
         } | {
             error?: undefined;
             ok: boolean;
@@ -1471,7 +1471,6 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         ok: boolean;
         error: string;
     } | {
-        error?: undefined;
         node: {
             nodeId: any;
             nodeName: any;
@@ -1488,13 +1487,14 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             remainingMs: number;
             reason: string;
         };
+        error?: undefined;
         ok: boolean;
     };
     revokeLocalNode: (nodeId?: string, nowMs?: number) => {
-        status?: undefined;
         ok: boolean;
         error: string;
         nodeId?: undefined;
+        status?: undefined;
     } | {
         error?: undefined;
         ok: boolean;

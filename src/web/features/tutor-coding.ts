@@ -8,6 +8,7 @@ import {
 } from "../core/state.js";
 import { copyText, domEl, resolveSiteUrl } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
+import { parseUnifiedDiffFiles, splitCodingShellCommand } from "../../lib/coding-session-core.mjs";
 import {
   buildSandboxedArtifactSrcdoc,
   buildUnifiedLibraryCatalog,
@@ -255,6 +256,24 @@ export function renderArtifactWorkspace(preferredId?: string): void {
   const all = getAllWorkspaceArtifacts();
 
   if (preferredId) appState.tutorActiveArtifactId = preferredId;
+  const codingPaneEarly = domEl("codingWorkbenchPane");
+  const artBarEarly = domEl("tutorArtifactBar");
+  const modeEarly = appState.tutorArtifactMode || "preview";
+  if (codingPaneEarly) codingPaneEarly.classList.toggle("hidden", modeEarly !== "code");
+  if (artBarEarly) artBarEarly.classList.toggle("hidden", modeEarly === "code");
+  if (bodyEl) bodyEl.classList.toggle("hidden", modeEarly === "code");
+  ["Preview", "Source", "Runner", "Code"].forEach(label => {
+    const b = domEl(`artMode${label}Btn`);
+    if (b) b.classList.toggle("active", modeEarly === label.toLowerCase());
+  });
+  if (modeEarly === "code") {
+    if (!codingSessionsBootstrapped) {
+      codingSessionsBootstrapped = true;
+      void syncCodingWorkbench({ quiet: true });
+    }
+    return;
+  }
+
   if (!all.length) {
     if (titleEl) titleEl.textContent = "No artifact selected";
     if (metaEl) metaEl.textContent = "";
@@ -512,8 +531,9 @@ export function renderTutorConversation(): void {
     msgBox.innerHTML = `
       <div class="tutor-empty">
         <div class="title">${escapeHtml(starterTitle)}</div>
-        <div class="meta" style="margin-top:6px;">Grounded in your 5-Layer MUVERA KB, Mastery Docs, and Semantic Clusters. Pick a quick starter or type below:</div>
+        <div class="meta" style="margin-top:6px;">Grounded in your 5-Layer MUVERA KB, Mastery Docs, Semantic Clusters &amp; Isolated Coding Worktree. Pick a quick starter or type below:</div>
         <div class="tutor-starters" style="margin-top:12px;">
+          <button type="button" class="tutor-starter-btn" data-starter="/code Inspect the codebase with code_glob and summarize the architecture.">Coding Agent Task</button>
           <button type="button" class="tutor-starter-btn" data-starter="Build a fast trap checklist and 3 exam drills from my weakest Quant &amp; Reasoning topics.">Weak Topics Drill</button>
           <button type="button" class="tutor-starter-btn" data-starter="/dispatch Create parallel Quant Ratio drills || Reasoning Syllogism traps || Banking GA digest">Dispatch Parallel Workers</button>
           <button type="button" class="tutor-starter-btn" data-starter="Review recent mistakes and create an interactive HTML summary card.">Mistake Radar Summary</button>
@@ -532,13 +552,61 @@ export function renderTutorConversation(): void {
     return;
   }
 
+  const renderToolEventsTimelineHtml = (toolEvents: any[], isStreaming: boolean) => {
+    const list = Array.isArray(toolEvents) ? toolEvents : [];
+    if (!list.length) return "";
+    const totalMs = list.reduce((acc, ev) => acc + (Number(ev?.durationMs) || 0), 0);
+    const hasError = list.some(ev => ev?.status === "error");
+    const openAttr = isStreaming || hasError ? "open" : "";
+    const rowsHtml = list
+      .map((ev: any) => {
+        const status = String(ev?.status || "done");
+        const name = String(ev?.name || "tool");
+        const layer = String(ev?.layerLabel || name);
+        const summary = String(ev?.summary || "");
+        const ms = Number(ev?.durationMs);
+        const previewRaw = String(ev?.diffPreview || ev?.outputPreview || "").trim();
+        const previewHtml = previewRaw
+          ? `<pre class="tutor-tool-preview">${escapeHtml(previewRaw)}</pre>`
+          : "";
+        return `
+          <div class="tutor-tool-row">
+            <div class="tutor-tool-row-head">
+              <div class="tutor-tool-row-title">
+                <span class="tutor-tool-dot ${escapeHtml(status)}"></span>
+                <span class="meta-tag">${escapeHtml(layer)}</span>
+                <span>${escapeHtml(summary || name)}</span>
+              </div>
+              <span class="meta tabular">${Number.isFinite(ms) ? `${ms} ms` : ""}</span>
+            </div>
+            ${previewHtml}
+          </div>
+        `;
+      })
+      .join("");
+    return `
+      <details class="tutor-tool-timeline" ${openAttr}>
+        <summary class="tutor-tool-timeline-summary">
+          <span>${isStreaming ? "Running agent tools" : "Tool execution trace"} (${list.length} step${list.length === 1 ? "" : "s"})</span>
+          <span class="tabular">${totalMs} ms</span>
+        </summary>
+        <div class="tutor-tool-timeline-list">${rowsHtml}</div>
+      </details>
+    `;
+  };
+
   const allArts = getAllWorkspaceArtifacts();
   msgBox.innerHTML = nodes
     .map((n: any) => {
       const isUser = n.role === "user";
+      const toolTimelineHtml = isUser ? "" : renderToolEventsTimelineHtml(n.toolEvents || [], Boolean(n.isStreaming));
       const html = isUser
         ? `<div class="tutor-user-text">${escapeHtml(n.text || "")}</div>`
-        : renderMarkdownSafe(n.text || (n.isStreaming ? "Thinking..." : ""), n.sources || appState.tutorActiveSources || [], allArts);
+        : renderMarkdownSafe(
+            n.text || (n.isStreaming ? (Array.isArray(n.toolEvents) && n.toolEvents.length ? "Synthesizing results..." : "Thinking...") : ""),
+            n.sources || appState.tutorActiveSources || [],
+            allArts
+          );
       const artIds = Array.isArray(n.artifactIds) ? n.artifactIds : [];
       const artCards = artIds
         .map((id: string) => {
@@ -561,6 +629,7 @@ export function renderTutorConversation(): void {
             <span class="meta-tag ${isUser ? "" : "accent"}">${isUser ? "You" : isCoordActive ? "Coordinator" : "Worker"}</span>
             ${n.model ? `<span class="meta tabular">${escapeHtml(n.model)}</span>` : ""}
           </div>
+          ${toolTimelineHtml}
           <div class="tutor-msg-body">${html}</div>
           ${artCards}
         </div>
@@ -720,8 +789,583 @@ export async function refreshCloudStudyChatsList(_opts: { quiet?: boolean } = {}
   } catch {}
 }
 
+let codingSessionsBootstrapped = false;
+let codingNoticeTimer: any = null;
+let codingWsHadChunkInRun = false;
+
+function getCodingSessionSid(session: any): string {
+  return String(session?.sessionId || session?.id || "").trim();
+}
+
+function setCodingNotice(msg = "", tone: "info" | "ok" | "err" = "info"): void {
+  appState.codingNoticeMsg = msg;
+  appState.codingNoticeTone = tone;
+  const el = domEl("codingNoticeBanner");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "coding-notice hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = `coding-notice ${tone}`;
+  if (codingNoticeTimer) clearTimeout(codingNoticeTimer);
+  if (tone === "ok") {
+    codingNoticeTimer = setTimeout(() => {
+      if (appState.codingNoticeMsg === msg) setCodingNotice("");
+    }, 4500);
+  }
+}
+
+function renderCodingSessionSelect(): void {
+  const select = domEl("codingSessionSelect") as HTMLSelectElement | null;
+  const wsStatus = domEl("codingWsStatus");
+  const branchLabel = domEl("codingPrBranchLabel");
+  const sessions = Array.isArray(appState.codingSessions) ? appState.codingSessions : [];
+
+  if (select) {
+    if (!sessions.length) {
+      select.innerHTML = `<option value="">No active worktrees</option>`;
+      select.value = "";
+    } else {
+      select.innerHTML = sessions
+        .map((s: any) => {
+          const sid = getCodingSessionSid(s);
+          const label = `${s.title || "Worktree"} (${s.branch || sid})`;
+          return `<option value="${escapeHtml(sid)}">${escapeHtml(label)}</option>`;
+        })
+        .join("");
+      if (appState.codingActiveSessionId && sessions.some(s => getCodingSessionSid(s) === appState.codingActiveSessionId)) {
+        select.value = appState.codingActiveSessionId;
+      }
+    }
+  }
+
+  const active = sessions.find(s => getCodingSessionSid(s) === appState.codingActiveSessionId);
+  if (wsStatus) {
+    const wsOk = appState.codingWsConnectedId === appState.codingActiveSessionId && appState.codingWs?.readyState === WebSocket.OPEN;
+    wsStatus.textContent = active
+      ? `${active.branch || getCodingSessionSid(active)}${wsOk ? " · Live WS" : ""}`
+      : "Worktree idle";
+  }
+  if (branchLabel) {
+    branchLabel.textContent = active ? `${active.branch || ""} -> ${active.baseRef || "HEAD"}` : "";
+  }
+}
+
+function appendCodingTerminalText(chunk = ""): void {
+  const str = String(chunk || "");
+  if (!str) return;
+  const next = `${appState.codingTermLog || ""}${str}`;
+  appState.codingTermLog = next.length > 60_000 ? next.slice(-60_000) : next;
+  const out = domEl("codingTermOutput");
+  if (out) {
+    out.textContent = appState.codingTermLog;
+    out.scrollTop = out.scrollHeight;
+  }
+}
+
+function renderCodingDiffData(diffData: any): void {
+  appState.codingDiffData = diffData;
+  const summaryEl = domEl("codingDiffSummary");
+  const bodyEl = domEl("codingDiffBody");
+  if (!diffData || !diffData.ok) {
+    if (summaryEl) summaryEl.textContent = "No worktree selected";
+    if (bodyEl) bodyEl.innerHTML = `<div class="meta">Select or create a git worktree session to inspect modified files and diff hunks.</div>`;
+    return;
+  }
+  const files = Array.isArray(diffData.files) ? diffData.files : [];
+  if (summaryEl) {
+    summaryEl.textContent = `${diffData.totalFiles || 0} file(s) · +${diffData.totalAdditions || 0} / -${diffData.totalDeletions || 0}`;
+  }
+  if (!bodyEl) return;
+  const blocks = parseUnifiedDiffFiles(diffData.patch || "");
+  if (!files.length && !blocks.length) {
+    bodyEl.innerHTML = `<div class="meta">Working tree clean on branch ${escapeHtml(diffData.branch || "")}.</div>`;
+    return;
+  }
+  if (!blocks.length) {
+    bodyEl.innerHTML = files
+      .map(
+        (f: any) => `
+        <div class="coding-diff-file">
+          <div class="coding-diff-file-head">
+            <span>${escapeHtml(f.path)}</span>
+            <span class="tabular">+${Number(f.additions || 0)} / -${Number(f.deletions || 0)}</span>
+          </div>
+        </div>`
+      )
+      .join("");
+    return;
+  }
+  bodyEl.innerHTML = blocks
+    .map(b => {
+      const stat = files.find((f: any) => f.path === b.filePath);
+      const statTxt = stat ? `+${Number(stat.additions || 0)} / -${Number(stat.deletions || 0)}` : "";
+      const linesHtml = b.lines
+        .map(ln => {
+          const cls =
+            ln.kind === "add"
+              ? "coding-diff-line coding-diff-add"
+              : ln.kind === "del"
+                ? "coding-diff-line coding-diff-del"
+                : ln.kind === "hunk"
+                  ? "coding-diff-line coding-diff-hunk-hdr"
+                  : "coding-diff-line";
+          return `<span class="${cls}">${escapeHtml(ln.text)}</span>`;
+        })
+        .join("");
+      return `
+        <div class="coding-diff-file">
+          <div class="coding-diff-file-head">
+            <span>${escapeHtml(b.filePath)}</span>
+            <span class="tabular">${escapeHtml(statTxt)}</span>
+          </div>
+          <pre class="coding-diff-hunk">${linesHtml}</pre>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function renderCodingDiagData(diagData: any): void {
+  appState.codingDiagData = diagData;
+  const sumEl = domEl("codingDiagSummary");
+  const bodyEl = domEl("codingDiagBody");
+  if (!diagData || !diagData.ok) {
+    if (sumEl) sumEl.textContent = "TypeScript & syntax diagnostics ready";
+    if (bodyEl) bodyEl.innerHTML = `<div class="meta">Run Checks inspects modified TypeScript, JS, Python, and JSON files inside the worktree.</div>`;
+    return;
+  }
+  const errN = Number(diagData.errorCount || 0);
+  const warnN = Number(diagData.warningCount || 0);
+  if (sumEl) {
+    sumEl.textContent = `${errN} error(s), ${warnN} warning(s) across ${diagData.checkedFiles || 0} file(s) (${diagData.engine || "check"})`;
+  }
+  if (!bodyEl) return;
+  const items = Array.isArray(diagData.diagnostics) ? diagData.diagnostics : [];
+  if (!items.length) {
+    bodyEl.innerHTML = `<div class="coding-notice ok">All checked files passed with 0 errors (${escapeHtml(diagData.engine || "verified")}).</div>`;
+    return;
+  }
+  bodyEl.innerHTML = items
+    .map(
+      (d: any) => `
+      <div class="coding-diag-row ${d.severity === "warning" ? "warning" : "error"}">
+        <div class="coding-diag-loc">${escapeHtml(d.path || "worktree")}${d.line ? `:${d.line}${d.column ? `:${d.column}` : ""}` : ""} · ${escapeHtml(d.engine || d.severity || "error")}</div>
+        <div>${escapeHtml(d.message || "")}</div>
+      </div>`
+    )
+    .join("");
+}
+
+function renderCodingFilesAndViewer(): void {
+  const listEl = domEl("codingFilesList");
+  const pathEl = domEl("codingFilePathLabel");
+  const preEl = domEl("codingFileContent");
+  const rbSel = domEl("codingRollbackSelect") as HTMLSelectElement | null;
+  const rbBtn = domEl("codingRollbackBtn");
+
+  if (listEl) {
+    if (!appState.codingActiveSessionId) {
+      listEl.innerHTML = `<div class="meta">Create or select a coding worktree to browse files and search code.</div>`;
+    } else if (appState.codingGrepResults) {
+      const matches = Array.isArray(appState.codingGrepResults.matches) ? appState.codingGrepResults.matches : [];
+      listEl.innerHTML = matches.length
+        ? matches
+            .map(
+              (m: any) => `
+            <button type="button" class="coding-file-item ${appState.codingSelectedFile === m.path ? "active" : ""}" data-coding-open-file="${escapeHtml(m.path)}">
+              <span>${escapeHtml(m.path)}:${Number(m.line || 1)}</span>
+              <span class="meta">${escapeHtml(String(m.text || "").trim().slice(0, 48))}</span>
+            </button>`
+            )
+            .join("")
+        : `<div class="meta">No grep matches for "${escapeHtml(appState.codingGrepResults.pattern || "")}".</div>`;
+    } else {
+      const files = Array.isArray(appState.codingFilesList) ? appState.codingFilesList : [];
+      listEl.innerHTML = files.length
+        ? files
+            .map(
+              (f: any) => `
+            <button type="button" class="coding-file-item ${appState.codingSelectedFile === f.path ? "active" : ""}" data-coding-open-file="${escapeHtml(f.path)}">
+              <span>${escapeHtml(f.path)}</span>
+              <span class="meta tabular">${f.gitStatus ? escapeHtml(f.gitStatus) : `${Math.max(1, Math.round((Number(f.size) || 0) / 1024))} KB`}</span>
+            </button>`
+            )
+            .join("")
+        : `<div class="meta">No files matched glob filter.</div>`;
+    }
+
+    listEl.querySelectorAll("button[data-coding-open-file]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        const relPath = btn.dataset.codingOpenFile || "";
+        if (relPath) void openCodingFile(relPath);
+      });
+    });
+  }
+
+  if (pathEl) {
+    pathEl.textContent = appState.codingSelectedFile || "No file selected";
+  }
+  if (preEl) {
+    preEl.textContent =
+      appState.codingSelectedFile && appState.codingFileContent
+        ? appState.codingFileContent
+        : "Click any file or grep match to inspect line-numbered source and FeAVL revision history.";
+  }
+
+  const versions = Array.isArray(appState.codingFileVersions) ? appState.codingFileVersions : [];
+  if (rbSel && rbBtn) {
+    const showRb = Boolean(appState.codingSelectedFile && versions.length > 1);
+    rbSel.classList.toggle("hidden", !showRb);
+    rbBtn.classList.toggle("hidden", !showRb);
+    if (showRb) {
+      rbSel.innerHTML = versions
+        .map(
+          (v: any, idx: number) =>
+            `<option value="${escapeHtml(String(v.version ?? (idx === 0 ? "base" : idx)))}">v${escapeHtml(String(v.version ?? idx))} · ${escapeHtml(v.source || "snap")}</option>`
+        )
+        .join("");
+    }
+  }
+}
+
+export async function connectCodingSessionWs(sessionId = appState.codingActiveSessionId): Promise<void> {
+  const sid = String(sessionId || "").trim();
+  if (!sid || typeof WebSocket === "undefined") return;
+  if (appState.codingWsConnectedId === sid && appState.codingWs && appState.codingWs.readyState <= WebSocket.OPEN) {
+    return;
+  }
+  try {
+    appState.codingWs?.close?.();
+  } catch {}
+  appState.codingWs = null;
+  appState.codingWsConnectedId = "";
+
+  let ticket = "";
+  if (appState.edgeWorkspaceUnlocked) {
+    try {
+      const tResp = await fetch(resolveSiteUrl("api/edge/ws-ticket"), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ scope: "coding" }),
+      });
+      if (tResp.ok) {
+        const td = await tResp.json().catch(() => ({}));
+        ticket = String(td?.ticket || "");
+      }
+    } catch {}
+  }
+
+  const proto = typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:";
+  const host = typeof window !== "undefined" ? window.location.host : "localhost:3000";
+  const url = `${proto}//${host}/api/coding/ws?sessionId=${encodeURIComponent(sid)}${ticket ? `&ticket=${encodeURIComponent(ticket)}` : ""}`;
+
+  try {
+    const ws = new WebSocket(url);
+    appState.codingWs = ws;
+    appState.codingWsConnectedId = sid;
+    ws.addEventListener("open", () => renderCodingSessionSelect());
+    ws.addEventListener("close", () => {
+      if (appState.codingWs === ws) {
+        appState.codingWsConnectedId = "";
+        renderCodingSessionSelect();
+      }
+    });
+    ws.addEventListener("message", (ev: MessageEvent) => {
+      try {
+        const msg = JSON.parse(String(ev.data || "{}"));
+        if (msg.type === "terminal_chunk") {
+          codingWsHadChunkInRun = true;
+          appendCodingTerminalText(msg.text || "");
+        } else if (msg.type === "terminal_done") {
+          codingWsHadChunkInRun = true;
+          appendCodingTerminalText(`\n[exit ${msg.exitCode ?? 0} in ${msg.durationMs ?? 0}ms]\n`);
+          if (appState.codingActiveSubTab === "files") void loadCodingFiles({ quiet: true });
+        } else if (msg.type === "terminal_error") {
+          codingWsHadChunkInRun = true;
+          appendCodingTerminalText(`\n[error] ${msg.error || "failed"}\n`);
+        } else if (msg.type === "diff") {
+          renderCodingDiffData(msg);
+        } else if (msg.type === "diagnostics") {
+          renderCodingDiagData(msg);
+        } else if (msg.type === "file_changed") {
+          void loadCodingFiles({ quiet: true });
+          if (msg.path && appState.codingSelectedFile === msg.path) {
+            void openCodingFile(msg.path);
+          }
+          if (appState.codingActiveSubTab === "diff") void refreshCodingDiff();
+        }
+      } catch {}
+    });
+  } catch {}
+}
+
+export async function loadCodingFiles(opts: { pattern?: string; quiet?: boolean } = {}): Promise<void> {
+  const sid = appState.codingActiveSessionId;
+  if (!sid) {
+    appState.codingFilesList = [];
+    renderCodingFilesAndViewer();
+    return;
+  }
+  const pat = opts.pattern ?? (domEl("codingGlobInput") as HTMLInputElement | null)?.value?.trim() ?? "**/*";
+  appState.codingFileQuery = pat;
+  appState.codingGrepResults = null;
+  appState.codingFilesLoading = true;
+  try {
+    const resp = await fetch(
+      resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/files?pattern=${encodeURIComponent(pat || "**/*")}&maxResults=160`),
+      { credentials: "same-origin", headers: edgeAuthHeaders() }
+    );
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data?.ok) {
+      appState.codingFilesList = Array.isArray(data.files) ? data.files : [];
+      if (!appState.codingSelectedFile && appState.codingFilesList.length) {
+        const preferred = appState.codingFilesList.find((f: any) => f.gitStatus) || appState.codingFilesList[0];
+        if (preferred?.path) void openCodingFile(preferred.path);
+      }
+    } else if (!opts.quiet) {
+      setCodingNotice(data?.error || "Failed to list worktree files.", "err");
+    }
+  } catch {
+    if (!opts.quiet) setCodingNotice("Network error while loading files.", "err");
+  } finally {
+    appState.codingFilesLoading = false;
+    renderCodingFilesAndViewer();
+  }
+}
+
+export async function grepCodingFiles(patternInput?: string): Promise<void> {
+  const sid = appState.codingActiveSessionId;
+  if (!sid) {
+    setCodingNotice("Select or create a worktree session first.", "err");
+    return;
+  }
+  const pattern = String(patternInput ?? (domEl("codingGlobInput") as HTMLInputElement | null)?.value ?? "").trim();
+  if (!pattern) {
+    await loadCodingFiles({ pattern: "**/*" });
+    return;
+  }
+  appState.codingGrepQuery = pattern;
+  try {
+    const resp = await fetch(
+      resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/grep?pattern=${encodeURIComponent(pattern)}&maxResults=80`),
+      { credentials: "same-origin", headers: edgeAuthHeaders() }
+    );
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data?.ok) {
+      appState.codingGrepResults = data;
+      renderCodingFilesAndViewer();
+    } else {
+      setCodingNotice(data?.error || "Grep search failed.", "err");
+    }
+  } catch {
+    setCodingNotice("Failed to search worktree files.", "err");
+  }
+}
+
+export async function openCodingFile(relPath: string): Promise<void> {
+  const sid = appState.codingActiveSessionId;
+  if (!sid || !relPath) return;
+  try {
+    const resp = await fetch(
+      resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/file?path=${encodeURIComponent(relPath)}&startLine=1&endLine=500`),
+      { credentials: "same-origin", headers: edgeAuthHeaders() }
+    );
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data?.ok) {
+      appState.codingSelectedFile = data.path || relPath;
+      appState.codingFileContent = data.numberedContent || data.content || "";
+      appState.codingFileVersions = Array.isArray(data.versions) ? data.versions : [];
+      renderCodingFilesAndViewer();
+    } else {
+      setCodingNotice(data?.error || `Failed to read ${relPath}`, "err");
+    }
+  } catch {
+    setCodingNotice(`Failed to load ${relPath}`, "err");
+  }
+}
+
+export async function refreshCodingDiff(): Promise<void> {
+  const sid = appState.codingActiveSessionId;
+  if (!sid) {
+    renderCodingDiffData(null);
+    return;
+  }
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/diff`), {
+      credentials: "same-origin",
+      headers: edgeAuthHeaders(),
+    });
+    const data = await resp.json().catch(() => ({}));
+    renderCodingDiffData(data);
+  } catch {
+    setCodingNotice("Failed to refresh diff.", "err");
+  }
+}
+
+export async function runCodingDiagnostics(): Promise<void> {
+  const sid = appState.codingActiveSessionId;
+  if (!sid) {
+    setCodingNotice("Select or create a worktree session first.", "err");
+    return;
+  }
+  const sumEl = domEl("codingDiagSummary");
+  if (sumEl) sumEl.textContent = "Running TypeScript & syntax checks...";
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/diagnostics`), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const data = await resp.json().catch(() => ({}));
+    renderCodingDiagData(data);
+  } catch {
+    setCodingNotice("Diagnostics check failed.", "err");
+  }
+}
+
+export async function execCodingCommand(commandLine: string): Promise<void> {
+  const sid = appState.codingActiveSessionId;
+  if (!sid) {
+    setCodingNotice("Select or create a worktree session first.", "err");
+    return;
+  }
+  const parsed = splitCodingShellCommand(commandLine);
+  if (!parsed.command) return;
+  codingWsHadChunkInRun = false;
+  appendCodingTerminalText(`\n$ ${commandLine.trim()}\n`);
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/exec`), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ command: parsed.command, args: parsed.args }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!codingWsHadChunkInRun) {
+      if (data.stdout) appendCodingTerminalText(data.stdout);
+      if (data.stderr) appendCodingTerminalText(data.stderr);
+      if (!data.ok && data.error) appendCodingTerminalText(`${data.error}\n`);
+      appendCodingTerminalText(`[exit ${data.exitCode ?? (data.ok ? 0 : 1)} in ${data.durationMs ?? 0}ms]\n`);
+    }
+    if (!resp.ok && data?.error) {
+      setCodingNotice(data.error, "err");
+    }
+  } catch {
+    setCodingNotice("Failed to execute worktree command.", "err");
+  }
+}
+
+export function setCodingSubTab(tab: "files" | "diff" | "diagnostics" | "terminal"): void {
+  appState.codingActiveSubTab = tab;
+  domEl("codingFilesPanel")?.classList.toggle("hidden", tab !== "files");
+  domEl("codingDiffPanel")?.classList.toggle("hidden", tab !== "diff");
+  domEl("codingDiagPanel")?.classList.toggle("hidden", tab !== "diagnostics");
+  domEl("codingTermPanel")?.classList.toggle("hidden", tab !== "terminal");
+  const mapping: Array<[string, "files" | "diff" | "diagnostics" | "terminal"]> = [
+    ["codingSubTabFiles", "files"],
+    ["codingSubTabDiff", "diff"],
+    ["codingSubTabDiag", "diagnostics"],
+    ["codingSubTabTerm", "terminal"],
+  ];
+  for (const [id, key] of mapping) {
+    const b = domEl(id);
+    if (b) {
+      b.classList.toggle("active", key === tab);
+      b.setAttribute("aria-selected", String(key === tab));
+    }
+  }
+  if (appState.codingActiveSessionId) {
+    if (tab === "files") void loadCodingFiles({ quiet: true });
+    else if (tab === "diff") void refreshCodingDiff();
+  }
+}
+
+export async function createCodingSession(title = "Workspace Session"): Promise<any> {
+  const resp = await fetch(resolveSiteUrl("api/coding/sessions"), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ title }),
+  }).catch(() => null);
+  const data = await resp?.json().catch(() => ({}));
+  if (resp?.ok && data?.session) {
+    const sid = getCodingSessionSid(data.session);
+    appState.codingActiveSessionId = sid;
+    appState.codingSelectedFile = "";
+    appState.codingFileContent = "";
+    appState.codingGrepResults = null;
+    appState.codingSessions = [data.session, ...(appState.codingSessions || []).filter((s: any) => getCodingSessionSid(s) !== sid)];
+    renderCodingSessionSelect();
+    void connectCodingSessionWs(sid);
+    await loadCodingFiles({ quiet: true });
+    setCodingNotice(`Created worktree branch ${data.session.branch || sid}.`, "ok");
+    return data.session;
+  }
+  setCodingNotice(data?.error || "Unable to create coding worktree session.", "err");
+  return null;
+}
+
+export async function syncCodingWorkbench(opts: { ensureSession?: boolean; refreshDiff?: boolean; quiet?: boolean } = {}): Promise<void> {
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/sessions"), {
+      credentials: "same-origin",
+      headers: edgeAuthHeaders(),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && Array.isArray(data?.sessions)) {
+      appState.codingSessions = data.sessions;
+      const hasCurrent = appState.codingActiveSessionId && data.sessions.some((s: any) => getCodingSessionSid(s) === appState.codingActiveSessionId);
+      if (!hasCurrent) {
+        appState.codingActiveSessionId = data.sessions[0] ? getCodingSessionSid(data.sessions[0]) : "";
+      }
+      if (!appState.codingActiveSessionId && opts.ensureSession) {
+        await createCodingSession("Interactive Worktree");
+        return;
+      }
+      renderCodingSessionSelect();
+      if (appState.codingActiveSessionId) {
+        void connectCodingSessionWs(appState.codingActiveSessionId);
+        if (opts.refreshDiff || appState.codingActiveSubTab === "diff") {
+          void refreshCodingDiff();
+        } else {
+          void loadCodingFiles({ quiet: true });
+        }
+      } else {
+        renderCodingFilesAndViewer();
+        renderCodingDiffData(null);
+      }
+    }
+  } catch {
+    if (!opts.quiet) setCodingNotice("Failed to fetch coding sessions.", "err");
+  }
+}
+
 export function initCodingWorkbenchBindings(): void {
+  const mobileTabs = domEl("tutorMobileTabs");
+  if (mobileTabs && !mobileTabs.dataset.bound) {
+    mobileTabs.dataset.bound = "1";
+    const switchMobilePane = (pane: string) => {
+      const cleanPane = pane || "chat";
+      appState.tutorMobilePane = cleanPane;
+      domEl("tutorGrid")?.setAttribute("data-active-pane", cleanPane);
+      mobileTabs.querySelectorAll("button[data-pane]").forEach((btn: any) => {
+        const isActive = (btn.dataset.pane || "") === cleanPane;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-selected", String(isActive));
+      });
+    };
+    mobileTabs.querySelectorAll("button[data-pane]").forEach((btn: any) => {
+      btn.addEventListener("click", () => switchMobilePane(btn.dataset.pane || "chat"));
+    });
+  }
+
   const subTabs = [
+    ["codingSubTabFiles", "files"],
     ["codingSubTabDiff", "diff"],
     ["codingSubTabDiag", "diagnostics"],
     ["codingSubTabTerm", "terminal"],
@@ -730,37 +1374,209 @@ export function initCodingWorkbenchBindings(): void {
     const btn = domEl(id);
     if (btn && !btn.dataset.bound) {
       btn.dataset.bound = "1";
-      btn.addEventListener("click", () => {
-        appState.codingActiveSubTab = tab;
-        domEl("codingDiffPanel")?.classList.toggle("hidden", tab !== "diff");
-        domEl("codingDiagPanel")?.classList.toggle("hidden", tab !== "diagnostics");
-        domEl("codingTermPanel")?.classList.toggle("hidden", tab !== "terminal");
-        subTabs.forEach(([bid, btab]) => {
-          const b = domEl(bid);
-          if (b) {
-            b.classList.toggle("active", btab === tab);
-            b.setAttribute("aria-selected", String(btab === tab));
-          }
-        });
-      });
+      btn.addEventListener("click", () => setCodingSubTab(tab));
     }
   }
+
+  const sesSelect = domEl("codingSessionSelect") as HTMLSelectElement | null;
+  if (sesSelect && !sesSelect.dataset.bound) {
+    sesSelect.dataset.bound = "1";
+    sesSelect.addEventListener("change", () => {
+      appState.codingActiveSessionId = sesSelect.value;
+      appState.codingSelectedFile = "";
+      appState.codingFileContent = "";
+      appState.codingGrepResults = null;
+      renderCodingSessionSelect();
+      if (appState.codingActiveSessionId) {
+        void connectCodingSessionWs(appState.codingActiveSessionId);
+        setCodingSubTab((appState.codingActiveSubTab as any) || "files");
+      } else {
+        renderCodingFilesAndViewer();
+        renderCodingDiffData(null);
+      }
+    });
+  }
+
   const newSesBtn = domEl("codingNewSessionBtn");
   if (newSesBtn && !newSesBtn.dataset.bound) {
     newSesBtn.dataset.bound = "1";
-    newSesBtn.addEventListener("click", async () => {
-      const resp = await fetch(resolveSiteUrl("api/coding/sessions"), {
-        method: "POST",
-        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ title: "Workspace Session" }),
+    newSesBtn.addEventListener("click", () => void createCodingSession("Workspace Session"));
+  }
+
+  const closeSesBtn = domEl("codingCloseSessionBtn");
+  if (closeSesBtn && !closeSesBtn.dataset.bound) {
+    closeSesBtn.dataset.bound = "1";
+    closeSesBtn.addEventListener("click", async () => {
+      const sid = appState.codingActiveSessionId;
+      if (!sid) return;
+      const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}`), {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: edgeAuthHeaders(),
       }).catch(() => null);
       if (resp?.ok) {
-        const data = await resp.json().catch(() => ({}));
-        if (data?.session) {
-          appState.codingActiveSessionId = data.session.id;
-          const wsStatus = domEl("codingWsStatus");
-          if (wsStatus) wsStatus.textContent = `Active worktree: ${data.session.id}`;
+        try { appState.codingWs?.close?.(); } catch {}
+        appState.codingWs = null;
+        appState.codingWsConnectedId = "";
+        appState.codingActiveSessionId = "";
+        appState.codingSelectedFile = "";
+        appState.codingFileContent = "";
+        await syncCodingWorkbench({ quiet: true });
+        setCodingNotice("Worktree session closed cleanly.", "ok");
+      } else {
+        setCodingNotice("Failed to close coding session.", "err");
+      }
+    });
+  }
+
+  const globInput = domEl("codingGlobInput") as HTMLInputElement | null;
+  if (globInput && !globInput.dataset.bound) {
+    globInput.dataset.bound = "1";
+    globInput.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const val = globInput.value.trim();
+        if (val.includes("*") || val.includes("/")) void loadCodingFiles({ pattern: val });
+        else if (val) void grepCodingFiles(val);
+        else void loadCodingFiles({ pattern: "**/*" });
+      }
+    });
+  }
+  const globBtn = domEl("codingFilesRefreshBtn");
+  if (globBtn && !globBtn.dataset.bound) {
+    globBtn.dataset.bound = "1";
+    globBtn.addEventListener("click", () => void loadCodingFiles({ pattern: globInput?.value?.trim() || "**/*" }));
+  }
+  const grepBtn = domEl("codingGrepBtn");
+  if (grepBtn && !grepBtn.dataset.bound) {
+    grepBtn.dataset.bound = "1";
+    grepBtn.addEventListener("click", () => void grepCodingFiles(globInput?.value?.trim() || ""));
+  }
+
+  const rbBtn = domEl("codingRollbackBtn");
+  if (rbBtn && !rbBtn.dataset.bound) {
+    rbBtn.dataset.bound = "1";
+    rbBtn.addEventListener("click", async () => {
+      const sid = appState.codingActiveSessionId;
+      const relPath = appState.codingSelectedFile;
+      const ver = (domEl("codingRollbackSelect") as HTMLSelectElement | null)?.value || "base";
+      if (!sid || !relPath) return;
+      const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/rollback`), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ path: relPath, version: ver }),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (resp?.ok && data?.ok) {
+        setCodingNotice(`Rolled back ${relPath} to revision ${ver}.`, "ok");
+        await openCodingFile(relPath);
+        if (appState.codingActiveSubTab === "diff") await refreshCodingDiff();
+      } else {
+        setCodingNotice(data?.error || "Rollback failed.", "err");
+      }
+    });
+  }
+
+  const diffBtn = domEl("codingRefreshDiffBtn");
+  if (diffBtn && !diffBtn.dataset.bound) {
+    diffBtn.dataset.bound = "1";
+    diffBtn.addEventListener("click", () => void refreshCodingDiff());
+  }
+
+  const diagBtn = domEl("codingRunDiagBtn");
+  if (diagBtn && !diagBtn.dataset.bound) {
+    diagBtn.dataset.bound = "1";
+    diagBtn.addEventListener("click", () => void runCodingDiagnostics());
+  }
+
+  const termForm = domEl("codingTermForm");
+  if (termForm && !termForm.dataset.bound) {
+    termForm.dataset.bound = "1";
+    termForm.addEventListener("submit", (e: Event) => {
+      e.preventDefault();
+      const inp = domEl("codingCmdInput") as HTMLInputElement | null;
+      const cmdLine = String(inp?.value || "").trim();
+      if (!cmdLine) return;
+      if (inp) inp.value = "";
+      void execCodingCommand(cmdLine);
+    });
+  }
+
+  document.querySelectorAll("button[data-coding-cmd]").forEach((btn: any) => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", () => {
+      const cmd = btn.dataset.codingCmd || "";
+      if (cmd) void execCodingCommand(cmd);
+    });
+  });
+
+  const termClearBtn = domEl("codingTermClearBtn");
+  if (termClearBtn && !termClearBtn.dataset.bound) {
+    termClearBtn.dataset.bound = "1";
+    termClearBtn.addEventListener("click", () => {
+      appState.codingTermLog = "";
+      const out = domEl("codingTermOutput");
+      if (out) out.textContent = "Terminal cleared.";
+    });
+  }
+
+  const prOpenBtn = domEl("codingOpenPrBtn");
+  const prModal = domEl("codingPrModal") as HTMLFormElement | null;
+  const prCancelBtn = domEl("codingPrCancelBtn");
+  const prNotice = domEl("codingPrNotice");
+  if (prOpenBtn && !prOpenBtn.dataset.bound) {
+    prOpenBtn.dataset.bound = "1";
+    prOpenBtn.addEventListener("click", () => {
+      appState.codingPrModalOpen = !appState.codingPrModalOpen;
+      prModal?.classList.toggle("hidden", !appState.codingPrModalOpen);
+      renderCodingSessionSelect();
+    });
+  }
+  if (prCancelBtn && !prCancelBtn.dataset.bound) {
+    prCancelBtn.dataset.bound = "1";
+    prCancelBtn.addEventListener("click", () => {
+      appState.codingPrModalOpen = false;
+      prModal?.classList.add("hidden");
+    });
+  }
+  if (prModal && !prModal.dataset.bound) {
+    prModal.dataset.bound = "1";
+    prModal.addEventListener("submit", async (e: Event) => {
+      e.preventDefault();
+      const sid = appState.codingActiveSessionId;
+      if (!sid) {
+        if (prNotice) {
+          prNotice.textContent = "Select or create a worktree session first.";
+          prNotice.classList.remove("hidden");
         }
+        return;
+      }
+      const title = String((domEl("codingPrTitleInput") as HTMLInputElement | null)?.value || "").trim() || "AI KB Worktree Changes";
+      const baseBranch = String((domEl("codingPrBaseInput") as HTMLInputElement | null)?.value || "main").trim() || "main";
+      const body = String((domEl("codingPrBodyInput") as HTMLTextAreaElement | null)?.value || "").trim();
+      const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/pr`), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ confirmed: true, title, baseBranch, body }),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (prNotice) {
+        prNotice.classList.remove("hidden");
+        prNotice.textContent = data?.ok
+          ? `PR #${data.prNumber} created: ${data.url}`
+          : data?.error || "PR creation failed.";
+      }
+    });
+  }
+
+  if (typeof window !== "undefined" && !(window as any).__aikbCodingEvtBound) {
+    (window as any).__aikbCodingEvtBound = true;
+    window.addEventListener("ai-kb-coding-event", () => {
+      if (appState.tutorArtifactMode === "code") {
+        void syncCodingWorkbench({ quiet: true });
       }
     });
   }

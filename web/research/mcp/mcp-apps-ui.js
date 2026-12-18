@@ -216,6 +216,12 @@ export function canRenderMcpAppsUi(conn = null, uri = '') {
         reason: `AttestMCP & io.modelcontextprotocol/ui opt-in verified for "${conn.name || conn.id}".`,
     };
 }
+function utf8ByteLength(value) {
+    if (typeof TextEncoder !== 'undefined') {
+        return new TextEncoder().encode(value).length;
+    }
+    return value.length;
+}
 export function compileMcpWebSurfaceTools(surfaces = DEFAULT_MCP_WEB_SURFACES, { forceCompactIndex = false, largeThresholdBytes = 2400, } = {}) {
     const list = Array.isArray(surfaces) ? surfaces : [];
     const fullTools = [];
@@ -266,7 +272,7 @@ export function compileMcpWebSurfaceTools(surfaces = DEFAULT_MCP_WEB_SURFACES, {
             });
         }
     }
-    const fullSchemaBytes = Buffer.byteLength(JSON.stringify(fullTools), 'utf8');
+    const fullSchemaBytes = utf8ByteLength(JSON.stringify(fullTools));
     const shouldCompact = Boolean(forceCompactIndex || fullSchemaBytes > Math.max(400, Number(largeThresholdBytes) || 2400));
     if (!shouldCompact) {
         return {
@@ -296,7 +302,7 @@ export function compileMcpWebSurfaceTools(surfaces = DEFAULT_MCP_WEB_SURFACES, {
             },
         },
     ];
-    const compactSchemaBytes = Buffer.byteLength(JSON.stringify({ tools: compactTools, surfaceIndex }), 'utf8');
+    const compactSchemaBytes = utf8ByteLength(JSON.stringify({ tools: compactTools, surfaceIndex }));
     return {
         mode: 'compact_index',
         tools: compactTools,

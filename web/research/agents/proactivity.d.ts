@@ -75,7 +75,7 @@ export declare function normalizeAuditDecisionEntry(raw?: any): {
     createdAt: string;
     createdAtMs: number;
 };
-export declare function resolveCurrentFocusState({ activeMode, studioSubMode, calcPhase, quizActive, voiceActive, dndEnabled, }?: any): string;
+export declare function resolveCurrentFocusState({ activeMode, studioSubMode, calcPhase, quizActive, quizSummaryOpen, voiceActive, chatStreaming, dndEnabled, }?: any): string;
 export declare function recordInterventionFeedback(cal?: any, outcome?: string, nowMs?: number): {
     posture: string;
     dndEnabled: boolean;
@@ -334,5 +334,40 @@ export declare function summarizeTelemetryForAeroSketch({ telemetry, quotaSummar
     selectivityInv: number;
     topic: string;
     source: string;
+};
+/**
+ * Feedback-Driven Adaptive Timing with Lightweight State Bounds (arXiv:2511.18842):
+ * Computes a bounded dwell delay (ms) before surfacing a boundary nudge using
+ * recent acceptance/dismissal feedback, consecutive dismissals, and posture.
+ */
+export declare function computeAdaptiveNudgeDelayMs(calibration?: any, { minMs, baseMs, maxMs }?: any): number;
+/**
+ * Workflow-Boundary Gating (arXiv:2601.10253):
+ * Suppresses mid-task interruptions and only emits boundary triggers when transitioning
+ * out of an active focus state or landing on an explicit completion boundary.
+ */
+export declare function detectWorkflowBoundaryTransition({ prevFocusState, nextFocusState, eventKind, calibration, }?: any): {
+    isBoundary: boolean;
+    boundaryKind: string;
+    suppressReason: string;
+    dwellDelayMs: number;
+};
+/**
+ * Build a normalized local studyState snapshot from client Studio/Quiz/Calc/SM-2 state
+ * so workflow-boundary proactivity works offline without extra server round-trips.
+ */
+export declare function buildLocalStudyStateSnapshot({ quizItems, quizState, calcStore, dueCards, recentPracticedTopics, ingestedEvents, domainPack, nowMs, }?: any): {
+    mistakes: any[];
+    mocks: any[];
+    calcHistory: any[];
+    dueCards: number;
+    pendingReviews: number;
+    nextMilestoneDays: number;
+    prelimsDays: number;
+    milestoneLabel: string;
+    historySignals: {
+        recentPracticedTopics: any;
+    };
+    ingestedEvents: any[];
 };
 //# sourceMappingURL=proactivity.d.ts.map

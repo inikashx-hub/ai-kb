@@ -15,6 +15,7 @@ import {
   saveQuizMistakeFlashcards,
 } from "./studio-flashcards.js";
 import { renderCalcPane } from "./studio-calc.js";
+import { scheduleBoundaryProactiveCheck } from "./tasks.js";
 
 function saveQuizState(): void {
   const key = appState.QUIZ_STORE_KEY || "ai_kb_quiz_v1::latest";
@@ -46,6 +47,7 @@ export function switchStudioSubMode(sub: string): void {
   if (target === "quiz") renderQuizPane();
   else if (target === "calc") renderCalcPane();
   else renderFlashcardsPane();
+  scheduleBoundaryProactiveCheck({ focusOverrides: { studioSubMode: target } });
 }
 
 function getFilteredQuizItems(): any[] {
@@ -129,6 +131,15 @@ export function renderQuizPane(): void {
     sumBtn.addEventListener("click", () => {
       appState.quizShowSummary = !appState.quizShowSummary;
       renderQuizPane();
+      if (appState.quizShowSummary) {
+        scheduleBoundaryProactiveCheck({
+          kind: "quiz_summary",
+          prevFocusState: "active_quiz",
+          focusOverrides: { quizSummaryOpen: true },
+        });
+      } else {
+        scheduleBoundaryProactiveCheck({ focusOverrides: { quizSummaryOpen: false } });
+      }
     });
   }
   const resetBtn = domEl("quizResetBtn");
@@ -235,8 +246,21 @@ export function renderQuizPane(): void {
         appState.quizState.timings
       );
       if (mistakeCards.length) saveQuizMistakeFlashcards(mistakeCards);
+      const allAnswered = items.length > 0 && items.every((it: any) => Boolean(appState.quizState?.checked?.[it.id]));
+      if (allAnswered) {
+        appState.quizShowSummary = true;
+      }
       renderStudioStats();
       renderQuizPane();
+      if (allAnswered) {
+        scheduleBoundaryProactiveCheck({
+          kind: "quiz_completed",
+          prevFocusState: "active_quiz",
+          focusOverrides: { quizSummaryOpen: true },
+        });
+      } else {
+        scheduleBoundaryProactiveCheck({ focusOverrides: { quizSummaryOpen: false } });
+      }
     });
   });
 

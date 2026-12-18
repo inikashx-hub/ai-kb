@@ -22,6 +22,7 @@ import {
   subjectLabel,
 } from "../../lib/studio-core.mjs";
 import { openProjectTutorWithSeed } from "./search.js";
+import { scheduleBoundaryProactiveCheck } from "./tasks.js";
 
 export function saveCalcStore(): void {
   if (appState.calcStore) {
@@ -234,9 +235,16 @@ export function renderFlashcardsPane(): void {
         appState.fcStartMs = Date.now();
         const nextIdx = filtered.findIndex((x: any) => x.id === card.id) + 1;
         appState.fcCurrentId = filtered[nextIdx]?.id || "";
+        const queueCleared = !appState.fcCurrentId && Boolean(appState.fcDueOnly);
         renderStudioStats();
         renderSubInfo();
         renderFlashcardsPane();
+        if (queueCleared) {
+          scheduleBoundaryProactiveCheck({
+            kind: "flashcards_cleared",
+            prevFocusState: "active_flashcards",
+          });
+        }
       });
     });
   }
