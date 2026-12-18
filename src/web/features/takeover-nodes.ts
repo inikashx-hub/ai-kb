@@ -14,6 +14,7 @@ import {
   refreshEdgeAuthStatus,
   syncEdgeWorkspaceState,
 } from "./tutor-edge.js";
+import { loadMcpConnectors } from "./tutor-mcp.js";
 import {
   bindOnePasswordEntry,
   browseOnePasswordItems,
@@ -83,8 +84,10 @@ export async function openAuthWorkspaceModal(): Promise<void> {
   appState.authModalOpen = true;
   domEl("authWorkspaceModal")?.classList.remove("hidden");
   domEl("topbarAuthBtn")?.setAttribute("aria-expanded", "true");
-  await refreshEdgeAuthStatus();
-  await refreshWorkspaceOauthStatus();
+  const authSt = await refreshEdgeAuthStatus();
+  if (authSt?.authenticated || authSt?.needsBootstrap || appState.edgeWorkspaceUnlocked) {
+    await refreshWorkspaceOauthStatus();
+  }
   renderAuthModalSections();
 }
 
@@ -185,8 +188,10 @@ export function initAuthWorkspaceModalListeners(): void {
       return;
     }
     appState.edgeWorkspaceUnlocked = true;
+    appState.mcpLoadError = "";
     setAuthModalNotice("Passcode created & signed in.", "ok");
     await refreshEdgeAuthStatus();
+    await loadMcpConnectors({ quiet: true });
     renderAuthModalSections();
     connectEdgeWs();
   });
@@ -206,8 +211,10 @@ export function initAuthWorkspaceModalListeners(): void {
       return;
     }
     appState.edgeWorkspaceUnlocked = true;
+    appState.mcpLoadError = "";
     setAuthModalNotice("Signed in.", "ok");
     await refreshEdgeAuthStatus();
+    await loadMcpConnectors({ quiet: true });
     renderAuthModalSections();
     void syncEdgeWorkspaceState({ pullOnly: true, quiet: true });
   });

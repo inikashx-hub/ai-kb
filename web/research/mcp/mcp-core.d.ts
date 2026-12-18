@@ -34,9 +34,9 @@ export declare function classifyMcpToolAccess(tool?: any): "read" | "write";
 export declare function validateMcpEndpointUrl(rawUrl?: string, { allowLocalhost }?: {
     allowLocalhost?: boolean;
 }): {
-    url?: undefined;
     ok: boolean;
     error: string;
+    url?: undefined;
     origin?: undefined;
 } | {
     error?: undefined;
@@ -45,10 +45,10 @@ export declare function validateMcpEndpointUrl(rawUrl?: string, { allowLocalhost
     origin: string;
 };
 export declare function validateStdioCommand(command?: string, args?: any[]): {
-    args?: undefined;
     ok: boolean;
     error: string;
     command?: undefined;
+    args?: undefined;
 } | {
     error?: undefined;
     ok: boolean;
@@ -160,16 +160,16 @@ export declare function buildMcpGeminiToolDeclarations(connectors?: any[], role?
     };
 };
 export declare function parseStreamableHttpMcpBody(contentType?: string, rawText?: string, targetId?: any): {
-    result?: undefined;
     ok: boolean;
     error: string;
     rpcError?: undefined;
+    result?: undefined;
     message?: undefined;
 } | {
-    result?: undefined;
     ok: boolean;
     error: any;
     rpcError: any;
+    result?: undefined;
     message?: undefined;
 } | {
     error?: undefined;
@@ -247,6 +247,7 @@ export declare function normalizeMcpConnectorPublic(raw?: any, allConnectors?: a
         pinnedTools: any;
     };
     protocolProfile: any;
+    gatewayAuthPolicy: import("./mcp-identity-gateway.js").GatewayAuthPolicy;
     discoveryCache?: {
         toolsTtlMs: number;
         resourcesTtlMs: number;
@@ -257,6 +258,11 @@ export declare function normalizeMcpConnectorPublic(raw?: any, allConnectors?: a
     };
     telemetry: any;
     designAudit: any;
+    hasWebhookSecret: boolean;
+    webhookSecretPreview: string;
+    twoWayChannel?: import("./mcp-bidirectional-bridge.js").TwoWayChannelConfig;
+    twoWayEvents?: any;
+    pendingElicitations?: any;
     securityAudit: {
         status: string;
         manifestDigest: string;

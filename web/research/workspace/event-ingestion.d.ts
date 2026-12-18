@@ -108,13 +108,13 @@ export declare function extractGmailAddedMessageIds(historyJson?: any): {
     nextPageToken: string;
 };
 export declare function decodePubSubPushMessage(body?: any): {
-    error?: undefined;
     ok: boolean;
     emailAddress: string;
     historyId: string;
     messageId: string;
     publishTime: string;
     subscription: string;
+    error?: undefined;
 } | {
     emailAddress?: undefined;
     historyId?: undefined;

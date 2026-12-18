@@ -5,3 +5,5 @@ export * from './mcp-eval.js';
 export * from './mcp-routing.js';
 export * from './mcp-directory.js';
 export * from './mcp-oauth-dcr.js';
+export * from './mcp-identity-gateway.js';
+export * from './mcp-bidirectional-bridge.js';

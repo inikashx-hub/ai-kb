@@ -244,6 +244,9 @@ export interface WebAppState {
   mcpTelemetryByServer: Record<string, any>;
   mcpEvalHistory: any[];
   mcpDesignReport: any;
+  mcpGatewaySummary: any;
+  mcpGatewayDelegationResult: any;
+  mcpTwoWaySummary: any;
   tutorLastServerContextBudget: any;
   codingSessions: any[];
   codingActiveSessionId: string;

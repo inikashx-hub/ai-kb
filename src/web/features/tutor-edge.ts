@@ -188,10 +188,14 @@ export async function lockEdgeWorkspaceSession(): Promise<void> {
   appState.edgeWsStatus = "locked";
   appState.edgeWorkspaceToken = "";
   appState.edgeWorkspaceUnlocked = false;
+  appState.mcpConnectors = [];
+  appState.mcpGatewaySummary = null;
+  appState.mcpGatewayDelegationResult = null;
   safeDel(WORKSPACE_TOKEN_CACHE_KEY);
   delete memStore[WORKSPACE_TOKEN_CACHE_KEY];
   updateTopbarAuthBadge();
   await refreshEdgeAuthStatus();
+  void loadMcpConnectors({ quiet: true });
 }
 
 export async function refreshEdgeAuthStatus(): Promise<any> {
@@ -215,6 +219,7 @@ export async function refreshEdgeAuthStatus(): Promise<any> {
       };
       appState.edgeWorkspaceUnlocked = Boolean(data?.authenticated);
       if (appState.edgeWorkspaceUnlocked) {
+        appState.mcpLoadError = "";
         if (!appState.edgeWs) connectEdgeWs();
         void refreshWorkspaceVaultStatuses({ quiet: true });
         void refreshWorkspaceOauthStatus();

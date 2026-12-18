@@ -17,6 +17,11 @@ import {
   validateDynamicClientRegistrationResponse,
   validateRemoteOAuthUrl,
 } from './web/lib/mcp-oauth-dcr-core.mjs';
+import {
+  RFC8693_TOKEN_TYPE_ACCESS,
+  RFC8693_TOKEN_TYPE_ID,
+  buildRfc8693TokenExchangeParams,
+} from './web/lib/mcp-identity-gateway-core.mjs';
 import { verifyCookieRequestOrigin } from './web/lib/duet-core.mjs';
 import { WORKSPACE_OAUTH_SCOPES } from './web/lib/workspace-core.mjs';
 
@@ -1890,5 +1895,149 @@ export async function refreshOAuthAccessToken({
     tokenType: String(data.token_type || 'Bearer').trim(),
     expiresAtMs,
   };
+}
+
+function encodeBase64Url(input) {
+  const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8');
+  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function decodeBase64Url(str) {
+  const padded = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  const mod = padded.length % 4;
+  const normalized = mod ? padded + '='.repeat(4 - mod) : padded;
+  return Buffer.from(normalized, 'base64').toString('utf8');
+}
+
+export async function exchangeRfc8693DelegatedToken({
+  tokenEndpoint = '',
+  subjectToken = '',
+  subjectTokenType = RFC8693_TOKEN_TYPE_ID,
+  actorToken = '',
+  actorTokenType = '',
+  audience = '',
+  resource = '',
+  scope = '',
+  requestedTokenType = RFC8693_TOKEN_TYPE_ACCESS,
+  clientId = '',
+  clientSecret = '',
+  authMethod = 'none',
+  fetchImpl = fetch,
+  allowLocalhost = false,
+  nowMs = Date.now(),
+} = {}) {
+  const urlCheck = validateRemoteOAuthUrl(tokenEndpoint, { allowLocalhost });
+  if (!urlCheck.ok) {
+    throw new Error(`Invalid RFC 8693 token endpoint: ${urlCheck.error}`);
+  }
+  const cleanSubject = String(subjectToken || '').trim();
+  if (!cleanSubject) {
+    throw new Error('Missing subject_token for RFC 8693 token exchange.');
+  }
+
+  const paramsObj = buildRfc8693TokenExchangeParams({
+    subjectToken: cleanSubject,
+    subjectTokenType,
+    audience,
+    resource,
+    scope,
+    actorToken,
+    actorTokenType,
+    requestedTokenType,
+  });
+  const bodyParams = new URLSearchParams(paramsObj);
+  const headers = {
+    Accept: 'application/json',
+    'Content-Type': 'application/x-www-form-urlencoded',
+  };
+  if (authMethod === 'client_secret_basic' && clientId && clientSecret) {
+    const basic = Buffer.from(`${clientId}:${clientSecret}`, 'utf8').toString('base64');
+    headers.Authorization = `Basic ${basic}`;
+  } else {
+    if (clientId) bodyParams.set('client_id', String(clientId));
+    if (clientSecret) bodyParams.set('client_secret', String(clientSecret));
+  }
+
+  const resp = await fetchImpl(urlCheck.url, {
+    method: 'POST',
+    headers,
+    body: bodyParams.toString(),
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || data.error) {
+    throw new Error(String(data.error_description || data.error || `RFC 8693 token exchange failed (HTTP ${resp.status})`));
+  }
+  const accessToken = String(data.access_token || '').trim();
+  if (!accessToken) {
+    throw new Error('RFC 8693 endpoint did not return an access_token.');
+  }
+  const expiresInSec = Math.max(30, Number(data.expires_in || 300) || 300);
+  return {
+    accessToken,
+    issuedTokenType: String(data.issued_token_type || requestedTokenType).trim(),
+    tokenType: String(data.token_type || 'Bearer').trim(),
+    scope: String(data.scope || (Array.isArray(scope) ? scope.join(' ') : scope || '')).trim(),
+    expiresInSec,
+    expiresAtMs: Math.trunc(nowMs + expiresInSec * 1000),
+  };
+}
+
+export function mintSignedGatewayAssertionToken({
+  claims = {},
+  secret = '',
+} = {}) {
+  const headerB64 = encodeBase64Url(JSON.stringify({ alg: 'HS256', typ: 'AIKB-GW+JWT' }));
+  const payloadB64 = encodeBase64Url(JSON.stringify(claims || {}));
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const key = Buffer.isBuffer(secret)
+    ? secret
+    : crypto
+        .createHash('sha256')
+        .update(String(secret || process.env.SESSION_SIGNING_SECRET || process.env.WORKSPACE_AUTH_SECRET || 'aikb-dev-gateway-key'), 'utf8')
+        .digest();
+  const sig = crypto.createHmac('sha256', key).update(signingInput, 'utf8').digest();
+  const sigB64 = encodeBase64Url(sig);
+  return `aikb_gw1.${signingInput}.${sigB64}`;
+}
+
+export function verifySignedGatewayAssertionToken(token = '', { secret = '', expectedAudience = '', nowMs = Date.now() } = {}) {
+  const clean = String(token || '').trim();
+  if (!clean.startsWith('aikb_gw1.')) {
+    return { valid: false, reason: 'Invalid gateway token prefix' };
+  }
+  const parts = clean.slice('aikb_gw1.'.length).split('.');
+  if (parts.length !== 3) {
+    return { valid: false, reason: 'Malformed gateway assertion structure' };
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const key = Buffer.isBuffer(secret)
+    ? secret
+    : crypto
+        .createHash('sha256')
+        .update(String(secret || process.env.SESSION_SIGNING_SECRET || process.env.WORKSPACE_AUTH_SECRET || 'aikb-dev-gateway-key'), 'utf8')
+        .digest();
+  const expectedSig = encodeBase64Url(crypto.createHmac('sha256', key).update(signingInput, 'utf8').digest());
+  const a = Buffer.from(expectedSig, 'utf8');
+  const b = Buffer.from(sigB64, 'utf8');
+  if (!a.length || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { valid: false, reason: 'Invalid gateway HMAC signature' };
+  }
+  let claims = null;
+  try {
+    claims = JSON.parse(decodeBase64Url(payloadB64));
+  } catch {
+    return { valid: false, reason: 'Corrupted assertion claims' };
+  }
+  const nowSec = Math.floor(nowMs / 1000);
+  if (Number(claims?.exp || 0) <= nowSec) {
+    return { valid: false, reason: 'Gateway assertion expired' };
+  }
+  if (expectedAudience && String(claims?.aud || '') !== String(expectedAudience)) {
+    return { valid: false, reason: 'Audience mismatch' };
+  }
+  return { valid: true, claims };
 }
 

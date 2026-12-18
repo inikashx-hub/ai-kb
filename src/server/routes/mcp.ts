@@ -6,6 +6,7 @@ import {
   buildProviderOAuthStartAsync,
   buildRemoteMcpOAuthStartAsync,
   discoverRemoteMcpOAuth,
+  getGoogleWorkspaceOAuthStatus,
   getOAuthAppUrl,
   getOAuthRedirectUri,
   isAllowedOAuthMutationOrigin,
@@ -86,6 +87,45 @@ async function fetchOfficialMcpRegistryItems(query = '', allowLocalhost = false)
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function resolveWorkspaceGoogleIdentityAsync(req: Request, tenant: any, ctx: ServerRuntimeContext) {
+  const oauthMeta = getGoogleWorkspaceOAuthStatus(process.env);
+  let user: any = null;
+  try {
+    if (tenant?.userId && ctx.localEdge?.authService?.getUserById) {
+      user = await ctx.localEdge.authService.getUserById(tenant.userId);
+    }
+  } catch {}
+  let vaultedTokens: Record<string, string> = {};
+  try {
+    const wsCtx =
+      (await ctx.localEdge?.getWorkspaceContextAsync?.(tenant.workspaceId).catch(() => null)) ||
+      ctx.localEdge?.getWorkspaceContext?.(tenant.workspaceId) ||
+      ctx.localEdge;
+    if (wsCtx?.resolveVaultedTokensAsync && ctx.verifyExpressSameOrigin(req).ok) {
+      vaultedTokens = (await wsCtx.resolveVaultedTokensAsync({})) || {};
+    }
+  } catch {}
+  const firstToken = Object.values(vaultedTokens || {}).find(v => typeof v === 'string' && v.trim().length > 0) || '';
+  const headerEmail = String(req.get?.('x-firebase-email') || '').trim();
+  const userEmail = String(user?.email || headerEmail || '').trim();
+  const hasToken = Boolean(firstToken);
+  const authenticated = Boolean(
+    hasToken ||
+      (userEmail && !/^(default|anonymous|local)/i.test(String(tenant?.mode || ''))) ||
+      user?.firebaseUid
+  );
+  return {
+    authenticated,
+    email: userEmail,
+    subject: String(user?.firebaseUid || (authenticated ? tenant?.userId || '' : '')).slice(0, 128),
+    displayName: String(user?.displayName || userEmail || '').slice(0, 120),
+    provider: 'google',
+    googleOfflineConfigured: Boolean(oauthMeta.configured),
+    hasSubjectToken: hasToken,
+    subjectToken: firstToken,
+  };
 }
 
 export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void {
@@ -534,6 +574,267 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     }
   });
 
+  app.get('/api/mcp/identity-gateway', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const googleIdentity = await resolveWorkspaceGoogleIdentityAsync(req, tenant, ctx);
+    const summary = wsMcp.getIdentityGatewaySummary({
+      authenticated: googleIdentity.authenticated,
+      email: googleIdentity.email,
+      subject: googleIdentity.subject,
+      displayName: googleIdentity.displayName,
+      provider: googleIdentity.provider,
+      googleOfflineConfigured: googleIdentity.googleOfflineConfigured,
+    });
+    return res.json({
+      ok: true,
+      runtime: 'express',
+      workspaceId: tenant.workspaceId,
+      summary,
+    });
+  });
+
+  app.post('/api/mcp/connectors/:id/persona-policy', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site persona policy update rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const connector = wsMcp.setGatewayAuthPolicy(String(req.params.id || ''), req.body || {});
+      const googleIdentity = await resolveWorkspaceGoogleIdentityAsync(req, tenant, ctx);
+      const summary = wsMcp.getIdentityGatewaySummary({
+        authenticated: googleIdentity.authenticated,
+        email: googleIdentity.email,
+        subject: googleIdentity.subject,
+        displayName: googleIdentity.displayName,
+        provider: googleIdentity.provider,
+        googleOfflineConfigured: googleIdentity.googleOfflineConfigured,
+      });
+      return res.json({ ok: true, runtime: 'express', connector, summary });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to update connector persona policy.') });
+    }
+  });
+
+  app.post('/api/mcp/identity-gateway/delegate', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site identity delegation rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const body = req.body || {};
+    const serverId = String(body.serverId || '').trim();
+    if (!serverId) {
+      return res.status(400).json({ error: 'serverId is required.' });
+    }
+    try {
+      const realGoogleIdentity = await resolveWorkspaceGoogleIdentityAsync(req, tenant, ctx);
+      const dryRun = body.dryRun !== false;
+      const simGoogle =
+        dryRun && body.simulateAuthenticatedGoogle === true && !realGoogleIdentity.authenticated
+          ? {
+              authenticated: true,
+              email: 'operator@workspace.local',
+              subject: `sim_${tenant.userId || 'owner'}`,
+              displayName: 'Simulated Google Sign-In',
+              provider: 'google',
+              googleOfflineConfigured: realGoogleIdentity.googleOfflineConfigured,
+              subjectToken: '',
+            }
+          : realGoogleIdentity;
+      const out = await wsMcp.delegateGatewayToken(serverId, {
+        googleIdentity: simGoogle,
+        persona: String(body.persona || 'interactive_user'),
+        requestedScopes: body.requestedScopes || [],
+        targetAudience: String(body.targetAudience || ''),
+        toolAccessLevel: String(body.toolAccessLevel || 'read'),
+        dryRun,
+        subjectToken: simGoogle.subjectToken || '',
+      });
+      return res.json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        simulatedGoogleIdentity: Boolean(dryRun && body.simulateAuthenticatedGoogle === true && !realGoogleIdentity.authenticated),
+        ...out,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to evaluate identity gateway delegation.') });
+    }
+  });
+
+  app.post('/api/mcp/two-way/connect', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site Two-Way connector creation rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const body = req.body || {};
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const baseOrigin = host ? `${proto}://${host}` : '';
+    try {
+      const out = await wsMcp.connectTwoWaySite({
+        id: String(body.id || ''),
+        name: String(body.name || ''),
+        originUrl: String(body.originUrl || body.url || ''),
+        readPath: String(body.readPath || '/api/me'),
+        writePath: String(body.writePath || '/api/reply'),
+        callbackUrl: String(body.callbackUrl || ''),
+        allowAutonomousAgent: Boolean(body.allowAutonomousAgent),
+        manifest: body.manifest && typeof body.manifest === 'object' ? body.manifest : null,
+        probeManifest: Boolean(body.probeManifest),
+        rotateSecret: Boolean(body.rotateSecret),
+      });
+      const summary = wsMcp.getTwoWayBridgeSummary({ baseOrigin });
+      return res.status(201).json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        ...out,
+        summary,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to connect Two-Way Website Bridge.') });
+    }
+  });
+
+  app.get('/api/mcp/two-way/events', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const baseOrigin = host ? `${proto}://${host}` : '';
+    const connectorId = typeof req.query.connectorId === 'string' ? req.query.connectorId : '';
+    const summary = wsMcp.getTwoWayBridgeSummary({ baseOrigin, connectorId });
+    return res.json({
+      ok: true,
+      runtime: 'express',
+      workspaceId: tenant.workspaceId,
+      summary,
+    });
+  });
+
+  const handleTwoWayWebhookIngest = async (req: Request, res: Response) => {
+    const connectorId = String(req.params.id || '').trim();
+    if (!connectorId) {
+      return res.status(400).json({ error: 'Connector ID is required.' });
+    }
+    const sigHeader = String(req.headers['x-mcp-signature-256'] || req.headers['x-hub-signature-256'] || '').trim();
+    const authHeader = String(req.headers.authorization || '').trim();
+    const hasCryptoCredential = Boolean(sigHeader || /^Bearer\s+aikb_gw1\./i.test(authHeader));
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const baseOrigin = host ? `${proto}://${host}` : '';
+
+    let workspaceId = String(req.query.workspaceId || 'default').replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 48) || 'default';
+    let operatorVerified = false;
+    let requireSignature = true;
+
+    if (!hasCryptoCredential) {
+      const originCheck = ctx.verifyExpressSameOrigin(req);
+      if (!originCheck.ok) {
+        return res.status(401).json({ error: 'Missing webhook signature and cross-origin operator session.' });
+      }
+      const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+      if (!tenant.ok) {
+        return res.status(tenant.status || 401).json({ error: tenant.error || 'Unauthorized webhook ingress.' });
+      }
+      if (req.body?.simulate === true) {
+        workspaceId = tenant.workspaceId;
+        operatorVerified = true;
+        requireSignature = false;
+      }
+    }
+
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(workspaceId);
+    try {
+      const out = await wsMcp.ingestTwoWayWebhookEvent(connectorId, req.body || {}, {
+        rawBody: String((req as any).rawBody || ''),
+        signatureHeader: sigHeader,
+        authorizationHeader: authHeader,
+        requireSignature,
+        operatorVerified,
+        baseOrigin,
+      });
+      return res.json({
+        ok: true,
+        runtime: 'express',
+        workspaceId,
+        ...out,
+      });
+    } catch (err: any) {
+      const status = Number(err?.statusCode) || 400;
+      return res.status(status).json({ error: String(err?.message || 'Failed to ingest inbound Two-Way webhook event.') });
+    }
+  };
+
+  app.post('/api/mcp/connectors/:id/events/ingest', handleTwoWayWebhookIngest);
+  app.post('/api/mcp/two-way/webhook/:id', handleTwoWayWebhookIngest);
+
+  app.post('/api/mcp/connectors/:id/elicitations/:elicitationId/respond', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site elicitation response rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const body = req.body || {};
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const baseOrigin = host ? `${proto}://${host}` : '';
+    try {
+      const googleIdentity = await resolveWorkspaceGoogleIdentityAsync(req, tenant, ctx);
+      const out = await wsMcp.resolveTwoWayElicitation(String(req.params.id || ''), String(req.params.elicitationId || ''), {
+        action: String(body.action || 'accept'),
+        content: body.content && typeof body.content === 'object' ? body.content : {},
+        persona: String(body.persona || 'interactive_user'),
+        googleIdentity,
+        dispatchCallback: body.dispatchCallback !== false,
+        baseOrigin,
+      });
+      return res.json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        ...out,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to resolve Two-Way elicitation request.') });
+    }
+  });
+
+  app.post('/api/mcp/connectors/:id/webhook-secret/rotate', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site webhook secret rotation rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const out = await wsMcp.rotateTwoWayWebhookSecret(String(req.params.id || ''));
+      return res.json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        ...out,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to rotate webhook secret.') });
+    }
+  });
+
   app.get('/api/mcp/tasks', async (req: Request, res: Response) => {
     const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
     if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
@@ -893,10 +1194,13 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
       if (dlp.blocked) {
         return res.status(403).json({ error: dlp.blockReason, dlpBlocked: true });
       }
+      const googleIdentity = await resolveWorkspaceGoogleIdentityAsync(req, tenant, ctx);
       const rawRes = await wsMcp.executeTool(serverId, toolName, cleanArgs, {
         ...(sessionId ? { sessionId: String(sessionId).slice(0, 80) } : {}),
         ...(runId ? { runId: String(runId).slice(0, 80) } : {}),
         ...(racReanchor === true ? { racReanchor: true } : {}),
+        ...(req.body?.persona ? { persona: String(req.body.persona) } : {}),
+        googleIdentity,
       });
       const cited = formatMcpToolResultAsCitation(conn?.name || serverId, toolName, rawRes, []);
       const isUntrustedBuiltin = Boolean(conn?.untrustedExternalReads || conn?.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID);

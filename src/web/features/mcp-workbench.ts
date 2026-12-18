@@ -1,10 +1,16 @@
 import { appState } from "../core/state.js";
-import { domEl } from "../core/helpers.js";
+import { copyText, domEl } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
 import { auditMcpConnectorSecurity, classifyMcpToolAccess } from "../../lib/mcp-core.mjs";
 import { MCP_EVAL_SUITES, MCP_FAULT_PROFILES } from "../../lib/mcp-eval-core.mjs";
 import { MCP_INTERFACE_PROFILES } from "../../lib/mcp-design-core.mjs";
 import { MCP_ROUTING_MODES, normalizeEcosystemRoutingConfig } from "../../lib/mcp-routing-core.mjs";
+import {
+  normalizeGatewayAuthPolicy,
+  parseGatewayScopes,
+  summarizeGatewayAuthPosture,
+} from "../../lib/mcp-identity-gateway-core.mjs";
+import { summarizeTwoWayBridgeOverview } from "../../lib/mcp-bidirectional-bridge-core.mjs";
 import {
   buildToolArgsTemplate,
   formatGuardPresetPayload,
@@ -26,6 +32,16 @@ let webSearchLoading = false;
 let guardLoading = false;
 let lineageLoading = false;
 let evalRunning = false;
+let gatewayFormConnectorId = "";
+let gatewayFormDirty = false;
+let gatewayPolicyStatusMsg = "";
+let gatewaySaving = false;
+let gatewaySimLoading = false;
+let twoWaySaving = false;
+let twoWayActionLoading = false;
+let twoWayFormStatusMsg = "";
+let twoWaySelectedSiteId = "";
+const twoWayOneTimeSecrets = new Map<string, string>();
 
 export function getMcpBaseUrl(): string {
   const endpoints = getUnifiedEdgeEndpoints();
@@ -77,10 +93,223 @@ function formatJsonPreview(value: any): string {
   }
 }
 
+function getComputedGatewaySummary(): any {
+  const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+  const serverSum = appState.mcpGatewaySummary;
+  if (serverSum && typeof serverSum === "object" && serverSum.totalConnectors === connectors.length) {
+    return serverSum;
+  }
+  return summarizeGatewayAuthPosture(connectors, serverSum?.googleIdentity || null);
+}
+
+function getComputedTwoWaySummary(): any {
+  const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+  const serverSum = appState.mcpTwoWaySummary;
+  if (serverSum && typeof serverSum === "object" && Array.isArray(serverSum.sites)) {
+    return serverSum;
+  }
+  const baseOrigin = typeof window !== "undefined" ? window.location.origin : "";
+  return summarizeTwoWayBridgeOverview(connectors, baseOrigin);
+}
+
+function renderTwoWayBridgeCard(): void {
+  const kpiEl = domEl("mcpTwoWayKpis");
+  const statusEl = domEl("mcpTwoWayFormStatus");
+  const connectBtn = domEl("mcpTwoWayConnectBtn") as HTMLButtonElement | null;
+  const siteSel = domEl("mcpTwoWaySiteSelect") as HTMLSelectElement | null;
+  const secretEl = domEl("mcpTwoWaySecretPreviewText");
+  const webhookEl = domEl("mcpTwoWayWebhookEndpointText");
+  const copyBtn = domEl("mcpTwoWayCopyWebhookBtn") as HTMLButtonElement | null;
+  const rotateBtn = domEl("mcpTwoWayRotateSecretBtn") as HTMLButtonElement | null;
+  const simPushBtn = domEl("mcpTwoWaySimPushBtn") as HTMLButtonElement | null;
+  const simElicitBtn = domEl("mcpTwoWaySimElicitBtn") as HTMLButtonElement | null;
+  const elicitListEl = domEl("mcpTwoWayElicitList");
+  const eventsListEl = domEl("mcpTwoWayEventsList");
+
+  const summary = getComputedTwoWaySummary();
+  const sites = Array.isArray(summary?.sites) ? summary.sites : [];
+
+  if (kpiEl) {
+    kpiEl.innerHTML = `
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Connected WebMCP Sites</div>
+        <div class="tutor-mcp-metric-val">${Number(summary?.twoWaySiteCount || 0)} site(s)</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Inbound / Outbound Events</div>
+        <div class="tutor-mcp-metric-val">${Number(summary?.totalEventsCount || 0)}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Pending Elicitations</div>
+        <div class="tutor-mcp-metric-val">${Number(summary?.pendingElicitationCount || 0)}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Injection Alerts Scrubbed</div>
+        <div class="tutor-mcp-metric-val">${Number(summary?.injectionFlaggedCount || 0)}</div>
+      </div>
+    `;
+  }
+
+  if (connectBtn) connectBtn.disabled = twoWaySaving;
+  if (statusEl) {
+    statusEl.textContent = twoWayFormStatusMsg;
+  }
+
+  const chosenId = syncSelectOptions(
+    siteSel,
+    sites.map((s: any) => ({
+      value: String(s.id),
+      label: `${s.name || s.id} (${s.manifestSource === "webmcp_well_known" ? ".well-known" : "WebMCP"})`,
+    })),
+    twoWaySelectedSiteId
+  );
+  if (chosenId) twoWaySelectedSiteId = chosenId;
+  const activeSite = sites.find((s: any) => s.id === chosenId) || sites[0] || null;
+
+  if (webhookEl) {
+    webhookEl.textContent = activeSite?.webhookUrl
+      ? activeSite.webhookUrl
+      : "Connect a site to assign a webhook endpoint";
+  }
+  if (secretEl) {
+    const oneTime = activeSite?.id ? twoWayOneTimeSecrets.get(activeSite.id) : "";
+    secretEl.textContent = oneTime
+      ? `${oneTime} (copied/save now)`
+      : activeSite?.webhookSecretPreview
+        ? `${activeSite.webhookSecretPreview} (sealed)`
+        : "—";
+  }
+
+  const hasSite = Boolean(activeSite);
+  if (copyBtn) copyBtn.disabled = !hasSite;
+  if (rotateBtn) rotateBtn.disabled = !hasSite || twoWayActionLoading;
+  if (simPushBtn) simPushBtn.disabled = !hasSite || twoWayActionLoading;
+  if (simElicitBtn) simElicitBtn.disabled = !hasSite || twoWayActionLoading;
+
+  if (elicitListEl) {
+    const elicitations = Array.isArray(summary?.elicitations) ? summary.elicitations : [];
+    elicitListEl.innerHTML = elicitations.length
+      ? elicitations
+          .slice(0, 10)
+          .map((el: any) => {
+            const st = String(el.status || "pending").toLowerCase();
+            const isPending = st === "pending";
+            const badgeCls = st === "accepted" ? "ok" : st === "declined" || st === "cancelled" ? "err" : "warn";
+            const fields = Array.isArray(el.requestedFields) ? el.requestedFields : [];
+            const fieldsHtml = isPending
+              ? `<div class="mcp-two-way-elicit-fields">${fields
+                  .map((f: any) => {
+                    const key = String(f.key || "response");
+                    const label = String(f.label || key);
+                    if (f.type === "boolean") {
+                      return `<label class="checkbox-label"><input type="checkbox" data-elicit-field="${escapeHtml(key)}" ${f.defaultValue === "true" ? "checked" : ""} /> ${escapeHtml(label)}</label>`;
+                    }
+                    return `<label class="meta">${escapeHtml(label)}<input type="${f.type === "number" ? "number" : "text"}" data-elicit-field="${escapeHtml(key)}" value="${escapeHtml(f.defaultValue || "")}" placeholder="${escapeHtml(label)}" /></label>`;
+                  })
+                  .join("")}</div>
+                <div class="mcp-two-way-elicit-actions">
+                  <button type="button" class="good-btn" data-elicit-respond="accept" data-conn-id="${escapeHtml(el.connectorId)}" data-elicit-id="${escapeHtml(el.elicitationId)}">Accept &amp; Send Signed Reply</button>
+                  <button type="button" class="rec-btn" data-elicit-respond="decline" data-conn-id="${escapeHtml(el.connectorId)}" data-elicit-id="${escapeHtml(el.elicitationId)}">Decline</button>
+                </div>`
+              : `<div class="meta" style="margin-top:6px;">Resolved (${escapeHtml(st)})${el.callbackStatus ? ` · Callback: ${escapeHtml(el.callbackStatus)}` : ""}${el.tokenPreview ? ` · Token ${escapeHtml(el.tokenPreview)}` : ""}</div>`;
+            return `
+              <div class="tutor-mcp-eval-case-row" data-elicit-card="${escapeHtml(el.elicitationId)}">
+                <div class="tutor-mcp-eval-case-top">
+                  <strong>${escapeHtml(el.connectorName || el.connectorId)}</strong>
+                  <span class="tutor-mcp-eval-case-status ${badgeCls}">${escapeHtml(st.toUpperCase())}${el.injectionFlagged ? " · SCRUBBED" : ""}</span>
+                </div>
+                <div style="font-size:0.84rem;margin-top:4px;">${escapeHtml(el.message || "Elicitation request")}</div>
+                <div class="meta" style="margin-top:4px;">Callback: ${escapeHtml(el.callbackUrl || "origin-pinned")} · Audience: ${escapeHtml(el.targetAudience || "")}</div>
+                ${fieldsHtml}
+              </div>
+            `;
+          })
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No pending two-way elicitations. Connect a site above and trigger Simulate Elicitation or receive an inbound request.</div></div>`;
+
+    elicitListEl.querySelectorAll("button[data-elicit-respond]").forEach((btn: any) => {
+      btn.addEventListener("click", async () => {
+        const action = String(btn.dataset.elicitRespond || "accept");
+        const connId = String(btn.dataset.connId || "");
+        const elicitId = String(btn.dataset.elicitId || "");
+        if (!connId || !elicitId) return;
+
+        const card = btn.closest("[data-elicit-card]");
+        const content: Record<string, any> = {};
+        card?.querySelectorAll("[data-elicit-field]")?.forEach((inp: any) => {
+          const k = inp.dataset.elicitField;
+          if (!k) return;
+          if (inp.type === "checkbox") content[k] = Boolean(inp.checked);
+          else if (inp.type === "number") content[k] = Number(inp.value || 0);
+          else content[k] = String(inp.value || "").trim();
+        });
+
+        twoWayActionLoading = true;
+        twoWayFormStatusMsg = `Signing & dispatching ${action} reply for ${elicitId}...`;
+        renderTwoWayBridgeCard();
+        try {
+          const resp = await edgeRelayAwareFetch(
+            `${getMcpBaseUrl()}/connectors/${encodeURIComponent(connId)}/elicitations/${encodeURIComponent(elicitId)}/respond`,
+            {
+              method: "POST",
+              headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+              body: JSON.stringify({ action, content, persona: "interactive_user" }),
+            }
+          ).catch(() => null);
+          const data = await resp?.json().catch(() => ({}));
+          if (resp?.ok) {
+            if (data?.summary) appState.mcpTwoWaySummary = data.summary;
+            twoWayFormStatusMsg = `Elicitation ${action}: ${data?.elicitation?.callbackStatus || "processed"}${data?.tokenPreview ? ` · JWT ${data.tokenPreview}` : ""}`;
+            if (onReloadConnectorsGlobal) void onReloadConnectorsGlobal();
+          } else {
+            twoWayFormStatusMsg = `Failed to respond: ${data?.error || "request rejected"}`;
+          }
+        } finally {
+          twoWayActionLoading = false;
+          renderTwoWayBridgeCard();
+        }
+      });
+    });
+  }
+
+  if (eventsListEl) {
+    const events = Array.isArray(summary?.events) ? summary.events : [];
+    eventsListEl.innerHTML = events.length
+      ? events
+          .slice(0, 15)
+          .map((ev: any) => {
+            const isOutbound = ev.direction === "outbound";
+            const statusCls = ev.injectionFlagged ? "err" : isOutbound ? "ok" : "warn";
+            return `
+              <div class="tutor-mcp-eval-case-row">
+                <div class="tutor-mcp-eval-case-top">
+                  <strong>${escapeHtml(String(ev.direction || "inbound").toUpperCase())} · ${escapeHtml(ev.kind || "event")}</strong>
+                  <span class="tutor-mcp-eval-case-status ${statusCls}">${escapeHtml(ev.authVerifiedBy || "verified")}${ev.injectionFlagged ? " · FLAGGED" : ""}</span>
+                </div>
+                <div style="font-size:0.83rem;margin-top:3px;">${escapeHtml(ev.summary || "")}</div>
+                <div class="meta" style="margin-top:3px;">${escapeHtml(ev.connectorName || ev.connectorId)} · Aud: ${escapeHtml(ev.targetAudience || "")}</div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No inbound webhook pushes or outbound signed callbacks recorded yet.</div></div>`;
+  }
+}
+
+let onReloadConnectorsGlobal: (() => Promise<void>) | undefined;
+
 function renderOverviewKpis(): void {
   const grid = domEl("mcpOverviewKpis");
-  if (!grid) return;
   const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+  const gwSummary = getComputedGatewaySummary();
+  const badgeEl = domEl("mcpGatewayOverviewBadge");
+  if (badgeEl) {
+    const idNote = gwSummary?.googleIdentity?.authenticated
+      ? gwSummary.googleIdentity.email || "Google Linked"
+      : "Gateway Ready";
+    badgeEl.textContent = `${idNote} · ${Number(gwSummary?.googleSsoCount || 0)} SSO · ${Number(gwSummary?.governedPct ?? 100)}% governed · ${Number(gwSummary?.autonomousReadyCount || 0)}/${Number(gwSummary?.totalConnectors || 0)} agent-ready`;
+  }
+  if (!grid) return;
   const metrics = summarizeMcpWorkspaceMetrics(
     connectors,
     appState.mcpPoolStatus,
@@ -381,7 +610,116 @@ function renderSecurityPane(): void {
     }
   }
 
+  renderIdentityGatewayPane();
   renderLineagePane();
+}
+
+function renderIdentityGatewayPane(): void {
+  const summary = getComputedGatewaySummary();
+  const conn = getSelectedConnector();
+  const kpiEl = domEl("mcpGatewayKpis");
+  const titleEl = domEl("mcpGatewayPolicyTitle");
+  const hintEl = domEl("mcpGatewayPolicyAudienceHint");
+  const credSel = domEl("mcpGatewayCredModeSelect") as HTMLSelectElement | null;
+  const audInp = domEl("mcpGatewayAudienceInput") as HTMLInputElement | null;
+  const scopesInp = domEl("mcpGatewayScopesInput") as HTMLInputElement | null;
+  const endpointInp = domEl("mcpGatewayRfcEndpointInput") as HTMLInputElement | null;
+  const userChk = domEl("mcpGatewayUserPersonaCheck") as HTMLInputElement | null;
+  const agentChk = domEl("mcpGatewayAgentPersonaCheck") as HTMLInputElement | null;
+  const saveBtn = domEl("mcpGatewaySavePolicyBtn") as HTMLButtonElement | null;
+  const statusEl = domEl("mcpGatewayPolicyStatus");
+  const resMetaEl = domEl("mcpGatewayResultMeta");
+  const resPreEl = domEl("mcpGatewayResultPre");
+  const simGoogleChk = domEl("mcpGatewaySimGoogleCheck") as HTMLInputElement | null;
+
+  if (kpiEl) {
+    const gId = summary?.googleIdentity || {};
+    const identityText = gId.authenticated
+      ? gId.email || gId.displayName || "Google Signed In"
+      : "Unlinked (Sim Mode)";
+    kpiEl.innerHTML = `
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Google Gateway Identity</div>
+        <div class="tutor-mcp-metric-val">${escapeHtml(identityText)}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Unified Google SSO</div>
+        <div class="tutor-mcp-metric-val">${Number(summary?.googleSsoCount || 0)} / ${Number(summary?.totalConnectors || 0)} sites</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Autonomous Agent Ready</div>
+        <div class="tutor-mcp-metric-val">${Number(summary?.autonomousReadyCount || 0)} / ${Number(summary?.totalConnectors || 0)}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Governed Auth Posture</div>
+        <div class="tutor-mcp-metric-val">${Number(summary?.governedPct ?? 100)}% (${Number(summary?.unauthenticatedCount || 0)} open)</div>
+      </div>
+    `;
+  }
+
+  if (simGoogleChk && summary?.googleIdentity?.authenticated) {
+    simGoogleChk.checked = true;
+  }
+
+  if (!conn) {
+    if (titleEl) titleEl.textContent = "Connector Identity & Persona Policy";
+    if (hintEl) hintEl.textContent = "Pinned Audience: —";
+    if (saveBtn) saveBtn.disabled = true;
+  } else {
+    const policy = normalizeGatewayAuthPolicy(conn.gatewayAuthPolicy, conn);
+    if (titleEl) titleEl.textContent = `Identity & Persona Policy · ${conn.name || conn.id}`;
+    if (hintEl) hintEl.textContent = `Pinned Audience: ${policy.targetAudience}`;
+    if (saveBtn) saveBtn.disabled = gatewaySaving;
+
+    if (conn.id !== gatewayFormConnectorId || !gatewayFormDirty) {
+      gatewayFormConnectorId = String(conn.id);
+      gatewayFormDirty = false;
+      if (credSel) credSel.value = policy.credentialMode;
+      if (audInp) audInp.value = policy.targetAudience;
+      if (scopesInp) scopesInp.value = (policy.delegatedScopes || []).join(" ");
+      if (endpointInp) endpointInp.value = policy.rfc8693TokenEndpoint || "";
+      if (userChk) userChk.checked = Boolean(policy.allowInteractiveUser);
+      if (agentChk) agentChk.checked = Boolean(policy.allowAutonomousAgent);
+    }
+  }
+
+  if (statusEl && gatewayPolicyStatusMsg) {
+    statusEl.textContent = gatewayPolicyStatusMsg;
+  }
+
+  const delRes = appState.mcpGatewayDelegationResult;
+  if (resMetaEl) {
+    if (gatewaySimLoading) {
+      resMetaEl.textContent = "Evaluating Two-Axis Persona policy & minting RFC 8693 assertion...";
+    } else if (delRes?.error) {
+      resMetaEl.textContent = `Delegation failed: ${delRes.error}`;
+    } else if (delRes?.verdict) {
+      const v = delRes.verdict;
+      const decisionLabel = String(v.decision || "block").toUpperCase();
+      const simNote = delRes.simulatedGoogleIdentity ? " · Using Simulated Google Identity" : "";
+      const previewNote = delRes.tokenPreview ? ` · Token ${delRes.tokenPreview}` : "";
+      resMetaEl.textContent = `${decisionLabel} [${v.persona} · ${delRes.exchangeMethod || "gateway"}] — ${v.reason || ""}${previewNote}${simNote}`;
+    }
+  }
+  if (resPreEl) {
+    const showOut = Boolean(delRes && (delRes.claims || delRes.rfc8693RequestPreview || delRes.verdict || delRes.error));
+    resPreEl.classList.toggle("hidden", !showOut);
+    if (showOut) {
+      resPreEl.textContent = delRes.error
+        ? formatJsonPreview(delRes)
+        : formatJsonPreview({
+            decision: delRes.verdict?.decision,
+            policyCode: delRes.verdict?.policyCode,
+            exchangeMethod: delRes.exchangeMethod,
+            targetAudience: delRes.verdict?.targetAudience,
+            grantedScopes: delRes.verdict?.grantedScopes,
+            strippedScopes: delRes.verdict?.strippedScopes,
+            tokenPreview: delRes.tokenPreview || "",
+            claims: delRes.claims || null,
+            rfc8693RequestPreview: delRes.rfc8693RequestPreview || null,
+          });
+    }
+  }
 }
 
 function renderLineagePane(): void {
@@ -1006,10 +1344,46 @@ export async function loadDesignAndEcosystem(): Promise<void> {
   renderDesignAndRoutingPane();
 }
 
+export async function loadIdentityGatewaySummary(): Promise<void> {
+  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+    renderOverviewKpis();
+    if (normalizeMcpSubTab(appState.mcpActiveSubTab) === "security") renderIdentityGatewayPane();
+    return;
+  }
+  const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/identity-gateway`, {
+    headers: edgeAuthHeaders(),
+  }).catch(() => null);
+  if (resp?.ok) {
+    const data = await resp.json().catch(() => ({}));
+    if (data?.summary) appState.mcpGatewaySummary = data.summary;
+  }
+  renderOverviewKpis();
+  if (normalizeMcpSubTab(appState.mcpActiveSubTab) === "security") {
+    renderIdentityGatewayPane();
+  }
+}
+
+export async function loadTwoWayBridgeSummary(): Promise<void> {
+  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+    renderTwoWayBridgeCard();
+    return;
+  }
+  const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/two-way/events`, {
+    headers: edgeAuthHeaders(),
+  }).catch(() => null);
+  if (resp?.ok) {
+    const data = await resp.json().catch(() => ({}));
+    if (data?.summary) appState.mcpTwoWaySummary = data.summary;
+  }
+  renderTwoWayBridgeCard();
+}
+
 export async function refreshMcpWorkbenchForTab(subTab = appState.mcpActiveSubTab): Promise<void> {
   const normalized = normalizeMcpSubTab(subTab);
-  if (normalized === "security") {
-    await loadLineageReport();
+  if (normalized === "marketplace") {
+    await loadTwoWayBridgeSummary();
+  } else if (normalized === "security") {
+    await Promise.all([loadIdentityGatewaySummary(), loadLineageReport()]);
   } else if (normalized === "pool") {
     await refreshPoolAndTasks();
   } else if (normalized === "benchmarks") {
@@ -1054,7 +1428,8 @@ export function renderMcpWorkbench(): void {
   renderOverviewKpis();
   syncInspectedConnectorBar();
   const sub = normalizeMcpSubTab(appState.mcpActiveSubTab);
-  if (sub === "playground") renderPlaygroundPane();
+  if (sub === "marketplace") renderTwoWayBridgeCard();
+  else if (sub === "playground") renderPlaygroundPane();
   else if (sub === "security") renderSecurityPane();
   else if (sub === "pool") renderPoolPane();
   else if (sub === "benchmarks") renderBenchmarksPane();
@@ -1063,6 +1438,7 @@ export function renderMcpWorkbench(): void {
 
 export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>): void {
   if (typeof document === "undefined") return;
+  if (onReloadConnectors) onReloadConnectorsGlobal = onReloadConnectors;
 
   const subBar = domEl("mcpSubTabBar");
   if (subBar && !subBar.dataset.bound) {
@@ -1470,6 +1846,133 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
     });
   }
 
+  // Google Identity Gateway (Step 1) bindings
+  const openGwBtn = domEl("mcpGatewayOpenConfigBtn");
+  if (openGwBtn && !openGwBtn.dataset.bound) {
+    openGwBtn.dataset.bound = "1";
+    openGwBtn.addEventListener("click", () => {
+      switchMcpSubTab("security");
+      setTimeout(() => {
+        domEl("mcpIdentityGatewayCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    });
+  }
+
+  const refreshGwBtn = domEl("mcpGatewayRefreshBtn");
+  if (refreshGwBtn && !refreshGwBtn.dataset.bound) {
+    refreshGwBtn.dataset.bound = "1";
+    refreshGwBtn.addEventListener("click", () => void loadIdentityGatewaySummary());
+  }
+
+  [
+    "mcpGatewayCredModeSelect",
+    "mcpGatewayAudienceInput",
+    "mcpGatewayScopesInput",
+    "mcpGatewayRfcEndpointInput",
+    "mcpGatewayUserPersonaCheck",
+    "mcpGatewayAgentPersonaCheck",
+  ].forEach(id => {
+    const el = domEl(id);
+    if (el && !el.dataset.gwDirtyBound) {
+      el.dataset.gwDirtyBound = "1";
+      el.addEventListener("input", () => {
+        gatewayFormDirty = true;
+      });
+      el.addEventListener("change", () => {
+        gatewayFormDirty = true;
+      });
+    }
+  });
+
+  const saveGwBtn = domEl("mcpGatewaySavePolicyBtn");
+  if (saveGwBtn && !saveGwBtn.dataset.bound) {
+    saveGwBtn.dataset.bound = "1";
+    saveGwBtn.addEventListener("click", async () => {
+      const conn = getSelectedConnector();
+      if (!conn) return;
+      const credentialMode = String((domEl("mcpGatewayCredModeSelect") as HTMLSelectElement | null)?.value || "google_sso_rfc8693");
+      const targetAudience = String((domEl("mcpGatewayAudienceInput") as HTMLInputElement | null)?.value || "").trim();
+      const delegatedScopes = parseGatewayScopes((domEl("mcpGatewayScopesInput") as HTMLInputElement | null)?.value || "");
+      const rfc8693TokenEndpoint = String((domEl("mcpGatewayRfcEndpointInput") as HTMLInputElement | null)?.value || "").trim();
+      const allowInteractiveUser = Boolean((domEl("mcpGatewayUserPersonaCheck") as HTMLInputElement | null)?.checked ?? true);
+      const allowAutonomousAgent = Boolean((domEl("mcpGatewayAgentPersonaCheck") as HTMLInputElement | null)?.checked);
+
+      gatewaySaving = true;
+      gatewayPolicyStatusMsg = "Saving Two-Axis Identity Gateway policy...";
+      renderIdentityGatewayPane();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(conn.id)}/persona-policy`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            credentialMode,
+            targetAudience,
+            delegatedScopes,
+            rfc8693TokenEndpoint,
+            allowInteractiveUser,
+            allowAutonomousAgent,
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok && data?.connector) {
+          gatewayFormDirty = false;
+          if (data?.summary) appState.mcpGatewaySummary = data.summary;
+          const idx = (appState.mcpConnectors || []).findIndex((c: any) => c.id === data.connector.id);
+          if (idx >= 0) appState.mcpConnectors[idx] = data.connector;
+          gatewayPolicyStatusMsg = `Saved ${data.connector.gatewayAuthPolicy?.credentialMode || credentialMode} policy for "${conn.name || conn.id}".`;
+          if (onReloadConnectors) await onReloadConnectors();
+        } else {
+          gatewayPolicyStatusMsg = `Failed to save policy: ${data?.error || "request rejected"}`;
+        }
+      } finally {
+        gatewaySaving = false;
+        renderOverviewKpis();
+        renderIdentityGatewayPane();
+      }
+    });
+  }
+
+  const testDelegateBtn = domEl("mcpGatewayTestDelegateBtn");
+  if (testDelegateBtn && !testDelegateBtn.dataset.bound) {
+    testDelegateBtn.dataset.bound = "1";
+    testDelegateBtn.addEventListener("click", async () => {
+      const conn = getSelectedConnector();
+      if (!conn) {
+        appState.mcpGatewayDelegationResult = { error: "Select an inspected connector first." };
+        renderIdentityGatewayPane();
+        return;
+      }
+      const persona = String((domEl("mcpGatewaySimPersonaSelect") as HTMLSelectElement | null)?.value || "interactive_user");
+      const toolAccessLevel = String((domEl("mcpGatewaySimAccessSelect") as HTMLSelectElement | null)?.value || "read");
+      const requestedScopes = parseGatewayScopes((domEl("mcpGatewaySimScopesInput") as HTMLInputElement | null)?.value || "");
+      const simulateAuthenticatedGoogle = Boolean((domEl("mcpGatewaySimGoogleCheck") as HTMLInputElement | null)?.checked ?? true);
+
+      gatewaySimLoading = true;
+      renderIdentityGatewayPane();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/identity-gateway/delegate`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            serverId: conn.id,
+            persona,
+            requestedScopes,
+            toolAccessLevel,
+            dryRun: true,
+            simulateAuthenticatedGoogle,
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        appState.mcpGatewayDelegationResult = data && typeof data === "object"
+          ? data
+          : { error: "Delegation simulation failed." };
+      } finally {
+        gatewaySimLoading = false;
+        renderIdentityGatewayPane();
+      }
+    });
+  }
+
   // Pool & Extensions bindings
   const poolResetBtn = domEl("tutorMcpPoolResetBtn");
   if (poolResetBtn && !poolResetBtn.dataset.bound) {
@@ -1632,6 +2135,208 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
       if (resp?.ok && data?.trace) {
         appState.mcpRouteProbeResult = data.trace;
         renderDesignAndRoutingPane();
+      }
+    });
+  }
+
+  // Two-Way Website Bridge (WebMCP + Webhook & Elicitation, Step 2) bindings
+  const twoWayRefreshBtn = domEl("mcpTwoWayRefreshBtn");
+  if (twoWayRefreshBtn && !twoWayRefreshBtn.dataset.bound) {
+    twoWayRefreshBtn.dataset.bound = "1";
+    twoWayRefreshBtn.addEventListener("click", () => void loadTwoWayBridgeSummary());
+  }
+
+  const twoWayForm = domEl("mcpTwoWayConnectForm") as HTMLFormElement | null;
+  if (twoWayForm && !twoWayForm.dataset.bound) {
+    twoWayForm.dataset.bound = "1";
+    twoWayForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      const nameInp = domEl("mcpTwoWayNameInput") as HTMLInputElement | null;
+      const urlInp = domEl("mcpTwoWayUrlInput") as HTMLInputElement | null;
+      const readInp = domEl("mcpTwoWayReadInput") as HTMLInputElement | null;
+      const writeInp = domEl("mcpTwoWayWriteInput") as HTMLInputElement | null;
+      const cbInp = domEl("mcpTwoWayCallbackInput") as HTMLInputElement | null;
+      const probeChk = domEl("mcpTwoWayProbeCheck") as HTMLInputElement | null;
+      const agentChk = domEl("mcpTwoWayAgentCheck") as HTMLInputElement | null;
+
+      const name = String(nameInp?.value || "").trim();
+      const originUrl = String(urlInp?.value || "").trim();
+      const readPath = String(readInp?.value || "/api/me").trim() || "/api/me";
+      const writePath = String(writeInp?.value || "/api/reply").trim() || "/api/reply";
+      const callbackUrl = String(cbInp?.value || "").trim();
+      const probeManifest = Boolean(probeChk?.checked);
+      const allowAutonomousAgent = Boolean(agentChk?.checked);
+
+      if (!originUrl) {
+        twoWayFormStatusMsg = "Enter a valid https:// website origin URL first.";
+        renderTwoWayBridgeCard();
+        return;
+      }
+
+      twoWaySaving = true;
+      twoWayFormStatusMsg = "Synthesizing Two-Way WebMCP connector & signing webhook secret...";
+      renderTwoWayBridgeCard();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/two-way/connect`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            name,
+            originUrl,
+            readPath,
+            writePath,
+            callbackUrl,
+            probeManifest,
+            allowAutonomousAgent,
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok && data?.connector) {
+          if (data.oneTimeWebhookSecret) {
+            twoWayOneTimeSecrets.set(data.connector.id, String(data.oneTimeWebhookSecret));
+          }
+          twoWaySelectedSiteId = String(data.connector.id || "");
+          appState.mcpSelectedConnectorId = twoWaySelectedSiteId;
+          appState.mcpInspectedId = twoWaySelectedSiteId;
+          if (data.summary) appState.mcpTwoWaySummary = data.summary;
+          const probeNote = data.probedManifest
+            ? " · Discovered .well-known/webmcp.json"
+            : probeManifest
+              ? " · Zero-config fallback"
+              : "";
+          twoWayFormStatusMsg = `Connected "${data.connector.name}" (${data.connector.twoWayChannel?.origin || originUrl})${probeNote} · One-time webhook secret ready.`;
+          if (nameInp) nameInp.value = "";
+          if (urlInp) urlInp.value = "";
+          if (cbInp) cbInp.value = "";
+          if (onReloadConnectors) await onReloadConnectors();
+        } else {
+          twoWayFormStatusMsg = `Connection failed: ${data?.error || "unable to connect website"}`;
+        }
+      } finally {
+        twoWaySaving = false;
+        renderTwoWayBridgeCard();
+      }
+    });
+  }
+
+  const twoWaySiteSel = domEl("mcpTwoWaySiteSelect") as HTMLSelectElement | null;
+  if (twoWaySiteSel && !twoWaySiteSel.dataset.bound) {
+    twoWaySiteSel.dataset.bound = "1";
+    twoWaySiteSel.addEventListener("change", () => {
+      twoWaySelectedSiteId = twoWaySiteSel.value;
+      renderTwoWayBridgeCard();
+    });
+  }
+
+  const copyWebhookBtn = domEl("mcpTwoWayCopyWebhookBtn") as HTMLButtonElement | null;
+  if (copyWebhookBtn && !copyWebhookBtn.dataset.bound) {
+    copyWebhookBtn.dataset.bound = "1";
+    copyWebhookBtn.addEventListener("click", () => {
+      const txt = String(domEl("mcpTwoWayWebhookEndpointText")?.textContent || "").trim();
+      if (txt && txt.startsWith("http")) {
+        void copyText(txt, copyWebhookBtn);
+      }
+    });
+  }
+
+  const rotateSecretBtn = domEl("mcpTwoWayRotateSecretBtn") as HTMLButtonElement | null;
+  if (rotateSecretBtn && !rotateSecretBtn.dataset.bound) {
+    rotateSecretBtn.dataset.bound = "1";
+    rotateSecretBtn.addEventListener("click", async () => {
+      const summary = getComputedTwoWaySummary();
+      const siteId = String((domEl("mcpTwoWaySiteSelect") as HTMLSelectElement | null)?.value || twoWaySelectedSiteId || summary?.sites?.[0]?.id || "");
+      if (!siteId) return;
+      twoWayActionLoading = true;
+      twoWayFormStatusMsg = "Rotating HMAC webhook signing secret...";
+      renderTwoWayBridgeCard();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(siteId)}/webhook-secret/rotate`, {
+          method: "POST",
+          headers: edgeAuthHeaders(),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok && data?.oneTimeWebhookSecret) {
+          twoWayOneTimeSecrets.set(siteId, String(data.oneTimeWebhookSecret));
+          twoWayFormStatusMsg = `Rotated webhook secret for "${siteId}" (${data.webhookSecretPreview || "whsec_..."}).`;
+          await loadTwoWayBridgeSummary();
+        } else {
+          twoWayFormStatusMsg = `Rotate failed: ${data?.error || "request rejected"}`;
+        }
+      } finally {
+        twoWayActionLoading = false;
+        renderTwoWayBridgeCard();
+      }
+    });
+  }
+
+  const simPushBtn = domEl("mcpTwoWaySimPushBtn") as HTMLButtonElement | null;
+  if (simPushBtn && !simPushBtn.dataset.bound) {
+    simPushBtn.dataset.bound = "1";
+    simPushBtn.addEventListener("click", async () => {
+      const summary = getComputedTwoWaySummary();
+      const siteId = String((domEl("mcpTwoWaySiteSelect") as HTMLSelectElement | null)?.value || twoWaySelectedSiteId || summary?.sites?.[0]?.id || "");
+      if (!siteId) return;
+      twoWayActionLoading = true;
+      twoWayFormStatusMsg = `Simulating inbound push event on "${siteId}"...`;
+      renderTwoWayBridgeCard();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(siteId)}/events/ingest`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            simulate: true,
+            kind: "resource_updated",
+            title: "Course module updated",
+            data: { module: "Quant Week 4", unread: 2 },
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok) {
+          if (data?.summary) appState.mcpTwoWaySummary = data.summary;
+          twoWayFormStatusMsg = `Ingested inbound push event (${data?.event?.eventId || "ok"}).`;
+          if (onReloadConnectors) void onReloadConnectors();
+        } else {
+          twoWayFormStatusMsg = `Simulation failed: ${data?.error || "request rejected"}`;
+        }
+      } finally {
+        twoWayActionLoading = false;
+        renderTwoWayBridgeCard();
+      }
+    });
+  }
+
+  const simElicitBtn = domEl("mcpTwoWaySimElicitBtn") as HTMLButtonElement | null;
+  if (simElicitBtn && !simElicitBtn.dataset.bound) {
+    simElicitBtn.dataset.bound = "1";
+    simElicitBtn.addEventListener("click", async () => {
+      const summary = getComputedTwoWaySummary();
+      const siteId = String((domEl("mcpTwoWaySiteSelect") as HTMLSelectElement | null)?.value || twoWaySelectedSiteId || summary?.sites?.[0]?.id || "");
+      if (!siteId) return;
+      twoWayActionLoading = true;
+      twoWayFormStatusMsg = `Simulating inbound elicitation request on "${siteId}"...`;
+      renderTwoWayBridgeCard();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(siteId)}/events/ingest`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            simulate: true,
+            kind: "elicitation_request",
+            message: "Confirm deadline sync back to portal calendar?",
+            requestedFields: [{ key: "note", label: "Operator Note", type: "string", required: true }],
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok) {
+          if (data?.summary) appState.mcpTwoWaySummary = data.summary;
+          twoWayFormStatusMsg = `Elicitation queued (${data?.elicitation?.elicitationId || "pending"}) — fill fields below and accept or decline.`;
+          if (onReloadConnectors) void onReloadConnectors();
+        } else {
+          twoWayFormStatusMsg = `Simulation failed: ${data?.error || "request rejected"}`;
+        }
+      } finally {
+        twoWayActionLoading = false;
+        renderTwoWayBridgeCard();
       }
     });
   }

@@ -107,9 +107,9 @@ export declare function filterMcpMarketplace(catalog?: ({
 export declare function validateRemoteOAuthUrl(rawUrl?: string, { allowLocalhost }?: {
     allowLocalhost?: boolean;
 }): {
-    url?: undefined;
     ok: boolean;
     error: string;
+    url?: undefined;
     origin?: undefined;
     hostname?: undefined;
 } | {

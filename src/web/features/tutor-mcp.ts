@@ -10,6 +10,8 @@ import { normalizeMcpSubTab, resolveMarketplaceConnectStrategy } from "./mcp-hel
 import {
   bindMcpWorkbenchEvents,
   getMcpBaseUrl,
+  loadIdentityGatewaySummary,
+  loadTwoWayBridgeSummary,
   refreshMcpTelemetryAndPool,
   refreshMcpWorkbenchForTab,
   renderMcpWorkbench,
@@ -316,12 +318,26 @@ export function renderMcpSection(): void {
           const isOn = c.enabled !== false;
           const isBuiltIn = Boolean(c.builtIn || c.transport === "builtin");
           const endpointNote = c.id === "realtime-web-search" ? " · /api/mcp/web-search" : "";
+          const credMode = String(c.gatewayAuthPolicy?.credentialMode || "");
+          const authBadgeNote =
+            credMode === "google_sso_rfc8693"
+              ? " · Google SSO (RFC 8693)"
+              : credMode === "oauth21_pkce"
+                ? " · OAuth 2.1"
+                : credMode === "byot"
+                  ? " · BYOT Token"
+                  : credMode === "service_account"
+                    ? " · Service Acct"
+                    : credMode === "none"
+                      ? " · Unauth (Risk)"
+                      : "";
+          const transportLabel = c.transport === "webmcp_bridge" ? "WebMCP Bridge" : c.transport || "http";
           return `
             <div class="tutor-mcp-card ${isOn ? "" : "disabled"}">
               <div class="tutor-mcp-card-head">
                 <div>
                   <div class="tutor-mcp-card-title">${escapeHtml(c.name || c.id)}</div>
-                  <div class="tutor-mcp-card-meta">${escapeHtml(c.transport || "http")} · ${toolCount} tool(s)${connResources ? ` · ${connResources} resource(s)` : ""}${escapeHtml(endpointNote)} · ${isOn ? "Enabled" : "Paused"}</div>
+                  <div class="tutor-mcp-card-meta">${escapeHtml(transportLabel)} · ${toolCount} tool(s)${connResources ? ` · ${connResources} resource(s)` : ""}${escapeHtml(endpointNote)}${escapeHtml(authBadgeNote)} · ${isOn ? "Enabled" : "Paused"}</div>
                 </div>
                 <div class="tutor-mcp-card-actions">
                   <button type="button" class="batch-btn" data-mcp-inspect="${escapeHtml(c.id)}">Inspect</button>
@@ -718,5 +734,7 @@ export async function loadMcpConnectors(opts: { quiet?: boolean } = {}): Promise
     if (!opts.quiet) appState.mcpLoadError = err?.message || "Failed to load MCP connectors";
   }
   renderMcpSection();
+  void loadIdentityGatewaySummary();
+  void loadTwoWayBridgeSummary();
   return appState.mcpConnectors || [];
 }

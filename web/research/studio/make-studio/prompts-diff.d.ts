@@ -22,10 +22,10 @@ export declare function buildMakeCreationPrompt({ prompt, format, title, topicSc
     topicScope?: string;
     attachments?: any[];
 }): {
-    title?: undefined;
     ok: boolean;
     error: string;
     format?: undefined;
+    title?: undefined;
     attachmentCount?: undefined;
     userText?: undefined;
 } | {
@@ -46,9 +46,9 @@ export declare function prepareNextDeliverableVersion({ currentItem, currentGrou
     createdAt?: string;
     newId?: string;
 }): {
-    entry?: undefined;
     ok: boolean;
     error: string;
+    entry?: undefined;
 } | {
     error?: undefined;
     ok: boolean;
@@ -71,13 +71,13 @@ export declare function buildMakeRefinementPrompt({ deliverable, instruction, ta
     targetFormat?: string;
     currentGroup?: any;
 }): {
-    title?: undefined;
-    format?: undefined;
-    userText?: undefined;
     ok: boolean;
     error: string;
+    format?: undefined;
+    title?: undefined;
     isFormatConversion?: undefined;
     lineage?: undefined;
+    userText?: undefined;
 } | {
     error?: undefined;
     ok: boolean;

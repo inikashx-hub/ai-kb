@@ -3,6 +3,8 @@
 import { makeThreadUid, mergeToolSources } from "../studio/project-helpers.js";
 import { scanAndSanitizeInboundContent } from "../security/security-core.js";
 import { normalizeMcpProtocolProfile } from "./mcp-protocol.js";
+import { normalizeGatewayAuthPolicy } from "./mcp-identity-gateway.js";
+import { MAX_PENDING_ELICITATIONS, MAX_TWO_WAY_EVENTS, normalizeTwoWayChannelConfig, } from "./mcp-bidirectional-bridge.js";
 export const MCP_MAX_TOOLS_PER_TURN = 16;
 export const MCP_DISCOVER_TOOL_NAME = "discover_mcp_tools";
 export const DISCOVER_MCP_TOOLS_DECLARATION = {
@@ -409,6 +411,8 @@ export function auditMcpConnectorSecurity(connector = {}, allConnectors = []) {
         (!builtIn && attestedDigest && attestedDigest !== manifestDigest));
     const hasAuth = Boolean(connector?.hasAuth ||
         connector?.authToken ||
+        connector?.hasWebhookSecret ||
+        connector?.transport === "webmcp_bridge" ||
         (connector?.headers && typeof connector.headers === "object" && Object.keys(connector.headers).length > 0));
     const unauthenticatedRemote = !builtIn && (connector?.transport === "streamable_http" || connector?.transport === "curated_hybrid") && !hasAuth;
     const findings = [];
@@ -1557,9 +1561,14 @@ export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
             ? "builtin"
             : raw.transport === "curated_hybrid"
                 ? "curated_hybrid"
-                : "streamable_http";
+                : raw.transport === "webmcp_bridge"
+                    ? "webmcp_bridge"
+                    : "streamable_http";
+    const hasWebhookSecret = Boolean(raw.hasWebhookSecret || raw.webhookSecret);
     const hasAuth = Boolean(raw.hasAuth ||
         raw.authToken ||
+        hasWebhookSecret ||
+        transport === "webmcp_bridge" ||
         (raw.headers && typeof raw.headers === "object" && Object.keys(raw.headers).length > 0));
     const baseTools = (Array.isArray(raw.tools) ? raw.tools : []).map((t) => ({
         name: String(t?.name || "").slice(0, 64),
@@ -1579,6 +1588,7 @@ export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
         id,
         transport,
         hasAuth,
+        hasWebhookSecret,
         tools: Array.isArray(raw.tools) ? raw.tools : baseTools,
         resources: Array.isArray(raw.resources) ? raw.resources : baseResources,
     }, allConnectors);
@@ -1587,7 +1597,7 @@ export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
         name: String(raw.name || id).trim().slice(0, 80),
         transport,
         providerId: String(raw.providerId || "").slice(0, 32),
-        authMethod: String(raw.authMethod || "").slice(0, 24),
+        authMethod: String(raw.authMethod || (transport === "webmcp_bridge" ? "google_sso_rfc8693" : "")).slice(0, 24),
         executionMode: String(raw.executionMode || "").slice(0, 24),
         activeBackend: String(raw.activeBackend || "").slice(0, 24),
         accountMeta: raw.accountMeta && typeof raw.accountMeta === "object"
@@ -1597,7 +1607,9 @@ export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
                 user: String(raw.accountMeta.user || "").slice(0, 80),
             }
             : null,
-        endpoint: (transport === "streamable_http" || transport === "curated_hybrid") ? String(raw.endpoint || "").trim().slice(0, 320) : "",
+        endpoint: transport === "streamable_http" || transport === "curated_hybrid" || transport === "webmcp_bridge"
+            ? String(raw.endpoint || "").trim().slice(0, 320)
+            : "",
         command: transport === "stdio" ? String(raw.command || "").trim().slice(0, 160) : "",
         args: transport === "stdio" && Array.isArray(raw.args) ? raw.args.map((a) => String(a)).slice(0, 24) : [],
         enabled: raw.enabled !== false,
@@ -1640,6 +1652,12 @@ export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
             attested: securityAudit.attested,
             driftDetected: securityAudit.driftDetected,
         }),
+        gatewayAuthPolicy: normalizeGatewayAuthPolicy(raw.gatewayAuthPolicy, {
+            ...raw,
+            id,
+            transport,
+            hasAuth,
+        }),
         ...(raw.discoveryCache && typeof raw.discoveryCache === "object"
             ? {
                 discoveryCache: {
@@ -1654,6 +1672,23 @@ export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
             : {}),
         telemetry: raw.telemetry && typeof raw.telemetry === "object" ? raw.telemetry : null,
         designAudit: raw.designAudit && typeof raw.designAudit === "object" ? raw.designAudit : null,
+        hasWebhookSecret,
+        webhookSecretPreview: String(raw.webhookSecretPreview || "").slice(0, 32),
+        ...(raw.twoWayChannel && typeof raw.twoWayChannel === "object"
+            ? {
+                twoWayChannel: normalizeTwoWayChannelConfig(raw.twoWayChannel, {
+                    id,
+                    name: raw.name || id,
+                    endpoint: raw.endpoint || raw.twoWayChannel?.origin || "",
+                }),
+            }
+            : {}),
+        ...(Array.isArray(raw.twoWayEvents)
+            ? { twoWayEvents: raw.twoWayEvents.slice(0, MAX_TWO_WAY_EVENTS) }
+            : {}),
+        ...(Array.isArray(raw.pendingElicitations)
+            ? { pendingElicitations: raw.pendingElicitations.slice(0, MAX_PENDING_ELICITATIONS) }
+            : {}),
         securityAudit,
         tools: baseTools,
         resources: baseResources,

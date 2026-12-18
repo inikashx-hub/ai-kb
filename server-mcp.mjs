@@ -61,9 +61,33 @@ import {
   normalizeCuratedExecutionMode,
 } from "./web/lib/mcp-directory-core.mjs";
 import {
+  buildGatewayAssertionClaims,
+  buildRfc8693TokenExchangeParams,
+  evaluateGatewayDelegationPolicy,
+  normalizeGatewayAuthPolicy,
+  normalizeGatewayPersona,
+  summarizeGatewayAuthPosture,
+} from "./web/lib/mcp-identity-gateway-core.mjs";
+import {
+  appendBoundedTwoWayEvent,
+  MAX_PENDING_ELICITATIONS,
+  MAX_TWO_WAY_EVENTS,
+  normalizeInboundTwoWayEvent,
+  normalizeSiteOriginUrl,
+  normalizeTwoWayChannelConfig,
+  parseWebMcpManifest,
+  summarizeTwoWayBridgeOverview,
+  synthesizeWebSiteConnectorSpec,
+  TWO_WAY_ELICITATION_ACTIONS,
+  upsertPendingElicitation,
+} from "./web/lib/mcp-bidirectional-bridge-core.mjs";
+import {
+  exchangeRfc8693DelegatedToken,
   executeCuratedProviderApiTool,
+  mintSignedGatewayAssertionToken,
   readCuratedProviderResource,
   refreshOAuthAccessToken,
+  verifySignedGatewayAssertionToken,
 } from "./server-oauth-mcp.mjs";
 import { convertQuestionPlaceholdersToDollar } from "./server-postgres.mjs";
 import { resolveSandboxIsolationPolicy } from "./server-sandbox.mjs";
@@ -942,15 +966,23 @@ export function createMcpRegistry({
     };
   };
 
+  const generateWebhookSecret = () => `whsec_${crypto.randomBytes(24).toString("hex")}`;
+  const maskWebhookSecret = secret => {
+    const s = String(secret || "").trim();
+    if (!s) return "";
+    return s.length > 14 ? `${s.slice(0, 10)}...${s.slice(-4)}` : `${s.slice(0, 6)}****`;
+  };
+
   const extractConnectorSecrets = conn => {
     if (!conn || typeof conn !== "object") {
-      return { authToken: "", refreshToken: "", oauthClientSecret: "", headers: {}, envVars: {} };
+      return { authToken: "", refreshToken: "", oauthClientSecret: "", webhookSecret: "", headers: {}, envVars: {} };
     }
     const sealed = conn.sealedSecrets ? unsealSecretObjectSync(conn.sealedSecrets, sealKeyBytes) : null;
     return {
       authToken: String(conn.authToken || sealed?.authToken || ""),
       refreshToken: String(conn.refreshToken || sealed?.refreshToken || ""),
       oauthClientSecret: String(conn.oauthClientSecret || sealed?.oauthClientSecret || ""),
+      webhookSecret: String(conn.webhookSecret || sealed?.webhookSecret || ""),
       headers:
         conn.headers && typeof conn.headers === "object" && Object.keys(conn.headers).length > 0
           ? conn.headers
@@ -968,6 +1000,7 @@ export function createMcpRegistry({
     if (sec.authToken) out.push(sec.authToken);
     if (sec.refreshToken) out.push(sec.refreshToken);
     if (sec.oauthClientSecret) out.push(sec.oauthClientSecret);
+    if (sec.webhookSecret) out.push(sec.webhookSecret);
     for (const v of Object.values(sec.headers || {})) {
       if (typeof v === "string" && v.trim()) out.push(v);
     }
@@ -1008,6 +1041,7 @@ export function createMcpRegistry({
       secrets.authToken ||
         secrets.refreshToken ||
         secrets.oauthClientSecret ||
+        secrets.webhookSecret ||
         Object.keys(secrets.headers).length > 0 ||
         Object.keys(secrets.envVars).length > 0
     );
@@ -1015,6 +1049,7 @@ export function createMcpRegistry({
       authToken: _at,
       refreshToken: _rt,
       oauthClientSecret: _ocs,
+      webhookSecret: _ws,
       headers: _hdr,
       envVars: _env,
       encryptedSecrets: _es,
@@ -1024,7 +1059,9 @@ export function createMcpRegistry({
     } = conn;
     return {
       ...rest,
-      hasAuth: Boolean(hasSecrets),
+      hasAuth: Boolean(hasSecrets || conn.transport === "webmcp_bridge"),
+      hasWebhookSecret: Boolean(secrets.webhookSecret || conn.hasWebhookSecret),
+      webhookSecretPreview: String(conn.webhookSecretPreview || (secrets.webhookSecret ? maskWebhookSecret(secrets.webhookSecret) : "")),
       ...(hasSecrets ? { encryptedSecrets: sealSecretObjectSync(secrets, sealKeyBytes) } : {}),
     };
   };
@@ -1056,6 +1093,7 @@ export function createMcpRegistry({
             writePolicy: builtin.writePolicy,
             faultInjection: normalizeFaultInjectionConfig(builtin.faultInjection),
             interfaceDesign: normalizeInterfaceDesignConfig(builtin.interfaceDesign),
+            gatewayAuthPolicy: normalizeGatewayAuthPolicy(builtin.gatewayAuthPolicy, builtin),
           }
         : null,
       webSearchBuiltin: webSearchBuiltin
@@ -1065,6 +1103,7 @@ export function createMcpRegistry({
             writePolicy: "deny",
             faultInjection: normalizeFaultInjectionConfig(webSearchBuiltin.faultInjection),
             interfaceDesign: normalizeInterfaceDesignConfig(webSearchBuiltin.interfaceDesign),
+            gatewayAuthPolicy: normalizeGatewayAuthPolicy(webSearchBuiltin.gatewayAuthPolicy, webSearchBuiltin),
           }
         : null,
       connectors: custom,
@@ -1289,6 +1328,16 @@ export function createMcpRegistry({
       attested: Boolean(hydrated.attestedDigest),
       driftDetected: Boolean(hydrated.driftDetected),
     });
+    hydrated.gatewayAuthPolicy = normalizeGatewayAuthPolicy(hydrated.gatewayAuthPolicy, hydrated);
+    if (hydrated.twoWayChannel && typeof hydrated.twoWayChannel === "object") {
+      hydrated.twoWayChannel = normalizeTwoWayChannelConfig(hydrated.twoWayChannel, hydrated, allowLocalhost);
+    }
+    if (Array.isArray(hydrated.twoWayEvents)) {
+      hydrated.twoWayEvents = hydrated.twoWayEvents.slice(0, MAX_TWO_WAY_EVENTS);
+    }
+    if (Array.isArray(hydrated.pendingElicitations)) {
+      hydrated.pendingElicitations = hydrated.pendingElicitations.slice(0, MAX_PENDING_ELICITATIONS);
+    }
     const sealed = String(secretsEncOverride || hydrated.encryptedSecrets || "");
     let migratedPlaintext = false;
     if (sealed && sealed.startsWith(SEAL_PREFIX)) {
@@ -1298,16 +1347,22 @@ export function createMcpRegistry({
         hydrated.authToken = String(decrypted.authToken || "");
         hydrated.refreshToken = String(decrypted.refreshToken || "");
         hydrated.oauthClientSecret = String(decrypted.oauthClientSecret || "");
+        hydrated.webhookSecret = String(decrypted.webhookSecret || "");
         hydrated.headers = decrypted.headers && typeof decrypted.headers === "object" ? decrypted.headers : {};
         hydrated.envVars = decrypted.envVars && typeof decrypted.envVars === "object" ? decrypted.envVars : {};
       }
     } else if (
       hydrated.authToken ||
       hydrated.oauthClientSecret ||
+      hydrated.webhookSecret ||
       (hydrated.headers && Object.keys(hydrated.headers).length > 0) ||
       (hydrated.envVars && Object.keys(hydrated.envVars).length > 0)
     ) {
       migratedPlaintext = true;
+    }
+    hydrated.hasWebhookSecret = Boolean(hydrated.hasWebhookSecret || hydrated.webhookSecret);
+    if (!hydrated.webhookSecretPreview && hydrated.webhookSecret) {
+      hydrated.webhookSecretPreview = maskWebhookSecret(hydrated.webhookSecret);
     }
     return { hydrated, migratedPlaintext };
   };
@@ -1335,6 +1390,9 @@ export function createMcpRegistry({
         if (saved.builtin.interfaceDesign) {
           cur.interfaceDesign = normalizeInterfaceDesignConfig(saved.builtin.interfaceDesign);
         }
+        if (saved.builtin.gatewayAuthPolicy) {
+          cur.gatewayAuthPolicy = normalizeGatewayAuthPolicy(saved.builtin.gatewayAuthPolicy, cur);
+        }
       }
       if (saved?.webSearchBuiltin && typeof saved.webSearchBuiltin === "object") {
         const curWs = connectors.get(BUILTIN_WEB_SEARCH_CONNECTOR_ID);
@@ -1345,6 +1403,9 @@ export function createMcpRegistry({
         }
         if (saved.webSearchBuiltin.interfaceDesign) {
           curWs.interfaceDesign = normalizeInterfaceDesignConfig(saved.webSearchBuiltin.interfaceDesign);
+        }
+        if (saved.webSearchBuiltin.gatewayAuthPolicy) {
+          curWs.gatewayAuthPolicy = normalizeGatewayAuthPolicy(saved.webSearchBuiltin.gatewayAuthPolicy, curWs);
         }
       }
       for (const raw of Array.isArray(saved?.connectors) ? saved.connectors : []) {
@@ -1416,6 +1477,9 @@ export function createMcpRegistry({
             if (parsedBuiltin.interfaceDesign) {
               builtin.interfaceDesign = normalizeInterfaceDesignConfig(parsedBuiltin.interfaceDesign);
             }
+            if (parsedBuiltin.gatewayAuthPolicy) {
+              builtin.gatewayAuthPolicy = normalizeGatewayAuthPolicy(parsedBuiltin.gatewayAuthPolicy, builtin);
+            }
             if (parsedBuiltin.webSearch && typeof parsedBuiltin.webSearch === "object") {
               const wsOv = parsedBuiltin.webSearch;
               if (typeof wsOv.enabled === "boolean") webSearchBuiltin.enabled = wsOv.enabled;
@@ -1425,6 +1489,9 @@ export function createMcpRegistry({
               }
               if (wsOv.interfaceDesign) {
                 webSearchBuiltin.interfaceDesign = normalizeInterfaceDesignConfig(wsOv.interfaceDesign);
+              }
+              if (wsOv.gatewayAuthPolicy) {
+                webSearchBuiltin.gatewayAuthPolicy = normalizeGatewayAuthPolicy(wsOv.gatewayAuthPolicy, webSearchBuiltin);
               }
             }
           }
@@ -2005,6 +2072,19 @@ export function createMcpRegistry({
       return conn;
     }
 
+    if (conn.transport === "webmcp_bridge") {
+      conn.protocolProfile = normalizeMcpProtocolProfile(conn.protocolProfile, {
+        transport: "webmcp_bridge",
+        attested: true,
+        nowIso,
+      });
+      conn.driftDetected = false;
+      conn.status = "connected";
+      conn.lastError = "";
+      conn.lastSyncedAt = nowIso;
+      return conn;
+    }
+
     if (conn.transport === "builtin") {
       if (conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID) {
         conn.tools = REALTIME_WEB_SEARCH_TOOLS;
@@ -2252,6 +2332,19 @@ export function createMcpRegistry({
       trustedTools: Array.isArray(raw.trustedTools)
         ? raw.trustedTools.map(String).slice(0, 48)
         : (Array.isArray(existing?.trustedTools) ? existing.trustedTools : []),
+      gatewayAuthPolicy: normalizeGatewayAuthPolicy(
+        raw.gatewayAuthPolicy || existing?.gatewayAuthPolicy,
+        {
+          id,
+          name,
+          transport,
+          endpoint,
+          authMethod: String(raw.authMethod || existing?.authMethod || (raw.authToken ? "token" : "")),
+          hasAuth: Boolean(raw.authToken || existingSecrets.authToken || (raw.headers && Object.keys(raw.headers).length) || (existingSecrets.headers && Object.keys(existingSecrets.headers).length)),
+          oauthMeta: rawOauthMeta,
+          writePolicy: raw.writePolicy === "deny" ? "deny" : "ask",
+        }
+      ),
       tools: Array.isArray(existing?.tools) ? existing.tools : [],
       resources: Array.isArray(existing?.resources) ? existing.resources : [],
     };
@@ -2477,6 +2570,517 @@ export function createMcpRegistry({
     return attachTelemetry(conn, Array.from(connectors.values()));
   };
 
+  const setGatewayAuthPolicy = (id, config = {}) => {
+    const conn = connectors.get(sanitizeMcpServerId(id));
+    if (!conn) throw new Error("Connector not found.");
+    const nextPolicy = normalizeGatewayAuthPolicy(config, conn);
+    conn.gatewayAuthPolicy = nextPolicy;
+    if (nextPolicy.credentialMode === "google_sso_rfc8693" && !conn.builtIn) {
+      conn.authMethod = "google_sso_rfc8693";
+    } else if (conn.authMethod === "google_sso_rfc8693" && nextPolicy.credentialMode !== "google_sso_rfc8693") {
+      conn.authMethod = nextPolicy.credentialMode === "byot" ? "token" : nextPolicy.credentialMode === "oauth21_pkce" ? "oauth" : "";
+    }
+    persistToDisk();
+    return attachTelemetry(conn, Array.from(connectors.values()));
+  };
+
+  const getIdentityGatewaySummary = (googleIdentity = null) => {
+    return summarizeGatewayAuthPosture(Array.from(connectors.values()), googleIdentity);
+  };
+
+  const delegateGatewayToken = async (
+    id,
+    {
+      googleIdentity = { authenticated: false },
+      persona = "interactive_user",
+      requestedScopes = [],
+      targetAudience = "",
+      toolAccessLevel = "read",
+      dryRun = true,
+      subjectToken = "",
+    } = {}
+  ) => {
+    const conn = connectors.get(sanitizeMcpServerId(id));
+    if (!conn) throw new Error(`MCP connector "${id}" not found.`);
+    const cleanPersona = normalizeGatewayPersona(persona);
+    const verdict = evaluateGatewayDelegationPolicy({
+      connector: conn,
+      googleIdentity,
+      persona: cleanPersona,
+      requestedScopes,
+      targetAudienceOverride: targetAudience,
+      toolAccessLevel,
+      strictRequireAuth: false,
+    });
+    const rfcParams = buildRfc8693TokenExchangeParams({
+      subjectToken: subjectToken ? "[REDACTED_GOOGLE_SUBJECT_TOKEN]" : "[GATEWAY_GOOGLE_IDENTITY_ASSERTION]",
+      audience: verdict.targetAudience,
+      resource: conn.endpoint || verdict.targetAudience,
+      scope: verdict.grantedScopes,
+      actorToken: `[${cleanPersona.toUpperCase()}_ACTOR]`,
+    });
+
+    if (verdict.decision === "block") {
+      return {
+        ok: false,
+        simulated: Boolean(dryRun),
+        verdict,
+        exchangeMethod: "blocked",
+        tokenPreview: "",
+        claims: null,
+        rfc8693RequestPreview: rfcParams,
+      };
+    }
+
+    const claims = buildGatewayAssertionClaims({
+      subject: googleIdentity?.subject || googleIdentity?.email || `workspace:${cleanWs}`,
+      email: googleIdentity?.email || "",
+      audience: verdict.targetAudience,
+      persona: cleanPersona,
+      scopes: verdict.grantedScopes,
+      connectorId: conn.id,
+      ttlSec: verdict.policy.maxTokenTtlSec,
+    });
+
+    let exchangeMethod = verdict.policy.credentialMode === "google_sso_rfc8693"
+      ? "gateway_signed_assertion_rfc8693"
+      : "gateway_signed_assertion";
+    let issuedToken = "";
+    let issuedTokenType = "urn:ietf:params:oauth:token-type:jwt";
+    let expiresAtMs = claims.exp * 1000;
+
+    if (
+      !dryRun &&
+      verdict.policy.credentialMode === "google_sso_rfc8693" &&
+      verdict.policy.rfc8693TokenEndpoint &&
+      subjectToken &&
+      verdict.decision === "allow"
+    ) {
+      const actorToken = mintSignedGatewayAssertionToken({ claims });
+      const liveEx = await exchangeRfc8693DelegatedToken({
+        tokenEndpoint: verdict.policy.rfc8693TokenEndpoint,
+        subjectToken,
+        audience: verdict.targetAudience,
+        resource: conn.endpoint || verdict.targetAudience,
+        scope: verdict.grantedScopes,
+        actorToken,
+        allowLocalhost,
+      });
+      issuedToken = liveEx.accessToken;
+      issuedTokenType = liveEx.issuedTokenType;
+      expiresAtMs = liveEx.expiresAtMs;
+      exchangeMethod = "live_rfc8693_sts";
+    } else {
+      issuedToken = mintSignedGatewayAssertionToken({ claims });
+    }
+
+    const tokenPreview =
+      issuedToken.length > 24
+        ? `${issuedToken.slice(0, 14)}...${issuedToken.slice(-8)}`
+        : issuedToken
+          ? "[REDACTED]"
+          : "";
+
+    return {
+      ok: verdict.decision === "allow",
+      requiresHitl: verdict.decision === "require_hitl",
+      simulated: Boolean(dryRun),
+      verdict,
+      exchangeMethod,
+      issuedTokenType,
+      expiresAtMs,
+      tokenPreview,
+      claims,
+      rfc8693RequestPreview: rfcParams,
+    };
+  };
+
+  const getTwoWayBridgeSummary = ({ baseOrigin = "", connectorId = "" } = {}) => {
+    const cleanFilter = connectorId ? sanitizeMcpServerId(connectorId) : "";
+    const all = Array.from(connectors.values()).filter(c => !cleanFilter || c.id === cleanFilter);
+    return summarizeTwoWayBridgeOverview(all, baseOrigin);
+  };
+
+  const connectTwoWaySite = async ({
+    id = "",
+    name = "",
+    originUrl = "",
+    readPath = "/api/me",
+    writePath = "/api/reply",
+    callbackUrl = "",
+    allowAutonomousAgent = false,
+    manifest = null,
+    probeManifest = false,
+    rotateSecret = false,
+  } = {}) => {
+    let resolvedManifest = manifest;
+    let manifestSource = resolvedManifest ? "declarative" : "zero_config";
+    const initialSpec = synthesizeWebSiteConnectorSpec({
+      id,
+      name,
+      originUrl,
+      readPath,
+      writePath,
+      callbackUrl,
+      allowAutonomousAgent,
+      manifest: resolvedManifest,
+      manifestSource,
+      allowLocalhost,
+    });
+
+    if (probeManifest && !resolvedManifest) {
+      try {
+        const probeResp = await fetch(`${initialSpec.endpoint}/.well-known/webmcp.json`, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(2500),
+        });
+        if (probeResp.ok) {
+          const ct = String(probeResp.headers.get("content-type") || "");
+          if (/json/i.test(ct) || true) {
+            const probed = await probeResp.json().catch(() => null);
+            if (probed && typeof probed === "object") {
+              resolvedManifest = probed;
+              manifestSource = "webmcp_well_known";
+            }
+          }
+        }
+      } catch {}
+    }
+
+    const spec =
+      resolvedManifest && manifestSource === "webmcp_well_known"
+        ? synthesizeWebSiteConnectorSpec({
+            id: id || "",
+            name: name || "",
+            originUrl: initialSpec.endpoint,
+            readPath,
+            writePath,
+            callbackUrl,
+            allowAutonomousAgent,
+            manifest: resolvedManifest,
+            manifestSource: "webmcp_well_known",
+            allowLocalhost,
+          })
+        : initialSpec;
+
+    const existing = connectors.get(spec.id);
+    const existingSecrets = extractConnectorSecrets(existing);
+    const webhookSecret =
+      !rotateSecret && existingSecrets.webhookSecret ? existingSecrets.webhookSecret : generateWebhookSecret();
+    const webhookSecretPreview = maskWebhookSecret(webhookSecret);
+    const nowIso = new Date().toISOString();
+
+    const conn = {
+      id: spec.id,
+      name: spec.name,
+      transport: "webmcp_bridge",
+      endpoint: spec.endpoint,
+      command: "",
+      args: [],
+      authMethod: "google_sso_rfc8693",
+      authToken: existingSecrets.authToken || "",
+      refreshToken: existingSecrets.refreshToken || "",
+      oauthClientSecret: existingSecrets.oauthClientSecret || "",
+      webhookSecret,
+      hasWebhookSecret: true,
+      webhookSecretPreview,
+      hasAuth: true,
+      headers: existingSecrets.headers || {},
+      envVars: existingSecrets.envVars || {},
+      enabled: true,
+      builtIn: false,
+      enabledRoles: spec.enabledRoles,
+      writePolicy: "ask",
+      status: "connected",
+      lastError: "",
+      lastSyncedAt: nowIso,
+      attestedDigest: computeMcpManifestDigest(spec.tools, spec.resources),
+      driftDetected: false,
+      trustedTools: Array.isArray(existing?.trustedTools) ? existing.trustedTools : [],
+      faultInjection: existing?.faultInjection || normalizeFaultInjectionConfig({ mode: "none" }),
+      interfaceDesign: existing?.interfaceDesign || normalizeInterfaceDesignConfig({ interfaceProfile: "full", augmentDescriptions: false }),
+      protocolProfile: normalizeMcpProtocolProfile({}, { transport: "webmcp_bridge", attested: true, nowIso }),
+      gatewayAuthPolicy: spec.gatewayAuthPolicy,
+      twoWayChannel: {
+        ...spec.twoWayChannel,
+        lastPushAt: existing?.twoWayChannel?.lastPushAt || "",
+        lastCallbackAt: existing?.twoWayChannel?.lastCallbackAt || "",
+      },
+      twoWayStateSnapshot: existing?.twoWayStateSnapshot || {
+        status: "connected",
+        origin: spec.endpoint,
+        updatedAt: nowIso,
+      },
+      twoWayEvents: Array.isArray(existing?.twoWayEvents) ? existing.twoWayEvents.slice(0, MAX_TWO_WAY_EVENTS) : [],
+      pendingElicitations: Array.isArray(existing?.pendingElicitations) ? existing.pendingElicitations.slice(0, MAX_PENDING_ELICITATIONS) : [],
+      tools: spec.tools,
+      resources: spec.resources,
+    };
+
+    connectors.set(conn.id, conn);
+    await persistStateAsync();
+    const all = Array.from(connectors.values());
+    return {
+      ok: true,
+      connector: attachTelemetry(conn, all),
+      oneTimeWebhookSecret: webhookSecret,
+      webhookSecretPreview,
+      manifestSource: conn.twoWayChannel.manifestSource,
+      summary: summarizeTwoWayBridgeOverview(all),
+    };
+  };
+
+  const rotateTwoWayWebhookSecret = async id => {
+    const conn = connectors.get(sanitizeMcpServerId(id));
+    if (!conn) throw new Error(`MCP connector "${id}" not found.`);
+    const nextSecret = generateWebhookSecret();
+    const preview = maskWebhookSecret(nextSecret);
+    conn.webhookSecret = nextSecret;
+    conn.hasWebhookSecret = true;
+    conn.webhookSecretPreview = preview;
+    conn.hasAuth = true;
+    await persistStateAsync();
+    const all = Array.from(connectors.values());
+    return {
+      ok: true,
+      connector: attachTelemetry(conn, all),
+      oneTimeWebhookSecret: nextSecret,
+      webhookSecretPreview: preview,
+      summary: summarizeTwoWayBridgeOverview(all),
+    };
+  };
+
+  const verifyWebhookCallerAuth = (conn, { rawBody = "", rawPayload = {}, signatureHeader = "", authorizationHeader = "", requireSignature = true, operatorVerified = false } = {}) => {
+    const secrets = extractConnectorSecrets(conn);
+    const sigRaw = String(signatureHeader || "").trim();
+    if (sigRaw && secrets.webhookSecret) {
+      const providedHex = sigRaw.replace(/^sha256=/i, "").trim().toLowerCase();
+      const bodyStr = typeof rawBody === "string" && rawBody.length > 0 ? rawBody : JSON.stringify(rawPayload || {});
+      const expectedHex = crypto.createHmac("sha256", secrets.webhookSecret).update(bodyStr, "utf8").digest("hex").toLowerCase();
+      const a = Buffer.from(providedHex, "utf8");
+      const b = Buffer.from(expectedHex, "utf8");
+      if (a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        return { ok: true, method: "hmac_sha256" };
+      }
+      throw Object.assign(new Error("Webhook HMAC-SHA256 signature verification failed."), { statusCode: 401 });
+    }
+    const authRaw = String(authorizationHeader || "").trim();
+    if (/^Bearer\s+aikb_gw1\./i.test(authRaw)) {
+      const token = authRaw.replace(/^Bearer\s+/i, "").trim();
+      const targetAud = conn.gatewayAuthPolicy?.targetAudience || conn.twoWayChannel?.origin || conn.endpoint || "";
+      const verified = verifySignedGatewayAssertionToken(token, { expectedAudience: targetAud });
+      if (verified.valid) {
+        return { ok: true, method: "rfc8693_gateway_jwt", claims: verified.claims };
+      }
+      throw Object.assign(new Error(verified.reason || "Gateway Bearer token verification failed."), { statusCode: 401 });
+    }
+    if (!requireSignature && operatorVerified === true) {
+      return { ok: true, method: "workspace_operator_sim" };
+    }
+    throw Object.assign(
+      new Error("Missing or invalid webhook authentication: provide X-MCP-Signature-256 or a signed Gateway Bearer token."),
+      { statusCode: 401 }
+    );
+  };
+
+  const ingestTwoWayWebhookEvent = async (
+    id,
+    rawPayload = {},
+    { rawBody = "", signatureHeader = "", authorizationHeader = "", requireSignature = true, operatorVerified = false, baseOrigin = "" } = {}
+  ) => {
+    const conn = connectors.get(sanitizeMcpServerId(id));
+    if (!conn) {
+      throw Object.assign(new Error(`MCP connector "${id}" not found.`), { statusCode: 404 });
+    }
+    const authRes = verifyWebhookCallerAuth(conn, {
+      rawBody,
+      rawPayload,
+      signatureHeader,
+      authorizationHeader,
+      requireSignature,
+      operatorVerified,
+    });
+    const normalized = normalizeInboundTwoWayEvent(conn, rawPayload, {
+      authVerifiedBy: authRes.method,
+      allowLocalhost,
+    });
+
+    if (!conn.twoWayChannel || typeof conn.twoWayChannel !== "object") {
+      conn.twoWayChannel = normalizeTwoWayChannelConfig({ origin: conn.endpoint }, conn, allowLocalhost);
+    }
+    conn.twoWayChannel.lastPushAt = normalized.event.createdAt;
+    if (normalized.event.kind === "resource_updated" || (rawPayload?.data && typeof rawPayload.data === "object")) {
+      const nextSnapData = rawPayload?.data && typeof rawPayload.data === "object" ? rawPayload.data : { message: normalized.event.summary };
+      conn.twoWayStateSnapshot = {
+        ...(conn.twoWayStateSnapshot && typeof conn.twoWayStateSnapshot === "object" ? conn.twoWayStateSnapshot : {}),
+        ...nextSnapData,
+        lastEventKind: normalized.event.kind,
+        updatedAt: normalized.event.createdAt,
+      };
+    }
+    conn.twoWayEvents = appendBoundedTwoWayEvent(conn.twoWayEvents, normalized.event);
+    if (normalized.elicitation) {
+      conn.pendingElicitations = upsertPendingElicitation(conn.pendingElicitations, normalized.elicitation);
+    }
+    conn.status = "connected";
+    conn.lastSyncedAt = normalized.event.createdAt;
+    await persistStateAsync();
+    const all = Array.from(connectors.values());
+    return {
+      ok: true,
+      event: normalized.event,
+      elicitation: normalized.elicitation,
+      connector: attachTelemetry(conn, all),
+      summary: summarizeTwoWayBridgeOverview(all, baseOrigin),
+    };
+  };
+
+  const resolveTwoWayElicitation = async (
+    id,
+    elicitationId,
+    {
+      action = "accept",
+      content = {},
+      persona = "interactive_user",
+      googleIdentity = { authenticated: false },
+      dispatchCallback = true,
+      baseOrigin = "",
+    } = {}
+  ) => {
+    const conn = connectors.get(sanitizeMcpServerId(id));
+    if (!conn) throw new Error(`MCP connector "${id}" not found.`);
+    const cleanElId = String(elicitationId || "").trim();
+    const list = Array.isArray(conn.pendingElicitations) ? conn.pendingElicitations : [];
+    const target = list.find(e => e && e.elicitationId === cleanElId);
+    if (!target) throw new Error(`Pending elicitation "${cleanElId}" not found.`);
+    if (target.status !== "pending") {
+      throw new Error(`Elicitation "${cleanElId}" has already been resolved (${target.status}).`);
+    }
+
+    const cleanAction = String(action || "accept").trim().toLowerCase();
+    if (!TWO_WAY_ELICITATION_ACTIONS.includes(cleanAction)) {
+      throw new Error(`Invalid elicitation action "${action}". Expected accept, decline, or cancel.`);
+    }
+
+    const cleanPersona = normalizeGatewayPersona(persona);
+    if (cleanAction === "accept" && cleanPersona === "autonomous_agent") {
+      throw new Error("Two-Way Elicitation 'accept' responses require interactive_user persona (autonomous agents cannot auto-submit human forms).");
+    }
+
+    const policy = normalizeGatewayAuthPolicy(conn.gatewayAuthPolicy, conn);
+    const targetAud = target.targetAudience || policy.targetAudience || conn.endpoint || "";
+    const claims = buildGatewayAssertionClaims({
+      subject: googleIdentity?.subject || googleIdentity?.email || `workspace:${cleanWs}`,
+      email: googleIdentity?.email || "",
+      audience: targetAud,
+      persona: cleanPersona,
+      scopes: policy.delegatedScopes || ["mcp:read", "mcp:tools"],
+      connectorId: conn.id,
+      ttlSec: policy.maxTokenTtlSec || 120,
+    });
+    const signedToken = mintSignedGatewayAssertionToken({ claims });
+    const tokenPreview = `${signedToken.slice(0, 14)}...${signedToken.slice(-8)}`;
+
+    let safeCallbackUrl = "";
+    if (target.callbackUrl) {
+      const checkedCb = normalizeSiteOriginUrl(target.callbackUrl, allowLocalhost);
+      const expectedOrigin = normalizeSiteOriginUrl(conn.twoWayChannel?.origin || conn.endpoint || "", allowLocalhost);
+      if (checkedCb.ok && (!expectedOrigin.ok || checkedCb.origin === expectedOrigin.origin)) {
+        safeCallbackUrl = checkedCb.url;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const cleanContent = content && typeof content === "object" && !Array.isArray(content) ? content : {};
+    const callbackBody = JSON.stringify({
+      protocol: "mcp/elicitation-response",
+      elicitationId: target.elicitationId,
+      connectorId: conn.id,
+      action: cleanAction,
+      content: cleanAction === "accept" ? cleanContent : null,
+      targetAudience: claims.aud,
+      respondedAt: nowIso,
+    });
+
+    const secrets = extractConnectorSecrets(conn);
+    const callbackSig = secrets.webhookSecret
+      ? `sha256=${crypto.createHmac("sha256", secrets.webhookSecret).update(callbackBody, "utf8").digest("hex")}`
+      : "";
+
+    let callbackDispatched = false;
+    let callbackStatus = safeCallbackUrl ? "pending" : "local_only";
+    if (dispatchCallback && safeCallbackUrl) {
+      try {
+        const resp = await fetch(safeCallbackUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${signedToken}`,
+            ...(callbackSig ? { "X-MCP-Signature-256": callbackSig } : {}),
+          },
+          body: callbackBody,
+          signal: AbortSignal.timeout(4000),
+        });
+        callbackDispatched = true;
+        callbackStatus = `http_${resp.status}`;
+      } catch (err) {
+        callbackDispatched = false;
+        callbackStatus = `offline_signed (${String(err?.cause?.code || err?.code || "unreachable").slice(0, 28)})`;
+      }
+    } else if (!dispatchCallback) {
+      callbackStatus = "recorded_local";
+    }
+
+    target.status = cleanAction === "accept" ? "accepted" : cleanAction === "decline" ? "declined" : "cancelled";
+    target.responseContent = cleanAction === "accept" ? cleanContent : null;
+    target.tokenPreview = tokenPreview;
+    target.callbackDispatched = callbackDispatched;
+    target.callbackStatus = callbackStatus;
+    target.resolvedAt = nowIso;
+
+    if (!conn.twoWayChannel || typeof conn.twoWayChannel !== "object") {
+      conn.twoWayChannel = normalizeTwoWayChannelConfig({ origin: conn.endpoint }, conn, allowLocalhost);
+    }
+    conn.twoWayChannel.lastCallbackAt = nowIso;
+
+    const outboundEvent = {
+      eventId: `evt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      connectorId: conn.id,
+      connectorName: conn.name,
+      direction: "outbound",
+      kind: "outbound_callback",
+      targetAudience: claims.aud,
+      summary: `Elicitation ${target.status} -> ${safeCallbackUrl || conn.endpoint} (${callbackStatus})`,
+      resourceUri: `webmcp://${conn.id}/events`,
+      authVerifiedBy: "rfc8693_gateway_jwt",
+      injectionFlagged: false,
+      injectionReasons: [],
+      payload: {
+        elicitationId: target.elicitationId,
+        action: cleanAction,
+        tokenPreview,
+        callbackStatus,
+        callbackUrl: safeCallbackUrl,
+      },
+      createdAt: nowIso,
+    };
+    conn.twoWayEvents = appendBoundedTwoWayEvent(conn.twoWayEvents, outboundEvent);
+    await persistStateAsync();
+    const all = Array.from(connectors.values());
+    return {
+      ok: true,
+      elicitation: { ...target },
+      outboundEvent,
+      tokenPreview,
+      claims,
+      callbackDispatched,
+      callbackStatus,
+      connector: attachTelemetry(conn, all),
+      summary: summarizeTwoWayBridgeOverview(all, baseOrigin),
+    };
+  };
+
   const toggleConnector = (id, patch = {}) => {
     const conn = connectors.get(sanitizeMcpServerId(id));
     if (!conn) throw new Error("Connector not found.");
@@ -2649,6 +3253,91 @@ export function createMcpRegistry({
       return executeCuratedProviderApiTool(spec.providerId, rawToolName, args, curatedToken);
     }
 
+    if (conn.transport === "webmcp_bridge") {
+      const actions = Array.isArray(conn.twoWayChannel?.actions) ? conn.twoWayChannel.actions : [];
+      const act = actions.find(a => a.name === rawToolName) || null;
+      const access = act?.access || classifyMcpToolAccess({ name: rawToolName });
+      const method = act?.method || (access === "write" ? "POST" : "GET");
+      const origin = String(conn.twoWayChannel?.origin || conn.endpoint || "").trim();
+      const rawPath = act?.path || (access === "write" ? conn.twoWayChannel?.writePath || "/api/reply" : conn.twoWayChannel?.readPath || "/api/me");
+      const targetUrl = /^https?:\/\//i.test(rawPath) ? rawPath : `${origin}${rawPath.startsWith("/") ? rawPath : `/${rawPath}`}`;
+      const policy = normalizeGatewayAuthPolicy(conn.gatewayAuthPolicy, conn);
+      const targetAud = policy.targetAudience || origin;
+      const claims = buildGatewayAssertionClaims({
+        subject: execOpts?.googleIdentity?.subject || execOpts?.googleIdentity?.email || `workspace:${cleanWs}`,
+        email: execOpts?.googleIdentity?.email || "",
+        audience: targetAud,
+        persona: normalizeGatewayPersona(execOpts?.persona || (execOpts?.isAutonomous ? "autonomous_agent" : "interactive_user")),
+        scopes: policy.delegatedScopes || ["mcp:read", "mcp:tools"],
+        connectorId: conn.id,
+        ttlSec: policy.maxTokenTtlSec || 120,
+      });
+      const signedToken = mintSignedGatewayAssertionToken({ claims });
+      const secrets = extractConnectorSecrets(conn);
+      const cleanArgs = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+      let finalUrl = targetUrl;
+      if (method === "GET" && Object.keys(cleanArgs).length > 0) {
+        const u = new URL(targetUrl);
+        for (const [k, v] of Object.entries(cleanArgs)) {
+          if (v !== undefined && v !== null && v !== "") u.searchParams.set(k, String(v));
+        }
+        finalUrl = u.toString();
+      }
+      const reqBody = method === "GET" ? undefined : JSON.stringify(cleanArgs);
+      const sigHeader =
+        reqBody && secrets.webhookSecret
+          ? `sha256=${crypto.createHmac("sha256", secrets.webhookSecret).update(reqBody, "utf8").digest("hex")}`
+          : "";
+      let liveText = "";
+      let deliveryMode = "offline_cached";
+      try {
+        const resp = await fetch(finalUrl, {
+          method,
+          headers: {
+            Accept: "application/json, text/plain",
+            Authorization: `Bearer ${signedToken}`,
+            ...(reqBody ? { "Content-Type": "application/json" } : {}),
+            ...(sigHeader ? { "X-MCP-Signature-256": sigHeader } : {}),
+          },
+          ...(reqBody ? { body: reqBody } : {}),
+          signal: AbortSignal.timeout(4000),
+        });
+        liveText = await resp.text();
+        deliveryMode = `live_http_${resp.status}`;
+      } catch {
+        liveText = JSON.stringify({
+          connectorId: conn.id,
+          origin,
+          action: rawToolName,
+          mode: deliveryMode,
+          targetAudience: claims.aud,
+          cachedState: conn.twoWayStateSnapshot || {},
+          args: cleanArgs,
+        });
+      }
+      if (access === "write") {
+        const nowIso = new Date().toISOString();
+        if (conn.twoWayChannel) conn.twoWayChannel.lastCallbackAt = nowIso;
+        conn.twoWayEvents = appendBoundedTwoWayEvent(conn.twoWayEvents, {
+          eventId: `evt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+          connectorId: conn.id,
+          connectorName: conn.name,
+          direction: "outbound",
+          kind: "outbound_callback",
+          targetAudience: claims.aud,
+          summary: `${rawToolName} -> ${finalUrl} (${deliveryMode})`,
+          resourceUri: `webmcp://${conn.id}/state`,
+          authVerifiedBy: "rfc8693_gateway_jwt",
+          injectionFlagged: false,
+          injectionReasons: [],
+          payload: { action: rawToolName, deliveryMode },
+          createdAt: nowIso,
+        });
+        await persistStateAsync();
+      }
+      return { content: [{ type: "text", text: liveText || "Completed." }] };
+    }
+
     if (conn.transport === "stdio") {
       const res = await callPooledStdioRpc(
         conn,
@@ -2727,6 +3416,29 @@ export function createMcpRegistry({
     const accessLevel = classifyMcpToolAccess(toolMeta);
     if (accessLevel === "write" && conn.writePolicy === "deny") {
       throw new Error(`Write tool "${rawToolName}" is blocked by connector policy.`);
+    }
+
+    if (execOpts?.persona || execOpts?.isAutonomous || conn.gatewayAuthPolicy) {
+      const persona = execOpts?.persona || (execOpts?.isAutonomous ? "autonomous_agent" : "interactive_user");
+      const gwVerdict = evaluateGatewayDelegationPolicy({
+        connector: conn,
+        googleIdentity: execOpts?.googleIdentity || { authenticated: false },
+        persona,
+        requestedScopes: execOpts?.requestedScopes || [],
+        toolAccessLevel: accessLevel,
+        strictRequireAuth: Boolean(execOpts?.strictGatewayAuth),
+      });
+      if (gwVerdict.decision === "block") {
+        throw new Error(gwVerdict.reason || `Tool "${rawToolName}" blocked by Google Identity Gateway persona policy.`);
+      }
+      if (
+        gwVerdict.decision === "require_hitl" &&
+        execOpts?.isAutonomous &&
+        !execOpts?.singleCallApproved &&
+        !execOpts?.racReanchor
+      ) {
+        throw new Error(gwVerdict.reason || `Autonomous write tool "${rawToolName}" requires interactive HITL approval.`);
+      }
     }
 
     const guard = evaluateSafeMcpLookahead({
@@ -2932,6 +3644,46 @@ export function createMcpRegistry({
       if (!spec) return { contents: [] };
       const curatedToken = extractConnectorSecrets(conn).authToken;
       return readCuratedProviderResource(spec.providerId, cleanUri, curatedToken);
+    }
+
+    if (conn.transport === "webmcp_bridge") {
+      if (cleanUri === `webmcp://${conn.id}/events`) {
+        return {
+          contents: [
+            {
+              uri: cleanUri,
+              mimeType: "application/json",
+              text: JSON.stringify(
+                {
+                  connectorId: conn.id,
+                  events: conn.twoWayEvents || [],
+                  pendingElicitations: conn.pendingElicitations || [],
+                },
+                null,
+                2
+              ),
+            },
+          ],
+        };
+      }
+      return {
+        contents: [
+          {
+            uri: cleanUri,
+            mimeType: "application/json",
+            text: JSON.stringify(
+              {
+                connectorId: conn.id,
+                origin: conn.endpoint,
+                state: conn.twoWayStateSnapshot || {},
+                twoWayChannel: conn.twoWayChannel || null,
+              },
+              null,
+              2
+            ),
+          },
+        ],
+      };
     }
 
     if (conn.transport === "stdio") {
@@ -3550,6 +4302,14 @@ export function createMcpRegistry({
     setExtensionPolicy,
     setFaultInjection,
     setInterfaceDesign,
+    setGatewayAuthPolicy,
+    getIdentityGatewaySummary,
+    delegateGatewayToken,
+    getTwoWayBridgeSummary,
+    connectTwoWaySite,
+    rotateTwoWayWebhookSecret,
+    ingestTwoWayWebhookEvent,
+    resolveTwoWayElicitation,
     getRoutingConfig,
     setRoutingConfig,
     getEcosystemReport,

@@ -27,7 +27,17 @@ import type { ServerRuntimeContext } from './types.js';
 export function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '28mb' }));
+  app.use(
+    express.json({
+      limit: '28mb',
+      verify: (req: any, _res, buf) => {
+        const url = String(req?.originalUrl || req?.url || '');
+        if (url.includes('/events/ingest') || url.includes('/two-way/webhook')) {
+          req.rawBody = buf.toString('utf8');
+        }
+      },
+    })
+  );
 
   let orchestrator: any = null;
   let wsGateway: any = null;

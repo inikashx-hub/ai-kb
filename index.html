@@ -1920,8 +1920,95 @@
                 <strong>Active Connectors</strong>
                 <span class="meta">Inspect tools, toggle availability, reconnect pooled sessions, or refresh capabilities.</span>
               </div>
+              <div class="mcp-gateway-strip-actions">
+                <span class="meta tabular" id="mcpGatewayOverviewBadge">Gateway SSO: checking...</span>
+                <button type="button" class="batch-btn" id="mcpGatewayOpenConfigBtn">Identity Gateway</button>
+              </div>
             </div>
             <div class="tutor-mcp-list" id="tutorMcpList"></div>
+          </div>
+
+          <div class="card mcp-panel-block" id="mcpTwoWayBridgeCard">
+            <div class="tutor-mcp-directory-head">
+              <div>
+                <strong>Two-Way Website Bridge (WebMCP + Webhook &amp; Elicitation)</strong>
+                <span class="meta">Connect any Google-SSO site by URL without boilerplate — receive signed push events &amp; dispatch interactive replies.</span>
+              </div>
+              <div class="mcp-gateway-strip-actions">
+                <button type="button" class="batch-btn" id="mcpTwoWayRefreshBtn">Refresh Channel</button>
+              </div>
+            </div>
+
+            <div class="tutor-mcp-telemetry-grid tabular" id="mcpTwoWayKpis"></div>
+
+            <form class="mcp-two-way-connect-form" id="mcpTwoWayConnectForm">
+              <div class="mcp-two-way-form-grid">
+                <div class="mcp-gateway-field">
+                  <label for="mcpTwoWayNameInput">Website Name</label>
+                  <input type="text" id="mcpTwoWayNameInput" maxlength="64" placeholder="e.g. Coursera Portal" />
+                </div>
+                <div class="mcp-gateway-field">
+                  <label for="mcpTwoWayUrlInput">Website Origin URL</label>
+                  <input type="url" id="mcpTwoWayUrlInput" placeholder="https://coursera.example.com" />
+                </div>
+                <div class="mcp-gateway-field">
+                  <label for="mcpTwoWayReadInput">Read Endpoint Path</label>
+                  <input type="text" id="mcpTwoWayReadInput" value="/api/me" placeholder="/api/me" />
+                </div>
+                <div class="mcp-gateway-field">
+                  <label for="mcpTwoWayWriteInput">Reply / Write Path</label>
+                  <input type="text" id="mcpTwoWayWriteInput" value="/api/reply" placeholder="/api/reply" />
+                </div>
+                <div class="mcp-gateway-field">
+                  <label for="mcpTwoWayCallbackInput">Optional Callback URL</label>
+                  <input type="text" id="mcpTwoWayCallbackInput" placeholder="Same-origin /api/reply" />
+                </div>
+              </div>
+              <div class="mcp-two-way-form-foot">
+                <div class="mcp-gateway-personas">
+                  <label class="checkbox-label"><input type="checkbox" id="mcpTwoWayProbeCheck" /> Probe .well-known/webmcp.json</label>
+                  <label class="checkbox-label"><input type="checkbox" id="mcpTwoWayAgentCheck" /> Allow Agent Reads</label>
+                </div>
+                <div class="btns" style="margin:0;width:auto;">
+                  <button type="submit" class="primary-btn" id="mcpTwoWayConnectBtn">Connect Two-Way Site</button>
+                </div>
+              </div>
+              <div class="meta tabular" id="mcpTwoWayFormStatus" role="status" aria-live="polite"></div>
+            </form>
+
+            <div class="mcp-two-way-inspector-bar">
+              <div class="mcp-gateway-field mcp-two-way-site-select-wrap">
+                <label for="mcpTwoWaySiteSelect">Channel Site</label>
+                <select id="mcpTwoWaySiteSelect" aria-label="Select WebMCP site channel"></select>
+              </div>
+              <div class="mcp-two-way-webhook-box">
+                <div class="meta">Webhook Ingress &amp; Signing Key: <code class="tabular" id="mcpTwoWaySecretPreviewText">—</code></div>
+                <code class="mcp-two-way-webhook-url tabular" id="mcpTwoWayWebhookEndpointText">Connect a site to assign a webhook endpoint</code>
+              </div>
+              <div class="mcp-two-way-sim-actions">
+                <button type="button" class="batch-btn" id="mcpTwoWayCopyWebhookBtn">Copy Webhook</button>
+                <button type="button" class="batch-btn" id="mcpTwoWayRotateSecretBtn">Rotate Secret</button>
+                <button type="button" class="batch-btn" id="mcpTwoWaySimPushBtn">Simulate Inbound Push</button>
+                <button type="button" class="batch-btn" id="mcpTwoWaySimElicitBtn">Simulate Elicitation</button>
+              </div>
+            </div>
+
+            <div class="mcp-two-way-feed-grid">
+              <div class="mcp-two-way-feed-col">
+                <div class="tutor-mcp-card-head">
+                  <strong>Pending Two-Way Elicitations</strong>
+                  <span class="meta">Human-in-the-loop replies signed with audience-pinned Google Gateway tokens</span>
+                </div>
+                <div class="tutor-mcp-eval-cases" id="mcpTwoWayElicitList"></div>
+              </div>
+              <div class="mcp-two-way-feed-col">
+                <div class="tutor-mcp-card-head">
+                  <strong>Normalized Two-Way Event Log</strong>
+                  <span class="meta">Inbound pushes &amp; outbound callbacks</span>
+                </div>
+                <div class="tutor-mcp-eval-cases" id="mcpTwoWayEventsList"></div>
+              </div>
+            </div>
           </div>
 
           <div class="card mcp-panel-block" id="tutorMcpDirectoryWrap">
@@ -2080,6 +2167,98 @@
                   </div>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <div class="card mcp-panel-block" id="mcpIdentityGatewayCard">
+            <div class="tutor-mcp-head">
+              <div>
+                <strong>Google Identity Gateway (RFC 8693 &amp; Two-Axis Personas)</strong>
+                <div class="meta tabular" id="mcpGatewaySubtitle">Centralize Google Sign-In once at the MCP Gateway and exchange audience-bound assertions per website without credential cloning.</div>
+              </div>
+              <div class="btns">
+                <button type="button" class="batch-btn" id="mcpGatewayRefreshBtn">Refresh Gateway</button>
+              </div>
+            </div>
+            <div class="tutor-mcp-telemetry-grid tabular" id="mcpGatewayKpis"></div>
+
+            <div class="tutor-mcp-guard-box" id="mcpGatewayPolicyBox">
+              <div class="tutor-mcp-guard-head">
+                <strong id="mcpGatewayPolicyTitle">Connector Identity &amp; Persona Policy</strong>
+                <span class="meta tabular" id="mcpGatewayPolicyAudienceHint">Pinned Audience: —</span>
+              </div>
+              <div class="mcp-gateway-policy-grid">
+                <div class="mcp-gateway-field">
+                  <label class="meta" for="mcpGatewayCredModeSelect">Credential Mode</label>
+                  <select id="mcpGatewayCredModeSelect">
+                    <option value="google_sso_rfc8693">Google SSO + RFC 8693 Token Exchange</option>
+                    <option value="oauth21_pkce">Per-Site OAuth 2.1 PKCE</option>
+                    <option value="byot">BYOT (User Access Token)</option>
+                    <option value="gyot">GYOT (Vaulted Integration)</option>
+                    <option value="service_account">Workspace Service Account</option>
+                    <option value="none">Unauthenticated (Risk Flagged)</option>
+                  </select>
+                </div>
+                <div class="mcp-gateway-field">
+                  <label class="meta" for="mcpGatewayAudienceInput">Pinned Origin / Target Audience</label>
+                  <input type="text" id="mcpGatewayAudienceInput" placeholder="https://api.service.com or urn:mcp:connector:id" />
+                </div>
+                <div class="mcp-gateway-field">
+                  <label class="meta" for="mcpGatewayScopesInput">Delegated Scopes</label>
+                  <input type="text" id="mcpGatewayScopesInput" placeholder="mcp:read mcp:tools" />
+                </div>
+              </div>
+              <div class="mcp-gateway-policy-row2">
+                <div class="mcp-gateway-field mcp-gateway-endpoint-field">
+                  <label class="meta" for="mcpGatewayRfcEndpointInput">Optional Remote RFC 8693 STS Token Endpoint</label>
+                  <input type="url" id="mcpGatewayRfcEndpointInput" placeholder="https://auth.example.com/oauth2/token (optional; defaults to signed gateway assertion)" />
+                </div>
+                <div class="mcp-gateway-personas" role="group" aria-label="Allowed Execution Personas">
+                  <label class="checkbox-label"><input type="checkbox" id="mcpGatewayUserPersonaCheck" checked /> Interactive User Persona</label>
+                  <label class="checkbox-label"><input type="checkbox" id="mcpGatewayAgentPersonaCheck" /> Autonomous Agent Persona</label>
+                </div>
+              </div>
+              <div class="tutor-mcp-guard-foot">
+                <span class="meta tabular" id="mcpGatewayPolicyStatus" role="status" aria-live="polite">Configure how the inspected connector exchanges Google identity assertions across interactive and autonomous runs.</span>
+                <div class="btns">
+                  <button type="button" class="good-btn" id="mcpGatewaySavePolicyBtn">Save Persona Policy</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="tutor-mcp-guard-box" id="mcpGatewaySimBox">
+              <div class="tutor-mcp-guard-head">
+                <strong>RFC 8693 Delegation &amp; Persona Simulator</strong>
+                <span class="meta tabular">Audits aud origin pinning, actor (act) claims, and autonomous scope attenuation</span>
+              </div>
+              <div class="mcp-gateway-sim-grid">
+                <div class="mcp-gateway-field">
+                  <label class="meta" for="mcpGatewaySimPersonaSelect">Execution Persona</label>
+                  <select id="mcpGatewaySimPersonaSelect">
+                    <option value="interactive_user">Interactive User (User-Present)</option>
+                    <option value="autonomous_agent">Autonomous Agent (Non-User)</option>
+                  </select>
+                </div>
+                <div class="mcp-gateway-field">
+                  <label class="meta" for="mcpGatewaySimAccessSelect">Tool Action</label>
+                  <select id="mcpGatewaySimAccessSelect">
+                    <option value="read">Read Action</option>
+                    <option value="write">Write / Mutate Action</option>
+                  </select>
+                </div>
+                <div class="mcp-gateway-field">
+                  <label class="meta" for="mcpGatewaySimScopesInput">Requested Scopes</label>
+                  <input type="text" id="mcpGatewaySimScopesInput" value="mcp:read mcp:write" placeholder="mcp:read mcp:write" />
+                </div>
+              </div>
+              <div class="tutor-mcp-guard-foot">
+                <label class="checkbox-label"><input type="checkbox" id="mcpGatewaySimGoogleCheck" checked /> Simulate Signed-In Google Identity (if workspace unlinked)</label>
+                <div class="btns">
+                  <button type="button" class="primary-btn" id="mcpGatewayTestDelegateBtn">Simulate RFC 8693 Delegation</button>
+                </div>
+              </div>
+              <div class="meta tabular" id="mcpGatewayResultMeta" role="status" aria-live="polite">Run a delegation check to inspect the minted gateway assertion claims (sub, aud, scope, act) and RFC 8693 request preview.</div>
+              <pre class="coding-term-output mcp-output-pre hidden" id="mcpGatewayResultPre"></pre>
             </div>
           </div>
 
