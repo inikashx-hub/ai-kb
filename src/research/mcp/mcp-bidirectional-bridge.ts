@@ -5,6 +5,7 @@
 
 import { scanAndSanitizeInboundContent } from '../security/security-core.js';
 import { deriveConnectorTargetAudience, normalizeGatewayAuthPolicy } from './mcp-identity-gateway.js';
+export * from './mcp-streamable-proxy.js';
 
 export const TWO_WAY_EVENT_KINDS = [
   'resource_updated',

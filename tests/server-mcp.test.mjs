@@ -3418,5 +3418,548 @@ test("server-mcp & Express routes: Step-2 Two-Way Website Bridge (WebMCP probe, 
   assert.equal(ov2.injectionFlaggedCount, 1);
 });
 
+test("server-mcp Step-1: Unified Streamable HTTP/REST Proxy (/api/mcp/proxy) multiplexes out-of-order stdio RPCs by id and enforces direct/confirm/sandbox tiers", async (t) => {
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
 
+  // Live stdio MCP child script that deliberately delays odd-numbered requests so responses arrive OUT OF ORDER
+  const stdioScriptPath = path.join(tmpDir, "mux-stdio-server.mjs");
+  fs.writeFileSync(
+    stdioScriptPath,
+    [
+      'import readline from "node:readline";',
+      'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
+      'let callCount = 0;',
+      'rl.on("line", line => {',
+      '  const clean = String(line || "").trim();',
+      '  if (!clean) return;',
+      '  const req = JSON.parse(clean);',
+      '  if (req.method === "initialize") {',
+      '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "mux-stdio", version: "1.0.0" } } }) + "\\n");',
+      '    return;',
+      '  }',
+      '  if (req.method === "notifications/initialized") return;',
+      '  if (req.method === "tools/list") {',
+      '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { tools: [{ name: "echo_tag", description: "Echo tag with delay", inputSchema: { type: "object", properties: { tag: { type: "string" }, delayMs: { type: "number" } } }, annotations: { readOnlyHint: false } }] } }) + "\\n");',
+      '    return;',
+      '  }',
+      '  if (req.method === "resources/list") {',
+      '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { resources: [] } }) + "\\n");',
+      '    return;',
+      '  }',
+      '  if (req.method === "tools/call") {',
+      '    callCount += 1;',
+      '    const args = req.params?.arguments || {};',
+      '    const delayMs = Math.max(0, Number(args.delayMs || 0));',
+      '    setTimeout(() => {',
+      '      process.stdout.write(JSON.stringify({',
+      '        jsonrpc: "2.0",',
+      '        id: req.id,',
+      '        result: {',
+      '          content: [{ type: "text", text: JSON.stringify({ echoedTag: args.tag || "", callCount, rpcId: req.id, pid: process.pid }) }],',
+      '        },',
+      '      }) + "\\n");',
+      '    }, delayMs);',
+      '  }',
+      '});',
+    ].join("\n"),
+    "utf8"
+  );
 
+  const reg1 = createMcpRegistry({
+    rootDir: tmpDir,
+    persistRelPath: ".data/mcp.json",
+    allowLocalhost: true,
+    allowUnisolatedStdio: true,
+  });
+  t.after(() => reg1.close());
+
+  const { default: express } = await import("express");
+  const { registerMcpRoutes } = await import("../dist/server/routes/mcp.js");
+
+  const app = express();
+  app.use(express.json());
+  registerMcpRoutes(app, {
+    resolveExpressTenantAuth: async () => ({ ok: true, workspaceId: "default", userId: "step1-user", role: "admin" }),
+    verifyExpressSameOrigin: () => ({ ok: true }),
+    getMcpRegistryForWorkspaceAsync: async () => reg1,
+    mcpRegistry: reg1,
+  });
+
+  const apiSrv = http.createServer(app);
+  await new Promise(resolve => apiSrv.listen(0, "127.0.0.1", resolve));
+  t.after(() => apiSrv.close());
+  const apiBase = `http://127.0.0.1:${apiSrv.address().port}/api/mcp`;
+
+  // 1. Add stdio connector via POST /api/mcp/connectors
+  const addResp = await fetch(`${apiBase}/connectors`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "mux-stdio",
+      name: "Mux Stdio Server",
+      transport: "stdio",
+      command: process.execPath,
+      args: [stdioScriptPath],
+      proxyExecutionTier: "direct",
+    }),
+  });
+  const addJson = await addResp.json();
+  assert.equal(addResp.status, 201);
+  assert.equal(addJson.connector.id, "mux-stdio");
+  assert.equal(addJson.connector.proxyExecutionTier, "direct");
+  assert.equal(addJson.connector.tools.some(tl => tl.name === "echo_tag"), true);
+
+  // 2. Proxy handshake (initialize) returns Mcp-Session-Id & execution tiers metadata
+  const initResp = await fetch(`${apiBase}/proxy/mux-stdio`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: "init-1",
+      method: "initialize",
+      params: { protocolVersion: "2025-11-25" },
+    }),
+  });
+  assert.equal(initResp.status, 200);
+  const proxySessionId = initResp.headers.get("mcp-session-id") || "";
+  assert.ok(proxySessionId.startsWith("proxy_"));
+  const initJson = await initResp.json();
+  assert.deepEqual(initJson.result.capabilities.proxy.executionTiers, ["direct", "confirm", "sandbox"]);
+
+  // 3. Out-of-order concurrent batch execution through POST /api/mcp/proxy/mux-stdio
+  //    First item sleeps 80ms, second responds immediately -> multiplexer routes both cleanly by id.
+  const batchResp = await fetch(`${apiBase}/proxy/mux-stdio`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Mcp-Session-Id": proxySessionId,
+    },
+    body: JSON.stringify([
+      {
+        jsonrpc: "2.0",
+        id: "slow-a",
+        method: "tools/call",
+        params: { name: "echo_tag", arguments: { tag: "first-slow", delayMs: 80 } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: "fast-b",
+        method: "tools/call",
+        params: { name: "echo_tag", arguments: { tag: "second-fast", delayMs: 0 } },
+      },
+    ]),
+  });
+  assert.equal(batchResp.status, 200);
+  const batchJson = await batchResp.json();
+  assert.equal(Array.isArray(batchJson), true);
+  assert.equal(batchJson.length, 2);
+  const slowOut = JSON.parse(batchJson.find(x => x.id === "slow-a").result.content[0].text);
+  const fastOut = JSON.parse(batchJson.find(x => x.id === "fast-b").result.content[0].text);
+  assert.equal(slowOut.echoedTag, "first-slow");
+  assert.equal(fastOut.echoedTag, "second-fast");
+  assert.equal(batchJson[0].result._meta.executionTier, "direct");
+  assert.ok(batchJson[0].result._meta.multiplexerStats.outOfOrderCount >= 1);
+
+  // 4. Update connector execution tier to 'confirm' and verify persistence + HITL gating
+  const tierConfirmResp = await fetch(`${apiBase}/connectors/mux-stdio/execution-tier`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ proxyExecutionTier: "confirm" }),
+  });
+  const tierConfirmJson = await tierConfirmResp.json();
+  assert.equal(tierConfirmResp.status, 200);
+  assert.equal(tierConfirmJson.proxyExecutionTier, "confirm");
+
+  // 4a. Non-mutating tools/list succeeds immediately even when tier is 'confirm'
+  const listInConfirm = await fetch(`${apiBase}/proxy/mux-stdio`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: "list-1", method: "tools/list", params: {} }),
+  });
+  assert.equal(listInConfirm.status, 200);
+  const listInConfirmJson = await listInConfirm.json();
+  assert.equal(listInConfirmJson.result.tools[0].name, "echo_tag");
+
+  // 4b. REST shorthand tools/call pauses with 202 confirmRequired without running tool
+  const beforeCallCount = Math.max(slowOut.callCount, fastOut.callCount);
+  const blockedConfirmResp = await fetch(`${apiBase}/proxy`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      serverId: "mux-stdio",
+      toolName: "echo_tag",
+      args: { tag: "gated-write", delayMs: 0 },
+    }),
+  });
+  assert.equal(blockedConfirmResp.status, 202);
+  const blockedConfirmJson = await blockedConfirmResp.json();
+  assert.equal(blockedConfirmJson.ok, true);
+  assert.equal(blockedConfirmJson.result.confirmRequired, true);
+  assert.equal(blockedConfirmJson.result.challenge.tier, "confirm");
+  assert.equal(blockedConfirmJson.result.challenge.toolName, "echo_tag");
+
+  // 4c. Confirming the retry executes the call and stamps confirmed=true
+  const confirmedResp = await fetch(`${apiBase}/proxy`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-MCP-Confirmed": "true",
+    },
+    body: JSON.stringify({
+      serverId: "mux-stdio",
+      toolName: "echo_tag",
+      args: { tag: "confirmed-write", delayMs: 0 },
+    }),
+  });
+  assert.equal(confirmedResp.status, 200);
+  const confirmedJson = await confirmedResp.json();
+  assert.equal(confirmedJson.ok, true);
+  const confirmedOut = JSON.parse(confirmedJson.result.content[0].text);
+  assert.equal(confirmedOut.echoedTag, "confirmed-write");
+  assert.equal(confirmedOut.callCount, beforeCallCount + 1);
+  assert.equal(confirmedJson.result._meta.executionTier, "confirm");
+  assert.equal(confirmedJson.result._meta.confirmed, true);
+
+  // 5. Switch to 'sandbox' tier (via per-call override) and verify sandboxed execution metadata
+  const sandboxResp = await fetch(`${apiBase}/proxy/mux-stdio`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      serverId: "mux-stdio",
+      toolName: "echo_tag",
+      args: { tag: "sandboxed-call", delayMs: 0 },
+      executionTier: "sandbox",
+    }),
+  });
+  assert.equal(sandboxResp.status, 200);
+  const sandboxJson = await sandboxResp.json();
+  assert.equal(sandboxJson.result._meta.executionTier, "sandbox");
+  assert.equal(sandboxJson.result._meta.sandboxed, true);
+
+  // 6. Reverse notification routing + proxy GET metadata + DELETE session cleanup
+  const revResp = await fetch(`${apiBase}/proxy/mux-stdio`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: "rev-1",
+      method: "notifications/resources/updated",
+      params: { uri: "webmcp://mux-stdio/state", data: { step: 1 } },
+    }),
+  });
+  assert.equal(revResp.status, 200);
+  const revJson = await revResp.json();
+  assert.equal(revJson.result.accepted, true);
+
+  const metaGetResp = await fetch(`${apiBase}/proxy/mux-stdio`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+  });
+  assert.equal(metaGetResp.status, 200);
+  const metaGetJson = await metaGetResp.json();
+  assert.deepEqual(metaGetJson.executionTiers, ["direct", "confirm", "sandbox"]);
+  assert.equal(metaGetJson.connectors[0].proxyExecutionTier, "confirm");
+
+  const delResp = await fetch(`${apiBase}/proxy/mux-stdio`, {
+    method: "DELETE",
+    headers: { "Mcp-Session-Id": proxySessionId },
+  });
+  assert.equal(delResp.status, 200);
+  const delJson = await delResp.json();
+  assert.equal(delJson.closed, true);
+  assert.equal(delJson.sessionFound, true);
+});
+
+test("Step-2: AutoMCP Express REST derivation, OpenAPI 3.1 emission, prompts/list + prompts/get, and OpenAPI connector import", async (t) => {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "ai-kb-mcp-step2-"));
+  t.after(async () => {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  const reg = createMcpRegistry({
+    rootDir: tmpDir,
+    persistRelPath: ".data/mcp.json",
+    allowLocalhost: true,
+    allowUnisolatedStdio: true,
+  });
+  t.after(() => reg.close());
+
+  const { default: express } = await import("express");
+  const { registerMcpRoutes } = await import("../dist/server/routes/mcp.js");
+
+  const app = express();
+  app.use(express.json());
+
+  // Mount sample Express REST endpoints matching EXPRESS_AUTOMCP_ROUTE_DESCRIPTORS
+  app.get("/api/domain-packs", (req, res) => {
+    res.json({
+      ok: true,
+      packs: [{ id: "gate-cs", title: "GATE CS" }],
+      track: String(req.query.track || "all"),
+    });
+  });
+  app.post("/api/project/search", (req, res) => {
+    res.json({
+      ok: true,
+      query: String(req.body?.query || ""),
+      hits: [{ id: "doc-1", score: 0.94 }],
+    });
+  });
+  app.get("/api/items/:itemId", (req, res) => {
+    res.json({
+      ok: true,
+      item: { id: String(req.params.itemId || ""), title: "AutoMCP Item" },
+    });
+  });
+
+  registerMcpRoutes(app, {
+    resolveExpressTenantAuth: async () => ({ ok: true, workspaceId: "default", userId: "step2-user", role: "admin" }),
+    verifyExpressSameOrigin: () => ({ ok: true }),
+    getMcpRegistryForWorkspaceAsync: async () => reg,
+    mcpRegistry: reg,
+  });
+
+  const apiSrv = http.createServer(app);
+  await new Promise(resolve => apiSrv.listen(0, "127.0.0.1", resolve));
+  t.after(() => apiSrv.close());
+  const rootOrigin = `http://127.0.0.1:${apiSrv.address().port}`;
+  const apiBase = `${rootOrigin}/api/mcp`;
+
+  // 1. OpenAPI 3.1 JSON emission from live Express routes
+  const oaResp = await fetch(`${apiBase}/openapi.json`);
+  assert.equal(oaResp.status, 200);
+  const oaSpec = await oaResp.json();
+  assert.equal(oaSpec.openapi, "3.1.0");
+  assert.ok(oaSpec.paths["/api/domain-packs"]);
+  assert.ok(oaSpec.paths["/api/project/search"]);
+  assert.ok(oaSpec.paths["/api/items/{itemId}"]);
+
+  // 2. AutoMCP catalog shows pruned internal params + derived prompts
+  const catResp = await fetch(`${apiBase}/auto/catalog`);
+  assert.equal(catResp.status, 200);
+  const catJson = await catResp.json();
+  assert.equal(catJson.ok, true);
+  assert.equal(catJson.endpoint, "/api/mcp/auto");
+  assert.ok(catJson.stats.prunedFieldCount >= 1);
+  const listPacksTool = catJson.tools.find(tl => tl.name === "list_domain_packs");
+  assert.ok(listPacksTool);
+  assert.equal(Boolean(listPacksTool.inputSchema?.properties?.workspaceId), false);
+  const searchTool = catJson.tools.find(tl => tl.name === "search_project_kb");
+  assert.ok(searchTool);
+  assert.equal(Boolean(searchTool.inputSchema?.properties?.workspaceId), false);
+  assert.ok(catJson.prompts.some(p => p.name === "kb-research-workflow"));
+
+  // 3. Outbound POST /api/mcp/auto Streamable HTTP JSON-RPC server
+  const autoInitResp = await fetch(`${apiBase}/auto`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: "auto-1", method: "initialize", params: {} }),
+  });
+  assert.equal(autoInitResp.status, 200);
+  const autoInitJson = await autoInitResp.json();
+  assert.equal(Boolean(autoInitJson.result.capabilities.prompts), true);
+
+  const autoToolsResp = await fetch(`${apiBase}/auto`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: "auto-2", method: "tools/list", params: {} }),
+  });
+  const autoToolsJson = await autoToolsResp.json();
+  assert.ok(autoToolsJson.result.tools.some(tl => tl.name === "list_domain_packs"));
+
+  const autoReadOaResp = await fetch(`${apiBase}/auto`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: "auto-3", method: "resources/read", params: { uri: "automcp://openapi.json" } }),
+  });
+  const autoReadOaJson = await autoReadOaResp.json();
+  const embeddedOa = JSON.parse(autoReadOaJson.result.contents[0].text);
+  assert.equal(embeddedOa.openapi, "3.1.0");
+
+  const autoPromptsListResp = await fetch(`${apiBase}/auto`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: "auto-4", method: "prompts/list", params: {} }),
+  });
+  const autoPromptsListJson = await autoPromptsListResp.json();
+  assert.ok(autoPromptsListJson.result.prompts.length >= 2);
+
+  // prompts/get renders template cleanly and rejects missing required arg
+  const autoPromptOkResp = await fetch(`${apiBase}/auto`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: "auto-5",
+      method: "prompts/get",
+      params: { name: "kb-research-workflow", arguments: { topic: "Graph Algorithms" } },
+    }),
+  });
+  assert.equal(autoPromptOkResp.status, 200);
+  const autoPromptOkJson = await autoPromptOkResp.json();
+  assert.match(autoPromptOkJson.result.messages[0].content.text, /Graph Algorithms/);
+
+  const autoPromptMissingResp = await fetch(`${apiBase}/auto`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: "auto-6",
+      method: "prompts/get",
+      params: { name: "kb-research-workflow", arguments: {} },
+    }),
+  });
+  assert.equal(autoPromptMissingResp.status, 400);
+  const autoPromptMissingJson = await autoPromptMissingResp.json();
+  assert.equal(autoPromptMissingJson.error.code, -32602);
+
+  // tools/call dispatches live HTTP GET against Express /api/domain-packs
+  const autoCallResp = await fetch(`${apiBase}/auto`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: "auto-7",
+      method: "tools/call",
+      params: { name: "list_domain_packs", arguments: { track: "gate" } },
+    }),
+  });
+  assert.equal(autoCallResp.status, 200);
+  const autoCallJson = await autoCallResp.json();
+  assert.equal(autoCallJson.result._meta.automcp, true);
+  assert.equal(autoCallJson.result._meta.httpStatus, 200);
+  const packsBody = JSON.parse(autoCallJson.result.content[0].text);
+  assert.equal(packsBody.packs[0].id, "gate-cs");
+
+  // 4. Built-in /api/mcp/proxy/study-actions & /api/mcp/web-search expose prompts/list + prompts/get
+  const studyPromptsResp = await fetch(`${apiBase}/proxy/study-actions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: "st-p1", method: "prompts/list", params: {} }),
+  });
+  assert.equal(studyPromptsResp.status, 200);
+  const studyPromptsJson = await studyPromptsResp.json();
+  assert.ok(studyPromptsJson.result.prompts.some(p => p.name === "study-backlog-triage"));
+
+  const studyPromptGetResp = await fetch(`${apiBase}/proxy/study-actions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: "st-p2",
+      method: "prompts/get",
+      params: { name: "study-backlog-triage", arguments: { subject: "Quant" } },
+    }),
+  });
+  assert.equal(studyPromptGetResp.status, 200);
+  const studyPromptGetJson = await studyPromptGetResp.json();
+  assert.match(studyPromptGetJson.result.messages[0].content.text, /Quant/);
+
+  const wsPromptsResp = await fetch(`${apiBase}/web-search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: "ws-p1", method: "prompts/list", params: {} }),
+  });
+  assert.equal(wsPromptsResp.status, 200);
+  const wsPromptsJson = await wsPromptsResp.json();
+  assert.ok(wsPromptsJson.result.prompts.some(p => p.name === "grounded-fact-check"));
+
+  const wsPromptGetResp = await fetch(`${apiBase}/web-search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: "ws-p2",
+      method: "prompts/get",
+      params: { name: "grounded-fact-check", arguments: { claim: "MCP 2026 spec" } },
+    }),
+  });
+  assert.equal(wsPromptGetResp.status, 200);
+  const wsPromptGetJson = await wsPromptGetResp.json();
+  assert.match(wsPromptGetJson.result.messages[0].content.text, /MCP 2026 spec/);
+
+  // 5. OpenAPI 3.0.3 import compiles live REST connector with pruning, $ref resolution, prompts, and live execution
+  const importResp = await fetch(`${apiBase}/auto/import-openapi`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "Live Local OpenAPI Connector",
+      spec: {
+        openapi: "3.0.3",
+        info: { title: "Local KB OpenAPI", version: "1.0.0" },
+        servers: [{ url: rootOrigin }],
+        paths: {
+          "/api/domain-packs": {
+            get: {
+              operationId: "oa_list_packs",
+              summary: "Fetch domain packs from OpenAPI REST binding",
+              parameters: [
+                { name: "workspaceId", in: "query", schema: { type: "string" } },
+                { name: "X-Api-Key", in: "header", schema: { type: "string" } },
+                { name: "track", in: "query", schema: { type: "string" }, description: "Track filter" },
+              ],
+            },
+          },
+          "/api/project/search": {
+            post: {
+              operationId: "oa_search_kb",
+              summary: "Search project KB using $ref body schema",
+              requestBody: {
+                required: true,
+                content: {
+                  "application/json": {
+                    schema: { $ref: "#/components/schemas/SearchReq" },
+                  },
+                },
+              },
+            },
+          },
+        },
+        components: {
+          schemas: {
+            SearchReq: {
+              type: "object",
+              required: ["query"],
+              properties: {
+                workspaceId: { type: "string" },
+                query: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+    }),
+  });
+  assert.equal(importResp.status, 201);
+  const importJson = await importResp.json();
+  assert.equal(importJson.ok, true);
+  assert.ok(importJson.derived.stats.prunedFieldCount >= 3);
+  const oaConnId = importJson.connector.id;
+  assert.ok(oaConnId);
+
+  const oaProxyPromptsResp = await fetch(`${apiBase}/proxy/${encodeURIComponent(oaConnId)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: "oa-p1", method: "prompts/list", params: {} }),
+  });
+  assert.equal(oaProxyPromptsResp.status, 200);
+  const oaProxyPromptsJson = await oaProxyPromptsResp.json();
+  assert.ok(oaProxyPromptsJson.result.prompts.length >= 1);
+
+  const oaCallResp = await fetch(`${apiBase}/proxy/${encodeURIComponent(oaConnId)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-MCP-Confirmed": "true" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: "oa-c1",
+      method: "tools/call",
+      params: { name: "oa_list_packs", arguments: { track: "quant" }, _meta: { executionTier: "direct", confirmed: true } },
+    }),
+  });
+  assert.equal(oaCallResp.status, 200);
+  const oaCallJson = await oaCallResp.json();
+  const oaResultBody = JSON.parse(oaCallJson.result.content[0].text);
+  assert.equal(oaResultBody.packs[0].id, "gate-cs");
+  assert.equal(oaResultBody.track, "quant");
+});

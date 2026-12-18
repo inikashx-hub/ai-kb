@@ -333,14 +333,20 @@ export function renderMcpSection(): void {
                       ? " · Unauth (Risk)"
                       : "";
           const transportLabel = c.transport === "webmcp_bridge" ? "WebMCP Bridge" : c.transport || "http";
+          const execTier = c.proxyExecutionTier === "confirm" || c.proxyExecutionTier === "sandbox" ? c.proxyExecutionTier : "direct";
           return `
             <div class="tutor-mcp-card ${isOn ? "" : "disabled"}">
               <div class="tutor-mcp-card-head">
                 <div>
                   <div class="tutor-mcp-card-title">${escapeHtml(c.name || c.id)}</div>
-                  <div class="tutor-mcp-card-meta">${escapeHtml(transportLabel)} · ${toolCount} tool(s)${connResources ? ` · ${connResources} resource(s)` : ""}${escapeHtml(endpointNote)}${escapeHtml(authBadgeNote)} · ${isOn ? "Enabled" : "Paused"}</div>
+                  <div class="tutor-mcp-card-meta">${escapeHtml(transportLabel)} · ${toolCount} tool(s)${connResources ? ` · ${connResources} resource(s)` : ""} · Tier: ${escapeHtml(execTier)}${escapeHtml(endpointNote)}${escapeHtml(authBadgeNote)} · ${isOn ? "Enabled" : "Paused"}</div>
                 </div>
                 <div class="tutor-mcp-card-actions">
+                  <select class="mcp-card-tier-select" data-mcp-tier-select="${escapeHtml(c.id)}" aria-label="Execution tier for ${escapeHtml(c.name || c.id)}">
+                    <option value="direct" ${execTier === "direct" ? "selected" : ""}>Tier: Direct</option>
+                    <option value="confirm" ${execTier === "confirm" ? "selected" : ""}>Tier: Confirm</option>
+                    <option value="sandbox" ${execTier === "sandbox" ? "selected" : ""}>Tier: Sandbox</option>
+                  </select>
                   <button type="button" class="batch-btn" data-mcp-inspect="${escapeHtml(c.id)}">Inspect</button>
                   <button type="button" class="batch-btn" data-mcp-toggle="${escapeHtml(c.id)}">${isOn ? "Pause" : "Enable"}</button>
                   <button type="button" class="batch-btn" data-mcp-reconnect="${escapeHtml(c.id)}">Reconnect</button>
@@ -352,6 +358,35 @@ export function renderMcpSection(): void {
           `;
         })
         .join("");
+
+      listEl.querySelectorAll("select[data-mcp-tier-select]").forEach((sel: any) => {
+        sel.addEventListener("change", async () => {
+          const id = sel.dataset.mcpTierSelect;
+          const executionTier = String(sel.value || "direct");
+          if (!id) return;
+          sel.disabled = true;
+          try {
+            const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(id)}/execution-tier`, {
+              method: "POST",
+              headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+              body: JSON.stringify({ executionTier }),
+            }).catch(() => null);
+            const data = await resp?.json().catch(() => null);
+            if (resp?.ok) {
+              const list = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+              const idx = list.findIndex((c: any) => c && c.id === id);
+              if (idx >= 0) {
+                list[idx] = data?.connector ? data.connector : { ...list[idx], proxyExecutionTier: executionTier };
+              }
+              renderMcpSection();
+              return;
+            }
+            await loadMcpConnectors({ quiet: true });
+          } finally {
+            sel.disabled = false;
+          }
+        });
+      });
 
       listEl.querySelectorAll("button[data-mcp-inspect]").forEach((btn: any) => {
         btn.addEventListener("click", () => {
@@ -445,6 +480,13 @@ export function bindMcpUiEvents(): void {
     copyCbBtn.dataset.bound = "1";
     copyCbBtn.addEventListener("click", () => {
       void copyText(appState.mcpDirectoryCallbackUrl || `${window.location.origin}/auth/callback`, copyCbBtn);
+    });
+  }
+  const copyProxyBtn = domEl("mcpProxyCopyUrlBtn");
+  if (copyProxyBtn && !copyProxyBtn.dataset.bound) {
+    copyProxyBtn.dataset.bound = "1";
+    copyProxyBtn.addEventListener("click", () => {
+      void copyText(`${window.location.origin}/api/mcp/proxy`, copyProxyBtn);
     });
   }
   const searchInp = domEl("tutorMcpMarketplaceSearch") as HTMLInputElement | null;
@@ -592,6 +634,7 @@ export function bindMcpUiEvents(): void {
       const name = String((domEl("tutorMcpNameInput") as HTMLInputElement | null)?.value || "").trim();
       const transport = String((domEl("tutorMcpTransportSelect") as HTMLSelectElement | null)?.value || "http");
       const writePolicy = String((domEl("tutorMcpPolicySelect") as HTMLSelectElement | null)?.value || "ask");
+      const proxyExecutionTier = String((domEl("tutorMcpExecTierSelect") as HTMLSelectElement | null)?.value || "direct");
       const endpoint = String((domEl("tutorMcpEndpointInput") as HTMLInputElement | null)?.value || "").trim();
       const authToken = String((domEl("tutorMcpAuthInput") as HTMLInputElement | null)?.value || "").trim();
       const command = String((domEl("tutorMcpCommandInput") as HTMLInputElement | null)?.value || "").trim();
@@ -621,6 +664,7 @@ export function bindMcpUiEvents(): void {
             serverJson: parsedManifest,
             authToken,
             writePolicy: writePolicy === "read_only" ? "deny" : "ask",
+            proxyExecutionTier,
           }),
         }).catch(() => null);
         const data = await resp?.json().catch(() => ({}));
@@ -653,6 +697,7 @@ export function bindMcpUiEvents(): void {
           command,
           args: argsRaw ? argsRaw.split(/\s+/) : [],
           writePolicy: writePolicy === "read_only" ? "deny" : "ask",
+          proxyExecutionTier,
           enabledRoles: enabledRoles.length ? enabledRoles : ["coordinator", "worker"],
         }),
       }).catch(() => null);

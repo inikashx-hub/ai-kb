@@ -1884,6 +1884,11 @@
                 <option value="ask">Ask before write tools</option>
                 <option value="read_only">Read-only (block writes)</option>
               </select>
+              <select id="tutorMcpExecTierSelect" aria-label="Execution tier">
+                <option value="direct">Tier: Direct Execute</option>
+                <option value="confirm">Tier: Confirm (HITL)</option>
+                <option value="sandbox">Tier: Sandbox Isolated</option>
+              </select>
             </div>
             <div class="tutor-mcp-http-fields" id="tutorMcpHttpFields">
               <input type="url" id="tutorMcpEndpointInput" placeholder="https://mcp.example.com/mcp (HTTPS required)" aria-label="MCP Server HTTPS URL" />
@@ -1922,6 +1927,7 @@
               </div>
               <div class="mcp-gateway-strip-actions">
                 <span class="meta tabular" id="mcpGatewayOverviewBadge">Gateway SSO: checking...</span>
+                <button type="button" class="batch-btn" id="mcpProxyCopyUrlBtn">Copy Proxy URL</button>
                 <button type="button" class="batch-btn" id="mcpGatewayOpenConfigBtn">Identity Gateway</button>
               </div>
             </div>
@@ -2209,23 +2215,46 @@
               <div class="mcp-websearch-divider">
                 <div class="tutor-mcp-head">
                   <div>
-                    <strong>Realtime Web Search JSON-RPC Endpoint</strong>
-                    <div class="meta tabular">Streamable HTTP MCP 2026-07-28 · /api/mcp/web-search</div>
+                    <strong>Unified Streamable HTTP / REST Proxy</strong>
+                    <div class="meta tabular" id="mcpProxyEndpointMeta">One JSON-RPC id multiplexer + 3-tier execution policy (direct · confirm · sandbox) · /api/mcp/proxy</div>
                   </div>
                   <div class="btns">
                     <button type="button" class="batch-btn" id="mcpWsProbeBtn">Initialize &amp; List</button>
                     <button type="button" class="batch-btn" id="mcpWsCloseSessionBtn">Close Session</button>
-                    <button type="button" class="primary-btn" id="mcpWsRunBtn">Run RPC Call</button>
+                    <button type="button" class="primary-btn" id="mcpWsRunBtn">Run Proxy RPC</button>
                   </div>
                 </div>
-                <div class="mcp-ws-controls">
-                  <select id="mcpWsToolSelect" aria-label="Select web search MCP tool">
-                    <option value="web_search">web_search</option>
-                    <option value="web_fetch">web_fetch</option>
+                <div class="mcp-proxy-top-controls">
+                  <select id="mcpProxyServerSelect" aria-label="Select connector for unified Streamable Proxy"></select>
+                  <select id="mcpWsMethodSelect" aria-label="Select Streamable Proxy JSON-RPC method">
+                    <option value="tools/call">tools/call</option>
+                    <option value="tools/list">tools/list</option>
+                    <option value="resources/list">resources/list</option>
+                    <option value="resources/read">resources/read</option>
+                    <option value="prompts/list">prompts/list</option>
+                    <option value="prompts/get">prompts/get</option>
+                    <option value="initialize">initialize</option>
+                    <option value="ping">ping</option>
                   </select>
-                  <input type="text" id="mcpWsQueryInput" placeholder="Search query or HTTPS URL to fetch" aria-label="Web search query or URL" />
+                  <select id="mcpWsTierSelect" aria-label="Select proxy execution tier">
+                    <option value="">Connector Default Tier</option>
+                    <option value="direct">Tier: Direct</option>
+                    <option value="confirm">Tier: Confirm (HITL)</option>
+                    <option value="sandbox">Tier: Sandbox</option>
+                  </select>
                 </div>
-                <div class="meta tabular" id="mcpWsStatusMeta" role="status" aria-live="polite">Test direct Streamable HTTP JSON-RPC 2.0 handshake and tool calls.</div>
+                <div class="mcp-ws-controls">
+                  <select id="mcpWsToolSelect" aria-label="Select tool on proxy target"></select>
+                  <input type="text" id="mcpWsQueryInput" placeholder='Args JSON, query, URI, or prompt (e.g. {"name":"study-backlog-triage"})' aria-label="Proxy tool arguments, resource URI, or prompt name" />
+                </div>
+                <div class="mcp-proxy-confirm-bar hidden" id="mcpProxyConfirmBar" role="region" aria-label="Proxy execution confirmation required">
+                  <div class="meta" id="mcpProxyConfirmMsg">Confirmation required before executing this call.</div>
+                  <div class="btns">
+                    <button type="button" class="primary-btn" id="mcpProxyConfirmRunBtn">Confirm &amp; Execute</button>
+                    <button type="button" class="batch-btn" id="mcpProxyConfirmDismissBtn">Dismiss</button>
+                  </div>
+                </div>
+                <div class="meta tabular" id="mcpWsStatusMeta" role="status" aria-live="polite">Route stdio, localhost, WebMCP, or built-in tools over one Streamable HTTP JSON-RPC 2.0 endpoint.</div>
                 <pre class="coding-term-output mcp-output-pre hidden" id="mcpWsResultPre"></pre>
               </div>
             </div>
@@ -2657,6 +2686,56 @@
                   <div class="tutor-mcp-eval-cases tabular" id="tutorMcpTransitionEdges"></div>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <div class="card mcp-panel-block" id="mcpAutoMcpCard">
+            <div class="tutor-mcp-pane">
+              <div class="tutor-mcp-head">
+                <div>
+                  <strong>AutoMCP Outbound REST &amp; OpenAPI Server (arXiv:2507.16044)</strong>
+                  <div class="meta tabular" id="mcpAutoMcpEndpointMeta">Derives pruned/repaired MCP tools, OpenAPI 3.1 JSON, and prompts/list + prompts/get directly from Express routes · /api/mcp/auto</div>
+                </div>
+                <div class="btns">
+                  <button type="button" class="batch-btn" id="mcpAutoMcpRefreshBtn">Refresh Catalog</button>
+                  <button type="button" class="batch-btn" id="mcpAutoMcpCopyEndpointBtn">Copy /api/mcp/auto</button>
+                  <button type="button" class="batch-btn" id="mcpAutoMcpCopyOpenApiBtn">Copy OpenAPI JSON</button>
+                  <button type="button" class="primary-btn" id="mcpAutoMcpTestPromptsBtn">Test prompts/list</button>
+                </div>
+              </div>
+              <div class="tutor-mcp-telemetry-grid tabular" id="mcpAutoMcpKpis"></div>
+              <form class="mcp-reverse-box" id="mcpAutoMcpImportForm">
+                <div class="tutor-mcp-card-head">
+                  <strong>Import OpenAPI 3.x Spec as Live MCP Connector</strong>
+                  <span class="meta">Prunes auth/tenant headers &amp; repairs schemas automatically, synthesizing tools and default MCP prompts.</span>
+                </div>
+                <div class="mcp-reverse-form-row2">
+                  <input type="text" id="mcpAutoMcpNameInput" placeholder="Optional Connector Name (defaults to spec info.title)" aria-label="OpenAPI connector name" />
+                  <div class="btns">
+                    <button type="button" class="batch-btn" id="mcpAutoMcpSampleBtn">Load Sample OpenAPI</button>
+                    <button type="submit" class="primary-btn" id="mcpAutoMcpImportBtn">Import OpenAPI Spec</button>
+                  </div>
+                </div>
+                <textarea id="mcpAutoMcpSpecInput" class="mcp-json-textarea" rows="5" spellcheck="false" placeholder='Paste OpenAPI 3.0 / 3.1 JSON spec (with "paths", "info", "servers")...' aria-label="OpenAPI 3.x JSON specification"></textarea>
+                <div class="meta tabular" id="mcpAutoMcpStatusMeta" role="status" aria-live="polite">Ready to inspect auto-derived Express REST tools or import an OpenAPI 3.x spec.</div>
+              </form>
+              <div class="mcp-reverse-grid">
+                <div class="mcp-reverse-col">
+                  <div class="mcp-routing-stage-head">
+                    <strong>Derived Express REST Tools</strong>
+                    <span class="meta">Pruned internal params &amp; repaired schemas (/api/mcp/auto)</span>
+                  </div>
+                  <div class="tutor-mcp-eval-cases tabular" id="mcpAutoMcpToolsList"></div>
+                </div>
+                <div class="mcp-reverse-col">
+                  <div class="mcp-routing-stage-head">
+                    <strong>Auto-Generated MCP Prompts</strong>
+                    <span class="meta">prompts/list &amp; prompts/get templates</span>
+                  </div>
+                  <div class="tutor-mcp-eval-cases tabular" id="mcpAutoMcpPromptsList"></div>
+                </div>
+              </div>
+              <pre class="coding-term-output mcp-output-pre hidden" id="mcpAutoMcpPreviewPre"></pre>
             </div>
           </div>
         </div>

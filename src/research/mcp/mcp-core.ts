@@ -5,11 +5,14 @@ import { makeThreadUid, mergeToolSources } from "../studio/project-helpers.js";
 import { scanAndSanitizeInboundContent } from "../security/security-core.js";
 import { normalizeMcpProtocolProfile } from "./mcp-protocol.js";
 import { normalizeGatewayAuthPolicy } from "./mcp-identity-gateway.js";
+import { normalizeProxyExecutionTier } from "./mcp-streamable-proxy.js";
 import {
   MAX_PENDING_ELICITATIONS,
   MAX_TWO_WAY_EVENTS,
   normalizeTwoWayChannelConfig,
 } from "./mcp-bidirectional-bridge.js";
+import { normalizeMcpPromptDefinitions } from "./mcp-automcp.js";
+export * from "./mcp-automcp.js";
 
 export const MCP_MAX_TOOLS_PER_TURN = 16;
 export const MCP_DISCOVER_TOOL_NAME = "discover_mcp_tools";
@@ -1891,6 +1894,7 @@ export function normalizeMcpConnectorPublic(raw: any = {}, allConnectors: any[] 
       ? raw.enabledRoles.filter((r: any) => r === "coordinator" || r === "worker")
       : ["coordinator", "worker"],
     writePolicy: raw.writePolicy === "deny" ? "deny" : "ask",
+    proxyExecutionTier: normalizeProxyExecutionTier(raw.proxyExecutionTier, raw),
     hasAuth,
     authHeaderName: String(raw.authHeaderName || (hasAuth ? "Authorization" : "")).slice(0, 48),
     status: String(raw.status || (raw.builtIn ? "connected" : "configured")).slice(0, 32),
@@ -1964,5 +1968,6 @@ export function normalizeMcpConnectorPublic(raw: any = {}, allConnectors: any[] 
     securityAudit,
     tools: baseTools,
     resources: baseResources,
+    prompts: normalizeMcpPromptDefinitions(Array.isArray(raw.prompts) ? raw.prompts : []),
   };
 }

@@ -239,6 +239,10 @@ export interface WebAppState {
   mcpResourceLoading: boolean;
   mcpWebSearchResult: any;
   mcpWebSearchSessionId: string;
+  mcpProxyServerId: string;
+  mcpProxyMethod: string;
+  mcpProxyTierOverride: string;
+  mcpProxyPendingConfirm: any;
   mcpGuardResult: any;
   mcpLineageSessionId: string;
   mcpLineageReport: any;
@@ -253,6 +257,8 @@ export interface WebAppState {
   mcpCrossSiteSummary: any;
   mcpCrossSiteMstiResult: any;
   mcpCrossSiteSimResult: any;
+  mcpAutoMcpCatalog: any;
+  mcpAutoMcpPreview: any;
   tutorLastServerContextBudget: any;
   codingSessions: any[];
   codingActiveSessionId: string;

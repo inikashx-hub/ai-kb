@@ -55,6 +55,8 @@ let scaleSyncRunning = false;
 let scaleSyncStatusMsg = "";
 let crossSiteMstiLoading = false;
 let crossSiteSimLoading = false;
+let autoMcpLoading = false;
+let autoMcpStatusMsg = "";
 
 export function getMcpBaseUrl(): string {
   const endpoints = getUnifiedEdgeEndpoints();
@@ -659,13 +661,64 @@ function renderPlaygroundPane(): void {
     }
   }
 
-  // Web search RPC status/output
+  // Unified Streamable HTTP / REST Proxy controls & output
+  const proxyServerSel = domEl("mcpProxyServerSelect") as HTMLSelectElement | null;
+  const proxyMethodSel = domEl("mcpWsMethodSelect") as HTMLSelectElement | null;
+  const proxyTierSel = domEl("mcpWsTierSelect") as HTMLSelectElement | null;
+  const proxyToolSel = domEl("mcpWsToolSelect") as HTMLSelectElement | null;
+  const proxyEndpointMeta = domEl("mcpProxyEndpointMeta");
+  const confirmBar = domEl("mcpProxyConfirmBar");
+  const confirmMsg = domEl("mcpProxyConfirmMsg");
+
+  const proxyServerId = syncSelectOptions(
+    proxyServerSel,
+    connectors.map((c: any) => ({
+      value: String(c.id),
+      label: `${c.name || c.id} [${c.proxyExecutionTier || "direct"}]`,
+    })),
+    appState.mcpProxyServerId || appState.mcpSelectedConnectorId || "study-actions"
+  );
+  if (proxyServerId) appState.mcpProxyServerId = proxyServerId;
+  const proxyConn = connectors.find((c: any) => c.id === proxyServerId) || connectors[0] || null;
+  const proxyTools = Array.isArray(proxyConn?.tools) ? proxyConn.tools : [];
+  syncSelectOptions(
+    proxyToolSel,
+    proxyTools.length
+      ? proxyTools.map((t: any) => ({
+          value: String(t.name),
+          label: `${t.name} [${classifyMcpToolAccess(t).toUpperCase()}]`,
+        }))
+      : [{ value: "web_search", label: "web_search" }]
+  );
+  if (proxyMethodSel && appState.mcpProxyMethod) {
+    proxyMethodSel.value = appState.mcpProxyMethod;
+  }
+  if (proxyTierSel) {
+    proxyTierSel.value = String(appState.mcpProxyTierOverride || "");
+  }
+  if (proxyEndpointMeta) {
+    const connTier = proxyConn?.proxyExecutionTier || "direct";
+    proxyEndpointMeta.textContent = proxyConn
+      ? `Target: ${proxyConn.name || proxyConn.id} (${proxyConn.transport}) · Tier: ${appState.mcpProxyTierOverride || connTier} · /api/mcp/proxy/${proxyConn.id}`
+      : "One JSON-RPC id multiplexer + 3-tier execution policy (direct · confirm · sandbox) · /api/mcp/proxy";
+  }
+
+  const pendingConfirm = appState.mcpProxyPendingConfirm;
+  if (confirmBar) {
+    confirmBar.classList.toggle("hidden", !pendingConfirm);
+  }
+  if (confirmMsg && pendingConfirm) {
+    confirmMsg.textContent = String(
+      pendingConfirm.message || `Confirm execution of ${pendingConfirm.toolName || pendingConfirm.method}?`
+    );
+  }
+
   const wsStatus = domEl("mcpWsStatusMeta");
   const wsPre = domEl("mcpWsResultPre");
   const wsOut = appState.mcpWebSearchResult;
   if (wsStatus) {
     if (webSearchLoading) {
-      wsStatus.textContent = "Sending Streamable HTTP JSON-RPC 2.0 request...";
+      wsStatus.textContent = "Dispatching Streamable HTTP Proxy JSON-RPC 2.0 request...";
     } else if (wsOut?.statusText) {
       wsStatus.textContent = wsOut.statusText;
     }
@@ -1651,6 +1704,129 @@ function renderDesignAndRoutingPane(): void {
           .join("")
       : `<div class="tutor-mcp-eval-case-row"><div class="meta">Transition priors will populate automatically as tools run sequentially across sessions.</div></div>`;
   }
+
+  renderAutoMcpCard();
+}
+
+function buildSamplePromptArgs(promptMeta: any): Record<string, string> {
+  const argsList = Array.isArray(promptMeta?.arguments) ? promptMeta.arguments : [];
+  const out: Record<string, string> = {};
+  for (const arg of argsList) {
+    const argName = String(arg?.name || "").trim();
+    if (!argName) continue;
+    if (argName === "query") out[argName] = "Probability and Vector Calculus";
+    else if (argName === "claim") out[argName] = "RBI repo rate update";
+    else if (argName === "subject") out[argName] = "Quant";
+    else if (argName === "topic") out[argName] = "Eigenvalues and Linear Algebra";
+    else if (argName === "method" || argName === "path") out[argName] = argName === "method" ? "GET" : "/api/domain-packs";
+    else if (arg?.required) out[argName] = "sample-input";
+  }
+  return out;
+}
+
+function renderAutoMcpCard(): void {
+  const cat = appState.mcpAutoMcpCatalog;
+  const endpointMeta = domEl("mcpAutoMcpEndpointMeta");
+  const kpisEl = domEl("mcpAutoMcpKpis");
+  const statusEl = domEl("mcpAutoMcpStatusMeta");
+  const toolsEl = domEl("mcpAutoMcpToolsList");
+  const promptsEl = domEl("mcpAutoMcpPromptsList");
+  const preEl = domEl("mcpAutoMcpPreviewPre");
+
+  if (endpointMeta) {
+    const ep = String(cat?.endpoint || "/api/mcp/auto");
+    const oa = String(cat?.openApiUrl || "/api/mcp/openapi.json");
+    endpointMeta.textContent = `Derives pruned/repaired MCP tools, OpenAPI 3.1 JSON, and prompts/list + prompts/get directly from Express routes · ${ep} · ${oa}`;
+  }
+
+  const stats = cat?.stats || {};
+  const tools = Array.isArray(cat?.tools) ? cat.tools : [];
+  const prompts = Array.isArray(cat?.prompts) ? cat.prompts : [];
+  if (kpisEl) {
+    kpisEl.innerHTML = `
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Express Routes</div>
+        <div class="tutor-mcp-metric-val">${Number(stats.routeCount ?? stats.expressRouteCount ?? tools.length)}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Derived Tools</div>
+        <div class="tutor-mcp-metric-val">${Number(stats.toolCount ?? tools.length)}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Pruned Internal Fields</div>
+        <div class="tutor-mcp-metric-val">${Number(stats.prunedFieldCount ?? 0)}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Generated Prompts</div>
+        <div class="tutor-mcp-metric-val">${Number(stats.promptCount ?? prompts.length)}</div>
+      </div>
+    `;
+  }
+
+  if (statusEl) {
+    if (autoMcpLoading) {
+      statusEl.textContent = autoMcpStatusMsg || "Running AutoMCP derivation / OpenAPI import...";
+    } else if (autoMcpStatusMsg) {
+      statusEl.textContent = autoMcpStatusMsg;
+    } else if (cat?.ok) {
+      statusEl.textContent = `AutoMCP ready: ${tools.length} Express REST tools (${Number(stats.prunedFieldCount || 0)} internal auth/tenant params pruned, ${Number(stats.repairedSchemaCount ?? stats.repairedCount ?? 0)} schema repairs) + ${prompts.length} prompts.`;
+    }
+  }
+
+  if (toolsEl) {
+    toolsEl.innerHTML = tools.length
+      ? tools
+          .slice(0, 14)
+          .map((t: any) => {
+            const b = t?.binding || t || {};
+            const pruned = Array.isArray(b.prunedFields) ? b.prunedFields : [];
+            const repairedCount = Number(b.repairedCount || 0);
+            const badgeText = pruned.length
+              ? `Pruned ${pruned.length} (${pruned.slice(0, 3).join(", ")})`
+              : repairedCount > 0
+                ? `Repaired ${repairedCount}`
+                : "Clean schema";
+            return `
+              <div class="tutor-mcp-eval-case-row">
+                <div class="tutor-mcp-eval-case-top">
+                  <strong>${escapeHtml(t.name)}</strong>
+                  <span class="tutor-mcp-eval-case-status ${pruned.length > 0 ? "ok" : "warn"}">${escapeHtml(String(b.method || "GET"))} ${escapeHtml(String(b.pathTemplate || ""))} · ${escapeHtml(badgeText)}</span>
+                </div>
+                <div class="meta">${escapeHtml(t.description || "")}</div>
+              </div>`;
+          })
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">Unlock workspace or click Refresh Catalog to inspect derived Express REST MCP tools.</div></div>`;
+  }
+
+  if (promptsEl) {
+    promptsEl.innerHTML = prompts.length
+      ? prompts
+          .map((p: any) => {
+            const argsList = Array.isArray(p.arguments) ? p.arguments : [];
+            const argSummary = argsList.length
+              ? argsList.map((a: any) => `${a.name}${a.required ? "*" : ""}`).join(", ")
+              : "no required args";
+            return `
+              <div class="tutor-mcp-eval-case-row">
+                <div class="tutor-mcp-eval-case-top">
+                  <strong>${escapeHtml(p.name)}</strong>
+                  <button type="button" class="batch-btn" data-automcp-prompt-get="${escapeHtml(p.name)}">Run prompts/get</button>
+                </div>
+                <div class="meta">${escapeHtml(p.description || "")} · args: ${escapeHtml(argSummary)}</div>
+              </div>`;
+          })
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">Auto-generated prompts/list templates will appear once AutoMCP catalog loads.</div></div>`;
+  }
+
+  if (preEl) {
+    const showPreview = appState.mcpAutoMcpPreview !== null && appState.mcpAutoMcpPreview !== undefined;
+    preEl.classList.toggle("hidden", !showPreview);
+    if (showPreview) {
+      preEl.textContent = formatJsonPreview(appState.mcpAutoMcpPreview);
+    }
+  }
 }
 
 export async function refreshPoolAndTasks(): Promise<void> {
@@ -1726,8 +1902,27 @@ export async function loadLineageReport(): Promise<void> {
   }
 }
 
+export async function loadAutoMcpCatalog(): Promise<void> {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.isLocalExpress && appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+    renderAutoMcpCard();
+    return;
+  }
+  const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/auto/catalog`, {
+    headers: edgeAuthHeaders(),
+  }).catch(() => null);
+  if (resp?.ok) {
+    const data = await resp.json().catch(() => ({}));
+    if (data?.ok) {
+      appState.mcpAutoMcpCatalog = data;
+    }
+  }
+  renderAutoMcpCard();
+}
+
 export async function loadDesignAndEcosystem(): Promise<void> {
-  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.isLocalExpress && appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
     renderDesignAndRoutingPane();
     return;
   }
@@ -1737,6 +1932,7 @@ export async function loadDesignAndEcosystem(): Promise<void> {
   const [designResp, ecoResp] = await Promise.all([
     edgeRelayAwareFetch(`${base}/design/audit${serverIdParam}`, { headers: edgeAuthHeaders() }).catch(() => null),
     edgeRelayAwareFetch(`${base}/ecosystem`, { headers: edgeAuthHeaders() }).catch(() => null),
+    loadAutoMcpCatalog(),
   ]);
   if (designResp?.ok) {
     const data = await designResp.json().catch(() => ({}));
@@ -2102,14 +2298,222 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
     });
   }
 
-  // Web Search JSON-RPC tester bindings
+  // Unified Streamable HTTP / REST Proxy tester bindings
+  const proxyServerSel = domEl("mcpProxyServerSelect") as HTMLSelectElement | null;
+  if (proxyServerSel && !proxyServerSel.dataset.bound) {
+    proxyServerSel.dataset.bound = "1";
+    proxyServerSel.addEventListener("change", () => {
+      appState.mcpProxyServerId = String(proxyServerSel.value || "");
+      appState.mcpProxyPendingConfirm = null;
+      renderPlaygroundPane();
+    });
+  }
+
+  const proxyMethodSel = domEl("mcpWsMethodSelect") as HTMLSelectElement | null;
+  if (proxyMethodSel && !proxyMethodSel.dataset.bound) {
+    proxyMethodSel.dataset.bound = "1";
+    proxyMethodSel.addEventListener("change", () => {
+      appState.mcpProxyMethod = String(proxyMethodSel.value || "tools/call");
+      renderPlaygroundPane();
+    });
+  }
+
+  const proxyTierSel = domEl("mcpWsTierSelect") as HTMLSelectElement | null;
+  if (proxyTierSel && !proxyTierSel.dataset.bound) {
+    proxyTierSel.dataset.bound = "1";
+    proxyTierSel.addEventListener("change", () => {
+      appState.mcpProxyTierOverride = String(proxyTierSel.value || "");
+      appState.mcpProxyPendingConfirm = null;
+      renderPlaygroundPane();
+    });
+  }
+
+  const executeUnifiedProxyCall = async ({ confirmed = false, overrideSpec = null }: { confirmed?: boolean; overrideSpec?: any } = {}) => {
+    const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+    const serverId = String(
+      overrideSpec?.serverId || (domEl("mcpProxyServerSelect") as HTMLSelectElement | null)?.value || appState.mcpProxyServerId || "study-actions"
+    ).trim();
+    const method = String(
+      overrideSpec?.method || (domEl("mcpWsMethodSelect") as HTMLSelectElement | null)?.value || "tools/call"
+    ).trim();
+    const tierOverride = String(
+      overrideSpec?.executionTier !== undefined
+        ? overrideSpec.executionTier
+        : (domEl("mcpWsTierSelect") as HTMLSelectElement | null)?.value || ""
+    ).trim();
+    const tool = String(
+      overrideSpec?.tool || (domEl("mcpWsToolSelect") as HTMLSelectElement | null)?.value || ""
+    ).trim();
+    const rawInp = String(
+      overrideSpec?.rawInp !== undefined
+        ? overrideSpec.rawInp
+        : (domEl("mcpWsQueryInput") as HTMLInputElement | null)?.value || ""
+    ).trim();
+
+    let params: Record<string, any> = {};
+    if (method === "tools/call") {
+      let args: Record<string, any> = {};
+      if (rawInp.startsWith("{")) {
+        try {
+          args = JSON.parse(rawInp);
+        } catch {
+          appState.mcpWebSearchResult = {
+            statusText: "Invalid JSON arguments syntax.",
+            payload: { error: "Could not parse JSON arguments." },
+          };
+          renderPlaygroundPane();
+          return;
+        }
+      } else if (rawInp) {
+        const activeConn = connectors.find((c: any) => c.id === serverId);
+        const toolMeta = (Array.isArray(activeConn?.tools) ? activeConn.tools : []).find((t: any) => t.name === tool);
+        const propKeys = Object.keys(toolMeta?.inputSchema?.properties || {});
+        if (tool === "web_fetch") args = { url: rawInp };
+        else if (propKeys.length > 0 && propKeys.includes("topic")) args = { subject: "Quant", topic: rawInp, action: rawInp };
+        else if (propKeys.length > 0) args = { [propKeys[0]]: rawInp };
+        else args = { query: rawInp };
+      } else if (tool === "web_search") {
+        args = { query: "RBI monetary policy latest" };
+      } else if (tool === "web_fetch") {
+        args = { url: "https://example.com" };
+      } else {
+        const activeConn = connectors.find((c: any) => c.id === serverId);
+        const toolMeta = (Array.isArray(activeConn?.tools) ? activeConn.tools : []).find((t: any) => t.name === tool);
+        if (toolMeta?.inputSchema) {
+          try {
+            args = JSON.parse(buildToolArgsTemplate(toolMeta.inputSchema));
+          } catch {}
+        }
+      }
+      params = {
+        name: tool,
+        arguments: args,
+        _meta: {
+          ...(tierOverride ? { executionTier: tierOverride } : {}),
+          ...(confirmed ? { confirmed: true } : {}),
+        },
+      };
+    } else if (method === "resources/read") {
+      params = { uri: rawInp || "study://weak-radar" };
+    } else if (method === "prompts/list") {
+      params = {};
+    } else if (method === "prompts/get") {
+      const activeConn = connectors.find((c: any) => c.id === serverId);
+      const connPrompts = Array.isArray(activeConn?.prompts) ? activeConn.prompts : [];
+      if (rawInp.startsWith("{")) {
+        try {
+          const parsed = JSON.parse(rawInp);
+          const pName = String(parsed.name || connPrompts[0]?.name || "").trim();
+          const pMeta = connPrompts.find((p: any) => p.name === pName) || connPrompts[0];
+          params = {
+            name: pName,
+            arguments: parsed.arguments && typeof parsed.arguments === "object"
+              ? parsed.arguments
+              : buildSamplePromptArgs(pMeta),
+          };
+        } catch {
+          appState.mcpWebSearchResult = {
+            statusText: "Invalid prompts/get JSON input.",
+            payload: { error: "Provide prompt name or {\"name\":\"...\",\"arguments\":{...}}." },
+          };
+          renderPlaygroundPane();
+          return;
+        }
+      } else {
+        const defaultName =
+          rawInp ||
+          connPrompts[0]?.name ||
+          (serverId === "study-actions"
+            ? "study-backlog-triage"
+            : serverId === "realtime-web-search"
+              ? "grounded-fact-check"
+              : "automcp-rest-workflow");
+        const pMeta = connPrompts.find((p: any) => p.name === defaultName) || connPrompts[0];
+        params = {
+          name: defaultName,
+          arguments: buildSamplePromptArgs(pMeta),
+        };
+      }
+    }
+
+    webSearchLoading = true;
+    renderPlaygroundPane();
+    try {
+      const sid = String(appState.mcpWebSearchSessionId || "").trim();
+      const targetUrl = `${getMcpBaseUrl()}/proxy/${encodeURIComponent(serverId)}`;
+      const rpcId = Date.now();
+      const resp = await edgeRelayAwareFetch(targetUrl, {
+        method: "POST",
+        headers: edgeAuthHeaders({
+          "Content-Type": "application/json",
+          ...(sid ? { "Mcp-Session-Id": sid } : {}),
+          ...(tierOverride ? { "X-MCP-Execution-Tier": tierOverride } : {}),
+          ...(confirmed ? { "X-MCP-Confirmed": "true" } : {}),
+        }),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: rpcId,
+          method,
+          params,
+          ...(tierOverride ? { executionTier: tierOverride } : {}),
+          ...(confirmed ? { confirmed: true } : {}),
+        }),
+      }).catch(() => null);
+      const nextSid = resp?.headers?.get?.("mcp-session-id") || sid;
+      if (nextSid) appState.mcpWebSearchSessionId = nextSid;
+      const data = await resp?.json().catch(() => ({}));
+
+      if (data?.result?.confirmRequired) {
+        const ch = data.result.challenge || {};
+        appState.mcpProxyPendingConfirm = {
+          serverId,
+          method,
+          executionTier: tierOverride || "confirm",
+          tool,
+          rawInp,
+          toolName: ch.toolName || tool,
+          message: ch.message || `Confirm execution of ${serverId} -> ${tool}?`,
+        };
+        appState.mcpWebSearchResult = {
+          statusText: `Confirmation Required (${method} -> ${ch.toolName || tool}) · Tier: confirm`,
+          payload: data,
+        };
+      } else {
+        appState.mcpProxyPendingConfirm = null;
+        const meta = data?.result?._meta || data?._meta || {};
+        const tierNote = meta.executionTier ? ` · tier=${meta.executionTier}` : "";
+        const sbxNote = meta.sandboxed ? " · sandboxed" : "";
+        const rpcTargetLabel =
+          method === "prompts/get"
+            ? String(params.name || tool || serverId)
+            : method === "prompts/list"
+              ? serverId
+              : tool || serverId;
+        appState.mcpWebSearchResult = {
+          statusText:
+            resp?.ok && !data?.error
+              ? `Proxy RPC ${method} (${rpcTargetLabel}) succeeded · id=${data?.id ?? rpcId}${tierNote}${sbxNote}`
+              : `Proxy RPC error: ${data?.error?.message || "request failed"}`,
+          payload: data,
+        };
+      }
+    } finally {
+      webSearchLoading = false;
+      renderPlaygroundPane();
+    }
+  };
+
   const wsProbeBtn = domEl("mcpWsProbeBtn");
   if (wsProbeBtn && !wsProbeBtn.dataset.bound) {
     wsProbeBtn.dataset.bound = "1";
     wsProbeBtn.addEventListener("click", async () => {
       webSearchLoading = true;
+      appState.mcpProxyPendingConfirm = null;
       renderPlaygroundPane();
-      const url = `${getMcpBaseUrl()}/web-search`;
+      const serverId = String(
+        (domEl("mcpProxyServerSelect") as HTMLSelectElement | null)?.value || appState.mcpProxyServerId || "study-actions"
+      ).trim();
+      const url = `${getMcpBaseUrl()}/proxy/${encodeURIComponent(serverId)}`;
       try {
         const initResp = await edgeRelayAwareFetch(url, {
           method: "POST",
@@ -2131,26 +2535,32 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
           "Content-Type": "application/json",
           ...(sid ? { "Mcp-Session-Id": sid } : {}),
         });
-        const [toolsResp, resResp] = await Promise.all([
-          edgeRelayAwareFetch(url, {
-            method: "POST",
-            headers: rpcHeaders,
-            body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
-          }).catch(() => null),
-          edgeRelayAwareFetch(url, {
-            method: "POST",
-            headers: rpcHeaders,
-            body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "resources/list", params: {} }),
-          }).catch(() => null),
-        ]);
-        const toolsData = await toolsResp?.json().catch(() => ({}));
-        const resData = await resResp?.json().catch(() => ({}));
+        // Send concurrent JSON-RPC batch over the unified proxy multiplexer
+        const batchResp = await edgeRelayAwareFetch(url, {
+          method: "POST",
+          headers: rpcHeaders,
+          body: JSON.stringify([
+            { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+            { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} },
+            { jsonrpc: "2.0", id: 4, method: "prompts/list", params: {} },
+          ]),
+        }).catch(() => null);
+        const batchData = await batchResp?.json().catch(() => []);
+        const toolsMsg = Array.isArray(batchData) ? batchData.find((m: any) => m?.id === 2) : null;
+        const resMsg = Array.isArray(batchData) ? batchData.find((m: any) => m?.id === 3) : null;
+        const promptsMsg = Array.isArray(batchData) ? batchData.find((m: any) => m?.id === 4) : null;
         const ver = initData?.result?.protocolVersion || "2026-07-28";
-        const toolCount = Array.isArray(toolsData?.result?.tools) ? toolsData.result.tools.length : 0;
-        const resCount = Array.isArray(resData?.result?.resources) ? resData.result.resources.length : 0;
+        const toolCount = Array.isArray(toolsMsg?.result?.tools) ? toolsMsg.result.tools.length : 0;
+        const resCount = Array.isArray(resMsg?.result?.resources) ? resMsg.result.resources.length : 0;
+        const promptCount = Array.isArray(promptsMsg?.result?.prompts) ? promptsMsg.result.prompts.length : 0;
         appState.mcpWebSearchResult = {
-          statusText: `Handshake OK (${ver}) · Session ${sid || "stateless"} · ${toolCount} tools · ${resCount} resources`,
-          payload: { initialize: initData?.result, tools: toolsData?.result, resources: resData?.result },
+          statusText: `Proxy OK (${ver}) · ${serverId} · Session ${sid || "stateless"} · ${toolCount} tools · ${resCount} resources · ${promptCount} prompts`,
+          payload: {
+            initialize: initData?.result,
+            tools: toolsMsg?.result,
+            resources: resMsg?.result,
+            prompts: promptsMsg?.result,
+          },
         };
       } finally {
         webSearchLoading = false;
@@ -2162,38 +2572,25 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
   const wsRunBtn = domEl("mcpWsRunBtn");
   if (wsRunBtn && !wsRunBtn.dataset.bound) {
     wsRunBtn.dataset.bound = "1";
-    wsRunBtn.addEventListener("click", async () => {
-      const tool = String((domEl("mcpWsToolSelect") as HTMLSelectElement | null)?.value || "web_search");
-      const q = String((domEl("mcpWsQueryInput") as HTMLInputElement | null)?.value || "").trim();
-      const args = tool === "web_fetch" ? { url: q || "https://example.com" } : { query: q || "RBI monetary policy latest" };
-      webSearchLoading = true;
+    wsRunBtn.addEventListener("click", () => void executeUnifiedProxyCall({ confirmed: false }));
+  }
+
+  const confirmRunBtn = domEl("mcpProxyConfirmRunBtn");
+  if (confirmRunBtn && !confirmRunBtn.dataset.bound) {
+    confirmRunBtn.dataset.bound = "1";
+    confirmRunBtn.addEventListener("click", () => {
+      const pending = appState.mcpProxyPendingConfirm;
+      if (!pending) return;
+      void executeUnifiedProxyCall({ confirmed: true, overrideSpec: pending });
+    });
+  }
+
+  const confirmDismissBtn = domEl("mcpProxyConfirmDismissBtn");
+  if (confirmDismissBtn && !confirmDismissBtn.dataset.bound) {
+    confirmDismissBtn.dataset.bound = "1";
+    confirmDismissBtn.addEventListener("click", () => {
+      appState.mcpProxyPendingConfirm = null;
       renderPlaygroundPane();
-      try {
-        const sid = String(appState.mcpWebSearchSessionId || "").trim();
-        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/web-search`, {
-          method: "POST",
-          headers: edgeAuthHeaders({
-            "Content-Type": "application/json",
-            ...(sid ? { "Mcp-Session-Id": sid } : {}),
-          }),
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: Date.now(),
-            method: "tools/call",
-            params: { name: tool, arguments: args },
-          }),
-        }).catch(() => null);
-        const nextSid = resp?.headers?.get?.("mcp-session-id") || sid;
-        if (nextSid) appState.mcpWebSearchSessionId = nextSid;
-        const data = await resp?.json().catch(() => ({}));
-        appState.mcpWebSearchResult = {
-          statusText: resp?.ok && !data?.error ? `RPC tools/call(${tool}) succeeded` : `RPC error: ${data?.error?.message || "request failed"}`,
-          payload: data,
-        };
-      } finally {
-        webSearchLoading = false;
-        renderPlaygroundPane();
-      }
     });
   }
 
@@ -2202,14 +2599,18 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
     wsCloseBtn.dataset.bound = "1";
     wsCloseBtn.addEventListener("click", async () => {
       const sid = String(appState.mcpWebSearchSessionId || "").trim();
-      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/web-search`, {
+      const serverId = String(
+        (domEl("mcpProxyServerSelect") as HTMLSelectElement | null)?.value || appState.mcpProxyServerId || "study-actions"
+      ).trim();
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/proxy/${encodeURIComponent(serverId)}`, {
         method: "DELETE",
         headers: edgeAuthHeaders(sid ? { "Mcp-Session-Id": sid } : {}),
       }).catch(() => null);
       const data = await resp?.json().catch(() => ({}));
       appState.mcpWebSearchSessionId = "";
+      appState.mcpProxyPendingConfirm = null;
       appState.mcpWebSearchResult = {
-        statusText: resp?.ok ? "Web Search MCP session closed cleanly." : "Failed to close session.",
+        statusText: resp?.ok ? `Unified Proxy session closed cleanly for ${serverId}.` : "Failed to close session.",
         payload: data,
       };
       renderPlaygroundPane();
@@ -2883,6 +3284,238 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
       if (resp?.ok && data?.discovery) {
         appState.mcpRoutingDiscoverResult = data.discovery;
         renderDesignAndRoutingPane();
+      }
+    });
+  }
+
+  // AutoMCP Outbound REST & OpenAPI bindings
+  const autoRefreshBtn = domEl("mcpAutoMcpRefreshBtn");
+  if (autoRefreshBtn && !autoRefreshBtn.dataset.bound) {
+    autoRefreshBtn.dataset.bound = "1";
+    autoRefreshBtn.addEventListener("click", async () => {
+      autoMcpLoading = true;
+      autoMcpStatusMsg = "Refreshing AutoMCP Express REST & OpenAPI catalog...";
+      renderAutoMcpCard();
+      try {
+        await loadAutoMcpCatalog();
+        autoMcpStatusMsg = "";
+      } finally {
+        autoMcpLoading = false;
+        renderAutoMcpCard();
+      }
+    });
+  }
+
+  const autoCopyEndpointBtn = domEl("mcpAutoMcpCopyEndpointBtn");
+  if (autoCopyEndpointBtn && !autoCopyEndpointBtn.dataset.bound) {
+    autoCopyEndpointBtn.dataset.bound = "1";
+    autoCopyEndpointBtn.addEventListener("click", async () => {
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const url = `${origin}${getMcpBaseUrl().startsWith("http") ? new URL(getMcpBaseUrl()).pathname : getMcpBaseUrl()}/auto`;
+      await copyText(url);
+      autoMcpStatusMsg = `Copied outbound AutoMCP Streamable HTTP endpoint: ${url}`;
+      renderAutoMcpCard();
+    });
+  }
+
+  const autoCopyOpenApiBtn = domEl("mcpAutoMcpCopyOpenApiBtn");
+  if (autoCopyOpenApiBtn && !autoCopyOpenApiBtn.dataset.bound) {
+    autoCopyOpenApiBtn.dataset.bound = "1";
+    autoCopyOpenApiBtn.addEventListener("click", async () => {
+      autoMcpLoading = true;
+      autoMcpStatusMsg = "Fetching synthesized OpenAPI 3.1 JSON spec...";
+      renderAutoMcpCard();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/openapi.json`, {
+          headers: edgeAuthHeaders(),
+        }).catch(() => null);
+        const spec = await resp?.json().catch(() => null);
+        if (resp?.ok && spec) {
+          appState.mcpAutoMcpPreview = spec;
+          await copyText(JSON.stringify(spec, null, 2));
+          autoMcpStatusMsg = `Copied OpenAPI 3.1 JSON (${Object.keys(spec.paths || {}).length} path(s)) & previewed below.`;
+        } else {
+          autoMcpStatusMsg = `Failed to load OpenAPI spec (${resp?.status || 0}).`;
+        }
+      } finally {
+        autoMcpLoading = false;
+        renderAutoMcpCard();
+      }
+    });
+  }
+
+  const autoTestPromptsBtn = domEl("mcpAutoMcpTestPromptsBtn");
+  if (autoTestPromptsBtn && !autoTestPromptsBtn.dataset.bound) {
+    autoTestPromptsBtn.dataset.bound = "1";
+    autoTestPromptsBtn.addEventListener("click", async () => {
+      autoMcpLoading = true;
+      autoMcpStatusMsg = "Calling POST /api/mcp/auto prompts/list...";
+      renderAutoMcpCard();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/auto`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ jsonrpc: "2.0", id: Date.now(), method: "prompts/list", params: {} }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        appState.mcpAutoMcpPreview = data;
+        const count = Array.isArray(data?.result?.prompts) ? data.result.prompts.length : 0;
+        autoMcpStatusMsg = resp?.ok && !data?.error
+          ? `POST /api/mcp/auto prompts/list returned ${count} prompt template(s).`
+          : `prompts/list failed: ${data?.error?.message || resp?.status || "request rejected"}`;
+      } finally {
+        autoMcpLoading = false;
+        renderAutoMcpCard();
+      }
+    });
+  }
+
+  const autoPromptsListEl = domEl("mcpAutoMcpPromptsList");
+  if (autoPromptsListEl && !autoPromptsListEl.dataset.bound) {
+    autoPromptsListEl.dataset.bound = "1";
+    autoPromptsListEl.addEventListener("click", async e => {
+      const btn = (e.target as HTMLElement | null)?.closest?.("button[data-automcp-prompt-get]") as HTMLButtonElement | null;
+      if (!btn) return;
+      const promptName = String(btn.dataset.automcpPromptGet || "").trim();
+      if (!promptName) return;
+      const catPrompts = Array.isArray(appState.mcpAutoMcpCatalog?.prompts) ? appState.mcpAutoMcpCatalog.prompts : [];
+      const promptMeta = catPrompts.find((p: any) => p.name === promptName) || {};
+      const sampleArgs = buildSamplePromptArgs(promptMeta);
+      autoMcpLoading = true;
+      autoMcpStatusMsg = `Rendering prompts/get for "${promptName}"...`;
+      renderAutoMcpCard();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/auto`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: Date.now(),
+            method: "prompts/get",
+            params: { name: promptName, arguments: sampleArgs },
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        appState.mcpAutoMcpPreview = data;
+        autoMcpStatusMsg = resp?.ok && data?.result
+          ? `Rendered prompts/get "${promptName}" (${Array.isArray(data.result.messages) ? data.result.messages.length : 0} message block(s)).`
+          : `prompts/get failed: ${data?.error?.message || "error"}`;
+      } finally {
+        autoMcpLoading = false;
+        renderAutoMcpCard();
+      }
+    });
+  }
+
+  const autoSampleBtn = domEl("mcpAutoMcpSampleBtn");
+  if (autoSampleBtn && !autoSampleBtn.dataset.bound) {
+    autoSampleBtn.dataset.bound = "1";
+    autoSampleBtn.addEventListener("click", () => {
+      const nameInp = domEl("mcpAutoMcpNameInput") as HTMLInputElement | null;
+      const specInp = domEl("mcpAutoMcpSpecInput") as HTMLTextAreaElement | null;
+      const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "http://127.0.0.1:3000";
+      const sampleSpec = {
+        openapi: "3.0.3",
+        info: {
+          title: "KB Workspace OpenAPI Demo",
+          version: "1.0.0",
+          description: "Sample OpenAPI spec demonstrating AutoMCP parameter pruning and schema repair.",
+        },
+        servers: [{ url: origin }],
+        paths: {
+          "/api/domain-packs": {
+            get: {
+              operationId: "list_kb_domain_packs",
+              summary: "List workspace domain packs via OpenAPI REST binding",
+              parameters: [
+                { name: "workspaceId", in: "query", schema: { type: "string" }, description: "Internal workspace id (pruned)" },
+                { name: "X-Api-Key", in: "header", schema: { type: "string" }, description: "Internal auth header (pruned)" },
+                { name: "track", in: "query", required: false, schema: { type: "string" }, description: "Optional study track filter" },
+              ],
+            },
+          },
+          "/api/project/search": {
+            post: {
+              operationId: "query_project_kb_openapi",
+              summary: "Search indexed knowledge-base chunks via OpenAPI binding",
+              requestBody: {
+                required: true,
+                content: {
+                  "application/json": {
+                    schema: { $ref: "#/components/schemas/SearchQueryBody" },
+                  },
+                },
+              },
+            },
+          },
+        },
+        components: {
+          schemas: {
+            SearchQueryBody: {
+              type: "object",
+              required: ["query"],
+              properties: {
+                workspaceId: { type: "string" },
+                query: { type: "string", description: "Search query text" },
+                limit: { type: "integer", description: "Max hits to return" },
+              },
+            },
+          },
+        },
+      };
+      if (nameInp && !nameInp.value.trim()) nameInp.value = "KB Workspace OpenAPI Demo";
+      if (specInp) specInp.value = JSON.stringify(sampleSpec, null, 2);
+      autoMcpStatusMsg = "Loaded sample OpenAPI 3.0.3 spec (includes internal workspaceId & X-Api-Key for AutoMCP pruning).";
+      renderAutoMcpCard();
+    });
+  }
+
+  const autoImportForm = domEl("mcpAutoMcpImportForm") as HTMLFormElement | null;
+  if (autoImportForm && !autoImportForm.dataset.bound) {
+    autoImportForm.dataset.bound = "1";
+    autoImportForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      const nameInp = domEl("mcpAutoMcpNameInput") as HTMLInputElement | null;
+      const specInp = domEl("mcpAutoMcpSpecInput") as HTMLTextAreaElement | null;
+      const rawSpec = String(specInp?.value || "").trim();
+      if (!rawSpec) {
+        autoMcpStatusMsg = "Paste an OpenAPI 3.x JSON spec or click Load Sample OpenAPI first.";
+        renderAutoMcpCard();
+        return;
+      }
+      let parsedSpec: any = null;
+      try {
+        parsedSpec = JSON.parse(rawSpec);
+      } catch {
+        autoMcpStatusMsg = "Invalid JSON in OpenAPI specification input.";
+        renderAutoMcpCard();
+        return;
+      }
+      autoMcpLoading = true;
+      autoMcpStatusMsg = "Compiling OpenAPI spec into pruned/repaired MCP connector...";
+      renderAutoMcpCard();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/auto/import-openapi`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            name: String(nameInp?.value || "").trim(),
+            spec: parsedSpec,
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        appState.mcpAutoMcpPreview = data;
+        if (resp?.ok && data?.ok) {
+          const st = data.derived?.stats || data.stats || {};
+          autoMcpStatusMsg = `Imported "${data.connector?.name || data.connector?.id}": ${Number(st.toolCount || 0)} tools, ${Number(st.prunedFieldCount || 0)} pruned fields, ${Number(st.repairedSchemaCount ?? st.repairedCount ?? 0)} repairs, ${Number(st.promptCount || 0)} prompts.`;
+          if (onReloadConnectors) await onReloadConnectors();
+          await loadAutoMcpCatalog();
+        } else {
+          autoMcpStatusMsg = `OpenAPI import failed: ${data?.error || resp?.status || "rejected"}`;
+        }
+      } finally {
+        autoMcpLoading = false;
+        renderAutoMcpCard();
       }
     });
   }

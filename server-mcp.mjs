@@ -11,15 +11,24 @@ import {
   buildMcpToolQualifiedName,
   classifyMcpToolAccess,
   computeMcpManifestDigest,
+  deriveDefaultMcpPrompts,
+  deriveMcpToolsFromOpenApiSpec,
   MCP_DISCOVER_TOOL_NAME,
   normalizeMcpConnectorPublic,
+  normalizeMcpPromptDefinitions,
   parseStreamableHttpMcpBody,
+  resolveMcpPromptGet,
   sanitizeMcpServerId,
   selectCoarseMcpConnectorsDetailed,
   validateMcpEndpointUrl,
   validateStdioCommand,
 } from "./web/lib/mcp-core.mjs";
-import { evaluateSafeMcpLookahead, scrubSecretsFromText } from "./web/lib/security-core.mjs";
+import {
+  evaluateSafeMcpLookahead,
+  inspectOutboundPayloadDlp,
+  scanAndSanitizeInboundContent,
+  scrubSecretsFromText,
+} from "./web/lib/security-core.mjs";
 import {
   buildRacInspectionReport,
   commitRacStepOutcome,
@@ -55,6 +64,7 @@ import {
   MCP_PROTOCOL_LATEST,
   MCP_PROTOCOL_LEGACY,
   normalizeMcpProtocolProfile,
+  normalizeMcpProtocolVersion,
   normalizeMcpTaskRecord,
   parseInitializeProtocolProfile,
   shouldSkipInitializePerCall,
@@ -73,12 +83,17 @@ import {
 } from "./web/lib/mcp-identity-gateway-core.mjs";
 import {
   appendBoundedTwoWayEvent,
+  createJsonRpcIdMultiplexer,
+  formatUnifiedProxyResponse,
   MAX_PENDING_ELICITATIONS,
   MAX_TWO_WAY_EVENTS,
   normalizeInboundTwoWayEvent,
+  normalizeProxyExecutionTier,
   normalizeSiteOriginUrl,
   normalizeTwoWayChannelConfig,
+  parseUnifiedProxyRequest,
   parseWebMcpManifest,
+  resolveProxyExecutionPlan,
   summarizeTwoWayBridgeOverview,
   synthesizeWebSiteConnectorSpec,
   TWO_WAY_ELICITATION_ACTIONS,
@@ -1178,6 +1193,7 @@ export function createMcpRegistry({
             enabled: builtin.enabled,
             enabledRoles: builtin.enabledRoles,
             writePolicy: builtin.writePolicy,
+            proxyExecutionTier: normalizeProxyExecutionTier(builtin.proxyExecutionTier, builtin),
             faultInjection: normalizeFaultInjectionConfig(builtin.faultInjection),
             interfaceDesign: normalizeInterfaceDesignConfig(builtin.interfaceDesign),
             gatewayAuthPolicy: normalizeGatewayAuthPolicy(builtin.gatewayAuthPolicy, builtin),
@@ -1188,6 +1204,7 @@ export function createMcpRegistry({
             enabled: webSearchBuiltin.enabled,
             enabledRoles: webSearchBuiltin.enabledRoles,
             writePolicy: "deny",
+            proxyExecutionTier: normalizeProxyExecutionTier(webSearchBuiltin.proxyExecutionTier, webSearchBuiltin),
             faultInjection: normalizeFaultInjectionConfig(webSearchBuiltin.faultInjection),
             interfaceDesign: normalizeInterfaceDesignConfig(webSearchBuiltin.interfaceDesign),
             gatewayAuthPolicy: normalizeGatewayAuthPolicy(webSearchBuiltin.gatewayAuthPolicy, webSearchBuiltin),
@@ -1420,6 +1437,7 @@ export function createMcpRegistry({
     const hydrated = { ...raw };
     hydrated.faultInjection = normalizeFaultInjectionConfig(hydrated.faultInjection);
     hydrated.interfaceDesign = normalizeInterfaceDesignConfig(hydrated.interfaceDesign);
+    hydrated.proxyExecutionTier = normalizeProxyExecutionTier(hydrated.proxyExecutionTier, hydrated);
     hydrated.protocolProfile = normalizeMcpProtocolProfile(hydrated.protocolProfile, {
       transport: hydrated.transport || "streamable_http",
       attested: Boolean(hydrated.attestedDigest),
@@ -1481,6 +1499,9 @@ export function createMcpRegistry({
         if (saved.builtin.writePolicy === "deny" || saved.builtin.writePolicy === "ask") {
           cur.writePolicy = saved.builtin.writePolicy;
         }
+        if (saved.builtin.proxyExecutionTier) {
+          cur.proxyExecutionTier = normalizeProxyExecutionTier(saved.builtin.proxyExecutionTier, cur);
+        }
         if (saved.builtin.faultInjection) {
           cur.faultInjection = normalizeFaultInjectionConfig(saved.builtin.faultInjection);
         }
@@ -1495,6 +1516,9 @@ export function createMcpRegistry({
         const curWs = connectors.get(BUILTIN_WEB_SEARCH_CONNECTOR_ID);
         if (typeof saved.webSearchBuiltin.enabled === "boolean") curWs.enabled = saved.webSearchBuiltin.enabled;
         if (Array.isArray(saved.webSearchBuiltin.enabledRoles)) curWs.enabledRoles = saved.webSearchBuiltin.enabledRoles;
+        if (saved.webSearchBuiltin.proxyExecutionTier) {
+          curWs.proxyExecutionTier = normalizeProxyExecutionTier(saved.webSearchBuiltin.proxyExecutionTier, curWs);
+        }
         if (saved.webSearchBuiltin.faultInjection) {
           curWs.faultInjection = normalizeFaultInjectionConfig(saved.webSearchBuiltin.faultInjection);
         }
@@ -1590,6 +1614,9 @@ export function createMcpRegistry({
             if (parsedBuiltin.writePolicy === "deny" || parsedBuiltin.writePolicy === "ask") {
               builtin.writePolicy = parsedBuiltin.writePolicy;
             }
+            if (parsedBuiltin.proxyExecutionTier) {
+              builtin.proxyExecutionTier = normalizeProxyExecutionTier(parsedBuiltin.proxyExecutionTier, builtin);
+            }
             if (parsedBuiltin.faultInjection) {
               builtin.faultInjection = normalizeFaultInjectionConfig(parsedBuiltin.faultInjection);
             }
@@ -1603,6 +1630,9 @@ export function createMcpRegistry({
               const wsOv = parsedBuiltin.webSearch;
               if (typeof wsOv.enabled === "boolean") webSearchBuiltin.enabled = wsOv.enabled;
               if (Array.isArray(wsOv.enabledRoles)) webSearchBuiltin.enabledRoles = wsOv.enabledRoles;
+              if (wsOv.proxyExecutionTier) {
+                webSearchBuiltin.proxyExecutionTier = normalizeProxyExecutionTier(wsOv.proxyExecutionTier, webSearchBuiltin);
+              }
               if (wsOv.faultInjection) {
                 webSearchBuiltin.faultInjection = normalizeFaultInjectionConfig(wsOv.faultInjection);
               }
@@ -1753,12 +1783,7 @@ export function createMcpRegistry({
       entry.idleTimer = null;
     }
     stdioPool.delete(cleanId);
-    for (const [reqId, p] of entry.pending.entries()) {
-      clearTimeout(p.timer);
-      try { p.abortCleanup?.(); } catch {}
-      p.reject(new Error(`stdio MCP connection ${reason}`));
-      entry.pending.delete(reqId);
-    }
+    entry.mux?.rejectAll?.(`stdio MCP connection ${reason}`);
     try { entry.child.stdin?.end?.(); } catch {}
     try { entry.child.kill?.("SIGTERM"); } catch {}
     return true;
@@ -1768,7 +1793,7 @@ export function createMcpRegistry({
     if (!entry || entry.state === "closed") return;
     if (entry.idleTimer) clearTimeout(entry.idleTimer);
     entry.idleTimer = setTimeout(() => {
-      if (entry.pending.size > 0) {
+      if ((entry.mux?.size?.() || entry.pending?.size || 0) > 0) {
         bumpStdioIdleTimer(entry);
         return;
       }
@@ -1781,60 +1806,26 @@ export function createMcpRegistry({
     if (!entry || entry.state === "closed" || entry.child.killed || entry.child.exitCode !== null) {
       return Promise.reject(new Error("stdio MCP process is not running"));
     }
-    if (isNotification) {
-      try {
-        entry.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
-      } catch {}
-      return Promise.resolve(null);
-    }
-    const rpcId = entry.nextRpcId;
-    entry.nextRpcId += 1;
-    const reqKey = String(rpcId);
-
-    return new Promise((resolve, reject) => {
-      const cleanupPending = () => {
-        const rec = entry.pending.get(reqKey);
-        if (!rec) return null;
-        clearTimeout(rec.timer);
-        try { rec.abortCleanup?.(); } catch {}
-        entry.pending.delete(reqKey);
-        return rec;
-      };
-      const timer = setTimeout(() => {
-        cleanupPending();
-        reject(new Error(`stdio MCP "${method}" timed out after ${Math.round(timeoutMs / 1000)}s`));
-      }, timeoutMs);
-
-      let abortCleanup = null;
-      if (signal) {
-        const onAbort = () => {
-          cleanupPending();
-          reject(new Error(`stdio MCP "${method}" aborted`));
-        };
-        if (signal.aborted) {
-          clearTimeout(timer);
-          reject(new Error(`stdio MCP "${method}" aborted`));
-          return;
-        }
-        signal.addEventListener("abort", onAbort, { once: true });
-        abortCleanup = () => signal.removeEventListener("abort", onAbort);
+    return entry.mux.dispatch(
+      wireJson => {
+        entry.child.stdin.write(`${wireJson}\n`);
+      },
+      {
+        method,
+        params,
+        timeoutMs,
+        isNotification,
+        signal,
       }
-
-      entry.pending.set(reqKey, { resolve, reject, timer, abortCleanup });
-      try {
-        entry.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: rpcId, method, params }) + "\n");
-      } catch (writeErr) {
-        cleanupPending();
-        reject(writeErr);
-      }
-    });
+    );
   };
 
-  const getOrCreateStdioEntry = async (conn, { forceRespawn = false, timeoutMs = 12_000 } = {}) => {
+  const getOrCreateStdioEntry = async (conn, { forceRespawn = false, timeoutMs = 12_000, preferSandbox = false } = {}) => {
     const serverId = sanitizeMcpServerId(conn.id, conn.name);
     const check = validateStdioCommand(conn.command, conn.args || []);
     if (!check.ok) throw new Error(check.error);
-    const fingerprint = computeStdioConfigFingerprint(check.command, check.args, conn.envVars || {});
+    const effectiveSandbox = Boolean(preferSandbox || conn.proxyExecutionTier === "sandbox");
+    const fingerprint = `${computeStdioConfigFingerprint(check.command, check.args, conn.envVars || {})}:${effectiveSandbox ? "sbx" : "std"}`;
     const existing = stdioPool.get(serverId);
 
     if (
@@ -1870,14 +1861,14 @@ export function createMcpRegistry({
         command: check.command,
         args: check.args,
         envVars: conn.envVars || {},
-        allowNetwork: Boolean(conn.allowNetwork),
+        allowNetwork: effectiveSandbox ? false : Boolean(conn.allowNetwork),
       });
       stdioIsolationTier = String(child?.isolationTier || adapterIso?.isolationTier || "microvm_gvisor");
     } else if (activeSandboxRuntime && typeof activeSandboxRuntime.prepareCommandExecutionSpec === "function") {
       const spec = await activeSandboxRuntime.prepareCommandExecutionSpec(cleanWs, {
         command: check.command,
         args: check.args,
-        allowNetwork: Boolean(conn.allowNetwork),
+        allowNetwork: effectiveSandbox ? false : Boolean(conn.allowNetwork),
         extraEnv: buildSafeSubprocessEnv(conn.envVars || {}),
       });
       child = spawn(spec.spawnCommand, spec.spawnArgs, {
@@ -1902,8 +1893,22 @@ export function createMcpRegistry({
         stdio: ["pipe", "pipe", "pipe"],
         env: buildSafeSubprocessEnv(conn.envVars || {}),
       });
-      stdioIsolationTier = "dev_opt_in";
+      stdioIsolationTier = effectiveSandbox ? "sandbox_guarded_dev" : "dev_opt_in";
     }
+
+    const mux = createJsonRpcIdMultiplexer({
+      defaultTimeoutMs: timeoutMs,
+      onServerMessage: msg => {
+        if (!msg || typeof msg.method !== "string") return;
+        emitReverseStreamEvent({
+          type: msg.method,
+          connectorId: serverId,
+          connectorName: conn.name || serverId,
+          transport: "stdio",
+          payload: msg.params || {},
+        });
+      },
+    });
 
     const entry = {
       serverId,
@@ -1911,8 +1916,8 @@ export function createMcpRegistry({
       child,
       pid: Number(child.pid || 0),
       isolationTier: stdioIsolationTier,
-      nextRpcId: 1,
-      pending: new Map(),
+      mux,
+      pending: mux.pendingMap,
       readyPromise: null,
       protocolVersion: conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LATEST,
       requestedVersion: MCP_PROTOCOL_LATEST,
@@ -1926,27 +1931,8 @@ export function createMcpRegistry({
       state: "starting",
     };
 
-    let stdoutBuf = "";
     child.stdout.on("data", chunk => {
-      stdoutBuf += chunk.toString("utf8");
-      const lines = stdoutBuf.split(/\r?\n/);
-      stdoutBuf = lines.pop() || "";
-      for (const ln of lines) {
-        const clean = ln.trim();
-        if (!clean) continue;
-        try {
-          const msg = JSON.parse(clean);
-          if (msg && msg.id !== undefined && msg.id !== null) {
-            const p = entry.pending.get(String(msg.id));
-            if (p) {
-              clearTimeout(p.timer);
-              try { p.abortCleanup?.(); } catch {}
-              entry.pending.delete(String(msg.id));
-              p.resolve(msg);
-            }
-          }
-        } catch {}
-      }
+      mux.feedChunk(chunk);
     });
 
     child.stderr.on("data", chunk => {
@@ -1964,12 +1950,7 @@ export function createMcpRegistry({
         stdioPool.delete(serverId);
       }
       const errMsg = entry.stderrBuf.trim() || reason;
-      for (const [reqId, p] of entry.pending.entries()) {
-        clearTimeout(p.timer);
-        try { p.abortCleanup?.(); } catch {}
-        p.reject(new Error(errMsg));
-        entry.pending.delete(reqId);
-      }
+      mux.rejectAll(errMsg);
     };
 
     child.on("error", err => handleTermination(err?.message || "stdio MCP spawn error"));
@@ -2026,8 +2007,8 @@ export function createMcpRegistry({
     }
   };
 
-  const callPooledStdioRpc = async (conn, method, params = {}, { timeoutMs = 12_000, signal = null } = {}) => {
-    let entry = await getOrCreateStdioEntry(conn, { timeoutMs });
+  const callPooledStdioRpc = async (conn, method, params = {}, { timeoutMs = 12_000, signal = null, preferSandbox = false } = {}) => {
+    let entry = await getOrCreateStdioEntry(conn, { timeoutMs, preferSandbox });
     try {
       entry.lastUsedAtMs = Date.now();
       entry.callCount += 1;
@@ -2040,7 +2021,7 @@ export function createMcpRegistry({
     } catch (err) {
       // Auto-respawn once if pooled child died unexpectedly right before/during RPC
       if (!signal?.aborted && (entry.state === "closed" || entry.child.exitCode !== null)) {
-        entry = await getOrCreateStdioEntry(conn, { forceRespawn: true, timeoutMs });
+        entry = await getOrCreateStdioEntry(conn, { forceRespawn: true, timeoutMs, preferSandbox });
         entry.lastUsedAtMs = Date.now();
         entry.callCount += 1;
         bumpStdioIdleTimer(entry);
@@ -2226,10 +2207,38 @@ export function createMcpRegistry({
       return conn;
     }
 
+    if (conn.activeBackend === "openapi_rest") {
+      conn.protocolProfile = normalizeMcpProtocolProfile(conn.protocolProfile, {
+        transport: "streamable_http",
+        attested: true,
+        nowIso,
+      });
+      conn.prompts = deriveDefaultMcpPrompts({
+        serverId: conn.id,
+        serverName: conn.name,
+        tools: conn.tools || [],
+        resources: conn.resources || [],
+        customPrompts: conn.prompts || [],
+        source: "automcp_openapi",
+      });
+      conn.driftDetected = false;
+      conn.status = "connected";
+      conn.lastError = "";
+      conn.lastSyncedAt = nowIso;
+      return conn;
+    }
+
     if (conn.transport === "builtin") {
       if (conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID) {
         conn.tools = REALTIME_WEB_SEARCH_TOOLS;
         conn.resources = REALTIME_WEB_SEARCH_RESOURCES;
+        conn.prompts = deriveDefaultMcpPrompts({
+          serverId: conn.id,
+          serverName: conn.name || BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
+          tools: REALTIME_WEB_SEARCH_TOOLS,
+          resources: REALTIME_WEB_SEARCH_RESOURCES,
+          source: "automcp_builtin",
+        });
         conn.untrustedExternalReads = true;
         conn.protocolProfile = normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true, nowIso });
         conn.attestedDigest = computeMcpManifestDigest(REALTIME_WEB_SEARCH_TOOLS, REALTIME_WEB_SEARCH_RESOURCES);
@@ -2241,6 +2250,13 @@ export function createMcpRegistry({
       } else {
         conn.tools = BUILTIN_TOOLS;
         conn.resources = BUILTIN_RESOURCES;
+        conn.prompts = deriveDefaultMcpPrompts({
+          serverId: conn.id,
+          serverName: conn.name || "Study Actions MCP",
+          tools: BUILTIN_TOOLS,
+          resources: BUILTIN_RESOURCES,
+          source: "automcp_builtin",
+        });
         conn.protocolProfile = normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true, nowIso });
         conn.attestedDigest = computeMcpManifestDigest(BUILTIN_TOOLS, BUILTIN_RESOURCES);
         applyDiscoveryCacheMetadata(conn, {
@@ -2328,6 +2344,19 @@ export function createMcpRegistry({
       } catch {}
       conn.tools = Array.isArray(toolsResult?.tools) ? toolsResult.tools : [];
       conn.resources = resources;
+      let stdioPrompts = [];
+      try {
+        const promptsResult = await callPooledStdioRpc(conn, "prompts/list", {}, { timeoutMs: 6_000 });
+        if (Array.isArray(promptsResult?.prompts)) stdioPrompts = promptsResult.prompts;
+      } catch {}
+      conn.prompts = deriveDefaultMcpPrompts({
+        serverId: conn.id,
+        serverName: conn.name,
+        tools: conn.tools,
+        resources: conn.resources,
+        customPrompts: stdioPrompts,
+        source: "automcp_openapi",
+      });
       applyDiscoveryCacheMetadata(conn, {
         toolsTtlMs: resolveDiscoveryTtlMs(toolsResult, 300_000),
         resourcesTtlMs,
@@ -2365,9 +2394,26 @@ export function createMcpRegistry({
       if (Array.isArray(resResp.result?.resources)) resources = resResp.result.resources;
       resourcesTtlMs = resolveDiscoveryTtlMs(resResp.result, 300_000);
     } catch {}
+    let remotePrompts = [];
+    try {
+      const promptsResp = await callStreamableHttpRpc(
+        conn,
+        { jsonrpc: "2.0", id: 4, method: "prompts/list", params: {} },
+        { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, allowLocalhost, credentialBroker: activeCredentialBroker }
+      );
+      if (Array.isArray(promptsResp.result?.prompts)) remotePrompts = promptsResp.result.prompts;
+    } catch {}
 
     conn.tools = Array.isArray(toolsResp.result?.tools) ? toolsResp.result.tools : [];
     conn.resources = resources;
+    conn.prompts = deriveDefaultMcpPrompts({
+      serverId: conn.id,
+      serverName: conn.name,
+      tools: conn.tools,
+      resources: conn.resources,
+      customPrompts: remotePrompts,
+      source: "automcp_openapi",
+    });
     applyDiscoveryCacheMetadata(conn, {
       toolsTtlMs: resolveDiscoveryTtlMs(toolsResp.result, 300_000),
       resourcesTtlMs,
@@ -2468,6 +2514,7 @@ export function createMcpRegistry({
         ? raw.enabledRoles.filter(r => r === "coordinator" || r === "worker")
         : ["coordinator", "worker"],
       writePolicy: raw.writePolicy === "deny" ? "deny" : "ask",
+      proxyExecutionTier: normalizeProxyExecutionTier(raw.proxyExecutionTier, existing),
       status: "connecting",
       lastError: "",
       lastSyncedAt: "",
@@ -2535,6 +2582,110 @@ export function createMcpRegistry({
     }
     const all = Array.from(connectors.values());
     return { connector: attachTelemetry(conn, all), discoveryError: "" };
+  };
+
+  const upsertOpenApiConnector = async ({
+    id = "",
+    name = "",
+    openApiSpec = null,
+    endpoint = "",
+    authToken = "",
+    authHeaderName = "",
+    headers = null,
+    writePolicy = "ask",
+    proxyExecutionTier = "direct",
+  } = {}) => {
+    const derived = deriveMcpToolsFromOpenApiSpec(openApiSpec);
+    if (!derived.ok || derived.tools.length === 0) {
+      throw new Error(derived.error || "OpenAPI spec produced zero MCP tools.");
+    }
+    const finalName = String(name || derived.title || "OpenAPI REST Server").trim().slice(0, 80);
+    const finalId = sanitizeMcpServerId(id, finalName);
+    if (finalId === BUILTIN_STUDY_CONNECTOR_ID || finalId === BUILTIN_WEB_SEARCH_CONNECTOR_ID) {
+      throw new Error(`ID "${finalId}" is reserved.`);
+    }
+    const rawEndpoint = String(endpoint || derived.baseUrl || "http://localhost:3000").trim();
+    const urlCheck = validateMcpEndpointUrl(rawEndpoint, { allowLocalhost });
+    if (!urlCheck.ok) throw new Error(urlCheck.error);
+
+    const existing = connectors.get(finalId);
+    const existingSecrets = extractConnectorSecrets(existing);
+    const nowIso = new Date().toISOString();
+    const cleanTools = derived.tools;
+    const cleanResources = [
+      {
+        uri: `automcp://${finalId}/openapi.json`,
+        name: `${finalName} OpenAPI Spec`,
+        description: `Derived ${derived.stats.toolCount} MCP tool(s) (${derived.stats.prunedFieldCount} internal param(s) pruned, ${derived.stats.repairedSchemaCount} schema(s) repaired).`,
+        mimeType: "application/json",
+      },
+    ];
+    const conn = {
+      id: finalId,
+      name: finalName,
+      transport: "streamable_http",
+      activeBackend: "openapi_rest",
+      endpoint: urlCheck.url,
+      command: "",
+      args: [],
+      envVars: existingSecrets.envVars || {},
+      authMethod: authToken ? "token" : (existing?.authMethod || ""),
+      authToken: String(authToken || existingSecrets.authToken || "").trim().slice(0, 4096),
+      authHeaderName: String(authHeaderName || existing?.authHeaderName || (authToken ? "Authorization" : "")).slice(0, 48),
+      headers: headers && typeof headers === "object" ? headers : existingSecrets.headers || {},
+      enabled: true,
+      builtIn: false,
+      enabledRoles: ["coordinator", "worker"],
+      writePolicy: writePolicy === "deny" ? "deny" : "ask",
+      proxyExecutionTier: normalizeProxyExecutionTier(proxyExecutionTier, existing),
+      status: "connected",
+      lastError: "",
+      lastSyncedAt: nowIso,
+      trustedTools: Array.isArray(existing?.trustedTools) ? existing.trustedTools : [],
+      gatewayAuthPolicy: normalizeGatewayAuthPolicy(existing?.gatewayAuthPolicy, {
+        id: finalId,
+        name: finalName,
+        transport: "streamable_http",
+        endpoint: urlCheck.url,
+        hasAuth: Boolean(authToken || existingSecrets.authToken),
+        writePolicy: writePolicy === "deny" ? "deny" : "ask",
+      }),
+      protocolProfile: normalizeMcpProtocolProfile({}, { transport: "streamable_http", attested: true, nowIso }),
+      tools: cleanTools,
+      resources: cleanResources,
+      prompts: derived.prompts,
+      autoMcpMeta: {
+        source: "openapi",
+        title: derived.title,
+        version: derived.version,
+        stats: derived.stats,
+      },
+    };
+    const allWithConn = [...Array.from(connectors.values()).filter(c => c.id !== finalId), conn];
+    const audit = auditMcpConnectorSecurity(conn, allWithConn);
+    conn.attestedDigest = audit.manifestDigest;
+    conn.driftDetected = false;
+    conn.attestedToolsSnapshot = cleanTools.map(t => ({ ...t }));
+    conn.mstiReport = null;
+
+    await syncConnectorToBroker(conn);
+    connectors.set(finalId, conn);
+    await persistStateAsync();
+    if (routingConfig.autoSyncOnConnect !== false) {
+      await autoSyncRoutingIndex(conn.id);
+    }
+    const all = Array.from(connectors.values());
+    return {
+      connector: attachTelemetry(conn, all),
+      derived: {
+        title: derived.title,
+        version: derived.version,
+        baseUrl: urlCheck.url,
+        stats: derived.stats,
+        prompts: derived.prompts,
+        routeBindings: derived.routeBindings,
+      },
+    };
   };
 
   const upsertCuratedConnector = async ({
@@ -2711,6 +2862,15 @@ export function createMcpRegistry({
     }
     conn.protocolProfile = prof;
     persistToDisk();
+    return attachTelemetry(conn, Array.from(connectors.values()));
+  };
+
+  const setConnectorExecutionTier = async (id, tier) => {
+    const conn = connectors.get(sanitizeMcpServerId(id));
+    if (!conn) throw new Error(`MCP connector "${id}" not found.`);
+    const cleanTier = normalizeProxyExecutionTier(tier, conn);
+    conn.proxyExecutionTier = cleanTier;
+    await persistStateAsync();
     return attachTelemetry(conn, Array.from(connectors.values()));
   };
 
@@ -2952,6 +3112,7 @@ export function createMcpRegistry({
       builtIn: false,
       enabledRoles: spec.enabledRoles,
       writePolicy: "ask",
+      proxyExecutionTier: normalizeProxyExecutionTier(existing?.proxyExecutionTier, "direct"),
       status: "connected",
       lastError: "",
       lastSyncedAt: nowIso,
@@ -4042,6 +4203,616 @@ export function createMcpRegistry({
     };
   };
 
+  const proxySessions = new Map();
+
+  const closeStreamableProxySession = (sessionId = "") => {
+    const cleanSid = String(sessionId || "").trim().slice(0, 80);
+    if (!cleanSid) return false;
+    return proxySessions.delete(cleanSid);
+  };
+
+  const handleStreamableProxyRpc = async (
+    rawPayload,
+    {
+      routeServerId = "",
+      queryServerId = "",
+      headerServerId = "",
+      headerExecutionTier = "",
+      headerConfirmed = false,
+      headerSessionId = "",
+      protocolVersion = MCP_PROTOCOL_LATEST,
+      rawBody = "",
+      signatureHeader = "",
+      authorizationHeader = "",
+      requireSignature = false,
+      operatorVerified = true,
+      samplingHostFn = null,
+      googleIdentity = { authenticated: false },
+      baseOrigin = "",
+    } = {}
+  ) => {
+    const parsed = parseUnifiedProxyRequest(rawPayload, {
+      routeServerId,
+      queryServerId,
+      headerServerId,
+      headerExecutionTier,
+      headerConfirmed,
+      headerSessionId,
+    });
+    if (!parsed.ok) {
+      return {
+        httpStatus: 400,
+        sessionId: headerSessionId || "",
+        protocolVersion,
+        isBatch: parsed.isBatch,
+        rpcResponse: {
+          jsonrpc: "2.0",
+          id: parsed.error?.id ?? null,
+          error: {
+            code: parsed.error?.code || -32600,
+            message: parsed.error?.message || "Invalid Streamable Proxy request.",
+          },
+        },
+      };
+    }
+
+    let activeSessionId = String(headerSessionId || parsed.items[0]?.sessionId || "").trim().slice(0, 80);
+    const negotiatedVer = normalizeMcpProtocolVersion(protocolVersion, MCP_PROTOCOL_LATEST);
+
+    const dispatchSingleItem = async item => {
+      const targetIdRaw = String(item.serverId || "").trim();
+      const conn = targetIdRaw ? connectors.get(sanitizeMcpServerId(targetIdRaw)) : null;
+
+      if (item.method === "notifications/initialized") {
+        return { httpStatus: 202, notificationOnly: true, response: null };
+      }
+
+      if (item.method === "ping") {
+        return {
+          httpStatus: 200,
+          response: formatUnifiedProxyResponse({
+            id: item.id,
+            isRestMode: item.isRestMode,
+            result: { ok: true, proxy: "mcp_streamable_bridge" },
+            executionMeta: {
+              executionTier: normalizeProxyExecutionTier(item.executionTier, conn),
+              serverId: conn?.id || "proxy",
+              transport: conn?.transport || "proxy",
+            },
+          }),
+        };
+      }
+
+      if (item.method === "initialize") {
+        const nextSid =
+          activeSessionId ||
+          item.sessionId ||
+          `proxy_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
+        activeSessionId = nextSid;
+        proxySessions.set(nextSid, {
+          sessionId: nextSid,
+          serverId: conn?.id || "",
+          createdAtMs: Date.now(),
+          lastUsedAtMs: Date.now(),
+        });
+        return {
+          httpStatus: 200,
+          sessionId: nextSid,
+          response: formatUnifiedProxyResponse({
+            id: item.id,
+            isRestMode: item.isRestMode,
+            result: {
+              protocolVersion: negotiatedVer,
+              capabilities: {
+                tools: { listChanged: true },
+                resources: { subscribe: true, listChanged: true },
+                prompts: { listChanged: true },
+                proxy: {
+                  unifiedEndpoint: "/api/mcp/proxy",
+                  executionTiers: ["direct", "confirm", "sandbox"],
+                },
+              },
+              serverInfo: {
+                name: conn ? conn.id : "ai-kb-mcp-bridge-proxy",
+                title: conn ? conn.name : "AI-KB Unified MCP Streamable Proxy",
+                version: "1.0.0",
+              },
+            },
+            executionMeta: {
+              sessionId: nextSid,
+              serverId: conn?.id || "proxy",
+              transport: conn?.transport || "unified_proxy",
+              executionTier: normalizeProxyExecutionTier(item.executionTier, conn),
+            },
+          }),
+        };
+      }
+
+      // Route reverse notifications & host-initiated primitives through the unified handler
+      if (
+        item.method === "notifications/resources/updated" ||
+        item.method === "notifications/tools/list_changed" ||
+        item.method === "elicitation/create" ||
+        item.method === "sampling/createMessage" ||
+        item.method === "resources/subscribe" ||
+        item.method === "resources/unsubscribe"
+      ) {
+        if (!conn) {
+          return {
+            httpStatus: 404,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              error: {
+                code: -32004,
+                message: targetIdRaw ? `MCP connector "${targetIdRaw}" not found.` : "serverId is required for reverse MCP method.",
+              },
+            }),
+          };
+        }
+        const revOut = await handleReverseJsonRpc(
+          conn.id,
+          { jsonrpc: "2.0", id: item.id, method: item.method, params: item.params },
+          {
+            rawBody,
+            signatureHeader,
+            authorizationHeader,
+            requireSignature,
+            operatorVerified,
+            samplingHostFn,
+            googleIdentity,
+            baseOrigin,
+          }
+        );
+        return {
+          httpStatus: revOut.httpStatus || 200,
+          response: item.isRestMode && revOut.rpcResponse
+            ? { ok: !revOut.rpcResponse.error, ...revOut.rpcResponse, ...(revOut.summary ? { summary: revOut.summary } : {}) }
+            : revOut.rpcResponse,
+        };
+      }
+
+      if (item.method === "tools/list") {
+        if (targetIdRaw && !conn) {
+          return {
+            httpStatus: 404,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              error: { code: -32004, message: `MCP connector "${targetIdRaw}" not found.` },
+            }),
+          };
+        }
+        if (conn) {
+          let tools = Array.isArray(conn.tools) ? conn.tools : [];
+          if (conn.transport === "stdio") {
+            const listed = await callPooledStdioRpc(conn, "tools/list", {}).catch(() => null);
+            if (Array.isArray(listed?.tools)) tools = listed.tools;
+          }
+          return {
+            httpStatus: 200,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              result: { tools },
+              executionMeta: {
+                serverId: conn.id,
+                transport: conn.transport,
+                executionTier: normalizeProxyExecutionTier(item.executionTier, conn),
+              },
+            }),
+          };
+        }
+        const allEnabled = Array.from(connectors.values()).filter(c => c && c.enabled !== false);
+        const aggregatedTools = allEnabled.flatMap(c =>
+          (Array.isArray(c.tools) ? c.tools : []).map(t => ({
+            ...t,
+            serverId: c.id,
+            transport: c.transport,
+          }))
+        );
+        return {
+          httpStatus: 200,
+          response: formatUnifiedProxyResponse({
+            id: item.id,
+            isRestMode: item.isRestMode,
+            result: { tools: aggregatedTools },
+            executionMeta: { serverId: "all", transport: "unified_proxy", serverCount: allEnabled.length },
+          }),
+        };
+      }
+
+      if (item.method === "resources/list") {
+        if (targetIdRaw && !conn) {
+          return {
+            httpStatus: 404,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              error: { code: -32004, message: `MCP connector "${targetIdRaw}" not found.` },
+            }),
+          };
+        }
+        const sourceConns = conn
+          ? [conn]
+          : Array.from(connectors.values()).filter(c => c && c.enabled !== false);
+        const resources = sourceConns.flatMap(c =>
+          (Array.isArray(c.resources) ? c.resources : []).map(r => ({
+            ...r,
+            serverId: c.id,
+          }))
+        );
+        return {
+          httpStatus: 200,
+          response: formatUnifiedProxyResponse({
+            id: item.id,
+            isRestMode: item.isRestMode,
+            result: { resources },
+            executionMeta: { serverId: conn?.id || "all", transport: conn?.transport || "unified_proxy" },
+          }),
+        };
+      }
+
+      if (item.method === "prompts/list") {
+        if (targetIdRaw && !conn) {
+          return {
+            httpStatus: 404,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              error: { code: -32004, message: `MCP connector "${targetIdRaw}" not found.` },
+            }),
+          };
+        }
+        const sourceConns = conn
+          ? [conn]
+          : Array.from(connectors.values()).filter(c => c && c.enabled !== false);
+        const prompts = sourceConns.flatMap(c => {
+          const list = deriveDefaultMcpPrompts({
+            serverId: c.id,
+            serverName: c.name,
+            tools: c.tools || [],
+            resources: c.resources || [],
+            customPrompts: c.prompts || [],
+            source: c.builtIn ? "automcp_builtin" : "automcp_openapi",
+          });
+          return list.map(({ template: _tpl, ...pubPrompt }) => ({
+            ...pubPrompt,
+            ...(conn ? {} : { serverId: c.id }),
+          }));
+        });
+        return {
+          httpStatus: 200,
+          response: formatUnifiedProxyResponse({
+            id: item.id,
+            isRestMode: item.isRestMode,
+            result: { prompts },
+            executionMeta: {
+              serverId: conn?.id || "all",
+              transport: conn?.transport || "unified_proxy",
+              executionTier: normalizeProxyExecutionTier(item.executionTier, conn),
+            },
+          }),
+        };
+      }
+
+      if (item.method === "prompts/get") {
+        if (targetIdRaw && !conn) {
+          return {
+            httpStatus: 404,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              error: { code: -32004, message: `MCP connector "${targetIdRaw}" not found.` },
+            }),
+          };
+        }
+        const promptName = String(item.params?.name || "").trim();
+        const promptArgs =
+          item.params?.arguments && typeof item.params.arguments === "object" && !Array.isArray(item.params.arguments)
+            ? item.params.arguments
+            : {};
+        const searchConns = conn
+          ? [conn]
+          : Array.from(connectors.values()).filter(c => c && c.enabled !== false);
+
+        let matchedConn = conn || null;
+        let matchedPrompts = [];
+        for (const c of searchConns) {
+          const list = deriveDefaultMcpPrompts({
+            serverId: c.id,
+            serverName: c.name,
+            tools: c.tools || [],
+            resources: c.resources || [],
+            customPrompts: c.prompts || [],
+            source: c.builtIn ? "automcp_builtin" : "automcp_openapi",
+          });
+          if (list.some(p => p.name === promptName)) {
+            matchedConn = c;
+            matchedPrompts = list;
+            break;
+          }
+          if (conn) matchedPrompts = list;
+        }
+
+        const resolved = resolveMcpPromptGet({
+          name: promptName,
+          arguments: promptArgs,
+          prompts: matchedPrompts,
+          serverName: matchedConn?.name || "AI-KB MCP Server",
+        });
+        if (!resolved.ok) {
+          return {
+            httpStatus: 400,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              error: { code: resolved.errorCode || -32602, message: resolved.error || "Invalid prompt request." },
+            }),
+          };
+        }
+        return {
+          httpStatus: 200,
+          response: formatUnifiedProxyResponse({
+            id: item.id,
+            isRestMode: item.isRestMode,
+            result: resolved.result,
+            executionMeta: {
+              serverId: matchedConn?.id || "proxy",
+              transport: matchedConn?.transport || "unified_proxy",
+              executionTier: normalizeProxyExecutionTier(item.executionTier, matchedConn),
+            },
+          }),
+        };
+      }
+
+      if (!conn) {
+        return {
+          httpStatus: 404,
+          response: formatUnifiedProxyResponse({
+            id: item.id,
+            isRestMode: item.isRestMode,
+            error: {
+              code: -32004,
+              message: targetIdRaw
+                ? `MCP connector "${targetIdRaw}" not found.`
+                : 'Specify "serverId" in body, query (?serverId=...), or URL (/api/mcp/proxy/:serverId).',
+            },
+          }),
+        };
+      }
+
+      if (item.method === "resources/read") {
+        const uri = String(item.params?.uri || "").trim();
+        try {
+          const readRes = await readResource(conn.id, uri);
+          return {
+            httpStatus: 200,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              result: readRes,
+              executionMeta: {
+                serverId: conn.id,
+                transport: conn.transport,
+                executionTier: normalizeProxyExecutionTier(item.executionTier, conn),
+              },
+            }),
+          };
+        } catch (err) {
+          return {
+            httpStatus: 400,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              error: { code: -32602, message: String(err?.message || "Failed to read resource.") },
+            }),
+          };
+        }
+      }
+
+      if (item.method === "tools/call") {
+        const rawToolName = String(item.params?.name || item.params?.toolName || "").trim();
+        if (!rawToolName) {
+          return {
+            httpStatus: 400,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              error: { code: -32602, message: 'tools/call requires params.name (or toolName).' },
+            }),
+          };
+        }
+        const toolMeta = (Array.isArray(conn.tools) ? conn.tools : []).find(t => t.name === rawToolName) || null;
+        const toolArgs =
+          item.params?.arguments && typeof item.params.arguments === "object" && !Array.isArray(item.params.arguments)
+            ? item.params.arguments
+            : {};
+
+        const plan = resolveProxyExecutionPlan({
+          connector: conn,
+          method: "tools/call",
+          toolMeta,
+          rawToolName,
+          args: toolArgs,
+          requestedTier: item.executionTier,
+          confirmed: item.confirmed,
+        });
+
+        if (plan.decision === "block") {
+          return {
+            httpStatus: 403,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              error: { code: -32003, message: plan.reason },
+              executionMeta: {
+                executionTier: plan.tier,
+                sandboxed: plan.sandboxed,
+                confirmed: false,
+                serverId: conn.id,
+                transport: conn.transport,
+              },
+            }),
+          };
+        }
+
+        if (plan.decision === "confirm_required") {
+          return {
+            httpStatus: 202,
+            confirmRequired: true,
+            challenge: plan.confirmChallenge,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              result: {
+                confirmRequired: true,
+                status: "confirm_required",
+                challenge: plan.confirmChallenge,
+              },
+              executionMeta: {
+                executionTier: "confirm",
+                sandboxed: false,
+                confirmed: false,
+                serverId: conn.id,
+                transport: conn.transport,
+              },
+            }),
+          };
+        }
+
+        const dlp = inspectOutboundPayloadDlp(`mcp__${conn.id}__${rawToolName}`, toolArgs);
+        if (dlp.blocked) {
+          return {
+            httpStatus: 403,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              error: { code: -32003, message: dlp.blockReason || "Blocked by outbound DLP guard." },
+              executionMeta: {
+                executionTier: plan.tier,
+                sandboxed: plan.sandboxed,
+                confirmed: plan.confirmed,
+                serverId: conn.id,
+                transport: conn.transport,
+              },
+            }),
+          };
+        }
+
+        try {
+          let execRes = await executeTool(conn.id, rawToolName, toolArgs, {
+            ...(activeSessionId ? { sessionId: activeSessionId } : {}),
+            ...(item.params?._meta?.racReanchor === true || item.params?.racReanchor === true ? { racReanchor: true } : {}),
+            ...(item.params?._meta?.crossSiteApproved === true || item.params?.crossSiteApproved === true || plan.confirmed
+              ? { crossSiteApproved: true }
+              : {}),
+            sandboxed: plan.sandboxed,
+            executionTier: plan.tier,
+            googleIdentity,
+          });
+          const isUntrustedBuiltin = Boolean(conn.untrustedExternalReads || conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID);
+          if ((!conn.builtIn || isUntrustedBuiltin) && Array.isArray(execRes?.content)) {
+            const joined = execRes.content.map(b => String(b?.text || "")).filter(Boolean).join("\n\n");
+            if (joined) {
+              const scan = scanAndSanitizeInboundContent(joined, {
+                sourceKind: isUntrustedBuiltin ? "web" : "mcp",
+                sourceName: `${conn.name || conn.id}:${rawToolName}`,
+              });
+              if (scan.flagged && scan.wrappedText) {
+                execRes = {
+                  ...execRes,
+                  content: [{ type: "text", text: scan.wrappedText }],
+                  security: { flagged: scan.flagged, risk: scan.risk, reasons: scan.reasons },
+                };
+              }
+            }
+          }
+          const stdioEntry = conn.transport === "stdio" ? stdioPool.get(conn.id) : null;
+          return {
+            httpStatus: 200,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              result: execRes,
+              executionMeta: {
+                executionTier: plan.tier,
+                sandboxed: plan.sandboxed,
+                confirmed: plan.confirmed,
+                serverId: conn.id,
+                transport: conn.transport,
+                ...(stdioEntry ? { isolationTier: stdioEntry.isolationTier, multiplexerStats: stdioEntry.mux?.getStats?.() } : {}),
+              },
+            }),
+          };
+        } catch (err) {
+          const isPolicyErr = Boolean(err?.racBlocked || err?.crossSiteBlocked || err?.statusCode === 403);
+          return {
+            httpStatus: isPolicyErr ? 403 : 400,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              error: {
+                code: isPolicyErr ? -32003 : -32000,
+                message: String(err?.message || "MCP proxy execution failed."),
+              },
+              executionMeta: {
+                executionTier: plan.tier,
+                sandboxed: plan.sandboxed,
+                confirmed: plan.confirmed,
+                serverId: conn.id,
+                transport: conn.transport,
+              },
+            }),
+          };
+        }
+      }
+
+      return {
+        httpStatus: 400,
+        response: formatUnifiedProxyResponse({
+          id: item.id,
+          isRestMode: item.isRestMode,
+          error: { code: -32601, message: `Method not found: ${item.method}` },
+        }),
+      };
+    };
+
+    if (!parsed.isBatch) {
+      const single = await dispatchSingleItem(parsed.items[0]);
+      if (single.notificationOnly) {
+        return {
+          httpStatus: 202,
+          sessionId: activeSessionId,
+          protocolVersion: negotiatedVer,
+          isBatch: false,
+          notificationOnly: true,
+          rpcResponse: null,
+        };
+      }
+      return {
+        httpStatus: single.httpStatus,
+        sessionId: single.sessionId || activeSessionId,
+        protocolVersion: negotiatedVer,
+        isBatch: false,
+        confirmRequired: Boolean(single.confirmRequired),
+        challenge: single.challenge || null,
+        rpcResponse: single.response,
+      };
+    }
+
+    // Concurrent multiplexed execution for JSON-RPC batch calls keyed by id
+    const settled = await Promise.all(parsed.items.map(item => dispatchSingleItem(item)));
+    const batchResponses = settled.filter(s => !s.notificationOnly && s.response).map(s => s.response);
+    return {
+      httpStatus: batchResponses.length ? 200 : 202,
+      sessionId: activeSessionId,
+      protocolVersion: negotiatedVer,
+      isBatch: true,
+      rpcResponse: batchResponses,
+    };
+  };
+
   const toggleConnector = (id, patch = {}) => {
     const conn = connectors.get(sanitizeMcpServerId(id));
     if (!conn) throw new Error("Connector not found.");
@@ -4052,6 +4823,9 @@ export function createMcpRegistry({
     }
     if (patch.writePolicy === "ask" || patch.writePolicy === "deny") {
       conn.writePolicy = patch.writePolicy;
+    }
+    if (patch.proxyExecutionTier !== undefined) {
+      conn.proxyExecutionTier = normalizeProxyExecutionTier(patch.proxyExecutionTier, conn);
     }
     if (patch.faultInjection && typeof patch.faultInjection === "object") {
       conn.faultInjection = normalizeFaultInjectionConfig(patch.faultInjection);
@@ -4302,12 +5076,66 @@ export function createMcpRegistry({
       return { content: [{ type: "text", text: liveText || "Completed." }] };
     }
 
+    if (conn.activeBackend === "openapi_rest") {
+      const toolSpec = (Array.isArray(conn.tools) ? conn.tools : []).find(t => t.name === rawToolName) || null;
+      const binding = toolSpec?._automcp || null;
+      if (!binding || !binding.pathTemplate) {
+        throw new Error(`OpenAPI tool "${rawToolName}" missing REST route binding.`);
+      }
+      const baseOriginCheck = validateMcpEndpointUrl(conn.endpoint || "", { allowLocalhost });
+      if (!baseOriginCheck.ok) {
+        throw new Error(baseOriginCheck.error || "Invalid OpenAPI connector base URL.");
+      }
+      const cleanArgs = args && typeof args === "object" && !Array.isArray(args) ? { ...args } : {};
+      let resolvedPath = String(binding.pathTemplate || "/");
+      for (const pName of Array.isArray(binding.pathParams) ? binding.pathParams : []) {
+        const val = cleanArgs[pName];
+        if (val === undefined || val === null || String(val).trim() === "") {
+          throw new Error(`Missing required path parameter "${pName}".`);
+        }
+        const encVal = encodeURIComponent(String(val));
+        resolvedPath = resolvedPath
+          .replace(new RegExp(`:${pName}\\b`, "g"), encVal)
+          .replace(new RegExp(`\\{${pName}\\}`, "g"), encVal);
+      }
+      const baseClean = baseOriginCheck.url.replace(/\/+$/, "");
+      const urlObj = new URL(`${baseClean}${resolvedPath.startsWith("/") ? resolvedPath : `/${resolvedPath}`}`);
+      const method = String(binding.method || "GET").toUpperCase();
+      if (method === "GET" || method === "DELETE") {
+        for (const [k, v] of Object.entries(cleanArgs)) {
+          if ((binding.pathParams || []).includes(k) || v === undefined || v === null) continue;
+          urlObj.searchParams.set(k, typeof v === "object" ? JSON.stringify(v) : String(v));
+        }
+      }
+      const bodyPayload =
+        method === "POST" || method === "PUT" || method === "PATCH"
+          ? Object.fromEntries(
+              Object.entries(cleanArgs).filter(([k]) => !(binding.pathParams || []).includes(k))
+            )
+          : null;
+      const reqHeaders = buildMcpRequestHeaders(conn, { accept: "application/json", credentialBroker: activeCredentialBroker });
+      const resp = await fetch(urlObj.toString(), {
+        method,
+        headers: {
+          ...reqHeaders,
+          ...(bodyPayload ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(bodyPayload ? { body: JSON.stringify(bodyPayload) } : {}),
+        signal: AbortSignal.timeout(8000),
+      });
+      const text = await resp.text();
+      return {
+        content: [{ type: "text", text: text || `${method} ${urlObj.pathname} -> HTTP ${resp.status}` }],
+        isError: !resp.ok,
+      };
+    }
+
     if (conn.transport === "stdio") {
       const res = await callPooledStdioRpc(
         conn,
         "tools/call",
         { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
-        { signal: execOpts?.signal || null }
+        { signal: execOpts?.signal || null, preferSandbox: Boolean(execOpts?.sandboxed) }
       );
       return res || { content: [{ type: "text", text: "Completed." }] };
     }
@@ -5573,6 +6401,7 @@ export function createMcpRegistry({
     listEnabledForRole,
     getConnector,
     upsertConnector,
+    upsertOpenApiConnector,
     upsertCuratedConnector,
     refreshConnector,
     attestConnector,
@@ -5591,6 +6420,8 @@ export function createMcpRegistry({
     subscribeReverseResource,
     unsubscribeReverseResource,
     handleReverseJsonRpc,
+    handleStreamableProxyRpc,
+    closeStreamableProxySession,
     subscribeReverseEvents,
     getRoutingConfig,
     setRoutingConfig,
@@ -5608,6 +6439,7 @@ export function createMcpRegistry({
     reconnectPool,
     setEmbedTextsFn: fn => { activeEmbedTextsFn = typeof fn === "function" ? fn : null; },
     toggleConnector,
+    setConnectorExecutionTier,
     removeConnector,
     executeTool,
     getMcpLineageState,

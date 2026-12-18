@@ -14,9 +14,14 @@ import {
 } from '../../../server-oauth-mcp.mjs';
 import {
   auditMcpConnectorSecurity,
+  buildExpressOpenApiSpec,
   classifyMcpToolAccess,
+  deriveDefaultMcpPrompts,
+  deriveMcpToolsFromExpressRoutes,
   formatMcpToolResultAsCitation,
   inspectMcpToolMetadata,
+  introspectExpressAppRoutes,
+  resolveMcpPromptGet,
 } from '../../../web/lib/mcp-core.mjs';
 import {
   MCP_PROTOCOL_LATEST,
@@ -49,6 +54,7 @@ import {
 import { evaluateIntentBoundToolAuth, evaluateSafeMcpLookahead } from '../../../web/lib/security-core.mjs';
 import { inspectOutboundPayloadDlp, scanAndSanitizeInboundContent } from '../../../web/lib/security-core.mjs';
 import { validateEditedToolArgs } from '../../../web/lib/duet-core.mjs';
+import { normalizeProxyExecutionTier } from '../../../web/lib/mcp-bidirectional-bridge-core.mjs';
 import type { ServerRuntimeContext } from '../types.js';
 
 const REGISTRY_CACHE = new Map<string, { ts: number; items: any[] }>();
@@ -571,6 +577,29 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
       return res.json({ ok: true, runtime: 'express', connector });
     } catch (err: any) {
       return res.status(400).json({ error: String(err?.message || 'Failed to update MCP extension policy') });
+    }
+  });
+
+  app.post('/api/mcp/connectors/:id/execution-tier', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site execution tier update rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    try {
+      const requested = normalizeProxyExecutionTier(req.body?.executionTier ?? req.body?.proxyExecutionTier ?? req.body?.tier);
+      const connector = await wsMcp.setConnectorExecutionTier(String(req.params.id || ''), requested);
+      return res.json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        proxyExecutionTier: requested,
+        connector,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to update MCP execution tier') });
     }
   });
 
@@ -1725,6 +1754,7 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
           capabilities: {
             tools: {},
             resources: {},
+            prompts: { listChanged: true },
             ...(negotiatedVer === MCP_PROTOCOL_LATEST ? { stateless: true } : {}),
           },
           serverInfo: {
@@ -1782,6 +1812,51 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
           error: { code: -32602, message: String(err?.message || 'Failed to read MCP resource.') },
         });
       }
+    }
+
+    if (method === 'prompts/list') {
+      const prompts = deriveDefaultMcpPrompts({
+        serverId: BUILTIN_WEB_SEARCH_CONNECTOR_ID,
+        serverName: BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
+        tools: conn?.tools || REALTIME_WEB_SEARCH_TOOLS,
+        resources: conn?.resources || REALTIME_WEB_SEARCH_RESOURCES,
+        customPrompts: conn?.prompts || [],
+        source: 'automcp_builtin',
+      }).map(({ template: _tpl, ...pubPrompt }: any) => pubPrompt);
+      return res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: { prompts },
+      });
+    }
+
+    if (method === 'prompts/get') {
+      const prompts = deriveDefaultMcpPrompts({
+        serverId: BUILTIN_WEB_SEARCH_CONNECTOR_ID,
+        serverName: BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
+        tools: conn?.tools || REALTIME_WEB_SEARCH_TOOLS,
+        resources: conn?.resources || REALTIME_WEB_SEARCH_RESOURCES,
+        customPrompts: conn?.prompts || [],
+        source: 'automcp_builtin',
+      });
+      const resolved = resolveMcpPromptGet({
+        name: String(params.name || '').trim(),
+        arguments: params.arguments && typeof params.arguments === 'object' ? params.arguments : {},
+        prompts,
+        serverName: BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
+      });
+      if (!resolved.ok) {
+        return res.status(400).json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: resolved.errorCode || -32602, message: resolved.error || 'Invalid prompt request.' },
+        });
+      }
+      return res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: resolved.result,
+      });
     }
 
     if (method === 'tools/call') {
@@ -1888,4 +1963,624 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
     return res.json({ ok: true, closed: true });
   });
+
+  // Unified LLM-Agnostic Streamable HTTP / REST Proxy (arXiv:2504.08999 — Step 1)
+  const handleUnifiedStreamableProxyPost = async (req: Request, res: Response) => {
+    const sigHeader = String(req.headers['x-mcp-signature-256'] || req.headers['x-hub-signature-256'] || '').trim();
+    const authHeader = String(req.headers.authorization || '').trim();
+    const hasCryptoCredential = Boolean(sigHeader || /^Bearer\s+aikb_gw1\./i.test(authHeader));
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const baseOrigin = host ? `${proto}://${host}` : '';
+
+    let workspaceId = String(req.query.workspaceId || 'default').replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 48) || 'default';
+    let tenantForAuth: any = { workspaceId };
+
+    if (!hasCryptoCredential) {
+      if (req.headers.origin) {
+        const originCheck = ctx.verifyExpressSameOrigin(req);
+        if (!originCheck.ok) {
+          return res.status(403).json({
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32001, message: 'Cross-site MCP proxy request rejected.' },
+          });
+        }
+      }
+      const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+      if (!tenant.ok) {
+        return res.status(tenant.status || 401).json({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32001, message: tenant.error || 'Unauthorized' },
+        });
+      }
+      workspaceId = tenant.workspaceId;
+      tenantForAuth = tenant;
+    }
+
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(workspaceId);
+    const googleIdentity = await resolveWorkspaceGoogleIdentityAsync(req, tenantForAuth, ctx).catch(() => ({ authenticated: false }));
+
+    const samplingHostFn = async ({ isolated }: any) => {
+      const quota = await ctx.enforceTenantQuotaForRequest(workspaceId);
+      if (!quota?.allowed) {
+        return {
+          ok: false,
+          unconfigured: quota?.code === 'MISSING_API_KEY',
+          error: quota?.message || 'Workspace AI quota reached.',
+        };
+      }
+      const keys = Array.isArray(quota?.keys) ? quota.keys : [];
+      if (keys.length === 0) {
+        return {
+          ok: false,
+          unconfigured: true,
+          error: 'No Gemini API key is configured on this workspace for centralized sampling/createMessage.',
+        };
+      }
+      const outcome = await ctx.runGenerateContentCascade({
+        keys,
+        workspaceId,
+        contents: isolated.contents,
+        systemInstruction: isolated.systemInstruction,
+        requestedLevel: 'LOW',
+        res,
+      });
+      if (!outcome?.ok) {
+        return {
+          ok: false,
+          error: String(outcome?.error?.message || outcome?.error || 'Host LLM completion failed.'),
+        };
+      }
+      return {
+        ok: true,
+        text: String(outcome.text || '').trim(),
+        model: String(outcome.model || ''),
+      };
+    };
+
+    try {
+      const out = await wsMcp.handleStreamableProxyRpc(req.body, {
+        routeServerId: String(req.params.id || ''),
+        queryServerId: String(req.query?.serverId || ''),
+        headerServerId: String(req.headers['x-mcp-server-id'] || ''),
+        headerExecutionTier: String(req.headers['x-mcp-execution-tier'] || ''),
+        headerConfirmed: String(req.headers['x-mcp-confirmed'] || '').toLowerCase() === 'true',
+        headerSessionId: String(req.headers['mcp-session-id'] || ''),
+        protocolVersion: String(req.headers['mcp-protocol-version'] || MCP_PROTOCOL_LATEST),
+        rawBody: String((req as any).rawBody || ''),
+        signatureHeader: sigHeader,
+        authorizationHeader: authHeader,
+        requireSignature: hasCryptoCredential,
+        operatorVerified: !hasCryptoCredential,
+        samplingHostFn,
+        googleIdentity,
+        baseOrigin,
+      });
+
+      res.setHeader('MCP-Protocol-Version', out.protocolVersion || MCP_PROTOCOL_LATEST);
+      if (out.sessionId) {
+        res.setHeader('Mcp-Session-Id', out.sessionId);
+      }
+      if (out.notificationOnly) {
+        return res.status(202).end();
+      }
+      return res.status(out.httpStatus || 200).json(out.rpcResponse);
+    } catch (err: any) {
+      return res.status(500).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32603, message: String(err?.message || 'Internal MCP Streamable Proxy error.') },
+      });
+    }
+  };
+
+  const handleUnifiedStreamableProxyGet = async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const accept = String(req.headers.accept || '').toLowerCase();
+
+    if (accept.includes('text/event-stream') && !accept.includes('application/json')) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof (res as any).flushHeaders === 'function') {
+        (res as any).flushHeaders();
+      }
+      const routeId = String(req.params.id || req.query.serverId || '').trim();
+      const sendEvent = (eventName: string, data: any) => {
+        if (res.writableEnded) return;
+        try {
+          res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch {}
+      };
+      const unsub = wsMcp.subscribeReverseEvents((payload: any) => {
+        if (routeId && payload?.connectorId && payload.connectorId !== routeId) return;
+        sendEvent('mcp_proxy_event', payload);
+      });
+      sendEvent('hello', {
+        ok: true,
+        endpoint: routeId ? `/api/mcp/proxy/${routeId}` : '/api/mcp/proxy',
+        protocolVersion: MCP_PROTOCOL_LATEST,
+        executionTiers: ['direct', 'confirm', 'sandbox'],
+        workspaceId: tenant.workspaceId,
+        connectedAt: new Date().toISOString(),
+      });
+      const heartbeat = setInterval(() => {
+        if (res.writableEnded) return;
+        try {
+          res.write(`: heartbeat ${Date.now()}\n\n`);
+        } catch {}
+      }, 20000);
+      req.on('close', () => {
+        clearInterval(heartbeat);
+        unsub();
+      });
+      return;
+    }
+
+    const connectors = wsMcp.listPublic();
+    const routeId = String(req.params.id || '').trim();
+    const selected = routeId ? wsMcp.getConnector(routeId) : null;
+    if (routeId && !selected) {
+      return res.status(404).json({ ok: false, error: `MCP connector "${routeId}" not found.` });
+    }
+    return res.json({
+      ok: true,
+      endpoint: routeId ? `/api/mcp/proxy/${routeId}` : '/api/mcp/proxy',
+      protocolVersion: MCP_PROTOCOL_LATEST,
+      executionTiers: ['direct', 'confirm', 'sandbox'],
+      connectors: selected ? [selected] : connectors.map((c: any) => ({
+        id: c.id,
+        name: c.name,
+        transport: c.transport,
+        proxyExecutionTier: c.proxyExecutionTier || 'direct',
+        enabled: c.enabled !== false,
+        toolCount: Array.isArray(c.tools) ? c.tools.length : 0,
+      })),
+    });
+  };
+
+  const handleUnifiedStreamableProxyDelete = async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const sid = String(req.headers['mcp-session-id'] || '').trim();
+    const closed = sid ? Boolean(wsMcp.closeStreamableProxySession?.(sid)) : true;
+    return res.json({ ok: true, closed: true, sessionFound: closed });
+  };
+
+  app.post('/api/mcp/proxy', handleUnifiedStreamableProxyPost);
+  app.post('/api/mcp/proxy/:id', handleUnifiedStreamableProxyPost);
+  app.get('/api/mcp/proxy', handleUnifiedStreamableProxyGet);
+  app.get('/api/mcp/proxy/:id', handleUnifiedStreamableProxyGet);
+  app.delete('/api/mcp/proxy', handleUnifiedStreamableProxyDelete);
+  app.delete('/api/mcp/proxy/:id', handleUnifiedStreamableProxyDelete);
+
+  app.post('/api/mcp/stream', handleUnifiedStreamableProxyPost);
+  app.post('/api/mcp/stream/:id', handleUnifiedStreamableProxyPost);
+  app.get('/api/mcp/stream', handleUnifiedStreamableProxyGet);
+  app.get('/api/mcp/stream/:id', handleUnifiedStreamableProxyGet);
+  app.delete('/api/mcp/stream', handleUnifiedStreamableProxyDelete);
+  app.delete('/api/mcp/stream/:id', handleUnifiedStreamableProxyDelete);
+
+  // AutoMCP Outbound Express REST Server & OpenAPI Synthesis (arXiv:2507.16044 — Step 2)
+  const buildAutoMcpCatalog = () => {
+    const routes = introspectExpressAppRoutes(app);
+    const derived = deriveMcpToolsFromExpressRoutes(routes);
+    const prompts = deriveDefaultMcpPrompts({
+      serverId: 'automcp-express',
+      serverName: 'AI-KB Express AutoMCP',
+      tools: derived.tools,
+      source: 'automcp_express',
+    });
+    return {
+      routes,
+      ...derived,
+      prompts,
+    };
+  };
+
+  app.get('/api/mcp/openapi.json', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000').split(',')[0].trim();
+    const catalog = buildAutoMcpCatalog();
+    const spec = buildExpressOpenApiSpec(catalog.tools, {
+      serverUrl: host ? `${proto}://${host}` : 'http://localhost:3000',
+    });
+    return res.json(spec);
+  });
+
+  app.get('/api/mcp/auto/catalog', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const catalog = buildAutoMcpCatalog();
+    return res.json({
+      ok: true,
+      runtime: 'express',
+      workspaceId: tenant.workspaceId,
+      endpoint: '/api/mcp/auto',
+      openApiUrl: '/api/mcp/openapi.json',
+      stats: {
+        ...catalog.stats,
+        promptCount: catalog.prompts.length,
+      },
+      tools: catalog.tools.map((t: any) => ({
+        name: t.name,
+        description: t.description,
+        annotations: t.annotations,
+        inputSchema: t.inputSchema,
+        binding: t._automcp,
+      })),
+      prompts: catalog.prompts.map(({ template: _tpl, ...p }: any) => p),
+    });
+  });
+
+  app.post('/api/mcp/auto/import-openapi', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site OpenAPI import rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'admin' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const openApiSpec = body.openApiSpec ?? body.spec ?? body;
+    try {
+      const out = await wsMcp.upsertOpenApiConnector({
+        id: String(body.id || '').trim(),
+        name: String(body.name || '').trim(),
+        openApiSpec,
+        endpoint: String(body.endpoint || '').trim(),
+        authToken: String(body.authToken || '').trim(),
+        authHeaderName: String(body.authHeaderName || '').trim(),
+        writePolicy: body.writePolicy === 'deny' ? 'deny' : 'ask',
+        proxyExecutionTier: normalizeProxyExecutionTier(body.proxyExecutionTier, 'direct'),
+      });
+      return res.status(201).json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        ...out,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'OpenAPI import failed.') });
+    }
+  });
+
+  const handleAutoMcpPost = async (req: Request, res: Response) => {
+    if (req.headers.origin) {
+      const originCheck = ctx.verifyExpressSameOrigin(req);
+      if (!originCheck.ok) {
+        return res.status(403).json({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32001, message: 'Cross-site AutoMCP request rejected.' },
+        });
+      }
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) {
+      return res.status(tenant.status || 401).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32001, message: tenant.error || 'Unauthorized' },
+      });
+    }
+
+    const msg = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
+    if (!msg || typeof msg.method !== 'string' || !msg.method.trim()) {
+      return res.status(400).json({
+        jsonrpc: '2.0',
+        id: msg?.id ?? null,
+        error: { code: -32600, message: 'Invalid JSON-RPC request.' },
+      });
+    }
+
+    const rpcId = msg.id !== undefined ? msg.id : null;
+    const method = msg.method.trim();
+    const params = msg.params && typeof msg.params === 'object' && !Array.isArray(msg.params) ? msg.params : {};
+    const namespace = String(req.params.namespace || '').trim().toLowerCase();
+    const headerVer = String(req.headers['mcp-protocol-version'] || '').trim();
+    const negotiatedVer = normalizeMcpProtocolVersion(
+      String(params.protocolVersion || headerVer || MCP_PROTOCOL_LATEST),
+      MCP_PROTOCOL_LATEST
+    );
+    res.setHeader('MCP-Protocol-Version', negotiatedVer);
+
+    const existingSid = String(req.headers['mcp-session-id'] || '').trim();
+    if (existingSid) res.setHeader('Mcp-Session-Id', existingSid);
+
+    if (method === 'notifications/initialized' || (rpcId === null && method.startsWith('notifications/'))) {
+      return res.status(202).end();
+    }
+    if (method === 'ping') {
+      return res.json({ jsonrpc: '2.0', id: rpcId, result: { ok: true, automcp: true } });
+    }
+
+    const catalog = buildAutoMcpCatalog();
+    const scopedTools = namespace
+      ? catalog.tools.filter((t: any) => String(t._automcp?.pathTemplate || '').toLowerCase().includes(`/${namespace}`))
+      : catalog.tools;
+
+    if (method === 'initialize') {
+      const sid = existingSid || `automcp_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+      res.setHeader('Mcp-Session-Id', sid);
+      return res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: {
+          protocolVersion: negotiatedVer,
+          capabilities: {
+            tools: { listChanged: true },
+            resources: {},
+            prompts: { listChanged: true },
+            ...(negotiatedVer === MCP_PROTOCOL_LATEST ? { stateless: true } : {}),
+          },
+          serverInfo: {
+            name: namespace ? `automcp-express-${namespace}` : 'automcp-express',
+            title: namespace ? `AI-KB Express AutoMCP (${namespace})` : 'AI-KB Express AutoMCP Outbound Server',
+            version: '1.0.0',
+          },
+        },
+      });
+    }
+
+    if (method === 'tools/list') {
+      const publicTools = scopedTools.map(({ _automcp: _meta, ...tool }: any) => tool);
+      return res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: {
+          tools: publicTools,
+          _meta: {
+            source: 'automcp_express',
+            stats: catalog.stats,
+          },
+        },
+      });
+    }
+
+    if (method === 'resources/list') {
+      return res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: {
+          resources: [
+            {
+              uri: 'automcp://openapi.json',
+              name: 'Express OpenAPI 3.1 Spec',
+              description: 'Synthesized OpenAPI 3.1 schema derived from active Express routes.',
+              mimeType: 'application/json',
+            },
+            {
+              uri: 'automcp://catalog',
+              name: 'AutoMCP Catalog & Pruning Stats',
+              description: 'Derived REST-to-MCP bindings, pruned internal parameters, and repaired schemas.',
+              mimeType: 'application/json',
+            },
+          ],
+        },
+      });
+    }
+
+    if (method === 'resources/read') {
+      const uri = String(params.uri || '').trim();
+      if (uri === 'automcp://openapi.json') {
+        const spec = buildExpressOpenApiSpec(scopedTools, { serverUrl: 'http://localhost:3000' });
+        return res.json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: {
+            contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(spec, null, 2) }],
+          },
+        });
+      }
+      if (uri === 'automcp://catalog') {
+        return res.json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: {
+            contents: [
+              {
+                uri,
+                mimeType: 'application/json',
+                text: JSON.stringify(
+                  { stats: catalog.stats, bindings: scopedTools.map((t: any) => t._automcp), prompts: catalog.prompts.length },
+                  null,
+                  2
+                ),
+              },
+            ],
+          },
+        });
+      }
+      return res.status(404).json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        error: { code: -32602, message: `Unknown AutoMCP resource URI: ${uri}` },
+      });
+    }
+
+    if (method === 'prompts/list') {
+      const publicPrompts = catalog.prompts.map(({ template: _tpl, ...p }: any) => p);
+      return res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: { prompts: publicPrompts },
+      });
+    }
+
+    if (method === 'prompts/get') {
+      const resolved = resolveMcpPromptGet({
+        name: String(params.name || '').trim(),
+        arguments: params.arguments && typeof params.arguments === 'object' ? params.arguments : {},
+        prompts: catalog.prompts,
+        serverName: 'AI-KB Express AutoMCP',
+      });
+      if (!resolved.ok) {
+        return res.status(400).json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: resolved.errorCode || -32602, message: resolved.error || 'Invalid prompt request.' },
+        });
+      }
+      return res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: resolved.result,
+      });
+    }
+
+    if (method === 'tools/call') {
+      const toolName = String(params.name || '').trim();
+      const matched = scopedTools.find((t: any) => t.name === toolName) || null;
+      if (!matched) {
+        return res.status(404).json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32601, message: `Unknown AutoMCP tool: ${toolName}` },
+        });
+      }
+
+      let cleanArgs =
+        params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
+          ? params.arguments
+          : {};
+      if (matched.inputSchema) {
+        const checked = validateEditedToolArgs(matched.inputSchema, cleanArgs);
+        if (!checked.ok) {
+          return res.status(400).json({
+            jsonrpc: '2.0',
+            id: rpcId,
+            error: { code: -32602, message: checked.error || 'Invalid tool arguments.' },
+          });
+        }
+        cleanArgs = checked.args;
+      }
+
+      const dlp = inspectOutboundPayloadDlp(`automcp__${toolName}`, cleanArgs);
+      if (dlp.blocked) {
+        return res.status(403).json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32003, message: dlp.blockReason || 'Blocked by outbound DLP guard.' },
+        });
+      }
+
+      const binding = matched._automcp;
+      let resolvedPath = String(binding.pathTemplate || '/');
+      for (const pName of Array.isArray(binding.pathParams) ? binding.pathParams : []) {
+        const val = cleanArgs[pName];
+        if (val === undefined || val === null || String(val).trim() === '') {
+          return res.status(400).json({
+            jsonrpc: '2.0',
+            id: rpcId,
+            error: { code: -32602, message: `Missing required path parameter "${pName}".` },
+          });
+        }
+        resolvedPath = resolvedPath.replace(new RegExp(`:${pName}\\b`, 'g'), encodeURIComponent(String(val)));
+      }
+
+      const localPort = Number((req.socket as any)?.localPort) || Number(process.env.PORT) || 3000;
+      const targetUrl = new URL(`http://127.0.0.1:${localPort}${resolvedPath}`);
+      const httpMethod = String(binding.method || 'GET').toUpperCase();
+      if (httpMethod === 'GET' || httpMethod === 'DELETE') {
+        for (const [k, v] of Object.entries(cleanArgs)) {
+          if ((binding.pathParams || []).includes(k) || v === undefined || v === null) continue;
+          targetUrl.searchParams.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+        }
+      }
+      const bodyPayload =
+        httpMethod === 'POST' || httpMethod === 'PUT' || httpMethod === 'PATCH'
+          ? Object.fromEntries(
+              Object.entries(cleanArgs).filter(([k]) => !(binding.pathParams || []).includes(k))
+            )
+          : null;
+
+      const forwardHeaders: Record<string, string> = {
+        Accept: 'application/json',
+        Origin: `http://127.0.0.1:${localPort}`,
+      };
+      for (const hName of ['cookie', 'authorization', 'x-workspace-token', 'x-firebase-uid', 'x-firebase-email', 'x-firebase-token']) {
+        const hv = req.headers[hName];
+        if (typeof hv === 'string' && hv.trim()) forwardHeaders[hName] = hv;
+      }
+      if (bodyPayload) forwardHeaders['Content-Type'] = 'application/json';
+
+      try {
+        const upstreamResp = await fetch(targetUrl.toString(), {
+          method: httpMethod,
+          headers: forwardHeaders,
+          ...(bodyPayload ? { body: JSON.stringify(bodyPayload) } : {}),
+          signal: AbortSignal.timeout(10_000),
+        });
+        const rawText = await upstreamResp.text();
+        const scan = rawText
+          ? scanAndSanitizeInboundContent(rawText, { sourceKind: 'mcp', sourceName: `automcp:${toolName}` })
+          : { flagged: false, wrappedText: '', risk: 'none', reasons: [] };
+        const finalText = scan.flagged && scan.wrappedText ? scan.wrappedText : (rawText || `HTTP ${upstreamResp.status}`);
+        return res.json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: {
+            content: [{ type: 'text', text: finalText }],
+            isError: !upstreamResp.ok,
+            _meta: {
+              automcp: true,
+              httpMethod,
+              path: targetUrl.pathname,
+              httpStatus: upstreamResp.status,
+              prunedFields: binding.prunedFields || [],
+            },
+          },
+        });
+      } catch (err: any) {
+        return res.status(500).json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32000, message: String(err?.message || 'AutoMCP REST dispatch failed.') },
+        });
+      }
+    }
+
+    return res.status(400).json({
+      jsonrpc: '2.0',
+      id: rpcId,
+      error: { code: -32601, message: `Method not found: ${method}` },
+    });
+  };
+
+  const handleAutoMcpGet = async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const catalog = buildAutoMcpCatalog();
+    return res.json({
+      ok: true,
+      endpoint: '/api/mcp/auto',
+      openApiUrl: '/api/mcp/openapi.json',
+      protocolVersion: MCP_PROTOCOL_LATEST,
+      capabilities: ['tools', 'resources', 'prompts'],
+      stats: { ...catalog.stats, promptCount: catalog.prompts.length },
+      message: 'Use POST with application/json JSON-RPC 2.0 payloads for AutoMCP Express outbound server.',
+    });
+  };
+
+  const handleAutoMcpDelete = async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    return res.json({ ok: true, closed: true });
+  };
+
+  app.post('/api/mcp/auto', handleAutoMcpPost);
+  app.post('/api/mcp/auto/:namespace', handleAutoMcpPost);
+  app.get('/api/mcp/auto', handleAutoMcpGet);
+  app.get('/api/mcp/auto/:namespace', handleAutoMcpGet);
+  app.delete('/api/mcp/auto', handleAutoMcpDelete);
+  app.delete('/api/mcp/auto/:namespace', handleAutoMcpDelete);
 }
