@@ -159,6 +159,10 @@ import {
   bindPlanTemplateSlotsWithCascade,
 } from '../../../web/lib/agentic-plan-cache-core.mjs';
 import {
+  applyEvpiChoiceToTurnParams,
+  assessQueryClarificationEvpi,
+} from '../../../web/lib/proactivity-core.mjs';
+import {
   THINKING_LEVEL_MAP,
   iterateStreamWithAbort,
   raceWithAbort,
@@ -426,6 +430,10 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       contextBudget,
       contextIndex: budgeted.contextIndex || null,
       enablePlanCache: body.enablePlanCache !== false && extra?.enablePlanCache !== false,
+      clarificationResolved: Boolean(body.clarificationResolved || extra?.clarificationResolved),
+      preferArtifact: Boolean(body.preferArtifact),
+      knowledgeGraphContext,
+      codingSessionActive: Boolean(codingSessionContext),
       sleepComputeMatch,
       allowSleepDirectServe: Boolean(
         body.bypassSleepCache !== true &&
@@ -2176,9 +2184,17 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             }
           }
           const wsMcp = await deps.getMcpRegistryForWorkspaceAsync(wsId);
+          const schemaProps = mcpEntry?.tool?.inputSchema?.properties || {};
+          const mcpCallArgs: Record<string, any> = {};
+          for (const [k, v] of Object.entries(finalArgs || {})) {
+            if ((k === 'preferenceResolved' || k === 'selectedChoiceId' || k === 'selectedChoice') && !(k in schemaProps)) {
+              continue;
+            }
+            mcpCallArgs[k] = v;
+          }
           let rawRes: any;
           try {
-            rawRes = await wsMcp.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, finalArgs, {
+            rawRes = await wsMcp.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, mcpCallArgs, {
               signal: toolCtx.abortSignal,
               racState: toolCtx.racState,
               sessionId: String(toolCtx?.threadId || ''),
@@ -3119,17 +3135,19 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
           patch: codeArgs.patch ?? '',
+          skipDeletes: Boolean(codeArgs.skipDeletes),
+          dryRun: Boolean(codeArgs.dryRun),
         });
-        if (patchRes.ok && specCache) {
+        if (patchRes.ok && !patchRes.dryRunOnly && specCache) {
           try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
         }
         exec = {
           toolResult: patchRes,
           addedSources: [],
           summary: patchRes.ok
-            ? `Patched ${(patchRes.appliedFiles || []).length} file(s) (${patchRes.format})`
+            ? `${patchRes.dryRunOnly ? 'Dry-run validated' : 'Patched'} ${(patchRes.appliedFiles || []).length} file(s) (${patchRes.format})`
             : (patchRes.error || 'Patch failed').slice(0, 120),
-          layerLabel: 'Coding · Apply Patch',
+          layerLabel: patchRes.dryRunOnly ? 'Coding · Patch Dry-Run' : 'Coding · Apply Patch',
           durationMs: Date.now() - t0,
           outputPreview: patchRes.ok
             ? (patchRes.appliedFiles || []).map((f: any) => `${f.op}: ${f.path}`).join('\n')
@@ -3155,27 +3173,52 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Date.now() - t0,
         };
       } else if (fc.name === 'code_exec') {
-        const runOut = await codingManager.execInSession({
-          workspaceId: wsId,
-          sessionId: codeArgs.sessionId || '',
-          command: codeArgs.command || '',
-          args: Array.isArray(codeArgs.args) ? codeArgs.args : [],
-          cwd: codeArgs.cwd || '',
-          timeoutMs: codeArgs.timeoutMs,
-        });
-        if (specCache) {
-          try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+        if (codeArgs.dryRunStatus === true) {
+          const statusOut = await codingManager.execInSession({
+            workspaceId: wsId,
+            sessionId: codeArgs.sessionId || '',
+            command: 'git',
+            args: ['status', '--short'],
+            cwd: codeArgs.cwd || '',
+          });
+          exec = {
+            toolResult: {
+              ok: Boolean(statusOut?.ok),
+              dryRunOnly: true,
+              skippedCommand: `${codeArgs.command || ''} ${Array.isArray(codeArgs.args) ? codeArgs.args.join(' ') : ''}`.trim(),
+              stdout: statusOut?.stdout || '',
+              stderr: statusOut?.stderr || '',
+              exitCode: statusOut?.exitCode ?? 0,
+            },
+            addedSources: [],
+            summary: `Dry-run status check (skipped destructive ${codeArgs.command || 'cmd'})`,
+            layerLabel: 'Coding · Safe Status Check',
+            durationMs: Number(statusOut?.durationMs || Date.now() - t0),
+            outputPreview: String(statusOut?.stdout || 'Working tree clean.').slice(0, 1000),
+          };
+        } else {
+          const runOut = await codingManager.execInSession({
+            workspaceId: wsId,
+            sessionId: codeArgs.sessionId || '',
+            command: codeArgs.command || '',
+            args: Array.isArray(codeArgs.args) ? codeArgs.args : [],
+            cwd: codeArgs.cwd || '',
+            timeoutMs: codeArgs.timeoutMs,
+          });
+          if (specCache) {
+            try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+          }
+          exec = {
+            toolResult: runOut,
+            addedSources: [],
+            summary: runOut.ok
+              ? `${codeArgs.command} ${Array.isArray(codeArgs.args) ? codeArgs.args.slice(0, 3).join(' ') : ''}`.trim()
+              : (runOut.error || `Exit ${runOut.exitCode}: ${String(runOut.stderr || '').slice(0, 80)}`).slice(0, 120),
+            layerLabel: 'Coding · Exec',
+            durationMs: Number(runOut.durationMs || Date.now() - t0),
+            outputPreview: String(runOut.stdout || runOut.stderr || '').slice(0, 1000),
+          };
         }
-        exec = {
-          toolResult: runOut,
-          addedSources: [],
-          summary: runOut.ok
-            ? `${codeArgs.command} ${Array.isArray(codeArgs.args) ? codeArgs.args.slice(0, 3).join(' ') : ''}`.trim()
-            : (runOut.error || `Exit ${runOut.exitCode}: ${String(runOut.stderr || '').slice(0, 80)}`).slice(0, 120),
-          layerLabel: 'Coding · Exec',
-          durationMs: Number(runOut.durationMs || Date.now() - t0),
-          outputPreview: String(runOut.stdout || runOut.stderr || '').slice(0, 1000),
-        };
       } else if (fc.name === 'code_diagnostics') {
         const diagRes = await codingManager.runDiagnostics({
           workspaceId: wsId,
@@ -3220,12 +3263,20 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           body: codeArgs.body || '',
           baseBranch: codeArgs.baseBranch || 'main',
           githubToken: ghToken,
+          draft: Boolean(codeArgs.draft),
+          localCommitOnly: Boolean(codeArgs.localCommitOnly),
         });
         exec = {
           toolResult: prRes,
           addedSources: [],
-          summary: prRes.ok ? `Opened PR #${prRes.prNumber}` : (prRes.error || 'PR failed').slice(0, 120),
-          layerLabel: 'Coding · GitHub PR',
+          summary: prRes.ok
+            ? prRes.localCommitOnly
+              ? `Committed locally on ${prRes.branch}`
+              : prRes.draft
+              ? `Opened Draft PR #${prRes.prNumber}`
+              : `Opened PR #${prRes.prNumber}`
+            : (prRes.error || 'PR failed').slice(0, 120),
+          layerLabel: prRes.localCommitOnly ? 'Coding · Local Commit' : 'Coding · GitHub PR',
           durationMs: Date.now() - t0,
         };
       }
@@ -3784,6 +3835,193 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         contextIndex: latestContextIndex,
         meta: directMeta,
       };
+    }
+
+    if (isResume && pausedState?.evpiClarificationPause) {
+      if (decision?.approved === false) {
+        callbacks.onToolEvent?.({
+          id: makeThreadUid('evpi'),
+          name: 'evpi_clarification_gate',
+          args: {},
+          status: 'done',
+          summary: 'Clarification dismissed by user',
+          layerLabel: 'EVPI · Clarification Dismissed',
+          durationMs: 1,
+          addedCiteKeys: [],
+        });
+        callbacks.onChunk?.('Clarification dismissed — reply with a bit more detail or pick a focus anytime.');
+        return {
+          completed: true,
+          pausedForApproval: false,
+          pausedForTakeover: false,
+          approval: null,
+          lastErr: null,
+          compactionSummary: latestCompactionSummary,
+          focusState: latestFocusState,
+          dtocState: latestDtocState,
+          contextIndex: latestContextIndex,
+          meta: lastMeta,
+        };
+      }
+      const evpiApplied = applyEvpiChoiceToTurnParams({
+        choice: decision?.selectedChoice || null,
+        choiceId: decision?.selectedChoice?.id || '',
+        pendingAction: pausedState?.pendingToolAction || null,
+        promptText: userIntentText,
+        topicScope: toolCtx.topicScope || src.topicScope || '',
+        preferArtifact: Boolean(src.preferArtifact),
+      });
+      if (evpiApplied.topicScope) toolCtx.topicScope = evpiApplied.topicScope;
+      if (evpiApplied.applied && Array.isArray(initialContents) && initialContents.length > 0) {
+        const lastUserIdx = [...initialContents].reverse().findIndex((c: any) => c?.role === 'user');
+        if (lastUserIdx >= 0) {
+          const idx = initialContents.length - 1 - lastUserIdx;
+          const prevParts = Array.isArray(initialContents[idx]?.parts) ? [...initialContents[idx].parts] : [];
+          initialContents[idx] = {
+            ...initialContents[idx],
+            parts: prevParts.length ? [{ text: evpiApplied.augmentedPrompt }] : [{ text: evpiApplied.augmentedPrompt }],
+          };
+        }
+        callbacks.onToolEvent?.({
+          id: makeThreadUid('evpi'),
+          name: 'evpi_clarification_gate',
+          args: { choiceId: evpiApplied.selectedOption?.id || '' },
+          status: 'done',
+          summary: `Focus locked: ${evpiApplied.selectedOption?.label || 'Selected preference'}`,
+          layerLabel: 'EVPI · Focus Applied',
+          durationMs: 1,
+          addedCiteKeys: [],
+        });
+      }
+    }
+
+    if (
+      !isResume &&
+      !src.isAutonomous &&
+      !src.isBackground &&
+      !src.pendingCall &&
+      !src.clarificationResolved &&
+      threadRole !== 'side' &&
+      toolsEnabled
+    ) {
+      const priorMsgs = Array.isArray(initialContents) ? initialContents.slice(0, -1) : [];
+      const prevAssistant = [...priorMsgs].reverse().find((m: any) => m?.role === 'model');
+      const prevAssistantText = Array.isArray(prevAssistant?.parts)
+        ? prevAssistant.parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join(' ').trim()
+        : '';
+      const evpiGate = assessQueryClarificationEvpi({
+        queryText: userIntentText,
+        topicScope: toolCtx.topicScope || src.topicScope || '',
+        domainPack: activePack,
+        toolsEnabled,
+        threadRole,
+        isAutonomous: Boolean(src.isAutonomous),
+        isBackground: Boolean(src.isBackground),
+        clarificationResolved: Boolean(src.clarificationResolved),
+        priorTurnsCount: priorMsgs.length,
+        lastAssistantAskedQuestion: /\?\s*$/.test(prevAssistantText),
+        hasSleepDirectServe: Boolean(src.sleepComputeMatch?.canDirectServe && src.allowSleepDirectServe),
+        knowledgeGraphContext: String(src.knowledgeGraphContext || ''),
+        codingSessionActive: Boolean(src.codingSessionActive),
+      });
+      if (evpiGate.shouldAsk && typeof callbacks.onToolApproval === 'function') {
+        const approvalId = makeThreadUid('appr');
+        const evpiApproval = {
+          kind: 'preference_choice',
+          category: 'evpi_clarification',
+          question: evpiGate.question,
+          detail: evpiGate.detail,
+          options: evpiGate.choiceOptions.map(o => o.label),
+          choiceOptions: evpiGate.choiceOptions,
+          requiresInput: false,
+          pendingToolAction: {
+            approvalId,
+            callId: approvalId,
+            kind: 'preference_choice',
+            category: 'evpi_clarification',
+            preferenceKind: evpiGate.preferenceKind,
+            effectClasses: ['read_only'],
+            choiceQuestion: evpiGate.question,
+            choiceOptions: evpiGate.choiceOptions,
+            summary: evpiGate.detail,
+            requiresInput: false,
+            evpiScore: evpiGate.evpi,
+            ambiguityScore: evpiGate.ambiguityScore,
+            infoAsymmetry: evpiGate.infoAsymmetry,
+          },
+        };
+        callbacks.onToolEvent?.({
+          id: approvalId,
+          name: 'evpi_clarification_gate',
+          args: { evpi: evpiGate.evpi, ambiguityScore: evpiGate.ambiguityScore },
+          status: 'waiting_approval',
+          summary: evpiGate.question.slice(0, 140),
+          layerLabel: 'EVPI · 1-Tap Clarification',
+          durationMs: 1,
+          addedCiteKeys: [],
+        });
+        await callbacks.onToolApproval({
+          approval: evpiApproval,
+          loopState: {
+            evpiClarificationPause: true,
+            clarificationResolved: true,
+            model: lastMeta.model,
+            thinkingLevel: lastMeta.thinkingLevel,
+            requestedLevel,
+            requestedPrimaryModel,
+            fallbackModels: roleFallbackModels,
+            threadRole,
+            topicScope: toolCtx.topicScope || src.topicScope || '',
+            preferArtifact: Boolean(src.preferArtifact),
+            filterEnabled: src.filterEnabled !== false,
+            allowedConnectors: scopedTools.scope,
+            taintedReasons: turnTaintedReasons,
+            workspaceId: toolCtx.workspaceId,
+            domainPackId: activePack.id,
+            sandboxMode: toolCtx.sandboxMode,
+            sandboxAutoRun: toolCtx.sandboxAutoRun,
+            sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
+            preferredRuntime: toolCtx.preferredRuntime,
+            isAutonomous: toolCtx.isAutonomous,
+            isBackground: toolCtx.isBackground,
+            jobId: toolCtx.jobId,
+            runId: toolCtx.runId,
+            threadId: toolCtx.threadId,
+            systemInstruction,
+            loopContents: initialContents,
+            compactionSummary: latestCompactionSummary,
+            recapGraph: latestRecapGraph,
+            focusState: latestFocusState,
+            dtocState: latestDtocState,
+            contextIndex: latestContextIndex,
+            workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
+            pendingToolAction: evpiApproval.pendingToolAction,
+            pendingCall: null,
+            remainingCalls: [],
+            completedResponseParts: [],
+            citedSources: toolCtx.citedSources,
+            capabilityVars: toolCtx.capabilityVars,
+            ptcState: toolCtx.ptcState,
+            ifcState: toolCtx.ifcState,
+            progentPolicy: toolCtx.progentPolicy,
+            racState: toolCtx.racState,
+            round: startRound,
+            maxRounds,
+          },
+        });
+        return {
+          completed: true,
+          pausedForApproval: true,
+          pausedForTakeover: false,
+          approval: evpiApproval,
+          lastErr: null,
+          compactionSummary: latestCompactionSummary,
+          focusState: latestFocusState,
+          dtocState: latestDtocState,
+          contextIndex: latestContextIndex,
+          meta: lastMeta,
+        };
+      }
     }
 
     if (!toolsEnabled && !src.pendingCall) {

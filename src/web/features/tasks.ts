@@ -439,6 +439,11 @@ export async function refreshTasksFollowups(): Promise<void> {
 
 function isThreadAwaitingApproval(th: any): boolean {
   if (!th) return false;
+  const isInlineEvpi =
+    th.pendingApproval?.category === "evpi_clarification" ||
+    th.clarification?.category === "evpi_clarification" ||
+    th.clarification?.pendingToolAction?.category === "evpi_clarification";
+  if (isInlineEvpi) return false;
   if (th.pendingApproval) return true;
   if (th.clarification?.pendingToolAction) return true;
   const k = th.clarification?.kind;
@@ -476,6 +481,11 @@ function bindFeedApprovalList(container: HTMLElement | null): void {
     onOpenThread: tid => openThreadInProjectMode(tid),
     onOpenTakeover: sid => void appState.approvalHandlers?.onOpenTakeover?.(sid),
     onOpenAuthModal: () => void appState.approvalHandlers?.onOpenAuthModal?.(),
+    onResolveLocalPreference: async (desc, res) => {
+      if (appState.approvalHandlers?.onResolveLocalPreference) {
+        await appState.approvalHandlers.onResolveLocalPreference(desc, res);
+      }
+    },
     onResumeJob: (tid, jid) => void appState.approvalHandlers?.onResumeJob?.(tid, jid),
     onChatResumeStream: async (resp, desc) => {
       if (appState.approvalHandlers?.onChatResumeStream) {

@@ -1527,21 +1527,414 @@ export function runHistoricalReplayCheck(intention: any = {}, studyState: any = 
 export function evaluateClarificationNeed({
   ambiguityScore = 0,
   reversibility = 'reversible',
-  infoAsymmetry: _infoAsymmetry = 0,
+  infoAsymmetry,
+  expectedSteps = 1,
+  questionCost = 0.24,
 }: any = {}) {
-  const amb = Number(ambiguityScore) || 0;
-  const isCostly = reversibility === 'costly' || reversibility === 'irreversible';
-  if (amb > 0.5 && isCostly) {
+  const amb = Math.max(0, Math.min(1, Number(ambiguityScore) || 0));
+  const asym =
+    infoAsymmetry !== undefined && infoAsymmetry !== null && Number.isFinite(Number(infoAsymmetry))
+      ? Math.max(0, Math.min(1, Number(infoAsymmetry)))
+      : Math.max(0, Math.min(1, amb * 0.85));
+  const steps = Math.max(1, Math.min(12, Math.round(Number(expectedSteps) || 1)));
+  const rev = String(reversibility || 'reversible').toLowerCase();
+  const isIrreversible = rev === 'irreversible';
+  const isCostly = rev === 'costly' || isIrreversible;
+  const isMultiStep = rev === 'multi_step' || (!isCostly && steps >= 3);
+
+  const costWeight = isIrreversible
+    ? 1.0
+    : isCostly
+      ? 0.92
+      : isMultiStep
+        ? Math.min(0.88, 0.68 + Math.max(0, steps - 2) * 0.04)
+        : 0.25;
+  const evpi = Number((amb * (0.45 + 0.55 * asym) * costWeight).toFixed(4));
+  const qCost = Math.max(0.05, Math.min(0.8, Number(questionCost) || 0.24));
+
+  if (isCostly && amb > 0.5 && evpi >= qCost) {
     return {
       action: 'ask_kb_wait',
       reason: 'high_ambiguity_costly_action',
       score: amb,
+      evpi,
+      threshold: qCost,
+    };
+  }
+  if (isMultiStep && amb >= 0.55 && asym >= 0.5 && evpi >= qCost) {
+    return {
+      action: 'ask_kb_wait',
+      reason: 'high_evpi_multistep_run',
+      score: amb,
+      evpi,
+      threshold: qCost,
+    };
+  }
+  if (amb >= 0.82 && asym >= 0.75 && evpi >= 0.55) {
+    return {
+      action: 'ask_kb_wait',
+      reason: 'extreme_ambiguity_evpi',
+      score: amb,
+      evpi,
+      threshold: 0.55,
     };
   }
   return {
     action: 'act_autonomously',
     reason: 'reversible_or_low_ambiguity',
     score: amb,
+    evpi,
+    threshold: qCost,
+  };
+}
+
+export interface EvpiClarificationChoice {
+  id: string;
+  label: string;
+  description: string;
+  argsPatch: Record<string, any>;
+  isDefault?: boolean;
+}
+
+export function assessQueryClarificationEvpi({
+  queryText = '',
+  topicScope = '',
+  domainPack = null,
+  toolsEnabled = true,
+  threadRole = 'worker',
+  isAutonomous = false,
+  isBackground = false,
+  clarificationResolved = false,
+  priorTurnsCount = 0,
+  lastAssistantAskedQuestion = false,
+  hasSleepDirectServe = false,
+  knowledgeGraphContext = '',
+  codingSessionActive = false,
+}: any = {}): {
+  shouldAsk: boolean;
+  action: 'ask_kb_wait' | 'act_autonomously';
+  reason: string;
+  evpi: number;
+  ambiguityScore: number;
+  infoAsymmetry: number;
+  preferenceKind: string;
+  question: string;
+  detail: string;
+  choiceOptions: EvpiClarificationChoice[];
+} {
+  const emptyResult = (reason: string) => ({
+    shouldAsk: false,
+    action: 'act_autonomously' as const,
+    reason,
+    evpi: 0,
+    ambiguityScore: 0,
+    infoAsymmetry: 0,
+    preferenceKind: '',
+    question: '',
+    detail: '',
+    choiceOptions: [] as EvpiClarificationChoice[],
+  });
+
+  if (clarificationResolved || isAutonomous || isBackground || threadRole === 'side' || toolsEnabled === false || hasSleepDirectServe) {
+    return emptyResult('bypass_gate');
+  }
+
+  const cleanQuery = String(queryText || '').trim();
+  if (!cleanQuery) return emptyResult('empty_query');
+  if (lastAssistantAskedQuestion && Number(priorTurnsCount) > 0) {
+    return emptyResult('replying_to_assistant_question');
+  }
+  if (/^\/(?:btw|diff|dispatch|synthesize)\b/i.test(cleanQuery)) {
+    return emptyResult('explicit_slash_command');
+  }
+  if (/^(?:(?:hi|hello|hey|ok|okay|thanks|thank you|yes|no|sure|cool|done|got it)[\s,!.]*){1,3}$/i.test(cleanQuery)) {
+    return emptyResult('trivial_greeting_or_ack');
+  }
+
+  // Strip optional /code or /web prefix for intent inspection
+  const isCodeCmd = /^\/code\b/i.test(cleanQuery);
+  const bodyQuery = cleanQuery.replace(/^\/(?:code|web|test)\b\s*/i, '').trim() || cleanQuery;
+  const words = bodyQuery.split(/\s+/).filter(Boolean);
+  const wordCount = words.length;
+
+  // Explicit constraint / specificity signals (when present, the user already told us how to run)
+  const hasFileOrUrl = /(?:[a-z0-9_-]+\.[a-z]{1,6}\b|https?:\/\/|src\/|web\/|server\/|["'`][^"'`]{3,}["'`])/i.test(bodyQuery);
+  const hasNumericScope = /\b\d+\s*(?:questions?|mcqs?|drills?|examples?|steps?|days?|hours?|items?|minutes?|sets?|%)\b/i.test(bodyQuery);
+  const hasExplicitModeOrFormat =
+    /\b(?:prelims|mains|step-by-step|step by step|table|matrix|json|markdown|cheat\s*sheet|flashcards?|formula\s*sheet|diagnos(?:e|is)|audit|hotfix|root\s*cause|unit\s*test|only|vs\.?|versus)\b/i.test(
+      bodyQuery
+    );
+  const hasSpecificActionTarget =
+    /\b(?:explain|solve|calculate|compute|prove|derive|translate|convert|list)\s+(?:the|how|why|what)\b/i.test(bodyQuery) &&
+    wordCount >= 7;
+
+  let specificityReduction = 0;
+  if (hasFileOrUrl) specificityReduction += 0.35;
+  if (hasNumericScope) specificityReduction += 0.25;
+  if (hasExplicitModeOrFormat) specificityReduction += 0.35;
+  if (hasSpecificActionTarget) specificityReduction += 0.2;
+  if (String(topicScope || '').trim()) specificityReduction += 0.14;
+  if (wordCount >= 14) specificityReduction += 0.28;
+  else if (wordCount >= 10) specificityReduction += 0.16;
+
+  // Underspecification signals
+  const broadIntentRe =
+    /\b(?:help|practice|drill|study|review|prepare|improve|summarize|compare|analyze|analyse|plan|fix|debug|refactor|build|create|check|notes|mock|mocks|weak|topics?)\b/i;
+  const hasBroadIntent = broadIntentRe.test(bodyQuery);
+  const isCodingIntent =
+    isCodeCmd ||
+    Boolean(codingSessionActive && /\b(?:bug|fix|refactor|test|code|patch|module|endpoint|ui|error|build|lint)\b/i.test(bodyQuery)) ||
+    /\b(?:fix\s+(?:the|this)?\s*bug|refactor|code\s+review|debug\s+(?:this|the)?\s*(?:app|issue|error))\b/i.test(bodyQuery);
+  const isWorkspaceWriteIntent =
+    /\b(?:draft\s+(?:an?\s+)?email|send\s+(?:an?\s+)?email|schedule\s+(?:a\s+)?(?:meeting|study|session|mock|revision|review)|calendar\s+event|save\s+(?:to\s+)?drive)\b/i.test(
+      bodyQuery
+    );
+  const isComparisonOrReviewIntent =
+    /\b(?:compare|summarize|summary|review|analyze|analyse|weak\s*(?:area|topic)|mistake|mock|progress|study\s*plan)\b/i.test(bodyQuery);
+
+  let ambiguityScore = 0.22;
+  let infoAsymmetry = 0.25;
+
+  if (wordCount <= 3) {
+    ambiguityScore = 0.78;
+    infoAsymmetry = 0.76;
+  } else if (wordCount <= 6 && (hasBroadIntent || isCodingIntent || isComparisonOrReviewIntent || isWorkspaceWriteIntent)) {
+    ambiguityScore = 0.72;
+    infoAsymmetry = 0.72;
+  } else if (wordCount <= 9 && (hasBroadIntent || isCodingIntent || isComparisonOrReviewIntent || isWorkspaceWriteIntent)) {
+    ambiguityScore = 0.62;
+    infoAsymmetry = 0.65;
+  }
+
+  // Knowing-but-Not-Showing (arXiv:2605.25284): injected RAG/KG context spans multiple paths -> don't silently guess
+  const kgText = String(knowledgeGraphContext || '').trim();
+  if (kgText && !String(topicScope || '').trim() && wordCount <= 9 && !hasExplicitModeOrFormat && !hasFileOrUrl && !hasNumericScope) {
+    const kgLines = kgText
+      .split('\n')
+      .map(l => l.trim())
+      .filter(l => l.startsWith('-') || l.startsWith('*') || /^\[S\d+\]/.test(l));
+    if (kgLines.length >= 2) {
+      ambiguityScore = Math.min(0.92, Math.max(ambiguityScore + 0.14, 0.62));
+      infoAsymmetry = Math.min(0.92, Math.max(infoAsymmetry + 0.16, 0.66));
+    }
+  }
+
+  ambiguityScore = Math.max(0, Math.min(1, Number((ambiguityScore - specificityReduction).toFixed(3))));
+  infoAsymmetry = Math.max(0, Math.min(1, Number((infoAsymmetry - specificityReduction * 0.7).toFixed(3))));
+
+  const reversibility = isCodingIntent || isWorkspaceWriteIntent ? 'costly' : 'multi_step';
+  const evalOut = evaluateClarificationNeed({
+    ambiguityScore,
+    reversibility,
+    infoAsymmetry,
+    expectedSteps: isCodingIntent ? 5 : 4,
+  });
+
+  if (evalOut.action !== 'ask_kb_wait') {
+    return {
+      shouldAsk: false,
+      action: 'act_autonomously',
+      reason: evalOut.reason,
+      evpi: evalOut.evpi,
+      ambiguityScore,
+      infoAsymmetry,
+      preferenceKind: '',
+      question: '',
+      detail: '',
+      choiceOptions: [],
+    };
+  }
+
+  const packId = String(domainPack?.id || '').toLowerCase();
+  const shortTopic = bodyQuery.slice(0, 48);
+  let preferenceKind = 'evpi_study_scope';
+  let question = `Before searching your KB on "${shortTopic}", which focus fits best?`;
+  let detail = 'Quick 1-tap check before multi-step KB search — pick the depth & format you want.';
+  let choiceOptions: EvpiClarificationChoice[] = [];
+
+  if (isCodingIntent || packId.includes('coding')) {
+    preferenceKind = 'evpi_coding_scope';
+    question = `Before running worktree tools on "${shortTopic}", how should I approach this?`;
+    detail = 'Pick scope first so the coding agent avoids unnecessary multi-file edits.';
+    choiceOptions = [
+      {
+        id: 'evpi_code_diagnose',
+        label: 'Diagnose Root Cause Only',
+        description: 'Inspect files & diagnostics without modifying code yet',
+        isDefault: true,
+        argsPatch: {
+          depth: 'diagnose',
+          preferArtifact: false,
+          promptDirective: 'Inspect the relevant files and diagnostics first, explain the root cause with exact line citations, and do NOT modify files yet.',
+        },
+      },
+      {
+        id: 'evpi_code_minimal_fix',
+        label: 'Targeted Minimal Patch',
+        description: 'Apply the smallest safe fix + run verification checks',
+        argsPatch: {
+          depth: 'patch',
+          preferArtifact: false,
+          promptDirective: 'Locate the root cause, apply the smallest surgical fix, and run diagnostics/tests to verify.',
+        },
+      },
+      {
+        id: 'evpi_code_audit_tests',
+        label: 'Full Audit + Tests',
+        description: 'Trace edge cases, fix, and add or update unit tests',
+        argsPatch: {
+          depth: 'deep',
+          preferArtifact: false,
+          promptDirective: 'Audit edge cases across callers, apply the fix, add/update tests, and verify lint + test checks.',
+        },
+      },
+    ];
+  } else if (isWorkspaceWriteIntent) {
+    preferenceKind = 'evpi_workspace_scope';
+    question = `Before drafting or scheduling "${shortTopic}", which mode do you prefer?`;
+    detail = 'Clarify output style before calling Workspace tools.';
+    choiceOptions = [
+      {
+        id: 'evpi_ws_draft',
+        label: 'Prepare Editable Draft',
+        description: 'Draft cleanly here first before any Workspace write',
+        isDefault: true,
+        argsPatch: {
+          depth: 'concise',
+          preferArtifact: false,
+          promptDirective: 'Prepare a crisp editable draft first and pause for confirmation before writing to Workspace.',
+        },
+      },
+      {
+        id: 'evpi_ws_context',
+        label: 'Check Calendar/Inbox First',
+        description: 'Read recent Workspace context to ground details before acting',
+        argsPatch: {
+          depth: 'grounded',
+          preferArtifact: false,
+          promptDirective: 'Read relevant Workspace Calendar/Gmail/Tasks context first, then propose exact fields.',
+        },
+      },
+    ];
+  } else if (isComparisonOrReviewIntent || packId.includes('research')) {
+    preferenceKind = 'evpi_review_format';
+    question = `How should I structure "${shortTopic}"?`;
+    detail = 'Pick output shape so KB retrieval targets the right evidence.';
+    choiceOptions = [
+      {
+        id: 'evpi_rev_brief',
+        label: 'Concise Action Brief',
+        description: 'Top weak spots + 3 immediate next steps in under 1 min',
+        isDefault: true,
+        argsPatch: {
+          depth: 'concise',
+          preferArtifact: false,
+          promptDirective: 'Give a crisp executive brief of top findings and 3 concrete next actions grounded in [S#] citations.',
+        },
+      },
+      {
+        id: 'evpi_rev_matrix',
+        label: 'Comparison Table Artifact',
+        description: 'Structured side-by-side markdown/HTML table for quick review',
+        argsPatch: {
+          depth: 'structured',
+          preferArtifact: true,
+          promptDirective: 'Retrieve KB & mistake radar evidence and produce a structured comparison table inside <kb-artifact>.',
+        },
+      },
+      {
+        id: 'evpi_rev_deep',
+        label: 'Full Diagnostic + Drills',
+        description: 'Trace recurring mistake patterns and generate 3 targeted drills',
+        argsPatch: {
+          depth: 'deep',
+          preferArtifact: true,
+          promptDirective: 'Analyze recurring mistake history and mastery gaps in depth, then generate 3 targeted practice drills.',
+        },
+      },
+    ];
+  } else {
+    // Default study / KB pack choices (Prelims/Concise vs Drills vs Mains/Deep)
+    const isBankingOrExam = !packId || packId.includes('sbi') || packId.includes('exam') || packId.includes('study');
+    choiceOptions = [
+      {
+        id: 'evpi_study_concept',
+        label: isBankingOrExam ? 'Concept + Prelims Traps' : 'Concise Concept Brief',
+        description: 'Core rules, shortcuts & top exam traps grounded in KB',
+        isDefault: true,
+        argsPatch: {
+          depth: 'concise',
+          preferArtifact: false,
+          promptDirective: 'Focus on crisp core concepts, formulas/shortcuts, and common traps from the KB with [S#] citations.',
+        },
+      },
+      {
+        id: 'evpi_study_drills',
+        label: '3 Timed Practice Drills',
+        description: 'Hands-on questions with step-by-step solutions',
+        argsPatch: {
+          depth: 'drill',
+          preferArtifact: true,
+          promptDirective: 'Generate 3 targeted practice drills with difficulty progression and step-by-step solutions grounded in the KB.',
+        },
+      },
+      {
+        id: 'evpi_study_deep',
+        label: isBankingOrExam ? 'Mains-Level Deep Dive' : 'Full Mastery Synthesis',
+        description: 'Multi-source KB synthesis + weak-area check',
+        argsPatch: {
+          depth: 'deep',
+          preferArtifact: true,
+          promptDirective: 'Run a thorough multi-source KB + weak-radar synthesis at Mains/advanced depth with edge-case examples.',
+        },
+      },
+    ];
+  }
+
+  return {
+    shouldAsk: true,
+    action: 'ask_kb_wait',
+    reason: evalOut.reason,
+    evpi: evalOut.evpi,
+    ambiguityScore,
+    infoAsymmetry,
+    preferenceKind,
+    question,
+    detail,
+    choiceOptions,
+  };
+}
+
+export function applyEvpiChoiceToTurnParams({
+  choice = null,
+  choiceId = '',
+  pendingAction = null,
+  promptText = '',
+  topicScope = '',
+  preferArtifact = false,
+}: any = {}) {
+  const options: EvpiClarificationChoice[] = Array.isArray(pendingAction?.choiceOptions)
+    ? pendingAction.choiceOptions
+    : [];
+  const cleanId = String(choiceId || choice?.id || '').trim();
+  const resolvedChoice =
+    choice && typeof choice === 'object'
+      ? choice
+      : options.find(o => o.id === cleanId || o.label === cleanId) || options[0] || null;
+  const patch = resolvedChoice?.argsPatch && typeof resolvedChoice.argsPatch === 'object' ? resolvedChoice.argsPatch : {};
+  const label = String(resolvedChoice?.label || cleanId || 'Selected preference').trim();
+  const directive = String(patch.promptDirective || resolvedChoice?.description || '').trim();
+  const basePrompt = String(promptText || '').trim();
+  const note = directive ? `[Clarification Choice: ${label} — ${directive}]` : `[Clarification Choice: ${label}]`;
+  const augmentedPrompt = basePrompt ? `${basePrompt}\n\n${note}` : note;
+
+  return {
+    applied: Boolean(resolvedChoice),
+    selectedOption: resolvedChoice,
+    augmentedPrompt,
+    topicScope: typeof patch.topicScope === 'string' && patch.topicScope ? patch.topicScope : String(topicScope || ''),
+    preferArtifact: typeof patch.preferArtifact === 'boolean' ? patch.preferArtifact : Boolean(preferArtifact),
+    depth: String(patch.depth || ''),
   };
 }
 

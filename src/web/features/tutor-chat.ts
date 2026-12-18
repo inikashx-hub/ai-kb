@@ -16,6 +16,7 @@ import {
   parseArtifactsFromResponse,
   parseSlashCommand,
 } from "../../lib/project-core.mjs";
+import { applyEvpiChoiceToTurnParams, assessQueryClarificationEvpi } from "../../lib/proactivity-core.mjs";
 import { getOrderedBrowserKeyEntries, loadBrowserKeyPool } from "./keys.js";
 import { handleApprovalResolvedEvent, switchMode } from "./navigation.js";
 import {
@@ -240,6 +241,15 @@ export function applyToolApprovalToThread(
     ...(pta?.checkpointKind || incoming?.checkpointKind
       ? { checkpointKind: String(pta?.checkpointKind || incoming?.checkpointKind) }
       : {}),
+    ...(pta?.category || incoming?.category
+      ? { category: String(pta?.category || incoming?.category) }
+      : {}),
+    ...(pta?.localEvpiClarification || incoming?.localEvpiClarification
+      ? { localEvpiClarification: true }
+      : {}),
+    ...(pta?.preferenceKind || incoming?.preferenceKind
+      ? { preferenceKind: String(pta?.preferenceKind || incoming?.preferenceKind) }
+      : {}),
     ...(pta?.requestedSchema || incoming?.requestedSchema
       ? { requestedSchema: pta?.requestedSchema || incoming?.requestedSchema }
       : {}),
@@ -448,6 +458,8 @@ export async function executeThreadTurn(
   opts: {
     prompt?: string;
     userText?: string;
+    displayUserText?: string;
+    clarificationResolved?: boolean;
     mode?: string;
     topicScope?: string;
     topicScopeOverride?: string;
@@ -460,20 +472,93 @@ export async function executeThreadTurn(
   } = {}
 ): Promise<void> {
   const { threads } = getTutorThreadsState();
-  const thread = threads.find((t: any) => t.id === threadId) || threads[0];
+  let thread = threads.find((t: any) => t.id === threadId) || threads[0];
   if (!thread) return;
   const userText = String(opts.userText || opts.prompt || "").trim();
   if (!userText) return;
   if (opts.titleOverride) thread.title = String(opts.titleOverride);
 
+  const pack = getActiveDomainPack();
+  const role = opts.role || thread.role || (thread.role === "coordinator" || thread.isCoordinator ? "coordinator" : "worker");
+  const topicScope = String(
+    opts.topicScopeOverride ??
+      opts.topicScope ??
+      thread.topicScope ??
+      (domEl("tutorTopicScope") as HTMLSelectElement | null)?.value ??
+      ""
+  );
+  const preferArtifact = Boolean(
+    opts.preferArtifactOverride ?? opts.preferArtifact ?? (domEl("tutorArtifactModeCheck") as HTMLInputElement | null)?.checked
+  );
+  const enableTools = Boolean(
+    opts.enableToolsOverride ?? ((domEl("tutorToolsCheck") as HTMLInputElement | null)?.checked !== false)
+  );
+
   const priorNodes = getActiveThreadNodes(thread);
+  const lastModelNode = [...priorNodes].reverse().find((n: any) => n.role !== "user");
+  const lastModelText = String(lastModelNode?.text || "").trim();
+  const lastAssistantAskedQuestion = /\?\s*$/.test(lastModelText) || Boolean(thread.clarification);
+
+  if (!opts.clarificationResolved && !opts.backgroundOverride && enableTools && role !== "side") {
+    const evpiGate = assessQueryClarificationEvpi({
+      queryText: userText,
+      topicScope,
+      domainPack: pack,
+      toolsEnabled: enableTools,
+      threadRole: role,
+      clarificationResolved: false,
+      priorTurnsCount: priorNodes.length,
+      lastAssistantAskedQuestion,
+      codingSessionActive: Boolean(appState.codingActiveSessionId),
+    });
+    if (evpiGate.shouldAsk && Array.isArray(evpiGate.choiceOptions) && evpiGate.choiceOptions.length >= 2) {
+      const evpiApprovalId = makeThreadUid("evpi_local");
+      const evpiPair = appendTurnPairToThread(thread, {
+        userText: opts.displayUserText || userText,
+        modelText: "Quick check before running multi-step KB search — pick a focus above in 1 tap.",
+        isStreaming: false,
+      });
+      thread = evpiPair.thread || thread;
+      const evpiModelNode = evpiPair.modelNode || evpiPair;
+      evpiModelNode.toolEvents = [
+        {
+          id: evpiApprovalId,
+          name: "evpi_clarification_gate",
+          label: "EVPI · 1-Tap Clarification",
+          status: "waiting_approval",
+          detail: `EVPI ${Math.round((evpiGate.evpi || 0) * 100)}% (${evpiGate.preferenceKind})`,
+        },
+      ];
+      applyToolApprovalToThread(thread, evpiModelNode.id, {
+        approvalId: evpiApprovalId,
+        kind: "preference_choice",
+        category: "evpi_clarification",
+        preferenceKind: evpiGate.preferenceKind,
+        localEvpiClarification: true,
+        question: evpiGate.question,
+        detail: evpiGate.detail,
+        choiceOptions: evpiGate.choiceOptions,
+        originalPrompt: userText,
+        topicScope,
+        preferArtifact,
+      });
+      evpiModelNode.isStreaming = false;
+      thread.isStreaming = false;
+      thread.updatedAt = new Date().toISOString();
+      replaceThreadInCache(thread);
+      renderTutorAll();
+      return;
+    }
+  }
+
   const conversationMessages = buildConversationMessagesFromNodes(priorNodes, userText);
 
   const pair = appendTurnPairToThread(thread, {
-    userText,
+    userText: opts.displayUserText || userText,
     modelText: "",
     isStreaming: true,
   });
+  thread = pair.thread || thread;
   const modelNode = pair.modelNode || pair;
   thread.isStreaming = true;
   replaceThreadInCache(thread);
@@ -490,8 +575,6 @@ export async function executeThreadTurn(
   scheduleBoundaryProactiveCheck({ focusOverrides: { chatStreaming: true } });
 
   try {
-    const pack = getActiveDomainPack();
-    const role = opts.role || thread.role || (thread.role === "coordinator" || thread.isCoordinator ? "coordinator" : "worker");
     const routing = loadRoleRouting();
     const routeCfg = routing?.[role] || routing?.coordinator || {};
     const body = {
@@ -499,13 +582,10 @@ export async function executeThreadTurn(
       threadTitle: thread.title,
       role,
       mode: opts.mode || "append",
-      topicScope: opts.topicScopeOverride ?? opts.topicScope ?? thread.topicScope ?? "",
-      preferArtifact: Boolean(
-        opts.preferArtifactOverride ?? opts.preferArtifact ?? (domEl("tutorArtifactModeCheck") as HTMLInputElement | null)?.checked
-      ),
-      enableTools: Boolean(
-        opts.enableToolsOverride ?? ((domEl("tutorToolsCheck") as HTMLInputElement | null)?.checked !== false)
-      ),
+      topicScope,
+      preferArtifact,
+      enableTools,
+      clarificationResolved: Boolean(opts.clarificationResolved),
       background: Boolean(opts.backgroundOverride),
       instructions: loadProjectInstructions(),
       projectMemory: loadProjectMemory(),
@@ -585,7 +665,79 @@ export function initTutorBindings(): void {
         th.status = "idle";
         replaceThreadInCache(th);
       }
-      await executeThreadTurn(tid, { prompt: answer });
+      await executeThreadTurn(tid, { prompt: answer, clarificationResolved: true });
+    },
+    onResolveLocalPreference: async (
+      desc: NormalizedApprovalDescriptor,
+      res: { approved: boolean; selectedChoiceId?: string; choice?: any }
+    ) => {
+      const th = loadProjectThreads().find((t: any) => t.id === desc.threadId);
+      if (!th) return;
+      const pta: any = th.pendingApproval || th.clarification?.pendingToolAction || null;
+      const originalPrompt = String(pta?.originalPrompt || "").trim();
+      const origTopicScope = String(pta?.topicScope || th.topicScope || "");
+      const origPreferArtifact = Boolean(pta?.preferArtifact);
+      const placeholderModelId = String(th.clarification?.modelNodeId || "");
+
+      th.pendingApproval = null;
+      th.clarification = null;
+      th.status = "idle";
+
+      if (!res.approved) {
+        const mNode =
+          (Array.isArray(th.nodes) ? th.nodes.find((n: any) => n.id === placeholderModelId) : null) ||
+          th.nodes?.[th.nodes.length - 1];
+        if (mNode) {
+          mNode.text = "Clarification dismissed — add a bit more detail or pick a specific focus anytime.";
+          if (Array.isArray(mNode.toolEvents)) {
+            mNode.toolEvents = mNode.toolEvents.map((te: any) =>
+              te?.name === "evpi_clarification_gate" ? { ...te, status: "done" } : te
+            );
+          }
+        }
+        replaceThreadInCache(th);
+        renderTutorAll();
+        return;
+      }
+
+      const applied = applyEvpiChoiceToTurnParams({
+        choice: res.choice,
+        choiceId: res.selectedChoiceId,
+        pendingAction: { choiceOptions: desc.choiceOptions },
+        promptText: originalPrompt,
+        topicScope: origTopicScope,
+        preferArtifact: origPreferArtifact,
+      });
+
+      if (placeholderModelId && Array.isArray(th.nodes)) {
+        const mNode = th.nodes.find((n: any) => n.id === placeholderModelId);
+        const uId = mNode?.parentId ? String(mNode.parentId) : "";
+        const uNode = uId ? th.nodes.find((n: any) => n.id === uId) : null;
+        const prevId = uNode?.parentId ? String(uNode.parentId) : "";
+        th.nodes = th.nodes.filter((n: any) => n.id !== placeholderModelId && (!uId || n.id !== uId));
+        if (prevId) {
+          const prevNode = th.nodes.find((n: any) => n.id === prevId);
+          if (prevNode && (!prevNode.activeChildId || prevNode.activeChildId === uId)) {
+            prevNode.activeChildId = "";
+          }
+        } else if (uId && th.activeRootId === uId) {
+          th.activeRootId = "";
+        }
+        delete th.ropeRootHash;
+        delete th.ropeParentRootHash;
+        delete th.ropeNodes;
+        delete th.hashropeStats;
+      }
+
+      replaceThreadInCache(th);
+      const choiceLabel = String(applied.selectedOption?.label || res.selectedChoiceId || "Selected").trim();
+      await executeThreadTurn(th.id, {
+        prompt: applied.augmentedPrompt,
+        displayUserText: originalPrompt ? `${originalPrompt} · [${choiceLabel}]` : choiceLabel,
+        clarificationResolved: true,
+        topicScopeOverride: applied.topicScope,
+        preferArtifactOverride: applied.preferArtifact,
+      });
     },
     onResumeJob: async (tid: string, jobId: string) => {
       if (!jobId) return;

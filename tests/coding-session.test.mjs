@@ -325,3 +325,78 @@ test('createCodingSessionManager supports write/read/edit/patch/glob/grep, ts di
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('createCodingSessionManager supports Step 3 Morae patch dryRun/skipDeletes, previous rollback, and localCommitOnly', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-coding-morae-'));
+  const baseDir = path.join(tmpRoot, 'workspaces');
+  const dataDir = path.join(tmpRoot, 'data');
+
+  const manager = createCodingSessionManager({ defaultBaseDir: baseDir, dataDir });
+  try {
+    const started = await manager.startSession({ workspaceId: 'ws_morae', title: 'Morae forks' });
+    assert.equal(started.ok, true);
+    const { session } = started;
+
+    manager.writeFile({ workspaceId: 'ws_morae', sessionId: session.sessionId, path: 'alpha.txt', content: 'v1\n' });
+    manager.writeFile({ workspaceId: 'ws_morae', sessionId: session.sessionId, path: 'keep.txt', content: 'stay\n' });
+    manager.writeFile({ workspaceId: 'ws_morae', sessionId: session.sessionId, path: 'alpha.txt', content: 'v2\n' });
+
+    const patchWithDelete = [
+      '*** Begin Patch',
+      '*** Update File: alpha.txt',
+      '@@',
+      '-v2',
+      '+v3',
+      '*** Delete File: keep.txt',
+      '*** End Patch',
+    ].join('\n');
+
+    // Dry-run validates without mutating disk
+    const dryRes = manager.applyPatch({
+      workspaceId: 'ws_morae',
+      sessionId: session.sessionId,
+      patch: patchWithDelete,
+      dryRun: true,
+    });
+    assert.equal(dryRes.ok, true);
+    assert.equal(dryRes.dryRunOnly, true);
+    assert.equal(fs.readFileSync(path.join(session.worktreeDir, 'alpha.txt'), 'utf8'), 'v2\n');
+    assert.equal(fs.existsSync(path.join(session.worktreeDir, 'keep.txt')), true);
+
+    // skipDeletes applies updates while preserving deleted target
+    const skipDelRes = manager.applyPatch({
+      workspaceId: 'ws_morae',
+      sessionId: session.sessionId,
+      patch: patchWithDelete,
+      skipDeletes: true,
+    });
+    assert.equal(skipDelRes.ok, true);
+    assert.deepEqual(skipDelRes.skippedDeletes, ['keep.txt']);
+    assert.equal(fs.readFileSync(path.join(session.worktreeDir, 'alpha.txt'), 'utf8'), 'v3\n');
+    assert.equal(fs.existsSync(path.join(session.worktreeDir, 'keep.txt')), true);
+
+    // Rollback 'previous' steps back 1 revision (v3 -> v2) instead of full base reset
+    const prevRb = manager.rollbackSessionFile({
+      workspaceId: 'ws_morae',
+      sessionId: session.sessionId,
+      path: 'alpha.txt',
+      version: 'previous',
+    });
+    assert.equal(prevRb.ok, true);
+    assert.equal(fs.readFileSync(path.join(session.worktreeDir, 'alpha.txt'), 'utf8'), 'v2\n');
+
+    // Local commit only succeeds without requiring remote GitHub token/push
+    const localCommitRes = await manager.createPullRequestFromSession({
+      workspaceId: 'ws_morae',
+      sessionId: session.sessionId,
+      title: 'chore: save local commit only',
+      localCommitOnly: true,
+    });
+    assert.equal(localCommitRes.ok, true);
+    assert.equal(localCommitRes.localCommitOnly, true);
+    assert.equal(localCommitRes.commitCreated, true);
+  } finally {
+    manager.dispose();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

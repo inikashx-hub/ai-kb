@@ -191,10 +191,15 @@ export function ensureThreadSchema(rawThread: any, opts: any = {}): any {
     return {
       approvalId: String(pta.approvalId || '').slice(0, 80),
       callId: String(pta.callId || '').slice(0, 80),
-      ...(cat === 'browser' || cat === 'workspace' || cat === 'mcp' || cat === 'sandbox' || cat === 'credential_injection' || cat === 'browser_http_fallback' || cat === 'mcp_reverse_checkpoint'
+      ...(cat === 'browser' || cat === 'workspace' || cat === 'mcp' || cat === 'sandbox' || cat === 'credential_injection' || cat === 'browser_http_fallback' || cat === 'mcp_reverse_checkpoint' || cat === 'evpi_clarification' || cat === 'coding_pr' || cat === 'coding_worktree' || cat === 'preference_choice'
         ? { category: cat }
         : {}),
       ...(pta.kind ? { kind: String(pta.kind).slice(0, 48) } : {}),
+      ...(pta.localEvpiClarification ? { localEvpiClarification: true } : {}),
+      ...(pta.preferenceKind ? { preferenceKind: String(pta.preferenceKind).slice(0, 64) } : {}),
+      ...(pta.originalPrompt ? { originalPrompt: String(pta.originalPrompt).slice(0, 2000) } : {}),
+      ...(pta.topicScope ? { topicScope: String(pta.topicScope).slice(0, 120) } : {}),
+      ...(typeof pta.preferArtifact === 'boolean' ? { preferArtifact: pta.preferArtifact } : {}),
       ...(pta.checkpointKind ? { checkpointKind: String(pta.checkpointKind).slice(0, 48) } : {}),
       ...(pta.origin ? { origin: String(pta.origin).slice(0, 200) } : {}),
       ...(typeof pta.originAttested === 'boolean' ? { originAttested: pta.originAttested } : {}),
@@ -209,6 +214,7 @@ export function ensureThreadSchema(rawThread: any, opts: any = {}): any {
       ...(pta.title ? { title: String(pta.title).slice(0, 160) } : {}),
       ...(pta.detail ? { detail: String(pta.detail).slice(0, 400) } : {}),
       ...(pta.question ? { question: String(pta.question).slice(0, 240) } : {}),
+      ...(pta.choiceQuestion ? { choiceQuestion: String(pta.choiceQuestion).slice(0, 240) } : {}),
       ...(pta.isClientSandbox ? { isClientSandbox: true } : {}),
       ...(pta.language ? { language: String(pta.language).slice(0, 24) } : {}),
       ...(browserSessionId ? { browserSessionId } : {}),
@@ -326,6 +332,12 @@ export function ensureThreadSchema(rawThread: any, opts: any = {}): any {
           ...(typeof rawClar.driftDetected === 'boolean' ? { driftDetected: rawClar.driftDetected } : {}),
           ...(typeof rawClar.requiresInput === 'boolean' ? { requiresInput: rawClar.requiresInput } : {}),
           ...(rawClar.approvalCategory ? { approvalCategory: String(rawClar.approvalCategory).slice(0, 40) } : {}),
+          ...(rawClar.category ? { category: String(rawClar.category).slice(0, 48) } : {}),
+          ...(rawClar.localEvpiClarification ? { localEvpiClarification: true } : {}),
+          ...(rawClar.preferenceKind ? { preferenceKind: String(rawClar.preferenceKind).slice(0, 64) } : {}),
+          ...(rawClar.originalPrompt ? { originalPrompt: String(rawClar.originalPrompt).slice(0, 2000) } : {}),
+          ...(rawClar.topicScope ? { topicScope: String(rawClar.topicScope).slice(0, 120) } : {}),
+          ...(typeof rawClar.preferArtifact === 'boolean' ? { preferArtifact: rawClar.preferArtifact } : {}),
           ...(rawClar.jobId ? { jobId: String(rawClar.jobId).slice(0, 64) } : {}),
           ...(rawClar.sessionId ? { sessionId: String(rawClar.sessionId).slice(0, 120) } : {}),
           ...(rawClar.runId ? { runId: String(rawClar.runId).slice(0, 80) } : {}),

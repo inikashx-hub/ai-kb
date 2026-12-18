@@ -6,6 +6,8 @@ import {
   TIER1_TRIAGE_MODEL,
   TIER1_TRIAGE_THINKING_LEVEL,
   ZERO_LLM_WAKE_GATE_TIER,
+  applyEvpiChoiceToTurnParams,
+  assessQueryClarificationEvpi,
   buildTier1EventTriagePayload,
   buildZeroLlmGateVerdict,
   createDecisionHash,
@@ -464,3 +466,117 @@ test('Zero-LLM Wake Gating encodes (actor, verb, object, timestamp) atoms and ga
   assert.equal(burstGate.wakeLlm, false);
   assert.equal(burstGate.gateReason, 'cooldown_burst_suppressed');
 });
+
+test('EVPI ambiguity gating (Step 2) asks 1-tap clarification for underspecified queries and bypasses specific or resolved turns', () => {
+  // 1. evaluateClarificationNeed EVPI monotonic behavior
+  const lowEvpi = evaluateClarificationNeed({ ambiguityScore: 0.25, reversibility: 'reversible', infoAsymmetry: 0.4 });
+  assert.equal(lowEvpi.action, 'act_autonomously');
+  assert.ok(lowEvpi.evpi < 0.35);
+
+  const multiStepEvpi = evaluateClarificationNeed({ ambiguityScore: 0.72, reversibility: 'multi_step', infoAsymmetry: 0.74, expectedSteps: 4 });
+  assert.equal(multiStepEvpi.action, 'ask_kb_wait');
+  assert.ok(multiStepEvpi.evpi >= 0.45 && multiStepEvpi.evpi >= multiStepEvpi.threshold);
+
+  const costlyEvpi = evaluateClarificationNeed({ ambiguityScore: 0.65, reversibility: 'costly', infoAsymmetry: 0.7 });
+  assert.equal(costlyEvpi.action, 'ask_kb_wait');
+
+  // 2. Underspecified study query -> evpi_study_scope with 3 options
+  const studyGate = assessQueryClarificationEvpi({
+    queryText: 'help with ratio',
+    domainPack: { id: 'sbi-po-2027' },
+    toolsEnabled: true,
+    threadRole: 'coordinator',
+  });
+  assert.equal(studyGate.shouldAsk, true);
+  assert.equal(studyGate.action, 'ask_kb_wait');
+  assert.equal(studyGate.preferenceKind, 'evpi_study_scope');
+  assert.equal(studyGate.choiceOptions.length, 3);
+
+  // 3. Underspecified coding query -> evpi_coding_scope
+  const codingGate = assessQueryClarificationEvpi({
+    queryText: 'fix auth bug',
+    toolsEnabled: true,
+    codingSessionActive: true,
+  });
+  assert.equal(codingGate.shouldAsk, true);
+  assert.equal(codingGate.preferenceKind, 'evpi_coding_scope');
+  assert.equal(codingGate.choiceOptions.length, 3);
+
+  // 4. Underspecified workspace query -> evpi_workspace_scope
+  const wsGate = assessQueryClarificationEvpi({
+    queryText: 'schedule mock revision',
+    toolsEnabled: true,
+  });
+  assert.equal(wsGate.shouldAsk, true);
+  assert.equal(wsGate.preferenceKind, 'evpi_workspace_scope');
+  assert.ok(wsGate.choiceOptions.length >= 2);
+
+  // 5. Underspecified comparison/review query -> evpi_review_format
+  const reviewGate = assessQueryClarificationEvpi({
+    queryText: 'review my weak topics',
+    toolsEnabled: true,
+  });
+  assert.equal(reviewGate.shouldAsk, true);
+  assert.equal(reviewGate.preferenceKind, 'evpi_review_format');
+  assert.equal(reviewGate.choiceOptions.length, 3);
+
+  // 6. Multi-branch RAG / KG context lifts ambiguity for un-scoped medium queries
+  const kgWithout = assessQueryClarificationEvpi({
+    queryText: 'ratio traps overview pls',
+    toolsEnabled: true,
+    knowledgeGraphContext: '',
+  });
+  const kgWith = assessQueryClarificationEvpi({
+    queryText: 'ratio traps overview pls',
+    toolsEnabled: true,
+    knowledgeGraphContext: '[S1] Prelims Ratio Speed Sheet\n[S2] Mains Caselet DI Ratio Traps\n[S3] Mistake Radar',
+  });
+  assert.ok(kgWith.evpi >= kgWithout.evpi);
+  assert.equal(kgWith.shouldAsk, true);
+
+  // 7. Specific query bypasses cleanly (act_autonomously)
+  const specificGate = assessQueryClarificationEvpi({
+    queryText: 'Explain SBI PO Mains DI ratio traps with 2 solved examples and a formula table',
+    toolsEnabled: true,
+  });
+  assert.equal(specificGate.shouldAsk, false);
+  assert.equal(specificGate.action, 'act_autonomously');
+
+  const fileSpecificGate = assessQueryClarificationEvpi({
+    queryText: 'inspect src/server/services/chat-loop.ts lines 100-150',
+    toolsEnabled: true,
+  });
+  assert.equal(fileSpecificGate.shouldAsk, false);
+
+  // 8. Bypass flags: slash commands, resolved, sleep-serve, autonomous, side-thread, tools off, follow-up reply, ack
+  for (const bypassArgs of [
+    { queryText: '/btw check later', toolsEnabled: true },
+    { queryText: '/diff', toolsEnabled: true },
+    { queryText: 'help with ratio', toolsEnabled: true, clarificationResolved: true },
+    { queryText: 'help with ratio', toolsEnabled: true, hasSleepDirectServe: true },
+    { queryText: 'help with ratio', toolsEnabled: true, isAutonomous: true },
+    { queryText: 'help with ratio', toolsEnabled: true, threadRole: 'side' },
+    { queryText: 'help with ratio', toolsEnabled: false },
+    { queryText: 'help with ratio', toolsEnabled: true, priorTurnsCount: 2, lastAssistantAskedQuestion: true },
+    { queryText: 'ok thanks', toolsEnabled: true },
+  ]) {
+    const out = assessQueryClarificationEvpi(bypassArgs);
+    assert.equal(out.shouldAsk, false, `Expected bypass for ${JSON.stringify(bypassArgs)}`);
+  }
+
+  // 9. applyEvpiChoiceToTurnParams cleanly augments prompt & preferArtifact
+  const drillOpt = studyGate.choiceOptions.find((o) => o.id === 'evpi_study_drills');
+  const applied = applyEvpiChoiceToTurnParams({
+    choiceId: drillOpt.id,
+    pendingAction: { choiceOptions: studyGate.choiceOptions },
+    promptText: 'help with ratio',
+    topicScope: '',
+    preferArtifact: false,
+  });
+  assert.equal(applied.applied, true);
+  assert.equal(applied.preferArtifact, true);
+  assert.equal(applied.depth, 'drill');
+  assert.match(applied.augmentedPrompt, /^help with ratio/);
+  assert.match(applied.augmentedPrompt, /3 Timed Practice Drills/);
+});
+

@@ -107,6 +107,7 @@ import {
 } from './index.js';
 import { planIdlePrewarmBatch, computeIdlePrewarmBudget } from '../workspace/duet/duet-routines.js';
 import { buildApprovalPushPayload } from '../workspace/duet/duet-push.js';
+import { buildMutatingToolPreviewReceipt } from '../security/structural-policy.js';
 
 test('run-state transitions, queue admission, and slice planner work deterministically', () => {
   assert.equal(canTransitionRunState('queued', 'running'), true);
@@ -490,6 +491,157 @@ test('Morae preference-aware pausing detects ambiguity forks and builds 1-tap ch
   });
   assert.equal(resolved.choiceApplied, true);
   assert.equal(resolved.resolvedArgs.to, 'alex.work@company.com');
+});
+
+test('Step 3 Morae proactive pausing covers coding, workspace, and MCP schema decision forks without disrupting routine ops or passkey gates', async () => {
+  // Coding PR fork offers Draft PR (default), Ready PR, Local Commit Only
+  const prFork = detectPreferenceAmbiguityFork({
+    toolName: 'code_git_pr',
+    args: { title: 'Fix scheduler race', baseBranch: 'main' },
+  });
+  assert.equal(prFork.ambiguous, true);
+  assert.equal(prFork.kind, 'coding_pr_fork');
+  assert.deepEqual(prFork.options.map(o => o.id), ['pr_draft', 'pr_ready', 'commit_only']);
+  assert.equal(prFork.options[0].isDefault, true);
+
+  // Code rollback fork offers step-back 1 revision vs base snapshot
+  const rbFork = detectPreferenceAmbiguityFork({
+    toolName: 'code_rollback',
+    args: { path: 'src/app.ts', version: 'v2' },
+  });
+  assert.equal(rbFork.ambiguous, true);
+  assert.equal(rbFork.kind, 'coding_rollback_fork');
+  assert.equal(rbFork.options[0].argsPatch.version, 'previous');
+  assert.equal(rbFork.options[0].isDefault, true);
+
+  // Routine single-file patch & safe test execution do NOT pause with forks
+  const routinePatch = detectPreferenceAmbiguityFork({
+    toolName: 'code_apply_patch',
+    args: { patch: '*** Begin Patch\n*** Update File: a.ts\n@@\n-1\n+2\n*** End Patch' },
+  });
+  assert.equal(routinePatch.ambiguous, false);
+
+  const destructivePatch = detectPreferenceAmbiguityFork({
+    toolName: 'code_apply_patch',
+    args: { patch: '*** Begin Patch\n*** Update File: a.ts\n@@\n-1\n+2\n*** Delete File: old.ts\n*** End Patch' },
+  });
+  assert.equal(destructivePatch.ambiguous, true);
+  assert.equal(destructivePatch.kind, 'coding_patch_fork');
+  assert.equal(destructivePatch.options[0].argsPatch.skipDeletes, true);
+
+  const safeExec = detectPreferenceAmbiguityFork({
+    toolName: 'code_exec',
+    args: { command: 'npm', args: ['test'] },
+  });
+  assert.equal(safeExec.ambiguous, false);
+
+  const riskyExec = detectPreferenceAmbiguityFork({
+    toolName: 'code_exec',
+    args: { command: 'git', args: ['reset', '--hard', 'HEAD~1'] },
+  });
+  assert.equal(riskyExec.ambiguous, true);
+  assert.equal(riskyExec.kind, 'coding_exec_fork');
+  assert.equal(riskyExec.options[0].argsPatch.dryRunStatus, true);
+
+  // Workspace write forks: Gmail send/draft & UPSC-aware Drive framing & 25m Calendar sprint
+  const emailFork = detectPreferenceAmbiguityFork({
+    toolName: 'ws_gmail_send_draft',
+    args: { to: 'mentor@example.com', subject: 'Weekly Notes' },
+  });
+  assert.equal(emailFork.ambiguous, true);
+  assert.equal(emailFork.kind, 'workspace_email_fork');
+  assert.equal(emailFork.options[0].argsPatch.draftOnly, true);
+
+  const upscDriveFork = detectPreferenceAmbiguityFork({
+    toolName: 'ws_drive_save_note',
+    args: { name: 'Polity Fundamental Rights', content: 'Article 14 notes' },
+    meta: { domainPackId: 'upsc-cse' },
+  });
+  assert.equal(upscDriveFork.ambiguous, true);
+  assert.equal(upscDriveFork.kind, 'studio_framing_fork');
+  assert.deepEqual(upscDriveFork.options.map(o => o.id), ['prelims_brief', 'mains_detailed']);
+
+  const calFork = detectPreferenceAmbiguityFork({
+    toolName: 'ws_calendar_create_event',
+    args: { summary: 'Mock Drill', startIso: '2026-12-20T10:00:00.000Z', endIso: '2026-12-20T11:00:00.000Z' },
+  });
+  assert.equal(calFork.ambiguous, true);
+  assert.equal(calFork.options[1].argsPatch.endIso, '2026-12-20T10:25:00.000Z');
+
+  // Schema-driven external MCP write forks (draft boolean & visibility enum)
+  const mcpDraftFork = detectPreferenceAmbiguityFork({
+    toolName: 'mcp__github__create_release',
+    args: { tag_name: 'v1.2.0' },
+    meta: {
+      accessLevel: 'write',
+      rawToolName: 'create_release',
+      inputSchema: { type: 'object', properties: { tag_name: { type: 'string' }, draft: { type: 'boolean' } } },
+    },
+  });
+  assert.equal(mcpDraftFork.ambiguous, true);
+  assert.equal(mcpDraftFork.kind, 'mcp_schema_draft_fork');
+  assert.equal(mcpDraftFork.options[0].argsPatch.draft, true);
+
+  const mcpEnumFork = detectPreferenceAmbiguityFork({
+    toolName: 'mcp__linear__create_page',
+    args: { title: 'RFC', visibility: 'team' },
+    meta: {
+      accessLevel: 'write',
+      rawToolName: 'create_page',
+      inputSchema: { type: 'object', properties: { visibility: { type: 'string', enum: ['private', 'team', 'public'] } } },
+    },
+  });
+  assert.equal(mcpEnumFork.ambiguous, true);
+  assert.equal(mcpEnumFork.kind, 'mcp_schema_enum_fork');
+  assert.equal(mcpEnumFork.options.find(o => o.isDefault)?.argsPatch.visibility, 'team');
+
+  // Already resolved args never re-trigger fork
+  assert.equal(
+    detectPreferenceAmbiguityFork({
+      toolName: 'code_git_pr',
+      args: { title: 'Fix', draft: true, preferenceResolved: true },
+    }).ambiguous,
+    false
+  );
+
+  // validateAndAuthorizeToolApprovalCore applies choice argsPatch, rebuilds receipt, AND still enforces requiresPasskey
+  const pendingReceipt = await buildMutatingToolPreviewReceipt({
+    jobId: 'job-morae-auth',
+    runId: 'run-morae-auth',
+    approvalId: 'ap-morae-auth',
+    toolName: 'code_git_pr',
+    args: { title: 'Fix parser' },
+  });
+  const preAuth = await validateAndAuthorizeToolApprovalCore({
+    jobId: 'job-morae-auth',
+    runId: 'run-morae-auth',
+    expectedApprovalId: 'ap-morae-auth',
+    body: { approvalId: 'ap-morae-auth', approved: true, selectedChoiceId: 'commit_only' },
+    pendingToolName: 'code_git_pr',
+    pendingArgs: { title: 'Fix parser' },
+    pendingAction: { kind: 'preference_choice', choiceOptions: prFork.options, requiresPasskey: false, previewReceipt: pendingReceipt },
+    pendingPreviewReceipt: pendingReceipt,
+  });
+  assert.equal(preAuth.ok, true);
+  assert.equal(preAuth.resolvedArgs.localCommitOnly, true);
+  assert.equal(preAuth.resolvedArgs.preferenceResolved, true);
+  assert.ok(preAuth.committedPreviewReceipt?.commitDigestSha256);
+  assert.notEqual(preAuth.committedPreviewReceipt?.commitDigestSha256, pendingReceipt.commitDigestSha256);
+
+  const passkeyBlocked = await validateAndAuthorizeToolApprovalCore({
+    jobId: 'job-morae-pk',
+    runId: 'run-morae-pk',
+    expectedApprovalId: 'ap-morae-pk',
+    body: { approvalId: 'ap-morae-pk', approved: true, selectedChoiceId: 'pr_ready' },
+    pendingToolName: 'code_git_pr',
+    pendingArgs: { title: 'Fix parser' },
+    pendingAction: { kind: 'preference_choice', choiceOptions: prFork.options, requiresPasskey: true },
+    requiresPasskey: true,
+    passkeyCount: 1,
+    verifyPasskey: async () => ({ ok: false, status: 401, code: 'passkey_required', error: 'Passkey signature required.' }),
+  });
+  assert.equal(passkeyBlocked.ok, false);
+  assert.equal(passkeyBlocked.status, 401);
 });
 
 test('Speculative tool cache enforces Asteria TTL tiers, mutation invalidation, and two-step prefetch', async () => {

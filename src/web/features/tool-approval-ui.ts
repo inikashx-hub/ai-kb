@@ -36,6 +36,8 @@ export interface NormalizedApprovalDescriptor {
   isReverseCheckpoint: boolean;
   isClarificationOnly: boolean;
   isPreferenceChoice: boolean;
+  isEvpiClarification: boolean;
+  isLocalEvpiClarification: boolean;
   checkpointKind: string;
   checkpointOrigin: string;
   originAttested: boolean;
@@ -173,6 +175,15 @@ export function normalizeApprovalDescriptor(
         clar?.kind === "preference_choice" ||
         choiceOptions.length >= 2)
   );
+  const isEvpiClarification = Boolean(
+    category === "evpi_clarification" ||
+      act?.category === "evpi_clarification" ||
+      clar?.category === "evpi_clarification"
+  );
+  const isLocalEvpiClarification = Boolean(
+    isEvpiClarification &&
+      (act?.localEvpiClarification || clar?.localEvpiClarification || approvalId.startsWith("evpi_local_"))
+  );
 
   const isClarificationOnly = Boolean(!act && !isTakeover && !isResumablePause && !isPreferenceChoice && !isReverseCheckpoint);
   const textOptions = Array.isArray(clar?.options)
@@ -280,10 +291,10 @@ export function normalizeApprovalDescriptor(
       : isReverseCheckpoint
         ? String(act?.title || checkpointEnvelope?.title || clar?.question || `Checkpoint Input · ${serverName || toolName || "MCP"}`)
         : isPreferenceChoice
-          ? String(act?.title || clar?.question || `Choose how to run ${toolName || "this action"}`)
+          ? String(act?.title || act?.choiceQuestion || clar?.question || `Choose how to run ${toolName || "this action"}`)
           : String(act?.title || (toolName ? `Approve ${toolName}` : clar?.question || "Action Approval Required"));
 
-  const question = String(clar?.question || act?.question || title);
+  const question = String(clar?.question || act?.choiceQuestion || act?.question || title);
   const detail = String(clar?.detail || act?.detail || act?.summary || "");
 
   return {
@@ -303,6 +314,8 @@ export function normalizeApprovalDescriptor(
     isReverseCheckpoint,
     isClarificationOnly,
     isPreferenceChoice,
+    isEvpiClarification,
+    isLocalEvpiClarification,
     checkpointKind,
     checkpointOrigin,
     originAttested,
@@ -630,15 +643,18 @@ export function buildToolApprovalCardHtml(
   }
 
   const argsPretty = typeof ui.draftArgsText === "string" ? ui.draftArgsText : formatJsonPretty(desc.previewArgs);
+  const isSimpleEvpiCard = Boolean(desc.isPreferenceChoice && desc.isEvpiClarification && !desc.toolName && !desc.commitDigestSha256);
   const showFullReceipt = Boolean(!desc.isPreferenceChoice || ui.showDetails || ui.editing || ui.staleStateError || ui.enrollmentRequired);
   const enrollNeeded = Boolean(desc.passkeyEnrollmentRequired || ui.enrollmentRequired);
 
   const previewMetaBits: string[] = [];
-  if (desc.toolName) previewMetaBits.push(desc.toolName);
-  if (desc.serverName) previewMetaBits.push(desc.serverName);
-  if (desc.runtime) previewMetaBits.push(desc.runtime === "worker" ? "Cloudflare Worker" : "Server");
-  if (desc.target) previewMetaBits.push(`Target: ${desc.target}`);
-  if (desc.recipients.length) previewMetaBits.push(`To: ${desc.recipients.join(", ")}`);
+  if (!isSimpleEvpiCard) {
+    if (desc.toolName) previewMetaBits.push(desc.toolName);
+    if (desc.serverName) previewMetaBits.push(desc.serverName);
+    if (desc.runtime) previewMetaBits.push(desc.runtime === "worker" ? "Cloudflare Worker" : "Server");
+    if (desc.target) previewMetaBits.push(`Target: ${desc.target}`);
+    if (desc.recipients.length) previewMetaBits.push(`To: ${desc.recipients.join(", ")}`);
+  }
 
   const digestBadges: string[] = [];
   if (desc.argDigestSha256) {
@@ -705,8 +721,11 @@ export function buildToolApprovalCardHtml(
               ${desc.choiceOptions
                 .map(
                   opt => `
-                    <button type="button" class="tutor-wait-opt-btn opt-btn" data-appr-action="select-choice" data-choice-id="${escapeHtml(opt.id)}" ${ui.submitting ? "disabled" : ""}>
-                      <strong>${escapeHtml(opt.label)}</strong>
+                    <button type="button" class="tutor-wait-opt-btn opt-btn${opt.isDefault ? " is-default" : ""}${ui.activeChoiceId === opt.id ? " is-selected" : ""}" data-appr-action="select-choice" data-choice-id="${escapeHtml(opt.id)}" ${ui.submitting ? "disabled" : ""}>
+                      <span class="tutor-wait-opt-head">
+                        <strong>${escapeHtml(opt.label)}</strong>
+                        ${opt.isDefault ? `<span class="meta-tag accent tutor-wait-opt-rec">Recommended</span>` : ""}
+                      </span>
                       ${opt.description ? `<div class="meta" style="margin-top:2px;">${escapeHtml(opt.description)}</div>` : ""}
                     </button>
                   `
@@ -774,16 +793,16 @@ export function buildToolApprovalCardHtml(
             : ""
         }
         ${
-          desc.isPreferenceChoice
+          desc.isPreferenceChoice && !isSimpleEvpiCard
             ? `<button type="button" class="batch-btn" data-appr-action="toggle-details">${showFullReceipt ? "Hide Receipt" : "Inspect Receipt"}</button>`
             : ""
         }
         ${
-          !desc.unconditionalBlock
+          !desc.unconditionalBlock && !isSimpleEvpiCard
             ? `<button type="button" class="batch-btn" data-appr-action="toggle-edit">${ui.editing ? "Done Editing" : "Edit Args"}</button>`
             : ""
         }
-        <button type="button" class="rec-btn" data-appr-action="deny" ${ui.submitting ? "disabled" : ""}>Deny</button>
+        <button type="button" class="rec-btn" data-appr-action="deny" ${ui.submitting ? "disabled" : ""}>${isSimpleEvpiCard ? "Dismiss" : "Deny"}</button>
       </div>
     </div>
   `;
@@ -800,7 +819,7 @@ export function buildCompactApprovalFeedCardHtml(thread: any, approvalOverride?:
           .slice(0, 4)
           .map(
             opt =>
-              `<button type="button" class="tutor-wait-opt-btn opt-btn" data-appr-action="select-choice" data-choice-id="${escapeHtml(opt.id)}" ${ui.submitting ? "disabled" : ""}>${escapeHtml(opt.label)}</button>`
+              `<button type="button" class="tutor-wait-opt-btn opt-btn${opt.isDefault ? " is-default" : ""}${ui.activeChoiceId === opt.id ? " is-selected" : ""}" data-appr-action="select-choice" data-choice-id="${escapeHtml(opt.id)}" ${ui.submitting ? "disabled" : ""}>${escapeHtml(opt.label)}${opt.isDefault ? `<span class="meta-tag accent" style="margin-left:6px;">Default</span>` : ""}</button>`
           )
           .join("")}
       </div>`
@@ -816,7 +835,7 @@ export function buildCompactApprovalFeedCardHtml(thread: any, approvalOverride?:
     <div class="card" data-appr-card data-thread-id="${escapeHtml(desc.threadId)}" data-job-id="${escapeHtml(desc.jobId)}" data-approval-id="${escapeHtml(desc.approvalId)}">
       <div class="row">
         <div style="min-width:0;flex:1;">
-          <strong>${escapeHtml(desc.title)}</strong>
+          <strong>${escapeHtml(desc.isPreferenceChoice ? desc.question : desc.title)}</strong>
           <div class="meta">${escapeHtml(thread?.title || "Worker")}${desc.diffSummary ? ` · ${escapeHtml(desc.diffSummary)}` : desc.detail ? ` · ${escapeHtml(desc.detail)}` : ""}</div>
           ${
             desc.commitDigestSha256 || desc.argDigestSha256
@@ -840,7 +859,7 @@ export function buildCompactApprovalFeedCardHtml(thread: any, approvalOverride?:
           }
           ${
             desc.jobId || desc.approvalId
-              ? `<button type="button" class="rec-btn" data-appr-action="deny" ${ui.submitting ? "disabled" : ""}>${desc.isReverseCheckpoint ? "Decline" : "Deny"}</button>`
+              ? `<button type="button" class="rec-btn" data-appr-action="deny" ${ui.submitting ? "disabled" : ""}>${desc.isReverseCheckpoint ? "Decline" : desc.isEvpiClarification ? "Dismiss" : "Deny"}</button>`
               : ""
           }
           <button type="button" class="primary-btn" data-appr-action="open-thread" data-thread-id="${escapeHtml(desc.threadId)}">${desc.isReverseCheckpoint ? "Review Form" : "Review"}</button>
@@ -1101,6 +1120,10 @@ export interface ApprovalContainerBindingsOptions {
   onOpenTakeover?: (sessionId: string) => void;
   onOpenAuthModal?: () => void;
   onSubmitClarification?: (threadId: string, answerText: string) => void;
+  onResolveLocalPreference?: (
+    desc: NormalizedApprovalDescriptor,
+    res: { approved: boolean; selectedChoiceId?: string; choice?: any }
+  ) => void | Promise<void>;
   onResumeJob?: (threadId: string, jobId: string) => void;
   onChatResumeStream?: (resp: Response, desc: NormalizedApprovalDescriptor) => Promise<void>;
 }
@@ -1276,6 +1299,17 @@ export function bindApprovalContainerEvents(container: HTMLElement | null, opts:
       }
 
       const selectedChoiceId = String(btn.dataset.choiceId || cur.activeChoiceId || "").trim();
+
+      if (desc.isLocalEvpiClarification) {
+        const chosen = desc.choiceOptions.find(o => o.id === selectedChoiceId || o.label === selectedChoiceId) || null;
+        if (opts.onResolveLocalPreference) {
+          void opts.onResolveLocalPreference(desc, { approved, selectedChoiceId, choice: chosen });
+        } else {
+          const fallbackAnswer = approved && chosen ? chosen.label : "";
+          if (fallbackAnswer) opts.onSubmitClarification?.(desc.threadId, fallbackAnswer);
+        }
+        return;
+      }
 
       let editedArgs: Record<string, any> | null = null;
       let confirmEditedArgs = false;

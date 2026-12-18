@@ -200,6 +200,9 @@ const PURE_INTROSPECTION_TOOLS = new Set([
     'read_study_note',
     'code_diagnostics',
     'code_diff',
+    'code_glob',
+    'code_grep',
+    'code_read_file',
     'vm_list_files',
     'vm_read_file',
 ]);
@@ -221,6 +224,8 @@ const INTERNAL_MUTATE_TOOLS = new Set([
     'code_session_start',
     'code_write_file',
     'code_edit_file',
+    'code_apply_patch',
+    'code_rollback',
     'wasm_run_python',
     'wasm_run_js',
     'mcp_db_drop_table',

@@ -94,7 +94,7 @@ export async function resolveMergedWorkspaceTokensCore({ request = null, activeP
 /**
  * Shared system prompt builder across Express and Cloudflare Worker tutors.
  */
-export function buildTutorSystemPromptLayoutCore({ instructions = '', sources = [], conflicts = [], preferArtifact = false, projectMemory = '', knowledgeGraphContext = '', threadRole = 'worker', toolsEnabled = false, mcpConnectors = [], activePack = null, maxSources = 14, maxSourceChars = 12000, readDiskSource = null, priorSourceOrder = [], standingRulesPrompt = '', securityPolicyParts = [], trustedPolicyParts = [], untrustedDynamicSections = [], maxTotalChars = 60_000, untrustedDynamicMaxChars = 12_000, } = {}) {
+export function buildTutorSystemPromptLayoutCore({ instructions = '', sources = [], conflicts = [], preferArtifact = false, projectMemory = '', knowledgeGraphContext = '', threadRole = 'worker', toolsEnabled = false, mcpConnectors = [], activePack = null, maxSources = 14, maxSourceChars = 12000, readDiskSource = null, priorSourceOrder = [], standingRulesPrompt = '', securityPolicyParts = [], trustedPolicyParts = [], untrustedDynamicSections = [], codingSessionContext = '', maxTotalChars = 60_000, untrustedDynamicMaxChars = 12_000, } = {}) {
     const pack = activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
     const packName = String(pack?.name || 'Workspace').trim() || 'Workspace';
     const roleLabel = String(pack?.persona?.roleLabel || 'Project Assistant & Knowledge Specialist').trim();
@@ -164,6 +164,10 @@ export function buildTutorSystemPromptLayoutCore({ instructions = '', sources = 
     const cleanKg = String(knowledgeGraphContext || '').trim().slice(0, 3200);
     if (cleanKg) {
         dynamicSections.push({ heading: 'Unified Cross-Session Knowledge Graph', body: cleanKg });
+    }
+    const cleanCodingCtx = String(codingSessionContext || '').trim().slice(0, 1600);
+    if (cleanCodingCtx) {
+        dynamicSections.push({ heading: 'Active Isolated Coding Worktree Session', body: cleanCodingCtx });
     }
     if (Array.isArray(conflicts) && conflicts.length) {
         dynamicSections.push({

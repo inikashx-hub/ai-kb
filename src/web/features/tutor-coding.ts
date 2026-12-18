@@ -506,6 +506,11 @@ export function renderTutorConversation(): void {
         onSubmitClarification: (tid, answer) => {
           void appState.approvalHandlers?.onSubmitClarification?.(tid, answer);
         },
+        onResolveLocalPreference: async (desc, res) => {
+          if (appState.approvalHandlers?.onResolveLocalPreference) {
+            await appState.approvalHandlers.onResolveLocalPreference(desc, res);
+          }
+        },
         onResumeJob: (tid, jid) => {
           void appState.approvalHandlers?.onResumeJob?.(tid, jid);
         },

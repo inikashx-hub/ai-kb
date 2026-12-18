@@ -12,7 +12,7 @@ import { inspectOutboundPayloadDlp } from '../security/security-core.js';
 import { evaluateCapabilityDataFlow } from '../security/capability-isolation.js';
 import { evaluateProgentToolCall } from '../security/progent-policy.js';
 import { evaluateRacStepAuthorization } from '../security/rac-lineage.js';
-import { CODING_WRITE_TOOL_NAMES, isCodingTool } from '../workspace/coding-session.js';
+import { CODING_WRITE_TOOL_NAMES, isCodingReadTool, isCodingTool } from '../workspace/coding-session.js';
 import { isToolAllowedByConnectors } from '../workspace/duet/duet-routines.js';
 import { isSandboxTool, isVmWorkspaceTool } from '../workspace/sandbox-core.js';
 import { isWebCredentialTool, isWebInteractiveTool } from '../workspace/web-runner.js';
@@ -47,6 +47,10 @@ export const PTC_FORBIDDEN_NESTED_TOOLS = new Set([
     'vm_edit_file',
     'vm_exec',
     'code_session_start',
+    'code_write_file',
+    'code_edit_file',
+    'code_apply_patch',
+    'code_rollback',
     'code_exec',
     'code_git_pr',
 ]);
@@ -66,6 +70,9 @@ export const PTC_BUILTIN_READ_TOOLS = new Set([
     'web_browse_extract',
     'vm_list_files',
     'vm_read_file',
+    'code_glob',
+    'code_grep',
+    'code_read_file',
     'code_diagnostics',
     'code_diff',
 ]);
@@ -276,7 +283,7 @@ export function classifyPtcNestedToolAdmission(rawToolName = '', rawArgs = {}, {
             layerLabel: 'I-PTC Guard · HITL VM Write Required',
         };
     }
-    if (isCodingTool(toolName) && toolName !== 'code_diagnostics' && toolName !== 'code_diff') {
+    if (isCodingTool(toolName) && !isCodingReadTool(toolName)) {
         return {
             allowed: false,
             policyBlocked: true,

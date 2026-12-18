@@ -23,7 +23,7 @@ import {
   resolveCapabilityHandlesInArgs,
   validateAndSanitizeExtractedPayload,
 } from '../../../web/lib/capability-isolation-core.mjs';
-import { CODING_WRITE_TOOL_NAMES } from '../../../web/lib/coding-session-core.mjs';
+import { CODING_WRITE_TOOL_NAMES, isCodingTool } from '../../../web/lib/coding-session-core.mjs';
 import { classifySourceIfcLabel, recordRunIfcEvent } from '../../../web/lib/fides-ifc-core.mjs';
 import { evaluateDeterministicFinancialGuardrail } from '../../../web/lib/financial-policy-core.mjs';
 import { buildMcpWriteApprovalRequest } from '../../../web/lib/mcp-core.mjs';
@@ -58,6 +58,7 @@ import {
   computeExternalStateEpoch,
   detectPreferenceAmbiguityFork,
 } from '../../../web/lib/agent-runtime-core.mjs';
+import { evaluateClarificationNeed } from '../../../web/lib/proactivity-core.mjs';
 import { buildHttpFallbackApprovalRequest } from '../../../web/lib/browser-stream-core.mjs';
 import {
   buildWebCredentialApprovalRequest,
@@ -1066,24 +1067,131 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         layerLabel: label,
       };
     }
+    const isWriteToolForPref = Boolean(
+      (mcpEntry && mcpEntry.accessLevel === 'write') ||
+      isWorkspaceWriteTool(fc?.name) ||
+      isWebInteractiveTool(fc?.name) ||
+      CODING_WRITE_TOOL_NAMES.has(fc?.name) ||
+      fc?.name === 'code_rollback'
+    );
     const prefFork = detectPreferenceAmbiguityFork({
       toolName: fc?.name || '',
       args: fc?.args || {},
-      meta: { rawToolName: mcpEntry?.tool?.name || fc?.name || '' },
-    });
-    if (prefFork.ambiguous) {
-      const baseServerId = mcpEntry?.connector?.id || (isWorkspaceWriteTool(fc?.name) ? 'workspace' : 'preference-clarification');
-      const baseServerName = mcpEntry?.connector?.name || (isWorkspaceWriteTool(fc?.name) ? 'Google Workspace' : 'Preference Clarification');
-      const rawPrefApproval: any = buildMcpWriteApprovalRequest({
-        callId,
-        serverId: baseServerId,
-        serverName: baseServerName,
-        toolName: fc?.name || '',
+      meta: {
         rawToolName: mcpEntry?.tool?.name || fc?.name || '',
-        args: fc?.args || {},
         inputSchema: mcpEntry?.tool?.inputSchema || null,
-        runtime: 'express',
-      });
+        accessLevel: mcpEntry ? mcpEntry.accessLevel : (isWriteToolForPref ? 'write' : 'read'),
+        description: mcpEntry?.tool?.description || '',
+        domainPackId: toolCtx?.activePack?.id || '',
+      },
+    });
+    const prefEvpi = prefFork.ambiguous
+      ? evaluateClarificationNeed({
+          ambiguityScore:
+            prefFork.kind === 'recipient_fork' ||
+            prefFork.kind === 'calendar_slot_fork' ||
+            prefFork.kind === 'explicit_choice' ||
+            prefFork.kind === 'coding_pr_fork' ||
+            prefFork.kind === 'coding_rollback_fork' ||
+            prefFork.kind === 'workspace_email_fork'
+              ? 0.84
+              : 0.68,
+          reversibility: isWriteToolForPref || accessLevelForFlow === 'write' ? 'costly' : 'multi_step',
+          infoAsymmetry: 0.78,
+          expectedSteps: 3,
+        })
+      : null;
+    const wsCtx = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
+    if (prefFork.ambiguous && prefEvpi?.action === 'ask_kb_wait') {
+      const isGenuineInputAmbiguity =
+        prefFork.kind === 'explicit_choice' ||
+        prefFork.kind === 'recipient_fork' ||
+        prefFork.kind === 'calendar_slot_fork' ||
+        prefFork.kind === 'tone_choice' ||
+        prefFork.kind === 'format_choice' ||
+        prefFork.kind === 'coding_rollback_fork' ||
+        prefFork.kind === 'coding_exec_fork' ||
+        prefFork.kind === 'coding_patch_fork';
+
+      const wsPreview = isWorkspaceWriteTool(fc?.name)
+        ? buildWorkspaceWriteApprovalRequest({
+            callId,
+            toolName: fc.name,
+            args: fc.args || {},
+            topicScope: toolCtx?.topicScope || '',
+            runtime: 'express',
+            slotDefs: toolCtx?.activePack?.workspaceSlots || null,
+          })
+        : null;
+
+      let prefStanding: any = null;
+      if (!isGenuineInputAmbiguity && (mcpEntry?.accessLevel === 'write' || isWorkspaceWriteTool(fc?.name))) {
+        const stGate = await evaluateUnifiedStandingAndCapGate({
+          toolName: fc.name,
+          args: fc.args || {},
+          toolCtx,
+          accessLevel: 'write',
+          rawToolName: mcpEntry?.tool?.name || fc.name,
+          description: mcpEntry?.tool?.description || '',
+          connectorId: mcpEntry?.connector?.id || '',
+          workspaceSlot: wsPreview?.pendingToolAction?.slot || '',
+          capabilityFlow,
+          dlp,
+          safeMcp,
+          finGuard,
+          effectiveTurnTainted,
+          workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+          racVerdict,
+        });
+        prefStanding = stGate.standing;
+        if (stGate.autoApproveAllowed) {
+          await wsCtx?.recordStandingRuleDecision?.({
+            decision: 'auto_approved',
+            ruleId: stGate.standing.matchedRule.id,
+            ruleLabel: stGate.standing.matchedRule.label,
+            toolName: fc.name,
+            summary: mcpEntry
+              ? `${mcpEntry.connector.name} · ${mcpEntry.tool.name}`
+              : `${wsPreview?.pendingToolAction?.slotLabel || 'Workspace'} · ${fc.name}`,
+            threadId: toolCtx?.threadId || '',
+            runtime: 'express',
+          });
+          return {
+            requiresApproval: false,
+            autoApprovedByRule: stGate.standing.matchedRule,
+            mcpEntry,
+            dlp,
+            callId,
+            eventSummary: `Auto-Approved (${stGate.standing.matchedRule.label}): ${mcpEntry?.tool?.name || fc.name}`,
+            layerLabel: 'Standing Rule · Auto-Approved',
+          };
+        }
+      }
+
+      const baseServerId =
+        mcpEntry?.connector?.id ||
+        wsPreview?.pendingToolAction?.serverId ||
+        (isCodingTool(fc?.name) ? 'coding-worktree' : 'preference-clarification');
+      const baseServerName =
+        mcpEntry?.connector?.name ||
+        wsPreview?.pendingToolAction?.serverName ||
+        (fc?.name === 'code_git_pr'
+          ? 'Coding Worktree · Git PR'
+          : isCodingTool(fc?.name)
+          ? 'Coding Worktree'
+          : 'Preference Clarification');
+      const rawPrefApproval: any = wsPreview
+        ? { ...wsPreview }
+        : buildMcpWriteApprovalRequest({
+            callId,
+            serverId: baseServerId,
+            serverName: baseServerName,
+            toolName: fc?.name || '',
+            rawToolName: mcpEntry?.tool?.name || fc?.name || '',
+            args: fc?.args || {},
+            inputSchema: mcpEntry?.tool?.inputSchema || null,
+            runtime: 'express',
+          });
       rawPrefApproval.kind = 'preference_choice';
       rawPrefApproval.question = prefFork.question;
       rawPrefApproval.detail = prefFork.detail;
@@ -1100,19 +1208,25 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         requiresInput: false,
       };
       const approval = await enrichApprovalWithStructuralPolicy(
-        attachDlpConsentToApproval(rawPrefApproval, dlp),
+        attachStandingRuleMetaToApproval(
+          attachDlpConsentToApproval(rawPrefApproval, dlp),
+          prefStanding,
+          dlp,
+          safeMcp
+        ),
         fc?.name || '',
         fc?.args || {},
         {
-          accessLevel: accessLevelForFlow,
+          accessLevel: isWriteToolForPref ? 'write' : accessLevelForFlow,
           rawToolName: mcpEntry?.tool?.name || fc?.name || '',
           description: mcpEntry?.tool?.description || '',
           connectorUrl: mcpEntry?.connector?.url || '',
           capabilityFlow,
           dlp,
           finGuard,
-          progentVerdict,
+          standing: prefStanding,
           safeMcp,
+          progentVerdict,
         },
         toolCtx
       );
@@ -1122,6 +1236,10 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         ? 'workspace'
         : isWebInteractiveTool(fc?.name)
         ? 'browser'
+        : fc?.name === 'code_git_pr'
+        ? 'coding_pr'
+        : isCodingTool(fc?.name)
+        ? 'coding_worktree'
         : 'preference_choice';
       return {
         requiresApproval: true,
@@ -1139,7 +1257,6 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         },
       };
     }
-    const wsCtx = localEdge?.getWorkspaceContext?.(wsId) || localEdge;
     if (mcpEntry && mcpEntry.accessLevel === 'write') {
       const { standing, autoApproveAllowed } = await evaluateUnifiedStandingAndCapGate({
         toolName: fc.name,

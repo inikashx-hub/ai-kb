@@ -315,10 +315,39 @@ export declare function runHistoricalReplayCheck(intention?: any, studyState?: a
     estimatedPrecisionPct: number;
     sampleMatches: any[];
 };
-export declare function evaluateClarificationNeed({ ambiguityScore, reversibility, infoAsymmetry: _infoAsymmetry, }?: any): {
+export declare function evaluateClarificationNeed({ ambiguityScore, reversibility, infoAsymmetry, expectedSteps, questionCost, }?: any): {
     action: string;
     reason: string;
     score: number;
+    evpi: number;
+    threshold: number;
+};
+export interface EvpiClarificationChoice {
+    id: string;
+    label: string;
+    description: string;
+    argsPatch: Record<string, any>;
+    isDefault?: boolean;
+}
+export declare function assessQueryClarificationEvpi({ queryText, topicScope, domainPack, toolsEnabled, threadRole, isAutonomous, isBackground, clarificationResolved, priorTurnsCount, lastAssistantAskedQuestion, hasSleepDirectServe, knowledgeGraphContext, codingSessionActive, }?: any): {
+    shouldAsk: boolean;
+    action: 'ask_kb_wait' | 'act_autonomously';
+    reason: string;
+    evpi: number;
+    ambiguityScore: number;
+    infoAsymmetry: number;
+    preferenceKind: string;
+    question: string;
+    detail: string;
+    choiceOptions: EvpiClarificationChoice[];
+};
+export declare function applyEvpiChoiceToTurnParams({ choice, choiceId, pendingAction, promptText, topicScope, preferArtifact, }?: any): {
+    applied: boolean;
+    selectedOption: any;
+    augmentedPrompt: string;
+    topicScope: any;
+    preferArtifact: any;
+    depth: string;
 };
 /**
  * Derive an AeroSketch longitudinal observation vector from workspace study telemetry

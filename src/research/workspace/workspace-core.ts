@@ -1138,15 +1138,22 @@ export async function executeWorkspaceProxyAction({
   }
 
   if (normalizedAction === 'gmail_create_draft' || normalizedAction === 'ws_gmail_create_draft') {
-    const reqDef = buildGmailSendOrDraftRequest({ mode: 'draft', ...args });
+    const rawBody = String(args?.body ?? args?.bodyText ?? '');
+    const bodyText = args?.appendActionFooter
+      ? `${rawBody.trim()}\n\n---\nNext steps:\n- [ ] Review & follow up`
+      : rawBody;
+    const reqDef = buildGmailSendOrDraftRequest({ mode: 'draft', ...args, body: bodyText });
     const json = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
     return { ok: true, slot: routed.slot, slotLabel: routed.label, draftId: json?.id || '', messageId: json?.message?.id || '' };
   }
 
   if (normalizedAction === 'gmail_send_draft' || normalizedAction === 'ws_gmail_send_draft') {
-    const reqDef = buildGmailSendOrDraftRequest({ mode: 'send', ...args });
+    const sendMode = args?.draftOnly ? 'draft' : 'send';
+    const reqDef = buildGmailSendOrDraftRequest({ mode: sendMode, ...args });
     const json = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
-    return { ok: true, slot: routed.slot, slotLabel: routed.label, messageId: json?.id || '', threadId: json?.threadId || '' };
+    return sendMode === 'draft'
+      ? { ok: true, slot: routed.slot, slotLabel: routed.label, draftOnly: true, draftId: json?.id || '', messageId: json?.message?.id || '' }
+      : { ok: true, slot: routed.slot, slotLabel: routed.label, messageId: json?.id || '', threadId: json?.threadId || '' };
   }
 
   if (normalizedAction === 'drive_search_files' || normalizedAction === 'ws_drive_search_files') {

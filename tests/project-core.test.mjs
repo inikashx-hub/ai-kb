@@ -2331,3 +2331,24 @@ test("selectTargetCandidatesForWindow balances (doc_type, outcome, archetype) wh
   assert.equal(assembled.includedSources[0].granularity, "L1");
   assert.equal(assembled.includedSources[0].diversityBucket, "topic_mastery|NONE|general");
 });
+
+test("Step 3: ensureThreadSchema preserves choiceQuestion, isDefault, and coding_pr/coding_worktree categories", () => {
+  const normalized = ensureThreadSchema({
+    id: "thr_morae_1",
+    title: "Coding PR Worker",
+    pendingApproval: {
+      approvalId: "ap_pr_1",
+      kind: "preference_choice",
+      category: "coding_pr",
+      toolName: "code_git_pr",
+      choiceQuestion: 'How should "Fix bug" be published to main?',
+      choiceOptions: [
+        { id: "pr_draft", label: "Open Draft PR", isDefault: true, argsPatch: { draft: true } },
+        { id: "commit_only", label: "Local Commit Only", argsPatch: { localCommitOnly: true } },
+      ],
+    },
+  });
+  assert.equal(normalized.pendingApproval.category, "coding_pr");
+  assert.equal(normalized.pendingApproval.choiceQuestion, 'How should "Fix bug" be published to main?');
+  assert.equal(normalized.pendingApproval.choiceOptions[0].isDefault, true);
+});

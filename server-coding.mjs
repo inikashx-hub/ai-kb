@@ -664,6 +664,8 @@ export function createCodingSessionManager({
     workspaceId = 'default',
     sessionId = '',
     patch = '',
+    skipDeletes = false,
+    dryRun = false,
   } = {}) => {
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
@@ -675,6 +677,7 @@ export function createCodingSessionManager({
 
     // Phase 1: Validate all paths & dry-run every update before writing any file (atomic apply)
     const stagedWrites = [];
+    const skippedDeletes = [];
     for (const op of parsed.files) {
       let target;
       try {
@@ -692,6 +695,10 @@ export function createCodingSessionManager({
           existed: fs.existsSync(target.absPath),
         });
       } else if (op.op === 'delete') {
+        if (skipDeletes) {
+          skippedDeletes.push(target.relPath);
+          continue;
+        }
         if (!fs.existsSync(target.absPath)) {
           return { ok: false, status: 404, error: `Cannot delete missing file "${target.relPath}".` };
         }
@@ -705,7 +712,7 @@ export function createCodingSessionManager({
           return { ok: false, status: 404, error: `Cannot patch missing file "${target.relPath}".` };
         }
         const curText = fs.readFileSync(target.absPath, 'utf8');
-        if (s.history.listVersions(target.relPath).length === 0) {
+        if (!dryRun && s.history.listVersions(target.relPath).length === 0) {
           s.history.commitVersion(target.relPath, curText, { source: 'pre_patch' });
         }
         const applied = applyHunksToText(curText, op.hunks || []);
@@ -728,6 +735,17 @@ export function createCodingSessionManager({
           moveTarget,
         });
       }
+    }
+
+    if (dryRun) {
+      return {
+        ok: true,
+        dryRunOnly: true,
+        sessionId: s.sessionId,
+        format: parsed.format,
+        appliedFiles: stagedWrites.map(st => ({ path: st.moveTarget ? st.moveTarget.relPath : st.relPath, op: st.op, dryRun: true })),
+        ...(skippedDeletes.length ? { skippedDeletes } : {}),
+      };
     }
 
     // Phase 2: Commit staged writes to disk + FeAVL history
@@ -768,6 +786,7 @@ export function createCodingSessionManager({
       sessionId: s.sessionId,
       format: parsed.format,
       appliedFiles: changedFiles,
+      ...(skippedDeletes.length ? { skippedDeletes } : {}),
     };
   };
 
@@ -1051,15 +1070,20 @@ export function createCodingSessionManager({
     const s = chk.session;
     try {
       const { relPath: cleanRel, absPath } = resolveInsideDir(s.worktreeDir, relPath);
-      const targetContent = s.history.getVersionContent(cleanRel, version);
+      let resolvedVersion = version;
+      if (String(version || '').trim().toLowerCase() === 'previous') {
+        const versions = s.history.listVersions(cleanRel);
+        resolvedVersion = versions.length >= 2 ? String(versions[versions.length - 2].version) : 'base';
+      }
+      const targetContent = s.history.getVersionContent(cleanRel, resolvedVersion);
       if (targetContent === null) {
-        return { ok: false, status: 404, error: `No version "${version}" found for "${cleanRel}".` };
+        return { ok: false, status: 404, error: `No version "${resolvedVersion}" found for "${cleanRel}".` };
       }
       fs.mkdirSync(path.dirname(absPath), { recursive: true });
       fs.writeFileSync(absPath, targetContent, 'utf8');
       const rev = s.history.commitVersion(cleanRel, targetContent, {
         source: 'rollback',
-        reason: `Rolled back to version ${version}`,
+        reason: `Rolled back to version ${resolvedVersion}`,
       });
       s.updatedAt = new Date().toISOString();
       emitSessionEvent(s.sessionId, {
@@ -1068,7 +1092,7 @@ export function createCodingSessionManager({
         path: cleanRel,
         op: 'rollback',
       });
-      return { ok: true, sessionId: s.sessionId, path: cleanRel, restoredVersion: version, revision: rev };
+      return { ok: true, sessionId: s.sessionId, path: cleanRel, restoredVersion: resolvedVersion, revision: rev };
     } catch (err) {
       return { ok: false, status: 400, error: String(err?.message || 'Rollback failed') };
     }
@@ -1181,6 +1205,8 @@ export function createCodingSessionManager({
     remoteName = 'origin',
     githubToken = '',
     commitMessage = '',
+    draft = false,
+    localCommitOnly = false,
   } = {}) => {
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
@@ -1193,11 +1219,24 @@ export function createCodingSessionManager({
 
     runGitSync(s.worktreeDir, ['add', '-A']);
     const statusRes = runGitSync(s.worktreeDir, ['status', '--porcelain']);
+    let commitCreated = false;
     if (statusRes.stdout.trim()) {
       const commitRes = runGitSync(s.worktreeDir, ['commit', '-m', msg]);
       if (!commitRes.ok) {
         return { ok: false, status: 400, error: commitRes.stderr || 'git commit failed' };
       }
+      commitCreated = true;
+    }
+
+    if (localCommitOnly) {
+      return {
+        ok: true,
+        localCommitOnly: true,
+        commitCreated,
+        sessionId: s.sessionId,
+        branch: s.branch,
+        baseBranch: cleanBase,
+      };
     }
 
     const remoteUrlRes = runGitSync(s.worktreeDir, ['remote', 'get-url', cleanRemote]);
@@ -1235,6 +1274,7 @@ export function createCodingSessionManager({
         body: String(body || ''),
         head: s.branch,
         base: cleanBase,
+        ...(draft ? { draft: true } : {}),
       }),
     });
     const prData = await resp.json().catch(() => ({}));
@@ -1247,6 +1287,7 @@ export function createCodingSessionManager({
     }
     return {
       ok: true,
+      draft: Boolean(draft || prData?.draft),
       sessionId: s.sessionId,
       prNumber: prData.number,
       url: prData.html_url || prData.url || '',

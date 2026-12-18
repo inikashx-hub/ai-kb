@@ -166,3 +166,47 @@ test("workspace-core: executeMorningBriefSync aggregates across connected slots 
   assert.equal(cite.citeKey, "S1");
   assert.equal(cite.addedSources[0].category, "Workspace · Maths");
 });
+
+test("workspace-core: Step 3 choice patches route ws_gmail_send_draft draftOnly to /drafts and append action footer", async () => {
+  let calledUrl = "";
+  const draftFallback = await executeWorkspaceProxyAction({
+    action: "ws_gmail_send_draft",
+    slot: "english",
+    args: {
+      to: "mentor@example.com",
+      subject: "Essay Feedback",
+      body: "Here is my draft intro.",
+      draftOnly: true,
+    },
+    confirmed: true,
+    tokensMap: { english: "ya29.english-access-token-999999" },
+    fetchFn: async url => {
+      calledUrl = String(url);
+      return new Response(JSON.stringify({ id: "dr-1", message: { id: "msg-1" } }), { status: 200 });
+    },
+  });
+  assert.match(calledUrl, /\/drafts$/);
+  assert.equal(draftFallback.draftOnly, true);
+  assert.equal(draftFallback.draftId, "dr-1");
+
+  let rawBodySent = "";
+  await executeWorkspaceProxyAction({
+    action: "ws_gmail_create_draft",
+    slot: "misc",
+    args: {
+      to: "peer@example.com",
+      subject: "Study Sync",
+      body: "Let us review GS2.",
+      appendActionFooter: true,
+    },
+    confirmed: true,
+    tokensMap: { misc: "ya29.misc-access-token-999999" },
+    fetchFn: async (_url, init) => {
+      const parsed = JSON.parse(String(init?.body || "{}"));
+      rawBodySent = Buffer.from(parsed.message.raw, "base64url").toString("utf8");
+      return new Response(JSON.stringify({ id: "dr-2" }), { status: 200 });
+    },
+  });
+  assert.match(rawBodySent, /Next steps:/);
+  assert.match(rawBodySent, /Review & follow up/);
+});
