@@ -35,6 +35,7 @@ import {
   normalizeRoutableModelId,
 } from '../../../web/lib/project-core.mjs';
 import { sanitizeTenantId } from '../../../web/lib/tenancy-core.mjs';
+import { selectFollowupChipsForTurn } from '../../../web/lib/sleep-time-compute-core.mjs';
 import { ROOT_REAL } from '../config/env.js';
 import { THINKING_LEVEL_MAP, raceWithAbort, sleepWithAbort } from '../services/ai-runtime.js';
 import type { ServerRuntimeContext } from '../types.js';
@@ -201,8 +202,37 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
             }
           } catch {}
         }
+        let followupDrafts: any[] = [];
+        let sleepInferences: any[] = [];
+        if (!result.pausedForApproval && !result.pausedForTakeover) {
+          try {
+            const sleepMgr = ctx.getSleepComputeForWorkspace?.(wsId);
+            const snap = sleepMgr?.getSnapshot?.();
+            if (Array.isArray(snap?.followupDrafts) && snap.followupDrafts.length) {
+              const lastUserText =
+                [...(params.contents || [])].reverse().find((m: any) => m.role === 'user')?.parts?.[0]?.text || '';
+              followupDrafts = selectFollowupChipsForTurn({
+                drafts: snap.followupDrafts,
+                workspaceId: wsId,
+                threadId: params.threadId || '',
+                topicScope: params.topicScope || '',
+                lastUserText,
+                lastAssistantText: gatheredText,
+                maxChips: 3,
+              });
+            }
+            if (Array.isArray(snap?.inferences) && snap.inferences.length) {
+              const nowMs = Date.now();
+              sleepInferences = snap.inferences
+                .filter((inf: any) => inf && !inf.tainted && (!inf.expiresAtMs || Number(inf.expiresAtMs) > nowMs))
+                .slice(0, 8);
+            }
+          } catch {}
+        }
         res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
-        res.write(`data: ${JSON.stringify({ done: true, paused: Boolean(result.pausedForApproval) })}\n\n`);
+        res.write(
+          `data: ${JSON.stringify({ done: true, paused: Boolean(result.pausedForApproval), followupDrafts, inferences: sleepInferences })}\n\n`
+        );
       } else {
         const msg = formatGeminiError(result.lastErr, 'Gemini generation failed');
         console.error('[project-chat] all cascade attempts failed:', msg);

@@ -3803,6 +3803,81 @@ input:checked + .slider:before {
   border-top: 1px dashed var(--border);
 }
 
+.tutor-followup-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border);
+}
+
+.tutor-followup-label {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  padding-top: 6px;
+  flex-shrink: 0;
+}
+
+.tutor-followup-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tutor-followup-chip {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-height: 30px;
+  height: auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-inset);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.38;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.tutor-followup-chip:hover {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.tutor-followup-chip.is-instant {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.tutor-followup-bolt {
+  color: var(--accent);
+  font-size: 0.76rem;
+  line-height: 1.38;
+  flex-shrink: 0;
+}
+
+.tutor-followup-q {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .tutor-side-drawer {
   margin: 0 12px 10px;
   padding: 10px 12px;
@@ -4010,6 +4085,104 @@ input:checked + .slider:before {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.tutor-ambient-insight {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-left: 3px solid var(--accent);
+  background: var(--surface-inset);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tutor-ambient-insight-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.tutor-ambient-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tutor-ambient-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.tutor-ambient-summary {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tutor-ambient-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tutor-ambient-act-btn,
+.tutor-ambient-dismiss-btn {
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 0.74rem;
+  border-radius: 5px;
+}
+
+.tutor-ambient-act-btn {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.1);
+  color: var(--text);
+}
+
+.tutor-ambient-act-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.18);
+}
+
+.tutor-ambient-dismiss-btn {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
+@media (max-width: 640px) {
+  .tutor-ambient-insight {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .tutor-ambient-insight-main {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+
+  .tutor-ambient-actions {
+    justify-content: flex-end;
+  }
 }
 
 /* Artifacts Pane */

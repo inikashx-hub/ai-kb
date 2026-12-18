@@ -736,6 +736,7 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     events: any;
     event?: undefined;
     messages?: undefined;
+    draftOnly?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
@@ -763,6 +764,7 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
         status: string;
     };
     messages?: undefined;
+    draftOnly?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
@@ -779,6 +781,7 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     slot: string;
     slotLabel: string;
     messages: any[];
+    draftOnly?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
@@ -797,6 +800,7 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     slotLabel: string;
     draftId: any;
     messageId: any;
+    draftOnly?: undefined;
     threadId?: undefined;
     files?: undefined;
     fileId?: undefined;
@@ -808,6 +812,24 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     events?: undefined;
     event?: undefined;
     messages?: undefined;
+    ok: boolean;
+    slot: string;
+    slotLabel: string;
+    draftOnly: boolean;
+    draftId: any;
+    messageId: any;
+    threadId?: undefined;
+    files?: undefined;
+    fileId?: undefined;
+    content?: undefined;
+    file?: undefined;
+    tasks?: undefined;
+    task?: undefined;
+} | {
+    events?: undefined;
+    event?: undefined;
+    messages?: undefined;
+    draftOnly?: undefined;
     draftId?: undefined;
     ok: boolean;
     slot: string;
@@ -824,6 +846,7 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     events?: undefined;
     event?: undefined;
     messages?: undefined;
+    draftOnly?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
@@ -840,6 +863,7 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     events?: undefined;
     event?: undefined;
     messages?: undefined;
+    draftOnly?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
@@ -856,6 +880,7 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     events?: undefined;
     event?: undefined;
     messages?: undefined;
+    draftOnly?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
@@ -880,6 +905,7 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     events?: undefined;
     event?: undefined;
     messages?: undefined;
+    draftOnly?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
@@ -896,6 +922,7 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     events?: undefined;
     event?: undefined;
     messages?: undefined;
+    draftOnly?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;

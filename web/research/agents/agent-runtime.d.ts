@@ -98,6 +98,7 @@ export interface PreferenceChoiceOption {
     label: string;
     description: string;
     argsPatch: Record<string, any>;
+    isDefault?: boolean;
 }
 export declare function detectPreferenceAmbiguityFork({ toolName, args, meta, }?: {
     toolName?: string;

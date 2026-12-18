@@ -25,6 +25,7 @@ import {
   summarizeBatchProgress,
   validateArtifactBridgeMessage,
 } from "../../lib/project-core.mjs";
+import { selectFollowupChipsForTurn } from "../../lib/sleep-time-compute-core.mjs";
 import { switchMode } from "./navigation.js";
 import { openProjectTutorWithSeed } from "./search.js";
 import {
@@ -601,6 +602,37 @@ export function renderTutorConversation(): void {
   };
 
   const allArts = getAllWorkspaceArtifacts();
+  const lastNode = nodes[nodes.length - 1];
+  const canShowFollowupChips = Boolean(
+    lastNode &&
+      lastNode.role !== "user" &&
+      !lastNode.isStreaming &&
+      !active.isStreaming &&
+      !active.clarification &&
+      !active.pendingApproval &&
+      String(lastNode.text || "").trim().length > 0
+  );
+  const askedQuestions = nodes
+    .filter((x: any) => x?.role === "user")
+    .map((x: any) => String(x?.text || "").trim())
+    .filter(Boolean);
+  const lastUserNode = [...nodes].reverse().find((x: any) => x?.role === "user");
+  const activeTopicScope = String(
+    active.topicScope || active.subject || (domEl("tutorTopicScope") as HTMLSelectElement | null)?.value || ""
+  ).trim();
+  const followupChips = canShowFollowupChips
+    ? selectFollowupChipsForTurn({
+        drafts: appState.sleepFollowupDrafts || [],
+        threadId: active.id,
+        topicScope: activeTopicScope,
+        lastUserText: String(lastUserNode?.text || ""),
+        lastAssistantText: String(lastNode?.text || ""),
+        askedQuestions,
+        consumedIds: appState.sleepFollowupConsumedIds || [],
+        maxChips: 3,
+      })
+    : [];
+
   msgBox.innerHTML = nodes
     .map((n: any) => {
       const isUser = n.role === "user";
@@ -628,6 +660,32 @@ export function renderTutorConversation(): void {
           `;
         })
         .join("");
+      const followupChipsHtml =
+        !isUser && canShowFollowupChips && lastNode && n.id === lastNode.id && followupChips.length
+          ? `
+            <div class="tutor-followup-wrap" role="group" aria-label="Pre-computed follow-up questions">
+              <span class="tutor-followup-label">Next</span>
+              <div class="tutor-followup-chips">
+                ${followupChips
+                  .map(
+                    (c: any) => `
+                      <button
+                        type="button"
+                        class="tutor-followup-chip${c.instantReady ? " is-instant" : ""}"
+                        data-sleep-followup-id="${escapeHtml(c.id)}"
+                        data-sleep-followup-q="${escapeHtml(c.predictedQuestion)}"
+                        title="${escapeHtml(c.instantReady ? "Pre-computed draft ready — instant answer" : "Ask follow-up with live tools")}"
+                      >
+                        ${c.instantReady ? '<span class="tutor-followup-bolt" aria-hidden="true">⚡</span>' : ""}
+                        <span class="tutor-followup-q">${escapeHtml(c.predictedQuestion)}</span>
+                      </button>
+                    `
+                  )
+                  .join("")}
+              </div>
+            </div>
+          `
+          : "";
       return `
         <div class="tutor-msg ${isUser ? "user" : "model"}" data-node-id="${escapeHtml(n.id)}">
           <div class="tutor-msg-head">
@@ -637,6 +695,7 @@ export function renderTutorConversation(): void {
           ${toolTimelineHtml}
           <div class="tutor-msg-body">${html}</div>
           ${artCards}
+          ${followupChipsHtml}
         </div>
       `;
     })
@@ -644,6 +703,21 @@ export function renderTutorConversation(): void {
 
   msgBox.querySelectorAll("button[data-open-art]").forEach((btn: any) => {
     btn.addEventListener("click", () => renderArtifactWorkspace(btn.dataset.openArt || ""));
+  });
+  msgBox.querySelectorAll("button[data-sleep-followup-id]").forEach((btn: any) => {
+    btn.addEventListener("click", () => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("ai-kb-select-sleep-followup", {
+            detail: {
+              threadId: active.id,
+              draftId: btn.dataset.sleepFollowupId || "",
+              predictedQuestion: btn.dataset.sleepFollowupQ || "",
+            },
+          })
+        );
+      }
+    });
   });
   msgBox.scrollTop = msgBox.scrollHeight;
 }

@@ -213,4 +213,8 @@ export declare function removeSavedTrackEntry(entries?: any[], targetRaw?: strin
 };
 export declare function resolveSplitPaneThread(threads?: any[], primaryThreadId?: string, preferredSplitId?: string): any;
 export declare function resolveSideMessageSources(sideMsg?: any, fallbackSources?: any[]): any[];
+export declare function buildConversationMessagesFromNodes(nodes?: any[], latestUserText?: string, excludeNodeIds?: string[]): Array<{
+    role: 'user' | 'model';
+    text: string;
+}>;
 //# sourceMappingURL=threads-synthesis.d.ts.map

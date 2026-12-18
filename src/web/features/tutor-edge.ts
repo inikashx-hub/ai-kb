@@ -106,6 +106,8 @@ export function connectEdgeWs(): void {
             }
             handleApprovalResolvedEvent(msg);
             window.renderAllModes?.();
+          } else if (msg?.type === "sleep_compute_updated") {
+            window.dispatchEvent(new CustomEvent("ai-kb-sleep-compute-updated", { detail: msg }));
           }
         } catch {}
       });
@@ -229,6 +231,9 @@ export async function refreshEdgeAuthStatus(): Promise<any> {
         void refreshWorkspaceVaultStatuses({ quiet: true });
         void refreshWorkspaceOauthStatus();
         void loadMcpConnectors({ quiet: true });
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("ai-kb-sleep-compute-updated", { detail: { type: "auth_unlocked" } }));
+        }
       }
       updateTopbarAuthBadge();
       const syncBtn = domEl("tutorEdgeSyncNowBtn");

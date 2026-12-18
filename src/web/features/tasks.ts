@@ -495,7 +495,7 @@ function bindFeedApprovalList(container: HTMLElement | null): void {
   });
 }
 
-function loadRecentPracticedTopicsMap(): Record<string, number> {
+export function loadRecentPracticedTopicsMap(): Record<string, number> {
   try {
     const raw = JSON.parse(safeGet(TOPIC_PRACTICED_KEY, "{}"));
     return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
@@ -537,7 +537,7 @@ export function getClientFocusState(overrides: Record<string, any> = {}): string
   });
 }
 
-async function syncProactiveFeedbackToEdge(outcome: string, auditEntry?: any): Promise<void> {
+export async function syncProactiveFeedbackToEdge(outcome: string, auditEntry?: any): Promise<void> {
   if (!appState.edgeWorkspaceUnlocked) return;
   try {
     const endpoints = getUnifiedEdgeEndpoints();

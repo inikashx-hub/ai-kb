@@ -1,13 +1,16 @@
 import {
+  SLEEP_INF_DISMISSED_KEY,
   appState,
   DATA,
   DEFAULT_PROJECT_INST,
   HOME_BRIEF_EXPANDED_KEY,
   getActiveDomainPack,
+  safeGet,
   safeSet,
   tutorThreadAbortMap,
 } from "../core/state.js";
 import { copyText, domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
+import { escapeHtml } from "../../lib/studio-core.mjs";
 import {
   appendTurnPairToThread,
   buildConversationMessagesFromNodes,
@@ -16,7 +19,13 @@ import {
   parseArtifactsFromResponse,
   parseSlashCommand,
 } from "../../lib/project-core.mjs";
-import { applyEvpiChoiceToTurnParams, assessQueryClarificationEvpi } from "../../lib/proactivity-core.mjs";
+import {
+  applyEvpiChoiceToTurnParams,
+  assessQueryClarificationEvpi,
+  normalizeAuditDecisionEntry,
+  recordInterventionFeedback,
+} from "../../lib/proactivity-core.mjs";
+import { selectAmbientInnerThoughtCue } from "../../lib/sleep-time-compute-core.mjs";
 import { getOrderedBrowserKeyEntries, loadBrowserKeyPool } from "./keys.js";
 import { handleApprovalResolvedEvent, switchMode } from "./navigation.js";
 import {
@@ -42,7 +51,17 @@ import {
 } from "./tutor-storage.js";
 import { renderMorningBriefCard } from "./google-workspace.js";
 import { openAuthWorkspaceModal, openBrowserTakeoverModal } from "./takeover-nodes.js";
-import { renderHomePriorityDeck, scheduleBoundaryProactiveCheck } from "./tasks.js";
+import {
+  getClientFocusState,
+  loadLocalProactiveAudit,
+  loadLocalProactiveCalibration,
+  loadRecentPracticedTopicsMap,
+  renderHomePriorityDeck,
+  saveLocalProactiveAudit,
+  saveLocalProactiveCalibration,
+  scheduleBoundaryProactiveCheck,
+  syncProactiveFeedbackToEdge,
+} from "./tasks.js";
 import type { NormalizedApprovalDescriptor } from "./tool-approval-ui.js";
 import {
   getTutorThreadsState,
@@ -207,7 +226,240 @@ export function ingestModelOutputs(
       prevFocusState: "chat_streaming",
       focusOverrides: { chatStreaming: false },
     });
+    scheduleSleepFollowupRefresh(8500);
   }
+}
+
+let sleepFollowupRefreshTimer: any = null;
+let ambientInsightInputTimer: any = null;
+
+export function loadDismissedSleepInferenceIds(): string[] {
+  if (Array.isArray(appState.sleepInferenceDismissedIds) && appState.sleepInferenceDismissedIds.length) {
+    return appState.sleepInferenceDismissedIds;
+  }
+  try {
+    const parsed = JSON.parse(safeGet(SLEEP_INF_DISMISSED_KEY, "[]"));
+    const clean = (Array.isArray(parsed) ? parsed : []).map((x: any) => String(x || "").trim()).filter(Boolean).slice(-60);
+    appState.sleepInferenceDismissedIds = clean;
+    return clean;
+  } catch {
+    return [];
+  }
+}
+
+export function markSleepInferenceHandled(inferenceId: string): string[] {
+  const cleanId = String(inferenceId || "").trim();
+  const prev = loadDismissedSleepInferenceIds();
+  if (!cleanId || prev.includes(cleanId)) return prev;
+  const next = [...prev, cleanId].slice(-60);
+  appState.sleepInferenceDismissedIds = next;
+  safeSet(SLEEP_INF_DISMISSED_KEY, JSON.stringify(next));
+  return next;
+}
+
+export function mergeSleepInferences(incoming: any[], opts: { replace?: boolean } = {}): void {
+  const list = Array.isArray(incoming) ? incoming : [];
+  const existing = opts.replace ? [] : Array.isArray(appState.sleepInferences) ? appState.sleepInferences : [];
+  const byKey = new Map<string, any>();
+  for (const inf of [...list, ...existing]) {
+    if (!inf || typeof inf !== "object" || inf.tainted) continue;
+    if (!String(inf.insight || "").trim() && !String(inf.title || "").trim()) continue;
+    const key = String(inf.id || inf.stateHash || inf.title).trim();
+    if (key && !byKey.has(key)) byKey.set(key, inf);
+  }
+  appState.sleepInferences = Array.from(byKey.values()).slice(0, 24);
+}
+
+export function mergeSleepFollowupDrafts(incoming: any[], opts: { replace?: boolean } = {}): void {
+  const list = Array.isArray(incoming) ? incoming : [];
+  const existing = opts.replace ? [] : Array.isArray(appState.sleepFollowupDrafts) ? appState.sleepFollowupDrafts : [];
+  const byKey = new Map<string, any>();
+  for (const d of [...list, ...existing]) {
+    if (!d || typeof d !== "object" || !d.predictedQuestion || !d.draftAnswer) continue;
+    const key = String(d.id || d.predictedQuestion).trim();
+    if (key && !byKey.has(key)) byKey.set(key, d);
+  }
+  appState.sleepFollowupDrafts = Array.from(byKey.values()).slice(0, 24);
+}
+
+function handleAmbientInsightAction(outcome: "accepted" | "dismissed", cue: any): void {
+  if (!cue || !cue.id) return;
+  markSleepInferenceHandled(cue.id);
+  const cal = loadLocalProactiveCalibration();
+  const nextCal = recordInterventionFeedback(cal, outcome, Date.now());
+  saveLocalProactiveCalibration(nextCal);
+
+  const auditEntry = normalizeAuditDecisionEntry({
+    candidateId: cue.id,
+    title: cue.title || "Prepared Insight",
+    source: "inner_thoughts_cue",
+    focusState: getClientFocusState(),
+    decision: outcome === "accepted" ? "INTERVENE_NOW" : "ABSTAIN",
+    netValue: cue.posdpNetValue ?? 0,
+    expectedUtility: cue.motivationScore ?? 0,
+    interruptionCost: 0.18,
+    optionValueOfWaiting: 0.05,
+    staleReason: outcome === "accepted" ? "" : "user_dismissed",
+    rationale: `User ${outcome} ambient prepared insight (motivation=${Number(cue.motivationScore || 0).toFixed(2)}).`,
+    contentHash: cue.contentHash || "",
+  });
+  saveLocalProactiveAudit(auditEntry);
+  void syncProactiveFeedbackToEdge(outcome, auditEntry);
+
+  appState.activeAmbientInsightCue = null;
+  renderAmbientInnerThoughtBar();
+
+  if (outcome === "accepted" && cue.suggestedPrompt) {
+    const { activeId } = getTutorThreadsState();
+    const targetThreadId = String(cue.threadId || activeId || "").trim();
+    if (appState.activeMode !== "home") switchMode("home");
+    void executeThreadTurn(targetThreadId, { prompt: cue.suggestedPrompt });
+  }
+}
+
+export function renderAmbientInnerThoughtBar(): void {
+  const barEl = domEl("tutorAmbientInsightBar");
+  if (!barEl) return;
+
+  if (appState.activeMode !== "home" || appState.tutorVoiceActive) {
+    appState.activeAmbientInsightCue = null;
+    barEl.classList.add("hidden");
+    barEl.setAttribute("data-inference-id", "");
+    barEl.innerHTML = "";
+    return;
+  }
+
+  const { threads, activeId } = getTutorThreadsState();
+  const activeThread = threads.find((t: any) => t.id === activeId) || threads[0];
+  const nodes = activeThread ? getActiveThreadNodes(activeThread) : [];
+  const lastNode = nodes[nodes.length - 1];
+  const lastUserNode = [...nodes].reverse().find((n: any) => n?.role === "user");
+
+  if (
+    activeThread?.isStreaming ||
+    lastNode?.isStreaming ||
+    activeThread?.clarification ||
+    activeThread?.pendingApproval
+  ) {
+    appState.activeAmbientInsightCue = null;
+    barEl.classList.add("hidden");
+    barEl.setAttribute("data-inference-id", "");
+    barEl.innerHTML = "";
+    return;
+  }
+
+  const pack = getActiveDomainPack();
+  const domainPackKeywords: string[] = [
+    pack?.name,
+    pack?.shortLabel,
+    ...(Array.isArray(pack?.gmailAlertKeywords) ? pack.gmailAlertKeywords : []),
+    ...(Array.isArray(pack?.workspaceSlots)
+      ? pack.workspaceSlots.flatMap((s: any) => [
+          s?.label,
+          s?.subject,
+          ...(Array.isArray(s?.keywords) ? s.keywords : []),
+        ])
+      : []),
+  ]
+    .map((x: any) => String(x || "").trim())
+    .filter(Boolean);
+
+  const scopeSel = domEl("tutorTopicScope") as HTMLSelectElement | null;
+  const inputBox = domEl("tutorInputBox") as HTMLTextAreaElement | null;
+  const topicScope = String(activeThread?.topicScope || activeThread?.subject || scopeSel?.value || "").trim();
+  const shownTexts = nodes
+    .filter((n: any) => n && n.role !== "user" && n.text)
+    .map((n: any) => String(n.text));
+
+  const evaluation = selectAmbientInnerThoughtCue({
+    inferences: appState.sleepInferences || [],
+    threadId: activeThread?.id || "",
+    topicScope,
+    composerText: String(inputBox?.value || ""),
+    lastUserText: String(lastUserNode?.text || ""),
+    lastAssistantText: String(lastNode?.text || ""),
+    domainPackKeywords,
+    dismissedIds: loadDismissedSleepInferenceIds(),
+    shownTexts,
+    focusState: getClientFocusState(),
+    calibration: loadLocalProactiveCalibration(),
+    recentDecisions: loadLocalProactiveAudit(),
+    historySignals: { recentPracticedTopics: loadRecentPracticedTopicsMap() },
+  });
+
+  if (evaluation.action !== "SURFACE_CUE" || !evaluation.cue) {
+    appState.activeAmbientInsightCue = null;
+    barEl.classList.add("hidden");
+    barEl.setAttribute("data-inference-id", "");
+    barEl.innerHTML = "";
+    return;
+  }
+
+  const cue = evaluation.cue;
+  appState.activeAmbientInsightCue = cue;
+  barEl.classList.remove("hidden");
+  barEl.setAttribute("data-inference-id", String(cue.id || ""));
+  barEl.innerHTML = `
+    <div class="tutor-ambient-insight-main">
+      <div class="tutor-ambient-head">
+        <span class="meta-tag accent">Prepared insight</span>
+        <strong class="tutor-ambient-title">${escapeHtml(cue.title)}</strong>
+      </div>
+      <span class="tutor-ambient-summary">${escapeHtml(cue.insight)}</span>
+    </div>
+    <div class="tutor-ambient-actions">
+      <button type="button" class="tutor-ambient-act-btn" id="tutorAmbientApplyBtn">Explore</button>
+      <button type="button" class="tutor-ambient-dismiss-btn" id="tutorAmbientDismissBtn" aria-label="Dismiss prepared insight">Dismiss</button>
+    </div>
+  `;
+
+  domEl("tutorAmbientApplyBtn")?.addEventListener("click", () => handleAmbientInsightAction("accepted", cue));
+  domEl("tutorAmbientDismissBtn")?.addEventListener("click", () => handleAmbientInsightAction("dismissed", cue));
+}
+
+export async function refreshSleepFollowupDrafts(opts: { force?: boolean } = {}): Promise<any[]> {
+  if (typeof fetch !== "function") return appState.sleepFollowupDrafts || [];
+  const canQuery =
+    !appState.edgeAuthState?.checked ||
+    Boolean(appState.edgeWorkspaceUnlocked) ||
+    Boolean(appState.edgeAuthState?.needsBootstrap);
+  if (!canQuery) return appState.sleepFollowupDrafts || [];
+  const nowMs = Date.now();
+  if (!opts.force && nowMs - Number(appState.sleepFollowupLastFetchedMs || 0) < 2500) {
+    return appState.sleepFollowupDrafts || [];
+  }
+  appState.sleepFollowupLastFetchedMs = nowMs;
+  try {
+    const endpoints = getUnifiedEdgeEndpoints();
+    if (!endpoints?.sleepComputeUrl) return appState.sleepFollowupDrafts || [];
+    const resp = await edgeRelayAwareFetch(endpoints.sleepComputeUrl, {
+      headers: edgeAuthHeaders(),
+    });
+    if (!resp?.ok) return appState.sleepFollowupDrafts || [];
+    const data = await resp.json().catch(() => ({}));
+    let updated = false;
+    if (Array.isArray(data?.followupDrafts)) {
+      mergeSleepFollowupDrafts(data.followupDrafts, { replace: true });
+      updated = true;
+    }
+    if (Array.isArray(data?.inferences)) {
+      mergeSleepInferences(data.inferences, { replace: true });
+      updated = true;
+    }
+    if (updated && appState.activeMode === "home") {
+      renderTutorConversation();
+      renderAmbientInnerThoughtBar();
+    }
+  } catch {}
+  return appState.sleepFollowupDrafts || [];
+}
+
+export function scheduleSleepFollowupRefresh(delayMs = 8500): void {
+  if (sleepFollowupRefreshTimer) clearTimeout(sleepFollowupRefreshTimer);
+  sleepFollowupRefreshTimer = setTimeout(() => {
+    sleepFollowupRefreshTimer = null;
+    void refreshSleepFollowupDrafts({ force: true });
+  }, Math.max(200, Number(delayMs) || 8500));
 }
 
 export function applyToolApprovalToThread(
@@ -363,6 +615,12 @@ export async function consumeChatSseStream(
           replaceThreadInCache(thread);
           renderTutorAll();
         }
+        if (Array.isArray(evt.followupDrafts) && evt.followupDrafts.length) {
+          mergeSleepFollowupDrafts(evt.followupDrafts);
+        }
+        if (Array.isArray(evt.inferences) && evt.inferences.length) {
+          mergeSleepInferences(evt.inferences);
+        }
         if (evt.done && evt.paused) {
           paused = true;
         }
@@ -379,6 +637,7 @@ export async function consumeChatSseStream(
 export function renderTutorAll(): void {
   renderTutorSidebar();
   renderTutorConversation();
+  renderAmbientInnerThoughtBar();
   renderArtifactWorkspace();
   renderTutorBatchProgressBar();
   renderTutorAlertsUi();
@@ -468,6 +727,7 @@ export async function executeThreadTurn(
     preferArtifactOverride?: boolean;
     enableToolsOverride?: boolean;
     backgroundOverride?: boolean;
+    allowSleepDirectServe?: boolean;
     role?: string;
   } = {}
 ): Promise<void> {
@@ -587,6 +847,7 @@ export async function executeThreadTurn(
       enableTools,
       clarificationResolved: Boolean(opts.clarificationResolved),
       background: Boolean(opts.backgroundOverride),
+      ...(opts.allowSleepDirectServe ? { allowSleepDirectServe: true } : {}),
       instructions: loadProjectInstructions(),
       projectMemory: loadProjectMemory(),
       pinnedIds: Array.from(loadPinnedSourceIds()),
@@ -801,6 +1062,110 @@ export function initTutorBindings(): void {
     void executeThreadTurn(activeId, { prompt });
   });
 
+  window.addEventListener("ai-kb-sleep-compute-updated", () => {
+    void refreshSleepFollowupDrafts({ force: true });
+  });
+
+  window.addEventListener("ai-kb-select-sleep-followup", (e: any) => {
+    const detail = e?.detail || {};
+    const draftId = String(detail.draftId || "").trim();
+    const fallbackQuestion = String(detail.predictedQuestion || "").trim();
+    const { threads, activeId } = getTutorThreadsState();
+    const threadId = String(detail.threadId || activeId || "");
+    let thread = threads.find((t: any) => t.id === threadId) || threads[0];
+    if (!thread) return;
+
+    const drafts = Array.isArray(appState.sleepFollowupDrafts) ? appState.sleepFollowupDrafts : [];
+    const draft =
+      drafts.find((d: any) => d?.id === draftId) ||
+      drafts.find((d: any) => String(d?.predictedQuestion || "").trim() === fallbackQuestion) ||
+      null;
+    const questionText = String(draft?.predictedQuestion || fallbackQuestion || "").trim();
+    if (!questionText) return;
+
+    const markId = String(draft?.id || draftId || "").trim();
+    if (markId && !appState.sleepFollowupConsumedIds.includes(markId)) {
+      appState.sleepFollowupConsumedIds = [...appState.sleepFollowupConsumedIds, markId].slice(-40);
+    }
+
+    const canServeInstant = Boolean(
+      draft && !draft.tainted && !draft.requiresLiveTools && String(draft.draftAnswer || "").trim()
+    );
+    if (canServeInstant) {
+      const pair = appendTurnPairToThread(thread, {
+        userText: questionText,
+        modelText: String(draft.draftAnswer),
+        isStreaming: false,
+      });
+      thread = pair.thread || thread;
+      const modelNode = pair.modelNode || pair;
+      const srcModel = String(draft.sourceModel || "").trim();
+      modelNode.model =
+        srcModel && srcModel !== "deterministic" ? `sleep-time-compute (${srcModel})` : "sleep-time-compute";
+      modelNode.toolEvents = [
+        {
+          id: makeThreadUid("slp"),
+          name: "sleep_time_compute",
+          layerLabel: "Sleep-Time Compute · Instant Follow-Up",
+          summary: `Served pre-computed follow-up (${Math.round((Number(draft.confidence) || 0.8) * 100)}% confidence)`,
+          status: "done",
+          durationMs: 1,
+        },
+      ];
+      ingestModelOutputs(thread, modelNode, { finalizeStatus: true });
+      replaceThreadInCache(thread);
+      renderTutorAll();
+
+      const canPingSleepRun =
+        !appState.edgeAuthState?.checked ||
+        Boolean(appState.edgeWorkspaceUnlocked) ||
+        Boolean(appState.edgeAuthState?.needsBootstrap);
+      if (canPingSleepRun) {
+        const endpoints = getUnifiedEdgeEndpoints();
+        if (endpoints?.sleepComputeRunUrl) {
+          const recentMsgs = getActiveThreadNodes(thread)
+            .slice(-4)
+            .map((n: any) => ({ role: n.role === "user" ? "user" : "model", text: String(n.text || "") }));
+          void edgeRelayAwareFetch(endpoints.sleepComputeRunUrl, {
+            method: "POST",
+            headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({
+              triggerKind: "idle_gap",
+              ignoreIdleGapCheck: true,
+              threadId: thread.id,
+              topicScope: String(thread.topicScope || ""),
+              recentMessages: recentMsgs,
+            }),
+          })
+            .then(async (r: any) => {
+              if (!r?.ok) return;
+              const d = await r.json().catch(() => ({}));
+              let updated = false;
+              if (Array.isArray(d?.followupDrafts)) {
+                mergeSleepFollowupDrafts(d.followupDrafts, { replace: true });
+                updated = true;
+              }
+              if (Array.isArray(d?.inferences)) {
+                mergeSleepInferences(d.inferences, { replace: true });
+                updated = true;
+              }
+              if (updated && appState.activeMode === "home") {
+                renderTutorConversation();
+                renderAmbientInnerThoughtBar();
+              }
+            })
+            .catch(() => {});
+        }
+      }
+      return;
+    }
+
+    void executeThreadTurn(thread.id, {
+      prompt: questionText,
+      allowSleepDirectServe: true,
+    });
+  });
+
   const sendBtn = domEl("tutorSendBtn");
   const stopBtn = domEl("tutorStopBtn");
   const inputBox = domEl("tutorInputBox") as HTMLTextAreaElement | null;
@@ -886,6 +1251,13 @@ export function initTutorBindings(): void {
         e.preventDefault();
         void submit();
       }
+    });
+    inputBox.addEventListener("input", () => {
+      if (ambientInsightInputTimer) clearTimeout(ambientInsightInputTimer);
+      ambientInsightInputTimer = setTimeout(() => {
+        ambientInsightInputTimer = null;
+        renderAmbientInnerThoughtBar();
+      }, 220);
     });
   }
 
@@ -1253,6 +1625,11 @@ export function initTutorBindings(): void {
       scopeSel.appendChild(opt);
     }
   }
+  if (scopeSel && !scopeSel.dataset.ambientBound) {
+    scopeSel.dataset.ambientBound = "1";
+    scopeSel.addEventListener("change", () => renderAmbientInnerThoughtBar());
+  }
 
   renderTutorAll();
+  void refreshSleepFollowupDrafts();
 }

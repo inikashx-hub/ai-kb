@@ -345,6 +345,12 @@ export interface WebAppState {
   makeSelectedArtifactId: string;
   makeArtifactMode: string;
   makeRunState: MakeRunState;
+  sleepFollowupDrafts: any[];
+  sleepFollowupConsumedIds: string[];
+  sleepFollowupLastFetchedMs: number;
+  sleepInferences: any[];
+  sleepInferenceDismissedIds: string[];
+  activeAmbientInsightCue: any;
   [key: string]: any;
 }
 

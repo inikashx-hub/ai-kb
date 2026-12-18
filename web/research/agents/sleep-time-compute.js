@@ -9,6 +9,7 @@
  *    to reduce TTFT and amortize reasoning tokens across turns.
  */
 import { buildTextModelAttemptSequence, createCooldownTracker, findNextCascadeIndex, isVertexExpressKey, } from './gemini-cascade.js';
+import { evaluateProactiveIntervention } from './proactivity.js';
 export const SLEEP_COMPUTE_MODEL = 'gemini-3.5-flash-lite';
 export const SLEEP_COMPUTE_FALLBACK_MODELS = [
     'gemini-3.8-flash',
@@ -558,7 +559,7 @@ export function buildDeterministicSleepSynthesis(context, opts = {}) {
         const targetEvents = urgentOrHigh.length ? urgentOrHigh : cleanEvents;
         const summaryText = targetEvents
             .slice(0, 3)
-            .map((e) => `${e.title}${e.summary ? ` (${e.summary.slice(0, 90)})` : ''}`)
+            .map((e) => `${e.title}${e.summary ? ` (${sanitizeSleepText(e.summary, 150)})` : ''}`)
             .join('; ');
         inferences.push({
             kind: 'webhook_digest',
@@ -582,21 +583,30 @@ export function buildDeterministicSleepSynthesis(context, opts = {}) {
     const lastUserTurn = [...context.turns].reverse().find((t) => t.role === 'user');
     const lastAssistantTurn = [...context.turns].reverse().find((t) => t.role === 'assistant');
     if (lastUserTurn || context.weakTopics.length > 0) {
-        const focusTopic = context.topicScope || context.weakTopics[0] || 'current workspace items';
-        if (context.weakTopics.length > 0 || context.upcomingEvents.length > 0) {
+        const resolvedTopic = String(context.topicScope || context.weakTopics[0] || '').trim();
+        const focusTopic = resolvedTopic || 'this topic';
+        if (context.weakTopics.length > 0 ||
+            context.upcomingEvents.length > 0 ||
+            (resolvedTopic && (context.dueTasks.length > 0 || context.alerts.length > 0 || context.followupsList.length > 0))) {
             inferences.push({
                 kind: 'state_synthesis',
-                title: `Active focus synthesis for ${focusTopic}`,
+                title: resolvedTopic ? `Active focus synthesis for ${resolvedTopic}` : 'Active focus synthesis',
                 insight: [
                     context.upcomingEvents.length ? `Upcoming schedule: ${context.upcomingEvents.slice(0, 2).join('; ')}` : '',
                     context.dueTasks.length ? `Due tasks (${context.dueTasks.length}): ${context.dueTasks.slice(0, 2).join('; ')}` : '',
+                    context.alerts.length ? `Alerts: ${context.alerts.slice(0, 2).join('; ')}` : '',
+                    context.followupsList.length ? `Follow-ups: ${context.followupsList.slice(0, 2).join('; ')}` : '',
                     context.weakTopics.length ? `Priority weak areas: ${context.weakTopics.slice(0, 3).join(', ')}` : '',
                 ]
                     .filter(Boolean)
                     .join(' | '),
-                topicScope: focusTopic,
+                topicScope: resolvedTopic,
                 confidence: 0.78,
-                supportingSignals: [...context.weakTopics.slice(0, 2), ...context.dueTasks.slice(0, 2)],
+                supportingSignals: [
+                    ...context.weakTopics.slice(0, 2),
+                    ...context.dueTasks.slice(0, 2),
+                    ...context.alerts.slice(0, 1),
+                ],
             });
         }
         if (lastUserTurn || context.dueTasks.length || context.upcomingEvents.length) {
@@ -608,12 +618,32 @@ export function buildDeterministicSleepSynthesis(context, opts = {}) {
             ].filter(Boolean);
             if (contextSummaryParts.length > 0) {
                 followupDrafts.push({
-                    predictedQuestion: `What are my next priorities and status for ${focusTopic}?`,
+                    predictedQuestion: resolvedTopic
+                        ? `What are my next priorities and status for ${resolvedTopic}?`
+                        : 'What are my next priorities and open tasks?',
                     draftAnswer: contextSummaryParts.join('. '),
-                    topicScope: focusTopic,
+                    topicScope: resolvedTopic,
                     confidence: 0.76,
                     requiresLiveTools: false,
                     keyFacts: contextSummaryParts.slice(0, 4),
+                });
+            }
+            if (lastAssistantTurn?.text && followupDrafts.length < maxDrafts) {
+                const snippet = sanitizeSleepText(lastAssistantTurn.text, 220);
+                const focusAction = context.weakTopics.length
+                    ? `Key areas to practice next: ${context.weakTopics.slice(0, 3).join(', ')}.`
+                    : context.dueTasks.length
+                        ? `Open tasks to verify: ${context.dueTasks.slice(0, 2).join('; ')}.`
+                        : 'Apply the core steps from this answer to one concrete example or self-check.';
+                followupDrafts.push({
+                    predictedQuestion: resolvedTopic
+                        ? `Turn the ${resolvedTopic} takeaways into a quick self-check`
+                        : 'Turn these takeaways into a quick self-check',
+                    draftAnswer: `${resolvedTopic ? `Quick Recap (${resolvedTopic})` : 'Quick Recap'}: ${snippet} — Next step: ${focusAction}`,
+                    topicScope: resolvedTopic,
+                    confidence: 0.78,
+                    requiresLiveTools: false,
+                    keyFacts: [snippet.slice(0, 140), focusAction].filter(Boolean),
                 });
             }
         }
@@ -828,6 +858,281 @@ export function selectSleepPrecomputationForQuery({ state, workspaceId = 'defaul
             ...relevantInferences.map((i) => i.id),
         ],
         promptContextBlock: lines.join('\n'),
+    };
+}
+export function selectFollowupChipsForTurn({ drafts = [], workspaceId = '', threadId = '', topicScope = '', lastUserText = '', lastAssistantText = '', askedQuestions = [], consumedIds = [], maxChips = 3, nowMs = Date.now(), } = {}) {
+    const list = Array.isArray(drafts) ? drafts : [];
+    if (!list.length)
+        return [];
+    const limit = Math.max(1, Math.min(3, Number(maxChips) || 3));
+    const cleanWs = String(workspaceId || '').trim();
+    const cleanThread = String(threadId || '').trim();
+    const cleanTopic = String(topicScope || '').trim().toLowerCase();
+    const turnTokens = tokenizeSleepText(`${topicScope || ''} ${lastUserText || ''} ${String(lastAssistantText || '').slice(0, 600)}`);
+    const consumedSet = new Set((Array.isArray(consumedIds) ? consumedIds : []).map((id) => String(id || '').trim()).filter(Boolean));
+    const askedNormSet = new Set([lastUserText, ...(Array.isArray(askedQuestions) ? askedQuestions : [])]
+        .map((q) => String(q || '').trim().toLowerCase().replace(/\s+/g, ' '))
+        .filter(Boolean));
+    const seenQuestions = new Set();
+    const scored = [];
+    for (const raw of list) {
+        if (!raw || typeof raw !== 'object')
+            continue;
+        const id = String(raw.id || '').trim();
+        if (id && consumedSet.has(id))
+            continue;
+        if (cleanWs && raw.workspaceId && String(raw.workspaceId).trim() !== cleanWs)
+            continue;
+        const exp = Number(raw.expiresAtMs);
+        if (Number.isFinite(exp) && exp > 0 && exp <= nowMs)
+            continue;
+        const predictedQuestion = sanitizeSleepText(raw.predictedQuestion || '', 220);
+        const draftAnswer = sanitizeSleepText(raw.draftAnswer || '', 1100);
+        if (!predictedQuestion || !draftAnswer)
+            continue;
+        if (containsPromptInjectionRisk(`${predictedQuestion} ${draftAnswer}`))
+            continue;
+        const normQ = predictedQuestion.toLowerCase().replace(/\s+/g, ' ');
+        if (askedNormSet.has(normQ) || seenQuestions.has(normQ))
+            continue;
+        seenQuestions.add(normQ);
+        const draftThread = String(raw.threadId || '').trim();
+        const draftTopic = String(raw.topicScope || '').trim();
+        const draftTokens = Array.isArray(raw.keywords) && raw.keywords.length
+            ? raw.keywords
+            : tokenizeSleepText(`${predictedQuestion} ${draftTopic}`);
+        const kwScore = turnTokens.length ? computeKeywordMatchScore(turnTokens, draftTokens) : 0.25;
+        const conf = Number.isFinite(Number(raw.confidence)) ? Math.max(0.1, Math.min(0.99, Number(raw.confidence))) : 0.75;
+        const hitPenalty = Number(raw.hitCount || 0) > 0 ? 0.25 : 0;
+        let relevance = kwScore * 0.45 + conf * 0.2 - hitPenalty;
+        if (cleanThread && draftThread && draftThread === cleanThread)
+            relevance += 0.35;
+        else if (cleanThread && draftThread && draftThread !== cleanThread)
+            relevance -= 0.08;
+        if (cleanTopic && draftTopic && draftTopic.toLowerCase() === cleanTopic)
+            relevance += 0.22;
+        const tainted = Boolean(raw.tainted);
+        const requiresLiveTools = Boolean(raw.requiresLiveTools);
+        const instantReady = Boolean(!tainted && !requiresLiveTools && draftAnswer.length > 0);
+        if (instantReady)
+            relevance += 0.06;
+        scored.push({
+            createdAtMs: Number(raw.createdAtMs || 0) || 0,
+            candidate: {
+                id: id || `slpdft-${stableHash64(`${cleanThread}:${predictedQuestion}`)}`,
+                workspaceId: String(raw.workspaceId || cleanWs || 'default'),
+                threadId: draftThread,
+                topicScope: draftTopic,
+                predictedQuestion,
+                draftAnswer,
+                keyFacts: Array.isArray(raw.keyFacts) ? raw.keyFacts.map((k) => sanitizeSleepText(k, 160)).filter(Boolean) : [],
+                confidence: conf,
+                requiresLiveTools,
+                canDirectServe: Boolean(raw.canDirectServe ?? instantReady),
+                tainted,
+                sourceModel: String(raw.sourceModel || 'sleep-time-compute'),
+                instantReady,
+                relevanceScore: Number(Math.max(0, Math.min(1.5, relevance)).toFixed(4)),
+            },
+        });
+    }
+    scored.sort((a, b) => b.candidate.relevanceScore - a.candidate.relevanceScore ||
+        b.createdAtMs - a.createdAtMs ||
+        b.candidate.confidence - a.candidate.confidence);
+    return scored.slice(0, limit).map((x) => x.candidate);
+}
+export function selectAmbientInnerThoughtCue({ inferences = [], workspaceId = '', threadId = '', topicScope = '', composerText = '', lastUserText = '', lastAssistantText = '', domainPackKeywords = [], dismissedIds = [], shownTexts = [], focusState = 'idle', calibration = {}, recentDecisions = [], historySignals = {}, minMotivationScore = 0.46, nowMs = Date.now(), } = {}) {
+    const cleanFocus = calibration?.dndEnabled ? 'dnd' : String(focusState || 'idle').trim() || 'idle';
+    if (cleanFocus !== 'idle') {
+        return {
+            action: 'SILENCE',
+            cue: null,
+            abstainReason: `focus_${cleanFocus}`,
+            evaluatedCount: 0,
+            topMotivationScore: 0,
+            posdp: { decision: 'ABSTAIN', netValue: 0, staleReason: `focus_${cleanFocus}` },
+        };
+    }
+    const list = Array.isArray(inferences) ? inferences : [];
+    if (!list.length) {
+        return {
+            action: 'SILENCE',
+            cue: null,
+            abstainReason: 'no_inferences',
+            evaluatedCount: 0,
+            topMotivationScore: 0,
+            posdp: { decision: 'ABSTAIN', netValue: 0, staleReason: 'no_inferences' },
+        };
+    }
+    const cleanWs = String(workspaceId || '').trim();
+    const cleanThread = String(threadId || '').trim();
+    const cleanTopic = String(topicScope || '').trim().toLowerCase();
+    const composerTokens = tokenizeSleepText(composerText || '');
+    const threadTokens = tokenizeSleepText(`${topicScope || ''} ${composerText || ''} ${lastUserText || ''} ${String(lastAssistantText || '').slice(0, 500)}`);
+    const packTokens = tokenizeSleepText((Array.isArray(domainPackKeywords) ? domainPackKeywords : []).join(' '));
+    const viewTokens = Array.from(new Set([...threadTokens, ...packTokens]));
+    if (!viewTokens.length && !cleanThread && !cleanTopic) {
+        return {
+            action: 'SILENCE',
+            cue: null,
+            abstainReason: 'empty_view_context',
+            evaluatedCount: 0,
+            topMotivationScore: 0,
+            posdp: { decision: 'ABSTAIN', netValue: 0, staleReason: 'empty_view_context' },
+        };
+    }
+    const dismissedSet = new Set((Array.isArray(dismissedIds) ? dismissedIds : []).map((x) => String(x || '').trim()).filter(Boolean));
+    const seenHaystack = [
+        String(lastAssistantText || ''),
+        ...(Array.isArray(shownTexts) ? shownTexts.map((x) => String(x || '')) : []),
+    ]
+        .join('\n')
+        .toLowerCase();
+    let evaluatedCount = 0;
+    let topMotivationScore = 0;
+    const candidates = [];
+    for (const raw of list) {
+        if (!raw || typeof raw !== 'object')
+            continue;
+        const id = String(raw.id || '').trim();
+        if (id && dismissedSet.has(id))
+            continue;
+        if (cleanWs && raw.workspaceId && String(raw.workspaceId).trim() !== cleanWs)
+            continue;
+        const exp = Number(raw.expiresAtMs);
+        if (Number.isFinite(exp) && exp > 0 && exp <= nowMs)
+            continue;
+        if (raw.tainted)
+            continue;
+        const title = sanitizeSleepText(raw.title || '', 120);
+        const insight = sanitizeSleepText(raw.insight || '', 260);
+        if (!insight && !title)
+            continue;
+        if (containsPromptInjectionRisk(`${title} ${insight}`))
+            continue;
+        const insightSnippet = insight.toLowerCase().slice(0, 72);
+        if (insightSnippet && seenHaystack.includes(insightSnippet))
+            continue;
+        const draftThread = String(raw.threadId || '').trim();
+        const draftTopic = String(raw.topicScope || '').trim();
+        const infTokens = Array.from(new Set([
+            ...(Array.isArray(raw.keywords) ? raw.keywords.map((k) => String(k || '').toLowerCase()) : []),
+            ...tokenizeSleepText(`${title} ${insight} ${draftTopic}`),
+        ].filter(Boolean)));
+        const threadMatch = Boolean(cleanThread && draftThread && draftThread === cleanThread);
+        const topicMatch = Boolean(cleanTopic && draftTopic && draftTopic.toLowerCase() === cleanTopic);
+        const matchedTerms = viewTokens.filter((t) => infTokens.includes(t));
+        // Inner Thoughts: remain silent unless directly connected to active thread, topic, or domain pack keywords.
+        if (!threadMatch && !topicMatch && matchedTerms.length === 0)
+            continue;
+        evaluatedCount += 1;
+        const threadKw = threadTokens.length ? computeKeywordMatchScore(threadTokens, infTokens) : 0;
+        const packKw = packTokens.length ? computeKeywordMatchScore(packTokens, infTokens) : 0;
+        const composerKw = composerTokens.length ? computeKeywordMatchScore(composerTokens, infTokens) : 0;
+        const relevanceScore = Number(Math.min(1, Math.max(threadKw, packKw * 0.85, composerKw)).toFixed(4));
+        const conf = Number.isFinite(Number(raw.confidence))
+            ? Math.max(0.2, Math.min(0.99, Number(raw.confidence)))
+            : 0.74;
+        const ageMs = Math.max(0, nowMs - (Number(raw.createdAtMs || 0) || nowMs));
+        const recencyAdj = ageMs > 2 * 3_600_000 ? -0.06 : 0;
+        const signalBonus = Array.isArray(raw.supportingSignals) && raw.supportingSignals.length > 0 ? 0.08 : 0;
+        const rawMotivation = relevanceScore * 0.42 +
+            conf * 0.24 +
+            (threadMatch ? 0.22 : cleanThread && draftThread && draftThread !== cleanThread ? -0.06 : 0) +
+            (topicMatch ? 0.16 : 0) +
+            (composerKw > 0.15 ? 0.12 : 0) +
+            signalBonus +
+            recencyAdj;
+        const motivationScore = Number(Math.max(0, Math.min(0.99, rawMotivation)).toFixed(4));
+        if (motivationScore > topMotivationScore)
+            topMotivationScore = motivationScore;
+        if (motivationScore < Number(minMotivationScore || 0.46))
+            continue;
+        const contentHash = String(raw.stateHash || stableHash64(`${id}:${title}:${insight}`)).slice(0, 80);
+        const kind = raw.kind === 'webhook_digest' || raw.kind === 'state_synthesis' ? raw.kind : 'inference';
+        const focusLabel = draftTopic || matchedTerms[0] || topicScope || 'this topic';
+        const suggestedPrompt = title
+            ? `Connect this prepared insight ("${title}": ${insight}) to my current ${focusLabel} study plan and give me the clearest next action.`
+            : `Use this prepared insight (${insight}) to guide my next step on ${focusLabel}.`;
+        candidates.push({
+            createdAtMs: Number(raw.createdAtMs || 0) || 0,
+            cue: {
+                id: id || `slpinf-${stableHash64(`${title}:${insight}`)}`,
+                workspaceId: String(raw.workspaceId || cleanWs || 'default'),
+                threadId: draftThread,
+                topicScope: draftTopic,
+                kind,
+                title: title || 'Prepared Insight',
+                insight,
+                motivationScore,
+                relevanceScore,
+                posdpDecision: 'ABSTAIN',
+                posdpNetValue: 0,
+                confidence: conf,
+                tainted: false,
+                contentHash,
+                suggestedPrompt,
+                matchedTerms: matchedTerms.slice(0, 5),
+            },
+        });
+    }
+    if (!candidates.length) {
+        return {
+            action: 'SILENCE',
+            cue: null,
+            abstainReason: evaluatedCount > 0 ? 'below_motivation_threshold' : 'no_matching_inference',
+            evaluatedCount,
+            topMotivationScore,
+            posdp: { decision: 'ABSTAIN', netValue: 0, staleReason: 'below_motivation_threshold' },
+        };
+    }
+    candidates.sort((a, b) => b.cue.motivationScore - a.cue.motivationScore ||
+        b.createdAtMs - a.createdAtMs ||
+        b.cue.confidence - a.cue.confidence);
+    const top = candidates[0].cue;
+    const posdp = evaluateProactiveIntervention({
+        candidate: {
+            id: top.id,
+            title: top.title,
+            topicKey: String(top.topicScope || top.matchedTerms[0] || '').toLowerCase(),
+            cooldownHours: 6,
+            expectedUtility: top.motivationScore,
+            confidence: top.confidence,
+            contentHash: top.contentHash,
+            deliverableToOutbox: false,
+        },
+        focusState: cleanFocus,
+        calibration,
+        recentDecisions,
+        historySignals,
+        nowMs,
+    });
+    const rawDecision = String(posdp?.decision || 'ABSTAIN');
+    const decision = rawDecision === 'INTERVENE_NOW' ||
+        rawDecision === 'QUEUE_OUTBOX_SILENT' ||
+        rawDecision === 'DEFER_WAIT'
+        ? rawDecision
+        : 'ABSTAIN';
+    const netValue = Number(posdp?.netValue ?? 0);
+    top.posdpDecision = decision;
+    top.posdpNetValue = netValue;
+    if (decision !== 'INTERVENE_NOW') {
+        return {
+            action: 'SILENCE',
+            cue: null,
+            abstainReason: posdp?.staleReason || decision,
+            evaluatedCount,
+            topMotivationScore,
+            posdp,
+        };
+    }
+    return {
+        action: 'SURFACE_CUE',
+        cue: top,
+        abstainReason: '',
+        evaluatedCount,
+        topMotivationScore,
+        posdp,
     };
 }
 export function createSleepTimeComputeManager({ workspaceId = 'default', policy = null, persistFn = null, nowFn = () => Date.now(), } = {}) {

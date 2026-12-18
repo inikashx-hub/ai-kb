@@ -156,6 +156,8 @@ export function getUnifiedEdgeEndpoints(baseOverride = ""): any {
     proactiveUrl: `${authBase}/proactive`,
     ingestStatusUrl: `${authBase}/ingest/status`,
     knowledgeGraphUrl: `${authBase}/knowledge-graph`,
+    sleepComputeUrl: isLocalExpress ? `${origin}/api/project/sleep-compute` : `${authBase}/sleep-compute`,
+    sleepComputeRunUrl: isLocalExpress ? `${origin}/api/project/sleep-compute/run` : `${authBase}/sleep-compute/run`,
   };
 }
 

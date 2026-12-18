@@ -372,6 +372,78 @@ export declare function selectSleepPrecomputationForQuery({ state, workspaceId, 
     matchedIds: string[];
     promptContextBlock: string;
 };
+export interface FollowupChipCandidate {
+    id: string;
+    workspaceId: string;
+    threadId: string;
+    topicScope: string;
+    predictedQuestion: string;
+    draftAnswer: string;
+    keyFacts: string[];
+    confidence: number;
+    requiresLiveTools: boolean;
+    canDirectServe: boolean;
+    tainted: boolean;
+    sourceModel: string;
+    instantReady: boolean;
+    relevanceScore: number;
+}
+export declare function selectFollowupChipsForTurn({ drafts, workspaceId, threadId, topicScope, lastUserText, lastAssistantText, askedQuestions, consumedIds, maxChips, nowMs, }?: {
+    drafts?: any[];
+    workspaceId?: string;
+    threadId?: string;
+    topicScope?: string;
+    lastUserText?: string;
+    lastAssistantText?: string;
+    askedQuestions?: string[];
+    consumedIds?: string[];
+    maxChips?: number;
+    nowMs?: number;
+}): FollowupChipCandidate[];
+export interface AmbientInnerThoughtCue {
+    id: string;
+    workspaceId: string;
+    threadId: string;
+    topicScope: string;
+    kind: 'inference' | 'state_synthesis' | 'webhook_digest';
+    title: string;
+    insight: string;
+    motivationScore: number;
+    relevanceScore: number;
+    posdpDecision: 'INTERVENE_NOW' | 'QUEUE_OUTBOX_SILENT' | 'ABSTAIN' | 'DEFER_WAIT';
+    posdpNetValue: number;
+    confidence: number;
+    tainted: boolean;
+    contentHash: string;
+    suggestedPrompt: string;
+    matchedTerms: string[];
+}
+export interface AmbientInnerThoughtEvaluation {
+    action: 'SURFACE_CUE' | 'SILENCE';
+    cue: AmbientInnerThoughtCue | null;
+    abstainReason: string;
+    evaluatedCount: number;
+    topMotivationScore: number;
+    posdp: any;
+}
+export declare function selectAmbientInnerThoughtCue({ inferences, workspaceId, threadId, topicScope, composerText, lastUserText, lastAssistantText, domainPackKeywords, dismissedIds, shownTexts, focusState, calibration, recentDecisions, historySignals, minMotivationScore, nowMs, }?: {
+    inferences?: any[];
+    workspaceId?: string;
+    threadId?: string;
+    topicScope?: string;
+    composerText?: string;
+    lastUserText?: string;
+    lastAssistantText?: string;
+    domainPackKeywords?: string[];
+    dismissedIds?: string[];
+    shownTexts?: string[];
+    focusState?: string;
+    calibration?: any;
+    recentDecisions?: any[];
+    historySignals?: any;
+    minMotivationScore?: number;
+    nowMs?: number;
+}): AmbientInnerThoughtEvaluation;
 export declare function createSleepTimeComputeManager({ workspaceId, policy, persistFn, nowFn, }?: {
     workspaceId?: string;
     policy?: Partial<typeof DEFAULT_SLEEP_COMPUTE_POLICY> | null;

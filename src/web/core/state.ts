@@ -124,6 +124,7 @@ export const HOME_BRIEF_EXPANDED_KEY = "ai_kb_home_brief_expanded_v1";
 export const LOCAL_NOTIFS_KEY = "ai_kb_local_notifications_v1";
 export const LOCAL_REMINDERS_KEY = "ai_kb_local_reminders_v1";
 export const SANDBOX_MODE_STORAGE_KEY = "aikb_sandbox_mode_v1";
+export const SLEEP_INF_DISMISSED_KEY = "ai_kb_sleep_inf_dismissed_v1";
 
 export const browserUnavailableModels = new Map<string, number>();
 export const browserOverloadedFallbacks = new Map<string, any>();
@@ -532,6 +533,12 @@ export const appState: WebAppState = {
     lineage: null,
     lastPromptPayload: null,
   },
+  sleepFollowupDrafts: [],
+  sleepFollowupConsumedIds: [],
+  sleepFollowupLastFetchedMs: 0,
+  sleepInferences: [],
+  sleepInferenceDismissedIds: [],
+  activeAmbientInsightCue: null,
 };
 
 export const tutorThreadAbortMap = new Map<string, AbortController>();
