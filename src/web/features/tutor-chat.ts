@@ -22,6 +22,7 @@ import {
 import {
   applyEvpiChoiceToTurnParams,
   assessQueryClarificationEvpi,
+  buildLocalStudyStateSnapshot,
   normalizeAuditDecisionEntry,
   recordInterventionFeedback,
 } from "../../lib/proactivity-core.mjs";
@@ -56,6 +57,7 @@ import {
   loadLocalProactiveAudit,
   loadLocalProactiveCalibration,
   loadRecentPracticedTopicsMap,
+  markTopicPracticedNow,
   renderHomePriorityDeck,
   saveLocalProactiveAudit,
   saveLocalProactiveCalibration,
@@ -600,6 +602,15 @@ export async function consumeChatSseStream(
           }
           if (typeof window !== "undefined" && String(te.name || "").startsWith("code_")) {
             window.dispatchEvent(new CustomEvent("ai-kb-coding-event", { detail: te }));
+            if (
+              te.name === "code_diagnostics" &&
+              te.status === "done" &&
+              !te.isError &&
+              Number(te.errorCount ?? te.diagnosticCount ?? 0) === 0
+            ) {
+              const cleanTarget = String(te.path || te.target || "coding").trim();
+              if (cleanTarget) markTopicPracticedNow(cleanTarget);
+            }
           }
           scheduleRender(true);
         }
@@ -837,6 +848,13 @@ export async function executeThreadTurn(
   try {
     const routing = loadRoleRouting();
     const routeCfg = routing?.[role] || routing?.coordinator || {};
+    const localStudyState = buildLocalStudyStateSnapshot({
+      quizItems: appState.parsedBrief?.items || [],
+      quizState: appState.quizState || {},
+      calcStore: appState.calcStore || {},
+      recentPracticedTopics: loadRecentPracticedTopicsMap(),
+      domainPack: pack,
+    });
     const body = {
       threadId: thread.id,
       threadTitle: thread.title,
@@ -855,6 +873,7 @@ export async function executeThreadTurn(
       primaryModel: routeCfg.model || "gemini-4-hydrogen",
       thinkingLevel: routeCfg.thinkingLevel || (domEl("tutorDepthSelect") as HTMLSelectElement | null)?.value || "HIGH",
       domainPackId: pack?.id || "",
+      ...(localStudyState.mistakes.length > 0 ? { studyState: localStudyState } : {}),
       messages: conversationMessages,
     };
 

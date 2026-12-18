@@ -108,6 +108,8 @@ export function connectEdgeWs(): void {
             window.renderAllModes?.();
           } else if (msg?.type === "sleep_compute_updated") {
             window.dispatchEvent(new CustomEvent("ai-kb-sleep-compute-updated", { detail: msg }));
+          } else if (msg?.type === "outbox_updated" || msg?.type === "followup_updated" || msg?.type === "proactive_updated") {
+            window.dispatchEvent(new CustomEvent("ai-kb-proactive-queue-updated", { detail: msg }));
           }
         } catch {}
       });

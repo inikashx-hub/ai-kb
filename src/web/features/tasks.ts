@@ -19,12 +19,14 @@ import {
 } from "../../lib/standing-rules-core.mjs";
 import {
   buildLocalStudyStateSnapshot,
+  computeProactiveQueueStateHash,
   detectWorkflowBoundaryTransition,
   evaluateProspectiveIntentions,
   getPackProspectiveIntentions,
   normalizeAuditDecisionEntry,
   normalizeProactivityCalibration,
   normalizeProspectiveIntention,
+  pruneStaleProactiveQueueItems,
   recordInterventionFeedback,
   resolveCurrentFocusState,
 } from "../../lib/proactivity-core.mjs";
@@ -53,6 +55,7 @@ const TOPIC_PRACTICED_KEY = "ai_kb_topic_practiced_v1";
 export const tutorRoutineRunsCache = new Map<string, any[]>();
 let telemetrySyncTimer: any = null;
 let boundaryCheckTimer: any = null;
+const autoPrunedQueueIds = new Set<string>();
 
 export function formatSpecialistRoleLabel(role: string, fallback = "Coordinator"): string {
   const clean = String(role || "").trim().toLowerCase();
@@ -176,9 +179,10 @@ export function markTopicPracticedNow(topicKey: string): void {
   if (!clean) return;
   try {
     const map = JSON.parse(safeGet(TOPIC_PRACTICED_KEY, "{}"));
-    map[clean] = Date.now();
+    map[clean.toLowerCase()] = Date.now();
     safeSet(TOPIC_PRACTICED_KEY, JSON.stringify(map));
   } catch {}
+  reconcileAndPruneProactiveQueues();
   scheduleProactiveTelemetrySync();
 }
 
@@ -205,13 +209,24 @@ export function scheduleProactiveTelemetrySync(): void {
 export async function syncProactiveTelemetryToEdge(): Promise<void> {
   if (!appState.edgeWorkspaceUnlocked) return;
   try {
+    const domainPack = getActiveDomainPack();
+    const studyState = buildLocalStudyStateSnapshot({
+      quizItems: appState.parsedBrief?.items || [],
+      quizState: appState.quizState || {},
+      calcStore: appState.calcStore || {},
+      dueCards: getCombinedDueCardCount(),
+      recentPracticedTopics: loadRecentPracticedTopicsMap(),
+      ingestedEvents: appState.edgeIngestState?.recentEvents || [],
+      domainPack,
+    });
     const endpoints = getUnifiedEdgeEndpoints();
     await edgeRelayAwareFetch(`${endpoints.origin}/api/edge/proactive/telemetry`, {
       method: "POST",
       headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         calibration: loadLocalProactiveCalibration(),
-        packId: getActiveDomainPack()?.id || "",
+        packId: domainPack?.id || "",
+        studyState,
       }),
     });
   } catch {}
@@ -409,6 +424,134 @@ export async function refreshStandingRulesState(): Promise<void> {
   renderStandingRulesSection();
 }
 
+function getActiveCodingSessionSnapshot(): any {
+  const sessions = Array.isArray(appState.codingSessions) ? appState.codingSessions : [];
+  if (!sessions.length) return null;
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  if (sid) {
+    const matched = sessions.find((s: any) => String(s?.sessionId || s?.id || "") === sid);
+    if (matched) return matched;
+  }
+  return sessions[0] || null;
+}
+
+export function reconcileAndPruneProactiveQueues(opts: { suppressRender?: boolean } = {}): any {
+  const domainPack = getActiveDomainPack();
+  const recentPracticedTopics = loadRecentPracticedTopicsMap();
+  const codingSession = getActiveCodingSessionSnapshot();
+  const studyState = buildLocalStudyStateSnapshot({
+    quizItems: appState.parsedBrief?.items || [],
+    quizState: appState.quizState || {},
+    calcStore: appState.calcStore || {},
+    dueCards: getCombinedDueCardCount(),
+    recentPracticedTopics,
+    ingestedEvents: appState.edgeIngestState?.recentEvents || [],
+    domainPack,
+  });
+  const currentStateHash = computeProactiveQueueStateHash({
+    studyState,
+    recentPracticedTopics,
+    codingSession,
+  });
+
+  const rawOutbox = Array.isArray(appState.edgeOutboxItems) ? appState.edgeOutboxItems : [];
+  const rawFollowups = Array.isArray(appState.edgeFollowups) ? appState.edgeFollowups : [];
+  const rawNudge = appState.activeProactiveNudge || null;
+
+  const pruned = pruneStaleProactiveQueueItems({
+    outboxItems: rawOutbox,
+    followups: rawFollowups,
+    activeNudge: rawNudge,
+    recentPracticedTopics,
+    currentStateHash,
+    studyState,
+    codingSession,
+  });
+
+  appState.edgeOutboxItems = pruned.activeOutboxItems;
+  appState.edgeFollowups = pruned.activeFollowups;
+  if (pruned.nudgeIsStale) {
+    appState.activeProactiveNudge = null;
+    const cand = rawNudge?.candidate || {};
+    const nudKey = `nudge:${cand.id || rawNudge?.intention?.id || ""}:${pruned.nudgeStaleReason}`;
+    if (!autoPrunedQueueIds.has(nudKey)) {
+      autoPrunedQueueIds.add(nudKey);
+      saveLocalProactiveAudit(
+        normalizeAuditDecisionEntry({
+          candidateId: cand.id || rawNudge?.intention?.id || "",
+          title: cand.title || rawNudge?.intention?.title || "Boundary Suggestion",
+          source: "replannable_queue",
+          focusState: getClientFocusState(),
+          decision: "ABSTAIN",
+          staleReason: pruned.nudgeStaleReason,
+          rationale: `Auto-retired queued suggestion (${pruned.nudgeStaleReason}${pruned.nudgeMatchedTopic ? `: ${pruned.nudgeMatchedTopic}` : ""}).`,
+          contentHash: cand.contentHash || "",
+        })
+      );
+    }
+  }
+
+  const endpoints = appState.edgeWorkspaceUnlocked ? getUnifiedEdgeEndpoints() : null;
+  for (const entry of pruned.staleOutboxItems) {
+    const dedupKey = `outbox:${entry.id}`;
+    if (entry.id && !autoPrunedQueueIds.has(dedupKey)) {
+      autoPrunedQueueIds.add(dedupKey);
+      saveLocalProactiveAudit(
+        normalizeAuditDecisionEntry({
+          candidateId: entry.id,
+          title: entry.item?.title || "Outbox Deliverable",
+          source: "replannable_outbox",
+          focusState: getClientFocusState(),
+          decision: "ABSTAIN",
+          staleReason: entry.staleReason,
+          rationale: `Auto-dismissed outbox item (${entry.staleReason}${entry.matchedTopic ? `: ${entry.matchedTopic}` : ""}).`,
+        })
+      );
+      if (endpoints) {
+        void edgeRelayAwareFetch(`${endpoints.outboxItemUrl(entry.id)}/dismiss`, {
+          method: "POST",
+          headers: edgeAuthHeaders(),
+        }).catch(() => null);
+      }
+    }
+  }
+
+  for (const entry of pruned.staleFollowups) {
+    const dedupKey = `followup:${entry.id}`;
+    if (entry.id && !autoPrunedQueueIds.has(dedupKey)) {
+      autoPrunedQueueIds.add(dedupKey);
+      saveLocalProactiveAudit(
+        normalizeAuditDecisionEntry({
+          candidateId: entry.id,
+          title: entry.item?.reason || "Scheduled Follow-Up",
+          source: "replannable_followup",
+          focusState: getClientFocusState(),
+          decision: "ABSTAIN",
+          staleReason: entry.staleReason,
+          rationale: `Auto-cancelled follow-up (${entry.staleReason}${entry.matchedTopic ? `: ${entry.matchedTopic}` : ""}).`,
+        })
+      );
+      if (endpoints) {
+        void edgeRelayAwareFetch(endpoints.followupItemUrl(entry.id), {
+          method: "DELETE",
+          headers: edgeAuthHeaders(),
+        }).catch(() => null);
+      }
+    }
+  }
+
+  if (!opts.suppressRender && pruned.totalPruned > 0) {
+    renderBoundaryProactiveNudge({ skipReconcile: true });
+    if (appState.activeMode === "tasks") {
+      renderTasksView({ skipReconcile: true });
+    } else {
+      renderProactivePolicySection();
+    }
+  }
+
+  return pruned;
+}
+
 export async function refreshTasksOutbox(): Promise<void> {
   if (appState.edgeWorkspaceUnlocked) {
     try {
@@ -416,7 +559,11 @@ export async function refreshTasksOutbox(): Promise<void> {
       const resp = await edgeRelayAwareFetch(endpoints.outboxUrl, { headers: edgeAuthHeaders() });
       if (resp.ok) {
         const data = await resp.json().catch(() => ({}));
-        appState.edgeOutboxItems = Array.isArray(data?.items) ? data.items : [];
+        appState.edgeOutboxItems = Array.isArray(data?.items)
+          ? data.items
+          : Array.isArray(data?.outbox)
+            ? data.outbox
+            : [];
       }
     } catch {}
   }
@@ -430,7 +577,11 @@ export async function refreshTasksFollowups(): Promise<void> {
       const resp = await edgeRelayAwareFetch(endpoints.followupsUrl, { headers: edgeAuthHeaders() });
       if (resp.ok) {
         const data = await resp.json().catch(() => ({}));
-        appState.edgeFollowups = Array.isArray(data?.items) ? data.items : [];
+        appState.edgeFollowups = Array.isArray(data?.items)
+          ? data.items
+          : Array.isArray(data?.followups)
+            ? data.followups
+            : [];
       }
     } catch {}
   }
@@ -640,7 +791,10 @@ function buildNudgeCardHtml(nudge: any): string {
   `;
 }
 
-export function renderBoundaryProactiveNudge(): void {
+export function renderBoundaryProactiveNudge(opts: { skipReconcile?: boolean } = {}): void {
+  if (!opts.skipReconcile && appState.activeProactiveNudge) {
+    reconcileAndPruneProactiveQueues({ suppressRender: true });
+  }
   const homeEl = domEl("homeProactiveNudge");
   const studioEl = domEl("studioProactiveNudge");
   const nudge = appState.activeProactiveNudge || null;
@@ -707,6 +861,11 @@ export function evaluateAndSurfaceBoundaryNudge(boundaryKind = "boundary"): any 
 
   appState.activeProactiveNudge = {
     ...top,
+    stateHash: computeProactiveQueueStateHash({
+      studyState,
+      recentPracticedTopics: studyState?.historySignals?.recentPracticedTopics,
+      codingSession: getActiveCodingSessionSnapshot(),
+    }),
     boundaryKind,
     surfacedAtMs: Date.now(),
   };
@@ -767,6 +926,8 @@ export function renderHomePriorityDeck(): void {
   const listEl = domEl("homeApprovalsList");
   if (!deck) return;
 
+  reconcileAndPruneProactiveQueues({ suppressRender: true });
+
   const threads = loadProjectThreads();
   const pending = threads.filter(isThreadAwaitingApproval).map(th => ({
     thread: th,
@@ -781,7 +942,7 @@ export function renderHomePriorityDeck(): void {
       .join("");
     bindFeedApprovalList(listEl);
   }
-  renderBoundaryProactiveNudge();
+  renderBoundaryProactiveNudge({ skipReconcile: true });
   const allTasksBtn = domEl("homeViewAllTasksBtn");
   if (allTasksBtn && !allTasksBtn.dataset.bound) {
     allTasksBtn.dataset.bound = "1";
@@ -789,7 +950,10 @@ export function renderHomePriorityDeck(): void {
   }
 }
 
-export function renderTasksView(): void {
+export function renderTasksView(opts: { skipReconcile?: boolean } = {}): void {
+  if (!opts.skipReconcile) {
+    reconcileAndPruneProactiveQueues({ suppressRender: true });
+  }
   const threads = loadProjectThreads();
   const runningIds = getRunningThreadIdSet(threads);
   const pending = threads.filter(isThreadAwaitingApproval);
@@ -899,13 +1063,61 @@ export async function refreshTasksData(): Promise<void> {
     try {
       const endpoints = getUnifiedEdgeEndpoints();
       const jobsUrl = endpoints.isLocalExpress ? `${endpoints.origin}/api/project/jobs` : `${endpoints.origin}/api/edge/jobs`;
-      const resp = await edgeRelayAwareFetch(jobsUrl, { headers: edgeAuthHeaders() }).catch(() => null);
-      if (resp?.ok) {
-        const data = await resp.json().catch(() => ({}));
-        if (Array.isArray(data?.jobs)) appState.tasksServerJobs = data.jobs;
+      const fetches: Promise<any>[] = [
+        edgeRelayAwareFetch(jobsUrl, { headers: edgeAuthHeaders() })
+          .then(async (resp) => {
+            if (!resp?.ok) return;
+            const data = await resp.json().catch(() => ({}));
+            if (Array.isArray(data?.jobs)) appState.tasksServerJobs = data.jobs;
+          })
+          .catch(() => null),
+      ];
+      if (appState.edgeWorkspaceUnlocked) {
+        fetches.push(
+          edgeRelayAwareFetch(endpoints.outboxUrl, { headers: edgeAuthHeaders() })
+            .then(async (resp) => {
+              if (!resp?.ok) return;
+              const data = await resp.json().catch(() => ({}));
+              appState.edgeOutboxItems = Array.isArray(data?.items)
+                ? data.items
+                : Array.isArray(data?.outbox)
+                  ? data.outbox
+                  : [];
+            })
+            .catch(() => null),
+          edgeRelayAwareFetch(endpoints.followupsUrl, { headers: edgeAuthHeaders() })
+            .then(async (resp) => {
+              if (!resp?.ok) return;
+              const data = await resp.json().catch(() => ({}));
+              appState.edgeFollowups = Array.isArray(data?.items)
+                ? data.items
+                : Array.isArray(data?.followups)
+                  ? data.followups
+                  : [];
+            })
+            .catch(() => null)
+        );
       }
+      await Promise.all(fetches);
     } catch {}
   }
   renderTasksView();
   void getTutorThreadsState;
 }
+
+if (typeof window !== "undefined" && !(window as any).__aikbQueueSyncBound) {
+  (window as any).__aikbQueueSyncBound = true;
+  window.addEventListener("ai-kb-proactive-queue-updated", (evt: any) => {
+    const kind = String(evt?.detail?.type || "");
+    if (appState.edgeWorkspaceUnlocked) {
+      if (kind === "outbox_updated") {
+        void refreshTasksOutbox();
+      } else if (kind === "followup_updated") {
+        void refreshTasksFollowups();
+      }
+    }
+    reconcileAndPruneProactiveQueues();
+    if (appState.activeMode === "home") renderHomePriorityDeck();
+  });
+}
+

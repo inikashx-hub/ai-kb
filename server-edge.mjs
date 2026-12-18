@@ -46,6 +46,7 @@ import {
   TIER1_TRIAGE_MODEL,
   ZERO_LLM_WAKE_GATE_TIER,
   buildZeroLlmGateVerdict,
+  computeProactiveQueueStateHash,
   createDecisionHash,
   encodeEventSignalAtom,
   evaluateIngestedEventCandidate,
@@ -57,6 +58,7 @@ import {
   normalizeProactivityCalibration,
   normalizeProspectiveIntention,
   normalizeStudyTelemetrySnapshot,
+  pruneStaleProactiveQueueItems,
   recordInterventionFeedback,
   runHistoricalReplayCheck,
   runTier1TriageWithCascade,
@@ -1878,6 +1880,69 @@ export function createLocalEdgeRouter({
     return { evaluation, calibration, auditLog, studyState };
   };
 
+  const pruneProactiveQueues = ({
+    studyState = null,
+    recentPracticedTopics = null,
+    currentStateHash = '',
+    resolvedTopics = null,
+    nowMs = Date.now(),
+  } = {}) => {
+    const telemetry = studyState || getStudyTelemetrySnapshot();
+    const practiced = recentPracticedTopics || telemetry?.historySignals?.recentPracticedTopics || {};
+    const outboxItems = listOutboxItems({ status: 'active', limit: 60 });
+    const followups = listFollowups({ status: 'pending', limit: 60 });
+    const effectiveHash =
+      String(currentStateHash || '').trim() ||
+      computeProactiveQueueStateHash({
+        studyState: telemetry,
+        recentPracticedTopics: practiced,
+        resolvedTopics,
+      });
+    const result = pruneStaleProactiveQueueItems({
+      outboxItems,
+      followups,
+      recentPracticedTopics: practiced,
+      currentStateHash: effectiveHash,
+      resolvedTopics,
+      studyState: telemetry,
+      nowMs,
+    });
+    const nowIso = new Date(nowMs).toISOString();
+    for (const entry of result.staleOutboxItems) {
+      if (entry.id) dismissOutboxItem(entry.id);
+      appendProactiveAudit(
+        {
+          candidateId: entry.id,
+          title: entry.item?.title || 'Outbox Deliverable',
+          source: 'replannable_outbox',
+          decision: 'ABSTAIN',
+          staleReason: entry.staleReason,
+          rationale: `Auto-dismissed outbox item (${entry.staleReason}${entry.matchedTopic ? `: ${entry.matchedTopic}` : ''}).`,
+          createdAt: nowIso,
+          createdAtMs: nowMs,
+        },
+        nowIso
+      );
+    }
+    for (const entry of result.staleFollowups) {
+      if (entry.id) cancelFollowup(entry.id);
+      appendProactiveAudit(
+        {
+          candidateId: entry.id,
+          title: entry.item?.reason || 'Scheduled Follow-Up',
+          source: 'replannable_followup',
+          decision: 'ABSTAIN',
+          staleReason: entry.staleReason,
+          rationale: `Auto-cancelled follow-up (${entry.staleReason}${entry.matchedTopic ? `: ${entry.matchedTopic}` : ''}).`,
+          createdAt: nowIso,
+          createdAtMs: nowMs,
+        },
+        nowIso
+      );
+    }
+    return result;
+  };
+
   const upsertIngestionCursor = ({
     sourceKey,
     provider,
@@ -2848,6 +2913,7 @@ export function createLocalEdgeRouter({
       triggerRoutineById,
       ingestCanonicalEventAsync,
       evaluateServerProactiveCuesAsync,
+      pruneProactiveQueues,
       upsertIngestionCursor,
       pollGmailSlotAsync,
       pollCalendarSlotAsync,
@@ -5289,6 +5355,9 @@ export function createLocalEdgeRouter({
   // -------------------------------------------------------------------------
   router.get('/outbox', requireAuth, (req, res) => {
     const status = String(req.query.status || 'active');
+    if (status === 'active' || status === 'unread') {
+      try { req.wsCtx.pruneProactiveQueues?.(); } catch {}
+    }
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || DEFAULT_OUTBOX_LIMIT));
     const items = req.wsCtx.listOutboxItems({ status, limit });
     const summary = buildOutboxDigestSummary(items);
@@ -5322,6 +5391,9 @@ export function createLocalEdgeRouter({
   // -------------------------------------------------------------------------
   router.get('/followups', requireAuth, (req, res) => {
     const status = String(req.query.status || 'pending');
+    if (status === 'pending') {
+      try { req.wsCtx.pruneProactiveQueues?.(); } catch {}
+    }
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
     res.json({ ok: true, followups: req.wsCtx.listFollowups({ status, limit }) });
   });
@@ -5603,6 +5675,10 @@ export function createLocalEdgeRouter({
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const nowMs = Date.now();
     const saved = ctx.saveStudyTelemetrySnapshot(body.domainState || body.studyState || body, nowMs);
+    const queuePruneResult = ctx.pruneProactiveQueues?.({
+      studyState: saved,
+      nowMs,
+    }) || { totalPruned: 0, currentStateHash: '' };
     let evaluation = null;
     if (body.evaluateNow === true) {
       const evOut = await ctx.evaluateServerProactiveCuesAsync({
@@ -5614,6 +5690,10 @@ export function createLocalEdgeRouter({
     res.json({
       ok: true,
       syncedAtMs: saved.syncedAtMs,
+      prunedQueues: {
+        totalPruned: queuePruneResult.totalPruned || 0,
+        currentStateHash: queuePruneResult.currentStateHash || '',
+      },
       domainTelemetry: {
         syncedAtMs: saved.syncedAtMs,
         pendingReviews: saved.pendingReviews ?? saved.dueCards,

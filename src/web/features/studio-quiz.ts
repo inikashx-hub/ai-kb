@@ -15,7 +15,7 @@ import {
   saveQuizMistakeFlashcards,
 } from "./studio-flashcards.js";
 import { renderCalcPane } from "./studio-calc.js";
-import { scheduleBoundaryProactiveCheck } from "./tasks.js";
+import { markTopicPracticedNow, scheduleBoundaryProactiveCheck } from "./tasks.js";
 
 function saveQuizState(): void {
   const key = appState.QUIZ_STORE_KEY || "ai_kb_quiz_v1::latest";
@@ -249,6 +249,11 @@ export function renderQuizPane(): void {
       const allAnswered = items.length > 0 && items.every((it: any) => Boolean(appState.quizState?.checked?.[it.id]));
       if (allAnswered) {
         appState.quizShowSummary = true;
+      }
+      const isItemCorrect = item.correctKey ? val === item.correctKey : val !== "SELF_MISS";
+      if (isItemCorrect || allAnswered) {
+        if (item.subject) markTopicPracticedNow(String(item.subject));
+        if (item.topic) markTopicPracticedNow(String(item.topic));
       }
       renderStudioStats();
       renderQuizPane();

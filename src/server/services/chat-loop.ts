@@ -108,6 +108,11 @@ import {
 import { normalizeSelfHealingState } from '../../../web/lib/self-healing-core.mjs';
 import { normalizeContextPilotIndex } from '../../../web/lib/contextpilot-core.mjs';
 import { sanitizeCheckpointTokens } from '../../../web/lib/agent-runtime-core.mjs';
+import {
+  evaluateSocraticProductiveFriction,
+  getPackProspectiveIntentions,
+  mergeServerStudyState,
+} from '../../../web/lib/proactivity-core.mjs';
 import { buildHttpFallbackApprovalRequest } from '../../../web/lib/browser-stream-core.mjs';
 import { inspectOutboundPayloadDlp } from '../../../web/lib/security-core.mjs';
 import {
@@ -302,15 +307,16 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         prewarmTarget?.recordUserActivity?.(Date.now(), threadRole || 'chat');
       } catch {}
     }
+    let kgResult: any = null;
     let knowledgeGraphContext = '';
     try {
-      knowledgeGraphContext =
-        (wsCtx?.kgStore || localEdge?.kgStore)?.queryRelevantGraphContext?.({
-          query: latestUserText,
-          topicScope,
-          limitEntities: 8,
-          limitEpisodes: 6,
-        })?.contextText || '';
+      kgResult = (wsCtx?.kgStore || localEdge?.kgStore)?.queryRelevantGraphContext?.({
+        query: latestUserText,
+        topicScope,
+        limitEntities: 8,
+        limitEpisodes: 6,
+      }) || null;
+      knowledgeGraphContext = kgResult?.contextText || '';
     } catch {}
     try {
       const prewarmSel = prewarmTarget?.selectPrewarmedEvidence?.({
@@ -356,21 +362,65 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const codingMgr = deps.getCodingManager?.();
     const requestedCodingSid = String(body.codingSessionId || extra?.codingSessionId || '').trim().slice(0, 64);
     let codingSessionContext = '';
+    let activeCodingSessionObj: any = null;
     try {
       if (codingMgr) {
         if (requestedCodingSid) {
           const sum = codingMgr.getSessionSummary?.(workspaceId, requestedCodingSid);
           if (sum?.ok && sum.session) {
+            activeCodingSessionObj = sum.session;
             codingSessionContext = `Active Coding Worktree Session: sessionId="${sum.session.sessionId}", branch="${sum.session.branch}", title="${sum.session.title}". Pass sessionId="${sum.session.sessionId}" to code_glob, code_grep, code_read_file, code_write_file, code_edit_file, code_apply_patch, code_diagnostics, code_exec, code_diff, code_rollback, or code_git_pr.`;
           }
         } else {
           const existing = codingMgr.listSessions?.(workspaceId) || [];
           if (existing.length > 0) {
             const top = existing[0];
+            activeCodingSessionObj = top;
             codingSessionContext = `Existing Coding Worktree Session available: sessionId="${top.sessionId}", branch="${top.branch}", title="${top.title}". Reuse this sessionId or call code_session_start for a fresh worktree.`;
           }
         }
       }
+    } catch {}
+
+    let socraticFriction: any = { shouldInject: false, promptDirective: '' };
+    try {
+      const wsTel = wsCtx?.getStudyTelemetrySnapshot?.() || {};
+      const mergedStudy = mergeServerStudyState({
+        telemetry: body.studyState && typeof body.studyState === 'object' ? body.studyState : wsTel,
+        trackerRadar: {
+          mistakes: Array.isArray(wsTel?.mistakes) ? wsTel.mistakes : [],
+          topTopics: Array.isArray(wsTel?.topTopics) ? wsTel.topTopics : [],
+        },
+      });
+      const lastModelMsg = [...contents]
+        .slice(0, Math.max(0, contents.length - 1))
+        .reverse()
+        .find((m: any) => m.role === 'model');
+      const lastAssistantText = Array.isArray(lastModelMsg?.parts)
+        ? lastModelMsg.parts.map((p: any) => p?.text || '').join(' ').trim()
+        : '';
+      socraticFriction = evaluateSocraticProductiveFriction({
+        queryText: latestUserText,
+        topicScope,
+        intentions: wsCtx?.getProspectiveIntentions?.() || getPackProspectiveIntentions(activePack),
+        studyState: mergedStudy,
+        codingSession: activeCodingSessionObj,
+        codingFailureSignals: activeCodingSessionObj?.recentFailures || [],
+        domainPack: activePack,
+        calibration: wsCtx?.getProactiveCalibration?.() || {},
+        threadRole,
+        isAutonomous,
+        isBackground,
+        priorTurnsCount: contents.length,
+        lastAssistantText,
+        clarificationResolved: Boolean(body.clarificationResolved || extra?.clarificationResolved),
+        kgEpisodes: Array.isArray(kgResult?.episodes) ? kgResult.episodes : [],
+        kgEntities: Array.isArray(kgResult?.entities) ? kgResult.entities : [],
+        recentMessages: contents.map((m: any) => ({
+          role: m.role,
+          text: Array.isArray(m.parts) ? m.parts.map((p: any) => p?.text || '').join(' ') : '',
+        })),
+      });
     } catch {}
 
     const systemInstruction = deps.buildTutorSystemPrompt({
@@ -380,6 +430,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       projectMemory: body.projectMemory,
       knowledgeGraphContext,
       codingSessionContext,
+      socraticFrictionContext: socraticFriction.shouldInject ? socraticFriction.promptDirective : '',
       threadRole,
       toolsEnabled,
       mcpConnectors: enabledMcpConnectors,
@@ -434,6 +485,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       preferArtifact: Boolean(body.preferArtifact),
       knowledgeGraphContext,
       codingSessionActive: Boolean(codingSessionContext),
+      socraticFriction,
       sleepComputeMatch,
       allowSleepDirectServe: Boolean(
         body.bypassSleepCache !== true &&

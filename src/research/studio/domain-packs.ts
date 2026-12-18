@@ -526,12 +526,12 @@ const BUILTIN_PACK_RAW: any[] = [
   },
   {
     id: 'software-engineering',
-    name: 'Software Engineering & DevOps',
-    shortLabel: 'Engineering',
+    name: 'Code',
+    shortLabel: 'Code',
     tagline: 'Architecture, Code & PR Triage, Incidents & 3-Slot Ops Routing',
     isBuiltIn: true,
     persona: {
-      coordinatorRoleLabel: 'Engineering Coordinator · Parallel Tech Execution',
+      coordinatorRoleLabel: 'Code Coordinator · Parallel Tech Execution',
       coordinatorPrompt: [
         'You are a Principal Software Engineer & Technical Project Coordinator inside the team’s engineering workspace.',
         '1. Prioritize root-cause accuracy, failure modes, security boundaries, and minimal reversible diffs over hand-wavy advice.',
@@ -736,9 +736,9 @@ const BUILTIN_PACK_RAW: any[] = [
       audioCompanionLabel: 'Architecture Defense & Incident Drill',
       audioPromptPrefix: 'Principal Engineer Panelist',
       trackerLabel: 'Logged Risks & Bugs',
-      workflowsTitle: 'Autonomous Engineering Routines & CI Workflows',
-      launchersTitle: 'Engineering Workflow Launchers',
-      briefTitle: 'Morning Engineering Brief & Risk Radar',
+      workflowsTitle: 'Autonomous Code Routines & CI Workflows',
+      launchersTitle: 'Code Workflow Launchers',
+      briefTitle: 'Morning Code Brief & Risk Radar',
     },
   },
 ];

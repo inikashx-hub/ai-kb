@@ -104,6 +104,8 @@ test("builtin domain packs preserve SBI PO 2027 default and ship General Researc
 
   const swe = getBuiltInDomainPack("software-engineering");
   assert.equal(swe.id, "software-engineering");
+  assert.equal(swe.name, "Code");
+  assert.equal(swe.shortLabel, "Code");
   assert.equal(swe.workspaceSlots.length, 3);
   assert.deepEqual(swe.workspaceSlots.map(s => s.id), ["architecture", "code", "ops"]);
   assert.equal(swe.capabilities.rapidCalcEnabled, false);

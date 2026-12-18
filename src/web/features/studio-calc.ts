@@ -13,7 +13,7 @@ import { escapeHtml } from "../../lib/studio-core.mjs";
 import { appState, createIdleCalcSession } from "../core/state.js";
 import { copyText, domEl } from "../core/helpers.js";
 import { saveCalcStore } from "./studio-flashcards.js";
-import { scheduleBoundaryProactiveCheck } from "./tasks.js";
+import { markTopicPracticedNow, scheduleBoundaryProactiveCheck } from "./tasks.js";
 
 function clearCalcTimers(): void {
   if (appState.calcFlashTimer) {
@@ -38,6 +38,10 @@ function advanceCalcQuestion(): void {
     ses.summary = summary;
     appState.calcStore = updateCalcStoreAfterSession(appState.calcStore, summary);
     saveCalcStore();
+    markTopicPracticedNow("quant");
+    if (appState.calcStore?.settings?.presetId) {
+      markTopicPracticedNow(String(appState.calcStore.settings.presetId));
+    }
     renderCalcPane();
     scheduleBoundaryProactiveCheck({
       kind: "calc_summary",

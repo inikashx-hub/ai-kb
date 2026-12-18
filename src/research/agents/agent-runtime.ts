@@ -147,6 +147,7 @@ export function buildTutorSystemPromptLayoutCore({
   trustedPolicyParts = [],
   untrustedDynamicSections = [],
   codingSessionContext = '',
+  socraticFrictionContext = '',
   maxTotalChars = 60_000,
   untrustedDynamicMaxChars = 12_000,
 }: any = {}) {
@@ -263,6 +264,10 @@ export function buildTutorSystemPromptLayoutCore({
   const cleanCodingCtx = String(codingSessionContext || '').trim().slice(0, 1600);
   if (cleanCodingCtx) {
     dynamicSections.push({ heading: 'Active Isolated Coding Worktree Session', body: cleanCodingCtx });
+  }
+  const cleanFriction = String(socraticFrictionContext || '').trim().slice(0, 700);
+  if (cleanFriction) {
+    dynamicSections.push({ heading: 'Socratic Productive Friction (arXiv:2506.13358)', body: cleanFriction });
   }
   if (Array.isArray(conflicts) && conflicts.length) {
     dynamicSections.push({

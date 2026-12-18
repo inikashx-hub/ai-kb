@@ -210,7 +210,7 @@ test('kernel prompts, artifacts, routines, and telemetry decouple domain lock-in
     threadRole: 'synthesizer',
     instructions: 'Audit microservice retry behavior.',
   });
-  assert.ok(swPrompt.includes('Software Engineering'));
+  assert.ok(swPrompt.includes('Code'));
   assert.ok(!swPrompt.includes('SBI PO'));
   assert.ok(!swPrompt.includes('study priorities'));
   assert.ok(!swPrompt.includes('"subject":"Quant"'));

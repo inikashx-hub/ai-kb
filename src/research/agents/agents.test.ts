@@ -30,6 +30,10 @@ import {
   computeAdaptiveNudgeDelayMs,
   detectWorkflowBoundaryTransition,
   buildLocalStudyStateSnapshot,
+  distillRecurringMistakeViewpoints,
+  evaluateSocraticProductiveFriction,
+  computeProactiveQueueStateHash,
+  pruneStaleProactiveQueueItems,
   parseArtifacts,
   sanitizeCheckpointTokens,
   validateAndAuthorizeToolApprovalCore,
@@ -91,6 +95,7 @@ import {
   assembleTokenBudgetedMessages,
   canonicalizeSystemPromptSections,
   buildTutorSystemPromptLayoutCore,
+  buildTutorSystemPromptCore,
   SELF_HEALING_VERSION,
   DEFAULT_CONNECTOR_DRIFT_CIRCUIT_THRESHOLD,
   classifyToolFailureDiagnostic,
@@ -3046,6 +3051,244 @@ test('Workflow-boundary gating & adaptive dwell delay (arXiv:2601.10253 & arXiv:
   assert.ok(localEval.topIntervene.candidate.evidenceSummary);
   assert.equal(localEval.topIntervene.candidate.suggestedAction, 'open_drill');
 });
+
+test('Step 6 Socratic Productive Friction: distills causal viewpoints on error_recurrence, gates by relevance, prevents loops, and formats study + coding system prompts', () => {
+  const ratioMistakes = [
+    { subject: 'Quant', topic: 'Ratio', tag: 'base_multiplier', note: 'Merged parts before unifying shared variable' },
+    { subject: 'Quant', topic: 'Ratio', tag: 'base_multiplier', note: 'Applied old denominator after replacement' },
+  ];
+
+  // 1. Distills causal viewpoints and deduplicates cross-source [TRACK] mirrors without collapsing primary logs
+  const viewpoints = distillRecurringMistakeViewpoints({
+    mistakes: ratioMistakes,
+    recentMessages: [
+      { role: 'model', text: '[TRACK | Subject: Quant | Topic: Ratio | Platform: Quiz | Error: base_multiplier | Action: Unify shared variable k]' },
+    ],
+  });
+  assert.equal(viewpoints.length, 1);
+  assert.equal(viewpoints[0].mode, 'study');
+  assert.equal(viewpoints[0].count, 2);
+  assert.equal(viewpoints[0].matchedIntentionId, 'int-quant-di-recurrence');
+  assert.match(viewpoints[0].causalViewpoint, /2x Ratio pattern/i);
+
+  // 2. Abstains when below error_recurrence threshold
+  const singleRes = evaluateSocraticProductiveFriction({
+    queryText: 'Solve a Ratio mixture problem for me',
+    studyState: { mistakes: [ratioMistakes[0]] },
+  });
+  assert.equal(singleRes.shouldInject, false);
+  assert.equal(singleRes.reason, 'error_recurrence_not_fired');
+
+  // 3. Abstains on unrelated query even when Quant error_recurrence fires
+  const unrelatedRes = evaluateSocraticProductiveFriction({
+    queryText: 'Summarize recent RBI repo rate monetary policy stance',
+    studyState: { mistakes: ratioMistakes },
+  });
+  assert.equal(unrelatedRes.shouldInject, false);
+  assert.equal(unrelatedRes.reason, 'query_unrelated_to_error_recurrence');
+
+  // 4. Fires on relevant Study query and injects cleanly into buildTutorSystemPromptCore
+  const studyRes = evaluateSocraticProductiveFriction({
+    queryText: 'Walk me through this Ratio replacement question step by step',
+    studyState: { mistakes: ratioMistakes },
+  });
+  assert.equal(studyRes.shouldInject, true);
+  assert.equal(studyRes.mode, 'study');
+  assert.equal(studyRes.triggerReason, 'error_recurrence:int-quant-di-recurrence');
+  assert.match(studyRes.hypothesisCheckQuestion, /Before the full steps, which constraint tripped your last 2 Ratio attempts/i);
+
+  const sysPrompt = buildTutorSystemPromptCore({
+    instructions: 'Be a strict Quant tutor.',
+    socraticFrictionContext: studyRes.promptDirective,
+  });
+  assert.match(sysPrompt, /### Socratic Productive Friction \(arXiv:2506\.13358\)/);
+  assert.match(sysPrompt, /2x Ratio pattern/);
+
+  // 5. Coding mode: fires when active session has >= 2 recurring diagnostic/exec failures
+  const codingRes = evaluateSocraticProductiveFriction({
+    queryText: 'Fix the failing TypeScript build in src/auth.ts',
+    codingSession: {
+      sessionId: 'cs_demo_1',
+      recentFailures: [
+        { kind: 'diagnostics', target: 'src/auth.ts', signature: 'tsc:TS2322', message: 'Type null is not assignable to User' },
+        { kind: 'diagnostics', target: 'src/auth.ts', signature: 'tsc:TS2322', message: 'Property id does not exist on type never' },
+      ],
+    },
+  });
+  assert.equal(codingRes.shouldInject, true);
+  assert.equal(codingRes.mode, 'coding');
+  assert.match(codingRes.hypothesisCheckQuestion, /Before jumping to the patch.*2 src\/auth\.ts failures/i);
+
+  // 6. Anti-loop & bypass guards: already asked hypothesis check, direct-answer request, DND, and /btw side thread
+  const loopGuarded = evaluateSocraticProductiveFriction({
+    queryText: 'I think the denominator wasn’t updated after removal',
+    studyState: { mistakes: ratioMistakes },
+    lastAssistantText: studyRes.hypothesisCheckQuestion,
+  });
+  assert.equal(loopGuarded.shouldInject, false);
+  assert.equal(loopGuarded.reason, 'already_asked_hypothesis_check');
+
+  const directBypass = evaluateSocraticProductiveFriction({
+    queryText: 'Skip the question and give me the full solution now for Ratio',
+    studyState: { mistakes: ratioMistakes },
+  });
+  assert.equal(directBypass.shouldInject, false);
+  assert.equal(directBypass.reason, 'user_requested_direct_answer');
+
+  const dndBypass = evaluateSocraticProductiveFriction({
+    queryText: 'Solve this Ratio problem',
+    studyState: { mistakes: ratioMistakes },
+    calibration: { dndEnabled: true },
+  });
+  assert.equal(dndBypass.shouldInject, false);
+  assert.equal(dndBypass.reason, 'dnd_active');
+
+  const sideBypass = evaluateSocraticProductiveFriction({
+    queryText: 'Solve this Ratio problem',
+    studyState: { mistakes: ratioMistakes },
+    threadRole: 'side',
+  });
+  assert.equal(sideBypass.shouldInject, false);
+  assert.equal(sideBypass.reason, 'non_interactive_turn');
+});
+
+test('Step 7 Replannable Queues prune practiced, fixed, stateHash-drifted, and cleared-evidence items', () => {
+  const nowMs = 1_750_000_000_000;
+  const oldStateHash = computeProactiveQueueStateHash({
+    studyState: {
+      mistakes: [{ subject: 'Quant', topic: 'Ratio', tag: 'quiz_miss' }],
+      dueCards: 10,
+    },
+    recentPracticedTopics: {},
+  });
+  const currentStateHash = computeProactiveQueueStateHash({
+    studyState: {
+      mistakes: [],
+      dueCards: 0,
+    },
+    recentPracticedTopics: { quant: nowMs - 1_800_000 },
+  });
+  assert.notEqual(oldStateHash, currentStateHash);
+
+  const outboxItems = [
+    {
+      id: 'ob-quant',
+      kind: 'followup',
+      title: 'Proactive Cue: Recurring Quant Mistakes',
+      summary: '2 Ratio misses flagged earlier.',
+      createdAt: new Date(nowMs - 7_200_000).toISOString(),
+    },
+    {
+      id: 'ob-hash-stale',
+      kind: 'remediation',
+      title: 'Old Reasoning Snapshot Remediation',
+      summary: 'Based on prior state snapshot',
+      stateHash: oldStateHash,
+      createdAt: new Date(nowMs - 3_600_000).toISOString(),
+    },
+    {
+      id: 'ob-flashcards',
+      kind: 'study',
+      title: 'SM-2 Flashcard Retention Due',
+      summary: 'Clear due flashcards before decay',
+      createdAt: new Date(nowMs - 3_600_000).toISOString(),
+    },
+    {
+      id: 'ob-english-fresh',
+      kind: 'followup',
+      title: 'English RC Tone Drill',
+      summary: 'Unpracticed inference drill',
+      stateHash: currentStateHash,
+      createdAt: new Date(nowMs - 1_800_000).toISOString(),
+    },
+    {
+      id: 'ob-takeover-keep',
+      kind: 'browser_takeover',
+      title: 'Take Control Required',
+      summary: 'Quant portal 2FA challenge',
+      stateHash: oldStateHash,
+      createdAt: new Date(nowMs - 600_000).toISOString(),
+    },
+  ];
+
+  const followups = [
+    {
+      id: 'fu-quant',
+      reason: 'Check Quant DI accuracy progress',
+      prompt: 'Run 5 Ratio speed questions',
+      status: 'pending',
+      createdAt: new Date(nowMs - 5_400_000).toISOString(),
+    },
+    {
+      id: 'fu-fixed-file',
+      reason: 'Follow up on broken.ts diagnostics failure',
+      prompt: 'Re-run tsc on src/broken.ts',
+      status: 'pending',
+      createdAt: new Date(nowMs - 3_600_000).toISOString(),
+    },
+    {
+      id: 'fu-causal-fresh',
+      reason: 'Syllogism revision check-in',
+      prompt: 'Check only-a-few syllogisms',
+      status: 'pending',
+      // Created 1h ago, while syllogism was last practiced 10h ago (beyond 6h cooldown) -> must remain active
+      createdAt: new Date(nowMs - 3_600_000).toISOString(),
+    },
+  ];
+
+  const activeNudge = {
+    intention: { id: 'int-quant-di-recurrence', title: 'Recurring Quant & DI Mistakes', subject: 'Quant' },
+    candidate: { id: 'int-quant-di-recurrence', title: 'Recurring Quant & DI Mistakes', topicKey: 'Quant' },
+    stateHash: oldStateHash,
+    surfacedAtMs: nowMs - 120_000,
+  };
+
+  const res = pruneStaleProactiveQueueItems({
+    outboxItems,
+    followups,
+    activeNudge,
+    recentPracticedTopics: {
+      quant: nowMs - 1_800_000,
+      syllogism: nowMs - 10 * 3_600_000,
+    },
+    resolvedTopics: ['src/broken.ts'],
+    currentStateHash,
+    studyState: { dueCards: 0 },
+    nowMs,
+  });
+
+  assert.deepEqual(
+    res.activeOutboxItems.map((x: any) => x.id),
+    ['ob-english-fresh', 'ob-takeover-keep']
+  );
+  assert.deepEqual(
+    res.staleOutboxItems.map((x: any) => [x.id, x.staleReason]),
+    [
+      ['ob-quant', 'already_practiced'],
+      ['ob-hash-stale', 'state_hash_changed'],
+      ['ob-flashcards', 'evidence_resolved'],
+    ]
+  );
+
+  assert.deepEqual(
+    res.activeFollowups.map((x: any) => x.id),
+    ['fu-causal-fresh']
+  );
+  assert.deepEqual(
+    res.staleFollowups.map((x: any) => [x.id, x.staleReason]),
+    [
+      ['fu-quant', 'already_practiced'],
+      ['fu-fixed-file', 'topic_fixed'],
+    ]
+  );
+
+  assert.equal(res.nudgeIsStale, true);
+  assert.equal(res.nudgeStaleReason, 'already_practiced');
+  assert.equal(res.activeNudge, null);
+  assert.equal(res.totalPruned, 6);
+});
+
+
 
 
 

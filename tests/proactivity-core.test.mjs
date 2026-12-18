@@ -10,21 +10,31 @@ import {
   assessQueryClarificationEvpi,
   buildTier1EventTriagePayload,
   buildZeroLlmGateVerdict,
+  computeProactiveQueueStateHash,
   createDecisionHash,
+  distillRecurringMistakeViewpoints,
   encodeEventSignalAtom,
   evaluateClarificationNeed,
   evaluateIngestedEventCandidate,
   evaluateProactiveIntervention,
   evaluateProspectiveIntentions,
+  evaluateSocraticProductiveFriction,
   evaluateZeroLlmWakeGate,
   normalizeProactivityCalibration,
   normalizeProspectiveIntention,
   parseTier1EventTriageResult,
+  pruneStaleProactiveQueueItems,
   recordInterventionFeedback,
   resolveCurrentFocusState,
   runHistoricalReplayCheck,
   runTier1TriageWithCascade,
 } from '../web/lib/proactivity-core.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { buildTutorSystemPromptCore } from '../web/lib/agent-runtime-core.mjs';
+import { createCodingSessionManager } from '../server-coding.mjs';
+import { createChatLoopService } from '../dist/server/services/chat-loop.js';
 
 test('POSDP evaluates strategic inaction, deferral during busy focus, and immediate triggers cleanly', () => {
   const candidate = {
@@ -579,4 +589,150 @@ test('EVPI ambiguity gating (Step 2) asks 1-tap clarification for underspecified
   assert.match(applied.augmentedPrompt, /^help with ratio/);
   assert.match(applied.augmentedPrompt, /3 Timed Practice Drills/);
 });
+
+test('Step 6 integration: coding session failure tracking and parseChatRequestParams inject Socratic Productive Friction cleanly without loops', async () => {
+  const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-step6-'));
+  try {
+    const codingMgr = createCodingSessionManager({ dataDir: tmpDataDir });
+    const started = await codingMgr.startSession({ workspaceId: 'ws_step6', title: 'Auth Bugfix' });
+    assert.equal(started.ok, true);
+    const sid = started.session.sessionId;
+
+    // Introduce broken JS file and run diagnostics twice -> records recurring failures in session
+    await codingMgr.writeFile({ workspaceId: 'ws_step6', sessionId: sid, path: 'broken.mjs', content: 'export const x = (;\n' });
+    const d1 = await codingMgr.runDiagnostics({ workspaceId: 'ws_step6', sessionId: sid, relPath: 'broken.mjs' });
+    const d2 = await codingMgr.runDiagnostics({ workspaceId: 'ws_step6', sessionId: sid, relPath: 'broken.mjs' });
+    assert.ok(d1.errorCount > 0 && d2.errorCount > 0);
+    const sumBad = codingMgr.getSessionSummary('ws_step6', sid);
+    assert.equal(sumBad.session.recentFailures.length, 2);
+
+    const chatLoop = createChatLoopService({
+      getLocalEdge: () => null,
+      getMcpRegistryForWorkspace: () => ({ listEnabledForRole: () => [] }),
+      getMcpRegistryForWorkspaceAsync: async () => ({ listEnabledForRole: () => [] }),
+      getCodingManager: () => codingMgr,
+      getCompanionManager: () => null,
+      getSleepComputeForWorkspace: () => null,
+      getSpeculativeCacheForWorkspace: () => null,
+      getPlanCacheForWorkspace: () => null,
+      getPilotRouterForWorkspace: () => null,
+      getCscrRouterForWorkspace: () => null,
+      getThunkPoolForWorkspace: () => null,
+      getCooldownTrackerForWorkspace: () => null,
+      getOrderedKeyEntries: () => [],
+      getServerAiClient: async () => null,
+      ensureCredentialBrokerStarted: async () => null,
+      getCredentialBroker: () => null,
+      embedClausesServer: async () => [],
+      filterCandidatesServer: async () => ({}),
+      resolveActiveDomainPack: () => ({ id: 'software-engineering', name: 'Engineering' }),
+      buildTutorSystemPrompt: (opts) => buildTutorSystemPromptCore(opts),
+      readQuotaTodaySnapshot: () => ({}),
+      resolveExpressRuntimeAdapter: () => null,
+      dispatchBrowserClientToolOverWs: async () => ({}),
+      cacheBrowserPreview: () => {},
+      toolApproval: {
+        sanitizeExpressInboundToolText: async ({ text }) => ({ sanitizedText: text }),
+        resolveExpressCapabilityArtifactText: async () => '',
+        quarantineAndExtractExpressToolOutput: async ({ rawText }) => ({ safeText: rawText }),
+        enrichApprovalWithStructuralPolicy: async (a) => a,
+        checkToolRequiresApproval: async () => ({ requiresApproval: false }),
+      },
+    });
+
+    // Coding turn with recurring failure in broken.mjs -> injects Socratic prompt
+    const codingTurn = chatLoop.parseChatRequestParams({
+      workspaceId: 'ws_step6',
+      codingSessionId: sid,
+      messages: [{ role: 'user', text: 'Please fix the syntax error in broken.mjs' }],
+    });
+    assert.equal(codingTurn.socraticFriction.shouldInject, true);
+    assert.match(codingTurn.systemInstruction, /Socratic Productive Friction/);
+    assert.match(codingTurn.systemInstruction, /Before jumping to the patch/);
+
+    // Next turn after assistant already asked the Socratic question -> anti-loop abstains cleanly
+    const codingTurn2 = chatLoop.parseChatRequestParams({
+      workspaceId: 'ws_step6',
+      codingSessionId: sid,
+      messages: [
+        { role: 'user', text: 'Please fix the syntax error in broken.mjs' },
+        { role: 'model', text: codingTurn.socraticFriction.hypothesisCheckQuestion },
+        { role: 'user', text: 'Missing expression inside parentheses on line 1' },
+      ],
+    });
+    assert.equal(codingTurn2.socraticFriction.shouldInject, false);
+    assert.equal(codingTurn2.socraticFriction.reason, 'already_asked_hypothesis_check');
+
+    // Fixing broken.mjs clears diagnostic failures cleanly
+    await codingMgr.writeFile({ workspaceId: 'ws_step6', sessionId: sid, path: 'broken.mjs', content: 'export const x = 42;\n' });
+    const dClean = await codingMgr.runDiagnostics({ workspaceId: 'ws_step6', sessionId: sid, relPath: 'broken.mjs' });
+    assert.equal(dClean.errorCount, 0);
+    assert.equal(codingMgr.getSessionSummary('ws_step6', sid).session.recentFailures.length, 0);
+
+    // Study/Tutor telemetry with 2 Ratio mistakes -> injects study Socratic friction
+    const studyTurn = chatLoop.parseChatRequestParams({
+      workspaceId: 'ws_step6',
+      studyState: {
+        mistakes: [
+          { subject: 'Quant', topic: 'Ratio', tag: 'quiz_miss', note: 'Missed ratio multiplier shift' },
+          { subject: 'Quant', topic: 'Ratio', tag: 'quiz_miss', note: 'Confused replacement base' },
+        ],
+      },
+      messages: [{ role: 'user', text: 'Walk me through a Ratio replacement problem' }],
+    });
+    assert.equal(studyTurn.socraticFriction.shouldInject, true);
+    assert.equal(studyTurn.socraticFriction.mode, 'study');
+    assert.match(studyTurn.systemInstruction, /Before the full steps, which constraint tripped your last 2 Ratio attempts/);
+  } finally {
+    fs.rmSync(tmpDataDir, { recursive: true, force: true });
+  }
+});
+
+test('Step 7 Replannable Queues auto-prune outbox items, followups, and active nudges after practice or stateHash change', () => {
+  const nowMs = 1_760_000_000_000;
+  const beforeHash = computeProactiveQueueStateHash({
+    studyState: {
+      mistakes: [{ subject: 'Quant', topic: 'DI Ratio', tag: 'quiz_miss' }],
+      dueCards: 6,
+    },
+    recentPracticedTopics: {},
+  });
+  const afterHash = computeProactiveQueueStateHash({
+    studyState: {
+      mistakes: [],
+      dueCards: 0,
+    },
+    recentPracticedTopics: { 'di ratio': nowMs - 600_000 },
+  });
+
+  const out = pruneStaleProactiveQueueItems({
+    outboxItems: [
+      { id: 'ob1', kind: 'followup', title: 'Proactive Cue: DI Ratio Drill', stateHash: beforeHash },
+      { id: 'ob2', kind: 'study', title: 'Reading Comprehension Summary', stateHash: afterHash },
+    ],
+    followups: [
+      { id: 'fu1', reason: 'Revisit DI Ratio mistakes', status: 'pending', createdAt: new Date(nowMs - 3_600_000).toISOString() },
+      { id: 'fu2', reason: 'Puzzle Seating Drill', status: 'pending', createdAt: new Date(nowMs - 3_600_000).toISOString() },
+    ],
+    activeNudge: {
+      intention: { id: 'int-quant-di-recurrence', subject: 'Quant', title: 'Recurring Quant & DI Mistakes' },
+      candidate: { id: 'int-quant-di-recurrence', topicKey: 'Quant' },
+      stateHash: beforeHash,
+    },
+    recentPracticedTopics: { 'di ratio': nowMs - 600_000 },
+    currentStateHash: afterHash,
+    studyState: { dueCards: 0 },
+    nowMs,
+  });
+
+  assert.deepEqual(out.activeOutboxItems.map((x) => x.id), ['ob2']);
+  assert.deepEqual(out.staleOutboxItems.map((x) => x.id), ['ob1']);
+  assert.deepEqual(out.activeFollowups.map((x) => x.id), ['fu2']);
+  assert.deepEqual(out.staleFollowups.map((x) => x.id), ['fu1']);
+  assert.equal(out.nudgeIsStale, true);
+  assert.equal(out.nudgeStaleReason, 'state_hash_changed');
+  assert.equal(out.activeNudge, null);
+});
+
+
 

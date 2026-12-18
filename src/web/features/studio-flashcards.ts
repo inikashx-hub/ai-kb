@@ -22,7 +22,7 @@ import {
   subjectLabel,
 } from "../../lib/studio-core.mjs";
 import { openProjectTutorWithSeed } from "./search.js";
-import { scheduleBoundaryProactiveCheck } from "./tasks.js";
+import { markTopicPracticedNow, scheduleBoundaryProactiveCheck } from "./tasks.js";
 
 export function saveCalcStore(): void {
   if (appState.calcStore) {
@@ -230,12 +230,20 @@ export function renderFlashcardsPane(): void {
         const map = loadSm2Progress();
         map[card.id] = scheduleCardSM2(map[card.id], rating, todayIso());
         saveSm2Progress(map);
+        if (rating === "good" || rating === "easy") {
+          const subj = String(card.subject || card.topicKey || card.topic || "").trim();
+          if (subj) markTopicPracticedNow(subj);
+        }
         appState.fcFlipped = false;
         appState.fcHintShown = false;
         appState.fcStartMs = Date.now();
         const nextIdx = filtered.findIndex((x: any) => x.id === card.id) + 1;
         appState.fcCurrentId = filtered[nextIdx]?.id || "";
         const queueCleared = !appState.fcCurrentId && Boolean(appState.fcDueOnly);
+        if (queueCleared) {
+          markTopicPracticedNow("flashcards");
+          markTopicPracticedNow("revision");
+        }
         renderStudioStats();
         renderSubInfo();
         renderFlashcardsPane();

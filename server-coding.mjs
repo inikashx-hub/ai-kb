@@ -292,9 +292,34 @@ export function createCodingSessionManager({
     worktreeDir: s.worktreeDir,
     isGitWorktree: Boolean(s.isGitWorktree),
     status: s.status,
+    recentFailures: Array.isArray(s.recentFailures) ? s.recentFailures.slice(-10) : [],
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
   });
+
+  const recordSessionFailure = (s, entry = {}) => {
+    if (!s || typeof s !== 'object') return;
+    if (!Array.isArray(s.recentFailures)) s.recentFailures = [];
+    s.recentFailures.push({
+      kind: String(entry.kind || 'exec_failure').slice(0, 32),
+      target: String(entry.target || 'workspace').slice(0, 96),
+      signature: String(entry.signature || '').slice(0, 120),
+      message: String(entry.message || '').replace(/\s+/g, ' ').trim().slice(0, 180),
+      atMs: Number(entry.atMs) || Date.now(),
+    });
+    if (s.recentFailures.length > 20) {
+      s.recentFailures = s.recentFailures.slice(-20);
+    }
+  };
+
+  const clearSessionFailures = (s, kind = '', target = '') => {
+    if (!s || !Array.isArray(s.recentFailures) || !s.recentFailures.length) return;
+    s.recentFailures = s.recentFailures.filter(f => {
+      if (kind && f.kind !== kind) return true;
+      if (target && f.target !== target) return true;
+      return false;
+    });
+  };
 
   const requireSession = (workspaceId, sessionId) => {
     const sid = String(sessionId || '').trim();
@@ -425,6 +450,7 @@ export function createCodingSessionManager({
       isGitWorktree,
       status: 'active',
       history: createFeavlDocHistoryStore({ maxVersionsPerDoc: 40 }),
+      recentFailures: [],
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -916,11 +942,19 @@ export function createCodingSessionManager({
           GIT_TERMINAL_PROMPT: '0',
         },
       });
+      const execTarget = `${cleanCmd}${cleanArgs[0] ? ` ${cleanArgs[0]}` : ''}`.slice(0, 96);
       const timer = setTimeout(() => {
         try { child.kill('SIGKILL'); } catch {}
         if (!settled) {
           settled = true;
           const durationMs = Date.now() - startedAt;
+          recordSessionFailure(s, {
+            kind: 'exec_failure',
+            target: execTarget,
+            signature: `${cleanCmd}:${cleanArgs[0] || ''}:timeout`,
+            message: `Timed out after ${clampedTimeout}ms`,
+            atMs: Date.now(),
+          });
           emitSessionEvent(s.sessionId, { type: 'terminal_error', error: `Timed out after ${clampedTimeout}ms` });
           resolve({ ok: false, stdout, stderr, exitCode: 124, durationMs, error: `Command timed out after ${clampedTimeout}ms` });
         }
@@ -942,6 +976,13 @@ export function createCodingSessionManager({
         settled = true;
         const durationMs = Date.now() - startedAt;
         const msg = String(err?.message || 'Failed to spawn command');
+        recordSessionFailure(s, {
+          kind: 'exec_failure',
+          target: execTarget,
+          signature: `${cleanCmd}:${cleanArgs[0] || ''}:spawn_err`,
+          message: msg,
+          atMs: Date.now(),
+        });
         emitSessionEvent(s.sessionId, { type: 'terminal_error', error: msg });
         resolve({ ok: false, stdout, stderr: stderr || msg, exitCode: 1, durationMs, error: msg });
       });
@@ -952,12 +993,24 @@ export function createCodingSessionManager({
         const durationMs = Date.now() - startedAt;
         s.updatedAt = new Date().toISOString();
         snapshotWorkspaceFiles(s, `exec:${cleanCmd}`);
-        emitSessionEvent(s.sessionId, { type: 'terminal_done', exitCode: Number(code ?? 0), durationMs });
+        const exitCode = Number(code ?? 0);
+        if (exitCode !== 0) {
+          recordSessionFailure(s, {
+            kind: 'exec_failure',
+            target: execTarget,
+            signature: `${cleanCmd}:${cleanArgs[0] || ''}:exit_${exitCode}`,
+            message: String(stderr || stdout || `Exited with status ${exitCode}`),
+            atMs: Date.now(),
+          });
+        } else {
+          clearSessionFailures(s, 'exec_failure', execTarget);
+        }
+        emitSessionEvent(s.sessionId, { type: 'terminal_done', exitCode, durationMs });
         resolve({
           ok: Number(code) === 0,
           stdout,
           stderr,
-          exitCode: Number(code ?? 0),
+          exitCode,
           durationMs,
         });
       });
@@ -1183,6 +1236,19 @@ export function createCodingSessionManager({
 
     const errorCount = diagnostics.filter(d => d.severity === 'error').length;
     const warningCount = diagnostics.filter(d => d.severity === 'warning').length;
+    if (errorCount > 0) {
+      for (const d of diagnostics.filter(x => x.severity === 'error').slice(0, 3)) {
+        recordSessionFailure(s, {
+          kind: 'diagnostics',
+          target: d.path || relPath || 'workspace',
+          signature: `${d.engine || 'diag'}:${d.path || ''}:${String(d.message || '').slice(0, 48)}`,
+          message: d.message || 'Diagnostic check failed',
+          atMs: Date.now(),
+        });
+      }
+    } else {
+      clearSessionFailures(s, 'diagnostics', relPath || '');
+    }
     const out = {
       ok: true,
       sessionId: s.sessionId,
