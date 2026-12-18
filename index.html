@@ -2562,6 +2562,24 @@
             <div class="mcp-apps-sandbox-host hidden" id="mcpAppsSandboxHost"></div>
             <pre class="coding-term-output mcp-output-pre hidden" id="mcpAppsRawPre"></pre>
           </div>
+
+          <div class="card mcp-panel-block" id="mcpScsCard">
+            <div class="tutor-mcp-head">
+              <div>
+                <strong>Shared Context Store (<code>scs://</code> Pointers &amp; Poll Deltas)</strong>
+                <div class="meta tabular" id="mcpScsSubtitle">Offloads verbose MCP tool results and repeated async <code>tasks/get</code> polling snapshots once into content-addressed storage, passing compact <code>scs://</code> pointers and deltas to the model.</div>
+              </div>
+              <div class="btns">
+                <button type="button" class="primary-btn" id="mcpScsSimulateBtn">Run 3-Poll Delta Check</button>
+                <button type="button" class="batch-btn" id="mcpScsRefreshBtn">Refresh</button>
+                <button type="button" class="batch-btn" id="mcpScsClearBtn">Clear</button>
+              </div>
+            </div>
+            <div class="tutor-mcp-telemetry-grid tabular" id="mcpScsKpis"></div>
+            <div class="meta tabular" id="mcpScsStatusMeta" role="status" aria-live="polite">No payloads offloaded to SCS yet. Run a 3-poll delta check or execute a multi-poll MCP task.</div>
+            <div class="tutor-mcp-eval-cases tabular" id="mcpScsEntriesList"></div>
+            <pre class="coding-term-output mcp-output-pre hidden" id="mcpScsInspectorPre"></pre>
+          </div>
         </div>
 
         <div id="mcpPaneBenchmarks" class="mcp-subpane hidden" role="tabpanel" aria-labelledby="mcpSubTabBtnBenchmarks">

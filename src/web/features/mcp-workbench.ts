@@ -69,6 +69,7 @@ let autoMcpLoading = false;
 let autoMcpStatusMsg = "";
 let mcpAppsLoading = false;
 let mcpAppsStatusMsg = "";
+let mcpScsStatusMsg = "";
 
 export function getMcpBaseUrl(): string {
   const endpoints = getUnifiedEdgeEndpoints();
@@ -1421,6 +1422,10 @@ function renderPoolPane(): void {
             const st = String(t.status || "working").toLowerCase();
             const isTerminal = st === "completed" || st === "failed" || st === "cancelled";
             const cls = st === "completed" ? "ok" : st === "failed" || st === "cancelled" ? "err" : "warn";
+            const scsUri = String(t._scs?.versionedUri || t._scs?.uri || "").trim();
+            const scsInfo = scsUri
+              ? ` · ${escapeHtml(scsUri)}${t._scs?.unchanged ? " (unchanged)" : ""}`
+              : "";
             return `
               <div class="tutor-mcp-eval-case-row">
                 <div class="tutor-mcp-eval-case-top">
@@ -1430,7 +1435,7 @@ function renderPoolPane(): void {
                     ${isTerminal ? "" : `<button type="button" class="rec-btn" data-task-cancel="${escapeHtml(t.taskId)}">Cancel</button>`}
                   </div>
                 </div>
-                <div class="meta">${escapeHtml(t.statusMessage || t.taskId)}</div>
+                <div class="meta">${escapeHtml(t.statusMessage || t.taskId)}${scsInfo}</div>
               </div>
             `;
           })
@@ -1451,6 +1456,114 @@ function renderPoolPane(): void {
   }
 
   renderMcpAppsPane();
+  renderSharedContextCard();
+}
+
+export function renderSharedContextCard(): void {
+  const kpisEl = domEl("mcpScsKpis");
+  const statusEl = domEl("mcpScsStatusMeta");
+  const listEl = domEl("mcpScsEntriesList");
+  const preEl = domEl("mcpScsInspectorPre");
+  const simBtn = domEl("mcpScsSimulateBtn") as HTMLButtonElement | null;
+  const clearBtn = domEl("mcpScsClearBtn") as HTMLButtonElement | null;
+  if (!kpisEl && !listEl && !statusEl) return;
+
+  const summary = appState.mcpScsSummary;
+  const stats = summary?.stats || {
+    entriesCount: 0,
+    totalRevisions: 0,
+    pollPayloadsOffloaded: 0,
+    pollUnchangedHits: 0,
+    pollDeltaHits: 0,
+    bytesSaved: 0,
+    tokensSavedEst: 0,
+    savedPct: 0,
+  };
+  const entries = Array.isArray(summary?.entries) ? summary.entries : [];
+
+  if (simBtn) {
+    simBtn.disabled = Boolean(appState.mcpScsLoading);
+    simBtn.textContent = appState.mcpScsLoading ? "Running Poll Check..." : "Run 3-Poll Delta Check";
+  }
+  if (clearBtn) {
+    clearBtn.disabled = Boolean(appState.mcpScsLoading) || entries.length === 0;
+  }
+
+  if (kpisEl) {
+    kpisEl.innerHTML = `
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">SCS Pointers</div>
+        <div class="tutor-mcp-metric-val">${stats.entriesCount || 0} (${stats.totalRevisions || 0} rev)</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Poll Dedup &amp; Deltas</div>
+        <div class="tutor-mcp-metric-val">${stats.pollUnchangedHits || 0} unchanged &middot; ${stats.pollDeltaHits || 0} delta</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Payload Offloaded</div>
+        <div class="tutor-mcp-metric-val">${stats.pollPayloadsOffloaded || 0} polls</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Context Saved</div>
+        <div class="tutor-mcp-metric-val">${stats.bytesSaved || 0} B (${stats.savedPct || 0}% &middot; ~${stats.tokensSavedEst || 0} tok)</div>
+      </div>
+    `;
+  }
+
+  if (statusEl) {
+    if (appState.mcpScsLoading) {
+      statusEl.textContent = "Running 3-poll async task check against Shared Context Store...";
+    } else if (mcpScsStatusMsg) {
+      statusEl.textContent = mcpScsStatusMsg;
+    } else if (entries.length > 0) {
+      statusEl.textContent = `Tracking ${entries.length} scs:// pointer(s) · Saved ~${stats.tokensSavedEst || 0} tokens (${stats.savedPct || 0}% reduction across ${stats.totalRevisions || 0} revision(s)).`;
+    } else {
+      statusEl.textContent = "No payloads offloaded to SCS yet. Run a 3-poll delta check or execute a multi-poll MCP task.";
+    }
+  }
+
+  if (listEl) {
+    listEl.innerHTML = entries.length
+      ? entries
+          .map((e: any) => {
+            const cls = e.quarantined ? "err" : e.unchangedPollCount > 0 ? "ok" : "warn";
+            const badge = e.quarantined
+              ? "CaMeL QUARANTINED"
+              : `${e.bytes || 0} B · v${e.revision || 1}${e.pollCount > 0 ? ` · ${e.pollCount} polls` : ""}`;
+            return `
+              <div class="tutor-mcp-eval-case-row">
+                <div class="tutor-mcp-eval-case-top">
+                  <strong><code>${escapeHtml(e.versionedUri || e.uri)}</code></strong>
+                  <div class="mcp-scs-row-actions">
+                    <span class="tutor-mcp-eval-case-status ${cls}">${escapeHtml(badge)}</span>
+                    <button type="button" class="batch-btn" data-scs-inspect="${escapeHtml(e.versionedUri || e.uri)}">Inspect</button>
+                  </div>
+                </div>
+                <div class="meta">${escapeHtml(e.scope || "context")} · ${escapeHtml(e.toolName || e.entryKey || "")}${e.summary ? ` — ${escapeHtml(e.summary)}` : ""}</div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No active <code>scs://</code> pointers stored in this workspace.</div></div>`;
+
+    listEl.querySelectorAll("button[data-scs-inspect]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        const uri = btn.dataset.scsInspect;
+        if (uri) void inspectSharedContextEntry(uri);
+      });
+    });
+  }
+
+  if (preEl) {
+    const inspected = appState.mcpScsInspectResult;
+    if (inspected) {
+      preEl.classList.remove("hidden");
+      preEl.textContent = JSON.stringify(inspected, null, 2);
+    } else {
+      preEl.classList.add("hidden");
+      preEl.textContent = "";
+    }
+  }
 }
 
 function getSelectedMcpAppOption(): { serverId: string; uri: string; kind: string; surfaceId?: string } {
@@ -2402,6 +2515,41 @@ export async function loadMcpAppsSurfaces(): Promise<void> {
   renderMcpAppsPane();
 }
 
+export async function loadSharedContextSummary(): Promise<void> {
+  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+    renderSharedContextCard();
+    return;
+  }
+  const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/scs`, {
+    headers: edgeAuthHeaders(),
+  }).catch(() => null);
+  if (resp?.ok) {
+    const data = await resp.json().catch(() => ({}));
+    if (data?.summary) appState.mcpScsSummary = data.summary;
+  }
+  renderSharedContextCard();
+}
+
+export async function inspectSharedContextEntry(uri: string): Promise<void> {
+  if (!uri) return;
+  mcpScsStatusMsg = `Reading ${uri}...`;
+  renderSharedContextCard();
+  const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/scs/read`, {
+    method: "POST",
+    headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ uri, maxChars: 4000 }),
+  }).catch(() => null);
+  const data = await resp?.json().catch(() => ({}));
+  if (resp?.ok && data?.result) {
+    appState.mcpScsInspectResult = data.result;
+    mcpScsStatusMsg = `Dereferenced ${data.result.versionedUri || uri} (${data.result.returnedChars || 0} chars · sha256=${String(data.result.sha256 || "").slice(0, 12)})`;
+  } else {
+    appState.mcpScsInspectResult = data || { ok: false, error: `HTTP ${resp?.status || 0}` };
+    mcpScsStatusMsg = data?.error || `Failed to read ${uri} (HTTP ${resp?.status || 0})`;
+  }
+  renderSharedContextCard();
+}
+
 export async function loadDesignAndEcosystem(): Promise<void> {
   const endpoints = getUnifiedEdgeEndpoints();
   if (!endpoints?.isLocalExpress && appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
@@ -2578,7 +2726,7 @@ export async function refreshMcpWorkbenchForTab(subTab = appState.mcpActiveSubTa
   } else if (normalized === "security") {
     await Promise.all([loadIdentityGatewaySummary(), loadCrossSiteTrustSummary(), loadLineageReport()]);
   } else if (normalized === "pool") {
-    await Promise.all([refreshPoolAndTasks(), loadMcpAppsSurfaces()]);
+    await Promise.all([refreshPoolAndTasks(), loadMcpAppsSurfaces(), loadSharedContextSummary()]);
   } else if (normalized === "benchmarks") {
     await refreshMcpTelemetryAndPool();
   } else if (normalized === "design") {
@@ -3621,6 +3769,71 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
       } finally {
         mcpAppsLoading = false;
         renderMcpAppsPane();
+      }
+    });
+  }
+
+  // Shared Context Store (SCS) bindings
+  const scsSimBtn = domEl("mcpScsSimulateBtn");
+  if (scsSimBtn && !scsSimBtn.dataset.bound) {
+    scsSimBtn.dataset.bound = "1";
+    scsSimBtn.addEventListener("click", async () => {
+      appState.mcpScsLoading = true;
+      mcpScsStatusMsg = "Running 3-poll async task check with SCS deduplication & delta computation...";
+      renderSharedContextCard();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/scs/poll-demo`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ payloadSize: 1800 }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok && data?.summary) {
+          appState.mcpScsSummary = data.summary;
+          if (Array.isArray(data?.tasks)) appState.mcpAsyncTasks = data.tasks;
+          const stats = data.summary?.stats || {};
+          mcpScsStatusMsg = `Completed 3-poll check (${data.pollCount || 2} polls): ${stats.pollUnchangedHits || 0} unchanged hit, ${stats.pollDeltaHits || 0} delta update, saved ${stats.bytesSaved || 0} B (${stats.savedPct || 0}%).`;
+        } else {
+          mcpScsStatusMsg = data?.error || `Poll simulation failed (HTTP ${resp?.status || 0})`;
+        }
+      } finally {
+        appState.mcpScsLoading = false;
+        renderPoolPane();
+        renderSharedContextCard();
+      }
+    });
+  }
+
+  const scsRefreshBtn = domEl("mcpScsRefreshBtn");
+  if (scsRefreshBtn && !scsRefreshBtn.dataset.bound) {
+    scsRefreshBtn.dataset.bound = "1";
+    scsRefreshBtn.addEventListener("click", () => {
+      mcpScsStatusMsg = "";
+      void loadSharedContextSummary();
+    });
+  }
+
+  const scsClearBtn = domEl("mcpScsClearBtn");
+  if (scsClearBtn && !scsClearBtn.dataset.bound) {
+    scsClearBtn.dataset.bound = "1";
+    scsClearBtn.addEventListener("click", async () => {
+      appState.mcpScsLoading = true;
+      renderSharedContextCard();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/scs/clear`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({}),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok && data?.summary) {
+          appState.mcpScsSummary = data.summary;
+          appState.mcpScsInspectResult = null;
+          mcpScsStatusMsg = `Cleared ${data.removed || 0} scs:// entry(s) from Shared Context Store.`;
+        }
+      } finally {
+        appState.mcpScsLoading = false;
+        renderSharedContextCard();
       }
     });
   }

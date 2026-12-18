@@ -270,6 +270,8 @@ export function normalizeMcpTaskRecord(raw: any = {}) {
     ...(Array.isArray(src.requestedFields) ? { requestedFields: src.requestedFields } : {}),
     ...(src.elicitation && typeof src.elicitation === "object" ? { elicitation: src.elicitation } : {}),
     ...(src.samplingRequest && typeof src.samplingRequest === "object" ? { samplingRequest: src.samplingRequest } : {}),
+    ...(Number.isFinite(Number(src.pollCount)) ? { pollCount: Math.max(0, Math.round(Number(src.pollCount))) } : {}),
+    ...(src._scs && typeof src._scs === "object" ? { _scs: src._scs } : {}),
     createdAt: String(src.createdAt || nowIso),
     updatedAt: String(src.updatedAt || nowIso),
   };
@@ -305,6 +307,8 @@ export async function executeWithAsyncTaskPolling({
   invokeInitial,
   pollTask,
   cancelTask = null,
+  sharedContextStore = null,
+  scsThresholdBytes = 384,
 }: {
   connectorId?: string;
   connectorName?: string;
@@ -317,6 +321,8 @@ export async function executeWithAsyncTaskPolling({
   invokeInitial: () => Promise<any>;
   pollTask: (taskId: string) => Promise<any>;
   cancelTask?: ((taskId: string) => Promise<any>) | null;
+  sharedContextStore?: { offloadPollUpdate?: (opts: any) => any } | null;
+  scsThresholdBytes?: number;
 }) {
   if (signal?.aborted) {
     throw new Error("Async MCP task cancelled.");
@@ -327,6 +333,44 @@ export async function executeWithAsyncTaskPolling({
     return { result: initialResult, task: null };
   }
 
+  let lastScsOutcome: any = null;
+  const applyPollScs = (rec: any, payloadObj: any, pollNumber: number) => {
+    if (!sharedContextStore || typeof sharedContextStore.offloadPollUpdate !== "function") return rec;
+    try {
+      const scs = sharedContextStore.offloadPollUpdate({
+        taskId: rec.taskId,
+        connectorId,
+        connectorName,
+        toolName,
+        status: rec.status,
+        pollNumber,
+        statusMessage: rec.statusMessage || "",
+        payload: payloadObj,
+        thresholdBytes: scsThresholdBytes,
+      });
+      lastScsOutcome = scs;
+      return normalizeMcpTaskRecord({
+        ...rec,
+        pollCount: pollNumber,
+        statusMessage: scs?.compactStatusMessage || rec.statusMessage,
+        _scs: scs?.pointer
+          ? {
+              uri: scs.pointer.uri,
+              versionedUri: scs.pointer.versionedUri,
+              revision: scs.pointer.revision,
+              unchanged: Boolean(scs.unchanged),
+              deltaSummary: scs.delta?.summary || "",
+              bytesOriginal: scs.bytesOriginal,
+              bytesPointer: scs.bytesPointer,
+              bytesSaved: scs.bytesSaved,
+            }
+          : undefined,
+      });
+    } catch {
+      return rec;
+    }
+  };
+
   const startedAtMs = Date.now();
   const nowIso = new Date(startedAtMs).toISOString();
   let record = normalizeMcpTaskRecord({
@@ -334,9 +378,11 @@ export async function executeWithAsyncTaskPolling({
     connectorId,
     connectorName,
     toolName,
+    pollCount: 0,
     createdAt: rawTask.createdAt || nowIso,
     updatedAt: nowIso,
   });
+  record = applyPollScs(record, initialResult, 0);
   onTaskUpdate?.(record);
 
   if (record.status === "input_required") {
@@ -351,17 +397,20 @@ export async function executeWithAsyncTaskPolling({
         task: { ...rawTask, ...record },
         inputRequired: true,
         ...(schema ? { requestedSchema: schema } : {}),
+        ...(lastScsOutcome?.pointer ? { _scs: lastScsOutcome.pointer } : {}),
         message: msg,
       },
       task: record,
       taskRecord: record,
       inputRequired: true,
+      ...(lastScsOutcome?.pointer ? { scsPointer: lastScsOutcome.pointer } : {}),
     };
   }
   if (record.status === "completed") {
     return {
       result: rawTask.result || initialResult.result || { content: [{ type: "text", text: "Async task completed." }] },
       task: record,
+      ...(lastScsOutcome?.pointer ? { scsPointer: lastScsOutcome.pointer } : {}),
     };
   }
   if (record.status === "failed") {
@@ -434,8 +483,10 @@ export async function executeWithAsyncTaskPolling({
       connectorId,
       connectorName,
       toolName,
+      pollCount: poll,
       updatedAt: new Date().toISOString(),
     });
+    record = applyPollScs(record, polled || nextRaw, poll);
     onTaskUpdate?.(record);
 
     if (record.status === "input_required") {
@@ -451,11 +502,13 @@ export async function executeWithAsyncTaskPolling({
           task: { ...nextRaw, ...taskRecord },
           inputRequired: true,
           ...(schema ? { requestedSchema: schema } : {}),
+          ...(lastScsOutcome?.pointer ? { _scs: lastScsOutcome.pointer } : {}),
           message: msg,
         },
         task: taskRecord,
         taskRecord,
         inputRequired: true,
+        ...(lastScsOutcome?.pointer ? { scsPointer: lastScsOutcome.pointer } : {}),
       };
     }
 
@@ -466,6 +519,7 @@ export async function executeWithAsyncTaskPolling({
           result: nextRaw.result || polled?.result || { content: [{ type: "text", text: "Async task completed." }] },
           task: taskRecord,
           taskRecord,
+          ...(lastScsOutcome?.pointer ? { scsPointer: lastScsOutcome.pointer } : {}),
         };
       }
       if (record.status === "cancelled") {

@@ -1284,6 +1284,84 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     }
   });
 
+  // Shared Context Store (Step 6: arXiv:2601.11595 — scs:// Pointers & Poll Deltas)
+  app.get('/api/mcp/scs', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const scope = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
+    return res.json({
+      ok: true,
+      runtime: 'express',
+      workspaceId: tenant.workspaceId,
+      summary: wsMcp.getSharedContextSummary({ scope, limit }),
+    });
+  });
+
+  app.post('/api/mcp/scs/read', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const uri = String(body.uri || '').trim();
+    if (!uri) return res.status(400).json({ ok: false, error: 'uri is required.' });
+    const out = wsMcp.readSharedContext(uri, {
+      ...(body.jsonPath ? { jsonPath: String(body.jsonPath) } : {}),
+      ...(body.startLine !== undefined ? { startLine: Number(body.startLine) } : {}),
+      ...(body.endLine !== undefined ? { endLine: Number(body.endLine) } : {}),
+      ...(body.fromRevision !== undefined ? { fromRevision: Number(body.fromRevision) } : {}),
+      ...(body.offsetChars !== undefined ? { offsetChars: Number(body.offsetChars) } : {}),
+      ...(body.maxChars !== undefined ? { maxChars: Number(body.maxChars) } : {}),
+      allowQuarantined: false,
+    });
+    if (!out.ok) {
+      return res.status(out.blocked ? 403 : 404).json({ ok: false, ...out });
+    }
+    return res.json({ ok: true, runtime: 'express', workspaceId: tenant.workspaceId, result: out });
+  });
+
+  app.post('/api/mcp/scs/poll-demo', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site SCS simulation rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+      const demo = await wsMcp.runSharedContextPollDemo({
+        taskId: String(body.taskId || '').trim(),
+        connectorId: String(body.connectorId || 'study-actions').trim(),
+        toolName: String(body.toolName || 'async_corpus_reindex').trim(),
+        payloadSize: Number(body.payloadSize || 1800),
+      });
+      return res.json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        ...demo,
+        tasks: wsMcp.listAsyncTasks(),
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'SCS poll simulation failed.') });
+    }
+  });
+
+  app.post('/api/mcp/scs/clear', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site SCS clear rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const scope = typeof req.body?.scope === 'string' ? req.body.scope.trim() : '';
+    const out = wsMcp.clearSharedContext(scope);
+    return res.json({ ok: true, runtime: 'express', workspaceId: tenant.workspaceId, ...out });
+  });
+
   app.post('/api/mcp/security/evaluate', async (req: Request, res: Response) => {
     const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
     if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });

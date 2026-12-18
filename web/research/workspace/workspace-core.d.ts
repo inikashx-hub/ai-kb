@@ -232,8 +232,13 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
     name: string;
     description: string;
     parameters: {
+        required?: undefined;
         type: string;
         properties: {
+            summary?: undefined;
+            status?: undefined;
+            body?: undefined;
+            content?: undefined;
             slot: {
                 type: string;
                 enum: string[];
@@ -259,31 +264,29 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
                 type: string;
                 description: string;
             };
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
             location?: undefined;
             unreadOnly?: undefined;
             to?: undefined;
-            body?: undefined;
             pageSize?: undefined;
             fileId?: undefined;
             mimeType?: undefined;
             name?: undefined;
-            content?: undefined;
             showCompleted?: undefined;
             taskId?: undefined;
             title?: undefined;
             notes?: undefined;
             dueIso?: undefined;
-            status?: undefined;
             focusSlot?: undefined;
         };
-        required?: undefined;
     } | {
         type: string;
         properties: {
+            status?: undefined;
+            body?: undefined;
+            content?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
             slot: {
@@ -314,29 +317,30 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             unreadOnly?: undefined;
             to?: undefined;
             subject?: undefined;
-            body?: undefined;
             q?: undefined;
             pageSize?: undefined;
             fileId?: undefined;
             mimeType?: undefined;
             name?: undefined;
-            content?: undefined;
             showCompleted?: undefined;
             maxResults?: undefined;
             taskId?: undefined;
             title?: undefined;
             notes?: undefined;
             dueIso?: undefined;
-            status?: undefined;
             focusSlot?: undefined;
         };
         required: string[];
     } | {
+        required?: undefined;
         type: string;
         properties: {
+            summary?: undefined;
+            status?: undefined;
+            body?: undefined;
+            content?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
@@ -360,27 +364,25 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             };
             to?: undefined;
             subject?: undefined;
-            body?: undefined;
             pageSize?: undefined;
             fileId?: undefined;
             mimeType?: undefined;
             name?: undefined;
-            content?: undefined;
             showCompleted?: undefined;
             taskId?: undefined;
             title?: undefined;
             notes?: undefined;
             dueIso?: undefined;
-            status?: undefined;
             focusSlot?: undefined;
         };
-        required?: undefined;
     } | {
         type: string;
         properties: {
+            summary?: undefined;
+            status?: undefined;
+            content?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
@@ -408,23 +410,25 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             fileId?: undefined;
             mimeType?: undefined;
             name?: undefined;
-            content?: undefined;
             showCompleted?: undefined;
             maxResults?: undefined;
             taskId?: undefined;
             title?: undefined;
             notes?: undefined;
             dueIso?: undefined;
-            status?: undefined;
             focusSlot?: undefined;
         };
         required: string[];
     } | {
+        required?: undefined;
         type: string;
         properties: {
+            summary?: undefined;
+            status?: undefined;
+            body?: undefined;
+            content?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
@@ -432,7 +436,6 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             unreadOnly?: undefined;
             to?: undefined;
             subject?: undefined;
-            body?: undefined;
             slot: {
                 type: string;
                 enum: string[];
@@ -449,23 +452,23 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             fileId?: undefined;
             mimeType?: undefined;
             name?: undefined;
-            content?: undefined;
             showCompleted?: undefined;
             maxResults?: undefined;
             taskId?: undefined;
             title?: undefined;
             notes?: undefined;
             dueIso?: undefined;
-            status?: undefined;
             focusSlot?: undefined;
         };
-        required?: undefined;
     } | {
         type: string;
         properties: {
+            summary?: undefined;
+            status?: undefined;
+            body?: undefined;
+            content?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
@@ -473,7 +476,6 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             unreadOnly?: undefined;
             to?: undefined;
             subject?: undefined;
-            body?: undefined;
             q?: undefined;
             pageSize?: undefined;
             slot: {
@@ -490,23 +492,23 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
                 description: string;
             };
             name?: undefined;
-            content?: undefined;
             showCompleted?: undefined;
             maxResults?: undefined;
             taskId?: undefined;
             title?: undefined;
             notes?: undefined;
             dueIso?: undefined;
-            status?: undefined;
             focusSlot?: undefined;
         };
         required: string[];
     } | {
         type: string;
         properties: {
+            summary?: undefined;
+            status?: undefined;
+            body?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
@@ -514,7 +516,6 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             unreadOnly?: undefined;
             to?: undefined;
             subject?: undefined;
-            body?: undefined;
             q?: undefined;
             pageSize?: undefined;
             fileId?: undefined;
@@ -538,16 +539,19 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             title?: undefined;
             notes?: undefined;
             dueIso?: undefined;
-            status?: undefined;
             focusSlot?: undefined;
         };
         required: string[];
     } | {
+        required?: undefined;
         type: string;
         properties: {
+            summary?: undefined;
+            status?: undefined;
+            body?: undefined;
+            content?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
@@ -555,13 +559,11 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             unreadOnly?: undefined;
             to?: undefined;
             subject?: undefined;
-            body?: undefined;
             q?: undefined;
             pageSize?: undefined;
             fileId?: undefined;
             mimeType?: undefined;
             name?: undefined;
-            content?: undefined;
             slot: {
                 type: string;
                 enum: string[];
@@ -579,16 +581,16 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             title?: undefined;
             notes?: undefined;
             dueIso?: undefined;
-            status?: undefined;
             focusSlot?: undefined;
         };
-        required?: undefined;
     } | {
         type: string;
         properties: {
+            summary?: undefined;
+            body?: undefined;
+            content?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
@@ -596,13 +598,11 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             unreadOnly?: undefined;
             to?: undefined;
             subject?: undefined;
-            body?: undefined;
             q?: undefined;
             pageSize?: undefined;
             fileId?: undefined;
             mimeType?: undefined;
             name?: undefined;
-            content?: undefined;
             showCompleted?: undefined;
             maxResults?: undefined;
             slot: {
@@ -638,9 +638,12 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
         required?: undefined;
         type: string;
         properties: {
+            summary?: undefined;
+            status?: undefined;
+            body?: undefined;
+            content?: undefined;
             timeMin?: undefined;
             timeMax?: undefined;
-            summary?: undefined;
             startIso?: undefined;
             endIso?: undefined;
             description?: undefined;
@@ -648,13 +651,11 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             unreadOnly?: undefined;
             to?: undefined;
             subject?: undefined;
-            body?: undefined;
             q?: undefined;
             pageSize?: undefined;
             fileId?: undefined;
             mimeType?: undefined;
             name?: undefined;
-            content?: undefined;
             showCompleted?: undefined;
             maxResults?: undefined;
             slot?: undefined;
@@ -662,7 +663,6 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
             title?: undefined;
             notes?: undefined;
             dueIso?: undefined;
-            status?: undefined;
             focusSlot: {
                 type: string;
                 enum: string[];
@@ -674,9 +674,9 @@ export declare function getWorkspaceToolDeclarations({ includeWrites, slotDefs }
 export declare function getWorkspaceToolSchema(toolName?: string, { slotDefs }?: {
     slotDefs?: any;
 }): {
+    required?: undefined;
     type: string;
     properties: {};
-    required?: undefined;
 } | {
     type: string;
     properties: Record<string, any>;
@@ -702,9 +702,9 @@ export declare function buildWorkspaceWriteApprovalRequest({ approvalId, callId,
         rawToolName: string;
         args: Record<string, any>;
         inputSchema: {
+            required?: undefined;
             type: string;
             properties: {};
-            required?: undefined;
         } | {
             type: string;
             properties: Record<string, any>;
@@ -730,22 +730,25 @@ export declare function googleFetchJsonOrText({ url, method, token, body, conten
     signal?: AbortSignal | null;
 }): Promise<any>;
 export declare function executeWorkspaceProxyAction({ action, slot, subject, topicScope, args, tokensMap, confirmed, slotDefs, alertKeywords, fetchFn, signal, }?: any): Promise<{
+    messages?: undefined;
+    content?: undefined;
+    fileId?: undefined;
     ok: boolean;
     slot: string;
     slotLabel: string;
     events: any;
     event?: undefined;
-    messages?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
     files?: undefined;
-    fileId?: undefined;
-    content?: undefined;
     file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
+    messages?: undefined;
+    content?: undefined;
+    fileId?: undefined;
     events?: undefined;
     ok: boolean;
     slot: string;
@@ -762,17 +765,16 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
         htmlLink: string;
         status: string;
     };
-    messages?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
     files?: undefined;
-    fileId?: undefined;
-    content?: undefined;
     file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
+    content?: undefined;
+    fileId?: undefined;
     events?: undefined;
     event?: undefined;
     ok: boolean;
@@ -783,15 +785,15 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     messageId?: undefined;
     threadId?: undefined;
     files?: undefined;
-    fileId?: undefined;
-    content?: undefined;
     file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
+    messages?: undefined;
+    content?: undefined;
+    fileId?: undefined;
     events?: undefined;
     event?: undefined;
-    messages?: undefined;
     ok: boolean;
     slot: string;
     slotLabel: string;
@@ -799,15 +801,15 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     messageId: any;
     threadId?: undefined;
     files?: undefined;
-    fileId?: undefined;
-    content?: undefined;
     file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
+    messages?: undefined;
+    content?: undefined;
+    fileId?: undefined;
     events?: undefined;
     event?: undefined;
-    messages?: undefined;
     draftId?: undefined;
     ok: boolean;
     slot: string;
@@ -815,15 +817,15 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     messageId: any;
     threadId: any;
     files?: undefined;
-    fileId?: undefined;
-    content?: undefined;
     file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
+    messages?: undefined;
+    content?: undefined;
+    fileId?: undefined;
     events?: undefined;
     event?: undefined;
-    messages?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
@@ -831,15 +833,13 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     slot: string;
     slotLabel: string;
     files: any;
-    fileId?: undefined;
-    content?: undefined;
     file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
+    messages?: undefined;
     events?: undefined;
     event?: undefined;
-    messages?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
@@ -853,15 +853,15 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     tasks?: undefined;
     task?: undefined;
 } | {
+    messages?: undefined;
+    content?: undefined;
+    fileId?: undefined;
     events?: undefined;
     event?: undefined;
-    messages?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
     files?: undefined;
-    fileId?: undefined;
-    content?: undefined;
     ok: boolean;
     slot: string;
     slotLabel: string;
@@ -877,15 +877,15 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     tasks?: undefined;
     task?: undefined;
 } | {
+    messages?: undefined;
+    content?: undefined;
+    fileId?: undefined;
     events?: undefined;
     event?: undefined;
-    messages?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
     files?: undefined;
-    fileId?: undefined;
-    content?: undefined;
     file?: undefined;
     ok: boolean;
     slot: string;
@@ -893,15 +893,15 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     tasks: any;
     task?: undefined;
 } | {
+    messages?: undefined;
+    content?: undefined;
+    fileId?: undefined;
     events?: undefined;
     event?: undefined;
-    messages?: undefined;
     draftId?: undefined;
     messageId?: undefined;
     threadId?: undefined;
     files?: undefined;
-    fileId?: undefined;
-    content?: undefined;
     file?: undefined;
     tasks?: undefined;
     ok: boolean;

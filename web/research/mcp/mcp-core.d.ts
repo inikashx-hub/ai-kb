@@ -57,6 +57,43 @@ export declare function validateStdioCommand(command?: string, args?: any[]): {
     args: string[];
 };
 export declare function convertJsonSchemaToGeminiParameters(schema?: any, depth?: number): any;
+export interface EtdiOAuthBinding {
+    credentialMode: string;
+    issuer: string;
+    tokenUrl: string;
+    targetAudience: string;
+    clientId: string;
+    scopes: string[];
+    bindingSha256: string;
+}
+export interface EtdiPinnedToolRecord {
+    toolName: string;
+    version: number;
+    definitionSha256: string;
+    oauthBinding: EtdiOAuthBinding;
+    pinnedAtMs: number;
+    lastVerifiedAtMs: number;
+    driftDetected: boolean;
+    oauthMismatch: boolean;
+    squattingRisk: boolean;
+    reason: string;
+}
+export declare function computeToolDefinitionSha256(tool?: any): string;
+export declare function computeEtdiOAuthBinding(connector?: any): EtdiOAuthBinding;
+export declare function pinDiscoveredToolsInCache(discoveryCache?: any, tools?: any[], connector?: any, { nowMs, forcePin, }?: {
+    nowMs?: number;
+    forcePin?: boolean;
+}): any;
+export declare function verifyToolAgainstEtdiPin(connector?: any, toolName?: string): {
+    ok: boolean;
+    pinned: EtdiPinnedToolRecord;
+    version: number;
+    currentDefinitionSha256: string;
+    currentOAuthBindingSha256: string;
+    driftDetected: boolean;
+    oauthMismatch: boolean;
+    reason: string;
+};
 export declare function computeMcpManifestDigest(tools?: any[], resources?: any[], opts?: any): string;
 export declare function inspectMcpToolMetadata(tool?: any, { connectorId, builtIn, reservedNames, peerToolNames, }?: {
     connectorId?: string;
@@ -93,6 +130,13 @@ export declare function auditMcpConnectorSecurity(connector?: any, allConnectors
         label: string;
     }[];
     toolReports: any[];
+    etdi: {
+        totalPinned: number;
+        driftedTools: string[];
+        oauthMismatchTools: string[];
+        oauthBindingSha256: string;
+        pinnedTools: any;
+    };
 };
 export declare function tokenizeSemanticTerms(text?: string, { includeSynonyms, includeNgrams }?: {
     includeSynonyms?: boolean;
@@ -318,6 +362,8 @@ export declare function normalizeMcpConnectorPublic(raw?: any, allConnectors?: a
         toolsExpiresAtMs: number;
         resourcesExpiresAtMs: number;
         cacheHits: number;
+        pinnedTools?: any;
+        etdiSummary?: any;
     };
     telemetry: any;
     designAudit: any;
@@ -343,6 +389,13 @@ export declare function normalizeMcpConnectorPublic(raw?: any, allConnectors?: a
             label: string;
         }[];
         toolReports: any[];
+        etdi: {
+            totalPinned: number;
+            driftedTools: string[];
+            oauthMismatchTools: string[];
+            oauthBindingSha256: string;
+            pinnedTools: any;
+        };
     };
     tools: any;
     resources: any;

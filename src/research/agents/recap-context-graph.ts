@@ -522,7 +522,7 @@ function computeImportanceScore(
   score += recency * 0.14;
 
   const isReadOnlySearch = node.toolNames.some(t =>
-    /^(search_kb|kb_get|vm_read_file|vm_list_files|read_run_artifact|restore_tool_output|web_search)$/i.test(t)
+    /^(search_kb|kb_get|vm_read_file|vm_list_files|read_run_artifact|restore_tool_output|scs_read|web_search)$/i.test(t)
   );
   if (isReadOnlySearch && !node.hasError && !inErrorChain && !node.hasOffload) {
     score -= 0.08;
@@ -634,7 +634,7 @@ export function buildOrUpdateContextGraph(
     const n = nodes[i];
     if (!n.artifactIds.length) continue;
     for (const artId of n.artifactIds) {
-      const isReader = n.toolNames.includes('read_run_artifact') || n.toolNames.includes('restore_tool_output') || n.toolNames.includes('declassify_run_artifact');
+      const isReader = n.toolNames.includes('read_run_artifact') || n.toolNames.includes('restore_tool_output') || n.toolNames.includes('scs_read') || n.toolNames.includes('declassify_run_artifact');
       if (!artifactProducer.has(artId) && !isReader) {
         artifactProducer.set(artId, n.turnIdx);
       } else if (artifactProducer.has(artId)) {

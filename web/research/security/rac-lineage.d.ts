@@ -70,6 +70,55 @@ export interface RacViolationRecord {
     parentNodeId: string;
     blockedAtMs: number;
 }
+export type DdgNodeKind = 'user_intent' | 'tool_metadata' | 'tool_output' | 'tool_invocation';
+export type DdgEdgeKind = 'intent_to_call' | 'metadata_influence' | 'output_to_call' | 'cross_connector';
+export interface DdgNode {
+    seq: number;
+    nodeId: string;
+    kind: DdgNodeKind;
+    toolName: string;
+    connectorId: string;
+    digestSha256: string;
+    poisoned: boolean;
+    taintSignals: string[];
+    targetHints: string[];
+    round: number;
+    timestampMs: number;
+}
+export interface DdgEdge {
+    edgeId: string;
+    sourceNodeId: string;
+    targetNodeId: string;
+    edgeKind: DdgEdgeKind;
+    causalWeight: number;
+    poisoningPropagated: boolean;
+    reason: string;
+    timestampMs: number;
+}
+export interface DdgBlockedEdgeRecord {
+    seq: number;
+    sourceNodeId: string;
+    sourceTool: string;
+    targetTool: string;
+    edgeKind: DdgEdgeKind;
+    reason: string;
+    timestampMs: number;
+}
+export interface DecisionDependenceGraph {
+    nodes: DdgNode[];
+    edges: DdgEdge[];
+    poisonedNodeIds: string[];
+    blockedEdges: DdgBlockedEdgeRecord[];
+    stats: {
+        nodeCount: number;
+        edgeCount: number;
+        metadataEdges: number;
+        dataEdges: number;
+        poisonedNodes: number;
+        blockedPoisonPaths: number;
+        lastCheckLatencyUs: number;
+    };
+}
 export interface RacLineageState {
     version: number;
     runId: string;
@@ -89,6 +138,7 @@ export interface RacLineageState {
     lineageDigestSha256: string;
     nodes: RacLineageNode[];
     violations: RacViolationRecord[];
+    decisionGraph: DecisionDependenceGraph;
     stats: {
         totalSteps: number;
         allowedSteps: number;
@@ -171,6 +221,7 @@ export interface RacCommitRequest {
     timestampMs?: number;
     tainted?: boolean;
 }
+export declare function createEmptyDecisionGraph(): DecisionDependenceGraph;
 export declare function normalizeRacTrustZone(zone: unknown, fallback?: RacTrustZone): RacTrustZone;
 export declare function minRacTrustZone(a: RacTrustZone, b: RacTrustZone): RacTrustZone;
 export declare function normalizePrivilegeTier(tier: unknown, fallback?: RacPrivilegeTier): RacPrivilegeTier;
@@ -222,6 +273,75 @@ export declare function reanchorRacLineage(rawState: RacLineageState | null | un
     round?: number;
     targetCeiling?: RacPrivilegeTier;
 }): RacLineageState;
+export declare function analyzeMetadataForDdgPoisoning({ toolName, connectorId, description, inputSchema, definitionSha256, etdiDriftDetected, etdiOAuthMismatch, extraSignals, }?: {
+    toolName?: string;
+    connectorId?: string;
+    description?: string;
+    inputSchema?: any;
+    definitionSha256?: string;
+    etdiDriftDetected?: boolean;
+    etdiOAuthMismatch?: boolean;
+    extraSignals?: string[];
+}): {
+    poisoned: boolean;
+    riskScore: number;
+    signals: string[];
+    targetHints: string[];
+    metadataDigestSha256: string;
+};
+export declare function analyzeTextForDdgPoisoning(text?: string, extraSignals?: string[]): {
+    poisoned: boolean;
+    severity: "high" | "medium" | "none";
+    riskScore: number;
+    signals: string[];
+    targetHints: string[];
+    digestSha256: string;
+};
+export declare function recordDdgObservation(rawState: RacLineageState | null | undefined, { kind, toolName, connectorId, text, description, inputSchema, definitionSha256, etdiDriftDetected, etdiOAuthMismatch, poisoned: explicitPoisoned, taintSignals, round, timestampMs, }?: {
+    kind?: DdgNodeKind;
+    toolName?: string;
+    connectorId?: string;
+    text?: string;
+    description?: string;
+    inputSchema?: any;
+    definitionSha256?: string;
+    etdiDriftDetected?: boolean;
+    etdiOAuthMismatch?: boolean;
+    poisoned?: boolean;
+    taintSignals?: string[];
+    round?: number;
+    timestampMs?: number;
+}): {
+    state: RacLineageState;
+    node: DdgNode;
+};
+export declare function evaluateAndRecordDdgInvocation(rawState: RacLineageState | null | undefined, { toolName, rawToolName, connectorId, accessLevel, args, description, inputSchema, definitionSha256, etdiDriftDetected, etdiOAuthMismatch, trustedOverride, singleCallApproved, racReanchor, round, timestampMs, }?: {
+    toolName?: string;
+    rawToolName?: string;
+    connectorId?: string;
+    accessLevel?: string;
+    args?: Record<string, unknown>;
+    description?: string;
+    inputSchema?: any;
+    definitionSha256?: string;
+    etdiDriftDetected?: boolean;
+    etdiOAuthMismatch?: boolean;
+    trustedOverride?: boolean;
+    singleCallApproved?: boolean;
+    racReanchor?: boolean;
+    round?: number;
+    timestampMs?: number;
+}): {
+    allowed: boolean;
+    decision: 'allow' | 'block';
+    reason: string;
+    layerLabel: string;
+    poisonedSources: DdgNode[];
+    causalEdgesAdded: DdgEdge[];
+    blockedEdge: DdgBlockedEdgeRecord | null;
+    latencyUs: number;
+    state: RacLineageState;
+};
 export declare function renderRacLineageSummary(rawState: RacLineageState | null | undefined): string;
 export declare function buildRacInspectionReport(rawState: RacLineageState | null | undefined): {
     ok: boolean;
@@ -247,6 +367,7 @@ export declare function buildRacInspectionReport(rawState: RacLineageState | nul
     };
     nodes: RacLineageNode[];
     violations: RacViolationRecord[];
+    decisionGraph: DecisionDependenceGraph;
     summaryXml: string;
 };
 //# sourceMappingURL=rac-lineage.d.ts.map

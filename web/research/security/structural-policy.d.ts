@@ -140,6 +140,7 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
     evidenceChainEntries?: any;
     confirmed?: boolean;
 }): {
+    tampered?: undefined;
     decision: string;
     requireHitl: boolean;
     requiresPasskey: boolean;
@@ -148,13 +149,13 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
     policy: string;
     reason: string;
     findings: import("./security-core.js").DlpFinding[];
-    tampered?: undefined;
     privilegeEscalationDetected?: undefined;
     requiresEndorsement?: undefined;
     libosAdmission?: undefined;
     taintedFileExecution?: undefined;
     astViolations?: undefined;
 } | {
+    tampered?: undefined;
     decision: string;
     requireHitl: boolean;
     requiresPasskey: boolean;
@@ -169,13 +170,13 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
         path: string;
         preview: string;
     }[];
-    tampered?: undefined;
     privilegeEscalationDetected?: undefined;
     requiresEndorsement?: undefined;
     libosAdmission?: undefined;
     taintedFileExecution?: undefined;
     astViolations?: undefined;
 } | {
+    tampered?: undefined;
     findings?: undefined;
     decision: string;
     requireHitl: boolean;
@@ -185,7 +186,6 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
     policy: string;
     reason: string;
     astViolations: ScriptAstViolation[];
-    tampered?: undefined;
     privilegeEscalationDetected?: undefined;
     requiresEndorsement?: undefined;
     libosAdmission?: undefined;
@@ -203,6 +203,7 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
     policy: string;
     reason: string;
     libosAdmission: {
+        provenance?: undefined;
         decision: string;
         allowed: boolean;
         requireHitl: boolean;
@@ -224,8 +225,8 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
                 reason: string;
             }>;
         };
-        provenance?: undefined;
     } | {
+        provenance?: undefined;
         chainCheck?: undefined;
         decision: string;
         allowed: boolean;
@@ -236,7 +237,6 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
         privilegeEscalationDetected: boolean;
         policy: string;
         reason: string;
-        provenance?: undefined;
     } | {
         chainCheck?: undefined;
         decision: string;
@@ -278,8 +278,8 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             hasStoredProvenanceHash: boolean;
         };
     } | {
-        chainCheck?: undefined;
         provenance?: undefined;
+        chainCheck?: undefined;
         decision: string;
         allowed: boolean;
         requireHitl: boolean;
@@ -321,8 +321,8 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
     taintedFileExecution?: undefined;
     astViolations?: undefined;
 } | {
-    findings?: undefined;
     tampered?: undefined;
+    findings?: undefined;
     privilegeEscalationDetected?: undefined;
     decision: string;
     requireHitl: boolean;
@@ -333,6 +333,7 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
     policy: string;
     reason: string;
     libosAdmission: {
+        provenance?: undefined;
         decision: string;
         allowed: boolean;
         requireHitl: boolean;
@@ -354,8 +355,8 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
                 reason: string;
             }>;
         };
-        provenance?: undefined;
     } | {
+        provenance?: undefined;
         chainCheck?: undefined;
         decision: string;
         allowed: boolean;
@@ -366,7 +367,6 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
         privilegeEscalationDetected: boolean;
         policy: string;
         reason: string;
-        provenance?: undefined;
     } | {
         chainCheck?: undefined;
         decision: string;
@@ -408,8 +408,8 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             hasStoredProvenanceHash: boolean;
         };
     } | {
-        chainCheck?: undefined;
         provenance?: undefined;
+        chainCheck?: undefined;
         decision: string;
         allowed: boolean;
         requireHitl: boolean;
@@ -451,8 +451,8 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
     taintedFileExecution?: undefined;
     astViolations?: undefined;
 } | {
-    findings?: undefined;
     tampered?: undefined;
+    findings?: undefined;
     privilegeEscalationDetected?: undefined;
     requiresEndorsement?: undefined;
     libosAdmission?: undefined;
@@ -519,6 +519,7 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
     progentViolation: string;
     progentReauth: boolean;
     libosAdmission: {
+        provenance?: undefined;
         decision: string;
         allowed: boolean;
         requireHitl: boolean;
@@ -540,8 +541,8 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
                 reason: string;
             }>;
         };
-        provenance?: undefined;
     } | {
+        provenance?: undefined;
         chainCheck?: undefined;
         decision: string;
         allowed: boolean;
@@ -552,7 +553,6 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
         privilegeEscalationDetected: boolean;
         policy: string;
         reason: string;
-        provenance?: undefined;
     } | {
         chainCheck?: undefined;
         decision: string;

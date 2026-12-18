@@ -62,6 +62,7 @@ export const READ_ONLY_AGENT_TOOLS = new Set([
     'search_kb_hybrid',
     'read_run_artifact',
     'restore_tool_output',
+    'scs_read',
     'remem_timeline',
     'recall_memories',
     'web_browse_extract',

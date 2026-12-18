@@ -36,6 +36,10 @@ import {
   MCP_DISCOVER_TOOL_NAME,
 } from '../../../web/lib/mcp-core.mjs';
 import {
+  DEFAULT_SCS_TOOL_THRESHOLD_BYTES,
+  SCS_READ_TOOL_DECLARATION,
+} from '../../../web/lib/mcp-shared-context-core.mjs';
+import {
   buildOriginIsolatedSamplingPrompt,
   buildSamplingResultPayload,
   buildUnifiedBlockingCheckpointApproval,
@@ -625,6 +629,56 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       });
       toolCtx.racState = outObs.state;
     }
+    const taskScsPointer = rawRes?._scs || rawRes?.task?._scs || null;
+    if (taskScsPointer) {
+      mcpToolResult = {
+        ...mcpToolResult,
+        scsPointer: taskScsPointer,
+      };
+    }
+
+    try {
+      const wsMcpForScs =
+        toolCtx?.wsMcpRegistry ||
+        (toolCtx?.workspaceId ? await deps.getMcpRegistryForWorkspaceAsync(toolCtx.workspaceId) : null);
+      if (wsMcpForScs?.offloadToolToSharedContext && cited.textSummary) {
+        const scsEntryKey = `${mcpEntry.connector.id}_${mcpEntry.tool.name}_${toolCtx?.runId || 'chat'}`;
+        const scsOut = wsMcpForScs.offloadToolToSharedContext({
+          scope: 'mcp_tool',
+          entryKey: scsEntryKey,
+          toolName: mcpEntry.tool.name,
+          connectorId: mcpEntry.connector.id,
+          origin: `${mcpEntry.connector.name}:${mcpEntry.tool.name}`,
+          payload: cited.textSummary,
+          thresholdBytes: DEFAULT_SCS_TOOL_THRESHOLD_BYTES,
+          quarantined: Boolean(capabilityVar),
+          varHandle: capabilityVar?.varHandle || '',
+          authorRole: String(toolCtx?.threadRole || 'worker'),
+        });
+        if (scsOut?.pointer) {
+          const compactAllowed = !capabilityVar && Boolean(scsOut.offloaded) && cited.textSummary.length > 420;
+          mcpToolResult = {
+            ...mcpToolResult,
+            ...(compactAllowed
+              ? {
+                  content: `${cited.textSummary.slice(0, 320)}\n... ${scsOut.marker}`,
+                  scsCompacted: true,
+                }
+              : {}),
+            scsPointer: {
+              uri: scsOut.pointer.uri,
+              versionedUri: scsOut.pointer.versionedUri,
+              revision: scsOut.pointer.revision,
+              unchanged: scsOut.unchanged,
+              dedupHit: scsOut.dedupHit,
+              bytesSaved: scsOut.bytesSaved,
+              deltaSummary: scsOut.delta?.summary || '',
+            },
+          };
+        }
+      }
+    } catch {}
+
     return {
       cited,
       mcpToolResult,
@@ -3289,6 +3343,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           ...scopedTools.allDeclarations,
           READ_RUN_ARTIFACT_DECLARATION,
           RESTORE_TOOL_OUTPUT_DECLARATION,
+          SCS_READ_TOOL_DECLARATION,
           DECLASSIFY_RUN_ARTIFACT_DECLARATION,
           PROGENT_NARROW_POLICY_DECLARATION,
           REMEM_TIMELINE_TOOL_DECLARATION,
@@ -3360,6 +3415,8 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       filterEnabled: src.filterEnabled !== false,
       workspaceTokens: Object.keys(workspaceTokens || {}).length ? workspaceTokens : src.workspaceTokens || {},
       workspaceId: wsId,
+      wsMcpRegistry,
+      threadRole,
       actorUserId: String(src.actorUserId || ''),
       sandboxMode: src.sandboxMode || 'cloud_vm',
       sandboxAutoRun: Boolean(src.sandboxAutoRun),
@@ -3666,6 +3723,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       };
     }
 
+    const scsManifest = wsMcpRegistry?.getSharedContextSummary?.()?.manifest || '';
+    const loopSystemInstruction = scsManifest ? `${systemInstruction}\n\n${scsManifest}` : systemInstruction;
+
     const loopRes = await runManagedToolLoop({
       keys,
       primaryModel,
@@ -3674,7 +3734,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       workerOffset,
       cooldownTracker: wsCooldownTracker,
       contents: initialContents,
-      systemInstruction,
+      systemInstruction: loopSystemInstruction,
       compactionSummary: initialCompactionSummary,
       compactionMode,
       recapGraph: latestRecapGraph,
@@ -4245,6 +4305,48 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   ...(fc.id ? { id: fc.id } : {}),
                   name: fc.name,
                   response: { result: pubRes },
+                },
+              });
+              continue;
+            }
+
+            if (fc.name === 'scs_read') {
+              const cid = fc.id || makeThreadUid('scs');
+              const t0 = Date.now();
+              const scsUriArg = String(fc.args?.uri || '').trim();
+              const readRes = wsMcpRegistry?.readSharedContext
+                ? wsMcpRegistry.readSharedContext(scsUriArg, {
+                    ...(fc.args && typeof fc.args === 'object' ? fc.args : {}),
+                    allowQuarantined: false,
+                  })
+                : { ok: false, error: 'Shared Context Store unavailable.' };
+              const summaryText = readRes.ok
+                ? `Read ${readRes.versionedUri || scsUriArg} (${readRes.mode || 'window'}, ${readRes.returnedChars || 0} chars)`
+                : String(readRes.error || 'SCS read failed');
+              callbacks.onToolEvent?.({
+                id: cid,
+                name: fc.name,
+                args: fc.args || {},
+                status: readRes.ok ? 'done' : 'error',
+                summary: summaryText,
+                layerLabel: readRes.blocked ? 'CaMeL Guard · Quarantined SCS Pointer' : 'SCS · Shared Context Pointer',
+                durationMs: Date.now() - t0,
+                addedCiteKeys: [],
+              });
+              if (isValidAgentRunId(toolCtx.runId)) {
+                serverRunStore.appendStep?.(toolCtx.runId, {
+                  round: curRound,
+                  kind: 'scs_read',
+                  toolName: fc.name,
+                  status: readRes.ok ? 'done' : (readRes.blocked ? 'blocked' : 'error'),
+                  summary: summaryText.slice(0, 200),
+                });
+              }
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { result: readRes },
                 },
               });
               continue;
@@ -5114,6 +5216,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       racStats: toolCtx.racState?.stats || null,
       selfHealingState: loopRes.selfHealingState || latestSelfHealingState || null,
       selfHealingStats: loopRes.selfHealingStats || latestSelfHealingState?.stats || null,
+      scsStats: wsMcpRegistry?.getSharedContextSummary?.()?.stats || null,
       meta: {
         ...resolvedMeta,
         ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
@@ -5124,6 +5227,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         ...(loopRes.checkpointElisionStats ? { checkpointElisionStats: loopRes.checkpointElisionStats } : {}),
         ...(loopRes.selfHealingStats ? { selfHealingStats: loopRes.selfHealingStats } : {}),
         ...(loopRes.apcResult ? { apcResult: loopRes.apcResult } : {}),
+        ...(wsMcpRegistry?.getSharedContextSummary ? { scsStats: wsMcpRegistry.getSharedContextSummary().stats } : {}),
         ...(src.sleepComputeMatch?.hit
           ? {
               sleepComputeHit: true,

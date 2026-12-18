@@ -38,10 +38,10 @@ export declare function createFeavlDocHistoryStore({ maxVersionsPerDoc }?: {
         ok: boolean;
         error: string;
     } | {
+        error?: undefined;
         additions: number;
         deletions: number;
         rawDiff: string;
-        error?: undefined;
         ok: boolean;
         keyPath: string;
         fromVersion: any;
@@ -110,10 +110,10 @@ export declare function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc 
         ok: boolean;
         error: string;
     } | {
+        error?: undefined;
         additions: number;
         deletions: number;
         rawDiff: string;
-        error?: undefined;
         ok: boolean;
         keyPath: string;
         fromVersion: any;

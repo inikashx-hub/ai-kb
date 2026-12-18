@@ -85,7 +85,6 @@ export interface CrossSiteTrustEvaluation {
     strippedScopes: string[];
 }
 export declare function resolveVerifiedConnectorOrigin(connector?: any): string;
-export declare function fnv1aHex64(input: string): string;
 export declare function detectUserMasqueradeSignals(payload: any, claimedSenderRole?: string): {
     masqueradeDetected: boolean;
     spoofSignals: string[];

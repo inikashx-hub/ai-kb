@@ -68,10 +68,12 @@ export declare function normalizeMcpTaskRecord(raw?: any): {
     requestedFields?: any;
     elicitation?: any;
     samplingRequest?: any;
+    pollCount?: number;
+    _scs?: any;
     createdAt: string;
     updatedAt: string;
 };
-export declare function executeWithAsyncTaskPolling({ connectorId, connectorName, toolName, signal, maxPolls, maxWallMs, defaultIntervalMs, onTaskUpdate, invokeInitial, pollTask, cancelTask, }: {
+export declare function executeWithAsyncTaskPolling({ connectorId, connectorName, toolName, signal, maxPolls, maxWallMs, defaultIntervalMs, onTaskUpdate, invokeInitial, pollTask, cancelTask, sharedContextStore, scsThresholdBytes, }: {
     connectorId?: string;
     connectorName?: string;
     toolName?: string;
@@ -83,6 +85,10 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
     invokeInitial: () => Promise<any>;
     pollTask: (taskId: string) => Promise<any>;
     cancelTask?: ((taskId: string) => Promise<any>) | null;
+    sharedContextStore?: {
+        offloadPollUpdate?: (opts: any) => any;
+    } | null;
+    scsThresholdBytes?: number;
 }): Promise<{
     result: any;
     task: {
@@ -97,6 +103,8 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
         requestedFields?: any;
         elicitation?: any;
         samplingRequest?: any;
+        pollCount?: number;
+        _scs?: any;
         createdAt: string;
         updatedAt: string;
     };
@@ -112,12 +120,14 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
         requestedFields?: any;
         elicitation?: any;
         samplingRequest?: any;
+        pollCount?: number;
+        _scs?: any;
         createdAt: string;
         updatedAt: string;
     };
     inputRequired: boolean;
+    scsPointer?: any;
 } | {
-    inputRequired?: undefined;
     result: any;
     task: {
         taskId: string;
@@ -131,12 +141,13 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
         requestedFields?: any;
         elicitation?: any;
         samplingRequest?: any;
+        pollCount?: number;
+        _scs?: any;
         createdAt: string;
         updatedAt: string;
     };
-    taskRecord?: undefined;
+    scsPointer?: any;
 } | {
-    inputRequired?: undefined;
     result: any;
     task: {
         taskId: string;
@@ -150,6 +161,7 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
         requestedFields?: any;
         elicitation?: any;
         samplingRequest?: any;
+        _scs?: any;
         createdAt: string;
         updatedAt: string;
         pollCount: number;
@@ -166,10 +178,12 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
         requestedFields?: any;
         elicitation?: any;
         samplingRequest?: any;
+        _scs?: any;
         createdAt: string;
         updatedAt: string;
         pollCount: number;
     };
+    scsPointer?: any;
 }>;
 export * from './mcp-apps-ui.js';
 //# sourceMappingURL=mcp-protocol.d.ts.map

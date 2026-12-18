@@ -33,6 +33,7 @@ export const PTC_FORBIDDEN_NESTED_TOOLS = new Set([
     'ptc_exec',
     'read_run_artifact',
     'restore_tool_output',
+    'scs_read',
     'declassify_run_artifact',
     'narrow_run_policy',
     'discover_mcp_tools',

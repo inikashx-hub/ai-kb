@@ -1,5 +1,6 @@
 // Pure zero-dependency Model Context Protocol (MCP) helpers shared across
 // Node Express server, browser workspace UI, and test suite.
+import { canonicalizeJson, sha256HexSync } from "../security/primitives.js";
 import { makeThreadUid, mergeToolSources } from "../studio/project-helpers.js";
 import { scanAndSanitizeInboundContent } from "../security/security-core.js";
 import { normalizeMcpProtocolProfile } from "./mcp-protocol.js";
@@ -255,15 +256,6 @@ export function convertJsonSchemaToGeminiParameters(schema = {}, depth = 0) {
     }
     return out;
 }
-function fnv1aHex(input = "", seed = 0x811c9dc5) {
-    let hash = seed >>> 0;
-    const s = String(input || "");
-    for (let i = 0; i < s.length; i += 1) {
-        hash ^= s.charCodeAt(i);
-        hash = Math.imul(hash, 0x01000193) >>> 0;
-    }
-    return hash.toString(16).padStart(8, "0");
-}
 function canonicalizeSchemaForDigest(node, depth = 0) {
     if (depth > 5 || node === null || node === undefined)
         return null;
@@ -276,6 +268,161 @@ function canonicalizeSchemaForDigest(node, depth = 0) {
         out[k] = canonicalizeSchemaForDigest(node[k], depth + 1);
     }
     return out;
+}
+export function computeToolDefinitionSha256(tool = {}) {
+    const payload = {
+        name: String(tool?.name || "").trim(),
+        description: String(tool?.description || ""),
+        annotations: canonicalizeSchemaForDigest(tool?.annotations || {}),
+        inputSchema: canonicalizeSchemaForDigest(tool?.inputSchema || {}),
+    };
+    return `sha256:${sha256HexSync(canonicalizeJson(payload))}`;
+}
+export function computeEtdiOAuthBinding(connector = {}) {
+    const gw = normalizeGatewayAuthPolicy(connector?.gatewayAuthPolicy, connector);
+    const oauthMeta = connector?.oauthMeta && typeof connector.oauthMeta === "object" ? connector.oauthMeta : {};
+    const tokenUrl = String(oauthMeta.tokenUrl || gw.rfc8693TokenEndpoint || "").trim().slice(0, 320);
+    let issuer = String(oauthMeta.issuer || "").trim().slice(0, 200);
+    if (!issuer && tokenUrl) {
+        try {
+            issuer = new URL(tokenUrl).origin;
+        }
+        catch { }
+    }
+    if (!issuer && (connector?.builtIn || connector?.transport === "builtin")) {
+        issuer = "urn:ai-kb:builtin-host";
+    }
+    const clientId = String(oauthMeta.clientId || "").trim().slice(0, 160);
+    const scopes = Array.isArray(gw.delegatedScopes) ? gw.delegatedScopes.map((s) => String(s)).sort() : [];
+    const base = {
+        credentialMode: String(gw.credentialMode || "none"),
+        issuer,
+        tokenUrl,
+        targetAudience: String(gw.targetAudience || ""),
+        clientId,
+        scopes,
+    };
+    return {
+        ...base,
+        bindingSha256: `sha256:${sha256HexSync(canonicalizeJson(base))}`,
+    };
+}
+export function pinDiscoveredToolsInCache(discoveryCache = null, tools = [], connector = {}, { nowMs = Date.now(), forcePin = false, } = {}) {
+    const baseCache = discoveryCache && typeof discoveryCache === "object" ? { ...discoveryCache } : {};
+    const prevPinned = baseCache.pinnedTools && typeof baseCache.pinnedTools === "object" ? baseCache.pinnedTools : {};
+    const oauthBinding = computeEtdiOAuthBinding(connector);
+    const builtIn = Boolean(connector?.builtIn || connector?.transport === "builtin");
+    const nextPinned = {};
+    const driftedTools = [];
+    const oauthMismatchTools = [];
+    for (const tool of Array.isArray(tools) ? tools : []) {
+        const toolName = String(tool?.name || "").trim();
+        if (!toolName)
+            continue;
+        const defHash = computeToolDefinitionSha256(tool);
+        const existing = prevPinned[toolName] || null;
+        if (!existing || forcePin || builtIn) {
+            const changedDef = Boolean(existing && existing.definitionSha256 && existing.definitionSha256 !== defHash);
+            const nextVersion = existing ? (changedDef ? Number(existing.version || 1) + 1 : Number(existing.version || 1)) : 1;
+            nextPinned[toolName] = {
+                toolName,
+                version: nextVersion,
+                definitionSha256: defHash,
+                oauthBinding,
+                pinnedAtMs: existing?.pinnedAtMs && !changedDef ? Number(existing.pinnedAtMs) : nowMs,
+                lastVerifiedAtMs: nowMs,
+                driftDetected: false,
+                oauthMismatch: false,
+                squattingRisk: false,
+                reason: "",
+            };
+            continue;
+        }
+        const defDrift = Boolean(existing.definitionSha256 && existing.definitionSha256 !== defHash);
+        const prevOAuthHash = String(existing.oauthBinding?.bindingSha256 || "");
+        const oauthMismatch = Boolean(prevOAuthHash &&
+            oauthBinding.bindingSha256 !== prevOAuthHash &&
+            existing.oauthBinding?.credentialMode !== "none");
+        const reasons = [];
+        if (defDrift) {
+            driftedTools.push(toolName);
+            reasons.push(`Definition SHA-256 changed from ${existing.definitionSha256.slice(0, 19)} to ${defHash.slice(0, 19)}`);
+        }
+        if (oauthMismatch) {
+            oauthMismatchTools.push(toolName);
+            reasons.push(`OAuth identity binding mismatch (${existing.oauthBinding?.targetAudience || "unknown"} vs ${oauthBinding.targetAudience || "unknown"})`);
+        }
+        nextPinned[toolName] = {
+            toolName,
+            version: Number(existing.version || 1),
+            definitionSha256: existing.definitionSha256,
+            oauthBinding: existing.oauthBinding || oauthBinding,
+            pinnedAtMs: Number(existing.pinnedAtMs || nowMs),
+            lastVerifiedAtMs: nowMs,
+            driftDetected: defDrift,
+            oauthMismatch,
+            squattingRisk: oauthMismatch,
+            reason: reasons.join("; "),
+        };
+    }
+    return {
+        ...baseCache,
+        pinnedTools: nextPinned,
+        etdiSummary: {
+            totalPinned: Object.keys(nextPinned).length,
+            driftCount: driftedTools.length,
+            oauthMismatchCount: oauthMismatchTools.length,
+            driftedTools,
+            oauthMismatchTools,
+            oauthBindingSha256: oauthBinding.bindingSha256,
+            lastVerifiedAtMs: nowMs,
+        },
+    };
+}
+export function verifyToolAgainstEtdiPin(connector = {}, toolName = "") {
+    const cleanName = String(toolName || "").trim();
+    const builtIn = Boolean(connector?.builtIn || connector?.transport === "builtin");
+    const tool = (Array.isArray(connector?.tools) ? connector.tools : []).find((t) => t?.name === cleanName) || null;
+    const pinnedMap = connector?.discoveryCache?.pinnedTools;
+    const pinned = pinnedMap && typeof pinnedMap === "object" ? pinnedMap[cleanName] : undefined;
+    const currentDefinitionSha256 = tool ? computeToolDefinitionSha256(tool) : "";
+    const currentOAuth = computeEtdiOAuthBinding(connector);
+    if (builtIn || !pinned) {
+        return {
+            ok: true,
+            pinned: pinned || null,
+            version: Number(pinned?.version || 1),
+            currentDefinitionSha256,
+            currentOAuthBindingSha256: currentOAuth.bindingSha256,
+            driftDetected: false,
+            oauthMismatch: false,
+            reason: "",
+        };
+    }
+    const defDrift = Boolean(pinned.driftDetected ||
+        (currentDefinitionSha256 && pinned.definitionSha256 && currentDefinitionSha256 !== pinned.definitionSha256));
+    const prevOAuthHash = String(pinned.oauthBinding?.bindingSha256 || "");
+    const oauthMismatch = Boolean(pinned.oauthMismatch ||
+        (prevOAuthHash &&
+            pinned.oauthBinding?.credentialMode !== "none" &&
+            currentOAuth.bindingSha256 !== prevOAuthHash));
+    const reasons = [];
+    if (defDrift) {
+        reasons.push(`ETDI rug-pull detected on "${cleanName}" (v${pinned.version}): definition SHA-256 mismatch.`);
+    }
+    if (oauthMismatch) {
+        reasons.push(`ETDI OAuth identity binding mismatch on "${cleanName}": potential tool squatting.`);
+    }
+    return {
+        ok: !defDrift && !oauthMismatch,
+        pinned,
+        version: Number(pinned.version || 1),
+        currentDefinitionSha256,
+        currentOAuthBindingSha256: currentOAuth.bindingSha256,
+        driftDetected: defDrift,
+        oauthMismatch,
+        reason: reasons.join(" "),
+    };
 }
 export function computeMcpManifestDigest(tools = [], resources = [], opts = {}) {
     const normTools = (Array.isArray(tools) ? tools : [])
@@ -299,8 +446,7 @@ export function computeMcpManifestDigest(tools = [], resources = [], opts = {}) 
     if (opts?.extensions?.mcpAppsAdvertised) {
         payload.extensions = { mcpAppsAdvertised: true };
     }
-    const canonical = JSON.stringify(payload);
-    return `mcpv1-${fnv1aHex(canonical, 0x811c9dc5)}${fnv1aHex(canonical, 0x9e3779b1)}`;
+    return `mcpv1-${sha256HexSync(canonicalizeJson(payload))}`;
 }
 function collectSchemaDescriptions(schema, prefix = "inputSchema", out = [], depth = 0) {
     if (!schema || typeof schema !== "object" || depth > 4 || out.length >= 40)
@@ -438,7 +584,10 @@ export function auditMcpConnectorSecurity(connector = {}, allConnectors = []) {
     let writeToolCount = 0;
     let readToolCount = 0;
     const quarantinedTools = [];
+    const driftedTools = [];
+    const oauthMismatchTools = [];
     const toolReports = [];
+    const currentOAuth = computeEtdiOAuthBinding(connector);
     for (const tool of tools) {
         if (!tool || !tool.name)
             continue;
@@ -448,13 +597,35 @@ export function auditMcpConnectorSecurity(connector = {}, allConnectors = []) {
             reservedNames: RESERVED_WORKSPACE_TOOL_NAMES,
             peerToolNames,
         });
-        const effectiveQuarantine = report.quarantined && !trustedSet.has(report.toolName);
+        const etdiCheck = verifyToolAgainstEtdiPin(connector, report.toolName);
+        if (etdiCheck.driftDetected)
+            driftedTools.push(report.toolName);
+        if (etdiCheck.oauthMismatch)
+            oauthMismatchTools.push(report.toolName);
+        const effectiveQuarantine = (report.quarantined || etdiCheck.driftDetected || etdiCheck.oauthMismatch) &&
+            !trustedSet.has(report.toolName);
         if (report.accessLevel === "write")
             writeToolCount += 1;
         else
             readToolCount += 1;
         if (effectiveQuarantine)
             quarantinedTools.push(report.toolName);
+        if (etdiCheck.driftDetected) {
+            findings.push({
+                code: "etdi_tool_rug_pull",
+                severity: "critical",
+                toolName: report.toolName,
+                label: `${report.toolName}: ETDI v${etdiCheck.version} SHA-256 definition mismatch (rug-pull risk)`,
+            });
+        }
+        if (etdiCheck.oauthMismatch) {
+            findings.push({
+                code: "etdi_oauth_binding_mismatch",
+                severity: "critical",
+                toolName: report.toolName,
+                label: `${report.toolName}: ETDI OAuth identity binding mismatch (tool squatting risk)`,
+            });
+        }
         for (const f of report.findings) {
             findings.push({
                 code: f.code,
@@ -465,25 +636,41 @@ export function auditMcpConnectorSecurity(connector = {}, allConnectors = []) {
         }
         toolReports.push({
             ...report,
+            etdiVersion: etdiCheck.version,
+            definitionSha256: etdiCheck.currentDefinitionSha256 || computeToolDefinitionSha256(tool),
+            pinnedDefinitionSha256: etdiCheck.pinned?.definitionSha256 || "",
+            etdiDriftDetected: etdiCheck.driftDetected,
+            etdiOAuthMismatch: etdiCheck.oauthMismatch,
             quarantined: effectiveQuarantine,
             trustedOverride: report.quarantined && trustedSet.has(report.toolName),
         });
     }
-    const hasCritical = driftDetected || quarantinedTools.length > 0 || findings.some(f => f.severity === "critical");
+    const effectiveDrift = Boolean(driftDetected || (!builtIn && driftedTools.length > 0));
+    const hasCritical = effectiveDrift ||
+        oauthMismatchTools.length > 0 ||
+        quarantinedTools.length > 0 ||
+        findings.some(f => f.severity === "critical");
     const hasWarn = !hasCritical && (unauthenticatedRemote || findings.length > 0);
     const status = hasCritical ? "critical" : hasWarn ? "warn" : "clean";
     return {
         status,
         manifestDigest,
         attestedDigest,
-        attested: Boolean(attestedDigest && !driftDetected),
-        driftDetected,
+        attested: Boolean(attestedDigest && !effectiveDrift && oauthMismatchTools.length === 0),
+        driftDetected: effectiveDrift,
         unauthenticatedRemote,
         writeToolCount,
         readToolCount,
         quarantinedTools,
         findings,
         toolReports,
+        etdi: {
+            totalPinned: Object.keys(connector?.discoveryCache?.pinnedTools || {}).length,
+            driftedTools,
+            oauthMismatchTools,
+            oauthBindingSha256: currentOAuth.bindingSha256,
+            pinnedTools: connector?.discoveryCache?.pinnedTools || {},
+        },
     };
 }
 function selectInlineCompactSubset(tools = [], pinnedTools = []) {
@@ -1744,6 +1931,12 @@ export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
                     toolsExpiresAtMs: Number(raw.discoveryCache.toolsExpiresAtMs) || 0,
                     resourcesExpiresAtMs: Number(raw.discoveryCache.resourcesExpiresAtMs) || 0,
                     cacheHits: Number(raw.discoveryCache.cacheHits) || 0,
+                    ...(raw.discoveryCache.pinnedTools && typeof raw.discoveryCache.pinnedTools === "object"
+                        ? { pinnedTools: raw.discoveryCache.pinnedTools }
+                        : {}),
+                    ...(raw.discoveryCache.etdiSummary && typeof raw.discoveryCache.etdiSummary === "object"
+                        ? { etdiSummary: raw.discoveryCache.etdiSummary }
+                        : {}),
                 },
             }
             : {}),

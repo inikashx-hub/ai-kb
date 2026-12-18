@@ -146,6 +146,11 @@ import {
   WEB_SEARCH_TOOLS_LIST_TTL_MS,
 } from "./web/lib/web-search-mcp-core.mjs";
 import { createRealtimeWebSearchExecutor } from "./server-web-search-mcp.mjs";
+import {
+  createSharedContextStore,
+  formatScsPointerMarker,
+  isScsUri,
+} from "./web/lib/mcp-shared-context-core.mjs";
 
 export { validateStdioCommand };
 
@@ -837,6 +842,7 @@ export function createMcpRegistry({
   const toolVectorsCache = new Map();
   const transitionGraphCache = new Map();
   const queryVectorLru = new Map();
+  const scsStore = createSharedContextStore({ workspaceId: cleanWs });
   const sessionRacStates = new Map();
   const MAX_RAC_SESSION_STATES = 200;
   const resolveRacSessionKey = (execOpts = {}) => {
@@ -4702,6 +4708,50 @@ export function createMcpRegistry({
         };
       }
 
+      if (item.method === "resources/read" && isScsUri(String(item.params?.uri || "").trim())) {
+        const uri = String(item.params?.uri || "").trim();
+        const readRes = scsStore.read(uri, {
+          jsonPath: item.params?.jsonPath ? String(item.params.jsonPath) : undefined,
+          startLine: item.params?.startLine !== undefined ? Number(item.params.startLine) : undefined,
+          endLine: item.params?.endLine !== undefined ? Number(item.params.endLine) : undefined,
+          fromRevision: item.params?.fromRevision !== undefined ? Number(item.params.fromRevision) : undefined,
+          offsetChars: item.params?.offsetChars !== undefined ? Number(item.params.offsetChars) : undefined,
+          maxChars: item.params?.maxChars !== undefined ? Number(item.params.maxChars) : undefined,
+        });
+        if (!readRes.ok) {
+          return {
+            httpStatus: readRes.blocked ? 403 : 404,
+            response: formatUnifiedProxyResponse({
+              id: item.id,
+              isRestMode: item.isRestMode,
+              error: { code: readRes.blocked ? -32003 : -32602, message: String(readRes.error || "SCS resource not found.") },
+            }),
+          };
+        }
+        return {
+          httpStatus: 200,
+          response: formatUnifiedProxyResponse({
+            id: item.id,
+            isRestMode: item.isRestMode,
+            result: {
+              contents: [
+                {
+                  uri: readRes.versionedUri,
+                  mimeType: "application/json",
+                  text: readRes.content || "",
+                },
+              ],
+              scs: readRes,
+            },
+            executionMeta: {
+              serverId: targetIdRaw || "scs",
+              transport: "shared_context_store",
+              executionTier: "direct",
+            },
+          }),
+        };
+      }
+
       if (!conn) {
         return {
           httpStatus: 404,
@@ -4864,6 +4914,28 @@ export function createMcpRegistry({
               }
             }
           }
+          if (item.params?._meta?.offloadToScs === true || item.params?._meta?.scsCompact === true) {
+            const rawJoined = Array.isArray(execRes?.content)
+              ? execRes.content.map(b => String(b?.text || "")).filter(Boolean).join("\n\n")
+              : JSON.stringify(execRes || {});
+            const scsOut = scsStore.offloadToolPayload({
+              scope: "mcp_tool",
+              entryKey: `proxy_${conn.id}_${rawToolName}_${item.id ?? Date.now()}`,
+              toolName: rawToolName,
+              connectorId: conn.id,
+              origin: conn.name || conn.id,
+              payload: rawJoined,
+              forceOffload: true,
+              quarantined: Boolean(execRes?.security?.flagged),
+            });
+            execRes = {
+              ...execRes,
+              ...(item.params?._meta?.scsCompact === true
+                ? { content: [{ type: "text", text: scsOut.marker }] }
+                : {}),
+              _scs: scsOut.pointer,
+            };
+          }
           const stdioEntry = conn.transport === "stdio" ? stdioPool.get(conn.id) : null;
           return {
             httpStatus: 200,
@@ -4877,6 +4949,7 @@ export function createMcpRegistry({
                 confirmed: plan.confirmed,
                 serverId: conn.id,
                 transport: conn.transport,
+                ...(execRes?._scs ? { scsUri: execRes._scs.versionedUri } : {}),
                 ...(stdioEntry ? { isolationTier: stdioEntry.isolationTier, multiplexerStats: stdioEntry.mux?.getStats?.() } : {}),
               },
             }),
@@ -5289,6 +5362,7 @@ export function createMcpRegistry({
         signal: taskController.signal,
         maxPolls: Number(execOpts?.maxTaskPolls) || 20,
         maxWallMs: Number(execOpts?.maxTaskWallMs) || 45_000,
+        sharedContextStore: scsStore,
         onTaskUpdate: rec => {
           trackAsyncTaskUpdate(rec, taskController);
           execOpts?.onTaskUpdate?.(rec);
@@ -5746,6 +5820,7 @@ export function createMcpRegistry({
             signal: taskController.signal,
             maxPolls: Number(execOpts?.maxTaskPolls) || 20,
             maxWallMs: Number(execOpts?.maxTaskWallMs) || 45_000,
+            sharedContextStore: scsStore,
             onTaskUpdate: rec => {
               trackAsyncTaskUpdate(rec, taskController);
               execOpts?.onTaskUpdate?.(rec);
@@ -5810,10 +5885,28 @@ export function createMcpRegistry({
   };
 
   const readResource = async (serverId, uri) => {
-    const conn = connectors.get(sanitizeMcpServerId(serverId));
-    if (!conn) throw new Error(`MCP connector "${serverId}" not found.`);
     const cleanUri = String(uri || "").trim();
     if (!cleanUri) throw new Error("Resource URI is required.");
+    if (isScsUri(cleanUri)) {
+      const readRes = scsStore.read(cleanUri);
+      if (!readRes.ok) {
+        throw Object.assign(new Error(readRes.error || "Failed to read SCS pointer."), {
+          statusCode: readRes.blocked ? 403 : 404,
+        });
+      }
+      return {
+        contents: [
+          {
+            uri: readRes.versionedUri,
+            mimeType: "application/json",
+            text: readRes.content || "",
+          },
+        ],
+        scs: readRes,
+      };
+    }
+    const conn = connectors.get(sanitizeMcpServerId(serverId));
+    if (!conn) throw new Error(`MCP connector "${serverId}" not found.`);
 
     if (conn.transport === "builtin") {
       if (conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID) {
@@ -6670,6 +6763,109 @@ export function createMcpRegistry({
     throw new Error("Async MCP task not found or already expired.");
   };
 
+  const getSharedContextSummary = ({ scope = "", limit = 50, maxItems = 14 } = {}) => ({
+    workspaceId: cleanWs,
+    stats: scsStore.getStats(),
+    entries: scsStore.list({ scope, limit }),
+    manifest: scsStore.buildManifest({ scope, maxItems }),
+  });
+
+  const readSharedContext = (uriOrKey, opts = {}) => scsStore.read(uriOrKey, opts);
+
+  const writeSharedContext = (entryKey, payload, meta = {}) => scsStore.write(entryKey, payload, meta);
+
+  const offloadToolToSharedContext = (opts = {}) => scsStore.offloadToolPayload(opts);
+
+  const offloadPollToSharedContext = (opts = {}) => scsStore.offloadPollUpdate(opts);
+
+  const clearSharedContext = (scope = "") => ({
+    ...scsStore.clear(scope),
+    summary: getSharedContextSummary(),
+  });
+
+  const runSharedContextPollDemo = async ({
+    taskId = "",
+    connectorId = "study-actions",
+    toolName = "async_corpus_reindex",
+    payloadSize = 1800,
+  } = {}) => {
+    const tid = String(taskId || `scs_poll_${Date.now().toString(36)}`).trim();
+    const repeatBlob = Array.from({ length: Math.max(8, Math.round(Number(payloadSize || 1800) / 72)) }, (_, idx) => ({
+      shard: `part_${idx + 1}`,
+      checksum: `chk_${(idx + 17).toString(16)}`,
+      indexedDocs: 40 + idx * 3,
+      note: "Static workspace shard inventory carried across async polling turns",
+    }));
+    let pollIdx = 0;
+    const polled = await executeWithAsyncTaskPolling({
+      connectorId,
+      connectorName: "Study Actions & Notes",
+      toolName,
+      pollIntervalMs: 12,
+      maxPolls: 5,
+      sharedContextStore: scsStore,
+      scsThresholdBytes: 256,
+      onTaskUpdate: rec => {
+        trackAsyncTaskUpdate(rec, null);
+      },
+      invokeInitial: async () => ({
+        task: {
+          taskId: tid,
+          status: "working",
+          statusMessage: "Shard pass 1/2 running (poll #0)",
+          pollIntervalMs: 12,
+          progress: 0.45,
+          shards: repeatBlob,
+        },
+      }),
+      pollTask: async () => {
+        pollIdx += 1;
+        if (pollIdx === 1) {
+          return {
+            task: {
+              taskId: tid,
+              status: "working",
+              statusMessage: "Shard pass 1/2 running (poll #0)",
+              pollIntervalMs: 12,
+              progress: 0.45,
+              shards: repeatBlob,
+            },
+          };
+        }
+        return {
+          status: "completed",
+          statusMessage: "Corpus reindex complete (poll #2 delta verified)",
+          progress: 1,
+          shards: repeatBlob,
+          result: {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  status: "completed",
+                  indexedShards: repeatBlob.length,
+                  deltaNote: "Shard pass 2 completed without re-injecting duplicate inventory.",
+                }),
+              },
+            ],
+            structuredContent: {
+              indexedShards: repeatBlob.length,
+              verified: true,
+            },
+          },
+        };
+      },
+    });
+    return {
+      ok: true,
+      taskId: tid,
+      pollCount: polled.task?.pollCount ?? pollIdx,
+      task: activeAsyncTasks.get(tid) || polled.task || null,
+      result: polled.result,
+      summary: getSharedContextSummary(),
+    };
+  };
+
   const getCrossSiteTrustSummary = ({ sessionId = "" } = {}) => {
     const provenance = sessionId ? getSessionOriginProvenance(sessionId) : [];
     return summarizeCrossSiteTrustPosture(Array.from(connectors.values()), {
@@ -6811,6 +7007,13 @@ export function createMcpRegistry({
     readResource,
     listAsyncTasks,
     cancelAsyncTask,
+    getSharedContextSummary,
+    readSharedContext,
+    writeSharedContext,
+    offloadToolToSharedContext,
+    offloadPollToSharedContext,
+    clearSharedContext,
+    runSharedContextPollDemo,
     getTelemetry,
     getDesignReport: (serverId = "") => {
       const all = Array.from(connectors.values());

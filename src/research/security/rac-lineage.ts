@@ -437,6 +437,7 @@ function normalizeDecisionGraph(raw: any): DecisionDependenceGraph {
 const PURE_INTROSPECTION_TOOLS = new Set([
   'read_run_artifact',
   'restore_tool_output',
+  'scs_read',
   'narrow_run_policy',
   'declassify_run_artifact',
   'query_episodic_timeline',

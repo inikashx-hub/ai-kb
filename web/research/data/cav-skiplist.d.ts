@@ -36,8 +36,8 @@ export declare function verifyCavMembershipProof(proof?: any, expectedRootHash?:
     key?: undefined;
     rootHash?: undefined;
 } | {
-    computedNamespaceRoot?: undefined;
     reason?: undefined;
+    computedNamespaceRoot?: undefined;
     computedGlobal?: undefined;
     valid: boolean;
     namespace: any;
@@ -88,11 +88,11 @@ export declare function createSqlCavSkipListStore({ sql }: {
         updatedAtMs: number;
     };
     getProof: (namespace: string, key: string) => {
+        namespace?: undefined;
+        key?: undefined;
         ok: boolean;
         error: string;
         rootHash: string;
-        namespace?: undefined;
-        key?: undefined;
         version?: undefined;
         entryHash?: undefined;
         payload?: undefined;

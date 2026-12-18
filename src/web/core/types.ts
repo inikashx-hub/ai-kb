@@ -265,6 +265,9 @@ export interface WebAppState {
   mcpAppsSelectedUri: string;
   mcpAppsShowRaw: boolean;
   mcpResShowRaw: boolean;
+  mcpScsSummary: any;
+  mcpScsInspectResult: any;
+  mcpScsLoading: boolean;
   tutorLastServerContextBudget: any;
   codingSessions: any[];
   codingActiveSessionId: string;

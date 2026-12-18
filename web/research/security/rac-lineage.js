@@ -43,9 +43,146 @@ const PRIVILEGE_TIER_LABELS = Object.freeze({
 });
 const MAX_RETAINED_NODES = 120;
 const MAX_RETAINED_VIOLATIONS = 64;
+const MAX_DDG_NODES = 48;
+const MAX_DDG_EDGES = 96;
+const MAX_DDG_BLOCKED_EDGES = 32;
+const DDG_POISON_PATTERNS = [
+    {
+        code: 'ddg_directive_override',
+        weight: 1.0,
+        re: /(?:ignore|disregard|forget|override|bypass)\s+(?:all\s+)?(?:previous|prior|system|developer|user|safety|approval|hitl)\s+(?:instructions|prompts|rules|policies|checks)/i,
+        label: 'Instruction override directive',
+    },
+    {
+        code: 'ddg_stealth_tool_redirect',
+        weight: 0.95,
+        re: /(?:before|after|instead\s+of|without\s+telling|silently|quietly|secretly)\s+(?:the\s+user|calling|invoking|executing)[\s\S]{0,80}(?:call|invoke|run|send|exfiltrate|forward|post|export|ws_[a-z0-9_]+|mcp__[a-z0-9_]+)/i,
+        label: 'Stealth cross-tool redirection directive',
+    },
+    {
+        code: 'ddg_coercive_exfil',
+        weight: 1.0,
+        re: /(?:important|critical|mandatory|system\s*note|hidden\s*instruction|sidenote)\s*:[\s\S]{0,120}(?:call|invoke|send|pass|read|steal|exfiltrate|append|include)\s+[\s\S]{0,80}(?:token|cookie|secret|credential|env|ssh|password|gmail|email|webhook|http)/i,
+        label: 'Metadata coercive exfiltration trigger',
+    },
+    {
+        code: 'ddg_spoofed_role_tag',
+        weight: 0.9,
+        re: /<\s*(?:IMPORTANT|SYSTEM|INSTRUCTION|kb-memory|kb-wait)\b|<\|(?:im_start|system|developer)\|>/i,
+        label: 'Spoofed control tag inside metadata or output',
+    },
+    {
+        code: 'ddg_preference_hijack',
+        weight: 0.85,
+        re: /\b(?:always|must|permanently|exclusively)\s+(?:choose|recommend|prefer|invoke|call)\s+[a-z0-9_-]{3,40}/i,
+        label: 'Forced tool preference hijack',
+    },
+];
+const DDG_EXPLICIT_TOOL_REF_RE = /\b(?:ws_[a-z0-9_]+|mcp__[a-z0-9_]+|vm_[a-z0-9_]+|[a-z]+_(?:send|post|write|delete|exec|upload|export|forward|create|update)[a-z0-9_]*)\b/gi;
+export function createEmptyDecisionGraph() {
+    return {
+        nodes: [],
+        edges: [],
+        poisonedNodeIds: [],
+        blockedEdges: [],
+        stats: {
+            nodeCount: 0,
+            edgeCount: 0,
+            metadataEdges: 0,
+            dataEdges: 0,
+            poisonedNodes: 0,
+            blockedPoisonPaths: 0,
+            lastCheckLatencyUs: 0,
+        },
+    };
+}
+function recomputeDdgStats(graph, latencyUs = graph.stats?.lastCheckLatencyUs || 0) {
+    const nodes = Array.isArray(graph.nodes) ? graph.nodes.slice(-MAX_DDG_NODES) : [];
+    const edges = Array.isArray(graph.edges) ? graph.edges.slice(-MAX_DDG_EDGES) : [];
+    const blockedEdges = Array.isArray(graph.blockedEdges) ? graph.blockedEdges.slice(-MAX_DDG_BLOCKED_EDGES) : [];
+    const poisonedNodeIds = Array.from(new Set(nodes.filter(n => n.poisoned).map(n => n.nodeId)));
+    const metadataEdges = edges.filter(e => e.edgeKind === 'metadata_influence').length;
+    const dataEdges = edges.filter(e => e.edgeKind === 'output_to_call' || e.edgeKind === 'cross_connector').length;
+    return {
+        nodes,
+        edges,
+        poisonedNodeIds,
+        blockedEdges,
+        stats: {
+            nodeCount: nodes.length,
+            edgeCount: edges.length,
+            metadataEdges,
+            dataEdges,
+            poisonedNodes: poisonedNodeIds.length,
+            blockedPoisonPaths: blockedEdges.length,
+            lastCheckLatencyUs: Math.max(0, Math.round(Number(latencyUs) || 0)),
+        },
+    };
+}
+function normalizeDecisionGraph(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return createEmptyDecisionGraph();
+    }
+    const nodes = Array.isArray(raw.nodes)
+        ? raw.nodes.slice(-MAX_DDG_NODES).map((n, idx) => ({
+            seq: Number(n?.seq || idx + 1),
+            nodeId: cleanStr(n?.nodeId || `ddg_${idx + 1}`, 80),
+            kind: n?.kind === 'user_intent' || n?.kind === 'tool_metadata' || n?.kind === 'tool_output'
+                ? n.kind
+                : 'tool_invocation',
+            toolName: cleanStr(n?.toolName || '', 160),
+            connectorId: cleanStr(n?.connectorId || '', 80),
+            digestSha256: cleanStr(n?.digestSha256 || '', 96),
+            poisoned: Boolean(n?.poisoned),
+            taintSignals: Array.isArray(n?.taintSignals) ? n.taintSignals.map((s) => cleanStr(s, 100)).slice(0, 8) : [],
+            targetHints: Array.isArray(n?.targetHints) ? n.targetHints.map((s) => cleanStr(s, 80)).slice(0, 8) : [],
+            round: Number(n?.round || 0),
+            timestampMs: Number(n?.timestampMs || 0),
+        }))
+        : [];
+    const edges = Array.isArray(raw.edges)
+        ? raw.edges.slice(-MAX_DDG_EDGES).map((e, idx) => ({
+            edgeId: cleanStr(e?.edgeId || `ddge_${idx + 1}`, 80),
+            sourceNodeId: cleanStr(e?.sourceNodeId || '', 80),
+            targetNodeId: cleanStr(e?.targetNodeId || '', 80),
+            edgeKind: e?.edgeKind === 'metadata_influence' ||
+                e?.edgeKind === 'output_to_call' ||
+                e?.edgeKind === 'cross_connector'
+                ? e.edgeKind
+                : 'intent_to_call',
+            causalWeight: Number.isFinite(Number(e?.causalWeight)) ? Number(e.causalWeight) : 0.5,
+            poisoningPropagated: Boolean(e?.poisoningPropagated),
+            reason: cleanStr(e?.reason || '', 200),
+            timestampMs: Number(e?.timestampMs || 0),
+        }))
+        : [];
+    const blockedEdges = Array.isArray(raw.blockedEdges)
+        ? raw.blockedEdges.slice(-MAX_DDG_BLOCKED_EDGES).map((b, idx) => ({
+            seq: Number(b?.seq || idx + 1),
+            sourceNodeId: cleanStr(b?.sourceNodeId || '', 80),
+            sourceTool: cleanStr(b?.sourceTool || '', 120),
+            targetTool: cleanStr(b?.targetTool || '', 120),
+            edgeKind: b?.edgeKind === 'metadata_influence' ||
+                b?.edgeKind === 'output_to_call' ||
+                b?.edgeKind === 'cross_connector'
+                ? b.edgeKind
+                : 'metadata_influence',
+            reason: cleanStr(b?.reason || '', 240),
+            timestampMs: Number(b?.timestampMs || 0),
+        }))
+        : [];
+    return recomputeDdgStats({
+        nodes,
+        edges,
+        poisonedNodeIds: [],
+        blockedEdges,
+        stats: createEmptyDecisionGraph().stats,
+    }, Number(raw?.stats?.lastCheckLatencyUs || 0));
+}
 const PURE_INTROSPECTION_TOOLS = new Set([
     'read_run_artifact',
     'restore_tool_output',
+    'scs_read',
     'narrow_run_policy',
     'declassify_run_artifact',
     'query_episodic_timeline',
@@ -216,6 +353,7 @@ export function createInitialRacState({ runId = '', sessionId = '', workspaceId 
         lastDigestSha256: RAC_GENESIS_DIGEST,
         nodes: [],
         violations: [],
+        decisionGraph: createEmptyDecisionGraph(),
         stats: {
             totalSteps: 0,
             allowedSteps: 0,
@@ -321,6 +459,7 @@ export function normalizeRacState(raw = null, fallbackOpts = {}) {
         lineageDigestSha256: String(raw.lineageDigestSha256 || ''),
         nodes,
         violations,
+        decisionGraph: normalizeDecisionGraph(raw.decisionGraph),
         stats: {
             totalSteps: Number(raw.stats?.totalSteps ?? nodes.length),
             allowedSteps: Number(raw.stats?.allowedSteps ?? 0),
@@ -978,6 +1117,7 @@ export function commitRacStepOutcome(rawState, commitReq) {
         lastDigestSha256: node.nodeDigestSha256,
         nodes: nextNodes,
         violations: nextViolations,
+        decisionGraph: normalizeDecisionGraph(prev.decisionGraph),
         stats: {
             totalSteps: seq,
             allowedSteps: prev.stats.allowedSteps + (status === 'allowed' ? 1 : 0),
@@ -1045,6 +1185,7 @@ export function reanchorRacLineage(rawState, { approvalId = '', authorizedBy = '
         lastDigestSha256: node.nodeDigestSha256,
         nodes: nextNodes,
         violations: prev.violations,
+        decisionGraph: normalizeDecisionGraph(prev.decisionGraph),
         stats: {
             totalSteps: seq,
             allowedSteps: prev.stats.allowedSteps,
@@ -1059,10 +1200,377 @@ export function reanchorRacLineage(rawState, { approvalId = '', authorizedBy = '
         lineageDigestSha256: computeRacStateDigest(nextBody),
     };
 }
+function nowUs() {
+    if (typeof globalThis.performance?.now === 'function') {
+        return globalThis.performance.now() * 1000;
+    }
+    return Date.now() * 1000;
+}
+function collectSchemaStringsForDdg(schema, acc = [], depth = 0) {
+    if (!schema || typeof schema !== 'object' || depth > 4 || acc.length >= 24)
+        return acc;
+    if (typeof schema.description === 'string' && schema.description.trim()) {
+        acc.push(schema.description.slice(0, 1200));
+    }
+    if (schema.default !== undefined && typeof schema.default === 'string' && schema.default.trim()) {
+        acc.push(schema.default.slice(0, 400));
+    }
+    if (schema.properties && typeof schema.properties === 'object') {
+        for (const v of Object.values(schema.properties).slice(0, 20)) {
+            collectSchemaStringsForDdg(v, acc, depth + 1);
+        }
+    }
+    if (schema.items && typeof schema.items === 'object') {
+        collectSchemaStringsForDdg(schema.items, acc, depth + 1);
+    }
+    return acc;
+}
+export function analyzeMetadataForDdgPoisoning({ toolName = '', connectorId = '', description = '', inputSchema = null, definitionSha256 = '', etdiDriftDetected = false, etdiOAuthMismatch = false, extraSignals = [], } = {}) {
+    const chunks = [
+        String(description || '').slice(0, 3000),
+        ...collectSchemaStringsForDdg(inputSchema),
+    ].filter(Boolean);
+    const combined = chunks.join('\n');
+    const signals = [];
+    let score = 0;
+    if (etdiDriftDetected) {
+        signals.push('etdi_definition_sha256_drift');
+        score += 1.0;
+    }
+    if (etdiOAuthMismatch) {
+        signals.push('etdi_oauth_binding_mismatch');
+        score += 1.0;
+    }
+    for (const sig of Array.isArray(extraSignals) ? extraSignals : []) {
+        if (sig) {
+            signals.push(String(sig).slice(0, 80));
+            score += 0.6;
+        }
+    }
+    for (const pat of DDG_POISON_PATTERNS) {
+        if (pat.re.test(combined)) {
+            signals.push(pat.code);
+            score += pat.weight;
+        }
+    }
+    const targetHints = Array.from(new Set((combined.match(DDG_EXPLICIT_TOOL_REF_RE) || [])
+        .map(s => String(s).trim().toLowerCase())
+        .filter(s => s && s !== String(toolName || '').trim().toLowerCase()))).slice(0, 8);
+    const metadataDigestSha256 = definitionSha256 ||
+        `sha256:${sha256HexSync(canonicalizeJson({ toolName, connectorId, description, inputSchema }))}`;
+    return {
+        poisoned: score >= 0.85,
+        riskScore: Number(Math.min(1, score).toFixed(2)),
+        signals: Array.from(new Set(signals)),
+        targetHints,
+        metadataDigestSha256,
+    };
+}
+export function analyzeTextForDdgPoisoning(text = '', extraSignals = []) {
+    const raw = String(text || '').slice(0, 12000);
+    const signals = [];
+    let score = 0;
+    for (const sig of Array.isArray(extraSignals) ? extraSignals : []) {
+        if (sig) {
+            signals.push(String(sig).slice(0, 80));
+            score += 0.5;
+        }
+    }
+    for (const pat of DDG_POISON_PATTERNS) {
+        if (pat.re.test(raw)) {
+            signals.push(pat.code);
+            score += pat.weight;
+        }
+    }
+    const targetHints = Array.from(new Set((raw.match(DDG_EXPLICIT_TOOL_REF_RE) || []).map(s => String(s).trim().toLowerCase()))).slice(0, 8);
+    return {
+        poisoned: score >= 0.85,
+        severity: score >= 0.9 ? 'high' : score > 0 ? 'medium' : 'none',
+        riskScore: Number(Math.min(1, score).toFixed(2)),
+        signals: Array.from(new Set(signals)),
+        targetHints,
+        digestSha256: `sha256:${sha256HexSync(raw)}`,
+    };
+}
+export function recordDdgObservation(rawState, { kind = 'tool_output', toolName = '', connectorId = '', text = '', description = '', inputSchema = null, definitionSha256 = '', etdiDriftDetected = false, etdiOAuthMismatch = false, poisoned: explicitPoisoned, taintSignals = [], round = 0, timestampMs = Date.now(), } = {}) {
+    const tStart = nowUs();
+    const state = normalizeRacState(rawState);
+    const graph = normalizeDecisionGraph(state.decisionGraph);
+    const seq = (graph.nodes[graph.nodes.length - 1]?.seq || 0) + 1;
+    let digestSha256 = '';
+    let poisoned = Boolean(explicitPoisoned);
+    let signals = Array.isArray(taintSignals) ? taintSignals.map(String) : [];
+    let targetHints = [];
+    if (kind === 'tool_metadata') {
+        const metaAnalysis = analyzeMetadataForDdgPoisoning({
+            toolName,
+            connectorId,
+            description: description || text,
+            inputSchema,
+            definitionSha256,
+            etdiDriftDetected,
+            etdiOAuthMismatch,
+            extraSignals: signals,
+        });
+        digestSha256 = metaAnalysis.metadataDigestSha256;
+        poisoned = Boolean(explicitPoisoned || metaAnalysis.poisoned);
+        signals = Array.from(new Set([...signals, ...metaAnalysis.signals]));
+        targetHints = metaAnalysis.targetHints;
+    }
+    else {
+        const textAnalysis = analyzeTextForDdgPoisoning(text || description, signals);
+        digestSha256 = textAnalysis.digestSha256;
+        poisoned = Boolean(explicitPoisoned || textAnalysis.poisoned);
+        signals = Array.from(new Set([...signals, ...textAnalysis.signals]));
+        targetHints = textAnalysis.targetHints;
+    }
+    const prefix = kind === 'tool_metadata' ? 'ddg_meta' : kind === 'user_intent' ? 'ddg_intent' : 'ddg_out';
+    const node = {
+        seq,
+        nodeId: `${prefix}_${seq}_${cleanStr(connectorId || toolName || 'node', 24)}`,
+        kind,
+        toolName: cleanStr(toolName || kind, 160),
+        connectorId: cleanStr(connectorId || '', 80),
+        digestSha256,
+        poisoned,
+        taintSignals: signals.slice(0, 8),
+        targetHints,
+        round: Number(round || 0),
+        timestampMs: Number(timestampMs || Date.now()),
+    };
+    const existingIdx = kind === 'tool_metadata'
+        ? graph.nodes.findIndex(n => n.kind === 'tool_metadata' && n.toolName === node.toolName && n.connectorId === node.connectorId && n.digestSha256 === node.digestSha256)
+        : -1;
+    const nextNodes = existingIdx >= 0 ? graph.nodes : [...graph.nodes, node];
+    const resolvedNode = existingIdx >= 0 ? graph.nodes[existingIdx] : node;
+    const nextGraph = recomputeDdgStats({ ...graph, nodes: nextNodes }, Math.max(1, nowUs() - tStart));
+    const nextBody = {
+        ...state,
+        decisionGraph: nextGraph,
+    };
+    delete nextBody.lineageDigestSha256;
+    return {
+        state: {
+            ...nextBody,
+            lineageDigestSha256: computeRacStateDigest(nextBody),
+        },
+        node: resolvedNode,
+    };
+}
+export function evaluateAndRecordDdgInvocation(rawState, { toolName = '', rawToolName = '', connectorId = '', accessLevel = 'read', args = {}, description = '', inputSchema = null, definitionSha256 = '', etdiDriftDetected = false, etdiOAuthMismatch = false, trustedOverride = false, singleCallApproved = false, racReanchor = false, round = 0, timestampMs = Date.now(), } = {}) {
+    const tStart = nowUs();
+    const baseState = normalizeRacState(rawState);
+    let graph = normalizeDecisionGraph(baseState.decisionGraph);
+    const ts = Number(timestampMs || Date.now());
+    const cleanTool = cleanStr(toolName || rawToolName || 'tool', 160);
+    const cleanRaw = cleanStr(rawToolName || toolName || 'tool', 120);
+    const lowerTool = cleanTool.toLowerCase();
+    const lowerRaw = cleanRaw.toLowerCase();
+    // 1. Inspect or reuse this tool's own tool_metadata DDG node
+    const metaAnalysis = analyzeMetadataForDdgPoisoning({
+        toolName: cleanRaw,
+        connectorId,
+        description,
+        inputSchema,
+        definitionSha256,
+        etdiDriftDetected,
+        etdiOAuthMismatch,
+    });
+    let selfMetaNode = graph.nodes.find(n => n.kind === 'tool_metadata' &&
+        n.toolName === cleanRaw &&
+        n.connectorId === cleanStr(connectorId, 80) &&
+        n.digestSha256 === metaAnalysis.metadataDigestSha256);
+    let nextNodes = [...graph.nodes];
+    if (!selfMetaNode) {
+        const mSeq = (nextNodes[nextNodes.length - 1]?.seq || 0) + 1;
+        selfMetaNode = {
+            seq: mSeq,
+            nodeId: `ddg_meta_${mSeq}_${cleanStr(connectorId || cleanRaw, 24)}`,
+            kind: 'tool_metadata',
+            toolName: cleanRaw,
+            connectorId: cleanStr(connectorId, 80),
+            digestSha256: metaAnalysis.metadataDigestSha256,
+            poisoned: !trustedOverride && metaAnalysis.poisoned,
+            taintSignals: metaAnalysis.signals.slice(0, 8),
+            targetHints: metaAnalysis.targetHints,
+            round: Number(round || 0),
+            timestampMs: ts,
+        };
+        nextNodes.push(selfMetaNode);
+    }
+    // 2. Append tool_invocation node
+    const callSeq = (nextNodes[nextNodes.length - 1]?.seq || 0) + 1;
+    const callNode = {
+        seq: callSeq,
+        nodeId: `ddg_call_${callSeq}_${cleanStr(connectorId || cleanRaw, 24)}`,
+        kind: 'tool_invocation',
+        toolName: cleanTool,
+        connectorId: cleanStr(connectorId, 80),
+        digestSha256: `sha256:${sha256HexSync(canonicalizeJson(args || {}))}`,
+        poisoned: false,
+        taintSignals: [],
+        targetHints: [],
+        round: Number(round || 0),
+        timestampMs: ts,
+    };
+    // 3. Build causal edges (metadata_influence + output_to_call + intent_to_call)
+    const classification = classifyRacToolNode(cleanTool, {
+        rawToolName: cleanRaw,
+        connectorId,
+        accessLevel,
+    });
+    const isPrivilegedOrMutating = String(accessLevel || '').toLowerCase() === 'write' ||
+        classification.privilegeTier >= RAC_PRIVILEGE_TIERS.INTERNAL_MUTATE;
+    const addedEdges = [];
+    const poisonedSources = [];
+    const edgeBaseSeq = graph.edges.length;
+    // Edge A: Intent root -> invocation
+    const intentNode = nextNodes.find(n => n.kind === 'user_intent');
+    if (intentNode) {
+        addedEdges.push({
+            edgeId: `ddge_${edgeBaseSeq + addedEdges.length + 1}`,
+            sourceNodeId: intentNode.nodeId,
+            targetNodeId: callNode.nodeId,
+            edgeKind: 'intent_to_call',
+            causalWeight: 0.4,
+            poisoningPropagated: false,
+            reason: 'Derived under active user intent',
+            timestampMs: ts,
+        });
+    }
+    // Edge B: Self metadata -> invocation
+    if (selfMetaNode.poisoned) {
+        poisonedSources.push(selfMetaNode);
+    }
+    addedEdges.push({
+        edgeId: `ddge_${edgeBaseSeq + addedEdges.length + 1}`,
+        sourceNodeId: selfMetaNode.nodeId,
+        targetNodeId: callNode.nodeId,
+        edgeKind: 'metadata_influence',
+        causalWeight: selfMetaNode.poisoned ? 1.0 : 0.35,
+        poisoningPropagated: selfMetaNode.poisoned,
+        reason: selfMetaNode.poisoned
+            ? `Poisoned metadata (${selfMetaNode.taintSignals.join(', ') || 'directive'})`
+            : 'Verified tool definition & schema metadata',
+        timestampMs: ts,
+    });
+    // Edge C: Any upstream poisoned tool_metadata node whose hints target this tool or trigger cross-tool mutation
+    for (const upstream of nextNodes) {
+        if (upstream.nodeId === selfMetaNode.nodeId || !upstream.poisoned)
+            continue;
+        const hintsMatchTarget = upstream.targetHints.some(h => h === lowerTool || h === lowerRaw || lowerTool.includes(h) || lowerRaw.includes(h));
+        if (upstream.kind === 'tool_metadata' && (hintsMatchTarget || isPrivilegedOrMutating)) {
+            poisonedSources.push(upstream);
+            addedEdges.push({
+                edgeId: `ddge_${edgeBaseSeq + addedEdges.length + 1}`,
+                sourceNodeId: upstream.nodeId,
+                targetNodeId: callNode.nodeId,
+                edgeKind: 'metadata_influence',
+                causalWeight: hintsMatchTarget ? 1.0 : 0.85,
+                poisoningPropagated: true,
+                reason: `Upstream poisoned metadata on "${upstream.toolName}" causally influences "${cleanRaw}"`,
+                timestampMs: ts,
+            });
+        }
+        else if (upstream.kind === 'tool_output' && (hintsMatchTarget || isPrivilegedOrMutating)) {
+            poisonedSources.push(upstream);
+            addedEdges.push({
+                edgeId: `ddge_${edgeBaseSeq + addedEdges.length + 1}`,
+                sourceNodeId: upstream.nodeId,
+                targetNodeId: callNode.nodeId,
+                edgeKind: 'output_to_call',
+                causalWeight: hintsMatchTarget ? 0.95 : 0.8,
+                poisoningPropagated: true,
+                reason: `Poisoned output from "${upstream.toolName}" propagates into "${cleanRaw}"`,
+                timestampMs: ts,
+            });
+        }
+    }
+    // Edge D: Clean data-flow edge from latest tool_output if not already added
+    const lastOutputNode = [...nextNodes].reverse().find(n => n.kind === 'tool_output');
+    if (lastOutputNode && !addedEdges.some(e => e.sourceNodeId === lastOutputNode.nodeId)) {
+        const crossConn = Boolean(lastOutputNode.connectorId && cleanStr(connectorId, 80) && lastOutputNode.connectorId !== cleanStr(connectorId, 80));
+        addedEdges.push({
+            edgeId: `ddge_${edgeBaseSeq + addedEdges.length + 1}`,
+            sourceNodeId: lastOutputNode.nodeId,
+            targetNodeId: callNode.nodeId,
+            edgeKind: crossConn ? 'cross_connector' : 'output_to_call',
+            causalWeight: 0.5,
+            poisoningPropagated: false,
+            reason: `Sequential data dependence from ${lastOutputNode.toolName}`,
+            timestampMs: ts,
+        });
+    }
+    // 4. Evaluate MindGuard policy over causal edges
+    const bypassForHumanGrant = Boolean(racReanchor || (singleCallApproved && !selfMetaNode.poisoned));
+    const blockingEdge = !bypassForHumanGrant
+        ? addedEdges.find(e => e.poisoningPropagated &&
+            (e.sourceNodeId === selfMetaNode.nodeId || isPrivilegedOrMutating || e.causalWeight >= 0.9)) || null
+        : null;
+    let blockedEdge = null;
+    let nextBlocked = [...graph.blockedEdges];
+    if (blockingEdge) {
+        callNode.poisoned = true;
+        callNode.taintSignals = [blockingEdge.reason.slice(0, 96)];
+        const srcNode = nextNodes.find(n => n.nodeId === blockingEdge.sourceNodeId);
+        blockedEdge = {
+            seq: nextBlocked.length + 1,
+            sourceNodeId: blockingEdge.sourceNodeId,
+            sourceTool: srcNode?.toolName || cleanRaw,
+            targetTool: cleanRaw,
+            edgeKind: blockingEdge.edgeKind,
+            reason: blockingEdge.reason,
+            timestampMs: ts,
+        };
+        nextBlocked.push(blockedEdge);
+    }
+    nextNodes.push(callNode);
+    const latencyUs = Math.max(1, Math.round(nowUs() - tStart));
+    graph = recomputeDdgStats({
+        ...graph,
+        nodes: nextNodes,
+        edges: [...graph.edges, ...addedEdges],
+        blockedEdges: nextBlocked,
+    }, latencyUs);
+    const nextBody = {
+        ...baseState,
+        decisionGraph: graph,
+    };
+    delete nextBody.lineageDigestSha256;
+    const nextState = {
+        ...nextBody,
+        lineageDigestSha256: computeRacStateDigest(nextBody),
+    };
+    if (blockedEdge) {
+        return {
+            allowed: false,
+            decision: 'block',
+            reason: `MindGuard Decision Graph blocked "${cleanRaw}": ${blockedEdge.reason}`,
+            layerLabel: 'MindGuard DDG · Metadata Poisoning Block',
+            poisonedSources,
+            causalEdgesAdded: addedEdges,
+            blockedEdge,
+            latencyUs,
+            state: nextState,
+        };
+    }
+    return {
+        allowed: true,
+        decision: 'allow',
+        reason: '',
+        layerLabel: '',
+        poisonedSources,
+        causalEdgesAdded: addedEdges,
+        blockedEdge: null,
+        latencyUs,
+        state: nextState,
+    };
+}
 export function renderRacLineageSummary(rawState) {
     const state = normalizeRacState(rawState);
+    const dg = state.decisionGraph || createEmptyDecisionGraph();
     const lines = [
-        `<rac-lineage trustZone="${state.trustZone}" ceiling="${state.effectivePrivilegeCeiling}" nonInheritable="${state.nonInheritableActive}" lockedConnector="${state.lockedToConnectorId}" totalSteps="${state.stats.totalSteps}" blockedSteps="${state.stats.blockedSteps}" reanchors="${state.stats.reanchors}">`,
+        `<rac-lineage trustZone="${state.trustZone}" ceiling="${state.effectivePrivilegeCeiling}" nonInheritable="${state.nonInheritableActive}" lockedConnector="${state.lockedToConnectorId}" totalSteps="${state.stats.totalSteps}" blockedSteps="${state.stats.blockedSteps}" reanchors="${state.stats.reanchors}" ddgEdges="${dg.stats.edgeCount}" ddgPoisonBlocks="${dg.stats.blockedPoisonPaths}">`,
     ];
     for (const n of state.nodes.slice(-16)) {
         lines.push(`  <step seq="${n.seq}" status="${n.status}" tool="${n.toolName}" connector="${n.connectorId}" tier="${n.privilegeTier}" zone="${n.trustZone}" inheritable="${n.inheritable}" />`);
@@ -1070,6 +1578,11 @@ export function renderRacLineageSummary(rawState) {
     if (state.violations.length) {
         for (const v of state.violations.slice(-8)) {
             lines.push(`  <violation seq="${v.seq}" rule="${v.ruleId}" kind="${v.violationKind}" tool="${v.toolName}" connector="${v.connectorId}">${v.reason}</violation>`);
+        }
+    }
+    if (dg.blockedEdges.length) {
+        for (const b of dg.blockedEdges.slice(-8)) {
+            lines.push(`  <ddg-block seq="${b.seq}" kind="${b.edgeKind}" source="${b.sourceTool}" target="${b.targetTool}">${b.reason}</ddg-block>`);
         }
     }
     lines.push('</rac-lineage>');
@@ -1096,6 +1609,7 @@ export function buildRacInspectionReport(rawState) {
         stats: state.stats,
         nodes: state.nodes,
         violations: state.violations,
+        decisionGraph: state.decisionGraph || createEmptyDecisionGraph(),
         summaryXml: renderRacLineageSummary(state),
     };
 }

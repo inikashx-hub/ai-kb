@@ -1,85 +1,105 @@
-export declare const MCP_APP_HTML_MIME = "text/html;profile=mcp-app";
+/**
+ * MCP-Web Declarative UI Surfaces & AttestMCP ui:// Sandbox Renderer
+ * (Step 3: arXiv MCP-Web — Lekschas & Reif)
+ *
+ * Compiles small declarative frontend state & action schemas into MCP tools
+ * (with automatic compact-index fallback for large schemas) and renders
+ * ui:// resources into CSP-locked srcdoc HTML compatible with __AIKB_BRIDGE__.
+ *
+ * Pure zero-dependency TypeScript.
+ */
 export declare const MCP_APP_JSON_MIME = "application/vnd.mcp-app+json";
-export declare const DEFAULT_COMPACT_SCHEMA_THRESHOLD_BYTES = 6144;
-export declare const DEFAULT_MAX_FULL_UI_TOOLS = 10;
-export interface McpWebActionSpec {
+export declare const MCP_APPS_SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none';";
+export interface McpWebSurfaceAction {
     name: string;
+    title: string;
     description: string;
-    readOnlyHint?: boolean;
-    inputSchema: {
-        type: 'object';
-        properties: Record<string, any>;
-        required?: string[];
-    };
+    argsSchema?: Record<string, any>;
+    presetArgs?: Record<string, any>;
 }
 export interface McpWebSurfaceSpec {
     surfaceId: string;
     uiUri: string;
     title: string;
     description: string;
-    connectorId?: string;
-    stateSchema: {
-        type: 'object';
-        properties: Record<string, any>;
-    };
-    actions: McpWebActionSpec[];
     defaultState: Record<string, any>;
-}
-export interface CompiledMcpWebSurfaceIndexEntry {
-    surfaceId: string;
-    uiUri: string;
-    title: string;
-    stateKeys: string[];
-    actions: Array<{
-        name: string;
-        required: string[];
-        readOnly: boolean;
-    }>;
-}
-export interface CompiledMcpWebToolsResult {
-    mode: 'full' | 'compact_index';
-    tools: any[];
-    surfaceIndex: CompiledMcpWebSurfaceIndexEntry[];
-    schemaBytes: number;
-    fullSchemaBytes: number;
-    compactIndexBytes: number;
-    thresholdBytes: number;
+    state?: Record<string, any>;
+    stateSchema: Record<string, any>;
+    actions: McpWebSurfaceAction[];
 }
 export declare const DEFAULT_MCP_WEB_SURFACES: McpWebSurfaceSpec[];
 export declare function isMcpUiResourceUri(uri?: string): boolean;
-export declare function isMcpAppsUiMime(mimeType?: string): boolean;
-export declare function isMcpAppsUiContent(resourceOrBlock?: any): boolean;
-export declare function canRenderMcpAppsUi(connector?: any, uri?: string): {
+export declare function isMcpAppsUiContent(rawRes: any): boolean;
+export declare function canRenderMcpAppsUi(conn?: any, uri?: string): {
     allowed: boolean;
     code: string;
     reason: string;
 };
-export declare function compileMcpWebSurfaceTools(surfaces?: McpWebSurfaceSpec[], opts?: {
-    compactThresholdBytes?: number;
-    maxFullTools?: number;
+export declare function compileMcpWebSurfaceTools(surfaces?: McpWebSurfaceSpec[], { forceCompactIndex, largeThresholdBytes, }?: {
     forceCompactIndex?: boolean;
-}): CompiledMcpWebToolsResult;
-export declare function applyDeclarativeUiAction(surface: McpWebSurfaceSpec, actionName: string, rawArgs?: Record<string, any>, currentState?: Record<string, any>): {
-    ok: boolean;
-    error?: string;
-    surfaceId: string;
-    actionName: string;
-    state: Record<string, any>;
-    changedKeys: string[];
+    largeThresholdBytes?: number;
+}): {
+    mode: 'full';
+    tools: any[];
+    surfaceIndex: any[];
+    schemaBytes: number;
+    fullSchemaBytes: number;
+} | {
+    mode: 'compact_index';
+    tools: {
+        name: string;
+        description: string;
+        inputSchema: {
+            type: string;
+            properties: {
+                surfaceId: {
+                    type: string;
+                    enum: any[];
+                };
+                actionName: {
+                    type: string;
+                };
+                args: {
+                    type: string;
+                };
+            };
+            required: string[];
+        };
+        _mcpWeb: {
+            kind: string;
+            surfaceCount: number;
+        };
+    }[];
+    surfaceIndex: any[];
+    schemaBytes: number;
+    fullSchemaBytes: number;
 };
-export declare function buildDeclarativeSurfaceWidgetHtml(surface: McpWebSurfaceSpec, liveState?: Record<string, any>): string;
-export declare function renderMcpUiResourceToSrcdoc(input: any, opts?: {
-    title?: string;
+export declare function applyDeclarativeUiAction(surface: McpWebSurfaceSpec & {
+    state?: Record<string, any>;
+}, actionName?: string, args?: Record<string, any>, curState?: Record<string, any>): {
+    ok: boolean;
+    actionName?: string;
+    state?: Record<string, any>;
+    changedKeys?: string[];
+    error?: string;
+};
+export declare function renderMcpUiResourceToSrcdoc(surfaceOrResource: any, { uri, bridgeNonce, initialState, }?: {
     uri?: string;
     bridgeNonce?: string;
-    initialState?: any;
+    initialState?: Record<string, any> | null;
 }): {
-    ok: boolean;
     uri: string;
+    surfaceId: string;
     title: string;
-    mimeType: string;
+    kind: 'declarative_surface';
     csp: string;
     srcdoc: string;
-    kind: 'html_mcp_app' | 'declarative_surface' | 'text_preview';
+} | {
+    surfaceId?: undefined;
+    uri: string;
+    title: string;
+    kind: 'connector_ui';
+    csp: string;
+    srcdoc: string;
 };
 //# sourceMappingURL=mcp-apps-ui.d.ts.map

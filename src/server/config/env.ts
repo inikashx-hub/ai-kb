@@ -83,6 +83,7 @@ export function getKbToolLayerHint(name: string): string {
   if (name === 'query_episodic_timeline') return 'REMem · Episodic Timeline';
   if (name === 'ptc_exec') return 'I-PTC · Programmatic Batch';
   if (name === 'restore_tool_output') return 'DTOC · Restore Placeholder';
+  if (name === 'scs_read') return 'SCS · Shared Context Pointer';
   if (isWorkspaceTool(name)) return 'Google Workspace';
   if (isWebRunnerTool(name)) return 'Web Browser';
   if (isSandboxTool(name)) {
