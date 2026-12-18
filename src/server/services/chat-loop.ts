@@ -36,6 +36,13 @@ import {
   MCP_DISCOVER_TOOL_NAME,
 } from '../../../web/lib/mcp-core.mjs';
 import {
+  buildOriginIsolatedSamplingPrompt,
+  buildSamplingResultPayload,
+  buildUnifiedBlockingCheckpointApproval,
+  detectServerInitiatedCheckpointFromToolResult,
+  resolveServerInitiatedCheckpointSubmission,
+} from '../../../web/lib/mcp-reverse-primitives-core.mjs';
+import {
   filterToolDeclarationsByScope,
   isToolAllowedByConnectors,
   normalizeAllowedConnectors,
@@ -112,9 +119,11 @@ import {
 } from '../../../web/lib/progent-policy-core.mjs';
 import {
   commitRacStepOutcome,
+  evaluateAndRecordDdgInvocation,
   evaluateRacStepAuthorization,
   normalizeRacState,
   reanchorRacLineage,
+  recordDdgObservation,
 } from '../../../web/lib/rac-lineage-core.mjs';
 import {
   addIfcDeclassificationToState,
@@ -600,6 +609,22 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         ...(extraMeta || {}),
       };
     }
+    if (toolCtx?.racState) {
+      const outObs = recordDdgObservation(toolCtx.racState, {
+        kind: 'tool_output',
+        toolName: mcpEntry.tool.name,
+        connectorId: mcpEntry.connector.id,
+        text: cited.textSummary || '',
+        poisoned: Boolean(
+          capabilityVar?.injectionSignal?.flagged ||
+            sc?.injectionGuard?.flagged ||
+            mcpToolResult?.injectionQuarantined
+        ),
+        taintSignals: Array.isArray(sc?.injectionGuard?.reasons) ? sc.injectionGuard.reasons : [],
+        round: Number(toolCtx?.currentRound || 0),
+      });
+      toolCtx.racState = outObs.state;
+    }
     return {
       cited,
       mcpToolResult,
@@ -938,6 +963,56 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             },
           },
         };
+      }
+      if (toolCtx?.racState && fc.name !== 'ptc_exec') {
+        const ddgPin = mcpEntry?.connector?.discoveryCache?.pinnedTools?.[mcpEntry?.tool?.name || ''];
+        const trustedSet = new Set(
+          Array.isArray(mcpEntry?.connector?.trustedTools) ? mcpEntry.connector.trustedTools.map(String) : []
+        );
+        const ddgVerdict = evaluateAndRecordDdgInvocation(toolCtx.racState, {
+          toolName: fc.name,
+          rawToolName: mcpEntry?.tool?.name || fc.name,
+          connectorId: mcpEntry?.connector?.id || '',
+          accessLevel: mcpEntry ? mcpEntry.accessLevel : (isMutatingTool ? 'write' : 'read'),
+          args: argsForCheck || {},
+          description: mcpEntry?.tool?.description || '',
+          inputSchema: mcpEntry?.tool?.inputSchema || null,
+          definitionSha256: ddgPin?.definitionSha256 || '',
+          etdiDriftDetected: Boolean(ddgPin?.driftDetected || mcpEntry?.connector?.driftDetected),
+          etdiOAuthMismatch: Boolean(ddgPin?.oauthMismatch),
+          trustedOverride: trustedSet.has(String(mcpEntry?.tool?.name || '')),
+          singleCallApproved: Boolean(forceMcpDecision?.approved),
+          racReanchor: Boolean(forceMcpDecision?.racReanchor),
+          round: Number(toolCtx?.currentRound || 0),
+        });
+        toolCtx.racState = ddgVerdict.state;
+        if (!ddgVerdict.allowed) {
+          callbacks.onToolEvent?.({
+            id: callId,
+            name: fc.name,
+            args: argsForCheck,
+            status: 'error',
+            summary: ddgVerdict.reason.slice(0, 120),
+            layerLabel: ddgVerdict.layerLabel || 'MindGuard DDG · Poison Block',
+            durationMs: Date.now() - t0,
+            addedCiteKeys: [],
+          });
+          return {
+            responsePart: {
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: {
+                  result: {
+                    error: ddgVerdict.reason,
+                    ddgBlocked: true,
+                    blockedEdge: ddgVerdict.blockedEdge,
+                  },
+                },
+              },
+            },
+          };
+        }
       }
       return null;
     };
@@ -1469,6 +1544,304 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       };
     }
 
+    const maybeReturnReverseCheckpoint = (
+      rawRes: any,
+      usedArgs: Record<string, any>
+    ) => {
+      if (!mcpEntry || forceMcpDecision?.reverseCheckpointResolved) return null;
+      const detected = detectServerInitiatedCheckpointFromToolResult(rawRes, mcpEntry.connector, {
+        toolName: fc.name,
+        rawToolName: mcpEntry.tool.name,
+        callId,
+      });
+      if (!detected) return null;
+      const approval = buildUnifiedBlockingCheckpointApproval({
+        callId,
+        envelope: detected.envelope,
+        toolName: fc.name,
+        rawToolName: mcpEntry.tool.name,
+        args: usedArgs,
+        connector: mcpEntry.connector,
+        runtime: 'express',
+        jobId: toolCtx?.jobId || '',
+        runId: toolCtx?.runId || '',
+      });
+      return {
+        reverseCheckpointNeeded: approval,
+        pendingCallMeta: {
+          callId,
+          fc: { ...fc, args: usedArgs },
+          category: 'mcp_reverse_checkpoint',
+          serverId: mcpEntry.connector.id,
+          serverName: mcpEntry.connector.name,
+          rawToolName: mcpEntry.tool.name,
+          checkpointEnvelope: detected.envelope,
+          pendingToolAction: approval.pendingToolAction,
+        },
+      };
+    };
+
+    if (mcpEntry && forceMcpDecision?.reverseCheckpointResolved) {
+      const cpEnvelope =
+        forceMcpDecision.checkpointEnvelope ||
+        forceMcpDecision.pendingToolAction?.checkpointEnvelope ||
+        null;
+      const cpKind = String(cpEnvelope?.kind || 'elicitation/create');
+      const cpLayer = `MCP Checkpoint · ${mcpEntry.connector.name}`;
+      if (!forceMcpDecision.approved || forceMcpDecision.formAction === 'decline' || forceMcpDecision.formAction === 'cancel') {
+        const actionTaken = forceMcpDecision.formAction === 'cancel' ? 'cancel' : 'decline';
+        try {
+          const wsMcp = await deps.getMcpRegistryForWorkspaceAsync(wsId);
+          if (cpEnvelope && (cpEnvelope.taskId || cpEnvelope.elicitationId) && typeof wsMcp.submitCheckpointContinuation === 'function') {
+            await wsMcp
+              .submitCheckpointContinuation(
+                mcpEntry.connector.id,
+                mcpEntry.tool.name,
+                fc.args || {},
+                {
+                  action: actionTaken,
+                  content: {},
+                  taskId: cpEnvelope.taskId || '',
+                  elicitationId: cpEnvelope.elicitationId || '',
+                  envelopeId: cpEnvelope.envelopeId || '',
+                  rpcId: cpEnvelope.rpcId ?? null,
+                },
+                { signal: toolCtx.abortSignal }
+              )
+              .catch(() => {});
+          }
+        } catch {}
+        const deniedRes = {
+          denied: true,
+          action: actionTaken,
+          checkpointKind: cpKind,
+          reason: `User ${actionTaken}d unified MCP checkpoint (${cpKind})`,
+        };
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: 'error',
+          summary: `Checkpoint ${actionTaken}d (${cpKind})`,
+          layerLabel: cpLayer,
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: deniedRes },
+            },
+          },
+        };
+      }
+
+      const subRes = cpEnvelope
+        ? resolveServerInitiatedCheckpointSubmission(cpEnvelope, {
+            action: 'accept',
+            content: forceMcpDecision.formContent || {},
+          })
+        : {
+            ok: true,
+            action: 'accept' as const,
+            content: forceMcpDecision.formContent && typeof forceMcpDecision.formContent === 'object' ? forceMcpDecision.formContent : {},
+            errors: [] as string[],
+            untrustedBoundaryAck: true,
+          };
+
+      if (!subRes.ok) {
+        const errMsg = subRes.errors.join(' ') || 'Schema validation failed.';
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: 'error',
+          summary: errMsg.slice(0, 120),
+          layerLabel: cpLayer,
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: errMsg, schemaValidationErrors: subRes.errors } },
+            },
+          },
+        };
+      }
+
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args || {},
+        status: 'running',
+        summary: `Resuming ${mcpEntry.tool.name} after ${cpKind} checkpoint`,
+        layerLabel: cpLayer,
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+
+      try {
+        let resumeContent: Record<string, any> = subRes.content || {};
+        if (cpKind === 'sampling/createMessage') {
+          if (cpEnvelope?.driftDetected || mcpEntry.connector?.driftDetected) {
+            throw new Error(`AttestMCP blocked sampling/createMessage for "${mcpEntry.connector.name}": manifest drift detected.`);
+          }
+          const sampReq = cpEnvelope?.samplingRequest;
+          if (!sampReq) {
+            throw new Error('Malformed sampling/createMessage checkpoint payload.');
+          }
+          const overrideNote = String(resumeContent.editedInstructionOverride || '').trim().slice(0, 600);
+          const cappedMaxTokens = Number.isFinite(Number(resumeContent.maxTokens))
+            ? Math.max(32, Math.min(1200, Math.round(Number(resumeContent.maxTokens))))
+            : sampReq.maxTokens;
+          const isolated = buildOriginIsolatedSamplingPrompt(sampReq, mcpEntry.connector);
+          const finalSystemInstruction = overrideNote
+            ? `${isolated.systemInstruction}\nWorkspace owner override (trusted): ${overrideNote}`
+            : isolated.systemInstruction;
+
+          let hostResp: any = null;
+          if (typeof toolCtx?.samplingHostFn === 'function') {
+            hostResp = await toolCtx.samplingHostFn({
+              connector: mcpEntry.connector,
+              normalized: sampReq,
+              isolated: { systemInstruction: finalSystemInstruction, contents: isolated.contents },
+              maxTokens: cappedMaxTokens,
+            });
+          } else {
+            const ordered = deps.getOrderedKeyEntries(Array.isArray(toolCtx?.geminiKeys) ? toolCtx.geminiKeys : []);
+            for (const { idx, apiKey } of ordered) {
+              const ai = await deps.getServerAiClient({ slotIndex: idx, apiKey });
+              if (!ai) continue;
+              try {
+                const resp: any = await raceWithAbort(
+                  ai.models.generateContent({
+                    model: DEFAULT_PRIMARY_TEXT_MODEL,
+                    contents: isolated.contents,
+                    config: {
+                      systemInstruction: finalSystemInstruction,
+                      maxOutputTokens: cappedMaxTokens,
+                      temperature: sampReq.temperature,
+                      abortSignal: toolCtx.abortSignal,
+                    },
+                  }),
+                  toolCtx.abortSignal,
+                  'MCP sampling completion aborted'
+                );
+                const txt = String(resp?.text || '').trim();
+                if (txt) {
+                  hostResp = { ok: true, text: txt, model: DEFAULT_PRIMARY_TEXT_MODEL };
+                  break;
+                }
+              } catch {}
+            }
+          }
+
+          if (!hostResp?.ok) {
+            throw new Error(hostResp?.error || 'Host LLM sampling failed after checkpoint approval.');
+          }
+          const samplingResult = buildSamplingResultPayload({
+            text: hostResp.text || '',
+            model: hostResp.model || DEFAULT_PRIMARY_TEXT_MODEL,
+            connector: mcpEntry.connector,
+            injectionFlagged: sampReq.injectionFlagged,
+            injectionReasons: sampReq.injectionReasons,
+          });
+          resumeContent = {
+            ...resumeContent,
+            samplingResult,
+          };
+        }
+
+        const wsMcp = await deps.getMcpRegistryForWorkspaceAsync(wsId);
+        const rawRes =
+          typeof wsMcp.submitCheckpointContinuation === 'function'
+            ? await wsMcp.submitCheckpointContinuation(
+                mcpEntry.connector.id,
+                mcpEntry.tool.name,
+                fc.args || {},
+                {
+                  action: 'accept',
+                  content: resumeContent,
+                  taskId: cpEnvelope?.taskId || '',
+                  elicitationId: cpEnvelope?.elicitationId || '',
+                  envelopeId: cpEnvelope?.envelopeId || '',
+                  rpcId: cpEnvelope?.rpcId ?? null,
+                },
+                {
+                  signal: toolCtx.abortSignal,
+                  racState: toolCtx.racState,
+                  sessionId: String(toolCtx?.threadId || ''),
+                  runId: String(toolCtx?.runId || ''),
+                  round: Number(toolCtx?.currentRound || 0),
+                  singleCallApproved: true,
+                  skipRacCommit: true,
+                }
+              )
+            : { content: [{ type: 'text', text: JSON.stringify(resumeContent) }] };
+
+        const { cited, mcpToolResult } = await finalizeMcpToolExecution({
+          mcpEntry,
+          rawToolCallName: fc.name,
+          rawRes,
+          toolCtx,
+          extraMeta: { checkpointResolved: true, checkpointKind: cpKind },
+        });
+        await recordCommittedSideEffectIfNeeded(mcpToolResult);
+        racCommitExecuted(!mcpToolResult?.error && !mcpToolResult?.denied && mcpToolResult?.ok !== false, fc.args || {}, {
+          singleCallGrant: true,
+          tainted: Boolean(mcpToolResult?.varHandle),
+        });
+        if (Array.isArray(cited.addedSources) && cited.addedSources.length > 0) {
+          callbacks.onSourcesAppend?.(cited.addedSources);
+        }
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: fc.args || {},
+          status: mcpToolResult?.error ? 'error' : 'done',
+          summary: `Completed ${mcpEntry.tool.name} after ${cpKind}`,
+          layerLabel: cpLayer,
+          durationMs: Date.now() - t0,
+          addedCiteKeys: (cited.addedSources || []).map((s: any) => s.citeKey),
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: mcpToolResult },
+            },
+          },
+        };
+      } catch (cpErr: any) {
+        const msg = String(cpErr?.message || 'Checkpoint continuation failed');
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: fc.args || {},
+          status: 'error',
+          summary: `Checkpoint failed: ${msg.slice(0, 80)}`,
+          layerLabel: cpLayer,
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: { error: msg } },
+            },
+          },
+        };
+      }
+    }
+
     if (forceMcpDecision && (mcpEntry || isWsWrite || isWebWrite || isWebCredential)) {
       const labelName = mcpEntry ? `${mcpEntry.connector.name} · ${mcpEntry.tool.name}` : fc.name;
       const ruleBadge = forceMcpDecision.standingRule ? `Standing Rule · Auto-Approved` : '';
@@ -1725,6 +2098,8 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 .catch(() => {});
             }
           }
+          const cpPause = maybeReturnReverseCheckpoint(rawRes, finalArgs);
+          if (cpPause) return cpPause;
           const { cited, mcpToolResult } = await finalizeMcpToolExecution({
             mcpEntry,
             rawToolCallName: fc.name,
@@ -2171,6 +2546,8 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           racReanchor: Boolean(forceMcpDecision?.racReanchor),
           skipRacCommit: true,
         });
+        const cpPause = maybeReturnReverseCheckpoint(rawRes, effectiveArgs);
+        if (cpPause) return cpPause;
         const { cited, mcpToolResult, qHandleTag } = await finalizeMcpToolExecution({
           mcpEntry,
           rawToolCallName: fc.name,
@@ -2315,7 +2692,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             text: JSON.stringify(exec.toolResult || {}),
             sourceKind: 'workspace',
             sourceName: fc.name,
-            signal: toolCtx.abortSignal,
+            toolCtx,
           });
           if (scan.flagged || scan.blockedByAudit) {
             const taintReason = `Workspace (${fc.name}): ${scan.reasons?.join(', ') || 'sanitized'}`;
@@ -2961,6 +3338,16 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         reason: 'User HITL root re-anchor',
         round: startRound,
       });
+    }
+    if (userIntentText && !(hydratedRacState.decisionGraph?.nodes || []).some((n: any) => n.kind === 'user_intent')) {
+      hydratedRacState = recordDdgObservation(hydratedRacState, {
+        kind: 'user_intent',
+        toolName: 'user_prompt',
+        connectorId: 'user_root',
+        text: userIntentText,
+        poisoned: false,
+        round: startRound,
+      }).state;
     }
 
     let activeAbortCtrl: AbortController | null = null;
@@ -4119,6 +4506,79 @@ export function createChatLoopService(deps: ChatLoopDeps) {
               continue;
             }
 
+            const pauseMidCallForApproval = async (
+              approvalObj: any,
+              pendingCallMetaObj: any,
+              remainingCallsArr: any[],
+              eventCallId: string,
+              eventFc: any,
+              isCheckpoint: boolean
+            ) => {
+              const evtMsg = isCheckpoint
+                ? String(approvalObj?.question || 'Server input checkpoint required')
+                : `Chromium unavailable · Approve HTTP fallback for ${String(eventFc?.args?.url || '').slice(0, 64)}`;
+              callbacks.onToolEvent?.({
+                id: approvalObj?.pendingToolAction?.callId || eventCallId,
+                name: eventFc?.name,
+                args: eventFc?.args,
+                status: 'waiting_approval',
+                summary: evtMsg.slice(0, 140),
+                layerLabel: isCheckpoint ? 'MCP Checkpoint · Input Required' : 'Browser Guard · HTTP Fallback Gate',
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              await callbacks.onToolApproval?.({
+                approval: approvalObj,
+                loopState: {
+                  model: lastMeta.model,
+                  thinkingLevel: lastMeta.thinkingLevel,
+                  requestedLevel,
+                  requestedPrimaryModel,
+                  fallbackModels: roleFallbackModels,
+                  threadRole,
+                  topicScope: src.topicScope || '',
+                  filterEnabled: src.filterEnabled !== false,
+                  allowedConnectors: scopedTools.scope,
+                  taintedReasons: turnTaintedReasons,
+                  workspaceId: toolCtx.workspaceId,
+                  domainPackId: activePack.id,
+                  sandboxMode: toolCtx.sandboxMode,
+                  sandboxAutoRun: toolCtx.sandboxAutoRun,
+                  sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
+                  preferredRuntime: toolCtx.preferredRuntime,
+                  isAutonomous: toolCtx.isAutonomous,
+                  isBackground: toolCtx.isBackground,
+                  jobId: toolCtx.jobId,
+                  runId: toolCtx.runId,
+                  threadId: toolCtx.threadId,
+                  systemInstruction,
+                  loopContents: batchContents,
+                  compactionSummary: latestCompactionSummary,
+                  recapGraph: latestRecapGraph,
+                  focusState: latestFocusState,
+                  dtocState: latestDtocState,
+                  contextIndex: latestContextIndex,
+                  ...(latestSelfHealingState ? { selfHealingState: latestSelfHealingState } : {}),
+                  workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
+                  pendingToolAction: approvalObj?.pendingToolAction || null,
+                  pendingCall: pendingCallMetaObj,
+                  remainingCalls: remainingCallsArr,
+                  completedResponseParts: responseParts,
+                  citedSources: toolCtx.citedSources,
+                  capabilityVars: toolCtx.capabilityVars,
+                  ptcState: toolCtx.ptcState,
+                  ifcState: toolCtx.ifcState,
+                  progentPolicy: toolCtx.progentPolicy,
+                  racState: toolCtx.racState,
+                  recentCallSignatures: repeatDetector.getHistory(),
+                  round: curRound,
+                  maxRounds,
+                },
+              });
+              pausedResult = { paused: true, pausedForApproval: true, approval: approvalObj };
+              return pausedResult;
+            };
+
             if (isFirstResumedCall) {
               const pendingCategory = rawEntry?.category || '';
               const firstOut: any = await runExpressSingleToolCall({
@@ -4137,6 +4597,14 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   args: batchDecision.args,
                   choiceApplied: Boolean(batchDecision.choiceApplied),
                   selectedChoice: batchDecision.selectedChoice || null,
+                  reverseCheckpointResolved: Boolean(
+                    batchDecision.reverseCheckpointResolved || pendingCategory === 'mcp_reverse_checkpoint'
+                  ),
+                  formAction: batchDecision.formAction || (batchDecision.approved ? 'accept' : 'decline'),
+                  formContent: batchDecision.formContent ?? null,
+                  checkpointEnvelope:
+                    rawEntry?.checkpointEnvelope || rawEntry?.pendingToolAction?.checkpointEnvelope || null,
+                  pendingToolAction: rawEntry?.pendingToolAction || null,
                   previewReceipt:
                     batchDecision.previewReceipt || rawEntry?.pendingToolAction?.previewReceipt || null,
                   commitDigestSha256: String(batchDecision.commitDigestSha256 || ''),
@@ -4144,6 +4612,18 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   sandboxResult: batchDecision.sandboxResult,
                 },
               });
+              if (firstOut?.reverseCheckpointNeeded || firstOut?.httpFallbackApprovalNeeded) {
+                const remainingOnResume = calls.slice(callIdx + 1).map((c: any) => (c?.fc ? c.fc : c));
+                const resumeCallId = String(rawEntry?.callId || fc.id || makeThreadUid('tc'));
+                return await pauseMidCallForApproval(
+                  firstOut.reverseCheckpointNeeded || firstOut.httpFallbackApprovalNeeded,
+                  firstOut.pendingCallMeta,
+                  remainingOnResume,
+                  resumeCallId,
+                  fc,
+                  Boolean(firstOut?.reverseCheckpointNeeded)
+                );
+              }
               if (firstOut?.responsePart) responseParts.push(firstOut.responsePart);
               if (firstOut?.takeoverPaused) {
                 const takeoverCp = buildLoopCheckpoint({
@@ -4352,68 +4832,15 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
                 : null,
             });
-            if (execOut?.httpFallbackApprovalNeeded) {
-              const fbApproval = execOut.httpFallbackApprovalNeeded;
-              callbacks.onToolEvent?.({
-                id: fbApproval.pendingToolAction?.callId || callId,
-                name: fc.name,
-                args: fc.args,
-                status: 'waiting_approval',
-                summary: `Chromium unavailable · Approve HTTP fallback for ${String(fc.args?.url || '').slice(0, 64)}`,
-                layerLabel: 'Browser Guard · HTTP Fallback Gate',
-                durationMs: 0,
-                addedCiteKeys: [],
-              });
-              callbacks.onToolApproval?.({
-                approval: fbApproval,
-                loopState: {
-                  model: lastMeta.model,
-                  thinkingLevel: lastMeta.thinkingLevel,
-                  requestedLevel,
-                  requestedPrimaryModel,
-                  fallbackModels: roleFallbackModels,
-                  threadRole,
-                  topicScope: src.topicScope || '',
-                  filterEnabled: src.filterEnabled !== false,
-                  allowedConnectors: scopedTools.scope,
-                  taintedReasons: turnTaintedReasons,
-                  workspaceId: toolCtx.workspaceId,
-                  domainPackId: activePack.id,
-                  sandboxMode: toolCtx.sandboxMode,
-                  sandboxAutoRun: toolCtx.sandboxAutoRun,
-                  sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
-                  preferredRuntime: toolCtx.preferredRuntime,
-                  isAutonomous: toolCtx.isAutonomous,
-                  isBackground: toolCtx.isBackground,
-                  jobId: toolCtx.jobId,
-                  runId: toolCtx.runId,
-                  threadId: toolCtx.threadId,
-                  systemInstruction,
-                  loopContents: batchContents,
-                  compactionSummary: latestCompactionSummary,
-                  recapGraph: latestRecapGraph,
-                  focusState: latestFocusState,
-                  dtocState: latestDtocState,
-                  contextIndex: latestContextIndex,
-                  ...(latestSelfHealingState ? { selfHealingState: latestSelfHealingState } : {}),
-                  workspaceTokens: sanitizeCheckpointTokens(toolCtx.workspaceTokens),
-                  pendingToolAction: fbApproval?.pendingToolAction || null,
-                  pendingCall: execOut.pendingCallMeta,
-                  remainingCalls: remaining,
-                  completedResponseParts: responseParts,
-                  citedSources: toolCtx.citedSources,
-                  capabilityVars: toolCtx.capabilityVars,
-                  ptcState: toolCtx.ptcState,
-                  ifcState: toolCtx.ifcState,
-                  progentPolicy: toolCtx.progentPolicy,
-                  racState: toolCtx.racState,
-                  recentCallSignatures: repeatDetector.getHistory(),
-                  round: curRound,
-                  maxRounds,
-                },
-              });
-              pausedResult = { paused: true, pausedForApproval: true, approval: fbApproval };
-              return pausedResult;
+            if (execOut?.reverseCheckpointNeeded || execOut?.httpFallbackApprovalNeeded) {
+              return await pauseMidCallForApproval(
+                execOut.reverseCheckpointNeeded || execOut.httpFallbackApprovalNeeded,
+                execOut.pendingCallMeta,
+                remaining,
+                callId,
+                fc,
+                Boolean(execOut?.reverseCheckpointNeeded)
+              );
             }
             if (execOut?.responsePart) {
               responseParts.push(execOut.responsePart);

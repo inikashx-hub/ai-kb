@@ -1,10 +1,16 @@
 import { escapeHtml } from "../../lib/studio-core.mjs";
+import {
+  coerceFieldsToJsonSchema,
+  validateElicitationResponseContent,
+} from "../../lib/mcp-reverse-primitives-core.mjs";
 import { edgeAuthHeaders, edgeRelayAwareFetch, getUnifiedEdgeEndpoints } from "./tutor-storage.js";
 
 export interface ApprovalUiTransientState {
   editing?: boolean;
   showDetails?: boolean;
   draftArgsText?: string;
+  draftFormContent?: Record<string, any>;
+  fieldErrors?: Record<string, string>;
   submitting?: boolean;
   activeChoiceId?: string;
   errorMsg?: string;
@@ -27,8 +33,17 @@ export interface NormalizedApprovalDescriptor {
   runtime: string;
   isTakeover: boolean;
   isResumablePause: boolean;
+  isReverseCheckpoint: boolean;
   isClarificationOnly: boolean;
   isPreferenceChoice: boolean;
+  checkpointKind: string;
+  checkpointOrigin: string;
+  originAttested: boolean;
+  untrustedDataTag: string;
+  injectionFlagged: boolean;
+  requestedSchema: Record<string, any> | null;
+  requestedFields: Array<any>;
+  checkpointEnvelope: Record<string, any> | null;
   choiceOptions: Array<{
     id: string;
     label: string;
@@ -128,6 +143,11 @@ export function normalizeApprovalDescriptor(
 
   const isTakeover = rawKind === "browser_takeover" || category === "browser_takeover";
   const isResumablePause = rawKind === "paused_resumable";
+  const isReverseCheckpoint = Boolean(
+    rawKind === "mcp_reverse_checkpoint" ||
+      act?.kind === "mcp_reverse_checkpoint" ||
+      clar?.kind === "mcp_reverse_checkpoint"
+  );
 
   const rawChoices = Array.isArray(act?.choiceOptions) && act.choiceOptions.length
     ? act.choiceOptions
@@ -147,13 +167,14 @@ export function normalizeApprovalDescriptor(
     }));
 
   const isPreferenceChoice = Boolean(
-    rawKind === "preference_choice" ||
-      act?.kind === "preference_choice" ||
-      clar?.kind === "preference_choice" ||
-      choiceOptions.length >= 2
+    !isReverseCheckpoint &&
+      (rawKind === "preference_choice" ||
+        act?.kind === "preference_choice" ||
+        clar?.kind === "preference_choice" ||
+        choiceOptions.length >= 2)
   );
 
-  const isClarificationOnly = Boolean(!act && !isTakeover && !isResumablePause && !isPreferenceChoice);
+  const isClarificationOnly = Boolean(!act && !isTakeover && !isResumablePause && !isPreferenceChoice && !isReverseCheckpoint);
   const textOptions = Array.isArray(clar?.options)
     ? clar.options.map((x: any) => String(x || "").trim()).filter(Boolean)
     : [];
@@ -229,13 +250,38 @@ export function normalizeApprovalDescriptor(
     }
   }
 
+  const checkpointEnvelope =
+    act?.checkpointEnvelope && typeof act.checkpointEnvelope === "object" ? act.checkpointEnvelope : null;
+  const checkpointKind = String(act?.checkpointKind || clar?.checkpointKind || checkpointEnvelope?.kind || "");
+  const checkpointOrigin = String(act?.origin || checkpointEnvelope?.origin || serverName || "");
+  const originAttested = Boolean(act?.originAttested ?? checkpointEnvelope?.originAttested);
+  const untrustedDataTag = String(act?.untrustedDataTag || checkpointEnvelope?.untrustedDataTag || "");
+  const injectionFlagged = Boolean(act?.injectionFlagged || checkpointEnvelope?.injectionFlagged);
+  const requestedSchema =
+    act?.requestedSchema && typeof act.requestedSchema === "object"
+      ? act.requestedSchema
+      : clar?.requestedSchema && typeof clar.requestedSchema === "object"
+        ? clar.requestedSchema
+        : checkpointEnvelope?.requestedSchema && typeof checkpointEnvelope.requestedSchema === "object"
+          ? checkpointEnvelope.requestedSchema
+          : null;
+  const requestedFields = Array.isArray(act?.requestedFields)
+    ? act.requestedFields
+    : Array.isArray(clar?.requestedFields)
+      ? clar.requestedFields
+      : Array.isArray(checkpointEnvelope?.requestedFields)
+        ? checkpointEnvelope.requestedFields
+        : [];
+
   const title = isTakeover
     ? "Privacy Browser Takeover Required"
     : isResumablePause
       ? "Run Paused at Checkpoint"
-      : isPreferenceChoice
-        ? String(act?.title || clar?.question || `Choose how to run ${toolName || "this action"}`)
-        : String(act?.title || (toolName ? `Approve ${toolName}` : clar?.question || "Action Approval Required"));
+      : isReverseCheckpoint
+        ? String(act?.title || checkpointEnvelope?.title || clar?.question || `Checkpoint Input · ${serverName || toolName || "MCP"}`)
+        : isPreferenceChoice
+          ? String(act?.title || clar?.question || `Choose how to run ${toolName || "this action"}`)
+          : String(act?.title || (toolName ? `Approve ${toolName}` : clar?.question || "Action Approval Required"));
 
   const question = String(clar?.question || act?.question || title);
   const detail = String(clar?.detail || act?.detail || act?.summary || "");
@@ -254,8 +300,17 @@ export function normalizeApprovalDescriptor(
     runtime: String(act?.runtime || "express"),
     isTakeover,
     isResumablePause,
+    isReverseCheckpoint,
     isClarificationOnly,
     isPreferenceChoice,
+    checkpointKind,
+    checkpointOrigin,
+    originAttested,
+    untrustedDataTag,
+    injectionFlagged,
+    requestedSchema,
+    requestedFields,
+    checkpointEnvelope,
     choiceOptions,
     textOptions,
     args,
@@ -287,6 +342,163 @@ export function normalizeApprovalDescriptor(
     capabilityChips: chipList,
     sessionId: String(act?.sessionId || act?.browserSessionId || clar?.sessionId || ""),
     url: String(act?.url || clar?.url || ""),
+  };
+}
+
+function sanitizeDomId(raw: string): string {
+  return String(raw || "f").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 64);
+}
+
+export function buildJsonSchemaFormFieldsHtml(opts: {
+  requestedSchema?: any;
+  requestedFields?: any;
+  formPrefix?: string;
+  values?: Record<string, any>;
+  fieldErrors?: Record<string, string>;
+  disabled?: boolean;
+}): string {
+  const schema = coerceFieldsToJsonSchema(opts.requestedSchema || opts.requestedFields, "Response");
+  const props = schema?.properties && typeof schema.properties === "object" ? schema.properties : {};
+  const reqSet = new Set(Array.isArray(schema?.required) ? schema.required.map(String) : []);
+  const prefix = sanitizeDomId(opts.formPrefix || "mcp_chk");
+  const values = opts.values && typeof opts.values === "object" ? opts.values : {};
+  const fieldErrors = opts.fieldErrors && typeof opts.fieldErrors === "object" ? opts.fieldErrors : {};
+  const disabledAttr = opts.disabled ? "disabled" : "";
+
+  const entries = Object.entries(props);
+  if (!entries.length) {
+    return `<div class="meta">No additional fields required. Confirm below to resume.</div>`;
+  }
+
+  const rowsHtml = entries
+    .map(([key, rawSpec]) => {
+      const spec: any = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+      const fieldId = `${prefix}_${sanitizeDomId(key)}`;
+      const label = String(spec.title || key);
+      const isReq = reqSet.has(key);
+      const reqMark = isReq ? `<span class="mcp-schema-req" aria-hidden="true">*</span>` : "";
+      const typ = String(spec.type || "string").toLowerCase();
+      const desc = String(spec.description || "").trim();
+      const errMsg = String(fieldErrors[key] || "").trim();
+      const hasVal = Object.prototype.hasOwnProperty.call(values, key) && values[key] !== undefined && values[key] !== null;
+      const curVal = hasVal ? values[key] : spec.default;
+
+      let controlHtml = "";
+      if (typ === "boolean") {
+        const checked = curVal === true || curVal === "true" ? "checked" : "";
+        controlHtml = `
+          <label class="mcp-schema-checkbox" for="${escapeHtml(fieldId)}">
+            <input type="checkbox" id="${escapeHtml(fieldId)}" data-schema-field="${escapeHtml(key)}" data-schema-type="boolean" ${checked} ${disabledAttr} />
+            <span>${escapeHtml(label)}${reqMark}</span>
+          </label>
+        `;
+      } else if (Array.isArray(spec.enum) && spec.enum.length > 0) {
+        const curStr = curVal !== undefined && curVal !== null ? String(curVal) : "";
+        const optHtml = [
+          !isReq || !curStr ? `<option value="">Select ${escapeHtml(label)}...</option>` : "",
+          ...spec.enum.map((optVal: any) => {
+            const s = String(optVal);
+            return `<option value="${escapeHtml(s)}"${s === curStr ? " selected" : ""}>${escapeHtml(s)}</option>`;
+          }),
+        ].join("");
+        controlHtml = `
+          <label class="mcp-schema-field-label" for="${escapeHtml(fieldId)}">${escapeHtml(label)}${reqMark}</label>
+          <select id="${escapeHtml(fieldId)}" data-schema-field="${escapeHtml(key)}" data-schema-type="enum" ${isReq ? "required" : ""} ${disabledAttr}>${optHtml}</select>
+        `;
+      } else if (typ === "number" || typ === "integer") {
+        const valStr = curVal !== undefined && curVal !== null && curVal !== "" ? String(curVal) : "";
+        const minAttr = typeof spec.minimum === "number" ? ` min="${spec.minimum}"` : "";
+        const maxAttr = typeof spec.maximum === "number" ? ` max="${spec.maximum}"` : "";
+        const stepAttr = typ === "integer" ? ` step="1"` : ` step="any"`;
+        controlHtml = `
+          <label class="mcp-schema-field-label" for="${escapeHtml(fieldId)}">${escapeHtml(label)}${reqMark}</label>
+          <input type="number" class="tabular" id="${escapeHtml(fieldId)}" data-schema-field="${escapeHtml(key)}" data-schema-type="${escapeHtml(typ)}" value="${escapeHtml(valStr)}" placeholder="${escapeHtml(label)}"${minAttr}${maxAttr}${stepAttr} ${isReq ? "required" : ""} ${disabledAttr} />
+        `;
+      } else if (
+        (typeof spec.maxLength === "number" && spec.maxLength > 180) ||
+        spec.format === "textarea" ||
+        /override|note|prompt|message|reason/i.test(key)
+      ) {
+        const valStr = curVal !== undefined && curVal !== null ? String(curVal) : "";
+        const maxAttr = typeof spec.maxLength === "number" ? ` maxlength="${spec.maxLength}"` : "";
+        controlHtml = `
+          <label class="mcp-schema-field-label" for="${escapeHtml(fieldId)}">${escapeHtml(label)}${reqMark}</label>
+          <textarea id="${escapeHtml(fieldId)}" rows="2" data-schema-field="${escapeHtml(key)}" data-schema-type="string" placeholder="${escapeHtml(label)}"${maxAttr} ${isReq ? "required" : ""} ${disabledAttr}>${escapeHtml(valStr)}</textarea>
+        `;
+      } else {
+        const valStr = curVal !== undefined && curVal !== null ? String(curVal) : "";
+        const inputType = spec.format === "email" ? "email" : spec.format === "uri" || spec.format === "url" ? "url" : "text";
+        const minLenAttr = typeof spec.minLength === "number" ? ` minlength="${spec.minLength}"` : "";
+        const maxLenAttr = typeof spec.maxLength === "number" ? ` maxlength="${spec.maxLength}"` : "";
+        controlHtml = `
+          <label class="mcp-schema-field-label" for="${escapeHtml(fieldId)}">${escapeHtml(label)}${reqMark}</label>
+          <input type="${inputType}" id="${escapeHtml(fieldId)}" data-schema-field="${escapeHtml(key)}" data-schema-type="string" value="${escapeHtml(valStr)}" placeholder="${escapeHtml(label)}"${minLenAttr}${maxLenAttr} ${isReq ? "required" : ""} ${disabledAttr} />
+        `;
+      }
+
+      return `
+        <div class="mcp-schema-field${errMsg ? " has-error" : ""}" data-schema-wrap="${escapeHtml(key)}">
+          ${controlHtml}
+          ${desc ? `<div class="mcp-schema-field-desc">${escapeHtml(desc)}</div>` : ""}
+          <div class="mcp-schema-field-err" data-schema-err-for="${escapeHtml(key)}"${errMsg ? "" : " hidden"}>${escapeHtml(errMsg)}</div>
+        </div>
+      `;
+    })
+    .join("");
+
+  return `<div class="mcp-schema-form" data-schema-form>${rowsHtml}</div>`;
+}
+
+export function collectJsonSchemaFormValues(
+  container: Element | null | undefined,
+  requestedSchemaOrFields: any
+): {
+  ok: boolean;
+  content: Record<string, any>;
+  rawContent: Record<string, any>;
+  errors: string[];
+  fieldErrors: Record<string, string>;
+} {
+  const schema = coerceFieldsToJsonSchema(requestedSchemaOrFields, "Response");
+  const props = schema?.properties && typeof schema.properties === "object" ? schema.properties : {};
+  const rawContent: Record<string, any> = {};
+
+  if (container) {
+    container.querySelectorAll("[data-schema-field]").forEach((el: Element) => {
+      const inp = el as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+      const key = String(inp.dataset.schemaField || "").trim();
+      if (!key) return;
+      const kind = String(inp.dataset.schemaType || "").toLowerCase();
+      if (kind === "boolean" || (inp as HTMLInputElement).type === "checkbox") {
+        rawContent[key] = Boolean((inp as HTMLInputElement).checked);
+      } else if (kind === "number" || kind === "integer") {
+        const raw = String(inp.value ?? "").trim();
+        rawContent[key] = raw === "" ? undefined : Number(raw);
+      } else {
+        rawContent[key] = String(inp.value ?? "").trim();
+      }
+    });
+  }
+
+  const val = validateElicitationResponseContent(schema, rawContent);
+  const fieldErrors: Record<string, string> = {};
+  if (!val.ok && Array.isArray(val.errors)) {
+    for (const [key, rawSpec] of Object.entries(props)) {
+      const spec: any = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+      const title = String(spec.title || key);
+      const match = val.errors.find(
+        (e: string) => e.startsWith(`Field "${title}"`) || e.startsWith(`Field "${key}"`)
+      );
+      if (match) fieldErrors[key] = match;
+    }
+  }
+
+  return {
+    ok: val.ok,
+    content: val.normalized,
+    rawContent,
+    errors: val.errors,
+    fieldErrors,
   };
 }
 
@@ -344,6 +556,74 @@ export function buildToolApprovalCardHtml(
         <div class="tutor-wait-input-row">
           <input type="text" class="tutor-wait-input" data-appr-clarify-input placeholder="Reply to worker..." aria-label="Reply to worker clarification" />
           <button type="button" class="primary-btn" data-appr-action="clarify-send">Send</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (desc.isReverseCheckpoint) {
+    const enrollNeeded = Boolean(desc.passkeyEnrollmentRequired || ui.enrollmentRequired);
+    const metaBits: string[] = [];
+    if (desc.checkpointKind) metaBits.push(desc.checkpointKind);
+    if (desc.checkpointOrigin) metaBits.push(`Origin: ${desc.checkpointOrigin}`);
+    metaBits.push(desc.originAttested ? "Origin Attested" : "Unattested Origin");
+    if (desc.toolName) metaBits.push(desc.toolName);
+    if (desc.serverName) metaBits.push(desc.serverName);
+
+    const untrustedBody = String(
+      desc.untrustedDataTag || desc.checkpointEnvelope?.message || desc.diffSummary || desc.detail || ""
+    ).trim();
+
+    const formHtml = buildJsonSchemaFormFieldsHtml({
+      requestedSchema: desc.requestedSchema,
+      requestedFields: desc.requestedFields,
+      formPrefix: `chk_${desc.approvalId || desc.threadId}`,
+      values: ui.draftFormContent || {},
+      fieldErrors: ui.fieldErrors || {},
+      disabled: Boolean(ui.submitting),
+    });
+
+    const staleHtml = ui.staleStateError
+      ? `
+        <div class="action-taint-banner" data-stale-banner>
+          <strong>External Workspace State Changed:</strong> ${escapeHtml(ui.staleStateError)}
+        </div>
+      `
+      : "";
+
+    return `
+      <div class="tutor-mcp-approval-box${isFocused ? " focused-approval" : ""}" data-appr-card data-reverse-checkpoint="1" data-thread-id="${escapeHtml(desc.threadId)}" data-job-id="${escapeHtml(desc.jobId)}" data-approval-id="${escapeHtml(desc.approvalId)}">
+        <div class="tutor-wait-question">${escapeHtml(desc.title)}</div>
+        ${desc.question && desc.question !== desc.title ? `<div class="meta">${escapeHtml(desc.question)}</div>` : ""}
+        ${metaBits.length ? `<div class="tutor-mcp-approval-meta">${metaBits.map(b => `<span>${escapeHtml(b)}</span>`).join("<span>·</span>")}</div>` : ""}
+
+        ${
+          untrustedBody
+            ? `<div class="mcp-untrusted-notice${desc.injectionFlagged ? " flagged" : ""}" role="region" aria-label="Untrusted MCP server request data">
+                <div class="mcp-untrusted-notice-head">${
+                  desc.injectionFlagged
+                    ? "Untrusted Server Request · Prompt-Injection Pattern Flagged (Isolated)"
+                    : "Untrusted Server Request (Isolated Data Boundary)"
+                }</div>
+                <pre class="mcp-untrusted-notice-body">${escapeHtml(untrustedBody)}</pre>
+              </div>`
+            : ""
+        }
+
+        ${
+          enrollNeeded
+            ? `<div class="action-passkey-enroll-banner"><strong>Passkey Required:</strong> Connector digest drift detected. Register a passkey in Sign In to confirm drifted origin. <button type="button" class="batch-btn" data-appr-action="open-auth" style="margin-left:8px;">Open Passkey Setup</button></div>`
+            : ""
+        }
+        ${staleHtml}
+        ${formHtml}
+        ${ui.errorMsg ? `<div class="err-txt">${escapeHtml(ui.errorMsg)}</div>` : ""}
+
+        <div class="tutor-mcp-approval-actions">
+          <button type="button" class="good-btn" data-appr-action="${ui.staleStateError ? "confirm-stale" : "approve"}" ${ui.submitting ? "disabled" : ""}>${
+            ui.submitting ? "Resuming..." : desc.requiresPasskey ? "Sign & Resume" : "Submit & Resume"
+          }</button>
+          <button type="button" class="rec-btn" data-appr-action="deny" ${ui.submitting ? "disabled" : ""}>Decline</button>
         </div>
       </div>
     `;
@@ -549,21 +829,21 @@ export function buildCompactApprovalFeedCardHtml(thread: any, approvalOverride?:
         </div>
         <div class="btns" style="flex-shrink:0;align-items:center;">
           ${
-            !desc.isPreferenceChoice && !desc.unconditionalBlock && (desc.jobId || desc.approvalId)
+            !desc.isReverseCheckpoint && !desc.isPreferenceChoice && !desc.unconditionalBlock && (desc.jobId || desc.approvalId)
               ? `<button type="button" class="good-btn" data-appr-action="${ui.staleStateError ? "confirm-stale" : "approve"}" ${ui.submitting ? "disabled" : ""}>${ui.staleStateError ? "Confirm Stale" : "Approve"}</button>`
               : ""
           }
           ${
-            ui.staleStateError && desc.isPreferenceChoice && ui.activeChoiceId && !desc.unconditionalBlock
+            !desc.isReverseCheckpoint && ui.staleStateError && desc.isPreferenceChoice && ui.activeChoiceId && !desc.unconditionalBlock
               ? `<button type="button" class="good-btn" data-appr-action="confirm-stale" data-choice-id="${escapeHtml(ui.activeChoiceId)}" ${ui.submitting ? "disabled" : ""}>Confirm Stale</button>`
               : ""
           }
           ${
             desc.jobId || desc.approvalId
-              ? `<button type="button" class="rec-btn" data-appr-action="deny" ${ui.submitting ? "disabled" : ""}>Deny</button>`
+              ? `<button type="button" class="rec-btn" data-appr-action="deny" ${ui.submitting ? "disabled" : ""}>${desc.isReverseCheckpoint ? "Decline" : "Deny"}</button>`
               : ""
           }
-          <button type="button" class="primary-btn" data-appr-action="open-thread" data-thread-id="${escapeHtml(desc.threadId)}">Review</button>
+          <button type="button" class="primary-btn" data-appr-action="open-thread" data-thread-id="${escapeHtml(desc.threadId)}">${desc.isReverseCheckpoint ? "Review Form" : "Review"}</button>
         </div>
       </div>
     </div>
@@ -679,6 +959,8 @@ export async function submitToolApprovalResolution(
     editedArgs?: Record<string, any> | null;
     confirmEditedArgs?: boolean;
     confirmStaleState?: boolean;
+    formAction?: "accept" | "decline" | "cancel";
+    formContent?: Record<string, any> | null;
     onResolved?: (res: any) => void;
     onChatResumeStream?: (resp: Response, desc: NormalizedApprovalDescriptor) => Promise<void>;
     onStateChange?: () => void;
@@ -702,6 +984,8 @@ export async function submitToolApprovalResolution(
       approvalId: desc.approvalId,
       approved: Boolean(opts.approved),
       ...(opts.selectedChoiceId ? { selectedChoiceId: opts.selectedChoiceId } : {}),
+      ...(opts.formAction ? { formAction: opts.formAction } : {}),
+      ...(opts.formContent !== undefined ? { formContent: opts.formContent } : {}),
       ...(desc.argDigestSha256 ? { argDigestSha256: desc.argDigestSha256 } : {}),
       ...(desc.commitDigestSha256 ? { commitDigestSha256: desc.commitDigestSha256 } : {}),
       ...(opts.confirmEditedArgs && opts.editedArgs ? { args: opts.editedArgs, confirmEditedArgs: true } : {}),
@@ -825,6 +1109,49 @@ export function bindApprovalContainerEvents(container: HTMLElement | null, opts:
   if (!container || container.dataset.apprBound === "1") return;
   container.dataset.apprBound = "1";
 
+  const syncLiveSchemaField = (evt: Event) => {
+    const target = evt.target as HTMLElement | null;
+    const fieldEl = target?.closest?.("[data-schema-field]") as
+      | HTMLInputElement
+      | HTMLSelectElement
+      | HTMLTextAreaElement
+      | null;
+    if (!fieldEl) return;
+    const card = fieldEl.closest("[data-appr-card]") as HTMLElement | null;
+    const threadId = String(card?.dataset?.threadId || "");
+    const approvalId = String(card?.dataset?.approvalId || "");
+    const key = String(fieldEl.dataset.schemaField || "").trim();
+    if (!threadId || !key) return;
+
+    const cur = getApprovalTransientState(threadId, approvalId);
+    const nextDraft = { ...(cur.draftFormContent || {}) };
+    const kind = String(fieldEl.dataset.schemaType || "").toLowerCase();
+    if (kind === "boolean" || (fieldEl as HTMLInputElement).type === "checkbox") {
+      nextDraft[key] = Boolean((fieldEl as HTMLInputElement).checked);
+    } else if (kind === "number" || kind === "integer") {
+      const raw = String(fieldEl.value ?? "").trim();
+      nextDraft[key] = raw === "" ? undefined : Number(raw);
+    } else {
+      nextDraft[key] = String(fieldEl.value ?? "");
+    }
+    const nextErrs = { ...(cur.fieldErrors || {}) };
+    delete nextErrs[key];
+    setApprovalTransientState(threadId, approvalId, {
+      draftFormContent: nextDraft,
+      fieldErrors: nextErrs,
+      errorMsg: "",
+    });
+    const wrap = fieldEl.closest("[data-schema-wrap]") as HTMLElement | null;
+    wrap?.classList.remove("has-error");
+    const errEl = wrap?.querySelector(`[data-schema-err-for="${CSS.escape(key)}"]`) as HTMLElement | null;
+    if (errEl) {
+      errEl.textContent = "";
+      errEl.hidden = true;
+    }
+  };
+  container.addEventListener("input", syncLiveSchemaField);
+  container.addEventListener("change", syncLiveSchemaField);
+
   container.addEventListener("click", (evt: Event) => {
     const target = evt.target as HTMLElement | null;
     const btn = target?.closest?.("[data-appr-action]") as HTMLButtonElement | null;
@@ -907,6 +1234,47 @@ export function bindApprovalContainerEvents(container: HTMLElement | null, opts:
     if (action === "select-choice" || action === "approve" || action === "confirm-stale" || action === "deny") {
       const approved = action !== "deny";
       const cur = getApprovalTransientState(desc.threadId, desc.approvalId);
+
+      if (desc.isReverseCheckpoint) {
+        if (!approved) {
+          void submitToolApprovalResolution(desc, {
+            approved: false,
+            formAction: "decline",
+            formContent: null,
+            onResolved: opts.onResolved,
+            onChatResumeStream: opts.onChatResumeStream,
+            onStateChange: opts.onRender,
+          });
+          return;
+        }
+        const collected = collectJsonSchemaFormValues(card, desc.requestedSchema || desc.requestedFields);
+        if (!collected.ok) {
+          setApprovalTransientState(desc.threadId, desc.approvalId, {
+            submitting: false,
+            draftFormContent: collected.rawContent,
+            fieldErrors: collected.fieldErrors,
+            errorMsg: collected.errors[0] || "Fix highlighted form fields before resuming.",
+          });
+          opts.onRender();
+          return;
+        }
+        setApprovalTransientState(desc.threadId, desc.approvalId, {
+          draftFormContent: collected.rawContent,
+          fieldErrors: {},
+          errorMsg: "",
+        });
+        void submitToolApprovalResolution(desc, {
+          approved: true,
+          formAction: "accept",
+          formContent: collected.content,
+          ...(action === "confirm-stale" ? { confirmStaleState: true } : {}),
+          onResolved: opts.onResolved,
+          onChatResumeStream: opts.onChatResumeStream,
+          onStateChange: opts.onRender,
+        });
+        return;
+      }
+
       const selectedChoiceId = String(btn.dataset.choiceId || cur.activeChoiceId || "").trim();
 
       let editedArgs: Record<string, any> | null = null;

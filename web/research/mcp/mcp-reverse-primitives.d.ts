@@ -133,4 +133,125 @@ export declare function summarizeReversePrimitivesOverview({ connectors, subscri
     subscriptions: ReverseResourceSubscription[];
     samplingHistory: SamplingHistoryRecord[];
 };
+export type ServerInitiatedRequestKind = 'elicitation/create' | 'sampling/createMessage' | 'input_required';
+export interface ServerInitiatedCheckpointEnvelope {
+    envelopeId: string;
+    kind: ServerInitiatedRequestKind;
+    connectorId: string;
+    connectorName: string;
+    toolName: string;
+    rawToolName: string;
+    callId: string;
+    taskId: string;
+    elicitationId: string;
+    rpcId: string | number | null;
+    origin: string;
+    targetAudience: string;
+    originAttested: boolean;
+    driftDetected: boolean;
+    callbackUrl: string;
+    title: string;
+    message: string;
+    untrustedDataTag: string;
+    injectionFlagged: boolean;
+    injectionReasons: string[];
+    requestedSchema: Record<string, any>;
+    requestedFields: TwoWayElicitationField[];
+    samplingRequest: NormalizedSamplingRequest | null;
+    isolatedSamplingPrompt: {
+        systemInstruction: string;
+        contents: Array<{
+            role: 'user' | 'model';
+            parts: Array<{
+                text: string;
+            }>;
+        }>;
+    } | null;
+    createdAt: string;
+}
+export declare function coerceFieldsToJsonSchema(schemaOrFields: any, fallbackTitle?: string): Record<string, any>;
+export declare function normalizeServerInitiatedCheckpointEnvelope({ kind, payload, connector, toolName, rawToolName, callId, taskId, elicitationId, rpcId, rawRes, allowLocalhost, nowIso, }: {
+    kind: ServerInitiatedRequestKind;
+    payload?: any;
+    connector?: any;
+    toolName?: string;
+    rawToolName?: string;
+    callId?: string;
+    taskId?: string;
+    elicitationId?: string;
+    rpcId?: string | number | null;
+    rawRes?: any;
+    allowLocalhost?: boolean;
+    nowIso?: string;
+}): ServerInitiatedCheckpointEnvelope;
+export declare function detectServerInitiatedCheckpointFromToolResult(rawRes: any, connector?: any, { toolName, rawToolName, callId, allowLocalhost, }?: {
+    toolName?: string;
+    rawToolName?: string;
+    callId?: string;
+    allowLocalhost?: boolean;
+}): {
+    kind: ServerInitiatedRequestKind;
+    envelope: ServerInitiatedCheckpointEnvelope;
+} | null;
+export declare function buildUnifiedBlockingCheckpointApproval({ callId, envelope, toolName, rawToolName, args, connector, runtime, jobId, runId, }: {
+    callId?: string;
+    envelope: ServerInitiatedCheckpointEnvelope;
+    toolName?: string;
+    rawToolName?: string;
+    args?: Record<string, any>;
+    connector?: any;
+    runtime?: string;
+    jobId?: string;
+    runId?: string;
+}): {
+    kind: string;
+    checkpointKind: ServerInitiatedRequestKind;
+    question: string;
+    detail: string;
+    options: string[];
+    requiresInput: boolean;
+    pendingToolAction: {
+        approvalId: string;
+        callId: string;
+        kind: string;
+        checkpointKind: ServerInitiatedRequestKind;
+        category: string;
+        runtime: string;
+        jobId?: string;
+        runId?: string;
+        serverId: string;
+        serverName: string;
+        toolName: string;
+        rawToolName: string;
+        args: Record<string, any>;
+        title: string;
+        question: string;
+        summary: string;
+        detail: string;
+        origin: string;
+        targetAudience: string;
+        originAttested: boolean;
+        driftDetected: boolean;
+        untrustedDataTag: string;
+        injectionFlagged: boolean;
+        injectionReasons: string[];
+        tainted: boolean;
+        taintReasons: string[];
+        requiresPasskey: boolean;
+        requiresInput: boolean;
+        requestedSchema: Record<string, any>;
+        requestedFields: TwoWayElicitationField[];
+        checkpointEnvelope: ServerInitiatedCheckpointEnvelope;
+    };
+};
+export declare function resolveServerInitiatedCheckpointSubmission(envelope: ServerInitiatedCheckpointEnvelope | any, submission?: {
+    action?: string;
+    content?: any;
+}): {
+    ok: boolean;
+    action: 'accept' | 'decline' | 'cancel';
+    content: Record<string, any> | null;
+    errors: string[];
+    untrustedBoundaryAck: boolean;
+};
 //# sourceMappingURL=mcp-reverse-primitives.d.ts.map

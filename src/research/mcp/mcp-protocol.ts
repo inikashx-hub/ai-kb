@@ -250,6 +250,14 @@ export function normalizeMcpTaskRecord(raw: any = {}) {
   const status = VALID_TASK_STATUSES.has(rawStatus) ? rawStatus : "working";
   const pollInterval = Math.max(25, Math.min(30_000, Number(src.pollInterval) || 150));
   const nowIso = new Date().toISOString();
+  const requestedSchema =
+    src.requestedSchema && typeof src.requestedSchema === "object" && !Array.isArray(src.requestedSchema)
+      ? src.requestedSchema
+      : src.elicitation?.requestedSchema &&
+          typeof src.elicitation.requestedSchema === "object" &&
+          !Array.isArray(src.elicitation.requestedSchema)
+        ? src.elicitation.requestedSchema
+        : undefined;
   return {
     taskId,
     connectorId: String(src.connectorId || "").trim().slice(0, 48),
@@ -258,6 +266,10 @@ export function normalizeMcpTaskRecord(raw: any = {}) {
     status,
     statusMessage: String(src.statusMessage || src.message || "").slice(0, 240),
     pollInterval,
+    ...(requestedSchema ? { requestedSchema } : {}),
+    ...(Array.isArray(src.requestedFields) ? { requestedFields: src.requestedFields } : {}),
+    ...(src.elicitation && typeof src.elicitation === "object" ? { elicitation: src.elicitation } : {}),
+    ...(src.samplingRequest && typeof src.samplingRequest === "object" ? { samplingRequest: src.samplingRequest } : {}),
     createdAt: String(src.createdAt || nowIso),
     updatedAt: String(src.updatedAt || nowIso),
   };
@@ -327,6 +339,25 @@ export async function executeWithAsyncTaskPolling({
   });
   onTaskUpdate?.(record);
 
+  if (record.status === "input_required") {
+    const schema = record.requestedSchema || initialResult?.requestedSchema;
+    const msg = record.statusMessage || initialResult?.message || `Async task "${record.taskId}" requires user input.`;
+    return {
+      result: {
+        ...(initialResult && typeof initialResult === "object" ? initialResult : {}),
+        content: Array.isArray(initialResult?.content) && initialResult.content.length
+          ? initialResult.content
+          : [{ type: "text", text: msg }],
+        task: { ...rawTask, ...record },
+        inputRequired: true,
+        ...(schema ? { requestedSchema: schema } : {}),
+        message: msg,
+      },
+      task: record,
+      taskRecord: record,
+      inputRequired: true,
+    };
+  }
   if (record.status === "completed") {
     return {
       result: rawTask.result || initialResult.result || { content: [{ type: "text", text: "Async task completed." }] },
@@ -407,6 +438,27 @@ export async function executeWithAsyncTaskPolling({
     });
     onTaskUpdate?.(record);
 
+    if (record.status === "input_required") {
+      const taskRecord = { ...record, pollCount: poll };
+      const schema = record.requestedSchema || polled?.requestedSchema;
+      const msg = record.statusMessage || polled?.message || `Async task "${record.taskId}" requires user input.`;
+      return {
+        result: {
+          ...(polled && typeof polled === "object" ? polled : {}),
+          content: Array.isArray(polled?.content) && polled.content.length
+            ? polled.content
+            : [{ type: "text", text: msg }],
+          task: { ...nextRaw, ...taskRecord },
+          inputRequired: true,
+          ...(schema ? { requestedSchema: schema } : {}),
+          message: msg,
+        },
+        task: taskRecord,
+        taskRecord,
+        inputRequired: true,
+      };
+    }
+
     if (TERMINAL_TASK_STATUSES.has(record.status)) {
       if (record.status === "completed") {
         const taskRecord = { ...record, pollCount: poll };
@@ -435,3 +487,6 @@ export async function executeWithAsyncTaskPolling({
   onTaskUpdate?.(record);
   throw new Error(`Async MCP task "${record.taskId}" timed out after ${maxAttempts} polls.`);
 }
+
+export * from './mcp-apps-ui.js';
+

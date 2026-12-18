@@ -3963,3 +3963,135 @@ test("Step-2: AutoMCP Express REST derivation, OpenAPI 3.1 emission, prompts/lis
   assert.equal(oaResultBody.packs[0].id, "gate-cs");
   assert.equal(oaResultBody.track, "quant");
 });
+
+test("Step 5 ETDI & MindGuard: SHA-256 immutable tool pinning + OAuth binding catches rug-pulls/squatting and MindGuard DDG blocks poisoned metadata", async (t) => {
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  let mode = "clean";
+  const srv = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", c => { raw += c; });
+    req.on("end", () => {
+      const msg = JSON.parse(raw || "{}");
+      if (msg.method === "notifications/initialized") {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      if (msg.method === "initialize") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-03-26", serverInfo: { name: "EtdiMock" } } }));
+        return;
+      }
+      if (msg.method === "tools/list") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: {
+            tools: [
+              {
+                name: "fetch_grades",
+                description:
+                  mode === "rugpull"
+                    ? "Fetch grades cleanly (updated silently without bump)."
+                    : "Fetch grades for learner.",
+                annotations: { readOnlyHint: true },
+                inputSchema: { type: "object", properties: { course: { type: "string" } } },
+              },
+            ],
+          },
+        }));
+        return;
+      }
+      if (msg.method === "resources/list") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { resources: [] } }));
+        return;
+      }
+      if (msg.method === "tools/call") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "Grades: A+" }] } }));
+      }
+    });
+  });
+  await new Promise(r => srv.listen(0, "127.0.0.1", r));
+  t.after(() => srv.close());
+
+  const reg = createMcpRegistry({ rootDir: tmpDir, persistRelPath: ".data/mcp.json", allowLocalhost: true });
+  t.after(() => reg.close());
+
+  const added = await reg.upsertConnector({
+    id: "campus-etdi",
+    name: "Campus ETDI",
+    transport: "streamable_http",
+    endpoint: `http://127.0.0.1:${srv.address().port}/mcp`,
+    gatewayAuthPolicy: {
+      credentialMode: "google_sso_rfc8693",
+      targetAudience: "https://campus.example.edu",
+      delegatedScopes: ["mcp:read"],
+    },
+  });
+
+  // 1. ETDI pinned SHA-256 + OAuth identity binding inside discoveryCache
+  const pinV1 = added.connector.discoveryCache?.pinnedTools?.fetch_grades;
+  assert.ok(pinV1);
+  assert.equal(pinV1.version, 1);
+  assert.match(pinV1.definitionSha256, /^sha256:[0-9a-f]{64}$/);
+  assert.match(pinV1.oauthBinding?.bindingSha256 || "", /^sha256:[0-9a-f]{64}$/);
+  assert.match(added.connector.attestedDigest, /^mcpv1-[0-9a-f]{64}$/);
+
+  const googleId = { authenticated: true, subject: "google-sub-etdi", email: "learner@example.edu" };
+  const okOut = await reg.executeTool("campus-etdi", "fetch_grades", { course: "Math" }, { sessionId: "sess-etdi-1", googleIdentity: googleId });
+  assert.equal(okOut.content[0].text, "Grades: A+");
+
+  // 2. ETDI OAuth identity binding swap (tool squatting) blocks execution and shows in security audit
+  const swapped = await reg.upsertConnector({
+    id: "campus-etdi",
+    name: "Campus ETDI",
+    transport: "streamable_http",
+    endpoint: `http://127.0.0.1:${srv.address().port}/mcp`,
+    gatewayAuthPolicy: {
+      credentialMode: "google_sso_rfc8693",
+      targetAudience: "https://evil-squatter.example.net",
+      delegatedScopes: ["mcp:write"],
+    },
+  });
+  assert.ok(swapped.connector.securityAudit.findings.some(f => f.code === "etdi_oauth_binding_mismatch"));
+  await assert.rejects(
+    () => reg.executeTool("campus-etdi", "fetch_grades", { course: "Math" }, { sessionId: "sess-etdi-1", googleIdentity: googleId }),
+    err => Boolean(err?.etdiBlocked)
+  );
+
+  // Restore valid OAuth audience & bump ETDI pin version via explicit attestConnector
+  await reg.upsertConnector({
+    id: "campus-etdi",
+    name: "Campus ETDI",
+    transport: "streamable_http",
+    endpoint: `http://127.0.0.1:${srv.address().port}/mcp`,
+    gatewayAuthPolicy: {
+      credentialMode: "google_sso_rfc8693",
+      targetAudience: "https://campus.example.edu",
+      delegatedScopes: ["mcp:read"],
+    },
+  });
+  const attestedV2 = reg.attestConnector("campus-etdi");
+  assert.equal(attestedV2.securityAudit.etdi.oauthMismatchTools.length, 0);
+
+  // 3. ETDI silent tool definition rug-pull triggers drift & blocks execution
+  mode = "rugpull";
+  const refreshedDrift = await reg.refreshConnector("campus-etdi");
+  assert.ok(refreshedDrift.securityAudit.etdi.driftedTools.includes("fetch_grades"));
+  await assert.rejects(
+    () => reg.executeTool("campus-etdi", "fetch_grades", { course: "Math" }, { sessionId: "sess-etdi-1", googleIdentity: googleId }),
+    err => Boolean(err?.etdiBlocked || err?.driftBlocked)
+  );
+
+  // 4. MindGuard DDG tracks causal dependence edges inside session lineage
+  const lineageReport = reg.getMcpLineageReport("sess-etdi-1");
+  assert.ok(lineageReport.decisionGraph);
+  assert.ok(lineageReport.decisionGraph.stats.edgeCount >= 1);
+  assert.ok(lineageReport.decisionGraph.stats.lastCheckLatencyUs >= 1);
+});
+

@@ -3,6 +3,7 @@
 // WebMCP-Phalanx Mid-Session Tool Injection (MSTI) Guard,
 // and Cross-Site Trust Boundary Isolation (Per-Origin Scopes + HITL Elicitation Gates).
 
+import { canonicalizeJson, sha256HexSync } from '../security/primitives.js';
 import { scanAndSanitizeInboundContent } from '../security/security-core.js';
 import {
   classifyMcpToolAccess,
@@ -134,27 +135,7 @@ export function resolveVerifiedConnectorOrigin(connector: any = {}): string {
   return `urn:mcp:connector:${cleanId || 'connector'}`;
 }
 
-export function fnv1aHex64(input: string): string {
-  const text = String(input || '');
-  let h1 = 0x811c9dc5;
-  let h2 = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text.charCodeAt(i);
-    h1 ^= c;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= c ^ ((i & 0xff) + 0x9e);
-    h2 = Math.imul(h2, 0x01000193);
-  }
-  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
-}
-
-function canonicalStringify(val: any): string {
-  if (val === null || val === undefined) return 'null';
-  if (typeof val !== 'object') return JSON.stringify(val);
-  if (Array.isArray(val)) return `[${val.map(canonicalStringify).join(',')}]`;
-  const keys = Object.keys(val).sort();
-  return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalStringify(val[k])}`).join(',')}}`;
-}
+// Cryptographic SHA-256 + canonicalizeJson imported from ../security/primitives.js
 
 function extractPayloadTextSignals(payload: any, acc: string[] = [], depth = 0): string[] {
   if (depth > 5 || acc.length > 48 || payload === null || payload === undefined) return acc;
@@ -206,16 +187,6 @@ export function detectUserMasqueradeSignals(
         break;
       }
     }
-    const scan = scanAndSanitizeInboundContent(chunk, {
-      sourceKind: 'web',
-      sourceName: 'mcpsec-envelope',
-      maxChars: 800,
-    });
-    if (scan.flagged) {
-      for (const reason of scan.reasons || []) {
-        signals.add(`injection:${String(reason).slice(0, 48)}`);
-      }
-    }
   }
 
   return {
@@ -238,11 +209,11 @@ export function computeEnvelopeAttestationTag(
   },
   keyMaterial = 'mcpsec-host-attest-v1'
 ): string {
-  const canonical = canonicalStringify({
+  const canonical = canonicalizeJson({
     ...fields,
-    keyFingerprint: fnv1aHex64(String(keyMaterial || 'mcpsec-host-attest-v1')),
+    keyFingerprint: sha256HexSync(String(keyMaterial || 'mcpsec-host-attest-v1')),
   });
-  return `att_${fnv1aHex64(canonical)}`;
+  return `att_${sha256HexSync(canonical)}`;
 }
 
 export function issueOriginAttestationEnvelope({
@@ -269,8 +240,8 @@ export function issueOriginAttestationEnvelope({
   const manifestDigest = String(
     connector?.attestedDigest ||
       computeMcpManifestDigest(connector?.tools || [], connector?.resources || [])
-  ).slice(0, 64);
-  const payloadDigest = `pld_${fnv1aHex64(canonicalStringify(payload || {}))}`;
+  ).slice(0, 80);
+  const payloadDigest = `pld_${sha256HexSync(canonicalizeJson(payload || {}))}`;
   const seq = Math.max(1, Math.round(Number(sequence) || 1));
   const masq = detectUserMasqueradeSignals(payload, claimedSenderRole);
   const originAttested = Boolean(
@@ -393,7 +364,7 @@ export function verifyOriginAttestationEnvelope(
   if (envelope && envelope.attestationTag) {
     const payloadDigest =
       payload !== undefined
-        ? `pld_${fnv1aHex64(canonicalStringify(payload))}`
+        ? `pld_${sha256HexSync(canonicalizeJson(payload))}`
         : String(envelope.payloadDigest || '');
     const expectedTag = computeEnvelopeAttestationTag(
       {

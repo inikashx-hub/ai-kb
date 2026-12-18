@@ -196,6 +196,9 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         state?: undefined;
         message?: undefined;
         line?: undefined;
+        surfaceId?: undefined;
+        actionName?: undefined;
+        args?: undefined;
     };
 } | {
     error?: undefined;
@@ -209,6 +212,9 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         state?: undefined;
         message?: undefined;
         line?: undefined;
+        surfaceId?: undefined;
+        actionName?: undefined;
+        args?: undefined;
     };
 } | {
     error?: undefined;
@@ -222,6 +228,9 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         state?: undefined;
         message?: undefined;
         line?: undefined;
+        surfaceId?: undefined;
+        actionName?: undefined;
+        args?: undefined;
     };
 } | {
     error?: undefined;
@@ -235,6 +244,9 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         state?: undefined;
         message?: undefined;
         line?: undefined;
+        surfaceId?: undefined;
+        actionName?: undefined;
+        args?: undefined;
     };
 } | {
     error?: undefined;
@@ -248,6 +260,9 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         state: any;
         message?: undefined;
         line?: undefined;
+        surfaceId?: undefined;
+        actionName?: undefined;
+        args?: undefined;
     };
 } | {
     error?: undefined;
@@ -261,6 +276,25 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         state?: undefined;
         message: string;
         line: number;
+        surfaceId?: undefined;
+        actionName?: undefined;
+        args?: undefined;
+    };
+} | {
+    error?: undefined;
+    ok: boolean;
+    action: string;
+    payload: {
+        height?: undefined;
+        tag?: undefined;
+        note?: undefined;
+        question?: undefined;
+        state?: undefined;
+        message?: undefined;
+        line?: undefined;
+        surfaceId: string;
+        actionName: string;
+        args: any;
     };
 };
 //# sourceMappingURL=context-artifacts.d.ts.map

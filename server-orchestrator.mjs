@@ -924,6 +924,7 @@ export function createOrchestrationService({
       const currentExternalStateEpoch = computeWorkspaceEpoch(wsId, pausedState?.ifcState || null);
       const isReadOnlyAction = Boolean(
         pendingAct?.kind === 'browser_http_fallback' ||
+        (pendingAct?.kind === 'mcp_reverse_checkpoint' && pendingAct?.checkpointKind !== 'sampling/createMessage') ||
         (Array.isArray(pendingAct?.effectClasses) &&
           pendingAct.effectClasses.length > 0 &&
           pendingAct.effectClasses.every(ec => ec === 'read_only'))
@@ -1160,6 +1161,9 @@ export function createOrchestrationService({
             sandboxResult: body.sandboxResult,
             choiceApplied: Boolean(authGate.choiceApplied),
             selectedChoice: authGate.selectedChoice || null,
+            reverseCheckpointResolved: Boolean(authGate.isReverseCheckpoint || pendingAct?.kind === 'mcp_reverse_checkpoint'),
+            formAction: authGate.formAction || (approved ? 'accept' : 'decline'),
+            formContent: authGate.formContent ?? (body.formContent && typeof body.formContent === 'object' ? body.formContent : null),
             previewReceipt: authGate.committedPreviewReceipt || pendingAct?.previewReceipt || null,
             commitDigestSha256: authGate.committedDigestSha256 || String(body.commitDigestSha256 || pendingAct?.previewReceipt?.commitDigestSha256 || ''),
             confirmEditedArgs: Boolean(body.confirmEditedArgs === true),

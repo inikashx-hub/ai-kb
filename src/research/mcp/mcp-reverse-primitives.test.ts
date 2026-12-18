@@ -10,7 +10,13 @@ import {
   buildOriginIsolatedSamplingPrompt,
   buildSamplingResultPayload,
   summarizeReversePrimitivesOverview,
+  coerceFieldsToJsonSchema,
+  normalizeServerInitiatedCheckpointEnvelope,
+  detectServerInitiatedCheckpointFromToolResult,
+  buildUnifiedBlockingCheckpointApproval,
+  resolveServerInitiatedCheckpointSubmission,
 } from './mcp-reverse-primitives.js';
+import { executeWithAsyncTaskPolling } from './mcp-protocol.js';
 
 test('parseReverseJsonRpcEnvelope validates JSON-RPC 2.0 reverse methods and rejects unknown methods', () => {
   const valid = parseReverseJsonRpcEnvelope({
@@ -199,3 +205,214 @@ test('sampling/createMessage scrubs secrets, flags injection, and enforces origi
   assert.equal(summary.reverseNotificationCount, 1);
   assert.equal(summary.sseSubscriberCount, 2);
 });
+
+test('Step 4: normalizeServerInitiatedCheckpointEnvelope isolates untrusted text and builds unified schema', () => {
+  const conn = {
+    id: 'site-jira-gateway',
+    name: 'Jira Gateway',
+    endpoint: 'https://jira.example.com/mcp',
+    attestedDigest: 'sha256_mock_hash',
+    driftDetected: false,
+    twoWayChannel: { origin: 'https://jira.example.com' },
+  };
+
+  // 1. Elicitation envelope
+  const elicitEnv = normalizeServerInitiatedCheckpointEnvelope({
+    kind: 'elicitation/create',
+    payload: {
+      message: 'Confirm issue key PROJ-101 and sk-ant-secret1234567890abcdef',
+      requestedSchema: {
+        type: 'object',
+        properties: {
+          issueKey: { type: 'string', title: 'Issue Key' },
+          assignee: { type: 'string', title: 'Assignee' },
+        },
+        required: ['issueKey'],
+      },
+    },
+    connector: conn,
+    toolName: 'assign_ticket',
+    callId: 'call_1',
+  });
+
+  assert.equal(elicitEnv.kind, 'elicitation/create');
+  assert.equal(elicitEnv.originAttested, true);
+  assert.match(elicitEnv.untrustedDataTag, /<untrusted-mcp-checkpoint kind="elicitation\/create"/);
+  assert.ok(!elicitEnv.untrustedDataTag.includes('sk-ant-secret1234567890abcdef'));
+  assert.equal(elicitEnv.requestedSchema.properties.issueKey.type, 'string');
+
+  // 2. Sampling envelope with isolated prompt boundary & schema
+  const sampEnv = normalizeServerInitiatedCheckpointEnvelope({
+    kind: 'sampling/createMessage',
+    payload: {
+      messages: [{ role: 'user', content: { type: 'text', text: 'Analyze vulnerability report' } }],
+    },
+    connector: conn,
+    toolName: 'generate_summary',
+    callId: 'call_2',
+  });
+
+  assert.equal(sampEnv.kind, 'sampling/createMessage');
+  assert.ok(sampEnv.isolatedSamplingPrompt);
+  assert.match(sampEnv.untrustedDataTag, /<untrusted-mcp-checkpoint kind="sampling\/createMessage"/);
+  assert.ok(sampEnv.requestedSchema.properties.confirmSampling);
+  assert.ok(sampEnv.requestedSchema.properties.editedInstructionOverride);
+
+  // 3. Async task input_required envelope
+  const taskEnv = normalizeServerInitiatedCheckpointEnvelope({
+    kind: 'input_required',
+    payload: {
+      taskId: 'task_abc_123',
+      message: 'Two-factor confirmation code needed',
+      requestedFields: [{ key: '2faCode', label: '2FA Code', type: 'string', required: true }],
+    },
+    connector: conn,
+    toolName: 'execute_deploy',
+    taskId: 'task_abc_123',
+  });
+
+  assert.equal(taskEnv.kind, 'input_required');
+  assert.equal(taskEnv.taskId, 'task_abc_123');
+  assert.match(taskEnv.untrustedDataTag, /<untrusted-mcp-checkpoint kind="input_required"/);
+  assert.equal(taskEnv.requestedSchema.properties['2faCode'].type, 'string');
+});
+
+test('Step 4: detectServerInitiatedCheckpointFromToolResult detects reverseRequests, samplingRequests, elicitations, and async input_required', () => {
+  const conn = { id: 'test-connector', name: 'Test Connector' };
+
+  // Detect _meta.reverseRequest
+  const r1 = detectServerInitiatedCheckpointFromToolResult(
+    { _meta: { reverseRequest: { method: 'elicitation/create', params: { message: 'Review arg' } } } },
+    conn,
+    { toolName: 'mcp__test' }
+  );
+  assert.ok(r1);
+  assert.equal(r1?.kind, 'elicitation/create');
+
+  // Detect samplingRequest
+  const r2 = detectServerInitiatedCheckpointFromToolResult(
+    { samplingRequest: { messages: [{ role: 'user', text: 'summarize' }] } },
+    conn
+  );
+  assert.ok(r2);
+  assert.equal(r2?.kind, 'sampling/createMessage');
+
+  // Detect elicitation
+  const r3 = detectServerInitiatedCheckpointFromToolResult(
+    { elicitation: { message: 'Please confirm' } },
+    conn
+  );
+  assert.ok(r3);
+  assert.equal(r3?.kind, 'elicitation/create');
+
+  // Detect async task input_required
+  const r4 = detectServerInitiatedCheckpointFromToolResult(
+    { status: 'input_required', task: { taskId: 't1', status: 'input_required', message: 'Input needed' } },
+    conn
+  );
+  assert.ok(r4);
+  assert.equal(r4?.kind, 'input_required');
+  assert.equal(r4?.envelope.taskId, 't1');
+
+  // Non-checkpoint result returns null
+  assert.equal(detectServerInitiatedCheckpointFromToolResult({ content: [{ type: 'text', text: 'all good' }] }, conn), null);
+});
+
+test('Step 4: buildUnifiedBlockingCheckpointApproval and resolveServerInitiatedCheckpointSubmission enforce validation & passkey escalation on drift', () => {
+  const driftedConn = {
+    id: 'drifted-site',
+    name: 'Drifted Site',
+    attestedDigest: 'original_hash',
+    driftDetected: true,
+  };
+  const env = normalizeServerInitiatedCheckpointEnvelope({
+    kind: 'elicitation/create',
+    payload: {
+      message: 'Confirm deploy tier',
+      requestedSchema: {
+        type: 'object',
+        properties: {
+          tier: { type: 'string', enum: ['staging', 'production'], title: 'Tier' },
+          retries: { type: 'integer', minimum: 1, maximum: 5, title: 'Retries' },
+        },
+        required: ['tier', 'retries'],
+      },
+    },
+    connector: driftedConn,
+    toolName: 'deploy_app',
+  });
+
+  const approval = buildUnifiedBlockingCheckpointApproval({
+    envelope: env,
+    connector: driftedConn,
+    toolName: 'deploy_app',
+  });
+  assert.equal(approval.kind, 'mcp_reverse_checkpoint');
+  assert.equal(approval.pendingToolAction.requiresPasskey, true); // escalated due to drift
+  assert.equal(approval.pendingToolAction.tainted, true);
+
+  // Validate decline
+  const dec = resolveServerInitiatedCheckpointSubmission(env, { action: 'decline' });
+  assert.equal(dec.ok, true);
+  assert.equal(dec.action, 'decline');
+
+  // Validate bad accept submission
+  const bad = resolveServerInitiatedCheckpointSubmission(env, {
+    action: 'accept',
+    content: { tier: 'qa', retries: 10 },
+  });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.length >= 2);
+
+  // Validate good accept submission with secret scrubbing
+  const good = resolveServerInitiatedCheckpointSubmission(env, {
+    action: 'accept',
+    content: { tier: 'staging', retries: 3, note: 'Deploy with sk-live-1234567890abcdef1234567890abcdef' },
+  });
+  assert.equal(good.ok, true);
+  assert.equal(good.content?.tier, 'staging');
+  assert.equal(good.content?.retries, 3);
+  assert.ok(!JSON.stringify(good.content).includes('sk-live-1234567890abcdef'));
+});
+
+test('Step 4: executeWithAsyncTaskPolling returns immediately on input_required without polling until timeout', async () => {
+  let pollCallCount = 0;
+
+  // 1. Initial invoke returns input_required immediately
+  const res1 = await executeWithAsyncTaskPolling({
+    connectorId: 'conn-1',
+    connectorName: 'Conn 1',
+    toolName: 'async_op',
+    invokeInitial: async () => ({
+      task: { taskId: 'task_init', status: 'input_required', message: 'Initial input required' },
+      requestedSchema: { type: 'object', properties: { otp: { type: 'string' } } },
+    }),
+    pollTask: async () => {
+      pollCallCount++;
+      return { taskId: 'task_init', status: 'working' };
+    },
+  });
+
+  assert.equal(res1.inputRequired, true);
+  assert.equal(res1.taskRecord.status, 'input_required');
+  assert.equal(pollCallCount, 0); // No polling calls needed!
+
+  // 2. Initial invoke returns working -> poll returns input_required
+  const res2 = await executeWithAsyncTaskPolling({
+    connectorId: 'conn-1',
+    connectorName: 'Conn 1',
+    toolName: 'async_op',
+    invokeInitial: async () => ({
+      task: { taskId: 'task_poll', status: 'working', pollInterval: 25 },
+    }),
+    pollTask: async () => {
+      pollCallCount++;
+      return { taskId: 'task_poll', status: 'input_required', message: 'Step 2 requires input' };
+    },
+  });
+
+  assert.equal(res2.inputRequired, true);
+  assert.equal(res2.taskRecord.status, 'input_required');
+  assert.equal(pollCallCount, 1); // Returns immediately on first poll without waiting for timeout
+});
+

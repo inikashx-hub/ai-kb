@@ -280,6 +280,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
     });
     const isReadOnlyAction = Boolean(
       pendingAct?.kind === 'browser_http_fallback' ||
+        (pendingAct?.kind === 'mcp_reverse_checkpoint' && pendingAct?.checkpointKind !== 'sampling/createMessage') ||
         (Array.isArray(pendingAct?.effectClasses) &&
           pendingAct.effectClasses.length > 0 &&
           pendingAct.effectClasses.every((ec: string) => ec === 'read_only'))
@@ -490,6 +491,9 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
           args: effectiveResolvedArgs,
           choiceApplied: Boolean(authVal.choiceApplied),
           selectedChoice: authVal.selectedChoice || null,
+          reverseCheckpointResolved: Boolean(authVal.isReverseCheckpoint || pendingAct?.kind === 'mcp_reverse_checkpoint'),
+          formAction: authVal.formAction || (approved ? 'accept' : 'decline'),
+          formContent: authVal.formContent ?? (body.formContent && typeof body.formContent === 'object' ? body.formContent : null),
           previewReceipt: authVal.committedPreviewReceipt || pendingAct?.previewReceipt || null,
           commitDigestSha256: authVal.committedDigestSha256 || String(body.commitDigestSha256 || ''),
           confirmEditedArgs: Boolean(body.confirmEditedArgs === true),

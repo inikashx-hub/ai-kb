@@ -259,6 +259,12 @@ export interface WebAppState {
   mcpCrossSiteSimResult: any;
   mcpAutoMcpCatalog: any;
   mcpAutoMcpPreview: any;
+  mcpAppsSurfacesData: any;
+  mcpAppsRendered: any;
+  mcpAppsSchemaMode: string;
+  mcpAppsSelectedUri: string;
+  mcpAppsShowRaw: boolean;
+  mcpResShowRaw: boolean;
   tutorLastServerContextBudget: any;
   codingSessions: any[];
   codingActiveSessionId: string;

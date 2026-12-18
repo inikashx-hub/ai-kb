@@ -9,4 +9,7 @@ export * from './mcp-identity-gateway.js';
 export * from './mcp-bidirectional-bridge.js';
 export * from './mcp-reverse-primitives.js';
 export * from './mcp-cross-site-trust.js';
+export * from './mcp-streamable-proxy.js';
+export * from './mcp-automcp.js';
+export * from './mcp-apps-ui.js';
 //# sourceMappingURL=index.js.map

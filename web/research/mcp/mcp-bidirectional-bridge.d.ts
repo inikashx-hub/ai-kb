@@ -1,3 +1,4 @@
+export * from './mcp-streamable-proxy.js';
 export declare const TWO_WAY_EVENT_KINDS: readonly ['resource_updated', 'tool_alert', 'elicitation_request', 'task_completed', 'outbound_callback'];
 export type TwoWayEventKind = (typeof TWO_WAY_EVENT_KINDS)[number];
 export declare const TWO_WAY_ELICITATION_ACTIONS: readonly ['accept', 'decline', 'cancel'];

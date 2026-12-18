@@ -110,16 +110,6 @@ export function detectUserMasqueradeSignals(payload, claimedSenderRole = '') {
                 break;
             }
         }
-        const scan = scanAndSanitizeInboundContent(chunk, {
-            sourceKind: 'web',
-            sourceName: 'mcpsec-envelope',
-            maxChars: 800,
-        });
-        if (scan.flagged) {
-            for (const reason of scan.reasons || []) {
-                signals.add(`injection:${String(reason).slice(0, 48)}`);
-            }
-        }
     }
     return {
         masqueradeDetected: signals.size > 0,

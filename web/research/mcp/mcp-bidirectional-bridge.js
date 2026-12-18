@@ -4,6 +4,7 @@
 // and arXiv:2503.23278 (MCP Bi-Directional Communication & Security).
 import { scanAndSanitizeInboundContent } from '../security/security-core.js';
 import { deriveConnectorTargetAudience, normalizeGatewayAuthPolicy } from './mcp-identity-gateway.js';
+export * from './mcp-streamable-proxy.js';
 export const TWO_WAY_EVENT_KINDS = [
     'resource_updated',
     'tool_alert',

@@ -209,19 +209,40 @@ export function applyToolApprovalToThread(
 ): void {
   if (!thread || !incoming) return;
   const pta = incoming?.pendingToolAction || incoming;
+  const isCheckpoint = Boolean(
+    opts.clarification?.kind === "mcp_reverse_checkpoint" ||
+      pta?.kind === "mcp_reverse_checkpoint" ||
+      incoming?.kind === "mcp_reverse_checkpoint"
+  );
   const isPref = Boolean(
-    opts.clarification?.kind === "preference_choice" ||
-      pta?.kind === "preference_choice" ||
-      incoming?.kind === "preference_choice" ||
-      (Array.isArray(pta?.choiceOptions) && pta.choiceOptions.length >= 2)
+    !isCheckpoint &&
+      (opts.clarification?.kind === "preference_choice" ||
+        pta?.kind === "preference_choice" ||
+        incoming?.kind === "preference_choice" ||
+        (Array.isArray(pta?.choiceOptions) && pta.choiceOptions.length >= 2))
   );
   const clar = opts.clarification || incoming?.clarification || {
-    kind: isPref ? "preference_choice" : incoming?.kind === "client_tool_request" ? "client_tool_request" : "mcp_write_approval",
+    kind: isCheckpoint
+      ? "mcp_reverse_checkpoint"
+      : isPref
+        ? "preference_choice"
+        : incoming?.kind === "client_tool_request"
+          ? "client_tool_request"
+          : "mcp_write_approval",
+    ...(pta?.checkpointKind || incoming?.checkpointKind
+      ? { checkpointKind: String(pta?.checkpointKind || incoming?.checkpointKind) }
+      : {}),
+    ...(pta?.requestedSchema || incoming?.requestedSchema
+      ? { requestedSchema: pta?.requestedSchema || incoming?.requestedSchema }
+      : {}),
+    ...(Array.isArray(pta?.requestedFields) ? { requestedFields: pta.requestedFields } : {}),
     question: pta?.question || incoming?.question || `Approve action "${pta?.toolName || "tool"}"?`,
     detail: pta?.detail || incoming?.detail || pta?.summary || "",
-    options: isPref
-      ? (pta?.choiceOptions || []).map((o: any) => String(o?.label || o?.id || "").trim()).filter(Boolean).slice(0, 6)
-      : [],
+    options: isCheckpoint
+      ? ["Submit & Resume", "Decline"]
+      : isPref
+        ? (pta?.choiceOptions || []).map((o: any) => String(o?.label || o?.id || "").trim()).filter(Boolean).slice(0, 6)
+        : [],
     ...(Array.isArray(pta?.choiceOptions) ? { choiceOptions: pta.choiceOptions } : {}),
     modelNodeId: String(modelNodeId || ""),
     pendingToolAction: pta,

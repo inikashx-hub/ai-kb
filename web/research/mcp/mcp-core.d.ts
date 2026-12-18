@@ -1,3 +1,4 @@
+export * from "./mcp-automcp.js";
 export declare const MCP_MAX_TOOLS_PER_TURN = 16;
 export declare const MCP_DISCOVER_TOOL_NAME = "discover_mcp_tools";
 export declare const DISCOVER_MCP_TOOLS_DECLARATION: {
@@ -287,6 +288,7 @@ export declare function normalizeMcpConnectorPublic(raw?: any, allConnectors?: a
     untrustedExternalReads?: boolean;
     enabledRoles: any;
     writePolicy: string;
+    proxyExecutionTier: "confirm" | "direct" | "sandbox";
     hasAuth: boolean;
     authHeaderName: string;
     status: string;
@@ -344,5 +346,6 @@ export declare function normalizeMcpConnectorPublic(raw?: any, allConnectors?: a
     };
     tools: any;
     resources: any;
+    prompts: import("./mcp-automcp.js").AutoMcpPromptDefinition[];
 };
 //# sourceMappingURL=mcp-core.d.ts.map

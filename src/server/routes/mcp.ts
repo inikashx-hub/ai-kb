@@ -24,8 +24,16 @@ import {
   resolveMcpPromptGet,
 } from '../../../web/lib/mcp-core.mjs';
 import {
+  DEFAULT_MCP_WEB_SURFACES,
+  MCP_APP_JSON_MIME,
   MCP_PROTOCOL_LATEST,
+  applyDeclarativeUiAction,
+  canRenderMcpAppsUi,
+  compileMcpWebSurfaceTools,
+  isMcpAppsUiContent,
+  isMcpUiResourceUri,
   normalizeMcpProtocolVersion,
+  renderMcpUiResourceToSrcdoc,
 } from '../../../web/lib/mcp-protocol-core.mjs';
 import {
   BUILTIN_WEB_SEARCH_CONNECTOR_ID,
@@ -135,6 +143,191 @@ async function resolveWorkspaceGoogleIdentityAsync(req: Request, tenant: any, ct
 }
 
 export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void {
+  const mcpWebSurfaceStatesByWorkspace = new Map<string, Map<string, Record<string, any>>>();
+
+  const getWorkspaceSurfaceStateMap = (workspaceId: string) => {
+    const key = String(workspaceId || 'default');
+    let wsMap = mcpWebSurfaceStatesByWorkspace.get(key);
+    if (!wsMap) {
+      wsMap = new Map<string, Record<string, any>>();
+      for (const s of DEFAULT_MCP_WEB_SURFACES) {
+        wsMap.set(s.surfaceId, { ...(s.defaultState || {}) });
+      }
+      mcpWebSurfaceStatesByWorkspace.set(key, wsMap);
+    }
+    return wsMap;
+  };
+
+  const getWorkspaceSurfacesWithState = (workspaceId: string) => {
+    const wsMap = getWorkspaceSurfaceStateMap(workspaceId);
+    return DEFAULT_MCP_WEB_SURFACES.map((s: any) => ({
+      ...s,
+      state: { ...(s.defaultState || {}), ...(wsMap.get(s.surfaceId) || {}) },
+    }));
+  };
+
+  const resolveDeclarativeSurface = (surfaceOrUri = '') => {
+    const clean = String(surfaceOrUri || '').trim();
+    if (!clean) return null;
+    return DEFAULT_MCP_WEB_SURFACES.find((s: any) => s.surfaceId === clean || s.uiUri === clean) || null;
+  };
+
+  const buildConnectorMcpAppsList = (connectors: any[] = []) => {
+    return (Array.isArray(connectors) ? connectors : [])
+      .filter((c: any) => {
+        const res = Array.isArray(c?.resources) ? c.resources : [];
+        const hasUiRes = res.some((r: any) => isMcpUiResourceUri(r?.uri) || /html|mcp-app/i.test(String(r?.mimeType || '')));
+        return Boolean(c?.protocolProfile?.extensions?.mcpAppsAdvertised || hasUiRes);
+      })
+      .map((c: any) => {
+        const res = Array.isArray(c?.resources) ? c.resources : [];
+        const gate = canRenderMcpAppsUi(c, res[0]?.uri || 'ui://connector/view');
+        return {
+          id: c.id,
+          name: c.name || c.id,
+          transport: c.transport,
+          attested: Boolean(c.builtIn || c.attestedDigest),
+          driftDetected: Boolean(c.driftDetected),
+          mcpAppsAdvertised: Boolean(c.protocolProfile?.extensions?.mcpAppsAdvertised),
+          mcpAppsOptIn: Boolean(c.protocolProfile?.extensions?.mcpAppsOptIn),
+          renderGate: gate,
+          uiResources: res.filter((r: any) => isMcpUiResourceUri(r?.uri) || /html|mcp-app/i.test(String(r?.mimeType || ''))),
+        };
+      });
+  };
+
+  app.get('/api/mcp/apps/surfaces', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const surfaces = getWorkspaceSurfacesWithState(tenant.workspaceId);
+    const compiledFull = compileMcpWebSurfaceTools(surfaces);
+    const compiledCompact = compileMcpWebSurfaceTools(surfaces, { forceCompactIndex: true });
+    return res.json({
+      ok: true,
+      runtime: 'express',
+      workspaceId: tenant.workspaceId,
+      surfaces,
+      compiledFull,
+      compiledCompact,
+      connectorApps: buildConnectorMcpAppsList(wsMcp.listPublic()),
+    });
+  });
+
+  app.post('/api/mcp/apps/render', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site MCP Apps UI render rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const serverId = String(body.serverId || 'study-actions').trim() || 'study-actions';
+    const rawUri = String(body.uri || body.surfaceId || 'ui://ai-kb/study-radar').trim();
+    const bridgeNonce = String(body.bridgeNonce || crypto.randomBytes(12).toString('hex')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+
+    try {
+      const matchedSurface = resolveDeclarativeSurface(rawUri);
+      if (matchedSurface) {
+        const wsMap = getWorkspaceSurfaceStateMap(tenant.workspaceId);
+        const liveState = {
+          ...(matchedSurface.defaultState || {}),
+          ...(wsMap.get(matchedSurface.surfaceId) || {}),
+          ...(body.stateOverride && typeof body.stateOverride === 'object' ? body.stateOverride : {}),
+        };
+        const gate = canRenderMcpAppsUi(null, matchedSurface.uiUri);
+        const rendered = renderMcpUiResourceToSrcdoc(matchedSurface, {
+          bridgeNonce,
+          initialState: liveState,
+        });
+        return res.json({
+          ok: true,
+          runtime: 'express',
+          workspaceId: tenant.workspaceId,
+          serverId,
+          surfaceId: matchedSurface.surfaceId,
+          state: liveState,
+          mcpApp: { isUiResource: true, ...gate },
+          bridgeNonce,
+          ...rendered,
+        });
+      }
+
+      const conn = wsMcp.getConnector(serverId);
+      if (!conn) {
+        return res.status(404).json({ error: `MCP connector "${serverId}" not found.` });
+      }
+      const gate = canRenderMcpAppsUi(conn, rawUri);
+      if (!gate.allowed) {
+        return res.status(403).json({
+          error: gate.reason,
+          code: gate.code,
+          mcpApp: { isUiResource: true, ...gate },
+        });
+      }
+      const rawRes = await wsMcp.readResource(conn.id, rawUri);
+      const rendered = renderMcpUiResourceToSrcdoc(rawRes, {
+        uri: rawUri,
+        bridgeNonce,
+        initialState: body.stateOverride && typeof body.stateOverride === 'object' ? body.stateOverride : null,
+      });
+      return res.json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        serverId: conn.id,
+        mcpApp: { isUiResource: isMcpUiResourceUri(rawUri) || isMcpAppsUiContent(rawRes), ...gate },
+        bridgeNonce,
+        rawResource: rawRes,
+        ...rendered,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Failed to render MCP Apps UI view.') });
+    }
+  });
+
+  app.post('/api/mcp/apps/action', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site MCP Apps UI action rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const surfaceId = String(body.surfaceId || body.uri || '').trim();
+    const actionName = String(body.actionName || body.action || '').trim();
+    const args = body.args && typeof body.args === 'object' && !Array.isArray(body.args) ? body.args : {};
+    const surface = resolveDeclarativeSurface(surfaceId);
+    if (!surface) {
+      return res.status(404).json({ error: `Declarative MCP-Web surface "${surfaceId}" not found.` });
+    }
+    const wsMap = getWorkspaceSurfaceStateMap(tenant.workspaceId);
+    const curState = wsMap.get(surface.surfaceId) || surface.defaultState || {};
+    const outcome = applyDeclarativeUiAction(surface, actionName, args, curState);
+    if (!outcome.ok) {
+      return res.status(400).json({ ok: false, error: outcome.error || 'Invalid declarative UI action.' });
+    }
+    wsMap.set(surface.surfaceId, outcome.state);
+    const bridgeNonce = String(body.bridgeNonce || crypto.randomBytes(12).toString('hex')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const rendered = renderMcpUiResourceToSrcdoc(surface, {
+      bridgeNonce,
+      initialState: outcome.state,
+    });
+    return res.json({
+      ok: true,
+      runtime: 'express',
+      workspaceId: tenant.workspaceId,
+      surfaceId: surface.surfaceId,
+      uiUri: surface.uiUri,
+      actionName: outcome.actionName,
+      changedKeys: outcome.changedKeys,
+      state: outcome.state,
+      bridgeNonce,
+      rendered,
+    });
+  });
+
   app.get('/api/mcp/directory', async (req: Request, res: Response) => {
     const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
     if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
@@ -1434,14 +1627,60 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
     if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
     const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
-    const { serverId, uri, sessionId = '' } = req.body || {};
+    const { serverId = 'study-actions', uri, sessionId = '', renderUi = false } = req.body || {};
     try {
-      const data = await wsMcp.readResource(serverId, uri);
+      const cleanUri = String(uri || '').trim();
       const conn = wsMcp.getConnector(serverId);
+      const matchedSurface = resolveDeclarativeSurface(cleanUri);
+      const data = matchedSurface
+        ? {
+            contents: [
+              {
+                uri: matchedSurface.uiUri,
+                mimeType: MCP_APP_JSON_MIME,
+                text: JSON.stringify(
+                  {
+                    ...matchedSurface,
+                    state: {
+                      ...(matchedSurface.defaultState || {}),
+                      ...(getWorkspaceSurfaceStateMap(tenant.workspaceId).get(matchedSurface.surfaceId) || {}),
+                    },
+                  },
+                  null,
+                  2
+                ),
+              },
+            ],
+          }
+        : await wsMcp.readResource(serverId, cleanUri);
       if (sessionId && conn && typeof wsMcp.recordSessionOriginTouch === 'function') {
         wsMcp.recordSessionOriginTouch(String(sessionId).slice(0, 80), conn, 'read');
       }
-      return res.json({ ok: true, runtime: 'express', ...data });
+      const isUi = isMcpUiResourceUri(cleanUri) || isMcpAppsUiContent(data);
+      const gate = canRenderMcpAppsUi(conn, cleanUri);
+      let rendered: any = null;
+      if ((isUi || renderUi === true) && gate.allowed) {
+        const bridgeNonce = crypto.randomBytes(12).toString('hex');
+        const liveState = matchedSurface
+          ? {
+              ...(matchedSurface.defaultState || {}),
+              ...(getWorkspaceSurfaceStateMap(tenant.workspaceId).get(matchedSurface.surfaceId) || {}),
+            }
+          : null;
+        const out = renderMcpUiResourceToSrcdoc(matchedSurface || data, {
+          uri: cleanUri,
+          bridgeNonce,
+          initialState: liveState,
+        });
+        rendered = { ...out, bridgeNonce };
+      }
+      return res.json({
+        ok: true,
+        runtime: 'express',
+        ...data,
+        mcpApp: { isUiResource: isUi, ...gate },
+        ...(rendered ? { rendered } : {}),
+      });
     } catch (err: any) {
       return res.status(400).json({ error: String(err?.message || 'Failed to read MCP resource') });
     }
@@ -1528,6 +1767,21 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
           racBlocked: true,
           violationKind: err.violationKind || '',
           ruleId: err.ruleId || '',
+        });
+      }
+      if (err?.ddgBlocked) {
+        return res.status(403).json({
+          error: String(err?.message || 'Blocked by MindGuard Decision Dependence Graph.'),
+          ddgBlocked: true,
+          blockedEdge: err.blockedEdge || null,
+          layerLabel: err.layerLabel || 'MindGuard DDG · Poison Block',
+        });
+      }
+      if (err?.etdiBlocked) {
+        return res.status(403).json({
+          error: String(err?.message || 'Blocked by ETDI immutable version or OAuth binding verification.'),
+          etdiBlocked: true,
+          etdiCheck: err.etdiCheck || null,
         });
       }
       return res.status(400).json({ error: String(err?.message || 'MCP execution failed') });
@@ -2320,6 +2574,9 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
             tools: { listChanged: true },
             resources: {},
             prompts: { listChanged: true },
+            extensions: {
+              'io.modelcontextprotocol/ui': {},
+            },
             ...(negotiatedVer === MCP_PROTOCOL_LATEST ? { stateless: true } : {}),
           },
           serverInfo: {
@@ -2347,6 +2604,12 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     }
 
     if (method === 'resources/list') {
+      const uiResources = DEFAULT_MCP_WEB_SURFACES.map((s: any) => ({
+        uri: s.uiUri,
+        name: s.title,
+        description: s.description,
+        mimeType: MCP_APP_JSON_MIME,
+      }));
       return res.json({
         jsonrpc: '2.0',
         id: rpcId,
@@ -2364,6 +2627,7 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
               description: 'Derived REST-to-MCP bindings, pruned internal parameters, and repaired schemas.',
               mimeType: 'application/json',
             },
+            ...uiResources,
           ],
         },
       });
@@ -2395,6 +2659,27 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
                   null,
                   2
                 ),
+              },
+            ],
+          },
+        });
+      }
+      const matchedUi = resolveDeclarativeSurface(uri);
+      if (matchedUi) {
+        const wsMap = getWorkspaceSurfaceStateMap(tenant.workspaceId);
+        const liveState = {
+          ...(matchedUi.defaultState || {}),
+          ...(wsMap.get(matchedUi.surfaceId) || {}),
+        };
+        return res.json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: {
+            contents: [
+              {
+                uri: matchedUi.uiUri,
+                mimeType: MCP_APP_JSON_MIME,
+                text: JSON.stringify({ ...matchedUi, state: liveState }, null, 2),
               },
             ],
           },

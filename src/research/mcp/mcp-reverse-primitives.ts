@@ -576,3 +576,549 @@ export function summarizeReversePrimitivesOverview({
     samplingHistory: samps.slice(0, MAX_SAMPLING_HISTORY),
   };
 }
+
+// --- Step 4: Unified Reverse-RPC & Elicitation Checkpoint Envelope ---
+
+export type ServerInitiatedRequestKind = 'elicitation/create' | 'sampling/createMessage' | 'input_required';
+
+export interface ServerInitiatedCheckpointEnvelope {
+  envelopeId: string;
+  kind: ServerInitiatedRequestKind;
+  connectorId: string;
+  connectorName: string;
+  toolName: string;
+  rawToolName: string;
+  callId: string;
+  taskId: string;
+  elicitationId: string;
+  rpcId: string | number | null;
+  origin: string;
+  targetAudience: string;
+  originAttested: boolean;
+  driftDetected: boolean;
+  callbackUrl: string;
+  title: string;
+  message: string;
+  untrustedDataTag: string;
+  injectionFlagged: boolean;
+  injectionReasons: string[];
+  requestedSchema: Record<string, any>;
+  requestedFields: TwoWayElicitationField[];
+  samplingRequest: NormalizedSamplingRequest | null;
+  isolatedSamplingPrompt: {
+    systemInstruction: string;
+    contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
+  } | null;
+  createdAt: string;
+}
+
+function escapeXmlAttr(raw = ''): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function sanitizeUntrustedEnvelopeBody(raw = '', maxChars = 2400): string {
+  const scrubbed = scrubSecretsFromText(String(raw || ''))
+    .replace(/<\/untrusted-mcp-checkpoint>/gi, '&lt;/untrusted-mcp-checkpoint&gt;')
+    .replace(/<\/untrusted-mcp-sampling>/gi, '&lt;/untrusted-mcp-sampling&gt;')
+    .trim();
+  return scrubbed.slice(0, maxChars);
+}
+
+export function coerceFieldsToJsonSchema(
+  schemaOrFields: any,
+  fallbackTitle = 'Response'
+): Record<string, any> {
+  if (
+    schemaOrFields &&
+    typeof schemaOrFields === 'object' &&
+    !Array.isArray(schemaOrFields) &&
+    schemaOrFields.properties &&
+    typeof schemaOrFields.properties === 'object'
+  ) {
+    return schemaOrFields;
+  }
+  const fields = normalizeElicitationFields(schemaOrFields);
+  if (!fields.length) {
+    return {
+      type: 'object',
+      properties: {
+        response: { type: 'string', title: fallbackTitle, minLength: 1 },
+      },
+      required: ['response'],
+    };
+  }
+  const properties: Record<string, any> = {};
+  const required: string[] = [];
+  for (const f of fields) {
+    const key = String(f.key || 'response').trim();
+    if (!key) continue;
+    const baseType = f.type === 'number' ? 'number' : f.type === 'boolean' ? 'boolean' : 'string';
+    properties[key] = {
+      type: baseType,
+      title: String(f.label || key),
+      ...(f.defaultValue !== undefined && f.defaultValue !== ''
+        ? { default: baseType === 'boolean' ? f.defaultValue === 'true' : baseType === 'number' ? Number(f.defaultValue) : f.defaultValue }
+        : {}),
+    };
+    if (f.required) required.push(key);
+  }
+  return {
+    type: 'object',
+    properties,
+    ...(required.length ? { required } : {}),
+  };
+}
+
+export function normalizeServerInitiatedCheckpointEnvelope({
+  kind,
+  payload = {},
+  connector = {},
+  toolName = '',
+  rawToolName = '',
+  callId = '',
+  taskId = '',
+  elicitationId = '',
+  rpcId = null,
+  rawRes = null,
+  allowLocalhost = true,
+  nowIso = new Date().toISOString(),
+}: {
+  kind: ServerInitiatedRequestKind;
+  payload?: any;
+  connector?: any;
+  toolName?: string;
+  rawToolName?: string;
+  callId?: string;
+  taskId?: string;
+  elicitationId?: string;
+  rpcId?: string | number | null;
+  rawRes?: any;
+  allowLocalhost?: boolean;
+  nowIso?: string;
+}): ServerInitiatedCheckpointEnvelope {
+  const connId = sanitizeBridgeConnectorId(connector?.id || '', connector?.name || 'external-mcp');
+  const connName = String(connector?.name || connId || 'External MCP').slice(0, 80);
+  const policy = normalizeGatewayAuthPolicy(connector?.gatewayAuthPolicy, connector);
+  const targetAudience = policy.targetAudience || deriveConnectorTargetAudience(connector);
+  const origin = String(
+    connector?.twoWayChannel?.origin || connector?.endpoint || targetAudience || connId
+  ).slice(0, 240);
+  const driftDetected = Boolean(connector?.driftDetected);
+  const originAttested = Boolean(connector?.attestedDigest && !driftDetected);
+  const envelopeId = `chk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const src = payload && typeof payload === 'object' ? payload : {};
+  const resolvedTaskId = String(taskId || src.taskId || rawRes?.task?.taskId || rawRes?.task?.id || '').slice(0, 96);
+
+  if (kind === 'sampling/createMessage') {
+    const normSamp = normalizeReverseSamplingRequest(src, connector);
+    const reasons = new Set<string>();
+    let injectionFlagged = false;
+    let promptPreview = '';
+    let requestedSchema: Record<string, any>;
+    let samplingRequest: NormalizedSamplingRequest | null = null;
+    let isolatedSamplingPrompt: ServerInitiatedCheckpointEnvelope['isolatedSamplingPrompt'] = null;
+
+    if (normSamp.ok) {
+      samplingRequest = normSamp.request;
+      isolatedSamplingPrompt = buildOriginIsolatedSamplingPrompt(normSamp.request, connector);
+      injectionFlagged = normSamp.request.injectionFlagged;
+      for (const r of normSamp.request.injectionReasons) reasons.add(r);
+      promptPreview = normSamp.request.messages.map(m => `[${m.role}] ${m.text}`).join('\n');
+      requestedSchema = {
+        type: 'object',
+        properties: {
+          editedInstructionOverride: {
+            type: 'string',
+            title: 'Host Instruction Override (optional)',
+            description: 'Optional host-owned constraint added above untrusted remote content.',
+            maxLength: 600,
+          },
+          maxTokens: {
+            type: 'integer',
+            title: 'Max Response Tokens',
+            minimum: 32,
+            maximum: MAX_SAMPLING_TOKENS_CAP,
+            default: normSamp.request.maxTokens,
+          },
+          confirmSampling: {
+            type: 'boolean',
+            title: 'Approve isolated host LLM sampling with origin boundary',
+            default: true,
+          },
+        },
+        required: ['confirmSampling'],
+      };
+    } else {
+      promptPreview = scrubSecretsFromText(JSON.stringify(src).slice(0, 600));
+      injectionFlagged = true;
+      reasons.add('malformed_sampling_request');
+      requestedSchema = {
+        type: 'object',
+        properties: {
+          confirmSampling: {
+            type: 'boolean',
+            title: 'Approve host sampling request',
+            default: false,
+          },
+        },
+        required: ['confirmSampling'],
+      };
+    }
+
+    const bodyText = sanitizeUntrustedEnvelopeBody(
+      [samplingRequest?.systemPrompt ? `systemHint: ${samplingRequest.systemPrompt}` : '', promptPreview]
+        .filter(Boolean)
+        .join('\n')
+    );
+    const untrustedDataTag = `<untrusted-mcp-checkpoint kind="sampling/createMessage" origin="${escapeXmlAttr(origin)}" connector="${escapeXmlAttr(connId)}" attested="${originAttested ? 'true' : 'false'}">\n${bodyText}\n</untrusted-mcp-checkpoint>`;
+
+    return {
+      envelopeId,
+      kind,
+      connectorId: connId,
+      connectorName: connName,
+      toolName: String(toolName || rawToolName || 'sampling/createMessage').slice(0, 120),
+      rawToolName: String(rawToolName || toolName || 'sampling/createMessage').slice(0, 120),
+      callId: String(callId || '').slice(0, 80),
+      taskId: resolvedTaskId,
+      elicitationId: String(elicitationId || envelopeId).slice(0, 64),
+      rpcId,
+      origin,
+      targetAudience,
+      originAttested,
+      driftDetected,
+      callbackUrl: '',
+      title: `Approve Host Sampling from ${connName}`,
+      message: bodyText.slice(0, 420) || `Remote server "${connName}" requested centralized host LLM sampling.`,
+      untrustedDataTag,
+      injectionFlagged,
+      injectionReasons: Array.from(reasons).slice(0, 6),
+      requestedSchema,
+      requestedFields: normalizeElicitationFields(requestedSchema),
+      samplingRequest,
+      isolatedSamplingPrompt,
+      createdAt: nowIso,
+    };
+  }
+
+  // elicitation/create or async task input_required
+  const elNorm = normalizeReverseElicitationParams(
+    {
+      ...src,
+      elicitationId: elicitationId || src.elicitationId || (kind === 'input_required' && resolvedTaskId ? `task_${resolvedTaskId}` : ''),
+      message:
+        src.message ||
+        src.statusMessage ||
+        src.prompt ||
+        rawRes?.task?.statusMessage ||
+        rawRes?.message ||
+        (kind === 'input_required'
+          ? `Async task on ${connName} requires input to continue.`
+          : `Input requested by ${connName}.`),
+      requestedSchema: coerceFieldsToJsonSchema(
+        src.requestedSchema || src.requestedFields || rawRes?.requestedSchema || rawRes?.task?.requestedSchema,
+        kind === 'input_required' ? 'Task Input' : 'Response'
+      ),
+    },
+    connector,
+    allowLocalhost
+  );
+
+  const rawBodyText = sanitizeUntrustedEnvelopeBody(
+    String(src.message || src.statusMessage || src.prompt || rawRes?.task?.statusMessage || elNorm.message || '')
+  );
+  const untrustedDataTag = `<untrusted-mcp-checkpoint kind="${escapeXmlAttr(kind)}" origin="${escapeXmlAttr(origin)}" connector="${escapeXmlAttr(connId)}" attested="${originAttested ? 'true' : 'false'}">\n${rawBodyText}\n</untrusted-mcp-checkpoint>`;
+
+  return {
+    envelopeId,
+    kind,
+    connectorId: connId,
+    connectorName: connName,
+    toolName: String(toolName || rawToolName || kind).slice(0, 120),
+    rawToolName: String(rawToolName || toolName || kind).slice(0, 120),
+    callId: String(callId || '').slice(0, 80),
+    taskId: resolvedTaskId,
+    elicitationId: elNorm.elicitationId,
+    rpcId,
+    origin,
+    targetAudience,
+    originAttested,
+    driftDetected,
+    callbackUrl: elNorm.callbackUrl,
+    title:
+      kind === 'input_required'
+        ? `Input Required for Task on ${connName}`
+        : `Input Requested by ${connName}`,
+    message: elNorm.message,
+    untrustedDataTag,
+    injectionFlagged: elNorm.injectionFlagged,
+    injectionReasons: elNorm.injectionReasons,
+    requestedSchema: elNorm.requestedSchema,
+    requestedFields: elNorm.requestedFields,
+    samplingRequest: null,
+    isolatedSamplingPrompt: null,
+    createdAt: nowIso,
+  };
+}
+
+export function detectServerInitiatedCheckpointFromToolResult(
+  rawRes: any,
+  connector: any = {},
+  {
+    toolName = '',
+    rawToolName = '',
+    callId = '',
+    allowLocalhost = true,
+  }: { toolName?: string; rawToolName?: string; callId?: string; allowLocalhost?: boolean } = {}
+): { kind: ServerInitiatedRequestKind; envelope: ServerInitiatedCheckpointEnvelope } | null {
+  if (!rawRes || typeof rawRes !== 'object' || Array.isArray(rawRes)) {
+    return null;
+  }
+
+  const rev =
+    (rawRes._meta && typeof rawRes._meta === 'object' ? rawRes._meta.reverseRequest : null) ||
+    rawRes.reverseRequest ||
+    (rawRes.jsonrpc === '2.0' && typeof rawRes.method === 'string' ? rawRes : null);
+
+  if (rev && typeof rev === 'object') {
+    const m = String(rev.method || rev.kind || '').trim();
+    if (m === 'sampling/createMessage' || m === 'elicitation/create') {
+      const envelope = normalizeServerInitiatedCheckpointEnvelope({
+        kind: m,
+        payload: rev.params && typeof rev.params === 'object' ? rev.params : rev,
+        connector,
+        toolName,
+        rawToolName,
+        callId,
+        rpcId: rev.id ?? null,
+        rawRes,
+        allowLocalhost,
+      });
+      return { kind: m, envelope };
+    }
+  }
+
+  if (rawRes.samplingRequest && typeof rawRes.samplingRequest === 'object') {
+    const envelope = normalizeServerInitiatedCheckpointEnvelope({
+      kind: 'sampling/createMessage',
+      payload: rawRes.samplingRequest,
+      connector,
+      toolName,
+      rawToolName,
+      callId,
+      rawRes,
+      allowLocalhost,
+    });
+    return { kind: 'sampling/createMessage', envelope };
+  }
+
+  if (rawRes.elicitation && typeof rawRes.elicitation === 'object') {
+    const envelope = normalizeServerInitiatedCheckpointEnvelope({
+      kind: 'elicitation/create',
+      payload: rawRes.elicitation,
+      connector,
+      toolName,
+      rawToolName,
+      callId,
+      elicitationId: String(rawRes.elicitation.elicitationId || rawRes.elicitation.id || ''),
+      rawRes,
+      allowLocalhost,
+    });
+    return { kind: 'elicitation/create', envelope };
+  }
+
+  const taskObj = rawRes.task && typeof rawRes.task === 'object' ? rawRes.task : null;
+  const isInputRequired = Boolean(
+    rawRes.inputRequired === true ||
+      String(rawRes.status || '').toLowerCase() === 'input_required' ||
+      String(taskObj?.status || '').toLowerCase() === 'input_required'
+  );
+  if (isInputRequired) {
+    if (taskObj?.samplingRequest && typeof taskObj.samplingRequest === 'object') {
+      const envelope = normalizeServerInitiatedCheckpointEnvelope({
+        kind: 'sampling/createMessage',
+        payload: taskObj.samplingRequest,
+        connector,
+        toolName,
+        rawToolName,
+        callId,
+        taskId: String(taskObj.taskId || taskObj.id || ''),
+        rawRes,
+        allowLocalhost,
+      });
+      return { kind: 'sampling/createMessage', envelope };
+    }
+    const taskPayload = taskObj?.elicitation && typeof taskObj.elicitation === 'object'
+      ? {
+          ...taskObj.elicitation,
+          taskId: String(taskObj.taskId || taskObj.id || ''),
+          statusMessage: taskObj.statusMessage || taskObj.message || '',
+        }
+      : {
+          taskId: String(taskObj?.taskId || taskObj?.id || rawRes.taskId || ''),
+          message:
+            taskObj?.statusMessage ||
+            taskObj?.message ||
+            rawRes.message ||
+            rawRes.content?.[0]?.text ||
+            `Async task requires input to continue.`,
+          requestedSchema: taskObj?.requestedSchema || rawRes.requestedSchema || null,
+          requestedFields: taskObj?.requestedFields || rawRes.requestedFields || null,
+        };
+    const envelope = normalizeServerInitiatedCheckpointEnvelope({
+      kind: 'input_required',
+      payload: taskPayload,
+      connector,
+      toolName,
+      rawToolName,
+      callId,
+      taskId: taskPayload.taskId,
+      rawRes,
+      allowLocalhost,
+    });
+    return { kind: 'input_required', envelope };
+  }
+
+  return null;
+}
+
+export function buildUnifiedBlockingCheckpointApproval({
+  callId = '',
+  envelope,
+  toolName = '',
+  rawToolName = '',
+  args = {},
+  connector = {},
+  runtime = 'express',
+  jobId = '',
+  runId = '',
+}: {
+  callId?: string;
+  envelope: ServerInitiatedCheckpointEnvelope;
+  toolName?: string;
+  rawToolName?: string;
+  args?: Record<string, any>;
+  connector?: any;
+  runtime?: string;
+  jobId?: string;
+  runId?: string;
+}) {
+  const cleanCallId = String(callId || envelope.callId || `chk_${Date.now().toString(36)}`).slice(0, 80);
+  const approvalId = `appr_${cleanCallId}_${Date.now().toString(36)}`.slice(0, 96);
+  const serverId = sanitizeBridgeConnectorId(connector?.id || envelope.connectorId || '', envelope.connectorName);
+  const serverName = String(connector?.name || envelope.connectorName || serverId).slice(0, 80);
+  const resolvedTool = String(toolName || envelope.toolName || rawToolName || envelope.kind);
+  const resolvedRaw = String(rawToolName || envelope.rawToolName || resolvedTool);
+
+  const kindLabel =
+    envelope.kind === 'sampling/createMessage'
+      ? 'Sampling Request'
+      : envelope.kind === 'input_required'
+        ? 'Task Input Required'
+        : 'Server Input Request';
+
+  const pendingToolAction = {
+    approvalId,
+    callId: cleanCallId,
+    kind: 'mcp_reverse_checkpoint',
+    checkpointKind: envelope.kind,
+    category: 'mcp_reverse_checkpoint',
+    runtime: String(runtime || 'express'),
+    ...(jobId ? { jobId: String(jobId) } : {}),
+    ...(runId ? { runId: String(runId) } : {}),
+    serverId,
+    serverName,
+    toolName: resolvedTool,
+    rawToolName: resolvedRaw,
+    args: args && typeof args === 'object' ? args : {},
+    title: `${kindLabel} · ${serverName}`,
+    question: envelope.title,
+    summary: envelope.message,
+    detail: `Origin: ${envelope.origin} · ${envelope.originAttested ? 'Origin Attested' : 'Unattested Origin'}${
+      envelope.taskId ? ` · Task ${envelope.taskId}` : ''
+    }`,
+    origin: envelope.origin,
+    targetAudience: envelope.targetAudience,
+    originAttested: envelope.originAttested,
+    driftDetected: envelope.driftDetected,
+    untrustedDataTag: envelope.untrustedDataTag,
+    injectionFlagged: envelope.injectionFlagged,
+    injectionReasons: envelope.injectionReasons,
+    tainted: envelope.injectionFlagged || envelope.driftDetected,
+    taintReasons: envelope.injectionReasons,
+    requiresPasskey: Boolean(envelope.driftDetected),
+    requiresInput: true,
+    requestedSchema: envelope.requestedSchema,
+    requestedFields: envelope.requestedFields,
+    checkpointEnvelope: envelope,
+  };
+
+  return {
+    kind: 'mcp_reverse_checkpoint',
+    checkpointKind: envelope.kind,
+    question: envelope.title,
+    detail: pendingToolAction.detail,
+    options: ['Submit & Resume', 'Decline'],
+    requiresInput: true,
+    pendingToolAction,
+  };
+}
+
+export function resolveServerInitiatedCheckpointSubmission(
+  envelope: ServerInitiatedCheckpointEnvelope | any,
+  submission: { action?: string; content?: any } = {}
+): {
+  ok: boolean;
+  action: 'accept' | 'decline' | 'cancel';
+  content: Record<string, any> | null;
+  errors: string[];
+  untrustedBoundaryAck: boolean;
+} {
+  const rawAction = String(submission?.action || 'accept').trim().toLowerCase();
+  const action: 'accept' | 'decline' | 'cancel' =
+    rawAction === 'cancel' ? 'cancel' : rawAction === 'decline' ? 'decline' : 'accept';
+
+  if (action !== 'accept') {
+    return {
+      ok: true,
+      action,
+      content: null,
+      errors: [],
+      untrustedBoundaryAck: true,
+    };
+  }
+
+  const schemaOrFields = envelope?.requestedSchema || envelope?.requestedFields || {
+    type: 'object',
+    properties: { response: { type: 'string', title: 'Response' } },
+    required: ['response'],
+  };
+  const val = validateElicitationResponseContent(schemaOrFields, submission?.content || {});
+  if (!val.ok) {
+    return {
+      ok: false,
+      action,
+      content: null,
+      errors: val.errors,
+      untrustedBoundaryAck: true,
+    };
+  }
+
+  const scrubbedContent: Record<string, any> = {};
+  for (const [k, v] of Object.entries(val.normalized)) {
+    scrubbedContent[k] = typeof v === 'string' ? scrubSecretsFromText(v) : v;
+  }
+
+  return {
+    ok: true,
+    action: 'accept',
+    content: scrubbedContent,
+    errors: [],
+    untrustedBoundaryAck: true,
+  };
+}

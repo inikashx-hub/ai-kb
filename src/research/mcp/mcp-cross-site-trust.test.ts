@@ -81,6 +81,8 @@ test('MCPSec issueOriginAttestationEnvelope + verifyOriginAttestationEnvelope ve
   assert.equal(envelope.verifiedOrigin, 'https://coursera.example.edu');
   assert.equal(envelope.originAttested, true);
   assert.equal(envelope.masqueradeDetected, false);
+  assert.match(envelope.attestationTag, /^att_[0-9a-f]{64}$/);
+  assert.match(envelope.payloadDigest, /^pld_[0-9a-f]{64}$/);
 
   const okCheck = verifyOriginAttestationEnvelope(envelope, {
     connector: siteA,

@@ -72,9 +72,14 @@ export function connectEdgeWs(): void {
             );
             const pending = msg.pendingApproval || msg.pendingToolAction || null;
             if (target && pending) {
+              const isCheckpoint = pending.kind === "mcp_reverse_checkpoint" || msg.clarification?.kind === "mcp_reverse_checkpoint";
+              const isPref = !isCheckpoint && (pending.kind === "preference_choice" || (pending.choiceOptions?.length >= 2));
               target.pendingApproval = pending;
               target.clarification = msg.clarification || {
-                kind: pending.kind === "preference_choice" || (pending.choiceOptions?.length >= 2) ? "preference_choice" : "mcp_write_approval",
+                kind: isCheckpoint ? "mcp_reverse_checkpoint" : isPref ? "preference_choice" : "mcp_write_approval",
+                ...(pending.checkpointKind ? { checkpointKind: pending.checkpointKind } : {}),
+                ...(pending.requestedSchema ? { requestedSchema: pending.requestedSchema } : {}),
+                ...(Array.isArray(pending.requestedFields) ? { requestedFields: pending.requestedFields } : {}),
                 question: pending.question || `Approve action "${pending.toolName || "tool"}"?`,
                 detail: pending.detail || pending.summary || "",
                 ...(Array.isArray(pending.choiceOptions) ? { choiceOptions: pending.choiceOptions } : {}),

@@ -1241,6 +1241,13 @@ export function buildSandboxedArtifactSrcdoc(rawHtml, { title = 'Study Artifact'
     emitMemory: function(note) { send("emit_memory", { note: String(note || "") }); },
     askTutor: function(question) { send("ask_tutor", { question: String(question || "") }); },
     saveState: function(state) { send("save_state", { state: state || {} }); },
+    mcpUiAction: function(surfaceId, actionName, args) {
+      send("mcp_ui_action", {
+        surfaceId: String(surfaceId || ""),
+        actionName: String(actionName || ""),
+        args: args && typeof args === "object" ? args : {}
+      });
+    },
     reportHeight: function() {
       var h = Math.max(document.documentElement.scrollHeight || 0, document.body ? document.body.scrollHeight : 0);
       if (h > 0) send("resize", { height: h });
@@ -1333,6 +1340,24 @@ export function validateArtifactBridgeMessage(data, expectedNonce = '') {
             return { ok: false, error: 'Empty runtime error' };
         const line = Number.isFinite(Number(p.line)) && Number(p.line) > 0 ? Math.trunc(Number(p.line)) : 0;
         return { ok: true, action, payload: { message, line } };
+    }
+    if (action === 'mcp_ui_action') {
+        const surfaceId = String(p.surfaceId || '').replace(/[^a-zA-Z0-9_.:-]+/g, '').trim().slice(0, 64);
+        const actionName = String(p.actionName || '').replace(/[^a-zA-Z0-9_.:-]+/g, '').trim().slice(0, 64);
+        if (!actionName)
+            return { ok: false, error: 'Missing MCP UI actionName' };
+        const rawArgs = p.args && typeof p.args === 'object' && !Array.isArray(p.args) ? p.args : {};
+        let serialized = '';
+        try {
+            serialized = JSON.stringify(rawArgs);
+        }
+        catch {
+            return { ok: false, error: 'Unserializable MCP UI action args' };
+        }
+        if (serialized.length > 16_000) {
+            return { ok: false, error: 'MCP UI action args exceed 16 KB limit' };
+        }
+        return { ok: true, action, payload: { surfaceId, actionName, args: JSON.parse(serialized) } };
     }
     return { ok: false, error: 'Unsupported bridge action' };
 }

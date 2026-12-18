@@ -22,6 +22,7 @@ import {
   resolveSplitPaneThread,
   sortNotificationsNewestFirst,
   summarizeBatchProgress,
+  validateArtifactBridgeMessage,
 } from "../../lib/project-core.mjs";
 import { switchMode } from "./navigation.js";
 import { openProjectTutorWithSeed } from "./search.js";
@@ -98,6 +99,76 @@ export async function toggleKbResultPinInProject(
     opts.btnEl.classList.toggle("copied", !wasPinned);
   }
   renderTutorSidebar();
+}
+
+const sandboxBridgeCleanupMap = new WeakMap<HTMLElement, () => void>();
+
+export function unmountSandboxedSrcdocIframe(container: HTMLElement | null): void {
+  if (!container) return;
+  const prevCleanup = sandboxBridgeCleanupMap.get(container);
+  if (prevCleanup) {
+    try {
+      prevCleanup();
+    } catch {}
+    sandboxBridgeCleanupMap.delete(container);
+  }
+}
+
+export function mountSandboxedSrcdocIframe(
+  container: HTMLElement | null,
+  htmlOrSrcdoc: string,
+  opts: {
+    title?: string;
+    className?: string;
+    bridgeNonce?: string;
+    isPrebuiltSrcdoc?: boolean;
+    initialState?: any;
+    onBridgeAction?: (action: string, payload: any) => void;
+  } = {}
+): { iframe: HTMLIFrameElement; bridgeNonce: string } | null {
+  if (!container) return null;
+  unmountSandboxedSrcdocIframe(container);
+
+  const bridgeNonce =
+    String(opts.bridgeNonce || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) ||
+    `aikb_${Math.random().toString(36).slice(2, 12)}_${Date.now().toString(36)}`;
+  const srcdoc = opts.isPrebuiltSrcdoc
+    ? String(htmlOrSrcdoc || "")
+    : buildSandboxedArtifactSrcdoc(String(htmlOrSrcdoc || ""), {
+        title: opts.title || "Sandboxed View",
+        bridgeNonce,
+        initialState: opts.initialState || null,
+      });
+
+  const iframe = document.createElement("iframe");
+  iframe.className = opts.className || "artifact-iframe";
+  iframe.setAttribute("sandbox", "allow-scripts");
+  iframe.setAttribute("referrerpolicy", "no-referrer");
+  iframe.title = String(opts.title || "Sandboxed View");
+  iframe.srcdoc = srcdoc;
+
+  container.innerHTML = "";
+  container.appendChild(iframe);
+
+  const onMessage = (ev: MessageEvent) => {
+    if (!iframe.contentWindow || ev.source !== iframe.contentWindow) return;
+    const checked = validateArtifactBridgeMessage(ev.data, bridgeNonce);
+    if (!checked?.ok) return;
+    if (checked.action === "resize" && checked.payload?.height) {
+      const h = Math.max(260, Math.min(920, Number(checked.payload.height) + 12));
+      iframe.style.height = `${h}px`;
+    }
+    opts.onBridgeAction?.(String(checked.action || ""), checked.payload || {});
+  };
+
+  window.addEventListener("message", onMessage);
+  sandboxBridgeCleanupMap.set(container, () => {
+    window.removeEventListener("message", onMessage);
+  });
+
+  appState.activeArtifactBridgeNonce = bridgeNonce;
+  appState.activeArtifactIframe = iframe;
+  return { iframe, bridgeNonce };
 }
 
 export function renderSandboxArtifactRunner(container: HTMLElement | null, artifact: any, opts: any = {}): void {
@@ -257,10 +328,10 @@ export function renderArtifactWorkspace(preferredId?: string): void {
   } else if (aType === "quiz") {
     renderArtifactQuizRunner(bodyEl, current);
   } else if (aType === "html") {
-    const srcdoc = buildSandboxedArtifactSrcdoc(String(current.content || ""), {
+    mountSandboxedSrcdocIframe(bodyEl, String(current.content || ""), {
       title: current.title || "Interactive Artifact",
+      className: "artifact-iframe",
     });
-    bodyEl.innerHTML = `<iframe class="artifact-iframe" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtml(srcdoc)}" title="${escapeHtml(current.title || "Artifact")}"></iframe>`;
   } else {
     bodyEl.innerHTML = renderMarkdownSafe(
       String(current.content || ""),

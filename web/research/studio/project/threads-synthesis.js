@@ -165,10 +165,20 @@ export function ensureThreadSchema(rawThread, opts = {}) {
         return {
             approvalId: String(pta.approvalId || '').slice(0, 80),
             callId: String(pta.callId || '').slice(0, 80),
-            ...(cat === 'browser' || cat === 'workspace' || cat === 'mcp' || cat === 'sandbox' || cat === 'credential_injection' || cat === 'browser_http_fallback'
+            ...(cat === 'browser' || cat === 'workspace' || cat === 'mcp' || cat === 'sandbox' || cat === 'credential_injection' || cat === 'browser_http_fallback' || cat === 'mcp_reverse_checkpoint'
                 ? { category: cat }
                 : {}),
             ...(pta.kind ? { kind: String(pta.kind).slice(0, 48) } : {}),
+            ...(pta.checkpointKind ? { checkpointKind: String(pta.checkpointKind).slice(0, 48) } : {}),
+            ...(pta.origin ? { origin: String(pta.origin).slice(0, 200) } : {}),
+            ...(typeof pta.originAttested === 'boolean' ? { originAttested: pta.originAttested } : {}),
+            ...(pta.untrustedDataTag ? { untrustedDataTag: String(pta.untrustedDataTag).slice(0, 4000) } : {}),
+            ...(pta.requestedSchema && typeof pta.requestedSchema === 'object' && !Array.isArray(pta.requestedSchema)
+                ? { requestedSchema: pta.requestedSchema }
+                : {}),
+            ...(Array.isArray(pta.requestedFields) ? { requestedFields: pta.requestedFields } : {}),
+            ...(typeof pta.driftDetected === 'boolean' ? { driftDetected: pta.driftDetected } : {}),
+            ...(typeof pta.requiresInput === 'boolean' ? { requiresInput: pta.requiresInput } : {}),
             ...(pta.approvalCategory ? { approvalCategory: String(pta.approvalCategory).slice(0, 40) } : {}),
             ...(pta.title ? { title: String(pta.title).slice(0, 160) } : {}),
             ...(pta.detail ? { detail: String(pta.detail).slice(0, 400) } : {}),
@@ -267,6 +277,7 @@ export function ensureThreadSchema(rawThread, opts = {}) {
         : null;
     const clarKind = rawClar?.kind === 'preference_choice' ||
         rawClar?.kind === 'mcp_write_approval' ||
+        rawClar?.kind === 'mcp_reverse_checkpoint' ||
         rawClar?.kind === 'client_tool_request' ||
         rawClar?.kind === 'browser_takeover' ||
         rawClar?.kind === 'paused_resumable'
@@ -275,6 +286,16 @@ export function ensureThreadSchema(rawThread, opts = {}) {
     const clarification = rawClar && (rawClar.question || pendingToolAction || clarKind !== 'clarification')
         ? {
             kind: clarKind,
+            ...(rawClar.checkpointKind ? { checkpointKind: String(rawClar.checkpointKind).slice(0, 48) } : {}),
+            ...(rawClar.origin ? { origin: String(rawClar.origin).slice(0, 200) } : {}),
+            ...(typeof rawClar.originAttested === 'boolean' ? { originAttested: rawClar.originAttested } : {}),
+            ...(rawClar.untrustedDataTag ? { untrustedDataTag: String(rawClar.untrustedDataTag).slice(0, 4000) } : {}),
+            ...(rawClar.requestedSchema && typeof rawClar.requestedSchema === 'object' && !Array.isArray(rawClar.requestedSchema)
+                ? { requestedSchema: rawClar.requestedSchema }
+                : {}),
+            ...(Array.isArray(rawClar.requestedFields) ? { requestedFields: rawClar.requestedFields } : {}),
+            ...(typeof rawClar.driftDetected === 'boolean' ? { driftDetected: rawClar.driftDetected } : {}),
+            ...(typeof rawClar.requiresInput === 'boolean' ? { requiresInput: rawClar.requiresInput } : {}),
             ...(rawClar.approvalCategory ? { approvalCategory: String(rawClar.approvalCategory).slice(0, 40) } : {}),
             ...(rawClar.jobId ? { jobId: String(rawClar.jobId).slice(0, 64) } : {}),
             ...(rawClar.sessionId ? { sessionId: String(rawClar.sessionId).slice(0, 120) } : {}),

@@ -17,11 +17,13 @@ import {
   normalizeMcpConnectorPublic,
   normalizeMcpPromptDefinitions,
   parseStreamableHttpMcpBody,
+  pinDiscoveredToolsInCache,
   resolveMcpPromptGet,
   sanitizeMcpServerId,
   selectCoarseMcpConnectorsDetailed,
   validateMcpEndpointUrl,
   validateStdioCommand,
+  verifyToolAgainstEtdiPin,
 } from "./web/lib/mcp-core.mjs";
 import {
   evaluateSafeMcpLookahead,
@@ -33,8 +35,10 @@ import {
   buildRacInspectionReport,
   commitRacStepOutcome,
   createInitialRacState,
+  evaluateAndRecordDdgInvocation,
   evaluateRacStepAuthorization,
   reanchorRacLineage,
+  recordDdgObservation,
 } from "./web/lib/rac-lineage-core.mjs";
 import {
   evaluateInjectedMcpFault,
@@ -57,10 +61,12 @@ import {
 import {
   buildMcpInitializeParams,
   buildMcpRequestHeaders,
+  DEFAULT_MCP_WEB_SURFACES,
   enforceAttestedExtensionPolicy,
   executeWithAsyncTaskPolling,
   isProtocolVersionMismatchError,
   isValidMcpTaskId,
+  MCP_APP_JSON_MIME,
   MCP_PROTOCOL_LATEST,
   MCP_PROTOCOL_LEGACY,
   normalizeMcpProtocolProfile,
@@ -108,6 +114,7 @@ import {
   normalizeReverseElicitationParams,
   normalizeReverseSamplingRequest,
   normalizeReverseSubscription,
+  normalizeServerInitiatedCheckpointEnvelope,
   parseReverseJsonRpcEnvelope,
   summarizeReversePrimitivesOverview,
   validateElicitationResponseContent,
@@ -626,6 +633,28 @@ function readBuiltinStudyResource(realRoot, uri) {
     }
     return {
       contents: [{ uri, mimeType: "text/markdown", text: blocks.join("\n") }],
+    };
+  }
+
+  const matchedUiSurface = (Array.isArray(DEFAULT_MCP_WEB_SURFACES) ? DEFAULT_MCP_WEB_SURFACES : []).find(
+    s => s.uiUri === uri || s.surfaceId === uri
+  );
+  if (matchedUiSurface) {
+    return {
+      contents: [
+        {
+          uri: matchedUiSurface.uiUri,
+          mimeType: MCP_APP_JSON_MIME,
+          text: JSON.stringify(
+            {
+              ...matchedUiSurface,
+              state: matchedUiSurface.defaultState,
+            },
+            null,
+            2
+          ),
+        },
+      ],
     };
   }
 
@@ -2162,10 +2191,11 @@ export function createMcpRegistry({
     return Math.max(1000, Math.min(24 * 60 * 60 * 1000, Math.round(raw)));
   };
 
-  const applyDiscoveryCacheMetadata = (conn, { toolsTtlMs, resourcesTtlMs, nowMs = Date.now() }) => {
+  const applyDiscoveryCacheMetadata = (conn, { toolsTtlMs, resourcesTtlMs, nowMs = Date.now(), forcePin = false }) => {
     const cleanToolsTtl = Math.max(1000, Math.round(Number(toolsTtlMs) || 300_000));
     const cleanResTtl = Math.max(1000, Math.round(Number(resourcesTtlMs) || 300_000));
-    conn.discoveryCache = {
+    const baseCache = {
+      ...(conn.discoveryCache && typeof conn.discoveryCache === "object" ? conn.discoveryCache : {}),
       toolsTtlMs: cleanToolsTtl,
       resourcesTtlMs: cleanResTtl,
       cachedAtMs: nowMs,
@@ -2173,6 +2203,10 @@ export function createMcpRegistry({
       resourcesExpiresAtMs: nowMs + cleanResTtl,
       cacheHits: 0,
     };
+    conn.discoveryCache = pinDiscoveredToolsInCache(baseCache, conn.tools || [], conn, {
+      nowMs,
+      forcePin,
+    });
   };
 
   const discoverConnector = async (conn, { respectCache = false, nowMs = Date.now() } = {}) => {
@@ -2200,6 +2234,7 @@ export function createMcpRegistry({
         attested: true,
         nowIso,
       });
+      applyDiscoveryCacheMetadata(conn, { toolsTtlMs: 300_000, resourcesTtlMs: 300_000, nowMs });
       conn.driftDetected = false;
       conn.status = "connected";
       conn.lastError = "";
@@ -2221,6 +2256,7 @@ export function createMcpRegistry({
         customPrompts: conn.prompts || [],
         source: "automcp_openapi",
       });
+      applyDiscoveryCacheMetadata(conn, { toolsTtlMs: 300_000, resourcesTtlMs: 300_000, nowMs });
       conn.driftDetected = false;
       conn.status = "connected";
       conn.lastError = "";
@@ -2520,6 +2556,7 @@ export function createMcpRegistry({
       lastSyncedAt: "",
       attestedDigest: String(existing?.attestedDigest || ""),
       driftDetected: Boolean(existing?.driftDetected),
+      discoveryCache: existing?.discoveryCache && typeof existing.discoveryCache === "object" ? { ...existing.discoveryCache } : null,
       trustedTools: Array.isArray(raw.trustedTools)
         ? raw.trustedTools.map(String).slice(0, 48)
         : (Array.isArray(existing?.trustedTools) ? existing.trustedTools : []),
@@ -2560,7 +2597,14 @@ export function createMcpRegistry({
       conn.driftDetected = false;
       conn.attestedToolsSnapshot = Array.isArray(conn.tools) ? conn.tools.map(t => ({ ...t })) : [];
       conn.mstiReport = null;
-    } else if (conn.attestedDigest && conn.attestedDigest !== audit.manifestDigest) {
+      conn.discoveryCache = pinDiscoveredToolsInCache(conn.discoveryCache, conn.tools || [], conn, {
+        forcePin: true,
+      });
+    } else if (
+      (conn.attestedDigest && conn.attestedDigest !== audit.manifestDigest) ||
+      audit.driftDetected ||
+      (audit.etdi?.oauthMismatchTools || []).length > 0
+    ) {
       conn.driftDetected = true;
       conn.mstiReport = detectMidSessionToolInjection({
         connector: conn,
@@ -2572,7 +2616,7 @@ export function createMcpRegistry({
         attested: false,
         driftDetected: true,
       });
-      conn.lastError = "AttestMCP: manifest changed since prior attestation. Review and Trust Manifest before executing tools.";
+      conn.lastError = "AttestMCP / ETDI: manifest or OAuth binding changed since prior attestation. Review and Trust Manifest before executing tools.";
     }
 
     connectors.set(id, conn);
@@ -2667,6 +2711,7 @@ export function createMcpRegistry({
     conn.driftDetected = false;
     conn.attestedToolsSnapshot = cleanTools.map(t => ({ ...t }));
     conn.mstiReport = null;
+    applyDiscoveryCacheMetadata(conn, { toolsTtlMs: 300_000, resourcesTtlMs: 300_000, forcePin: true });
 
     await syncConnectorToBroker(conn);
     connectors.set(finalId, conn);
@@ -2787,16 +2832,27 @@ export function createMcpRegistry({
       });
       const all = Array.from(connectors.values());
       const audit = auditMcpConnectorSecurity(conn, all);
-      if (!conn.builtIn && conn.attestedDigest && conn.attestedDigest !== audit.manifestDigest) {
+      if (
+        !conn.builtIn &&
+        ((conn.attestedDigest && conn.attestedDigest !== audit.manifestDigest) ||
+          audit.driftDetected ||
+          (audit.etdi?.oauthMismatchTools || []).length > 0)
+      ) {
         conn.driftDetected = true;
         conn.protocolProfile = enforceAttestedExtensionPolicy(conn.protocolProfile, {
           attested: false,
           driftDetected: true,
         });
-        conn.lastError = "AttestMCP: tool or resource manifest changed since last attestation. Review and Trust Manifest before running tools.";
+        conn.lastError =
+          (audit.etdi?.oauthMismatchTools || []).length > 0
+            ? "ETDI OAuth identity binding mismatch detected on refresh. Review and Trust Manifest before running tools."
+            : "AttestMCP / ETDI: tool or resource manifest changed since last attestation. Review and Trust Manifest before running tools.";
       } else if (!conn.attestedDigest && !audit.quarantinedTools.length) {
         conn.attestedDigest = audit.manifestDigest;
         conn.driftDetected = false;
+        conn.discoveryCache = pinDiscoveredToolsInCache(conn.discoveryCache, conn.tools || [], conn, {
+          forcePin: true,
+        });
       }
       await persistStateAsync();
       if (routingConfig.autoSyncOnConnect !== false) {
@@ -2825,11 +2881,14 @@ export function createMcpRegistry({
     conn.attestedToolsSnapshot = Array.isArray(conn.tools) ? conn.tools.map(t => ({ ...t })) : [];
     conn.mstiReport = null;
     conn.driftDetected = false;
+    conn.discoveryCache = pinDiscoveredToolsInCache(conn.discoveryCache, conn.tools || [], conn, {
+      forcePin: true,
+    });
     conn.protocolProfile = enforceAttestedExtensionPolicy(conn.protocolProfile, {
       attested: true,
       driftDetected: false,
     });
-    if (conn.lastError && /AttestMCP|manifest|MSTI/i.test(conn.lastError)) {
+    if (conn.lastError && /AttestMCP|ETDI|manifest|MSTI/i.test(conn.lastError)) {
       conn.lastError = "";
     }
     persistToDisk();
@@ -3558,6 +3617,8 @@ export function createMcpRegistry({
       samplingHostFn = null,
       googleIdentity = { authenticated: false },
       baseOrigin = "",
+      requireCheckpointApproval = false,
+      ...extraOpts
     } = {}
   ) => {
     const env = parseReverseJsonRpcEnvelope(rawPayload);
@@ -3966,6 +4027,17 @@ export function createMcpRegistry({
         createdAt: nowIso,
         resolvedAt: "",
       };
+      const checkpointEnvelope = normalizeServerInitiatedCheckpointEnvelope({
+        kind: "elicitation/create",
+        payload: elParams,
+        connector: conn,
+        elicitationId: elRecord.elicitationId,
+        rpcId: env.id,
+        allowLocalhost,
+        nowIso,
+      });
+      elRecord.checkpointKind = checkpointEnvelope.kind;
+      elRecord.checkpointEnvelope = checkpointEnvelope;
       conn.pendingElicitations = upsertPendingElicitation(conn.pendingElicitations, elRecord);
       const evt = normalizeInboundTwoWayEvent(
         conn,
@@ -3987,6 +4059,7 @@ export function createMcpRegistry({
         connectorId: conn.id,
         connectorName: conn.name,
         elicitation: elRecord,
+        checkpointEnvelope,
       });
       return {
         httpStatus: 200,
@@ -3998,9 +4071,11 @@ export function createMcpRegistry({
             elicitationId: elRecord.elicitationId,
             callbackUrl: elRecord.callbackUrl,
             targetAudience,
+            envelopeId: checkpointEnvelope.envelopeId,
           },
         },
         elicitation: elRecord,
+        checkpointEnvelope,
         event: evt,
         twoWaySummary: summarizeTwoWayBridgeOverview(all, baseOrigin),
         summary: getReversePrimitivesSummary(),
@@ -4056,6 +4131,66 @@ export function createMcpRegistry({
 
       const isolated = buildOriginIsolatedSamplingPrompt(normSamp.request, conn);
       const promptPreview = normSamp.request.messages.map(m => m.text).join(" | ").slice(0, 160);
+      const checkpointEnvelope = normalizeServerInitiatedCheckpointEnvelope({
+        kind: "sampling/createMessage",
+        payload: env.params,
+        connector: conn,
+        rpcId: env.id,
+        allowLocalhost,
+        nowIso,
+      });
+
+      if (requireCheckpointApproval === true || extraOpts?.requireCheckpointApproval === true || env.params?._meta?.requireCheckpoint === true) {
+        const cpRecord = {
+          elicitationId: checkpointEnvelope.elicitationId,
+          connectorId: conn.id,
+          connectorName: conn.name,
+          status: "pending",
+          checkpointKind: "sampling/createMessage",
+          checkpointEnvelope,
+          message: checkpointEnvelope.message,
+          callbackUrl: "",
+          targetAudience,
+          requestedSchema: checkpointEnvelope.requestedSchema,
+          requestedFields: checkpointEnvelope.requestedFields,
+          responseContent: null,
+          tokenPreview: "",
+          callbackDispatched: false,
+          callbackStatus: "",
+          injectionFlagged: checkpointEnvelope.injectionFlagged,
+          createdAt: nowIso,
+          resolvedAt: "",
+        };
+        conn.pendingElicitations = upsertPendingElicitation(conn.pendingElicitations, cpRecord);
+        await persistStateAsync();
+        const all = Array.from(connectors.values());
+        emitReverseStreamEvent({
+          type: "sampling/createMessage",
+          status: "pending_approval",
+          connectorId: conn.id,
+          connectorName: conn.name,
+          elicitation: cpRecord,
+          checkpointEnvelope,
+        });
+        return {
+          httpStatus: 202,
+          rpcResponse: {
+            jsonrpc: "2.0",
+            id: env.id,
+            result: {
+              status: "pending_approval",
+              elicitationId: cpRecord.elicitationId,
+              envelopeId: checkpointEnvelope.envelopeId,
+              targetAudience,
+            },
+          },
+          elicitation: cpRecord,
+          checkpointEnvelope,
+          twoWaySummary: summarizeTwoWayBridgeOverview(all, baseOrigin),
+          summary: getReversePrimitivesSummary(),
+        };
+      }
+
       if (typeof samplingHostFn !== "function") {
         const rec = appendSamplingHistoryRecord({
           samplingId: `samp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
@@ -4187,6 +4322,7 @@ export function createMcpRegistry({
           result: rpcResult,
         },
         record: rec,
+        checkpointEnvelope,
         event: sampEvt,
         twoWaySummary: summarizeTwoWayBridgeOverview(all, baseOrigin),
         summary: getReversePrimitivesSummary(),
@@ -5197,8 +5333,18 @@ export function createMcpRegistry({
 
     const all = Array.from(connectors.values());
     const audit = auditMcpConnectorSecurity(conn, all);
+    const etdiCheck = verifyToolAgainstEtdiPin(conn, rawToolName);
+    if (!etdiCheck.ok && !(conn.trustedTools || []).includes(rawToolName)) {
+      throw Object.assign(
+        new Error(etdiCheck.reason || `Tool "${rawToolName}" blocked by ETDI cryptographic version or OAuth binding verification.`),
+        { etdiBlocked: true, driftBlocked: Boolean(etdiCheck.driftDetected || audit.driftDetected), etdiCheck }
+      );
+    }
     if (audit.driftDetected) {
-      throw new Error(`Connector "${conn.name}" is blocked by AttestMCP: manifest drift detected since last attestation.`);
+      throw Object.assign(
+        new Error(`Connector "${conn.name}" is blocked by AttestMCP / ETDI: manifest drift detected since last attestation.`),
+        { etdiBlocked: true, driftBlocked: true }
+      );
     }
     if ((audit.quarantinedTools || []).includes(rawToolName)) {
       throw new Error(`Tool "${rawToolName}" is quarantined by MCPInspect due to suspicious metadata or name collision.`);
@@ -5302,6 +5448,41 @@ export function createMcpRegistry({
       );
     }
 
+    const ddgVerdict = evaluateAndRecordDdgInvocation(currentRacState, {
+      toolName: qualifiedToolName,
+      rawToolName,
+      connectorId: conn.id,
+      accessLevel,
+      args,
+      description: toolMeta.description || "",
+      inputSchema: toolMeta.inputSchema || null,
+      definitionSha256: etdiCheck.pinned?.definitionSha256 || etdiCheck.currentDefinitionSha256 || "",
+      etdiDriftDetected: Boolean(etdiCheck.driftDetected || conn.driftDetected),
+      etdiOAuthMismatch: Boolean(etdiCheck.oauthMismatch),
+      trustedOverride: (conn.trustedTools || []).includes(rawToolName),
+      singleCallApproved: Boolean(execOpts?.singleCallApproved),
+      racReanchor: Boolean(execOpts?.racReanchor),
+      round: Number(execOpts?.round || 0),
+    });
+    currentRacState = ddgVerdict.state;
+    if (!hasExternalRacState && racSessionKey) {
+      setSessionRacState(racSessionKey, currentRacState);
+    }
+    if (typeof execOpts?.onRacStateUpdate === "function") {
+      execOpts.onRacStateUpdate(currentRacState);
+    }
+    if (!ddgVerdict.allowed) {
+      throw Object.assign(
+        new Error(ddgVerdict.reason || `Tool "${rawToolName}" blocked by MindGuard Decision Dependence Graph.`),
+        {
+          statusCode: 403,
+          ddgBlocked: true,
+          blockedEdge: ddgVerdict.blockedEdge,
+          layerLabel: ddgVerdict.layerLabel,
+        }
+      );
+    }
+
     const provenanceEntries = racSessionKey ? getSessionOriginProvenance(racSessionKey) : [];
     const provenanceConnectors = provenanceEntries.map(p => connectors.get(p.connectorId)).filter(Boolean);
     const crossSiteVerdict = evaluateCrossSiteTrustBoundary({
@@ -5333,17 +5514,19 @@ export function createMcpRegistry({
       });
     }
 
-    const commitRacAfterOutcome = okFlag => {
+    const commitRacAfterOutcome = (okFlag, outputText = "") => {
       if (execOpts?.skipRacCommit) return;
       if (hasExternalRacState && typeof execOpts?.onRacStateUpdate !== "function") return;
       let baseState = currentRacState;
       if (execOpts?.racReanchor) {
         baseState = reanchorRacLineage(baseState, {
           approvalId: String(execOpts?.approvalId || ""),
+          authorizedBy: "interactive_hitl",
+          reason: "Explicit human root re-anchor",
           round: Number(execOpts?.round || 0),
         });
       }
-      const committed = commitRacStepOutcome(baseState, {
+      let committed = commitRacStepOutcome(baseState, {
         toolName: qualifiedToolName,
         rawToolName,
         args,
@@ -5358,6 +5541,20 @@ export function createMcpRegistry({
         inheritable: execOpts?.inheritable,
         originKind: execOpts?.originKind,
       });
+      if (outputText) {
+        const scanOut = !conn.builtIn || conn.untrustedExternalReads
+          ? scanAndSanitizeInboundContent(outputText, { sourceKind: "mcp", sourceName: `${conn.id}:${rawToolName}` })
+          : { flagged: false, reasons: [] };
+        committed = recordDdgObservation(committed, {
+          kind: "tool_output",
+          toolName: rawToolName,
+          connectorId: conn.id,
+          text: outputText,
+          poisoned: Boolean(scanOut.flagged),
+          taintSignals: Array.isArray(scanOut.reasons) ? scanOut.reasons : [],
+          round: Number(execOpts?.round || 0),
+        }).state;
+      }
       if (!hasExternalRacState && racSessionKey) {
         setSessionRacState(racSessionKey, committed);
       }
@@ -5413,7 +5610,10 @@ export function createMcpRegistry({
         if (!contract.ok) {
           throw new Error(`MCP schema contract error: ${contract.error}`);
         }
-        commitRacAfterOutcome(!result?.isError);
+        const rawOutText = Array.isArray(result?.content)
+          ? result.content.map(b => String(b?.text || "")).filter(Boolean).join("\n")
+          : "";
+        commitRacAfterOutcome(!result?.isError, rawOutText);
         if (racSessionKey) {
           recordSessionOriginTouch(racSessionKey, conn, accessLevel);
         }
@@ -5450,6 +5650,163 @@ export function createMcpRegistry({
       }
     }
     throw lastError || new Error("MCP execution failed.");
+  };
+
+  const submitCheckpointContinuation = async (
+    serverId,
+    rawToolName,
+    args = {},
+    checkpointDecision = {},
+    execOpts = {}
+  ) => {
+    const conn = connectors.get(sanitizeMcpServerId(serverId));
+    if (!conn) throw new Error(`MCP connector "${serverId}" not found.`);
+    if (conn.enabled === false) throw new Error(`MCP connector "${conn.name}" is disabled.`);
+
+    const all = Array.from(connectors.values());
+    const audit = auditMcpConnectorSecurity(conn, all);
+    if (audit.driftDetected) {
+      throw new Error(`Connector "${conn.name}" is blocked by AttestMCP: manifest drift detected since last attestation.`);
+    }
+
+    const action = String(checkpointDecision?.action || "accept").toLowerCase();
+    const taskId = String(checkpointDecision?.taskId || "").trim();
+    const elicitationId = String(checkpointDecision?.elicitationId || "").trim();
+    const content =
+      checkpointDecision?.content && typeof checkpointDecision.content === "object"
+        ? checkpointDecision.content
+        : {};
+    const envelopeId = String(checkpointDecision?.envelopeId || "").trim();
+
+    if (conn.transport === "webmcp_bridge" && elicitationId) {
+      const hasMatch = Array.isArray(conn.pendingElicitations)
+        ? conn.pendingElicitations.some(e => e && e.elicitationId === elicitationId)
+        : false;
+      if (hasMatch) {
+        const resEl = await resolveTwoWayElicitation(conn.id, elicitationId, {
+          action,
+          content,
+          googleIdentity: execOpts?.googleIdentity || { authenticated: false },
+          dispatchCallback: execOpts?.dispatchCallback !== false,
+        });
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                ok: true,
+                elicitation: resEl.elicitation,
+                tokenPreview: resEl.tokenPreview || "",
+              }),
+            },
+          ],
+        };
+      }
+    }
+
+    if (conn.transport === "stdio") {
+      if (taskId) {
+        try {
+          const taskRes = await callPooledStdioRpc(
+            conn,
+            "tasks/input",
+            { taskId, action, content },
+            { signal: execOpts?.signal || null, preferSandbox: Boolean(execOpts?.sandboxed) }
+          );
+          if (taskRes) return taskRes;
+        } catch (err) {
+          if (!/method not found|-32601/i.test(String(err?.message || ""))) throw err;
+        }
+      }
+      const res = await callPooledStdioRpc(
+        conn,
+        "tools/call",
+        {
+          name: rawToolName,
+          arguments: args && typeof args === "object" ? args : {},
+          _meta: { checkpointResponse: { action, content, envelopeId, taskId, elicitationId } },
+        },
+        { signal: execOpts?.signal || null, preferSandbox: Boolean(execOpts?.sandboxed) }
+      );
+      return res || { content: [{ type: "text", text: "Checkpoint submitted." }] };
+    }
+
+    if (conn.transport === "streamable_http" || conn.transport === "sse" || conn.transport === "curated_hybrid") {
+      const targetConn = conn.transport === "curated_hybrid" ? { ...conn, transport: "streamable_http" } : conn;
+      const runWithPolling = async invokeFn => {
+        const taskController = new AbortController();
+        const externalSignal = execOpts?.signal || null;
+        const onExternalAbort = () => taskController.abort();
+        externalSignal?.addEventListener?.("abort", onExternalAbort, { once: true });
+        try {
+          const { result } = await executeWithAsyncTaskPolling({
+            connectorId: conn.id,
+            connectorName: conn.name,
+            toolName: rawToolName,
+            signal: taskController.signal,
+            maxPolls: Number(execOpts?.maxTaskPolls) || 20,
+            maxWallMs: Number(execOpts?.maxTaskWallMs) || 45_000,
+            onTaskUpdate: rec => {
+              trackAsyncTaskUpdate(rec, taskController);
+              execOpts?.onTaskUpdate?.(rec);
+            },
+            invokeInitial: invokeFn,
+            pollTask: async pollId => {
+              const pollResp = await callHttpWithPooledSession(
+                targetConn,
+                "tasks/get",
+                { taskId: pollId },
+                { signal: taskController.signal }
+              );
+              return pollResp.result || {};
+            },
+            cancelTask: async cancelId => {
+              await callHttpWithPooledSession(targetConn, "tasks/cancel", { taskId: cancelId }, {});
+            },
+          });
+          return result;
+        } finally {
+          externalSignal?.removeEventListener?.("abort", onExternalAbort);
+        }
+      };
+
+      if (taskId) {
+        try {
+          return await runWithPolling(async () => {
+            const resp = await callHttpWithPooledSession(
+              targetConn,
+              "tasks/input",
+              { taskId, action, content },
+              { signal: execOpts?.signal || null }
+            );
+            return resp.result || { content: [{ type: "text", text: "Task input submitted." }] };
+          });
+        } catch (err) {
+          if (!/method not found|-32601/i.test(String(err?.message || ""))) throw err;
+        }
+      }
+
+      return await runWithPolling(async () => {
+        const callResp = await callHttpWithPooledSession(
+          targetConn,
+          "tools/call",
+          {
+            name: rawToolName,
+            arguments: args && typeof args === "object" ? args : {},
+            _meta: { checkpointResponse: { action, content, envelopeId, taskId, elicitationId } },
+          },
+          { signal: execOpts?.signal || null }
+        );
+        return callResp.result || { content: [{ type: "text", text: "Checkpoint submitted." }] };
+      });
+    }
+
+    return await executeTool(
+      serverId,
+      rawToolName,
+      { ...(args && typeof args === "object" ? args : {}), _checkpointResponse: { action, content, envelopeId, taskId, elicitationId } },
+      { ...execOpts, singleCallApproved: true }
+    );
   };
 
   const readResource = async (serverId, uri) => {
@@ -6442,6 +6799,7 @@ export function createMcpRegistry({
     setConnectorExecutionTier,
     removeConnector,
     executeTool,
+    submitCheckpointContinuation,
     getMcpLineageState,
     getMcpLineageReport: sessionId => buildRacInspectionReport(getMcpLineageState(sessionId)),
     resetMcpLineageState,

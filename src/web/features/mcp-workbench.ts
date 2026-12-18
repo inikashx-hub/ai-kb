@@ -14,6 +14,13 @@ import { summarizeTwoWayBridgeOverview } from "../../lib/mcp-bidirectional-bridg
 import { summarizeReversePrimitivesOverview } from "../../lib/mcp-reverse-primitives-core.mjs";
 import { summarizeCrossSiteTrustPosture } from "../../lib/mcp-cross-site-trust-core.mjs";
 import {
+  DEFAULT_MCP_WEB_SURFACES,
+  canRenderMcpAppsUi,
+  compileMcpWebSurfaceTools,
+  isMcpAppsUiContent,
+  isMcpUiResourceUri,
+} from "../../lib/mcp-protocol-core.mjs";
+import {
   buildToolArgsTemplate,
   formatGuardPresetPayload,
   normalizeMcpSubTab,
@@ -22,6 +29,8 @@ import {
   type McpSubTab,
 } from "./mcp-helpers.js";
 import { switchMode } from "./navigation.js";
+import { buildJsonSchemaFormFieldsHtml, collectJsonSchemaFormValues } from "./tool-approval-ui.js";
+import { mountSandboxedSrcdocIframe, unmountSandboxedSrcdocIframe } from "./tutor-coding.js";
 import { edgeAuthHeaders, edgeRelayAwareFetch, getUnifiedEdgeEndpoints } from "./tutor-storage.js";
 
 const SCOPED_SUB_TABS = new Set<McpSubTab>(["security", "pool", "benchmarks", "design"]);
@@ -44,6 +53,7 @@ let twoWayActionLoading = false;
 let twoWayFormStatusMsg = "";
 let twoWaySelectedSiteId = "";
 const twoWayOneTimeSecrets = new Map<string, string>();
+const twoWayElicitDrafts = new Map<string, { values: Record<string, any>; fieldErrors: Record<string, string> }>();
 let reverseSubSaving = false;
 let reverseSampleRunning = false;
 let reverseSubStatusMsg = "";
@@ -57,6 +67,8 @@ let crossSiteMstiLoading = false;
 let crossSiteSimLoading = false;
 let autoMcpLoading = false;
 let autoMcpStatusMsg = "";
+let mcpAppsLoading = false;
+let mcpAppsStatusMsg = "";
 
 export function getMcpBaseUrl(): string {
   const endpoints = getUnifiedEdgeEndpoints();
@@ -212,39 +224,39 @@ function renderTwoWayBridgeCard(): void {
 
   if (elicitListEl) {
     const elicitations = Array.isArray(summary?.elicitations) ? summary.elicitations : [];
+    const byElicitId = new Map<string, any>(elicitations.map((e: any) => [String(e.elicitationId || ""), e]));
     elicitListEl.innerHTML = elicitations.length
       ? elicitations
           .slice(0, 10)
           .map((el: any) => {
+            const elicitId = String(el.elicitationId || "");
             const st = String(el.status || "pending").toLowerCase();
             const isPending = st === "pending";
             const badgeCls = st === "accepted" ? "ok" : st === "declined" || st === "cancelled" ? "err" : "warn";
-            const fields = Array.isArray(el.requestedFields) ? el.requestedFields : [];
-            const fieldsHtml = isPending
-              ? `<div class="mcp-two-way-elicit-fields">${fields
-                  .map((f: any) => {
-                    const key = String(f.key || "response");
-                    const label = String(f.label || key);
-                    if (f.type === "boolean") {
-                      return `<label class="checkbox-label"><input type="checkbox" data-elicit-field="${escapeHtml(key)}" ${f.defaultValue === "true" ? "checked" : ""} /> ${escapeHtml(label)}</label>`;
-                    }
-                    return `<label class="meta">${escapeHtml(label)}<input type="${f.type === "number" ? "number" : "text"}" data-elicit-field="${escapeHtml(key)}" value="${escapeHtml(f.defaultValue || "")}" placeholder="${escapeHtml(label)}" /></label>`;
-                  })
-                  .join("")}</div>
+            const draft = twoWayElicitDrafts.get(elicitId) || { values: {}, fieldErrors: {} };
+            const formHtml = isPending
+              ? `${buildJsonSchemaFormFieldsHtml({
+                  requestedSchema: el.requestedSchema,
+                  requestedFields: el.requestedFields,
+                  formPrefix: `tw_${elicitId}`,
+                  values: draft.values,
+                  fieldErrors: draft.fieldErrors,
+                  disabled: twoWayActionLoading,
+                })}
                 <div class="mcp-two-way-elicit-actions">
-                  <button type="button" class="good-btn" data-elicit-respond="accept" data-conn-id="${escapeHtml(el.connectorId)}" data-elicit-id="${escapeHtml(el.elicitationId)}">Accept &amp; Send Signed Reply</button>
-                  <button type="button" class="rec-btn" data-elicit-respond="decline" data-conn-id="${escapeHtml(el.connectorId)}" data-elicit-id="${escapeHtml(el.elicitationId)}">Decline</button>
+                  <button type="button" class="good-btn" data-elicit-respond="accept" data-conn-id="${escapeHtml(el.connectorId)}" data-elicit-id="${escapeHtml(elicitId)}">Accept &amp; Send Signed Reply</button>
+                  <button type="button" class="rec-btn" data-elicit-respond="decline" data-conn-id="${escapeHtml(el.connectorId)}" data-elicit-id="${escapeHtml(elicitId)}">Decline</button>
                 </div>`
               : `<div class="meta" style="margin-top:6px;">Resolved (${escapeHtml(st)})${el.callbackStatus ? ` · Callback: ${escapeHtml(el.callbackStatus)}` : ""}${el.tokenPreview ? ` · Token ${escapeHtml(el.tokenPreview)}` : ""}</div>`;
             return `
-              <div class="tutor-mcp-eval-case-row" data-elicit-card="${escapeHtml(el.elicitationId)}">
+              <div class="tutor-mcp-eval-case-row" data-elicit-card="${escapeHtml(elicitId)}">
                 <div class="tutor-mcp-eval-case-top">
                   <strong>${escapeHtml(el.connectorName || el.connectorId)}</strong>
                   <span class="tutor-mcp-eval-case-status ${badgeCls}">${escapeHtml(st.toUpperCase())}${el.injectionFlagged ? " · SCRUBBED" : ""}</span>
                 </div>
                 <div style="font-size:0.84rem;margin-top:4px;">${escapeHtml(el.message || "Elicitation request")}</div>
-                <div class="meta" style="margin-top:4px;">Callback: ${escapeHtml(el.callbackUrl || "origin-pinned")} · Audience: ${escapeHtml(el.targetAudience || "")}</div>
-                ${fieldsHtml}
+                <div class="meta" style="margin-top:4px;">${el.checkpointKind ? `${escapeHtml(el.checkpointKind)} · ` : ""}Callback: ${escapeHtml(el.callbackUrl || "origin-pinned")} · Audience: ${escapeHtml(el.targetAudience || "")}</div>
+                ${formHtml}
               </div>
             `;
           })
@@ -259,14 +271,21 @@ function renderTwoWayBridgeCard(): void {
         if (!connId || !elicitId) return;
 
         const card = btn.closest("[data-elicit-card]");
-        const content: Record<string, any> = {};
-        card?.querySelectorAll("[data-elicit-field]")?.forEach((inp: any) => {
-          const k = inp.dataset.elicitField;
-          if (!k) return;
-          if (inp.type === "checkbox") content[k] = Boolean(inp.checked);
-          else if (inp.type === "number") content[k] = Number(inp.value || 0);
-          else content[k] = String(inp.value || "").trim();
-        });
+        const elObj = byElicitId.get(elicitId);
+        let content: Record<string, any> = {};
+        if (action === "accept") {
+          const collected = collectJsonSchemaFormValues(card, elObj?.requestedSchema || elObj?.requestedFields);
+          twoWayElicitDrafts.set(elicitId, {
+            values: collected.rawContent,
+            fieldErrors: collected.fieldErrors,
+          });
+          if (!collected.ok) {
+            twoWayFormStatusMsg = collected.errors[0] || "Fix highlighted fields before replying.";
+            renderTwoWayBridgeCard();
+            return;
+          }
+          content = collected.content;
+        }
 
         twoWayActionLoading = true;
         twoWayFormStatusMsg = `Signing & dispatching ${action} reply for ${elicitId}...`;
@@ -282,6 +301,7 @@ function renderTwoWayBridgeCard(): void {
           ).catch(() => null);
           const data = await resp?.json().catch(() => ({}));
           if (resp?.ok) {
+            twoWayElicitDrafts.delete(elicitId);
             if (data?.summary) appState.mcpTwoWaySummary = data.summary;
             twoWayFormStatusMsg = `Elicitation ${action}: ${data?.elicitation?.callbackStatus || "processed"}${data?.tokenPreview ? ` · JWT ${data.tokenPreview}` : ""}`;
             if (onReloadConnectorsGlobal) void onReloadConnectorsGlobal();
@@ -619,9 +639,11 @@ function renderPlaygroundPane(): void {
   const resSel = domEl("mcpResSelect") as HTMLSelectElement | null;
   const resUriInp = domEl("mcpResUriInput") as HTMLInputElement | null;
   const allResources: Array<{ value: string; label: string; serverId: string; uri: string }> = [];
+  const seenUris = new Set<string>();
   for (const conn of connectors) {
     for (const r of Array.isArray(conn?.resources) ? conn.resources : []) {
       if (!r?.uri) continue;
+      seenUris.add(String(r.uri));
       allResources.push({
         value: JSON.stringify({ serverId: conn.id, uri: r.uri }),
         label: `${conn.name || conn.id} · ${r.name || r.uri}`,
@@ -629,6 +651,15 @@ function renderPlaygroundPane(): void {
         uri: r.uri,
       });
     }
+  }
+  for (const surf of DEFAULT_MCP_WEB_SURFACES) {
+    if (seenUris.has(surf.uiUri)) continue;
+    allResources.push({
+      value: JSON.stringify({ serverId: "study-actions", uri: surf.uiUri }),
+      label: `MCP-Web UI · ${surf.title} (${surf.uiUri})`,
+      serverId: "study-actions",
+      uri: surf.uiUri,
+    });
   }
   const selectedResVal = syncSelectOptions(resSel, allResources);
   if (resUriInp && !resUriInp.value.trim() && selectedResVal) {
@@ -640,18 +671,58 @@ function renderPlaygroundPane(): void {
 
   const resStatus = domEl("mcpResStatusMeta");
   const resPre = domEl("mcpResResultPre");
+  const resHost = domEl("mcpResUiFrameHost");
+  const resToggleRawBtn = domEl("mcpResToggleRawBtn") as HTMLButtonElement | null;
   const resOut = appState.mcpResourceResult;
+  const hasRenderedUi = Boolean(resOut?.rendered?.srcdoc);
   if (resStatus) {
     if (resourceLoading) {
       resStatus.textContent = "Reading MCP resource...";
     } else if (resOut?.error) {
       resStatus.textContent = `Resource read failed: ${resOut.error}`;
+    } else if (resOut?.mcpApp?.isUiResource && !resOut?.mcpApp?.allowed) {
+      resStatus.textContent = `AttestMCP Blocked UI (${resOut.mcpApp.code || "LOCKED"}): ${resOut.mcpApp.reason || "Attestation and opt-in required."}`;
+    } else if (hasRenderedUi) {
+      resStatus.textContent = `Rendered sandboxed ${resOut.rendered.kind === "declarative_surface" ? "MCP-Web Surface" : "MCP App"} (${resOut.uri || resOut.rendered.uri})`;
     } else if (resOut?.contents) {
       resStatus.textContent = `Loaded ${resOut.contents.length} content block(s) from ${resOut.uri || "resource"}.`;
     }
   }
+  if (resToggleRawBtn) {
+    resToggleRawBtn.classList.toggle("hidden", !hasRenderedUi);
+    resToggleRawBtn.textContent = appState.mcpResShowRaw ? "Hide Raw" : "Raw Payload";
+  }
+  if (resHost) {
+    if (hasRenderedUi) {
+      resHost.classList.remove("hidden");
+      const sig = `${resOut.rendered.bridgeNonce || ""}:${resOut.uri || resOut.rendered.uri || ""}`;
+      if (resHost.dataset.renderedSig !== sig) {
+        resHost.dataset.renderedSig = sig;
+        mountSandboxedSrcdocIframe(resHost, String(resOut.rendered.srcdoc), {
+          isPrebuiltSrcdoc: true,
+          bridgeNonce: String(resOut.rendered.bridgeNonce || ""),
+          title: String(resOut.rendered.title || resOut.uri || "MCP App UI"),
+          onBridgeAction: (action, payload) => {
+            if (action === "mcp_ui_action" && payload?.surfaceId && payload?.actionName) {
+              void dispatchMcpAppsAction(
+                String(payload.surfaceId),
+                String(payload.actionName),
+                payload.args || {},
+                "playground"
+              );
+            }
+          },
+        });
+      }
+    } else {
+      resHost.classList.add("hidden");
+      delete resHost.dataset.renderedSig;
+      unmountSandboxedSrcdocIframe(resHost);
+    }
+  }
   if (resPre) {
-    const showRes = Boolean(resOut && (resOut.contents || resOut.error));
+    const hasOut = Boolean(resOut && (resOut.contents || resOut.error));
+    const showRes = hasOut && (!hasRenderedUi || Boolean(appState.mcpResShowRaw));
     resPre.classList.toggle("hidden", !showRes);
     if (showRes) {
       const textBlocks = Array.isArray(resOut.contents)
@@ -784,7 +855,9 @@ function renderSecurityPane(): void {
       : quarantinedSet.size > 0
         ? `${quarantinedSet.size} Flagged`
         : "Attested & Verified";
-    metaEl.textContent = `${statusLabel} · Digest ${(audit.manifestDigest || "").slice(0, 14) || "pending"} · ${audit.readToolCount}R/${audit.writeToolCount}W`;
+    const etdiTotal = Number(audit.etdi?.totalPinned ?? Object.keys(conn.discoveryCache?.pinnedTools || {}).length ?? 0);
+    const oauthShort = String(audit.etdi?.oauthBindingSha256 || "").replace(/^sha256:/i, "").slice(0, 8);
+    metaEl.textContent = `${statusLabel} · ${(audit.manifestDigest || "").slice(0, 15) || "pending"} · ${etdiTotal} ETDI pinned${oauthShort ? ` · OAuth ${oauthShort}` : ""} · ${audit.readToolCount}R/${audit.writeToolCount}W`;
   }
 
   if (attestBtn) attestBtn.classList.toggle("hidden", !needsAttest);
@@ -792,26 +865,38 @@ function renderSecurityPane(): void {
 
   if (findingsEl) {
     const findings: any[] = [];
-    if (audit.driftDetected) {
-      findings.push({
-        severity: "critical",
-        message: "Manifest drift detected: tool/resource definitions changed since last operator attestation.",
-      });
+    const seenMessages = new Set<string>();
+    const pushFinding = (severity: string, message: string) => {
+      const msg = String(message || "").trim();
+      if (!msg || seenMessages.has(msg)) return;
+      seenMessages.add(msg);
+      findings.push({ severity, message: msg });
+    };
+
+    for (const f of Array.isArray(audit.findings) ? audit.findings : []) {
+      if (f?.code === "manifest_drift") {
+        pushFinding("critical", "Manifest drift detected: tool/resource definitions changed since last operator attestation.");
+      } else {
+        pushFinding(f?.severity === "critical" || f?.severity === "high" ? "critical" : "warn", f?.label || f?.message || f?.code || "");
+      }
+    }
+    if (audit.driftDetected && !seenMessages.size) {
+      pushFinding("critical", "Manifest drift detected: tool/resource definitions changed since last operator attestation.");
     }
     if (conn.mstiReport?.mstiDetected) {
       for (const f of Array.isArray(conn.mstiReport.findings) ? conn.mstiReport.findings : []) {
-        findings.push({
-          severity: f.severity === "critical" || f.severity === "high" ? "critical" : "warn",
-          message: `MSTI (${f.code}): ${f.message}`,
-        });
+        pushFinding(
+          f.severity === "critical" || f.severity === "high" ? "critical" : "warn",
+          `MSTI (${f.code}): ${f.message}`
+        );
       }
     }
     for (const r of Array.isArray(audit.toolReports) ? audit.toolReports : []) {
       for (const f of Array.isArray(r.findings) ? r.findings : []) {
-        findings.push({
-          severity: f.severity === "critical" || f.severity === "high" ? "critical" : "warn",
-          message: `${r.toolName}: ${f.label || f.detail || f.code}`,
-        });
+        pushFinding(
+          f.severity === "critical" || f.severity === "high" ? "critical" : "warn",
+          `${r.toolName}: ${f.label || f.detail || f.code}`
+        );
       }
     }
     findingsEl.innerHTML = findings.length
@@ -821,21 +906,41 @@ function renderSecurityPane(): void {
               `<div class="tutor-mcp-finding-row ${escapeHtml(f.severity || "warn")}">${escapeHtml(f.message)}</div>`
           )
           .join("")
-      : `<div class="tutor-mcp-finding-row">Clean manifest: no suspicious metadata, prompt-injection strings, or unverified drift detected.</div>`;
+      : `<div class="tutor-mcp-finding-row">Clean manifest: ETDI SHA-256 pins intact, no metadata poisoning, and no unverified drift detected.</div>`;
   }
 
   if (toolsEl) {
     const tools = Array.isArray(conn.tools) ? conn.tools : [];
+    const reportByTool = new Map<string, any>();
+    for (const r of Array.isArray(audit.toolReports) ? audit.toolReports : []) {
+      if (r?.toolName) reportByTool.set(String(r.toolName), r);
+    }
+    const pinnedMap = (audit.etdi?.pinnedTools || conn.discoveryCache?.pinnedTools || {}) as Record<string, any>;
+
     toolsEl.innerHTML = tools.length
       ? tools
           .map((t: any) => {
             const access = classifyMcpToolAccess(t);
             const isFlagged = quarantinedSet.has(t.name);
+            const report = reportByTool.get(t.name);
+            const pinned = pinnedMap[t.name];
+            const etdiVer = Number(report?.etdiVersion ?? pinned?.version ?? 1);
+            const shaFull = String(report?.definitionSha256 || pinned?.definitionSha256 || "").replace(/^sha256:/i, "");
+            const shaShort = shaFull ? shaFull.slice(0, 8) : "unpinned";
+            const oauthHex = String(pinned?.oauthBinding?.bindingSha256 || "").replace(/^sha256:/i, "");
+            const oauthBound =
+              pinned?.oauthBinding?.credentialMode && pinned.oauthBinding.credentialMode !== "none"
+                ? ` · OAuth ${oauthHex.slice(0, 6)}`
+                : "";
+            let statusTag = isFlagged ? "QUARANTINED" : access.toUpperCase();
+            if (report?.etdiDriftDetected) statusTag = "ETDI RUG-PULL";
+            else if (report?.etdiOAuthMismatch) statusTag = "OAUTH MISMATCH";
+            const isErr = Boolean(isFlagged || report?.etdiDriftDetected || report?.etdiOAuthMismatch);
             return `
               <div class="tutor-mcp-tool-row">
                 <div class="tutor-mcp-tool-top">
                   <span class="tutor-mcp-tool-name">${escapeHtml(t.name)}</span>
-                  <span class="tutor-mcp-tool-meta ${isFlagged ? "err" : "ok"}">${isFlagged ? "QUARANTINED" : access.toUpperCase()}</span>
+                  <span class="tutor-mcp-tool-meta tabular ${isErr ? "err" : "ok"}">${escapeHtml(statusTag)} · v${etdiVer} · ${escapeHtml(shaShort)}${escapeHtml(oauthBound)}</span>
                 </div>
                 <div class="meta">${escapeHtml(String(t.description || "No description").slice(0, 110))}</div>
               </div>
@@ -1099,47 +1204,62 @@ function renderLineagePane(): void {
   const kpiEl = domEl("mcpLineageKpis");
   const nodesEl = domEl("mcpLineageNodesList");
   const violEl = domEl("mcpLineageViolationsList");
+  const edgesEl = domEl("mcpLineageEdgesList");
   const metaEl = domEl("mcpLineageMeta");
   const report = appState.mcpLineageReport;
 
   if (!report) {
-    if (metaEl) metaEl.textContent = "Inspect cross-tool privilege attenuation, trust zone hops, and root re-anchoring per session.";
+    if (metaEl) metaEl.textContent = "Inspect cross-tool privilege attenuation, ETDI verification, and MindGuard causal dependence edges per session.";
     if (kpiEl) {
       kpiEl.innerHTML = `
         <div class="tutor-mcp-metric-cell"><div class="tutor-mcp-metric-label">Lineage Integrity</div><div class="tutor-mcp-metric-val">Pending load</div></div>
-        <div class="tutor-mcp-metric-cell"><div class="tutor-mcp-metric-label">Trust Zone</div><div class="tutor-mcp-metric-val">—</div></div>
-        <div class="tutor-mcp-metric-cell"><div class="tutor-mcp-metric-label">Privilege Ceiling</div><div class="tutor-mcp-metric-val">—</div></div>
-        <div class="tutor-mcp-metric-cell"><div class="tutor-mcp-metric-label">Steps / Blocks</div><div class="tutor-mcp-metric-val">0 / 0</div></div>
+        <div class="tutor-mcp-metric-cell"><div class="tutor-mcp-metric-label">Zone &amp; Ceiling</div><div class="tutor-mcp-metric-val">—</div></div>
+        <div class="tutor-mcp-metric-cell"><div class="tutor-mcp-metric-label">Steps / RAC Blocks</div><div class="tutor-mcp-metric-val">0 / 0</div></div>
+        <div class="tutor-mcp-metric-cell"><div class="tutor-mcp-metric-label">MindGuard DDG</div><div class="tutor-mcp-metric-val">0 edges · 0 blocks</div></div>
       `;
     }
     if (nodesEl) nodesEl.innerHTML = `<div class="tutor-mcp-eval-case-row"><div class="meta">Click Inspect Lineage or execute a tool in Playground to inspect session hops.</div></div>`;
-    if (violEl) violEl.innerHTML = `<div class="tutor-mcp-eval-case-row"><div class="meta">No boundary violations recorded.</div></div>`;
+    if (violEl) violEl.innerHTML = `<div class="tutor-mcp-eval-case-row"><div class="meta">No boundary or poisoning blocks recorded.</div></div>`;
+    if (edgesEl) edgesEl.innerHTML = `<div class="tutor-mcp-eval-case-row"><div class="meta">No MindGuard causal dependence edges recorded yet.</div></div>`;
     return;
   }
 
+  const dg = report.decisionGraph || {};
+  const dgStats = dg.stats || {};
+  const dgNodes = Array.isArray(dg.nodes) ? dg.nodes : [];
+  const dgEdges = Array.isArray(dg.edges) ? dg.edges : [];
+  const dgBlocked = Array.isArray(dg.blockedEdges) ? dg.blockedEdges : [];
+
   if (metaEl) {
     metaEl.textContent = lineageLoading
-      ? "Inspecting RAC workflow lineage..."
-      : `Session "${appState.mcpLineageSessionId}" · Visited: ${(report.visitedConnectors || []).join(", ") || "none"}`;
+      ? "Inspecting RAC workflow lineage & MindGuard DDG..."
+      : `Session "${appState.mcpLineageSessionId}" · Visited: ${(report.visitedConnectors || []).join(", ") || "none"} · DDG ${Number(dgStats.nodeCount ?? dgNodes.length)} nodes`;
   }
 
   if (kpiEl) {
+    const effTier = Number(report.effectivePrivilegeCeiling ?? 4);
+    const rootTier = Number(report.rootPrivilegeCeiling ?? 4);
+    const stepCount = Number(report.stats?.totalSteps ?? report.stats?.stepCount ?? (report.nodes?.length || 0));
+    const blockedCount = Number(report.stats?.blockedSteps ?? report.stats?.blockedCount ?? (report.violations?.length || 0));
+    const edgeCount = Number(dgStats.edgeCount ?? dgEdges.length);
+    const poisonBlocked = Number(dgStats.blockedPoisonPaths ?? dgBlocked.length);
+    const latencyUs = Number(dgStats.lastCheckLatencyUs ?? 0);
     kpiEl.innerHTML = `
       <div class="tutor-mcp-metric-cell">
         <div class="tutor-mcp-metric-label">Lineage Integrity</div>
         <div class="tutor-mcp-metric-val">${report.integrityValid !== false ? "Valid" : "Tampered"}</div>
       </div>
       <div class="tutor-mcp-metric-cell">
-        <div class="tutor-mcp-metric-label">Trust Zone</div>
-        <div class="tutor-mcp-metric-val">${escapeHtml(report.trustZone || "trusted")}</div>
+        <div class="tutor-mcp-metric-label">Zone &amp; Ceiling</div>
+        <div class="tutor-mcp-metric-val">${escapeHtml(report.trustZone || "user_root")} · T${effTier}/T${rootTier}</div>
       </div>
       <div class="tutor-mcp-metric-cell">
-        <div class="tutor-mcp-metric-label">Privilege Ceiling</div>
-        <div class="tutor-mcp-metric-val">${Number(report.effectivePrivilegeCeiling ?? 100)} / ${Number(report.rootPrivilegeCeiling ?? 100)}</div>
+        <div class="tutor-mcp-metric-label">Steps / RAC Blocks</div>
+        <div class="tutor-mcp-metric-val">${stepCount} / ${blockedCount}</div>
       </div>
       <div class="tutor-mcp-metric-cell">
-        <div class="tutor-mcp-metric-label">Steps / Blocks</div>
-        <div class="tutor-mcp-metric-val">${Number(report.stats?.stepCount ?? (report.nodes?.length || 0))} / ${Number(report.stats?.blockedCount ?? (report.violations?.length || 0))}</div>
+        <div class="tutor-mcp-metric-label">MindGuard DDG</div>
+        <div class="tutor-mcp-metric-val">${edgeCount} edges · ${poisonBlocked} blocks${latencyUs > 0 ? ` · ${latencyUs}µs` : ""}</div>
       </div>
     `;
   }
@@ -1155,7 +1275,7 @@ function renderLineagePane(): void {
             <div class="tutor-mcp-eval-case-row">
               <div class="tutor-mcp-eval-case-top">
                 <strong>${escapeHtml(n.toolName || n.qualifiedName || n.kind || "step")}</strong>
-                <span class="tutor-mcp-eval-case-status ${n.taintPropagated ? "warn" : "ok"}">${escapeHtml(n.connectorId || "session")} · L${Number(n.privilegeAfter ?? n.privilegeCeiling ?? 0)}</span>
+                <span class="tutor-mcp-eval-case-status ${n.taintPropagated ? "warn" : "ok"}">${escapeHtml(n.connectorId || "session")} · T${Number(n.privilegeTier ?? n.privilegeAfter ?? n.privilegeCeiling ?? 0)}</span>
               </div>
               <div class="meta">${escapeHtml(n.summary || n.reason || n.trustZone || "")}</div>
             </div>`
@@ -1165,23 +1285,64 @@ function renderLineagePane(): void {
   }
 
   const violations = Array.isArray(report.violations) ? report.violations : [];
+  const mergedBlocks = [
+    ...violations.map((v: any) => ({
+      title: v.ruleId || v.violationKind || v.kind || "RAC Guard",
+      badge: "RAC BLOCK",
+      reason: v.reason || v.message || "",
+    })),
+    ...dgBlocked.map((b: any) => ({
+      title: `${b.sourceTool || "source"} → ${b.targetTool || "target"}`,
+      badge: `DDG · ${b.edgeKind || "poison"}`,
+      reason: b.reason || "",
+    })),
+  ];
+
   if (violEl) {
-    violEl.innerHTML = violations.length
-      ? violations
+    violEl.innerHTML = mergedBlocks.length
+      ? mergedBlocks
           .slice(-12)
           .reverse()
           .map(
-            (v: any) => `
+            (b: any) => `
             <div class="tutor-mcp-eval-case-row">
               <div class="tutor-mcp-eval-case-top">
-                <strong>${escapeHtml(v.ruleId || v.kind || "RAC Guard")}</strong>
-                <span class="tutor-mcp-eval-case-status err">BLOCKED</span>
+                <strong>${escapeHtml(b.title)}</strong>
+                <span class="tutor-mcp-eval-case-status err">${escapeHtml(b.badge)}</span>
               </div>
-              <div class="meta">${escapeHtml(v.reason || v.message || "")}</div>
+              <div class="meta">${escapeHtml(b.reason)}</div>
             </div>`
           )
           .join("")
-      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No RAC boundary violations triggered for this session.</div></div>`;
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No RAC or MindGuard boundary violations triggered for this session.</div></div>`;
+  }
+
+  if (edgesEl) {
+    const nodeById = new Map<string, any>();
+    for (const dn of dgNodes) {
+      if (dn?.nodeId) nodeById.set(String(dn.nodeId), dn);
+    }
+    edgesEl.innerHTML = dgEdges.length
+      ? dgEdges
+          .slice(-12)
+          .reverse()
+          .map((e: any) => {
+            const src = nodeById.get(String(e.sourceNodeId || ""));
+            const tgt = nodeById.get(String(e.targetNodeId || ""));
+            const srcLabel = src ? `${src.kind === "user_intent" ? "intent" : src.toolName || src.kind}` : e.sourceNodeId;
+            const tgtLabel = tgt ? `${tgt.toolName || tgt.kind}` : e.targetNodeId;
+            const poisoned = Boolean(e.poisoningPropagated);
+            return `
+              <div class="tutor-mcp-eval-case-row">
+                <div class="tutor-mcp-eval-case-top">
+                  <strong>${escapeHtml(srcLabel)} &rarr; ${escapeHtml(tgtLabel)}</strong>
+                  <span class="tutor-mcp-eval-case-status ${poisoned ? "err" : "ok"}">${escapeHtml(e.edgeKind || "edge")} · w=${Number(e.causalWeight ?? 0).toFixed(2)} · ${poisoned ? "POISONED" : "CLEAN"}</span>
+                </div>
+                <div class="meta">${escapeHtml(e.reason || "")}</div>
+              </div>`;
+          })
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No MindGuard causal dependence edges recorded yet for this session.</div></div>`;
   }
 }
 
@@ -1287,6 +1448,309 @@ function renderPoolPane(): void {
         await refreshPoolAndTasks();
       });
     });
+  }
+
+  renderMcpAppsPane();
+}
+
+function getSelectedMcpAppOption(): { serverId: string; uri: string; kind: string; surfaceId?: string } {
+  const sel = domEl("mcpAppsSurfaceSelect") as HTMLSelectElement | null;
+  if (sel?.value) {
+    try {
+      const parsed = JSON.parse(sel.value);
+      if (parsed?.uri) return parsed;
+    } catch {}
+  }
+  return {
+    serverId: "study-actions",
+    uri: String(appState.mcpAppsSelectedUri || "ui://ai-kb/study-radar"),
+    kind: "declarative",
+    surfaceId: "study-radar",
+  };
+}
+
+async function dispatchMcpAppsAction(
+  surfaceId: string,
+  actionName: string,
+  args: Record<string, any> = {},
+  source: "pool" | "playground" = "pool"
+): Promise<void> {
+  mcpAppsStatusMsg = `Applying declarative action "${actionName}" on ${surfaceId}...`;
+  if (source === "pool") renderMcpAppsPane();
+  try {
+    const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/apps/action`, {
+      method: "POST",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ surfaceId, actionName, args }),
+    }).catch(() => null);
+    const data = await resp?.json().catch(() => ({}));
+    if (!resp?.ok || !data?.ok) {
+      mcpAppsStatusMsg = `Action "${actionName}" failed: ${data?.error || "request rejected"}`;
+      if (source === "playground" && appState.mcpResourceResult) {
+        appState.mcpResourceResult = { ...appState.mcpResourceResult, error: data?.error || "Action rejected" };
+        renderPlaygroundPane();
+      }
+      renderMcpAppsPane();
+      return;
+    }
+
+    if (Array.isArray(appState.mcpAppsSurfacesData?.surfaces)) {
+      appState.mcpAppsSurfacesData = {
+        ...appState.mcpAppsSurfacesData,
+        surfaces: appState.mcpAppsSurfacesData.surfaces.map((s: any) =>
+          s.surfaceId === data.surfaceId || s.uiUri === data.uiUri ? { ...s, state: data.state } : s
+        ),
+      };
+    }
+
+    const updatedRendered = {
+      ...(data.rendered || {}),
+      uri: data.uiUri,
+      surfaceId: data.surfaceId,
+      state: data.state,
+      bridgeNonce: data.bridgeNonce,
+      mcpApp: {
+        isUiResource: true,
+        allowed: true,
+        code: "LOCAL_DECLARATIVE_UI",
+        reason: "Local declarative MCP-Web surface updated via sandboxed srcdoc bridge.",
+      },
+    };
+
+    if (
+      source === "pool" ||
+      appState.mcpAppsRendered?.uri === data.uiUri ||
+      appState.mcpAppsRendered?.surfaceId === data.surfaceId
+    ) {
+      appState.mcpAppsRendered = updatedRendered;
+    }
+    if (source === "playground" || appState.mcpResourceResult?.uri === data.uiUri) {
+      appState.mcpResourceResult = {
+        ...(appState.mcpResourceResult || {}),
+        ok: true,
+        uri: data.uiUri,
+        rendered: updatedRendered,
+      };
+      renderPlaygroundPane();
+    }
+    mcpAppsStatusMsg = `Updated ${data.surfaceId} via "${data.actionName}" (${(data.changedKeys || []).join(", ") || "no changes"}).`;
+    renderMcpAppsPane();
+  } catch (err: any) {
+    mcpAppsStatusMsg = `Action failed: ${String(err?.message || "network error")}`;
+    renderMcpAppsPane();
+  }
+}
+
+function renderMcpAppsPane(): void {
+  const surfSel = domEl("mcpAppsSurfaceSelect") as HTMLSelectElement | null;
+  const schemaSel = domEl("mcpAppsSchemaModeSelect") as HTMLSelectElement | null;
+  const renderBtn = domEl("mcpAppsRenderBtn") as HTMLButtonElement | null;
+  const toggleRawBtn = domEl("mcpAppsToggleRawBtn") as HTMLButtonElement | null;
+  const kpisEl = domEl("mcpAppsKpis");
+  const statusEl = domEl("mcpAppsStatusMeta");
+  const toolsEl = domEl("mcpAppsToolsList");
+  const hostEl = domEl("mcpAppsSandboxHost");
+  const rawEl = domEl("mcpAppsRawPre");
+
+  const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+  const surfacesData = appState.mcpAppsSurfacesData;
+  const surfaces =
+    Array.isArray(surfacesData?.surfaces) && surfacesData.surfaces.length
+      ? surfacesData.surfaces
+      : DEFAULT_MCP_WEB_SURFACES;
+
+  const connectorApps = Array.isArray(surfacesData?.connectorApps)
+    ? surfacesData.connectorApps
+    : connectors
+        .filter((c: any) => {
+          const res = Array.isArray(c?.resources) ? c.resources : [];
+          return Boolean(
+            c?.protocolProfile?.extensions?.mcpAppsAdvertised ||
+              res.some((r: any) => isMcpUiResourceUri(r?.uri) || isMcpAppsUiContent(r))
+          );
+        })
+        .map((c: any) => {
+          const res = (Array.isArray(c?.resources) ? c.resources : []).filter(
+            (r: any) => isMcpUiResourceUri(r?.uri) || isMcpAppsUiContent(r)
+          );
+          return {
+            id: c.id,
+            name: c.name || c.id,
+            renderGate: canRenderMcpAppsUi(c, res[0]?.uri || "ui://connector/view"),
+            uiResources: res,
+          };
+        });
+
+  const surfaceOptions: Array<{ value: string; label: string; uri: string }> = surfaces.map((s: any) => ({
+    value: JSON.stringify({ serverId: "study-actions", uri: s.uiUri, kind: "declarative", surfaceId: s.surfaceId }),
+    label: `MCP-Web · ${s.title} (${s.uiUri})`,
+    uri: s.uiUri,
+  }));
+
+  for (const cApp of connectorApps) {
+    const uiRes = Array.isArray(cApp.uiResources) && cApp.uiResources.length
+      ? cApp.uiResources
+      : [{ uri: `ui://${cApp.id}/view`, name: "Connector App View" }];
+    for (const r of uiRes) {
+      surfaceOptions.push({
+        value: JSON.stringify({ serverId: cApp.id, uri: r.uri, kind: "connector" }),
+        label: `${cApp.name} · ${r.name || r.uri} [${cApp.renderGate?.allowed ? "Attested Opt-In" : cApp.renderGate?.code || "Locked"}]`,
+        uri: r.uri,
+      });
+    }
+  }
+
+  const preferredOption =
+    surfaceOptions.find(o => o.uri === appState.mcpAppsSelectedUri)?.value || surfaceOptions[0]?.value || "";
+  const chosenVal = syncSelectOptions(
+    surfSel,
+    surfaceOptions.map(o => ({ value: o.value, label: o.label })),
+    preferredOption
+  );
+  if (chosenVal) {
+    try {
+      const parsed = JSON.parse(chosenVal);
+      if (parsed?.uri) appState.mcpAppsSelectedUri = parsed.uri;
+    } catch {}
+  }
+
+  const mode = appState.mcpAppsSchemaMode === "compact_index" ? "compact_index" : "full";
+  if (schemaSel) schemaSel.value = mode;
+
+  const compiled =
+    mode === "compact_index"
+      ? surfacesData?.compiledCompact || compileMcpWebSurfaceTools(surfaces, { forceCompactIndex: true })
+      : surfacesData?.compiledFull || compileMcpWebSurfaceTools(surfaces);
+
+  const selectedOpt = getSelectedMcpAppOption();
+  const matchedConn = connectors.find((c: any) => c.id === selectedOpt.serverId) || null;
+  const gate = canRenderMcpAppsUi(matchedConn, selectedOpt.uri);
+
+  if (renderBtn) {
+    renderBtn.disabled = mcpAppsLoading;
+    renderBtn.textContent = mcpAppsLoading ? "Rendering..." : "Render ui:// View";
+  }
+  if (toggleRawBtn) {
+    toggleRawBtn.textContent = appState.mcpAppsShowRaw ? "Hide Raw" : "Raw Payload";
+  }
+
+  if (kpisEl) {
+    const fullBytes = Number(compiled?.fullSchemaBytes || compiled?.schemaBytes || 0);
+    const activeBytes = Number(compiled?.schemaBytes || 0);
+    const savedPct = fullBytes > 0 ? Math.max(0, Math.round(((fullBytes - activeBytes) / fullBytes) * 100)) : 0;
+    const gateLabel = gate.allowed ? (gate.code === "LOCAL_DECLARATIVE_UI" ? "Local Ready" : "Opt-In Ready") : gate.code;
+    kpisEl.innerHTML = `
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Schema Mode</div>
+        <div class="tutor-mcp-metric-val">${mode === "compact_index" ? "Compact Index" : "Full Small"}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Exposed UI Tools</div>
+        <div class="tutor-mcp-metric-val">${Array.isArray(compiled?.tools) ? compiled.tools.length : 0} tool(s)</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Schema Footprint</div>
+        <div class="tutor-mcp-metric-val">${activeBytes} B${savedPct > 0 ? ` (-${savedPct}%)` : ""}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">AttestMCP UI Gate</div>
+        <div class="tutor-mcp-metric-val">${escapeHtml(gateLabel)}</div>
+      </div>
+    `;
+  }
+
+  if (statusEl) {
+    if (mcpAppsLoading) {
+      statusEl.textContent = "Rendering sandboxed ui:// view via srcdoc host...";
+    } else if (mcpAppsStatusMsg) {
+      statusEl.textContent = mcpAppsStatusMsg;
+    } else {
+      statusEl.textContent = gate.reason || "Select a declarative surface or external ui:// resource and render inside the sandboxed srcdoc host.";
+    }
+  }
+
+  if (toolsEl) {
+    const tools = Array.isArray(compiled?.tools) ? compiled.tools : [];
+    const indexRows =
+      mode === "compact_index" && Array.isArray(compiled?.surfaceIndex)
+        ? compiled.surfaceIndex.map(
+            (idx: any) => `
+            <div class="tutor-mcp-eval-case-row">
+              <div class="tutor-mcp-eval-case-top">
+                <strong>Index: ${escapeHtml(idx.uiUri)}</strong>
+                <span class="tutor-mcp-eval-case-status warn">${Array.isArray(idx.actions) ? idx.actions.length : 0} action(s) · ${(idx.stateKeys || []).length} key(s)</span>
+              </div>
+              <div class="meta">State: ${escapeHtml((idx.stateKeys || []).join(", "))} · Actions: ${escapeHtml((idx.actions || []).map((a: any) => a.name).join(", "))}</div>
+            </div>`
+          )
+        : [];
+    const toolRows = tools.map((t: any) => {
+      const kind = t?._mcpWeb?.kind || "tool";
+      const reqCount = Array.isArray(t?.inputSchema?.required) ? t.inputSchema.required.length : 0;
+      return `
+        <div class="tutor-mcp-eval-case-row">
+          <div class="tutor-mcp-eval-case-top">
+            <strong>${escapeHtml(t.name)}</strong>
+            <span class="tutor-mcp-eval-case-status ok">${escapeHtml(String(kind).toUpperCase())} · ${reqCount} req</span>
+          </div>
+          <div class="meta">${escapeHtml(t.description || "")}</div>
+        </div>
+      `;
+    });
+    const combined = [...toolRows, ...indexRows];
+    toolsEl.innerHTML = combined.length
+      ? combined.join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No declarative MCP-Web schemas compiled yet.</div></div>`;
+  }
+
+  const rendered = appState.mcpAppsRendered;
+  if (hostEl) {
+    if (rendered?.srcdoc) {
+      hostEl.classList.remove("hidden");
+      const sig = `${rendered.bridgeNonce || ""}:${rendered.uri || rendered.surfaceId || ""}`;
+      if (hostEl.dataset.renderedSig !== sig) {
+        hostEl.dataset.renderedSig = sig;
+        mountSandboxedSrcdocIframe(hostEl, String(rendered.srcdoc), {
+          isPrebuiltSrcdoc: true,
+          bridgeNonce: String(rendered.bridgeNonce || ""),
+          title: String(rendered.title || rendered.uri || "MCP App UI"),
+          onBridgeAction: (action, payload) => {
+            if (action === "mcp_ui_action" && payload?.surfaceId && payload?.actionName) {
+              void dispatchMcpAppsAction(
+                String(payload.surfaceId),
+                String(payload.actionName),
+                payload.args || {},
+                "pool"
+              );
+            }
+          },
+        });
+      }
+    } else {
+      hostEl.classList.add("hidden");
+      delete hostEl.dataset.renderedSig;
+      unmountSandboxedSrcdocIframe(hostEl);
+    }
+  }
+
+  if (rawEl) {
+    const showRaw = Boolean(appState.mcpAppsShowRaw);
+    rawEl.classList.toggle("hidden", !showRaw);
+    if (showRaw) {
+      rawEl.textContent = formatJsonPreview(
+        rendered
+          ? {
+              uri: rendered.uri,
+              surfaceId: rendered.surfaceId,
+              kind: rendered.kind,
+              csp: rendered.csp,
+              mcpApp: rendered.mcpApp,
+              state: rendered.state,
+              compiled,
+            }
+          : compiled
+      );
+    }
   }
 }
 
@@ -1920,6 +2384,24 @@ export async function loadAutoMcpCatalog(): Promise<void> {
   renderAutoMcpCard();
 }
 
+export async function loadMcpAppsSurfaces(): Promise<void> {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.isLocalExpress && appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+    renderMcpAppsPane();
+    return;
+  }
+  const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/apps/surfaces`, {
+    headers: edgeAuthHeaders(),
+  }).catch(() => null);
+  if (resp?.ok) {
+    const data = await resp.json().catch(() => ({}));
+    if (data?.ok) {
+      appState.mcpAppsSurfacesData = data;
+    }
+  }
+  renderMcpAppsPane();
+}
+
 export async function loadDesignAndEcosystem(): Promise<void> {
   const endpoints = getUnifiedEdgeEndpoints();
   if (!endpoints?.isLocalExpress && appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
@@ -2096,7 +2578,7 @@ export async function refreshMcpWorkbenchForTab(subTab = appState.mcpActiveSubTa
   } else if (normalized === "security") {
     await Promise.all([loadIdentityGatewaySummary(), loadCrossSiteTrustSummary(), loadLineageReport()]);
   } else if (normalized === "pool") {
-    await refreshPoolAndTasks();
+    await Promise.all([refreshPoolAndTasks(), loadMcpAppsSurfaces()]);
   } else if (normalized === "benchmarks") {
     await refreshMcpTelemetryAndPool();
   } else if (normalized === "design") {
@@ -2295,6 +2777,15 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
         resourceLoading = false;
         renderPlaygroundPane();
       }
+    });
+  }
+
+  const resToggleRawBtn = domEl("mcpResToggleRawBtn");
+  if (resToggleRawBtn && !resToggleRawBtn.dataset.bound) {
+    resToggleRawBtn.dataset.bound = "1";
+    resToggleRawBtn.addEventListener("click", () => {
+      appState.mcpResShowRaw = !appState.mcpResShowRaw;
+      renderPlaygroundPane();
     });
   }
 
@@ -3069,6 +3560,68 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
         body: JSON.stringify({ mcpAppsOptIn: appsOptInCheck.checked }),
       }).catch(() => null);
       if (onReloadConnectors) await onReloadConnectors();
+      await loadMcpAppsSurfaces();
+    });
+  }
+
+  const appsSurfSel = domEl("mcpAppsSurfaceSelect") as HTMLSelectElement | null;
+  if (appsSurfSel && !appsSurfSel.dataset.bound) {
+    appsSurfSel.dataset.bound = "1";
+    appsSurfSel.addEventListener("change", () => {
+      const opt = getSelectedMcpAppOption();
+      if (opt?.uri) appState.mcpAppsSelectedUri = opt.uri;
+      mcpAppsStatusMsg = "";
+      renderMcpAppsPane();
+    });
+  }
+
+  const appsSchemaSel = domEl("mcpAppsSchemaModeSelect") as HTMLSelectElement | null;
+  if (appsSchemaSel && !appsSchemaSel.dataset.bound) {
+    appsSchemaSel.dataset.bound = "1";
+    appsSchemaSel.addEventListener("change", () => {
+      appState.mcpAppsSchemaMode = appsSchemaSel.value === "compact_index" ? "compact_index" : "full";
+      renderMcpAppsPane();
+    });
+  }
+
+  const appsToggleRawBtn = domEl("mcpAppsToggleRawBtn");
+  if (appsToggleRawBtn && !appsToggleRawBtn.dataset.bound) {
+    appsToggleRawBtn.dataset.bound = "1";
+    appsToggleRawBtn.addEventListener("click", () => {
+      appState.mcpAppsShowRaw = !appState.mcpAppsShowRaw;
+      renderMcpAppsPane();
+    });
+  }
+
+  const appsRenderBtn = domEl("mcpAppsRenderBtn");
+  if (appsRenderBtn && !appsRenderBtn.dataset.bound) {
+    appsRenderBtn.dataset.bound = "1";
+    appsRenderBtn.addEventListener("click", async () => {
+      const opt = getSelectedMcpAppOption();
+      mcpAppsLoading = true;
+      mcpAppsStatusMsg = `Rendering ${opt.uri} inside sandboxed srcdoc host...`;
+      renderMcpAppsPane();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/apps/render`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            serverId: opt.serverId || "study-actions",
+            uri: opt.uri,
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok && data?.srcdoc) {
+          appState.mcpAppsRendered = data;
+          mcpAppsStatusMsg = `Mounted ${data.kind === "declarative_surface" ? "MCP-Web Surface" : "Sandboxed MCP App"} (${data.uri || opt.uri}) · Strict CSP`;
+        } else {
+          appState.mcpAppsRendered = null;
+          mcpAppsStatusMsg = data?.mcpApp?.reason || data?.error || `Blocked (${resp?.status || 0})`;
+        }
+      } finally {
+        mcpAppsLoading = false;
+        renderMcpAppsPane();
+      }
     });
   }
 

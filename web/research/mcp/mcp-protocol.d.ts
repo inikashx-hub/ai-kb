@@ -64,6 +64,10 @@ export declare function normalizeMcpTaskRecord(raw?: any): {
     status: string;
     statusMessage: string;
     pollInterval: number;
+    requestedSchema?: any;
+    requestedFields?: any;
+    elicitation?: any;
+    samplingRequest?: any;
     createdAt: string;
     updatedAt: string;
 };
@@ -89,11 +93,31 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
         status: string;
         statusMessage: string;
         pollInterval: number;
+        requestedSchema?: any;
+        requestedFields?: any;
+        elicitation?: any;
+        samplingRequest?: any;
         createdAt: string;
         updatedAt: string;
     };
-    taskRecord?: undefined;
+    taskRecord: {
+        taskId: string;
+        connectorId: string;
+        connectorName: string;
+        toolName: string;
+        status: string;
+        statusMessage: string;
+        pollInterval: number;
+        requestedSchema?: any;
+        requestedFields?: any;
+        elicitation?: any;
+        samplingRequest?: any;
+        createdAt: string;
+        updatedAt: string;
+    };
+    inputRequired: boolean;
 } | {
+    inputRequired?: undefined;
     result: any;
     task: {
         taskId: string;
@@ -103,6 +127,29 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
         status: string;
         statusMessage: string;
         pollInterval: number;
+        requestedSchema?: any;
+        requestedFields?: any;
+        elicitation?: any;
+        samplingRequest?: any;
+        createdAt: string;
+        updatedAt: string;
+    };
+    taskRecord?: undefined;
+} | {
+    inputRequired?: undefined;
+    result: any;
+    task: {
+        taskId: string;
+        connectorId: string;
+        connectorName: string;
+        toolName: string;
+        status: string;
+        statusMessage: string;
+        pollInterval: number;
+        requestedSchema?: any;
+        requestedFields?: any;
+        elicitation?: any;
+        samplingRequest?: any;
         createdAt: string;
         updatedAt: string;
         pollCount: number;
@@ -115,9 +162,14 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
         status: string;
         statusMessage: string;
         pollInterval: number;
+        requestedSchema?: any;
+        requestedFields?: any;
+        elicitation?: any;
+        samplingRequest?: any;
         createdAt: string;
         updatedAt: string;
         pollCount: number;
     };
 }>;
+export * from './mcp-apps-ui.js';
 //# sourceMappingURL=mcp-protocol.d.ts.map

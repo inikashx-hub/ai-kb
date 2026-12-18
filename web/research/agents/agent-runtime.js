@@ -11,6 +11,7 @@ import { inspectOutboundPayloadDlp } from '../security/security-core.js';
 import { buildMutatingToolPreviewReceipt, canonicalizeJson, computeArgDigestSha256Async, verifyMutatingToolCommitReceipt, } from '../security/structural-policy.js';
 import { extractTransientWorkspaceTokens, mergeWorkspaceTokenMaps } from '../workspace/workspace-token-helpers.js';
 import { canonicalizeSystemPromptSections } from './contextpilot.js';
+import { resolveServerInitiatedCheckpointSubmission } from '../mcp/mcp-reverse-primitives.js';
 export { extractTrackTags };
 export function parseMemoryNotes(rawText) {
     return parseMemoryNotesFromResponse(rawText);
@@ -526,6 +527,45 @@ export async function validateAndAuthorizeToolApprovalCore({ jobId = '', runId =
             };
         }
     }
+    const isReverseCheckpoint = Boolean(pendingAction?.kind === 'mcp_reverse_checkpoint' ||
+        pendingAction?.category === 'mcp_reverse_checkpoint' ||
+        pendingAction?.checkpointEnvelope);
+    const rawFormAction = String(body?.formAction || (body?.approved ? 'accept' : 'decline')).trim().toLowerCase();
+    let validatedFormContent = null;
+    let validatedFormAction = rawFormAction === 'cancel' ? 'cancel' : rawFormAction === 'decline' || !body?.approved ? 'decline' : 'accept';
+    if (isReverseCheckpoint) {
+        const ckEnvelope = pendingAction?.checkpointEnvelope || {
+            requestedSchema: pendingAction?.requestedSchema,
+            requestedFields: pendingAction?.requestedFields,
+        };
+        const subRes = resolveServerInitiatedCheckpointSubmission(ckEnvelope, {
+            action: body?.approved ? 'accept' : validatedFormAction,
+            content: body?.formContent && typeof body.formContent === 'object' ? body.formContent : {},
+        });
+        if (body?.approved && !subRes.ok) {
+            return {
+                ok: false,
+                status: 400,
+                body: {
+                    error: subRes.errors.join(' ') || 'Schema validation failed for checkpoint input.',
+                    errors: subRes.errors,
+                    code: 'checkpoint_schema_validation_failed',
+                },
+            };
+        }
+        validatedFormAction = subRes.action;
+        validatedFormContent = subRes.content;
+        if (body?.approved && validatedFormContent) {
+            const formDlp = inspectOutboundPayloadDlp(pendingToolName || 'mcp_reverse_checkpoint', validatedFormContent);
+            if (formDlp.blocked) {
+                return {
+                    ok: false,
+                    status: 400,
+                    body: { error: formDlp.blockReason, blockedByDlp: true, dlpTier: formDlp.tier },
+                };
+            }
+        }
+    }
     const choiceRes = resolvePreferenceChoiceSelection({
         body,
         pendingAction: pendingAction || {},
@@ -535,7 +575,7 @@ export async function validateAndAuthorizeToolApprovalCore({ jobId = '', runId =
     let resolvedEditedArgs = choiceRes.resolvedArgs;
     if (body?.approved) {
         const editedArgs = resolvedEditedArgs;
-        if (pendingToolName) {
+        if (pendingToolName && !isReverseCheckpoint) {
             submittedArgDigestSha256 = await computeArgDigestSha256Async(pendingToolName, editedArgs);
             const lockedDigest = String(pendingArgDigestSha256 || '').trim() ||
                 (await computeArgDigestSha256Async(pendingToolName, pendingArgs || {}));
@@ -735,6 +775,9 @@ export async function validateAndAuthorizeToolApprovalCore({ jobId = '', runId =
             resolvedArgs: resolvedEditedArgs,
             selectedChoice: choiceRes.selectedOption,
             choiceApplied: choiceRes.choiceApplied,
+            isReverseCheckpoint,
+            formAction: validatedFormAction,
+            formContent: validatedFormContent,
             committedPreviewReceipt: committedPreviewReceipt || null,
             committedDigestSha256: String(committedPreviewReceipt?.commitDigestSha256 || body?.commitDigestSha256 || ''),
             requiresEndorsement: Boolean(requiresEndorsement),
@@ -750,6 +793,9 @@ export async function validateAndAuthorizeToolApprovalCore({ jobId = '', runId =
         resolvedArgs: resolvedEditedArgs,
         selectedChoice: choiceRes.selectedOption,
         choiceApplied: choiceRes.choiceApplied,
+        isReverseCheckpoint,
+        formAction: validatedFormAction,
+        formContent: validatedFormContent,
         committedPreviewReceipt: null,
         committedDigestSha256: '',
         requiresEndorsement: Boolean(requiresEndorsement),
@@ -767,19 +813,26 @@ export function buildApprovalResolvedEvent({ jobId = '', approvalId = '', thread
     };
 }
 export function buildWorkerWaitClarification({ pendingAction = {}, targetNodeId = '' } = {}) {
+    const isReverseCp = pendingAction?.kind === 'mcp_reverse_checkpoint' || Boolean(pendingAction?.checkpointEnvelope);
     const choiceOptions = Array.isArray(pendingAction?.choiceOptions)
         ? pendingAction.choiceOptions
         : [];
-    const isPreference = pendingAction?.kind === 'preference_choice' || choiceOptions.length >= 2;
-    const options = isPreference
-        ? [...choiceOptions.map(o => o.label), 'Deny']
-        : ['Approve & Run', 'Deny'];
+    const isPreference = !isReverseCp && (pendingAction?.kind === 'preference_choice' || choiceOptions.length >= 2);
+    const options = isReverseCp
+        ? ['Submit & Resume', 'Decline']
+        : isPreference
+            ? [...choiceOptions.map(o => o.label), 'Deny']
+            : ['Approve & Run', 'Deny'];
     return {
-        kind: isPreference ? 'preference_choice' : 'mcp_write_approval',
-        question: isPreference && (pendingAction?.choiceQuestion || pendingAction?.question)
-            ? String(pendingAction.choiceQuestion || pendingAction.question)
-            : `Approve external write action "${pendingAction.rawToolName}" on ${pendingAction.serverName}?`,
-        detail: pendingAction.summary || 'Review arguments before running this external write tool.',
+        kind: isReverseCp ? 'mcp_reverse_checkpoint' : isPreference ? 'preference_choice' : 'mcp_write_approval',
+        ...(isReverseCp && pendingAction?.checkpointKind ? { checkpointKind: pendingAction.checkpointKind } : {}),
+        ...(isReverseCp && pendingAction?.requestedSchema ? { requestedSchema: pendingAction.requestedSchema } : {}),
+        question: isReverseCp && pendingAction?.question
+            ? String(pendingAction.question)
+            : isPreference && (pendingAction?.choiceQuestion || pendingAction?.question)
+                ? String(pendingAction.choiceQuestion || pendingAction.question)
+                : `Approve external write action "${pendingAction.rawToolName}" on ${pendingAction.serverName}?`,
+        detail: pendingAction.detail || pendingAction.summary || 'Review arguments before running this external write tool.',
         options,
         ...(choiceOptions.length > 0 ? { choiceOptions } : {}),
         modelNodeId: targetNodeId || '',
@@ -789,14 +842,17 @@ export function buildWorkerWaitClarification({ pendingAction = {}, targetNodeId 
 }
 export function buildApprovalNotificationPayload({ threadId = '', jobId = '', runId = '', pendingAction = {}, approval = null, resolveUrl = '', } = {}) {
     const toolLabel = pendingAction.rawToolName || pendingAction.toolName || '';
+    const isReverseCp = pendingAction?.kind === 'mcp_reverse_checkpoint' || Boolean(pendingAction?.checkpointEnvelope);
     const choiceOptions = Array.isArray(pendingAction?.choiceOptions) ? pendingAction.choiceOptions : [];
-    const isPreference = pendingAction?.kind === 'preference_choice' || choiceOptions.length >= 2;
+    const isPreference = !isReverseCp && (pendingAction?.kind === 'preference_choice' || choiceOptions.length >= 2);
     return {
-        kind: isPreference ? 'preference_choice' : 'worker_waiting',
+        kind: isReverseCp ? 'mcp_reverse_checkpoint' : isPreference ? 'preference_choice' : 'worker_waiting',
         threadId,
-        title: isPreference
-            ? (pendingAction.choiceQuestion || `Choice Needed: ${toolLabel || 'Action'}`).slice(0, 140)
-            : (toolLabel ? `Approval Required: ${toolLabel}` : 'Approval Needed'),
+        title: isReverseCp
+            ? String(pendingAction.question || `Input Requested: ${toolLabel || 'MCP Task'}`).slice(0, 140)
+            : isPreference
+                ? (pendingAction.choiceQuestion || `Choice Needed: ${toolLabel || 'Action'}`).slice(0, 140)
+                : (toolLabel ? `Approval Required: ${toolLabel}` : 'Approval Needed'),
         body: pendingAction.previewReceipt?.diffSummary || pendingAction.summary || approval?.question || 'External write tool waiting for confirmation.',
         extraPush: {
             jobId,

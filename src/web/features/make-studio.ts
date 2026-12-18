@@ -32,7 +32,6 @@ import {
   toggleResolveDeliverableComment,
 } from "../../lib/make-studio-core.mjs";
 import {
-  buildSandboxedArtifactSrcdoc,
   getArtifactDownloadInfo,
   makeThreadUid,
   parseArtifactsFromResponse,
@@ -48,7 +47,7 @@ import { loadBrowserKeyPool } from "./keys.js";
 import { switchMode } from "./navigation.js";
 import { openBrowserTakeoverModal } from "./takeover-nodes.js";
 import { callBrowserGeminiGenerate } from "./tutor-chat.js";
-import { renderArtifactQuizRunner, renderSandboxArtifactRunner } from "./tutor-coding.js";
+import { mountSandboxedSrcdocIframe, renderArtifactQuizRunner, renderSandboxArtifactRunner } from "./tutor-coding.js";
 import {
   edgeAuthHeaders,
   edgeRelayAwareFetch,
@@ -251,12 +250,10 @@ function renderMakeViewer(items: any[]): void {
     }
   } else {
     if (t === "html" || t === "svg") {
-      const iframe = document.createElement("iframe");
-      iframe.className = "artifact-sandbox-frame";
-      iframe.setAttribute("sandbox", "allow-scripts");
-      iframe.srcdoc = buildSandboxedArtifactSrcdoc(item.content || "", t);
-      body.innerHTML = "";
-      body.appendChild(iframe);
+      mountSandboxedSrcdocIframe(body, String(item.content || ""), {
+        title: item.title || "Make Studio Deliverable",
+        className: "artifact-sandbox-frame",
+      });
     } else if (t === "quiz") {
       renderArtifactQuizRunner(body, item);
     } else if (t === "slides") {
