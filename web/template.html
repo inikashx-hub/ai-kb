@@ -2181,7 +2181,10 @@
               </div>
               <div class="mcp-play-tool-meta">
                 <span class="meta" id="mcpPlayToolDesc">Select a tool to inspect parameters and execute.</span>
-                <label class="checkbox-label"><input type="checkbox" id="mcpPlayRacReanchorCheck" /> Re-anchor RAC root</label>
+                <div class="btns">
+                  <label class="checkbox-label"><input type="checkbox" id="mcpPlayCrossSiteApproveCheck" /> Approve Cross-Site Write (HITL)</label>
+                  <label class="checkbox-label"><input type="checkbox" id="mcpPlayRacReanchorCheck" /> Re-anchor RAC root</label>
+                </div>
               </div>
               <textarea id="mcpPlayArgsInput" class="mcp-json-textarea" rows="5" spellcheck="false" aria-label="Tool arguments JSON">{}</textarea>
               <div class="meta tabular" id="mcpPlayStatusMeta" role="status" aria-live="polite">Ready to execute an MCP tool.</div>
@@ -2360,6 +2363,85 @@
               </div>
               <div class="meta tabular" id="mcpGatewayResultMeta" role="status" aria-live="polite">Run a delegation check to inspect the minted gateway assertion claims (sub, aud, scope, act) and RFC 8693 request preview.</div>
               <pre class="coding-term-output mcp-output-pre hidden" id="mcpGatewayResultPre"></pre>
+            </div>
+          </div>
+
+          <div class="card mcp-panel-block" id="mcpCrossSiteTrustCard">
+            <div class="tutor-mcp-head">
+              <div>
+                <strong>Cross-Site Trust Boundaries (MCPSec &amp; WebMCP-Phalanx)</strong>
+                <div class="meta tabular" id="mcpCrossSiteSubtitle">Attest every bidirectional message to its verified origin, guard against Mid-Session Tool Injection (MSTI), lock per-origin Google scopes, and enforce HITL confirmation on cross-site writes.</div>
+              </div>
+              <div class="btns">
+                <button type="button" class="batch-btn" id="mcpCrossSiteRefreshBtn">Refresh Trust Posture</button>
+              </div>
+            </div>
+            <div class="tutor-mcp-telemetry-grid tabular" id="mcpCrossSiteKpis"></div>
+
+            <div class="tutor-mcp-guard-box" id="mcpCrossSiteMstiBox">
+              <div class="tutor-mcp-guard-head">
+                <strong>WebMCP-Phalanx Mid-Session Tool Injection (MSTI) Guard</strong>
+                <span class="meta tabular" id="mcpCrossSiteMstiHint">Detects silent injections, read&rarr;write escalations, &amp; third-party script tampering</span>
+              </div>
+              <div class="mcp-gateway-policy-grid">
+                <div class="mcp-gateway-field">
+                  <label class="meta" for="mcpCrossSiteMstiPresetSelect">MSTI Surface Scenario</label>
+                  <select id="mcpCrossSiteMstiPresetSelect">
+                    <option value="clean">Clean Attested Surface (Baseline Match)</option>
+                    <option value="silent_injection">Silent Tool Injection + Poisoned Prompt</option>
+                    <option value="priv_escalation">Privilege Escalation (read &rarr; write + arg widening)</option>
+                    <option value="script_origin_mismatch">Third-Party Script Origin Mismatch</option>
+                  </select>
+                </div>
+                <div class="mcp-gateway-field">
+                  <label class="meta" for="mcpCrossSiteMstiTargetSelect">Target Connector</label>
+                  <select id="mcpCrossSiteMstiTargetSelect" aria-label="Target connector for MSTI scan"></select>
+                </div>
+                <div class="mcp-gateway-field">
+                  <label class="meta">Policy Enforcement</label>
+                  <label class="checkbox-label"><input type="checkbox" id="mcpCrossSiteMstiApplyCheck" /> Quarantine connector on MSTI detection</label>
+                </div>
+              </div>
+              <div class="tutor-mcp-guard-foot">
+                <span class="meta tabular" id="mcpCrossSiteMstiMeta" role="status" aria-live="polite">Select a scenario and run an MSTI surface diff against the attested tool snapshot.</span>
+                <div class="btns">
+                  <button type="button" class="primary-btn" id="mcpCrossSiteMstiRunBtn">Run MSTI Scan</button>
+                </div>
+              </div>
+              <pre class="coding-term-output mcp-output-pre hidden" id="mcpCrossSiteMstiPre"></pre>
+            </div>
+
+            <div class="tutor-mcp-guard-box" id="mcpCrossSiteSimBox">
+              <div class="tutor-mcp-guard-head">
+                <strong>Origin Attestation &amp; Cross-Site Write Gate Simulator</strong>
+                <span class="meta tabular">MCPSec origin tags (external_origin) + per-origin scope locks + Website A &rarr; B HITL gate</span>
+              </div>
+              <div class="mcp-gateway-sim-grid">
+                <div class="mcp-gateway-field">
+                  <label class="meta" for="mcpCrossSiteSourceSelect">Tainted / Source Site A</label>
+                  <select id="mcpCrossSiteSourceSelect" aria-label="Source website A"></select>
+                </div>
+                <div class="mcp-gateway-field">
+                  <label class="meta" for="mcpCrossSiteTargetSelect">Target Write Site B</label>
+                  <select id="mcpCrossSiteTargetSelect" aria-label="Target website B"></select>
+                </div>
+                <div class="mcp-gateway-field">
+                  <label class="meta" for="mcpCrossSiteScenarioSelect">Trust Boundary Probe</label>
+                  <select id="mcpCrossSiteScenarioSelect">
+                    <option value="cross_site_write_unapproved">Site A &rarr; Site B Write (No HITL Approval)</option>
+                    <option value="cross_site_write_approved">Site A &rarr; Site B Write (With HITL Confirmation)</option>
+                    <option value="audience_replay_mismatch">Cross-Origin Scope / Audience Replay</option>
+                    <option value="user_masquerade_spoof">MCPSec User Masquerade &amp; Origin Spoof</option>
+                  </select>
+                </div>
+              </div>
+              <div class="tutor-mcp-guard-foot">
+                <span class="meta tabular" id="mcpCrossSiteSimMeta" role="status" aria-live="polite">Verify how MCPSec tags external origins and blocks unapproved Website A &rarr; Website B writes.</span>
+                <div class="btns">
+                  <button type="button" class="primary-btn" id="mcpCrossSiteSimBtn">Simulate Trust Boundary</button>
+                </div>
+              </div>
+              <pre class="coding-term-output mcp-output-pre hidden" id="mcpCrossSiteSimPre"></pre>
             </div>
           </div>
 

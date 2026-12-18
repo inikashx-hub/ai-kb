@@ -250,6 +250,9 @@ export interface WebAppState {
   mcpTwoWaySummary: any;
   mcpReverseSummary: any;
   mcpReverseSseConnected: boolean;
+  mcpCrossSiteSummary: any;
+  mcpCrossSiteMstiResult: any;
+  mcpCrossSiteSimResult: any;
   tutorLastServerContextBudget: any;
   codingSessions: any[];
   codingActiveSessionId: string;

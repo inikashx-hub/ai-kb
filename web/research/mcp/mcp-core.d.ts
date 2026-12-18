@@ -116,11 +116,42 @@ export declare function scoreBm25Documents(query?: string, docs?: any[], { k1, b
     matchedTerms: any[];
 }[];
 /**
- * MCP-Zero + MCPacific Stage 1 Coarse Connector Filter:
- * When dozens or thousands of MCP connectors are registered, score compact connector summaries
- * first and expand tool candidates only from the top relevant servers (always keeping built-in,
- * recently used, or explicitly filtered connectors).
+ * MCP-Zero + RAG-MCP Stage 1 Coarse Connector Filter:
+ * Score compact website/connector summaries first and expand tool candidates only from
+ * the top relevant target sites before loading 1–3 fine tool schemas on demand.
  */
+export declare function selectCoarseMcpConnectorsDetailed(connectors?: any[], { query, role, maxConnectors, minConnectors, usedTools, connectorFilter, }?: {
+    query?: string;
+    role?: string;
+    maxConnectors?: number;
+    minConnectors?: number;
+    usedTools?: any[];
+    connectorFilter?: string;
+}): {
+    selected: any[];
+    matchedSites: {
+        serverId: string;
+        serverName: string;
+        transport: string;
+        origin: string;
+        score: number;
+        matchedTerms: string[];
+        toolCount: any;
+        resourceCount: any;
+        skipped: boolean;
+    }[];
+    skippedSites: {
+        serverId: string;
+        serverName: string;
+        transport: string;
+        origin: string;
+        score: number;
+        matchedTerms: string[];
+        toolCount: any;
+        resourceCount: any;
+        skipped: boolean;
+    }[];
+};
 export declare function selectCoarseMcpConnectors(connectors?: any[], { query, role, maxConnectors, usedTools, connectorFilter, }?: {
     query?: string;
     role?: string;
@@ -156,6 +187,36 @@ export declare function buildMcpGeminiToolDeclarations(connectors?: any[], role?
         hierarchicalStage1Used: boolean;
         eligibleConnectorCount: number;
         scannedConnectorCount: number;
+        selectedTools: any[];
+        stage1MatchedSites?: undefined;
+        stage1SkippedSites?: undefined;
+    };
+} | {
+    declarations: any[];
+    toolLookup: Map<string, any>;
+    routingTrace: {
+        mode: string;
+        role: string;
+        scoringBackend: string;
+        candidateCount: number;
+        selectedCount: number;
+        prunedCount: number;
+        discoveryMetaToolIncluded: boolean;
+        hierarchicalStage1Used: boolean;
+        eligibleConnectorCount: number;
+        scannedConnectorCount: number;
+        stage1MatchedSites: {
+            serverId: string;
+            serverName: string;
+            transport: string;
+            origin: string;
+            score: number;
+            matchedTerms: any[];
+            toolCount: any;
+            resourceCount: any;
+            skipped: boolean;
+        }[];
+        stage1SkippedSites: any[];
         selectedTools: any[];
     };
 };

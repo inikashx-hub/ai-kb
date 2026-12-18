@@ -208,11 +208,16 @@ export function synthesizeWebSiteConnectorSpec(input = {}) {
     const writePath = normalizeSitePathOrUrl(input.writePath || '', parsedUrl.origin, '/api/reply', allowLocalhost) || '/api/reply';
     const resolvedCallback = resolveOriginPinnedCallback(input.callbackUrl || parsedManifest?.callbackUrl || '', parsedUrl.origin, allowLocalhost) ||
         `${parsedUrl.origin}${writePath.startsWith('/') ? writePath : `/${writePath}`}`;
+    const siteToolSlug = id
+        .replace(/^site-/, '')
+        .replace(/[^a-z0-9]+/gi, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 24) || 'site';
     const actions = parsedManifest && parsedManifest.actions.length > 0
         ? parsedManifest.actions
         : [
             {
-                name: 'site_read',
+                name: `${siteToolSlug}_read`,
                 description: `Read authenticated user data from ${name} (${readPath}) using Google SSO gateway token.`,
                 access: 'read',
                 path: readPath,
@@ -225,7 +230,7 @@ export function synthesizeWebSiteConnectorSpec(input = {}) {
                 },
             },
             {
-                name: 'site_reply',
+                name: `${siteToolSlug}_reply`,
                 description: `Send two-way reply or update action to ${name} (${writePath}) with RFC 8693 audience-pinned token.`,
                 access: 'write',
                 path: writePath,

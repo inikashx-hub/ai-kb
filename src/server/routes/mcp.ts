@@ -1405,9 +1405,13 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
     if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
     const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
-    const { serverId, uri } = req.body || {};
+    const { serverId, uri, sessionId = '' } = req.body || {};
     try {
       const data = await wsMcp.readResource(serverId, uri);
+      const conn = wsMcp.getConnector(serverId);
+      if (sessionId && conn && typeof wsMcp.recordSessionOriginTouch === 'function') {
+        wsMcp.recordSessionOriginTouch(String(sessionId).slice(0, 80), conn, 'read');
+      }
       return res.json({ ok: true, runtime: 'express', ...data });
     } catch (err: any) {
       return res.status(400).json({ error: String(err?.message || 'Failed to read MCP resource') });
@@ -1422,7 +1426,16 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
     if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
     const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
-    const { serverId, toolName, args = {}, sessionId = '', runId = '', racReanchor = false } = req.body || {};
+    const {
+      serverId,
+      toolName,
+      args = {},
+      sessionId = '',
+      runId = '',
+      racReanchor = false,
+      crossSiteApproved = false,
+      presentedAudience = '',
+    } = req.body || {};
     if (!serverId || !toolName) {
       return res.status(400).json({ error: 'serverId and toolName are required.' });
     }
@@ -1446,6 +1459,8 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
         ...(sessionId ? { sessionId: String(sessionId).slice(0, 80) } : {}),
         ...(runId ? { runId: String(runId).slice(0, 80) } : {}),
         ...(racReanchor === true ? { racReanchor: true } : {}),
+        ...(crossSiteApproved === true ? { crossSiteApproved: true } : {}),
+        ...(presentedAudience ? { presentedAudience: String(presentedAudience).slice(0, 180) } : {}),
         ...(req.body?.persona ? { persona: String(req.body.persona) } : {}),
         googleIdentity,
       });
@@ -1467,6 +1482,17 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
         security: { flagged: scan.flagged, risk: scan.risk, reasons: scan.reasons },
       });
     } catch (err: any) {
+      if (err?.crossSiteBlocked) {
+        return res.status(403).json({
+          error: String(err?.message || 'Blocked by Step 5 Cross-Site Trust Boundary.'),
+          crossSiteBlocked: true,
+          decision: err.decision || 'block',
+          requiresHitl: Boolean(err.requiresHitl),
+          policyCode: err.policyCode || '',
+          sourceOrigins: Array.isArray(err.sourceOrigins) ? err.sourceOrigins : [],
+          targetOrigin: String(err.targetOrigin || ''),
+        });
+      }
       if (err?.racBlocked) {
         return res.status(403).json({
           error: String(err?.message || 'Blocked by RAC workflow-lineage guard.'),
@@ -1540,6 +1566,96 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
       return res.json({ ok: true, runtime: 'express', reset: Boolean(deleted) });
     } catch (err: any) {
       return res.status(400).json({ error: String(err?.message || 'Failed to reset MCP workflow lineage') });
+    }
+  });
+
+  app.get('/api/mcp/trust-boundary/summary', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const sessionId = String(req.query?.sessionId || '').trim().slice(0, 80);
+    const summary = wsMcp.getCrossSiteTrustSummary({ sessionId });
+    return res.json({
+      ok: true,
+      runtime: 'express',
+      workspaceId: tenant.workspaceId,
+      summary,
+    });
+  });
+
+  app.post('/api/mcp/trust-boundary/msti-check', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site MSTI check rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const body = req.body || {};
+    const serverId = String(body.serverId || '').trim();
+    if (!serverId) {
+      return res.status(400).json({ error: 'serverId is required.' });
+    }
+    try {
+      const out = wsMcp.runMstiCheck(serverId, {
+        proposedTools: Array.isArray(body.proposedTools) ? body.proposedTools : null,
+        scriptOrigin: String(body.scriptOrigin || ''),
+        thirdPartyScriptSignals: Array.isArray(body.thirdPartyScriptSignals) ? body.thirdPartyScriptSignals : [],
+        applyReport: Boolean(body.applyReport),
+      });
+      return res.json({
+        ok: true,
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        ...out,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'MSTI check failed.') });
+    }
+  });
+
+  app.post('/api/mcp/trust-boundary/simulate', async (req: Request, res: Response) => {
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Cross-site trust simulation rejected.' });
+    }
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+    const body = req.body || {};
+    const targetServerId = String(body.targetServerId || '').trim();
+    if (!targetServerId) {
+      return res.status(400).json({ error: 'targetServerId is required.' });
+    }
+    try {
+      const googleIdentity = await resolveWorkspaceGoogleIdentityAsync(req, tenant, ctx);
+      const out = wsMcp.simulateCrossSiteBoundary({
+        sourceServerId: String(body.sourceServerId || ''),
+        targetServerId,
+        toolName: String(body.toolName || ''),
+        toolAccessLevel: String(body.toolAccessLevel || 'write'),
+        presentedAudience: String(body.presentedAudience || ''),
+        requestedScopes: Array.isArray(body.requestedScopes) ? body.requestedScopes : [],
+        crossSiteApproved: Boolean(body.crossSiteApproved),
+        racReanchor: Boolean(body.racReanchor),
+        claimedOrigin: String(body.claimedOrigin || ''),
+        claimedSenderRole: String(body.claimedSenderRole || 'external_origin'),
+        sourcePayload: body.sourcePayload,
+        googleIdentity: googleIdentity.authenticated
+          ? googleIdentity
+          : {
+              authenticated: true,
+              subject: `google_sub_${tenant.userId || 'user'}`,
+              email: 'shared-google-user@workspace.local',
+            },
+      });
+      return res.json({
+        runtime: 'express',
+        workspaceId: tenant.workspaceId,
+        ...out,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: String(err?.message || 'Cross-site boundary simulation failed.') });
     }
   });
 

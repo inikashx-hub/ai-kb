@@ -10,6 +10,10 @@ export declare function normalizeEcosystemRoutingConfig(cfg?: any): {
     semanticMode: string;
     useTransitionPriors: boolean;
     discoverMetaTool: boolean;
+    coarseToFineSites: boolean;
+    coarseSiteLimit: number;
+    autoSyncOnConnect: boolean;
+    lazySchemas: boolean;
 };
 export declare function retrieveMcpToolsForIntent({ connectors, query, role, routingConfig, queryVector, toolVectors, transitionEdges, usedTools, excludeTools, missingParams, includeDiscoveryMetaTool, lazySchemas, }?: {
     connectors?: any[];
@@ -33,6 +37,19 @@ export declare function retrieveMcpToolsForIntent({ connectors, query, role, rou
     hierarchicalStage1Used: boolean;
     eligibleConnectorCount: number;
     scannedConnectorCount: number;
+    stage1MatchedSites: {
+        serverId: string;
+        serverName: string;
+        transport: string;
+        origin: string;
+        score: number;
+        matchedTerms: any[];
+        toolCount: any;
+        resourceCount: any;
+        skipped: boolean;
+    }[];
+    stage1SkippedSites: any[];
+    stage1SavingsPct: number;
     routingConfig: {
         mode: string;
         topK: number;
@@ -40,6 +57,10 @@ export declare function retrieveMcpToolsForIntent({ connectors, query, role, rou
         semanticMode: string;
         useTransitionPriors: boolean;
         discoverMetaTool: boolean;
+        coarseToFineSites: boolean;
+        coarseSiteLimit: number;
+        autoSyncOnConnect: boolean;
+        lazySchemas: boolean;
     };
     selectedTools: {
         qualifiedName: any;
@@ -78,7 +99,40 @@ export declare function retrieveMcpToolsForIntent({ connectors, query, role, rou
         savedPct: number;
     };
 };
-export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, role, queryVector, toolVectors, transitionEdges, usedTools, poolStatus, }?: {
+export declare function diffScaleMcpConnectorManifest(previousTools?: any[], nextTools?: any[]): {
+    addedTools: string[];
+    removedTools: string[];
+    changedTools: string[];
+    hasChanges: boolean;
+};
+export declare function buildScaleMcpSyncLedger({ connectors, syncMeta, }?: {
+    connectors?: any[];
+    syncMeta?: any;
+}): {
+    totalCount: number;
+    syncedCount: number;
+    driftCount: number;
+    staleCount: number;
+    errorCount: number;
+    lastFullSyncAt: string;
+    syncRunCount: number;
+    indexVersion: number;
+    lastSyncSummary: string;
+    entries: {
+        serverId: string;
+        serverName: string;
+        transport: string;
+        origin: string;
+        syncSource: string;
+        syncStatus: string;
+        toolCount: any;
+        resourceCount: any;
+        manifestDigest: string;
+        lastSyncedAt: string;
+        autoSynced: boolean;
+    }[];
+};
+export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, role, queryVector, toolVectors, transitionEdges, usedTools, poolStatus, scaleMcpSync, }?: {
     connectors?: any[];
     routingConfig?: any;
     query?: string;
@@ -88,6 +142,7 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
     transitionEdges?: any[];
     usedTools?: any[];
     poolStatus?: any;
+    scaleMcpSync?: any;
 }): {
     topology: {
         totalConnectors: number;
@@ -114,6 +169,7 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
         successRate: number;
         lastUsedAtMs: number;
     }[];
+    scaleMcpSync: any;
     poolStatus?: any;
     routingPreview: {
         mode: string;
@@ -124,6 +180,19 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
         hierarchicalStage1Used: boolean;
         eligibleConnectorCount: number;
         scannedConnectorCount: number;
+        stage1MatchedSites: {
+            serverId: string;
+            serverName: string;
+            transport: string;
+            origin: string;
+            score: number;
+            matchedTerms: any[];
+            toolCount: any;
+            resourceCount: any;
+            skipped: boolean;
+        }[];
+        stage1SkippedSites: any[];
+        stage1SavingsPct: number;
         routingConfig: {
             mode: string;
             topK: number;
@@ -131,6 +200,10 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
             semanticMode: string;
             useTransitionPriors: boolean;
             discoverMetaTool: boolean;
+            coarseToFineSites: boolean;
+            coarseSiteLimit: number;
+            autoSyncOnConnect: boolean;
+            lazySchemas: boolean;
         };
         selectedTools: {
             qualifiedName: any;

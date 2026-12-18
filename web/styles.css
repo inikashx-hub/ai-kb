@@ -2121,7 +2121,7 @@ input:checked + .slider:before {
   min-width: 0;
 }
 
-.tutor-mcp-guard-box input,
+.tutor-mcp-guard-box input:not([type="checkbox"]):not([type="radio"]),
 .tutor-mcp-guard-box select,
 .tutor-mcp-guard-box textarea {
   margin-bottom: 0;
@@ -10477,7 +10477,7 @@ input:checked + .slider:before {
   font-weight: 600;
 }
 
-.mcp-gateway-field input,
+.mcp-gateway-field input:not([type="checkbox"]):not([type="radio"]),
 .mcp-gateway-field select {
   margin-bottom: 0;
   min-height: 34px;

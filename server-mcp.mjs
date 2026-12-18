@@ -98,6 +98,14 @@ import {
   validateElicitationResponseContent,
 } from "./web/lib/mcp-reverse-primitives-core.mjs";
 import {
+  detectMidSessionToolInjection,
+  evaluateCrossSiteTrustBoundary,
+  issueOriginAttestationEnvelope,
+  resolveVerifiedConnectorOrigin,
+  summarizeCrossSiteTrustPosture,
+  verifyOriginAttestationEnvelope,
+} from "./web/lib/mcp-cross-site-trust-core.mjs";
+import {
   exchangeRfc8693DelegatedToken,
   executeCuratedProviderApiTool,
   mintSignedGatewayAssertionToken,
@@ -809,15 +817,49 @@ export function createMcpRegistry({
   const resetMcpLineageState = sessionId => {
     const key = resolveRacSessionKey({ sessionId });
     if (!key) return false;
+    sessionOriginProvenance.delete(key);
     return sessionRacStates.delete(key);
   };
   const reanchorMcpLineageState = (sessionId, opts = {}) => {
     const key = resolveRacSessionKey({ sessionId });
     if (!key) return null;
+    sessionOriginProvenance.delete(key);
     const cur = getMcpLineageState(key);
     const next = reanchorRacLineage(cur, opts);
     setSessionRacState(key, next);
     return next;
+  };
+  const sessionOriginProvenance = new Map();
+  const crossSiteTrustStats = {
+    gatesTriggered: 0,
+    attestBlocks: 0,
+    mstiDetections: 0,
+  };
+  const recordSessionOriginTouch = (sessionId, conn, accessLevel = "read") => {
+    const key = resolveRacSessionKey({ sessionId });
+    if (!key || !conn) return [];
+    const origin = resolveVerifiedConnectorOrigin(conn);
+    const existing = sessionOriginProvenance.get(key) || [];
+    const filtered = existing.filter(item => item.connectorId !== conn.id);
+    filtered.push({
+      connectorId: conn.id,
+      origin,
+      accessLevel: accessLevel === "write" ? "write" : "read",
+      touchedAt: new Date().toISOString(),
+    });
+    const bounded = filtered.slice(-16);
+    if (sessionOriginProvenance.has(key)) sessionOriginProvenance.delete(key);
+    else if (sessionOriginProvenance.size >= MAX_RAC_SESSION_STATES) {
+      const oldest = sessionOriginProvenance.keys().next().value;
+      if (oldest !== undefined) sessionOriginProvenance.delete(oldest);
+    }
+    sessionOriginProvenance.set(key, bounded);
+    return bounded;
+  };
+  const getSessionOriginProvenance = sessionId => {
+    const key = resolveRacSessionKey({ sessionId });
+    if (!key) return [];
+    return sessionOriginProvenance.get(key) || [];
   };
   const effectiveStdioIdleTtlMs = Math.max(50, Number(stdioIdleTtlMs) || 10 * 60 * 1000);
   const effectiveHttpSessionTtlMs = Math.max(50, Number(httpSessionTtlMs) || 10 * 60 * 1000);
@@ -2344,6 +2386,8 @@ export function createMcpRegistry({
     pub.telemetry = getTelemetry(pub.id);
     pub.designAudit = analyzeMcpInterfaceDesign(conn, all);
     pub.scaleMcpAutoSynced = Boolean(conn.scaleMcpAutoSynced ?? conn.builtIn ?? conn.lastSyncedAt);
+    pub.verifiedOrigin = resolveVerifiedConnectorOrigin(conn);
+    pub.mstiReport = conn.mstiReport || null;
     return pub;
   };
 
@@ -2467,8 +2511,16 @@ export function createMcpRegistry({
     if (!conn.attestedDigest && !audit.quarantinedTools.length) {
       conn.attestedDigest = audit.manifestDigest;
       conn.driftDetected = false;
+      conn.attestedToolsSnapshot = Array.isArray(conn.tools) ? conn.tools.map(t => ({ ...t })) : [];
+      conn.mstiReport = null;
     } else if (conn.attestedDigest && conn.attestedDigest !== audit.manifestDigest) {
       conn.driftDetected = true;
+      conn.mstiReport = detectMidSessionToolInjection({
+        connector: conn,
+        baselineTools: conn.attestedToolsSnapshot || existing?.tools || [],
+        proposedTools: conn.tools || [],
+        sourceOrigin: resolveVerifiedConnectorOrigin(conn),
+      });
       conn.protocolProfile = enforceAttestedExtensionPolicy(conn.protocolProfile, {
         attested: false,
         driftDetected: true,
@@ -2619,12 +2671,14 @@ export function createMcpRegistry({
     conn.attestedDigest = computeMcpManifestDigest(conn.tools || [], conn.resources || [], {
       extensions: conn.protocolProfile?.extensions || {},
     });
+    conn.attestedToolsSnapshot = Array.isArray(conn.tools) ? conn.tools.map(t => ({ ...t })) : [];
+    conn.mstiReport = null;
     conn.driftDetected = false;
     conn.protocolProfile = enforceAttestedExtensionPolicy(conn.protocolProfile, {
       attested: true,
       driftDetected: false,
     });
-    if (conn.lastError && /AttestMCP|manifest/i.test(conn.lastError)) {
+    if (conn.lastError && /AttestMCP|manifest|MSTI/i.test(conn.lastError)) {
       conn.lastError = "";
     }
     persistToDisk();
@@ -2922,6 +2976,8 @@ export function createMcpRegistry({
       pendingElicitations: Array.isArray(existing?.pendingElicitations) ? existing.pendingElicitations.slice(0, MAX_PENDING_ELICITATIONS) : [],
       tools: spec.tools,
       resources: spec.resources,
+      attestedToolsSnapshot: spec.tools.map(t => ({ ...t })),
+      mstiReport: null,
     };
 
     conn.scaleMcpAutoSynced = routingConfig.autoSyncOnConnect !== false;
@@ -3011,9 +3067,34 @@ export function createMcpRegistry({
       requireSignature,
       operatorVerified,
     });
+    const envCheck = verifyOriginAttestationEnvelope(rawPayload?._meta?.mcpsecEnvelope || null, {
+      connector: conn,
+      claimedOrigin: String(rawPayload?.origin || rawPayload?._meta?.origin || ""),
+      payload: rawPayload,
+      expectedMessageType: String(rawPayload?.kind || "webhook"),
+    });
+    if (!envCheck.valid) {
+      crossSiteTrustStats.attestBlocks += 1;
+      emitReverseStreamEvent({
+        type: "mcpsec/blocked",
+        connectorId: conn.id,
+        connectorName: conn.name,
+        policyCode: envCheck.policyCode,
+        reason: envCheck.reason,
+      });
+      throw Object.assign(new Error(envCheck.reason), {
+        statusCode: 403,
+        policyCode: envCheck.policyCode,
+      });
+    }
     const normalized = normalizeInboundTwoWayEvent(conn, rawPayload, {
       authVerifiedBy: authRes.method,
       allowLocalhost,
+    });
+    normalized.event.originEnvelope = issueOriginAttestationEnvelope({
+      connector: conn,
+      messageType: normalized.event.kind || "two_way_event",
+      payload: rawPayload?.data || { summary: normalized.event.summary },
     });
 
     if (!conn.twoWayChannel || typeof conn.twoWayChannel !== "object") {
@@ -3349,6 +3430,37 @@ export function createMcpRegistry({
     const policy = normalizeGatewayAuthPolicy(conn.gatewayAuthPolicy, conn);
     const targetAudience = policy.targetAudience || conn.twoWayChannel?.origin || conn.endpoint || "";
 
+    const originEnvCheck = verifyOriginAttestationEnvelope(env.params?._meta?.mcpsecEnvelope || null, {
+      connector: conn,
+      claimedOrigin: String(env.params?.origin || env.params?._meta?.origin || ""),
+      payload: env.params,
+      expectedMessageType: env.method,
+    });
+    if (!originEnvCheck.valid) {
+      crossSiteTrustStats.attestBlocks += 1;
+      emitReverseStreamEvent({
+        type: "mcpsec/blocked",
+        method: env.method,
+        connectorId: conn.id,
+        connectorName: conn.name,
+        policyCode: originEnvCheck.policyCode,
+        reason: originEnvCheck.reason,
+      });
+      return {
+        httpStatus: 403,
+        rpcResponse: {
+          jsonrpc: "2.0",
+          id: env.id,
+          error: {
+            code: -32003,
+            message: originEnvCheck.reason,
+            data: { policyCode: originEnvCheck.policyCode, spoofSignals: originEnvCheck.spoofSignals },
+          },
+        },
+        summary: getReversePrimitivesSummary(),
+      };
+    }
+
     if (env.method === "resources/subscribe") {
       const subOut = await subscribeReverseResource({
         ...env.params,
@@ -3371,8 +3483,22 @@ export function createMcpRegistry({
     }
 
     if (env.method === "notifications/tools/list_changed") {
+      const proposedTools = Array.isArray(env.params?.proposedTools) ? env.params.proposedTools : (conn.tools || []);
+      const mstiReport = detectMidSessionToolInjection({
+        connector: conn,
+        baselineTools: conn.attestedToolsSnapshot || conn.tools || [],
+        proposedTools,
+        sourceOrigin: resolveVerifiedConnectorOrigin(conn),
+        scriptOrigin: String(env.params?.scriptOrigin || ""),
+        thirdPartyScriptSignals: Array.isArray(env.params?.scriptSignals) ? env.params.scriptSignals : [],
+        checkedAt: nowIso,
+      });
+      conn.mstiReport = mstiReport;
       conn.driftDetected = true;
       conn.lastSyncedAt = nowIso;
+      if (mstiReport.mstiDetected) {
+        crossSiteTrustStats.mstiDetections += 1;
+      }
       if (conn.protocolProfile && typeof conn.protocolProfile === "object") {
         conn.protocolProfile.driftDetected = true;
       }
@@ -3381,16 +3507,24 @@ export function createMcpRegistry({
         {
           kind: "tool_alert",
           title: `notifications/tools/list_changed from ${conn.name}`,
-          message: String(env.params?.reason || `Mid-session tool surface update detected on ${conn.name}; re-attestation required before privileged execution.`),
+          message: String(env.params?.reason || mstiReport.summary),
           resourceUri: `webmcp://${conn.id}/tools`,
           data: {
             method: env.method,
-            proposedToolsCount: Array.isArray(env.params?.proposedTools) ? env.params.proposedTools.length : undefined,
+            proposedToolsCount: proposedTools.length,
             driftDetected: true,
+            mstiDetected: mstiReport.mstiDetected,
+            mstiRiskLevel: mstiReport.riskLevel,
+            mstiFindingsCount: mstiReport.findings.length,
           },
         },
         { authVerifiedBy: authRes.method, allowLocalhost }
       );
+      norm.event.originEnvelope = issueOriginAttestationEnvelope({
+        connector: conn,
+        messageType: env.method,
+        payload: { mstiDetected: mstiReport.mstiDetected, riskLevel: mstiReport.riskLevel },
+      });
       conn.twoWayEvents = appendBoundedTwoWayEvent(conn.twoWayEvents, norm.event);
       await persistStateAsync();
       emitReverseStreamEvent({
@@ -3398,6 +3532,7 @@ export function createMcpRegistry({
         connectorId: conn.id,
         connectorName: conn.name,
         driftDetected: true,
+        mstiReport,
         event: norm.event,
       });
       const all = Array.from(connectors.values());
@@ -3406,8 +3541,9 @@ export function createMcpRegistry({
         rpcResponse: {
           jsonrpc: "2.0",
           id: env.id,
-          result: { acknowledged: true, driftDetected: true, reattestRequired: true },
+          result: { acknowledged: true, driftDetected: true, reattestRequired: true, mstiReport },
         },
+        mstiReport,
         event: norm.event,
         twoWaySummary: summarizeTwoWayBridgeOverview(all, baseOrigin),
         summary: getReversePrimitivesSummary(),
@@ -3444,12 +3580,45 @@ export function createMcpRegistry({
       conn.lastSyncedAt = nowIso;
 
       const matched = matchReverseSubscriptions(reverseSubscriptions, conn.id, uri);
+      norm.event.originEnvelope = issueOriginAttestationEnvelope({
+        connector: conn,
+        messageType: "notifications/resources/updated",
+        payload: dataPayload && typeof dataPayload === "object" ? dataPayload : { uri },
+      });
       const routedSubscriptions = [];
       for (const sub of matched) {
         sub.hitCount = Number(sub.hitCount || 0) + 1;
         sub.lastTriggeredAt = nowIso;
         const tgtConn = connectors.get(sub.targetConnectorId);
         if (!tgtConn) continue;
+
+        const boundaryVerdict = evaluateCrossSiteTrustBoundary({
+          sourceConnectors: [conn],
+          targetConnector: tgtConn,
+          googleIdentity,
+          toolName: `subscription:${sub.targetAction}`,
+          toolAccessLevel: sub.targetAction === "read_sync" ? "read" : "write",
+          sourcePayload: dataPayload,
+        });
+        if (boundaryVerdict.decision === "block") {
+          crossSiteTrustStats.attestBlocks += 1;
+          routedSubscriptions.push({
+            subscriptionId: sub.subscriptionId,
+            targetConnectorId: tgtConn.id,
+            action: "blocked",
+            policyCode: boundaryVerdict.policyCode,
+            blockedReason: boundaryVerdict.reason,
+          });
+          emitReverseStreamEvent({
+            type: "mcpsec/blocked",
+            subscriptionId: sub.subscriptionId,
+            sourceConnectorId: conn.id,
+            targetConnectorId: tgtConn.id,
+            policyCode: boundaryVerdict.policyCode,
+            reason: boundaryVerdict.reason,
+          });
+          continue;
+        }
 
         if (sub.targetAction === "read_sync") {
           const syncEvt = normalizeInboundTwoWayEvent(
@@ -3463,6 +3632,7 @@ export function createMcpRegistry({
             },
             { authVerifiedBy: "reverse_subscription_router", allowLocalhost }
           ).event;
+          syncEvt.originEnvelope = norm.event.originEnvelope;
           tgtConn.twoWayEvents = appendBoundedTwoWayEvent(tgtConn.twoWayEvents, syncEvt);
           routedSubscriptions.push({
             subscriptionId: sub.subscriptionId,
@@ -4235,6 +4405,7 @@ export function createMcpRegistry({
       }
     }
 
+    const racSessionKey = resolveRacSessionKey(execOpts);
     const guard = evaluateSafeMcpLookahead({
       toolName: `mcp__${conn.id}__${rawToolName}`,
       args,
@@ -4246,7 +4417,6 @@ export function createMcpRegistry({
     }
 
     const qualifiedToolName = `mcp__${conn.id}__${rawToolName}`;
-    const racSessionKey = resolveRacSessionKey(execOpts);
     const hasExternalRacState = Boolean(execOpts && execOpts.racState !== undefined && execOpts.racState !== null);
     let currentRacState = hasExternalRacState
       ? execOpts.racState
@@ -4302,6 +4472,37 @@ export function createMcpRegistry({
           ruleId: racVerdict.ruleId,
         }
       );
+    }
+
+    const provenanceEntries = racSessionKey ? getSessionOriginProvenance(racSessionKey) : [];
+    const provenanceConnectors = provenanceEntries.map(p => connectors.get(p.connectorId)).filter(Boolean);
+    const crossSiteVerdict = evaluateCrossSiteTrustBoundary({
+      sourceConnectors: provenanceConnectors,
+      visitedOrigins: provenanceEntries.map(p => p.origin),
+      targetConnector: conn,
+      googleIdentity: execOpts?.googleIdentity || { authenticated: false },
+      toolName: rawToolName,
+      toolAccessLevel: accessLevel,
+      requestedScopes: execOpts?.requestedScopes || [],
+      presentedAudience: String(execOpts?.presentedAudience || ""),
+      crossSiteApproved: Boolean(execOpts?.crossSiteApproved || execOpts?.singleCallApproved),
+      racReanchor: Boolean(execOpts?.racReanchor),
+    });
+    if (!crossSiteVerdict.allowed) {
+      if (crossSiteVerdict.requiresHitl) {
+        crossSiteTrustStats.gatesTriggered += 1;
+      } else {
+        crossSiteTrustStats.attestBlocks += 1;
+      }
+      throw Object.assign(new Error(crossSiteVerdict.reason), {
+        statusCode: 403,
+        crossSiteBlocked: true,
+        decision: crossSiteVerdict.decision,
+        requiresHitl: crossSiteVerdict.requiresHitl,
+        policyCode: crossSiteVerdict.policyCode,
+        sourceOrigins: crossSiteVerdict.sourceOrigins,
+        targetOrigin: crossSiteVerdict.targetOrigin,
+      });
     }
 
     const commitRacAfterOutcome = okFlag => {
@@ -4385,6 +4586,9 @@ export function createMcpRegistry({
           throw new Error(`MCP schema contract error: ${contract.error}`);
         }
         commitRacAfterOutcome(!result?.isError);
+        if (racSessionKey) {
+          recordSessionOriginTouch(racSessionKey, conn, accessLevel);
+        }
         if (!skipTelemetry) {
           recordToolTelemetry(conn.id, {
             timestamp: new Date().toISOString(),
@@ -5015,6 +5219,13 @@ export function createMcpRegistry({
         const prevDigest = String(conn.attestedDigest || "");
         const nextDigest = computeMcpManifestDigest(nextTools, nextResources);
         const diff = diffScaleMcpConnectorManifest(prevTools, nextTools);
+        const mstiReport = detectMidSessionToolInjection({
+          connector: conn,
+          baselineTools: conn.attestedToolsSnapshot || prevTools,
+          proposedTools: nextTools,
+          sourceOrigin: resolveVerifiedConnectorOrigin(conn),
+          checkedAt: nowIso,
+        });
         conn.tools = nextTools;
         conn.resources = nextResources;
         if (conn.twoWayChannel) conn.twoWayChannel.manifestSource = nextManifestSource || conn.twoWayChannel.manifestSource;
@@ -5022,10 +5233,12 @@ export function createMcpRegistry({
         conn.scaleMcpAutoSynced = true;
         if (prevDigest && prevDigest !== nextDigest) {
           conn.driftDetected = true;
+          conn.mstiReport = mstiReport;
+          if (mstiReport.mstiDetected) crossSiteTrustStats.mstiDetections += 1;
           conn.lastError = "AttestMCP: live manifest changed during ScaleMCP sync; review and re-attest connector.";
         }
         if (diff.hasChanges || prevDigest !== nextDigest) {
-          changes.push({ serverId: conn.id, serverName: conn.name, ...diff, driftFlagged: Boolean(conn.driftDetected) });
+          changes.push({ serverId: conn.id, serverName: conn.name, ...diff, driftFlagged: Boolean(conn.driftDetected), mstiDetected: Boolean(mstiReport.mstiDetected) });
         }
       } else if (!conn.builtIn) {
         try {
@@ -5034,13 +5247,22 @@ export function createMcpRegistry({
           const diff = diffScaleMcpConnectorManifest(prevTools, nextTools);
           const allNow = Array.from(connectors.values());
           const audit = auditMcpConnectorSecurity(conn, allNow);
+          const mstiReport = detectMidSessionToolInjection({
+            connector: conn,
+            baselineTools: conn.attestedToolsSnapshot || prevTools,
+            proposedTools: nextTools,
+            sourceOrigin: resolveVerifiedConnectorOrigin(conn),
+            checkedAt: nowIso,
+          });
           if (conn.attestedDigest && conn.attestedDigest !== audit.manifestDigest) {
             conn.driftDetected = true;
+            conn.mstiReport = mstiReport;
+            if (mstiReport.mstiDetected) crossSiteTrustStats.mstiDetections += 1;
             conn.lastError = "AttestMCP: live tools/list changed during ScaleMCP sync; review and re-attest.";
           }
           conn.scaleMcpAutoSynced = true;
           if (diff.hasChanges) {
-            changes.push({ serverId: conn.id, serverName: conn.name, ...diff, driftFlagged: Boolean(conn.driftDetected) });
+            changes.push({ serverId: conn.id, serverName: conn.name, ...diff, driftFlagged: Boolean(conn.driftDetected), mstiDetected: Boolean(mstiReport.mstiDetected) });
           }
         } catch (err) {
           syncErr = String(err?.message || "Sync failed");
@@ -5263,6 +5485,89 @@ export function createMcpRegistry({
     throw new Error("Async MCP task not found or already expired.");
   };
 
+  const getCrossSiteTrustSummary = ({ sessionId = "" } = {}) => {
+    const provenance = sessionId ? getSessionOriginProvenance(sessionId) : [];
+    return summarizeCrossSiteTrustPosture(Array.from(connectors.values()), {
+      crossSiteGatesTriggered: crossSiteTrustStats.gatesTriggered,
+      crossSiteAttestBlocks: crossSiteTrustStats.attestBlocks,
+      sessionVisitedOrigins: provenance.map(p => p.origin),
+    });
+  };
+
+  const runMstiCheck = (serverId, { proposedTools = null, scriptOrigin = "", thirdPartyScriptSignals = [], applyReport = false } = {}) => {
+    const conn = connectors.get(sanitizeMcpServerId(serverId));
+    if (!conn) throw new Error(`MCP connector "${serverId}" not found.`);
+    const baseline = Array.isArray(conn.attestedToolsSnapshot) ? conn.attestedToolsSnapshot : (conn.tools || []);
+    const candidate = Array.isArray(proposedTools) ? proposedTools : (conn.tools || []);
+    const report = detectMidSessionToolInjection({
+      connector: conn,
+      baselineTools: baseline,
+      proposedTools: candidate,
+      sourceOrigin: resolveVerifiedConnectorOrigin(conn),
+      scriptOrigin: String(scriptOrigin || ""),
+      thirdPartyScriptSignals: Array.isArray(thirdPartyScriptSignals) ? thirdPartyScriptSignals : [],
+    });
+    if (applyReport) {
+      conn.mstiReport = report;
+      if (report.mstiDetected) {
+        conn.driftDetected = true;
+        crossSiteTrustStats.mstiDetections += 1;
+      }
+      persistToDisk();
+    }
+    return { ok: true, report, summary: getCrossSiteTrustSummary() };
+  };
+
+  const simulateCrossSiteBoundary = ({
+    sourceServerId = "",
+    targetServerId = "",
+    toolName = "",
+    toolAccessLevel = "write",
+    presentedAudience = "",
+    requestedScopes = [],
+    crossSiteApproved = false,
+    racReanchor = false,
+    claimedOrigin = "",
+    claimedSenderRole = "external_origin",
+    sourcePayload = undefined,
+    googleIdentity = { authenticated: false },
+  } = {}) => {
+    const targetConn = connectors.get(sanitizeMcpServerId(targetServerId));
+    if (!targetConn) throw new Error(`Target connector "${targetServerId}" not found.`);
+    const srcConn = sourceServerId ? connectors.get(sanitizeMcpServerId(sourceServerId)) : null;
+    if (sourceServerId && !srcConn) {
+      throw new Error(`Source connector "${sourceServerId}" not found.`);
+    }
+    const envelope = issueOriginAttestationEnvelope({
+      connector: srcConn || targetConn,
+      messageType: sourcePayload ? "notifications/resources/updated" : "tools/call",
+      payload: sourcePayload || { toolName, action: "cross_site_trigger" },
+      claimedSenderRole,
+    });
+    const verdict = evaluateCrossSiteTrustBoundary({
+      sourceConnectors: srcConn ? [srcConn] : [],
+      targetConnector: targetConn,
+      googleIdentity,
+      toolName: String(toolName || (targetConn.tools?.[0]?.name || "write_action")),
+      toolAccessLevel,
+      requestedScopes,
+      presentedAudience,
+      crossSiteApproved: Boolean(crossSiteApproved),
+      racReanchor: Boolean(racReanchor),
+      sourcePayload,
+      claimedOrigin,
+      claimedSenderRole,
+    });
+    if (verdict.requiresHitl) crossSiteTrustStats.gatesTriggered += 1;
+    else if (verdict.decision === "block") crossSiteTrustStats.attestBlocks += 1;
+    return {
+      ok: verdict.allowed,
+      verdict,
+      envelope,
+      summary: getCrossSiteTrustSummary(),
+    };
+  };
+
   return {
     listPublic,
     listEnabledForRole,
@@ -5309,6 +5614,10 @@ export function createMcpRegistry({
     getMcpLineageReport: sessionId => buildRacInspectionReport(getMcpLineageState(sessionId)),
     resetMcpLineageState,
     reanchorMcpLineageState,
+    recordSessionOriginTouch,
+    getCrossSiteTrustSummary,
+    runMstiCheck,
+    simulateCrossSiteBoundary,
     readResource,
     listAsyncTasks,
     cancelAsyncTask,

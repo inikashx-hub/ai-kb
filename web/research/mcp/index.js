@@ -8,4 +8,5 @@ export * from './mcp-oauth-dcr.js';
 export * from './mcp-identity-gateway.js';
 export * from './mcp-bidirectional-bridge.js';
 export * from './mcp-reverse-primitives.js';
+export * from './mcp-cross-site-trust.js';
 //# sourceMappingURL=index.js.map
