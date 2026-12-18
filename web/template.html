@@ -28,6 +28,7 @@
         <button type="button" class="mode-btn" data-mode="studio" id="navStudioBtn">Studio</button>
         <button type="button" class="mode-btn" data-mode="make" id="navMakeBtn">Make</button>
         <button type="button" class="mode-btn" data-mode="tasks" id="navTasksBtn">Tasks</button>
+        <button type="button" class="mode-btn" data-mode="mcp" id="navMcpBtn">MCP</button>
         <div class="nav-more-wrap" id="navMoreWrap">
           <button type="button" class="mode-btn" id="navMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="navMoreMenu">More &#9662;</button>
         </div>
@@ -429,111 +430,16 @@
             <span class="meta hidden" id="tutorEdgeAuthNotice" role="status" aria-live="polite"></span>
           </div>
         </div>
-        <div class="tutor-mcp-section" id="tutorMcpSection">
+        <div class="tutor-mcp-section" id="tutorRoutingMcpBridge">
           <div class="tutor-mcp-head">
             <div>
-              <strong>Connectors &amp; MCP Servers</strong>
-              <div class="meta tabular" id="tutorMcpSummary">Loading active MCP connectors...</div>
+              <strong>Connectors &amp; MCP Control Plane</strong>
+              <div class="meta tabular" id="tutorRoutingMcpSummary">Manage OAuth connectors, tool playground, security audit, pool health &amp; routing in the MCP tab.</div>
             </div>
             <div class="btns">
-              <button type="button" class="batch-btn" id="tutorMcpToggleAddBtn" aria-expanded="false" aria-controls="tutorMcpAddForm">+ Add Connector</button>
-              <button type="button" class="batch-btn" id="tutorMcpReloadBtn">Refresh All</button>
+              <button type="button" class="batch-btn" id="tutorOpenMcpTabBtn">Open MCP Tab</button>
             </div>
           </div>
-          <div class="tutor-mcp-directory-wrap" id="tutorMcpDirectoryWrap">
-            <div class="tutor-mcp-directory-head">
-              <div>
-                <strong>Connector Marketplace &amp; OAuth Directory</strong>
-                <span class="meta tabular" id="tutorMcpDirectoryMeta">1-Click Plug &amp; Play · Curated + Official MCP Registry</span>
-              </div>
-              <button type="button" class="batch-btn" id="tutorMcpCallbackHelpBtn" aria-expanded="false" aria-controls="tutorMcpCallbackHelpBox">OAuth Callback URI</button>
-            </div>
-            <div class="tutor-mcp-marketplace-bar">
-              <input type="search" id="tutorMcpMarketplaceSearch" placeholder="Search thousands of MCP connectors (GitHub, Sentry, Notion, Stripe...)" aria-label="Search MCP connector marketplace" />
-              <div class="segmented tutor-mcp-marketplace-cats" id="tutorMcpMarketplaceCats" role="tablist" aria-label="Marketplace category filter">
-                <button type="button" class="seg-btn active" data-mcp-cat="all" role="tab" aria-selected="true">All</button>
-                <button type="button" class="seg-btn" data-mcp-cat="dev_code" role="tab" aria-selected="false">Dev &amp; Code</button>
-                <button type="button" class="seg-btn" data-mcp-cat="cloud" role="tab" aria-selected="false">Cloud &amp; Data</button>
-                <button type="button" class="seg-btn" data-mcp-cat="knowledge" role="tab" aria-selected="false">Knowledge</button>
-                <button type="button" class="seg-btn" data-mcp-cat="communication" role="tab" aria-selected="false">Communication</button>
-                <button type="button" class="seg-btn" data-mcp-cat="design" role="tab" aria-selected="false">Design</button>
-              </div>
-            </div>
-            <div class="tutor-mcp-callback-box hidden" id="tutorMcpCallbackHelpBox" role="region" aria-label="OAuth Callback URL Setup">
-              <div class="meta">Register this callback URL in your Slack, Notion, GitHub, or Linear OAuth app settings:</div>
-              <div class="tutor-mcp-callback-row">
-                <code class="tabular" id="tutorMcpCallbackUrlText"></code>
-                <button type="button" class="batch-btn" id="tutorMcpCopyCallbackBtn">Copy URI</button>
-              </div>
-              <div class="meta tabular" id="tutorMcpCallbackEnvHint"></div>
-            </div>
-            <div class="meta hidden" id="tutorMcpDirectoryNotice" role="status" aria-live="polite"></div>
-            <div class="tutor-mcp-directory-grid" id="tutorMcpDirectoryGrid"></div>
-            <form class="tutor-mcp-token-drawer hidden" id="tutorMcpTokenDrawer" aria-label="Connect Provider with Access Token">
-              <div class="tutor-mcp-token-head">
-                <strong id="tutorMcpTokenDrawerTitle">Connect Provider via Token</strong>
-                <span class="meta" id="tutorMcpTokenDrawerHint"></span>
-              </div>
-              <div class="tutor-mcp-token-fields">
-                <input type="password" id="tutorMcpTokenInput" autocomplete="off" spellcheck="false" placeholder="Paste access token or integration secret" aria-label="Provider access token" />
-                <select id="tutorMcpTokenExecSelect" aria-label="Execution mode">
-                  <option value="hybrid">Hybrid (Remote MCP + API fallback)</option>
-                  <option value="builtin_api">Built-in API Adapter</option>
-                  <option value="remote_mcp">Remote MCP Only</option>
-                </select>
-                <select id="tutorMcpTokenPolicySelect" aria-label="Write tool policy">
-                  <option value="ask">Ask before write tools</option>
-                  <option value="deny">Read-only (block writes)</option>
-                </select>
-              </div>
-              <div class="tutor-mcp-form-foot">
-                <span class="meta" id="tutorMcpTokenRuleNote"></span>
-                <div class="btns">
-                  <button type="submit" class="good-btn" id="tutorMcpTokenSubmitBtn">Connect</button>
-                  <button type="button" class="batch-btn" id="tutorMcpTokenCancelBtn">Cancel</button>
-                </div>
-              </div>
-              <div class="meta hidden" id="tutorMcpTokenNotice" role="status" aria-live="polite"></div>
-            </form>
-          </div>
-          <div class="tutor-mcp-list" id="tutorMcpList"></div>
-          <form class="tutor-mcp-add-form hidden" id="tutorMcpAddForm">
-            <div class="tutor-mcp-form-grid">
-              <input type="text" id="tutorMcpNameInput" maxlength="64" placeholder="Connector Name (e.g. Anki Vault MCP)" aria-label="MCP Connector name" />
-              <select id="tutorMcpTransportSelect" aria-label="MCP Transport">
-                <option value="http">Streamable HTTP (HTTPS)</option>
-                <option value="stdio">Local stdio (Express only)</option>
-              </select>
-              <select id="tutorMcpPolicySelect" aria-label="Write tool approval policy">
-                <option value="ask">Ask before write tools</option>
-                <option value="read_only">Read-only (block writes)</option>
-              </select>
-            </div>
-            <div class="tutor-mcp-http-fields" id="tutorMcpHttpFields">
-              <input type="url" id="tutorMcpEndpointInput" placeholder="https://mcp.example.com/mcp (HTTPS required)" aria-label="MCP Server HTTPS URL" />
-              <input type="password" id="tutorMcpAuthInput" autocomplete="off" spellcheck="false" placeholder="Optional Bearer Token (stored only on server/Worker)" aria-label="Optional MCP Bearer Token" />
-            </div>
-            <div class="tutor-mcp-oauth-bar" id="tutorMcpOAuthBar">
-              <button type="button" class="batch-btn" id="tutorMcpDiscoverBtn">Discover OAuth 2.1</button>
-              <button type="button" class="primary-btn hidden" id="tutorMcpRemoteOAuthBtn">Authorize via OAuth 2.1 PKCE</button>
-              <span class="meta tabular" id="tutorMcpDiscoverStatus">RFC 9728 / RFC 8414 &amp; Dynamic Client Registration</span>
-            </div>
-            <div class="tutor-mcp-stdio-fields hidden" id="tutorMcpStdioFields">
-              <input type="text" id="tutorMcpCommandInput" placeholder="Command binary (node, npx, python3, uvx)" aria-label="Local stdio command" />
-              <input type="text" id="tutorMcpArgsInput" placeholder="Arguments (e.g. ./scripts/my-mcp.mjs)" aria-label="Local stdio arguments" />
-            </div>
-            <div class="tutor-mcp-form-foot">
-              <div class="tutor-mcp-scopes">
-                <label class="checkbox-label"><input type="checkbox" id="tutorMcpCoordCheck" checked /> Coordinator</label>
-                <label class="checkbox-label"><input type="checkbox" id="tutorMcpWorkerCheck" checked /> Workers</label>
-              </div>
-              <div class="btns">
-                <button type="button" class="good-btn" id="tutorMcpSaveBtn">Connect &amp; Discover</button>
-                <button type="button" class="batch-btn" id="tutorMcpCancelAddBtn">Cancel</button>
-              </div>
-            </div>
-            <div class="meta hidden" id="tutorMcpFormNotice" role="status" aria-live="polite"></div>
-          </form>
         </div>
 
         <div class="tutor-routing-section tutor-deploy-section" id="tutorDeploySection">
@@ -1920,6 +1826,429 @@
         <div class="key-vault-list" id="browserKeysList"></div>
       </div>
     </section>
+
+    <section id="view-mcp" class="hidden">
+      <div class="mcp-view-shell">
+        <div class="mcp-header-bar" id="mcpHeaderBar">
+          <div>
+            <h1 class="mcp-page-title">MCP Control Plane</h1>
+            <div class="meta tabular" id="tutorMcpSummary">Loading active MCP connectors...</div>
+          </div>
+          <div class="mcp-header-actions">
+            <button type="button" class="batch-btn" id="tutorMcpCallbackHelpBtn" aria-expanded="false" aria-controls="tutorMcpCallbackHelpBox">OAuth Callback URI</button>
+            <button type="button" class="batch-btn" id="tutorMcpReloadBtn">Refresh All</button>
+            <button type="button" class="primary-btn" id="tutorMcpToggleAddBtn" aria-expanded="false" aria-controls="tutorMcpAddForm">+ Add Connector</button>
+          </div>
+        </div>
+
+        <div class="tutor-mcp-callback-box hidden" id="tutorMcpCallbackHelpBox" role="region" aria-label="OAuth Callback URL Setup">
+          <div class="meta">Register this callback URL in your Slack, Notion, GitHub, or Linear OAuth app settings:</div>
+          <div class="tutor-mcp-callback-row">
+            <code class="tabular" id="tutorMcpCallbackUrlText"></code>
+            <button type="button" class="batch-btn" id="tutorMcpCopyCallbackBtn">Copy URI</button>
+          </div>
+          <div class="meta tabular" id="tutorMcpCallbackEnvHint"></div>
+        </div>
+
+        <div class="tutor-mcp-telemetry-grid tabular" id="mcpOverviewKpis"></div>
+
+        <div class="mcp-nav-row">
+          <div class="segmented mcp-subtab-bar" id="mcpSubTabBar" role="tablist" aria-label="MCP control plane sections">
+            <button type="button" class="seg-btn active" id="mcpSubTabBtnMarketplace" role="tab" aria-selected="true" data-mcp-subtab="marketplace">Connectors &amp; Marketplace</button>
+            <button type="button" class="seg-btn" id="mcpSubTabBtnPlayground" role="tab" aria-selected="false" data-mcp-subtab="playground">Playground &amp; Resources</button>
+            <button type="button" class="seg-btn" id="mcpSubTabBtnSecurity" role="tab" aria-selected="false" data-mcp-subtab="security">Security &amp; Lineage</button>
+            <button type="button" class="seg-btn" id="mcpSubTabBtnPool" role="tab" aria-selected="false" data-mcp-subtab="pool">Pool &amp; Tasks</button>
+            <button type="button" class="seg-btn" id="mcpSubTabBtnBenchmarks" role="tab" aria-selected="false" data-mcp-subtab="benchmarks">Reliability &amp; Benchmarks</button>
+            <button type="button" class="seg-btn" id="mcpSubTabBtnDesign" role="tab" aria-selected="false" data-mcp-subtab="design">Tool Design &amp; Routing</button>
+          </div>
+          <div class="mcp-scope-bar hidden" id="mcpConnectorScopeBar">
+            <label class="meta" for="mcpInspectedConnectorSelect"><strong>Inspected Server</strong></label>
+            <select id="mcpInspectedConnectorSelect" aria-label="Select MCP connector to inspect"></select>
+          </div>
+        </div>
+
+        <div id="mcpPaneMarketplace" class="mcp-subpane" role="tabpanel" aria-labelledby="mcpSubTabBtnMarketplace">
+          <form class="tutor-mcp-add-form hidden" id="tutorMcpAddForm">
+            <div class="tutor-mcp-card-head">
+              <strong>Add Custom MCP Connector</strong>
+              <span class="meta">Streamable HTTP, OAuth 2.1 DCR/PKCE, local stdio, or server.json manifest</span>
+            </div>
+            <div class="tutor-mcp-form-grid">
+              <input type="text" id="tutorMcpNameInput" maxlength="64" placeholder="Connector Name (e.g. GitHub Copilot MCP)" aria-label="MCP Connector name" />
+              <select id="tutorMcpTransportSelect" aria-label="MCP Transport">
+                <option value="http">Streamable HTTP (HTTPS)</option>
+                <option value="stdio">Local stdio (Express only)</option>
+                <option value="server_json">Official server.json Manifest</option>
+              </select>
+              <select id="tutorMcpPolicySelect" aria-label="Write tool approval policy">
+                <option value="ask">Ask before write tools</option>
+                <option value="read_only">Read-only (block writes)</option>
+              </select>
+            </div>
+            <div class="tutor-mcp-http-fields" id="tutorMcpHttpFields">
+              <input type="url" id="tutorMcpEndpointInput" placeholder="https://mcp.example.com/mcp (HTTPS required)" aria-label="MCP Server HTTPS URL" />
+              <input type="password" id="tutorMcpAuthInput" autocomplete="off" spellcheck="false" placeholder="Optional Bearer Token / PAT (stored only on server)" aria-label="Optional MCP Bearer Token" />
+            </div>
+            <div class="tutor-mcp-oauth-bar" id="tutorMcpOAuthBar">
+              <button type="button" class="batch-btn" id="tutorMcpDiscoverBtn">Discover OAuth 2.1</button>
+              <button type="button" class="primary-btn hidden" id="tutorMcpRemoteOAuthBtn">Authorize via OAuth 2.1 PKCE</button>
+              <span class="meta tabular" id="tutorMcpDiscoverStatus">RFC 9728 / RFC 8414 &amp; Dynamic Client Registration</span>
+            </div>
+            <div class="tutor-mcp-stdio-fields hidden" id="tutorMcpStdioFields">
+              <input type="text" id="tutorMcpCommandInput" placeholder="Command binary (node, npx, python3, uvx)" aria-label="Local stdio command" />
+              <input type="text" id="tutorMcpArgsInput" placeholder="Arguments (e.g. -y @modelcontextprotocol/server-github)" aria-label="Local stdio arguments" />
+            </div>
+            <div class="mcp-server-json-fields hidden" id="tutorMcpServerJsonFields">
+              <textarea id="tutorMcpServerJsonInput" rows="4" spellcheck="false" placeholder='Paste an official registry server.json manifest (e.g. {"name":"io.github.org/server","remotes":[{"type":"streamable-http","url":"https://..."}]})' aria-label="Official server.json manifest"></textarea>
+            </div>
+            <div class="tutor-mcp-form-foot">
+              <div class="tutor-mcp-scopes">
+                <label class="checkbox-label"><input type="checkbox" id="tutorMcpCoordCheck" checked /> Coordinator</label>
+                <label class="checkbox-label"><input type="checkbox" id="tutorMcpWorkerCheck" checked /> Workers</label>
+              </div>
+              <div class="btns">
+                <button type="button" class="good-btn" id="tutorMcpSaveBtn">Connect &amp; Discover</button>
+                <button type="button" class="batch-btn" id="tutorMcpCancelAddBtn">Cancel</button>
+              </div>
+            </div>
+            <div class="meta hidden" id="tutorMcpFormNotice" role="status" aria-live="polite"></div>
+          </form>
+
+          <div class="card mcp-panel-block">
+            <div class="tutor-mcp-directory-head">
+              <div>
+                <strong>Active Connectors</strong>
+                <span class="meta">Inspect tools, toggle availability, reconnect pooled sessions, or refresh capabilities.</span>
+              </div>
+            </div>
+            <div class="tutor-mcp-list" id="tutorMcpList"></div>
+          </div>
+
+          <div class="card mcp-panel-block" id="tutorMcpDirectoryWrap">
+            <div class="tutor-mcp-directory-head">
+              <div>
+                <strong>Connector Marketplace &amp; OAuth Directory</strong>
+                <span class="meta tabular" id="tutorMcpDirectoryMeta">1-Click Plug &amp; Play · Curated + Official MCP Registry</span>
+              </div>
+            </div>
+            <div class="tutor-mcp-marketplace-bar">
+              <input type="search" id="tutorMcpMarketplaceSearch" placeholder="Search thousands of MCP connectors (GitHub, Sentry, Notion, Stripe...)" aria-label="Search MCP connector marketplace" />
+              <div class="segmented tutor-mcp-marketplace-cats" id="tutorMcpMarketplaceCats" role="tablist" aria-label="Marketplace category filter">
+                <button type="button" class="seg-btn active" data-mcp-cat="all" role="tab" aria-selected="true">All</button>
+                <button type="button" class="seg-btn" data-mcp-cat="dev_code" role="tab" aria-selected="false">Dev &amp; Code</button>
+                <button type="button" class="seg-btn" data-mcp-cat="cloud" role="tab" aria-selected="false">Cloud &amp; Data</button>
+                <button type="button" class="seg-btn" data-mcp-cat="knowledge" role="tab" aria-selected="false">Knowledge</button>
+                <button type="button" class="seg-btn" data-mcp-cat="communication" role="tab" aria-selected="false">Communication</button>
+                <button type="button" class="seg-btn" data-mcp-cat="design" role="tab" aria-selected="false">Design</button>
+              </div>
+            </div>
+            <div class="meta hidden" id="tutorMcpDirectoryNotice" role="status" aria-live="polite"></div>
+            <form class="tutor-mcp-token-drawer hidden" id="tutorMcpTokenDrawer" aria-label="Connect Provider with Access Token">
+              <div class="tutor-mcp-token-head">
+                <strong id="tutorMcpTokenDrawerTitle">Connect Provider via Token</strong>
+                <span class="meta" id="tutorMcpTokenDrawerHint"></span>
+              </div>
+              <div class="tutor-mcp-token-fields">
+                <input type="password" id="tutorMcpTokenInput" autocomplete="off" spellcheck="false" placeholder="Paste access token, PAT, or integration secret" aria-label="Provider access token" />
+                <select id="tutorMcpTokenExecSelect" aria-label="Execution mode">
+                  <option value="hybrid">Hybrid (Remote MCP + API fallback)</option>
+                  <option value="builtin_api">Built-in API Adapter</option>
+                  <option value="remote_mcp">Remote MCP Only</option>
+                </select>
+                <select id="tutorMcpTokenPolicySelect" aria-label="Write tool policy">
+                  <option value="ask">Ask before write tools</option>
+                  <option value="deny">Read-only (block writes)</option>
+                </select>
+              </div>
+              <div class="tutor-mcp-form-foot">
+                <span class="meta" id="tutorMcpTokenRuleNote"></span>
+                <div class="btns">
+                  <button type="submit" class="good-btn" id="tutorMcpTokenSubmitBtn">Connect</button>
+                  <button type="button" class="batch-btn" id="tutorMcpTokenCancelBtn">Cancel</button>
+                </div>
+              </div>
+              <div class="meta hidden" id="tutorMcpTokenNotice" role="status" aria-live="polite"></div>
+            </form>
+            <div class="tutor-mcp-directory-grid" id="tutorMcpDirectoryGrid"></div>
+          </div>
+        </div>
+
+        <div id="mcpPanePlayground" class="mcp-subpane hidden" role="tabpanel" aria-labelledby="mcpSubTabBtnPlayground">
+          <div class="mcp-playground-grid">
+            <div class="card mcp-panel-block">
+              <div class="tutor-mcp-head">
+                <div>
+                  <strong>Live Tool Execution Playground</strong>
+                  <div class="meta">Invoke any connected MCP tool with outbound DLP scanning, schema checks, and lineage enforcement.</div>
+                </div>
+                <div class="btns">
+                  <button type="button" class="batch-btn" id="mcpPlayTemplateBtn">Reset Args</button>
+                  <button type="button" class="primary-btn" id="mcpPlayRunBtn">Execute Tool</button>
+                </div>
+              </div>
+              <div class="mcp-play-controls">
+                <select id="mcpPlayServerSelect" aria-label="Select MCP connector for execution"></select>
+                <select id="mcpPlayToolSelect" aria-label="Select MCP tool to execute"></select>
+                <input type="text" id="mcpPlaySessionInput" value="mcp-playground" placeholder="Session / Run ID for lineage" aria-label="Session ID for workflow lineage" />
+              </div>
+              <div class="mcp-play-tool-meta">
+                <span class="meta" id="mcpPlayToolDesc">Select a tool to inspect parameters and execute.</span>
+                <label class="checkbox-label"><input type="checkbox" id="mcpPlayRacReanchorCheck" /> Re-anchor RAC root</label>
+              </div>
+              <textarea id="mcpPlayArgsInput" class="mcp-json-textarea" rows="5" spellcheck="false" aria-label="Tool arguments JSON">{}</textarea>
+              <div class="meta tabular" id="mcpPlayStatusMeta" role="status" aria-live="polite">Ready to execute an MCP tool.</div>
+              <pre class="coding-term-output mcp-output-pre hidden" id="mcpPlayResultPre"></pre>
+            </div>
+
+            <div class="card mcp-panel-block">
+              <div class="tutor-mcp-head">
+                <div>
+                  <strong>MCP Resource Reader</strong>
+                  <div class="meta">Read exposed MCP resources by URI from built-in or remote servers.</div>
+                </div>
+                <button type="button" class="primary-btn" id="mcpResReadBtn">Read Resource</button>
+              </div>
+              <div class="mcp-res-controls">
+                <select id="mcpResSelect" aria-label="Select advertised MCP resource"></select>
+                <input type="text" id="mcpResUriInput" placeholder="Resource URI (e.g. study://weak-radar)" aria-label="MCP Resource URI" />
+              </div>
+              <div class="meta tabular" id="mcpResStatusMeta" role="status" aria-live="polite">Select an advertised resource to read its contents.</div>
+              <pre class="coding-term-output mcp-output-pre hidden" id="mcpResResultPre"></pre>
+
+              <div class="mcp-websearch-divider">
+                <div class="tutor-mcp-head">
+                  <div>
+                    <strong>Realtime Web Search JSON-RPC Endpoint</strong>
+                    <div class="meta tabular">Streamable HTTP MCP 2026-07-28 · /api/mcp/web-search</div>
+                  </div>
+                  <div class="btns">
+                    <button type="button" class="batch-btn" id="mcpWsProbeBtn">Initialize &amp; List</button>
+                    <button type="button" class="batch-btn" id="mcpWsCloseSessionBtn">Close Session</button>
+                    <button type="button" class="primary-btn" id="mcpWsRunBtn">Run RPC Call</button>
+                  </div>
+                </div>
+                <div class="mcp-ws-controls">
+                  <select id="mcpWsToolSelect" aria-label="Select web search MCP tool">
+                    <option value="web_search">web_search</option>
+                    <option value="web_fetch">web_fetch</option>
+                  </select>
+                  <input type="text" id="mcpWsQueryInput" placeholder="Search query or HTTPS URL to fetch" aria-label="Web search query or URL" />
+                </div>
+                <div class="meta tabular" id="mcpWsStatusMeta" role="status" aria-live="polite">Test direct Streamable HTTP JSON-RPC 2.0 handshake and tool calls.</div>
+                <pre class="coding-term-output mcp-output-pre hidden" id="mcpWsResultPre"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="mcpPaneSecurity" class="mcp-subpane hidden" role="tabpanel" aria-labelledby="mcpSubTabBtnSecurity">
+          <div class="card mcp-panel-block">
+            <div class="meta tabular" id="tutorMcpSecuritySummary"></div>
+            <div class="tutor-mcp-inspector-head">
+              <div>
+                <strong id="tutorMcpInspectorTitle">Connector Security Audit</strong>
+                <div class="meta tabular" id="tutorMcpInspectorMeta"></div>
+              </div>
+              <div class="btns">
+                <button type="button" class="batch-btn hidden" id="tutorMcpInspectorTrustAllBtn">Trust Flagged Tools</button>
+                <button type="button" class="good-btn hidden" id="tutorMcpInspectorAttestBtn">Trust Manifest</button>
+              </div>
+            </div>
+            <div id="tutorMcpSecurityPane" class="tutor-mcp-pane">
+              <div class="tutor-mcp-inspector-findings" id="tutorMcpInspectorFindings"></div>
+              <div class="tutor-mcp-inspector-tools" id="tutorMcpInspectorTools"></div>
+              <div class="tutor-mcp-guard-box">
+                <div class="tutor-mcp-guard-head">
+                  <strong>Pre-Call Guard Check (DLP, Schema &amp; Intent Policy)</strong>
+                  <div class="btns">
+                    <button type="button" class="batch-btn" data-guard-preset="clean">Clean Args</button>
+                    <button type="button" class="batch-btn" data-guard-preset="traversal">Path Traversal Probe</button>
+                    <button type="button" class="batch-btn" data-guard-preset="secret">API Key Leak Probe</button>
+                  </div>
+                </div>
+                <div class="tutor-mcp-guard-grid">
+                  <select id="tutorMcpGuardToolSelect" aria-label="Select MCP tool for guard check"></select>
+                  <input type="text" id="tutorMcpGuardIntentInput" placeholder="User turn intent (e.g., Summarize RBI notice)" aria-label="User turn intent" />
+                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpGuardTaintedCheck" /> Tainted external context</label>
+                </div>
+                <textarea id="tutorMcpGuardArgsInput" rows="2" spellcheck="false" aria-label="Tool call JSON arguments" placeholder='{"subject": "Quant"}'></textarea>
+                <div class="tutor-mcp-guard-foot">
+                  <div class="meta tabular" id="tutorMcpGuardResult" role="status" aria-live="polite">Select a tool and arguments to verify security guard, DLP, manifest trust, and standing rules.</div>
+                  <div class="btns">
+                    <button type="button" class="batch-btn" id="tutorMcpOpenStandingRulesBtn">Standing Rules</button>
+                    <button type="button" class="primary-btn" id="tutorMcpGuardRunBtn">Run Guard Check</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card mcp-panel-block" id="mcpLineageCard">
+            <div class="tutor-mcp-head">
+              <div>
+                <strong>RAC Workflow Lineage Inspector</strong>
+                <div class="meta tabular" id="mcpLineageMeta">Inspect cross-tool privilege attenuation, trust zone hops, and root re-anchoring per session.</div>
+              </div>
+              <div class="mcp-lineage-actions">
+                <input type="text" id="mcpLineageSessionInput" value="mcp-playground" placeholder="Session / Run ID" aria-label="Lineage session ID" />
+                <button type="button" class="batch-btn" id="mcpLineageLoadBtn">Inspect Lineage</button>
+                <button type="button" class="good-btn" id="mcpLineageReanchorBtn">Re-anchor Root</button>
+                <button type="button" class="rec-btn" id="mcpLineageResetBtn">Reset Lineage</button>
+              </div>
+            </div>
+            <div class="tutor-mcp-telemetry-grid tabular" id="mcpLineageKpis"></div>
+            <div class="mcp-lineage-columns">
+              <div>
+                <div class="meta"><strong>Recorded Execution Steps</strong></div>
+                <div class="tutor-mcp-eval-cases tabular" id="mcpLineageNodesList"></div>
+              </div>
+              <div>
+                <div class="meta"><strong>Blocked Boundary Violations</strong></div>
+                <div class="tutor-mcp-eval-cases tabular" id="mcpLineageViolationsList"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="mcpPanePool" class="mcp-subpane hidden" role="tabpanel" aria-labelledby="mcpSubTabBtnPool">
+          <div class="card mcp-panel-block">
+            <div class="tutor-mcp-pool-strip" id="tutorMcpPoolStrip">
+              <div class="tutor-mcp-pool-head">
+                <div class="tutor-mcp-pool-title-wrap">
+                  <strong>Connection Pool &amp; Session Health</strong>
+                  <span class="meta tabular" id="tutorMcpPoolSummary">Idle · 0 warm · 0 pooled calls</span>
+                </div>
+                <button type="button" class="batch-btn" id="tutorMcpPoolResetBtn">Reconnect Pool</button>
+              </div>
+              <div class="tutor-mcp-pool-list tabular" id="tutorMcpPoolList"></div>
+            </div>
+          </div>
+
+          <div class="card mcp-panel-block">
+            <div class="tutor-mcp-design-row" id="tutorMcpProtocolExtRow">
+              <div class="tutor-mcp-fault-copy">
+                <strong>MCP 2026-07-28 Extensions &amp; Async Tasks</strong>
+                <span class="meta tabular" id="tutorMcpProtocolCapSummary">Inspecting protocol capabilities...</span>
+                <span class="meta tabular" id="tutorMcpExtStatus">Stateless core ready · Async tasks polling ready · Sandboxed MCP Apps locked until attested</span>
+              </div>
+              <div class="tutor-mcp-design-controls">
+                <label class="checkbox-label"><input type="checkbox" id="tutorMcpAppsOptInCheck" /> Sandboxed MCP Apps (Opt-In, Attested)</label>
+                <button type="button" class="batch-btn" id="tutorMcpRefreshTasksBtn">Refresh Tasks</button>
+              </div>
+            </div>
+            <div class="tutor-mcp-eval-cases tabular" id="tutorMcpAsyncTaskList"></div>
+          </div>
+        </div>
+
+        <div id="mcpPaneBenchmarks" class="mcp-subpane hidden" role="tabpanel" aria-labelledby="mcpSubTabBtnBenchmarks">
+          <div class="card mcp-panel-block">
+            <div class="tutor-mcp-pane" id="tutorMcpReliabilityPane">
+              <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpTelemetryGrid"></div>
+              <div class="tutor-mcp-fault-row">
+                <div class="tutor-mcp-fault-copy">
+                  <strong>Synthetic Fault Injector Drill</strong>
+                  <span class="meta tabular" id="tutorMcpFaultStatus">Normal execution (no synthetic fault armed)</span>
+                </div>
+                <div class="tutor-mcp-fault-controls">
+                  <select id="tutorMcpFaultModeSelect" aria-label="Select synthetic fault profile"></select>
+                  <button type="button" class="batch-btn" id="tutorMcpApplyFaultBtn">Apply Fault Mode</button>
+                </div>
+              </div>
+              <div class="tutor-mcp-eval-bar">
+                <select id="tutorMcpEvalSuiteSelect" aria-label="Select benchmark suite"></select>
+                <button type="button" class="primary-btn" id="tutorMcpRunEvalBtn">Run Reliability Benchmark</button>
+              </div>
+              <div class="meta tabular" id="tutorMcpEvalSummary" role="status" aria-live="polite">Run a deterministic benchmark across grounded execution, fault recovery, policy compliance, and latency overhead.</div>
+              <div class="tutor-mcp-eval-dims tabular" id="tutorMcpEvalDimensions"></div>
+              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpEvalCases"></div>
+              <div class="meta" style="margin-top:4px;"><strong>Recent Benchmark Runs</strong></div>
+              <div class="tutor-mcp-eval-cases tabular" id="mcpEvalHistoryList"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="mcpPaneDesign" class="mcp-subpane hidden" role="tabpanel" aria-labelledby="mcpSubTabBtnDesign">
+          <div class="card mcp-panel-block">
+            <div class="tutor-mcp-pane" id="tutorMcpDesignPane">
+              <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpDesignKpis"></div>
+              <div class="tutor-mcp-design-row">
+                <div class="tutor-mcp-fault-copy">
+                  <strong>Interface Granularity &amp; Schema Augmentation</strong>
+                  <span class="meta tabular" id="tutorMcpDesignStatus">Analyzing tool descriptions and schema richness...</span>
+                </div>
+                <div class="tutor-mcp-design-controls">
+                  <select id="tutorMcpDesignProfileSelect" aria-label="Select interface granularity profile"></select>
+                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpDesignAugmentCheck" /> Auto-Augment Schemas</label>
+                  <button type="button" class="primary-btn" id="tutorMcpApplyDesignBtn">Apply Interface Policy</button>
+                </div>
+              </div>
+              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpDesignToolList"></div>
+            </div>
+          </div>
+
+          <div class="card mcp-panel-block">
+            <div class="tutor-mcp-pane" id="tutorMcpRoutingPane">
+              <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpRoutingKpis"></div>
+              <div class="tutor-mcp-design-row">
+                <div class="tutor-mcp-fault-copy">
+                  <strong>Dynamic RAG-MCP &amp; Semantic Routing Policy</strong>
+                  <span class="meta tabular" id="tutorMcpRoutingStatus">Static All — exposing all active connector tools up to the 16-tool turn cap.</span>
+                  <span class="meta tabular" id="tutorMcpRoutingBackendMeta">Scoring: Hybrid Embeddings + BM25 Fallback</span>
+                </div>
+                <div class="tutor-mcp-design-controls tutor-mcp-routing-controls">
+                  <div class="tutor-mcp-routing-selects">
+                    <select id="tutorMcpRoutingModeSelect" aria-label="Select ecosystem routing mode"></select>
+                    <select id="tutorMcpRoutingTopKSelect" aria-label="Select RAG-MCP Top-K tool limit">
+                      <option value="2">Top-2 tools</option>
+                      <option value="4">Top-4 tools</option>
+                      <option value="6" selected>Top-6 tools</option>
+                      <option value="8">Top-8 tools</option>
+                      <option value="12">Top-12 tools</option>
+                    </select>
+                    <select id="tutorMcpRoutingSemanticSelect" aria-label="Select semantic scoring backend mode">
+                      <option value="hybrid">Hybrid (Vec + BM25)</option>
+                      <option value="bm25_only">BM25 Lexical Only</option>
+                      <option value="embeddings_only">Embeddings + Graph</option>
+                    </select>
+                  </div>
+                  <div class="tutor-mcp-routing-actions">
+                    <div class="tutor-mcp-routing-toggles">
+                      <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingDedupeCheck" /> Dedupe Collisions</label>
+                      <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingGraphCheck" checked /> Transition Priors</label>
+                      <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingDiscoverCheck" checked /> Discovery Meta-Tool</label>
+                    </div>
+                    <button type="button" class="primary-btn" id="tutorMcpApplyRoutingBtn">Apply Routing Policy</button>
+                  </div>
+                </div>
+              </div>
+              <div class="tutor-mcp-guard-box">
+                <div class="tutor-mcp-guard-head">
+                  <strong>Live Intent &amp; Resource Discovery Probe</strong>
+                  <div class="btns">
+                    <button type="button" class="batch-btn" data-route-preset="mock">Mock Review</button>
+                    <button type="button" class="batch-btn" data-route-preset="routine">Study Routine</button>
+                    <button type="button" class="batch-btn" data-route-preset="radar">Weak Radar</button>
+                  </div>
+                </div>
+                <div class="tutor-mcp-routing-probe-row">
+                  <input type="text" id="tutorMcpRouteProbeInput" placeholder="Enter turn intent (e.g., Review Quant mock scorecards and log marks)" aria-label="Turn intent query for routing simulation" />
+                  <select id="tutorMcpRouteProbeRoleSelect" aria-label="Select target agent role">
+                    <option value="worker">Worker Thread</option>
+                    <option value="coordinator">Coordinator</option>
+                    <option value="side">/btw Side Thread</option>
+                  </select>
+                  <button type="button" class="primary-btn" id="tutorMcpRouteProbeBtn">Simulate Route</button>
+                </div>
+                <div class="meta tabular" id="tutorMcpRouteProbeSummary" role="status" aria-live="polite">Simulate an intent query to inspect cross-server ranking, matched resources, and declaration token savings.</div>
+              </div>
+              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpRoutingResults"></div>
+              <div class="tutor-mcp-eval-cases tabular" id="mcpRoutingOverlapsList"></div>
+              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpTransitionEdges"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <div class="auth-modal-backdrop hidden" id="authWorkspaceModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
@@ -2556,41 +2885,13 @@
       </div>
 
       <div id="inspectorPaneSecurity" class="inspector-pane hidden" role="tabpanel" aria-labelledby="inspectorTabSecurity">
-        <div class="meta tabular" id="tutorMcpSecuritySummary" style="margin-bottom:8px;"></div>
-        <div class="tutor-mcp-inspector-head">
-          <div>
-            <strong id="tutorMcpInspectorTitle">Connector Security Audit</strong>
-            <div class="meta tabular" id="tutorMcpInspectorMeta"></div>
-          </div>
-          <div class="btns">
-            <button type="button" class="good-btn hidden" id="tutorMcpInspectorAttestBtn">Trust Manifest</button>
-          </div>
-        </div>
-        <div id="tutorMcpSecurityPane" class="tutor-mcp-pane">
-          <div class="tutor-mcp-inspector-findings" id="tutorMcpInspectorFindings"></div>
-          <div class="tutor-mcp-inspector-tools" id="tutorMcpInspectorTools"></div>
-          <div class="tutor-mcp-guard-box">
-            <div class="tutor-mcp-guard-head">
-              <strong>Pre-Call Guard Check (ShieldMCP &amp; Intent-Bound Auth)</strong>
-              <div class="btns">
-                <button type="button" class="batch-btn" data-guard-preset="clean">Clean Args</button>
-                <button type="button" class="batch-btn" data-guard-preset="traversal">Path Traversal Probe</button>
-                <button type="button" class="batch-btn" data-guard-preset="secret">API Key Leak Probe</button>
-              </div>
+        <div class="tutor-mcp-section" style="margin-top:0;padding-top:0;border-top:none;">
+          <div class="tutor-mcp-head">
+            <div>
+              <strong>Connector Security, ShieldMCP &amp; AttestMCP</strong>
+              <div class="meta">Full connector security audits, pre-call guards, and RAC lineage controls live in the dedicated MCP tab.</div>
             </div>
-            <div class="tutor-mcp-guard-grid">
-              <select id="tutorMcpGuardToolSelect" aria-label="Select MCP tool for guard check"></select>
-              <input type="text" id="tutorMcpGuardIntentInput" placeholder="User turn intent (e.g., Summarize RBI notice)" aria-label="User turn intent" />
-              <label class="checkbox-label"><input type="checkbox" id="tutorMcpGuardTaintedCheck" /> Tainted external context</label>
-            </div>
-            <textarea id="tutorMcpGuardArgsInput" rows="2" aria-label="Tool call JSON arguments" placeholder='{"subject": "Quant"}'></textarea>
-            <div class="tutor-mcp-guard-foot">
-              <div class="meta tabular" id="tutorMcpGuardResult" role="status" aria-live="polite">Select a tool and arguments to verify ShieldMCP, DLP, AttestMCP, and SEMFW rules.</div>
-              <div class="btns">
-                <button type="button" class="batch-btn" id="tutorMcpOpenStandingRulesBtn">Standing Rules</button>
-                <button type="button" class="primary-btn" id="tutorMcpGuardRunBtn">Run Guard Check</button>
-              </div>
-            </div>
+            <button type="button" class="batch-btn" id="inspectorOpenMcpSecurityBtn">Open MCP Security</button>
           </div>
         </div>
         <div id="tasksStandingLockedWrap">
@@ -2658,124 +2959,14 @@
       </div>
 
       <div id="inspectorPaneConnectors" class="inspector-pane hidden" role="tabpanel" aria-labelledby="inspectorTabConnectors">
-        <div class="tutor-mcp-pool-strip" id="tutorMcpPoolStrip">
-          <div class="tutor-mcp-pool-head">
-            <div class="tutor-mcp-pool-title-wrap">
-              <strong>Connection Pool &amp; Session Health</strong>
-              <span class="meta tabular" id="tutorMcpPoolSummary">Idle · 0 warm · 0 pooled calls</span>
+        <div class="tutor-mcp-section" style="margin-top:0;padding-top:0;border-top:none;">
+          <div class="tutor-mcp-head">
+            <div>
+              <strong>MCP Pool, Benchmarks &amp; Routing</strong>
+              <div class="meta">Manage connectors, execute tools, inspect pool sessions, run benchmarks, and tune routing in the MCP tab.</div>
             </div>
-            <button type="button" class="batch-btn" id="tutorMcpPoolResetBtn">Reconnect Pool</button>
+            <button type="button" class="primary-btn" id="inspectorOpenMcpTabBtn">Open MCP Tab</button>
           </div>
-          <div class="tutor-mcp-pool-list tabular" id="tutorMcpPoolList"></div>
-        </div>
-        <div class="seg-control tutor-mcp-inspector-tabs" role="tablist" aria-label="Connector inspector view">
-          <button type="button" class="seg-btn active" id="tutorMcpTabReliabilityBtn" role="tab" aria-selected="true" data-mcp-tab="reliability">Reliability &amp; Benchmarks</button>
-          <button type="button" class="seg-btn" id="tutorMcpTabDesignBtn" role="tab" aria-selected="false" data-mcp-tab="design">Tool Design &amp; Protocol</button>
-          <button type="button" class="seg-btn" id="tutorMcpTabRoutingBtn" role="tab" aria-selected="false" data-mcp-tab="routing">Discovery &amp; Routing</button>
-        </div>
-        <div id="tutorMcpReliabilityPane" class="tutor-mcp-pane" role="tabpanel" aria-labelledby="tutorMcpTabReliabilityBtn">
-          <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpTelemetryGrid"></div>
-          <div class="tutor-mcp-fault-row">
-            <div class="tutor-mcp-fault-copy">
-              <strong>MCP-Injector Fault Drill</strong>
-              <span class="meta tabular" id="tutorMcpFaultStatus">Normal execution (no synthetic fault armed)</span>
-            </div>
-            <div class="tutor-mcp-fault-controls">
-              <select id="tutorMcpFaultModeSelect" aria-label="Select MCP-Injector fault profile"></select>
-              <button type="button" class="batch-btn" id="tutorMcpApplyFaultBtn">Apply Fault Mode</button>
-            </div>
-          </div>
-          <div class="tutor-mcp-eval-bar">
-            <select id="tutorMcpEvalSuiteSelect" aria-label="Select benchmark suite"></select>
-            <button type="button" class="primary-btn" id="tutorMcpRunEvalBtn">Run Reliability Benchmark</button>
-          </div>
-          <div class="meta tabular" id="tutorMcpEvalSummary" role="status" aria-live="polite">Run a deterministic benchmark across grounded execution, MCP-Injector faults, policy compliance, and latency overhead.</div>
-          <div class="tutor-mcp-eval-dims tabular" id="tutorMcpEvalDimensions"></div>
-          <div class="tutor-mcp-eval-cases tabular" id="tutorMcpEvalCases"></div>
-        </div>
-        <div id="tutorMcpDesignPane" class="tutor-mcp-pane hidden" role="tabpanel" aria-labelledby="tutorMcpTabDesignBtn">
-          <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpDesignKpis"></div>
-          <div class="tutor-mcp-design-row">
-            <div class="tutor-mcp-fault-copy">
-              <strong>Interface Granularity &amp; Schema Augmentation</strong>
-              <span class="meta tabular" id="tutorMcpDesignStatus">Analyzing tool descriptions, schema richness, and MCP-GRANITE surface...</span>
-            </div>
-            <div class="tutor-mcp-design-controls">
-              <select id="tutorMcpDesignProfileSelect" aria-label="Select MCP-GRANITE interface profile"></select>
-              <label class="checkbox-label"><input type="checkbox" id="tutorMcpDesignAugmentCheck" /> Auto-Augment Schemas</label>
-              <button type="button" class="primary-btn" id="tutorMcpApplyDesignBtn">Apply Interface Policy</button>
-            </div>
-          </div>
-          <div class="meta tabular" id="tutorMcpProtocolCapSummary"></div>
-          <div class="tutor-mcp-design-row" id="tutorMcpProtocolExtRow">
-            <div class="tutor-mcp-fault-copy">
-              <strong>MCP 2026-07-28 Extensions &amp; Async Tasks</strong>
-              <span class="meta tabular" id="tutorMcpExtStatus">Stateless core ready · Async tasks polling ready · Sandboxed MCP Apps locked until attested</span>
-            </div>
-            <div class="tutor-mcp-design-controls">
-              <label class="checkbox-label"><input type="checkbox" id="tutorMcpAppsOptInCheck" /> Sandboxed MCP Apps (Opt-In, Attested)</label>
-              <button type="button" class="batch-btn" id="tutorMcpRefreshTasksBtn">Refresh Tasks</button>
-            </div>
-          </div>
-          <div class="tutor-mcp-eval-cases tabular" id="tutorMcpAsyncTaskList"></div>
-          <div class="tutor-mcp-eval-cases tabular" id="tutorMcpDesignToolList"></div>
-        </div>
-        <div id="tutorMcpRoutingPane" class="tutor-mcp-pane hidden" role="tabpanel" aria-labelledby="tutorMcpTabRoutingBtn">
-          <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpRoutingKpis"></div>
-          <div class="tutor-mcp-design-row">
-            <div class="tutor-mcp-fault-copy">
-              <strong>Dynamic RAG-MCP &amp; Semantic Routing Policy</strong>
-              <span class="meta tabular" id="tutorMcpRoutingStatus">Static All — exposing all active connector tools up to the 16-tool turn cap.</span>
-              <span class="meta tabular" id="tutorMcpRoutingBackendMeta">Scoring: Hybrid Embeddings + BM25 Fallback</span>
-            </div>
-            <div class="tutor-mcp-design-controls tutor-mcp-routing-controls">
-              <div class="tutor-mcp-routing-selects">
-                <select id="tutorMcpRoutingModeSelect" aria-label="Select ecosystem routing mode"></select>
-                <select id="tutorMcpRoutingTopKSelect" aria-label="Select RAG-MCP Top-K tool limit">
-                  <option value="2">Top-2 tools</option>
-                  <option value="4">Top-4 tools</option>
-                  <option value="6" selected>Top-6 tools</option>
-                  <option value="8">Top-8 tools</option>
-                  <option value="12">Top-12 tools</option>
-                </select>
-                <select id="tutorMcpRoutingSemanticSelect" aria-label="Select semantic scoring backend mode">
-                  <option value="hybrid">Hybrid (Vec + BM25)</option>
-                  <option value="bm25_only">BM25 Lexical Only</option>
-                  <option value="embeddings_only">Embeddings + Graph</option>
-                </select>
-              </div>
-              <div class="tutor-mcp-routing-actions">
-                <div class="tutor-mcp-routing-toggles">
-                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingDedupeCheck" /> Dedupe Collisions</label>
-                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingGraphCheck" checked /> Transition Priors</label>
-                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingDiscoverCheck" checked /> Discovery Meta-Tool</label>
-                </div>
-                <button type="button" class="primary-btn" id="tutorMcpApplyRoutingBtn">Apply Routing Policy</button>
-              </div>
-            </div>
-          </div>
-          <div class="tutor-mcp-guard-box">
-            <div class="tutor-mcp-guard-head">
-              <strong>Live RAG-MCP Intent &amp; Resource Discovery Probe</strong>
-              <div class="btns">
-                <button type="button" class="batch-btn" data-route-preset="mock">Mock Review</button>
-                <button type="button" class="batch-btn" data-route-preset="routine">Study Routine</button>
-                <button type="button" class="batch-btn" data-route-preset="radar">Weak Radar</button>
-              </div>
-            </div>
-            <div class="tutor-mcp-routing-probe-row">
-              <input type="text" id="tutorMcpRouteProbeInput" placeholder="Enter turn intent (e.g., Review Quant mock scorecards and log marks)" aria-label="Turn intent query for RAG-MCP simulation" />
-              <select id="tutorMcpRouteProbeRoleSelect" aria-label="Select target agent role">
-                <option value="worker">Worker Thread</option>
-                <option value="coordinator">Coordinator</option>
-                <option value="side">/btw Side Thread</option>
-              </select>
-              <button type="button" class="primary-btn" id="tutorMcpRouteProbeBtn">Simulate Route</button>
-            </div>
-            <div class="meta tabular" id="tutorMcpRouteProbeSummary" role="status" aria-live="polite">Simulate an intent query to inspect cross-server RAG-MCP ranking, matched resources, and declaration token savings.</div>
-          </div>
-          <div class="tutor-mcp-eval-cases tabular" id="tutorMcpRoutingResults"></div>
-          <div class="tutor-mcp-eval-cases tabular" id="tutorMcpTransitionEdges"></div>
         </div>
       </div>
     </div>
@@ -2791,6 +2982,7 @@
 
   <div class="nav-more-menu hidden" id="navMoreMenu" role="menu" aria-label="Additional study tools">
     <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="tasks" id="mobileNavTasksBtn" role="menuitem">Tasks</button>
+    <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="mcp" id="mobileNavMcpBtn" role="menuitem">MCP</button>
     <button type="button" class="nav-more-item" data-mode="search" role="menuitem">Search</button>
     <button type="button" class="nav-more-item" data-mode="semantic" role="menuitem">Clusters</button>
     <button type="button" class="nav-more-item" data-mode="journey" role="menuitem">Journey</button>

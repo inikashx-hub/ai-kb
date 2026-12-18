@@ -1,0 +1,1638 @@
+import { appState } from "../core/state.js";
+import { domEl } from "../core/helpers.js";
+import { escapeHtml } from "../../lib/studio-core.mjs";
+import { auditMcpConnectorSecurity, classifyMcpToolAccess } from "../../lib/mcp-core.mjs";
+import { MCP_EVAL_SUITES, MCP_FAULT_PROFILES } from "../../lib/mcp-eval-core.mjs";
+import { MCP_INTERFACE_PROFILES } from "../../lib/mcp-design-core.mjs";
+import { MCP_ROUTING_MODES, normalizeEcosystemRoutingConfig } from "../../lib/mcp-routing-core.mjs";
+import {
+  buildToolArgsTemplate,
+  formatGuardPresetPayload,
+  normalizeMcpSubTab,
+  parseJsonArgsInput,
+  summarizeMcpWorkspaceMetrics,
+  type McpSubTab,
+} from "./mcp-helpers.js";
+import { switchMode } from "./navigation.js";
+import { edgeAuthHeaders, edgeRelayAwareFetch, getUnifiedEdgeEndpoints } from "./tutor-storage.js";
+
+const SCOPED_SUB_TABS = new Set<McpSubTab>(["security", "pool", "benchmarks", "design"]);
+
+let playgroundArgsDirty = false;
+let playgroundSelectedKey = "";
+let playgroundLoading = false;
+let resourceLoading = false;
+let webSearchLoading = false;
+let guardLoading = false;
+let lineageLoading = false;
+let evalRunning = false;
+
+export function getMcpBaseUrl(): string {
+  const endpoints = getUnifiedEdgeEndpoints();
+  return endpoints && !endpoints.isLocalExpress && endpoints.origin
+    ? `${endpoints.origin}/api/edge/mcp`
+    : `${endpoints.origin}/api/mcp`;
+}
+
+function getSelectedConnector(): any | null {
+  const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+  if (!connectors.length) return null;
+  const preferredId = String(appState.mcpSelectedConnectorId || appState.mcpInspectedId || "").trim();
+  const found =
+    connectors.find((c: any) => c.id === preferredId) ||
+    connectors.find((c: any) => c.id === "study-actions") ||
+    connectors[0];
+  if (found?.id) {
+    appState.mcpSelectedConnectorId = found.id;
+    appState.mcpInspectedId = found.id;
+  }
+  return found || null;
+}
+
+function syncSelectOptions(
+  selectEl: HTMLSelectElement | null,
+  options: Array<{ value: string; label: string }>,
+  preferredValue = ""
+): string {
+  if (!selectEl) return preferredValue;
+  const current = preferredValue || selectEl.value;
+  selectEl.innerHTML = options.length
+    ? options.map(opt => `<option value="${escapeHtml(opt.value)}">${escapeHtml(opt.label)}</option>`).join("")
+    : `<option value="">No items available</option>`;
+  const hasMatch = options.some(opt => opt.value === current);
+  if (hasMatch) {
+    selectEl.value = current;
+  } else if (options.length) {
+    selectEl.value = options[0].value;
+  }
+  return selectEl.value;
+}
+
+function formatJsonPreview(value: any): string {
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value ?? "");
+  }
+}
+
+function renderOverviewKpis(): void {
+  const grid = domEl("mcpOverviewKpis");
+  if (!grid) return;
+  const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+  const metrics = summarizeMcpWorkspaceMetrics(
+    connectors,
+    appState.mcpPoolStatus,
+    appState.mcpTelemetryByServer || {}
+  );
+  const quarantinedNote = metrics.quarantinedTools > 0 ? ` · ${metrics.quarantinedTools} flagged` : "";
+  grid.innerHTML = `
+    <div class="tutor-mcp-metric-cell">
+      <div class="tutor-mcp-metric-label">Active Connectors</div>
+      <div class="tutor-mcp-metric-val">${metrics.enabledConnectors}/${metrics.totalConnectors} enabled</div>
+    </div>
+    <div class="tutor-mcp-metric-cell">
+      <div class="tutor-mcp-metric-label">Tool &amp; Resource Surface</div>
+      <div class="tutor-mcp-metric-val">${metrics.totalTools} tools · ${metrics.totalResources} res${escapeHtml(quarantinedNote)}</div>
+    </div>
+    <div class="tutor-mcp-metric-cell">
+      <div class="tutor-mcp-metric-label">Session Pool</div>
+      <div class="tutor-mcp-metric-val">${metrics.warmSessions} warm · ${metrics.pooledCalls} calls</div>
+    </div>
+    <div class="tutor-mcp-metric-cell">
+      <div class="tutor-mcp-metric-label">Reliability &amp; Latency</div>
+      <div class="tutor-mcp-metric-val">${metrics.avgSuccessRatePct}% ok · ${metrics.avgLatencyMs}ms</div>
+    </div>
+  `;
+}
+
+function syncInspectedConnectorBar(): void {
+  const subTab = normalizeMcpSubTab(appState.mcpActiveSubTab);
+  const scopeBar = domEl("mcpConnectorScopeBar");
+  if (scopeBar) scopeBar.classList.toggle("hidden", !SCOPED_SUB_TABS.has(subTab));
+
+  const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+  const sel = domEl("mcpInspectedConnectorSelect") as HTMLSelectElement | null;
+  const selected = getSelectedConnector();
+  syncSelectOptions(
+    sel,
+    connectors.map((c: any) => ({
+      value: String(c.id),
+      label: `${c.name || c.id} (${Array.isArray(c.tools) ? c.tools.length : 0}T)`,
+    })),
+    String(selected?.id || "")
+  );
+}
+
+function renderPlaygroundPane(): void {
+  const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+  const serverSel = domEl("mcpPlayServerSelect") as HTMLSelectElement | null;
+  const toolSel = domEl("mcpPlayToolSelect") as HTMLSelectElement | null;
+  const argsInput = domEl("mcpPlayArgsInput") as HTMLTextAreaElement | null;
+  const descEl = domEl("mcpPlayToolDesc");
+  const sessionInp = domEl("mcpPlaySessionInput") as HTMLInputElement | null;
+
+  if (sessionInp && !sessionInp.value.trim()) {
+    sessionInp.value = appState.mcpLineageSessionId || "mcp-playground";
+  }
+
+  const serverId = syncSelectOptions(
+    serverSel,
+    connectors.map((c: any) => ({
+      value: String(c.id),
+      label: `${c.name || c.id}${c.enabled === false ? " [Paused]" : ""}`,
+    })),
+    appState.mcpSelectedConnectorId || "study-actions"
+  );
+  const activeConn = connectors.find((c: any) => c.id === serverId) || connectors[0] || null;
+  const tools = Array.isArray(activeConn?.tools) ? activeConn.tools : [];
+  const toolName = syncSelectOptions(
+    toolSel,
+    tools.map((t: any) => ({
+      value: String(t.name),
+      label: `${t.name} [${classifyMcpToolAccess(t).toUpperCase()}]`,
+    }))
+  );
+  const toolMeta = tools.find((t: any) => t.name === toolName) || null;
+  if (descEl) {
+    descEl.textContent = toolMeta
+      ? `${classifyMcpToolAccess(toolMeta).toUpperCase()} · ${toolMeta.description || "No description"}`
+      : "No tools exposed on the selected connector.";
+  }
+
+  const key = `${serverId}::${toolName}`;
+  if (argsInput && key !== playgroundSelectedKey) {
+    playgroundSelectedKey = key;
+    playgroundArgsDirty = false;
+    argsInput.value = toolMeta ? buildToolArgsTemplate(toolMeta.inputSchema) : "{}";
+  }
+
+  const playStatus = domEl("mcpPlayStatusMeta");
+  const playPre = domEl("mcpPlayResultPre");
+  const playRes = appState.mcpPlaygroundResult;
+  if (playStatus) {
+    if (playgroundLoading) {
+      playStatus.textContent = "Executing MCP tool...";
+    } else if (playRes?.error) {
+      playStatus.textContent = `Blocked / Failed: ${playRes.error}`;
+    } else if (playRes?.executed) {
+      const scanNote = playRes.security?.flagged ? `Inbound scan flagged (${playRes.security.risk})` : "Inbound clean";
+      const citeNote = playRes.citeKey ? ` · Cite ${playRes.citeKey}` : "";
+      playStatus.textContent = `${playRes.ok ? "Executed cleanly" : "Tool returned error"} · ${scanNote}${citeNote}`;
+    }
+  }
+  if (playPre) {
+    const hasOut = Boolean(playRes && (playRes.content !== undefined || playRes.result !== undefined || playRes.error));
+    playPre.classList.toggle("hidden", !hasOut);
+    if (hasOut) {
+      playPre.textContent = playRes.error
+        ? formatJsonPreview(playRes)
+        : String(playRes.content || formatJsonPreview(playRes.result));
+    }
+  }
+
+  // Resources selector + output
+  const resSel = domEl("mcpResSelect") as HTMLSelectElement | null;
+  const resUriInp = domEl("mcpResUriInput") as HTMLInputElement | null;
+  const allResources: Array<{ value: string; label: string; serverId: string; uri: string }> = [];
+  for (const conn of connectors) {
+    for (const r of Array.isArray(conn?.resources) ? conn.resources : []) {
+      if (!r?.uri) continue;
+      allResources.push({
+        value: JSON.stringify({ serverId: conn.id, uri: r.uri }),
+        label: `${conn.name || conn.id} · ${r.name || r.uri}`,
+        serverId: conn.id,
+        uri: r.uri,
+      });
+    }
+  }
+  const selectedResVal = syncSelectOptions(resSel, allResources);
+  if (resUriInp && !resUriInp.value.trim() && selectedResVal) {
+    try {
+      const parsed = JSON.parse(selectedResVal);
+      resUriInp.value = String(parsed.uri || "");
+    } catch {}
+  }
+
+  const resStatus = domEl("mcpResStatusMeta");
+  const resPre = domEl("mcpResResultPre");
+  const resOut = appState.mcpResourceResult;
+  if (resStatus) {
+    if (resourceLoading) {
+      resStatus.textContent = "Reading MCP resource...";
+    } else if (resOut?.error) {
+      resStatus.textContent = `Resource read failed: ${resOut.error}`;
+    } else if (resOut?.contents) {
+      resStatus.textContent = `Loaded ${resOut.contents.length} content block(s) from ${resOut.uri || "resource"}.`;
+    }
+  }
+  if (resPre) {
+    const showRes = Boolean(resOut && (resOut.contents || resOut.error));
+    resPre.classList.toggle("hidden", !showRes);
+    if (showRes) {
+      const textBlocks = Array.isArray(resOut.contents)
+        ? resOut.contents.map((b: any) => b?.text || formatJsonPreview(b)).join("\n\n")
+        : formatJsonPreview(resOut);
+      resPre.textContent = textBlocks;
+    }
+  }
+
+  // Web search RPC status/output
+  const wsStatus = domEl("mcpWsStatusMeta");
+  const wsPre = domEl("mcpWsResultPre");
+  const wsOut = appState.mcpWebSearchResult;
+  if (wsStatus) {
+    if (webSearchLoading) {
+      wsStatus.textContent = "Sending Streamable HTTP JSON-RPC 2.0 request...";
+    } else if (wsOut?.statusText) {
+      wsStatus.textContent = wsOut.statusText;
+    }
+  }
+  if (wsPre) {
+    const showWs = Boolean(wsOut && wsOut.payload !== undefined);
+    wsPre.classList.toggle("hidden", !showWs);
+    if (showWs) wsPre.textContent = formatJsonPreview(wsOut.payload);
+  }
+}
+
+function renderSecurityPane(): void {
+  const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+  const conn = getSelectedConnector();
+  const sumEl = domEl("tutorMcpSecuritySummary");
+  const titleEl = domEl("tutorMcpInspectorTitle");
+  const metaEl = domEl("tutorMcpInspectorMeta");
+  const findingsEl = domEl("tutorMcpInspectorFindings");
+  const toolsEl = domEl("tutorMcpInspectorTools");
+  const attestBtn = domEl("tutorMcpInspectorAttestBtn");
+  const trustAllBtn = domEl("tutorMcpInspectorTrustAllBtn");
+  const guardToolSel = domEl("tutorMcpGuardToolSelect") as HTMLSelectElement | null;
+  const guardResEl = domEl("tutorMcpGuardResult");
+
+  let driftCount = 0;
+  let flaggedConnCount = 0;
+  const auditsById = new Map<string, any>();
+  for (const c of connectors) {
+    const audit = auditMcpConnectorSecurity(c, connectors);
+    auditsById.set(c.id, audit);
+    if (audit.driftDetected) driftCount += 1;
+    if ((audit.quarantinedTools || []).length > 0) flaggedConnCount += 1;
+  }
+
+  if (sumEl) {
+    sumEl.textContent = `Workspace Audit: ${connectors.length} connector(s) · ${driftCount} with manifest drift · ${flaggedConnCount} with flagged tools`;
+  }
+
+  if (findingsEl) findingsEl.classList.toggle("hidden", !conn);
+  if (toolsEl) toolsEl.classList.toggle("hidden", !conn);
+
+  if (!conn) {
+    if (titleEl) titleEl.textContent = "Connector Security Audit";
+    if (metaEl) metaEl.textContent = "No connectors loaded.";
+    if (findingsEl) findingsEl.innerHTML = "";
+    if (toolsEl) toolsEl.innerHTML = "";
+    attestBtn?.classList.add("hidden");
+    trustAllBtn?.classList.add("hidden");
+    renderLineagePane();
+    return;
+  }
+
+  const audit = auditsById.get(conn.id) || auditMcpConnectorSecurity(conn, connectors);
+  const needsAttest = Boolean(audit.driftDetected || !conn.attestedDigest);
+  const quarantinedSet = new Set<string>(Array.isArray(audit.quarantinedTools) ? audit.quarantinedTools : []);
+
+  if (titleEl) titleEl.textContent = `Security Audit · ${conn.name || conn.id}`;
+  if (metaEl) {
+    const statusLabel = audit.driftDetected
+      ? "Drift Detected"
+      : quarantinedSet.size > 0
+        ? `${quarantinedSet.size} Flagged`
+        : "Attested & Verified";
+    metaEl.textContent = `${statusLabel} · Digest ${(audit.manifestDigest || "").slice(0, 14) || "pending"} · ${audit.readToolCount}R/${audit.writeToolCount}W`;
+  }
+
+  if (attestBtn) attestBtn.classList.toggle("hidden", !needsAttest);
+  if (trustAllBtn) trustAllBtn.classList.toggle("hidden", quarantinedSet.size === 0);
+
+  if (findingsEl) {
+    const findings: any[] = [];
+    if (audit.driftDetected) {
+      findings.push({
+        severity: "critical",
+        message: "Manifest drift detected: tool/resource definitions changed since last operator attestation.",
+      });
+    }
+    for (const r of Array.isArray(audit.toolReports) ? audit.toolReports : []) {
+      for (const f of Array.isArray(r.findings) ? r.findings : []) {
+        findings.push({
+          severity: f.severity === "critical" || f.severity === "high" ? "critical" : "warn",
+          message: `${r.toolName}: ${f.label || f.detail || f.code}`,
+        });
+      }
+    }
+    findingsEl.innerHTML = findings.length
+      ? findings
+          .map(
+            (f: any) =>
+              `<div class="tutor-mcp-finding-row ${escapeHtml(f.severity || "warn")}">${escapeHtml(f.message)}</div>`
+          )
+          .join("")
+      : `<div class="tutor-mcp-finding-row">Clean manifest: no suspicious metadata, prompt-injection strings, or unverified drift detected.</div>`;
+  }
+
+  if (toolsEl) {
+    const tools = Array.isArray(conn.tools) ? conn.tools : [];
+    toolsEl.innerHTML = tools.length
+      ? tools
+          .map((t: any) => {
+            const access = classifyMcpToolAccess(t);
+            const isFlagged = quarantinedSet.has(t.name);
+            return `
+              <div class="tutor-mcp-tool-row">
+                <div class="tutor-mcp-tool-top">
+                  <span class="tutor-mcp-tool-name">${escapeHtml(t.name)}</span>
+                  <span class="tutor-mcp-tool-meta ${isFlagged ? "err" : "ok"}">${isFlagged ? "QUARANTINED" : access.toUpperCase()}</span>
+                </div>
+                <div class="meta">${escapeHtml(String(t.description || "No description").slice(0, 110))}</div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<div class="meta">This connector exposes no tools.</div>`;
+
+    syncSelectOptions(
+      guardToolSel,
+      tools.map((t: any) => ({
+        value: String(t.name),
+        label: `${t.name} (${classifyMcpToolAccess(t).toUpperCase()})`,
+      }))
+    );
+  }
+
+  if (guardResEl) {
+    if (guardLoading) {
+      guardResEl.textContent = "Evaluating DLP, schema, intent binding, and standing rules...";
+    } else if (appState.mcpGuardResult?.error) {
+      guardResEl.textContent = `Guard error: ${appState.mcpGuardResult.error}`;
+    } else if (appState.mcpGuardResult?.decision) {
+      const g = appState.mcpGuardResult;
+      const decisionLabel = String(g.decision).toUpperCase();
+      guardResEl.textContent = `${decisionLabel} [${g.riskLevel || "normal"} · ${g.policy || "policy"}] — ${g.reason || ""}`;
+    }
+  }
+
+  renderLineagePane();
+}
+
+function renderLineagePane(): void {
+  const sessionInp = domEl("mcpLineageSessionInput") as HTMLInputElement | null;
+  if (sessionInp && !sessionInp.value.trim()) {
+    sessionInp.value = appState.mcpLineageSessionId || "mcp-playground";
+  }
+
+  const kpiEl = domEl("mcpLineageKpis");
+  const nodesEl = domEl("mcpLineageNodesList");
+  const violEl = domEl("mcpLineageViolationsList");
+  const metaEl = domEl("mcpLineageMeta");
+  const report = appState.mcpLineageReport;
+
+  if (!report) {
+    if (metaEl) metaEl.textContent = "Inspect cross-tool privilege attenuation, trust zone hops, and root re-anchoring per session.";
+    if (kpiEl) {
+      kpiEl.innerHTML = `
+        <div class="tutor-mcp-metric-cell"><div class="tutor-mcp-metric-label">Lineage Integrity</div><div class="tutor-mcp-metric-val">Pending load</div></div>
+        <div class="tutor-mcp-metric-cell"><div class="tutor-mcp-metric-label">Trust Zone</div><div class="tutor-mcp-metric-val">—</div></div>
+        <div class="tutor-mcp-metric-cell"><div class="tutor-mcp-metric-label">Privilege Ceiling</div><div class="tutor-mcp-metric-val">—</div></div>
+        <div class="tutor-mcp-metric-cell"><div class="tutor-mcp-metric-label">Steps / Blocks</div><div class="tutor-mcp-metric-val">0 / 0</div></div>
+      `;
+    }
+    if (nodesEl) nodesEl.innerHTML = `<div class="tutor-mcp-eval-case-row"><div class="meta">Click Inspect Lineage or execute a tool in Playground to inspect session hops.</div></div>`;
+    if (violEl) violEl.innerHTML = `<div class="tutor-mcp-eval-case-row"><div class="meta">No boundary violations recorded.</div></div>`;
+    return;
+  }
+
+  if (metaEl) {
+    metaEl.textContent = lineageLoading
+      ? "Inspecting RAC workflow lineage..."
+      : `Session "${appState.mcpLineageSessionId}" · Visited: ${(report.visitedConnectors || []).join(", ") || "none"}`;
+  }
+
+  if (kpiEl) {
+    kpiEl.innerHTML = `
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Lineage Integrity</div>
+        <div class="tutor-mcp-metric-val">${report.integrityValid !== false ? "Valid" : "Tampered"}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Trust Zone</div>
+        <div class="tutor-mcp-metric-val">${escapeHtml(report.trustZone || "trusted")}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Privilege Ceiling</div>
+        <div class="tutor-mcp-metric-val">${Number(report.effectivePrivilegeCeiling ?? 100)} / ${Number(report.rootPrivilegeCeiling ?? 100)}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Steps / Blocks</div>
+        <div class="tutor-mcp-metric-val">${Number(report.stats?.stepCount ?? (report.nodes?.length || 0))} / ${Number(report.stats?.blockedCount ?? (report.violations?.length || 0))}</div>
+      </div>
+    `;
+  }
+
+  const nodes = Array.isArray(report.nodes) ? report.nodes : [];
+  if (nodesEl) {
+    nodesEl.innerHTML = nodes.length
+      ? nodes
+          .slice(-12)
+          .reverse()
+          .map(
+            (n: any) => `
+            <div class="tutor-mcp-eval-case-row">
+              <div class="tutor-mcp-eval-case-top">
+                <strong>${escapeHtml(n.toolName || n.qualifiedName || n.kind || "step")}</strong>
+                <span class="tutor-mcp-eval-case-status ${n.taintPropagated ? "warn" : "ok"}">${escapeHtml(n.connectorId || "session")} · L${Number(n.privilegeAfter ?? n.privilegeCeiling ?? 0)}</span>
+              </div>
+              <div class="meta">${escapeHtml(n.summary || n.reason || n.trustZone || "")}</div>
+            </div>`
+          )
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No tool steps recorded in this lineage session yet.</div></div>`;
+  }
+
+  const violations = Array.isArray(report.violations) ? report.violations : [];
+  if (violEl) {
+    violEl.innerHTML = violations.length
+      ? violations
+          .slice(-12)
+          .reverse()
+          .map(
+            (v: any) => `
+            <div class="tutor-mcp-eval-case-row">
+              <div class="tutor-mcp-eval-case-top">
+                <strong>${escapeHtml(v.ruleId || v.kind || "RAC Guard")}</strong>
+                <span class="tutor-mcp-eval-case-status err">BLOCKED</span>
+              </div>
+              <div class="meta">${escapeHtml(v.reason || v.message || "")}</div>
+            </div>`
+          )
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No RAC boundary violations triggered for this session.</div></div>`;
+  }
+}
+
+function renderPoolPane(): void {
+  const poolSummaryEl = domEl("tutorMcpPoolSummary");
+  const poolListEl = domEl("tutorMcpPoolList");
+  const capSummaryEl = domEl("tutorMcpProtocolCapSummary");
+  const extStatusEl = domEl("tutorMcpExtStatus");
+  const appsCheck = domEl("tutorMcpAppsOptInCheck") as HTMLInputElement | null;
+  const taskListEl = domEl("tutorMcpAsyncTaskList");
+
+  const pool = appState.mcpPoolStatus;
+  if (poolSummaryEl) {
+    const sum = pool?.summary || {};
+    poolSummaryEl.textContent = `${Number(sum.totalWarmCount || 0)} warm · ${Number(sum.totalIdleCount || 0)} idle · ${Number(sum.totalPooledCalls || 0)} pooled calls`;
+  }
+
+  const poolServers = Array.isArray(pool?.servers) ? pool.servers : [];
+  if (poolListEl) {
+    poolListEl.innerHTML = poolServers.length
+      ? poolServers
+          .map((s: any) => {
+            const isWarm = s.state === "warm";
+            return `
+              <div class="tutor-mcp-pool-row">
+                <div class="tutor-mcp-pool-info">
+                  <span class="tutor-mcp-pool-status ${isWarm ? "warm" : "idle"}">
+                    <span class="tutor-mcp-pool-dot"></span>${escapeHtml((s.state || "idle").toUpperCase())}
+                  </span>
+                  <strong>${escapeHtml(s.serverName || s.serverId)}</strong>
+                  <span class="meta">${escapeHtml(s.transport || "http")} · ${Number(s.callCount || 0)} calls · ${Number(s.failureCount || 0)} errs</span>
+                </div>
+                <button type="button" class="batch-btn" data-pool-reconnect="${escapeHtml(s.serverId)}">Reconnect</button>
+              </div>
+            `;
+          })
+          .join("")
+      : `<div class="meta" style="padding-top:6px;">No pooled connections active yet.</div>`;
+
+    poolListEl.querySelectorAll("button[data-pool-reconnect]").forEach((btn: any) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.poolReconnect;
+        if (!id) return;
+        await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(id)}/reconnect`, {
+          method: "POST",
+          headers: edgeAuthHeaders(),
+        }).catch(() => null);
+        await refreshPoolAndTasks();
+      });
+    });
+  }
+
+  const conn = getSelectedConnector();
+  const proto = conn?.protocolProfile || {};
+  const ext = proto?.extensions || {};
+  if (capSummaryEl) {
+    capSummaryEl.textContent = conn
+      ? `${conn.name || conn.id} · MCP ${proto.protocolVersion || "2026-07-28"} · ${proto.stateless || conn.transport === "builtin" ? "Stateless Ready" : "Stateful Session"}`
+      : "Select a connector above.";
+  }
+  if (appsCheck) {
+    appsCheck.checked = Boolean(ext.mcpAppsOptIn);
+    appsCheck.disabled = !conn;
+  }
+  if (extStatusEl) {
+    extStatusEl.textContent = ext.mcpAppsOptIn
+      ? "Sandboxed MCP Apps enabled for this attested connector · Async task polling active"
+      : "Stateless core ready · Async tasks polling ready · Sandboxed MCP Apps locked until opted in";
+  }
+
+  const tasks = Array.isArray(appState.mcpAsyncTasks) ? appState.mcpAsyncTasks : [];
+  if (taskListEl) {
+    taskListEl.innerHTML = tasks.length
+      ? tasks
+          .map((t: any) => {
+            const st = String(t.status || "working").toLowerCase();
+            const isTerminal = st === "completed" || st === "failed" || st === "cancelled";
+            const cls = st === "completed" ? "ok" : st === "failed" || st === "cancelled" ? "err" : "warn";
+            return `
+              <div class="tutor-mcp-eval-case-row">
+                <div class="tutor-mcp-eval-case-top">
+                  <strong>${escapeHtml(t.toolName || t.taskId)} (${escapeHtml(t.serverId || "")})</strong>
+                  <div class="btns" style="margin:0;width:auto;">
+                    <span class="tutor-mcp-eval-case-status ${cls}">${escapeHtml(st.toUpperCase())}</span>
+                    ${isTerminal ? "" : `<button type="button" class="rec-btn" data-task-cancel="${escapeHtml(t.taskId)}">Cancel</button>`}
+                  </div>
+                </div>
+                <div class="meta">${escapeHtml(t.statusMessage || t.taskId)}</div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No long-running SEP-1686 async MCP tasks queued in this workspace.</div></div>`;
+
+    taskListEl.querySelectorAll("button[data-task-cancel]").forEach((btn: any) => {
+      btn.addEventListener("click", async () => {
+        const taskId = btn.dataset.taskCancel;
+        if (!taskId) return;
+        await edgeRelayAwareFetch(`${getMcpBaseUrl()}/tasks/${encodeURIComponent(taskId)}/cancel`, {
+          method: "POST",
+          headers: edgeAuthHeaders(),
+        }).catch(() => null);
+        await refreshPoolAndTasks();
+      });
+    });
+  }
+}
+
+function renderBenchmarksPane(): void {
+  const conn = getSelectedConnector();
+  const telemetryGrid = domEl("tutorMcpTelemetryGrid");
+  const faultSel = domEl("tutorMcpFaultModeSelect") as HTMLSelectElement | null;
+  const faultStatusEl = domEl("tutorMcpFaultStatus");
+  const suiteSel = domEl("tutorMcpEvalSuiteSelect") as HTMLSelectElement | null;
+  const summaryEl = domEl("tutorMcpEvalSummary");
+  const dimsEl = domEl("tutorMcpEvalDimensions");
+  const casesEl = domEl("tutorMcpEvalCases");
+  const histEl = domEl("mcpEvalHistoryList");
+
+  const configuredFaultMode = String(conn?.faultInjection?.mode || "none");
+  syncSelectOptions(
+    faultSel,
+    MCP_FAULT_PROFILES.map((p: any) => ({ value: p.id, label: p.label })),
+    configuredFaultMode
+  );
+  syncSelectOptions(
+    suiteSel,
+    MCP_EVAL_SUITES.map((s: any) => ({ value: s.id, label: s.label }))
+  );
+
+  if (faultStatusEl) {
+    const profile = MCP_FAULT_PROFILES.find((p: any) => p.id === configuredFaultMode);
+    faultStatusEl.textContent = profile
+      ? `${profile.label} — ${profile.description}`
+      : "Normal execution (no synthetic fault armed)";
+  }
+
+  const telemetry = (conn?.id && (appState.mcpTelemetryByServer?.[conn.id] || conn.telemetry)) || {
+    totalCalls: 0,
+    successRatePct: 100,
+    avgLatencyMs: 0,
+    p95LatencyMs: 0,
+    retryRecoveries: 0,
+  };
+  if (telemetryGrid) {
+    telemetryGrid.innerHTML = `
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Total Calls (${escapeHtml(conn?.name || conn?.id || "Server")})</div>
+        <div class="tutor-mcp-metric-val">${Number(telemetry.totalCalls || 0)}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Success Rate</div>
+        <div class="tutor-mcp-metric-val">${Number(telemetry.successRatePct ?? 100)}%</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Avg / P95 Latency</div>
+        <div class="tutor-mcp-metric-val">${Number(telemetry.avgLatencyMs || 0)} / ${Number(telemetry.p95LatencyMs || 0)}ms</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Retry Recoveries</div>
+        <div class="tutor-mcp-metric-val">${Number(telemetry.retryRecoveries || 0)}</div>
+      </div>
+    `;
+  }
+
+  const report = conn?.id ? appState.mcpEvalReportsByServer?.get(conn.id) : null;
+  if (summaryEl) {
+    if (evalRunning) {
+      summaryEl.textContent = `Running 4-dimension reliability benchmark for ${conn?.name || conn?.id || "connector"}...`;
+    } else if (report) {
+      summaryEl.textContent = `${report.serverName}: ${report.overallScorePct}% overall (${report.passedCount}/${report.totalCount} checks passed in ${report.durationMs}ms)`;
+    } else {
+      summaryEl.textContent = "Run a deterministic benchmark across grounded execution, fault recovery, policy compliance, and latency overhead.";
+    }
+  }
+
+  if (dimsEl) {
+    const dims = Array.isArray(report?.dimensions) ? report.dimensions : [];
+    dimsEl.innerHTML = dims
+      .map((d: any) => {
+        const cls = d.scorePct >= 90 ? "ok" : d.scorePct < 70 ? "err" : "";
+        return `
+          <div class="tutor-mcp-dim-card">
+            <div class="tutor-mcp-dim-title">${escapeHtml(d.label)}</div>
+            <div class="tutor-mcp-dim-score ${cls}">${Number(d.scorePct)}% (${Number(d.passed)}/${Number(d.total)})</div>
+            <div class="meta">Avg ${Number(d.avgLatencyMs || 0)}ms</div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  if (casesEl) {
+    const cases = Array.isArray(report?.cases) ? report.cases : [];
+    casesEl.innerHTML = cases.length
+      ? cases
+          .map(
+            (c: any) => `
+            <div class="tutor-mcp-eval-case-row">
+              <div class="tutor-mcp-eval-case-top">
+                <strong>${escapeHtml(c.title)}</strong>
+                <span class="tutor-mcp-eval-case-status ${c.passed ? "ok" : "err"}">${c.passed ? "PASS" : "FAIL"} · ${Number(c.durationMs || 0)}ms</span>
+              </div>
+              <div class="meta">${escapeHtml(c.detail || "")}</div>
+            </div>`
+          )
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No benchmark cases run yet for this connector.</div></div>`;
+  }
+
+  if (histEl) {
+    const history = Array.isArray(appState.mcpEvalHistory) ? appState.mcpEvalHistory : [];
+    histEl.innerHTML = history.length
+      ? history
+          .slice(0, 8)
+          .map(
+            (h: any) => `
+            <div class="tutor-mcp-eval-case-row">
+              <div class="tutor-mcp-eval-case-top">
+                <strong>${escapeHtml(h.serverName || h.serverId || "Server")}</strong>
+                <span class="tutor-mcp-eval-case-status ${h.overallScorePct >= 80 ? "ok" : "warn"}">${Number(h.overallScorePct || 0)}% · ${Number(h.passedCount || 0)}/${Number(h.totalCount || 0)}</span>
+              </div>
+              <div class="meta">${escapeHtml(h.ranAt || "")}</div>
+            </div>`
+          )
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">Benchmark history is empty.</div></div>`;
+  }
+}
+
+function renderDesignAndRoutingPane(): void {
+  const conn = getSelectedConnector();
+  const designKpisEl = domEl("tutorMcpDesignKpis");
+  const designStatusEl = domEl("tutorMcpDesignStatus");
+  const profileSel = domEl("tutorMcpDesignProfileSelect") as HTMLSelectElement | null;
+  const augmentCheck = domEl("tutorMcpDesignAugmentCheck") as HTMLInputElement | null;
+  const designToolsEl = domEl("tutorMcpDesignToolList");
+
+  const report = appState.mcpDesignReport;
+  syncSelectOptions(
+    profileSel,
+    MCP_INTERFACE_PROFILES.map((p: any) => ({ value: p.id, label: p.label })),
+    String(report?.interfaceDesign?.interfaceProfile || conn?.interfaceDesign?.interfaceProfile || "full")
+  );
+  if (augmentCheck) {
+    augmentCheck.checked = Boolean(
+      report?.interfaceDesign?.augmentDescriptions ?? conn?.interfaceDesign?.augmentDescriptions
+    );
+  }
+
+  if (designKpisEl) {
+    const g = report?.granularity || {};
+    const tb = report?.tokenBudget || {};
+    designKpisEl.innerHTML = `
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Surface Granularity</div>
+        <div class="tutor-mcp-metric-val">${Number(g.activeToolCount ?? (conn?.tools?.length || 0))}/${Number(g.toolCount ?? (conn?.tools?.length || 0))} tools</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Schema Richness</div>
+        <div class="tutor-mcp-metric-val">${Number(report?.postSchemaRichnessPct ?? report?.schemaRichnessPct ?? 100)}%</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Active Smells</div>
+        <div class="tutor-mcp-metric-val">${Number(report?.effectiveSmells ?? 0)} / ${Number(report?.totalSmells ?? 0)}</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Prompt Tokens</div>
+        <div class="tutor-mcp-metric-val">${Number(tb.effectiveTokens || 0)} (-${Number(tb.savedPct || 0)}%)</div>
+      </div>
+    `;
+  }
+  if (designStatusEl) {
+    designStatusEl.textContent =
+      report?.granularity?.recommendation || "Select an interface profile or auto-augment schemas to optimize agent tool selection.";
+  }
+  if (designToolsEl) {
+    const toolDesigns = Array.isArray(report?.toolDesigns) ? report.toolDesigns : [];
+    designToolsEl.innerHTML = toolDesigns.length
+      ? toolDesigns
+          .map((td: any) => {
+            const smells = Array.isArray(td.remainingSmells) ? td.remainingSmells : td.smells || [];
+            return `
+              <div class="tutor-mcp-eval-case-row">
+                <div class="tutor-mcp-eval-case-top">
+                  <strong>${escapeHtml(td.toolName)} (${escapeHtml(String(td.accessLevel || "read").toUpperCase())})</strong>
+                  <span class="tutor-mcp-design-tool-meta ${smells.length === 0 ? "ok" : "warn"}">${td.activeInProfile ? "Exposed" : "Pruned"} · Richness ${Number(td.postSchemaRichnessPct || td.schemaRichnessPct || 0)}% · ~${Number(td.rawTokensEstimate || 0)} tok</span>
+                </div>
+                <div class="meta">${smells.length ? smells.map((s: any) => s.message).join(" · ") : "Zero schema or description smells."}</div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">Run design audit or switch connector above to inspect tool schemas.</div></div>`;
+  }
+
+  // Ecosystem Routing
+  const routingKpisEl = domEl("tutorMcpRoutingKpis");
+  const routingStatusEl = domEl("tutorMcpRoutingStatus");
+  const routingBackendEl = domEl("tutorMcpRoutingBackendMeta");
+  const modeSel = domEl("tutorMcpRoutingModeSelect") as HTMLSelectElement | null;
+  const topKSel = domEl("tutorMcpRoutingTopKSelect") as HTMLSelectElement | null;
+  const semSel = domEl("tutorMcpRoutingSemanticSelect") as HTMLSelectElement | null;
+  const dedupeCheck = domEl("tutorMcpRoutingDedupeCheck") as HTMLInputElement | null;
+  const graphCheck = domEl("tutorMcpRoutingGraphCheck") as HTMLInputElement | null;
+  const discCheck = domEl("tutorMcpRoutingDiscoverCheck") as HTMLInputElement | null;
+
+  const cfg = normalizeEcosystemRoutingConfig(appState.mcpRoutingConfig || appState.mcpEcosystemReport?.routingPreview?.routingConfig || {});
+  syncSelectOptions(
+    modeSel,
+    MCP_ROUTING_MODES.map((m: any) => ({ value: m.id, label: m.label })),
+    cfg.mode
+  );
+  if (topKSel && !topKSel.dataset.dirty) topKSel.value = String(cfg.topK);
+  if (semSel && !semSel.dataset.dirty) semSel.value = cfg.semanticMode;
+  if (dedupeCheck && !dedupeCheck.dataset.dirty) dedupeCheck.checked = cfg.crossServerDedupe;
+  if (graphCheck && !graphCheck.dataset.dirty) graphCheck.checked = cfg.useTransitionPriors;
+  if (discCheck && !discCheck.dataset.dirty) discCheck.checked = cfg.discoverMetaTool;
+
+  const eco = appState.mcpEcosystemReport;
+  const topo = eco?.topology || {};
+  const previewBudget = eco?.routingPreview?.tokenBudget || {};
+  if (routingKpisEl) {
+    routingKpisEl.innerHTML = `
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Ecosystem Topology</div>
+        <div class="tutor-mcp-metric-val">${Number(topo.enabledConnectors || 0)} servers · ${Number(topo.totalTools || 0)}T</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Cross-Server Overlaps</div>
+        <div class="tutor-mcp-metric-val">${Number(topo.overlapPairsCount || 0)} (${Number(topo.crossServerCollisionCount || 0)} exact)</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Transition Graph</div>
+        <div class="tutor-mcp-metric-val">${Number(topo.transitionEdgeCount || 0)} edges</div>
+      </div>
+      <div class="tutor-mcp-metric-cell">
+        <div class="tutor-mcp-metric-label">Routed Token Savings</div>
+        <div class="tutor-mcp-metric-val">-${Number(previewBudget.savedPct || 0)}% (${Number(previewBudget.savedTokens || 0)} tok)</div>
+      </div>
+    `;
+  }
+  if (routingStatusEl) {
+    const activeModeMeta = MCP_ROUTING_MODES.find((m: any) => m.id === cfg.mode);
+    routingStatusEl.textContent = `${activeModeMeta?.label || cfg.mode} (Top-${cfg.topK}) — ${activeModeMeta?.description || ""}`;
+  }
+  if (routingBackendEl) {
+    routingBackendEl.textContent = `Scoring: ${cfg.semanticMode} · Vectors indexed: ${Number(topo.indexedVectorCount || 0)}`;
+  }
+
+  const probeSumEl = domEl("tutorMcpRouteProbeSummary");
+  const resultsEl = domEl("tutorMcpRoutingResults");
+  const overlapsEl = domEl("mcpRoutingOverlapsList");
+  const edgesEl = domEl("tutorMcpTransitionEdges");
+
+  const trace = appState.mcpRouteProbeResult || eco?.routingPreview || null;
+  if (probeSumEl && trace) {
+    const tb = trace.tokenBudget || {};
+    probeSumEl.textContent = `Selected ${(trace.selectedTools || []).length} tool(s), pruned ${(trace.prunedTools || []).length}, matched ${(trace.matchedResources || []).length} resource(s) · ${Number(tb.routedTokens || 0)} vs ${Number(tb.flatTokens || 0)} flat tokens (-${Number(tb.savedPct || 0)}%) · Backend: ${trace.scoringBackend || "bm25"}`;
+  }
+
+  if (resultsEl) {
+    const selectedTools = Array.isArray(trace?.selectedTools) ? trace.selectedTools : [];
+    const matchedRes = Array.isArray(trace?.matchedResources) ? trace.matchedResources : [];
+    const rows = [
+      ...selectedTools.map(
+        (t: any) => `
+          <div class="tutor-mcp-eval-case-row">
+            <div class="tutor-mcp-eval-case-top">
+              <strong>Tool: ${escapeHtml(t.qualifiedName || t.toolName || t.name)}</strong>
+              <span class="tutor-mcp-eval-case-status ok">Score ${Number(t.score ?? t.hybridScore ?? 0).toFixed(2)}</span>
+            </div>
+            <div class="meta">${escapeHtml(t.serverName || t.serverId || "")}${Array.isArray(t.matchedTerms) && t.matchedTerms.length ? ` · terms: ${escapeHtml(t.matchedTerms.join(", "))}` : ""}</div>
+          </div>`
+      ),
+      ...matchedRes.map(
+        (r: any) => `
+          <div class="tutor-mcp-eval-case-row">
+            <div class="tutor-mcp-eval-case-top">
+              <strong>Resource: ${escapeHtml(r.uri || r.name)}</strong>
+              <span class="tutor-mcp-eval-case-status warn">Score ${Number(r.score || 0).toFixed(2)}</span>
+            </div>
+            <div class="meta">${escapeHtml(r.serverName || "")}</div>
+          </div>`
+      ),
+    ];
+    resultsEl.innerHTML = rows.length
+      ? rows.join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">Enter an intent query and click Simulate Route to inspect tool ranking.</div></div>`;
+  }
+
+  if (overlapsEl) {
+    const overlaps = Array.isArray(eco?.crossServerOverlaps) ? eco.crossServerOverlaps : [];
+    overlapsEl.innerHTML = overlaps.length
+      ? overlaps
+          .slice(0, 8)
+          .map(
+            (o: any) => `
+            <div class="tutor-mcp-eval-case-row">
+              <div class="tutor-mcp-eval-case-top">
+                <strong>Overlap: ${escapeHtml(o.left)} &harr; ${escapeHtml(o.right)}</strong>
+                <span class="tutor-mcp-eval-case-status ${o.exactCollision ? "err" : "warn"}">${Number(o.similarityPct || 0)}% · ${escapeHtml(o.basis || "")}</span>
+              </div>
+            </div>`
+          )
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">No cross-server tool name or synonym collisions detected across active connectors.</div></div>`;
+  }
+
+  if (edgesEl) {
+    const edges = Array.isArray(eco?.transitionGraph) ? eco.transitionGraph : [];
+    edgesEl.innerHTML = edges.length
+      ? edges
+          .slice(0, 8)
+          .map(
+            (e: any) => `
+            <div class="tutor-mcp-eval-case-row">
+              <div class="tutor-mcp-eval-case-top">
+                <strong>${escapeHtml(e.prevTool)} &rarr; ${escapeHtml(e.nextTool)}</strong>
+                <span class="tutor-mcp-eval-case-status ok">${Number(e.transitionCount || 0)}x · ${Math.round(Number(e.successRate || 0) * 100)}% ok</span>
+              </div>
+              <div class="meta">Role: ${escapeHtml(e.role || "worker")}</div>
+            </div>`
+          )
+          .join("")
+      : `<div class="tutor-mcp-eval-case-row"><div class="meta">Transition priors will populate automatically as tools run sequentially across sessions.</div></div>`;
+  }
+}
+
+export async function refreshPoolAndTasks(): Promise<void> {
+  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+    renderOverviewKpis();
+    renderPoolPane();
+    return;
+  }
+  const base = getMcpBaseUrl();
+  const [poolResp, tasksResp] = await Promise.all([
+    edgeRelayAwareFetch(`${base}/pool`, { headers: edgeAuthHeaders() }).catch(() => null),
+    edgeRelayAwareFetch(`${base}/tasks`, { headers: edgeAuthHeaders() }).catch(() => null),
+  ]);
+  if (poolResp?.ok) {
+    const data = await poolResp.json().catch(() => ({}));
+    if (data?.pool) appState.mcpPoolStatus = data.pool;
+  }
+  if (tasksResp?.ok) {
+    const data = await tasksResp.json().catch(() => ({}));
+    if (Array.isArray(data?.tasks)) appState.mcpAsyncTasks = data.tasks;
+  }
+  renderOverviewKpis();
+  renderPoolPane();
+}
+
+export async function refreshMcpTelemetryAndPool(): Promise<void> {
+  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+    renderOverviewKpis();
+    if (normalizeMcpSubTab(appState.mcpActiveSubTab) === "benchmarks") renderBenchmarksPane();
+    if (normalizeMcpSubTab(appState.mcpActiveSubTab) === "pool") renderPoolPane();
+    return;
+  }
+  const base = getMcpBaseUrl();
+  const [metricsResp, poolResp] = await Promise.all([
+    edgeRelayAwareFetch(`${base}/eval/metrics`, { headers: edgeAuthHeaders() }).catch(() => null),
+    edgeRelayAwareFetch(`${base}/pool`, { headers: edgeAuthHeaders() }).catch(() => null),
+  ]);
+  if (metricsResp?.ok) {
+    const m = await metricsResp.json().catch(() => ({}));
+    if (m?.telemetry && typeof m.telemetry === "object") appState.mcpTelemetryByServer = m.telemetry;
+    if (Array.isArray(m?.history)) appState.mcpEvalHistory = m.history;
+  }
+  if (poolResp?.ok) {
+    const p = await poolResp.json().catch(() => ({}));
+    if (p?.pool) appState.mcpPoolStatus = p.pool;
+  }
+  renderOverviewKpis();
+  if (normalizeMcpSubTab(appState.mcpActiveSubTab) === "benchmarks") renderBenchmarksPane();
+  if (normalizeMcpSubTab(appState.mcpActiveSubTab) === "pool") renderPoolPane();
+}
+
+export async function loadLineageReport(): Promise<void> {
+  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+    renderLineagePane();
+    return;
+  }
+  const inp = domEl("mcpLineageSessionInput") as HTMLInputElement | null;
+  const sessionId = String(inp?.value || appState.mcpLineageSessionId || "mcp-playground").trim() || "mcp-playground";
+  appState.mcpLineageSessionId = sessionId;
+  lineageLoading = true;
+  renderLineagePane();
+  try {
+    const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/lineage?sessionId=${encodeURIComponent(sessionId)}`, {
+      headers: edgeAuthHeaders(),
+    }).catch(() => null);
+    if (resp?.ok) {
+      const data = await resp.json().catch(() => ({}));
+      if (data?.report) appState.mcpLineageReport = data.report;
+    }
+  } finally {
+    lineageLoading = false;
+    renderLineagePane();
+  }
+}
+
+export async function loadDesignAndEcosystem(): Promise<void> {
+  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+    renderDesignAndRoutingPane();
+    return;
+  }
+  const base = getMcpBaseUrl();
+  const conn = getSelectedConnector();
+  const serverIdParam = conn?.id ? `?serverId=${encodeURIComponent(conn.id)}` : "";
+  const [designResp, ecoResp] = await Promise.all([
+    edgeRelayAwareFetch(`${base}/design/audit${serverIdParam}`, { headers: edgeAuthHeaders() }).catch(() => null),
+    edgeRelayAwareFetch(`${base}/ecosystem`, { headers: edgeAuthHeaders() }).catch(() => null),
+  ]);
+  if (designResp?.ok) {
+    const data = await designResp.json().catch(() => ({}));
+    if (data?.report) appState.mcpDesignReport = data.report;
+  }
+  if (ecoResp?.ok) {
+    const data = await ecoResp.json().catch(() => ({}));
+    if (data?.report) {
+      appState.mcpEcosystemReport = data.report;
+      if (data.report?.routingPreview?.routingConfig) {
+        appState.mcpRoutingConfig = data.report.routingPreview.routingConfig;
+      }
+    }
+  }
+  renderDesignAndRoutingPane();
+}
+
+export async function refreshMcpWorkbenchForTab(subTab = appState.mcpActiveSubTab): Promise<void> {
+  const normalized = normalizeMcpSubTab(subTab);
+  if (normalized === "security") {
+    await loadLineageReport();
+  } else if (normalized === "pool") {
+    await refreshPoolAndTasks();
+  } else if (normalized === "benchmarks") {
+    await refreshMcpTelemetryAndPool();
+  } else if (normalized === "design") {
+    await loadDesignAndEcosystem();
+  }
+}
+
+export function switchMcpSubTab(tab: string, opts: { load?: boolean } = {}): void {
+  const normalized = normalizeMcpSubTab(tab);
+  appState.mcpActiveSubTab = normalized;
+
+  const bar = domEl("mcpSubTabBar");
+  if (bar) {
+    bar.querySelectorAll("button[data-mcp-subtab]").forEach((btn: any) => {
+      const active = btn.dataset.mcpSubtab === normalized;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+  }
+
+  const paneMap: Record<McpSubTab, string> = {
+    marketplace: "mcpPaneMarketplace",
+    playground: "mcpPanePlayground",
+    security: "mcpPaneSecurity",
+    pool: "mcpPanePool",
+    benchmarks: "mcpPaneBenchmarks",
+    design: "mcpPaneDesign",
+  };
+  for (const [k, paneId] of Object.entries(paneMap)) {
+    domEl(paneId)?.classList.toggle("hidden", k !== normalized);
+  }
+
+  renderMcpWorkbench();
+  if (opts.load !== false) {
+    void refreshMcpWorkbenchForTab(normalized);
+  }
+}
+
+export function renderMcpWorkbench(): void {
+  renderOverviewKpis();
+  syncInspectedConnectorBar();
+  const sub = normalizeMcpSubTab(appState.mcpActiveSubTab);
+  if (sub === "playground") renderPlaygroundPane();
+  else if (sub === "security") renderSecurityPane();
+  else if (sub === "pool") renderPoolPane();
+  else if (sub === "benchmarks") renderBenchmarksPane();
+  else if (sub === "design") renderDesignAndRoutingPane();
+}
+
+export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>): void {
+  if (typeof document === "undefined") return;
+
+  const subBar = domEl("mcpSubTabBar");
+  if (subBar && !subBar.dataset.bound) {
+    subBar.dataset.bound = "1";
+    subBar.querySelectorAll("button[data-mcp-subtab]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        switchMcpSubTab(btn.dataset.mcpSubtab || "marketplace");
+      });
+    });
+  }
+
+  const inspectedSel = domEl("mcpInspectedConnectorSelect") as HTMLSelectElement | null;
+  if (inspectedSel && !inspectedSel.dataset.bound) {
+    inspectedSel.dataset.bound = "1";
+    inspectedSel.addEventListener("change", () => {
+      appState.mcpSelectedConnectorId = inspectedSel.value;
+      appState.mcpInspectedId = inspectedSel.value;
+      renderMcpWorkbench();
+      void refreshMcpWorkbenchForTab(appState.mcpActiveSubTab);
+    });
+  }
+
+  // Playground bindings
+  const playServerSel = domEl("mcpPlayServerSelect") as HTMLSelectElement | null;
+  const playToolSel = domEl("mcpPlayToolSelect") as HTMLSelectElement | null;
+  const playArgsInp = domEl("mcpPlayArgsInput") as HTMLTextAreaElement | null;
+  if (playServerSel && !playServerSel.dataset.bound) {
+    playServerSel.dataset.bound = "1";
+    playServerSel.addEventListener("change", () => {
+      appState.mcpSelectedConnectorId = playServerSel.value;
+      playgroundSelectedKey = "";
+      renderPlaygroundPane();
+    });
+  }
+  if (playToolSel && !playToolSel.dataset.bound) {
+    playToolSel.dataset.bound = "1";
+    playToolSel.addEventListener("change", () => {
+      playgroundSelectedKey = "";
+      renderPlaygroundPane();
+    });
+  }
+  if (playArgsInp && !playArgsInp.dataset.bound) {
+    playArgsInp.dataset.bound = "1";
+    playArgsInp.addEventListener("input", () => {
+      playgroundArgsDirty = true;
+    });
+  }
+  const resetArgsBtn = domEl("mcpPlayTemplateBtn");
+  if (resetArgsBtn && !resetArgsBtn.dataset.bound) {
+    resetArgsBtn.dataset.bound = "1";
+    resetArgsBtn.addEventListener("click", () => {
+      playgroundSelectedKey = "";
+      playgroundArgsDirty = false;
+      renderPlaygroundPane();
+    });
+  }
+  const runPlayBtn = domEl("mcpPlayRunBtn");
+  if (runPlayBtn && !runPlayBtn.dataset.bound) {
+    runPlayBtn.dataset.bound = "1";
+    runPlayBtn.addEventListener("click", async () => {
+      const serverId = String((domEl("mcpPlayServerSelect") as HTMLSelectElement | null)?.value || "").trim();
+      const toolName = String((domEl("mcpPlayToolSelect") as HTMLSelectElement | null)?.value || "").trim();
+      const sessionId = String((domEl("mcpPlaySessionInput") as HTMLInputElement | null)?.value || "mcp-playground").trim();
+      const racReanchor = Boolean((domEl("mcpPlayRacReanchorCheck") as HTMLInputElement | null)?.checked);
+      const parsed = parseJsonArgsInput((domEl("mcpPlayArgsInput") as HTMLTextAreaElement | null)?.value || "{}");
+      if ("error" in parsed) {
+        appState.mcpPlaygroundResult = { error: parsed.error };
+        renderPlaygroundPane();
+        return;
+      }
+      if (!serverId || !toolName) {
+        appState.mcpPlaygroundResult = { error: "Select a connector and tool first." };
+        renderPlaygroundPane();
+        return;
+      }
+      appState.mcpLineageSessionId = sessionId || "mcp-playground";
+      playgroundLoading = true;
+      renderPlaygroundPane();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/tools/execute`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ serverId, toolName, args: parsed.args, sessionId, racReanchor }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok) {
+          appState.mcpPlaygroundResult = { executed: true, ...data };
+          void refreshMcpTelemetryAndPool();
+        } else {
+          appState.mcpPlaygroundResult = { error: data?.error || "Tool execution failed.", ...data };
+        }
+      } finally {
+        playgroundLoading = false;
+        renderPlaygroundPane();
+      }
+    });
+  }
+
+  // Resource reader bindings
+  const resSel = domEl("mcpResSelect") as HTMLSelectElement | null;
+  if (resSel && !resSel.dataset.bound) {
+    resSel.dataset.bound = "1";
+    resSel.addEventListener("change", () => {
+      try {
+        const parsed = JSON.parse(resSel.value);
+        const uriInp = domEl("mcpResUriInput") as HTMLInputElement | null;
+        if (uriInp && parsed?.uri) uriInp.value = parsed.uri;
+      } catch {}
+    });
+  }
+  const readResBtn = domEl("mcpResReadBtn");
+  if (readResBtn && !readResBtn.dataset.bound) {
+    readResBtn.dataset.bound = "1";
+    readResBtn.addEventListener("click", async () => {
+      let serverId = String(getSelectedConnector()?.id || "study-actions");
+      let uri = String((domEl("mcpResUriInput") as HTMLInputElement | null)?.value || "").trim();
+      const selVal = String((domEl("mcpResSelect") as HTMLSelectElement | null)?.value || "");
+      try {
+        const parsed = JSON.parse(selVal);
+        if (parsed?.serverId && (!uri || uri === parsed.uri)) {
+          serverId = parsed.serverId;
+          uri = uri || parsed.uri;
+        }
+      } catch {}
+      if (!uri) {
+        appState.mcpResourceResult = { error: "Enter or select a resource URI first." };
+        renderPlaygroundPane();
+        return;
+      }
+      resourceLoading = true;
+      renderPlaygroundPane();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/resources/read`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ serverId, uri }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        appState.mcpResourceResult = resp?.ok ? { ...data, uri } : { error: data?.error || "Failed to read resource." };
+      } finally {
+        resourceLoading = false;
+        renderPlaygroundPane();
+      }
+    });
+  }
+
+  // Web Search JSON-RPC tester bindings
+  const wsProbeBtn = domEl("mcpWsProbeBtn");
+  if (wsProbeBtn && !wsProbeBtn.dataset.bound) {
+    wsProbeBtn.dataset.bound = "1";
+    wsProbeBtn.addEventListener("click", async () => {
+      webSearchLoading = true;
+      renderPlaygroundPane();
+      const url = `${getMcpBaseUrl()}/web-search`;
+      try {
+        const initResp = await edgeRelayAwareFetch(url, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+        }).catch(() => null);
+        const initData = await initResp?.json().catch(() => ({}));
+        if (!initResp?.ok || initData?.error) {
+          appState.mcpWebSearchResult = {
+            statusText: `Handshake blocked (${initResp?.status || 0}): ${initData?.error?.message || initData?.error || "Workspace authentication required."}`,
+            payload: initData,
+          };
+          return;
+        }
+        const sid = initResp?.headers?.get?.("mcp-session-id") || appState.mcpWebSearchSessionId || "";
+        if (sid) appState.mcpWebSearchSessionId = sid;
+
+        const rpcHeaders = edgeAuthHeaders({
+          "Content-Type": "application/json",
+          ...(sid ? { "Mcp-Session-Id": sid } : {}),
+        });
+        const [toolsResp, resResp] = await Promise.all([
+          edgeRelayAwareFetch(url, {
+            method: "POST",
+            headers: rpcHeaders,
+            body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+          }).catch(() => null),
+          edgeRelayAwareFetch(url, {
+            method: "POST",
+            headers: rpcHeaders,
+            body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "resources/list", params: {} }),
+          }).catch(() => null),
+        ]);
+        const toolsData = await toolsResp?.json().catch(() => ({}));
+        const resData = await resResp?.json().catch(() => ({}));
+        const ver = initData?.result?.protocolVersion || "2026-07-28";
+        const toolCount = Array.isArray(toolsData?.result?.tools) ? toolsData.result.tools.length : 0;
+        const resCount = Array.isArray(resData?.result?.resources) ? resData.result.resources.length : 0;
+        appState.mcpWebSearchResult = {
+          statusText: `Handshake OK (${ver}) · Session ${sid || "stateless"} · ${toolCount} tools · ${resCount} resources`,
+          payload: { initialize: initData?.result, tools: toolsData?.result, resources: resData?.result },
+        };
+      } finally {
+        webSearchLoading = false;
+        renderPlaygroundPane();
+      }
+    });
+  }
+
+  const wsRunBtn = domEl("mcpWsRunBtn");
+  if (wsRunBtn && !wsRunBtn.dataset.bound) {
+    wsRunBtn.dataset.bound = "1";
+    wsRunBtn.addEventListener("click", async () => {
+      const tool = String((domEl("mcpWsToolSelect") as HTMLSelectElement | null)?.value || "web_search");
+      const q = String((domEl("mcpWsQueryInput") as HTMLInputElement | null)?.value || "").trim();
+      const args = tool === "web_fetch" ? { url: q || "https://example.com" } : { query: q || "RBI monetary policy latest" };
+      webSearchLoading = true;
+      renderPlaygroundPane();
+      try {
+        const sid = String(appState.mcpWebSearchSessionId || "").trim();
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/web-search`, {
+          method: "POST",
+          headers: edgeAuthHeaders({
+            "Content-Type": "application/json",
+            ...(sid ? { "Mcp-Session-Id": sid } : {}),
+          }),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: Date.now(),
+            method: "tools/call",
+            params: { name: tool, arguments: args },
+          }),
+        }).catch(() => null);
+        const nextSid = resp?.headers?.get?.("mcp-session-id") || sid;
+        if (nextSid) appState.mcpWebSearchSessionId = nextSid;
+        const data = await resp?.json().catch(() => ({}));
+        appState.mcpWebSearchResult = {
+          statusText: resp?.ok && !data?.error ? `RPC tools/call(${tool}) succeeded` : `RPC error: ${data?.error?.message || "request failed"}`,
+          payload: data,
+        };
+      } finally {
+        webSearchLoading = false;
+        renderPlaygroundPane();
+      }
+    });
+  }
+
+  const wsCloseBtn = domEl("mcpWsCloseSessionBtn");
+  if (wsCloseBtn && !wsCloseBtn.dataset.bound) {
+    wsCloseBtn.dataset.bound = "1";
+    wsCloseBtn.addEventListener("click", async () => {
+      const sid = String(appState.mcpWebSearchSessionId || "").trim();
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/web-search`, {
+        method: "DELETE",
+        headers: edgeAuthHeaders(sid ? { "Mcp-Session-Id": sid } : {}),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      appState.mcpWebSearchSessionId = "";
+      appState.mcpWebSearchResult = {
+        statusText: resp?.ok ? "Web Search MCP session closed cleanly." : "Failed to close session.",
+        payload: data,
+      };
+      renderPlaygroundPane();
+    });
+  }
+
+  // Security & Lineage bindings
+  const attestBtn = domEl("tutorMcpInspectorAttestBtn");
+  if (attestBtn && !attestBtn.dataset.bound) {
+    attestBtn.dataset.bound = "1";
+    attestBtn.addEventListener("click", async () => {
+      const conn = getSelectedConnector();
+      if (!conn) return;
+      await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(conn.id)}/attest`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ trustFlaggedTools: false }),
+      }).catch(() => null);
+      if (onReloadConnectors) await onReloadConnectors();
+    });
+  }
+
+  const trustAllBtn = domEl("tutorMcpInspectorTrustAllBtn");
+  if (trustAllBtn && !trustAllBtn.dataset.bound) {
+    trustAllBtn.dataset.bound = "1";
+    trustAllBtn.addEventListener("click", async () => {
+      const conn = getSelectedConnector();
+      if (!conn) return;
+      await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(conn.id)}/attest`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ trustFlaggedTools: true }),
+      }).catch(() => null);
+      if (onReloadConnectors) await onReloadConnectors();
+    });
+  }
+
+  domEl("mcpPaneSecurity")?.querySelectorAll("button[data-guard-preset]").forEach((btn: any) => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", () => {
+      const preset = btn.dataset.guardPreset as "clean" | "traversal" | "secret";
+      const conn = getSelectedConnector();
+      const toolName = String((domEl("tutorMcpGuardToolSelect") as HTMLSelectElement | null)?.value || "");
+      const toolMeta = (conn?.tools || []).find((t: any) => t.name === toolName) || null;
+      const fill = formatGuardPresetPayload(preset, toolMeta);
+      const argsInp = domEl("tutorMcpGuardArgsInput") as HTMLTextAreaElement | null;
+      const intentInp = domEl("tutorMcpGuardIntentInput") as HTMLInputElement | null;
+      const taintChk = domEl("tutorMcpGuardTaintedCheck") as HTMLInputElement | null;
+      if (argsInp) argsInp.value = fill.argsText;
+      if (intentInp) intentInp.value = fill.intentText;
+      if (taintChk) taintChk.checked = fill.tainted;
+    });
+  });
+
+  const guardRunBtn = domEl("tutorMcpGuardRunBtn");
+  if (guardRunBtn && !guardRunBtn.dataset.bound) {
+    guardRunBtn.dataset.bound = "1";
+    guardRunBtn.addEventListener("click", async () => {
+      const conn = getSelectedConnector();
+      const toolName = String((domEl("tutorMcpGuardToolSelect") as HTMLSelectElement | null)?.value || "").trim();
+      const userIntentText = String((domEl("tutorMcpGuardIntentInput") as HTMLInputElement | null)?.value || "").trim();
+      const tainted = Boolean((domEl("tutorMcpGuardTaintedCheck") as HTMLInputElement | null)?.checked);
+      const parsed = parseJsonArgsInput((domEl("tutorMcpGuardArgsInput") as HTMLTextAreaElement | null)?.value || "{}");
+      if (!conn || !toolName) {
+        appState.mcpGuardResult = { error: "Select a connector and tool to evaluate." };
+        renderSecurityPane();
+        return;
+      }
+      if ("error" in parsed) {
+        appState.mcpGuardResult = { error: parsed.error };
+        renderSecurityPane();
+        return;
+      }
+      guardLoading = true;
+      renderSecurityPane();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/security/evaluate`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            serverId: conn.id,
+            toolName,
+            args: parsed.args,
+            userIntentText,
+            taintedReasons: tainted ? ["external_web_context"] : [],
+            isAutonomous: false,
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        appState.mcpGuardResult = resp?.ok ? data : { error: data?.error || "Guard evaluation failed." };
+      } finally {
+        guardLoading = false;
+        renderSecurityPane();
+      }
+    });
+  }
+
+  const standingBtn = domEl("tutorMcpOpenStandingRulesBtn");
+  if (standingBtn && !standingBtn.dataset.bound) {
+    standingBtn.dataset.bound = "1";
+    standingBtn.addEventListener("click", () => {
+      switchMode("tasks");
+      setTimeout(() => {
+        domEl("tasksStandingRulesBlock")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    });
+  }
+
+  const linLoadBtn = domEl("mcpLineageLoadBtn");
+  if (linLoadBtn && !linLoadBtn.dataset.bound) {
+    linLoadBtn.dataset.bound = "1";
+    linLoadBtn.addEventListener("click", () => void loadLineageReport());
+  }
+
+  const linReanchorBtn = domEl("mcpLineageReanchorBtn");
+  if (linReanchorBtn && !linReanchorBtn.dataset.bound) {
+    linReanchorBtn.dataset.bound = "1";
+    linReanchorBtn.addEventListener("click", async () => {
+      const sessionId =
+        String((domEl("mcpLineageSessionInput") as HTMLInputElement | null)?.value || appState.mcpLineageSessionId || "mcp-playground").trim() ||
+        "mcp-playground";
+      appState.mcpLineageSessionId = sessionId;
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/lineage/reanchor`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ sessionId, reason: "Operator root re-anchor from MCP Control Plane" }),
+      }).catch(() => null);
+      if (resp?.ok) {
+        const data = await resp.json().catch(() => ({}));
+        if (data?.report) appState.mcpLineageReport = data.report;
+      }
+      renderLineagePane();
+    });
+  }
+
+  const linResetBtn = domEl("mcpLineageResetBtn");
+  if (linResetBtn && !linResetBtn.dataset.bound) {
+    linResetBtn.dataset.bound = "1";
+    linResetBtn.addEventListener("click", async () => {
+      const sessionId =
+        String((domEl("mcpLineageSessionInput") as HTMLInputElement | null)?.value || appState.mcpLineageSessionId || "mcp-playground").trim() ||
+        "mcp-playground";
+      appState.mcpLineageSessionId = sessionId;
+      await edgeRelayAwareFetch(`${getMcpBaseUrl()}/lineage/reset`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ sessionId }),
+      }).catch(() => null);
+      await loadLineageReport();
+    });
+  }
+
+  // Pool & Extensions bindings
+  const poolResetBtn = domEl("tutorMcpPoolResetBtn");
+  if (poolResetBtn && !poolResetBtn.dataset.bound) {
+    poolResetBtn.dataset.bound = "1";
+    poolResetBtn.addEventListener("click", async () => {
+      await edgeRelayAwareFetch(`${getMcpBaseUrl()}/pool/reset`, {
+        method: "POST",
+        headers: edgeAuthHeaders(),
+      }).catch(() => null);
+      await refreshPoolAndTasks();
+    });
+  }
+
+  const refreshTasksBtn = domEl("tutorMcpRefreshTasksBtn");
+  if (refreshTasksBtn && !refreshTasksBtn.dataset.bound) {
+    refreshTasksBtn.dataset.bound = "1";
+    refreshTasksBtn.addEventListener("click", () => void refreshPoolAndTasks());
+  }
+
+  const appsOptInCheck = domEl("tutorMcpAppsOptInCheck") as HTMLInputElement | null;
+  if (appsOptInCheck && !appsOptInCheck.dataset.bound) {
+    appsOptInCheck.dataset.bound = "1";
+    appsOptInCheck.addEventListener("change", async () => {
+      const conn = getSelectedConnector();
+      if (!conn) return;
+      await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(conn.id)}/extension-policy`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ mcpAppsOptIn: appsOptInCheck.checked }),
+      }).catch(() => null);
+      if (onReloadConnectors) await onReloadConnectors();
+    });
+  }
+
+  // Benchmarks & Fault Injector bindings
+  const applyFaultBtn = domEl("tutorMcpApplyFaultBtn");
+  if (applyFaultBtn && !applyFaultBtn.dataset.bound) {
+    applyFaultBtn.dataset.bound = "1";
+    applyFaultBtn.addEventListener("click", async () => {
+      const conn = getSelectedConnector();
+      const mode = String((domEl("tutorMcpFaultModeSelect") as HTMLSelectElement | null)?.value || "none");
+      if (!conn) return;
+      await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(conn.id)}/fault-mode`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ mode, probability: 1, recoverOnRetry: true }),
+      }).catch(() => null);
+      if (onReloadConnectors) await onReloadConnectors();
+    });
+  }
+
+  const runEvalBtn = domEl("tutorMcpRunEvalBtn");
+  if (runEvalBtn && !runEvalBtn.dataset.bound) {
+    runEvalBtn.dataset.bound = "1";
+    runEvalBtn.addEventListener("click", async () => {
+      const conn = getSelectedConnector();
+      const suite = String((domEl("tutorMcpEvalSuiteSelect") as HTMLSelectElement | null)?.value || "all");
+      if (!conn) return;
+      evalRunning = true;
+      renderBenchmarksPane();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/eval/run`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ serverId: conn.id, suites: [suite] }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok && data?.report) {
+          if (!appState.mcpEvalReportsByServer) appState.mcpEvalReportsByServer = new Map();
+          appState.mcpEvalReportsByServer.set(conn.id, data.report);
+          await refreshMcpTelemetryAndPool();
+        }
+      } finally {
+        evalRunning = false;
+        renderBenchmarksPane();
+      }
+    });
+  }
+
+  // Tool Design & Routing bindings
+  const applyDesignBtn = domEl("tutorMcpApplyDesignBtn");
+  if (applyDesignBtn && !applyDesignBtn.dataset.bound) {
+    applyDesignBtn.dataset.bound = "1";
+    applyDesignBtn.addEventListener("click", async () => {
+      const conn = getSelectedConnector();
+      if (!conn) return;
+      const interfaceProfile = String((domEl("tutorMcpDesignProfileSelect") as HTMLSelectElement | null)?.value || "full");
+      const augmentDescriptions = Boolean((domEl("tutorMcpDesignAugmentCheck") as HTMLInputElement | null)?.checked);
+      await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(conn.id)}/interface-design`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ interfaceProfile, augmentDescriptions }),
+      }).catch(() => null);
+      if (onReloadConnectors) await onReloadConnectors();
+      await loadDesignAndEcosystem();
+    });
+  }
+
+  ["tutorMcpRoutingTopKSelect", "tutorMcpRoutingSemanticSelect", "tutorMcpRoutingDedupeCheck", "tutorMcpRoutingGraphCheck", "tutorMcpRoutingDiscoverCheck"].forEach(id => {
+    const el = domEl(id);
+    if (el && !el.dataset.dirtyBound) {
+      el.dataset.dirtyBound = "1";
+      el.addEventListener("change", () => {
+        el.dataset.dirty = "1";
+      });
+    }
+  });
+
+  const applyRoutingBtn = domEl("tutorMcpApplyRoutingBtn");
+  if (applyRoutingBtn && !applyRoutingBtn.dataset.bound) {
+    applyRoutingBtn.dataset.bound = "1";
+    applyRoutingBtn.addEventListener("click", async () => {
+      const mode = String((domEl("tutorMcpRoutingModeSelect") as HTMLSelectElement | null)?.value || "static_all");
+      const topK = Number((domEl("tutorMcpRoutingTopKSelect") as HTMLSelectElement | null)?.value || 6);
+      const semanticMode = String((domEl("tutorMcpRoutingSemanticSelect") as HTMLSelectElement | null)?.value || "hybrid");
+      const crossServerDedupe = Boolean((domEl("tutorMcpRoutingDedupeCheck") as HTMLInputElement | null)?.checked);
+      const useTransitionPriors = Boolean((domEl("tutorMcpRoutingGraphCheck") as HTMLInputElement | null)?.checked);
+      const discoverMetaTool = Boolean((domEl("tutorMcpRoutingDiscoverCheck") as HTMLInputElement | null)?.checked);
+
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/routing-config`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ mode, topK, semanticMode, crossServerDedupe, useTransitionPriors, discoverMetaTool }),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (resp?.ok) {
+        if (data?.routingConfig) appState.mcpRoutingConfig = data.routingConfig;
+        if (data?.report) appState.mcpEcosystemReport = data.report;
+      }
+      renderDesignAndRoutingPane();
+    });
+  }
+
+  const routePresetTexts: Record<string, string> = {
+    mock: "Review Quant mock scorecards and log weak accuracy areas",
+    routine: "Schedule daily revision reminder routine for GA",
+    radar: "Inspect weak topic radar and spaced repetition backlog",
+  };
+  domEl("tutorMcpRoutingPane")?.querySelectorAll("button[data-route-preset]").forEach((btn: any) => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", () => {
+      const inp = domEl("tutorMcpRouteProbeInput") as HTMLInputElement | null;
+      if (inp) inp.value = routePresetTexts[btn.dataset.routePreset || "mock"] || routePresetTexts.mock;
+    });
+  });
+
+  const probeBtn = domEl("tutorMcpRouteProbeBtn");
+  if (probeBtn && !probeBtn.dataset.bound) {
+    probeBtn.dataset.bound = "1";
+    probeBtn.addEventListener("click", async () => {
+      const query = String((domEl("tutorMcpRouteProbeInput") as HTMLInputElement | null)?.value || "").trim() || "Review Quant mock scorecards";
+      const role = String((domEl("tutorMcpRouteProbeRoleSelect") as HTMLSelectElement | null)?.value || "worker");
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/routing/simulate`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ query, role }),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (resp?.ok && data?.trace) {
+        appState.mcpRouteProbeResult = data.trace;
+        renderDesignAndRoutingPane();
+      }
+    });
+  }
+}

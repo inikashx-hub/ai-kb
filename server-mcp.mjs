@@ -72,6 +72,8 @@ import {
   BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
   REALTIME_WEB_SEARCH_RESOURCES,
   REALTIME_WEB_SEARCH_TOOLS,
+  WEB_SEARCH_RESOURCES_LIST_TTL_MS,
+  WEB_SEARCH_TOOLS_LIST_TTL_MS,
 } from "./web/lib/web-search-mcp-core.mjs";
 import { createRealtimeWebSearchExecutor } from "./server-web-search-mcp.mjs";
 
@@ -907,27 +909,38 @@ export function createMcpRegistry({
     resources: BUILTIN_RESOURCES,
   });
 
-  const buildDefaultWebSearchBuiltin = () => ({
-    id: BUILTIN_WEB_SEARCH_CONNECTOR_ID,
-    name: BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
-    transport: "builtin",
-    builtIn: true,
-    untrustedExternalReads: true,
-    enabled: true,
-    enabledRoles: ["coordinator", "worker"],
-    writePolicy: "deny",
-    status: "connected",
-    lastError: "",
-    lastSyncedAt: new Date().toISOString(),
-    attestedDigest: computeMcpManifestDigest(REALTIME_WEB_SEARCH_TOOLS, REALTIME_WEB_SEARCH_RESOURCES),
-    driftDetected: false,
-    trustedTools: [],
-    faultInjection: normalizeFaultInjectionConfig({ mode: "none" }),
-    interfaceDesign: normalizeInterfaceDesignConfig({ interfaceProfile: "compact_4tool", augmentDescriptions: false }),
-    protocolProfile: normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true }),
-    tools: REALTIME_WEB_SEARCH_TOOLS,
-    resources: REALTIME_WEB_SEARCH_RESOURCES,
-  });
+  const buildDefaultWebSearchBuiltin = () => {
+    const nowMs = Date.now();
+    return {
+      id: BUILTIN_WEB_SEARCH_CONNECTOR_ID,
+      name: BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
+      transport: "builtin",
+      builtIn: true,
+      untrustedExternalReads: true,
+      enabled: true,
+      enabledRoles: ["coordinator", "worker"],
+      writePolicy: "deny",
+      status: "connected",
+      lastError: "",
+      lastSyncedAt: new Date(nowMs).toISOString(),
+      attestedDigest: computeMcpManifestDigest(REALTIME_WEB_SEARCH_TOOLS, REALTIME_WEB_SEARCH_RESOURCES),
+      driftDetected: false,
+      trustedTools: [],
+      faultInjection: normalizeFaultInjectionConfig({ mode: "none" }),
+      interfaceDesign: normalizeInterfaceDesignConfig({ interfaceProfile: "compact_4tool", augmentDescriptions: false }),
+      protocolProfile: normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true }),
+      discoveryCache: {
+        toolsTtlMs: WEB_SEARCH_TOOLS_LIST_TTL_MS,
+        resourcesTtlMs: WEB_SEARCH_RESOURCES_LIST_TTL_MS,
+        cachedAtMs: nowMs,
+        toolsExpiresAtMs: nowMs + WEB_SEARCH_TOOLS_LIST_TTL_MS,
+        resourcesExpiresAtMs: nowMs + WEB_SEARCH_RESOURCES_LIST_TTL_MS,
+        cacheHits: 0,
+      },
+      tools: REALTIME_WEB_SEARCH_TOOLS,
+      resources: REALTIME_WEB_SEARCH_RESOURCES,
+    };
+  };
 
   const extractConnectorSecrets = conn => {
     if (!conn || typeof conn !== "object") {
@@ -1954,8 +1967,44 @@ export function createMcpRegistry({
     return { ...saved, initResult: initResp.result || {}, negotiatedProfile, reused: false };
   };
 
-  const discoverConnector = async conn => {
-    const nowIso = new Date().toISOString();
+  const resolveDiscoveryTtlMs = (rawResult, defaultMs = 300_000) => {
+    const raw = Number(rawResult?.ttlMs ?? rawResult?._meta?.ttlMs);
+    if (!Number.isFinite(raw) || raw <= 0) return defaultMs;
+    return Math.max(1000, Math.min(24 * 60 * 60 * 1000, Math.round(raw)));
+  };
+
+  const applyDiscoveryCacheMetadata = (conn, { toolsTtlMs, resourcesTtlMs, nowMs = Date.now() }) => {
+    const cleanToolsTtl = Math.max(1000, Math.round(Number(toolsTtlMs) || 300_000));
+    const cleanResTtl = Math.max(1000, Math.round(Number(resourcesTtlMs) || 300_000));
+    conn.discoveryCache = {
+      toolsTtlMs: cleanToolsTtl,
+      resourcesTtlMs: cleanResTtl,
+      cachedAtMs: nowMs,
+      toolsExpiresAtMs: nowMs + cleanToolsTtl,
+      resourcesExpiresAtMs: nowMs + cleanResTtl,
+      cacheHits: 0,
+    };
+  };
+
+  const discoverConnector = async (conn, { respectCache = false, nowMs = Date.now() } = {}) => {
+    const nowIso = new Date(nowMs).toISOString();
+    if (
+      respectCache &&
+      conn.discoveryCache &&
+      Number(conn.discoveryCache.toolsExpiresAtMs) > nowMs &&
+      Array.isArray(conn.tools) &&
+      conn.tools.length > 0 &&
+      !conn.driftDetected
+    ) {
+      conn.discoveryCache = {
+        ...conn.discoveryCache,
+        cacheHits: (Number(conn.discoveryCache.cacheHits) || 0) + 1,
+        lastCacheHitAtMs: nowMs,
+      };
+      conn.status = "connected";
+      return conn;
+    }
+
     if (conn.transport === "builtin") {
       if (conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID) {
         conn.tools = REALTIME_WEB_SEARCH_TOOLS;
@@ -1963,11 +2012,21 @@ export function createMcpRegistry({
         conn.untrustedExternalReads = true;
         conn.protocolProfile = normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true, nowIso });
         conn.attestedDigest = computeMcpManifestDigest(REALTIME_WEB_SEARCH_TOOLS, REALTIME_WEB_SEARCH_RESOURCES);
+        applyDiscoveryCacheMetadata(conn, {
+          toolsTtlMs: WEB_SEARCH_TOOLS_LIST_TTL_MS,
+          resourcesTtlMs: WEB_SEARCH_RESOURCES_LIST_TTL_MS,
+          nowMs,
+        });
       } else {
         conn.tools = BUILTIN_TOOLS;
         conn.resources = BUILTIN_RESOURCES;
         conn.protocolProfile = normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true, nowIso });
         conn.attestedDigest = computeMcpManifestDigest(BUILTIN_TOOLS, BUILTIN_RESOURCES);
+        applyDiscoveryCacheMetadata(conn, {
+          toolsTtlMs: 600_000,
+          resourcesTtlMs: 300_000,
+          nowMs,
+        });
       }
       conn.driftDetected = false;
       conn.status = "connected";
@@ -1994,6 +2053,7 @@ export function createMcpRegistry({
           const remoteTools = Array.isArray(toolsResp.result?.tools) ? toolsResp.result.tools : [];
           if (remoteTools.length > 0) {
             let remoteResources = [];
+            let resourcesTtlMs = 300_000;
             try {
               const resResp = await callStreamableHttpRpc(
                 remoteConn,
@@ -2001,11 +2061,17 @@ export function createMcpRegistry({
                 { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, timeoutMs: 5000, allowLocalhost, credentialBroker: activeCredentialBroker }
               );
               if (Array.isArray(resResp.result?.resources)) remoteResources = resResp.result.resources;
+              resourcesTtlMs = resolveDiscoveryTtlMs(resResp.result, 300_000);
             } catch {}
             conn.activeBackend = "remote_mcp";
             conn.tools = remoteTools;
             conn.resources = remoteResources.length ? remoteResources : spec.resources;
             conn.protocolProfile = sess.negotiatedProfile;
+            applyDiscoveryCacheMetadata(conn, {
+              toolsTtlMs: resolveDiscoveryTtlMs(toolsResp.result, 300_000),
+              resourcesTtlMs,
+              nowMs,
+            });
             conn.status = "connected";
             conn.lastError = "";
             conn.lastSyncedAt = nowIso;
@@ -2022,6 +2088,7 @@ export function createMcpRegistry({
       conn.tools = spec.tools;
       conn.resources = spec.resources;
       conn.protocolProfile = normalizeMcpProtocolProfile({}, { transport: "curated_hybrid", attested: true, nowIso });
+      applyDiscoveryCacheMetadata(conn, { toolsTtlMs: 600_000, resourcesTtlMs: 300_000, nowMs });
       conn.status = "connected";
       conn.lastError = "";
       conn.lastSyncedAt = nowIso;
@@ -2032,12 +2099,19 @@ export function createMcpRegistry({
       const entry = await getOrCreateStdioEntry(conn, { timeoutMs: 12_000 });
       const toolsResult = await callPooledStdioRpc(conn, "tools/list", {}, { timeoutMs: 12_000 });
       let resources = [];
+      let resourcesTtlMs = 300_000;
       try {
         const resResult = await callPooledStdioRpc(conn, "resources/list", {}, { timeoutMs: 8_000 });
         if (Array.isArray(resResult?.resources)) resources = resResult.resources;
+        resourcesTtlMs = resolveDiscoveryTtlMs(resResult, 300_000);
       } catch {}
       conn.tools = Array.isArray(toolsResult?.tools) ? toolsResult.tools : [];
       conn.resources = resources;
+      applyDiscoveryCacheMetadata(conn, {
+        toolsTtlMs: resolveDiscoveryTtlMs(toolsResult, 300_000),
+        resourcesTtlMs,
+        nowMs,
+      });
       conn.protocolProfile = parseInitializeProtocolProfile(entry.initResult || {}, {
         transport: "stdio",
         requestedVersion: entry.requestedVersion || MCP_PROTOCOL_LATEST,
@@ -2060,6 +2134,7 @@ export function createMcpRegistry({
       { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, allowLocalhost, credentialBroker: activeCredentialBroker }
     );
     let resources = [];
+    let resourcesTtlMs = 300_000;
     try {
       const resResp = await callStreamableHttpRpc(
         conn,
@@ -2067,10 +2142,16 @@ export function createMcpRegistry({
         { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, allowLocalhost, credentialBroker: activeCredentialBroker }
       );
       if (Array.isArray(resResp.result?.resources)) resources = resResp.result.resources;
+      resourcesTtlMs = resolveDiscoveryTtlMs(resResp.result, 300_000);
     } catch {}
 
     conn.tools = Array.isArray(toolsResp.result?.tools) ? toolsResp.result.tools : [];
     conn.resources = resources;
+    applyDiscoveryCacheMetadata(conn, {
+      toolsTtlMs: resolveDiscoveryTtlMs(toolsResp.result, 300_000),
+      resourcesTtlMs,
+      nowMs,
+    });
     conn.protocolProfile = sess.negotiatedProfile;
     conn.status = "connected";
     conn.lastError = "";
@@ -2295,13 +2376,16 @@ export function createMcpRegistry({
     return { connector: attachTelemetry(conn, all), discoveryError: "" };
   };
 
-  const refreshConnector = async id => {
+  const refreshConnector = async (id, opts = {}) => {
     const conn = connectors.get(sanitizeMcpServerId(id));
     if (!conn) throw new Error("Connector not found.");
     const secretVals = collectSecretStrings(conn);
     await syncConnectorToBroker(conn);
     try {
-      await discoverConnector(conn);
+      await discoverConnector(conn, {
+        respectCache: Boolean(opts?.respectCache),
+        nowMs: Number.isFinite(Number(opts?.nowMs)) ? Number(opts.nowMs) : Date.now(),
+      });
       const all = Array.from(connectors.values());
       const audit = auditMcpConnectorSecurity(conn, all);
       if (!conn.builtIn && conn.attestedDigest && conn.attestedDigest !== audit.manifestDigest) {

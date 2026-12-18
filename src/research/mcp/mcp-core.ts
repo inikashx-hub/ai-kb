@@ -1805,6 +1805,18 @@ export function normalizeMcpConnectorPublic(raw: any = {}, allConnectors: any[] 
       attested: securityAudit.attested,
       driftDetected: securityAudit.driftDetected,
     }),
+    ...(raw.discoveryCache && typeof raw.discoveryCache === "object"
+      ? {
+          discoveryCache: {
+            toolsTtlMs: Number(raw.discoveryCache.toolsTtlMs) || 0,
+            resourcesTtlMs: Number(raw.discoveryCache.resourcesTtlMs) || 0,
+            cachedAtMs: Number(raw.discoveryCache.cachedAtMs) || 0,
+            toolsExpiresAtMs: Number(raw.discoveryCache.toolsExpiresAtMs) || 0,
+            resourcesExpiresAtMs: Number(raw.discoveryCache.resourcesExpiresAtMs) || 0,
+            cacheHits: Number(raw.discoveryCache.cacheHits) || 0,
+          },
+        }
+      : {}),
     telemetry: raw.telemetry && typeof raw.telemetry === "object" ? raw.telemetry : null,
     designAudit: raw.designAudit && typeof raw.designAudit === "object" ? raw.designAudit : null,
     securityAudit,

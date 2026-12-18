@@ -6,7 +6,16 @@ import {
   MCP_MARKETPLACE_CATALOG,
   mergeMcpMarketplaceWithRegistry,
 } from "../../lib/mcp-oauth-dcr-core.mjs";
-import { edgeAuthHeaders, edgeRelayAwareFetch, getUnifiedEdgeEndpoints } from "./tutor-storage.js";
+import { normalizeMcpSubTab, resolveMarketplaceConnectStrategy } from "./mcp-helpers.js";
+import {
+  bindMcpWorkbenchEvents,
+  getMcpBaseUrl,
+  refreshMcpTelemetryAndPool,
+  refreshMcpWorkbenchForTab,
+  renderMcpWorkbench,
+  switchMcpSubTab,
+} from "./mcp-workbench.js";
+import { edgeAuthHeaders, edgeRelayAwareFetch } from "./tutor-storage.js";
 
 let marketplaceSearchTimer: any = null;
 let activeTokenTarget: { providerId: string; name: string; endpoint: string; oauthMode: string } | null = null;
@@ -17,13 +26,6 @@ function setMcpDirectoryNotice(msg: string, tone = "info"): void {
 
 function setMcpFormNotice(msg: string, tone = "info"): void {
   setBannerNotice("tutorMcpFormNotice", msg, tone);
-}
-
-function getMcpBaseUrl(): string {
-  const endpoints = getUnifiedEdgeEndpoints();
-  return endpoints && !endpoints.isLocalExpress && endpoints.origin
-    ? `${endpoints.origin}/api/edge/mcp`
-    : `${endpoints.origin}/api/mcp`;
 }
 
 function authModeLabel(item: any): string {
@@ -80,9 +82,9 @@ async function handleOneClickConnect(item: any, btn?: HTMLButtonElement | null):
   }
   const base = getMcpBaseUrl();
   try {
-    // Curated providers with server-side OAuth configured go straight to OAuth redirect
-    if (item.curated && item.oauthConfigured && !item.endpoint) {
-      const resp = await edgeRelayAwareFetch(`${base}/oauth/${encodeURIComponent(item.providerId || item.id)}/url`, {
+    const strategy = resolveMarketplaceConnectStrategy(item);
+    if (strategy.kind === "curated_oauth_url") {
+      const resp = await edgeRelayAwareFetch(`${base}/oauth/${encodeURIComponent(strategy.providerId)}/url`, {
         headers: edgeAuthHeaders(),
       });
       const data = await resp.json().catch(() => ({}));
@@ -90,10 +92,11 @@ async function handleOneClickConnect(item: any, btn?: HTMLButtonElement | null):
         window.location.href = data.url;
         return;
       }
+      openTokenDrawerForItem(item, data?.error || "OAuth app credentials are not configured on this server — connect via personal access token.");
+      return;
     }
 
-    // Curated Slack without server OAuth client opens token drawer cleanly
-    if (item.curated && !item.endpoint && !item.oauthConfigured) {
+    if (strategy.kind === "open_token_drawer") {
       openTokenDrawerForItem(item);
       return;
     }
@@ -155,6 +158,10 @@ function openTokenDrawerForItem(item: any, hint = ""): void {
 }
 
 export async function refreshMarketplaceCatalog(): Promise<void> {
+  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+    renderMcpSection();
+    return;
+  }
   const q = encodeURIComponent(String(appState.mcpMarketplaceQuery || "").trim());
   const cat = encodeURIComponent(String(appState.mcpMarketplaceCategory || "all"));
   try {
@@ -173,25 +180,44 @@ export async function refreshMarketplaceCatalog(): Promise<void> {
 
 export function renderMcpSection(): void {
   const sumEl = domEl("tutorMcpSummary");
+  const routingSumEl = domEl("tutorRoutingMcpSummary");
   const listEl = domEl("tutorMcpList");
   const dirGrid = domEl("tutorMcpDirectoryGrid");
   const cbText = domEl("tutorMcpCallbackUrlText");
+  const cbHint = domEl("tutorMcpCallbackEnvHint");
   const cbBox = domEl("tutorMcpCallbackHelpBox");
   const addForm = domEl("tutorMcpAddForm");
   const tokenDrawer = domEl("tutorMcpTokenDrawer");
 
   const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
+  const isLockedOut = Boolean(appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked);
   const enabledCount = connectors.filter((c: any) => c.enabled !== false).length;
+  const toolTotal = connectors.reduce((acc: number, c: any) => acc + (Array.isArray(c?.tools) ? c.tools.length : 0), 0);
   const resourceCount = Array.isArray(appState.mcpResources) && appState.mcpResources.length
     ? appState.mcpResources.length
     : connectors.reduce((acc: number, c: any) => acc + (Array.isArray(c?.resources) ? c.resources.length : 0), 0);
   if (sumEl) {
     sumEl.textContent = appState.mcpLoadError
       ? appState.mcpLoadError
-      : `${connectors.length} active · ${enabledCount} enabled · ${resourceCount} resource(s)`;
+      : isLockedOut && !connectors.length
+        ? "Sign in or claim workspace passcode to load live MCP connectors, tools, and benchmarks."
+        : `${connectors.length} active · ${enabledCount} enabled · ${toolTotal} tool(s) · ${resourceCount} resource(s)`;
+  }
+  if (routingSumEl) {
+    routingSumEl.textContent = isLockedOut && !connectors.length
+      ? "Sign in required to inspect connectors"
+      : `${connectors.length} connector(s) · ${enabledCount} enabled · ${toolTotal} tools`;
   }
 
   if (cbText) cbText.textContent = appState.mcpDirectoryCallbackUrl || `${window.location.origin}/auth/callback`;
+  if (cbHint) {
+    const readyProviders = (Array.isArray(appState.mcpDirectoryProviders) ? appState.mcpDirectoryProviders : [])
+      .filter((p: any) => p.oauthConfigured)
+      .map((p: any) => p.name || p.providerId);
+    cbHint.textContent = readyProviders.length
+      ? `Server OAuth ready for: ${readyProviders.join(", ")}. Remote OAuth 2.1 DCR uses /.well-known/oauth-client.json automatically.`
+      : "No curated OAuth client secrets detected in env — use 1-Click OAuth 2.1 DCR connectors or paste a PAT via Token.";
+  }
   if (cbBox) cbBox.classList.toggle("hidden", !appState.mcpCallbackHelpOpen);
   if (addForm) addForm.classList.toggle("hidden", !appState.mcpAddOpen);
   if (tokenDrawer) tokenDrawer.classList.toggle("hidden", !appState.mcpTokenDrawerProviderId);
@@ -276,7 +302,12 @@ export function renderMcpSection(): void {
 
   if (listEl) {
     if (!connectors.length) {
-      listEl.innerHTML = `<div class="meta">No custom MCP servers added yet. Connect from Marketplace or + Add Connector above.</div>`;
+      listEl.innerHTML = isLockedOut
+        ? `<div class="tutor-mcp-card"><div class="tutor-mcp-card-head"><div><div class="tutor-mcp-card-title">Workspace Locked</div><div class="tutor-mcp-card-meta">Sign in or create a workspace passcode to activate built-in study tools, Web Search MCP, and remote connectors.</div></div><div class="tutor-mcp-card-actions"><button type="button" class="primary-btn" id="mcpInlineUnlockBtn">Sign In / Claim Passcode</button></div></div></div>`
+        : `<div class="meta">No custom MCP servers added yet. Connect from Marketplace or + Add Connector above.</div>`;
+      domEl("mcpInlineUnlockBtn")?.addEventListener("click", () => {
+        domEl("topbarAuthBtn")?.click();
+      });
     } else {
       listEl.innerHTML = connectors
         .map((c: any) => {
@@ -293,7 +324,9 @@ export function renderMcpSection(): void {
                   <div class="tutor-mcp-card-meta">${escapeHtml(c.transport || "http")} · ${toolCount} tool(s)${connResources ? ` · ${connResources} resource(s)` : ""}${escapeHtml(endpointNote)} · ${isOn ? "Enabled" : "Paused"}</div>
                 </div>
                 <div class="tutor-mcp-card-actions">
+                  <button type="button" class="batch-btn" data-mcp-inspect="${escapeHtml(c.id)}">Inspect</button>
                   <button type="button" class="batch-btn" data-mcp-toggle="${escapeHtml(c.id)}">${isOn ? "Pause" : "Enable"}</button>
+                  <button type="button" class="batch-btn" data-mcp-reconnect="${escapeHtml(c.id)}">Reconnect</button>
                   <button type="button" class="batch-btn" data-mcp-refresh="${escapeHtml(c.id)}">Refresh</button>
                   ${isBuiltIn ? "" : `<button type="button" class="rec-btn" data-mcp-remove="${escapeHtml(c.id)}">Remove</button>`}
                 </div>
@@ -303,11 +336,33 @@ export function renderMcpSection(): void {
         })
         .join("");
 
+      listEl.querySelectorAll("button[data-mcp-inspect]").forEach((btn: any) => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.mcpInspect;
+          if (!id) return;
+          appState.mcpSelectedConnectorId = id;
+          appState.mcpInspectedId = id;
+          switchMcpSubTab("security");
+        });
+      });
+
       listEl.querySelectorAll("button[data-mcp-toggle]").forEach((btn: any) => {
         btn.addEventListener("click", async () => {
           const id = btn.dataset.mcpToggle;
           if (!id) return;
           await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(id)}/toggle`, {
+            method: "POST",
+            headers: edgeAuthHeaders(),
+          }).catch(() => {});
+          await loadMcpConnectors({ quiet: true });
+        });
+      });
+
+      listEl.querySelectorAll("button[data-mcp-reconnect]").forEach((btn: any) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.mcpReconnect;
+          if (!id) return;
+          await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(id)}/reconnect`, {
             method: "POST",
             headers: edgeAuthHeaders(),
           }).catch(() => {});
@@ -340,6 +395,7 @@ export function renderMcpSection(): void {
       });
     }
   }
+  renderMcpWorkbench();
 }
 
 export function bindMcpUiEvents(): void {
@@ -453,10 +509,14 @@ export function bindMcpUiEvents(): void {
   if (transportSel && !transportSel.dataset.bound) {
     transportSel.dataset.bound = "1";
     transportSel.addEventListener("change", () => {
-      const isStdio = transportSel.value === "stdio";
-      domEl("tutorMcpHttpFields")?.classList.toggle("hidden", isStdio);
-      domEl("tutorMcpOAuthBar")?.classList.toggle("hidden", isStdio);
+      const mode = transportSel.value || "http";
+      const isHttp = mode === "http";
+      const isStdio = mode === "stdio";
+      const isJson = mode === "server_json";
+      domEl("tutorMcpHttpFields")?.classList.toggle("hidden", !isHttp);
+      domEl("tutorMcpOAuthBar")?.classList.toggle("hidden", !isHttp);
       domEl("tutorMcpStdioFields")?.classList.toggle("hidden", !isStdio);
+      domEl("tutorMcpServerJsonFields")?.classList.toggle("hidden", !isJson);
     });
   }
   const discoverBtn = domEl("tutorMcpDiscoverBtn");
@@ -519,9 +579,48 @@ export function bindMcpUiEvents(): void {
       const authToken = String((domEl("tutorMcpAuthInput") as HTMLInputElement | null)?.value || "").trim();
       const command = String((domEl("tutorMcpCommandInput") as HTMLInputElement | null)?.value || "").trim();
       const argsRaw = String((domEl("tutorMcpArgsInput") as HTMLInputElement | null)?.value || "").trim();
+      const serverJsonRaw = String((domEl("tutorMcpServerJsonInput") as HTMLTextAreaElement | null)?.value || "").trim();
       const coordOn = Boolean((domEl("tutorMcpCoordCheck") as HTMLInputElement | null)?.checked ?? true);
       const workerOn = Boolean((domEl("tutorMcpWorkerCheck") as HTMLInputElement | null)?.checked ?? true);
       const enabledRoles = [coordOn ? "coordinator" : "", workerOn ? "worker" : ""].filter(Boolean);
+
+      if (transport === "server_json") {
+        if (!serverJsonRaw) {
+          setMcpFormNotice("Paste a valid official server.json manifest.", "err");
+          return;
+        }
+        let parsedManifest: any = null;
+        try {
+          parsedManifest = JSON.parse(serverJsonRaw);
+        } catch {
+          setMcpFormNotice("Invalid server.json JSON syntax.", "err");
+          return;
+        }
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/registry/connect`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            name,
+            serverJson: parsedManifest,
+            authToken,
+            writePolicy: writePolicy === "read_only" ? "deny" : "ask",
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (data?.action === "oauth_redirect" && data?.url) {
+          window.location.href = data.url;
+          return;
+        }
+        if (resp?.ok && data?.action === "connected") {
+          appState.mcpAddOpen = false;
+          setMcpFormNotice("");
+          await loadMcpConnectors({ quiet: true });
+          return;
+        }
+        setMcpFormNotice(data?.error || data?.message || "Unable to connect from server.json.", "err");
+        return;
+      }
+
       if (!name) {
         setMcpFormNotice("Enter a connector name.", "err");
         return;
@@ -558,10 +657,30 @@ export function bindMcpUiEvents(): void {
       renderMcpSection();
     });
   }
+
+  bindMcpWorkbenchEvents(async () => {
+    await loadMcpConnectors({ quiet: true });
+  });
+}
+
+export function enterMcpTab(subTab = ""): void {
+  bindMcpUiEvents();
+  const nextSub = subTab ? normalizeMcpSubTab(subTab) : normalizeMcpSubTab(appState.mcpActiveSubTab);
+  switchMcpSubTab(nextSub, { load: true });
+  void loadMcpConnectors({ quiet: true }).then(list => {
+    if (Array.isArray(list) && list.length > 0) {
+      void refreshMcpTelemetryAndPool();
+      void refreshMcpWorkbenchForTab(nextSub);
+    }
+  });
 }
 
 export async function loadMcpConnectors(opts: { quiet?: boolean } = {}): Promise<any[]> {
   bindMcpUiEvents();
+  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+    renderMcpSection();
+    return appState.mcpConnectors || [];
+  }
   const base = getMcpBaseUrl();
   const q = encodeURIComponent(String(appState.mcpMarketplaceQuery || "").trim());
   const cat = encodeURIComponent(String(appState.mcpMarketplaceCategory || "all"));
@@ -571,10 +690,18 @@ export async function loadMcpConnectors(opts: { quiet?: boolean } = {}): Promise
       edgeRelayAwareFetch(`${base}/directory`, { headers: edgeAuthHeaders() }).catch(() => null),
       edgeRelayAwareFetch(`${base}/marketplace?q=${q}&category=${cat}`, { headers: edgeAuthHeaders() }).catch(() => null),
     ]);
+    if (connResp?.status === 401) {
+      appState.mcpLoadError = "Sign in to workspace to activate built-in & external MCP connectors.";
+      renderMcpSection();
+      return [];
+    }
     if (connResp?.ok) {
       const data = await connResp.json().catch(() => ({}));
       appState.mcpConnectors = Array.isArray(data?.connectors) ? data.connectors : [];
       appState.mcpResources = Array.isArray(data?.resources) ? data.resources : [];
+      if (data?.routingConfig) appState.mcpRoutingConfig = data.routingConfig;
+      if (data?.pool) appState.mcpPoolStatus = data.pool;
+      if (Array.isArray(data?.asyncTasks)) appState.mcpAsyncTasks = data.asyncTasks;
       appState.mcpLoadedOnce = true;
       appState.mcpLoadError = "";
     }

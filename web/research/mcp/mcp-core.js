@@ -1386,6 +1386,10 @@ export function formatMcpToolResultAsCitation(serverName, toolName, rawResult, e
                 ...(h.canonicalUrl ? { canonicalUrl: String(h.canonicalUrl) } : {}),
                 ...(pubDate ? { publishedAt: pubDate, publishedDate: pubDate } : {}),
                 ...(h.quoteSpan ? { quoteSpan: String(h.quoteSpan).slice(0, 360) } : {}),
+                ...(typeof h.quoteOffset === "number" && Number.isFinite(h.quoteOffset) ? { quoteOffset: h.quoteOffset } : {}),
+                ...(typeof h.quoteLength === "number" && Number.isFinite(h.quoteLength) ? { quoteLength: h.quoteLength } : {}),
+                ...(h.quoteFingerprint ? { quoteFingerprint: String(h.quoteFingerprint) } : {}),
+                ...(h.contentFingerprint ? { contentFingerprint: String(h.contentFingerprint) } : {}),
                 ...(h.provider ? { provider: String(h.provider) } : {}),
             };
         });
@@ -1470,6 +1474,13 @@ export function formatMcpToolResultAsCitation(serverName, toolName, rawResult, e
                 url: passageUrl,
                 relPath: "",
                 text: String(sc.passageText || combinedText).slice(0, 12000),
+                ...(sc.quoteSpan ? { quoteSpan: String(sc.quoteSpan).slice(0, 360) } : {}),
+                ...(typeof sc.quoteOffset === "number" && Number.isFinite(sc.quoteOffset) ? { quoteOffset: sc.quoteOffset } : {}),
+                ...(typeof sc.quoteLength === "number" && Number.isFinite(sc.quoteLength) ? { quoteLength: sc.quoteLength } : {}),
+                ...(sc.quoteFingerprint ? { quoteFingerprint: String(sc.quoteFingerprint) } : {}),
+                ...(sc.contentFingerprint || sc.fingerprint
+                    ? { contentFingerprint: String(sc.contentFingerprint || sc.fingerprint) }
+                    : {}),
             },
         ]);
         const assigned = merged.addedSources[0] ||
@@ -1629,6 +1640,18 @@ export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
             attested: securityAudit.attested,
             driftDetected: securityAudit.driftDetected,
         }),
+        ...(raw.discoveryCache && typeof raw.discoveryCache === "object"
+            ? {
+                discoveryCache: {
+                    toolsTtlMs: Number(raw.discoveryCache.toolsTtlMs) || 0,
+                    resourcesTtlMs: Number(raw.discoveryCache.resourcesTtlMs) || 0,
+                    cachedAtMs: Number(raw.discoveryCache.cachedAtMs) || 0,
+                    toolsExpiresAtMs: Number(raw.discoveryCache.toolsExpiresAtMs) || 0,
+                    resourcesExpiresAtMs: Number(raw.discoveryCache.resourcesExpiresAtMs) || 0,
+                    cacheHits: Number(raw.discoveryCache.cacheHits) || 0,
+                },
+            }
+            : {}),
         telemetry: raw.telemetry && typeof raw.telemetry === "object" ? raw.telemetry : null,
         designAudit: raw.designAudit && typeof raw.designAudit === "object" ? raw.designAudit : null,
         securityAudit,

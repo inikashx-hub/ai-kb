@@ -37,12 +37,17 @@ import {
   REALTIME_WEB_SEARCH_RESOURCES,
   REALTIME_WEB_SEARCH_TOOLS,
   WEB_CLAIM_VERIFICATION_RESPONSE_SCHEMA,
+  WEB_SEARCH_RESOURCES_LIST_TTL_MS,
   WEB_SEARCH_STATUS_RESOURCE_URI,
+  WEB_SEARCH_TOOLS_LIST_TTL_MS,
   applyWebAmbiguityFilterResults,
   assessWebSearchSaturation,
   assignWebCiteKeys,
   auditClaimsAgainstEvidence,
+  auditToolSchemaQuality2602,
   buildGroundedSearchPrompt,
+  buildRealtimeWebSearchResourcesListResult,
+  buildRealtimeWebSearchToolsListResult,
   buildWebClaimVerificationPrompt,
   buildWebFilterCandidatePool,
   canonicalizeWebSearchUrl,
@@ -2236,6 +2241,13 @@ export function createRealtimeWebSearchExecutor({
         search: searchCache.getStats(),
         passages: passageCache.getStats(),
       },
+      discoveryCache: {
+        toolsListTtlMs: WEB_SEARCH_TOOLS_LIST_TTL_MS,
+        resourcesListTtlMs: WEB_SEARCH_RESOURCES_LIST_TTL_MS,
+      },
+      toolDescriptionAudit2602: REALTIME_WEB_SEARCH_TOOLS.every(
+        t => auditToolSchemaQuality2602(t, REALTIME_WEB_SEARCH_TOOLS).passed
+      ),
       ssrfProtection: "strict_public_ipv4_ipv6_dns_rebinding_guard",
       untrustedExternalQuarantine: true,
       shadowApiRoutesCached: Number(shadowStats.total ?? shadowStats.totalRoutes ?? 0),
@@ -2256,6 +2268,8 @@ export function createRealtimeWebSearchExecutor({
   return {
     executeTool,
     readResource,
+    listTools: () => buildRealtimeWebSearchToolsListResult({ tools: REALTIME_WEB_SEARCH_TOOLS }),
+    listResources: () => buildRealtimeWebSearchResourcesListResult({ resources: REALTIME_WEB_SEARCH_RESOURCES }),
     tools: REALTIME_WEB_SEARCH_TOOLS,
     resources: REALTIME_WEB_SEARCH_RESOURCES,
   };

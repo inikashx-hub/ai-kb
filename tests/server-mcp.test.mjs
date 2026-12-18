@@ -2828,3 +2828,133 @@ test("server-web-search-mcp Step 6: verbatim quoteSpan offsets + fingerprints on
   const statusJson = JSON.parse(exec.readResource("websearch://status").contents[0].text);
   assert.equal(statusJson.pipelineCapabilities.verbatimSpanEntailment, true);
 });
+
+test("server-mcp Step 7: /api/mcp/web-search emits ttlMs cache hints and registry respects ttlMs discovery cache", async (t) => {
+  const expressMod = await import("express");
+  const express = expressMod.default;
+  const { registerMcpRoutes } = await import("../dist/server/routes/mcp.js");
+  const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const {
+    WEB_SEARCH_TOOLS_LIST_TTL_MS,
+    WEB_SEARCH_RESOURCES_LIST_TTL_MS,
+  } = await import("../web/lib/web-search-mcp-core.mjs");
+
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const reg = createMcpRegistry({ rootDir: tmpDir, persistRelPath: ".data/mcp.json", allowLocalhost: true });
+  t.after(() => reg.close());
+
+  const app = express();
+  app.use(express.json());
+  registerMcpRoutes(app, {
+    resolveExpressTenantAuth: async () => ({ ok: true, workspaceId: "default", userId: "u-7", role: "admin" }),
+    verifyExpressSameOrigin: () => ({ ok: true }),
+    getMcpRegistryForWorkspaceAsync: async () => reg,
+    mcpRegistry: reg,
+  });
+  const srv = http.createServer(app);
+  await new Promise(resolve => srv.listen(0, "127.0.0.1", resolve));
+  t.after(() => srv.close());
+  const baseUrl = `http://127.0.0.1:${srv.address().port}/api/mcp/web-search`;
+
+  // 1. /api/mcp/web-search tools/list and resources/list attach ttlMs + _meta.ttlMs + Cache-Control
+  const initResp = await fetch(baseUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2026-07-28" } }),
+  });
+  const sid = initResp.headers.get("mcp-session-id");
+  const toolsResp = await fetch(baseUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Mcp-Session-Id": sid },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+  });
+  const toolsJson = await toolsResp.json();
+  assert.equal(toolsJson.result.tools.length, 4);
+  assert.equal(toolsJson.result.ttlMs, WEB_SEARCH_TOOLS_LIST_TTL_MS);
+  assert.equal(toolsJson.result._meta.ttlMs, WEB_SEARCH_TOOLS_LIST_TTL_MS);
+  assert.match(String(toolsResp.headers.get("cache-control") || ""), /max-age=900/);
+
+  const resResp = await fetch(baseUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Mcp-Session-Id": sid },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "resources/list" }),
+  });
+  const resJson = await resResp.json();
+  assert.equal(resJson.result.resources.length, 1);
+  assert.equal(resJson.result.ttlMs, WEB_SEARCH_RESOURCES_LIST_TTL_MS);
+  assert.equal(resJson.result._meta.ttlMs, WEB_SEARCH_RESOURCES_LIST_TTL_MS);
+  assert.match(String(resResp.headers.get("cache-control") || ""), /max-age=300/);
+
+  // 2. Executor status & list helpers expose Step 7 discovery cache + 2602 audit
+  const exec = createRealtimeWebSearchExecutor();
+  const statusObj = JSON.parse(exec.readResource("websearch://status").contents[0].text);
+  assert.equal(statusObj.discoveryCache.toolsListTtlMs, WEB_SEARCH_TOOLS_LIST_TTL_MS);
+  assert.equal(statusObj.discoveryCache.resourcesListTtlMs, WEB_SEARCH_RESOURCES_LIST_TTL_MS);
+  assert.equal(statusObj.toolDescriptionAudit2602, true);
+  assert.equal(exec.listTools().ttlMs, WEB_SEARCH_TOOLS_LIST_TTL_MS);
+  assert.equal(exec.listResources().ttlMs, WEB_SEARCH_RESOURCES_LIST_TTL_MS);
+
+  // 3. Registry respects remote server ttlMs when respectCache=true, avoiding redundant RPCs until TTL expires
+  let remoteListCalls = 0;
+  let remoteResourceCalls = 0;
+  const cachedSrv = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", c => { raw += c; });
+    req.on("end", () => {
+      const msg = JSON.parse(raw || "{}");
+      if (msg.method === "initialize") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2026-07-28", capabilities: { tools: {}, resources: {} } } }));
+        return;
+      }
+      if (msg.method === "tools/list") {
+        remoteListCalls += 1;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              ttlMs: 60_000,
+              _meta: { ttlMs: 60_000 },
+              tools: [
+                {
+                  name: "cached_lookup",
+                  description: "Lookup docs with cache hint. Read-only; required q (2-100 chars). Example: {\"q\":\"mcp\"}.",
+                  annotations: { readOnlyHint: true },
+                  inputSchema: { type: "object", properties: { q: { type: "string", minLength: 2, maxLength: 100, description: "Query string" } }, required: ["q"] },
+                },
+              ],
+            },
+          })
+        );
+        return;
+      }
+      if (msg.method === "resources/list") {
+        remoteResourceCalls += 1;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { ttlMs: 30_000, resources: [] } }));
+      }
+    });
+  });
+  await new Promise(resolve => cachedSrv.listen(0, "127.0.0.1", resolve));
+  t.after(() => cachedSrv.close());
+  const cachedUrl = `http://127.0.0.1:${cachedSrv.address().port}/mcp`;
+
+  const added = await reg.upsertConnector({ name: "TTL Cached Server", transport: "streamable_http", endpoint: cachedUrl });
+  assert.equal(remoteListCalls, 1);
+  assert.equal(remoteResourceCalls, 1);
+  assert.equal(added.connector.discoveryCache.toolsTtlMs, 60_000);
+  assert.equal(added.connector.discoveryCache.resourcesTtlMs, 30_000);
+
+  const now0 = added.connector.discoveryCache.cachedAtMs;
+  const cacheHit = await reg.refreshConnector(added.connector.id, { respectCache: true, nowMs: now0 + 5_000 });
+  assert.equal(remoteListCalls, 1, "Expected cached refresh within ttlMs to skip remote tools/list RPC");
+  assert.equal(cacheHit.discoveryCache.cacheHits, 1);
+
+  const cacheExpired = await reg.refreshConnector(added.connector.id, { respectCache: true, nowMs: now0 + 65_000 });
+  assert.equal(remoteListCalls, 2, "Expected expired ttlMs refresh to re-fetch remote tools/list");
+  assert.equal(cacheExpired.discoveryCache.cacheHits, 0);
+});
+

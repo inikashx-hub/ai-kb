@@ -26,6 +26,8 @@ import {
   BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
   REALTIME_WEB_SEARCH_RESOURCES,
   REALTIME_WEB_SEARCH_TOOLS,
+  buildRealtimeWebSearchResourcesListResult,
+  buildRealtimeWebSearchToolsListResult,
 } from '../../../web/lib/web-search-mcp-core.mjs';
 import {
   buildCuratedConnectorId,
@@ -1072,10 +1074,16 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
       const tools = enabled
         ? (Array.isArray(conn?.tools) && conn.tools.length ? conn.tools : REALTIME_WEB_SEARCH_TOOLS)
         : [];
+      const result = buildRealtimeWebSearchToolsListResult({
+        tools,
+        enabled,
+        manifestDigest: conn?.attestedDigest || '',
+      });
+      res.setHeader('Cache-Control', `private, max-age=${Math.max(1, Math.round(result.ttlMs / 1000))}`);
       return res.json({
         jsonrpc: '2.0',
         id: rpcId,
-        result: { tools },
+        result,
       });
     }
 
@@ -1083,10 +1091,15 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
       const resources = Array.isArray(conn?.resources) && conn.resources.length
         ? conn.resources
         : REALTIME_WEB_SEARCH_RESOURCES;
+      const result = buildRealtimeWebSearchResourcesListResult({
+        resources,
+        manifestDigest: conn?.attestedDigest || '',
+      });
+      res.setHeader('Cache-Control', `private, max-age=${Math.max(1, Math.round(result.ttlMs / 1000))}`);
       return res.json({
         jsonrpc: '2.0',
         id: rpcId,
-        result: { resources },
+        result,
       });
     }
 

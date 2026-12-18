@@ -11,36 +11,46 @@ export const BUILTIN_WEB_SEARCH_CONNECTOR_ID = "realtime-web-search";
 export const BUILTIN_WEB_SEARCH_CONNECTOR_NAME = "Real-Time Web Search MCP";
 export const BUILTIN_WEB_SEARCH_ENDPOINT_PATH = "/api/mcp/web-search";
 export const WEB_SEARCH_STATUS_RESOURCE_URI = "websearch://status";
+export const WEB_SEARCH_TOOLS_LIST_TTL_MS = 15 * 60 * 1000;
+export const WEB_SEARCH_RESOURCES_LIST_TTL_MS = 5 * 60 * 1000;
 export const REALTIME_WEB_SEARCH_TOOLS = [
     {
         name: "web_search_realtime",
-        description: "Search live web sources and the local KB with [W#]/[S#] citations across web, hybrid, or local scope. Example: {\"query\":\"arXiv MCP 2026\",\"scope\":\"hybrid\",\"recencyDays\":7}. Read-only; query is required, optional mode defaults to balanced and scope defaults to hybrid when local KB topics match.",
+        description: "Search live web sources and local KB with [W#]/[S#] citations. Read-only; required query (2-600 chars), optional scope (default hybrid if KB matches) and mode (default balanced). Example: {\"query\":\"arXiv MCP 2026\",\"scope\":\"hybrid\",\"recencyDays\":7}.",
         annotations: { readOnlyHint: true },
         inputSchema: {
             type: "object",
             properties: {
                 query: {
                     type: "string",
-                    description: "Focused natural-language search query for live web retrieval.",
+                    minLength: 2,
+                    maxLength: 600,
+                    description: "Required search query (2 to 600 chars) for live web and local KB retrieval.",
                 },
                 scope: {
                     type: "string",
                     enum: ["web", "hybrid", "local"],
-                    description: "Search scope: hybrid (fuse local KB + live web; default when local KB topics match), web (live external only), or local (KB only).",
+                    default: "hybrid",
+                    description: "Optional retrieval scope: hybrid (fuse local KB + live web, default when KB matches), web (external only), or local (KB only).",
                 },
                 recencyDays: {
                     type: "integer",
+                    minimum: 1,
+                    maximum: 3650,
                     description: "Optional freshness window in days (1 to 3650) prioritizing recent pages.",
                 },
                 mode: {
                     type: "string",
                     enum: ["fast", "balanced", "deep"],
-                    description: "Retrieval budget mode: fast (SERP/quick), balanced (default), or deep (multi-angle).",
+                    default: "balanced",
+                    description: "Optional retrieval budget mode: fast (quick), balanced (default), or deep (multi-angle).",
                 },
                 domains: {
                     type: "array",
-                    items: { type: "string" },
-                    description: "Optional allowlist of domain hostnames (up to 12, e.g., arxiv.org, docs.python.org).",
+                    minItems: 1,
+                    maxItems: 12,
+                    items: { type: "string", minLength: 3, maxLength: 120 },
+                    description: "Optional allowlist of domain hostnames (1 to 12 items, e.g., arxiv.org, docs.python.org).",
                 },
             },
             required: ["query"],
@@ -48,22 +58,29 @@ export const REALTIME_WEB_SEARCH_TOOLS = [
     },
     {
         name: "web_read_passage",
-        description: "Fetch a public webpage or shadow API endpoint and read focus-isolated passage blocks with [W#] citations. Example: {\"url\":\"https://arxiv.org/abs/2501.00001\",\"focusQuery\":\"benchmark\"}. Read-only; url is required, maxChars defaults to 4800.",
+        description: "Fetch a public webpage or shadow API and isolate focused passages with [W#] citations. Read-only; required url (public http/https), optional focusQuery and maxChars (400-24000, default 4800). Example: {\"url\":\"https://arxiv.org/abs/2501.00001\",\"focusQuery\":\"benchmark\"}.",
         annotations: { readOnlyHint: true },
         inputSchema: {
             type: "object",
             properties: {
                 url: {
                     type: "string",
-                    description: "Public http(s) URL to fetch and extract readable passages from.",
+                    minLength: 10,
+                    maxLength: 2048,
+                    description: "Required public http(s) URL (10 to 2048 chars) to fetch and extract readable passages from.",
                 },
                 focusQuery: {
                     type: "string",
-                    description: "Optional focus keywords or question to isolate matching anchor blocks on long pages.",
+                    minLength: 1,
+                    maxLength: 400,
+                    description: "Optional focus keywords or question (1 to 400 chars) to rank and isolate matching spans.",
                 },
                 maxChars: {
                     type: "integer",
-                    description: "Maximum extracted Markdown character budget (400 to 24000, default 4800).",
+                    minimum: 400,
+                    maximum: 24000,
+                    default: 4800,
+                    description: "Optional extracted Markdown character budget (400 to 24000, default 4800).",
                 },
             },
             required: ["url"],
@@ -71,20 +88,24 @@ export const REALTIME_WEB_SEARCH_TOOLS = [
     },
     {
         name: "web_verify_claims",
-        description: "Check atomic factual claims against live web search results and optional reference URLs to get support verdicts. Example: {\"claims\":[\"Release ships Dec 2026\"]}. Read-only; claims is required and caps at 5 items per call.",
+        description: "Check atomic factual claims against live web evidence and reference URLs. Read-only; required claims (1-5 strings) and optional referenceUrls (1-3 public URLs). Example: {\"claims\":[\"Release ships Dec 2026\"]}.",
         annotations: { readOnlyHint: true },
         inputSchema: {
             type: "object",
             properties: {
                 claims: {
                     type: "array",
-                    items: { type: "string" },
-                    description: "List of 1 to 5 atomic factual statements to cross-check against live web evidence.",
+                    minItems: 1,
+                    maxItems: 5,
+                    items: { type: "string", minLength: 4, maxLength: 500 },
+                    description: "Required list of 1 to 5 atomic factual statements (4 to 500 chars each) to cross-check.",
                 },
                 referenceUrls: {
                     type: "array",
-                    items: { type: "string" },
-                    description: "Optional array of up to 3 public URLs to inspect first as primary evidence sources.",
+                    minItems: 1,
+                    maxItems: 3,
+                    items: { type: "string", minLength: 10, maxLength: 2048 },
+                    description: "Optional array of 1 to 3 public http(s) URLs to inspect first as primary evidence sources.",
                 },
             },
             required: ["claims"],
@@ -92,18 +113,22 @@ export const REALTIME_WEB_SEARCH_TOOLS = [
     },
     {
         name: "web_watch_delta",
-        description: "Query a tracked URL or topic feed for recent changes and fresh updates since an ISO timestamp. Example: {\"target\":\"https://example.com/releases\",\"sinceIso\":\"2026-12-10T00:00:00Z\"}. Read-only; target is required, sinceIso is optional.",
+        description: "Check a tracked public URL or topic feed for updates since a timestamp. Read-only; required target (2-500 chars) and optional sinceIso (ISO-8601 date). Example: {\"target\":\"https://example.com/releases\",\"sinceIso\":\"2026-12-10\"}.",
         annotations: { readOnlyHint: true },
         inputSchema: {
             type: "object",
             properties: {
                 target: {
                     type: "string",
-                    description: "Public webpage URL or topic query to check for recent updates and deltas.",
+                    minLength: 2,
+                    maxLength: 500,
+                    description: "Required public webpage URL or topic query (2 to 500 chars) to check for recent updates.",
                 },
                 sinceIso: {
                     type: "string",
-                    description: "Optional ISO-8601 timestamp or YYYY-MM-DD baseline to scope freshness detection.",
+                    minLength: 10,
+                    maxLength: 48,
+                    description: "Optional ISO-8601 timestamp or YYYY-MM-DD baseline (10 to 48 chars) for freshness checks.",
                 },
             },
             required: ["target"],
@@ -118,6 +143,139 @@ export const REALTIME_WEB_SEARCH_RESOURCES = [
         mimeType: "application/json",
     },
 ];
+export function buildRealtimeWebSearchToolsListResult({ tools = REALTIME_WEB_SEARCH_TOOLS, enabled = true, ttlMs = WEB_SEARCH_TOOLS_LIST_TTL_MS, manifestDigest = "", } = {}) {
+    const cleanTtl = Number.isFinite(Number(ttlMs)) && Number(ttlMs) > 0
+        ? Math.round(Number(ttlMs))
+        : WEB_SEARCH_TOOLS_LIST_TTL_MS;
+    return {
+        tools: enabled ? (Array.isArray(tools) ? tools : REALTIME_WEB_SEARCH_TOOLS) : [],
+        ttlMs: cleanTtl,
+        _meta: {
+            ttlMs: cleanTtl,
+            cacheScope: "connector_manifest",
+            schemaAuditVersion: "2602.14878",
+            ...(manifestDigest ? { manifestDigest: String(manifestDigest) } : {}),
+        },
+    };
+}
+export function buildRealtimeWebSearchResourcesListResult({ resources = REALTIME_WEB_SEARCH_RESOURCES, ttlMs = WEB_SEARCH_RESOURCES_LIST_TTL_MS, manifestDigest = "", } = {}) {
+    const cleanTtl = Number.isFinite(Number(ttlMs)) && Number(ttlMs) > 0
+        ? Math.round(Number(ttlMs))
+        : WEB_SEARCH_RESOURCES_LIST_TTL_MS;
+    return {
+        resources: Array.isArray(resources) ? resources : REALTIME_WEB_SEARCH_RESOURCES,
+        ttlMs: cleanTtl,
+        _meta: {
+            ttlMs: cleanTtl,
+            cacheScope: "connector_resources",
+            ...(manifestDigest ? { manifestDigest: String(manifestDigest) } : {}),
+        },
+    };
+}
+function hasExplicitSchemaBound(spec = {}) {
+    if (!spec || typeof spec !== "object")
+        return false;
+    if (Array.isArray(spec.enum) && spec.enum.length > 0)
+        return true;
+    if (spec.type === "string") {
+        return Number.isFinite(Number(spec.minLength)) && Number.isFinite(Number(spec.maxLength));
+    }
+    if (spec.type === "integer" || spec.type === "number") {
+        return Number.isFinite(Number(spec.minimum)) && Number.isFinite(Number(spec.maximum));
+    }
+    if (spec.type === "array") {
+        const hasArrayBounds = Number.isFinite(Number(spec.minItems)) && Number.isFinite(Number(spec.maxItems));
+        const hasItemBounds = spec.items ? hasExplicitSchemaBound(spec.items) : false;
+        return hasArrayBounds && hasItemBounds;
+    }
+    return false;
+}
+export function auditToolSchemaQuality2602(tool = {}, allTools = []) {
+    const toolName = String(tool?.name || "");
+    const descStr = String(tool?.description || "").trim();
+    const schema = tool?.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} };
+    const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
+    const paramEntries = Object.entries(props);
+    const issues = [];
+    if (descStr.length < 24 || descStr.length > 280) {
+        issues.push(`description_length_out_of_bounds:${descStr.length}`);
+    }
+    if (!/\b(?:search|fetch|check|read|get|list|query|verify|watch)\b/i.test(descStr)) {
+        issues.push("missing_purpose_verb");
+    }
+    if (!/\b(?:read-only|required|optional|default)\b/i.test(descStr)) {
+        issues.push("missing_explicit_constraints");
+    }
+    let hasValidJsonExample = false;
+    const exMatch = descStr.match(/Example:\s*(\{[\s\S]*\})\.?$/);
+    if (exMatch) {
+        try {
+            const parsed = JSON.parse(exMatch[1]);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                hasValidJsonExample = true;
+            }
+        }
+        catch {
+            hasValidJsonExample = false;
+        }
+    }
+    if (!hasValidJsonExample) {
+        issues.push("missing_or_invalid_json_example");
+    }
+    let boundedParamCount = 0;
+    let documentedParamCount = 0;
+    for (const [k, rawSpec] of paramEntries) {
+        const spec = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+        if (typeof spec.description === "string" && spec.description.trim().length >= 12) {
+            documentedParamCount += 1;
+        }
+        else {
+            issues.push(`undocumented_param:${k}`);
+        }
+        if (hasExplicitSchemaBound(spec)) {
+            boundedParamCount += 1;
+        }
+        else {
+            issues.push(`unbounded_param:${k}`);
+        }
+    }
+    const myKeys = new Set(Object.keys(props));
+    if (myKeys.size > 0 && Array.isArray(allTools)) {
+        for (const sib of allTools) {
+            if (!sib || sib.name === toolName)
+                continue;
+            const sibKeys = Object.keys(sib?.inputSchema?.properties || {});
+            if (!sibKeys.length)
+                continue;
+            const overlap = sibKeys.filter(k => myKeys.has(k)).length;
+            if (overlap >= Math.min(myKeys.size, sibKeys.length) && overlap >= 2) {
+                issues.push(`sibling_schema_overlap:${sib.name}`);
+                break;
+            }
+        }
+    }
+    const paramCount = paramEntries.length;
+    const boundRatio = paramCount === 0 ? 1 : (boundedParamCount + documentedParamCount) / (2 * paramCount);
+    const descChecks = [
+        descStr.length >= 24 && descStr.length <= 280,
+        !/missing_purpose_verb/.test(issues.join(",")),
+        !/missing_explicit_constraints/.test(issues.join(",")),
+        hasValidJsonExample,
+    ];
+    const descRatio = descChecks.filter(Boolean).length / descChecks.length;
+    const scorePct = Math.round((0.45 * descRatio + 0.55 * boundRatio) * 100);
+    return {
+        toolName,
+        passed: issues.length === 0,
+        scorePct,
+        issues,
+        descriptionLength: descStr.length,
+        paramCount,
+        documentedParamCount,
+        boundedParamCount,
+        hasValidJsonExample,
+    };
+}
 export function extractDomainFromUrl(rawUrl = "") {
     try {
         const parsed = new URL(String(rawUrl || "").trim());
@@ -745,6 +903,14 @@ export function assignWebCiteKeys(rawHits = []) {
             provider: (item?.provider || "gemini_grounding"),
             ...(item?.score !== undefined ? { score: item.score } : {}),
             ...(quoteSpan ? { quoteSpan } : {}),
+            ...(Number.isFinite(Number(item?.quoteOffset)) && Number(item?.quoteOffset) >= 0
+                ? { quoteOffset: Math.round(Number(item.quoteOffset)) }
+                : {}),
+            ...(Number.isFinite(Number(item?.quoteLength)) && Number(item?.quoteLength) >= 0
+                ? { quoteLength: Math.round(Number(item.quoteLength)) }
+                : {}),
+            ...(item?.quoteFingerprint ? { quoteFingerprint: String(item.quoteFingerprint) } : {}),
+            ...(item?.contentFingerprint ? { contentFingerprint: String(item.contentFingerprint) } : {}),
             ...(item?.prefetched !== undefined ? { prefetched: Boolean(item.prefetched) } : {}),
             ...(item?.subQueryMatches ? { subQueryMatches: Number(item.subQueryMatches) } : {}),
             ...(item?.recencyScore !== undefined ? { recencyScore: Number(item.recencyScore) } : {}),
@@ -1386,6 +1552,18 @@ export function buildLiragEvidenceTuple(hit, { passagePrf = null, passageText = 
         ...(hit?.canonicalUrl ? { canonicalUrl: hit.canonicalUrl } : {}),
         ...(hit?.prefetched !== undefined ? { prefetched: Boolean(hit.prefetched) } : {}),
         ...(hit?.authorityTier ? { authorityTier: hit.authorityTier } : {}),
+        ...(Number.isFinite(Number(hit?.quoteOffset)) && Number(hit?.quoteOffset) >= 0
+            ? { quoteOffset: Math.round(Number(hit?.quoteOffset)) }
+            : {}),
+        ...(Number.isFinite(Number(hit?.quoteLength)) && Number(hit?.quoteLength) >= 0
+            ? { quoteLength: Math.round(Number(hit?.quoteLength)) }
+            : {}),
+        ...(hit?.quoteFingerprint
+            ? { quoteFingerprint: String(hit.quoteFingerprint) }
+            : claimSpan
+                ? { quoteFingerprint: computeContentFingerprint(claimSpan) }
+                : {}),
+        ...(hit?.contentFingerprint ? { contentFingerprint: String(hit.contentFingerprint) } : {}),
     };
 }
 /**
@@ -1754,6 +1932,14 @@ export function fuseLocalAndWebHitsRrf({ webHits = [], localHits = [], query = "
         if (orig) {
             if (orig.quoteSpan)
                 w.quoteSpan = orig.quoteSpan;
+            if (Number.isFinite(Number(orig.quoteOffset)) && Number(orig.quoteOffset) >= 0)
+                w.quoteOffset = Math.round(Number(orig.quoteOffset));
+            if (Number.isFinite(Number(orig.quoteLength)) && Number(orig.quoteLength) >= 0)
+                w.quoteLength = Math.round(Number(orig.quoteLength));
+            if (orig.quoteFingerprint)
+                w.quoteFingerprint = orig.quoteFingerprint;
+            if (orig.contentFingerprint)
+                w.contentFingerprint = orig.contentFingerprint;
             if (orig.rrfScore !== undefined)
                 w.rrfScore = orig.rrfScore;
             if (orig.authorityTier)
@@ -1802,6 +1988,10 @@ export function fuseLocalAndWebHitsRrf({ webHits = [], localHits = [], query = "
             ...(w.publishedDate || w.publishedAt ? { publishedDate: w.publishedDate || w.publishedAt } : {}),
             snippet: w.snippet,
             ...(w.quoteSpan ? { quoteSpan: w.quoteSpan } : {}),
+            ...(Number.isFinite(Number(w.quoteOffset)) && Number(w.quoteOffset) >= 0 ? { quoteOffset: Math.round(Number(w.quoteOffset)) } : {}),
+            ...(Number.isFinite(Number(w.quoteLength)) && Number(w.quoteLength) >= 0 ? { quoteLength: Math.round(Number(w.quoteLength)) } : {}),
+            ...(w.quoteFingerprint ? { quoteFingerprint: w.quoteFingerprint } : {}),
+            ...(w.contentFingerprint ? { contentFingerprint: w.contentFingerprint } : {}),
             provider: w.provider,
             ...(w.score !== undefined ? { score: w.score } : {}),
             ...(w.authorityTier ? { authorityTier: w.authorityTier } : {}),
@@ -2177,7 +2367,244 @@ function buildWebIdfMap(items = []) {
     }
     return idf;
 }
+function collectSentenceSpansWithOffsets(text = "") {
+    const src = String(text || "");
+    if (!src)
+        return [];
+    const spans = [];
+    const lineRe = /[^\n]+/g;
+    let lineMatch;
+    while ((lineMatch = lineRe.exec(src)) !== null) {
+        const lineStart = lineMatch.index;
+        const lineStr = lineMatch[0];
+        // Trim leading markdown heading markers or bullet markers while preserving exact offset in `src`
+        let innerOffset = 0;
+        const trimmedLeading = lineStr.replace(/^(?:\s+|#+\s+|[-*•]\s+)/, m => {
+            innerOffset = m.length;
+            return "";
+        });
+        const absLineStart = lineStart + innerOffset;
+        if (!trimmedLeading.trim())
+            continue;
+        let sentStart = 0;
+        for (let i = 0; i < trimmedLeading.length; i += 1) {
+            const ch = trimmedLeading[i];
+            if (ch !== "." && ch !== "!" && ch !== "?")
+                continue;
+            if (ch === ".") {
+                const prev = i > 0 ? trimmedLeading[i - 1] : "";
+                const next = i + 1 < trimmedLeading.length ? trimmedLeading[i + 1] : "";
+                if ((/\d/.test(prev) && /\d/.test(next)) || (/[A-Za-z0-9]/.test(prev) && /[A-Za-z0-9]/.test(next))) {
+                    continue;
+                }
+            }
+            let endPos = i + 1;
+            while (endPos < trimmedLeading.length && /["')\]]/.test(trimmedLeading[endPos])) {
+                endPos += 1;
+            }
+            if (endPos < trimmedLeading.length && !/\s/.test(trimmedLeading[endPos])) {
+                continue;
+            }
+            let sStart = absLineStart + sentStart;
+            let sEnd = absLineStart + endPos;
+            while (sStart < sEnd && /\s/.test(src[sStart]))
+                sStart += 1;
+            while (sEnd > sStart && /\s/.test(src[sEnd - 1]))
+                sEnd -= 1;
+            if (sEnd > sStart) {
+                const seg = src.slice(sStart, sEnd);
+                if (!WEB_NAV_BOILERPLATE_LINE_RE.test(seg) && !WEB_MD_LINK_ONLY_LINE_RE.test(seg)) {
+                    spans.push({ start: sStart, end: sEnd, text: seg });
+                }
+            }
+            sentStart = endPos;
+            i = endPos - 1;
+        }
+        if (sentStart < trimmedLeading.length) {
+            let sStart = absLineStart + sentStart;
+            let sEnd = absLineStart + trimmedLeading.length;
+            while (sStart < sEnd && /\s/.test(src[sStart]))
+                sStart += 1;
+            while (sEnd > sStart && /\s/.test(src[sEnd - 1]))
+                sEnd -= 1;
+            if (sEnd > sStart) {
+                const seg = src.slice(sStart, sEnd);
+                if (!WEB_NAV_BOILERPLATE_LINE_RE.test(seg) && !WEB_MD_LINK_ONLY_LINE_RE.test(seg)) {
+                    spans.push({ start: sStart, end: sEnd, text: seg });
+                }
+            }
+        }
+    }
+    return spans;
+}
+function clampVerbatimRange(src, start, end, maxChars) {
+    let s = Math.max(0, start);
+    let e = Math.min(src.length, end);
+    while (s < e && /\s/.test(src[s]))
+        s += 1;
+    while (e > s && /\s/.test(src[e - 1]))
+        e -= 1;
+    if (e - s > maxChars) {
+        let clippedEnd = s + maxChars;
+        const lastSpace = src.lastIndexOf(" ", clippedEnd);
+        if (lastSpace > s + Math.floor(maxChars * 0.55)) {
+            clippedEnd = lastSpace;
+        }
+        e = Math.max(s, clippedEnd);
+        while (e > s && /\s/.test(src[e - 1]))
+            e -= 1;
+    }
+    return { start: s, end: e, text: src.slice(s, e) };
+}
+export function verifyQuoteSpanInSource(quoteSpan = "", sourceText = "", { maxChars = 320, expandToSentence = false } = {}) {
+    const src = String(sourceText || "");
+    const cleanQuote = String(quoteSpan || "").trim();
+    const cap = Math.max(60, Math.min(600, Number(maxChars) || 320));
+    if (!src || !cleanQuote) {
+        return { present: false, offset: -1, length: 0, verbatimSpan: "", expandedSentence: "" };
+    }
+    let idx = src.indexOf(cleanQuote);
+    if (idx < 0) {
+        idx = src.toLowerCase().indexOf(cleanQuote.toLowerCase());
+    }
+    if (idx < 0) {
+        return { present: false, offset: -1, length: 0, verbatimSpan: "", expandedSentence: "" };
+    }
+    const exactRange = clampVerbatimRange(src, idx, idx + cleanQuote.length, cap);
+    let expandedRange = exactRange;
+    const spans = collectSentenceSpansWithOffsets(src);
+    const containing = spans.find(sp => sp.start <= exactRange.start && sp.end >= exactRange.end);
+    if (containing) {
+        const exp = clampVerbatimRange(src, containing.start, containing.end, cap);
+        if (exp.text.length >= exactRange.text.length && exp.text.includes(exactRange.text)) {
+            expandedRange = exp;
+        }
+    }
+    const chosen = expandToSentence ? expandedRange : exactRange;
+    return {
+        present: true,
+        offset: chosen.start,
+        length: chosen.text.length,
+        verbatimSpan: chosen.text,
+        expandedSentence: expandedRange.text,
+    };
+}
+export function locateVerbatimQuoteSpan({ sourceText = "", query = "", preferredSpan = "", maxChars = 320, expandToSentence = false, } = {}) {
+    const src = String(sourceText || "");
+    const contentFingerprint = computeContentFingerprint(src);
+    if (!src.trim()) {
+        return {
+            quoteSpan: "",
+            quoteOffset: 0,
+            quoteLength: 0,
+            quoteFingerprint: computeContentFingerprint(""),
+            contentFingerprint,
+        };
+    }
+    const cap = Math.max(60, Math.min(600, Number(maxChars) || 320));
+    const cleanPref = String(preferredSpan || "").trim();
+    if (cleanPref) {
+        const direct = verifyQuoteSpanInSource(cleanPref, src, { maxChars: cap, expandToSentence });
+        if (direct.present && direct.verbatimSpan) {
+            return {
+                quoteSpan: direct.verbatimSpan,
+                quoteOffset: direct.offset,
+                quoteLength: direct.length,
+                quoteFingerprint: computeContentFingerprint(direct.verbatimSpan),
+                contentFingerprint,
+            };
+        }
+        if (!String(query || "").trim()) {
+            const prefSpans = collectSentenceSpansWithOffsets(cleanPref);
+            for (const ps of prefSpans) {
+                if (ps.text.length < 18)
+                    continue;
+                const subMatch = verifyQuoteSpanInSource(ps.text, src, { maxChars: cap, expandToSentence });
+                if (subMatch.present && subMatch.verbatimSpan) {
+                    return {
+                        quoteSpan: subMatch.verbatimSpan,
+                        quoteOffset: subMatch.offset,
+                        quoteLength: subMatch.length,
+                        quoteFingerprint: computeContentFingerprint(subMatch.verbatimSpan),
+                        contentFingerprint,
+                    };
+                }
+            }
+        }
+    }
+    const spans = collectSentenceSpansWithOffsets(src);
+    const cleanQ = String(query || "").trim();
+    if (spans.length > 0) {
+        const { origTokens, synTokens } = cleanQ ? tokenizeQuery(cleanQ) : { origTokens: [], synTokens: [] };
+        const scalars = cleanQ ? extractClaimScalarTokens(cleanQ) : [];
+        const qLow = cleanQ.toLowerCase();
+        const scoreSpanText = (segText) => {
+            if (!cleanQ || !origTokens.length) {
+                return segText.length >= 30 && segText.length <= cap ? 1.5 : 0.8;
+            }
+            const low = segText.toLowerCase();
+            let score = 0;
+            for (const tok of origTokens) {
+                if (low.includes(tok))
+                    score += 3.0;
+            }
+            for (const syn of synTokens) {
+                if (low.includes(syn))
+                    score += 1.2;
+            }
+            for (const sc of scalars) {
+                if (low.includes(sc))
+                    score += 2.6;
+            }
+            if (qLow.length >= 8 && low.includes(qLow))
+                score += 4.5;
+            if (segText.length >= 32 && segText.length <= cap)
+                score += 0.35;
+            return score;
+        };
+        let bestRange = clampVerbatimRange(src, spans[0].start, spans[0].end, cap);
+        let bestScore = -1;
+        for (let i = 0; i < spans.length; i += 1) {
+            const sp = spans[i];
+            const sc1 = scoreSpanText(sp.text);
+            if (sc1 > bestScore) {
+                bestScore = sc1;
+                bestRange = clampVerbatimRange(src, sp.start, sp.end, cap);
+            }
+            if (i + 1 < spans.length) {
+                const next = spans[i + 1];
+                const gap = src.slice(sp.end, next.start);
+                if (!gap.includes("\n\n") && next.end - sp.start <= cap) {
+                    const mergedText = src.slice(sp.start, next.end);
+                    const sc2 = scoreSpanText(mergedText) - 0.15;
+                    if (sc2 > bestScore) {
+                        bestScore = sc2;
+                        bestRange = clampVerbatimRange(src, sp.start, next.end, cap);
+                    }
+                }
+            }
+        }
+        return {
+            quoteSpan: bestRange.text,
+            quoteOffset: bestRange.start,
+            quoteLength: bestRange.text.length,
+            quoteFingerprint: computeContentFingerprint(bestRange.text),
+            contentFingerprint,
+        };
+    }
+    const fallback = clampVerbatimRange(src, 0, src.length, cap);
+    return {
+        quoteSpan: fallback.text,
+        quoteOffset: fallback.start,
+        quoteLength: fallback.text.length,
+        quoteFingerprint: computeContentFingerprint(fallback.text),
+        contentFingerprint,
+    };
+}
 function extractBestQuoteSpan(text = "", query = "", maxChars = 280) {
+    const located = locateVerbatimQuoteSpan({ sourceText: String(text || ""), query, maxChars });
+    if (located.quoteSpan)
+        return located.quoteSpan;
     const clean = sanitizeRankerText(String(text || ""), 2400).trim();
     if (!clean)
         return "";
@@ -2750,6 +3177,13 @@ const OFFICIAL_REFERENCE_DOMAINS = new Set([
     "npmjs.com",
     "nodejs.org",
     "python.org",
+    "postgresql.org",
+    "typescriptlang.org",
+    "kubernetes.io",
+    "sqlite.org",
+    "react.dev",
+    "go.dev",
+    "rust-lang.org",
     "developer.mozilla.org",
     "cloud.google.com",
     "ai.google.dev",
@@ -2758,6 +3192,17 @@ const OFFICIAL_REFERENCE_DOMAINS = new Set([
     "openalex.org",
     "doi.org",
 ]);
+function hostMatchesDomainSet(host, set) {
+    if (!host)
+        return false;
+    if (set.has(host))
+        return true;
+    for (const d of set) {
+        if (host.endsWith(`.${d}`))
+            return true;
+    }
+    return false;
+}
 /**
  * AuthGR-inspired (ACL 2026 Industry) heuristic source-authority & anti-SEO-spam scorer.
  */
@@ -2794,8 +3239,8 @@ export function computeWebSourceAuthoritySignal({ url = "", domain = "", rawTitl
             reasons,
         };
     }
-    const isGovOrEdu = /\.(?:gov|edu|ac\.[a-z]{2}|gov\.[a-z]{2})$/i.test(host);
-    if (PRIMARY_AUTHORITY_DOMAINS.has(host) || isGovOrEdu) {
+    const isGovOrEdu = /\.(?:gov|edu|ac\.[a-z]{2}|gov\.[a-z]{2}|europa\.eu)$/i.test(host);
+    if (hostMatchesDomainSet(host, PRIMARY_AUTHORITY_DOMAINS) || isGovOrEdu) {
         reasons.push("primary_authority_domain");
         return {
             authorityScore: 0.92,
@@ -2806,7 +3251,7 @@ export function computeWebSourceAuthoritySignal({ url = "", domain = "", rawTitl
         };
     }
     const isDocsSubdomain = /^(?:docs|developer|developers|spec|specs|api)\./i.test(host);
-    if (OFFICIAL_REFERENCE_DOMAINS.has(host) || isDocsSubdomain) {
+    if (hostMatchesDomainSet(host, OFFICIAL_REFERENCE_DOMAINS) || isDocsSubdomain) {
         reasons.push("official_reference_domain");
         return {
             authorityScore: 0.78,
@@ -2871,15 +3316,56 @@ export function computeWebCandidateRiskSignals({ url = "", domain = "", rawTitle
     };
 }
 function buildReassignedSearchHits(cappedCandidates = [], query = "") {
+    const resolveSpanForCandidate = (c, origHit) => {
+        if (c?.quoteSpan &&
+            Number.isFinite(Number(c?.quoteOffset)) &&
+            Number(c?.quoteOffset) >= 0 &&
+            c?.quoteFingerprint) {
+            return {
+                quoteSpan: String(c.quoteSpan),
+                quoteOffset: Math.round(Number(c.quoteOffset)),
+                quoteLength: Number.isFinite(Number(c.quoteLength))
+                    ? Math.round(Number(c.quoteLength))
+                    : String(c.quoteSpan).length,
+                quoteFingerprint: String(c.quoteFingerprint),
+                contentFingerprint: String(c.contentFingerprint || computeContentFingerprint(c.rawPassage || c.focusedPassage || c.safeSnippet || origHit?.snippet || "")),
+            };
+        }
+        if (origHit?.quoteSpan &&
+            Number.isFinite(Number(origHit?.quoteOffset)) &&
+            Number(origHit?.quoteOffset) >= 0 &&
+            origHit?.quoteFingerprint) {
+            return {
+                quoteSpan: String(origHit.quoteSpan),
+                quoteOffset: Math.round(Number(origHit.quoteOffset)),
+                quoteLength: Number.isFinite(Number(origHit.quoteLength))
+                    ? Math.round(Number(origHit.quoteLength))
+                    : String(origHit.quoteSpan).length,
+                quoteFingerprint: String(origHit.quoteFingerprint),
+                contentFingerprint: String(origHit.contentFingerprint || computeContentFingerprint(origHit.snippet || origHit.quoteSpan)),
+            };
+        }
+        const sourceText = String(c?.cleanRawPassage || c?.focusedPassage || c?.safeSnippet || origHit?.snippet || "");
+        const preferred = String(c?.quoteSpan || origHit?.quoteSpan || "");
+        return locateVerbatimQuoteSpan({
+            sourceText,
+            query,
+            preferredSpan: preferred,
+            maxChars: 280,
+        });
+    };
     const rerankedHits = assignWebCiteKeys(cappedCandidates.map(c => {
         const h = c.hit || c;
-        const quoteSource = c.focusedPassage || c.safeSnippet || h.snippet || "";
-        const quoteSpan = c.quoteSpan || extractBestQuoteSpan(quoteSource, query, 280);
+        const loc = resolveSpanForCandidate(c, h);
         return {
             ...h,
             title: c.safeTitle || h.title,
             snippet: c.safeSnippet || h.snippet,
-            quoteSpan,
+            quoteSpan: loc.quoteSpan || c.quoteSpan || h.quoteSpan || "",
+            quoteOffset: loc.quoteOffset,
+            quoteLength: loc.quoteLength,
+            quoteFingerprint: loc.quoteFingerprint,
+            contentFingerprint: loc.contentFingerprint,
             prefetched: Boolean(c.prefetched ?? h.prefetched),
             subQueryMatches: h.subQueryMatches || 1,
             recencyScore: Number(((c.recencyScore ?? h.recencyScore) || 0).toFixed(3)),
@@ -2901,8 +3387,12 @@ function buildReassignedSearchHits(cappedCandidates = [], query = "") {
         if (!src)
             return;
         const origHit = src.hit || src;
-        const quoteSource = src.focusedPassage || src.safeSnippet || origHit.snippet || "";
-        h.quoteSpan = origHit.quoteSpan || extractBestQuoteSpan(quoteSource, query, 280);
+        const loc = resolveSpanForCandidate(src, origHit);
+        h.quoteSpan = loc.quoteSpan || origHit.quoteSpan || h.quoteSpan || "";
+        h.quoteOffset = loc.quoteOffset;
+        h.quoteLength = loc.quoteLength;
+        h.quoteFingerprint = loc.quoteFingerprint;
+        h.contentFingerprint = loc.contentFingerprint;
         h.prefetched = Boolean(src.prefetched ?? origHit.prefetched);
         h.subQueryMatches = Number(origHit.subQueryMatches || 1);
         h.recencyScore = Number(((src.recencyScore ?? origHit.recencyScore) || 0).toFixed(3));
@@ -3005,6 +3495,26 @@ export function rerankAndPruneWebHits({ query = "", hits = [], prefetchedPassage
             .map(normalizeUnitVec)
             .filter(v => v.length > 0);
         const docVecs = chunkDocVecs.length > 0 ? chunkDocVecs : explicitDocVecs;
+        const cleanRawPassage = rawPassage
+            ? sanitizeWebEvidenceField(rawPassage, {
+                maxChars: Math.max(4800, rawPassage.length),
+                fieldName: "raw_passage",
+                preserveNewlines: true,
+            }).cleanText || rawPassage
+            : "";
+        const locatedSpan = cleanRawPassage
+            ? locateVerbatimQuoteSpan({
+                sourceText: cleanRawPassage,
+                query,
+                preferredSpan: h.quoteSpan || "",
+                maxChars: 280,
+            })
+            : locateVerbatimQuoteSpan({
+                sourceText: safeSnippet || h.snippet || safeTitle || "",
+                query,
+                preferredSpan: h.quoteSpan || "",
+                maxChars: 280,
+            });
         const combinedBody = focusedPassage ? `${safeSnippet}\n${focusedPassage}` : safeSnippet;
         const it = {
             doc_id: `web-${idx + 1}`,
@@ -3018,7 +3528,9 @@ export function rerankAndPruneWebHits({ query = "", hits = [], prefetchedPassage
             hit: h,
             it,
             rawPassage,
+            cleanRawPassage,
             focusedPassage,
+            locatedSpan,
             bestChunkBm,
             docVecs,
             safeTitle,
@@ -3079,7 +3591,13 @@ export function rerankAndPruneWebHits({ query = "", hits = [], prefetchedPassage
             webRiskReasons: webRisk.reasons,
             authorityScore: webRisk.authorityScore,
             authorityTier: webRisk.authorityTier,
+            cleanRawPassage: entry.cleanRawPassage,
             focusedPassage: entry.focusedPassage,
+            quoteSpan: entry.locatedSpan.quoteSpan,
+            quoteOffset: entry.locatedSpan.quoteOffset,
+            quoteLength: entry.locatedSpan.quoteLength,
+            quoteFingerprint: entry.locatedSpan.quoteFingerprint,
+            contentFingerprint: entry.locatedSpan.contentFingerprint,
             prefetched: entry.prefetched,
             recencyScore: recScore,
             safeTitle: entry.safeTitle,
@@ -3715,17 +4233,256 @@ export function selectRelevantCachedPassagesForClaims(claims = [], cachedEntries
         .slice(0, Math.max(1, maxPassages))
         .map(s => s.entry);
 }
+/**
+ * Step 6 — Verbatim Span-Entailment Evaluator (Beyond Hallucinated References / HalluCitation).
+ * Verifies claim entailment directly against the exact cited `quoteSpan` rather than whole-page topic overlap.
+ */
+export function evaluateSpanEntailment({ claim = "", quoteSpan = "", title = "", url = "", }) {
+    const cleanClaim = String(claim || "").trim();
+    const cleanSpan = String(quoteSpan || "").trim();
+    const claimToks = tokenizeQuery(cleanClaim).origTokens;
+    if (!cleanSpan || !claimToks.length) {
+        return {
+            status: "unverified_span",
+            score: 0,
+            spanMatchedCount: 0,
+            claimTokenCount: claimToks.length,
+            predicateMatchedCount: 0,
+            predicateTokenCount: claimToks.length,
+            scalarMatchedCount: 0,
+            scalarCount: 0,
+            scalarConflict: false,
+            topicOnlyMismatch: false,
+            reason: "Empty claim or quoteSpan.",
+        };
+    }
+    const spanLow = cleanSpan.toLowerCase();
+    const spanMatchedToks = claimToks.filter(t => spanLow.includes(t));
+    const spanCoverage = spanMatchedToks.length / claimToks.length;
+    let urlPath = "";
+    try {
+        urlPath = new URL(String(url || "")).pathname;
+    }
+    catch {
+        urlPath = String(url || "");
+    }
+    const topicMeta = `${title || ""} ${extractDomainFromUrl(url || "")} ${urlPath}`;
+    const topicTokSet = new Set(tokenizeQuery(topicMeta).origTokens);
+    const predicateToks = claimToks.filter(t => !topicTokSet.has(t));
+    const predicateMatched = predicateToks.filter(t => spanLow.includes(t));
+    const predicateCoverage = predicateToks.length ? predicateMatched.length / predicateToks.length : spanCoverage;
+    const claimScalars = extractClaimScalarTokens(cleanClaim);
+    const spanScalars = extractClaimScalarTokens(cleanSpan);
+    const claimQuantMetrics = claimScalars.filter(n => !/^20\d{2}$/.test(n));
+    const spanQuantMetrics = spanScalars.filter(n => !/^20\d{2}$/.test(n));
+    const quantMatched = claimQuantMetrics.filter(n => spanQuantMetrics.includes(n)).length;
+    const allScalarMatched = claimScalars.filter(n => spanScalars.includes(n)).length;
+    const scalarMatchedCount = claimQuantMetrics.length > 0 ? quantMatched : allScalarMatched;
+    const scalarCount = claimQuantMetrics.length > 0 ? claimQuantMetrics.length : claimScalars.length;
+    const scalarConflict = spanMatchedToks.length > 0 &&
+        ((claimQuantMetrics.length > 0 && quantMatched === 0 && spanQuantMetrics.length > 0) ||
+            (claimQuantMetrics.length === 0 && claimScalars.length > 0 && allScalarMatched === 0 && spanScalars.length > 0));
+    const topicOnlyMismatch = spanMatchedToks.length > 0 &&
+        predicateToks.length >= 2 &&
+        predicateMatched.length === 0 &&
+        scalarMatchedCount === 0;
+    const scalarFactor = scalarCount > 0 ? scalarMatchedCount / scalarCount : spanCoverage;
+    const rawScore = 0.55 * spanCoverage + 0.30 * predicateCoverage + 0.15 * scalarFactor;
+    const score = Number(Math.max(0, Math.min(1, rawScore)).toFixed(3));
+    if (scalarConflict) {
+        return {
+            status: "contradicted",
+            score,
+            spanMatchedCount: spanMatchedToks.length,
+            claimTokenCount: claimToks.length,
+            predicateMatchedCount: predicateMatched.length,
+            predicateTokenCount: predicateToks.length,
+            scalarMatchedCount,
+            scalarCount,
+            scalarConflict: true,
+            topicOnlyMismatch: false,
+            reason: `Scalar/metric mismatch inside quoteSpan (${claimScalars.join(", ")} vs ${spanScalars.join(", ")}).`,
+        };
+    }
+    const requiredScalarsMet = scalarCount === 0 || scalarMatchedCount >= Math.max(1, Math.ceil(scalarCount * 0.6));
+    const entailedThresholdMet = requiredScalarsMet &&
+        (spanCoverage >= 0.56 || (scalarCount > 0 && scalarMatchedCount === scalarCount && spanCoverage >= 0.48)) &&
+        (predicateToks.length === 0 || predicateCoverage >= 0.48);
+    if (entailedThresholdMet) {
+        return {
+            status: "entailed",
+            score,
+            spanMatchedCount: spanMatchedToks.length,
+            claimTokenCount: claimToks.length,
+            predicateMatchedCount: predicateMatched.length,
+            predicateTokenCount: predicateToks.length,
+            scalarMatchedCount,
+            scalarCount,
+            scalarConflict: false,
+            topicOnlyMismatch: false,
+            reason: `Span entails ${spanMatchedToks.length}/${claimToks.length} claim terms and all required metrics.`,
+        };
+    }
+    if (topicOnlyMismatch) {
+        const partialDespiteTopicOnly = spanCoverage >= 0.35 && spanMatchedToks.length >= 3;
+        return {
+            status: partialDespiteTopicOnly ? "partial_topic_match" : "unverified_span",
+            score,
+            spanMatchedCount: spanMatchedToks.length,
+            claimTokenCount: claimToks.length,
+            predicateMatchedCount: 0,
+            predicateTokenCount: predicateToks.length,
+            scalarMatchedCount: 0,
+            scalarCount,
+            scalarConflict: false,
+            topicOnlyMismatch: true,
+            reason: `quoteSpan matches only URL/page topic (${spanMatchedToks.join(", ")}) with zero predicate/metric entailment.`,
+        };
+    }
+    if ((spanMatchedToks.length >= 2 && spanCoverage >= 0.25) ||
+        (predicateMatched.length >= 1 && spanCoverage >= 0.20) ||
+        scalarMatchedCount >= 1) {
+        return {
+            status: "partial_topic_match",
+            score,
+            spanMatchedCount: spanMatchedToks.length,
+            claimTokenCount: claimToks.length,
+            predicateMatchedCount: predicateMatched.length,
+            predicateTokenCount: predicateToks.length,
+            scalarMatchedCount,
+            scalarCount,
+            scalarConflict: false,
+            topicOnlyMismatch: false,
+            reason: `quoteSpan partially supports claim (${spanMatchedToks.length}/${claimToks.length} terms, ${predicateMatched.length}/${predicateToks.length} predicate terms).`,
+        };
+    }
+    return {
+        status: "unverified_span",
+        score,
+        spanMatchedCount: spanMatchedToks.length,
+        claimTokenCount: claimToks.length,
+        predicateMatchedCount: predicateMatched.length,
+        predicateTokenCount: predicateToks.length,
+        scalarMatchedCount,
+        scalarCount,
+        scalarConflict: false,
+        topicOnlyMismatch: false,
+        reason: "quoteSpan lacks sufficient claim overlap for entailment.",
+    };
+}
 export function auditClaimsAgainstEvidence({ claims = [], hits = [], passageMap = new Map(), conflicts = [], llmVerdicts = [], }) {
     const cleanHits = assignWebCiteKeys(hits);
     const pMap = passageMap instanceof Map ? passageMap : new Map(Object.entries(passageMap || {}));
     const conflictList = Array.isArray(conflicts) ? conflicts : [];
     const rawLlmList = Array.isArray(llmVerdicts) ? llmVerdicts : [];
-    const getSourceBody = (h) => {
+    const getCleanPassageForHit = (h) => {
         const canon = canonicalizeWebSearchUrl(h.url) || h.url;
         const pref = pMap.get(h.url) || pMap.get(canon) || null;
-        return [h.title || "", h.quoteSpan || "", h.snippet || "", String(pref?.passageText || "").slice(0, 3200)]
+        const rawP = String(pref?.passageText || "").trim();
+        if (!rawP)
+            return "";
+        return (sanitizeWebEvidenceField(rawP, {
+            maxChars: Math.max(4800, rawP.length),
+            fieldName: "audit_passage",
+            preserveNewlines: true,
+        }).cleanText || rawP);
+    };
+    const getSourceBody = (h) => {
+        const passageBody = getCleanPassageForHit(h);
+        return [h.title || "", h.quoteSpan || "", h.snippet || "", passageBody.slice(0, 3200)]
             .filter(Boolean)
             .join("\n");
+    };
+    const resolveExactClaimSpanForHit = (h, claimText, preferredQuote = "") => {
+        const passageBody = getCleanPassageForHit(h);
+        const snippetClean = sanitizeWebEvidenceField(String(h.snippet || ""), {
+            maxChars: 360,
+            fieldName: "audit_snippet",
+        }).cleanText;
+        const hasFullPassage = passageBody.length > 0;
+        const sourceText = hasFullPassage ? passageBody : String(h.quoteSpan || snippetClean || h.title || "");
+        const verificationText = [passageBody, h.quoteSpan || "", snippetClean].filter(Boolean).join("\n");
+        let phantomQuote = false;
+        let verifiedPreferred = "";
+        if (preferredQuote) {
+            const check = verifyQuoteSpanInSource(preferredQuote, verificationText, {
+                maxChars: 280,
+                expandToSentence: true,
+            });
+            if (check.present && check.verbatimSpan) {
+                verifiedPreferred = check.verbatimSpan;
+            }
+            else {
+                phantomQuote = true;
+            }
+        }
+        let located;
+        if (hasFullPassage) {
+            located = locateVerbatimQuoteSpan({
+                sourceText: passageBody,
+                query: claimText,
+                preferredSpan: verifiedPreferred || undefined,
+                maxChars: 280,
+                expandToSentence: true,
+            });
+            // If hit had an explicit pre-attached quoteSpan that scores even higher on entailment than the passage-located span, check it
+            if (h.quoteSpan) {
+                const hitCheck = verifyQuoteSpanInSource(h.quoteSpan, passageBody, { maxChars: 280, expandToSentence: true });
+                if (hitCheck.present) {
+                    const curEnt = evaluateSpanEntailment({
+                        claim: claimText,
+                        quoteSpan: located.quoteSpan,
+                        title: h.title,
+                        url: h.url,
+                    });
+                    const hitEnt = evaluateSpanEntailment({
+                        claim: claimText,
+                        quoteSpan: hitCheck.verbatimSpan,
+                        title: h.title,
+                        url: h.url,
+                    });
+                    if (hitEnt.score > curEnt.score + 0.05 && hitEnt.status !== "unverified_span") {
+                        located = {
+                            quoteSpan: hitCheck.verbatimSpan,
+                            quoteOffset: hitCheck.offset,
+                            quoteLength: hitCheck.length,
+                            quoteFingerprint: computeContentFingerprint(hitCheck.verbatimSpan),
+                            contentFingerprint: located.contentFingerprint,
+                        };
+                    }
+                }
+            }
+        }
+        else {
+            const baseRef = h.quoteSpan ? String(h.quoteSpan) : snippetClean || h.title || "";
+            located = locateVerbatimQuoteSpan({
+                sourceText: baseRef,
+                query: claimText,
+                preferredSpan: verifiedPreferred || undefined,
+                maxChars: 280,
+                expandToSentence: true,
+            });
+            if (Number.isFinite(Number(h.quoteOffset)) &&
+                Number(h.quoteOffset) >= 0 &&
+                h.quoteFingerprint &&
+                h.quoteSpan &&
+                located.quoteSpan === h.quoteSpan) {
+                located.quoteOffset = Math.round(Number(h.quoteOffset));
+                located.quoteLength = Number.isFinite(Number(h.quoteLength))
+                    ? Math.round(Number(h.quoteLength))
+                    : located.quoteSpan.length;
+                located.quoteFingerprint = String(h.quoteFingerprint);
+                if (h.contentFingerprint)
+                    located.contentFingerprint = String(h.contentFingerprint);
+            }
+        }
+        const entailment = evaluateSpanEntailment({
+            claim: claimText,
+            quoteSpan: located.quoteSpan,
+            title: h.title,
+            url: h.url,
+        });
+        return { located, entailment, phantomQuote, sourceText };
     };
     const verdicts = claims.map((rawClaim, idx) => {
         const cleanClaim = String(rawClaim || "").trim();
@@ -3735,11 +4492,13 @@ export function auditClaimsAgainstEvidence({ claims = [], hits = [], passageMap 
         // Match LLM verdict by claim text first, then positional index fallback
         const llmHit = rawLlmList.find(v => String(v?.claim || "").toLowerCase().replace(/\s+/g, " ").trim() === normClaimKey) ||
             (rawLlmList[idx] && (!rawLlmList[idx]?.claim || rawLlmList.length === claims.length) ? rawLlmList[idx] : null);
-        // Score each hit's chunks against this atomic claim for deterministic attribution & stat verification
+        const llmQuote = llmHit?.evidenceQuote ? sanitizeRankerText(String(llmHit.evidenceQuote), 280) : "";
+        // Score each hit's verbatim span + chunk context against this atomic claim
         const rankedSources = cleanHits
             .map((h, hIdx) => {
             const body = getSourceBody(h);
             const lowBody = body.toLowerCase();
+            const spanRes = resolveExactClaimSpanForHit(h, cleanClaim, llmQuote);
             const blocks = chunkWebMarkdownBlocks(body, { title: h.title, url: h.url, maxBlocks: 10, targetChunkChars: 480 });
             const bestChunk = blocks.length > 0
                 ? blocks
@@ -3757,20 +4516,35 @@ export function auditClaimsAgainstEvidence({ claims = [], hits = [], passageMap 
             const claimQuantMetrics = claimNumbers.filter(n => !/^20\d{2}$/.test(n));
             const bodyQuantMetrics = bodyNumbers.filter(n => !/^20\d{2}$/.test(n));
             const quantMatched = claimQuantMetrics.filter(n => bodyQuantMetrics.includes(n)).length;
-            const numConflict = ratio >= 0.4 &&
-                ((claimQuantMetrics.length > 0 && quantMatched === 0 && bodyQuantMetrics.length > 0) ||
-                    (claimQuantMetrics.length === 0 && claimNumbers.length > 0 && numMatched === 0 && bodyNumbers.length > 0));
+            const numConflict = spanRes.entailment.scalarConflict ||
+                (ratio >= 0.4 &&
+                    ((claimQuantMetrics.length > 0 && quantMatched === 0 && bodyQuantMetrics.length > 0) ||
+                        (claimQuantMetrics.length === 0 && claimNumbers.length > 0 && numMatched === 0 && bodyNumbers.length > 0)));
+            const entailRank = spanRes.entailment.status === "entailed"
+                ? 3
+                : spanRes.entailment.status === "contradicted"
+                    ? 2
+                    : spanRes.entailment.status === "partial_topic_match"
+                        ? 1
+                        : 0;
             return {
                 hIdx,
                 hit: h,
-                matchedCount: matchedToks.length,
+                matchedCount: spanRes.entailment.spanMatchedCount,
+                bodyMatchedCount: matchedToks.length,
                 ratio,
                 numConflict,
                 numMatched: claimQuantMetrics.length > 0 ? quantMatched : numMatched,
                 bestText: bestChunk?.text || h.quoteSpan || h.snippet || "",
+                spanRes,
+                entailRank,
             };
         })
-            .sort((a, b) => b.ratio - a.ratio || b.numMatched - a.numMatched || a.hIdx - b.hIdx);
+            .sort((a, b) => b.entailRank - a.entailRank ||
+            b.spanRes.entailment.score - a.spanRes.entailment.score ||
+            b.ratio - a.ratio ||
+            b.numMatched - a.numMatched ||
+            a.hIdx - b.hIdx);
         const matchingConflict = conflictList.find(c => {
             const labelToks = String(c?.topicLabel || "")
                 .toLowerCase()
@@ -3783,17 +4557,18 @@ export function auditClaimsAgainstEvidence({ claims = [], hits = [], passageMap 
             const rawIdxList = Array.isArray(llmHit.sourceIndices)
                 ? llmHit.sourceIndices.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n >= 1 && n <= cleanHits.length)
                 : [];
-            const chosenHits = norm.verdict === "unverified"
+            let chosenHits = norm.verdict === "unverified"
                 ? []
                 : rawIdxList.length > 0
                     ? Array.from(new Set(rawIdxList)).map(i1 => cleanHits[i1 - 1]).filter(Boolean)
-                    : rankedSources.filter(r => r.ratio >= 0.35).slice(0, 2).map(r => r.hit);
-            // Guardrail: if claim explicitly cites a number contradicted by matched sources or conflicts, downgrade supported -> contradicted
+                    : rankedSources.filter(r => r.entailRank >= 1 || r.ratio >= 0.35).slice(0, 2).map(r => r.hit);
+            // Guardrail 1: Scalar / numeric contradiction overrides over-optimistic supported/partial verdicts
             let finalVerdict = norm.verdict;
             let finalClass = norm.semanticCiteClass;
             let rationale = String(llmHit.rationale || "").trim();
+            let phantomCitationBlocked = false;
             const chosenKeys = new Set(chosenHits.map(h => h.citeKey));
-            const chosenRanks = rankedSources.filter(r => chosenKeys.has(r.hit.citeKey));
+            let chosenRanks = rankedSources.filter(r => chosenKeys.has(r.hit.citeKey));
             const hasConfirmingSource = claimNumbers.length > 0 &&
                 rankedSources.some(r => r.ratio >= 0.35 && r.numMatched > 0 && !r.numConflict);
             const conflictRank = chosenRanks.find(r => r.numConflict) ||
@@ -3805,27 +4580,77 @@ export function auditClaimsAgainstEvidence({ claims = [], hits = [], passageMap 
                 finalClass = "Unsupported";
                 rationale = `Numeric figure mismatch against [${conflictRank.hit.citeKey}] (${conflictRank.hit.title}). ${rationale}`.trim();
             }
-            const llmQuote = llmHit.evidenceQuote ? sanitizeRankerText(String(llmHit.evidenceQuote), 280) : "";
+            // Guardrail 2 (Step 6): Verbatim Span-Entailment Verification against exact quoteSpan (Beyond Hallucinated References)
+            const anyPhantomQuote = chosenRanks.some(r => r.spanRes.phantomQuote);
+            const hasEntailedChosen = chosenRanks.some(r => r.spanRes.entailment.status === "entailed");
+            const hasPartialChosen = chosenRanks.some(r => r.spanRes.entailment.status === "partial_topic_match");
+            const bestChosenRank = [...chosenRanks].sort((a, b) => b.entailRank - a.entailRank || b.spanRes.entailment.score - a.spanRes.entailment.score)[0];
+            let spanEntailmentStatus = finalVerdict === "contradicted"
+                ? "contradicted"
+                : bestChosenRank?.spanRes.entailment.status || "unverified_span";
+            if (finalVerdict === "supported" && !hasEntailedChosen) {
+                phantomCitationBlocked = true;
+                if (hasPartialChosen) {
+                    finalVerdict = "partially_supported";
+                    finalClass = "Partially Supported";
+                    spanEntailmentStatus = "partial_topic_match";
+                    rationale = `Span-entailment check: cited [${chosenHits.map(h => h.citeKey).join(", ")}] quoteSpan only partially covers claim predicates/metrics.${anyPhantomQuote ? " (Unverified LLM quote rejected.)" : ""} ${rationale}`.trim();
+                }
+                else {
+                    finalVerdict = "unverified";
+                    finalClass = "Uncertain";
+                    spanEntailmentStatus = "unverified_span";
+                    rationale = `Span-entailment rejected [${chosenHits.map(h => h.citeKey).join(", ")}]: exact quoteSpan does not entail claim (URL-topic mismatch).${anyPhantomQuote ? " (Phantom quote rejected.)" : ""} ${rationale}`.trim();
+                    chosenHits = [];
+                    chosenRanks = [];
+                }
+            }
+            else if (finalVerdict === "partially_supported" &&
+                chosenRanks.length > 0 &&
+                !hasEntailedChosen &&
+                !hasPartialChosen &&
+                (anyPhantomQuote || !chosenRanks.some(r => r.bodyMatchedCount >= 1))) {
+                phantomCitationBlocked = true;
+                finalVerdict = "unverified";
+                finalClass = "Uncertain";
+                spanEntailmentStatus = "unverified_span";
+                rationale = `Span-entailment rejected [${chosenHits.map(h => h.citeKey).join(", ")}]: zero non-topic predicate entailment in exact quoteSpan. ${rationale}`.trim();
+                chosenHits = [];
+                chosenRanks = [];
+            }
+            else if (anyPhantomQuote) {
+                phantomCitationBlocked = true;
+            }
             const evidenceSpans = chosenHits.slice(0, 3).map(ch => {
                 const rs = rankedSources.find(r => r.hit.citeKey === ch.citeKey);
-                const span = (llmQuote && rs?.bestText.toLowerCase().includes(llmQuote.slice(0, 32).toLowerCase()) ? llmQuote : "") ||
-                    ch.quoteSpan ||
-                    extractBestQuoteSpan(rs?.bestText || ch.snippet || "", cleanClaim, 260);
+                const loc = rs?.spanRes.located || locateVerbatimQuoteSpan({ sourceText: ch.quoteSpan || ch.snippet || "", query: cleanClaim, maxChars: 260 });
+                const ent = rs?.spanRes.entailment || evaluateSpanEntailment({ claim: cleanClaim, quoteSpan: loc.quoteSpan, title: ch.title, url: ch.url });
                 return {
                     citeKey: ch.citeKey,
                     url: ch.url,
                     ...(ch.canonicalUrl ? { canonicalUrl: ch.canonicalUrl } : {}),
                     ...(ch.publishedDate || ch.publishedAt ? { publishedDate: ch.publishedDate || ch.publishedAt } : {}),
-                    quoteSpan: span,
+                    quoteSpan: loc.quoteSpan,
+                    quoteOffset: loc.quoteOffset,
+                    quoteLength: loc.quoteLength,
+                    quoteFingerprint: loc.quoteFingerprint,
+                    ...(loc.contentFingerprint ? { contentFingerprint: loc.contentFingerprint } : {}),
+                    entailmentStatus: finalVerdict === "contradicted" ? "contradicted" : ent.status,
+                    entailmentScore: ent.score,
                 };
             });
-            const conf = Number.isFinite(Number(llmHit.confidence))
+            const baseConf = Number.isFinite(Number(llmHit.confidence))
                 ? Math.max(0, Math.min(1, Number(llmHit.confidence)))
                 : finalVerdict === "supported"
                     ? 0.85
                     : finalVerdict === "unverified"
                         ? 0.3
                         : 0.6;
+            const conf = phantomCitationBlocked && finalVerdict === "partially_supported"
+                ? Math.min(baseConf, Math.max(0.45, bestChosenRank?.spanRes.entailment.score || 0.55))
+                : phantomCitationBlocked && finalVerdict === "unverified"
+                    ? Math.min(baseConf, 0.28)
+                    : baseConf;
             return {
                 claim: cleanClaim,
                 verdict: finalVerdict,
@@ -3834,50 +4659,78 @@ export function auditClaimsAgainstEvidence({ claims = [], hits = [], passageMap 
                 rationale: rationale.slice(0, 400) || "Verified against retrieved web sources.",
                 citeKeys: chosenHits.slice(0, 3).map(h => h.citeKey),
                 ...(evidenceSpans.length ? { evidenceSpans } : {}),
+                ...(chosenHits.length || phantomCitationBlocked ? { spanEntailmentStatus } : {}),
+                ...(phantomCitationBlocked ? { phantomCitationBlocked: true } : {}),
             };
         }
-        // Deterministic SemanticCite + CiteCheck fallback against full-text chunks
+        // Deterministic SemanticCite + Verbatim Span-Entailment fallback against exact quoteSpans
         const top = rankedSources[0];
-        const hasNumericConflict = Boolean(top && top.numConflict) || Boolean(matchingConflict && (top?.ratio || 0) >= 0.45);
+        const hasNumericConflict = Boolean(top && (top.numConflict || top.spanRes.entailment.status === "contradicted")) ||
+            Boolean(matchingConflict && (top?.ratio || 0) >= 0.45);
+        const topEntStatus = top?.spanRes.entailment.status || "unverified_span";
         let verdict = "unverified";
-        if (!cleanHits.length || !top || top.ratio < 0.3) {
+        let spanEntailmentStatus = topEntStatus;
+        if (!cleanHits.length || !top) {
             verdict = "unverified";
+            spanEntailmentStatus = "unverified_span";
         }
         else if (hasNumericConflict) {
             verdict = "contradicted";
+            spanEntailmentStatus = "contradicted";
         }
-        else if (top.ratio >= 0.62 && (claimNumbers.length === 0 || top.numMatched > 0)) {
+        else if (topEntStatus === "entailed" && (claimNumbers.length === 0 || top.spanRes.entailment.scalarMatchedCount > 0)) {
             verdict = "supported";
+            spanEntailmentStatus = "entailed";
+        }
+        else if (topEntStatus === "partial_topic_match" || (topEntStatus === "entailed" && top.spanRes.entailment.scalarMatchedCount === 0)) {
+            verdict = "partially_supported";
+            spanEntailmentStatus = "partial_topic_match";
         }
         else {
-            verdict = "partially_supported";
+            verdict = "unverified";
+            spanEntailmentStatus = "unverified_span";
         }
         const { semanticCiteClass } = normalizeSemanticCiteVerdict(verdict);
-        const supportingHits = verdict === "unverified"
+        const supportingRanks = verdict === "unverified"
             ? []
-            : rankedSources.filter(r => r.ratio >= 0.3).slice(0, 3).map(r => r.hit);
-        const evidenceSpans = supportingHits.map(ch => {
-            const rs = rankedSources.find(r => r.hit.citeKey === ch.citeKey);
+            : rankedSources.filter(r => r.entailRank >= 1 || r.numConflict).slice(0, 3);
+        const supportingHits = supportingRanks.map(r => r.hit);
+        const evidenceSpans = supportingRanks.map(rs => {
+            const ch = rs.hit;
+            const loc = rs.spanRes.located;
+            const ent = rs.spanRes.entailment;
             return {
                 citeKey: ch.citeKey,
                 url: ch.url,
                 ...(ch.canonicalUrl ? { canonicalUrl: ch.canonicalUrl } : {}),
                 ...(ch.publishedDate || ch.publishedAt ? { publishedDate: ch.publishedDate || ch.publishedAt } : {}),
-                quoteSpan: ch.quoteSpan || extractBestQuoteSpan(rs?.bestText || ch.snippet || "", cleanClaim, 260),
+                quoteSpan: loc.quoteSpan,
+                quoteOffset: loc.quoteOffset,
+                quoteLength: loc.quoteLength,
+                quoteFingerprint: loc.quoteFingerprint,
+                ...(loc.contentFingerprint ? { contentFingerprint: loc.contentFingerprint } : {}),
+                entailmentStatus: verdict === "contradicted" ? "contradicted" : ent.status,
+                entailmentScore: ent.score,
             };
         });
+        const topEnt = top?.spanRes.entailment;
+        const topicMismatchBlocked = Boolean(verdict === "unverified" &&
+            top &&
+            (topEnt?.topicOnlyMismatch || (top.bodyMatchedCount >= 1 && topEnt?.status === "unverified_span")));
         const rationale = verdict === "contradicted"
             ? matchingConflict?.recencyNote ||
                 `Claim number (${claimNumbers.join(", ")}) conflicts with retrieved evidence in [${top?.hit.citeKey || "W1"}].`
             : verdict === "unverified"
-                ? "No retrieved evidence span sufficiently supports or refutes this claim."
-                : `Matched ${top?.matchedCount || 0}/${Math.max(1, claimToks.length)} claim terms across [${supportingHits.map(h => h.citeKey).join(", ")}].`;
+                ? topicMismatchBlocked
+                    ? `Span-entailment rejected [${top?.hit.citeKey || "W1"}]: URL/page topic overlap without verbatim quoteSpan support (${topEnt?.reason || "unverified span"}).`
+                    : "No retrieved quoteSpan sufficiently supports or refutes this claim."
+                : `Matched ${topEnt?.spanMatchedCount || 0}/${Math.max(1, claimToks.length)} claim terms in verbatim quoteSpan across [${supportingHits.map(h => h.citeKey).join(", ")}]${verdict === "partially_supported" && topEnt?.topicOnlyMismatch ? " (partial URL-topic match)" : ""}.`;
         const rawConf = verdict === "supported"
-            ? Math.max(0.7, Math.min(0.92, (top?.ratio || 0.7) * 0.95))
+            ? Math.max(0.7, Math.min(0.94, (topEnt?.score || top?.ratio || 0.7) * 0.96))
             : verdict === "contradicted"
                 ? 0.85
                 : verdict === "partially_supported"
-                    ? Math.max(0.45, Math.min(0.68, top?.ratio || 0.5))
+                    ? Math.max(0.42, Math.min(0.68, topEnt?.score || top?.ratio || 0.5))
                     : 0.25;
         return {
             claim: cleanClaim,
@@ -3887,6 +4740,8 @@ export function auditClaimsAgainstEvidence({ claims = [], hits = [], passageMap 
             rationale: rationale.slice(0, 400),
             citeKeys: supportingHits.map(h => h.citeKey),
             ...(evidenceSpans.length ? { evidenceSpans } : {}),
+            spanEntailmentStatus,
+            ...(topicMismatchBlocked ? { phantomCitationBlocked: true } : {}),
         };
     });
     const summaryStats = {
@@ -3932,10 +4787,24 @@ export function formatRealtimeSearchMcpResult({ query, mode, scope = "web", scop
         const orig = srcByUrl.get(ch.url);
         if (orig) {
             if (orig.quoteSpan) {
-                const qg = sanitizeWebEvidenceField(orig.quoteSpan, { maxChars: 360, fieldName: "hit_quote" });
+                const qg = sanitizeWebEvidenceField(orig.quoteSpan, {
+                    maxChars: 360,
+                    fieldName: "hit_quote",
+                    preserveNewlines: true,
+                });
                 trackGuard(qg);
                 ch.quoteSpan = qg.cleanText;
             }
+            if (Number.isFinite(Number(orig.quoteOffset)) && Number(orig.quoteOffset) >= 0) {
+                ch.quoteOffset = Math.round(Number(orig.quoteOffset));
+            }
+            if (Number.isFinite(Number(orig.quoteLength)) && Number(orig.quoteLength) >= 0) {
+                ch.quoteLength = Math.round(Number(orig.quoteLength));
+            }
+            if (orig.quoteFingerprint)
+                ch.quoteFingerprint = String(orig.quoteFingerprint);
+            if (orig.contentFingerprint)
+                ch.contentFingerprint = String(orig.contentFingerprint);
             if (orig.subQueryMatches)
                 ch.subQueryMatches = orig.subQueryMatches;
             if (orig.recencyScore !== undefined)
@@ -3957,9 +4826,6 @@ export function formatRealtimeSearchMcpResult({ query, mode, scope = "web", scop
             if (typeof orig.debiasedConsensus === "boolean")
                 ch.debiasedConsensus = orig.debiasedConsensus;
         }
-        if (!ch.quoteSpan && ch.snippet) {
-            ch.quoteSpan = extractBestQuoteSpan(ch.snippet, query, 280);
-        }
         const tg = sanitizeWebEvidenceField(orig?.title || ch.title, { maxChars: 180, fieldName: "hit_title" });
         trackGuard(tg);
         if (tg.cleanText)
@@ -3967,6 +4833,24 @@ export function formatRealtimeSearchMcpResult({ query, mode, scope = "web", scop
         const sg = sanitizeWebEvidenceField(orig?.snippet || ch.snippet, { maxChars: 320, fieldName: "hit_snippet" });
         trackGuard(sg);
         ch.snippet = sg.cleanText;
+        if (!ch.quoteSpan ||
+            !Number.isFinite(Number(ch.quoteOffset)) ||
+            Number(ch.quoteOffset) < 0 ||
+            !ch.quoteFingerprint ||
+            !ch.contentFingerprint) {
+            const refText = ch.snippet || ch.quoteSpan || ch.title || "";
+            const loc = locateVerbatimQuoteSpan({
+                sourceText: refText,
+                query,
+                preferredSpan: ch.quoteSpan || "",
+                maxChars: 280,
+            });
+            ch.quoteSpan = ch.quoteSpan || loc.quoteSpan;
+            ch.quoteOffset = Number.isFinite(Number(ch.quoteOffset)) && Number(ch.quoteOffset) >= 0 ? Math.round(Number(ch.quoteOffset)) : loc.quoteOffset;
+            ch.quoteLength = Number.isFinite(Number(ch.quoteLength)) && Number(ch.quoteLength) >= 0 ? Math.round(Number(ch.quoteLength)) : ch.quoteSpan.length;
+            ch.quoteFingerprint = ch.quoteFingerprint || computeContentFingerprint(ch.quoteSpan);
+            ch.contentFingerprint = ch.contentFingerprint || computeContentFingerprint(refText);
+        }
         if (ch.publishedAt && !ch.publishedDate) {
             ch.publishedDate = ch.publishedAt;
         }
@@ -4219,7 +5103,17 @@ export function formatPassageMcpResult({ url, finalUrl = "", title = "", focusQu
             ? ` (Learned ${cleanLearned.length} Shadow route${cleanLearned.length === 1 ? "" : "s"})`
             : "";
     const pruneTag = tokenReductionPct > 0 ? ` (${tokenReductionPct}% pruned)` : "";
-    const quoteSpan = safePassageText ? extractBestQuoteSpan(safePassageText, focusQuery || displayTitle, 320) : "";
+    const locatedQuote = safePassageText
+        ? locateVerbatimQuoteSpan({ sourceText: safePassageText, query: focusQuery || displayTitle, maxChars: 320 })
+        : {
+            quoteSpan: "",
+            quoteOffset: 0,
+            quoteLength: 0,
+            quoteFingerprint: computeContentFingerprint(""),
+            contentFingerprint: computeContentFingerprint(safePassageText),
+        };
+    const quoteSpan = locatedQuote.quoteSpan;
+    const contentFingerprint = locatedQuote.contentFingerprint || computeContentFingerprint(safePassageText);
     const guardFlagged = Boolean(titleGuard.flagged || passageGuard.flagged || rawInjectionScan?.flagged);
     const guardRisk = titleGuard.risk === "high" || passageGuard.risk === "high" || rawInjectionScan?.risk === "high"
         ? "high"
@@ -4241,7 +5135,28 @@ export function formatPassageMcpResult({ url, finalUrl = "", title = "", focusQu
             { kind: "extraction_mode", value: mode },
             ...(publishedDate ? [{ kind: "published_date", value: publishedDate }] : []),
         ],
-        hits: [{ id: "web-1", index: 1, citeKey: "W1", title: displayTitle, url: resolvedUrl, canonicalUrl, domain: extractDomainFromUrl(resolvedUrl), snippet: quoteSpan || safePassageText.slice(0, 240), provider: "direct_fetch" }],
+        hits: [
+            {
+                id: "web-1",
+                index: 1,
+                citeKey: "W1",
+                title: displayTitle,
+                url: resolvedUrl,
+                canonicalUrl,
+                domain: extractDomainFromUrl(resolvedUrl),
+                snippet: quoteSpan || safePassageText.slice(0, 240),
+                ...(quoteSpan
+                    ? {
+                        quoteSpan,
+                        quoteOffset: locatedQuote.quoteOffset,
+                        quoteLength: locatedQuote.quoteLength,
+                        quoteFingerprint: locatedQuote.quoteFingerprint,
+                    }
+                    : {}),
+                contentFingerprint,
+                provider: "direct_fetch",
+            },
+        ],
         injectionGuard,
         allowLoopbackForTest,
     });
@@ -4288,8 +5203,12 @@ export function formatPassageMcpResult({ url, finalUrl = "", title = "", focusQu
             ...(cleanLearned.length ? { learnedShadowRoutes: cleanLearned, learnedShadowRoutesCount: cleanLearned.length } : {}),
             fullLength,
             excerptLength: safePassageText.length,
-            fingerprint: computeContentFingerprint(safePassageText),
-            ...(quoteSpan ? { quoteSpan } : {}),
+            fingerprint: contentFingerprint,
+            contentFingerprint,
+            quoteSpan,
+            quoteOffset: locatedQuote.quoteOffset,
+            quoteLength: locatedQuote.quoteLength,
+            quoteFingerprint: locatedQuote.quoteFingerprint,
             ...(effectivePrf?.headerLine ? { prfFeatures: effectivePrf } : {}),
             passageText: safePassageText,
             injectionGuard,
@@ -4317,11 +5236,25 @@ export function formatVerifyClaimsMcpResult({ verdicts = [], hits = [], backend 
         const safeSpans = (Array.isArray(v.evidenceSpans) ? v.evidenceSpans : [])
             .filter(sp => sp?.url && validatePublicWebUrl(sp.url, { allowLoopbackForTest }).ok)
             .map(sp => {
-            const sg = sanitizeWebEvidenceField(sp.quoteSpan || "", { maxChars: 300, fieldName: "span_quote" });
+            const sg = sanitizeWebEvidenceField(sp.quoteSpan || "", {
+                maxChars: 300,
+                fieldName: "span_quote",
+                preserveNewlines: true,
+            });
             trackGuard(sg);
+            const quoteSpanClean = sg.cleanText;
             return {
                 ...sp,
-                quoteSpan: sg.cleanText,
+                quoteSpan: quoteSpanClean,
+                ...(Number.isFinite(Number(sp.quoteOffset)) && Number(sp.quoteOffset) >= 0
+                    ? { quoteOffset: Math.round(Number(sp.quoteOffset)) }
+                    : {}),
+                ...(Number.isFinite(Number(sp.quoteLength)) && Number(sp.quoteLength) >= 0
+                    ? { quoteLength: Math.round(Number(sp.quoteLength)) }
+                    : { quoteLength: quoteSpanClean.length }),
+                ...(sp.quoteFingerprint
+                    ? { quoteFingerprint: String(sp.quoteFingerprint) }
+                    : { quoteFingerprint: computeContentFingerprint(quoteSpanClean) }),
             };
         });
         return {
@@ -4332,6 +5265,8 @@ export function formatVerifyClaimsMcpResult({ verdicts = [], hits = [], backend 
             rationale: rg.cleanText || "Verified against retrieved sources.",
             citeKeys: Array.isArray(v.citeKeys) ? v.citeKeys : [],
             ...(safeSpans.length ? { evidenceSpans: safeSpans } : {}),
+            ...(v.spanEntailmentStatus ? { spanEntailmentStatus: v.spanEntailmentStatus } : {}),
+            ...(v.phantomCitationBlocked ? { phantomCitationBlocked: true } : {}),
         };
     });
     const computedStats = summaryStats || {
@@ -4381,7 +5316,10 @@ export function formatVerifyClaimsMcpResult({ verdicts = [], hits = [], backend 
         lines.push(`${i + 1}. **${v.verdict.toUpperCase()}** (${v.semanticCiteClass}, ${Math.round(v.confidence * 100)}%)${refs}: ${v.claim}\n   ${v.rationale}`);
         if (Array.isArray(v.evidenceSpans) && v.evidenceSpans.length) {
             for (const sp of v.evidenceSpans.slice(0, 2)) {
-                lines.push(`   Quote [${sp.citeKey}]: ${sp.quoteSpan}`);
+                const proofTag = Number.isFinite(Number(sp.quoteOffset)) && sp.quoteFingerprint
+                    ? ` (@${sp.quoteOffset}, ${sp.quoteFingerprint})`
+                    : "";
+                lines.push(`   Quote [${sp.citeKey}]: ${sp.quoteSpan}${proofTag}`);
             }
         }
     }

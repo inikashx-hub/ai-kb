@@ -303,38 +303,49 @@ export interface WebSearchScopeResolution {
   reason: string;
 }
 
+export const WEB_SEARCH_TOOLS_LIST_TTL_MS = 15 * 60 * 1000;
+export const WEB_SEARCH_RESOURCES_LIST_TTL_MS = 5 * 60 * 1000;
+
 export const REALTIME_WEB_SEARCH_TOOLS = [
   {
     name: "web_search_realtime",
     description:
-      "Search live web sources and the local KB with [W#]/[S#] citations across web, hybrid, or local scope. Example: {\"query\":\"arXiv MCP 2026\",\"scope\":\"hybrid\",\"recencyDays\":7}. Read-only; query is required, optional mode defaults to balanced and scope defaults to hybrid when local KB topics match.",
+      "Search live web sources and local KB with [W#]/[S#] citations. Read-only; required query (2-600 chars), optional scope (default hybrid if KB matches) and mode (default balanced). Example: {\"query\":\"arXiv MCP 2026\",\"scope\":\"hybrid\",\"recencyDays\":7}.",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
       properties: {
         query: {
           type: "string",
-          description: "Focused natural-language search query for live web retrieval.",
+          minLength: 2,
+          maxLength: 600,
+          description: "Required search query (2 to 600 chars) for live web and local KB retrieval.",
         },
         scope: {
           type: "string",
           enum: ["web", "hybrid", "local"],
+          default: "hybrid",
           description:
-            "Search scope: hybrid (fuse local KB + live web; default when local KB topics match), web (live external only), or local (KB only).",
+            "Optional retrieval scope: hybrid (fuse local KB + live web, default when KB matches), web (external only), or local (KB only).",
         },
         recencyDays: {
           type: "integer",
+          minimum: 1,
+          maximum: 3650,
           description: "Optional freshness window in days (1 to 3650) prioritizing recent pages.",
         },
         mode: {
           type: "string",
           enum: ["fast", "balanced", "deep"],
-          description: "Retrieval budget mode: fast (SERP/quick), balanced (default), or deep (multi-angle).",
+          default: "balanced",
+          description: "Optional retrieval budget mode: fast (quick), balanced (default), or deep (multi-angle).",
         },
         domains: {
           type: "array",
-          items: { type: "string" },
-          description: "Optional allowlist of domain hostnames (up to 12, e.g., arxiv.org, docs.python.org).",
+          minItems: 1,
+          maxItems: 12,
+          items: { type: "string", minLength: 3, maxLength: 120 },
+          description: "Optional allowlist of domain hostnames (1 to 12 items, e.g., arxiv.org, docs.python.org).",
         },
       },
       required: ["query"],
@@ -343,22 +354,29 @@ export const REALTIME_WEB_SEARCH_TOOLS = [
   {
     name: "web_read_passage",
     description:
-      "Fetch a public webpage or shadow API endpoint and read focus-isolated passage blocks with [W#] citations. Example: {\"url\":\"https://arxiv.org/abs/2501.00001\",\"focusQuery\":\"benchmark\"}. Read-only; url is required, maxChars defaults to 4800.",
+      "Fetch a public webpage or shadow API and isolate focused passages with [W#] citations. Read-only; required url (public http/https), optional focusQuery and maxChars (400-24000, default 4800). Example: {\"url\":\"https://arxiv.org/abs/2501.00001\",\"focusQuery\":\"benchmark\"}.",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
       properties: {
         url: {
           type: "string",
-          description: "Public http(s) URL to fetch and extract readable passages from.",
+          minLength: 10,
+          maxLength: 2048,
+          description: "Required public http(s) URL (10 to 2048 chars) to fetch and extract readable passages from.",
         },
         focusQuery: {
           type: "string",
-          description: "Optional focus keywords or question to isolate matching anchor blocks on long pages.",
+          minLength: 1,
+          maxLength: 400,
+          description: "Optional focus keywords or question (1 to 400 chars) to rank and isolate matching spans.",
         },
         maxChars: {
           type: "integer",
-          description: "Maximum extracted Markdown character budget (400 to 24000, default 4800).",
+          minimum: 400,
+          maximum: 24000,
+          default: 4800,
+          description: "Optional extracted Markdown character budget (400 to 24000, default 4800).",
         },
       },
       required: ["url"],
@@ -367,20 +385,24 @@ export const REALTIME_WEB_SEARCH_TOOLS = [
   {
     name: "web_verify_claims",
     description:
-      "Check atomic factual claims against live web search results and optional reference URLs to get support verdicts. Example: {\"claims\":[\"Release ships Dec 2026\"]}. Read-only; claims is required and caps at 5 items per call.",
+      "Check atomic factual claims against live web evidence and reference URLs. Read-only; required claims (1-5 strings) and optional referenceUrls (1-3 public URLs). Example: {\"claims\":[\"Release ships Dec 2026\"]}.",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
       properties: {
         claims: {
           type: "array",
-          items: { type: "string" },
-          description: "List of 1 to 5 atomic factual statements to cross-check against live web evidence.",
+          minItems: 1,
+          maxItems: 5,
+          items: { type: "string", minLength: 4, maxLength: 500 },
+          description: "Required list of 1 to 5 atomic factual statements (4 to 500 chars each) to cross-check.",
         },
         referenceUrls: {
           type: "array",
-          items: { type: "string" },
-          description: "Optional array of up to 3 public URLs to inspect first as primary evidence sources.",
+          minItems: 1,
+          maxItems: 3,
+          items: { type: "string", minLength: 10, maxLength: 2048 },
+          description: "Optional array of 1 to 3 public http(s) URLs to inspect first as primary evidence sources.",
         },
       },
       required: ["claims"],
@@ -389,18 +411,22 @@ export const REALTIME_WEB_SEARCH_TOOLS = [
   {
     name: "web_watch_delta",
     description:
-      "Query a tracked URL or topic feed for recent changes and fresh updates since an ISO timestamp. Example: {\"target\":\"https://example.com/releases\",\"sinceIso\":\"2026-12-10T00:00:00Z\"}. Read-only; target is required, sinceIso is optional.",
+      "Check a tracked public URL or topic feed for updates since a timestamp. Read-only; required target (2-500 chars) and optional sinceIso (ISO-8601 date). Example: {\"target\":\"https://example.com/releases\",\"sinceIso\":\"2026-12-10\"}.",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
       properties: {
         target: {
           type: "string",
-          description: "Public webpage URL or topic query to check for recent updates and deltas.",
+          minLength: 2,
+          maxLength: 500,
+          description: "Required public webpage URL or topic query (2 to 500 chars) to check for recent updates.",
         },
         sinceIso: {
           type: "string",
-          description: "Optional ISO-8601 timestamp or YYYY-MM-DD baseline to scope freshness detection.",
+          minLength: 10,
+          maxLength: 48,
+          description: "Optional ISO-8601 timestamp or YYYY-MM-DD baseline (10 to 48 chars) for freshness checks.",
         },
       },
       required: ["target"],
@@ -416,6 +442,160 @@ export const REALTIME_WEB_SEARCH_RESOURCES = [
     mimeType: "application/json",
   },
 ];
+
+export function buildRealtimeWebSearchToolsListResult({
+  tools = REALTIME_WEB_SEARCH_TOOLS,
+  enabled = true,
+  ttlMs = WEB_SEARCH_TOOLS_LIST_TTL_MS,
+  manifestDigest = "",
+}: {
+  tools?: any[];
+  enabled?: boolean;
+  ttlMs?: number;
+  manifestDigest?: string;
+} = {}) {
+  const cleanTtl = Number.isFinite(Number(ttlMs)) && Number(ttlMs) > 0
+    ? Math.round(Number(ttlMs))
+    : WEB_SEARCH_TOOLS_LIST_TTL_MS;
+  return {
+    tools: enabled ? (Array.isArray(tools) ? tools : REALTIME_WEB_SEARCH_TOOLS) : [],
+    ttlMs: cleanTtl,
+    _meta: {
+      ttlMs: cleanTtl,
+      cacheScope: "connector_manifest",
+      schemaAuditVersion: "2602.14878",
+      ...(manifestDigest ? { manifestDigest: String(manifestDigest) } : {}),
+    },
+  };
+}
+
+export function buildRealtimeWebSearchResourcesListResult({
+  resources = REALTIME_WEB_SEARCH_RESOURCES,
+  ttlMs = WEB_SEARCH_RESOURCES_LIST_TTL_MS,
+  manifestDigest = "",
+}: {
+  resources?: any[];
+  ttlMs?: number;
+  manifestDigest?: string;
+} = {}) {
+  const cleanTtl = Number.isFinite(Number(ttlMs)) && Number(ttlMs) > 0
+    ? Math.round(Number(ttlMs))
+    : WEB_SEARCH_RESOURCES_LIST_TTL_MS;
+  return {
+    resources: Array.isArray(resources) ? resources : REALTIME_WEB_SEARCH_RESOURCES,
+    ttlMs: cleanTtl,
+    _meta: {
+      ttlMs: cleanTtl,
+      cacheScope: "connector_resources",
+      ...(manifestDigest ? { manifestDigest: String(manifestDigest) } : {}),
+    },
+  };
+}
+
+function hasExplicitSchemaBound(spec: any = {}): boolean {
+  if (!spec || typeof spec !== "object") return false;
+  if (Array.isArray(spec.enum) && spec.enum.length > 0) return true;
+  if (spec.type === "string") {
+    return Number.isFinite(Number(spec.minLength)) && Number.isFinite(Number(spec.maxLength));
+  }
+  if (spec.type === "integer" || spec.type === "number") {
+    return Number.isFinite(Number(spec.minimum)) && Number.isFinite(Number(spec.maximum));
+  }
+  if (spec.type === "array") {
+    const hasArrayBounds = Number.isFinite(Number(spec.minItems)) && Number.isFinite(Number(spec.maxItems));
+    const hasItemBounds = spec.items ? hasExplicitSchemaBound(spec.items) : false;
+    return hasArrayBounds && hasItemBounds;
+  }
+  return false;
+}
+
+export function auditToolSchemaQuality2602(tool: any = {}, allTools: any[] = []) {
+  const toolName = String(tool?.name || "");
+  const descStr = String(tool?.description || "").trim();
+  const schema = tool?.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} };
+  const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
+  const paramEntries = Object.entries(props);
+  const issues: string[] = [];
+
+  if (descStr.length < 24 || descStr.length > 280) {
+    issues.push(`description_length_out_of_bounds:${descStr.length}`);
+  }
+  if (!/\b(?:search|fetch|check|read|get|list|query|verify|watch)\b/i.test(descStr)) {
+    issues.push("missing_purpose_verb");
+  }
+  if (!/\b(?:read-only|required|optional|default)\b/i.test(descStr)) {
+    issues.push("missing_explicit_constraints");
+  }
+
+  let hasValidJsonExample = false;
+  const exMatch = descStr.match(/Example:\s*(\{[\s\S]*\})\.?$/);
+  if (exMatch) {
+    try {
+      const parsed = JSON.parse(exMatch[1]);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        hasValidJsonExample = true;
+      }
+    } catch {
+      hasValidJsonExample = false;
+    }
+  }
+  if (!hasValidJsonExample) {
+    issues.push("missing_or_invalid_json_example");
+  }
+
+  let boundedParamCount = 0;
+  let documentedParamCount = 0;
+  for (const [k, rawSpec] of paramEntries) {
+    const spec = rawSpec && typeof rawSpec === "object" ? (rawSpec as any) : {};
+    if (typeof spec.description === "string" && spec.description.trim().length >= 12) {
+      documentedParamCount += 1;
+    } else {
+      issues.push(`undocumented_param:${k}`);
+    }
+    if (hasExplicitSchemaBound(spec)) {
+      boundedParamCount += 1;
+    } else {
+      issues.push(`unbounded_param:${k}`);
+    }
+  }
+
+  const myKeys = new Set(Object.keys(props));
+  if (myKeys.size > 0 && Array.isArray(allTools)) {
+    for (const sib of allTools) {
+      if (!sib || sib.name === toolName) continue;
+      const sibKeys = Object.keys(sib?.inputSchema?.properties || {});
+      if (!sibKeys.length) continue;
+      const overlap = sibKeys.filter(k => myKeys.has(k)).length;
+      if (overlap >= Math.min(myKeys.size, sibKeys.length) && overlap >= 2) {
+        issues.push(`sibling_schema_overlap:${sib.name}`);
+        break;
+      }
+    }
+  }
+
+  const paramCount = paramEntries.length;
+  const boundRatio = paramCount === 0 ? 1 : (boundedParamCount + documentedParamCount) / (2 * paramCount);
+  const descChecks = [
+    descStr.length >= 24 && descStr.length <= 280,
+    !/missing_purpose_verb/.test(issues.join(",")),
+    !/missing_explicit_constraints/.test(issues.join(",")),
+    hasValidJsonExample,
+  ];
+  const descRatio = descChecks.filter(Boolean).length / descChecks.length;
+  const scorePct = Math.round((0.45 * descRatio + 0.55 * boundRatio) * 100);
+
+  return {
+    toolName,
+    passed: issues.length === 0,
+    scorePct,
+    issues,
+    descriptionLength: descStr.length,
+    paramCount,
+    documentedParamCount,
+    boundedParamCount,
+    hasValidJsonExample,
+  };
+}
 
 export function extractDomainFromUrl(rawUrl = ""): string {
   try {
@@ -3707,6 +3887,13 @@ const OFFICIAL_REFERENCE_DOMAINS = new Set([
   "npmjs.com",
   "nodejs.org",
   "python.org",
+  "postgresql.org",
+  "typescriptlang.org",
+  "kubernetes.io",
+  "sqlite.org",
+  "react.dev",
+  "go.dev",
+  "rust-lang.org",
   "developer.mozilla.org",
   "cloud.google.com",
   "ai.google.dev",
@@ -3715,6 +3902,15 @@ const OFFICIAL_REFERENCE_DOMAINS = new Set([
   "openalex.org",
   "doi.org",
 ]);
+
+function hostMatchesDomainSet(host: string, set: Set<string>): boolean {
+  if (!host) return false;
+  if (set.has(host)) return true;
+  for (const d of set) {
+    if (host.endsWith(`.${d}`)) return true;
+  }
+  return false;
+}
 
 /**
  * AuthGR-inspired (ACL 2026 Industry) heuristic source-authority & anti-SEO-spam scorer.
@@ -3772,8 +3968,8 @@ export function computeWebSourceAuthoritySignal({
     };
   }
 
-  const isGovOrEdu = /\.(?:gov|edu|ac\.[a-z]{2}|gov\.[a-z]{2})$/i.test(host);
-  if (PRIMARY_AUTHORITY_DOMAINS.has(host) || isGovOrEdu) {
+  const isGovOrEdu = /\.(?:gov|edu|ac\.[a-z]{2}|gov\.[a-z]{2}|europa\.eu)$/i.test(host);
+  if (hostMatchesDomainSet(host, PRIMARY_AUTHORITY_DOMAINS) || isGovOrEdu) {
     reasons.push("primary_authority_domain");
     return {
       authorityScore: 0.92,
@@ -3785,7 +3981,7 @@ export function computeWebSourceAuthoritySignal({
   }
 
   const isDocsSubdomain = /^(?:docs|developer|developers|spec|specs|api)\./i.test(host);
-  if (OFFICIAL_REFERENCE_DOMAINS.has(host) || isDocsSubdomain) {
+  if (hostMatchesDomainSet(host, OFFICIAL_REFERENCE_DOMAINS) || isDocsSubdomain) {
     reasons.push("official_reference_domain");
     return {
       authorityScore: 0.78,

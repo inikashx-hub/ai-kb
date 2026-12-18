@@ -151,6 +151,14 @@ export function mergeToolSources(existingSources = [], newSources = []) {
             ...(raw.publishedAt ? { publishedAt: String(raw.publishedAt) } : {}),
             ...(raw.publishedDate ? { publishedDate: String(raw.publishedDate) } : {}),
             ...(raw.quoteSpan ? { quoteSpan: String(raw.quoteSpan).slice(0, 360) } : {}),
+            ...(typeof raw.quoteOffset === 'number' && Number.isFinite(raw.quoteOffset)
+                ? { quoteOffset: Math.max(0, Math.round(raw.quoteOffset)) }
+                : {}),
+            ...(typeof raw.quoteLength === 'number' && Number.isFinite(raw.quoteLength)
+                ? { quoteLength: Math.max(0, Math.round(raw.quoteLength)) }
+                : {}),
+            ...(raw.quoteFingerprint ? { quoteFingerprint: String(raw.quoteFingerprint) } : {}),
+            ...(raw.contentFingerprint ? { contentFingerprint: String(raw.contentFingerprint) } : {}),
             ...(raw.provider ? { provider: String(raw.provider) } : {}),
             ...(raw.cduId ? { cduId: String(raw.cduId) } : {}),
             ...(raw.isCoherentUnit

@@ -10166,6 +10166,252 @@ input:checked + .slider:before {
   }
 }
 
+/* Dedicated MCP Control Plane (#view-mcp) */
+.mcp-view-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mcp-header-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.mcp-page-title {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.mcp-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcp-header-actions button,
+.mcp-subtab-bar .seg-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mcp-nav-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.mcp-subtab-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.mcp-subtab-bar .seg-btn {
+  min-height: 32px;
+  padding: 4px 11px;
+  font-size: 0.77rem;
+}
+
+.mcp-scope-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mcp-scope-bar label {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mcp-scope-bar select {
+  margin-bottom: 0;
+  min-height: 32px;
+  min-width: 190px;
+  max-width: 280px;
+  font-size: 0.78rem;
+}
+
+.mcp-subpane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mcp-panel-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.mcp-panel-block .tutor-mcp-head {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.mcp-panel-block .tutor-mcp-head > div:first-child {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.mcp-panel-block .tutor-mcp-head > .btns,
+.mcp-panel-block .tutor-mcp-head > button {
+  width: auto;
+  margin-top: 0;
+  flex-shrink: 0;
+}
+
+.mcp-panel-block .tutor-mcp-head button {
+  white-space: nowrap;
+}
+
+.mcp-server-json-fields textarea {
+  width: 100%;
+  margin-bottom: 0;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+
+.mcp-playground-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.mcp-play-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 8px;
+}
+
+.mcp-play-controls select,
+.mcp-play-controls input,
+.mcp-res-controls select,
+.mcp-res-controls input,
+.mcp-ws-controls select,
+.mcp-ws-controls input {
+  margin-bottom: 0;
+  min-height: 34px;
+  font-size: 0.78rem;
+  min-width: 0;
+}
+
+.mcp-play-tool-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.mcp-play-tool-meta .checkbox-label {
+  min-height: 30px;
+  padding: 2px 9px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.mcp-json-textarea {
+  width: 100%;
+  margin-bottom: 0;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.mcp-output-pre {
+  min-height: 110px;
+  max-height: 280px;
+}
+
+.mcp-res-controls,
+.mcp-ws-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.25fr);
+  gap: 8px;
+}
+
+.mcp-websearch-divider {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mcp-lineage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mcp-lineage-actions input {
+  margin-bottom: 0;
+  min-height: 32px;
+  width: 170px;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+
+.mcp-lineage-actions button {
+  white-space: nowrap;
+}
+
+.mcp-lineage-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 980px) {
+  .mcp-playground-grid,
+  .mcp-lineage-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .mcp-play-controls,
+  .mcp-res-controls,
+  .mcp-ws-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .mcp-scope-bar {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .mcp-scope-bar select {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+}
+
 
 
 

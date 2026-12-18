@@ -247,6 +247,14 @@ export declare function normalizeMcpConnectorPublic(raw?: any, allConnectors?: a
         pinnedTools: any;
     };
     protocolProfile: any;
+    discoveryCache?: {
+        toolsTtlMs: number;
+        resourcesTtlMs: number;
+        cachedAtMs: number;
+        toolsExpiresAtMs: number;
+        resourcesExpiresAtMs: number;
+        cacheHits: number;
+    };
     telemetry: any;
     designAudit: any;
     securityAudit: {

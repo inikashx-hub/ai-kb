@@ -4,14 +4,19 @@ import {
   BUILTIN_WEB_SEARCH_CONNECTOR_ID,
   REALTIME_WEB_SEARCH_RESOURCES,
   REALTIME_WEB_SEARCH_TOOLS,
+  WEB_SEARCH_RESOURCES_LIST_TTL_MS,
   WEB_SEARCH_STATUS_RESOURCE_URI,
+  WEB_SEARCH_TOOLS_LIST_TTL_MS,
   analyzeRound1QueryCoverage,
   applyWebAmbiguityFilterResults,
   assessWebSearchSaturation,
   assignWebCiteKeys,
   auditClaimsAgainstEvidence,
+  auditToolSchemaQuality2602,
   buildGroundedSearchPrompt,
   buildLiragEvidenceTuple,
+  buildRealtimeWebSearchResourcesListResult,
+  buildRealtimeWebSearchToolsListResult,
   buildWebClaimVerificationPrompt,
   buildWebFilterCandidatePool,
   canonicalizeWebSearchUrl,
@@ -1892,6 +1897,48 @@ test('web-search-mcp Step 6: Verbatim quoteSpan offsets, fingerprints, and span-
   assert.equal(audited.verdicts[2].verdict, 'partially_supported');
   assert.equal(audited.verdicts[2].phantomCitationBlocked, true);
 });
+
+test('web-search-mcp Step 7: arXiv:2602.14878 schema quality audit and MCP ttlMs cache hints', () => {
+  for (const tool of REALTIME_WEB_SEARCH_TOOLS) {
+    const q = auditToolSchemaQuality2602(tool, REALTIME_WEB_SEARCH_TOOLS);
+    assert.equal(q.passed, true, `Schema audit 2602.14878 failed for ${tool.name}: ${JSON.stringify(q.issues)}`);
+    assert.equal(q.scorePct, 100);
+    assert.ok(q.descriptionLength <= 280, `${tool.name} description (${q.descriptionLength}) must stay <= 280 chars`);
+    assert.equal(q.hasValidJsonExample, true);
+    assert.equal(q.boundedParamCount, q.paramCount);
+    assert.equal(q.documentedParamCount, q.paramCount);
+  }
+
+  // Detect degraded schemas missing bounds or examples
+  const weakAudit = auditToolSchemaQuality2602({
+    name: 'bad_tool',
+    description: 'Do something with inputs.',
+    inputSchema: { type: 'object', properties: { q: { type: 'string' } } },
+  });
+  assert.equal(weakAudit.passed, false);
+  assert.ok(weakAudit.issues.includes('unbounded_param:q'));
+  assert.ok(weakAudit.issues.includes('missing_or_invalid_json_example'));
+
+  // Protocol discovery caching hints on tools/list and resources/list
+  const toolsList = buildRealtimeWebSearchToolsListResult({ manifestDigest: 'sha256:abc' });
+  assert.equal(toolsList.tools.length, 4);
+  assert.equal(toolsList.ttlMs, WEB_SEARCH_TOOLS_LIST_TTL_MS);
+  assert.equal(toolsList._meta.ttlMs, WEB_SEARCH_TOOLS_LIST_TTL_MS);
+  assert.equal(toolsList._meta.cacheScope, 'connector_manifest');
+  assert.equal(toolsList._meta.schemaAuditVersion, '2602.14878');
+  assert.equal(toolsList._meta.manifestDigest, 'sha256:abc');
+
+  const disabledTools = buildRealtimeWebSearchToolsListResult({ enabled: false });
+  assert.equal(disabledTools.tools.length, 0);
+  assert.equal(disabledTools.ttlMs, WEB_SEARCH_TOOLS_LIST_TTL_MS);
+
+  const resList = buildRealtimeWebSearchResourcesListResult({ manifestDigest: 'sha256:abc' });
+  assert.equal(resList.resources.length, 1);
+  assert.equal(resList.ttlMs, WEB_SEARCH_RESOURCES_LIST_TTL_MS);
+  assert.equal(resList._meta.ttlMs, WEB_SEARCH_RESOURCES_LIST_TTL_MS);
+  assert.equal(resList._meta.cacheScope, 'connector_resources');
+});
+
 
 
 

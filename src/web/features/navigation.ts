@@ -11,6 +11,7 @@ import { renderQuizPane, switchStudioSubMode } from "./studio-quiz.js";
 import { renderCalcPane } from "./studio-calc.js";
 import { refreshTasksData } from "./tasks.js";
 import { renderTutorAll } from "./tutor-chat.js";
+import { enterMcpTab } from "./tutor-mcp.js";
 
 export interface BackNavFunction {
   (): void;
@@ -88,6 +89,7 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
     studio: "view-studio",
     make: "view-make",
     tasks: "view-tasks",
+    mcp: "view-mcp",
     search: "view-search",
     semantic: "view-semantic",
     journey: "view-journey",
@@ -131,6 +133,8 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
     initAndRenderMake();
   } else if (m === "tasks") {
     void refreshTasksData();
+  } else if (m === "mcp") {
+    enterMcpTab(typeof sub === "string" ? sub : "");
   } else if (m === "search") {
     renderDocSearch();
   } else if (m === "semantic") {
@@ -241,5 +245,20 @@ export function initNavigationBindings(): void {
   domEl("inspectorCloseBtn")?.addEventListener("click", () => {
     appState.advancedInspectorOpen = false;
     domEl("advancedInspectorDrawer")?.classList.add("hidden");
+  });
+  domEl("tutorOpenMcpTabBtn")?.addEventListener("click", () => {
+    appState.tutorRoutingOpen = false;
+    domEl("tutorRoutingPopover")?.classList.add("hidden");
+    switchMode("mcp");
+  });
+  domEl("inspectorOpenMcpTabBtn")?.addEventListener("click", () => {
+    appState.advancedInspectorOpen = false;
+    domEl("advancedInspectorDrawer")?.classList.add("hidden");
+    switchMode("mcp");
+  });
+  domEl("inspectorOpenMcpSecurityBtn")?.addEventListener("click", () => {
+    appState.advancedInspectorOpen = false;
+    domEl("advancedInspectorDrawer")?.classList.add("hidden");
+    switchMode("mcp", "security");
   });
 }

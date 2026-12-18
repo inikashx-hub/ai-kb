@@ -9,12 +9,26 @@ export type WebStaticityTier = "volatile" | "semi_static" | "static_immutable";
 export type WebAuthorityTier = "primary_authority" | "official_reference" | "standard" | "low_trust_seo";
 export type WebClaimVerdictStatus = "supported" | "partially_supported" | "contradicted" | "unverified";
 export type SemanticCiteClass = "Supported" | "Partially Supported" | "Unsupported" | "Uncertain";
+export type WebSpanEntailmentStatus = "entailed" | "partial_topic_match" | "unverified_span" | "contradicted";
+export interface LocatedQuoteSpan {
+    quoteSpan: string;
+    quoteOffset: number;
+    quoteLength: number;
+    quoteFingerprint: string;
+    contentFingerprint: string;
+}
 export interface WebEvidenceSpan {
     citeKey: string;
     url: string;
     canonicalUrl?: string;
     publishedDate?: string;
     quoteSpan: string;
+    quoteOffset?: number;
+    quoteLength?: number;
+    quoteFingerprint?: string;
+    contentFingerprint?: string;
+    entailmentStatus?: WebSpanEntailmentStatus;
+    entailmentScore?: number;
 }
 export interface WebClaimVerdict {
     claim: string;
@@ -24,6 +38,8 @@ export interface WebClaimVerdict {
     rationale: string;
     citeKeys: string[];
     evidenceSpans?: WebEvidenceSpan[];
+    spanEntailmentStatus?: WebSpanEntailmentStatus;
+    phantomCitationBlocked?: boolean;
 }
 export interface WebVerifySummaryStats {
     totalClaims: number;
@@ -72,6 +88,10 @@ export interface SearchHit {
     provider: WebSearchProvider;
     score?: number;
     quoteSpan?: string;
+    quoteOffset?: number;
+    quoteLength?: number;
+    quoteFingerprint?: string;
+    contentFingerprint?: string;
     subQueryMatches?: number;
     recencyScore?: number;
     prefetched?: boolean;
@@ -126,6 +146,10 @@ export interface WebLiragEvidenceTuple {
     canonicalUrl?: string;
     prefetched?: boolean;
     authorityTier?: WebAuthorityTier;
+    quoteOffset?: number;
+    quoteLength?: number;
+    quoteFingerprint?: string;
+    contentFingerprint?: string;
 }
 export interface WebPromptPrfContextSummary {
     matchedCount: number;
@@ -187,6 +211,10 @@ export interface UnifiedSearchHit {
     publishedDate?: string;
     snippet: string;
     quoteSpan?: string;
+    quoteOffset?: number;
+    quoteLength?: number;
+    quoteFingerprint?: string;
+    contentFingerprint?: string;
     provider: WebSearchProvider;
     score?: number;
     authorityTier?: WebAuthorityTier;
@@ -214,6 +242,8 @@ export interface WebSearchScopeResolution {
     autoSelected: boolean;
     reason: string;
 }
+export declare const WEB_SEARCH_TOOLS_LIST_TTL_MS: number;
+export declare const WEB_SEARCH_RESOURCES_LIST_TTL_MS: number;
 export declare const REALTIME_WEB_SEARCH_TOOLS: ({
     name: string;
     description: string;
@@ -225,26 +255,36 @@ export declare const REALTIME_WEB_SEARCH_TOOLS: ({
         properties: {
             query: {
                 type: string;
+                minLength: number;
+                maxLength: number;
                 description: string;
             };
             scope: {
                 type: string;
                 enum: string[];
+                default: string;
                 description: string;
             };
             recencyDays: {
                 type: string;
+                minimum: number;
+                maximum: number;
                 description: string;
             };
             mode: {
                 type: string;
                 enum: string[];
+                default: string;
                 description: string;
             };
             domains: {
                 type: string;
+                minItems: number;
+                maxItems: number;
                 items: {
                     type: string;
+                    minLength: number;
+                    maxLength: number;
                 };
                 description: string;
             };
@@ -274,14 +314,21 @@ export declare const REALTIME_WEB_SEARCH_TOOLS: ({
             domains?: undefined;
             url: {
                 type: string;
+                minLength: number;
+                maxLength: number;
                 description: string;
             };
             focusQuery: {
                 type: string;
+                minLength: number;
+                maxLength: number;
                 description: string;
             };
             maxChars: {
                 type: string;
+                minimum: number;
+                maximum: number;
+                default: number;
                 description: string;
             };
             claims?: undefined;
@@ -310,15 +357,23 @@ export declare const REALTIME_WEB_SEARCH_TOOLS: ({
             maxChars?: undefined;
             claims: {
                 type: string;
+                minItems: number;
+                maxItems: number;
                 items: {
                     type: string;
+                    minLength: number;
+                    maxLength: number;
                 };
                 description: string;
             };
             referenceUrls: {
                 type: string;
+                minItems: number;
+                maxItems: number;
                 items: {
                     type: string;
+                    minLength: number;
+                    maxLength: number;
                 };
                 description: string;
             };
@@ -348,10 +403,14 @@ export declare const REALTIME_WEB_SEARCH_TOOLS: ({
             referenceUrls?: undefined;
             target: {
                 type: string;
+                minLength: number;
+                maxLength: number;
                 description: string;
             };
             sinceIso: {
                 type: string;
+                minLength: number;
+                maxLength: number;
                 description: string;
             };
         };
@@ -364,6 +423,45 @@ export declare const REALTIME_WEB_SEARCH_RESOURCES: {
     description: string;
     mimeType: string;
 }[];
+export declare function buildRealtimeWebSearchToolsListResult({ tools, enabled, ttlMs, manifestDigest, }?: {
+    tools?: any[];
+    enabled?: boolean;
+    ttlMs?: number;
+    manifestDigest?: string;
+}): {
+    tools: any[];
+    ttlMs: number;
+    _meta: {
+        ttlMs: number;
+        cacheScope: string;
+        schemaAuditVersion: string;
+        manifestDigest?: string;
+    };
+};
+export declare function buildRealtimeWebSearchResourcesListResult({ resources, ttlMs, manifestDigest, }?: {
+    resources?: any[];
+    ttlMs?: number;
+    manifestDigest?: string;
+}): {
+    resources: any[];
+    ttlMs: number;
+    _meta: {
+        ttlMs: number;
+        cacheScope: string;
+        manifestDigest?: string;
+    };
+};
+export declare function auditToolSchemaQuality2602(tool?: any, allTools?: any[]): {
+    toolName: string;
+    passed: boolean;
+    scorePct: number;
+    issues: string[];
+    descriptionLength: number;
+    paramCount: number;
+    documentedParamCount: number;
+    boundedParamCount: number;
+    hasValidJsonExample: boolean;
+};
 export declare function extractDomainFromUrl(rawUrl?: string): string;
 export declare function normalizeDomainList(domains: any): string[];
 export declare function normalizeSearchArgs(rawArgs?: any): {
@@ -659,6 +757,23 @@ export declare function mergeParallelSearchResults(subResults?: Array<{
     warnings: string[];
 };
 export declare function isLikelyEmptySpaHtml(rawHtml?: string, extractedMarkdown?: string): boolean;
+export declare function verifyQuoteSpanInSource(quoteSpan?: string, sourceText?: string, { maxChars, expandToSentence }?: {
+    maxChars?: number;
+    expandToSentence?: boolean;
+}): {
+    present: boolean;
+    offset: number;
+    length: number;
+    verbatimSpan: string;
+    expandedSentence: string;
+};
+export declare function locateVerbatimQuoteSpan({ sourceText, query, preferredSpan, maxChars, expandToSentence, }?: {
+    sourceText?: string;
+    query?: string;
+    preferredSpan?: string;
+    maxChars?: number;
+    expandToSentence?: boolean;
+}): LocatedQuoteSpan;
 export interface WebMarkdownChunk {
     chunkId: string;
     idx: number;
@@ -900,6 +1015,28 @@ export declare function selectRelevantCachedPassagesForClaims(claims?: string[],
 }>, { maxPassages }?: {
     maxPassages?: number;
 }): any[];
+/**
+ * Step 6 — Verbatim Span-Entailment Evaluator (Beyond Hallucinated References / HalluCitation).
+ * Verifies claim entailment directly against the exact cited `quoteSpan` rather than whole-page topic overlap.
+ */
+export declare function evaluateSpanEntailment({ claim, quoteSpan, title, url, }: {
+    claim: string;
+    quoteSpan: string;
+    title?: string;
+    url?: string;
+}): {
+    status: WebSpanEntailmentStatus;
+    score: number;
+    spanMatchedCount: number;
+    claimTokenCount: number;
+    predicateMatchedCount: number;
+    predicateTokenCount: number;
+    scalarMatchedCount: number;
+    scalarCount: number;
+    scalarConflict: boolean;
+    topicOnlyMismatch: boolean;
+    reason: string;
+};
 export declare function auditClaimsAgainstEvidence({ claims, hits, passageMap, conflicts, llmVerdicts, }: {
     claims: string[];
     hits?: SearchHit[];
@@ -1042,7 +1179,11 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
         fullLength: number;
         excerptLength: number;
         fingerprint: string;
-        quoteSpan?: string;
+        contentFingerprint: string;
+        quoteSpan: string;
+        quoteOffset: number;
+        quoteLength: number;
+        quoteFingerprint: string;
         prfFeatures?: WebPromptPrfFeatures;
         passageText: string;
         injectionGuard: WebInjectionGuardSummary;
@@ -1058,6 +1199,8 @@ export declare function formatVerifyClaimsMcpResult({ verdicts, hits, backend, r
         rationale: string;
         citeKeys: string[];
         evidenceSpans?: WebEvidenceSpan[];
+        spanEntailmentStatus?: WebSpanEntailmentStatus;
+        phantomCitationBlocked?: boolean;
     }>;
     hits: SearchHit[];
     backend: WebSearchProvider | "cached_chunks";
