@@ -20,6 +20,18 @@ import {
   parseSlashCommand,
 } from "../../lib/project-core.mjs";
 import {
+  buildDeterministicCompactionSummary,
+  buildTurnCheckpointRecord,
+  computeContextBreakdown,
+  computeRewindPreview,
+  createClearUndoBuffer,
+  evaluateGoalExitCondition,
+  parseGoalCommandArg,
+  parseLoopIntervalMs,
+  restoreClearedThread,
+  splitCodingShellCommand,
+} from "../../lib/coding-session-core.mjs";
+import {
   applyEvpiChoiceToTurnParams,
   assessQueryClarificationEvpi,
   buildLocalStudyStateSnapshot,
@@ -571,6 +583,18 @@ export async function consumeChatSseStream(
             budgetEl.textContent = `${used.toLocaleString()} / ${cap.toLocaleString()} tok`;
           }
         }
+        if (evt.contextBreakdown) {
+          appState.tutorContextData = evt.contextBreakdown;
+          updateContextBudgetBadge(evt.contextBreakdown);
+          if (appState.tutorContextOpen) renderContextInspector({ breakdown: evt.contextBreakdown, repoRules: appState.tutorRepoRules });
+        }
+        if (evt.repoRules) {
+          appState.tutorRepoRules = evt.repoRules;
+          if (appState.tutorContextOpen) renderContextInspector({ breakdown: appState.tutorContextData, repoRules: evt.repoRules });
+        }
+        if (typeof evt.planMode === "boolean" && evt.planMode !== Boolean(appState.tutorPlanMode)) {
+          setPlanMode(evt.planMode);
+        }
         if (Array.isArray(evt.sourcesAppend) && evt.sourcesAppend.length) {
           const curNodeSources = Array.isArray(modelNode.sources) ? [...modelNode.sources] : [];
           const seen = new Set(curNodeSources.map((s: any) => s?.citeKey || s?.id).filter(Boolean));
@@ -645,6 +669,1468 @@ export async function consumeChatSseStream(
   return { paused };
 }
 
+export function setPlanMode(enabled: boolean): void {
+  appState.tutorPlanMode = Boolean(enabled);
+  const btn = domEl("tutorPlanModeBtn");
+  const banner = domEl("tutorPlanModeBanner");
+  if (btn) btn.setAttribute("aria-pressed", String(appState.tutorPlanMode));
+  if (banner) banner.classList.toggle("hidden", !appState.tutorPlanMode);
+}
+
+export function updateContextBudgetBadge(breakdown: any): void {
+  const budgetEl = domEl("tutorContextBudgetMeta");
+  const totalsEl = domEl("tutorContextTotalsLabel");
+  if (!breakdown) return;
+  const used = Number(breakdown.usedTokens ?? 0);
+  const cap = Number(breakdown.maxTokens ?? 48000);
+  const pct = Number(breakdown.utilizationPct ?? (cap > 0 ? Math.round((used / cap) * 100) : 0));
+  const text = `${used.toLocaleString()} / ${cap.toLocaleString()} tok (${pct}%)`;
+  if (budgetEl && cap > 0) {
+    budgetEl.textContent = `${used.toLocaleString()} / ${cap.toLocaleString()} tok`;
+    budgetEl.classList.toggle("warn", breakdown.status === "warn");
+    budgetEl.classList.toggle("danger", breakdown.status === "danger");
+  }
+  if (totalsEl) totalsEl.textContent = text;
+}
+
+export function renderContextInspector(payload?: { breakdown?: any; repoRules?: any }): void {
+  const popover = domEl("tutorContextPopover");
+  const breakdown = payload?.breakdown || appState.tutorContextData;
+  const repoRules = payload?.repoRules || appState.tutorRepoRules;
+  if (breakdown) updateContextBudgetBadge(breakdown);
+  if (!popover || !appState.tutorContextOpen) return;
+
+  const barEl = domEl("tutorContextBar");
+  const gridEl = domEl("tutorContextGrid");
+  const rulesCountEl = domEl("tutorRepoRulesCount");
+  const rulesListEl = domEl("tutorRepoRulesList");
+
+  const cats = Array.isArray(breakdown?.categories) ? breakdown.categories : [];
+  if (barEl) {
+    const segs = cats
+      .filter((c: any) => Number(c?.tokens) > 0)
+      .map((c: any) => {
+        const widthPct = Math.max(1, Math.min(100, Number(c.pct) || 0));
+        return `<span class="tutor-ctx-bar-seg" style="width:${widthPct}%;background:${escapeHtml(c.color || "#64748b")};" title="${escapeHtml(c.label)}: ${Number(c.tokens || 0).toLocaleString()} tok (${widthPct}%)"></span>`;
+      })
+      .join("");
+    barEl.innerHTML = segs || `<span class="tutor-ctx-bar-seg" style="width:2%;background:#334155;" title="Empty context"></span>`;
+  }
+  if (gridEl) {
+    gridEl.innerHTML = cats
+      .map(
+        (c: any) => `
+          <div class="tutor-ctx-cell">
+            <div class="tutor-ctx-cell-head">
+              <span class="tutor-ctx-swatch" style="background:${escapeHtml(c.color || "#64748b")};"></span>
+              <span>${escapeHtml(c.label || c.key)}</span>
+            </div>
+            <div class="tutor-ctx-val tabular">${Number(c.tokens || 0).toLocaleString()} tok · ${Number(c.pct || 0)}%</div>
+            <div class="meta">${escapeHtml(c.detail || "")}</div>
+          </div>
+        `
+      )
+      .join("");
+  }
+
+  const ruleFiles = Array.isArray(repoRules?.files) ? repoRules.files : [];
+  if (rulesCountEl) {
+    const totalTok = Number(repoRules?.totalTokensEst || 0);
+    rulesCountEl.textContent = ruleFiles.length
+      ? `${ruleFiles.length} loaded · ~${totalTok.toLocaleString()} tok`
+      : "0 loaded";
+  }
+  if (rulesListEl) {
+    rulesListEl.innerHTML = ruleFiles.length
+      ? ruleFiles
+          .map((f: any) => {
+            const scopeLabel = f.scope === "user" ? "User" : f.scope === "root" ? "Root" : "Subdir";
+            const localBadge = f.isLocal ? " · local" : "";
+            const preview = String(f.preview || f.content || "").slice(0, 320);
+            return `
+              <div class="tutor-ctx-rule-item">
+                <div class="tutor-ctx-rule-head">
+                  <span class="tutor-ctx-rule-path">${escapeHtml(f.path || f.name)}</span>
+                  <div class="btns">
+                    <span class="meta-tag">${escapeHtml(scopeLabel + localBadge)}</span>
+                    <span class="meta tabular">~${Number(f.tokensEst || 0).toLocaleString()} tok</span>
+                  </div>
+                </div>
+                ${
+                  preview
+                    ? `<details><summary class="meta">Preview${f.truncated ? " (truncated)" : ""}</summary><pre class="tutor-ctx-rule-preview">${escapeHtml(preview)}</pre></details>`
+                    : ""
+                }
+              </div>
+            `;
+          })
+          .join("")
+      : `<div class="meta">No <code>CLAUDE.md</code>, <code>AGENTS.md</code>, or <code>REVIEW.md</code> files discovered in the active repository or worktree.</div>`;
+  }
+}
+
+export async function refreshContextInspector(): Promise<void> {
+  const { threads, activeId } = getTutorThreadsState();
+  const thread = threads.find((t: any) => t.id === activeId) || threads[0];
+  const nodes = thread ? getActiveThreadNodes(thread) : [];
+  const messages = nodes.map((n: any) => ({ role: n.role === "user" ? "user" : "model", text: String(n.text || "") }));
+
+  const localBreakdown = computeContextBreakdown({
+    instructions: loadProjectInstructions(),
+    projectMemory: loadProjectMemory(),
+    messages,
+    compactionSummary: String(thread?.compactionSummary || ""),
+    sources: Array.isArray(appState.tutorActiveSources) ? appState.tutorActiveSources : [],
+    repoRulesText: Array.isArray(appState.tutorRepoRules?.files)
+      ? appState.tutorRepoRules.files.map((f: any) => f.preview || f.content || "").join("\n")
+      : "",
+    repoRuleCount: Array.isArray(appState.tutorRepoRules?.files) ? appState.tutorRepoRules.files.length : 0,
+  });
+  appState.tutorContextData = localBreakdown;
+  renderContextInspector({ breakdown: localBreakdown, repoRules: appState.tutorRepoRules });
+
+  try {
+    const resp = await fetch(resolveSiteUrl("api/project/context"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        messages,
+        sources: Array.isArray(appState.tutorActiveSources) ? appState.tutorActiveSources : [],
+        instructions: loadProjectInstructions(),
+        projectMemory: loadProjectMemory(),
+        compactionSummary: String(thread?.compactionSummary || ""),
+        codingSessionId: appState.codingActiveSessionId || "",
+        planMode: Boolean(appState.tutorPlanMode),
+        enableTools: (domEl("tutorToolsCheck") as HTMLInputElement | null)?.checked !== false,
+      }),
+    });
+    if (resp.ok) {
+      const data = await resp.json().catch(() => null);
+      if (data?.ok) {
+        appState.tutorContextData = data.breakdown || localBreakdown;
+        if (data.repoRules) appState.tutorRepoRules = data.repoRules;
+        renderContextInspector({ breakdown: appState.tutorContextData, repoRules: appState.tutorRepoRules });
+        return;
+      }
+    }
+  } catch {}
+
+  try {
+    const qs = appState.codingActiveSessionId
+      ? `?sessionId=${encodeURIComponent(appState.codingActiveSessionId)}`
+      : "";
+    const rulesResp = await fetch(resolveSiteUrl(`api/coding/rules${qs}`), {
+      credentials: "same-origin",
+      headers: edgeAuthHeaders(),
+    });
+    if (rulesResp.ok) {
+      const rulesData = await rulesResp.json().catch(() => null);
+      if (rulesData?.ok) {
+        appState.tutorRepoRules = rulesData;
+        renderContextInspector({ breakdown: appState.tutorContextData, repoRules: rulesData });
+      }
+    }
+  } catch {}
+}
+
+export function setContextPopoverOpen(open: boolean): void {
+  appState.tutorContextOpen = Boolean(open);
+  domEl("tutorContextPopover")?.classList.toggle("hidden", !appState.tutorContextOpen);
+  domEl("tutorSlashContextBtn")?.setAttribute("aria-expanded", String(appState.tutorContextOpen));
+  domEl("tutorContextBudgetMeta")?.setAttribute("aria-expanded", String(appState.tutorContextOpen));
+  if (appState.tutorContextOpen) {
+    if (appState.tutorRewindOpen) setRewindPopoverOpen(false);
+    if (appState.tutorCodeIntelOpen) setCodeIntelPopoverOpen(false);
+    if (appState.tutorExtOpen) setExtPopoverOpen(false);
+    void refreshContextInspector();
+  }
+}
+
+export function setRewindPopoverOpen(open: boolean): void {
+  appState.tutorRewindOpen = Boolean(open);
+  domEl("tutorRewindPopover")?.classList.toggle("hidden", !appState.tutorRewindOpen);
+  domEl("tutorSlashRewindBtn")?.setAttribute("aria-expanded", String(appState.tutorRewindOpen));
+  if (appState.tutorRewindOpen) {
+    if (appState.tutorContextOpen) setContextPopoverOpen(false);
+    if (appState.tutorCodeIntelOpen) setCodeIntelPopoverOpen(false);
+    if (appState.tutorExtOpen) setExtPopoverOpen(false);
+    void refreshRewindCheckpoints();
+  }
+}
+
+export function setCodeIntelTab(tab: "lsp" | "security" | "stack" | "ship"): void {
+  appState.tutorCodeIntelTab = tab;
+  const tabMap: Array<[string, string, "lsp" | "security" | "stack" | "ship"]> = [
+    ["intelTabLsp", "intelPanelLsp", "lsp"],
+    ["intelTabSecurity", "intelPanelSecurity", "security"],
+    ["intelTabStack", "intelPanelStack", "stack"],
+    ["intelTabShip", "intelPanelShip", "ship"],
+  ];
+  for (const [btnId, panelId, key] of tabMap) {
+    const active = key === tab;
+    const btn = domEl(btnId);
+    const panel = domEl(panelId);
+    btn?.classList.toggle("active", active);
+    btn?.setAttribute("aria-selected", String(active));
+    panel?.classList.toggle("hidden", !active);
+  }
+  if (tab === "lsp") {
+    const pInp = domEl("intelLspPathInput") as HTMLInputElement | null;
+    if (pInp && !pInp.value.trim() && appState.codingSelectedFile) {
+      pInp.value = String(appState.codingSelectedFile);
+    }
+    void refreshLspConfig();
+  } else if (tab === "stack") {
+    void refreshBranchStackView();
+  }
+}
+
+export function setCodeIntelPopoverOpen(open: boolean, tab?: "lsp" | "security" | "stack" | "ship"): void {
+  appState.tutorCodeIntelOpen = Boolean(open);
+  domEl("tutorCodeIntelPopover")?.classList.toggle("hidden", !appState.tutorCodeIntelOpen);
+  ["tutorSlashLspBtn", "tutorSlashGoalBtn", "tutorSlashSecurityBtn", "tutorSlashShipBtn"].forEach(id => {
+    domEl(id)?.setAttribute("aria-expanded", String(appState.tutorCodeIntelOpen));
+  });
+  if (appState.tutorCodeIntelOpen) {
+    if (appState.tutorContextOpen) setContextPopoverOpen(false);
+    if (appState.tutorRewindOpen) setRewindPopoverOpen(false);
+    if (appState.tutorExtOpen) setExtPopoverOpen(false);
+    setCodeIntelTab(tab || (appState.tutorCodeIntelTab as any) || "lsp");
+  }
+}
+
+// ============================================================================
+// Category 3: Lifecycle Hooks, Skills & Plugins, Peer-to-Peer Agent Teams
+// ============================================================================
+
+export function setExtTab(tab: "hooks" | "skills" | "team"): void {
+  appState.tutorExtTab = tab;
+  const tabMap: Array<[string, string, "hooks" | "skills" | "team"]> = [
+    ["extTabHooks", "extPanelHooks", "hooks"],
+    ["extTabSkills", "extPanelSkills", "skills"],
+    ["extTabTeam", "extPanelTeam", "team"],
+  ];
+  for (const [btnId, panelId, key] of tabMap) {
+    const active = key === tab;
+    domEl(btnId)?.classList.toggle("active", active);
+    domEl(btnId)?.setAttribute("aria-selected", String(active));
+    domEl(panelId)?.classList.toggle("hidden", !active);
+  }
+  if (tab === "hooks") void refreshHooksView();
+  else if (tab === "skills") void refreshSkillsAndPluginsView();
+  else if (tab === "team") void refreshTeamStateView();
+}
+
+export function setExtPopoverOpen(open: boolean, tab?: "hooks" | "skills" | "team"): void {
+  appState.tutorExtOpen = Boolean(open);
+  domEl("tutorExtPopover")?.classList.toggle("hidden", !appState.tutorExtOpen);
+  ["tutorSlashHooksBtn", "tutorSlashSkillsBtn", "tutorSlashTeamBtn"].forEach(id => {
+    domEl(id)?.setAttribute("aria-expanded", String(appState.tutorExtOpen));
+  });
+  if (appState.tutorExtOpen) {
+    if (appState.tutorContextOpen) setContextPopoverOpen(false);
+    if (appState.tutorRewindOpen) setRewindPopoverOpen(false);
+    if (appState.tutorCodeIntelOpen) setCodeIntelPopoverOpen(false);
+    setExtTab(tab || (appState.tutorExtTab as any) || "hooks");
+  }
+}
+
+export async function refreshHooksView(): Promise<void> {
+  const metaEl = domEl("extHooksMeta");
+  const listEl = domEl("extHooksList");
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  const qs = sid ? `?sessionId=${encodeURIComponent(sid)}` : "";
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/hooks${qs}`), { credentials: "same-origin", headers: edgeAuthHeaders() });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (metaEl) metaEl.textContent = data?.error || "Failed to load hooks config.";
+      return;
+    }
+    appState.tutorHooksState = data;
+    const hooks = Array.isArray(data.hooks) ? data.hooks : [];
+    const customCount = Array.isArray(data.customHooks) ? data.customHooks.length : 0;
+    const rejCount = Array.isArray(data.rejected) ? data.rejected.length : 0;
+    if (metaEl) {
+      metaEl.textContent = `${hooks.length} active hook(s) · ${data.configExists ? `.hooks.json (${customCount} custom)` : "no .hooks.json"}${rejCount ? ` · ${rejCount} rejected` : ""} (${data.mode || "repo"})`;
+    }
+    if (listEl) {
+      const rejHtml = (Array.isArray(data.rejected) ? data.rejected : [])
+        .map((r: any) => `<div class="tutor-intel-row"><div class="tutor-intel-row-head"><strong class="tutor-intel-row-path">${escapeHtml(r.id || "hook")}</strong><span class="meta-tag tutor-ext-badge-err">REJECTED</span></div><div class="meta">${escapeHtml(r.reason || "")}</div></div>`)
+        .join("");
+      const hookHtml = hooks
+        .map((h: any) => `
+          <div class="tutor-intel-row">
+            <div class="tutor-intel-row-head">
+              <span class="tutor-intel-row-path"><strong>${escapeHtml(h.id)}</strong> <span class="meta">${escapeHtml(h.event)} · matcher: ${escapeHtml(h.matcher || "*")}</span></span>
+              <div class="btns">
+                <span class="meta-tag">${escapeHtml(h.type === "builtin" ? `builtin:${h.builtinId}` : h.command)}</span>
+                <span class="meta-tag ${h.blocking ? "tutor-ext-badge-warn" : ""}">${h.blocking ? "blocking" : "advisory"}</span>
+              </div>
+            </div>
+            ${h.description ? `<div class="meta">${escapeHtml(h.description)}</div>` : ""}
+          </div>
+        `)
+        .join("");
+      listEl.innerHTML = hookHtml + rejHtml;
+    }
+  } catch {
+    if (metaEl) metaEl.textContent = "Failed to load lifecycle hooks.";
+  }
+}
+
+export async function runHooksTestView(): Promise<void> {
+  const outEl = domEl("extHooksRunOutput");
+  const event = String((domEl("extHookEventSelect") as HTMLSelectElement | null)?.value || "PreToolUse");
+  const toolName = String((domEl("extHookToolInput") as HTMLInputElement | null)?.value || "code_write_file").trim();
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  if (outEl) outEl.innerHTML = `<div class="meta">Running ${escapeHtml(event)} hooks...</div>`;
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/hooks/run"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ sessionId: sid, event, toolName, args: { path: "src/index.ts" } }),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (outEl) outEl.innerHTML = `<div class="meta">${escapeHtml(data?.error || "Hook execution failed.")}</div>`;
+      return;
+    }
+    const results = Array.isArray(data.results) ? data.results : [];
+    const header = `<div class="meta"><strong>${escapeHtml(data.event)}</strong>: ${data.passedCount}/${data.totalCount} passed${data.blocked ? ` · BLOCKED (${escapeHtml(data.blockerReason)})` : " · allowed"}</div>`;
+    const rows = results
+      .map((r: any) => `
+        <div class="tutor-intel-row">
+          <div class="tutor-intel-row-head">
+            <span class="tutor-intel-row-path">${escapeHtml(r.hookId)}</span>
+            <span class="meta-tag ${r.ok ? "tutor-ext-badge-ok" : "tutor-ext-badge-err"}">${r.ok ? "PASS" : r.blocked ? "BLOCKED" : "WARN"} · ${Number(r.durationMs || 0)}ms</span>
+          </div>
+          <div class="meta">${escapeHtml(r.summary || "")}</div>
+          ${r.output ? `<pre class="tutor-intel-code">${escapeHtml(r.output)}</pre>` : ""}
+        </div>
+      `)
+      .join("");
+    if (outEl) outEl.innerHTML = header + rows;
+  } catch {
+    if (outEl) outEl.innerHTML = `<div class="meta">Hook request failed.</div>`;
+  }
+}
+
+export async function refreshSkillsAndPluginsView(): Promise<void> {
+  const metaEl = domEl("extSkillsMeta");
+  const listEl = domEl("extSkillsList");
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  const qs = sid ? `?sessionId=${encodeURIComponent(sid)}` : "";
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/skills${qs}`), { credentials: "same-origin", headers: edgeAuthHeaders() });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (metaEl) metaEl.textContent = data?.error || "Skill discovery unavailable.";
+      return;
+    }
+    appState.tutorSkillsState = data;
+    const skills = Array.isArray(data.skills) ? data.skills : [];
+    const plugins = Array.isArray(data.plugins) ? data.plugins : [];
+    if (metaEl) metaEl.textContent = `${skills.length} SKILL.md bundle(s) · ${plugins.length} plugin.json manifest(s) (${data.mode || "repo"})`;
+    if (listEl) {
+      if (!skills.length && !plugins.length) {
+        listEl.innerHTML = `<div class="meta">No SKILL.md or plugin.json bundles found in .claude/skills/, skills/, or plugins/.</div>`;
+        return;
+      }
+      const sHtml = skills
+        .map((sk: any) => `
+          <div class="tutor-intel-row">
+            <div class="tutor-intel-row-head">
+              <span class="tutor-intel-row-path"><strong>${escapeHtml(sk.name)}</strong> <span class="meta">${escapeHtml(sk.sourcePath)}</span></span>
+              <div class="btns">
+                <span class="meta-tag">~${Number(sk.estimatedTokens || 0)} tok</span>
+                <button type="button" class="batch-btn" data-skill-load-path="${escapeHtml(sk.sourcePath)}">Inspect</button>
+              </div>
+            </div>
+            <div class="meta">${escapeHtml(sk.description || "No description in frontmatter.")}</div>
+          </div>
+        `)
+        .join("");
+      const pHtml = plugins
+        .map((p: any) => `
+          <div class="tutor-intel-row">
+            <div class="tutor-intel-row-head">
+              <span class="tutor-intel-row-path"><strong>plugin: ${escapeHtml(p.name || p.sourcePath)}</strong> <span class="meta">v${escapeHtml(p.version || "0.0.0")}</span></span>
+              <span class="meta-tag ${p.ok ? "tutor-ext-badge-ok" : "tutor-ext-badge-err"}">${p.ok ? "valid" : "invalid"}</span>
+            </div>
+            <div class="meta">${escapeHtml(p.description || p.error || "")}</div>
+          </div>
+        `)
+        .join("");
+      listEl.innerHTML = sHtml + pHtml;
+      listEl.querySelectorAll("button[data-skill-load-path]").forEach((btn: any) => {
+        btn.addEventListener("click", () => void loadAndInspectSkill(String(btn.dataset.skillLoadPath || "")));
+      });
+    }
+  } catch {
+    if (metaEl) metaEl.textContent = "Failed to scan skills and plugins.";
+  }
+}
+
+async function loadAndInspectSkill(relPath: string): Promise<void> {
+  const outEl = domEl("extSkillEvalOutput");
+  if (!outEl || !relPath) return;
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  const qs = new URLSearchParams({ path: relPath });
+  if (sid) qs.set("sessionId", sid);
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/skills/load?${qs.toString()}`), { credentials: "same-origin", headers: edgeAuthHeaders() });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      outEl.innerHTML = `<div class="meta">${escapeHtml(data?.error || "Failed to load SKILL.md.")}</div>`;
+      return;
+    }
+    outEl.innerHTML = `
+      <div class="tutor-intel-row">
+        <div class="tutor-intel-row-head">
+          <strong>${escapeHtml(data.skill?.name || relPath)}</strong>
+          <span class="meta-tag">${escapeHtml(relPath)}</span>
+        </div>
+        <pre class="tutor-intel-code">${escapeHtml(String(data.content || "").slice(0, 2400))}</pre>
+      </div>
+    `;
+  } catch {
+    outEl.innerHTML = `<div class="meta">Failed to read skill content.</div>`;
+  }
+}
+
+export async function runSkillDoctorView(): Promise<void> {
+  const outEl = domEl("extSkillEvalOutput");
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  const qs = sid ? `?sessionId=${encodeURIComponent(sid)}` : "";
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/skills/doctor${qs}`), { credentials: "same-origin", headers: edgeAuthHeaders() });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (outEl) outEl.innerHTML = `<div class="meta">${escapeHtml(data?.error || "/skill-doctor failed.")}</div>`;
+      return;
+    }
+    const issues = Array.isArray(data.issues) ? data.issues : [];
+    const header = `<div class="meta"><strong>/skill-doctor</strong>: ${escapeHtml(data.summary || "")}</div>`;
+    const rows = issues
+      .map((i: any) => `<div class="tutor-intel-row"><div class="tutor-intel-row-head"><strong>${escapeHtml(i.skillName)}</strong><span class="meta-tag ${i.severity === "error" ? "tutor-ext-badge-err" : "tutor-ext-badge-warn"}">${escapeHtml(i.severity)} · ${escapeHtml(i.code)}</span></div><div class="meta">${escapeHtml(i.message)}</div></div>`)
+      .join("");
+    if (outEl) outEl.innerHTML = header + rows;
+  } catch {
+    if (outEl) outEl.innerHTML = `<div class="meta">/skill-doctor request failed.</div>`;
+  }
+}
+
+export async function runPluginEvalView(): Promise<void> {
+  const outEl = domEl("extSkillEvalOutput");
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/plugins/eval"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ sessionId: sid }),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (outEl) outEl.innerHTML = `<div class="meta">${escapeHtml(data?.error || "No plugin.json found to evaluate.")}</div>`;
+      return;
+    }
+    const rows = (Array.isArray(data.results) ? data.results : [])
+      .map((r: any) => `<div class="tutor-intel-row"><div class="tutor-intel-row-head"><span class="tutor-intel-row-path">${escapeHtml(r.query)}</span><span class="meta-tag ${r.passed ? "tutor-ext-badge-ok" : "tutor-ext-badge-err"}">${r.passed ? "PASS" : "FAIL"}</span></div><div class="meta">${escapeHtml(r.reason || "")}</div></div>`)
+      .join("");
+    if (outEl) outEl.innerHTML = `<div class="meta"><strong>Plugin Eval</strong>: ${escapeHtml(data.summary || "")}</div>` + rows;
+  } catch {
+    if (outEl) outEl.innerHTML = `<div class="meta">Plugin eval request failed.</div>`;
+  }
+}
+
+export async function refreshTeamStateView(): Promise<void> {
+  const metaEl = domEl("extTeamMeta");
+  const tasksEl = domEl("extTeamTasksList");
+  const msgsEl = domEl("extTeamMessagesList");
+  const permsEl = domEl("extTeamPermsList");
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/team?viewer=coordinator"), { credentials: "same-origin", headers: edgeAuthHeaders() });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (metaEl) metaEl.textContent = data?.error || "Team state unavailable.";
+      return;
+    }
+    appState.tutorTeamState = data;
+    const sum = data.summary || {};
+    if (metaEl) {
+      metaEl.textContent = `${Number(sum.openTasks || 0)} open · ${Number(sum.claimedTasks || 0)} claimed · ${Number(sum.doneTasks || 0)} done · ${Number(sum.unreadMessages || 0)} unread · ${Number(sum.pendingPermissions || 0)} pending perms`;
+    }
+    if (tasksEl) {
+      const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+      tasksEl.innerHTML = tasks.length
+        ? tasks
+            .map((t: any) => `
+              <div class="tutor-intel-row">
+                <div class="tutor-intel-row-head">
+                  <span><strong>${escapeHtml(t.title)}</strong>${t.assignee ? ` <span class="meta">@${escapeHtml(t.assignee)}</span>` : ""}</span>
+                  <div class="btns">
+                    <span class="meta-tag ${t.status === "done" ? "tutor-ext-badge-ok" : t.status === "blocked" ? "tutor-ext-badge-warn" : ""}">${escapeHtml(t.status)}</span>
+                    ${t.status === "todo" ? `<button type="button" class="batch-btn" data-team-task-id="${escapeHtml(t.id)}" data-team-task-act="claim">Claim</button>` : ""}
+                    ${t.status === "claimed" || t.status === "in_progress" ? `<button type="button" class="batch-btn" data-team-task-id="${escapeHtml(t.id)}" data-team-task-act="complete">Done</button><button type="button" class="batch-btn" data-team-task-id="${escapeHtml(t.id)}" data-team-task-act="release">Release</button>` : ""}
+                  </div>
+                </div>
+              </div>
+            `)
+            .join("")
+        : `<div class="meta">No shared tasks yet. Add one above so workers can claim it peer-to-peer.</div>`;
+      tasksEl.querySelectorAll("button[data-team-task-id]").forEach((btn: any) => {
+        btn.addEventListener("click", () => void actOnTeamTask(String(btn.dataset.teamTaskId || ""), String(btn.dataset.teamTaskAct || "claim")));
+      });
+    }
+    if (msgsEl) {
+      const msgs = Array.isArray(data.messages) ? data.messages : [];
+      msgsEl.innerHTML = msgs.length
+        ? msgs
+            .slice(-20)
+            .map((m: any) => `<div class="tutor-intel-row"><div class="tutor-ext-msg-meta"><strong>${escapeHtml(m.from)}</strong> → ${escapeHtml(m.to)}</div><div>${escapeHtml(m.body)}</div></div>`)
+            .join("")
+        : `<div class="meta">No teammate messages yet.</div>`;
+    }
+    if (permsEl) {
+      const perms = Array.isArray(data.permissions) ? data.permissions : [];
+      permsEl.innerHTML = perms.length
+        ? perms
+            .map((p: any) => `
+              <div class="tutor-intel-row">
+                <div class="tutor-ext-perm-row">
+                  <span><strong>${escapeHtml(p.agentName)}</strong> · <span class="tutor-intel-row-path">${escapeHtml(p.toolName)}</span> <span class="meta">${escapeHtml(p.summary)}</span></span>
+                  <div class="btns">
+                    ${p.status === "pending"
+                      ? `<button type="button" class="batch-btn" data-perm-id="${escapeHtml(p.id)}" data-perm-dec="approved_once">Allow Once</button><button type="button" class="batch-btn" data-perm-id="${escapeHtml(p.id)}" data-perm-dec="denied">Deny</button>`
+                      : `<span class="meta-tag ${p.status === "denied" ? "tutor-ext-badge-err" : "tutor-ext-badge-ok"}">${escapeHtml(p.status)}</span>`}
+                  </div>
+                </div>
+              </div>
+            `)
+            .join("")
+        : `<div class="meta">No forwarded subagent permission requests.</div>`;
+      permsEl.querySelectorAll("button[data-perm-id]").forEach((btn: any) => {
+        btn.addEventListener("click", () => void decideTeamPermission(String(btn.dataset.permId || ""), String(btn.dataset.permDec || "approved_once")));
+      });
+    }
+  } catch {
+    if (metaEl) metaEl.textContent = "Failed to load team coordination board.";
+  }
+}
+
+async function actOnTeamTask(taskId: string, action: string): Promise<void> {
+  await fetch(resolveSiteUrl(`api/coding/team/tasks/${encodeURIComponent(taskId)}`), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ action, agentName: "worker-1" }),
+  }).catch(() => {});
+  await refreshTeamStateView();
+}
+
+async function decideTeamPermission(requestId: string, decision: string): Promise<void> {
+  await fetch(resolveSiteUrl(`api/coding/team/permissions/${encodeURIComponent(requestId)}`), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ decision }),
+  }).catch(() => {});
+  await refreshTeamStateView();
+}
+
+export async function refreshLspConfig(): Promise<void> {
+  const metaEl = domEl("intelLspConfigMeta");
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  const url = sid
+    ? `api/coding/sessions/${encodeURIComponent(sid)}/lsp/config`
+    : "api/coding/lsp/config";
+  try {
+    const resp = await fetch(resolveSiteUrl(url), { credentials: "same-origin", headers: edgeAuthHeaders() });
+    const data = await resp.json().catch(() => null);
+    if (resp.ok && data?.ok) {
+      appState.tutorLspConfig = data;
+      const customCount = Array.isArray(data.customServers) ? data.customServers.length : 0;
+      const rejCount = Array.isArray(data.rejected) ? data.rejected.length : 0;
+      if (metaEl) {
+        metaEl.textContent = `Built-in TS/JS LSP ready · ${data.configExists ? `.lsp.json loaded (${customCount} custom)` : "no .lsp.json"}${rejCount ? ` · ${rejCount} rejected` : ""} (${data.mode || "repo"})`;
+      }
+      return;
+    }
+    if (metaEl) metaEl.textContent = data?.error || "LSP config unavailable.";
+  } catch {
+    if (metaEl) metaEl.textContent = "Failed to load LSP config.";
+  }
+}
+
+function getLspInputs(): { sessionId: string; path: string; line: number; column: number } {
+  const pathInp = domEl("intelLspPathInput") as HTMLInputElement | null;
+  const lineInp = domEl("intelLspLineInput") as HTMLInputElement | null;
+  const colInp = domEl("intelLspColInput") as HTMLInputElement | null;
+  return {
+    sessionId: String(appState.codingActiveSessionId || "").trim(),
+    path: String(pathInp?.value || "").trim(),
+    line: Math.max(1, Number(lineInp?.value) || 1),
+    column: Math.max(1, Number(colInp?.value) || 1),
+  };
+}
+
+export async function runLspSymbols(): Promise<void> {
+  const outEl = domEl("intelLspOutput");
+  const { sessionId, path: relPath } = getLspInputs();
+  if (!outEl) return;
+  if (!relPath) {
+    outEl.innerHTML = `<div class="meta">Enter a TS/JS file path first.</div>`;
+    return;
+  }
+  outEl.innerHTML = `<div class="meta">Analyzing symbols in <code>${escapeHtml(relPath)}</code>...</div>`;
+  const qs = new URLSearchParams({ path: relPath, ...(sessionId ? { sessionId } : {}) });
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/lsp/symbols?${qs.toString()}`), {
+      credentials: "same-origin",
+      headers: edgeAuthHeaders(),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      outEl.innerHTML = `<div class="meta">${escapeHtml(data?.error || "Symbols lookup failed.")}</div>`;
+      return;
+    }
+    const syms = Array.isArray(data.symbols) ? data.symbols : [];
+    outEl.innerHTML = syms.length
+      ? syms
+          .map(
+            (s: any) => `
+              <div class="tutor-intel-row">
+                <div class="tutor-intel-row-head">
+                  <span class="tutor-intel-row-path"><strong>${escapeHtml(s.name)}</strong>${s.containerName ? ` <span class="meta">in ${escapeHtml(s.containerName)}</span>` : ""}</span>
+                  <div class="btns">
+                    <span class="meta-tag">${escapeHtml(s.kind || "sym")}</span>
+                    <button type="button" class="batch-btn" data-lsp-jump-line="${Number(s.line || 1)}" data-lsp-jump-col="${Number(s.column || 1)}">L${Number(s.line || 1)}:${Number(s.column || 1)}</button>
+                  </div>
+                </div>
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="meta">No symbols found in <code>${escapeHtml(relPath)}</code>.</div>`;
+    outEl.querySelectorAll("button[data-lsp-jump-line]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        const lineInp = domEl("intelLspLineInput") as HTMLInputElement | null;
+        const colInp = domEl("intelLspColInput") as HTMLInputElement | null;
+        if (lineInp) lineInp.value = String(btn.dataset.lspJumpLine || "1");
+        if (colInp) colInp.value = String(btn.dataset.lspJumpCol || "1");
+      });
+    });
+  } catch {
+    outEl.innerHTML = `<div class="meta">Network error running LSP symbols lookup.</div>`;
+  }
+}
+
+export async function runLspPointAction(action: "hover" | "definition" | "references"): Promise<void> {
+  const outEl = domEl("intelLspOutput");
+  const payload = getLspInputs();
+  if (!outEl) return;
+  if (!payload.path) {
+    outEl.innerHTML = `<div class="meta">Enter a TS/JS file path first.</div>`;
+    return;
+  }
+  outEl.innerHTML = `<div class="meta">Querying LSP ${escapeHtml(action)}...</div>`;
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/lsp/${action}`), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      outEl.innerHTML = `<div class="meta">${escapeHtml(data?.error || `LSP ${action} failed.`)}</div>`;
+      return;
+    }
+    if (action === "hover") {
+      if (!data.found) {
+        outEl.innerHTML = `<div class="meta">No hover type info at ${escapeHtml(payload.path)}:${payload.line}:${payload.column}.</div>`;
+        return;
+      }
+      outEl.innerHTML = `
+        <div class="tutor-intel-row">
+          <div class="tutor-intel-row-head">
+            <span class="tutor-intel-row-path">${escapeHtml(data.path)}:${Number(data.line)}:${Number(data.column)}</span>
+            <span class="meta-tag">${escapeHtml(data.kind || "type")}</span>
+          </div>
+          <pre class="tutor-intel-code">${escapeHtml(data.signature || "")}</pre>
+          ${data.documentation ? `<div class="meta">${escapeHtml(data.documentation)}</div>` : ""}
+        </div>
+      `;
+      return;
+    }
+    const locs = Array.isArray(data.locations) ? data.locations : [];
+    outEl.innerHTML = locs.length
+      ? locs
+          .map(
+            (l: any) => `
+              <div class="tutor-intel-row">
+                <div class="tutor-intel-row-head">
+                  <span class="tutor-intel-row-path">${escapeHtml(l.path)}:${Number(l.line)}:${Number(l.column)}</span>
+                  <div class="btns">
+                    ${l.isDefinition ? '<span class="meta-tag accent">def</span>' : ""}
+                    ${l.kind ? `<span class="meta-tag">${escapeHtml(l.kind)}</span>` : ""}
+                  </div>
+                </div>
+                ${l.preview ? `<pre class="tutor-intel-code">${escapeHtml(l.preview)}</pre>` : ""}
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="meta">No ${escapeHtml(action)} found at ${escapeHtml(payload.path)}:${payload.line}:${payload.column}.</div>`;
+  } catch {
+    outEl.innerHTML = `<div class="meta">Network error querying LSP ${escapeHtml(action)}.</div>`;
+  }
+}
+
+export async function runLspRename(dryRun = true): Promise<void> {
+  const outEl = domEl("intelLspOutput");
+  const applyBtn = domEl("intelLspRenameApplyBtn");
+  const newName = String((domEl("intelLspRenameInput") as HTMLInputElement | null)?.value || "").trim();
+  const payload = getLspInputs();
+  if (!outEl) return;
+  if (!payload.sessionId) {
+    outEl.innerHTML = `<div class="meta">Cross-file rename requires an active coding worktree session (create one in <code>/code</code>).</div>`;
+    applyBtn?.classList.add("hidden");
+    return;
+  }
+  if (!payload.path || !newName) {
+    outEl.innerHTML = `<div class="meta">Specify a file path, line/column on a symbol, and a new symbol name.</div>`;
+    return;
+  }
+  try {
+    const resp = await fetch(
+      resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(payload.sessionId)}/lsp/rename`),
+      {
+        method: "POST",
+        credentials: "same-origin",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ path: payload.path, line: payload.line, column: payload.column, newName, dryRun }),
+      }
+    );
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      applyBtn?.classList.add("hidden");
+      outEl.innerHTML = `<div class="meta">${escapeHtml(data?.error || "Symbol rename failed.")}</div>`;
+      return;
+    }
+    if (dryRun) {
+      applyBtn?.classList.remove("hidden");
+      const files = Array.isArray(data.preview?.files) ? data.preview.files : [];
+      outEl.innerHTML = `
+        <div class="tutor-intel-row">
+          <strong>Rename Preview: ${escapeHtml(data.preview?.summary || `${data.oldName} -> ${data.newName}`)}</strong>
+          <div class="meta">Click <strong>Apply Rename</strong> to refactor atomically with FeAVL backup snapshots.</div>
+        </div>
+        ${files
+          .map(
+            (f: any) => `<div class="tutor-intel-row"><span class="tutor-intel-row-path">${escapeHtml(f.path)} · ${Number(f.count || 0)} edit(s) (lines ${(f.lines || []).join(", ")})</span></div>`
+          )
+          .join("")}
+      `;
+    } else {
+      applyBtn?.classList.add("hidden");
+      outEl.innerHTML = `
+        <div class="tutor-intel-row">
+          <strong>Renamed ${escapeHtml(data.oldName)} &rarr; ${escapeHtml(data.newName)}</strong>
+          <div class="meta">Modified ${(data.modifiedFiles || []).length} file(s) with FeAVL pre_rename/post_rename snapshots.</div>
+        </div>
+      `;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("ai-kb-coding-event", { detail: { name: "lsp_rename", status: "done" } }));
+      }
+    }
+  } catch {
+    outEl.innerHTML = `<div class="meta">Network error running symbol rename.</div>`;
+  }
+}
+
+export async function runSecurityAuditView(scope: "diff" | "worktree" | "repo" = "repo"): Promise<void> {
+  const sumEl = domEl("intelSecSummary");
+  const statsEl = domEl("intelSecStats");
+  const outEl = domEl("intelSecOutput");
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  const effectiveScope = sid ? scope : "repo";
+  if (sumEl) sumEl.textContent = `Scanning ${effectiveScope}...`;
+  const url = sid
+    ? `api/coding/sessions/${encodeURIComponent(sid)}/security-review`
+    : "api/coding/security-review";
+  try {
+    const resp = await fetch(resolveSiteUrl(url), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ scope: effectiveScope }),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (sumEl) sumEl.textContent = data?.error || "Security audit failed.";
+      return;
+    }
+    appState.tutorSecurityReport = data;
+    if (sumEl) sumEl.textContent = String(data.summary || "Audit complete.");
+    if (statsEl) {
+      statsEl.classList.remove("hidden");
+      const c = data.counts || { critical: 0, high: 0, medium: 0, low: 0 };
+      statsEl.innerHTML = [
+        `<span class="meta-tag ${data.passed ? "tutor-intel-step-pass" : "tutor-intel-sev-critical"}">Score ${Number(data.score ?? 100)}/100</span>`,
+        `<span class="meta-tag tutor-intel-sev-critical">Critical: ${Number(c.critical || 0)}</span>`,
+        `<span class="meta-tag tutor-intel-sev-high">High: ${Number(c.high || 0)}</span>`,
+        `<span class="meta-tag tutor-intel-sev-medium">Medium: ${Number(c.medium || 0)}</span>`,
+        `<span class="meta-tag tutor-intel-sev-low">Low: ${Number(c.low || 0)}</span>`,
+      ].join("");
+    }
+    if (outEl) {
+      const list = Array.isArray(data.findings) ? data.findings : [];
+      outEl.innerHTML = list.length
+        ? list
+            .map(
+              (f: any) => `
+                <div class="tutor-intel-row">
+                  <div class="tutor-intel-row-head">
+                    <span class="tutor-intel-row-path"><strong>${escapeHtml(f.title)}</strong> · ${escapeHtml(f.path)}:${Number(f.line)}</span>
+                    <span class="meta-tag tutor-intel-sev-${escapeHtml(f.severity || "low")}">${escapeHtml(String(f.severity || "low").toUpperCase())}</span>
+                  </div>
+                  ${f.snippet ? `<pre class="tutor-intel-code">${escapeHtml(f.snippet)}</pre>` : ""}
+                  <div class="meta">${escapeHtml(f.remediation || "")}</div>
+                </div>
+              `
+            )
+            .join("")
+        : `<div class="meta">Clean scan — 0 findings across ${Number(data.filesScanned || 0)} file(s).</div>`;
+    }
+  } catch {
+    if (sumEl) sumEl.textContent = "Network error running security audit.";
+  }
+}
+
+export async function refreshBranchStackView(): Promise<void> {
+  const sumEl = domEl("intelStackSummary");
+  const layersEl = domEl("intelStackLayers");
+  const commentsEl = domEl("intelReviewCommentsList");
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  if (!sid) {
+    if (sumEl) sumEl.textContent = "No active coding worktree session — run /code to create one.";
+    if (layersEl) layersEl.innerHTML = `<div class="meta">Stack review inspects branch commits, uncommitted diff layer, and inline file:line comments.</div>`;
+    if (commentsEl) commentsEl.innerHTML = "";
+    return;
+  }
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/stack`), {
+      credentials: "same-origin",
+      headers: edgeAuthHeaders(),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (sumEl) sumEl.textContent = data?.error || "Failed to inspect stack.";
+      return;
+    }
+    appState.tutorStackReport = data;
+    const layers = Array.isArray(data.layers) ? data.layers : [];
+    const comments = Array.isArray(data.reviewComments) ? data.reviewComments : [];
+    if (sumEl) sumEl.textContent = `Branch ${data.branch || ""} · ${layers.length} layer(s) · ${comments.length} comment(s)`;
+    if (layersEl) {
+      layersEl.innerHTML = layers.length
+        ? layers
+            .map(
+              (l: any) => `
+                <div class="tutor-intel-row">
+                  <div class="tutor-intel-row-head">
+                    <span class="tutor-intel-row-path"><span class="meta-tag ${l.isWorkingTree ? "accent" : ""}">${escapeHtml(l.shortSha)}</span> ${escapeHtml(l.subject)}</span>
+                    <span class="meta tabular">${Number(l.filesChanged || 0)}f · +${Number(l.insertions || 0)}/-${Number(l.deletions || 0)}</span>
+                  </div>
+                </div>
+              `
+            )
+            .join("")
+        : `<div class="meta">No stacked commits or uncommitted changes ahead of base ref.</div>`;
+    }
+    if (commentsEl) {
+      commentsEl.innerHTML = comments.length
+        ? comments
+            .slice()
+            .reverse()
+            .map(
+              (c: any) => `
+                <div class="tutor-intel-row">
+                  <div class="tutor-intel-row-head">
+                    <span class="tutor-intel-row-path">${escapeHtml(c.path)}:${Number(c.line)}</span>
+                    <span class="meta-tag">${escapeHtml(c.severity || "suggestion")}</span>
+                  </div>
+                  <div>${escapeHtml(c.body || "")}</div>
+                </div>
+              `
+            )
+            .join("")
+        : `<div class="meta">No inline review comments yet.</div>`;
+    }
+  } catch {
+    if (sumEl) sumEl.textContent = "Network error refreshing branch stack.";
+  }
+}
+
+export async function runShipChecklistView(): Promise<void> {
+  const sumEl = domEl("intelShipSummary");
+  const outEl = domEl("intelShipOutput");
+  const prBtn = domEl("intelShipOpenPrBtn");
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  const runTests = Boolean((domEl("intelShipRunTestsCheck") as HTMLInputElement | null)?.checked);
+  if (!sid) {
+    if (sumEl) sumEl.textContent = "Create or select a coding worktree session (/code) to run /ship gates.";
+    if (outEl) outEl.innerHTML = `<div class="meta">No active worktree session selected.</div>`;
+    prBtn?.classList.add("hidden");
+    return;
+  }
+  if (sumEl) sumEl.textContent = "Running /ship verification gates...";
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/ship-check`), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ runTests, testCommand: "npm test" }),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (sumEl) sumEl.textContent = data?.error || "/ship checks failed.";
+      return;
+    }
+    appState.tutorShipReport = data;
+    const cl = data.checklist || { readyToShip: false, steps: [], summary: "" };
+    if (sumEl) sumEl.textContent = String(cl.summary || "");
+    prBtn?.classList.toggle("hidden", !cl.readyToShip);
+    if (outEl) {
+      outEl.innerHTML = (Array.isArray(cl.steps) ? cl.steps : [])
+        .map(
+          (st: any) => `
+            <div class="tutor-intel-row">
+              <div class="tutor-intel-row-head">
+                <strong>${escapeHtml(st.label)}</strong>
+                <span class="meta-tag tutor-intel-step-${escapeHtml(st.status || "warn")}">${escapeHtml(String(st.status || "").toUpperCase())}</span>
+              </div>
+              <div class="meta">${escapeHtml(st.detail || "")}</div>
+            </div>
+          `
+        )
+        .join("");
+    }
+  } catch {
+    if (sumEl) sumEl.textContent = "Network error running /ship checks.";
+  }
+}
+
+let goalLoopTimerHandle: any = null;
+
+function renderGoalLoopUi(): void {
+  const st = appState.tutorGoalLoopState;
+  const metaEl = domEl("intelGoalStatusMeta");
+  const startBtn = domEl("intelGoalStartBtn");
+  const stopBtn = domEl("intelGoalStopBtn");
+  const logEl = domEl("intelGoalLog");
+  const banner = domEl("tutorGoalLoopBanner");
+  const bannerText = domEl("tutorGoalLoopBannerText");
+  const bannerStop = domEl("tutorGoalBannerStopBtn");
+
+  if (!st) {
+    if (metaEl) metaEl.textContent = "Idle";
+    startBtn?.classList.remove("hidden");
+    stopBtn?.classList.add("hidden");
+    banner?.classList.add("hidden");
+    return;
+  }
+  const running = Boolean(st.running);
+  const label = `${st.statusText || (running ? "Running" : "Stopped")} · ${st.iteration}/${st.maxIterations} (${st.condition})`;
+  if (metaEl) metaEl.textContent = label;
+  startBtn?.classList.toggle("hidden", running);
+  stopBtn?.classList.toggle("hidden", !running);
+  banner?.classList.toggle("hidden", !running && !st.showBanner);
+  if (bannerText) bannerText.textContent = label;
+  bannerStop?.classList.toggle("hidden", !running);
+  if (logEl) {
+    const logs = Array.isArray(st.logs) ? st.logs : [];
+    logEl.innerHTML = logs.length
+      ? logs.slice(-8).map((l: string) => `<div class="meta tabular">${escapeHtml(l)}</div>`).join("")
+      : `<div class="meta">Waiting for first iteration...</div>`;
+  }
+}
+
+export function stopGoalLoop(reason = "Stopped by user.", hideBanner = false): void {
+  if (goalLoopTimerHandle) {
+    clearTimeout(goalLoopTimerHandle);
+    goalLoopTimerHandle = null;
+  }
+  if (appState.tutorGoalLoopState) {
+    appState.tutorGoalLoopState.running = false;
+    if (hideBanner) appState.tutorGoalLoopState.showBanner = false;
+    appState.tutorGoalLoopState.statusText = reason;
+    appState.tutorGoalLoopState.logs = [
+      ...(appState.tutorGoalLoopState.logs || []),
+      `[${new Date().toLocaleTimeString()}] ${reason}`,
+    ].slice(-20);
+  }
+  renderGoalLoopUi();
+}
+
+export async function startGoalLoop(opts: { condition?: string; maxIterations?: number; intervalMs?: number } = {}): Promise<void> {
+  if (goalLoopTimerHandle) clearTimeout(goalLoopTimerHandle);
+  const rawCond = String(
+    opts.condition ?? (domEl("intelGoalConditionInput") as HTMLInputElement | null)?.value ?? "diagnostics"
+  ).trim();
+  const parsed = parseGoalCommandArg(rawCond);
+  const maxIterations = Math.max(
+    1,
+    Math.min(20, Number(opts.maxIterations ?? (domEl("intelGoalMaxInput") as HTMLInputElement | null)?.value ?? parsed.maxIterations))
+  );
+  const rawInterval = String((domEl("intelGoalIntervalInput") as HTMLInputElement | null)?.value || "").trim();
+  const intervalMs = opts.intervalMs || (rawInterval ? parseLoopIntervalMs(rawInterval) : parsed.intervalMs || 0);
+
+  appState.tutorGoalLoopState = {
+    running: true,
+    showBanner: true,
+    condition: parsed.condition,
+    mode: parsed.mode,
+    iteration: 0,
+    maxIterations,
+    intervalMs,
+    statusText: "Starting",
+    logs: [],
+  };
+  renderGoalLoopUi();
+
+  const step = async () => {
+    const st = appState.tutorGoalLoopState;
+    if (!st || !st.running) return;
+    st.iteration += 1;
+    st.statusText = `Iterating (${st.mode})`;
+    renderGoalLoopUi();
+
+    const sid = String(appState.codingActiveSessionId || "").trim();
+    const stamp = new Date().toLocaleTimeString();
+
+    if (st.mode === "diagnostics" && sid) {
+      try {
+        const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/diagnostics`), {
+          method: "POST",
+          credentials: "same-origin",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({}),
+        });
+        const data = await resp.json().catch(() => null);
+        const errs = Number(data?.errorCount ?? -1);
+        const ev = evaluateGoalExitCondition({
+          mode: "diagnostics",
+          errorCount: errs,
+          iteration: st.iteration,
+          maxIterations: st.maxIterations,
+        });
+        st.logs.push(`[${stamp}] #${st.iteration}: diagnostics -> ${errs} error(s)`);
+        if (ev.done) {
+          stopGoalLoop(ev.green ? "Green ✓" : ev.reason);
+          return;
+        }
+      } catch {
+        st.logs.push(`[${stamp}] #${st.iteration}: diagnostics request failed`);
+      }
+    } else if (st.mode === "command" && sid) {
+      try {
+        const cmd = splitCodingShellCommand(st.condition);
+        const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/exec`), {
+          method: "POST",
+          credentials: "same-origin",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ command: cmd.command, args: cmd.args }),
+        });
+        const data = await resp.json().catch(() => null);
+        const code = Number(data?.exitCode ?? (data?.ok ? 0 : 1));
+        const ev = evaluateGoalExitCondition({
+          mode: "command",
+          exitCode: code,
+          iteration: st.iteration,
+          maxIterations: st.maxIterations,
+        });
+        st.logs.push(`[${stamp}] #${st.iteration}: ${st.condition} -> exit ${code}`);
+        if (ev.done) {
+          stopGoalLoop(ev.green ? "Green ✓" : ev.reason);
+          return;
+        }
+      } catch {
+        st.logs.push(`[${stamp}] #${st.iteration}: command failed`);
+      }
+    } else if ((st.mode === "diagnostics" || st.mode === "command") && !sid) {
+      st.logs.push(
+        `[${stamp}] #${st.iteration}: No active coding worktree session — run /code first to loop ${st.mode} checks.`
+      );
+      stopGoalLoop("Needs /code session", false);
+      return;
+    } else {
+      const { activeId } = getTutorThreadsState();
+      st.logs.push(`[${stamp}] #${st.iteration}: dispatching prompt check (${st.condition.slice(0, 60)})`);
+      renderGoalLoopUi();
+      await executeThreadTurn(activeId, {
+        prompt: `Goal loop iteration ${st.iteration}/${st.maxIterations}: verify and advance goal — ${st.condition}`,
+      });
+      if (st.iteration >= st.maxIterations) {
+        stopGoalLoop(`Completed ${st.maxIterations} iteration(s).`);
+        return;
+      }
+    }
+
+    if (st.running) {
+      const delay = st.intervalMs > 0 ? st.intervalMs : 12_000;
+      st.statusText = `Waiting ${Math.round(delay / 1000)}s`;
+      renderGoalLoopUi();
+      goalLoopTimerHandle = setTimeout(() => void step(), delay);
+    }
+  };
+
+  void step();
+}
+
+export function renderUndoClearBanner(): void {
+  const banner = domEl("tutorUndoClearBanner");
+  const txt = domEl("tutorUndoClearText");
+  const buf = appState.tutorClearUndoBuffer;
+  if (!banner) return;
+  const { activeId } = getTutorThreadsState();
+  const visible = Boolean(buf && buf.threadId === activeId);
+  banner.classList.toggle("hidden", !visible);
+  if (visible && txt) {
+    const count = Array.isArray(buf.nodes) ? buf.nodes.length : 0;
+    txt.textContent = `Cleared ${count} message(s) from "${buf.title || "Thread"}".`;
+  }
+}
+
+export function clearActiveThreadWithUndo(): void {
+  const { threads, activeId } = getTutorThreadsState();
+  const active = threads.find((t: any) => t.id === activeId);
+  if (!active) return;
+  const undoBuf = createClearUndoBuffer(active);
+  if (!undoBuf) {
+    setBannerNotice("tutorRewindStatusNotice", "Thread is already empty.", "ok");
+    return;
+  }
+  appState.tutorClearUndoBuffer = undoBuf;
+  active.nodes = [];
+  active.activeRootId = "";
+  active.compactionSummary = "";
+  delete active.ropeRootHash;
+  delete active.ropeParentRootHash;
+  delete active.ropeNodes;
+  delete active.hashropeStats;
+  active.updatedAt = new Date().toISOString();
+  saveProjectThreads(threads, active.id);
+  renderTutorAll();
+  renderUndoClearBanner();
+  if (appState.tutorContextOpen) void refreshContextInspector();
+}
+
+export function undoClearActiveThread(): boolean {
+  const buf = appState.tutorClearUndoBuffer;
+  if (!buf) return false;
+  const { threads } = getTutorThreadsState();
+  const target = threads.find((t: any) => t.id === buf.threadId);
+  if (!target) return false;
+  const ok = restoreClearedThread(target, buf);
+  if (!ok) return false;
+  const firstNodeId = Array.isArray(target.nodes) && target.nodes[0]?.id ? String(target.nodes[0].id) : "";
+  if (firstNodeId) target.activeRootId = firstNodeId;
+  delete target.ropeRootHash;
+  delete target.ropeParentRootHash;
+  delete target.ropeNodes;
+  delete target.hashropeStats;
+  appState.tutorClearUndoBuffer = null;
+  saveProjectThreads(threads, target.id);
+  renderTutorAll();
+  renderUndoClearBanner();
+  if (appState.tutorContextOpen) void refreshContextInspector();
+  return true;
+}
+
+export async function runManualCompaction(focus = ""): Promise<void> {
+  const { threads, activeId } = getTutorThreadsState();
+  const thread = threads.find((t: any) => t.id === activeId) || threads[0];
+  if (!thread) return;
+  const activeNodes = getActiveThreadNodes(thread);
+  if (!activeNodes.length) {
+    setBannerNotice("tutorCompactStatusNotice", "No messages to compact yet.", "err");
+    return;
+  }
+  const cleanFocus = String(focus || "").trim();
+  const keepRecent = activeNodes.length > 2 ? 2 : 0;
+  const messages = activeNodes.map((n: any) => ({
+    role: n.role === "user" ? "user" : "model",
+    text: String(n.text || ""),
+  }));
+
+  setBannerNotice("tutorCompactStatusNotice", "Compacting conversation...", "ok");
+  let summary = "";
+  let mode = "deterministic";
+  let savedTokens = 0;
+  let savedPct = 0;
+
+  try {
+    const resp = await fetch(resolveSiteUrl("api/project/compact"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ messages, focus: cleanFocus, keepRecent }),
+    });
+    if (resp.ok) {
+      const data = await resp.json().catch(() => null);
+      if (data?.ok && data.summary) {
+        summary = String(data.summary);
+        mode = String(data.mode || "deterministic");
+        savedTokens = Number(data.savedTokens || 0);
+        savedPct = Number(data.savedPct || 0);
+      }
+    }
+  } catch {}
+
+  if (!summary) {
+    const foldCount = Math.max(1, activeNodes.length - keepRecent);
+    summary = buildDeterministicCompactionSummary(messages.slice(0, foldCount), cleanFocus);
+    mode = "deterministic";
+  }
+
+  // Save pre-compaction thread snapshot into undo buffer so user can revert if needed.
+  appState.tutorClearUndoBuffer = createClearUndoBuffer(thread);
+
+  const keptTail = keepRecent > 0 ? activeNodes.slice(-keepRecent).map((n: any) => ({ ...n })) : [];
+  if (keptTail.length > 0) {
+    keptTail[0].parentId = "";
+    for (let i = 1; i < keptTail.length; i++) {
+      keptTail[i - 1].activeChildId = keptTail[i].id;
+      keptTail[i].parentId = keptTail[i - 1].id;
+    }
+    keptTail[keptTail.length - 1].activeChildId = "";
+  }
+  thread.nodes = keptTail;
+  thread.activeRootId = keptTail[0]?.id || "";
+  thread.compactionSummary = summary;
+  delete thread.ropeRootHash;
+  delete thread.ropeParentRootHash;
+  delete thread.ropeNodes;
+  delete thread.hashropeStats;
+  thread.updatedAt = new Date().toISOString();
+  replaceThreadInCache(thread);
+  renderTutorAll();
+  renderUndoClearBanner();
+
+  const detail = savedTokens > 0
+    ? `Compacted (${mode}) · saved ~${savedTokens.toLocaleString()} tok (${savedPct}%).`
+    : `Compacted (${mode}) · anchor saved for future turns.`;
+  setBannerNotice("tutorCompactStatusNotice", detail, "ok");
+  const focusInp = domEl("tutorCompactFocusInput") as HTMLInputElement | null;
+  if (focusInp) focusInp.value = "";
+  await refreshContextInspector();
+}
+
+export async function captureTurnCheckpoint(thread: any, label: string): Promise<any | null> {
+  if (!thread) return null;
+  const activeNodes = getActiveThreadNodes(thread);
+  const existing = Array.isArray(thread.checkpoints) ? [...thread.checkpoints] : [];
+  const turnIndex = existing.length + 1;
+  const lastNodeId = activeNodes.length ? String(activeNodes[activeNodes.length - 1]?.id || "") : "";
+  const checkpointId = makeThreadUid("cp");
+  const cleanLabel = String(label || `Turn ${turnIndex}`).replace(/\s+/g, " ").trim().slice(0, 96);
+
+  let record = buildTurnCheckpointRecord({
+    checkpointId,
+    sessionId: appState.codingActiveSessionId || undefined,
+    threadId: thread.id,
+    turnIndex,
+    nodeCount: activeNodes.length,
+    lastNodeId,
+    label: cleanLabel,
+  });
+
+  if (appState.codingActiveSessionId) {
+    try {
+      const resp = await fetch(
+        resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(appState.codingActiveSessionId)}/checkpoints`),
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            threadId: thread.id,
+            turnIndex,
+            nodeCount: activeNodes.length,
+            lastNodeId,
+            label: cleanLabel,
+          }),
+        }
+      );
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        const remote = data?.checkpoint || data;
+        if (remote?.checkpointId) {
+          record = buildTurnCheckpointRecord({
+            ...record,
+            checkpointId: remote.checkpointId,
+            gitCommit: remote.gitCommit || "",
+            gitBranch: remote.gitBranch || "",
+            worktreeDirty: typeof remote.worktreeDirty === "boolean" ? remote.worktreeDirty : undefined,
+            createdAt: remote.createdAt || record.createdAt,
+          });
+        }
+      }
+    } catch {}
+  }
+
+  thread.checkpoints = [...existing.filter((c: any) => c.checkpointId !== record.checkpointId), record].slice(-30);
+  replaceThreadInCache(thread);
+  return record;
+}
+
+export function renderRewindPopover(checkpoints?: any[]): void {
+  const listEl = domEl("tutorRewindList");
+  if (!listEl) return;
+  const { threads, activeId } = getTutorThreadsState();
+  const thread = threads.find((t: any) => t.id === activeId) || threads[0];
+  const merged = Array.isArray(checkpoints)
+    ? checkpoints
+    : Array.isArray(appState.tutorRewindCheckpoints) && appState.tutorRewindCheckpoints.length
+      ? appState.tutorRewindCheckpoints
+      : Array.isArray(thread?.checkpoints)
+        ? thread.checkpoints
+        : [];
+  const items = [...merged].reverse();
+
+  if (!items.length) {
+    listEl.innerHTML = `<div class="meta">No checkpoints saved yet. Checkpoints are captured automatically before each turn, or click <strong>Save Checkpoint</strong>.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = items
+    .map((cp: any) => {
+      const sha = cp.gitCommit ? String(cp.gitCommit).slice(0, 7) : "";
+      const when = cp.createdAt ? new Date(cp.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+      return `
+        <div class="tutor-rewind-item" data-cp-id="${escapeHtml(cp.checkpointId)}">
+          <div class="tutor-rewind-head">
+            <div>
+              <strong>#${Number(cp.turnIndex || 0)} · ${escapeHtml(cp.label || "Checkpoint")}</strong>
+              <div class="meta tabular">${Number(cp.nodeCount || 0)} msg(s)${when ? ` · ${escapeHtml(when)}` : ""}${sha ? ` · git <code>${escapeHtml(sha)}</code>` : ""}${cp.worktreeDirty ? " · dirty" : ""}</div>
+            </div>
+            <button type="button" class="batch-btn" data-rewind-cp="${escapeHtml(cp.checkpointId)}">Rewind Here</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  listEl.querySelectorAll("button[data-rewind-cp]").forEach((btn: any) => {
+    btn.addEventListener("click", () => void executeRewindCheckpoint(String(btn.dataset.rewindCp || "")));
+  });
+}
+
+export async function refreshRewindCheckpoints(): Promise<void> {
+  const { threads, activeId } = getTutorThreadsState();
+  const thread = threads.find((t: any) => t.id === activeId) || threads[0];
+  const localList: any[] = Array.isArray(thread?.checkpoints) ? [...thread.checkpoints] : [];
+  const byId = new Map<string, any>();
+  for (const c of localList) if (c?.checkpointId) byId.set(c.checkpointId, c);
+
+  if (appState.codingActiveSessionId) {
+    try {
+      const resp = await fetch(
+        resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(appState.codingActiveSessionId)}/checkpoints`),
+        { credentials: "same-origin", headers: edgeAuthHeaders() }
+      );
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        const remoteList = Array.isArray(data?.checkpoints) ? data.checkpoints : [];
+        for (const r of remoteList) {
+          if (!r?.checkpointId) continue;
+          const prev = byId.get(r.checkpointId) || {};
+          byId.set(r.checkpointId, { ...prev, ...r });
+        }
+      }
+    } catch {}
+  }
+
+  const merged = Array.from(byId.values()).sort((a, b) =>
+    String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
+  );
+  appState.tutorRewindCheckpoints = merged;
+  renderRewindPopover(merged);
+}
+
+export async function executeRewindCheckpoint(checkpointId: string): Promise<void> {
+  const { threads, activeId } = getTutorThreadsState();
+  const thread = threads.find((t: any) => t.id === activeId) || threads[0];
+  if (!thread) return;
+  const list = Array.isArray(appState.tutorRewindCheckpoints) && appState.tutorRewindCheckpoints.length
+    ? appState.tutorRewindCheckpoints
+    : Array.isArray(thread.checkpoints)
+      ? thread.checkpoints
+      : [];
+
+  let targetId = String(checkpointId || "").trim();
+  if (!targetId || targetId === "last") {
+    targetId = String(list[list.length - 1]?.checkpointId || "");
+  }
+  const activeNodes = getActiveThreadNodes(thread);
+  const preview = computeRewindPreview(activeNodes, list, targetId);
+  if (!preview.ok || !preview.target) {
+    setBannerNotice("tutorRewindStatusNotice", preview.error || "Checkpoint not found.", "err");
+    return;
+  }
+
+  let gitNote = "";
+  if (preview.target.gitCommit && appState.codingActiveSessionId) {
+    try {
+      const resp = await fetch(
+        resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(appState.codingActiveSessionId)}/rewind`),
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ checkpointId: targetId }),
+        }
+      );
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data?.ok) {
+        setBannerNotice("tutorRewindStatusNotice", data?.error || "Git worktree rewind failed.", "err");
+        return;
+      }
+      gitNote = ` + worktree (${String(preview.target.gitCommit).slice(0, 7)})`;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("ai-kb-coding-event", { detail: { name: "code_rewind", status: "done" } }));
+      }
+    } catch (err: any) {
+      setBannerNotice("tutorRewindStatusNotice", `Rewind failed: ${err?.message || "network error"}`, "err");
+      return;
+    }
+  }
+
+  const keptNodes = preview.keptNodes.map((n: any) => ({ ...n }));
+  if (keptNodes.length > 0) keptNodes[keptNodes.length - 1].activeChildId = "";
+  thread.nodes = keptNodes;
+  thread.activeRootId = keptNodes[0]?.id || "";
+  delete thread.ropeRootHash;
+  delete thread.ropeParentRootHash;
+  delete thread.ropeNodes;
+  delete thread.hashropeStats;
+  thread.updatedAt = new Date().toISOString();
+  replaceThreadInCache(thread);
+  renderTutorAll();
+  setBannerNotice(
+    "tutorRewindStatusNotice",
+    `Rewound to #${preview.target.turnIndex} (dropped ${preview.droppedCount} msg(s))${gitNote}.`,
+    "ok"
+  );
+  if (appState.tutorContextOpen) void refreshContextInspector();
+}
+
 export function renderTutorAll(): void {
   renderTutorSidebar();
   renderTutorConversation();
@@ -656,6 +2142,7 @@ export function renderTutorAll(): void {
   renderTutorRoutingPopover();
   renderTutorSplitPane();
   renderHomePriorityDeck();
+  renderUndoClearBanner();
 }
 
 export async function pollBackgroundJob(
@@ -824,6 +2311,8 @@ export async function executeThreadTurn(
 
   const conversationMessages = buildConversationMessagesFromNodes(priorNodes, userText);
 
+  await captureTurnCheckpoint(thread, userText);
+
   const pair = appendTurnPairToThread(thread, {
     userText: opts.displayUserText || userText,
     modelText: "",
@@ -863,6 +2352,8 @@ export async function executeThreadTurn(
       topicScope,
       preferArtifact,
       enableTools,
+      planMode: Boolean(appState.tutorPlanMode),
+      compactionSummary: String(thread.compactionSummary || ""),
       clarificationResolved: Boolean(opts.clarificationResolved),
       background: Boolean(opts.backgroundOverride),
       ...(opts.allowSleepDirectServe ? { allowSleepDirectServe: true } : {}),
@@ -1085,6 +2576,19 @@ export function initTutorBindings(): void {
     void refreshSleepFollowupDrafts({ force: true });
   });
 
+  window.addEventListener("ai-kb-approve-plan", (e: any) => {
+    const detail = e?.detail || {};
+    const { activeId } = getTutorThreadsState();
+    const targetThreadId = String(detail.threadId || activeId || "");
+    const title = String(detail.planTitle || "Approved Plan").trim();
+    const body = String(detail.planBody || "").trim();
+    setPlanMode(false);
+    void executeThreadTurn(targetThreadId, {
+      prompt: `Plan approved — exit Plan Mode and implement the following plan now:\n\n# ${title}\n${body}`,
+      displayUserText: `Approved plan: ${title}`,
+    });
+  });
+
   window.addEventListener("ai-kb-select-sleep-followup", (e: any) => {
     const detail = e?.detail || {};
     const draftId = String(detail.draftId || "").trim();
@@ -1246,6 +2750,109 @@ export function initTutorBindings(): void {
       });
       return;
     }
+    if (slash?.cmd === "plan") {
+      if (inputBox) inputBox.value = "";
+      if (slash.arg) {
+        setPlanMode(true);
+        const { activeId } = getTutorThreadsState();
+        await executeThreadTurn(activeId, { prompt: slash.arg });
+      } else {
+        setPlanMode(!appState.tutorPlanMode);
+      }
+      return;
+    }
+    if (slash?.cmd === "compact") {
+      if (inputBox) inputBox.value = "";
+      setContextPopoverOpen(true);
+      await runManualCompaction(slash.arg || "");
+      return;
+    }
+    if (slash?.cmd === "context" || slash?.cmd === "rules") {
+      if (inputBox) inputBox.value = "";
+      setContextPopoverOpen(true);
+      return;
+    }
+    if (slash?.cmd === "rewind") {
+      if (inputBox) inputBox.value = "";
+      if (slash.arg) {
+        setRewindPopoverOpen(true);
+        await refreshRewindCheckpoints();
+        await executeRewindCheckpoint(slash.arg);
+      } else {
+        setRewindPopoverOpen(true);
+      }
+      return;
+    }
+    if (slash?.cmd === "clear") {
+      if (inputBox) inputBox.value = "";
+      clearActiveThreadWithUndo();
+      return;
+    }
+    if (slash?.cmd === "undo") {
+      if (inputBox) inputBox.value = "";
+      undoClearActiveThread();
+      return;
+    }
+    if (slash?.cmd === "lsp") {
+      if (inputBox) inputBox.value = "";
+      setCodeIntelPopoverOpen(true, "lsp");
+      if (slash.arg) {
+        const pInp = domEl("intelLspPathInput") as HTMLInputElement | null;
+        if (pInp) pInp.value = slash.arg;
+        await runLspSymbols();
+      }
+      return;
+    }
+    if (slash?.cmd === "security-review") {
+      if (inputBox) inputBox.value = "";
+      setCodeIntelPopoverOpen(true, "security");
+      await runSecurityAuditView(slash.arg.includes("--diff") ? "diff" : (appState.codingActiveSessionId ? "worktree" : "repo"));
+      return;
+    }
+    if (slash?.cmd === "code-review") {
+      if (inputBox) inputBox.value = "";
+      setCodeIntelPopoverOpen(true, "stack");
+      await refreshBranchStackView();
+      return;
+    }
+    if (slash?.cmd === "ship") {
+      if (inputBox) inputBox.value = "";
+      setCodeIntelPopoverOpen(true, "ship");
+      await runShipChecklistView();
+      return;
+    }
+    if (slash?.cmd === "goal" || slash?.cmd === "loop") {
+      if (inputBox) inputBox.value = "";
+      setCodeIntelPopoverOpen(true, "ship");
+      if (slash.arg === "stop") {
+        stopGoalLoop("Stopped via command.");
+      } else {
+        const cInp = domEl("intelGoalConditionInput") as HTMLInputElement | null;
+        if (cInp && slash.arg) cInp.value = slash.arg;
+        await startGoalLoop({
+          condition: slash.arg || "diagnostics",
+          intervalMs: slash.cmd === "loop" ? 30_000 : 0,
+        });
+      }
+      return;
+    }
+    if (slash?.cmd === "hooks") {
+      if (inputBox) inputBox.value = "";
+      setExtPopoverOpen(true, "hooks");
+      return;
+    }
+    if (slash?.cmd === "skills" || slash?.cmd === "skill-doctor" || slash?.cmd === "plugin") {
+      if (inputBox) inputBox.value = "";
+      setExtPopoverOpen(true, "skills");
+      if (slash.cmd === "skill-doctor") await runSkillDoctorView();
+      else if (slash.cmd === "plugin" && slash.arg.includes("eval")) await runPluginEvalView();
+      return;
+    }
+    if (slash?.cmd === "team" || slash?.cmd === "permissions") {
+      if (inputBox) inputBox.value = "";
+      setExtPopoverOpen(true, "team");
+      return;
+    }
     if (inputBox) inputBox.value = "";
     const { activeId } = getTutorThreadsState();
     await executeThreadTurn(activeId, { prompt: raw });
@@ -1266,6 +2873,11 @@ export function initTutorBindings(): void {
   if (inputBox && !inputBox.dataset.bound) {
     inputBox.dataset.bound = "1";
     inputBox.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "Tab" && e.shiftKey) {
+        e.preventDefault();
+        setPlanMode(!appState.tutorPlanMode);
+        return;
+      }
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         void submit();
@@ -1620,6 +3232,226 @@ export function initTutorBindings(): void {
       inputBox.focus();
     }
   });
+  domEl("tutorPlanModeBtn")?.addEventListener("click", () => {
+    setPlanMode(!appState.tutorPlanMode);
+  });
+  domEl("tutorPlanExitBtn")?.addEventListener("click", () => {
+    setPlanMode(false);
+  });
+  domEl("tutorSlashContextBtn")?.addEventListener("click", () => {
+    setContextPopoverOpen(!appState.tutorContextOpen);
+  });
+  domEl("tutorContextBudgetMeta")?.addEventListener("click", () => {
+    setContextPopoverOpen(!appState.tutorContextOpen);
+  });
+  domEl("tutorContextRefreshBtn")?.addEventListener("click", () => {
+    void refreshContextInspector();
+  });
+  domEl("tutorContextCloseBtn")?.addEventListener("click", () => {
+    setContextPopoverOpen(false);
+  });
+  domEl("tutorSlashCompactBtn")?.addEventListener("click", () => {
+    setContextPopoverOpen(true);
+    const focusInp = domEl("tutorCompactFocusInput") as HTMLInputElement | null;
+    if (focusInp) focusInp.focus();
+  });
+  domEl("tutorCompactRunBtn")?.addEventListener("click", () => {
+    const focusInp = domEl("tutorCompactFocusInput") as HTMLInputElement | null;
+    void runManualCompaction(focusInp?.value || "");
+  });
+  domEl("tutorCompactFocusInput")?.addEventListener("keydown", (e: any) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void runManualCompaction(e.target?.value || "");
+    }
+  });
+  domEl("tutorSlashRewindBtn")?.addEventListener("click", () => {
+    setRewindPopoverOpen(!appState.tutorRewindOpen);
+  });
+  domEl("tutorRewindCloseBtn")?.addEventListener("click", () => {
+    setRewindPopoverOpen(false);
+  });
+  domEl("tutorRewindCaptureBtn")?.addEventListener("click", async () => {
+    const { threads, activeId } = getTutorThreadsState();
+    const active = threads.find((t: any) => t.id === activeId) || threads[0];
+    if (!active) return;
+    const cp = await captureTurnCheckpoint(active, "Manual checkpoint");
+    if (cp) {
+      await refreshRewindCheckpoints();
+      setBannerNotice("tutorRewindStatusNotice", `Saved checkpoint #${cp.turnIndex}.`, "ok");
+    }
+  });
+  domEl("tutorRewindClearBtn")?.addEventListener("click", () => {
+    setRewindPopoverOpen(false);
+    clearActiveThreadWithUndo();
+  });
+  domEl("tutorUndoClearBtn")?.addEventListener("click", () => {
+    undoClearActiveThread();
+  });
+  domEl("tutorUndoClearDismissBtn")?.addEventListener("click", () => {
+    appState.tutorClearUndoBuffer = null;
+    renderUndoClearBanner();
+  });
+
+  // Category 2: Code Intelligence, Security, Stack Review, Ship & Goal Loop bindings
+  domEl("tutorCodeIntelCloseBtn")?.addEventListener("click", () => setCodeIntelPopoverOpen(false));
+  domEl("tutorSlashLspBtn")?.addEventListener("click", () => {
+    setCodeIntelPopoverOpen(!(appState.tutorCodeIntelOpen && appState.tutorCodeIntelTab === "lsp"), "lsp");
+  });
+  domEl("tutorSlashGoalBtn")?.addEventListener("click", () => {
+    setCodeIntelPopoverOpen(!(appState.tutorCodeIntelOpen && appState.tutorCodeIntelTab === "ship"), "ship");
+  });
+  domEl("tutorSlashSecurityBtn")?.addEventListener("click", () => {
+    const willOpen = !(appState.tutorCodeIntelOpen && appState.tutorCodeIntelTab === "security");
+    setCodeIntelPopoverOpen(willOpen, "security");
+  });
+  domEl("tutorSlashShipBtn")?.addEventListener("click", () => {
+    const willOpen = !(appState.tutorCodeIntelOpen && appState.tutorCodeIntelTab === "ship");
+    setCodeIntelPopoverOpen(willOpen, "ship");
+  });
+  document.querySelectorAll("button[data-intel-tab]").forEach((btn: any) => {
+    btn.addEventListener("click", () => {
+      const t = String(btn.dataset.intelTab || "lsp") as "lsp" | "security" | "stack" | "ship";
+      setCodeIntelTab(t);
+    });
+  });
+  domEl("intelLspRefreshCfgBtn")?.addEventListener("click", () => void refreshLspConfig());
+  domEl("intelLspSymbolsBtn")?.addEventListener("click", () => void runLspSymbols());
+  domEl("intelLspHoverBtn")?.addEventListener("click", () => void runLspPointAction("hover"));
+  domEl("intelLspDefBtn")?.addEventListener("click", () => void runLspPointAction("definition"));
+  domEl("intelLspRefsBtn")?.addEventListener("click", () => void runLspPointAction("references"));
+  domEl("intelLspRenamePreviewBtn")?.addEventListener("click", () => void runLspRename(true));
+  domEl("intelLspRenameApplyBtn")?.addEventListener("click", () => void runLspRename(false));
+
+  domEl("intelSecScanDiffBtn")?.addEventListener("click", () => void runSecurityAuditView("diff"));
+  domEl("intelSecScanAllBtn")?.addEventListener("click", () => void runSecurityAuditView(appState.codingActiveSessionId ? "worktree" : "repo"));
+
+  domEl("intelStackRefreshBtn")?.addEventListener("click", () => void refreshBranchStackView());
+  domEl("intelReviewCommentForm")?.addEventListener("submit", async (e: Event) => {
+    e.preventDefault();
+    const sid = String(appState.codingActiveSessionId || "").trim();
+    if (!sid) {
+      const sEl = domEl("intelStackSummary");
+      if (sEl) sEl.textContent = "Create or select a coding worktree session to post inline review comments.";
+      return;
+    }
+    const pInp = domEl("intelCommentPathInput") as HTMLInputElement | null;
+    const lInp = domEl("intelCommentLineInput") as HTMLInputElement | null;
+    const sevSel = domEl("intelCommentSevSelect") as HTMLSelectElement | null;
+    const bInp = domEl("intelCommentBodyInput") as HTMLInputElement | null;
+    const body = String(bInp?.value || "").trim();
+    if (!pInp?.value.trim() || !body) return;
+    const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/review-comments`), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        path: pInp.value.trim(),
+        line: Number(lInp?.value) || 1,
+        severity: sevSel?.value || "suggestion",
+        body,
+      }),
+    }).catch(() => null);
+    if (resp?.ok) {
+      if (bInp) bInp.value = "";
+      await refreshBranchStackView();
+    }
+  });
+
+  domEl("intelShipRunBtn")?.addEventListener("click", () => void runShipChecklistView());
+  domEl("intelShipOpenPrBtn")?.addEventListener("click", () => {
+    setCodeIntelPopoverOpen(false);
+    appState.tutorArtifactMode = "code";
+    renderArtifactWorkspace();
+    domEl("codingOpenPrBtn")?.click();
+  });
+
+  domEl("intelGoalStartBtn")?.addEventListener("click", () => void startGoalLoop());
+  domEl("intelGoalStopBtn")?.addEventListener("click", () => stopGoalLoop("Stopped by user.", true));
+  domEl("tutorGoalBannerStopBtn")?.addEventListener("click", () => stopGoalLoop("Stopped by user.", true));
+  domEl("tutorGoalOpenBtn")?.addEventListener("click", () => setCodeIntelPopoverOpen(true, "ship"));
+
+  // Category 3: Lifecycle Hooks, Skills & Plugins, Peer-to-Peer Agent Teams bindings
+  domEl("tutorExtCloseBtn")?.addEventListener("click", () => setExtPopoverOpen(false));
+  domEl("tutorSlashHooksBtn")?.addEventListener("click", () => {
+    setExtPopoverOpen(!(appState.tutorExtOpen && appState.tutorExtTab === "hooks"), "hooks");
+  });
+  domEl("tutorSlashSkillsBtn")?.addEventListener("click", () => {
+    setExtPopoverOpen(!(appState.tutorExtOpen && appState.tutorExtTab === "skills"), "skills");
+  });
+  domEl("tutorSlashTeamBtn")?.addEventListener("click", () => {
+    setExtPopoverOpen(!(appState.tutorExtOpen && appState.tutorExtTab === "team"), "team");
+  });
+  document.querySelectorAll("button[data-ext-tab]").forEach((btn: any) => {
+    btn.addEventListener("click", () => {
+      setExtTab(String(btn.dataset.extTab || "hooks") as "hooks" | "skills" | "team");
+    });
+  });
+  domEl("extHooksReloadBtn")?.addEventListener("click", () => void refreshHooksView());
+  domEl("extHookRunBtn")?.addEventListener("click", () => void runHooksTestView());
+  domEl("extSkillsRefreshBtn")?.addEventListener("click", () => void refreshSkillsAndPluginsView());
+  domEl("extSkillDoctorBtn")?.addEventListener("click", () => void runSkillDoctorView());
+  domEl("extPluginEvalBtn")?.addEventListener("click", () => void runPluginEvalView());
+  domEl("extTeamRefreshBtn")?.addEventListener("click", () => void refreshTeamStateView());
+  domEl("extTeamTaskForm")?.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const tInp = domEl("extTeamTaskTitleInput") as HTMLInputElement | null;
+    const pSel = domEl("extTeamTaskPrioSelect") as HTMLSelectElement | null;
+    const title = String(tInp?.value || "").trim();
+    if (!title) return;
+    await fetch(resolveSiteUrl("api/coding/team/tasks"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ title, priority: String(pSel?.value || "normal") }),
+    }).catch(() => {});
+    if (tInp) tInp.value = "";
+    await refreshTeamStateView();
+  });
+  domEl("extTeamMsgForm")?.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const fromInp = domEl("extTeamMsgFromInput") as HTMLInputElement | null;
+    const toInp = domEl("extTeamMsgToInput") as HTMLInputElement | null;
+    const bodyInp = domEl("extTeamMsgBodyInput") as HTMLInputElement | null;
+    const body = String(bodyInp?.value || "").trim();
+    if (!body) return;
+    await fetch(resolveSiteUrl("api/coding/team/messages"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        from: String(fromInp?.value || "coordinator").trim(),
+        to: String(toInp?.value || "broadcast").trim(),
+        body,
+      }),
+    }).catch(() => {});
+    if (bodyInp) bodyInp.value = "";
+    await refreshTeamStateView();
+  });
+  domEl("extTeamMarkReadBtn")?.addEventListener("click", async () => {
+    await fetch(resolveSiteUrl("api/coding/team/messages/read"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ viewerName: "coordinator" }),
+    }).catch(() => {});
+    await refreshTeamStateView();
+  });
+  domEl("extTeamDemoPermBtn")?.addEventListener("click", async () => {
+    await fetch(resolveSiteUrl("api/coding/team/permissions"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        agentName: "worker-2",
+        toolName: "code_exec",
+        summary: "Run npm test inside isolated worktree",
+        risk: "low",
+      }),
+    }).catch(() => {});
+    await refreshTeamStateView();
+  });
+
   domEl("tutorCopyPromptBtn")?.addEventListener("click", () => {
     const promptVal = String(inputBox?.value || "").trim() || "Summarize my weak study areas and give me 3 practice drills.";
     const grounded = [

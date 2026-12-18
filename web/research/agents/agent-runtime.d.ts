@@ -41,7 +41,7 @@ export declare function resolveMergedWorkspaceTokensCore({ request, activePack, 
 /**
  * Shared system prompt builder across Express and Cloudflare Worker tutors.
  */
-export declare function buildTutorSystemPromptLayoutCore({ instructions, sources, conflicts, preferArtifact, projectMemory, knowledgeGraphContext, threadRole, toolsEnabled, mcpConnectors, activePack, maxSources, maxSourceChars, readDiskSource, priorSourceOrder, standingRulesPrompt, securityPolicyParts, trustedPolicyParts, untrustedDynamicSections, codingSessionContext, maxTotalChars, untrustedDynamicMaxChars, }?: any): {
+export declare function buildTutorSystemPromptLayoutCore({ instructions, sources, conflicts, preferArtifact, projectMemory, knowledgeGraphContext, threadRole, toolsEnabled, mcpConnectors, activePack, maxSources, maxSourceChars, readDiskSource, priorSourceOrder, standingRulesPrompt, securityPolicyParts, trustedPolicyParts, untrustedDynamicSections, codingSessionContext, repoRulesContext, planMode, socraticFrictionContext, maxTotalChars, untrustedDynamicMaxChars, }?: any): {
     systemInstruction: string;
     prefixText: string;
     deltaText: string;

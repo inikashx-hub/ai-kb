@@ -351,6 +351,25 @@ export interface WebAppState {
   sleepInferences: any[];
   sleepInferenceDismissedIds: string[];
   activeAmbientInsightCue: any;
+  tutorPlanMode: boolean;
+  tutorContextOpen: boolean;
+  tutorContextData: any;
+  tutorRepoRules: any;
+  tutorRewindOpen: boolean;
+  tutorRewindCheckpoints: any[];
+  tutorClearUndoBuffer: any;
+  tutorCodeIntelOpen: boolean;
+  tutorCodeIntelTab: string;
+  tutorLspConfig: any;
+  tutorSecurityReport: any;
+  tutorStackReport: any;
+  tutorShipReport: any;
+  tutorGoalLoopState: any;
+  tutorExtOpen: boolean;
+  tutorExtTab: string;
+  tutorHooksState: any;
+  tutorSkillsState: any;
+  tutorTeamState: any;
   [key: string]: any;
 }
 

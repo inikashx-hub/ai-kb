@@ -36,6 +36,14 @@ import {
 } from '../../../web/lib/project-core.mjs';
 import { sanitizeTenantId } from '../../../web/lib/tenancy-core.mjs';
 import { selectFollowupChipsForTurn } from '../../../web/lib/sleep-time-compute-core.mjs';
+import {
+  buildDeterministicCompactionSummary,
+  buildFocusedCompactionPrompt,
+  computeContextBreakdown,
+  estimateTextTokens,
+  filterToolsForPlanMode,
+  getCodingToolDeclarations,
+} from '../../../web/lib/coding-session-core.mjs';
 import { ROOT_REAL } from '../config/env.js';
 import { THINKING_LEVEL_MAP, raceWithAbort, sleepWithAbort } from '../services/ai-runtime.js';
 import type { ServerRuntimeContext } from '../types.js';
@@ -81,8 +89,13 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
     res.write(': connected\n\n');
-    if (params.contextBudget) {
-      res.write(`data: ${JSON.stringify({ contextBudget: params.contextBudget })}\n\n`);
+    if (params.contextBudget || params.contextBreakdown || params.repoRules) {
+      res.write(`data: ${JSON.stringify({
+        ...(params.contextBudget ? { contextBudget: params.contextBudget } : {}),
+        ...(params.contextBreakdown ? { contextBreakdown: params.contextBreakdown } : {}),
+        ...(params.repoRules ? { repoRules: params.repoRules } : {}),
+        planMode: Boolean(params.planMode),
+      })}\n\n`);
     }
 
     let aborted = false;
@@ -1022,5 +1035,170 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       }
       res.end();
     }
+  });
+
+  app.post('/api/project/context', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ ok: false, error: tenant.error });
+    const wsId = tenant.workspaceId;
+    const body = req.body || {};
+    const messages = Array.isArray(body.messages) ? body.messages : [];
+    const sources = Array.isArray(body.sources) ? body.sources : [];
+    const codingSessionId = String(body.codingSessionId || '').trim().slice(0, 64);
+    const activePath = String(body.activePath || '').trim().slice(0, 240);
+    const planMode = Boolean(body.planMode);
+    const toolsEnabled = body.enableTools !== false;
+
+    let repoRules: any = { ok: true, files: [], totalChars: 0, totalTokensEst: 0, promptBlock: '', byScope: { user: 0, root: 0, subdir: 0 } };
+    try {
+      if (ctx.codingManager?.discoverRepoRules) {
+        const discovered = ctx.codingManager.discoverRepoRules({
+          workspaceId: wsId,
+          sessionId: codingSessionId,
+          activePath,
+        });
+        if (discovered?.ok) repoRules = discovered;
+      }
+    } catch {}
+
+    const activePack = await ctx.resolveRequestDomainPackAsync(req, body, wsId);
+    const systemPrompt = ctx.buildTutorSystemPrompt({
+      instructions: body.instructions || '',
+      sources,
+      preferArtifact: Boolean(body.preferArtifact),
+      projectMemory: body.projectMemory || '',
+      repoRulesContext: repoRules.promptBlock || '',
+      planMode,
+      threadRole: body.role || 'worker',
+      toolsEnabled,
+      activePack,
+    });
+    const toolDecls = toolsEnabled
+      ? (planMode ? filterToolsForPlanMode(getCodingToolDeclarations()) : getCodingToolDeclarations())
+      : [];
+
+    const breakdown = computeContextBreakdown({
+      maxTokens: Number(body.maxContextTokens) || 48_000,
+      systemPrompt,
+      instructions: String(body.instructions || ''),
+      repoRulesText: repoRules.promptBlock || '',
+      repoRuleCount: Array.isArray(repoRules.files) ? repoRules.files.length : 0,
+      projectMemory: String(body.projectMemory || ''),
+      messages,
+      compactionSummary: String(body.compactionSummary || ''),
+      sources,
+      toolDeclarations: toolDecls,
+    });
+
+    return res.json({
+      ok: true,
+      workspaceId: wsId,
+      planMode,
+      breakdown,
+      repoRules: {
+        files: (Array.isArray(repoRules.files) ? repoRules.files : []).map((f: any) => ({
+          path: f.path,
+          name: f.name,
+          scope: f.scope,
+          depth: f.depth,
+          isLocal: Boolean(f.isLocal),
+          chars: f.chars,
+          tokensEst: f.tokensEst,
+          truncated: Boolean(f.truncated),
+          preview: String(f.content || '').slice(0, 320),
+        })),
+        totalChars: Number(repoRules.totalChars || 0),
+        totalTokensEst: Number(repoRules.totalTokensEst || 0),
+        byScope: repoRules.byScope || { user: 0, root: 0, subdir: 0 },
+      },
+    });
+  });
+
+  app.post('/api/project/compact', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ ok: false, error: tenant.error });
+    const wsId = tenant.workspaceId;
+    const body = req.body || {};
+    const messages = Array.isArray(body.messages) ? body.messages : [];
+    const focus = String(body.focus || '').trim().slice(0, 500);
+    const keepRecent = Math.max(0, Math.min(6, Number(body.keepRecent ?? 2)));
+
+    if (!messages.length) {
+      return res.status(400).json({ ok: false, error: 'No conversation messages to compact.' });
+    }
+
+    const beforeTokens = messages.reduce((sum: number, m: any) => {
+      const txt =
+        typeof m?.text === 'string'
+          ? m.text
+          : Array.isArray(m?.parts)
+            ? m.parts.map((p: any) => p?.text || '').join(' ')
+            : '';
+      return sum + estimateTextTokens(txt);
+    }, 0);
+
+    const foldCount = Math.max(1, messages.length > keepRecent ? messages.length - keepRecent : messages.length);
+    const toCompact = messages.slice(0, foldCount);
+    const keptTail = messages.slice(foldCount);
+
+    let summary = '';
+    let mode: 'gemini' | 'deterministic' = 'deterministic';
+
+    try {
+      const { keys } = await ctx.resolveEffectiveGeminiKeysForWorkspace(wsId);
+      if (keys.length > 0 && body.deterministicOnly !== true) {
+        const prompt = buildFocusedCompactionPrompt(toCompact, focus);
+        const ai = await ctx.getServerAiClient({ slotIndex: 0, apiKey: keys[0] });
+        if (ai) {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(new Error('Compaction timeout')), 18_000);
+          try {
+            const resp: any = await raceWithAbort(
+              ai.models.generateContent({
+                model: 'gemini-3.5-flash-lite',
+                contents: prompt,
+                config: { abortSignal: ctrl.signal },
+              }),
+              ctrl.signal,
+              'Compaction timed out'
+            );
+            const candidate = String(resp?.text || '').trim();
+            if (candidate.length >= 20) {
+              summary = candidate.includes('<session-summary>')
+                ? candidate
+                : `<session-summary>\n${candidate}\n</session-summary>`;
+              mode = 'gemini';
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      }
+    } catch {
+      // Fall back to deterministic compaction cleanly
+    }
+
+    if (!summary) {
+      summary = buildDeterministicCompactionSummary(toCompact, focus);
+      mode = 'deterministic';
+    }
+
+    const tailTokens = keptTail.reduce((sum: number, m: any) => sum + estimateTextTokens(String(m?.text || '')), 0);
+    const afterTokens = estimateTextTokens(summary) + tailTokens;
+    const savedTokens = Math.max(0, beforeTokens - afterTokens);
+    const savedPct = beforeTokens > 0 ? Math.round((savedTokens / beforeTokens) * 100) : 0;
+
+    return res.json({
+      ok: true,
+      mode,
+      focus,
+      summary,
+      compactedCount: toCompact.length,
+      keptTailCount: keptTail.length,
+      beforeTokens,
+      afterTokens,
+      savedTokens,
+      savedPct,
+    });
   });
 }

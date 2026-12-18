@@ -8,7 +8,11 @@ import {
 } from "../core/state.js";
 import { copyText, domEl, resolveSiteUrl } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
-import { parseUnifiedDiffFiles, splitCodingShellCommand } from "../../lib/coding-session-core.mjs";
+import {
+  parsePlanDraftFromResponse,
+  parseUnifiedDiffFiles,
+  splitCodingShellCommand,
+} from "../../lib/coding-session-core.mjs";
 import {
   buildSandboxedArtifactSrcdoc,
   buildUnifiedLibraryCatalog,
@@ -633,17 +637,49 @@ export function renderTutorConversation(): void {
       })
     : [];
 
+  const planLookup = new Map<string, { title: string; body: string }>();
   msgBox.innerHTML = nodes
     .map((n: any) => {
       const isUser = n.role === "user";
       const toolTimelineHtml = isUser ? "" : renderToolEventsTimelineHtml(n.toolEvents || [], Boolean(n.isStreaming));
+      const parsedPlan = isUser
+        ? { cleanText: n.text || "", plans: [] as any[] }
+        : parsePlanDraftFromResponse(n.text || "");
+      const bodySourceText = isUser
+        ? n.text || ""
+        : parsedPlan.cleanText ||
+          (parsedPlan.plans.length
+            ? ""
+            : n.isStreaming
+              ? Array.isArray(n.toolEvents) && n.toolEvents.length
+                ? "Synthesizing results..."
+                : "Thinking..."
+              : "");
       const html = isUser
         ? `<div class="tutor-user-text">${escapeHtml(n.text || "")}</div>`
-        : renderMarkdownSafe(
-            n.text || (n.isStreaming ? (Array.isArray(n.toolEvents) && n.toolEvents.length ? "Synthesizing results..." : "Thinking...") : ""),
-            n.sources || appState.tutorActiveSources || [],
-            allArts
-          );
+        : bodySourceText
+          ? renderMarkdownSafe(bodySourceText, n.sources || appState.tutorActiveSources || [], allArts)
+          : "";
+      const planCardsHtml = !isUser && parsedPlan.plans.length
+        ? parsedPlan.plans
+            .map((p: any, idx: number) => {
+              const key = `${String(n.id || "m")}:${String(p.id || idx)}`;
+              planLookup.set(key, { title: String(p.title || "Proposed Plan"), body: String(p.body || "") });
+              return `
+                <div class="tutor-plan-card" data-plan-key="${escapeHtml(key)}">
+                  <div class="tutor-plan-card-head">
+                    <div>
+                      <div class="tutor-plan-card-kicker">READ-ONLY PLAN DRAFT</div>
+                      <strong>${escapeHtml(p.title || "Proposed Implementation Plan")}</strong>
+                    </div>
+                    <button type="button" class="primary-btn" data-approve-plan="${escapeHtml(key)}">Approve Plan &amp; Exit Plan Mode</button>
+                  </div>
+                  <div class="tutor-plan-card-body">${renderMarkdownSafe(p.body || "", n.sources || appState.tutorActiveSources || [], allArts)}</div>
+                </div>
+              `;
+            })
+            .join("")
+        : "";
       const artIds = Array.isArray(n.artifactIds) ? n.artifactIds : [];
       const artCards = artIds
         .map((id: string) => {
@@ -694,6 +730,7 @@ export function renderTutorConversation(): void {
           </div>
           ${toolTimelineHtml}
           <div class="tutor-msg-body">${html}</div>
+          ${planCardsHtml}
           ${artCards}
           ${followupChipsHtml}
         </div>
@@ -703,6 +740,23 @@ export function renderTutorConversation(): void {
 
   msgBox.querySelectorAll("button[data-open-art]").forEach((btn: any) => {
     btn.addEventListener("click", () => renderArtifactWorkspace(btn.dataset.openArt || ""));
+  });
+  msgBox.querySelectorAll("button[data-approve-plan]").forEach((btn: any) => {
+    btn.addEventListener("click", () => {
+      const key = String(btn.dataset.approvePlan || "");
+      const entry = planLookup.get(key);
+      if (typeof window !== "undefined" && entry) {
+        window.dispatchEvent(
+          new CustomEvent("ai-kb-approve-plan", {
+            detail: {
+              threadId: active.id,
+              planTitle: entry.title,
+              planBody: entry.body,
+            },
+          })
+        );
+      }
+    });
   });
   msgBox.querySelectorAll("button[data-sleep-followup-id]").forEach((btn: any) => {
     btn.addEventListener("click", () => {

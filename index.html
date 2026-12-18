@@ -181,6 +181,242 @@
         <div class="tutor-hashrope-grid" id="tutorHashropeGrid"></div>
       </div>
 
+      <div id="tutorContextPopover" class="tutor-routing-popover tutor-context-popover hidden" role="region" aria-label="Context breakdown and repository rules">
+        <div class="tutor-routing-head">
+          <div>
+            <strong>Context Budget &amp; Repo Rules</strong>
+            <div class="meta" id="tutorContextPopoverSub">Live token breakdown · Auto-discovered CLAUDE.md / AGENTS.md / REVIEW.md</div>
+          </div>
+          <div class="btns">
+            <span class="meta tabular" id="tutorContextTotalsLabel">0 / 48,000 tok</span>
+            <button type="button" class="batch-btn" id="tutorContextRefreshBtn" aria-label="Refresh context breakdown">Refresh</button>
+            <button type="button" class="batch-btn" id="tutorContextCloseBtn" aria-label="Close context inspector">Done</button>
+          </div>
+        </div>
+        <div class="tutor-ctx-bar" id="tutorContextBar" role="img" aria-label="Proportional context usage bar"></div>
+        <div class="tutor-ctx-grid" id="tutorContextGrid"></div>
+        <div class="tutor-ctx-rules-wrap">
+          <div class="tutor-ctx-section-head">
+            <strong>Repo Rules Hierarchy</strong>
+            <span class="meta tabular" id="tutorRepoRulesCount">0 loaded</span>
+          </div>
+          <div class="tutor-ctx-rules-list" id="tutorRepoRulesList"></div>
+        </div>
+        <div class="tutor-ctx-compact-row">
+          <input type="text" id="tutorCompactFocusInput" placeholder="Optional compaction focus (e.g. keep auth bug details &amp; modified paths)..." aria-label="Compaction focus instruction" />
+          <button type="button" class="primary-btn" id="tutorCompactRunBtn">Compact Now</button>
+        </div>
+        <div class="meta hidden" id="tutorCompactStatusNotice" role="status" aria-live="polite"></div>
+      </div>
+
+      <div id="tutorRewindPopover" class="tutor-routing-popover tutor-rewind-popover hidden" role="region" aria-label="Unified conversation and worktree rewind checkpoints">
+        <div class="tutor-routing-head">
+          <div>
+            <strong>Turn Rewind Checkpoints</strong>
+            <div class="meta" id="tutorRewindPopoverSub">Restore conversation history and Git worktree state together</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="tutorRewindCaptureBtn" aria-label="Capture checkpoint now">Save Checkpoint</button>
+            <button type="button" class="batch-btn" id="tutorRewindClearBtn" aria-label="Clear thread with undo">Clear Chat</button>
+            <button type="button" class="batch-btn" id="tutorRewindCloseBtn" aria-label="Close rewind checkpoints">Done</button>
+          </div>
+        </div>
+        <div class="tutor-rewind-list" id="tutorRewindList"></div>
+        <div class="meta hidden" id="tutorRewindStatusNotice" role="status" aria-live="polite"></div>
+      </div>
+
+      <div id="tutorCodeIntelPopover" class="tutor-routing-popover tutor-intel-popover hidden" role="region" aria-label="Code intelligence, security review, stacked PR review, ship checks, and goal loops">
+        <div class="tutor-routing-head">
+          <div>
+            <strong>Code Intelligence &amp; Verification</strong>
+            <div class="meta" id="tutorCodeIntelSub">LSP (.lsp.json + TS Language Service) · Security Audit · Stack Review · Ship &amp; Goal Loops</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="tutorCodeIntelCloseBtn" aria-label="Close code intelligence panel">Done</button>
+          </div>
+        </div>
+        <div class="segmented tutor-intel-tabs" role="tablist" aria-label="Code intelligence sections">
+          <button type="button" class="seg-btn active" id="intelTabLsp" data-intel-tab="lsp" role="tab" aria-selected="true">LSP &amp; Symbols</button>
+          <button type="button" class="seg-btn" id="intelTabSecurity" data-intel-tab="security" role="tab" aria-selected="false">Security</button>
+          <button type="button" class="seg-btn" id="intelTabStack" data-intel-tab="stack" role="tab" aria-selected="false">Stack &amp; Review</button>
+          <button type="button" class="seg-btn" id="intelTabShip" data-intel-tab="ship" role="tab" aria-selected="false">Ship &amp; Goal</button>
+        </div>
+
+        <div class="tutor-intel-panel" id="intelPanelLsp">
+          <div class="tutor-intel-meta-row">
+            <span class="meta tabular" id="intelLspConfigMeta">Checking .lsp.json &amp; TypeScript Language Service...</span>
+            <button type="button" class="batch-btn" id="intelLspRefreshCfgBtn">Reload .lsp.json</button>
+          </div>
+          <div class="tutor-intel-form-row">
+            <input type="text" id="intelLspPathInput" placeholder="File path (e.g. src/research/workspace/repo-memory.ts)" aria-label="LSP target file path" />
+            <input type="number" id="intelLspLineInput" min="1" value="1" class="tutor-intel-num" aria-label="Line number" title="Line (1-based)" />
+            <input type="number" id="intelLspColInput" min="1" value="1" class="tutor-intel-num" aria-label="Column number" title="Column (1-based)" />
+          </div>
+          <div class="tutor-intel-form-row">
+            <button type="button" class="batch-btn" id="intelLspSymbolsBtn">Symbols</button>
+            <button type="button" class="batch-btn" id="intelLspHoverBtn">Hover Type</button>
+            <button type="button" class="batch-btn" id="intelLspDefBtn">Definition</button>
+            <button type="button" class="batch-btn" id="intelLspRefsBtn">References</button>
+            <input type="text" id="intelLspRenameInput" class="tutor-intel-rename-inp" placeholder="New symbol name..." aria-label="New symbol name for refactor" />
+            <button type="button" class="batch-btn" id="intelLspRenamePreviewBtn">Preview Rename</button>
+            <button type="button" class="primary-btn hidden" id="intelLspRenameApplyBtn">Apply Rename</button>
+          </div>
+          <div class="tutor-intel-output" id="intelLspOutput">
+            <div class="meta">Enter a TS/JS file path and click <strong>Symbols</strong>, or specify line/col for <strong>Hover Type</strong>, <strong>Definition</strong>, <strong>References</strong>, or cross-file <strong>Rename</strong>.</div>
+          </div>
+        </div>
+
+        <div class="tutor-intel-panel hidden" id="intelPanelSecurity">
+          <div class="tutor-intel-meta-row">
+            <span class="meta tabular" id="intelSecSummary">Static audit checks secrets, shell injection, XSS, SQL interpolation, TLS, and prototype pollution.</span>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="intelSecScanDiffBtn">Scan Diff</button>
+              <button type="button" class="primary-btn" id="intelSecScanAllBtn">Run Security Audit</button>
+            </div>
+          </div>
+          <div class="tutor-intel-stats hidden" id="intelSecStats"></div>
+          <div class="tutor-intel-output" id="intelSecOutput">
+            <div class="meta">Run a security audit to inspect findings with severity ratings and remediation guidance.</div>
+          </div>
+        </div>
+
+        <div class="tutor-intel-panel hidden" id="intelPanelStack">
+          <div class="tutor-intel-meta-row">
+            <span class="meta tabular" id="intelStackSummary">Inspect stacked commits and leave inline file:line review comments.</span>
+            <button type="button" class="batch-btn" id="intelStackRefreshBtn">Refresh Stack</button>
+          </div>
+          <div class="tutor-intel-output" id="intelStackLayers">
+            <div class="meta">Create or select a coding worktree session to inspect its commit stack and working tree layer.</div>
+          </div>
+          <form class="tutor-intel-comment-form" id="intelReviewCommentForm">
+            <input type="text" id="intelCommentPathInput" placeholder="file.ts" aria-label="Review comment file path" />
+            <input type="number" id="intelCommentLineInput" min="1" value="1" class="tutor-intel-num" aria-label="Review comment line" />
+            <select id="intelCommentSevSelect" aria-label="Review comment severity">
+              <option value="suggestion">Suggestion</option>
+              <option value="blocker">Blocker</option>
+              <option value="nit">Nit</option>
+              <option value="praise">Praise</option>
+            </select>
+            <input type="text" id="intelCommentBodyInput" class="tutor-intel-comment-body" placeholder="Inline PR review note..." aria-label="Inline review comment text" />
+            <button type="submit" class="batch-btn">Add Comment</button>
+          </form>
+          <div class="tutor-intel-output" id="intelReviewCommentsList" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="tutor-intel-panel hidden" id="intelPanelShip">
+          <div class="tutor-intel-meta-row">
+            <span class="meta tabular" id="intelShipSummary">Run diagnostics, security audit, stack check, and optional tests before opening a HITL PR.</span>
+            <div class="btns">
+              <label class="tutor-toggle"><input type="checkbox" id="intelShipRunTestsCheck" /> Run Tests</label>
+              <button type="button" class="primary-btn" id="intelShipRunBtn">Run /ship Checks</button>
+              <button type="button" class="good-btn hidden" id="intelShipOpenPrBtn">Open PR Review...</button>
+            </div>
+          </div>
+          <div class="tutor-intel-output" id="intelShipOutput"></div>
+          <div class="tutor-intel-goal-box">
+            <div class="tutor-intel-meta-row">
+              <strong>Autonomous Goal / Loop Runner</strong>
+              <span class="meta tabular" id="intelGoalStatusMeta">Idle</span>
+            </div>
+            <div class="tutor-intel-form-row">
+              <input type="text" id="intelGoalConditionInput" value="diagnostics" placeholder="diagnostics | npm test | tsc --noEmit" aria-label="Goal exit condition" />
+              <input type="number" id="intelGoalMaxInput" min="1" max="20" value="5" class="tutor-intel-num" aria-label="Max iterations" title="Max iterations" />
+              <input type="text" id="intelGoalIntervalInput" class="tutor-intel-num-wide" placeholder="interval (e.g. 30s)" aria-label="Recurring loop interval" />
+              <button type="button" class="primary-btn" id="intelGoalStartBtn">Start /goal</button>
+              <button type="button" class="rec-btn hidden" id="intelGoalStopBtn">Stop</button>
+            </div>
+            <div class="tutor-intel-output" id="intelGoalLog"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="tutorExtPopover" class="tutor-routing-popover tutor-intel-popover hidden" role="region" aria-label="Lifecycle hooks, modular skills and plugins, and peer-to-peer agent teams">
+        <div class="tutor-routing-head">
+          <div>
+            <strong>Extensibility &amp; Agent Teams</strong>
+            <div class="meta">Lifecycle Hooks (.hooks.json) · Skills &amp; Plugins (SKILL.md / plugin.json) · Shared Task Board &amp; Mailbox</div>
+          </div>
+          <button type="button" class="batch-btn" id="tutorExtCloseBtn">Done</button>
+        </div>
+
+        <div class="segmented tutor-intel-tabs" role="tablist" aria-label="Extensibility panels">
+          <button type="button" class="seg-btn active" id="extTabHooks" role="tab" aria-selected="true" data-ext-tab="hooks">Hooks</button>
+          <button type="button" class="seg-btn" id="extTabSkills" role="tab" aria-selected="false" data-ext-tab="skills">Skills &amp; Plugins</button>
+          <button type="button" class="seg-btn" id="extTabTeam" role="tab" aria-selected="false" data-ext-tab="team">Agent Teams</button>
+        </div>
+
+        <div class="tutor-intel-panel" id="extPanelHooks">
+          <div class="tutor-intel-meta-row">
+            <span class="meta tabular" id="extHooksMeta">Built-in validators ready · checking .hooks.json...</span>
+            <button type="button" class="batch-btn" id="extHooksReloadBtn">Reload .hooks.json</button>
+          </div>
+          <div class="tutor-intel-form-row">
+            <select id="extHookEventSelect" class="tutor-ext-form-select" aria-label="Lifecycle hook event">
+              <option value="PreToolUse">PreToolUse</option>
+              <option value="PostToolUse">PostToolUse</option>
+              <option value="WorktreeCreate">WorktreeCreate</option>
+              <option value="Stop">Stop</option>
+            </select>
+            <input type="text" id="extHookToolInput" value="code_write_file" placeholder="Tool name (e.g. code_write_file)" aria-label="Tool name for hook run" />
+            <button type="button" class="primary-btn" id="extHookRunBtn">Test Run Hooks</button>
+          </div>
+          <div class="tutor-intel-output" id="extHooksList"></div>
+          <div class="tutor-intel-output" id="extHooksRunOutput"></div>
+        </div>
+
+        <div class="tutor-intel-panel hidden" id="extPanelSkills">
+          <div class="tutor-intel-meta-row">
+            <span class="meta tabular" id="extSkillsMeta">Discover SKILL.md bundles and plugin.json manifests.</span>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="extSkillsRefreshBtn">Scan</button>
+              <button type="button" class="batch-btn" id="extSkillDoctorBtn">/skill-doctor</button>
+              <button type="button" class="primary-btn" id="extPluginEvalBtn">Eval Plugin</button>
+            </div>
+          </div>
+          <div class="tutor-intel-output" id="extSkillsList"></div>
+          <div class="tutor-intel-output" id="extSkillEvalOutput"></div>
+        </div>
+
+        <div class="tutor-intel-panel hidden" id="extPanelTeam">
+          <div class="tutor-intel-meta-row">
+            <span class="meta tabular" id="extTeamMeta">0 open · 0 claimed · 0 done · 0 unread · 0 pending perms</span>
+            <button type="button" class="batch-btn" id="extTeamRefreshBtn">Refresh</button>
+          </div>
+
+          <div class="tutor-ext-section-head">
+            <strong>Shared Claimable Task Board</strong>
+          </div>
+          <form class="tutor-intel-form-row" id="extTeamTaskForm">
+            <input type="text" id="extTeamTaskTitleInput" placeholder="New shared task (e.g. Verify auth unit tests)" aria-label="Team task title" />
+            <select id="extTeamTaskPrioSelect" class="tutor-ext-form-select" aria-label="Task priority">
+              <option value="normal">Normal</option>
+              <option value="high">High</option>
+              <option value="low">Low</option>
+            </select>
+            <button type="submit" class="primary-btn">Add Task</button>
+          </form>
+          <div class="tutor-intel-output" id="extTeamTasksList"></div>
+
+          <div class="tutor-ext-section-head">
+            <strong>Teammate Mailbox (Peer-to-Peer)</strong>
+            <button type="button" class="batch-btn" id="extTeamMarkReadBtn">Mark Read</button>
+          </div>
+          <form class="tutor-intel-form-row" id="extTeamMsgForm">
+            <input type="text" id="extTeamMsgFromInput" class="tutor-ext-agent-inp" value="coordinator" placeholder="From" aria-label="Sender agent" />
+            <input type="text" id="extTeamMsgToInput" class="tutor-ext-agent-inp" value="broadcast" placeholder="To / @worker" aria-label="Recipient agent" />
+            <input type="text" id="extTeamMsgBodyInput" placeholder="Direct peer message or broadcast..." aria-label="Team message text" />
+            <button type="submit" class="batch-btn">Send</button>
+          </form>
+          <div class="tutor-intel-output" id="extTeamMessagesList"></div>
+
+          <div class="tutor-ext-section-head">
+            <strong>Subagent Permission Forwarding Queue</strong>
+            <button type="button" class="batch-btn" id="extTeamDemoPermBtn">+ Simulate Request</button>
+          </div>
+          <div class="tutor-intel-output" id="extTeamPermsList"></div>
+        </div>
+      </div>
+
       <div id="tutorRoutingPopover" class="tutor-routing-popover hidden" role="region" aria-label="Per-role model and reasoning depth routing">
         <div class="tutor-routing-head">
           <div>
@@ -826,13 +1062,42 @@
                 <input type="checkbox" id="tutorBgModeCheck" />
                 Background
               </label>
+              <button type="button" class="batch-btn tutor-plan-toggle-btn" id="tutorPlanModeBtn" aria-pressed="false" title="Toggle read-only Plan Mode (Shift+Tab)">Plan Mode</button>
               <button type="button" class="batch-btn" id="tutorSlashBtwBtn" title="Open /btw side question drawer">/btw</button>
               <button type="button" class="batch-btn" id="tutorSlashDispatchBtn" title="Open parallel worker launcher">/dispatch</button>
               <button type="button" class="batch-btn" id="tutorSlashSynthBtn" title="Synthesize worker outputs into Coordinator brief">/synthesize</button>
               <button type="button" class="batch-btn" id="tutorSlashWebBtn" title="Browse &amp; extract a public web page (/web url)">/web</button>
               <button type="button" class="batch-btn" id="tutorSlashCodeBtn" title="Open Coding Worktree Workbench (/code task)">/code</button>
+              <button type="button" class="batch-btn" id="tutorSlashCompactBtn" title="Compact conversation history with optional focus (/compact focus)">/compact</button>
+              <button type="button" class="batch-btn" id="tutorSlashContextBtn" aria-expanded="false" aria-controls="tutorContextPopover" title="Inspect live token breakdown and discovered repo rules (/context)">/context</button>
+              <button type="button" class="batch-btn" id="tutorSlashRewindBtn" aria-expanded="false" aria-controls="tutorRewindPopover" title="Rewind chat and git worktree to a checkpoint (/rewind)">/rewind</button>
+              <button type="button" class="batch-btn" id="tutorSlashLspBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Open LSP &amp; Symbols inspector (/lsp)">/lsp</button>
+              <button type="button" class="batch-btn" id="tutorSlashGoalBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Run autonomous /goal or recurring /loop check">/goal</button>
+              <button type="button" class="batch-btn" id="tutorSlashSecurityBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Run static security review (/security-review)">/security</button>
+              <button type="button" class="batch-btn" id="tutorSlashShipBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Run /ship verification gates &amp; PR checklist">/ship</button>
+              <button type="button" class="batch-btn" id="tutorSlashHooksBtn" aria-expanded="false" aria-controls="tutorExtPopover" title="Inspect &amp; run lifecycle hooks (.hooks.json)">/hooks</button>
+              <button type="button" class="batch-btn" id="tutorSlashSkillsBtn" aria-expanded="false" aria-controls="tutorExtPopover" title="Browse SKILL.md bundles, /skill-doctor &amp; plugin eval">/skills</button>
+              <button type="button" class="batch-btn" id="tutorSlashTeamBtn" aria-expanded="false" aria-controls="tutorExtPopover" title="Open peer-to-peer Agent Teams task board, mailbox &amp; permissions">/team</button>
               <button type="button" class="batch-btn" id="tutorVoiceBtn" aria-pressed="false" title="Start hands-free live voice conversation with this thread tutor">Voice</button>
               <button type="button" class="batch-btn" id="tutorCopyPromptBtn" title="Copy Instructions + Memory + Retrieved Sources + Question">Copy Grounded Prompt</button>
+            </div>
+            <div class="tutor-plan-banner hidden" id="tutorPlanModeBanner" role="status" aria-live="polite">
+              <span><strong>Plan Mode (Read-Only Gate)</strong> — Mutating edits, patches, shell exec &amp; external writes are locked. Press <kbd>Shift+Tab</kbd> or approve a plan to resume edits.</span>
+              <button type="button" class="batch-btn" id="tutorPlanExitBtn">Exit Plan Mode</button>
+            </div>
+            <div class="tutor-undo-clear-banner hidden" id="tutorUndoClearBanner" role="status" aria-live="polite">
+              <span id="tutorUndoClearText">Thread cleared.</span>
+              <div class="btns">
+                <button type="button" class="primary-btn" id="tutorUndoClearBtn">Undo Clear (/undo)</button>
+                <button type="button" class="batch-btn" id="tutorUndoClearDismissBtn">Dismiss</button>
+              </div>
+            </div>
+            <div class="tutor-goal-banner hidden" id="tutorGoalLoopBanner" role="status" aria-live="polite">
+              <span id="tutorGoalLoopBannerText">Goal loop idle.</span>
+              <div class="btns">
+                <button type="button" class="batch-btn" id="tutorGoalOpenBtn">Inspect</button>
+                <button type="button" class="rec-btn" id="tutorGoalBannerStopBtn">Stop</button>
+              </div>
             </div>
             <div class="tutor-voice-bar hidden" id="tutorVoiceBar" role="region" aria-label="Voice-in-Chat session">
               <div class="tutor-voice-head">
@@ -850,12 +1115,12 @@
             </div>
             <div class="tutor-dynamic-strip" id="tutorDynamicStrip" role="status" aria-live="polite" data-target-query="" data-retrieval-mode="idle">
               <span class="tutor-dynamic-summary tabular" id="tutorDynamicSummary">Live context · Type to target relevant study slices dynamically</span>
-              <span class="tutor-context-budget tabular" id="tutorContextBudgetMeta" title="Free-tier long-context token window budget">0 / 48,000 tok</span>
+              <button type="button" class="tutor-context-budget tabular" id="tutorContextBudgetMeta" aria-expanded="false" aria-controls="tutorContextPopover" title="Click to open live /context token breakdown &amp; repo rules">0 / 48,000 tok</button>
               <button type="button" class="tutor-dynamic-inspect hidden" id="tutorDynamicInspectBtn">Inspect [S1]</button>
             </div>
             <div class="tutor-ambient-insight hidden" id="tutorAmbientInsightBar" role="region" aria-label="Prepared insight" data-inference-id=""></div>
             <div class="tutor-input-row">
-              <textarea id="tutorInputBox" rows="2" placeholder="Ask a doubt, /btw side Q, /dispatch workers, /steer worker, /synthesize, /web url, or /fork..." aria-label="Ask your project tutor"></textarea>
+              <textarea id="tutorInputBox" rows="2" placeholder="Ask a doubt, /plan (Shift+Tab), /compact focus, /context, /rewind, /clear, /code, or /dispatch..." aria-label="Ask your project tutor"></textarea>
               <div class="tutor-send-col">
                 <button type="button" class="primary-btn" id="tutorSendBtn">Send</button>
                 <button type="button" class="rec-btn hidden" id="tutorStopBtn">Stop</button>

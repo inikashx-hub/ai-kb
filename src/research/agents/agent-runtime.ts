@@ -147,6 +147,8 @@ export function buildTutorSystemPromptLayoutCore({
   trustedPolicyParts = [],
   untrustedDynamicSections = [],
   codingSessionContext = '',
+  repoRulesContext = '',
+  planMode = false,
   socraticFrictionContext = '',
   maxTotalChars = 60_000,
   untrustedDynamicMaxChars = 12_000,
@@ -265,6 +267,10 @@ export function buildTutorSystemPromptLayoutCore({
   if (cleanCodingCtx) {
     dynamicSections.push({ heading: 'Active Isolated Coding Worktree Session', body: cleanCodingCtx });
   }
+  const cleanRepoRules = String(repoRulesContext || '').trim().slice(0, 14_000);
+  if (cleanRepoRules) {
+    dynamicSections.push({ heading: 'Repository Instructions & Review Rules (CLAUDE.md / AGENTS.md / REVIEW.md)', body: cleanRepoRules });
+  }
   const cleanFriction = String(socraticFrictionContext || '').trim().slice(0, 700);
   if (cleanFriction) {
     dynamicSections.push({ heading: 'Socratic Productive Friction (arXiv:2506.13358)', body: cleanFriction });
@@ -280,6 +286,16 @@ export function buildTutorSystemPromptLayoutCore({
   }
 
   const resolvedTrustedPolicyParts: string[] = [];
+  if (planMode) {
+    resolvedTrustedPolicyParts.push(
+      [
+        '### PLAN MODE ACTIVE — STRICT READ-ONLY GATE',
+        '- Mutating tools (code writes/edits/patches/exec/rollback/PR, VM writes, and external writes) are disabled for this turn.',
+        '- Explore strictly with read-only tools and output ONE structured architectural plan inside `<kb-plan title="Concise Plan Title">...</kb-plan>` covering: Goal & Scope, Files to Create/Modify, Implementation Steps, and Verification.',
+        '- Do NOT claim files were modified. End by asking the user to approve the plan to exit Plan Mode.',
+      ].join('\n')
+    );
+  }
   if (typeof standingRulesPrompt === 'string' && standingRulesPrompt.trim()) {
     resolvedTrustedPolicyParts.push(`<standing-rules>\n${standingRulesPrompt.trim()}\n</standing-rules>`);
   }

@@ -433,6 +433,29 @@ export function ensureThreadSchema(rawThread: any, opts: any = {}): any {
       : {}),
     nodes,
     activeRootId,
+    ...(typeof th.compactionSummary === 'string' && th.compactionSummary.trim()
+      ? { compactionSummary: String(th.compactionSummary).trim().slice(0, 8000) }
+      : {}),
+    ...(Array.isArray(th.checkpoints) && th.checkpoints.length
+      ? {
+          checkpoints: th.checkpoints
+            .filter((c: any) => c && typeof c === 'object' && c.checkpointId)
+            .slice(-30)
+            .map((c: any) => ({
+              checkpointId: String(c.checkpointId || '').trim().slice(0, 80),
+              ...(c.sessionId ? { sessionId: String(c.sessionId).slice(0, 64) } : {}),
+              ...(c.threadId ? { threadId: String(c.threadId).slice(0, 80) } : {}),
+              turnIndex: Math.max(0, Math.floor(Number(c.turnIndex) || 0)),
+              nodeCount: Math.max(0, Math.floor(Number(c.nodeCount) || 0)),
+              lastNodeId: String(c.lastNodeId || '').slice(0, 80),
+              label: String(c.label || `Turn ${c.turnIndex || 0}`).replace(/\s+/g, ' ').trim().slice(0, 120),
+              ...(c.gitCommit ? { gitCommit: String(c.gitCommit).slice(0, 64) } : {}),
+              ...(c.gitBranch ? { gitBranch: String(c.gitBranch).slice(0, 80) } : {}),
+              ...(typeof c.worktreeDirty === 'boolean' ? { worktreeDirty: c.worktreeDirty } : {}),
+              createdAt: String(c.createdAt || ''),
+            })),
+        }
+      : {}),
     ...(rawRopeRoot ? { ropeRootHash: rawRopeRoot } : {}),
     ...(rawRopeParentRoot ? { ropeParentRootHash: rawRopeParentRoot } : {}),
     ...(rawRopeNodes ? { ropeNodes: rawRopeNodes } : {}),
@@ -923,8 +946,49 @@ export function parseSlashCommand(inputText?: string): { cmd: string; arg: strin
   if (!m) return { cmd: 'chat', arg: trimmed };
   const cmd = m[1].toLowerCase();
   const arg = (m[2] || '').trim();
-  if (cmd === 'btw' || cmd === 'fork' || cmd === 'dispatch' || cmd === 'resolve' || cmd === 'steer' || cmd === 'web' || cmd === 'code' || cmd === 'diff' || cmd === 'test') {
+  if (
+    cmd === 'btw' ||
+    cmd === 'fork' ||
+    cmd === 'dispatch' ||
+    cmd === 'resolve' ||
+    cmd === 'steer' ||
+    cmd === 'web' ||
+    cmd === 'code' ||
+    cmd === 'diff' ||
+    cmd === 'test' ||
+    cmd === 'plan' ||
+    cmd === 'compact' ||
+    cmd === 'context' ||
+    cmd === 'rewind' ||
+    cmd === 'clear' ||
+    cmd === 'undo' ||
+    cmd === 'rules' ||
+    cmd === 'lsp' ||
+    cmd === 'goal' ||
+    cmd === 'loop' ||
+    cmd === 'code-review' ||
+    cmd === 'security-review' ||
+    cmd === 'ship' ||
+    cmd === 'hooks' ||
+    cmd === 'skills' ||
+    cmd === 'skill-doctor' ||
+    cmd === 'plugin' ||
+    cmd === 'team' ||
+    cmd === 'permissions'
+  ) {
     return { cmd, arg };
+  }
+  if (cmd === 'review' || cmd === 'stack') {
+    return { cmd: 'code-review', arg: cmd === 'stack' && !arg.includes('--stack') ? `--stack ${arg}`.trim() : arg };
+  }
+  if (cmd === 'security' || cmd === 'sec') {
+    return { cmd: 'security-review', arg };
+  }
+  if (cmd === 'plugins') {
+    return { cmd: 'plugin', arg };
+  }
+  if (cmd === 'hook') {
+    return { cmd: 'hooks', arg };
   }
   if (cmd === 'synthesize' || cmd === 'synth') {
     return { cmd: 'synthesize', arg };

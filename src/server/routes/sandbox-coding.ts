@@ -422,6 +422,370 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
 
+  app.get('/api/coding/rules', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.discoverRepoRules({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.query.sessionId || '').trim(),
+      activePath: String(req.query.activePath || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/sessions/:id/rules', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.discoverRepoRules({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      activePath: String(req.query.activePath || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/sessions/:id/checkpoints', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.listCheckpoints({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 404)).json(out);
+  });
+
+  app.post('/api/coding/sessions/:id/checkpoints', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.captureTurnCheckpoint({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      threadId: String(req.body?.threadId || '').trim(),
+      turnIndex: Number(req.body?.turnIndex) || 0,
+      nodeCount: Number(req.body?.nodeCount) || 0,
+      lastNodeId: String(req.body?.lastNodeId || '').trim(),
+      label: String(req.body?.label || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/sessions/:id/rewind', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.rewindToCheckpoint({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      checkpointId: String(req.body?.checkpointId || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Category 2: LSP (.lsp.json + TypeScript Language Service)
+  app.get('/api/coding/lsp/config', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.loadLspConfig({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.query.sessionId || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/sessions/:id/lsp/config', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.loadLspConfig({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/lsp/symbols', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.lspSymbols({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.query.sessionId || '').trim(),
+      path: String(req.query.path || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/lsp/hover', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.lspHover({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      path: String(req.body?.path || '').trim(),
+      line: Number(req.body?.line) || 1,
+      column: Number(req.body?.column) || 1,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/lsp/definition', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.lspDefinition({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      path: String(req.body?.path || '').trim(),
+      line: Number(req.body?.line) || 1,
+      column: Number(req.body?.column) || 1,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/lsp/references', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.lspReferences({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      path: String(req.body?.path || '').trim(),
+      line: Number(req.body?.line) || 1,
+      column: Number(req.body?.column) || 1,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/sessions/:id/lsp/rename', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.lspRename({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      path: String(req.body?.path || '').trim(),
+      line: Number(req.body?.line) || 1,
+      column: Number(req.body?.column) || 1,
+      newName: String(req.body?.newName || '').trim(),
+      dryRun: req.body?.dryRun !== false,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Security Audit (/security-review)
+  app.post('/api/coding/security-review', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.runSecurityAudit({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      scope: String(req.body?.scope || 'repo').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/sessions/:id/security-review', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.runSecurityAudit({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      scope: String(req.body?.scope || 'worktree').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Stacked Branch Review & Inline Comments (/code-review --stack)
+  app.get('/api/coding/sessions/:id/stack', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getBranchStack({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      baseRef: String(req.query.baseRef || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/sessions/:id/review-comments', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.listInlineReviewComments({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/sessions/:id/review-comments', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.addInlineReviewComment({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      path: String(req.body?.path || '').trim(),
+      line: Number(req.body?.line) || 1,
+      severity: String(req.body?.severity || 'suggestion').trim(),
+      body: String(req.body?.body || '').trim(),
+      layerSha: String(req.body?.layerSha || '').trim(),
+      author: String(auth.userId || 'reviewer').slice(0, 64),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Ship Verification Pipeline (/ship)
+  app.post('/api/coding/sessions/:id/ship-check', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.runShipChecks({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      baseRef: String(req.body?.baseRef || '').trim(),
+      runTests: Boolean(req.body?.runTests),
+      testCommand: String(req.body?.testCommand || 'npm test').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Lifecycle Hooks (.hooks.json)
+  app.get('/api/coding/hooks', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.loadHooksConfig({ workspaceId: auth.workspaceId, sessionId: String(req.query.sessionId || '').trim() });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/hooks/run', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.runLifecycleHooks({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      event: String(req.body?.event || 'PreToolUse').trim(),
+      toolName: String(req.body?.toolName || '').trim(),
+      args: req.body?.args && typeof req.body.args === 'object' ? req.body.args : {},
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Modular Skills & Plugins (SKILL.md, plugin.json, /skill-doctor, plugin eval)
+  app.get('/api/coding/skills', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.discoverSkillsAndPlugins({ workspaceId: auth.workspaceId, sessionId: String(req.query.sessionId || '').trim() });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/skills/load', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.loadSkillContent({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.query.sessionId || '').trim(),
+      path: String(req.query.path || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/skills/doctor', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.runSkillDoctor({ workspaceId: auth.workspaceId, sessionId: String(req.query.sessionId || '').trim() });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/plugins/eval', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.evalPlugin({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      pluginPath: String(req.body?.pluginPath || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Peer-to-Peer Agent Teams (Task Board, Direct Messaging, Permission Queue)
+  app.get('/api/coding/team', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getTeamState({
+      workspaceId: auth.workspaceId,
+      viewerName: String(req.query.viewer || 'coordinator').trim(),
+    });
+    return res.status(200).json(out);
+  });
+
+  app.post('/api/coding/team/tasks', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.createTeamTask({
+      workspaceId: auth.workspaceId,
+      title: String(req.body?.title || '').trim(),
+      description: String(req.body?.description || '').trim(),
+      priority: String(req.body?.priority || 'normal').trim(),
+      blockedBy: Array.isArray(req.body?.blockedBy) ? req.body.blockedBy : [],
+      tags: Array.isArray(req.body?.tags) ? req.body.tags : [],
+      createdBy: String(auth.userId || req.body?.createdBy || 'coordinator').slice(0, 64),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/team/tasks/:taskId', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.updateTeamTask({
+      workspaceId: auth.workspaceId,
+      taskId: String(req.params.taskId || '').trim(),
+      action: String(req.body?.action || 'claim').trim(),
+      agentName: String(req.body?.agentName || auth.userId || 'worker-1').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/team/messages', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.sendTeamMessage({
+      workspaceId: auth.workspaceId,
+      from: String(req.body?.from || auth.userId || 'coordinator').trim(),
+      to: String(req.body?.to || 'broadcast').trim(),
+      body: String(req.body?.body || '').trim(),
+      taskId: String(req.body?.taskId || '').trim(),
+      replyToId: String(req.body?.replyToId || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/team/messages/read', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.markTeamMessagesRead({
+      workspaceId: auth.workspaceId,
+      viewerName: String(req.body?.viewerName || 'coordinator').trim(),
+    });
+    return res.status(200).json(out);
+  });
+
+  app.post('/api/coding/team/permissions', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.requestTeamPermission({
+      workspaceId: auth.workspaceId,
+      agentName: String(req.body?.agentName || 'worker-1').trim(),
+      toolName: String(req.body?.toolName || '').trim(),
+      summary: String(req.body?.summary || '').trim(),
+      risk: String(req.body?.risk || 'medium').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/team/permissions/:requestId', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.resolveTeamPermission({
+      workspaceId: auth.workspaceId,
+      requestId: String(req.params.requestId || '').trim(),
+      decision: String(req.body?.decision || 'approved_once').trim(),
+      decidedBy: String(auth.userId || 'user').slice(0, 64),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
   app.delete('/api/coding/sessions/:id', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(
       req,

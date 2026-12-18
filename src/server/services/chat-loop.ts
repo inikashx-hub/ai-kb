@@ -77,7 +77,15 @@ import {
   isVmWorkspaceTool,
   sanitizeSandboxResult,
 } from '../../../web/lib/sandbox-core.mjs';
-import { CODING_WRITE_TOOL_NAMES, getCodingToolDeclarations, isCodingReadTool, isCodingTool } from '../../../web/lib/coding-session-core.mjs';
+import {
+  CODING_WRITE_TOOL_NAMES,
+  computeContextBreakdown,
+  filterToolsForPlanMode,
+  getCodingToolDeclarations,
+  isCodingReadTool,
+  isCodingTool,
+  isToolAllowedInPlanMode,
+} from '../../../web/lib/coding-session-core.mjs';
 import {
   DEFAULT_MAX_RUN_STEPS,
   DEFAULT_RUN_SLICE_ROUNDS,
@@ -423,6 +431,23 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       });
     } catch {}
 
+    const planMode = Boolean(body.planMode || extra?.planMode);
+    let repoRulesMeta: any = { files: [], totalChars: 0, totalTokensEst: 0, promptBlock: '' };
+    if (body.includeRepoRules !== false) {
+      try {
+        if (codingMgr?.discoverRepoRules) {
+          const discovered = codingMgr.discoverRepoRules({
+            workspaceId,
+            sessionId: activeCodingSessionObj?.sessionId || requestedCodingSid || '',
+            activePath: String(body.activePath || extra?.activePath || '').slice(0, 240),
+          });
+          if (discovered?.ok) {
+            repoRulesMeta = discovered;
+          }
+        }
+      } catch {}
+    }
+
     const systemInstruction = deps.buildTutorSystemPrompt({
       instructions: body.instructions,
       sources: initialSources,
@@ -430,11 +455,29 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       projectMemory: body.projectMemory,
       knowledgeGraphContext,
       codingSessionContext,
+      repoRulesContext: repoRulesMeta.promptBlock || '',
+      planMode,
       socraticFrictionContext: socraticFriction.shouldInject ? socraticFriction.promptDirective : '',
       threadRole,
       toolsEnabled,
       mcpConnectors: enabledMcpConnectors,
       activePack,
+    });
+
+    const contextBreakdown = computeContextBreakdown({
+      maxTokens: Number(contextBudget?.maxTokens) || Number(body.maxContextTokens) || 48_000,
+      systemPrompt: systemInstruction,
+      instructions: String(body.instructions || ''),
+      repoRulesText: repoRulesMeta.promptBlock || '',
+      repoRuleCount: Array.isArray(repoRulesMeta.files) ? repoRulesMeta.files.length : 0,
+      projectMemory: String(body.projectMemory || ''),
+      knowledgeGraphContext,
+      messages: contents,
+      compactionSummary: String(body.compactionSummary || extra?.compactionSummary || ''),
+      sources: initialSources,
+      toolDeclarations: toolsEnabled
+        ? (planMode ? filterToolsForPlanMode(getCodingToolDeclarations()) : getCodingToolDeclarations())
+        : [],
     });
 
     const checkpoint =
@@ -479,6 +522,23 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       workspaceTokens,
       systemInstruction,
       contextBudget,
+      contextBreakdown,
+      repoRules: {
+        files: (Array.isArray(repoRulesMeta.files) ? repoRulesMeta.files : []).map((f: any) => ({
+          path: f.path,
+          name: f.name,
+          scope: f.scope,
+          depth: f.depth,
+          isLocal: Boolean(f.isLocal),
+          chars: f.chars,
+          tokensEst: f.tokensEst,
+          truncated: Boolean(f.truncated),
+        })),
+        totalChars: Number(repoRulesMeta.totalChars || 0),
+        totalTokensEst: Number(repoRulesMeta.totalTokensEst || 0),
+        byScope: repoRulesMeta.byScope || { user: 0, root: 0, subdir: 0 },
+      },
+      planMode,
       contextIndex: budgeted.contextIndex || null,
       enablePlanCache: body.enablePlanCache !== false && extra?.enablePlanCache !== false,
       clarificationResolved: Boolean(body.clarificationResolved || extra?.clarificationResolved),
@@ -971,6 +1031,29 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         isMutatingCodingTool ||
         (mcpEntry && mcpEntry.accessLevel === 'write')
     );
+
+    if (toolCtx.planMode && !isToolAllowedInPlanMode(fc.name, mcpEntry?.accessLevel)) {
+      const blockedMsg = `Plan Mode is active (read-only gate): tool "${fc.name}" is blocked until you approve the plan and exit Plan Mode (Shift+Tab).`;
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args || {},
+        status: 'error',
+        summary: blockedMsg.slice(0, 120),
+        layerLabel: 'Plan Mode · Read-Only Gate',
+        durationMs: Date.now() - t0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: { denied: true, planModeBlocked: true, error: blockedMsg } },
+          },
+        },
+      };
+    }
 
     if (
       forceMcpDecision?.approved &&
@@ -3635,7 +3718,8 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const usedMcpTools: string[] = [];
     let lastUsedMcpTool = '';
     const toolsEnabled = src.toolsEnabled !== false;
-    const toolDecls = toolsEnabled
+    const planModeActive = Boolean(src.planMode);
+    const rawToolDecls = toolsEnabled
       ? prependSchemaHintsToDeclarations([
           ...scopedTools.allDeclarations,
           READ_RUN_ARTIFACT_DECLARATION,
@@ -3647,6 +3731,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           PTC_EXEC_DECLARATION,
         ])
       : [];
+    const toolDecls = planModeActive
+      ? filterToolsForPlanMode(rawToolDecls, mcpBundle.toolLookup)
+      : rawToolDecls;
 
     let hydratedIfcState = normalizeRunIfcState(src.ifcState || hydratedInitial?.ifcState || null);
     if (isResume && decision?.approved) {
@@ -3724,6 +3811,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       jobId: String(src.jobId || ''),
       runId: resolvedRunId,
       threadId: String(src.threadId || ''),
+      planMode: planModeActive,
       dispatchClientTool:
         connectedBrowserClientWs.size > 0
           ? (approval: any, timeoutMs?: number) => deps.dispatchBrowserClientToolOverWs(approval, timeoutMs, wsId)

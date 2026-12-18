@@ -7,13 +7,43 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { createFeavlDocHistoryStore } from './web/lib/feavl-core.mjs';
 import {
   applyHunksToText,
+  buildInlineReviewComment,
+  buildShipChecklistSummary,
+  buildTurnCheckpointRecord,
+  canClaimTeamTask,
+  computeRenamePreviewSummary,
+  createTeamMessageRecord,
+  createTeamPermissionRequest,
+  createTeamTaskRecord,
+  diagnoseSkillsHealth,
+  evaluateHookRunOutcome,
+  evaluatePluginBundle,
+  formatLspSymbolKind,
+  getHooksForEvent,
+  getLspServerForPath,
+  isRepoRuleFilename,
+  layerRepoRuleFiles,
+  lineColFromOffset,
   matchCodingGlob,
+  normalizeHookEventName,
+  offsetFromLineCol,
   parseCodexOrUnifiedPatch,
+  parseHooksConfigJson,
+  parseLspConfigJson,
+  parsePluginManifestJson,
+  parseSkillMarkdown,
+  runBuiltinPreToolHook,
+  runStaticSecurityAudit,
+  splitCodingShellCommand,
+  summarizeTeamState,
 } from './web/lib/coding-session-core.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
 
@@ -99,18 +129,97 @@ function resolveInsideDir(rootDir, relPath = '', { allowRoot = false } = {}) {
   return { relPath: clean, absPath: abs, realRoot };
 }
 
-function runGitSync(cwd, args = [], timeoutMs = 15_000) {
+function runGitSync(cwd, args = [], timeoutMs = 15_000, envOverride = null) {
   const out = spawnSync('git', args, {
     cwd,
     encoding: 'utf8',
     timeout: timeoutMs,
     maxBuffer: 2 * 1024 * 1024,
+    ...(envOverride ? { env: { ...process.env, ...envOverride } } : {}),
   });
   return {
     ok: out.status === 0 && !out.error,
     exitCode: typeof out.status === 'number' ? out.status : 1,
     stdout: String(out.stdout || ''),
     stderr: String(out.stderr || (out.error ? out.error.message : '') || ''),
+  };
+}
+
+function collectRuleFilesInRoot(rootDir, scopeDefault = 'root', maxDepth = 5, maxFiles = 24) {
+  const results = [];
+  if (!rootDir || !fs.existsSync(rootDir)) return results;
+  let realRoot = '';
+  try {
+    realRoot = fs.realpathSync(rootDir);
+  } catch {
+    return results;
+  }
+  const walk = (dir, depth) => {
+    if (depth > maxDepth || results.length >= maxFiles) return;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      if (results.length >= maxFiles) break;
+      if (ent.isSymbolicLink()) continue;
+      if (ent.isDirectory()) {
+        if (SKIP_DIRS.has(ent.name)) continue;
+        if (ent.name.startsWith('.')) continue;
+        walk(path.join(dir, ent.name), depth + 1);
+      } else if (ent.isFile() && isRepoRuleFilename(ent.name)) {
+        const full = path.join(dir, ent.name);
+        try {
+          const realTarget = fs.realpathSync(full);
+          if (realTarget !== realRoot && !realTarget.startsWith(realRoot + path.sep)) continue;
+          const st = fs.statSync(full);
+          if (st.size > 256 * 1024) continue;
+          const rel = path.relative(realRoot, full).replace(/\\/g, '/');
+          const content = fs.readFileSync(full, 'utf8');
+          if (!content.trim()) continue;
+          results.push({
+            path: rel,
+            name: ent.name,
+            scope: scopeDefault === 'user' ? 'user' : depth === 0 ? 'root' : 'subdir',
+            content,
+            modifiedAt: st.mtime.toISOString(),
+          });
+        } catch {}
+      }
+    }
+  };
+  walk(realRoot, 0);
+  return results;
+}
+
+export function discoverRepoRulesFromDir(
+  repoRoot = '',
+  { activePath = '', userRulesDir = '', maxFileChars = 4000, maxTotalChars = 14_000, maxFiles = 16 } = {}
+) {
+  const entries = [];
+  if (userRulesDir && fs.existsSync(userRulesDir)) {
+    const userEntries = collectRuleFilesInRoot(userRulesDir, 'user', 1, 6);
+    for (const ue of userEntries) {
+      entries.push({ ...ue, path: `~/.aikb/${ue.name}`, scope: 'user' });
+    }
+  }
+  if (repoRoot && fs.existsSync(repoRoot)) {
+    const repoEntries = collectRuleFilesInRoot(repoRoot, 'root', 5, 24);
+    entries.push(...repoEntries);
+  }
+  const layered = layerRepoRuleFiles(entries, {
+    activePath: String(activePath || '').trim(),
+    maxFileChars,
+    maxTotalChars,
+    maxFiles,
+  });
+  return {
+    ok: true,
+    rootDir: repoRoot ? path.basename(repoRoot) : '',
+    ...layered,
   };
 }
 
@@ -450,6 +559,9 @@ export function createCodingSessionManager({
       isGitWorktree,
       status: 'active',
       history: createFeavlDocHistoryStore({ maxVersionsPerDoc: 40 }),
+      checkpoints: [],
+      reviewComments: [],
+      hookRuns: [],
       recentFailures: [],
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -457,6 +569,13 @@ export function createCodingSessionManager({
 
     snapshotWorkspaceFiles(session, 'base');
     sessions.set(sessionId, session);
+    runLifecycleHooks({
+      workspaceId: cleanWs,
+      sessionId,
+      event: 'WorktreeCreate',
+      toolName: 'code_start_session',
+      args: { branch: safeBranch, title: session.title },
+    }).catch(() => {});
     const pub = serializePublicSession(session);
     emitSessionEvent(sessionId, { type: 'coding_ready', session: pub });
     return { ok: true, session: pub };
@@ -1384,8 +1503,1519 @@ export function createCodingSessionManager({
     return { ok: true, sessionId: s.sessionId };
   };
 
+  const discoverRepoRules = ({
+    workspaceId = 'default',
+    sessionId = '',
+    activePath = '',
+    userRulesDir = '',
+    maxFileChars = 4000,
+    maxTotalChars = 14_000,
+  } = {}) => {
+    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
+    const resolvedUserDir = userRulesDir || path.join(dataDir || path.join(process.cwd(), '.data'), 'user-rules', cleanWs);
+    if (sessionId) {
+      const chk = requireSession(workspaceId, sessionId);
+      if (!chk.ok) return chk;
+      const out = discoverRepoRulesFromDir(chk.session.worktreeDir, {
+        activePath,
+        userRulesDir: resolvedUserDir,
+        maxFileChars,
+        maxTotalChars,
+      });
+      return { ...out, sessionId: chk.session.sessionId, branch: chk.session.branch };
+    }
+    const baseRoot = defaultBaseDir && fs.existsSync(path.join(defaultBaseDir, cleanWs))
+      ? path.join(defaultBaseDir, cleanWs)
+      : process.cwd();
+    return discoverRepoRulesFromDir(baseRoot, {
+      activePath,
+      userRulesDir: resolvedUserDir,
+      maxFileChars,
+      maxTotalChars,
+    });
+  };
+
+  const captureTurnCheckpoint = ({
+    workspaceId = 'default',
+    sessionId = '',
+    threadId = '',
+    turnIndex = 0,
+    nodeCount = 0,
+    lastNodeId = '',
+    label = '',
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    if (!Array.isArray(s.checkpoints)) s.checkpoints = [];
+
+    const checkpointId = `cp_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+    const tmpIndexPath = path.join(os.tmpdir(), `aikb-idx-${checkpointId}`);
+    let commitHash = '';
+    let worktreeDirty = false;
+    try {
+      const statusOut = runGitSync(s.worktreeDir, ['status', '--porcelain']);
+      worktreeDirty = Boolean(statusOut.stdout.trim());
+
+      const headOut = runGitSync(s.worktreeDir, ['rev-parse', 'HEAD']);
+      const parentSha = headOut.ok ? headOut.stdout.trim() : '';
+
+      const indexEnv = { GIT_INDEX_FILE: tmpIndexPath };
+      if (parentSha) {
+        runGitSync(s.worktreeDir, ['read-tree', parentSha], 15_000, indexEnv);
+      } else {
+        runGitSync(s.worktreeDir, ['read-tree', '--empty'], 15_000, indexEnv);
+      }
+      runGitSync(s.worktreeDir, ['add', '-A'], 15_000, indexEnv);
+      const treeRes = runGitSync(s.worktreeDir, ['write-tree'], 15_000, indexEnv);
+      if (treeRes.ok && treeRes.stdout.trim()) {
+        const treeSha = treeRes.stdout.trim();
+        const commitArgs = ['commit-tree', treeSha];
+        if (parentSha) commitArgs.push('-p', parentSha);
+        commitArgs.push('-m', `aikb checkpoint ${checkpointId}: ${String(label || `turn ${turnIndex}`).slice(0, 80)}`);
+        const commitRes = runGitSync(s.worktreeDir, commitArgs, 15_000, {
+          GIT_AUTHOR_NAME: 'AI KB Checkpoint',
+          GIT_AUTHOR_EMAIL: 'checkpoint@ai-kb.local',
+          GIT_COMMITTER_NAME: 'AI KB Checkpoint',
+          GIT_COMMITTER_EMAIL: 'checkpoint@ai-kb.local',
+        });
+        if (commitRes.ok && commitRes.stdout.trim()) {
+          commitHash = commitRes.stdout.trim();
+          const refName = `refs/aikb-checkpoints/${s.sessionId}/${checkpointId}`;
+          runGitSync(s.worktreeDir, ['update-ref', refName, commitHash]);
+        }
+      }
+    } catch {
+      // Non-fatal: still record metadata checkpoint
+    } finally {
+      try {
+        if (fs.existsSync(tmpIndexPath)) fs.unlinkSync(tmpIndexPath);
+      } catch {}
+    }
+
+    const record = buildTurnCheckpointRecord({
+      checkpointId,
+      sessionId: s.sessionId,
+      threadId,
+      turnIndex,
+      nodeCount,
+      lastNodeId,
+      label,
+      gitCommit: commitHash,
+      gitBranch: s.branch,
+      worktreeDirty,
+    });
+    s.checkpoints.push(record);
+    if (s.checkpoints.length > 40) {
+      s.checkpoints = s.checkpoints.slice(-40);
+    }
+    s.updatedAt = new Date().toISOString();
+    return { ok: true, checkpoint: record, totalCheckpoints: s.checkpoints.length };
+  };
+
+  const listCheckpoints = ({ workspaceId = 'default', sessionId = '' } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    const cps = Array.isArray(s.checkpoints) ? s.checkpoints.slice().reverse() : [];
+    return { ok: true, sessionId: s.sessionId, branch: s.branch, checkpoints: cps };
+  };
+
+  const rewindToCheckpoint = ({
+    workspaceId = 'default',
+    sessionId = '',
+    checkpointId = '',
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    const cleanCpId = String(checkpointId || '').trim();
+    const cps = Array.isArray(s.checkpoints) ? s.checkpoints : [];
+    const target = cps.find(c => c.checkpointId === cleanCpId);
+    if (!target) {
+      return { ok: false, status: 404, error: `Checkpoint "${cleanCpId}" not found.` };
+    }
+    if (!target.gitCommit) {
+      return { ok: false, status: 400, error: `Checkpoint "${cleanCpId}" has no git snapshot commit.` };
+    }
+
+    // Snapshot current worktree files into FeAVL history so individual file versions remain recoverable
+    snapshotWorkspaceFiles(s, 'pre_rewind');
+
+    // Compute which files differ from target commit
+    const diffStatRes = runGitSync(s.worktreeDir, ['diff', '--name-only', target.gitCommit]);
+    const changedFiles = String(diffStatRes.stdout || '')
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(Boolean);
+
+    // Restore tracked + snapshot files from target checkpoint commit tree into working directory without moving branch history
+    const restoreRes = runGitSync(s.worktreeDir, ['read-tree', '--reset', '-u', target.gitCommit]);
+    if (!restoreRes.ok) {
+      return { ok: false, status: 500, error: restoreRes.stderr || 'Failed to restore worktree tree.' };
+    }
+    // Remove untracked files that did not exist at checkpoint time (respecting .gitignore & .git)
+    runGitSync(s.worktreeDir, ['clean', '-fd']);
+    // Re-sync git index to HEAD so `git diff` stays clean against baseRef/HEAD for the restored working tree
+    const headCheck = runGitSync(s.worktreeDir, ['rev-parse', 'HEAD']);
+    if (headCheck.ok && headCheck.stdout.trim()) {
+      runGitSync(s.worktreeDir, ['reset', '--mixed', headCheck.stdout.trim()]);
+    }
+
+    snapshotWorkspaceFiles(s, 'post_rewind');
+    s.updatedAt = new Date().toISOString();
+    emitSessionEvent(s.sessionId, {
+      type: 'session_rewound',
+      sessionId: s.sessionId,
+      checkpointId: target.checkpointId,
+      restoredCommit: target.gitCommit,
+      changedFiles,
+    });
+    return {
+      ok: true,
+      sessionId: s.sessionId,
+      checkpoint: target,
+      restoredCommit: target.gitCommit,
+      changedFiles,
+    };
+  };
+
   const dispose = () => {
     subscribers.clear();
+  };
+
+  // ========================================================================
+  // Category 2: LSP (.lsp.json + TS Language Service), Security Review,
+  // Stacked Branch Review, Inline Comments & Ship Pipeline
+  // ========================================================================
+
+  const resolveIntelRoot = (workspaceId = 'default', sessionId = '') => {
+    const sid = String(sessionId || '').trim();
+    if (sid) {
+      const chk = requireSession(workspaceId, sid);
+      if (!chk.ok) return chk;
+      return { ok: true, rootDir: chk.session.worktreeDir, session: chk.session, mode: 'worktree' };
+    }
+    const base = path.resolve(process.cwd());
+    if (!fs.existsSync(base)) {
+      return { ok: false, status: 404, error: 'Repository root not found.' };
+    }
+    return { ok: true, rootDir: base, session: null, mode: 'repo' };
+  };
+
+  const loadLspConfig = ({ workspaceId = 'default', sessionId = '' } = {}) => {
+    const rootRes = resolveIntelRoot(workspaceId, sessionId);
+    if (!rootRes.ok) return rootRes;
+    const { rootDir, mode } = rootRes;
+    let parsed = parseLspConfigJson('', '.lsp.json');
+    let configExists = false;
+    try {
+      const cfg = resolveInsideDir(rootDir, '.lsp.json');
+      if (fs.existsSync(cfg.absPath) && fs.statSync(cfg.absPath).isFile()) {
+        const stat = fs.statSync(cfg.absPath);
+        if (stat.size <= 64 * 1024) {
+          configExists = true;
+          parsed = parseLspConfigJson(fs.readFileSync(cfg.absPath, 'utf8'), '.lsp.json');
+        }
+      }
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'Invalid .lsp.json path') };
+    }
+    const builtinServer = {
+      id: 'builtin-typescript',
+      command: 'typescript-language-service',
+      args: ['in-process'],
+      extensions: ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'],
+      languages: ['typescript', 'javascript'],
+      builtin: true,
+    };
+    return {
+      ok: parsed.ok,
+      mode,
+      configExists,
+      sourcePath: '.lsp.json',
+      builtinAvailable: true,
+      servers: [builtinServer, ...(parsed.servers || [])],
+      customServers: parsed.servers || [],
+      rejected: parsed.rejected || [],
+      ...(parsed.error ? { error: parsed.error } : {}),
+    };
+  };
+
+  const collectCodeFilesForTs = (rootDir, ensureRelPath = '', maxFiles = 160) => {
+    const realRoot = fs.realpathSync(rootDir);
+    const out = new Set();
+    const walk = (dir, depth = 0) => {
+      if (depth > 6 || out.size >= maxFiles) return;
+      let entries = [];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const ent of entries) {
+        if (out.size >= maxFiles) break;
+        if (ent.name.startsWith('.') && ent.name !== '.') continue;
+        if (ent.isSymbolicLink()) continue;
+        const abs = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (SKIP_DIRS.has(ent.name)) continue;
+          walk(abs, depth + 1);
+        } else if (ent.isFile() && /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(ent.name)) {
+          try {
+            const rel = path.relative(realRoot, abs).replace(/\\/g, '/');
+            const st = fs.statSync(abs);
+            if (st.size <= 250_000) out.add(rel);
+          } catch {}
+        }
+      }
+    };
+    if (ensureRelPath) {
+      try {
+        const safe = resolveInsideDir(realRoot, ensureRelPath);
+        if (fs.existsSync(safe.absPath) && fs.statSync(safe.absPath).isFile()) {
+          out.add(safe.relPath);
+        }
+      } catch {}
+    }
+    walk(realRoot, 0);
+    return { realRoot, files: Array.from(out) };
+  };
+
+  const resolveLocalTscBin = () => {
+    const candidates = [
+      path.join(process.cwd(), 'node_modules', '.bin', 'tsc'),
+      path.join(process.cwd(), 'node_modules', 'typescript', 'bin', 'tsc'),
+    ];
+    return candidates.find(p => {
+      try {
+        return fs.existsSync(p) && fs.statSync(p).isFile();
+      } catch {
+        return false;
+      }
+    }) || '';
+  };
+
+  const langIdForTsPath = relPath => {
+    const low = String(relPath || '').toLowerCase();
+    if (low.endsWith('.tsx')) return 'typescriptreact';
+    if (low.endsWith('.jsx')) return 'javascriptreact';
+    if (low.endsWith('.js') || low.endsWith('.mjs') || low.endsWith('.cjs')) return 'javascript';
+    return 'typescript';
+  };
+
+  const lspSymbolKindName = num => {
+    const map = {
+      1: 'file', 2: 'module', 3: 'namespace', 4: 'package', 5: 'class',
+      6: 'method', 7: 'property', 8: 'field', 9: 'constructor', 10: 'enum',
+      11: 'interface', 12: 'function', 13: 'variable', 14: 'constant',
+      15: 'string', 16: 'number', 17: 'boolean', 18: 'array', 19: 'object',
+      20: 'key', 21: 'null', 22: 'enumMember', 23: 'struct', 24: 'event',
+      25: 'operator', 26: 'typeParameter',
+    };
+    return map[Number(num)] || 'symbol';
+  };
+
+  const readLspConfigSafe = realRoot => {
+    try {
+      const cfg = resolveInsideDir(realRoot, '.lsp.json');
+      if (fs.existsSync(cfg.absPath) && fs.statSync(cfg.absPath).isFile()) {
+        const stat = fs.statSync(cfg.absPath);
+        if (stat.size <= 64 * 1024) {
+          return parseLspConfigJson(fs.readFileSync(cfg.absPath, 'utf8'), '.lsp.json');
+        }
+      }
+    } catch {}
+    return parseLspConfigJson('', '.lsp.json');
+  };
+
+  const runTsLspSession = async (rootDir, ensureRelPath, actionFn) => {
+    const tscBin = resolveLocalTscBin();
+    if (!tscBin) {
+      throw new Error('Local TypeScript compiler binary (node_modules/.bin/tsc) not found.');
+    }
+    const { realRoot, files } = collectCodeFilesForTs(rootDir, ensureRelPath);
+    const absByRel = new Map();
+    const relByAbs = new Map();
+    const contentByAbs = new Map();
+    for (const rel of files) {
+      const abs = path.resolve(realRoot, rel);
+      try {
+        const txt = fs.readFileSync(abs, 'utf8');
+        absByRel.set(rel, abs);
+        relByAbs.set(abs, rel);
+        contentByAbs.set(abs, txt);
+      } catch {}
+    }
+
+    const resolveTarget = relPath => {
+      const clean = sanitizeRelPath(relPath);
+      if (!clean) return { ok: false, status: 400, error: 'File path is required.' };
+      const safe = resolveInsideDir(realRoot, clean);
+      if (!contentByAbs.has(safe.absPath)) {
+        if (!fs.existsSync(safe.absPath) || !fs.statSync(safe.absPath).isFile()) {
+          return { ok: false, status: 404, error: `File not found: ${clean}` };
+        }
+        if (!/\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(safe.relPath)) {
+          const cfg = readLspConfigSafe(realRoot);
+          const matched = getLspServerForPath(cfg, safe.relPath);
+          return {
+            ok: false,
+            status: 400,
+            error: matched
+              ? `External LSP server "${matched.id}" configured for ${safe.relPath}.`
+              : `Built-in LSP supports TS/JS/JSX/TSX/MJS/CJS files. Configure .lsp.json for ${safe.relPath}.`,
+          };
+        }
+        const txt = fs.readFileSync(safe.absPath, 'utf8');
+        contentByAbs.set(safe.absPath, txt);
+        absByRel.set(safe.relPath, safe.absPath);
+        relByAbs.set(safe.absPath, safe.relPath);
+      }
+      return {
+        ok: true,
+        relPath: safe.relPath,
+        absPath: safe.absPath,
+        uri: pathToFileURL(safe.absPath).href,
+        text: contentByAbs.get(safe.absPath) || '',
+      };
+    };
+
+    const getPreviewLine = (abs, line) => {
+      let txt = contentByAbs.get(abs);
+      if (txt === undefined) {
+        try {
+          if (abs.startsWith(realRoot + path.sep) && !fs.lstatSync(abs).isSymbolicLink()) {
+            txt = fs.readFileSync(abs, 'utf8');
+            contentByAbs.set(abs, txt);
+          }
+        } catch {}
+      }
+      const lines = String(txt || '').split(/\r?\n/);
+      return String(lines[Math.max(0, line - 1)] || '').trim().slice(0, 180);
+    };
+
+    const confinedAbsFromUri = uri => {
+      if (!uri || !String(uri).startsWith('file://')) return null;
+      try {
+        const abs = path.resolve(fileURLToPath(uri));
+        if (!abs.startsWith(realRoot + path.sep)) return null;
+        return abs;
+      } catch {
+        return null;
+      }
+    };
+
+    const tgtCheck = resolveTarget(ensureRelPath);
+    if (!tgtCheck.ok) return tgtCheck;
+
+    const proc = spawn(tscBin, ['--lsp', '--stdio'], {
+      cwd: realRoot,
+      shell: false,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env },
+    });
+
+    let nextId = 1;
+    let recvBuf = Buffer.alloc(0);
+    const pending = new Map();
+    let closed = false;
+
+    const rejectAll = err => {
+      for (const p of pending.values()) p.reject(err);
+      pending.clear();
+    };
+
+    proc.on('error', err => {
+      closed = true;
+      rejectAll(err);
+    });
+    proc.on('close', () => {
+      closed = true;
+      rejectAll(new Error('TypeScript LSP process closed unexpectedly.'));
+    });
+
+    proc.stdout.on('data', chunk => {
+      recvBuf = Buffer.concat([recvBuf, chunk]);
+      while (true) {
+        const headerEnd = recvBuf.indexOf('\r\n\r\n');
+        if (headerEnd < 0) break;
+        const headerStr = recvBuf.subarray(0, headerEnd).toString('ascii');
+        const m = headerStr.match(/Content-Length:\s*(\d+)/i);
+        if (!m) {
+          recvBuf = recvBuf.subarray(headerEnd + 4);
+          continue;
+        }
+        const len = Number(m[1]);
+        if (recvBuf.length < headerEnd + 4 + len) break;
+        const body = recvBuf.subarray(headerEnd + 4, headerEnd + 4 + len).toString('utf8');
+        recvBuf = recvBuf.subarray(headerEnd + 4 + len);
+        try {
+          const msg = JSON.parse(body);
+          if (msg && msg.id !== undefined && msg.method) {
+            // Server-initiated request (e.g., client/registerCapability, workspace/configuration)
+            writeMsg({
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: msg.method === 'workspace/configuration' ? [] : null,
+            });
+          } else if (msg && msg.id !== undefined && pending.has(msg.id)) {
+            const p = pending.get(msg.id);
+            pending.delete(msg.id);
+            if (msg.error) p.reject(new Error(msg.error.message || 'LSP request failed'));
+            else p.resolve(msg.result);
+          }
+        } catch {}
+      }
+    });
+
+    const writeMsg = obj => {
+      if (closed || proc.stdin.destroyed) return;
+      const bodyBuf = Buffer.from(JSON.stringify(obj), 'utf8');
+      const hdrBuf = Buffer.from(`Content-Length: ${bodyBuf.length}\r\n\r\n`, 'ascii');
+      proc.stdin.write(Buffer.concat([hdrBuf, bodyBuf]));
+    };
+
+    const notify = (method, params) => writeMsg({ jsonrpc: '2.0', method, params });
+
+    const request = (method, params, timeoutMs = 10_000) =>
+      new Promise((resolve, reject) => {
+        if (closed) return reject(new Error('LSP process is not running.'));
+        const id = nextId++;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`LSP request "${method}" timed out.`));
+        }, timeoutMs);
+        pending.set(id, {
+          resolve: val => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+          reject: err => {
+            clearTimeout(timer);
+            reject(err);
+          },
+        });
+        writeMsg({ jsonrpc: '2.0', id, method, params });
+      });
+
+    try {
+      await request('initialize', {
+        processId: process.pid,
+        rootUri: pathToFileURL(realRoot).href,
+        workspaceFolders: [{ uri: pathToFileURL(realRoot).href, name: path.basename(realRoot) || 'workspace' }],
+        capabilities: {
+          textDocument: {
+            hover: { contentFormat: ['markdown', 'plaintext'] },
+            documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+            definition: {},
+            references: {},
+            rename: { prepareSupport: true },
+          },
+        },
+      });
+      notify('initialized', {});
+
+      // Open target + workspace TS/JS files (capped) so cross-file refs/def/rename work without tsconfig
+      const openList = Array.from(contentByAbs.keys()).slice(0, 80);
+      for (const abs of openList) {
+        const rel = relByAbs.get(abs) || path.relative(realRoot, abs).replace(/\\/g, '/');
+        notify('textDocument/didOpen', {
+          textDocument: {
+            uri: pathToFileURL(abs).href,
+            languageId: langIdForTsPath(rel),
+            version: 1,
+            text: contentByAbs.get(abs) || '',
+          },
+        });
+      }
+
+      return await actionFn({
+        realRoot,
+        tgt: tgtCheck,
+        request,
+        confinedAbsFromUri,
+        relByAbs,
+        contentByAbs,
+        getPreviewLine,
+      });
+    } finally {
+      try {
+        if (!closed) {
+          await request('shutdown', null, 1500).catch(() => {});
+          notify('exit', null);
+        }
+      } catch {}
+      setTimeout(() => {
+        try {
+          if (!proc.killed) proc.kill('SIGKILL');
+        } catch {}
+      }, 200).unref();
+    }
+  };
+
+  const formatLspHoverContents = contents => {
+    if (!contents) return { signature: '', documentation: '' };
+    const raw =
+      typeof contents === 'string'
+        ? contents
+        : Array.isArray(contents)
+          ? contents.map(c => (typeof c === 'string' ? c : c?.value || '')).join('\n\n')
+          : contents.value || '';
+    const cleaned = String(raw || '').trim();
+    const fence = cleaned.match(/```[a-zA-Z0-9_-]*\n([\s\S]*?)```/);
+    if (fence) {
+      const signature = fence[1].trim();
+      const rest = cleaned.replace(fence[0], '').trim();
+      return { signature, documentation: rest };
+    }
+    return { signature: cleaned, documentation: '' };
+  };
+
+  const lspHover = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', line = 1, column = 1 } = {}) => {
+    const rootRes = resolveIntelRoot(workspaceId, sessionId);
+    if (!rootRes.ok) return rootRes;
+    try {
+      return await runTsLspSession(rootRes.rootDir, relPath, async ({ tgt, request, getPreviewLine }) => {
+        const l0 = Math.max(0, (Number(line) || 1) - 1);
+        const c0 = Math.max(0, (Number(column) || 1) - 1);
+        const res = await request('textDocument/hover', {
+          textDocument: { uri: tgt.uri },
+          position: { line: l0, character: c0 },
+        });
+        if (!res || !res.contents) {
+          return { ok: true, found: false, path: tgt.relPath, line: Number(line) || 1, column: Number(column) || 1 };
+        }
+        const { signature, documentation } = formatLspHoverContents(res.contents);
+        const hoverLine = (res.range?.start?.line ?? l0) + 1;
+        const hoverCol = (res.range?.start?.character ?? c0) + 1;
+        return {
+          ok: true,
+          found: true,
+          path: tgt.relPath,
+          line: hoverLine,
+          column: hoverCol,
+          kind: 'type',
+          signature,
+          documentation,
+          preview: getPreviewLine(tgt.absPath, hoverLine),
+        };
+      });
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'LSP hover failed') };
+    }
+  };
+
+  const lspDefinition = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', line = 1, column = 1 } = {}) => {
+    const rootRes = resolveIntelRoot(workspaceId, sessionId);
+    if (!rootRes.ok) return rootRes;
+    try {
+      return await runTsLspSession(rootRes.rootDir, relPath, async ({ realRoot, tgt, request, confinedAbsFromUri, relByAbs, getPreviewLine }) => {
+        const l0 = Math.max(0, (Number(line) || 1) - 1);
+        const c0 = Math.max(0, (Number(column) || 1) - 1);
+        const res = await request('textDocument/definition', {
+          textDocument: { uri: tgt.uri },
+          position: { line: l0, character: c0 },
+        });
+        const rawList = Array.isArray(res) ? res : res ? [res] : [];
+        const locations = [];
+        for (const d of rawList.slice(0, 20)) {
+          const uri = d.targetUri || d.uri;
+          const range = d.targetSelectionRange || d.targetRange || d.range;
+          const abs = confinedAbsFromUri(uri);
+          if (!abs || !range) continue;
+          const rel = relByAbs.get(abs) || path.relative(realRoot, abs).replace(/\\/g, '/');
+          const ln = (range.start?.line ?? 0) + 1;
+          const col = (range.start?.character ?? 0) + 1;
+          locations.push({
+            path: rel,
+            line: ln,
+            column: col,
+            name: '',
+            kind: 'def',
+            preview: getPreviewLine(abs, ln),
+          });
+        }
+        return { ok: true, path: tgt.relPath, locations };
+      });
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'LSP definition lookup failed') };
+    }
+  };
+
+  const lspReferences = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', line = 1, column = 1 } = {}) => {
+    const rootRes = resolveIntelRoot(workspaceId, sessionId);
+    if (!rootRes.ok) return rootRes;
+    try {
+      return await runTsLspSession(rootRes.rootDir, relPath, async ({ realRoot, tgt, request, confinedAbsFromUri, relByAbs, getPreviewLine }) => {
+        const l0 = Math.max(0, (Number(line) || 1) - 1);
+        const c0 = Math.max(0, (Number(column) || 1) - 1);
+        const res = await request('textDocument/references', {
+          textDocument: { uri: tgt.uri },
+          position: { line: l0, character: c0 },
+          context: { includeDeclaration: true },
+        });
+        const rawList = Array.isArray(res) ? res : [];
+        const locations = [];
+        for (const ref of rawList.slice(0, 100)) {
+          const abs = confinedAbsFromUri(ref.uri);
+          if (!abs || !ref.range) continue;
+          const rel = relByAbs.get(abs) || path.relative(realRoot, abs).replace(/\\/g, '/');
+          const ln = (ref.range.start?.line ?? 0) + 1;
+          const col = (ref.range.start?.character ?? 0) + 1;
+          locations.push({
+            path: rel,
+            line: ln,
+            column: col,
+            isDefinition: false,
+            isWriteAccess: false,
+            preview: getPreviewLine(abs, ln),
+          });
+        }
+        return { ok: true, path: tgt.relPath, count: locations.length, locations };
+      });
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'LSP references lookup failed') };
+    }
+  };
+
+  const lspSymbols = async ({ workspaceId = 'default', sessionId = '', path: relPath = '' } = {}) => {
+    const rootRes = resolveIntelRoot(workspaceId, sessionId);
+    if (!rootRes.ok) return rootRes;
+    try {
+      return await runTsLspSession(rootRes.rootDir, relPath, async ({ tgt, request }) => {
+        const res = await request('textDocument/documentSymbol', {
+          textDocument: { uri: tgt.uri },
+        });
+        const symbols = [];
+        const visit = (item, container = '') => {
+          if (!item || symbols.length >= 160) return;
+          const name = String(item.name || '').trim();
+          const range = item.selectionRange || item.range || item.location?.range;
+          const rawKind = lspSymbolKindName(item.kind);
+          if (name && range) {
+            symbols.push({
+              name,
+              kind: formatLspSymbolKind(rawKind),
+              rawKind,
+              line: (range.start?.line ?? 0) + 1,
+              column: (range.start?.character ?? 0) + 1,
+              containerName: item.containerName || container,
+            });
+          }
+          if (Array.isArray(item.children)) {
+            for (const ch of item.children) visit(ch, name || container);
+          }
+        };
+        if (Array.isArray(res)) {
+          for (const item of res) visit(item, '');
+        }
+        return { ok: true, path: tgt.relPath, count: symbols.length, symbols };
+      });
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'LSP symbols lookup failed') };
+    }
+  };
+
+  const lspRename = async ({
+    workspaceId = 'default',
+    sessionId = '',
+    path: relPath = '',
+    line = 1,
+    column = 1,
+    newName = '',
+    dryRun = true,
+  } = {}) => {
+    const cleanNew = String(newName || '').trim();
+    if (!/^[A-Za-z_$][A-Za-z0-9_$]{0,79}$/.test(cleanNew)) {
+      return { ok: false, status: 400, error: `Invalid identifier name "${cleanNew}".` };
+    }
+    const rootRes = resolveIntelRoot(workspaceId, sessionId);
+    if (!rootRes.ok) return rootRes;
+    if (!dryRun && !rootRes.session) {
+      return { ok: false, status: 400, error: 'Applying cross-file rename requires an active coding worktree session.' };
+    }
+    try {
+      return await runTsLspSession(rootRes.rootDir, relPath, async ({ realRoot, tgt, request, confinedAbsFromUri, relByAbs, contentByAbs, getPreviewLine }) => {
+        const l0 = Math.max(0, (Number(line) || 1) - 1);
+        const c0 = Math.max(0, (Number(column) || 1) - 1);
+        let oldName = '';
+        try {
+          const prep = await request('textDocument/prepareRename', {
+            textDocument: { uri: tgt.uri },
+            position: { line: l0, character: c0 },
+          });
+          if (prep && typeof prep.placeholder === 'string') oldName = prep.placeholder;
+        } catch {}
+
+        const edit = await request('textDocument/rename', {
+          textDocument: { uri: tgt.uri },
+          position: { line: l0, character: c0 },
+          newName: cleanNew,
+        });
+        if (!edit || (!edit.changes && !Array.isArray(edit.documentChanges))) {
+          return { ok: false, status: 400, error: 'Symbol cannot be renamed at this position.' };
+        }
+
+        const editsByAbs = new Map();
+        const addEditList = (uri, textEdits) => {
+          const abs = confinedAbsFromUri(uri);
+          if (!abs || !Array.isArray(textEdits)) return;
+          const rel = relByAbs.get(abs) || path.relative(realRoot, abs).replace(/\\/g, '/');
+          const arr = editsByAbs.get(abs) || [];
+          for (const te of textEdits) {
+            if (!te?.range) continue;
+            arr.push({
+              rel,
+              range: te.range,
+              newText: String(te.newText ?? cleanNew),
+            });
+          }
+          if (arr.length) editsByAbs.set(abs, arr);
+        };
+
+        if (edit.changes && typeof edit.changes === 'object') {
+          for (const [uri, list] of Object.entries(edit.changes)) addEditList(uri, list);
+        }
+        if (Array.isArray(edit.documentChanges)) {
+          for (const dc of edit.documentChanges) {
+            if (dc?.textDocument?.uri && Array.isArray(dc.edits)) {
+              addEditList(dc.textDocument.uri, dc.edits);
+            }
+          }
+        }
+
+        const previewLocs = [];
+        for (const [abs, list] of editsByAbs.entries()) {
+          for (const item of list) {
+            const ln = (item.range.start?.line ?? 0) + 1;
+            const col = (item.range.start?.character ?? 0) + 1;
+            previewLocs.push({ path: item.rel, line: ln, column: col, preview: getPreviewLine(abs, ln) });
+          }
+        }
+        const preview = computeRenamePreviewSummary(previewLocs, oldName || 'symbol', cleanNew);
+        if (dryRun) {
+          return {
+            ok: true,
+            dryRun: true,
+            applied: false,
+            oldName: oldName || 'symbol',
+            newName: cleanNew,
+            fileCount: preview.fileCount,
+            preview,
+            locations: previewLocs,
+          };
+        }
+
+        // Apply atomically with FeAVL snapshots
+        snapshotWorkspaceFiles(rootRes.session, 'pre_rename');
+        const modifiedFiles = [];
+        for (const [abs, list] of editsByAbs.entries()) {
+          const rel = list[0].rel;
+          const safe = resolveInsideDir(realRoot, rel);
+          let text = contentByAbs.get(abs) ?? fs.readFileSync(safe.absPath, 'utf8');
+          const spans = list
+            .map(item => ({
+              start: offsetFromLineCol(text, (item.range.start?.line ?? 0) + 1, (item.range.start?.character ?? 0) + 1),
+              end: offsetFromLineCol(text, (item.range.end?.line ?? 0) + 1, (item.range.end?.character ?? 0) + 1),
+              newText: item.newText,
+            }))
+            .sort((a, b) => b.start - a.start);
+          for (const sp of spans) {
+            text = text.slice(0, sp.start) + sp.newText + text.slice(sp.end);
+          }
+          fs.writeFileSync(safe.absPath, text, 'utf8');
+          modifiedFiles.push(rel);
+        }
+        snapshotWorkspaceFiles(rootRes.session, 'post_rename');
+        emitSessionEvent(rootRes.session.sessionId, {
+          type: 'lsp_rename',
+          sessionId: rootRes.session.sessionId,
+          oldName: oldName || 'symbol',
+          newName: cleanNew,
+          modifiedFiles,
+        });
+        return {
+          ok: true,
+          dryRun: false,
+          applied: true,
+          oldName: oldName || 'symbol',
+          newName: cleanNew,
+          fileCount: modifiedFiles.length,
+          modifiedFiles,
+          preview,
+        };
+      });
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'LSP rename failed') };
+    }
+  };
+
+  const runSecurityAudit = async ({ workspaceId = 'default', sessionId = '', scope = 'worktree' } = {}) => {
+    const rootRes = resolveIntelRoot(workspaceId, sessionId);
+    if (!rootRes.ok) return rootRes;
+    const { rootDir, session, mode } = rootRes;
+    const effectiveScope = mode === 'repo' ? 'repo' : (scope === 'diff' ? 'diff' : 'worktree');
+    const filesToScan = [];
+    const seenPaths = new Set();
+    const realRoot = fs.realpathSync(rootDir);
+
+    const addFileSafe = abs => {
+      if (filesToScan.length >= 160) return;
+      try {
+        if (fs.lstatSync(abs).isSymbolicLink()) return;
+        const st = fs.statSync(abs);
+        if (!st.isFile() || st.size <= 0 || st.size > 160_000) return;
+        const rel = path.relative(realRoot, abs).replace(/\\/g, '/');
+        if (!rel || rel.startsWith('..') || seenPaths.has(rel)) return;
+        seenPaths.add(rel);
+        filesToScan.push({ path: rel, content: fs.readFileSync(abs, 'utf8') });
+      } catch {}
+    };
+
+    const walk = (dir, depth = 0) => {
+      if (depth > 6 || filesToScan.length >= 160) return;
+      let entries = [];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const ent of entries) {
+        if (filesToScan.length >= 160) break;
+        if (ent.isSymbolicLink()) continue;
+        if (ent.isDirectory()) {
+          if (SKIP_DIRS.has(ent.name)) continue;
+          walk(path.join(dir, ent.name), depth + 1);
+        } else if (ent.isFile()) {
+          const ext = path.extname(ent.name).toLowerCase();
+          if (!TEXT_SNAPSHOT_EXTS.has(ext) && ent.name !== '.env.example') continue;
+          addFileSafe(path.join(dir, ent.name));
+        }
+      }
+    };
+
+    if (effectiveScope === 'diff' && session) {
+      const diffRes = await getDiff({ workspaceId, sessionId });
+      const changed = Array.isArray(diffRes?.files) ? diffRes.files : [];
+      for (const f of changed.slice(0, 120)) {
+        if (filesToScan.length >= 160) break;
+        try {
+          const safe = resolveInsideDir(realRoot, f.path);
+          if (!fs.existsSync(safe.absPath)) continue;
+          const st = fs.statSync(safe.absPath);
+          if (st.isDirectory()) {
+            walk(safe.absPath, 0);
+          } else if (st.isFile()) {
+            addFileSafe(safe.absPath);
+          }
+        } catch {}
+      }
+    } else {
+      walk(realRoot, 0);
+    }
+
+    const report = runStaticSecurityAudit(filesToScan, { scope: effectiveScope });
+    return { ...report, mode, sessionId: session?.sessionId || '' };
+  };
+
+  const getBranchStack = ({ workspaceId = 'default', sessionId = '', baseRef = '' } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    const ref = String(baseRef || s.baseRef || 'HEAD~5').trim();
+    const layers = [];
+    if (s.isGitWorktree) {
+      let range = `${ref}..HEAD`;
+      let logRes = runGitSync(s.worktreeDir, ['log', '--format=%x1e%H%x1f%s%x1f%an%x1f%aI', '--numstat', '-n', '20', range]);
+      if (!logRes.ok) {
+        logRes = runGitSync(s.worktreeDir, ['log', '--format=%x1e%H%x1f%s%x1f%an%x1f%aI', '--numstat', '-n', '8']);
+      }
+      if (logRes.ok && logRes.stdout.trim()) {
+        const blocks = logRes.stdout.split('\x1e').map(b => b.trim()).filter(Boolean);
+        blocks.forEach((blk, idx) => {
+          const lines = blk.split(/\r?\n/);
+          const [sha = '', subject = '', author = '', date = ''] = (lines[0] || '').split('\x1f');
+          let filesChanged = 0;
+          let insertions = 0;
+          let deletions = 0;
+          for (const statLine of lines.slice(1)) {
+            const parts = statLine.trim().split('\t');
+            if (parts.length < 3) continue;
+            filesChanged += 1;
+            insertions += Number(parts[0]) || 0;
+            deletions += Number(parts[1]) || 0;
+          }
+          if (sha) {
+            layers.push({
+              index: idx + 1,
+              sha: sha.trim(),
+              shortSha: sha.trim().slice(0, 7),
+              subject: subject.trim().slice(0, 160),
+              author: author.trim().slice(0, 80),
+              date: date.trim().slice(0, 48),
+              filesChanged,
+              insertions,
+              deletions,
+              isWorkingTree: false,
+            });
+          }
+        });
+      }
+    }
+    const diffRes = getDiff({ workspaceId, sessionId });
+    const dirtyFiles = Array.isArray(diffRes?.files) ? diffRes.files : [];
+    if (dirtyFiles.length > 0) {
+      layers.unshift({
+        index: 0,
+        sha: 'WORKING_TREE',
+        shortSha: 'WORK',
+        subject: `Uncommitted changes (${dirtyFiles.length} file(s))`,
+        author: 'local',
+        date: new Date().toISOString(),
+        filesChanged: dirtyFiles.length,
+        insertions: dirtyFiles.reduce((s0, f) => s0 + (Number(f.additions) || 0), 0),
+        deletions: dirtyFiles.reduce((s0, f) => s0 + (Number(f.deletions) || 0), 0),
+        isWorkingTree: true,
+      });
+    }
+    const comments = Array.isArray(s.reviewComments) ? s.reviewComments : [];
+    return {
+      ok: true,
+      sessionId: s.sessionId,
+      branch: s.branch,
+      baseRef: ref,
+      layers,
+      dirtyFilesCount: dirtyFiles.length,
+      reviewComments: comments,
+    };
+  };
+
+  const listInlineReviewComments = ({ workspaceId = 'default', sessionId = '' } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    return {
+      ok: true,
+      sessionId: chk.session.sessionId,
+      comments: Array.isArray(chk.session.reviewComments) ? chk.session.reviewComments : [],
+    };
+  };
+
+  const addInlineReviewComment = ({
+    workspaceId = 'default',
+    sessionId = '',
+    path: relPath = '',
+    line = 1,
+    severity = 'suggestion',
+    body = '',
+    layerSha = '',
+    author = 'reviewer',
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const built = buildInlineReviewComment({ path: relPath, line, severity, body, layerSha, author });
+    if (!built.ok) return { ok: false, status: 400, error: built.error };
+    if (!Array.isArray(chk.session.reviewComments)) chk.session.reviewComments = [];
+    chk.session.reviewComments.push(built.comment);
+    if (chk.session.reviewComments.length > 100) {
+      chk.session.reviewComments = chk.session.reviewComments.slice(-100);
+    }
+    return { ok: true, comment: built.comment, total: chk.session.reviewComments.length };
+  };
+
+  const clearInlineReviewComments = ({ workspaceId = 'default', sessionId = '' } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    chk.session.reviewComments = [];
+    return { ok: true, total: 0 };
+  };
+
+  const runShipChecks = async ({
+    workspaceId = 'default',
+    sessionId = '',
+    baseRef = '',
+    runTests = false,
+    testCommand = 'npm test',
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const diag = await runDiagnostics({ workspaceId, sessionId });
+    const security = await runSecurityAudit({ workspaceId, sessionId, scope: 'diff' });
+    const stack = getBranchStack({ workspaceId, sessionId, baseRef });
+    let testRun = { ok: false, exitCode: 0, command: '', skipped: true };
+    if (runTests) {
+      const parsed = splitCodingShellCommand(String(testCommand || 'npm test').trim());
+      if (parsed.command) {
+        const res = await execInSession({
+          workspaceId,
+          sessionId,
+          command: parsed.command,
+          args: parsed.args || [],
+          timeoutMs: 45_000,
+        });
+        testRun = {
+          ok: Boolean(res.ok && res.exitCode === 0),
+          exitCode: Number(res.exitCode ?? (res.ok ? 0 : 1)),
+          command: String(testCommand || 'npm test').trim(),
+          skipped: false,
+          stdoutTail: String(res.stdout || '').slice(-1200),
+          stderrTail: String(res.stderr || '').slice(-1200),
+        };
+      }
+    }
+    const checklist = buildShipChecklistSummary({
+      diagnostics: diag,
+      security,
+      stackLayers: stack.layers || [],
+      dirtyFilesCount: stack.dirtyFilesCount || 0,
+      testRun,
+    });
+    return {
+      ok: true,
+      sessionId: chk.session.sessionId,
+      branch: chk.session.branch,
+      checklist,
+      diagnostics: diag,
+      security,
+      stack,
+      testRun,
+    };
+  };
+
+  // ==========================================================================
+  // Category 3: Deterministic Lifecycle Hooks (.hooks.json)
+  // ==========================================================================
+
+  const loadHooksConfig = ({ workspaceId = 'default', sessionId = '' } = {}) => {
+    const rootRes = resolveIntelRoot(workspaceId, sessionId);
+    if (!rootRes.ok) return rootRes;
+    const { rootDir, session, mode } = rootRes;
+    let configExists = false;
+    let parsed = parseHooksConfigJson('', '.hooks.json');
+    try {
+      const cfg = resolveInsideDir(rootDir, '.hooks.json');
+      if (fs.existsSync(cfg.absPath) && !fs.lstatSync(cfg.absPath).isSymbolicLink() && fs.statSync(cfg.absPath).isFile()) {
+        const st = fs.statSync(cfg.absPath);
+        if (st.size <= 64 * 1024) {
+          configExists = true;
+          parsed = parseHooksConfigJson(fs.readFileSync(cfg.absPath, 'utf8'), '.hooks.json');
+        }
+      }
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'Invalid .hooks.json path') };
+    }
+    const builtinDefaults = [
+      { id: 'builtin-block-secrets', event: 'PreToolUse', matcher: 'code_write_file|code_edit_file|code_apply_patch', type: 'builtin', builtinId: 'block-secrets', timeoutMs: 1000, blocking: true, enabled: true, description: 'Block hardcoded secrets or private keys in file edits' },
+      { id: 'builtin-block-traversal', event: 'PreToolUse', matcher: 'code_*', type: 'builtin', builtinId: 'block-traversal', timeoutMs: 1000, blocking: true, enabled: true, description: 'Enforce relative path confinement on tool arguments' },
+    ];
+    return {
+      ok: parsed.ok,
+      mode,
+      sessionId: session?.sessionId || '',
+      configExists,
+      sourcePath: '.hooks.json',
+      hooks: [...builtinDefaults, ...(parsed.hooks || [])],
+      customHooks: parsed.hooks || [],
+      builtinHooks: builtinDefaults,
+      rejected: parsed.rejected || [],
+      recentRuns: session && Array.isArray(session.hookRuns) ? session.hookRuns.slice(-20) : [],
+      ...(parsed.error ? { error: parsed.error } : {}),
+    };
+  };
+
+  const runHookCommandSafe = (realRoot, command, args = [], timeoutMs = 12_000, envExtra = {}) =>
+    new Promise(resolve => {
+      const started = Date.now();
+      let stdout = '';
+      let stderr = '';
+      let finished = false;
+      const done = payload => {
+        if (finished) return;
+        finished = true;
+        resolve({ ...payload, durationMs: Date.now() - started });
+      };
+      try {
+        const child = spawn(command, args, {
+          cwd: realRoot,
+          shell: false,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: {
+            PATH: process.env.PATH || '',
+            NODE_ENV: process.env.NODE_ENV || 'development',
+            ...envExtra,
+          },
+        });
+        const timer = setTimeout(() => {
+          try { child.kill('SIGKILL'); } catch {}
+          done({ ok: false, exitCode: 124, stdout, stderr: `${stderr}\nHook timed out after ${timeoutMs}ms`.trim() });
+        }, Math.max(1000, Math.min(30_000, Number(timeoutMs) || 12_000)));
+        child.stdout.on('data', d => { if (stdout.length < 4000) stdout += d.toString(); });
+        child.stderr.on('data', d => { if (stderr.length < 4000) stderr += d.toString(); });
+        child.on('error', err => {
+          clearTimeout(timer);
+          done({ ok: false, exitCode: 127, stdout, stderr: String(err?.message || 'spawn error') });
+        });
+        child.on('close', code => {
+          clearTimeout(timer);
+          const exitCode = Number(code ?? 1);
+          done({ ok: exitCode === 0, exitCode, stdout, stderr });
+        });
+      } catch (err) {
+        done({ ok: false, exitCode: 127, stdout: '', stderr: String(err?.message || 'hook error') });
+      }
+    });
+
+  const runLifecycleHooks = async ({
+    workspaceId = 'default',
+    sessionId = '',
+    event = 'PreToolUse',
+    toolName = '',
+    args = {},
+  } = {}) => {
+    const normEvent = normalizeHookEventName(event);
+    if (!normEvent) return { ok: false, status: 400, error: `Unknown lifecycle hook event "${event}".` };
+    const cfgRes = loadHooksConfig({ workspaceId, sessionId });
+    if (!cfgRes.ok) return cfgRes;
+    const rootRes = resolveIntelRoot(workspaceId, sessionId);
+    if (!rootRes.ok) return rootRes;
+    const realRoot = fs.realpathSync(rootRes.rootDir);
+
+    const matching = getHooksForEvent({ ok: true, sourcePath: '.hooks.json', hooks: cfgRes.hooks, rejected: [] }, normEvent, toolName);
+    const results = [];
+    for (const hook of matching) {
+      const t0 = Date.now();
+      if (hook.type === 'builtin') {
+        if (hook.builtinId === 'diagnostics' && rootRes.session) {
+          const d = await runDiagnostics({ workspaceId, sessionId: rootRes.session.sessionId });
+          const errCount = Number(d?.errorCount || 0);
+          results.push({
+            hookId: hook.id,
+            event: normEvent,
+            type: 'builtin',
+            ok: errCount === 0,
+            blocked: Boolean(hook.blocking && errCount > 0),
+            exitCode: errCount === 0 ? 0 : 1,
+            durationMs: Date.now() - t0,
+            summary: `Diagnostics: ${errCount} error(s), ${Number(d?.warningCount || 0)} warning(s).`,
+          });
+        } else if (hook.builtinId === 'security-audit') {
+          const sec = await runSecurityAudit({ workspaceId, sessionId: rootRes.session?.sessionId || '', scope: rootRes.session ? 'diff' : 'repo' });
+          results.push({
+            hookId: hook.id,
+            event: normEvent,
+            type: 'builtin',
+            ok: Boolean(sec?.passed),
+            blocked: Boolean(hook.blocking && !sec?.passed),
+            exitCode: sec?.passed ? 0 : 1,
+            durationMs: Date.now() - t0,
+            summary: sec?.summary || 'Security audit completed.',
+          });
+        } else {
+          const bRes = runBuiltinPreToolHook(hook.builtinId || 'block-secrets', { toolName, args });
+          results.push({
+            hookId: hook.id,
+            event: normEvent,
+            type: 'builtin',
+            ok: bRes.ok,
+            blocked: Boolean(hook.blocking && bRes.blocked),
+            exitCode: bRes.ok ? 0 : 1,
+            durationMs: Date.now() - t0,
+            summary: bRes.summary,
+          });
+        }
+      } else if (hook.type === 'command' && hook.command) {
+        const execRes = await runHookCommandSafe(realRoot, hook.command, hook.args || [], hook.timeoutMs, {
+          HOOK_EVENT: normEvent,
+          HOOK_TOOL_NAME: String(toolName || ''),
+        });
+        const snippet = String(execRes.stderr || execRes.stdout || '').trim().slice(0, 400);
+        results.push({
+          hookId: hook.id,
+          event: normEvent,
+          type: 'command',
+          ok: execRes.ok,
+          blocked: Boolean(hook.blocking && !execRes.ok),
+          exitCode: execRes.exitCode,
+          durationMs: execRes.durationMs,
+          summary: execRes.ok ? `Exited 0 (${execRes.durationMs}ms)` : `Exited ${execRes.exitCode} (${execRes.durationMs}ms)`,
+          ...(snippet ? { output: snippet } : {}),
+        });
+      }
+    }
+
+    const outcome = evaluateHookRunOutcome(normEvent, results);
+    if (rootRes.session) {
+      if (!Array.isArray(rootRes.session.hookRuns)) rootRes.session.hookRuns = [];
+      rootRes.session.hookRuns.push({
+        event: normEvent,
+        toolName: String(toolName || ''),
+        blocked: outcome.blocked,
+        passedCount: outcome.passedCount,
+        totalCount: outcome.totalCount,
+        at: new Date().toISOString(),
+        results,
+      });
+      if (rootRes.session.hookRuns.length > 40) {
+        rootRes.session.hookRuns = rootRes.session.hookRuns.slice(-40);
+      }
+    }
+    return {
+      ok: true,
+      event: normEvent,
+      toolName: String(toolName || ''),
+      ...outcome,
+      results,
+    };
+  };
+
+  // ==========================================================================
+  // Category 3: Modular Skills & Plugins (SKILL.md, plugin.json, Doctor, Eval)
+  // ==========================================================================
+
+  const discoverSkillsAndPlugins = ({ workspaceId = 'default', sessionId = '' } = {}) => {
+    const rootRes = resolveIntelRoot(workspaceId, sessionId);
+    if (!rootRes.ok) return rootRes;
+    const { rootDir, mode } = rootRes;
+    const realRoot = fs.realpathSync(rootDir);
+    const skills = [];
+    const plugins = [];
+    const seenPaths = new Set();
+
+    const scanDir = (dir, depth = 0, scope = 'repo') => {
+      if (depth > 4 || skills.length >= 80) return;
+      let entries = [];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const ent of entries) {
+        if (ent.isSymbolicLink()) continue;
+        const abs = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (SKIP_DIRS.has(ent.name)) continue;
+          scanDir(abs, depth + 1, scope);
+        } else if (ent.isFile()) {
+          const rel = path.relative(realRoot, abs).replace(/\\/g, '/');
+          if (!rel || rel.startsWith('..') || seenPaths.has(rel)) continue;
+          try {
+            const st = fs.statSync(abs);
+            if (st.size > 64 * 1024) continue;
+            if (ent.name === 'SKILL.md') {
+              seenPaths.add(rel);
+              skills.push(parseSkillMarkdown(fs.readFileSync(abs, 'utf8'), rel, scope));
+            } else if (ent.name === 'plugin.json') {
+              seenPaths.add(rel);
+              plugins.push(parsePluginManifestJson(fs.readFileSync(abs, 'utf8'), rel));
+            }
+          } catch {}
+        }
+      }
+    };
+
+    const candidateDirs = [
+      { dir: '.claude/skills', scope: 'repo' },
+      { dir: '.skills', scope: 'repo' },
+      { dir: 'skills', scope: 'repo' },
+      { dir: '.claude/plugins', scope: 'plugin' },
+      { dir: '.plugins', scope: 'plugin' },
+      { dir: 'plugins', scope: 'plugin' },
+    ];
+    for (const c of candidateDirs) {
+      try {
+        const safe = resolveInsideDir(realRoot, c.dir);
+        if (fs.existsSync(safe.absPath) && !fs.lstatSync(safe.absPath).isSymbolicLink() && fs.statSync(safe.absPath).isDirectory()) {
+          scanDir(safe.absPath, 0, c.scope);
+        }
+      } catch {}
+    }
+
+    return { ok: true, mode, skills, plugins };
+  };
+
+  const loadSkillContent = ({ workspaceId = 'default', sessionId = '', path: relPath = '' } = {}) => {
+    const rootRes = resolveIntelRoot(workspaceId, sessionId);
+    if (!rootRes.ok) return rootRes;
+    const clean = sanitizeRelPath(relPath);
+    if (!clean || !clean.endsWith('SKILL.md')) {
+      return { ok: false, status: 400, error: 'Only valid relative SKILL.md paths can be loaded.' };
+    }
+    try {
+      const realRoot = fs.realpathSync(rootRes.rootDir);
+      const safe = resolveInsideDir(realRoot, clean);
+      if (!fs.existsSync(safe.absPath) || fs.lstatSync(safe.absPath).isSymbolicLink() || !fs.statSync(safe.absPath).isFile()) {
+        return { ok: false, status: 404, error: `Skill file not found: ${clean}` };
+      }
+      const st = fs.statSync(safe.absPath);
+      if (st.size > 64 * 1024) {
+        return { ok: false, status: 400, error: 'Skill file exceeds 64 KB safety cap.' };
+      }
+      const content = fs.readFileSync(safe.absPath, 'utf8');
+      const parsed = parseSkillMarkdown(content, safe.relPath, 'repo');
+      return { ok: true, skill: parsed, content };
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'Failed to read SKILL.md') };
+    }
+  };
+
+  const runSkillDoctor = ({ workspaceId = 'default', sessionId = '' } = {}) => {
+    const disc = discoverSkillsAndPlugins({ workspaceId, sessionId });
+    if (!disc.ok) return disc;
+    const report = diagnoseSkillsHealth(disc.skills || []);
+    return { ...report, mode: disc.mode, pluginsCount: (disc.plugins || []).length };
+  };
+
+  const evalPlugin = ({ workspaceId = 'default', sessionId = '', pluginPath = '' } = {}) => {
+    const disc = discoverSkillsAndPlugins({ workspaceId, sessionId });
+    if (!disc.ok) return disc;
+    const plugins = disc.plugins || [];
+    const target = pluginPath
+      ? plugins.find(p => p.sourcePath === sanitizeRelPath(pluginPath))
+      : plugins[0];
+    if (!target) {
+      return {
+        ok: false,
+        status: 404,
+        error: plugins.length === 0
+          ? 'No plugin.json manifests discovered in .claude/plugins/, .plugins/, or plugins/.'
+          : `Plugin manifest not found: ${pluginPath}`,
+      };
+    }
+    let hooksValid = true;
+    if (target.hooksPath) {
+      const rootRes = resolveIntelRoot(workspaceId, sessionId);
+      if (rootRes.ok) {
+        try {
+          const safe = resolveInsideDir(rootRes.rootDir, target.hooksPath);
+          if (!fs.existsSync(safe.absPath)) hooksValid = false;
+          else hooksValid = parseHooksConfigJson(fs.readFileSync(safe.absPath, 'utf8'), target.hooksPath).ok;
+        } catch {
+          hooksValid = false;
+        }
+      }
+    }
+    const report = evaluatePluginBundle(target, disc.skills || [], hooksValid);
+    return { ...report, pluginPath: target.sourcePath };
+  };
+
+  // ==========================================================================
+  // Category 3: Peer-to-Peer Agent Teams (Task Board, Mailbox, Permissions)
+  // ==========================================================================
+
+  const teamBoards = new Map();
+  const getOrCreateTeamBoard = workspaceId => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    let board = teamBoards.get(ws);
+    if (!board) {
+      board = { tasks: [], messages: [], permissions: [] };
+      teamBoards.set(ws, board);
+    }
+    return { ws, board };
+  };
+
+  const getTeamState = ({ workspaceId = 'default', viewerName = 'coordinator' } = {}) => {
+    const { ws, board } = getOrCreateTeamBoard(workspaceId);
+    return {
+      ok: true,
+      workspaceId: ws,
+      tasks: board.tasks,
+      messages: board.messages.slice(-80),
+      permissions: board.permissions.slice(-40),
+      summary: summarizeTeamState({ ...board, viewerName }),
+    };
+  };
+
+  const createTeamTask = ({ workspaceId = 'default', title = '', description = '', priority = 'normal', blockedBy = [], tags = [], createdBy = 'coordinator' } = {}) => {
+    const { board } = getOrCreateTeamBoard(workspaceId);
+    const built = createTeamTaskRecord({ title, description, priority, blockedBy, tags, createdBy });
+    if (!built.ok) return { ok: false, status: 400, error: built.error };
+    board.tasks.push(built.task);
+    if (board.tasks.length > 120) board.tasks = board.tasks.slice(-120);
+    return { ok: true, task: built.task, summary: summarizeTeamState(board) };
+  };
+
+  const updateTeamTask = ({ workspaceId = 'default', taskId = '', action = 'claim', agentName = 'worker-1' } = {}) => {
+    const { board } = getOrCreateTeamBoard(workspaceId);
+    const task = board.tasks.find(t => t.id === String(taskId || '').trim());
+    if (!task) return { ok: false, status: 404, error: 'Team task not found.' };
+    const actor = String(agentName || 'worker-1').trim().slice(0, 64);
+    const act = String(action || 'claim').trim().toLowerCase();
+    const nowIso = new Date().toISOString();
+
+    if (act === 'claim' || act === 'start') {
+      const check = canClaimTeamTask(task, board.tasks, actor);
+      if (!check.ok) return { ok: false, status: 409, error: check.reason };
+      task.assignee = actor;
+      task.status = act === 'start' ? 'in_progress' : 'claimed';
+      task.updatedAt = nowIso;
+    } else if (act === 'release') {
+      task.assignee = '';
+      task.status = task.blockedBy.some(id => board.tasks.find(x => x.id === id && x.status !== 'done')) ? 'blocked' : 'todo';
+      task.updatedAt = nowIso;
+    } else if (act === 'complete' || act === 'done') {
+      task.status = 'done';
+      if (!task.assignee) task.assignee = actor;
+      task.updatedAt = nowIso;
+      // Unblock dependents automatically once all blockers are done
+      for (const other of board.tasks) {
+        if (other.status === 'blocked' && other.blockedBy.includes(task.id)) {
+          const remaining = other.blockedBy.some(id => board.tasks.find(x => x.id === id && x.status !== 'done'));
+          if (!remaining) {
+            other.status = 'todo';
+            other.updatedAt = nowIso;
+          }
+        }
+      }
+    } else if (act === 'reopen') {
+      task.status = 'todo';
+      task.updatedAt = nowIso;
+    } else {
+      return { ok: false, status: 400, error: `Unknown task action "${action}".` };
+    }
+    return { ok: true, task, summary: summarizeTeamState(board) };
+  };
+
+  const sendTeamMessage = ({ workspaceId = 'default', from = 'coordinator', to = 'broadcast', body = '', taskId = '', replyToId = '' } = {}) => {
+    const { board } = getOrCreateTeamBoard(workspaceId);
+    const built = createTeamMessageRecord({ from, to, body, taskId, replyToId });
+    if (!built.ok) return { ok: false, status: 400, error: built.error };
+    board.messages.push(built.message);
+    if (board.messages.length > 200) board.messages = board.messages.slice(-200);
+    return { ok: true, message: built.message, summary: summarizeTeamState(board) };
+  };
+
+  const markTeamMessagesRead = ({ workspaceId = 'default', viewerName = 'coordinator' } = {}) => {
+    const { board } = getOrCreateTeamBoard(workspaceId);
+    const viewer = String(viewerName || 'coordinator').trim().slice(0, 64);
+    for (const m of board.messages) {
+      if ((m.to === 'broadcast' || m.to === viewer) && !m.readBy.includes(viewer)) {
+        m.readBy.push(viewer);
+      }
+    }
+    return { ok: true, summary: summarizeTeamState({ ...board, viewerName: viewer }) };
+  };
+
+  const requestTeamPermission = ({ workspaceId = 'default', agentName = '', toolName = '', summary = '', risk = 'medium' } = {}) => {
+    const { board } = getOrCreateTeamBoard(workspaceId);
+    const built = createTeamPermissionRequest({ agentName, toolName, summary, risk });
+    if (!built.ok) return { ok: false, status: 400, error: built.error };
+    board.permissions.push(built.request);
+    if (board.permissions.length > 80) board.permissions = board.permissions.slice(-80);
+    return { ok: true, request: built.request, summary: summarizeTeamState(board) };
+  };
+
+  const resolveTeamPermission = ({ workspaceId = 'default', requestId = '', decision = 'approved_once', decidedBy = 'user' } = {}) => {
+    const { board } = getOrCreateTeamBoard(workspaceId);
+    const reqObj = board.permissions.find(p => p.id === String(requestId || '').trim());
+    if (!reqObj) return { ok: false, status: 404, error: 'Permission request not found.' };
+    const dec = String(decision || '').trim().toLowerCase();
+    if (dec !== 'approved_once' && dec !== 'approved_always' && dec !== 'denied') {
+      return { ok: false, status: 400, error: `Invalid decision "${decision}".` };
+    }
+    reqObj.status = dec;
+    reqObj.decidedBy = String(decidedBy || 'user').trim().slice(0, 64);
+    reqObj.decidedAt = new Date().toISOString();
+    return { ok: true, request: reqObj, summary: summarizeTeamState(board) };
   };
 
   return {
@@ -1405,6 +3035,35 @@ export function createCodingSessionManager({
     rollbackSessionFile,
     runDiagnostics,
     createPullRequestFromSession,
+    discoverRepoRules,
+    captureTurnCheckpoint,
+    listCheckpoints,
+    rewindToCheckpoint,
+    loadLspConfig,
+    lspHover,
+    lspDefinition,
+    lspReferences,
+    lspSymbols,
+    lspRename,
+    runSecurityAudit,
+    getBranchStack,
+    listInlineReviewComments,
+    addInlineReviewComment,
+    clearInlineReviewComments,
+    runShipChecks,
+    loadHooksConfig,
+    runLifecycleHooks,
+    discoverSkillsAndPlugins,
+    loadSkillContent,
+    runSkillDoctor,
+    evalPlugin,
+    getTeamState,
+    createTeamTask,
+    updateTeamTask,
+    sendTeamMessage,
+    markTeamMessagesRead,
+    requestTeamPermission,
+    resolveTeamPermission,
     closeSession,
     subscribeSession,
     dispose,
