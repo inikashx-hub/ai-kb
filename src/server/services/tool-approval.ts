@@ -84,6 +84,7 @@ export interface ToolApprovalServiceDeps {
   getDockerSandboxAdapter: () => any;
   getLocalEdge: () => any;
   getLastBrowserPreviewCache: () => Map<string, any>;
+  evaluateKernelTool?: (opts: any) => Promise<any>;
 }
 
 export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
@@ -859,6 +860,27 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         layerLabel: 'Progent Guard · Policy Block',
         progentVerdict,
       };
+    }
+    if (typeof deps.evaluateKernelTool === 'function' && toolCtx?.activePack?.id) {
+      const kernelVerdict: any = await deps.evaluateKernelTool({
+        workspaceId: wsId,
+        packId: toolCtx.activePack.id,
+        runId: toolCtx?.runId || toolCtx?.jobId || 'server-run',
+        toolName: fc?.name || '',
+        args: fc?.args || {},
+        authorRole: toolCtx?.isAutonomous ? 'autonomous_routine' : 'worker',
+      });
+      if (kernelVerdict && !kernelVerdict.allowed) {
+        return {
+          requiresApproval: false,
+          blockedByDlp: true,
+          dlp: { ...dlp, blocked: true, blockReason: kernelVerdict.reason },
+          callId,
+          eventSummary: String(kernelVerdict.reason || 'Blocked by pack kernel policy').slice(0, 120),
+          layerLabel: 'Kernel Guard · Pack Policy Block',
+          kernelVerdict,
+        };
+      }
     }
     const finGuard: any = await evaluateDeterministicFinancialGuardrail({
       toolName: fc?.name || '',

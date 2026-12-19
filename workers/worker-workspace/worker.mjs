@@ -13067,23 +13067,49 @@ export class WorkspaceDO {
             connectorIdForRule = entry?.connectorRow?.id || (isWsWrite ? "workspace" : "preference-clarification");
             const baseServerName = entry?.connectorRow?.name || (isWsWrite ? "Google Workspace" : "Preference Clarification");
             ruleMeta = { rawToolName: entry?.tool?.name || fc.name, description: entry?.tool?.description || "" };
+            const prefCategory = entry?.connectorRow
+              ? "mcp"
+              : isWsWrite
+                ? "workspace"
+                : isWebWrite
+                  ? "browser"
+                  : "preference_choice";
+            const basePendingAction = isWsWrite
+              ? buildWorkspaceWriteApprovalRequest({
+                  approvalId,
+                  callId,
+                  toolName: fc.name,
+                  args: fc.args || {},
+                  topicScope: toolCtx.topicScope || "",
+                  slotDefs: toolCtx.activePack?.workspaceSlots || null,
+                  jobId,
+                  runtime: "worker",
+                }).pendingToolAction
+              : {
+                  approvalId,
+                  callId,
+                  category: prefCategory,
+                  serverId: connectorIdForRule,
+                  serverName: baseServerName,
+                  toolName: fc.name,
+                  rawToolName: entry?.tool?.name || fc.name,
+                  args: fc.args || {},
+                  inputSchema: entry?.tool?.inputSchema || { type: "object", properties: {} },
+                  jobId,
+                  runtime: "worker",
+                };
+            if (isWsWrite) {
+              wsSlotForRule = basePendingAction.slot || "";
+            }
             pendingAction = {
-              approvalId,
-              callId,
+              ...basePendingAction,
+              category: prefCategory,
               kind: "preference_choice",
               preferenceKind: prefFork.kind,
-              serverId: connectorIdForRule,
-              serverName: baseServerName,
-              toolName: fc.name,
-              rawToolName: entry?.tool?.name || fc.name,
-              args: fc.args || {},
-              inputSchema: entry?.tool?.inputSchema || { type: "object", properties: {} },
               choiceQuestion: prefFork.question,
               choiceOptions: prefFork.options,
               summary: prefFork.detail.slice(0, 220),
               requiresInput: false,
-              jobId,
-              runtime: "worker",
             };
             waitLayer = "Morae · Preference Choice";
             waitSummary = prefFork.question.slice(0, 120);

@@ -11,6 +11,7 @@ import { ROOT_REAL, SERVER_ENV_CONFIG, SERVER_HOST, SERVER_PORT } from './config
 import { createWorkspaceRuntime } from './services/workspace-runtime.js';
 import { createToolApprovalService } from './services/tool-approval.js';
 import { createChatLoopService } from './services/chat-loop.js';
+import { createKernelRuntime } from './services/kernel-runtime.js';
 import { registerHealthDeployRoutes } from './routes/health-deploy.js';
 import { registerWorkspaceProxyRoutes } from './routes/workspace-proxy.js';
 import { registerBrowserTakeoverRoutes } from './routes/browser-takeover.js';
@@ -58,6 +59,8 @@ export function startServer() {
     return next();
   });
 
+  const kernelRuntime = createKernelRuntime();
+
   const toolApproval = createToolApprovalService({
     getGeminiApiKeys: ai.getGeminiApiKeys,
     getOrderedKeyEntries: ai.getOrderedKeyEntries,
@@ -69,6 +72,7 @@ export function startServer() {
     getDockerSandboxAdapter: wsRuntime.getDockerSandboxAdapter,
     getLocalEdge: wsRuntime.getLocalEdge,
     getLastBrowserPreviewCache: () => wsRuntime.lastBrowserPreviewCache,
+    evaluateKernelTool: kernelRuntime.evaluateToolWithKernel,
   });
 
   const chatLoop = createChatLoopService({
@@ -172,6 +176,7 @@ export function startServer() {
     codingManager: wsRuntime.codingManager,
     companionManager: wsRuntime.companionManager,
     orchestrator,
+    kernelRuntime,
     get mcpRegistry() {
       return wsRuntime.getMcpRegistry();
     },

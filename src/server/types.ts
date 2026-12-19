@@ -59,6 +59,7 @@ export interface ServerRuntimeContext {
   codingManager: any;
   companionManager: any;
   orchestrator: any;
+  kernelRuntime?: any;
   mcpRegistry: any;
   mcpRegistriesByWorkspace: Map<string, any>;
   connectedBrowserClientWs: Set<any>;

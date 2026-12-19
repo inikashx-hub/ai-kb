@@ -19,18 +19,28 @@ import {
 import {
   SLASH_COMMANDS,
   applyExactEdit,
+  applyObservationMasking,
+  applySymbolEdit,
   buildAgentSystemPrompt,
+  buildFixModeContext,
+  compactMessagesTypeAware,
   cyclePermissionMode,
   estimateTokens,
   extractMentionedPaths,
+  formatEmptyToolOutput,
+  formatFileWindow,
   formatTokenCount,
   formatToolCallLabel,
   getPermissionModeMeta,
   isMutatingTool,
+  localizeRelevantFiles,
   matchAtFileMentions,
   matchSlashCommands,
   parseAgentToolCalls,
+  parseBrowserRunCommand,
   renderMarkdownLite,
+  summarizeSearchHits,
+  validateProposedEditSyntax,
 } from "./agent-core.mjs";
 import {
   createWorkspaceFromTemplate,
@@ -52,10 +62,18 @@ import {
   maskConnectorSecret,
   validateRepoConnectorInput,
 } from "../web/lib/coding-session-core.mjs";
+import { CODE_PACK_MANIFEST } from "../web/lib/packs-core.mjs";
 
 const $ = (id) => document.getElementById(id);
 
+if (typeof document !== "undefined" && document.body) {
+  document.body.dataset.packId = CODE_PACK_MANIFEST.id;
+  document.body.dataset.packProfile = CODE_PACK_MANIFEST.profile;
+  document.body.dataset.packNamespace = CODE_PACK_MANIFEST.memory.namespace;
+}
+
 const state = {
+  packManifest: CODE_PACK_MANIFEST,
   prefs: loadIdePrefs(),
   mode: "browser", // "browser" | "node"
   layoutMode: "split", // "agent" | "split" | "editor"
@@ -88,6 +106,7 @@ const state = {
   diagIssues: [],
   diffResult: { changedCount: 0, totalAdditions: 0, totalDeletions: 0, files: [] },
   lastTestRun: null,
+  pendingFixContext: null,
 };
 
 function currentFiles() {
@@ -172,7 +191,8 @@ function updateContextMeter() {
   const el = $("contextTokenMeter");
   if (!el) return;
   let chars = $("agentInput")?.value.length || 0;
-  for (const m of state.agentMessages) chars += String(m.content || "").length;
+  const masked = applyObservationMasking(state.agentMessages);
+  for (const m of masked.messages) chars += String(m.content || "").length;
   const files = currentFiles();
   const seen = new Set();
   const active = state.workspace?.activeFile || "";
@@ -188,6 +208,10 @@ function updateContextMeter() {
   }
   const tok = estimateTokens("x".repeat(chars));
   el.textContent = `~${formatTokenCount(tok)} / 128k tok`;
+  el.title =
+    masked.maskedCount > 0
+      ? `${masked.maskedCount} older tool output(s) masked (~${formatTokenCount(estimateTokens("x".repeat(masked.savedChars)))} tok saved)`
+      : "";
 }
 
 function setLayoutMode(mode) {
@@ -715,7 +739,7 @@ async function runSandbox(mode = "run", explicitTarget = "") {
     switchPanelTab("preview");
     if (state.layoutMode === "agent") setLayoutMode("split");
     if (window.matchMedia("(max-width: 720px)").matches) setMobilePane("output");
-    return;
+    return { ok: true, output: `Opened preview for ${active}` };
   }
 
   switchPanelTab("terminal");
@@ -724,8 +748,7 @@ async function runSandbox(mode = "run", explicitTarget = "") {
 
   if (state.mode === "node" && state.nodeSessionId) {
     const cmd = mode === "test" ? "npm test" : `node ${explicitTarget || active}`;
-    await runNodeCommand(cmd);
-    return;
+    return await runNodeCommand(cmd);
   }
 
   let entries = [];
@@ -821,7 +844,7 @@ async function restorePreviousCheckpoint() {
 async function runNodeCommand(rawCmd) {
   if (!state.nodeSessionId) {
     appendTerminal("No Node worktree session active.", "warn");
-    return;
+    return { ok: false, exitCode: 1, output: "No Node worktree session active.", error: "No Node worktree session active." };
   }
   appendTerminal(`$ ${rawCmd}`, "cmd");
   try {
@@ -833,10 +856,20 @@ async function runNodeCommand(rawCmd) {
     );
     if (res.stdout) appendTerminal(res.stdout);
     if (res.stderr) appendTerminal(res.stderr, "err");
-    appendTerminal(`Exit code: ${res.exitCode ?? 0}`, res.exitCode === 0 ? "ok" : "warn");
+    const exitCode = Number(res.exitCode ?? 0);
+    appendTerminal(`Exit code: ${exitCode}`, exitCode === 0 ? "ok" : "warn");
     await refreshNodeDiff();
+    const combined = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
+    return {
+      ok: exitCode === 0,
+      exitCode,
+      stdout: res.stdout || "",
+      stderr: res.stderr || "",
+      output: combined || formatEmptyToolOutput(`run_command(${rawCmd})`, `Exit code: ${exitCode}.`),
+    };
   } catch (err) {
     appendTerminal(`Command error: ${err.message}`, "err");
+    return { ok: false, exitCode: 1, output: `Command error: ${err.message}`, error: err.message };
   }
 }
 
@@ -1206,6 +1239,9 @@ async function executeAgentToolCall(call) {
     const matches = allFilePaths().filter((p) => matchGlobPattern(p, glob));
     const out = matches.slice(0, 120).join("\n") + (matches.length > 120 ? `\n... (+${matches.length - 120} more)` : "");
     addTranscriptItem({ kind: "tool", label, status: "ok", statusText: `${matches.length} files`, output: out || "(none)" });
+    if (!matches.length) {
+      return formatEmptyToolOutput(`list_files(${glob})`, "No files matched that pattern.");
+    }
     return `list_files(${glob}) -> ${matches.length} files:\n${matches.slice(0, 200).join("\n")}`;
   }
 
@@ -1215,18 +1251,21 @@ async function executeAgentToolCall(call) {
       addTranscriptItem({ kind: "tool", label, status: "err", statusText: "Not found", output: `File not found: ${args.path || ""}` });
       return `read_file error: "${args.path || ""}" does not exist.`;
     }
-    const content = String(files[p] ?? "");
-    const lines = content.split("\n").length;
-    addTranscriptItem({ kind: "tool", label, status: "ok", statusText: `${lines} lines`, output: content.slice(0, 1200) + (content.length > 1200 ? "\n..." : "") });
-    return `read_file(${p}):\n\`\`\`${detectLanguage(p)}\n${content.slice(0, 16000)}\n\`\`\``;
+    const win = formatFileWindow(String(files[p] ?? ""), {
+      startLine: args.start_line ?? args.startLine,
+      endLine: args.end_line ?? args.endLine,
+    });
+    const uiPreview = win.formatted.slice(0, 1600) + (win.formatted.length > 1600 ? "\n..." : "");
+    addTranscriptItem({ kind: "tool", label, status: "ok", statusText: win.summary, output: uiPreview });
+    return `read_file(${p}):\n${win.formatted}`;
   }
 
   if (tool === "search_files") {
     const q = String(args.query || "");
     const hits = grepFiles(files, q);
-    const out = hits.slice(0, 30).map((h) => `${h.path}:${h.line}: ${h.text}`).join("\n");
-    addTranscriptItem({ kind: "tool", label, status: "ok", statusText: `${hits.length} hits`, output: out || "No matches." });
-    return hits.length ? `search_files("${q}"):\n${out}` : `search_files("${q}"): no matches.`;
+    const summarized = summarizeSearchHits(hits, { includeSnippets: Boolean(args.include_snippets ?? args.includeSnippets) });
+    addTranscriptItem({ kind: "tool", label, status: "ok", statusText: summarized.summary, output: summarized.uiOutput });
+    return `search_files("${q}"):\n${summarized.agentOutput}`;
   }
 
   if (tool === "run_diagnostics") {
@@ -1234,15 +1273,59 @@ async function executeAgentToolCall(call) {
     const errs = state.diagIssues.filter((i) => i.severity === "error").length;
     const out = state.diagIssues.slice(0, 30).map((i) => `${i.severity.toUpperCase()} ${i.path}:${i.line} ${i.message}`).join("\n");
     addTranscriptItem({ kind: "tool", label, status: errs ? "err" : "ok", statusText: `${errs} err, ${state.diagIssues.length} total`, output: out || "Clean — zero issues." });
-    return out || "Diagnostics clean (0 issues).";
+    return out || formatEmptyToolOutput("run_diagnostics", "Zero errors or warnings.");
   }
 
   if (tool === "run_tests") {
     const res = await runSandbox("test");
     const status = res?.ok ? "ok" : "err";
     const statusText = `${res?.passed ?? 0} passed, ${res?.failed ?? 0} failed`;
-    addTranscriptItem({ kind: "tool", label, status, statusText, output: res?.output || "" });
-    return `run_tests -> ${statusText}\n${res?.output || ""}`;
+    const body = String(res?.output || "").trim();
+    addTranscriptItem({ kind: "tool", label, status, statusText, output: body || "No output." });
+    return `run_tests -> ${statusText}\n${body || formatEmptyToolOutput("run_tests")}`;
+  }
+
+  if (tool === "run_command") {
+    const rawCmd = String(args.command || "").trim();
+    if (!rawCmd) {
+      addTranscriptItem({ kind: "tool", label, status: "err", statusText: "Empty command", output: "Provide a command string." });
+      return "run_command error: command cannot be empty.";
+    }
+    if (state.mode === "node" && state.nodeSessionId) {
+      const res = await runNodeCommand(rawCmd);
+      const out = String(res?.output || "").trim();
+      addTranscriptItem({
+        kind: "tool",
+        label,
+        status: res?.ok ? "ok" : "err",
+        statusText: `exit ${res?.exitCode ?? 0}`,
+        output: out.slice(0, 1600) || "No output.",
+      });
+      return out.slice(0, 8000) || formatEmptyToolOutput(`run_command(${rawCmd})`);
+    }
+
+    const parsed = parseBrowserRunCommand(rawCmd);
+    if (parsed.action === "test") return executeAgentToolCall({ ...call, tool: "run_tests", args: {} });
+    if (parsed.action === "diagnostics") return executeAgentToolCall({ ...call, tool: "run_diagnostics", args: {} });
+    if (parsed.action === "list") return executeAgentToolCall({ ...call, tool: "list_files", args: { glob: parsed.glob } });
+    if (parsed.action === "read") return executeAgentToolCall({ ...call, tool: "read_file", args: { path: parsed.path } });
+    if (parsed.action === "search") return executeAgentToolCall({ ...call, tool: "search_files", args: { query: parsed.query } });
+    if (parsed.action === "diff") {
+      refreshInsights();
+      const summary = state.diffResult.changedCount
+        ? state.diffResult.files.map((f) => `${f.status[0].toUpperCase()} ${f.path} (+${f.additions} -${f.deletions})`).join("\n")
+        : formatEmptyToolOutput("diff", "Working tree is clean.");
+      addTranscriptItem({ kind: "tool", label, status: "ok", statusText: `${state.diffResult.changedCount} changed`, output: summary });
+      return summary;
+    }
+    if (parsed.action === "run") {
+      const res = await runSandbox("run", parsed.target);
+      const body = String(res?.output || "").trim();
+      addTranscriptItem({ kind: "tool", label, status: res?.ok ? "ok" : "err", statusText: res?.ok ? "OK" : "Failed", output: body || "No output." });
+      return body || formatEmptyToolOutput(`run(${parsed.target || "active"})`);
+    }
+    addTranscriptItem({ kind: "tool", label, status: "err", statusText: "Unsupported in browser", output: parsed.message });
+    return `run_command error: ${parsed.message}`;
   }
 
   if (isMutatingTool(tool)) {
@@ -1261,6 +1344,7 @@ async function executeAgentToolCall(call) {
     let after = "";
     let isDelete = false;
 
+    let matchNote = "";
     if (tool === "edit_file") {
       if (!(p in files)) {
         addTranscriptItem({ kind: "tool", label, status: "err", statusText: "Missing file", output: `${p} not found.` });
@@ -1271,6 +1355,21 @@ async function executeAgentToolCall(call) {
         addTranscriptItem({ kind: "tool", label, status: "err", statusText: "No match", output: patched.error });
         return `edit_file error: ${patched.error}`;
       }
+      if (patched.matchKind === "whitespace-normalized") {
+        matchNote = " [matched via whitespace-normalized fallback]";
+      }
+      after = patched.content;
+    } else if (tool === "edit_symbol") {
+      if (!(p in files)) {
+        addTranscriptItem({ kind: "tool", label, status: "err", statusText: "Missing file", output: `${p} not found.` });
+        return `edit_symbol error: "${p}" does not exist.`;
+      }
+      const patched = applySymbolEdit(before, args.symbol, args.content ?? args.new_text);
+      if (!patched.ok) {
+        addTranscriptItem({ kind: "tool", label, status: "err", statusText: "Symbol miss", output: patched.error });
+        return `edit_symbol error: ${patched.error}`;
+      }
+      matchNote = ` [replaced symbol lines ${patched.startLine}-${patched.endLine}]`;
       after = patched.content;
     } else if (tool === "write_file") {
       after = String(args.content ?? "");
@@ -1279,13 +1378,23 @@ async function executeAgentToolCall(call) {
       after = "";
     }
 
+    let syntaxNote = "";
+    if (!isDelete) {
+      const check = validateProposedEditSyntax(p, after, runStaticDiagnostics, p in files ? before : null);
+      if (!check.ok) {
+        addTranscriptItem({ kind: "tool", label, status: "err", statusText: "Syntax blocked", output: check.feedback });
+        return check.feedback;
+      }
+      if (check.feedback) syntaxNote = `\n${check.feedback}`;
+    }
+
     const diff = computeUnifiedDiff(p, before, after);
     const diffStat = `+${diff.additions} -${diff.deletions}`;
 
     if (state.permissionMode === "auto") {
       await applyWorkspaceMutation(p, after, isDelete);
       addTranscriptItem({ kind: "tool", label, status: "ok", statusText: `Applied ${diffStat}`, diffLines: diff.lines });
-      return `${tool}(${p}) auto-applied (${diffStat}).`;
+      return `${tool}(${p}) auto-applied (${diffStat}).${matchNote}${syntaxNote}`;
     }
 
     // Ask mode: inline approval card with Accept / Reject
@@ -1299,7 +1408,7 @@ async function executeAgentToolCall(call) {
         pendingApproval: true,
         onAccept: async () => {
           await applyWorkspaceMutation(p, after, isDelete);
-          resolve(`User accepted ${tool}(${p}) (${diffStat}).`);
+          resolve(`User accepted ${tool}(${p}) (${diffStat}).${matchNote}${syntaxNote}`);
         },
         onReject: () => {
           resolve(`User rejected ${tool}(${p}).`);
@@ -1333,10 +1442,20 @@ async function runLocalSlashCommand(raw) {
   }
 
   if (cmd === "/compact") {
-    const keep = state.agentMessages.slice(-4);
-    const dropped = Math.max(0, state.agentMessages.length - keep.length);
-    state.agentMessages = keep;
-    addTranscriptItem({ kind: "system", text: `Compacted conversation history (dropped ${dropped} older turn${dropped === 1 ? "" : "s"}, kept latest ${keep.length}).` });
+    refreshInsights();
+    const res = compactMessagesTypeAware(state.agentMessages, {
+      keepRecent: 4,
+      stateSnapshot: {
+        permissionMode: state.permissionMode,
+        modifiedFiles: (state.diffResult?.files || []).map((f) => f.path),
+        diagErrors: (state.diagIssues || []).filter((i) => i.severity === "error").length,
+      },
+    });
+    state.agentMessages = res.messages;
+    const msg = res.alreadyCompact
+      ? `History already compact (${res.rulesPreserved} rule turn(s) pinned, ${res.priorSpansPreserved} prior span(s) preserved).`
+      : `Compacted ${res.compactedCount} older turn${res.compactedCount === 1 ? "" : "s"} (kept ${res.rulesPreserved} rule${res.rulesPreserved === 1 ? "" : "s"} verbatim, ${res.stateFactsKept} state fact${res.stateFactsKept === 1 ? "" : "s"}, ${res.priorSpansPreserved} prior span${res.priorSpansPreserved === 1 ? "" : "s"}).`;
+    addTranscriptItem({ kind: "system", text: msg });
     updateContextMeter();
     return true;
   }
@@ -1361,6 +1480,23 @@ async function runLocalSlashCommand(raw) {
       return true;
     }
     return false; // Let agent continue with task in plan mode
+  }
+
+  if (cmd === "/fix") {
+    if (!rest) {
+      addTranscriptItem({ kind: "error", text: "Usage: `/fix <task>`" });
+      return true;
+    }
+    const localized = localizeRelevantFiles(currentFiles(), rest, { maxFiles: 5 });
+    addTranscriptItem({
+      kind: "tool",
+      label: `Localize("${rest.slice(0, 40)}")`,
+      status: "ok",
+      statusText: `${localized.results.length} file${localized.results.length === 1 ? "" : "s"} (${localized.graphStats.edgeCount} edges)`,
+      output: localized.summary || "No strong lexical or import-graph matches found.",
+    });
+    state.pendingFixContext = { task: rest, localized };
+    return false; // Continue into 3-phase localize -> repair -> validate turn
   }
 
   if (cmd === "/import") {
@@ -1515,24 +1651,50 @@ async function submitAgentPrompt(rawText) {
 
   const files = currentFiles();
   const paths = allFilePaths();
-  const mentions = [...new Set([...state.attachedFiles, ...extractMentionedPaths(prompt, paths)])];
+  const fixCtx = state.pendingFixContext;
+  state.pendingFixContext = null;
+  const effectivePrompt = fixCtx ? fixCtx.task : prompt;
+
+  const mentions = [...new Set([...state.attachedFiles, ...extractMentionedPaths(effectivePrompt, paths)])];
+  const includedPaths = new Set();
   const ctxParts = [];
+
+  if (fixCtx) {
+    ctxParts.push(buildFixModeContext(fixCtx));
+  }
+
   if ($("includeActiveFileChk")?.checked && state.workspace?.activeFile && state.workspace.activeFile in files) {
     const p = state.workspace.activeFile;
     if (!mentions.includes(p)) {
+      includedPaths.add(p);
       ctxParts.push(`Active file (${p}):\n\`\`\`${detectLanguage(p)}\n${String(files[p]).slice(0, 12000)}\n\`\`\``);
     }
   }
   for (const p of mentions) {
     if (p in files) {
+      includedPaths.add(p);
       ctxParts.push(`Referenced file (@${p}):\n\`\`\`${detectLanguage(p)}\n${String(files[p]).slice(0, 16000)}\n\`\`\``);
     }
   }
+
+  if (fixCtx && fixCtx.localized?.results?.length) {
+    for (const item of fixCtx.localized.results.slice(0, 3)) {
+      if (includedPaths.has(item.path) || !(item.path in files)) continue;
+      includedPaths.add(item.path);
+      ctxParts.push(`Localized file (${item.path}):\n\`\`\`${detectLanguage(item.path)}\n${String(files[item.path]).slice(0, 8000)}\n\`\`\``);
+    }
+  } else if (paths.length > 0 && mentions.length === 0) {
+    const autoLoc = localizeRelevantFiles(files, effectivePrompt, { maxFiles: 4, minScore: 0.15 });
+    if (autoLoc.summary) {
+      ctxParts.push(`Repo map hint (graph-ranked):\n${autoLoc.summary}`);
+    }
+  }
+
   state.attachedFiles = [];
   renderAttachedChips();
 
-  const userTurnContent = ctxParts.length ? `${ctxParts.join("\n\n")}\n\n${prompt}` : prompt;
-  state.agentMessages.push({ role: "user", content: userTurnContent });
+  const userTurnContent = ctxParts.length ? `${ctxParts.join("\n\n")}\n\n${effectivePrompt}` : effectivePrompt;
+  state.agentMessages.push({ role: "user", source: "user", content: userTurnContent });
 
   state.agentBusy = true;
   state.agentAbort = new AbortController();
@@ -1542,7 +1704,7 @@ async function submitAgentPrompt(rawText) {
   updateContextMeter();
 
   try {
-    const maxSteps = 6;
+    const maxSteps = 10;
     for (let step = 0; step < maxSteps; step++) {
       if (state.agentAbort.signal.aborted) break;
       const diffSummary = state.diffResult.changedCount
@@ -1556,9 +1718,10 @@ async function submitAgentPrompt(rawText) {
         diffSummary,
       });
 
+      const prepared = applyObservationMasking(state.agentMessages);
       const res = await sendAgentTurn({
         systemPrompt,
-        messages: state.agentMessages.slice(-12),
+        messages: prepared.messages.map(({ role, content }) => ({ role, content })),
         edgeBaseUrl: state.prefs.edgeBaseUrl,
         edgeToken: state.prefs.edgeToken,
         nodeBackendUrl: state.mode === "node" ? state.prefs.nodeBackendUrl : "",
@@ -1569,19 +1732,25 @@ async function submitAgentPrompt(rawText) {
       if (prose) {
         addTranscriptItem({ kind: "assistant", text: prose });
       }
-      state.agentMessages.push({ role: "assistant", content: res.text });
+      state.agentMessages.push({ role: "assistant", source: "assistant", content: res.text });
 
       if (!calls.length) break;
 
       const results = [];
+      const labels = [];
       for (const call of calls) {
         if (state.agentAbort.signal.aborted) break;
-        setAgentMeta(formatToolCallLabel(call));
+        const callLabel = formatToolCallLabel(call);
+        labels.push(callLabel);
+        setAgentMeta(callLabel);
         const resultText = await executeAgentToolCall(call);
         results.push(resultText);
       }
       state.agentMessages.push({
         role: "user",
+        source: "tool",
+        kind: "tool_result",
+        labels,
         content: `Tool results:\n${results.join("\n\n")}\n\nContinue briefly or finalize your answer.`,
       });
       setAgentMeta("Thinking...");

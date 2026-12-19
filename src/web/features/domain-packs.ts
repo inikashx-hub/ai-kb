@@ -27,6 +27,7 @@ import {
 } from "./google-workspace.js";
 import { renderSubInfo } from "./studio-flashcards.js";
 import { getDomainPackChromeCopy, getPackFunctionScope } from "../../lib/coding-session-core.mjs";
+import { resolvePackManifestById } from "../../lib/packs-core.mjs";
 import {
   edgeAuthHeaders,
   edgeRelayAwareFetch,
@@ -129,9 +130,18 @@ export function renderActiveDomainPackChrome(): void {
   const bAcc = domEl("homeBriefAccountsBtn");
   if (bAcc) bAcc.textContent = chromeCopy.briefAccountsBtn;
 
-  const scope = getPackFunctionScope(pack);
+  const manifest = resolvePackManifestById(pack?.id);
+  const scope = manifest
+    ? {
+        ...getPackFunctionScope(pack),
+        ...manifest.capabilities,
+        profile: manifest.profile,
+      }
+    : getPackFunctionScope(pack);
   if (typeof document !== "undefined" && document.body) {
-    document.body.dataset.packProfile = scope.profile;
+    document.body.dataset.packProfile = String(scope.profile || "study");
+    document.body.dataset.packId = String(manifest?.id || pack?.id || "");
+    document.body.dataset.packNamespace = String(manifest?.memory?.namespace || pack?.id || "");
   }
 
   // Separate topbar & mobile navigation functions

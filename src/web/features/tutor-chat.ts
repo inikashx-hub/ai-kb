@@ -33,6 +33,7 @@ import {
   restoreClearedThread,
   splitCodingShellCommand,
 } from "../../lib/coding-session-core.mjs";
+import { resolvePackManifestById } from "../../lib/packs-core.mjs";
 import {
   applyEvpiChoiceToTurnParams,
   assessQueryClarificationEvpi,
@@ -3088,7 +3089,12 @@ export function initTutorBindings(): void {
       if (inputBox) inputBox.value = "";
       return;
     }
-    if (slash?.cmd && isCodeOnlySlashCommand(slash.cmd) && !getPackFunctionScope(getActiveDomainPack()).showCodeSlashTools) {
+    const activePackForSlash = getActiveDomainPack();
+    const activeManifestForSlash = resolvePackManifestById(activePackForSlash?.id);
+    const allowCodeSlash = activeManifestForSlash
+      ? activeManifestForSlash.capabilities.showCodeSlashTools
+      : getPackFunctionScope(activePackForSlash).showCodeSlashTools;
+    if (slash?.cmd && isCodeOnlySlashCommand(slash.cmd) && !allowCodeSlash) {
       if (inputBox) inputBox.value = "";
       const dynSummary = domEl("tutorDynamicSummary");
       if (dynSummary) {
