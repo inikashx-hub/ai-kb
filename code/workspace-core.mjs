@@ -229,17 +229,120 @@ export function searchWorkspaceFiles(files = {}, options = {}) {
   return { ok: true, ...summary };
 }
 
+export const SHORT_FILE_WRITE_THRESHOLD_LINES = 120;
+export const HIGH_CHURN_WRITE_THRESHOLD_RATIO = 0.4;
+
+export const ADAPTIVE_EDIT_SYSTEM_RULE = [
+  'Adaptive editing policy:',
+  '- Prefer write_file when a file is short (< 120 lines) or >40% of the file is changing.',
+  '- Prefer edit_file (oldText/newText) for larger files with localized changes.',
+  '- For JS/TS functions or classes in larger files, you may pass symbol (e.g., "replace function routeRequest") instead of counting line offsets.',
+].join('\n');
+
 /**
- * Pure exact-match edit helper. Fails clearly if oldText is missing or ambiguous.
+ * Recommends `write_file` for short (< 120 lines) or high-churn (>40% changed) files,
+ * and `edit_file` (optionally symbol-anchored) for larger localized edits.
+ */
+export function recommendEditFormat(options = {}) {
+  const lineCount = Math.max(0, Number(options?.lineCount) || 0);
+  const changedLines = Math.max(0, Number(options?.changedLines) || 0);
+  const rawRatio = Number(options?.changedRatio);
+  const changedRatio = Number.isFinite(rawRatio)
+    ? rawRatio
+    : (lineCount > 0 ? changedLines / lineCount : 1);
+  const hasSymbol = Boolean(options?.hasSymbol);
+
+  if (lineCount === 0 || lineCount < SHORT_FILE_WRITE_THRESHOLD_LINES) {
+    return {
+      format: 'write_file',
+      reason: `Short file (${lineCount} lines < ${SHORT_FILE_WRITE_THRESHOLD_LINES}); write_file is simpler and less error-prone.`,
+      lineCount,
+      changedRatio,
+    };
+  }
+  if (changedRatio > HIGH_CHURN_WRITE_THRESHOLD_RATIO) {
+    return {
+      format: 'write_file',
+      reason: `High churn (${Math.round(changedRatio * 100)}% > ${Math.round(HIGH_CHURN_WRITE_THRESHOLD_RATIO * 100)}%); write_file avoids brittle multi-hunk patches.`,
+      lineCount,
+      changedRatio,
+    };
+  }
+  if (hasSymbol) {
+    return {
+      format: 'edit_file',
+      strategy: 'symbol',
+      reason: `Large file (${lineCount} lines) with localized change; use symbol-anchored edit_file to avoid line-offset drift.`,
+      lineCount,
+      changedRatio,
+    };
+  }
+  return {
+    format: 'edit_file',
+    strategy: 'exact',
+    reason: `Large file (${lineCount} lines) with localized change (${Math.round(changedRatio * 100)}%); prefer edit_file.`,
+    lineCount,
+    changedRatio,
+  };
+}
+
+function normalizeLineWhitespace(line = '') {
+  return String(line).replace(/[ \t]+/g, ' ').trim();
+}
+
+function findWhitespaceNormalizedRanges(beforeText, searchText) {
+  const beforeLines = beforeText.split('\n');
+  const searchLines = searchText.split('\n');
+  // Strip outer blank-only lines from search only if multi-line and they match nothing? Keep exact line count.
+  const normSearch = searchLines.map(normalizeLineWhitespace);
+  const nonEmptyCount = normSearch.filter(Boolean).length;
+  if (nonEmptyCount === 0 || searchLines.length > beforeLines.length) {
+    return [];
+  }
+
+  // Build line start offsets in beforeText for exact index slicing.
+  const lineStarts = [];
+  let cursor = 0;
+  for (let i = 0; i < beforeLines.length; i += 1) {
+    lineStarts.push(cursor);
+    cursor += beforeLines[i].length + 1;
+  }
+
+  const matches = [];
+  const limit = beforeLines.length - searchLines.length;
+  for (let start = 0; start <= limit; start += 1) {
+    let ok = true;
+    for (let offset = 0; offset < searchLines.length; offset += 1) {
+      if (normalizeLineWhitespace(beforeLines[start + offset]) !== normSearch[offset]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      const startIdx = lineStarts[start];
+      const endLine = start + searchLines.length - 1;
+      const endIdx = lineStarts[endLine] + beforeLines[endLine].length;
+      matches.push({ startLine: start + 1, endLine: endLine + 1, startIdx, endIdx });
+    }
+  }
+  return matches;
+}
+
+/**
+ * Pure exact-match edit helper with a safe, unique whitespace-normalized fallback.
+ * - Tries exact match first (`matchMode: 'exact'`).
+ * - Only when exact match returns 0 hits, falls back to whitespace-normalized line matching
+ *   if and only if the normalized block matches exactly 1 unique location (`matchMode: 'whitespace-normalized'`).
  */
 export function applyExactEdit(content = '', oldText = '', newText = '', options = {}) {
   const before = String(content ?? '').replace(/\r\n/g, '\n');
   const search = String(oldText ?? '').replace(/\r\n/g, '\n');
   const replace = String(newText ?? '').replace(/\r\n/g, '\n');
   const replaceAll = Boolean(options?.replaceAll);
+  const allowWhitespaceFallback = options?.allowWhitespaceFallback !== false;
 
   if (!search) {
-    return { ok: false, before, after: before, count: 0, error: 'oldText must be non-empty.' };
+    return { ok: false, before, after: before, count: 0, matchMode: 'none', error: 'oldText must be non-empty.' };
   }
 
   let count = 0;
@@ -249,30 +352,233 @@ export function applyExactEdit(content = '', oldText = '', newText = '', options
     idx = before.indexOf(search, idx + search.length);
   }
 
-  if (count === 0) {
-    return {
-      ok: false,
-      before,
-      after: before,
-      count: 0,
-      error: 'oldText not found. Re-read the target line range with read_file to match exact text and whitespace.',
-    };
+  if (count === 1 || (count > 1 && replaceAll)) {
+    const after = replaceAll
+      ? before.split(search).join(replace)
+      : before.replace(search, () => replace);
+    return { ok: true, before, after, count, matchMode: 'exact', error: '' };
   }
-  if (count > 1 && !replaceAll) {
+
+  if (count > 1) {
     return {
       ok: false,
       before,
       after: before,
       count,
+      matchMode: 'exact',
       error: `oldText matched ${count} locations. Include more surrounding lines or pass replaceAll: true.`,
     };
   }
 
-  const after = replaceAll
-    ? before.split(search).join(replace)
-    : before.replace(search, () => replace);
+  // Fallback: whitespace-normalized line-block match (only when unique)
+  if (allowWhitespaceFallback) {
+    const normMatches = findWhitespaceNormalizedRanges(before, search);
+    if (normMatches.length === 1) {
+      const m = normMatches[0];
+      const after = before.slice(0, m.startIdx) + replace + before.slice(m.endIdx);
+      return {
+        ok: true,
+        before,
+        after,
+        count: 1,
+        matchMode: 'whitespace-normalized',
+        startLine: m.startLine,
+        endLine: m.endLine,
+        error: '',
+      };
+    }
+    if (normMatches.length > 1) {
+      return {
+        ok: false,
+        before,
+        after: before,
+        count: normMatches.length,
+        matchMode: 'whitespace-normalized',
+        error: `oldText not found exactly, and whitespace-normalized fallback matched ${normMatches.length} ambiguous locations. Include more surrounding lines.`,
+      };
+    }
+  }
 
-  return { ok: true, before, after, count, error: '' };
+  return {
+    ok: false,
+    before,
+    after: before,
+    count: 0,
+    matchMode: 'none',
+    error: 'oldText not found. Re-read the target line range with read_file or pass a symbol target (e.g. "replace function name").',
+  };
+}
+
+/**
+ * Parses optional structure-aware symbol headers such as:
+ * - "replace function routeRequest"
+ * - "replace async function fetchData"
+ * - "replace class Router"
+ * - "replace const handler"
+ * - "routeRequest"
+ */
+export function parseSymbolHeader(rawSpec = '') {
+  const raw = String(rawSpec || '').trim();
+  if (!raw) return null;
+  const headerMatch = raw.match(
+    /^(?:replace|edit|update|symbol\s*:)?\s*(?:(async\s+function|function|class|const|let|var|method)\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*$/i
+  );
+  if (!headerMatch) return null;
+  const kind = headerMatch[1] ? headerMatch[1].toLowerCase().replace(/\s+/g, ' ') : '';
+  const name = headerMatch[2];
+  return { raw, kind, name };
+}
+
+function findMatchingCloseBrace(src, openBraceIdx) {
+  let depth = 0;
+  let i = openBraceIdx;
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < src.length && src[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      i += 1;
+      while (i < src.length) {
+        if (src[i] === '\\') { i += 2; continue; }
+        if (src[i] === q) { i += 1; break; }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '`') {
+      i += 1;
+      while (i < src.length) {
+        if (src[i] === '\\') { i += 2; continue; }
+        if (src[i] === '`') { i += 1; break; }
+        if (src[i] === '$' && src[i + 1] === '{') {
+          const innerClose = findMatchingCloseBrace(src, i + 1);
+          if (innerClose < 0) return -1;
+          i = innerClose + 1;
+          continue;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '{') {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return i;
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+/**
+ * Lightweight brace-matched JS/TS symbol lookup for function, class, and arrow-function const/let/var blocks.
+ */
+export function findSymbolBlock(content = '', symbolSpec = '') {
+  const src = String(content ?? '').replace(/\r\n/g, '\n');
+  const parsed = typeof symbolSpec === 'string' ? parseSymbolHeader(symbolSpec) : symbolSpec;
+  if (!parsed || !parsed.name) {
+    return { ok: false, found: false, matches: [], error: `Invalid symbol specification "${String(symbolSpec || '')}".` };
+  }
+
+  const esc = parsed.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const declRe = new RegExp(
+    `(?:^|\\n)([ \\t]*(?:export\\s+(?:default\\s+)?)?(?:(async\\s+function|function|class|const|let|var)\\s+${esc}\\b[^\\n{]*))`,
+    'g'
+  );
+
+  const matches = [];
+  let m;
+  while ((m = declRe.exec(src)) !== null) {
+    const leadingNl = m[0].startsWith('\n') ? 1 : 0;
+    const startIdx = m.index + leadingNl;
+    const foundKind = m[2].toLowerCase().replace(/\s+/g, ' ');
+    if (parsed.kind) {
+      const wantBase = parsed.kind.replace(/^async\s+/, '');
+      const gotBase = foundKind.replace(/^async\s+/, '');
+      if (wantBase !== 'method' && wantBase !== gotBase) continue;
+    }
+
+    const openBraceIdx = src.indexOf('{', startIdx);
+    if (openBraceIdx === -1) continue;
+    const between = src.slice(startIdx, openBraceIdx);
+    // Avoid jumping across unrelated statements for non-brace declarations.
+    if (/;/.test(between)) continue;
+
+    const closeBraceIdx = findMatchingCloseBrace(src, openBraceIdx);
+    if (closeBraceIdx === -1) continue;
+    let endIdx = closeBraceIdx + 1;
+    if (src[endIdx] === ';') endIdx += 1;
+
+    const startLine = src.slice(0, startIdx).split('\n').length;
+    const endLine = src.slice(0, endIdx).split('\n').length;
+    matches.push({
+      name: parsed.name,
+      kind: foundKind,
+      startIdx,
+      endIdx,
+      startLine,
+      endLine,
+      blockText: src.slice(startIdx, endIdx),
+    });
+  }
+
+  if (matches.length === 0) {
+    return { ok: false, found: false, matches: [], error: `Symbol "${parsed.name}" not found.` };
+  }
+  if (matches.length > 1) {
+    return {
+      ok: false,
+      found: false,
+      matches,
+      error: `Symbol "${parsed.name}" matched ${matches.length} declarations. Specify kind (function/class/const) or use oldText.`,
+    };
+  }
+  return { ok: true, found: true, ...matches[0], matches };
+}
+
+/**
+ * Replaces a matched JS/TS symbol block directly without line-number counting.
+ */
+export function applySymbolEdit(content = '', symbolSpec = '', newCode = '') {
+  const before = String(content ?? '').replace(/\r\n/g, '\n');
+  const replacement = String(newCode ?? '').replace(/\r\n/g, '\n');
+  if (!replacement.trim()) {
+    return { ok: false, before, after: before, count: 0, matchMode: 'symbol', error: 'newText must be non-empty for symbol replacement.' };
+  }
+  const sym = findSymbolBlock(before, symbolSpec);
+  if (!sym.ok) {
+    return { ok: false, before, after: before, count: sym.matches.length, matchMode: 'symbol', error: sym.error };
+  }
+  const after = before.slice(0, sym.startIdx) + replacement + before.slice(sym.endIdx);
+  return {
+    ok: true,
+    before,
+    after,
+    count: 1,
+    matchMode: 'symbol',
+    symbol: { name: sym.name, kind: sym.kind, startLine: sym.startLine, endLine: sym.endLine },
+    startLine: sym.startLine,
+    endLine: sym.endLine,
+    error: '',
+  };
 }
 
 function getFileExt(filePath = '') {
@@ -789,3 +1095,550 @@ export function computeLineDiff(beforeText = '', afterText = '', filePath = '') 
     diff: lines.join('\n'),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Step 8: Zero-Cost Live Preview Self-Verification
+// Papers: arXiv:2603.20358 (DOM Accessibility Tree Extraction),
+//         arXiv:2609.33646 (Probe to Act)
+// ---------------------------------------------------------------------------
+
+export const PREVIEW_BRIDGE_SOURCE = '__aikb_preview_probe__';
+const PREVIEW_RELEVANT_EXT_RE = /\.(?:html|htm|css|js|mjs|jsx|ts|tsx)$/i;
+
+/**
+ * Probe-to-Act trigger predicate: only probe preview on demand after web UI file edits.
+ */
+export function shouldAutoProbePreview(filePath = '') {
+  const clean = normalizeWorkspacePath(filePath);
+  return Boolean(clean && PREVIEW_RELEVANT_EXT_RE.test(clean));
+}
+
+function toFilesMap(filesInput) {
+  if (filesInput instanceof Map) {
+    const m = new Map();
+    for (const [k, v] of filesInput.entries()) {
+      const rel = normalizeWorkspacePath(k);
+      if (rel) m.set(rel, String(v ?? ''));
+    }
+    return m;
+  }
+  const m = new Map();
+  if (filesInput && typeof filesInput === 'object') {
+    for (const [k, v] of Object.entries(filesInput)) {
+      const rel = normalizeWorkspacePath(k);
+      if (rel) m.set(rel, String(v ?? ''));
+    }
+  }
+  return m;
+}
+
+function escapeScriptClose(src = '') {
+  return String(src ?? '').replace(/<\/(script)/gi, '<\\/$1');
+}
+
+function escapeStyleClose(src = '') {
+  return String(src ?? '').replace(/<\/(style)/gi, '<\\/$1');
+}
+
+function resolveRelativeAssetPath(entryPath, rawHref) {
+  const clean = String(rawHref || '').trim().split(/[?#]/)[0];
+  if (!clean || /^(?:https?:|data:|blob:|\/\/)/i.test(clean)) return '';
+  const baseDir = entryPath.includes('/') ? entryPath.slice(0, entryPath.lastIndexOf('/')) : '';
+  const combined = clean.startsWith('/') ? clean.slice(1) : (baseDir ? `${baseDir}/${clean}` : clean);
+  const parts = combined.split('/');
+  const out = [];
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (part === '..') out.pop();
+    else out.push(part);
+  }
+  return normalizeWorkspacePath(out.join('/'));
+}
+
+function buildProbeBridgeScript(nonce, maxNodes = 80) {
+  const safeNonce = JSON.stringify(String(nonce || 'probe-0'));
+  const safeMax = Math.max(10, Math.min(200, Math.floor(Number(maxNodes) || 80)));
+  return `(function () {
+  var SOURCE = ${JSON.stringify(PREVIEW_BRIDGE_SOURCE)};
+  var NONCE = ${safeNonce};
+  var MAX_NODES = ${safeMax};
+  var consoleErrors = [];
+  var uncaughtErrors = [];
+
+  function pushLimited(arr, msg) {
+    var text = String(msg == null ? '' : msg).replace(/\\s+/g, ' ').trim().slice(0, 240);
+    if (!text) return;
+    if (arr.length < 25) arr.push(text);
+  }
+
+  var origError = console.error;
+  console.error = function () {
+    try {
+      var parts = [];
+      for (var i = 0; i < arguments.length; i++) {
+        var a = arguments[i];
+        parts.push(a && a.message ? a.message : (typeof a === 'object' ? JSON.stringify(a) : String(a)));
+      }
+      pushLimited(consoleErrors, parts.join(' '));
+    } catch (_) {}
+    if (typeof origError === 'function') {
+      try { origError.apply(console, arguments); } catch (_) {}
+    }
+  };
+
+  window.addEventListener('error', function (ev) {
+    var loc = ev && ev.filename ? ' (' + ev.filename + ':' + (ev.lineno || 0) + ')' : '';
+    pushLimited(uncaughtErrors, ((ev && ev.message) || 'Uncaught error') + loc);
+  });
+
+  window.addEventListener('unhandledrejection', function (ev) {
+    var reason = ev && ev.reason;
+    var msg = reason && reason.message ? reason.message : String(reason || 'Unhandled promise rejection');
+    pushLimited(uncaughtErrors, 'UnhandledRejection: ' + msg);
+  });
+
+  function inferRole(el) {
+    var explicit = el.getAttribute && el.getAttribute('role');
+    if (explicit) return explicit.trim().toLowerCase();
+    var tag = (el.tagName || '').toLowerCase();
+    if (tag === 'button') return 'button';
+    if (tag === 'a' && el.hasAttribute('href')) return 'link';
+    if (tag === 'input') {
+      var t = (el.getAttribute('type') || 'text').toLowerCase();
+      if (t === 'checkbox') return 'checkbox';
+      if (t === 'radio') return 'radio';
+      if (t === 'submit' || t === 'button' || t === 'reset') return 'button';
+      return 'textbox';
+    }
+    if (tag === 'select') return 'combobox';
+    if (tag === 'textarea') return 'textbox';
+    if (/^h[1-6]$/.test(tag)) return 'heading';
+    if (tag === 'nav') return 'navigation';
+    if (tag === 'main') return 'main';
+    if (tag === 'header') return 'banner';
+    if (tag === 'footer') return 'contentinfo';
+    if (tag === 'section' || tag === 'aside') return 'region';
+    if (tag === 'form') return 'form';
+    if (tag === 'ul' || tag === 'ol') return 'list';
+    if (tag === 'li') return 'listitem';
+    if (tag === 'img') return 'img';
+    if (tag === 'table') return 'table';
+    return '';
+  }
+
+  function isInteractiveTag(el, role) {
+    var tag = (el.tagName || '').toLowerCase();
+    if (tag === 'button' || tag === 'a' || tag === 'input' || tag === 'select' || tag === 'textarea') return true;
+    return role === 'button' || role === 'link' || role === 'textbox' || role === 'checkbox' || role === 'radio' || role === 'combobox';
+  }
+
+  function getAccessibleLabel(el) {
+    var aria = el.getAttribute && el.getAttribute('aria-label');
+    if (aria && aria.trim()) return aria.trim().slice(0, 80);
+    var id = el.getAttribute && el.getAttribute('id');
+    if (id) {
+      var lbl = document.querySelector('label[for="' + id.replace(/"/g, '\\\\"') + '"]');
+      if (lbl && lbl.textContent && lbl.textContent.trim()) return lbl.textContent.trim().slice(0, 80);
+    }
+    var alt = el.getAttribute && el.getAttribute('alt');
+    if (alt && alt.trim()) return alt.trim().slice(0, 80);
+    var title = el.getAttribute && el.getAttribute('title');
+    if (title && title.trim()) return title.trim().slice(0, 80);
+    var ph = el.getAttribute && el.getAttribute('placeholder');
+    if (ph && ph.trim()) return ph.trim().slice(0, 80);
+    return '';
+  }
+
+  function isHidden(el) {
+    if (!el || el.hidden) return true;
+    if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return true;
+    try {
+      var cs = window.getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function buildSnapshot() {
+    var nodes = [];
+    var interactive = [];
+    var zeroSizeInteractive = [];
+    var all = document.body ? document.body.querySelectorAll('*') : [];
+
+    for (var i = 0; i < all.length && nodes.length < MAX_NODES; i++) {
+      var el = all[i];
+      var tag = (el.tagName || '').toLowerCase();
+      if (tag === 'script' || tag === 'style' || tag === 'meta' || tag === 'link') continue;
+      if (isHidden(el)) continue;
+
+      var role = inferRole(el);
+      var testId = (el.getAttribute && el.getAttribute('data-testid')) || '';
+      var ariaLabel = getAccessibleLabel(el);
+      var rawText = '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+        rawText = String(el.value || '');
+      } else if (role === 'button' || role === 'link' || role === 'heading' || role === 'listitem' || testId || ariaLabel) {
+        rawText = String(el.textContent || '');
+      }
+      var text = rawText.replace(/\\s+/g, ' ').trim().slice(0, 80);
+      if (!role && !testId && !ariaLabel) continue;
+
+      var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0 };
+      var box = {
+        x: Math.round(rect.x || 0),
+        y: Math.round(rect.y || 0),
+        w: Math.round(rect.width || 0),
+        h: Math.round(rect.height || 0),
+      };
+
+      var node = {
+        role: role || tag,
+        tag: tag,
+        ariaLabel: ariaLabel,
+        testId: testId,
+        text: text,
+        disabled: Boolean(el.disabled),
+        rect: box,
+      };
+      nodes.push(node);
+
+      if (isInteractiveTag(el, role)) {
+        interactive.push({ el: el, node: node });
+        if (box.w === 0 || box.h === 0) {
+          zeroSizeInteractive.push({
+            role: node.role,
+            label: node.ariaLabel || node.testId || node.text || node.tag,
+            rect: box,
+          });
+        }
+      }
+    }
+
+    var overlappingInteractive = [];
+    for (var a = 0; a < interactive.length && overlappingInteractive.length < 10; a++) {
+      for (var b = a + 1; b < interactive.length && overlappingInteractive.length < 10; b++) {
+        var ea = interactive[a].el;
+        var eb = interactive[b].el;
+        if (ea.contains(eb) || eb.contains(ea)) continue;
+        var ra = interactive[a].node.rect;
+        var rb = interactive[b].node.rect;
+        if (ra.w === 0 || ra.h === 0 || rb.w === 0 || rb.h === 0) continue;
+        var ox = Math.min(ra.x + ra.w, rb.x + rb.w) - Math.max(ra.x, rb.x);
+        var oy = Math.min(ra.y + ra.h, rb.y + rb.h) - Math.max(ra.y, rb.y);
+        if (ox > 4 && oy > 4) {
+          overlappingInteractive.push({
+            a: interactive[a].node.ariaLabel || interactive[a].node.testId || interactive[a].node.text || interactive[a].node.role,
+            b: interactive[b].node.ariaLabel || interactive[b].node.testId || interactive[b].node.text || interactive[b].node.role,
+            overlapW: ox,
+            overlapH: oy,
+          });
+        }
+      }
+    }
+
+    var bodyText = document.body ? String(document.body.innerText || document.body.textContent || '').replace(/\\s+/g, ' ').trim() : '';
+    var blankRender = nodes.length === 0 && bodyText.length === 0;
+
+    return {
+      title: String(document.title || ''),
+      nodeCount: nodes.length,
+      interactiveCount: interactive.length,
+      blankRender: blankRender,
+      bodyTextPreview: bodyText.slice(0, 160),
+      nodes: nodes,
+      layoutIssues: {
+        zeroSizeInteractive: zeroSizeInteractive,
+        overlappingInteractive: overlappingInteractive,
+      },
+      consoleErrors: consoleErrors.slice(),
+      uncaughtErrors: uncaughtErrors.slice(),
+      capturedAt: new Date().toISOString(),
+    };
+  }
+
+  function postSnapshot() {
+    try {
+      window.parent.postMessage({ source: SOURCE, nonce: NONCE, type: 'snapshot', snapshot: buildSnapshot() }, '*');
+    } catch (_) {}
+  }
+
+  window.addEventListener('message', function (ev) {
+    if (!ev || !ev.data) return;
+    if (ev.data.source === SOURCE && ev.data.nonce === NONCE && ev.data.type === 'probe') {
+      postSnapshot();
+    }
+  });
+
+  if (document.readyState === 'complete') {
+    setTimeout(postSnapshot, 10);
+  } else {
+    window.addEventListener('load', function () {
+      setTimeout(postSnapshot, 10);
+    });
+  }
+})();`;
+}
+
+/**
+ * Builds a sandboxed preview srcdoc HTML string from workspace files with an
+ * embedded zero-cost Accessibility Tree + layout/error postMessage bridge.
+ */
+export function buildPreviewSrcdoc(filesInput, options = {}) {
+  const filesMap = toFilesMap(filesInput);
+  const nonce = String(
+    options?.nonce ||
+    `pv_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`
+  );
+  const maxNodes = Number(options?.maxNodes) || 80;
+
+  const requestedEntry = normalizeWorkspacePath(options?.entryPath || '');
+  let entryPath = '';
+  if (requestedEntry && filesMap.has(requestedEntry)) {
+    entryPath = requestedEntry;
+  } else if (filesMap.has('index.html')) {
+    entryPath = 'index.html';
+  } else {
+    entryPath = Array.from(filesMap.keys()).find(p => /\.html?$/i.test(p)) || '';
+  }
+
+  const hasHtml = Boolean(entryPath);
+  const inlinedFiles = [];
+  let html = '';
+
+  if (hasHtml) {
+    html = String(filesMap.get(entryPath) || '');
+    // Inline local CSS <link rel="stylesheet" href="...">
+    html = html.replace(
+      /<link\b([^>]*?)\bhref=["']([^"']+)["']([^>]*)>/gi,
+      (full, pre, href, post) => {
+        if (!/rel=["']?stylesheet["']?/i.test(pre + ' ' + post)) return full;
+        const resolved = resolveRelativeAssetPath(entryPath, href);
+        if (!resolved || !filesMap.has(resolved)) return full;
+        inlinedFiles.push(resolved);
+        return `<style data-inlined="${resolved}">\n${escapeStyleClose(filesMap.get(resolved))}\n</style>`;
+      }
+    );
+    // Inline local <script src="..."> (preserve type="module" if specified)
+    html = html.replace(
+      /<script\b([^>]*?)\bsrc=["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
+      (full, pre, src, post) => {
+        const resolved = resolveRelativeAssetPath(entryPath, src);
+        if (!resolved || !filesMap.has(resolved)) return full;
+        inlinedFiles.push(resolved);
+        const typeMatch = (pre + ' ' + post).match(/\btype=["']([^"']+)["']/i);
+        const typeAttr = typeMatch ? ` type="${typeMatch[1]}"` : '';
+        return `<script${typeAttr} data-inlined="${resolved}">\n${escapeScriptClose(filesMap.get(resolved))}\n</script>`;
+      }
+    );
+  } else {
+    const cssFiles = Array.from(filesMap.keys()).filter(p => /\.css$/i.test(p));
+    const styles = cssFiles.map(p => {
+      inlinedFiles.push(p);
+      return `<style data-inlined="${p}">\n${escapeStyleClose(filesMap.get(p))}\n</style>`;
+    }).join('\n');
+    html = [
+      '<!doctype html>',
+      '<html lang="en">',
+      '<head><meta charset="utf-8" /><title>Preview</title>',
+      styles,
+      '</head>',
+      '<body></body>',
+      '</html>',
+    ].join('\n');
+  }
+
+  const probeTag = `<script data-preview-probe="true">\n${escapeScriptClose(buildProbeBridgeScript(nonce, maxNodes))}\n</script>`;
+  // Inject probe before first <script> (or </head> / start of doc) so early errors are captured.
+  if (/<head\b[^>]*>/i.test(html)) {
+    html = html.replace(/<head\b[^>]*>/i, m => `${m}\n${probeTag}`);
+  } else {
+    html = `${probeTag}\n${html}`;
+  }
+
+  return {
+    ok: true,
+    entryPath: entryPath || '(generated)',
+    hasHtml,
+    nonce,
+    inlinedFiles,
+    srcdoc: html,
+  };
+}
+
+function previewNodeKey(node = {}) {
+  return [
+    String(node.role || ''),
+    String(node.testId || ''),
+    String(node.ariaLabel || ''),
+    String(node.text || ''),
+  ].join('|');
+}
+
+/**
+ * Computes a deterministic DOM/accessibility/error diff between two preview snapshots.
+ */
+export function diffPreviewSnapshots(prevSnapshot, nextSnapshot) {
+  if (!prevSnapshot || typeof prevSnapshot !== 'object' || !nextSnapshot || typeof nextSnapshot !== 'object') {
+    return {
+      changed: false,
+      addedNodes: [],
+      removedNodes: [],
+      newConsoleErrors: [],
+      resolvedConsoleErrors: [],
+      layoutDelta: { zeroSizeDelta: 0, overlapDelta: 0, blankChanged: false },
+      summary: '',
+    };
+  }
+
+  const prevNodes = Array.isArray(prevSnapshot.nodes) ? prevSnapshot.nodes : [];
+  const nextNodes = Array.isArray(nextSnapshot.nodes) ? nextSnapshot.nodes : [];
+  const prevSet = new Set(prevNodes.map(previewNodeKey));
+  const nextSet = new Set(nextNodes.map(previewNodeKey));
+
+  const addedNodes = nextNodes.filter(n => !prevSet.has(previewNodeKey(n)));
+  const removedNodes = prevNodes.filter(n => !nextSet.has(previewNodeKey(n)));
+
+  const prevErrors = new Set([
+    ...(Array.isArray(prevSnapshot.consoleErrors) ? prevSnapshot.consoleErrors : []),
+    ...(Array.isArray(prevSnapshot.uncaughtErrors) ? prevSnapshot.uncaughtErrors : []),
+  ]);
+  const nextErrors = new Set([
+    ...(Array.isArray(nextSnapshot.consoleErrors) ? nextSnapshot.consoleErrors : []),
+    ...(Array.isArray(nextSnapshot.uncaughtErrors) ? nextSnapshot.uncaughtErrors : []),
+  ]);
+
+  const newConsoleErrors = Array.from(nextErrors).filter(e => !prevErrors.has(e));
+  const resolvedConsoleErrors = Array.from(prevErrors).filter(e => !nextErrors.has(e));
+
+  const prevZero = prevSnapshot.layoutIssues?.zeroSizeInteractive?.length || 0;
+  const nextZero = nextSnapshot.layoutIssues?.zeroSizeInteractive?.length || 0;
+  const prevOverlap = prevSnapshot.layoutIssues?.overlappingInteractive?.length || 0;
+  const nextOverlap = nextSnapshot.layoutIssues?.overlappingInteractive?.length || 0;
+  const blankChanged = Boolean(prevSnapshot.blankRender) !== Boolean(nextSnapshot.blankRender);
+
+  const layoutDelta = {
+    zeroSizeDelta: nextZero - prevZero,
+    overlapDelta: nextOverlap - prevOverlap,
+    blankChanged,
+  };
+
+  const changed = Boolean(
+    addedNodes.length ||
+    removedNodes.length ||
+    newConsoleErrors.length ||
+    resolvedConsoleErrors.length ||
+    layoutDelta.zeroSizeDelta !== 0 ||
+    layoutDelta.overlapDelta !== 0 ||
+    layoutDelta.blankChanged
+  );
+
+  const lines = [];
+  if (!changed) {
+    lines.push('DOM diff vs previous: no structural, layout, or error changes.');
+  } else {
+    lines.push(`DOM diff vs previous: +${addedNodes.length} / -${removedNodes.length} node(s), +${newConsoleErrors.length} / -${resolvedConsoleErrors.length} error(s)`);
+    for (const n of addedNodes.slice(0, 6)) {
+      const label = n.ariaLabel || n.text || n.testId || n.tag;
+      lines.push(`  + [${n.role}] ${label}`);
+    }
+    for (const n of removedNodes.slice(0, 6)) {
+      const label = n.ariaLabel || n.text || n.testId || n.tag;
+      lines.push(`  - [${n.role}] ${label}`);
+    }
+    for (const e of newConsoleErrors.slice(0, 4)) lines.push(`  + error: ${e}`);
+    for (const e of resolvedConsoleErrors.slice(0, 4)) lines.push(`  - resolved: ${e}`);
+    if (layoutDelta.blankChanged) {
+      lines.push(`  * blankRender: ${Boolean(prevSnapshot.blankRender)} -> ${Boolean(nextSnapshot.blankRender)}`);
+    }
+    if (layoutDelta.zeroSizeDelta !== 0) {
+      lines.push(`  * zero-size interactive delta: ${layoutDelta.zeroSizeDelta > 0 ? '+' : ''}${layoutDelta.zeroSizeDelta}`);
+    }
+    if (layoutDelta.overlapDelta !== 0) {
+      lines.push(`  * overlapping interactive delta: ${layoutDelta.overlapDelta > 0 ? '+' : ''}${layoutDelta.overlapDelta}`);
+    }
+  }
+
+  return {
+    changed,
+    addedNodes,
+    removedNodes,
+    newConsoleErrors,
+    resolvedConsoleErrors,
+    layoutDelta,
+    summary: lines.join('\n'),
+  };
+}
+
+/**
+ * Formats a compact, zero-VLM structured accessibility/layout/error snapshot for the agent.
+ */
+export function formatPreviewSnapshot(snapshot = {}, diff = null) {
+  const nodes = Array.isArray(snapshot?.nodes) ? snapshot.nodes : [];
+  const zeroSize = Array.isArray(snapshot?.layoutIssues?.zeroSizeInteractive)
+    ? snapshot.layoutIssues.zeroSizeInteractive
+    : [];
+  const overlaps = Array.isArray(snapshot?.layoutIssues?.overlappingInteractive)
+    ? snapshot.layoutIssues.overlappingInteractive
+    : [];
+  const consoleErrors = Array.isArray(snapshot?.consoleErrors) ? snapshot.consoleErrors : [];
+  const uncaughtErrors = Array.isArray(snapshot?.uncaughtErrors) ? snapshot.uncaughtErrors : [];
+  const errorCount = consoleErrors.length + uncaughtErrors.length;
+  const layoutIssueCount = zeroSize.length + overlaps.length + (snapshot?.blankRender ? 1 : 0);
+  const ok = errorCount === 0 && layoutIssueCount === 0;
+
+  const lines = [
+    `[PREVIEW ${ok ? 'OK' : 'ISSUES'}] title="${snapshot?.title || ''}" · ${nodes.length} a11y node(s) · ${snapshot?.interactiveCount || 0} interactive · ${errorCount} error(s) · ${layoutIssueCount} layout issue(s)`,
+  ];
+
+  if (snapshot?.blankRender) {
+    lines.push('Layout alert: blank render detected (0 accessible nodes and empty visible text).');
+  }
+
+  if (nodes.length > 0) {
+    lines.push('Accessibility tree:');
+    for (const n of nodes.slice(0, 40)) {
+      const textPart = n.text ? ` "${n.text}"` : '';
+      const ariaPart = n.ariaLabel && n.ariaLabel !== n.text ? ` aria="${n.ariaLabel}"` : '';
+      const testPart = n.testId ? ` testid="${n.testId}"` : '';
+      const disPart = n.disabled ? ' [disabled]' : '';
+      const rectPart = n.rect ? ` @ ${n.rect.x},${n.rect.y} ${n.rect.w}x${n.rect.h}` : '';
+      lines.push(`  - [${n.role}]${textPart}${ariaPart}${testPart}${disPart}${rectPart}`);
+    }
+    if (nodes.length > 40) {
+      lines.push(`  ... (${nodes.length - 40} more node(s) omitted)`);
+    }
+  } else {
+    lines.push('Accessibility tree: (empty)');
+  }
+
+  if (zeroSize.length > 0) {
+    lines.push('Zero-size interactive element(s):');
+    for (const z of zeroSize.slice(0, 8)) {
+      lines.push(`  - [${z.role}] ${z.label} (${z.rect?.w || 0}x${z.rect?.h || 0})`);
+    }
+  }
+
+  if (overlaps.length > 0) {
+    lines.push('Overlapping interactive element(s):');
+    for (const o of overlaps.slice(0, 8)) {
+      lines.push(`  - "${o.a}" <-> "${o.b}" (${o.overlapW}x${o.overlapH}px overlap)`);
+    }
+  }
+
+  if (uncaughtErrors.length > 0) {
+    lines.push('Uncaught error(s):');
+    for (const e of uncaughtErrors.slice(0, 8)) lines.push(`  - ${e}`);
+  }
+  if (consoleErrors.length > 0) {
+    lines.push('Console error(s):');
+    for (const e of consoleErrors.slice(0, 8)) lines.push(`  - ${e}`);
+  }
+
+  if (diff && diff.summary) {
+    lines.push('');
+    lines.push(diff.summary);
+  }
+
+  return lines.join('\n');
+}
+

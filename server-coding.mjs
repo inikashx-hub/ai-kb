@@ -398,10 +398,147 @@ export function createCodingSessionManager({
   defaultBaseDir = '',
   dataDir = path.join(process.cwd(), '.data'),
 } = {}) {
+  const resolvedDataDir = path.resolve(dataDir || path.join(process.cwd(), '.data'));
+  fs.mkdirSync(resolvedDataDir, { recursive: true });
+
+  const writeJsonAtomicSync = (filePath, payload, mode = 0o600) => {
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode });
+    fs.renameSync(tmpPath, filePath);
+    try { fs.chmodSync(filePath, mode); } catch {}
+  };
+
+  const localKeysFilePath = path.resolve(resolvedDataDir, '.local-keys.json');
+  const readLocalKeysStore = () => {
+    try {
+      if (!fs.existsSync(localKeysFilePath)) return {};
+      const parsed = JSON.parse(fs.readFileSync(localKeysFilePath, 'utf8'));
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+  const loadOrCreateLocalKey = (keyName, envSecret = '') => {
+    const cleanEnv = String(envSecret || '').trim();
+    if (cleanEnv) {
+      return crypto.createHash('sha256').update(cleanEnv).digest();
+    }
+    const store = readLocalKeysStore();
+    const existingHex = String(store[keyName] || '').trim();
+    if (/^[0-9a-f]{64}$/i.test(existingHex)) {
+      return Buffer.from(existingHex, 'hex');
+    }
+    const freshHex = crypto.randomBytes(32).toString('hex');
+    store[keyName] = freshHex;
+    try {
+      writeJsonAtomicSync(localKeysFilePath, store, 0o600);
+    } catch {}
+    return Buffer.from(freshHex, 'hex');
+  };
+
+  const codingStateFilePath = path.resolve(resolvedDataDir, 'coding-state.json');
   const sessions = new Map(); // sessionId -> session
+  const teamBoards = new Map(); // workspaceId -> { tasks, messages, permissions }
+  const permissionPolicies = new Map(); // workspaceId -> policy
   const subscribers = new Map(); // sessionId -> Set<fn>
-  const worktreesRoot = path.resolve(dataDir || path.join(process.cwd(), '.data'), 'coding-worktrees');
+  const worktreesRoot = path.resolve(resolvedDataDir, 'coding-worktrees');
   fs.mkdirSync(worktreesRoot, { recursive: true });
+
+  const serializePersistedSession = s => ({
+    sessionId: s.sessionId,
+    workspaceId: s.workspaceId,
+    title: s.title,
+    branch: s.branch,
+    baseRef: s.baseRef,
+    repoRoot: s.repoRoot,
+    worktreeDir: s.worktreeDir,
+    isGitWorktree: Boolean(s.isGitWorktree),
+    status: s.status || 'active',
+    checkpoints: Array.isArray(s.checkpoints) ? s.checkpoints.slice(-40) : [],
+    reviewComments: Array.isArray(s.reviewComments) ? s.reviewComments.slice(-120) : [],
+    hookRuns: Array.isArray(s.hookRuns) ? s.hookRuns.slice(-80) : [],
+    recentFailures: Array.isArray(s.recentFailures) ? s.recentFailures.slice(-20) : [],
+    modifiedFiles: Array.from(s.modifiedFiles || []),
+    lastDiagnostics: s.lastDiagnostics || null,
+    pullRequestUrl: s.pullRequestUrl || '',
+    pullRequestNumber: Number(s.pullRequestNumber || 0),
+    createdAt: s.createdAt,
+    updatedAt: s.updatedAt,
+  });
+
+  const persistCodingState = () => {
+    try {
+      const payload = {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        sessions: Array.from(sessions.values()).map(serializePersistedSession),
+        teamBoards: Object.fromEntries(
+          Array.from(teamBoards.entries()).map(([ws, board]) => [
+            ws,
+            {
+              tasks: Array.isArray(board?.tasks) ? board.tasks.slice(-120) : [],
+              messages: Array.isArray(board?.messages) ? board.messages.slice(-200) : [],
+              permissions: Array.isArray(board?.permissions) ? board.permissions.slice(-80) : [],
+            },
+          ])
+        ),
+        permissionPolicies: Object.fromEntries(permissionPolicies.entries()),
+      };
+      writeJsonAtomicSync(codingStateFilePath, payload, 0o600);
+    } catch {}
+  };
+
+  try {
+    if (fs.existsSync(codingStateFilePath)) {
+      const raw = JSON.parse(fs.readFileSync(codingStateFilePath, 'utf8'));
+      if (Array.isArray(raw?.sessions)) {
+        for (const item of raw.sessions) {
+          if (!item?.sessionId || !item?.worktreeDir) continue;
+          if (!fs.existsSync(item.worktreeDir)) continue;
+          sessions.set(item.sessionId, {
+            sessionId: String(item.sessionId),
+            workspaceId: normalizeWorkspaceId(item.workspaceId || 'default'),
+            title: String(item.title || 'Coding Session').slice(0, 140),
+            branch: String(item.branch || 'main'),
+            baseRef: String(item.baseRef || 'HEAD'),
+            repoRoot: String(item.repoRoot || item.worktreeDir),
+            worktreeDir: String(item.worktreeDir),
+            isGitWorktree: Boolean(item.isGitWorktree),
+            status: String(item.status || 'active'),
+            history: createFeavlDocHistoryStore({ maxVersionsPerDoc: 40 }),
+            checkpoints: Array.isArray(item.checkpoints) ? item.checkpoints : [],
+            reviewComments: Array.isArray(item.reviewComments) ? item.reviewComments : [],
+            hookRuns: Array.isArray(item.hookRuns) ? item.hookRuns : [],
+            recentFailures: Array.isArray(item.recentFailures) ? item.recentFailures : [],
+            modifiedFiles: new Set(Array.isArray(item.modifiedFiles) ? item.modifiedFiles : []),
+            lastDiagnostics: item.lastDiagnostics || null,
+            pullRequestUrl: String(item.pullRequestUrl || ''),
+            pullRequestNumber: Number(item.pullRequestNumber || 0),
+            createdAt: item.createdAt || new Date().toISOString(),
+            updatedAt: item.updatedAt || new Date().toISOString(),
+          });
+        }
+      }
+      if (raw?.teamBoards && typeof raw.teamBoards === 'object' && !Array.isArray(raw.teamBoards)) {
+        for (const [ws, board] of Object.entries(raw.teamBoards)) {
+          if (!board || typeof board !== 'object') continue;
+          teamBoards.set(normalizeWorkspaceId(ws), {
+            tasks: Array.isArray(board.tasks) ? board.tasks.slice(-120) : [],
+            messages: Array.isArray(board.messages) ? board.messages.slice(-200) : [],
+            permissions: Array.isArray(board.permissions) ? board.permissions.slice(-80) : [],
+          });
+        }
+      }
+      if (raw?.permissionPolicies && typeof raw.permissionPolicies === 'object' && !Array.isArray(raw.permissionPolicies)) {
+        for (const [ws, pol] of Object.entries(raw.permissionPolicies)) {
+          if (!pol || typeof pol !== 'object') continue;
+          permissionPolicies.set(normalizeWorkspaceId(ws), normalizePermissionPolicy(pol));
+        }
+      }
+    }
+  } catch {}
 
   const emitSessionEvent = (sessionId, evt) => {
     const subs = subscribers.get(sessionId);
@@ -454,15 +591,20 @@ export function createCodingSessionManager({
     if (s.recentFailures.length > 20) {
       s.recentFailures = s.recentFailures.slice(-20);
     }
+    persistCodingState();
   };
 
   const clearSessionFailures = (s, kind = '', target = '') => {
     if (!s || !Array.isArray(s.recentFailures) || !s.recentFailures.length) return;
+    const prevLen = s.recentFailures.length;
     s.recentFailures = s.recentFailures.filter(f => {
       if (kind && f.kind !== kind) return true;
       if (target && f.target !== target) return true;
       return false;
     });
+    if (s.recentFailures.length !== prevLen) {
+      persistCodingState();
+    }
   };
 
   const requireSession = (workspaceId, sessionId) => {
@@ -608,6 +750,7 @@ export function createCodingSessionManager({
 
     snapshotWorkspaceFiles(session, 'base');
     sessions.set(sessionId, session);
+    persistCodingState();
     runLifecycleHooks({
       workspaceId: cleanWs,
       sessionId,
@@ -769,6 +912,7 @@ export function createCodingSessionManager({
       s.modifiedFiles.add(cleanRel);
       const rev = s.history.commitVersion(cleanRel, text, { source: 'code_write_file' });
       s.updatedAt = new Date().toISOString();
+      persistCodingState();
       const lines = text === '' ? 0 : text.split(/\r?\n/).length;
       emitSessionEvent(s.sessionId, {
         type: 'file_changed',
@@ -862,6 +1006,7 @@ export function createCodingSessionManager({
       s.modifiedFiles.add(cleanRel);
       const rev = s.history.commitVersion(cleanRel, nextContent, { source: 'code_edit_file' });
       s.updatedAt = new Date().toISOString();
+      persistCodingState();
 
       const diffRes = runGitSync(s.worktreeDir, ['diff', '--', cleanRel]);
       let diffText = String(diffRes.stdout || '').trim();
@@ -1033,6 +1178,7 @@ export function createCodingSessionManager({
       s.modifiedFiles.add(cf.path);
     }
     s.updatedAt = new Date().toISOString();
+    persistCodingState();
     for (const cf of changedFiles) {
       emitSessionEvent(s.sessionId, { type: 'file_changed', sessionId: s.sessionId, ...cf });
     }
@@ -1338,6 +1484,7 @@ export function createCodingSessionManager({
         const durationMs = Date.now() - startedAt;
         s.updatedAt = new Date().toISOString();
         snapshotWorkspaceFiles(s, `exec:${cleanCmd}`);
+        persistCodingState();
         const exitCode = Number(code ?? 0);
         if (exitCode !== 0) {
           recordSessionFailure(s, {
@@ -1411,8 +1558,12 @@ export function createCodingSessionManager({
     }
 
     if (!s.modifiedFiles) s.modifiedFiles = new Set();
+    const prevModSize = s.modifiedFiles.size;
     for (const f of parsed.files) {
       if (f?.path) s.modifiedFiles.add(f.path);
+    }
+    if (s.modifiedFiles.size !== prevModSize) {
+      persistCodingState();
     }
     const fullPatch = [patchRes.stdout, ...untrackedPatches].filter(Boolean).join('\n').slice(0, 120_000);
     const out = {
@@ -1500,6 +1651,7 @@ export function createCodingSessionManager({
         reason: `Rolled back to version ${resolvedVersion}`,
       });
       s.updatedAt = new Date().toISOString();
+      persistCodingState();
       emitSessionEvent(s.sessionId, {
         type: 'file_changed',
         sessionId: s.sessionId,
@@ -1625,6 +1777,7 @@ export function createCodingSessionManager({
       checkedFiles: targets.length,
       checkedAt: new Date().toISOString(),
     };
+    persistCodingState();
     emitSessionEvent(s.sessionId, { type: 'diagnostics', ...out });
     return out;
   };
@@ -1741,6 +1894,7 @@ export function createCodingSessionManager({
     const prUrl = prData.html_url || prData.url || '';
     s.pullRequestUrl = prUrl;
     s.pullRequestNumber = Number(prData.number || 0);
+    persistCodingState();
     return {
       ok: true,
       draft: Boolean(draft || prData?.draft),
@@ -1769,6 +1923,7 @@ export function createCodingSessionManager({
       }
     } catch {}
     sessions.delete(s.sessionId);
+    persistCodingState();
     emitSessionEvent(s.sessionId, { type: 'session_closed', sessionId: s.sessionId });
     subscribers.delete(s.sessionId);
     return { ok: true, sessionId: s.sessionId };
@@ -1881,6 +2036,7 @@ export function createCodingSessionManager({
       s.checkpoints = s.checkpoints.slice(-40);
     }
     s.updatedAt = new Date().toISOString();
+    persistCodingState();
     return { ok: true, checkpoint: record, totalCheckpoints: s.checkpoints.length };
   };
 
@@ -1935,6 +2091,7 @@ export function createCodingSessionManager({
 
     snapshotWorkspaceFiles(s, 'post_rewind');
     s.updatedAt = new Date().toISOString();
+    persistCodingState();
     emitSessionEvent(s.sessionId, {
       type: 'session_rewound',
       sessionId: s.sessionId,
@@ -1951,8 +2108,66 @@ export function createCodingSessionManager({
     };
   };
 
+  const LSP_IDLE_TTL_MS = 5 * 60 * 1000;
+  const LSP_PRELOAD_MAX_FILES = 160;
+  const lspDaemonPool = new Map(); // realRoot -> warm tsc --lsp --stdio daemon
+
+  const closeLspDaemon = daemon => {
+    if (!daemon || daemon.disposing) return;
+    daemon.disposing = true;
+    if (daemon.idleTimer) {
+      clearTimeout(daemon.idleTimer);
+      daemon.idleTimer = null;
+    }
+    if (lspDaemonPool.get(daemon.realRoot) === daemon) {
+      lspDaemonPool.delete(daemon.realRoot);
+    }
+    try {
+      if (!daemon.closed) {
+        daemon.request('shutdown', null, 1000).catch(() => {});
+        daemon.notify('exit', null);
+      }
+    } catch {}
+    setTimeout(() => {
+      try {
+        if (daemon.proc && !daemon.proc.killed) daemon.proc.kill('SIGKILL');
+      } catch {}
+    }, 200).unref();
+  };
+
+  const touchLspDaemonIdleTimer = daemon => {
+    if (!daemon || daemon.closed || daemon.disposing) return;
+    if (daemon.idleTimer) clearTimeout(daemon.idleTimer);
+    daemon.idleTimer = setTimeout(() => {
+      closeLspDaemon(daemon);
+    }, LSP_IDLE_TTL_MS);
+    if (typeof daemon.idleTimer.unref === 'function') {
+      daemon.idleTimer.unref();
+    }
+  };
+
+  const getLspPoolStats = () => ({
+    activeDaemons: lspDaemonPool.size,
+    idleTtlMs: LSP_IDLE_TTL_MS,
+    daemons: Array.from(lspDaemonPool.values()).map(d => ({
+      rootDir: d.realRoot,
+      pid: d.pid || null,
+      openDocsCount: d.openDocs.size,
+      reuseCount: d.reuseCount,
+      didOpenCount: d.didOpenCount,
+      didChangeCount: d.didChangeCount,
+      requestCount: d.requestCount,
+      createdAt: d.createdAt,
+      lastUsedAt: d.lastUsedAt,
+    })),
+  });
+
   const dispose = () => {
     subscribers.clear();
+    for (const daemon of Array.from(lspDaemonPool.values())) {
+      closeLspDaemon(daemon);
+    }
+    lspDaemonPool.clear();
   };
 
   // ========================================================================
@@ -2100,12 +2315,189 @@ export function createCodingSessionManager({
     return parseLspConfigJson('', '.lsp.json');
   };
 
+  const getOrCreateLspDaemon = (realRoot, tscBin) => {
+    const existing = lspDaemonPool.get(realRoot);
+    if (existing && !existing.closed && !existing.disposing) {
+      existing.reuseCount += 1;
+      return existing;
+    }
+    if (existing) {
+      closeLspDaemon(existing);
+    }
+
+    const proc = spawn(tscBin, ['--lsp', '--stdio'], {
+      cwd: realRoot,
+      shell: false,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: sanitizeSandboxEnv(process.env),
+    });
+
+    let nextId = 1;
+    let recvBuf = Buffer.alloc(0);
+    const pending = new Map();
+    const nowIso = new Date().toISOString();
+
+    const daemon = {
+      realRoot,
+      proc,
+      pid: proc.pid || null,
+      closed: false,
+      disposing: false,
+      idleTimer: null,
+      openDocs: new Map(), // absPath -> { uri, languageId, version, text }
+      queue: Promise.resolve(),
+      reuseCount: 0,
+      didOpenCount: 0,
+      didChangeCount: 0,
+      requestCount: 0,
+      createdAt: nowIso,
+      lastUsedAt: nowIso,
+      notify: () => {},
+      request: () => Promise.reject(new Error('LSP daemon not ready.')),
+      initPromise: null,
+    };
+
+    const rejectAll = err => {
+      for (const p of pending.values()) p.reject(err);
+      pending.clear();
+    };
+
+    const writeMsg = obj => {
+      if (daemon.closed || proc.stdin.destroyed) return;
+      const bodyBuf = Buffer.from(JSON.stringify(obj), 'utf8');
+      const hdrBuf = Buffer.from(`Content-Length: ${bodyBuf.length}\r\n\r\n`, 'ascii');
+      proc.stdin.write(Buffer.concat([hdrBuf, bodyBuf]));
+    };
+
+    const notify = (method, params) => writeMsg({ jsonrpc: '2.0', method, params });
+
+    const request = (method, params, timeoutMs = 10_000) =>
+      new Promise((resolve, reject) => {
+        if (daemon.closed) return reject(new Error('LSP process is not running.'));
+        const id = nextId++;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`LSP request "${method}" timed out.`));
+        }, timeoutMs);
+        pending.set(id, {
+          resolve: val => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+          reject: err => {
+            clearTimeout(timer);
+            reject(err);
+          },
+        });
+        writeMsg({ jsonrpc: '2.0', id, method, params });
+      });
+
+    daemon.notify = notify;
+    daemon.request = request;
+
+    const handleExit = err => {
+      if (daemon.closed) return;
+      daemon.closed = true;
+      if (daemon.idleTimer) {
+        clearTimeout(daemon.idleTimer);
+        daemon.idleTimer = null;
+      }
+      if (lspDaemonPool.get(realRoot) === daemon) {
+        lspDaemonPool.delete(realRoot);
+      }
+      rejectAll(err || new Error('TypeScript LSP process closed unexpectedly.'));
+    };
+
+    proc.on('error', err => handleExit(err));
+    proc.on('close', () => handleExit(new Error('TypeScript LSP process closed unexpectedly.')));
+
+    proc.stdout.on('data', chunk => {
+      recvBuf = Buffer.concat([recvBuf, chunk]);
+      while (true) {
+        const headerEnd = recvBuf.indexOf('\r\n\r\n');
+        if (headerEnd < 0) break;
+        const headerStr = recvBuf.subarray(0, headerEnd).toString('ascii');
+        const m = headerStr.match(/Content-Length:\s*(\d+)/i);
+        if (!m) {
+          recvBuf = recvBuf.subarray(headerEnd + 4);
+          continue;
+        }
+        const len = Number(m[1]);
+        if (recvBuf.length < headerEnd + 4 + len) break;
+        const body = recvBuf.subarray(headerEnd + 4, headerEnd + 4 + len).toString('utf8');
+        recvBuf = recvBuf.subarray(headerEnd + 4 + len);
+        try {
+          const msg = JSON.parse(body);
+          if (msg && msg.id !== undefined && msg.method) {
+            writeMsg({
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: msg.method === 'workspace/configuration' ? [] : null,
+            });
+          } else if (msg && msg.id !== undefined && pending.has(msg.id)) {
+            const p = pending.get(msg.id);
+            pending.delete(msg.id);
+            if (msg.error) p.reject(new Error(msg.error.message || 'LSP request failed'));
+            else p.resolve(msg.result);
+          }
+        } catch {}
+      }
+    });
+
+    daemon.initPromise = request('initialize', {
+      processId: process.pid,
+      rootUri: pathToFileURL(realRoot).href,
+      workspaceFolders: [{ uri: pathToFileURL(realRoot).href, name: path.basename(realRoot) || 'workspace' }],
+      capabilities: {
+        textDocument: {
+          hover: { contentFormat: ['markdown', 'plaintext'] },
+          documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+          definition: {},
+          references: {},
+          rename: { prepareSupport: true },
+        },
+      },
+    }).then(() => {
+      notify('initialized', {});
+    }).catch(err => {
+      closeLspDaemon(daemon);
+      throw err;
+    });
+
+    lspDaemonPool.set(realRoot, daemon);
+    touchLspDaemonIdleTimer(daemon);
+    return daemon;
+  };
+
+  const syncLspDocument = (daemon, abs, rel, text) => {
+    const uri = pathToFileURL(abs).href;
+    const prev = daemon.openDocs.get(abs);
+    if (!prev) {
+      const languageId = langIdForTsPath(rel);
+      daemon.openDocs.set(abs, { uri, languageId, version: 1, text });
+      daemon.didOpenCount += 1;
+      daemon.notify('textDocument/didOpen', {
+        textDocument: { uri, languageId, version: 1, text },
+      });
+      return;
+    }
+    if (prev.text !== text) {
+      prev.version += 1;
+      prev.text = text;
+      daemon.didChangeCount += 1;
+      daemon.notify('textDocument/didChange', {
+        textDocument: { uri: prev.uri, version: prev.version },
+        contentChanges: [{ text }],
+      });
+    }
+  };
+
   const runTsLspSession = async (rootDir, ensureRelPath, actionFn) => {
     const tscBin = resolveLocalTscBin();
     if (!tscBin) {
       throw new Error('Local TypeScript compiler binary (node_modules/.bin/tsc) not found.');
     }
-    const { realRoot, files } = collectCodeFilesForTs(rootDir, ensureRelPath);
+    const { realRoot, files } = collectCodeFilesForTs(rootDir, ensureRelPath, LSP_PRELOAD_MAX_FILES);
     const absByRel = new Map();
     const relByAbs = new Map();
     const contentByAbs = new Map();
@@ -2180,149 +2572,46 @@ export function createCodingSessionManager({
     const tgtCheck = resolveTarget(ensureRelPath);
     if (!tgtCheck.ok) return tgtCheck;
 
-    const proc = spawn(tscBin, ['--lsp', '--stdio'], {
-      cwd: realRoot,
-      shell: false,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: sanitizeSandboxEnv(process.env),
-    });
-
-    let nextId = 1;
-    let recvBuf = Buffer.alloc(0);
-    const pending = new Map();
-    let closed = false;
-
-    const rejectAll = err => {
-      for (const p of pending.values()) p.reject(err);
-      pending.clear();
-    };
-
-    proc.on('error', err => {
-      closed = true;
-      rejectAll(err);
-    });
-    proc.on('close', () => {
-      closed = true;
-      rejectAll(new Error('TypeScript LSP process closed unexpectedly.'));
-    });
-
-    proc.stdout.on('data', chunk => {
-      recvBuf = Buffer.concat([recvBuf, chunk]);
-      while (true) {
-        const headerEnd = recvBuf.indexOf('\r\n\r\n');
-        if (headerEnd < 0) break;
-        const headerStr = recvBuf.subarray(0, headerEnd).toString('ascii');
-        const m = headerStr.match(/Content-Length:\s*(\d+)/i);
-        if (!m) {
-          recvBuf = recvBuf.subarray(headerEnd + 4);
-          continue;
-        }
-        const len = Number(m[1]);
-        if (recvBuf.length < headerEnd + 4 + len) break;
-        const body = recvBuf.subarray(headerEnd + 4, headerEnd + 4 + len).toString('utf8');
-        recvBuf = recvBuf.subarray(headerEnd + 4 + len);
-        try {
-          const msg = JSON.parse(body);
-          if (msg && msg.id !== undefined && msg.method) {
-            // Server-initiated request (e.g., client/registerCapability, workspace/configuration)
-            writeMsg({
-              jsonrpc: '2.0',
-              id: msg.id,
-              result: msg.method === 'workspace/configuration' ? [] : null,
-            });
-          } else if (msg && msg.id !== undefined && pending.has(msg.id)) {
-            const p = pending.get(msg.id);
-            pending.delete(msg.id);
-            if (msg.error) p.reject(new Error(msg.error.message || 'LSP request failed'));
-            else p.resolve(msg.result);
-          }
-        } catch {}
+    const daemon = getOrCreateLspDaemon(realRoot, tscBin);
+    const runTask = async () => {
+      if (daemon.closed || daemon.disposing) {
+        throw new Error('TypeScript LSP daemon is shutting down.');
       }
-    });
-
-    const writeMsg = obj => {
-      if (closed || proc.stdin.destroyed) return;
-      const bodyBuf = Buffer.from(JSON.stringify(obj), 'utf8');
-      const hdrBuf = Buffer.from(`Content-Length: ${bodyBuf.length}\r\n\r\n`, 'ascii');
-      proc.stdin.write(Buffer.concat([hdrBuf, bodyBuf]));
-    };
-
-    const notify = (method, params) => writeMsg({ jsonrpc: '2.0', method, params });
-
-    const request = (method, params, timeoutMs = 10_000) =>
-      new Promise((resolve, reject) => {
-        if (closed) return reject(new Error('LSP process is not running.'));
-        const id = nextId++;
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(new Error(`LSP request "${method}" timed out.`));
-        }, timeoutMs);
-        pending.set(id, {
-          resolve: val => {
-            clearTimeout(timer);
-            resolve(val);
-          },
-          reject: err => {
-            clearTimeout(timer);
-            reject(err);
-          },
-        });
-        writeMsg({ jsonrpc: '2.0', id, method, params });
-      });
-
-    try {
-      await request('initialize', {
-        processId: process.pid,
-        rootUri: pathToFileURL(realRoot).href,
-        workspaceFolders: [{ uri: pathToFileURL(realRoot).href, name: path.basename(realRoot) || 'workspace' }],
-        capabilities: {
-          textDocument: {
-            hover: { contentFormat: ['markdown', 'plaintext'] },
-            documentSymbol: { hierarchicalDocumentSymbolSupport: true },
-            definition: {},
-            references: {},
-            rename: { prepareSupport: true },
-          },
-        },
-      });
-      notify('initialized', {});
-
-      // Open target + workspace TS/JS files (capped) so cross-file refs/def/rename work without tsconfig
-      const openList = Array.from(contentByAbs.keys()).slice(0, 80);
-      for (const abs of openList) {
-        const rel = relByAbs.get(abs) || path.relative(realRoot, abs).replace(/\\/g, '/');
-        notify('textDocument/didOpen', {
-          textDocument: {
-            uri: pathToFileURL(abs).href,
-            languageId: langIdForTsPath(rel),
-            version: 1,
-            text: contentByAbs.get(abs) || '',
-          },
-        });
+      if (daemon.idleTimer) {
+        clearTimeout(daemon.idleTimer);
+        daemon.idleTimer = null;
       }
-
-      return await actionFn({
-        realRoot,
-        tgt: tgtCheck,
-        request,
-        confinedAbsFromUri,
-        relByAbs,
-        contentByAbs,
-        getPreviewLine,
-      });
-    } finally {
       try {
-        if (!closed) {
-          await request('shutdown', null, 1500).catch(() => {});
-          notify('exit', null);
+        await daemon.initPromise;
+        // Always sync the requested target file first, then workspace peers
+        syncLspDocument(daemon, tgtCheck.absPath, tgtCheck.relPath, contentByAbs.get(tgtCheck.absPath) || '');
+        let synced = 1;
+        for (const [abs, txt] of contentByAbs.entries()) {
+          if (abs === tgtCheck.absPath) continue;
+          if (synced >= LSP_PRELOAD_MAX_FILES) break;
+          const rel = relByAbs.get(abs) || path.relative(realRoot, abs).replace(/\\/g, '/');
+          syncLspDocument(daemon, abs, rel, txt || '');
+          synced += 1;
         }
-      } catch {}
-      setTimeout(() => {
-        try {
-          if (!proc.killed) proc.kill('SIGKILL');
-        } catch {}
-      }, 200).unref();
-    }
+        daemon.requestCount += 1;
+        daemon.lastUsedAt = new Date().toISOString();
+        return await actionFn({
+          realRoot,
+          tgt: tgtCheck,
+          request: daemon.request,
+          confinedAbsFromUri,
+          relByAbs,
+          contentByAbs,
+          getPreviewLine,
+        });
+      } finally {
+        touchLspDaemonIdleTimer(daemon);
+      }
+    };
+
+    const nextPromise = daemon.queue.then(runTask, runTask);
+    daemon.queue = nextPromise.catch(() => {});
+    return nextPromise;
   };
 
   const formatLspHoverContents = contents => {
@@ -2791,6 +3080,7 @@ export function createCodingSessionManager({
     if (chk.session.reviewComments.length > 100) {
       chk.session.reviewComments = chk.session.reviewComments.slice(-100);
     }
+    persistCodingState();
     return { ok: true, comment: built.comment, total: chk.session.reviewComments.length };
   };
 
@@ -2798,6 +3088,7 @@ export function createCodingSessionManager({
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
     chk.session.reviewComments = [];
+    persistCodingState();
     return { ok: true, total: 0 };
   };
 
@@ -3029,6 +3320,7 @@ export function createCodingSessionManager({
       if (rootRes.session.hookRuns.length > 40) {
         rootRes.session.hookRuns = rootRes.session.hookRuns.slice(-40);
       }
+      persistCodingState();
     }
     return {
       ok: true,
@@ -3173,7 +3465,6 @@ export function createCodingSessionManager({
   // Category 3: Peer-to-Peer Agent Teams (Task Board, Mailbox, Permissions)
   // ==========================================================================
 
-  const teamBoards = new Map();
   const getOrCreateTeamBoard = workspaceId => {
     const ws = normalizeWorkspaceId(workspaceId || 'default');
     let board = teamBoards.get(ws);
@@ -3202,6 +3493,7 @@ export function createCodingSessionManager({
     if (!built.ok) return { ok: false, status: 400, error: built.error };
     board.tasks.push(built.task);
     if (board.tasks.length > 120) board.tasks = board.tasks.slice(-120);
+    persistCodingState();
     return { ok: true, task: built.task, summary: summarizeTeamState(board) };
   };
 
@@ -3243,6 +3535,7 @@ export function createCodingSessionManager({
     } else {
       return { ok: false, status: 400, error: `Unknown task action "${action}".` };
     }
+    persistCodingState();
     return { ok: true, task, summary: summarizeTeamState(board) };
   };
 
@@ -3252,6 +3545,7 @@ export function createCodingSessionManager({
     if (!built.ok) return { ok: false, status: 400, error: built.error };
     board.messages.push(built.message);
     if (board.messages.length > 200) board.messages = board.messages.slice(-200);
+    persistCodingState();
     return { ok: true, message: built.message, summary: summarizeTeamState(board) };
   };
 
@@ -3263,6 +3557,7 @@ export function createCodingSessionManager({
         m.readBy.push(viewer);
       }
     }
+    persistCodingState();
     return { ok: true, summary: summarizeTeamState({ ...board, viewerName: viewer }) };
   };
 
@@ -3272,6 +3567,7 @@ export function createCodingSessionManager({
     if (!built.ok) return { ok: false, status: 400, error: built.error };
     board.permissions.push(built.request);
     if (board.permissions.length > 80) board.permissions = board.permissions.slice(-80);
+    persistCodingState();
     return { ok: true, request: built.request, summary: summarizeTeamState(board) };
   };
 
@@ -3286,6 +3582,7 @@ export function createCodingSessionManager({
     reqObj.status = dec;
     reqObj.decidedBy = String(decidedBy || 'user').trim().slice(0, 64);
     reqObj.decidedAt = new Date().toISOString();
+    persistCodingState();
     return { ok: true, request: reqObj, summary: summarizeTeamState(board) };
   };
 
@@ -3377,7 +3674,6 @@ export function createCodingSessionManager({
     return caps;
   };
 
-  const permissionPolicies = new Map();
   const getWorkspacePermissionPolicy = (workspaceId = 'default') => {
     const ws = normalizeWorkspaceId(workspaceId || 'default');
     let pol = permissionPolicies.get(ws);
@@ -3408,6 +3704,7 @@ export function createCodingSessionManager({
       updatedAt: new Date().toISOString(),
     });
     permissionPolicies.set(ws, merged);
+    persistCodingState();
     return {
       ok: true,
       workspaceId: ws,
@@ -3446,9 +3743,7 @@ export function createCodingSessionManager({
     };
   };
 
-  const teleportSigningKey = String(process.env.AIKB_TELEPORT_SECRET || '').trim()
-    ? crypto.createHash('sha256').update(String(process.env.AIKB_TELEPORT_SECRET)).digest()
-    : crypto.randomBytes(32);
+  const teleportSigningKey = loadOrCreateLocalKey('teleportSigningKey', process.env.AIKB_TELEPORT_SECRET || '');
 
   const signTeleportDigest = (bundle) => {
     const payload = JSON.stringify({
@@ -3476,7 +3771,7 @@ export function createCodingSessionManager({
   };
 
   const teleportBundles = new Map();
-  const teleportFilePath = path.resolve(dataDir || path.join(process.cwd(), '.data'), 'teleport-bundles.json');
+  const teleportFilePath = path.resolve(resolvedDataDir, 'teleport-bundles.json');
   try {
     if (fs.existsSync(teleportFilePath)) {
       const saved = JSON.parse(fs.readFileSync(teleportFilePath, 'utf8'));
@@ -3490,7 +3785,7 @@ export function createCodingSessionManager({
   const persistTeleportBundles = () => {
     try {
       const list = Array.from(teleportBundles.values()).slice(-40);
-      fs.writeFileSync(teleportFilePath, JSON.stringify(list, null, 2), { encoding: 'utf8', mode: 0o600 });
+      writeJsonAtomicSync(teleportFilePath, list, 0o600);
     } catch {}
   };
 
@@ -3654,12 +3949,10 @@ export function createCodingSessionManager({
   };
 
   // Category 5: Code-Pack Repo/CI Slot Connectors (GitHub / GitLab / Linear / CI)
-  const connectorSealSecret = String(
+  const connectorSealKey = loadOrCreateLocalKey(
+    'connectorSealKey',
     process.env.AIKB_CONNECTOR_KEY || process.env.AIKB_VAULT_SEAL_SECRET || ''
-  ).trim();
-  const connectorSealKey = connectorSealSecret
-    ? crypto.createHash('sha256').update(connectorSealSecret).digest()
-    : crypto.randomBytes(32);
+  );
 
   const sealConnectorToken = (plain = '') => {
     const val = String(plain || '');
@@ -3689,7 +3982,7 @@ export function createCodingSessionManager({
     }
   };
 
-  const codeConnectorsFilePath = path.resolve(dataDir || path.join(process.cwd(), '.data'), 'code-connectors.json');
+  const codeConnectorsFilePath = path.resolve(resolvedDataDir, 'code-connectors.json');
   const readCodeConnectorsStore = () => {
     try {
       if (!fs.existsSync(codeConnectorsFilePath)) return {};
@@ -3701,11 +3994,7 @@ export function createCodingSessionManager({
   };
   const writeCodeConnectorsStore = (store) => {
     try {
-      fs.mkdirSync(path.dirname(codeConnectorsFilePath), { recursive: true });
-      fs.writeFileSync(codeConnectorsFilePath, JSON.stringify(store, null, 2), { encoding: 'utf8', mode: 0o600 });
-      try {
-        fs.chmodSync(codeConnectorsFilePath, 0o600);
-      } catch {}
+      writeJsonAtomicSync(codeConnectorsFilePath, store, 0o600);
     } catch {}
   };
 
@@ -3878,6 +4167,7 @@ export function createCodingSessionManager({
     getCodePackBrief,
     closeSession,
     subscribeSession,
+    getLspPoolStats,
     dispose,
   };
 }
