@@ -5,6 +5,10 @@ import {
   sharedExecApprovalTickets,
   stripClientBypassFlags,
 } from '../services/auto-mode-classifier.js';
+import {
+  analyzeTrajectoryForRoutingTuning,
+  replayTrajectoryIntoRouters,
+} from '../../../web/lib/coding-session-core.mjs';
 
 export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeContext): void {
   app.get('/api/sandbox/files', async (req: Request, res: Response) => {
@@ -445,6 +449,172 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
     });
   });
 
+  app.post('/api/coding/sessions/:id/exec-bg', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const sessionId = String(req.params.id || '').trim();
+    const userId = String(auth.userId || 'member').trim();
+    const { sanitized: safeBody } = stripClientBypassFlags(
+      req.body && typeof req.body === 'object' ? req.body : {}
+    );
+    const command = String(safeBody?.command || '').trim();
+    const args = Array.isArray(safeBody?.args) ? safeBody.args : [];
+    const cwd = String(safeBody?.cwd || '').trim();
+    const commandLine = String(safeBody?.commandLine || '').trim();
+    const effectiveCmdLine = (commandLine || [command, ...args.map(a => String(a ?? ''))].filter(Boolean).join(' ')).trim();
+
+    const ticketPayload = {
+      workspaceId: auth.workspaceId,
+      sessionId,
+      userId,
+      toolName: 'code_exec_bg',
+      commandLine: effectiveCmdLine,
+    };
+    const suppliedToken = typeof req.body?.approvalToken === 'string' ? req.body.approvalToken.trim() : '';
+    const tokenCheck = suppliedToken
+      ? sharedExecApprovalTickets.verifyAndConsume(suppliedToken, ticketPayload)
+      : { ok: false };
+
+    const autoVerdict = evaluateDeterministicAutoModePolicy({
+      toolName: 'code_exec_bg',
+      args: { command, args, cwd, commandLine: effectiveCmdLine },
+      accessLevel: 'write',
+      userIntentText: effectiveCmdLine,
+      authorRole: 'user',
+    });
+
+    if (autoVerdict.decision === 'deny') {
+      return res.status(403).json({
+        ok: false,
+        status: 403,
+        blocked: true,
+        autoModeBlocked: true,
+        permissionDecision: 'deny',
+        matchedRule: autoVerdict.ruleId,
+        autoModeVerdict: autoVerdict,
+        error: autoVerdict.reason,
+      });
+    }
+
+    if (autoVerdict.decision === 'require_hitl' && !tokenCheck.ok) {
+      const ticket = sharedExecApprovalTickets.issue(ticketPayload);
+      return res.status(409).json({
+        ok: false,
+        status: 409,
+        requiresApproval: true,
+        permissionDecision: 'ask',
+        matchedRule: autoVerdict.ruleId,
+        mode: 'auto',
+        commandLine: effectiveCmdLine,
+        approvalToken: ticket.token,
+        approvalExpiresAt: ticket.expiresAt,
+        autoModeVerdict: autoVerdict,
+        error: suppliedToken && tokenCheck.reason ? `${tokenCheck.reason} ${autoVerdict.reason}` : autoVerdict.reason,
+      });
+    }
+
+    const out = await ctx.codingManager.execBgInSession({
+      workspaceId: auth.workspaceId,
+      sessionId,
+      command,
+      args,
+      cwd,
+      timeoutMs: safeBody?.timeoutMs,
+      approved: Boolean(tokenCheck.ok),
+      commandLine: effectiveCmdLine,
+      label: String(safeBody?.label || '').trim(),
+      wakeOnComplete: safeBody?.wakeOnComplete !== false,
+      wakeThreadId: String(safeBody?.threadId || safeBody?.wakeThreadId || '').trim(),
+      actorUserId: userId,
+    });
+    if (out && out.requiresApproval && !out.ok) {
+      const ticket = sharedExecApprovalTickets.issue(ticketPayload);
+      return res.status(409).json({
+        ...out,
+        approvalToken: ticket.token,
+        approvalExpiresAt: ticket.expiresAt,
+        autoModeVerdict: autoVerdict,
+      });
+    }
+    return res.status(out.ok ? (out.status || 202) : (out.status || 400)).json({
+      ...out,
+      autoModeVerdict: autoVerdict,
+    });
+  });
+
+  app.get('/api/coding/tasks', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getBackgroundTaskStatus({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.query.sessionId || '').trim(),
+      status: String(req.query.status || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/tasks/unified', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const { buildUnifiedTasksSnapshot } = await import('../../../web/lib/coding-session-core.mjs');
+    const bgRes = ctx.codingManager.getBackgroundTaskStatus({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.query.sessionId || '').trim(),
+    });
+    const rawBrowser = ctx.browserSessionRuntime?.listSessionsAsync
+      ? await ctx.browserSessionRuntime.listSessionsAsync()
+      : (ctx.browserSessionRuntime?.listSessions?.() || []);
+    const browserSessions = (Array.isArray(rawBrowser) ? rawBrowser : []).filter(
+      (s: any) => String(s?.workspaceId || 'default') === auth.workspaceId
+    );
+    const tpRes = ctx.codingManager.listTeleportBundles?.({ workspaceId: auth.workspaceId }) || { bundles: [] };
+    const sessions = ctx.codingManager.listSessions?.(auth.workspaceId) || [];
+    return res.status(200).json(
+      buildUnifiedTasksSnapshot({
+        workspaceId: auth.workspaceId,
+        backgroundTasks: Array.isArray(bgRes?.tasks) ? bgRes.tasks : [],
+        browserSessions,
+        teleportBundles: Array.isArray(tpRes?.bundles) ? tpRes.bundles : [],
+        codingSessions: Array.isArray(sessions) ? sessions : [],
+      })
+    );
+  });
+
+  app.get('/api/coding/tasks/:taskId', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getBackgroundTaskStatus({
+      workspaceId: auth.workspaceId,
+      taskId: String(req.params.taskId || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 404)).json(out);
+  });
+
+  app.get('/api/coding/tasks/:taskId/logs', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getBackgroundTaskLogs({
+      workspaceId: auth.workspaceId,
+      taskId: String(req.params.taskId || '').trim(),
+      offset: req.query.offset ? Number(req.query.offset) : 0,
+      tailLines: req.query.tailLines ? Number(req.query.tailLines) : 0,
+      maxChars: req.query.maxChars ? Number(req.query.maxChars) : 8000,
+      stream: String(req.query.stream || 'all').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/tasks/:taskId/stop', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId || req.query.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.stopBackgroundTask({
+      workspaceId: auth.workspaceId,
+      taskId: String(req.params.taskId || '').trim(),
+      reason: String(req.body?.reason || 'Stopped by user.').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
   app.get('/api/coding/sessions/:id/diff', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
@@ -530,6 +700,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       remoteName: req.body?.remoteName || 'origin',
       githubToken: ghToken,
       commitMessage: req.body?.commitMessage || '',
+      draft: Boolean(req.body?.draft),
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -1380,6 +1551,63 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
     const out = ctx.codingManager.getCodePackBrief({ workspaceId: auth.workspaceId });
     return res.status(200).json(out);
+  });
+
+  app.get('/api/coding/trajectories', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const sessionId = String(req.query.sessionId || '').trim();
+    const harnessVersion = String(req.query.harnessVersion || '').trim();
+    const source = String(req.query.source || '').trim();
+    const limit = Math.max(1, Math.min(250, Number(req.query.limit) || 50));
+    if (String(req.query.format || '').toLowerCase() === 'jsonl') {
+      const exp = ctx.codingManager.exportLegoRlTrajectoriesJsonl({
+        workspaceId: auth.workspaceId,
+        sessionId,
+        harnessVersion,
+        source,
+        limit,
+      });
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      return res.status(200).send(exp.jsonl || '');
+    }
+    const out = ctx.codingManager.listLegoRlTrajectories({
+      workspaceId: auth.workspaceId,
+      sessionId,
+      harnessVersion,
+      source,
+      limit,
+    });
+    const tuning = analyzeTrajectoryForRoutingTuning(out.trajectories || []);
+    return res.status(200).json({ ...out, tuning });
+  });
+
+  app.post('/api/coding/trajectories/tune', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const sessionId = String(req.body?.sessionId || '').trim();
+    const harnessVersion = String(req.body?.harnessVersion || '').trim();
+    const limit = Math.max(1, Math.min(250, Number(req.body?.limit) || 100));
+    const apply = req.body?.apply !== false;
+    const listed = ctx.codingManager.listLegoRlTrajectories({
+      workspaceId: auth.workspaceId,
+      sessionId,
+      harnessVersion,
+      limit,
+    });
+    const pilotRouter = apply ? ctx.getPilotRouterForWorkspace?.(auth.workspaceId) : null;
+    const cscrRouter = apply ? ctx.getCscrRouterForWorkspace?.(auth.workspaceId) : null;
+    const tuned = replayTrajectoryIntoRouters({
+      trajectories: listed.trajectories || [],
+      pilotRouter,
+      cscrRouter,
+    });
+    return res.status(200).json({
+      ok: true,
+      workspaceId: auth.workspaceId,
+      applied: Boolean(apply && (pilotRouter || cscrRouter)),
+      ...tuned,
+    });
   });
 
   app.delete('/api/coding/sessions/:id', async (req: Request, res: Response) => {

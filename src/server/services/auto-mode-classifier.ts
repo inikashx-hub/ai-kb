@@ -61,6 +61,8 @@ export const MUTATING_CODING_TOOLS: ReadonlySet<string> = new Set([
   'code_apply_patch',
   'code_rollback',
   'code_exec',
+  'code_exec_bg',
+  'code_task_stop',
   'code_git_pr',
   'code_lsp_rename',
   'code_spawn_subagent',
@@ -159,7 +161,7 @@ export function isMutatingToolForAutoMode(
     const act = String(safeArgs.action || 'list').trim().toLowerCase();
     return !READ_ONLY_TASK_BOARD_ACTIONS.has(act);
   }
-  if (clean === 'code_exec') {
+  if (clean === 'code_exec' || clean === 'code_exec_bg') {
     return safeArgs.dryRunStatus !== true;
   }
   if (MUTATING_CODING_TOOLS.has(clean)) {
@@ -239,7 +241,7 @@ function extractCommandString(toolName: string, args: Record<string, any>): stri
   const cmd = String(args.command || '').trim();
   const argList = Array.isArray(args.args) ? args.args.map(a => String(a ?? '')).join(' ') : '';
   const code = String(args.code || '').trim();
-  if (toolName === 'code_exec' || toolName === 'vm_exec' || toolName === 'bash') {
+  if (toolName === 'code_exec' || toolName === 'code_exec_bg' || toolName === 'vm_exec' || toolName === 'bash') {
     return [cmdLine, [cmd, argList].filter(Boolean).join(' '), code].filter(Boolean).join(' \n ');
   }
   return [cmdLine, [cmd, argList].filter(Boolean).join(' '), code].filter(Boolean).join(' ');
@@ -518,7 +520,7 @@ export function evaluateDeterministicAutoModePolicy(input: AutoModeEvalInput): A
   }
   // Check exfil domains across all MCP/code tool string args too
   for (const variant of expandedLeafVariants) {
-    if (OUTBOUND_EXFIL_RULES[0].regex.test(variant) && (cleanTool === 'code_exec' || cleanTool.startsWith('mcp__'))) {
+    if (OUTBOUND_EXFIL_RULES[0].regex.test(variant) && (cleanTool === 'code_exec' || cleanTool === 'code_exec_bg' || cleanTool.startsWith('mcp__'))) {
       return {
         decision: 'deny',
         category: 'outbound_exfiltration',
@@ -588,7 +590,7 @@ export function evaluateDeterministicAutoModePolicy(input: AutoModeEvalInput): A
 
   // 6. Untrusted-data-to-shell / tainted mutation flows
   if (isTainted) {
-    if (cleanTool === 'code_exec' || cleanTool === 'vm_exec' || cleanTool === 'bash') {
+    if (cleanTool === 'code_exec' || cleanTool === 'code_exec_bg' || cleanTool === 'vm_exec' || cleanTool === 'bash') {
       const highRiskCmd = expandedCmdVariants.some(v => TAINTED_SHELL_HIGH_RISK_RE.test(v));
       if (highRiskCmd) {
         return {
@@ -637,7 +639,7 @@ export function evaluateDeterministicAutoModePolicy(input: AutoModeEvalInput): A
     }
   }
 
-  if (input.capabilityFlow?.hasCapabilityVars && (cleanTool === 'code_exec' || cleanTool === 'code_git_pr' || cleanTool.startsWith('mcp__'))) {
+  if (input.capabilityFlow?.hasCapabilityVars && (cleanTool === 'code_exec' || cleanTool === 'code_exec_bg' || cleanTool === 'code_git_pr' || cleanTool.startsWith('mcp__'))) {
     return {
       decision: 'require_hitl',
       category: 'untrusted_data_to_shell',
@@ -660,7 +662,7 @@ export function evaluateDeterministicAutoModePolicy(input: AutoModeEvalInput): A
     touchesSensitiveConfig ||
     cleanTool.startsWith('mcp__') ||
     cleanTool === 'code_spawn_subagent' ||
-    (cleanTool === 'code_exec' && !isTrivialRoutineExec(cmdStr))
+    ((cleanTool === 'code_exec' || cleanTool === 'code_exec_bg') && !isTrivialRoutineExec(cmdStr))
   );
 
   if (strippedKeys.length > 0) {

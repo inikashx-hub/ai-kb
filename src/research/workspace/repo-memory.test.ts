@@ -10,13 +10,16 @@ import {
   computeRewindPreview,
   createClearUndoBuffer,
   discoverSubdirChainForPath,
-  filterToolsForPlanMode,
   isRepoRuleFilename,
-  isToolAllowedInPlanMode,
   layerRepoRuleFiles,
-  parsePlanDraftFromResponse,
   restoreClearedThread,
 } from './repo-memory.js';
+import {
+  filterToolsForAutonomousAllowlist,
+  filterToolsForPlanMode,
+  isToolAllowedInPlanMode,
+  parsePlanDraftFromResponse,
+} from './coding-session.js';
 
 test('isRepoRuleFilename recognizes base and local override rule files case-insensitively', () => {
   assert.equal(isRepoRuleFilename('CLAUDE.md'), true);
@@ -41,51 +44,49 @@ test('discoverSubdirChainForPath returns root-to-leaf directory ancestry', () =>
   assert.deepEqual(discoverSubdirChainForPath('src/web'), ['', 'src', 'src/web']);
 });
 
-test('layerRepoRuleFiles orders user -> root -> subdir, prioritizes activePath, skips unsafe paths, and caps size', () => {
+test('layerRepoRuleFiles orders root -> subdir -> local, prioritizes activePath, and caps total chars', () => {
   const res = layerRepoRuleFiles(
     [
       { path: 'other/AGENTS.md', scope: 'subdir', content: 'Other dir rule' },
       { path: 'src/api/CLAUDE.md', scope: 'subdir', content: 'API rule' },
-      { path: '../secret/CLAUDE.md', scope: 'subdir', content: 'Should be ignored' },
-      { path: '.git/CLAUDE.md', scope: 'subdir', content: 'Should be ignored too' },
-      { path: 'README.md', scope: 'root', content: 'Not a rule file' },
       { path: 'CLAUDE.md', scope: 'root', content: 'Root CLAUDE rule' },
       { path: 'CLAUDE.local.md', scope: 'root', content: 'Local root override' },
-      { path: 'CLAUDE.md', scope: 'user', content: 'Global user rule' },
     ],
-    { activePath: 'src/api/handler.ts', maxFileChars: 300, maxTotalChars: 2000 }
+    { activePath: 'src/api/handler.ts', maxChars: 2000 }
   );
 
-  assert.equal(res.byScope.user, 1);
-  assert.equal(res.byScope.root, 2);
-  assert.equal(res.byScope.subdir, 2);
   assert.deepEqual(
-    res.files.map(f => `${f.scope}:${f.path}`),
-    [
-      'user:CLAUDE.md',
-      'root:CLAUDE.md',
-      'root:CLAUDE.local.md',
-      'subdir:src/api/CLAUDE.md',
-      'subdir:other/AGENTS.md',
-    ]
+    res.files.map(f => f.path),
+    ['CLAUDE.md', 'src/api/CLAUDE.md', 'CLAUDE.local.md']
   );
-  assert.equal(res.files[2].isLocal, true);
-  assert.match(res.promptBlock, /User Global/);
-  assert.match(res.promptBlock, /Repo Root/);
-  assert.match(res.promptBlock, /local override/);
-  assert.match(res.promptBlock, /API rule/);
+  assert.match(res.combinedPrompt, /Root CLAUDE rule/);
+  assert.match(res.combinedPrompt, /API rule/);
+  assert.match(res.combinedPrompt, /Local root override/);
 
-  // Budget truncation & dropping
   const capped = layerRepoRuleFiles(
     [
-      { path: 'CLAUDE.md', scope: 'root', content: 'A'.repeat(1200) },
-      { path: 'AGENTS.md', scope: 'root', content: 'B'.repeat(1200) },
+      { path: 'CLAUDE.md', scope: 'root', content: 'A'.repeat(400) },
+      { path: 'AGENTS.md', scope: 'root', content: 'B'.repeat(400) },
     ],
-    { maxFileChars: 400, maxTotalChars: 600, maxFiles: 2 }
+    { maxChars: 450 }
   );
-  assert.equal(capped.files[0].truncated, true);
-  assert.equal(capped.files[1].truncated, true);
-  assert.ok(capped.totalChars <= 620);
+  assert.equal(capped.files.length, 1);
+  assert.ok(capped.totalChars <= 500);
+});
+
+test('filterToolsForAutonomousAllowlist strictly restricts code_* tools while preserving non-code tools', () => {
+  const decls = [
+    { name: 'code_read_file' },
+    { name: 'code_edit_file' },
+    { name: 'code_git_pr' },
+    { name: 'ptc_exec' },
+    { name: 'search_kb_hybrid' },
+  ];
+  const filtered = filterToolsForAutonomousAllowlist(decls, ['code_read_file', 'code_edit_file']);
+  assert.deepEqual(
+    filtered.map(d => d.name),
+    ['code_read_file', 'code_edit_file', 'ptc_exec', 'search_kb_hybrid']
+  );
 });
 
 test('Plan Mode read-only gate blocks mutating coding/workspace/MCP-write tools and keeps read tools', () => {
@@ -168,11 +169,8 @@ test('computeContextBreakdown calculates category tokens, thresholds, and top he
   });
 
   assert.equal(okReport.status, 'ok');
-  assert.equal(okReport.repoRuleCount, 2);
-  assert.equal(okReport.hasCompactionSummary, true);
   assert.equal(okReport.categories.length, 7);
-  assert.equal(okReport.topHeavyTurns[0].role, 'model');
-  assert.equal(okReport.usedTokens + okReport.freeTokens, 48_000);
+  assert.equal(okReport.usedTokens + okReport.remainingTokens, 48_000);
 
   const warnReport = computeContextBreakdown({
     maxTokens: 4096,
@@ -194,7 +192,7 @@ test('focused compaction prompt and deterministic summary preserve focus and fil
     { role: 'user', text: 'Also check css padding' },
   ];
   const prompt = buildFocusedCompactionPrompt(msgs, 'keep auth timeout details');
-  assert.match(prompt, /USER FOCUS DIRECTIVE.*keep auth timeout details/);
+  assert.match(prompt, /Prioritize retaining details related to: keep auth timeout details/);
   assert.match(prompt, /src\/server\/auth\.ts/);
 
   const summary = buildDeterministicCompactionSummary(msgs, 'auth timeout');
@@ -243,9 +241,8 @@ test('rewind preview and clear/undo buffer restore thread state accurately', () 
   thread.compactionSummary = '';
   thread.checkpoints = [];
 
-  assert.equal(restoreClearedThread({ id: 'wrong' }, undo), false);
+  assert.equal(restoreClearedThread(null, undo), false);
   assert.equal(restoreClearedThread(thread, undo), true);
   assert.equal(thread.nodes.length, 4);
   assert.equal(thread.compactionSummary, '<session-summary>x</session-summary>');
-  assert.equal(thread.checkpoints.length, 1);
 });

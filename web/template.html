@@ -3418,6 +3418,19 @@
             <button type="button" class="batch-btn" id="takeoverEnterBtn">Press Enter</button>
           </div>
         </div>
+        <form class="auth-subpanel" id="takeoverCredForm" autocomplete="off" style="margin-top:8px;">
+          <div class="meta" style="margin-bottom:6px;">
+            <strong>Secure Out-of-Band Credential Form</strong> (injected directly into the active browser origin — never echoed to chat)
+          </div>
+          <div class="takeover-input-row">
+            <input type="text" id="takeoverCredUsername" autocomplete="off" spellcheck="false" placeholder="Username or email" style="margin-bottom:0;" />
+            <input type="password" id="takeoverCredPassword" autocomplete="new-password" spellcheck="false" placeholder="Password" style="margin-bottom:0;" />
+            <input type="password" id="takeoverCredTotp" autocomplete="one-time-code" spellcheck="false" placeholder="2FA / OTP (optional)" style="margin-bottom:0;" />
+          </div>
+          <div class="btns" style="margin-top:8px;">
+            <button type="submit" class="primary-btn" id="takeoverCredSubmitBtn">Inject Credentials Securely</button>
+          </div>
+        </form>
         <div class="auth-subpanel" style="margin-top:8px;">
           <div class="tutor-panel-head" style="margin-bottom:6px;">
             <strong>Interactive Elements (AXTree &amp; Set-of-Mark)</strong>

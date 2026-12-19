@@ -19,3 +19,5 @@ export * from './deltabox-checkpoints.js';
 export * from './patch-verification.js';
 export * from './delta-residue.js';
 export * from './ultracode-scaling.js';
+export * from './coding-eval-suite.js';
+export * from './lego-rl-trajectory.js';

@@ -13,6 +13,10 @@ export const CODING_TOOL_NAMES = new Set([
     'code_edit_file',
     'code_apply_patch',
     'code_exec',
+    'code_exec_bg',
+    'code_task_status',
+    'code_task_logs',
+    'code_task_stop',
     'code_diagnostics',
     'code_verify_patch',
     'code_prune_residue',
@@ -36,6 +40,8 @@ export const CODING_READ_TOOL_NAMES = new Set([
     'code_diagnostics',
     'code_verify_patch',
     'code_diff',
+    'code_task_status',
+    'code_task_logs',
     'code_lsp_hover',
     'code_lsp_definition',
     'code_lsp_references',
@@ -732,6 +738,63 @@ export function getCodingToolDeclarations() {
             },
         },
         {
+            name: 'code_exec_bg',
+            description: 'Start a non-blocking background command inside an active isolated git worktree coding session (e.g. long builds, full test suites, or dev checks). Returns immediately with a taskId backed by server-jobs and WebSocket log streaming, and auto-wakes the coordinator on completion.',
+            parameters: {
+                type: 'OBJECT',
+                properties: {
+                    sessionId: { type: 'STRING', description: 'Active coding sessionId returned by code_session_start.' },
+                    command: { type: 'STRING', description: 'Allowlisted command binary to execute (e.g. git, node, npm, npx, tsc, pytest).' },
+                    args: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Command arguments.' },
+                    cwd: { type: 'STRING', description: 'Optional relative subdirectory inside the worktree.' },
+                    timeoutMs: { type: 'INTEGER', description: 'Optional timeout in milliseconds (1000-1800000, default 120000).' },
+                    label: { type: 'STRING', description: 'Short human-readable label for the background task.' },
+                    wakeOnComplete: { type: 'BOOLEAN', description: 'Whether to auto-wake the coordinator when the task finishes (default true).' },
+                },
+                required: ['sessionId', 'command'],
+            },
+        },
+        {
+            name: 'code_task_status',
+            description: 'Check the status of a specific background task (by taskId) or list background tasks for the workspace/session.',
+            parameters: {
+                type: 'OBJECT',
+                properties: {
+                    taskId: { type: 'STRING', description: 'Optional specific background taskId to inspect.' },
+                    sessionId: { type: 'STRING', description: 'Optional coding sessionId filter when listing tasks.' },
+                    status: { type: 'STRING', description: 'Optional status filter: "running", "done", "error", or "cancelled".' },
+                },
+                required: [],
+            },
+        },
+        {
+            name: 'code_task_logs',
+            description: 'Fetch scrubbed stdout/stderr log output from a background task, supporting incremental offset polling or tailing.',
+            parameters: {
+                type: 'OBJECT',
+                properties: {
+                    taskId: { type: 'STRING', description: 'Background taskId returned by code_exec_bg.' },
+                    offset: { type: 'INTEGER', description: 'Optional character offset for incremental log reads.' },
+                    tailLines: { type: 'INTEGER', description: 'Optional number of trailing lines to return.' },
+                    maxChars: { type: 'INTEGER', description: 'Optional max characters returned (default 8000).' },
+                    stream: { type: 'STRING', description: 'Optional stream filter: "all", "stdout", or "stderr" (default "all").' },
+                },
+                required: ['taskId'],
+            },
+        },
+        {
+            name: 'code_task_stop',
+            description: 'Stop/cancel a running background task belonging to the current workspace and terminate its child process.',
+            parameters: {
+                type: 'OBJECT',
+                properties: {
+                    taskId: { type: 'STRING', description: 'Running background taskId to cancel.' },
+                    reason: { type: 'STRING', description: 'Optional cancellation reason.' },
+                },
+                required: ['taskId'],
+            },
+        },
+        {
             name: 'code_diagnostics',
             description: 'Run TypeScript (`tsc --noEmit`), JS (`node --check`), Python (`py_compile`), and JSON diagnostics inside the coding worktree.',
             parameters: {
@@ -1036,7 +1099,7 @@ export function isToolAllowedInPlanMode(name = '', mcpAccessLevel) {
     if (mcpAccessLevel) {
         return String(mcpAccessLevel).toLowerCase() === 'read' || String(mcpAccessLevel).toLowerCase() === 'readonly';
     }
-    return !/(?:_write_|_edit_|_delete_|_exec$|_apply_patch$|_rollback$|_rename$|_git_pr$)/i.test(clean);
+    return !/(?:_write_|_edit_|_delete_|_send_|_create_|_update_|_post_|_patch_|_exec$|_apply_patch$|_rollback$|_rename$|_git_pr$)/i.test(clean);
 }
 export function filterToolsForPlanMode(declarations = [], mcpLookup) {
     const list = Array.isArray(declarations) ? declarations : [];
@@ -1052,6 +1115,27 @@ export function filterToolsForPlanMode(declarations = [], mcpLookup) {
         return isToolAllowedInPlanMode(name, entry?.accessLevel);
     });
 }
+export function filterToolsForAutonomousAllowlist(declarations = [], allowlist) {
+    const list = Array.isArray(declarations) ? declarations : [];
+    if (!allowlist)
+        return list;
+    const normalized = allowlist instanceof Set
+        ? new Set(Array.from(allowlist).map(n => String(n || '').trim()).filter(Boolean))
+        : new Set((Array.isArray(allowlist) ? allowlist : [])
+            .map(n => String(n || '').trim())
+            .filter(Boolean));
+    if (normalized.size === 0)
+        return list;
+    return list.filter(decl => {
+        const name = String(decl?.name || '').trim();
+        if (!name)
+            return false;
+        // Enforce the coding allowlist strictly on code_* tools while keeping non-code tools (e.g. ptc_exec, KB, MCP).
+        if (!isCodingTool(name))
+            return true;
+        return normalized.has(name);
+    });
+}
 export function parsePlanDraftFromResponse(text = '') {
     const raw = String(text || '');
     if (!raw.trim())
@@ -1059,7 +1143,7 @@ export function parsePlanDraftFromResponse(text = '') {
     const plans = [];
     let idx = 0;
     const cleanText = raw
-        .replace(/<plan(?:\s+title="([^"]*)")?>([\s\S]*?)<\/plan>/gi, (_full, title, body) => {
+        .replace(/<(?:kb-)?plan(?:\s+title="([^"]*)")?>([\s\S]*?)<\/(?:kb-)?plan>/gi, (_full, title, body) => {
         const id = `plan-${idx++}`;
         plans.push({
             id,

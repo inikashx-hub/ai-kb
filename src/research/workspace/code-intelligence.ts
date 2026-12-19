@@ -320,10 +320,18 @@ export function buildInlineReviewComment({
   layerSha?: string;
   author?: string;
 } = {}) {
-  const cleanPath = String(path || '').trim();
+  const cleanPath = String(path || '').trim().replace(/\\/g, '/');
   const cleanBody = String(body || '').trim();
   if (!cleanPath || !cleanBody) {
     return { ok: false, error: 'Review comment requires both path and body.' };
+  }
+  if (
+    cleanPath.includes('\0') ||
+    cleanPath.startsWith('/') ||
+    /^[A-Za-z]:/.test(cleanPath) ||
+    cleanPath.split('/').some(seg => seg === '..')
+  ) {
+    return { ok: false, error: 'Review comment path must be a relative workspace path without traversal.' };
   }
   const allowedSev = new Set(['blocker', 'warning', 'suggestion', 'nit', 'info']);
   const normSev = allowedSev.has(String(severity || '').toLowerCase())

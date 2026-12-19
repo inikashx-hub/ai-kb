@@ -8,6 +8,7 @@ const RULE_FILENAME_SET = new Set([
     'agents.md',
     'agents.local.md',
     'review.md',
+    'review.local.md',
     'cursorrules',
     '.cursorrules',
     '.windsurfrules',
@@ -18,7 +19,22 @@ export function isRepoRuleFilename(filename = '') {
     const clean = String(filename || '').trim().toLowerCase();
     if (!clean)
         return false;
-    return RULE_FILENAME_SET.has(clean);
+    const base = clean.includes('/') ? clean.slice(clean.lastIndexOf('/') + 1) : clean;
+    return RULE_FILENAME_SET.has(base);
+}
+export function discoverSubdirChainForPath(relPath = '') {
+    const raw = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
+    if (!raw || raw.split('/').some(seg => seg === '..'))
+        return [''];
+    const parts = raw.split('/').filter(Boolean);
+    const dirs = /\.[A-Za-z0-9]+$/.test(parts[parts.length - 1] || '') ? parts.slice(0, -1) : parts;
+    const chain = [''];
+    let cur = '';
+    for (const seg of dirs) {
+        cur = cur ? `${cur}/${seg}` : seg;
+        chain.push(cur);
+    }
+    return chain;
 }
 function inferScope(relPath = '', fallbackScope = 'root') {
     const clean = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
@@ -375,5 +391,16 @@ export function evaluateGoalExitCondition({ mode = 'diagnostics', errorCount = -
         return { done: true, green: false, reason: `Reached max iterations (${maxIterations})` };
     }
     return { done: false, green: false, reason: '' };
+}
+export function buildPlanModePromptDirective(opts = {}) {
+    const scopeNote = opts.codingSessionActive
+        ? 'An active worktree session is attached — inspect with read-only code_* tools only (no edits, patches, or shell commands).'
+        : 'Remain strictly read-only — do not modify files or execute mutating commands.';
+    return [
+        'Plan Mode is active.',
+        scopeNote,
+        'Investigate the codebase, verify assumptions, and present your complete implementation plan inside a `<kb-plan title="Concise Plan Title">...</kb-plan>` block covering target files, invariants, step-by-step edits, risks, and verification commands.',
+        'Do not apply edits until the user clicks **Approve & Exit Plan Mode**.',
+    ].join(' ');
 }
 //# sourceMappingURL=repo-memory.js.map

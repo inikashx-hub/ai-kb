@@ -80,6 +80,8 @@ import {
 import {
   CODING_WRITE_TOOL_NAMES,
   computeContextBreakdown,
+  createLegoRlTrajectoryBuilder,
+  filterToolsForAutonomousAllowlist,
   filterToolsForPlanMode,
   formatEditPlanPromptBlock,
   getCodingToolDeclarations,
@@ -391,7 +393,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           const sum = codingMgr.getSessionSummary?.(workspaceId, requestedCodingSid);
           if (sum?.ok && sum.session) {
             activeCodingSessionObj = sum.session;
-            codingSessionContext = `Active Coding Worktree Session: sessionId="${sum.session.sessionId}", branch="${sum.session.branch}", worktreeEpoch=${Number(sum.session.worktreeEpoch || 0)}, title="${sum.session.title}". Pass sessionId="${sum.session.sessionId}" to code_localize, code_plan, code_spawn_subagent, code_task_board, code_glob, code_grep, code_read_file, code_write_file, code_edit_file (supports optional symbol & minimal-edit guardrails), code_apply_patch, code_lsp_symbols, code_lsp_hover, code_lsp_definition, code_lsp_references, code_lsp_rename, code_diagnostics, code_verify_patch, code_prune_residue, code_ultracode_scale, code_exec, code_diff, code_rollback, or code_git_pr.`;
+            codingSessionContext = `Active Coding Worktree Session: sessionId="${sum.session.sessionId}", branch="${sum.session.branch}", worktreeEpoch=${Number(sum.session.worktreeEpoch || 0)}, title="${sum.session.title}". Pass sessionId="${sum.session.sessionId}" to code_localize, code_plan, code_spawn_subagent, code_task_board, code_glob, code_grep, code_read_file, code_write_file, code_edit_file (supports optional symbol & minimal-edit guardrails), code_apply_patch, code_lsp_symbols, code_lsp_hover, code_lsp_definition, code_lsp_references, code_lsp_rename, code_diagnostics, code_verify_patch, code_prune_residue, code_ultracode_scale, code_exec, code_exec_bg, code_task_status, code_task_logs, code_task_stop, code_diff, code_rollback, or code_git_pr.`;
           }
         } else {
           const existing = codingMgr.listSessions?.(workspaceId) || [];
@@ -549,7 +551,12 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       compactionSummary: String(body.compactionSummary || extra?.compactionSummary || ''),
       sources: initialSources,
       toolDeclarations: toolsEnabled && isCodePack
-        ? (planMode ? filterToolsForPlanMode(getCodingToolDeclarations()) : getCodingToolDeclarations())
+        ? (planMode
+            ? filterToolsForPlanMode(getCodingToolDeclarations())
+            : filterToolsForAutonomousAllowlist(
+                getCodingToolDeclarations(),
+                autonomousProfile?.defaultToolAllowlist || null
+              ))
         : [],
     });
 
@@ -612,6 +619,10 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         byScope: repoRulesMeta.byScope || { user: 0, root: 0, subdir: 0 },
       },
       planMode,
+      autonomousToolAllowlist:
+        autonomousProfile && !planMode && Array.isArray(autonomousProfile.defaultToolAllowlist)
+          ? [...autonomousProfile.defaultToolAllowlist]
+          : null,
       contextIndex: budgeted.contextIndex || null,
       enablePlanCache: body.enablePlanCache !== false && extra?.enablePlanCache !== false,
       clarificationResolved: Boolean(body.clarificationResolved || extra?.clarificationResolved),
@@ -3590,6 +3601,81 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             outputPreview: String(runOut.stdout || runOut.stderr || '').slice(0, 1000),
           };
         }
+      } else if (fc.name === 'code_exec_bg') {
+        const bgOut = await codingManager.execBgInSession({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || toolCtx.codingSessionId || '',
+          command: codeArgs.command || '',
+          args: Array.isArray(codeArgs.args) ? codeArgs.args : [],
+          cwd: codeArgs.cwd || '',
+          timeoutMs: codeArgs.timeoutMs,
+          label: codeArgs.label || '',
+          wakeOnComplete: toolCtx.isBgWakeTurn ? false : codeArgs.wakeOnComplete !== false,
+          wakeThreadId: String(toolCtx.threadId || ''),
+          actorUserId: String(toolCtx.actorUserId || ''),
+        });
+        exec = {
+          toolResult: bgOut,
+          addedSources: [],
+          summary: bgOut.ok
+            ? `Started bg task ${bgOut.taskId}: ${bgOut.label || codeArgs.command}`.slice(0, 120)
+            : String(bgOut.error || 'Background command failed to start').slice(0, 120),
+          layerLabel: 'Coding · Background Exec',
+          durationMs: Date.now() - t0,
+          outputPreview: bgOut.ok ? `taskId=${bgOut.taskId} status=running (streaming via WebSocket)` : String(bgOut.error || ''),
+        };
+      } else if (fc.name === 'code_task_status') {
+        const stOut = codingManager.getBackgroundTaskStatus({
+          workspaceId: wsId,
+          taskId: String(codeArgs.taskId || '').trim(),
+          sessionId: String(codeArgs.sessionId || '').trim(),
+          status: String(codeArgs.status || '').trim(),
+        });
+        exec = {
+          toolResult: stOut,
+          addedSources: [],
+          summary: stOut.ok
+            ? stOut.task
+              ? `Task ${stOut.task.taskId}: ${stOut.task.status}${stOut.task.exitCode !== null ? ` (exit ${stOut.task.exitCode})` : ''}`
+              : `Tasks: ${stOut.runningCount || 0} running / ${stOut.totalCount || 0} total`
+            : String(stOut.error || 'Task status lookup failed').slice(0, 120),
+          layerLabel: 'Coding · Task Status',
+          durationMs: Date.now() - t0,
+        };
+      } else if (fc.name === 'code_task_logs') {
+        const logOut = codingManager.getBackgroundTaskLogs({
+          workspaceId: wsId,
+          taskId: String(codeArgs.taskId || '').trim(),
+          offset: codeArgs.offset,
+          tailLines: codeArgs.tailLines,
+          maxChars: codeArgs.maxChars,
+          stream: codeArgs.stream || 'all',
+        });
+        exec = {
+          toolResult: logOut,
+          addedSources: [],
+          summary: logOut.ok
+            ? `Logs ${logOut.taskId} (${logOut.status}): ${String(logOut.logs || '').length} char(s)`
+            : String(logOut.error || 'Task log lookup failed').slice(0, 120),
+          layerLabel: 'Coding · Task Logs',
+          durationMs: Date.now() - t0,
+          outputPreview: String(logOut.logs || '').slice(0, 1000),
+        };
+      } else if (fc.name === 'code_task_stop') {
+        const stopOut = codingManager.stopBackgroundTask({
+          workspaceId: wsId,
+          taskId: String(codeArgs.taskId || '').trim(),
+          reason: String(codeArgs.reason || 'Stopped by agent.').trim(),
+        });
+        exec = {
+          toolResult: stopOut,
+          addedSources: [],
+          summary: stopOut.ok
+            ? `Stopped task ${stopOut.taskId} (${stopOut.status})`
+            : String(stopOut.error || 'Task stop failed').slice(0, 120),
+          layerLabel: 'Coding · Task Stop',
+          durationMs: Date.now() - t0,
+        };
       } else if (fc.name === 'code_diagnostics') {
         const diagRes = await codingManager.runDiagnostics({
           workspaceId: wsId,
@@ -4341,7 +4427,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       : [];
     const toolDecls = planModeActive
       ? filterToolsForPlanMode(rawToolDecls, mcpBundle.toolLookup)
-      : rawToolDecls;
+      : isCodePackForRun && Array.isArray(src.autonomousToolAllowlist) && src.autonomousToolAllowlist.length > 0
+        ? filterToolsForAutonomousAllowlist(rawToolDecls, src.autonomousToolAllowlist)
+        : rawToolDecls;
 
     let hydratedIfcState = normalizeRunIfcState(src.ifcState || hydratedInitial?.ifcState || null);
     if (isResume && decision?.approved) {
@@ -4539,6 +4627,100 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         activeAbortCtrl = null;
         registerController(null);
       }
+    };
+
+    const inferLegoTier = (mName: string) => {
+      const low = String(mName || '').toLowerCase();
+      if (low.includes('hydrogen') || low.includes('pro') || low.includes('opus')) return 'frontier';
+      if (low.includes('lite') || low.includes('mini') || low.includes('haiku')) return 'flash_lite';
+      return 'flash';
+    };
+    const legoTrajectory = createLegoRlTrajectoryBuilder({
+      runId: resolvedRunId,
+      sessionId: toolCtx.codingSessionId || '',
+      workspaceId: wsId,
+      domainPackId: activePack?.id || 'general',
+      harnessVersion: 'code-pack-2026.12',
+      source: 'live_loop',
+      promptText: userIntentText,
+      primaryModel,
+    });
+    let latestLegoRouting: {
+      model: string;
+      tier: string;
+      stepRole: string;
+      decisionReason: string;
+      hardnessScore?: number | null;
+    } = {
+      model: primaryModel,
+      tier: inferLegoTier(primaryModel),
+      stepRole: 'general_reasoning',
+      decisionReason: 'primary',
+      hardnessScore: null,
+    };
+    const deriveLegoTestOutcome = (tName: string, tArgs: any, tRes: any) => {
+      if (!tRes || typeof tRes !== 'object') return null;
+      if (tName === 'code_verify_patch') {
+        const diagPassed =
+          tRes?.deterministic?.diagnostics?.passed ?? tRes?.deterministic?.diagnostics?.ok ?? null;
+        const secPassed = tRes?.deterministic?.security?.passed ?? null;
+        const testsPassed = tRes?.deterministic?.tests?.passed ?? tRes?.deterministic?.tests?.ok;
+        const passed =
+          typeof tRes?.passed === 'boolean'
+            ? tRes.passed
+            : Boolean(tRes?.ok && diagPassed !== false && secPassed !== false && testsPassed !== false);
+        return {
+          status: passed ? 'passed' : 'failed',
+          command: 'code_verify_patch',
+          exitCode: passed ? 0 : 1,
+          diagnosticsPassed: typeof diagPassed === 'boolean' ? diagPassed : null,
+          securityPassed: typeof secPassed === 'boolean' ? secPassed : null,
+          draFlaggedHunks: typeof tRes?.dra?.flaggedCount === 'number' ? tRes.dra.flaggedCount : null,
+        };
+      }
+      if (tName === 'code_ship_check') {
+        const diagPassed = tRes?.checks?.diagnostics?.passed ?? null;
+        const secPassed = tRes?.checks?.security?.passed ?? null;
+        const passed = Boolean(tRes?.ok && tRes?.shipReady !== false);
+        return {
+          status: passed ? 'passed' : 'failed',
+          command: 'code_ship_check',
+          exitCode: passed ? 0 : 1,
+          diagnosticsPassed: typeof diagPassed === 'boolean' ? diagPassed : null,
+          securityPassed: typeof secPassed === 'boolean' ? secPassed : null,
+        };
+      }
+      if (tName === 'code_diagnostics') {
+        const passed = Boolean(tRes?.ok && Number(tRes?.errorCount || 0) === 0);
+        return {
+          status: passed ? 'passed' : 'failed',
+          command: 'code_diagnostics',
+          exitCode: passed ? 0 : 1,
+          diagnosticsPassed: passed,
+        };
+      }
+      if (tName === 'code_exec') {
+        const cmdJoined = [tArgs?.command, ...(Array.isArray(tArgs?.args) ? tArgs.args : [])]
+          .filter(Boolean)
+          .join(' ');
+        if (/\b(?:test|vitest|jest|pytest|tsc|lint|eslint|cargo\s+test|go\s+test|node\s+--test)\b/i.test(cmdJoined)) {
+          const passed = Boolean(tRes?.ok && (tRes?.exitCode === undefined || tRes?.exitCode === 0));
+          return {
+            status: passed ? 'passed' : 'failed',
+            command: cmdJoined.slice(0, 160),
+            exitCode: typeof tRes?.exitCode === 'number' ? tRes.exitCode : passed ? 0 : 1,
+          };
+        }
+      }
+      if (tName === 'code_ultracode_solve') {
+        const passed = Boolean(tRes?.ok);
+        return {
+          status: passed ? 'passed' : 'failed',
+          command: 'code_ultracode_solve',
+          exitCode: passed ? 0 : 1,
+        };
+      }
+      return null;
     };
 
     const codingMgrForSubagents = isCodePackForRun ? deps.getCodingManager?.() : null;
@@ -5646,7 +5828,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const scsManifest = wsMcpRegistry?.getSharedContextSummary?.()?.manifest || '';
     const loopSystemInstruction = scsManifest ? `${systemInstruction}\n\n${scsManifest}` : systemInstruction;
 
-    const loopRes = await runManagedToolLoop({
+    const baseLoopParams: any = {
       keys,
       primaryModel,
       fallbackModels: roleFallbackModels,
@@ -6825,25 +7007,46 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 durationMs: 0,
                 addedCiteKeys: [],
               });
+              const blockedResPayload = approvalGate.racBlocked
+                ? {
+                    error: approvalGate.dlp.blockReason,
+                    racBlocked: true,
+                    racViolationKind: approvalGate.racViolationKind || '',
+                    racRuleId: approvalGate.racRuleId || '',
+                  }
+                : approvalGate.autoModeBlocked
+                  ? {
+                      error: approvalGate.dlp.blockReason,
+                      autoModeBlocked: true,
+                      autoModeVerdict: approvalGate.autoModeVerdict || null,
+                    }
+                  : { error: approvalGate.dlp.blockReason, dlpBlocked: true };
+              legoTrajectory.recordToolStep({
+                round: curRound,
+                stepSeq: callStepSeq,
+                toolName: fc.name,
+                callId,
+                accessLevel: mcpBundle.toolLookup.get(fc.name)?.accessLevel || (CODING_WRITE_TOOL_NAMES.has(fc.name) ? 'write' : 'read'),
+                args: fc.args,
+                toolResult: blockedResPayload,
+                classifierVerdict: approvalGate.autoModeVerdict
+                  ? { ...approvalGate.autoModeVerdict, strippedBypassFlags: approvalGate.strippedBypassFlags || [] }
+                  : {
+                      decision: 'deny',
+                      category: approvalGate.racBlocked ? 'rac_lineage' : 'dlp',
+                      ruleId: approvalGate.racRuleId || 'dlp_guard',
+                      risk: 'high',
+                      source: 'tool_approval',
+                      strippedBypassFlags: approvalGate.strippedBypassFlags || [],
+                    },
+                routing: { ...latestLegoRouting, latencyMs: 0, ok: false },
+              });
               responseParts.push({
                 functionResponse: {
                   ...(fc.id ? { id: fc.id } : {}),
                   name: fc.name,
                   response: {
-                    result: approvalGate.racBlocked
-                      ? {
-                          error: approvalGate.dlp.blockReason,
-                          racBlocked: true,
-                          racViolationKind: approvalGate.racViolationKind || '',
-                          racRuleId: approvalGate.racRuleId || '',
-                        }
-                      : approvalGate.autoModeBlocked
-                        ? {
-                            error: approvalGate.dlp.blockReason,
-                            autoModeBlocked: true,
-                            autoModeVerdict: approvalGate.autoModeVerdict || null,
-                          }
-                        : { error: approvalGate.dlp.blockReason, dlpBlocked: true },
+                    result: blockedResPayload,
                   },
                 },
               });
@@ -6851,6 +7054,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             }
 
             if (approvalGate.inlineClientDispatch && typeof toolCtx.dispatchClientTool === 'function') {
+              const inlineT0 = Date.now();
               callbacks.onToolEvent?.({
                 id: callId,
                 name: fc.name,
@@ -6872,6 +7076,28 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   forceMcpDecision: {
                     approved: wsRes.approved !== false,
                     sandboxResult: wsRes.sandboxResult || { ok: false, error: wsRes.error || 'WASM error' },
+                  },
+                });
+                const inlineResObj = execOut?.responsePart?.functionResponse?.response?.result;
+                legoTrajectory.recordToolStep({
+                  round: curRound,
+                  stepSeq: callStepSeq,
+                  toolName: fc.name,
+                  callId,
+                  accessLevel: mcpBundle.toolLookup.get(fc.name)?.accessLevel || (CODING_WRITE_TOOL_NAMES.has(fc.name) ? 'write' : 'read'),
+                  args: fc.args,
+                  worktreeEpoch: typeof inlineResObj?.worktreeEpoch === 'number' ? inlineResObj.worktreeEpoch : null,
+                  toolResult: inlineResObj,
+                  classifierVerdict: approvalGate.autoModeVerdict
+                    ? { ...approvalGate.autoModeVerdict, strippedBypassFlags: approvalGate.strippedBypassFlags || [] }
+                    : approvalGate.strippedBypassFlags?.length
+                      ? { decision: 'allow', source: 'auto_mode', strippedBypassFlags: approvalGate.strippedBypassFlags }
+                      : null,
+                  testOutcome: deriveLegoTestOutcome(fc.name, fc.args, inlineResObj),
+                  routing: {
+                    ...latestLegoRouting,
+                    latencyMs: Math.max(0, Date.now() - inlineT0),
+                    ok: inlineResObj?.ok !== false,
                   },
                 });
                 if (execOut?.responsePart) responseParts.push(execOut.responsePart);
@@ -6943,6 +7169,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
               return pausedResult;
             }
 
+            const callT0 = Date.now();
             const execOut: any = await runExpressSingleToolCall({
               fc,
               mcpLookup: mcpBundle.toolLookup,
@@ -6963,6 +7190,28 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 Boolean(execOut?.reverseCheckpointNeeded)
               );
             }
+            const stepResObj = execOut?.responsePart?.functionResponse?.response?.result;
+            legoTrajectory.recordToolStep({
+              round: curRound,
+              stepSeq: callStepSeq,
+              toolName: fc.name,
+              callId,
+              accessLevel: mcpBundle.toolLookup.get(fc.name)?.accessLevel || (CODING_WRITE_TOOL_NAMES.has(fc.name) ? 'write' : 'read'),
+              args: fc.args,
+              worktreeEpoch: typeof stepResObj?.worktreeEpoch === 'number' ? stepResObj.worktreeEpoch : null,
+              toolResult: stepResObj,
+              classifierVerdict: approvalGate.autoModeVerdict
+                ? { ...approvalGate.autoModeVerdict, strippedBypassFlags: approvalGate.strippedBypassFlags || [] }
+                : approvalGate.strippedBypassFlags?.length
+                  ? { decision: 'allow', source: 'auto_mode', strippedBypassFlags: approvalGate.strippedBypassFlags }
+                  : null,
+              testOutcome: deriveLegoTestOutcome(fc.name, fc.args, stepResObj),
+              routing: {
+                ...latestLegoRouting,
+                latencyMs: Math.max(0, Date.now() - callT0),
+                ok: stepResObj?.ok !== false,
+              },
+            });
             if (execOut?.responsePart) {
               responseParts.push(execOut.responsePart);
               if (String(fc.name || '').startsWith('mcp__')) {
@@ -7039,9 +7288,27 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       },
       onMeta: (m: any) => {
         lastMeta = m;
+        const mModel = String(m?.model || latestLegoRouting.model || primaryModel);
+        latestLegoRouting = {
+          model: mModel,
+          tier: inferLegoTier(mModel),
+          stepRole: String(m?.stepRole || latestLegoRouting.stepRole || 'general_reasoning'),
+          decisionReason: String(m?.routingDecisionReason || m?.decisionReason || latestLegoRouting.decisionReason || 'default'),
+          hardnessScore: typeof m?.hardnessScore === 'number' ? m.hardnessScore : latestLegoRouting.hardnessScore,
+        };
         callbacks.onMeta?.(m);
       },
       onModelRouted: (info: any) => {
+        if (info?.toModel) {
+          const routedModel = String(info.toModel);
+          latestLegoRouting = {
+            model: routedModel,
+            tier: inferLegoTier(routedModel),
+            stepRole: String(info?.stepRole || latestLegoRouting.stepRole || 'general_reasoning'),
+            decisionReason: String(info?.decision?.decisionReason || info?.cscrDecision?.decisionReason || 'router_r1_cscr'),
+            hardnessScore: typeof info?.decision?.hardnessScore === 'number' ? info.decision.hardnessScore : latestLegoRouting.hardnessScore,
+          };
+        }
         if (isValidAgentRunId(toolCtx.runId) && (info?.decision?.switchedFromPrimary || info?.fromModel !== info?.toModel)) {
           const roleTag = info?.stepRole ? ` [${info.stepRole}]` : '';
           serverRunStore.appendStep(toolCtx.runId, {
@@ -7103,6 +7370,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           toolCtx.dtocState = latestDtocState;
         }
         if (info.contextIndex) latestContextIndex = info.contextIndex;
+        legoTrajectory.recordCompaction(info);
         callbacks.onContextCompacted?.(info);
         if (isValidAgentRunId(toolCtx.runId)) {
           const recapTag =
@@ -7209,16 +7477,16 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         });
         callbacks.onChunk?.(loopMsg);
       },
-    });
-
-    if (resolvedRunId && !loopRes.pausedForApproval && !loopRes.pausedForTakeover && !pausedResult?.paused) {
-      serverEgressProxy?.closeRunEgressScope?.(resolvedRunId);
-    }
+    };
+    const loopRes = await runManagedToolLoop(baseLoopParams);
 
     let stopHookOutcome: any = null;
-    if (
-      !loopRes.pausedForApproval &&
-      !loopRes.pausedForTakeover &&
+    let activeLoopRes: any = loopRes;
+    const MAX_STOP_HOOK_RETRIES = 2;
+    let stopHookRetries = 0;
+    while (
+      !activeLoopRes.pausedForApproval &&
+      !activeLoopRes.pausedForTakeover &&
       !pausedResult?.paused &&
       toolCtx.codingSessionId &&
       typeof codingMgrForSubagents?.runLifecycleHooks === 'function'
@@ -7229,38 +7497,125 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           sessionId: String(toolCtx.codingSessionId || ''),
           event: 'Stop',
           toolName: 'agent_turn_stop',
-          args: { completed: Boolean(loopRes.completed) },
+          args: { completed: Boolean(activeLoopRes.completed), attempt: stopHookRetries + 1 },
           context: { stage: 'stop' },
         });
-        if (stopHookOutcome?.blocked && stopHookOutcome.blockingFeedback) {
-          callbacks.onChunk?.(`\n\n> **Stop hook blocked completion:** ${stopHookOutcome.blockingFeedback}\n`);
+      } catch {
+        break;
+      }
+      if (!stopHookOutcome?.blocked || !stopHookOutcome.blockingFeedback) break;
+      if (isAborted() || stopHookRetries >= MAX_STOP_HOOK_RETRIES) {
+        callbacks.onChunk?.(`\n\n> **Stop hook blocked completion:** ${stopHookOutcome.blockingFeedback}\n`);
+        break;
+      }
+      stopHookRetries += 1;
+      callbacks.onChunk?.(`\n\n> **Stop hook blocked completion (retry ${stopHookRetries}/${MAX_STOP_HOOK_RETRIES}):** ${stopHookOutcome.blockingFeedback}\n\n`);
+      const retryStartRound = Math.max(0, Number(activeLoopRes.round ?? startRound) + 1);
+      const retryMaxRounds = clampMaxRunSteps(Math.max(maxRounds, retryStartRound + 4));
+      activeLoopRes = await runManagedToolLoop({
+        ...baseLoopParams,
+        contents: [
+          ...initialContents,
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `[Stop hook blocked completion (exit 2), retry ${stopHookRetries}/${MAX_STOP_HOOK_RETRIES}]: ${stopHookOutcome.blockingFeedback}\nAddress this blocking feedback completely before finishing.`,
+              },
+            ],
+          },
+        ],
+        compactionSummary: activeLoopRes.compactionSummary || latestCompactionSummary,
+        focusState: activeLoopRes.focusState || latestFocusState,
+        dtocState: activeLoopRes.dtocState || latestDtocState,
+        contextIndex: activeLoopRes.contextIndex || latestContextIndex,
+        selfHealingState: activeLoopRes.selfHealingState || latestSelfHealingState,
+        round: retryStartRound,
+        maxRounds: retryMaxRounds,
+        pendingCall: null,
+        remainingCalls: [],
+        completedResponseParts: [],
+        forceDecision: null,
+        enablePlanCache: false,
+      });
+    }
+
+    if (resolvedRunId && !activeLoopRes.pausedForApproval && !activeLoopRes.pausedForTakeover && !pausedResult?.paused) {
+      serverEgressProxy?.closeRunEgressScope?.(resolvedRunId);
+    }
+
+    const resolvedMeta = activeLoopRes.meta || lastMeta;
+    let legoTrajectorySummary: any = null;
+    if (
+      (isCodePackForRun || toolCtx.codingSessionId) &&
+      !activeLoopRes.pausedForApproval &&
+      !activeLoopRes.pausedForTakeover &&
+      !pausedResult?.paused
+    ) {
+      try {
+        const trajCodingMgr = codingMgrForSubagents || deps.getCodingManager?.();
+        if (toolCtx.codingSessionId && typeof trajCodingMgr?.getDiff === 'function') {
+          const diffOut = await trajCodingMgr.getDiff({
+            workspaceId: wsId,
+            sessionId: String(toolCtx.codingSessionId),
+          });
+          if (diffOut?.ok) {
+            legoTrajectory.setFinalDiff({
+              patch: diffOut.patch || '',
+              totalFiles: Array.isArray(diffOut.files) ? diffOut.files.length : 0,
+              additions: Number(diffOut.stats?.additions || 0),
+              deletions: Number(diffOut.stats?.deletions || 0),
+            });
+          }
         }
+        const finalizedTraj = legoTrajectory.finalize({
+          completed: Boolean(activeLoopRes.completed),
+          primaryModel: resolvedMeta?.model || primaryModel,
+        });
+        if (typeof trajCodingMgr?.recordLegoRlTrajectory === 'function') {
+          trajCodingMgr.recordLegoRlTrajectory(finalizedTraj, {
+            workspaceId: wsId,
+            sessionId: String(toolCtx.codingSessionId || ''),
+          });
+        }
+        legoTrajectorySummary = {
+          trajectoryId: finalizedTraj.trajectoryId,
+          reward: finalizedTraj.reward,
+          resolved: finalizedTraj.resolved,
+          stepCount: finalizedTraj.steps.length,
+          promptHash: finalizedTraj.promptHash,
+        };
       } catch {}
     }
 
-    const resolvedMeta = loopRes.meta || lastMeta;
     return {
-      completed: loopRes.completed,
-      pausedForApproval: Boolean(loopRes.pausedForApproval || pausedResult?.pausedForApproval),
-      pausedForTakeover: Boolean(loopRes.pausedForTakeover || pausedResult?.pausedForTakeover),
-      approval: loopRes.approval || pausedResult?.approval || null,
-      lastErr: loopRes.lastErr,
-      compactionSummary: latestCompactionSummary,
-      focusState: latestFocusState,
-      dtocState: loopRes.dtocState || latestDtocState,
-      dtocStats: (loopRes.dtocState || latestDtocState)?.stats || null,
-      contextIndex: loopRes.contextIndex || latestContextIndex,
-      contextPilotStats: loopRes.contextPilotStats || latestContextIndex?.stats || null,
-      checkpointElisionStats: loopRes.checkpointElisionStats || null,
-      apcStats: loopRes.apcStats || null,
-      apcResult: loopRes.apcResult || null,
+      completed: activeLoopRes.completed,
+      pausedForApproval: Boolean(activeLoopRes.pausedForApproval || pausedResult?.pausedForApproval),
+      pausedForTakeover: Boolean(activeLoopRes.pausedForTakeover || pausedResult?.pausedForTakeover),
+      approval: activeLoopRes.approval || pausedResult?.approval || null,
+      lastErr: activeLoopRes.lastErr,
+      compactionSummary: activeLoopRes.compactionSummary || latestCompactionSummary,
+      focusState: activeLoopRes.focusState || latestFocusState,
+      dtocState: activeLoopRes.dtocState || latestDtocState,
+      dtocStats: (activeLoopRes.dtocState || latestDtocState)?.stats || null,
+      contextIndex: activeLoopRes.contextIndex || latestContextIndex,
+      contextPilotStats: activeLoopRes.contextPilotStats || latestContextIndex?.stats || null,
+      checkpointElisionStats: activeLoopRes.checkpointElisionStats || null,
+      apcStats: activeLoopRes.apcStats || null,
+      apcResult: activeLoopRes.apcResult || null,
       racState: toolCtx.racState || null,
       racStats: toolCtx.racState?.stats || null,
-      selfHealingState: loopRes.selfHealingState || latestSelfHealingState || null,
-      selfHealingStats: loopRes.selfHealingStats || latestSelfHealingState?.stats || null,
+      selfHealingState: activeLoopRes.selfHealingState || latestSelfHealingState || null,
+      selfHealingStats: activeLoopRes.selfHealingStats || latestSelfHealingState?.stats || null,
       scsStats: wsMcpRegistry?.getSharedContextSummary?.()?.stats || null,
       meta: {
         ...resolvedMeta,
+        ...(legoTrajectorySummary
+          ? {
+              legoTrajectoryId: legoTrajectorySummary.trajectoryId,
+              legoTrajectorySummary,
+            }
+          : {}),
         ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
         ...(stopHookOutcome?.results?.length
           ? {

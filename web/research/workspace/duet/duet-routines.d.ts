@@ -14,6 +14,53 @@ export declare const ROUTINE_TEMPLATES: {
     allowedConnectors: string[];
     goalPrompt: string;
 }[];
+export declare const MAX_ROUTINE_INTERVAL_MINUTES = 43200;
+export declare const MAX_CODE_LOOP_DAYS = 30;
+export declare const CODE_PACK_ROUTINE_TEMPLATES: ({
+    id: string;
+    title: string;
+    description: string;
+    scheduleKind: string;
+    scheduleValue: string;
+    targetRole: string;
+    notifyMode: string;
+    topicScope: string;
+    allowedConnectors: string[];
+    eventSource: {
+        provider: string;
+        eventTypes: string[];
+        draftPr: boolean;
+        autoCreateWorktree: boolean;
+        requireVerification: boolean;
+        maxLoopDays: number;
+        maxIterations: number;
+        minRecurrences?: undefined;
+        cooldownMinutes?: undefined;
+    };
+    goalPrompt: string;
+} | {
+    id: string;
+    title: string;
+    description: string;
+    scheduleKind: string;
+    scheduleValue: string;
+    targetRole: string;
+    notifyMode: string;
+    topicScope: string;
+    allowedConnectors: string[];
+    eventSource: {
+        provider: string;
+        eventTypes: string[];
+        minRecurrences: number;
+        cooldownMinutes: number;
+        draftPr: boolean;
+        autoCreateWorktree: boolean;
+        requireVerification: boolean;
+        maxLoopDays: number;
+        maxIterations: number;
+    };
+    goalPrompt: string;
+})[];
 export declare function parseClockTimeString(raw?: string): {
     hour: number;
     minute: number;
@@ -68,12 +115,7 @@ export declare function parseNaturalLanguageSchedule(inputText?: string): {
     scheduleValue: string;
     summary: string;
 };
-export declare function normalizeRoutineEventSource(raw?: any): {
-    provider: string;
-    query: string;
-    slot: string;
-    sourceId: string;
-};
+export declare function normalizeRoutineEventSource(raw?: any): any;
 export declare function getPackRoutineRoles(pack?: any): Array<{
     id: string;
     label: string;
@@ -399,4 +441,53 @@ export declare function selectPrewarmedEvidenceForQuery({ queryText, topicScope,
     briefAgeMs: number;
     summaryText: string;
 };
+export interface CodeRoutineWebhookEvent {
+    provider: 'github' | 'ci' | 'regression' | 'webhook';
+    eventType: string;
+    action: string;
+    conclusion: string;
+    isFailure: boolean;
+    repo: string;
+    branch: string;
+    baseBranch: string;
+    commitSha: string;
+    prNumber: number | null;
+    workflowName: string;
+    errorSignature: string;
+    failureSummary: string;
+    failureLog: string;
+    htmlUrl: string;
+    recurrenceCount: number;
+    occurredAt: string;
+}
+export declare function isCodePackRoutine(routine: any): boolean;
+export declare function parseCodeRoutineWebhookEvent({ headers, body, rawEventType, nowMs, }?: {
+    headers?: Record<string, any>;
+    body?: any;
+    rawEventType?: string;
+    nowMs?: number;
+}): CodeRoutineWebhookEvent;
+export declare function matchesCodeRoutineTrigger(routine: any, event: Partial<CodeRoutineWebhookEvent>): boolean;
+export declare function shouldTriggerRegressionRecurrence(history: Array<{
+    signature: string;
+    tsMs: number;
+    triggered?: boolean;
+}>, signature: string, { minRecurrences, windowMs, cooldownMs, nowMs, }?: {
+    minRecurrences?: number;
+    windowMs?: number;
+    cooldownMs?: number;
+    nowMs?: number;
+}): {
+    shouldTrigger: boolean;
+    count: number;
+    reason: string;
+    lastTriggeredMs: number;
+};
+export declare function buildCodeRoutineWorktreePrompt(routine: any, event?: Partial<CodeRoutineWebhookEvent> | null, { sessionId, branch, baseRef, worktreeEpoch, draftPr, }?: {
+    sessionId?: string;
+    branch?: string;
+    baseRef?: string;
+    worktreeEpoch?: number;
+    draftPr?: boolean;
+}): string;
 //# sourceMappingURL=duet-routines.d.ts.map

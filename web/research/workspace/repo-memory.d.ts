@@ -45,6 +45,7 @@ export interface TurnCheckpointRecord {
     modifiedFiles: string[];
 }
 export declare function isRepoRuleFilename(filename?: string): boolean;
+export declare function discoverSubdirChainForPath(relPath?: string): string[];
 export declare function layerRepoRuleFiles(entries?: RepoRuleEntry[], { activePath, maxChars }?: {
     activePath?: string;
     maxChars?: number;
@@ -150,4 +151,7 @@ export declare function evaluateGoalExitCondition({ mode, errorCount, exitCode, 
     green: boolean;
     reason: string;
 };
+export declare function buildPlanModePromptDirective(opts?: {
+    codingSessionActive?: boolean;
+}): string;
 //# sourceMappingURL=repo-memory.d.ts.map

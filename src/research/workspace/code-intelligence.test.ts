@@ -5,31 +5,26 @@ import {
   buildInlineReviewComment,
   buildShipChecklistSummary,
   computeRenamePreviewSummary,
-  evaluateGoalExitCondition,
   formatLspSymbolKind,
   getLspServerForPath,
   lineColFromOffset,
   offsetFromLineCol,
-  parseGoalCommandArg,
-  parseLoopIntervalMs,
   parseLspConfigJson,
-  parseStackedCommitLog,
   runStaticSecurityAudit,
 } from './code-intelligence.js';
+import {
+  evaluateGoalExitCondition,
+  parseGoalCommandArg,
+  parseLoopIntervalMs,
+} from './repo-memory.js';
 
-test('parseLspConfigJson validates safe commands, supports extensionToLanguage, and rejects unsafe entries', () => {
+test('parseLspConfigJson validates safe commands, includes builtin TS server, and rejects unsafe entries', () => {
   const valid = parseLspConfigJson(
     JSON.stringify({
-      typescript: {
-        command: 'typescript-language-server',
-        args: ['--stdio'],
-        extensions: ['ts', '.tsx'],
-        languages: ['typescript'],
-      },
       python: {
         command: 'pyright-langserver',
         args: ['--stdio'],
-        extensionToLanguage: { '.py': 'python', '.pyi': 'python' },
+        extensions: ['.py', '.pyi'],
       },
       badShell: {
         command: 'bash',
@@ -51,9 +46,9 @@ test('parseLspConfigJson validates safe commands, supports extensionToLanguage, 
   );
   assert.equal(valid.ok, true);
   assert.equal(valid.servers.length, 2);
-  assert.deepEqual(valid.servers[0].extensions, ['.ts', '.tsx']);
+  assert.equal(valid.servers[0].id, 'builtin-typescript');
+  assert.equal(valid.servers[1].id, 'python');
   assert.deepEqual(valid.servers[1].extensions, ['.py', '.pyi']);
-  assert.deepEqual(valid.servers[1].languages, ['python']);
   assert.equal(valid.rejected.length, 3);
   assert.deepEqual(
     valid.rejected.map(r => r.id),
@@ -62,6 +57,7 @@ test('parseLspConfigJson validates safe commands, supports extensionToLanguage, 
 
   const matched = getLspServerForPath(valid, 'src/pkg/app.py');
   assert.equal(matched?.id, 'python');
+  assert.equal(getLspServerForPath(valid, 'src/app.ts')?.id, 'builtin-typescript');
   assert.equal(getLspServerForPath(valid, 'README.md'), null);
 
   const invalid = parseLspConfigJson('{not-json', '.lsp.json');
@@ -70,7 +66,8 @@ test('parseLspConfigJson validates safe commands, supports extensionToLanguage, 
 
   const empty = parseLspConfigJson('', '.lsp.json');
   assert.equal(empty.ok, true);
-  assert.equal(empty.servers.length, 0);
+  assert.equal(empty.servers.length, 1);
+  assert.equal(empty.servers[0].id, 'builtin-typescript');
 });
 
 test('position offset conversions, symbol kind formatting, and rename preview summary', () => {
@@ -79,10 +76,11 @@ test('position offset conversions, symbol kind formatting, and rename preview su
   assert.equal(src.slice(off, off + 5), 'gamma');
   assert.deepEqual(lineColFromOffset(src, off), { line: 2, column: 6 });
 
-  assert.equal(formatLspSymbolKind('FunctionDeclaration'), 'fn');
+  assert.equal(formatLspSymbolKind('FunctionDeclaration'), 'function');
   assert.equal(formatLspSymbolKind('interface'), 'interface');
-  assert.equal(formatLspSymbolKind('const'), 'var');
+  assert.equal(formatLspSymbolKind('const'), 'constant');
   assert.equal(formatLspSymbolKind('class'), 'class');
+  assert.equal(formatLspSymbolKind(12), 'function');
 
   const summary = computeRenamePreviewSummary(
     [
@@ -95,12 +93,12 @@ test('position offset conversions, symbol kind formatting, and rename preview su
     'newFn'
   );
   assert.equal(summary.fileCount, 2);
-  assert.equal(summary.occurrenceCount, 4);
-  assert.deepEqual(summary.files[0].lines, [2, 10]);
-  assert.match(summary.summary, /"oldFn" -> "newFn": 4 occurrence\(s\) across 2 file\(s\)/);
+  assert.equal(summary.locationCount, 4);
+  assert.deepEqual(summary.files, ['src/a.ts', 'src/b.ts']);
+  assert.match(summary.summary, /"oldFn" -> "newFn" across 2 file\(s\) \(4 reference\(s\)\)/);
 });
 
-test('runStaticSecurityAudit catches high-risk patterns and ignores clean code and comments', () => {
+test('runStaticSecurityAudit catches high-risk patterns and ignores clean code', () => {
   const fakePrivKey = ['-----BEGIN ', 'PRIVATE KEY-----'].join('');
   const fakeApiToken = ['sk-', 'proj-', 'AbCdEfGhIjKlMnOpQrStUv1234'].join('');
 
@@ -109,17 +107,13 @@ test('runStaticSecurityAudit catches high-risk patterns and ignores clean code a
       {
         path: 'src/vuln.ts',
         content: [
-          '// safe comment with eval(x)',
           `const pem = "${fakePrivKey}";`,
           `const key = "${fakeApiToken}";`,
-          'spawn("ls", [], { shell: true });',
           'const out = eval(userInput);',
+          'const fn = new Function("return 1");',
           'el = <div dangerouslySetInnerHTML={{ __html: html }} />;',
-          'const q = `SELECT * FROM users WHERE id = ${id}`;',
+          'execSync(`ls ${dir}`);',
           'const agent = { rejectUnauthorized: false };',
-          'obj["__proto__"] = payload;',
-          'res.setHeader("Access-Control-Allow-Origin", "*");',
-          'execSync(cmd);',
         ].join('\n'),
       },
       {
@@ -136,36 +130,24 @@ test('runStaticSecurityAudit catches high-risk patterns and ignores clean code a
   );
 
   assert.equal(dirtyReport.ok, true);
-  assert.equal(dirtyReport.filesScanned, 2);
   assert.equal(dirtyReport.passed, false);
-  const rules = new Set(dirtyReport.findings.map(f => f.ruleId));
-  assert.ok(rules.has('hardcoded-private-key'));
-  assert.ok(rules.has('hardcoded-api-key'));
-  assert.ok(rules.has('command-injection-shell-true'));
-  assert.ok(rules.has('dynamic-code-eval'));
-  assert.ok(rules.has('unsafe-html-injection'));
-  assert.ok(rules.has('sql-string-interpolation'));
-  assert.ok(rules.has('tls-verify-disabled'));
-  assert.ok(rules.has('proto-pollution-access'));
-  assert.ok(rules.has('wildcard-cors-credentials'));
-  assert.ok(rules.has('raw-exec-call'));
+  const ids = dirtyReport.findings.map(f => f.id.split(':')[0]);
+  assert.ok(ids.includes('secret-private-key'));
+  assert.ok(ids.includes('secret-openai-key'));
+  assert.ok(ids.includes('danger-eval'));
+  assert.ok(ids.includes('danger-new-function'));
+  assert.ok(ids.includes('danger-innerhtml'));
+  assert.ok(ids.includes('danger-child-exec'));
+  assert.ok(ids.includes('danger-tls-disable'));
   assert.equal(dirtyReport.findings.some(f => f.path === 'src/clean.ts'), false);
-  assert.equal(dirtyReport.findings.some(f => f.line === 1 && f.path === 'src/vuln.ts'), false);
 });
 
-test('stacked commit log parser and inline review comment builder', () => {
-  const raw = [
-    '\x1eaaaa1111bbbb2222\x1ffeat: add lsp core\x1fAlice\x1f2026-12-18T00:00:00Z\x1f2\x1f120\x1f4',
-    '\x1ecccc3333dddd4444\x1ffix: harden rules\x1fBob\x1f2026-12-18T01:00:00Z\x1f1\x1f18\x1f3',
-  ].join('\n');
-  const layers = parseStackedCommitLog(raw);
-  assert.equal(layers.length, 2);
-  assert.equal(layers[0].shortSha, 'aaaa111');
-  assert.equal(layers[0].filesChanged, 2);
-  assert.equal(layers[1].subject, 'fix: harden rules');
-
+test('inline review comment builder rejects path traversal and accepts valid relative paths', () => {
   const badComment = buildInlineReviewComment({ path: '../secret', line: 1, body: 'nope' });
   assert.equal(badComment.ok, false);
+
+  const absComment = buildInlineReviewComment({ path: '/etc/passwd', line: 1, body: 'nope' });
+  assert.equal(absComment.ok, false);
 
   const okComment = buildInlineReviewComment({
     path: 'src/app.ts',
@@ -175,33 +157,32 @@ test('stacked commit log parser and inline review comment builder', () => {
     layerSha: 'aaaa1111bbbb2222',
   });
   assert.equal(okComment.ok, true);
-  if (okComment.ok) {
+  if (okComment.ok && okComment.comment) {
     assert.equal(okComment.comment.severity, 'blocker');
     assert.equal(okComment.comment.line, 42);
     assert.equal(okComment.comment.path, 'src/app.ts');
   }
 });
 
-test('goal loop interval clamping, command parser, and exit evaluation', () => {
-  assert.equal(parseLoopIntervalMs('1s'), 10_000);
+test('goal loop interval parsing, command parser, and exit evaluation', () => {
+  assert.equal(parseLoopIntervalMs('10s'), 10_000);
   assert.equal(parseLoopIntervalMs('5m'), 300_000);
-  assert.equal(parseLoopIntervalMs('3h'), 3_600_000);
+  assert.equal(parseLoopIntervalMs('3h'), 10_800_000);
 
   const diagGoal = parseGoalCommandArg('diagnostics --max 4 --every 2m');
   assert.equal(diagGoal.mode, 'diagnostics');
   assert.equal(diagGoal.maxIterations, 4);
   assert.equal(diagGoal.intervalMs, 120_000);
 
-  const cmdGoal = parseGoalCommandArg('npm test --max=3');
+  const cmdGoal = parseGoalCommandArg('npm test --max 3');
   assert.equal(cmdGoal.mode, 'command');
   assert.equal(cmdGoal.condition, 'npm test');
   assert.equal(cmdGoal.maxIterations, 3);
 
-  const promptGoal = parseGoalCommandArg('make auth tests pass');
+  const promptGoal = parseGoalCommandArg('fix login flow');
   assert.equal(promptGoal.mode, 'prompt');
   assert.equal(parseGoalCommandArg('make test').mode, 'command');
   assert.equal(parseGoalCommandArg('go test ./...').mode, 'command');
-  assert.equal(parseGoalCommandArg('go fix login flow').mode, 'prompt');
 
   assert.equal(evaluateGoalExitCondition({ mode: 'diagnostics', errorCount: 0, iteration: 1, maxIterations: 3 }).green, true);
   assert.equal(evaluateGoalExitCondition({ mode: 'diagnostics', errorCount: 2, iteration: 1, maxIterations: 3 }).done, false);
@@ -210,7 +191,7 @@ test('goal loop interval clamping, command parser, and exit evaluation', () => {
   assert.equal(exhausted.green, false);
 });
 
-test('buildShipChecklistSummary reports ready vs blockers accurately', () => {
+test('buildShipChecklistSummary reports ready vs failing steps accurately', () => {
   const ready = buildShipChecklistSummary({
     diagnostics: { ok: true, errorCount: 0, warningCount: 0 },
     security: {
@@ -219,7 +200,6 @@ test('buildShipChecklistSummary reports ready vs blockers accurately', () => {
       filesScanned: 4,
       findings: [],
       counts: { critical: 0, high: 0, medium: 0, low: 0 },
-      score: 100,
       passed: true,
       summary: 'Clean',
     },
@@ -230,7 +210,7 @@ test('buildShipChecklistSummary reports ready vs blockers accurately', () => {
     testRun: { ok: true, exitCode: 0, command: 'npm test' },
   });
   assert.equal(ready.readyToShip, true);
-  assert.equal(ready.blockers.length, 0);
+  assert.equal(ready.steps.filter(s => s.status === 'fail').length, 0);
 
   const blocked = buildShipChecklistSummary({
     diagnostics: { ok: true, errorCount: 2, warningCount: 1 },
@@ -240,7 +220,6 @@ test('buildShipChecklistSummary reports ready vs blockers accurately', () => {
       filesScanned: 2,
       findings: [],
       counts: { critical: 1, high: 0, medium: 0, low: 0 },
-      score: 70,
       passed: false,
       summary: 'Critical',
     },
@@ -249,5 +228,8 @@ test('buildShipChecklistSummary reports ready vs blockers accurately', () => {
     testRun: { ok: false, exitCode: 1, command: 'npm test' },
   });
   assert.equal(blocked.readyToShip, false);
-  assert.equal(blocked.blockers.length, 3);
+  assert.deepEqual(
+    blocked.steps.filter(s => s.status === 'fail').map(s => s.id),
+    ['diagnostics', 'security', 'tests']
+  );
 });

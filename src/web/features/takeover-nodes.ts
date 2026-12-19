@@ -346,6 +346,63 @@ export function initBrowserTakeoverModalListeners(): void {
     setTakeoverStatus(resp?.ok ? "Masked input dispatched cleanly." : "Action failed.", resp?.ok ? "ok" : "err");
     await refreshBrowserTakeoverState();
   });
+  domEl("takeoverCredForm")?.addEventListener("submit", async (e: Event) => {
+    e.preventDefault();
+    if (!activeTakeoverSessionId) {
+      setTakeoverStatus("No active browser session to receive credentials.", "err");
+      return;
+    }
+    const userInp = domEl("takeoverCredUsername") as HTMLInputElement | null;
+    const passInp = domEl("takeoverCredPassword") as HTMLInputElement | null;
+    const totpInp = domEl("takeoverCredTotp") as HTMLInputElement | null;
+    const urlText = String(domEl("takeoverUrlLine")?.textContent || "").trim();
+    let origin = "";
+    try {
+      const parsed = new URL(urlText);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") origin = parsed.origin;
+    } catch {}
+    if (!origin) {
+      setTakeoverStatus("Cannot submit credentials without a valid target origin.", "err");
+      return;
+    }
+    const username = String(userInp?.value || "");
+    const password = String(passInp?.value || "");
+    const totp = String(totpInp?.value || "");
+    if (!username && !password && !totp) {
+      setTakeoverStatus("Enter a username, password, or one-time code.", "err");
+      return;
+    }
+    try {
+      const endpoints = getUnifiedEdgeEndpoints();
+      const resp = await edgeRelayAwareFetch(
+        endpoints.browserTakeoverUrl(`${encodeURIComponent(activeTakeoverSessionId)}/credentials`),
+        {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            url: urlText,
+            allowedOrigins: [origin],
+            username,
+            password,
+            totp,
+            resumeJob: true,
+          }),
+        }
+      ).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (resp?.ok && data?.injected) {
+        const fields = Array.isArray(data.fieldsInjected) ? data.fieldsInjected.join(", ") : "credentials";
+        setTakeoverStatus(`Injected out-of-band (${fields}); nothing echoed to chat.`, "ok");
+        await refreshBrowserTakeoverState();
+      } else {
+        setTakeoverStatus(String(data?.error || "Credential injection failed."), "err");
+      }
+    } finally {
+      if (userInp) userInp.value = "";
+      if (passInp) passInp.value = "";
+      if (totpInp) totpInp.value = "";
+    }
+  });
   domEl("takeoverMaskToggleBtn")?.addEventListener("click", () => {
     const inp = domEl("takeoverTypeInput") as HTMLInputElement | null;
     const btn = domEl("takeoverMaskToggleBtn");

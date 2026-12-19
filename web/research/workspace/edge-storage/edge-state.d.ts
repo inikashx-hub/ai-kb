@@ -590,11 +590,14 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         targetRole: any;
         allowedConnectors: string[];
         notifyMode: any;
-        eventSource: {
-            provider: string;
-            query: string;
-            slot: string;
-            sourceId: string;
+        eventSource: any;
+        codeLoopConfig: {
+            enabled: boolean;
+            maxLoopDays: number;
+            autoOpenDraftPr: boolean;
+            requireVerification: boolean;
+            baseBranch: string;
+            maxIterations: number;
         };
         hasWebhookSecret: boolean;
         lastRunAt: any;
@@ -615,11 +618,14 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         targetRole: any;
         allowedConnectors: string[];
         notifyMode: any;
-        eventSource: {
-            provider: string;
-            query: string;
-            slot: string;
-            sourceId: string;
+        eventSource: any;
+        codeLoopConfig: {
+            enabled: boolean;
+            maxLoopDays: number;
+            autoOpenDraftPr: boolean;
+            requireVerification: boolean;
+            baseBranch: string;
+            maxIterations: number;
         };
         hasWebhookSecret: boolean;
         lastRunAt: any;

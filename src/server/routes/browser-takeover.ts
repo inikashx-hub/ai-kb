@@ -4,7 +4,9 @@ import {
   clearShadowApiRoutes,
   getBrowserPoolStatus,
   getShadowRouteGraphStatus,
+  isOriginAllowedForCredential,
   listShadowApiRoutes,
+  runVisualUiRegressionCheck,
   runWebBrowseExtract,
   runWebInteractiveStep,
   runWebVisualPreview,
@@ -16,6 +18,15 @@ import { DEFAULT_PERSONAL_WORKSPACE_ID, sanitizeTenantId } from '../../../web/li
 import type { ServerRuntimeContext } from '../types.js';
 
 export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeContext): void {
+  const visualBaselines = new Map<string, { screenshotHash: string; interactiveCount: number; title: string; loginWallDetected: boolean; savedAt: string }>();
+  const setVisualBaseline = (wsId: string, url: string, snap: { screenshotHash: string; interactiveCount: number; title: string; loginWallDetected: boolean }) => {
+    const key = `${wsId}::${String(url || '').trim().toLowerCase()}`;
+    visualBaselines.set(key, { ...snap, savedAt: new Date().toISOString() });
+    if (visualBaselines.size > 200) {
+      const oldest = visualBaselines.keys().next().value;
+      if (oldest) visualBaselines.delete(oldest);
+    }
+  };
   app.post('/api/browser/warm', async (req: Request, res: Response) => {
     const authCheck = ctx.authorizeExpressSandboxRequest(req);
     if (!authCheck.ok) return res.status(403).json({ error: authCheck.error });
@@ -178,6 +189,60 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
     }
   });
 
+  app.post('/api/browser/visual-check', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const body = req.body || {};
+    if (body.workspaceId && sanitizeTenantId(body.workspaceId) !== tenant.workspaceId) {
+      return res.status(403).json({ error: 'Workspace mismatch in visual regression check.' });
+    }
+    const url = String(body.url || '').trim();
+    if (!url) return res.status(400).json({ ok: false, error: 'url is required for visual regression check.' });
+    const dlp = inspectOutboundPayloadDlp('web_browse_extract', body);
+    if (dlp.blocked) {
+      return res.status(403).json({ error: dlp.blockReason, dlpBlocked: true });
+    }
+    const baselineKey = `${tenant.workspaceId}::${url.toLowerCase()}`;
+    const baseline = body.baseline && typeof body.baseline === 'object'
+      ? body.baseline
+      : (visualBaselines.get(baselineKey) || null);
+    try {
+      const out = await runVisualUiRegressionCheck(
+        {
+          url,
+          selector: String(body.selector || ''),
+          sessionId: String(body.sessionId || ''),
+          baseline,
+          consoleErrors: Array.isArray(body.consoleErrors) ? body.consoleErrors : [],
+          maxChars: Number(body.maxChars) || 4000,
+          timeoutMs: Number(body.timeoutMs) || 15000,
+          allowHttpFallback: Boolean(body.allowHttpFallback),
+        },
+        { sessionRuntime: ctx.browserSessionRuntime }
+      );
+      if (out.screenshotDataUrl) ctx.cacheBrowserPreview(out.url, out.screenshotDataUrl);
+      if (out.ok && !out.loginWall?.detected && (body.saveBaseline === true || !baseline)) {
+        setVisualBaseline(tenant.workspaceId, out.url || url, {
+          screenshotHash: out.screenshotHash,
+          interactiveCount: out.interactiveCount,
+          title: out.title,
+          loginWallDetected: false,
+        });
+      }
+      if (out.credentialPrompt) {
+        ctx.getWsGateway?.()?.broadcastEdgeEvent?.({
+          type: 'browser_credential_prompt',
+          workspaceId: tenant.workspaceId,
+          prompt: out.credentialPrompt,
+          ts: new Date().toISOString(),
+        });
+      }
+      return res.status(out.chromiumUnavailable ? 503 : 200).json(out);
+    } catch (err: any) {
+      return res.status(err?.status || 500).json({ ok: false, error: String(err?.message || 'Visual regression check failed') });
+    }
+  });
+
   app.get('/api/browser/takeover', async (req: Request, res: Response) => {
     const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'viewer' });
     if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
@@ -257,6 +322,105 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
       return res.json(out);
     } catch (err: any) {
       return res.status(400).json({ ok: false, error: String(err?.message || 'Browser takeover action failed') });
+    }
+  });
+
+  // Out-of-band credential prompt submission: strictly origin-guarded, Privacy Mode enforced,
+  // never logs, persists, returns, or echoes secret values to chat transcripts.
+  app.post('/api/browser/takeover/:sessionId/credentials', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site credential submission rejected.' });
+    const existing = ctx.browserSessionRuntime.getSessionPublicStateAsync
+      ? await ctx.browserSessionRuntime.getSessionPublicStateAsync(req.params.sessionId)
+      : ctx.browserSessionRuntime.getSessionPublicState(req.params.sessionId);
+    if (!existing) return res.status(404).json({ ok: false, error: 'Browser takeover session not found.' });
+    if (sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+      return res.status(403).json({ ok: false, error: 'Browser takeover session belongs to another workspace.' });
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const targetUrl = String(body.url || existing.url || '').trim();
+    const allowedOrigins = Array.isArray(body.allowedOrigins)
+      ? body.allowedOrigins.map((o: any) => String(o || '').trim()).filter((o: string) => o && o !== '*')
+      : [];
+    if (!allowedOrigins.length || !targetUrl || !isOriginAllowedForCredential(targetUrl, allowedOrigins)) {
+      return res.status(403).json({
+        ok: false,
+        injected: false,
+        echoedToChat: false,
+        error: 'Origin guard blocked credential submission: explicit matching allowedOrigins are required.',
+      });
+    }
+    const username = typeof body.username === 'string' ? body.username : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const totp = typeof body.totp === 'string' ? body.totp : '';
+    const fieldTypes: string[] = [];
+    if (username) fieldTypes.push('username');
+    if (password) fieldTypes.push('password');
+    if (totp) fieldTypes.push('totp');
+    if (!fieldTypes.length) {
+      return res.status(400).json({
+        ok: false,
+        injected: false,
+        echoedToChat: false,
+        error: 'Provide at least one credential field (username, password, or totp).',
+      });
+    }
+    try {
+      const inj = await ctx.browserSessionRuntime.injectCredentialsIntoSession(req.params.sessionId, {
+        url: targetUrl,
+        allowedOrigins,
+        username,
+        password,
+        totp,
+        fieldTypes,
+        selectors: body.selectors && typeof body.selectors === 'object' ? body.selectors : {},
+        submitAfterFill: Boolean(body.submitAfterFill),
+      });
+      const fieldsInjected = Array.isArray(inj?.fieldsInjected) ? inj.fieldsInjected : [];
+      const injected = Boolean(inj?.ok && fieldsInjected.length > 0);
+      if (existing.runId) {
+        await ctx.serverRunStore.appendStep(existing.runId, {
+          round: 0,
+          kind: 'credential_prompt',
+          toolName: 'out_of_band_credentials',
+          status: injected ? 'done' : 'failed',
+          summary: injected
+            ? `Out-of-band credentials injected (fields: ${fieldsInjected.join(', ')}; zero secret values logged or echoed to chat).`
+            : 'Out-of-band credential injection did not fill any fields (zero secret values logged).',
+        }).catch(() => {});
+      }
+      let resumedJob: any = null;
+      if (injected && body.resumeJob === true && existing.jobId) {
+        const existingJob = await ctx.serverJobStore.getJob(existing.jobId);
+        if (existingJob?.status === 'paused_browser_takeover') {
+          const { keys: wsKeys } = await ctx.resolveEffectiveGeminiKeysForWorkspace(tenant.workspaceId);
+          resumedJob = await ctx.orchestrator.launchResumedBackgroundJob(existing.jobId, {
+            appendUserPrompt: `Out-of-band credential prompt completed for session ${existing.sessionId}. Continue the task without asking for credentials in chat.`,
+            workspaceTokens: extractTransientWorkspaceTokens(req),
+            keys: wsKeys,
+          });
+        }
+      }
+      return res.status(injected ? 200 : 422).json({
+        ok: injected,
+        injected,
+        fieldsInjected,
+        origin: String(inj?.origin || targetUrl),
+        sessionId: existing.sessionId,
+        privacyMode: true,
+        echoedToChat: false,
+        resumedJob: resumedJob?.job || null,
+        ...(inj?.error ? { error: String(inj.error) } : {}),
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        injected: false,
+        echoedToChat: false,
+        error: String(err?.message || 'Credential injection failed'),
+      });
     }
   });
 

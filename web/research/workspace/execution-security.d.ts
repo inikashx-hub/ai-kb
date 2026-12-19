@@ -141,8 +141,14 @@ export interface TeleportSessionBundle {
     digest: string;
     serverSignature?: string;
 }
-export declare function buildTeleportSessionBundle(input?: Partial<TeleportSessionBundle>): TeleportSessionBundle;
-export declare function validateTeleportSessionBundle(raw: unknown): {
+export declare function computePortableBundleDigest(bundle?: Partial<TeleportSessionBundle>): string;
+export declare function buildTeleportSessionBundle(input?: Partial<TeleportSessionBundle> & {
+    nowMs?: number;
+    ttlMs?: number;
+}): TeleportSessionBundle;
+export declare function validateTeleportSessionBundle(raw: unknown, opts?: {
+    nowMs?: number;
+}): {
     ok: boolean;
     bundle?: TeleportSessionBundle;
     error?: string;
@@ -179,5 +185,81 @@ export declare function buildIdeIntegrationConfig(ide?: string, origin?: string)
         'aikb.coding.permissionMode': string;
     };
     installHint: string;
+};
+export interface CredentialPromptDescriptor {
+    promptId: string;
+    sessionId: string;
+    origin: string;
+    url: string;
+    allowedOrigins: string[];
+    fields: string[];
+    reason: string;
+    requiresOutOfBandForm: true;
+    echoedToChat: false;
+    createdAt: string;
+}
+export declare function buildCredentialPromptDescriptor({ sessionId, url, reason, fields, allowedOrigins, nowMs, }?: {
+    sessionId?: string;
+    url?: string;
+    reason?: string;
+    fields?: string[];
+    allowedOrigins?: string[];
+    nowMs?: number;
+}): CredentialPromptDescriptor;
+export declare function buildUnifiedTasksSnapshot({ workspaceId, backgroundTasks, browserSessions, teleportBundles, codingSessions, nowMs, }?: {
+    workspaceId?: string;
+    backgroundTasks?: any[];
+    browserSessions?: any[];
+    teleportBundles?: any[];
+    codingSessions?: any[];
+    nowMs?: number;
+}): {
+    ok: boolean;
+    workspaceId: string;
+    counts: {
+        runningTasks: number;
+        totalTasks: number;
+        pendingCredentialPrompts: number;
+        teleportBundles: number;
+        activeSessions: number;
+    };
+    tasks: {
+        taskId: string;
+        sessionId: string;
+        kind: string;
+        label: string;
+        status: string;
+        exitCode: any;
+        durationMs: number;
+        startedAt: string;
+        finishedAt: string;
+        canStop: boolean;
+    }[];
+    credentialPrompts: CredentialPromptDescriptor[];
+    teleportBundles: {
+        bundleId: string;
+        handoffCode: string;
+        sessionId: string;
+        title: string;
+        branch: string;
+        sourceSurface: string;
+        targetSurface: string;
+        permissionMode: string;
+        createdAt: string;
+        expiresAt: string;
+        expired: boolean;
+        digestPrefix: string;
+        cliResumeCommand: string;
+        resumeSurfaces: string[];
+    }[];
+    sessions: {
+        sessionId: string;
+        title: string;
+        branch: string;
+        worktreeEpoch: number;
+        isGitWorktree: boolean;
+        updatedAt: string;
+    }[];
+    generatedAt: string;
 };
 //# sourceMappingURL=execution-security.d.ts.map

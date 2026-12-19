@@ -1445,6 +1445,11 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
                 rawEventSource = JSON.parse(r.event_source_json || '{}');
             }
             catch { }
+            const normEventSource = normalizeRoutineEventSource(rawEventSource);
+            const normConnectors = normalizeAllowedConnectors(allowedConnectors);
+            const codeLoopEnabled = ['github', 'ci', 'regression'].includes(normEventSource.provider)
+                || normConnectors.includes('coding')
+                || normConnectors.includes('coding:*');
             return {
                 id: r.id,
                 title: r.title,
@@ -1455,9 +1460,17 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
                 goalPrompt: r.goal_prompt,
                 topicScope: r.topic_scope,
                 targetRole: r.target_role,
-                allowedConnectors: normalizeAllowedConnectors(allowedConnectors),
+                allowedConnectors: normConnectors,
                 notifyMode: r.notify_mode,
-                eventSource: normalizeRoutineEventSource(rawEventSource),
+                eventSource: normEventSource,
+                codeLoopConfig: {
+                    enabled: codeLoopEnabled,
+                    maxLoopDays: Math.max(1, Math.min(30, Math.trunc(Number(normEventSource.maxLoopDays) || 30))),
+                    autoOpenDraftPr: normEventSource.draftPr !== false,
+                    requireVerification: normEventSource.requireVerification !== false,
+                    baseBranch: String(normEventSource.baseBranch || ''),
+                    maxIterations: Math.max(1, Math.min(30, Math.trunc(Number(normEventSource.maxIterations) || 8))),
+                },
                 hasWebhookSecret: Boolean(r.webhook_secret),
                 lastRunAt: r.last_run_at,
                 nextRunMs: Number(r.next_run_ms || 0),

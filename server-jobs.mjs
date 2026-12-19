@@ -13,6 +13,8 @@ const MAX_JOB_SOURCES = 28;
 export const MAX_JOB_TOOLS = 96;
 export const MAX_JOB_TRACE_STEPS = 128;
 const CHUNK_PERSIST_INTERVAL_MS = 450;
+const ALLOWED_JOB_KINDS = new Set(["chat", "synthesize", "code_exec_bg", "async_mcp"]);
+const normalizeJobKind = kind => (ALLOWED_JOB_KINDS.has(String(kind || "")) ? String(kind) : "chat");
 
 export function isValidBackgroundJobId(jobId) {
   return VALID_JOB_ID_RE.test(String(jobId || "").trim());
@@ -603,7 +605,7 @@ export function createBackgroundJobStore({
         jobId,
         workspaceId: String(r.workspace_id || "default"),
         actorUserId: String(r.actor_user_id || ""),
-        kind: r.kind === "synthesize" ? "synthesize" : "chat",
+        kind: normalizeJobKind(r.kind),
         status,
         text: String(r.text || ""),
         modelUsed: String(r.model_used || ""),
@@ -762,7 +764,7 @@ export function createBackgroundJobStore({
       jobId: finalId,
       workspaceId: String(workspaceId || "default").slice(0, 48),
       actorUserId: String(actorUserId || "").slice(0, 80),
-      kind: kind === "synthesize" ? "synthesize" : "chat",
+      kind: normalizeJobKind(kind),
       status: initialStatus,
       text: "",
       modelUsed: String(primaryModel || "").slice(0, 80),

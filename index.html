@@ -1242,11 +1242,20 @@
             <div class="coding-subtab-row">
               <div class="segmented" role="tablist" aria-label="Coding workbench views">
                 <button type="button" class="seg-btn active" id="codingSubTabFiles" data-coding-tab="files" role="tab" aria-selected="true">Files</button>
+                <button type="button" class="seg-btn" id="codingSubTabConsole" data-coding-tab="console" role="tab" aria-selected="false">Console</button>
                 <button type="button" class="seg-btn" id="codingSubTabDiff" data-coding-tab="diff" role="tab" aria-selected="false">Diff</button>
                 <button type="button" class="seg-btn" id="codingSubTabDiag" data-coding-tab="diagnostics" role="tab" aria-selected="false">Diagnostics</button>
                 <button type="button" class="seg-btn" id="codingSubTabTerm" data-coding-tab="terminal" role="tab" aria-selected="false">Terminal</button>
               </div>
               <span class="meta tabular" id="codingWsStatus">Worktree idle</span>
+            </div>
+
+            <div class="coding-console-actionbar" id="codingConsoleActionBar" role="toolbar" aria-label="Autonomous coding actions">
+              <button type="button" class="batch-btn" id="codingActionApproveBtn" disabled>Approve <span class="tabular" id="codingActionApproveCount"></span></button>
+              <button type="button" class="batch-btn" id="codingActionRewindBtn" disabled>Rewind</button>
+              <button type="button" class="batch-btn" id="codingActionMergeBtn" disabled>Merge Subagent</button>
+              <button type="button" class="good-btn" id="codingActionDraftPrBtn">Open Draft PR</button>
+              <button type="button" class="batch-btn" id="codingConsoleRefreshBtn" style="margin-left:auto;">Refresh</button>
             </div>
 
             <div class="coding-subpanel" id="codingFilesPanel">
@@ -1271,6 +1280,88 @@
                   </div>
                   <pre class="coding-file-pre tabular" id="codingFileContent">Click any file or grep match to inspect line-numbered source and FeAVL revision history.</pre>
                 </div>
+              </div>
+            </div>
+
+            <div class="coding-subpanel hidden" id="codingConsolePanel" aria-label="Unified Autonomous Coding Console">
+              <div class="coding-console-grid">
+                <section class="coding-console-card" id="codingConsoleDagCard">
+                  <div class="coding-console-card-head">
+                    <strong>Live Task DAG</strong>
+                    <span class="meta tabular" id="codingConsoleDagMeta">0 tasks</span>
+                  </div>
+                  <form class="coding-console-inline-form" id="codingDagAddForm">
+                    <input type="text" id="codingDagTitleInput" maxlength="120" placeholder="Add task to DAG..." aria-label="New DAG task title" />
+                    <button type="submit" class="batch-btn">Add</button>
+                  </form>
+                  <div class="coding-console-card-body" id="codingConsoleTaskDag">
+                    <div class="meta">No team tasks yet.</div>
+                  </div>
+                </section>
+
+                <section class="coding-console-card" id="codingConsoleSubagentsCard">
+                  <div class="coding-console-card-head">
+                    <strong>Subagent Worktrees &amp; Leases</strong>
+                    <span class="meta tabular" id="codingConsoleSubagentsMeta">0 worktrees</span>
+                  </div>
+                  <div class="coding-console-card-body" id="codingConsoleSubagents">
+                    <div class="meta">No active subagent worktrees.</div>
+                  </div>
+                </section>
+
+                <section class="coding-console-card" id="codingConsoleDecisionsCard">
+                  <div class="coding-console-card-head">
+                    <strong>Hook &amp; Classifier Decisions</strong>
+                    <span class="meta tabular" id="codingConsoleDecisionsMeta">mode: auto</span>
+                  </div>
+                  <form class="coding-console-inline-form" id="codingPolicyPreviewForm">
+                    <input type="text" id="codingPolicyPreviewInput" maxlength="200" placeholder="Preview command policy..." aria-label="Preview command against auto-mode policy" />
+                    <button type="submit" class="batch-btn">Check</button>
+                  </form>
+                  <div class="coding-console-card-body" id="codingConsoleDecisions">
+                    <div class="meta">No recent hook or classifier decisions.</div>
+                  </div>
+                </section>
+
+                <section class="coding-console-card" id="codingConsoleDraCard">
+                  <div class="coding-console-card-head">
+                    <strong>Diff &amp; DRA Residue Flags</strong>
+                    <div class="btns">
+                      <button type="button" class="batch-btn" id="codingDraAnalyzeBtn">Analyze</button>
+                      <button type="button" class="batch-btn" id="codingDraPruneBtn">Auto-Prune</button>
+                    </div>
+                  </div>
+                  <div class="coding-console-card-body" id="codingConsoleDra">
+                    <div class="meta">Run Analyze to flag unrelated refactors, debug leftovers, or speculative churn.</div>
+                  </div>
+                </section>
+
+                <section class="coding-console-card" id="codingConsoleStratumCard">
+                  <div class="coding-console-card-head">
+                    <strong>Stratum Memory Inspector</strong>
+                    <div class="btns">
+                      <span class="meta tabular" id="codingConsoleStratumMeta">L0/L1/L2</span>
+                      <button type="button" class="batch-btn" id="codingStratumRefreshBtn">Sync</button>
+                    </div>
+                  </div>
+                  <form class="coding-console-inline-form" id="codingStratumNoteForm">
+                    <input type="text" id="codingStratumNoteInput" maxlength="200" placeholder="Add verified L1 note..." aria-label="New verified Stratum L1 note" />
+                    <button type="submit" class="batch-btn">Save</button>
+                  </form>
+                  <div class="coding-console-card-body" id="codingConsoleStratum">
+                    <div class="meta">Select a worktree to inspect L0 symbol graph, L1 verified notes, and L2 run ledger.</div>
+                  </div>
+                </section>
+
+                <section class="coding-console-card" id="codingConsoleCheckpointsCard">
+                  <div class="coding-console-card-head">
+                    <strong>Checkpoints &amp; Rewind</strong>
+                    <span class="meta tabular" id="codingConsoleCheckpointsMeta">0 saved</span>
+                  </div>
+                  <div class="coding-console-card-body" id="codingConsoleCheckpoints">
+                    <div class="meta">No checkpoints captured yet for this worktree.</div>
+                  </div>
+                </section>
               </div>
             </div>
 
@@ -1316,6 +1407,10 @@
               <input type="text" id="codingPrTitleInput" maxlength="160" placeholder="Pull Request title" aria-label="Pull Request title" />
               <input type="text" id="codingPrBaseInput" maxlength="64" value="main" placeholder="Base branch (default: main)" aria-label="Base branch" />
               <textarea id="codingPrBodyInput" rows="3" placeholder="Summary of verified changes and checks..." aria-label="Pull Request description"></textarea>
+              <label class="coding-pr-draft-toggle">
+                <input type="checkbox" id="codingPrDraftCheckbox" checked />
+                <span>Open as Draft PR (recommended for autonomous review)</span>
+              </label>
               <div class="coding-pr-actions">
                 <button type="submit" class="good-btn" id="codingPrSubmitBtn">Confirm Push &amp; Open PR</button>
                 <button type="button" class="batch-btn" id="codingPrCancelBtn">Cancel</button>
@@ -3418,6 +3513,19 @@
             <button type="button" class="batch-btn" id="takeoverEnterBtn">Press Enter</button>
           </div>
         </div>
+        <form class="auth-subpanel" id="takeoverCredForm" autocomplete="off" style="margin-top:8px;">
+          <div class="meta" style="margin-bottom:6px;">
+            <strong>Secure Out-of-Band Credential Form</strong> (injected directly into the active browser origin — never echoed to chat)
+          </div>
+          <div class="takeover-input-row">
+            <input type="text" id="takeoverCredUsername" autocomplete="off" spellcheck="false" placeholder="Username or email" style="margin-bottom:0;" />
+            <input type="password" id="takeoverCredPassword" autocomplete="new-password" spellcheck="false" placeholder="Password" style="margin-bottom:0;" />
+            <input type="password" id="takeoverCredTotp" autocomplete="one-time-code" spellcheck="false" placeholder="2FA / OTP (optional)" style="margin-bottom:0;" />
+          </div>
+          <div class="btns" style="margin-top:8px;">
+            <button type="submit" class="primary-btn" id="takeoverCredSubmitBtn">Inject Credentials Securely</button>
+          </div>
+        </form>
         <div class="auth-subpanel" style="margin-top:8px;">
           <div class="tutor-panel-head" style="margin-bottom:6px;">
             <strong>Interactive Elements (AXTree &amp; Set-of-Mark)</strong>

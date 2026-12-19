@@ -120,6 +120,9 @@ import {
   distillFailureModesForPdr,
   runRecursiveTournamentVoting,
   shouldTriggerPdrRound,
+  LEGO_RL_SCHEMA_VERSION,
+  createLegoRlTrajectoryBuilder,
+  serializeLegoRlTrajectoryJsonl,
 } from './web/lib/coding-session-core.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
 import { buildCodeGraph, localizeRelevantFiles } from './code/repo-graph.mjs';
@@ -760,7 +763,41 @@ export function createCodingSessionManager({
   egressProxy = null,
   credentialBroker = null,
   ensureCredentialBroker = null,
+  jobStore = null,
+  getJobStore = null,
+  onBroadcast = null,
+  onTaskComplete = null,
+  maxBgTasksPerWorkspace = 8,
 } = {}) {
+  let bgJobStoreRef = jobStore;
+  let bgGetJobStoreFn = getJobStore;
+  let bgOnBroadcastFn = onBroadcast;
+  let bgOnTaskCompleteFn = onTaskComplete;
+  const bgTasks = new Map();
+  const BG_TASK_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
+  const MAX_BG_LOG_CHARS = 240_000;
+  const MAX_BG_TASKS_PER_WS = Math.max(1, Math.min(32, Number(maxBgTasksPerWorkspace) || 8));
+  const resolveJobStore = () => {
+    if (typeof bgGetJobStoreFn === 'function') {
+      try {
+        const s = bgGetJobStoreFn();
+        if (s) return s;
+      } catch {}
+    }
+    return bgJobStoreRef || null;
+  };
+  const attachBackgroundRuntime = ({
+    jobStore: nextStore,
+    getJobStore: nextGetStore,
+    onBroadcast: nextBroadcast,
+    onTaskComplete: nextOnComplete,
+  } = {}) => {
+    if (nextStore !== undefined) bgJobStoreRef = nextStore;
+    if (nextGetStore !== undefined) bgGetJobStoreFn = nextGetStore;
+    if (nextBroadcast !== undefined) bgOnBroadcastFn = nextBroadcast;
+    if (nextOnComplete !== undefined) bgOnTaskCompleteFn = nextOnComplete;
+    return { ok: true };
+  };
   const resolveCredentialBroker = async () => {
     if (credentialBroker && typeof credentialBroker.rpc === 'function') return credentialBroker;
     if (typeof ensureCredentialBroker === 'function') {
@@ -812,6 +849,145 @@ export function createCodingSessionManager({
   };
 
   const codingStateFilePath = path.resolve(resolvedDataDir, 'coding-state.json');
+  const legoTrajectoriesDir = path.resolve(resolvedDataDir, 'lego-rl-trajectories');
+  const legoTrajectoriesCache = new Map(); // workspaceId -> LegoRlRunTrajectory[]
+  const MAX_TRAJECTORIES_PER_WS = 250;
+
+  const getLegoTrajectoryRunsPath = (workspaceId = 'default') => {
+    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
+    return path.resolve(legoTrajectoriesDir, `${cleanWs}.runs.jsonl`);
+  };
+  const getLegoTrajectoryStepsPath = (workspaceId = 'default') => {
+    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
+    return path.resolve(legoTrajectoriesDir, `${cleanWs}.steps.jsonl`);
+  };
+
+  const loadWorkspaceLegoTrajectories = (workspaceId = 'default') => {
+    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
+    if (legoTrajectoriesCache.has(cleanWs)) return legoTrajectoriesCache.get(cleanWs);
+    const items = [];
+    const runsPath = getLegoTrajectoryRunsPath(cleanWs);
+    try {
+      if (fs.existsSync(runsPath)) {
+        const raw = fs.readFileSync(runsPath, 'utf8');
+        for (const line of raw.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const obj = JSON.parse(trimmed);
+            if (obj && obj.schemaVersion === LEGO_RL_SCHEMA_VERSION && obj.trajectoryId) {
+              items.push(obj);
+            }
+          } catch {}
+        }
+      }
+    } catch {}
+    const capped = items.slice(-MAX_TRAJECTORIES_PER_WS);
+    legoTrajectoriesCache.set(cleanWs, capped);
+    return capped;
+  };
+
+  const recordLegoRlTrajectory = (trajectory, { workspaceId = '' } = {}) => {
+    if (!trajectory || typeof trajectory !== 'object' || !trajectory.trajectoryId) {
+      return { ok: false, error: 'Invalid LEGO-RL trajectory payload.' };
+    }
+    const cleanWs = normalizeWorkspaceId(workspaceId || trajectory.workspaceId || 'default');
+    const normalized = {
+      ...trajectory,
+      schemaVersion: LEGO_RL_SCHEMA_VERSION,
+      workspaceId: cleanWs,
+    };
+    const list = loadWorkspaceLegoTrajectories(cleanWs);
+    const existingIdx = list.findIndex(item => item.trajectoryId === normalized.trajectoryId);
+    if (existingIdx >= 0) list[existingIdx] = normalized;
+    else list.push(normalized);
+    if (list.length > MAX_TRAJECTORIES_PER_WS) {
+      list.splice(0, list.length - MAX_TRAJECTORIES_PER_WS);
+    }
+    legoTrajectoriesCache.set(cleanWs, list);
+
+    try {
+      fs.mkdirSync(legoTrajectoriesDir, { recursive: true });
+      const runsPath = getLegoTrajectoryRunsPath(cleanWs);
+      const stepsPath = getLegoTrajectoryStepsPath(cleanWs);
+      fs.appendFileSync(runsPath, `${JSON.stringify(normalized)}\n`, { encoding: 'utf8', mode: 0o600 });
+      const stepLines = serializeLegoRlTrajectoryJsonl(normalized);
+      if (stepLines) {
+        fs.appendFileSync(stepsPath, stepLines, { encoding: 'utf8', mode: 0o600 });
+      }
+    } catch {}
+
+    if (normalized.sessionId) {
+      emitSessionEvent(normalized.sessionId, {
+        type: 'lego_rl_trajectory_recorded',
+        sessionId: normalized.sessionId,
+        trajectoryId: normalized.trajectoryId,
+        source: normalized.source || 'live_loop',
+        resolved: Boolean(normalized.resolved),
+        reward: Number(normalized.reward || 0),
+        stepCount: Array.isArray(normalized.steps) ? normalized.steps.length : 0,
+      });
+    }
+    return {
+      ok: true,
+      trajectoryId: normalized.trajectoryId,
+      workspaceId: cleanWs,
+      stepCount: Array.isArray(normalized.steps) ? normalized.steps.length : 0,
+      reward: Number(normalized.reward || 0),
+      resolved: Boolean(normalized.resolved),
+    };
+  };
+
+  const listLegoRlTrajectories = ({
+    workspaceId = 'default',
+    sessionId = '',
+    harnessVersion = '',
+    source = '',
+    limit = 50,
+  } = {}) => {
+    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
+    let list = [...loadWorkspaceLegoTrajectories(cleanWs)];
+    if (sessionId) list = list.filter(t => String(t.sessionId || '') === String(sessionId));
+    if (harnessVersion) list = list.filter(t => String(t.harnessVersion || '') === String(harnessVersion));
+    if (source) list = list.filter(t => String(t.source || '') === String(source));
+    const cap = Math.max(1, Math.min(250, Number(limit) || 50));
+    const sliced = list.slice(-cap).reverse();
+    return {
+      ok: true,
+      schemaVersion: LEGO_RL_SCHEMA_VERSION,
+      workspaceId: cleanWs,
+      total: list.length,
+      trajectories: sliced,
+    };
+  };
+
+  const getLegoRlTrajectory = ({ workspaceId = 'default', trajectoryId = '' } = {}) => {
+    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
+    const cleanId = String(trajectoryId || '').trim();
+    const list = loadWorkspaceLegoTrajectories(cleanWs);
+    const found = list.find(t => t.trajectoryId === cleanId) || null;
+    if (!found) return { ok: false, status: 404, error: `Trajectory "${cleanId}" not found.` };
+    return { ok: true, trajectory: found };
+  };
+
+  const exportLegoRlTrajectoriesJsonl = ({
+    workspaceId = 'default',
+    sessionId = '',
+    harnessVersion = '',
+    source = '',
+    limit = 100,
+  } = {}) => {
+    const listed = listLegoRlTrajectories({ workspaceId, sessionId, harnessVersion, source, limit });
+    const ordered = [...listed.trajectories].reverse();
+    return {
+      ok: true,
+      schemaVersion: LEGO_RL_SCHEMA_VERSION,
+      workspaceId: listed.workspaceId,
+      trajectoryCount: ordered.length,
+      jsonl: serializeLegoRlTrajectoryJsonl(ordered),
+    };
+  };
+
   const sessions = new Map(); // sessionId -> session
   const teamBoards = new Map(); // workspaceId -> { tasks, messages, permissions }
   const permissionPolicies = new Map(); // workspaceId -> policy
@@ -1305,6 +1481,14 @@ export function createCodingSessionManager({
       event: 'WorktreeCreate',
       toolName: 'code_start_session',
       args: { branch: safeBranch, title: session.title },
+    }).catch(() => {});
+    runLifecycleHooks({
+      workspaceId: cleanWs,
+      sessionId,
+      event: 'SessionStart',
+      toolName: 'code_session_start',
+      args: { branch: safeBranch, title: session.title },
+      context: { stage: 'start' },
     }).catch(() => {});
 
     // Phase 2: Auto-refresh & auto-inject Stratum L0/L1 memory + layered AGENTS.md/CLAUDE.md rules
@@ -2356,6 +2540,76 @@ export function createCodingSessionManager({
         })
       : { ok: false, checkpoint: null, captureMs: 0 };
 
+    // Prefer configured remote MicroVM worker when sandbox + preferMicroVm are enabled.
+    if (
+      policy.sandboxEnabled &&
+      policy.preferMicroVm !== false &&
+      microVmWorker?.isAvailable?.() &&
+      typeof microVmWorker.executeVmTool === 'function'
+    ) {
+      try {
+        const relCwd = path.relative(s.worktreeDir, execCwd) || '.';
+        const mvmRes = await microVmWorker.executeVmTool(
+          'vm_exec',
+          {
+            command: cleanCmd,
+            args: cleanArgs,
+            cwd: relCwd,
+            timeoutMs: clampedTimeout,
+            networkPolicy: egressInfo.networkPolicy,
+            allowlistedDomains: egressInfo.allowlistedDomains,
+          },
+          { workspaceId }
+        );
+        const unsupported =
+          mvmRes &&
+          mvmRes.ok === false &&
+          (mvmRes.status === 404 || mvmRes.status === 405 || mvmRes.status === 501);
+        if (!unsupported && mvmRes && typeof mvmRes === 'object') {
+          const durationMs = Date.now() - startedAt;
+          const exitCode = Number(mvmRes.exitCode ?? (mvmRes.ok ? 0 : 1));
+          const mvmOk = Boolean(mvmRes.ok !== false && exitCode === 0);
+          if (shouldSnapshot && mvmOk) {
+            bumpWorktreeEpoch(s, 'code_exec_microvm');
+          }
+          emitSessionEvent(s.sessionId, {
+            type: mvmOk ? 'terminal_done' : 'terminal_error',
+            exitCode,
+            durationMs,
+            sandboxBackend: 'microvm_worker',
+          });
+          return {
+            ok: mvmOk,
+            stdout: scrubOut(String(mvmRes.stdout || mvmRes.output || '')),
+            stderr: scrubOut(String(mvmRes.stderr || '')),
+            exitCode,
+            durationMs,
+            rolledBack: false,
+            transaction: {
+              snapshotted: preSnap.ok,
+              backend: 'microvm_worker',
+              treeOid: preSnap.treeOid,
+              changed: false,
+              rolledBack: false,
+              snapshotMs: preSnap.durationMs,
+            },
+            sandboxBackend: 'microvm_worker',
+            osIsolated: true,
+            networkPolicy: egressInfo.networkPolicy,
+            egressProxyActive: egressInfo.proxyActive,
+            sandlockProfile: spawnSpec.sandlockProfile,
+            ...(mvmOk ? {} : { error: scrubOut(String(mvmRes.error || `MicroVM exited ${exitCode}`)) }),
+          };
+        }
+      } catch (err) {
+        emitSessionEvent(s.sessionId, {
+          type: 'terminal_chunk',
+          stream: 'stderr',
+          text: scrubOut(`[microvm_worker fallback] ${String(err?.message || err)}\n`),
+        });
+      }
+    }
+
     return await new Promise(resolve => {
       let stdout = '';
       let stderr = '';
@@ -2546,6 +2800,883 @@ export function createCodingSessionManager({
         });
       });
     });
+  };
+
+  // ========================================================================
+  // Phase 6(1): Non-Blocking Background Tasks & Async MCP Tracking
+  // Backed by server-jobs.mjs + WebSocket streaming + coordinator auto-wake
+  // ========================================================================
+
+  const emitBgEvent = (task, evt) => {
+    if (!task || !evt) return;
+    const payload = {
+      ...evt,
+      taskId: task.taskId,
+      jobId: task.taskId,
+      workspaceId: task.workspaceId,
+      sessionId: task.sessionId || '',
+      kind: task.kind,
+      ts: new Date().toISOString(),
+    };
+    if (task.sessionId) {
+      emitSessionEvent(task.sessionId, payload);
+    }
+    if (typeof bgOnBroadcastFn === 'function') {
+      try {
+        bgOnBroadcastFn(payload);
+      } catch {}
+    }
+  };
+
+  const killChildProcessTree = (child, signal = 'SIGTERM') => {
+    if (!child) return;
+    try {
+      if (process.platform !== 'win32' && Number.isInteger(child.pid) && child.pid > 0) {
+        process.kill(-child.pid, signal);
+        return;
+      }
+    } catch {}
+    try {
+      child.kill(signal);
+    } catch {}
+  };
+
+  const appendBgLog = (task, stream, scrubbedText) => {
+    const chunk = String(scrubbedText || '');
+    if (!chunk) return;
+    const appendBounded = (prev, next) => {
+      const combined = prev + next;
+      if (combined.length <= MAX_BG_LOG_CHARS) return combined;
+      task.truncated = true;
+      return combined.slice(combined.length - MAX_BG_LOG_CHARS);
+    };
+    task.combinedLog = appendBounded(task.combinedLog || '', chunk);
+    if (stream === 'stderr') {
+      task.stderr = appendBounded(task.stderr || '', chunk);
+    } else {
+      task.stdout = appendBounded(task.stdout || '', chunk);
+    }
+    task.totalLogChars = Number(task.totalLogChars || 0) + chunk.length;
+    task.updatedAt = new Date().toISOString();
+    const store = resolveJobStore();
+    if (store && typeof store.appendChunk === 'function') {
+      try { store.appendChunk(task.taskId, chunk); } catch {}
+    }
+    emitBgEvent(task, {
+      type: 'bg_task_log',
+      stream: stream === 'stderr' ? 'stderr' : 'stdout',
+      chunk,
+      totalChars: task.totalLogChars,
+    });
+  };
+
+  const pruneStaleBgTasks = () => {
+    if (bgTasks.size <= 128) return;
+    const entries = Array.from(bgTasks.entries())
+      .filter(([, t]) => t.status !== 'running')
+      .sort((a, b) => (a[1].updatedAt < b[1].updatedAt ? -1 : 1));
+    while (bgTasks.size > 128 && entries.length > 0) {
+      const [oldId] = entries.shift();
+      bgTasks.delete(oldId);
+    }
+  };
+
+  const serializeBgTask = (task) => {
+    if (!task) return null;
+    return {
+      taskId: task.taskId,
+      jobId: task.taskId,
+      workspaceId: task.workspaceId,
+      sessionId: task.sessionId || '',
+      kind: task.kind,
+      status: task.status,
+      label: task.label || '',
+      command: task.command || '',
+      args: Array.isArray(task.args) ? [...task.args] : [],
+      serverId: task.serverId || '',
+      toolName: task.toolName || '',
+      exitCode: task.exitCode === undefined ? null : task.exitCode,
+      durationMs: Number(task.durationMs || (task.status === 'running' ? Math.max(0, Date.now() - task.startedAtMs) : 0)),
+      error: String(task.error || ''),
+      logBytes: Number(task.totalLogChars || 0),
+      truncated: Boolean(task.truncated),
+      wakeOnComplete: Boolean(task.wakeOnComplete),
+      wakeThreadId: String(task.wakeThreadId || ''),
+      sandboxBackend: String(task.sandboxBackend || ''),
+      osIsolated: Boolean(task.osIsolated),
+      networkPolicy: String(task.networkPolicy || DEFAULT_EGRESS_NETWORK_POLICY),
+      worktreeEpoch: task.worktreeEpoch === undefined ? null : Number(task.worktreeEpoch),
+      startedAt: task.startedAt,
+      updatedAt: task.updatedAt,
+      finishedAt: task.finishedAt || '',
+    };
+  };
+
+  const fireBgTaskCompleteWake = (task) => {
+    if (!task || !task.wakeOnComplete || task.status === 'cancelled') return;
+    if (typeof bgOnTaskCompleteFn !== 'function') return;
+    const tail = String(task.combinedLog || '').slice(-1800);
+    const payload = {
+      taskId: task.taskId,
+      jobId: task.taskId,
+      workspaceId: task.workspaceId,
+      sessionId: task.sessionId || '',
+      kind: task.kind,
+      status: task.status,
+      label: task.label || task.command || task.toolName || task.taskId,
+      command: task.command || '',
+      args: Array.isArray(task.args) ? [...task.args] : [],
+      exitCode: task.exitCode === undefined ? null : task.exitCode,
+      durationMs: Number(task.durationMs || 0),
+      error: String(task.error || ''),
+      logTail: tail,
+      wakeThreadId: String(task.wakeThreadId || ''),
+      actorUserId: String(task.actorUserId || ''),
+      worktreeEpoch: task.worktreeEpoch === undefined ? null : Number(task.worktreeEpoch),
+    };
+    Promise.resolve()
+      .then(() => bgOnTaskCompleteFn(payload))
+      .catch(() => {});
+  };
+
+  const settleBgTask = (task, { status, exitCode = null, error = '' }) => {
+    if (!task || task.settled) return;
+    task.settled = true;
+    if (task.timer) {
+      clearTimeout(task.timer);
+      task.timer = null;
+    }
+    if (task.killTimer) {
+      clearTimeout(task.killTimer);
+      task.killTimer = null;
+    }
+    const nowMs = Date.now();
+    task.status = status;
+    task.exitCode = exitCode;
+    task.error = String(error || '').slice(0, 1200);
+    task.durationMs = Math.max(0, nowMs - task.startedAtMs);
+    task.finishedAt = new Date(nowMs).toISOString();
+    task.updatedAt = task.finishedAt;
+    task.child = null;
+    task.abortController = null;
+
+    const store = resolveJobStore();
+    if (store) {
+      try {
+        if (typeof store.upsertTraceStep === 'function') {
+          store.upsertTraceStep(task.taskId, {
+            id: `bg_${task.taskId}_end`,
+            type: task.kind,
+            label: task.label || task.command || task.toolName || task.taskId,
+            status: status === 'done' ? 'done' : 'error',
+            summary: status === 'done'
+              ? `Exited ${exitCode ?? 0} in ${task.durationMs}ms`
+              : (task.error || `Exited ${exitCode ?? 1}`),
+            durationMs: task.durationMs,
+          });
+        }
+        if (status === 'done' && typeof store.finishJob === 'function') {
+          store.finishJob(task.taskId, { model: task.label || task.command || task.toolName });
+        } else if (status === 'cancelled' && typeof store.cancelJob === 'function') {
+          store.cancelJob(task.taskId);
+        } else if (typeof store.failJob === 'function') {
+          store.failJob(task.taskId, task.error || `Task exited with status ${exitCode ?? 1}`);
+        }
+      } catch {}
+    }
+
+    const evtType = status === 'done'
+      ? 'bg_task_completed'
+      : status === 'cancelled'
+        ? 'bg_task_stopped'
+        : 'bg_task_failed';
+    emitBgEvent(task, {
+      type: evtType,
+      status: task.status,
+      exitCode: task.exitCode,
+      durationMs: task.durationMs,
+      error: task.error,
+      label: task.label || '',
+      worktreeEpoch: task.worktreeEpoch,
+    });
+
+    fireBgTaskCompleteWake(task);
+  };
+
+  const countRunningBgTasksForWorkspace = (workspaceId) => {
+    const cleanWs = normalizeWorkspaceId(workspaceId);
+    let count = 0;
+    for (const t of bgTasks.values()) {
+      if (t.workspaceId === cleanWs && t.status === 'running') count += 1;
+    }
+    return count;
+  };
+
+  const createBgTaskId = ({ kind, workspaceId, actorUserId, primaryModel }) => {
+    const store = resolveJobStore();
+    if (store && typeof store.createJob === 'function') {
+      try {
+        const created = store.createJob({
+          kind,
+          workspaceId,
+          actorUserId,
+          primaryModel: String(primaryModel || kind).slice(0, 80),
+          status: 'running',
+        });
+        if (created?.jobId) return String(created.jobId);
+      } catch {}
+    }
+    return `bg_${crypto.randomBytes(6).toString('hex')}`;
+  };
+
+  const execBgInSession = async ({
+    workspaceId = 'default',
+    sessionId = '',
+    command = '',
+    args = [],
+    cwd = '',
+    timeoutMs = 120_000,
+    approved = false,
+    commandLine = '',
+    label = '',
+    wakeOnComplete = true,
+    wakeThreadId = '',
+    actorUserId = '',
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    const cleanWs = normalizeWorkspaceId(workspaceId);
+
+    if (countRunningBgTasksForWorkspace(cleanWs) >= MAX_BG_TASKS_PER_WS) {
+      return {
+        ok: false,
+        status: 429,
+        error: `Background task limit reached (${MAX_BG_TASKS_PER_WS} active tasks for workspace). Wait for a task to finish or stop one with code_task_stop.`,
+      };
+    }
+
+    const cleanCmd = path.basename(String(command || '').trim());
+    const cleanArgs = (Array.isArray(args) ? args : []).map(a => String(a ?? '')).slice(0, 40);
+    const effectiveCmdLine = String(commandLine || [cleanCmd, ...cleanArgs].filter(Boolean).join(' ')).trim();
+
+    const policy = getWorkspacePermissionPolicy(cleanWs);
+    const sandboxCaps = getDetectedSandboxCaps();
+    const canUseOsShell =
+      Boolean(policy.sandboxEnabled) &&
+      Boolean(policy.allowCompoundShellInSandbox) &&
+      (sandboxCaps.backend === 'bwrap' || sandboxCaps.backend === 'sandbox-exec');
+    const isShellCmd = cleanCmd === 'bash' || cleanCmd === 'sh' || cleanCmd === 'zsh';
+
+    const hardBlock = detectHardBlockedCommand(effectiveCmdLine);
+    if (hardBlock.blocked) {
+      return {
+        ok: false,
+        status: 403,
+        permissionDecision: 'deny',
+        matchedRule: 'HARD_BLOCK',
+        hardBlocked: true,
+        sandboxBackend: sandboxCaps.backend,
+        error: hardBlock.reason,
+      };
+    }
+
+    if (!cleanCmd || (!ALLOWED_CODING_COMMANDS.has(cleanCmd) && !(isShellCmd && canUseOsShell))) {
+      return {
+        ok: false,
+        status: 400,
+        sandboxBackend: sandboxCaps.backend,
+        error: `Command "${cleanCmd || '(empty)'}" is not allowlisted for coding sessions. Allowed: ${Array.from(ALLOWED_CODING_COMMANDS).join(', ')}`,
+      };
+    }
+
+    const permEval = evaluateExecutionPermission(policy, {
+      toolName: 'code_exec',
+      subject: effectiveCmdLine,
+      commandLine: effectiveCmdLine,
+      sandboxed: Boolean(policy.sandboxEnabled && sandboxCaps.osIsolated),
+    });
+
+    if (permEval.decision === 'deny') {
+      return {
+        ok: false,
+        status: 403,
+        permissionDecision: 'deny',
+        matchedRule: permEval.matchedRule,
+        hardBlocked: permEval.hardBlocked,
+        mode: permEval.mode,
+        sandboxBackend: sandboxCaps.backend,
+        error: permEval.reason,
+      };
+    }
+
+    if (permEval.decision === 'ask' && !approved) {
+      return {
+        ok: false,
+        status: 409,
+        requiresApproval: true,
+        permissionDecision: 'ask',
+        matchedRule: permEval.matchedRule,
+        mode: permEval.mode,
+        sandboxBackend: sandboxCaps.backend,
+        commandLine: effectiveCmdLine,
+        error: permEval.reason,
+      };
+    }
+
+    let execCwd = s.worktreeDir;
+    if (cwd) {
+      try {
+        execCwd = resolveInsideDir(s.worktreeDir, cwd, { allowRoot: true }).absPath;
+      } catch (err) {
+        return { ok: false, status: 400, error: String(err?.message || 'Invalid cwd') };
+      }
+    }
+
+    const homeDir = os.homedir();
+    const existingCredPaths = SANDBOX_DENIED_CREDENTIAL_SUBPATHS
+      .map(rel => path.join(homeDir, rel))
+      .filter(p => {
+        try { return fs.existsSync(p); } catch { return false; }
+      });
+
+    const egressInfo = buildAllowlistedEgressEnv({
+      networkIsolated: Boolean(policy.networkIsolated),
+      allowlistedDomains: Array.isArray(policy.egressAllowlist) ? policy.egressAllowlist : [],
+      egressProxyUrl: typeof egressProxy?.getProxyEnv === 'function'
+        ? (egressProxy.getProxyEnv()?.HTTPS_PROXY || egressProxy.getProxyEnv()?.HTTP_PROXY || '')
+        : '',
+      caCertPath: typeof egressProxy?.getCaCertPath === 'function' ? String(egressProxy.getCaCertPath() || '') : '',
+    });
+
+    const spawnSpec = buildSandboxedSpawnSpec({
+      backend: policy.sandboxEnabled ? sandboxCaps.backend : 'constrained_exec',
+      worktreeDir: s.worktreeDir,
+      execCwd,
+      command: cleanCmd,
+      args: cleanArgs,
+      homeDir,
+      existingCredPaths,
+      networkIsolated: Boolean(policy.networkIsolated),
+      allowLocalPorts: Array.isArray(policy.allowLocalPorts) ? policy.allowLocalPorts : [],
+      allowCompoundShell: canUseOsShell,
+      compoundCommandLine: effectiveCmdLine,
+      egressProxyUrl: egressInfo.proxyActive ? (egressInfo.env.HTTPS_PROXY || '') : '',
+      egressCaCertPath: egressInfo.proxyActive ? (egressInfo.env.SSL_CERT_FILE || '') : '',
+      allowlistedDomains: egressInfo.allowlistedDomains,
+    });
+
+    const clampedTimeout = Math.max(1000, Math.min(1_800_000, Number(timeoutMs) || 120_000));
+    const safeEnv = sanitizeSandboxEnv(process.env, {
+      egressEnv: egressInfo.env,
+      networkPolicy: egressInfo.networkPolicy,
+    });
+    const redactionSecrets = collectKnownConnectorSecrets(cleanWs);
+    const scrubOut = text => redactBrokeredSecretsFromOutput(text, redactionSecrets);
+
+    const startedAtMs = Date.now();
+    const startedAt = new Date(startedAtMs).toISOString();
+    const taskLabel = String(label || effectiveCmdLine).trim().slice(0, 120);
+    const taskId = createBgTaskId({
+      kind: 'code_exec_bg',
+      workspaceId: cleanWs,
+      actorUserId: String(actorUserId || ''),
+      primaryModel: taskLabel,
+    });
+
+    const task = {
+      taskId,
+      workspaceId: cleanWs,
+      sessionId: s.sessionId,
+      kind: 'code_exec_bg',
+      status: 'running',
+      label: taskLabel,
+      command: cleanCmd,
+      args: cleanArgs,
+      serverId: '',
+      toolName: '',
+      exitCode: null,
+      error: '',
+      stdout: '',
+      stderr: '',
+      combinedLog: '',
+      totalLogChars: 0,
+      truncated: false,
+      wakeOnComplete: wakeOnComplete !== false,
+      wakeThreadId: String(wakeThreadId || '').trim().slice(0, 120),
+      actorUserId: String(actorUserId || '').trim().slice(0, 80),
+      sandboxBackend: spawnSpec.backend,
+      osIsolated: Boolean(spawnSpec.osIsolated),
+      networkPolicy: spawnSpec.networkPolicy || DEFAULT_EGRESS_NETWORK_POLICY,
+      worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
+      startedAtMs,
+      startedAt,
+      updatedAt: startedAt,
+      finishedAt: '',
+      durationMs: 0,
+      settled: false,
+      child: null,
+      abortController: null,
+      timer: null,
+      killTimer: null,
+    };
+
+    pruneStaleBgTasks();
+    bgTasks.set(taskId, task);
+
+    const store = resolveJobStore();
+    if (store && typeof store.upsertTraceStep === 'function') {
+      try {
+        store.upsertTraceStep(taskId, {
+          id: `bg_${taskId}_start`,
+          type: 'code_exec_bg',
+          label: taskLabel,
+          status: 'running',
+          summary: `Started "${effectiveCmdLine}"`,
+        });
+      } catch {}
+    }
+
+    emitBgEvent(task, {
+      type: 'bg_task_started',
+      status: 'running',
+      label: taskLabel,
+      command: cleanCmd,
+      args: cleanArgs,
+      sandboxBackend: spawnSpec.backend,
+      networkPolicy: task.networkPolicy,
+    });
+
+    let child;
+    try {
+      child = spawn(spawnSpec.spawnCommand, spawnSpec.spawnArgs, {
+        cwd: execCwd,
+        shell: false,
+        detached: process.platform !== 'win32',
+        env: safeEnv,
+      });
+    } catch (err) {
+      const msg = scrubOut(String(err?.message || 'Failed to spawn background command'));
+      settleBgTask(task, { status: 'error', exitCode: 1, error: msg });
+      return {
+        ok: false,
+        status: 500,
+        taskId,
+        jobId: taskId,
+        sessionId: s.sessionId,
+        error: msg,
+      };
+    }
+
+    task.child = child;
+    task.timer = setTimeout(() => {
+      if (task.settled) return;
+      killChildProcessTree(child, 'SIGTERM');
+      task.killTimer = setTimeout(() => killChildProcessTree(child, 'SIGKILL'), 2000);
+      task.killTimer.unref?.();
+      settleBgTask(task, {
+        status: 'error',
+        exitCode: 124,
+        error: `Background command timed out after ${clampedTimeout}ms.`,
+      });
+    }, clampedTimeout);
+    task.timer.unref?.();
+
+    child.stdout?.on('data', chunk => {
+      if (task.settled) return;
+      appendBgLog(task, 'stdout', scrubOut(chunk.toString('utf8')));
+    });
+    child.stderr?.on('data', chunk => {
+      if (task.settled) return;
+      appendBgLog(task, 'stderr', scrubOut(chunk.toString('utf8')));
+    });
+    child.on('error', err => {
+      if (task.settled) return;
+      const msg = scrubOut(String(err?.message || 'Background process error'));
+      appendBgLog(task, 'stderr', `${msg}\n`);
+      settleBgTask(task, { status: 'error', exitCode: 1, error: msg });
+    });
+    child.on('close', code => {
+      if (task.settled) return;
+      const exitCode = Number(code ?? 0);
+      try {
+        if (!isReadOnlyExecCommand(cleanCmd, cleanArgs)) {
+          bumpWorktreeEpoch(s, `code_exec_bg:${cleanCmd}`);
+          task.worktreeEpoch = Math.max(0, Number(s.worktreeEpoch) || 0);
+          persistCodingState();
+        } else {
+          invalidateSessionCodeGraph(s.sessionId);
+        }
+      } catch {}
+      settleBgTask(task, {
+        status: exitCode === 0 ? 'done' : 'error',
+        exitCode,
+        error: exitCode === 0 ? '' : `Command exited with status ${exitCode}.`,
+      });
+    });
+
+    return {
+      ok: true,
+      status: 202,
+      taskId,
+      jobId: taskId,
+      sessionId: s.sessionId,
+      taskStatus: 'running',
+      label: taskLabel,
+      command: cleanCmd,
+      args: cleanArgs,
+      sandboxBackend: spawnSpec.backend,
+      osIsolated: Boolean(spawnSpec.osIsolated),
+      networkPolicy: task.networkPolicy,
+      wakeOnComplete: task.wakeOnComplete,
+      startedAt,
+      timeoutMs: clampedTimeout,
+    };
+  };
+
+  const trackAsyncMcpTask = ({
+    workspaceId = 'default',
+    sessionId = '',
+    serverId = '',
+    toolName = '',
+    label = '',
+    promise = null,
+    abortController = null,
+    wakeOnComplete = true,
+    wakeThreadId = '',
+    actorUserId = '',
+    timeoutMs = 300_000,
+  } = {}) => {
+    const cleanWs = normalizeWorkspaceId(workspaceId);
+    const taskLabel = String(label || `${serverId}:${toolName}` || 'async_mcp').trim().slice(0, 120);
+    const taskId = createBgTaskId({
+      kind: 'async_mcp',
+      workspaceId: cleanWs,
+      actorUserId: String(actorUserId || ''),
+      primaryModel: taskLabel,
+    });
+    const startedAtMs = Date.now();
+    const startedAt = new Date(startedAtMs).toISOString();
+    const redactionSecrets = collectKnownConnectorSecrets(cleanWs);
+    const scrubOut = text => redactBrokeredSecretsFromOutput(text, redactionSecrets);
+
+    const task = {
+      taskId,
+      workspaceId: cleanWs,
+      sessionId: String(sessionId || '').trim(),
+      kind: 'async_mcp',
+      status: 'running',
+      label: taskLabel,
+      command: '',
+      args: [],
+      serverId: String(serverId || '').slice(0, 80),
+      toolName: String(toolName || '').slice(0, 120),
+      exitCode: null,
+      error: '',
+      stdout: '',
+      stderr: '',
+      combinedLog: '',
+      totalLogChars: 0,
+      truncated: false,
+      wakeOnComplete: wakeOnComplete !== false,
+      wakeThreadId: String(wakeThreadId || '').trim().slice(0, 120),
+      actorUserId: String(actorUserId || '').trim().slice(0, 80),
+      sandboxBackend: 'mcp_async',
+      osIsolated: false,
+      networkPolicy: 'brokered_mcp',
+      worktreeEpoch: null,
+      startedAtMs,
+      startedAt,
+      updatedAt: startedAt,
+      finishedAt: '',
+      durationMs: 0,
+      settled: false,
+      child: null,
+      abortController: abortController || null,
+      timer: null,
+      killTimer: null,
+    };
+
+    pruneStaleBgTasks();
+    bgTasks.set(taskId, task);
+    emitBgEvent(task, {
+      type: 'bg_task_started',
+      status: 'running',
+      label: taskLabel,
+      serverId: task.serverId,
+      toolName: task.toolName,
+    });
+
+    const clampedTimeout = Math.max(1000, Math.min(1_800_000, Number(timeoutMs) || 300_000));
+    task.timer = setTimeout(() => {
+      if (task.settled) return;
+      try { task.abortController?.abort(new Error('Async MCP task timed out')); } catch {}
+      settleBgTask(task, { status: 'error', exitCode: 124, error: `Async MCP task timed out after ${clampedTimeout}ms.` });
+    }, clampedTimeout);
+    task.timer.unref?.();
+
+    if (promise && typeof promise.then === 'function') {
+      Promise.resolve(promise)
+        .then(result => {
+          if (task.settled) return;
+          const summaryText = typeof result === 'string'
+            ? result
+            : JSON.stringify(result ?? { ok: true }, null, 2);
+          appendBgLog(task, 'stdout', scrubOut(summaryText));
+          settleBgTask(task, { status: 'done', exitCode: 0, error: '' });
+        })
+        .catch(err => {
+          if (task.settled) return;
+          const msg = scrubOut(String(err?.message || err || 'Async MCP task failed.'));
+          appendBgLog(task, 'stderr', `${msg}\n`);
+          settleBgTask(task, { status: 'error', exitCode: 1, error: msg });
+        });
+    }
+
+    return {
+      ok: true,
+      status: 202,
+      taskId,
+      jobId: taskId,
+      task: serializeBgTask(task),
+    };
+  };
+
+  const getBackgroundTaskStatus = ({
+    workspaceId = 'default',
+    taskId = '',
+    sessionId = '',
+    status = '',
+  } = {}) => {
+    const cleanWs = normalizeWorkspaceId(workspaceId);
+    const cleanTid = String(taskId || '').trim();
+    if (cleanTid) {
+      if (!BG_TASK_ID_RE.test(cleanTid)) {
+        return { ok: false, status: 400, error: 'Invalid taskId format.' };
+      }
+      const live = bgTasks.get(cleanTid);
+      if (live) {
+        if (live.workspaceId !== cleanWs) {
+          return { ok: false, status: 404, error: `Background task "${cleanTid}" not found.` };
+        }
+        return { ok: true, task: serializeBgTask(live) };
+      }
+      const store = resolveJobStore();
+      const persisted = store && typeof store.getJob === 'function' ? store.getJob(cleanTid) : null;
+      if (persisted && (persisted.kind === 'code_exec_bg' || persisted.kind === 'async_mcp')) {
+        if (normalizeWorkspaceId(persisted.workspaceId) !== cleanWs) {
+          return { ok: false, status: 404, error: `Background task "${cleanTid}" not found.` };
+        }
+        return {
+          ok: true,
+          task: {
+            taskId: persisted.jobId,
+            jobId: persisted.jobId,
+            workspaceId: persisted.workspaceId,
+            sessionId: '',
+            kind: persisted.kind,
+            status: persisted.status,
+            label: persisted.modelUsed || persisted.kind,
+            command: persisted.modelUsed || '',
+            args: [],
+            exitCode: persisted.status === 'done' ? 0 : (persisted.status === 'error' ? 1 : null),
+            durationMs: 0,
+            error: String(persisted.error || ''),
+            logBytes: String(persisted.text || '').length,
+            truncated: false,
+            wakeOnComplete: false,
+            wakeThreadId: '',
+            sandboxBackend: '',
+            osIsolated: false,
+            networkPolicy: DEFAULT_EGRESS_NETWORK_POLICY,
+            worktreeEpoch: null,
+            startedAt: persisted.createdAt,
+            updatedAt: persisted.updatedAt,
+            finishedAt: persisted.status === 'running' ? '' : persisted.updatedAt,
+          },
+        };
+      }
+      return { ok: false, status: 404, error: `Background task "${cleanTid}" not found.` };
+    }
+
+    const cleanSid = String(sessionId || '').trim();
+    const cleanStatus = String(status || '').trim().toLowerCase();
+    const seen = new Set();
+    const tasks = [];
+    for (const t of bgTasks.values()) {
+      if (t.workspaceId !== cleanWs) continue;
+      if (cleanSid && t.sessionId !== cleanSid) continue;
+      if (cleanStatus && t.status !== cleanStatus) continue;
+      seen.add(t.taskId);
+      tasks.push(serializeBgTask(t));
+    }
+    const store = resolveJobStore();
+    if (store && typeof store.listJobs === 'function' && !cleanSid) {
+      try {
+        const persisted = store.listJobs([], { workspaceId: cleanWs });
+        for (const j of persisted) {
+          if (seen.has(j.jobId)) continue;
+          if (j.kind !== 'code_exec_bg' && j.kind !== 'async_mcp') continue;
+          if (cleanStatus && j.status !== cleanStatus) continue;
+          tasks.push({
+            taskId: j.jobId,
+            jobId: j.jobId,
+            workspaceId: j.workspaceId,
+            sessionId: '',
+            kind: j.kind,
+            status: j.status,
+            label: j.modelUsed || j.kind,
+            command: j.modelUsed || '',
+            args: [],
+            exitCode: j.status === 'done' ? 0 : (j.status === 'error' ? 1 : null),
+            durationMs: 0,
+            error: String(j.error || ''),
+            logBytes: Number(j.textLength || 0),
+            truncated: false,
+            wakeOnComplete: false,
+            wakeThreadId: '',
+            sandboxBackend: '',
+            osIsolated: false,
+            networkPolicy: DEFAULT_EGRESS_NETWORK_POLICY,
+            worktreeEpoch: null,
+            startedAt: j.createdAt,
+            updatedAt: j.updatedAt,
+            finishedAt: j.status === 'running' ? '' : j.updatedAt,
+          });
+        }
+      } catch {}
+    }
+    tasks.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+    return {
+      ok: true,
+      tasks,
+      runningCount: tasks.filter(t => t.status === 'running').length,
+      totalCount: tasks.length,
+    };
+  };
+
+  const getBackgroundTaskLogs = ({
+    workspaceId = 'default',
+    taskId = '',
+    offset = 0,
+    tailLines = 0,
+    maxChars = 8000,
+    stream = 'all',
+  } = {}) => {
+    const cleanWs = normalizeWorkspaceId(workspaceId);
+    const cleanTid = String(taskId || '').trim();
+    if (!cleanTid || !BG_TASK_ID_RE.test(cleanTid)) {
+      return { ok: false, status: 400, error: 'Valid taskId is required.' };
+    }
+    const clampedMax = Math.max(1, Math.min(64_000, Number(maxChars) || 8000));
+    const cleanStream = ['stdout', 'stderr', 'all'].includes(String(stream || '').toLowerCase())
+      ? String(stream).toLowerCase()
+      : 'all';
+
+    let rawLog = '';
+    let taskStatus = '';
+    let exitCode = null;
+    let truncatedBuffer = false;
+    const live = bgTasks.get(cleanTid);
+    if (live) {
+      if (live.workspaceId !== cleanWs) {
+        return { ok: false, status: 404, error: `Background task "${cleanTid}" not found.` };
+      }
+      rawLog = cleanStream === 'stdout' ? live.stdout : cleanStream === 'stderr' ? live.stderr : live.combinedLog;
+      taskStatus = live.status;
+      exitCode = live.exitCode;
+      truncatedBuffer = Boolean(live.truncated);
+    } else {
+      const store = resolveJobStore();
+      const persisted = store && typeof store.getJob === 'function' ? store.getJob(cleanTid) : null;
+      if (!persisted || (persisted.kind !== 'code_exec_bg' && persisted.kind !== 'async_mcp')) {
+        return { ok: false, status: 404, error: `Background task "${cleanTid}" not found.` };
+      }
+      if (normalizeWorkspaceId(persisted.workspaceId) !== cleanWs) {
+        return { ok: false, status: 404, error: `Background task "${cleanTid}" not found.` };
+      }
+      rawLog = String(persisted.text || '');
+      taskStatus = persisted.status;
+      exitCode = persisted.status === 'done' ? 0 : (persisted.status === 'error' ? 1 : null);
+    }
+
+    let sliced = '';
+    let nextOffset = rawLog.length;
+    const tail = Math.max(0, Math.floor(Number(tailLines) || 0));
+    if (tail > 0) {
+      const lines = rawLog.split('\n');
+      sliced = lines.slice(-tail).join('\n');
+      if (sliced.length > clampedMax) sliced = sliced.slice(sliced.length - clampedMax);
+    } else {
+      const start = Math.max(0, Math.min(rawLog.length, Math.floor(Number(offset) || 0)));
+      sliced = rawLog.slice(start, start + clampedMax);
+      nextOffset = start + sliced.length;
+    }
+
+    return {
+      ok: true,
+      taskId: cleanTid,
+      status: taskStatus,
+      exitCode,
+      stream: cleanStream,
+      logs: sliced,
+      nextOffset,
+      totalChars: rawLog.length,
+      hasMore: nextOffset < rawLog.length,
+      truncatedBuffer,
+    };
+  };
+
+  const stopBackgroundTask = ({
+    workspaceId = 'default',
+    taskId = '',
+    reason = 'Stopped by user.',
+  } = {}) => {
+    const cleanWs = normalizeWorkspaceId(workspaceId);
+    const cleanTid = String(taskId || '').trim();
+    if (!cleanTid || !BG_TASK_ID_RE.test(cleanTid)) {
+      return { ok: false, status: 400, error: 'Valid taskId is required.' };
+    }
+    const task = bgTasks.get(cleanTid);
+    if (!task) {
+      const store = resolveJobStore();
+      const persisted = store && typeof store.getJob === 'function' ? store.getJob(cleanTid) : null;
+      if (persisted && (persisted.kind === 'code_exec_bg' || persisted.kind === 'async_mcp') && normalizeWorkspaceId(persisted.workspaceId) === cleanWs) {
+        if (persisted.status === 'running' && typeof store.cancelJob === 'function') {
+          store.cancelJob(cleanTid);
+        }
+        return { ok: true, taskId: cleanTid, status: 'cancelled', alreadyStopped: persisted.status !== 'running' };
+      }
+      return { ok: false, status: 404, error: `Background task "${cleanTid}" not found.` };
+    }
+    if (task.workspaceId !== cleanWs) {
+      return { ok: false, status: 404, error: `Background task "${cleanTid}" not found.` };
+    }
+    if (task.settled || task.status !== 'running') {
+      return { ok: true, taskId: cleanTid, status: task.status, alreadyStopped: true, task: serializeBgTask(task) };
+    }
+    const child = task.child;
+    const ac = task.abortController;
+    settleBgTask(task, {
+      status: 'cancelled',
+      exitCode: null,
+      error: String(reason || 'Stopped by user.').slice(0, 240),
+    });
+    if (ac) {
+      try { ac.abort(new Error('Cancelled by user')); } catch {}
+    }
+    if (child) {
+      killChildProcessTree(child, 'SIGTERM');
+      const forceTimer = setTimeout(() => killChildProcessTree(child, 'SIGKILL'), 1500);
+      forceTimer.unref?.();
+    }
+    return {
+      ok: true,
+      taskId: cleanTid,
+      status: 'cancelled',
+      alreadyStopped: false,
+      task: serializeBgTask(task),
+    };
   };
 
   const getDiff = async ({ workspaceId = 'default', sessionId = '' } = {}) => {
@@ -3511,6 +4642,17 @@ export function createCodingSessionManager({
   });
 
   const dispose = () => {
+    for (const task of bgTasks.values()) {
+      if (task.timer) { clearTimeout(task.timer); task.timer = null; }
+      if (task.killTimer) { clearTimeout(task.killTimer); task.killTimer = null; }
+      if (task.child && !task.settled) {
+        killChildProcessTree(task.child, 'SIGKILL');
+      }
+      if (task.abortController && !task.settled) {
+        try { task.abortController.abort(new Error('Session manager disposed')); } catch {}
+      }
+    }
+    bgTasks.clear();
     subscribers.clear();
     for (const daemon of Array.from(lspDaemonPool.values())) {
       closeLspDaemon(daemon);
@@ -4815,6 +5957,51 @@ export function createCodingSessionManager({
       } catch {}
     }
 
+    let legoTrajectoryId = '';
+    try {
+      const shipDiffForTraj = await getDiff({ workspaceId, sessionId });
+      const builder = createLegoRlTrajectoryBuilder({
+        sessionId: s.sessionId,
+        workspaceId,
+        domainPackId: 'software-engineering',
+        source: 'ship_check',
+        promptText: prTitle || s.title || '',
+      });
+      builder.setFinalDiff({
+        patch: String(shipDiffForTraj?.patch || ''),
+        totalFiles: Number(shipDiffForTraj?.totalFiles || 0),
+        additions: Number(shipDiffForTraj?.totalAdditions || 0),
+        deletions: Number(shipDiffForTraj?.totalDeletions || 0),
+        draFlaggedHunks: Number(dra?.flaggedHunks || 0),
+        draChurnRatio: Number(dra?.churnRatio || 0),
+      });
+      const shipTestOutcome = {
+        status: testRun.skipped ? 'skipped' : testRun.ok ? 'passed' : 'failed',
+        command: String(testRun.command || ''),
+        exitCode: testRun.skipped ? null : Number(testRun.exitCode ?? (testRun.ok ? 0 : 1)),
+        diagnosticsPassed: Number(diag?.errorCount || 0) === 0,
+        securityPassed: security?.passed !== false,
+        draFlaggedHunks: dra ? Number(dra.flaggedHunks || 0) : null,
+      };
+      builder.recordToolStep({
+        round: 0,
+        stepSeq: 0,
+        toolName: 'code_ship_check',
+        accessLevel: 'read',
+        args: { prTitle, runTests, testCommand },
+        worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
+        toolResult: { readyToShip: Boolean(checklist?.readyToShip), testRun, diagErrorCount: Number(diag?.errorCount || 0) },
+        testOutcome: shipTestOutcome,
+      });
+      const finalized = builder.finalize({
+        completed: true,
+        resolved: Boolean(checklist?.readyToShip),
+        testOutcome: shipTestOutcome,
+      });
+      const rec = recordLegoRlTrajectory(finalized, { workspaceId });
+      if (rec?.ok) legoTrajectoryId = rec.trajectoryId;
+    } catch {}
+
     return {
       ok: true,
       sessionId: s.sessionId,
@@ -4829,6 +6016,7 @@ export function createCodingSessionManager({
       ...(s.lastVerification ? { lastVerification: s.lastVerification } : {}),
       ...(previewProbe ? { previewProbe } : {}),
       ...(stratumUpdate ? { stratumUpdate } : {}),
+      ...(legoTrajectoryId ? { legoTrajectoryId } : {}),
     };
   };
 
@@ -5012,11 +6200,56 @@ export function createCodingSessionManager({
       worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
     });
 
+    let legoTrajectoryId = '';
+    try {
+      const builder = createLegoRlTrajectoryBuilder({
+        sessionId: s.sessionId,
+        workspaceId,
+        domainPackId: 'software-engineering',
+        source: 'verify_patch',
+        promptText: String(originalRequest || s.title || ''),
+      });
+      builder.setFinalDiff({
+        patch: String(diffRes?.patch || ''),
+        totalFiles: Number(diffRes?.totalFiles || changedFiles.length || 0),
+        additions: Number(diffRes?.totalAdditions || 0),
+        deletions: Number(diffRes?.totalDeletions || 0),
+        draFlaggedHunks: Number(dra?.flaggedHunks || 0),
+        draChurnRatio: Number(dra?.churnRatio || 0),
+      });
+      const vpTestOutcome = {
+        status: testRun.skipped ? 'skipped' : testRun.ok ? 'passed' : 'failed',
+        command: String(testRun.command || ''),
+        exitCode: testRun.skipped ? null : Number(testRun.exitCode ?? (testRun.ok ? 0 : 1)),
+        diagnosticsPassed: Boolean(diag?.ok && Number(diag?.errorCount || 0) === 0),
+        securityPassed: security?.passed !== false,
+        draFlaggedHunks: Number(dra?.flaggedHunks || 0),
+      };
+      builder.recordToolStep({
+        round: 0,
+        stepSeq: 0,
+        toolName: 'code_verify_patch',
+        accessLevel: 'read',
+        args: { runTests, testCommand, skipBlindVerification, autoPruneResidue },
+        worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
+        toolResult: { verified: Boolean(report.verified), verdict: report.verdict, score: report.score },
+        testOutcome: vpTestOutcome,
+      });
+      const finalized = builder.finalize({
+        completed: true,
+        resolved: Boolean(report.verified),
+        testOutcome: vpTestOutcome,
+      });
+      const rec = recordLegoRlTrajectory(finalized, { workspaceId });
+      if (rec?.ok) legoTrajectoryId = rec.trajectoryId;
+    } catch {}
+
     return {
       ok: true,
       sessionId: s.sessionId,
       worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
       ...(draPruneResult ? { draPrune: { revertedCount: draPruneResult.revertedCount, checkpointId: draPruneResult.checkpointId } } : {}),
+      ...(legoTrajectoryId ? { legoTrajectoryId } : {}),
       ...report,
     };
   };
@@ -5553,6 +6786,51 @@ export function createCodingSessionManager({
       pdrUsed: rounds.length > 1,
       promoted: Boolean(promotion?.promoted),
     });
+    try {
+      const ucBuilder = createLegoRlTrajectoryBuilder({
+        sessionId: parent.sessionId,
+        workspaceId,
+        domainPackId: 'software-engineering',
+        source: 'ultracode',
+        promptText: originalRequest || parent.title || '',
+      });
+      ucBuilder.setFinalDiff({
+        totalFiles: Array.isArray(finalWinner?.changedFiles) ? finalWinner.changedFiles.length : 0,
+        additions: Number(finalWinner?.additions || 0),
+        deletions: Number(finalWinner?.deletions || 0),
+        draFlaggedHunks: Number(finalWinner?.draFlaggedCount || 0),
+        draChurnRatio: Number(finalWinner?.draChurnRatio || 0),
+      });
+      const ucOutcome = {
+        status: finalWinner?.testsPassed ? 'passed' : runTests ? 'failed' : 'skipped',
+        command: String(testCommand || ''),
+        exitCode: finalWinner?.testsPassed ? 0 : runTests ? 1 : null,
+        diagnosticsPassed: finalWinner ? Boolean(finalWinner.diagnosticsPassed) : null,
+        securityPassed: finalWinner ? Boolean(finalWinner.securityPassed) : null,
+        draFlaggedHunks: finalWinner ? Number(finalWinner.draFlaggedCount || 0) : null,
+      };
+      ucBuilder.recordToolStep({
+        round: rounds.length,
+        stepSeq: 0,
+        toolName: 'code_ultracode_scale',
+        accessLevel: 'write',
+        args: { k: clampedK, maxRounds: clampedRounds, runTests, testCommand },
+        worktreeEpoch: Math.max(0, Number(parent.worktreeEpoch) || 0),
+        toolResult: {
+          winnerId: finalWinner?.candidateId || '',
+          fitnessScore: finalWinner?.fitnessScore || 0,
+          totalCandidatesEvaluated: allTrajectories.length,
+        },
+        testOutcome: ucOutcome,
+      });
+      const finalizedUc = ucBuilder.finalize({
+        completed: true,
+        resolved: Boolean(finalWinner?.deterministicPassed),
+        testOutcome: ucOutcome,
+      });
+      const rec = recordLegoRlTrajectory(finalizedUc, { workspaceId });
+      if (rec?.ok) result.legoTrajectoryId = rec.trajectoryId;
+    } catch {}
     return result;
   };
 
@@ -6350,8 +7628,8 @@ export function createCodingSessionManager({
       const r = runGitSync(parent.worktreeDir, ['show', `${ref}:${file}`], 10_000);
       return r.ok ? String(r.stdout || '') : '';
     };
-    for (const rel of sharedFiles) {
-      if (!/\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(rel)) continue;
+    const sharedJsTs = sharedFiles.filter(rel => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(rel));
+    for (const rel of sharedJsTs) {
       const baseText = readGitShow(mergeBase, rel);
       const parentText = readGitShow('HEAD', rel);
       const childText = readGitShow(rawChildRef, rel);
@@ -6366,7 +7644,7 @@ export function createCodingSessionManager({
           ? `${signatureIssues.length} warning(s) across ${sharedFiles.length} shared file(s).`
           : `Compatible across ${sharedFiles.length} shared file(s).`)
         : `${sigErrors.length} breaking signature conflict(s) across shared file(s).`,
-      details: { issues: signatureIssues },
+      details: { issues: signatureIssues, lspChecked: false, lspSymbolsCount: 0 },
     };
 
     // Layer 1: textual git merge (--no-commit --no-ff)
@@ -6445,6 +7723,56 @@ export function createCodingSessionManager({
           : `Verification command failed: ${verifyCmdRes?.error || verifyCmdRes?.stderr || `exit ${verifyCmdRes?.exitCode}`}`),
       details: { diagErrors, ...(verifyCmdRes ? { exitCode: verifyCmdRes.exitCode, stdout: String(verifyCmdRes.stdout || '').slice(0, 800), stderr: String(verifyCmdRes.stderr || '').slice(0, 800) } : {}) },
     };
+
+    // Layer 3 (LSP): When the warm TS LSP daemon is available, inspect merged shared symbols for signature issues.
+    if (sharedJsTs.length > 0 && resolveLocalTscBin()) {
+      try {
+        let lspSymbolsCount = 0;
+        const lspIssues = [];
+        for (const rel of sharedJsTs.slice(0, 12)) {
+          const safe = resolveInsideDir(parent.worktreeDir, rel);
+          if (!fs.existsSync(safe.absPath) || !fs.statSync(safe.absPath).isFile()) continue;
+          await runTsLspSession(parent.worktreeDir, rel, async ({ request, resolveTarget }) => {
+            const tgt = resolveTarget(rel);
+            if (!tgt?.ok) return;
+            const symRes = await request('textDocument/documentSymbol', {
+              textDocument: { uri: tgt.uri },
+            });
+            const countItems = items => {
+              if (!Array.isArray(items)) return 0;
+              return items.reduce((n, it) => n + 1 + countItems(it?.children), 0);
+            };
+            lspSymbolsCount += countItems(symRes);
+            const diagRes = await request('textDocument/diagnostic', {
+              textDocument: { uri: tgt.uri },
+            }).catch(() => null);
+            const items = Array.isArray(diagRes?.items) ? diagRes.items : [];
+            for (const d of items) {
+              if (Number(d?.severity) === 1) {
+                lspIssues.push({
+                  file: rel,
+                  symbol: '',
+                  severity: 'error',
+                  message: `LSP error on merged file: ${String(d?.message || '').slice(0, 200)}`,
+                });
+              }
+            }
+          });
+        }
+        signatureLayer.details.lspChecked = true;
+        signatureLayer.details.lspSymbolsCount = lspSymbolsCount;
+        if (lspIssues.length > 0) {
+          signatureIssues.push(...lspIssues);
+          signatureLayer.details.issues = signatureIssues;
+          signatureLayer.ok = false;
+          signatureLayer.summary = `${signatureIssues.filter(i => i.severity === 'error').length} signature/LSP conflict(s) across ${sharedJsTs.length} shared file(s).`;
+        } else if (signatureLayer.ok) {
+          signatureLayer.summary = `Compatible across ${sharedJsTs.length} shared file(s) (LSP verified ${lspSymbolsCount} symbol(s)).`;
+        }
+      } catch {
+        signatureLayer.details.lspChecked = false;
+      }
+    }
 
     const allOk = textualLayer.ok && verificationLayer.ok && signatureLayer.ok;
     let merged = false;
@@ -7640,6 +8968,16 @@ export function createCodingSessionManager({
     upsertCodeSlotConnector,
     deleteCodeSlotConnector,
     getCodePackBrief,
+    attachBackgroundRuntime,
+    execBgInSession,
+    trackAsyncMcpTask,
+    getBackgroundTaskStatus,
+    getBackgroundTaskLogs,
+    stopBackgroundTask,
+    recordLegoRlTrajectory,
+    listLegoRlTrajectories,
+    getLegoRlTrajectory,
+    exportLegoRlTrajectoriesJsonl,
     closeSession,
     subscribeSession,
     getLspPoolStats,

@@ -10,5 +10,8 @@ export * from '../research/workspace/deltabox-checkpoints.js';
 export * from '../research/workspace/patch-verification.js';
 export * from '../research/workspace/delta-residue.js';
 export * from '../research/workspace/ultracode-scaling.js';
+export * from '../research/workspace/coding-console.js';
+export * from '../research/workspace/coding-eval-suite.js';
+export * from '../research/workspace/lego-rl-trajectory.js';
 export { VM_DEV_EXEC_ALLOWED_COMMANDS } from '../research/workspace/sandbox-core.js';
 

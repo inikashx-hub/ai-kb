@@ -129,6 +129,9 @@ export declare function isToolAllowedInPlanMode(name?: string, mcpAccessLevel?: 
 export declare function filterToolsForPlanMode<T extends {
     name?: string;
 }>(declarations?: T[], mcpLookup?: Map<string, any> | Record<string, any> | null): T[];
+export declare function filterToolsForAutonomousAllowlist<T extends {
+    name?: string;
+}>(declarations?: T[], allowlist?: readonly string[] | Set<string> | null): T[];
 export declare function parsePlanDraftFromResponse(text?: string): {
     cleanText: string;
     plans: Array<{

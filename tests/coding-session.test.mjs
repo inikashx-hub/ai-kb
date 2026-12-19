@@ -37,7 +37,7 @@ test('VM_DEV_EXEC_ALLOWED_COMMANDS unlocks dev toolchain without weakening sandb
 
 test('coding-session-core declarations cover full 24-tool lifecycle (incl. code_localize, code_plan, code_verify_patch, code_prune_residue, code_ultracode_scale, 5 LSP tools, code_spawn_subagent & code_task_board) and mark only code_git_pr as HITL write', () => {
   const decls = getCodingToolDeclarations();
-  assert.equal(decls.length, 24);
+  assert.equal(decls.length, 28);
   for (const d of decls) {
     assert.equal(isCodingTool(d.name), true);
     assert.ok(CODING_TOOL_NAMES.has(d.name));

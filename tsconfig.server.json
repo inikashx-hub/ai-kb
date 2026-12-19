@@ -16,7 +16,7 @@
     "strict": false,
     "noImplicitReturns": false,
     "declaration": true,
-    "incremental": true,
+    "incremental": false,
     "sourceMap": true
   },
   "include": [

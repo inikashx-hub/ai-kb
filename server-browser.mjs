@@ -8,6 +8,7 @@
  * - Persistent `BrowserSessionRuntime` for "Take Control" + Privacy Mode keystroke/password redaction
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,6 +34,7 @@ import {
   buildCredentialFillToolResult,
   isOriginAllowedForCredential,
 } from './web/lib/credential-vault-core.mjs';
+export { isOriginAllowedForCredential };
 import {
   createOutboundEgressProxy,
   resolveAndValidatePublicHost,
@@ -1685,6 +1687,173 @@ export async function runWebVisualPreview(
     }
     throw err;
   }
+}
+
+export function buildOutOfBandCredentialPrompt({
+  sessionId = '',
+  url = '',
+  reason = 'login_wall_detected',
+  fields = ['username', 'password'],
+  allowedOrigins = [],
+  nowMs = Date.now(),
+} = {}) {
+  let derivedOrigin = '';
+  try {
+    const parsed = new URL(String(url || '').trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      derivedOrigin = parsed.origin;
+    }
+  } catch {}
+  const cleanOrigins = Array.from(
+    new Set(
+      (Array.isArray(allowedOrigins) ? allowedOrigins : [])
+        .map(o => {
+          try {
+            const p = new URL(String(o || '').trim());
+            return p.protocol === 'https:' || p.protocol === 'http:' ? p.origin : '';
+          } catch {
+            return '';
+          }
+        })
+        .filter(Boolean)
+    )
+  ).slice(0, 8);
+  if (!cleanOrigins.length && derivedOrigin) cleanOrigins.push(derivedOrigin);
+  const allowedFields = new Set(['username', 'email', 'password', 'totp', 'otp', 'mfa']);
+  const cleanFields = Array.from(
+    new Set(
+      (Array.isArray(fields) ? fields : ['username', 'password'])
+        .map(f => String(f || '').trim().toLowerCase())
+        .filter(f => allowedFields.has(f))
+    )
+  );
+  return {
+    promptId: `cred_${crypto.randomBytes(6).toString('hex')}`,
+    sessionId: String(sessionId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64),
+    origin: derivedOrigin,
+    url: String(url || '').trim().slice(0, 400),
+    allowedOrigins: cleanOrigins,
+    fields: cleanFields.length ? cleanFields : ['username', 'password'],
+    reason: String(reason || 'login_wall_detected').trim().slice(0, 120),
+    requiresOutOfBandForm: true,
+    echoedToChat: false,
+    createdAt: new Date(nowMs).toISOString(),
+  };
+}
+
+export function compareVisualCheckSnapshots(baseline = null, current = null) {
+  const cur = current && typeof current === 'object' ? current : {};
+  const base = baseline && typeof baseline === 'object' ? baseline : null;
+  const reasons = [];
+  if (Array.isArray(cur.consoleErrors) && cur.consoleErrors.length > 0) {
+    reasons.push(`console_errors:${cur.consoleErrors.length}`);
+  }
+  if (!base) {
+    return {
+      hasBaseline: false,
+      regressionDetected: reasons.length > 0,
+      screenshotChanged: false,
+      domCountDelta: 0,
+      titleChanged: false,
+      reasons,
+    };
+  }
+  const baseHash = String(base.screenshotHash || '');
+  const curHash = String(cur.screenshotHash || '');
+  const screenshotChanged = Boolean(baseHash && curHash && baseHash !== curHash);
+  if (screenshotChanged) reasons.push('screenshot_hash_changed');
+  const baseCount = Number(base.interactiveCount ?? 0);
+  const curCount = Number(cur.interactiveCount ?? 0);
+  const domCountDelta = curCount - baseCount;
+  if (Math.abs(domCountDelta) > 0) reasons.push(`interactive_count_delta:${domCountDelta}`);
+  const titleChanged = Boolean(base.title && cur.title && String(base.title) !== String(cur.title));
+  if (titleChanged) reasons.push('title_changed');
+  if (Boolean(base.loginWallDetected) !== Boolean(cur.loginWallDetected)) {
+    reasons.push('login_wall_state_changed');
+  }
+  return {
+    hasBaseline: true,
+    regressionDetected: reasons.length > 0,
+    screenshotChanged,
+    domCountDelta,
+    titleChanged,
+    reasons,
+  };
+}
+
+export async function runVisualUiRegressionCheck(
+  {
+    url = '',
+    selector = '',
+    sessionId = '',
+    baseline = null,
+    consoleErrors = [],
+    maxChars = 4000,
+    timeoutMs = 15000,
+    signal = null,
+    allowHttpFallback = false,
+  } = {},
+  {
+    allowLoopbackForTest = false,
+    sessionRuntime = getDefaultBrowserSessionRuntime(),
+    previewRunner = null,
+  } = {}
+) {
+  const runnerFn = typeof previewRunner === 'function' ? previewRunner : runWebVisualPreview;
+  const preview = await runnerFn(
+    { url, selector, sessionId, maxChars, timeoutMs, signal, allowHttpFallback },
+    { allowLoopbackForTest, sessionRuntime }
+  );
+  const screenshotDataUrl = String(preview?.screenshotDataUrl || '');
+  const screenshotHash = screenshotDataUrl
+    ? crypto.createHash('sha256').update(screenshotDataUrl, 'utf8').digest('hex')
+    : '';
+  const interactiveElements = Array.isArray(preview?.interactiveElements) ? preview.interactiveElements : [];
+  const loginWall = preview?.loginWall && typeof preview.loginWall === 'object'
+    ? { detected: Boolean(preview.loginWall.detected), reason: String(preview.loginWall.reason || '') }
+    : { detected: false, reason: '' };
+  const cleanErrors = (Array.isArray(consoleErrors) ? consoleErrors : [])
+    .map(e => String(e || '').trim().slice(0, 240))
+    .filter(Boolean)
+    .slice(0, 20);
+  const resolvedSessionId = String(preview?.sessionId || sessionId || '').trim();
+  const resolvedUrl = String(preview?.url || url || '').trim();
+
+  const comparison = compareVisualCheckSnapshots(baseline, {
+    screenshotHash,
+    interactiveCount: interactiveElements.length,
+    title: String(preview?.title || ''),
+    loginWallDetected: loginWall.detected,
+    consoleErrors: cleanErrors,
+  });
+
+  const credentialPrompt = loginWall.detected
+    ? buildOutOfBandCredentialPrompt({
+        sessionId: resolvedSessionId,
+        url: resolvedUrl,
+        reason: loginWall.reason || 'login_wall_detected',
+        fields: /2fa|otp|mfa|code/i.test(loginWall.reason) ? ['totp'] : ['username', 'password'],
+      })
+    : null;
+
+  return {
+    ok: Boolean(preview?.ok),
+    runner: String(preview?.runner || 'playwright'),
+    url: resolvedUrl,
+    title: String(preview?.title || ''),
+    sessionId: resolvedSessionId,
+    chromiumUnavailable: Boolean(preview?.chromiumUnavailable),
+    screenshotDataUrl,
+    screenshotHash,
+    interactiveCount: interactiveElements.length,
+    interactiveElements,
+    loginWall,
+    credentialPrompt,
+    comparison,
+    consoleErrors: cleanErrors,
+    checkedAt: new Date().toISOString(),
+    ...(preview?.error ? { error: String(preview.error) } : {}),
+  };
 }
 
 export async function runWebBrowseExtract(

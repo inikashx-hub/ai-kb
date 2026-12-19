@@ -25,13 +25,20 @@ import {
   formatSessionCookieHeader,
   hashPasscode,
   mergePrewarmCacheEntries,
+  CODE_PACK_ROUTINE_TEMPLATES,
+  buildCodeRoutineWorktreePrompt,
+  getPackRoutineTemplates,
+  isCodePackRoutine,
+  matchesCodeRoutineTrigger,
   normalizeAllowedConnectors,
   normalizeRoutineEventSource,
+  parseCodeRoutineWebhookEvent,
   parseCookieHeader,
   planIdlePrewarmBatch,
   randomTokenBase64Url,
   resolveRoutineTargetRole,
   shouldDeliverRoutineResult,
+  shouldTriggerRegressionRecurrence,
   verifyCookieRequestOrigin,
   verifyPasscodeHash,
   verifyPasskeyAssertionResponse,
@@ -1189,7 +1196,7 @@ export function createLocalEdgeRouter({
     });
   }
 
-  const triggerRoutineById = async (routineId, triggerSource = 'manual', { overrideQuota = false } = {}) => {
+  const triggerRoutineById = async (routineId, triggerSource = 'manual', { overrideQuota = false, codeEvent = null } = {}) => {
     const r = wsDb.prepare('SELECT * FROM routines WHERE id = ?').get(routineId);
     if (!r) return null;
     const nowMs = Date.now();
@@ -1216,6 +1223,12 @@ export function createLocalEdgeRouter({
     try {
       allowedConnectors = normalizeAllowedConnectors(JSON.parse(r.allowed_connectors_json || '[]'));
     } catch {}
+    let parsedEventSource = {};
+    try { parsedEventSource = normalizeRoutineEventSource(JSON.parse(r.event_source_json || '{}')); } catch {}
+    const routineIsCodePack = isCodePackRoutine({
+      allowedConnectors,
+      eventSource: parsedEventSource,
+    });
 
     const role = resolveRoutineTargetRole(r.target_role, { defaultRole: 'worker' });
     const routineRunId = makeThreadUid('rrun');
@@ -1259,6 +1272,18 @@ export function createLocalEdgeRouter({
       }
     } catch {}
 
+    if (routineIsCodePack) {
+      const codePrompt = buildCodeRoutineWorktreePrompt(
+        { title: r.title, goalPrompt: enrichedGoalPrompt },
+        codeEvent || null,
+        {
+          baseRef: codeEvent?.commitSha || codeEvent?.branch || parsedEventSource?.baseBranch || 'HEAD',
+          draftPr: parsedEventSource?.draftPr !== false,
+        }
+      );
+      enrichedGoalPrompt = codePrompt;
+    }
+
     const wsByokKey = await authService.getWorkspaceByokKey(cleanWs).catch(() => '');
     const poolKeys = Array.isArray(getGeminiKeys?.()) ? getGeminiKeys() : [];
     const effectiveHasKeys = Boolean(wsByokKey || hasGeminiKeys() || poolKeys.length > 0);
@@ -1288,9 +1313,21 @@ export function createLocalEdgeRouter({
         routineRunId,
         notifyMode: r.notify_mode || 'always',
         allowedConnectors,
-        domainPackId: activePack.id,
+        domainPackId: routineIsCodePack ? 'software-engineering' : activePack.id,
         workspaceTokens: vaultedWorkspaceTokens,
         isAutonomous: true,
+        isCodeRoutine: routineIsCodePack,
+        routineTitle: r.title,
+        routineGoalPrompt: String(r.goal_prompt || ''),
+        codeEvent: codeEvent || null,
+        codeLoopConfig: routineIsCodePack ? {
+          autoCreateWorktree: parsedEventSource?.autoCreateWorktree !== false,
+          draftPr: parsedEventSource?.draftPr !== false,
+          requireVerification: parsedEventSource?.requireVerification !== false,
+          baseBranch: parsedEventSource?.baseBranch || '',
+          maxLoopDays: Number(parsedEventSource?.maxLoopDays || 30),
+          maxIterations: Number(parsedEventSource?.maxIterations || 8),
+        } : null,
         onSettled: ({ fullText, toolCalls = [], meta = {}, error = '' }) => {
           settledSyncStatus = error ? 'error' : 'done';
           const settledAt = new Date().toISOString();
@@ -2911,6 +2948,65 @@ export function createLocalEdgeRouter({
       buildServerStudyStateAsync,
       buildServerDomainStateAsync: buildServerStudyStateAsync,
       triggerRoutineById,
+      triggerRegressionRecurrence: async (input = {}) => {
+        const nowMs = Number(input.nowMs) || Date.now();
+        const event = parseCodeRoutineWebhookEvent({
+          rawEventType: 'regression_recurrence',
+          body: {
+            ...input,
+            eventType: 'regression_recurrence',
+            signature: input.signature || input.errorSignature || '',
+          },
+          nowMs,
+        });
+        if (!event.errorSignature) {
+          return { ok: false, triggered: [], reason: 'empty_signature' };
+        }
+        const metaKey = 'code_regression_history';
+        let history = [];
+        try {
+          const row = wsDb.prepare('SELECT value FROM workspace_meta WHERE key = ?').get(metaKey);
+          if (row?.value) {
+            const parsed = JSON.parse(row.value);
+            if (Array.isArray(parsed)) history = parsed;
+          }
+        } catch {}
+        history.push({ signature: event.errorSignature, tsMs: nowMs, triggered: false });
+        const cutoff = nowMs - 30 * 24 * 60 * 60_000;
+        history = history.filter(h => h && Number(h.tsMs || 0) >= cutoff).slice(-200);
+
+        const routines = listRoutines().filter(r => r.enabled && isCodePackRoutine(r));
+        const triggered = [];
+        const skipped = [];
+        let anyTriggered = false;
+        for (const r of routines) {
+          if (r.eventSource?.provider !== 'regression') continue;
+          const minRecurrences = Math.max(1, Number(input.minRecurrences ?? r.eventSource?.minRecurrences) || 2);
+          const cooldownMs = Math.max(0, Number(input.cooldownMs ?? ((r.eventSource?.cooldownMinutes ?? 120) * 60_000)));
+          const windowMs = Math.max(60_000, Number(input.windowMs) || 24 * 60 * 60_000);
+          const gate = shouldTriggerRegressionRecurrence(history, event.errorSignature, {
+            minRecurrences,
+            windowMs,
+            cooldownMs,
+            nowMs,
+          });
+          const evWithCount = { ...event, recurrenceCount: Math.max(event.recurrenceCount, gate.count) };
+          if (!gate.shouldTrigger || !matchesCodeRoutineTrigger(r, evWithCount)) {
+            skipped.push({ routineId: r.id, reason: gate.shouldTrigger ? 'filter_mismatch' : gate.reason, count: gate.count });
+            continue;
+          }
+          const runOut = await triggerRoutineById(r.id, 'regression_recurrence', { codeEvent: evWithCount });
+          anyTriggered = true;
+          triggered.push({ routineId: r.id, count: gate.count, run: runOut });
+        }
+        if (anyTriggered && history.length > 0) {
+          history[history.length - 1].triggered = true;
+        }
+        wsDb.prepare(
+          'INSERT INTO workspace_meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at'
+        ).run(metaKey, JSON.stringify(history), new Date(nowMs).toISOString());
+        return { ok: true, signature: event.errorSignature, triggered, skipped };
+      },
       ingestCanonicalEventAsync,
       evaluateServerProactiveCuesAsync,
       pruneProactiveQueues,
@@ -3359,20 +3455,106 @@ export function createLocalEdgeRouter({
     return sendSessionCookieResponse(res, req, out.session, 200);
   });
 
+  const verifyGitHubHmacSha256 = async (rawBodyStr, sigHeader, secret) => {
+    const provided = String(sigHeader || '').trim();
+    const sec = String(secret || '').trim();
+    if (!provided || !sec || !/^sha256=[0-9a-f]{64}$/i.test(provided)) return false;
+    const expected = `sha256=${crypto.createHmac('sha256', sec).update(String(rawBodyStr || ''), 'utf8').digest('hex')}`;
+    return Boolean(await constantTimeEqual(provided.toLowerCase(), expected.toLowerCase()));
+  };
+
+  router.post('/webhooks/github', async (req, res) => {
+    const wsId = sanitizeTenantId(req.query.workspaceId || req.get('x-workspace-id') || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
+    const ctx = await getWorkspaceContextAsync(wsId);
+    req.wsCtx = ctx;
+    const sigHeader = req.get('x-hub-signature-256') || '';
+    if (!sigHeader) {
+      return res.status(401).json({ error: 'Missing X-Hub-Signature-256 header' });
+    }
+    const rawBodyStr = typeof req.rawBody === 'string' ? req.rawBody : JSON.stringify(req.body || {});
+    const envSecret = String(process.env.GITHUB_WEBHOOK_SECRET || '').trim();
+    const envMatched = envSecret ? await verifyGitHubHmacSha256(rawBodyStr, sigHeader, envSecret) : false;
+
+    const rows = ctx.wsDb
+      .prepare('SELECT id, title, enabled, schedule_kind, allowed_connectors_json, event_source_json, webhook_secret FROM routines WHERE enabled = 1')
+      .all();
+    const authenticatedRows = [];
+    for (const row of rows) {
+      if (envMatched || (row.webhook_secret && (await verifyGitHubHmacSha256(rawBodyStr, sigHeader, row.webhook_secret)))) {
+        authenticatedRows.push(row);
+      }
+    }
+    if (authenticatedRows.length === 0) {
+      return res.status(401).json({ error: 'Invalid GitHub webhook signature' });
+    }
+
+    const event = parseCodeRoutineWebhookEvent({
+      headers: req.headers,
+      body: req.body && typeof req.body === 'object' ? req.body : {},
+    });
+    const triggered = [];
+    const skipped = [];
+    for (const row of authenticatedRows) {
+      let connectors = [];
+      let evSrc = {};
+      try { connectors = JSON.parse(row.allowed_connectors_json || '[]'); } catch {}
+      try { evSrc = JSON.parse(row.event_source_json || '{}'); } catch {}
+      const routineObj = { id: row.id, enabled: Boolean(row.enabled), allowedConnectors: connectors, eventSource: evSrc };
+      if (!isCodePackRoutine(routineObj)) continue;
+      if (!matchesCodeRoutineTrigger(routineObj, event)) {
+        skipped.push({ routineId: row.id, reason: 'event_filter_mismatch' });
+        continue;
+      }
+      const out = await ctx.triggerRoutineById(row.id, 'github_webhook', { codeEvent: event });
+      triggered.push({ routineId: row.id, out });
+    }
+    if (triggered.length === 0) {
+      return res.status(200).json({ ok: true, matched: 0, skipped: true, eventType: event.eventType, details: skipped });
+    }
+    return res.status(202).json({ ok: true, matched: triggered.length, eventType: event.eventType, triggered, skipped });
+  });
+
   router.post('/webhooks/:routineId', async (req, res) => {
     const rtnId = String(req.params.routineId || '').trim();
     const wsId = sanitizeTenantId(req.query.workspaceId || req.get('x-workspace-id') || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
     const ctx = await getWorkspaceContextAsync(wsId);
     req.wsCtx = ctx;
-    const row = ctx.wsDb.prepare('SELECT webhook_secret FROM routines WHERE id = ?').get(rtnId);
+    const row = ctx.wsDb
+      .prepare('SELECT id, enabled, allowed_connectors_json, event_source_json, webhook_secret FROM routines WHERE id = ?')
+      .get(rtnId);
     if (!row) return res.status(404).json({ error: 'Routine not found' });
-    const authHdr = req.get('authorization') || '';
-    const bearer = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.replace(/^Bearer\s+/i, '').trim() : '';
-    const provided = bearer || req.get('x-webhook-secret') || String(req.query.token || '');
-    if (!row.webhook_secret || !(await constantTimeEqual(provided, row.webhook_secret))) {
-      return res.status(401).json({ error: 'Invalid webhook secret' });
+    const sigHeader = req.get('x-hub-signature-256') || '';
+    if (sigHeader) {
+      const rawBodyStr = typeof req.rawBody === 'string' ? req.rawBody : JSON.stringify(req.body || {});
+      if (!row.webhook_secret || !(await verifyGitHubHmacSha256(rawBodyStr, sigHeader, row.webhook_secret))) {
+        return res.status(401).json({ error: 'Invalid GitHub webhook signature' });
+      }
+    } else {
+      const authHdr = req.get('authorization') || '';
+      const bearer = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.replace(/^Bearer\s+/i, '').trim() : '';
+      const provided = bearer || req.get('x-webhook-secret') || String(req.query.token || '');
+      if (!row.webhook_secret || !(await constantTimeEqual(provided, row.webhook_secret))) {
+        return res.status(401).json({ error: 'Invalid webhook secret' });
+      }
     }
-    const out = await ctx.triggerRoutineById(rtnId, 'webhook');
+    let connectors = [];
+    let evSrc = {};
+    try { connectors = JSON.parse(row.allowed_connectors_json || '[]'); } catch {}
+    try { evSrc = JSON.parse(row.event_source_json || '{}'); } catch {}
+    const routineObj = { id: row.id, enabled: Boolean(row.enabled), allowedConnectors: connectors, eventSource: evSrc };
+    const hasGithubHeaders = Boolean(req.get('x-github-event') || sigHeader);
+    let codeEvent = null;
+    if (isCodePackRoutine(routineObj) && (hasGithubHeaders || ['github', 'ci', 'regression'].includes(String(evSrc?.provider || '').toLowerCase()))) {
+      codeEvent = parseCodeRoutineWebhookEvent({
+        headers: req.headers,
+        body: req.body && typeof req.body === 'object' ? req.body : {},
+      });
+      if (hasGithubHeaders && !matchesCodeRoutineTrigger(routineObj, codeEvent)) {
+        return res.status(200).json({ ok: true, skipped: true, reason: 'event_filter_mismatch', eventType: codeEvent.eventType });
+      }
+    }
+    const triggerSrc = hasGithubHeaders ? 'github_webhook' : 'webhook';
+    const out = await ctx.triggerRoutineById(rtnId, triggerSrc, codeEvent ? { codeEvent } : {});
     if (out?.missingKey) {
       return res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server.', code: 'MISSING_API_KEY' });
     }
@@ -4563,7 +4745,16 @@ export function createLocalEdgeRouter({
   });
 
   router.get('/routines', requireAuth, (req, res) => {
-    res.json({ ok: true, routines: req.wsCtx.listRoutines(), templates: ROUTINE_TEMPLATES });
+    const pack = req.wsCtx.getActiveDomainPack();
+    const templates = getPackRoutineTemplates(pack);
+    res.json({ ok: true, routines: req.wsCtx.listRoutines(), templates, codeTemplates: CODE_PACK_ROUTINE_TEMPLATES });
+  });
+
+  router.post('/routines/regression-event', requireAuth, requireRole('member'), async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const out = await req.wsCtx.triggerRegressionRecurrence(body);
+    if (!out?.ok) return res.status(400).json({ ok: false, error: out?.reason || 'Invalid regression event' });
+    return res.status(out.triggered?.length ? 202 : 200).json(out);
   });
 
   router.post('/routines', requireAuth, requireRole('member'), (req, res) => {
@@ -6426,6 +6617,7 @@ export function createLocalEdgeRouter({
     createReminder: (...args) => defaultCtx.createReminder(...args),
     upsertRoutineRecord: (...args) => defaultCtx.upsertRoutineRecord(...args),
     triggerRoutineById: (...args) => defaultCtx.triggerRoutineById(...args),
+    triggerRegressionRecurrence: (...args) => defaultCtx.triggerRegressionRecurrence(...args),
     createRoutineRunEntry: (...args) => defaultCtx.createRoutineRunEntry(...args),
     settleRoutineRunEntry: (...args) => defaultCtx.settleRoutineRunEntry(...args),
     listRoutineRuns: (...args) => defaultCtx.listRoutineRuns(...args),

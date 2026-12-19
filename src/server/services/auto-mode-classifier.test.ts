@@ -17,6 +17,10 @@ test('isMutatingToolForAutoMode identifies mutating code_*, code_exec, and write
   assert.equal(isMutatingToolForAutoMode('code_rollback', { path: 'src/a.ts' }), true);
   assert.equal(isMutatingToolForAutoMode('code_exec', { command: 'npm', args: ['test'] }), true);
   assert.equal(isMutatingToolForAutoMode('code_exec', { command: 'git', dryRunStatus: true }), false);
+  assert.equal(isMutatingToolForAutoMode('code_exec_bg', { command: 'npm', args: ['test'] }), true);
+  assert.equal(isMutatingToolForAutoMode('code_task_stop', { taskId: 'bg_1' }), true);
+  assert.equal(isMutatingToolForAutoMode('code_task_status', { taskId: 'bg_1' }), false);
+  assert.equal(isMutatingToolForAutoMode('code_task_logs', { taskId: 'bg_1' }), false);
   assert.equal(isMutatingToolForAutoMode('code_lsp_rename', { dryRun: true }), false);
   assert.equal(isMutatingToolForAutoMode('code_lsp_rename', { dryRun: false }), true);
   assert.equal(isMutatingToolForAutoMode('code_task_board', { action: 'list' }), false);

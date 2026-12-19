@@ -899,9 +899,13 @@ export function parseSlashCommand(inputText) {
         cmd === 'mode' ||
         cmd === 'teleport' ||
         cmd === 'resume' ||
+        cmd === 'tasks' ||
         cmd === 'cli' ||
         cmd === 'ide') {
         return { cmd, arg };
+    }
+    if (cmd === 'bg' || cmd === 'jobs') {
+        return { cmd: 'tasks', arg };
     }
     if (cmd === 'review' || cmd === 'stack') {
         return { cmd: 'code-review', arg: cmd === 'stack' && !arg.includes('--stack') ? `--stack ${arg}`.trim() : arg };

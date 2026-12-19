@@ -11,6 +11,12 @@ import { copyText, domEl, resolveSiteUrl } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
 import { resolveAutonomousCodingProfile } from "../../lib/domain-packs-core.mjs";
 import {
+  buildConsoleDecisionsView,
+  buildConsoleDraOverlay,
+  buildConsoleStratumView,
+  buildConsoleSubagentView,
+  buildConsoleTaskDagView,
+  computeConsoleActionState,
   getDomainPackChromeCopy,
   getPackFunctionScope,
   parsePlanDraftFromResponse,
@@ -1104,10 +1110,18 @@ function renderCodingDiffData(diffData: any): void {
       .join("");
     return;
   }
+  const draOverlay = buildConsoleDraOverlay({ diffData, draReport: appState.codingConsoleDra });
   bodyEl.innerHTML = blocks
     .map(b => {
       const stat = files.find((f: any) => f.path === b.filePath);
       const statTxt = stat ? `+${Number(stat.additions || 0)} / -${Number(stat.deletions || 0)}` : "";
+      const flaggedForFile = draOverlay.byFile[b.filePath] || [];
+      const draBannerHtml = flaggedForFile.length
+        ? `<div class="coding-diff-dra-banner">
+            <span>DRA: ${flaggedForFile.length} flagged hunk(s) — ${escapeHtml(flaggedForFile.map((h: any) => h.flag).join(", "))}</span>
+            ${flaggedForFile[0]?.hunkId ? `<button type="button" class="batch-btn" data-dra-revert-hunk="${escapeHtml(flaggedForFile[0].hunkId)}">Revert Flagged</button>` : ""}
+          </div>`
+        : "";
       const linesHtml = b.lines
         .map(ln => {
           const cls =
@@ -1128,10 +1142,17 @@ function renderCodingDiffData(diffData: any): void {
             <span class="tabular">${escapeHtml(statTxt)}</span>
           </div>
           <pre class="coding-diff-hunk">${linesHtml}</pre>
+          ${draBannerHtml}
         </div>
       `;
     })
     .join("");
+  bodyEl.querySelectorAll("button[data-dra-revert-hunk]").forEach((btn: any) => {
+    btn.addEventListener("click", () => {
+      const hunkId = String(btn.dataset.draRevertHunk || "");
+      if (hunkId) void runCodingDraPrune({ revertHunkIds: [hunkId] });
+    });
+  });
 }
 
 function renderCodingDiagData(diagData: any): void {
@@ -1303,6 +1324,10 @@ export async function connectCodingSessionWs(sessionId = appState.codingActiveSe
             void openCodingFile(msg.path);
           }
           if (appState.codingActiveSubTab === "diff") void refreshCodingDiff();
+          if (appState.codingActiveSubTab === "console") void refreshCodingConsole({ quiet: true });
+        } else if (msg.type === "dra_pruned") {
+          void refreshCodingDiff();
+          if (appState.codingActiveSubTab === "console") void refreshCodingConsole({ quiet: true });
         }
       } catch {}
     });
@@ -1539,14 +1564,16 @@ export async function execCodingCommand(commandLine: string, opts: { approvalTok
   }
 }
 
-export function setCodingSubTab(tab: "files" | "diff" | "diagnostics" | "terminal"): void {
+export function setCodingSubTab(tab: "files" | "console" | "diff" | "diagnostics" | "terminal"): void {
   appState.codingActiveSubTab = tab;
   domEl("codingFilesPanel")?.classList.toggle("hidden", tab !== "files");
+  domEl("codingConsolePanel")?.classList.toggle("hidden", tab !== "console");
   domEl("codingDiffPanel")?.classList.toggle("hidden", tab !== "diff");
   domEl("codingDiagPanel")?.classList.toggle("hidden", tab !== "diagnostics");
   domEl("codingTermPanel")?.classList.toggle("hidden", tab !== "terminal");
-  const mapping: Array<[string, "files" | "diff" | "diagnostics" | "terminal"]> = [
+  const mapping: Array<[string, "files" | "console" | "diff" | "diagnostics" | "terminal"]> = [
     ["codingSubTabFiles", "files"],
+    ["codingSubTabConsole", "console"],
     ["codingSubTabDiff", "diff"],
     ["codingSubTabDiag", "diagnostics"],
     ["codingSubTabTerm", "terminal"],
@@ -1558,9 +1585,512 @@ export function setCodingSubTab(tab: "files" | "diff" | "diagnostics" | "termina
       b.setAttribute("aria-selected", String(key === tab));
     }
   }
-  if (appState.codingActiveSessionId) {
+  if (tab === "console") {
+    void refreshCodingConsole({ quiet: true });
+  } else if (appState.codingActiveSessionId) {
     if (tab === "files") void loadCodingFiles({ quiet: true });
     else if (tab === "diff") void refreshCodingDiff();
+  }
+}
+
+function renderCodingConsoleActionBar(): void {
+  const sessions = Array.isArray(appState.codingSessions) ? appState.codingSessions : [];
+  const activeSession = sessions.find((s: any) => getCodingSessionSid(s) === appState.codingActiveSessionId) || null;
+  const subView = buildConsoleSubagentView({
+    sessions,
+    activeSessionId: appState.codingActiveSessionId || "",
+    subagents: appState.codingConsoleSubagents,
+    leases: appState.codingConsoleLeases,
+  });
+  const perms = Array.isArray(appState.codingConsoleTeam?.permissions) ? appState.codingConsoleTeam.permissions : [];
+  const st = computeConsoleActionState({
+    activeSession,
+    pendingExec: appState.codingPendingExec,
+    teamPermissions: perms,
+    checkpoints: appState.codingConsoleCheckpoints,
+    subagentWorktrees: subView.childWorktrees,
+    diffData: appState.codingDiffData,
+  });
+  const approveBtn = domEl("codingActionApproveBtn") as HTMLButtonElement | null;
+  const approveCount = domEl("codingActionApproveCount");
+  const rewindBtn = domEl("codingActionRewindBtn") as HTMLButtonElement | null;
+  const mergeBtn = domEl("codingActionMergeBtn") as HTMLButtonElement | null;
+  const draftPrBtn = domEl("codingActionDraftPrBtn") as HTMLButtonElement | null;
+  if (approveBtn) approveBtn.disabled = !st.canApprove;
+  if (approveCount) approveCount.textContent = st.pendingApprovals ? `(${st.pendingApprovals})` : "";
+  if (rewindBtn) rewindBtn.disabled = !st.canRewind;
+  if (mergeBtn) mergeBtn.disabled = !st.canMerge;
+  if (draftPrBtn) draftPrBtn.disabled = !st.canOpenDraftPr;
+}
+
+export function renderCodingConsole(): void {
+  renderCodingConsoleActionBar();
+
+  // 1. Live Task DAG
+  const dagMeta = domEl("codingConsoleDagMeta");
+  const dagEl = domEl("codingConsoleTaskDag");
+  const dag = buildConsoleTaskDagView(appState.codingConsoleTeam);
+  if (dagMeta) {
+    dagMeta.textContent = `${dag.counts.total} task(s) · ${dag.counts.ready} ready · ${dag.counts.blocked} blocked${dag.counts.quarantined ? ` · ${dag.counts.quarantined} quarantined` : ""}`;
+  }
+  if (dagEl) {
+    if (!dag.layers.length) {
+      dagEl.innerHTML = `<div class="meta">No team tasks yet. Add a task above or let the coordinator split work into a DAG.</div>`;
+    } else {
+      dagEl.innerHTML = dag.layers
+        .map((layer) => {
+          const rows = layer.nodes
+            .map((n: any) => {
+              const rowCls = n.isQuarantined ? "is-danger" : n.status === "completed" ? "is-ok" : n.status === "blocked" ? "is-warn" : "";
+              const badgeCls = n.isQuarantined ? "danger" : n.status === "completed" ? "ok" : n.status === "blocked" ? "warn" : "";
+              const depTxt = n.unresolvedBlockers.length ? ` · waiting on ${n.unresolvedBlockers.join(", ")}` : "";
+              const actions = n.status === "completed"
+                ? ""
+                : `<div class="btns">
+                    ${n.isReady ? `<button type="button" class="batch-btn" data-dag-action="claim" data-dag-id="${escapeHtml(n.id)}">Claim</button>` : ""}
+                    ${n.status !== "quarantined" ? `<button type="button" class="batch-btn" data-dag-action="complete" data-dag-id="${escapeHtml(n.id)}">Done</button>` : ""}
+                  </div>`;
+              return `
+                <div class="coding-console-row ${rowCls}">
+                  <div class="coding-console-row-main">
+                    <div class="coding-console-row-title">
+                      <span class="coding-console-status ${badgeCls}">${escapeHtml(n.status)}</span>
+                      ${escapeHtml(n.title)}
+                    </div>
+                    <div class="meta tabular">${escapeHtml(n.id)}${n.owner ? ` · ${escapeHtml(n.owner)}` : ""}${escapeHtml(depTxt)}${n.quarantineReason ? ` · ${escapeHtml(n.quarantineReason)}` : ""}</div>
+                  </div>
+                  ${actions}
+                </div>`;
+            })
+            .join("");
+          return `<div class="coding-console-layer-hdr">Layer ${layer.layer}</div>${rows}`;
+        })
+        .join("");
+      dagEl.querySelectorAll("button[data-dag-action]").forEach((btn: any) => {
+        btn.addEventListener("click", async () => {
+          const taskId = String(btn.dataset.dagId || "");
+          const action = String(btn.dataset.dagAction || "claim");
+          if (!taskId) return;
+          const resp = await fetch(resolveSiteUrl(`api/coding/team/tasks/${encodeURIComponent(taskId)}`), {
+            method: "POST",
+            credentials: "same-origin",
+            headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ action }),
+          }).catch(() => null);
+          if (resp?.ok) {
+            await refreshCodingConsole({ quiet: true });
+          } else {
+            const d = await resp?.json().catch(() => ({}));
+            setCodingNotice(d?.error || "Task update failed.", "err");
+          }
+        });
+      });
+    }
+  }
+
+  // 2. Subagent Worktrees & Leases
+  const subMeta = domEl("codingConsoleSubagentsMeta");
+  const subEl = domEl("codingConsoleSubagents");
+  const subView = buildConsoleSubagentView({
+    sessions: Array.isArray(appState.codingSessions) ? appState.codingSessions : [],
+    activeSessionId: appState.codingActiveSessionId || "",
+    subagents: appState.codingConsoleSubagents,
+    leases: appState.codingConsoleLeases,
+  });
+  if (subMeta) {
+    subMeta.textContent = `${subView.worktrees.length} wt · ${subView.activeLeaseCount} lease(s) · ${subView.definitions.length} def(s)`;
+  }
+  if (subEl) {
+    const wtHtml = subView.worktrees.length
+      ? subView.worktrees
+          .map((w: any) => {
+            const leaseTxt = w.leases.length
+              ? ` · leases: ${w.leases.map((l: any) => l.path || l.symbol || l.owner).slice(0, 3).join(", ")}`
+              : "";
+            return `
+              <div class="coding-console-row ${w.isActive ? "is-ok" : ""}">
+                <div class="coding-console-row-main">
+                  <div class="coding-console-row-title">
+                    <span class="coding-console-status ${w.isActive ? "ok" : ""}">${w.isActive ? "active" : "child"}</span>
+                    ${escapeHtml(w.branch)}
+                  </div>
+                  <div class="meta tabular">${escapeHtml(w.title)} · epoch ${w.worktreeEpoch}${escapeHtml(leaseTxt)}</div>
+                </div>
+                ${w.canMerge ? `<button type="button" class="batch-btn" data-merge-child="${escapeHtml(w.sessionId)}" data-merge-branch="${escapeHtml(w.branch)}">Merge</button>` : ""}
+              </div>`;
+          })
+          .join("")
+      : `<div class="meta">No active worktrees yet.</div>`;
+    const defHtml = subView.definitions.length
+      ? `<div class="coding-console-layer-hdr">Configured Subagents</div>` +
+        subView.definitions
+          .map(
+            (d: any) => `
+            <div class="coding-console-row">
+              <div class="coding-console-row-main">
+                <div class="coding-console-row-title">${escapeHtml(d.name)} <span class="meta">${escapeHtml(d.model)} · ${escapeHtml(d.isolation)}</span></div>
+                <div class="meta">${escapeHtml(d.description || d.source || "")}</div>
+              </div>
+            </div>`
+          )
+          .join("")
+      : "";
+    subEl.innerHTML = wtHtml + defHtml;
+    subEl.querySelectorAll("button[data-merge-child]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        void mergeChildSubagent(String(btn.dataset.mergeChild || ""), String(btn.dataset.mergeBranch || ""));
+      });
+    });
+  }
+
+  // 3. Hook & Classifier Decisions
+  const decMeta = domEl("codingConsoleDecisionsMeta");
+  const decEl = domEl("codingConsoleDecisions");
+  const dec = buildConsoleDecisionsView({
+    hooksConfig: appState.codingConsoleHooks,
+    securityPolicy: appState.codingConsolePolicy,
+    pendingExec: appState.codingPendingExec,
+    teamPermissions: appState.codingConsoleTeam?.permissions || [],
+  });
+  if (decMeta) {
+    decMeta.textContent = `mode: ${dec.mode} · ${dec.pendingCount} pending · ${dec.blockedCount} blocked`;
+  }
+  if (decEl) {
+    const previewHtml = appState.codingConsoleLastPreview
+      ? `<div class="coding-console-row ${appState.codingConsoleLastPreview.blocked ? "is-danger" : "is-ok"}">
+          <div class="coding-console-row-main">
+            <div class="coding-console-row-title">Preview: ${escapeHtml(appState.codingConsoleLastPreview.decision)}</div>
+            <div class="meta">${escapeHtml(appState.codingConsoleLastPreview.reason || "")}</div>
+          </div>
+        </div>`
+      : "";
+    const rowsHtml = dec.items.length
+      ? dec.items
+          .map((item: any) => {
+            const cls = item.status === "blocked" ? "is-danger" : item.status === "pending" ? "is-warn" : item.status === "allowed" ? "is-ok" : "";
+            const badgeCls = item.status === "blocked" ? "danger" : item.status === "pending" ? "warn" : item.status === "allowed" ? "ok" : "";
+            const act = item.status === "pending" && item.kind === "team_permission" && item.requestId
+              ? `<div class="btns">
+                  <button type="button" class="batch-btn" data-perm-id="${escapeHtml(item.requestId)}" data-perm-dec="approved_once">Approve</button>
+                  <button type="button" class="batch-btn" data-perm-id="${escapeHtml(item.requestId)}" data-perm-dec="denied">Deny</button>
+                </div>`
+              : item.status === "pending" && item.kind === "exec_approval"
+                ? `<button type="button" class="batch-btn" data-approve-exec="1">Approve</button>`
+                : "";
+            return `
+              <div class="coding-console-row ${cls}">
+                <div class="coding-console-row-main">
+                  <div class="coding-console-row-title">
+                    <span class="coding-console-status ${badgeCls}">${escapeHtml(item.status)}</span>
+                    ${escapeHtml(item.title)}
+                  </div>
+                  <div class="meta">${escapeHtml(item.detail)}${item.exitCode !== null ? ` (exit ${item.exitCode})` : ""}</div>
+                </div>
+                ${act}
+              </div>`;
+          })
+          .join("")
+      : `<div class="meta">No recent hook or classifier decisions.</div>`;
+    decEl.innerHTML = previewHtml + rowsHtml;
+    decEl.querySelectorAll("button[data-perm-id]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        void resolveTeamPermissionDecision(String(btn.dataset.permId || ""), String(btn.dataset.permDec || "approved_once"));
+      });
+    });
+    decEl.querySelectorAll("button[data-approve-exec]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        void approveFirstPendingAction();
+      });
+    });
+  }
+
+  // 4. Diff & DRA Residue Flags
+  const draEl = domEl("codingConsoleDra");
+  const draOverlay = buildConsoleDraOverlay({
+    diffData: appState.codingDiffData,
+    draReport: appState.codingConsoleDra,
+  });
+  if (draEl) {
+    const summaryRow = `<div class="meta tabular">${draOverlay.totalFiles} file(s) · +${draOverlay.totalAdditions}/-${draOverlay.totalDeletions} · ${draOverlay.flaggedCount}/${draOverlay.totalHunks} hunk(s) flagged</div>`;
+    if (!draOverlay.flaggedHunks.length) {
+      draEl.innerHTML = `${summaryRow}<div class="meta">${escapeHtml(draOverlay.summary || "No residue flags detected.")}</div>`;
+    } else {
+      draEl.innerHTML =
+        summaryRow +
+        draOverlay.flaggedHunks
+          .map(
+            (h: any) => `
+            <div class="coding-console-row is-warn">
+              <div class="coding-console-row-main">
+                <div class="coding-console-row-title">
+                  <span class="coding-console-status warn">${escapeHtml(h.flag)}</span>
+                  ${escapeHtml(h.filePath || "diff")}
+                </div>
+                <div class="meta">${escapeHtml(h.reason || h.header || "")}</div>
+              </div>
+              ${h.revertable ? `<button type="button" class="batch-btn" data-console-dra-revert="${escapeHtml(h.hunkId)}">Revert</button>` : ""}
+            </div>`
+          )
+          .join("");
+      draEl.querySelectorAll("button[data-console-dra-revert]").forEach((btn: any) => {
+        btn.addEventListener("click", () => {
+          const id = String(btn.dataset.consoleDraRevert || "");
+          if (id) void runCodingDraPrune({ revertHunkIds: [id] });
+        });
+      });
+    }
+  }
+
+  // 5. Stratum Memory Inspector
+  const strMeta = domEl("codingConsoleStratumMeta");
+  const strEl = domEl("codingConsoleStratum");
+  const st = buildConsoleStratumView(appState.codingConsoleStratum);
+  if (strMeta) {
+    strMeta.textContent = st.ready
+      ? `L0:${st.l0SymbolCount}s · L1:${st.l1Total}${st.l1StaleNotes.length ? ` (${st.l1StaleNotes.length} stale)` : ""} · L2:${st.l2Runs.length}`
+      : "L0/L1/L2";
+  }
+  if (strEl) {
+    if (!st.ready) {
+      strEl.innerHTML = `<div class="meta">Select a worktree and click Sync to inspect Stratum memory.</div>`;
+    } else {
+      const l0Row = `<div class="meta tabular">L0: ${st.l0FileCount} file(s), ${st.l0SymbolCount} symbol(s), ${st.l0CoChangeEdges} co-change edge(s)${st.headCommit ? ` @ ${escapeHtml(st.headCommit)}` : ""}</div>`;
+      const l1Rows = [...st.l1FreshNotes, ...st.l1StaleNotes]
+        .slice(0, 12)
+        .map(
+          (n: any) => `
+          <div class="coding-console-row ${n.stale ? "is-warn" : "is-ok"}">
+            <div class="coding-console-row-main">
+              <div class="coding-console-row-title">
+                <span class="coding-console-status ${n.stale ? "warn" : "ok"}">${n.stale ? "stale" : "L1"}</span>
+                ${escapeHtml(n.title || n.category || "Verified note")}
+              </div>
+              <div class="meta">${escapeHtml(String(n.content || n.command || "").slice(0, 140))}</div>
+            </div>
+            <button type="button" class="batch-btn" data-stratum-del="${escapeHtml(n.id)}">Del</button>
+          </div>`
+        )
+        .join("");
+      const l2Rows = st.l2Runs.length
+        ? `<div class="coding-console-layer-hdr">L2 Recent Runs</div>` +
+          st.l2Runs
+            .slice(0, 4)
+            .map(
+              (r: any) => `<div class="coding-console-row"><div class="coding-console-row-main"><div class="coding-console-row-title">${escapeHtml(r.summary || r.status || "Run")}</div><div class="meta tabular">${escapeHtml(r.status || "")}</div></div></div>`
+            )
+            .join("")
+        : "";
+      const rejRows = st.rejectedPromotions.length
+        ? `<div class="coding-console-layer-hdr">Taint-Blocked (${st.rejectedPromotions.length})</div>` +
+          st.rejectedPromotions
+            .slice(0, 3)
+            .map((p: any) => `<div class="coding-console-row is-danger"><div class="coding-console-row-main"><div class="meta">${escapeHtml(p.reason || "Blocked by provenance gate")}</div></div></div>`)
+            .join("")
+        : "";
+      strEl.innerHTML = l0Row + (l1Rows || `<div class="meta">No L1 verified notes yet.</div>`) + l2Rows + rejRows;
+      strEl.querySelectorAll("button[data-stratum-del]").forEach((btn: any) => {
+        btn.addEventListener("click", async () => {
+          const noteId = String(btn.dataset.stratumDel || "");
+          if (!noteId) return;
+          const sid = appState.codingActiveSessionId || "";
+          const resp = await fetch(
+            resolveSiteUrl(`api/coding/stratum/notes/${encodeURIComponent(noteId)}${sid ? `?sessionId=${encodeURIComponent(sid)}` : ""}`),
+            { method: "DELETE", credentials: "same-origin", headers: edgeAuthHeaders() }
+          ).catch(() => null);
+          if (resp?.ok) void refreshCodingConsole({ quiet: true });
+        });
+      });
+    }
+  }
+
+  // 6. Checkpoints & Rewind
+  const cpMeta = domEl("codingConsoleCheckpointsMeta");
+  const cpEl = domEl("codingConsoleCheckpoints");
+  const cps = Array.isArray(appState.codingConsoleCheckpoints) ? appState.codingConsoleCheckpoints : [];
+  if (cpMeta) cpMeta.textContent = `${cps.length} saved`;
+  if (cpEl) {
+    if (!cps.length) {
+      cpEl.innerHTML = `<div class="meta">No checkpoints captured yet for this worktree.</div>`;
+    } else {
+      cpEl.innerHTML = cps
+        .slice(0, 10)
+        .map(
+          (cp: any) => `
+          <div class="coding-console-row">
+            <div class="coding-console-row-main">
+              <div class="coding-console-row-title">${escapeHtml(cp.label || cp.checkpointId || "Checkpoint")}</div>
+              <div class="meta tabular">${escapeHtml(String(cp.gitCommit || "").slice(0, 10))} · turn ${Number(cp.turnIndex || 0)}</div>
+            </div>
+            <button type="button" class="batch-btn" data-rewind-cp="${escapeHtml(cp.checkpointId || "")}">Rewind</button>
+          </div>`
+        )
+        .join("");
+      cpEl.querySelectorAll("button[data-rewind-cp]").forEach((btn: any) => {
+        btn.addEventListener("click", () => {
+          const cpId = String(btn.dataset.rewindCp || "");
+          if (cpId) void rewindCodingSessionToCheckpoint(cpId);
+        });
+      });
+    }
+  }
+}
+
+export async function refreshCodingConsole(opts: { quiet?: boolean } = {}): Promise<void> {
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  const qSid = sid ? `?sessionId=${encodeURIComponent(sid)}` : "";
+  const reqs: Array<Promise<any>> = [
+    fetch(resolveSiteUrl("api/coding/team"), { credentials: "same-origin", headers: edgeAuthHeaders() }).then(r => r.json()).catch(() => null),
+    fetch(resolveSiteUrl("api/coding/team/leases"), { credentials: "same-origin", headers: edgeAuthHeaders() }).then(r => r.json()).catch(() => null),
+    fetch(resolveSiteUrl(`api/coding/hooks${qSid}`), { credentials: "same-origin", headers: edgeAuthHeaders() }).then(r => r.json()).catch(() => null),
+    fetch(resolveSiteUrl("api/coding/security/policy"), { credentials: "same-origin", headers: edgeAuthHeaders() }).then(r => r.json()).catch(() => null),
+    fetch(resolveSiteUrl(sid ? `api/coding/sessions/${encodeURIComponent(sid)}/subagents` : "api/coding/subagents"), { credentials: "same-origin", headers: edgeAuthHeaders() }).then(r => r.json()).catch(() => null),
+    fetch(resolveSiteUrl(sid ? `api/coding/sessions/${encodeURIComponent(sid)}/stratum` : "api/coding/stratum"), { credentials: "same-origin", headers: edgeAuthHeaders() }).then(r => r.json()).catch(() => null),
+  ];
+  if (sid) {
+    reqs.push(
+      fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/diff`), { credentials: "same-origin", headers: edgeAuthHeaders() }).then(r => r.json()).catch(() => null),
+      fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/checkpoints`), { credentials: "same-origin", headers: edgeAuthHeaders() }).then(r => r.json()).catch(() => null)
+    );
+  }
+  try {
+    const res = await Promise.all(reqs);
+    if (res[0]?.ok) appState.codingConsoleTeam = res[0];
+    if (res[1]?.ok) appState.codingConsoleLeases = Array.isArray(res[1].leases) ? res[1].leases : [];
+    if (res[2]?.ok) appState.codingConsoleHooks = res[2];
+    if (res[3]?.ok) appState.codingConsolePolicy = res[3];
+    if (res[4]?.ok) appState.codingConsoleSubagents = res[4];
+    if (res[5]?.ok) appState.codingConsoleStratum = res[5];
+    if (sid && res[6]) appState.codingDiffData = res[6];
+    if (sid && res[7]?.ok) appState.codingConsoleCheckpoints = Array.isArray(res[7].checkpoints) ? res[7].checkpoints : [];
+    renderCodingConsole();
+  } catch {
+    if (!opts.quiet) setCodingNotice("Failed to refresh autonomous console.", "err");
+  }
+}
+
+async function resolveTeamPermissionDecision(requestId: string, decision: string): Promise<void> {
+  if (!requestId) return;
+  const resp = await fetch(resolveSiteUrl(`api/coding/team/permissions/${encodeURIComponent(requestId)}`), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ decision }),
+  }).catch(() => null);
+  const data = await resp?.json().catch(() => ({}));
+  if (resp?.ok && data?.ok) {
+    setCodingNotice(`Permission ${decision.replace("_", " ")}.`, "ok");
+    await refreshCodingConsole({ quiet: true });
+  } else {
+    setCodingNotice(data?.error || "Failed to update permission decision.", "err");
+  }
+}
+
+async function approveFirstPendingAction(): Promise<void> {
+  if (appState.codingPendingExec?.commandLine) {
+    const pending = appState.codingPendingExec;
+    appState.codingPendingExec = null;
+    renderCodingExecApprovalBar();
+    await execCodingCommand(String(pending.commandLine), { approvalToken: String(pending.approvalToken || "") });
+    renderCodingConsoleActionBar();
+    return;
+  }
+  const perms = Array.isArray(appState.codingConsoleTeam?.permissions) ? appState.codingConsoleTeam.permissions : [];
+  const nextPerm = perms.find((p: any) => String(p?.status || "").toLowerCase() === "pending");
+  if (nextPerm?.requestId) {
+    await resolveTeamPermissionDecision(String(nextPerm.requestId), "approved_once");
+  }
+}
+
+async function rewindCodingSessionToCheckpoint(checkpointId = ""): Promise<void> {
+  const sid = appState.codingActiveSessionId;
+  const cps = Array.isArray(appState.codingConsoleCheckpoints) ? appState.codingConsoleCheckpoints : [];
+  const targetId = checkpointId || String(cps[0]?.checkpointId || "");
+  if (!sid || !targetId) {
+    setCodingNotice("No checkpoint available to rewind.", "err");
+    return;
+  }
+  const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/rewind`), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ checkpointId: targetId }),
+  }).catch(() => null);
+  const data = await resp?.json().catch(() => ({}));
+  if (resp?.ok && data?.ok) {
+    setCodingNotice(`Rewound worktree to checkpoint ${targetId}.`, "ok");
+    await refreshCodingDiff();
+    await refreshCodingConsole({ quiet: true });
+  } else {
+    setCodingNotice(data?.error || "Rewind failed.", "err");
+  }
+}
+
+async function mergeChildSubagent(childSessionId = "", childBranch = ""): Promise<void> {
+  const sid = appState.codingActiveSessionId;
+  if (!sid) return;
+  const sessions = Array.isArray(appState.codingSessions) ? appState.codingSessions : [];
+  const fallbackChild = sessions.find((s: any) => getCodingSessionSid(s) !== sid);
+  const targetSid = childSessionId || (fallbackChild ? getCodingSessionSid(fallbackChild) : "");
+  const targetBranch = childBranch || String(fallbackChild?.branch || "");
+  if (!targetSid) {
+    setCodingNotice("No child subagent worktree available to merge.", "err");
+    return;
+  }
+  const dryResp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/merge-subagent`), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ childSessionId: targetSid, childBranch: targetBranch, dryRun: true }),
+  }).catch(() => null);
+  const dryData = await dryResp?.json().catch(() => ({}));
+  if (!dryResp?.ok || !dryData?.ok) {
+    setCodingNotice(dryData?.error || "3-layer merge check failed.", "err");
+    return;
+  }
+  const mergeResp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/merge-subagent`), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ childSessionId: targetSid, childBranch: targetBranch, dryRun: false }),
+  }).catch(() => null);
+  const mergeData = await mergeResp?.json().catch(() => ({}));
+  if (mergeResp?.ok && mergeData?.ok) {
+    setCodingNotice(`Merged subagent ${targetBranch || targetSid} cleanly (3-layer check passed).`, "ok");
+    await refreshCodingDiff();
+    await refreshCodingConsole({ quiet: true });
+  } else {
+    setCodingNotice(mergeData?.error || "Subagent merge blocked by conflict gate.", "err");
+  }
+}
+
+async function runCodingDraPrune(opts: { autoRevert?: boolean; revertHunkIds?: string[] } = {}): Promise<void> {
+  const sid = appState.codingActiveSessionId;
+  if (!sid) {
+    setCodingNotice("Select a worktree session first.", "err");
+    return;
+  }
+  const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/dra-prune`), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({
+      autoRevert: Boolean(opts.autoRevert),
+      revertHunkIds: Array.isArray(opts.revertHunkIds) ? opts.revertHunkIds : [],
+    }),
+  }).catch(() => null);
+  const data = await resp?.json().catch(() => ({}));
+  if (data) {
+    appState.codingConsoleDra = data;
+    if (opts.autoRevert || opts.revertHunkIds?.length) {
+      setCodingNotice(data.summary || (data.ok ? "Residue pruned." : "DRA prune aborted."), data.ok ? "ok" : "err");
+      await refreshCodingDiff();
+    } else {
+      setCodingNotice(data.summary || "DRA analysis complete.", "ok");
+    }
+    renderCodingConsole();
+    if (appState.codingDiffData) renderCodingDiffData(appState.codingDiffData);
+  } else {
+    setCodingNotice("DRA request failed.", "err");
   }
 }
 
@@ -1791,6 +2321,7 @@ export function initCodingWorkbenchBindings(): void {
 
   const subTabs = [
     ["codingSubTabFiles", "files"],
+    ["codingSubTabConsole", "console"],
     ["codingSubTabDiff", "diff"],
     ["codingSubTabDiag", "diagnostics"],
     ["codingSubTabTerm", "terminal"],
@@ -1801,6 +2332,146 @@ export function initCodingWorkbenchBindings(): void {
       btn.dataset.bound = "1";
       btn.addEventListener("click", () => setCodingSubTab(tab));
     }
+  }
+
+  // One-click autonomous console action bar
+  const actApprove = domEl("codingActionApproveBtn");
+  if (actApprove && !actApprove.dataset.bound) {
+    actApprove.dataset.bound = "1";
+    actApprove.addEventListener("click", () => void approveFirstPendingAction());
+  }
+  const actRewind = domEl("codingActionRewindBtn");
+  if (actRewind && !actRewind.dataset.bound) {
+    actRewind.dataset.bound = "1";
+    actRewind.addEventListener("click", () => void rewindCodingSessionToCheckpoint(""));
+  }
+  const actMerge = domEl("codingActionMergeBtn");
+  if (actMerge && !actMerge.dataset.bound) {
+    actMerge.dataset.bound = "1";
+    actMerge.addEventListener("click", () => void mergeChildSubagent("", ""));
+  }
+  const actDraftPr = domEl("codingActionDraftPrBtn");
+  if (actDraftPr && !actDraftPr.dataset.bound) {
+    actDraftPr.dataset.bound = "1";
+    actDraftPr.addEventListener("click", () => {
+      appState.codingPrModalOpen = true;
+      domEl("codingPrModal")?.classList.remove("hidden");
+      const draftCb = domEl("codingPrDraftCheckbox") as HTMLInputElement | null;
+      if (draftCb) draftCb.checked = true;
+      renderCodingSessionSelect();
+    });
+  }
+  const actRefresh = domEl("codingConsoleRefreshBtn");
+  if (actRefresh && !actRefresh.dataset.bound) {
+    actRefresh.dataset.bound = "1";
+    actRefresh.addEventListener("click", () => void refreshCodingConsole());
+  }
+
+  // Console inline forms & DRA/Stratum buttons
+  const dagAddForm = domEl("codingDagAddForm");
+  if (dagAddForm && !dagAddForm.dataset.bound) {
+    dagAddForm.dataset.bound = "1";
+    dagAddForm.addEventListener("submit", async (e: Event) => {
+      e.preventDefault();
+      const inp = domEl("codingDagTitleInput") as HTMLInputElement | null;
+      const title = String(inp?.value || "").trim();
+      if (!title) return;
+      const resp = await fetch(resolveSiteUrl("api/coding/team/tasks"), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ title }),
+      }).catch(() => null);
+      if (resp?.ok) {
+        if (inp) inp.value = "";
+        await refreshCodingConsole({ quiet: true });
+      } else {
+        setCodingNotice("Failed to add DAG task.", "err");
+      }
+    });
+  }
+
+  const previewForm = domEl("codingPolicyPreviewForm");
+  if (previewForm && !previewForm.dataset.bound) {
+    previewForm.dataset.bound = "1";
+    previewForm.addEventListener("submit", async (e: Event) => {
+      e.preventDefault();
+      const inp = domEl("codingPolicyPreviewInput") as HTMLInputElement | null;
+      const commandLine = String(inp?.value || "").trim();
+      if (!commandLine) return;
+      const resp = await fetch(resolveSiteUrl("api/coding/security/preview"), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ commandLine, toolName: "code_exec" }),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      const verdict = data?.autoModeVerdict || data || {};
+      appState.codingConsoleLastPreview = {
+        decision: String(verdict.decision || data?.decision || "unknown"),
+        blocked: verdict.decision === "deny" || data?.allowed === false,
+        reason: String(verdict.reason || data?.reason || commandLine),
+      };
+      renderCodingConsole();
+    });
+  }
+
+  const draAnalyzeBtn = domEl("codingDraAnalyzeBtn");
+  if (draAnalyzeBtn && !draAnalyzeBtn.dataset.bound) {
+    draAnalyzeBtn.dataset.bound = "1";
+    draAnalyzeBtn.addEventListener("click", () => void runCodingDraPrune({ autoRevert: false }));
+  }
+  const draPruneBtn = domEl("codingDraPruneBtn");
+  if (draPruneBtn && !draPruneBtn.dataset.bound) {
+    draPruneBtn.dataset.bound = "1";
+    draPruneBtn.addEventListener("click", () => void runCodingDraPrune({ autoRevert: true }));
+  }
+
+  const stratumSyncBtn = domEl("codingStratumRefreshBtn");
+  if (stratumSyncBtn && !stratumSyncBtn.dataset.bound) {
+    stratumSyncBtn.dataset.bound = "1";
+    stratumSyncBtn.addEventListener("click", async () => {
+      const sid = appState.codingActiveSessionId || "";
+      const resp = await fetch(resolveSiteUrl("api/coding/stratum/refresh"), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ sessionId: sid, buildSymbols: true }),
+      }).catch(() => null);
+      if (resp?.ok) {
+        setCodingNotice("Stratum memory refreshed.", "ok");
+        await refreshCodingConsole({ quiet: true });
+      } else {
+        setCodingNotice("Failed to refresh Stratum memory.", "err");
+      }
+    });
+  }
+
+  const stratumNoteForm = domEl("codingStratumNoteForm");
+  if (stratumNoteForm && !stratumNoteForm.dataset.bound) {
+    stratumNoteForm.dataset.bound = "1";
+    stratumNoteForm.addEventListener("submit", async (e: Event) => {
+      e.preventDefault();
+      const inp = domEl("codingStratumNoteInput") as HTMLInputElement | null;
+      const content = String(inp?.value || "").trim();
+      if (!content) return;
+      const resp = await fetch(resolveSiteUrl("api/coding/stratum/notes"), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          sessionId: appState.codingActiveSessionId || "",
+          note: { title: content.slice(0, 60), content, category: "gotcha" },
+        }),
+      }).catch(() => null);
+      if (resp?.ok) {
+        if (inp) inp.value = "";
+        await refreshCodingConsole({ quiet: true });
+      } else {
+        const d = await resp?.json().catch(() => ({}));
+        setCodingNotice(d?.error || "Failed to save Stratum note.", "err");
+      }
+    });
   }
 
   const sesSelect = domEl("codingSessionSelect") as HTMLSelectElement | null;
@@ -1981,17 +2652,18 @@ export function initCodingWorkbenchBindings(): void {
       const title = String((domEl("codingPrTitleInput") as HTMLInputElement | null)?.value || "").trim() || "AI KB Worktree Changes";
       const baseBranch = String((domEl("codingPrBaseInput") as HTMLInputElement | null)?.value || "main").trim() || "main";
       const body = String((domEl("codingPrBodyInput") as HTMLTextAreaElement | null)?.value || "").trim();
+      const draft = Boolean((domEl("codingPrDraftCheckbox") as HTMLInputElement | null)?.checked ?? true);
       const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/pr`), {
         method: "POST",
         credentials: "same-origin",
         headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ confirmed: true, title, baseBranch, body }),
+        body: JSON.stringify({ confirmed: true, title, baseBranch, body, draft }),
       }).catch(() => null);
       const data = await resp?.json().catch(() => ({}));
       if (prNotice) {
         prNotice.classList.remove("hidden");
         prNotice.textContent = data?.ok
-          ? `PR #${data.prNumber} created: ${data.url}`
+          ? `${data.draft ? "Draft " : ""}PR #${data.prNumber} created: ${data.url}`
           : data?.error || "PR creation failed.";
       }
     });

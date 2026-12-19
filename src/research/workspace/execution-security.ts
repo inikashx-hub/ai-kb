@@ -122,7 +122,7 @@ export function normalizePermissionMode(raw: unknown): PermissionMode {
   if (lower === 'auto') return 'auto';
   if (lower === 'manual' || lower === 'ask' || lower === 'default') return 'manual';
   if (lower === 'plan') return 'plan';
-  if (lower === 'acceptedits' || lower === 'accept_edits' || lower === 'accept-edits') return 'acceptEdits';
+  if (lower === 'acceptedits' || lower === 'accept_edits' || lower === 'accept-edits' || lower === 'accept edits') return 'acceptEdits';
   if (lower === 'read_only' || lower === 'readonly' || lower === 'read-only') return 'read_only';
   // Never allow bypass/yolo/skip modes; fail safe to manual.
   if (lower.includes('bypass') || lower.includes('yolo') || lower.includes('skip') || lower.includes('unsafe')) {
@@ -196,9 +196,19 @@ export function normalizePermissionPolicy(raw: any = {}): PermissionPolicy {
 function globToRegExp(glob: string): RegExp {
   const escaped = glob
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*\//g, '___DOUBLE_STAR_SLASH___')
     .replace(/\*\*/g, '___DOUBLE_STAR___')
     .replace(/\*/g, '[^/]*')
+    .replace(/___DOUBLE_STAR_SLASH___/g, '(?:.*/)?')
     .replace(/___DOUBLE_STAR___/g, '.*')
+    .replace(/\?/g, '.');
+  return new RegExp(`^${escaped}$`, 'i');
+}
+
+function bashPatternToRegExp(pattern: string): RegExp {
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*+/g, '.*')
     .replace(/\?/g, '.');
   return new RegExp(`^${escaped}$`, 'i');
 }
@@ -206,21 +216,47 @@ function globToRegExp(glob: string): RegExp {
 function ruleMatches(rule: string, toolName: string, subject: string, isRead: boolean, isEdit: boolean): boolean {
   const trimmed = rule.trim();
   if (!trimmed) return false;
-  const idx = trimmed.indexOf(':');
-  const prefix = idx >= 0 ? trimmed.slice(0, idx).toLowerCase().trim() : '';
-  const pattern = idx >= 0 ? trimmed.slice(idx + 1).trim() : trimmed;
-  const cleanSubj = subject.replace(/\\/g, '/').trim();
 
-  if (prefix) {
-    if (prefix === 'read' && !isRead && toolName !== 'code_read_file') return false;
-    if (prefix === 'edit' && !isEdit && !['code_write_file', 'code_edit_file', 'code_apply_patch'].includes(toolName)) return false;
-    if (prefix === 'bash' && !['code_exec', 'bash', 'sh', 'shell'].includes(toolName.toLowerCase())) return false;
-    if (!['read', 'edit', 'bash', '*'].includes(prefix) && prefix !== toolName.toLowerCase()) return false;
+  let prefix = '';
+  let pattern = trimmed;
+  const callMatch = trimmed.match(/^([A-Za-z_*][A-Za-z0-9_-]*)\(([\s\S]*)\)$/);
+  if (callMatch) {
+    prefix = callMatch[1].toLowerCase().trim();
+    pattern = callMatch[2].trim();
+  } else {
+    const idx = trimmed.indexOf(':');
+    if (idx >= 0) {
+      prefix = trimmed.slice(0, idx).toLowerCase().trim();
+      pattern = trimmed.slice(idx + 1).trim();
+    }
   }
 
-  if (prefix === 'bash' || toolName === 'code_exec') {
+  const cleanSubj = subject.replace(/\\/g, '/').trim();
+  const lowerTool = toolName.toLowerCase();
+
+  if (prefix) {
+    const isReadPrefix = prefix === 'read';
+    const isEditPrefix = prefix === 'edit' || prefix === 'write';
+    const isBashPrefix = prefix === 'bash' || prefix === 'sh' || prefix === 'shell';
+
+    if (isReadPrefix && !isRead && toolName !== 'code_read_file') return false;
+    if (isEditPrefix && !isEdit && !['code_write_file', 'code_edit_file', 'code_apply_patch'].includes(toolName)) return false;
+    if (isBashPrefix && !['code_exec', 'bash', 'sh', 'shell'].includes(lowerTool)) return false;
+    if (!isReadPrefix && !isEditPrefix && !isBashPrefix && prefix !== '*' && prefix !== lowerTool) return false;
+  }
+
+  if (prefix === 'bash' || prefix === 'sh' || prefix === 'shell' || lowerTool === 'code_exec') {
     if (!pattern) return false;
-    if (pattern.includes('*')) return globToRegExp(pattern).test(cleanSubj);
+    if (pattern === '*') return true;
+    if (pattern.endsWith(':*')) {
+      const base = pattern.slice(0, -2).trim();
+      if (!base) return true;
+      const escapedBase = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`^${escapedBase}(?:\\s+.*)?$`, 'i').test(cleanSubj);
+    }
+    if (pattern.includes('*') || pattern.includes('?')) {
+      return bashPatternToRegExp(pattern).test(cleanSubj);
+    }
     return cleanSubj.toLowerCase().includes(pattern.toLowerCase());
   }
 
@@ -733,14 +769,13 @@ export interface TeleportSessionBundle {
   serverSignature?: string;
 }
 
-export function buildTeleportSessionBundle(input: Partial<TeleportSessionBundle> = {}): TeleportSessionBundle {
-  const now = Date.now();
-  const createdAt = input.createdAt || new Date(now).toISOString();
-  const expiresAt = input.expiresAt || new Date(now + 24 * 60 * 60 * 1000).toISOString();
-  const base: Omit<TeleportSessionBundle, 'digest'> = {
-    version: 1,
-    bundleId: String(input.bundleId || `tp_${crypto.randomBytes(6).toString('hex')}`),
-    handoffCode: String(input.handoffCode || `AIKB-${crypto.randomBytes(3).toString('hex').toUpperCase()}`),
+function canonicalTeleportDigestPayload(input: Partial<TeleportSessionBundle> = {}) {
+  const createdAt = String(input.createdAt || '');
+  const expiresAt = String(input.expiresAt || '');
+  return {
+    version: Number(input.version || 1),
+    bundleId: String(input.bundleId || ''),
+    handoffCode: String(input.handoffCode || ''),
     createdAt,
     expiresAt,
     sourceSurface: normalizePortableSurface(input.sourceSurface),
@@ -770,15 +805,39 @@ export function buildTeleportSessionBundle(input: Partial<TeleportSessionBundle>
       warningCount: Number(input.diagnosticsSummary?.warningCount || 0),
     },
   };
-  const digest = crypto
+}
+
+export function computePortableBundleDigest(bundle: Partial<TeleportSessionBundle> = {}): string {
+  return crypto
     .createHash('sha256')
-    .update(JSON.stringify(base))
+    .update(JSON.stringify(canonicalTeleportDigestPayload(bundle)))
     .digest('hex');
+}
+
+export function buildTeleportSessionBundle(
+  input: Partial<TeleportSessionBundle> & { nowMs?: number; ttlMs?: number } = {}
+): TeleportSessionBundle {
+  const now = Number.isFinite(input.nowMs) ? Number(input.nowMs) : Date.now();
+  const ttlMs = Number.isFinite(input.ttlMs) && Number(input.ttlMs) > 0
+    ? Number(input.ttlMs)
+    : 24 * 60 * 60 * 1000;
+  const createdAt = input.createdAt || new Date(now).toISOString();
+  const expiresAt = input.expiresAt || new Date(now + ttlMs).toISOString();
+  const base: Omit<TeleportSessionBundle, 'digest'> = canonicalTeleportDigestPayload({
+    ...input,
+    version: 1,
+    bundleId: String(input.bundleId || `tp_${crypto.randomBytes(6).toString('hex')}`),
+    handoffCode: String(input.handoffCode || `AIKB-${crypto.randomBytes(3).toString('hex').toUpperCase()}`),
+    createdAt,
+    expiresAt,
+  });
+  const digest = computePortableBundleDigest(base);
   return { ...base, digest };
 }
 
 export function validateTeleportSessionBundle(
-  raw: unknown
+  raw: unknown,
+  opts: { nowMs?: number } = {}
 ): { ok: boolean; bundle?: TeleportSessionBundle; error?: string } {
   let obj: any = raw;
   if (typeof raw === 'string') {
@@ -794,41 +853,29 @@ export function validateTeleportSessionBundle(
   if (!obj.bundleId || !obj.handoffCode || !obj.workspaceId) {
     return { ok: false, error: 'Teleport bundle is missing required identifiers.' };
   }
+  const nowMs = Number.isFinite(opts?.nowMs) ? Number(opts.nowMs) : Date.now();
   const expMs = Date.parse(String(obj.expiresAt || ''));
-  if (Number.isFinite(expMs) && expMs < Date.now()) {
+  if (Number.isFinite(expMs) && expMs < nowMs) {
     return { ok: false, error: 'Teleport bundle has expired.' };
   }
+  const base = canonicalTeleportDigestPayload(obj);
+  const suppliedDigest = String(obj.digest || '').trim();
+  const expectedDigest = computePortableBundleDigest(base);
+  if (!suppliedDigest || suppliedDigest.length !== expectedDigest.length) {
+    return { ok: false, error: 'Teleport bundle digest is missing or invalid.' };
+  }
+  try {
+    const a = Buffer.from(suppliedDigest, 'utf8');
+    const b = Buffer.from(expectedDigest, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return { ok: false, error: 'Teleport bundle digest verification failed.' };
+    }
+  } catch {
+    return { ok: false, error: 'Teleport bundle digest verification failed.' };
+  }
   const bundle: TeleportSessionBundle = {
-    version: Number(obj.version || 1),
-    bundleId: String(obj.bundleId),
-    handoffCode: String(obj.handoffCode),
-    createdAt: String(obj.createdAt || new Date().toISOString()),
-    expiresAt: String(obj.expiresAt || new Date(Date.now() + 3600_000).toISOString()),
-    sourceSurface: normalizePortableSurface(obj.sourceSurface),
-    targetSurface: normalizePortableSurface(obj.targetSurface),
-    workspaceId: String(obj.workspaceId),
-    sessionId: String(obj.sessionId || ''),
-    title: String(obj.title || 'Coding Session').slice(0, 160),
-    branch: String(obj.branch || 'main').slice(0, 120),
-    baseRef: String(obj.baseRef || 'HEAD').slice(0, 120),
-    permissionMode: normalizePermissionMode(obj.permissionMode || 'auto'),
-    allowRules: normalizeRulesList(obj.allowRules),
-    askRules: normalizeRulesList(obj.askRules),
-    denyRules: normalizeRulesList(obj.denyRules),
-    threadId: String(obj.threadId || 'thread-coordinator').slice(0, 120),
-    threadTitle: String(obj.threadTitle || 'Coordinator').slice(0, 160),
-    recentTurns: Array.isArray(obj.recentTurns) ? obj.recentTurns.slice(-16) : [],
-    modifiedFiles: Array.isArray(obj.modifiedFiles) ? obj.modifiedFiles.map((f: any) => String(f)).slice(0, 100) : [],
-    diffSummary: {
-      totalFiles: Number(obj.diffSummary?.totalFiles || 0),
-      totalAdditions: Number(obj.diffSummary?.totalAdditions || 0),
-      totalDeletions: Number(obj.diffSummary?.totalDeletions || 0),
-    },
-    diagnosticsSummary: {
-      errorCount: Number(obj.diagnosticsSummary?.errorCount || 0),
-      warningCount: Number(obj.diagnosticsSummary?.warningCount || 0),
-    },
-    digest: String(obj.digest || ''),
+    ...base,
+    digest: suppliedDigest,
     ...(typeof obj.serverSignature === 'string' && obj.serverSignature
       ? { serverSignature: obj.serverSignature }
       : {}),
@@ -868,3 +915,180 @@ export function buildIdeIntegrationConfig(ide = 'vscode', origin = 'http://local
     installHint: 'Merge these settings into .vscode/settings.json or run `node bin/aikb-cli.mjs ide vscode`.',
   };
 }
+
+export interface CredentialPromptDescriptor {
+  promptId: string;
+  sessionId: string;
+  origin: string;
+  url: string;
+  allowedOrigins: string[];
+  fields: string[];
+  reason: string;
+  requiresOutOfBandForm: true;
+  echoedToChat: false;
+  createdAt: string;
+}
+
+function normalizeSafeOrigin(rawUrl: string): string {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+export function buildCredentialPromptDescriptor({
+  sessionId = '',
+  url = '',
+  reason = 'login_required',
+  fields = ['username', 'password'],
+  allowedOrigins = [],
+  nowMs = Date.now(),
+}: {
+  sessionId?: string;
+  url?: string;
+  reason?: string;
+  fields?: string[];
+  allowedOrigins?: string[];
+  nowMs?: number;
+} = {}): CredentialPromptDescriptor {
+  const safeSessionId = String(sessionId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  const safeUrl = String(url || '').trim().slice(0, 400);
+  const derivedOrigin = normalizeSafeOrigin(safeUrl);
+  const cleanOrigins = Array.from(
+    new Set(
+      (Array.isArray(allowedOrigins) ? allowedOrigins : [])
+        .map(o => normalizeSafeOrigin(String(o || '')))
+        .filter(Boolean)
+    )
+  ).slice(0, 8);
+  if (!cleanOrigins.length && derivedOrigin) cleanOrigins.push(derivedOrigin);
+  const allowedFieldSet = new Set(['username', 'email', 'password', 'totp', 'otp', 'mfa']);
+  const cleanFields = Array.from(
+    new Set(
+      (Array.isArray(fields) ? fields : ['username', 'password'])
+        .map(f => String(f || '').trim().toLowerCase())
+        .filter(f => allowedFieldSet.has(f))
+    )
+  );
+  const finalFields = cleanFields.length ? cleanFields : ['username', 'password'];
+  return {
+    promptId: `cred_${crypto.randomBytes(6).toString('hex')}`,
+    sessionId: safeSessionId,
+    origin: derivedOrigin,
+    url: safeUrl,
+    allowedOrigins: cleanOrigins,
+    fields: finalFields,
+    reason: String(reason || 'login_required').trim().slice(0, 120),
+    requiresOutOfBandForm: true,
+    echoedToChat: false,
+    createdAt: new Date(nowMs).toISOString(),
+  };
+}
+
+export function buildUnifiedTasksSnapshot({
+  workspaceId = 'default',
+  backgroundTasks = [],
+  browserSessions = [],
+  teleportBundles = [],
+  codingSessions = [],
+  nowMs = Date.now(),
+}: {
+  workspaceId?: string;
+  backgroundTasks?: any[];
+  browserSessions?: any[];
+  teleportBundles?: any[];
+  codingSessions?: any[];
+  nowMs?: number;
+} = {}) {
+  const safeWs = String(workspaceId || 'default').trim() || 'default';
+  const tasks = (Array.isArray(backgroundTasks) ? backgroundTasks : []).map(t => ({
+    taskId: String(t?.taskId || t?.id || ''),
+    sessionId: String(t?.sessionId || ''),
+    kind: String(t?.kind || 'code_exec_bg'),
+    label: String(t?.label || t?.command || t?.taskId || 'Background Task').slice(0, 140),
+    status: String(t?.status || 'unknown'),
+    exitCode: t?.exitCode ?? null,
+    durationMs: Number(t?.durationMs || 0),
+    startedAt: String(t?.startedAt || ''),
+    finishedAt: String(t?.finishedAt || ''),
+    canStop: ['running', 'queued', 'pending'].includes(String(t?.status || '').toLowerCase()),
+  }));
+
+  const credentialPrompts = (Array.isArray(browserSessions) ? browserSessions : [])
+    .filter(s => {
+      if (!s || typeof s !== 'object') return false;
+      const reason = String(s.reason || '').toLowerCase();
+      return (
+        s.controller === 'human'
+        || s.privacyMode === true
+        || s.credentialPromptRequired === true
+        || reason.includes('login')
+        || reason.includes('credential')
+        || reason.includes('auth')
+        || reason.includes('2fa')
+      );
+    })
+    .map(s =>
+      buildCredentialPromptDescriptor({
+        sessionId: String(s.sessionId || s.id || ''),
+        url: String(s.url || ''),
+        reason: String(s.reason || 'human_takeover_required'),
+        fields: Array.isArray(s.promptFields) ? s.promptFields : ['username', 'password'],
+        allowedOrigins: Array.isArray(s.allowedOrigins) ? s.allowedOrigins : [],
+        nowMs,
+      })
+    );
+
+  const normalizedBundles = (Array.isArray(teleportBundles) ? teleportBundles : []).map(b => {
+    const expMs = Date.parse(String(b?.expiresAt || ''));
+    const expired = Number.isFinite(expMs) && expMs < nowMs;
+    const handoffCode = String(b?.handoffCode || '');
+    return {
+      bundleId: String(b?.bundleId || ''),
+      handoffCode,
+      sessionId: String(b?.sessionId || ''),
+      title: String(b?.title || b?.threadTitle || 'Session Handoff').slice(0, 120),
+      branch: String(b?.branch || ''),
+      sourceSurface: String(b?.sourceSurface || 'web'),
+      targetSurface: String(b?.targetSurface || 'cli'),
+      permissionMode: String(b?.permissionMode || 'auto'),
+      createdAt: String(b?.createdAt || ''),
+      expiresAt: String(b?.expiresAt || ''),
+      expired,
+      digestPrefix: String(b?.digest || '').slice(0, 16),
+      cliResumeCommand: handoffCode ? `node bin/aikb-cli.mjs resume ${handoffCode}` : '',
+      resumeSurfaces: ['web', 'cli', 'vscode', 'jetbrains'],
+    };
+  });
+
+  const sessions = (Array.isArray(codingSessions) ? codingSessions : []).map(s => ({
+    sessionId: String(s?.sessionId || ''),
+    title: String(s?.title || 'Coding Session').slice(0, 120),
+    branch: String(s?.branch || ''),
+    worktreeEpoch: Number(s?.worktreeEpoch || 0),
+    isGitWorktree: Boolean(s?.isGitWorktree),
+    updatedAt: String(s?.updatedAt || ''),
+  }));
+
+  const runningTasks = tasks.filter(t => t.canStop).length;
+  return {
+    ok: true,
+    workspaceId: safeWs,
+    counts: {
+      runningTasks,
+      totalTasks: tasks.length,
+      pendingCredentialPrompts: credentialPrompts.length,
+      teleportBundles: normalizedBundles.filter(b => !b.expired).length,
+      activeSessions: sessions.length,
+    },
+    tasks,
+    credentialPrompts,
+    teleportBundles: normalizedBundles,
+    sessions,
+    generatedAt: new Date(nowMs).toISOString(),
+  };
+}
+

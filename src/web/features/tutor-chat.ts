@@ -1713,6 +1713,77 @@ export async function refreshTeleportBundlesView(): Promise<void> {
   }
 }
 
+export async function refreshUnifiedTasksView(): Promise<any> {
+  const metaEl = domEl("surfaceTeleportMeta");
+  const listEl = domEl("surfaceTeleportList");
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/tasks/unified"), {
+      credentials: "same-origin",
+      headers: edgeAuthHeaders(),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (metaEl) metaEl.textContent = data?.error || "Failed to load unified tasks.";
+      return null;
+    }
+    const counts = data.counts || {};
+    if (metaEl) {
+      metaEl.textContent = `${counts.runningTasks || 0} running / ${counts.totalTasks || 0} tasks · ${counts.pendingCredentialPrompts || 0} secure prompt(s) · ${counts.teleportBundles || 0} handoff bundle(s)`;
+    }
+    if (listEl) {
+      const taskRows = (Array.isArray(data.tasks) ? data.tasks : []).map((t: any) => `
+        <div class="tutor-intel-row">
+          <div class="tutor-intel-row-head">
+            <span><strong class="tutor-intel-row-path">${escapeHtml(t.label || t.taskId)}</strong> <span class="meta">${escapeHtml(t.kind)} · ${escapeHtml(t.status)}</span></span>
+            ${t.canStop ? `<button type="button" class="batch-btn" data-stop-task="${escapeHtml(t.taskId)}">Stop</button>` : ""}
+          </div>
+        </div>
+      `);
+      const promptRows = (Array.isArray(data.credentialPrompts) ? data.credentialPrompts : []).map((p: any) => `
+        <div class="tutor-intel-row">
+          <div class="tutor-intel-row-head">
+            <span><span class="meta-tag tutor-ext-badge-ok">AUTH</span> <strong class="tutor-intel-row-path">${escapeHtml(p.origin || p.sessionId)}</strong> <span class="meta">${escapeHtml(p.reason)} (out-of-band)</span></span>
+            <button type="button" class="batch-btn" data-open-cred-session="${escapeHtml(p.sessionId)}">Enter Securely</button>
+          </div>
+        </div>
+      `);
+      const bundleRows = (Array.isArray(data.teleportBundles) ? data.teleportBundles : []).map((b: any) => `
+        <div class="tutor-intel-row">
+          <div class="tutor-intel-row-head">
+            <span><strong class="tutor-intel-row-path">${escapeHtml(b.handoffCode || b.bundleId)}</strong> <span class="meta">${escapeHtml(b.sourceSurface)} → ${escapeHtml(b.targetSurface)} · ${escapeHtml(b.branch || "main")}${b.expired ? " · expired" : ""}</span></span>
+            ${!b.expired ? `<button type="button" class="batch-btn" data-resume-code="${escapeHtml(b.handoffCode || b.bundleId)}">Resume</button>` : ""}
+          </div>
+        </div>
+      `);
+      const allHtml = [...promptRows, ...taskRows, ...bundleRows].join("");
+      listEl.innerHTML = allHtml || `<div class="meta">No active background tasks, credential prompts, or teleport bundles.</div>`;
+      listEl.querySelectorAll("button[data-stop-task]").forEach((btn: any) => {
+        btn.addEventListener("click", async () => {
+          const tid = String(btn.dataset.stopTask || "");
+          if (!tid) return;
+          await fetch(resolveSiteUrl(`api/coding/tasks/${encodeURIComponent(tid)}/stop`), {
+            method: "POST",
+            credentials: "same-origin",
+            headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ reason: "Stopped from /tasks panel." }),
+          }).catch(() => {});
+          await refreshUnifiedTasksView();
+        });
+      });
+      listEl.querySelectorAll("button[data-open-cred-session]").forEach((btn: any) => {
+        btn.addEventListener("click", () => void openBrowserTakeoverModal(String(btn.dataset.openCredSession || "")));
+      });
+      listEl.querySelectorAll("button[data-resume-code]").forEach((btn: any) => {
+        btn.addEventListener("click", () => void resumeTeleportView(String(btn.dataset.resumeCode || "")));
+      });
+    }
+    return data;
+  } catch {
+    if (metaEl) metaEl.textContent = "Unified tasks endpoint unavailable.";
+    return null;
+  }
+}
+
 export async function createTeleportBundleView(targetSurface = "cli"): Promise<void> {
   const outEl = domEl("surfaceTeleportLatest");
   const { threads, activeId } = getTutorThreadsState();
@@ -3644,6 +3715,13 @@ export function initTutorBindings(): void {
       if (inputBox) inputBox.value = "";
       setSurfacePopoverOpen(true, "teleport");
       if (slash.arg) await resumeTeleportView(slash.arg);
+      else await refreshUnifiedTasksView();
+      return;
+    }
+    if (slash?.cmd === "tasks") {
+      if (inputBox) inputBox.value = "";
+      setSurfacePopoverOpen(true, "teleport");
+      await refreshUnifiedTasksView();
       return;
     }
     if (slash?.cmd === "cli" || slash?.cmd === "ide") {
