@@ -6,5 +6,9 @@ export * from '../research/workspace/execution-security.js';
 export * from '../research/workspace/code-pack-connectors.js';
 export * from '../research/workspace/stratum-memory.js';
 export * from '../research/workspace/coding-subagents.js';
+export * from '../research/workspace/deltabox-checkpoints.js';
+export * from '../research/workspace/patch-verification.js';
+export * from '../research/workspace/delta-residue.js';
+export * from '../research/workspace/ultracode-scaling.js';
 export { VM_DEV_EXEC_ALLOWED_COMMANDS } from '../research/workspace/sandbox-core.js';
 

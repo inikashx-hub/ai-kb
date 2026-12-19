@@ -1458,12 +1458,14 @@ function renderCodingExecApprovalBar(): void {
   `;
   bar.querySelector("#codingExecApproveOnceBtn")?.addEventListener("click", () => {
     const cmd = String(pending.commandLine || "");
+    const approvalToken = String(pending.approvalToken || "");
     appState.codingPendingExec = null;
     renderCodingExecApprovalBar();
-    if (cmd) void execCodingCommand(cmd, { approved: true });
+    if (cmd) void execCodingCommand(cmd, { approvalToken });
   });
   bar.querySelector("#codingExecAllowRuleBtn")?.addEventListener("click", async () => {
     const cmd = String(pending.commandLine || "");
+    const approvalToken = String(pending.approvalToken || "");
     const curPol = appState.tutorPermissionPolicy || { allowRules: [] };
     const nextAllow = Array.from(new Set([...(Array.isArray(curPol.allowRules) ? curPol.allowRules : []), suggestedRule]));
     await fetch(resolveSiteUrl("api/coding/security/policy"), {
@@ -1474,7 +1476,7 @@ function renderCodingExecApprovalBar(): void {
     }).catch(() => {});
     appState.codingPendingExec = null;
     renderCodingExecApprovalBar();
-    if (cmd) void execCodingCommand(cmd, { approved: true });
+    if (cmd) void execCodingCommand(cmd, { approvalToken });
   });
   bar.querySelector("#codingExecDismissBtn")?.addEventListener("click", () => {
     appState.codingPendingExec = null;
@@ -1482,7 +1484,7 @@ function renderCodingExecApprovalBar(): void {
   });
 }
 
-export async function execCodingCommand(commandLine: string, opts: { approved?: boolean } = {}): Promise<void> {
+export async function execCodingCommand(commandLine: string, opts: { approvalToken?: string } = {}): Promise<void> {
   const sid = appState.codingActiveSessionId;
   if (!sid) {
     setCodingNotice("Select or create a worktree session first.", "err");
@@ -1493,16 +1495,19 @@ export async function execCodingCommand(commandLine: string, opts: { approved?: 
   codingWsHadChunkInRun = false;
   appendCodingTerminalText(`\n$ ${commandLine.trim()}\n`);
   try {
+    const payload: Record<string, any> = {
+      command: parsed.command,
+      args: parsed.args,
+      commandLine: commandLine.trim(),
+    };
+    if (opts.approvalToken) {
+      payload.approvalToken = opts.approvalToken;
+    }
     const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(sid)}/exec`), {
       method: "POST",
       credentials: "same-origin",
       headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        command: parsed.command,
-        args: parsed.args,
-        commandLine: commandLine.trim(),
-        approved: Boolean(opts.approved),
-      }),
+      body: JSON.stringify(payload),
     });
     const data = await resp.json().catch(() => ({}));
     if (resp.status === 409 && data?.requiresApproval) {
@@ -1510,7 +1515,8 @@ export async function execCodingCommand(commandLine: string, opts: { approved?: 
         commandLine: commandLine.trim(),
         command: parsed.command,
         matchedRule: data.matchedRule || "",
-        mode: data.mode || "manual",
+        mode: data.mode || "auto",
+        approvalToken: data.approvalToken || "",
       };
       renderCodingExecApprovalBar();
       appendCodingTerminalText(`[awaiting approval: ${data.error || "Permission required"}]\n`);

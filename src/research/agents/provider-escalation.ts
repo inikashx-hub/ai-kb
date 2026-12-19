@@ -1,175 +1,132 @@
-/**
- * Pure runtime-agnostic provider detection, usage accumulation, and
- * partial-trajectory escalation routing (SWE-Router / ACRouter pattern).
- */
-
-export type ModelProviderId = 'google' | 'anthropic' | 'openai' | 'external';
+export type EscalationProvider = 'gemini' | 'anthropic' | 'openai';
 
 export interface EscalationTarget {
-  provider: 'anthropic' | 'openai';
+  provider: EscalationProvider;
   model: string;
-  tier: 'frontier' | 'balanced';
   baseUrl?: string;
+  tier?: 'standard' | 'frontier';
 }
 
-export interface UsageTotals {
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
-}
-
-export function detectProviderForModel(model = ''): ModelProviderId {
+export function detectProviderForModel(model = ''): EscalationProvider {
   const m = String(model || '').trim().toLowerCase();
-  if (!m) return 'google';
-  if (m.includes('claude') || m.includes('anthropic')) return 'anthropic';
-  if (m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4') || m.includes('openai') || m.includes('codex')) {
+  if (m.includes('claude') || m.includes('sonnet') || m.includes('opus') || m.includes('haiku')) {
+    return 'anthropic';
+  }
+  if (m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4') || m.includes('codex')) {
     return 'openai';
   }
-  if (m.includes('gemini') || m.includes('learnlm') || m.includes('gemma')) return 'google';
-  return 'external';
+  return 'gemini';
 }
 
-export function accumulateUsageMetadata(
-  totals: UsageTotals,
-  usageMetadata: Record<string, any> | null | undefined
-): UsageTotals {
-  if (!usageMetadata || typeof usageMetadata !== 'object') return totals;
-  const inTok = Number(usageMetadata.promptTokenCount ?? usageMetadata.inputTokens ?? usageMetadata.input_tokens ?? 0);
-  const outTok = Number(usageMetadata.candidatesTokenCount ?? usageMetadata.outputTokens ?? usageMetadata.output_tokens ?? 0);
-  const totTok = Number(usageMetadata.totalTokenCount ?? usageMetadata.totalTokens ?? usageMetadata.total_tokens ?? (inTok + outTok));
-  if (Number.isFinite(inTok) && inTok > 0) totals.inputTokens += Math.round(inTok);
-  if (Number.isFinite(outTok) && outTok > 0) totals.outputTokens += Math.round(outTok);
-  if (Number.isFinite(totTok) && totTok > 0) totals.totalTokens += Math.round(totTok);
-  return totals;
-}
-
-export function getAvailableEscalationTargets(
-  env: Record<string, any> = {},
-  _currentModel = ''
-): EscalationTarget[] {
+export function getAvailableEscalationTargets(env: Record<string, any> = {}): EscalationTarget[] {
   const targets: EscalationTarget[] = [];
-  if (env?.ANTHROPIC_API_KEY) {
+  if (env.ANTHROPIC_API_KEY) {
     targets.push({
       provider: 'anthropic',
-      model: String(env.ANTHROPIC_ESCALATION_MODEL || 'claude-sonnet-4-20250514'),
+      model: String(env.ANTHROPIC_ESCALATION_MODEL || 'claude-sonnet-4-5'),
+      baseUrl: String(env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com'),
       tier: 'frontier',
-      ...(env.ANTHROPIC_BASE_URL ? { baseUrl: String(env.ANTHROPIC_BASE_URL) } : {}),
     });
   }
-  if (env?.OPENAI_API_KEY) {
+  if (env.OPENAI_API_KEY) {
     targets.push({
       provider: 'openai',
       model: String(env.OPENAI_ESCALATION_MODEL || 'gpt-4.1'),
+      baseUrl: String(env.OPENAI_BASE_URL || 'https://api.openai.com'),
       tier: 'frontier',
-      ...(env.OPENAI_BASE_URL ? { baseUrl: String(env.OPENAI_BASE_URL) } : {}),
     });
   }
   return targets;
 }
 
-export interface FeedbackEntry {
-  signature: string;
-  bucket: string;
-  provider: string;
-  model: string;
-  pass: boolean;
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
-  rounds: number;
-  escalated: boolean;
-  reasons: string[];
-  ts: string;
+export function accumulateUsageMetadata(
+  acc: { inputTokens: number; outputTokens: number; totalTokens: number },
+  usage: any = null
+) {
+  if (!acc || !usage || typeof usage !== 'object') return acc;
+  const input = Number(usage.promptTokenCount ?? usage.inputTokens ?? usage.input_tokens ?? 0);
+  const output = Number(usage.candidatesTokenCount ?? usage.outputTokens ?? usage.output_tokens ?? 0);
+  const total = Number(usage.totalTokenCount ?? usage.totalTokens ?? usage.total_tokens ?? (input + output));
+  acc.inputTokens += Number.isFinite(input) ? input : 0;
+  acc.outputTokens += Number.isFinite(output) ? output : 0;
+  acc.totalTokens += Number.isFinite(total) ? total : 0;
+  return acc;
 }
 
-export function createAcRouterFeedbackLog(initialEntries: FeedbackEntry[] = []) {
-  const entries: FeedbackEntry[] = Array.isArray(initialEntries) ? [...initialEntries] : [];
+export function createAcRouterFeedbackLog(maxEntries = 400) {
+  const entries: any[] = [];
+  const cap = Math.max(20, Number(maxEntries) || 400);
   return {
-    record(entry: Omit<FeedbackEntry, 'ts'> & { ts?: string }) {
-      const full: FeedbackEntry = {
-        ...entry,
-        ts: entry.ts || new Date().toISOString(),
-      };
-      entries.push(full);
-      if (entries.length > 500) entries.splice(0, entries.length - 500);
-      return full;
+    record(entry: any) {
+      const rec = { ...entry, at: entry?.at || new Date().toISOString() };
+      entries.push(rec);
+      if (entries.length > cap) entries.splice(0, entries.length - cap);
+      return rec;
     },
-    getEntries() {
-      return [...entries];
+    list() {
+      return entries.slice();
     },
-    summarize() {
+    getStats() {
       const total = entries.length;
-      const passed = entries.filter(e => e.pass).length;
-      return {
-        total,
-        passed,
-        passRate: total ? Number((passed / total).toFixed(3)) : 0,
-      };
-    },
-    exportState() {
-      return [...entries];
+      const passed = entries.filter(e => e?.pass).length;
+      return { total, passed, passRate: total > 0 ? passed / total : 0 };
     },
   };
 }
 
-export function evaluatePartialTrajectoryEscalation({
-  round = 0,
-  minExplorationTurns = 2,
-  alreadyEscalated = false,
-  traceSteps = [],
-  taskQuery = '',
-  domainPackId = '',
-  availableTargets = [],
-  excludedTargetKeys = new Set<string>(),
-}: {
+export function evaluatePartialTrajectoryEscalation(input: {
   round?: number;
   minExplorationTurns?: number;
+  currentModel?: string;
   alreadyEscalated?: boolean;
   traceSteps?: any[];
   taskQuery?: string;
   domainPackId?: string;
   availableTargets?: EscalationTarget[];
-  excludedTargetKeys?: Set<string> | string[];
+  excludedTargetKeys?: Set<string>;
 } = {}) {
-  const excluded = excludedTargetKeys instanceof Set
-    ? excludedTargetKeys
-    : new Set(Array.isArray(excludedTargetKeys) ? excludedTargetKeys : []);
-  const sig = `${domainPackId || 'coding'}|${String(taskQuery || '').toLowerCase().slice(0, 48)}`;
-  const bucket = `${domainPackId || 'coding'}|general`;
+  const round = Number(input.round || 0);
+  const minExplore = Number(input.minExplorationTurns ?? 2);
+  const taskSignature = `${input.domainPackId || 'coding'}|${String(input.taskQuery || '').slice(0, 48).replace(/\s+/g, '_')}`;
+  const taskBucket = `${input.domainPackId || 'coding'}|general`;
 
-  if (round < minExplorationTurns) {
-    return {
-      phase: 'explore',
-      shouldEscalate: false,
-      target: null,
-      reasons: [],
-      signals: {},
-      taskSignature: sig,
-      taskBucket: bucket,
-      rankedTargets: [],
-    };
+  if (round < minExplore && !input.alreadyEscalated) {
+    return { phase: 'explore', shouldEscalate: false, target: null, reasons: [], taskSignature, taskBucket };
+  }
+  if (input.alreadyEscalated) {
+    return { phase: 'escalated', shouldEscalate: false, target: null, reasons: [], taskSignature, taskBucket };
   }
 
-  const steps = Array.isArray(traceSteps) ? traceSteps : [];
-  const recent = steps.slice(-8);
-  const failureCount = recent.filter(s => s?.ok === false || s?.status === 'error' || /fail|error/i.test(String(s?.summary || ''))).length;
+  const steps = Array.isArray(input.traceSteps) ? input.traceSteps : [];
+  const recentErrors = steps.slice(-4).filter(s => s?.status === 'error' || s?.status === 'blocked').length;
   const reasons: string[] = [];
-  if (failureCount >= 3) reasons.push('repeated_tool_failures');
-  if (round >= 10 && failureCount >= 1) reasons.push('long_stalled_trajectory');
+  if (recentErrors >= 2) reasons.push('repeated_tool_errors');
+  if (round >= 6 && steps.length >= 6) reasons.push('long_horizon_stall');
 
-  const rankedTargets = (Array.isArray(availableTargets) ? availableTargets : []).filter(
+  const excluded = input.excludedTargetKeys || new Set<string>();
+  const targets = (Array.isArray(input.availableTargets) ? input.availableTargets : []).filter(
     t => !excluded.has(`${t.provider}:${t.model}`)
   );
 
-  const shouldEscalate = !alreadyEscalated && reasons.length > 0 && rankedTargets.length > 0;
+  if (reasons.length > 0 && targets.length > 0) {
+    return {
+      phase: 'escalate',
+      shouldEscalate: true,
+      target: targets[0],
+      rankedTargets: targets,
+      reasons,
+      signals: { recentErrors, round },
+      taskSignature,
+      taskBucket,
+    };
+  }
   return {
-    phase: shouldEscalate ? 'escalate' : 'continue',
-    shouldEscalate,
-    target: shouldEscalate ? rankedTargets[0] : null,
-    reasons,
-    signals: { failureCount, round },
-    taskSignature: sig,
-    taskBucket: bucket,
-    rankedTargets,
+    phase: 'continue',
+    shouldEscalate: false,
+    target: null,
+    reasons: [],
+    signals: { recentErrors, round },
+    taskSignature,
+    taskBucket,
   };
 }

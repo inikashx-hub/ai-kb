@@ -1,5 +1,10 @@
 import type { Express, Request, Response } from 'express';
 import type { ServerRuntimeContext } from '../types.js';
+import {
+  evaluateDeterministicAutoModePolicy,
+  sharedExecApprovalTickets,
+  stripClientBypassFlags,
+} from '../services/auto-mode-classifier.js';
 
 export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeContext): void {
   app.get('/api/sandbox/files', async (req: Request, res: Response) => {
@@ -354,17 +359,90 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
   app.post('/api/coding/sessions/:id/exec', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const sessionId = String(req.params.id || '').trim();
+    const userId = String(auth.userId || 'member').trim();
+    const { sanitized: safeBody } = stripClientBypassFlags(
+      req.body && typeof req.body === 'object' ? req.body : {}
+    );
+    const command = String(safeBody?.command || '').trim();
+    const args = Array.isArray(safeBody?.args) ? safeBody.args : [];
+    const cwd = String(safeBody?.cwd || '').trim();
+    const commandLine = String(safeBody?.commandLine || '').trim();
+    const effectiveCmdLine = (commandLine || [command, ...args.map(a => String(a ?? ''))].filter(Boolean).join(' ')).trim();
+
+    const ticketPayload = {
+      workspaceId: auth.workspaceId,
+      sessionId,
+      userId,
+      toolName: 'code_exec',
+      commandLine: effectiveCmdLine,
+    };
+    const suppliedToken = typeof req.body?.approvalToken === 'string' ? req.body.approvalToken.trim() : '';
+    const tokenCheck = suppliedToken
+      ? sharedExecApprovalTickets.verifyAndConsume(suppliedToken, ticketPayload)
+      : { ok: false };
+
+    const autoVerdict = evaluateDeterministicAutoModePolicy({
+      toolName: 'code_exec',
+      args: { command, args, cwd, commandLine: effectiveCmdLine },
+      accessLevel: 'write',
+      userIntentText: effectiveCmdLine,
+      authorRole: 'user',
+    });
+
+    if (autoVerdict.decision === 'deny') {
+      return res.status(403).json({
+        ok: false,
+        status: 403,
+        blocked: true,
+        autoModeBlocked: true,
+        permissionDecision: 'deny',
+        matchedRule: autoVerdict.ruleId,
+        autoModeVerdict: autoVerdict,
+        error: autoVerdict.reason,
+      });
+    }
+
+    if (autoVerdict.decision === 'require_hitl' && !tokenCheck.ok) {
+      const ticket = sharedExecApprovalTickets.issue(ticketPayload);
+      return res.status(409).json({
+        ok: false,
+        status: 409,
+        requiresApproval: true,
+        permissionDecision: 'ask',
+        matchedRule: autoVerdict.ruleId,
+        mode: 'auto',
+        commandLine: effectiveCmdLine,
+        approvalToken: ticket.token,
+        approvalExpiresAt: ticket.expiresAt,
+        autoModeVerdict: autoVerdict,
+        error: suppliedToken && tokenCheck.reason ? `${tokenCheck.reason} ${autoVerdict.reason}` : autoVerdict.reason,
+      });
+    }
+
     const out = await ctx.codingManager.execInSession({
       workspaceId: auth.workspaceId,
-      sessionId: String(req.params.id || '').trim(),
-      command: req.body?.command || '',
-      args: Array.isArray(req.body?.args) ? req.body.args : [],
-      cwd: req.body?.cwd || '',
-      timeoutMs: req.body?.timeoutMs,
-      approved: Boolean(req.body?.approved),
-      commandLine: String(req.body?.commandLine || '').trim(),
+      sessionId,
+      command,
+      args,
+      cwd,
+      timeoutMs: safeBody?.timeoutMs,
+      approved: Boolean(tokenCheck.ok),
+      commandLine: effectiveCmdLine,
     });
-    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+    if (out && out.requiresApproval && !out.ok) {
+      const ticket = sharedExecApprovalTickets.issue(ticketPayload);
+      return res.status(409).json({
+        ...out,
+        approvalToken: ticket.token,
+        approvalExpiresAt: ticket.expiresAt,
+        autoModeVerdict: autoVerdict,
+      });
+    }
+    return res.status(out.ok ? 200 : (out.status || 400)).json({
+      ...out,
+      autoModeVerdict: autoVerdict,
+    });
   });
 
   app.get('/api/coding/sessions/:id/diff', async (req: Request, res: Response) => {
@@ -427,6 +505,13 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
   app.post('/api/coding/sessions/:id/pr', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({
+        ok: false,
+        error: originCheck.reason || 'Cross-origin PR creation request rejected.',
+      });
+    }
     if (req.body?.confirmed !== true) {
       return res.status(400).json({
         ok: false,
@@ -503,6 +588,58 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       workspaceId: auth.workspaceId,
       sessionId: String(req.params.id || '').trim(),
       checkpointId: String(req.body?.checkpointId || '').trim(),
+      expectedEpoch: req.body?.expectedEpoch,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Phase 4(3): DeltaBox fast worktree checkpoints
+  app.get('/api/coding/sessions/:id/deltabox', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.listDeltaBoxCheckpoints({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 404)).json(out);
+  });
+
+  app.post('/api/coding/sessions/:id/deltabox', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({
+        ok: false,
+        error: originCheck.reason || 'Cross-origin DeltaBox checkpoint request rejected.',
+      });
+    }
+    const out = ctx.codingManager.createDeltaBoxCheckpoint({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      label: String(req.body?.label || '').trim(),
+      hypothesis: String(req.body?.hypothesis || '').trim(),
+      pinned: Boolean(req.body?.pinned),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/sessions/:id/deltabox/revert', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({
+        ok: false,
+        error: originCheck.reason || 'Cross-origin DeltaBox revert request rejected.',
+      });
+    }
+    const out = ctx.codingManager.revertToDeltaBoxCheckpoint({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      checkpointId: String(req.body?.checkpointId || '').trim(),
+      stepsBack: req.body?.stepsBack,
+      hypothesis: String(req.body?.hypothesis || '').trim(),
       expectedEpoch: req.body?.expectedEpoch,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
@@ -683,6 +820,82 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       gotchas: Array.isArray(req.body?.gotchas) ? req.body.gotchas : [],
       rootCause: String(req.body?.rootCause || '').trim(),
       skipStratumWriteback: Boolean(req.body?.skipStratumWriteback),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Phase 5(1): Independent Patch Verification (RETRACE + Aspect Verifiers)
+  app.post('/api/coding/sessions/:id/verify', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({
+        ok: false,
+        error: originCheck.reason || 'Cross-origin patch verification request rejected.',
+      });
+    }
+    const out = await ctx.codingManager.verifyPatch({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      originalRequest: String(req.body?.originalRequest || '').trim(),
+      runTests: Boolean(req.body?.runTests),
+      testCommand: String(req.body?.testCommand || 'npm test').trim(),
+      devServerUrl: String(req.body?.devServerUrl || '').trim(),
+      needsVisualConfirmation: Boolean(req.body?.needsVisualConfirmation),
+      skipBlindVerification: req.body?.skipBlindVerification !== false,
+      autoPruneResidue: Boolean(req.body?.autoPruneResidue),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Phase 5(2): Delta Residue Attribution (DRA) Pruning
+  app.post('/api/coding/sessions/:id/dra-prune', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({
+        ok: false,
+        error: originCheck.reason || 'Cross-origin DRA pruning request rejected.',
+      });
+    }
+    const out = await ctx.codingManager.pruneDeltaResidue({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      originalRequest: String(req.body?.originalRequest || '').trim(),
+      targetFiles: Array.isArray(req.body?.targetFiles) ? req.body.targetFiles : [],
+      allowedSymbols: Array.isArray(req.body?.allowedSymbols) ? req.body.allowedSymbols : [],
+      autoRevert: Boolean(req.body?.autoRevert),
+      revertHunkIds: Array.isArray(req.body?.revertHunkIds) ? req.body.revertHunkIds : [],
+      runTests: Boolean(req.body?.runTests),
+      testCommand: String(req.body?.testCommand || 'npm test').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Phase 5(2): High-Effort Test-Time Scaling (ultracode RTV/PDR)
+  app.post('/api/coding/sessions/:id/ultracode', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) {
+      return res.status(403).json({
+        ok: false,
+        error: originCheck.reason || 'Cross-origin ultracode request rejected.',
+      });
+    }
+    const out = await ctx.codingManager.runUltracodeScaling({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      originalRequest: String(req.body?.originalRequest || '').trim(),
+      k: req.body?.k,
+      maxRounds: req.body?.maxRounds,
+      localizedFiles: Array.isArray(req.body?.localizedFiles) ? req.body.localizedFiles : null,
+      runTests: Boolean(req.body?.runTests),
+      testCommand: String(req.body?.testCommand || 'npm test').trim(),
+      autoCleanupLosers: req.body?.autoCleanupLosers !== false,
+      promoteWinnerToParent: Boolean(req.body?.promoteWinnerToParent),
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -1041,8 +1254,18 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
   app.post('/api/coding/security/policy', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const ALLOWED_MODES = new Set(['auto', 'manual', 'plan', 'acceptedits', 'read_only']);
     const patch: Record<string, any> = {};
-    if (req.body?.mode !== undefined) patch.mode = req.body.mode;
+    if (req.body?.mode !== undefined) {
+      const requestedMode = String(req.body.mode || '').trim();
+      if (!ALLOWED_MODES.has(requestedMode.toLowerCase())) {
+        return res.status(400).json({
+          ok: false,
+          error: `Unsupported permission mode "${requestedMode}". Client-side bypass modes are disabled; use auto, manual, plan, acceptEdits, or read_only.`,
+        });
+      }
+      patch.mode = requestedMode;
+    }
     if (req.body?.sandboxEnabled !== undefined) patch.sandboxEnabled = Boolean(req.body.sandboxEnabled);
     if (req.body?.networkIsolated !== undefined) patch.networkIsolated = Boolean(req.body.networkIsolated);
     if (req.body?.allowCompoundShellInSandbox !== undefined) patch.allowCompoundShellInSandbox = Boolean(req.body.allowCompoundShellInSandbox);
@@ -1056,12 +1279,21 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
   app.post('/api/coding/security/preview', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'viewer');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const commandLine = String(req.body?.commandLine || '').trim();
+    const toolName = String(req.body?.toolName || 'code_exec').trim();
     const out = ctx.codingManager.previewExecPermission({
       workspaceId: auth.workspaceId,
-      commandLine: String(req.body?.commandLine || '').trim(),
-      toolName: String(req.body?.toolName || 'code_exec').trim(),
+      commandLine,
+      toolName,
     });
-    return res.status(200).json(out);
+    const autoModeVerdict = evaluateDeterministicAutoModePolicy({
+      toolName,
+      args: { commandLine },
+      accessLevel: 'write',
+      userIntentText: commandLine,
+      authorRole: 'user',
+    });
+    return res.status(200).json({ ...out, autoModeVerdict });
   });
 
   app.get('/api/coding/teleport', async (req: Request, res: Response) => {
@@ -1121,7 +1353,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
   app.put('/api/coding/connectors/:slotId', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
-    const out = ctx.codingManager.upsertCodeSlotConnector({
+    const out = await ctx.codingManager.upsertCodeSlotConnector({
       workspaceId: auth.workspaceId,
       slotId: String(req.params.slotId || '').trim(),
       input: req.body || {},

@@ -51,8 +51,10 @@ import {
   runStaticSecurityAudit,
   splitCodingShellCommand,
   summarizeTeamState,
+  DEFAULT_EGRESS_NETWORK_POLICY,
   DEFAULT_PERMISSION_POLICY,
   SANDBOX_DENIED_CREDENTIAL_SUBPATHS,
+  buildAllowlistedEgressEnv,
   buildIdeIntegrationConfig,
   buildSandboxedSpawnSpec,
   buildTeleportSessionBundle,
@@ -61,6 +63,7 @@ import {
   normalizePermissionMode,
   normalizePermissionPolicy,
   normalizePortableSurface,
+  redactBrokeredSecretsFromOutput,
   sanitizeSandboxEnv,
   validateTeleportSessionBundle,
   CODE_PACK_SLOT_IDS,
@@ -87,6 +90,36 @@ import {
   parseSubagentFrontmatter,
   pruneExpiredLeases,
   resolveSubagentToolAllowlist,
+  DEFAULT_DELTABOX_MAX_CHECKPOINTS,
+  buildDeltaBoxTimelineSummary,
+  createDeltaBoxCheckpointRecord,
+  isValidDeltaBoxTreeOid,
+  pruneDeltaBoxStack,
+  selectBacktrackTarget,
+  shouldDedupDeltaBoxCheckpoint,
+  HOOK_BLOCKING_EXIT_CODE,
+  HOOK_EVENT_DESCRIPTIONS,
+  isAutoFormatOrLintHook,
+  isBlockingHookExitCode,
+  summarizeBlockingHookFeedback,
+  PATCH_VERIFICATION_ASPECTS,
+  buildAspectVerifierPrompt,
+  buildRetraceReconciliationPrompt,
+  buildRetraceReconstructionPrompt,
+  computePatchVerificationReport,
+  detectUiFilesChanged,
+  parseAspectVerifierResult,
+  parseRetraceReconciliation,
+  parseRetraceReconstruction,
+  analyzeDeltaResidue,
+  revertHunksFromFileContent,
+  buildPdrRefinementPrompt,
+  buildUltracodeCandidateSpecs,
+  clampUltracodeK,
+  compressCandidateTrajectory,
+  distillFailureModesForPdr,
+  runRecursiveTournamentVoting,
+  shouldTriggerPdrRound,
 } from './web/lib/coding-session-core.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
 import { buildCodeGraph, localizeRelevantFiles } from './code/repo-graph.mjs';
@@ -391,6 +424,26 @@ export function restoreWorktreeSnapshot(worktreeDir, snapshot) {
   } finally {
     cleanupTempFile(tmpIdx);
   }
+}
+
+export function hydrateSnapshotFromTreeOid(worktreeDir, treeOid) {
+  const cleanOid = String(treeOid || '').trim();
+  if (!worktreeDir || !VALID_TREE_OID_RE.test(cleanOid)) {
+    return { ok: false, mode: 'git_tree_oid', treeOid: '', paths: new Set(), error: 'Invalid tree OID.' };
+  }
+  if (!fs.existsSync(path.join(worktreeDir, '.git'))) {
+    return { ok: false, mode: 'none', treeOid: '', paths: new Set(), error: 'Not a git worktree.' };
+  }
+  const typeRes = runGitSync(worktreeDir, ['cat-file', '-t', cleanOid], 10_000);
+  if (!typeRes.ok || String(typeRes.stdout || '').trim() !== 'tree') {
+    return { ok: false, mode: 'git_tree_oid', treeOid: cleanOid, paths: new Set(), error: `Tree object "${cleanOid}" not found in worktree.` };
+  }
+  const lsRes = runGitSync(worktreeDir, ['ls-tree', '-r', '-z', '--name-only', cleanOid], 15_000);
+  if (!lsRes.ok) {
+    return { ok: false, mode: 'git_tree_oid', treeOid: cleanOid, paths: new Set(), error: lsRes.stderr || 'git ls-tree failed' };
+  }
+  const paths = new Set(String(lsRes.stdout || '').split('\0').filter(Boolean));
+  return { ok: true, mode: 'git_tree_oid', treeOid: cleanOid, paths, durationMs: 0 };
 }
 
 function checkChangedFilesDiagnosticsDelta(worktreeDir, snapshot, changedPaths = []) {
@@ -703,7 +756,21 @@ export function createCodingSessionManager({
   sandboxRuntime = null,
   defaultBaseDir = '',
   dataDir = path.join(process.cwd(), '.data'),
+  microVmWorker = null,
+  egressProxy = null,
+  credentialBroker = null,
+  ensureCredentialBroker = null,
 } = {}) {
+  const resolveCredentialBroker = async () => {
+    if (credentialBroker && typeof credentialBroker.rpc === 'function') return credentialBroker;
+    if (typeof ensureCredentialBroker === 'function') {
+      try {
+        const b = await ensureCredentialBroker();
+        if (b && typeof b.rpc === 'function') return b;
+      } catch {}
+    }
+    return null;
+  };
   const resolvedDataDir = path.resolve(dataDir || path.join(process.cwd(), '.data'));
   fs.mkdirSync(resolvedDataDir, { recursive: true });
 
@@ -760,6 +827,57 @@ export function createCodingSessionManager({
     s.lastEpochReason = String(reason || 'mutation').slice(0, 48);
     invalidateSessionCodeGraph(s.sessionId);
     return nextEpoch;
+  };
+  const recordDeltaBoxCheckpoint = (
+    s,
+    {
+      operation = 'checkpoint',
+      targetPath = '',
+      label = '',
+      hypothesis = '',
+      pinned = false,
+      snapshot = null,
+    } = {}
+  ) => {
+    const snap = snapshot && typeof snapshot === 'object' ? snapshot : captureWorktreeSnapshot(s.worktreeDir);
+    if (!snap?.ok || !isValidDeltaBoxTreeOid(snap.treeOid)) {
+      return { ok: false, checkpoint: null, snapshot: snap, deduplicated: false, captureMs: snap?.durationMs || 0 };
+    }
+    if (!Array.isArray(s.deltaboxCheckpoints)) s.deltaboxCheckpoints = [];
+    const effectiveLabel = String(label || `pre:${operation}`).trim().slice(0, 140);
+    if (shouldDedupDeltaBoxCheckpoint(s.deltaboxCheckpoints, snap.treeOid, effectiveLabel, Boolean(pinned))) {
+      const existing = s.deltaboxCheckpoints[s.deltaboxCheckpoints.length - 1];
+      return { ok: true, checkpoint: existing, snapshot: snap, deduplicated: true, captureMs: snap.durationMs || 0 };
+    }
+    const parent = s.deltaboxCheckpoints[s.deltaboxCheckpoints.length - 1];
+    const id = `dbx_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+    const record = createDeltaBoxCheckpointRecord({
+      id,
+      sessionId: s.sessionId,
+      worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
+      treeOid: snap.treeOid,
+      label: effectiveLabel,
+      operation,
+      targetPath,
+      hypothesis,
+      parentId: parent?.id || '',
+      captureMs: snap.durationMs || 0,
+      fileCount: snap.paths instanceof Set ? snap.paths.size : 0,
+      pinned: Boolean(pinned),
+    });
+    s.deltaboxCheckpoints.push(record);
+    s.deltaboxCheckpoints = pruneDeltaBoxStack(s.deltaboxCheckpoints, DEFAULT_DELTABOX_MAX_CHECKPOINTS);
+    emitSessionEvent(s.sessionId, {
+      type: 'deltabox_checkpoint',
+      sessionId: s.sessionId,
+      checkpointId: record.id,
+      treeOid: record.treeOid,
+      operation: record.operation,
+      targetPath: record.targetPath,
+      captureMs: record.captureMs,
+      pinned: record.pinned,
+    });
+    return { ok: true, checkpoint: record, snapshot: snap, deduplicated: false, captureMs: record.captureMs };
   };
   const worktreesRoot = path.resolve(resolvedDataDir, 'coding-worktrees');
   fs.mkdirSync(worktreesRoot, { recursive: true });
@@ -866,6 +984,9 @@ export function createCodingSessionManager({
     isGitWorktree: Boolean(s.isGitWorktree),
     status: s.status || 'active',
     checkpoints: Array.isArray(s.checkpoints) ? s.checkpoints.slice(-40) : [],
+    deltaboxCheckpoints: Array.isArray(s.deltaboxCheckpoints)
+      ? pruneDeltaBoxStack(s.deltaboxCheckpoints, DEFAULT_DELTABOX_MAX_CHECKPOINTS)
+      : [],
     reviewComments: Array.isArray(s.reviewComments) ? s.reviewComments.slice(-120) : [],
     hookRuns: Array.isArray(s.hookRuns) ? s.hookRuns.slice(-80) : [],
     recentFailures: Array.isArray(s.recentFailures) ? s.recentFailures.slice(-20) : [],
@@ -923,6 +1044,9 @@ export function createCodingSessionManager({
             status: String(item.status || 'active'),
             history: createFeavlDocHistoryStore({ maxVersionsPerDoc: 40 }),
             checkpoints: Array.isArray(item.checkpoints) ? item.checkpoints : [],
+            deltaboxCheckpoints: Array.isArray(item.deltaboxCheckpoints)
+              ? pruneDeltaBoxStack(item.deltaboxCheckpoints, DEFAULT_DELTABOX_MAX_CHECKPOINTS)
+              : [],
             reviewComments: Array.isArray(item.reviewComments) ? item.reviewComments : [],
             hookRuns: Array.isArray(item.hookRuns) ? item.hookRuns : [],
             recentFailures: Array.isArray(item.recentFailures) ? item.recentFailures : [],
@@ -1157,6 +1281,7 @@ export function createCodingSessionManager({
       status: 'active',
       history: createFeavlDocHistoryStore({ maxVersionsPerDoc: 40 }),
       checkpoints: [],
+      deltaboxCheckpoints: [],
       reviewComments: [],
       hookRuns: [],
       recentFailures: [],
@@ -1409,6 +1534,11 @@ export function createCodingSessionManager({
       if (text.length > 512 * 1024) {
         return { ok: false, status: 400, error: 'File content exceeds 512 KB worktree limit.' };
       }
+      const dbx = recordDeltaBoxCheckpoint(s, {
+        operation: 'code_write_file',
+        targetPath: cleanRel,
+        label: `pre:code_write_file`,
+      });
       const existed = fs.existsSync(absPath);
       if (!existed) {
         s.history.commitVersion(cleanRel, '', { source: 'base_missing' });
@@ -1439,6 +1569,7 @@ export function createCodingSessionManager({
         lines,
         revision: rev,
         worktreeEpoch,
+        ...(dbx.ok && dbx.checkpoint ? { checkpointId: dbx.checkpoint.id, checkpointMs: dbx.captureMs } : {}),
       };
     } catch (err) {
       return { ok: false, status: 400, error: String(err?.message || 'Failed to write file') };
@@ -1570,6 +1701,14 @@ export function createCodingSessionManager({
       }
 
       const preSnap = captureWorktreeSnapshot(s.worktreeDir);
+      const dbx = preSnap.ok
+        ? recordDeltaBoxCheckpoint(s, {
+            operation: 'code_edit_file',
+            targetPath: cleanRel,
+            label: 'pre:code_edit_file',
+            snapshot: preSnap,
+          })
+        : { ok: false, checkpoint: null, captureMs: 0 };
       let rolledBack = false;
       try {
         fs.writeFileSync(absPath, nextContent, 'utf8');
@@ -1665,6 +1804,7 @@ export function createCodingSessionManager({
         },
         revision: rev,
         diff: diffText.slice(0, 16_000),
+        ...(dbx.ok && dbx.checkpoint ? { checkpointId: dbx.checkpoint.id, checkpointMs: dbx.captureMs } : {}),
       };
     } catch (err) {
       return { ok: false, status: 400, error: String(err?.message || 'Failed to edit file') };
@@ -1851,6 +1991,14 @@ export function createCodingSessionManager({
 
     // Phase 2: Atomic temp-index pre-patch snapshot + commit staged writes + rollback on fault/regression
     const preSnap = captureWorktreeSnapshot(s.worktreeDir);
+    const dbx = preSnap.ok
+      ? recordDeltaBoxCheckpoint(s, {
+          operation: 'code_apply_patch',
+          targetPath: stagedWrites[0]?.relPath || '',
+          label: 'pre:code_apply_patch',
+          snapshot: preSnap,
+        })
+      : { ok: false, checkpoint: null, captureMs: 0 };
     const changedFiles = [];
     const touchedPaths = [];
     try {
@@ -1949,6 +2097,7 @@ export function createCodingSessionManager({
       },
       ...(skippedDeletes.length ? { skippedDeletes } : {}),
       ...(minimalEditWarnings.length ? { minimalEditWarnings } : {}),
+      ...(dbx.ok && dbx.checkpoint ? { checkpointId: dbx.checkpoint.id, checkpointMs: dbx.captureMs } : {}),
     };
   };
 
@@ -2162,6 +2311,15 @@ export function createCodingSessionManager({
         }
       });
 
+    const egressInfo = buildAllowlistedEgressEnv({
+      networkIsolated: Boolean(policy.networkIsolated),
+      allowlistedDomains: Array.isArray(policy.egressAllowlist) ? policy.egressAllowlist : [],
+      egressProxyUrl: typeof egressProxy?.getProxyEnv === 'function'
+        ? (egressProxy.getProxyEnv()?.HTTPS_PROXY || egressProxy.getProxyEnv()?.HTTP_PROXY || '')
+        : '',
+      caCertPath: typeof egressProxy?.getCaCertPath === 'function' ? String(egressProxy.getCaCertPath() || '') : '',
+    });
+
     const spawnSpec = buildSandboxedSpawnSpec({
       backend: policy.sandboxEnabled ? sandboxCaps.backend : 'constrained_exec',
       worktreeDir: s.worktreeDir,
@@ -2174,13 +2332,29 @@ export function createCodingSessionManager({
       allowLocalPorts: Array.isArray(policy.allowLocalPorts) ? policy.allowLocalPorts : [],
       allowCompoundShell: canUseOsShell,
       compoundCommandLine: effectiveCmdLine,
+      egressProxyUrl: egressInfo.proxyActive ? (egressInfo.env.HTTPS_PROXY || '') : '',
+      egressCaCertPath: egressInfo.proxyActive ? (egressInfo.env.SSL_CERT_FILE || '') : '',
+      allowlistedDomains: egressInfo.allowlistedDomains,
     });
 
     const clampedTimeout = Math.max(1000, Math.min(60_000, Number(timeoutMs) || 20_000));
     const startedAt = Date.now();
-    const safeEnv = sanitizeSandboxEnv(process.env);
+    const safeEnv = sanitizeSandboxEnv(process.env, {
+      egressEnv: egressInfo.env,
+      networkPolicy: egressInfo.networkPolicy,
+    });
+    const redactionSecrets = collectKnownConnectorSecrets(workspaceId);
+    const scrubOut = text => redactBrokeredSecretsFromOutput(text, redactionSecrets);
     const shouldSnapshot = transactional !== false && !isReadOnlyExecCommand(cleanCmd, cleanArgs);
     const preSnap = shouldSnapshot ? captureWorktreeSnapshot(s.worktreeDir) : { ok: false, mode: 'skipped', treeOid: '', paths: new Set(), durationMs: 0 };
+    const dbx = shouldSnapshot && preSnap.ok
+      ? recordDeltaBoxCheckpoint(s, {
+          operation: `code_exec:${cleanCmd}`,
+          targetPath: String(cleanArgs[0] || '').slice(0, 120),
+          label: `pre:code_exec:${cleanCmd}`,
+          snapshot: preSnap,
+        })
+      : { ok: false, checkpoint: null, captureMs: 0 };
 
     return await new Promise(resolve => {
       let stdout = '';
@@ -2217,26 +2391,29 @@ export function createCodingSessionManager({
           emitSessionEvent(s.sessionId, { type: 'terminal_error', error: `Timed out after ${clampedTimeout}ms`, rolledBack });
           resolve({
             ok: false,
-            stdout,
-            stderr,
+            stdout: scrubOut(stdout),
+            stderr: scrubOut(stderr),
             exitCode: 124,
             durationMs,
             rolledBack,
             transaction: tx,
             sandboxBackend: spawnSpec.backend,
             osIsolated: spawnSpec.osIsolated,
+            networkPolicy: spawnSpec.networkPolicy || DEFAULT_EGRESS_NETWORK_POLICY,
+            egressProxyActive: egressInfo.proxyActive,
+            sandlockProfile: spawnSpec.sandlockProfile,
             error: `Command timed out after ${clampedTimeout}ms${rolledBack ? ' (worktree rolled back to pre-exec snapshot)' : ''}`,
           });
         }
       }, clampedTimeout);
 
       child.stdout?.on('data', chunk => {
-        const str = chunk.toString('utf8');
+        const str = scrubOut(chunk.toString('utf8'));
         if (stdout.length < 160_000) stdout += str;
         emitSessionEvent(s.sessionId, { type: 'terminal_chunk', stream: 'stdout', text: str });
       });
       child.stderr?.on('data', chunk => {
-        const str = chunk.toString('utf8');
+        const str = scrubOut(chunk.toString('utf8'));
         if (stderr.length < 160_000) stderr += str;
         emitSessionEvent(s.sessionId, { type: 'terminal_chunk', stream: 'stderr', text: str });
       });
@@ -2360,6 +2537,7 @@ export function createCodingSessionManager({
           permissionDecision: permEval.decision,
           matchedRule: permEval.matchedRule,
           mode: permEval.mode,
+          ...(dbx.ok && dbx.checkpoint ? { checkpointId: dbx.checkpoint.id, checkpointMs: dbx.captureMs } : {}),
           ...(admissionRejected
             ? {
                 error: `Admission gate rolled back exec "${cleanCmd}" (${admission.baselineErrors} -> ${admission.afterErrors} errors): ${admission.regressions.map(r => `${r.path}: ${r.summary}`).join('; ')}`,
@@ -2878,31 +3056,75 @@ export function createCodingSessionManager({
       } catch {}
     }
     if (!pushRes.ok) {
-      return { ok: false, status: 400, error: pushRes.stderr || 'git push failed' };
+      const safeErr = redactBrokeredSecretsFromOutput(pushRes.stderr || 'git push failed', [tokenVal]);
+      return { ok: false, status: 400, error: safeErr };
     }
 
-    const resp = await fetch(`https://api.github.com/repos/${slug.owner}/${slug.repo}/pulls`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${tokenVal}`,
-        Accept: 'application/vnd.github+json',
-        'Content-Type': 'application/json',
-        'User-Agent': 'ai-kb-coding-agent',
-      },
-      body: JSON.stringify({
-        title: cleanTitle,
-        body: String(body || ''),
-        head: s.branch,
-        base: cleanBase,
-        ...(draft ? { draft: true } : {}),
-      }),
-    });
-    const prData = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
+    // Prefer out-of-process credential broker for GitHub PR API call so raw token stays isolated.
+    let prData = {};
+    let prOk = false;
+    let prStatus = 500;
+    let prViaBroker = false;
+    const broker = await resolveCredentialBroker();
+    if (broker) {
+      try {
+        const synced = await broker.rpc('coding.syncConnectorToken', {
+          workspaceId,
+          slotId: 'github',
+          provider: 'github',
+          token: tokenVal,
+        });
+        if (synced?.ok && synced.handle) {
+          const brokerRes = await broker.rpc('coding.githubCreatePr', {
+            handle: synced.handle,
+            owner: slug.owner,
+            repo: slug.repo,
+            title: cleanTitle,
+            body: String(body || ''),
+            head: s.branch,
+            base: cleanBase,
+            draft: Boolean(draft),
+          });
+          prViaBroker = true;
+          prOk = Boolean(brokerRes?.ok);
+          prStatus = Number(brokerRes?.status || (prOk ? 201 : 400));
+          prData = prOk
+            ? { number: brokerRes.prNumber, html_url: brokerRes.url, draft: brokerRes.draft }
+            : { message: brokerRes?.error || `GitHub PR creation failed (${prStatus})` };
+        }
+      } catch {}
+    }
+    if (!prViaBroker) {
+      const resp = await fetch(`https://api.github.com/repos/${slug.owner}/${slug.repo}/pulls`, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          Authorization: `Bearer ${tokenVal}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'ai-kb-coding-agent',
+        },
+        body: JSON.stringify({
+          title: cleanTitle,
+          body: String(body || ''),
+          head: s.branch,
+          base: cleanBase,
+          ...(draft ? { draft: true } : {}),
+        }),
+      });
+      prStatus = resp.status;
+      prOk = resp.ok;
+      prData = await resp.json().catch(() => ({}));
+    }
+    if (!prOk) {
       return {
         ok: false,
-        status: resp.status,
-        error: prData?.message || `GitHub PR creation failed (${resp.status})`,
+        status: prStatus,
+        brokered: prViaBroker,
+        error: redactBrokeredSecretsFromOutput(
+          prData?.message || `GitHub PR creation failed (${prStatus})`,
+          [tokenVal]
+        ),
       };
     }
     const prUrl = prData.html_url || prData.url || '';
@@ -2912,6 +3134,7 @@ export function createCodingSessionManager({
     return {
       ok: true,
       draft: Boolean(draft || prData?.draft),
+      brokered: prViaBroker,
       sessionId: s.sessionId,
       prNumber: prData.number,
       url: prUrl,
@@ -3126,6 +3349,110 @@ export function createCodingSessionManager({
       checkpoint: target,
       restoredCommit: target.gitCommit,
       changedFiles,
+    };
+  };
+
+  const createDeltaBoxCheckpoint = ({
+    workspaceId = 'default',
+    sessionId = '',
+    label = '',
+    hypothesis = '',
+    pinned = false,
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    if (!Array.isArray(s.deltaboxCheckpoints)) s.deltaboxCheckpoints = [];
+    const dbx = recordDeltaBoxCheckpoint(s, {
+      operation: 'manual_checkpoint',
+      label: String(label || 'Manual checkpoint').trim(),
+      hypothesis: String(hypothesis || '').trim(),
+      pinned: Boolean(pinned),
+    });
+    if (!dbx.ok || !dbx.checkpoint) {
+      return {
+        ok: false,
+        status: 400,
+        error: dbx.snapshot?.error || 'Failed to capture DeltaBox checkpoint.',
+      };
+    }
+    s.updatedAt = new Date().toISOString();
+    persistCodingState();
+    return {
+      ok: true,
+      sessionId: s.sessionId,
+      checkpoint: dbx.checkpoint,
+      deduplicated: dbx.deduplicated,
+      captureMs: dbx.captureMs,
+      summary: buildDeltaBoxTimelineSummary(s.deltaboxCheckpoints),
+    };
+  };
+
+  const listDeltaBoxCheckpoints = ({ workspaceId = 'default', sessionId = '' } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    const cps = Array.isArray(s.deltaboxCheckpoints) ? s.deltaboxCheckpoints.slice() : [];
+    return {
+      ok: true,
+      sessionId: s.sessionId,
+      checkpoints: cps.slice().reverse(),
+      summary: buildDeltaBoxTimelineSummary(cps),
+    };
+  };
+
+  const revertToDeltaBoxCheckpoint = ({
+    workspaceId = 'default',
+    sessionId = '',
+    checkpointId = '',
+    stepsBack = undefined,
+    hypothesis = '',
+    expectedEpoch = undefined,
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    const epChk = evaluateExpectedWorktreeEpoch(s.worktreeEpoch, expectedEpoch);
+    if (!epChk.ok) return epChk;
+    const cps = Array.isArray(s.deltaboxCheckpoints) ? s.deltaboxCheckpoints : [];
+    const pick = selectBacktrackTarget(cps, { checkpointId, stepsBack, hypothesis });
+    if (!pick.ok || !pick.target) {
+      return { ok: false, status: 404, error: pick.error || 'DeltaBox checkpoint not found.' };
+    }
+    const target = pick.target;
+    const snap = hydrateSnapshotFromTreeOid(s.worktreeDir, target.treeOid);
+    if (!snap.ok) {
+      return { ok: false, status: 400, error: snap.error || 'DeltaBox tree object unavailable.' };
+    }
+    const rb = restoreWorktreeSnapshot(s.worktreeDir, snap);
+    if (!rb.ok || !rb.restored) {
+      return { ok: false, status: 500, error: rb.error || 'Failed to restore DeltaBox checkpoint.' };
+    }
+    target.restoreMs = rb.durationMs;
+    target.revertCount = Math.max(0, Number(target.revertCount) || 0) + 1;
+    target.lastRevertedAt = new Date().toISOString();
+    s.updatedAt = new Date().toISOString();
+    const worktreeEpoch = bumpWorktreeEpoch(s, 'deltabox_revert');
+    persistCodingState();
+    emitSessionEvent(s.sessionId, {
+      type: 'deltabox_reverted',
+      sessionId: s.sessionId,
+      checkpointId: target.id,
+      treeOid: target.treeOid,
+      restoreMs: rb.durationMs,
+      removedPaths: rb.removedPaths,
+      worktreeEpoch,
+    });
+    return {
+      ok: true,
+      sessionId: s.sessionId,
+      checkpointId: target.id,
+      treeOid: target.treeOid,
+      reason: pick.reason,
+      restoreMs: rb.durationMs,
+      removedPaths: rb.removedPaths,
+      worktreeEpoch,
+      summary: buildDeltaBoxTimelineSummary(cps),
     };
   };
 
@@ -4345,6 +4672,14 @@ export function createCodingSessionManager({
           needsVisualConfirmation,
         })
       : null;
+    let dra = null;
+    try {
+      const shipDiff = await getDiff({ workspaceId, sessionId });
+      dra = analyzeDeltaResidue(String(shipDiff?.patch || '').slice(0, 120_000), {
+        originalRequest: String(prTitle || prBody || s.title || '').trim(),
+        targetFiles: Array.isArray(s.activePlan?.targetFiles) ? s.activePlan.targetFiles : [],
+      });
+    } catch {}
     const checklist = buildShipChecklistSummary({
       diagnostics: diag,
       security,
@@ -4352,6 +4687,7 @@ export function createCodingSessionManager({
       dirtyFilesCount: stack.dirtyFilesCount || 0,
       testRun,
       policyReport: repoPolicies,
+      ...(dra ? { draFlaggedHunks: dra.flaggedHunks, draSummary: dra.summary } : {}),
     });
 
     // Phase 2: Write verified findings back to Stratum ONLY after passing /ship checks
@@ -4489,9 +4825,735 @@ export function createCodingSessionManager({
       stack,
       testRun,
       repoPolicies,
+      ...(dra ? { dra } : {}),
+      ...(s.lastVerification ? { lastVerification: s.lastVerification } : {}),
       ...(previewProbe ? { previewProbe } : {}),
       ...(stratumUpdate ? { stratumUpdate } : {}),
     };
+  };
+
+  const verifyPatch = async ({
+    workspaceId = 'default',
+    sessionId = '',
+    originalRequest = '',
+    runTests = false,
+    testCommand = 'npm test',
+    devServerUrl = '',
+    needsVisualConfirmation = false,
+    skipBlindVerification = false,
+    autoPruneResidue = false,
+    blindVerifierFn = null,
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+
+    let draPruneResult = null;
+    if (autoPruneResidue) {
+      draPruneResult = await pruneDeltaResidue({
+        workspaceId,
+        sessionId,
+        originalRequest,
+        targetFiles: Array.isArray(s.activePlan?.targetFiles) ? s.activePlan.targetFiles : [],
+        autoRevert: true,
+        runTests: false,
+      });
+    }
+
+    const diffRes = await getDiff({ workspaceId, sessionId });
+    const changedFiles = diffRes?.ok && Array.isArray(diffRes.files)
+      ? diffRes.files.map(f => String(f?.path || '')).filter(Boolean)
+      : Array.from(s.modifiedFiles || []);
+    const diffText = String(diffRes?.patch || '').slice(0, 28_000);
+    const dra = analyzeDeltaResidue(String(diffRes?.patch || '').slice(0, 120_000), {
+      originalRequest: String(originalRequest || '').trim(),
+      targetFiles: Array.isArray(s.activePlan?.targetFiles) ? s.activePlan.targetFiles : [],
+    });
+    const uiFilesChanged = detectUiFilesChanged(changedFiles);
+
+    // 1. Deterministic gates first
+    const diag = await runDiagnostics({ workspaceId, sessionId });
+    const security = await runSecurityAudit({ workspaceId, sessionId, scope: 'diff' });
+
+    let testRun = { ok: true, exitCode: 0, command: '', skipped: true };
+    if (runTests) {
+      const parsed = splitCodingShellCommand(String(testCommand || 'npm test').trim());
+      if (parsed.command) {
+        const res = await execInSession({
+          workspaceId,
+          sessionId,
+          command: parsed.command,
+          args: parsed.args || [],
+          timeoutMs: 45_000,
+        });
+        testRun = {
+          ok: Boolean(res.ok && res.exitCode === 0),
+          exitCode: Number(res.exitCode ?? (res.ok ? 0 : 1)),
+          command: String(testCommand || 'npm test').trim(),
+          skipped: false,
+        };
+      }
+    }
+
+    let uiProbe = null;
+    if (uiFilesChanged.length > 0 && devServerUrl) {
+      const probe = await probeDevServerBoundary({
+        workspaceId,
+        sessionId,
+        devServerUrl,
+        boundary: 'ship',
+        needsVisualConfirmation,
+      });
+      uiProbe = {
+        ok: Boolean(probe?.ok),
+        skipped: false,
+        needed: true,
+        url: devServerUrl,
+        summary: String(probe?.summary || probe?.error || (probe?.ok ? 'UI boundary probe passed' : 'UI boundary probe failed')),
+      };
+    } else if (uiFilesChanged.length > 0) {
+      uiProbe = { ok: true, skipped: true, needed: true, summary: 'No devServerUrl provided for UI probe.' };
+    }
+
+    const deterministicSummary = [
+      `diagnostics: ${Number(diag?.errorCount || 0)} error(s), ${Number(diag?.warningCount || 0)} warning(s)`,
+      `tests: ${testRun.skipped ? 'skipped' : testRun.ok ? 'passed' : `failed (exit ${testRun.exitCode})`}`,
+      `security: ${security?.passed !== false ? 'passed' : 'failed'} (${security?.summary || ''})`,
+      uiFilesChanged.length
+        ? `uiProbe: ${uiProbe?.skipped ? 'skipped (no URL)' : uiProbe?.ok ? 'passed' : 'failed'} (${uiFilesChanged.length} UI file(s))`
+        : 'uiProbe: not required',
+    ].join('; ');
+
+    // 2. Independent blind RETRACE + parallel Aspect Verifiers
+    let reconstruction = null;
+    let reconciliation = null;
+    let aspects = [];
+    let blindSkippedReason = '';
+
+    if (skipBlindVerification) {
+      blindSkippedReason = 'Explicitly skipped via skipBlindVerification=true.';
+    } else if (typeof blindVerifierFn !== 'function') {
+      blindSkippedReason = 'No blind LLM verifier runner configured.';
+    } else if (!diffText.trim()) {
+      blindSkippedReason = 'Worktree diff is empty.';
+    } else {
+      try {
+        // (a) Blind backward reconstruction — NEVER passes originalRequest
+        const reconPrompt = buildRetraceReconstructionPrompt({ diff: diffText, changedFiles });
+        const rawRecon = await blindVerifierFn({ role: 'retrace_reconstruct', prompt: reconPrompt });
+        reconstruction = parseRetraceReconstruction(rawRecon);
+
+        // (b) Reconciliation + (c) Parallel Aspect Verifiers run concurrently
+        const reconcilePromise = (async () => {
+          const recPrompt = buildRetraceReconciliationPrompt({
+            originalRequest,
+            reconstructed: reconstruction,
+            changedFiles,
+          });
+          const rawRec = await blindVerifierFn({ role: 'retrace_reconcile', prompt: recPrompt });
+          return parseRetraceReconciliation(rawRec);
+        })();
+
+        const aspectPromises = PATCH_VERIFICATION_ASPECTS.map(async aspect => {
+          const aspPrompt = buildAspectVerifierPrompt({
+            aspect,
+            diff: diffText,
+            changedFiles,
+            originalRequest,
+            deterministicSummary,
+          });
+          const rawAsp = await blindVerifierFn({ role: `aspect_${aspect}`, prompt: aspPrompt });
+          return parseAspectVerifierResult(rawAsp, aspect);
+        });
+
+        const [recOut, ...aspOuts] = await Promise.all([reconcilePromise, ...aspectPromises]);
+        reconciliation = recOut;
+        aspects = aspOuts;
+      } catch (err) {
+        blindSkippedReason = `Blind verifier execution error: ${String(err?.message || err).slice(0, 180)}`;
+      }
+    }
+
+    const report = computePatchVerificationReport({
+      changedFiles,
+      uiFilesChanged,
+      deterministic: {
+        diagnostics: {
+          ok: Boolean(diag?.ok),
+          errorCount: Number(diag?.errorCount || 0),
+          warningCount: Number(diag?.warningCount || 0),
+        },
+        tests: testRun,
+        security: {
+          ok: Boolean(security?.ok),
+          passed: security?.passed !== false,
+          findingCount: Array.isArray(security?.findings) ? security.findings.length : Number(security?.findingCount || 0),
+          summary: String(security?.summary || ''),
+        },
+        uiProbe,
+      },
+      reconstruction,
+      reconciliation,
+      aspects,
+      dra,
+      blindSkippedReason,
+    });
+
+    s.lastVerification = report;
+    s.updatedAt = new Date().toISOString();
+    persistCodingState();
+    emitSessionEvent(s.sessionId, {
+      type: 'patch_verified',
+      sessionId: s.sessionId,
+      verified: report.verified,
+      verdict: report.verdict,
+      score: report.score,
+      draFlaggedHunks: dra.flaggedHunks,
+      worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
+    });
+
+    return {
+      ok: true,
+      sessionId: s.sessionId,
+      worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
+      ...(draPruneResult ? { draPrune: { revertedCount: draPruneResult.revertedCount, checkpointId: draPruneResult.checkpointId } } : {}),
+      ...report,
+    };
+  };
+
+  // ==========================================================================
+  // Phase 5(2): Delta Residue Attribution (DRA) Pruning & Ultracode Scaling
+  // ==========================================================================
+
+  const pruneDeltaResidue = async ({
+    workspaceId = 'default',
+    sessionId = '',
+    originalRequest = '',
+    targetFiles = [],
+    allowedSymbols = [],
+    autoRevert = false,
+    revertHunkIds = [],
+    runTests = false,
+    testCommand = 'npm test',
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+
+    const diffBefore = await getDiff({ workspaceId, sessionId });
+    const diffText = String(diffBefore?.patch || '').slice(0, 120_000);
+    const planTargetFiles = Array.isArray(targetFiles) && targetFiles.length > 0
+      ? targetFiles
+      : (Array.isArray(s.activePlan?.targetFiles) ? s.activePlan.targetFiles : []);
+
+    const draBefore = analyzeDeltaResidue(diffText, {
+      originalRequest: String(originalRequest || '').trim(),
+      targetFiles: planTargetFiles,
+      allowedSymbols: Array.isArray(allowedSymbols) ? allowedSymbols : [],
+    });
+
+    const explicitIds = Array.isArray(revertHunkIds)
+      ? revertHunkIds.map(id => String(id || '').trim()).filter(Boolean)
+      : [];
+    const targetHunkIds = explicitIds.length > 0
+      ? new Set(explicitIds)
+      : (autoRevert ? new Set(draBefore.autoRevertCandidateIds) : new Set());
+
+    let reverted = [];
+    let revertErrors = [];
+    let checkpoint = null;
+    let draAfter = draBefore;
+    let diagnosticsAfter = null;
+    let testRun = { ok: true, exitCode: 0, command: '', skipped: true };
+
+    if (targetHunkIds.size > 0) {
+      const selected = draBefore.hunks.filter(h => targetHunkIds.has(h.hunkId));
+      const missingIds = Array.from(targetHunkIds).filter(id => !selected.some(h => h.hunkId === id));
+      for (const mid of missingIds) {
+        revertErrors.push(`Hunk "${mid}" not found in current diff.`);
+      }
+
+      // Group selected hunks by file and prepare all-or-nothing in-memory patches first
+      const byFile = new Map();
+      for (const h of selected) {
+        if (h.isNewFile || h.isDeletedFile) {
+          revertErrors.push(`Hunk "${h.hunkId}" (${h.filePath}) belongs to a new/deleted file; skip auto-revert.`);
+          continue;
+        }
+        if (!byFile.has(h.filePath)) byFile.set(h.filePath, []);
+        byFile.get(h.filePath).push(h);
+      }
+
+      const pendingWrites = [];
+      for (const [relPath, fileHunks] of byFile.entries()) {
+        try {
+          const { absPath } = resolveInsideDir(s.worktreeDir, relPath);
+          if (!fs.existsSync(absPath)) {
+            revertErrors.push(`File "${relPath}" does not exist in worktree.`);
+            continue;
+          }
+          const currentContent = fs.readFileSync(absPath, 'utf8');
+          const revRes = revertHunksFromFileContent(currentContent, fileHunks);
+          if (!revRes.ok) {
+            revertErrors.push(revRes.error);
+            continue;
+          }
+          pendingWrites.push({ relPath, absPath, content: revRes.content, hunkIds: revRes.revertedHunkIds });
+        } catch (err) {
+          revertErrors.push(`Failed preparing revert for "${relPath}": ${String(err?.message || err)}`);
+        }
+      }
+
+      if (pendingWrites.length > 0 && revertErrors.length === 0) {
+        // Capture a DeltaBox checkpoint so any DRA revert can be undone immediately
+        try {
+          const dbx = recordDeltaBoxCheckpoint(s, {
+            operation: 'dra_prune_before_revert',
+            label: `Pre-DRA prune (${pendingWrites.reduce((n, w) => n + w.hunkIds.length, 0)} hunk(s))`,
+            pinned: true,
+          });
+          if (dbx?.ok && dbx.checkpoint) checkpoint = dbx.checkpoint;
+        } catch {}
+
+        for (const w of pendingWrites) {
+          fs.writeFileSync(w.absPath, w.content, 'utf8');
+          reverted.push(...w.hunkIds);
+          if (!s.modifiedFiles) s.modifiedFiles = new Set();
+          s.modifiedFiles.add(w.relPath);
+        }
+        bumpWorktreeEpoch(s, 'dra_prune_revert');
+        snapshotWorkspaceFiles(s, 'dra_prune');
+
+        const diffAfter = await getDiff({ workspaceId, sessionId });
+        draAfter = analyzeDeltaResidue(String(diffAfter?.patch || '').slice(0, 120_000), {
+          originalRequest: String(originalRequest || '').trim(),
+          targetFiles: planTargetFiles,
+          allowedSymbols: Array.isArray(allowedSymbols) ? allowedSymbols : [],
+        });
+
+        diagnosticsAfter = await runDiagnostics({ workspaceId, sessionId });
+        if (runTests) {
+          const parsed = splitCodingShellCommand(String(testCommand || 'npm test').trim());
+          if (parsed.command) {
+            const res = await execInSession({
+              workspaceId,
+              sessionId,
+              command: parsed.command,
+              args: parsed.args || [],
+              timeoutMs: 45_000,
+            });
+            testRun = {
+              ok: Boolean(res.ok && res.exitCode === 0),
+              exitCode: Number(res.exitCode ?? (res.ok ? 0 : 1)),
+              command: String(testCommand || 'npm test').trim(),
+              skipped: false,
+            };
+          }
+        }
+      }
+    }
+
+    const out = {
+      ok: revertErrors.length === 0,
+      ...(revertErrors.length > 0 ? { status: 409 } : {}),
+      sessionId: s.sessionId,
+      worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
+      autoRevertRequested: Boolean(autoRevert || explicitIds.length > 0),
+      revertedCount: reverted.length,
+      revertedHunkIds: reverted,
+      revertErrors,
+      checkpointId: checkpoint?.checkpointId || checkpoint?.id || '',
+      before: draBefore,
+      after: draAfter,
+      diagnostics: diagnosticsAfter,
+      tests: testRun,
+      summary: reverted.length > 0
+        ? `Reverted ${reverted.length} residue hunk(s). ${draAfter.summary}`
+        : revertErrors.length > 0
+          ? `DRA revert aborted (fail-closed): ${revertErrors[0]}`
+          : draBefore.summary,
+    };
+
+    s.lastDraReport = {
+      flaggedHunks: draAfter.flaggedHunks,
+      totalHunks: draAfter.totalHunks,
+      revertedCount: reverted.length,
+      churnRatio: draAfter.churnRatio,
+      summary: out.summary,
+      at: new Date().toISOString(),
+    };
+    s.updatedAt = new Date().toISOString();
+    persistCodingState();
+    emitSessionEvent(s.sessionId, {
+      type: 'dra_pruned',
+      sessionId: s.sessionId,
+      revertedCount: reverted.length,
+      flaggedHunks: draAfter.flaggedHunks,
+      worktreeEpoch: out.worktreeEpoch,
+    });
+    return out;
+  };
+
+  const runUltracodeScaling = async ({
+    workspaceId = 'default',
+    sessionId = '',
+    originalRequest = '',
+    k = 3,
+    maxRounds = 2,
+    localizedFiles = null,
+    runTests = false,
+    testCommand = 'npm test',
+    candidateRunnerFn = null,
+    judgeFn = null,
+    blindVerifierFn = null,
+    autoCleanupLosers = true,
+    promoteWinnerToParent = false,
+  } = {}) => {
+    const parentChk = requireSession(workspaceId, sessionId);
+    if (!parentChk.ok) return parentChk;
+    const parent = parentChk.session;
+
+    const clampedK = clampUltracodeK(k);
+    const clampedRounds = Math.max(1, Math.min(3, Math.floor(Number(maxRounds) || 2)));
+
+    // Pin all candidates to the exact same base commit SHA
+    const headRes = runGitSync(parent.worktreeDir, ['rev-parse', 'HEAD'], 10_000);
+    const baseCommit = headRes.ok && /^[a-f0-9]{7,40}$/i.test(String(headRes.stdout || '').trim())
+      ? String(headRes.stdout || '').trim()
+      : String(parent.baseRef || 'HEAD');
+
+    let rankedFiles = Array.isArray(localizedFiles)
+      ? localizedFiles.map(f => String(f || '').trim()).filter(Boolean)
+      : [];
+    if (rankedFiles.length === 0 && originalRequest && typeof localizeSessionFiles === 'function') {
+      try {
+        const loc = localizeSessionFiles({
+          workspaceId,
+          sessionId,
+          query: String(originalRequest),
+          topK: 8,
+        });
+        const locItems = Array.isArray(loc?.results) ? loc.results : (Array.isArray(loc?.files) ? loc.files : []);
+        if (loc?.ok && locItems.length > 0) {
+          rankedFiles = locItems.map(f => String(f?.path || f || '')).filter(Boolean);
+        }
+      } catch {}
+    }
+
+    const rounds = [];
+    const allCreatedSessionIds = [];
+    const allTrajectories = [];
+    let failureNotes = [];
+    let prevWinningStrategy = '';
+    let finalWinner = null;
+    let finalRtv = null;
+
+    for (let round = 1; round <= clampedRounds; round += 1) {
+      const specs = buildUltracodeCandidateSpecs({
+        k: clampedK,
+        originalRequest,
+        localizedFiles: rankedFiles,
+        failureNotes,
+        round,
+      });
+
+      const pdrPrompt = round > 1
+        ? buildPdrRefinementPrompt({
+            originalRequest,
+            distilledFailures: failureNotes,
+            winningStrategy: prevWinningStrategy,
+            round,
+          })
+        : '';
+
+      // Spawn K parallel candidate worktrees from the exact same baseCommit
+      const spawnResults = await Promise.all(
+        specs.map(async spec => {
+          const branchName = `${String(parent.branch || 'aikb/uc').slice(0, 32)}-${spec.branchSuffix}-${Date.now().toString(36).slice(-3)}`.slice(0, 62);
+          const created = await startSession({
+            workspaceId,
+            title: `[ultracode r${round}] ${spec.strategyLabel}`,
+            branchName,
+            baseRef: baseCommit,
+          });
+          return { spec, created };
+        })
+      );
+
+      // Run candidates in parallel and collect deterministic verification + DRA metrics
+      const evaluated = await Promise.all(
+        spawnResults.map(async ({ spec, created }) => {
+          if (!created?.ok || !created.session?.sessionId) {
+            return compressCandidateTrajectory({
+              candidateId: spec.candidateId,
+              round,
+              strategy: spec.strategy,
+              strategyLabel: spec.strategyLabel,
+              runnerError: String(created?.error || 'Failed to spawn candidate worktree.'),
+            });
+          }
+          const candSession = created.session;
+          allCreatedSessionIds.push(candSession.sessionId);
+
+          let runnerError = '';
+          if (typeof candidateRunnerFn === 'function') {
+            try {
+              await candidateRunnerFn({
+                spec,
+                candidateSession: candSession,
+                workspaceId,
+                parentSessionId: parent.sessionId,
+                baseCommit,
+                pdrPrompt,
+              });
+            } catch (err) {
+              runnerError = String(err?.message || err).slice(0, 200);
+            }
+          }
+
+          const diffRes = await getDiff({ workspaceId, sessionId: candSession.sessionId });
+          const changedFiles = diffRes?.ok && Array.isArray(diffRes.files)
+            ? diffRes.files.map(f => String(f?.path || '')).filter(Boolean)
+            : [];
+          const dra = analyzeDeltaResidue(String(diffRes?.patch || '').slice(0, 120_000), {
+            originalRequest,
+            targetFiles: spec.focusFiles.length ? spec.focusFiles : rankedFiles,
+          });
+          const diag = await runDiagnostics({ workspaceId, sessionId: candSession.sessionId });
+          const security = await runSecurityAudit({ workspaceId, sessionId: candSession.sessionId, scope: 'diff' });
+
+          let testRes = { ok: true, exitCode: 0, skipped: true };
+          if (runTests && !runnerError) {
+            const parsed = splitCodingShellCommand(String(testCommand || 'npm test').trim());
+            if (parsed.command) {
+              const ex = await execInSession({
+                workspaceId,
+                sessionId: candSession.sessionId,
+                command: parsed.command,
+                args: parsed.args || [],
+                timeoutMs: 45_000,
+              });
+              testRes = {
+                ok: Boolean(ex.ok && ex.exitCode === 0),
+                exitCode: Number(ex.exitCode ?? (ex.ok ? 0 : 1)),
+                skipped: false,
+              };
+            }
+          }
+
+          return compressCandidateTrajectory({
+            candidateId: spec.candidateId,
+            sessionId: candSession.sessionId,
+            branch: candSession.branch,
+            round,
+            strategy: spec.strategy,
+            strategyLabel: spec.strategyLabel,
+            changedFiles,
+            additions: Number(diffRes?.totalAdditions || 0),
+            deletions: Number(diffRes?.totalDeletions || 0),
+            diagnostics: {
+              ok: Boolean(diag?.ok),
+              errorCount: Number(diag?.errorCount || 0),
+              warningCount: Number(diag?.warningCount || 0),
+            },
+            tests: testRes,
+            security: {
+              ok: Boolean(security?.ok),
+              passed: security?.passed !== false,
+              findingCount: Array.isArray(security?.findings) ? security.findings.length : Number(security?.findingCount || 0),
+            },
+            dra: {
+              flaggedHunks: dra.flaggedHunks,
+              churnRatio: dra.churnRatio,
+              summary: dra.summary,
+            },
+            runnerError,
+          });
+        })
+      );
+
+      allTrajectories.push(...evaluated);
+      const rtv = await runRecursiveTournamentVoting({
+        candidates: evaluated,
+        task: originalRequest,
+        judgeFn,
+      });
+
+      const distilled = distillFailureModesForPdr(evaluated, 8);
+      const triggerPdr = shouldTriggerPdrRound(evaluated, clampedRounds, round);
+
+      rounds.push({
+        round,
+        pdrTriggered: round > 1,
+        pdrPromptUsed: Boolean(pdrPrompt),
+        candidates: evaluated,
+        rtv,
+        distilledFailures: distilled,
+      });
+
+      finalWinner = rtv.winner;
+      finalRtv = rtv;
+      prevWinningStrategy = rtv.winner?.strategy || '';
+
+      if (!triggerPdr) break;
+      failureNotes = distilled;
+    }
+
+    // If multiple rounds ran, run final RTV across round winners
+    if (rounds.length > 1) {
+      const roundWinners = rounds.map(r => r.rtv?.winner).filter(Boolean);
+      if (roundWinners.length > 1) {
+        finalRtv = await runRecursiveTournamentVoting({
+          candidates: roundWinners,
+          task: originalRequest,
+          judgeFn,
+        });
+        finalWinner = finalRtv.winner;
+      }
+    }
+
+    // Optional independent blind verification on the RTV winner
+    let winnerVerification = null;
+    if (typeof blindVerifierFn === 'function' && finalWinner?.sessionId && finalWinner.diffLines > 0) {
+      try {
+        winnerVerification = await verifyPatch({
+          workspaceId,
+          sessionId: finalWinner.sessionId,
+          originalRequest,
+          runTests: false,
+          skipBlindVerification: false,
+          blindVerifierFn,
+        });
+      } catch {}
+    }
+
+    // Optional promotion of the winning candidate branch back into parent session worktree
+    let promotion = null;
+    if (promoteWinnerToParent && finalWinner?.sessionId && finalWinner.diffLines > 0) {
+      try {
+        if (parent.isGitWorktree && finalWinner.branch) {
+          // Commit winner worktree changes cleanly on its branch before merging into parent
+          const winChk = requireSession(workspaceId, finalWinner.sessionId);
+          if (winChk.ok) {
+            runGitSync(winChk.session.worktreeDir, ['add', '-A'], 10_000);
+            runGitSync(
+              winChk.session.worktreeDir,
+              ['commit', '--allow-empty', '-m', `ultracode winner (${finalWinner.candidateId}: ${finalWinner.strategy})`],
+              10_000
+            );
+          }
+          const merged = await mergeSubagentWorktree({
+            workspaceId,
+            sessionId: parent.sessionId,
+            childSessionId: finalWinner.sessionId,
+            childBranch: finalWinner.branch,
+            dryRun: false,
+          });
+          promotion = {
+            promoted: Boolean(merged?.ok && merged?.merged),
+            method: 'git_merge',
+            conflict: Boolean(merged?.conflict),
+            error: merged?.ok ? '' : String(merged?.error || 'Merge failed'),
+            worktreeEpoch: Math.max(0, Number(parent.worktreeEpoch) || 0),
+          };
+        } else {
+          const winDiff = await getDiff({ workspaceId, sessionId: finalWinner.sessionId });
+          if (winDiff?.ok && Array.isArray(winDiff.files)) {
+            const winChk = requireSession(workspaceId, finalWinner.sessionId);
+            if (winChk.ok) {
+              for (const wf of winDiff.files) {
+                const rel = String(wf?.path || '').trim();
+                if (!rel) continue;
+                const srcAbs = resolveInsideDir(winChk.session.worktreeDir, rel).absPath;
+                const dstAbs = resolveInsideDir(parent.worktreeDir, rel).absPath;
+                if (fs.existsSync(srcAbs)) {
+                  fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
+                  fs.copyFileSync(srcAbs, dstAbs);
+                  if (!parent.modifiedFiles) parent.modifiedFiles = new Set();
+                  parent.modifiedFiles.add(rel);
+                }
+              }
+              bumpWorktreeEpoch(parent, 'ultracode_promote');
+              snapshotWorkspaceFiles(parent, 'ultracode_promote');
+              promotion = {
+                promoted: true,
+                method: 'worktree_copy',
+                worktreeEpoch: Math.max(0, Number(parent.worktreeEpoch) || 0),
+              };
+            }
+          }
+        }
+      } catch (err) {
+        promotion = { promoted: false, error: String(err?.message || err).slice(0, 200) };
+      }
+    }
+
+    // Record candidate hypotheses & rejected outcomes onto parent session for Stratum L2 writeback
+    if (!Array.isArray(parent.attemptedHypotheses)) parent.attemptedHypotheses = [];
+    if (!Array.isArray(parent.rejectedPatches)) parent.rejectedPatches = [];
+    for (const traj of allTrajectories) {
+      parent.attemptedHypotheses.push(`[${traj.candidateId}/${traj.strategy}] ${traj.digest}`.slice(0, 240));
+      if (traj.candidateId !== finalWinner?.candidateId && !traj.deterministicPassed) {
+        parent.rejectedPatches.push(`${traj.candidateId} (${traj.strategy}): ${traj.errorSummary || 'lower RTV rank'}`.slice(0, 240));
+      }
+    }
+    if (parent.attemptedHypotheses.length > 20) parent.attemptedHypotheses = parent.attemptedHypotheses.slice(-20);
+    if (parent.rejectedPatches.length > 20) parent.rejectedPatches = parent.rejectedPatches.slice(-20);
+
+    const cleanedSessionIds = [];
+    if (autoCleanupLosers) {
+      const winnerSid = finalWinner?.sessionId || '';
+      for (const sid of allCreatedSessionIds) {
+        if (!sid || sid === winnerSid) continue;
+        try {
+          const rm = await closeSession({ workspaceId, sessionId: sid, removeBranch: true });
+          if (rm?.ok) cleanedSessionIds.push(sid);
+        } catch {}
+      }
+    }
+
+    const result = {
+      ok: true,
+      parentSessionId: parent.sessionId,
+      baseCommit,
+      k: clampedK,
+      maxRounds: clampedRounds,
+      roundsCompleted: rounds.length,
+      pdrUsed: rounds.length > 1,
+      runnerConfigured: typeof candidateRunnerFn === 'function',
+      winner: finalWinner,
+      winnerVerification,
+      promotion,
+      rtv: finalRtv,
+      rounds,
+      totalCandidatesEvaluated: allTrajectories.length,
+      cleanedLoserSessionIds: cleanedSessionIds,
+    };
+
+    parent.lastUltracode = {
+      baseCommit,
+      k: clampedK,
+      roundsCompleted: rounds.length,
+      winnerId: finalWinner?.candidateId || '',
+      winnerSessionId: finalWinner?.sessionId || '',
+      winnerBranch: finalWinner?.branch || '',
+      winnerScore: finalWinner?.fitnessScore || 0,
+      pdrUsed: rounds.length > 1,
+      promoted: Boolean(promotion?.promoted),
+      at: new Date().toISOString(),
+    };
+    parent.updatedAt = new Date().toISOString();
+    persistCodingState();
+    emitSessionEvent(parent.sessionId, {
+      type: 'ultracode_completed',
+      sessionId: parent.sessionId,
+      winnerId: finalWinner?.candidateId || '',
+      winnerBranch: finalWinner?.branch || '',
+      roundsCompleted: rounds.length,
+      pdrUsed: rounds.length > 1,
+      promoted: Boolean(promotion?.promoted),
+    });
+    return result;
   };
 
   // ==========================================================================
@@ -4529,6 +5591,9 @@ export function createCodingSessionManager({
       hooks: [...builtinDefaults, ...(parsed.hooks || [])],
       customHooks: parsed.hooks || [],
       builtinHooks: builtinDefaults,
+      supportedEvents: Object.keys(HOOK_EVENT_DESCRIPTIONS),
+      eventDescriptions: HOOK_EVENT_DESCRIPTIONS,
+      blockingExitCode: HOOK_BLOCKING_EXIT_CODE,
       rejected: parsed.rejected || [],
       recentRuns: session && Array.isArray(session.hookRuns) ? session.hookRuns.slice(-20) : [],
       ...(parsed.error ? { error: parsed.error } : {}),
@@ -4583,6 +5648,7 @@ export function createCodingSessionManager({
     event = 'PreToolUse',
     toolName = '',
     args = {},
+    context = {},
   } = {}) => {
     const normEvent = normalizeHookEventName(event);
     if (!normEvent) return { ok: false, status: 400, error: `Unknown lifecycle hook event "${event}".` };
@@ -4591,9 +5657,11 @@ export function createCodingSessionManager({
     const rootRes = resolveIntelRoot(workspaceId, sessionId);
     if (!rootRes.ok) return rootRes;
     const realRoot = fs.realpathSync(rootRes.rootDir);
+    const ctxObj = context && typeof context === 'object' ? context : {};
 
     const matching = getHooksForEvent({ ok: true, sourcePath: '.hooks.json', hooks: cfgRes.hooks, rejected: [] }, normEvent, toolName);
     const results = [];
+    let anyFormattedFiles = false;
     for (const hook of matching) {
       const t0 = Date.now();
       if (hook.type === 'builtin') {
@@ -4606,6 +5674,7 @@ export function createCodingSessionManager({
             type: 'builtin',
             ok: errCount === 0,
             blocked: Boolean(hook.blocking && errCount > 0),
+            blockingExitCode: false,
             exitCode: errCount === 0 ? 0 : 1,
             durationMs: Date.now() - t0,
             summary: `Diagnostics: ${errCount} error(s), ${Number(d?.warningCount || 0)} warning(s).`,
@@ -4618,6 +5687,7 @@ export function createCodingSessionManager({
             type: 'builtin',
             ok: Boolean(sec?.passed),
             blocked: Boolean(hook.blocking && !sec?.passed),
+            blockingExitCode: false,
             exitCode: sec?.passed ? 0 : 1,
             durationMs: Date.now() - t0,
             summary: sec?.summary || 'Security audit completed.',
@@ -4630,40 +5700,91 @@ export function createCodingSessionManager({
             type: 'builtin',
             ok: bRes.ok,
             blocked: Boolean(hook.blocking && bRes.blocked),
+            blockingExitCode: false,
             exitCode: bRes.ok ? 0 : 1,
             durationMs: Date.now() - t0,
             summary: bRes.summary,
           });
         }
       } else if (hook.type === 'command' && hook.command) {
+        const trackFormatDelta = Boolean(
+          rootRes.session &&
+          normEvent === 'PostToolUse' &&
+          isAutoFormatOrLintHook(hook)
+        );
+        const preSnap = trackFormatDelta ? captureWorktreeSnapshot(rootRes.session.worktreeDir) : null;
         const execRes = await runHookCommandSafe(realRoot, hook.command, hook.args || [], hook.timeoutMs, {
           HOOK_EVENT: normEvent,
           HOOK_TOOL_NAME: String(toolName || ''),
+          HOOK_SESSION_ID: String(rootRes.session?.sessionId || ''),
+          HOOK_BLOCKING_EXIT_CODE: String(HOOK_BLOCKING_EXIT_CODE),
+          ...(ctxObj.subagentName ? { HOOK_SUBAGENT_NAME: String(ctxObj.subagentName).slice(0, 80) } : {}),
+          ...(ctxObj.taskId ? { HOOK_TASK_ID: String(ctxObj.taskId).slice(0, 80) } : {}),
+          ...(ctxObj.targetPath ? { HOOK_TARGET_PATH: String(ctxObj.targetPath).slice(0, 240) } : {}),
+          ...(ctxObj.stage ? { HOOK_STAGE: String(ctxObj.stage).slice(0, 64) } : {}),
         });
+        let formattedPaths = [];
+        if (trackFormatDelta && preSnap?.ok) {
+          const delta = listSnapshotChangedPaths(rootRes.session.worktreeDir, preSnap);
+          if (delta.ok && delta.changed && Array.isArray(delta.paths) && delta.paths.length > 0) {
+            formattedPaths = delta.paths.slice(0, 40);
+            anyFormattedFiles = true;
+            if (!rootRes.session.modifiedFiles) rootRes.session.modifiedFiles = new Set();
+            for (const fp of formattedPaths) rootRes.session.modifiedFiles.add(fp);
+          }
+        }
+        const exitCodeBlocked = isBlockingHookExitCode(execRes.exitCode);
+        const blocked = Boolean(exitCodeBlocked || (hook.blocking && !execRes.ok));
         const snippet = String(execRes.stderr || execRes.stdout || '').trim().slice(0, 400);
+        const summary = execRes.ok
+          ? formattedPaths.length
+            ? `Auto-formatted ${formattedPaths.length} file(s) (${execRes.durationMs}ms)`
+            : `Exited 0 (${execRes.durationMs}ms)`
+          : exitCodeBlocked
+            ? `Blocked (exit ${HOOK_BLOCKING_EXIT_CODE}, ${execRes.durationMs}ms)${snippet ? `: ${snippet.slice(0, 140)}` : ''}`
+            : `Exited ${execRes.exitCode} (${execRes.durationMs}ms)`;
         results.push({
           hookId: hook.id,
           event: normEvent,
           type: 'command',
+          category: hook.category || (trackFormatDelta ? 'format' : 'lifecycle'),
           ok: execRes.ok,
-          blocked: Boolean(hook.blocking && !execRes.ok),
+          blocked,
+          blockingExitCode: exitCodeBlocked,
           exitCode: execRes.exitCode,
           durationMs: execRes.durationMs,
-          summary: execRes.ok ? `Exited 0 (${execRes.durationMs}ms)` : `Exited ${execRes.exitCode} (${execRes.durationMs}ms)`,
+          summary,
+          ...(formattedPaths.length ? { formattedPaths } : {}),
           ...(snippet ? { output: snippet } : {}),
         });
       }
     }
 
     const outcome = evaluateHookRunOutcome(normEvent, results);
+    const blockingFeedback = summarizeBlockingHookFeedback(outcome);
+    let worktreeEpoch = rootRes.session ? Math.max(0, Number(rootRes.session.worktreeEpoch) || 0) : 0;
     if (rootRes.session) {
+      if (anyFormattedFiles) {
+        worktreeEpoch = bumpWorktreeEpoch(rootRes.session, 'post_tool_format_hook');
+        for (const fp of outcome.formattedPaths) {
+          emitSessionEvent(rootRes.session.sessionId, {
+            type: 'file_changed',
+            sessionId: rootRes.session.sessionId,
+            path: fp,
+            op: 'format',
+            worktreeEpoch,
+          });
+        }
+      }
       if (!Array.isArray(rootRes.session.hookRuns)) rootRes.session.hookRuns = [];
       rootRes.session.hookRuns.push({
         event: normEvent,
         toolName: String(toolName || ''),
         blocked: outcome.blocked,
+        blockingExitCodeCount: outcome.blockingExitCodeCount,
         passedCount: outcome.passedCount,
         totalCount: outcome.totalCount,
+        ...(outcome.formattedPaths.length ? { formattedPaths: outcome.formattedPaths } : {}),
         at: new Date().toISOString(),
         results,
       });
@@ -4671,12 +5792,26 @@ export function createCodingSessionManager({
         rootRes.session.hookRuns = rootRes.session.hookRuns.slice(-40);
       }
       persistCodingState();
+      if (outcome.blocked || outcome.formattedPaths.length) {
+        emitSessionEvent(rootRes.session.sessionId, {
+          type: 'lifecycle_hook',
+          sessionId: rootRes.session.sessionId,
+          event: normEvent,
+          toolName: String(toolName || ''),
+          blocked: outcome.blocked,
+          blockingExitCodeCount: outcome.blockingExitCodeCount,
+          formattedPaths: outcome.formattedPaths,
+          worktreeEpoch,
+        });
+      }
     }
     return {
       ok: true,
       event: normEvent,
       toolName: String(toolName || ''),
       ...outcome,
+      blockingFeedback,
+      worktreeEpoch,
       results,
     };
   };
@@ -5410,37 +6545,87 @@ export function createCodingSessionManager({
       }
     }
 
+    const probeLinuxSeccomp = () => {
+      if (process.platform !== 'linux') return false;
+      try {
+        const status = fs.readFileSync('/proc/self/status', 'utf8');
+        return /^Seccomp:/m.test(status);
+      } catch {
+        return false;
+      }
+    };
+    const probeLinuxLandlock = () => {
+      if (process.platform !== 'linux') return false;
+      try {
+        const release = os.release();
+        const parts = release.split('.').map(n => parseInt(n, 10));
+        // Landlock LSM landed in Linux 5.13+.
+        if (parts[0] > 5 || (parts[0] === 5 && (parts[1] || 0) >= 13)) {
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    };
+    const hasSeccomp = probeLinuxSeccomp();
+    const hasLandlock = probeLinuxLandlock();
+    const microVmAvail = Boolean(microVmWorker?.isAvailable?.());
+    const egressAvail = Boolean(egressProxy && (typeof egressProxy.getProxyEnv === 'function' || egressProxy.proxyUrl));
+    const brokerAvail = Boolean(credentialBroker || typeof ensureCredentialBroker === 'function');
+
     let caps;
     if (hasBwrap) {
       caps = {
         backend: 'bwrap',
-        label: 'Bubblewrap (bwrap)',
+        label: 'Bubblewrap (bwrap) + Sandlock profile',
+        isolationTier: microVmAvail ? 'microvm_worker' : 'bwrap_sandlock',
         osIsolated: true,
         supportsCompoundShell: true,
         networkIsolated: true,
         filesystemConfined: true,
+        defaultNetworkPolicy: DEFAULT_EGRESS_NETWORK_POLICY,
+        landlockSupported: hasLandlock,
+        seccompSupported: hasSeccomp,
+        microVmWorkerAvailable: microVmAvail,
+        egressProxyAvailable: egressAvail,
+        credentialBrokerAvailable: brokerAvail,
         availableBinaries: available,
-        notes: 'Full Linux mount/PID/IPC/network namespace isolation with read-only host mounts.',
+        notes: 'Full Linux mount/PID/IPC/UTS/network namespace isolation with read-only host mounts and offline default egress.',
       };
     } else if (hasSandboxExec) {
       caps = {
         backend: 'sandbox-exec',
         label: 'macOS Seatbelt (sandbox-exec)',
+        isolationTier: microVmAvail ? 'microvm_worker' : 'sandbox_exec',
         osIsolated: true,
         supportsCompoundShell: true,
         networkIsolated: true,
         filesystemConfined: true,
+        defaultNetworkPolicy: DEFAULT_EGRESS_NETWORK_POLICY,
+        landlockSupported: false,
+        seccompSupported: false,
+        microVmWorkerAvailable: microVmAvail,
+        egressProxyAvailable: egressAvail,
+        credentialBrokerAvailable: brokerAvail,
         availableBinaries: available,
-        notes: 'macOS Seatbelt profile confining writes to the active worktree and /tmp.',
+        notes: 'macOS Seatbelt profile confining writes to the active worktree and /tmp with offline default egress.',
       };
     } else if (usableUnshare) {
       caps = {
         backend: 'unshare',
         label: 'Linux unshare namespaces',
+        isolationTier: microVmAvail ? 'microvm_worker' : 'unshare_net',
         osIsolated: true,
         supportsCompoundShell: false,
         networkIsolated: true,
         filesystemConfined: false,
+        defaultNetworkPolicy: DEFAULT_EGRESS_NETWORK_POLICY,
+        landlockSupported: hasLandlock,
+        seccompSupported: hasSeccomp,
+        microVmWorkerAvailable: microVmAvail,
+        egressProxyAvailable: egressAvail,
+        credentialBrokerAvailable: brokerAvail,
         availableBinaries: available,
         notes: 'Unprivileged UTS/IPC/network namespace isolation with strict shell: false argv execution.',
       };
@@ -5448,14 +6633,21 @@ export function createCodingSessionManager({
       caps = {
         backend: 'constrained_exec',
         label: 'Constrained Allowlist Exec (shell: false)',
+        isolationTier: microVmAvail ? 'microvm_worker' : 'constrained_exec',
         osIsolated: false,
         supportsCompoundShell: false,
         networkIsolated: false,
         filesystemConfined: true,
+        defaultNetworkPolicy: DEFAULT_EGRESS_NETWORK_POLICY,
+        landlockSupported: hasLandlock,
+        seccompSupported: hasSeccomp,
+        microVmWorkerAvailable: microVmAvail,
+        egressProxyAvailable: egressAvail,
+        credentialBrokerAvailable: brokerAvail,
         availableBinaries: available,
         notes: hasUnshare
-          ? 'unshare binary present but restricted by container kernel; enforcing strict allowlist, worktree cwd confinement, hard-block rules, and secret-stripped env.'
-          : 'No OS sandbox binary detected; enforcing strict allowlist, worktree cwd confinement, hard-block rules, and secret-stripped env.',
+          ? 'unshare binary present but restricted by container kernel; enforcing strict allowlist, worktree cwd confinement, Sandlock profile, offline default egress, and brokered secret redaction.'
+          : 'No OS sandbox binary detected; enforcing strict allowlist, worktree cwd confinement, Sandlock profile, offline default egress, and brokered secret redaction.',
       };
     }
     cachedSandboxCaps = caps;
@@ -5522,11 +6714,25 @@ export function createCodingSessionManager({
 
   const getSandboxStatus = ({ workspaceId = 'default' } = {}) => {
     const ws = normalizeWorkspaceId(workspaceId || 'default');
+    const policy = getWorkspacePermissionPolicy(ws);
+    const sandbox = getDetectedSandboxCaps();
     return {
       ok: true,
       workspaceId: ws,
-      sandbox: getDetectedSandboxCaps(),
-      policy: getWorkspacePermissionPolicy(ws),
+      sandbox,
+      policy,
+      defaultNetworkPolicy: DEFAULT_EGRESS_NETWORK_POLICY,
+      egressProxy: {
+        available: Boolean(egressProxy && (typeof egressProxy.getProxyEnv === 'function' || egressProxy.proxyUrl)),
+        allowlistCount: Array.isArray(policy.egressAllowlist) ? policy.egressAllowlist.length : 0,
+      },
+      credentialBroker: {
+        available: Boolean(credentialBroker || typeof ensureCredentialBroker === 'function'),
+        mode: 'isolated_unix_socket',
+      },
+      microVmWorker: {
+        available: Boolean(microVmWorker?.isAvailable?.()),
+      },
       allowedBinariesCount: ALLOWED_CODING_COMMANDS.size,
     };
   };
@@ -5786,6 +6992,25 @@ export function createCodingSessionManager({
     } catch {}
   };
 
+  const collectKnownConnectorSecrets = (workspaceId = 'default') => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    const secrets = [];
+    try {
+      const store = readCodeConnectorsStore();
+      const wsMap = store[ws] && typeof store[ws] === 'object' ? store[ws] : {};
+      for (const entry of Object.values(wsMap)) {
+        const plain = unsealConnectorToken(entry?.token || '');
+        if (plain && plain.length >= 6) secrets.push(plain);
+      }
+    } catch {}
+    for (const [k, v] of Object.entries(process.env)) {
+      if (v && /(?:TOKEN|API_KEY|SECRET|PASSWORD)/i.test(k) && String(v).length >= 10) {
+        secrets.push(String(v));
+      }
+    }
+    return secrets;
+  };
+
   const getCodeSlotConnectors = ({ workspaceId = 'default' } = {}) => {
     const ws = normalizeWorkspaceId(workspaceId || 'default');
     const store = readCodeConnectorsStore();
@@ -5802,7 +7027,7 @@ export function createCodingSessionManager({
     return { ok: true, workspaceId: ws, connectors };
   };
 
-  const upsertCodeSlotConnector = ({ workspaceId = 'default', slotId = '', input = {} } = {}) => {
+  const upsertCodeSlotConnector = async ({ workspaceId = 'default', slotId = '', input = {} } = {}) => {
     const ws = normalizeWorkspaceId(workspaceId || 'default');
     const check = validateRepoConnectorInput(slotId, input);
     if (!check.ok || !check.normalized) {
@@ -5817,6 +7042,27 @@ export function createCodingSessionManager({
       : check.normalized.token !== undefined
         ? check.normalized.token
         : prevPlainToken;
+
+    let brokerHandle = '';
+    let brokered = false;
+    if (nextPlainToken) {
+      try {
+        const broker = await resolveCredentialBroker();
+        if (broker) {
+          const synced = await broker.rpc('coding.syncConnectorToken', {
+            workspaceId: ws,
+            slotId: check.normalized.slotId,
+            provider: check.normalized.provider,
+            token: nextPlainToken,
+          });
+          if (synced?.ok && synced.handle) {
+            brokerHandle = String(synced.handle);
+            brokered = true;
+          }
+        }
+      } catch {}
+    }
+
     const record = {
       slotId: check.normalized.slotId,
       provider: check.normalized.provider,
@@ -5828,6 +7074,8 @@ export function createCodingSessionManager({
       projectKey: check.normalized.projectKey,
       enabled: check.normalized.enabled,
       token: sealConnectorToken(nextPlainToken),
+      brokerHandle,
+      brokered,
       updatedAt: new Date().toISOString(),
     };
     wsMap[record.slotId] = record;
@@ -6284,6 +7532,9 @@ export function createCodingSessionManager({
     captureTurnCheckpoint,
     listCheckpoints,
     rewindToCheckpoint,
+    createDeltaBoxCheckpoint,
+    listDeltaBoxCheckpoints,
+    revertToDeltaBoxCheckpoint,
     loadLspConfig,
     lspHover,
     lspDefinition,
@@ -6296,6 +7547,9 @@ export function createCodingSessionManager({
     addInlineReviewComment,
     clearInlineReviewComments,
     runShipChecks,
+    verifyPatch,
+    pruneDeltaResidue,
+    runUltracodeScaling,
     probeDevServerBoundary,
     evaluateRepoPolicies: ({ workspaceId = 'default', sessionId = '', ...opts } = {}) => {
       const chk = requireSession(workspaceId, sessionId);

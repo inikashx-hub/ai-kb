@@ -72,6 +72,14 @@ import {
   isWorkspaceWriteTool,
 } from '../../../web/lib/workspace-core.mjs';
 import { raceWithAbort } from './ai-runtime.js';
+import {
+  buildAutoModeIntentClassifierPayload,
+  evaluateDeterministicAutoModePolicy,
+  isMutatingToolForAutoMode,
+  parseAutoModeIntentClassifierResult,
+  stripClientBypassFlags,
+  type AutoModePolicyVerdict,
+} from './auto-mode-classifier.js';
 
 export interface ToolApprovalServiceDeps {
   getGeminiApiKeys: () => string[];
@@ -797,7 +805,153 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
     return { standing, capCheck, autoApproveAllowed };
   };
 
-  const checkToolRequiresApproval = async (fc: any, mcpBundle: any, toolCtx: any) => {
+  const evaluateAutoModeClassifier = async ({
+    fc,
+    mcpEntry = null,
+    toolCtx = {} as any,
+    accessLevel = 'read',
+    capabilityFlow = null as any,
+    workspaceTainted = false,
+    signal = null as AbortSignal | null,
+  }: {
+    fc: any;
+    mcpEntry?: any;
+    toolCtx?: any;
+    accessLevel?: string;
+    capabilityFlow?: any;
+    workspaceTainted?: boolean;
+    signal?: AbortSignal | null;
+  }): Promise<AutoModePolicyVerdict | null> => {
+    const toolName = String(fc?.name || '').trim();
+    const rawArgs = fc?.args && typeof fc.args === 'object' && !Array.isArray(fc.args) ? fc.args : {};
+    const { sanitized: cleanArgs, strippedKeys } = stripClientBypassFlags(rawArgs);
+    const mutating = isMutatingToolForAutoMode(toolName, cleanArgs, accessLevel);
+    if (!mutating && strippedKeys.length === 0) return null;
+
+    const racPoisoned = Boolean(
+      toolCtx?.racState?.poisoned ||
+      toolCtx?.racState?.ddgPoisoned ||
+      (Array.isArray(toolCtx?.racState?.taintSignals) && toolCtx.racState.taintSignals.length > 0)
+    );
+    const evalInput = {
+      toolName,
+      args: rawArgs,
+      accessLevel,
+      rawToolName: mcpEntry?.tool?.name || toolName,
+      description: mcpEntry?.tool?.description || '',
+      userIntentText: String(toolCtx?.userIntentText || ''),
+      tainted: Boolean(
+        (Array.isArray(toolCtx?.taintedReasons) && toolCtx.taintedReasons.length > 0) ||
+        capabilityFlow?.tainted ||
+        workspaceTainted ||
+        racPoisoned
+      ),
+      taintedReasons: Array.isArray(toolCtx?.taintedReasons) ? toolCtx.taintedReasons : [],
+      workspaceTainted,
+      capabilityFlow,
+      racPoisoned,
+      isAutonomous: Boolean(toolCtx?.isAutonomous),
+      authorRole: toolCtx?.isAutonomous ? 'autonomous_routine' : 'worker',
+    };
+
+    const baseVerdict = evaluateDeterministicAutoModePolicy(evalInput);
+    if (!baseVerdict.requiresSecondaryClassifier) {
+      return baseVerdict;
+    }
+
+    const keyList = Array.isArray(toolCtx?.geminiKeys) && toolCtx.geminiKeys.length
+      ? toolCtx.geminiKeys
+      : deps.getGeminiApiKeys();
+    if (!keyList.length) {
+      return {
+        ...baseVerdict,
+        decision: baseVerdict.decision === 'deny' ? 'deny' : 'require_hitl',
+        category: 'intent_alignment_llm',
+        ruleId: 'AUTO_LLM_UNAVAILABLE_FAIL_CLOSED',
+        risk: baseVerdict.risk === 'critical' ? 'critical' : 'high',
+        reason: `${baseVerdict.reason} (Secondary intent classifier unavailable; requiring human confirmation.)`.slice(0, 260),
+        requiresSecondaryClassifier: false,
+        source: 'llm_fail_closed',
+      };
+    }
+
+    const reqSpec = buildAutoModeIntentClassifierPayload(evalInput);
+    const orderedKeys = deps.getOrderedKeyEntries(keyList);
+    let rawJsonText = '';
+    for (let pos = 0; pos < Math.min(orderedKeys.length, 3); pos += 1) {
+      if (signal?.aborted) break;
+      const { idx, apiKey } = orderedKeys[pos];
+      const ai = await deps.getServerAiClient({ slotIndex: idx, apiKey });
+      if (!ai) continue;
+
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(new Error('Auto-Mode classifier timeout')), 4000);
+      const onParent = () => ctrl.abort(signal?.reason || new Error('Aborted'));
+      if (signal) {
+        if (signal.aborted) onParent();
+        else signal.addEventListener('abort', onParent, { once: true });
+      }
+
+      const invoke = (client: any) =>
+        raceWithAbort(
+          client.models.generateContent({
+            model: reqSpec.model,
+            contents: [{ role: 'user', parts: [{ text: reqSpec.prompt }] }],
+            config: {
+              systemInstruction: reqSpec.systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              responseMimeType: 'application/json',
+              responseSchema: reqSpec.responseSchema,
+              abortSignal: ctrl.signal,
+            },
+          }),
+          ctrl.signal,
+          'Auto-Mode classifier aborted or timed out'
+        );
+
+      try {
+        let resp: any;
+        try {
+          resp = await invoke(ai);
+        } catch (primaryErr: any) {
+          if (signal?.aborted) throw primaryErr;
+          const { code: primaryCode } = unwrapGeminiError(primaryErr);
+          const canFallbackVertex = isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
+          if (!canFallbackVertex) throw primaryErr;
+          const vertexAi = await deps.getServerAiClient({ slotIndex: idx, apiKey, useVertex: true });
+          if (!vertexAi) throw primaryErr;
+          resp = await invoke(vertexAi);
+        }
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onParent);
+        deps.serverCooldownTracker.markSuccess(idx);
+        rawJsonText = String(resp?.text || '');
+        break;
+      } catch (err: any) {
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onParent);
+        if (isKeyAuthOrDisabledError(err)) deps.markKeyDisabled(idx);
+        if (
+          pos + 1 < orderedKeys.length &&
+          (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
+        ) {
+          deps.serverCooldownTracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
+          continue;
+        }
+        break;
+      }
+    }
+
+    return parseAutoModeIntentClassifierResult(rawJsonText, {
+      baseVerdict,
+      failClosed: true,
+    });
+  };
+
+  const checkToolRequiresApproval = async (rawFc: any, mcpBundle: any, toolCtx: any) => {
+    const rawArgsIn = rawFc?.args && typeof rawFc.args === 'object' && !Array.isArray(rawFc.args) ? rawFc.args : {};
+    const { sanitized: scrubbedArgs, strippedKeys: strippedBypassFlags } = stripClientBypassFlags(rawArgsIn);
+    const fc = rawFc && typeof rawFc === 'object' ? { ...rawFc, args: scrubbedArgs } : rawFc;
     const callId = fc?.id || makeThreadUid('tc');
     const dlp = inspectOutboundPayloadDlp(fc?.name || '', fc?.args || {});
     if (dlp.blocked) {
@@ -808,6 +962,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         callId,
         eventSummary: dlp.blockReason.slice(0, 120),
         layerLabel: 'DLP Guard · Tier 1 Block',
+        strippedBypassFlags,
       };
     }
 
@@ -999,6 +1154,36 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         };
       }
     }
+    const autoModeVerdict = await evaluateAutoModeClassifier({
+      fc: rawFc ? { ...rawFc, args: rawArgsIn } : fc,
+      mcpEntry,
+      toolCtx,
+      accessLevel: accessLevelForFlow,
+      capabilityFlow,
+      workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
+    });
+    if (autoModeVerdict?.decision === 'deny') {
+      return {
+        requiresApproval: false,
+        blockedByDlp: true,
+        autoModeBlocked: true,
+        autoModeVerdict,
+        strippedBypassFlags,
+        dlp: { ...dlp, blocked: true, blockReason: autoModeVerdict.reason },
+        callId,
+        eventSummary: autoModeVerdict.reason.slice(0, 120),
+        layerLabel:
+          autoModeVerdict.category === 'prompt_injection_directive'
+            ? 'Auto Mode · Injection Block'
+            : autoModeVerdict.category === 'credential_path'
+              ? 'Auto Mode · Credential Path Block'
+              : autoModeVerdict.category === 'outbound_exfiltration'
+                ? 'Auto Mode · Exfiltration Block'
+                : autoModeVerdict.category === 'destructive_git_or_rm'
+                  ? 'Auto Mode · Destructive Cmd Block'
+                  : 'Auto Mode · Policy Block',
+      };
+    }
     const approvalResult: any = await (async () => {
     if (!progentVerdict.allowed && progentVerdict.decision === 'require_reauth') {
       const rawApproval: any = buildMcpWriteApprovalRequest({
@@ -1166,7 +1351,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           racVerdict,
         });
         prefStanding = stGate.standing;
-        if (stGate.autoApproveAllowed) {
+        if (stGate.autoApproveAllowed && !(autoModeVerdict && autoModeVerdict.decision !== 'allow')) {
           await wsCtx?.recordStandingRuleDecision?.({
             decision: 'auto_approved',
             ruleId: stGate.standing.matchedRule.id,
@@ -1296,7 +1481,8 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
         racVerdict,
       });
-      if (autoApproveAllowed) {
+      const mcpAutoModeHitl = Boolean(autoModeVerdict && autoModeVerdict.decision === 'require_hitl');
+      if (autoApproveAllowed && !mcpAutoModeHitl) {
         await wsCtx?.recordStandingRuleDecision?.({
           decision: 'auto_approved',
           ruleId: standing.matchedRule.id,
@@ -1311,6 +1497,8 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           autoApprovedByRule: standing.matchedRule,
           mcpEntry,
           dlp,
+          autoModeVerdict,
+          strippedBypassFlags,
           callId,
           eventSummary: `Auto-Approved (${standing.matchedRule.label}): ${mcpEntry.tool.name}`,
           layerLabel: 'Standing Rule · Auto-Approved',
@@ -1760,6 +1948,9 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         kind: 'coding_pr_approval',
         summary: `GitHub PR "${prTitle}" -> ${prBase}`,
         requiresInput: true,
+        promotionEligible: false,
+        irreversibleExternal: true,
+        autoModeVerdict,
       };
       const approval = await enrichApprovalWithStructuralPolicy(
         attachDlpConsentToApproval(rawApproval, dlp),
@@ -1768,10 +1959,16 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         { accessLevel: 'write', dlp, finGuard, safeMcp, progentVerdict },
         toolCtx
       );
+      if (approval?.pendingToolAction) {
+        approval.pendingToolAction.promotionEligible = false;
+        approval.pendingToolAction.irreversibleExternal = true;
+      }
       return {
         requiresApproval: true,
         callId,
         approval,
+        autoModeVerdict,
+        strippedBypassFlags,
         eventSummary: `PR approval required: "${prTitle}"`,
         layerLabel: 'Coding · GitHub PR Gate',
         pendingCallMeta: {
@@ -1780,6 +1977,67 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           category: 'coding_pr',
           serverId: 'coding-worktree',
           serverName: 'Coding Worktree · Git PR',
+          rawToolName: fc.name,
+        },
+      };
+    }
+    if (isCodingTool(fc?.name) && autoModeVerdict?.decision === 'require_hitl') {
+      const cleanArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
+      const reasonText = autoModeVerdict.reason || `Auto Mode paused "${fc.name}" for explicit human confirmation.`;
+      const rawApproval: any = buildMcpWriteApprovalRequest({
+        callId,
+        serverId: 'coding-worktree',
+        serverName: autoModeVerdict.irreversibleExternal
+          ? 'Coding Worktree · Irreversible Action'
+          : 'Coding Worktree · Auto Mode Gate',
+        toolName: fc.name,
+        rawToolName: fc.name,
+        args: cleanArgs,
+        runtime: 'express',
+      });
+      rawApproval.question = autoModeVerdict.irreversibleExternal
+        ? `Confirm irreversible action "${fc.name}"?`
+        : `Approve coding action "${fc.name}"?`;
+      rawApproval.detail = reasonText.slice(0, 360);
+      rawApproval.requiresInput = true;
+      rawApproval.pendingToolAction = {
+        ...rawApproval.pendingToolAction,
+        kind: 'coding_auto_mode_approval',
+        summary: reasonText.slice(0, 220),
+        requiresInput: true,
+        promotionEligible: false,
+        irreversibleExternal: Boolean(autoModeVerdict.irreversibleExternal),
+        autoModeVerdict,
+      };
+      const approval = await enrichApprovalWithStructuralPolicy(
+        attachDlpConsentToApproval(rawApproval, dlp),
+        fc.name,
+        cleanArgs,
+        { accessLevel: 'write', dlp, finGuard, safeMcp, progentVerdict, capabilityFlow },
+        toolCtx
+      );
+      if (approval?.pendingToolAction) {
+        approval.pendingToolAction.promotionEligible = false;
+        if (autoModeVerdict.irreversibleExternal) {
+          approval.pendingToolAction.irreversibleExternal = true;
+        }
+      }
+      return {
+        requiresApproval: true,
+        callId,
+        approval,
+        autoModeVerdict,
+        strippedBypassFlags,
+        eventSummary: reasonText.slice(0, 120),
+        layerLabel: autoModeVerdict.irreversibleExternal
+          ? 'Auto Mode · Irreversible HITL'
+          : 'Auto Mode · Intent Gate HITL',
+        pendingCallMeta: {
+          callId,
+          fc,
+          category: 'coding_worktree',
+          serverId: 'coding-worktree',
+          serverName: 'Coding Worktree · Auto Mode Gate',
           rawToolName: fc.name,
         },
       };
@@ -2015,6 +2273,21 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         };
       }
     }
+    if (approvalResult && autoModeVerdict) {
+      approvalResult.autoModeVerdict = autoModeVerdict;
+      if (approvalResult.requiresApproval && approvalResult.approval?.pendingToolAction) {
+        approvalResult.approval.pendingToolAction.autoModeVerdict = autoModeVerdict;
+        if (autoModeVerdict.decision === 'require_hitl' || autoModeVerdict.irreversibleExternal) {
+          approvalResult.approval.pendingToolAction.promotionEligible = false;
+        }
+        if (autoModeVerdict.irreversibleExternal) {
+          approvalResult.approval.pendingToolAction.irreversibleExternal = true;
+        }
+      }
+    }
+    if (approvalResult && strippedBypassFlags.length > 0) {
+      approvalResult.strippedBypassFlags = strippedBypassFlags;
+    }
     return approvalResult;
   };
 
@@ -2027,6 +2300,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
     enrichApprovalWithStructuralPolicy,
     evaluateToolStandingRule,
     computeLiveExternalEpoch,
+    evaluateAutoModeClassifier,
     checkToolRequiresApproval,
   };
 }

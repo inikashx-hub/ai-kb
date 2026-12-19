@@ -15,6 +15,9 @@ export const CODING_TOOL_NAMES: Set<string> = new Set([
   'code_apply_patch',
   'code_exec',
   'code_diagnostics',
+  'code_verify_patch',
+  'code_prune_residue',
+  'code_ultracode_scale',
   'code_diff',
   'code_rollback',
   'code_git_pr',
@@ -33,6 +36,7 @@ export const CODING_READ_TOOL_NAMES: Set<string> = new Set([
   'code_grep',
   'code_read_file',
   'code_diagnostics',
+  'code_verify_patch',
   'code_diff',
   'code_lsp_hover',
   'code_lsp_definition',
@@ -807,6 +811,61 @@ export function getCodingToolDeclarations(): CodingToolDeclaration[] {
       },
     },
     {
+      name: 'code_verify_patch',
+      description: 'Run independent patch verification (RETRACE + Aspect Verifiers): deterministic syntax/tsc diagnostics, targeted tests, security audit, UI dev-server boundary probe when UI files changed, blind backward intent reconstruction without seeing the user prompt, reconciliation, and parallel Aspect Verifiers (correctness, edge_cases, security, backward_compatibility).',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
+          originalRequest: { type: 'STRING', description: 'The actual user request to reconcile against the blind reconstructed intent.' },
+          runTests: { type: 'BOOLEAN', description: 'Whether to run targeted unit/integration tests.' },
+          testCommand: { type: 'STRING', description: 'Optional allowlisted test command (defaults to "npm test").' },
+          devServerUrl: { type: 'STRING', description: 'Optional localhost dev server URL for UI boundary probing.' },
+          needsVisualConfirmation: { type: 'BOOLEAN', description: 'Request visual screenshot confirmation during UI boundary probe.' },
+          skipBlindVerification: { type: 'BOOLEAN', description: 'Run only deterministic gates without blind LLM RETRACE checks.' },
+          autoPruneResidue: { type: 'BOOLEAN', description: 'Run DRA auto-revert of debug/formatting residue before verification.' },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
+      name: 'code_prune_residue',
+      description: 'Run Delta Residue Attribution (DRA) on the worktree diff: group hunks by file/function, flag leftover debug code, speculative fallbacks, and unrelated refactors, and optionally auto-revert selected hunks (creating a DeltaBox checkpoint first) and re-run tests.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
+          originalRequest: { type: 'STRING', description: 'Optional user request text for scope/keyword attribution.' },
+          targetFiles: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Optional list of intended target file paths.' },
+          allowedSymbols: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Optional list of intended function/symbol scopes.' },
+          autoRevert: { type: 'BOOLEAN', description: 'When true, revert recommended residue hunks (or revertHunkIds if provided).' },
+          revertHunkIds: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Optional explicit hunkId list to revert safely.' },
+          runTests: { type: 'BOOLEAN', description: 'Re-run targeted tests after reverting residue hunks.' },
+          testCommand: { type: 'STRING', description: 'Optional allowlisted test command (defaults to "npm test").' },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
+      name: 'code_ultracode_scale',
+      description: 'Run High-Effort Test-Time Scaling (ultracode mode): spawn K (2-5) parallel candidate git worktrees from the same commit with diverse localization/approach hints, run deterministic verification + DRA on each, compress trajectories, select the winner via Recursive Tournament Voting (RTV), and optionally run a Parallel-Distill-Refine (PDR) follow-up round.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          sessionId: { type: 'STRING', description: 'Active parent coding sessionId.' },
+          originalRequest: { type: 'STRING', description: 'Task or bug description to solve across candidate worktrees.' },
+          k: { type: 'INTEGER', description: 'Number of parallel candidate worktrees (2-5, defaults to 3).' },
+          maxRounds: { type: 'INTEGER', description: 'Max PDR rounds (1-3, defaults to 2).' },
+          localizedFiles: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Optional ranked localized files rotated across candidates.' },
+          runTests: { type: 'BOOLEAN', description: 'Whether to run tests in each candidate worktree.' },
+          testCommand: { type: 'STRING', description: 'Optional allowlisted test command (defaults to "npm test").' },
+          autoCleanupLosers: { type: 'BOOLEAN', description: 'Clean up losing candidate worktrees after RTV selection (defaults to true).' },
+          promoteWinnerToParent: { type: 'BOOLEAN', description: 'Merge the RTV winning candidate branch into the parent session worktree when verified.' },
+        },
+        required: ['sessionId'],
+      },
+    },
+    {
       name: 'code_diff',
       description: 'Inspect git diff summary and per-file patches inside the coding worktree.',
       parameters: {
@@ -1032,6 +1091,9 @@ const CODE_ONLY_SLASH_COMMANDS = new Set([
   'diagnostics',
   'rollback',
   'patch',
+  'verify',
+  'dra',
+  'ultracode',
 ]);
 
 export function isCodeOnlySlashCommand(cmd = ''): boolean {

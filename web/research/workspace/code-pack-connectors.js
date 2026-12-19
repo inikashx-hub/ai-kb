@@ -1,108 +1,72 @@
-/**
- * Pure runtime-agnostic helpers for Code-pack repo/CI connectors and live repo brief summaries.
- */
-export const CODE_PACK_SLOT_IDS = ['architecture', 'code', 'ops'];
-export const SLOT_CONNECTOR_PROVIDERS = ['github', 'gitlab', 'linear', 'jira', 'circleci', 'vercel', 'custom'];
-export const PROVIDER_LABELS = {
-    github: 'GitHub',
-    gitlab: 'GitLab',
-    linear: 'Linear',
-    jira: 'Jira',
-    circleci: 'CircleCI',
-    vercel: 'Vercel',
-    custom: 'Custom',
-};
-export const DEFAULT_CODE_SLOT_BINDINGS = {
-    architecture: { provider: 'github', label: 'Architecture', targetBranch: 'main' },
-    code: { provider: 'github', label: 'Code', targetBranch: 'main' },
-    ops: { provider: 'circleci', label: 'Ops / CI', targetBranch: 'main' },
-};
-const ALLOWED_PROVIDERS = new Set(SLOT_CONNECTOR_PROVIDERS);
+export const CODE_PACK_SLOT_IDS = Object.freeze([
+    'github',
+    'gitlab',
+    'linear',
+    'ci',
+]);
+const CODE_PACK_IDS = new Set([
+    'software-engineering',
+    'coding',
+    'code',
+    'engineering',
+    'swe',
+]);
 export function isCodeDomainPack(packOrId) {
     if (!packOrId)
         return false;
-    const id = typeof packOrId === 'string' ? packOrId : String(packOrId?.id || '');
-    const shortLabel = typeof packOrId === 'object' ? String(packOrId?.shortLabel || '') : '';
-    const name = typeof packOrId === 'object' ? String(packOrId?.name || '') : '';
-    const norm = id.trim().toLowerCase();
-    return (norm === 'software-engineering' ||
-        norm === 'code' ||
-        norm === 'coding' ||
-        shortLabel.trim().toLowerCase() === 'code' ||
-        name.trim().toLowerCase() === 'code');
-}
-export function getPackFunctionScope(packOrId) {
-    const isCodePack = isCodeDomainPack(packOrId);
-    return {
-        isCodePack,
-        profile: isCodePack ? 'code' : 'study',
-        showStudio: !isCodePack,
-        showAudioCoach: !isCodePack,
-        showCardsDueStat: !isCodePack,
-        showCodeWorkbench: isCodePack,
-        showCodeSlashTools: isCodePack,
-        showRepoConnectors: isCodePack,
-        navPacksLabel: 'Packs',
-        navJourneyLabel: isCodePack ? 'Timeline' : 'Journey',
-        mobileArtifactsLabel: isCodePack ? 'Files' : 'Artifacts',
-        moreMenuAriaLabel: isCodePack ? 'More code actions' : 'More navigation',
-        packKindLabel: isCodePack ? 'Code' : 'Study',
-    };
-}
-export function getDomainPackChromeCopy(packOrId) {
-    const isCodePack = isCodeDomainPack(packOrId);
-    if (isCodePack) {
-        return {
-            isCodePack: true,
-            quickActionLabel: 'Code Workbench',
-            contextSummaryLabel: 'Live context · Git worktree, diagnostics & repo rules',
-            inputPlaceholder: 'Ask the coding agent or run /code, /diff, /test, /review...',
-            inputAriaLabel: 'Coding agent prompt input',
-            statusKeysPrefix: 'Local code mode',
-            briefKicker: 'Repo brief',
-            briefPrimaryBtn: 'Start session',
-            briefSecondaryBtn: 'Add task',
-            briefTertiaryBtn: 'Schedule',
-            briefAccountsBtn: 'Connectors',
-            briefPrimaryPrompt: 'Inspect the active git worktree, run diagnostics, and propose the highest-impact fix.',
-            briefIdleHeadline: 'Ready for an isolated git worktree coding session',
-            briefIdleSubtitle: 'Connect GitHub, GitLab, or CI slots to surface live repo status.',
-        };
+    if (typeof packOrId === 'string') {
+        const clean = packOrId.trim().toLowerCase();
+        return CODE_PACK_IDS.has(clean) || clean.includes('software') || clean.includes('coding');
     }
-    return {
-        isCodePack: false,
-        quickActionLabel: 'Quick Studio',
-        contextSummaryLabel: 'Live context · Workspace notes & progress',
-        inputPlaceholder: 'Ask your tutor anything...',
-        inputAriaLabel: 'Tutor prompt input',
-        statusKeysPrefix: 'Local study mode',
-        briefKicker: 'Morning brief',
-        briefPrimaryBtn: 'Practice',
-        briefSecondaryBtn: 'Add task',
-        briefTertiaryBtn: 'Schedule',
-        briefAccountsBtn: 'Accounts',
-        briefPrimaryPrompt: 'Give me a focused practice plan based on my due items today.',
-        briefIdleHeadline: 'Workspace ready',
-        briefIdleSubtitle: 'Connect Workspace accounts to sync your daily brief.',
-    };
+    const id = String(packOrId.id || packOrId.packId || '').trim().toLowerCase();
+    const profile = String(packOrId.profile || packOrId.category || packOrId.kind || '').trim().toLowerCase();
+    if (CODE_PACK_IDS.has(id))
+        return true;
+    if (profile === 'code' || profile === 'coding' || profile === 'engineering')
+        return true;
+    if (packOrId.capabilities?.codingMode === true || packOrId.autonomousCodingProfile)
+        return true;
+    return id.includes('software-eng') || id.includes('coding-pack');
 }
-export function validateRepoConnectorInput(slotId = '', input = {}) {
-    const cleanSlot = String(slotId || '').trim().toLowerCase();
+const VALID_SLOT_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const VALID_PROVIDERS = new Set(['github', 'gitlab', 'linear', 'jenkins', 'circleci', 'github_actions', 'custom']);
+const VALID_REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+export function validateRepoConnectorInput(slotIdRaw, inputRaw = {}) {
     const errors = [];
-    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(cleanSlot)) {
-        errors.push('Slot ID must be 1–32 lowercase alphanumeric/dash/underscore characters.');
+    const slotId = String(slotIdRaw || inputRaw?.slotId || '').trim().toLowerCase();
+    if (!VALID_SLOT_RE.test(slotId)) {
+        errors.push('Slot ID must match /^[a-z0-9][a-z0-9_-]{0,31}$/.');
     }
-    const src = input && typeof input === 'object' ? input : {};
-    const provider = String(src.provider || 'github').trim().toLowerCase();
-    if (!ALLOWED_PROVIDERS.has(provider)) {
-        errors.push(`Unsupported provider "${provider}".`);
+    const input = inputRaw && typeof inputRaw === 'object' ? inputRaw : {};
+    const providerRaw = String(input.provider || (VALID_PROVIDERS.has(slotId) ? slotId : 'custom'))
+        .trim()
+        .toLowerCase();
+    const provider = VALID_PROVIDERS.has(providerRaw) ? providerRaw : 'custom';
+    const label = String(input.label || slotId).trim().slice(0, 80);
+    const repoSlug = String(input.repoSlug || '').trim().slice(0, 160);
+    if (repoSlug && !VALID_REPO_SLUG_RE.test(repoSlug)) {
+        errors.push('repoSlug must be in "owner/repo" format.');
     }
-    const repoSlug = String(src.repoSlug || '').trim().slice(0, 140);
-    const targetBranch = String(src.targetBranch || 'main').trim().slice(0, 100);
-    const apiBaseUrl = String(src.apiBaseUrl || '').trim().slice(0, 240);
-    if (apiBaseUrl && !/^https?:\/\//i.test(apiBaseUrl)) {
-        errors.push('apiBaseUrl must start with http:// or https://');
+    const targetBranch = String(input.targetBranch || 'main').trim().slice(0, 100);
+    const apiBaseUrl = String(input.apiBaseUrl || '').trim().slice(0, 240);
+    if (apiBaseUrl) {
+        try {
+            const parsed = new URL(apiBaseUrl);
+            if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+                errors.push('apiBaseUrl must use http or https.');
+            }
+        }
+        catch {
+            errors.push('apiBaseUrl is not a valid URL.');
+        }
     }
+    const ciWorkflow = String(input.ciWorkflow || '').trim().slice(0, 120);
+    const projectKey = String(input.projectKey || '').trim().slice(0, 64);
+    const enabled = input.enabled !== false;
+    const clearToken = Boolean(input.clearToken);
+    const token = typeof input.token === 'string' && input.token.trim()
+        ? input.token.trim()
+        : undefined;
     if (errors.length > 0) {
         return { ok: false, errors, normalized: null };
     }
@@ -110,62 +74,140 @@ export function validateRepoConnectorInput(slotId = '', input = {}) {
         ok: true,
         errors: [],
         normalized: {
-            slotId: cleanSlot,
+            slotId,
             provider,
-            label: String(src.label || `${provider}:${cleanSlot}`).trim().slice(0, 80),
+            label,
             repoSlug,
             targetBranch,
             apiBaseUrl,
-            ciWorkflow: String(src.ciWorkflow || '').trim().slice(0, 120),
-            projectKey: String(src.projectKey || '').trim().slice(0, 64),
-            enabled: src.enabled !== false,
-            clearToken: Boolean(src.clearToken),
-            token: src.token !== undefined ? String(src.token || '').trim() : undefined,
+            ciWorkflow,
+            projectKey,
+            enabled,
+            clearToken,
+            token,
         },
     };
 }
 export function serializePublicConnectorBinding(record = {}) {
-    const plainToken = String(record?.token || '').trim();
-    const maskedToken = plainToken
-        ? plainToken.length > 8
-            ? `${plainToken.slice(0, 4)}…${plainToken.slice(-4)}`
-            : '••••'
-        : '';
+    const token = String(record.token || '');
+    const slotId = String(record.slotId || '').trim().toLowerCase();
+    const hasToken = token.length > 0;
     return {
-        slotId: String(record?.slotId || '').trim(),
-        provider: String(record?.provider || 'github').trim(),
-        label: String(record?.label || record?.slotId || '').trim(),
-        repoSlug: String(record?.repoSlug || '').trim(),
-        targetBranch: String(record?.targetBranch || 'main').trim(),
-        apiBaseUrl: String(record?.apiBaseUrl || '').trim(),
-        ciWorkflow: String(record?.ciWorkflow || '').trim(),
-        projectKey: String(record?.projectKey || '').trim(),
-        enabled: record?.enabled !== false,
-        hasToken: Boolean(plainToken),
-        tokenPreview: maskedToken,
-        updatedAt: String(record?.updatedAt || ''),
+        slotId,
+        provider: String(record.provider || slotId || 'custom'),
+        label: String(record.label || slotId || 'Connector'),
+        repoSlug: String(record.repoSlug || ''),
+        targetBranch: String(record.targetBranch || 'main'),
+        apiBaseUrl: String(record.apiBaseUrl || ''),
+        ciWorkflow: String(record.ciWorkflow || ''),
+        projectKey: String(record.projectKey || ''),
+        enabled: record.enabled !== false,
+        connected: Boolean(hasToken || record.repoSlug || record.projectKey),
+        hasToken,
+        brokered: Boolean(record.brokered || record.brokerHandle),
+        tokenPreview: hasToken ? `••••${token.slice(-4)}` : '',
+        updatedAt: record.updatedAt || null,
     };
 }
-export function buildCodePackBriefSummary({ sessions = [], connectors = [], openPrCount = 0, activeBranch = '', } = {}) {
-    const list = Array.isArray(sessions) ? sessions : [];
-    const connList = Array.isArray(connectors) ? connectors : [];
-    const modifiedFilesCount = list.reduce((sum, s) => sum + Math.max(0, Number(s?.modifiedCount) || 0), 0);
-    const errorCount = list.reduce((sum, s) => sum + Math.max(0, Number(s?.errorCount) || 0), 0);
-    const warningCount = list.reduce((sum, s) => sum + Math.max(0, Number(s?.warningCount) || 0), 0);
-    const configuredConnectors = connList.filter(c => Boolean(c?.repoSlug || c?.hasToken || c?.apiBaseUrl)).length;
+export function buildCodePackBriefSummary(input = {}) {
+    const sessions = Array.isArray(input.sessions) ? input.sessions : [];
+    const connectors = Array.isArray(input.connectors) ? input.connectors : [];
+    const totalModifiedFiles = sessions.reduce((acc, s) => acc + Number(s?.modifiedCount || 0), 0);
+    const totalErrors = sessions.reduce((acc, s) => acc + Number(s?.errorCount || 0), 0);
+    const totalWarnings = sessions.reduce((acc, s) => acc + Number(s?.warningCount || 0), 0);
+    const connectedCount = connectors.filter(c => c?.connected).length;
+    const openPrCount = Number(input.openPrCount || 0);
+    const activeBranch = String(input.activeBranch || sessions[0]?.branch || 'main');
+    const headline = sessions.length
+        ? `${sessions.length} active coding session${sessions.length === 1 ? '' : 's'} on ${activeBranch}`
+        : 'No active coding sessions yet';
     return {
-        sessionCount: list.length,
-        activeBranch: String(activeBranch || list[0]?.branch || ''),
-        modifiedFilesCount,
-        errorCount,
-        warningCount,
-        openPrCount: Math.max(0, Number(openPrCount) || 0),
-        configuredConnectors,
-        status: errorCount > 0 ? 'attention' : modifiedFilesCount > 0 ? 'in_progress' : 'clean',
-        headline: list.length === 0
-            ? 'No active coding worktrees yet.'
-            : `${list.length} active session(s) · ${modifiedFilesCount} modified file(s) · ${errorCount} error(s), ${warningCount} warning(s)`,
-        sessions: list,
+        headline,
+        activeBranch,
+        sessionCount: sessions.length,
+        totalModifiedFiles,
+        modifiedFilesCount: totalModifiedFiles,
+        totalErrors,
+        errorCount: totalErrors,
+        totalWarnings,
+        warningCount: totalWarnings,
+        openPrCount,
+        connectedSlots: connectedCount,
+        totalSlots: connectors.length,
+        sessions: sessions.slice(0, 6),
+        updatedAt: new Date().toISOString(),
+    };
+}
+export const SLOT_CONNECTOR_PROVIDERS = Object.freeze([
+    'github',
+    'gitlab',
+    'linear',
+    'github_actions',
+    'circleci',
+    'jenkins',
+    'custom',
+]);
+export const PROVIDER_LABELS = Object.freeze({
+    github: 'GitHub',
+    gitlab: 'GitLab',
+    linear: 'Linear',
+    github_actions: 'GitHub Actions',
+    circleci: 'CircleCI',
+    jenkins: 'Jenkins',
+    custom: 'Custom Webhook / API',
+});
+export const DEFAULT_CODE_SLOT_BINDINGS = Object.freeze({
+    github: { provider: 'github', label: 'GitHub Repository', targetBranch: 'main' },
+    gitlab: { provider: 'gitlab', label: 'GitLab Project', targetBranch: 'main' },
+    linear: { provider: 'linear', label: 'Linear Issues', targetBranch: 'main' },
+    ci: { provider: 'github_actions', label: 'CI Pipeline', targetBranch: 'main' },
+});
+export function getPackFunctionScope(packOrId) {
+    const isCodePack = isCodeDomainPack(packOrId);
+    return {
+        isCodePack,
+        profile: isCodePack ? 'code' : 'study',
+        packKindLabel: isCodePack ? 'Code Pack' : 'Study Pack',
+        showStudio: !isCodePack,
+        showAudioCoach: !isCodePack,
+        showCodeSlashTools: isCodePack,
+        showCodingTools: isCodePack,
+        navPacksLabel: isCodePack ? 'Repos' : 'Packs',
+        navJourneyLabel: isCodePack ? 'History' : 'Journey',
+        moreMenuAriaLabel: isCodePack ? 'More coding tools' : 'More workspace tools',
+    };
+}
+export function getDomainPackChromeCopy(packOrId) {
+    const isCode = isCodeDomainPack(packOrId);
+    if (isCode) {
+        return {
+            quickActionLabel: 'New PR',
+            contextSummaryLabel: 'Coding workspace is part of the Code pack',
+            inputPlaceholder: 'Ask to localize, plan, edit, test, or review code...',
+            inputAriaLabel: 'Coding command or prompt',
+            statusKeysPrefix: 'Local code mode',
+            briefKicker: 'Engineering Brief',
+            briefPrimaryBtn: 'Run Checks',
+            briefSecondaryBtn: 'Add Task',
+            briefTertiaryBtn: 'Schedule Audit',
+            briefAccountsBtn: 'Connectors',
+            briefPrimaryPrompt: 'Inspect the active coding session, run checks, and summarize next steps.',
+            keyModalTitle: 'API Keys & Providers',
+        };
+    }
+    return {
+        quickActionLabel: 'Quick Study',
+        contextSummaryLabel: 'Live context · Study Workspace',
+        inputPlaceholder: 'Ask a question, plan study blocks, or run a quiz...',
+        inputAriaLabel: 'Tutor prompt',
+        statusKeysPrefix: 'Local study mode',
+        briefKicker: 'Morning Brief',
+        briefPrimaryBtn: 'Practice Now',
+        briefSecondaryBtn: 'Add Task',
+        briefTertiaryBtn: 'Schedule',
+        briefAccountsBtn: 'Accounts',
+        briefPrimaryPrompt: 'Give me a focused practice drill based on today’s priorities.',
+        keyModalTitle: 'API Keys & Models',
     };
 }
 //# sourceMappingURL=code-pack-connectors.js.map

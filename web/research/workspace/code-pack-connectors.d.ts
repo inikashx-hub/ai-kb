@@ -1,47 +1,6 @@
-/**
- * Pure runtime-agnostic helpers for Code-pack repo/CI connectors and live repo brief summaries.
- */
-export declare const CODE_PACK_SLOT_IDS: string[];
-export declare const SLOT_CONNECTOR_PROVIDERS: readonly ['github', 'gitlab', 'linear', 'jira', 'circleci', 'vercel', 'custom'];
-export declare const PROVIDER_LABELS: Record<string, string>;
-export declare const DEFAULT_CODE_SLOT_BINDINGS: Record<string, {
-    provider: string;
-    label: string;
-    targetBranch: string;
-}>;
+export declare const CODE_PACK_SLOT_IDS: readonly string[];
 export declare function isCodeDomainPack(packOrId: any): boolean;
-export declare function getPackFunctionScope(packOrId: any): {
-    isCodePack: boolean;
-    profile: string;
-    showStudio: boolean;
-    showAudioCoach: boolean;
-    showCardsDueStat: boolean;
-    showCodeWorkbench: boolean;
-    showCodeSlashTools: boolean;
-    showRepoConnectors: boolean;
-    navPacksLabel: string;
-    navJourneyLabel: string;
-    mobileArtifactsLabel: string;
-    moreMenuAriaLabel: string;
-    packKindLabel: string;
-};
-export declare function getDomainPackChromeCopy(packOrId: any): {
-    isCodePack: boolean;
-    quickActionLabel: string;
-    contextSummaryLabel: string;
-    inputPlaceholder: string;
-    inputAriaLabel: string;
-    statusKeysPrefix: string;
-    briefKicker: string;
-    briefPrimaryBtn: string;
-    briefSecondaryBtn: string;
-    briefTertiaryBtn: string;
-    briefAccountsBtn: string;
-    briefPrimaryPrompt: string;
-    briefIdleHeadline: string;
-    briefIdleSubtitle: string;
-};
-export declare function validateRepoConnectorInput(slotId?: string, input?: any): {
+export declare function validateRepoConnectorInput(slotIdRaw: unknown, inputRaw?: any): {
     ok: boolean;
     errors: string[];
     normalized: any;
@@ -59,7 +18,7 @@ export declare function validateRepoConnectorInput(slotId?: string, input?: any)
         projectKey: string;
         enabled: boolean;
         clearToken: boolean;
-        token: string;
+        token: any;
     };
 };
 export declare function serializePublicConnectorBinding(record?: any): {
@@ -72,25 +31,64 @@ export declare function serializePublicConnectorBinding(record?: any): {
     ciWorkflow: string;
     projectKey: string;
     enabled: boolean;
+    connected: boolean;
     hasToken: boolean;
+    brokered: boolean;
     tokenPreview: string;
-    updatedAt: string;
+    updatedAt: any;
 };
-export declare function buildCodePackBriefSummary({ sessions, connectors, openPrCount, activeBranch, }?: {
+export declare function buildCodePackBriefSummary(input?: {
     sessions?: any[];
     connectors?: any[];
     openPrCount?: number;
     activeBranch?: string;
 }): {
-    sessionCount: number;
+    headline: string;
     activeBranch: string;
+    sessionCount: number;
+    totalModifiedFiles: any;
     modifiedFilesCount: any;
+    totalErrors: any;
     errorCount: any;
+    totalWarnings: any;
     warningCount: any;
     openPrCount: number;
-    configuredConnectors: number;
-    status: string;
-    headline: string;
+    connectedSlots: number;
+    totalSlots: number;
     sessions: any[];
+    updatedAt: string;
+};
+export declare const SLOT_CONNECTOR_PROVIDERS: readonly string[];
+export declare const PROVIDER_LABELS: Record<string, string>;
+export declare const DEFAULT_CODE_SLOT_BINDINGS: Record<string, {
+    provider: string;
+    label: string;
+    targetBranch: string;
+}>;
+export declare function getPackFunctionScope(packOrId: any): {
+    isCodePack: boolean;
+    profile: string;
+    packKindLabel: string;
+    showStudio: boolean;
+    showAudioCoach: boolean;
+    showCodeSlashTools: boolean;
+    showCodingTools: boolean;
+    navPacksLabel: string;
+    navJourneyLabel: string;
+    moreMenuAriaLabel: string;
+};
+export declare function getDomainPackChromeCopy(packOrId: any): {
+    quickActionLabel: string;
+    contextSummaryLabel: string;
+    inputPlaceholder: string;
+    inputAriaLabel: string;
+    statusKeysPrefix: string;
+    briefKicker: string;
+    briefPrimaryBtn: string;
+    briefSecondaryBtn: string;
+    briefTertiaryBtn: string;
+    briefAccountsBtn: string;
+    briefPrimaryPrompt: string;
+    keyModalTitle: string;
 };
 //# sourceMappingURL=code-pack-connectors.d.ts.map

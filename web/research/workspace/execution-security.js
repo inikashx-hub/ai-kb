@@ -1,182 +1,625 @@
-/**
- * Pure runtime-agnostic execution security policy, sandboxed spawn helpers,
- * portable teleport/resume bundles, and IDE bridge config builders.
- */
-export const SANDBOX_DENIED_CREDENTIAL_SUBPATHS = [
+import crypto from 'node:crypto';
+export const DEFAULT_EGRESS_NETWORK_POLICY = 'offline';
+export const DEFAULT_LINUX_SECCOMP_DENIED_SYSCALLS = Object.freeze([
+    'ptrace',
+    'mount',
+    'umount2',
+    'pivot_root',
+    'kexec_load',
+    'kexec_file_load',
+    'init_module',
+    'finit_module',
+    'delete_module',
+    'reboot',
+    'swapon',
+    'swapoff',
+    'bpf',
+    'userfaultfd',
+    'perf_event_open',
+    'keyctl',
+    'add_key',
+    'request_key',
+]);
+export const ALLOWED_PERMISSION_MODES = new Set([
+    'auto',
+    'manual',
+    'plan',
+    'acceptEdits',
+    'read_only',
+]);
+export const SANDBOX_DENIED_CREDENTIAL_SUBPATHS = Object.freeze([
     '.ssh',
     '.aws',
     '.gnupg',
     '.config/gcloud',
+    '.config/gh',
+    '.kube',
+    '.docker/config.json',
     '.npmrc',
     '.pypirc',
     '.netrc',
-    '.docker/config.json',
-    '.kube/config',
-];
-export const DEFAULT_PERMISSION_POLICY = {
+    '.git-credentials',
+    '.env',
+]);
+export const DEFAULT_PERMISSION_POLICY = Object.freeze({
     mode: 'auto',
     sandboxEnabled: true,
     networkIsolated: true,
     allowCompoundShellInSandbox: false,
-    allowRules: ['code_localize', 'code_plan', 'code_glob', 'code_grep', 'code_read_file', 'code_diagnostics', 'code_diff', 'code_lsp_*'],
-    askRules: ['code_git_pr'],
-    denyRules: ['rm -rf /', 'sudo *', 'curl * | sh', 'wget * | sh', '**/.env', '**/.env.*', '**/id_rsa'],
-};
+    allowLocalPorts: [3000, 5173, 8080],
+    egressAllowlist: [],
+    preferMicroVm: true,
+    allowRules: [],
+    askRules: [],
+    denyRules: [
+        'read:**/.env',
+        'read:**/.env.local',
+        'read:**/.env.production',
+        'read:**/*.pem',
+        'read:**/*.key',
+        'edit:**/.git/**',
+        'edit:**/.env',
+        'edit:**/.env.local',
+        'edit:**/.env.production',
+        'bash:rm -rf /',
+        'bash:git push --force',
+        'bash:git reset --hard',
+    ],
+});
+const CREDENTIAL_FILE_RE = /(?:^|[\\/])(?:\.env(?:\.(?!example$|sample$|template$|dist$)[a-z0-9._-]+)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|id_rsa|id_ed25519|credentials\.json|service-account[^/]*\.json|[^/]*\.(?:pem|p12|pfx|key))$/i;
+const CREDENTIAL_DIR_RE = /(?:^|[\\/])(?:\.ssh|\.aws|\.gnupg|\.kube|\.config[\\/](?:gcloud|gh))(?:[\\/]|$)/i;
 const HARD_BLOCK_PATTERNS = [
-    { pattern: /\brm\s+-[a-z]*r[a-z]*f?\s+\/(?:\s|$)/i, reason: 'Blocked catastrophic root filesystem deletion.' },
-    { pattern: /\bmkfs(?:\.[a-z0-9]+)?\b/i, reason: 'Blocked filesystem formatting command.' },
-    { pattern: /\bdd\s+if=.*\bof=\/dev\//i, reason: 'Blocked raw block device overwrite.' },
-    { pattern: /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/, reason: 'Blocked fork bomb payload.' },
-    { pattern: /\b(?:curl|wget)\b[^|]*\|\s*(?:ba)?sh\b/i, reason: 'Blocked remote pipe-to-shell execution.' },
-    { pattern: /\bsudo\b/i, reason: 'Privilege escalation (sudo) is blocked inside sandbox.' },
+    { re: /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:\/|~|\$HOME|\*|\.\.)(?:\s|$)/i, reason: 'Recursive deletion of root, home, or parent path is blocked.' },
+    { re: /\b(?:mkfs(?:\.[a-z0-9]+)?|dd\s+if=|wipefs|fdisk|parted)\b/i, reason: 'Destructive disk formatting command is blocked.' },
+    { re: /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/, reason: 'Fork-bomb pattern is blocked.' },
+    { re: /\bcurl\b[^|;\n]*\|\s*(?:ba)?sh\b/i, reason: 'Piping remote content directly to a shell is blocked.' },
+    { re: /\bwget\b[^|;\n]*\|\s*(?:ba)?sh\b/i, reason: 'Piping remote content directly to a shell is blocked.' },
+    { re: /\bgit\s+push\b[^;\n]*(?:--force(?!-with-lease)|-f\b)/i, reason: 'Force-pushing git history is blocked.' },
+    { re: /\b(?:printenv|env)\b[^;\n]*(?:\||>)\s*(?:curl|wget|nc|netcat|socat)\b/i, reason: 'Potential environment secret exfiltration is blocked.' },
+    { re: /\b(?:sudo|su\s+-|chmod\s+777\s+\/|chown\s+-R\s+root)\b/i, reason: 'Privilege escalation command is blocked.' },
+    { re: /\b(?:cat|head|tail|less|more|grep|sed|awk)\b[^;\n]*(?:\/etc\/shadow|\.ssh\/id_|\.aws\/credentials|\.git-credentials)/i, reason: 'Reading sensitive credential files is blocked.' },
 ];
-const SECRET_ENV_RE = /(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH|PRIVATE|COOKIE|BEARER)/i;
-export function normalizePermissionMode(raw = 'auto') {
-    const s = String(raw || 'auto').trim().toLowerCase();
-    if (s === 'ask' || s === 'auto' || s === 'plan' || s === 'read-only')
-        return s;
-    if (s === 'readonly' || s === 'read_only')
-        return 'read-only';
+const ASK_PATTERNS = [
+    { re: /\bgit\s+(?:push|reset\s+--hard|clean\s+-[a-z]*f|rebase|filter-branch)\b/i, reason: 'History-rewriting or remote git operation requires explicit approval.' },
+    { re: /\b(?:npm|yarn|pnpm)\s+publish\b/i, reason: 'Publishing packages requires explicit approval.' },
+    { re: /\b(?:curl|wget|nc|netcat|socat|ssh|scp|rsync)\b/i, reason: 'Outbound network or remote transfer command requires explicit approval.' },
+    { re: /\brm\s+-[a-z]*r[a-z]*f/i, reason: 'Recursive deletion requires explicit approval.' },
+    { re: /\b(?:deploy|terraform\s+apply|kubectl\s+(?:apply|delete)|gcloud\s+run\s+deploy)\b/i, reason: 'Deployment or infrastructure mutation requires explicit approval.' },
+];
+const SAFE_AUTO_EXEC_RE = /^(?:git\s+(?:status|diff|log|show|branch|rev-parse|ls-files|check-ignore)\b|node\s+(?:--test|--check|-v|--version)\b|npm\s+(?:test|run\s+(?:test|lint|build|typecheck|check))\b|npx\s+(?:tsc|tsx\s+--test|vitest|jest|eslint|prettier\s+--check)\b|tsx\s+--test\b|pytest\b|python3?\s+-m\s+(?:pytest|unittest|py_compile)\b|cargo\s+(?:test|check|clippy)\b|go\s+(?:test|vet)\b|tsc\b|ls\b|pwd\b|echo\b|wc\b)/i;
+const SECRET_ENV_KEY_RE = /(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|CREDENTIAL|AUTH_KEY|SESSION_KEY|DATABASE_URL|REDIS_URL|POSTGRES_URL|OPENAI|ANTHROPIC|GEMINI|GOOGLE_API|AWS_SECRET|AWS_SESSION|GITHUB_TOKEN|GITLAB_TOKEN|SLACK_TOKEN|STRIPE_KEY|STRIPE_ISSUING|TWILIO|SENDGRID|CLOUDFLARE|OP_SERVICE_ACCOUNT|OP_CONNECT|GIT_ASKPASS|AIKB_GIT_TOKEN|AIKB_BROKER|AIKB_VAULT|AIKB_TELEPORT|AIKB_APPROVAL|AIKB_SANDBOX_SECRET|SANDBOX_WORKER_SECRET|MCP_ENCRYPTION_SECRET|WORKSPACE_AUTH_SECRET|SESSION_SIGNING_SECRET)/i;
+export function normalizePermissionMode(raw) {
+    const s = String(raw ?? '').trim();
+    const lower = s.toLowerCase();
+    if (lower === 'auto')
+        return 'auto';
+    if (lower === 'manual' || lower === 'ask' || lower === 'default')
+        return 'manual';
+    if (lower === 'plan')
+        return 'plan';
+    if (lower === 'acceptedits' || lower === 'accept_edits' || lower === 'accept-edits')
+        return 'acceptEdits';
+    if (lower === 'read_only' || lower === 'readonly' || lower === 'read-only')
+        return 'read_only';
+    // Never allow bypass/yolo/skip modes; fail safe to manual.
+    if (lower.includes('bypass') || lower.includes('yolo') || lower.includes('skip') || lower.includes('unsafe')) {
+        return 'manual';
+    }
     return 'auto';
 }
-export function normalizePermissionPolicy(raw = {}) {
-    const cleanList = (arr, fallback) => Array.isArray(arr) ? arr.map(x => String(x || '').trim()).filter(Boolean).slice(0, 64) : [...fallback];
-    return {
-        mode: normalizePermissionMode(raw?.mode ?? DEFAULT_PERMISSION_POLICY.mode),
-        sandboxEnabled: raw?.sandboxEnabled !== false,
-        networkIsolated: raw?.networkIsolated !== false,
-        allowCompoundShellInSandbox: Boolean(raw?.allowCompoundShellInSandbox),
-        allowRules: cleanList(raw?.allowRules, DEFAULT_PERMISSION_POLICY.allowRules),
-        askRules: cleanList(raw?.askRules, DEFAULT_PERMISSION_POLICY.askRules),
-        denyRules: cleanList(raw?.denyRules, DEFAULT_PERMISSION_POLICY.denyRules),
-    };
-}
-export function normalizePortableSurface(raw = 'web') {
-    const s = String(raw || 'web').trim().toLowerCase();
-    if (s === 'web' || s === 'cli' || s === 'ide' || s === 'desktop')
-        return s;
+export function normalizePortableSurface(raw) {
+    const lower = String(raw ?? '').trim().toLowerCase();
+    if (lower === 'cli' || lower === 'terminal')
+        return 'cli';
+    if (lower === 'ide' || lower === 'vscode' || lower === 'jetbrains')
+        return 'ide';
+    if (lower === 'mobile' || lower === 'pwa')
+        return 'mobile';
     return 'web';
 }
-export function detectHardBlockedCommand(commandLine = '') {
-    const cmd = String(commandLine || '').trim();
-    if (!cmd)
+function normalizeRulesList(raw) {
+    if (!Array.isArray(raw))
+        return [];
+    return Array.from(new Set(raw
+        .map(v => String(v ?? '').trim())
+        .filter(v => v.length > 0 && v.length <= 240))).slice(0, 120);
+}
+export function normalizeEgressAllowlist(raw) {
+    if (!Array.isArray(raw))
+        return [];
+    const out = new Set();
+    for (const item of raw) {
+        let host = String(item ?? '').trim().toLowerCase();
+        if (!host)
+            continue;
+        host = host.replace(/^https?:\/\//, '').split('/')[0].split(':')[0].replace(/^\.+|\.+$/g, '');
+        if (!host || host === '*' || host === 'all')
+            continue;
+        if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(host))
+            continue;
+        if (host === 'localhost' || host === '127.0.0.1' || host === '169.254.169.254' || host.endsWith('.internal'))
+            continue;
+        out.add(host);
+        if (out.size >= 40)
+            break;
+    }
+    return Array.from(out);
+}
+export function normalizePermissionPolicy(raw = {}) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const ports = Array.isArray(src.allowLocalPorts)
+        ? Array.from(new Set(src.allowLocalPorts
+            .map((p) => Math.floor(Number(p)))
+            .filter((p) => Number.isFinite(p) && p >= 1 && p <= 65535))).slice(0, 16)
+        : [...DEFAULT_PERMISSION_POLICY.allowLocalPorts];
+    return {
+        mode: normalizePermissionMode(src.mode ?? DEFAULT_PERMISSION_POLICY.mode),
+        sandboxEnabled: src.sandboxEnabled !== false,
+        networkIsolated: src.networkIsolated !== false,
+        allowCompoundShellInSandbox: Boolean(src.allowCompoundShellInSandbox),
+        allowLocalPorts: ports,
+        egressAllowlist: normalizeEgressAllowlist(src.egressAllowlist),
+        preferMicroVm: src.preferMicroVm !== false,
+        allowRules: normalizeRulesList(src.allowRules),
+        askRules: normalizeRulesList(src.askRules),
+        denyRules: normalizeRulesList(src.denyRules ?? DEFAULT_PERMISSION_POLICY.denyRules),
+        updatedAt: typeof src.updatedAt === 'string' && src.updatedAt ? src.updatedAt : new Date().toISOString(),
+    };
+}
+function globToRegExp(glob) {
+    const escaped = glob
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*/g, '___DOUBLE_STAR___')
+        .replace(/\*/g, '[^/]*')
+        .replace(/___DOUBLE_STAR___/g, '.*')
+        .replace(/\?/g, '.');
+    return new RegExp(`^${escaped}$`, 'i');
+}
+function ruleMatches(rule, toolName, subject, isRead, isEdit) {
+    const trimmed = rule.trim();
+    if (!trimmed)
+        return false;
+    const idx = trimmed.indexOf(':');
+    const prefix = idx >= 0 ? trimmed.slice(0, idx).toLowerCase().trim() : '';
+    const pattern = idx >= 0 ? trimmed.slice(idx + 1).trim() : trimmed;
+    const cleanSubj = subject.replace(/\\/g, '/').trim();
+    if (prefix) {
+        if (prefix === 'read' && !isRead && toolName !== 'code_read_file')
+            return false;
+        if (prefix === 'edit' && !isEdit && !['code_write_file', 'code_edit_file', 'code_apply_patch'].includes(toolName))
+            return false;
+        if (prefix === 'bash' && !['code_exec', 'bash', 'sh', 'shell'].includes(toolName.toLowerCase()))
+            return false;
+        if (!['read', 'edit', 'bash', '*'].includes(prefix) && prefix !== toolName.toLowerCase())
+            return false;
+    }
+    if (prefix === 'bash' || toolName === 'code_exec') {
+        if (!pattern)
+            return false;
+        if (pattern.includes('*'))
+            return globToRegExp(pattern).test(cleanSubj);
+        return cleanSubj.toLowerCase().includes(pattern.toLowerCase());
+    }
+    if (pattern.includes('*') || pattern.includes('?')) {
+        return globToRegExp(pattern).test(cleanSubj);
+    }
+    return cleanSubj === pattern || cleanSubj.endsWith(`/${pattern}`);
+}
+export function detectHardBlockedCommand(commandLine) {
+    const text = String(commandLine ?? '').trim();
+    if (!text)
         return { blocked: false, reason: '' };
-    for (const rule of HARD_BLOCK_PATTERNS) {
-        if (rule.pattern.test(cmd)) {
-            return { blocked: true, reason: rule.reason };
+    for (const item of HARD_BLOCK_PATTERNS) {
+        if (item.re.test(text)) {
+            return { blocked: true, reason: item.reason, rule: 'HARD_BLOCK' };
         }
     }
     return { blocked: false, reason: '' };
 }
-function matchRulePattern(value = '', pattern = '') {
-    const cleanVal = String(value || '').trim();
-    const cleanPat = String(pattern || '').trim();
-    if (!cleanPat)
-        return false;
-    if (cleanPat === '*' || cleanPat === cleanVal)
-        return true;
-    const rx = new RegExp(`^${cleanPat
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*\*/g, '::GLOBSTAR::')
-        .replace(/\*/g, '[^\\s]*')
-        .replace(/::GLOBSTAR::/g, '.*')
-        .replace(/\?/g, '.')}$`, 'i');
-    return rx.test(cleanVal);
-}
-export function evaluateExecutionPermission(policy = DEFAULT_PERMISSION_POLICY, { toolName = '', subject = '', commandLine = '', isEdit = false, } = {}) {
-    const norm = normalizePermissionPolicy(policy);
-    const effectiveCmd = String(commandLine || subject || '').trim();
-    if (effectiveCmd) {
-        const hard = detectHardBlockedCommand(effectiveCmd);
-        if (hard.blocked) {
-            return { decision: 'deny', matchedRule: 'hard-block', reason: hard.reason };
+export function evaluateExecutionPermission(policyRaw, input = {}) {
+    const policy = normalizePermissionPolicy(policyRaw || DEFAULT_PERMISSION_POLICY);
+    const toolName = String(input.toolName || '').trim();
+    const subject = String(input.subject ?? input.commandLine ?? '').trim();
+    const cmdLine = String(input.commandLine ?? (toolName === 'code_exec' ? subject : '')).trim();
+    const isRead = Boolean(input.isRead || toolName === 'code_read_file' || toolName === 'code_glob' || toolName === 'code_grep');
+    const isEdit = Boolean(input.isEdit || ['code_write_file', 'code_edit_file', 'code_apply_patch'].includes(toolName));
+    // Hard-block commands always deny regardless of mode.
+    if (cmdLine) {
+        const hb = detectHardBlockedCommand(cmdLine);
+        if (hb.blocked) {
+            return { decision: 'deny', mode: policy.mode, matchedRule: 'HARD_BLOCK', reason: hb.reason, hardBlocked: true };
         }
     }
-    for (const rule of norm.denyRules) {
-        if (matchRulePattern(subject, rule) || matchRulePattern(effectiveCmd, rule) || matchRulePattern(toolName, rule)) {
-            return { decision: 'deny', matchedRule: rule, reason: `Blocked by deny rule "${rule}".` };
-        }
-    }
-    for (const rule of norm.askRules) {
-        if (matchRulePattern(toolName, rule) || matchRulePattern(effectiveCmd, rule) || matchRulePattern(subject, rule)) {
-            return { decision: 'ask', matchedRule: rule, reason: `Requires confirmation per ask rule "${rule}".` };
-        }
-    }
-    if ((norm.mode === 'plan' || norm.mode === 'read-only') && isEdit) {
+    // Credential paths always deny on reads/edits.
+    if ((isRead || isEdit) && (CREDENTIAL_FILE_RE.test(subject) || CREDENTIAL_DIR_RE.test(subject))) {
         return {
             decision: 'deny',
-            matchedRule: `mode:${norm.mode}`,
-            reason: `Edits are disabled in "${norm.mode}" mode.`,
+            mode: policy.mode,
+            matchedRule: 'CREDENTIAL_PATH_DENY',
+            reason: `Access to sensitive credential path "${subject}" is denied.`,
+            hardBlocked: true,
         };
     }
-    for (const rule of norm.allowRules) {
-        if (matchRulePattern(toolName, rule) || matchRulePattern(effectiveCmd, rule) || matchRulePattern(subject, rule)) {
-            return { decision: 'allow', matchedRule: rule, reason: `Allowed by rule "${rule}".` };
+    // Explicit deny rules take highest precedence.
+    for (const r of policy.denyRules) {
+        if (ruleMatches(r, toolName, subject, isRead, isEdit)) {
+            return {
+                decision: 'deny',
+                mode: policy.mode,
+                matchedRule: r,
+                reason: `Blocked by policy deny rule "${r}".`,
+                hardBlocked: false,
+            };
         }
     }
-    if (norm.mode === 'ask' && (isEdit || toolName === 'code_exec')) {
-        return { decision: 'ask', matchedRule: 'mode:ask', reason: 'Interactive ask mode requires confirmation.' };
+    // Explicit ask rules override allow rules and auto mode.
+    for (const r of policy.askRules) {
+        if (ruleMatches(r, toolName, subject, isRead, isEdit)) {
+            return {
+                decision: 'ask',
+                mode: policy.mode,
+                matchedRule: r,
+                reason: `Policy ask rule "${r}" requires confirmation.`,
+                hardBlocked: false,
+            };
+        }
     }
-    return { decision: 'allow', matchedRule: `mode:${norm.mode}`, reason: `Allowed in ${norm.mode} mode.` };
+    // Read-only and Plan modes block edits and mutating exec.
+    if (policy.mode === 'read_only' || policy.mode === 'plan') {
+        if (isEdit) {
+            return {
+                decision: 'deny',
+                mode: policy.mode,
+                matchedRule: `MODE_${policy.mode.toUpperCase()}`,
+                reason: `File edits are disabled in ${policy.mode} mode.`,
+                hardBlocked: false,
+            };
+        }
+        if (toolName === 'code_exec' && !SAFE_AUTO_EXEC_RE.test(cmdLine)) {
+            return {
+                decision: 'ask',
+                mode: policy.mode,
+                matchedRule: `MODE_${policy.mode.toUpperCase()}`,
+                reason: `Command execution requires approval in ${policy.mode} mode.`,
+                hardBlocked: false,
+            };
+        }
+    }
+    // Check command ask patterns before allow rules.
+    if (toolName === 'code_exec' && cmdLine) {
+        for (const item of ASK_PATTERNS) {
+            if (item.re.test(cmdLine)) {
+                return {
+                    decision: 'ask',
+                    mode: policy.mode,
+                    matchedRule: 'ASK_PATTERN',
+                    reason: item.reason,
+                    hardBlocked: false,
+                };
+            }
+        }
+    }
+    // Explicit allow rules.
+    for (const r of policy.allowRules) {
+        if (ruleMatches(r, toolName, subject, isRead, isEdit)) {
+            return {
+                decision: 'allow',
+                mode: policy.mode,
+                matchedRule: r,
+                reason: `Allowed by policy rule "${r}".`,
+                hardBlocked: false,
+            };
+        }
+    }
+    if (isRead) {
+        return { decision: 'allow', mode: policy.mode, matchedRule: 'READ_DEFAULT', reason: 'Read allowed.', hardBlocked: false };
+    }
+    if (isEdit) {
+        if (policy.mode === 'auto' || policy.mode === 'acceptEdits') {
+            return { decision: 'allow', mode: policy.mode, matchedRule: `MODE_${policy.mode.toUpperCase()}`, reason: 'Edit allowed in active mode.', hardBlocked: false };
+        }
+        return { decision: 'ask', mode: policy.mode, matchedRule: 'MANUAL_EDIT', reason: 'File edit requires approval in manual mode.', hardBlocked: false };
+    }
+    if (toolName === 'code_exec') {
+        if (policy.mode === 'auto' && SAFE_AUTO_EXEC_RE.test(cmdLine)) {
+            return { decision: 'allow', mode: policy.mode, matchedRule: 'AUTO_SAFE_EXEC', reason: 'Routine command approved in auto mode.', hardBlocked: false };
+        }
+        return { decision: 'ask', mode: policy.mode, matchedRule: 'EXEC_CONFIRM', reason: 'Command requires explicit confirmation.', hardBlocked: false };
+    }
+    return {
+        decision: policy.mode === 'manual' ? 'ask' : 'allow',
+        mode: policy.mode,
+        matchedRule: 'DEFAULT',
+        reason: policy.mode === 'manual' ? 'Manual approval required.' : 'Allowed.',
+        hardBlocked: false,
+    };
 }
-export function sanitizeSandboxEnv(env = {}) {
-    const out = {};
-    for (const [k, v] of Object.entries(env || {})) {
-        if (v === undefined || v === null)
-            continue;
-        if (SECRET_ENV_RE.test(k))
-            continue;
-        out[k] = String(v);
+const REDACT_TOKEN_PATTERNS = Object.freeze([
+    /\bgh[pousr]_[A-Za-z0-9_]{20,255}\b/g,
+    /\bgithub_pat_[A-Za-z0-9_]{20,255}\b/g,
+    /\bglpat-[A-Za-z0-9_-]{16,255}\b/g,
+    /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,255}\b/g,
+    /\bAIza[0-9A-Za-z_-]{20,120}\b/g,
+    /\bxox[bpars]-[A-Za-z0-9-]{16,200}\b/g,
+    /\bAKIA[0-9A-Z]{16}\b/g,
+    /\b(Bearer\s+)[A-Za-z0-9._~+/-]{16,}=*/gi,
+    /\b(x-access-token:)[^\s@/'"]+/gi,
+]);
+export function redactBrokeredSecretsFromOutput(text = '', extraSecrets = []) {
+    let out = String(text ?? '');
+    if (!out)
+        return out;
+    for (const secret of Array.isArray(extraSecrets) ? extraSecrets : []) {
+        const s = String(secret || '').trim();
+        if (s.length >= 6 && out.includes(s)) {
+            out = out.split(s).join('[REDACTED_BROKER_SECRET]');
+        }
     }
-    out.CI = out.CI || '1';
-    out.NO_COLOR = out.NO_COLOR || '1';
+    for (const re of REDACT_TOKEN_PATTERNS) {
+        out = out.replace(re, (_m, prefix) => (prefix ? `${prefix}[REDACTED_SECRET]` : '[REDACTED_SECRET]'));
+    }
     return out;
 }
-export function buildSandboxedSpawnSpec({ backend = 'constrained_exec', worktreeDir = '', execCwd = '', command = '', args = [], cwd = '', homeDir = '', existingCredPaths = [], sandboxEnabled = true, networkIsolated = true, allowLocalPorts = [], allowCompoundShell = false, compoundCommandLine = '', deniedPaths = [], } = {}) {
-    const cleanCmd = String(command || '').trim();
-    const cleanArgs = Array.isArray(args) ? args.map(String) : [];
-    const useCompound = Boolean(allowCompoundShell && String(compoundCommandLine || '').trim());
-    const spawnCommand = useCompound ? '/bin/sh' : cleanCmd;
-    const spawnArgs = useCompound ? ['-c', String(compoundCommandLine).trim()] : cleanArgs;
-    const effectiveCwd = String(execCwd || cwd || worktreeDir || '');
-    const mergedDenied = [
-        ...(Array.isArray(existingCredPaths) ? existingCredPaths.map(String) : []),
-        ...(Array.isArray(deniedPaths) ? deniedPaths.map(String) : []),
-    ];
+export function sanitizeSandboxEnv(sourceEnv = {}, extraOpts = {}) {
+    const out = {};
+    const allowKeys = new Set([
+        'PATH',
+        'HOME',
+        'TMPDIR',
+        'TMP',
+        'TEMP',
+        'LANG',
+        'LC_ALL',
+        'LC_CTYPE',
+        'TERM',
+        'NODE_ENV',
+        'CI',
+        'COLOR',
+        'NO_COLOR',
+        'FORCE_COLOR',
+        'PWD',
+        'USER',
+        'LOGNAME',
+        'SHELL',
+        'PYTHONPATH',
+        'NODE_OPTIONS',
+    ]);
+    for (const [key, val] of Object.entries(sourceEnv || {})) {
+        if (val === undefined || val === null)
+            continue;
+        if (SECRET_ENV_KEY_RE.test(key))
+            continue;
+        if (allowKeys.has(key) || key.startsWith('LC_') || key.startsWith('XDG_') || key.startsWith('NPM_CONFIG_')) {
+            out[key] = String(val);
+        }
+    }
+    out.CI = out.CI || '1';
+    out.GIT_TERMINAL_PROMPT = '0';
+    out.AIKB_CREDENTIAL_BROKER_MODE = 'isolated';
+    out.AIKB_NETWORK_POLICY = extraOpts.networkPolicy || DEFAULT_EGRESS_NETWORK_POLICY;
+    if (extraOpts.egressEnv && typeof extraOpts.egressEnv === 'object') {
+        for (const [k, v] of Object.entries(extraOpts.egressEnv)) {
+            if (SECRET_ENV_KEY_RE.test(k))
+                continue;
+            if (v !== undefined && v !== null)
+                out[k] = String(v);
+        }
+    }
+    return out;
+}
+export function buildAllowlistedEgressEnv(opts = {}) {
+    const allowlistedDomains = normalizeEgressAllowlist(opts.allowlistedDomains);
+    const proxyUrl = String(opts.egressProxyUrl || '').trim();
+    const networkIsolated = opts.networkIsolated !== false;
+    if (networkIsolated && (allowlistedDomains.length === 0 || !proxyUrl)) {
+        return {
+            networkPolicy: 'offline',
+            allowlistedDomains: [],
+            proxyActive: false,
+            env: {
+                AIKB_NETWORK_POLICY: 'offline',
+                HTTP_PROXY: '',
+                HTTPS_PROXY: '',
+                http_proxy: '',
+                https_proxy: '',
+                NO_PROXY: '',
+                no_proxy: '',
+            },
+        };
+    }
+    if (proxyUrl && allowlistedDomains.length > 0) {
+        const caPath = String(opts.caCertPath || '').trim();
+        return {
+            networkPolicy: 'allowlisted_egress',
+            allowlistedDomains,
+            proxyActive: true,
+            env: {
+                AIKB_NETWORK_POLICY: 'allowlisted_egress',
+                AIKB_EGRESS_ALLOWLIST: allowlistedDomains.join(','),
+                HTTP_PROXY: proxyUrl,
+                HTTPS_PROXY: proxyUrl,
+                http_proxy: proxyUrl,
+                https_proxy: proxyUrl,
+                NO_PROXY: '',
+                no_proxy: '',
+                ...(caPath ? { SSL_CERT_FILE: caPath, NODE_EXTRA_CA_CERTS: caPath } : {}),
+            },
+        };
+    }
     return {
-        spawnCommand,
-        spawnArgs,
-        command: cleanCmd,
-        args: cleanArgs,
-        cwd: effectiveCwd,
-        worktreeDir: String(worktreeDir || ''),
-        homeDir: String(homeDir || ''),
-        sandboxEnabled: Boolean(sandboxEnabled),
-        networkIsolated: Boolean(networkIsolated),
-        allowLocalPorts: Array.isArray(allowLocalPorts) ? allowLocalPorts : [],
-        deniedPaths: mergedDenied,
-        wrapped: useCompound,
-        backend: String(backend || (sandboxEnabled ? 'constrained_exec' : 'unrestricted')),
+        networkPolicy: 'offline',
+        allowlistedDomains: [],
+        proxyActive: false,
+        env: {
+            AIKB_NETWORK_POLICY: 'offline',
+        },
     };
 }
-export function buildTeleportSessionBundle({ sessionId = '', workspaceId = 'default', branch = '', sourceSurface = 'web', targetSurface = 'cli', threadId = 'thread-coordinator', threadTitle = 'Coordinator', recentTurns = [], modifiedFiles = [], } = {}) {
-    const id = `tp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    const code = id.slice(3, 11).toUpperCase();
+export function buildSandlockProfile(opts) {
+    const worktreeDir = String(opts.worktreeDir || '');
+    const allowlistedDomains = normalizeEgressAllowlist(opts.allowlistedDomains);
+    const proxyUrl = String(opts.egressProxyUrl || '').trim();
+    const networkPolicy = allowlistedDomains.length > 0 && proxyUrl ? 'allowlisted_egress' : 'offline';
+    const ports = Array.isArray(opts.allowLocalPorts)
+        ? opts.allowLocalPorts.filter(p => Number.isInteger(p) && p >= 1 && p <= 65535).slice(0, 16)
+        : [];
     return {
-        version: 1,
-        bundleId: id,
-        code,
-        sessionId: String(sessionId || '').trim(),
-        workspaceId: String(workspaceId || 'default').trim(),
-        branch: String(branch || '').trim(),
-        sourceSurface: normalizePortableSurface(sourceSurface),
-        targetSurface: normalizePortableSurface(targetSurface),
-        threadId: String(threadId || 'thread-coordinator').trim(),
-        threadTitle: String(threadTitle || 'Coordinator').trim().slice(0, 120),
-        recentTurns: Array.isArray(recentTurns) ? recentTurns.slice(-20) : [],
-        modifiedFiles: Array.isArray(modifiedFiles) ? modifiedFiles.map(String).slice(0, 100) : [],
-        createdAt: new Date().toISOString(),
+        scheme: 'landlock_seccomp_v1',
+        networkPolicy,
+        landlock: {
+            readOnlyPaths: ['/usr', '/lib', '/lib64', '/bin', '/etc/ssl', '/etc/resolv.conf'],
+            readWritePaths: [worktreeDir, '/tmp'].filter(Boolean),
+            deniedPaths: Array.isArray(opts.existingCredPaths) ? [...opts.existingCredPaths] : [],
+            abiTarget: 4,
+        },
+        seccomp: {
+            defaultAction: 'allow',
+            denySyscalls: [...DEFAULT_LINUX_SECCOMP_DENIED_SYSCALLS],
+            noNewPrivs: true,
+        },
+        allowlistedDomains: networkPolicy === 'allowlisted_egress' ? allowlistedDomains : [],
+        allowLocalPorts: ports,
     };
+}
+export function buildSandboxedSpawnSpec(opts) {
+    const backend = String(opts.backend || 'constrained_exec');
+    const command = String(opts.command || '');
+    const args = Array.isArray(opts.args) ? opts.args.map(a => String(a ?? '')) : [];
+    const worktreeDir = String(opts.worktreeDir || '');
+    const execCwd = String(opts.execCwd || worktreeDir);
+    const existingCredPaths = Array.isArray(opts.existingCredPaths) ? opts.existingCredPaths : [];
+    const sandlockProfile = buildSandlockProfile({
+        worktreeDir,
+        execCwd,
+        existingCredPaths,
+        networkIsolated: opts.networkIsolated,
+        allowLocalPorts: opts.allowLocalPorts,
+        egressProxyUrl: opts.egressProxyUrl,
+        allowlistedDomains: opts.allowlistedDomains,
+    });
+    if (backend === 'bwrap' && worktreeDir) {
+        const bwrapArgs = [
+            '--die-with-parent',
+            '--new-session',
+            '--unshare-pid',
+            '--unshare-ipc',
+            '--unshare-uts',
+            '--ro-bind', '/', '/',
+            '--bind', worktreeDir, worktreeDir,
+            '--tmpfs', '/tmp',
+            '--proc', '/proc',
+            '--dev', '/dev',
+            '--chdir', execCwd,
+        ];
+        if (opts.egressCaCertPath && sandlockProfile.networkPolicy === 'allowlisted_egress') {
+            bwrapArgs.push('--ro-bind', opts.egressCaCertPath, opts.egressCaCertPath);
+        }
+        if (opts.networkIsolated !== false || sandlockProfile.networkPolicy === 'offline') {
+            bwrapArgs.push('--unshare-net');
+        }
+        for (const p of existingCredPaths) {
+            bwrapArgs.push('--tmpfs', p);
+        }
+        bwrapArgs.push('--', command, ...args);
+        return {
+            spawnCommand: 'bwrap',
+            spawnArgs: bwrapArgs,
+            backend: 'bwrap',
+            osIsolated: true,
+            networkPolicy: sandlockProfile.networkPolicy,
+            sandlockProfile,
+        };
+    }
+    if (backend === 'unshare') {
+        const unshareArgs = ['--user', '--map-root-user', '--uts', '--ipc'];
+        if (opts.networkIsolated !== false || sandlockProfile.networkPolicy === 'offline') {
+            unshareArgs.push('--net');
+        }
+        unshareArgs.push('--', command, ...args);
+        return {
+            spawnCommand: 'unshare',
+            spawnArgs: unshareArgs,
+            backend: 'unshare',
+            osIsolated: true,
+            networkPolicy: sandlockProfile.networkPolicy,
+            sandlockProfile,
+        };
+    }
+    if (backend === 'sandbox-exec' && worktreeDir) {
+        const esc = (s) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        const denyLines = existingCredPaths
+            .map(p => `(deny file-read* file-write* (subpath "${esc(p)}"))`)
+            .join('\n');
+        const netRule = sandlockProfile.networkPolicy === 'offline' ? '(deny network-outbound)' : '(allow network*)';
+        const profile = [
+            '(version 1)',
+            '(allow default)',
+            netRule,
+            denyLines,
+            `(allow file-write* (subpath "${esc(worktreeDir)}") (subpath "/tmp") (subpath "/private/tmp"))`,
+        ]
+            .filter(Boolean)
+            .join('\n');
+        return {
+            spawnCommand: 'sandbox-exec',
+            spawnArgs: ['-p', profile, command, ...args],
+            backend: 'sandbox-exec',
+            osIsolated: true,
+            networkPolicy: sandlockProfile.networkPolicy,
+            sandlockProfile,
+        };
+    }
+    return {
+        spawnCommand: command,
+        spawnArgs: args,
+        backend: backend === 'landlock_seccomp' ? 'landlock_seccomp' : 'constrained_exec',
+        osIsolated: backend === 'landlock_seccomp',
+        networkPolicy: sandlockProfile.networkPolicy,
+        sandlockProfile,
+    };
+}
+export function buildTeleportSessionBundle(input = {}) {
+    const now = Date.now();
+    const createdAt = input.createdAt || new Date(now).toISOString();
+    const expiresAt = input.expiresAt || new Date(now + 24 * 60 * 60 * 1000).toISOString();
+    const base = {
+        version: 1,
+        bundleId: String(input.bundleId || `tp_${crypto.randomBytes(6).toString('hex')}`),
+        handoffCode: String(input.handoffCode || `AIKB-${crypto.randomBytes(3).toString('hex').toUpperCase()}`),
+        createdAt,
+        expiresAt,
+        sourceSurface: normalizePortableSurface(input.sourceSurface),
+        targetSurface: normalizePortableSurface(input.targetSurface),
+        workspaceId: String(input.workspaceId || 'default'),
+        sessionId: String(input.sessionId || ''),
+        title: String(input.title || 'Coding Session').slice(0, 160),
+        branch: String(input.branch || 'main').slice(0, 120),
+        baseRef: String(input.baseRef || 'HEAD').slice(0, 120),
+        permissionMode: normalizePermissionMode(input.permissionMode || 'auto'),
+        allowRules: normalizeRulesList(input.allowRules),
+        askRules: normalizeRulesList(input.askRules),
+        denyRules: normalizeRulesList(input.denyRules),
+        threadId: String(input.threadId || 'thread-coordinator').slice(0, 120),
+        threadTitle: String(input.threadTitle || 'Coordinator').slice(0, 160),
+        recentTurns: Array.isArray(input.recentTurns) ? input.recentTurns.slice(-16) : [],
+        modifiedFiles: Array.isArray(input.modifiedFiles)
+            ? input.modifiedFiles.map(f => String(f)).slice(0, 100)
+            : [],
+        diffSummary: {
+            totalFiles: Number(input.diffSummary?.totalFiles || 0),
+            totalAdditions: Number(input.diffSummary?.totalAdditions || 0),
+            totalDeletions: Number(input.diffSummary?.totalDeletions || 0),
+        },
+        diagnosticsSummary: {
+            errorCount: Number(input.diagnosticsSummary?.errorCount || 0),
+            warningCount: Number(input.diagnosticsSummary?.warningCount || 0),
+        },
+    };
+    const digest = crypto
+        .createHash('sha256')
+        .update(JSON.stringify(base))
+        .digest('hex');
+    return { ...base, digest };
 }
 export function validateTeleportSessionBundle(raw) {
     let obj = raw;
@@ -185,46 +628,86 @@ export function validateTeleportSessionBundle(raw) {
             obj = JSON.parse(raw);
         }
         catch {
-            return { ok: false, error: 'Teleport bundle is not valid JSON.', bundle: null };
+            return { ok: false, error: 'Teleport bundle JSON is malformed.' };
         }
     }
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-        return { ok: false, error: 'Teleport bundle must be an object.', bundle: null };
+        return { ok: false, error: 'Teleport bundle must be an object.' };
     }
-    if (!obj.sessionId && !obj.bundleId) {
-        return { ok: false, error: 'Teleport bundle is missing sessionId/bundleId.', bundle: null };
+    if (!obj.bundleId || !obj.handoffCode || !obj.workspaceId) {
+        return { ok: false, error: 'Teleport bundle is missing required identifiers.' };
     }
-    return {
-        ok: true,
-        bundle: {
-            ...obj,
-            sourceSurface: normalizePortableSurface(obj.sourceSurface),
-            targetSurface: normalizePortableSurface(obj.targetSurface),
+    const expMs = Date.parse(String(obj.expiresAt || ''));
+    if (Number.isFinite(expMs) && expMs < Date.now()) {
+        return { ok: false, error: 'Teleport bundle has expired.' };
+    }
+    const bundle = {
+        version: Number(obj.version || 1),
+        bundleId: String(obj.bundleId),
+        handoffCode: String(obj.handoffCode),
+        createdAt: String(obj.createdAt || new Date().toISOString()),
+        expiresAt: String(obj.expiresAt || new Date(Date.now() + 3600_000).toISOString()),
+        sourceSurface: normalizePortableSurface(obj.sourceSurface),
+        targetSurface: normalizePortableSurface(obj.targetSurface),
+        workspaceId: String(obj.workspaceId),
+        sessionId: String(obj.sessionId || ''),
+        title: String(obj.title || 'Coding Session').slice(0, 160),
+        branch: String(obj.branch || 'main').slice(0, 120),
+        baseRef: String(obj.baseRef || 'HEAD').slice(0, 120),
+        permissionMode: normalizePermissionMode(obj.permissionMode || 'auto'),
+        allowRules: normalizeRulesList(obj.allowRules),
+        askRules: normalizeRulesList(obj.askRules),
+        denyRules: normalizeRulesList(obj.denyRules),
+        threadId: String(obj.threadId || 'thread-coordinator').slice(0, 120),
+        threadTitle: String(obj.threadTitle || 'Coordinator').slice(0, 160),
+        recentTurns: Array.isArray(obj.recentTurns) ? obj.recentTurns.slice(-16) : [],
+        modifiedFiles: Array.isArray(obj.modifiedFiles) ? obj.modifiedFiles.map((f) => String(f)).slice(0, 100) : [],
+        diffSummary: {
+            totalFiles: Number(obj.diffSummary?.totalFiles || 0),
+            totalAdditions: Number(obj.diffSummary?.totalAdditions || 0),
+            totalDeletions: Number(obj.diffSummary?.totalDeletions || 0),
         },
+        diagnosticsSummary: {
+            errorCount: Number(obj.diagnosticsSummary?.errorCount || 0),
+            warningCount: Number(obj.diagnosticsSummary?.warningCount || 0),
+        },
+        digest: String(obj.digest || ''),
+        ...(typeof obj.serverSignature === 'string' && obj.serverSignature
+            ? { serverSignature: obj.serverSignature }
+            : {}),
     };
+    return { ok: true, bundle };
 }
 export function buildIdeIntegrationConfig(ide = 'vscode', origin = 'http://localhost:3000') {
-    const cleanIde = String(ide || 'vscode').trim().toLowerCase();
+    const cleanIde = String(ide || 'vscode').toLowerCase() === 'jetbrains' ? 'jetbrains' : 'vscode';
     const cleanOrigin = String(origin || 'http://localhost:3000').replace(/\/+$/, '');
-    const mcpUrl = `${cleanOrigin}/api/mcp`;
-    if (cleanIde === 'cursor' || cleanIde === 'windsurf') {
-        return {
-            ide: cleanIde,
-            filename: `.${cleanIde}/mcp.json`,
-            config: { mcpServers: { aikb: { url: mcpUrl } } },
-        };
-    }
     if (cleanIde === 'jetbrains') {
         return {
             ide: 'jetbrains',
-            filename: 'aikb-mcp.json',
-            config: { servers: [{ name: 'aikb', transport: 'http', url: mcpUrl }] },
+            displayName: 'JetBrains IDEs',
+            endpoint: `${cleanOrigin}/api/coding`,
+            configPath: '.idea/aikb-coding.json',
+            settings: {
+                serverUrl: cleanOrigin,
+                teleportEndpoint: `${cleanOrigin}/api/coding/teleport`,
+                resumeEndpoint: `${cleanOrigin}/api/coding/resume`,
+                permissionMode: 'auto',
+            },
+            installHint: 'Add the server URL under Settings → Tools → AI KB Coding Companion.',
         };
     }
     return {
         ide: 'vscode',
-        filename: '.vscode/mcp.json',
-        config: { servers: { aikb: { type: 'http', url: mcpUrl } } },
+        displayName: 'Visual Studio Code',
+        endpoint: `${cleanOrigin}/api/coding`,
+        configPath: '.vscode/settings.json',
+        settings: {
+            'aikb.coding.serverUrl': cleanOrigin,
+            'aikb.coding.teleportEndpoint': `${cleanOrigin}/api/coding/teleport`,
+            'aikb.coding.resumeEndpoint': `${cleanOrigin}/api/coding/resume`,
+            'aikb.coding.permissionMode': 'auto',
+        },
+        installHint: 'Merge these settings into .vscode/settings.json or run `node bin/aikb-cli.mjs ide vscode`.',
     };
 }
 //# sourceMappingURL=execution-security.js.map

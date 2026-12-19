@@ -3,21 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Code Workbench</title>
+    <title>Coding Sessions</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <header>
-      <h1>Code Workbench</h1>
-      <span id="status">Loading…</span>
-    </header>
-    <main>
-      <div class="controls">
-        <input id="localizeQuery" type="text" placeholder="Search symbols or describe a task to localize…" />
-        <button id="btnLocalize" type="button">Localize</button>
-        <button id="btnCheck" type="button">Run Syntax Check</button>
-      </div>
-      <pre id="output">Ready.</pre>
+    <main class="code-shell">
+      <header class="code-header">
+        <h1>Coding Sessions</h1>
+        <button id="refreshBtn" type="button">Refresh</button>
+      </header>
+      <p id="statusLine">Loading sessions...</p>
+      <ul id="sessionList" class="session-list"></ul>
     </main>
     <script type="module" src="./app.mjs"></script>
   </body>

@@ -530,6 +530,8 @@ const TRIAGE_EVIDENCE_TOOLS = new Set([
   'code_diff',
   'code_diff_versions',
   'code_verify_patch',
+  'code_prune_residue',
+  'code_ultracode_scale',
   'code_run_diagnostics',
 ]);
 

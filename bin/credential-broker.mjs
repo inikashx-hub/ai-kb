@@ -118,6 +118,8 @@ async function main() {
   const workspaceSlotToHandle = new Map(); // `${packId}:${slot}` -> handle
   const mcpHandles = new Map(); // handle -> { serverId, endpoint, authToken, headers }
   const mcpServerToHandle = new Map(); // serverId -> handle
+  const codingHandles = new Map(); // cap_code_... -> { workspaceId, slotId, provider, apiBaseUrl, token, updatedAtMs }
+  const codingSlotToHandle = new Map(); // `${workspaceId}:${slotId}` -> handle
   const usedCdpTickets = new Set(); // single-use CDP injection ticket IDs
   const paymentIntentTokens = new Map(); // cap_pay_... -> { intent, issuedAtMs, expiresAtMs, status, last4 }
   const ifcAttestationKey = crypto.randomBytes(32).toString('hex');
@@ -525,6 +527,130 @@ async function main() {
           throw new Error(scrub(parsed.error || 'Invalid MCP response'));
         }
         return { ok: true, result: scrubDeep(parsed.result), sessionId: nextSessionId };
+      }
+
+      case 'coding.syncConnectorToken': {
+        const workspaceId = String(params?.workspaceId || 'default').trim().slice(0, 64) || 'default';
+        const slotId = String(params?.slotId || 'github').trim().toLowerCase().slice(0, 40) || 'github';
+        const token = String(params?.token || '').trim();
+        const provider = String(params?.provider || slotId).trim().toLowerCase().slice(0, 32);
+        const apiBaseUrl = String(params?.apiBaseUrl || '').trim().slice(0, 240);
+        const mapKey = `${workspaceId}:${slotId}`;
+        if (!token) {
+          const prevHandle = codingSlotToHandle.get(mapKey);
+          if (prevHandle) codingHandles.delete(prevHandle);
+          codingSlotToHandle.delete(mapKey);
+          return { ok: true, handle: '', cleared: true };
+        }
+        registerSecret(token);
+        const handle = codingSlotToHandle.get(mapKey) || makeOpaqueHandle('cap_code');
+        codingSlotToHandle.set(mapKey, handle);
+        codingHandles.set(handle, {
+          workspaceId,
+          slotId,
+          provider,
+          apiBaseUrl,
+          token,
+          updatedAtMs: Date.now(),
+        });
+        return { ok: true, handle, provider, slotId };
+      }
+
+      case 'coding.githubCreatePr': {
+        const handle = String(params?.handle || '').trim();
+        const stored = handle ? codingHandles.get(handle) : null;
+        if (!stored?.token) {
+          throw new Error('Valid brokered GitHub connector handle is required.');
+        }
+        const owner = String(params?.owner || '').trim();
+        const repo = String(params?.repo || '').trim();
+        if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) {
+          throw new Error('Invalid GitHub owner/repo slug.');
+        }
+        const timeoutMs = Math.max(2000, Math.min(30_000, Number(params?.timeoutMs) || 15_000));
+        const resp = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls`, {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: {
+            Authorization: `Bearer ${stored.token}`,
+            Accept: 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+            'User-Agent': 'ai-kb-coding-agent',
+          },
+          body: JSON.stringify({
+            title: String(params?.title || '').slice(0, 140),
+            body: String(params?.body || ''),
+            head: String(params?.head || ''),
+            base: String(params?.base || 'main'),
+            ...(params?.draft ? { draft: true } : {}),
+          }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          return {
+            ok: false,
+            status: resp.status,
+            error: scrub(String(data?.message || `GitHub PR creation failed (${resp.status})`)),
+          };
+        }
+        return {
+          ok: true,
+          status: resp.status,
+          prNumber: Number(data?.number || 0),
+          url: String(data?.html_url || data?.url || ''),
+          draft: Boolean(params?.draft || data?.draft),
+        };
+      }
+
+      case 'coding.connectorRequest': {
+        const handle = String(params?.handle || '').trim();
+        const stored = handle ? codingHandles.get(handle) : null;
+        if (!stored?.token) {
+          throw new Error('Valid brokered coding connector handle is required.');
+        }
+        const targetUrl = String(params?.url || '').trim();
+        let parsed;
+        try {
+          parsed = new URL(targetUrl);
+        } catch {
+          throw new Error('Invalid connector target URL.');
+        }
+        if (parsed.protocol !== 'https:') {
+          throw new Error('Brokered coding connector requests require HTTPS.');
+        }
+        const allowedHosts = new Set(['api.github.com', 'gitlab.com', 'api.linear.app']);
+        if (stored.apiBaseUrl) {
+          try {
+            const baseU = new URL(stored.apiBaseUrl);
+            if (baseU.protocol === 'https:') allowedHosts.add(baseU.hostname.toLowerCase());
+          } catch {}
+        }
+        if (!allowedHosts.has(parsed.hostname.toLowerCase())) {
+          throw new Error(`Host "${parsed.hostname}" is not allowlisted for coding connector "${stored.slotId}".`);
+        }
+        const methodName = ['GET', 'POST', 'PUT', 'PATCH'].includes(String(params?.method || 'GET').toUpperCase())
+          ? String(params?.method || 'GET').toUpperCase()
+          : 'GET';
+        const timeoutMs = Math.max(1000, Math.min(25_000, Number(params?.timeoutMs) || 12_000));
+        const resp = await fetch(parsed.toString(), {
+          method: methodName,
+          redirect: 'error',
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: {
+            Authorization: `Bearer ${stored.token}`,
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'User-Agent': 'ai-kb-coding-agent',
+          },
+          ...(methodName !== 'GET' && params?.body !== undefined ? { body: JSON.stringify(params.body) } : {}),
+        });
+        const text = await resp.text().catch(() => '');
+        return {
+          ok: resp.ok,
+          status: resp.status,
+          body: scrub(text.slice(0, 64_000)),
+        };
       }
 
       case 'vault.injectCredentialIntoCdp': {

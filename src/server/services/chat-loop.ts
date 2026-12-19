@@ -189,6 +189,7 @@ import {
 } from './ai-runtime.js';
 import { executeIptcProgram } from './iptc-runner.js';
 import { getSharedProviderEscalationRuntime } from './provider-escalation-runtime.js';
+import { stripClientBypassFlags } from './auto-mode-classifier.js';
 
 export interface ChatLoopDeps {
   getLocalEdge: () => any;
@@ -227,6 +228,7 @@ export interface ChatLoopDeps {
     resolveExpressCapabilityArtifactText: (artifactId?: string, toolCtx?: any) => Promise<string>;
     quarantineAndExtractExpressToolOutput: (opts?: any) => Promise<any>;
     enrichApprovalWithStructuralPolicy: (approval: any, toolName: string, args: any, opts?: any, toolCtx?: any) => Promise<any>;
+    evaluateAutoModeClassifier?: (opts?: any) => Promise<any>;
     checkToolRequiresApproval: (fc: any, mcpBundle: any, toolCtx: any) => Promise<any>;
   };
 }
@@ -389,7 +391,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           const sum = codingMgr.getSessionSummary?.(workspaceId, requestedCodingSid);
           if (sum?.ok && sum.session) {
             activeCodingSessionObj = sum.session;
-            codingSessionContext = `Active Coding Worktree Session: sessionId="${sum.session.sessionId}", branch="${sum.session.branch}", worktreeEpoch=${Number(sum.session.worktreeEpoch || 0)}, title="${sum.session.title}". Pass sessionId="${sum.session.sessionId}" to code_localize, code_plan, code_spawn_subagent, code_task_board, code_glob, code_grep, code_read_file, code_write_file, code_edit_file (supports optional symbol & minimal-edit guardrails), code_apply_patch, code_lsp_symbols, code_lsp_hover, code_lsp_definition, code_lsp_references, code_lsp_rename, code_diagnostics, code_exec, code_diff, code_rollback, or code_git_pr.`;
+            codingSessionContext = `Active Coding Worktree Session: sessionId="${sum.session.sessionId}", branch="${sum.session.branch}", worktreeEpoch=${Number(sum.session.worktreeEpoch || 0)}, title="${sum.session.title}". Pass sessionId="${sum.session.sessionId}" to code_localize, code_plan, code_spawn_subagent, code_task_board, code_glob, code_grep, code_read_file, code_write_file, code_edit_file (supports optional symbol & minimal-edit guardrails), code_apply_patch, code_lsp_symbols, code_lsp_hover, code_lsp_definition, code_lsp_references, code_lsp_rename, code_diagnostics, code_verify_patch, code_prune_residue, code_ultracode_scale, code_exec, code_diff, code_rollback, or code_git_pr.`;
           }
         } else {
           const existing = codingMgr.listSessions?.(workspaceId) || [];
@@ -500,7 +502,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         verReq.requireSecurityAudit ? 'security_audit' : '',
         verReq.requireCleanDiffReview ? 'diff_review' : '',
       ].filter(Boolean);
-      const autoDirective = `Autonomous Coding Profile active (permissionMode="${autonomousProfile.permissionMode}", maxRounds=${autonomousProfile.maxRounds}, requiredVerification=[${gates.join(', ')}], allowlistedTools=${autonomousProfile.defaultToolAllowlist.length}). Start with CuraLoc planned inspection (code_localize -> code_plan with targetFiles, invariants, verificationCommands) before editing, apply minimal scoped diffs, and run required verification checks before reporting completion. External irreversible actions (code_git_pr push/merge) still require explicit user confirmation.`;
+      const autoDirective = `Autonomous Coding Profile active (permissionMode="${autonomousProfile.permissionMode}", maxRounds=${autonomousProfile.maxRounds}, requiredVerification=[${gates.join(', ')}], allowlistedTools=${autonomousProfile.defaultToolAllowlist.length}). Start with CuraLoc planned inspection (code_localize -> code_plan with targetFiles, invariants, verificationCommands) before editing, apply minimal scoped diffs, prune unneeded residue with code_prune_residue, and run independent verification (code_verify_patch) before reporting completion. For hard multi-hypothesis bugs, use code_ultracode_scale. External irreversible actions (code_git_pr push/merge) still require explicit user confirmation.`;
       codingSessionContext = codingSessionContext ? `${codingSessionContext}\n\n${autoDirective}` : autoDirective;
     }
     let repoRulesMeta: any = { files: [], totalChars: 0, totalTokensEst: 0, promptBlock: '' };
@@ -3260,10 +3262,11 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Date.now() - t0,
         };
       } else {
-      const codeArgs =
+      const rawCodeArgs =
         forceMcpDecision?.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)
           ? forceMcpDecision.args
           : fc.args || {};
+      const { sanitized: codeArgs } = stripClientBypassFlags(rawCodeArgs);
       const hookSessionId = String(codeArgs.sessionId || toolCtx?.codingSessionId || '');
       let preHookBlocked: any = null;
       if (
@@ -3294,6 +3297,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         };
       } else if (preHookBlocked) {
         const hookReason =
+          String(preHookBlocked.blockingFeedback || '').trim() ||
           (preHookBlocked.results || [])
             .filter((r: any) => r?.blocked)
             .map((r: any) => r?.summary || r?.hookId || 'blocked')
@@ -3304,6 +3308,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             denied: true,
             hookBlocked: true,
             hookEvent: 'PreToolUse',
+            blockingExitCodeCount: Number(preHookBlocked.blockingExitCodeCount || 0),
             hookResults: preHookBlocked.results || [],
             error: `PreToolUse hook blocked ${fc.name}: ${hookReason}`,
           },
@@ -3603,6 +3608,75 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             ? diagRes.diagnostics.slice(0, 6).map((d: any) => `${d.path}${d.line ? `:${d.line}` : ''}: ${d.message}`).join('\n')
             : '',
         };
+      } else if (fc.name === 'code_verify_patch') {
+        const vpRes = await codingManager.verifyPatch({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || toolCtx.codingSessionId || '',
+          originalRequest: String(codeArgs.originalRequest || toolCtx.userIntentText || '').trim(),
+          runTests: Boolean(codeArgs.runTests),
+          testCommand: String(codeArgs.testCommand || 'npm test').trim(),
+          devServerUrl: String(codeArgs.devServerUrl || '').trim(),
+          needsVisualConfirmation: Boolean(codeArgs.needsVisualConfirmation),
+          skipBlindVerification: Boolean(codeArgs.skipBlindVerification),
+          autoPruneResidue: Boolean(codeArgs.autoPruneResidue),
+          blindVerifierFn:
+            !codeArgs.skipBlindVerification && typeof toolCtx.runBlindVerifier === 'function'
+              ? toolCtx.runBlindVerifier
+              : null,
+        });
+        exec = {
+          toolResult: vpRes,
+          addedSources: [],
+          summary: vpRes?.ok
+            ? `${vpRes.verdict.toUpperCase()} (${vpRes.score}/100) · ${vpRes.blockers?.length || 0} blocker(s), ${vpRes.warnings?.length || 0} warning(s)`
+            : String(vpRes?.error || 'Patch verification failed').slice(0, 120),
+          layerLabel: 'Coding · Verify Patch',
+          durationMs: Date.now() - t0,
+        };
+      } else if (fc.name === 'code_prune_residue') {
+        const draRes = await codingManager.pruneDeltaResidue({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || toolCtx.codingSessionId || '',
+          originalRequest: String(codeArgs.originalRequest || toolCtx.userIntentText || '').trim(),
+          targetFiles: Array.isArray(codeArgs.targetFiles) ? codeArgs.targetFiles : [],
+          allowedSymbols: Array.isArray(codeArgs.allowedSymbols) ? codeArgs.allowedSymbols : [],
+          autoRevert: Boolean(codeArgs.autoRevert),
+          revertHunkIds: Array.isArray(codeArgs.revertHunkIds) ? codeArgs.revertHunkIds : [],
+          runTests: Boolean(codeArgs.runTests),
+          testCommand: String(codeArgs.testCommand || 'npm test').trim(),
+        });
+        exec = {
+          toolResult: draRes,
+          addedSources: [],
+          summary: String(draRes?.summary || draRes?.error || 'DRA check complete').slice(0, 140),
+          layerLabel: 'Coding · DRA Prune',
+          durationMs: Date.now() - t0,
+        };
+      } else if (fc.name === 'code_ultracode_scale') {
+        const ucRes = await codingManager.runUltracodeScaling({
+          workspaceId: wsId,
+          sessionId: codeArgs.sessionId || toolCtx.codingSessionId || '',
+          originalRequest: String(codeArgs.originalRequest || toolCtx.userIntentText || '').trim(),
+          k: codeArgs.k,
+          maxRounds: codeArgs.maxRounds,
+          localizedFiles: Array.isArray(codeArgs.localizedFiles) ? codeArgs.localizedFiles : null,
+          runTests: Boolean(codeArgs.runTests),
+          testCommand: String(codeArgs.testCommand || 'npm test').trim(),
+          autoCleanupLosers: codeArgs.autoCleanupLosers !== false,
+          promoteWinnerToParent: codeArgs.promoteWinnerToParent !== false,
+          candidateRunnerFn: typeof toolCtx.runUltracodeCandidate === 'function' ? toolCtx.runUltracodeCandidate : null,
+          judgeFn: typeof toolCtx.runUltracodeJudge === 'function' ? toolCtx.runUltracodeJudge : null,
+          blindVerifierFn: typeof toolCtx.runBlindVerifier === 'function' ? toolCtx.runBlindVerifier : null,
+        });
+        exec = {
+          toolResult: ucRes,
+          addedSources: [],
+          summary: ucRes?.ok
+            ? `Winner ${ucRes.winner?.candidateId || 'none'} (${ucRes.winner?.strategy || ''}, score ${ucRes.winner?.fitnessScore ?? 0}, ${ucRes.roundsCompleted} round(s))`
+            : String(ucRes?.error || 'Ultracode scaling failed').slice(0, 140),
+          layerLabel: 'Coding · Ultracode RTV/PDR',
+          durationMs: Date.now() - t0,
+        };
       } else if (fc.name === 'code_diff') {
         const diffRes = await codingManager.getDiff({
           workspaceId: wsId,
@@ -3808,6 +3882,30 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             reason: String(codeArgs.reason || '').trim(),
             flaggedBy: actorName,
           });
+          if (tbAction === 'complete' && tbRes?.ok && typeof codingManager?.runLifecycleHooks === 'function') {
+            try {
+              const tcRes = await codingManager.runLifecycleHooks({
+                workspaceId: wsId,
+                sessionId: String(codeArgs.sessionId || toolCtx.codingSessionId || '').trim(),
+                event: 'TaskCompleted',
+                toolName: 'code_task_board',
+                args: codeArgs,
+                context: { taskId: String(codeArgs.taskId || '').trim() },
+              });
+              if (tcRes?.results?.length) {
+                tbRes = {
+                  ...tbRes,
+                  taskCompletedHookResults: tcRes.results,
+                  ...(tcRes.blocked
+                    ? {
+                        hookBlocked: true,
+                        hookWarning: tcRes.blockingFeedback || 'TaskCompleted hook reported blocking feedback.',
+                      }
+                    : {}),
+                };
+              }
+            } catch {}
+          }
         } else if (tbAction === 'send_message') {
           tbRes = codingManager.sendTeamMessage({
             workspaceId: wsId,
@@ -3888,17 +3986,22 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             event: 'PostToolUse',
             toolName: fc.name,
             args: codeArgs,
+            context: { targetPath: String(codeArgs?.path || '').trim() },
           });
           if (postRes?.results?.length) {
+            const formattedPaths = Array.isArray(postRes.formattedPaths) ? postRes.formattedPaths : [];
             exec.toolResult = {
               ...(exec.toolResult && typeof exec.toolResult === 'object' ? exec.toolResult : {}),
               postHookResults: postRes.results,
+              ...(formattedPaths.length ? { formattedPaths, worktreeEpoch: postRes.worktreeEpoch } : {}),
               ...(postRes.blocked
                 ? {
-                    hookWarning: `PostToolUse hook reported failure (${postRes.results
-                      .filter((r: any) => !r?.ok)
-                      .map((r: any) => r?.summary || r?.hookId)
-                      .join('; ')})`,
+                    hookWarning:
+                      String(postRes.blockingFeedback || '').trim() ||
+                      `PostToolUse hook reported failure (${postRes.results
+                        .filter((r: any) => !r?.ok)
+                        .map((r: any) => r?.summary || r?.hookId)
+                        .join('; ')})`,
                   }
                 : {}),
             };
@@ -4442,6 +4545,241 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     if (isCodePackForRun && codingMgrForSubagents) {
       toolCtx.subagentDepth = Number(src.subagentDepth || 0);
       toolCtx.agentName = String(src.agentName || '').trim().slice(0, 64);
+      toolCtx.userIntentText = userIntentText;
+      toolCtx.runBlindVerifier = async ({ prompt }: { role?: string; prompt?: string } = {}) => {
+        if (!prompt) return '';
+        const out = await summarizeExpressLoopHistory({ prompt, keys, isAborted });
+        return typeof out === 'string' ? out : String((out as any)?.text || (out as any)?.summary || '');
+      };
+      toolCtx.runUltracodeJudge = async ({ prompt }: { prompt?: string } = {}) => {
+        if (!prompt) return '';
+        const out = await summarizeExpressLoopHistory({ prompt, keys, isAborted });
+        return typeof out === 'string' ? out : String((out as any)?.text || (out as any)?.summary || '');
+      };
+      toolCtx.runUltracodeCandidate = async ({
+        spec,
+        candidateSession,
+        baseCommit,
+        pdrPrompt,
+      }: {
+        spec: any;
+        candidateSession: any;
+        workspaceId?: string;
+        parentSessionId?: string;
+        baseCommit?: string;
+        pdrPrompt?: string;
+      }) => {
+        const candSid = String(candidateSession?.sessionId || '').trim();
+        if (!candSid) return { ok: false, error: 'Missing candidate sessionId.' };
+        const candAllowedSet = new Set([
+          'code_localize',
+          'code_plan',
+          'code_glob',
+          'code_grep',
+          'code_read_file',
+          'code_write_file',
+          'code_edit_file',
+          'code_apply_patch',
+          'code_diagnostics',
+          'code_exec',
+          'code_diff',
+          'code_rollback',
+          'code_lsp_hover',
+          'code_lsp_definition',
+          'code_lsp_references',
+          'code_lsp_symbols',
+          'code_lsp_rename',
+        ]);
+        const candToolDecls = toolDecls.filter((d: any) => candAllowedSet.has(String(d?.name || '')));
+        const candToolCtx: any = {
+          ...toolCtx,
+          codingSessionId: candSid,
+          agentName: `ultracode:${String(spec?.candidateId || 'cand')}`,
+          subagentDepth: Number(toolCtx.subagentDepth || 0) + 1,
+          planMode: false,
+          citedSources: [],
+          ephemeralArtifacts: new Map(),
+          spawnSubagent: undefined,
+          runUltracodeCandidate: undefined,
+        };
+        const focusList = Array.isArray(spec?.focusFiles) && spec.focusFiles.length
+          ? `Prioritize localized files (in order): ${spec.focusFiles.join(', ')}.`
+          : '';
+        const candSysInst = [
+          `You are ultracode parallel candidate "${spec?.candidateId || 'c1'}" using strategy "${spec?.strategyLabel || spec?.strategy || 'minimal_root_cause'}".`,
+          `Work strictly inside isolated worktree sessionId="${candSid}" (branch="${candidateSession?.branch || ''}", baseCommit="${baseCommit || ''}"). Always pass sessionId="${candSid}" to code_* tools.`,
+          `Approach hint: ${String(spec?.approachHint || 'Implement a minimal, clean fix and verify with diagnostics/tests.')}`,
+          focusList,
+          pdrPrompt ? `Refinement guidance:\n${pdrPrompt}` : '',
+          'Keep edits strictly scoped, avoid leftover debug statements or unrelated refactors, and run diagnostics/tests before finishing.',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+        const taskPrompt = [
+          String(userIntentText || 'Fix the reported issue in the active coding worktree.'),
+          pdrPrompt || '',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+        let candFinalText = '';
+        await runManagedToolLoop({
+          keys,
+          primaryModel,
+          fallbackModels: roleFallbackModels.filter((m: string) => m !== primaryModel),
+          requestedLevel,
+          workerOffset,
+          cooldownTracker: wsCooldownTracker,
+          contents: [{ role: 'user', parts: [{ text: taskPrompt }] }],
+          systemInstruction: candSysInst,
+          compactionSummary: '',
+          compactionMode,
+          recapGraph: null,
+          focusState: null,
+          dtocState: null,
+          contextIndex: null,
+          enableFocusTools: false,
+          taskQuery: taskPrompt,
+          banditRouter: wsPilotRouter,
+          cscrRouter: wsCscrRouter,
+          enableStepRoleRouting: false,
+          threadRole: 'side',
+          quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+          quotaToday: deps.readQuotaTodaySnapshot(),
+          toolDeclarations: candToolDecls,
+          resolveToolDeclarations: () => [...candToolDecls],
+          round: 0,
+          maxRounds: 10,
+          runId: toolCtx.runId,
+          workspaceId: wsId,
+          thunkPool: wsThunkPool,
+          onQuotaCharge: chargeCompactionQuotaOnce,
+          summarizeHistory: ({ prompt, models }: any) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+          isAborted,
+          sleepFn: sleepWithAbort,
+          generateRound: async ({
+            step,
+            hasMoreModels,
+            primaryTimeoutCount,
+            effectiveLevel,
+            contents: activeContents,
+            systemInstruction: sysInst,
+            toolDeclarations: decls,
+          }: any) =>
+            invokeWithClientFallback({
+              step,
+              hasMoreModels,
+              primaryTimeoutCount,
+              effectiveLevel,
+              fn: async (client: any, thinkingLevelEnum: any, sig: AbortSignal, bumpTimer: () => void) => {
+                const response = await client.models.generateContent({
+                  model: step.model,
+                  contents: activeContents,
+                  config: {
+                    systemInstruction: sysInst,
+                    thinkingConfig: { thinkingLevel: thinkingLevelEnum },
+                    ...(decls.length ? { tools: [{ functionDeclarations: decls }] } : {}),
+                    abortSignal: sig,
+                  },
+                });
+                bumpTimer();
+                const extracted = extractGeminiFunctionCalls(response);
+                const text =
+                  extracted.text || (!extracted.functionCalls.length && typeof response?.text === 'string' ? response.text : '');
+                return {
+                  functionCalls: extracted.functionCalls,
+                  text,
+                  content: extracted.content,
+                  usageMetadata: response?.usageMetadata || null,
+                };
+              },
+            }),
+          streamFinalAnswer: async ({
+            step,
+            hasMoreModels,
+            primaryTimeoutCount,
+            effectiveLevel,
+            contents: activeContents,
+            systemInstruction: sysInst,
+          }: any) =>
+            invokeWithClientFallback({
+              step,
+              hasMoreModels,
+              primaryTimeoutCount,
+              effectiveLevel,
+              fn: async (client: any, thinkingLevelEnum: any, sig: AbortSignal, bumpTimer: () => void) => {
+                const finalStream = await client.models.generateContentStream({
+                  model: step.model,
+                  contents: activeContents,
+                  config: {
+                    systemInstruction: sysInst,
+                    thinkingConfig: { thinkingLevel: thinkingLevelEnum },
+                    abortSignal: sig,
+                  },
+                });
+                let full = '';
+                for await (const chunk of iterateStreamWithAbort(finalStream, sig)) {
+                  if (isAborted()) break;
+                  bumpTimer();
+                  const text = chunk?.text;
+                  if (text) full += text;
+                }
+                candFinalText = full;
+                return full;
+              },
+            }),
+          executeCallBatch: async ({ calls, round: curRound }: any) => {
+            candToolCtx.currentRound = curRound;
+            const responseParts: any[] = [];
+            for (let i = 0; i < calls.length; i++) {
+              if (isAborted()) break;
+              const rawEntry = calls[i];
+              const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
+              if (!candAllowedSet.has(String(fc?.name || ''))) {
+                responseParts.push({
+                  functionResponse: {
+                    ...(fc?.id ? { id: fc.id } : {}),
+                    name: fc?.name || 'unknown',
+                    response: { result: { ok: false, error: `Tool "${fc?.name}" is not allowed in ultracode candidate runner.` } },
+                  },
+                });
+                continue;
+              }
+              const singleOut: any = await runExpressSingleToolCall({
+                fc,
+                mcpLookup: mcpBundle.toolLookup,
+                toolCtx: candToolCtx,
+                callbacks: {
+                  onToolEvent: (ev: any) =>
+                    callbacks.onToolEvent?.({
+                      ...ev,
+                      layerLabel: `Ultracode(${spec?.candidateId || 'cand'}) · ${ev.layerLabel || ev.name}`,
+                    }),
+                },
+                stepSeq: Math.max(0, Number(curRound || 0) * 1000 + i),
+              });
+              if (singleOut?.responsePart) {
+                responseParts.push(singleOut.responsePart);
+              } else {
+                responseParts.push({
+                  functionResponse: {
+                    ...(fc?.id ? { id: fc.id } : {}),
+                    name: fc?.name || 'unknown',
+                    response: {
+                      result: {
+                        ok: false,
+                        blocked: true,
+                        error: `Tool "${fc?.name}" requires interactive confirmation and cannot run inside an ultracode candidate.`,
+                      },
+                    },
+                  },
+                });
+              }
+            }
+            return { paused: false, responseParts };
+          },
+        });
+        return { ok: true, summary: candFinalText.slice(0, 600) };
+      };
       toolCtx.spawnSubagent = async (subArgs: any = {}) => {
         const curDepth = Number(toolCtx.subagentDepth || 0);
         if (curDepth >= 2) {
@@ -4602,6 +4940,30 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           .filter(Boolean)
           .join('\n\n');
 
+        if (typeof codingMgrForSubagents?.runLifecycleHooks === 'function') {
+          try {
+            const subStartRes = await codingMgrForSubagents.runLifecycleHooks({
+              workspaceId: wsId,
+              sessionId: childSessionId,
+              event: 'SubagentStart',
+              toolName: 'code_spawn_subagent',
+              args: { name: def.name, isolation, modelTier: tier, task: taskPrompt.slice(0, 200) },
+              context: { subagentName: def.name, stage: 'start' },
+            });
+            if (subStartRes?.blocked) {
+              return {
+                ok: false,
+                blocked: true,
+                hookEvent: 'SubagentStart',
+                subagent: def.name,
+                agentName: actorOwner,
+                childSessionId,
+                error: `SubagentStart hook blocked "${def.name}": ${subStartRes.blockingFeedback || 'Blocked by lifecycle hook.'}`,
+              };
+            }
+          } catch {}
+        }
+
         try {
           const childLoopRes = await runManagedToolLoop({
             keys,
@@ -4634,6 +4996,24 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             workspaceId: wsId,
             thunkPool: wsThunkPool,
             onQuotaCharge: chargeCompactionQuotaOnce,
+            beforeCompact: typeof codingMgrForSubagents?.runLifecycleHooks === 'function'
+              ? async ({ stage, round, turnCount }: any) => {
+                  try {
+                    const pcRes = await codingMgrForSubagents.runLifecycleHooks({
+                      workspaceId: wsId,
+                      sessionId: childSessionId,
+                      event: 'PreCompact',
+                      toolName: 'context_compact',
+                      args: { stage, round, turnCount },
+                      context: { subagentName: def.name, stage },
+                    });
+                    if (pcRes?.blocked) {
+                      return { blocked: true, reason: pcRes.blockingFeedback || 'Blocked by PreCompact hook.' };
+                    }
+                  } catch {}
+                  return { blocked: false };
+                }
+              : null,
             summarizeHistory: ({ prompt, models }: any) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
             isAborted,
             sleepFn: sleepWithAbort,
@@ -4830,8 +5210,22 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             confidence: parsedJson?.confidence,
           });
 
+          let subagentStopHooks: any = null;
+          if (typeof codingMgrForSubagents?.runLifecycleHooks === 'function') {
+            try {
+              subagentStopHooks = await codingMgrForSubagents.runLifecycleHooks({
+                workspaceId: wsId,
+                sessionId: childSessionId,
+                event: 'SubagentStop',
+                toolName: 'code_spawn_subagent',
+                args: { name: def.name, status: normalizedSummary.status, changedFiles: normalizedSummary.changedFiles },
+                context: { subagentName: def.name, stage: 'stop' },
+              });
+            } catch {}
+          }
+
           return {
-            ok: true,
+            ok: !subagentStopHooks?.blocked,
             subagent: def.name,
             agentName: actorOwner,
             childSessionId,
@@ -4842,6 +5236,14 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             roundsUsed: childRoundsUsed,
             allowedTools: effectiveToolNames,
             summary: normalizedSummary,
+            ...(subagentStopHooks?.blocked
+              ? {
+                  stopBlocked: true,
+                  hookEvent: 'SubagentStop',
+                  hookWarning: subagentStopHooks.blockingFeedback || 'Blocked by SubagentStop lifecycle hook.',
+                }
+              : {}),
+            ...(subagentStopHooks?.results?.length ? { subagentStopHookResults: subagentStopHooks.results } : {}),
           };
         } catch (err: any) {
           return {
@@ -5460,6 +5862,25 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         ? async ({ round }: any = {}) => serverSandbox.snapshot(wsId, { reason: 'crab_overlapped_turn_sync', round })
         : null,
       saveArtifact: toolCtx.runId ? (art: any) => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
+      beforeCompact:
+        toolCtx.codingSessionId && typeof codingMgrForSubagents?.runLifecycleHooks === 'function'
+          ? async ({ stage, round, turnCount }: any) => {
+              try {
+                const pcRes = await codingMgrForSubagents.runLifecycleHooks({
+                  workspaceId: wsId,
+                  sessionId: String(toolCtx.codingSessionId || ''),
+                  event: 'PreCompact',
+                  toolName: 'context_compact',
+                  args: { stage, round, turnCount },
+                  context: { stage },
+                });
+                if (pcRes?.blocked) {
+                  return { blocked: true, reason: pcRes.blockingFeedback || 'Blocked by PreCompact hook.' };
+                }
+              } catch {}
+              return { blocked: false };
+            }
+          : null,
       summarizeHistory: ({ prompt, models }: any) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
       isAborted,
       sleepFn: sleepWithAbort,
@@ -6416,7 +6837,13 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                           racViolationKind: approvalGate.racViolationKind || '',
                           racRuleId: approvalGate.racRuleId || '',
                         }
-                      : { error: approvalGate.dlp.blockReason, dlpBlocked: true },
+                      : approvalGate.autoModeBlocked
+                        ? {
+                            error: approvalGate.dlp.blockReason,
+                            autoModeBlocked: true,
+                            autoModeVerdict: approvalGate.autoModeVerdict || null,
+                          }
+                        : { error: approvalGate.dlp.blockReason, dlpBlocked: true },
                   },
                 },
               });
@@ -6788,6 +7215,29 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       serverEgressProxy?.closeRunEgressScope?.(resolvedRunId);
     }
 
+    let stopHookOutcome: any = null;
+    if (
+      !loopRes.pausedForApproval &&
+      !loopRes.pausedForTakeover &&
+      !pausedResult?.paused &&
+      toolCtx.codingSessionId &&
+      typeof codingMgrForSubagents?.runLifecycleHooks === 'function'
+    ) {
+      try {
+        stopHookOutcome = await codingMgrForSubagents.runLifecycleHooks({
+          workspaceId: wsId,
+          sessionId: String(toolCtx.codingSessionId || ''),
+          event: 'Stop',
+          toolName: 'agent_turn_stop',
+          args: { completed: Boolean(loopRes.completed) },
+          context: { stage: 'stop' },
+        });
+        if (stopHookOutcome?.blocked && stopHookOutcome.blockingFeedback) {
+          callbacks.onChunk?.(`\n\n> **Stop hook blocked completion:** ${stopHookOutcome.blockingFeedback}\n`);
+        }
+      } catch {}
+    }
+
     const resolvedMeta = loopRes.meta || lastMeta;
     return {
       completed: loopRes.completed,
@@ -6812,6 +7262,12 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       meta: {
         ...resolvedMeta,
         ...(src.quotaThrottledReason ? { quotaThrottledReason: src.quotaThrottledReason } : {}),
+        ...(stopHookOutcome?.results?.length
+          ? {
+              stopHookBlocked: Boolean(stopHookOutcome.blocked),
+              ...(stopHookOutcome.blockingFeedback ? { stopHookFeedback: stopHookOutcome.blockingFeedback } : {}),
+            }
+          : {}),
         memoryTainted: turnTaintedReasons.length > 0,
         taintReason: Array.from(new Set(turnTaintedReasons)).join('; ').slice(0, 180),
         ...(toolCtx.progentPolicy ? { progentPolicy: toolCtx.progentPolicy } : {}),

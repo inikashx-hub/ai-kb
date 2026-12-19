@@ -479,6 +479,13 @@ export function createWorkspaceRuntime(deps: {
     sandboxRuntime: serverSandbox,
     defaultBaseDir: DEPLOY_PATHS.workspacesDir,
     dataDir: DEPLOY_PATHS.dataDir || path.join(ROOT_REAL, '.data'),
+    microVmWorker: microVmWorkerAdapter,
+    egressProxy: {
+      getProxyEnv: () => serverEgressProxy?.getProxyEnv?.() || null,
+      getRunProxyEnv: (runId: string) => serverEgressProxy?.getRunProxyEnv?.(runId) || null,
+      getCaCertPem: () => serverEgressProxy?.getCaCertPem?.() || '',
+    },
+    ensureCredentialBroker: () => aiRuntime.ensureCredentialBrokerStarted(),
   });
 
   const companionManager = createCompanionNodeManager({

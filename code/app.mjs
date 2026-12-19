@@ -1,47 +1,43 @@
-/**
- * code/app.mjs
- *
- * Standalone browser entry point for the /code sandboxed workbench surface.
- */
+import { createCodingStorageAdapter } from './storage-adapter.mjs';
 
-import { runStaticDiagnostics } from './workspace-core.mjs';
-import { buildCodeGraph, localizeRelevantFiles } from './repo-graph.mjs';
-import { compactContext } from './agent-core.mjs';
-import { createCodeStorageAdapter } from './storage-adapter.mjs';
+const storage = createCodingStorageAdapter();
 
-export function bootCodeWorkbench() {
-  const storage = createCodeStorageAdapter();
-  const statusEl = document.getElementById('status');
-  const queryEl = document.getElementById('localizeQuery');
-  const outEl = document.getElementById('output');
-  const btnLocalize = document.getElementById('btnLocalize');
-  const btnCheck = document.getElementById('btnCheck');
-
-  const files = storage.get('files', {
-    'src/main.js': 'export function greet(name) {\n  return `Hello, ${name}`;\n}\n',
-  });
-
-  if (statusEl) {
-    statusEl.textContent = `Ready · ${Object.keys(files).length} file(s) indexed`;
+async function refreshSessions() {
+  const statusEl = document.getElementById('statusLine');
+  const listEl = document.getElementById('sessionList');
+  if (!statusEl || !listEl) return;
+  try {
+    const res = await fetch('/api/coding/sessions');
+    if (!res.ok) {
+      statusEl.textContent = 'Sign in from the main workspace to view active coding sessions.';
+      return;
+    }
+    const data = await res.json();
+    const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
+    storage.set('lastSessions', sessions.slice(0, 20));
+    statusEl.textContent = sessions.length
+      ? `${sessions.length} active session(s)`
+      : 'No active coding sessions yet.';
+    listEl.innerHTML = '';
+    for (const s of sessions) {
+      const li = document.createElement('li');
+      li.className = 'session-item';
+      const title = document.createElement('strong');
+      title.textContent = s.title || s.sessionId || 'Session';
+      const meta = document.createElement('span');
+      meta.textContent = `${s.branch || 'main'} · epoch ${Number(s.worktreeEpoch || 0)}`;
+      li.append(title, meta);
+      listEl.appendChild(li);
+    }
+  } catch {
+    statusEl.textContent = 'Unable to reach coding server.';
   }
-
-  btnLocalize?.addEventListener('click', () => {
-    const q = queryEl?.value || '';
-    const graph = buildCodeGraph(files);
-    const res = localizeRelevantFiles(graph, q, { files, topK: 5 });
-    if (outEl) outEl.textContent = res.promptContext || 'No matches.';
-  });
-
-  btnCheck?.addEventListener('click', () => {
-    const lines = Object.entries(files).map(([path, content]) => {
-      const diag = runStaticDiagnostics(content, path);
-      return `${diag.ok ? 'OK' : 'ERR'} ${path}: ${diag.summary}`;
-    });
-    const compacted = compactContext(lines.map(text => ({ role: 'tool', content: text })), { maxTokens: 4000 });
-    if (outEl) outEl.textContent = compacted.entries.map(e => e.content).join('\n');
-  });
 }
 
 if (typeof document !== 'undefined') {
-  document.addEventListener('DOMContentLoaded', bootCodeWorkbench);
+  document.addEventListener('DOMContentLoaded', () => {
+    refreshSessions();
+    const btn = document.getElementById('refreshBtn');
+    if (btn) btn.addEventListener('click', refreshSessions);
+  });
 }

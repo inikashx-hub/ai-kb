@@ -3,6 +3,8 @@
  * discovery & health diagnostics, and provenance-quarantined Agent Teams state helpers.
  */
 export declare const VALID_HOOK_EVENTS: Set<string>;
+export declare const HOOK_BLOCKING_EXIT_CODE = 2;
+export declare const HOOK_EVENT_DESCRIPTIONS: Record<string, string>;
 export declare function normalizeHookEventName(rawEvent?: string): string;
 export declare function parseHooksConfigJson(rawJson?: string, sourcePath?: string): {
     ok: boolean;
@@ -25,6 +27,7 @@ export declare function parseHooksConfigJson(rawJson?: string, sourcePath?: stri
     }[];
     error: string;
 };
+export declare function matchHookToolPattern(pattern?: string, toolName?: string): boolean;
 export declare function getHooksForEvent(config?: any, event?: string, toolName?: string): any[];
 export declare function runBuiltinPreToolHook(builtinId?: string, { toolName, args }?: {
     args?: {};
@@ -35,19 +38,26 @@ export declare function runBuiltinPreToolHook(builtinId?: string, { toolName, ar
     hookId: string;
     summary: string;
 };
+export declare function isBlockingHookExitCode(exitCode: unknown): boolean;
+export declare function isAutoFormatOrLintHook(hook: any): boolean;
 export declare function evaluateHookRunOutcome(event?: string, results?: any[]): {
     ok: boolean;
     event: string;
     blocked: boolean;
+    blockingExitCodeCount: number;
+    blockingReasons: string[];
+    formattedPaths: any[];
     passedCount: number;
     failedCount: number;
     totalCount: number;
     results: any[];
 };
+export declare function summarizeBlockingHookFeedback(outcome: any): string;
 export declare function parseSkillMarkdown(raw?: string, relPath?: string, scope?: string): {
     name: string;
     description: string;
     tags: string[];
+    headings: string[];
     path: string;
     scope: string;
     content: string;
@@ -63,6 +73,7 @@ export declare function parsePluginManifestJson(raw?: string, relPath?: string):
     version?: undefined;
     description?: undefined;
     skills?: undefined;
+    rejected?: undefined;
     hooksPath?: undefined;
     evals?: undefined;
 } | {
@@ -72,18 +83,24 @@ export declare function parsePluginManifestJson(raw?: string, relPath?: string):
     name: string;
     version: string;
     description: string;
-    skills: any;
+    skills: string[];
+    rejected: {
+        path: string;
+        reason: string;
+    }[];
     hooksPath: any;
     evals: any;
 };
 export declare function diagnoseSkillsHealth(skills?: any[]): {
     ok: boolean;
+    total: number;
     totalCount: number;
     healthyCount: number;
     issueCount: number;
     issues: {
         path: string;
         name: string;
+        code: string;
         issue: string;
     }[];
 };
@@ -108,7 +125,7 @@ export declare function evaluatePluginBundle(plugin: any, skills?: any[], hooksV
 };
 export declare function normalizeProvenanceIds(...inputs: any[]): string[];
 export declare function appendProvenanceEdge(record: any, parents?: string[]): any;
-export declare function createTeamTaskRecord({ title, description, priority, blockedBy, provenanceId, tags, createdBy, }?: Record<string, any>): {
+export declare function createTeamTaskRecord({ id: explicitId, title, description, priority, blockedBy, provenanceId, tags, createdBy, }?: Record<string, any>): {
     ok: boolean;
     error: string;
     task?: undefined;
@@ -210,6 +227,7 @@ export declare function summarizeTeamState({ tasks, messages, permissions, viewe
     viewerName?: string;
 }): {
     totalTasks: number;
+    openTasks: number;
     todoTasks: number;
     inProgressTasks: number;
     blockedTasks: number;

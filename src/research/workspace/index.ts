@@ -15,3 +15,7 @@ export * from './execution-security.js';
 export * from './code-pack-connectors.js';
 export * from './stratum-memory.js';
 export * from './coding-subagents.js';
+export * from './deltabox-checkpoints.js';
+export * from './patch-verification.js';
+export * from './delta-residue.js';
+export * from './ultracode-scaling.js';

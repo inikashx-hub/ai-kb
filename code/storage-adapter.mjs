@@ -1,74 +1,34 @@
-/**
- * code/storage-adapter.mjs
- *
- * Lightweight localStorage / in-memory workspace storage adapter for the
- * standalone /code workbench surface.
- */
-
-const DEFAULT_PREFIX = 'aikb_code_ws_v1:';
-
-export function createCodeStorageAdapter({ prefix = DEFAULT_PREFIX } = {}) {
-  const memory = new Map();
+export function createCodingStorageAdapter(prefix = 'aikb_code_') {
+  const mem = new Map();
   const hasLocalStorage = () => {
-    try {
-      return typeof globalThis.localStorage !== 'undefined' && globalThis.localStorage !== null;
-    } catch {
-      return false;
-    }
+    try { return typeof localStorage !== 'undefined' && localStorage !== null; } catch { return false; }
   };
-
-  const fullKey = key => `${prefix}${String(key || 'default')}`;
-
   return {
     get(key, fallback = null) {
-      const k = fullKey(key);
+      const k = `${prefix}${key}`;
       if (hasLocalStorage()) {
         try {
-          const raw = globalThis.localStorage.getItem(k);
-          return raw === null ? fallback : JSON.parse(raw);
-        } catch {
-          return fallback;
-        }
+          const raw = localStorage.getItem(k);
+          return raw !== null ? JSON.parse(raw) : fallback;
+        } catch { return fallback; }
       }
-      return memory.has(k) ? memory.get(k) : fallback;
+      return mem.has(k) ? mem.get(k) : fallback;
     },
     set(key, value) {
-      const k = fullKey(key);
+      const k = `${prefix}${key}`;
       if (hasLocalStorage()) {
-        try {
-          globalThis.localStorage.setItem(k, JSON.stringify(value));
-          return true;
-        } catch {
-          return false;
-        }
+        try { localStorage.setItem(k, JSON.stringify(value)); } catch {}
+      } else {
+        mem.set(k, value);
       }
-      memory.set(k, value);
-      return true;
     },
     remove(key) {
-      const k = fullKey(key);
+      const k = `${prefix}${key}`;
       if (hasLocalStorage()) {
-        try {
-          globalThis.localStorage.removeItem(k);
-        } catch {}
+        try { localStorage.removeItem(k); } catch {}
+      } else {
+        mem.delete(k);
       }
-      memory.delete(k);
-    },
-    listKeys() {
-      const keys = [];
-      if (hasLocalStorage()) {
-        try {
-          for (let i = 0; i < globalThis.localStorage.length; i++) {
-            const k = globalThis.localStorage.key(i);
-            if (k && k.startsWith(prefix)) keys.push(k.slice(prefix.length));
-          }
-          return keys;
-        } catch {}
-      }
-      for (const k of memory.keys()) {
-        if (k.startsWith(prefix)) keys.push(k.slice(prefix.length));
-      }
-      return keys;
     },
   };
 }

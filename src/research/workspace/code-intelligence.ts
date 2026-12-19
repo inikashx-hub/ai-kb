@@ -444,6 +444,17 @@ export function buildShipChecklistSummary(input: Record<string, any> = {}) {
     },
   ];
 
+  if (input.draFlaggedHunks !== undefined || input.draSummary) {
+    const draFlagged = Math.max(0, Number(input.draFlaggedHunks || 0));
+    const blockOnDra = Boolean(input.blockOnDraResidue);
+    steps.push({
+      id: 'dra',
+      label: 'Delta residue attribution',
+      status: draFlagged === 0 ? 'pass' : blockOnDra ? 'fail' : 'warn',
+      summary: String(input.draSummary || (draFlagged === 0 ? '0 residue hunks' : `${draFlagged} residue hunk(s) flagged`)),
+    });
+  }
+
   if (unresolvedBlockers > 0) {
     steps.push({
       id: 'review',

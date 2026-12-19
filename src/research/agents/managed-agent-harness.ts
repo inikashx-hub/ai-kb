@@ -1124,6 +1124,7 @@ export async function runManagedToolLoop({
   resolveRoutingContext = null,
   threadRole = 'worker',
   saveArtifact = null,
+  beforeCompact = null,
   summarizeHistory = null,
   generateRound,
   streamFinalAnswer = null,
@@ -1551,6 +1552,23 @@ export async function runManagedToolLoop({
   };
 
   const runCompaction = async (stage = 'pre_round') => {
+    if (typeof beforeCompact === 'function') {
+      try {
+        const preCompactVerdict = await beforeCompact({
+          stage,
+          round: currentRound,
+          turnCount: contentsSeq.length,
+        });
+        if (preCompactVerdict?.blocked) {
+          return {
+            compacted: false,
+            offloadedCount: 0,
+            blockedByHook: true,
+            reason: String(preCompactVerdict.reason || 'Blocked by PreCompact hook.'),
+          };
+        }
+      } catch {}
+    }
     const frozenBefore = contentsSeq.snapshot();
     const res = await prepareCompactedLoopContext({
       contents: frozenBefore.toArray(),
